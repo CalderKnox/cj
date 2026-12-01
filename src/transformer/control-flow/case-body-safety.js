@@ -1,0 +1,63 @@
+/**
+ * case 中除终止符外的语句是否可控地移入顺序 block：
+ * - 不允许作用域相关声明（let/const/function/class）；
+ * - 不允许 abrupt control flow（return/throw/break/continue/with/await/yield/import）。
+ */
+export function isCaseBodySafe(statementPaths) {
+  for (const statementPath of statementPaths) {
+    if (
+      statementPath.isFunctionDeclaration() ||
+      statementPath.isClassDeclaration() ||
+      statementPath.isReturnStatement() ||
+      statementPath.isThrowStatement() ||
+      statementPath.isBreakStatement() ||
+      statementPath.isContinueStatement() ||
+      statementPath.isWithStatement()
+    ) {
+      return false;
+    }
+
+    if (statementPath.isVariableDeclaration() && statementPath.node.kind !== "var") {
+      return false;
+    }
+
+    let unsafe = false;
+
+    statementPath.traverse({
+      Function(path) {
+        path.skip();
+      },
+      Class(path) {
+        path.skip();
+      },
+      ReturnStatement() {
+        unsafe = true;
+      },
+      ThrowStatement() {
+        unsafe = true;
+      },
+      BreakStatement() {
+        unsafe = true;
+      },
+      ContinueStatement() {
+        unsafe = true;
+      },
+      WithStatement() {
+        unsafe = true;
+      },
+      AwaitExpression() {
+        unsafe = true;
+      },
+      YieldExpression() {
+        unsafe = true;
+      },
+      ImportExpression() {
+        unsafe = true;
+      },
+    });
+
+    if (unsafe) return false;
+  }
+
+  return true;
+}
