@@ -1,0 +1,160 @@
+import { init, killThreads } from "z3-solver";
+
+import { deobfuscate } from "../../../src/index.js";
+import { execute } from "../harness/execute.js";
+import { truncate } from "../harness/stable.js";
+
+/**
+ * 形式化验证：用 z3 证明去混淆规则所依赖的代数律对**所有输入**成立
+ * （UNSAT 取反），再用具体实例做运行时 spot check。
+ *
+ * 这不是对整条 JS 流水线的端到端证明，而是对规则语义的数据证明驱动验证：
+ * 若某条律被证伪（SAT），会给出反例说明哪条规则不可靠。
+ */
+export const formalLane = {
+  id: "validate/formal",
+  label: "形式化验证",
+  category: "validate",
+  async run() {
+    const findings = [];
+    const laws = [];
+    let api = null;
+
+    try {
+      api = await init();
+      const context = new api.Context("cj-vv-formal");
+      const { Solver, Int, Bool, BitVec, Not, And, Or } = context;
+
+      const intA = Int.const("a");
+      const intB = Int.const("b");
+      const boolP = Bool.const("p");
+      const boolQ = Bool.const("q");
+      const bitA = BitVec.const("x", 32);
+      const bitB = BitVec.const("y", 32);
+      const bitC = BitVec.const("z", 32);
+
+      laws.push(await prove("int.add-sub", Solver, Not(intA.add(intB).sub(intB).eq(intA))));
+      laws.push(await prove("int.mul-two", Solver, Not(intA.mul(2).eq(intA.add(intA)))));
+      laws.push(
+        await prove(
+          "bool.demorgan-and",
+          Solver,
+          Not(Not(And(boolP, boolQ)).eq(Or(Not(boolP), Not(boolQ)))),
+        ),
+      );
+      laws.push(
+        await prove(
+          "bool.demorgan-or",
+          Solver,
+          Not(Not(Or(boolP, boolQ)).eq(And(Not(boolP), Not(boolQ)))),
+        ),
+      );
+      laws.push(await prove("bitvec.xor-self", Solver, Not(bitA.xor(bitB).xor(bitB).eq(bitA))));
+      laws.push(
+        await prove(
+          "bitvec.and-or-distribute",
+          Solver,
+          Not(
+            bitA
+              .and(bitB)
+              .or(bitA.and(bitC))
+              .eq(bitA.and(bitB.or(bitC))),
+          ),
+        ),
+      );
+    } catch (error) {
+      findings.push({
+        severity: "error",
+        code: "formal-init-error",
+        message: truncate(error?.message ?? String(error), 2000),
+      });
+    } finally {
+      if (api) {
+        await killThreads(api.em).catch(() => undefined);
+      }
+    }
+
+    const failedLaws = laws.filter((law) => law.status !== "pass");
+    for (const law of failedLaws) {
+      findings.push({
+        severity: "error",
+        code: "formal-law-failed",
+        file: law.id,
+        message: `z3 结果为 ${law.result}（应为 unsat）`,
+      });
+    }
+
+    const spotChecks = runSpotChecks();
+    const failedSpotChecks = spotChecks.filter((entry) => entry.status !== "pass");
+    for (const entry of failedSpotChecks) {
+      findings.push({
+        severity: "error",
+        code: "formal-spot-check-failed",
+        file: entry.id,
+        message: `期望 ${entry.expected}，实际 ${entry.actual}`,
+      });
+    }
+
+    return {
+      status: findings.length > 0 ? "fail" : "pass",
+      summary: {
+        laws: laws.length,
+        proved: laws.filter((law) => law.status === "pass").length,
+        spotChecks: spotChecks.length,
+        spotChecksPassed: spotChecks.filter((entry) => entry.status === "pass").length,
+      },
+      checks: [...laws, ...spotChecks],
+      findings,
+    };
+  },
+};
+
+async function prove(id, Solver, negatedFormula) {
+  const solver = new Solver();
+  solver.add(negatedFormula);
+  const result = await solver.check();
+  return { id, kind: "law", result, status: result === "unsat" ? "pass" : "fail" };
+}
+
+const PAIRS = [
+  [0, 0],
+  [1, 2],
+  [-1, 5],
+  [12345, 6789],
+  [-98765, 12345],
+  [2147483647, 1],
+  [-2147483648, -1],
+  [255, 170],
+];
+
+function runSpotChecks() {
+  const checks = [];
+
+  for (const [a, b] of PAIRS) {
+    const code = `(function () { return ((${a} ^ ${b}) ^ ${b}) | 0; })();`;
+    const id = `spot/xor-chain/${a}/${b}`;
+
+    try {
+      const output = deobfuscate(code);
+      const actual = execute(output).value;
+      const expected = String((a ^ b ^ b) | 0);
+      checks.push({
+        id,
+        kind: "spot-check",
+        expected,
+        actual,
+        status: actual === expected ? "pass" : "fail",
+      });
+    } catch (error) {
+      checks.push({
+        id,
+        kind: "spot-check",
+        expected: String((a ^ b ^ b) | 0),
+        actual: `error: ${error?.message ?? error}`,
+        status: "fail",
+      });
+    }
+  }
+
+  return checks;
+}

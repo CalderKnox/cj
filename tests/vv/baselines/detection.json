@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-30T17:03:36.721Z",
+  "configHash": "2b298a86d859ce9efe3d2b3485d27d98feb9e7a3c7cb7d0de27a7e5b4a7c5e4b",
+  "corpusHash": "055da6d1a1159dd9c0297267ab1319e2b08a0da854dd7f802ba6a0b3ec80eae6",
+  "cases": {
+    "expression/arithmetic": {
+      "inputHash": "b3f0438bb479472f86cf0015cf1f3aba66b78160179dcb2518d94e76572ff02f",
+      "outputHash": "c3b7a40cf1cf9ecfe828b113cf12b1b567ede2c7d3694f80797473dac58619c7",
+      "inputCompactBytes": 37,
+      "outputCompactBytes": 26
+    },
+    "expression/literals": {
+      "inputHash": "824c83938990b4796b1f82cd86ff40e0fad99de7fef9471fd09f57e6052fc02c",
+      "outputHash": "8396368583cbb7bf44d5cbdd04682760ee73035441dc3b15e3812aa91e49a6d9",
+      "inputCompactBytes": 59,
+      "outputCompactBytes": 59
+    },
+    "expression/logical": {
+      "inputHash": "9a3fade0aaa7490c69a6b1a831d515d8a8909d9e675a0e45fa59aef8fd66ef1e",
+      "outputHash": "c1d23dbf9053121c9f23f2846d28c1dac9b8184ddcc4a6e6796701c710cc193d",
+      "inputCompactBytes": 60,
+      "outputCompactBytes": 28
+    },
+    "expression/sequence": {
+      "inputHash": "0a6db7485867bc61f0cc3e622ff816898e71584edcf8d3fe23e54e9192093bf3",
+      "outputHash": "88a61a1a822e3f33027d3b2678fa46b6934af05af74fc1e918bb97ab00abe787",
+      "inputCompactBytes": 39,
+      "outputCompactBytes": 33
+    },
+    "decoder/atob": {
+      "inputHash": "75cd8dea96491eaa2d11c570764a724aa0bf6aa5dd810b7daa4d5bfc74221b62",
+      "outputHash": "2a611da7331bd334be9fa9718c013a8bba257c2722b03880b591e108fe8cccab",
+      "inputCompactBytes": 40,
+      "outputCompactBytes": 30
+    },
+    "decoder/from-char-code": {
+      "inputHash": "1ac46690875d062b938b0159db172cc706c3ce5b72d40885ae6e1ed2b4df8571",
+      "outputHash": "5e648c97fd5cf1d16112fc12612e5d5fbe8876bb2c132c0805d124f3ea3b77d2",
+      "inputCompactBytes": 53,
+      "outputCompactBytes": 28
+    },
+    "member/object": {
+      "inputHash": "757b50f686663a8558057587a21e095a2e6ae133d3c16f937953fe8eecfadf4a",
+      "outputHash": "683b73130c9d142dc02c860bd3db018973cce363d28f673de974fa4da30e4f44",
+      "inputCompactBytes": 39,
+      "outputCompactBytes": 26
+    },
+    "member/array": {
+      "inputHash": "eda9f2cdae7c3403a03188ca74be888561525bec9f396baf32bc118218f55854",
+      "outputHash": "bb5cbf75a788b893cc55b676101bf1d9982c4f50e8328f478ebb39b6fcdb337e",
+      "inputCompactBytes": 51,
+      "outputCompactBytes": 39
+    },
+    "sugar/regexp": {
+      "inputHash": "0640ebba46828c3188ed0393846adc0d5664b47373141c201b25633803235952",
+      "outputHash": "9eab8bfe17aab4e2e90dc533d9d8c30bd386840bf76f172d345478729f7c18da",
+      "inputCompactBytes": 52,
+      "outputCompactBytes": 37
+    },
+    "sugar/static-template": {
+      "inputHash": "9168de6fed4efbd451cef91e6205d1893d2dc7dd76141c025904ccebcdb9e88b",
+      "outputHash": "2a611da7331bd334be9fa9718c013a8bba257c2722b03880b591e108fe8cccab",
+      "inputCompactBytes": 30,
+      "outputCompactBytes": 30
+    },
+    "sugar/dynamic-template": {
+      "inputHash": "7d8d9c89c869fdabc7cb64ad8acf5cfa082abb73e7b9e6ce05cf6e4c90c057c1",
+      "outputHash": "f6645fa533f98c503ae9305a7380b80840f3131e4285187fe27c62d5f8277a86",
+      "inputCompactBytes": 43,
+      "outputCompactBytes": 43
+    },
+    "table/array": {
+      "inputHash": "7d8ae380785980c54f753ce28e1186ecf3054b45a3df75b9ae61f58a47b7fdbf",
+      "outputHash": "65a519b252b9a38778c8b479d63e0cfe662c55c42be15d77bb1246739e62190a",
+      "inputCompactBytes": 68,
+      "outputCompactBytes": 61
+    },
+    "table/object": {
+      "inputHash": "6537274a8e45584129e23220519f94a4025c86cdfd0d2e28b7b9e6c3c7051f45",
+      "outputHash": "5a1a59d3c65cb59d356c8dada578cf0c493364cb809cd1465299a57b5c8cded4",
+      "inputCompactBytes": 61,
+      "outputCompactBytes": 48
+    },
+    "table/escape-guard": {
+      "inputHash": "f388ac9d391071037ec4cfa113ade8416775ca4d0d165f1f143317ce85e87987",
+      "outputHash": "4479b91c5cdc98de68241b1732ff0f1954c8731466c5bda6591bef6f2d8a80e8",
+      "inputCompactBytes": 61,
+      "outputCompactBytes": 61
+    },
+    "inline/arithmetic": {
+      "inputHash": "1384002e80df31f1d26cd16726b4db2a22f1a5ca4de423294e2222b2162a5c2b",
+      "outputHash": "9390b336719c5f96f9f350aebaa9c31a087de0c17f99267d7e7d552a1dcb078a",
+      "inputCompactBytes": 61,
+      "outputCompactBytes": 54
+    },
+    "inline/offset-table": {
+      "inputHash": "4c31c0ba0e35f7d5fbbbd30834be0d72c53a89bab5c35213ae08e755769e3f4b",
+      "outputHash": "fd4aac4f176197d0782a92af6da6a8d02de0ee815b41ca9bae664453ec19e001",
+      "inputCompactBytes": 86,
+      "outputCompactBytes": 83
+    },
+    "inline/capture-guard": {
+      "inputHash": "6b28fd9383928ca72e4ef3be549ba55c0e3673387891309964445a7862c155af",
+      "outputHash": "a9695bc62a896766255b544adfafea4e1c2029d4d98bbafffe1af08ba08857c4",
+      "inputCompactBytes": 61,
+      "outputCompactBytes": 61
+    },
+    "control-flow/linear-dispatcher": {
+      "inputHash": "7f053330e87d514f46a1852f42ad85fa2ee1a36d05380c1fcbb424c32f0a4b0f",
+      "outputHash": "77869bec56e3a31ee97bc5b191f811f661a1f7047e8bd0fcbbab3d6e927eb3e2",
+      "inputCompactBytes": 171,
+      "outputCompactBytes": 88
+    },
+    "declaration/merge": {
+      "inputHash": "0b1bded61f1eaa130774117cafd7793870451c244fe9b18a40381564fca987e7",
+      "outputHash": "74d4303637ee41781df5eddbefbffe6d230f64af37cebd238d42da70f876dd1b",
+      "inputCompactBytes": 47,
+      "outputCompactBytes": 43
+    },
+    "declaration/conditional": {
+      "inputHash": "4d77a00eeaa848d74c75dad67afde7f516c82ade01f40e9e9b43c9f6560b1f76",
+      "outputHash": "710e45a52529282a038157b774b132fc6b56f22368bb9767be7cd3f7aab80789",
+      "inputCompactBytes": 44,
+      "outputCompactBytes": 42
+    },
+    "declaration/evaluation-order": {
+      "inputHash": "f76227628cf75347387691127cb0a3212bf8090d932f5c0c7b04c4cb8089e2fe",
+      "outputHash": "0e195d7770b8b007441106ba10f27bef01a250a17aefe496155bb6da7651c28e",
+      "inputCompactBytes": 45,
+      "outputCompactBytes": 45
+    },
+    "directive/parenthesized": {
+      "inputHash": "66030de1fe83b451c58bd64567ac191fd6d4665a578903cbdd6e671d752b95c5",
+      "outputHash": "dd1befdb4b713a31e0685508b7305b27cfb94a3d83162656bc7024d196ca9629",
+      "inputCompactBytes": 48,
+      "outputCompactBytes": 50
+    },
+    "directive/real": {
+      "inputHash": "0ecc9b48f67d943c8c445e0fb724af34d3bd32d4213cfab0998090eaab34a539",
+      "outputHash": "c5dc80103675062d1c526d650fe6a1a715cbcb67f80a9f6e7b8289db5fda7cc9",
+      "inputCompactBytes": 49,
+      "outputCompactBytes": 49
+    },
+    "safety/prototype-lookup": {
+      "inputHash": "269bfae5f8a87e12f4131be553ea8048c3ddb7ee241a0ae4d34a9d3123c26e00",
+      "outputHash": "0a4f7a009e63211ab6c96ad543c81aa1677edabd5ce602d20e4e3537540320b3",
+      "inputCompactBytes": 41,
+      "outputCompactBytes": 41
+    },
+    "safety/duplicate-function-binding": {
+      "inputHash": "8ad45d603cc52dc23ed7f65c69011fcc721c88ebaf4fea5372495d49fd7e6006",
+      "outputHash": "cbb6a79df0977bbbe2dd74c2961c6ecd063953178462cae2e3155e268b0fcfa2",
+      "inputCompactBytes": 79,
+      "outputCompactBytes": 79
+    },
+    "sandbox/xor-decoder": {
+      "inputHash": "467910077e562cb17179f089b2a79b938b159ace9035a8d64d67633b1ffb930d",
+      "outputHash": "70361a3f26331c137fa65a036302340dc83a3c376fb8307e125f0fe11549e4c4",
+      "inputCompactBytes": 146,
+      "outputCompactBytes": 136
+    },
+    "decode-strings/disabled-guard": {
+      "inputHash": "3d3430fc5c26f457b477ba92f940f66a9a80c5318bb9a31c0dd12b19b28e6de8",
+      "outputHash": "bbf05e00c3b4e2c080c7ff0fb92004fff09fbdcfd04d6046f4faebc7901a29e0",
+      "inputCompactBytes": 33,
+      "outputCompactBytes": 33
+    },
+    "decode-strings/base64-heuristic": {
+      "inputHash": "3d3430fc5c26f457b477ba92f940f66a9a80c5318bb9a31c0dd12b19b28e6de8",
+      "outputHash": "2a611da7331bd334be9fa9718c013a8bba257c2722b03880b591e108fe8cccab",
+      "inputCompactBytes": 33,
+      "outputCompactBytes": 30
+    },
+    "module/source-type": {
+      "inputHash": "6868c345bf25264c35eedec0d11819cd1e390e8ec0c1171b02e4f64737b508b9",
+      "outputHash": "c25eff18a3a12bfd11a66abe96d435d1d1198d395cf3c01346045c9daea464f3",
+      "inputCompactBytes": 22,
+      "outputCompactBytes": 22
+    },
+    "integration/target-bundle": {
+      "inputHash": "6a0be4598a990e8e097f711c147cbcd02bc22b27035d4eac988ab5f4da387cbe",
+      "outputHash": "fe3949e1e9fedb4f8ff8f95e04c5f19fec7d6ae5fcaf3fb9fded038552ab92f6",
+      "inputCompactBytes": 244646,
+      "outputCompactBytes": 245428
+    }
+  }
+}

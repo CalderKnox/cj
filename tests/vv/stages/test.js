@@ -1,0 +1,91 @@
+import { performance } from "node:perf_hooks";
+
+import { runVitest } from "../harness/test-runner.js";
+import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
+import { TEST_LANES } from "../test-lanes/index.js";
+import { roundNumber } from "./helpers.js";
+
+/**
+ * 测试（Testing）
+ *
+ * 先执行项目测试套件（unit / module / interface 的原始来源），再运行
+ * differential / metamorphic / combinatorial / fuzz / property / boundary /
+ * compilation 七类 lane。runner 可注入，避免 V&V 自测递归启动 vitest。
+ */
+export async function runTest(ctx) {
+  const config = ctx.config.test;
+  const runner = ctx.testRunner ?? runVitest;
+  const started = performance.now();
+
+  let result;
+  try {
+    result = await runner({
+      cwd: ctx.cwd,
+      timeoutMs: config.timeoutMs,
+      minTests: config.minTests,
+      extraArgs: config.extraArgs,
+    });
+  } catch (error) {
+    result = {
+      status: "fail",
+      summary: {
+        total: 0,
+        passed: 0,
+        failed: 0,
+        pending: 0,
+        todo: 0,
+        files: 0,
+        minTests: config.minTests,
+        success: false,
+      },
+      failedTests: [],
+      command: null,
+      exitCode: null,
+      timedOut: false,
+      durationMs: 0,
+      stdout: "",
+      stderr: "",
+      error: { code: "runner-threw", message: error?.message ?? String(error) },
+    };
+  }
+
+  const durationMs = roundNumber(performance.now() - started, 3);
+  const total = result.summary?.total ?? 0;
+  const failed = result.summary?.failed ?? 0;
+  const enoughTests = total >= config.minTests;
+  const suiteStatus = result.status === "pass" && failed === 0 && enoughTests ? "pass" : "fail";
+
+  // 单元 / 模块 / 接口 lane 复用本次 vitest 的结果，不重复执行套件。
+  ctx.suiteResult = result;
+  const lanes = Array.isArray(config.lanes) ? config.lanes : [];
+
+  const laneRun =
+    lanes.length > 0 ? await runLaneSet(TEST_LANES, ctx, { enabled: lanes }) : emptyLaneRun();
+
+  const status = suiteStatus === "pass" && !laneHasFailures(laneRun.summary) ? "pass" : "fail";
+
+  return {
+    status,
+    lanes: laneRun.lanes,
+    summary: {
+      ...result.summary,
+      minTests: config.minTests,
+      enoughTests,
+      durationMs,
+      suiteStatus,
+      lanes: {
+        ...laneRun.summary,
+        enabled: lanes.length > 0,
+        missingLanes: laneRun.missing,
+      },
+    },
+    failedTests: result.failedTests ?? [],
+    fileResults: result.fileResults ?? [],
+    command: result.command ?? null,
+    exitCode: result.exitCode ?? null,
+    timedOut: Boolean(result.timedOut),
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    error: status === "pass" ? null : (result.error ?? { code: "test-failed" }),
+  };
+}

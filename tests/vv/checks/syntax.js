@@ -1,0 +1,61 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { listJavaScriptFiles, readJson, rel } from "../harness/files.js";
+import { parseCode } from "../harness/static-analysis.js";
+
+/** 语法检查：所有 JS / JSON 文件都必须能被解析。 */
+export const syntaxLane = {
+  id: "check/syntax",
+  label: "语法检查",
+  category: "check",
+  async run(ctx) {
+    const config = ctx.config.check.syntax;
+    const files = listJavaScriptFiles(ctx.cwd, config.roots);
+    const findings = [];
+    let parsed = 0;
+
+    for (const file of files) {
+      const code = fs.readFileSync(file, "utf8");
+      const result = parseCode(code, { sourceType: "unambiguous" });
+      if (result.ok) {
+        parsed++;
+        continue;
+      }
+      findings.push({
+        severity: "error",
+        code: "syntax-error",
+        file: rel(ctx.cwd, file),
+        line: result.error.line ?? null,
+        message: result.error.message,
+      });
+    }
+
+    const jsonFiles = config.jsonFiles ?? [];
+    for (const relative of jsonFiles) {
+      const file = path.resolve(ctx.cwd, relative);
+      if (!fs.existsSync(file)) continue;
+      try {
+        readJson(file);
+      } catch (error) {
+        findings.push({
+          severity: "error",
+          code: "json-syntax-error",
+          file: relative,
+          message: error.message,
+        });
+      }
+    }
+
+    return {
+      status: findings.length > 0 ? "fail" : "pass",
+      summary: {
+        files: files.length,
+        parsed,
+        failed: files.length - parsed,
+        jsonFiles: jsonFiles.length,
+      },
+      findings,
+    };
+  },
+};

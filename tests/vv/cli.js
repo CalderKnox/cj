@@ -1,0 +1,532 @@
+#!/usr/bin/env node
+
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+
+import { deobfuscateAsync } from "../../src/index.js";
+import { loadConfig, validateConfig } from "./config.js";
+import { loadCorpus } from "./corpus/index.js";
+import {
+  createEvidenceWriter,
+  createRunId,
+  findLatestReportDir,
+  loadArtifacts,
+  loadManifest,
+} from "./evidence.js";
+import { collectEnvironment } from "./harness/environment.js";
+import { hashJson } from "./harness/stable.js";
+import { runVitest } from "./harness/test-runner.js";
+import { renderConsoleSummary, renderMarkdown } from "./report.js";
+import { buildManifest, createContext, runStage, runStages } from "./run.js";
+import { STAGE_ORDER } from "./stage-order.js";
+
+export const HELP = `Usage: cj-vv <command> [options]
+
+Strict Verification & Validation for the cj deobfuscator.
+
+Commands:
+  detect     检测   Static defect detection and baseline drift
+  test       测试   Run the project test suite
+  verify     验证   Differential semantics, idempotency, determinism, structure
+  evaluate   评估   Transformation quality, size, timing, residue metrics
+  confirm    确认   Evidence integrity, reproducibility, requirements traceability
+  accept     验收   Apply acceptance criteria and emit the final verdict
+  all        Run all six stages in order (default workflow)
+
+Options:
+  --corpus <file>       JSON / ESM corpus (default: built-in + target.js)
+  --config <file>       Config JSON (default: tests/vv/config.json if present)
+  --out <dir>           Evidence output dir; for confirm/accept, input dir
+  --only <ids>          Comma-separated corpus case ids
+  --skip <stages>       Comma-separated stages to skip in "all"
+  --timeout <ms>        Per-execution vm timeout for verify
+  --update-baseline     Rewrite the detection baseline after this run
+  --baseline <file>     Override the baseline path
+  --no-baseline         Disable baseline comparison
+  --strict              Force strict mode
+  --no-strict           Disable strict mode
+  --approver <name>     Record the acceptance approver
+  --note <text>         Record an acceptance note
+  --json                Print a machine-readable summary
+  --force               Allow writing into a non-empty evidence dir
+  -h, --help            Show this help
+
+Exit codes:
+  0  pass / accepted
+  1  failed / rejected
+  2  usage, config or evidence error
+`;
+
+const COMMANDS = ["detect", "test", "verify", "evaluate", "confirm", "accept", "all"];
+const VALUE_FLAGS = new Set([
+  "--corpus",
+  "--config",
+  "--out",
+  "--only",
+  "--skip",
+  "--timeout",
+  "--baseline",
+  "--approver",
+  "--note",
+]);
+
+/**
+ * 解析 CLI 参数。与 src/cli.js 一致：不产生 IO / 退出码副作用。
+ */
+export function parseVvArgs(argv) {
+  const parsed = {
+    command: null,
+    corpus: null,
+    config: null,
+    out: null,
+    only: null,
+    skip: [],
+    timeout: null,
+    updateBaseline: false,
+    baseline: null,
+    noBaseline: false,
+    strict: null,
+    approver: null,
+    note: null,
+    json: false,
+    force: false,
+  };
+
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+
+    switch (arg) {
+      case "-h":
+      case "--help":
+        return { help: true };
+
+      case "--json":
+        parsed.json = true;
+        break;
+      case "--force":
+        parsed.force = true;
+        break;
+      case "--update-baseline":
+        parsed.updateBaseline = true;
+        break;
+      case "--no-baseline":
+        parsed.noBaseline = true;
+        break;
+      case "--strict":
+        parsed.strict = true;
+        break;
+      case "--no-strict":
+        parsed.strict = false;
+        break;
+
+      default:
+        if (VALUE_FLAGS.has(arg)) {
+          const value = argv[++index];
+          if (value === undefined || value.startsWith("--")) {
+            throw new Error(`${arg} requires a value`);
+          }
+          applyValueFlag(parsed, arg, value);
+          break;
+        }
+
+        if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
+        if (parsed.command !== null) throw new Error(`Unexpected argument: ${arg}`);
+        if (!COMMANDS.includes(arg)) throw new Error(`Unknown command: ${arg}`);
+        parsed.command = arg;
+    }
+  }
+
+  if (parsed.command === null) throw new Error("Missing command");
+
+  return parsed;
+}
+
+function applyValueFlag(parsed, flag, value) {
+  switch (flag) {
+    case "--corpus":
+      parsed.corpus = value;
+      break;
+    case "--config":
+      parsed.config = value;
+      break;
+    case "--out":
+      parsed.out = value;
+      break;
+    case "--only":
+      parsed.only = value
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (parsed.only.length === 0) throw new Error("--only requires at least one case id");
+      break;
+    case "--skip": {
+      const stages = value
+        .split(",")
+        .map((stage) => stage.trim())
+        .filter(Boolean);
+      for (const stage of stages) {
+        if (!STAGE_ORDER.includes(stage)) throw new Error(`Unknown stage in --skip: ${stage}`);
+      }
+      parsed.skip = stages;
+      break;
+    }
+    case "--timeout": {
+      const timeout = Number(value);
+      if (!Number.isInteger(timeout) || timeout <= 0) {
+        throw new Error("--timeout requires a positive integer");
+      }
+      parsed.timeout = timeout;
+      break;
+    }
+    case "--baseline":
+      parsed.baseline = value;
+      break;
+    case "--approver":
+      parsed.approver = value;
+      break;
+    case "--note":
+      parsed.note = value;
+      break;
+    default:
+      break;
+  }
+}
+
+/**
+ * CLI 编排：加载配置 / 语料 -> 选择阶段 -> 运行 -> 写证据与报告。
+ *
+ * 依赖注入（cwd / deobfuscateAsync / testRunner / now）让 V&V 自身的测试
+ * 可以完全离线、确定性地运行。
+ */
+export async function runVvCli(argv, io = {}, deps = {}) {
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const cwd = deps.cwd ?? process.cwd();
+  const now = deps.now ?? (() => new Date());
+  const deobfuscate = deps.deobfuscateAsync ?? deobfuscateAsync;
+
+  let parsed;
+  try {
+    parsed = parseVvArgs(argv);
+  } catch (error) {
+    stderr.write(`cj-vv: ${error.message}\n\n${HELP}`);
+    return 2;
+  }
+
+  if (parsed.help) {
+    stdout.write(HELP);
+    return 0;
+  }
+
+  let loaded;
+  try {
+    loaded = loadConfig({ file: parsed.config, cwd });
+  } catch (error) {
+    stderr.write(`cj-vv: ${error.message}\n`);
+    return 2;
+  }
+
+  const { config } = loaded;
+  if (parsed.strict != null) config.strict = parsed.strict;
+  if (parsed.timeout != null) config.execute.timeoutMs = parsed.timeout;
+  if (parsed.baseline != null) config.detect.baseline.path = parsed.baseline;
+  if (parsed.noBaseline) config.detect.baseline.enabled = false;
+
+  try {
+    validateConfig(config);
+  } catch (error) {
+    stderr.write(`cj-vv: invalid config: ${error.message}\n`);
+    return 2;
+  }
+
+  const configHash = hashJson(config);
+
+  let corpus;
+  try {
+    corpus = await (deps.loadCorpus ?? loadCorpus)({
+      file: parsed.corpus,
+      cwd,
+      includeTargetBundle: config.corpus.includeTargetBundle,
+      only: parsed.only,
+    });
+  } catch (error) {
+    stderr.write(`cj-vv: ${error.message}\n`);
+    return 2;
+  }
+
+  if (parsed.command === "confirm" || parsed.command === "accept") {
+    return runAgainstExistingEvidence({
+      command: parsed.command,
+      parsed,
+      config,
+      configHash,
+      corpus,
+      cwd,
+      now,
+      deobfuscate,
+      deps,
+      stdout,
+      stderr,
+    });
+  }
+
+  const stages =
+    parsed.command === "all"
+      ? STAGE_ORDER.filter((stage) => !parsed.skip.includes(stage))
+      : [parsed.command];
+
+  let outDir;
+  try {
+    outDir = parsed.out
+      ? path.resolve(cwd, parsed.out)
+      : path.join(cwd, ".vv", "reports", createRunId(now()));
+    assertWritableOut(outDir, parsed.force);
+  } catch (error) {
+    stderr.write(`cj-vv: ${error.message}\n`);
+    return 2;
+  }
+
+  const environment = deps.environment ?? collectEnvironment({ cwd });
+  const manifest = buildManifest({
+    command: parsed.command,
+    stages,
+    cases: corpus.cases,
+    config,
+    configHash,
+    corpusHash: corpus.corpusHash,
+    cwd,
+    environment,
+    now,
+    options: {
+      updateBaseline: parsed.updateBaseline,
+      approver: parsed.approver,
+      note: parsed.note,
+    },
+  });
+
+  const writer = createEvidenceWriter({ outDir, configHash, corpusHash: corpus.corpusHash });
+  writer.writeManifest(manifest);
+
+  const ctx = createContext({
+    cases: corpus.cases,
+    config,
+    configHash,
+    corpusHash: corpus.corpusHash,
+    cwd,
+    deobfuscateAsync: deobfuscate,
+    testRunner: deps.testRunner ?? runVitest,
+    environment,
+    manifest,
+    writer,
+    options: {
+      updateBaseline: parsed.updateBaseline,
+      approver: parsed.approver,
+      note: parsed.note,
+      now,
+    },
+  });
+
+  let results;
+  try {
+    results = await runStages(ctx, stages);
+  } catch (error) {
+    stderr.write(`cj-vv: ${error?.message ?? error}\n`);
+    return 2;
+  }
+
+  const markdown = renderMarkdown({ manifest: ctx.manifest, artifacts: ctx.artifacts, outDir });
+  writer.writeSummary(markdown);
+
+  const acceptance = ctx.artifacts.accept ?? null;
+  const exitCode = acceptance
+    ? acceptance.status === "pass"
+      ? 0
+      : 1
+    : Object.values(results).every((result) => result.status === "pass")
+      ? 0
+      : 1;
+
+  writeOutput({
+    parsed,
+    stdout,
+    command: parsed.command,
+    outDir,
+    artifacts: ctx.artifacts,
+    acceptance,
+    exitCode,
+    corpus,
+    configHash,
+  });
+
+  return exitCode;
+}
+
+async function runAgainstExistingEvidence({
+  command,
+  parsed,
+  config,
+  configHash,
+  corpus,
+  cwd,
+  now,
+  deobfuscate,
+  deps,
+  stdout,
+  stderr,
+}) {
+  const evidenceDir = parsed.out ? path.resolve(cwd, parsed.out) : findLatestReportDir(cwd);
+
+  if (!evidenceDir) {
+    stderr.write(
+      "cj-vv: no evidence run found. Run `node tools/vv/cli.js all` first, or pass --out <dir>.\n",
+    );
+    return 2;
+  }
+  if (!fs.existsSync(evidenceDir)) {
+    stderr.write(`cj-vv: evidence directory not found: ${evidenceDir}\n`);
+    return 2;
+  }
+
+  let artifacts;
+  let manifest;
+  try {
+    artifacts = loadArtifacts(evidenceDir);
+    manifest = loadManifest(evidenceDir);
+  } catch (error) {
+    stderr.write(`cj-vv: ${error.message}\n`);
+    return 2;
+  }
+
+  if (!manifest) {
+    stderr.write(`cj-vv: run-manifest.json missing in ${evidenceDir}\n`);
+    return 2;
+  }
+
+  const ctx = createContext({
+    cases: corpus.cases,
+    config,
+    configHash,
+    corpusHash: corpus.corpusHash,
+    cwd,
+    deobfuscateAsync: deobfuscate,
+    testRunner: deps.testRunner ?? runVitest,
+    environment: manifest.environment ?? collectEnvironment({ cwd }),
+    manifest,
+    artifacts,
+    writer: null,
+    options: {
+      updateBaseline: false,
+      approver: parsed.approver,
+      note: parsed.note,
+      now,
+    },
+  });
+
+  let result;
+  try {
+    result = await runStage(command, ctx);
+  } catch (error) {
+    stderr.write(`cj-vv: ${error?.message ?? error}\n`);
+    return 2;
+  }
+
+  const exitCode = result.status === "pass" ? 0 : 1;
+
+  if (parsed.json) {
+    stdout.write(`${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`);
+  } else {
+    stdout.write(renderStandaloneSummary(command, result, evidenceDir));
+    stdout.write("\n");
+  }
+
+  return exitCode;
+}
+
+function writeOutput({
+  parsed,
+  stdout,
+  command,
+  outDir,
+  artifacts,
+  acceptance,
+  exitCode,
+  corpus,
+  configHash,
+}) {
+  if (parsed.json) {
+    const stageSummary = Object.fromEntries(
+      STAGE_ORDER.filter((stage) => artifacts[stage]).map((stage) => [
+        stage,
+        {
+          status: artifacts[stage].status,
+          durationMs: artifacts[stage].durationMs,
+        },
+      ]),
+    );
+
+    stdout.write(
+      `${JSON.stringify(
+        {
+          command,
+          outDir,
+          exitCode,
+          configHash,
+          corpusHash: corpus.corpusHash,
+          cases: corpus.cases.length,
+          stages: stageSummary,
+          verdict: acceptance?.verdict ?? null,
+          criteria: acceptance?.criteria ?? null,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+
+  stdout.write(`cj V&V · ${command}\n`);
+  stdout.write(`${renderConsoleSummary({ artifacts, outDir, acceptance })}\n`);
+  stdout.write(`\nReport: ${path.join(outDir, "summary.md")}\n`);
+}
+
+function renderStandaloneSummary(command, result, evidenceDir) {
+  const lines = [`cj V&V · ${command} (existing evidence)`];
+
+  if (command === "accept") {
+    lines.push(`Verdict: ${result.verdict}`);
+    for (const criterion of result.criteria ?? []) {
+      if (criterion.status === "pass") continue;
+      lines.push(`  ${criterion.status.toUpperCase()} ${criterion.id}`);
+    }
+  } else {
+    lines.push(
+      `Checks: ${result.summary?.checks?.passed ?? 0}/${result.summary?.checks?.total ?? 0} passed`,
+    );
+    lines.push(
+      `Requirements: ${result.summary?.requirements?.passed ?? 0}/${result.summary?.requirements?.total ?? 0} passed`,
+    );
+    lines.push(
+      `Replay: ${result.summary?.replay?.matched ?? 0}/${result.summary?.replay?.total ?? 0} matched`,
+    );
+    for (const check of result.checks ?? []) {
+      if (check.status === "pass") continue;
+      lines.push(`  ${check.status.toUpperCase()} ${check.name}`);
+    }
+  }
+
+  lines.push(`Evidence: ${evidenceDir}`);
+  return lines.join("\n");
+}
+
+function assertWritableOut(outDir, force) {
+  if (!fs.existsSync(outDir)) return;
+  const entries = fs.readdirSync(outDir);
+  if (entries.length > 0 && !force) {
+    throw new Error(`Evidence directory is not empty: ${outDir} (use --force)`);
+  }
+}
+
+if (import.meta.main) {
+  process.exitCode = await runVvCli(process.argv.slice(2));
+}

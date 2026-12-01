@@ -1,0 +1,120 @@
+import vm from "node:vm";
+
+import { describeValueDetailed, sha256, stableStringify } from "./stable.js";
+
+/**
+ * 在隔离的 vm context 中执行一段脚本，并返回可比较的执行指纹。
+ *
+ * 隔离边界：
+ * - 只暴露标准 JS 内建与最小 `console` / `atob` / `btoa`；
+ * - 没有 require / process / 网络 / 定时器；
+ * - 使用 `vm` 的 timeout 防止死循环；
+ * - 返回值、异常、console 输出都进入指纹，因此不仅能比较表达式结果，
+ *   也能比较副作用顺序。
+ *
+ * 这是差分验证（原程序 vs 去混淆程序）的唯一执行入口。
+ *
+ * @param {string} code
+ * @param {{
+ *   timeoutMs?: number,
+ *   filename?: string,
+ *   maxDepth?: number,
+ *   maxEntries?: number,
+ * }} [options]
+ * @returns {{
+ *   ok: boolean,
+ *   value?: string,
+ *   error?: { name: string, message: string, code: string | null },
+ *   logs: string[],
+ *   timedOut: boolean,
+ *   truncated: boolean,
+ *   fingerprint: string,
+ * }}
+ */
+export function execute(code, options = {}) {
+  const timeoutMs = options.timeoutMs ?? 1000;
+  const filename = options.filename ?? "cj-vv-case.js";
+  const maxDepth = options.maxDepth ?? 8;
+  const maxEntries = options.maxEntries ?? 1000;
+
+  const logs = [];
+  let truncated = false;
+  const record = (level) => {
+    return (...args) => {
+      const rendered = args.map((arg) => {
+        const described = describeValueDetailed(arg, { maxDepth, maxEntries });
+        if (described.truncated) truncated = true;
+        return described.text;
+      });
+      logs.push(`${level}: ${rendered.join(" ")}`);
+    };
+  };
+
+  const context = vm.createContext(
+    {
+      console: {
+        log: record("log"),
+        info: record("info"),
+        warn: record("warn"),
+        error: record("error"),
+        debug: record("debug"),
+      },
+      atob(value) {
+        return Buffer.from(String(value), "base64").toString("binary");
+      },
+      btoa(value) {
+        return Buffer.from(String(value), "binary").toString("base64");
+      },
+    },
+    { name: `cj-vv:${filename}` },
+  );
+
+  let result;
+
+  try {
+    const script = new vm.Script(code, { filename, displayErrors: false });
+    const completion = script.runInContext(context, { timeout: timeoutMs, displayErrors: false });
+    const described = describeValueDetailed(completion, { maxDepth, maxEntries });
+    if (described.truncated) truncated = true;
+    result = {
+      ok: true,
+      value: described.text,
+      logs,
+      timedOut: false,
+      truncated,
+    };
+  } catch (error) {
+    result = {
+      ok: false,
+      error: describeError(error),
+      logs,
+      timedOut: isTimeout(error),
+      truncated,
+    };
+  }
+
+  return {
+    ...result,
+    fingerprint: sha256(stableStringify(result)),
+  };
+}
+
+function isTimeout(error) {
+  return error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT";
+}
+
+function describeError(error) {
+  return {
+    name: error?.name ?? "Error",
+    message: sanitizeMessage(error?.message ?? String(error)),
+    code: typeof error?.code === "string" ? error.code : null,
+  };
+}
+
+/** 去掉堆栈位置信息，避免同样的语义错误因行列号变化而被判为不同。 */
+function sanitizeMessage(message) {
+  return String(message)
+    .replace(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
+    .replace(/cj-vv-case\.js:\d+:\d+/g, "cj-vv-case.js")
+    .replace(/\n\s+at .*/g, "");
+}

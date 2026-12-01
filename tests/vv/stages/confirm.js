@@ -1,0 +1,443 @@
+import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
+import { STAGE_ORDER } from "../stage-order.js";
+import { fail, pass } from "./helpers.js";
+
+/**
+ * 确认（Confirmation）
+ *
+ * 回答“证据是否可信、可复现、确实对应本次配置与语料”：
+ * 1. 上游阶段齐全，且都通过；
+ * 2. manifest、payload hash、链式 hash 完整且未被篡改；
+ * 3. 每个产物都绑定当前 configHash / corpusHash；
+ * 4. 语料输入 hash 与 verify 记录一致；
+ * 5. 抽样重放变换，得到与 verify 相同的输出 hash；
+ * 6. 需求 → 检查项的可追溯矩阵全部覆盖且通过；
+ * 7. git 状态可用于定位证据对应的代码版本。
+ */
+export async function runConfirm(ctx) {
+  const config = ctx.config.confirm;
+  const required = config.requireUpstream;
+  const checks = [];
+
+  const missing = required.filter((stage) => !ctx.artifacts[stage]);
+  checks.push(
+    missing.length === 0
+      ? pass("evidence-complete", { stages: required })
+      : fail("evidence-complete", { missing }),
+  );
+
+  checks.push(
+    ctx.manifest
+      ? pass("manifest-present")
+      : fail("manifest-present", { reason: "run-manifest.json is required" }),
+  );
+
+  const payloadFailures = [];
+  for (const stage of STAGE_ORDER) {
+    const artifact = ctx.artifacts[stage];
+    if (!artifact) continue;
+    if (!artifact.evidence) {
+      payloadFailures.push({ stage, code: "missing-evidence" });
+      continue;
+    }
+    const recomputed = computePayloadHash(artifact);
+    if (recomputed !== artifact.evidence.payloadHash) {
+      payloadFailures.push({
+        stage,
+        code: "payload-hash-mismatch",
+        expected: artifact.evidence.payloadHash,
+        actual: recomputed,
+      });
+    }
+  }
+  checks.push(
+    payloadFailures.length === 0
+      ? pass("payload-integrity", { stages: STAGE_ORDER.filter((stage) => ctx.artifacts[stage]) })
+      : fail("payload-integrity", { failures: payloadFailures }),
+  );
+
+  const genesis = genesisHash(ctx);
+  const chain = computeChain(ctx.artifacts, { genesis, order: required });
+  const lastStage = required[required.length - 1];
+  const recordedChain = ctx.artifacts[lastStage]?.evidence?.chainHash ?? null;
+  const chainStepsMatch = chain.steps.every(
+    (step) => ctx.artifacts[step.stage]?.evidence?.chainHash === step.chainHash,
+  );
+  checks.push(
+    recordedChain === chain.chainHash && chainStepsMatch
+      ? pass("chain-integrity", { chainHash: chain.chainHash })
+      : fail("chain-integrity", {
+          expected: recordedChain,
+          actual: chain.chainHash,
+          stepsMatch: chainStepsMatch,
+        }),
+  );
+
+  const bindingFailures = [];
+  for (const stage of required) {
+    const artifact = ctx.artifacts[stage];
+    if (!artifact) continue;
+    if (artifact.meta?.configHash !== ctx.configHash) {
+      bindingFailures.push({
+        stage,
+        field: "configHash",
+        expected: ctx.configHash,
+        actual: artifact.meta?.configHash ?? null,
+      });
+    }
+    if (artifact.meta?.corpusHash !== ctx.corpusHash) {
+      bindingFailures.push({
+        stage,
+        field: "corpusHash",
+        expected: ctx.corpusHash,
+        actual: artifact.meta?.corpusHash ?? null,
+      });
+    }
+  }
+  if (ctx.manifest) {
+    if (ctx.manifest.configHash !== ctx.configHash) {
+      bindingFailures.push({
+        stage: "manifest",
+        field: "configHash",
+        expected: ctx.configHash,
+        actual: ctx.manifest.configHash ?? null,
+      });
+    }
+    if (ctx.manifest.corpusHash !== ctx.corpusHash) {
+      bindingFailures.push({
+        stage: "manifest",
+        field: "corpusHash",
+        expected: ctx.corpusHash,
+        actual: ctx.manifest.corpusHash ?? null,
+      });
+    }
+  }
+  checks.push(
+    bindingFailures.length === 0
+      ? pass("artifact-binding")
+      : fail("artifact-binding", { failures: bindingFailures }),
+  );
+
+  const verify = ctx.artifacts.verify;
+  const currentCases = new Map(ctx.cases.map((testCase) => [testCase.id, testCase]));
+  const corpusFailures = [];
+
+  for (const verifiedCase of verify?.cases ?? []) {
+    const testCase = currentCases.get(verifiedCase.id);
+    if (!testCase) {
+      corpusFailures.push({ id: verifiedCase.id, code: "case-missing" });
+      continue;
+    }
+    const actual = ctx.analyze(testCase.code, testCase.options).hash;
+    if (actual !== verifiedCase.inputHash) {
+      corpusFailures.push({
+        id: verifiedCase.id,
+        code: "input-hash-mismatch",
+        expected: verifiedCase.inputHash,
+        actual,
+      });
+    }
+  }
+  checks.push(
+    corpusFailures.length === 0 && verify
+      ? pass("corpus-binding", { cases: verify.cases?.length ?? 0 })
+      : fail("corpus-binding", {
+          failures: corpusFailures,
+          reason: verify ? null : "verify artifact missing",
+        }),
+  );
+
+  const upstreamFailures = required
+    .filter((stage) => ctx.artifacts[stage] && ctx.artifacts[stage].status !== "pass")
+    .map((stage) => ({ stage, status: ctx.artifacts[stage].status }));
+  checks.push(
+    upstreamFailures.length === 0
+      ? pass("upstream-status", { stages: required })
+      : fail("upstream-status", { failures: upstreamFailures }),
+  );
+
+  const replay = await replaySamples(ctx, verify, config.replaySamples);
+  checks.push(
+    replay.total > 0 && replay.mismatched === 0
+      ? pass("reproducible-replay", { total: replay.total, matched: replay.matched })
+      : fail("reproducible-replay", replay),
+  );
+
+  const gitCheck = checkGit(ctx);
+  checks.push(gitCheck);
+
+  const requirements = evaluateRequirements(ctx, checks);
+  const requirementFailures = requirements.filter((entry) => entry.status !== "pass");
+  checks.push(
+    requirementFailures.length === 0
+      ? pass("requirements-traceability", { total: requirements.length })
+      : fail("requirements-traceability", { failures: requirementFailures }),
+  );
+
+  const failed = checks.filter((entry) => entry.status === "fail").length;
+
+  return {
+    status: failed > 0 ? "fail" : "pass",
+    checks,
+    requirements,
+    replay,
+    summary: {
+      checks: {
+        total: checks.length,
+        passed: checks.length - failed,
+        failed,
+      },
+      requirements: {
+        total: requirements.length,
+        passed: requirements.filter((entry) => entry.status === "pass").length,
+        failed: requirements.filter((entry) => entry.status === "fail").length,
+        notCovered: requirements.filter((entry) => entry.status === "not-covered").length,
+      },
+      replay: {
+        total: replay.total,
+        matched: replay.matched,
+        mismatched: replay.mismatched,
+      },
+      manifest: ctx.manifest
+        ? {
+            runId: ctx.manifest.runId ?? null,
+            startedAt: ctx.manifest.startedAt ?? null,
+            command: ctx.manifest.command ?? null,
+          }
+        : null,
+    },
+    // 注意：不能用 `evidence` 作为字段名——runStage 会把 writer 生成的
+    // payload / chain 元数据写入 artifact.evidence。这里保留确认阶段自己
+    // 的详细链信息，供报告与审计使用。
+    chain: {
+      genesis,
+      chainHash: chain.chainHash,
+      steps: chain.steps,
+      artifacts: required
+        .filter((stage) => ctx.artifacts[stage]?.evidence)
+        .map((stage) => ({
+          stage,
+          payloadHash: ctx.artifacts[stage].evidence.payloadHash,
+          chainHash: ctx.artifacts[stage].evidence.chainHash,
+        })),
+      algorithm: "sha256(previousChain + ':' + payloadHash)",
+    },
+  };
+}
+
+async function replaySamples(ctx, verify, sampleCount) {
+  const currentCases = new Map(ctx.cases.map((testCase) => [testCase.id, testCase]));
+  const candidates = (verify?.cases ?? [])
+    .filter((testCase) => testCase.outputHash && currentCases.has(testCase.id))
+    .sort((left, right) => left.id.localeCompare(right.id));
+
+  const sampled = pickEvenly(candidates, sampleCount);
+  const samples = [];
+
+  for (const verifiedCase of sampled) {
+    const testCase = currentCases.get(verifiedCase.id);
+    const fresh = await ctx.transforms.fresh(testCase);
+    const matched = fresh.ok && fresh.outputHash === verifiedCase.outputHash;
+    samples.push({
+      id: verifiedCase.id,
+      status: matched ? "pass" : "fail",
+      expectedOutputHash: verifiedCase.outputHash,
+      actualOutputHash: fresh.ok ? fresh.outputHash : null,
+      error: fresh.ok ? null : fresh.error,
+    });
+  }
+
+  return {
+    total: samples.length,
+    matched: samples.filter((sample) => sample.status === "pass").length,
+    mismatched: samples.filter((sample) => sample.status === "fail").length,
+    samples,
+  };
+}
+
+/**
+ * 均匀抽样：优先覆盖“确实发生了变换”的 case，同时保留顺序稳定性，
+ * 使同一语料每次抽取相同样本（证据可复现）。
+ */
+function pickEvenly(candidates, count) {
+  if (count <= 0 || candidates.length === 0) return [];
+  if (candidates.length <= count) return candidates;
+
+  const selected = [];
+  for (let index = 0; index < count; index++) {
+    const position = Math.floor((index * candidates.length) / count);
+    selected.push(candidates[position]);
+  }
+  return selected;
+}
+
+const REQUIREMENTS = [
+  {
+    id: "VV-SEM-1",
+    text: "去混淆输出与原程序运行时语义等价（声明式有意分歧除外）",
+    check: "differential",
+  },
+  { id: "VV-IDEM-1", text: "去混淆是幂等的", check: "idempotent" },
+  { id: "VV-DET-1", text: "相同输入重复变换得到相同输出", check: "deterministic" },
+  { id: "VV-SYN-1", text: "输出始终可以重新解析", check: "parse-output" },
+  { id: "VV-DIR-1", text: "directive prologue 语义不变", check: "directives" },
+];
+
+const SAFETY_CODES = [
+  "global-taint-drift",
+  "prototype-taint-drift",
+  "direct-eval-drift",
+  "risky-construct-drift",
+];
+
+function evaluateRequirements(ctx, checks) {
+  const requirements = [];
+
+  for (const requirement of REQUIREMENTS) {
+    const bucket = ctx.artifacts.verify?.summary?.checksByName?.[requirement.check];
+
+    if (!bucket) {
+      requirements.push({
+        id: requirement.id,
+        text: requirement.text,
+        status: "not-covered",
+        evidence: { reason: "verify artifact or check missing" },
+      });
+      continue;
+    }
+
+    const executed = bucket.pass + bucket.fail;
+    const status = bucket.fail > 0 ? "fail" : executed > 0 ? "pass" : "not-covered";
+    requirements.push({
+      id: requirement.id,
+      text: requirement.text,
+      status,
+      evidence: {
+        pass: bucket.pass,
+        fail: bucket.fail,
+        skip: bucket.skip,
+      },
+    });
+  }
+
+  const detect = ctx.artifacts.detect;
+  const safetyFindings = (detect?.findings ?? []).filter((entry) =>
+    SAFETY_CODES.includes(entry.code),
+  );
+  const safetyErrors = safetyFindings.filter((entry) => entry.severity === "error");
+  requirements.push({
+    id: "VV-SAFE-1",
+    text: "不引入新的全局污染、eval、with 或危险构造",
+    status: !detect ? "not-covered" : safetyErrors.length > 0 ? "fail" : "pass",
+    evidence: {
+      findings: safetyFindings.length,
+      errors: safetyErrors.length,
+    },
+  });
+
+  const evidenceChecks = [
+    "evidence-complete",
+    "manifest-present",
+    "payload-integrity",
+    "chain-integrity",
+    "artifact-binding",
+    "corpus-binding",
+    "upstream-status",
+    "reproducible-replay",
+  ];
+  const evidenceRecords = evidenceChecks
+    .map((name) => checks.find((entry) => entry.name === name))
+    .filter(Boolean);
+  const evidenceFailed = evidenceRecords.filter((entry) => entry.status === "fail").length;
+  requirements.push({
+    id: "VV-EVID-1",
+    text: "证据完整、未被篡改、可复现并绑定当前配置与语料",
+    status:
+      evidenceRecords.length < evidenceChecks.length
+        ? "not-covered"
+        : evidenceFailed > 0
+          ? "fail"
+          : "pass",
+    evidence: {
+      checked: evidenceRecords.length,
+      required: evidenceChecks.length,
+      failed: evidenceFailed,
+    },
+  });
+
+  requirements.push(
+    laneRequirement({
+      id: "VV-CHECK-1",
+      text: "11 类代码质量检查全部执行并通过",
+      enabled: ctx.config.check?.enabled !== false,
+      summary: ctx.artifacts.detect?.summary?.checks,
+      configured: ctx.config.check?.lanes ?? [],
+    }),
+    laneRequirement({
+      id: "VV-TEST-1",
+      text: "10 类测试全部执行并通过",
+      enabled: (ctx.config.test?.lanes?.length ?? 0) > 0,
+      summary: ctx.artifacts.test?.summary?.lanes,
+      configured: ctx.config.test?.lanes ?? [],
+    }),
+    laneRequirement({
+      id: "VV-VALIDATE-1",
+      text: "5 类验证驱动全部执行并通过",
+      enabled: ctx.config.validate?.enabled !== false,
+      summary: ctx.artifacts.verify?.summary?.validations,
+      configured: ctx.config.validate?.lanes ?? [],
+    }),
+  );
+
+  return requirements;
+}
+
+function laneRequirement({ id, text, enabled, summary, configured }) {
+  if (!enabled) {
+    return { id, text, status: "pass", evidence: { enabled: false } };
+  }
+  if (!summary) {
+    return { id, text, status: "not-covered", evidence: { reason: "stage artifact missing" } };
+  }
+
+  const expected = configured.length;
+  const ok = summary.failed === 0 && summary.missing === 0 && summary.passed === expected;
+
+  return {
+    id,
+    text,
+    status: ok ? "pass" : "fail",
+    evidence: {
+      expected,
+      passed: summary.passed,
+      failed: summary.failed,
+      skipped: summary.skipped,
+      missing: summary.missing,
+    },
+  };
+}
+
+function checkGit(ctx) {
+  const manifestGit = ctx.manifest?.environment?.git;
+  const currentGit = ctx.environment?.git;
+
+  if (!ctx.manifest) {
+    return fail("git-binding", { reason: "manifest missing" });
+  }
+  if (!manifestGit?.available) {
+    return pass("git-binding", {
+      reason: manifestGit?.reason ?? "git metadata unavailable",
+    });
+  }
+  if (manifestGit.commit && currentGit?.commit && manifestGit.commit !== currentGit.commit) {
+    return fail("git-binding", {
+      expected: manifestGit.commit,
+      actual: currentGit.commit,
+    });
+  }
+
+  return pass("git-binding", {
+    commit: manifestGit.commit,
+    dirty: manifestGit.dirty,
+  });
+}

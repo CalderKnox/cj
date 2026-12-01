@@ -1,0 +1,364 @@
+import { STAGE_META, STAGE_ORDER } from "./stage-order.js";
+
+/**
+ * 生成人类可读的 Markdown 报告。
+ *
+ * JSON 产物是权威证据；Markdown 只是它的展示层，并显式提示读者以
+ * payload / chain hash 校验为准。
+ */
+export function renderMarkdown({ manifest, artifacts, outDir }) {
+  const acceptance = artifacts.accept;
+  const lines = [];
+
+  lines.push("# cj Verification & Validation Report", "");
+  lines.push(`- Run: \`${manifest?.runId ?? "unknown"}\``);
+  lines.push(`- Command: \`${manifest?.command ?? "unknown"}\``);
+  lines.push(`- Started: ${manifest?.startedAt ?? "unknown"}`);
+  lines.push(`- Verdict: **${acceptance?.verdict ?? "INCOMPLETE"}**`);
+  lines.push(`- Config hash: \`${short(manifest?.configHash)}\``);
+  lines.push(`- Corpus hash: \`${short(manifest?.corpusHash)}\``);
+  lines.push(
+    `- Environment: Node ${manifest?.environment?.node ?? "?"} · ${manifest?.environment?.platform ?? "?"}/${manifest?.environment?.arch ?? "?"}`,
+  );
+  if (manifest?.environment?.git?.available) {
+    lines.push(
+      `- Git: \`${manifest.environment.git.commit ? manifest.environment.git.commit.slice(0, 12) : "(no commits)"}\`${manifest.environment.git.dirty ? " (dirty)" : ""}`,
+    );
+  }
+  lines.push("");
+
+  lines.push("## Stage summary", "");
+  lines.push("| Stage | Status | Duration | Key metrics |");
+  lines.push("| --- | --- | ---: | --- |");
+  for (const stage of STAGE_ORDER) {
+    const artifact = artifacts[stage];
+    if (!artifact) {
+      lines.push(`| ${label(stage)} | MISSING | - | - |`);
+      continue;
+    }
+    lines.push(
+      `| ${label(stage)} | ${status(artifact.status)} | ${artifact.durationMs ?? "-"} ms | ${keyMetrics(stage, artifact)} |`,
+    );
+  }
+  lines.push("");
+
+  renderDetect(lines, artifacts.detect);
+  renderTest(lines, artifacts.test);
+  renderVerify(lines, artifacts.verify);
+  renderEvaluate(lines, artifacts.evaluate);
+  renderConfirm(lines, artifacts.confirm);
+  renderAccept(lines, artifacts.accept);
+  renderEvidenceChain(lines, artifacts);
+
+  lines.push("## Notes", "");
+  lines.push("- JSON artifacts in this directory are the authoritative evidence.");
+  lines.push("- Each artifact binds `meta.configHash` and `meta.corpusHash`.");
+  lines.push("- The chain hash is `sha256(previousChain + ':' + payloadHash)`.");
+  lines.push(`- Output directory: \`${outDir ?? "."}\``);
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+export function renderConsoleSummary({ artifacts, outDir, acceptance }) {
+  const lines = [];
+
+  for (const stage of STAGE_ORDER) {
+    const artifact = artifacts[stage];
+    if (!artifact) continue;
+    lines.push(
+      `${pad(label(stage), 12)} ${pad(status(artifact.status), 4)}  ${pad(`${artifact.durationMs ?? "-"} ms`, 10)} ${keyMetrics(stage, artifact)}`,
+    );
+  }
+
+  if (acceptance) {
+    lines.push("");
+    lines.push(`Verdict: ${acceptance.verdict}`);
+    const summary = acceptance.summary ?? {};
+    lines.push(
+      `Criteria: ${summary.passed ?? 0} passed, ${summary.failed ?? 0} failed, ${summary.waived ?? 0} waived`,
+    );
+  }
+
+  if (outDir) lines.push(`Evidence: ${outDir}`);
+
+  return lines.join("\n");
+}
+
+function renderDetect(lines, artifact) {
+  if (!artifact) return;
+  const summary = artifact.summary ?? {};
+  const findings = artifact.findings ?? [];
+
+  lines.push("## 检测 Detection", "");
+  lines.push(
+    `Findings: ${summary.findings?.error ?? 0} error, ${summary.findings?.warn ?? 0} warn, ${summary.findings?.info ?? 0} info. ` +
+      `Baseline drift: ${summary.baseline?.drift ?? 0}.`,
+  );
+  lines.push("");
+
+  if (findings.length === 0) {
+    lines.push("No findings.");
+  } else {
+    lines.push("| Severity | Case | Code | Message |");
+    lines.push("| --- | --- | --- | --- |");
+    for (const finding of findings.slice(0, 100)) {
+      lines.push(
+        `| ${finding.severity} | ${cell(finding.caseId)} | ${cell(finding.code)} | ${cell(finding.message)} |`,
+      );
+    }
+    if (findings.length > 100) lines.push(`| … | | | ${findings.length - 100} more |`);
+  }
+  renderLanes(lines, "Check lanes", artifact.checks);
+  lines.push("");
+}
+
+function renderTest(lines, artifact) {
+  if (!artifact) return;
+  const summary = artifact.summary ?? {};
+
+  lines.push("## 测试 Testing", "");
+  lines.push(
+    `Tests: ${summary.passed ?? 0}/${summary.total ?? 0} passed, ${summary.failed ?? 0} failed, ` +
+      `${summary.pending ?? 0} pending. Duration: ${summary.durationMs ?? "-"} ms.`,
+  );
+  lines.push("");
+
+  if (artifact.failedTests?.length > 0) {
+    lines.push("| File | Test | Failure |");
+    lines.push("| --- | --- | --- |");
+    for (const failed of artifact.failedTests.slice(0, 50)) {
+      lines.push(`| ${cell(failed.file)} | ${cell(failed.title)} | ${cell(failed.message)} |`);
+    }
+    lines.push("");
+  }
+
+  renderLanes(lines, "Test lanes", artifact.lanes);
+  lines.push("");
+}
+
+function renderVerify(lines, artifact) {
+  if (!artifact) return;
+  const summary = artifact.summary ?? {};
+  const semantic = artifact.semantic ?? {};
+  const validation = artifact.validation ?? {};
+
+  lines.push("## 验证 Verification", "");
+  lines.push(
+    `Cases: ${summary.passed ?? 0}/${summary.total ?? 0} passed, ${summary.failed ?? 0} failed. ` +
+      `Differential: ${semantic.matched ?? 0}/${semantic.executed ?? 0} matched, ${semantic.declaredSkips ?? 0} declared skip. ` +
+      `Expected-behavior: ${validation.passed ?? 0}/${validation.checked ?? 0}.`,
+  );
+  lines.push("");
+
+  const failedCases = (artifact.cases ?? []).filter((testCase) => testCase.status === "fail");
+  if (failedCases.length > 0) {
+    lines.push("| Case | Failed checks | Detail |");
+    lines.push("| --- | --- | --- |");
+    for (const testCase of failedCases.slice(0, 50)) {
+      const failedChecks = testCase.checks.filter((entry) => entry.status === "fail");
+      lines.push(
+        `| ${cell(testCase.id)} | ${cell(failedChecks.map((entry) => entry.name).join(", "))} | ${cell(
+          truncateJson(failedChecks[0]?.detail),
+        )} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  renderLanes(lines, "Validation lanes", artifact.validations);
+  lines.push("");
+}
+
+function renderEvaluate(lines, artifact) {
+  if (!artifact) return;
+  const summary = artifact.summary ?? {};
+
+  lines.push("## 评估 Evaluation", "");
+  lines.push(
+    `Score: **${summary.score ?? "n/a"}** · transformed ${summary.transformed ?? 0}/${summary.total ?? 0} · ` +
+      `compact size Δ ${summary.bytes?.deltaPercent ?? 0}% · p95 ${summary.timings?.p95Ms ?? 0} ms · ` +
+      `residue reduction ${summary.residue?.reductionRate ?? "n/a"}.`,
+  );
+  lines.push("");
+
+  lines.push("### Thresholds", "");
+  lines.push("| Threshold | Actual | Requirement | Status |");
+  lines.push("| --- | ---: | --- | --- |");
+  for (const threshold of artifact.thresholds ?? []) {
+    lines.push(
+      `| ${threshold.id} | ${threshold.actual ?? "-"} | ${threshold.comparator} ${threshold.limit} | ${status(threshold.status)} |`,
+    );
+  }
+  lines.push("");
+
+  lines.push("### Residue features", "");
+  lines.push("| Feature | Before | After | Reduction rate |");
+  lines.push("| --- | ---: | ---: | ---: |");
+  for (const [feature, entry] of Object.entries(summary.features ?? {})) {
+    lines.push(`| ${feature} | ${entry.before} | ${entry.after} | ${entry.reductionRate ?? "-"} |`);
+  }
+  lines.push("");
+
+  if (summary.lanes) {
+    lines.push("### Lane coverage", "");
+    lines.push("| Category | Passed | Failed | Skipped | Missing |");
+    lines.push("| --- | ---: | ---: | ---: | ---: |");
+    for (const category of ["check", "test", "validate"]) {
+      const entry = summary.lanes[category];
+      if (!entry) continue;
+      lines.push(
+        `| ${category} | ${entry.passed ?? 0} | ${entry.failed ?? 0} | ${entry.skipped ?? 0} | ${entry.missing ?? 0} |`,
+      );
+    }
+    lines.push("");
+  }
+}
+
+function renderConfirm(lines, artifact) {
+  if (!artifact) return;
+  const summary = artifact.summary ?? {};
+
+  lines.push("## 确认 Confirmation", "");
+  lines.push(
+    `Checks: ${summary.checks?.passed ?? 0}/${summary.checks?.total ?? 0} passed. ` +
+      `Requirements: ${summary.requirements?.passed ?? 0}/${summary.requirements?.total ?? 0} passed, ` +
+      `${summary.requirements?.failed ?? 0} failed, ${summary.requirements?.notCovered ?? 0} not covered. ` +
+      `Replay: ${summary.replay?.matched ?? 0}/${summary.replay?.total ?? 0}.`,
+  );
+  lines.push("");
+
+  lines.push("### Requirements traceability", "");
+  lines.push("| Requirement | Status | Evidence |");
+  lines.push("| --- | --- | --- |");
+  for (const requirement of artifact.requirements ?? []) {
+    lines.push(
+      `| ${cell(requirement.id)} — ${cell(requirement.text)} | ${status(requirement.status)} | ${cell(
+        JSON.stringify(requirement.evidence ?? {}),
+      )} |`,
+    );
+  }
+  lines.push("");
+
+  lines.push("### Confirmation checks", "");
+  lines.push("| Check | Status | Detail |");
+  lines.push("| --- | --- | --- |");
+  for (const check of artifact.checks ?? []) {
+    lines.push(
+      `| ${cell(check.name)} | ${status(check.status)} | ${cell(truncateJson(check.detail))} |`,
+    );
+  }
+  lines.push("");
+}
+
+function renderAccept(lines, artifact) {
+  if (!artifact) {
+    lines.push("## 验收 Acceptance", "", "Acceptance was not run.", "");
+    return;
+  }
+
+  lines.push("## 验收 Acceptance", "");
+  lines.push(`Verdict: **${artifact.verdict}**`);
+  lines.push("");
+
+  lines.push("| Criterion | Status | Detail |");
+  lines.push("| --- | --- | --- |");
+  for (const criterion of artifact.criteria ?? []) {
+    const suffix = criterion.waiver
+      ? ` (waiver: ${criterion.waiver.reason}${criterion.waiver.expires ? `, expires ${criterion.waiver.expires}` : ""})`
+      : "";
+    lines.push(
+      `| ${cell(criterion.id)} | ${status(criterion.status)}${suffix} | ${cell(truncateJson(criterion.detail))} |`,
+    );
+  }
+  lines.push("");
+}
+
+function renderEvidenceChain(lines, artifacts) {
+  const confirm = artifacts.confirm;
+  if (!confirm) return;
+
+  const chain = confirm.chain ?? confirm.evidence;
+  if (!chain?.steps) return;
+
+  lines.push("## Evidence chain", "");
+  lines.push(`Genesis chain: \`${chain.genesis ?? "-"}\``);
+  lines.push("");
+  lines.push("| Stage | Payload hash | Chain hash |");
+  lines.push("| --- | --- | --- |");
+  for (const step of chain.steps) {
+    lines.push(`| ${step.stage} | \`${short(step.payloadHash)}\` | \`${short(step.chainHash)}\` |`);
+  }
+  lines.push("");
+}
+
+function keyMetrics(stage, artifact) {
+  const summary = artifact.summary ?? {};
+
+  switch (stage) {
+    case "detect":
+      return `errors=${summary.findings?.error ?? 0} warn=${summary.findings?.warn ?? 0} info=${summary.findings?.info ?? 0} drift=${summary.baseline?.drift ?? 0} checks=${summary.checks?.passed ?? 0}/${summary.checks?.total ?? 0}`;
+    case "test":
+      return `${summary.passed ?? 0}/${summary.total ?? 0} passed lanes=${summary.lanes?.passed ?? 0}/${summary.lanes?.total ?? 0}`;
+    case "verify":
+      return `${summary.passed ?? 0}/${summary.total ?? 0} cases, differential=${artifact.semantic?.matched ?? 0}/${artifact.semantic?.executed ?? 0} validations=${summary.validations?.passed ?? 0}/${summary.validations?.total ?? 0}`;
+    case "evaluate":
+      return `score=${summary.score ?? "n/a"} Δ=${summary.bytes?.deltaPercent ?? 0}% p95=${summary.timings?.p95Ms ?? 0}ms lanes=${summary.lanes?.totals?.passed ?? 0}/${summary.lanes?.totals?.total ?? 0}`;
+    case "confirm":
+      return `checks=${summary.checks?.passed ?? 0}/${summary.checks?.total ?? 0} requirements=${summary.requirements?.passed ?? 0}/${summary.requirements?.total ?? 0}`;
+    case "accept":
+      return `verdict=${artifact.verdict ?? "-"} failed=${summary.failed ?? 0} waived=${summary.waived ?? 0}`;
+    default:
+      return "";
+  }
+}
+
+function renderLanes(lines, title, lanes) {
+  if (!Array.isArray(lanes) || lanes.length === 0) return;
+
+  lines.push(`### ${title}`, "");
+  lines.push("| Lane | Status | Duration | Summary |");
+  lines.push("| --- | --- | ---: | --- |");
+  for (const lane of lanes) {
+    lines.push(
+      `| ${cell(lane.id)} | ${status(lane.status)} | ${lane.durationMs ?? "-"} ms | ${cell(
+        truncateJson(lane.summary),
+      )} |`,
+    );
+  }
+  lines.push("");
+}
+
+function label(stage) {
+  return `${STAGE_META[stage]?.label ?? stage} ${stage}`;
+}
+
+function status(value) {
+  const normalized = String(value ?? "unknown").toUpperCase();
+  if (normalized === "PASS") return "PASS";
+  if (normalized === "FAIL") return "FAIL";
+  if (normalized === "SKIP") return "SKIP";
+  if (normalized === "WAIVED") return "WAIVED";
+  if (normalized === "NOT-COVERED") return "NOT-COVERED";
+  return normalized;
+}
+
+function short(hash) {
+  return typeof hash === "string" && hash.length > 16 ? `${hash.slice(0, 16)}…` : (hash ?? "-");
+}
+
+function cell(value) {
+  return String(value ?? "-")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, " ");
+}
+
+function truncateJson(value) {
+  if (value === undefined) return "-";
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length <= 500 ? text : `${text.slice(0, 500)}…`;
+}
+
+function pad(text, width) {
+  return text.length >= width ? text : text + " ".repeat(width - text.length);
+}

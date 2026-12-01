@@ -1,0 +1,1042 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { deobfuscateAsync } from "../src/index.js";
+import { parseVvArgs, runVvCli } from "./vv/cli.js";
+import {
+  CHECK_LANES,
+  DEFAULT_CONFIG,
+  STAGE_ORDER,
+  TEST_LANES,
+  VALIDATE_LANES,
+  buildManifest,
+  computeChain,
+  computePayloadHash,
+  createContext,
+  createEvidenceWriter,
+  execute,
+  genesisHash,
+  hashCorpus,
+  loadConfig,
+  loadCorpus,
+  mergeConfig,
+  runAccept,
+  runLane,
+  runLaneSet,
+  runStage,
+  runStages,
+} from "./vv/index.js";
+import { describeValue, hashJson, stableStringify } from "./vv/harness/stable.js";
+
+const NOW = new Date("2026-01-01T00:00:00.000Z");
+
+const ENVIRONMENT = {
+  node: "v-test",
+  platform: "test",
+  arch: "test",
+  timezone: "UTC",
+  package: { name: "cj", version: "test" },
+  toolVersions: {},
+  git: { available: false, commit: null, branch: null, dirty: null },
+};
+
+const CASES = [
+  {
+    id: "fold/hex",
+    kind: "semantic",
+    code: "(function () { return 0x10 * 2; })();",
+    options: {},
+    capabilities: {},
+  },
+  {
+    id: "declaration/merge",
+    kind: "semantic",
+    code: "(function () { var a; a = 1; return a; })();",
+    options: {},
+    capabilities: {},
+  },
+  {
+    id: "directive/parenthesized",
+    kind: "semantic",
+    code: '(function () { ("use strict"); return typeof this; })();',
+    options: {},
+    capabilities: {},
+  },
+  {
+    id: "decode-strings/intended-divergence",
+    kind: "semantic",
+    code: '(function () { return "aGVsbG8="; })();',
+    options: { decodeStrings: true },
+    capabilities: {
+      differential: false,
+      differentialReason: "heuristic-decode-intentionally-rewrites-literals",
+    },
+    expected: { value: '"hello"' },
+  },
+];
+
+const tempDirs = [];
+
+afterAll(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function makeTempDir(prefix = "cj-vv-unit-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeConfig(overrides = {}) {
+  const base = mergeConfig(DEFAULT_CONFIG, {
+    strict: true,
+    corpus: { includeTargetBundle: false },
+    execute: { timeoutMs: 200, maxDepth: 8, maxEntries: 1000 },
+    detect: {
+      failOnWarnings: true,
+      maxGrowthPercent: 100,
+      baseline: {
+        enabled: false,
+        path: "tests/vv/baselines/detection.json",
+        failOnDrift: false,
+      },
+    },
+    verify: { minDifferentialCases: 1 },
+    test: { timeoutMs: 10000, minTests: 0, extraArgs: [], lanes: [] },
+    check: { enabled: false, lanes: [] },
+    validate: { enabled: false, lanes: [] },
+    evaluate: {
+      thresholds: {
+        minCases: 1,
+        minSemanticPassRate: 1,
+        minIdempotencyRate: 1,
+        minDeterminismRate: 1,
+        minChangedRate: 0,
+        maxSizeDeltaPercent: 100,
+        maxP95TransformMs: 10000,
+        minResidueReductionRate: 0,
+      },
+    },
+    confirm: { replaySamples: 2, requireUpstream: ["detect", "test", "verify", "evaluate"] },
+    acceptance: { allowWaivers: true, waivers: [] },
+  });
+
+  return mergeConfig(base, overrides);
+}
+
+async function okRunner({ minTests = 0 } = {}) {
+  return {
+    status: "pass",
+    summary: {
+      total: 5,
+      passed: 5,
+      failed: 0,
+      pending: 0,
+      todo: 0,
+      files: 1,
+      minTests,
+      success: true,
+    },
+    failedTests: [],
+    command: ["fake-vitest"],
+    exitCode: 0,
+    timedOut: false,
+    durationMs: 0.5,
+    stdout: "",
+    stderr: "",
+    error: null,
+  };
+}
+
+async function runWorkflow({
+  cases = CASES,
+  config = makeConfig(),
+  deobfuscate = deobfuscateAsync,
+  testRunner = okRunner,
+  stages = STAGE_ORDER,
+  cwd = process.cwd(),
+} = {}) {
+  const dir = makeTempDir();
+  const corpusHash = hashCorpus(cases);
+  const configHash = hashJson(config);
+  const manifest = buildManifest({
+    command: "all",
+    stages,
+    cases,
+    config,
+    configHash,
+    corpusHash,
+    cwd,
+    environment: ENVIRONMENT,
+    now: () => NOW,
+    options: {},
+  });
+  const writer = createEvidenceWriter({ outDir: dir, configHash, corpusHash });
+  writer.writeManifest(manifest);
+
+  const ctx = createContext({
+    cases,
+    config,
+    configHash,
+    corpusHash,
+    cwd,
+    deobfuscateAsync: deobfuscate,
+    testRunner,
+    environment: ENVIRONMENT,
+    manifest,
+    writer,
+    options: { now: () => NOW },
+  });
+
+  const results = await runStages(ctx, stages);
+  return { ctx, results, dir, manifest, configHash, corpusHash };
+}
+
+function checksByName(result, name) {
+  return (result.cases ?? [])
+    .flatMap((testCase) => testCase.checks)
+    .filter((check) => check.name === name);
+}
+
+describe("stable serialization and execution harness", () => {
+  it("normalizes objects and mirrors JSON semantics", () => {
+    expect(stableStringify({ b: 1, a: undefined, c: [undefined, 2] })).toBe('{"b":1,"c":[null,2]}');
+    expect(describeValue({ b: 1, a: 2 })).toBe("{a:2,b:1}");
+    expect(describeValue(-0)).toBe("-0");
+    expect(describeValue(Number.NaN)).toBe("NaN");
+    expect(describeValue(10n)).toBe("10n");
+  });
+
+  it("describes circular values without throwing", () => {
+    const value = { name: "root" };
+    value.self = value;
+    expect(describeValue(value)).toBe('{name:"root",self:[Circular]}');
+  });
+
+  it("captures completion value, console output and timeouts", () => {
+    const ok = execute('console.log("hello", 1 + 1); (function () { return 42; })();');
+    expect(ok.ok).toBe(true);
+    expect(ok.value).toBe("42");
+    expect(ok.logs).toEqual(['log: "hello" 2']);
+
+    const timeout = execute("while (true) {}", { timeoutMs: 20 });
+    expect(timeout.ok).toBe(false);
+    expect(timeout.timedOut).toBe(true);
+  });
+
+  it("describes cross-realm builtins instead of collapsing them to {}", () => {
+    const result = execute(
+      "({ d: new Date(0), m: new Map([['a', 1]]), s: new Set([2]), e: new Error('boom') })",
+    );
+    expect(result.ok).toBe(true);
+    expect(result.value).toContain("Date(1970-01-01T00:00:00.000Z)");
+    expect(result.value).toContain("Map{");
+    expect(result.value).toContain("Set{2}");
+    expect(result.value).toContain("Error(Error:boom)");
+    expect(result.truncated).toBe(false);
+  });
+
+  it("flags truncated comparisons instead of silently comparing prefixes", () => {
+    const result = execute(
+      "(function () { var x = 1; for (var i = 0; i < 10; i++) x = { x: x }; return x; })();",
+      { maxDepth: 3 },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.truncated).toBe(true);
+  });
+});
+
+describe("corpus loading", () => {
+  it("preserves declared expected behavior and capabilities", async () => {
+    const corpus = await loadCorpus({ cwd: process.cwd() });
+    const testCase = corpus.cases.find((entry) => entry.id === "decode-strings/base64-heuristic");
+    expect(testCase.expected).toEqual({ value: '"hello"' });
+    expect(testCase.capabilities.differential).toBe(false);
+  });
+
+  it("filters by case id and rejects unknown ids", async () => {
+    const filtered = await loadCorpus({
+      cwd: process.cwd(),
+      includeTargetBundle: false,
+      only: ["expression/arithmetic"],
+    });
+    expect(filtered.cases.map((entry) => entry.id)).toEqual(["expression/arithmetic"]);
+
+    await expect(
+      loadCorpus({ cwd: process.cwd(), includeTargetBundle: false, only: ["missing"] }),
+    ).rejects.toThrow("Unknown corpus case id");
+  });
+
+  it("loads a JSON corpus and rejects duplicate ids", async () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, "corpus.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        cases: [
+          { id: "a", code: "var a = 1;", options: {}, capabilities: {} },
+          { id: "b", code: "var b = 2;" },
+        ],
+      }),
+    );
+
+    const corpus = await loadCorpus({ file, cwd: dir });
+    expect(corpus.cases).toHaveLength(2);
+
+    fs.writeFileSync(
+      file,
+      JSON.stringify([
+        { id: "dup", code: "1;" },
+        { id: "dup", code: "2;" },
+      ]),
+    );
+    await expect(loadCorpus({ file, cwd: dir })).rejects.toThrow("Duplicate corpus case id");
+  });
+
+  it("hashes cases independently of input order", () => {
+    expect(hashCorpus(CASES)).toBe(hashCorpus([...CASES].reverse()));
+  });
+});
+
+describe("config loading", () => {
+  it("merges defaults and rejects unknown keys", () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, "config.json");
+    fs.writeFileSync(file, JSON.stringify({ strict: false, verify: { differential: false } }));
+
+    const loaded = loadConfig({ file, cwd: dir });
+    expect(loaded.config.strict).toBe(false);
+    expect(loaded.config.verify.differential).toBe(false);
+    expect(loaded.config.detect.baseline.enabled).toBe(true);
+
+    fs.writeFileSync(file, JSON.stringify({ strict: "yes" }));
+    expect(() => loadConfig({ file, cwd: dir })).toThrow("strict must be a boolean");
+
+    fs.writeFileSync(file, JSON.stringify({ unknownKey: true }));
+    expect(() => loadConfig({ file, cwd: dir })).toThrow("Unknown config key");
+  });
+});
+
+describe("detection stage", () => {
+  it("passes a healthy transformation", async () => {
+    const { results } = await runWorkflow({ stages: ["detect"] });
+    expect(results.detect.status).toBe("pass");
+    expect(results.detect.summary.findings.error).toBe(0);
+  });
+
+  it("detects parse errors in output", async () => {
+    const { results } = await runWorkflow({
+      cases: [CASES[0]],
+      deobfuscate: async () => "(",
+      stages: ["detect"],
+    });
+    expect(results.detect.findings.some((entry) => entry.code === "parse-error")).toBe(true);
+    expect(results.detect.status).toBe("fail");
+  });
+
+  it("detects newly introduced eval and directive drift", async () => {
+    const evalRun = await runWorkflow({
+      cases: [{ id: "safe", code: "var a = 1;", options: {}, capabilities: {} }],
+      deobfuscate: async () => "var a = 1; eval('x');",
+      stages: ["detect"],
+    });
+    expect(
+      evalRun.results.detect.findings.some((entry) => entry.code === "direct-eval-drift"),
+    ).toBe(true);
+    expect(
+      evalRun.results.detect.findings.some((entry) => entry.code === "risky-construct-drift"),
+    ).toBe(true);
+
+    const directiveRun = await runWorkflow({
+      cases: [{ id: "safe", code: "var a = 1;", options: {}, capabilities: {} }],
+      deobfuscate: async () => '"use strict"; var a = 1;',
+      stages: ["detect"],
+    });
+    expect(
+      directiveRun.results.detect.findings.some((entry) => entry.code === "directive-drift"),
+    ).toBe(true);
+  });
+
+  it("emits a single baseline-missing finding", async () => {
+    const dir = makeTempDir();
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        detect: {
+          failOnWarnings: true,
+          maxGrowthPercent: 100,
+          baseline: {
+            enabled: true,
+            path: path.join(dir, "missing-baseline.json"),
+            failOnDrift: false,
+          },
+        },
+      }),
+      stages: ["detect"],
+    });
+    const missing = results.detect.findings.filter((entry) => entry.code === "baseline-missing");
+    expect(missing).toHaveLength(1);
+  });
+
+  it("fails on a corrupt baseline document", async () => {
+    const dir = makeTempDir();
+    const baselinePath = path.join(dir, "baseline.json");
+    fs.writeFileSync(baselinePath, "{ not json");
+
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        detect: {
+          failOnWarnings: true,
+          maxGrowthPercent: 100,
+          baseline: { enabled: true, path: baselinePath, failOnDrift: false },
+        },
+      }),
+      stages: ["detect"],
+    });
+
+    expect(results.detect.status).toBe("fail");
+    expect(
+      results.detect.findings.find((entry) => entry.code === "baseline-invalid")?.severity,
+    ).toBe("error");
+  });
+});
+
+describe("verification stage", () => {
+  it("passes real transformations and validates declared divergence", async () => {
+    const { results } = await runWorkflow({ stages: ["verify"] });
+    expect(results.verify.status).toBe("pass");
+    expect(results.verify.semantic.executed).toBe(3);
+    expect(results.verify.semantic.mismatched).toBe(0);
+    expect(results.verify.validation).toEqual({ checked: 1, passed: 1, failed: 0 });
+    expect(
+      checksByName(results.verify, "differential").filter((c) => c.status === "pass"),
+    ).toHaveLength(3);
+    expect(checksByName(results.verify, "expected-behavior")[0].status).toBe("pass");
+  });
+
+  it("fails on semantic drift", async () => {
+    const { results } = await runWorkflow({
+      cases: [CASES[0]],
+      deobfuscate: async () => "(function () { return 999; })();",
+      stages: ["verify"],
+    });
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.semantic.mismatched).toBe(1);
+    expect(checksByName(results.verify, "differential")[0].status).toBe("fail");
+  });
+
+  it("fails on nondeterminism", async () => {
+    let call = 0;
+    const { results } = await runWorkflow({
+      cases: [CASES[0]],
+      deobfuscate: async () => `(function () { return ${++call}; })();`,
+      stages: ["verify"],
+    });
+    expect(results.verify.status).toBe("fail");
+    expect(checksByName(results.verify, "deterministic")[0].status).toBe("fail");
+  });
+
+  it("fails when output is not idempotent", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({ verify: { minDifferentialCases: 1, deterministic: false } }),
+      cases: [CASES[0]],
+      deobfuscate: async (code) => `${code}\n// transformed`,
+      stages: ["verify"],
+    });
+    expect(results.verify.status).toBe("fail");
+    expect(checksByName(results.verify, "idempotent")[0].status).toBe("fail");
+  });
+
+  it("fails when differential coverage is below the threshold", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({ verify: { minDifferentialCases: 2 } }),
+      cases: [CASES[1]],
+      stages: ["verify"],
+    });
+    expect(results.verify.coverage.ok).toBe(false);
+    expect(results.verify.status).toBe("fail");
+  });
+
+  it("fails when expected behavior does not match", async () => {
+    const testCase = { ...CASES[3], expected: { value: '"wrong"' } };
+    const { results } = await runWorkflow({ cases: [testCase], stages: ["verify"] });
+    expect(results.verify.status).toBe("fail");
+    expect(checksByName(results.verify, "expected-behavior")[0].status).toBe("fail");
+  });
+
+  it("fails differential when the comparison is truncated", async () => {
+    const deepCase = {
+      id: "deep/value",
+      kind: "semantic",
+      code: "(function () { var x = 1; for (var i = 0; i < 10; i++) x = { x: x }; return x; })();",
+      options: {},
+      capabilities: {},
+    };
+    const { results } = await runWorkflow({
+      cases: [deepCase],
+      config: makeConfig({ execute: { timeoutMs: 200, maxDepth: 3, maxEntries: 1000 } }),
+      stages: ["verify"],
+    });
+
+    const check = checksByName(results.verify, "differential")[0];
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.semantic.inconclusive).toBe(1);
+    expect(check.status).toBe("fail");
+    expect(check.detail.reason).toBe("comparison-truncated");
+  });
+});
+
+describe("evaluation stage", () => {
+  it("computes metrics and passes relaxed thresholds", async () => {
+    const { results } = await runWorkflow({ stages: ["verify", "evaluate"] });
+    expect(results.evaluate.status).toBe("pass");
+    expect(results.evaluate.summary.total).toBe(CASES.length);
+    expect(results.evaluate.summary.features.hexLiterals.after).toBe(0);
+    expect(results.evaluate.summary.score).not.toBeNull();
+    expect(results.evaluate.summary.thresholds.failed).toBe(0);
+  });
+
+  it("fails when the transformation rate is below threshold", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        evaluate: { thresholds: { ...makeConfig().evaluate.thresholds, minChangedRate: 1 } },
+      }),
+      cases: [CASES[1]],
+      deobfuscate: async (code) => code,
+      stages: ["verify", "evaluate"],
+    });
+    expect(results.evaluate.status).toBe("fail");
+    expect(results.evaluate.thresholds.find((entry) => entry.id === "minChangedRate").status).toBe(
+      "fail",
+    );
+  });
+
+  it("marks semantic thresholds as skipped without verify evidence", async () => {
+    const { results } = await runWorkflow({ stages: ["evaluate"] });
+    expect(results.evaluate.status).toBe("pass");
+    expect(
+      results.evaluate.thresholds.find((entry) => entry.id === "minSemanticPassRate").status,
+    ).toBe("skip");
+  });
+});
+
+describe("test stage", () => {
+  it("passes when the injected runner is green", async () => {
+    const { results } = await runWorkflow({ testRunner: okRunner, stages: ["test"] });
+    expect(results.test.status).toBe("pass");
+    expect(results.test.summary.total).toBe(5);
+  });
+
+  it("fails when too few tests ran", async () => {
+    const emptyRunner = async () => ({
+      status: "pass",
+      summary: {
+        total: 0,
+        passed: 0,
+        failed: 0,
+        pending: 0,
+        todo: 0,
+        files: 0,
+        minTests: 1,
+        success: true,
+      },
+      failedTests: [],
+    });
+    const { results } = await runWorkflow({
+      config: makeConfig({ test: { minTests: 1 } }),
+      testRunner: emptyRunner,
+      stages: ["test"],
+    });
+    expect(results.test.status).toBe("fail");
+    expect(results.test.summary.enoughTests).toBe(false);
+  });
+
+  it("fails when the runner throws", async () => {
+    const { results } = await runWorkflow({
+      testRunner: async () => {
+        throw new Error("runner exploded");
+      },
+      stages: ["test"],
+    });
+    expect(results.test.status).toBe("fail");
+    expect(results.test.error.code).toBe("runner-threw");
+  });
+});
+
+describe("lane taxonomy", () => {
+  it("registers 11 check, 10 test and 6 validate lanes with unique ids", () => {
+    expect(CHECK_LANES).toHaveLength(11);
+    expect(TEST_LANES).toHaveLength(10);
+    expect(VALIDATE_LANES).toHaveLength(6);
+
+    const lanes = [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES];
+    expect(new Set(lanes.map((lane) => lane.id)).size).toBe(lanes.length);
+    expect(CHECK_LANES.every((lane) => lane.category === "check")).toBe(true);
+    expect(TEST_LANES.every((lane) => lane.category === "test")).toBe(true);
+    expect(VALIDATE_LANES.every((lane) => lane.category === "validate")).toBe(true);
+  });
+
+  it("propagates crashes and reports missing lane ids", async () => {
+    const healthy = {
+      id: "test/healthy",
+      label: "healthy",
+      category: "test",
+      run: async () => ({ status: "pass", summary: { ok: true } }),
+    };
+    const crashing = {
+      id: "test/crashing",
+      label: "crashing",
+      category: "test",
+      run: () => {
+        throw new Error("lane exploded");
+      },
+    };
+
+    const run = await runLaneSet(
+      [healthy, crashing],
+      {},
+      {
+        enabled: ["test/healthy", "test/crashing", "test/missing"],
+      },
+    );
+
+    expect(run.summary.passed).toBe(1);
+    expect(run.summary.failed).toBe(1);
+    expect(run.summary.missing).toBe(1);
+    expect(run.lanes.find((lane) => lane.id === "test/crashing").status).toBe("fail");
+    expect(run.lanes.find((lane) => lane.id === "test/crashing").findings[0].code).toBe(
+      "lane-crashed",
+    );
+  });
+
+  it("normalizes a single lane result", async () => {
+    const lane = await runLane(
+      {
+        id: "test/isolated",
+        label: "isolated",
+        category: "test",
+        run: async () => ({ status: "skip", summary: { reason: "not-applicable" } }),
+      },
+      {},
+    );
+    expect(lane.status).toBe("skip");
+    expect(lane.durationMs).toBeGreaterThanOrEqual(0);
+    expect(lane.findings).toEqual([]);
+  });
+});
+
+describe("lane integration", () => {
+  it("runs a check lane through detection and fails on unknown ids", async () => {
+    const healthy = await runWorkflow({
+      config: makeConfig({ check: { enabled: true, lanes: ["check/syntax"] } }),
+      stages: ["detect"],
+    });
+    expect(healthy.results.detect.status).toBe("pass");
+    expect(healthy.results.detect.summary.checks.passed).toBe(1);
+
+    const missing = await runWorkflow({
+      config: makeConfig({ check: { enabled: true, lanes: ["check/not-real"] } }),
+      stages: ["detect"],
+    });
+    expect(missing.results.detect.status).toBe("fail");
+    expect(missing.results.detect.summary.checks.missing).toBe(1);
+  });
+
+  it("runs the boundary test lane through the test stage", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({ test: { lanes: ["test/boundary"] } }),
+      testRunner: okRunner,
+      stages: ["test"],
+    });
+    expect(results.test.status).toBe("pass");
+    expect(results.test.lanes).toHaveLength(1);
+    expect(results.test.lanes[0].id).toBe("test/boundary");
+  });
+
+  it("runs a validation lane through the verify stage", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        validate: {
+          enabled: true,
+          lanes: ["validate/simulation"],
+          simulation: { minExpectedCases: 1 },
+        },
+      }),
+      stages: ["verify"],
+    });
+    expect(results.verify.status).toBe("pass");
+    expect(results.verify.validations).toHaveLength(1);
+    expect(results.verify.validations[0].id).toBe("validate/simulation");
+  });
+
+  it("fails verification on unknown validation lane ids", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({ validate: { enabled: true, lanes: ["validate/not-real"] } }),
+      stages: ["verify"],
+    });
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.summary.validations.missing).toBe(1);
+  });
+});
+
+describe("evidence chain", () => {
+  it("recomputes the recorded chain", async () => {
+    const { ctx, dir } = await runWorkflow({ stages: ["detect", "verify"] });
+    const genesis = genesisHash(ctx);
+    const chain = computeChain(ctx.artifacts, { genesis, order: ["detect", "verify"] });
+    const verify = ctx.artifacts.verify;
+
+    expect(verify.evidence.chainHash).toBe(chain.chainHash);
+    expect(computePayloadHash(verify)).toBe(verify.evidence.payloadHash);
+    expect(fs.existsSync(path.join(dir, "03-verify.json"))).toBe(true);
+  });
+
+  it("changes when a payload is tampered with", async () => {
+    const { ctx } = await runWorkflow({ stages: ["detect"] });
+    const before = computePayloadHash(ctx.artifacts.detect);
+    ctx.artifacts.detect.summary.total += 1;
+    expect(computePayloadHash(ctx.artifacts.detect)).not.toBe(before);
+  });
+});
+
+describe("confirmation stage", () => {
+  it("confirms a complete passing run", async () => {
+    const { results } = await runWorkflow({
+      stages: ["detect", "test", "verify", "evaluate", "confirm"],
+    });
+    expect(results.confirm.status).toBe("pass");
+    expect(results.confirm.summary.checks.failed).toBe(0);
+    expect(results.confirm.summary.requirements.failed).toBe(0);
+    expect(results.confirm.summary.replay.mismatched).toBe(0);
+    expect(results.confirm.requirements.every((entry) => entry.status === "pass")).toBe(true);
+    expect(results.confirm.chain.steps.map((step) => step.stage)).toEqual([
+      "detect",
+      "test",
+      "verify",
+      "evaluate",
+    ]);
+  });
+
+  it("fails on payload tampering", async () => {
+    const { ctx } = await runWorkflow({
+      stages: ["detect", "test", "verify", "evaluate", "confirm"],
+    });
+    ctx.writer = null;
+    ctx.artifacts.verify.summary.total += 1;
+    const result = await runStage("confirm", ctx);
+
+    expect(result.status).toBe("fail");
+    expect(result.checks.find((entry) => entry.name === "payload-integrity").status).toBe("fail");
+  });
+
+  it("fails when an upstream artifact is missing", async () => {
+    const { ctx } = await runWorkflow({
+      stages: ["detect", "test", "verify", "evaluate", "confirm"],
+    });
+    ctx.writer = null;
+    delete ctx.artifacts.evaluate;
+    const result = await runStage("confirm", ctx);
+
+    expect(result.status).toBe("fail");
+    expect(result.checks.find((entry) => entry.name === "evidence-complete").status).toBe("fail");
+  });
+});
+
+describe("acceptance stage", () => {
+  function craftedContext({
+    detectStatus = "pass",
+    errorCount = 0,
+    waivers = [],
+    allowWaivers = true,
+  } = {}) {
+    const dir = makeTempDir();
+    const config = makeConfig({ acceptance: { allowWaivers, waivers } });
+    const corpusHash = hashCorpus(CASES);
+    const configHash = hashJson(config);
+    const manifest = buildManifest({
+      command: "all",
+      stages: STAGE_ORDER,
+      cases: CASES,
+      config,
+      configHash,
+      corpusHash,
+      cwd: process.cwd(),
+      environment: ENVIRONMENT,
+      now: () => NOW,
+      options: {},
+    });
+    const writer = createEvidenceWriter({ outDir: dir, configHash, corpusHash });
+    writer.writeManifest(manifest);
+
+    const ctx = createContext({
+      cases: CASES,
+      config,
+      configHash,
+      corpusHash,
+      cwd: process.cwd(),
+      deobfuscateAsync,
+      testRunner: okRunner,
+      environment: ENVIRONMENT,
+      manifest,
+      writer: null,
+      options: { now: () => NOW },
+    });
+
+    const meta = { schemaVersion: 1, configHash, corpusHash, toolVersion: "test" };
+    const drafts = {
+      detect: {
+        meta,
+        status: detectStatus,
+        findings: errorCount
+          ? [{ id: "x", caseId: "x", code: "parse-error", severity: "error", message: "x" }]
+          : [],
+        summary: { findings: { error: errorCount, warn: 0, info: 0 }, baseline: { drift: 0 } },
+      },
+      test: {
+        meta,
+        status: "pass",
+        summary: { total: 5, passed: 5, failed: 0, minTests: 0 },
+      },
+      verify: {
+        meta,
+        status: "pass",
+        cases: [],
+        summary: { failed: 0, checksByName: {} },
+        semantic: { executed: 2, matched: 2, mismatched: 0, declaredSkips: 0 },
+        validation: { checked: 1, passed: 1, failed: 0 },
+        coverage: { ok: true },
+      },
+      evaluate: {
+        meta,
+        status: "pass",
+        thresholds: [],
+        summary: { thresholds: { passed: 8, failed: 0, skipped: 0 }, errors: 0, score: 100 },
+      },
+      confirm: {
+        meta,
+        status: "pass",
+        requirements: [{ id: "VV-SEM-1", status: "pass" }],
+        summary: {
+          checks: { total: 10, passed: 10, failed: 0 },
+          requirements: { total: 1, passed: 1, failed: 0, notCovered: 0 },
+          replay: { total: 2, matched: 2, mismatched: 0 },
+        },
+      },
+    };
+
+    for (const stage of ["detect", "test", "verify", "evaluate", "confirm"]) {
+      ctx.artifacts[stage] = writer.writeStage(stage, drafts[stage]).result;
+    }
+
+    return ctx;
+  }
+
+  it("accepts a fully green evidence bundle", async () => {
+    const result = await runAccept(craftedContext());
+    expect(result.verdict).toBe("ACCEPTED");
+    expect(result.criteria.every((entry) => entry.status === "pass")).toBe(true);
+  });
+
+  it("rejects a failed criterion", async () => {
+    const result = await runAccept(craftedContext({ detectStatus: "fail", errorCount: 1 }));
+    expect(result.verdict).toBe("REJECTED");
+    expect(result.criteria.find((entry) => entry.id === "detect.clean").status).toBe("fail");
+  });
+
+  it("applies a valid waiver", async () => {
+    const result = await runAccept(
+      craftedContext({
+        detectStatus: "fail",
+        errorCount: 1,
+        waivers: [{ criterion: "detect.clean", reason: "accepted risk", expires: null }],
+      }),
+    );
+    expect(result.verdict).toBe("ACCEPTED");
+    expect(result.criteria.find((entry) => entry.id === "detect.clean").status).toBe("waived");
+  });
+
+  it("ignores an expired waiver", async () => {
+    const result = await runAccept(
+      craftedContext({
+        detectStatus: "fail",
+        errorCount: 1,
+        waivers: [
+          {
+            criterion: "detect.clean",
+            reason: "accepted risk",
+            expires: "2000-01-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    const criterion = result.criteria.find((entry) => entry.id === "detect.clean");
+    expect(result.verdict).toBe("REJECTED");
+    expect(criterion.status).toBe("fail");
+    expect(criterion.waiverExpired).toBe(true);
+  });
+
+  it("ignores waivers when disabled", async () => {
+    const result = await runAccept(
+      craftedContext({
+        detectStatus: "fail",
+        errorCount: 1,
+        allowWaivers: false,
+        waivers: [{ criterion: "detect.clean", reason: "accepted risk", expires: null }],
+      }),
+    );
+    expect(result.verdict).toBe("REJECTED");
+    expect(result.criteria.find((entry) => entry.id === "detect.clean").status).toBe("fail");
+  });
+});
+
+describe("CLI parsing", () => {
+  it("parses the workflow command and options", () => {
+    expect(
+      parseVvArgs([
+        "all",
+        "--corpus",
+        "corpus.json",
+        "--out",
+        "out",
+        "--only",
+        "a,b",
+        "--skip",
+        "test,accept",
+        "--timeout",
+        "50",
+        "--no-strict",
+        "--json",
+        "--force",
+      ]),
+    ).toMatchObject({
+      command: "all",
+      corpus: "corpus.json",
+      out: "out",
+      only: ["a", "b"],
+      skip: ["test", "accept"],
+      timeout: 50,
+      strict: false,
+      json: true,
+      force: true,
+    });
+  });
+
+  it("rejects invalid commands and options", () => {
+    expect(() => parseVvArgs([])).toThrow("Missing command");
+    expect(() => parseVvArgs(["nope"])).toThrow("Unknown command");
+    expect(() => parseVvArgs(["all", "--skip", "nope"])).toThrow("Unknown stage");
+    expect(() => parseVvArgs(["all", "--timeout", "0"])).toThrow("positive integer");
+    expect(() => parseVvArgs(["all", "--wat"])).toThrow("Unknown option");
+  });
+
+  it("returns help without IO", () => {
+    expect(parseVvArgs(["--help"])).toEqual({ help: true });
+  });
+});
+
+describe("CLI end-to-end", () => {
+  function makeIo() {
+    const stdout = [];
+    const stderr = [];
+    return {
+      stdout: { write: (chunk) => stdout.push(chunk) },
+      stderr: { write: (chunk) => stderr.push(chunk) },
+      stdoutText: () => stdout.join(""),
+      stderrText: () => stderr.join(""),
+    };
+  }
+
+  function prepareCwd() {
+    const cwd = makeTempDir("cj-vv-cli-");
+    fs.mkdirSync(path.join(cwd, "tests", "vv"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "tests", "vv", "config.json"),
+      `${JSON.stringify(makeConfig(), null, 2)}\n`,
+    );
+    return cwd;
+  }
+
+  function depsFor(cwd) {
+    return {
+      cwd,
+      environment: ENVIRONMENT,
+      now: () => NOW,
+      testRunner: okRunner,
+      deobfuscateAsync,
+      loadCorpus: async () => ({
+        cases: CASES,
+        source: "test",
+        corpusHash: hashCorpus(CASES),
+      }),
+    };
+  }
+
+  it("runs all stages, writes evidence and reports acceptance", async () => {
+    const cwd = prepareCwd();
+    const outDir = path.join(cwd, "run");
+    const io = makeIo();
+
+    const code = await runVvCli(["all", "--out", outDir, "--json"], io, depsFor(cwd));
+    expect(code).toBe(0);
+
+    const summary = JSON.parse(io.stdoutText());
+    expect(summary.verdict).toBe("ACCEPTED");
+    expect(Object.keys(summary.stages)).toEqual(STAGE_ORDER);
+
+    for (const file of [
+      "01-detect.json",
+      "02-test.json",
+      "03-verify.json",
+      "04-evaluate.json",
+      "05-confirm.json",
+      "06-accept.json",
+      "run-manifest.json",
+      "summary.md",
+    ]) {
+      expect(fs.existsSync(path.join(outDir, file))).toBe(true);
+    }
+
+    const second = makeIo();
+    expect(await runVvCli(["all", "--out", outDir], second, depsFor(cwd))).toBe(2);
+    expect(second.stderrText()).toContain("not empty");
+  });
+
+  it("confirms and accepts an existing evidence directory", async () => {
+    const cwd = prepareCwd();
+    const outDir = path.join(cwd, "run");
+    expect(await runVvCli(["all", "--out", outDir], makeIo(), depsFor(cwd))).toBe(0);
+
+    const acceptIo = makeIo();
+    expect(await runVvCli(["accept", "--out", outDir, "--json"], acceptIo, depsFor(cwd))).toBe(0);
+    expect(JSON.parse(acceptIo.stdoutText()).result.verdict).toBe("ACCEPTED");
+
+    const confirmIo = makeIo();
+    expect(await runVvCli(["confirm", "--out", outDir, "--json"], confirmIo, depsFor(cwd))).toBe(0);
+    expect(JSON.parse(confirmIo.stdoutText()).result.status).toBe("pass");
+  });
+
+  it("rejects tampered evidence", async () => {
+    const cwd = prepareCwd();
+    const outDir = path.join(cwd, "run");
+    expect(await runVvCli(["all", "--out", outDir], makeIo(), depsFor(cwd))).toBe(0);
+
+    const verifyFile = path.join(outDir, "03-verify.json");
+    const verify = JSON.parse(fs.readFileSync(verifyFile, "utf8"));
+    verify.summary.total += 1;
+    fs.writeFileSync(verifyFile, `${JSON.stringify(verify, null, 2)}\n`);
+
+    const io = makeIo();
+    expect(await runVvCli(["confirm", "--out", outDir, "--json"], io, depsFor(cwd))).toBe(1);
+    const result = JSON.parse(io.stdoutText()).result;
+    expect(result.checks.find((entry) => entry.name === "payload-integrity").status).toBe("fail");
+  });
+
+  it("returns a usage error when no evidence exists", async () => {
+    const cwd = prepareCwd();
+    const io = makeIo();
+    expect(await runVvCli(["accept"], io, depsFor(cwd))).toBe(2);
+    expect(io.stderrText()).toContain("no evidence run found");
+  });
+});

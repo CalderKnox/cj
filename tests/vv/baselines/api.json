@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-11-30T16:43:30.177Z",
+  "surfaces": {
+    "library": {
+      "buildPlugins": {
+        "type": "function",
+        "arity": 0
+      },
+      "deobfuscate": {
+        "type": "function",
+        "arity": 1
+      },
+      "deobfuscateAsync": {
+        "type": "function",
+        "arity": 1
+      },
+      "mergeDeclarationAndAssignment": {
+        "type": "function",
+        "arity": 0
+      }
+    },
+    "cli": {
+      "HELP": {
+        "type": "string",
+        "arity": null
+      },
+      "parseArgs": {
+        "type": "function",
+        "arity": 1
+      },
+      "runCli": {
+        "type": "function",
+        "arity": 1
+      }
+    }
+  }
+}

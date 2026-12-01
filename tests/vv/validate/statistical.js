@@ -1,0 +1,118 @@
+import { compareBehavior, executionSnapshot } from "../test-lanes/helpers.js";
+import { generatePrograms } from "../test-lanes/generators.js";
+import { truncate } from "../harness/stable.js";
+
+/**
+ * 概率统计驱动的统计验证：
+ * - seeded 随机程序样本的差分通过率，用 Wilson 95% 置信区间下界裁决；
+ * - 重复变换的输出 hash 稳定性。
+ */
+export const statisticalLane = {
+  id: "validate/statistical",
+  label: "统计验证",
+  category: "validate",
+  async run(ctx) {
+    const { samples, minPassRate, repetitions } = ctx.config.validate.statistical;
+    const seed = (ctx.config.test.fuzz.seed ^ 0x9e3779b9) >>> 0;
+    const programs = generatePrograms({ count: samples, seed });
+    const findings = [];
+    let passed = 0;
+    let failed = 0;
+
+    for (const [index, code] of programs.entries()) {
+      const fresh = await ctx.transforms.fresh(
+        { id: `statistical/${index}`, code, options: {} },
+        code,
+      );
+      if (!fresh.ok) {
+        failed++;
+        findings.push({
+          severity: "error",
+          code: "statistical-transform-error",
+          file: `statistical/${index}`,
+          message: fresh.error.message,
+          evidence: { code: truncate(code, 1000) },
+        });
+        continue;
+      }
+
+      const comparison = compareBehavior(ctx, code, fresh.output, `statistical-${index}.js`);
+      if (comparison.comparable && comparison.matched) {
+        passed++;
+      } else {
+        failed++;
+        findings.push({
+          severity: "error",
+          code: comparison.comparable ? "statistical-mismatch" : "statistical-truncated",
+          file: `statistical/${index}`,
+          message: "统计样本中出现行为不一致",
+          evidence: {
+            code: truncate(code, 1500),
+            original: executionSnapshot(comparison.original),
+            transformed: executionSnapshot(comparison.transformed),
+          },
+        });
+      }
+    }
+
+    const passRate = samples > 0 ? passed / samples : 0;
+    const lowerBound = wilsonLower(passed, samples, 1.96);
+    const intervalOk = lowerBound >= minPassRate;
+
+    const repeatCases = ctx.cases
+      .filter(
+        (testCase) => testCase.capabilities?.differential !== false && !testCase.options?.sandbox,
+      )
+      .slice(0, 3);
+    const unstable = [];
+
+    for (const testCase of repeatCases) {
+      const hashes = new Set();
+      for (let index = 0; index < repetitions; index++) {
+        const fresh = await ctx.transforms.fresh(testCase);
+        hashes.add(fresh.ok ? fresh.outputHash : `error:${fresh.error?.message ?? "unknown"}`);
+      }
+      if (hashes.size !== 1) unstable.push(testCase.id);
+    }
+
+    for (const id of unstable) {
+      findings.push({
+        severity: "error",
+        code: "statistical-unstable-output",
+        file: id,
+        message: `重复 ${repetitions} 次变换的输出 hash 不稳定`,
+      });
+    }
+
+    return {
+      status: failed > 0 || !intervalOk || unstable.length > 0 ? "fail" : "pass",
+      summary: {
+        seed,
+        samples,
+        passed,
+        failed,
+        passRate: roundRatio(passRate),
+        lowerBound: roundRatio(lowerBound),
+        minPassRate,
+        intervalOk,
+        repetitions,
+        stableCases: repeatCases.length - unstable.length,
+        unstableCases: unstable.length,
+      },
+      findings,
+    };
+  },
+};
+
+function wilsonLower(passed, total, z) {
+  if (total === 0) return 0;
+  const p = passed / total;
+  const denominator = 1 + (z * z) / total;
+  const centre = p + (z * z) / (2 * total);
+  const margin = z * Math.sqrt((p * (1 - p) + (z * z) / (4 * total)) / total);
+  return Math.max(0, (centre - margin) / denominator);
+}
+
+function roundRatio(value) {
+  return Math.round(value * 10000) / 10000;
+}
