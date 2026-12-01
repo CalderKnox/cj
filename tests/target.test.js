@@ -1,0 +1,41 @@
+import fs from "node:fs";
+
+import { parse } from "@babel/parser";
+import { describe, expect, it } from "vitest";
+
+import { deobfuscate } from "../src/index.js";
+
+const targetPath = new URL("../target.js", import.meta.url);
+
+describe("integration: target.js", () => {
+  it("merges the hoisted declaration block and still parses", () => {
+    const source = fs.readFileSync(targetPath, "utf8");
+    const output = deobfuscate(source, { filename: "target.js" });
+
+    // 输出必须是合法 JS
+    expect(() =>
+      parse(output, { sourceType: "script", allowReturnOutsideFunction: true }),
+    ).not.toThrow();
+
+    // 原文件顶部是 `var t,r,...;w=!0,g="A$!",...`
+    // 常量折叠后 !0 → true，合并后 w / g 的初始化器进入同一条 var 声明
+    const normalized = output.replace(/\s+/g, " ");
+    expect(normalized).toMatch(/\bvar\b[^;]*\bw = true, g = "A\$!", A = 77, I = "7SK"/);
+
+    // 常量折叠与逻辑短路也应生效
+    expect(normalized).not.toContain("!0");
+
+    // 原来的“裸声明 + 后续逗号赋值”形态不应再出现
+    expect(normalized).not.toMatch(
+      /var t, r, i, o, e, u, f, c, a, v, s, d, h, l, w, g, A, I, p, Q, M, y, E, b, S, C; w = !0/,
+    );
+  });
+
+  it("is idempotent", () => {
+    const source = fs.readFileSync(targetPath, "utf8");
+    const once = deobfuscate(source);
+    const twice = deobfuscate(once);
+
+    expect(twice).toBe(once);
+  });
+});

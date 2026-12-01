@@ -1,0 +1,258 @@
+import vm from "node:vm";
+
+import { describe, expect, it } from "vitest";
+
+import { deobfuscate } from "../src/index.js";
+
+function normalize(code) {
+  return code.replace(/\s+/g, " ").trim();
+}
+
+function transform(code, options) {
+  return normalize(deobfuscate(code, options));
+}
+
+function execute(code) {
+  try {
+    return { ok: true, value: vm.runInNewContext(code) };
+  } catch (error) {
+    return { ok: false, error: error.name };
+  }
+}
+
+describe("constant folding", () => {
+  it("folds arithmetic, shifts, bitwise and exponentiation", () => {
+    expect(transform("var a = 0x10 * 2, b = 1 << 4, c = 2 ** 3, d = 12 & 10;")).toBe(
+      "var a = 32, b = 16, c = 8, d = 8;",
+    );
+  });
+
+  it("folds logical literals", () => {
+    expect(transform('var a = !0, b = !1, c = !"", d = !"x";')).toBe(
+      "var a = true, b = false, c = true, d = false;",
+    );
+  });
+
+  it("folds string concatenation", () => {
+    expect(transform('var a = "he" + "llo";')).toBe('var a = "hello";');
+  });
+
+  it("folds ternary, comma and comparisons", () => {
+    expect(transform("var a = true ? 1 : 2, b = (1, 2, 3), c = 1 < 2;")).toBe(
+      "var a = 1, b = 3, c = true;",
+    );
+  });
+
+  it("simplifies short-circuit expressions", () => {
+    expect(transform("var a = false && f(), b = true || f(), c = null ?? 1;")).toBe(
+      "var a = false, b = true, c = 1;",
+    );
+    expect(transform('var a = true && f(), b = 0 || "x";')).toBe('var a = f(), b = "x";');
+  });
+
+  it("folds bigint, negative numbers and typeof", () => {
+    expect(transform("var a = 1n + 2n, b = -(1 + 2), c = typeof 1;")).toBe(
+      'var a = 3n, b = -3, c = "number";',
+    );
+  });
+
+  it("does not fold identifiers or calls", () => {
+    expect(transform("var a = x + 1, b = f() + 1;")).toBe("var a = x + 1, b = f() + 1;");
+  });
+
+  it("does not fold expressions that would need NaN/Infinity identifiers", () => {
+    expect(transform("var a = 1 / 0, b = 0 / 0;")).toBe("var a = 1 / 0, b = 0 / 0;");
+  });
+});
+
+describe("literal normalization", () => {
+  it("normalizes radix and numeric separators", () => {
+    expect(transform("var a = 0x1F, b = 0b1010, c = 0o17, d = 1_000;")).toBe(
+      "var a = 31, b = 10, c = 15, d = 1000;",
+    );
+  });
+
+  it("decodes string escapes", () => {
+    expect(transform('var a = "\\x41\\u0042", b = "\\n";')).toBe('var a = "AB", b = "\\n";');
+  });
+});
+
+describe("directive safety", () => {
+  it("keeps a real use-strict directive and its semantics", () => {
+    const output = deobfuscate('"use strict"; var a = 0x10; undeclaredStrict = 1;');
+    expect(normalize(output)).toMatch(/^"use strict"; var a = 16;/);
+    expect(execute(output)).toEqual({ ok: false, error: "ReferenceError" });
+  });
+
+  it("does not turn an escaped not-a-directive into use strict", () => {
+    const code = '"use\\x20strict"; undeclaredFromEscape = 1;';
+    const output = deobfuscate(code);
+
+    expect(output).toContain("\\x20strict");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not fold a concatenation into a directive", () => {
+    const code = '"use " + "str" + "ict"; undeclaredFromFold = 1;';
+    const output = deobfuscate(code);
+
+    expect(normalize(output).startsWith('"use strict"')).toBe(false);
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("protects parenthesized strings in prologue position", () => {
+    const code = '("use strict"); undeclaredFromParen = 1;';
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toMatch(/^0, "use strict";/);
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not fold array/string lookups into a directive", () => {
+    const code = '["use strict"][0]; undeclaredFromLookup = 1;';
+    const output = deobfuscate(code);
+
+    expect(normalize(output).startsWith('"use strict"')).toBe(false);
+    expect(execute(output)).toEqual(execute(code));
+  });
+});
+
+describe("template literals", () => {
+  it("folds static templates", () => {
+    expect(transform("var a = `hello`, b = `a${1}b`;")).toBe('var a = "hello", b = "a1b";');
+  });
+
+  it("keeps templates with dynamic expressions", () => {
+    expect(transform("var a = `a${x}b`;")).toBe("var a = `a${x}b`;");
+  });
+});
+
+describe("global decoder calls", () => {
+  it("folds atob / URI / fromCharCode", () => {
+    expect(
+      transform(
+        'var a = atob("aGVsbG8="), b = decodeURIComponent("%41"), c = String.fromCharCode(65, 66);',
+      ),
+    ).toBe('var a = "hello", b = "A", c = "AB";');
+  });
+
+  it("does not fold shadowed globals", () => {
+    expect(transform('function f(atob) { return atob("aGVsbG8="); }')).toBe(
+      'function f(atob) { return atob("aGVsbG8="); }',
+    );
+  });
+
+  it("does not fold reassigned globals", () => {
+    expect(transform('atob = function (s) { return s; }; var a = atob("aGVsbG8=");')).toBe(
+      'atob = function (s) { return s; }; var a = atob("aGVsbG8=");',
+    );
+  });
+
+  it("does not fold when direct eval exists", () => {
+    expect(transform('eval("1"); var a = atob("aGVsbG8=");')).toBe(
+      'eval("1"); var a = atob("aGVsbG8=");',
+    );
+  });
+
+  it("does not fold non-constant arguments", () => {
+    expect(transform("var a = decodeURIComponent(x);")).toBe("var a = decodeURIComponent(x);");
+  });
+});
+
+describe("member access resolution", () => {
+  it("resolves own properties of object literals", () => {
+    expect(transform('var a = ({"a": 1})["a"], b = ({a: 2}).a, c = ({0: "z"})[0];')).toBe(
+      'var a = 1, b = 2, c = "z";',
+    );
+  });
+
+  it("uses the last duplicate property", () => {
+    expect(transform('var a = ({a: 1, a: 2})["a"];')).toBe("var a = 2;");
+  });
+
+  it("resolves array / string own properties", () => {
+    expect(transform('var a = [1, 2].length, b = ["x"][0], c = "abc".length, d = "abc"[1];')).toBe(
+      'var a = 2, b = "x", c = 3, d = "b";',
+    );
+  });
+
+  it("does not resolve inherited or missing properties", () => {
+    const output = transform(
+      'var a = ({}).toString, b = [1, 2]["map"], c = ({"__proto__": {x: 1}})["x"];',
+    );
+    expect(output).not.toContain("undefined");
+    expect(output).toContain("toString");
+    expect(output).toContain("map");
+  });
+
+  it("does not resolve accessors or spread objects", () => {
+    const output = transform('var a = ({get x() { return 1; }})["x"], b = ({...y})["x"];');
+    expect(output).toContain("get x");
+    expect(output).toContain("...y");
+  });
+
+  it("does not resolve out-of-bounds indices", () => {
+    expect(transform("var a = [1, 2][5];")).toBe("var a = [1, 2][5];");
+  });
+
+  it("does not resolve write targets", () => {
+    const output = transform('({a: 1})["a"] = 2;');
+    expect(output).not.toContain("1 = 2");
+  });
+
+  it("converts string computed keys to dot access", () => {
+    expect(transform('var a = obj["foo"], b = obj["foo-bar"], c = obj["default"];')).toBe(
+      'var a = obj.foo, b = obj["foo-bar"], c = obj.default;',
+    );
+  });
+});
+
+describe("regexp literal", () => {
+  it("converts RegExp constructors with literal arguments", () => {
+    expect(transform('var a = new RegExp("\\\\d+", "g"), b = RegExp("a");')).toBe(
+      "var a = /\\d+/g, b = /a/;",
+    );
+  });
+
+  it("keeps patterns that cannot be printed as a literal", () => {
+    expect(transform('var a = new RegExp("a/b");')).toBe('var a = new RegExp("a/b");');
+    expect(transform('var a = new RegExp("");')).toBe('var a = new RegExp("");');
+  });
+
+  it("keeps dynamic or shadowed RegExp", () => {
+    expect(transform("var a = new RegExp(pattern);")).toBe("var a = new RegExp(pattern);");
+    expect(transform('function f(RegExp) { return new RegExp("a"); }')).toBe(
+      'function f(RegExp) { return new RegExp("a"); }',
+    );
+  });
+});
+
+describe("heuristic string decoding", () => {
+  it("is disabled by default", () => {
+    expect(transform('var a = "aGVsbG8=";')).toBe('var a = "aGVsbG8=";');
+  });
+
+  it("decodes base64 / URL / HTML entities when enabled", () => {
+    expect(
+      transform('var a = "aGVsbG8=", b = "a%20b", c = "a&amp;b";', {
+        decodeStrings: true,
+      }),
+    ).toBe('var a = "hello", b = "a b", c = "a&b";');
+  });
+
+  it("supports base64url and numeric HTML entities", () => {
+    expect(
+      transform('var a = "aGVsbG8_", b = "&#65;&#x42;";', {
+        decodeStrings: true,
+      }),
+    ).toBe('var a = "hello?", b = "AB";');
+  });
+
+  it("does not touch module specifiers or require paths", () => {
+    expect(transform('import "aGVsbG8=";', { sourceType: "module", decodeStrings: true })).toBe(
+      'import "aGVsbG8=";',
+    );
+
+    expect(transform('require("aGVsbG8=");', { decodeStrings: true })).toBe('require("aGVsbG8=");');
+  });
+});
