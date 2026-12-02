@@ -91,6 +91,6 @@ const deferredRules = {
 export default defineConfig({
   env: core.env,
   extends: [core],
-  ignorePatterns: core.ignorePatterns,
+  ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
   rules: deferredRules,
 });
