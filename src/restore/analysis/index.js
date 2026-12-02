@@ -11,6 +11,8 @@ import { executeSymbolically } from "./symbolic.js";
 import { analyzeTaint, createTaintSpec, summarizeTaint } from "./taint.js";
 import { buildCallGraph } from "./callgraph.js";
 import { crossValidateBranches } from "./cross-validate.js";
+import { crossValidateDynamic, normalizeDynamicObservations, sourceHash } from "./dynamic.js";
+import { executeConcolically } from "./symbolic-concolic.js";
 import { ANALYSIS_LAYERS } from "./taxonomy.js";
 import { createAnalysisSummary, sortFindings, toSerializable, uniqueSorted } from "./report.js";
 
@@ -33,6 +35,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
   maxSteps: 5000,
   maxLoopIterations: 3,
   maxCalls: 10000,
+  maxDynamicEvents: 20000,
 });
 
 /**
@@ -50,6 +53,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
  *   parserPlugins?: string[],
  *   filename?: string,
  *   taint?: object,
+ *   dynamic?: object,
  * }} [options]
  * @returns {{
  *   schemaVersion: number,
@@ -64,6 +68,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
  *   symbolic: object | null,
  *   taint: object | null,
  *   hybrid: object | null,
+ *   dynamic: object | null,
  *   findings: object[],
  *   limitations: string[],
  *   complete: boolean,
@@ -74,7 +79,13 @@ export const DEFAULT_BUDGETS = Object.freeze({
  */
 export function analyzeProgram(input, options = {}) {
   const resolved = resolveProgram(input, options);
-  const analyses = normalizeAnalyses(options.analyses);
+  const selection = normalizeAnalyses(options.analyses);
+  const dynamicProvided = options.dynamic != null;
+  let analyses = selection.ids;
+  if (dynamicProvided && !analyses.includes("dynamic")) {
+    analyses = ANALYSIS_IDS.filter((id) => id === "dynamic" || analyses.includes(id));
+  }
+  const dynamicRequested = selection.dynamicRequested || dynamicProvided;
   const budgets = normalizeBudgets(options.budgets);
   const errors = [];
 
@@ -116,6 +127,7 @@ export function analyzeProgram(input, options = {}) {
     limitations,
   } = runFunctionAnalyses(programCFG, analyses, { referencesById, nodeOwners, budgets, errors });
   const taintFunctions = [];
+  let rawTaintFindings = [];
 
   if (analyses.includes("taint")) {
     // 污点分析按程序级运行一次：call graph 已覆盖所有函数，逐个函数重复调用
@@ -129,6 +141,7 @@ export function analyzeProgram(input, options = {}) {
       }),
     );
     if (result) {
+      rawTaintFindings = result.findings;
       const layerFindings = result.findings.map((entry) =>
         enrichFinding(entry, "taint", program, nodeOwners),
       );
@@ -156,6 +169,40 @@ export function analyzeProgram(input, options = {}) {
     limitations.push(...hybrid.limitations);
   }
 
+  // 动态证据层：只消费调用方注入的运行时观察，自身不执行输入。没有观察时
+  // 不默认运行（保持既有报告与检测基线不变）；显式请求或提供观察时才出现。
+  let dynamicReport = null;
+  if (dynamicProvided) {
+    const normalized = normalizeDynamicObservations(
+      options.dynamic,
+      { maxDynamicEvents: budgets.maxDynamicEvents },
+      { sourceHash: resolved.sourceHash },
+    );
+    const concolicResults = runConcolicAnalyses(programCFG, normalized, budgets, errors);
+    dynamicReport = runSafely("dynamic", errors, () =>
+      crossValidateDynamic({
+        functions: programCFG.functions,
+        abstractResults,
+        symbolicResults,
+        taintFindings: rawTaintFindings,
+        concolicResults,
+        observations: normalized,
+        sourceHash: resolved.sourceHash,
+        budgets,
+      }),
+    );
+    if (dynamicReport) {
+      findings.push(...dynamicReport.findings);
+      limitations.push(...dynamicReport.limitations);
+    } else {
+      dynamicReport = emptyDynamicReport("dynamic-failed");
+      limitations.push("dynamic-failed");
+    }
+  } else if (dynamicRequested) {
+    dynamicReport = emptyDynamicReport("dynamic-no-observations");
+    limitations.push("dynamic-no-observations");
+  }
+
   const mergedFindings = sortFindings(findings);
   const mergedLimitations = uniqueSorted(limitations);
   const analysisComplete =
@@ -166,8 +213,10 @@ export function analyzeProgram(input, options = {}) {
       symbolicFunctions,
       taintFunctions,
       callgraph,
+      dynamic: dynamicReport,
     }) &&
-    (hybrid == null || hybrid.complete);
+    (hybrid == null || hybrid.complete) &&
+    (!dynamicRequested || dynamicReport?.complete === true);
 
   const report = {
     schemaVersion: 1,
@@ -238,6 +287,7 @@ export function analyzeProgram(input, options = {}) {
           limitations: hybrid.limitations,
         }
       : null,
+    dynamic: dynamicRequested ? dynamicReport : null,
     findings: mergedFindings,
     limitations: mergedLimitations,
     complete: analysisComplete,
@@ -298,6 +348,7 @@ function runFunctionAnalyses(programCFG, analyses, context) {
       const result = runSafely("abstract", errors, () =>
         runAbstractInterpretation(cfg, {
           references,
+          table: references?.table,
           maxIterations: budgets.maxIterations,
         }),
       );
@@ -368,11 +419,21 @@ function resolveProgram(input, options) {
       allowReturnOutsideFunction: true,
     });
     const programPath = findProgramPath(ast);
-    return { ast, programPath, sourceType: ast.program?.sourceType ?? null };
+    return {
+      ast,
+      programPath,
+      sourceType: ast.program?.sourceType ?? null,
+      sourceHash: sourceHash(input),
+    };
   }
 
   if (input?.isProgram?.()) {
-    return { ast: input.node, programPath: input, sourceType: input.node.sourceType };
+    return {
+      ast: input.node,
+      programPath: input,
+      sourceType: input.node.sourceType,
+      sourceHash: options.sourceHash ?? null,
+    };
   }
 
   if (input?.type === "File") {
@@ -380,12 +441,18 @@ function resolveProgram(input, options) {
       ast: input,
       programPath: findProgramPath(input),
       sourceType: input.program?.sourceType ?? null,
+      sourceHash: options.sourceHash ?? null,
     };
   }
 
   if (input?.type === "Program") {
     const file = t.file(input);
-    return { ast: file, programPath: findProgramPath(file), sourceType: input.sourceType };
+    return {
+      ast: file,
+      programPath: findProgramPath(file),
+      sourceType: input.sourceType,
+      sourceHash: options.sourceHash ?? null,
+    };
   }
 
   throw new TypeError("analyzeProgram() expects source code or a Babel File / Program AST");
@@ -405,7 +472,11 @@ function findProgramPath(ast) {
 
 function normalizeAnalyses(value) {
   const defaults = ANALYSIS_IDS;
-  if (value == null) return [...defaults];
+  // 动态层依赖外部注入的运行时观察；没有观察时默认不运行，避免把“没执行”
+  // 误报成一层空结果。
+  if (value == null) {
+    return { ids: defaults.filter((id) => id !== "dynamic"), dynamicRequested: false };
+  }
 
   if (Array.isArray(value)) {
     const requested = new Set(value);
@@ -414,7 +485,10 @@ function normalizeAnalyses(value) {
         throw new Error(`unknown analysis: ${id} (expected ${defaults.join(", ")})`);
       }
     }
-    return defaults.filter((id) => requested.has(id));
+    return {
+      ids: defaults.filter((id) => requested.has(id)),
+      dynamicRequested: requested.has("dynamic"),
+    };
   }
 
   if (typeof value === "object") {
@@ -425,7 +499,10 @@ function normalizeAnalyses(value) {
       }
       if (enabled) requested.add(id);
     }
-    return defaults.filter((id) => requested.has(id));
+    return {
+      ids: defaults.filter((id) => requested.has(id)),
+      dynamicRequested: requested.has("dynamic"),
+    };
   }
 
   throw new Error("analyses must be an array or an object of booleans");
@@ -539,10 +616,78 @@ function requestedComplete(analyses, results) {
   if (analyses.includes("abstract") && !allComplete(results.abstractFunctions)) return false;
   if (analyses.includes("symbolic") && !allComplete(results.symbolicFunctions)) return false;
   if (analyses.includes("taint") && !allComplete(results.taintFunctions)) return false;
+  if (analyses.includes("dynamic") && results.dynamic?.complete !== true) return false;
   if ((analyses.includes("callgraph") || analyses.includes("taint")) && results.callgraph) {
     if (results.callgraph.complete === false) return false;
   }
   return true;
+}
+
+/**
+ * 用观察到的具体输入运行 concolic 路径预测。
+ *
+ * 只对显式提供了输入的 Program / 函数运行；没有输入时不产生证据，避免把
+ * “没有具体值”误当作“已经验证”。
+ */
+function runConcolicAnalyses(programCFG, observations, budgets, errors) {
+  const results = new Map();
+  const inputs = observations?.inputs;
+  if (!inputs) return results;
+
+  if (Object.keys(inputs.globals ?? {}).length > 0) {
+    const result = runSafely("concolic", errors, () =>
+      executeConcolically(programCFG.program, {
+        inputs: { globals: inputs.globals },
+        budgets,
+      }),
+    );
+    if (result) results.set(programCFG.program.id, result);
+  }
+
+  for (const cfg of programCFG.functions) {
+    if (cfg.kind !== "function") continue;
+    const entry =
+      inputs.functions?.[String(cfg.id)] ??
+      inputs.functions?.[cfg.id] ??
+      (cfg.name ? inputs.functions?.[cfg.name] : undefined);
+    if (!entry) continue;
+    const args = Array.isArray(entry) ? entry : entry?.args;
+    if (!Array.isArray(args)) continue;
+    const result = runSafely("concolic", errors, () =>
+      executeConcolically(cfg, { inputs: { args }, budgets }),
+    );
+    if (result) results.set(cfg.id, result);
+  }
+
+  return results;
+}
+
+function emptyDynamicReport(limitation) {
+  return {
+    schemaVersion: 1,
+    observations: null,
+    functions: [],
+    coverage: { tests: 0, observed: 0, ratio: 0 },
+    compared: 0,
+    confirmed: 0,
+    refined: 0,
+    contradicted: 0,
+    unmatched: 0,
+    ambiguous: 0,
+    contradictions: [],
+    taint: { corroborated: 0, dynamicOnly: 0, unobservedStatic: 0, findings: [] },
+    concolic: {
+      functions: [],
+      matched: 0,
+      disagreements: 0,
+      incomplete: 0,
+      findings: [],
+      limitations: [],
+    },
+    findings: [],
+    limitations: [limitation],
+    complete: false,
+  };
 }
 
 function safeSpec(options) {
@@ -570,3 +715,5 @@ export { buildProgramCFG, buildCallGraph, buildDataFlow, createTaintSpec, summar
 
 export { ANALYSIS_LAYERS, validateAnalysisLayers } from "./taxonomy.js";
 export { createAnalysisSummary, sortFindings, toSerializable } from "./report.js";
+export { crossValidateDynamic, normalizeDynamicObservations, sourceHash } from "./dynamic.js";
+export { executeConcolically } from "./symbolic-concolic.js";

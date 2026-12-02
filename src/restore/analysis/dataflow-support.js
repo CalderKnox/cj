@@ -14,6 +14,7 @@ import * as t from "@babel/types";
  *   defKind: string,
  *   kind: "declaration" | "assignment" | "update" | "param" | "var-hoist" | "function-hoist" | "import" | "catch",
  *   operator: string | null,
+ *   field: boolean,
  *   loc: object | null,
  * }} DefinitionSite
  *
@@ -66,6 +67,7 @@ export function declarationSite(record) {
     defKind: record.defKind,
     kind: DIRECT_DEFINITION_KINDS.has(record.defKind) ? record.defKind : "declaration",
     operator: null,
+    field: false,
     loc: record.loc ?? null,
   };
 }
@@ -88,6 +90,8 @@ export function writeSite(record, id) {
     defKind: kind,
     kind,
     operator: record.operator ?? null,
+    // 字段写入不等于根绑定的重新定义；不能 kill 根绑定的到达定义。
+    field: Boolean(record.field),
     loc: record.loc ?? null,
   };
 }
@@ -136,8 +140,8 @@ export function groupDefinitions(definitions) {
  * @returns {Set<string>}
  */
 export function transferReaching(nodeId, state, groups) {
-  const generated = groups.byNode.get(nodeId);
-  if (!generated || generated.length === 0) return state;
+  const generated = (groups.byNode.get(nodeId) ?? []).filter((definition) => !definition.field);
+  if (generated.length === 0) return state;
 
   const genKeys = new Set(generated.map((definition) => definition.bindingKey));
   const next = new Set();

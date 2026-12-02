@@ -16,6 +16,7 @@ import {
   lookupRead,
   markPropagated,
   makeSource,
+  overrideKey,
   stateEqual,
   writePath,
 } from "./taint-state.js";
@@ -192,7 +193,13 @@ function evalCall(path, state, ctx) {
   );
   result = joinInfo(result, argumentTaint);
 
-  const override = ctx.callOverrides?.get(ctx.currentNodeId);
+  // 方法调用可能把 receiver 上的污点带到返回值：`cookie.trim()`、`arr.join()`。
+  const receiver = evalReceiver(path.get("callee"), state, ctx);
+  if (receiver.sources.size > 0 || receiver.unknown) {
+    result = joinInfo(result, markPropagated(receiver, ctx.currentNodeId, "<receiver>"));
+  }
+
+  const override = ctx.callOverrides?.get(overrideKey(ctx.cfg, ctx.currentNodeId));
   if (override) {
     result = joinInfo(result, markPropagated(override, ctx.currentNodeId, "<return>"));
   }
@@ -201,6 +208,15 @@ function evalCall(path, state, ctx) {
     result = { ...result, unknown: true, sanitized: false };
   }
   return result;
+}
+
+function evalReceiver(calleePath, state, ctx) {
+  const node = calleePath?.node;
+  if (!node) return emptyInfo();
+  if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
+    return evalExpr(calleePath.get("object"), state, ctx);
+  }
+  return emptyInfo();
 }
 
 function evalAssignment(path, state, ctx) {
@@ -399,11 +415,13 @@ function solveCfg(cfg, ctx, entryState, maxIterations) {
   const worklist = [...nodeIds].sort((left, right) => left - right);
   const queued = new Set(worklist);
   const limit = maxIterations ?? nodeIds.length * 20 + 100;
+  // 读指针代替 `shift()`，避免大 CFG 上的 O(n²) 队列搬移。
+  let head = 0;
   let iterations = 0;
   let converged = false;
 
-  while (worklist.length > 0 && iterations < limit) {
-    const id = worklist.shift();
+  while (head < worklist.length && iterations < limit) {
+    const id = worklist[head++];
     queued.delete(id);
     iterations += 1;
 
@@ -432,6 +450,6 @@ function solveCfg(cfg, ctx, entryState, maxIterations) {
     }
   }
 
-  if (worklist.length === 0) converged = true;
+  if (head >= worklist.length) converged = true;
   return { inStates, outStates, iterations, converged };
 }

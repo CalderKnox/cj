@@ -121,6 +121,7 @@ export function nodeContext(node, table, options) {
     table,
     options,
     path,
+    capturedKeys: options?.capturedKeys ?? null,
     resolveKey: makeResolver(path, table),
     keyFor: (name) => bindingKeyFor(path, name, table),
   };

@@ -37,7 +37,9 @@ Options:
       --clean               One-stop fail-closed clean (default; explicit form)
       --analyze             Static analysis only: write a JSON model report
       --analyses <list>     Comma-separated analyses for --analyze
-                            (${ANALYSIS_IDS.join(", ")}; default: all)
+                            (${ANALYSIS_IDS.join(", ")}; default: all static)
+      --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
+                            cross-validation (--analyze only; never executes input)
       --replays <n>         Replay count per side for --restore/--clean (default 2)
       --audit <file>        Write the restore/rebuild/clean audit manifest
       --no-strict           Keep a rebuild/restore that failed verification (audited)
@@ -120,6 +122,10 @@ export function parseArgs(argv) {
         options.analyses = parseAnalysisList(argv, ++i, arg);
         break;
 
+      case "--dynamic":
+        options.dynamicFile = requireValue(argv, ++i, arg, "a JSON file path");
+        break;
+
       case "--deobfuscate":
         options.deobfuscate = true;
         break;
@@ -199,6 +205,7 @@ function parseAnalysisList(argv, index, option) {
 function validateAnalyzeOptions(options) {
   if (!options.analyze) {
     if (options.analyses) throw new Error("--analyses requires --analyze");
+    if (options.dynamicFile) throw new Error("--dynamic requires --analyze");
     return;
   }
 
@@ -299,12 +306,26 @@ export async function runCli(argv, io = {}) {
  * 置信度，不是 CLI 失败，因此仍返回 0，除非解析或分析本身抛错。
  */
 function runAnalyzeCli(code, output, options, io) {
+  let dynamic;
+  if (options.dynamicFile) {
+    try {
+      dynamic = JSON.parse(readTextFile(options.dynamicFile));
+      if (!dynamic || typeof dynamic !== "object" || Array.isArray(dynamic)) {
+        throw new Error("observations must be a JSON object");
+      }
+    } catch (error) {
+      io.stderr.write(`cj: cannot read ${options.dynamicFile}: ${error.message}\n`);
+      return 1;
+    }
+  }
+
   let report;
   try {
     report = analyzeProgram(code, {
       analyses: options.analyses,
       sourceType: options.sourceType ?? "unambiguous",
       parserPlugins: options.parserPlugins,
+      dynamic,
     });
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);

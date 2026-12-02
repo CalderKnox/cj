@@ -1,7 +1,6 @@
 import {
   constantOf,
   isConstraintTerm,
-  isSameTerm,
   isStringConstant,
   isTypeofOperator,
   stableScalar,
@@ -51,8 +50,6 @@ const RELATIONS = Object.freeze({
   gte: (left, right) => left >= right,
 });
 
-const SAME_TERM_RELATIONS = Object.freeze({ lt: false, lte: true, gt: false, gte: true });
-
 function checkConstraint(constraint, facts) {
   if (!constraint || !constraint.left) return "unknown";
   switch (constraint.kind) {
@@ -64,6 +61,10 @@ function checkConstraint(constraint, facts) {
       return checkEquality(constraint.left, constraint.right, false, facts);
     case "neq":
       return checkEquality(constraint.left, constraint.right, true, facts);
+    case "looseEq":
+      return checkLooseEquality(constraint.left, constraint.right, false);
+    case "looseNeq":
+      return checkLooseEquality(constraint.left, constraint.right, true);
     case "lt":
     case "lte":
     case "gt":
@@ -98,7 +99,8 @@ function checkEquality(left, right, negate, facts) {
   const leftConstant = constantOf(left);
   const rightConstant = constantOf(right);
   if (leftConstant.ok && rightConstant.ok) {
-    const equal = Object.is(leftConstant.value, rightConstant.value);
+    // 严格相等：NaN !== NaN，-0 === 0。Object.is 会把两种情况都判错。
+    const equal = leftConstant.value === rightConstant.value;
     return equal !== negate ? "sat" : "unsat";
   }
   if (isTypeofOperator(left) && isStringConstant(right))
@@ -110,21 +112,35 @@ function checkEquality(left, right, negate, facts) {
     const value = leftConstant.ok ? leftConstant.value : rightConstant.value;
     return checkTermEquality(term, value, negate, facts);
   }
-  if (isSameTerm(left, right)) return negate ? "unsat" : "sat";
+  // 同一项也不能推出 x === x / x !== x：x 可能是 NaN；统一返回 unknown。
   return "unknown";
+}
+
+/**
+ * 宽松相等（`==` / `!=`）。只在两侧都是常量时精确判定；含有符号 / 算子时
+ * 不做事实记录，因为 `==` 不是等价关系（x==1 与 x=="1" 可以同时成立）。
+ */
+function checkLooseEquality(left, right, negate) {
+  if (!left || !right) return "unknown";
+  const leftConstant = constantOf(left);
+  const rightConstant = constantOf(right);
+  if (!leftConstant.ok || !rightConstant.ok) return "unknown";
+  // eslint-disable-next-line eqeqeq
+  const equal = leftConstant.value == rightConstant.value;
+  return equal !== negate ? "sat" : "unsat";
 }
 
 function checkTermEquality(term, value, negate, facts) {
   if (!isConstraintTerm(term)) return "unknown";
   const key = termKey(term);
   if (negate) {
-    if (facts.eq.has(key) && Object.is(facts.eq.get(key), value)) return "unsat";
+    if (facts.eq.has(key) && facts.eq.get(key) === value) return "unsat";
     const set = facts.neq.get(key) ?? new Set();
     set.add(stableScalar(value));
     facts.neq.set(key, set);
     return "sat";
   }
-  if (facts.eq.has(key) && !Object.is(facts.eq.get(key), value)) return "unsat";
+  if (facts.eq.has(key) && facts.eq.get(key) !== value) return "unsat";
   if ((facts.neq.get(key) ?? new Set()).has(stableScalar(value))) return "unsat";
   facts.eq.set(key, value);
   return checkConstantFits(key, value, facts);
@@ -179,7 +195,8 @@ function checkRelational(kind, left, right, facts) {
     return RELATIONS[kind](leftConstant.value, rightConstant.value) ? "sat" : "unsat";
   }
   if (!leftConstant.ok && !rightConstant.ok) {
-    if (isSameTerm(left, right)) return SAME_TERM_RELATIONS[kind] ? "sat" : "unsat";
+    // 同一项的关系比较也不能判定：分支的“else”是用反向比较建模的，而
+    // NaN 让 `!(x < y)` 与 `x >= y` 不再等价。保守返回 unknown。
     return "unknown";
   }
   if (rightConstant.ok && isConstraintTerm(left)) {

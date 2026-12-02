@@ -154,6 +154,96 @@ describe("branch feasibility and findings", () => {
   });
 });
 
+describe("call boundaries and closure writes", () => {
+  it("invalidates a binding that a nested function writes before a call", () => {
+    const { cfg, result } = analyze(
+      `function f() {
+        let x = 1;
+        function mutate() { x = 2; }
+        mutate();
+        if (x === 1) { let y = 1; }
+      }`,
+      { name: "f" },
+    );
+    const test = cfg.nodes.find((node) => node.kind === "test");
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+  });
+
+  it("keeps precision when a nested function only reads the binding", () => {
+    const { cfg, result } = analyze(
+      `function f() {
+        let x = 1;
+        function read() { return x; }
+        read();
+        if (x === 1) { let y = 1; }
+      }`,
+      { name: "f" },
+    );
+    const test = cfg.nodes.find((node) => node.kind === "test");
+
+    expect(result.branchFeasibility.get(test.id)).toBe("true");
+  });
+});
+
+describe("weak updates, exceptions and kind compatibility", () => {
+  it("applies assignments inside && as weak updates", () => {
+    const { cfg, result } = analyze(
+      "function f(c) { let x = 0; c && (x = 5); if (x === 0) { let y = 1; } }",
+      { name: "f" },
+    );
+    const test = cfg.nodes.find((node) => node.kind === "test");
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+  });
+
+  it("applies assignments in conditional arms as weak updates", () => {
+    const { cfg, result } = analyze(
+      "function f(c) { let x = 0; c ? (x = 1) : (x = 2); if (x === 1) { let y = 1; } }",
+      { name: "f" },
+    );
+    const test = cfg.nodes.find((node) => node.kind === "test");
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+  });
+
+  it("does not trust pre-try state at catch entry", () => {
+    const { cfg, result } = analyze(
+      "function f(o) { let x = 0; try { x = 1; let z = o.p; } catch (e) { if (x === 0) { let y = 1; } } }",
+      { name: "f" },
+    );
+    const test = cfg.nodes.find((node) => node.kind === "test");
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+    expect(result.complete).toBe(false);
+    expect(result.limitations.map((entry) => entry.code)).toContain("implicit-throw");
+  });
+
+  it("does not treat a refined falsy value as definitely non-nullish for ??", () => {
+    const { cfg, references, result } = analyze("function f(x) { if (!x) { let y = x ?? 5; } }", {
+      name: "f",
+    });
+    const yKey = bindingKey(references, "y");
+    const declaration = declarationNamed(cfg, "y");
+
+    expect(valueAfter(result, declaration, yKey)).toEqual({ kind: "unknown" });
+  });
+
+  it("rejects === narrowing that contradicts the current abstract kind", () => {
+    const truthy = analyze("function f(x) { if (x) { if (x === 0) { let y = 1; } } }", {
+      name: "f",
+    });
+    const truthyKey = bindingKey(truthy.references, "x");
+    const truthyDeclaration = declarationNamed(truthy.cfg, "y");
+    expect(valueBefore(truthy.result, truthyDeclaration, truthyKey)).toBeUndefined();
+
+    const object = analyze("let o = {}; if (o === 0) { if (o === 1) { let y = 1; } }");
+    const objectKey = bindingKey(object.references, "o");
+    const objectDeclaration = declarationNamed(object.cfg, "y");
+    expect(valueBefore(object.result, objectDeclaration, objectKey)).toBeUndefined();
+  });
+});
+
 describe("branch refinement", () => {
   it("refines identifier truthiness in both successors", () => {
     const { cfg, references, result } = analyze(

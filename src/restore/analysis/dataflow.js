@@ -1,5 +1,5 @@
 import { solveMonotone } from "./lattice.js";
-import { extractReferences } from "./references.js";
+import { extractReferences, accessPathOf, collectClosureAccessKeys } from "./references.js";
 import {
   buildDefUse,
   collectLimitations,
@@ -43,6 +43,7 @@ import {
  *   defKind: string,
  *   kind: "declaration" | "assignment" | "update" | "param" | "var-hoist" | "function-hoist" | "import" | "catch",
  *   operator: string | null,
+ *   field: boolean,
  *   loc: object | null,
  * }} DefinitionSite
  *
@@ -251,6 +252,7 @@ export function buildDataFlow(cfg, options = {}) {
   }
 
   for (const definition of definitions) {
+    if (definition.field) continue;
     if (definition.kind !== "assignment" && definition.kind !== "update") continue;
     const uses = reachingDefinitions.defUse.get(definition.id) ?? [];
     if (uses.length > 0) continue;
@@ -269,8 +271,20 @@ export function buildDataFlow(cfg, options = {}) {
 
   const dynamic = detectDynamicConstructs(cfg);
   const limitations = collectLimitations({ cfg, references, definitions, dynamic });
+  const closures = collectClosureAccessKeys(
+    cfg,
+    (path, name) => accessPathOf(path, references.table) ?? `global:${name}`,
+  );
+  const closureAccess = closures.reads.size > 0 || closures.writes.size > 0;
+  if (closureAccess) {
+    limitations.push("闭包读取 / 写入对数据流与活跃性不可见");
+  }
+  const dynamicMembers = [...(references.reads ?? []), ...(references.writes ?? [])].some(
+    (record) => record.accessPath?.includes("[*]"),
+  );
   const converged = reachingDefinitions.converged && liveVariables.converged;
-  const complete = converged && dynamic.length === 0;
+  // complete 必须覆盖“数据流自身无法精确建模”的结构，而不仅是 eval/with。
+  const complete = converged && dynamic.length === 0 && !closureAccess && !dynamicMembers;
 
   return {
     cfg,

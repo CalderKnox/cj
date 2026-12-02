@@ -55,7 +55,7 @@ export const ANALYSIS_LAYERS = Object.freeze(
       id: "symbolic",
       module: "symbolic.js",
       question: "哪些路径可行？路径约束与符号返回值是什么？",
-      dependsOn: ["structure"],
+      dependsOn: ["structure", "references"],
     },
     {
       id: "callgraph",
@@ -70,6 +70,12 @@ export const ANALYSIS_LAYERS = Object.freeze(
       dependsOn: ["structure", "references", "callgraph"],
     },
     {
+      id: "dynamic",
+      module: "dynamic.js",
+      question: "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+      dependsOn: ["structure", "abstract", "symbolic", "taint"],
+    },
+    {
       id: "orchestration",
       module: "index.js",
       question: "如何按需组合以上分析并输出稳定报告？",
@@ -82,6 +88,7 @@ export const ANALYSIS_LAYERS = Object.freeze(
         "symbolic",
         "taint",
         "callgraph",
+        "dynamic",
       ],
     },
   ].map((layer) => Object.freeze({ ...layer, dependsOn: Object.freeze(layer.dependsOn) })),

@@ -95,13 +95,24 @@ export function sortFindings(findings) {
 }
 
 /**
- * 去重并排序字符串，保证报告可重复。
+ * 去重并排序限制项，保证报告可重复。
  *
- * @param {Iterable<string>} values
+ * 各层历史上混用字符串与 `{code,message}` 结构；这里统一收敛为
+ * 机器可读的 code，避免结构化限制被静默丢弃（complete=false 却无原因）。
+ *
+ * @param {Iterable<string | { code?: string }>} values
  * @returns {string[]}
  */
 export function uniqueSorted(values) {
-  return [...new Set(values)].filter((value) => typeof value === "string").sort();
+  const codes = new Set();
+  for (const value of values) {
+    if (typeof value === "string") {
+      codes.add(value);
+    } else if (value && typeof value.code === "string") {
+      codes.add(value.code);
+    }
+  }
+  return [...codes].sort();
 }
 
 /**
@@ -198,6 +209,24 @@ export function createAnalysisSummary(report) {
           symbolicOnly: report.hybrid.symbolicOnly,
           disagreements: report.hybrid.disagreements?.length ?? 0,
           complete: report.hybrid.complete,
+        }
+      : null,
+    dynamic: report.dynamic
+      ? {
+          branches: report.dynamic.observations?.branches ?? 0,
+          taint: report.dynamic.observations?.taint ?? 0,
+          compared: report.dynamic.compared,
+          confirmed: report.dynamic.confirmed,
+          refined: report.dynamic.refined,
+          contradicted: report.dynamic.contradicted,
+          unmatched: report.dynamic.unmatched,
+          ambiguous: report.dynamic.ambiguous,
+          taintCorroborated: report.dynamic.taint?.corroborated ?? 0,
+          taintDynamicOnly: report.dynamic.taint?.dynamicOnly ?? 0,
+          concolicMatched: report.dynamic.concolic?.matched ?? 0,
+          concolicDisagreements: report.dynamic.concolic?.disagreements ?? 0,
+          concolicIncomplete: report.dynamic.concolic?.incomplete ?? 0,
+          complete: report.dynamic.complete,
         }
       : null,
     limitations: uniqueSorted(report.limitations),

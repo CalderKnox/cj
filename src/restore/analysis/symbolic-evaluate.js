@@ -111,6 +111,12 @@ function evaluateIdentifier(ast, path, state, ctx) {
 
 function evaluateUnary(ast, path, state, ctx) {
   const argument = evaluateNode(ast.argument, path?.get?.("argument") ?? null, state, ctx);
+  if (
+    ast.operator === "delete" &&
+    (t.isMemberExpression(ast.argument) || t.isOptionalMemberExpression(ast.argument))
+  ) {
+    invalidateObjectRoot(path?.get?.("argument")?.get?.("object") ?? null, state, ctx);
+  }
   const folded = foldUnary(ast.operator, argument);
   return folded ?? { kind: "operator", operator: ast.operator, args: [argument] };
 }
@@ -195,6 +201,8 @@ function evaluateObject(ast, path, state, ctx) {
     const name = staticKeyName(property.key, property.computed);
     if (name == null) return;
     if (t.isObjectMethod(property)) {
+      // getter / setter 不是普通属性值：读取会执行用户代码，不能当作常量。
+      if (property.kind === "get" || property.kind === "set") return;
       properties[name] = { kind: "object", objectKind: "function" };
       return;
     }
@@ -230,6 +238,9 @@ function evaluateCall(ast, path, state, ctx) {
     target: staticCalleeName(ast.callee),
   });
   ctx.sawCall = true;
+  // 闭包写入的外层绑定 / 未绑定全局可能在调用中改变：换成新的符号，
+  // 防止调用前证明的常量继续影响调用后的分支。
+  invalidateCallState(state, ctx);
   return unknownValue("call");
 }
 
@@ -241,7 +252,58 @@ function evaluateTagged(ast, path, state, ctx) {
   });
   recordObservation(ctx, { kind: "call", nodeId: ctx.nodeId, target: staticCalleeName(ast.tag) });
   ctx.sawCall = true;
+  invalidateCallState(state, ctx);
   return unknownValue("call");
+}
+
+/** 调用边界之后刷新可能被闭包 / 未知代码改写的绑定。 */
+function invalidateCallState(state, ctx) {
+  if (!(state instanceof Map)) return;
+  // 对象 / 数组字面量可能通过实参或闭包逃逸，调用后不再保留其属性常量。
+  const keys = [...state.keys()]
+    .filter(
+      (key) =>
+        typeof key === "string" &&
+        (ctx.capturedKeys?.has(key) ||
+          key.startsWith("global:") ||
+          isMutableObjectValue(state.get(key))),
+    )
+    .sort();
+  for (const key of keys) {
+    state.set(key, freshSymbol(nameOfBindingKey(key), key, ctx));
+  }
+}
+
+/**
+ * 字段写入 / 删除之后作废根绑定（以及共享同一对象值的所有别名）。
+ */
+function invalidateObjectRoot(objectPath, state, ctx) {
+  if (!objectPath?.node || !(state instanceof Map)) return;
+  let current = objectPath;
+  while (current?.isMemberExpression?.() || current?.isOptionalMemberExpression?.()) {
+    current = current.get("object");
+  }
+  if (!current?.isIdentifier?.()) return;
+
+  const key = bindingKeyOf(current, current.node.name, ctx);
+  const value = state.get(key);
+  const targets =
+    isMutableObjectValue(value) && value.properties != null
+      ? [...state.keys()].filter((candidate) => state.get(candidate) === value)
+      : [key];
+  for (const target of targets.sort()) {
+    state.set(target, freshSymbol(nameOfBindingKey(target), target, ctx));
+  }
+}
+
+function isMutableObjectValue(value) {
+  return value?.kind === "object" && value.properties != null;
+}
+
+function nameOfBindingKey(key) {
+  if (key.startsWith("global:")) return key.slice("global:".length);
+  const hash = key.indexOf("#");
+  return hash === -1 ? key : key.slice(0, hash);
 }
 
 function evaluateAssignment(ast, path, state, ctx) {
@@ -259,6 +321,8 @@ function evaluateAssignment(ast, path, state, ctx) {
     if (ast.left.computed) {
       evaluateNode(ast.left.property, leftPath?.get?.("property") ?? null, state, ctx);
     }
+    // 字段写入可能改写任何别名指向的同一对象；保留字面量属性会变成错误常量。
+    invalidateObjectRoot(leftPath?.get?.("object") ?? null, state, ctx);
   }
   recordObservation(ctx, { kind: "write", nodeId: ctx.nodeId, target: accessNameOf(ast.left) });
   return right;
@@ -273,6 +337,9 @@ function evaluateUpdate(ast, path, state, ctx) {
     state.set(key, symbol);
     recordObservation(ctx, { kind: "write", nodeId: ctx.nodeId, target: key });
     return symbol;
+  }
+  if (t.isMemberExpression(ast.argument) || t.isOptionalMemberExpression(ast.argument)) {
+    invalidateObjectRoot(argumentPath?.get?.("object") ?? null, state, ctx);
   }
   recordObservation(ctx, { kind: "write", nodeId: ctx.nodeId, target: accessNameOf(ast.argument) });
   return unknownValue("update");

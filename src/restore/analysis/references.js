@@ -787,3 +787,99 @@ function isFunctionNode(node) {
 function isClassNode(node) {
   return CLASS_TYPES.has(node?.type);
 }
+
+/**
+ * 收集嵌套函数对**外层绑定**的读取与写入 key，以及未绑定全局名。
+ *
+ * 用途：
+ * - 写入：调用是不透明边界，抽象解释 / 符号执行在调用后必须让这些绑定失效；
+ * - 读取：数据流 / 活跃性看不到嵌套函数中的使用，必须降级 `complete`。
+ *
+ * 本函数只回答“谁被跨函数访问”这一引用层问题，不改变任何状态。
+ *
+ * @param {import("./cfg.js").FunctionCFG} cfg
+ * @param {(path: import("@babel/traverse").NodePath, name: string) => string} keyFor
+ * @returns {{ reads: Set<string>, writes: Set<string> }}
+ */
+export function collectClosureAccessKeys(cfg, keyFor) {
+  const reads = new Set();
+  const writes = new Set();
+  const root = cfg?.path;
+  if (!root?.traverse || typeof keyFor !== "function") return { reads, writes };
+
+  const resolve = (targetPath) => {
+    const node = targetPath?.node;
+    if (!node || node.type !== "Identifier") return null;
+    const binding = targetPath.scope?.getBinding?.(node.name) ?? null;
+    if (!binding) return `global:${node.name}`;
+    const useFunction = targetPath.scope?.getFunctionParent?.() ?? null;
+    const defFunction = binding.scope?.getFunctionParent?.() ?? null;
+    return useFunction !== defFunction ? keyFor(targetPath, node.name) : null;
+  };
+
+  const markWrite = (targetPath) => {
+    if (!targetPath?.node) return;
+    const node = targetPath.node;
+    switch (node.type) {
+      case "Identifier": {
+        const key = resolve(targetPath);
+        if (key != null) writes.add(key);
+        return;
+      }
+      case "AssignmentPattern":
+        markWrite(targetPath.get("left"));
+        return;
+      case "RestElement":
+        markWrite(targetPath.get("argument"));
+        return;
+      case "ArrayPattern":
+        for (const element of targetPath.get("elements") ?? []) markWrite(element);
+        return;
+      case "ObjectPattern":
+        for (const property of targetPath.get("properties") ?? []) {
+          if (!property?.node) continue;
+          markWrite(
+            property.node.type === "RestElement" ? property.get("argument") : property.get("value"),
+          );
+        }
+        return;
+      default:
+        return;
+    }
+  };
+
+  root.traverse({
+    ReferencedIdentifier(path) {
+      const key = resolve(path);
+      if (key != null) reads.add(key);
+    },
+    AssignmentExpression(path) {
+      markWrite(path.get("left"));
+    },
+    UpdateExpression(path) {
+      markWrite(path.get("argument"));
+    },
+    ForInStatement(path) {
+      markWrite(path.get("left"));
+    },
+    ForOfStatement(path) {
+      markWrite(path.get("left"));
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete") markWrite(path.get("argument"));
+    },
+  });
+
+  return { reads, writes };
+}
+
+/**
+ * 只收集“可能被嵌套函数写入”的外层绑定 key（供抽象解释 / 符号执行使用）。
+ *
+ * @param {import("./cfg.js").FunctionCFG} cfg
+ * @param {(path: import("@babel/traverse").NodePath, name: string) => string} keyFor
+ * @returns {Set<string>}
+ */
+export function collectClosureWriteKeys(cfg, keyFor) {
+  return collectClosureAccessKeys(cfg, keyFor).writes;
+}

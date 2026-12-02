@@ -45,32 +45,35 @@ pnpm clean target.js -o target.clean.js --audit clean.audit.json
 # 只读程序分析：输出 MECE 分析层 JSON 报告（不执行、不修改输入）
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint
+# 注入运行时观察做静态 × 动态交叉验证（观察由外部收集；本命令仍不执行输入）
+node src/cli.js target.js --analyze --dynamic observations.json
 
 # 查看所有选项
 node src/cli.js --help
 ```
 
-| 选项                     | 说明                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------ |
-| `-o, --output <file>`    | 输出文件；缺省写 stdout                                                                    |
-| `--deobfuscate`          | 快速去混淆；不重建、不验证、不过 lint                                                      |
-| `--source-type <type>`   | `script` / `module` / `unambiguous`（默认）                                                |
-| `--jsx`                  | 启用 JSX 语法                                                                              |
-| `--typescript`           | 启用 TypeScript 语法                                                                       |
-| `--compact`              | 紧凑输出                                                                                   |
-| `--decode-strings`       | 启用启发式 Base64 / URL / HTML Entity 解码                                                 |
-| `--sandbox`              | 启用 QuickJS 沙箱执行解码调用                                                              |
-| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000）                                                              |
-| `--max-passes <n>`       | 声明合并迭代上限（默认 10）                                                                |
-| `--max-rounds <n>`       | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8）                                          |
-| `--rebuild`              | 无副作用彻底重建；失败时 fail-closed                                                       |
-| `--restore`              | 重建 + 封闭运行时等价验证；失败即回退                                                      |
-| `--clean`                | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2                                      |
-| `--analyze`              | 只读程序分析；输出 JSON 报告（不执行、不修改输入）                                         |
-| `--analyses <list>`      | `--analyze` 启用的层（默认全部）：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint` |
-| `--replays <n>`          | `--restore` / `--clean` 每侧重放次数（默认 2）                                             |
-| `--audit <file>`         | 写出重建 / 还原 / clean 审计 manifest                                                      |
-| `--no-strict`            | 保留未通过验证的结果（仅审计用途）                                                         |
+| 选项                     | 说明                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `-o, --output <file>`    | 输出文件；缺省写 stdout                                                                                     |
+| `--deobfuscate`          | 快速去混淆；不重建、不验证、不过 lint                                                                       |
+| `--source-type <type>`   | `script` / `module` / `unambiguous`（默认）                                                                 |
+| `--jsx`                  | 启用 JSX 语法                                                                                               |
+| `--typescript`           | 启用 TypeScript 语法                                                                                        |
+| `--compact`              | 紧凑输出                                                                                                    |
+| `--decode-strings`       | 启用启发式 Base64 / URL / HTML Entity 解码                                                                  |
+| `--sandbox`              | 启用 QuickJS 沙箱执行解码调用                                                                               |
+| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000）                                                                               |
+| `--max-passes <n>`       | 声明合并迭代上限（默认 10）                                                                                 |
+| `--max-rounds <n>`       | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8）                                                           |
+| `--rebuild`              | 无副作用彻底重建；失败时 fail-closed                                                                        |
+| `--restore`              | 重建 + 封闭运行时等价验证；失败即回退                                                                       |
+| `--clean`                | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2                                                       |
+| `--analyze`              | 只读程序分析；输出 JSON 报告（不执行、不修改输入）                                                          |
+| `--analyses <list>`      | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
+| `--dynamic <file>`       | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入）                        |
+| `--replays <n>`          | `--restore` / `--clean` 每侧重放次数（默认 2）                                                              |
+| `--audit <file>`         | 写出重建 / 还原 / clean 审计 manifest                                                                       |
+| `--no-strict`            | 保留未通过验证的结果（仅审计用途）                                                                          |
 
 作为库使用：
 
@@ -588,7 +591,8 @@ environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约
 `analyzeProgram()` 提供只读、有界、可审计的程序分析，供清理器与安全审计
 消费。分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
 定义 / 活跃变量）、抽象解释（常量 / 区间 / truthiness）、符号执行（路径
-可行性）、污点（source → sink）与调用图；编排层只组合结果，不新增语义。
+可行性）、污点（source → sink）、调用图与动态证据；编排层只组合结果，
+不新增语义。
 
 - 不执行输入、不修改 AST；
 - 循环 / 路径 / 步数都有预算，超限标记 `truncated` / `complete=false`；
@@ -597,32 +601,46 @@ environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约
 - 同时启用 `abstract` 与 `symbolic` 时做交叉验证：两层都证明同一方向
   不可行才记为 `corroborated`；出现相反结论则写入 `layer-disagreement`
   并令 `complete=false`；
+- 可选注入运行时观察（分支 / sink / 具体输入）：与抽象解释、符号执行、
+  污点结论逐项比对，运行时走了静态声称不可行的分支记为
+  `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
+  分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计。
 
 ```js
 import { analyzeProgram } from "./src/index.js";
+import { sourceHash } from "./src/restore/analysis/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
   budgets: { maxPaths: 32, maxSteps: 2000 },
+  // 可选：调用方收集的运行时观察（必须绑定源码且显式 complete）；分析器只读消费，不执行输入
+  dynamic: {
+    sourceHash: sourceHash(source),
+    complete: true,
+    branches: [{ line: 12, taken: true }],
+    inputs: { globals: { flag: true } },
+  },
 });
 
 console.log(report.summary.complete);
 console.log(report.hybrid);
+console.log(report.dynamic?.contradictions);
 console.log(report.taint.findings);
 ```
 
 同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层，
-`--compact` 输出单行 JSON，`-o` 写文件：
+`--dynamic` 注入运行时观察 JSON，`--compact` 输出单行 JSON，`-o` 写文件：
 
 ```bash
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
+node src/cli.js target.js --analyze --dynamic observations.json
 ```
 
-`--analyze` 是纯只读模式：解析失败、未知分析层或写出失败返回退出码 1；
-报告里的 `complete: false` / `truncated: true` 表示分析置信度，不是 CLI
-失败，报告本身仍会完整输出。
+`--analyze` 是纯只读模式：解析失败、未知分析层、观察文件不可读或写出失败
+返回退出码 1；报告里的 `complete: false` / `truncated: true` 表示分析置信度，
+不是 CLI 失败，报告本身仍会完整输出。
 
 `rebuildBundle(code, { analysis: true })` 会把压缩摘要写入
 `audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加

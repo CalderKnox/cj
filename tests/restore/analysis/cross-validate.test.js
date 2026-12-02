@@ -109,4 +109,37 @@ describe("crossValidateBranches", () => {
     expect(result.functions).toEqual([]);
     expect(result.complete).toBe(true);
   });
+
+  it("treats an abstract `infeasible` verdict as both directions infeasible", () => {
+    const result = crossValidateBranches(
+      [cfg(7)],
+      new Map([[7, abstractResult({ 70: "infeasible" })]]),
+      new Map([[7, symbolicResult([{ nodeId: 70, taken: "false" }])]]),
+    );
+
+    expect(result.compared).toBe(1);
+    expect(result.corroborated).toBe(1);
+    expect(result.disagreements).toEqual([]);
+  });
+
+  it("flags a layer that proves both directions infeasible as inconsistent", () => {
+    const result = crossValidateBranches(
+      [cfg(8)],
+      new Map([[8, abstractResult({ 80: "true" })]]),
+      new Map([
+        [
+          8,
+          symbolicResult([
+            { nodeId: 80, taken: "true" },
+            { nodeId: 80, taken: "false" },
+          ]),
+        ],
+      ]),
+    );
+
+    expect(result.disagreements).toHaveLength(1);
+    expect(result.disagreements[0].code).toBe("symbolic-inconsistent");
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("symbolic-inconsistent");
+  });
 });

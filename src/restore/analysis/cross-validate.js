@@ -13,7 +13,12 @@
  * `complete=false`，绝不据此删除或重写代码。
  */
 
-const DETERMINED = new Set(["true", "false"]);
+function infeasibleForVerdict(verdict) {
+  if (verdict === "true") return new Set(["false"]);
+  if (verdict === "false") return new Set(["true"]);
+  if (verdict === "infeasible") return new Set(["true", "false"]);
+  return null;
+}
 
 /**
  * @param {Array<object>} functions `buildProgramCFG().functions`
@@ -54,22 +59,40 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
     for (const nodeId of nodeIds) {
       const verdict = feasibility.get(nodeId);
       const directions = pruned.get(nodeId) ?? new Set();
-      if (!DETERMINED.has(verdict) && directions.size === 0) continue;
+      const abstractInfeasible = infeasibleForVerdict(verdict);
+      if (abstractInfeasible == null && directions.size === 0) continue;
 
       compared += 1;
       functionCompared += 1;
 
-      if (!DETERMINED.has(verdict)) {
-        symbolicOnly += 1;
+      // 同一层同时证明两个方向不可行：内部矛盾，不能算 corroboration。
+      if (directions.size === 2) {
+        disagreements.push({
+          code: "symbolic-inconsistent",
+          layer: "hybrid",
+          severity: "warning",
+          cfgId: cfg.id,
+          functionName: cfg.name ?? null,
+          nodeId,
+          abstract: verdict ?? null,
+          symbolic: [...directions].sort(),
+          message: "符号执行同时证明 true / false 分支不可行，模型自相矛盾",
+        });
+        limitations.push("symbolic-inconsistent");
         continue;
       }
 
-      const infeasible = verdict === "true" ? "false" : "true";
-      if (directions.has(infeasible)) {
-        corroborated += 1;
+      if (abstractInfeasible == null) {
+        symbolicOnly += 1;
         continue;
       }
-      if (directions.has(verdict)) {
+      if (directions.size === 0) {
+        abstractOnly += 1;
+        continue;
+      }
+
+      const shared = [...abstractInfeasible].filter((direction) => directions.has(direction));
+      if (shared.length === 0) {
         disagreements.push({
           code: "layer-disagreement",
           layer: "hybrid",
@@ -84,7 +107,7 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
         limitations.push("layer-disagreement");
         continue;
       }
-      abstractOnly += 1;
+      corroborated += 1;
     }
 
     if (functionCompared > 0) {

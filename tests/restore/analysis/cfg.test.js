@@ -94,12 +94,85 @@ describe("cfg", () => {
     expect(cfg.unreachable).toEqual([]);
   });
 
+  it("gives a labeled break target a path to the statement after the loop", () => {
+    const fixture = buildFixture(`
+      function f(c, xs) {
+        let x = 1;
+        outer: for (const y of xs) {
+          if (c) x = 2;
+          break outer;
+        }
+        return x;
+      }
+    `);
+    const cfg = findFunction(fixture.functions, "f");
+    const breakNode = cfg.nodes.find((node) => node.kind === "break");
+    const target = cfg.successors.get(breakNode.id)[0]?.to;
+    const ret = cfg.nodes.find((node) => node.kind === "return");
+
+    expect(target).toBeDefined();
+    expect(cfg.successors.get(target).length).toBeGreaterThan(0);
+    expect(cfg.unreachable).toEqual([]);
+    // break 目标必须能到达 return：从 target 做一次可达性检查。
+    const seen = new Set([target]);
+    const queue = [target];
+    while (queue.length > 0) {
+      for (const edge of cfg.successors.get(queue.shift()) ?? []) {
+        if (seen.has(edge.to)) continue;
+        seen.add(edge.to);
+        queue.push(edge.to);
+      }
+    }
+    expect(seen.has(ret.id)).toBe(true);
+  });
+
+  it("enters a for body from the test before the update", () => {
+    const fixture = buildFixture(`
+      function f(n) { for (let i = 0; i < n; i = i + 1) { consume(i); } return n; }
+    `);
+    const cfg = findFunction(fixture.functions, "f");
+    const test = cfg.nodes.find((node) => node.kind === "test");
+    const update = cfg.nodes.find((node) => node.kind === "update");
+    const trueEdge = cfg.successors.get(test.id).find((edge) => edge.kind === "true");
+
+    expect(trueEdge).toBeDefined();
+    expect(trueEdge.to).not.toBe(update.id);
+    // update 只回到 test。
+    expect(cfg.successors.get(update.id).map((edge) => edge.to)).toEqual([test.id]);
+  });
+
+  it("labels switch case edges as case predicates, not boolean tests", () => {
+    const fixture = buildFixture(`
+      function f(x) { switch (x) { case 0: return "zero"; default: return "other"; } }
+    `);
+    const cfg = findFunction(fixture.functions, "f");
+    const caseTest = cfg.nodes.find(
+      (node) => node.kind === "test" && node.path?.parentPath?.isSwitchCase?.(),
+    );
+
+    expect(caseTest).toBeDefined();
+    const edges = cfg.successors.get(caseTest.id);
+    expect(edges.every((edge) => edge.kind === "case" || edge.kind === "false")).toBe(true);
+    expect(edges.some((edge) => edge.kind === "true")).toBe(false);
+  });
+
   it("treats an arrow expression body as an implicit return", () => {
     const fixture = buildFixture(`const f = (a) => a + 1;`);
     const cfg = findFunction(fixture.functions, null);
 
     expect(cfg.nodes.some((node) => node.kind === "return")).toBe(true);
     expect(cfg.edges.some((edge) => edge.kind === "return")).toBe(true);
+  });
+
+  it("registers functions inside parameter defaults and for-of iterables", () => {
+    const fixture = buildFixture(`
+      function f(cb = () => 1, xs) {
+        for (const x of (() => xs)()) { consume(x); }
+      }
+    `);
+
+    expect(fixture.functions.filter((cfg) => cfg.kind === "function")).toHaveLength(3);
+    expect(fixture.functions.some((cfg) => cfg.kind === "function" && cfg.name === "f")).toBe(true);
   });
 
   it("is deterministic across rebuilds", () => {

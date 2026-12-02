@@ -5,6 +5,7 @@ import {
   UNKNOWN,
   abstractTruthiness,
   constantValue,
+  describeValue,
   intervalValue,
   intersectRange,
   joinValues,
@@ -52,6 +53,41 @@ describe("lattice", () => {
     expect(intersectRange(intervalValue(0, 1), 2, 3)).toBeNull();
     expect(intersectRange(constantValue(5), 0, 4)).toBeNull();
     expect(intersectRange(intervalValue(0, 4), 2, 3)).toEqual(intervalValue(2, 3));
+    expect(intersectRange(intervalValue(0, 4), Number.NaN, 3)).toEqual(UNKNOWN);
+  });
+
+  it("formats BigInt and non-finite constants without throwing", () => {
+    expect(describeValue(constantValue(1n))).toBe("1n");
+    expect(describeValue(constantValue(Number.NaN))).toBe("NaN");
+    expect(describeValue(constantValue(-0))).toBe("-0");
+    expect(describeValue(constantValue(Infinity))).toBe("Infinity");
+    expect(describeValue(constantValue(undefined))).toBe("undefined");
+  });
+
+  it("keeps entryState out of non-entry joins", () => {
+    const result = solveMonotone({
+      nodeIds: [0, 1],
+      successors: new Map([
+        [0, [{ to: 1 }]],
+        [1, []],
+      ]),
+      predecessors: new Map([
+        [0, []],
+        [1, [{ from: 0 }]],
+      ]),
+      entryState: new Set(["seed"]),
+      transfer(nodeId, state) {
+        return nodeId === 0 ? new Set() : state;
+      },
+      join(left, right) {
+        return new Set([...left, ...right]);
+      },
+      equal(left, right) {
+        return left.size === right.size && [...left].every((value) => right.has(value));
+      },
+    });
+
+    expect([...result.inStates.get(1)]).toEqual([]);
   });
 
   it("solves a forward monotone framework to a fixpoint", () => {

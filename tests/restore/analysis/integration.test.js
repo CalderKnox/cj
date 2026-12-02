@@ -78,6 +78,16 @@ describe("analyzeProgram", () => {
     expect(report.limitations).toContain("direct-eval");
   });
 
+  it("preserves structured abstract limitation codes in the report", () => {
+    const report = analyzeProgram(
+      "function f() { let a = foo(); let b = obj.prop; return a + b; }",
+    );
+
+    expect(report.abstract.complete).toBe(false);
+    expect(report.abstract.limitations).toContain("unresolved-calls");
+    expect(report.limitations).toContain("unresolved-calls");
+  });
+
   it("supports analysis subsets", () => {
     const report = analyzeProgram(FIXTURE, { analyses: ["dataflow"] });
 
@@ -150,7 +160,14 @@ describe("analyzeProgram", () => {
     expect(() => analyzeProgram(42)).toThrow(TypeError);
   });
 
-  it("exposes the default analysis ids without foundation layers", () => {
-    expect(ANALYSIS_IDS).toEqual(["dataflow", "abstract", "symbolic", "callgraph", "taint"]);
+  it("exposes the selectable analysis ids without foundation layers", () => {
+    expect(ANALYSIS_IDS).toEqual([
+      "dataflow",
+      "abstract",
+      "symbolic",
+      "callgraph",
+      "taint",
+      "dynamic",
+    ]);
   });
 });

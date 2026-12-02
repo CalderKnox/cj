@@ -23,17 +23,18 @@ AST，也不替 pass 做删除决定；它把“可证明的事实”和“不�
 
 按“回答的问题”而不是算法名称分层：
 
-| 层         | 模块                         | 唯一回答的问题                          | 消费者                  |
-| ---------- | ---------------------------- | --------------------------------------- | ----------------------- |
-| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？            | 所有上层                |
-| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？              | 清理守卫、报告          |
-| 引用层     | `references.js`              | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图    |
-| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量活跃？        | 清理守卫、污点          |
-| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？            | 分支可行性、清理守卫    |
-| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束是什么？          | 清理守卫、测试生成      |
-| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？                  | 污点摘要、内联守卫      |
-| 信息流层   | `taint.js`                   | source 能否到达 sink？                  | 安全审计                |
-| 编排层     | `index.js`                   | 如何组合并输出稳定报告？                | CLI / rebuild / restore |
+| 层         | 模块                         | 唯一回答的问题                                               | 消费者                  |
+| ---------- | ---------------------------- | ------------------------------------------------------------ | ----------------------- |
+| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？                                 | 所有上层                |
+| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？                                   | 清理守卫、报告          |
+| 引用层     | `references.js`              | 名字在哪里被定义 / 读取 / 写入 / 调用？                      | 数据流、污点、调用图    |
+| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量活跃？                             | 清理守卫、污点          |
+| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？                                 | 分支可行性、清理守卫    |
+| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束是什么？                               | 清理守卫、测试生成      |
+| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？                                       | 污点摘要、内联守卫      |
+| 信息流层   | `taint.js`                   | source 能否到达 sink？                                       | 安全审计                |
+| 动态证据层 | `dynamic.js`                 | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计      |
+| 编排层     | `index.js`                   | 如何组合并输出稳定报告？                                     | CLI / rebuild / restore |
 
 互斥性：效果层只判断可观测效果；数据流不判断值，抽象解释不做污点，符号
 执行不做全程序传播，污点不求解区间，调用图不做数据流。穷尽性：清理器需要
@@ -42,7 +43,7 @@ AST，也不替 pass 做删除决定；它把“可证明的事实”和“不�
 ## 使用
 
 ```js
-import { analyzeProgram } from "./src/restore/analysis/index.js";
+import { analyzeProgram, sourceHash } from "./src/restore/analysis/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["callgraph", "dataflow", "abstract", "symbolic", "taint"],
@@ -51,11 +52,20 @@ const report = analyzeProgram(source, {
     maxSteps: 2000,
     maxLoopIterations: 3,
   },
+  // 可选：调用方注入运行时观察（必须绑定源码且显式 complete）；分析器不执行输入。
+  dynamic: {
+    sourceHash: sourceHash(source),
+    complete: true,
+    branches: [{ line: 12, taken: true }],
+    taint: [{ sink: { name: "eval", line: 12 } }],
+    inputs: { globals: { flag: true } },
+  },
 });
 
 console.log(report.summary);
 console.log(report.taint.findings);
 console.log(report.symbolic.functions[0].infeasiblePaths);
+console.log(report.dynamic?.contradictions);
 ```
 
 命令行等价入口是 `--analyze`。它只解析并分析输入，不执行、不修改 AST，
@@ -64,14 +74,17 @@ console.log(report.symbolic.functions[0].infeasiblePaths);
 ```bash
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
+node src/cli.js target.js --analyze --dynamic observations.json
 ```
 
-`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`
-的逗号分隔子集（默认全部）。未知层名、解析失败或写出失败返回退出码 1；
-报告中的 `complete: false` / `truncated: true` 只表示分析置信度，CLI 仍
-返回 0，并把完整报告交给调用方判断。`--analyze` 与任何变换 / 验证选项
-（`--deobfuscate`、`--rebuild`、`--restore`、`--clean`、`--audit` 等）
-互斥。
+`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、
+`dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
+显式请求或通过 `--dynamic <observations.json>` 注入运行时观察时才出现。
+`--dynamic` 只是读取 JSON 并用它做交叉验证，不会执行输入。未知层名、解析
+失败、观察文件不可读或写出失败返回退出码 1；报告中的 `complete: false` /
+`truncated: true` 只表示分析置信度，CLI 仍返回 0，并把完整报告交给调用方
+判断。`--analyze` 与任何变换 / 验证选项（`--deobfuscate`、`--rebuild`、
+`--restore`、`--clean`、`--audit` 等）互斥。
 
 单个模块也可以直接使用：
 
@@ -105,6 +118,29 @@ const dataflow = buildDataFlow(program, { references });
 交叉验证只合并证据，不新增值域、路径或污点语义；它和 `report.js` 一样是
 编排层基础设施，不构成新的分析层。
 
+### 静态 × 动态（`dynamic` 层）
+
+动态证据层消费调用方注入的运行时观察，回答“实际执行是否与静态证明一致”：
+
+- `branches`：按 `nodeId` 或源码 `line`/`column` 定位 test 节点，记录实际
+  方向。静态已证明该方向可行记为 `confirmed`；静态只给出 `both` 记为
+  `refined`；静态证明该方向**不可行**而运行时走了它，记为
+  `dynamic-contradiction` 并令 `complete=false`；
+- `taint`：运行时 sink 命中与静态 taint finding 按 `nodeId` / 位置 / 名字
+  匹配。匹配成功记 `corroborated`，静态缺失记 `dynamic-taint-unexplained`
+  （info）；静态 finding 未被观察到只记 `unobservedStatic`，**不是反证**；
+- 位置无法唯一匹配（`dynamic-unmatched-branch` / `dynamic-branch-ambiguous`）
+  或观察被截断时失败关闭；
+- 观察必须可绑定：`sourceHash` 必须等于 `sourceHash(source)`，且
+  `complete === true`；未绑定、过期、或“程序有 test 却零事件”分别记
+  `dynamic-unbound` / `dynamic-stale` / `dynamic-no-events` 并失败关闭；
+- `inputs` 触发 **concolic**：把具体实参 / 全局值灌入符号状态，得到一条
+  具体路径，并与运行时分支逐节点比对。不一致记 `concolic-disagreement`。
+
+动态层不执行输入、不创建 VM；观察是纯数据输入，因此报告仍然确定、可哈希。
+`--analyze --dynamic observations.json` 是 CLI 入口，`--dynamic` 不允许与
+任何变换 / 验证模式组合。
+
 ## 报告契约
 
 `analyzeProgram()` 返回稳定、可 JSON 序列化的对象：
@@ -115,6 +151,9 @@ const dataflow = buildDataFlow(program, { references });
 - `callgraph`：函数、调用点、解析边、未解析调用与摘要；
 - `dataflow` / `abstract` / `symbolic` / `taint`：各层结果与 findings；
 - `hybrid`：抽象解释与符号执行的分支证据交叉验证（仅两层同时启用时存在）；
+- `dynamic`：运行时观察 × 静态证明的交叉验证、覆盖统计与 concolic 路径比对
+  （仅在请求 `dynamic` 或注入观察时存在；没有观察时 `complete=false` 并记录
+  `dynamic-no-observations`）；
 - `findings`：合并后的发现，按 `nodeId`、`code` 排序；
 - `summary`：计数、`complete`、`limitations`、预算与截断标志。
 
@@ -131,6 +170,14 @@ const dataflow = buildDataFlow(program, { references });
   自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
   数值转换才会清除。
+- 调用后，被闭包写入的外层绑定与未绑定全局会降级为 unknown / 新符号；
+  调用前证明的常量不能无条件沿用到调用后。
+- 字段写入不作为根绑定重定义；闭包访问、动态成员（`[*]`）等不可见结构会
+  令数据流 `complete=false`。
+- 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效；
+  getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾。
+- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时，
+  `complete=false`；未观察到的分支 / sink 不构成反证。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 
 ## 与清理器的集成
@@ -176,11 +223,12 @@ const dataflow = buildDataFlow(program, { references });
 
 ## 预算
 
-| 选项                        | 默认 | 说明                      |
-| --------------------------- | ---- | ------------------------- |
-| `budgets.maxPaths`          | 64   | 符号执行最多路径数        |
-| `budgets.maxSteps`          | 5000 | 符号执行最多节点步数      |
-| `budgets.maxLoopIterations` | 3    | 单路径同节点访问上限      |
-| `budgets.maxIterations`     | 自动 | 数据流 / 抽象解释迭代上限 |
+| 选项                        | 默认  | 说明                      |
+| --------------------------- | ----- | ------------------------- |
+| `budgets.maxPaths`          | 64    | 符号执行最多路径数        |
+| `budgets.maxSteps`          | 5000  | 符号执行最多节点步数      |
+| `budgets.maxLoopIterations` | 3     | 单路径同节点访问上限      |
+| `budgets.maxIterations`     | 自动  | 数据流 / 抽象解释迭代上限 |
+| `budgets.maxDynamicEvents`  | 20000 | 动态观察最多保留条数      |
 
 预算耗尽时结果标记 `truncated: true` / `complete: false`，调用方必须降级。

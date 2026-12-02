@@ -305,11 +305,11 @@ function isDefinitelyNullish(value) {
 
 function isDefinitelyNonNullish(value) {
   if (value.kind === "constant") return value.value !== null && value.value !== undefined;
+  // `falsy` 包含 null / undefined（`if (!x)` 的反向精化），不能当作非 nullish。
   return (
     value.kind === "interval" ||
     value.kind === "string" ||
     value.kind === "truthy" ||
-    value.kind === "falsy" ||
     value.kind === "object"
   );
 }

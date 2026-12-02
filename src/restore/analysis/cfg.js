@@ -132,6 +132,11 @@ class CFGBuilder {
     cfg.exit = exit.id;
 
     const ctx = createContext(cfg, exit.id);
+    // 参数默认值也可能包含函数（`function f(cb = () => 1)`），必须建立 CFG，
+    // 否则该函数对符号执行 / 污点 / 调用图是不可见的。
+    for (const parameter of path.isFunction?.() ? path.get("params") : []) {
+      this.registerNestedFunctions(parameter.node, parameter);
+    }
     const outgoing = path.isProgram()
       ? this.buildStatements(
           path.node.body,
@@ -387,29 +392,26 @@ class CFGBuilder {
     const update = node.update
       ? this.addNode(ctx.cfg, "update", node.update, path.get("update"))
       : null;
-    if (node.update) {
-      this.connect(ctx.cfg, [{ id: test.id, kind: "true" }], update.id, "true");
-      this.registerNestedFunctions(node.update, path.get("update"));
-    }
+    if (node.update) this.registerNestedFunctions(node.update, path.get("update"));
 
     const exit = this.addNode(ctx.cfg, "merge", null, null);
     if (node.test) this.connect(ctx.cfg, [{ id: test.id, kind: "false" }], exit.id, "false");
 
     const continueTarget = update ? update.id : test.id;
     this.pushTargets(ctx, exit.id, continueTarget, path);
+    // 标准形状：test --true--> body --> update --> test。body 第一次执行必须
+    // 直接从 test 进入，而不是先经过 update（否则 init 定义在 body 读取点缺失）。
     const bodyOut = this.buildStatement(
       node.body,
       path.get("body"),
-      [{ id: update ? update.id : test.id, kind: node.test ? "true" : "next" }],
+      [{ id: test.id, kind: node.test ? "true" : "next" }],
       ctx,
     );
     this.popTargets(ctx, path);
 
     if (update) {
-      this.connect(ctx.cfg, bodyOut, update.id, "back");
-      this.connect(ctx.cfg, [{ id: update.id, kind: "next" }], test.id, "next");
-    } else if (node.test) {
-      this.connect(ctx.cfg, forceKind(bodyOut, "back"), test.id, "back");
+      this.connect(ctx.cfg, forceKind(bodyOut, "next"), update.id, "next");
+      this.connect(ctx.cfg, [update.id], test.id, "next");
     } else {
       this.connect(ctx.cfg, forceKind(bodyOut, "back"), test.id, "back");
     }
@@ -418,6 +420,8 @@ class CFGBuilder {
   }
 
   buildForEach(node, path, incoming, ctx) {
+    this.registerNestedFunctions(node.left, path.get("left"));
+    this.registerNestedFunctions(node.right, path.get("right"));
     const iteration = this.addNode(ctx.cfg, "iteration", node, path);
     this.connect(ctx.cfg, incoming, iteration.id, "next");
 
@@ -456,12 +460,18 @@ class CFGBuilder {
       if (switchCase.test) {
         const test = this.addNode(ctx.cfg, "test", switchCase.test, casePaths[index].get("test"));
         this.connect(ctx.cfg, previousFalse, test.id, "case");
-        this.connect(ctx.cfg, [{ id: test.id, kind: "true" }], entry.id, "case");
+        // 匹配边必须是 `case`，不能被误读成 boolean true 精化。
+        this.connect(ctx.cfg, [test.id], entry.id, "case");
         this.registerNestedFunctions(switchCase.test, casePaths[index].get("test"));
         previousFalse = [{ id: test.id, kind: "false" }];
       } else {
         defaultSeen = true;
-        this.connect(ctx.cfg, previousFalse, entry.id, "case");
+        this.connect(
+          ctx.cfg,
+          previousFalse.map((edge) => edge.id),
+          entry.id,
+          "case",
+        );
       }
     }
 
@@ -566,20 +576,11 @@ class CFGBuilder {
     const body = node.body;
     let out;
 
-    if (
-      body &&
-      (body.type === "WhileStatement" ||
-        body.type === "DoWhileStatement" ||
-        body.type === "ForStatement" ||
-        body.type === "ForInStatement" ||
-        body.type === "ForOfStatement")
-    ) {
-      out = this.buildStatement(body, bodyPath, incoming, ctx);
-    } else {
-      out = this.buildStatement(body, bodyPath, incoming, ctx);
-      this.connect(ctx.cfg, out, join.id, "next");
-      out = [{ id: join.id, kind: "next" }];
-    }
+    out = this.buildStatement(body, bodyPath, incoming, ctx);
+    // 循环 / 普通语句正常完成后都汇入 label join；否则 `break label` 唯一
+    // 可达的 join 没有后继，循环之后的语句只能从 false 出口到达，形成死端。
+    this.connect(ctx.cfg, out, join.id, "next");
+    out = [{ id: join.id, kind: "next" }];
 
     ctx.activeLabel = previousActive;
     if (previous) ctx.labels.set(node.label.name, previous);

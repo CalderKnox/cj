@@ -5,6 +5,7 @@ import {
   createTaintSpec,
   summarizeTaint,
 } from "../../../src/restore/analysis/taint.js";
+import { analyzeProgram } from "../../../src/restore/analysis/index.js";
 import { buildFixture } from "./helpers.js";
 
 /**
@@ -229,6 +230,84 @@ describe("analyzeTaint", () => {
     expect(report.findings).toHaveLength(1);
     expect(report.findings[0].sink.name).toBe("document.write");
     expect(report.findings[0].source.accessPath).toBe("global:document.cookie");
+  });
+
+  it("propagates through a multi-hop call chain to a fixpoint", () => {
+    const fixture = buildFixture(
+      [
+        "function sink(v) { eval(v); }",
+        "function mid(v) { sink(v); }",
+        "mid(document.cookie);",
+      ].join("\n"),
+    );
+    const program = fixture.program;
+    const mid = fixture.functions.find((cfg) => cfg.kind === "function" && cfg.name === "mid");
+    const sink = fixture.functions.find((cfg) => cfg.kind === "function" && cfg.name === "sink");
+    expect(mid && sink).toBeTruthy();
+
+    const callMid = fixture.referencesFor(program).calls.find((call) => call.name === "mid");
+    const callSink = fixture.referencesFor(mid).calls.find((call) => call.name === "sink");
+    expect(callMid && callSink).toBeTruthy();
+
+    const callGraph = {
+      functions: [
+        { id: program.id, cfg: program },
+        { id: mid.id, cfg: mid },
+        { id: sink.id, cfg: sink },
+      ],
+      calls: [
+        { id: "c1", nodeId: callMid.nodeId, name: "mid" },
+        { id: "c2", nodeId: callSink.nodeId, name: "sink" },
+      ],
+      edges: [
+        { caller: program.id, callee: mid.id, callId: "c1" },
+        { caller: mid.id, callee: sink.id, callId: "c2" },
+      ],
+    };
+
+    const report = analyzeTaint(program, { callGraph });
+    const flow = report.findings.find((finding) => finding.sink.name === "eval");
+    expect(flow).toBeTruthy();
+    expect(flow.source.accessPath).toBe("global:document.cookie");
+  });
+
+  it("propagates zero-parameter return sources through the generated call graph", () => {
+    const report = analyzeProgram(
+      [
+        "function g() { return document.cookie; }",
+        "function f() { return g(); }",
+        "document.write(f());",
+      ].join("\n"),
+    );
+
+    const flow = report.taint.findings.find((finding) => finding.code === "tainted-flow");
+    expect(flow).toBeTruthy();
+    expect(flow.sink.name).toBe("document.write");
+    expect(flow.source.accessPath).toContain("document.cookie");
+  });
+
+  it("propagates taint from a method receiver", () => {
+    const { report } = run("const s = document.cookie; eval(s.trim());");
+    const flow = report.findings.find((finding) => finding.sink.name === "eval");
+
+    expect(flow).toBeTruthy();
+    expect(flow.source.accessPath).toContain("document.cookie");
+  });
+
+  it("fails closed when the supplied call graph is incomplete or has unresolved calls", () => {
+    const { report } = run("const value = userInput; sink(value);", {
+      sources: ["userInput"],
+      sinks: ["sink"],
+      callGraph: {
+        functions: [],
+        complete: false,
+        unresolvedCalls: [{ id: "u1" }],
+      },
+    });
+
+    expect(report.complete).toBe(false);
+    expect(report.limitations).toContain("callgraph-incomplete");
+    expect(report.limitations).toContain("unresolved-calls");
   });
 });
 
