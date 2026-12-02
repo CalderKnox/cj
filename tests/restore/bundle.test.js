@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 
 import { restoreProgram } from "../../src/restore/index.js";
 
-const targetPath = new URL("../../target.js", import.meta.url);
+const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
 
 describe("restore: real bundle", () => {
-  it("restores target.js and proves equivalence in the closed runtime", async () => {
+  it("restores the sample bundle and proves equivalence in the closed runtime", async () => {
     const source = fs.readFileSync(targetPath, "utf8");
     const result = await restoreProgram(source, {
       filename: "target.js",

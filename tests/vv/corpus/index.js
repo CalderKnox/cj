@@ -10,7 +10,7 @@ import { sha256, stableStringify } from "../harness/stable.js";
  *
  * 来源优先级：
  * 1. `--corpus <file>`：JSON 或 ESM 模块（导出数组，或 `{ cases: [...] }`）；
- * 2. 内置语料 + （可选）仓库根目录的 target.js 集成 case。
+ * 2. 内置语料 + （可选）sample/mssdk.min.js 集成 case。
  *
  * 返回的 corpusHash 绑定 case id、源码 hash、options hash 与能力声明；
  * 后续所有阶段和证据链都以它为锚点，防止不同语料混跑。
@@ -31,7 +31,7 @@ export async function loadCorpus(options = {}) {
     rawCases = [...BUILTIN_CASES];
 
     if (options.includeTargetBundle !== false) {
-      const targetPath = path.join(cwd, "target.js");
+      const targetPath = path.join(cwd, "sample", "mssdk.min.js");
       if (fs.existsSync(targetPath)) {
         rawCases.push({
           id: "integration/target-bundle",

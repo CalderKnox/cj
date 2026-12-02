@@ -8,7 +8,7 @@ import { execute } from "../vv/harness/execute.js";
 import { DIFFERENTIAL_ONLY_CASES, SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";
 
-const targetPath = new URL("../../target.js", import.meta.url);
+const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
 
 describe("differential: input and rebuilt program have identical behavior", () => {
   it.each([...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES])("$id", (testCase) => {
@@ -19,7 +19,7 @@ describe("differential: input and rebuilt program have identical behavior", () =
 });
 
 describe("differential: real bundle integration", () => {
-  it("rebuilds target.js without changing top-level shape", () => {
+  it("rebuilds the sample bundle without changing top-level shape", () => {
     const source = fs.readFileSync(targetPath, "utf8");
     const result = rebuildBundle(source, { filename: "target.js" });
 

@@ -35,7 +35,7 @@ Commands:
   all        Run all six stages in order (default workflow)
 
 Options:
-  --corpus <file>       JSON / ESM corpus (default: built-in + target.js)
+  --corpus <file>       JSON / ESM corpus (default: built-in + sample/mssdk.min.js)
   --config <file>       Config JSON (default: tests/vv/config.json if present)
   --out <dir>           Evidence output dir; for confirm/accept, input dir
   --only <ids>          Comma-separated corpus case ids

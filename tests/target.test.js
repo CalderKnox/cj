@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
 
-const targetPath = new URL("../target.js", import.meta.url);
+const targetPath = new URL("../sample/mssdk.min.js", import.meta.url);
 
-describe("integration: target.js", () => {
+describe("integration: sample/mssdk.min.js", () => {
   it("normalizes the hoisted declaration block into single declarations and still parses", () => {
     const source = fs.readFileSync(targetPath, "utf8");
     const output = deobfuscate(source, { filename: "target.js" });

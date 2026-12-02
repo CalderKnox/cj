@@ -420,7 +420,7 @@ capabilities: {
 默认语料：
 
 - `tests/vv/corpus/builtin.js`：覆盖所有 pass 的小型语义 case；
-- 若仓库根存在 `target.js`，自动追加 `integration/target-bundle`，声明为
+- 若仓库存在 `sample/mssdk.min.js`，自动追加 `integration/target-bundle`，声明为
   不可差分执行（需要宿主环境），但仍参与解析、directive、幂等、确定性、
   体积和残留评估。
 
