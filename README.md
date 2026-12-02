@@ -51,28 +51,28 @@ node src/cli.js target.js --analyze --dynamic observations.json
 node src/cli.js --help
 ```
 
-| 选项                     | 说明                                                                                                        |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `-o, --output <file>`    | 输出文件；缺省写 stdout                                                                                     |
-| `--deobfuscate`          | 快速去混淆；不重建、不验证、不过 lint                                                                       |
-| `--source-type <type>`   | `script` / `module` / `unambiguous`（默认）                                                                 |
-| `--jsx`                  | 启用 JSX 语法                                                                                               |
-| `--typescript`           | 启用 TypeScript 语法                                                                                        |
-| `--compact`              | 紧凑输出                                                                                                    |
-| `--decode-strings`       | 启用启发式 Base64 / URL / HTML Entity 解码                                                                  |
-| `--sandbox`              | 启用 QuickJS 沙箱执行解码调用                                                                               |
-| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000）                                                                               |
-| `--max-passes <n>`       | 声明合并迭代上限（默认 10）                                                                                 |
-| `--max-rounds <n>`       | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8）                                                           |
-| `--rebuild`              | 无副作用彻底重建；失败时 fail-closed                                                                        |
-| `--restore`              | 重建 + 封闭运行时等价验证；失败即回退                                                                       |
-| `--clean`                | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2                                                       |
-| `--analyze`              | 只读程序分析；输出 JSON 报告（不执行、不修改输入）                                                          |
-| `--analyses <list>`      | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
-| `--dynamic <file>`       | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入）                        |
-| `--replays <n>`          | `--restore` / `--clean` 每侧重放次数（默认 2）                                                              |
-| `--audit <file>`         | 写出重建 / 还原 / clean 审计 manifest                                                                       |
-| `--no-strict`            | 保留未通过验证的结果（仅审计用途）                                                                          |
+| 选项 | 说明 |
+| --- | --- |
+| `-o, --output <file>` | 输出文件；缺省写 stdout |
+| `--deobfuscate` | 快速去混淆；不重建、不验证、不过 lint |
+| `--source-type <type>` | `script` / `module` / `unambiguous`（默认） |
+| `--jsx` | 启用 JSX 语法 |
+| `--typescript` | 启用 TypeScript 语法 |
+| `--compact` | 紧凑输出 |
+| `--decode-strings` | 启用启发式 Base64 / URL / HTML Entity 解码 |
+| `--sandbox` | 启用 QuickJS 沙箱执行解码调用 |
+| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000） |
+| `--max-passes <n>` | 声明合并迭代上限（默认 10） |
+| `--max-rounds <n>` | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8） |
+| `--rebuild` | 无副作用彻底重建；失败时 fail-closed |
+| `--restore` | 重建 + 封闭运行时等价验证；失败即回退 |
+| `--clean` | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2 |
+| `--analyze` | 只读程序分析；输出 JSON 报告（不执行、不修改输入） |
+| `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
+| `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
+| `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
+| `--audit <file>` | 写出重建 / 还原 / clean 审计 manifest |
+| `--no-strict` | 保留未通过验证的结果（仅审计用途） |
 
 作为库使用：
 
@@ -107,27 +107,27 @@ transformSync(code, {
 
 ## 功能概览
 
-| 类别          | 能力                                                                 | 默认                                                              |
-| ------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 表达式求值    | 算术 / 位运算 / 比较 / 逻辑 / 三元 / 逗号 / 模板字符串常量折叠       | 开                                                                |
-| 局部常量传播  | 同作用域常量赋值 → 后续读取 / `length` / 纯字符串方法折叠            | 开                                                                |
-| 混合分析折叠  | 唯一到达定义 + 抽象解释 + 符号可达性证明的读取 / 已知解码调用        | 去混淆路径开（`hybridFold: false`；rebuild/restore/clean 不启用） |
-| 右值折叠      | `x = <自包含右值>` → `x = 字面量`（保留赋值本身）                    | 开                                                                |
-| 编码与转义    | 进制还原（`0x1F`→`31`）、字符串转义解码（`"\x41"`→`"A"`）            | 开                                                                |
-| 已知解码调用  | `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` | 开                                                                |
-| 字符串解码    | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码             | 关（`--decode-strings`）                                          |
-| 查表解析      | 字面量对象 / 数组 / 字符串的自身属性读取                             | 开                                                                |
-| 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原                              | 开                                                                |
-| 语法糖        | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/`    | 开                                                                |
-| 语句还原      | `&&` / `\|\|` / 三元表达式语句 → `if` 分支                           | 开                                                                |
-| 声明合并      | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移）                | 开                                                                |
-| 声明单一化    | 多声明符 / 链式赋值 → 单一声明 / 单一赋值                            | 开                                                                |
-| 函数内联      | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果                      | 开                                                                |
-| 沙箱执行      | QuickJS 执行自包含解码函数；混合分析解析变量实参 / 常量别名 / 常量池 | 关（`--sandbox`）                                                 |
-| 控制流还原    | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）           | 开                                                                |
-| 输出形态      | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义       | 开                                                                |
-| 无副作用重建  | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核              | 关（`--rebuild`）                                                 |
-| 封闭还原      | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed         | 关（`--restore`）                                                 |
+| 类别 | 能力 | 默认 |
+| --- | --- | --- |
+| 表达式求值 | 算术 / 位运算 / 比较 / 逻辑 / 三元 / 逗号 / 模板字符串常量折叠 | 开 |
+| 局部常量传播 | 同作用域常量赋值 → 后续读取 / `length` / 纯字符串方法折叠 | 开 |
+| 混合分析折叠 | 唯一到达定义 + 抽象解释 + 符号可达性证明的读取 / 已知解码调用 | 去混淆路径开（`hybridFold: false`；rebuild/restore/clean 不启用） |
+| 右值折叠 | `x = <自包含右值>` → `x = 字面量`（保留赋值本身） | 开 |
+| 编码与转义 | 进制还原（`0x1F`→`31`）、字符串转义解码（`"\x41"`→`"A"`） | 开 |
+| 已知解码调用 | `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` | 开 |
+| 字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码 | 关（`--decode-strings`） |
+| 查表解析 | 字面量对象 / 数组 / 字符串的自身属性读取 | 开 |
+| 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原 | 开 |
+| 语法糖 | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/` | 开 |
+| 语句还原 | `&&` / `\|\|` / 三元表达式语句 → `if` 分支 | 开 |
+| 声明合并 | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移） | 开 |
+| 声明单一化 | 多声明符 / 链式赋值 → 单一声明 / 单一赋值 | 开 |
+| 函数内联 | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果 | 开 |
+| 沙箱执行 | QuickJS 执行自包含解码函数；混合分析解析变量实参 / 常量别名 / 常量池 | 关（`--sandbox`） |
+| 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化） | 开 |
+| 输出形态 | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义 | 开 |
+| 无副作用重建 | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核 | 关（`--rebuild`） |
+| 封闭还原 | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed | 关（`--restore`） |
 
 ## 各 pass 的安全边界
 
@@ -197,7 +197,10 @@ var a = (a = (a = "abcdefgh").slice(0, 6)).slice(0, 4);
 
 ```js
 var a;
-a = (a = (a = "KT0kPwUoNBUePTg=tqg5&WsWjaBE4aNM").slice(0, a.length - 4)).slice(0, a.length - 4);
+a = (a = (a = "KT0kPwUoNBUePTg=tqg5&WsWjaBE4aNM").slice(0, a.length - 4)).slice(
+  0,
+  a.length - 4
+);
 // → a = "KT0kPwUoNBUePTg=tqg5&WsW";
 ```
 
@@ -940,14 +943,14 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 除单元 / 集成测试外，仓库内置 fail-closed 的六阶段 V&V 工作流，用于回答 “输出是否等价、证据是否可信、能否验收”：
 
-| 阶段          | 命令               | 作用                                                                                 |
-| ------------- | ------------------ | ------------------------------------------------------------------------------------ |
-| 检测 detect   | `pnpm vv:detect`   | 输出解析、directive / 风险 / 全局污染漂移、体积与残留特征、基线回归                  |
-| 测试 test     | `pnpm vv:test`     | 执行 vitest，要求全绿且测试数达标                                                    |
-| 验证 verify   | `pnpm vv:verify`   | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为                         |
-| 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值                           |
-| 确认 confirm  | `pnpm vv:confirm`  | payload / chain hash、配置与语料绑定、抽样重放、需求追溯                             |
-| 验收 accept   | `pnpm vv:accept`   | 15 条验收标准（12 核心 + 3 类覆盖 + 3 条 clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
+| 阶段 | 命令 | 作用 |
+| --- | --- | --- |
+| 检测 detect | `pnpm vv:detect` | 输出解析、directive / 风险 / 全局污染漂移、体积与残留特征、基线回归 |
+| 测试 test | `pnpm vv:test` | 执行 vitest，要求全绿且测试数达标 |
+| 验证 verify | `pnpm vv:verify` | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为 |
+| 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值 |
+| 确认 confirm | `pnpm vv:confirm` | payload / chain hash、配置与语料绑定、抽样重放、需求追溯 |
+| 验收 accept | `pnpm vv:accept` | 15 条验收标准（12 核心 + 3 类覆盖 + 3 条 clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
 
 单阶段与 `vv:baseline` 等完整命令见[开发命令](#开发命令)。
 

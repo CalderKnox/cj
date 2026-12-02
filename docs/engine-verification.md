@@ -15,17 +15,16 @@
 - 覆盖全局、内建原型、引导期函数名；
 - 用定时器 / 时钟 / 随机数做环境一致性检测。
 
-宿主侧（分析工具）需要保证：宿主进程、文件系统、网络、Node 对象不因 guest
-代码而暴露；分析过程在有限时间/内存内终止；同一输入可复现。
+宿主侧（分析工具）需要保证：宿主进程、文件系统、网络、Node 对象不因 guest 代码而暴露；分析过程在有限时间/内存内终止；同一输入可复现。
 
 ## 2. 分层与信任边界
 
-| 层               | 代码位置                            | 是否可信     | 边界说明                      |
-| ---------------- | ----------------------------------- | ------------ | ----------------------------- |
-| 宿主编排         | `sandbox.js`、`runtime/`            | 是           | 只通过序列化树接收 guest 数据 |
-| 注入的 shim 源码 | `shim/prelude.js`、`installers/`    | 是（生成期） | 一旦注入即受 guest 篡改影响   |
-| guest 代码       | 用户样本                            | 否           | 只能看到 shim 暴露的表面      |
-| 隔离引擎         | QuickJS-NG（quickjs-wasi）/ Node vm | 取决于       | QuickJS 强隔离；vm 弱隔离     |
+| 层 | 代码位置 | 是否可信 | 边界说明 |
+| --- | --- | --- | --- |
+| 宿主编排 | `sandbox.js`、`runtime/` | 是 | 只通过序列化树接收 guest 数据 |
+| 注入的 shim 源码 | `shim/prelude.js`、`installers/` | 是（生成期） | 一旦注入即受 guest 篡改影响 |
+| guest 代码 | 用户样本 | 否 | 只能看到 shim 暴露的表面 |
+| 隔离引擎 | QuickJS-NG（quickjs-wasi）/ Node vm | 取决于 | QuickJS 强隔离；vm 弱隔离 |
 
 关键点：**shim 注入后与 guest 同处一个 realm**，因此它不可能对 guest 保密自己
 的存在；能保证的是「用户代码执行期间不存在引导残留」以及「返回值/日志不携带
@@ -36,23 +35,19 @@
 ### PO-1 宿主隔离（QuickJS）
 
 - 声明：guest 无法通过任何标准 JS 反射路径取得宿主对象。
-- 依据：guest 运行在 WASM 线性内存中的独立 QuickJS 堆；宿主只通过
-  `context.evalCode` / `callFunction` 传入字符串与 guest handle，不注入宿主对象。
-- 证据：`isolation.host-globals`、`isolation.constructor-escape`、
-  `isolation.object-escape`、`isolation.no-host-require`。
+- 依据：guest 运行在 WASM 线性内存中的独立 QuickJS 堆；宿主只通过 `context.evalCode` / `callFunction` 传入字符串与 guest handle，不注入宿主对象。
+- 证据：`isolation.host-globals`、`isolation.constructor-escape`、 `isolation.object-escape`、`isolation.no-host-require`。
 
 ### PO-2 无痕引导
 
 - 声明：用户代码执行期间 `globalThis` 上不存在 `__cj_*` 属性或符号。
 - 依据：引导期只把捕获函数挂到全局，宿主取走引用后立即 `delete`；随后才执行
   用户代码。宿主调用序列化时使用捕获引用，而非重新读取全局。
-- 证据：`isolation.bootstrap-traces`；`adversarial.test.js` 中「guest 伪造
-  `__cj_serialize` 后引擎仍正常」的用例。
+- 证据：`isolation.bootstrap-traces`；`adversarial.test.js` 中「guest 伪造 `__cj_serialize` 后引擎仍正常」的用例。
 
 ### PO-3 栈不泄漏宿主
 
-- 声明：guest 可见的 `Error.stack` 不含宿主绝对路径、`node:` 模块名、
-  `quickjs` / `cj-engine` 等解释器痕迹。
+- 声明：guest 可见的 `Error.stack` 不含宿主绝对路径、`node:` 模块名、 `quickjs` / `cj-engine` 等解释器痕迹。
 - 依据：
   - QuickJS 的栈由 guest 自身生成，宿主只提供文件名；
   - `vm` 安装 `Error.prepareStackTrace`，只保留无宿主标记的帧。
@@ -65,31 +60,25 @@
   探针摘要。
 - 依据：配置只含 JSON 数据；`mulberry32` 源码由同一实现注入；对象 key 顺序在
   构建期固定。
-- 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、
-  `validate/engine` 的 `engine/determinism`。
+- 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`。
 
 ### PO-5 资源边界
 
-- 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength`
-  / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。
+- 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内。
-- 证据：`adversarial.test.js` 的超时、内存、深度、宽度、字符串用例；
-  `formal.test.js` 的边界谓词证明。
+- 证据：`adversarial.test.js` 的超时、内存、深度、宽度、字符串用例； `formal.test.js` 的边界谓词证明。
 
 ### PO-6 结构和 native 伪装
 
-- 声明：主要接口的标签、原型、构造器、arity、`Function.prototype.toString`
-  形状与浏览器基线一致。
-- 依据：`Symbol.toStringTag`、`Window.prototype` 链、WebIDL 必备参数个数、
-  WeakSet 驱动的 `toString` 伪装、concise method（无 `prototype`）。
+- 声明：主要接口的标签、原型、构造器、arity、`Function.prototype.toString` 形状与浏览器基线一致。
+- 依据：`Symbol.toStringTag`、`Window.prototype` 链、WebIDL 必备参数个数、 WeakSet 驱动的 `toString` 伪装、concise method（无 `prototype`）。
 - 证据：`identity.*`、`native.*` 探针。
 
 ### PO-7 跨运行时一致性
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
-- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在
-  `isolation` 类别（代码生成策略）。
+- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略）。
 - 证据：`validate/engine` 的 `engine/differential`；`probes.test.js`。
 
 ## 4. 形式化证明（z3）
@@ -153,28 +142,21 @@
 ### 6.3 `vm` 的隔离
 
 `vm` 与宿主同进程、共享 V8 isolate 的部分能力，历史上存在多条逃逸路径。默认
-配置关闭了字符串代码生成并把 `globalThis.constructor` 固定到 guest
-`Window`，显著缩小攻击面，但不构成安全边界证明。不可信样本必须使用
-`quickjs`。
+配置关闭了字符串代码生成并把 `globalThis.constructor` 固定到 guest `Window`，显著缩小攻击面，但不构成安全边界证明。不可信样本必须使用 `quickjs`。
 
 ### 6.4 Web 平台完整性
 
-未实现的 API（WebGL、Canvas、WebAudio、WebRTC、真实网络、Worker）会被
-`typeof` / 行为探测发现。这些是已知缺口，不是“未证明”，而是“未实现”。
+未实现的 API（WebGL、Canvas、WebAudio、WebRTC、真实网络、Worker）会被 `typeof` / 行为探测发现。这些是已知缺口，不是“未证明”，而是“未实现”。
 
 ### 6.5 虚拟时钟的可见性
 
-默认 `clock.mode = "virtual"` 使同步执行期间 `Date.now()` /
-`performance.now()` 不前进。依赖真实耗时差的反调试会把“0 毫秒”视为异常。
-`clock.mode = "real"` 可以恢复真实耗时语义，但会放弃逐字节确定性；两种模式
+默认 `clock.mode = "virtual"` 使同步执行期间 `Date.now()` / `performance.now()` 不前进。依赖真实耗时差的反调试会把“0 毫秒”视为异常。 `clock.mode = "real"` 可以恢复真实耗时语义，但会放弃逐字节确定性；两种模式
 不可能同时满足“可复现”与“与真实时间一致”，这是一个显式取舍。
 
 ### 6.6 网络实例的字段位置
 
 `WebSocket` / `Worker` / `Request` / `Response` 的部分字段是实例自有属性，
-而浏览器 WebIDL 通常把它们放在原型访问器上。`Object.hasOwn` /
-`Object.keys` 类检测可以发现差异；`EventTarget` / `XMLHttpRequest` / Storage
-等已按原型或 WeakMap 方式处理。
+而浏览器 WebIDL 通常把它们放在原型访问器上。`Object.hasOwn` / `Object.keys` 类检测可以发现差异；`EventTarget` / `XMLHttpRequest` / Storage 等已按原型或 WeakMap 方式处理。
 
 ## 7. 复现与审计
 

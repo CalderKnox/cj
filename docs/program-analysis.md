@@ -1,7 +1,6 @@
 # 程序分析引擎
 
-`src/restore/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改
-AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
+`src/restore/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
 ## 为什么需要它
@@ -23,18 +22,18 @@ AST，也不替 pass 做删除决定；它把“可证明的事实”和“不�
 
 按“回答的问题”而不是算法名称分层：
 
-| 层         | 模块                         | 唯一回答的问题                                               | 消费者                  |
-| ---------- | ---------------------------- | ------------------------------------------------------------ | ----------------------- |
-| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？                                 | 所有上层                |
-| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？                                   | 清理守卫、报告          |
-| 引用层     | `references.js`              | 名字在哪里被定义 / 读取 / 写入 / 调用？                      | 数据流、污点、调用图    |
-| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量活跃？                             | 清理守卫、污点          |
-| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？                                 | 分支可行性、清理守卫    |
-| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束是什么？                               | 清理守卫、测试生成      |
-| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？                                       | 污点摘要、内联守卫      |
-| 信息流层   | `taint.js`                   | source 能否到达 sink？                                       | 安全审计                |
-| 动态证据层 | `dynamic.js`                 | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计      |
-| 编排层     | `index.js`                   | 如何组合并输出稳定报告？                                     | CLI / rebuild / restore |
+| 层 | 模块 | 唯一回答的问题 | 消费者 |
+| --- | --- | --- | --- |
+| 结构层 | `cfg.js` | 哪些点可达？控制流如何连接？ | 所有上层 |
+| 效果层 | `effect-model.js` | 求值会产生哪些可观测效果？ | 清理守卫、报告 |
+| 引用层 | `references.js` | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图 |
+| 数据流层 | `dataflow.js` | 哪些定义到达某点？哪些变量活跃？ | 清理守卫、污点 |
+| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？ | 分支可行性、清理守卫 |
+| 符号执行层 | `symbolic.js` | 哪些路径可行？路径约束是什么？ | 清理守卫、测试生成 |
+| 过程间层 | `callgraph.js` | 调用点解析到哪些函数？ | 污点摘要、内联守卫 |
+| 信息流层 | `taint.js` | source 能否到达 sink？ | 安全审计 |
+| 动态证据层 | `dynamic.js` | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计 |
+| 编排层 | `index.js` | 如何组合并输出稳定报告？ | CLI / rebuild / restore |
 
 互斥性：效果层只判断可观测效果；数据流不判断值，抽象解释不做污点，符号
 执行不做全程序传播，污点不求解区间，调用图不做数据流。穷尽性：清理器需要
@@ -77,21 +76,20 @@ node src/cli.js target.js --analyze --analyses dataflow,taint --compact
 node src/cli.js target.js --analyze --dynamic observations.json
 ```
 
-`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、
-`dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
-显式请求或通过 `--dynamic <observations.json>` 注入运行时观察时才出现。
-`--dynamic` 只是读取 JSON 并用它做交叉验证，不会执行输入。未知层名、解析
-失败、观察文件不可读或写出失败返回退出码 1；报告中的 `complete: false` /
-`truncated: true` 只表示分析置信度，CLI 仍返回 0，并把完整报告交给调用方
-判断。`--analyze` 与任何变换 / 验证选项（`--deobfuscate`、`--rebuild`、
-`--restore`、`--clean`、`--audit` 等）互斥。
+`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、 `dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
+显式请求或通过 `--dynamic <observations.json>` 注入运行时观察时才出现。 `--dynamic` 只是读取 JSON 并用它做交叉验证，不会执行输入。未知层名、解析
+失败、观察文件不可读或写出失败返回退出码 1；报告中的 `complete: false` / `truncated: true` 只表示分析置信度，CLI 仍返回 0，并把完整报告交给调用方
+判断。`--analyze` 与任何变换 / 验证选项（`--deobfuscate`、`--rebuild`、 `--restore`、`--clean`、`--audit` 等）互斥。
 
 单个模块也可以直接使用：
 
 ```js
 import { buildProgramCFG } from "./src/restore/analysis/cfg.js";
-import { extractReferences, createBindingTable } from "./src/restore/analysis/references.js";
 import { buildDataFlow } from "./src/restore/analysis/dataflow.js";
+import {
+  extractReferences,
+  createBindingTable,
+} from "./src/restore/analysis/references.js";
 
 const { program, functions } = buildProgramCFG(programPath);
 const table = createBindingTable();
@@ -109,11 +107,8 @@ const dataflow = buildDataFlow(program, { references });
 
 - `corroborated`：两层都证明同一分支方向不可行，属高置信证据；
 - `abstractOnly` / `symbolicOnly`：只有一层给出结论，另一层更保守；
-- `disagreements`：两层证明相反方向不可行。这是模型不健全的信号，会写入
-  `findings`（`code: "layer-disagreement"`）并把整体 `complete` 置为
-  `false`，但不会据此删除或重写任何代码；
-- `complete` / `limitations`：任一上游层不完整时记录
-  `cross-validation-incomplete`，不冒充完整证明。
+- `disagreements`：两层证明相反方向不可行。这是模型不健全的信号，会写入 `findings`（`code: "layer-disagreement"`）并把整体 `complete` 置为 `false`，但不会据此删除或重写任何代码；
+- `complete` / `limitations`：任一上游层不完整时记录 `cross-validation-incomplete`，不冒充完整证明。
 
 交叉验证只合并证据，不新增值域、路径或污点语义；它和 `report.js` 一样是
 编排层基础设施，不构成新的分析层。
@@ -123,22 +118,16 @@ const dataflow = buildDataFlow(program, { references });
 动态证据层消费调用方注入的运行时观察，回答“实际执行是否与静态证明一致”：
 
 - `branches`：按 `nodeId` 或源码 `line`/`column` 定位 test 节点，记录实际
-  方向。静态已证明该方向可行记为 `confirmed`；静态只给出 `both` 记为
-  `refined`；静态证明该方向**不可行**而运行时走了它，记为
-  `dynamic-contradiction` 并令 `complete=false`；
+  方向。静态已证明该方向可行记为 `confirmed`；静态只给出 `both` 记为 `refined`；静态证明该方向**不可行**而运行时走了它，记为 `dynamic-contradiction` 并令 `complete=false`；
 - `taint`：运行时 sink 命中与静态 taint finding 按 `nodeId` / 位置 / 名字
-  匹配。匹配成功记 `corroborated`，静态缺失记 `dynamic-taint-unexplained`
-  （info）；静态 finding 未被观察到只记 `unobservedStatic`，**不是反证**；
+  匹配。匹配成功记 `corroborated`，静态缺失记 `dynamic-taint-unexplained` （info）；静态 finding 未被观察到只记 `unobservedStatic`，**不是反证**；
 - 位置无法唯一匹配（`dynamic-unmatched-branch` / `dynamic-branch-ambiguous`）
   或观察被截断时失败关闭；
-- 观察必须可绑定：`sourceHash` 必须等于 `sourceHash(source)`，且
-  `complete === true`；未绑定、过期、或“程序有 test 却零事件”分别记
-  `dynamic-unbound` / `dynamic-stale` / `dynamic-no-events` 并失败关闭；
+- 观察必须可绑定：`sourceHash` 必须等于 `sourceHash(source)`，且 `complete === true`；未绑定、过期、或“程序有 test 却零事件”分别记 `dynamic-unbound` / `dynamic-stale` / `dynamic-no-events` 并失败关闭；
 - `inputs` 触发 **concolic**：把具体实参 / 全局值灌入符号状态，得到一条
   具体路径，并与运行时分支逐节点比对。不一致记 `concolic-disagreement`。
 
-动态层不执行输入、不创建 VM；观察是纯数据输入，因此报告仍然确定、可哈希。
-`--analyze --dynamic observations.json` 是 CLI 入口，`--dynamic` 不允许与
+动态层不执行输入、不创建 VM；观察是纯数据输入，因此报告仍然确定、可哈希。 `--analyze --dynamic observations.json` 是 CLI 入口，`--dynamic` 不允许与
 任何变换 / 验证模式组合。
 
 ## 报告契约
@@ -152,32 +141,25 @@ const dataflow = buildDataFlow(program, { references });
 - `dataflow` / `abstract` / `symbolic` / `taint`：各层结果与 findings；
 - `hybrid`：抽象解释与符号执行的分支证据交叉验证（仅两层同时启用时存在）；
 - `dynamic`：运行时观察 × 静态证明的交叉验证、覆盖统计与 concolic 路径比对
-  （仅在请求 `dynamic` 或注入观察时存在；没有观察时 `complete=false` 并记录
-  `dynamic-no-observations`）；
+  （仅在请求 `dynamic` 或注入观察时存在；没有观察时 `complete=false` 并记录 `dynamic-no-observations`）；
 - `findings`：合并后的发现，按 `nodeId`、`code` 排序；
 - `summary`：计数、`complete`、`limitations`、预算与截断标志。
 
-所有分析都可能返回 `complete: false`。**未知不等于安全**：调用方不得把
-`complete: false`、`truncated: true` 或 `unknown` 当作删除 / 等价的证明。
+所有分析都可能返回 `complete: false`。**未知不等于安全**：调用方不得把 `complete: false`、`truncated: true` 或 `unknown` 当作删除 / 等价的证明。
 
 ## Fail-closed 与边界
 
-- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入
-  `limitations`。
-- 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明
-  “没有更多路径”。
-- CFG 对 `try/catch` 与 `switch` 采用保守过近似；数据流结论必须与 pass
-  自身的守卫共同使用。
+- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`。
+- 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。
+- CFG 对 `try/catch` 与 `switch` 采用保守过近似；数据流结论必须与 pass 自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
   数值转换才会清除。
 - 调用后，被闭包写入的外层绑定与未绑定全局会降级为 unknown / 新符号；
   调用前证明的常量不能无条件沿用到调用后。
 - 字段写入不作为根绑定重定义；闭包访问、动态成员（`[*]`）等不可见结构会
   令数据流 `complete=false`。
-- 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效；
-  getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾。
-- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时，
-  `complete=false`；未观察到的分支 / sink 不构成反证。
+- 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效； getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾。
+- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 
 ## 与清理器的集成
@@ -187,16 +169,13 @@ const dataflow = buildDataFlow(program, { references });
 证据，不改变 pass 的删除条件；pass 的 fail-closed 守卫仍然是最终裁决者。
 
 沙箱解码 pass 是另一个消费方：`hybrid-analysis.js` 只读取 CFG、数据流、
-抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据，
-`decoder-eligibility.js` 再把这些证据与原有的自包含 / 无副作用门禁组合。
+抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据， `decoder-eligibility.js` 再把这些证据与原有的自包含 / 无副作用门禁组合。
 具体契约：
 
-- 变量实参必须有唯一到达定义，且该定义就是声明的初始化器或唯一一次
-  `=` 赋值；抽象解释在该点必须给出同一常量，符号执行必须存在经过该点
+- 变量实参必须有唯一到达定义，且该定义就是声明的初始化器或唯一一次 `=` 赋值；抽象解释在该点必须给出同一常量，符号执行必须存在经过该点
   的可行路径；
 - 别名链（`var d = dec`）与常量池分派（`T.a` / `A[0]`）同样
-  需要唯一到达定义；常量池对象一旦存在属性写入或 `Object.assign` /
-  `Reflect.set` 等反射改写就整体放弃；
+  需要唯一到达定义；常量池对象一旦存在属性写入或 `Object.assign` / `Reflect.set` 等反射改写就整体放弃；
 - 捕获绑定、直接 `eval` / `with`、未收敛、符号预算截断、或抽象解释与
   符号执行出现 `layer-disagreement` 时一律保持原样；
 - 直接字面量实参与直接函数绑定不构建 CFG，避免给常见路径增加成本。
@@ -205,21 +184,16 @@ const dataflow = buildDataFlow(program, { references });
 注入的 QuickJS 沙箱完成。
 
 `fold-hybrid-constants.js` 复用同一份证据做同步折叠（去混淆路径默认开启，
-可用 `hybridFold: false` 关闭；`rebuild` 固定点不启用，避免每轮承担 CFG /
-符号执行成本）：把已证明为常量的**读取位置**替换成字面量，
-并把 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode`
-的变量实参交给同一套证明。它只在 `foldLocalConstants` 之后运行，且：
+可用 `hybridFold: false` 关闭；`rebuild` 固定点不启用，避免每轮承担 CFG / 符号执行成本）：把已证明为常量的**读取位置**替换成字面量，
+并把 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` 的变量实参交给同一套证明。它只在 `foldLocalConstants` 之后运行，且：
 
-- 只替换读取位置；赋值 / 更新 / `delete` / 解构目标 / for-in/of 左值、
-  shorthand 属性和 export specifier 保持原样；
+- 只替换读取位置；赋值 / 更新 / `delete` / 解构目标 / for-in/of 左值、 shorthand 属性和 export specifier 保持原样；
 - 同一 CFG 节点内存在对该绑定的写入时放弃（语句级 `before` state 看不到
   序列表达式或多声明符内部的先写后读）；
-- 未绑定 `arguments`（sloppy 参数别名）、捕获绑定、直接 `eval` / `with`
-  或任一层分析不完整时跳过；
+- 未绑定 `arguments`（sloppy 参数别名）、捕获绑定、直接 `eval` / `with` 或任一层分析不完整时跳过；
 - 每个 Program 默认最多替换 512 处。
 
-分析引擎不依赖 `src/engine/`，因此可以在不创建 VM 的情况下运行；这与
-`rebuildBundle()` “从不执行输入”的不变量一致。
+分析引擎不依赖 `src/engine/`，因此可以在不创建 VM 的情况下运行；这与 `rebuildBundle()` “从不执行输入”的不变量一致。
 
 ## 预算
 

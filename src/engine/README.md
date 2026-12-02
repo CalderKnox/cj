@@ -2,14 +2,14 @@
 
 `src/engine/` 是一个**独立于去混淆 pass** 的统一运行时封装，由四部分组成：
 
-| 目录 / 文件                                 | 职责                                                                         |
-| ------------------------------------------- | ---------------------------------------------------------------------------- |
-| `runtime/`                                  | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动 |
-| `shim/`                                     | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等              |
-| `verify/`                                   | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用                       |
-| `closed.js` / `snapshot.js` / `describe.js` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹                   |
-| `equivalence.js`                            | 重放、差分与行为等价判定                                                     |
-| `quickjs-sandbox.js`                        | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取）                               |
+| 目录 / 文件 | 职责 |
+| --- | --- |
+| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动 |
+| `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等 |
+| `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
+| `closed.js` / `snapshot.js` / `describe.js` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
+| `equivalence.js` | 重放、差分与行为等价判定 |
+| `quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取） |
 
 设计目标不是“让任意样本永远无法识破”，而是把**可证明的属性**与**不可证明的
 猜测**分开：隔离、无痕引导、确定性、资源边界都有对应证据；浏览器等价性不作
@@ -27,7 +27,9 @@ const sandbox = await createSandbox({
   limits: { timeoutMs: 1000, memoryLimitBytes: 16 << 20 },
 });
 
-const result = sandbox.evaluate("({ ua: navigator.userAgent, ready: document.readyState })");
+const result = sandbox.evaluate(
+  "({ ua: navigator.userAgent, ready: document.readyState })"
+);
 console.log(result.ok, result.value);
 
 sandbox.advance(100); // 推进虚拟时钟并执行到期定时器
@@ -37,15 +39,10 @@ console.log(report.status, report.passed, report.total);
 await sandbox.dispose();
 ```
 
-`createSandbox()` 是异步的（quickjs-wasi 的 WASM 实例化）；`evaluate()`、`advance()`、
-`now()` 是同步的。环境源码可通过 `sandbox.environmentSource()` 取出，注入到
+`createSandbox()` 是异步的（quickjs-wasi 的 WASM 实例化）；`evaluate()`、`advance()`、 `now()` 是同步的。环境源码可通过 `sandbox.environmentSource()` 取出，注入到
 外部引擎。
 
-需要行为等价判定时使用 `createClosedRuntime()`：它在 sandbox 之上固定
-`seed` / 虚拟时钟，执行用户代码后结算 delay=0 定时器与微任务，抓取新增全局、
-storage、location、cookie 等状态快照，并生成可比较的 SHA-256 指纹。
-`equivalence.js` 在其上提供 `replayProgram()` 重放与 `verifyEquivalence()`
-差分判定；`restore` 的闭环境等价验证基于它们。
+需要行为等价判定时使用 `createClosedRuntime()`：它在 sandbox 之上固定 `seed` / 虚拟时钟，执行用户代码后结算 delay=0 定时器与微任务，抓取新增全局、 storage、location、cookie 等状态快照，并生成可比较的 SHA-256 指纹。 `equivalence.js` 在其上提供 `replayProgram()` 重放与 `verifyEquivalence()` 差分判定；`restore` 的闭环境等价验证基于它们。
 
 ## 架构
 
@@ -70,24 +67,21 @@ createSandbox(options)
 3. 宿主执行 `delete globalThis.__cj_serialize` 等清理；
 4. **之后**才允许用户代码执行。
 
-因此用户代码运行时，`Object.getOwnPropertyNames(globalThis)` 中不存在任何
-`__cj_*`；即使 guest 事后伪造同名全局，宿主仍持有原始引用，不受影响。对应的
+因此用户代码运行时，`Object.getOwnPropertyNames(globalThis)` 中不存在任何 `__cj_*`；即使 guest 事后伪造同名全局，宿主仍持有原始引用，不受影响。对应的
 证据是 `isolation.bootstrap-traces` 与 `adversarial.test.js` 的伪造测试。
 
 ## 隔离能力
 
-| 能力           | `quickjs`                          | `vm`                                       |
-| -------------- | ---------------------------------- | ------------------------------------------ |
-| 宿主对象隔离   | 强（独立 WASM 堆，宿主对象不可达） | 弱（同进程 V8 context，不是安全边界）      |
-| 字符串代码生成 | 允许（与浏览器一致）               | 默认禁止（`codeGeneration.strings=false`） |
-| 内存上限       | 支持                               | 不支持                                     |
-| 栈上限         | 支持                               | 不支持                                     |
-| 执行超时       | 中断处理器                         | `runInContext({ timeout })`                |
-| 确定性虚拟时钟 | 支持                               | 支持                                       |
+| 能力 | `quickjs` | `vm` |
+| --- | --- | --- |
+| 宿主对象隔离 | 强（独立 WASM 堆，宿主对象不可达） | 弱（同进程 V8 context，不是安全边界） |
+| 字符串代码生成 | 允许（与浏览器一致） | 默认禁止（`codeGeneration.strings=false`） |
+| 内存上限 | 支持 | 不支持 |
+| 栈上限 | 支持 | 不支持 |
+| 执行超时 | 中断处理器 | `runInContext({ timeout })` |
+| 确定性虚拟时钟 | 支持 | 支持 |
 
-`vm` 的定位是「可信度较高、需要 V8 语义/速度」的分析场景。默认配置通过
-`codeGeneration.strings=false`、把 `globalThis.constructor` 固定到 guest
-`Window`、以及 `Error.prepareStackTrace` 栈清洗来关闭已知逃逸路径；但这只是
+`vm` 的定位是「可信度较高、需要 V8 语义/速度」的分析场景。默认配置通过 `codeGeneration.strings=false`、把 `globalThis.constructor` 固定到 guest `Window`、以及 `Error.prepareStackTrace` 栈清洗来关闭已知逃逸路径；但这只是
 纵深防御，**不构成隔离证明**。
 
 ## 配置模型
@@ -107,16 +101,13 @@ createSandbox(options)
 }
 ```
 
-可用 installer：`core`、`events`、`navigator`、`location`、`screen`、
-`document`、`storage`、`timers`、`performance`、`crypto`、`console`、
-`network`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；
+可用 installer：`core`、`events`、`navigator`、`location`、`screen`、 `document`、`storage`、`timers`、`performance`、`crypto`、`console`、 `network`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；
 较大的接口拆成 `{ main, helpers }`，在同一注入块内按序声明，仍然不携带宿主
 闭包。
 
 ## 确定性
 
-- `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由
-  `identity.js` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
+- `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由 `identity.js` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
 - 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）。
 
@@ -132,8 +123,7 @@ pnpm vitest run tests/engine
 pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证据链
 ```
 
-- **对抗性探针**：`src/engine/verify/probes/`，当前 54 条，覆盖隔离、身份、
-  DOM、native 伪装、codec、时钟/定时器/随机源。
+- **对抗性探针**：`src/engine/verify/probes/`，当前 54 条，覆盖隔离、身份、 DOM、native 伪装、codec、时钟/定时器/随机源。
 - **性质测试**：`tests/engine/property.test.js`（fast-check）。
 - **形式化证明**：`tests/engine/formal.test.js`（z3），证明时钟单调、加法
   结合、长度/条目边界等数学不变量。
@@ -152,8 +142,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 4. **不保证完整 Web 平台。** 未实现 WebGL、Canvas、AudioContext、真实事件
    循环、网络、Worker 线程等；相关探测会暴露缺口。
 5. **不保证 `Error.prepareStackTrace` 的隐蔽性。** `vm` 运行时为了清理宿主栈
-   帧会安装该属性（不可枚举、已 native 伪装），高级检测仍可通过
-   `typeof Error.prepareStackTrace` 观察；`quickjs` 不安装它。
+   帧会安装该属性（不可枚举、已 native 伪装），高级检测仍可通过 `typeof Error.prepareStackTrace` 观察；`quickjs` 不安装它。
 
 ## 已知检测缺口
 
@@ -164,6 +153,5 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 - QuickJS 的栈格式与 V8 浏览器栈格式仍有差异（已清除宿主路径）；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
   （可切换到 `clock.mode = "real"`，但会失去确定性）；
-- WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是
-  WebIDL 原型访问器；
+- WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是 WebIDL 原型访问器；
 - `crypto.subtle` 仅提供拒绝的 Promise，不是真实密码学实现。
