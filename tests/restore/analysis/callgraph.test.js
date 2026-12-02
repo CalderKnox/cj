@@ -271,6 +271,34 @@ describe("buildCallGraph", () => {
     expect(programSummary.mayThrow).toBe(false);
   });
 
+  it("does not resolve a rebound identifier or a mutated object method", () => {
+    const rebound = buildCallGraph(
+      buildFixture(`
+        function a() {}
+        function b() {}
+        var h = a;
+        h = b;
+        h();
+      `),
+    );
+    const reboundCall = rebound.calls.find((call) => call.name === "h");
+    expect(reboundCall).toBeTruthy();
+    expect(reboundCall.resolution).not.toBe("direct");
+
+    const mutated = buildCallGraph(
+      buildFixture(`
+        function a() {}
+        function b() {}
+        const o = { m: a };
+        o.m = b;
+        o.m();
+      `),
+    );
+    const methodCall = mutated.calls.find((call) => call.name === "m");
+    expect(methodCall).toBeTruthy();
+    expect(methodCall.resolution).not.toBe("method");
+  });
+
   it("is deterministic for identical input", () => {
     const source = `
       function a() { b(); return 1; }

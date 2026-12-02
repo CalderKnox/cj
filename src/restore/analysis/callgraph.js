@@ -352,6 +352,8 @@ function resolveIdentifierCallee(callee, context) {
 function functionNodeOfBinding(binding) {
   const bindingPath = binding?.path;
   if (!bindingPath?.node) return null;
+  // 被重新赋值的绑定不再是稳定的直接调用目标（`var h=f1; h=f2; h()`）。
+  if (binding.constant === false) return null;
 
   if (isFunctionNode(bindingPath.node)) return bindingPath.node;
 
@@ -473,10 +475,44 @@ function objectExpressionOf(objectPath) {
   } catch {
     binding = null;
   }
+  if (!binding || binding.constant === false) return null;
+  if (hasMemberMutation(binding)) return null;
   const declarator = declaratorOfBinding(binding);
   if (!declarator) return null;
   const init = declarator.get("init");
   return init?.isObjectExpression?.() ? init : null;
+}
+
+/**
+ * 对象字面量在调用前是否可能被成员写入 / 反射改写。
+ * 命中时不把方法解析为确定边（降级为 unresolved，由 taint 失败关闭）。
+ */
+function hasMemberMutation(binding) {
+  for (const reference of binding?.referencePaths ?? []) {
+    const parent = reference.parentPath;
+    if (!parent?.isMemberExpression?.() || parent.node.object !== reference.node) continue;
+    const grand = parent.parentPath;
+    if (grand?.isAssignmentExpression?.() && grand.node.left === parent.node) return true;
+    if (grand?.isUpdateExpression?.()) return true;
+    if (grand?.isUnaryExpression?.({ operator: "delete" })) return true;
+    if (grand?.isCallExpression?.() && isReflectiveMutator(grand.node)) return true;
+  }
+  return false;
+}
+
+function isReflectiveMutator(node) {
+  const callee = node?.callee;
+  if (callee?.type !== "MemberExpression" || callee.computed) return false;
+  if (callee.object?.type !== "Identifier" || callee.property?.type !== "Identifier") return false;
+  const object = callee.object.name;
+  const method = callee.property.name;
+  if (object === "Object") {
+    return ["assign", "defineProperty", "defineProperties", "setPrototypeOf"].includes(method);
+  }
+  if (object === "Reflect") {
+    return ["set", "defineProperty", "setPrototypeOf"].includes(method);
+  }
+  return false;
 }
 
 /**
