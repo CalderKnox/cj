@@ -233,6 +233,7 @@ export function constantOf(value) {
  * @returns {AbstractValue | null}
  */
 export function intersectRange(value, min, max) {
+  if (Number.isNaN(min) || Number.isNaN(max)) return UNKNOWN;
   if (isBottom(value)) return BOTTOM;
   if (isUnknown(value)) return intervalValue(min, max);
 
@@ -241,6 +242,7 @@ export function intersectRange(value, min, max) {
   }
 
   if (value.kind === "interval") {
+    if (Number.isNaN(value.min) || Number.isNaN(value.max)) return UNKNOWN;
     const nextMin = Math.max(value.min, min);
     const nextMax = Math.min(value.max, max);
     return nextMin <= nextMax ? intervalValue(nextMin, nextMax) : null;
@@ -301,11 +303,14 @@ export function solveMonotone(options) {
 
   const worklist = [...nodeIds];
   const queued = new Set(worklist);
+  // 前向分析用只增的读指针代替 `Array#shift()`，否则每处理一个节点都要
+  // 搬移整个数组，大 CFG 上会退化成 O(n²)。后向仍用 `pop()`（O(1)）。
+  let head = 0;
   let iterations = 0;
   let converged = false;
 
-  while (worklist.length > 0 && iterations < maxIterations) {
-    const id = direction === "forward" ? worklist.shift() : worklist.pop();
+  while (hasPending() && iterations < maxIterations) {
+    const id = direction === "forward" ? worklist[head++] : worklist.pop();
     queued.delete(id);
     iterations++;
 
@@ -313,13 +318,20 @@ export function solveMonotone(options) {
       direction === "forward" ? pred(id).map((edge) => edge.from) : succ(id).map((edge) => edge.to);
     const isEntry = neighbors.length === 0;
 
-    const incoming = isEntry
-      ? entryState
-      : neighbors.reduce(
-          (state, neighbor) =>
-            join(state, direction === "forward" ? outStates.get(neighbor) : inStates.get(neighbor)),
-          entryState,
-        );
+    let incoming;
+    if (isEntry) {
+      incoming = entryState;
+    } else {
+      // entryState 只属于入口节点；其它节点从后继/前驱 join 开始，避免把
+      // 非单位元的入口状态泄漏进每个 join。
+      let accumulated = null;
+      for (const neighbor of neighbors) {
+        const neighborState =
+          direction === "forward" ? outStates.get(neighbor) : inStates.get(neighbor);
+        accumulated = accumulated == null ? neighborState : join(accumulated, neighborState);
+      }
+      incoming = accumulated ?? entryState;
+    }
 
     if (direction === "forward") {
       inStates.set(id, incoming);
@@ -338,9 +350,13 @@ export function solveMonotone(options) {
     }
   }
 
-  if (worklist.length === 0) converged = true;
+  if (!hasPending()) converged = true;
 
   return { inStates, outStates, iterations, converged };
+
+  function hasPending() {
+    return direction === "forward" ? head < worklist.length : worklist.length > 0;
+  }
 
   function enqueue(ids) {
     for (const id of ids) {
@@ -389,7 +405,7 @@ export function describeValue(value) {
     case undefined:
       return "⊤";
     case "constant":
-      return JSON.stringify(value.value) ?? String(value.value);
+      return describeConstant(value.value);
     case "interval":
       return `[${value.min}, ${value.max}]`;
     case "string":
@@ -404,5 +420,22 @@ export function describeValue(value) {
       return `object:${value.objectKind}`;
     default:
       return "⊤";
+  }
+}
+
+/** 常量格式化：覆盖 BigInt / NaN / ±Infinity / -0 / undefined，绝不因 JSON 抛错。 */
+function describeConstant(value) {
+  if (typeof value === "bigint") return `${value}n`;
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "NaN";
+    if (Object.is(value, -0)) return "-0";
+    if (value === Infinity) return "Infinity";
+    if (value === -Infinity) return "-Infinity";
+  }
+  if (value === undefined) return "undefined";
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
   }
 }
