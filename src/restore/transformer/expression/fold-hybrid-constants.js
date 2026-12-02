@@ -1,9 +1,9 @@
-import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
   isGlobalObjectAliasRisk,
 } from "../../../utils/globals.js";
+import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { decodeCall } from "./decoder-calls.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 import { toLiteralNode } from "./literal-node.js";
@@ -40,14 +40,24 @@ export function foldHybridConstants(options = {}) {
       Program: {
         exit(programPath) {
           const taint = collectGlobalTaint(programPath);
-          if (taint.hasDirectEval || taint.hasWith) return;
-          if (usesUnboundArguments(programPath)) return;
+
+          if (taint.hasDirectEval || taint.hasWith) {
+            return;
+          }
+
+          if (usesUnboundArguments(programPath)) {
+            return;
+          }
 
           const memberWrites = collectGlobalMemberWrites(programPath);
 
           let analysis;
+
           const getAnalysis = () => {
-            if (analysis === undefined) analysis = createHybridAnalysis(programPath);
+            if (analysis === undefined) {
+              analysis = createHybridAnalysis(programPath);
+            }
+
             return analysis;
           };
 
@@ -55,34 +65,65 @@ export function foldHybridConstants(options = {}) {
 
           programPath.traverse({
             ReferencedIdentifier(path) {
-              if (replacements >= maxReplacements) return;
-              if (isGlobalObjectAliasRisk(path, memberWrites)) return;
-              if (!isReplaceableIdentifier(path)) return;
-              if (!isConstantCandidate(path)) return;
+              if (replacements >= maxReplacements) {
+                return;
+              }
+
+              if (isGlobalObjectAliasRisk(path, memberWrites)) {
+                return;
+              }
+
+              if (!isReplaceableIdentifier(path)) {
+                return;
+              }
+
+              if (!isConstantCandidate(path)) {
+                return;
+              }
 
               const resolved = getAnalysis()?.resolveConstant(path);
-              if (!resolved) return;
+
+              if (!resolved) {
+                return;
+              }
 
               const literal = toLiteralNode(resolved.value);
-              if (!literal) return;
-              if (!canReplaceWithStringLiteral(path, literal)) return;
+
+              if (!literal) {
+                return;
+              }
+
+              if (!canReplaceWithStringLiteral(path, literal)) {
+                return;
+              }
 
               replacements += 1;
               path.replaceWith(literal);
             },
 
             CallExpression(path) {
-              if (replacements >= maxReplacements) return;
+              if (replacements >= maxReplacements) {
+                return;
+              }
 
               const literal = decodeCall(path, taint, (argumentPath) => {
                 // 解码调用的实参与标识符分支共用同一份全局别名证据，避免
                 // `window.s = ...` / `Object.assign(globalThis, { s: ... })`
                 // 通过调用实参绕过顶层绑定改写检查。
-                if (isGlobalObjectAliasRisk(argumentPath, memberWrites)) return null;
+                if (isGlobalObjectAliasRisk(argumentPath, memberWrites)) {
+                  return null;
+                }
+
                 return getAnalysis()?.resolveConstant(argumentPath) ?? null;
               });
-              if (!literal) return;
-              if (!canReplaceWithStringLiteral(path, literal)) return;
+
+              if (!literal) {
+                return;
+              }
+
+              if (!canReplaceWithStringLiteral(path, literal)) {
+                return;
+              }
 
               replacements += 1;
               path.replaceWith(literal);
@@ -96,51 +137,95 @@ export function foldHybridConstants(options = {}) {
 
 /** 只替换读取位置；写入位置、shorthand 属性和模块说明符保持原样。 */
 function isReplaceableIdentifier(path) {
-  if (!path.isIdentifier()) return false;
-  if (!path.isReferencedIdentifier()) return false;
-  if (isWritePosition(path)) return false;
-  if (isShorthandValue(path)) return false;
-  if (isModuleSpecifier(path)) return false;
+  if (!path.isIdentifier()) {
+    return false;
+  }
+
+  if (!path.isReferencedIdentifier()) {
+    return false;
+  }
+
+  if (isWritePosition(path)) {
+    return false;
+  }
+
+  if (isShorthandValue(path)) {
+    return false;
+  }
+
+  if (isModuleSpecifier(path)) {
+    return false;
+  }
+
   return true;
 }
 
 function isWritePosition(path) {
   const parent = path.parentPath;
-  if (!parent?.node) return false;
-  if (parent.isAssignmentExpression() && parent.node.left === path.node) return true;
-  if (parent.isUpdateExpression() && parent.node.argument === path.node) return true;
-  if (parent.isUnaryExpression({ operator: "delete" }) && parent.node.argument === path.node) {
+
+  if (!parent?.node) {
+    return false;
+  }
+
+  if (parent.isAssignmentExpression() && parent.node.left === path.node) {
     return true;
   }
-  if ((parent.isForInStatement() || parent.isForOfStatement()) && parent.node.left === path.node) {
+
+  if (parent.isUpdateExpression() && parent.node.argument === path.node) {
     return true;
   }
+
+  if (
+    parent.isUnaryExpression({ operator: "delete" }) &&
+    parent.node.argument === path.node
+  ) {
+    return true;
+  }
+
+  if (
+    (parent.isForInStatement() || parent.isForOfStatement()) &&
+    parent.node.left === path.node
+  ) {
+    return true;
+  }
+
   return false;
 }
 
 function isShorthandValue(path) {
   const parent = path.parentPath;
+
   return Boolean(
-    parent?.isObjectProperty?.() && parent.node.shorthand && parent.node.value === path.node,
+    parent?.isObjectProperty?.() &&
+    parent.node.shorthand &&
+    parent.node.value === path.node
   );
 }
 
 function isModuleSpecifier(path) {
   const parent = path.parentPath;
+
   return Boolean(
     parent?.isExportSpecifier?.() ||
     parent?.isExportDefaultSpecifier?.() ||
     parent?.isImportSpecifier?.() ||
     parent?.isImportDefaultSpecifier?.() ||
-    parent?.isImportNamespaceSpecifier?.(),
+    parent?.isImportNamespaceSpecifier?.()
   );
 }
 
 /** 便宜的语法预筛：只有“声明带初始化器”或“唯一一次赋值”的绑定才值得分析。 */
 function isConstantCandidate(path) {
   const binding = path.scope.getBinding(path.node.name);
-  if (!binding) return false;
-  if (binding.path?.isVariableDeclarator() && binding.path.get("init")?.node) return true;
+
+  if (!binding) {
+    return false;
+  }
+
+  if (binding.path?.isVariableDeclarator() && binding.path.get("init")?.node) {
+    return true;
+  }
+
   return (binding.constantViolations ?? []).length === 1;
 }
 
@@ -153,8 +238,14 @@ function usesUnboundArguments(programPath) {
 
   programPath.traverse({
     ReferencedIdentifier(path) {
-      if (path.node.name !== "arguments") return;
-      if (path.scope.getBinding("arguments")) return;
+      if (path.node.name !== "arguments") {
+        return;
+      }
+
+      if (path.scope.getBinding("arguments")) {
+        return;
+      }
+
       found = true;
       path.stop();
     },

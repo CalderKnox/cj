@@ -17,7 +17,10 @@ export function isCaseBodySafe(statementPaths) {
       return false;
     }
 
-    if (statementPath.isVariableDeclaration() && statementPath.node.kind !== "var") {
+    if (
+      statementPath.isVariableDeclaration() &&
+      statementPath.node.kind !== "var"
+    ) {
       return false;
     }
 
@@ -56,7 +59,9 @@ export function isCaseBodySafe(statementPaths) {
       },
     });
 
-    if (unsafe) return false;
+    if (unsafe) {
+      return false;
+    }
   }
 
   return true;

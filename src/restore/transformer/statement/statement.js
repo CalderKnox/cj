@@ -14,14 +14,20 @@ const STATEMENT_LIST_PARENT_TYPES = new Set([
 /** 该父节点的子节点是否是语句列表。 */
 export function isStatementListParent(parentPath) {
   return Boolean(
-    parentPath && parentPath.node && STATEMENT_LIST_PARENT_TYPES.has(parentPath.node.type),
+    parentPath &&
+    parentPath.node &&
+    STATEMENT_LIST_PARENT_TYPES.has(parentPath.node.type)
   );
 }
 
 /** 取当前语句在同一个语句列表中的下一条语句。 */
 export function getNextStatementSibling(path) {
-  if (!path || !path.node) return null;
+  if (!path || !path.node) {
+    return null;
+  }
+
   const next = path.getNextSibling();
+
   return next && next.node && next.isStatement() ? next : null;
 }
 
@@ -34,11 +40,13 @@ export function getNextStatementSibling(path) {
 export function replaceStatementWithStatements(stmtPath, statements) {
   if (statements.length === 0) {
     removeStatementOrEmpty(stmtPath);
+
     return;
   }
 
   if (statements.length === 1) {
     stmtPath.replaceWith(statements[0]);
+
     return;
   }
 
@@ -56,19 +64,27 @@ export function replaceStatementWithStatements(stmtPath, statements) {
  * LabeledStatement 会得到 `body: null` 的非法 AST。
  */
 export function removeStatementOrEmpty(stmtPath) {
-  if (!stmtPath || !stmtPath.node) return;
+  if (!stmtPath || !stmtPath.node) {
+    return;
+  }
 
   const parent = stmtPath.parentPath;
 
   if (isStatementListParent(parent)) {
     stmtPath.remove();
+
     return;
   }
 
   // `if (c) stmt; else other;` 的 alternate 可以为 null
-  if (parent && parent.isIfStatement() && parent.node.alternate === stmtPath.node) {
+  if (
+    parent &&
+    parent.isIfStatement() &&
+    parent.node.alternate === stmtPath.node
+  ) {
     parent.node.alternate = null;
     stmtPath.remove();
+
     return;
   }
 

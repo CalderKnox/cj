@@ -11,23 +11,32 @@ import { FORBIDDEN_MEMBER_NAMES } from "./decoder-safety-constants.js";
  * - 由上述目标组成的解构模式。
  */
 export function isSafeWriteTarget(path, functionScope) {
-  if (!path || !path.node) return false;
+  if (!path || !path.node) {
+    return false;
+  }
 
   if (path.isIdentifier()) {
     const binding = path.scope.getBinding(path.node.name);
+
     return Boolean(binding) && isScopeInside(binding.scope, functionScope);
   }
 
   if (path.isMemberExpression()) {
     const chain = getMemberChain(path);
-    if (!chain) return false;
+
+    if (!chain) {
+      return false;
+    }
+
     if (chain.names.some((name) => FORBIDDEN_MEMBER_NAMES.has(name))) {
       return false;
     }
 
-    const root = chain.root;
+    const { root } = chain;
+
     if (root.isIdentifier()) {
       const binding = root.scope.getBinding(root.node.name);
+
       return Boolean(binding) && isScopeInside(binding.scope, functionScope);
     }
 
@@ -40,17 +49,21 @@ export function isSafeWriteTarget(path, functionScope) {
       if (property.isRestElement()) {
         return isSafeWriteTarget(property.get("argument"), functionScope);
       }
+
       if (property.isObjectProperty()) {
         return isSafeWriteTarget(property.get("value"), functionScope);
       }
+
       return false;
     });
   }
 
   if (path.isArrayPattern()) {
-    return path.get("elements").every((element) => {
-      return !element?.node || isSafeWriteTarget(element, functionScope);
-    });
+    return path
+      .get("elements")
+      .every(
+        (element) => !element?.node || isSafeWriteTarget(element, functionScope)
+      );
   }
 
   if (path.isAssignmentPattern()) {

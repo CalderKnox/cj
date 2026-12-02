@@ -12,18 +12,31 @@ const BLOCK_TYPES = new Set(["Program", "BlockStatement", "StaticBlock"]);
  */
 export function isInDirectivePrologue(expressionPath) {
   const statementPath = expressionPath.parentPath;
-  if (!statementPath || !statementPath.isExpressionStatement()) return false;
+
+  if (!statementPath || !statementPath.isExpressionStatement()) {
+    return false;
+  }
 
   const blockPath = statementPath.parentPath;
-  if (!blockPath || !BLOCK_TYPES.has(blockPath.node.type)) return false;
 
-  const body = blockPath.node.body;
+  if (!blockPath || !BLOCK_TYPES.has(blockPath.node.type)) {
+    return false;
+  }
+
+  const { body } = blockPath.node;
   const index = body.indexOf(statementPath.node);
-  if (index < 0) return false;
+
+  if (index === -1) {
+    return false;
+  }
 
   for (let i = 0; i < index; i++) {
     const statement = body[i];
-    if (!t.isExpressionStatement(statement) || !t.isStringLiteral(statement.expression)) {
+
+    if (
+      !t.isExpressionStatement(statement) ||
+      !t.isStringLiteral(statement.expression)
+    ) {
       return false;
     }
   }
@@ -33,7 +46,9 @@ export function isInDirectivePrologue(expressionPath) {
 
 /** 将表达式替换为字符串字面量是否会意外制造 directive。 */
 export function canReplaceWithStringLiteral(expressionPath, replacement) {
-  return !(t.isStringLiteral(replacement) && isInDirectivePrologue(expressionPath));
+  return !(
+    t.isStringLiteral(replacement) && isInDirectivePrologue(expressionPath)
+  );
 }
 
 /**
@@ -71,11 +86,17 @@ export function protectDirectives() {
 }
 
 function protectBlock(blockNode) {
-  const body = blockNode.body;
-  if (!Array.isArray(body)) return;
+  const { body } = blockNode;
+
+  if (!Array.isArray(body)) {
+    return;
+  }
 
   for (const statement of body) {
-    if (!t.isExpressionStatement(statement) || !t.isStringLiteral(statement.expression)) {
+    if (
+      !t.isExpressionStatement(statement) ||
+      !t.isStringLiteral(statement.expression)
+    ) {
       break;
     }
 

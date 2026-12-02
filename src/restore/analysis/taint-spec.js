@@ -136,25 +136,47 @@ export function createTaintSpec(options = {}) {
 }
 
 function normalizePatterns(value, fallback) {
-  if (value == null) return [...fallback];
-  if (value instanceof Set) return [...value].map(String);
-  if (Array.isArray(value)) return value.map(String);
+  if (value == null) {
+    return [...fallback];
+  }
+
+  if (value instanceof Set) {
+    return [...value].map(String);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+
   return [...fallback];
 }
 
 /** 去掉 `global:` 前缀与 `#bN` 绑定后缀，得到用于匹配的段数组。 */
 function normalizeSegments(accessPath) {
   let path = accessPath;
-  if (path.startsWith("global:")) path = path.slice("global:".length);
+
+  if (path.startsWith("global:")) {
+    path = path.slice("global:".length);
+  }
+
   return path.split(".").map((segment) => segment.replace(/#b\d+$/, ""));
 }
 
 function segmentsMatch(patternSegments, pathSegments) {
-  if (patternSegments.length !== pathSegments.length) return false;
-  for (let index = 0; index < patternSegments.length; index++) {
-    if (patternSegments[index] === "*") continue;
-    if (patternSegments[index] !== pathSegments[index]) return false;
+  if (patternSegments.length !== pathSegments.length) {
+    return false;
   }
+
+  for (let index = 0; index < patternSegments.length; index++) {
+    if (patternSegments[index] === "*") {
+      continue;
+    }
+
+    if (patternSegments[index] !== pathSegments[index]) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -170,17 +192,35 @@ function segmentsMatch(patternSegments, pathSegments) {
  */
 export function patternMatches(pattern, accessPath, name, allowPrefix) {
   if (!pattern.includes(".")) {
-    if (name === pattern) return true;
-    if (!accessPath) return false;
+    if (name === pattern) {
+      return true;
+    }
+
+    if (!accessPath) {
+      return false;
+    }
+
     return normalizeSegments(accessPath).includes(pattern);
   }
-  if (!accessPath) return false;
+
+  if (!accessPath) {
+    return false;
+  }
+
   const segments = normalizeSegments(accessPath);
   const patternSegments = pattern.split(".");
-  if (segmentsMatch(patternSegments, segments)) return true;
-  if (allowPrefix && patternSegments.length < segments.length) {
-    return segmentsMatch(patternSegments, segments.slice(0, patternSegments.length));
+
+  if (segmentsMatch(patternSegments, segments)) {
+    return true;
   }
+
+  if (allowPrefix && patternSegments.length < segments.length) {
+    return segmentsMatch(
+      patternSegments,
+      segments.slice(0, patternSegments.length)
+    );
+  }
+
   return false;
 }
 
@@ -195,8 +235,11 @@ export function patternMatches(pattern, accessPath, name, allowPrefix) {
  */
 export function firstMatch(patterns, accessPath, name, allowPrefix) {
   for (const pattern of patterns) {
-    if (patternMatches(pattern, accessPath, name, allowPrefix)) return pattern;
+    if (patternMatches(pattern, accessPath, name, allowPrefix)) {
+      return pattern;
+    }
   }
+
   return null;
 }
 
@@ -210,24 +253,54 @@ export function firstMatch(patterns, accessPath, name, allowPrefix) {
  * @returns {string | null}
  */
 export function matchSourcePattern(spec, accessPath, name) {
-  const direct = firstMatch(spec.sources, accessPath, name, spec.patternsArePrefixes);
-  if (direct) return direct;
-  if (!accessPath) return null;
+  const direct = firstMatch(
+    spec.sources,
+    accessPath,
+    name,
+    spec.patternsArePrefixes
+  );
+
+  if (direct) {
+    return direct;
+  }
+
+  if (!accessPath) {
+    return null;
+  }
+
   const segments = normalizeSegments(accessPath);
+
   for (let length = segments.length - 1; length >= 1; length--) {
     const prefixPath = segments.slice(0, length).join(".");
     const matched = firstMatch(spec.sources, prefixPath, null, false);
-    if (matched && matched.includes(".")) return matched;
+
+    if (matched && matched.includes(".")) {
+      return matched;
+    }
   }
+
   return null;
 }
 
 function staticPropertyName(node) {
   const property = node?.property;
-  if (!property) return null;
-  if (!node.computed && t.isIdentifier(property)) return property.name;
-  if (node.computed && t.isStringLiteral(property)) return property.value;
-  if (node.computed && t.isNumericLiteral(property)) return String(property.value);
+
+  if (!property) {
+    return null;
+  }
+
+  if (!node.computed && t.isIdentifier(property)) {
+    return property.name;
+  }
+
+  if (node.computed && t.isStringLiteral(property)) {
+    return property.value;
+  }
+
+  if (node.computed && t.isNumericLiteral(property)) {
+    return String(property.value);
+  }
+
   return null;
 }
 
@@ -240,12 +313,21 @@ function staticPropertyName(node) {
  */
 export function calleeIdentity(path, table) {
   const node = path?.node ?? null;
-  if (!node) return { accessPath: null, name: null };
+
+  if (!node) {
+    return { accessPath: null, name: null };
+  }
+
   if (t.isIdentifier(node)) {
     return { accessPath: accessPathOf(path, table), name: node.name };
   }
+
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    return { accessPath: accessPathOf(path, table), name: staticPropertyName(node) };
+    return {
+      accessPath: accessPathOf(path, table),
+      name: staticPropertyName(node),
+    };
   }
+
   return { accessPath: null, name: null };
 }

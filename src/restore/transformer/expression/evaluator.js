@@ -41,68 +41,122 @@ const UNARY_OPERATORS = new Set(["+", "-", "~", "!", "void", "typeof"]);
  */
 export function applyUnaryOperator(operator, value) {
   switch (operator) {
-    case "+":
+    case "+": {
       return +value;
-    case "-":
+    }
+
+    case "-": {
       return -value;
-    case "~":
+    }
+
+    case "~": {
       return ~value;
-    case "!":
+    }
+
+    case "!": {
       return !value;
-    case "void":
-      return undefined;
-    case "typeof":
+    }
+
+    case "void": {
+      return;
+    }
+
+    case "typeof": {
       return typeof value;
-    default:
+    }
+
+    default: {
       throw new Error(`unsupported unary operator: ${operator}`);
+    }
   }
 }
 
 /** 应用二元运算符。调用方必须保证该运算符受支持。 */
 export function applyBinaryOperator(operator, left, right) {
   switch (operator) {
-    case "+":
+    case "+": {
       return left + right;
-    case "-":
+    }
+
+    case "-": {
       return left - right;
-    case "*":
+    }
+
+    case "*": {
       return left * right;
-    case "/":
+    }
+
+    case "/": {
       return left / right;
-    case "%":
+    }
+
+    case "%": {
       return left % right;
-    case "**":
+    }
+
+    case "**": {
       return left ** right;
-    case "<<":
+    }
+
+    case "<<": {
       return left << right;
-    case ">>":
+    }
+
+    case ">>": {
       return left >> right;
-    case ">>>":
+    }
+
+    case ">>>": {
       return left >>> right;
-    case "&":
+    }
+
+    case "&": {
       return left & right;
-    case "|":
+    }
+
+    case "|": {
       return left | right;
-    case "^":
+    }
+
+    case "^": {
       return left ^ right;
-    case "<":
+    }
+
+    case "<": {
       return left < right;
-    case "<=":
+    }
+
+    case "<=": {
       return left <= right;
-    case ">":
+    }
+
+    case ">": {
       return left > right;
-    case ">=":
+    }
+
+    case ">=": {
       return left >= right;
-    case "==":
+    }
+
+    case "==": {
       return left == right;
-    case "!=":
+    }
+
+    case "!=": {
       return left != right;
-    case "===":
+    }
+
+    case "===": {
       return left === right;
-    case "!==":
+    }
+
+    case "!==": {
       return left !== right;
-    default:
+    }
+
+    default: {
       throw new Error(`unsupported binary operator: ${operator}`);
+    }
   }
 }
 
@@ -115,27 +169,59 @@ export function evaluateConstant(node) {
 }
 
 function evaluate(node) {
-  if (node == null) throw new Error("not a constant");
+  if (node == null) {
+    throw new Error("not a constant");
+  }
 
-  if (t.isStringLiteral(node) || t.isNumericLiteral(node) || t.isBooleanLiteral(node)) {
+  if (
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node)
+  ) {
     return node.value;
   }
-  if (t.isNullLiteral(node)) return null;
-  if (t.isBigIntLiteral(node)) return node.value;
 
-  if (t.isTemplateLiteral(node)) return evaluateTemplate(node);
-  if (t.isParenthesizedExpression(node)) return evaluate(node.expression);
-  if (t.isUnaryExpression(node)) return evaluateUnary(node);
-  if (t.isBinaryExpression(node)) return evaluateBinary(node);
-  if (t.isLogicalExpression(node)) return evaluateLogical(node);
+  if (t.isNullLiteral(node)) {
+    return null;
+  }
+
+  if (t.isBigIntLiteral(node)) {
+    return node.value;
+  }
+
+  if (t.isTemplateLiteral(node)) {
+    return evaluateTemplate(node);
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return evaluate(node.expression);
+  }
+
+  if (t.isUnaryExpression(node)) {
+    return evaluateUnary(node);
+  }
+
+  if (t.isBinaryExpression(node)) {
+    return evaluateBinary(node);
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return evaluateLogical(node);
+  }
 
   if (t.isConditionalExpression(node)) {
-    return evaluate(node.test) ? evaluate(node.consequent) : evaluate(node.alternate);
+    return evaluate(node.test)
+      ? evaluate(node.consequent)
+      : evaluate(node.alternate);
   }
 
   if (t.isSequenceExpression(node)) {
     let value;
-    for (const expression of node.expressions) value = evaluate(expression);
+
+    for (const expression of node.expressions) {
+      value = evaluate(expression);
+    }
+
     return value;
   }
 
@@ -146,10 +232,14 @@ function evaluateTemplate(node) {
   let result = "";
 
   for (let i = 0; i < node.quasis.length; i++) {
-    const cooked = node.quasis[i].value.cooked;
-    if (cooked == null) throw new Error("invalid template");
+    const { cooked } = node.quasis[i].value;
+
+    if (cooked == null) {
+      throw new Error("invalid template");
+    }
 
     result += cooked;
+
     if (i < node.expressions.length) {
       result += String(evaluate(node.expressions[i]));
     }
@@ -164,6 +254,7 @@ function evaluateUnary(node) {
   }
 
   const value = evaluate(node.argument);
+
   return applyUnaryOperator(node.operator, value);
 }
 
@@ -174,6 +265,7 @@ function evaluateBinary(node) {
 
   const left = evaluate(node.left);
   const right = evaluate(node.right);
+
   return applyBinaryOperator(node.operator, left, right);
 }
 
@@ -181,13 +273,20 @@ function evaluateLogical(node) {
   const left = evaluate(node.left);
 
   switch (node.operator) {
-    case "&&":
+    case "&&": {
       return left ? evaluate(node.right) : left;
-    case "||":
+    }
+
+    case "||": {
       return left ? left : evaluate(node.right);
-    case "??":
+    }
+
+    case "??": {
       return left !== null && left !== undefined ? left : evaluate(node.right);
-    default:
+    }
+
+    default: {
       throw new Error(`unsupported logical operator: ${node.operator}`);
+    }
   }
 }

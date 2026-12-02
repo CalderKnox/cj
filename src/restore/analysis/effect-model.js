@@ -41,7 +41,9 @@ export const EFFECT_CATEGORIES = Object.freeze([
   "meta",
 ]);
 
-const SEVERITY = new Map(EFFECT_CATEGORIES.map((category, index) => [category, index]));
+const SEVERITY = new Map(
+  EFFECT_CATEGORIES.map((category, index) => [category, index])
+);
 
 const ENV_CALLEES = new Set([
   "setTimeout",
@@ -74,8 +76,15 @@ const ENV_MEMBERS = new Map([
 /** 单个表达式 / 语句命中的全部效果类别（按严重度升序）。 */
 export function classifyExpressionEffects(node) {
   const found = new Set();
-  if (node) walkExpression(node, found);
-  if (found.size === 0) found.add("none");
+
+  if (node) {
+    walkExpression(node, found);
+  }
+
+  if (found.size === 0) {
+    found.add("none");
+  }
+
   return EFFECT_CATEGORIES.filter((category) => found.has(category));
 }
 
@@ -94,8 +103,15 @@ export function classifyExpression(node) {
  */
 export function classifyStatement(node) {
   const found = new Set();
-  if (node) walkStatement(node, found);
-  if (found.size === 0) found.add("none");
+
+  if (node) {
+    walkStatement(node, found);
+  }
+
+  if (found.size === 0) {
+    found.add("none");
+  }
+
   return highest(EFFECT_CATEGORIES.filter((category) => found.has(category)));
 }
 
@@ -113,66 +129,111 @@ export function classifyStatement(node) {
  * @returns {boolean}
  */
 export function isPureExpression(node, path = null) {
-  if (!node) return false;
+  if (!node) {
+    return false;
+  }
 
-  if (evaluateConstant(node).ok) return true;
+  if (evaluateConstant(node).ok) {
+    return true;
+  }
 
   switch (node.type) {
     case "FunctionExpression":
-    case "ArrowFunctionExpression":
+    case "ArrowFunctionExpression": {
       return true;
+    }
 
-    case "ParenthesizedExpression":
+    case "ParenthesizedExpression": {
       return isPureExpression(node.expression, path);
+    }
 
-    case "SequenceExpression":
-      return node.expressions.every((expression) => isPureExpression(expression, path));
+    case "SequenceExpression": {
+      return node.expressions.every((expression) =>
+        isPureExpression(expression, path)
+      );
+    }
 
-    case "ArrayExpression":
+    case "ArrayExpression": {
       return node.elements.every(
         (element) =>
-          element == null || (element.type !== "SpreadElement" && isPureExpression(element, path)),
+          element == null ||
+          (element.type !== "SpreadElement" && isPureExpression(element, path))
       );
+    }
 
-    case "ObjectExpression":
-      return node.properties.every((property) => isPureProperty(property, path));
+    case "ObjectExpression": {
+      return node.properties.every((property) =>
+        isPureProperty(property, path)
+      );
+    }
 
-    case "UnaryExpression":
+    case "UnaryExpression": {
       return node.operator === "typeof" && isPureTypeof(node.argument, path);
+    }
 
-    default:
+    default: {
       return false;
+    }
   }
 }
 
 function isPureProperty(property, path) {
-  if (property.type === "SpreadElement") return false;
-  if (property.computed) return false;
-  if (property.type === "ObjectMethod") return true;
-  if (property.type === "ObjectProperty") return isPureExpression(property.value, path);
+  if (property.type === "SpreadElement") {
+    return false;
+  }
+
+  if (property.computed) {
+    return false;
+  }
+
+  if (property.type === "ObjectMethod") {
+    return true;
+  }
+
+  if (property.type === "ObjectProperty") {
+    return isPureExpression(property.value, path);
+  }
+
   return false;
 }
 
 function isPureTypeof(argument, path) {
-  if (!path || !t.isIdentifier(argument)) return false;
-  if (path.findParent((parent) => parent.isWithStatement())) return false;
+  if (!path || !t.isIdentifier(argument)) {
+    return false;
+  }
+
+  if (path.findParent((parent) => parent.isWithStatement())) {
+    return false;
+  }
 
   const binding = path.scope.getBinding(argument.name);
+
   // 只有已初始化的 var / 参数 / 函数声明可以安全读取：它们在作用域入口
   // 即初始化，不存在 TDZ。let / const / class / import 仍可能抛。
   //
   // 未绑定标识符**不**安全：全局对象上的访问器属性会在
   // `Object.defineProperty(globalThis, "x", { get() { ... } })` 后由
   // `typeof x` 触发。静态分析无法证明不存在这样的访问器，因此 fail-closed。
-  if (!binding) return false;
-  return binding.kind === "var" || binding.kind === "param" || binding.kind === "hoisted";
+  if (!binding) {
+    return false;
+  }
+
+  return (
+    binding.kind === "var" ||
+    binding.kind === "param" ||
+    binding.kind === "hoisted"
+  );
 }
 
 function highest(categories) {
   let best = "none";
+
   for (const category of categories) {
-    if ((SEVERITY.get(category) ?? 0) > (SEVERITY.get(best) ?? 0)) best = category;
+    if ((SEVERITY.get(category) ?? 0) > (SEVERITY.get(best) ?? 0)) {
+      best = category;
+    }
   }
+
   return best;
 }
 
@@ -190,15 +251,27 @@ const LITERAL_TYPES = new Set([
   "DecimalLiteral",
 ]);
 
-const FUNCTION_TYPES = new Set(["FunctionExpression", "ArrowFunctionExpression"]);
+const FUNCTION_TYPES = new Set([
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
 const READ_TYPES = new Set(["Identifier", "ThisExpression", "Super"]);
-const CALL_TYPES = new Set(["CallExpression", "NewExpression", "OptionalCallExpression"]);
+
+const CALL_TYPES = new Set([
+  "CallExpression",
+  "NewExpression",
+  "OptionalCallExpression",
+]);
+
 const MEMBER_TYPES = new Set(["MemberExpression", "OptionalMemberExpression"]);
 const ASYNC_TYPES = new Set(["AwaitExpression", "YieldExpression"]);
 
 /** 求值可能得到对象（从而在强制转换时调用 valueOf / toString / @@toPrimitive）。 */
 function mayBeObject(node) {
-  if (!node) return false;
+  if (!node) {
+    return false;
+  }
 
   switch (node.type) {
     case "ObjectExpression":
@@ -206,120 +279,182 @@ function mayBeObject(node) {
     case "FunctionExpression":
     case "ArrowFunctionExpression":
     case "RegExpLiteral":
-    case "ClassExpression":
+    case "ClassExpression": {
       return true;
+    }
 
-    case "ParenthesizedExpression":
+    case "ParenthesizedExpression": {
       return mayBeObject(node.expression);
+    }
 
-    case "SequenceExpression":
-      return mayBeObject(node.expressions[node.expressions.length - 1]);
+    case "SequenceExpression": {
+      return mayBeObject(node.expressions.at(-1));
+    }
 
-    case "ConditionalExpression":
+    case "ConditionalExpression": {
       return mayBeObject(node.consequent) || mayBeObject(node.alternate);
+    }
 
-    case "LogicalExpression":
+    case "LogicalExpression": {
       return mayBeObject(node.left) || mayBeObject(node.right);
+    }
 
-    default:
+    default: {
       // 标识符 / 调用等已经由 read / call 覆盖，不会落入 `none`。
       return false;
+    }
   }
 }
 
 function walkExpression(node, found) {
-  if (!node) return;
-  const type = node.type;
-
-  // 字面量与函数创建：求值不执行用户代码。
-  if (LITERAL_TYPES.has(type) || FUNCTION_TYPES.has(type)) return;
-  if (READ_TYPES.has(type)) {
-    add(found, "read");
+  if (!node) {
     return;
   }
-  if (CALL_TYPES.has(type)) return walkCall(node, found);
-  if (MEMBER_TYPES.has(type)) return walkMember(node, found);
-  if (type === "LogicalExpression") return walkPair(node, found);
-  if (type === "BinaryExpression") return walkBinary(node, found);
-  if (ASYNC_TYPES.has(type)) return walkAsync(node, found);
+
+  const { type } = node;
+
+  // 字面量与函数创建：求值不执行用户代码。
+  if (LITERAL_TYPES.has(type) || FUNCTION_TYPES.has(type)) {
+    return;
+  }
+
+  if (READ_TYPES.has(type)) {
+    add(found, "read");
+
+    return;
+  }
+
+  if (CALL_TYPES.has(type)) {
+    return walkCall(node, found);
+  }
+
+  if (MEMBER_TYPES.has(type)) {
+    return walkMember(node, found);
+  }
+
+  if (type === "LogicalExpression") {
+    return walkPair(node, found);
+  }
+
+  if (type === "BinaryExpression") {
+    return walkBinary(node, found);
+  }
+
+  if (ASYNC_TYPES.has(type)) {
+    return walkAsync(node, found);
+  }
 
   switch (type) {
-    case "MetaProperty":
+    case "MetaProperty": {
       add(found, "meta");
-      return;
 
-    case "ClassExpression":
+      return;
+    }
+
+    case "ClassExpression": {
       walkClass(node, found);
-      return;
 
-    case "TemplateLiteral":
+      return;
+    }
+
+    case "TemplateLiteral": {
       // 未标记模板会对每个插值执行 ToString：对象插值可能调用 toString / valueOf。
-      if (node.expressions.some((expression) => mayBeObject(expression))) add(found, "call");
+      if (node.expressions.some((expression) => mayBeObject(expression))) {
+        add(found, "call");
+      }
       walkAll(node.expressions, found);
-      return;
 
-    case "TaggedTemplateExpression":
+      return;
+    }
+
+    case "TaggedTemplateExpression": {
       add(found, "call");
       walkExpression(node.tag, found);
       walkAll(node.quasi.expressions, found);
-      return;
 
-    case "ArrayExpression":
+      return;
+    }
+
+    case "ArrayExpression": {
       walkArray(node, found);
-      return;
 
-    case "ObjectExpression":
-      for (const property of node.properties) walkProperty(property, found);
       return;
+    }
 
-    case "SpreadElement":
+    case "ObjectExpression": {
+      for (const property of node.properties) {
+        walkProperty(property, found);
+      }
+      return;
+    }
+
+    case "SpreadElement": {
       add(found, "call");
       walkExpression(node.argument, found);
-      return;
 
-    case "UnaryExpression":
+      return;
+    }
+
+    case "UnaryExpression": {
       walkUnary(node, found);
-      return;
 
-    case "UpdateExpression":
+      return;
+    }
+
+    case "UpdateExpression": {
       add(found, "write");
       walkExpression(node.argument, found);
-      return;
 
-    case "AssignmentExpression":
+      return;
+    }
+
+    case "AssignmentExpression": {
       add(found, "write");
       walkWriteTarget(node.left, found);
       walkExpression(node.right, found);
-      return;
 
-    case "ConditionalExpression":
+      return;
+    }
+
+    case "ConditionalExpression": {
       walkExpression(node.test, found);
       walkExpression(node.consequent, found);
       walkExpression(node.alternate, found);
-      return;
 
-    case "SequenceExpression":
+      return;
+    }
+
+    case "SequenceExpression": {
       walkAll(node.expressions, found);
-      return;
 
-    case "ImportExpression":
+      return;
+    }
+
+    case "ImportExpression": {
       add(found, "async");
       add(found, "module");
       walkExpression(node.source, found);
-      return;
 
-    case "ParenthesizedExpression":
+      return;
+    }
+
+    case "ParenthesizedExpression": {
       walkExpression(node.expression, found);
-      return;
 
-    default:
+      return;
+    }
+
+    default: {
       // 未知节点无法证明安全：归入最高的 meta。
       add(found, "meta");
+    }
   }
 }
 
 function walkAll(nodes, found) {
-  for (const node of nodes ?? []) walkExpression(node, found);
+  for (const node of nodes ?? []) {
+    walkExpression(node, found);
+  }
 }
 
 function walkPair(node, found) {
@@ -328,13 +463,16 @@ function walkPair(node, found) {
 }
 
 function walkBinary(node, found) {
-  const operator = node.operator;
+  const { operator } = node;
 
   if (operator === "in" || operator === "instanceof") {
     // 两者都可能抛异常并触发 Proxy trap / @@hasInstance 读取。
     add(found, "read");
     const userCodeSide = operator === "in" ? node.left : node.right;
-    if (mayBeObject(userCodeSide)) add(found, "call");
+
+    if (mayBeObject(userCodeSide)) {
+      add(found, "call");
+    }
   } else if (
     operator !== "===" &&
     operator !== "!==" &&
@@ -360,6 +498,7 @@ function walkUnary(node, found) {
   if (node.operator === "delete") {
     add(found, "write");
     walkExpression(node.argument, found);
+
     return;
   }
 
@@ -381,15 +520,28 @@ function walkUnary(node, found) {
 
 /** 计算属性键会执行 ToPropertyKey：对象键可能调用 toString / valueOf。 */
 function walkComputedKey(node, found) {
-  if (!node) return;
-  if (mayBeObject(node)) add(found, "call");
+  if (!node) {
+    return;
+  }
+
+  if (mayBeObject(node)) {
+    add(found, "call");
+  }
+
   walkExpression(node, found);
 }
 
 function walkCall(node, found) {
   add(found, "call");
-  if (isMetaCallee(node.callee)) add(found, "meta");
-  if (isEnvCallee(node.callee)) add(found, "env");
+
+  if (isMetaCallee(node.callee)) {
+    add(found, "meta");
+  }
+
+  if (isEnvCallee(node.callee)) {
+    add(found, "env");
+  }
+
   walkExpression(node.callee, found);
   walkAll(node.arguments, found);
 }
@@ -397,17 +549,26 @@ function walkCall(node, found) {
 function walkMember(node, found) {
   add(found, "read");
   walkExpression(node.object, found);
-  if (node.computed) walkComputedKey(node.property, found);
+
+  if (node.computed) {
+    walkComputedKey(node.property, found);
+  }
 }
 
 function walkAsync(node, found) {
   add(found, "async");
-  if (node.argument) walkExpression(node.argument, found);
+
+  if (node.argument) {
+    walkExpression(node.argument, found);
+  }
 }
 
 function walkArray(node, found) {
   for (const element of node.elements) {
-    if (!element) continue;
+    if (!element) {
+      continue;
+    }
+
     if (element.type === "SpreadElement") {
       add(found, "call");
       walkExpression(element.argument, found);
@@ -418,33 +579,61 @@ function walkArray(node, found) {
 }
 
 function walkWriteTarget(node, found) {
-  if (!node) return;
-
-  if (node.type === "Identifier") return; // 写入目标本身不是读取
-  if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
-    walkExpression(node.object, found);
-    if (node.computed) walkExpression(node.property, found);
+  if (!node) {
     return;
   }
+
+  if (node.type === "Identifier") {
+    return;
+  } // 写入目标本身不是读取
+
+  if (
+    node.type === "MemberExpression" ||
+    node.type === "OptionalMemberExpression"
+  ) {
+    walkExpression(node.object, found);
+
+    if (node.computed) {
+      walkExpression(node.property, found);
+    }
+
+    return;
+  }
+
   if (node.type === "ObjectPattern") {
     for (const property of node.properties) {
-      if (property.type === "RestElement") walkWriteTarget(property.argument, found);
-      else walkWriteTarget(property.value, found);
-      if (property.computed) walkComputedKey(property.key, found);
+      if (property.type === "RestElement") {
+        walkWriteTarget(property.argument, found);
+      } else {
+        walkWriteTarget(property.value, found);
+      }
+
+      if (property.computed) {
+        walkComputedKey(property.key, found);
+      }
     }
+
     return;
   }
+
   if (node.type === "ArrayPattern") {
-    for (const element of node.elements) walkWriteTarget(element, found);
+    for (const element of node.elements) {
+      walkWriteTarget(element, found);
+    }
+
     return;
   }
+
   if (node.type === "AssignmentPattern") {
     walkWriteTarget(node.left, found);
     walkExpression(node.right, found);
+
     return;
   }
+
   if (node.type === "RestElement") {
     walkWriteTarget(node.argument, found);
+
     return;
   }
 
@@ -455,10 +644,13 @@ function walkProperty(property, found) {
   if (property.type === "SpreadElement") {
     add(found, "call");
     walkExpression(property.argument, found);
+
     return;
   }
 
-  if (property.computed) walkComputedKey(property.key, found);
+  if (property.computed) {
+    walkComputedKey(property.key, found);
+  }
 
   if (property.type === "ObjectProperty") {
     walkExpression(property.value, found);
@@ -468,12 +660,20 @@ function walkProperty(property, found) {
 
 function walkClass(node, found) {
   add(found, "bind");
-  if (node.superClass) walkExpression(node.superClass, found);
+
+  if (node.superClass) {
+    walkExpression(node.superClass, found);
+  }
 
   for (const element of node.body.body) {
-    if (element.computed) walkComputedKey(element.key, found);
+    if (element.computed) {
+      walkComputedKey(element.key, found);
+    }
+
     if (element.type === "StaticBlock") {
-      for (const statement of element.body) walkStatement(statement, found);
+      for (const statement of element.body) {
+        walkStatement(statement, found);
+      }
     } else if (element.static && element.value) {
       walkExpression(element.value, found);
     }
@@ -482,147 +682,244 @@ function walkClass(node, found) {
 
 function walkStatement(node, found) {
   switch (node.type) {
-    case "ExpressionStatement":
+    case "ExpressionStatement": {
       walkExpression(node.expression, found);
-      return;
 
-    case "VariableDeclaration":
+      return;
+    }
+
+    case "VariableDeclaration": {
       add(found, "bind");
+
       for (const declaration of node.declarations) {
-        if (declaration.init) walkExpression(declaration.init, found);
+        if (declaration.init) {
+          walkExpression(declaration.init, found);
+        }
       }
-      return;
 
-    case "FunctionDeclaration":
+      return;
+    }
+
+    case "FunctionDeclaration": {
       add(found, "bind");
-      return;
 
-    case "ClassDeclaration":
-      walkClass(node, found);
       return;
+    }
+
+    case "ClassDeclaration": {
+      walkClass(node, found);
+
+      return;
+    }
 
     case "ImportDeclaration":
     case "ExportNamedDeclaration":
-    case "ExportAllDeclaration":
+    case "ExportAllDeclaration": {
       add(found, "module");
-      if (node.declaration) walkStatement(node.declaration, found);
-      if (node.source) walkExpression(node.source, found);
-      return;
 
-    case "ExportDefaultDeclaration":
-      add(found, "module");
       if (node.declaration) {
-        // 默认导出可以是表达式（`export default f()`），不是语句。
-        if (t.isExpression(node.declaration)) walkExpression(node.declaration, found);
-        else walkStatement(node.declaration, found);
+        walkStatement(node.declaration, found);
+      }
+      if (node.source) {
+        walkExpression(node.source, found);
       }
       return;
+    }
 
-    case "IfStatement":
+    case "ExportDefaultDeclaration": {
+      add(found, "module");
+
+      if (node.declaration) {
+        // 默认导出可以是表达式（`export default f()`），不是语句。
+        if (t.isExpression(node.declaration)) {
+          walkExpression(node.declaration, found);
+        } else {
+          walkStatement(node.declaration, found);
+        }
+      }
+
+      return;
+    }
+
+    case "IfStatement": {
       add(found, "control");
       walkExpression(node.test, found);
       walkStatement(node.consequent, found);
-      if (node.alternate) walkStatement(node.alternate, found);
+
+      if (node.alternate) {
+        walkStatement(node.alternate, found);
+      }
       return;
+    }
 
     case "WhileStatement":
-    case "DoWhileStatement":
+    case "DoWhileStatement": {
       add(found, "control");
       walkExpression(node.test, found);
       walkStatement(node.body, found);
-      return;
 
-    case "ForStatement":
-      add(found, "control");
-      if (node.init) {
-        if (t.isVariableDeclaration(node.init)) walkStatement(node.init, found);
-        else walkExpression(node.init, found);
-      }
-      if (node.test) walkExpression(node.test, found);
-      if (node.update) walkExpression(node.update, found);
-      walkStatement(node.body, found);
       return;
+    }
+
+    case "ForStatement": {
+      add(found, "control");
+
+      if (node.init) {
+        if (t.isVariableDeclaration(node.init)) {
+          walkStatement(node.init, found);
+        } else {
+          walkExpression(node.init, found);
+        }
+      }
+
+      if (node.test) {
+        walkExpression(node.test, found);
+      }
+      if (node.update) {
+        walkExpression(node.update, found);
+      }
+      walkStatement(node.body, found);
+
+      return;
+    }
 
     case "ForInStatement":
-    case "ForOfStatement":
+    case "ForOfStatement": {
       add(found, "control");
-      if (t.isVariableDeclaration(node.left)) walkStatement(node.left, found);
-      else walkWriteTarget(node.left, found);
+
+      if (t.isVariableDeclaration(node.left)) {
+        walkStatement(node.left, found);
+      } else {
+        walkWriteTarget(node.left, found);
+      }
       walkExpression(node.right, found);
       walkStatement(node.body, found);
-      return;
 
-    case "SwitchStatement":
+      return;
+    }
+
+    case "SwitchStatement": {
       add(found, "control");
       walkExpression(node.discriminant, found);
-      for (const branch of node.cases) {
-        if (branch.test) walkExpression(branch.test, found);
-        for (const statement of branch.consequent) walkStatement(statement, found);
-      }
-      return;
 
-    case "TryStatement":
+      for (const branch of node.cases) {
+        if (branch.test) {
+          walkExpression(branch.test, found);
+        }
+        for (const statement of branch.consequent) {
+          walkStatement(statement, found);
+        }
+      }
+
+      return;
+    }
+
+    case "TryStatement": {
       add(found, "control");
       walkStatement(node.block, found);
+
       if (node.handler) {
-        for (const statement of node.handler.body.body) walkStatement(statement, found);
+        for (const statement of node.handler.body.body) {
+          walkStatement(statement, found);
+        }
       }
-      if (node.finalizer) walkStatement(node.finalizer, found);
+
+      if (node.finalizer) {
+        walkStatement(node.finalizer, found);
+      }
       return;
+    }
 
     case "ThrowStatement":
     case "ReturnStatement":
     case "BreakStatement":
-    case "ContinueStatement":
+    case "ContinueStatement": {
       add(found, "control");
-      if (node.argument) walkExpression(node.argument, found);
-      return;
 
-    case "LabeledStatement":
+      if (node.argument) {
+        walkExpression(node.argument, found);
+      }
+      return;
+    }
+
+    case "LabeledStatement": {
       walkStatement(node.body, found);
-      return;
 
-    case "BlockStatement":
-      for (const statement of node.body) walkStatement(statement, found);
       return;
+    }
 
-    case "WithStatement":
+    case "BlockStatement": {
+      for (const statement of node.body) {
+        walkStatement(statement, found);
+      }
+      return;
+    }
+
+    case "WithStatement": {
       add(found, "meta");
       walkExpression(node.object, found);
       walkStatement(node.body, found);
-      return;
 
-    case "DebuggerStatement":
+      return;
+    }
+
+    case "DebuggerStatement": {
       add(found, "meta");
-      return;
 
-    case "EmptyStatement":
       return;
+    }
 
-    default:
+    case "EmptyStatement": {
+      return;
+    }
+
+    default: {
       add(found, "meta");
+    }
   }
 }
 
 function isMetaCallee(callee) {
-  if (t.isIdentifier(callee, { name: "eval" })) return true;
-  if (t.isIdentifier(callee, { name: "Function" })) return true;
+  if (t.isIdentifier(callee, { name: "eval" })) {
+    return true;
+  }
+
+  if (t.isIdentifier(callee, { name: "Function" })) {
+    return true;
+  }
+
   return (
     t.isMemberExpression(callee) &&
     t.isIdentifier(callee.object, { name: "Function" }) &&
     !callee.computed &&
     t.isIdentifier(callee.property) &&
-    (callee.property.name === "prototype" || callee.property.name === "constructor")
+    (callee.property.name === "prototype" ||
+      callee.property.name === "constructor")
   );
 }
 
 function isEnvCallee(callee) {
-  if (t.isIdentifier(callee)) return ENV_CALLEES.has(callee.name);
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) return false;
-  if (callee.computed || !t.isIdentifier(callee.object)) return false;
+  if (t.isIdentifier(callee)) {
+    return ENV_CALLEES.has(callee.name);
+  }
+
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
+    return false;
+  }
+
+  if (callee.computed || !t.isIdentifier(callee.object)) {
+    return false;
+  }
 
   const members = ENV_MEMBERS.get(callee.object.name);
-  if (members === undefined) return false;
-  if (!t.isIdentifier(callee.property)) return false;
+
+  if (members === undefined) {
+    return false;
+  }
+
+  if (!t.isIdentifier(callee.property)) {
+    return false;
+  }
+
   return members === null || members.has(callee.property.name);
 }

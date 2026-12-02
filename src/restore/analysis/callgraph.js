@@ -99,21 +99,27 @@ export function buildCallGraph(programCFG, options = {}) {
   const { program } = programCFG;
   const functionByNode = programCFG.functionByNode ?? new WeakMap();
   const cfgs = orderedCFGs(program, programCFG.functions);
-  const maxCalls = Number.isInteger(options.maxCalls) ? Math.max(0, options.maxCalls) : Infinity;
+
+  const maxCalls = Number.isInteger(options.maxCalls)
+    ? Math.max(0, options.maxCalls)
+    : Infinity;
 
   // 关键：整张程序共用一张绑定表，跨 CFG 的绑定 key 才可比较。
   const table = createBindingTable();
   const referencesById = new Map();
+
   for (const cfg of cfgs) {
     referencesById.set(cfg.id, extractReferences(cfg, table));
   }
 
   const functionIdByCfgId = new Map();
   const functionIdByNode = new WeakMap();
+
   const functions = cfgs.map((cfg, index) => {
     const id = `fn${index}`;
     functionIdByCfgId.set(cfg.id, id);
     functionIdByNode.set(cfg.node, id);
+
     return {
       id,
       cfgId: cfg.id,
@@ -128,17 +134,20 @@ export function buildCallGraph(programCFG, options = {}) {
   // 先收集原始调用，再按 (cfgId, nodeId, 发现顺序) 排序以保证确定性。
   const rawCalls = [];
   let sequence = 0;
+
   for (const cfg of cfgs) {
     const references = referencesById.get(cfg.id);
+
     for (const call of references.calls) {
       rawCalls.push({ cfg, call, sequence: sequence++ });
     }
   }
+
   rawCalls.sort(
     (left, right) =>
       left.cfg.id - right.cfg.id ||
       left.call.nodeId - right.call.nodeId ||
-      left.sequence - right.sequence,
+      left.sequence - right.sequence
   );
 
   const truncated = rawCalls.length > maxCalls;
@@ -168,6 +177,7 @@ export function buildCallGraph(programCFG, options = {}) {
       argumentAccessPaths: [...(call.argumentAccessPaths ?? [])],
       loc: call.loc ?? null,
     };
+
     calls.push(callRecord);
 
     if (outcome.resolved.length === 0) {
@@ -179,24 +189,40 @@ export function buildCallGraph(programCFG, options = {}) {
     }
 
     let list = callsByCaller.get(caller);
+
     if (!list) {
       list = [];
       callsByCaller.set(caller, list);
     }
+
     list.push(callRecord);
   }
 
   const unresolvedCalls = calls.filter(
-    (call) => call.resolution === "unresolved" || call.resolution === "dynamic",
+    (call) => call.resolution === "unresolved" || call.resolution === "dynamic"
   );
 
-  const summaries = buildSummaries(cfgs, referencesById, functionIdByCfgId, callsByCaller);
+  const summaries = buildSummaries(
+    cfgs,
+    referencesById,
+    functionIdByCfgId,
+    callsByCaller
+  );
 
   const limitations = [];
   const taint = collectGlobalTaint(program.path);
-  if (taint.hasDirectEval) limitations.push("direct-eval");
-  if (taint.hasWith) limitations.push("with-statement");
-  if (truncated) limitations.push("call-budget");
+
+  if (taint.hasDirectEval) {
+    limitations.push("direct-eval");
+  }
+
+  if (taint.hasWith) {
+    limitations.push("with-statement");
+  }
+
+  if (truncated) {
+    limitations.push("call-budget");
+  }
 
   return {
     functions,
@@ -226,13 +252,22 @@ export function buildCallGraph(programCFG, options = {}) {
 function orderedCFGs(program, listed) {
   const result = [];
   const seen = new Set();
+
   const push = (cfg) => {
-    if (!cfg || seen.has(cfg.id)) return;
+    if (!cfg || seen.has(cfg.id)) {
+      return;
+    }
+
     seen.add(cfg.id);
     result.push(cfg);
   };
+
   push(program);
-  for (const cfg of listed) push(cfg);
+
+  for (const cfg of listed) {
+    push(cfg);
+  }
+
   return result;
 }
 
@@ -244,23 +279,38 @@ function orderedCFGs(program, listed) {
  * @returns {string | null}
  */
 function bindingKeyOfFunction(cfg, table) {
-  if (cfg.kind !== "function" || !cfg.path) return null;
+  if (cfg.kind !== "function" || !cfg.path) {
+    return null;
+  }
 
   const parent = cfg.path.parentPath;
+
   if (parent?.isVariableDeclarator?.() && parent.node.init === cfg.node) {
     const idPath = parent.get("id");
+
     if (idPath?.isIdentifier?.()) {
-      const name = idPath.node.name;
+      const { name } = idPath.node;
       const binding = idPath.scope.getBinding(name);
-      if (binding) return table.keyOf(binding, name);
+
+      if (binding) {
+        return table.keyOf(binding, name);
+      }
     }
+
     return null;
   }
 
   const name = cfg.node?.id?.name;
-  if (!name) return null;
+
+  if (!name) {
+    return null;
+  }
+
   const binding =
-    cfg.path.parentPath?.scope?.getBinding?.(name) ?? cfg.path.scope?.getBinding?.(name) ?? null;
+    cfg.path.parentPath?.scope?.getBinding?.(name) ??
+    cfg.path.scope?.getBinding?.(name) ??
+    null;
+
   return binding ? table.keyOf(binding, name) : null;
 }
 
@@ -273,10 +323,18 @@ function bindingKeyOfFunction(cfg, table) {
  * @returns {number | null}
  */
 function parentNodeIdOf(cfg, program, functionByNode) {
-  if (cfg.kind === "program") return null;
+  if (cfg.kind === "program") {
+    return null;
+  }
+
   const parentCfg = parentCFGOf(cfg, program, functionByNode);
-  if (!parentCfg) return null;
+
+  if (!parentCfg) {
+    return null;
+  }
+
   const node = parentCfg.nodes.find((candidate) => candidate.node === cfg.node);
+
   return node ? node.id : null;
 }
 
@@ -288,11 +346,19 @@ function parentNodeIdOf(cfg, program, functionByNode) {
  */
 function parentCFGOf(cfg, program, functionByNode) {
   let path = cfg.path?.parentPath ?? null;
+
   while (path) {
-    if (path.isProgram?.()) return program;
-    if (isFunctionNode(path.node)) return functionByNode.get(path.node) ?? null;
+    if (path.isProgram?.()) {
+      return program;
+    }
+
+    if (isFunctionNode(path.node)) {
+      return functionByNode.get(path.node) ?? null;
+    }
+
     path = path.parentPath;
   }
+
   return null;
 }
 
@@ -305,22 +371,39 @@ function parentCFGOf(cfg, program, functionByNode) {
  */
 function resolveCallee(call, context) {
   const callPath = call?.path;
-  if (!callPath?.node) return unresolved("missing-call-path");
 
-  const node = callPath.node;
+  if (!callPath?.node) {
+    return unresolved("missing-call-path");
+  }
+
+  const { node } = callPath;
+
   if (node.type === "OptionalCallExpression" || node.optional === true) {
     return dynamic("optional-chaining");
   }
 
   const callee = callPath.get("callee");
-  if (!callee?.node) return unresolved("missing-callee");
 
-  if (callee.node.type === "OptionalMemberExpression") return dynamic("optional-chaining");
+  if (!callee?.node) {
+    return unresolved("missing-callee");
+  }
+
+  if (callee.node.type === "OptionalMemberExpression") {
+    return dynamic("optional-chaining");
+  }
+
   if (isExpressionFunction(callee.node)) {
     return resolvedAs("iife", [callee.node], context);
   }
-  if (callee.isIdentifier?.()) return resolveIdentifierCallee(callee, context);
-  if (callee.isMemberExpression?.()) return resolveMethodCallee(callee, context);
+
+  if (callee.isIdentifier?.()) {
+    return resolveIdentifierCallee(callee, context);
+  }
+
+  if (callee.isMemberExpression?.()) {
+    return resolveMethodCallee(callee, context);
+  }
+
   return unresolved("unsupported-callee");
 }
 
@@ -329,17 +412,25 @@ function resolveCallee(call, context) {
  * @param {{ functionByNode: WeakMap<object, object> }} context
  */
 function resolveIdentifierCallee(callee, context) {
-  const name = callee.node.name;
+  const { name } = callee.node;
   let binding = null;
+
   try {
     binding = callee.scope.getBinding(name);
   } catch {
     binding = null;
   }
-  if (!binding) return unresolved("unbound-identifier");
+
+  if (!binding) {
+    return unresolved("unbound-identifier");
+  }
 
   const target = functionNodeOfBinding(binding);
-  if (target) return resolvedAs("direct", [target], context);
+
+  if (target) {
+    return resolvedAs("direct", [target], context);
+  }
+
   return unresolved(describeNonFunctionBinding(binding));
 }
 
@@ -351,22 +442,40 @@ function resolveIdentifierCallee(callee, context) {
  */
 function functionNodeOfBinding(binding) {
   const bindingPath = binding?.path;
-  if (!bindingPath?.node) return null;
-  // 被重新赋值的绑定不再是稳定的直接调用目标（`var h=f1; h=f2; h()`）。
-  if (binding.constant === false) return null;
 
-  if (isFunctionNode(bindingPath.node)) return bindingPath.node;
+  if (!bindingPath?.node) {
+    return null;
+  }
+
+  // 被重新赋值的绑定不再是稳定的直接调用目标（`var h=f1; h=f2; h()`）。
+  if (binding.constant === false) {
+    return null;
+  }
+
+  if (isFunctionNode(bindingPath.node)) {
+    return bindingPath.node;
+  }
 
   const declarator = declaratorOfBinding(binding);
+
   if (declarator) {
     const init = declarator.get("init");
-    if (init?.node && isExpressionFunction(init.node)) return init.node;
+
+    if (init?.node && isExpressionFunction(init.node)) {
+      return init.node;
+    }
+
     return null;
   }
 
   if (bindingPath.isIdentifier?.()) {
     const parent = bindingPath.parentPath;
-    if (parent?.node && isFunctionNode(parent.node) && parent.node.id === bindingPath.node) {
+
+    if (
+      parent?.node &&
+      isFunctionNode(parent.node) &&
+      parent.node.id === bindingPath.node
+    ) {
       return parent.node;
     }
   }
@@ -380,9 +489,17 @@ function functionNodeOfBinding(binding) {
  */
 function declaratorOfBinding(binding) {
   const bindingPath = binding?.path;
-  if (bindingPath?.isVariableDeclarator?.()) return bindingPath;
+
+  if (bindingPath?.isVariableDeclarator?.()) {
+    return bindingPath;
+  }
+
   const parent = bindingPath?.parentPath;
-  if (bindingPath?.isIdentifier?.() && parent?.isVariableDeclarator?.()) return parent;
+
+  if (bindingPath?.isIdentifier?.() && parent?.isVariableDeclarator?.()) {
+    return parent;
+  }
+
   return null;
 }
 
@@ -392,11 +509,19 @@ function declaratorOfBinding(binding) {
  */
 function describeNonFunctionBinding(binding) {
   const bindingPath = binding?.path;
-  if (!bindingPath?.node) return "binding-without-path";
+
+  if (!bindingPath?.node) {
+    return "binding-without-path";
+  }
+
   if (declaratorOfBinding(binding)) {
     return "non-function-initializer";
   }
-  if (bindingPath.isIdentifier?.()) return "parameter-or-local-binding";
+
+  if (bindingPath.isIdentifier?.()) {
+    return "parameter-or-local-binding";
+  }
+
   return "non-function-binding";
 }
 
@@ -408,12 +533,18 @@ function describeNonFunctionBinding(binding) {
  */
 function resolveMethodCallee(callee, context) {
   const property = staticPropertyName(callee.node);
-  if (property == null) return dynamic("computed-property");
+
+  if (property == null) {
+    return dynamic("computed-property");
+  }
 
   const objectPath = callee.get("object");
   const objectExpression = objectExpressionOf(objectPath);
+
   if (!objectExpression) {
-    return unresolved(objectPath?.isThisExpression?.() ? "this-member" : "non-literal-object");
+    return unresolved(
+      objectPath?.isThisExpression?.() ? "this-member" : "non-literal-object"
+    );
   }
 
   const properties = objectExpression.get("properties");
@@ -422,35 +553,56 @@ function resolveMethodCallee(callee, context) {
 
   for (const propertyPath of properties) {
     const propertyNode = propertyPath.node;
+
     if (propertyNode.type === "SpreadElement") {
-      if (matched) shadowed = true;
+      if (matched) {
+        shadowed = true;
+      }
+
       continue;
     }
+
     const key = staticPropertyKey(propertyNode);
+
     if (key == null) {
       // 动态计算键可能覆盖任意属性。
-      if (matched) shadowed = true;
+      if (matched) {
+        shadowed = true;
+      }
+
       continue;
     }
-    if (key === property) matched = propertyPath;
+
+    if (key === property) {
+      matched = propertyPath;
+    }
   }
 
-  if (!matched) return unresolved("property-not-found");
-  if (shadowed) return unresolved("dynamic-object-shape");
+  if (!matched) {
+    return unresolved("property-not-found");
+  }
+
+  if (shadowed) {
+    return unresolved("dynamic-object-shape");
+  }
 
   const matchedNode = matched.node;
+
   if (matchedNode.type === "ObjectMethod") {
     if (matchedNode.kind === "get" || matchedNode.kind === "set") {
       return unresolved("accessor-property");
     }
+
     return resolvedAs("method", [matchedNode], context);
   }
 
   if (matchedNode.type === "ObjectProperty") {
     const valuePath = matched.get("value");
+
     if (valuePath?.node && isExpressionFunction(valuePath.node)) {
       return resolvedAs("method", [valuePath.node], context);
     }
+
     return unresolved("non-function-property");
   }
 
@@ -464,22 +616,43 @@ function resolveMethodCallee(callee, context) {
  * @returns {import("@babel/traverse").NodePath | null}
  */
 function objectExpressionOf(objectPath) {
-  if (!objectPath?.node) return null;
-  if (objectPath.isObjectExpression?.()) return objectPath;
-  if (!objectPath.isIdentifier?.()) return null;
+  if (!objectPath?.node) {
+    return null;
+  }
 
-  const name = objectPath.node.name;
+  if (objectPath.isObjectExpression?.()) {
+    return objectPath;
+  }
+
+  if (!objectPath.isIdentifier?.()) {
+    return null;
+  }
+
+  const { name } = objectPath.node;
   let binding = null;
+
   try {
     binding = objectPath.scope.getBinding(name);
   } catch {
     binding = null;
   }
-  if (!binding || binding.constant === false) return null;
-  if (hasMemberMutation(binding)) return null;
+
+  if (!binding || binding.constant === false) {
+    return null;
+  }
+
+  if (hasMemberMutation(binding)) {
+    return null;
+  }
+
   const declarator = declaratorOfBinding(binding);
-  if (!declarator) return null;
+
+  if (!declarator) {
+    return null;
+  }
+
   const init = declarator.get("init");
+
   return init?.isObjectExpression?.() ? init : null;
 }
 
@@ -490,28 +663,66 @@ function objectExpressionOf(objectPath) {
 function hasMemberMutation(binding) {
   for (const reference of binding?.referencePaths ?? []) {
     const parent = reference.parentPath;
-    if (!parent?.isMemberExpression?.() || parent.node.object !== reference.node) continue;
+
+    if (
+      !parent?.isMemberExpression?.() ||
+      parent.node.object !== reference.node
+    ) {
+      continue;
+    }
+
     const grand = parent.parentPath;
-    if (grand?.isAssignmentExpression?.() && grand.node.left === parent.node) return true;
-    if (grand?.isUpdateExpression?.()) return true;
-    if (grand?.isUnaryExpression?.({ operator: "delete" })) return true;
-    if (grand?.isCallExpression?.() && isReflectiveMutator(grand.node)) return true;
+
+    if (grand?.isAssignmentExpression?.() && grand.node.left === parent.node) {
+      return true;
+    }
+
+    if (grand?.isUpdateExpression?.()) {
+      return true;
+    }
+
+    if (grand?.isUnaryExpression?.({ operator: "delete" })) {
+      return true;
+    }
+
+    if (grand?.isCallExpression?.() && isReflectiveMutator(grand.node)) {
+      return true;
+    }
   }
+
   return false;
 }
 
 function isReflectiveMutator(node) {
   const callee = node?.callee;
-  if (callee?.type !== "MemberExpression" || callee.computed) return false;
-  if (callee.object?.type !== "Identifier" || callee.property?.type !== "Identifier") return false;
+
+  if (callee?.type !== "MemberExpression" || callee.computed) {
+    return false;
+  }
+
+  if (
+    callee.object?.type !== "Identifier" ||
+    callee.property?.type !== "Identifier"
+  ) {
+    return false;
+  }
+
   const object = callee.object.name;
   const method = callee.property.name;
+
   if (object === "Object") {
-    return ["assign", "defineProperty", "defineProperties", "setPrototypeOf"].includes(method);
+    return [
+      "assign",
+      "defineProperty",
+      "defineProperties",
+      "setPrototypeOf",
+    ].includes(method);
   }
+
   if (object === "Reflect") {
     return ["set", "defineProperty", "setPrototypeOf"].includes(method);
   }
+
   return false;
 }
 
@@ -525,13 +736,25 @@ function isReflectiveMutator(node) {
  */
 function resolvedAs(kind, targets, context) {
   const resolved = [];
+
   for (const target of targets) {
     const cfg = context.functionByNode.get(target);
-    if (!cfg) continue;
+
+    if (!cfg) {
+      continue;
+    }
+
     const id = context.functionIdByCfgId.get(cfg.id);
-    if (id && !resolved.includes(id)) resolved.push(id);
+
+    if (id && !resolved.includes(id)) {
+      resolved.push(id);
+    }
   }
-  if (resolved.length === 0) return unresolved("unregistered-function");
+
+  if (resolved.length === 0) {
+    return unresolved("unregistered-function");
+  }
+
   return { resolution: kind, resolved, reason: null };
 }
 
@@ -558,7 +781,12 @@ function dynamic(reason) {
  * @param {Map<string, object[]>} callsByCaller
  * @returns {Map<string, CallGraphSummary>}
  */
-function buildSummaries(cfgs, referencesById, functionIdByCfgId, callsByCaller) {
+function buildSummaries(
+  cfgs,
+  referencesById,
+  functionIdByCfgId,
+  callsByCaller
+) {
   const summaries = new Map();
 
   for (const cfg of cfgs) {
@@ -570,9 +798,12 @@ function buildSummaries(cfgs, referencesById, functionIdByCfgId, callsByCaller) 
       id,
       name: cfg.name ?? null,
       parameterKeys: uniqueStrings(
-        references.entryDefs.filter((def) => def.defKind === "param").map((def) => def.bindingKey),
+        references.entryDefs
+          .filter((def) => def.defKind === "param")
+          .map((def) => def.bindingKey)
       ),
-      returnExpressions: cfg.nodes.filter((node) => node.kind === "return").length,
+      returnExpressions: cfg.nodes.filter((node) => node.kind === "return")
+        .length,
       calls: ownCalls.map((call) => call.id),
       writes: uniqueStrings(references.writes.map((write) => write.accessPath)),
       mayThrow: cfg.nodes.some((node) => node.kind === "throw"),
@@ -588,9 +819,13 @@ function buildSummaries(cfgs, referencesById, functionIdByCfgId, callsByCaller) 
  */
 function uniqueStrings(values) {
   const result = [];
+
   for (const value of values) {
-    if (value != null && !result.includes(value)) result.push(value);
+    if (value != null && !result.includes(value)) {
+      result.push(value);
+    }
   }
+
   return result;
 }
 
@@ -602,11 +837,27 @@ function uniqueStrings(values) {
  */
 function staticPropertyName(node) {
   const property = node?.property;
-  if (!property) return null;
-  if (!node.computed && t.isIdentifier(property)) return property.name;
-  if (!node.computed && t.isPrivateName?.(property)) return `#${property.id.name}`;
-  if (node.computed && t.isStringLiteral(property)) return property.value;
-  if (node.computed && t.isNumericLiteral(property)) return String(property.value);
+
+  if (!property) {
+    return null;
+  }
+
+  if (!node.computed && t.isIdentifier(property)) {
+    return property.name;
+  }
+
+  if (!node.computed && t.isPrivateName?.(property)) {
+    return `#${property.id.name}`;
+  }
+
+  if (node.computed && t.isStringLiteral(property)) {
+    return property.value;
+  }
+
+  if (node.computed && t.isNumericLiteral(property)) {
+    return String(property.value);
+  }
+
   return null;
 }
 
@@ -618,11 +869,27 @@ function staticPropertyName(node) {
  */
 function staticPropertyKey(node) {
   const key = node?.key;
-  if (!key) return null;
-  if (!node.computed && t.isIdentifier(key)) return key.name;
-  if (!node.computed && t.isPrivateName?.(key)) return `#${key.id.name}`;
-  if (t.isStringLiteral(key)) return key.value;
-  if (t.isNumericLiteral(key)) return String(key.value);
+
+  if (!key) {
+    return null;
+  }
+
+  if (!node.computed && t.isIdentifier(key)) {
+    return key.name;
+  }
+
+  if (!node.computed && t.isPrivateName?.(key)) {
+    return `#${key.id.name}`;
+  }
+
+  if (t.isStringLiteral(key)) {
+    return key.value;
+  }
+
+  if (t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+
   return null;
 }
 
@@ -631,5 +898,8 @@ function isFunctionNode(node) {
 }
 
 function isExpressionFunction(node) {
-  return node?.type === "FunctionExpression" || node?.type === "ArrowFunctionExpression";
+  return (
+    node?.type === "FunctionExpression" ||
+    node?.type === "ArrowFunctionExpression"
+  );
 }

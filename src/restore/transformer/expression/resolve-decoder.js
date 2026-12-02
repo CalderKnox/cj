@@ -2,8 +2,8 @@ import * as t from "@babel/types";
 
 import { resolveInlineFunction } from "../inline/resolve-function.js";
 import { evaluateConstant } from "./evaluator.js";
-import { getStaticPropertyKey } from "./literal-lookup.js";
 import { MAX_ALIAS_DEPTH } from "./hybrid-analysis.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
 
 /**
  * 把解码被调表达式解析为“可执行的本地函数”。
@@ -24,12 +24,20 @@ import { MAX_ALIAS_DEPTH } from "./hybrid-analysis.js";
  * @returns {{ binding: object | null, functionNode: object, functionPath: object, params: object[] } | null}
  */
 export function resolveDecoderFunction(calleePath, getAnalysis, depth = 0) {
-  if (!calleePath?.node || depth > MAX_ALIAS_DEPTH) return null;
+  if (!calleePath?.node || depth > MAX_ALIAS_DEPTH) {
+    return null;
+  }
 
   const direct = resolveInlineFunction(calleePath);
-  if (direct) return direct;
 
-  if (calleePath.isIdentifier()) return resolveAlias(calleePath, getAnalysis, depth);
+  if (direct) {
+    return direct;
+  }
+
+  if (calleePath.isIdentifier()) {
+    return resolveAlias(calleePath, getAnalysis, depth);
+  }
+
   if (calleePath.isMemberExpression() && !calleePath.node.optional) {
     return resolveTable(calleePath, getAnalysis, depth);
   }
@@ -39,47 +47,105 @@ export function resolveDecoderFunction(calleePath, getAnalysis, depth = 0) {
 
 function resolveAlias(calleePath, getAnalysis, depth) {
   const binding = calleePath.scope.getBinding(calleePath.node.name);
-  if (!binding || !binding.constant) return null;
-  if (!binding.path?.isVariableDeclarator()) return null;
+
+  if (!binding || !binding.constant) {
+    return null;
+  }
+
+  if (!binding.path?.isVariableDeclarator()) {
+    return null;
+  }
 
   const initPath = binding.path.get("init");
-  if (!initPath?.node) return null;
-  if (!initPath.isIdentifier() && !initPath.isMemberExpression()) return null;
+
+  if (!initPath?.node) {
+    return null;
+  }
+
+  if (!initPath.isIdentifier() && !initPath.isMemberExpression()) {
+    return null;
+  }
 
   const analysis = getAnalysis?.() ?? null;
-  if (!analysis) return null;
-  if (!analysis.provesBindingValue(calleePath)) return null;
+
+  if (!analysis) {
+    return null;
+  }
+
+  if (!analysis.provesBindingValue(calleePath)) {
+    return null;
+  }
 
   return resolveDecoderFunction(initPath, getAnalysis, depth + 1);
 }
 
 function resolveTable(calleePath, getAnalysis, depth) {
   const key = getStaticPropertyKey(calleePath.node);
-  if (key == null || key === "__proto__") return null;
+
+  if (key == null || key === "__proto__") {
+    return null;
+  }
 
   const objectPath = calleePath.get("object");
-  if (!objectPath.isIdentifier()) return null;
+
+  if (!objectPath.isIdentifier()) {
+    return null;
+  }
 
   const binding = objectPath.scope.getBinding(objectPath.node.name);
-  if (!binding || !binding.constant) return null;
-  if (!binding.path?.isVariableDeclarator()) return null;
+
+  if (!binding || !binding.constant) {
+    return null;
+  }
+
+  if (!binding.path?.isVariableDeclarator()) {
+    return null;
+  }
 
   const initPath = binding.path.get("init");
-  if (!initPath?.node) return null;
-  if (!initPath.isObjectExpression() && !initPath.isArrayExpression()) return null;
+
+  if (!initPath?.node) {
+    return null;
+  }
+
+  if (!initPath.isObjectExpression() && !initPath.isArrayExpression()) {
+    return null;
+  }
 
   const analysis = getAnalysis?.() ?? null;
-  if (!analysis) return null;
-  if (analysis.hasObjectMutation(binding) || analysis.hasObjectEscape(binding)) return null;
-  if (!analysis.provesBindingValue(objectPath)) return null;
-  if (!analysis.abstractIsReference(objectPath)) return null;
+
+  if (!analysis) {
+    return null;
+  }
+
+  if (
+    analysis.hasObjectMutation(binding) ||
+    analysis.hasObjectEscape(binding)
+  ) {
+    return null;
+  }
+
+  if (!analysis.provesBindingValue(objectPath)) {
+    return null;
+  }
+
+  if (!analysis.abstractIsReference(objectPath)) {
+    return null;
+  }
 
   const valuePath = findTableValue(initPath, key);
-  if (!valuePath) return null;
 
-  if (valuePath.isFunctionExpression() || valuePath.isArrowFunctionExpression()) {
+  if (!valuePath) {
+    return null;
+  }
+
+  if (
+    valuePath.isFunctionExpression() ||
+    valuePath.isArrowFunctionExpression()
+  ) {
     return asResolvedFunction(valuePath);
   }
+
   if (valuePath.isIdentifier() || valuePath.isMemberExpression()) {
     return resolveDecoderFunction(valuePath, getAnalysis, depth + 1);
   }
@@ -88,9 +154,16 @@ function resolveTable(calleePath, getAnalysis, depth) {
 }
 
 function asResolvedFunction(functionPath) {
-  const node = functionPath.node;
-  if (node.async || node.generator) return null;
-  if (!node.params.every((param) => t.isIdentifier(param))) return null;
+  const { node } = functionPath;
+
+  if (node.async || node.generator) {
+    return null;
+  }
+
+  if (!node.params.every((param) => t.isIdentifier(param))) {
+    return null;
+  }
+
   return {
     binding: null,
     functionNode: node,
@@ -109,37 +182,84 @@ function asResolvedFunction(functionPath) {
 function findTableValue(initPath, key) {
   if (initPath.isObjectExpression()) {
     let found = null;
+
     for (const propertyPath of initPath.get("properties")) {
-      if (!propertyPath.isObjectProperty()) return null;
+      if (!propertyPath.isObjectProperty()) {
+        return null;
+      }
+
       const propertyKey = staticObjectKey(propertyPath.node);
-      if (propertyKey == null || propertyKey === "__proto__") return null;
-      if (propertyKey === key) found = propertyPath.get("value");
+
+      if (propertyKey == null || propertyKey === "__proto__") {
+        return null;
+      }
+
+      if (propertyKey === key) {
+        found = propertyPath.get("value");
+      }
     }
+
     return found;
   }
 
   const elements = initPath.get("elements");
-  if (!/^(?:0|[1-9]\d*)$/.test(key)) return null;
+
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+    return null;
+  }
+
   const index = Number(key);
-  if (!Number.isSafeInteger(index) || index >= elements.length) return null;
+
+  if (!Number.isSafeInteger(index) || index >= elements.length) {
+    return null;
+  }
+
   const element = elements[index];
-  if (!element?.node || element.isSpreadElement()) return null;
+
+  if (!element?.node || element.isSpreadElement()) {
+    return null;
+  }
+
   return element;
 }
 
 function staticObjectKey(property) {
-  const key = property.key;
+  const { key } = property;
+
   if (!property.computed) {
-    if (t.isIdentifier(key)) return key.name;
-    if (t.isStringLiteral(key)) return key.value;
-    if (t.isNumericLiteral(key)) return String(key.value);
-    if (t.isBigIntLiteral(key)) return String(key.value);
+    if (t.isIdentifier(key)) {
+      return key.name;
+    }
+
+    if (t.isStringLiteral(key)) {
+      return key.value;
+    }
+
+    if (t.isNumericLiteral(key)) {
+      return String(key.value);
+    }
+
+    if (t.isBigIntLiteral(key)) {
+      return String(key.value);
+    }
+
     return null;
   }
 
   const result = evaluateConstant(key);
-  if (!result.ok) return null;
-  const value = result.value;
-  if (typeof value === "symbol" || (value !== null && typeof value === "object")) return null;
+
+  if (!result.ok) {
+    return null;
+  }
+
+  const { value } = result;
+
+  if (
+    typeof value === "symbol" ||
+    (value !== null && typeof value === "object")
+  ) {
+    return null;
+  }
+
   return String(value);
 }

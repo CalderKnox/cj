@@ -6,14 +6,24 @@ import { evaluateConstant } from "../expression/evaluator.js";
 export function isTruthyInfiniteLoop(loop) {
   if (t.isWhileStatement(loop)) {
     const test = evaluateConstant(loop.test);
+
     return test.ok && Boolean(test.value);
   }
 
   if (t.isForStatement(loop)) {
-    if (loop.update) return false;
-    if (loop.test == null) return true;
+    if (loop.update) {
+      return false;
+    }
+
+    if (loop.test == null) {
+      return true;
+    }
+
     const test = evaluateConstant(loop.test);
-    return test.ok && Boolean(test.value) && !t.isAssignmentExpression(loop.test);
+
+    return (
+      test.ok && Boolean(test.value) && !t.isAssignmentExpression(loop.test)
+    );
   }
 
   return false;
@@ -25,7 +35,11 @@ export function getLoopSwitch(loopPath) {
 
   if (bodyPath.isBlockStatement()) {
     const statements = bodyPath.get("body");
-    if (statements.length !== 1) return null;
+
+    if (statements.length !== 1) {
+      return null;
+    }
+
     bodyPath = statements[0];
   }
 

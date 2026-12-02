@@ -12,41 +12,53 @@ export function validateFreeReferences(
   returnExpressionPath,
   paramBindings,
   functionBinding,
-  callPath,
+  callPath
 ) {
   let valid = true;
 
   returnExpressionPath.traverse({
     ReferencedIdentifier(path) {
-      if (!valid) return;
+      if (!valid) {
+        return;
+      }
 
-      const name = path.node.name;
+      const { name } = path.node;
+
       if (name === "arguments") {
         valid = false;
+
         return;
       }
 
       const binding = path.scope.getBinding(name);
 
-      if (binding && paramBindings.has(binding)) return; // 将被参数替换
+      if (binding && paramBindings.has(binding)) {
+        return;
+      } // 将被参数替换
 
       if (binding && binding === functionBinding) {
         valid = false; // 递归
+
         return;
       }
 
       if (binding) {
         if (!binding.constant) {
           valid = false;
+
           return;
         }
+
         if (callPath.scope.getBinding(name) !== binding) {
           valid = false; // 调用点会被不同绑定捕获
+
           return;
         }
+
         if (!isBindingInitializedBefore(binding, callPath)) {
           valid = false; // 绑定在内联位置可能仍处于 TDZ / 尚未赋值
         }
+
         return;
       }
 

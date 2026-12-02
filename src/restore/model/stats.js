@@ -31,7 +31,11 @@ export function createStats() {
  */
 export function refuse(stats, code, category, reason) {
   const key = `${code}:${category}`;
-  if (stats.refused.has(key)) return;
+
+  if (stats.refused.has(key)) {
+    return;
+  }
+
   stats.refused.add(key);
   stats.refusals.push({ code, category, reason });
 }

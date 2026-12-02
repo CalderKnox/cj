@@ -45,20 +45,26 @@ export async function restoreProgram(code, options = {}) {
   if (typeof code !== "string") {
     throw new TypeError("restoreProgram() expects source code as a string");
   }
+
   if (options.runtime && options.runtime !== "quickjs") {
-    throw new Error("restoreProgram() requires the quickjs runtime for a closed-runtime claim");
+    throw new Error(
+      "restoreProgram() requires the quickjs runtime for a closed-runtime claim"
+    );
   }
+
   validateTestHooks(options);
 
   const strict = options.strict ?? true;
 
   let rebuild;
+
   try {
     rebuild = rebuildBundle(code, options);
   } catch (error) {
     if (error instanceof SyntaxError || error?.name === "SyntaxError") {
       return rejectedInput(code, error);
     }
+
     throw error;
   }
 
@@ -66,7 +72,9 @@ export async function restoreProgram(code, options = {}) {
   const callerSkipped = options.verify === false;
   const moduleUnverifiable = rebuild.audit.resolvedSourceType === "module";
   const candidateDiffers = rebuild.code !== code;
-  const shouldVerify = !callerSkipped && !moduleUnverifiable && candidateDiffers;
+
+  const shouldVerify =
+    !callerSkipped && !moduleUnverifiable && candidateDiffers;
 
   let equivalence;
   let verificationError = null;
@@ -100,14 +108,18 @@ export async function restoreProgram(code, options = {}) {
   }
 
   if (shouldVerify && !verificationError && options.__forceEquivalence) {
-    equivalence = { ...equivalence, status: options.__forceEquivalence, forced: true };
+    equivalence = {
+      ...equivalence,
+      status: options.__forceEquivalence,
+      forced: true,
+    };
   }
 
   const behaviorVerified = callerSkipped
     ? false
-    : !candidateDiffers
-      ? true
-      : shouldVerify && equivalence.status === "equivalent";
+    : candidateDiffers
+      ? shouldVerify && equivalence.status === "equivalent"
+      : true;
 
   let status;
   let rejection;
@@ -122,7 +134,10 @@ export async function restoreProgram(code, options = {}) {
       check: "equivalence",
       message: "closed-runtime verification was disabled",
     };
-  } else if (!behaviorVerified) {
+  } else if (behaviorVerified) {
+    status = "verified";
+    rejection = null;
+  } else {
     status = strict ? "reverted" : "unverified";
     rejection = verificationError
       ? {
@@ -135,9 +150,6 @@ export async function restoreProgram(code, options = {}) {
           check: "equivalence",
           message: `closed-runtime equivalence is ${equivalence.status}`,
         };
-  } else {
-    status = "verified";
-    rejection = null;
   }
 
   const finalCode = status === "reverted" ? code : rebuild.code;
@@ -195,9 +207,12 @@ export async function restoreProgram(code, options = {}) {
 }
 
 function validateTestHooks(options) {
-  if (options.__forceEquivalence === undefined) return;
+  if (options.__forceEquivalence === undefined) {
+    return;
+  }
 
   assertTestHookAllowed("__forceEquivalence");
+
   if (!FORCED_EQUIVALENCE_VALUES.has(options.__forceEquivalence)) {
     throw new Error('__forceEquivalence must be "different" or "unstable"');
   }
@@ -205,6 +220,7 @@ function validateTestHooks(options) {
 
 function rejectedInput(code, error) {
   const hash = sha256(code);
+
   return {
     code,
     changed: false,

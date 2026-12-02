@@ -20,34 +20,67 @@ const MAX_ARGUMENTS = 8;
  *   返回 true 时拒绝该实参（例如顶层 `var` 可能被全局对象成员写改写）。
  * @returns {object[] | null}
  */
-export function getConstantArgumentNodes(callPath, params, getAnalysis, isUnsafeArgument) {
+export function getConstantArgumentNodes(
+  callPath,
+  params,
+  getAnalysis,
+  isUnsafeArgument
+) {
   const args = callPath.get("arguments");
 
-  if (args.length !== params.length || args.length > MAX_ARGUMENTS) return null;
+  if (args.length !== params.length || args.length > MAX_ARGUMENTS) {
+    return null;
+  }
 
   const nodes = [];
 
   for (const argumentPath of args) {
-    if (!argumentPath?.node || argumentPath.isSpreadElement()) return null;
+    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
+      return null;
+    }
 
     const direct = evaluateConstant(argumentPath.node);
+
     if (direct.ok) {
       const node = toLiteralNode(direct.value);
-      if (!node) return null;
+
+      if (!node) {
+        return null;
+      }
+
       nodes.push(node);
       continue;
     }
 
-    if (typeof getAnalysis !== "function") return null;
-    if (typeof isUnsafeArgument === "function" && isUnsafeArgument(argumentPath)) return null;
+    if (typeof getAnalysis !== "function") {
+      return null;
+    }
+
+    if (
+      typeof isUnsafeArgument === "function" &&
+      isUnsafeArgument(argumentPath)
+    ) {
+      return null;
+    }
+
     const analysis = getAnalysis();
-    if (!analysis) return null;
+
+    if (!analysis) {
+      return null;
+    }
 
     const resolved = analysis.resolveConstant(argumentPath);
-    if (!resolved) return null;
+
+    if (!resolved) {
+      return null;
+    }
 
     const node = toLiteralNode(resolved.value);
-    if (!node) return null;
+
+    if (!node) {
+      return null;
+    }
+
     nodes.push(node);
   }
 

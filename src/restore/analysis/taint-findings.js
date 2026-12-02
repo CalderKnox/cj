@@ -1,6 +1,15 @@
 import { evalExpr } from "./taint-flow.js";
-import { SINK_ARGUMENTS, WRITE_ONLY_SINKS, calleeIdentity, firstMatch } from "./taint-spec.js";
-import { MAX_PROVENANCE, compareProvenance, compareText } from "./taint-state.js";
+import {
+  SINK_ARGUMENTS,
+  WRITE_ONLY_SINKS,
+  calleeIdentity,
+  firstMatch,
+} from "./taint-spec.js";
+import {
+  MAX_PROVENANCE,
+  compareProvenance,
+  compareText,
+} from "./taint-state.js";
 
 /**
  * sink 检测与 finding 构造。
@@ -13,7 +22,10 @@ import { MAX_PROVENANCE, compareProvenance, compareText } from "./taint-state.js
 
 /** CFG 可达节点集合；CFG 未提供时退化为全部节点。 */
 export function reachableIds(cfg) {
-  if (cfg.reachable instanceof Set && cfg.reachable.size > 0) return cfg.reachable;
+  if (cfg.reachable instanceof Set && cfg.reachable.size > 0) {
+    return cfg.reachable;
+  }
+
   return new Set(cfg.nodes.map((node) => node.id));
 }
 
@@ -30,49 +42,82 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
   const reachable = reachableIds(cfg);
 
   for (const call of refs.calls) {
-    if (!reachable.has(call.nodeId) || !call.path?.node) continue;
+    if (!reachable.has(call.nodeId) || !call.path?.node) {
+      continue;
+    }
+
     const callee = calleeIdentity(call.path.get("callee"), ctx.table);
+
     if (
-      firstMatch(ctx.spec.sanitizers, callee.accessPath, callee.name, ctx.spec.patternsArePrefixes)
+      firstMatch(
+        ctx.spec.sanitizers,
+        callee.accessPath,
+        callee.name,
+        ctx.spec.patternsArePrefixes
+      )
     ) {
       continue;
     }
+
     const sinkPattern = firstMatch(
       ctx.spec.sinks,
       callee.accessPath,
       callee.name,
-      ctx.spec.patternsArePrefixes,
+      ctx.spec.patternsArePrefixes
     );
-    if (!sinkPattern || WRITE_ONLY_SINKS.has(sinkPattern)) continue;
+
+    if (!sinkPattern || WRITE_ONLY_SINKS.has(sinkPattern)) {
+      continue;
+    }
 
     ctx.currentNodeId = call.nodeId;
     ctx.currentLoc = call.loc;
     // 求值实参可能包含赋值副作用；报告阶段不得修改已收敛状态。
     const state = new Map(solved.inStates.get(call.nodeId) ?? []);
     const argumentPaths = call.path.get("arguments") ?? [];
-    const indices = SINK_ARGUMENTS.get(sinkPattern) ?? argumentPaths.map((_, index) => index);
+
+    const indices =
+      SINK_ARGUMENTS.get(sinkPattern) ?? argumentPaths.map((_, index) => index);
+
     for (const index of indices) {
       const argument = argumentPaths[index];
-      if (!argument?.node) continue;
-      const target = argument.node.type === "SpreadElement" ? argument.get("argument") : argument;
+
+      if (!argument?.node) {
+        continue;
+      }
+
+      const target =
+        argument.node.type === "SpreadElement"
+          ? argument.get("argument")
+          : argument;
+
       const info = evalExpr(target, state, ctx);
       emitFindings(info, sinkPattern, call.nodeId, call.loc, index, ctx, out);
     }
   }
 
   for (const write of refs.writes) {
-    if (!reachable.has(write.nodeId) || !write.accessPath?.includes(".")) continue;
+    if (!reachable.has(write.nodeId) || !write.accessPath?.includes(".")) {
+      continue;
+    }
+
     const pattern = firstMatch(
       ctx.spec.sinks,
       write.accessPath,
       write.name,
-      ctx.spec.patternsArePrefixes,
+      ctx.spec.patternsArePrefixes
     );
-    if (!pattern) continue;
+
+    if (!pattern) {
+      continue;
+    }
 
     const leftPath = write.path;
     const parent = leftPath?.parentPath;
-    if (!parent?.isAssignmentExpression?.() || leftPath.key !== "left") continue;
+
+    if (!parent?.isAssignmentExpression?.() || leftPath.key !== "left") {
+      continue;
+    }
 
     ctx.currentNodeId = write.nodeId;
     ctx.currentLoc = write.loc;
@@ -82,15 +127,39 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
   }
 }
 
-function emitFindings(info, sinkName, sinkNodeId, sinkLoc, argumentIndex, ctx, out) {
-  if (!info || info.sources.size === 0) return;
-  const sink = { name: sinkName, nodeId: sinkNodeId, loc: sinkLoc ?? null, argumentIndex };
+function emitFindings(
+  info,
+  sinkName,
+  sinkNodeId,
+  sinkLoc,
+  argumentIndex,
+  ctx,
+  out
+) {
+  if (!info || info.sources.size === 0) {
+    return;
+  }
+
+  const sink = {
+    name: sinkName,
+    nodeId: sinkNodeId,
+    loc: sinkLoc ?? null,
+    argumentIndex,
+  };
 
   for (const sourceId of [...info.sources].sort()) {
     const source = ctx.sources.get(sourceId);
-    if (!source) continue;
+
+    if (!source) {
+      continue;
+    }
+
     const key = `${sourceId}|${sinkNodeId}|${argumentIndex}`;
-    if (out.has(key)) continue;
+
+    if (out.has(key)) {
+      continue;
+    }
+
     out.set(key, {
       code: "tainted-flow",
       source: {
@@ -109,17 +178,27 @@ function emitFindings(info, sinkName, sinkNodeId, sinkLoc, argumentIndex, ctx, o
 
 function buildTrace(info, source, sink) {
   const seen = new Set([`${source.nodeId}|${source.accessPath}|source`]);
+
   const propagation = info.provenance
     .filter((entry) => entry.kind !== "source")
     .filter((entry) => {
       const key = `${entry.nodeId}|${entry.accessPath}|${entry.kind}`;
-      if (seen.has(key)) return false;
+
+      if (seen.has(key)) {
+        return false;
+      }
+
       seen.add(key);
+
       return true;
     })
     .sort(compareProvenance)
     .slice(0, MAX_PROVENANCE)
-    .map((entry) => ({ nodeId: entry.nodeId, accessPath: entry.accessPath, kind: "propagate" }));
+    .map((entry) => ({
+      nodeId: entry.nodeId,
+      accessPath: entry.accessPath,
+      kind: "propagate",
+    }));
 
   return [
     { nodeId: source.nodeId, accessPath: source.accessPath, kind: "source" },
@@ -136,15 +215,25 @@ function buildTrace(info, source, sink) {
  */
 export function dedupFindings(records) {
   const all = [];
-  for (const record of records.values()) all.push(...record.findings);
+
+  for (const record of records.values()) {
+    all.push(...record.findings);
+  }
+
   const seen = new Set();
   const result = [];
+
   for (const finding of all) {
     const key = `${finding.source.id}|${finding.sink.nodeId}|${finding.sink.argumentIndex}`;
-    if (seen.has(key)) continue;
+
+    if (seen.has(key)) {
+      continue;
+    }
+
     seen.add(key);
     result.push(finding);
   }
+
   return result;
 }
 
@@ -156,9 +245,16 @@ export function dedupFindings(records) {
  */
 export function sortFindings(findings) {
   return [...findings].sort((left, right) => {
-    if (left.sink.nodeId !== right.sink.nodeId) return left.sink.nodeId - right.sink.nodeId;
+    if (left.sink.nodeId !== right.sink.nodeId) {
+      return left.sink.nodeId - right.sink.nodeId;
+    }
+
     const source = compareText(left.source.id, right.source.id);
-    if (source !== 0) return source;
+
+    if (source !== 0) {
+      return source;
+    }
+
     return left.sink.argumentIndex - right.sink.argumentIndex;
   });
 }

@@ -6,13 +6,16 @@ import { hashJson, sha256 } from "../engine/hash.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
+import {
+  classifyExpression,
+  classifyStatement,
+} from "./analysis/effect-model.js";
 import { analyzeProgram, ANALYSIS_IDS } from "./analysis/index.js";
-import { classifyExpression, classifyStatement } from "./analysis/effect-model.js";
 import { buildContract, checkContract } from "./model/contract.js";
+import { createStats, snapshotStats } from "./model/stats.js";
 import { removeDeadBindings } from "./transformer/declaration/dead-bindings.js";
 import { foldDeadBranches } from "./transformer/statement/dead-branches.js";
 import { removePureStatements } from "./transformer/statement/pure-statements.js";
-import { createStats, snapshotStats } from "./model/stats.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -77,19 +80,42 @@ export function rebuildBundle(code, options = {}) {
   const inputContract = buildContract(inputAst);
   const inputEffects = summarizeEffects(inputAst);
   const limitations = collectLimitations(inputAst);
-  const analysis = settings.analysis ? runAnalysis(inputAst, settings.analysis) : null;
+
+  const analysis = settings.analysis
+    ? runAnalysis(inputAst, settings.analysis)
+    : null;
+
   const stats = createStats();
   const first = runToFixpoint(code, settings, stats);
 
   const outputAst = tryParse(first.code, settings);
-  const contract = checkContract(inputContract, outputAst, settings.forceContractFailure);
-  const idempotent = first.converged ? isIdempotent(first.code, settings) : false;
 
-  const rejection = pickRejection({ contract, converged: first.converged, idempotent });
+  const contract = checkContract(
+    inputContract,
+    outputAst,
+    settings.forceContractFailure
+  );
+
+  const idempotent = first.converged
+    ? isIdempotent(first.code, settings)
+    : false;
+
+  const rejection = pickRejection({
+    contract,
+    converged: first.converged,
+    idempotent,
+  });
+
   const verified = rejection === null;
 
   const finalCode = verified || settings.strict === false ? first.code : code;
-  const status = verified ? "verified" : settings.strict === false ? "unverified" : "reverted";
+
+  const status = verified
+    ? "verified"
+    : settings.strict === false
+      ? "unverified"
+      : "reverted";
+
   const snapshot = snapshotStats(stats);
 
   return {
@@ -131,12 +157,13 @@ function normalizeOptions(options) {
 
   if (options.decodeStrings) {
     throw new Error(
-      "rebuildBundle() is side-effect-free: decodeStrings intentionally rewrites string semantics; use deobfuscate() for that capability",
+      "rebuildBundle() is side-effect-free: decodeStrings intentionally rewrites string semantics; use deobfuscate() for that capability"
     );
   }
+
   if (options.sandbox || options.sandboxOptions) {
     throw new Error(
-      "rebuildBundle() never executes the bundle; sandbox execution is not supported (it would violate tool purity)",
+      "rebuildBundle() never executes the bundle; sandbox execution is not supported (it would violate tool purity)"
     );
   }
 
@@ -147,22 +174,33 @@ function normalizeOptions(options) {
   };
 
   if (options.transforms != null) {
-    if (typeof options.transforms !== "object" || Array.isArray(options.transforms)) {
+    if (
+      typeof options.transforms !== "object" ||
+      Array.isArray(options.transforms)
+    ) {
       throw new Error("transforms must be an object");
     }
+
     for (const [key, value] of Object.entries(options.transforms)) {
       if (!TRANSFORM_IDS.includes(key)) {
-        throw new Error(`unknown transform: ${key} (expected ${TRANSFORM_IDS.join(", ")})`);
+        throw new Error(
+          `unknown transform: ${key} (expected ${TRANSFORM_IDS.join(", ")})`
+        );
       }
+
       if (typeof value !== "boolean") {
         throw new Error(`transforms.${key} must be a boolean`);
       }
+
       transforms[key] = value;
     }
   }
 
   for (const key of ["maxPasses", "maxRounds"]) {
-    if (options[key] != null && (!Number.isInteger(options[key]) || options[key] <= 0)) {
+    if (
+      options[key] != null &&
+      (!Number.isInteger(options[key]) || options[key] <= 0)
+    ) {
       throw new Error(`${key} must be a positive integer`);
     }
   }
@@ -192,22 +230,32 @@ function normalizeOptions(options) {
  * @returns {object | null}
  */
 function normalizeAnalysisOption(value) {
-  if (value == null || value === false) return null;
-  if (value === true) return {};
+  if (value == null || value === false) {
+    return null;
+  }
+
+  if (value === true) {
+    return {};
+  }
+
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new Error("analysis must be a boolean or an options object");
   }
 
-  const analyses = value.analyses;
+  const { analyses } = value;
+
   if (analyses != null) {
     const ids = Array.isArray(analyses)
       ? analyses
       : Object.entries(analyses)
           .filter(([, enabled]) => enabled)
           .map(([id]) => id);
+
     for (const id of ids) {
       if (!ANALYSIS_IDS.includes(id)) {
-        throw new Error(`unknown analysis: ${id} (expected ${ANALYSIS_IDS.join(", ")})`);
+        throw new Error(
+          `unknown analysis: ${id} (expected ${ANALYSIS_IDS.join(", ")})`
+        );
       }
     }
   }
@@ -261,9 +309,17 @@ function tryParse(code, settings) {
 function transformOptions(settings, stats) {
   const plugins = [...buildPlugins({ maxPasses: settings.maxPasses })];
 
-  if (settings.transforms.pureStatements) plugins.push(removePureStatements(stats));
-  if (settings.transforms.deadBranches) plugins.push(foldDeadBranches(stats));
-  if (settings.transforms.deadBindings) plugins.push(removeDeadBindings(stats));
+  if (settings.transforms.pureStatements) {
+    plugins.push(removePureStatements(stats));
+  }
+
+  if (settings.transforms.deadBranches) {
+    plugins.push(foldDeadBranches(stats));
+  }
+
+  if (settings.transforms.deadBindings) {
+    plugins.push(removeDeadBindings(stats));
+  }
 
   return {
     filename: settings.filename,
@@ -289,6 +345,7 @@ function runToFixpoint(code, settings, stats) {
 
   for (let round = 0; round < settings.maxRounds; round++) {
     const result = transformSync(current, transformOptions(settings, stats));
+
     if (!result || typeof result.code !== "string") {
       throw new Error("Babel did not produce any output for this input");
     }
@@ -298,7 +355,12 @@ function runToFixpoint(code, settings, stats) {
     }
 
     if (seen.has(result.code)) {
-      return { code: current, converged: false, rounds: round + 1, cycle: true };
+      return {
+        code: current,
+        converged: false,
+        rounds: round + 1,
+        cycle: true,
+      };
     }
 
     seen.add(result.code);
@@ -311,6 +373,7 @@ function runToFixpoint(code, settings, stats) {
 /** 输出本身是否已经是整组 pass 的固定点。 */
 function isIdempotent(code, settings) {
   const result = transformSync(code, transformOptions(settings, createStats()));
+
   return Boolean(result && result.code === code);
 }
 
@@ -322,6 +385,7 @@ function pickRejection({ contract, converged, idempotent }) {
       message: contract.failure.message,
     };
   }
+
   if (!converged) {
     return {
       code: "not-converged",
@@ -329,6 +393,7 @@ function pickRejection({ contract, converged, idempotent }) {
       message: "整组 pass 在 maxRounds 内未达到固定点",
     };
   }
+
   if (!idempotent) {
     return {
       code: "not-idempotent",
@@ -336,6 +401,7 @@ function pickRejection({ contract, converged, idempotent }) {
       message: "对输出再次重建会继续改变代码",
     };
   }
+
   return null;
 }
 
@@ -376,7 +442,10 @@ function summarizeEffects(ast) {
   }));
 
   const counts = {};
-  for (const unit of program) counts[unit.category] = (counts[unit.category] ?? 0) + 1;
+
+  for (const unit of program) {
+    counts[unit.category] = (counts[unit.category] ?? 0) + 1;
+  }
 
   return { program, counts, atoms: countAtoms(ast) };
 }
@@ -389,16 +458,20 @@ function countAtoms(ast) {
     enter(path) {
       if (path.isExpression()) {
         bump(counts, classifyExpression(path.node));
+
         return;
       }
+
       if (
         path.isVariableDeclaration() ||
         path.isFunctionDeclaration() ||
         path.isClassDeclaration()
       ) {
         bump(counts, "bind");
+
         return;
       }
+
       if (
         path.isImportDeclaration() ||
         path.isExportNamedDeclaration() ||
@@ -406,8 +479,10 @@ function countAtoms(ast) {
         path.isExportAllDeclaration()
       ) {
         bump(counts, "module");
+
         return;
       }
+
       if (
         path.isIfStatement() ||
         path.isWhileStatement() ||
@@ -423,9 +498,13 @@ function countAtoms(ast) {
         path.isContinueStatement()
       ) {
         bump(counts, "control");
+
         return;
       }
-      if (path.isWithStatement() || path.isDebuggerStatement()) bump(counts, "meta");
+
+      if (path.isWithStatement() || path.isDebuggerStatement()) {
+        bump(counts, "meta");
+      }
     },
   });
 
@@ -442,8 +521,12 @@ function collectLimitations(ast) {
 
   traverse(ast, {
     CallExpression(path) {
-      const callee = path.node.callee;
-      if (t.isIdentifier(callee, { name: "eval" })) limitations.add("dynamic-scope");
+      const { callee } = path.node;
+
+      if (t.isIdentifier(callee, { name: "eval" })) {
+        limitations.add("dynamic-scope");
+      }
+
       if (
         t.isMemberExpression(callee) &&
         !callee.computed &&
@@ -451,6 +534,7 @@ function collectLimitations(ast) {
       ) {
         limitations.add("source-text-introspection");
       }
+
       if (
         t.isMemberExpression(callee) &&
         !callee.computed &&
@@ -463,7 +547,10 @@ function collectLimitations(ast) {
       limitations.add("dynamic-scope");
     },
     MemberExpression(path) {
-      if (!path.node.computed && t.isIdentifier(path.node.property, { name: "stack" })) {
+      if (
+        !path.node.computed &&
+        t.isIdentifier(path.node.property, { name: "stack" })
+      ) {
         limitations.add("stack-trace-introspection");
       }
     },

@@ -44,7 +44,9 @@ export function convertExpressionsToIf() {
     visitor: {
       Program: {
         exit(programPath) {
-          if (collectGlobalTaint(programPath).hasDirectEval) return;
+          if (collectGlobalTaint(programPath).hasDirectEval) {
+            return;
+          }
 
           // 先收集、再替换：避免在 traverse 过程中修改当前正在访问的语句。
           const targets = [];
@@ -52,12 +54,18 @@ export function convertExpressionsToIf() {
           programPath.traverse({
             ExpressionStatement(stmtPath) {
               const statements = buildStatements(stmtPath);
-              if (statements) targets.push({ stmtPath, statements });
+
+              if (statements) {
+                targets.push({ stmtPath, statements });
+              }
             },
           });
 
           for (const { stmtPath, statements } of targets) {
-            if (!stmtPath.node || stmtPath.removed) continue;
+            if (!stmtPath.node || stmtPath.removed) {
+              continue;
+            }
+
             replaceStatementWithStatements(stmtPath, statements);
           }
         },
@@ -73,8 +81,11 @@ export function convertExpressionsToIf() {
  * `a(), b && c(), d()` 里的逻辑表达式也能被还原。
  */
 function buildStatements(stmtPath) {
-  const expression = stmtPath.node.expression;
-  if (expression == null) return null;
+  const { expression } = stmtPath.node;
+
+  if (expression == null) {
+    return null;
+  }
 
   const elements = flattenSequenceExpression(expression);
 
@@ -88,15 +99,20 @@ function buildStatements(stmtPath) {
   const completionSensitive = isProgramCompletionPosition(stmtPath);
 
   let changed = false;
+
   const statements = elements.map((element, index) => {
     if (completionSensitive && index === elements.length - 1) {
       return t.expressionStatement(element);
     }
+
     const statement = expressionToStatement(element);
+
     if (statement) {
       changed = true;
+
       return statement;
     }
+
     return t.expressionStatement(element);
   });
 
@@ -105,7 +121,10 @@ function buildStatements(stmtPath) {
 
 /** 拆分逗号表达式是否会把首元素变成 directive prologue 中的字符串指令。 */
 function splitsIntoDirective(stmtPath, elements) {
-  if (!t.isStringLiteral(elements[0])) return false;
+  if (!t.isStringLiteral(elements[0])) {
+    return false;
+  }
+
   return isInDirectivePrologue(stmtPath.get("expression"));
 }
 
@@ -116,12 +135,14 @@ function expressionToStatement(expression) {
     if (expression.operator === "&&") {
       return t.ifStatement(expression.left, branchStatement(expression.right));
     }
+
     if (expression.operator === "||") {
       return t.ifStatement(
         t.unaryExpression("!", expression.left),
-        branchStatement(expression.right),
+        branchStatement(expression.right)
       );
     }
+
     return null;
   }
 
@@ -129,7 +150,7 @@ function expressionToStatement(expression) {
     return t.ifStatement(
       expression.test,
       branchStatement(expression.consequent),
-      branchStatement(expression.alternate),
+      branchStatement(expression.alternate)
     );
   }
 
@@ -142,9 +163,11 @@ function expressionToStatement(expression) {
  */
 function branchStatement(expression) {
   const elements = flattenSequenceExpression(expression);
+
   if (elements.length === 1) {
     return elementToStatement(elements[0]);
   }
+
   return t.blockStatement(elements.map(elementToStatement));
 }
 

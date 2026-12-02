@@ -1,13 +1,16 @@
 import * as t from "@babel/types";
 
+import { collectPatternNames, isSameBinding } from "../../../utils/scope.js";
 import {
   flattenSequenceExpression,
   isSimpleAssignmentTo,
   isStaticInitializer,
 } from "../expression/index.js";
-import { getNextStatementSibling, isStatementListParent } from "../statement/index.js";
 import { isProgramCompletionPosition } from "../statement/completion-value.js";
-import { collectPatternNames, isSameBinding } from "../../../utils/scope.js";
+import {
+  getNextStatementSibling,
+  isStatementListParent,
+} from "../statement/index.js";
 
 /**
  * 情况 1：声明语句的下一条语句就是赋值。
@@ -26,21 +29,37 @@ import { collectPatternNames, isSameBinding } from "../../../utils/scope.js";
  * 只允许目标是逗号表达式的第一个元素，否则把初始化器提前到声明处会
  * 改变求值顺序。
  */
-export function tryFoldAdjacentStatement(declPath, hostPath, index, name, binding) {
+export function tryFoldAdjacentStatement(
+  declPath,
+  hostPath,
+  index,
+  name,
+  binding
+) {
   const next = getAdjacentStatement(hostPath);
-  if (!next || !next.isExpressionStatement()) return false;
+
+  if (!next || !next.isExpressionStatement()) {
+    return false;
+  }
 
   const elements = flattenSequenceExpression(next.node.expression);
   const first = elements[0];
 
-  if (!isSimpleAssignmentTo(first, name)) return false;
+  if (!isSimpleAssignmentTo(first, name)) {
+    return false;
+  }
 
   // 最后一条表达式语句可能构成脚本完成值；把它并入声明会把它变成空值。
   const rest = elements.slice(1);
-  if (rest.length === 0 && isProgramCompletionPosition(next)) return false;
+
+  if (rest.length === 0 && isProgramCompletionPosition(next)) {
+    return false;
+  }
 
   // 同名不代表同一个变量：必须解析到同一个 Binding
-  if (!isSameBinding(next.scope, name, binding)) return false;
+  if (!isSameBinding(next.scope, name, binding)) {
+    return false;
+  }
 
   const declarators = declPath.node.declarations;
 
@@ -50,21 +69,29 @@ export function tryFoldAdjacentStatement(declPath, hostPath, index, name, bindin
   //     var a, b = f();
   //     a = g();          // 不能合并成 var a = g(), b = f();
   for (let i = index + 1; i < declarators.length; i++) {
-    if (declarators[i].init) return false;
+    if (declarators[i].init) {
+      return false;
+    }
   }
 
   if (binding.kind === "let") {
     // let 的声明与赋值必须处于同一个块作用域
-    if (next.scope !== binding.scope) return false;
+    if (next.scope !== binding.scope) {
+      return false;
+    }
 
     // TDZ：`let a; a = <init>;` 中 a 已经被初始化为 undefined；
     // 而 `let a = <init>;` 在 <init> 求值期间 a 仍处于 TDZ。
     // 右值必须不执行用户代码，也不读取 a 或后续 declarator。
     const forbidden = new Set([name]);
+
     for (let i = index + 1; i < declarators.length; i++) {
       collectPatternNames(declarators[i].id, forbidden);
     }
-    if (!isStaticInitializer(first.right, forbidden)) return false;
+
+    if (!isStaticInitializer(first.right, forbidden)) {
+      return false;
+    }
   }
 
   // 执行合并
@@ -74,7 +101,9 @@ export function tryFoldAdjacentStatement(declPath, hostPath, index, name, bindin
     next.remove();
   } else {
     next.replaceWith(
-      t.expressionStatement(rest.length === 1 ? rest[0] : t.sequenceExpression(rest)),
+      t.expressionStatement(
+        rest.length === 1 ? rest[0] : t.sequenceExpression(rest)
+      )
     );
   }
 
@@ -82,6 +111,9 @@ export function tryFoldAdjacentStatement(declPath, hostPath, index, name, bindin
 }
 
 function getAdjacentStatement(hostPath) {
-  if (!isStatementListParent(hostPath.parentPath)) return null;
+  if (!isStatementListParent(hostPath.parentPath)) {
+    return null;
+  }
+
   return getNextStatementSibling(hostPath);
 }

@@ -12,14 +12,23 @@ import * as t from "@babel/types";
  * - 参数全部是简单 Identifier（无默认值 / rest / 解构）。
  */
 export function resolveInlineFunction(calleePath) {
-  if (!calleePath.isIdentifier()) return null;
+  if (!calleePath.isIdentifier()) {
+    return null;
+  }
 
   const binding = calleePath.scope.getBinding(calleePath.node.name);
-  if (!binding || !binding.constant) return null;
+
+  if (!binding || !binding.constant) {
+    return null;
+  }
 
   if (binding.path.isFunctionDeclaration()) {
     const functionPath = binding.path;
-    if (!isSupportedFunction(functionPath.node)) return null;
+
+    if (!isSupportedFunction(functionPath.node)) {
+      return null;
+    }
+
     return {
       binding,
       functionNode: functionPath.node,
@@ -30,11 +39,21 @@ export function resolveInlineFunction(calleePath) {
 
   if (binding.path.isVariableDeclarator()) {
     const initPath = binding.path.get("init");
-    if (!initPath.node) return null;
-    if (!initPath.isFunctionExpression() && !initPath.isArrowFunctionExpression()) {
+
+    if (!initPath.node) {
       return null;
     }
-    if (!isSupportedFunction(initPath.node)) return null;
+
+    if (
+      !initPath.isFunctionExpression() &&
+      !initPath.isArrowFunctionExpression()
+    ) {
+      return null;
+    }
+
+    if (!isSupportedFunction(initPath.node)) {
+      return null;
+    }
 
     return {
       binding,
@@ -48,6 +67,9 @@ export function resolveInlineFunction(calleePath) {
 }
 
 function isSupportedFunction(node) {
-  if (node.async || node.generator) return false;
+  if (node.async || node.generator) {
+    return false;
+  }
+
   return node.params.every((param) => t.isIdentifier(param));
 }

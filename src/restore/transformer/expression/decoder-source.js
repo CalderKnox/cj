@@ -13,7 +13,8 @@ export function buildSandboxSource(resolved, argumentNodes) {
   const args = argumentNodes.map((node) => generate(node)).join(", ");
 
   if (binding?.path?.isFunctionDeclaration()) {
-    const name = binding.identifier.name;
+    const { name } = binding.identifier;
+
     return `"use strict";\n${generate(functionNode)}\n${name}(${args});`;
   }
 

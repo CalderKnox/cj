@@ -19,34 +19,56 @@
  * @returns {unknown}
  */
 export function toSerializable(value, seen = new WeakSet(), depth = 0) {
-  if (value == null) return value;
+  if (value == null) {
+    return value;
+  }
+
   if (typeof value !== "object") {
     return typeof value === "bigint" ? String(value) : value;
   }
-  if (depth > 12) return "[depth-limit]";
-  if (seen.has(value)) return "[circular]";
+
+  if (depth > 12) {
+    return "[depth-limit]";
+  }
+
+  if (seen.has(value)) {
+    return "[circular]";
+  }
 
   if (value instanceof Map) {
     seen.add(value);
+
     const entries = [...value.entries()].map(([key, entry]) => [
       toSerializable(key, seen, depth + 1),
       toSerializable(entry, seen, depth + 1),
     ]);
+
     seen.delete(value);
+
     return entries;
   }
 
   if (value instanceof Set) {
     seen.add(value);
-    const entries = [...value].map((entry) => toSerializable(entry, seen, depth + 1));
+
+    const entries = [...value].map((entry) =>
+      toSerializable(entry, seen, depth + 1)
+    );
+
     seen.delete(value);
+
     return entries;
   }
 
   if (Array.isArray(value)) {
     seen.add(value);
-    const entries = value.map((entry) => toSerializable(entry, seen, depth + 1));
+
+    const entries = value.map((entry) =>
+      toSerializable(entry, seen, depth + 1)
+    );
+
     seen.delete(value);
+
     return entries;
   }
 
@@ -58,17 +80,31 @@ export function toSerializable(value, seen = new WeakSet(), depth = 0) {
     };
   }
 
-  if (typeof value.isProgram === "function" || typeof value.isFunction === "function") {
+  if (
+    typeof value.isProgram === "function" ||
+    typeof value.isFunction === "function"
+  ) {
     return { type: value.node?.type ?? "NodePath" };
   }
 
   seen.add(value);
   const output = {};
+
   for (const key of Object.keys(value)) {
-    if (key === "path" || key === "node" || key === "cfg" || key === "references") continue;
+    if (
+      key === "path" ||
+      key === "node" ||
+      key === "cfg" ||
+      key === "references"
+    ) {
+      continue;
+    }
+
     output[key] = toSerializable(value[key], seen, depth + 1);
   }
+
   seen.delete(value);
+
   return output;
 }
 
@@ -81,15 +117,37 @@ export function toSerializable(value, seen = new WeakSet(), depth = 0) {
  */
 export function sortFindings(findings) {
   return [...findings].sort((left, right) => {
-    const leftCfg = Number.isInteger(left.cfgId) ? left.cfgId : Number.MAX_SAFE_INTEGER;
-    const rightCfg = Number.isInteger(right.cfgId) ? right.cfgId : Number.MAX_SAFE_INTEGER;
-    if (leftCfg !== rightCfg) return leftCfg - rightCfg;
-    const leftNode = Number.isInteger(left.nodeId) ? left.nodeId : Number.MAX_SAFE_INTEGER;
-    const rightNode = Number.isInteger(right.nodeId) ? right.nodeId : Number.MAX_SAFE_INTEGER;
-    if (leftNode !== rightNode) return leftNode - rightNode;
+    const leftCfg = Number.isInteger(left.cfgId)
+      ? left.cfgId
+      : Number.MAX_SAFE_INTEGER;
+
+    const rightCfg = Number.isInteger(right.cfgId)
+      ? right.cfgId
+      : Number.MAX_SAFE_INTEGER;
+
+    if (leftCfg !== rightCfg) {
+      return leftCfg - rightCfg;
+    }
+
+    const leftNode = Number.isInteger(left.nodeId)
+      ? left.nodeId
+      : Number.MAX_SAFE_INTEGER;
+
+    const rightNode = Number.isInteger(right.nodeId)
+      ? right.nodeId
+      : Number.MAX_SAFE_INTEGER;
+
+    if (leftNode !== rightNode) {
+      return leftNode - rightNode;
+    }
+
     const leftLayer = left.layer ?? "";
     const rightLayer = right.layer ?? "";
-    if (leftLayer !== rightLayer) return leftLayer.localeCompare(rightLayer);
+
+    if (leftLayer !== rightLayer) {
+      return leftLayer.localeCompare(rightLayer);
+    }
+
     return (left.code ?? "").localeCompare(right.code ?? "");
   });
 }
@@ -105,6 +163,7 @@ export function sortFindings(findings) {
  */
 export function uniqueSorted(values) {
   const codes = new Set();
+
   for (const value of values) {
     if (typeof value === "string") {
       codes.add(value);
@@ -112,6 +171,7 @@ export function uniqueSorted(values) {
       codes.add(value.code);
     }
   }
+
   return [...codes].sort();
 }
 
@@ -189,8 +249,14 @@ export function createAnalysisSummary(report) {
       ? {
           functions: report.symbolic.functions.length,
           paths: sum(report.symbolic.functions, (entry) => entry.paths),
-          infeasiblePaths: sum(report.symbolic.functions, (entry) => entry.infeasiblePaths),
-          prunedBranches: sum(report.symbolic.functions, (entry) => entry.prunedBranches),
+          infeasiblePaths: sum(
+            report.symbolic.functions,
+            (entry) => entry.infeasiblePaths
+          ),
+          prunedBranches: sum(
+            report.symbolic.functions,
+            (entry) => entry.prunedBranches
+          ),
           truncated: report.symbolic.truncated,
           complete: report.symbolic.complete,
         }

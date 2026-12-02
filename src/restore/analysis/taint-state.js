@@ -18,7 +18,12 @@ export const MAX_PROVENANCE = 32;
 
 /** 空污点值。 */
 export function emptyInfo() {
-  return { sources: new Set(), provenance: [], unknown: false, sanitized: false };
+  return {
+    sources: new Set(),
+    provenance: [],
+    unknown: false,
+    sanitized: false,
+  };
 }
 
 /** 完全不携带污点（含被清洗）的值。 */
@@ -43,9 +48,11 @@ export function cloneInfo(info) {
 
 function mergeProvenance(left, right) {
   const seen = new Map();
+
   for (const entry of [...left, ...right]) {
     seen.set(`${entry.nodeId}|${entry.accessPath}|${entry.kind}`, entry);
   }
+
   return [...seen.values()]
     .sort(compareProvenance)
     .slice(0, MAX_PROVENANCE)
@@ -54,15 +61,25 @@ function mergeProvenance(left, right) {
 
 /** 传播轨迹的稳定排序比较器。 */
 export function compareProvenance(left, right) {
-  if (left.nodeId !== right.nodeId) return left.nodeId - right.nodeId;
+  if (left.nodeId !== right.nodeId) {
+    return left.nodeId - right.nodeId;
+  }
+
   const path = compareText(left.accessPath, right.accessPath);
-  if (path !== 0) return path;
+
+  if (path !== 0) {
+    return path;
+  }
+
   return compareText(left.kind, right.kind);
 }
 
 /** 稳定的字符串比较器。 */
 export function compareText(left, right) {
-  if (left === right) return 0;
+  if (left === right) {
+    return 0;
+  }
+
   return left < right ? -1 : 1;
 }
 
@@ -74,12 +91,28 @@ export function compareText(left, right) {
  * @returns {TaintInfo}
  */
 export function joinInfo(left, right) {
-  if (!left) return right ? cloneInfo(right) : emptyInfo();
-  if (!right) return cloneInfo(left);
-  if (isCleanInfo(left)) return cloneInfo(right);
-  if (isCleanInfo(right)) return cloneInfo(left);
+  if (!left) {
+    return right ? cloneInfo(right) : emptyInfo();
+  }
+
+  if (!right) {
+    return cloneInfo(left);
+  }
+
+  if (isCleanInfo(left)) {
+    return cloneInfo(right);
+  }
+
+  if (isCleanInfo(right)) {
+    return cloneInfo(left);
+  }
+
   const sources = new Set(left.sources);
-  for (const source of right.sources) sources.add(source);
+
+  for (const source of right.sources) {
+    sources.add(source);
+  }
+
   return {
     sources,
     provenance: mergeProvenance(left.provenance, right.provenance),
@@ -97,28 +130,64 @@ export function joinInfo(left, right) {
  * @returns {TaintInfo}
  */
 export function markPropagated(info, nodeId, accessPath) {
-  if (!info || isCleanInfo(info)) return info ?? emptyInfo();
-  if (!info.sources.size && !info.unknown) return cloneInfo(info);
+  if (!info || isCleanInfo(info)) {
+    return info ?? emptyInfo();
+  }
+
+  if (!info.sources.size && !info.unknown) {
+    return cloneInfo(info);
+  }
+
   return {
     sources: new Set(info.sources),
-    provenance: mergeProvenance(info.provenance, [{ nodeId, accessPath, kind: "propagate" }]),
+    provenance: mergeProvenance(info.provenance, [
+      { nodeId, accessPath, kind: "propagate" },
+    ]),
     unknown: info.unknown,
     sanitized: false,
   };
 }
 
 function infoEqual(left, right) {
-  if (left === right) return true;
-  if (!left || !right) return false;
-  if (left.unknown !== right.unknown || left.sanitized !== right.sanitized) return false;
-  if (left.sources.size !== right.sources.size) return false;
-  for (const source of left.sources) if (!right.sources.has(source)) return false;
-  if (left.provenance.length !== right.provenance.length) return false;
+  if (left === right) {
+    return true;
+  }
+
+  if (!left || !right) {
+    return false;
+  }
+
+  if (left.unknown !== right.unknown || left.sanitized !== right.sanitized) {
+    return false;
+  }
+
+  if (left.sources.size !== right.sources.size) {
+    return false;
+  }
+
+  for (const source of left.sources) {
+    if (!right.sources.has(source)) {
+      return false;
+    }
+  }
+
+  if (left.provenance.length !== right.provenance.length) {
+    return false;
+  }
+
   for (let index = 0; index < left.provenance.length; index++) {
     const a = left.provenance[index];
     const b = right.provenance[index];
-    if (a.nodeId !== b.nodeId || a.accessPath !== b.accessPath || a.kind !== b.kind) return false;
+
+    if (
+      a.nodeId !== b.nodeId ||
+      a.accessPath !== b.accessPath ||
+      a.kind !== b.kind
+    ) {
+      return false;
+    }
   }
+
   return true;
 }
 
@@ -136,20 +205,34 @@ export function cloneState(state) {
  */
 export function joinState(left, right) {
   const result = new Map(left);
+
   for (const [accessPath, info] of right) {
     result.set(accessPath, joinInfo(result.get(accessPath), info));
   }
+
   return result;
 }
 
 /** 结构相等（不动点收敛判定）。 */
 export function stateEqual(left, right) {
-  if (left === right) return true;
-  if (!left || !right || left.size !== right.size) return false;
-  for (const [accessPath, info] of left) {
-    if (!right.has(accessPath)) return false;
-    if (!infoEqual(info, right.get(accessPath))) return false;
+  if (left === right) {
+    return true;
   }
+
+  if (!left || !right || left.size !== right.size) {
+    return false;
+  }
+
+  for (const [accessPath, info] of left) {
+    if (!right.has(accessPath)) {
+      return false;
+    }
+
+    if (!infoEqual(info, right.get(accessPath))) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -158,12 +241,19 @@ export function stateEqual(left, right) {
 /* ------------------------------------------------------------------ */
 
 function segmentPrefix(prefix, target) {
-  if (prefix.length > target.length) return false;
+  if (prefix.length > target.length) {
+    return false;
+  }
+
   for (let index = 0; index < prefix.length; index++) {
     const left = prefix[index];
     const right = target[index];
-    if (left !== right && left !== "[*]" && right !== "[*]") return false;
+
+    if (left !== right && left !== "[*]" && right !== "[*]") {
+      return false;
+    }
   }
+
   return true;
 }
 
@@ -175,13 +265,23 @@ function segmentPrefix(prefix, target) {
  * @returns {TaintInfo}
  */
 export function lookupPath(accessPath, state) {
-  if (!accessPath) return emptyInfo();
+  if (!accessPath) {
+    return emptyInfo();
+  }
+
   const targetSegments = accessPath.split(".");
   let result = emptyInfo();
+
   for (const [key, info] of state) {
-    if (isCleanInfo(info)) continue;
-    if (segmentPrefix(key.split("."), targetSegments)) result = joinInfo(result, info);
+    if (isCleanInfo(info)) {
+      continue;
+    }
+
+    if (segmentPrefix(key.split("."), targetSegments)) {
+      result = joinInfo(result, info);
+    }
   }
+
   return result;
 }
 
@@ -193,9 +293,13 @@ export function lookupPath(accessPath, state) {
  * @param {TaintInfo} info
  */
 export function writePath(state, accessPath, info) {
-  if (!accessPath) return;
+  if (!accessPath) {
+    return;
+  }
+
   state.set(accessPath, info);
   const segments = accessPath.split(".");
+
   if (segments.length > 1 && (info.sources.size > 0 || info.unknown)) {
     const root = segments[0];
     state.set(root, joinInfo(state.get(root), info));
@@ -213,6 +317,7 @@ export function writePath(state, accessPath, info) {
  */
 export function makeSource(pattern, accessPath, loc, ctx) {
   const id = `src:${pattern}@${ctx.currentNodeId}#${accessPath ?? pattern}`;
+
   if (!ctx.sources.has(id)) {
     ctx.sources.set(id, {
       id,
@@ -221,9 +326,16 @@ export function makeSource(pattern, accessPath, loc, ctx) {
       loc: loc ?? null,
     });
   }
+
   return {
     sources: new Set([id]),
-    provenance: [{ nodeId: ctx.currentNodeId, accessPath: accessPath ?? pattern, kind: "source" }],
+    provenance: [
+      {
+        nodeId: ctx.currentNodeId,
+        accessPath: accessPath ?? pattern,
+        kind: "source",
+      },
+    ],
     unknown: false,
     sanitized: false,
   };
@@ -241,7 +353,11 @@ export function makeSource(pattern, accessPath, loc, ctx) {
 export function lookupRead(accessPath, name, state, ctx) {
   let info = lookupPath(accessPath, state);
   const pattern = matchSourcePattern(ctx.spec, accessPath, name);
-  if (pattern) info = joinInfo(info, makeSource(pattern, accessPath, ctx.currentLoc, ctx));
+
+  if (pattern) {
+    info = joinInfo(info, makeSource(pattern, accessPath, ctx.currentLoc, ctx));
+  }
+
   return info;
 }
 
@@ -253,17 +369,26 @@ export function lookupRead(accessPath, name, state, ctx) {
  */
 export function normalizeEntryState(value) {
   const state = new Map();
+
   if (value instanceof Map) {
     for (const [accessPath, info] of value) {
-      if (info && info.sources instanceof Set) state.set(accessPath, cloneInfo(info));
+      if (info && info.sources instanceof Set) {
+        state.set(accessPath, cloneInfo(info));
+      }
     }
+
     return state;
   }
+
   if (value && typeof value === "object") {
     for (const accessPath of Object.keys(value)) {
       const info = value[accessPath];
-      if (info && info.sources instanceof Set) state.set(accessPath, cloneInfo(info));
+
+      if (info && info.sources instanceof Set) {
+        state.set(accessPath, cloneInfo(info));
+      }
     }
   }
+
   return state;
 }

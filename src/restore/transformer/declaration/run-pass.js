@@ -11,8 +11,13 @@ export function runPass(programPath) {
   let changed = false;
 
   for (const entry of declarations) {
-    if (!isAlive(entry.declPath)) continue;
-    if (processDeclaration(entry, assignments)) changed = true;
+    if (!isAlive(entry.declPath)) {
+      continue;
+    }
+
+    if (processDeclaration(entry, assignments)) {
+      changed = true;
+    }
   }
 
   return changed;

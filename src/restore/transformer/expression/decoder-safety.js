@@ -20,8 +20,13 @@ import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
  */
 export function isSandboxSafeFunction(functionPath, taint) {
-  if (taint.hasDirectEval) return false;
-  if (functionPath.findParent((path) => path.isWithStatement())) return false;
+  if (taint.hasDirectEval) {
+    return false;
+  }
+
+  if (functionPath.findParent((path) => path.isWithStatement())) {
+    return false;
+  }
 
   const functionScope = functionPath.scope;
   let safe = true;
@@ -33,9 +38,15 @@ export function isSandboxSafeFunction(functionPath, taint) {
 
   functionPath.traverse({
     enter() {
-      if (!safe) return;
+      if (!safe) {
+        return;
+      }
+
       nodeCount++;
-      if (nodeCount > MAX_FUNCTION_NODES) reject();
+
+      if (nodeCount > MAX_FUNCTION_NODES) {
+        reject();
+      }
     },
 
     ThisExpression: reject,
@@ -50,53 +61,83 @@ export function isSandboxSafeFunction(functionPath, taint) {
     OptionalCallExpression: reject,
 
     Function(path) {
-      if (path.node.async || path.node.generator) reject();
+      if (path.node.async || path.node.generator) {
+        reject();
+      }
     },
 
     ReferencedIdentifier(path) {
-      if (safe && !isSafeReference(path, functionScope, taint)) reject();
+      if (safe && !isSafeReference(path, functionScope, taint)) {
+        reject();
+      }
     },
 
     MemberExpression(path) {
-      if (safe && !isSafeMember(path, functionScope, taint)) reject();
+      if (safe && !isSafeMember(path, functionScope, taint)) {
+        reject();
+      }
     },
 
     AssignmentExpression(path) {
-      if (safe && !isSafeWriteTarget(path.get("left"), functionScope)) reject();
+      if (safe && !isSafeWriteTarget(path.get("left"), functionScope)) {
+        reject();
+      }
     },
 
     UpdateExpression(path) {
-      if (safe && !isSafeWriteTarget(path.get("argument"), functionScope)) reject();
+      if (safe && !isSafeWriteTarget(path.get("argument"), functionScope)) {
+        reject();
+      }
     },
 
     UnaryExpression(path) {
       if (safe && path.node.operator === "delete") {
-        if (!isSafeWriteTarget(path.get("argument"), functionScope)) reject();
+        if (!isSafeWriteTarget(path.get("argument"), functionScope)) {
+          reject();
+        }
       }
     },
 
     ForInStatement(path) {
-      if (!safe) return;
-      const left = path.node.left;
-      if (!t.isVariableDeclaration(left) && !isSafeWriteTarget(path.get("left"), functionScope)) {
+      if (!safe) {
+        return;
+      }
+
+      const { left } = path.node;
+
+      if (
+        !t.isVariableDeclaration(left) &&
+        !isSafeWriteTarget(path.get("left"), functionScope)
+      ) {
         reject();
       }
     },
 
     ForOfStatement(path) {
-      if (!safe) return;
-      const left = path.node.left;
-      if (!t.isVariableDeclaration(left) && !isSafeWriteTarget(path.get("left"), functionScope)) {
+      if (!safe) {
+        return;
+      }
+
+      const { left } = path.node;
+
+      if (
+        !t.isVariableDeclaration(left) &&
+        !isSafeWriteTarget(path.get("left"), functionScope)
+      ) {
         reject();
       }
     },
 
     CallExpression(path) {
-      if (safe && !isSafeCallee(path, functionScope, taint)) reject();
+      if (safe && !isSafeCallee(path, functionScope, taint)) {
+        reject();
+      }
     },
 
     NewExpression(path) {
-      if (safe && !isSafeCallee(path, functionScope, taint)) reject();
+      if (safe && !isSafeCallee(path, functionScope, taint)) {
+        reject();
+      }
     },
   });
 

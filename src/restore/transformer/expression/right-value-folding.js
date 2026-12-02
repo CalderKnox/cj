@@ -66,12 +66,20 @@ export function foldRightHandSides() {
  * @returns {"none" | "eligible" | "blocked"}
  */
 function scanRightValue(path, target) {
-  if (path.isFunctionExpression() || path.isArrowFunctionExpression()) return "none";
+  if (path.isFunctionExpression() || path.isArrowFunctionExpression()) {
+    return "none";
+  }
+
   // 先做纯 AST 的廉价预扫描，避免为没有写入的右值创建 NodePath 遍历。
-  if (!containsWriteNode(path.node)) return "none";
+  if (!containsWriteNode(path.node)) {
+    return "none";
+  }
 
   const root = classifyWrite(path, target);
-  if (root === "blocked") return "blocked";
+
+  if (root === "blocked") {
+    return "blocked";
+  }
 
   let writes = root === "self" ? 1 : 0;
   let blocked = false;
@@ -82,6 +90,7 @@ function scanRightValue(path, target) {
     },
     AssignmentExpression(assignmentPath) {
       const kind = classifyWrite(assignmentPath, target);
+
       if (kind === "blocked") {
         blocked = true;
         assignmentPath.stop();
@@ -95,32 +104,60 @@ function scanRightValue(path, target) {
     },
   });
 
-  if (blocked) return "blocked";
+  if (blocked) {
+    return "blocked";
+  }
+
   return writes > 0 ? "eligible" : "none";
 }
 
 function classifyWrite(path, target) {
-  const node = path.node;
+  const { node } = path;
 
-  if (node.type === "UpdateExpression") return "blocked";
-  if (node.type !== "AssignmentExpression") return "none";
+  if (node.type === "UpdateExpression") {
+    return "blocked";
+  }
 
-  const binding = t.isIdentifier(node.left) ? path.scope.getBinding(node.left.name) : null;
-  if (node.operator === "=" && binding === target) return "self";
+  if (node.type !== "AssignmentExpression") {
+    return "none";
+  }
+
+  const binding = t.isIdentifier(node.left)
+    ? path.scope.getBinding(node.left.name)
+    : null;
+
+  if (node.operator === "=" && binding === target) {
+    return "self";
+  }
+
   return "blocked";
 }
 
 /** 纯 AST 预扫描：右值里是否存在写操作（跳过不会立即执行的函数体）。 */
 function containsWriteNode(node) {
-  if (!node || typeof node !== "object") return false;
-  if (node.type === "AssignmentExpression" || node.type === "UpdateExpression") return true;
-  if (t.isFunction(node)) return false;
+  if (!node || typeof node !== "object") {
+    return false;
+  }
+
+  if (
+    node.type === "AssignmentExpression" ||
+    node.type === "UpdateExpression"
+  ) {
+    return true;
+  }
+
+  if (t.isFunction(node)) {
+    return false;
+  }
 
   for (const key of t.VISITOR_KEYS[node.type] ?? []) {
     const value = node[key];
+
     if (Array.isArray(value)) {
       for (const entry of value) {
-        if (containsWriteNode(entry)) return true;
+        if (containsWriteNode(entry)) {
+          return true;
+        }
       }
     } else if (containsWriteNode(value)) {
       return true;
@@ -131,60 +168,98 @@ function containsWriteNode(node) {
 }
 
 function ensureShared(path, state) {
-  if (state.shared) return state.shared;
+  if (state.shared) {
+    return state.shared;
+  }
 
   const programPath = path.scope.getProgramParent().path;
   const taint = collectGlobalTaint(programPath);
   state.shared =
     taint.hasDirectEval || taint.hasWith
       ? { disabled: true }
-      : { disabled: false, taint, captured: collectCapturedBindings(programPath) };
+      : {
+          disabled: false,
+          taint,
+          captured: collectCapturedBindings(programPath),
+        };
 
   return state.shared;
 }
 
 function foldAssignment(path, state) {
-  const node = path.node;
-  if (node.operator !== "=" || !t.isIdentifier(node.left)) return;
+  const { node } = path;
+
+  if (node.operator !== "=" || !t.isIdentifier(node.left)) {
+    return;
+  }
 
   const binding = path.scope.getBinding(node.left.name);
+
   // 只处理可赋值且有绑定的局部名字；全局 / const / import 跳过
-  if (!binding || !ASSIGNABLE_KINDS.has(binding.kind)) return;
+  if (!binding || !ASSIGNABLE_KINDS.has(binding.kind)) {
+    return;
+  }
 
   const right = path.get("right");
-  if (scanRightValue(right, binding) !== "eligible") return;
+
+  if (scanRightValue(right, binding) !== "eligible") {
+    return;
+  }
 
   const current = ensureShared(path, state);
-  if (!current || current.disabled) return;
+
+  if (!current || current.disabled) {
+    return;
+  }
 
   const ctx = createContext(current, binding, null);
   const info = processExpression(right, ctx);
 
-  if (!info.known || ctx.externalEffects || ctx.unsafeWrite) return;
+  if (!info.known || ctx.externalEffects || ctx.unsafeWrite) {
+    return;
+  }
+
   replaceRightValue(right, info.value);
 }
 
 function foldDeclarator(path, state) {
-  const node = path.node;
-  if (!t.isIdentifier(node.id) || !node.init) return;
+  const { node } = path;
+
+  if (!t.isIdentifier(node.id) || !node.init) {
+    return;
+  }
 
   const binding = path.scope.getBinding(node.id.name);
-  if (!binding) return;
+
+  if (!binding) {
+    return;
+  }
 
   const init = path.get("init");
-  if (scanRightValue(init, binding) !== "eligible") return;
+
+  if (scanRightValue(init, binding) !== "eligible") {
+    return;
+  }
 
   const current = ensureShared(path, state);
-  if (!current || current.disabled) return;
+
+  if (!current || current.disabled) {
+    return;
+  }
 
   const kind = path.parentPath?.node?.kind;
   const tdz = kind === "var" ? null : new Set([binding]);
   const ctx = createContext(current, binding, tdz);
   const info = processExpression(init, ctx);
 
-  if (!info.known || ctx.externalEffects || ctx.unsafeWrite) return;
+  if (!info.known || ctx.externalEffects || ctx.unsafeWrite) {
+    return;
+  }
+
   // let / const 初始化器里的写入可能是 TDZ 异常，不能整体删除
-  if (kind !== "var" && ctx.hasWrite) return;
+  if (kind !== "var" && ctx.hasWrite) {
+    return;
+  }
 
   replaceRightValue(init, info.value);
 }
@@ -204,35 +279,66 @@ function createContext(shared, target, tdz) {
 
 function replaceRightValue(path, value) {
   const literal = toLiteralNode(value);
-  if (!literal || sameLiteral(path.node, literal)) return;
-  if (!canReplaceWithStringLiteral(path, literal)) return;
+
+  if (!literal || sameLiteral(path.node, literal)) {
+    return;
+  }
+
+  if (!canReplaceWithStringLiteral(path, literal)) {
+    return;
+  }
 
   path.replaceWith(literal);
 }
 
 function sameLiteral(left, right) {
-  if (left.type !== right.type) return false;
+  if (left.type !== right.type) {
+    return false;
+  }
 
   switch (right.type) {
     case "StringLiteral":
-    case "BooleanLiteral":
+    case "BooleanLiteral": {
       return left.value === right.value;
-    case "NumericLiteral":
+    }
+
+    case "NumericLiteral": {
       return Object.is(left.value, right.value);
-    case "NullLiteral":
+    }
+
+    case "NullLiteral": {
       return true;
-    case "BigIntLiteral":
+    }
+
+    case "BigIntLiteral": {
       return left.value === right.value;
+    }
+
     case "UnaryExpression": {
-      if (left.operator !== right.operator) return false;
+      if (left.operator !== right.operator) {
+        return false;
+      }
+
       const leftArg = left.argument;
       const rightArg = right.argument;
-      if (!leftArg || !rightArg || leftArg.type !== rightArg.type) return false;
-      if (t.isNumericLiteral(leftArg)) return Object.is(leftArg.value, rightArg.value);
-      if (t.isBigIntLiteral(leftArg)) return leftArg.value === rightArg.value;
+
+      if (!leftArg || !rightArg || leftArg.type !== rightArg.type) {
+        return false;
+      }
+
+      if (t.isNumericLiteral(leftArg)) {
+        return Object.is(leftArg.value, rightArg.value);
+      }
+
+      if (t.isBigIntLiteral(leftArg)) {
+        return leftArg.value === rightArg.value;
+      }
+
       return false;
     }
-    default:
+
+    default: {
       return false;
+    }
   }
 }

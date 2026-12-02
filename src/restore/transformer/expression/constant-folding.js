@@ -31,23 +31,41 @@ export function foldConstants() {
 }
 
 function fold(path) {
-  const node = path.node;
+  const { node } = path;
 
   // `void 0` 本身已经是安全表示；继续折叠会导致无限替换
-  if (t.isUnaryExpression(node) && node.operator === "void") return;
+  if (t.isUnaryExpression(node) && node.operator === "void") {
+    return;
+  }
 
   // tagged template 的 quasi 必须保持 TemplateLiteral；把它折成字符串会
   // 破坏 AST，也会改变 tag 函数收到的原始模板对象。
-  if (t.isTemplateLiteral(node) && path.parentPath?.isTaggedTemplateExpression()) return;
+  if (
+    t.isTemplateLiteral(node) &&
+    path.parentPath?.isTaggedTemplateExpression()
+  ) {
+    return;
+  }
 
-  if (t.isLogicalExpression(node) && foldShortCircuit(path)) return;
+  if (t.isLogicalExpression(node) && foldShortCircuit(path)) {
+    return;
+  }
 
   const result = evaluateConstant(node);
-  if (!result.ok) return;
+
+  if (!result.ok) {
+    return;
+  }
 
   const replacement = toLiteralNode(result.value);
-  if (!replacement) return;
-  if (isCanonicalLiteralOf(node, result.value)) return;
+
+  if (!replacement) {
+    return;
+  }
+
+  if (isCanonicalLiteralOf(node, result.value)) {
+    return;
+  }
 
   replace(path, replacement);
 }
@@ -57,40 +75,60 @@ function fold(path) {
  * `false && x` → `false`，`true || x` → `true`，`true && x` → `x`。
  */
 function foldShortCircuit(path) {
-  const node = path.node;
+  const { node } = path;
   const left = evaluateConstant(node.left);
-  if (!left.ok) return false;
+
+  if (!left.ok) {
+    return false;
+  }
 
   let keepLeft;
 
   switch (node.operator) {
-    case "&&":
+    case "&&": {
       keepLeft = !left.value;
       break;
-    case "||":
+    }
+
+    case "||": {
       keepLeft = Boolean(left.value);
       break;
-    case "??":
+    }
+
+    case "??": {
       keepLeft = left.value !== null && left.value !== undefined;
       break;
-    default:
+    }
+
+    default: {
       return false;
+    }
   }
 
   if (keepLeft) {
     const replacement = toLiteralNode(left.value);
-    if (!replacement) return false;
+
+    if (!replacement) {
+      return false;
+    }
+
     replace(path, replacement);
+
     return true;
   }
 
   replace(path, node.right);
+
   return true;
 }
 
 function replace(path, replacement) {
-  if (!canReplaceWithStringLiteral(path, replacement)) return false;
+  if (!canReplaceWithStringLiteral(path, replacement)) {
+    return false;
+  }
+
   path.replaceWith(replacement);
+
   return true;
 }
 
@@ -98,24 +136,34 @@ function isCanonicalLiteralOf(node, value) {
   if (t.isStringLiteral(node)) {
     return typeof value === "string" && node.value === value;
   }
+
   if (t.isNumericLiteral(node)) {
     return typeof value === "number" && Object.is(node.value, value);
   }
+
   if (t.isBooleanLiteral(node)) {
     return typeof value === "boolean" && node.value === value;
   }
-  if (t.isNullLiteral(node)) return value === null;
+
+  if (t.isNullLiteral(node)) {
+    return value === null;
+  }
+
   if (t.isBigIntLiteral(node)) {
     return typeof value === "bigint" && node.value === value;
   }
+
   if (
     t.isUnaryExpression(node) &&
     (node.operator === "-" || node.operator === "+") &&
     t.isNumericLiteral(node.argument)
   ) {
-    const numeric = node.operator === "-" ? -node.argument.value : +node.argument.value;
+    const numeric =
+      node.operator === "-" ? -node.argument.value : +node.argument.value;
+
     return typeof value === "number" && Object.is(numeric, value);
   }
+
   if (
     t.isUnaryExpression(node) &&
     (node.operator === "-" || node.operator === "+") &&
@@ -124,7 +172,9 @@ function isCanonicalLiteralOf(node, value) {
     // BigIntLiteral.value 是字符串，不能先转 Number（会丢精度）。
     const magnitude = BigInt(node.argument.value);
     const numeric = node.operator === "-" ? -magnitude : magnitude;
+
     return typeof value === "bigint" && numeric === value;
   }
+
   return false;
 }

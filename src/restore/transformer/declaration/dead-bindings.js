@@ -26,8 +26,10 @@ export function removeDeadBindings(stats) {
       Program: {
         exit(programPath) {
           const dynamic = dynamicScopeCode(programPath);
+
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使绑定可达性不可判定");
+
             return;
           }
 
@@ -45,7 +47,12 @@ export function removeDeadBindings(stats) {
 
           for (const scope of scopes) {
             if (scope.path.isProgram()) {
-              refuse(stats, "program-scope", "bind", "顶层绑定可能创建全局属性 / 模块导出");
+              refuse(
+                stats,
+                "program-scope",
+                "bind",
+                "顶层绑定可能创建全局属性 / 模块导出"
+              );
               continue;
             }
 
@@ -56,21 +63,36 @@ export function removeDeadBindings(stats) {
 
           const removed = new Set();
 
-          functions.sort((left, right) => left.getAncestry().length - right.getAncestry().length);
+          functions.sort(
+            (left, right) =>
+              left.getAncestry().length - right.getAncestry().length
+          );
 
           for (const path of functions) {
-            if (!isAlive(path)) continue;
-            if (path.findParent((parent) => removed.has(parent))) continue;
+            if (!isAlive(path)) {
+              continue;
+            }
+
+            if (path.findParent((parent) => removed.has(parent))) {
+              continue;
+            }
+
             path.remove();
             removed.add(path);
             stats.deadBindingRemoval++;
           }
 
           for (const [declarationPath, declarators] of variables) {
-            if (!isAlive(declarationPath)) continue;
-            if (declarationPath.findParent((parent) => removed.has(parent))) continue;
+            if (!isAlive(declarationPath)) {
+              continue;
+            }
 
-            const allDead = declarators.length === declarationPath.node.declarations.length;
+            if (declarationPath.findParent((parent) => removed.has(parent))) {
+              continue;
+            }
+
+            const allDead =
+              declarators.length === declarationPath.node.declarations.length;
 
             if (allDead) {
               removeStatementOrEmpty(declarationPath);
@@ -80,7 +102,10 @@ export function removeDeadBindings(stats) {
             }
 
             for (const declaratorPath of declarators) {
-              if (!isAlive(declaratorPath)) continue;
+              if (!isAlive(declaratorPath)) {
+                continue;
+              }
+
               declaratorPath.remove();
               removed.add(declaratorPath);
               stats.deadBindingRemoval++;
@@ -94,58 +119,109 @@ export function removeDeadBindings(stats) {
 
 function dynamicScopeCode(programPath) {
   const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-  if (hasDirectEval) return "direct-eval";
-  if (hasWith) return "with-statement";
+
+  if (hasDirectEval) {
+    return "direct-eval";
+  }
+
+  if (hasWith) {
+    return "with-statement";
+  }
+
   return null;
 }
 
 function collectCandidate(binding, stats, functions, variables) {
-  if (binding.referencePaths.length > 0 || binding.constantViolations.length > 0) return;
+  if (
+    binding.referencePaths.length > 0 ||
+    binding.constantViolations.length > 0
+  ) {
+    return;
+  }
 
-  if (!["var", "let", "const", "hoisted"].includes(binding.kind)) return;
+  if (!["var", "let", "const", "hoisted"].includes(binding.kind)) {
+    return;
+  }
 
-  const path = binding.path;
-  if (!isAlive(path)) return;
+  const { path } = binding;
+
+  if (!isAlive(path)) {
+    return;
+  }
 
   const declarationPath = path.parentPath;
-  if (!declarationPath) return;
+
+  if (!declarationPath) {
+    return;
+  }
 
   if (isExported(declarationPath)) {
     refuse(stats, "exported-binding", "module", "导出绑定属于模块链接");
+
     return;
   }
 
   if (path.isFunctionDeclaration()) {
     if (!isDirectFunctionBody(declarationPath)) {
-      refuse(stats, "annex-b-function", "bind", "块级 / 单语句位置的函数声明具有 Annex B 语义");
+      refuse(
+        stats,
+        "annex-b-function",
+        "bind",
+        "块级 / 单语句位置的函数声明具有 Annex B 语义"
+      );
+
       return;
     }
+
     functions.push(path);
+
     return;
   }
 
   if (path.isClassDeclaration()) {
-    refuse(stats, "class-declaration", "bind", "类声明求值可能带静态块 / 计算键");
+    refuse(
+      stats,
+      "class-declaration",
+      "bind",
+      "类声明求值可能带静态块 / 计算键"
+    );
+
     return;
   }
 
-  if (!path.isVariableDeclarator()) return;
+  if (!path.isVariableDeclarator()) {
+    return;
+  }
 
   // 解构声明会在初始化时触发 getter / 迭代器协议，不能按“纯对象字面量”
   // 处理；这里的保守拒绝是 fail-closed 的一部分。
   if (!t.isIdentifier(path.node.id)) {
-    refuse(stats, "destructuring-declaration", "read", "解构初始化可能触发 getter / 迭代器");
+    refuse(
+      stats,
+      "destructuring-declaration",
+      "read",
+      "解构初始化可能触发 getter / 迭代器"
+    );
+
     return;
   }
 
   if (isForHead(declarationPath)) {
     refuse(stats, "for-head-binding", "bind", "for 头部的声明不能独立删除");
+
     return;
   }
 
-  const init = path.node.init;
+  const { init } = path.node;
+
   if (init && !isPureExpression(init, path.get("init"))) {
-    refuse(stats, "effectful-initializer", "call", "初始化器可能有副作用，不能删除");
+    refuse(
+      stats,
+      "effectful-initializer",
+      "call",
+      "初始化器可能有副作用，不能删除"
+    );
+
     return;
   }
 
@@ -157,15 +233,20 @@ function collectCandidate(binding, stats, functions, variables) {
 function isExported(path) {
   return Boolean(
     path.findParent(
-      (parent) => parent.isExportNamedDeclaration() || parent.isExportDefaultDeclaration(),
-    ),
+      (parent) =>
+        parent.isExportNamedDeclaration() || parent.isExportDefaultDeclaration()
+    )
   );
 }
 
 function isForHead(declarationPath) {
   const parent = declarationPath.parentPath;
+
   return Boolean(
-    parent && (parent.isForStatement() || parent.isForInStatement() || parent.isForOfStatement()),
+    parent &&
+    (parent.isForStatement() ||
+      parent.isForInStatement() ||
+      parent.isForOfStatement())
   );
 }
 
@@ -173,6 +254,6 @@ function isDirectFunctionBody(declarationPath) {
   return Boolean(
     declarationPath.isBlockStatement() &&
     declarationPath.parentPath &&
-    declarationPath.parentPath.isFunction(),
+    declarationPath.parentPath.isFunction()
   );
 }

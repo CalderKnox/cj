@@ -1,13 +1,13 @@
 import * as t from "@babel/types";
 
 import { evaluateConstant } from "../expression/evaluator.js";
-import { toLiteralNode } from "../expression/literal-node.js";
 import {
   getStaticPropertyKey,
   resolveArrayLiteralProperty,
   resolveObjectLiteralProperty,
   resolveStringLiteralProperty,
 } from "../expression/literal-lookup.js";
+import { toLiteralNode } from "../expression/literal-node.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 
 /**
@@ -19,34 +19,52 @@ import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
  */
 export function simplifyInlinedExpression(expression, functionScope, callPath) {
   const constant = evaluateConstant(expression);
+
   if (constant.ok) {
     const node = toLiteralNode(constant.value);
-    if (node) return node;
+
+    if (node) {
+      return node;
+    }
   }
 
-  if (!t.isMemberExpression(expression)) return null;
+  if (!t.isMemberExpression(expression)) {
+    return null;
+  }
 
   const key = getStaticPropertyKey(expression);
-  if (key == null) return null;
 
-  const object = expression.object;
+  if (key == null) {
+    return null;
+  }
+
+  const { object } = expression;
 
   if (t.isArrayExpression(object)) {
     return resolveArrayLiteralProperty(object, key);
   }
+
   if (t.isObjectExpression(object)) {
     return resolveObjectLiteralProperty(object, key);
   }
+
   if (t.isStringLiteral(object)) {
     return resolveStringLiteralProperty(object, key);
   }
 
   if (t.isIdentifier(object)) {
     const binding = functionScope.getBinding(object.name);
-    if (!binding) return null;
-    if (callPath.scope.getBinding(object.name) !== binding) return null;
+
+    if (!binding) {
+      return null;
+    }
+
+    if (callPath.scope.getBinding(object.name) !== binding) {
+      return null;
+    }
 
     const table = safeLiteralTableForBinding(binding);
+
     return table ? table.resolve(key) : null;
   }
 

@@ -1,8 +1,8 @@
 import * as t from "@babel/types";
 
-import { removeStatementOrEmpty } from "../statement/index.js";
 import { isAlive } from "../../../utils/path.js";
 import { getVarScope } from "../../../utils/scope.js";
+import { removeStatementOrEmpty } from "../statement/index.js";
 import { tryFoldAdjacentStatement } from "./fold-adjacent.js";
 import { tryMoveDeclarationToAssignment } from "./move-to-assignment.js";
 
@@ -16,6 +16,7 @@ export function processDeclaration(entry, assignments) {
   let changed = false;
 
   let index = 0;
+
   while (isAlive(declPath) && index < declPath.node.declarations.length) {
     const declarator = declPath.node.declarations[index];
 
@@ -24,8 +25,9 @@ export function processDeclaration(entry, assignments) {
       continue;
     }
 
-    const name = declarator.id.name;
+    const { name } = declarator.id;
     const binding = declPath.scope.getBinding(name);
+
     if (!binding) {
       index++;
       continue;
@@ -38,7 +40,10 @@ export function processDeclaration(entry, assignments) {
     }
 
     // var 必须确实属于当前函数作用域；let 必须属于当前块作用域。
-    if (binding.kind === "var" && binding.scope !== getVarScope(declPath.scope)) {
+    if (
+      binding.kind === "var" &&
+      binding.scope !== getVarScope(declPath.scope)
+    ) {
       index++;
       continue;
     }
@@ -53,7 +58,17 @@ export function processDeclaration(entry, assignments) {
     // 2) var 且赋值在别处：把 var 下移到赋值语句（移动声明，不移动赋值）
     if (binding.kind === "var" && !isExport) {
       const candidate = assignments.get(binding);
-      if (candidate && tryMoveDeclarationToAssignment(declPath, index, name, binding, candidate)) {
+
+      if (
+        candidate &&
+        tryMoveDeclarationToAssignment(
+          declPath,
+          index,
+          name,
+          binding,
+          candidate
+        )
+      ) {
         changed = true;
         // declarator 已被移除，index 位置现在是下一个 declarator
         continue;
@@ -64,7 +79,11 @@ export function processDeclaration(entry, assignments) {
   }
 
   // 所有 declarator 都被合并走了，删除空声明语句
-  if (isAlive(declPath) && declPath.node.declarations.length === 0 && !isExport) {
+  if (
+    isAlive(declPath) &&
+    declPath.node.declarations.length === 0 &&
+    !isExport
+  ) {
     removeStatementOrEmpty(declPath);
     changed = true;
   }

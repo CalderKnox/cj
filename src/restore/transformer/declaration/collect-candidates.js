@@ -1,7 +1,7 @@
 import * as t from "@babel/types";
 
-import { flattenSequenceExpression } from "../expression/index.js";
 import { getVarScope } from "../../../utils/scope.js";
+import { flattenSequenceExpression } from "../expression/index.js";
 
 /**
  * 收集一轮声明合并需要的两类信息：
@@ -17,20 +17,34 @@ export function collectCandidates(programPath) {
 
   programPath.traverse({
     VariableDeclaration(path) {
-      if (path.node.declare) return; // TypeScript `declare var`
-      if (path.node.kind !== "var" && path.node.kind !== "let") return;
+      if (path.node.declare) {
+        return;
+      } // TypeScript `declare var`
+
+      if (path.node.kind !== "var" && path.node.kind !== "let") {
+        return;
+      }
 
       const hasBareIdentifier = path.node.declarations.some(
-        (declarator) => t.isIdentifier(declarator.id) && !declarator.init,
+        (declarator) => t.isIdentifier(declarator.id) && !declarator.init
       );
-      if (!hasBareIdentifier) return;
+
+      if (!hasBareIdentifier) {
+        return;
+      }
 
       const parent = path.parentPath;
-      if (!parent) return;
+
+      if (!parent) {
+        return;
+      }
 
       // for (var x = ...; ;) / for (var x in y) / for (var x of y)
       // 这些位置的声明不能安全地移到外面
-      if (parent.isForStatement() && parent.node.init === path.node) return;
+      if (parent.isForStatement() && parent.node.init === path.node) {
+        return;
+      }
+
       if (
         (parent.isForInStatement() || parent.isForOfStatement()) &&
         parent.node.left === path.node
@@ -54,6 +68,7 @@ export function collectCandidates(programPath) {
 
       for (let index = 0; index < elements.length; index++) {
         const element = elements[index];
+
         if (
           !t.isAssignmentExpression(element) ||
           element.operator !== "=" ||
@@ -62,16 +77,24 @@ export function collectCandidates(programPath) {
           continue;
         }
 
-        const name = element.left.name;
+        const { name } = element.left;
         const binding = stmtPath.scope.getBinding(name);
-        if (!binding) continue;
+
+        if (!binding) {
+          continue;
+        }
 
         // 只索引“把 var 移到赋值处”所需的 var 绑定。
         // binding.scope === getVarScope(...) 同时保证了：
         //   - 赋值与声明属于同一个函数 / Program / StaticBlock
         //   - 赋值不是从嵌套函数里引用外层 var
-        if (binding.kind !== "var") continue;
-        if (binding.scope !== getVarScope(stmtPath.scope)) continue;
+        if (binding.kind !== "var") {
+          continue;
+        }
+
+        if (binding.scope !== getVarScope(stmtPath.scope)) {
+          continue;
+        }
 
         // 同一个绑定只需要一个候选；第一轮合并掉之后下一轮会重新收集
         if (!assignments.has(binding)) {

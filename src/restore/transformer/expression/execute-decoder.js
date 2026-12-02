@@ -1,8 +1,11 @@
-import { toLiteralNode } from "./literal-node.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+} from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalMemberWrites, collectGlobalTaint } from "../../../utils/globals.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
+import { toLiteralNode } from "./literal-node.js";
 
 /**
  * 在 QuickJS 沙箱中执行“纯函数 + 常量实参”的解码调用。
@@ -29,30 +32,46 @@ import { createHybridAnalysis } from "./hybrid-analysis.js";
  * - 沙箱有超时、内存、结果长度上限。
  */
 export function executeDecoderCalls(sandbox, options = {}) {
-  const maxSourceLength = options.maxSourceLength ?? sandbox.limits?.maxSourceLength ?? 50_000;
+  const maxSourceLength =
+    options.maxSourceLength ?? sandbox.limits?.maxSourceLength ?? 50_000;
 
   return {
     name: "execute-decoder-calls",
     visitor: {
       Program: {
         exit(programPath) {
-          const candidates = collectSandboxCandidates(programPath, maxSourceLength);
+          const candidates = collectSandboxCandidates(
+            programPath,
+            maxSourceLength
+          );
+
           const cache = new Map();
 
           for (const { callPath, source } of candidates) {
-            if (!callPath.node || callPath.removed) continue;
+            if (!callPath.node || callPath.removed) {
+              continue;
+            }
 
             let outcome = cache.get(source);
+
             if (!outcome) {
               outcome = sandbox.evaluate(source);
               cache.set(source, outcome);
             }
 
-            if (!outcome.ok) continue;
+            if (!outcome.ok) {
+              continue;
+            }
 
             const replacement = toLiteralNode(outcome.value);
-            if (!replacement) continue;
-            if (!canReplaceWithStringLiteral(callPath, replacement)) continue;
+
+            if (!replacement) {
+              continue;
+            }
+
+            if (!canReplaceWithStringLiteral(callPath, replacement)) {
+              continue;
+            }
 
             callPath.replaceWith(replacement);
           }
@@ -78,14 +97,21 @@ export function executeDecoderCalls(sandbox, options = {}) {
  */
 export function collectSandboxCandidates(programPath, maxSourceLength) {
   const taint = collectGlobalTaint(programPath);
-  if (taint.hasDirectEval) return [];
+
+  if (taint.hasDirectEval) {
+    return [];
+  }
 
   // 每个 Program 只收集一次；所有候选共用同一份全局别名证据。
   const memberWrites = collectGlobalMemberWrites(programPath);
 
   let analysis;
+
   const getAnalysis = () => {
-    if (analysis === undefined) analysis = createHybridAnalysis(programPath);
+    if (analysis === undefined) {
+      analysis = createHybridAnalysis(programPath);
+    }
+
     return analysis;
   };
 
@@ -98,9 +124,12 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
         taint,
         maxSourceLength,
         getAnalysis,
-        memberWrites,
+        memberWrites
       );
-      if (candidate) candidates.push(candidate);
+
+      if (candidate) {
+        candidates.push(candidate);
+      }
     },
   });
 

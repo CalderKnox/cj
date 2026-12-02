@@ -1,8 +1,12 @@
 import * as t from "@babel/types";
 
-import { UNKNOWN, intervalValue, joinValues, solveMonotone } from "./lattice.js";
-import { createBindingTable, extractReferences, collectClosureWriteKeys } from "./references.js";
 import { evaluateConstant } from "../transformer/expression/evaluator.js";
+import {
+  augmentGraph,
+  feasibilityOf,
+  hasRefinementEdges,
+  transferRefinement,
+} from "./abstract-refine.js";
 import {
   bindingKeyFor,
   cloneState,
@@ -18,11 +22,16 @@ import {
 } from "./abstract-state.js";
 import { abstractBinary, evalNode, numberRange } from "./abstract-value.js";
 import {
-  augmentGraph,
-  feasibilityOf,
-  hasRefinementEdges,
-  transferRefinement,
-} from "./abstract-refine.js";
+  UNKNOWN,
+  intervalValue,
+  joinValues,
+  solveMonotone,
+} from "./lattice.js";
+import {
+  createBindingTable,
+  extractReferences,
+  collectClosureWriteKeys,
+} from "./references.js";
 
 /**
  * 抽象解释：回答“每个绑定在程序点上可能取哪些抽象值”，以及
@@ -90,17 +99,22 @@ export function runAbstractInterpretation(cfg, options = {}) {
   const table = options.table ?? createBindingTable();
   const widenAfter = options.widenAfter ?? 3;
   const augmented = augmentGraph(cfg);
-  const maxIterations = options.maxIterations ?? augmented.nodeIds.length * 20 + 100;
+
+  const maxIterations =
+    options.maxIterations ?? augmented.nodeIds.length * 20 + 100;
+
   const visits = new Map();
   // 调用是不透明边界：被闭包写入的外层绑定在调用后可能改变。先算出这些
   // key，任何 Call/New/TaggedTemplate 之后把它们（以及未绑定全局）降级为
   // unknown，避免在调用前证明的常量被错误地沿用到调用后。
   const capturedKeys = new Set(options.capturedKeys ?? []);
+
   for (const key of collectClosureWriteKeys(cfg, (path, name) =>
-    bindingKeyFor(path, name, table),
+    bindingKeyFor(path, name, table)
   )) {
     capturedKeys.add(key);
   }
+
   const runOptions = { ...options, capturedKeys };
 
   const transfer = (id, state) => {
@@ -108,13 +122,27 @@ export function runAbstractInterpretation(cfg, options = {}) {
     visits.set(id, count);
 
     const refinement = augmented.synthetic.get(id);
-    if (refinement) return transferRefinement(refinement, state, cfg, table, runOptions);
-    if (id === cfg.entry) return createEntryState();
-    if (isBottomState(state)) return state;
+
+    if (refinement) {
+      return transferRefinement(refinement, state, cfg, table, runOptions);
+    }
+
+    if (id === cfg.entry) {
+      return createEntryState();
+    }
+
+    if (isBottomState(state)) {
+      return state;
+    }
 
     const node = cfg.nodeById.get(id);
-    if (!node) return state;
+
+    if (!node) {
+      return state;
+    }
+
     const widened = count > widenAfter ? widenState(state) : state;
+
     return transferNode(node, widened, table, runOptions);
   };
 
@@ -130,17 +158,32 @@ export function runAbstractInterpretation(cfg, options = {}) {
   });
 
   const branchFeasibility = new Map();
+
   for (const node of cfg.nodes) {
-    if (!hasRefinementEdges(node, cfg)) continue;
+    if (!hasRefinementEdges(node, cfg)) {
+      continue;
+    }
+
     const before = solved.inStates.get(node.id) ?? createBottomState();
-    branchFeasibility.set(node.id, feasibilityOf(node, before, table, runOptions));
+    branchFeasibility.set(
+      node.id,
+      feasibilityOf(node, before, table, runOptions)
+    );
   }
 
   const findings = [];
+
   for (const node of cfg.nodes) {
-    if (node.kind !== "test") continue;
+    if (node.kind !== "test") {
+      continue;
+    }
+
     const truthiness = branchFeasibility.get(node.id);
-    if (truthiness !== "true" && truthiness !== "false") continue;
+
+    if (truthiness !== "true" && truthiness !== "false") {
+      continue;
+    }
+
     const literal = evaluateConstant(node.node).ok;
     findings.push({
       code: literal ? "constant-branch" : "infeasible-branch",
@@ -157,6 +200,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
   const limitations = [];
   let complete = true;
   const hazards = detectHazards(cfg);
+
   if (hazards.evalCalls > 0) {
     complete = false;
     limitations.push({
@@ -165,6 +209,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
       count: hazards.evalCalls,
     });
   }
+
   if (hazards.withStatements > 0) {
     complete = false;
     limitations.push({
@@ -173,6 +218,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
       count: hazards.withStatements,
     });
   }
+
   if (hazards.tryStatements > 0) {
     complete = false;
     limitations.push({
@@ -181,7 +227,9 @@ export function runAbstractInterpretation(cfg, options = {}) {
       count: hazards.tryStatements,
     });
   }
+
   const calls = countCalls(cfg, table);
+
   if (calls.total > 0 && calls.unresolved * 2 > calls.total) {
     complete = false;
     limitations.push({
@@ -191,6 +239,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
       total: calls.total,
     });
   }
+
   if (!solved.converged) {
     complete = false;
     limitations.push({
@@ -201,6 +250,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
   }
 
   const states = new Map();
+
   for (const node of cfg.nodes) {
     states.set(node.id, {
       before: exportState(solved.inStates.get(node.id)),
@@ -226,63 +276,92 @@ export function runAbstractInterpretation(cfg, options = {}) {
 
 function transferNode(node, state, table, options) {
   switch (node.kind) {
-    case "declaration":
+    case "declaration": {
       return transferDeclaration(node, state, table, options);
+    }
+
     case "statement":
     case "update":
-    case "test":
+    case "test": {
       return transferStatement(node, state, table, options);
-    case "iteration":
+    }
+
+    case "iteration": {
       return transferIteration(node, state, table, options);
-    case "catch":
+    }
+
+    case "catch": {
       return transferCatch(node, state, table, options);
-    default:
+    }
+
+    default: {
       return state;
+    }
   }
 }
 
 function transferDeclaration(node, state, table, options) {
   let out = cloneState(state);
-  const path = node.path;
-  if (!path || !t.isVariableDeclaration(node.node)) return out;
+  const { path } = node;
+
+  if (!path || !t.isVariableDeclaration(node.node)) {
+    return out;
+  }
 
   const context = nodeContext(node, table, options);
+
   for (const declaratorPath of path.get("declarations")) {
     const declarator = declaratorPath.node;
+
     if (!declarator.init) {
       // 未初始化声明在建模中视为 unknown（保持既有抽象约定）。`var x;` 的
       // 重新声明不覆盖已有值：`var x = 1; var x;` 仍是 1。
       for (const name of collectPatternIdentifiers(declarator.id)) {
         const key = bindingKeyFor(path, name, table);
-        if (node.node.kind === "var" && out.has(key)) continue;
+
+        if (node.node.kind === "var" && out.has(key)) {
+          continue;
+        }
+
         out.set(key, UNKNOWN);
       }
+
       continue;
     }
 
     // 初始化器可能含赋值 / 调用副作用，必须先应用再求值。
     out = applyExpressionEffects(declarator.init, out, context);
     const value = evalNode(declarator.init, out, context);
+
     if (t.isIdentifier(declarator.id)) {
-      out.set(bindingKeyFor(path, declarator.id.name, table), normalizeValue(value));
+      out.set(
+        bindingKeyFor(path, declarator.id.name, table),
+        normalizeValue(value)
+      );
     } else {
       for (const name of collectPatternIdentifiers(declarator.id)) {
         out.set(bindingKeyFor(path, name, table), UNKNOWN);
       }
     }
   }
+
   return out;
 }
 
 function transferStatement(node, state, table, options) {
   const context = nodeContext(node, table, options);
+
   return applyExpressionEffects(node.node, cloneState(state), context);
 }
 
 function transferIteration(node, state, table, options) {
   const out = cloneState(state);
   const statement = node.node;
-  if (!statement) return out;
+
+  if (!statement) {
+    return out;
+  }
+
   const context = nodeContext(node, table, options);
 
   if (t.isVariableDeclaration(statement.left)) {
@@ -296,22 +375,32 @@ function transferIteration(node, state, table, options) {
       out.set(context.keyFor(name), UNKNOWN);
     }
   }
+
   return applyExpressionEffects(statement.right, out, context);
 }
 
 function transferCatch(node, state, table, options) {
   const out = cloneState(state);
   const handler = node.node;
+
   // catch 可能在任何一条 try 语句之后进入；静态上不知道具体抛点，因此
   // 所有已有绑定都降级为 unknown（过近似），避免用不可达的 try 前状态。
   for (const key of out.keys()) {
-    if (typeof key === "string") out.set(key, UNKNOWN);
+    if (typeof key === "string") {
+      out.set(key, UNKNOWN);
+    }
   }
-  if (!handler?.param) return out;
+
+  if (!handler?.param) {
+    return out;
+  }
+
   const context = nodeContext(node, table, options);
+
   for (const name of collectPatternIdentifiers(handler.param)) {
     out.set(context.keyFor(name), UNKNOWN);
   }
+
   return out;
 }
 
@@ -324,51 +413,97 @@ function normalizeValue(value) {
 // ---------------------------------------------------------------------------
 
 function applyExpressionEffects(node, state, context) {
-  if (!node) return state;
-  if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) return state;
+  if (!node) {
+    return state;
+  }
+
+  if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) {
+    return state;
+  }
 
   switch (node.type) {
-    case "AssignmentExpression":
+    case "AssignmentExpression": {
       return applyAssignmentEffects(node, state, context);
-    case "UpdateExpression":
+    }
+
+    case "UpdateExpression": {
       return applyUpdateEffects(node, state, context);
+    }
+
     case "LogicalExpression": {
       // 右侧可能不执行：对左右两种状态取 join（弱更新），不能把右侧的强
       // 赋值无条件写入 `c && (x = 5)`。
-      const leftState = applyExpressionEffects(node.left, cloneState(state), context);
-      const rightState = applyExpressionEffects(node.right, cloneState(leftState), context);
+      const leftState = applyExpressionEffects(
+        node.left,
+        cloneState(state),
+        context
+      );
+
+      const rightState = applyExpressionEffects(
+        node.right,
+        cloneState(leftState),
+        context
+      );
+
       return joinStates(leftState, rightState);
     }
+
     case "ConditionalExpression": {
-      const testState = applyExpressionEffects(node.test, cloneState(state), context);
-      const consequent = applyExpressionEffects(node.consequent, cloneState(testState), context);
-      const alternate = applyExpressionEffects(node.alternate, cloneState(testState), context);
+      const testState = applyExpressionEffects(
+        node.test,
+        cloneState(state),
+        context
+      );
+
+      const consequent = applyExpressionEffects(
+        node.consequent,
+        cloneState(testState),
+        context
+      );
+
+      const alternate = applyExpressionEffects(
+        node.alternate,
+        cloneState(testState),
+        context
+      );
+
       return joinStates(consequent, alternate);
     }
+
     case "CallExpression":
     case "NewExpression":
     case "OptionalCallExpression": {
       let next = applyExpressionEffects(node.callee, state, context);
+
       for (const argument of node.arguments ?? []) {
         next = applyExpressionEffects(argument, next, context);
       }
+
       return invalidateCallEffects(next, context);
     }
+
     case "TaggedTemplateExpression": {
       let next = applyExpressionEffects(node.tag, state, context);
       next = applyExpressionEffects(node.quasi, next, context);
+
       return invalidateCallEffects(next, context);
     }
+
     default: {
       let next = state;
+
       for (const key of t.VISITOR_KEYS[node.type] ?? []) {
         const child = node[key];
+
         if (Array.isArray(child)) {
-          for (const item of child) next = applyExpressionEffects(item, next, context);
+          for (const item of child) {
+            next = applyExpressionEffects(item, next, context);
+          }
         } else if (child) {
           next = applyExpressionEffects(child, next, context);
         }
       }
+
       return next;
     }
   }
@@ -386,36 +521,61 @@ function applyExpressionEffects(node, state, context) {
 function invalidateCallEffects(state, context) {
   const captured = context.capturedKeys;
   let out = null;
+
   for (const key of state.keys()) {
-    if (typeof key !== "string") continue;
-    if (!captured?.has(key) && !key.startsWith("global:")) continue;
-    if (!out) out = cloneState(state);
+    if (typeof key !== "string") {
+      continue;
+    }
+
+    if (!captured?.has(key) && !key.startsWith("global:")) {
+      continue;
+    }
+
+    if (!out) {
+      out = cloneState(state);
+    }
+
     out.set(key, UNKNOWN);
   }
+
   return out ?? state;
 }
 
 function applyAssignmentEffects(node, state, context) {
   const next = applyExpressionEffects(node.right, state, context);
   const value = evalNode(node.right, next, context);
-  const left = node.left;
+  const { left } = node;
 
   if (t.isIdentifier(left)) {
     const key = context.keyFor(left.name);
     const out = cloneState(next);
+
     if (node.operator === "=") {
       out.set(key, normalizeValue(value));
+
       return out;
     }
+
     const previous = lookupPrevious(next, key);
-    const computed = abstractBinary(node.operator.slice(0, -1), previous, value);
+
+    const computed = abstractBinary(
+      node.operator.slice(0, -1),
+      previous,
+      value
+    );
+
     out.set(key, joinValues(previous, computed));
+
     return out;
   }
 
   if (t.isPattern(left)) {
     const out = cloneState(next);
-    for (const name of collectPatternIdentifiers(left)) out.set(context.keyFor(name), UNKNOWN);
+
+    for (const name of collectPatternIdentifiers(left)) {
+      out.set(context.keyFor(name), UNKNOWN);
+    }
+
     return out;
   }
 
@@ -431,15 +591,22 @@ function applyUpdateEffects(node, state, context) {
     const key = context.keyFor(node.argument.name);
     const out = cloneState(state);
     out.set(key, updateBindingValue(lookupPrevious(state, key), node.operator));
+
     return out;
   }
+
   return applyExpressionEffects(node.argument, state, context);
 }
 
 function updateBindingValue(value, operator) {
   const range = numberRange(value);
-  if (!range) return UNKNOWN;
+
+  if (!range) {
+    return UNKNOWN;
+  }
+
   const delta = operator === "++" ? 1 : -1;
+
   // 保守：更新后的值与更新前的值一起 join，避免声称过窄的常量。
   return joinValues(intervalValue(range.min + delta, range.max + delta), value);
 }
@@ -453,14 +620,27 @@ function detectHazards(cfg) {
   let withStatements = 0;
   let tryStatements = 0;
   const root = cfg.path?.node;
-  if (!root) return { evalCalls, withStatements, tryStatements };
+
+  if (!root) {
+    return { evalCalls, withStatements, tryStatements };
+  }
 
   walk(root, true);
+
   return { evalCalls, withStatements, tryStatements };
 
   function walk(node, isRoot) {
-    if (!node || typeof node.type !== "string") return;
-    if (!isRoot && (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type))) return;
+    if (!node || typeof node.type !== "string") {
+      return;
+    }
+
+    if (
+      !isRoot &&
+      (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type))
+    ) {
+      return;
+    }
+
     if (
       node.type === "CallExpression" &&
       node.callee?.type === "Identifier" &&
@@ -468,12 +648,22 @@ function detectHazards(cfg) {
     ) {
       evalCalls++;
     }
-    if (node.type === "WithStatement") withStatements++;
-    if (node.type === "TryStatement") tryStatements++;
+
+    if (node.type === "WithStatement") {
+      withStatements++;
+    }
+
+    if (node.type === "TryStatement") {
+      tryStatements++;
+    }
+
     for (const key of t.VISITOR_KEYS[node.type] ?? []) {
       const child = node[key];
+
       if (Array.isArray(child)) {
-        for (const item of child) walk(item, false);
+        for (const item of child) {
+          walk(item, false);
+        }
       } else if (child) {
         walk(child, false);
       }
@@ -483,11 +673,15 @@ function detectHazards(cfg) {
 
 function countCalls(cfg, table) {
   try {
-    const calls = extractReferences(cfg, table).calls;
+    const { calls } = extractReferences(cfg, table);
     let unresolved = 0;
+
     for (const call of calls) {
-      if (!call.bindingKey || call.bindingKey.startsWith("global:")) unresolved++;
+      if (!call.bindingKey || call.bindingKey.startsWith("global:")) {
+        unresolved++;
+      }
     }
+
     return { total: calls.length, unresolved };
   } catch {
     return { total: 0, unresolved: 0 };

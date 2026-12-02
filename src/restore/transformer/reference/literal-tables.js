@@ -25,11 +25,16 @@ export function resolveLiteralTables() {
           programPath.traverse({
             VariableDeclarator(declaratorPath) {
               const candidate = analyze(declaratorPath);
-              if (candidate) candidates.push(candidate);
+
+              if (candidate) {
+                candidates.push(candidate);
+              }
             },
           });
 
-          for (const candidate of candidates) apply(candidate);
+          for (const candidate of candidates) {
+            apply(candidate);
+          }
         },
       },
     },
@@ -38,31 +43,57 @@ export function resolveLiteralTables() {
 
 function analyze(declaratorPath) {
   const declarator = declaratorPath.node;
-  if (!t.isIdentifier(declarator.id)) return null;
+
+  if (!t.isIdentifier(declarator.id)) {
+    return null;
+  }
 
   const binding = declaratorPath.scope.getBinding(declarator.id.name);
-  if (!binding || binding.identifier !== declarator.id) return null;
+
+  if (!binding || binding.identifier !== declarator.id) {
+    return null;
+  }
 
   const table = analyzeSafeLiteralTable(declaratorPath);
-  if (!table) return null;
+
+  if (!table) {
+    return null;
+  }
 
   const references = binding.referencePaths;
-  if (references.length === 0) return null;
+
+  if (references.length === 0) {
+    return null;
+  }
 
   const replacements = [];
 
   for (const reference of references) {
-    if (!reference.node) return null;
+    if (!reference.node) {
+      return null;
+    }
 
     const memberPath = reference.parentPath;
-    if (!memberPath || !memberPath.isMemberExpression()) return null;
+
+    if (!memberPath || !memberPath.isMemberExpression()) {
+      return null;
+    }
 
     const key = getStaticPropertyKey(memberPath.node);
-    if (key == null) return null;
+
+    if (key == null) {
+      return null;
+    }
 
     const replacement = table.resolve(key);
-    if (!replacement) return null;
-    if (!canReplaceWithStringLiteral(memberPath, replacement)) return null;
+
+    if (!replacement) {
+      return null;
+    }
+
+    if (!canReplaceWithStringLiteral(memberPath, replacement)) {
+      return null;
+    }
 
     replacements.push({ memberPath, replacement });
   }
@@ -72,7 +103,10 @@ function analyze(declaratorPath) {
 
 function apply(replacements) {
   for (const { memberPath, replacement } of replacements) {
-    if (!memberPath.node || memberPath.removed) continue;
+    if (!memberPath.node || memberPath.removed) {
+      continue;
+    }
+
     memberPath.replaceWith(replacement);
   }
 }

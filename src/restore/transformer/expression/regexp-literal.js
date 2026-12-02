@@ -1,6 +1,9 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint, isUnshadowedGlobal } from "../../../utils/globals.js";
+import {
+  collectGlobalTaint,
+  isUnshadowedGlobal,
+} from "../../../utils/globals.js";
 import { evaluateConstant } from "./evaluator.js";
 
 const VALID_FLAGS = /^[dgimsuvy]*$/;
@@ -26,31 +29,64 @@ export function desugarRegExp() {
 
       "CallExpression|NewExpression": {
         exit(path, state) {
-          if (!state.globalTaint) return;
+          if (!state.globalTaint) {
+            return;
+          }
 
-          const node = path.node;
-          if (!t.isIdentifier(node.callee, { name: "RegExp" })) return;
-          if (!isUnshadowedGlobal(path, "RegExp", state.globalTaint)) return;
+          const { node } = path;
+
+          if (!t.isIdentifier(node.callee, { name: "RegExp" })) {
+            return;
+          }
+
+          if (!isUnshadowedGlobal(path, "RegExp", state.globalTaint)) {
+            return;
+          }
 
           const args = node.arguments;
-          if (args.length < 1 || args.length > 2) return;
-          if (args.some((argument) => t.isSpreadElement(argument))) return;
+
+          if (args.length < 1 || args.length > 2) {
+            return;
+          }
+
+          if (args.some((argument) => t.isSpreadElement(argument))) {
+            return;
+          }
 
           const patternResult = evaluateConstant(args[0]);
-          if (!patternResult.ok || typeof patternResult.value !== "string") return;
+
+          if (!patternResult.ok || typeof patternResult.value !== "string") {
+            return;
+          }
 
           let flags = "";
+
           if (args.length === 2) {
             const flagsResult = evaluateConstant(args[1]);
-            if (!flagsResult.ok || typeof flagsResult.value !== "string") return;
+
+            if (!flagsResult.ok || typeof flagsResult.value !== "string") {
+              return;
+            }
+
             flags = flagsResult.value;
           }
 
           const pattern = patternResult.value;
-          if (pattern === "" || pattern.includes("/") || hasLineTerminator(pattern)) {
+
+          if (
+            pattern === "" ||
+            pattern.includes("/") ||
+            hasLineTerminator(pattern)
+          ) {
             return;
           }
-          if (!VALID_FLAGS.test(flags) || new Set(flags).size !== flags.length) return;
+
+          if (
+            !VALID_FLAGS.test(flags) ||
+            new Set(flags).size !== flags.length
+          ) {
+            return;
+          }
 
           try {
             new RegExp(pattern, flags);
@@ -66,6 +102,12 @@ export function desugarRegExp() {
 }
 
 function hasLineTerminator(value) {
-  if (/[\n\r]/.test(value)) return true;
-  return value.includes(String.fromCharCode(0x2028)) || value.includes(String.fromCharCode(0x2029));
+  if (/[\n\r]/.test(value)) {
+    return true;
+  }
+
+  return (
+    value.includes(String.fromCharCode(0x20_28)) ||
+    value.includes(String.fromCharCode(0x20_29))
+  );
 }

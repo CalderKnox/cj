@@ -10,18 +10,30 @@ import * as t from "@babel/types";
  * 多语句函数（循环解密等）留给沙箱阶段处理。
  */
 export function getReturnExpressionPath(functionPath, functionNode) {
-  if (t.isArrowFunctionExpression(functionNode) && !t.isBlockStatement(functionNode.body)) {
+  if (
+    t.isArrowFunctionExpression(functionNode) &&
+    !t.isBlockStatement(functionNode.body)
+  ) {
     return functionPath.get("body");
   }
 
   const bodyPath = functionPath.get("body");
-  if (!bodyPath.isBlockStatement()) return null;
+
+  if (!bodyPath.isBlockStatement()) {
+    return null;
+  }
 
   const statements = bodyPath.get("body");
-  if (statements.length !== 1) return null;
+
+  if (statements.length !== 1) {
+    return null;
+  }
 
   const statement = statements[0];
-  if (!statement.isReturnStatement() || !statement.node.argument) return null;
+
+  if (!statement.isReturnStatement() || !statement.node.argument) {
+    return null;
+  }
 
   return statement.get("argument");
 }

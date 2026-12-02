@@ -15,13 +15,21 @@ export function decodeStringLiterals() {
     name: "decode-string-literals",
     visitor: {
       StringLiteral(path) {
-        if (!isValueLiteral(path)) return;
+        if (!isValueLiteral(path)) {
+          return;
+        }
 
         const decoded = decodeEncodedString(path.node.value);
-        if (decoded == null) return;
+
+        if (decoded == null) {
+          return;
+        }
 
         const replacement = t.stringLiteral(decoded);
-        if (!canReplaceWithStringLiteral(path, replacement)) return;
+
+        if (!canReplaceWithStringLiteral(path, replacement)) {
+          return;
+        }
 
         path.replaceWith(replacement);
       },
@@ -31,7 +39,10 @@ export function decodeStringLiterals() {
 
 function isValueLiteral(path) {
   const parent = path.parentPath;
-  if (!parent) return false;
+
+  if (!parent) {
+    return false;
+  }
 
   if (
     parent.isImportDeclaration() ||
@@ -43,8 +54,12 @@ function isValueLiteral(path) {
   }
 
   if (parent.isCallExpression()) {
-    const callee = parent.node.callee;
-    if (t.isIdentifier(callee, { name: "require" }) && parent.node.arguments[0] === path.node) {
+    const { callee } = parent.node;
+
+    if (
+      t.isIdentifier(callee, { name: "require" }) &&
+      parent.node.arguments[0] === path.node
+    ) {
       return false;
     }
   }

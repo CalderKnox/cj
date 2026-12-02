@@ -1,4 +1,8 @@
-import { collectFindings, dedupFindings, sortFindings } from "./taint-findings.js";
+import {
+  collectFindings,
+  dedupFindings,
+  sortFindings,
+} from "./taint-findings.js";
 import { runAnalysis } from "./taint-flow.js";
 import {
   computeInterprocedural,
@@ -70,16 +74,20 @@ export { createTaintSpec } from "./taint-spec.js";
  */
 export function analyzeTaint(cfg, options = {}) {
   if (!cfg || !Array.isArray(cfg.nodes) || typeof cfg.entry !== "number") {
-    throw new TypeError("analyzeTaint() expects a CFG produced by buildProgramCFG()");
+    throw new TypeError(
+      "analyzeTaint() expects a CFG produced by buildProgramCFG()"
+    );
   }
 
   const spec = options.spec ?? createTaintSpec(options);
+
   const shared = {
     spec,
     sources: new Map(),
     callOverrides: new Map(),
     interprocedural: false,
   };
+
   const limits = { maxIterations: options.maxIterations };
   const entryState = normalizeEntryState(options.entryState);
 
@@ -92,28 +100,34 @@ export function analyzeTaint(cfg, options = {}) {
   const limitations = [];
   let complete = true;
 
-  if (!options.callGraph) {
-    complete = false;
-    limitations.push("interprocedural-disabled");
-  } else {
+  if (options.callGraph) {
     shared.interprocedural = true;
+
     // 调用图不完整时污点结论不能声称完整；未解析调用可能携带敏感值。
     if (options.callGraph.complete === false) {
       complete = false;
       limitations.push("callgraph-incomplete");
     }
+
     for (const limitation of options.callGraph.limitations ?? []) {
-      if (typeof limitation === "string") limitations.push(limitation);
+      if (typeof limitation === "string") {
+        limitations.push(limitation);
+      }
     }
+
     if ((options.callGraph.unresolvedCalls ?? []).length > 0) {
       complete = false;
       limitations.push("unresolved-calls");
     }
+
     for (const extra of graph.cfgs) {
-      if (records.has(extra)) continue;
+      if (records.has(extra)) {
+        continue;
+      }
       const refs = resolveReferences(extra, null);
       records.set(extra, analyzeOne(extra, refs, shared, new Map(), limits));
     }
+
     if (graph.cfgs.length === 0) {
       complete = false;
       limitations.push("interprocedural-incomplete");
@@ -123,40 +137,63 @@ export function analyzeTaint(cfg, options = {}) {
       const maxRounds = options.maxInterproceduralRounds ?? 3;
       let signature = null;
       let stable = false;
+
       for (let round = 0; round < maxRounds; round++) {
-        const flow = computeInterprocedural(options.callGraph, graph, records, cfg);
+        const flow = computeInterprocedural(
+          options.callGraph,
+          graph,
+          records,
+          cfg
+        );
+
         if (flow.seeds.size === 0 && flow.overrides.size === 0) {
           stable = true;
           break;
         }
+
         const nextSignature = interproceduralSignature(flow);
+
         if (nextSignature === signature) {
           stable = true;
           break;
         }
+
         signature = nextSignature;
 
         shared.callOverrides = flow.overrides;
         const next = new Map();
+
         for (const [target, record] of records) {
-          const seed = target === cfg ? entryState : (flow.seeds.get(target) ?? new Map());
-          next.set(target, analyzeOne(target, record.refs, shared, seed, limits));
+          const seed =
+            target === cfg ? entryState : (flow.seeds.get(target) ?? new Map());
+
+          next.set(
+            target,
+            analyzeOne(target, record.refs, shared, seed, limits)
+          );
         }
+
         records = next;
         mainRecord = records.get(cfg);
       }
+
       if (!stable) {
         complete = false;
         limitations.push("interprocedural-budget-exceeded");
       }
     }
+  } else {
+    complete = false;
+    limitations.push("interprocedural-disabled");
   }
 
   const dynamic = detectDynamicScope(records);
+
   if (dynamic.directEval) {
     complete = false;
     limitations.push("direct-eval");
   }
+
   if (dynamic.withStatement) {
     complete = false;
     limitations.push("with-statement");
@@ -164,16 +201,19 @@ export function analyzeTaint(cfg, options = {}) {
 
   let converged = true;
   let iterations = 0;
+
   for (const record of records.values()) {
     converged = converged && record.converged;
     iterations += record.iterations;
   }
+
   if (!converged) {
     complete = false;
     limitations.push("iteration-budget-exceeded");
   }
 
   const findings = sortFindings(dedupFindings(records));
+
   return {
     cfg,
     spec,
@@ -215,8 +255,13 @@ export function summarizeTaint(report) {
     confidence: finding.confidence,
     message: finding.message,
   }));
+
   const confidence = { high: 0, medium: 0, low: 0 };
-  for (const finding of findings) confidence[finding.confidence] += 1;
+
+  for (const finding of findings) {
+    confidence[finding.confidence] += 1;
+  }
+
   const stateAtExit = [...(report.stateAtExit ?? new Map()).entries()]
     .map(([accessPath, info]) => ({
       accessPath,
@@ -243,22 +288,30 @@ function analyzeOne(cfg, refs, shared, entryState, limits) {
   const findings = new Map();
   collectFindings(cfg, refs, record.ctx, record, findings);
   record.findings = [...findings.values()];
+
   return record;
 }
 
 /** 过程间摘要的稳定签名，用于判断不动点是否已收敛。 */
 function interproceduralSignature(flow) {
   const seeds = [];
+
   for (const [target, state] of flow.seeds) {
     const cfgId = target?.id ?? -1;
-    const entries = [...state.entries()].sort((left, right) => compareText(left[0], right[0]));
+
+    const entries = [...state.entries()].sort((left, right) =>
+      compareText(left[0], right[0])
+    );
+
     for (const [accessPath, info] of entries) {
       seeds.push(`${cfgId}|${accessPath}|${infoSignature(info)}`);
     }
   }
+
   const overrides = [...flow.overrides.entries()]
     .map(([nodeId, info]) => `${nodeId}|${infoSignature(info)}`)
     .sort(compareText);
+
   return `${seeds.sort(compareText).join(";")}#${overrides.join(";")}`;
 }
 
@@ -266,6 +319,7 @@ function infoSignature(info) {
   const provenance = info.provenance
     .map((entry) => `${entry.nodeId}:${entry.accessPath}:${entry.kind}`)
     .join(">");
+
   return [
     [...info.sources].sort(compareText).join(","),
     info.unknown ? 1 : 0,

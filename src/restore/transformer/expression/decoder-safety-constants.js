@@ -39,10 +39,23 @@ export const SAFE_CALL_GLOBALS = new Set([
   ...TYPED_ARRAYS,
 ]);
 
-export const SAFE_GLOBAL_OBJECTS = new Set([...SAFE_CALL_GLOBALS, "Math", "JSON"]);
+export const SAFE_GLOBAL_OBJECTS = new Set([
+  ...SAFE_CALL_GLOBALS,
+  "Math",
+  "JSON",
+]);
 
-export const SAFE_GLOBALS = new Set([...SAFE_GLOBAL_OBJECTS, "Infinity", "NaN", "undefined"]);
+export const SAFE_GLOBALS = new Set([
+  ...SAFE_GLOBAL_OBJECTS,
+  "Infinity",
+  "NaN",
+  "undefined",
+]);
 
-export const FORBIDDEN_MEMBER_NAMES = new Set(["constructor", "prototype", "__proto__"]);
+export const FORBIDDEN_MEMBER_NAMES = new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+]);
 
 export const MAX_FUNCTION_NODES = 5000;

@@ -12,9 +12,15 @@ export function collectCapturedBindings(programPath) {
   programPath.traverse({
     Identifier(path) {
       const binding = path.scope.getBinding(path.node.name);
-      if (!binding) return;
 
-      if (enclosingFunctionPath(binding.scope.path) !== enclosingFunctionPath(path)) {
+      if (!binding) {
+        return;
+      }
+
+      if (
+        enclosingFunctionPath(binding.scope.path) !==
+        enclosingFunctionPath(path)
+      ) {
         captured.add(binding);
       }
     },
@@ -30,8 +36,16 @@ export function collectCapturedBindings(programPath) {
  * `findParent`（它会从父节点开始找）。
  */
 function enclosingFunctionPath(path) {
-  if (!path) return null;
-  if (path.isFunction() || path.isProgram()) return path;
+  if (!path) {
+    return null;
+  }
 
-  return path.findParent((parent) => parent.isFunction() || parent.isProgram()) ?? null;
+  if (path.isFunction() || path.isProgram()) {
+    return path;
+  }
+
+  return (
+    path.findParent((parent) => parent.isFunction() || parent.isProgram()) ??
+    null
+  );
 }

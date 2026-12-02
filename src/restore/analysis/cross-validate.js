@@ -14,9 +14,18 @@
  */
 
 function infeasibleForVerdict(verdict) {
-  if (verdict === "true") return new Set(["false"]);
-  if (verdict === "false") return new Set(["true"]);
-  if (verdict === "infeasible") return new Set(["true", "false"]);
+  if (verdict === "true") {
+    return new Set(["false"]);
+  }
+
+  if (verdict === "false") {
+    return new Set(["true"]);
+  }
+
+  if (verdict === "infeasible") {
+    return new Set(["true", "false"]);
+  }
+
   return null;
 }
 
@@ -35,7 +44,11 @@ function infeasibleForVerdict(verdict) {
  *   limitations: string[],
  * }}
  */
-export function crossValidateBranches(functions, abstractResults, symbolicResults) {
+export function crossValidateBranches(
+  functions,
+  abstractResults,
+  symbolicResults
+) {
   const entries = [];
   const disagreements = [];
   const limitations = [];
@@ -47,20 +60,28 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
   for (const cfg of functions) {
     const abstract = abstractResults.get(cfg.id);
     const symbolic = symbolicResults.get(cfg.id);
-    if (!abstract || !symbolic) continue;
+
+    if (!abstract || !symbolic) {
+      continue;
+    }
 
     const feasibility = abstract.branchFeasibility ?? new Map();
     const pruned = prunedByNode(symbolic.prunedBranches ?? []);
-    const nodeIds = [...new Set([...feasibility.keys(), ...pruned.keys()])].sort(
-      (left, right) => left - right,
-    );
+
+    const nodeIds = [
+      ...new Set([...feasibility.keys(), ...pruned.keys()]),
+    ].sort((left, right) => left - right);
 
     let functionCompared = 0;
+
     for (const nodeId of nodeIds) {
       const verdict = feasibility.get(nodeId);
       const directions = pruned.get(nodeId) ?? new Set();
       const abstractInfeasible = infeasibleForVerdict(verdict);
-      if (abstractInfeasible == null && directions.size === 0) continue;
+
+      if (abstractInfeasible == null && directions.size === 0) {
+        continue;
+      }
 
       compared += 1;
       functionCompared += 1;
@@ -86,12 +107,16 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
         symbolicOnly += 1;
         continue;
       }
+
       if (directions.size === 0) {
         abstractOnly += 1;
         continue;
       }
 
-      const shared = [...abstractInfeasible].filter((direction) => directions.has(direction));
+      const shared = [...abstractInfeasible].filter((direction) =>
+        directions.has(direction)
+      );
+
       if (shared.length === 0) {
         disagreements.push({
           code: "layer-disagreement",
@@ -107,6 +132,7 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
         limitations.push("layer-disagreement");
         continue;
       }
+
       corroborated += 1;
     }
 
@@ -132,7 +158,9 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
     abstractOnly,
     symbolicOnly,
     disagreements,
-    complete: disagreements.length === 0 && !limitations.includes("cross-validation-incomplete"),
+    complete:
+      disagreements.length === 0 &&
+      !limitations.includes("cross-validation-incomplete"),
     limitations: [...new Set(limitations)].sort(),
   };
 }
@@ -145,11 +173,22 @@ export function crossValidateBranches(functions, abstractResults, symbolicResult
  */
 function prunedByNode(prunedBranches) {
   const map = new Map();
+
   for (const entry of prunedBranches) {
-    if (!Number.isInteger(entry?.nodeId)) continue;
-    if (entry.taken !== "true" && entry.taken !== "false") continue;
-    if (!map.has(entry.nodeId)) map.set(entry.nodeId, new Set());
+    if (!Number.isInteger(entry?.nodeId)) {
+      continue;
+    }
+
+    if (entry.taken !== "true" && entry.taken !== "false") {
+      continue;
+    }
+
+    if (!map.has(entry.nodeId)) {
+      map.set(entry.nodeId, new Set());
+    }
+
     map.get(entry.nodeId).add(entry.taken);
   }
+
   return map;
 }

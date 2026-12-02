@@ -14,30 +14,46 @@ const PATTERN_TYPES = new Set([
 export function isReadUse(memberPath) {
   // 解构赋值目标里也可能出现 MemberExpression，例如 `[arr[0]] = x`
   let ancestor = memberPath.parentPath;
+
   while (ancestor) {
     // 之前的 pass 可能移除 / 替换节点，留下 node 为 null 的路径；
     // 这种状态无法证明读取安全，按“非纯读取”处理。
-    if (!ancestor.node) return false;
-    if (PATTERN_TYPES.has(ancestor.node.type)) return false;
-    if (ancestor.isStatement()) break;
+    if (!ancestor.node) {
+      return false;
+    }
+
+    if (PATTERN_TYPES.has(ancestor.node.type)) {
+      return false;
+    }
+
+    if (ancestor.isStatement()) {
+      break;
+    }
+
     ancestor = ancestor.parentPath;
   }
 
   const parent = memberPath.parentPath;
-  if (!parent || !parent.node) return false;
+
+  if (!parent || !parent.node) {
+    return false;
+  }
 
   if (parent.isAssignmentExpression() && parent.node.left === memberPath.node) {
     return false;
   }
+
   if (parent.isUpdateExpression() && parent.node.argument === memberPath.node) {
     return false;
   }
+
   if (
     parent.isUnaryExpression({ operator: "delete" }) &&
     parent.node.argument === memberPath.node
   ) {
     return false;
   }
+
   if (
     (parent.isForInStatement() || parent.isForOfStatement()) &&
     parent.node.left === memberPath.node
@@ -51,11 +67,17 @@ export function isReadUse(memberPath) {
 /** 取得 `obj[key]` 的静态属性键；无法静态确定时返回 null。 */
 export function getStaticPropertyKey(memberNode) {
   if (!memberNode.computed) {
-    return t.isIdentifier(memberNode.property) ? memberNode.property.name : null;
+    return t.isIdentifier(memberNode.property)
+      ? memberNode.property.name
+      : null;
   }
 
   const result = evaluateConstant(memberNode.property);
-  if (!result.ok) return null;
+
+  if (!result.ok) {
+    return null;
+  }
+
   return propertyKeyFromValue(result.value);
 }
 
@@ -69,22 +91,37 @@ export function getStaticPropertyKey(memberNode) {
  * 越界索引可能是不可见的原型属性，缺失属性同理，因此不折叠。
  */
 export function resolveArrayLiteralProperty(arrayNode, key) {
-  const elements = arrayNode.elements;
+  const { elements } = arrayNode;
 
-  if (elements.some((element) => t.isSpreadElement(element))) return null;
-  // 数组字面量会求值全部元素。只有每个非空洞元素都是自包含常量时，
-  // 替换成员读取才不丢失副作用（例如 `[n++].length` 不能折叠成 1）。
-  if (!elements.every((element) => element == null || resolveConstantNode(element) != null)) {
+  if (elements.some((element) => t.isSpreadElement(element))) {
     return null;
   }
 
-  if (key === "length") return t.numericLiteral(elements.length);
+  // 数组字面量会求值全部元素。只有每个非空洞元素都是自包含常量时，
+  // 替换成员读取才不丢失副作用（例如 `[n++].length` 不能折叠成 1）。
+  if (
+    !elements.every(
+      (element) => element == null || resolveConstantNode(element) != null
+    )
+  ) {
+    return null;
+  }
+
+  if (key === "length") {
+    return t.numericLiteral(elements.length);
+  }
 
   const index = arrayIndexFromKey(key);
-  if (index == null || index >= elements.length) return null;
+
+  if (index == null || index >= elements.length) {
+    return null;
+  }
 
   const element = elements[index];
-  if (element == null) return null;
+
+  if (element == null) {
+    return null;
+  }
 
   return resolveConstantNode(element);
 }
@@ -94,13 +131,21 @@ export function resolveObjectLiteralProperty(objectNode, key) {
   const entries = new Map();
 
   for (const property of objectNode.properties) {
-    if (!t.isObjectProperty(property)) return null; // spread / method / getter / setter
+    if (!t.isObjectProperty(property)) {
+      return null;
+    } // spread / method / getter / setter
 
     const propertyKey = getObjectPropertyKey(property);
-    if (propertyKey == null || propertyKey === "__proto__") return null;
+
+    if (propertyKey == null || propertyKey === "__proto__") {
+      return null;
+    }
 
     const value = resolveConstantNode(property.value);
-    if (value == null) return null;
+
+    if (value == null) {
+      return null;
+    }
 
     // 重复键：后者覆盖前者（与对象字面量语义一致）
     entries.set(propertyKey, value);
@@ -112,47 +157,81 @@ export function resolveObjectLiteralProperty(objectNode, key) {
 
 /** 解析字符串字面量的 length / 数字索引。 */
 export function resolveStringLiteralProperty(stringNode, key) {
-  const value = stringNode.value;
+  const { value } = stringNode;
 
-  if (key === "length") return t.numericLiteral(value.length);
+  if (key === "length") {
+    return t.numericLiteral(value.length);
+  }
 
   const index = arrayIndexFromKey(key);
-  if (index == null || index >= value.length) return null;
+
+  if (index == null || index >= value.length) {
+    return null;
+  }
 
   return t.stringLiteral(value[index]);
 }
 
 function resolveConstantNode(node) {
   const result = evaluateConstant(node);
-  if (!result.ok) return null;
+
+  if (!result.ok) {
+    return null;
+  }
+
   return toLiteralNode(result.value);
 }
 
 function getObjectPropertyKey(property) {
   if (property.computed) {
     const result = evaluateConstant(property.key);
-    if (!result.ok) return null;
+
+    if (!result.ok) {
+      return null;
+    }
+
     return propertyKeyFromValue(result.value);
   }
 
-  const key = property.key;
+  const { key } = property;
 
-  if (t.isIdentifier(key)) return key.name;
-  if (t.isStringLiteral(key)) return key.value;
-  if (t.isNumericLiteral(key)) return String(key.value);
-  if (t.isBigIntLiteral(key)) return String(key.value);
+  if (t.isIdentifier(key)) {
+    return key.name;
+  }
+
+  if (t.isStringLiteral(key)) {
+    return key.value;
+  }
+
+  if (t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+
+  if (t.isBigIntLiteral(key)) {
+    return String(key.value);
+  }
 
   return null;
 }
 
 function propertyKeyFromValue(value) {
-  if (typeof value === "symbol") return null;
-  if (typeof value === "string") return value;
+  if (typeof value === "symbol") {
+    return null;
+  }
+
+  if (typeof value === "string") {
+    return value;
+  }
+
   return String(value); // number / bigint / boolean / null / undefined
 }
 
 function arrayIndexFromKey(key) {
-  if (!/^(?:0|[1-9]\d*)$/.test(key)) return null;
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+    return null;
+  }
+
   const index = Number(key);
+
   return Number.isSafeInteger(index) ? index : null;
 }

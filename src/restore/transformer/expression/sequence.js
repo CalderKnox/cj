@@ -20,6 +20,7 @@ export function flattenSequenceExpression(node) {
       for (let i = current.expressions.length - 1; i >= 0; i--) {
         stack.push(current.expressions[i]);
       }
+
       continue;
     }
 

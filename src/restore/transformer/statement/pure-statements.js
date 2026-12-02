@@ -29,8 +29,10 @@ export function removePureStatements(stats) {
       Program: {
         exit(programPath) {
           const dynamic = dynamicScopeCode(programPath);
+
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使纯语句判定不可靠");
+
             return;
           }
 
@@ -38,20 +40,35 @@ export function removePureStatements(stats) {
 
           programPath.traverse({
             BlockStatement(path) {
-              if (!isFunctionBodyScope(path)) return;
+              if (!isFunctionBodyScope(path)) {
+                return;
+              }
+
               collectFromList(path, "body", path.node.body, targets, stats);
             },
             StaticBlock(path) {
               collectFromList(path, "body", path.node.body, targets, stats);
             },
             SwitchCase(path) {
-              if (!isInsideFunction(path)) return;
-              collectFromList(path, "consequent", path.node.consequent, targets, stats);
+              if (!isInsideFunction(path)) {
+                return;
+              }
+
+              collectFromList(
+                path,
+                "consequent",
+                path.node.consequent,
+                targets,
+                stats
+              );
             },
           });
 
           for (const entry of targets) {
-            if (!isAlive(entry.path)) continue;
+            if (!isAlive(entry.path)) {
+              continue;
+            }
+
             entry.path.remove();
             stats.pureStatementRemoval++;
           }
@@ -63,18 +80,34 @@ export function removePureStatements(stats) {
 
 function dynamicScopeCode(programPath) {
   const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-  if (hasDirectEval) return "direct-eval";
-  if (hasWith) return "with-statement";
+
+  if (hasDirectEval) {
+    return "direct-eval";
+  }
+
+  if (hasWith) {
+    return "with-statement";
+  }
+
   return null;
 }
 
 function isInsideFunction(path) {
-  return Boolean(path.getFunctionParent()) || Boolean(path.findParent((p) => p.isStaticBlock()));
+  return (
+    Boolean(path.getFunctionParent()) ||
+    Boolean(path.findParent((p) => p.isStaticBlock()))
+  );
 }
 
 function isFunctionBodyScope(path) {
-  if (path.getFunctionParent()) return true;
-  if (path.parentPath && path.parentPath.isFunction()) return true;
+  if (path.getFunctionParent()) {
+    return true;
+  }
+
+  if (path.parentPath && path.parentPath.isFunction()) {
+    return true;
+  }
+
   return Boolean(path.findParent((p) => p.isStaticBlock()));
 }
 
@@ -87,7 +120,9 @@ function isFunctionBodyScope(path) {
  * @param {ReturnType<import("../../model/stats.js").createStats>} stats
  */
 function collectFromList(listPath, key, body, targets, stats) {
-  if (!Array.isArray(body) || body.length === 0) return;
+  if (!Array.isArray(body) || body.length === 0) {
+    return;
+  }
 
   const candidates = Array.from({ length: body.length }, () => false);
 
@@ -95,32 +130,54 @@ function collectFromList(listPath, key, body, targets, stats) {
     const statement = body[index];
     const path = listPath.get(`${key}.${index}`);
 
-    if (!path || !isAlive(path)) continue;
+    if (!path || !isAlive(path)) {
+      continue;
+    }
 
     if (t.isEmptyStatement(statement)) {
       candidates[index] = true;
       continue;
     }
 
-    if (!t.isExpressionStatement(statement)) continue;
-    if (!isPureExpression(statement.expression, path.get("expression"))) continue;
+    if (!t.isExpressionStatement(statement)) {
+      continue;
+    }
+
+    if (!isPureExpression(statement.expression, path.get("expression"))) {
+      continue;
+    }
 
     candidates[index] = true;
   }
 
   const firstKept = candidates.indexOf(false);
+
   if (firstKept > 0 && isStringExpression(body[firstKept])) {
     // 删除会让这个字符串成为新的 directive：保留它之前的全部候选。
-    for (let index = 0; index < firstKept; index++) candidates[index] = false;
-    refuse(stats, "directive-prologue", "control", "删除会制造新的 directive prologue");
+    for (let index = 0; index < firstKept; index++) {
+      candidates[index] = false;
+    }
+
+    refuse(
+      stats,
+      "directive-prologue",
+      "control",
+      "删除会制造新的 directive prologue"
+    );
   }
 
   for (let index = 0; index < candidates.length; index++) {
-    if (!candidates[index]) continue;
+    if (!candidates[index]) {
+      continue;
+    }
+
     targets.push({ path: listPath.get(`${key}.${index}`) });
   }
 }
 
 function isStringExpression(statement) {
-  return t.isExpressionStatement(statement) && t.isStringLiteral(statement.expression);
+  return (
+    t.isExpressionStatement(statement) &&
+    t.isStringLiteral(statement.expression)
+  );
 }

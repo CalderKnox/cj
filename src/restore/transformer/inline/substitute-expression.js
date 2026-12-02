@@ -15,10 +15,13 @@ export function substituteExpression(node, substitutions) {
 }
 
 function substitute(node, substitutions) {
-  if (node == null) return null;
+  if (node == null) {
+    return null;
+  }
 
   if (t.isIdentifier(node)) {
     const replacement = substitutions.get(node.name);
+
     return replacement ? t.cloneNode(replacement, true) : t.cloneNode(node);
   }
 
@@ -34,30 +37,43 @@ function substitute(node, substitutions) {
   }
 
   switch (node.type) {
-    case "ParenthesizedExpression":
-      return t.parenthesizedExpression(substitute(node.expression, substitutions));
+    case "ParenthesizedExpression": {
+      return t.parenthesizedExpression(
+        substitute(node.expression, substitutions)
+      );
+    }
 
     case "UnaryExpression": {
       const argument = substitute(node.argument, substitutions);
-      return argument ? t.unaryExpression(node.operator, argument, node.prefix) : null;
+
+      return argument
+        ? t.unaryExpression(node.operator, argument, node.prefix)
+        : null;
     }
 
     case "BinaryExpression": {
       const left = substitute(node.left, substitutions);
       const right = substitute(node.right, substitutions);
-      return left && right ? t.binaryExpression(node.operator, left, right) : null;
+
+      return left && right
+        ? t.binaryExpression(node.operator, left, right)
+        : null;
     }
 
     case "LogicalExpression": {
       const left = substitute(node.left, substitutions);
       const right = substitute(node.right, substitutions);
-      return left && right ? t.logicalExpression(node.operator, left, right) : null;
+
+      return left && right
+        ? t.logicalExpression(node.operator, left, right)
+        : null;
     }
 
     case "ConditionalExpression": {
       const test = substitute(node.test, substitutions);
       const consequent = substitute(node.consequent, substitutions);
       const alternate = substitute(node.alternate, substitutions);
+
       return test && consequent && alternate
         ? t.conditionalExpression(test, consequent, alternate)
         : null;
@@ -65,85 +81,129 @@ function substitute(node, substitutions) {
 
     case "SequenceExpression": {
       const expressions = [];
+
       for (const expression of node.expressions) {
         const substituted = substitute(expression, substitutions);
-        if (!substituted) return null;
+
+        if (!substituted) {
+          return null;
+        }
+
         expressions.push(substituted);
       }
+
       return t.sequenceExpression(expressions);
     }
 
     case "TemplateLiteral": {
       const expressions = [];
+
       for (const expression of node.expressions) {
         const substituted = substitute(expression, substitutions);
-        if (!substituted) return null;
+
+        if (!substituted) {
+          return null;
+        }
+
         expressions.push(substituted);
       }
+
       const quasis = node.quasis.map((quasi) => t.cloneNode(quasi, true));
+
       return t.templateLiteral(quasis, expressions);
     }
 
     case "ArrayExpression": {
       const elements = [];
+
       for (const element of node.elements) {
         if (element == null) {
           elements.push(null);
         } else if (t.isSpreadElement(element)) {
           const argument = substitute(element.argument, substitutions);
-          if (!argument) return null;
+
+          if (!argument) {
+            return null;
+          }
+
           elements.push(t.spreadElement(argument));
         } else {
           const substituted = substitute(element, substitutions);
-          if (!substituted) return null;
+
+          if (!substituted) {
+            return null;
+          }
+
           elements.push(substituted);
         }
       }
+
       return t.arrayExpression(elements);
     }
 
     case "ObjectExpression": {
       const properties = [];
+
       for (const property of node.properties) {
         if (t.isSpreadElement(property)) {
           const argument = substitute(property.argument, substitutions);
-          if (!argument) return null;
+
+          if (!argument) {
+            return null;
+          }
+
           properties.push(t.spreadElement(argument));
           continue;
         }
 
-        if (!t.isObjectProperty(property)) return null;
+        if (!t.isObjectProperty(property)) {
+          return null;
+        }
 
         const key = property.computed
           ? substitute(property.key, substitutions)
           : t.cloneNode(property.key);
 
         const value = substitute(property.value, substitutions);
-        if (!key || !value) return null;
 
-        properties.push(t.objectProperty(key, value, Boolean(property.computed), false));
+        if (!key || !value) {
+          return null;
+        }
+
+        properties.push(
+          t.objectProperty(key, value, Boolean(property.computed), false)
+        );
       }
+
       return t.objectExpression(properties);
     }
 
     case "MemberExpression": {
       const object = substitute(node.object, substitutions);
-      if (!object) return null;
+
+      if (!object) {
+        return null;
+      }
 
       const property = node.computed
         ? substitute(node.property, substitutions)
         : t.cloneNode(node.property);
 
-      if (!property) return null;
+      if (!property) {
+        return null;
+      }
+
       return t.memberExpression(object, property, Boolean(node.computed));
     }
 
     case "SpreadElement": {
       const argument = substitute(node.argument, substitutions);
+
       return argument ? t.spreadElement(argument) : null;
     }
 
-    default:
+    default: {
       return null;
+    }
   }
 }

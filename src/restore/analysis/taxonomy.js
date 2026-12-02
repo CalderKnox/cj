@@ -72,7 +72,8 @@ export const ANALYSIS_LAYERS = Object.freeze(
     {
       id: "dynamic",
       module: "dynamic.js",
-      question: "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+      question:
+        "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
       dependsOn: ["structure", "abstract", "symbolic", "taint"],
     },
     {
@@ -91,7 +92,9 @@ export const ANALYSIS_LAYERS = Object.freeze(
         "dynamic",
       ],
     },
-  ].map((layer) => Object.freeze({ ...layer, dependsOn: Object.freeze(layer.dependsOn) })),
+  ].map((layer) =>
+    Object.freeze({ ...layer, dependsOn: Object.freeze(layer.dependsOn) })
+  )
 );
 
 /**
@@ -109,15 +112,23 @@ export function validateAnalysisLayers(layers = ANALYSIS_LAYERS) {
   const modules = new Set();
 
   for (const layer of layers) {
-    if (ids.has(layer.id)) errors.push(`duplicate layer id: ${layer.id}`);
-    if (modules.has(layer.module)) errors.push(`duplicate module: ${layer.module}`);
+    if (ids.has(layer.id)) {
+      errors.push(`duplicate layer id: ${layer.id}`);
+    }
+
+    if (modules.has(layer.module)) {
+      errors.push(`duplicate module: ${layer.module}`);
+    }
+
     ids.add(layer.id);
     modules.add(layer.module);
   }
 
   for (const layer of layers) {
     for (const dependency of layer.dependsOn) {
-      if (!ids.has(dependency)) errors.push(`unknown dependency: ${layer.id} -> ${dependency}`);
+      if (!ids.has(dependency)) {
+        errors.push(`unknown dependency: ${layer.id} -> ${dependency}`);
+      }
     }
   }
 
@@ -125,19 +136,30 @@ export function validateAnalysisLayers(layers = ANALYSIS_LAYERS) {
   const visited = new Set();
 
   const visit = (id, stack) => {
-    if (visited.has(id)) return;
-    if (visiting.has(id)) {
-      errors.push(`dependency cycle: ${[...stack, id].join(" -> ")}`);
+    if (visited.has(id)) {
       return;
     }
+
+    if (visiting.has(id)) {
+      errors.push(`dependency cycle: ${[...stack, id].join(" -> ")}`);
+
+      return;
+    }
+
     visiting.add(id);
     const layer = layers.find((entry) => entry.id === id);
-    for (const dependency of layer?.dependsOn ?? []) visit(dependency, [...stack, id]);
+
+    for (const dependency of layer?.dependsOn ?? []) {
+      visit(dependency, [...stack, id]);
+    }
+
     visiting.delete(id);
     visited.add(id);
   };
 
-  for (const layer of layers) visit(layer.id, []);
+  for (const layer of layers) {
+    visit(layer.id, []);
+  }
 
   return { ok: errors.length === 0, errors };
 }

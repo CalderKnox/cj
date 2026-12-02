@@ -63,8 +63,13 @@ export function mergeDeclarationAndAssignment(options = {}) {
         exit(programPath) {
           for (let pass = 0; pass < maxPasses; pass++) {
             // 每轮都重新爬取作用域：上一轮的替换/删除会让 binding 信息过期
-            if (pass > 0) programPath.scope.crawl();
-            if (!runPass(programPath)) break;
+            if (pass > 0) {
+              programPath.scope.crawl();
+            }
+
+            if (!runPass(programPath)) {
+              break;
+            }
           }
         },
       },

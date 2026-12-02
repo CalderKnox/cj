@@ -16,8 +16,11 @@ export function normalizeLiterals() {
     visitor: {
       "StringLiteral|NumericLiteral|BigIntLiteral": {
         exit(path) {
-          const node = path.node;
-          if (!node.extra) return;
+          const { node } = path;
+
+          if (!node.extra) {
+            return;
+          }
 
           // 非有限数值（如 1e999）保持原样，避免生成器产生 Infinity 等标识符
           if (node.type === "NumericLiteral" && !Number.isFinite(node.value)) {

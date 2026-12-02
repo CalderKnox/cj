@@ -11,14 +11,21 @@ import { SAFE_CALL_GLOBALS } from "./decoder-safety-constants.js";
  */
 export function isSafeCallee(path, functionScope, taint) {
   const callee = path.get("callee");
-  if (!callee?.node) return true;
 
-  if (!callee.isIdentifier()) return true;
+  if (!callee?.node) {
+    return true;
+  }
 
-  const name = callee.node.name;
+  if (!callee.isIdentifier()) {
+    return true;
+  }
+
+  const { name } = callee.node;
   const binding = callee.scope.getBinding(name);
 
-  if (binding) return isScopeInside(binding.scope, functionScope);
+  if (binding) {
+    return isScopeInside(binding.scope, functionScope);
+  }
 
   return SAFE_CALL_GLOBALS.has(name) && !taint.tainted.has(name);
 }

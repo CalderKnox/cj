@@ -14,36 +14,58 @@ import { isStatementListParent } from "../statement/statement.js";
  * “undefined is not a function”错误折叠掉。
  */
 export function isBindingInitializedBefore(binding, callPath) {
-  if (!binding) return false;
+  if (!binding) {
+    return false;
+  }
 
-  if (binding.kind === "param" || binding.kind === "hoisted" || binding.kind === "module") {
+  if (
+    binding.kind === "param" ||
+    binding.kind === "hoisted" ||
+    binding.kind === "module"
+  ) {
     return true;
   }
 
   const bindingPath = binding.path;
-  if (bindingPath.isFunctionDeclaration()) return true;
-  if (!bindingPath.isVariableDeclarator()) return false;
+
+  if (bindingPath.isFunctionDeclaration()) {
+    return true;
+  }
+
+  if (!bindingPath.isVariableDeclarator()) {
+    return false;
+  }
 
   const declarationStatement = bindingPath.getStatementParent();
-  if (!declarationStatement) return false;
+
+  if (!declarationStatement) {
+    return false;
+  }
 
   const blockPath = declarationStatement.parentPath;
-  if (!blockPath || !isStatementListParent(blockPath)) return false;
+
+  if (!blockPath || !isStatementListParent(blockPath)) {
+    return false;
+  }
 
   const declarationFunction = bindingPath.getFunctionParent();
   const callFunction = callPath.getFunctionParent();
+
   if ((declarationFunction?.node ?? null) !== (callFunction?.node ?? null)) {
     return false;
   }
 
   const callStatement = findStatementChildOfBlock(callPath, blockPath);
-  if (!callStatement) return false;
 
-  const body = blockPath.node.body;
+  if (!callStatement) {
+    return false;
+  }
+
+  const { body } = blockPath.node;
   const declarationIndex = body.indexOf(declarationStatement.node);
   const callIndex = body.indexOf(callStatement.node);
 
-  return declarationIndex >= 0 && callIndex > declarationIndex;
+  return declarationIndex !== -1 && callIndex > declarationIndex;
 }
 
 function findStatementChildOfBlock(path, blockPath) {
@@ -53,6 +75,7 @@ function findStatementChildOfBlock(path, blockPath) {
     if (current.parentPath === blockPath) {
       return current.isStatement() ? current : current.getStatementParent();
     }
+
     current = current.parentPath;
   }
 

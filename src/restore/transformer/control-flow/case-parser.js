@@ -19,18 +19,30 @@ export function parseCases(switchPath, stateName) {
   for (const casePath of switchPath.get("cases")) {
     let key = "default";
 
-    if (casePath.node.test != null) {
-      const value = evaluateConstant(casePath.node.test);
-      if (!value.ok) return null;
-      key = switchKey(value.value);
-      if (key == null || list.has(key)) return null;
-    } else {
-      if (hasDefault) return null;
+    if (casePath.node.test == null) {
+      if (hasDefault) {
+        return null;
+      }
       hasDefault = true;
+    } else {
+      const value = evaluateConstant(casePath.node.test);
+
+      if (!value.ok) {
+        return null;
+      }
+      key = switchKey(value.value);
+
+      if (key == null || list.has(key)) {
+        return null;
+      }
     }
 
     const parsed = parseCase(casePath, stateName);
-    if (!parsed) return null;
+
+    if (!parsed) {
+      return null;
+    }
+
     parsed.node = casePath.node;
 
     list.set(key, parsed);
@@ -41,31 +53,61 @@ export function parseCases(switchPath, stateName) {
 
 function parseCase(casePath, stateName) {
   const statementPaths = casePath.get("consequent");
-  if (statementPaths.length === 0) return null;
 
-  const last = statementPaths[statementPaths.length - 1];
+  if (statementPaths.length === 0) {
+    return null;
+  }
+
+  const last = statementPaths.at(-1);
 
   if (last.isReturnStatement() || last.isThrowStatement()) {
     const bodyPaths = statementPaths.slice(0, -1);
-    if (!isCaseBodySafe(bodyPaths)) return null;
-    return { kind: "terminal", body: bodyPaths.map((path) => path.node), terminal: last.node };
+
+    if (!isCaseBodySafe(bodyPaths)) {
+      return null;
+    }
+
+    return {
+      kind: "terminal",
+      body: bodyPaths.map((path) => path.node),
+      terminal: last.node,
+    };
   }
 
   if (last.isContinueStatement() || last.isBreakStatement()) {
-    if (last.node.label) return null;
+    if (last.node.label) {
+      return null;
+    }
 
     const beforeJump = statementPaths.slice(0, -1);
-    const previous = beforeJump[beforeJump.length - 1];
-    if (!previous) return null;
+    const previous = beforeJump.at(-1);
+
+    if (!previous) {
+      return null;
+    }
 
     const bodyPaths = beforeJump.slice(0, -1);
 
     if (previous.isExpressionStatement()) {
-      const assignment = readStateAssignment(previous.node.expression, stateName);
-      if (!assignment) return null;
+      const assignment = readStateAssignment(
+        previous.node.expression,
+        stateName
+      );
+
+      if (!assignment) {
+        return null;
+      }
+
       const target = switchKey(assignment.value);
-      if (target == null) return null;
-      if (!isCaseBodySafe(bodyPaths)) return null;
+
+      if (target == null) {
+        return null;
+      }
+
+      if (!isCaseBodySafe(bodyPaths)) {
+        return null;
+      }
+
       return {
         kind: "jump",
         body: bodyPaths.map((path) => path.node),
@@ -76,8 +118,15 @@ function parseCase(casePath, stateName) {
 
     if (previous.isIfStatement()) {
       const branch = parseBranch(previous, stateName, readBranchAssignment);
-      if (!branch) return null;
-      if (!isCaseBodySafe(bodyPaths)) return null;
+
+      if (!branch) {
+        return null;
+      }
+
+      if (!isCaseBodySafe(bodyPaths)) {
+        return null;
+      }
+
       return {
         kind: "branch",
         body: bodyPaths.map((path) => path.node),
@@ -91,10 +140,16 @@ function parseCase(casePath, stateName) {
   // `if (test) { state = A; continue; } else { state = B; continue; }`
   if (last.isIfStatement()) {
     const branch = parseBranch(last, stateName, readBranchJump);
-    if (!branch) return null;
+
+    if (!branch) {
+      return null;
+    }
 
     const bodyPaths = statementPaths.slice(0, -1);
-    if (!isCaseBodySafe(bodyPaths)) return null;
+
+    if (!isCaseBodySafe(bodyPaths)) {
+      return null;
+    }
 
     return {
       kind: "branch",
@@ -113,55 +168,108 @@ function parseCase(casePath, stateName) {
  */
 function parseBranch(ifPath, stateName, reader) {
   const alternatePath = ifPath.get("alternate");
-  if (!alternatePath?.node) return null;
-  if (!isConditionSafe(ifPath.node.test)) return null;
+
+  if (!alternatePath?.node) {
+    return null;
+  }
+
+  if (!isConditionSafe(ifPath.node.test)) {
+    return null;
+  }
 
   const consequent = reader(ifPath.get("consequent"), stateName);
   const alternate = reader(alternatePath, stateName);
-  if (!consequent || !alternate) return null;
+
+  if (!consequent || !alternate) {
+    return null;
+  }
 
   return { test: ifPath.node.test, consequent, alternate };
 }
 
 function readBranchAssignment(branchPath, stateName) {
   const expressionPath = unwrapSingleExpression(branchPath);
-  if (!expressionPath) return null;
 
-  const assignment = readStateAssignment(expressionPath.node.expression, stateName);
-  if (!assignment) return null;
+  if (!expressionPath) {
+    return null;
+  }
+
+  const assignment = readStateAssignment(
+    expressionPath.node.expression,
+    stateName
+  );
+
+  if (!assignment) {
+    return null;
+  }
 
   const target = switchKey(assignment.value);
-  if (target == null) return null;
+
+  if (target == null) {
+    return null;
+  }
 
   return { target, transitionNode: expressionPath.node.expression };
 }
 
 function readBranchJump(branchPath, stateName) {
-  if (!branchPath.isBlockStatement()) return null;
+  if (!branchPath.isBlockStatement()) {
+    return null;
+  }
 
   const statements = branchPath.get("body");
-  if (statements.length !== 2) return null;
+
+  if (statements.length !== 2) {
+    return null;
+  }
 
   const [assignmentPath, jumpPath] = statements;
-  if (!assignmentPath.isExpressionStatement()) return null;
-  if (!jumpPath.isContinueStatement() && !jumpPath.isBreakStatement()) return null;
-  if (jumpPath.node.label) return null;
 
-  const assignment = readStateAssignment(assignmentPath.node.expression, stateName);
-  if (!assignment) return null;
+  if (!assignmentPath.isExpressionStatement()) {
+    return null;
+  }
+
+  if (!jumpPath.isContinueStatement() && !jumpPath.isBreakStatement()) {
+    return null;
+  }
+
+  if (jumpPath.node.label) {
+    return null;
+  }
+
+  const assignment = readStateAssignment(
+    assignmentPath.node.expression,
+    stateName
+  );
+
+  if (!assignment) {
+    return null;
+  }
 
   const target = switchKey(assignment.value);
-  if (target == null) return null;
+
+  if (target == null) {
+    return null;
+  }
 
   return { target, transitionNode: assignmentPath.node.expression };
 }
 
 function unwrapSingleExpression(path) {
-  if (path.isExpressionStatement()) return path;
-  if (!path.isBlockStatement()) return null;
+  if (path.isExpressionStatement()) {
+    return path;
+  }
+
+  if (!path.isBlockStatement()) {
+    return null;
+  }
 
   const statements = path.get("body");
-  if (statements.length !== 1 || !statements[0].isExpressionStatement()) return null;
+
+  if (statements.length !== 1 || !statements[0].isExpressionStatement()) {
+    return null;
+  }
+
   return statements[0];
 }
 
@@ -170,10 +278,17 @@ function unwrapSingleExpression(path) {
  * `await` / `yield` 以及动态 `import()`。
  */
 function isConditionSafe(test) {
-  let unsafe = t.isAwaitExpression(test) || t.isYieldExpression(test) || t.isImportExpression(test);
+  let unsafe =
+    t.isAwaitExpression(test) ||
+    t.isYieldExpression(test) ||
+    t.isImportExpression(test);
 
   t.traverseFast(test, (node) => {
-    if (t.isAwaitExpression(node) || t.isYieldExpression(node) || t.isImportExpression(node)) {
+    if (
+      t.isAwaitExpression(node) ||
+      t.isYieldExpression(node) ||
+      t.isImportExpression(node)
+    ) {
       unsafe = true;
     }
   });

@@ -2,19 +2,28 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { buildProgramCFG } from "./cfg.js";
-import { createBindingTable, extractReferences } from "./references.js";
-import { classifyStatement, EFFECT_CATEGORIES } from "./effect-model.js";
-import { buildDataFlow } from "./dataflow.js";
 import { runAbstractInterpretation } from "./abstract-interpretation.js";
+import { buildCallGraph } from "./callgraph.js";
+import { buildProgramCFG } from "./cfg.js";
+import { crossValidateBranches } from "./cross-validate.js";
+import { buildDataFlow } from "./dataflow.js";
+import {
+  crossValidateDynamic,
+  normalizeDynamicObservations,
+  sourceHash,
+} from "./dynamic.js";
+import { classifyStatement, EFFECT_CATEGORIES } from "./effect-model.js";
+import { createBindingTable, extractReferences } from "./references.js";
+import {
+  createAnalysisSummary,
+  sortFindings,
+  toSerializable,
+  uniqueSorted,
+} from "./report.js";
+import { executeConcolically } from "./symbolic-concolic.js";
 import { executeSymbolically } from "./symbolic.js";
 import { analyzeTaint, createTaintSpec, summarizeTaint } from "./taint.js";
-import { buildCallGraph } from "./callgraph.js";
-import { crossValidateBranches } from "./cross-validate.js";
-import { crossValidateDynamic, normalizeDynamicObservations, sourceHash } from "./dynamic.js";
-import { executeConcolically } from "./symbolic-concolic.js";
 import { ANALYSIS_LAYERS } from "./taxonomy.js";
-import { createAnalysisSummary, sortFindings, toSerializable, uniqueSorted } from "./report.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -25,8 +34,8 @@ export const ANALYSIS_IDS = Object.freeze(
       layer.id !== "structure" &&
       layer.id !== "effects" &&
       layer.id !== "references" &&
-      layer.id !== "orchestration",
-  ).map((layer) => layer.id),
+      layer.id !== "orchestration"
+  ).map((layer) => layer.id)
 );
 
 /** 默认预算：有界、确定性，超限时报告 truncated / complete=false。 */
@@ -34,8 +43,8 @@ export const DEFAULT_BUDGETS = Object.freeze({
   maxPaths: 64,
   maxSteps: 5000,
   maxLoopIterations: 3,
-  maxCalls: 10000,
-  maxDynamicEvents: 20000,
+  maxCalls: 10_000,
+  maxDynamicEvents: 20_000,
 });
 
 /**
@@ -82,30 +91,42 @@ export function analyzeProgram(input, options = {}) {
   const selection = normalizeAnalyses(options.analyses);
   const dynamicProvided = options.dynamic != null;
   let analyses = selection.ids;
+
   if (dynamicProvided && !analyses.includes("dynamic")) {
-    analyses = ANALYSIS_IDS.filter((id) => id === "dynamic" || analyses.includes(id));
+    analyses = ANALYSIS_IDS.filter(
+      (id) => id === "dynamic" || analyses.includes(id)
+    );
   }
+
   const dynamicRequested = selection.dynamicRequested || dynamicProvided;
   const budgets = normalizeBudgets(options.budgets);
   const errors = [];
 
   const programCFG = buildProgramCFG(resolved.programPath);
   const nodeOwners = new Map();
+
   for (const cfg of programCFG.functions) {
-    for (const node of cfg.nodes) nodeOwners.set(node.id, cfg);
+    for (const node of cfg.nodes) {
+      nodeOwners.set(node.id, cfg);
+    }
   }
+
   const table = createBindingTable();
   const referencesById = new Map();
+
   for (const cfg of programCFG.functions) {
     referencesById.set(cfg.id, extractReferences(cfg, table));
   }
 
-  const needsCallGraph = analyses.includes("callgraph") || analyses.includes("taint");
+  const needsCallGraph =
+    analyses.includes("callgraph") || analyses.includes("taint");
+
   const callgraph = needsCallGraph
     ? runSafely("callgraph", errors, () =>
-        buildCallGraph(programCFG, { maxCalls: budgets.maxCalls }),
+        buildCallGraph(programCFG, { maxCalls: budgets.maxCalls })
       )
     : null;
+
   const taintCallGraph = callgraph
     ? {
         ...callgraph,
@@ -125,26 +146,36 @@ export function analyzeProgram(input, options = {}) {
     symbolicResults,
     findings,
     limitations,
-  } = runFunctionAnalyses(programCFG, analyses, { referencesById, nodeOwners, budgets, errors });
+  } = runFunctionAnalyses(programCFG, analyses, {
+    referencesById,
+    nodeOwners,
+    budgets,
+    errors,
+  });
+
   const taintFunctions = [];
   let rawTaintFindings = [];
 
   if (analyses.includes("taint")) {
     // 污点分析按程序级运行一次：call graph 已覆盖所有函数，逐个函数重复调用
     // 会把同一 sink finding 复制 N 份。程序 CFG 作为主过程即可。
-    const program = programCFG.program;
+    const { program } = programCFG;
+
     const result = runSafely("taint", errors, () =>
       analyzeTaint(program, {
         references: referencesById.get(program.id),
         callGraph: taintCallGraph,
         ...options.taint,
-      }),
+      })
     );
+
     if (result) {
       rawTaintFindings = result.findings;
+
       const layerFindings = result.findings.map((entry) =>
-        enrichFinding(entry, "taint", program, nodeOwners),
+        enrichFinding(entry, "taint", program, nodeOwners)
       );
+
       findings.push(...layerFindings);
       limitations.push(...result.limitations);
       taintFunctions.push({
@@ -158,12 +189,19 @@ export function analyzeProgram(input, options = {}) {
     }
   }
 
-  if (callgraph) limitations.push(...callgraph.limitations);
+  if (callgraph) {
+    limitations.push(...callgraph.limitations);
+  }
 
   const hybrid =
     analyses.includes("abstract") && analyses.includes("symbolic")
-      ? crossValidateBranches(programCFG.functions, abstractResults, symbolicResults)
+      ? crossValidateBranches(
+          programCFG.functions,
+          abstractResults,
+          symbolicResults
+        )
       : null;
+
   if (hybrid) {
     findings.push(...hybrid.disagreements);
     limitations.push(...hybrid.limitations);
@@ -172,13 +210,21 @@ export function analyzeProgram(input, options = {}) {
   // 动态证据层：只消费调用方注入的运行时观察，自身不执行输入。没有观察时
   // 不默认运行（保持既有报告与检测基线不变）；显式请求或提供观察时才出现。
   let dynamicReport = null;
+
   if (dynamicProvided) {
     const normalized = normalizeDynamicObservations(
       options.dynamic,
       { maxDynamicEvents: budgets.maxDynamicEvents },
-      { sourceHash: resolved.sourceHash },
+      { sourceHash: resolved.sourceHash }
     );
-    const concolicResults = runConcolicAnalyses(programCFG, normalized, budgets, errors);
+
+    const concolicResults = runConcolicAnalyses(
+      programCFG,
+      normalized,
+      budgets,
+      errors
+    );
+
     dynamicReport = runSafely("dynamic", errors, () =>
       crossValidateDynamic({
         functions: programCFG.functions,
@@ -189,8 +235,9 @@ export function analyzeProgram(input, options = {}) {
         observations: normalized,
         sourceHash: resolved.sourceHash,
         budgets,
-      }),
+      })
     );
+
     if (dynamicReport) {
       findings.push(...dynamicReport.findings);
       limitations.push(...dynamicReport.limitations);
@@ -205,6 +252,7 @@ export function analyzeProgram(input, options = {}) {
 
   const mergedFindings = sortFindings(findings);
   const mergedLimitations = uniqueSorted(limitations);
+
   const analysisComplete =
     errors.length === 0 &&
     requestedComplete(analyses, {
@@ -242,13 +290,18 @@ export function analyzeProgram(input, options = {}) {
       loc: cfg.node?.loc?.start?.line ?? null,
     })),
     effects: summarizeEffects(resolved.programPath),
-    callgraph: callgraph && analyses.includes("callgraph") ? compactCallGraph(callgraph) : null,
+    callgraph:
+      callgraph && analyses.includes("callgraph")
+        ? compactCallGraph(callgraph)
+        : null,
     dataflow: analyses.includes("dataflow")
       ? {
           functions: dataflowFunctions,
           findings: mergeLayerFindings(dataflowFunctions),
           complete: allComplete(dataflowFunctions),
-          limitations: uniqueSorted(dataflowFunctions.flatMap((entry) => entry.limitations)),
+          limitations: uniqueSorted(
+            dataflowFunctions.flatMap((entry) => entry.limitations)
+          ),
         }
       : null,
     abstract: analyses.includes("abstract")
@@ -256,7 +309,9 @@ export function analyzeProgram(input, options = {}) {
           functions: abstractFunctions,
           findings: mergeLayerFindings(abstractFunctions),
           complete: allComplete(abstractFunctions),
-          limitations: uniqueSorted(abstractFunctions.flatMap((entry) => entry.limitations)),
+          limitations: uniqueSorted(
+            abstractFunctions.flatMap((entry) => entry.limitations)
+          ),
         }
       : null,
     symbolic: analyses.includes("symbolic")
@@ -264,14 +319,18 @@ export function analyzeProgram(input, options = {}) {
           functions: symbolicFunctions,
           truncated: symbolicFunctions.some((entry) => entry.truncated),
           complete: allComplete(symbolicFunctions),
-          limitations: uniqueSorted(symbolicFunctions.flatMap((entry) => entry.limitations)),
+          limitations: uniqueSorted(
+            symbolicFunctions.flatMap((entry) => entry.limitations)
+          ),
         }
       : null,
     taint: analyses.includes("taint")
       ? {
           findings: mergeLayerFindings(taintFunctions),
           complete: allComplete(taintFunctions),
-          limitations: uniqueSorted(taintFunctions.flatMap((entry) => entry.limitations)),
+          limitations: uniqueSorted(
+            taintFunctions.flatMap((entry) => entry.limitations)
+          ),
           spec: safeSpec(options.taint),
         }
       : null,
@@ -296,6 +355,7 @@ export function analyzeProgram(input, options = {}) {
   };
 
   report.summary = createAnalysisSummary(report);
+
   return report;
 }
 
@@ -323,12 +383,14 @@ function runFunctionAnalyses(programCFG, analyses, context) {
         buildDataFlow(cfg, {
           references,
           maxIterations: budgets.maxIterations,
-        }),
+        })
       );
+
       if (result) {
         const layerFindings = result.findings.map((entry) =>
-          enrichFinding(entry, "dataflow", cfg, nodeOwners),
+          enrichFinding(entry, "dataflow", cfg, nodeOwners)
         );
+
         findings.push(...layerFindings);
         limitations.push(...result.limitations);
         dataflowFunctions.push({
@@ -350,13 +412,16 @@ function runFunctionAnalyses(programCFG, analyses, context) {
           references,
           table: references?.table,
           maxIterations: budgets.maxIterations,
-        }),
+        })
       );
+
       if (result) {
         abstractResults.set(cfg.id, result);
+
         const layerFindings = result.findings.map((entry) =>
-          enrichFinding(entry, "abstract", cfg, nodeOwners),
+          enrichFinding(entry, "abstract", cfg, nodeOwners)
         );
+
         findings.push(...layerFindings);
         limitations.push(...result.limitations);
         abstractFunctions.push({
@@ -365,7 +430,9 @@ function runFunctionAnalyses(programCFG, analyses, context) {
           name: cfg.name,
           converged: result.converged,
           complete: result.complete,
-          branchFeasibility: toSerializable(result.branchFeasibility ?? new Map()),
+          branchFeasibility: toSerializable(
+            result.branchFeasibility ?? new Map()
+          ),
           findings: layerFindings,
           limitations: result.limitations,
         });
@@ -377,8 +444,9 @@ function runFunctionAnalyses(programCFG, analyses, context) {
         executeSymbolically(cfg, {
           references,
           budgets,
-        }),
+        })
       );
+
       if (result) {
         symbolicResults.set(cfg.id, result);
         const layerFindings = symbolicFindings(result, cfg, nodeOwners);
@@ -418,7 +486,9 @@ function resolveProgram(input, options) {
       plugins: options.parserPlugins ?? [],
       allowReturnOutsideFunction: true,
     });
+
     const programPath = findProgramPath(ast);
+
     return {
       ast,
       programPath,
@@ -447,6 +517,7 @@ function resolveProgram(input, options) {
 
   if (input?.type === "Program") {
     const file = t.file(input);
+
     return {
       ast: file,
       programPath: findProgramPath(file),
@@ -455,7 +526,9 @@ function resolveProgram(input, options) {
     };
   }
 
-  throw new TypeError("analyzeProgram() expects source code or a Babel File / Program AST");
+  throw new TypeError(
+    "analyzeProgram() expects source code or a Babel File / Program AST"
+  );
 }
 
 function findProgramPath(ast) {
@@ -466,25 +539,37 @@ function findProgramPath(ast) {
       path.stop();
     },
   });
-  if (!found) throw new TypeError("analyzeProgram() could not find a Program node");
+
+  if (!found) {
+    throw new TypeError("analyzeProgram() could not find a Program node");
+  }
+
   return found;
 }
 
 function normalizeAnalyses(value) {
   const defaults = ANALYSIS_IDS;
+
   // 动态层依赖外部注入的运行时观察；没有观察时默认不运行，避免把“没执行”
   // 误报成一层空结果。
   if (value == null) {
-    return { ids: defaults.filter((id) => id !== "dynamic"), dynamicRequested: false };
+    return {
+      ids: defaults.filter((id) => id !== "dynamic"),
+      dynamicRequested: false,
+    };
   }
 
   if (Array.isArray(value)) {
     const requested = new Set(value);
+
     for (const id of requested) {
       if (!defaults.includes(id)) {
-        throw new Error(`unknown analysis: ${id} (expected ${defaults.join(", ")})`);
+        throw new Error(
+          `unknown analysis: ${id} (expected ${defaults.join(", ")})`
+        );
       }
     }
+
     return {
       ids: defaults.filter((id) => requested.has(id)),
       dynamicRequested: requested.has("dynamic"),
@@ -493,12 +578,19 @@ function normalizeAnalyses(value) {
 
   if (typeof value === "object") {
     const requested = new Set();
+
     for (const [id, enabled] of Object.entries(value)) {
       if (!defaults.includes(id)) {
-        throw new Error(`unknown analysis: ${id} (expected ${defaults.join(", ")})`);
+        throw new Error(
+          `unknown analysis: ${id} (expected ${defaults.join(", ")})`
+        );
       }
-      if (enabled) requested.add(id);
+
+      if (enabled) {
+        requested.add(id);
+      }
     }
+
     return {
       ids: defaults.filter((id) => requested.has(id)),
       dynamicRequested: requested.has("dynamic"),
@@ -510,20 +602,29 @@ function normalizeAnalyses(value) {
 
 function normalizeBudgets(value = {}) {
   const budgets = { ...DEFAULT_BUDGETS, maxIterations: undefined };
+
   for (const key of Object.keys(DEFAULT_BUDGETS)) {
-    if (value[key] === undefined) continue;
+    if (value[key] === undefined) {
+      continue;
+    }
+
     const number = value[key];
+
     if (!Number.isInteger(number) || number <= 0) {
       throw new Error(`budgets.${key} must be a positive integer`);
     }
+
     budgets[key] = number;
   }
+
   if (value.maxIterations !== undefined) {
     if (!Number.isInteger(value.maxIterations) || value.maxIterations <= 0) {
       throw new Error("budgets.maxIterations must be a positive integer");
     }
+
     budgets.maxIterations = value.maxIterations;
   }
+
   return budgets;
 }
 
@@ -536,12 +637,14 @@ function runSafely(analysis, errors, fn) {
       code: error?.code ?? "analysis-error",
       message: error?.message ?? String(error),
     });
+
     return null;
   }
 }
 
 function enrichFinding(finding, layer, cfg, nodeOwners) {
   const owner = nodeOwners?.get(finding.sink?.nodeId ?? finding.nodeId) ?? cfg;
+
   return {
     ...toSerializable(finding),
     layer,
@@ -564,8 +667,8 @@ function symbolicFindings(result, cfg, nodeOwners) {
       },
       "symbolic",
       cfg,
-      nodeOwners,
-    ),
+      nodeOwners
+    )
   );
 }
 
@@ -612,14 +715,44 @@ function allComplete(entries) {
 }
 
 function requestedComplete(analyses, results) {
-  if (analyses.includes("dataflow") && !allComplete(results.dataflowFunctions)) return false;
-  if (analyses.includes("abstract") && !allComplete(results.abstractFunctions)) return false;
-  if (analyses.includes("symbolic") && !allComplete(results.symbolicFunctions)) return false;
-  if (analyses.includes("taint") && !allComplete(results.taintFunctions)) return false;
-  if (analyses.includes("dynamic") && results.dynamic?.complete !== true) return false;
-  if ((analyses.includes("callgraph") || analyses.includes("taint")) && results.callgraph) {
-    if (results.callgraph.complete === false) return false;
+  if (
+    analyses.includes("dataflow") &&
+    !allComplete(results.dataflowFunctions)
+  ) {
+    return false;
   }
+
+  if (
+    analyses.includes("abstract") &&
+    !allComplete(results.abstractFunctions)
+  ) {
+    return false;
+  }
+
+  if (
+    analyses.includes("symbolic") &&
+    !allComplete(results.symbolicFunctions)
+  ) {
+    return false;
+  }
+
+  if (analyses.includes("taint") && !allComplete(results.taintFunctions)) {
+    return false;
+  }
+
+  if (analyses.includes("dynamic") && results.dynamic?.complete !== true) {
+    return false;
+  }
+
+  if (
+    (analyses.includes("callgraph") || analyses.includes("taint")) &&
+    results.callgraph
+  ) {
+    if (results.callgraph.complete === false) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -632,31 +765,51 @@ function requestedComplete(analyses, results) {
 function runConcolicAnalyses(programCFG, observations, budgets, errors) {
   const results = new Map();
   const inputs = observations?.inputs;
-  if (!inputs) return results;
+
+  if (!inputs) {
+    return results;
+  }
 
   if (Object.keys(inputs.globals ?? {}).length > 0) {
     const result = runSafely("concolic", errors, () =>
       executeConcolically(programCFG.program, {
         inputs: { globals: inputs.globals },
         budgets,
-      }),
+      })
     );
-    if (result) results.set(programCFG.program.id, result);
+
+    if (result) {
+      results.set(programCFG.program.id, result);
+    }
   }
 
   for (const cfg of programCFG.functions) {
-    if (cfg.kind !== "function") continue;
+    if (cfg.kind !== "function") {
+      continue;
+    }
+
     const entry =
       inputs.functions?.[String(cfg.id)] ??
       inputs.functions?.[cfg.id] ??
       (cfg.name ? inputs.functions?.[cfg.name] : undefined);
-    if (!entry) continue;
+
+    if (!entry) {
+      continue;
+    }
+
     const args = Array.isArray(entry) ? entry : entry?.args;
-    if (!Array.isArray(args)) continue;
+
+    if (!Array.isArray(args)) {
+      continue;
+    }
+
     const result = runSafely("concolic", errors, () =>
-      executeConcolically(cfg, { inputs: { args }, budgets }),
+      executeConcolically(cfg, { inputs: { args }, budgets })
     );
-    if (result) results.set(cfg.id, result);
+
+    if (result) {
+      results.set(cfg.id, result);
+    }
   }
 
   return results;
@@ -675,7 +828,12 @@ function emptyDynamicReport(limitation) {
     unmatched: 0,
     ambiguous: 0,
     contradictions: [],
-    taint: { corroborated: 0, dynamicOnly: 0, unobservedStatic: 0, findings: [] },
+    taint: {
+      corroborated: 0,
+      dynamicOnly: 0,
+      unobservedStatic: 0,
+      findings: [],
+    },
     concolic: {
       functions: [],
       matched: 0,
@@ -699,7 +857,10 @@ function safeSpec(options) {
 }
 
 function summarizeEffects(programPath) {
-  const counts = Object.fromEntries(EFFECT_CATEGORIES.map((category) => [category, 0]));
+  const counts = Object.fromEntries(
+    EFFECT_CATEGORIES.map((category) => [category, 0])
+  );
+
   const program = [];
 
   for (const [index, statement] of programPath.node.body.entries()) {
@@ -711,9 +872,26 @@ function summarizeEffects(programPath) {
   return { program, counts };
 }
 
-export { buildProgramCFG, buildCallGraph, buildDataFlow, createTaintSpec, summarizeTaint };
+export {
+  buildProgramCFG,
+  buildCallGraph,
+  buildDataFlow,
+  createTaintSpec,
+  summarizeTaint,
+};
 
 export { ANALYSIS_LAYERS, validateAnalysisLayers } from "./taxonomy.js";
-export { createAnalysisSummary, sortFindings, toSerializable } from "./report.js";
-export { crossValidateDynamic, normalizeDynamicObservations, sourceHash } from "./dynamic.js";
+
+export {
+  createAnalysisSummary,
+  sortFindings,
+  toSerializable,
+} from "./report.js";
+
+export {
+  crossValidateDynamic,
+  normalizeDynamicObservations,
+  sourceHash,
+} from "./dynamic.js";
+
 export { executeConcolically } from "./symbolic-concolic.js";

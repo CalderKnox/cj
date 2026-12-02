@@ -1,4 +1,12 @@
 import {
+  cloneState,
+  createBottomState,
+  isBottomState,
+  lookupRaw,
+  nodeContext,
+} from "./abstract-state.js";
+import { evalNode } from "./abstract-value.js";
+import {
   TRUTHY,
   FALSY,
   constantValue,
@@ -6,14 +14,6 @@ import {
   constantOf,
   intersectRange,
 } from "./lattice.js";
-import { evalNode } from "./abstract-value.js";
-import {
-  cloneState,
-  createBottomState,
-  isBottomState,
-  lookupRaw,
-  nodeContext,
-} from "./abstract-state.js";
 
 /**
  * 分支层：把测试的真假精化为后继状态，并记录可行性。
@@ -35,10 +35,13 @@ const MIRRORED_OPERATORS = {
 };
 
 export function augmentGraph(cfg) {
-  let nextSynthetic = cfg.nodes.reduce((max, node) => Math.max(max, node.id), -1) + 1;
+  let nextSynthetic =
+    cfg.nodes.reduce((max, node) => Math.max(max, node.id), -1) + 1;
+
   const synthetic = new Map();
   const successors = new Map();
   const predecessors = new Map();
+
   for (const node of cfg.nodes) {
     successors.set(node.id, []);
     predecessors.set(node.id, []);
@@ -46,6 +49,7 @@ export function augmentGraph(cfg) {
 
   for (const edge of cfg.edges) {
     const node = cfg.nodeById.get(edge.from);
+
     if (isRefinableEdge(node, edge)) {
       const id = nextSynthetic++;
       synthetic.set(id, {
@@ -64,14 +68,21 @@ export function augmentGraph(cfg) {
   }
 
   const nodeIds = [...cfg.nodes.map((node) => node.id), ...synthetic.keys()];
+
   return { successors, predecessors, synthetic, nodeIds };
 }
 
 export function isRefinableEdge(node, edge) {
-  if (!node || node.kind !== "test") return false;
+  if (!node || node.kind !== "test") {
+    return false;
+  }
+
   // switch 的 case 值不是 boolean 谓词：`case 0:` 的 0 是 falsy，但匹配语义
   // 是 `discriminant === 0`。按 truthiness 精化会错误剪掉 case 体。
-  if (isSwitchCaseTest(node)) return false;
+  if (isSwitchCaseTest(node)) {
+    return false;
+  }
+
   return edge.kind === "true" || edge.kind === "false";
 }
 
@@ -80,53 +91,87 @@ function isSwitchCaseTest(node) {
 }
 
 export function hasRefinementEdges(node, cfg) {
-  return (cfg.successors.get(node.id) ?? []).some((edge) => isRefinableEdge(node, edge));
+  return (cfg.successors.get(node.id) ?? []).some((edge) =>
+    isRefinableEdge(node, edge)
+  );
 }
 
 export function transferRefinement(refinement, state, cfg, table, options) {
-  if (isBottomState(state)) return state;
+  if (isBottomState(state)) {
+    return state;
+  }
+
   const testNode = cfg.nodeById.get(refinement.testId);
-  if (!testNode?.node) return state;
+
+  if (!testNode?.node) {
+    return state;
+  }
 
   const context = nodeContext(testNode, table, options);
   const value = evalNode(testNode.node, state, context);
-  if (value.kind === "bottom") return createBottomState();
 
-  const truth = abstractTruthiness(value);
-  if (truth !== "unknown" && truth !== (refinement.polarity ? "true" : "false")) {
+  if (value.kind === "bottom") {
     return createBottomState();
   }
+
+  const truth = abstractTruthiness(value);
+
+  if (
+    truth !== "unknown" &&
+    truth !== (refinement.polarity ? "true" : "false")
+  ) {
+    return createBottomState();
+  }
+
   return refineState(testNode.node, refinement.polarity, state, value, context);
 }
 
 function refineState(expression, polarity, state, value, context) {
-  if (!expression) return state;
+  if (!expression) {
+    return state;
+  }
+
   if (expression.type === "ParenthesizedExpression") {
     return refineState(expression.expression, polarity, state, value, context);
   }
+
   if (expression.type === "UnaryExpression" && expression.operator === "!") {
     const inner = evalNode(expression.argument, state, context);
+
     return refineState(expression.argument, !polarity, state, inner, context);
   }
+
   if (expression.type === "Identifier") {
     return refineIdentifier(expression, polarity, state, value, context);
   }
+
   if (expression.type === "LogicalExpression") {
     return refineLogical(expression, polarity, state, context);
   }
+
   if (expression.type === "BinaryExpression") {
     return refineComparison(expression, polarity, state, context);
   }
+
   return state;
 }
 
 function refineIdentifier(identifier, polarity, state, value, context) {
   const key = context.resolveKey(identifier);
-  if (key == null || key.startsWith("global:")) return state;
+
+  if (key == null || key.startsWith("global:")) {
+    return state;
+  }
+
   const refined = polarity ? truthyValue(value) : falsyValue(value);
-  if (refined === value) return state;
+
+  if (refined === value) {
+    return state;
+  }
+
   const out = cloneState(state);
   out.set(key, refined);
+
   return out;
 }
 
@@ -134,15 +179,24 @@ function truthyValue(value) {
   switch (value?.kind) {
     case "constant":
     case "truthy":
-    case "object":
+    case "object": {
       return value;
-    case "interval":
-      if (value.min > 0 || value.max < 0) return value;
+    }
+
+    case "interval": {
+      if (value.min > 0 || value.max < 0) {
+        return value;
+      }
       return TRUTHY;
-    case "string":
+    }
+
+    case "string": {
       return value.prefix.length > 0 ? value : TRUTHY;
-    default:
+    }
+
+    default: {
       return TRUTHY;
+    }
   }
 }
 
@@ -150,39 +204,77 @@ function falsyValue(value) {
   switch (value?.kind) {
     case "constant":
     case "falsy":
-    case "nullish":
+    case "nullish": {
       return value;
-    case "interval":
-      if (value.min > 0 || value.max < 0) return value;
+    }
+
+    case "interval": {
+      if (value.min > 0 || value.max < 0) {
+        return value;
+      }
       return FALSY;
-    case "string":
+    }
+
+    case "string": {
       return value.prefix.length > 0 ? value : FALSY;
-    default:
+    }
+
+    default: {
       return FALSY;
+    }
   }
 }
 
 function refineLogical(expression, polarity, state, context) {
   if (expression.operator === "&&" && polarity) {
     const leftValue = evalNode(expression.left, state, context);
-    const afterLeft = refineState(expression.left, true, state, leftValue, context);
-    if (isBottomState(afterLeft)) return afterLeft;
+
+    const afterLeft = refineState(
+      expression.left,
+      true,
+      state,
+      leftValue,
+      context
+    );
+
+    if (isBottomState(afterLeft)) {
+      return afterLeft;
+    }
+
     const rightValue = evalNode(expression.right, afterLeft, context);
+
     return refineState(expression.right, true, afterLeft, rightValue, context);
   }
+
   if (expression.operator === "||" && !polarity) {
     const leftValue = evalNode(expression.left, state, context);
-    const afterLeft = refineState(expression.left, false, state, leftValue, context);
-    if (isBottomState(afterLeft)) return afterLeft;
+
+    const afterLeft = refineState(
+      expression.left,
+      false,
+      state,
+      leftValue,
+      context
+    );
+
+    if (isBottomState(afterLeft)) {
+      return afterLeft;
+    }
+
     const rightValue = evalNode(expression.right, afterLeft, context);
+
     return refineState(expression.right, false, afterLeft, rightValue, context);
   }
+
   return state;
 }
 
 function refineComparison(expression, polarity, state, context) {
-  const operator = expression.operator;
-  if (!COMPARISON_OPERATORS.has(operator)) return state;
+  const { operator } = expression;
+
+  if (!COMPARISON_OPERATORS.has(operator)) {
+    return state;
+  }
 
   const leftValue = evalNode(expression.left, state, context);
   const rightValue = evalNode(expression.right, state, context);
@@ -192,6 +284,7 @@ function refineComparison(expression, polarity, state, context) {
   let identifier = null;
   let constant;
   let effective = operator;
+
   if (expression.left.type === "Identifier" && rightConstant.ok) {
     identifier = expression.left;
     constant = rightConstant.value;
@@ -204,20 +297,36 @@ function refineComparison(expression, polarity, state, context) {
   }
 
   const key = context.resolveKey(identifier);
-  if (key == null || key.startsWith("global:")) return state;
+
+  if (key == null || key.startsWith("global:")) {
+    return state;
+  }
+
   const current = lookupRaw(state, key);
 
   if (effective === "===" || effective === "!==") {
     return refineEquality(key, effective, polarity, constant, current, state);
   }
-  if (typeof constant !== "number" || !isNumericAbstract(current)) return state;
+
+  if (typeof constant !== "number" || !isNumericAbstract(current)) {
+    return state;
+  }
 
   const bounds = numericBounds(effective, polarity, constant);
-  if (!bounds) return state;
+
+  if (!bounds) {
+    return state;
+  }
+
   const narrowed = intersectRange(current, bounds.min, bounds.max);
-  if (narrowed == null) return createBottomState();
+
+  if (narrowed == null) {
+    return createBottomState();
+  }
+
   const out = cloneState(state);
   out.set(key, narrowed);
+
   return out;
 }
 
@@ -230,27 +339,48 @@ function isNumericAbstract(value) {
 }
 
 function numericBounds(operator, polarity, constant) {
-  if (typeof constant !== "number" || Number.isNaN(constant)) return null;
+  if (typeof constant !== "number" || Number.isNaN(constant)) {
+    return null;
+  }
+
   switch (operator) {
     case ">":
-    case ">=":
-      return polarity ? { min: constant, max: Infinity } : { min: -Infinity, max: constant };
+    case ">=": {
+      return polarity
+        ? { min: constant, max: Infinity }
+        : { min: -Infinity, max: constant };
+    }
+
     case "<":
-    case "<=":
-      return polarity ? { min: -Infinity, max: constant } : { min: constant, max: Infinity };
-    default:
+    case "<=": {
+      return polarity
+        ? { min: -Infinity, max: constant }
+        : { min: constant, max: Infinity };
+    }
+
+    default: {
       return null;
+    }
   }
 }
 
 function refineEquality(key, operator, polarity, constant, current, state) {
   const positive = operator === "===" ? polarity : !polarity;
-  if (!positive) return state;
 
-  if (!constantCanInhabit(current, constant)) return createBottomState();
-  if (typeof constant === "number" && current.kind === "interval") {
-    if (constant < current.min || constant > current.max) return createBottomState();
+  if (!positive) {
+    return state;
   }
+
+  if (!constantCanInhabit(current, constant)) {
+    return createBottomState();
+  }
+
+  if (typeof constant === "number" && current.kind === "interval") {
+    if (constant < current.min || constant > current.max) {
+      return createBottomState();
+    }
+  }
+
   if (
     typeof constant === "string" &&
     current.kind === "string" &&
@@ -258,11 +388,14 @@ function refineEquality(key, operator, polarity, constant, current, state) {
   ) {
     return createBottomState();
   }
+
   if (current.kind === "constant" && !(current.value === constant)) {
     return createBottomState();
   }
+
   const out = cloneState(state);
   out.set(key, constantValue(constant));
+
   return out;
 }
 
@@ -272,36 +405,73 @@ function refineEquality(key, operator, polarity, constant, current, state) {
  * 不相容的 truthiness / nullability。NaN 使 `x === NaN` 永假。
  */
 function constantCanInhabit(current, constant) {
-  if (!current) return true;
-  if (typeof constant === "number" && Number.isNaN(constant)) return false;
+  if (!current) {
+    return true;
+  }
+
+  if (typeof constant === "number" && Number.isNaN(constant)) {
+    return false;
+  }
+
   switch (current.kind) {
     case "bottom":
-    case "unknown":
+    case "unknown": {
       return true;
-    case "constant":
+    }
+
+    case "constant": {
       return current.value === constant;
-    case "interval":
-      return typeof constant === "number" && constant >= current.min && constant <= current.max;
-    case "string":
-      return typeof constant === "string" && constant.startsWith(current.prefix);
-    case "truthy":
+    }
+
+    case "interval": {
+      return (
+        typeof constant === "number" &&
+        constant >= current.min &&
+        constant <= current.max
+      );
+    }
+
+    case "string": {
+      return (
+        typeof constant === "string" && constant.startsWith(current.prefix)
+      );
+    }
+
+    case "truthy": {
       return Boolean(constant) === true;
-    case "falsy":
+    }
+
+    case "falsy": {
       return Boolean(constant) === false;
-    case "nullish":
+    }
+
+    case "nullish": {
       return constant === null || constant === undefined;
-    case "object":
+    }
+
+    case "object": {
       return false;
-    default:
+    }
+
+    default: {
       return true;
+    }
   }
 }
 
 export function feasibilityOf(node, state, table, options) {
-  if (isBottomState(state)) return "infeasible";
+  if (isBottomState(state)) {
+    return "infeasible";
+  }
+
   const context = nodeContext(node, table, options);
   const value = evalNode(node.node, state, context);
-  if (value.kind === "bottom") return "infeasible";
+
+  if (value.kind === "bottom") {
+    return "infeasible";
+  }
+
   const truth = abstractTruthiness(value);
+
   return truth === "unknown" ? "both" : truth;
 }

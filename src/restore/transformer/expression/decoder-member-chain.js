@@ -13,10 +13,13 @@ export function getMemberChain(memberPath) {
   let dynamic = false;
 
   while (current.isMemberExpression()) {
-    const property = current.node.property;
+    const { property } = current.node;
 
     if (!current.node.computed) {
-      if (!t.isIdentifier(property)) return null;
+      if (!t.isIdentifier(property)) {
+        return null;
+      }
+
       names.unshift(property.name);
     } else if (t.isStringLiteral(property) || t.isNumericLiteral(property)) {
       names.unshift(String(property.value));

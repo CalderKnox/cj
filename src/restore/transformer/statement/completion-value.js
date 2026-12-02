@@ -43,12 +43,16 @@ export function isProgramCompletionPosition(path) {
 
     if (parent.isProgram()) {
       // ES module 没有脚本完成值，合并不会改变可观察行为。
-      if (parent.node.sourceType === "module") return false;
+      if (parent.node.sourceType === "module") {
+        return false;
+      }
+
       return mayPropagate && valueSurvivesList(current, parent.get("body"));
     }
 
     if (parent.isBlockStatement()) {
-      mayPropagate = mayPropagate && valueSurvivesList(current, parent.get("body"));
+      mayPropagate =
+        mayPropagate && valueSurvivesList(current, parent.get("body"));
       current = parent;
       continue;
     }
@@ -58,6 +62,7 @@ export function isProgramCompletionPosition(path) {
         current = parent;
         continue;
       }
+
       return false;
     }
 
@@ -72,13 +77,15 @@ export function isProgramCompletionPosition(path) {
         current = parent;
         continue;
       }
+
       return false;
     }
 
     if (parent.isSwitchCase()) {
       // case 的完成值同样取 consequent 的最后一条非空值；后面的语句若
       // 是声明 / 空语句 / `break`，都不会覆盖当前值。
-      mayPropagate = mayPropagate && valueSurvivesList(current, parent.get("consequent"));
+      mayPropagate =
+        mayPropagate && valueSurvivesList(current, parent.get("consequent"));
       current = parent;
       continue;
     }
@@ -94,10 +101,15 @@ export function isProgramCompletionPosition(path) {
     }
 
     if (parent.isTryStatement()) {
-      if (current.key === "block" || current.key === "handler" || current.key === "finalizer") {
+      if (
+        current.key === "block" ||
+        current.key === "handler" ||
+        current.key === "finalizer"
+      ) {
         current = parent;
         continue;
       }
+
       return false;
     }
 
@@ -121,15 +133,23 @@ export function isProgramCompletionPosition(path) {
  * 必然产生非空完成值才判定当前值被覆盖，否则保守地视为“可能保留”。
  */
 function valueSurvivesList(current, list) {
-  if (!Array.isArray(list) || list.length === 0) return false;
+  if (!Array.isArray(list) || list.length === 0) {
+    return false;
+  }
 
   const index = list.findIndex((entry) => entry.node === current.node);
+
   // 定位失败说明 AST 与预期不符：保守地认为值可能传播。
-  if (index === -1) return true;
+  if (index === -1) {
+    return true;
+  }
 
   for (let i = index + 1; i < list.length; i++) {
     // 声明 / 空语句 / `debugger` 的完成值为空，不会覆盖当前值，继续向后看。
-    if (alwaysEmptyCompletion(list[i])) continue;
+    if (alwaysEmptyCompletion(list[i])) {
+      continue;
+    }
+
     // 第一条可能产生非空完成值的语句决定结果：它必然覆盖时当前值才安全。
     return !alwaysOverwrites(list[i]);
   }
@@ -153,7 +173,9 @@ function alwaysEmptyCompletion(statementPath) {
 function alwaysOverwrites(statementPath) {
   // 表达式语句的完成值就是表达式本身的值（包括显式的 undefined），
   // 恒为非空，因此一定会覆盖掉当前值。
-  if (statementPath.isExpressionStatement()) return true;
+  if (statementPath.isExpressionStatement()) {
+    return true;
+  }
 
   // 以下语句在规范里都以 `UpdateEmpty(..., undefined)` 收尾，或把循环
   // 累积值作为 `NormalCompletion(V)` 返回：即使分支未执行 / body 为空，

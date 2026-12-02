@@ -10,25 +10,45 @@ import { stateUsesAreContained } from "./state-usage.js";
  * 分析一个候选 loop 并返回结构化还原后的语句数组；不满足条件返回 null。
  */
 export function analyzeDispatcher(loopPath) {
-  if (loopPath.findParent((path) => path.isWithStatement())) return null;
+  if (loopPath.findParent((path) => path.isWithStatement())) {
+    return null;
+  }
 
   const loop = loopPath.node;
-  if (!isTruthyInfiniteLoop(loop)) return null;
+
+  if (!isTruthyInfiniteLoop(loop)) {
+    return null;
+  }
 
   const switchPath = getLoopSwitch(loopPath);
-  if (!switchPath) return null;
 
-  const discriminant = switchPath.node.discriminant;
-  if (!t.isIdentifier(discriminant)) return null;
+  if (!switchPath) {
+    return null;
+  }
+
+  const { discriminant } = switchPath.node;
+
+  if (!t.isIdentifier(discriminant)) {
+    return null;
+  }
 
   const binding = switchPath.scope.getBinding(discriminant.name);
-  if (!binding) return null;
+
+  if (!binding) {
+    return null;
+  }
 
   const cases = parseCases(switchPath, discriminant.name);
-  if (!cases) return null;
+
+  if (!cases) {
+    return null;
+  }
 
   const entry = readEntry(loopPath, binding);
-  if (!entry) return null;
+
+  if (!entry) {
+    return null;
+  }
 
   const allowedAssignments = new Set(entry.assignments);
 
@@ -46,6 +66,7 @@ export function analyzeDispatcher(loopPath) {
 function collectTransitionNodes(parsed, allowed) {
   if (parsed.kind === "jump") {
     allowed.add(parsed.transitionNode);
+
     return;
   }
 

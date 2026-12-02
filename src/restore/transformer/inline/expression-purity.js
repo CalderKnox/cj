@@ -34,21 +34,30 @@ export function isPureSmallExpression(returnExpressionPath) {
   let supported = true;
 
   t.traverseFast(expression, (node) => {
-    if (!supported) return;
-    nodeCount++;
-    if (nodeCount > MAX_EXPRESSION_NODES) {
-      supported = false;
+    if (!supported) {
       return;
     }
+
+    nodeCount++;
+
+    if (nodeCount > MAX_EXPRESSION_NODES) {
+      supported = false;
+
+      return;
+    }
+
     if (UNSUPPORTED_EXPRESSION_TYPES.has(node.type)) {
       supported = false;
     }
+
     if (t.isIdentifier(node, { name: "arguments" })) {
       supported = false;
     }
   });
 
-  if (!supported) return false;
+  if (!supported) {
+    return false;
+  }
 
   return !returnExpressionPath.findParent((path) => path.isWithStatement());
 }

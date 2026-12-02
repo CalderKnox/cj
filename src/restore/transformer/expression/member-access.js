@@ -31,7 +31,10 @@ export function resolveMemberAccess() {
     visitor: {
       MemberExpression: {
         exit(path) {
-          if (resolveLiteralRead(path)) return;
+          if (resolveLiteralRead(path)) {
+            return;
+          }
+
           convertComputedKey(path);
         },
       },
@@ -40,11 +43,16 @@ export function resolveMemberAccess() {
 }
 
 function resolveLiteralRead(path) {
-  if (!isReadUse(path)) return false;
+  if (!isReadUse(path)) {
+    return false;
+  }
 
-  const node = path.node;
+  const { node } = path;
   const key = getStaticPropertyKey(node);
-  if (key == null) return false;
+
+  if (key == null) {
+    return false;
+  }
 
   let replacement = null;
 
@@ -56,17 +64,29 @@ function resolveLiteralRead(path) {
     replacement = resolveStringLiteralProperty(node.object, key);
   }
 
-  if (!replacement) return false;
-  if (!canReplaceWithStringLiteral(path, replacement)) return false;
+  if (!replacement) {
+    return false;
+  }
+
+  if (!canReplaceWithStringLiteral(path, replacement)) {
+    return false;
+  }
 
   path.replaceWith(replacement);
+
   return true;
 }
 
 function convertComputedKey(path) {
-  const node = path.node;
-  if (!node.computed || !t.isStringLiteral(node.property)) return;
-  if (!IDENTIFIER_NAME.test(node.property.value)) return;
+  const { node } = path;
+
+  if (!node.computed || !t.isStringLiteral(node.property)) {
+    return;
+  }
+
+  if (!IDENTIFIER_NAME.test(node.property.value)) {
+    return;
+  }
 
   node.property = t.identifier(node.property.value);
   node.computed = false;

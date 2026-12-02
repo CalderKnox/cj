@@ -32,7 +32,9 @@ export function parenthesizeConditions() {
               wrapTest(path);
             },
             ForStatement(path) {
-              if (path.node.test) wrapTest(path);
+              if (path.node.test) {
+                wrapTest(path);
+              }
             },
             ConditionalExpression(path) {
               wrapTest(path);
@@ -46,7 +48,10 @@ export function parenthesizeConditions() {
 
 function wrapTest(path) {
   const test = path.get("test");
-  if (!test?.node || !test.isAssignmentExpression()) return;
+
+  if (!test?.node || !test.isAssignmentExpression()) {
+    return;
+  }
 
   test.replaceWith(t.parenthesizedExpression(test.node));
 }

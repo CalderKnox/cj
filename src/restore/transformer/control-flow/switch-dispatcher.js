@@ -1,5 +1,5 @@
-import { replaceStatementWithStatements } from "../statement/statement.js";
 import { collectGlobalTaint } from "../../../utils/globals.js";
+import { replaceStatementWithStatements } from "../statement/statement.js";
 import { analyzeDispatcher } from "./analyze-dispatcher.js";
 
 /**
@@ -43,19 +43,27 @@ export function restoreSwitchDispatchers() {
     visitor: {
       Program: {
         exit(programPath) {
-          if (collectGlobalTaint(programPath).hasDirectEval) return;
+          if (collectGlobalTaint(programPath).hasDirectEval) {
+            return;
+          }
 
           const targets = [];
 
           programPath.traverse({
             "WhileStatement|ForStatement"(loopPath) {
               const statements = analyzeDispatcher(loopPath);
-              if (statements) targets.push({ loopPath, statements });
+
+              if (statements) {
+                targets.push({ loopPath, statements });
+              }
             },
           });
 
           for (const { loopPath, statements } of targets) {
-            if (!loopPath.node || loopPath.removed) continue;
+            if (!loopPath.node || loopPath.removed) {
+              continue;
+            }
+
             replaceStatementWithStatements(loopPath, statements);
           }
         },

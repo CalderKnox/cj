@@ -1,6 +1,9 @@
 import * as t from "@babel/types";
 
-import { collectGlobalMemberWrites, collectGlobalTaint } from "../../../utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+} from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
@@ -17,7 +20,8 @@ const ABRUPT_TYPES = new Set([
   "ContinueStatement",
 ]);
 
-const ABRUPT_SELECTOR = "ReturnStatement|ThrowStatement|BreakStatement|ContinueStatement";
+const ABRUPT_SELECTOR =
+  "ReturnStatement|ThrowStatement|BreakStatement|ContinueStatement";
 
 /**
  * 局部常量传播。
@@ -51,7 +55,10 @@ export function foldLocalConstants() {
           programPath.scope.crawl();
 
           const taint = collectGlobalTaint(programPath);
-          if (taint.hasDirectEval || taint.hasWith) return;
+
+          if (taint.hasDirectEval || taint.hasWith) {
+            return;
+          }
 
           // 必须在 Program.exit 执行：switch dispatcher 还原等结构 pass 会
           // 依赖 `switch (state)` 这类可识别形态，不能被提前折叠掉。
@@ -80,13 +87,18 @@ export function foldLocalConstants() {
 
 function processFunction(path, shared) {
   // sloppy 模式下 arguments 与参数互相别名，任意 member 写都可能改写参数。
-  if (usesArguments(path)) return;
+  if (usesArguments(path)) {
+    return;
+  }
 
   const body = path.get("body");
   const ctx = createContext(shared);
 
-  if (body.isBlockStatement()) processStatements(body.get("body"), ctx);
-  else processExpression(body, ctx);
+  if (body.isBlockStatement()) {
+    processStatements(body.get("body"), ctx);
+  } else {
+    processExpression(body, ctx);
+  }
 }
 
 function usesArguments(path) {
@@ -94,12 +106,23 @@ function usesArguments(path) {
 
   path.traverse({
     Function(inner) {
-      if (!inner.isArrowFunctionExpression()) inner.skip();
+      if (!inner.isArrowFunctionExpression()) {
+        inner.skip();
+      }
     },
     Identifier(identifierPath) {
-      if (identifierPath.node.name !== "arguments") return;
-      if (!identifierPath.isReferencedIdentifier()) return;
-      if (identifierPath.scope.getBinding("arguments")) return;
+      if (identifierPath.node.name !== "arguments") {
+        return;
+      }
+
+      if (!identifierPath.isReferencedIdentifier()) {
+        return;
+      }
+
+      if (identifierPath.scope.getBinding("arguments")) {
+        return;
+      }
+
       found = true;
     },
   });
@@ -127,94 +150,132 @@ function cloneContext(ctx) {
 
 function processStatements(statementPaths, ctx) {
   for (const statementPath of statementPaths) {
-    if (processStatement(statementPath, ctx)) return true;
+    if (processStatement(statementPath, ctx)) {
+      return true;
+    }
   }
+
   return false;
 }
 
 /** @returns {boolean} 该语句是否使当前块剩余部分不可达 */
 function processStatement(path, ctx) {
   switch (path.node.type) {
-    case "BlockStatement":
+    case "BlockStatement": {
       return processStatements(path.get("body"), ctx);
+    }
 
-    case "ExpressionStatement":
+    case "ExpressionStatement": {
       processExpression(path.get("expression"), ctx);
-      return false;
 
-    case "VariableDeclaration":
-      processVariableDeclaration(path, ctx);
       return false;
+    }
+
+    case "VariableDeclaration": {
+      processVariableDeclaration(path, ctx);
+
+      return false;
+    }
 
     case "ReturnStatement":
-    case "ThrowStatement":
-      if (path.node.argument) processExpression(path.get("argument"), ctx);
+    case "ThrowStatement": {
+      if (path.node.argument) {
+        processExpression(path.get("argument"), ctx);
+      }
       return true;
+    }
 
     case "BreakStatement":
-    case "ContinueStatement":
+    case "ContinueStatement": {
       return true;
+    }
 
-    case "IfStatement":
+    case "IfStatement": {
       return processIf(path, ctx);
+    }
 
     case "ForStatement":
     case "ForInStatement":
     case "ForOfStatement":
     case "WhileStatement":
-    case "DoWhileStatement":
+    case "DoWhileStatement": {
       processLoop(path, ctx);
-      return false;
 
-    case "SwitchStatement":
-      processSwitch(path, ctx);
-      return false;
-
-    case "TryStatement":
-      processTry(path, ctx);
-      return false;
-
-    case "LabeledStatement":
-      processStatement(path.get("body"), ctx);
-      return false;
-
-    case "ClassDeclaration":
-      // superClass / 计算键 / static block 可能在声明时执行用户代码
-      clearCaptured(ctx);
-      ctx.env.clear();
-      return false;
-
-    case "FunctionDeclaration":
-      return false;
-
-    case "ExportNamedDeclaration":
-      if (path.node.declaration) processStatement(path.get("declaration"), ctx);
-      return false;
-
-    case "ExportDefaultDeclaration": {
-      const declaration = path.get("declaration");
-      if (declaration.isClassDeclaration()) processStatement(declaration, ctx);
-      else if (!declaration.isFunctionDeclaration()) processExpression(declaration, ctx);
       return false;
     }
 
-    default:
+    case "SwitchStatement": {
+      processSwitch(path, ctx);
+
       return false;
+    }
+
+    case "TryStatement": {
+      processTry(path, ctx);
+
+      return false;
+    }
+
+    case "LabeledStatement": {
+      processStatement(path.get("body"), ctx);
+
+      return false;
+    }
+
+    case "ClassDeclaration": {
+      // superClass / 计算键 / static block 可能在声明时执行用户代码
+      clearCaptured(ctx);
+      ctx.env.clear();
+
+      return false;
+    }
+
+    case "FunctionDeclaration": {
+      return false;
+    }
+
+    case "ExportNamedDeclaration": {
+      if (path.node.declaration) {
+        processStatement(path.get("declaration"), ctx);
+      }
+      return false;
+    }
+
+    case "ExportDefaultDeclaration": {
+      const declaration = path.get("declaration");
+
+      if (declaration.isClassDeclaration()) {
+        processStatement(declaration, ctx);
+      } else if (!declaration.isFunctionDeclaration()) {
+        processExpression(declaration, ctx);
+      }
+
+      return false;
+    }
+
+    default: {
+      return false;
+    }
   }
 }
 
 function processVariableDeclaration(path, ctx) {
-  const kind = path.node.kind;
+  const { kind } = path.node;
   const pending = kind === "var" ? null : collectDeclarationBindings(path);
 
   for (const declaratorPath of path.get("declarations")) {
     const current = declaratorBinding(declaratorPath);
     const tdz = pending ? new Set(pending) : null;
-    if (tdz && current) tdz.add(current);
+
+    if (tdz && current) {
+      tdz.add(current);
+    }
 
     processDeclarator(declaratorPath, kind, tdz, ctx);
 
-    if (pending && current) pending.delete(current);
+    if (pending && current) {
+      pending.delete(current);
+    }
   }
 }
 
@@ -231,10 +292,12 @@ function processDeclarator(path, kind, tdz, ctx) {
   if (!id.isIdentifier()) {
     processExpression(init, ctx);
     invalidatePatternBindings(id, ctx);
+
     return;
   }
 
   const binding = id.scope.getBinding(id.node.name);
+
   const child = {
     ...ctx,
     target: binding,
@@ -243,6 +306,7 @@ function processDeclarator(path, kind, tdz, ctx) {
     hasWrite: false,
     unsafeWrite: false,
   };
+
   const info = processExpression(init, child);
 
   // 分支 / 逗号表达式可能替换 child.env（交集），需要同步回父环境，
@@ -253,16 +317,30 @@ function processDeclarator(path, kind, tdz, ctx) {
   ctx.unsafeWrite = ctx.unsafeWrite || child.unsafeWrite;
 
   if (binding) {
-    if (info.known) ctx.env.set(binding, info.value);
-    else ctx.env.delete(binding);
+    if (info.known) {
+      ctx.env.set(binding, info.value);
+    } else {
+      ctx.env.delete(binding);
+    }
   }
 
-  if (!info.known || child.externalEffects || child.unsafeWrite) return;
-  if (kind !== "var" && child.hasWrite) return;
+  if (!info.known || child.externalEffects || child.unsafeWrite) {
+    return;
+  }
+
+  if (kind !== "var" && child.hasWrite) {
+    return;
+  }
 
   const literal = toLiteralNode(info.value);
-  if (!literal || sameLiteral(init.node, literal)) return;
-  if (!canReplaceWithStringLiteral(init, literal)) return;
+
+  if (!literal || sameLiteral(init.node, literal)) {
+    return;
+  }
+
+  if (!canReplaceWithStringLiteral(init, literal)) {
+    return;
+  }
 
   init.replaceWith(literal);
 }
@@ -272,7 +350,10 @@ function collectDeclarationBindings(declarationPath) {
 
   for (const declaratorPath of declarationPath.get("declarations")) {
     const binding = declaratorBinding(declaratorPath);
-    if (binding) bindings.add(binding);
+
+    if (binding) {
+      bindings.add(binding);
+    }
   }
 
   return bindings;
@@ -280,14 +361,21 @@ function collectDeclarationBindings(declarationPath) {
 
 function declaratorBinding(declaratorPath) {
   const id = declaratorPath.get("id");
-  if (!id.isIdentifier()) return null;
+
+  if (!id.isIdentifier()) {
+    return null;
+  }
+
   return id.scope.getBinding(id.node.name);
 }
 
 function invalidatePatternBindings(patternPath, ctx) {
   for (const name of Object.keys(t.getBindingIdentifiers(patternPath.node))) {
     const binding = patternPath.scope.getBinding(name);
-    if (binding) ctx.env.delete(binding);
+
+    if (binding) {
+      ctx.env.delete(binding);
+    }
   }
 
   patternPath.traverse({
@@ -302,24 +390,42 @@ function processIf(path, ctx) {
 
   if (test.known) {
     const branch = test.value ? path.get("consequent") : path.get("alternate");
-    if (branch.node) processStatement(branch, ctx);
-    if (containsAbrupt(path)) ctx.env.clear();
+
+    if (branch.node) {
+      processStatement(branch, ctx);
+    }
+
+    if (containsAbrupt(path)) {
+      ctx.env.clear();
+    }
+
     return false;
   }
 
   const consequentCtx = cloneContext(ctx);
   const alternateCtx = cloneContext(ctx);
-  const consequentAbrupt = processStatement(path.get("consequent"), consequentCtx);
+
+  const consequentAbrupt = processStatement(
+    path.get("consequent"),
+    consequentCtx
+  );
+
   const alternateAbrupt = path.node.alternate
     ? processStatement(path.get("alternate"), alternateCtx)
     : false;
 
   ctx.env = intersectEnvs(consequentCtx.env, alternateCtx.env);
   ctx.externalEffects =
-    ctx.externalEffects || consequentCtx.externalEffects || alternateCtx.externalEffects;
-  ctx.hasWrite = ctx.hasWrite || consequentCtx.hasWrite || alternateCtx.hasWrite;
+    ctx.externalEffects ||
+    consequentCtx.externalEffects ||
+    alternateCtx.externalEffects;
+  ctx.hasWrite =
+    ctx.hasWrite || consequentCtx.hasWrite || alternateCtx.hasWrite;
 
-  if (consequentAbrupt || alternateAbrupt || containsAbrupt(path)) ctx.env.clear();
+  if (consequentAbrupt || alternateAbrupt || containsAbrupt(path)) {
+    ctx.env.clear();
+  }
+
   return false;
 }
 
@@ -329,9 +435,10 @@ function processLoop(path, ctx) {
   clearCaptured(ctx);
 
   switch (path.node.type) {
-    case "ForStatement":
+    case "ForStatement": {
       processForStatement(path, ctx, written);
       break;
+    }
 
     case "WhileStatement":
     case "DoWhileStatement": {
@@ -350,8 +457,9 @@ function processLoop(path, ctx) {
       break;
     }
 
-    default:
+    default: {
       break;
+    }
   }
 
   pruneBindings(ctx, written);
@@ -362,8 +470,11 @@ function processForStatement(path, ctx, written) {
   const init = path.get("init");
 
   if (init.node) {
-    if (init.isVariableDeclaration()) processStatement(init, ctx);
-    else processExpression(init, ctx);
+    if (init.isVariableDeclaration()) {
+      processStatement(init, ctx);
+    } else {
+      processExpression(init, ctx);
+    }
   }
 
   // init 在循环前只执行一次；其余部分每轮都会重新求值。凡是循环内被改写
@@ -371,30 +482,43 @@ function processForStatement(path, ctx, written) {
   const loopCtx = cloneContext(ctx);
   pruneBindings(loopCtx, written);
 
-  if (path.node.test) processExpression(path.get("test"), loopCtx);
-  if (path.node.update) processExpression(path.get("update"), loopCtx);
+  if (path.node.test) {
+    processExpression(path.get("test"), loopCtx);
+  }
+
+  if (path.node.update) {
+    processExpression(path.get("update"), loopCtx);
+  }
+
   processStatement(path.get("body"), loopCtx);
 }
 
 function processLoopLeft(path, ctx) {
   if (path.isVariableDeclaration()) {
     processStatement(path, ctx);
+
     return;
   }
 
   if (path.isIdentifier()) {
     const binding = path.scope.getBinding(path.node.name);
-    if (binding) ctx.env.delete(binding);
+
+    if (binding) {
+      ctx.env.delete(binding);
+    }
+
     return;
   }
 
   if (path.isObjectPattern() || path.isArrayPattern()) {
     invalidatePatternBindings(path, ctx);
+
     return;
   }
 
   if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
     processAssignmentTarget(path, ctx);
+
     return;
   }
 
@@ -412,7 +536,11 @@ function processSwitch(path, ctx) {
 
   for (const casePath of path.get("cases")) {
     const caseCtx = cloneContext(ctx);
-    if (casePath.node.test) processExpression(casePath.get("test"), caseCtx);
+
+    if (casePath.node.test) {
+      processExpression(casePath.get("test"), caseCtx);
+    }
+
     processStatements(casePath.get("consequent"), caseCtx);
   }
 
@@ -426,8 +554,11 @@ function processTry(path, ctx) {
   const finalizer = path.get("finalizer");
 
   const written = collectWrittenBindings(block);
+
   if (handler.node) {
-    for (const binding of collectWrittenBindings(handler)) written.add(binding);
+    for (const binding of collectWrittenBindings(handler)) {
+      written.add(binding);
+    }
   }
 
   pruneBindings(ctx, written);
@@ -437,12 +568,19 @@ function processTry(path, ctx) {
 
   if (handler.node) {
     const catchCtx = cloneContext(ctx);
-    if (handler.node.param) invalidatePatternBindings(handler.get("param"), catchCtx);
+
+    if (handler.node.param) {
+      invalidatePatternBindings(handler.get("param"), catchCtx);
+    }
+
     processStatement(handler.get("body"), catchCtx);
   }
 
   clearCaptured(ctx);
-  if (finalizer.node) processStatement(finalizer, ctx);
+
+  if (finalizer.node) {
+    processStatement(finalizer, ctx);
+  }
 }
 
 function collectWrittenBindings(path) {
@@ -459,9 +597,14 @@ function collectWrittenBindings(path) {
       addTargetBindings(expressionPath.get("argument"), written);
     },
     VariableDeclarator(declaratorPath) {
-      for (const name of Object.keys(t.getBindingIdentifiers(declaratorPath.node.id))) {
+      for (const name of Object.keys(
+        t.getBindingIdentifiers(declaratorPath.node.id)
+      )) {
         const binding = declaratorPath.scope.getBinding(name);
-        if (binding) written.add(binding);
+
+        if (binding) {
+          written.add(binding);
+        }
       }
     },
     ForInStatement(statementPath) {
@@ -478,27 +621,43 @@ function collectWrittenBindings(path) {
 function addTargetBindings(targetPath, written) {
   if (targetPath.isIdentifier()) {
     const binding = targetPath.scope.getBinding(targetPath.node.name);
-    if (binding) written.add(binding);
+
+    if (binding) {
+      written.add(binding);
+    }
+
     return;
   }
 
   for (const name of Object.keys(t.getBindingIdentifiers(targetPath.node))) {
     const binding = targetPath.scope.getBinding(name);
-    if (binding) written.add(binding);
+
+    if (binding) {
+      written.add(binding);
+    }
   }
 }
 
 function pruneBindings(ctx, bindings) {
-  for (const binding of bindings) ctx.env.delete(binding);
+  for (const binding of bindings) {
+    ctx.env.delete(binding);
+  }
 }
 
 function clearCaptured(ctx) {
-  for (const binding of ctx.captured) ctx.env.delete(binding);
+  for (const binding of ctx.captured) {
+    ctx.env.delete(binding);
+  }
 }
 
 function containsAbrupt(path) {
-  if (!path.node) return false;
-  if (ABRUPT_TYPES.has(path.node.type)) return true;
+  if (!path.node) {
+    return false;
+  }
+
+  if (ABRUPT_TYPES.has(path.node.type)) {
+    return true;
+  }
 
   let found = false;
   path.traverse({
@@ -526,26 +685,39 @@ function intersectEnvs(first, second) {
 }
 
 function sameLiteral(left, right) {
-  if (left.type !== right.type) return false;
+  if (left.type !== right.type) {
+    return false;
+  }
 
   switch (right.type) {
     case "StringLiteral":
-    case "BooleanLiteral":
+    case "BooleanLiteral": {
       return left.value === right.value;
-    case "NumericLiteral":
+    }
+
+    case "NumericLiteral": {
       return Object.is(left.value, right.value);
-    case "NullLiteral":
+    }
+
+    case "NullLiteral": {
       return true;
-    case "BigIntLiteral":
+    }
+
+    case "BigIntLiteral": {
       return left.value === right.value;
-    case "UnaryExpression":
+    }
+
+    case "UnaryExpression": {
       return (
         left.operator === right.operator &&
         left.argument?.type === "NumericLiteral" &&
         right.argument?.type === "NumericLiteral" &&
         Object.is(left.argument.value, right.argument.value)
       );
-    default:
+    }
+
+    default: {
       return false;
+    }
   }
 }

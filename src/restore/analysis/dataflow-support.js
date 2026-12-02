@@ -65,7 +65,9 @@ export function declarationSite(record) {
     accessPath: record.accessPath,
     name: record.name,
     defKind: record.defKind,
-    kind: DIRECT_DEFINITION_KINDS.has(record.defKind) ? record.defKind : "declaration",
+    kind: DIRECT_DEFINITION_KINDS.has(record.defKind)
+      ? record.defKind
+      : "declaration",
     operator: null,
     field: false,
     loc: record.loc ?? null,
@@ -81,6 +83,7 @@ export function declarationSite(record) {
  */
 export function writeSite(record, id) {
   const kind = UPDATE_OPERATORS.has(record.operator) ? "update" : "assignment";
+
   return {
     id,
     nodeId: record.nodeId,
@@ -105,7 +108,10 @@ export function writeSite(record, id) {
 export function orderedWrites(writes) {
   return writes
     .map((record, order) => ({ record, order }))
-    .sort((left, right) => left.record.nodeId - right.record.nodeId || left.order - right.order)
+    .sort(
+      (left, right) =>
+        left.record.nodeId - right.record.nodeId || left.order - right.order
+    )
     .map((entry) => entry.record);
 }
 
@@ -121,10 +127,12 @@ export function groupDefinitions(definitions) {
     byId.set(definition.id, definition);
     rank.set(definition.id, index);
     let list = byNode.get(definition.nodeId);
+
     if (!list) {
       list = [];
       byNode.set(definition.nodeId, list);
     }
+
     list.push(definition);
   });
 
@@ -140,17 +148,31 @@ export function groupDefinitions(definitions) {
  * @returns {Set<string>}
  */
 export function transferReaching(nodeId, state, groups) {
-  const generated = (groups.byNode.get(nodeId) ?? []).filter((definition) => !definition.field);
-  if (generated.length === 0) return state;
+  const generated = (groups.byNode.get(nodeId) ?? []).filter(
+    (definition) => !definition.field
+  );
+
+  if (generated.length === 0) {
+    return state;
+  }
 
   const genKeys = new Set(generated.map((definition) => definition.bindingKey));
   const next = new Set();
+
   for (const id of state) {
     const definition = groups.byId.get(id);
-    if (definition && genKeys.has(definition.bindingKey)) continue;
+
+    if (definition && genKeys.has(definition.bindingKey)) {
+      continue;
+    }
+
     next.add(id);
   }
-  for (const definition of generated) next.add(definition.id);
+
+  for (const definition of generated) {
+    next.add(definition.id);
+  }
+
   return next;
 }
 
@@ -169,13 +191,21 @@ export function transferLiveness(cfg, nodeId, state, useByNode, defByNode) {
   const defs = nodeId === cfg.entry ? null : defByNode.get(nodeId);
 
   const next = new Set();
+
   for (const key of state) {
-    if (defs && defs.has(key)) continue;
+    if (defs && defs.has(key)) {
+      continue;
+    }
+
     next.add(key);
   }
+
   if (uses) {
-    for (const key of uses) next.add(key);
+    for (const key of uses) {
+      next.add(key);
+    }
   }
+
   return next;
 }
 
@@ -190,21 +220,37 @@ export function transferLiveness(cfg, nodeId, state, useByNode, defByNode) {
  */
 export function buildDefUse(references, definitions, groups, inStates) {
   const defUse = new Map();
-  for (const definition of definitions) defUse.set(definition.id, []);
+
+  for (const definition of definitions) {
+    defUse.set(definition.id, []);
+  }
 
   const reads = [...(references.reads ?? [])].sort(compareReads);
+
   for (const read of reads) {
     const state = inStates.get(read.nodeId);
-    if (!state || state.size === 0) continue;
+
+    if (!state || state.size === 0) {
+      continue;
+    }
+
     const record = readRecord(read);
+
     for (const id of state) {
       const definition = groups.byId.get(id);
-      if (!definition || definition.bindingKey !== read.bindingKey) continue;
+
+      if (!definition || definition.bindingKey !== read.bindingKey) {
+        continue;
+      }
+
       defUse.get(id)?.push(record);
     }
   }
 
-  for (const list of defUse.values()) list.sort(compareDefUseRecords);
+  for (const list of defUse.values()) {
+    list.sort(compareDefUseRecords);
+  }
+
   return defUse;
 }
 
@@ -231,9 +277,11 @@ function readRecord(read) {
  */
 export function groupUseKeys(reads) {
   const byNode = new Map();
+
   for (const read of reads) {
     addKey(byNode, read.nodeId, read.bindingKey);
   }
+
   return byNode;
 }
 
@@ -248,12 +296,18 @@ export function groupLivenessDefKeys(references, definitions) {
   const byNode = new Map();
 
   for (const definition of definitions) {
-    if (definition.kind === "assignment" || definition.kind === "update") continue;
+    if (definition.kind === "assignment" || definition.kind === "update") {
+      continue;
+    }
+
     addKey(byNode, definition.nodeId, definition.bindingKey);
   }
 
   for (const write of references.writes ?? []) {
-    if (write.field) continue;
+    if (write.field) {
+      continue;
+    }
+
     addKey(byNode, write.nodeId, write.bindingKey);
   }
 
@@ -266,12 +320,17 @@ export function groupLivenessDefKeys(references, definitions) {
  * @param {string | null} key
  */
 function addKey(byNode, nodeId, key) {
-  if (typeof key !== "string") return;
+  if (typeof key !== "string") {
+    return;
+  }
+
   let set = byNode.get(nodeId);
+
   if (!set) {
     set = new Set();
     byNode.set(nodeId, set);
   }
+
   set.add(key);
 }
 
@@ -281,11 +340,15 @@ function addKey(byNode, nodeId, key) {
  */
 export function countKeys(...maps) {
   const keys = new Set();
+
   for (const map of maps) {
     for (const set of map.values()) {
-      for (const key of set) keys.add(key);
+      for (const key of set) {
+        keys.add(key);
+      }
     }
   }
+
   return keys.size;
 }
 
@@ -317,15 +380,28 @@ export function keyBudget(cfg, keyCount) {
  * @returns {Set<string>}
  */
 export function joinSets(left, right) {
-  if (right.size === 0) return left;
-  if (left.size === 0) return right;
+  if (right.size === 0) {
+    return left;
+  }
+
+  if (left.size === 0) {
+    return right;
+  }
 
   let merged = null;
+
   for (const value of right) {
-    if (left.has(value)) continue;
-    if (!merged) merged = new Set(left);
+    if (left.has(value)) {
+      continue;
+    }
+
+    if (!merged) {
+      merged = new Set(left);
+    }
+
     merged.add(value);
   }
+
   return merged ?? left;
 }
 
@@ -335,11 +411,20 @@ export function joinSets(left, right) {
  * @returns {boolean}
  */
 export function setsEqual(left, right) {
-  if (left === right) return true;
-  if (!left || !right || left.size !== right.size) return false;
-  for (const value of left) {
-    if (!right.has(value)) return false;
+  if (left === right) {
+    return true;
   }
+
+  if (!left || !right || left.size !== right.size) {
+    return false;
+  }
+
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -351,6 +436,7 @@ export function setsEqual(left, right) {
  */
 export function sortDefinitionStates(states, rank) {
   const compare = rankComparator(rank);
+
   for (const [nodeId, state] of states) {
     states.set(nodeId, new Set([...state].sort(compare)));
   }
@@ -364,7 +450,11 @@ function rankComparator(rank) {
   return (left, right) => {
     const leftRank = rank.get(left) ?? Number.MAX_SAFE_INTEGER;
     const rightRank = rank.get(right) ?? Number.MAX_SAFE_INTEGER;
-    if (leftRank !== rightRank) return leftRank - rightRank;
+
+    if (leftRank !== rightRank) {
+      return leftRank - rightRank;
+    }
+
     return compareText(left, right);
   };
 }
@@ -429,7 +519,10 @@ export function compareFindings(left, right) {
  * @returns {number}
  */
 function compareText(left, right) {
-  if (left === right) return 0;
+  if (left === right) {
+    return 0;
+  }
+
   return left < right ? -1 : 1;
 }
 
@@ -441,9 +534,13 @@ function compareText(left, right) {
  */
 export function detectDynamicConstructs(cfg) {
   const found = new Set();
+
   for (const node of cfg.nodes) {
-    if (node.node) scanDynamic(node.node, found);
+    if (node.node) {
+      scanDynamic(node.node, found);
+    }
   }
+
   return [...found].sort(compareText);
 }
 
@@ -456,28 +553,48 @@ function scanDynamic(root, found) {
 
   while (stack.length > 0) {
     const node = stack.pop();
-    if (!node || typeof node.type !== "string") continue;
-    if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) continue;
 
-    if (node.type === "WithStatement") found.add("with");
-    if (node.type === "CallExpression" && isIdentifierNamed(node.callee, "eval")) {
+    if (!node || typeof node.type !== "string") {
+      continue;
+    }
+
+    if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) {
+      continue;
+    }
+
+    if (node.type === "WithStatement") {
+      found.add("with");
+    }
+
+    if (
+      node.type === "CallExpression" &&
+      isIdentifierNamed(node.callee, "eval")
+    ) {
       found.add("eval");
     }
+
     if (
       (node.type === "CallExpression" || node.type === "NewExpression") &&
       isIdentifierNamed(node.callee, "Function")
     ) {
       found.add("function-constructor");
     }
-    if (node.type === "OptionalCallExpression" && isIdentifierNamed(node.callee, "eval")) {
+
+    if (
+      node.type === "OptionalCallExpression" &&
+      isIdentifierNamed(node.callee, "eval")
+    ) {
       found.add("eval");
     }
 
     for (const key of t.VISITOR_KEYS[node.type] ?? []) {
       const value = node[key];
+
       if (Array.isArray(value)) {
         for (const child of value) {
-          if (child && typeof child.type === "string") stack.push(child);
+          if (child && typeof child.type === "string") {
+            stack.push(child);
+          }
         }
       } else if (value && typeof value.type === "string") {
         stack.push(value);
@@ -512,34 +629,47 @@ export function collectLimitations({ cfg, references, definitions, dynamic }) {
   if (dynamic.includes("eval")) {
     limitations.push("直接 eval 可创建或改写静态分析看不到的绑定");
   }
+
   if (dynamic.includes("with")) {
     limitations.push("with 使词法作用域解析无法静态确定");
   }
+
   if (dynamic.includes("function-constructor")) {
     limitations.push("Function 构造器可在运行时生成访问自由变量的代码");
   }
 
   const hasExceptionEdges = cfg.nodes.some(
-    (node) => node.kind === "try" || node.kind === "catch" || node.kind === "finally",
+    (node) =>
+      node.kind === "try" || node.kind === "catch" || node.kind === "finally"
   );
+
   if (hasExceptionEdges) {
-    limitations.push("try/catch/finally 的异常发生点不精确，catch 入口保守视为可达");
+    limitations.push(
+      "try/catch/finally 的异常发生点不精确，catch 入口保守视为可达"
+    );
   }
 
   const reads = references.reads ?? [];
   const writes = references.writes ?? [];
+
   if (reads.some((read) => read.field) || writes.some((write) => write.field)) {
     limitations.push("字段读写按根绑定建模，字段级别名与精度未展开");
   }
-  if ([...reads, ...writes].some((record) => record.accessPath?.includes("[*]"))) {
+
+  if (
+    [...reads, ...writes].some((record) => record.accessPath?.includes("[*]"))
+  ) {
     limitations.push("动态成员访问以 [*] 建模，无法区分具体属性");
   }
+
   if ((references.externalWrites?.length ?? 0) > 0) {
     limitations.push("未绑定（全局）写入可能被未知外部代码改写");
   }
+
   if (definitions.some((definition) => definition.kind === "var-hoist")) {
     limitations.push("var 提升按入口单一定义建模，同一绑定的多次声明不区分");
   }
+
   if (definitions.some((definition) => definition.kind === "function-hoist")) {
     limitations.push("函数声明提升按入口单一定义建模，重复声明不区分");
   }

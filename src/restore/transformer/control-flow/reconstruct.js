@@ -1,6 +1,9 @@
 import * as t from "@babel/types";
 
-import { buildDominatorTree, buildPostDominatorTree } from "./dominator-tree.js";
+import {
+  buildDominatorTree,
+  buildPostDominatorTree,
+} from "./dominator-tree.js";
 
 const MAX_STATES = 512;
 const MAX_STATEMENTS = 4096;
@@ -25,29 +28,55 @@ const EXIT = "\u0000dispatcher-exit";
  */
 export function reconstructControlFlow(cases, entryKey) {
   const graph = buildStateGraph(cases, entryKey);
-  if (!graph) return null;
+
+  if (!graph) {
+    return null;
+  }
 
   const dominance = buildDominatorTree(graph);
-  if (dominance.reversePostorder.length === 0) return null;
-  if (dominance.backEdges.length > 0) return null;
-  if (!hasNoDroppedVar(cases, dominance.reachable)) return null;
+
+  if (dominance.reversePostorder.length === 0) {
+    return null;
+  }
+
+  if (dominance.backEdges.length > 0) {
+    return null;
+  }
+
+  if (!hasNoDroppedVar(cases, dominance.reachable)) {
+    return null;
+  }
 
   const postDominance = buildPostDominatorTree({ ...graph, exit: EXIT });
+
   for (const id of dominance.reachable) {
-    if (!postDominance.reachable.has(id)) return null;
+    if (!postDominance.reachable.has(id)) {
+      return null;
+    }
   }
 
   const budget = { states: 0, statements: 0 };
-  const statements = emitRegion(graph, postDominance, graph.entry, EXIT, budget);
+
+  const statements = emitRegion(
+    graph,
+    postDominance,
+    graph.entry,
+    EXIT,
+    budget
+  );
 
   return statements && statements.length > 0 ? statements : null;
 }
 
 function buildStateGraph(cases, entryKey) {
-  const resolve = (key) => (cases.list.has(key) ? key : cases.hasDefault ? "default" : null);
+  const resolve = (key) =>
+    cases.list.has(key) ? key : cases.hasDefault ? "default" : null;
 
   const entry = resolve(entryKey);
-  if (entry == null) return null;
+
+  if (entry == null) {
+    return null;
+  }
 
   const nodes = [...cases.list.keys(), EXIT];
   const successors = new Map(nodes.map((id) => [id, []]));
@@ -55,19 +84,25 @@ function buildStateGraph(cases, entryKey) {
 
   for (const [key, parsed] of cases.list) {
     const targets = transitionTargets(parsed, resolve);
-    if (!targets) return null;
+
+    if (!targets) {
+      return null;
+    }
 
     successors.get(key).push(...new Set(targets));
     states.set(key, withResolvedTargets(parsed, targets));
   }
 
   successors.set(EXIT, []);
+
   return { nodes, entry, successors, states };
 }
 
 /** 把转移目标解析为实际 case key（必要时落到 default），供展开阶段使用。 */
 function withResolvedTargets(parsed, targets) {
-  if (parsed.kind === "jump") return { ...parsed, target: targets[0] };
+  if (parsed.kind === "jump") {
+    return { ...parsed, target: targets[0] };
+  }
 
   if (parsed.kind === "branch") {
     if (targets[0] === targets[1]) {
@@ -94,17 +129,23 @@ function testEvaluation(test) {
 }
 
 function transitionTargets(parsed, resolve) {
-  if (parsed.kind === "terminal") return [EXIT];
+  if (parsed.kind === "terminal") {
+    return [EXIT];
+  }
 
   if (parsed.kind === "jump") {
     const target = resolve(parsed.target);
+
     return target == null ? null : [target];
   }
 
   if (parsed.kind === "branch") {
     const consequent = resolve(parsed.consequent.target);
     const alternate = resolve(parsed.alternate.target);
-    return consequent == null || alternate == null ? null : [consequent, alternate];
+
+    return consequent == null || alternate == null
+      ? null
+      : [consequent, alternate];
   }
 
   return null;
@@ -112,14 +153,21 @@ function transitionTargets(parsed, resolve) {
 
 function hasNoDroppedVar(cases, reachable) {
   for (const [key, parsed] of cases.list) {
-    if (reachable.has(key)) continue;
+    if (reachable.has(key)) {
+      continue;
+    }
 
     for (const statement of parsed.node.consequent) {
       let found = false;
       t.traverseFast(statement, (node) => {
-        if (t.isVariableDeclaration(node) && node.kind === "var") found = true;
+        if (t.isVariableDeclaration(node) && node.kind === "var") {
+          found = true;
+        }
       });
-      if (found) return false;
+
+      if (found) {
+        return false;
+      }
     }
   }
 
@@ -137,20 +185,30 @@ function emitRegion(graph, postDominance, start, stop, budget) {
   let current = start;
 
   while (current !== stop) {
-    if (current === EXIT || !graph.states.has(current) || seen.has(current)) return null;
+    if (current === EXIT || !graph.states.has(current) || seen.has(current)) {
+      return null;
+    }
+
     seen.add(current);
 
     budget.states += 1;
-    if (budget.states > MAX_STATES) return null;
+
+    if (budget.states > MAX_STATES) {
+      return null;
+    }
 
     const state = graph.states.get(current);
     const body = state.body.map((statement) => t.cloneNode(statement, true));
     statements.push(...body);
     budget.statements += body.length;
-    if (budget.statements > MAX_STATEMENTS) return null;
+
+    if (budget.statements > MAX_STATEMENTS) {
+      return null;
+    }
 
     if (state.kind === "terminal") {
       statements.push(t.cloneNode(state.terminal, true));
+
       return statements;
     }
 
@@ -160,23 +218,47 @@ function emitRegion(graph, postDominance, start, stop, budget) {
     }
 
     const join = postDominance.idom.get(current);
-    if (join == null) return null;
 
-    const consequent = emitRegion(graph, postDominance, state.consequent.target, join, budget);
-    if (!consequent) return null;
+    if (join == null) {
+      return null;
+    }
 
-    const alternate = emitRegion(graph, postDominance, state.alternate.target, join, budget);
-    if (!alternate) return null;
+    const consequent = emitRegion(
+      graph,
+      postDominance,
+      state.consequent.target,
+      join,
+      budget
+    );
+
+    if (!consequent) {
+      return null;
+    }
+
+    const alternate = emitRegion(
+      graph,
+      postDominance,
+      state.alternate.target,
+      join,
+      budget
+    );
+
+    if (!alternate) {
+      return null;
+    }
 
     statements.push(
       t.ifStatement(
         t.cloneNode(state.test, true),
         t.blockStatement(consequent),
-        alternate.length > 0 ? t.blockStatement(alternate) : null,
-      ),
+        alternate.length > 0 ? t.blockStatement(alternate) : null
+      )
     );
     budget.statements += 1;
-    if (budget.statements > MAX_STATEMENTS) return null;
+
+    if (budget.statements > MAX_STATEMENTS) {
+      return null;
+    }
 
     current = join;
   }

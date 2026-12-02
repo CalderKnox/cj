@@ -51,7 +51,14 @@ export function buildDominatorTree({ nodes, entry, successors }) {
   const succ = (id) => uniqueSuccessors(id, successors, order);
   const reversePostorder = reversePostorderOf(entry, succ);
   const reachable = new Set(reversePostorder);
-  const predecessors = collectPredecessors(reversePostorder, succ, reachable, order);
+
+  const predecessors = collectPredecessors(
+    reversePostorder,
+    succ,
+    reachable,
+    order
+  );
+
   const dominators = initializeDominators(reversePostorder, entry);
 
   solveDominators({ reversePostorder, entry, predecessors, dominators });
@@ -85,7 +92,10 @@ export function buildPostDominatorTree({ nodes, exit, successors }) {
   for (const id of nodes) {
     for (const child of successors.get(id) ?? []) {
       const incoming = reversed.get(child);
-      if (incoming) incoming.push(id);
+
+      if (incoming) {
+        incoming.push(id);
+      }
     }
   }
 
@@ -97,7 +107,10 @@ function uniqueSuccessors(id, successors, order) {
   const result = [];
 
   for (const child of successors.get(id) ?? []) {
-    if (!order.has(child) || seen.has(child)) continue;
+    if (!order.has(child) || seen.has(child)) {
+      continue;
+    }
+
     seen.add(child);
     result.push(child);
   }
@@ -111,11 +124,15 @@ function reversePostorderOf(entry, succ) {
   const stack = [{ id: entry, children: succ(entry), next: 0 }];
 
   while (stack.length > 0) {
-    const frame = stack[stack.length - 1];
+    const frame = stack.at(-1);
 
     if (frame.next < frame.children.length) {
       const child = frame.children[frame.next++];
-      if (visited.has(child)) continue;
+
+      if (visited.has(child)) {
+        continue;
+      }
+
       visited.add(child);
       stack.push({ id: child, children: succ(child), next: 0 });
       continue;
@@ -133,7 +150,9 @@ function collectPredecessors(reversePostorder, succ, reachable, order) {
 
   for (const id of reversePostorder) {
     for (const child of succ(id)) {
-      if (reachable.has(child)) predecessors.get(child).push(id);
+      if (reachable.has(child)) {
+        predecessors.get(child).push(id);
+      }
     }
   }
 
@@ -146,28 +165,42 @@ function collectPredecessors(reversePostorder, succ, reachable, order) {
 
 function initializeDominators(reversePostorder, entry) {
   const dominators = new Map();
+
   for (const id of reversePostorder) {
     dominators.set(id, new Set(id === entry ? [id] : reversePostorder));
   }
+
   return dominators;
 }
 
-function solveDominators({ reversePostorder, entry, predecessors, dominators }) {
+function solveDominators({
+  reversePostorder,
+  entry,
+  predecessors,
+  dominators,
+}) {
   let changed = true;
 
   while (changed) {
     changed = false;
 
     for (const id of reversePostorder) {
-      if (id === entry) continue;
+      if (id === entry) {
+        continue;
+      }
 
       const incoming = predecessors.get(id);
-      if (incoming.length === 0) continue;
+
+      if (incoming.length === 0) {
+        continue;
+      }
 
       let next = new Set(dominators.get(incoming[0]));
+
       for (let index = 1; index < incoming.length; index++) {
         next = intersectSets(next, dominators.get(incoming[index]));
       }
+
       next.add(id);
 
       if (!sameSet(next, dominators.get(id))) {
@@ -188,8 +221,11 @@ function immediateDominators(reversePostorder, entry, dominators, order) {
     }
 
     let best = null;
+
     for (const candidate of dominators.get(id)) {
-      if (candidate === id) continue;
+      if (candidate === id) {
+        continue;
+      }
 
       if (best == null) {
         best = candidate;
@@ -198,6 +234,7 @@ function immediateDominators(reversePostorder, entry, dominators, order) {
 
       const candidateSize = dominators.get(candidate).size;
       const bestSize = dominators.get(best).size;
+
       if (
         candidateSize > bestSize ||
         (candidateSize === bestSize && order.get(candidate) < order.get(best))
@@ -217,7 +254,10 @@ function dominatorChildren(reversePostorder, idom, order) {
 
   for (const id of reversePostorder) {
     const parent = idom.get(id);
-    if (parent != null) children.get(parent).push(id);
+
+    if (parent != null) {
+      children.get(parent).push(id);
+    }
   }
 
   for (const list of children.values()) {
@@ -232,18 +272,27 @@ function dominatorDepth(reversePostorder, idom) {
   const visiting = new Set();
 
   const visit = (id) => {
-    if (depth.has(id)) return depth.get(id);
-    if (visiting.has(id)) return 0;
+    if (depth.has(id)) {
+      return depth.get(id);
+    }
+
+    if (visiting.has(id)) {
+      return 0;
+    }
 
     visiting.add(id);
     const parent = idom.get(id);
     const value = parent == null ? 0 : visit(parent) + 1;
     visiting.delete(id);
     depth.set(id, value);
+
     return value;
   };
 
-  for (const id of reversePostorder) visit(id);
+  for (const id of reversePostorder) {
+    visit(id);
+  }
+
   return depth;
 }
 
@@ -252,7 +301,9 @@ function findBackEdges(reversePostorder, succ, dominators) {
 
   for (const from of reversePostorder) {
     for (const to of succ(from)) {
-      if (dominators.get(from)?.has(to)) backEdges.push({ from, to });
+      if (dominators.get(from)?.has(to)) {
+        backEdges.push({ from, to });
+      }
     }
   }
 
@@ -261,17 +312,27 @@ function findBackEdges(reversePostorder, succ, dominators) {
 
 function intersectSets(left, right) {
   const result = new Set();
+
   for (const value of left) {
-    if (right.has(value)) result.add(value);
+    if (right.has(value)) {
+      result.add(value);
+    }
   }
+
   return result;
 }
 
 function sameSet(left, right) {
-  if (left.size !== right.size) return false;
-  for (const value of left) {
-    if (!right.has(value)) return false;
+  if (left.size !== right.size) {
+    return false;
   }
+
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+
   return true;
 }
 

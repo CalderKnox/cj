@@ -31,81 +31,112 @@ const STATIC_LITERAL_TYPES = new Set([
  * 模板字符串、函数/箭头函数表达式；其余一律拒绝。
  */
 export function isStaticInitializer(node, forbiddenNames = new Set()) {
-  if (node == null) return true;
+  if (node == null) {
+    return true;
+  }
 
-  if (STATIC_LITERAL_TYPES.has(node.type)) return true;
+  if (STATIC_LITERAL_TYPES.has(node.type)) {
+    return true;
+  }
 
   switch (node.type) {
-    case "Identifier":
+    case "Identifier": {
       // 读取普通变量本身不会执行用户代码；但不能读取正在初始化的绑定。
       return !forbiddenNames.has(node.name);
+    }
 
-    case "ThisExpression":
+    case "ThisExpression": {
       return true;
+    }
 
-    case "ParenthesizedExpression":
+    case "ParenthesizedExpression": {
       return isStaticInitializer(node.expression, forbiddenNames);
+    }
 
-    case "UnaryExpression":
+    case "UnaryExpression": {
       return isStaticInitializer(node.argument, forbiddenNames);
+    }
 
     case "BinaryExpression":
-    case "LogicalExpression":
+    case "LogicalExpression": {
       return (
         isStaticInitializer(node.left, forbiddenNames) &&
         isStaticInitializer(node.right, forbiddenNames)
       );
+    }
 
-    case "ConditionalExpression":
+    case "ConditionalExpression": {
       return (
         isStaticInitializer(node.test, forbiddenNames) &&
         isStaticInitializer(node.consequent, forbiddenNames) &&
         isStaticInitializer(node.alternate, forbiddenNames)
       );
+    }
 
-    case "SequenceExpression":
+    case "SequenceExpression": {
       return node.expressions.every((expression) =>
-        isStaticInitializer(expression, forbiddenNames),
+        isStaticInitializer(expression, forbiddenNames)
       );
+    }
 
-    case "TemplateLiteral":
+    case "TemplateLiteral": {
       return node.expressions.every((expression) =>
-        isStaticInitializer(expression, forbiddenNames),
+        isStaticInitializer(expression, forbiddenNames)
       );
+    }
 
-    case "ArrayExpression":
+    case "ArrayExpression": {
       return node.elements.every((element) => {
-        if (element == null) return true; // 数组空位
+        if (element == null) {
+          return true;
+        } // 数组空位
+
         if (t.isSpreadElement(element)) {
           return isStaticInitializer(element.argument, forbiddenNames);
         }
+
         return isStaticInitializer(element, forbiddenNames);
       });
+    }
 
-    case "ObjectExpression":
+    case "ObjectExpression": {
       return node.properties.every((property) => {
         if (t.isSpreadElement(property)) {
           return isStaticInitializer(property.argument, forbiddenNames);
         }
+
         if (t.isObjectProperty(property)) {
-          const keyIsSafe = !property.computed || isStaticInitializer(property.key, forbiddenNames);
-          return keyIsSafe && isStaticInitializer(property.value, forbiddenNames);
+          const keyIsSafe =
+            !property.computed ||
+            isStaticInitializer(property.key, forbiddenNames);
+
+          return (
+            keyIsSafe && isStaticInitializer(property.value, forbiddenNames)
+          );
         }
+
         if (t.isObjectMethod(property)) {
           // 方法体 / getter / setter 在对象创建时不会执行
-          return !property.computed || isStaticInitializer(property.key, forbiddenNames);
+          return (
+            !property.computed ||
+            isStaticInitializer(property.key, forbiddenNames)
+          );
         }
+
         return false;
       });
+    }
 
     case "FunctionExpression":
-    case "ArrowFunctionExpression":
+    case "ArrowFunctionExpression": {
       // 创建闭包本身不执行函数体，也不读取体里的标识符
       return true;
+    }
 
-    default:
+    default: {
       // Call/New/Member（getter）/Await/Yield/Assignment/Update/
       // TaggedTemplate/Class/Import 等一律视为不安全
       return false;
+    }
   }
 }

@@ -1,5 +1,3 @@
-import { solveMonotone } from "./lattice.js";
-import { extractReferences, accessPathOf, collectClosureAccessKeys } from "./references.js";
 import {
   buildDefUse,
   collectLimitations,
@@ -21,6 +19,12 @@ import {
   transferReaching,
   writeSite,
 } from "./dataflow-support.js";
+import { solveMonotone } from "./lattice.js";
+import {
+  extractReferences,
+  accessPathOf,
+  collectClosureAccessKeys,
+} from "./references.js";
 
 /**
  * 数据流层：只回答“哪些定义到达某点 / 哪些变量在该点活跃”。
@@ -86,22 +90,33 @@ import {
  * @returns {DefinitionSite[]}
  */
 export function collectDefinitions(index) {
-  if (!index) throw new TypeError("collectDefinitions() expects a references index");
+  if (!index) {
+    throw new TypeError("collectDefinitions() expects a references index");
+  }
 
   /** @type {DefinitionSite[]} */
   const definitions = [];
   const seen = new Set();
 
   const push = (definition) => {
-    if (seen.has(definition.id)) return;
+    if (seen.has(definition.id)) {
+      return;
+    }
+
     seen.add(definition.id);
     definitions.push(definition);
   };
 
-  for (const record of index.entryDefs ?? []) push(declarationSite(record));
-  for (const record of index.defs ?? []) push(declarationSite(record));
+  for (const record of index.entryDefs ?? []) {
+    push(declarationSite(record));
+  }
+
+  for (const record of index.defs ?? []) {
+    push(declarationSite(record));
+  }
 
   const writes = orderedWrites(index.writes ?? []);
+
   for (let indexInOrder = 0; indexInOrder < writes.length; indexInOrder++) {
     push(writeSite(writes[indexInOrder], `w${indexInOrder}`));
   }
@@ -125,13 +140,16 @@ export function collectDefinitions(index) {
  * @returns {ReachingDefinitionsResult}
  */
 export function analyzeReachingDefinitions(cfg, options = {}) {
-  if (!cfg) throw new TypeError("analyzeReachingDefinitions() expects a CFG");
+  if (!cfg) {
+    throw new TypeError("analyzeReachingDefinitions() expects a CFG");
+  }
 
   const references = options.references ?? extractReferences(cfg);
   const definitions = options.definitions ?? collectDefinitions(references);
   const groups = groupDefinitions(definitions);
 
   const empty = new Set();
+
   const solved = solveMonotone({
     nodeIds: cfg.nodes.map((node) => node.id),
     successors: cfg.successors,
@@ -141,7 +159,8 @@ export function analyzeReachingDefinitions(cfg, options = {}) {
     transfer: (nodeId, state) => transferReaching(nodeId, state, groups),
     join: joinSets,
     equal: setsEqual,
-    maxIterations: options.maxIterations ?? definitionBudget(cfg, definitions.length),
+    maxIterations:
+      options.maxIterations ?? definitionBudget(cfg, definitions.length),
   });
 
   sortDefinitionStates(solved.inStates, groups.rank);
@@ -174,7 +193,9 @@ export function analyzeReachingDefinitions(cfg, options = {}) {
  * @returns {LivenessResult}
  */
 export function analyzeLiveness(cfg, options = {}) {
-  if (!cfg) throw new TypeError("analyzeLiveness() expects a CFG");
+  if (!cfg) {
+    throw new TypeError("analyzeLiveness() expects a CFG");
+  }
 
   const references = options.references ?? extractReferences(cfg);
   const definitions = options.definitions ?? collectDefinitions(references);
@@ -188,7 +209,8 @@ export function analyzeLiveness(cfg, options = {}) {
     predecessors: cfg.predecessors,
     direction: "backward",
     entryState: new Set(),
-    transfer: (nodeId, state) => transferLiveness(cfg, nodeId, state, useByNode, defByNode),
+    transfer: (nodeId, state) =>
+      transferLiveness(cfg, nodeId, state, useByNode, defByNode),
     join: joinSets,
     equal: setsEqual,
     maxIterations: options.maxIterations ?? keyBudget(cfg, keyCount),
@@ -232,17 +254,27 @@ export function analyzeLiveness(cfg, options = {}) {
  * }}
  */
 export function buildDataFlow(cfg, options = {}) {
-  if (!cfg) throw new TypeError("buildDataFlow() expects a CFG");
+  if (!cfg) {
+    throw new TypeError("buildDataFlow() expects a CFG");
+  }
 
   const references = options.references ?? extractReferences(cfg);
   const definitions = options.definitions ?? collectDefinitions(references);
-  const shared = { references, definitions, maxIterations: options.maxIterations };
+
+  const shared = {
+    references,
+    definitions,
+    maxIterations: options.maxIterations,
+  };
 
   const reachingDefinitions = analyzeReachingDefinitions(cfg, shared);
   const liveVariables = analyzeLiveness(cfg, shared);
 
   const findings = [];
-  for (const nodeId of [...(cfg.unreachable ?? [])].sort((left, right) => left - right)) {
+
+  for (const nodeId of [...(cfg.unreachable ?? [])].sort(
+    (left, right) => left - right
+  )) {
     findings.push({
       code: "unreachable-node",
       nodeId,
@@ -252,10 +284,20 @@ export function buildDataFlow(cfg, options = {}) {
   }
 
   for (const definition of definitions) {
-    if (definition.field) continue;
-    if (definition.kind !== "assignment" && definition.kind !== "update") continue;
+    if (definition.field) {
+      continue;
+    }
+
+    if (definition.kind !== "assignment" && definition.kind !== "update") {
+      continue;
+    }
+
     const uses = reachingDefinitions.defUse.get(definition.id) ?? [];
-    if (uses.length > 0) continue;
+
+    if (uses.length > 0) {
+      continue;
+    }
+
     findings.push({
       code: "possibly-dead-definition",
       nodeId: definition.nodeId,
@@ -270,21 +312,35 @@ export function buildDataFlow(cfg, options = {}) {
   findings.sort(compareFindings);
 
   const dynamic = detectDynamicConstructs(cfg);
-  const limitations = collectLimitations({ cfg, references, definitions, dynamic });
+
+  const limitations = collectLimitations({
+    cfg,
+    references,
+    definitions,
+    dynamic,
+  });
+
   const closures = collectClosureAccessKeys(
     cfg,
-    (path, name) => accessPathOf(path, references.table) ?? `global:${name}`,
+    (path, name) => accessPathOf(path, references.table) ?? `global:${name}`
   );
+
   const closureAccess = closures.reads.size > 0 || closures.writes.size > 0;
+
   if (closureAccess) {
     limitations.push("闭包读取 / 写入对数据流与活跃性不可见");
   }
-  const dynamicMembers = [...(references.reads ?? []), ...(references.writes ?? [])].some(
-    (record) => record.accessPath?.includes("[*]"),
-  );
+
+  const dynamicMembers = [
+    ...(references.reads ?? []),
+    ...(references.writes ?? []),
+  ].some((record) => record.accessPath?.includes("[*]"));
+
   const converged = reachingDefinitions.converged && liveVariables.converged;
+
   // complete 必须覆盖“数据流自身无法精确建模”的结构，而不仅是 eval/with。
-  const complete = converged && dynamic.length === 0 && !closureAccess && !dynamicMembers;
+  const complete =
+    converged && dynamic.length === 0 && !closureAccess && !dynamicMembers;
 
   return {
     cfg,

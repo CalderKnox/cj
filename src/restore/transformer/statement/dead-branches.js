@@ -2,8 +2,8 @@ import * as t from "@babel/types";
 
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { evaluateConstant } from "../expression/evaluator.js";
 import { refuse } from "../../model/stats.js";
+import { evaluateConstant } from "../expression/evaluator.js";
 import { isProgramCompletionPosition } from "./completion-value.js";
 
 /**
@@ -30,8 +30,10 @@ export function foldDeadBranches(stats) {
       Program: {
         exit(programPath) {
           const dynamic = dynamicScopeCode(programPath);
+
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使分支折叠不可靠");
+
             return;
           }
 
@@ -40,7 +42,10 @@ export function foldDeadBranches(stats) {
           programPath.traverse({
             IfStatement(path) {
               const test = evaluateConstant(path.node.test);
-              if (!test.ok) return;
+
+              if (!test.ok) {
+                return;
+              }
 
               const truthy = Boolean(test.value);
               const keptPath = path.get(truthy ? "consequent" : "alternate");
@@ -50,18 +55,42 @@ export function foldDeadBranches(stats) {
 
               // IfStatement 会把空完成值的分支结果更新为 undefined（非空）。
               // 处于脚本完成值位置时，只有能证明替换后仍产生非空完成值才折叠。
-              if (isProgramCompletionPosition(path) && !completionIsNonEmpty(kept)) {
-                refuse(stats, "completion-value", "control", "分支折叠会改变脚本完成值");
+              if (
+                isProgramCompletionPosition(path) &&
+                !completionIsNonEmpty(kept)
+              ) {
+                refuse(
+                  stats,
+                  "completion-value",
+                  "control",
+                  "分支折叠会改变脚本完成值"
+                );
+
                 return;
               }
 
-              if (kept && (t.isFunctionDeclaration(kept) || t.isClassDeclaration(kept))) {
-                refuse(stats, "declaration-branch", "control", "被选中分支是声明语句");
+              if (
+                kept &&
+                (t.isFunctionDeclaration(kept) || t.isClassDeclaration(kept))
+              ) {
+                refuse(
+                  stats,
+                  "declaration-branch",
+                  "control",
+                  "被选中分支是声明语句"
+                );
+
                 return;
               }
 
               if (kept && startsWithDirectiveString(kept)) {
-                refuse(stats, "directive-branch", "control", "被选中分支会被提升为 directive");
+                refuse(
+                  stats,
+                  "directive-branch",
+                  "control",
+                  "被选中分支会被提升为 directive"
+                );
+
                 return;
               }
 
@@ -70,8 +99,9 @@ export function foldDeadBranches(stats) {
                   stats,
                   "hoisted-binding-in-branch",
                   "bind",
-                  "被删除分支包含 var / function 提升绑定",
+                  "被删除分支包含 var / function 提升绑定"
                 );
+
                 return;
               }
 
@@ -80,12 +110,16 @@ export function foldDeadBranches(stats) {
           });
 
           for (const target of targets) {
-            if (!isAlive(target.path)) continue;
+            if (!isAlive(target.path)) {
+              continue;
+            }
+
             const replacement = target.kept
               ? t.isBlockStatement(target.kept)
                 ? target.kept
                 : t.blockStatement([target.kept])
               : t.emptyStatement();
+
             target.path.replaceWith(replacement);
             stats.deadBranchFold++;
           }
@@ -97,16 +131,29 @@ export function foldDeadBranches(stats) {
 
 function dynamicScopeCode(programPath) {
   const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-  if (hasDirectEval) return "direct-eval";
-  if (hasWith) return "with-statement";
+
+  if (hasDirectEval) {
+    return "direct-eval";
+  }
+
+  if (hasWith) {
+    return "with-statement";
+  }
+
   return null;
 }
 
 function startsWithDirectiveString(statement) {
-  if (t.isExpressionStatement(statement)) return t.isStringLiteral(statement.expression);
-  if (t.isBlockStatement(statement)) {
-    return statement.body.length > 0 && startsWithDirectiveString(statement.body[0]);
+  if (t.isExpressionStatement(statement)) {
+    return t.isStringLiteral(statement.expression);
   }
+
+  if (t.isBlockStatement(statement)) {
+    return (
+      statement.body.length > 0 && startsWithDirectiveString(statement.body[0])
+    );
+  }
+
   return false;
 }
 
@@ -118,17 +165,28 @@ function startsWithDirectiveString(statement) {
  * 的值复活。只有表达式语句、abrupt 语句，以及以它们结尾的块才能证明安全。
  */
 function completionIsNonEmpty(statement) {
-  if (!statement) return false;
-  if (t.isExpressionStatement(statement)) return true;
+  if (!statement) {
+    return false;
+  }
+
+  if (t.isExpressionStatement(statement)) {
+    return true;
+  }
+
   if (t.isThrowStatement(statement) || t.isReturnStatement(statement)) {
     return true;
   }
+
   // `break` / `continue` 的完成值是 empty；IfStatement 会把它更新为
   // undefined，而替换成 `{ break; }` 不会。不能在完成值位置折叠。
   if (t.isBlockStatement(statement)) {
-    if (statement.body.length === 0) return false;
-    return completionIsNonEmpty(statement.body[statement.body.length - 1]);
+    if (statement.body.length === 0) {
+      return false;
+    }
+
+    return completionIsNonEmpty(statement.body.at(-1));
   }
+
   return false;
 }
 
@@ -136,8 +194,13 @@ function completionIsNonEmpty(statement) {
 function isBranchRemovable(branchPath) {
   // `path.traverse()` 不会访问根节点本身：`if (false) var x = 1;`
   // 的 consequent 就是 VariableDeclaration。必须先检查根节点。
-  if (branchPath.isFunctionDeclaration()) return false;
-  if (branchPath.isVariableDeclaration() && branchPath.node.kind === "var") return false;
+  if (branchPath.isFunctionDeclaration()) {
+    return false;
+  }
+
+  if (branchPath.isVariableDeclaration() && branchPath.node.kind === "var") {
+    return false;
+  }
 
   let removable = true;
 
@@ -146,7 +209,9 @@ function isBranchRemovable(branchPath) {
       removable = false;
     },
     VariableDeclaration(path) {
-      if (path.node.kind === "var") removable = false;
+      if (path.node.kind === "var") {
+        removable = false;
+      }
     },
   });
 

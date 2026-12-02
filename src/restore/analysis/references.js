@@ -61,7 +61,14 @@ const FUNCTION_TYPES = new Set([
 
 const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
 
-const SKIP_KINDS = new Set(["entry", "exit", "merge", "case", "try", "finally"]);
+const SKIP_KINDS = new Set([
+  "entry",
+  "exit",
+  "merge",
+  "case",
+  "try",
+  "finally",
+]);
 
 /**
  * 创建绑定表；同一个表内同一个 Babel Binding 始终得到同一个 key。
@@ -79,13 +86,18 @@ export function createBindingTable() {
 
   return {
     keyOf(binding, name) {
-      if (!binding) return `global:${name}`;
+      if (!binding) {
+        return `global:${name}`;
+      }
+
       let key = keys.get(binding);
+
       if (!key) {
         key = `b${next++}`;
         keys.set(binding, key);
         entries.set(key, { key, name, kind: binding.kind ?? null, binding });
       }
+
       return key;
     },
     describe(key) {
@@ -135,17 +147,25 @@ export function extractReferences(cfg, table = createBindingTable()) {
   collectParameterDefaultReads(context);
 
   for (const node of cfg.nodes) {
-    if (SKIP_KINDS.has(node.kind)) continue;
+    if (SKIP_KINDS.has(node.kind)) {
+      continue;
+    }
+
     const bucket = ensureBucket(index, node.id);
     context.currentNodeId = node.id;
     collectFromNode(node, bucket, context);
   }
 
   for (const read of index.reads) {
-    if (!index.boundKeys.has(read.bindingKey)) index.externalReads.push(read);
+    if (!index.boundKeys.has(read.bindingKey)) {
+      index.externalReads.push(read);
+    }
   }
+
   for (const write of index.writes) {
-    if (!index.boundKeys.has(write.bindingKey)) index.externalWrites.push(write);
+    if (!index.boundKeys.has(write.bindingKey)) {
+      index.externalWrites.push(write);
+    }
   }
 
   return index;
@@ -153,21 +173,29 @@ export function extractReferences(cfg, table = createBindingTable()) {
 
 function ensureBucket(index, nodeId) {
   let bucket = index.byNode.get(nodeId);
+
   if (!bucket) {
     bucket = { nodeId, defs: [], reads: [], writes: [], calls: [] };
     index.byNode.set(nodeId, bucket);
   }
+
   return bucket;
 }
 
 function collectEntryDefinitions(context) {
   const { cfg, index } = context;
-  const path = cfg.path;
-  if (!path) return;
+  const { path } = cfg;
+
+  if (!path) {
+    return;
+  }
 
   if (cfg.kind === "program") {
     for (const statement of path.get("body")) {
-      if (!statement.isImportDeclaration()) continue;
+      if (!statement.isImportDeclaration()) {
+        continue;
+      }
+
       for (const specifier of statement.get("specifiers")) {
         addDef(context, index.entryDefs, {
           nodeId: cfg.entry,
@@ -179,12 +207,17 @@ function collectEntryDefinitions(context) {
         });
       }
     }
+
     return;
   }
 
   const params = path.get("params") ?? [];
+
   for (const param of params) {
-    if (!param?.node) continue;
+    if (!param?.node) {
+      continue;
+    }
+
     collectPatternDefinitions(param, (identifierPath, identifier) => {
       addDef(context, index.entryDefs, {
         nodeId: cfg.entry,
@@ -200,19 +233,29 @@ function collectEntryDefinitions(context) {
 
 function collectHoistedDefinitions(context) {
   const { cfg, index } = context;
-  const path = cfg.path;
-  if (!path) return;
+  const { path } = cfg;
+
+  if (!path) {
+    return;
+  }
 
   if (cfg.kind === "program") {
     for (const statement of path.get("body")) {
       collectHoistFromNode(statement.node, statement, context, index.entryDefs);
     }
+
     return;
   }
 
-  if (!path.isFunction()) return;
+  if (!path.isFunction()) {
+    return;
+  }
+
   const body = path.get("body");
-  if (!body?.node) return;
+
+  if (!body?.node) {
+    return;
+  }
 
   if (t.isBlockStatement(body.node)) {
     for (const statement of body.get("body")) {
@@ -222,7 +265,10 @@ function collectHoistedDefinitions(context) {
 }
 
 function collectHoistFromNode(node, path, context, target) {
-  if (!node || !path?.node) return;
+  if (!node || !path?.node) {
+    return;
+  }
+
   if (isFunctionNode(node)) {
     if (t.isFunctionDeclaration(node) && node.id) {
       addDef(context, target, {
@@ -234,29 +280,39 @@ function collectHoistFromNode(node, path, context, target) {
         accessPath: null,
       });
     }
+
     return;
   }
-  if (isClassNode(node)) return;
+
+  if (isClassNode(node)) {
+    return;
+  }
 
   if (t.isVariableDeclaration(node) && node.kind === "var") {
     for (const declarator of path.get("declarations")) {
-      collectPatternDefinitions(declarator.get("id"), (identifierPath, identifier) => {
-        addDef(context, target, {
-          nodeId: context.cfg.entry,
-          defKind: "var-hoist",
-          identifierPath,
-          identifier,
-          path: identifierPath,
-          accessPath: null,
-        });
-      });
+      collectPatternDefinitions(
+        declarator.get("id"),
+        (identifierPath, identifier) => {
+          addDef(context, target, {
+            nodeId: context.cfg.entry,
+            defKind: "var-hoist",
+            identifierPath,
+            identifier,
+            path: identifierPath,
+            accessPath: null,
+          });
+        }
+      );
     }
   }
 
   for (const key of t.VISITOR_KEYS[node.type] ?? []) {
     const value = path.get(key);
+
     if (Array.isArray(value)) {
-      for (const child of value) collectHoistFromNode(child.node, child, context, target);
+      for (const child of value) {
+        collectHoistFromNode(child.node, child, context, target);
+      }
     } else if (value?.node) {
       collectHoistFromNode(value.node, value, context, target);
     }
@@ -265,10 +321,16 @@ function collectHoistFromNode(node, path, context, target) {
 
 function collectParameterDefaultReads(context) {
   const { cfg, index } = context;
-  if (cfg.kind !== "function" || !cfg.path?.isFunction?.()) return;
+
+  if (cfg.kind !== "function" || !cfg.path?.isFunction?.()) {
+    return;
+  }
 
   const params = cfg.path.get("params") ?? [];
-  if (params.length === 0) return;
+
+  if (params.length === 0) {
+    return;
+  }
 
   const bucket = ensureBucket(index, cfg.entry);
   context.currentNodeId = cfg.entry;
@@ -279,24 +341,32 @@ function collectParameterDefaultReads(context) {
 }
 
 function collectDefaultsFromPattern(patternPath, bucket, context) {
-  if (!patternPath?.node) return;
-  const node = patternPath.node;
+  if (!patternPath?.node) {
+    return;
+  }
+
+  const { node } = patternPath;
 
   if (t.isAssignmentPattern(node)) {
     collectDefaultsFromPattern(patternPath.get("left"), bucket, context);
     walk(patternPath.get("right"), bucket, context);
+
     return;
   }
 
   if (t.isRestElement(node)) {
     collectDefaultsFromPattern(patternPath.get("argument"), bucket, context);
+
     return;
   }
 
   if (t.isArrayPattern(node)) {
     for (const element of patternPath.get("elements")) {
-      if (element?.node) collectDefaultsFromPattern(element, bucket, context);
+      if (element?.node) {
+        collectDefaultsFromPattern(element, bucket, context);
+      }
     }
+
     return;
   }
 
@@ -305,7 +375,10 @@ function collectDefaultsFromPattern(patternPath, bucket, context) {
       if (property.isRestElement()) {
         collectDefaultsFromPattern(property.get("argument"), bucket, context);
       } else {
-        if (property.node.computed) walk(property.get("key"), bucket, context);
+        if (property.node.computed) {
+          walk(property.get("key"), bucket, context);
+        }
+
         collectDefaultsFromPattern(property.get("value"), bucket, context);
       }
     }
@@ -313,21 +386,26 @@ function collectDefaultsFromPattern(patternPath, bucket, context) {
 }
 
 function collectFromNode(node, bucket, context) {
-  if (!node.node || !node.path) return;
+  if (!node.node || !node.path) {
+    return;
+  }
 
   switch (node.kind) {
-    case "function-declaration":
+    case "function-declaration": {
       return;
+    }
 
-    case "declaration":
+    case "declaration": {
       if (t.isVariableDeclaration(node.node)) {
         collectDeclaration(node.node, node.path, bucket, context);
       } else {
         walk(node.path, bucket, context);
       }
-      return;
 
-    case "statement":
+      return;
+    }
+
+    case "statement": {
       if (t.isClassDeclaration(node.node) && node.node.id) {
         addDef(context, bucket.defs, {
           nodeId: node.id,
@@ -338,67 +416,94 @@ function collectFromNode(node, bucket, context) {
           accessPath: null,
         });
       }
+
       walk(node.path, bucket, context);
-      return;
 
-    case "iteration":
+      return;
+    }
+
+    case "iteration": {
       collectIteration(node.node, node.path, bucket, context);
-      return;
 
-    case "catch":
-      if (t.isCatchClause(node.node) && node.node.param) {
-        collectPatternDefinitions(node.path.get("param"), (identifierPath, identifier) => {
-          addDef(context, bucket.defs, {
-            nodeId: node.id,
-            defKind: "catch",
-            identifierPath,
-            identifier,
-            path: identifierPath,
-            accessPath: null,
-          });
-        });
-      }
       return;
+    }
+
+    case "catch": {
+      if (t.isCatchClause(node.node) && node.node.param) {
+        collectPatternDefinitions(
+          node.path.get("param"),
+          (identifierPath, identifier) => {
+            addDef(context, bucket.defs, {
+              nodeId: node.id,
+              defKind: "catch",
+              identifierPath,
+              identifier,
+              path: identifierPath,
+              accessPath: null,
+            });
+          }
+        );
+      }
+
+      return;
+    }
 
     case "return":
-    case "throw":
-      if (node.node.argument) walk(node.path.get("argument"), bucket, context);
+    case "throw": {
+      if (node.node.argument) {
+        walk(node.path.get("argument"), bucket, context);
+      }
       return;
+    }
 
     case "break":
-    case "continue":
+    case "continue": {
       return;
+    }
 
-    default:
+    default: {
       walk(node.path, bucket, context);
+    }
   }
 }
 
 function collectDeclaration(node, path, bucket, context) {
   const declarations = path.get("declarations");
+
   for (const declarator of declarations) {
-    collectPatternDefinitions(declarator.get("id"), (identifierPath, identifier) => {
-      addDef(context, bucket.defs, {
-        nodeId: bucket.nodeId,
-        defKind: node.kind,
-        identifierPath,
-        identifier,
-        path: identifierPath,
-        accessPath: null,
-      });
-    });
-    if (declarator.node.init) walk(declarator.get("init"), bucket, context);
+    collectPatternDefinitions(
+      declarator.get("id"),
+      (identifierPath, identifier) => {
+        addDef(context, bucket.defs, {
+          nodeId: bucket.nodeId,
+          defKind: node.kind,
+          identifierPath,
+          identifier,
+          path: identifierPath,
+          accessPath: null,
+        });
+      }
+    );
+
+    if (declarator.node.init) {
+      walk(declarator.get("init"), bucket, context);
+    }
   }
 }
 
 function collectIteration(node, path, bucket, context) {
-  if (!t.isForInStatement(node) && !t.isForOfStatement(node)) return;
+  if (!t.isForInStatement(node) && !t.isForOfStatement(node)) {
+    return;
+  }
+
   const left = path.get("left");
+
   if (left.isVariableDeclaration()) {
     collectDeclaration(left.node, left, bucket, context);
   } else {
     collectPatternWrites(left, null, bucket, context);
   }
+
   walk(path.get("right"), bucket, context);
 }
 
@@ -410,46 +515,77 @@ function collectIteration(node, path, bucket, context) {
  * @param {object} context
  */
 function walk(rootPath, bucket, context) {
-  if (!rootPath?.node) return;
-  if (isFunctionNode(rootPath.node) || isClassNode(rootPath.node)) return;
+  if (!rootPath?.node) {
+    return;
+  }
+
+  if (isFunctionNode(rootPath.node) || isClassNode(rootPath.node)) {
+    return;
+  }
+
   visitPath(rootPath);
   rootPath.traverse({
     enter(path) {
-      if (path === rootPath) return;
-      if (isFunctionNode(path.node) || isClassNode(path.node)) {
-        path.skip();
+      if (path === rootPath) {
         return;
       }
+
+      if (isFunctionNode(path.node) || isClassNode(path.node)) {
+        path.skip();
+
+        return;
+      }
+
       visitPath(path);
     },
   });
 
   function visitPath(path) {
-    const node = path.node;
-    if (!node) return;
+    const { node } = path;
+
+    if (!node) {
+      return;
+    }
 
     if (path.isReferencedIdentifier()) {
       addRead(path, node.name, bucket, context);
+
       return;
     }
 
     if (path.isAssignmentExpression()) {
       collectPatternWrites(path.get("left"), node.operator, bucket, context);
+
       return;
     }
 
     if (path.isUpdateExpression()) {
-      collectPatternWrites(path.get("argument"), node.operator, bucket, context);
+      collectPatternWrites(
+        path.get("argument"),
+        node.operator,
+        bucket,
+        context
+      );
+
       return;
     }
 
-    if (path.isCallExpression() || path.isNewExpression() || path.isOptionalCallExpression()) {
+    if (
+      path.isCallExpression() ||
+      path.isNewExpression() ||
+      path.isOptionalCallExpression()
+    ) {
       addCall(path, bucket, context);
+
       return;
     }
 
-    if ((path.isMemberExpression() || path.isOptionalMemberExpression()) && !isWriteTarget(path)) {
+    if (
+      (path.isMemberExpression() || path.isOptionalMemberExpression()) &&
+      !isWriteTarget(path)
+    ) {
       const accessPath = accessPathOf(path, context.table);
+
       if (accessPath) {
         addFieldRead(path, accessPath, bucket, context);
       }
@@ -461,6 +597,7 @@ function addRead(path, name, bucket, context) {
   const binding = path.scope.getBinding(name);
   const bindingKey = context.table.keyOf(binding, name);
   const accessPath = binding ? `${name}#${bindingKey}` : `global:${name}`;
+
   const record = {
     nodeId: context.currentNodeId,
     kind: "read",
@@ -472,13 +609,18 @@ function addRead(path, name, bucket, context) {
     path,
     loc: path.node.loc ?? null,
   };
+
   bucket.reads.push(record);
   context.index.reads.push(record);
-  if (binding) context.index.boundKeys.add(bindingKey);
+
+  if (binding) {
+    context.index.boundKeys.add(bindingKey);
+  }
 }
 
 function addFieldRead(path, accessPath, bucket, context) {
   const root = rootBindingOf(path, context.table);
+
   const record = {
     nodeId: context.currentNodeId,
     kind: "read",
@@ -491,22 +633,27 @@ function addFieldRead(path, accessPath, bucket, context) {
     loc: path.node.loc ?? null,
     field: true,
   };
+
   bucket.reads.push(record);
   context.index.reads.push(record);
+
   if (root.bindingKey && !root.bindingKey.startsWith("global:")) {
     context.index.boundKeys.add(root.bindingKey);
   }
 }
 
 function collectPatternWrites(patternPath, operator, bucket, context) {
-  if (!patternPath?.node) return;
+  if (!patternPath?.node) {
+    return;
+  }
 
-  const node = patternPath.node;
+  const { node } = patternPath;
 
   if (t.isIdentifier(node)) {
     const binding = patternPath.scope.getBinding(node.name);
     const bindingKey = context.table.keyOf(binding, node.name);
     const accessPath = `${node.name}#${bindingKey}`;
+
     const record = {
       nodeId: context.currentNodeId,
       kind: "write",
@@ -519,17 +666,25 @@ function collectPatternWrites(patternPath, operator, bucket, context) {
       loc: node.loc ?? null,
       field: false,
     };
+
     bucket.writes.push(record);
     context.index.writes.push(record);
-    if (binding) context.index.boundKeys.add(bindingKey);
-    if (isReadModifyWrite(operator))
+
+    if (binding) {
+      context.index.boundKeys.add(bindingKey);
+    }
+
+    if (isReadModifyWrite(operator)) {
       addSyntheticRead(patternPath, accessPath, bindingKey, bucket, context);
+    }
+
     return;
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
     const accessPath = accessPathOf(patternPath, context.table);
     const root = rootBindingOf(patternPath, context.table);
+
     if (accessPath) {
       const record = {
         nodeId: context.currentNodeId,
@@ -543,39 +698,66 @@ function collectPatternWrites(patternPath, operator, bucket, context) {
         loc: node.loc ?? null,
         field: true,
       };
+
       bucket.writes.push(record);
       context.index.writes.push(record);
+
       if (isReadModifyWrite(operator)) {
-        addSyntheticRead(patternPath, accessPath, root.bindingKey, bucket, context);
+        addSyntheticRead(
+          patternPath,
+          accessPath,
+          root.bindingKey,
+          bucket,
+          context
+        );
       }
     }
+
     return;
   }
 
   if (t.isAssignmentPattern(node)) {
     collectPatternWrites(patternPath.get("left"), operator, bucket, context);
     walk(patternPath.get("right"), bucket, context);
+
     return;
   }
 
   if (t.isRestElement(node)) {
-    collectPatternWrites(patternPath.get("argument"), operator, bucket, context);
+    collectPatternWrites(
+      patternPath.get("argument"),
+      operator,
+      bucket,
+      context
+    );
+
     return;
   }
 
   if (t.isArrayPattern(node)) {
     for (const element of patternPath.get("elements")) {
-      if (element?.node) collectPatternWrites(element, operator, bucket, context);
+      if (element?.node) {
+        collectPatternWrites(element, operator, bucket, context);
+      }
     }
+
     return;
   }
 
   if (t.isObjectPattern(node)) {
     for (const property of patternPath.get("properties")) {
       if (property.isRestElement()) {
-        collectPatternWrites(property.get("argument"), operator, bucket, context);
+        collectPatternWrites(
+          property.get("argument"),
+          operator,
+          bucket,
+          context
+        );
       } else {
-        if (property.node.computed) walk(property.get("key"), bucket, context);
+        if (property.node.computed) {
+          walk(property.get("key"), bucket, context);
+        }
+
         collectPatternWrites(property.get("value"), operator, bucket, context);
       }
     }
@@ -606,33 +788,43 @@ function addSyntheticRead(path, accessPath, bindingKey, bucket, context) {
     loc: path.node.loc ?? null,
     field: !t.isIdentifier(path.node),
   };
+
   bucket.reads.push(record);
   context.index.reads.push(record);
 }
 
 function collectPatternDefinitions(patternPath, add) {
-  if (!patternPath?.node) return;
-  const node = patternPath.node;
+  if (!patternPath?.node) {
+    return;
+  }
+
+  const { node } = patternPath;
 
   if (t.isIdentifier(node)) {
     add(patternPath, node);
+
     return;
   }
 
   if (t.isAssignmentPattern(node)) {
     collectPatternDefinitions(patternPath.get("left"), add);
+
     return;
   }
 
   if (t.isRestElement(node)) {
     collectPatternDefinitions(patternPath.get("argument"), add);
+
     return;
   }
 
   if (t.isArrayPattern(node)) {
     for (const element of patternPath.get("elements")) {
-      if (element?.node) collectPatternDefinitions(element, add);
+      if (element?.node) {
+        collectPatternDefinitions(element, add);
+      }
     }
+
     return;
   }
 
@@ -648,10 +840,17 @@ function collectPatternDefinitions(patternPath, add) {
 }
 
 function addDef(context, target, entry) {
-  const identifier = entry.identifier;
-  if (!identifier) return;
-  const binding = entry.identifierPath?.scope?.getBinding?.(identifier.name) ?? null;
+  const { identifier } = entry;
+
+  if (!identifier) {
+    return;
+  }
+
+  const binding =
+    entry.identifierPath?.scope?.getBinding?.(identifier.name) ?? null;
+
   const bindingKey = context.table.keyOf(binding, identifier.name);
+
   const record = {
     id: `d${context.defCounter++}`,
     nodeId: entry.nodeId,
@@ -663,13 +862,20 @@ function addDef(context, target, entry) {
     path: entry.path ?? entry.identifierPath ?? null,
     loc: identifier.loc ?? null,
   };
+
   target.push(record);
-  if (target !== context.index.entryDefs) context.index.defs.push(record);
-  if (binding) context.index.boundKeys.add(bindingKey);
+
+  if (target !== context.index.entryDefs) {
+    context.index.defs.push(record);
+  }
+
+  if (binding) {
+    context.index.boundKeys.add(bindingKey);
+  }
 }
 
 function addCall(path, bucket, context) {
-  const node = path.node;
+  const { node } = path;
   const calleePath = path.get("callee");
   let name = null;
   let bindingKey = null;
@@ -680,13 +886,19 @@ function addCall(path, bucket, context) {
     const binding = calleePath.scope.getBinding(name);
     bindingKey = context.table.keyOf(binding, name);
     accessPath = binding ? `${name}#${bindingKey}` : `global:${name}`;
-  } else if (calleePath?.isMemberExpression() || calleePath?.isOptionalMemberExpression()) {
+  } else if (
+    calleePath?.isMemberExpression() ||
+    calleePath?.isOptionalMemberExpression()
+  ) {
     accessPath = accessPathOf(calleePath, context.table);
     name = staticPropertyName(calleePath.node);
   }
 
   const argumentPaths = (path.get("arguments") ?? []).map((argument) => {
-    if (argument.isSpreadElement()) return accessPathOf(argument.get("argument"), context.table);
+    if (argument.isSpreadElement()) {
+      return accessPathOf(argument.get("argument"), context.table);
+    }
+
     return accessPathOf(argument, context.table);
   });
 
@@ -707,18 +919,52 @@ function addCall(path, bucket, context) {
 
 function isWriteTarget(path) {
   const parent = path.parentPath;
-  if (!parent) return false;
-  if (parent.isAssignmentExpression() && path.key === "left") return true;
-  if (parent.isUpdateExpression() && path.key === "argument") return true;
-  if (parent.isForInStatement() || parent.isForOfStatement()) {
-    if (path.key === "left") return true;
+
+  if (!parent) {
+    return false;
   }
-  if (parent.isUnaryExpression({ operator: "delete" }) && path.key === "argument") return true;
-  if (parent.isVariableDeclarator() && path.key === "id") return true;
-  if (parent.isAssignmentPattern() && path.key === "left") return true;
-  if (parent.isRestElement() && path.key === "argument") return true;
-  if (parent.isObjectProperty() && path.key === "value") return isWriteTarget(parent);
-  if (parent.isArrayPattern() || parent.isObjectPattern()) return true;
+
+  if (parent.isAssignmentExpression() && path.key === "left") {
+    return true;
+  }
+
+  if (parent.isUpdateExpression() && path.key === "argument") {
+    return true;
+  }
+
+  if (parent.isForInStatement() || parent.isForOfStatement()) {
+    if (path.key === "left") {
+      return true;
+    }
+  }
+
+  if (
+    parent.isUnaryExpression({ operator: "delete" }) &&
+    path.key === "argument"
+  ) {
+    return true;
+  }
+
+  if (parent.isVariableDeclarator() && path.key === "id") {
+    return true;
+  }
+
+  if (parent.isAssignmentPattern() && path.key === "left") {
+    return true;
+  }
+
+  if (parent.isRestElement() && path.key === "argument") {
+    return true;
+  }
+
+  if (parent.isObjectProperty() && path.key === "value") {
+    return isWriteTarget(parent);
+  }
+
+  if (parent.isArrayPattern() || parent.isObjectPattern()) {
+    return true;
+  }
+
   return false;
 }
 
@@ -730,20 +976,33 @@ function isWriteTarget(path) {
  * @returns {string | null}
  */
 export function accessPathOf(path, table) {
-  if (!path?.node) return null;
-  const node = path.node;
+  if (!path?.node) {
+    return null;
+  }
+
+  const { node } = path;
 
   if (t.isIdentifier(node)) {
     const binding = path.scope.getBinding(node.name);
-    return binding ? `${node.name}#${table.keyOf(binding, node.name)}` : `global:${node.name}`;
+
+    return binding
+      ? `${node.name}#${table.keyOf(binding, node.name)}`
+      : `global:${node.name}`;
   }
 
-  if (t.isThisExpression(node)) return "this";
+  if (t.isThisExpression(node)) {
+    return "this";
+  }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
     const base = accessPathOf(path.get("object"), table);
-    if (!base) return null;
+
+    if (!base) {
+      return null;
+    }
+
     const property = staticPropertyName(node);
+
     return property == null ? `${base}[*]` : `${base}.${property}`;
   }
 
@@ -752,14 +1011,19 @@ export function accessPathOf(path, table) {
 
 function rootBindingOf(path, table) {
   let current = path;
-  while (current?.isMemberExpression?.() || current?.isOptionalMemberExpression?.()) {
+
+  while (
+    current?.isMemberExpression?.() ||
+    current?.isOptionalMemberExpression?.()
+  ) {
     current = current.get("object");
   }
 
   if (current?.isIdentifier?.()) {
-    const name = current.node.name;
+    const { name } = current.node;
     const binding = current.scope.getBinding(name);
     const bindingKey = table.keyOf(binding, name);
+
     return { name, bindingKey };
   }
 
@@ -771,12 +1035,28 @@ function rootBindingOf(path, table) {
 }
 
 function staticPropertyName(node) {
-  const property = node.property;
-  if (!property) return null;
-  if (!node.computed && t.isIdentifier(property)) return property.name;
-  if (!node.computed && t.isPrivateName(property)) return `#${property.id.name}`;
-  if (node.computed && t.isStringLiteral(property)) return property.value;
-  if (node.computed && t.isNumericLiteral(property)) return String(property.value);
+  const { property } = node;
+
+  if (!property) {
+    return null;
+  }
+
+  if (!node.computed && t.isIdentifier(property)) {
+    return property.name;
+  }
+
+  if (!node.computed && t.isPrivateName(property)) {
+    return `#${property.id.name}`;
+  }
+
+  if (node.computed && t.isStringLiteral(property)) {
+    return property.value;
+  }
+
+  if (node.computed && t.isNumericLiteral(property)) {
+    return String(property.value);
+  }
+
   return null;
 }
 
@@ -805,53 +1085,95 @@ export function collectClosureAccessKeys(cfg, keyFor) {
   const reads = new Set();
   const writes = new Set();
   const root = cfg?.path;
-  if (!root?.traverse || typeof keyFor !== "function") return { reads, writes };
+
+  if (!root?.traverse || typeof keyFor !== "function") {
+    return { reads, writes };
+  }
 
   const resolve = (targetPath) => {
     const node = targetPath?.node;
-    if (!node || node.type !== "Identifier") return null;
+
+    if (!node || node.type !== "Identifier") {
+      return null;
+    }
+
     const binding = targetPath.scope?.getBinding?.(node.name) ?? null;
-    if (!binding) return `global:${node.name}`;
+
+    if (!binding) {
+      return `global:${node.name}`;
+    }
+
     const useFunction = targetPath.scope?.getFunctionParent?.() ?? null;
     const defFunction = binding.scope?.getFunctionParent?.() ?? null;
-    return useFunction !== defFunction ? keyFor(targetPath, node.name) : null;
+
+    return useFunction === defFunction ? null : keyFor(targetPath, node.name);
   };
 
   const markWrite = (targetPath) => {
-    if (!targetPath?.node) return;
-    const node = targetPath.node;
+    if (!targetPath?.node) {
+      return;
+    }
+
+    const { node } = targetPath;
+
     switch (node.type) {
       case "Identifier": {
         const key = resolve(targetPath);
-        if (key != null) writes.add(key);
+
+        if (key != null) {
+          writes.add(key);
+        }
+
         return;
       }
-      case "AssignmentPattern":
+
+      case "AssignmentPattern": {
         markWrite(targetPath.get("left"));
+
         return;
-      case "RestElement":
+      }
+
+      case "RestElement": {
         markWrite(targetPath.get("argument"));
+
         return;
-      case "ArrayPattern":
-        for (const element of targetPath.get("elements") ?? []) markWrite(element);
-        return;
-      case "ObjectPattern":
-        for (const property of targetPath.get("properties") ?? []) {
-          if (!property?.node) continue;
-          markWrite(
-            property.node.type === "RestElement" ? property.get("argument") : property.get("value"),
-          );
+      }
+
+      case "ArrayPattern": {
+        for (const element of targetPath.get("elements") ?? []) {
+          markWrite(element);
         }
         return;
-      default:
+      }
+
+      case "ObjectPattern": {
+        for (const property of targetPath.get("properties") ?? []) {
+          if (!property?.node) {
+            continue;
+          }
+          markWrite(
+            property.node.type === "RestElement"
+              ? property.get("argument")
+              : property.get("value")
+          );
+        }
+
         return;
+      }
+
+      default: {
+        return;
+      }
     }
   };
 
   root.traverse({
     ReferencedIdentifier(path) {
       const key = resolve(path);
-      if (key != null) reads.add(key);
+
+      if (key != null) {
+        reads.add(key);
+      }
     },
     AssignmentExpression(path) {
       markWrite(path.get("left"));
@@ -866,7 +1188,9 @@ export function collectClosureAccessKeys(cfg, keyFor) {
       markWrite(path.get("left"));
     },
     UnaryExpression(path) {
-      if (path.node.operator === "delete") markWrite(path.get("argument"));
+      if (path.node.operator === "delete") {
+        markWrite(path.get("argument"));
+      }
     },
   });
 

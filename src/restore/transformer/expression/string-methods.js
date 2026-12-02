@@ -8,7 +8,10 @@ const STRING_METHODS = new Map();
 
 for (const name of PURE_STRING_METHOD_NAMES) {
   const method = String.prototype[name];
-  if (typeof method === "function") STRING_METHODS.set(name, method);
+
+  if (typeof method === "function") {
+    STRING_METHODS.set(name, method);
+  }
 }
 
 export function isPureStringMethod(name) {
@@ -26,11 +29,18 @@ export function isPureStringMethod(name) {
  */
 export function callPureStringMethod(name, receiver, args) {
   const method = STRING_METHODS.get(name);
-  if (!method || typeof receiver !== "string") return { ok: false };
+
+  if (!method || typeof receiver !== "string") {
+    return { ok: false };
+  }
 
   try {
     const value = method.apply(receiver, args);
-    if (typeof value === "string" && value.length > MAX_RESULT_LENGTH) return { ok: false };
+
+    if (typeof value === "string" && value.length > MAX_RESULT_LENGTH) {
+      return { ok: false };
+    }
+
     return { ok: true, value };
   } catch {
     return { ok: false };

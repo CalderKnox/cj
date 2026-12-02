@@ -54,6 +54,7 @@ import { executeSymbolically } from "./symbolic.js";
  */
 export function executeConcolically(cfg, options = {}) {
   const inputs = normalizeConcolicInputs(options.inputs);
+
   if (!inputs) {
     return {
       available: false,
@@ -73,7 +74,11 @@ export function executeConcolically(cfg, options = {}) {
     seed: inputs,
     includeObservations: false,
   });
-  const feasible = result.paths.filter((path) => path.feasibility !== "infeasible");
+
+  const feasible = result.paths.filter(
+    (path) => path.feasibility !== "infeasible"
+  );
+
   // 只有单条可行路径时，“具体执行轨迹”才有确定含义；否则说明仍有未建模的
   // 未知量（调用、动态成员、预算截断），此时不把它当作逐节点证据。
   const single = feasible.length === 1 ? feasible[0] : null;
@@ -83,14 +88,14 @@ export function executeConcolically(cfg, options = {}) {
     inputs,
     paths: result.paths.map((path) => ({
       id: path.id,
-      nodes: path.nodes.slice(),
+      nodes: [...path.nodes],
       branches: (path.branches ?? []).map((branch) => ({ ...branch })),
       feasibility: path.feasibility,
       termination: path.termination,
     })),
     feasiblePaths: feasible.length,
     branches: single ? single.branches.map((branch) => ({ ...branch })) : null,
-    nodes: single ? single.nodes.slice() : null,
+    nodes: single ? [...single.nodes] : null,
     complete: result.complete && single != null,
     truncated: result.truncated,
     limitations: [...result.limitations],
@@ -104,14 +109,26 @@ export function executeConcolically(cfg, options = {}) {
  * @returns {ConcolicInputs | null}
  */
 export function normalizeConcolicInputs(value) {
-  if (Array.isArray(value)) return { args: value.slice(), globals: {} };
-  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    return { args: [...value], globals: {} };
+  }
 
-  const args = Array.isArray(value.args) ? value.args.slice() : [];
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const args = Array.isArray(value.args) ? [...value.args] : [];
+
   const globals =
-    value.globals && typeof value.globals === "object" && !Array.isArray(value.globals)
+    value.globals &&
+    typeof value.globals === "object" &&
+    !Array.isArray(value.globals)
       ? { ...value.globals }
       : {};
-  if (args.length === 0 && Object.keys(globals).length === 0) return null;
+
+  if (args.length === 0 && Object.keys(globals).length === 0) {
+    return null;
+  }
+
   return { args, globals };
 }

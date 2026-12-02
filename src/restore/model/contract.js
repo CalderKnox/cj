@@ -16,7 +16,9 @@ import { hashJson } from "../../engine/hash.js";
  */
 export function buildContract(ast) {
   return {
-    directives: ast.program.directives.map((directive) => directive.value.value),
+    directives: ast.program.directives.map(
+      (directive) => directive.value.value
+    ),
     moduleLinkage: collectModuleLinkage(ast.program.body),
     programBindings: collectProgramBindings(ast.program.body),
   };
@@ -95,11 +97,14 @@ function collectModuleLinkage(body) {
         type: "export-named",
         source: node.source ? node.source.value : null,
         exportKind: node.exportKind ?? "value",
-        declaration: node.declaration ? declarationNames(node.declaration) : null,
+        declaration: node.declaration
+          ? declarationNames(node.declaration)
+          : null,
         specifiers: node.specifiers.map((specifier) => ({
           kind: specifier.type,
           local: specifier.local?.name ?? null,
-          exported: specifier.exported?.name ?? specifier.exported?.value ?? null,
+          exported:
+            specifier.exported?.name ?? specifier.exported?.value ?? null,
         })),
       });
       continue;
@@ -128,11 +133,17 @@ function collectModuleLinkage(body) {
 
 function describeSpecifier(specifier) {
   if (t.isImportDefaultSpecifier(specifier)) {
-    return { kind: "default", local: specifier.local.name, imported: "default" };
+    return {
+      kind: "default",
+      local: specifier.local.name,
+      imported: "default",
+    };
   }
+
   if (t.isImportNamespaceSpecifier(specifier)) {
     return { kind: "namespace", local: specifier.local.name, imported: "*" };
   }
+
   return {
     kind: "named",
     local: specifier.local.name,
@@ -146,25 +157,43 @@ function collectProgramBindings(body) {
 
   for (const node of body) {
     if (t.isVariableDeclaration(node)) {
-      for (const name of Object.keys(t.getBindingIdentifiers(node))) names.add(name);
+      for (const name of Object.keys(t.getBindingIdentifiers(node))) {
+        names.add(name);
+      }
+
       continue;
     }
+
     if (t.isFunctionDeclaration(node) || t.isClassDeclaration(node)) {
-      if (node.id) names.add(node.id.name);
+      if (node.id) {
+        names.add(node.id.name);
+      }
+
       continue;
     }
+
     if (t.isImportDeclaration(node)) {
-      for (const specifier of node.specifiers) names.add(specifier.local.name);
+      for (const specifier of node.specifiers) {
+        names.add(specifier.local.name);
+      }
+
       continue;
     }
+
     if (t.isExportNamedDeclaration(node) && node.declaration) {
-      for (const name of declarationNames(node.declaration)) names.add(name);
+      for (const name of declarationNames(node.declaration)) {
+        names.add(name);
+      }
+
       continue;
     }
+
     if (t.isExportDefaultDeclaration(node)) {
-      const declaration = node.declaration;
+      const { declaration } = node;
+
       if (
-        (t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) &&
+        (t.isFunctionDeclaration(declaration) ||
+          t.isClassDeclaration(declaration)) &&
         declaration.id
       ) {
         names.add(declaration.id.name);
@@ -179,6 +208,10 @@ function declarationNames(declaration) {
   if (t.isVariableDeclaration(declaration)) {
     return Object.keys(t.getBindingIdentifiers(declaration)).sort();
   }
-  if (declaration.id) return [declaration.id.name];
+
+  if (declaration.id) {
+    return [declaration.id.name];
+  }
+
   return [];
 }

@@ -1,15 +1,22 @@
-import { buildProgramCFG } from "../../analysis/cfg.js";
-import { createBindingTable, extractReferences } from "../../analysis/references.js";
-import { buildDataFlow } from "../../analysis/dataflow.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
 } from "../../analysis/abstract-interpretation.js";
-import { executeSymbolically } from "../../analysis/symbolic.js";
+import { buildProgramCFG } from "../../analysis/cfg.js";
 import { crossValidateBranches } from "../../analysis/cross-validate.js";
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { buildDataFlow } from "../../analysis/dataflow.js";
+import {
+  createBindingTable,
+  extractReferences,
+} from "../../analysis/references.js";
+import { executeSymbolically } from "../../analysis/symbolic.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
-import { applyBinaryOperator, applyUnaryOperator, evaluateConstant } from "./evaluator.js";
+import {
+  applyBinaryOperator,
+  applyUnaryOperator,
+  evaluateConstant,
+} from "./evaluator.js";
 
 /**
  * 混合数据流驱动的解码实参 / 被调解析。
@@ -30,7 +37,12 @@ import { applyBinaryOperator, applyUnaryOperator, evaluateConstant } from "./eva
 
 const MAX_EXPRESSION_DEPTH = 6;
 const MAX_ALIAS_DEPTH = 4;
-const SYMBOLIC_BUDGETS = Object.freeze({ maxPaths: 32, maxSteps: 2000, maxLoopIterations: 2 });
+
+const SYMBOLIC_BUDGETS = Object.freeze({
+  maxPaths: 32,
+  maxSteps: 2000,
+  maxLoopIterations: 2,
+});
 
 export { MAX_ALIAS_DEPTH };
 
@@ -45,12 +57,15 @@ export { MAX_ALIAS_DEPTH };
  * @returns {object | null}
  */
 export function createHybridAnalysis(programPath) {
-  if (!programPath?.isProgram?.()) return null;
+  if (!programPath?.isProgram?.()) {
+    return null;
+  }
 
   try {
     // Program.exit 可能跟在结构 pass 之后；先刷新绑定信息，避免使用
     // 已被替换节点的陈旧 scope。
     programPath.scope.crawl();
+
     return createAnalyzer(programPath);
   } catch {
     return null;
@@ -75,8 +90,10 @@ function createAnalyzer(programPath) {
     program: context.program,
     resolveConstant: (path) => resolveConstant(context, path),
     provesBindingValue: (path) => provesBindingValue(context, path),
-    hasObjectMutation: (binding) => context.hazards.written.has(hazardKey(binding)),
-    hasObjectEscape: (binding) => context.hazards.escaped.has(hazardKey(binding)),
+    hasObjectMutation: (binding) =>
+      context.hazards.written.has(hazardKey(binding)),
+    hasObjectEscape: (binding) =>
+      context.hazards.escaped.has(hazardKey(binding)),
     abstractIsReference: (path) => abstractIsReference(context, path),
     symbolicReachable: (path) => symbolicReachable(context, path),
     cfgFor: context.cfgFor,
@@ -102,14 +119,23 @@ function hazardKey(binding) {
 
 function cfgFor(program, path) {
   let current = path;
+
   while (current) {
-    if (current.isProgram?.()) return program.program;
+    if (current.isProgram?.()) {
+      return program.program;
+    }
+
     if (current.isFunction?.()) {
       const cfg = program.functionByNode.get(current.node);
-      if (cfg) return cfg;
+
+      if (cfg) {
+        return cfg;
+      }
     }
+
     current = current.parentPath;
   }
+
   return program.program;
 }
 
@@ -122,7 +148,10 @@ function cfgFor(program, path) {
  */
 function scanClassEffects(cfg) {
   const root = cfg.path;
-  if (!root?.node) return Number.POSITIVE_INFINITY;
+
+  if (!root?.node) {
+    return Number.POSITIVE_INFINITY;
+  }
 
   let start = Number.POSITIVE_INFINITY;
   root.traverse({
@@ -134,12 +163,16 @@ function scanClassEffects(cfg) {
       path.skip();
     },
   });
+
   return start;
 }
 
 function bundleFor(context, cfg) {
   const cached = context.bundles.get(cfg.id);
-  if (cached) return cached;
+
+  if (cached) {
+    return cached;
+  }
 
   const bundle = {
     cfg,
@@ -155,6 +188,7 @@ function bundleFor(context, cfg) {
     classEffectStart: Number.POSITIVE_INFINITY,
     unavailable: false,
   };
+
   context.bundles.set(cfg.id, bundle);
 
   try {
@@ -162,27 +196,42 @@ function bundleFor(context, cfg) {
     bundle.dataflow = buildDataFlow(cfg, { references });
     bundle.abstract = runAbstractInterpretation(cfg, { table: context.table });
     bundle.byId = new Map(
-      bundle.dataflow.definitions.map((definition) => [definition.id, definition]),
+      bundle.dataflow.definitions.map((definition) => [
+        definition.id,
+        definition,
+      ])
     );
     bundle.byAst = new Map();
+
     for (const node of cfg.nodes) {
-      if (node.node && !bundle.byAst.has(node.node)) bundle.byAst.set(node.node, node);
+      if (node.node && !bundle.byAst.has(node.node)) {
+        bundle.byAst.set(node.node, node);
+      }
     }
+
     bundle.readByAst = new Map();
+
     for (const read of bundle.dataflow.references.reads) {
-      if (read.node && !bundle.readByAst.has(read.node)) bundle.readByAst.set(read.node, read);
+      if (read.node && !bundle.readByAst.has(read.node)) {
+        bundle.readByAst.set(read.node, read);
+      }
     }
+
     // 同一 CFG 节点内（重复声明 / 序列表达式 / 多声明符）存在定义时，
     // 该节点的 before state 不再是读取点的值。
     bundle.definitionNodesByKey = new Map();
+
     for (const definition of bundle.dataflow.definitions) {
       let nodes = bundle.definitionNodesByKey.get(definition.bindingKey);
+
       if (!nodes) {
         nodes = new Set();
         bundle.definitionNodesByKey.set(definition.bindingKey, nodes);
       }
+
       nodes.add(definition.nodeId);
     }
+
     bundle.classEffectStart = scanClassEffects(cfg);
   } catch {
     bundle.unavailable = true;
@@ -192,8 +241,13 @@ function bundleFor(context, cfg) {
 }
 
 function ensureSymbolic(bundle) {
-  if (bundle.unavailable) return null;
-  if (bundle.symbolic) return bundle.symbolic;
+  if (bundle.unavailable) {
+    return null;
+  }
+
+  if (bundle.symbolic) {
+    return bundle.symbolic;
+  }
 
   try {
     bundle.symbolic = executeSymbolically(bundle.cfg, {
@@ -203,31 +257,45 @@ function ensureSymbolic(bundle) {
   } catch {
     bundle.symbolic = { unavailable: true, paths: [], truncated: true };
   }
+
   return bundle.symbolic;
 }
 
 function crossValidation(bundle) {
-  if (bundle.cross) return bundle.cross;
-  const symbolic = ensureSymbolic(bundle);
-  if (!symbolic || bundle.abstract?.converged === false) {
-    bundle.cross = { disagreements: [{ code: "layer-disagreement" }] };
+  if (bundle.cross) {
     return bundle.cross;
   }
+
+  const symbolic = ensureSymbolic(bundle);
+
+  if (!symbolic || bundle.abstract?.converged === false) {
+    bundle.cross = { disagreements: [{ code: "layer-disagreement" }] };
+
+    return bundle.cross;
+  }
+
   bundle.cross = crossValidateBranches(
     [bundle.cfg],
     new Map([[bundle.cfg.id, bundle.abstract]]),
-    new Map([[bundle.cfg.id, symbolic]]),
+    new Map([[bundle.cfg.id, symbolic]])
   );
+
   return bundle.cross;
 }
 
 function cfgNodeFor(bundle, path) {
   let current = path;
+
   while (current) {
     const node = bundle.byAst?.get(current.node);
-    if (node) return node;
+
+    if (node) {
+      return node;
+    }
+
     current = current.parentPath;
   }
+
   return null;
 }
 
@@ -239,15 +307,27 @@ function cfgNodeFor(bundle, path) {
  * 读取点的唯一到达定义。返回 `{ definition, reference }` 或 null。
  */
 function uniqueDefinition(bundle, readPath) {
-  if (bundle.unavailable) return null;
-  if (bundle.dataflow.reachingDefinitions.converged === false) return null;
+  if (bundle.unavailable) {
+    return null;
+  }
+
+  if (bundle.dataflow.reachingDefinitions.converged === false) {
+    return null;
+  }
 
   const reference = bundle.readByAst?.get(readPath.node);
-  if (!reference) return null;
+
+  if (!reference) {
+    return null;
+  }
 
   // 同一语句内可能先写后读（序列表达式 / 重复 `var` 声明 / 多声明符）。
   // 此时到达定义是语句前的 may 状态，不能代表读取点的值，整条语句放弃。
-  if (bundle.definitionNodesByKey?.get(reference.bindingKey)?.has(reference.nodeId)) {
+  if (
+    bundle.definitionNodesByKey
+      ?.get(reference.bindingKey)
+      ?.has(reference.nodeId)
+  ) {
     return null;
   }
 
@@ -255,46 +335,83 @@ function uniqueDefinition(bundle, readPath) {
   // 声明点执行用户代码并改写外层绑定，而 CFG 与数据流不建模这些写入。
   // 读取点之后若出现过 class，则整段读取点放弃（保守）。
   if (bundle.classEffectStart !== Number.POSITIVE_INFINITY) {
-    if (readPath.node.start == null || readPath.node.start >= bundle.classEffectStart) {
+    if (
+      readPath.node.start == null ||
+      readPath.node.start >= bundle.classEffectStart
+    ) {
       return null;
     }
   }
 
-  const state = bundle.dataflow.reachingDefinitions.inStates.get(reference.nodeId);
-  if (!state) return null;
+  const state = bundle.dataflow.reachingDefinitions.inStates.get(
+    reference.nodeId
+  );
 
-  const reaching = [];
-  for (const id of state) {
-    const definition = bundle.byId.get(id);
-    if (definition && definition.bindingKey === reference.bindingKey) reaching.push(definition);
+  if (!state) {
+    return null;
   }
 
-  if (reaching.length !== 1) return null;
+  const reaching = [];
+
+  for (const id of state) {
+    const definition = bundle.byId.get(id);
+
+    if (definition && definition.bindingKey === reference.bindingKey) {
+      reaching.push(definition);
+    }
+  }
+
+  if (reaching.length !== 1) {
+    return null;
+  }
+
   return { definition: reaching[0], reference };
 }
 
 function definitionMatchesPath(bundle, definition, path) {
   const node = cfgNodeFor(bundle, path);
+
   return node != null && node.id === definition.nodeId;
 }
 
 /** 读取点的绑定值只能来自声明的初始化器。 */
 function provesDeclaration(context, readPath) {
   const binding = readPath.scope.getBinding(readPath.node.name);
-  if (!binding || context.captured.has(binding)) return null;
-  if (!binding.path?.isVariableDeclarator()) return null;
-  if (!binding.path.get("init")?.node) return null;
+
+  if (!binding || context.captured.has(binding)) {
+    return null;
+  }
+
+  if (!binding.path?.isVariableDeclarator()) {
+    return null;
+  }
+
+  if (!binding.path.get("init")?.node) {
+    return null;
+  }
 
   const bundle = context.bundleFor(context.cfgFor(readPath));
-  if (bundle.unavailable) return null;
+
+  if (bundle.unavailable) {
+    return null;
+  }
 
   // 不要求 `binding.constant`：唯一到达定义已经证明该读取点在所有路径上
   // 都来自这个声明；声明之后的写入可能根本不到达这里（例如读取发生在
   // 赋值之前）。
   const proof = uniqueDefinition(bundle, readPath);
-  if (!proof) return null;
-  if (proof.definition.kind !== "declaration") return null;
-  if (!definitionMatchesPath(bundle, proof.definition, binding.path)) return null;
+
+  if (!proof) {
+    return null;
+  }
+
+  if (proof.definition.kind !== "declaration") {
+    return null;
+  }
+
+  if (!definitionMatchesPath(bundle, proof.definition, binding.path)) {
+    return null;
+  }
 
   return { binding, bundle, proof, initPath: binding.path.get("init") };
 }
@@ -302,24 +419,56 @@ function provesDeclaration(context, readPath) {
 /** 读取点的绑定值只能来自唯一一次 `=` 赋值。 */
 function provesAssignment(context, readPath) {
   const binding = readPath.scope.getBinding(readPath.node.name);
-  if (!binding || context.captured.has(binding)) return null;
+
+  if (!binding || context.captured.has(binding)) {
+    return null;
+  }
+
   const violations = binding.constantViolations ?? [];
-  if (violations.length !== 1) return null;
+
+  if (violations.length !== 1) {
+    return null;
+  }
 
   const violation = violations[0];
-  if (!violation.isAssignmentExpression() || violation.node.operator !== "=") return null;
+
+  if (!violation.isAssignmentExpression() || violation.node.operator !== "=") {
+    return null;
+  }
+
   const left = violation.get("left");
-  if (!left?.isIdentifier?.()) return null;
-  if (left.scope.getBinding(left.node.name) !== binding) return null;
-  if (!violation.get("right")?.node) return null;
+
+  if (!left?.isIdentifier?.()) {
+    return null;
+  }
+
+  if (left.scope.getBinding(left.node.name) !== binding) {
+    return null;
+  }
+
+  if (!violation.get("right")?.node) {
+    return null;
+  }
 
   const bundle = context.bundleFor(context.cfgFor(readPath));
-  if (bundle.unavailable) return null;
+
+  if (bundle.unavailable) {
+    return null;
+  }
 
   const proof = uniqueDefinition(bundle, readPath);
-  if (!proof) return null;
-  if (proof.definition.kind !== "assignment") return null;
-  if (!definitionMatchesPath(bundle, proof.definition, violation)) return null;
+
+  if (!proof) {
+    return null;
+  }
+
+  if (proof.definition.kind !== "assignment") {
+    return null;
+  }
+
+  if (!definitionMatchesPath(bundle, proof.definition, violation)) {
+    return null;
+  }
 
   return { binding, bundle, proof, valuePath: violation.get("right") };
 }
@@ -327,39 +476,59 @@ function provesAssignment(context, readPath) {
 function resolveKeyFor(path, table) {
   return (identifier) => {
     const binding = path.scope.getBinding(identifier.name);
+
     return binding ? table.keyOf(binding, identifier.name) : null;
   };
 }
 
 function abstractStateAt(bundle, path) {
-  if (bundle.unavailable || bundle.abstract?.converged === false) return null;
-  if (hasHazard(bundle.abstract)) return null;
+  if (bundle.unavailable || bundle.abstract?.converged === false) {
+    return null;
+  }
+
+  if (hasHazard(bundle.abstract)) {
+    return null;
+  }
 
   const node = cfgNodeFor(bundle, path);
-  if (!node) return null;
+
+  if (!node) {
+    return null;
+  }
+
   return bundle.abstract.states.get(node.id)?.before ?? null;
 }
 
 /** 抽象解释：读取点所在 CFG 节点的 before state 必须给出同一常量。 */
 function abstractAgrees(context, bundle, path, value) {
   const state = abstractStateAt(bundle, path);
-  if (!state) return false;
+
+  if (!state) {
+    return false;
+  }
 
   const abstractValue = evaluateAbstract(path.node, state, {
     resolveKey: resolveKeyFor(path, context.table),
   });
-  return abstractValue?.kind === "constant" && Object.is(abstractValue.value, value);
+
+  return (
+    abstractValue?.kind === "constant" && Object.is(abstractValue.value, value)
+  );
 }
 
 /** 抽象解释：读取点的值必须是对象 / 数组一类的引用值。 */
 function abstractIsReference(context, path) {
   const bundle = context.bundleFor(context.cfgFor(path));
   const state = abstractStateAt(bundle, path);
-  if (!state) return false;
+
+  if (!state) {
+    return false;
+  }
 
   const abstractValue = evaluateAbstract(path.node, state, {
     resolveKey: resolveKeyFor(path, context.table),
   });
+
   return abstractValue?.kind === "object";
 }
 
@@ -367,15 +536,24 @@ function abstractIsReference(context, path) {
 function symbolicReachable(context, path) {
   const bundle = context.bundleFor(context.cfgFor(path));
   const symbolic = ensureSymbolic(bundle);
-  if (!symbolic || symbolic.unavailable || symbolic.truncated) return false;
 
-  if ((crossValidation(bundle).disagreements ?? []).length > 0) return false;
+  if (!symbolic || symbolic.unavailable || symbolic.truncated) {
+    return false;
+  }
+
+  if ((crossValidation(bundle).disagreements ?? []).length > 0) {
+    return false;
+  }
 
   const node = cfgNodeFor(bundle, path);
-  if (!node) return false;
+
+  if (!node) {
+    return false;
+  }
 
   return symbolic.paths.some(
-    (candidate) => candidate.feasibility === "feasible" && candidate.nodes.includes(node.id),
+    (candidate) =>
+      candidate.feasibility === "feasible" && candidate.nodes.includes(node.id)
   );
 }
 
@@ -384,8 +562,14 @@ function symbolicReachable(context, path) {
  * 对象本身）。只做数据流证明，不要求值域是常量。
  */
 function provesBindingValue(context, readPath) {
-  if (!readPath?.isIdentifier?.()) return false;
-  return provesDeclaration(context, readPath) != null && symbolicReachable(context, readPath);
+  if (!readPath?.isIdentifier?.()) {
+    return false;
+  }
+
+  return (
+    provesDeclaration(context, readPath) != null &&
+    symbolicReachable(context, readPath)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -393,20 +577,40 @@ function provesBindingValue(context, readPath) {
 // ---------------------------------------------------------------------------
 
 function resolveConstant(context, path, depth = 0, seen = new Set()) {
-  if (!path?.node || depth > MAX_EXPRESSION_DEPTH) return null;
+  if (!path?.node || depth > MAX_EXPRESSION_DEPTH) {
+    return null;
+  }
 
   const folded = evaluateConstant(path.node);
-  if (folded.ok) return { value: folded.value, layers: ["syntax"] };
 
-  if (path.isIdentifier()) return resolveIdentifier(context, path, depth, seen);
+  if (folded.ok) {
+    return { value: folded.value, layers: ["syntax"] };
+  }
+
+  if (path.isIdentifier()) {
+    return resolveIdentifier(context, path, depth, seen);
+  }
+
   if (path.isParenthesizedExpression()) {
     return resolveConstant(context, path.get("expression"), depth + 1, seen);
   }
 
   if (path.isUnaryExpression()) {
-    if (!path.node.operator || path.node.operator === "delete") return null;
-    const argument = resolveConstant(context, path.get("argument"), depth + 1, seen);
-    if (!argument) return null;
+    if (!path.node.operator || path.node.operator === "delete") {
+      return null;
+    }
+
+    const argument = resolveConstant(
+      context,
+      path.get("argument"),
+      depth + 1,
+      seen
+    );
+
+    if (!argument) {
+      return null;
+    }
+
     try {
       return {
         value: applyUnaryOperator(path.node.operator, argument.value),
@@ -420,7 +624,11 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
   if (path.isBinaryExpression()) {
     const left = resolveConstant(context, path.get("left"), depth + 1, seen);
     const right = resolveConstant(context, path.get("right"), depth + 1, seen);
-    if (!left || !right) return null;
+
+    if (!left || !right) {
+      return null;
+    }
+
     try {
       return {
         value: applyBinaryOperator(path.node.operator, left.value, right.value),
@@ -431,93 +639,177 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
     }
   }
 
-  if (path.isLogicalExpression()) return resolveLogical(context, path, depth, seen);
-  if (path.isConditionalExpression()) return resolveConditional(context, path, depth, seen);
-  if (path.isSequenceExpression()) return resolveSequence(context, path, depth, seen);
-  if (path.isTemplateLiteral()) return resolveTemplate(context, path, depth, seen);
+  if (path.isLogicalExpression()) {
+    return resolveLogical(context, path, depth, seen);
+  }
+
+  if (path.isConditionalExpression()) {
+    return resolveConditional(context, path, depth, seen);
+  }
+
+  if (path.isSequenceExpression()) {
+    return resolveSequence(context, path, depth, seen);
+  }
+
+  if (path.isTemplateLiteral()) {
+    return resolveTemplate(context, path, depth, seen);
+  }
 
   return null;
 }
 
 function resolveLogical(context, path, depth, seen) {
   const left = resolveConstant(context, path.get("left"), depth + 1, seen);
-  if (!left) return null;
+
+  if (!left) {
+    return null;
+  }
+
   if (path.node.operator === "&&") {
-    return left.value ? resolveConstant(context, path.get("right"), depth + 1, seen) : left;
+    return left.value
+      ? resolveConstant(context, path.get("right"), depth + 1, seen)
+      : left;
   }
+
   if (path.node.operator === "||") {
-    return left.value ? left : resolveConstant(context, path.get("right"), depth + 1, seen);
+    return left.value
+      ? left
+      : resolveConstant(context, path.get("right"), depth + 1, seen);
   }
+
   if (path.node.operator === "??") {
     return left.value !== null && left.value !== undefined
       ? left
       : resolveConstant(context, path.get("right"), depth + 1, seen);
   }
+
   return null;
 }
 
 function resolveConditional(context, path, depth, seen) {
   const test = resolveConstant(context, path.get("test"), depth + 1, seen);
-  if (!test) return null;
+
+  if (!test) {
+    return null;
+  }
+
   return resolveConstant(
     context,
     test.value ? path.get("consequent") : path.get("alternate"),
     depth + 1,
-    seen,
+    seen
   );
 }
 
 function resolveSequence(context, path, depth, seen) {
   let result = null;
+
   for (const expression of path.get("expressions")) {
     result = resolveConstant(context, expression, depth + 1, seen);
-    if (!result) return null;
+
+    if (!result) {
+      return null;
+    }
   }
+
   return result;
 }
 
 function resolveTemplate(context, path, depth, seen) {
-  const quasis = path.node.quasis;
+  const { quasis } = path.node;
   const expressions = path.get("expressions");
   let value = "";
   const layers = [];
+
   for (let index = 0; index < quasis.length; index++) {
-    const cooked = quasis[index].value.cooked;
-    if (cooked == null) return null;
+    const { cooked } = quasis[index].value;
+
+    if (cooked == null) {
+      return null;
+    }
+
     value += cooked;
+
     if (index < expressions.length) {
-      const expression = resolveConstant(context, expressions[index], depth + 1, seen);
-      if (!expression) return null;
+      const expression = resolveConstant(
+        context,
+        expressions[index],
+        depth + 1,
+        seen
+      );
+
+      if (!expression) {
+        return null;
+      }
+
       layers.push(...expression.layers);
       value += String(expression.value);
     }
   }
+
   return { value, layers: [...layers, "syntax"] };
 }
 
 function resolveIdentifier(context, path, depth, seen) {
   const binding = path.scope.getBinding(path.node.name);
-  if (!binding || seen.has(binding)) return null;
+
+  if (!binding || seen.has(binding)) {
+    return null;
+  }
 
   const next = new Set(seen);
   next.add(binding);
 
   const declaration = provesDeclaration(context, path);
+
   if (declaration) {
-    const resolved = resolveConstant(context, declaration.initPath, depth + 1, next);
-    if (!resolved) return null;
-    if (!abstractAgrees(context, declaration.bundle, path, resolved.value)) return null;
-    if (!symbolicReachable(context, path)) return null;
+    const resolved = resolveConstant(
+      context,
+      declaration.initPath,
+      depth + 1,
+      next
+    );
+
+    if (!resolved) {
+      return null;
+    }
+
+    if (!abstractAgrees(context, declaration.bundle, path, resolved.value)) {
+      return null;
+    }
+
+    if (!symbolicReachable(context, path)) {
+      return null;
+    }
+
     return toResult(resolved, ["dataflow", "abstract", "symbolic"]);
   }
 
   const assignment = provesAssignment(context, path);
-  if (!assignment) return null;
 
-  const resolved = resolveConstant(context, assignment.valuePath, depth + 1, next);
-  if (!resolved) return null;
-  if (!abstractAgrees(context, assignment.bundle, path, resolved.value)) return null;
-  if (!symbolicReachable(context, path)) return null;
+  if (!assignment) {
+    return null;
+  }
+
+  const resolved = resolveConstant(
+    context,
+    assignment.valuePath,
+    depth + 1,
+    next
+  );
+
+  if (!resolved) {
+    return null;
+  }
+
+  if (!abstractAgrees(context, assignment.bundle, path, resolved.value)) {
+    return null;
+  }
+
+  if (!symbolicReachable(context, path)) {
+    return null;
+  }
+
   return toResult(resolved, ["dataflow", "abstract", "symbolic"]);
 }
 
@@ -527,7 +819,8 @@ function toResult(resolved, layers) {
 
 function hasHazard(abstract) {
   return (abstract?.limitations ?? []).some(
-    (limitation) => limitation.code === "direct-eval" || limitation.code === "with-statement",
+    (limitation) =>
+      limitation.code === "direct-eval" || limitation.code === "with-statement"
   );
 }
 
@@ -557,26 +850,36 @@ function scanObjectHazards(programPath) {
   const escaped = new Set();
 
   const bindingOf = (path) => {
-    if (!path?.isIdentifier?.()) return null;
+    if (!path?.isIdentifier?.()) {
+      return null;
+    }
+
     return path.scope.getBinding(path.node.name) ?? null;
   };
 
   const mark = (set, path) => {
     const binding = bindingOf(path);
-    if (binding) set.add(hazardKey(binding));
+
+    if (binding) {
+      set.add(hazardKey(binding));
+    }
   };
 
   const markMemberRoot = (path) => {
     let current = path;
+
     while (current?.isMemberExpression?.()) {
       current = current.get("object");
     }
+
     mark(written, current);
     mark(escaped, current);
   };
 
   const markValueAlias = (path) => {
-    if (path?.isIdentifier?.()) mark(escaped, path);
+    if (path?.isIdentifier?.()) {
+      mark(escaped, path);
+    }
   };
 
   programPath.traverse({
@@ -584,11 +887,14 @@ function scanObjectHazards(programPath) {
       // 只有“被调对象的根部”是安全引用：`T.a(...)` / `A[0](...)` 直接
       // 读取解码函数，不会把常量池对象本身交给外部。其余引用（对象 / 数组
       // 字面量、spread、实参、return、赋值）都可能产生可写别名。
-      if (!isCalleeObjectRoot(path)) mark(escaped, path);
+      if (!isCalleeObjectRoot(path)) {
+        mark(escaped, path);
+      }
     },
     AssignmentExpression(path) {
       const left = path.get("left");
       const right = path.get("right");
+
       if (left.isMemberExpression()) {
         markMemberRoot(left);
         markValueAlias(right);
@@ -597,10 +903,15 @@ function scanObjectHazards(programPath) {
       }
     },
     UpdateExpression(path) {
-      if (path.get("argument").isMemberExpression()) markMemberRoot(path.get("argument"));
+      if (path.get("argument").isMemberExpression()) {
+        markMemberRoot(path.get("argument"));
+      }
     },
     UnaryExpression(path) {
-      if (path.node.operator === "delete" && path.get("argument").isMemberExpression()) {
+      if (
+        path.node.operator === "delete" &&
+        path.get("argument").isMemberExpression()
+      ) {
         markMemberRoot(path.get("argument"));
       }
     },
@@ -611,12 +922,17 @@ function scanObjectHazards(programPath) {
       markValueAlias(path.get("argument"));
     },
     CallExpression(path) {
-      for (const argument of path.get("arguments")) markValueAlias(argument);
+      for (const argument of path.get("arguments")) {
+        markValueAlias(argument);
+      }
+
       markMutatingReceiver(path, written);
       scanReflectiveMutator(path, written);
     },
     NewExpression(path) {
-      for (const argument of path.get("arguments")) markValueAlias(argument);
+      for (const argument of path.get("arguments")) {
+        markValueAlias(argument);
+      }
     },
   });
 
@@ -643,64 +959,127 @@ const MUTATING_RECEIVER_METHODS = new Set([
 ]);
 
 function markMutatingReceiver(path, written) {
-  const callee = path.node.callee;
-  if (callee?.type !== "MemberExpression") return;
+  const { callee } = path.node;
+
+  if (callee?.type !== "MemberExpression") {
+    return;
+  }
 
   const method = staticMemberName(callee);
-  if (method == null || !MUTATING_RECEIVER_METHODS.has(method)) return;
+
+  if (method == null || !MUTATING_RECEIVER_METHODS.has(method)) {
+    return;
+  }
 
   const binding = bindingOfMemberRoot(callee.object, path.scope);
-  if (binding) written.add(hazardKey(binding));
+
+  if (binding) {
+    written.add(hazardKey(binding));
+  }
 }
 
 function bindingOfMemberRoot(node, scope) {
   let current = node;
-  while (current?.type === "MemberExpression" || current?.type === "ParenthesizedExpression") {
-    current = current.type === "ParenthesizedExpression" ? current.expression : current.object;
+
+  while (
+    current?.type === "MemberExpression" ||
+    current?.type === "ParenthesizedExpression"
+  ) {
+    current =
+      current.type === "ParenthesizedExpression"
+        ? current.expression
+        : current.object;
   }
-  if (current?.type !== "Identifier") return null;
+
+  if (current?.type !== "Identifier") {
+    return null;
+  }
+
   return scope.getBinding(current.name) ?? null;
 }
 
 /** 标识符是否是某个调用 / 可选调用被调成员链的根部对象。 */
 function isCalleeObjectRoot(path) {
   let current = path;
+
   while (current.parentPath?.isMemberExpression?.()) {
-    if (current.parentPath.node.object !== current.node) return false;
+    if (current.parentPath.node.object !== current.node) {
+      return false;
+    }
+
     current = current.parentPath;
   }
+
   const parent = current.parentPath;
-  if (!parent) return false;
+
+  if (!parent) {
+    return false;
+  }
+
   if (parent.isCallExpression?.() || parent.isOptionalCallExpression?.()) {
     return parent.node.callee === current.node;
   }
+
   return false;
 }
 
 function staticMemberName(node) {
-  if (node?.type !== "MemberExpression") return null;
-  if (!node.computed) return node.property?.type === "Identifier" ? node.property.name : null;
-  if (node.property?.type === "StringLiteral") return node.property.value;
+  if (node?.type !== "MemberExpression") {
+    return null;
+  }
+
+  if (!node.computed) {
+    return node.property?.type === "Identifier" ? node.property.name : null;
+  }
+
+  if (node.property?.type === "StringLiteral") {
+    return node.property.value;
+  }
+
   return null;
 }
 
 function scanReflectiveMutator(path, written) {
-  const callee = path.node.callee;
-  if (callee?.type !== "MemberExpression" || callee.computed) return;
-  if (callee.object?.type !== "Identifier" || callee.property?.type !== "Identifier") return;
-  if (path.scope.getBinding(callee.object.name)) return;
+  const { callee } = path.node;
+
+  if (callee?.type !== "MemberExpression" || callee.computed) {
+    return;
+  }
+
+  if (
+    callee.object?.type !== "Identifier" ||
+    callee.property?.type !== "Identifier"
+  ) {
+    return;
+  }
+
+  if (path.scope.getBinding(callee.object.name)) {
+    return;
+  }
 
   const mutators =
     callee.object.name === "Object"
-      ? new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"])
+      ? new Set([
+          "assign",
+          "defineProperty",
+          "defineProperties",
+          "setPrototypeOf",
+        ])
       : callee.object.name === "Reflect"
         ? new Set(["set", "defineProperty", "setPrototypeOf"])
         : null;
-  if (!mutators?.has(callee.property.name)) return;
+
+  if (!mutators?.has(callee.property.name)) {
+    return;
+  }
 
   const [target] = path.get("arguments");
+
   if (target?.isIdentifier?.()) {
     const binding = target.scope.getBinding(target.node.name);
-    if (binding) written.add(hazardKey(binding));
+
+    if (binding) {
+      written.add(hazardKey(binding));
+    }
   }
 }

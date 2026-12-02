@@ -42,17 +42,31 @@ const MUTATING_METHODS = new Set([
  */
 export function analyzeSafeLiteralTable(declaratorPath) {
   const declarator = declaratorPath.node;
-  if (!t.isIdentifier(declarator.id)) return null;
 
-  const init = declarator.init;
-  if (!t.isArrayExpression(init) && !t.isObjectExpression(init)) return null;
+  if (!t.isIdentifier(declarator.id)) {
+    return null;
+  }
+
+  const { init } = declarator;
+
+  if (!t.isArrayExpression(init) && !t.isObjectExpression(init)) {
+    return null;
+  }
 
   const binding = declaratorPath.scope.getBinding(declarator.id.name);
-  if (!binding || binding.identifier !== declarator.id) return null;
-  if (!binding.constant) return null;
+
+  if (!binding || binding.identifier !== declarator.id) {
+    return null;
+  }
+
+  if (!binding.constant) {
+    return null;
+  }
 
   for (const reference of binding.referencePaths) {
-    if (!isSafeTableReference(reference)) return null;
+    if (!isSafeTableReference(reference)) {
+      return null;
+    }
   }
 
   return {
@@ -67,7 +81,9 @@ export function analyzeSafeLiteralTable(declaratorPath) {
 
 /** 从 Binding 反查声明并做安全分析。 */
 export function safeLiteralTableForBinding(binding) {
-  if (!binding) return null;
+  if (!binding) {
+    return null;
+  }
 
   let declaratorPath = null;
 
@@ -87,18 +103,35 @@ export function safeLiteralTableForBinding(binding) {
 
 /** 该引用是否只是对表的只读访问，且不可能触发 mutation。 */
 function isSafeTableReference(reference) {
-  if (!reference.node) return false;
+  if (!reference.node) {
+    return false;
+  }
 
   const memberPath = reference.parentPath;
-  if (!memberPath || !memberPath.isMemberExpression()) return false;
-  if (memberPath.node.object !== reference.node) return false;
-  if (!isReadUse(memberPath)) return false;
+
+  if (!memberPath || !memberPath.isMemberExpression()) {
+    return false;
+  }
+
+  if (memberPath.node.object !== reference.node) {
+    return false;
+  }
+
+  if (!isReadUse(memberPath)) {
+    return false;
+  }
 
   const key = getStaticPropertyKey(memberPath.node);
-  if (key != null && MUTATING_METHODS.has(key)) return false;
+
+  if (key != null && MUTATING_METHODS.has(key)) {
+    return false;
+  }
 
   const parent = memberPath.parentPath;
-  if (!parent) return true;
+
+  if (!parent) {
+    return true;
+  }
 
   // table.push(...) / table[0](...) / new table[0]()
   if (

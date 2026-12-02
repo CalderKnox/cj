@@ -40,44 +40,98 @@ export function inlineSimpleFunctions() {
 }
 
 function inlineCall(callPath) {
-  if (isInsideWith(callPath)) return;
+  if (isInsideWith(callPath)) {
+    return;
+  }
 
   const calleePath = callPath.get("callee");
-  if (!calleePath.isIdentifier()) return;
+
+  if (!calleePath.isIdentifier()) {
+    return;
+  }
 
   const resolved = resolveInlineFunction(calleePath);
-  if (!resolved) return;
+
+  if (!resolved) {
+    return;
+  }
 
   const { binding, functionNode, functionPath, params } = resolved;
 
-  if (isInsideWith(functionPath)) return;
-  if (!isBindingInitializedBefore(binding, callPath)) return;
-
-  const returnExpressionPath = getReturnExpressionPath(functionPath, functionNode);
-  if (!returnExpressionPath) return;
-  if (!isPureSmallExpression(returnExpressionPath)) return;
-
-  const paramBindings = new Set();
-  for (const param of params) {
-    const paramBinding = returnExpressionPath.scope.getBinding(param.name);
-    if (paramBinding) paramBindings.add(paramBinding);
+  if (isInsideWith(functionPath)) {
+    return;
   }
 
-  if (!validateFreeReferences(returnExpressionPath, paramBindings, binding, callPath)) {
+  if (!isBindingInitializedBefore(binding, callPath)) {
+    return;
+  }
+
+  const returnExpressionPath = getReturnExpressionPath(
+    functionPath,
+    functionNode
+  );
+
+  if (!returnExpressionPath) {
+    return;
+  }
+
+  if (!isPureSmallExpression(returnExpressionPath)) {
+    return;
+  }
+
+  const paramBindings = new Set();
+
+  for (const param of params) {
+    const paramBinding = returnExpressionPath.scope.getBinding(param.name);
+
+    if (paramBinding) {
+      paramBindings.add(paramBinding);
+    }
+  }
+
+  if (
+    !validateFreeReferences(
+      returnExpressionPath,
+      paramBindings,
+      binding,
+      callPath
+    )
+  ) {
     return;
   }
 
   const argumentNodes = getConstantArgumentNodes(callPath, params);
-  if (!argumentNodes) return;
 
-  const substitutions = new Map(params.map((param, index) => [param.name, argumentNodes[index]]));
+  if (!argumentNodes) {
+    return;
+  }
 
-  const inlined = substituteExpression(returnExpressionPath.node, substitutions);
-  if (!inlined) return;
+  const substitutions = new Map(
+    params.map((param, index) => [param.name, argumentNodes[index]])
+  );
 
-  const replacement = simplifyInlinedExpression(inlined, returnExpressionPath.scope, callPath);
-  if (!replacement) return;
-  if (!canReplaceWithStringLiteral(callPath, replacement)) return;
+  const inlined = substituteExpression(
+    returnExpressionPath.node,
+    substitutions
+  );
+
+  if (!inlined) {
+    return;
+  }
+
+  const replacement = simplifyInlinedExpression(
+    inlined,
+    returnExpressionPath.scope,
+    callPath
+  );
+
+  if (!replacement) {
+    return;
+  }
+
+  if (!canReplaceWithStringLiteral(callPath, replacement)) {
+    return;
+  }
 
   callPath.replaceWith(replacement);
 }

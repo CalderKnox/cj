@@ -49,16 +49,20 @@ export async function cleanBundle(code, options = {}) {
   if (options.strict === false) {
     overrides.push({ option: "strict", requested: false, applied: true });
   }
+
   if (options.verify === false) {
     overrides.push({ option: "verify", requested: false, applied: true });
   }
 
   let replays = MIN_REPLAYS;
+
   if (options.replays !== undefined) {
     const requested = options.replays;
+
     if (Number.isInteger(requested) && requested >= MIN_REPLAYS) {
       replays = requested;
     }
+
     if (requested !== replays) {
       overrides.push({ option: "replays", requested, applied: replays });
     }

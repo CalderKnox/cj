@@ -106,36 +106,59 @@ export function isFalseyKnown(value) {
  * @returns {AbstractValue}
  */
 export function joinValues(left, right) {
-  if (isBottom(left)) return right;
-  if (isBottom(right)) return left;
-  if (isUnknown(left) || isUnknown(right)) return UNKNOWN;
+  if (isBottom(left)) {
+    return right;
+  }
+
+  if (isBottom(right)) {
+    return left;
+  }
+
+  if (isUnknown(left) || isUnknown(right)) {
+    return UNKNOWN;
+  }
 
   if (left.kind === "constant" && right.kind === "constant") {
-    return Object.is(left.value, right.value) ? left : widenConstants(left.value, right.value);
+    return Object.is(left.value, right.value)
+      ? left
+      : widenConstants(left.value, right.value);
   }
 
   if (left.kind === "interval" && right.kind === "interval") {
-    return intervalValue(Math.min(left.min, right.min), Math.max(left.max, right.max));
+    return intervalValue(
+      Math.min(left.min, right.min),
+      Math.max(left.max, right.max)
+    );
   }
 
   if (left.kind === "constant" && typeof left.value === "number") {
     if (right.kind === "interval") {
-      return intervalValue(Math.min(left.value, right.min), Math.max(left.value, right.max));
+      return intervalValue(
+        Math.min(left.value, right.min),
+        Math.max(left.value, right.max)
+      );
     }
   }
 
   if (right.kind === "constant" && typeof right.value === "number") {
     if (left.kind === "interval") {
-      return intervalValue(Math.min(right.value, left.min), Math.max(right.value, left.max));
+      return intervalValue(
+        Math.min(right.value, left.min),
+        Math.max(right.value, left.max)
+      );
     }
   }
 
   if (left.kind === "constant" && typeof left.value === "string") {
-    if (right.kind === "string") return stringPrefixValue(commonPrefix(left.value, right.prefix));
+    if (right.kind === "string") {
+      return stringPrefixValue(commonPrefix(left.value, right.prefix));
+    }
   }
 
   if (right.kind === "constant" && typeof right.value === "string") {
-    if (left.kind === "string") return stringPrefixValue(commonPrefix(right.value, left.prefix));
+    if (left.kind === "string") {
+      return stringPrefixValue(commonPrefix(right.value, left.prefix));
+    }
   }
 
   if (left.kind === "string" && right.kind === "string") {
@@ -143,15 +166,26 @@ export function joinValues(left, right) {
   }
 
   if (left.kind === "object" && right.kind === "object") {
-    if (left.objectKind === right.objectKind && !isSingletonObject(left.objectKind)) return left;
+    if (
+      left.objectKind === right.objectKind &&
+      !isSingletonObject(left.objectKind)
+    ) {
+      return left;
+    }
+
     return UNKNOWN;
   }
 
-  if (left.kind === right.kind && (left.kind === "truthy" || left.kind === "falsy")) {
+  if (
+    left.kind === right.kind &&
+    (left.kind === "truthy" || left.kind === "falsy")
+  ) {
     return left;
   }
 
-  if (left.kind === right.kind && left.kind === "nullish") return NULLISH;
+  if (left.kind === right.kind && left.kind === "nullish") {
+    return NULLISH;
+  }
 
   return UNKNOWN;
 }
@@ -163,20 +197,34 @@ export function joinValues(left, right) {
  * @param {AbstractValue} right
  */
 export function valuesEqual(left, right) {
-  if (left === right) return true;
-  if (!left || !right || left.kind !== right.kind) return false;
+  if (left === right) {
+    return true;
+  }
+
+  if (!left || !right || left.kind !== right.kind) {
+    return false;
+  }
 
   switch (left.kind) {
-    case "constant":
+    case "constant": {
       return Object.is(left.value, right.value);
-    case "interval":
+    }
+
+    case "interval": {
       return left.min === right.min && left.max === right.max;
-    case "string":
+    }
+
+    case "string": {
       return left.prefix === right.prefix;
-    case "object":
+    }
+
+    case "object": {
       return left.objectKind === right.objectKind;
-    default:
+    }
+
+    default: {
       return true;
+    }
   }
 }
 
@@ -187,29 +235,50 @@ export function valuesEqual(left, right) {
  * @returns {"true" | "false" | "unknown"}
  */
 export function abstractTruthiness(value) {
-  if (!value) return "unknown";
+  if (!value) {
+    return "unknown";
+  }
 
   switch (value.kind) {
     case "bottom":
-    case "unknown":
+    case "unknown": {
       return "unknown";
-    case "constant":
+    }
+
+    case "constant": {
       return value.value ? "true" : "false";
-    case "interval":
-      if (value.min > 0 || value.max < 0) return "true";
-      if (value.min === 0 && value.max === 0) return "false";
+    }
+
+    case "interval": {
+      if (value.min > 0 || value.max < 0) {
+        return "true";
+      }
+      if (value.min === 0 && value.max === 0) {
+        return "false";
+      }
       return "unknown";
-    case "string":
+    }
+
+    case "string": {
       return value.prefix.length > 0 ? "true" : "unknown";
-    case "truthy":
+    }
+
+    case "truthy": {
       return "true";
+    }
+
     case "falsy":
-    case "nullish":
+    case "nullish": {
       return "false";
-    case "object":
+    }
+
+    case "object": {
       return "true";
-    default:
+    }
+
+    default: {
       return "unknown";
+    }
   }
 }
 
@@ -220,7 +289,10 @@ export function abstractTruthiness(value) {
  * @returns {{ ok: true, value: unknown } | { ok: false }}
  */
 export function constantOf(value) {
-  if (value?.kind === "constant") return { ok: true, value: value.value };
+  if (value?.kind === "constant") {
+    return { ok: true, value: value.value };
+  }
+
   return { ok: false };
 }
 
@@ -233,18 +305,30 @@ export function constantOf(value) {
  * @returns {AbstractValue | null}
  */
 export function intersectRange(value, min, max) {
-  if (Number.isNaN(min) || Number.isNaN(max)) return UNKNOWN;
-  if (isBottom(value)) return BOTTOM;
-  if (isUnknown(value)) return intervalValue(min, max);
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    return UNKNOWN;
+  }
+
+  if (isBottom(value)) {
+    return BOTTOM;
+  }
+
+  if (isUnknown(value)) {
+    return intervalValue(min, max);
+  }
 
   if (value.kind === "constant" && typeof value.value === "number") {
     return value.value >= min && value.value <= max ? value : null;
   }
 
   if (value.kind === "interval") {
-    if (Number.isNaN(value.min) || Number.isNaN(value.max)) return UNKNOWN;
+    if (Number.isNaN(value.min) || Number.isNaN(value.max)) {
+      return UNKNOWN;
+    }
+
     const nextMin = Math.max(value.min, min);
     const nextMax = Math.min(value.max, max);
+
     return nextMin <= nextMax ? intervalValue(nextMin, nextMax) : null;
   }
 
@@ -315,27 +399,40 @@ export function solveMonotone(options) {
     iterations++;
 
     const neighbors =
-      direction === "forward" ? pred(id).map((edge) => edge.from) : succ(id).map((edge) => edge.to);
+      direction === "forward"
+        ? pred(id).map((edge) => edge.from)
+        : succ(id).map((edge) => edge.to);
+
     const isEntry = neighbors.length === 0;
 
     let incoming;
+
     if (isEntry) {
       incoming = entryState;
     } else {
       // entryState 只属于入口节点；其它节点从后继/前驱 join 开始，避免把
       // 非单位元的入口状态泄漏进每个 join。
       let accumulated = null;
+
       for (const neighbor of neighbors) {
         const neighborState =
-          direction === "forward" ? outStates.get(neighbor) : inStates.get(neighbor);
-        accumulated = accumulated == null ? neighborState : join(accumulated, neighborState);
+          direction === "forward"
+            ? outStates.get(neighbor)
+            : inStates.get(neighbor);
+
+        accumulated =
+          accumulated == null
+            ? neighborState
+            : join(accumulated, neighborState);
       }
+
       incoming = accumulated ?? entryState;
     }
 
     if (direction === "forward") {
       inStates.set(id, incoming);
       const next = transfer(id, incoming);
+
       if (!equal(outStates.get(id), next)) {
         outStates.set(id, next);
         enqueue(direction === "forward" ? succ(id).map((edge) => edge.to) : []);
@@ -343,24 +440,34 @@ export function solveMonotone(options) {
     } else {
       outStates.set(id, incoming);
       const next = transfer(id, incoming);
+
       if (!equal(inStates.get(id), next)) {
         inStates.set(id, next);
-        enqueue(direction === "backward" ? pred(id).map((edge) => edge.from) : []);
+        enqueue(
+          direction === "backward" ? pred(id).map((edge) => edge.from) : []
+        );
       }
     }
   }
 
-  if (!hasPending()) converged = true;
+  if (!hasPending()) {
+    converged = true;
+  }
 
   return { inStates, outStates, iterations, converged };
 
   function hasPending() {
-    return direction === "forward" ? head < worklist.length : worklist.length > 0;
+    return direction === "forward"
+      ? head < worklist.length
+      : worklist.length > 0;
   }
 
   function enqueue(ids) {
     for (const id of ids) {
-      if (queued.has(id)) continue;
+      if (queued.has(id)) {
+        continue;
+      }
+
       queued.add(id);
       worklist.push(id);
     }
@@ -368,7 +475,10 @@ export function solveMonotone(options) {
 }
 
 function asLookup(source) {
-  if (typeof source === "function") return source;
+  if (typeof source === "function") {
+    return source;
+  }
+
   return (id) => source.get(id) ?? [];
 }
 
@@ -376,15 +486,25 @@ function widenConstants(left, right) {
   if (typeof left === "number" && typeof right === "number") {
     return intervalValue(Math.min(left, right), Math.max(left, right));
   }
+
   if (typeof left === "string" && typeof right === "string") {
     return stringPrefixValue(commonPrefix(left, right));
   }
+
   return UNKNOWN;
 }
 
 function commonPrefix(left, right) {
   let index = 0;
-  while (index < left.length && index < right.length && left[index] === right[index]) index++;
+
+  while (
+    index < left.length &&
+    index < right.length &&
+    left[index] === right[index]
+  ) {
+    index++;
+  }
+
   return left.slice(0, index);
 }
 
@@ -399,40 +519,77 @@ function isSingletonObject(objectKind) {
  */
 export function describeValue(value) {
   switch (value?.kind) {
-    case "bottom":
+    case "bottom": {
       return "⊥";
+    }
+
     case "unknown":
-    case undefined:
+    case undefined: {
       return "⊤";
-    case "constant":
+    }
+
+    case "constant": {
       return describeConstant(value.value);
-    case "interval":
+    }
+
+    case "interval": {
       return `[${value.min}, ${value.max}]`;
-    case "string":
+    }
+
+    case "string": {
       return `"${value.prefix}…"`;
-    case "truthy":
+    }
+
+    case "truthy": {
       return "truthy";
-    case "falsy":
+    }
+
+    case "falsy": {
       return "falsy";
-    case "nullish":
+    }
+
+    case "nullish": {
       return "nullish";
-    case "object":
+    }
+
+    case "object": {
       return `object:${value.objectKind}`;
-    default:
+    }
+
+    default: {
       return "⊤";
+    }
   }
 }
 
 /** 常量格式化：覆盖 BigInt / NaN / ±Infinity / -0 / undefined，绝不因 JSON 抛错。 */
 function describeConstant(value) {
-  if (typeof value === "bigint") return `${value}n`;
-  if (typeof value === "number") {
-    if (Number.isNaN(value)) return "NaN";
-    if (Object.is(value, -0)) return "-0";
-    if (value === Infinity) return "Infinity";
-    if (value === -Infinity) return "-Infinity";
+  if (typeof value === "bigint") {
+    return `${value}n`;
   }
-  if (value === undefined) return "undefined";
+
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) {
+      return "NaN";
+    }
+
+    if (Object.is(value, -0)) {
+      return "-0";
+    }
+
+    if (value === Infinity) {
+      return "Infinity";
+    }
+
+    if (value === -Infinity) {
+      return "-Infinity";
+    }
+  }
+
+  if (value === undefined) {
+    return "undefined";
+  }
+
   try {
     return JSON.stringify(value) ?? String(value);
   } catch {

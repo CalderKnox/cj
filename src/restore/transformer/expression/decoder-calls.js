@@ -1,10 +1,18 @@
 import * as t from "@babel/types";
 
+import {
+  collectGlobalTaint,
+  isUnshadowedGlobal,
+} from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalTaint, isUnshadowedGlobal } from "../../../utils/globals.js";
 import { evaluateConstant } from "./evaluator.js";
 
-const STRING_DECODERS = new Set(["atob", "unescape", "decodeURI", "decodeURIComponent"]);
+const STRING_DECODERS = new Set([
+  "atob",
+  "unescape",
+  "decodeURI",
+  "decodeURIComponent",
+]);
 
 /**
  * 折叠已知全局解码函数的常量调用：
@@ -31,11 +39,19 @@ export function foldDecoderCalls() {
 
       CallExpression: {
         exit(path, state) {
-          if (!state.globalTaint) return;
+          if (!state.globalTaint) {
+            return;
+          }
 
           const replacement = decodeCall(path, state.globalTaint);
-          if (!replacement) return;
-          if (!canReplaceWithStringLiteral(path, replacement)) return;
+
+          if (!replacement) {
+            return;
+          }
+
+          if (!canReplaceWithStringLiteral(path, replacement)) {
+            return;
+          }
 
           path.replaceWith(replacement);
         },
@@ -55,17 +71,28 @@ export function foldDecoderCalls() {
 export function decodeCall(path, taint, resolveArgument) {
   const { callee, arguments: args } = path.node;
 
-  if (args.some((argument) => t.isSpreadElement(argument))) return null;
+  if (args.some((argument) => t.isSpreadElement(argument))) {
+    return null;
+  }
 
   if (t.isIdentifier(callee)) {
-    if (!STRING_DECODERS.has(callee.name)) return null;
-    if (!isUnshadowedGlobal(path, callee.name, taint)) return null;
+    if (!STRING_DECODERS.has(callee.name)) {
+      return null;
+    }
+
+    if (!isUnshadowedGlobal(path, callee.name, taint)) {
+      return null;
+    }
 
     const values = evaluateArguments(path, resolveArgument);
-    if (!values) return null;
+
+    if (!values) {
+      return null;
+    }
 
     try {
       const decoded = globalThis[callee.name](...values);
+
       return typeof decoded === "string" ? t.stringLiteral(decoded) : null;
     } catch {
       return null;
@@ -79,15 +106,28 @@ export function decodeCall(path, taint, resolveArgument) {
     t.isIdentifier(callee.property)
   ) {
     const method = callee.property.name;
-    if (method !== "fromCharCode" && method !== "fromCodePoint") return null;
-    if (!isUnshadowedGlobal(path, "String", taint)) return null;
-    if (taint.tainted.has(method)) return null;
+
+    if (method !== "fromCharCode" && method !== "fromCodePoint") {
+      return null;
+    }
+
+    if (!isUnshadowedGlobal(path, "String", taint)) {
+      return null;
+    }
+
+    if (taint.tainted.has(method)) {
+      return null;
+    }
 
     const values = evaluateArguments(path, resolveArgument);
-    if (!values) return null;
+
+    if (!values) {
+      return null;
+    }
 
     try {
       const decoded = String[method](...values);
+
       return typeof decoded === "string" ? t.stringLiteral(decoded) : null;
     } catch {
       return null;
@@ -102,17 +142,27 @@ function evaluateArguments(path, resolveArgument) {
   const argumentPaths = path.get("arguments");
 
   for (const argumentPath of argumentPaths) {
-    if (!argumentPath?.node) return null;
+    if (!argumentPath?.node) {
+      return null;
+    }
 
     const result = evaluateConstant(argumentPath.node);
+
     if (result.ok) {
       values.push(result.value);
       continue;
     }
 
-    if (typeof resolveArgument !== "function") return null;
+    if (typeof resolveArgument !== "function") {
+      return null;
+    }
+
     const resolved = resolveArgument(argumentPath);
-    if (!resolved) return null;
+
+    if (!resolved) {
+      return null;
+    }
+
     values.push(resolved.value);
   }
 

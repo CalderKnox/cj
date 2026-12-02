@@ -17,6 +17,7 @@ export {
   classifyStatement,
   isPureExpression,
 } from "./analysis/effect-model.js";
+
 export {
   ANALYSIS_IDS,
   ANALYSIS_LAYERS,
@@ -24,10 +25,15 @@ export {
   analyzeProgram,
   validateAnalysisLayers,
 } from "./analysis/index.js";
+
 export { buildContract, checkContract } from "./model/contract.js";
+
 export { rebuildBundle } from "./rebuild.js";
+
 export { cleanBundle } from "./clean.js";
+
 export { restoreProgram } from "./restore.js";
+
 export {
   DEFAULT_SEAL,
   createClosedRuntime,
