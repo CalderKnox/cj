@@ -1,7 +1,7 @@
 import * as t from "@babel/types";
 
 import { UNKNOWN, intervalValue, joinValues, solveMonotone } from "./lattice.js";
-import { createBindingTable, extractReferences } from "./references.js";
+import { createBindingTable, extractReferences, collectClosureWriteKeys } from "./references.js";
 import { evaluateConstant } from "../transformer/expression/evaluator.js";
 import {
   bindingKeyFor,
@@ -92,20 +92,30 @@ export function runAbstractInterpretation(cfg, options = {}) {
   const augmented = augmentGraph(cfg);
   const maxIterations = options.maxIterations ?? augmented.nodeIds.length * 20 + 100;
   const visits = new Map();
+  // 调用是不透明边界：被闭包写入的外层绑定在调用后可能改变。先算出这些
+  // key，任何 Call/New/TaggedTemplate 之后把它们（以及未绑定全局）降级为
+  // unknown，避免在调用前证明的常量被错误地沿用到调用后。
+  const capturedKeys = new Set(options.capturedKeys ?? []);
+  for (const key of collectClosureWriteKeys(cfg, (path, name) =>
+    bindingKeyFor(path, name, table),
+  )) {
+    capturedKeys.add(key);
+  }
+  const runOptions = { ...options, capturedKeys };
 
   const transfer = (id, state) => {
     const count = (visits.get(id) ?? 0) + 1;
     visits.set(id, count);
 
     const refinement = augmented.synthetic.get(id);
-    if (refinement) return transferRefinement(refinement, state, cfg, table, options);
+    if (refinement) return transferRefinement(refinement, state, cfg, table, runOptions);
     if (id === cfg.entry) return createEntryState();
     if (isBottomState(state)) return state;
 
     const node = cfg.nodeById.get(id);
     if (!node) return state;
     const widened = count > widenAfter ? widenState(state) : state;
-    return transferNode(node, widened, table, options);
+    return transferNode(node, widened, table, runOptions);
   };
 
   const solved = solveMonotone({
@@ -123,7 +133,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
   for (const node of cfg.nodes) {
     if (!hasRefinementEdges(node, cfg)) continue;
     const before = solved.inStates.get(node.id) ?? createBottomState();
-    branchFeasibility.set(node.id, feasibilityOf(node, before, table, options));
+    branchFeasibility.set(node.id, feasibilityOf(node, before, table, runOptions));
   }
 
   const findings = [];
@@ -161,6 +171,14 @@ export function runAbstractInterpretation(cfg, options = {}) {
       code: "with-statement",
       message: `${hazards.withStatements} with statement(s) block precise analysis`,
       count: hazards.withStatements,
+    });
+  }
+  if (hazards.tryStatements > 0) {
+    complete = false;
+    limitations.push({
+      code: "implicit-throw",
+      message: `${hazards.tryStatements} try statement(s) make exception sites imprecise`,
+      count: hazards.tryStatements,
     });
   }
   const calls = countCalls(cfg, table);
@@ -212,6 +230,7 @@ function transferNode(node, state, table, options) {
       return transferDeclaration(node, state, table, options);
     case "statement":
     case "update":
+    case "test":
       return transferStatement(node, state, table, options);
     case "iteration":
       return transferIteration(node, state, table, options);
@@ -223,14 +242,27 @@ function transferNode(node, state, table, options) {
 }
 
 function transferDeclaration(node, state, table, options) {
-  const out = cloneState(state);
+  let out = cloneState(state);
   const path = node.path;
   if (!path || !t.isVariableDeclaration(node.node)) return out;
 
   const context = nodeContext(node, table, options);
   for (const declaratorPath of path.get("declarations")) {
     const declarator = declaratorPath.node;
-    const value = declarator.init ? evalNode(declarator.init, out, context) : UNKNOWN;
+    if (!declarator.init) {
+      // 未初始化声明在建模中视为 unknown（保持既有抽象约定）。`var x;` 的
+      // 重新声明不覆盖已有值：`var x = 1; var x;` 仍是 1。
+      for (const name of collectPatternIdentifiers(declarator.id)) {
+        const key = bindingKeyFor(path, name, table);
+        if (node.node.kind === "var" && out.has(key)) continue;
+        out.set(key, UNKNOWN);
+      }
+      continue;
+    }
+
+    // 初始化器可能含赋值 / 调用副作用，必须先应用再求值。
+    out = applyExpressionEffects(declarator.init, out, context);
+    const value = evalNode(declarator.init, out, context);
     if (t.isIdentifier(declarator.id)) {
       out.set(bindingKeyFor(path, declarator.id.name, table), normalizeValue(value));
     } else {
@@ -270,6 +302,11 @@ function transferIteration(node, state, table, options) {
 function transferCatch(node, state, table, options) {
   const out = cloneState(state);
   const handler = node.node;
+  // catch 可能在任何一条 try 语句之后进入；静态上不知道具体抛点，因此
+  // 所有已有绑定都降级为 unknown（过近似），避免用不可达的 try 前状态。
+  for (const key of out.keys()) {
+    if (typeof key === "string") out.set(key, UNKNOWN);
+  }
   if (!handler?.param) return out;
   const context = nodeContext(node, table, options);
   for (const name of collectPatternIdentifiers(handler.param)) {
@@ -295,6 +332,19 @@ function applyExpressionEffects(node, state, context) {
       return applyAssignmentEffects(node, state, context);
     case "UpdateExpression":
       return applyUpdateEffects(node, state, context);
+    case "LogicalExpression": {
+      // 右侧可能不执行：对左右两种状态取 join（弱更新），不能把右侧的强
+      // 赋值无条件写入 `c && (x = 5)`。
+      const leftState = applyExpressionEffects(node.left, cloneState(state), context);
+      const rightState = applyExpressionEffects(node.right, cloneState(leftState), context);
+      return joinStates(leftState, rightState);
+    }
+    case "ConditionalExpression": {
+      const testState = applyExpressionEffects(node.test, cloneState(state), context);
+      const consequent = applyExpressionEffects(node.consequent, cloneState(testState), context);
+      const alternate = applyExpressionEffects(node.alternate, cloneState(testState), context);
+      return joinStates(consequent, alternate);
+    }
     case "CallExpression":
     case "NewExpression":
     case "OptionalCallExpression": {
@@ -302,7 +352,12 @@ function applyExpressionEffects(node, state, context) {
       for (const argument of node.arguments ?? []) {
         next = applyExpressionEffects(argument, next, context);
       }
-      return next;
+      return invalidateCallEffects(next, context);
+    }
+    case "TaggedTemplateExpression": {
+      let next = applyExpressionEffects(node.tag, state, context);
+      next = applyExpressionEffects(node.quasi, next, context);
+      return invalidateCallEffects(next, context);
     }
     default: {
       let next = state;
@@ -317,6 +372,27 @@ function applyExpressionEffects(node, state, context) {
       return next;
     }
   }
+}
+
+/**
+ * 调用之后作废可能被闭包 / 未知代码改写的绑定。
+ *
+ * - `capturedKeys`：本函数中被嵌套函数写入的外层绑定（`collectClosureWriteKeys`）；
+ * - `global:` 开头：未绑定全局，任何调用都可能改写。
+ *
+ * 这是健全性要求：没有这一步，`var x = 1; f(); if (x === 1)` 会在调用后
+ * 继续声称常量分支，而闭包可能已经把 x 改成别的值。
+ */
+function invalidateCallEffects(state, context) {
+  const captured = context.capturedKeys;
+  let out = null;
+  for (const key of state.keys()) {
+    if (typeof key !== "string") continue;
+    if (!captured?.has(key) && !key.startsWith("global:")) continue;
+    if (!out) out = cloneState(state);
+    out.set(key, UNKNOWN);
+  }
+  return out ?? state;
 }
 
 function applyAssignmentEffects(node, state, context) {
@@ -375,11 +451,12 @@ function updateBindingValue(value, operator) {
 function detectHazards(cfg) {
   let evalCalls = 0;
   let withStatements = 0;
+  let tryStatements = 0;
   const root = cfg.path?.node;
-  if (!root) return { evalCalls, withStatements };
+  if (!root) return { evalCalls, withStatements, tryStatements };
 
   walk(root, true);
-  return { evalCalls, withStatements };
+  return { evalCalls, withStatements, tryStatements };
 
   function walk(node, isRoot) {
     if (!node || typeof node.type !== "string") return;
@@ -392,6 +469,7 @@ function detectHazards(cfg) {
       evalCalls++;
     }
     if (node.type === "WithStatement") withStatements++;
+    if (node.type === "TryStatement") tryStatements++;
     for (const key of t.VISITOR_KEYS[node.type] ?? []) {
       const child = node[key];
       if (Array.isArray(child)) {

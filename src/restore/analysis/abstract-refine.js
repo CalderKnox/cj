@@ -69,8 +69,14 @@ export function augmentGraph(cfg) {
 
 export function isRefinableEdge(node, edge) {
   if (!node || node.kind !== "test") return false;
-  if (edge.kind === "true" || edge.kind === "false") return true;
-  return edge.kind === "case" && node.path?.parentPath?.isSwitchCase?.() === true;
+  // switch 的 case 值不是 boolean 谓词：`case 0:` 的 0 是 falsy，但匹配语义
+  // 是 `discriminant === 0`。按 truthiness 精化会错误剪掉 case 体。
+  if (isSwitchCaseTest(node)) return false;
+  return edge.kind === "true" || edge.kind === "false";
+}
+
+function isSwitchCaseTest(node) {
+  return node.path?.parentPath?.isSwitchCase?.() === true;
 }
 
 export function hasRefinementEdges(node, cfg) {
@@ -224,6 +230,7 @@ function isNumericAbstract(value) {
 }
 
 function numericBounds(operator, polarity, constant) {
+  if (typeof constant !== "number" || Number.isNaN(constant)) return null;
   switch (operator) {
     case ">":
     case ">=":
@@ -240,6 +247,7 @@ function refineEquality(key, operator, polarity, constant, current, state) {
   const positive = operator === "===" ? polarity : !polarity;
   if (!positive) return state;
 
+  if (!constantCanInhabit(current, constant)) return createBottomState();
   if (typeof constant === "number" && current.kind === "interval") {
     if (constant < current.min || constant > current.max) return createBottomState();
   }
@@ -250,12 +258,43 @@ function refineEquality(key, operator, polarity, constant, current, state) {
   ) {
     return createBottomState();
   }
-  if (current.kind === "constant" && !Object.is(current.value, constant)) {
+  if (current.kind === "constant" && !(current.value === constant)) {
     return createBottomState();
   }
   const out = cloneState(state);
   out.set(key, constantValue(constant));
   return out;
+}
+
+/**
+ * `x === constant` 只在常量能落在 `current` 的抽象值域内时才可精化。
+ * `object` 不可能等于任何原始常量，`truthy`/`falsy`/`nullish` 各自排除
+ * 不相容的 truthiness / nullability。NaN 使 `x === NaN` 永假。
+ */
+function constantCanInhabit(current, constant) {
+  if (!current) return true;
+  if (typeof constant === "number" && Number.isNaN(constant)) return false;
+  switch (current.kind) {
+    case "bottom":
+    case "unknown":
+      return true;
+    case "constant":
+      return current.value === constant;
+    case "interval":
+      return typeof constant === "number" && constant >= current.min && constant <= current.max;
+    case "string":
+      return typeof constant === "string" && constant.startsWith(current.prefix);
+    case "truthy":
+      return Boolean(constant) === true;
+    case "falsy":
+      return Boolean(constant) === false;
+    case "nullish":
+      return constant === null || constant === undefined;
+    case "object":
+      return false;
+    default:
+      return true;
+  }
 }
 
 export function feasibilityOf(node, state, table, options) {
