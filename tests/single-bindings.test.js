@@ -124,6 +124,158 @@ describe("normalizeSingleBindings: assignments", () => {
   });
 });
 
+describe("normalizeSingleBindings: comma expressions", () => {
+  it("splits comma-separated assignments into one statement each", () => {
+    const output = normalize(
+      transform("function f() { var a, b; a = 1, b = 2; return a + b; }")
+    );
+
+    expect(output).toContain("a = 1; b = 2;");
+  });
+
+  it("splits comma expressions without assignments", () => {
+    expect(normalize(transform("function f() { foo(), bar(); }"))).toContain(
+      "foo(); bar();"
+    );
+  });
+
+  it("splits a chain nested in a comma expression", () => {
+    const output = normalize(
+      transform(
+        "function f() { var a, b, c; a = b = 1, c = 2; return [a, b, c]; }"
+      )
+    );
+
+    expect(output).toContain("b = 1; a = b; c = 2;");
+  });
+
+  it("wraps a single-statement position in a block", () => {
+    expect(normalize(transform("if (c) a = 1, b = 2;"))).toBe(
+      "if (c) { a = 1; b = 2; }"
+    );
+  });
+
+  it("keeps a directive-prologue sequence intact", () => {
+    expect(normalize(transform('"use strict", f();'))).toContain(
+      '"use strict", f();'
+    );
+  });
+
+  it("preserves order, result and completion value", () => {
+    const input = `(function () {
+      var log = [];
+      function step(value) { log.push(value); return value; }
+      var a;
+      var b;
+      a = step(1), b = step(2);
+      return [a, b, log];
+    })()`;
+
+    const output = deobfuscate(input, { maxRounds: 6 });
+
+    expect(execute(output)).toEqual(execute(input));
+    expect(execute(output)).toEqual([1, 2, [1, 2]]);
+  });
+
+  it("preserves the program completion value", () => {
+    const input = "var a; a = 1, 2;";
+
+    expect(execute(deobfuscate(input, { maxRounds: 6 }))).toBe(execute(input));
+  });
+
+  it("splits a prologue sequence when the string is not leading", () => {
+    const output = normalize(
+      transform('function f(a, b) { a = 1, b = 2, "tag"; return a + b; }')
+    );
+
+    expect(output).toContain('a = 1; b = 2; "tag";');
+  });
+
+  it("splits string-led sequences in plain nested blocks", () => {
+    expect(normalize(transform('{ "tag", f(); }'))).toContain('"tag"; f();');
+  });
+
+  it("does not split chains targeting an immutable function-expression name", () => {
+    const output = normalize(
+      transform(
+        "var f = function g() { var a; foo(), a = g = 1; return [a, typeof g]; };"
+      )
+    );
+
+    expect(output).toContain("a = g = 1;");
+    expect(output).not.toContain("g = 1; a = g;");
+  });
+
+  it("preserves the directive-protection sequence", () => {
+    expect(normalize(transform('(0, "use strict");'))).toContain(
+      '0, "use strict";'
+    );
+  });
+
+  it("does not fold reads of an immutable function-expression name", () => {
+    const input = `(function () {
+      function baz() { return 5; }
+      var f = function g() { var a = 0; a = g = baz(); return [a, typeof g]; };
+      return f();
+    })()`;
+
+    const output = deobfuscate(input, { maxRounds: 8 });
+
+    expect(execute(output)).toEqual(execute(input));
+    expect(execute(output)).toEqual([5, "function"]);
+  });
+
+  it("does not fold a shadowed function-expression name", () => {
+    const samples = [
+      "(function g() { var g = 9; g = 1; return g; })()",
+      "(function g() { var g = 9; g++; return g; })()",
+      "(function g() { var g = 9; g += 5; return g; })()",
+      "(function g() { let g = 9; g = 1; return g; })()",
+    ];
+
+    for (const sample of samples) {
+      const output = deobfuscate(sample, { maxRounds: 8 });
+
+      expect(execute(output)).toEqual(execute(sample));
+    }
+  });
+
+  it("invalidates pattern and loop writes to shadowed names", () => {
+    const samples = [
+      '(function g() { var g = 9; [g] = ["s"]; return typeof g; })()',
+      '(function g() { var g = 9; ({ g } = { g: "s" }); return typeof g; })()',
+      "(function g() { var g = 9; for (g in { s: 1 }); return typeof g; })()",
+      '(function g() { var g = 9; for (g of ["s"]); return typeof g; })()',
+      '(function g() { var g = 9; for ([g] of [["s"]]); return typeof g; })()',
+    ];
+
+    for (const sample of samples) {
+      const output = deobfuscate(sample, { maxRounds: 8 });
+
+      expect(execute(output)).toEqual(execute(sample));
+    }
+  });
+
+  it("skips direct eval and with", () => {
+    expect(
+      normalize(transform("function f() { eval('1'); foo(), bar(); }"))
+    ).toContain("foo(), bar();");
+    expect(normalize(transform("with (o) { foo(), bar(); }"))).toContain(
+      "foo(), bar();"
+    );
+  });
+
+  it("does not let declaration merging pull a chain into an initializer", () => {
+    const input =
+      "(function (step) { var a, b; a = b = step(); return [a, b]; })(function () { return 7; })";
+
+    const output = deobfuscate(input, { maxRounds: 6 });
+
+    expect(normalize(output)).not.toMatch(/var a = b =/);
+    expect(execute(output)).toEqual(execute(input));
+  });
+});
+
 describe("normalizeSingleBindings: pipeline", () => {
   it("is idempotent", () => {
     const once = deobfuscate(

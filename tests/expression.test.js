@@ -115,6 +115,8 @@ describe("directive safety", () => {
     const code = '("use strict"); undeclaredFromParen = 1;';
     const output = deobfuscate(code);
 
+    // `(0, "use strict")` 是 protectDirectives 的保护序列；单一化 pass
+    // 必须保留它，否则拆分会新增 no-unused-expressions 诊断。
     expect(normalize(output)).toMatch(/^0, "use strict";/);
     expect(execute(output)).toEqual(execute(code));
   });
@@ -125,6 +127,44 @@ describe("directive safety", () => {
 
     expect(normalize(output).startsWith('"use strict"')).toBe(false);
     expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not turn a merged prologue sequence into a directive", () => {
+    const code =
+      'function f() { "use strict", x = 1; var x; return this; } r = (f() === undefined);';
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not promote a string when the moved declaration precedes it", () => {
+    const code =
+      'function f() { var x; "use strict", x = 1; return this === undefined; } result = f();';
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain('var x; "use strict"');
+  });
+
+  it("does not promote a sibling string when the moved declaration precedes it", () => {
+    const code =
+      'function f() { var x; "use strict"; x = 1; return this === undefined; } result = f();';
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not promote a string when the assignment is nested", () => {
+    const code =
+      'function f() { var x; "use strict"; if (true) x = 1; return this === undefined; } result = f();';
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain('var x; "use strict"');
   });
 });
 

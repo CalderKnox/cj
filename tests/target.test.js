@@ -1,6 +1,7 @@
 import fs from "node:fs";
 
 import { parse } from "@babel/parser";
+import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
@@ -16,6 +17,24 @@ describe("integration: sample/mssdk.min.js", () => {
     expect(() =>
       parse(output, { sourceType: "script", allowReturnOutsideFunction: true })
     ).not.toThrow();
+
+    // 语句位置不应残留逗号表达式：一条语句只做一次赋值。
+    const ast = parse(output, {
+      sourceType: "script",
+      allowReturnOutsideFunction: true,
+    });
+    let statementSequences = 0;
+
+    t.traverseFast(ast, (node) => {
+      if (
+        node.type === "ExpressionStatement" &&
+        node.expression?.type === "SequenceExpression"
+      ) {
+        statementSequences++;
+      }
+    });
+
+    expect(statementSequences).toBe(0);
 
     // 原文件顶部是 `var t,r,...;w=!0,g="A$!",...`
     // 常量折叠后 !0 → true，合并后再由 single-bindings pass 拆成单一声明

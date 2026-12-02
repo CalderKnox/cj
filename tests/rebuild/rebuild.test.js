@@ -2,6 +2,7 @@ import { parse } from "@babel/parser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { expectSameBehavior } from "./helpers.js";
 
 const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();
 
@@ -182,6 +183,24 @@ describe("rebuildBundle: structural transforms", () => {
     expect(output).not.toMatch(/\blet c\b/);
     expect(output).not.toMatch(/\bconst d\b/);
     expect(result.audit.transforms.deadBindingRemoval).toBe(3);
+  });
+
+  it("refuses to remove a binding that would promote a string to a directive", () => {
+    const input =
+      'function f() { var unused; "use strict", g(); return this === undefined; } function g() {} result = f();';
+
+    const result = rebuildBundle(input, {
+      transforms: { pureStatements: false },
+    });
+    const output = squeeze(result.code);
+
+    expect(output).toContain('var unused; "use strict"');
+    expect(result.audit.transforms.deadBindingRemoval).toBe(0);
+    expect(result.audit.refusals.map((entry) => entry.code)).toContain(
+      "directive-promotion"
+    );
+    expect(result.audit.status).toBe("verified");
+    expectSameBehavior(input, result.code, "directive-promotion");
   });
 
   it("refuses to remove a binding whose initializer is effectful", () => {
