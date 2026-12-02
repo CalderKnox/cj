@@ -1,0 +1,14 @@
+[general]
+data_dir = "./.open-ontologies"
+ontology_dirs = ["./ontology"]
+
+[embeddings]
+provider = "local"
+
+model_name = "paraphrase-multilingual-MiniLM-L12-v2.onnx"
+
+model_path = "./.open-ontologies/models/paraphrase-multilingual-MiniLM-L12-v2.onnx"
+tokenizer_path = "./.open-ontologies/models/tokenizer.json"
+
+model_url = "https://hf-mirror.com/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/main/onnx/model.onnx"
+tokenizer_url = "https://hf-mirror.com/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/main/tokenizer.json"
