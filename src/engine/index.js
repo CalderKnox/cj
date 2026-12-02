@@ -1,4 +1,8 @@
 export { createSandbox } from "./sandbox.js";
+export { DEFAULT_SEAL, createClosedRuntime, fingerprintResult, sourceHash } from "./closed.js";
+export { replayProgram, verifyEquivalence } from "./equivalence.js";
+export { createQuickJSSandbox, loadQuickJSWasm } from "./quickjs-sandbox.js";
+export { describeObservable } from "./describe.js";
 export { DEFAULT_RUNTIME, RUNTIMES, getRuntime, listRuntimes } from "./runtime/index.js";
 export { DEFAULT_LIMITS, normalizeLimits } from "./runtime/limits.js";
 export { decodeValue, describeValue } from "./runtime/serialize.js";
