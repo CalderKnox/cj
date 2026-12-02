@@ -80,8 +80,12 @@ const PURE_OPERATORS = new Set([
 
 /** @param {SymbolicValue} value */
 export function isConstraintTerm(value) {
-  if (value?.kind === "symbol") return true;
-  return value?.kind === "operator" && PURE_OPERATORS.has(value.operator);
+  if (!value) return false;
+  if (value.kind === "symbol" || value.kind === "constant") return true;
+  if (value.kind === "operator" && PURE_OPERATORS.has(value.operator)) {
+    return (value.args ?? []).every(isConstraintTerm);
+  }
+  return false;
 }
 
 /**
@@ -106,7 +110,13 @@ export function isSameTerm(left, right) {
 
 /** @param {unknown} value */
 export function stableScalar(value) {
-  if (typeof value === "number" && Number.isNaN(value)) return "NaN";
+  if (typeof value === "bigint") return `${value}n`;
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "NaN";
+    if (Object.is(value, -0)) return "-0";
+    if (value === Infinity) return "Infinity";
+    if (value === -Infinity) return "-Infinity";
+  }
   if (value === undefined) return "undefined";
   const json = JSON.stringify(value);
   return json === undefined ? String(value) : json;
@@ -140,6 +150,7 @@ export function ensureContext(context) {
   if (!Number.isInteger(ctx.symbolCount)) ctx.symbolCount = 0;
   if (!Number.isInteger(ctx.constraintCount)) ctx.constraintCount = 0;
   if (!(ctx.stableSymbols instanceof Map)) ctx.stableSymbols = new Map();
+  if (!(ctx.capturedKeys instanceof Set)) ctx.capturedKeys = new Set();
   if (typeof ctx.nodeId !== "number") ctx.nodeId = -1;
   if (!Array.isArray(ctx.observations)) ctx.observations = [];
   if (typeof ctx.sawCall !== "boolean") ctx.sawCall = false;

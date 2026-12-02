@@ -107,6 +107,30 @@ describe("isFeasible", () => {
       ]),
     ).toBe("unknown");
   });
+
+  it("never equates distinct opaque subexpressions and respects NaN semantics", () => {
+    const opaque = { kind: "unknown", reason: "call" };
+    const left = { kind: "operator", operator: "+", args: [opaque, constant(1)] };
+    const right = { kind: "operator", operator: "+", args: [opaque, constant(1)] };
+
+    expect(isFeasible([{ kind: "neq", left, right }])).toBe("unknown");
+    expect(isFeasible([{ kind: "neq", left: symbol(), right: symbol() }])).toBe("unknown");
+    expect(isFeasible([{ kind: "lt", left: symbol(), right: symbol() }])).toBe("unknown");
+    expect(
+      isFeasible([{ kind: "eq", left: constant(Number.NaN), right: constant(Number.NaN) }]),
+    ).toBe("unsat");
+    expect(isFeasible([{ kind: "eq", left: constant(-0), right: constant(0) }])).toBe("sat");
+  });
+
+  it("does not resolve loose equality into strict facts", () => {
+    expect(isFeasible([{ kind: "looseEq", left: constant(1), right: constant("1") }])).toBe("sat");
+    expect(
+      isFeasible([
+        { kind: "looseEq", left: symbol(), right: constant(1) },
+        { kind: "looseEq", left: symbol(), right: constant("1") },
+      ]),
+    ).toBe("unknown");
+  });
 });
 
 describe("executeSymbolically: pruning and forking", () => {

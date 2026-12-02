@@ -2,6 +2,7 @@ import * as t from "@babel/types";
 
 import { evaluateSymbolic, knownTruthiness } from "./symbolic-evaluate.js";
 import { isFeasible } from "./symbolic-feasibility.js";
+import { collectClosureWriteKeys } from "./references.js";
 import {
   bindingKeyOf,
   constantValue,
@@ -33,7 +34,7 @@ import {
  * @typedef {{
  *   id: string,
  *   nodeId: number,
- *   kind: "truthy" | "falsy" | "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "typeof",
+ *   kind: "truthy" | "falsy" | "eq" | "neq" | "looseEq" | "looseNeq" | "lt" | "lte" | "gt" | "gte" | "typeof",
  *   left: SymbolicValue,
  *   right?: SymbolicValue,
  *   text?: string,
@@ -44,7 +45,7 @@ import {
  *   nodes: number[],
  *   constraints: Constraint[],
  *   feasibility: "feasible" | "infeasible" | "unknown",
- *   termination: "exit" | "return" | "throw" | "loop-bound" | "step-bound" | "path-bound",
+ *   termination: "exit" | "return" | "throw" | "loop-bound" | "step-bound" | "path-bound" | "dead-end",
  *   returnValue: SymbolicValue | null,
  *   observations: Array<{ kind: "call" | "write" | "throw", nodeId: number, target: string | null }>,
  *   truncated: boolean,
@@ -55,9 +56,9 @@ export { evaluateSymbolic, isFeasible };
 
 const COMPARISON_KINDS = Object.freeze({
   "===": { true: "eq", false: "neq" },
-  "==": { true: "eq", false: "neq" },
+  "==": { true: "looseEq", false: "looseNeq" },
   "!==": { true: "neq", false: "eq" },
-  "!=": { true: "neq", false: "eq" },
+  "!=": { true: "looseNeq", false: "looseEq" },
   "<": { true: "lt", false: "gte" },
   "<=": { true: "lte", false: "gt" },
   ">": { true: "gt", false: "lte" },
@@ -67,6 +68,8 @@ const COMPARISON_KINDS = Object.freeze({
 const KIND_TEXT = Object.freeze({
   eq: "===",
   neq: "!==",
+  looseEq: "==",
+  looseNeq: "!=",
   lt: "<",
   lte: "<=",
   gt: ">",
@@ -106,6 +109,12 @@ export function executeSymbolically(cfg, options = {}) {
   };
   const ctx = ensureContext({});
   ctx.includeObservations = options.includeObservations !== false;
+  for (const key of options.capturedKeys ?? []) ctx.capturedKeys.add(key);
+  // 调用会打断“闭包写入的外层绑定保持原值”的假设。在探索前一次性算出这些
+  // key（使用与求值相同的绑定表，保证 key 一致），调用点据此刷新状态。
+  for (const key of collectClosureWriteKeys(cfg, (path, name) => bindingKeyOf(path, name, ctx))) {
+    ctx.capturedKeys.add(key);
+  }
   const limitations = new Set();
   const paths = [];
   const prunedBranches = [];
@@ -132,6 +141,8 @@ export function executeSymbolically(cfg, options = {}) {
     steps++;
     if (steps > budgets.maxSteps) {
       paths.push(toPath(current, "step-bound", null, true));
+      for (const pending of stack) paths.push(toPath(pending, "step-bound", null, true));
+      stack.length = 0;
       truncated = true;
       limitations.add("max-steps");
       break;
@@ -149,8 +160,10 @@ export function executeSymbolically(cfg, options = {}) {
       continue;
     }
 
-    // 去重键包含访问次数：循环回边需要重新展开，才能真正触发 loop-bound 截断。
-    const dedupeKey = `${node.id}#${visits}|${dedupeConstraints(current.constraints)}`;
+    // 去重键必须包含绑定状态：约束相同但变量取值不同的路径不能合并。
+    const dedupeKey = `${node.id}#${visits}|${dedupeConstraints(current.constraints)}|${stateFingerprint(
+      current.state,
+    )}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
@@ -171,10 +184,21 @@ export function executeSymbolically(cfg, options = {}) {
     }
 
     const children = outcome.continuations;
-    if (children.length === 0) continue;
+    if (children.length === 0) {
+      // 非终止节点没有后继说明 CFG 或建模有缺口（例如未接线的 break 目标）。
+      // 不能静默丢弃这条路径。
+      paths.push(toPath(current, "dead-end", null, true));
+      finished++;
+      truncated = true;
+      limitations.add("dead-end");
+      continue;
+    }
     if (children.length === 1) {
       current.nodeId = children[0].nodeId;
       if (children[0].constraints) current.constraints = children[0].constraints;
+      if (children[0].taken) {
+        current.branches = current.branches.concat({ nodeId: node.id, taken: children[0].taken });
+      }
       stack.push(current);
       continue;
     }
@@ -183,6 +207,8 @@ export function executeSymbolically(cfg, options = {}) {
       const next = cloneRunState(current);
       next.nodeId = child.nodeId;
       if (child.constraints) next.constraints = child.constraints;
+      if (child.taken)
+        next.branches = next.branches.concat({ nodeId: node.id, taken: child.taken });
       next.id = index === 0 ? current.id : `p${nextPathId++}`;
       return next;
     });
@@ -190,6 +216,7 @@ export function executeSymbolically(cfg, options = {}) {
   }
 
   if (ctx.sawCall) limitations.add("unresolved-call");
+  if (ctx.sawCall && ctx.capturedKeys.size > 0) limitations.add("call-may-mutate-captured");
   paths.sort((a, b) => pathOrdinal(a.id) - pathOrdinal(b.id));
 
   return {
@@ -291,7 +318,7 @@ function expandTest(node, current, cfg, ctx, outcome) {
         constraints: current.constraints.slice(),
       });
     }
-    outcome.continuations = takenEdges.map((edge) => ({ nodeId: edge.to }));
+    outcome.continuations = takenEdges.map((edge) => ({ nodeId: edge.to, taken: truth }));
     return outcome;
   }
 
@@ -311,7 +338,11 @@ function expandTest(node, current, cfg, ctx, outcome) {
       continue;
     }
     for (const edge of branchEdges) {
-      outcome.continuations.push({ nodeId: edge.to, constraints: nextConstraints });
+      outcome.continuations.push({
+        nodeId: edge.to,
+        constraints: nextConstraints,
+        taken: direction,
+      });
     }
   }
   return outcome;
@@ -321,44 +352,85 @@ function bindDeclaration(node, state, ctx) {
   if (!t.isVariableDeclaration(node.node) || !node.path?.get) return;
   for (const declarator of node.path.get("declarations")) {
     const init = declarator.get("init");
-    if (init?.node) evaluateSymbolic(init, state, ctx);
-    bindPattern(declarator.get("id"), state, ctx);
+    const target = declarator.get("id");
+    if (!init?.node) {
+      // `var x;` 保留已有值（提升）；`let x;` / `const` 初始化为 undefined。
+      if (node.node.kind !== "var") bindPattern(target, state, ctx, constantValue(undefined));
+      continue;
+    }
+    const value = evaluateSymbolic(init, state, ctx);
+    bindPattern(target, state, ctx, value);
   }
 }
 
-function bindPattern(patternPath, state, ctx) {
+/**
+ * 把声明 / 解构模式绑定到状态。
+ *
+ * `value` 为初始化器的符号值时尽量保留精度（`var x = 1;` 让 `x` 就是常量 1，
+ * 而不是一个新符号）；默认值只在值可能是 `undefined` 时求值。
+ */
+function bindPattern(patternPath, state, ctx, value = null) {
   if (!patternPath?.node) return;
   const pattern = patternPath.node;
   if (t.isIdentifier(pattern)) {
     const key = bindingKeyOf(patternPath, pattern.name, ctx);
-    state.set(key, freshSymbol(pattern.name, key, ctx));
+    state.set(key, value ?? freshSymbol(pattern.name, key, ctx));
     return;
   }
   if (t.isAssignmentPattern(pattern)) {
-    bindPattern(patternPath.get("left"), state, ctx);
+    const current = value == null ? null : value;
+    const definitelyUndefined = current?.kind === "constant" && current.value === undefined;
+    const definitelyDefined = current?.kind === "constant" && current.value !== undefined;
+    // 默认值只在值为 undefined 时执行；当值不是确定的非 undefined 常量时，
+    // 默认表达式可能执行（may-run），必须求值以记录调用 / 写入副作用。
     const right = patternPath.get("right");
-    if (right?.node) evaluateSymbolic(right, state, ctx);
+    const fallback = !definitelyDefined && right?.node ? evaluateSymbolic(right, state, ctx) : null;
+    if (!definitelyUndefined) {
+      bindPattern(patternPath.get("left"), state, ctx, current);
+      return;
+    }
+    bindPattern(patternPath.get("left"), state, ctx, fallback);
     return;
   }
   if (t.isRestElement(pattern)) {
-    bindPattern(patternPath.get("argument"), state, ctx);
+    bindPattern(patternPath.get("argument"), state, ctx, null);
     return;
   }
   if (t.isArrayPattern(pattern)) {
-    for (const element of patternPath.get("elements")) {
-      if (element?.node) bindPattern(element, state, ctx);
-    }
+    const properties = value?.kind === "object" ? value.properties : null;
+    const elements = patternPath.get("elements") ?? [];
+    elements.forEach((element, index) => {
+      if (!element?.node) return;
+      const elementValue = properties?.[String(index)] ?? null;
+      bindPattern(element, state, ctx, elementValue);
+    });
     return;
   }
   if (t.isObjectPattern(pattern)) {
+    const properties = value?.kind === "object" ? value.properties : null;
     for (const property of patternPath.get("properties")) {
-      if (property.isRestElement()) bindPattern(property.get("argument"), state, ctx);
-      else {
+      if (property.isRestElement()) {
+        bindPattern(property.get("argument"), state, ctx, null);
+      } else {
         if (property.node.computed) evaluateSymbolic(property.get("key"), state, ctx);
-        bindPattern(property.get("value"), state, ctx);
+        const name = staticPropertyKey(property.node);
+        bindPattern(
+          property.get("value"),
+          state,
+          ctx,
+          name != null ? (properties?.[name] ?? null) : null,
+        );
       }
     }
   }
+}
+
+function staticPropertyKey(property) {
+  if (!property) return null;
+  if (!property.computed && t.isIdentifier(property.key)) return property.key.name;
+  if (t.isStringLiteral(property.key)) return property.key.value;
+  if (t.isNumericLiteral(property.key)) return String(property.key.value);
+  return null;
 }
 
 function bindFunctionDeclaration(node, state, ctx) {
@@ -412,6 +484,7 @@ function createRunState(cfg, ctx, id) {
     visits: new Map(),
     returnValue: null,
     observations: [],
+    branches: [],
     nodes: [],
   };
 }
@@ -422,6 +495,7 @@ function cloneRunState(state) {
     state: new Map(state.state),
     visits: new Map(state.visits),
     observations: state.observations.slice(),
+    branches: state.branches.slice(),
   };
 }
 
@@ -431,6 +505,7 @@ function toPath(state, termination, returnValue, truncated) {
     id: state.id,
     nodes: state.nodes.slice(),
     constraints: state.constraints.slice(),
+    branches: state.branches.slice(),
     feasibility:
       feasibility === "unsat" ? "infeasible" : feasibility === "unknown" ? "unknown" : "feasible",
     termination,
@@ -539,6 +614,14 @@ function dedupeConstraints(constraints) {
   const keys = new Set();
   for (const constraint of constraints) keys.add(constraintKey(constraint));
   return [...keys].sort().join(";");
+}
+
+/** 绑定状态指纹：同一节点 + 同一约束但不同取值不能被去重。 */
+function stateFingerprint(state) {
+  const entries = [...(state ?? new Map()).entries()]
+    .map(([key, value]) => `${key}=${describeSymbolic(value)}`)
+    .sort();
+  return entries.join("&");
 }
 
 function pathOrdinal(id) {
