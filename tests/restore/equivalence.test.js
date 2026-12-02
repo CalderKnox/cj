@@ -20,14 +20,16 @@ describe("closed-runtime equivalence", () => {
   it("compares thrown exceptions by name and message", async () => {
     const same = await verifyEquivalence(
       'throw new Error("boom")',
-      '(function () { throw new Error("boom"); })()',
+      '(function () { throw new Error("boom"); })()'
     );
+
     expect(same.status).toBe("equivalent");
 
     const different = await verifyEquivalence(
       'throw new Error("boom")',
-      'throw new TypeError("boom")',
+      'throw new TypeError("boom")'
     );
+
     expect(different.status).toBe("different");
   });
 
@@ -37,7 +39,9 @@ describe("closed-runtime equivalence", () => {
   });
 
   it("includes replay stability in the verdict", async () => {
-    const report = await verifyEquivalence("Date.now()", "Date.now()", { replays: 3 });
+    const report = await verifyEquivalence("Date.now()", "Date.now()", {
+      replays: 3,
+    });
 
     expect(report.replays).toBe(3);
     expect(report.original.stable).toBe(true);
@@ -49,7 +53,10 @@ describe("closed-runtime equivalence", () => {
 
   it("returns inconclusive when observation was truncated", async () => {
     const base = "Array.from({ length: 1200 }, function (_, i) { return i; })";
-    const changed = "Array.from({ length: 1200 }, function (_, i) { return i === 1100 ? -1 : i; })";
+
+    const changed =
+      "Array.from({ length: 1200 }, function (_, i) { return i === 1100 ? -1 : i; })";
+
     const report = await verifyEquivalence(base, changed, { replays: 1 });
 
     expect(report.status).toBe("inconclusive");
@@ -60,7 +67,7 @@ describe("closed-runtime equivalence", () => {
     const report = await verifyEquivalence(
       'throw new InternalError("interrupted")',
       "while (true) {}",
-      { replays: 1, limits: { timeoutMs: 120 } },
+      { replays: 1, limits: { timeoutMs: 120 } }
     );
 
     expect(report.status).not.toBe("equivalent");
@@ -69,10 +76,14 @@ describe("closed-runtime equivalence", () => {
 
 describe("R4 equivalence: truncated observations are never equivalent", () => {
   it("marks a synchronous timeout as inconclusive", async () => {
-    const report = await verifyEquivalence("while (true) {}", "while (true) {}", {
-      replays: 1,
-      limits: { timeoutMs: 120 },
-    });
+    const report = await verifyEquivalence(
+      "while (true) {}",
+      "while (true) {}",
+      {
+        replays: 1,
+        limits: { timeoutMs: 120 },
+      }
+    );
 
     expect(report.status).toBe("inconclusive");
     expect(report.original.truncated).toBe(true);
@@ -82,6 +93,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
 
   it("marks a timeout inside a timer callback as inconclusive", async () => {
     const code = "setTimeout(function () { while (true) {} }, 0); 0";
+
     const report = await verifyEquivalence(code, code, {
       replays: 1,
       limits: { timeoutMs: 120 },
@@ -95,7 +107,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       "for (var i = 0; i < 12; i++) console.log(i); 0",
       "for (var i = 0; i < 12; i++) console.log(i + 100); 0",
-      { replays: 1, limits: { maxLogEntries: 5 } },
+      { replays: 1, limits: { maxLogEntries: 5 } }
     );
 
     expect(report.status).toBe("inconclusive");
@@ -104,7 +116,10 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
 
   it("marks a truncated state snapshot as inconclusive", async () => {
     const deep = "globalThis.__deep = {a:{b:{c:{d:{e:{f:{g:{h:{i:1}}}}}}}}}; 0";
-    const deeper = "globalThis.__deep = {a:{b:{c:{d:{e:{f:{g:{h:{i:2}}}}}}}}}; 0";
+
+    const deeper =
+      "globalThis.__deep = {a:{b:{c:{d:{e:{f:{g:{h:{i:2}}}}}}}}}; 0";
+
     const report = await verifyEquivalence(deep, deeper, { replays: 1 });
 
     expect(report.status).toBe("inconclusive");
@@ -115,12 +130,13 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const different = await verifyEquivalence(
       'setTimeout(function () { console.log("A"); }, 100); 0',
       'setTimeout(function () { console.log("B"); }, 100); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     const same = await verifyEquivalence(
       'setTimeout(function () { console.log("A"); }, 100); 0',
       'setTimeout(function () { console.log("A"); }, 100); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(different.status).toBe("different");
@@ -133,7 +149,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'setInterval(function () { console.log("A"); }, 100); 0',
       'setInterval(function () { console.log("B"); }, 100); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("inconclusive");
@@ -145,7 +161,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'requestAnimationFrame(function () { console.log("A"); }); 0',
       'requestAnimationFrame(function () { console.log("B"); }); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("different");
@@ -157,7 +173,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'requestIdleCallback(function () { console.log("A"); }); 0',
       'requestIdleCallback(function () { console.log("B"); }); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("different");
@@ -169,7 +185,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'setTimeout(function () { console.log("A"); }, 5000); 0',
       'setTimeout(function () { console.log("B"); }, 5000); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("inconclusive");
@@ -181,7 +197,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'setTimeout(function () { console.log("A"); }, 10); setTimeout(function () { console.log("B"); }, 20); setTimeout(function () { console.log("C"); }, 30); 0',
       'setTimeout(function () { console.log("A"); }, 10); setTimeout(function () { console.log("B"); }, 20); setTimeout(function () { console.log("C"); }, 30); 0',
-      { replays: 1, limits: { maxTimerCallbacks: 2 } },
+      { replays: 1, limits: { maxTimerCallbacks: 2 } }
     );
 
     expect(report.status).toBe("inconclusive");
@@ -189,7 +205,9 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
   });
 
   it("replays drained delayed timers deterministically", async () => {
-    const code = 'setTimeout(function () { console.log("A" + Math.random()); }, 50); 0';
+    const code =
+      'setTimeout(function () { console.log("A" + Math.random()); }, 50); 0';
+
     const report = await verifyEquivalence(code, code, { replays: 3 });
 
     expect(report.status).toBe("equivalent");
@@ -202,12 +220,13 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const different = await verifyEquivalence(
       'setTimeout(function () { throw new Error("A"); }, 50); 0',
       'setTimeout(function () { throw new Error("B"); }, 50); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     const same = await verifyEquivalence(
       'setTimeout(function () { throw new Error("A"); }, 50); 0',
       'setTimeout(function () { throw new Error("A"); }, 50); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(different.status).toBe("different");
@@ -218,7 +237,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       '(function () { var id = requestAnimationFrame(function () { console.log("A"); }); cancelAnimationFrame(id); })(); 0',
       '(function () { var id = requestAnimationFrame(function () { console.log("B"); }); cancelAnimationFrame(id); })(); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("equivalent");
@@ -230,7 +249,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       '(function () { var id = requestIdleCallback(function () { console.log("A"); }); cancelIdleCallback(id); })(); 0',
       '(function () { var id = requestIdleCallback(function () { console.log("B"); }); cancelIdleCallback(id); })(); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("equivalent");
@@ -241,12 +260,13 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const same = await verifyEquivalence(
       'setImmediate(function () { console.log("A"); }); 0',
       'setImmediate(function () { console.log("A"); }); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     const different = await verifyEquivalence(
       'setImmediate(function () { console.log("A"); }); 0',
       'setImmediate(function () { console.log("B"); }); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(same.status).toBe("equivalent");
@@ -258,7 +278,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       "(function again() { setTimeout(again, 0); })(); 0",
       "0",
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("inconclusive");
@@ -269,7 +289,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const report = await verifyEquivalence(
       'setTimeout(function () { console.log("A"); }, 0); 0',
       'setTimeout(function () { console.log("B"); }, 0); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(report.status).toBe("different");
@@ -280,12 +300,13 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
     const different = await verifyEquivalence(
       'setTimeout(function () { throw new Error("A"); }, 0); 0',
       'setTimeout(function () { throw new Error("B"); }, 0); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     const same = await verifyEquivalence(
       'setTimeout(function () { throw new Error("A"); }, 0); 0',
       'setTimeout(function () { throw new Error("A"); }, 0); 0',
-      { replays: 1 },
+      { replays: 1 }
     );
 
     expect(different.status).toBe("different");

@@ -21,16 +21,24 @@ describe("lattice", () => {
   });
 
   it("joins equal constants exactly and different numbers into an interval", () => {
-    expect(joinValues(constantValue(1), constantValue(1))).toEqual(constantValue(1));
-    expect(joinValues(constantValue(1), constantValue(3))).toEqual(intervalValue(1, 3));
-    expect(joinValues(intervalValue(0, 2), intervalValue(1, 5))).toEqual(intervalValue(0, 5));
+    expect(joinValues(constantValue(1), constantValue(1))).toEqual(
+      constantValue(1)
+    );
+    expect(joinValues(constantValue(1), constantValue(3))).toEqual(
+      intervalValue(1, 3)
+    );
+    expect(joinValues(intervalValue(0, 2), intervalValue(1, 5))).toEqual(
+      intervalValue(0, 5)
+    );
   });
 
   it("joins strings into a common prefix", () => {
-    expect(joinValues(constantValue("ab"), constantValue("ac"))).toEqual(stringPrefixValue("a"));
-    expect(joinValues(stringPrefixValue("pre"), stringPrefixValue("prefix"))).toEqual(
-      stringPrefixValue("pre"),
+    expect(joinValues(constantValue("ab"), constantValue("ac"))).toEqual(
+      stringPrefixValue("a")
     );
+    expect(
+      joinValues(stringPrefixValue("pre"), stringPrefixValue("prefix"))
+    ).toEqual(stringPrefixValue("pre"));
   });
 
   it("computes abstract truthiness", () => {
@@ -52,7 +60,9 @@ describe("lattice", () => {
   it("detects contradictory intervals", () => {
     expect(intersectRange(intervalValue(0, 1), 2, 3)).toBeNull();
     expect(intersectRange(constantValue(5), 0, 4)).toBeNull();
-    expect(intersectRange(intervalValue(0, 4), 2, 3)).toEqual(intervalValue(2, 3));
+    expect(intersectRange(intervalValue(0, 4), 2, 3)).toEqual(
+      intervalValue(2, 3)
+    );
     expect(intersectRange(intervalValue(0, 4), Number.NaN, 3)).toEqual(UNKNOWN);
   });
 
@@ -83,7 +93,10 @@ describe("lattice", () => {
         return new Set([...left, ...right]);
       },
       equal(left, right) {
-        return left.size === right.size && [...left].every((value) => right.has(value));
+        return (
+          left.size === right.size &&
+          [...left].every((value) => right.has(value))
+        );
       },
     });
 
@@ -96,6 +109,7 @@ describe("lattice", () => {
       [1, [{ to: 2 }]],
       [2, []],
     ]);
+
     const predecessors = new Map([
       [0, []],
       [1, [{ from: 0 }]],
@@ -110,13 +124,17 @@ describe("lattice", () => {
       transfer(nodeId, state) {
         const next = new Set(state);
         next.add(nodeId);
+
         return next;
       },
       join(left, right) {
         return new Set([...left, ...right]);
       },
       equal(left, right) {
-        return left.size === right.size && [...left].every((value) => right.has(value));
+        return (
+          left.size === right.size &&
+          [...left].every((value) => right.has(value))
+        );
       },
     });
 
@@ -130,6 +148,7 @@ describe("lattice", () => {
       [1, [{ to: 2 }]],
       [2, []],
     ]);
+
     const predecessors = new Map([
       [0, []],
       [1, [{ from: 0 }]],
@@ -145,13 +164,17 @@ describe("lattice", () => {
       transfer(nodeId, state) {
         const next = new Set(state);
         next.add(nodeId);
+
         return next;
       },
       join(left, right) {
         return new Set([...left, ...right]);
       },
       equal(left, right) {
-        return left.size === right.size && [...left].every((value) => right.has(value));
+        return (
+          left.size === right.size &&
+          [...left].every((value) => right.has(value))
+        );
       },
     });
 

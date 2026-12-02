@@ -19,7 +19,10 @@ describe("cfg", () => {
   });
 
   it("connects if / else through true, false and merge edges", () => {
-    const fixture = buildFixture(`function f(a) { if (a) { return 1; } return 2; }`);
+    const fixture = buildFixture(
+      `function f(a) { if (a) { return 1; } return 2; }`
+    );
+
     const cfg = findFunction(fixture.functions, "f");
     const test = cfg.nodes.find((node) => node.kind === "test");
 
@@ -42,6 +45,7 @@ describe("cfg", () => {
     const fixture = buildFixture(`
       function f(n) { let total = 0; while (n > 0) { if (n === 3) break; total += n; n--; } return total; }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const backEdges = cfg.edges.filter((edge) => edge.kind === "back");
     const breakEdges = cfg.edges.filter((edge) => edge.kind === "break");
@@ -55,6 +59,7 @@ describe("cfg", () => {
     const fixture = buildFixture(`
       function f(x) { switch (x) { case 1: x = 2; case 2: x = 3; break; default: x = 4; } return x; }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
 
     expect(cfg.nodes.filter((node) => node.kind === "case")).toHaveLength(3);
@@ -66,6 +71,7 @@ describe("cfg", () => {
     const fixture = buildFixture(`
       function f() { try { return 1; } catch (e) { return 2; } finally { console.log(3); } }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const kinds = new Set(cfg.nodes.map((node) => node.kind));
 
@@ -87,6 +93,7 @@ describe("cfg", () => {
         return 1;
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
 
     expect(cfg.edges.some((edge) => edge.kind === "continue")).toBe(true);
@@ -105,6 +112,7 @@ describe("cfg", () => {
         return x;
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const breakNode = cfg.nodes.find((node) => node.kind === "break");
     const target = cfg.successors.get(breakNode.id)[0]?.to;
@@ -116,13 +124,18 @@ describe("cfg", () => {
     // break 目标必须能到达 return：从 target 做一次可达性检查。
     const seen = new Set([target]);
     const queue = [target];
+
     while (queue.length > 0) {
       for (const edge of cfg.successors.get(queue.shift()) ?? []) {
-        if (seen.has(edge.to)) continue;
+        if (seen.has(edge.to)) {
+          continue;
+        }
+
         seen.add(edge.to);
         queue.push(edge.to);
       }
     }
+
     expect(seen.has(ret.id)).toBe(true);
   });
 
@@ -130,29 +143,39 @@ describe("cfg", () => {
     const fixture = buildFixture(`
       function f(n) { for (let i = 0; i < n; i = i + 1) { consume(i); } return n; }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const test = cfg.nodes.find((node) => node.kind === "test");
     const update = cfg.nodes.find((node) => node.kind === "update");
-    const trueEdge = cfg.successors.get(test.id).find((edge) => edge.kind === "true");
+
+    const trueEdge = cfg.successors
+      .get(test.id)
+      .find((edge) => edge.kind === "true");
 
     expect(trueEdge).toBeDefined();
     expect(trueEdge.to).not.toBe(update.id);
     // update 只回到 test。
-    expect(cfg.successors.get(update.id).map((edge) => edge.to)).toEqual([test.id]);
+    expect(cfg.successors.get(update.id).map((edge) => edge.to)).toEqual([
+      test.id,
+    ]);
   });
 
   it("labels switch case edges as case predicates, not boolean tests", () => {
     const fixture = buildFixture(`
       function f(x) { switch (x) { case 0: return "zero"; default: return "other"; } }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
+
     const caseTest = cfg.nodes.find(
-      (node) => node.kind === "test" && node.path?.parentPath?.isSwitchCase?.(),
+      (node) => node.kind === "test" && node.path?.parentPath?.isSwitchCase?.()
     );
 
     expect(caseTest).toBeDefined();
     const edges = cfg.successors.get(caseTest.id);
-    expect(edges.every((edge) => edge.kind === "case" || edge.kind === "false")).toBe(true);
+    expect(
+      edges.every((edge) => edge.kind === "case" || edge.kind === "false")
+    ).toBe(true);
     expect(edges.some((edge) => edge.kind === "true")).toBe(false);
   });
 
@@ -171,8 +194,14 @@ describe("cfg", () => {
       }
     `);
 
-    expect(fixture.functions.filter((cfg) => cfg.kind === "function")).toHaveLength(3);
-    expect(fixture.functions.some((cfg) => cfg.kind === "function" && cfg.name === "f")).toBe(true);
+    expect(
+      fixture.functions.filter((cfg) => cfg.kind === "function")
+    ).toHaveLength(3);
+    expect(
+      fixture.functions.some(
+        (cfg) => cfg.kind === "function" && cfg.name === "f"
+      )
+    ).toBe(true);
   });
 
   it("is deterministic across rebuilds", () => {
@@ -181,7 +210,7 @@ describe("cfg", () => {
     const second = buildProgramCFGFrom(code);
 
     expect(first.nodes.map((node) => [node.id, node.kind])).toEqual(
-      second.nodes.map((node) => [node.id, node.kind]),
+      second.nodes.map((node) => [node.id, node.kind])
     );
     expect(first.edges).toEqual(second.edges);
   });

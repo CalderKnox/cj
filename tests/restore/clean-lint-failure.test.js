@@ -25,8 +25,9 @@ function baseLint(overrides = {}) {
   };
 }
 
-vi.mock("../../src/utils/output-lint.js", async (importOriginal) => {
+vi.mock(import("../../src/utils/output-lint.js"), async (importOriginal) => {
   const actual = await importOriginal();
+
   return {
     ...actual,
     lintCleanOutput: () => {
@@ -36,7 +37,12 @@ vi.mock("../../src/utils/output-lint.js", async (importOriginal) => {
           severity: "error",
           message: "f is assigned a value but never declared",
         };
-        return baseLint({ status: "fail", diagnostics: [diagnostic], introduced: [diagnostic] });
+
+        return baseLint({
+          status: "fail",
+          diagnostics: [diagnostic],
+          introduced: [diagnostic],
+        });
       }
 
       if (state.mode === "residue-limit") {
@@ -45,6 +51,7 @@ vi.mock("../../src/utils/output-lint.js", async (importOriginal) => {
           severity: "error",
           message: "Variable 'unused' is declared but never used.",
         };
+
         return baseLint({
           status: "fail",
           diagnostics: [diagnostic, diagnostic],
@@ -60,7 +67,10 @@ vi.mock("../../src/utils/output-lint.js", async (importOriginal) => {
           status: "unavailable",
           version: null,
           configHash: null,
-          error: { code: "oxlint-not-found", message: "oxlint is not installed" },
+          error: {
+            code: "oxlint-not-found",
+            message: "oxlint is not installed",
+          },
         });
       }
 
@@ -82,7 +92,10 @@ describe("cleanBundle output lint failures", () => {
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
     expect(result.changed).toBe(false);
-    expect(result.audit.rejection).toMatchObject({ code: "output-lint", check: "lint" });
+    expect(result.audit.rejection).toMatchObject({
+      code: "output-lint",
+      check: "lint",
+    });
     expect(result.audit.clean.lint).toMatchObject({
       status: "fail",
       introduced: [{ rule: "eslint(no-func-assign)" }],
@@ -110,7 +123,10 @@ describe("cleanBundle output lint failures", () => {
     const result = await cleanBundle(INPUT, { replays: 2 });
 
     expect(result.audit.status).toBe("reverted");
-    expect(result.audit.rejection).toMatchObject({ code: "output-lint", check: "lint" });
+    expect(result.audit.rejection).toMatchObject({
+      code: "output-lint",
+      check: "lint",
+    });
     expect(result.audit.clean.lint).toMatchObject({
       status: "fail",
       residueLimit: 1,

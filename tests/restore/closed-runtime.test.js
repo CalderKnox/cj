@@ -19,7 +19,9 @@ describe("closed runtime: fixed randomness, time and clock", () => {
       expect(first.runtime).toBe("quickjs");
       expect(first.configHash).toBe(second.configHash);
       expect(first.environmentHash).toBe(second.environmentHash);
-      expect(first.fingerprint(OBSERVABLE)).toBe(second.fingerprint(OBSERVABLE));
+      expect(first.fingerprint(OBSERVABLE)).toBe(
+        second.fingerprint(OBSERVABLE)
+      );
     } finally {
       await first.dispose();
       await second.dispose();
@@ -43,22 +45,28 @@ describe("closed runtime: fixed randomness, time and clock", () => {
   });
 
   it("rejects a real clock", async () => {
-    await expect(createClosedRuntime({ clock: { mode: "real" } })).rejects.toThrow(/virtual/);
+    await expect(
+      createClosedRuntime({ clock: { mode: "real" } })
+    ).rejects.toThrow(/virtual/);
   });
 
   it("rejects non-deterministic random overrides", async () => {
     await expect(
-      createClosedRuntime({ overrides: { random: { deterministic: false } } }),
+      createClosedRuntime({ overrides: { random: { deterministic: false } } })
     ).rejects.toThrow(/deterministic/);
   });
 
   it("rejects the weak vm runtime in restoreProgram", async () => {
     const { restoreProgram } = await import("../../src/restore/index.js");
-    await expect(restoreProgram("1", { runtime: "vm" })).rejects.toThrow(/quickjs/);
+    await expect(restoreProgram("1", { runtime: "vm" })).rejects.toThrow(
+      /quickjs/
+    );
   });
 
   it("validates the replay count", async () => {
-    await expect(replayProgram("1", { replays: 0 })).rejects.toThrow(/positive integer/);
+    await expect(replayProgram("1", { replays: 0 })).rejects.toThrow(
+      /positive integer/
+    );
   });
 });
 
@@ -80,7 +88,9 @@ describe("R1 closed runtime: seed drives Math.random and crypto entropy", () => 
     const second = await createClosedRuntime({ seed: "alpha" });
 
     try {
-      expect(first.fingerprint(ENTROPY_PROGRAM)).toBe(second.fingerprint(ENTROPY_PROGRAM));
+      expect(first.fingerprint(ENTROPY_PROGRAM)).toBe(
+        second.fingerprint(ENTROPY_PROGRAM)
+      );
     } finally {
       await first.dispose();
       await second.dispose();
@@ -101,7 +111,9 @@ describe("R1 closed runtime: seed drives Math.random and crypto entropy", () => 
       expect(leftValue.math).not.toBe(rightValue.math);
       expect(leftValue.bytes).not.toEqual(rightValue.bytes);
       expect(leftValue.uuid).not.toBe(rightValue.uuid);
-      expect(left.fingerprint(ENTROPY_PROGRAM)).not.toBe(right.fingerprint(ENTROPY_PROGRAM));
+      expect(left.fingerprint(ENTROPY_PROGRAM)).not.toBe(
+        right.fingerprint(ENTROPY_PROGRAM)
+      );
     } finally {
       await left.dispose();
       await right.dispose();
@@ -119,7 +131,7 @@ describe("R1 closed runtime: virtual clock", () => {
 
     try {
       const reads = runtime.evaluate(
-        "[Date.now(), Date.now(), performance.now(), performance.now()]",
+        "[Date.now(), Date.now(), performance.now(), performance.now()]"
       ).value;
 
       expect(reads).toEqual([CLOCK_START, CLOCK_START, 0, 0]);
@@ -147,7 +159,11 @@ describe("R1 closed runtime: virtual clock", () => {
   });
 
   it("gives deterministic clock reads across independent runtimes", async () => {
-    const clock = { startEpochMs: CLOCK_START, performanceOriginMs: CLOCK_START };
+    const clock = {
+      startEpochMs: CLOCK_START,
+      performanceOriginMs: CLOCK_START,
+    };
+
     const first = await createClosedRuntime({ clock });
     const second = await createClosedRuntime({ clock });
 
@@ -163,14 +179,14 @@ describe("R1 closed runtime: virtual clock", () => {
 
 describe("R1 closed runtime: fail-closed overrides", () => {
   it("rejects a real clock supplied through overrides", async () => {
-    await expect(createClosedRuntime({ overrides: { clock: { mode: "real" } } })).rejects.toThrow(
-      /virtual/,
-    );
+    await expect(
+      createClosedRuntime({ overrides: { clock: { mode: "real" } } })
+    ).rejects.toThrow(/virtual/);
   });
 
   it("rejects non-deterministic random supplied through overrides", async () => {
     await expect(
-      createClosedRuntime({ overrides: { random: { deterministic: false } } }),
+      createClosedRuntime({ overrides: { random: { deterministic: false } } })
     ).rejects.toThrow(/deterministic/);
   });
 });
@@ -181,6 +197,7 @@ describe("closed runtime: host isolation", () => {
     globalThis.__cj_host_probe = "host";
 
     const runtime = await createClosedRuntime();
+
     try {
       const probe = runtime.evaluate(`({
         host: typeof __cj_host_probe,
@@ -194,17 +211,29 @@ describe("closed runtime: host isolation", () => {
       expect({}.__cj_guest_probe).toBeUndefined();
     } finally {
       await runtime.dispose();
-      if (original === undefined) delete globalThis.__cj_host_probe;
-      else globalThis.__cj_host_probe = original;
+
+      if (original === undefined) {
+        delete globalThis.__cj_host_probe;
+      } else {
+        globalThis.__cj_host_probe = original;
+      }
     }
   });
 
   it("crosses the boundary only as serialized data", async () => {
     const runtime = await createClosedRuntime();
+
     try {
-      const guestFunction = runtime.evaluate("(function secret() { return 1; })").value;
-      expect(typeof guestFunction).toBe("object");
-      expect(guestFunction).toEqual({ $type: "function", name: "secret", length: 0 });
+      const guestFunction = runtime.evaluate(
+        "(function secret() { return 1; })"
+      ).value;
+
+      expect(guestFunction).toBeTypeOf("object");
+      expect(guestFunction).toEqual({
+        $type: "function",
+        name: "secret",
+        length: 0,
+      });
       expect(guestFunction.call).toBeUndefined();
     } finally {
       await runtime.dispose();
@@ -214,8 +243,13 @@ describe("closed runtime: host isolation", () => {
 
 describe("R1 closed runtime: bounded timer horizon", () => {
   it("binds maxTimerHorizonMs into configHash", async () => {
-    const short = await createClosedRuntime({ limits: { maxTimerHorizonMs: 10 } });
-    const long = await createClosedRuntime({ limits: { maxTimerHorizonMs: 100 } });
+    const short = await createClosedRuntime({
+      limits: { maxTimerHorizonMs: 10 },
+    });
+
+    const long = await createClosedRuntime({
+      limits: { maxTimerHorizonMs: 100 },
+    });
 
     try {
       expect(short.configHash).not.toBe(long.configHash);
@@ -228,7 +262,7 @@ describe("R1 closed runtime: bounded timer horizon", () => {
   it("replays drained delayed timers deterministically", async () => {
     const report = await replayProgram(
       "setTimeout(function () { console.log(String(Math.random())); }, 25); 0",
-      { replays: 3 },
+      { replays: 3 }
     );
 
     expect(report.stable).toBe(true);
@@ -239,6 +273,7 @@ describe("R1 closed runtime: bounded timer horizon", () => {
 describe("closed runtime: method binding", () => {
   it("allows fingerprint and measure to be destructured", async () => {
     const runtime = await createClosedRuntime();
+
     try {
       const { fingerprint, measure } = runtime;
       expect(fingerprint("1")).toMatch(/^[0-9a-f]{64}$/);

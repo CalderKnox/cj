@@ -98,7 +98,9 @@ describe("R3 clean mode requires verification", () => {
     expect(second.audit.status).toBe(first.audit.status);
     expect(second.code).toBe(first.code);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
-    expect(second.audit.runtime.configHash).toBe(first.audit.runtime.configHash);
+    expect(second.audit.runtime.configHash).toBe(
+      first.audit.runtime.configHash
+    );
   });
 
   it("throws TypeError for non-string input", async () => {
@@ -110,7 +112,9 @@ describe("R3 clean mode requires verification", () => {
 
 describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
   it("reverts to the original input when equivalence is different", async () => {
-    const result = await cleanBundle(INPUT, { __forceEquivalence: "different" });
+    const result = await cleanBundle(INPUT, {
+      __forceEquivalence: "different",
+    });
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
@@ -215,7 +219,9 @@ describe("R5 module and runtime handling", () => {
   });
 
   it('rejects the "vm" runtime outright', async () => {
-    await expect(cleanBundle(INPUT, { runtime: "vm" })).rejects.toThrow(/quickjs/);
+    await expect(cleanBundle(INPUT, { runtime: "vm" })).rejects.toThrow(
+      /quickjs/
+    );
   });
 });
 
@@ -237,17 +243,17 @@ describe("__forceEquivalence is a test-only hook", () => {
     vi.stubEnv("VITEST", "");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "");
 
-    await expect(restoreProgram(INPUT, { __forceEquivalence: "different" })).rejects.toThrow(
-      /test-only/,
-    );
-    await expect(cleanBundle(INPUT, { __forceEquivalence: "different" })).rejects.toThrow(
-      /test-only/,
-    );
+    await expect(
+      restoreProgram(INPUT, { __forceEquivalence: "different" })
+    ).rejects.toThrow(/test-only/);
+    await expect(
+      cleanBundle(INPUT, { __forceEquivalence: "different" })
+    ).rejects.toThrow(/test-only/);
   });
 
   it("rejects unknown forced verdicts even inside tests", async () => {
-    await expect(restoreProgram(INPUT, { __forceEquivalence: "equivalent" })).rejects.toThrow(
-      /different.*unstable/,
-    );
+    await expect(
+      restoreProgram(INPUT, { __forceEquivalence: "equivalent" })
+    ).rejects.toThrow(/different.*unstable/);
   });
 });

@@ -472,21 +472,29 @@ const DIFFERENTIAL_PAIRS = [
 async function assertRestoreInvariant(sample) {
   const result = await restoreProgram(sample.code, RESTORE_OPTIONS);
   const { audit } = result;
-  const equivalence = audit.equivalence;
+  const { equivalence } = audit;
 
   expect(
     ["verified", "reverted"],
-    `${sample.id}: strict mode only yields verified or reverted`,
+    `${sample.id}: strict mode only yields verified or reverted`
   ).toContain(audit.status);
 
   if (audit.status === "reverted") {
     // fail-closed：没有通过验证就必须逐字节返回输入。
-    expect(result.code, `${sample.id}: reverted output equals input`).toBe(sample.code);
-    expect(result.changed, `${sample.id}: reverted output is unchanged`).toBe(false);
-    expect(result.audit.outputHash, `${sample.id}: reverted hashes match`).toBe(
-      result.audit.inputHash,
+    expect(result.code, `${sample.id}: reverted output equals input`).toBe(
+      sample.code
     );
-    expect(result.audit.guarantees, `${sample.id}: reverted has no guarantees`).toEqual([]);
+    expect(result.changed, `${sample.id}: reverted output is unchanged`).toBe(
+      false
+    );
+    expect(result.audit.outputHash, `${sample.id}: reverted hashes match`).toBe(
+      result.audit.inputHash
+    );
+    expect(
+      result.audit.guarantees,
+      `${sample.id}: reverted has no guarantees`
+    ).toEqual([]);
+
     return result;
   }
 
@@ -495,39 +503,47 @@ async function assertRestoreInvariant(sample) {
   if (equivalence.status !== "equivalent") {
     // 唯一允许的“无等价证据的 verified”是根本没有候选改动：
     // 输出与输入逐字节相同，行为自然相同。
-    expect(equivalence.status, `${sample.id}: verified without equivalence must be identity`).toBe(
-      "skipped",
-    );
+    expect(
+      equivalence.status,
+      `${sample.id}: verified without equivalence must be identity`
+    ).toBe("skipped");
     expect(equivalence.reason).toBe("no-candidate-changes");
     expect(result.code).toBe(sample.code);
     expect(result.changed).toBe(false);
+
     return result;
   }
 
   // 声称等价且确实改动过代码：独立再做一次差分重放，确认这项声明可复现。
-  expect(result.code, `${sample.id}: equivalent verification implies a change`).not.toBe(
-    sample.code,
-  );
+  expect(
+    result.code,
+    `${sample.id}: equivalent verification implies a change`
+  ).not.toBe(sample.code);
 
   const replay = await verifyEquivalence(sample.code, result.code, {
     replays: 1,
     limits: LIMITS,
   });
 
-  expect(replay.status, `${sample.id}: independent replay agrees with verified equivalence`).toBe(
-    "equivalent",
-  );
-  expect(replay.original.fingerprints[0], `${sample.id}: fingerprint match`).toBe(
-    replay.restored.fingerprints[0],
-  );
+  expect(
+    replay.status,
+    `${sample.id}: independent replay agrees with verified equivalence`
+  ).toBe("equivalent");
+  expect(
+    replay.original.fingerprints[0],
+    `${sample.id}: fingerprint match`
+  ).toBe(replay.restored.fingerprints[0]);
 
   return result;
 }
 
 describe("clean adversarial: restore never accepts a behavior change", () => {
-  it.each(SAMPLES)("$id preserves effects or reverts to input", async (sample) => {
-    await assertRestoreInvariant(sample);
-  });
+  it.each(SAMPLES)(
+    "$id preserves effects or reverts to input",
+    async (sample) => {
+      await assertRestoreInvariant(sample);
+    }
+  );
 });
 
 describe("clean adversarial: closed runtime distinguishes side-effect categories", () => {
@@ -538,7 +554,9 @@ describe("clean adversarial: closed runtime distinguishes side-effect categories
     });
 
     expect(report.status, `${pair.id}: differential verdict`).toBe("different");
-    expect(report.original.fingerprints[0]).not.toBe(report.restored.fingerprints[0]);
+    expect(report.original.fingerprints[0]).not.toBe(
+      report.restored.fingerprints[0]
+    );
   });
 });
 

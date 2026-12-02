@@ -80,8 +80,12 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(second.code).toBe(first.code);
     expect(second.audit.inputHash).toBe(first.audit.inputHash);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
-    expect(second.audit.runtime.configHash).toBe(first.audit.runtime.configHash);
-    expect(second.audit.runtime.environmentHash).toBe(first.audit.runtime.environmentHash);
+    expect(second.audit.runtime.configHash).toBe(
+      first.audit.runtime.configHash
+    );
+    expect(second.audit.runtime.environmentHash).toBe(
+      first.audit.runtime.environmentHash
+    );
   });
 
   it("reverts when the closed runtime reports a behavior difference", async () => {
@@ -145,7 +149,11 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     const result = await restoreProgram(INPUT, { replays: 1 });
     const ids = result.audit.rebuild.proofs.map((proof) => proof.id);
 
-    expect(ids).toEqual(["pure-statement-removal", "dead-branch-fold", "dead-binding-removal"]);
+    expect(ids).toEqual([
+      "pure-statement-removal",
+      "dead-branch-fold",
+      "dead-binding-removal",
+    ]);
     expect(result.audit.rebuild.proofs.flatMap((proof) => proof.laws)).toEqual([
       "L1a-effect-order",
       "L1b-effect-count",
@@ -156,7 +164,9 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
   });
 
   it("does not execute the input on the host while restoring", async () => {
-    const input = "(function () { globalThis.__cj_restore_host_probe = 1; return 1; })();";
+    const input =
+      "(function () { globalThis.__cj_restore_host_probe = 1; return 1; })();";
+
     const result = await restoreProgram(input, { replays: 1 });
 
     expect(result.audit.status).toBe("verified");
@@ -175,19 +185,25 @@ describe("restoreProgram: test-only hooks", () => {
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "");
 
     await expect(
-      restoreProgram(INPUT, { __forceContractFailure: "moduleLinkage" }),
+      restoreProgram(INPUT, { __forceContractFailure: "moduleLinkage" })
     ).rejects.toThrow(/test-only hook/);
-    await expect(restoreProgram(INPUT, { __forceEquivalence: "different" })).rejects.toThrow(
-      /test-only hook/,
-    );
+    await expect(
+      restoreProgram(INPUT, { __forceEquivalence: "different" })
+    ).rejects.toThrow(/test-only hook/);
   });
 
   it("keeps both test hooks available inside the test process", async () => {
-    const contract = await restoreProgram(INPUT, { __forceContractFailure: "moduleLinkage" });
+    const contract = await restoreProgram(INPUT, {
+      __forceContractFailure: "moduleLinkage",
+    });
+
     expect(contract.audit.status).toBe("reverted");
     expect(contract.audit.rejection.check).toBe("moduleLinkage");
 
-    const equivalence = await restoreProgram(INPUT, { __forceEquivalence: "different" });
+    const equivalence = await restoreProgram(INPUT, {
+      __forceEquivalence: "different",
+    });
+
     expect(equivalence.audit.status).toBe("reverted");
     expect(equivalence.audit.equivalence.status).toBe("different");
   });

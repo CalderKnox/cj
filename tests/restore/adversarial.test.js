@@ -9,7 +9,10 @@ import {
 } from "../../src/restore/index.js";
 
 const CLOCK_SNAPSHOT = "[Date.now(), performance.now()]";
-const RANDOM_SEQUENCE = "JSON.stringify([Math.random(), Math.random(), Math.random()])";
+
+const RANDOM_SEQUENCE =
+  "JSON.stringify([Math.random(), Math.random(), Math.random()])";
+
 const CRYPTO_BYTES = `(function () {
   if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
     return "crypto-unavailable";
@@ -33,6 +36,7 @@ function fingerprintOf(patch = {}) {
 
 async function withRuntime(options, body) {
   const runtime = await createClosedRuntime(options);
+
   try {
     return await body(runtime);
   } finally {
@@ -90,7 +94,10 @@ describe("adversarial closed runtime: virtual clock", () => {
 describe("adversarial closed runtime: deterministic randomness", () => {
   it("reproduces Math.random sequences for the same seed and diverges otherwise", async () => {
     const sequence = (seed) =>
-      withRuntime({ seed }, (runtime) => runtime.evaluate(RANDOM_SEQUENCE).value);
+      withRuntime(
+        { seed },
+        (runtime) => runtime.evaluate(RANDOM_SEQUENCE).value
+      );
 
     const [left, repeated, other] = await Promise.all([
       sequence(1234),
@@ -101,6 +108,7 @@ describe("adversarial closed runtime: deterministic randomness", () => {
     expect(JSON.parse(repeated)).toEqual(JSON.parse(left));
     expect(JSON.parse(other)).not.toEqual(JSON.parse(left));
     expect(JSON.parse(left)).toHaveLength(3);
+
     for (const value of JSON.parse(left)) {
       expect(value).toBeGreaterThanOrEqual(0);
       expect(value).toBeLessThan(1);
@@ -111,7 +119,11 @@ describe("adversarial closed runtime: deterministic randomness", () => {
     const bytes = (seed) =>
       withRuntime({ seed }, (runtime) => runtime.evaluate(CRYPTO_BYTES).value);
 
-    const [left, repeated, other] = await Promise.all([bytes(77), bytes(77), bytes(78)]);
+    const [left, repeated, other] = await Promise.all([
+      bytes(77),
+      bytes(77),
+      bytes(78),
+    ]);
 
     expect(left).not.toBe("crypto-unavailable");
     expect(JSON.parse(repeated)).toEqual(JSON.parse(left));
@@ -123,9 +135,15 @@ describe("adversarial closed runtime: deterministic randomness", () => {
 describe("adversarial fingerprint observations", () => {
   it("includes console.log output in the fingerprint", async () => {
     const [alpha, alphaAgain, beta] = await Promise.all([
-      withRuntime({}, (runtime) => runtime.fingerprint('console.log("alpha"); 1')),
-      withRuntime({}, (runtime) => runtime.fingerprint('console.log("alpha"); 1')),
-      withRuntime({}, (runtime) => runtime.fingerprint('console.log("beta"); 1')),
+      withRuntime({}, (runtime) =>
+        runtime.fingerprint('console.log("alpha"); 1')
+      ),
+      withRuntime({}, (runtime) =>
+        runtime.fingerprint('console.log("alpha"); 1')
+      ),
+      withRuntime({}, (runtime) =>
+        runtime.fingerprint('console.log("beta"); 1')
+      ),
     ]);
 
     expect(alphaAgain).toBe(alpha);
@@ -139,8 +157,12 @@ describe("adversarial fingerprint observations", () => {
       // `throw 42` / `throw "boom"` are observably different from an Error
       // with the same message; the engine preserves the thrown type via the
       // JSException handle so the fingerprint must distinguish them.
-      expect(fingerprint('throw "boom"')).not.toBe(fingerprint('throw new Error("boom")'));
-      expect(fingerprint("throw 42")).not.toBe(fingerprint('throw new Error("42")'));
+      expect(fingerprint('throw "boom"')).not.toBe(
+        fingerprint('throw new Error("boom")')
+      );
+      expect(fingerprint("throw 42")).not.toBe(
+        fingerprint('throw new Error("42")')
+      );
       expect(fingerprint("throw 42")).not.toBe(fingerprint('throw "boom"'));
       expect(runtime.evaluate("throw 42").error).toEqual({
         name: "Throw:number",
@@ -149,10 +171,10 @@ describe("adversarial fingerprint observations", () => {
       });
 
       expect(fingerprint('throw new RangeError("boom")')).not.toBe(
-        fingerprint('throw new Error("boom")'),
+        fingerprint('throw new Error("boom")')
       );
       expect(fingerprint('throw new Error("boom!")')).not.toBe(
-        fingerprint('throw new Error("boom")'),
+        fingerprint('throw new Error("boom")')
       );
     });
   });
@@ -171,6 +193,7 @@ describe("adversarial fingerprint observations", () => {
   it("marks truncated results and timed-out results distinctly", async () => {
     await withRuntime({}, (runtime) => {
       const shallow = runtime.evaluate("1");
+
       const deep = runtime.evaluate(
         `(function () {
           var root = [];
@@ -181,25 +204,30 @@ describe("adversarial fingerprint observations", () => {
             node = next;
           }
           return root;
-        })()`,
+        })()`
       );
 
       expect(shallow.truncated).toBe(false);
       expect(deep.truncated).toBe(true);
       expect(fingerprintResult(deep)).not.toBe(fingerprintResult(shallow));
-      expect(fingerprintOf({ value: 1, truncated: true })).not.toBe(fingerprintOf({ value: 1 }));
-      expect(fingerprintOf({ ok: false, timedOut: true })).not.toBe(fingerprintOf({ ok: false }));
+      expect(fingerprintOf({ value: 1, truncated: true })).not.toBe(
+        fingerprintOf({ value: 1 })
+      );
+      expect(fingerprintOf({ ok: false, timedOut: true })).not.toBe(
+        fingerprintOf({ ok: false })
+      );
     });
   });
 
   it("fingerprints a real timeout reproducibly with a short budget", async () => {
     // Warm the engine so the 100ms budget is spent on the spin, not first-use setup.
-    await withRuntime({}, () => undefined);
+    await withRuntime({}, () => {});
 
     const run = () =>
       withRuntime({ limits: { timeoutMs: 100 } }, (runtime) => {
         const result = runtime.evaluate("while (true) {}");
         expect(result.timedOut).toBe(true);
+
         return fingerprintResult(result);
       });
 
@@ -219,6 +247,7 @@ describe("adversarial equivalence verdicts", () => {
       verifyEquivalence(left, "9", { replays: 1 }),
       verifyEquivalence("9", left, { replays: 1 }),
     ]);
+
     expect(forward.status).toBe("equivalent");
     expect(backward.status).toBe(forward.status);
     expect(backward.replays).toBe(forward.replays);
@@ -227,18 +256,25 @@ describe("adversarial equivalence verdicts", () => {
       verifyEquivalence("true", "false", { replays: 1 }),
       verifyEquivalence("false", "true", { replays: 1 }),
     ]);
+
     expect(differentForward.status).toBe("different");
     expect(differentBackward.status).toBe(differentForward.status);
   });
 
   it("treats the same completion with different logs as different", async () => {
     const [different, same] = await Promise.all([
-      verifyEquivalence('console.log("left"); 7', 'console.log("right"); 7', { replays: 1 }),
-      verifyEquivalence('console.log("same"); 7', 'console.log("same"); 7', { replays: 1 }),
+      verifyEquivalence('console.log("left"); 7', 'console.log("right"); 7', {
+        replays: 1,
+      }),
+      verifyEquivalence('console.log("same"); 7', 'console.log("same"); 7', {
+        replays: 1,
+      }),
     ]);
 
     expect(different.status).toBe("different");
-    expect(different.original.fingerprints[0]).not.toBe(different.restored.fingerprints[0]);
+    expect(different.original.fingerprints[0]).not.toBe(
+      different.restored.fingerprints[0]
+    );
     expect(same.status).toBe("equivalent");
   });
 
@@ -246,22 +282,25 @@ describe("adversarial equivalence verdicts", () => {
     const same = await verifyEquivalence(
       'throw new RangeError("bad range")',
       '(function () { throw new RangeError("bad range"); })()',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     expect(same.status).toBe("equivalent");
 
     const differentMessage = await verifyEquivalence(
       'throw new RangeError("bad range")',
       'throw new RangeError("worse range")',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     expect(differentMessage.status).toBe("different");
 
     const differentType = await verifyEquivalence(
       'throw new RangeError("bad range")',
       'throw new TypeError("bad range")',
-      { replays: 1 },
+      { replays: 1 }
     );
+
     expect(differentType.status).toBe("different");
   });
 
@@ -289,7 +328,7 @@ describe("adversarial isolation", () => {
   it("does not leak guest globals between replays or fresh sandboxes", async () => {
     const report = await replayProgram(
       "(globalThis.__cj_adversarial_counter = (globalThis.__cj_adversarial_counter || 0) + 1)",
-      { replays: 3, seed: 4242 },
+      { replays: 3, seed: 4242 }
     );
 
     expect(report.stable).toBe(true);
@@ -300,8 +339,12 @@ describe("adversarial isolation", () => {
     const second = await createClosedRuntime({ seed: 4242 });
 
     try {
-      expect(first.evaluate("globalThis.__cj_adversarial_leak = 'set'").ok).toBe(true);
-      expect(second.evaluate("typeof globalThis.__cj_adversarial_leak").value).toBe("undefined");
+      expect(
+        first.evaluate("globalThis.__cj_adversarial_leak = 'set'").ok
+      ).toBe(true);
+      expect(
+        second.evaluate("typeof globalThis.__cj_adversarial_leak").value
+      ).toBe("undefined");
       expect(globalThis.__cj_adversarial_leak).toBeUndefined();
     } finally {
       await first.dispose();

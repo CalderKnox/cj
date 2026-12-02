@@ -9,6 +9,7 @@ import { parseArgs, runCli } from "../../src/cli.js";
 function makeIo() {
   const stdout = [];
   const stderr = [];
+
   return {
     stdout: { write: (chunk) => stdout.push(chunk) },
     stderr: { write: (chunk) => stderr.push(chunk) },
@@ -28,7 +29,14 @@ afterAll(() => {
 
 describe("restore CLI", () => {
   it("parses --restore and --replays", () => {
-    const parsed = parseArgs(["in.js", "--restore", "--replays", "3", "--audit", "a.json"]);
+    const parsed = parseArgs([
+      "in.js",
+      "--restore",
+      "--replays",
+      "3",
+      "--audit",
+      "a.json",
+    ]);
 
     expect(parsed.options.restore).toBe(true);
     expect(parsed.options.replays).toBe(3);
@@ -38,35 +46,65 @@ describe("restore CLI", () => {
   it("allows --audit on the default clean path and rejects mixing modes", () => {
     const parsed = parseArgs(["in.js", "--audit", "a.json"]);
     expect(parsed.options.audit).toBe("a.json");
-    expect(() => parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])).toThrow(/--audit/);
-    expect(() => parseArgs(["in.js", "--restore", "--rebuild"])).toThrow(/mutually exclusive/);
-    expect(() => parseArgs(["in.js", "--restore", "--replays", "0"])).toThrow(/positive integer/);
+    expect(() =>
+      parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])
+    ).toThrow(/--audit/);
+    expect(() => parseArgs(["in.js", "--restore", "--rebuild"])).toThrow(
+      /mutually exclusive/
+    );
+    expect(() => parseArgs(["in.js", "--restore", "--replays", "0"])).toThrow(
+      /positive integer/
+    );
   });
 
   it("parses --clean and rejects mixing it with rebuild/restore", () => {
-    const parsed = parseArgs(["in.js", "--clean", "--replays", "3", "--audit", "a.json"]);
+    const parsed = parseArgs([
+      "in.js",
+      "--clean",
+      "--replays",
+      "3",
+      "--audit",
+      "a.json",
+    ]);
 
     expect(parsed.options.clean).toBe(true);
     expect(parsed.options.replays).toBe(3);
-    expect(() => parseArgs(["in.js", "--clean", "--restore"])).toThrow(/mutually exclusive/);
-    expect(() => parseArgs(["in.js", "--clean", "--rebuild"])).toThrow(/mutually exclusive/);
+    expect(() => parseArgs(["in.js", "--clean", "--restore"])).toThrow(
+      /mutually exclusive/
+    );
+    expect(() => parseArgs(["in.js", "--clean", "--rebuild"])).toThrow(
+      /mutually exclusive/
+    );
   });
 
   it("writes restored code and an audit manifest", async () => {
-    fs.writeFileSync(inputPath, "(function () { var unused; return 7; })();", "utf8");
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 7; })();",
+      "utf-8"
+    );
 
     const io = makeIo();
-    expect(
-      await runCli(
-        [inputPath, "--restore", "--replays", "1", "-o", outputPath, "--audit", auditPath],
-        io,
-      ),
-    ).toBe(0);
+    await expect(
+      runCli(
+        [
+          inputPath,
+          "--restore",
+          "--replays",
+          "1",
+          "-o",
+          outputPath,
+          "--audit",
+          auditPath,
+        ],
+        io
+      )
+    ).resolves.toBe(0);
 
     expect(io.stderrText()).toBe("");
-    expect(fs.readFileSync(outputPath, "utf8")).not.toContain("unused");
+    expect(fs.readFileSync(outputPath, "utf-8")).not.toContain("unused");
 
-    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
     expect(audit.status).toBe("verified");
     expect(audit.tool).toBe("cj-restore");
     expect(audit.equivalence.status).toBe("equivalent");
@@ -74,13 +112,17 @@ describe("restore CLI", () => {
   });
 
   it("rejects semantics-changing options on the restore path", async () => {
-    fs.writeFileSync(inputPath, "1;", "utf8");
+    fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--restore", "--sandbox"], io)).toBe(1);
+    await expect(
+      runCli([inputPath, "--restore", "--sandbox"], io)
+    ).resolves.toBe(1);
     expect(io.stderrText()).toMatch(/sandbox|execute/i);
 
-    expect(await runCli([inputPath, "--restore", "--decode-strings"], io)).toBe(1);
+    await expect(
+      runCli([inputPath, "--restore", "--decode-strings"], io)
+    ).resolves.toBe(1);
     expect(io.stderrText()).toMatch(/semantics/i);
   });
 
@@ -88,11 +130,15 @@ describe("restore CLI", () => {
     const cleanInput = path.join(directory, "clean-input.js");
     const cleanOutput = path.join(directory, "clean-output.js");
     const cleanAudit = path.join(directory, "clean-audit.json");
-    fs.writeFileSync(cleanInput, "(function () { var unused; return 7; })();", "utf8");
+    fs.writeFileSync(
+      cleanInput,
+      "(function () { var unused; return 7; })();",
+      "utf-8"
+    );
 
     const io = makeIo();
-    expect(
-      await runCli(
+    await expect(
+      runCli(
         [
           cleanInput,
           "--clean",
@@ -104,11 +150,11 @@ describe("restore CLI", () => {
           "--audit",
           cleanAudit,
         ],
-        io,
-      ),
-    ).toBe(0);
+        io
+      )
+    ).resolves.toBe(0);
 
-    const audit = JSON.parse(fs.readFileSync(cleanAudit, "utf8"));
+    const audit = JSON.parse(fs.readFileSync(cleanAudit, "utf-8"));
     expect(audit.mode).toBe("clean");
     expect(audit.status).toBe("verified");
     expect(audit.clean.replays).toBe(2);
@@ -125,30 +171,36 @@ describe("restore CLI", () => {
     });
     expect(audit.clean.lint.status).toBe("pass");
     expect(audit.clean.lint.introduced).toEqual([]);
-    expect(fs.readFileSync(cleanOutput, "utf8")).not.toContain("unused");
+    expect(fs.readFileSync(cleanOutput, "utf-8")).not.toContain("unused");
   });
 
   it("rejects semantics-changing options on the clean path", async () => {
-    fs.writeFileSync(inputPath, "1;", "utf8");
+    fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--clean", "--sandbox"], io)).toBe(1);
-    expect(await runCli([inputPath, "--clean", "--decode-strings"], io)).toBe(1);
+    await expect(runCli([inputPath, "--clean", "--sandbox"], io)).resolves.toBe(
+      1
+    );
+    await expect(
+      runCli([inputPath, "--clean", "--decode-strings"], io)
+    ).resolves.toBe(1);
   });
 
   it("fails closed on unparseable input and writes no output file", async () => {
     const badInput = path.join(directory, "bad.js");
     const badOutput = path.join(directory, "bad.out.js");
     const badAudit = path.join(directory, "bad.audit.json");
-    fs.writeFileSync(badInput, "var = ;", "utf8");
+    fs.writeFileSync(badInput, "var = ;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([badInput, "--restore", "-o", badOutput, "--audit", badAudit], io)).toBe(1);
+    await expect(
+      runCli([badInput, "--restore", "-o", badOutput, "--audit", badAudit], io)
+    ).resolves.toBe(1);
 
     expect(io.stderrText()).toContain("restore reverted");
     expect(fs.existsSync(badOutput)).toBe(false);
 
-    const audit = JSON.parse(fs.readFileSync(badAudit, "utf8"));
+    const audit = JSON.parse(fs.readFileSync(badAudit, "utf-8"));
     expect(audit.status).toBe("reverted");
     expect(audit.rejection.check).toBe("parse");
   });
@@ -156,32 +208,37 @@ describe("restore CLI", () => {
   it("writes an unverified --no-strict result and warns instead of failing", async () => {
     const moduleInput = path.join(directory, "module-input.js");
     const moduleOutput = path.join(directory, "module-output.js");
-    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([moduleInput, "--restore", "--no-strict", "-o", moduleOutput], io)).toBe(0);
+    await expect(
+      runCli([moduleInput, "--restore", "--no-strict", "-o", moduleOutput], io)
+    ).resolves.toBe(0);
 
     expect(io.stderrText()).toMatch(/warning/);
     expect(io.stderrText()).toMatch(/unverified/);
     expect(fs.existsSync(moduleOutput)).toBe(true);
-    expect(fs.readFileSync(moduleOutput, "utf8")).not.toBe("");
+    expect(fs.readFileSync(moduleOutput, "utf-8")).not.toBe("");
   });
 
   it("fails closed on a reverted --clean run and writes no output file", async () => {
     const moduleInput = path.join(directory, "clean-module.js");
     const moduleOutput = path.join(directory, "clean-module.out.js");
     const moduleAudit = path.join(directory, "clean-module.audit.json");
-    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
-    expect(
-      await runCli([moduleInput, "--clean", "-o", moduleOutput, "--audit", moduleAudit], io),
-    ).toBe(1);
+    await expect(
+      runCli(
+        [moduleInput, "--clean", "-o", moduleOutput, "--audit", moduleAudit],
+        io
+      )
+    ).resolves.toBe(1);
 
     expect(io.stderrText()).toContain("clean reverted");
     expect(fs.existsSync(moduleOutput)).toBe(false);
 
-    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf8"));
+    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf-8"));
     expect(audit.status).toBe("reverted");
     expect(audit.mode).toBe("clean");
     expect(audit.equivalence).toMatchObject({
@@ -194,11 +251,11 @@ describe("restore CLI", () => {
     const moduleInput = path.join(directory, "clean-strict-module.js");
     const moduleOutput = path.join(directory, "clean-strict-module.out.js");
     const moduleAudit = path.join(directory, "clean-strict-module.audit.json");
-    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
-    expect(
-      await runCli(
+    await expect(
+      runCli(
         [
           moduleInput,
           "--clean",
@@ -210,15 +267,15 @@ describe("restore CLI", () => {
           "--audit",
           moduleAudit,
         ],
-        io,
-      ),
-    ).toBe(1);
+        io
+      )
+    ).resolves.toBe(1);
 
     // A non-strict clean would have kept the unverified candidate; the clean
     // path must still revert because strict/verify/replays are enforced.
     expect(fs.existsSync(moduleOutput)).toBe(false);
 
-    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf8"));
+    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf-8"));
     expect(audit.status).toBe("reverted");
     expect(audit.clean.strict).toBe(true);
     expect(audit.clean.replays).toBe(2);
@@ -226,7 +283,7 @@ describe("restore CLI", () => {
       expect.arrayContaining([
         { option: "strict", requested: false, applied: true },
         { option: "replays", requested: 1, applied: 2 },
-      ]),
+      ])
     );
   });
 });

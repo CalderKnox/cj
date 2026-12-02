@@ -9,7 +9,8 @@ const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
 
 describe("restore: real bundle", () => {
   it("restores the sample bundle and proves equivalence in the closed runtime", async () => {
-    const source = fs.readFileSync(targetPath, "utf8");
+    const source = fs.readFileSync(targetPath, "utf-8");
+
     const result = await restoreProgram(source, {
       filename: "target.js",
       replays: 1,
@@ -26,11 +27,11 @@ describe("restore: real bundle", () => {
       parse(result.code, {
         sourceType: "script",
         allowReturnOutsideFunction: true,
-      }),
+      })
     ).not.toThrow();
 
-    const squeeze = result.code.replace(/\s+/g, " ").trim();
+    const squeeze = result.code.replaceAll(/\s+/g, " ").trim();
     expect(squeeze.startsWith("(function () {")).toBe(true);
     expect(squeeze.endsWith("})();")).toBe(true);
-  }, 60000);
+  }, 60_000);
 });

@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { executeSymbolically } from "../../../src/restore/analysis/symbolic.js";
 import {
   executeConcolically,
   normalizeConcolicInputs,
 } from "../../../src/restore/analysis/symbolic-concolic.js";
-
+import { executeSymbolically } from "../../../src/restore/analysis/symbolic.js";
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
-describe("normalizeConcolicInputs", () => {
+describe(normalizeConcolicInputs, () => {
   it("accepts positional and structured inputs", () => {
-    expect(normalizeConcolicInputs([1, 2])).toEqual({ args: [1, 2], globals: {} });
-    expect(normalizeConcolicInputs({ args: [1], globals: { flag: true } })).toEqual({
+    expect(normalizeConcolicInputs([1, 2])).toEqual({
+      args: [1, 2],
+      globals: {},
+    });
+    expect(
+      normalizeConcolicInputs({ args: [1], globals: { flag: true } })
+    ).toEqual({
       args: [1],
       globals: { flag: true },
     });
@@ -20,9 +24,12 @@ describe("normalizeConcolicInputs", () => {
   });
 });
 
-describe("executeConcolically", () => {
+describe(executeConcolically, () => {
   it("collapses a parameter branch into the seeded concrete path", () => {
-    const fixture = buildFixture("function f(x) { if (x) { return 1; } return 2; }");
+    const fixture = buildFixture(
+      "function f(x) { if (x) { return 1; } return 2; }"
+    );
+
     const cfg = findFunction(fixture.functions, "f");
     const test = firstNodeOfKind(cfg, "test");
 
@@ -43,12 +50,16 @@ describe("executeConcolically", () => {
     const result = executeConcolically(fixture.program, {
       inputs: { globals: { flag: true } },
     });
+
     expect(result.available).toBe(true);
     expect(result.branches).toEqual([{ nodeId: test.id, taken: "true" }]);
   });
 
   it("applies parameter defaults when the seeded value is undefined", () => {
-    const fixture = buildFixture("function f(x = 5) { if (x === 5) { return 1; } return 2; }");
+    const fixture = buildFixture(
+      "function f(x = 5) { if (x === 5) { return 1; } return 2; }"
+    );
+
     const cfg = findFunction(fixture.functions, "f");
     const test = firstNodeOfKind(cfg, "test");
 
@@ -68,12 +79,15 @@ describe("executeConcolically", () => {
   });
 
   it("is deterministic across runs", () => {
-    const fixture = buildFixture("function f(x) { if (x > 1) { return 1; } return 0; }");
+    const fixture = buildFixture(
+      "function f(x) { if (x > 1) { return 1; } return 0; }"
+    );
+
     const cfg = findFunction(fixture.functions, "f");
     const options = { inputs: { args: [2] } };
 
     expect(JSON.stringify(executeConcolically(cfg, options))).toBe(
-      JSON.stringify(executeConcolically(cfg, options)),
+      JSON.stringify(executeConcolically(cfg, options))
     );
   });
 });
@@ -81,17 +95,24 @@ describe("executeConcolically", () => {
 describe("symbolic precision and call boundaries", () => {
   it("binds a declaration initializer to its symbolic value", () => {
     const fixture = buildFixture(
-      "function f() { var flag = true; if (flag) { return 1; } return 2; }",
+      "function f() { var flag = true; if (flag) { return 1; } return 2; }"
     );
+
     const cfg = findFunction(fixture.functions, "f");
     const test = firstNodeOfKind(cfg, "test");
     const result = executeSymbolically(cfg);
 
     expect(result.prunedBranches).toEqual([
-      expect.objectContaining({ nodeId: test.id, taken: "false", reason: "constant-test" }),
+      expect.objectContaining({
+        nodeId: test.id,
+        taken: "false",
+        reason: "constant-test",
+      }),
     ]);
     expect(
-      result.paths.every((path) => !path.branches.some((branch) => branch.taken === "false")),
+      result.paths.every(
+        (path) => !path.branches.some((branch) => branch.taken === "false")
+      )
     ).toBe(true);
   });
 
@@ -105,12 +126,15 @@ describe("symbolic precision and call boundaries", () => {
         return "other";
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const result = executeSymbolically(cfg);
     const tests = cfg.nodes.filter((node) => node.kind === "test");
 
     // 调用后 x 不再是常量 1，因此 x === 1 的两个方向都必须保留。
-    expect(result.prunedBranches.some((entry) => entry.nodeId === tests[0].id)).toBe(false);
+    expect(
+      result.prunedBranches.some((entry) => entry.nodeId === tests[0].id)
+    ).toBe(false);
     expect(result.limitations).toContain("call-may-mutate-captured");
   });
 
@@ -124,12 +148,13 @@ describe("symbolic precision and call boundaries", () => {
         return "other";
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const result = executeSymbolically(cfg);
     const tests = cfg.nodes.filter((node) => node.kind === "test");
 
     expect(result.prunedBranches).toContainEqual(
-      expect.objectContaining({ nodeId: tests[0].id, taken: "false" }),
+      expect.objectContaining({ nodeId: tests[0].id, taken: "false" })
     );
   });
 
@@ -142,11 +167,14 @@ describe("symbolic precision and call boundaries", () => {
         return "other";
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const result = executeSymbolically(cfg);
     const test = firstNodeOfKind(cfg, "test");
 
-    expect(result.prunedBranches.some((entry) => entry.nodeId === test.id)).toBe(false);
+    expect(
+      result.prunedBranches.some((entry) => entry.nodeId === test.id)
+    ).toBe(false);
   });
 
   it("does not fold object properties across aliases", () => {
@@ -159,11 +187,14 @@ describe("symbolic precision and call boundaries", () => {
         return "other";
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const result = executeSymbolically(cfg);
     const test = firstNodeOfKind(cfg, "test");
 
-    expect(result.prunedBranches.some((entry) => entry.nodeId === test.id)).toBe(false);
+    expect(
+      result.prunedBranches.some((entry) => entry.nodeId === test.id)
+    ).toBe(false);
   });
 
   it("treats getters as opaque rather than constant properties", () => {
@@ -174,10 +205,13 @@ describe("symbolic precision and call boundaries", () => {
         return "falsy";
       }
     `);
+
     const cfg = findFunction(fixture.functions, "f");
     const result = executeSymbolically(cfg);
     const test = firstNodeOfKind(cfg, "test");
 
-    expect(result.prunedBranches.some((entry) => entry.nodeId === test.id)).toBe(false);
+    expect(
+      result.prunedBranches.some((entry) => entry.nodeId === test.id)
+    ).toBe(false);
   });
 });

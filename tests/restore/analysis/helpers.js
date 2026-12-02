@@ -2,7 +2,10 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 
 import { buildProgramCFG } from "../../../src/restore/analysis/cfg.js";
-import { extractReferences, createBindingTable } from "../../../src/restore/analysis/references.js";
+import {
+  extractReferences,
+  createBindingTable,
+} from "../../../src/restore/analysis/references.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -34,7 +37,9 @@ export function buildFixture(code, options = {}) {
     },
   });
 
-  if (!built) throw new Error("fixture has no Program");
+  if (!built) {
+    throw new Error("fixture has no Program");
+  }
 
   return {
     ast,
@@ -54,7 +59,10 @@ export function buildFixture(code, options = {}) {
  * @param {string | null} name
  */
 export function findFunction(functions, name) {
-  return functions.find((cfg) => cfg.kind === "function" && cfg.name === name) ?? null;
+  return (
+    functions.find((cfg) => cfg.kind === "function" && cfg.name === name) ??
+    null
+  );
 }
 
 /**

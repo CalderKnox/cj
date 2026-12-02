@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { analyzeProgram } from "../../../src/restore/analysis/index.js";
 import {
   analyzeTaint,
   createTaintSpec,
   summarizeTaint,
 } from "../../../src/restore/analysis/taint.js";
-import { analyzeProgram } from "../../../src/restore/analysis/index.js";
 import { buildFixture } from "./helpers.js";
 
 /**
@@ -17,10 +17,11 @@ import { buildFixture } from "./helpers.js";
 function run(code, options = {}) {
   const fixture = buildFixture(code);
   const report = analyzeTaint(fixture.program, options);
+
   return { fixture, report };
 }
 
-describe("createTaintSpec", () => {
+describe(createTaintSpec, () => {
   it("normalizes defaults deterministically", () => {
     const spec = createTaintSpec();
     expect(spec.sources).toContain("document.cookie");
@@ -39,6 +40,7 @@ describe("createTaintSpec", () => {
       sanitizers: ["clean"],
       patternsArePrefixes: true,
     });
+
     expect(spec.sources).toEqual(["userInput"]);
     expect(spec.sinks).toEqual(["mySink"]);
     expect(spec.sanitizers).toEqual(["clean"]);
@@ -46,7 +48,7 @@ describe("createTaintSpec", () => {
   });
 });
 
-describe("analyzeTaint", () => {
+describe(analyzeTaint, () => {
   it("reports a direct source to sink flow", () => {
     const { report } = run("const value = document.cookie; eval(value);");
 
@@ -63,8 +65,9 @@ describe("analyzeTaint", () => {
 
   it("reports nothing when the source never reaches the sink", () => {
     const { report } = run(
-      "const value = document.cookie; const safe = 'ok'; document.write(safe);",
+      "const value = document.cookie; const safe = 'ok'; document.write(safe);"
     );
+
     expect(report.findings).toEqual([]);
     expect(report.complete).toBe(false);
     expect(report.limitations).toContain("interprocedural-disabled");
@@ -72,15 +75,17 @@ describe("analyzeTaint", () => {
 
   it("clears the flow through a sanitizer", () => {
     const { report } = run(
-      "const value = document.cookie; const clean = encodeURIComponent(value); document.write(clean);",
+      "const value = document.cookie; const clean = encodeURIComponent(value); document.write(clean);"
     );
+
     expect(report.findings).toEqual([]);
   });
 
   it("propagates through assignment chains and field paths", () => {
     const { report } = run(
-      "const box = {}; box.value = document.cookie; document.body.innerHTML = box.value;",
+      "const box = {}; box.value = document.cookie; document.body.innerHTML = box.value;"
     );
+
     expect(report.findings).toHaveLength(1);
     expect(report.findings[0].sink.name).toBe("innerHTML");
     expect(report.findings[0].source.accessPath).toBe("global:document.cookie");
@@ -92,8 +97,9 @@ describe("analyzeTaint", () => {
         "const box = {};",
         "if (flag) { box.value = document.cookie; } else { box.value = 'safe'; }",
         "document.body.innerHTML = box.value;",
-      ].join("\n"),
+      ].join("\n")
     );
+
     expect(report.findings).toHaveLength(1);
     expect(report.findings[0].sink.nodeId).toBeGreaterThan(0);
   });
@@ -110,7 +116,7 @@ describe("analyzeTaint", () => {
         sources: ["userInput"],
         sinks: ["mySink"],
         sanitizers: ["mySanitizer"],
-      },
+      }
     );
 
     expect(report.findings).toHaveLength(1);
@@ -124,7 +130,7 @@ describe("analyzeTaint", () => {
         "const fromLocation = location.href;",
         "el.innerHTML = fromLocation;",
       ].join("\n"),
-      { sinks: ["*.innerHTML"] },
+      { sinks: ["*.innerHTML"] }
     );
 
     expect(report.findings).toHaveLength(1);
@@ -134,7 +140,7 @@ describe("analyzeTaint", () => {
 
   it("keeps taint through unknown calls and downgrades confidence", () => {
     const { report } = run(
-      "const value = document.cookie; const output = mystery(value); document.write(output);",
+      "const value = document.cookie; const output = mystery(value); document.write(output);"
     );
 
     expect(report.findings).toHaveLength(1);
@@ -142,13 +148,18 @@ describe("analyzeTaint", () => {
   });
 
   it("deduplicates repeated sources and produces deterministic output", () => {
-    const code = "const value = document.cookie; document.write(value || value);";
+    const code =
+      "const value = document.cookie; document.write(value || value);";
+
     const first = run(code).report;
     const second = run(code).report;
 
     expect(first.findings).toHaveLength(1);
     expect(summarizeTaint(first)).toEqual(summarizeTaint(second));
-    expect(first.findings[0].trace.map((step) => step.kind)).toEqual(["source", "sink"]);
+    expect(first.findings[0].trace.map((step) => step.kind)).toEqual([
+      "source",
+      "sink",
+    ]);
   });
 
   it("sorts findings by sink node then source id", () => {
@@ -158,10 +169,10 @@ describe("analyzeTaint", () => {
         "const b = location.href;",
         "document.write(a);",
         "document.write(b);",
-      ].join("\n"),
+      ].join("\n")
     );
 
-    expect(report.findings.length).toBe(2);
+    expect(report.findings).toHaveLength(2);
     const sinkIds = report.findings.map((finding) => finding.sink.nodeId);
     expect(sinkIds).toEqual([...sinkIds].sort((left, right) => left - right));
   });
@@ -170,8 +181,14 @@ describe("analyzeTaint", () => {
     const { report } = run("const value = document.cookie; eval(value);");
     const [finding] = report.findings;
 
-    expect(finding.trace[0]).toMatchObject({ kind: "source", nodeId: finding.source.nodeId });
-    expect(finding.trace.at(-1)).toMatchObject({ kind: "sink", nodeId: finding.sink.nodeId });
+    expect(finding.trace[0]).toMatchObject({
+      kind: "source",
+      nodeId: finding.source.nodeId,
+    });
+    expect(finding.trace.at(-1)).toMatchObject({
+      kind: "sink",
+      nodeId: finding.sink.nodeId,
+    });
     expect(finding.trace.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -185,8 +202,9 @@ describe("analyzeTaint", () => {
 
   it("never marks a sanitized result as tainted even when its argument is tainted", () => {
     const { report } = run(
-      "const value = document.cookie; const safe = Number(value); eval(safe);",
+      "const value = document.cookie; const safe = Number(value); eval(safe);"
     );
+
     expect(report.findings).toEqual([]);
   });
 
@@ -205,15 +223,21 @@ describe("analyzeTaint", () => {
 
   it("propagates a tainted call-site argument to a sink inside the callee", () => {
     const fixture = buildFixture(
-      ["function writeIt(p) { document.write(p); }", "writeIt(document.cookie);"].join("\n"),
+      [
+        "function writeIt(p) { document.write(p); }",
+        "writeIt(document.cookie);",
+      ].join("\n")
     );
-    const program = fixture.program;
+
+    const { program } = fixture;
+
     const callee = fixture.functions.find(
-      (cfg) => cfg.kind === "function" && cfg.name === "writeIt",
+      (cfg) => cfg.kind === "function" && cfg.name === "writeIt"
     );
+
     expect(callee).toBeTruthy();
 
-    const calls = fixture.referencesFor(program).calls;
+    const { calls } = fixture.referencesFor(program);
     const call = calls.find((entry) => entry.name === "writeIt");
     expect(call).toBeTruthy();
 
@@ -238,15 +262,29 @@ describe("analyzeTaint", () => {
         "function sink(v) { eval(v); }",
         "function mid(v) { sink(v); }",
         "mid(document.cookie);",
-      ].join("\n"),
+      ].join("\n")
     );
-    const program = fixture.program;
-    const mid = fixture.functions.find((cfg) => cfg.kind === "function" && cfg.name === "mid");
-    const sink = fixture.functions.find((cfg) => cfg.kind === "function" && cfg.name === "sink");
+
+    const { program } = fixture;
+
+    const mid = fixture.functions.find(
+      (cfg) => cfg.kind === "function" && cfg.name === "mid"
+    );
+
+    const sink = fixture.functions.find(
+      (cfg) => cfg.kind === "function" && cfg.name === "sink"
+    );
+
     expect(mid && sink).toBeTruthy();
 
-    const callMid = fixture.referencesFor(program).calls.find((call) => call.name === "mid");
-    const callSink = fixture.referencesFor(mid).calls.find((call) => call.name === "sink");
+    const callMid = fixture
+      .referencesFor(program)
+      .calls.find((call) => call.name === "mid");
+
+    const callSink = fixture
+      .referencesFor(mid)
+      .calls.find((call) => call.name === "sink");
+
     expect(callMid && callSink).toBeTruthy();
 
     const callGraph = {
@@ -266,7 +304,11 @@ describe("analyzeTaint", () => {
     };
 
     const report = analyzeTaint(program, { callGraph });
-    const flow = report.findings.find((finding) => finding.sink.name === "eval");
+
+    const flow = report.findings.find(
+      (finding) => finding.sink.name === "eval"
+    );
+
     expect(flow).toBeTruthy();
     expect(flow.source.accessPath).toBe("global:document.cookie");
   });
@@ -277,10 +319,13 @@ describe("analyzeTaint", () => {
         "function g() { return document.cookie; }",
         "function f() { return g(); }",
         "document.write(f());",
-      ].join("\n"),
+      ].join("\n")
     );
 
-    const flow = report.taint.findings.find((finding) => finding.code === "tainted-flow");
+    const flow = report.taint.findings.find(
+      (finding) => finding.code === "tainted-flow"
+    );
+
     expect(flow).toBeTruthy();
     expect(flow.sink.name).toBe("document.write");
     expect(flow.source.accessPath).toContain("document.cookie");
@@ -288,7 +333,10 @@ describe("analyzeTaint", () => {
 
   it("propagates taint from a method receiver", () => {
     const { report } = run("const s = document.cookie; eval(s.trim());");
-    const flow = report.findings.find((finding) => finding.sink.name === "eval");
+
+    const flow = report.findings.find(
+      (finding) => finding.sink.name === "eval"
+    );
 
     expect(flow).toBeTruthy();
     expect(flow.source.accessPath).toContain("document.cookie");
@@ -311,9 +359,12 @@ describe("analyzeTaint", () => {
   });
 });
 
-describe("summarizeTaint", () => {
+describe(summarizeTaint, () => {
   it("produces a plain JSON-safe summary", () => {
-    const { report } = run("const value = document.cookie; document.write(value);");
+    const { report } = run(
+      "const value = document.cookie; document.write(value);"
+    );
+
     const summary = summarizeTaint(report);
 
     expect(summary.findingCount).toBe(1);
@@ -325,9 +376,15 @@ describe("summarizeTaint", () => {
   });
 
   it("serializes exit state deterministically", () => {
-    const { report } = run("const value = document.cookie; document.write(value);");
+    const { report } = run(
+      "const value = document.cookie; document.write(value);"
+    );
+
     const summary = summarizeTaint(report);
-    const state = summary.stateAtExit.find((entry) => entry.accessPath.startsWith("value"));
+
+    const state = summary.stateAtExit.find((entry) =>
+      entry.accessPath.startsWith("value")
+    );
 
     expect(state).toBeTruthy();
     expect(state.sources).toHaveLength(1);

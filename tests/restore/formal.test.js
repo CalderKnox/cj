@@ -1,7 +1,11 @@
-import { init, killThreads } from "z3-solver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { init, killThreads } from "z3-solver";
 
-import { createClosedRuntime, restoreProgram, verifyEquivalence } from "../../src/restore/index.js";
+import {
+  createClosedRuntime,
+  restoreProgram,
+  verifyEquivalence,
+} from "../../src/restore/index.js";
 
 /**
  * 封闭运行时等价判定的形式化证明。
@@ -24,12 +28,15 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   afterAll(async () => {
-    if (api) await killThreads(api.em).catch(() => undefined);
+    if (api) {
+      await killThreads(api.em).catch(() => {});
+    }
   });
 
   async function checkUnsat(build) {
     const solver = new context.Solver();
     build(solver);
+
     return solver.check();
   }
 
@@ -40,10 +47,11 @@ describe("formal: restore closed-runtime decision laws", () => {
 
   function verdict(stableLeft, stableRight, equalFingerprints) {
     const { If, Or, Not, Int } = context;
+
     return If(
       Or(Not(stableLeft), Not(stableRight)),
       Int.val(UNSTABLE),
-      If(equalFingerprints, Int.val(EQUIVALENT), Int.val(DIFFERENT)),
+      If(equalFingerprints, Int.val(EQUIVALENT), Int.val(DIFFERENT))
     );
   }
 
@@ -92,14 +100,18 @@ describe("formal: restore closed-runtime decision laws", () => {
   it("proves all-equal replay fingerprints make every pair equal", async () => {
     const { Int, And, Not } = context;
     const common = Int.const("commonFingerprint");
+
     const fingerprints = Array.from({ length: 4 }, (_, index) =>
-      Int.const(`replayFingerprint${index}`),
+      Int.const(`replayFingerprint${index}`)
     );
 
     // 前提：所有重放指纹都等于同一个 f。
-    const allEqual = And(...fingerprints.map((fingerprint) => fingerprint.eq(common)));
+    const allEqual = And(
+      ...fingerprints.map((fingerprint) => fingerprint.eq(common))
+    );
 
     const pairs = [];
+
     for (let i = 0; i < fingerprints.length; i++) {
       for (let j = i + 1; j < fingerprints.length; j++) {
         pairs.push(
@@ -107,12 +119,12 @@ describe("formal: restore closed-runtime decision laws", () => {
             solver.add(allEqual);
             // 取反：存在一对不等。
             solver.add(Not(fingerprints[i].eq(fingerprints[j])));
-          }),
+          })
         );
       }
     }
 
-    expect(await Promise.all(pairs)).toEqual(pairs.map(() => "unsat"));
+    await expect(Promise.all(pairs)).resolves.toEqual(pairs.map(() => "unsat"));
   });
 
   it("proves strict mode returns the original input whenever verification fails", async () => {
@@ -133,6 +145,7 @@ describe("formal: restore closed-runtime decision laws", () => {
       solver.add(strict, rebuildVerified, Not(behaviorVerified));
       solver.add(Not(returned.eq(inputCode)));
     });
+
     const rebuildFailure = await checkUnsat((solver) => {
       solver.add(strict, behaviorVerified, Not(rebuildVerified));
       solver.add(Not(returned.eq(inputCode)));
@@ -155,11 +168,17 @@ describe("formal: restore closed-runtime decision laws", () => {
     const pairEqualityIsSymmetric = await checkUnsat((solver) => {
       solver.add(Not(left.eq(right).eq(right.eq(left))));
     });
+
     const verdictIsSymmetric = await checkUnsat((solver) => {
-      solver.add(Not(forward.eq(EQUIVALENT_BOOL).eq(backward.eq(EQUIVALENT_BOOL))));
+      solver.add(
+        Not(forward.eq(EQUIVALENT_BOOL).eq(backward.eq(EQUIVALENT_BOOL)))
+      );
     });
 
-    expect([pairEqualityIsSymmetric, verdictIsSymmetric]).toEqual(["unsat", "unsat"]);
+    expect([pairEqualityIsSymmetric, verdictIsSymmetric]).toEqual([
+      "unsat",
+      "unsat",
+    ]);
   });
 
   it("proves virtual clock advances never move time backwards", async () => {

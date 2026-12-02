@@ -11,7 +11,11 @@ import { buildFixture, findFunction } from "./helpers.js";
  */
 function functionNamed(graph, name) {
   const found = findFunction(graph.functions, name);
-  if (!found) throw new Error(`missing function ${name}`);
+
+  if (!found) {
+    throw new Error(`missing function ${name}`);
+  }
+
   return found;
 }
 
@@ -21,8 +25,14 @@ function functionNamed(graph, name) {
  * @param {string | null} name
  */
 function callFrom(graph, callerId, name) {
-  const found = graph.calls.find((call) => call.caller === callerId && call.name === name);
-  if (!found) throw new Error(`missing call ${name}`);
+  const found = graph.calls.find(
+    (call) => call.caller === callerId && call.name === name
+  );
+
+  if (!found) {
+    throw new Error(`missing call ${name}`);
+  }
+
   return found;
 }
 
@@ -33,18 +43,18 @@ function callFrom(graph, callerId, name) {
  */
 function serializeGraph(graph) {
   return JSON.stringify(graph, (_key, value) =>
-    value instanceof Map ? [...value.entries()] : value,
+    value instanceof Map ? [...value.entries()] : value
   );
 }
 
-describe("buildCallGraph", () => {
+describe(buildCallGraph, () => {
   it("resolves a function declaration call as a direct edge", () => {
     const graph = buildCallGraph(
       buildFixture(`
         function target() {}
         function caller() { target(); }
         caller();
-      `),
+      `)
     );
 
     const target = functionNamed(graph, "target");
@@ -66,7 +76,9 @@ describe("buildCallGraph", () => {
 
     // 顶层调用也属于 Program 这个“函数”。
     expect(graph.functions[0].kind).toBe("program");
-    expect(callFrom(graph, graph.functions[0].id, "caller").resolved).toEqual([caller.id]);
+    expect(callFrom(graph, graph.functions[0].id, "caller").resolved).toEqual([
+      caller.id,
+    ]);
     expect(graph.stats.resolved).toBe(2);
   });
 
@@ -77,7 +89,7 @@ describe("buildCallGraph", () => {
           function inner() {}
           inner();
         }
-      `),
+      `)
     );
 
     const outer = functionNamed(graph, "outer");
@@ -90,7 +102,9 @@ describe("buildCallGraph", () => {
 
     // 嵌套函数在父图中拥有对应的 function-declaration 节点。
     expect(inner.nodeId).not.toBeNull();
-    expect(graph.functions.find((fn) => fn.id === inner.id).cfgId).toBeGreaterThan(outer.cfgId);
+    expect(
+      graph.functions.find((fn) => fn.id === inner.id).cfgId
+    ).toBeGreaterThan(outer.cfgId);
   });
 
   it("resolves an arrow assigned to const before being called", () => {
@@ -98,7 +112,7 @@ describe("buildCallGraph", () => {
       buildFixture(`
         const handler = () => {};
         handler();
-      `),
+      `)
     );
 
     const arrow = graph.functions.find((fn) => fn.kind === "function");
@@ -117,17 +131,22 @@ describe("buildCallGraph", () => {
       buildFixture(`
         (function () { return 1; })();
         (() => 2)();
-      `),
+      `)
     );
 
-    const iifes = graph.functions.filter((fn) => fn.kind === "function").map((fn) => fn.id);
+    const iifes = graph.functions
+      .filter((fn) => fn.kind === "function")
+      .map((fn) => fn.id);
+
     const program = graph.functions[0];
     const calls = graph.calls.filter((call) => call.caller === program.id);
 
     expect(calls).toHaveLength(2);
     expect(calls.map((call) => call.resolution)).toEqual(["iife", "iife"]);
     expect(calls.map((call) => call.resolved.length)).toEqual([1, 1]);
-    expect(new Set(calls.flatMap((call) => call.resolved))).toEqual(new Set(iifes));
+    expect(new Set(calls.flatMap((call) => call.resolved))).toEqual(
+      new Set(iifes)
+    );
     expect(graph.edges.filter((edge) => edge.kind === "iife")).toHaveLength(2);
   });
 
@@ -142,7 +161,7 @@ describe("buildCallGraph", () => {
         obj.method();
         obj.shorthand();
         obj.value();
-      `),
+      `)
     );
 
     const shorthand = functionNamed(graph, "shorthand");
@@ -170,7 +189,7 @@ describe("buildCallGraph", () => {
           const table = {};
           table[key]();
         }
-      `),
+      `)
     );
 
     const dispatch = functionNamed(graph, "dispatch");
@@ -200,7 +219,7 @@ describe("buildCallGraph", () => {
         function recurse(n) {
           if (n > 0) recurse(n - 1);
         }
-      `),
+      `)
     );
 
     const recurse = functionNamed(graph, "recurse");
@@ -220,8 +239,9 @@ describe("buildCallGraph", () => {
     const evalGraph = buildCallGraph(
       buildFixture(`
         function dynamic() { eval("1 + 1"); }
-      `),
+      `)
     );
+
     expect(evalGraph.complete).toBe(false);
     expect(evalGraph.limitations).toEqual(["direct-eval"]);
 
@@ -230,8 +250,9 @@ describe("buildCallGraph", () => {
         function scoped() {
           with (obj) { unknownCall(); }
         }
-      `),
+      `)
     );
+
     expect(withGraph.complete).toBe(false);
     expect(withGraph.limitations).toEqual(["with-statement"]);
   });
@@ -247,7 +268,7 @@ describe("buildCallGraph", () => {
           }
           throw new Error("boom");
         }
-      `),
+      `)
     );
 
     const sum = functionNamed(graph, "sum");
@@ -262,7 +283,10 @@ describe("buildCallGraph", () => {
     expect(summary.writes.some((path) => path.startsWith("total#"))).toBe(true);
     expect(summary.calls).toHaveLength(1);
 
-    const summarizedCall = graph.calls.find((call) => call.id === summary.calls[0]);
+    const summarizedCall = graph.calls.find(
+      (call) => call.id === summary.calls[0]
+    );
+
     expect(summarizedCall.name).toBe("Error");
     expect(summarizedCall.caller).toBe(sum.id);
 
@@ -279,8 +303,9 @@ describe("buildCallGraph", () => {
         var h = a;
         h = b;
         h();
-      `),
+      `)
     );
+
     const reboundCall = rebound.calls.find((call) => call.name === "h");
     expect(reboundCall).toBeTruthy();
     expect(reboundCall.resolution).not.toBe("direct");
@@ -292,8 +317,9 @@ describe("buildCallGraph", () => {
         const o = { m: a };
         o.m = b;
         o.m();
-      `),
+      `)
     );
+
     const methodCall = mutated.calls.find((call) => call.name === "m");
     expect(methodCall).toBeTruthy();
     expect(methodCall.resolution).not.toBe("method");
@@ -313,7 +339,11 @@ describe("buildCallGraph", () => {
     const second = buildCallGraph(buildFixture(source));
 
     expect(serializeGraph(first)).toBe(serializeGraph(second));
-    expect(first.calls.map((call) => call.id)).toEqual(second.calls.map((call) => call.id));
-    expect(first.functions.map((fn) => fn.id)).toEqual(second.functions.map((fn) => fn.id));
+    expect(first.calls.map((call) => call.id)).toEqual(
+      second.calls.map((call) => call.id)
+    );
+    expect(first.functions.map((fn) => fn.id)).toEqual(
+      second.functions.map((fn) => fn.id)
+    );
   });
 });

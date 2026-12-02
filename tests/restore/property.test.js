@@ -27,9 +27,11 @@ const ARITHMETIC_OPS = ["+", "-", "*"];
 
 function buildExpression(entries) {
   let expression = entries[0].term;
+
   for (let index = 1; index < entries.length; index++) {
     expression = `(${expression} ${entries[index].op} ${entries[index].term})`;
   }
+
   return expression;
 }
 
@@ -40,7 +42,7 @@ function expressionGenerator(leaves) {
         op: fc.constantFrom(...ARITHMETIC_OPS),
         term: fc.constantFrom(...leaves),
       }),
-      { minLength: 1, maxLength: 5 },
+      { minLength: 1, maxLength: 5 }
     )
     .map(buildExpression);
 }
@@ -49,11 +51,13 @@ const randomTimeExpression = expressionGenerator(RANDOM_TIME_LEAVES);
 const deterministicExpression = expressionGenerator(INTEGER_LEAVES);
 
 const randomTimeScript = randomTimeExpression.map(
-  (expression) => `(function () { return ${expression}; })();`,
+  (expression) => `(function () { return ${expression}; })();`
 );
+
 const deterministicScript = deterministicExpression.map(
-  (expression) => `(function () { return ${expression}; })();`,
+  (expression) => `(function () { return ${expression}; })();`
 );
+
 const smallScript = fc.oneof(randomTimeScript, deterministicScript);
 
 const DEAD_CODE_PATTERNS = [
@@ -62,8 +66,10 @@ const DEAD_CODE_PATTERNS = [
   (position) => `"pure-${position}";`,
   (_position, value) => `if (false) { a = a + ${value}; }`,
   (_position, value) => `if (true) { a = a + ${value}; }`,
-  (_position, value) => `if (${value}) { b = b + ${value}; } else { b = b - ${value}; }`,
-  (_position, value) => `if (0) { b = b + ${value}; } else { a = a + ${value}; }`,
+  (_position, value) =>
+    `if (${value}) { b = b + ${value}; } else { b = b - ${value}; }`,
+  (_position, value) =>
+    `if (0) { b = b + ${value}; } else { a = a + ${value}; }`,
   (position) => `if (false) { throw new Error("dead-${position}"); }`,
 ];
 
@@ -74,7 +80,9 @@ const deadCodeStatement = fc.record({
 
 function renderDeadCode(sequence) {
   const body = sequence
-    .map(({ pattern, value }, position) => DEAD_CODE_PATTERNS[pattern](position, value))
+    .map(({ pattern, value }, position) =>
+      DEAD_CODE_PATTERNS[pattern](position, value)
+    )
     .join("\n  ");
 
   return `(function () {
@@ -89,10 +97,11 @@ describe("property: restore pipeline invariants over generated programs", () => 
     await fc.assert(
       fc.asyncProperty(
         randomTimeScript,
-        fc.integer({ min: 0, max: 0x7fffffff }),
+        fc.integer({ min: 0, max: 0x7f_ff_ff_ff }),
         async (code, seed) => {
           const first = await createClosedRuntime({ seed });
           const second = await createClosedRuntime({ seed });
+
           try {
             expect(first.runtime).toBe("quickjs");
             expect(second.configHash).toBe(first.configHash);
@@ -102,9 +111,9 @@ describe("property: restore pipeline invariants over generated programs", () => 
             await first.dispose();
             await second.dispose();
           }
-        },
+        }
       ),
-      { numRuns: 30, seed: 0x5eed01 },
+      { numRuns: 30, seed: 0x5e_ed_01 }
     );
   });
 
@@ -112,8 +121,8 @@ describe("property: restore pipeline invariants over generated programs", () => 
     await fc.assert(
       fc.asyncProperty(
         randomTimeScript,
-        fc.integer({ min: 0, max: 0x7fffffff }),
-        fc.integer({ min: 1, max: 0xffff }),
+        fc.integer({ min: 0, max: 0x7f_ff_ff_ff }),
+        fc.integer({ min: 1, max: 0xff_ff }),
         async (code, seed, delta) => {
           const first = await replayProgram(code, { seed, replays: 1 });
           const second = await replayProgram(code, { seed, replays: 1 });
@@ -123,13 +132,17 @@ describe("property: restore pipeline invariants over generated programs", () => 
           expect(second.digest).toBe(first.digest);
 
           const otherSeed = seed ^ delta;
-          const other = await replayProgram(code, { seed: otherSeed, replays: 1 });
+
+          const other = await replayProgram(code, {
+            seed: otherSeed,
+            replays: 1,
+          });
 
           expect(other.runtime.seed).toBe(otherSeed);
           expect(other.runtime.seed).not.toBe(first.runtime.seed);
-        },
+        }
       ),
-      { numRuns: 20, seed: 0x5eed02 },
+      { numRuns: 20, seed: 0x5e_ed_02 }
     );
   });
 
@@ -145,9 +158,9 @@ describe("property: restore pipeline invariants over generated programs", () => 
           expect(report.fingerprints).toHaveLength(replays);
           expect(report.stable).toBe(true);
           expect(new Set(report.fingerprints).size).toBe(1);
-        },
+        }
       ),
-      { numRuns: 20, seed: 0x5eed03 },
+      { numRuns: 20, seed: 0x5e_ed_03 }
     );
   });
 
@@ -158,9 +171,11 @@ describe("property: restore pipeline invariants over generated programs", () => 
         const backward = await verifyEquivalence(right, left, { replays: 1 });
 
         expect(forward.status).toBe(backward.status);
-        expect(["equivalent", "different", "unstable"]).toContain(forward.status);
+        expect(["equivalent", "different", "unstable"]).toContain(
+          forward.status
+        );
       }),
-      { numRuns: 15, seed: 0x5eed04 },
+      { numRuns: 15, seed: 0x5e_ed_04 }
     );
   });
 
@@ -178,9 +193,9 @@ describe("property: restore pipeline invariants over generated programs", () => 
           expect(second.code).toBe(first.code);
           expect(second.audit.outputHash).toBe(first.audit.outputHash);
           expect(second.audit.inputHash).toBe(first.audit.inputHash);
-        },
+        }
       ),
-      { numRuns: 12, seed: 0x5eed05 },
+      { numRuns: 12, seed: 0x5e_ed_05 }
     );
   });
 });

@@ -1,6 +1,5 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -34,7 +33,7 @@ const FIXTURE = `
   }
 `;
 
-describe("analyzeProgram", () => {
+describe(analyzeProgram, () => {
   it("returns a MECE-taxonomy report for every layer", () => {
     const report = analyzeProgram(FIXTURE);
 
@@ -56,7 +55,10 @@ describe("analyzeProgram", () => {
 
   it("reports a source-to-sink taint flow", () => {
     const report = analyzeProgram(FIXTURE);
-    const flow = report.taint.findings.find((finding) => finding.code === "tainted-flow");
+
+    const flow = report.taint.findings.find(
+      (finding) => finding.code === "tainted-flow"
+    );
 
     expect(flow).toBeTruthy();
     expect(flow.sink.name).toBe("eval");
@@ -68,7 +70,9 @@ describe("analyzeProgram", () => {
     const report = analyzeProgram(FIXTURE);
     const codes = new Set(report.findings.map((finding) => finding.code));
 
-    expect(codes.has("pruned-branch") || codes.has("infeasible-branch")).toBe(true);
+    expect(codes.has("pruned-branch") || codes.has("infeasible-branch")).toBe(
+      true
+    );
   });
 
   it("marks direct eval as incomplete instead of claiming safety", () => {
@@ -80,7 +84,7 @@ describe("analyzeProgram", () => {
 
   it("preserves structured abstract limitation codes in the report", () => {
     const report = analyzeProgram(
-      "function f() { let a = foo(); let b = obj.prop; return a + b; }",
+      "function f() { let a = foo(); let b = obj.prop; return a + b; }"
     );
 
     expect(report.abstract.complete).toBe(false);
@@ -102,10 +106,19 @@ describe("analyzeProgram", () => {
   it("includes the required hybrid layers in the default report", () => {
     const report = analyzeProgram(FIXTURE);
 
-    for (const layer of ["dataflow", "abstract", "symbolic", "callgraph", "taint"]) {
+    for (const layer of [
+      "dataflow",
+      "abstract",
+      "symbolic",
+      "callgraph",
+      "taint",
+    ]) {
       expect(report[layer], layer).not.toBeNull();
     }
-    expect(ANALYSIS_IDS).toEqual(expect.arrayContaining(["dataflow", "taint", "symbolic"]));
+
+    expect(ANALYSIS_IDS).toEqual(
+      expect.arrayContaining(["dataflow", "taint", "symbolic"])
+    );
   });
 
   it("cross-validates abstract and symbolic branch evidence", () => {
@@ -125,7 +138,11 @@ describe("analyzeProgram", () => {
   });
 
   it("only exposes hybrid evidence when both abstract and symbolic run", () => {
-    for (const analyses of [["abstract"], ["symbolic"], ["dataflow", "taint"]]) {
+    for (const analyses of [
+      ["abstract"],
+      ["symbolic"],
+      ["dataflow", "taint"],
+    ]) {
       expect(analyzeProgram(FIXTURE, { analyses }).hybrid).toBeNull();
     }
   });
@@ -155,8 +172,12 @@ describe("analyzeProgram", () => {
   });
 
   it("rejects unknown analyses and invalid budgets", () => {
-    expect(() => analyzeProgram(FIXTURE, { analyses: ["nope"] })).toThrow(/unknown analysis/);
-    expect(() => analyzeProgram(FIXTURE, { budgets: { maxPaths: 0 } })).toThrow(/maxPaths/);
+    expect(() => analyzeProgram(FIXTURE, { analyses: ["nope"] })).toThrow(
+      /unknown analysis/
+    );
+    expect(() => analyzeProgram(FIXTURE, { budgets: { maxPaths: 0 } })).toThrow(
+      /maxPaths/
+    );
     expect(() => analyzeProgram(42)).toThrow(TypeError);
   });
 

@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 
+import { sourceHash } from "../../../src/restore/analysis/dynamic.js";
 import {
   analyzeProgram,
   crossValidateDynamic,
   normalizeDynamicObservations,
 } from "../../../src/restore/analysis/index.js";
-import { sourceHash } from "../../../src/restore/analysis/dynamic.js";
 
 function lineOf(source, needle) {
   const index = source.split("\n").findIndex((line) => line.includes(needle));
-  if (index < 0) throw new Error(`missing line: ${needle}`);
+
+  if (index === -1) {
+    throw new Error(`missing line: ${needle}`);
+  }
+
   return index + 1;
 }
 
@@ -23,7 +27,7 @@ const BRANCH_FIXTURE = `function f(x) {
   return 2;
 }`;
 
-describe("normalizeDynamicObservations", () => {
+describe(normalizeDynamicObservations, () => {
   it("normalizes boolean/string branch outcomes and stable ordering", () => {
     const normalized = normalizeDynamicObservations(
       {
@@ -35,7 +39,7 @@ describe("normalizeDynamicObservations", () => {
         ],
       },
       {},
-      { sourceHash: "abc" },
+      { sourceHash: "abc" }
     );
 
     expect(normalized.branches).toEqual([
@@ -53,13 +57,18 @@ describe("normalizeDynamicObservations", () => {
         branches: [{ taken: true }, { line: 1, taken: "maybe" }, "nope"],
       },
       {},
-      { sourceHash: "abc" },
+      { sourceHash: "abc" }
     );
+
     expect(malformed.branches).toHaveLength(0);
     expect(malformed.complete).toBe(false);
     expect(malformed.errors).toHaveLength(3);
 
-    const unbound = normalizeDynamicObservations({ complete: true, branches: [] });
+    const unbound = normalizeDynamicObservations({
+      complete: true,
+      branches: [],
+    });
+
     expect(unbound.complete).toBe(false);
     expect(unbound.limitations).toContain("dynamic-unbound");
 
@@ -73,8 +82,9 @@ describe("normalizeDynamicObservations", () => {
         ],
       },
       { maxDynamicEvents: 1 },
-      { sourceHash: "abc" },
+      { sourceHash: "abc" }
     );
+
     expect(truncated.branches).toHaveLength(1);
     expect(truncated.truncated).toBe(true);
     expect(truncated.complete).toBe(false);
@@ -85,6 +95,7 @@ describe("normalizeDynamicObservations", () => {
 describe("dynamic cross-validation", () => {
   it("confirms a branch that the abstract domain proves constant", () => {
     const source = "var flag = true;\nif (flag) { x = 1; } else { x = 2; }";
+
     const report = analyzeProgram(source, {
       dynamic: observe(source, { branches: [{ line: 2, taken: true }] }),
     });
@@ -98,6 +109,7 @@ describe("dynamic cross-validation", () => {
 
   it("reports a contradiction when runtime takes a statically infeasible branch", () => {
     const source = "if (false) { reachable(); }";
+
     const report = analyzeProgram(source, {
       dynamic: observe(source, { branches: [{ line: 1, taken: true }] }),
     });
@@ -105,11 +117,16 @@ describe("dynamic cross-validation", () => {
     expect(report.dynamic.contradicted).toBe(1);
     expect(report.dynamic.complete).toBe(false);
     expect(report.dynamic.limitations).toContain("dynamic-contradiction");
-    expect(report.findings.some((finding) => finding.code === "dynamic-contradiction")).toBe(true);
+    expect(
+      report.findings.some(
+        (finding) => finding.code === "dynamic-contradiction"
+      )
+    ).toBe(true);
   });
 
   it("does not treat an unobserved static proof as a contradiction", () => {
     const source = "if (false) { unreachable(); }";
+
     const report = analyzeProgram(source, {
       dynamic: observe(source, { branches: [{ line: 1, taken: false }] }),
     });
@@ -121,16 +138,23 @@ describe("dynamic cross-validation", () => {
 
   it("fails closed for unmatched and ambiguous observations", () => {
     const unmatched = analyzeProgram(BRANCH_FIXTURE, {
-      dynamic: observe(BRANCH_FIXTURE, { branches: [{ line: 999, taken: true }] }),
+      dynamic: observe(BRANCH_FIXTURE, {
+        branches: [{ line: 999, taken: true }],
+      }),
     });
+
     expect(unmatched.dynamic.unmatched).toBe(1);
     expect(unmatched.dynamic.complete).toBe(false);
     expect(unmatched.dynamic.limitations).toContain("dynamic-unmatched-branch");
 
     const ambiguousSource = "if (a) {} else if (b) {}";
+
     const ambiguous = analyzeProgram(ambiguousSource, {
-      dynamic: observe(ambiguousSource, { branches: [{ line: 1, taken: true }] }),
+      dynamic: observe(ambiguousSource, {
+        branches: [{ line: 1, taken: true }],
+      }),
     });
+
     expect(ambiguous.dynamic.ambiguous).toBeGreaterThan(0);
     expect(ambiguous.dynamic.complete).toBe(false);
     expect(ambiguous.dynamic.limitations).toContain("dynamic-branch-ambiguous");
@@ -139,6 +163,7 @@ describe("dynamic cross-validation", () => {
   it("corroborates static taint findings and reports dynamic-only flows", () => {
     const source = "function f() { eval(document.cookie); }";
     const sinkLine = lineOf(source, "eval");
+
     const report = analyzeProgram(source, {
       dynamic: observe(source, {
         taint: [
@@ -151,13 +176,16 @@ describe("dynamic cross-validation", () => {
     expect(report.dynamic.taint.corroborated).toBe(1);
     expect(report.dynamic.taint.dynamicOnly).toBe(1);
     expect(report.dynamic.limitations).toContain("dynamic-taint-unexplained");
-    expect(report.findings.some((finding) => finding.code === "dynamic-taint-unexplained")).toBe(
-      true,
-    );
+    expect(
+      report.findings.some(
+        (finding) => finding.code === "dynamic-taint-unexplained"
+      )
+    ).toBe(true);
   });
 
   it("matches concolic branch decisions against runtime observations", () => {
     const testLine = lineOf(BRANCH_FIXTURE, "if (x)");
+
     const matching = analyzeProgram(BRANCH_FIXTURE, {
       dynamic: observe(BRANCH_FIXTURE, {
         branches: [{ line: testLine, taken: true }],
@@ -175,15 +203,19 @@ describe("dynamic cross-validation", () => {
         inputs: { functions: { f: [false] } },
       }),
     });
+
     expect(mismatching.dynamic.concolic.disagreements).toBe(1);
     expect(mismatching.dynamic.complete).toBe(false);
-    expect(mismatching.findings.some((finding) => finding.code === "concolic-disagreement")).toBe(
-      true,
-    );
+    expect(
+      mismatching.findings.some(
+        (finding) => finding.code === "concolic-disagreement"
+      )
+    ).toBe(true);
   });
 
   it("seeds program globals for concolic evaluation", () => {
     const source = "if (globalFlag) { result = 1; } else { result = 2; }";
+
     const report = analyzeProgram(source, {
       dynamic: observe(source, {
         branches: [{ line: 1, taken: true }],
@@ -203,12 +235,14 @@ describe("dynamic cross-validation", () => {
         branches: [{ line: 2, taken: true }],
       },
     });
+
     expect(stale.dynamic.complete).toBe(false);
     expect(stale.dynamic.observations.errors[0].code).toBe("dynamic-stale");
 
     const empty = analyzeProgram(BRANCH_FIXTURE, {
       dynamic: observe(BRANCH_FIXTURE, {}),
     });
+
     expect(empty.dynamic.complete).toBe(false);
     expect(empty.dynamic.limitations).toContain("dynamic-no-events");
   });
@@ -219,8 +253,11 @@ describe("dynamic cross-validation", () => {
     expect(plain.analyses).not.toContain("dynamic");
 
     const options = {
-      dynamic: observe(BRANCH_FIXTURE, { branches: [{ line: 2, taken: true }] }),
+      dynamic: observe(BRANCH_FIXTURE, {
+        branches: [{ line: 2, taken: true }],
+      }),
     };
+
     const first = JSON.stringify(analyzeProgram(BRANCH_FIXTURE, options));
     const second = JSON.stringify(analyzeProgram(BRANCH_FIXTURE, options));
     expect(first).toBe(second);
