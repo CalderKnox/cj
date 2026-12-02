@@ -1,0 +1,234 @@
+import {
+  constantOf,
+  isConstraintTerm,
+  isSameTerm,
+  isStringConstant,
+  isTypeofOperator,
+  stableScalar,
+  termKey,
+} from "./symbolic-shared.js";
+
+/**
+ * 路径约束的合取可行性判定（MECE：只回答“这组约束是否明显矛盾”）。
+ *
+ * 只有在存在**明确矛盾**时才返回 `unsat`：常量谓词恒假、同项被 eq 到两个
+ * 不同常量、同项 eq 与 neq 冲突、同符号区间为空、同项 truthy 与 falsy 冲突、
+ * typeof 冲突。不可判定的算子 / 调用返回 `unknown`；绝不把矛盾报成 `sat`。
+ *
+ * @param {Array<{
+ *   id?: string,
+ *   nodeId?: number,
+ *   kind: "truthy" | "falsy" | "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "typeof",
+ *   left: import("./symbolic-shared.js").SymbolicValue,
+ *   right?: import("./symbolic-shared.js").SymbolicValue,
+ *   text?: string,
+ * }>} constraints
+ * @returns {"sat" | "unsat" | "unknown"}
+ */
+export function isFeasible(constraints) {
+  if (!Array.isArray(constraints) || constraints.length === 0) return "sat";
+  const facts = {
+    eq: new Map(),
+    neq: new Map(),
+    intervals: new Map(),
+    truth: new Map(),
+    types: new Map(),
+    notTypes: new Map(),
+  };
+  let opaque = false;
+  for (const constraint of constraints) {
+    const verdict = checkConstraint(constraint, facts);
+    if (verdict === "unsat") return "unsat";
+    if (verdict === "unknown") opaque = true;
+  }
+  return opaque ? "unknown" : "sat";
+}
+
+const RELATIONS = Object.freeze({
+  lt: (left, right) => left < right,
+  lte: (left, right) => left <= right,
+  gt: (left, right) => left > right,
+  gte: (left, right) => left >= right,
+});
+
+const SAME_TERM_RELATIONS = Object.freeze({ lt: false, lte: true, gt: false, gte: true });
+
+function checkConstraint(constraint, facts) {
+  if (!constraint || !constraint.left) return "unknown";
+  switch (constraint.kind) {
+    case "truthy":
+      return checkTruthiness(constraint.left, true, facts);
+    case "falsy":
+      return checkTruthiness(constraint.left, false, facts);
+    case "eq":
+      return checkEquality(constraint.left, constraint.right, false, facts);
+    case "neq":
+      return checkEquality(constraint.left, constraint.right, true, facts);
+    case "lt":
+    case "lte":
+    case "gt":
+    case "gte":
+      return checkRelational(constraint.kind, constraint.left, constraint.right, facts);
+    case "typeof":
+      return checkTypeof(constraint.left, constraint.right, false, facts);
+    default:
+      return "unknown";
+  }
+}
+
+function checkTruthiness(value, expected, facts) {
+  const constant = constantOf(value);
+  if (constant.ok) return Boolean(constant.value) === expected ? "sat" : "unsat";
+  if (value.kind === "object") return expected ? "sat" : "unsat";
+  if (value.kind === "operator" && value.operator === "typeof") return expected ? "sat" : "unsat";
+  if (value.kind === "operator" && value.operator === "!" && value.args?.length === 1) {
+    return checkTruthiness(value.args[0], !expected, facts);
+  }
+  if (!isConstraintTerm(value)) return "unknown";
+  const key = termKey(value);
+  const previous = facts.truth.get(key);
+  if (previous !== undefined && previous !== expected) return "unsat";
+  facts.truth.set(key, expected);
+  if (facts.eq.has(key) && Boolean(facts.eq.get(key)) !== expected) return "unsat";
+  return "sat";
+}
+
+function checkEquality(left, right, negate, facts) {
+  if (!left || !right) return "unknown";
+  const leftConstant = constantOf(left);
+  const rightConstant = constantOf(right);
+  if (leftConstant.ok && rightConstant.ok) {
+    const equal = Object.is(leftConstant.value, rightConstant.value);
+    return equal !== negate ? "sat" : "unsat";
+  }
+  if (isTypeofOperator(left) && isStringConstant(right))
+    return checkTypeof(left, right, negate, facts);
+  if (isTypeofOperator(right) && isStringConstant(left))
+    return checkTypeof(right, left, negate, facts);
+  if (leftConstant.ok !== rightConstant.ok) {
+    const term = leftConstant.ok ? right : left;
+    const value = leftConstant.ok ? leftConstant.value : rightConstant.value;
+    return checkTermEquality(term, value, negate, facts);
+  }
+  if (isSameTerm(left, right)) return negate ? "unsat" : "sat";
+  return "unknown";
+}
+
+function checkTermEquality(term, value, negate, facts) {
+  if (!isConstraintTerm(term)) return "unknown";
+  const key = termKey(term);
+  if (negate) {
+    if (facts.eq.has(key) && Object.is(facts.eq.get(key), value)) return "unsat";
+    const set = facts.neq.get(key) ?? new Set();
+    set.add(stableScalar(value));
+    facts.neq.set(key, set);
+    return "sat";
+  }
+  if (facts.eq.has(key) && !Object.is(facts.eq.get(key), value)) return "unsat";
+  if ((facts.neq.get(key) ?? new Set()).has(stableScalar(value))) return "unsat";
+  facts.eq.set(key, value);
+  return checkConstantFits(key, value, facts);
+}
+
+function checkConstantFits(key, value, facts) {
+  const expected = typeof value;
+  const positives = facts.types.get(key);
+  if (positives && positives.size > 0 && !positives.has(expected)) return "unsat";
+  if ((facts.notTypes.get(key) ?? new Set()).has(expected)) return "unsat";
+  const truth = facts.truth.get(key);
+  if (truth !== undefined && Boolean(value) !== truth) return "unsat";
+  const range = facts.intervals.get(key);
+  if (range && typeof value === "number" && !withinRange(range, value)) return "unsat";
+  return "sat";
+}
+
+function checkTypeof(left, right, negate, facts) {
+  if (!right) return "unknown";
+  const expected = constantOf(right);
+  if (!expected.ok || typeof expected.value !== "string") return "unknown";
+  const base = isTypeofOperator(left) ? left.args[0] : left;
+  const constant = constantOf(base);
+  if (constant.ok) {
+    const matches = typeof constant.value === expected.value;
+    return matches !== negate ? "sat" : "unsat";
+  }
+  if (!isConstraintTerm(base)) return "unknown";
+  const key = termKey(base);
+  if (negate) {
+    if ((facts.types.get(key) ?? new Set()).has(expected.value)) return "unsat";
+    if (facts.eq.has(key) && typeof facts.eq.get(key) === expected.value) return "unsat";
+    const set = facts.notTypes.get(key) ?? new Set();
+    set.add(expected.value);
+    facts.notTypes.set(key, set);
+    return "sat";
+  }
+  if ((facts.notTypes.get(key) ?? new Set()).has(expected.value)) return "unsat";
+  if (facts.eq.has(key) && typeof facts.eq.get(key) !== expected.value) return "unsat";
+  const set = facts.types.get(key) ?? new Set();
+  if (set.size > 0 && !set.has(expected.value)) return "unsat";
+  set.add(expected.value);
+  facts.types.set(key, set);
+  return "sat";
+}
+
+function checkRelational(kind, left, right, facts) {
+  if (!left || !right) return "unknown";
+  const leftConstant = constantOf(left);
+  const rightConstant = constantOf(right);
+  if (leftConstant.ok && rightConstant.ok) {
+    return RELATIONS[kind](leftConstant.value, rightConstant.value) ? "sat" : "unsat";
+  }
+  if (!leftConstant.ok && !rightConstant.ok) {
+    if (isSameTerm(left, right)) return SAME_TERM_RELATIONS[kind] ? "sat" : "unsat";
+    return "unknown";
+  }
+  if (rightConstant.ok && isConstraintTerm(left)) {
+    return applyBound(termKey(left), boundOf(kind, rightConstant.value, "left"), facts);
+  }
+  if (leftConstant.ok && isConstraintTerm(right)) {
+    return applyBound(termKey(right), boundOf(kind, leftConstant.value, "right"), facts);
+  }
+  return "unknown";
+}
+
+function boundOf(kind, value, side) {
+  if (typeof value !== "number") return null;
+  const strict = kind === "lt" || kind === "gt";
+  const lower = side === "left" ? kind === "gt" || kind === "gte" : kind === "lt" || kind === "lte";
+  return { side: lower ? "lo" : "hi", value, strict };
+}
+
+function applyBound(key, bound, facts) {
+  if (!bound) return "unknown";
+  const range = facts.intervals.get(key) ?? { lo: null, hi: null };
+  const next = { value: bound.value, strict: bound.strict };
+  if (bound.side === "lo") {
+    if (!range.lo || next.value > range.lo.value) range.lo = next;
+    else if (next.value === range.lo.value) range.lo.strict = range.lo.strict || next.strict;
+  } else if (!range.hi || next.value < range.hi.value) {
+    range.hi = next;
+  } else if (next.value === range.hi.value) {
+    range.hi.strict = range.hi.strict || next.strict;
+  }
+  facts.intervals.set(key, range);
+  if (range.lo && range.hi) {
+    if (range.lo.value > range.hi.value) return "unsat";
+    if (range.lo.value === range.hi.value && (range.lo.strict || range.hi.strict)) return "unsat";
+  }
+  if (
+    facts.eq.has(key) &&
+    typeof facts.eq.get(key) === "number" &&
+    !withinRange(range, facts.eq.get(key))
+  ) {
+    return "unsat";
+  }
+  return "sat";
+}
+
+function withinRange(range, value) {
+  if (range.lo && (value < range.lo.value || (value === range.lo.value && range.lo.strict)))
+    return false;
+  if (range.hi && (value > range.hi.value || (value === range.hi.value && range.hi.strict)))
+    return false;
+  return true;
+}

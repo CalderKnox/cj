@@ -1,0 +1,547 @@
+import * as t from "@babel/types";
+
+import { evaluateSymbolic, knownTruthiness } from "./symbolic-evaluate.js";
+import { isFeasible } from "./symbolic-feasibility.js";
+import {
+  bindingKeyOf,
+  constantValue,
+  describeSymbolic,
+  ensureContext,
+  freshSymbol,
+  recordObservation,
+  stableSymbol,
+} from "./symbolic-shared.js";
+
+/**
+ * 有界符号执行（公共入口）。
+ *
+ * MECE 定位：本模块只回答“在符号约束下哪些控制流路径可行，以及每条路径上
+ * 流动的符号值是什么”。它**不**做 source→sink 污点、全程序数据流或过程间
+ * 摘要：调用一律视为未知（`reason: "call"`），只记录可观测的调用 / 写入 / 抛出。
+ *
+ * 设计约束：
+ * - 只读：不修改 AST，不执行输入；
+ * - 有界：路径数、步数、循环展开都有预算，超预算标记 `truncated`；
+ * - 确定性：符号 id、路径 id、约束 id 与探索顺序全部由确定性 DFS 决定；
+ * - fail-closed：不可判定的约束返回 `unknown`，调用会令 `complete` 降级。
+ *
+ * 实现拆分：可行性判定在 `symbolic-feasibility.js`，表达式求值在
+ * `symbolic-evaluate.js`，共享原语在 `symbolic-shared.js`。
+ *
+ * @typedef {import("./symbolic-shared.js").SymbolicValue} SymbolicValue
+ *
+ * @typedef {{
+ *   id: string,
+ *   nodeId: number,
+ *   kind: "truthy" | "falsy" | "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "typeof",
+ *   left: SymbolicValue,
+ *   right?: SymbolicValue,
+ *   text?: string,
+ * }} Constraint
+ *
+ * @typedef {{
+ *   id: string,
+ *   nodes: number[],
+ *   constraints: Constraint[],
+ *   feasibility: "feasible" | "infeasible" | "unknown",
+ *   termination: "exit" | "return" | "throw" | "loop-bound" | "step-bound" | "path-bound",
+ *   returnValue: SymbolicValue | null,
+ *   observations: Array<{ kind: "call" | "write" | "throw", nodeId: number, target: string | null }>,
+ *   truncated: boolean,
+ * }} SymbolicPath
+ */
+
+export { evaluateSymbolic, isFeasible };
+
+const COMPARISON_KINDS = Object.freeze({
+  "===": { true: "eq", false: "neq" },
+  "==": { true: "eq", false: "neq" },
+  "!==": { true: "neq", false: "eq" },
+  "!=": { true: "neq", false: "eq" },
+  "<": { true: "lt", false: "gte" },
+  "<=": { true: "lte", false: "gt" },
+  ">": { true: "gt", false: "lte" },
+  ">=": { true: "gte", false: "lt" },
+});
+
+const KIND_TEXT = Object.freeze({
+  eq: "===",
+  neq: "!==",
+  lt: "<",
+  lte: "<=",
+  gt: ">",
+  gte: ">=",
+});
+
+/**
+ * 在函数级 CFG 上做有界符号执行。
+ *
+ * 从 `cfg.entry` 开始确定性 DFS：测试节点若可判定真值则只走一支并记录被剪枝
+ * 分支；否则分叉并加入 truthy / falsy（或等价的比较）约束，矛盾分支终止为
+ * 不可行。循环按 `maxLoopIterations` 截断，路径与步数预算超限时按路径 id
+ * 升序确定性截断。
+ *
+ * @param {object} cfg `cfg.js` 的 `FunctionCFG`。
+ * @param {{ budgets?: { maxPaths?: number, maxSteps?: number, maxLoopIterations?: number }, includeObservations?: boolean }} [options]
+ * @returns {{
+ *   cfg: object,
+ *   paths: SymbolicPath[],
+ *   prunedBranches: Array<{ nodeId: number, taken: "true" | "false", reason: "constant-test" | "infeasible-constraint", constraints: Constraint[] }>,
+ *   infeasiblePaths: number,
+ *   truncated: boolean,
+ *   explorations: number,
+ *   limitations: string[],
+ *   complete: boolean,
+ * }}
+ */
+export function executeSymbolically(cfg, options = {}) {
+  if (!cfg || !cfg.nodeById || typeof cfg.entry !== "number") {
+    throw new TypeError("executeSymbolically() expects a FunctionCFG");
+  }
+  const budgets = {
+    maxPaths: 64,
+    maxSteps: 5000,
+    maxLoopIterations: 3,
+    ...options.budgets,
+  };
+  const ctx = ensureContext({});
+  ctx.includeObservations = options.includeObservations !== false;
+  const limitations = new Set();
+  const paths = [];
+  const prunedBranches = [];
+  const seen = new Set();
+  let infeasiblePaths = 0;
+  let finished = 0;
+  let steps = 0;
+  let truncated = false;
+  let nextPathId = 0;
+
+  const stack = [createRunState(cfg, ctx, `p${nextPathId++}`)];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (finished >= budgets.maxPaths) {
+      const pending = [current, ...stack].sort((a, b) => pathOrdinal(a.id) - pathOrdinal(b.id));
+      for (const state of pending) paths.push(toPath(state, "path-bound", null, true));
+      truncated = true;
+      limitations.add("max-paths");
+      break;
+    }
+
+    steps++;
+    if (steps > budgets.maxSteps) {
+      paths.push(toPath(current, "step-bound", null, true));
+      truncated = true;
+      limitations.add("max-steps");
+      break;
+    }
+
+    const node = cfg.nodeById.get(current.nodeId);
+    if (!node) continue;
+
+    const visits = (current.visits.get(node.id) ?? 0) + 1;
+    if (visits > budgets.maxLoopIterations) {
+      paths.push(toPath(current, "loop-bound", null, true));
+      finished++;
+      truncated = true;
+      limitations.add("loop-bound");
+      continue;
+    }
+
+    // 去重键包含访问次数：循环回边需要重新展开，才能真正触发 loop-bound 截断。
+    const dedupeKey = `${node.id}#${visits}|${dedupeConstraints(current.constraints)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    current.nodes = current.nodes.concat(node.id);
+    current.visits.set(node.id, visits);
+    ctx.nodeId = node.id;
+    ctx.observations = current.observations;
+
+    const outcome = expandNode(node, current, cfg, ctx);
+    for (const pruned of outcome.pruned) prunedBranches.push(pruned);
+    infeasiblePaths += outcome.infeasible;
+
+    if (outcome.termination) {
+      current.returnValue = outcome.returnValue ?? null;
+      paths.push(toPath(current, outcome.termination, current.returnValue, false));
+      finished++;
+      continue;
+    }
+
+    const children = outcome.continuations;
+    if (children.length === 0) continue;
+    if (children.length === 1) {
+      current.nodeId = children[0].nodeId;
+      if (children[0].constraints) current.constraints = children[0].constraints;
+      stack.push(current);
+      continue;
+    }
+
+    const prepared = children.map((child, index) => {
+      const next = cloneRunState(current);
+      next.nodeId = child.nodeId;
+      if (child.constraints) next.constraints = child.constraints;
+      next.id = index === 0 ? current.id : `p${nextPathId++}`;
+      return next;
+    });
+    for (let index = prepared.length - 1; index >= 0; index--) stack.push(prepared[index]);
+  }
+
+  if (ctx.sawCall) limitations.add("unresolved-call");
+  paths.sort((a, b) => pathOrdinal(a.id) - pathOrdinal(b.id));
+
+  return {
+    cfg,
+    paths,
+    prunedBranches,
+    infeasiblePaths,
+    truncated,
+    explorations: steps,
+    limitations: [...limitations].sort(),
+    complete: !truncated && !ctx.sawCall,
+  };
+}
+
+function expandNode(node, current, cfg, ctx) {
+  const outcome = {
+    continuations: [],
+    pruned: [],
+    infeasible: 0,
+    termination: null,
+    returnValue: null,
+  };
+  const edges = cfg.successors.get(node.id) ?? [];
+  const all = () => edges.map((edge) => ({ nodeId: edge.to }));
+
+  switch (node.kind) {
+    case "entry":
+    case "merge":
+    case "case":
+    case "try":
+    case "catch":
+    case "finally":
+    case "break":
+    case "continue":
+      outcome.continuations = all();
+      return outcome;
+    case "function-declaration":
+      bindFunctionDeclaration(node, current.state, ctx);
+      outcome.continuations = all();
+      return outcome;
+    case "declaration":
+      bindDeclaration(node, current.state, ctx);
+      outcome.continuations = all();
+      return outcome;
+    case "statement":
+      executeStatement(node, current.state, ctx);
+      outcome.continuations = all();
+      return outcome;
+    case "iteration":
+      bindIteration(node, current.state, ctx);
+      outcome.continuations = all();
+      return outcome;
+    case "update":
+      evaluateAt(node, current.state, ctx);
+      outcome.continuations = all();
+      return outcome;
+    case "test":
+      return expandTest(node, current, cfg, ctx, outcome);
+    case "return":
+      outcome.termination = "return";
+      outcome.returnValue = evaluateReturn(node, current.state, ctx);
+      return outcome;
+    case "throw":
+      evaluateThrow(node, current.state, ctx);
+      outcome.termination = "throw";
+      return outcome;
+    case "exit":
+      outcome.termination = "exit";
+      return outcome;
+    default:
+      outcome.continuations = all();
+      return outcome;
+  }
+}
+
+function expandTest(node, current, cfg, ctx, outcome) {
+  const value = node.path
+    ? evaluateSymbolic(node.path, current.state, ctx)
+    : evaluateAt(node, current.state, ctx);
+  const edges = cfg.successors.get(node.id) ?? [];
+  const trueEdges = edges.filter((edge) => edge.kind === "true");
+  const falseEdges = edges.filter((edge) => edge.kind === "false");
+
+  // switch 判别式 / case 测试不具备 if 的 truthiness 语义：保守探索全部后继。
+  if (trueEdges.length === 0 || falseEdges.length === 0 || isSwitchTest(node.path)) {
+    outcome.continuations = edges.map((edge) => ({ nodeId: edge.to }));
+    return outcome;
+  }
+
+  const truth = knownTruthiness(value);
+  if (truth !== "unknown") {
+    const takenEdges = truth === "true" ? trueEdges : falseEdges;
+    const prunedEdges = truth === "true" ? falseEdges : trueEdges;
+    for (const edge of prunedEdges) {
+      outcome.pruned.push({
+        nodeId: node.id,
+        taken: edge.kind,
+        reason: "constant-test",
+        constraints: current.constraints.slice(),
+      });
+    }
+    outcome.continuations = takenEdges.map((edge) => ({ nodeId: edge.to }));
+    return outcome;
+  }
+
+  for (const direction of ["true", "false"]) {
+    const branchEdges = direction === "true" ? trueEdges : falseEdges;
+    const nextConstraints = current.constraints.concat(
+      branchConstraint(node.id, direction, value, ctx),
+    );
+    if (isFeasible(nextConstraints) === "unsat") {
+      outcome.infeasible += 1;
+      outcome.pruned.push({
+        nodeId: node.id,
+        taken: direction,
+        reason: "infeasible-constraint",
+        constraints: nextConstraints.slice(),
+      });
+      continue;
+    }
+    for (const edge of branchEdges) {
+      outcome.continuations.push({ nodeId: edge.to, constraints: nextConstraints });
+    }
+  }
+  return outcome;
+}
+
+function bindDeclaration(node, state, ctx) {
+  if (!t.isVariableDeclaration(node.node) || !node.path?.get) return;
+  for (const declarator of node.path.get("declarations")) {
+    const init = declarator.get("init");
+    if (init?.node) evaluateSymbolic(init, state, ctx);
+    bindPattern(declarator.get("id"), state, ctx);
+  }
+}
+
+function bindPattern(patternPath, state, ctx) {
+  if (!patternPath?.node) return;
+  const pattern = patternPath.node;
+  if (t.isIdentifier(pattern)) {
+    const key = bindingKeyOf(patternPath, pattern.name, ctx);
+    state.set(key, freshSymbol(pattern.name, key, ctx));
+    return;
+  }
+  if (t.isAssignmentPattern(pattern)) {
+    bindPattern(patternPath.get("left"), state, ctx);
+    const right = patternPath.get("right");
+    if (right?.node) evaluateSymbolic(right, state, ctx);
+    return;
+  }
+  if (t.isRestElement(pattern)) {
+    bindPattern(patternPath.get("argument"), state, ctx);
+    return;
+  }
+  if (t.isArrayPattern(pattern)) {
+    for (const element of patternPath.get("elements")) {
+      if (element?.node) bindPattern(element, state, ctx);
+    }
+    return;
+  }
+  if (t.isObjectPattern(pattern)) {
+    for (const property of patternPath.get("properties")) {
+      if (property.isRestElement()) bindPattern(property.get("argument"), state, ctx);
+      else {
+        if (property.node.computed) evaluateSymbolic(property.get("key"), state, ctx);
+        bindPattern(property.get("value"), state, ctx);
+      }
+    }
+  }
+}
+
+function bindFunctionDeclaration(node, state, ctx) {
+  if (!t.isFunctionDeclaration(node.node) || !node.node.id) return;
+  const key = bindingKeyOf(node.path?.get?.("id") ?? null, node.node.id.name, ctx);
+  state.set(key, { kind: "object", objectKind: "function" });
+}
+
+function executeStatement(node, state, ctx) {
+  if (t.isExpressionStatement(node.node)) {
+    const expression = node.path?.get?.("expression") ?? null;
+    return evaluateSymbolic(expression ?? node.node.expression, state, ctx);
+  }
+  if (t.isClassDeclaration(node.node) && node.node.id) {
+    const key = bindingKeyOf(node.path?.get?.("id") ?? null, node.node.id.name, ctx);
+    state.set(key, { kind: "object", objectKind: "class" });
+  }
+  return evaluateAt(node, state, ctx);
+}
+
+function bindIteration(node, state, ctx) {
+  const right = node.path?.get?.("right");
+  if (right?.node) evaluateSymbolic(right, state, ctx);
+  bindPattern(node.path?.get?.("left") ?? null, state, ctx);
+}
+
+function evaluateAt(node, state, ctx) {
+  return node.path
+    ? evaluateSymbolic(node.path, state, ctx)
+    : evaluateSymbolic(node.node, state, ctx);
+}
+
+function evaluateReturn(node, state, ctx) {
+  if (!t.isReturnStatement(node.node)) return evaluateAt(node, state, ctx);
+  const argument = node.path?.get?.("argument") ?? null;
+  return argument?.node ? evaluateSymbolic(argument, state, ctx) : constantValue(undefined);
+}
+
+function evaluateThrow(node, state, ctx) {
+  const argument = node.path?.get?.("argument") ?? null;
+  if (argument?.node) evaluateSymbolic(argument, state, ctx);
+  recordObservation(ctx, { kind: "throw", nodeId: ctx.nodeId, target: null });
+}
+
+function createRunState(cfg, ctx, id) {
+  return {
+    id,
+    nodeId: cfg.entry,
+    state: seedState(cfg, ctx),
+    constraints: [],
+    visits: new Map(),
+    returnValue: null,
+    observations: [],
+    nodes: [],
+  };
+}
+
+function cloneRunState(state) {
+  return {
+    ...state,
+    state: new Map(state.state),
+    visits: new Map(state.visits),
+    observations: state.observations.slice(),
+  };
+}
+
+function toPath(state, termination, returnValue, truncated) {
+  const feasibility = isFeasible(state.constraints);
+  return {
+    id: state.id,
+    nodes: state.nodes.slice(),
+    constraints: state.constraints.slice(),
+    feasibility:
+      feasibility === "unsat" ? "infeasible" : feasibility === "unknown" ? "unknown" : "feasible",
+    termination,
+    returnValue: returnValue ?? null,
+    observations: state.observations.map((observation) => ({ ...observation })),
+    truncated,
+  };
+}
+
+function seedState(cfg, ctx) {
+  const state = new Map();
+  if (cfg.kind !== "function" || !cfg.path?.get) return state;
+  for (const parameter of cfg.path.get("params") ?? []) seedPattern(parameter, state, ctx);
+  return state;
+}
+
+function seedPattern(patternPath, state, ctx) {
+  if (!patternPath?.node) return;
+  const pattern = patternPath.node;
+  if (t.isIdentifier(pattern)) {
+    const key = bindingKeyOf(patternPath, pattern.name, ctx);
+    state.set(key, stableSymbol(pattern.name, key, ctx));
+    return;
+  }
+  if (t.isAssignmentPattern(pattern)) {
+    seedPattern(patternPath.get("left"), state, ctx);
+    return;
+  }
+  if (t.isRestElement(pattern)) {
+    seedPattern(patternPath.get("argument"), state, ctx);
+    return;
+  }
+  if (t.isArrayPattern(pattern)) {
+    for (const element of patternPath.get("elements")) {
+      if (element?.node) seedPattern(element, state, ctx);
+    }
+    return;
+  }
+  if (t.isObjectPattern(pattern)) {
+    for (const property of patternPath.get("properties")) {
+      if (property.isRestElement()) seedPattern(property.get("argument"), state, ctx);
+      else seedPattern(property.get("value"), state, ctx);
+    }
+  }
+}
+
+function branchConstraint(nodeId, direction, value, ctx) {
+  const positive = direction === "true";
+  if (value.kind === "operator") {
+    const mapping = COMPARISON_KINDS[value.operator];
+    if (mapping && value.args?.length === 2) {
+      const [left, right] = value.args;
+      const isTypeofString = (a, b) =>
+        a?.kind === "operator" &&
+        a.operator === "typeof" &&
+        a.args?.length === 1 &&
+        isStringConstant(b);
+      if (positive && isTypeofString(left, right)) {
+        return makeConstraint(nodeId, "typeof", left.args[0], right, ctx);
+      }
+      if (positive && isTypeofString(right, left)) {
+        return makeConstraint(nodeId, "typeof", right.args[0], left, ctx);
+      }
+      return makeConstraint(nodeId, positive ? mapping.true : mapping.false, left, right, ctx);
+    }
+    if (value.operator === "!" && value.args?.length === 1) {
+      return makeConstraint(nodeId, positive ? "falsy" : "truthy", value.args[0], undefined, ctx);
+    }
+  }
+  return makeConstraint(nodeId, positive ? "truthy" : "falsy", value, undefined, ctx);
+}
+
+function makeConstraint(nodeId, kind, left, right, ctx) {
+  const constraint = { id: `c${ctx.constraintCount++}`, nodeId, kind, left };
+  if (right) constraint.right = right;
+  constraint.text = describeConstraint(constraint);
+  return constraint;
+}
+
+function describeConstraint(constraint) {
+  const left = describeSymbolic(constraint.left);
+  const right = constraint.right ? describeSymbolic(constraint.right) : "";
+  if (constraint.kind === "truthy") return `${left} is truthy`;
+  if (constraint.kind === "falsy") return `${left} is falsy`;
+  if (constraint.kind === "typeof") return `typeof ${left} === ${right}`;
+  return `${left} ${KIND_TEXT[constraint.kind]} ${right}`;
+}
+
+function isSwitchTest(path) {
+  const parent = path?.parentPath;
+  if (!parent) return false;
+  if (parent.isSwitchStatement?.() && path.key === "discriminant") return true;
+  return Boolean(parent.isSwitchCase?.() && path.key === "test");
+}
+
+function isStringConstant(value) {
+  return Boolean(value && value.kind === "constant" && typeof value.value === "string");
+}
+
+function constraintKey(constraint) {
+  const right = constraint.right ? describeSymbolic(constraint.right) : "";
+  return `${constraint.kind}:${constraint.left ? describeSymbolic(constraint.left) : ""}:${right}`;
+}
+
+function dedupeConstraints(constraints) {
+  const keys = new Set();
+  for (const constraint of constraints) keys.add(constraintKey(constraint));
+  return [...keys].sort().join(";");
+}
+
+function pathOrdinal(id) {
+  const match = /^p(\d+)$/.exec(id ?? "");
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
