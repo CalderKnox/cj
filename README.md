@@ -6,12 +6,11 @@
 
 默认入口是**一站式 clean**：无副作用重建 + quickjs 封闭运行时等价验证
 （至少 2 次重放）+ 输出 lint 门禁；任一失败都回退原始输入。快速、未验证的
-去混淆路径需要显式 `--deobfuscate`。所有变换都带有作用域、Binding、
-directive prologue、原型链与完成值（completion value）等安全约束。
+去混淆路径需要显式 `--deobfuscate`。所有变换都带有作用域、Binding、 directive prologue、原型链与完成值（completion value）等安全约束。
 
-> 本文档只负责用户可见能力、CLI 用法、各 pass 的安全边界与已知限制。代理 / 开发者工作流、
-> 架构分层、不变量与 V&V 操作说明见 [AGENTS.md](AGENTS.md)；代码验证过的语义模型见
-> [ontology/README.md](ontology/README.md)。
+> 文档分工：本文件是**用户手册，也是命令与目录结构的唯一出处**，拥有产品能力、CLI 用法、
+> 开发命令、目录结构、各 pass 的安全边界与已知限制。代理 / 开发者工作流、架构分层、
+> 不变量与 V&V 操作说明见 [AGENTS.md](AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](ontology/README.md)。
 
 ## 使用
 
@@ -96,6 +95,7 @@ const output2 = await deobfuscateAsync(code, {
 
 ```js
 import { transformSync } from "@babel/core";
+
 import { mergeDeclarationAndAssignment } from "./src/restore/transformer/declaration/index.js";
 
 transformSync(code, {
@@ -184,9 +184,7 @@ var a = (a = (a = "abcdefgh").slice(0, 6)).slice(0, 4);
   时跳过；
 - `let` / `const` 初始化器中的赋值不整体折叠（TDZ 可能抛异常）；
 - 只折叠白名单字符串方法；任何静态可观察的 `prototype` 方法写入都会使折叠
-  保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 构造器别名、
-  `__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` /
-  `setPrototypeOf`，以及经局部函数参数传入的间接写入；
+  保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 构造器别名、 `__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` / `setPrototypeOf`，以及经局部函数参数传入的间接写入；
 - 未声明或可能处于 TDZ 的绑定读取视为可能抛 `ReferenceError`，不会为
   折叠而删除；
 - `switch (state)` 判别式保持原样，避免破坏 switch dispatcher 还原；
@@ -223,8 +221,7 @@ Babel 会保留 `extra.raw`，所以去混淆 pass 会删除它，让生成器�
 "\x41B"     → "AB"
 ```
 
-已知全局解码函数只有在**未被遮蔽、未被静态改写**且不存在直接 `eval` /
-`with` 时才会折叠：
+已知全局解码函数只有在**未被遮蔽、未被静态改写**且不存在直接 `eval` / `with` 时才会折叠：
 
 ```js
 atob("aGVsbG8=")            → "hello"
@@ -269,8 +266,7 @@ pool["b"]      → "x"
 ```
 
 要求绑定没有被重新赋值，且**所有引用**都是可静态解析的成员读取。只要出现
-一次 `push`、元素赋值、`delete`、`Object.freeze`、把表传给其他函数等
-“逃逸”行为，整个表就保持原样。声明本身不会被删除，因此副作用和全局
+一次 `push`、元素赋值、`delete`、`Object.freeze`、把表传给其他函数等 “逃逸”行为，整个表就保持原样。声明本身不会被删除，因此副作用和全局
 绑定语义不变。
 
 ### 4. 语法糖
@@ -285,8 +281,7 @@ RegExp("a", "g")    → /a/g
 
 以下情况不转换：
 
-- 动态模板（`` `${x}` ``）不转成字符串拼接——模板的 ToString 语义与 `+`
-  的 ToPrimitive 语义并不等价；
+- 动态模板（`` `${x}` ``）不转成字符串拼接——模板的 ToString 语义与 `+` 的 ToPrimitive 语义并不等价；
 - 含 `/` 或行终止符的 RegExp pattern（Babel 生成 regex literal 时不会
   自动转义 `/`）；
 - 空 pattern、动态参数、被遮蔽的 `RegExp`。
@@ -306,31 +301,22 @@ a(), b && c(), d();  → a(); if (b) c(); d();
 逗号表达式拆成顺序语句时求值顺序不变。以下情况保持原样：
 
 - 值被使用的位置（`return a && b`、赋值、实参、初始化器）；
-- 存在直接 `eval`：表达式语句的 completion value 会参与 eval，而 `if`
-  的 completion value 与原逻辑表达式不同；
-- 语句处于脚本**完成值位置**时，其最后一个元素保持原样（`a && b();`
-  的完成值是 `a` 或 `b()`，变成 `if` 后是 `undefined`）；逗号表达式前面
+- 存在直接 `eval`：表达式语句的 completion value 会参与 eval，而 `if` 的 completion value 与原逻辑表达式不同；
+- 语句处于脚本**完成值位置**时，其最后一个元素保持原样（`a && b();` 的完成值是 `a` 或 `b()`，变成 `if` 后是 `undefined`）；逗号表达式前面
   的元素仍可安全语句化；
-- `??`：`document.all` 这类 IsHTMLDDA 对象满足 `x == null` 却不满足
-  `??` 的 IsNullOrUndefined，转换并不等价；
+- `??`：`document.all` 这类 IsHTMLDDA 对象满足 `x == null` 却不满足 `??` 的 IsNullOrUndefined，转换并不等价；
 - 拆分逗号表达式时首元素是 directive prologue 位置的字符串字面量。
 
 ### 6. directive 保护
 
-Babel 重新生成代码时会丢掉括号，导致 `("use strict");` 变成真正的
-directive。工具会：
+Babel 重新生成代码时会丢掉括号，导致 `("use strict");` 变成真正的 directive。工具会：
 
 - 禁止任何 pass 在 directive prologue 位置把表达式替换成字符串字面量；
-- 把带括号的 prologue 字符串改写为 `(0, "use strict");`，保持非 directive
-  语义。
+- 把带括号的 prologue 字符串改写为 `(0, "use strict");`，保持非 directive 语义。
 
 ### 7. 条件赋值括号
 
-Babel 生成器只保留语法必需的括号。输入里的 `if ((e = f()))` 常用来表达
-“这是有意的赋值”，重新生成后会变成 `if (e = f())`，触发 oxlint correctness
-的 `no-cond-assign`。工具在 `Program.exit` 末尾把 `if` / `while` / `do-while`
-/ `for` / 三元测试位置上的 `AssignmentExpression` 包回
-`ParenthesizedExpression`：
+Babel 生成器只保留语法必需的括号。输入里的 `if ((e = f()))` 常用来表达 “这是有意的赋值”，重新生成后会变成 `if (e = f())`，触发 oxlint correctness 的 `no-cond-assign`。工具在 `Program.exit` 末尾把 `if` / `while` / `do-while` / `for` / 三元测试位置上的 `AssignmentExpression` 包回 `ParenthesizedExpression`：
 
 - 括号是透明节点，求值顺序、次数、异常与绑定写入都不变；
 - 多轮 pipeline 下稳定，最终输出达到固定点；
@@ -381,14 +367,12 @@ if (c) var a = 1, b = 2;
 安全边界：
 
 - 出现直接 `eval` / `with` 时整体跳过；
-- 声明拆分只处理 `var` / `let` / `const`，跳过 `export`、`for` 头部、
-  `for-in/of` 左侧、label 与 TS `declare`；
+- 声明拆分只处理 `var` / `let` / `const`，跳过 `export`、`for` 头部、 `for-in/of` 左侧、label 与 TS `declare`；
 - 单语句位置只拆 `var` 并包成 block；`let` / `const` 在该位置本来不合法；
 - 链式赋值只拆所有目标都是**函数局部 Identifier 绑定**的链。局部读取不会
   触发 getter / Proxy，因此额外的 `b` 读取不可观测；
 - 成员目标、解构目标、全局绑定、`arguments`、复合赋值一律不拆；
-- 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const`
-  的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；
+- 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const` 的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；
 - 目标既有全局 setter 又有本地读取的组合不在证明范围内，直接拒绝。
 
 ## 受限函数内联（第 1 阶段）
@@ -406,8 +390,7 @@ var x = d(0x12); // → var x = "c";
 内联后必须能化简成字面量或常量表读取结果，否则放弃，不留下半成品。
 安全约束：
 
-- 函数绑定未被重新赋值，且初始化顺序可证明（避免把 `f(); const f = ...`
-  的 TDZ 错误折叠掉）；
+- 函数绑定未被重新赋值，且初始化顺序可证明（避免把 `f(); const f = ...` 的 TDZ 错误折叠掉）；
 - 实参全部是常量（有副作用 / 非常量的实参直接跳过）；
 - return 表达式不含调用、赋值、`this`、`arguments`、嵌套函数、eval、with；
 - 自由引用在调用点解析到同一 Binding（防捕获），外部绑定必须 constant；
@@ -415,8 +398,7 @@ var x = d(0x12); // → var x = "c";
 
 ## QuickJS 沙箱执行（第 2 阶段）
 
-用于第 1 阶段无法内联的多语句解码函数。运行时基于 `quickjs-wasi`
-（QuickJS-NG 的 WASM 构建）：WASM 模块进程内只编译一次，每次解码调用创建
+用于第 1 阶段无法内联的多语句解码函数。运行时基于 `quickjs-wasi` （QuickJS-NG 的 WASM 构建）：WASM 模块进程内只编译一次，每次解码调用创建
 独立 VM。
 
 ```js
@@ -435,8 +417,7 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
 - 提取候选函数源码 + 常量实参，在 QuickJS 中执行；
 - 实参 / 被调不要求是直接字面量：变量实参、常量别名链与常量池分派
   （常量别名 `var d = dec`、常量池分派 `T.a` / `A[0]`）由混合分析证明后接入。
-  证据必须同时来自**到达定义**（唯一 def 且就是候选声明 / 赋值）、
-  **抽象解释**（该点抽象值为同一常量）与**符号执行**（调用点位于至少
+  证据必须同时来自**到达定义**（唯一 def 且就是候选声明 / 赋值）、 **抽象解释**（该点抽象值为同一常量）与**符号执行**（调用点位于至少
   一条可行路径，且两层分支可行性无分歧）；任一层不可用或结论冲突即放弃；
 - 常量池对象一旦存在属性写入、`Object.assign` / `Reflect.set` 等改写，
   或绑定被嵌套函数捕获，就不再作为解码候选；
@@ -445,13 +426,10 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
   没有网络、文件、定时器、process；
 - 硬上限：超时、内存、栈、源码长度、返回字符串长度；
 - 只接受原始类型返回值，否则放弃；
-- 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、
-  `this` / `arguments`、`eval` / with、`Math.random`、`constructor` /
-  `prototype` / `__proto__` 链、外部 mutation 都会拒绝；
+- 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、 `this` / `arguments`、`eval` / with、`Math.random`、`constructor` / `prototype` / `__proto__` 链、外部 mutation 都会拒绝；
 - 程序存在直接 eval 或使用的全局被静态改写时，整体跳过。
 
-QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过
-`deobfuscateAsync()` / `--sandbox` 提供；同步 API 传入 sandbox 会明确报错。
+QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过 `deobfuscateAsync()` / `--sandbox` 提供；同步 API 传入 sandbox 会明确报错。
 
 ## switch dispatcher 还原（第 3 阶段子集）
 
@@ -484,8 +462,7 @@ return c();
 
 - **前向支配树**证明可达性与线性链；回边（`to` 支配 `from`）即循环，
   出现循环时整体保持原结构；
-- **后支配树**给出条件分支的汇合点：`if (test) state = A; else state = B`
-  在汇合点之前分别展开两条路径，汇合点之后只展开一次，因此共享尾部不会
+- **后支配树**给出条件分支的汇合点：`if (test) state = A; else state = B` 在汇合点之前分别展开两条路径，汇合点之后只展开一次，因此共享尾部不会
   重复执行。
 
 ```js
@@ -521,8 +498,7 @@ return "done";
 - 折叠常量死分支（`if (false)` / `if (true)`）；
 - 删除函数作用域内零引用、零写入、初始化器无副作用的局部绑定。
 
-每个删除都带守卫与证明记录；只要静态契约（directives / moduleLinkage /
-programBindings）、收敛性或幂等性任一不成立，**默认原样返回输入**（fail-closed）。
+每个删除都带守卫与证明记录；只要静态契约（directives / moduleLinkage / programBindings）、收敛性或幂等性任一不成立，**默认原样返回输入**（fail-closed）。
 重建过程不执行输入、不做 IO、不接受 `--decode-strings` / `--sandbox` 这类有意
 改变语义的选项。
 
@@ -535,31 +511,21 @@ if (audit.status !== "verified") {
 }
 ```
 
-效果分类采用 MECE 口径：`none / read / bind / module / call / env / write /
-async / control / meta`，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with`
-时关闭全部结构变换。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
+效果分类采用 MECE 口径：`none / read / bind / module / call / env / write / async / control / meta`，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with` 时关闭全部结构变换。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
 四类守卫定律；对抗矩阵按分类逐项给出“朴素实现会破坏语义”的样本。
 
-完整威胁模型、审计字段与不可证明边界见
-[docs/bundle-rebuild.md](docs/bundle-rebuild.md)。
+完整威胁模型、审计字段与不可证明边界见 [docs/bundle-rebuild.md](docs/bundle-rebuild.md)。
 
 ## 封闭运行时 + 等价还原（src/restore）
 
 `restoreProgram()` 在无副作用重建之上再加一层**行为等价验证**：
 
-1. 默认使用 quickjs（quickjs-wasi）封闭运行时，固定 `seed`、`Date.now` /
-   `performance.now` 虚拟时钟与 `Math.random` / crypto 熵流；
+1. 默认使用 quickjs（quickjs-wasi）封闭运行时，固定 `seed`、`Date.now` / `performance.now` 虚拟时钟与 `Math.random` / crypto 熵流；
 2. 原程序与还原程序各自在独立 sandbox 中重放 `--replays` 次；
-3. 观测面包括完成值、异常、console 日志、超时 / 截断、执行后新增全局与
-   storage / location / cookie / window.name，以及 Promise 微任务和有界
-   虚拟时钟窗口内到期的 `setTimeout` / `setInterval` /
-   `requestAnimationFrame` / `requestIdleCallback` 回调；
-4. 定时器排空从当前虚拟时钟跳到每个到期时刻（默认窗口
-   `limits.maxTimerHorizonMs = 1000`，总回调预算
-   `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
-   三者都进入 `configHash`）。窗口外、预算外仍未结算的 timeout /
-   interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 /
-   超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
+3. 观测面包括完成值、异常、console 日志、超时 / 截断、执行后新增全局与 storage / location / cookie / window.name，以及 Promise 微任务和有界
+   虚拟时钟窗口内到期的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；
+4. 定时器排空从当前虚拟时钟跳到每个到期时刻（默认窗口 `limits.maxTimerHorizonMs = 1000`，总回调预算 `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
+   三者都进入 `configHash`）。窗口外、预算外仍未结算的 timeout / interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 / 超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
 5. 完成值、异常、日志与状态指纹两侧稳定且相同才判定 `equivalent`；
 6. 任一静态契约、重放稳定性或行为比较失败，`strict`（默认）下原样返回
    输入并标记 `reverted`；ES module 与 `vm` 运行时不会被当作“已验证”。
@@ -573,15 +539,12 @@ if (audit.status !== "verified") {
 }
 ```
 
-审计同时包含 `runtime`（runtime / profile / seed / configHash /
-environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
+审计同时包含 `runtime`（runtime / profile / seed / configHash / environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
 证明）。规格与验收标准见 [docs/restore-spec.md](docs/restore-spec.md)。
 
-`cleanBundle()` / `--clean` 是同一流程的“一站式”入口：它强制
-`strict: true`、`verify: true`、`replays >= 2`，调用方无法关闭验证。
+`cleanBundle()` / `--clean` 是同一流程的“一站式”入口：它强制 `strict: true`、`verify: true`、`replays >= 2`，调用方无法关闭验证。
 被强制修正的选项会记录在 `audit.clean.overrides`，而不是静默忽略。
-在返回 `verified` 前还会执行差分 oxlint 门禁（`-D correctness
---deny-warnings`）：只拦截输入原本没有的诊断，`no-unused-vars` 作为
+在返回 `verified` 前还会执行差分 oxlint 门禁（`-D correctness --deny-warnings`）：只拦截输入原本没有的诊断，`no-unused-vars` 作为
 去混淆残留放行；lint 失败或 oxlint 不可用时结果改写为 `reverted`，不写
 输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
 失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
@@ -599,11 +562,9 @@ environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约
 - 直接 `eval` / `with`、动态成员、未解析调用一律降级为 `unknown`，绝不
   把“未知”当作安全；
 - 同时启用 `abstract` 与 `symbolic` 时做交叉验证：两层都证明同一方向
-  不可行才记为 `corroborated`；出现相反结论则写入 `layer-disagreement`
-  并令 `complete=false`；
+  不可行才记为 `corroborated`；出现相反结论则写入 `layer-disagreement` 并令 `complete=false`；
 - 可选注入运行时观察（分支 / sink / 具体输入）：与抽象解释、符号执行、
-  污点结论逐项比对，运行时走了静态声称不可行的分支记为
-  `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
+  污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计。
 
@@ -629,8 +590,7 @@ console.log(report.dynamic?.contradictions);
 console.log(report.taint.findings);
 ```
 
-同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层，
-`--dynamic` 注入运行时观察 JSON，`--compact` 输出单行 JSON，`-o` 写文件：
+同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层， `--dynamic` 注入运行时观察 JSON，`--compact` 输出单行 JSON，`-o` 写文件：
 
 ```bash
 node src/cli.js target.js --analyze -o analysis.json
@@ -642,10 +602,8 @@ node src/cli.js target.js --analyze --dynamic observations.json
 返回退出码 1；报告里的 `complete: false` / `truncated: true` 表示分析置信度，
 不是 CLI 失败，报告本身仍会完整输出。
 
-`rebuildBundle(code, { analysis: true })` 会把压缩摘要写入
-`audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加
-证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见
-[docs/program-analysis.md](docs/program-analysis.md)。
+`rebuildBundle(code, { analysis: true })` 会把压缩摘要写入 `audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加
+证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见 [docs/program-analysis.md](docs/program-analysis.md)。
 
 ## 运行时引擎（src/engine）
 
@@ -653,18 +611,18 @@ node src/cli.js target.js --analyze --dynamic observations.json
 
 - **runtime**：`quickjs`（WASM，强宿主隔离）与 `vm`（Node V8 context，
   弱隔离）两个执行驱动；
-- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator /
-  location / screen / document / storage / timers / performance / crypto /
-  console / events / network；
-- **closed runtime**：`closed.js` / `snapshot.js` / `describe.js` /
-  `equivalence.js`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
+- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network；
+- **closed runtime**：`closed.js` / `snapshot.js` / `describe.js` / `equivalence.js`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
   重放与等价判定；
 - **verify**：54 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
 
 ```js
 import { createSandbox, runProbes } from "./src/engine/index.js";
 
-const sandbox = await createSandbox({ runtime: "quickjs", profile: "chrome-120-macos" });
+const sandbox = await createSandbox({
+  runtime: "quickjs",
+  profile: "chrome-120-macos",
+});
 const result = sandbox.evaluate("navigator.userAgent");
 const evidence = runProbes(sandbox);
 await sandbox.dispose();
@@ -692,7 +650,34 @@ src/
     restore.js                                  # restoreProgram：重建 + 闭环境等价
     rebuild.js                                  # rebuildBundle / 固定点 / 审计
     analysis/
+      index.js                                  # 编排：runAnalyses / sourceHash / dynamic
+      taxonomy.js                               # 分析层分类与依赖
+      cfg.js                                    # 控制流图
       effect-model.js                           # MECE 效果分类与纯度判定
+      references.js                             # 引用索引 / 闭包访问键
+      dataflow.js                               # 到达定义 / 活跃变量
+      dataflow-support.js                       # 数据流辅助（field / may-read）
+      abstract-value.js                         # 抽象值域
+      abstract-state.js                         # 抽象状态 / 节点上下文
+      abstract-interpretation.js                # 抽象解释
+      abstract-refine.js                        # truthiness / 常量精化
+      lattice.js                                # 常量格与区间
+      symbolic.js                               # 符号执行
+      symbolic-evaluate.js                      # 符号表达式求值
+      symbolic-feasibility.js                   # 路径可行性
+      symbolic-shared.js                        # 符号状态 / 约束共享
+      symbolic-concolic.js                      # 具体输入驱动的 concolic 桥
+      callgraph.js                              # 调用图
+      taint.js                                  # 污点分析编排
+      taint-spec.js                             # source / sink 规格
+      taint-state.js                            # 污点状态与合并
+      taint-flow.js                             # 污点传播
+      taint-interprocedural.js                  # 过程间 fixpoint
+      taint-findings.js                         # 污点发现输出
+      cross-validate.js                         # 抽象 × 符号交叉验证
+      dynamic.js                                # 运行时观察归一化与交叉验证
+      report.js                                 # 报告 / 摘要
+      README.md                                 # 层约定与边界
     model/
       contract.js                               # directives / module / binding 契约
       stats.js                                  # 变换计数与拒绝记录
@@ -870,11 +855,16 @@ tests/
     equivalence.test.js
     fingerprint.test.js
     restore.test.js
+    clean.test.js
+    clean-lint.test.js
+    clean-lint-failure.test.js
+    clean-adversarial.test.js
     adversarial.test.js
     formal.test.js
     property.test.js
     bundle.test.js
     cli.test.js
+    analysis/                 # 分析层单测：cfg / lattice / symbolic / taint / dynamic …
   engine/                     # 运行时对抗 / 性质 / 形式化 / 探针
     adversarial.test.js
     engine.test.js
@@ -897,11 +887,40 @@ tests/
 互相创造机会的情况，例如：常量折叠先把下标变成字面量，字符串数组下一轮
 才能解析。
 
-## 测试
+## 开发命令
+
+包管理器是 pnpm（`pnpm-lock.yaml`），没有 build 步骤，也没有 TypeScript。
 
 ```bash
-pnpm test          # 或 ./node_modules/.bin/vitest run
+pnpm install
+
+# 测试
+pnpm test                                             # 完整 Vitest 套件
+pnpm vitest run tests/expression.test.js              # 单个测试文件
+pnpm vitest run tests/expression.test.js -t "folds"   # 按名称运行单个测试
+pnpm test:watch
+pnpm test:rebuild
+pnpm test:restore
+
+# V&V（仓库级 definition of done）
+pnpm vv                                               # 完整六阶段 gate
+pnpm vv:detect                                        # 单阶段；也有 vv:test / vv:verify / vv:evaluate / vv:confirm / vv:accept
+pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）
+pnpm engine:verify                                    # engine 探针 + 确定性报告
+
+# 格式化与 lint
+pnpm oxfmt src tests README.md docs package.json      # 格式化（oxfmt 默认值）
+pnpm oxlint -f agent src tests                        # lint
+pnpm check                                            # Ultracite 预设检查
+pnpm fix                                              # Ultracite 预设自动修复
+pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 ```
+
+CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
+
+## 测试
+
+测试命令见[开发命令](#开发命令)。
 
 覆盖：
 
@@ -914,15 +933,12 @@ pnpm test          # 或 ./node_modules/.bin/vitest run
 - 声明合并的嵌套函数、遮蔽、TDZ、求值顺序；
 - 随机生成程序的**原代码 vs 去混淆代码运行时行为对比**；
 - 245KB 真实 bundle 的集成与幂等性测试；
-- 无副作用重建的 MECE 效果分类、死代码删除守卫、z3 定律、fast-check
-  性质测试与真实 bundle 幂等性；
-- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与
-  `restoreProgram` fail-closed 语义。
+- 无副作用重建的 MECE 效果分类、死代码删除守卫、z3 定律、fast-check 性质测试与真实 bundle 幂等性；
+- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与 `restoreProgram` fail-closed 语义。
 
 ## Verification & Validation（严格 V&V）
 
-除单元 / 集成测试外，仓库内置 fail-closed 的六阶段 V&V 工作流，用于回答
-“输出是否等价、证据是否可信、能否验收”：
+除单元 / 集成测试外，仓库内置 fail-closed 的六阶段 V&V 工作流，用于回答 “输出是否等价、证据是否可信、能否验收”：
 
 | 阶段          | 命令               | 作用                                                                                 |
 | ------------- | ------------------ | ------------------------------------------------------------------------------------ |
@@ -933,22 +949,13 @@ pnpm test          # 或 ./node_modules/.bin/vitest run
 | 确认 confirm  | `pnpm vv:confirm`  | payload / chain hash、配置与语料绑定、抽样重放、需求追溯                             |
 | 验收 accept   | `pnpm vv:accept`   | 15 条验收标准（12 核心 + 3 类覆盖 + 3 条 clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
 
-```bash
-pnpm vv                 # 六阶段全量（默认 strict）
-pnpm vv:verify          # 只做语义 / 幂等 / 确定性验证
-pnpm vv:accept          # 读取 .vv/reports 下最近一次证据并裁决
-pnpm vv:baseline        # 重建检测基线 tests/vv/baselines/detection.json
-```
+单阶段与 `vv:baseline` 等完整命令见[开发命令](#开发命令)。
 
 分类矩阵：
 
-- **检测**：format / lint / output-lint / types / syntax / static / dead-code /
-  duplicate / complexity / code-smell / api-compat / documentation，共 12 项；
-- **测试**：unit / module / interface / acceptance / differential / metamorphic /
-  combinatorial / fuzz / property / boundary / compilation，共 11 项；
-- **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis /
-  runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/
-  rebuild（无副作用重建）/ restore（封闭运行时等价），共 8 项。
+- **检测**：format / lint / output-lint / types / syntax / static / dead-code / duplicate / complexity / code-smell / api-compat / documentation，共 12 项；
+- **测试**：unit / module / interface / acceptance / differential / metamorphic / combinatorial / fuzz / property / boundary / compilation，共 11 项；
+- **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis / runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/ rebuild（无副作用重建）/ restore（封闭运行时等价），共 8 项。
 
 任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
 覆盖矩阵全部通过。
@@ -956,17 +963,13 @@ pnpm vv:baseline        # 重建检测基线 tests/vv/baselines/detection.json
 - 默认 strict：缺上游证据、缺差分样本、warning、证据篡改都会失败；
 - 每个可执行 case 在隔离 `node:vm` 中做“原程序 vs 输出”差分执行，比较
   完成值、异常、console 输出与超时；
-- `--decode-strings` 这类有意改变字符串语义的能力必须通过 `expected`
-  声明并校验，不能伪装成语义等价；
-- 证据写入 `.vv/reports/<run-id>/`，包含 payload / chain SHA-256，绑定
-  `configHash`、`corpusHash`、git 与 Node 环境；
-- 阈值与豁免见 `tests/vv/config.json`；完整阶段契约、证据格式与扩展方式见
-  [docs/verification-validation.md](docs/verification-validation.md)。
+- `--decode-strings` 这类有意改变字符串语义的能力必须通过 `expected` 声明并校验，不能伪装成语义等价；
+- 证据写入 `.vv/reports/<run-id>/`，包含 payload / chain SHA-256，绑定 `configHash`、`corpusHash`、git 与 Node 环境；
+- 阈值与豁免见 `tests/vv/config.json`；完整阶段契约、证据格式与扩展方式见 [docs/verification-validation.md](docs/verification-validation.md)。
 
 ## 已知限制
 
-- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数；如果函数依赖外部的
-  S-box / 常量表 / helper 函数，目前不会自动打包依赖，会保持原样。
+- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数；如果函数依赖外部的 S-box / 常量表 / helper 函数，目前不会自动打包依赖，会保持原样。
   实参、常量别名与常量池分派可以由混合分析解析，但解码函数**体内**的
   外部依赖仍然受自包含门禁限制。
 - AES / RC4 的具体实现若使用未列入白名单的全局或外部 binding，也会被
@@ -977,8 +980,7 @@ pnpm vv:baseline        # 重建检测基线 tests/vv/baselines/detection.json
   只读分析；目前由沙箱解码候选消费这些证据，结构删除仍只使用各自的局部
   证明，不直接读取分析报告。
 - 字符串数组 / 对象常量池还原只处理**直接成员读取**；沙箱解码会额外解析
-  常量池里的解码函数，但不追踪运行时构造的索引（`table[decoder(i - 0x10)]`
-  这类形态保持原样）。
+  常量池里的解码函数，但不追踪运行时构造的索引（`table[decoder(i - 0x10)]` 这类形态保持原样）。
 - 数组 / 对象解构、扩展运算符展开尚未实现。
 - 动态模板不转换为字符串拼接（语义不完全等价）。
 - `--decode-strings` 是启发式能力，可能误伤普通字符串，默认关闭。
