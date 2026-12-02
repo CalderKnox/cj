@@ -1,0 +1,857 @@
+import * as t from "@babel/types";
+
+import { isPrototypeTainted } from "../../../utils/globals.js";
+import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { applyBinaryOperator, applyUnaryOperator } from "./evaluator.js";
+import { toLiteralNode } from "./literal-node.js";
+import { callPureStringMethod, isPureStringMethod } from "./string-methods.js";
+
+const UNKNOWN = Object.freeze({ known: false, value: undefined, pure: false });
+const UNKNOWN_PURE = Object.freeze({ known: false, value: undefined, pure: true });
+
+const COERCING_UNARY = new Set(["+", "-", "~"]);
+const COERCING_BINARY = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "**",
+  "<<",
+  ">>",
+  ">>>",
+  "&",
+  "|",
+  "^",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "==",
+  "!=",
+]);
+const UNSUPPORTED_BINARY = new Set(["in", "instanceof"]);
+const LOGICAL_ASSIGNMENT = new Set(["&&=", "||=", "??="]);
+
+const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/;
+
+/**
+ * 在局部环境上求值表达式，并就地折叠安全可知的子表达式。
+ *
+ * 返回值约定：
+ * - `known`：表达式的结果是否完全静态可知；
+ * - `value`：已知时的原始值（string / number / boolean / bigint / null / undefined）；
+ * - `pure`：求值是否没有任何可观测副作用（赋值也算副作用）。
+ *
+ * 只有 `known && pure` 的节点才会被替换成字面量。含有赋值、未知调用或
+ * 可能触发 getter 的节点即使结果已知也不会被替换，因为替换会丢掉副作用；
+ * 它们仍会更新 `ctx.env`，供后续语句使用。
+ */
+export function processExpression(path, ctx) {
+  if (!path || !path.node) return UNKNOWN;
+
+  const info = evaluateNode(path, ctx);
+  if (info.known && info.pure && ctx.fold !== false) replaceWithLiteral(path, info.value);
+  return info;
+}
+
+/** 只处理副作用、不替换节点（例如写目标的成员键）。 */
+export function processWithoutFold(path, ctx) {
+  const previous = ctx.fold;
+  ctx.fold = false;
+  try {
+    return processExpression(path, ctx);
+  } finally {
+    ctx.fold = previous;
+  }
+}
+
+function evaluateNode(path, ctx) {
+  switch (path.node.type) {
+    case "StringLiteral":
+    case "NumericLiteral":
+    case "BooleanLiteral":
+    case "BigIntLiteral":
+      return { known: true, value: path.node.value, pure: true };
+
+    case "NullLiteral":
+      return { known: true, value: null, pure: true };
+
+    case "RegExpLiteral":
+    case "DecimalLiteral":
+      // 值是对象 / 未被本 pass 建模，但字面量创建本身无副作用
+      return UNKNOWN_PURE;
+
+    case "Identifier":
+      return evaluateIdentifier(path, ctx);
+
+    case "ParenthesizedExpression":
+    case "ChainExpression":
+      return processExpression(path.get("expression"), ctx);
+
+    case "UnaryExpression":
+      return evaluateUnary(path, ctx);
+
+    case "BinaryExpression":
+      return evaluateBinary(path, ctx);
+
+    case "LogicalExpression":
+      return evaluateLogical(path, ctx);
+
+    case "ConditionalExpression":
+      return evaluateConditional(path, ctx);
+
+    case "SequenceExpression":
+      return evaluateSequence(path, ctx);
+
+    case "TemplateLiteral":
+      return evaluateTemplate(path, ctx);
+
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return evaluateMember(path, ctx);
+
+    case "CallExpression":
+    case "OptionalCallExpression":
+      return evaluateCall(path, ctx);
+
+    case "NewExpression":
+      return evaluateNew(path, ctx);
+
+    case "AssignmentExpression":
+      return evaluateAssignment(path, ctx);
+
+    case "UpdateExpression":
+      return evaluateUpdate(path, ctx);
+
+    case "ArrayExpression":
+      return evaluateArray(path, ctx);
+
+    case "ObjectExpression":
+      return evaluateObject(path, ctx);
+
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+      return { known: false, value: undefined, pure: true };
+
+    case "ThisExpression":
+    case "Super":
+    case "MetaProperty":
+      return UNKNOWN_PURE;
+
+    case "AwaitExpression":
+    case "YieldExpression":
+      if (path.node.argument) processExpression(path.get("argument"), ctx);
+      // 挂起期间其他任务可能改写全局 / 可达绑定，恢复后不再沿用旧值
+      markEffect(ctx);
+      ctx.env.clear();
+      return UNKNOWN;
+
+    case "TaggedTemplateExpression": {
+      processExpression(path.get("tag"), ctx);
+      for (const expressionPath of path.get("quasi").get("expressions")) {
+        processExpression(expressionPath, ctx);
+      }
+      markEffect(ctx);
+      return UNKNOWN;
+    }
+
+    case "ImportExpression":
+      processExpression(path.get("source"), ctx);
+      if (path.node.options) processExpression(path.get("options"), ctx);
+      markEffect(ctx);
+      return UNKNOWN;
+
+    case "ClassExpression":
+      // 类定义会求值 superClass / 计算键 / static block，可能改写任意局部绑定
+      markEffect(ctx);
+      ctx.env.clear();
+      return UNKNOWN;
+
+    default:
+      // 未建模的语法可能包含赋值 / 调用；清空环境，避免继续使用陈旧值。
+      markEffect(ctx);
+      ctx.env.clear();
+      return UNKNOWN;
+  }
+}
+
+function evaluateIdentifier(path, ctx) {
+  if (!path.isReferencedIdentifier()) return UNKNOWN_PURE;
+
+  const binding = path.scope.getBinding(path.node.name);
+
+  if (binding && !ctx.tdz?.has(binding) && ctx.env.has(binding)) {
+    return { known: true, value: ctx.env.get(binding), pure: true };
+  }
+
+  // var / 参数 / 函数声明在进入作用域时就已初始化，读取本身不会抛异常。
+  if (binding && !ctx.tdz?.has(binding) && isInitializedBinding(binding)) {
+    return UNKNOWN_PURE;
+  }
+
+  // 未声明的全局或可能处于 TDZ 的 let / const / class / import：读取可能抛
+  // ReferenceError。必须当作不可删除的副作用，否则 `(a, 2)` 会被折成 `2`。
+  markEffect(ctx);
+  return UNKNOWN;
+}
+
+function isInitializedBinding(binding) {
+  return binding.kind === "var" || binding.kind === "param" || binding.kind === "hoisted";
+}
+
+function evaluateUnary(path, ctx) {
+  const operator = path.node.operator;
+
+  if (operator === "delete") {
+    // `delete a`（标识符）与 `delete <字面量>` 语义不同：前者在有绑定作用域中
+    // 返回 false（sloppy）或抛语法错误（strict），后者返回 true。因此不能把
+    // 删除目标替换成字面量；只处理其内部可能发生的求值副作用。
+    processWithoutFold(path.get("argument"), ctx);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  const argument = processExpression(path.get("argument"), ctx);
+  if (!argument.known) {
+    // ToNumber / ToPrimitive 可能调用用户 valueOf / toString
+    if (COERCING_UNARY.has(operator)) markEffect(ctx);
+    return { known: false, value: undefined, pure: argument.pure };
+  }
+
+  try {
+    return {
+      known: true,
+      value: applyUnaryOperator(operator, argument.value),
+      pure: argument.pure,
+    };
+  } catch {
+    // 已知字面量上的转换也可能抛错（如 `+1n`）。抛异常是可观测效果，
+    // 必须阻止父级逗号表达式把它折叠掉。
+    markEffect(ctx);
+    return { known: false, value: undefined, pure: false };
+  }
+}
+
+function evaluateBinary(path, ctx) {
+  const operator = path.node.operator;
+  const left = processExpression(path.get("left"), ctx);
+  const right = processExpression(path.get("right"), ctx);
+  const pure = left.pure && right.pure;
+
+  if (UNSUPPORTED_BINARY.has(operator)) {
+    markEffect(ctx);
+    return { known: false, value: undefined, pure: false };
+  }
+
+  if (!left.known || !right.known) {
+    if (COERCING_BINARY.has(operator)) markEffect(ctx);
+    return { known: false, value: undefined, pure };
+  }
+
+  try {
+    return { known: true, value: applyBinaryOperator(operator, left.value, right.value), pure };
+  } catch {
+    // BigInt/Number 混用、除以零等会抛错；抛异常不能被逗号表达式折叠掉。
+    markEffect(ctx);
+    return { known: false, value: undefined, pure: false };
+  }
+}
+
+function evaluateLogical(path, ctx) {
+  const operator = path.node.operator;
+  const left = processExpression(path.get("left"), ctx);
+
+  if (left.known) {
+    const takeRight =
+      operator === "&&"
+        ? left.value
+        : operator === "||"
+          ? !left.value
+          : left.value === null || left.value === undefined;
+    if (!takeRight) return { known: true, value: left.value, pure: left.pure };
+
+    const right = processExpression(path.get("right"), ctx);
+    return { known: right.known, value: right.value, pure: left.pure && right.pure };
+  }
+
+  const before = new Map(ctx.env);
+  const rightCtx = cloneContext(ctx);
+  const right = processExpression(path.get("right"), rightCtx);
+  ctx.env = intersectEnvs(before, rightCtx.env);
+  ctx.externalEffects = ctx.externalEffects || rightCtx.externalEffects;
+  ctx.hasWrite = ctx.hasWrite || rightCtx.hasWrite;
+  ctx.unsafeWrite = ctx.unsafeWrite || rightCtx.unsafeWrite;
+  return { known: false, value: undefined, pure: left.pure && right.pure };
+}
+
+function evaluateConditional(path, ctx) {
+  const test = processExpression(path.get("test"), ctx);
+
+  if (test.known) {
+    const branch = test.value ? path.get("consequent") : path.get("alternate");
+    const info = processExpression(branch, ctx);
+    return { known: info.known, value: info.value, pure: test.pure && info.pure };
+  }
+
+  const consequentCtx = cloneContext(ctx);
+  const alternateCtx = cloneContext(ctx);
+  const consequent = processExpression(path.get("consequent"), consequentCtx);
+  const alternate = processExpression(path.get("alternate"), alternateCtx);
+  ctx.env = intersectEnvs(consequentCtx.env, alternateCtx.env);
+  ctx.externalEffects =
+    ctx.externalEffects || consequentCtx.externalEffects || alternateCtx.externalEffects;
+  ctx.hasWrite = ctx.hasWrite || consequentCtx.hasWrite || alternateCtx.hasWrite;
+  ctx.unsafeWrite = ctx.unsafeWrite || consequentCtx.unsafeWrite || alternateCtx.unsafeWrite;
+
+  return {
+    known: false,
+    value: undefined,
+    pure: test.pure && consequent.pure && alternate.pure,
+  };
+}
+
+function evaluateSequence(path, ctx) {
+  let last = UNKNOWN_PURE;
+  let pure = true;
+
+  for (const expressionPath of path.get("expressions")) {
+    last = processExpression(expressionPath, ctx);
+    pure = pure && last.pure;
+  }
+
+  return { known: last.known, value: last.value, pure };
+}
+
+function evaluateTemplate(path, ctx) {
+  const expressions = path.get("expressions");
+  let text = "";
+  let pure = true;
+  let known = true;
+
+  for (let index = 0; index < path.node.quasis.length; index++) {
+    const cooked = path.node.quasis[index].value.cooked;
+    if (cooked == null) known = false;
+    else if (known) text += cooked;
+
+    if (index >= expressions.length) continue;
+
+    const info = processExpression(expressions[index], ctx);
+    pure = pure && info.pure;
+
+    if (!info.known) known = false;
+    else if (known) text += String(info.value);
+  }
+
+  if (!known) {
+    // 模板字符串会对未知值做 ToString，可能触发用户代码
+    markEffect(ctx);
+    return { known: false, value: undefined, pure };
+  }
+
+  return { known: true, value: text, pure };
+}
+
+function evaluateMember(path, ctx) {
+  const node = path.node;
+  const object = processExpression(path.get("object"), ctx);
+  const optionalLink = Boolean(node.optional) || hasOptionalLink(path);
+
+  if (object.known && isNullish(object.value)) {
+    // 同一可选链会整体短路；括号截断的链会在这里抛错
+    if (optionalLink) return { known: true, value: undefined, pure: object.pure };
+
+    // 非可选成员读取会抛错；必须记录效果，否则 `(null.x, 2)` 会把抛错删掉。
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  let property;
+  if (node.computed) {
+    property =
+      optionalLink && !object.known
+        ? processConditionalValue(path.get("property"), ctx)
+        : processExpression(path.get("property"), ctx);
+  } else {
+    property = t.isIdentifier(node.property)
+      ? { known: true, value: node.property.name, pure: true }
+      : UNKNOWN_PURE;
+  }
+
+  const pure = object.pure && property.pure;
+  const key = property.known ? propertyKey(property.value) : null;
+
+  if (object.known && typeof object.value === "string" && key != null) {
+    const resolved = resolveStringProperty(object.value, key);
+    if (resolved !== null) return { known: true, value: resolved, pure };
+
+    const tainted = isPrototypeTainted(ctx.taint, key);
+    if (tainted) markEffect(ctx);
+    return { known: false, value: undefined, pure: pure && !tainted };
+  }
+
+  if (object.known && key != null) {
+    const tainted = isPrototypeTainted(ctx.taint, key);
+    if (tainted) markEffect(ctx);
+    return { known: false, value: undefined, pure: pure && !tainted };
+  }
+
+  // 未知接收者的成员读取可能触发 getter / Proxy
+  markEffect(ctx);
+  return { known: false, value: undefined, pure: false };
+}
+
+function evaluateCall(path, ctx) {
+  const node = path.node;
+  const callee = path.get("callee");
+  const argumentPaths = path.get("arguments");
+
+  if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
+    return evaluateMethodCall(path, callee, argumentPaths, ctx);
+  }
+
+  if (!callee.isIdentifier() && !callee.isSuper() && !callee.isMetaProperty()) {
+    processExpression(callee, ctx);
+  }
+
+  const calleeInfo = callee.isIdentifier() ? evaluateIdentifier(callee, ctx) : UNKNOWN;
+
+  if (node.optional && calleeInfo.known && isNullish(calleeInfo.value)) {
+    return { known: true, value: undefined, pure: calleeInfo.pure };
+  }
+
+  if (node.optional && !calleeInfo.known) processConditionalArguments(argumentPaths, ctx);
+  else processArguments(argumentPaths, ctx);
+
+  markEffect(ctx);
+  return UNKNOWN;
+}
+
+function evaluateMethodCall(path, callee, argumentPaths, ctx) {
+  const node = path.node;
+  const object = processExpression(callee.get("object"), ctx);
+  const optionalLink = Boolean(callee.node.optional) || hasOptionalLink(callee);
+
+  if (object.known && isNullish(object.value)) {
+    // `o?.m(...)` 短路，或 `o.m(...)` 在成员读取处先抛错：实参都不会求值
+    if (optionalLink) return { known: true, value: undefined, pure: object.pure };
+    // 非可选调用会在读取成员时抛错；记录效果，避免被父级折叠删除。
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  let property;
+  if (callee.node.computed) {
+    property =
+      optionalLink && !object.known
+        ? processConditionalValue(callee.get("property"), ctx)
+        : processExpression(callee.get("property"), ctx);
+  } else {
+    property = t.isIdentifier(callee.node.property)
+      ? { known: true, value: callee.node.property.name, pure: true }
+      : UNKNOWN_PURE;
+  }
+
+  const key = property.known ? propertyKey(property.value) : null;
+  // 不把 defineProperty 的属性名实参折成字符串字面量：那会改变后续
+  // 静态污染分析看到的写入目标，而不改变程序语义。
+  const noFoldIndex = key === "defineProperty" ? 1 : -1;
+  const eligible = key != null && isPureStringMethod(key) && !isPrototypeTainted(ctx.taint, key);
+  const receiver = object.known && typeof object.value === "string";
+
+  if (eligible && receiver) {
+    // 接收者已知为非空字符串，可选链不会短路，实参必然求值
+    const args = processArguments(argumentPaths, ctx, noFoldIndex);
+    if (args && args.every((info) => info.known)) {
+      const result = callPureStringMethod(
+        key,
+        object.value,
+        args.map((info) => info.value),
+      );
+      if (result.ok) {
+        return {
+          known: true,
+          value: result.value,
+          pure: object.pure && property.pure && args.every((info) => info.pure),
+        };
+      }
+    }
+
+    // 实参未知或原生方法抛错（如 `"x".repeat(-1)`）时不能折叠；调用本身
+    // 可能抛异常，必须记录效果，避免父级逗号表达式把它删除。
+    markEffect(ctx);
+    return { known: false, value: undefined, pure: false };
+  }
+
+  // 接收者未知且存在可选链接时，短路路径不会求值实参；`?.()` 本身也可能
+  // 因为成员值为 nullish 而跳过实参。
+  if (node.optional || (optionalLink && !object.known)) {
+    processConditionalArguments(argumentPaths, ctx, noFoldIndex);
+  } else {
+    processArguments(argumentPaths, ctx, noFoldIndex);
+  }
+
+  markEffect(ctx);
+  return UNKNOWN;
+}
+
+function evaluateNew(path, ctx) {
+  const callee = path.get("callee");
+
+  if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
+    processExpression(callee.get("object"), ctx);
+    if (callee.node.computed) processExpression(callee.get("property"), ctx);
+  } else if (!callee.isSuper()) {
+    processExpression(callee, ctx);
+  }
+
+  processArguments(path.get("arguments"), ctx);
+  markEffect(ctx);
+  return UNKNOWN;
+}
+
+function evaluateAssignment(path, ctx) {
+  const node = path.node;
+  const left = path.get("left");
+  const right = path.get("right");
+
+  if (!left.isIdentifier()) {
+    ctx.unsafeWrite = true;
+    processAssignmentTarget(left, ctx);
+    processExpression(right, ctx);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  const binding = path.scope.getBinding(node.left.name);
+
+  // let / const 初始化器内读写自身会抛 TDZ，不能删除该副作用
+  if (ctx.tdz?.has(binding)) {
+    processExpression(right, ctx);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  if (node.operator === "=") {
+    const info = processExpression(right, ctx);
+    updateBinding(ctx, binding, info);
+    return { known: info.known, value: info.value, pure: false };
+  }
+
+  // 复合 / 逻辑赋值可能因类型转换或 TDZ 抛异常，不能视为可删除的自赋值
+  ctx.unsafeWrite = true;
+
+  if (LOGICAL_ASSIGNMENT.has(node.operator)) {
+    const before = new Map(ctx.env);
+    const rightCtx = cloneContext(ctx);
+    processExpression(right, rightCtx);
+    ctx.env = intersectEnvs(before, rightCtx.env);
+    if (binding) ctx.env.delete(binding);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  const previous = binding ? readBinding(ctx, binding) : UNKNOWN;
+  const info = processExpression(right, ctx);
+
+  if (binding && previous.known && info.known) {
+    try {
+      const value = applyBinaryOperator(node.operator.slice(0, -1), previous.value, info.value);
+      updateBinding(ctx, binding, { known: true, value });
+      return { known: true, value, pure: false };
+    } catch {
+      // 落到下面的失效路径
+    }
+  }
+
+  if (binding) ctx.env.delete(binding);
+  noteWrite(ctx, binding);
+  return UNKNOWN;
+}
+
+function evaluateUpdate(path, ctx) {
+  const argument = path.get("argument");
+  // 自增 / 自减可能因 Symbol、BigInt 混合等类型错误抛异常
+  ctx.unsafeWrite = true;
+
+  if (!argument.isIdentifier()) {
+    processAssignmentTarget(argument, ctx);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  const binding = path.scope.getBinding(argument.node.name);
+
+  if (!binding || ctx.tdz?.has(binding)) {
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  const previous = readBinding(ctx, binding);
+  if (!previous.known) {
+    ctx.env.delete(binding);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+
+  let numeric;
+  try {
+    numeric = typeof previous.value === "bigint" ? previous.value : Number(previous.value);
+    const one = typeof previous.value === "bigint" ? 1n : 1;
+    const value = path.node.operator === "++" ? numeric + one : numeric - one;
+    ctx.env.set(binding, value);
+    noteWrite(ctx, binding);
+    return { known: true, value: path.node.prefix ? value : numeric, pure: false };
+  } catch {
+    ctx.env.delete(binding);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
+}
+
+function evaluateArray(path, ctx) {
+  let pure = true;
+
+  for (const elementPath of path.get("elements")) {
+    if (!elementPath.node) continue;
+
+    if (elementPath.isSpreadElement()) {
+      processExpression(elementPath.get("argument"), ctx);
+      markEffect(ctx);
+      pure = false;
+      continue;
+    }
+
+    // 必须无条件求值每个元素：`pure && processExpression(...)` 会在第一个
+    // 非纯元素后短路，导致后续写入 / 副作用被跳过。副作用与纯度要分开累计。
+    const info = processExpression(elementPath, ctx);
+    pure = pure && info.pure;
+  }
+
+  return { known: false, value: undefined, pure };
+}
+
+function evaluateObject(path, ctx) {
+  let pure = true;
+
+  for (const propertyPath of path.get("properties")) {
+    if (propertyPath.isSpreadElement()) {
+      processExpression(propertyPath.get("argument"), ctx);
+      markEffect(ctx);
+      pure = false;
+      continue;
+    }
+
+    if (propertyPath.node.computed) {
+      const key = processExpression(propertyPath.get("key"), ctx);
+      pure = pure && key.pure;
+      // ToPropertyKey 会对未知值调用 toString / Symbol.toPrimitive
+      if (!key.known) markEffect(ctx);
+    }
+
+    if (!propertyPath.isObjectProperty()) continue;
+
+    const valuePath = propertyPath.get("value");
+    // 同数组元素：不能因为前一个属性非纯就跳过后续属性的求值。
+    const valueInfo = processExpression(valuePath, ctx);
+    pure = pure && valueInfo.pure;
+
+    if (propertyPath.node.shorthand && !valuePath.isIdentifier()) {
+      propertyPath.node.shorthand = false;
+    }
+  }
+
+  return { known: false, value: undefined, pure };
+}
+
+function processArguments(argumentPaths, ctx, noFoldIndex = -1) {
+  const infos = [];
+  let foldable = true;
+  let index = 0;
+
+  for (const argumentPath of argumentPaths) {
+    const current = index++;
+
+    if (argumentPath.isSpreadElement()) {
+      processExpression(argumentPath.get("argument"), ctx);
+      markEffect(ctx);
+      foldable = false;
+      continue;
+    }
+
+    infos.push(
+      current === noFoldIndex
+        ? processWithoutFold(argumentPath, ctx)
+        : processExpression(argumentPath, ctx),
+    );
+  }
+
+  return foldable ? infos : null;
+}
+
+/**
+ * 求值“可能被可选链短路跳过”的子表达式。
+ *
+ * 内部仍会折叠，但它对环境的写入只能算“可能发生”：与求值前的环境取
+ * 交集，只有两条路径都保持相同的绑定才会保留。
+ */
+function processConditionalValue(path, ctx) {
+  const before = new Map(ctx.env);
+  const branchCtx = cloneContext(ctx);
+  const info = processExpression(path, branchCtx);
+
+  ctx.env = intersectEnvs(before, branchCtx.env);
+  ctx.externalEffects = ctx.externalEffects || branchCtx.externalEffects;
+  ctx.hasWrite = ctx.hasWrite || branchCtx.hasWrite;
+  ctx.unsafeWrite = ctx.unsafeWrite || branchCtx.unsafeWrite;
+  return info;
+}
+
+function processConditionalArguments(argumentPaths, ctx, noFoldIndex = -1) {
+  const before = new Map(ctx.env);
+  const branchCtx = cloneContext(ctx);
+  processArguments(argumentPaths, branchCtx, noFoldIndex);
+
+  ctx.env = intersectEnvs(before, branchCtx.env);
+  ctx.externalEffects = ctx.externalEffects || branchCtx.externalEffects;
+  ctx.hasWrite = ctx.hasWrite || branchCtx.hasWrite;
+  ctx.unsafeWrite = ctx.unsafeWrite || branchCtx.unsafeWrite;
+}
+
+function isNullish(value) {
+  return value === null || value === undefined;
+}
+
+/**
+ * 成员链中是否存在 `?.`（共同构成可选链，可能整体短路）。
+ *
+ * Babel 用 `OptionalMemberExpression` 表示可选链的延续；普通
+ * `MemberExpression` 表示括号截断了链（`(a?.b).c`），此时不应继续回溯。
+ */
+function hasOptionalLink(path) {
+  let current = path;
+
+  while (current && current.isOptionalMemberExpression()) {
+    if (current.node.optional) return true;
+    current = current.get("object");
+  }
+
+  return false;
+}
+
+export function processAssignmentTarget(path, ctx) {
+  if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
+    processExpression(path.get("object"), ctx);
+    if (path.node.computed) processWithoutFold(path.get("property"), ctx);
+    return;
+  }
+
+  if (path.isIdentifier()) return;
+
+  if (
+    path.isObjectPattern() ||
+    path.isArrayPattern() ||
+    path.isAssignmentPattern() ||
+    path.isRestElement()
+  ) {
+    path.traverse({
+      AssignmentPattern(assignmentPath) {
+        processExpression(assignmentPath.get("right"), ctx);
+      },
+      MemberExpression(memberPath) {
+        if (memberPath.node.computed) processWithoutFold(memberPath.get("property"), ctx);
+      },
+    });
+  }
+}
+
+function readBinding(ctx, binding) {
+  return ctx.env.has(binding) ? { known: true, value: ctx.env.get(binding) } : UNKNOWN;
+}
+
+function updateBinding(ctx, binding, info) {
+  if (binding) {
+    if (info.known) ctx.env.set(binding, info.value);
+    else ctx.env.delete(binding);
+  }
+  noteWrite(ctx, binding);
+}
+
+function noteWrite(ctx, binding) {
+  ctx.hasWrite = true;
+  if (!binding || binding !== ctx.target) ctx.externalEffects = true;
+}
+
+/** 未知调用 / getter / setter / 迭代可能通过闭包改写被捕获的绑定。 */
+function markEffect(ctx) {
+  ctx.externalEffects = true;
+  for (const binding of ctx.captured) ctx.env.delete(binding);
+}
+
+function cloneContext(ctx) {
+  return { ...ctx, env: new Map(ctx.env) };
+}
+
+function intersectEnvs(first, second) {
+  const result = new Map();
+
+  for (const [binding, value] of first) {
+    if (second.has(binding) && Object.is(second.get(binding), value)) {
+      result.set(binding, value);
+    }
+  }
+
+  return result;
+}
+
+function propertyKey(value) {
+  if (typeof value === "symbol") return null;
+  return String(value);
+}
+
+function resolveStringProperty(value, key) {
+  if (key === "length") return value.length;
+  if (!ARRAY_INDEX.test(key)) return null;
+
+  const index = Number(key);
+  if (!Number.isSafeInteger(index) || index >= value.length) return null;
+  return value[index];
+}
+
+function replaceWithLiteral(path, value) {
+  const literal = toLiteralNode(value);
+  if (!literal || isSameLiteralValue(path.node, value)) return;
+  if (!canReplaceWithStringLiteral(path, literal)) return;
+  path.replaceWith(literal);
+}
+
+function isSameLiteralValue(node, value) {
+  switch (node.type) {
+    case "StringLiteral":
+      return typeof value === "string" && node.value === value;
+    case "NumericLiteral":
+      return typeof value === "number" && Object.is(node.value, value);
+    case "BooleanLiteral":
+      return typeof value === "boolean" && node.value === value;
+    case "NullLiteral":
+      return value === null;
+    case "BigIntLiteral":
+      return typeof value === "bigint" && node.value === value;
+    case "UnaryExpression": {
+      const argument = node.argument;
+      if (node.operator !== "-" && node.operator !== "+") return false;
+      if (t.isNumericLiteral(argument)) {
+        const numeric = node.operator === "-" ? -argument.value : +argument.value;
+        return typeof value === "number" && Object.is(numeric, value);
+      }
+      if (t.isBigIntLiteral(argument)) {
+        const magnitude = BigInt(argument.value);
+        const numeric = node.operator === "-" ? -magnitude : magnitude;
+        return typeof value === "bigint" && numeric === value;
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
