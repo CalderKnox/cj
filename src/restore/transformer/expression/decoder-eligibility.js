@@ -1,6 +1,7 @@
 import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import { isInsideWith } from "../inline/with-scope.js";
+import { collectGlobalMemberWrites, isGlobalObjectAliasRisk } from "../../../utils/globals.js";
 import { isSandboxSafeFunction } from "./decoder-safety.js";
 import { buildSandboxSource } from "./decoder-source.js";
 import { resolveDecoderFunction } from "./resolve-decoder.js";
@@ -18,12 +19,20 @@ import { resolveDecoderFunction } from "./resolve-decoder.js";
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
  * @param {number} maxSourceLength
  * @param {(() => object | null) | undefined} [getAnalysis]
+ * @param {Set<string> | undefined} [memberWrites] 可选的共享全局成员写证据；
+ *   缺省时从当前 Program 重新收集。
  * @returns {{ callPath: import("@babel/traverse").NodePath, source: string } | null}
  */
-export function analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis) {
+export function analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis, memberWrites) {
   if (isInsideWith(callPath)) return null;
 
+  // 脚本顶层 `var` / 函数声明是全局对象属性；成员写可能改写被调或实参，
+  // 因此与 `fold-hybrid-constants` 共用同一份“全局别名”证据。
+  const writes = memberWrites ?? collectGlobalMemberWrites(callPath.scope.getProgramParent().path);
+
   const calleePath = callPath.get("callee");
+  if (isGlobalObjectAliasRisk(calleePath, writes)) return null;
+
   const resolved = resolveDecoderFunction(calleePath, getAnalysis);
   if (!resolved) return null;
 
@@ -34,7 +43,9 @@ export function analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis
   if (binding && !isBindingInitializedBefore(binding, callPath)) return null;
   if (!isSandboxSafeFunction(functionPath, taint)) return null;
 
-  const argumentNodes = getConstantArgumentNodes(callPath, params, getAnalysis);
+  const argumentNodes = getConstantArgumentNodes(callPath, params, getAnalysis, (argumentPath) =>
+    isGlobalObjectAliasRisk(argumentPath, writes),
+  );
   if (!argumentNodes) return null;
 
   const source = buildSandboxSource(resolved, argumentNodes);

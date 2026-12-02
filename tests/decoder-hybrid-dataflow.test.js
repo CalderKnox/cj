@@ -233,4 +233,53 @@ describe("hybrid dataflow decoder resolution", () => {
     expect(output).toContain("dec(s)");
     expect(output).not.toContain('var out = "hello"');
   });
+
+  it("refuses decoder arguments rewritten through the global object", async () => {
+    // `var s` 是脚本顶层绑定，同时是全局属性；`globalThis.s = ...` 会改写
+    // 它，因此不能用声明初始化器把实参证明成常量。
+    const code = `
+      ${XOR}
+      var s = "${ENCODED}";
+      globalThis.s = "not-the-payload";
+      var out = dec(s, 0x78);
+    `;
+
+    const output = await transform(code);
+
+    expect(output).toContain("dec(");
+    expect(execute(`${output}\nout`)).toEqual(execute(`${code}\nout`));
+  });
+
+  it("refuses a table mutated through an array mutator", async () => {
+    const code = `
+      ${XOR}
+      var s = "${ENCODED}";
+      var A = [dec];
+      A.splice(0, 1, function () { return "evil"; });
+      var out = A[0](s, 0x78);
+    `;
+
+    const output = await transform(code);
+
+    expect(output).toContain("A[0](");
+    expect(execute(`${output}\nout`)).toEqual(execute(`${code}\nout`));
+    expect(execute(`${output}\nout`)).toEqual({ ok: true, value: "evil" });
+  });
+
+  it("refuses a table aliased through a nested object literal", async () => {
+    const code = `
+      ${XOR}
+      var s = "${ENCODED}";
+      var T = { a: dec };
+      var O = { T };
+      O.T.a = function () { return "evil"; };
+      var out = T.a(s, 0x78);
+    `;
+
+    const output = await transform(code);
+
+    expect(output).toContain("T.a(");
+    expect(execute(`${output}\nout`)).toEqual(execute(`${code}\nout`));
+    expect(execute(`${output}\nout`)).toEqual({ ok: true, value: "evil" });
+  });
 });

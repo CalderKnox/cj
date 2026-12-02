@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { isPrototypeTainted } from "../../../utils/globals.js";
+import { isGlobalObjectAliasRisk, isPrototypeTainted } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { applyBinaryOperator, applyUnaryOperator } from "./evaluator.js";
 import { toLiteralNode } from "./literal-node.js";
@@ -178,6 +178,11 @@ function evaluateNode(path, ctx) {
 
 function evaluateIdentifier(path, ctx) {
   if (!path.isReferencedIdentifier()) return UNKNOWN_PURE;
+
+  // 脚本顶层 `var` / 函数声明同时是全局对象属性；`window.s = ...`、
+  // `Object.assign(globalThis, { s: ... })` 等成员写会改写它，环境里的
+  // 初值不再可信。读取本身没有副作用，但值未知。
+  if (isGlobalObjectAliasRisk(path, ctx.memberWrites)) return UNKNOWN_PURE;
 
   const binding = path.scope.getBinding(path.node.name);
 

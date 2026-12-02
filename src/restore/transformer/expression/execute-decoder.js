@@ -1,6 +1,6 @@
 import { toLiteralNode } from "./literal-node.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { collectGlobalMemberWrites, collectGlobalTaint } from "../../../utils/globals.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 
@@ -80,6 +80,9 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
   const taint = collectGlobalTaint(programPath);
   if (taint.hasDirectEval) return [];
 
+  // 每个 Program 只收集一次；所有候选共用同一份全局别名证据。
+  const memberWrites = collectGlobalMemberWrites(programPath);
+
   let analysis;
   const getAnalysis = () => {
     if (analysis === undefined) analysis = createHybridAnalysis(programPath);
@@ -90,7 +93,13 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
 
   programPath.traverse({
     CallExpression(callPath) {
-      const candidate = analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis);
+      const candidate = analyzeSandboxCall(
+        callPath,
+        taint,
+        maxSourceLength,
+        getAnalysis,
+        memberWrites,
+      );
       if (candidate) candidates.push(candidate);
     },
   });

@@ -1,5 +1,9 @@
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  isGlobalObjectAliasRisk,
+} from "../../../utils/globals.js";
 import { decodeCall } from "./decoder-calls.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 import { toLiteralNode } from "./literal-node.js";
@@ -39,7 +43,7 @@ export function foldHybridConstants(options = {}) {
           if (taint.hasDirectEval || taint.hasWith) return;
           if (usesUnboundArguments(programPath)) return;
 
-          const memberWrites = collectMemberWriteNames(programPath);
+          const memberWrites = collectGlobalMemberWrites(programPath);
 
           let analysis;
           const getAnalysis = () => {
@@ -52,7 +56,7 @@ export function foldHybridConstants(options = {}) {
           programPath.traverse({
             ReferencedIdentifier(path) {
               if (replacements >= maxReplacements) return;
-              if (isGlobalAliasRisk(path, programPath, memberWrites)) return;
+              if (isGlobalObjectAliasRisk(path, memberWrites)) return;
               if (!isReplaceableIdentifier(path)) return;
               if (!isConstantCandidate(path)) return;
 
@@ -71,6 +75,10 @@ export function foldHybridConstants(options = {}) {
               if (replacements >= maxReplacements) return;
 
               const literal = decodeCall(path, taint, (argumentPath) => {
+                // 解码调用的实参与标识符分支共用同一份全局别名证据，避免
+                // `window.s = ...` / `Object.assign(globalThis, { s: ... })`
+                // 通过调用实参绕过顶层绑定改写检查。
+                if (isGlobalObjectAliasRisk(argumentPath, memberWrites)) return null;
                 return getAnalysis()?.resolveConstant(argumentPath) ?? null;
               });
               if (!literal) return;
@@ -134,64 +142,6 @@ function isConstantCandidate(path) {
   if (!binding) return false;
   if (binding.path?.isVariableDeclarator() && binding.path.get("init")?.node) return true;
   return (binding.constantViolations ?? []).length === 1;
-}
-
-/**
- * 顶层 `var` / 函数声明在 script 中同时是全局对象属性；`window.a = ...`、
- * `Object.defineProperty(globalThis, "a", ...)` 等成员写会绕过局部数据流。
- * 只在“script + Program 作用域 var/hoisted 绑定 + 同名成员写存在”时放弃。
- */
-function isGlobalAliasRisk(path, programPath, memberWrites) {
-  if (programPath.node.sourceType === "module") return false;
-  if (!memberWrites.has(path.node.name)) return false;
-
-  const binding = path.scope.getBinding(path.node.name);
-  if (!binding) return false;
-  if (!binding.scope?.path?.isProgram?.()) return false;
-  return binding.kind === "var" || binding.kind === "hoisted";
-}
-
-/** 收集所有可能改写全局属性的成员写 / defineProperty 键名。 */
-function collectMemberWriteNames(programPath) {
-  const names = new Set();
-
-  const markMember = (path) => {
-    const node = path?.node;
-    if (node?.type !== "MemberExpression") return;
-    if (!node.computed && node.property?.type === "Identifier") names.add(node.property.name);
-    else if (node.computed && node.property?.type === "StringLiteral") {
-      names.add(node.property.value);
-    }
-  };
-
-  programPath.traverse({
-    AssignmentExpression(path) {
-      markMember(path.get("left"));
-    },
-    UpdateExpression(path) {
-      markMember(path.get("argument"));
-    },
-    UnaryExpression(path) {
-      if (path.node.operator === "delete") markMember(path.get("argument"));
-    },
-    ForInStatement(path) {
-      markMember(path.get("left"));
-    },
-    ForOfStatement(path) {
-      markMember(path.get("left"));
-    },
-    CallExpression(path) {
-      const callee = path.node.callee;
-      if (callee?.type !== "MemberExpression" || callee.computed) return;
-      if (callee.property?.type !== "Identifier" || callee.property.name !== "defineProperty") {
-        return;
-      }
-      const key = path.node.arguments?.[1];
-      if (key?.type === "StringLiteral") names.add(key.value);
-    },
-  });
-
-  return names;
 }
 
 /**

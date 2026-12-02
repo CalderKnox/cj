@@ -16,9 +16,11 @@ const MAX_ARGUMENTS = 8;
  * @param {import("@babel/traverse").NodePath} callPath
  * @param {object[]} params
  * @param {(() => object | null) | undefined} [getAnalysis]
+ * @param {((argumentPath: import("@babel/traverse").NodePath) => boolean) | undefined} [isUnsafeArgument]
+ *   返回 true 时拒绝该实参（例如顶层 `var` 可能被全局对象成员写改写）。
  * @returns {object[] | null}
  */
-export function getConstantArgumentNodes(callPath, params, getAnalysis) {
+export function getConstantArgumentNodes(callPath, params, getAnalysis, isUnsafeArgument) {
   const args = callPath.get("arguments");
 
   if (args.length !== params.length || args.length > MAX_ARGUMENTS) return null;
@@ -37,6 +39,7 @@ export function getConstantArgumentNodes(callPath, params, getAnalysis) {
     }
 
     if (typeof getAnalysis !== "function") return null;
+    if (typeof isUnsafeArgument === "function" && isUnsafeArgument(argumentPath)) return null;
     const analysis = getAnalysis();
     if (!analysis) return null;
 

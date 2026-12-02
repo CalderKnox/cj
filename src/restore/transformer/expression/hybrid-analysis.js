@@ -75,12 +75,25 @@ function createAnalyzer(programPath) {
     program: context.program,
     resolveConstant: (path) => resolveConstant(context, path),
     provesBindingValue: (path) => provesBindingValue(context, path),
-    hasObjectMutation: (binding) => context.hazards.written.has(binding),
-    hasObjectEscape: (binding) => context.hazards.escaped.has(binding),
+    hasObjectMutation: (binding) => context.hazards.written.has(hazardKey(binding)),
+    hasObjectEscape: (binding) => context.hazards.escaped.has(hazardKey(binding)),
     abstractIsReference: (path) => abstractIsReference(context, path),
     symbolicReachable: (path) => symbolicReachable(context, path),
     cfgFor: context.cfgFor,
   };
+}
+
+/**
+ * 危害集合的稳定键。
+ *
+ * `createHybridAnalysis` 会先 `scope.crawl()`，而调用方的 NodePath 可能是在
+ * 爬取之前创建的；它随后 `getBinding` 得到的 `Binding` 对象与扫描时记录的
+ * 对象身份不同（作用域已被重建）。绑定本身会换新对象，但它指向的 AST
+ * 标识符节点在整个 pass 内稳定，因此以标识符节点作为键，避免危害证据
+ * 因绑定对象身份不同而丢失（那会静默放行已被改写的常量池）。
+ */
+function hazardKey(binding) {
+  return binding?.identifier ?? binding?.path?.node ?? binding;
 }
 
 // ---------------------------------------------------------------------------
@@ -528,17 +541,20 @@ function hasHazard(abstract) {
  * - `written`：直接属性写入（`D.a = ...`、`D[k]++`、`delete D[k]`）以及
  *   `Object.assign` / `Object.defineProperty` / `Reflect.set` 等反射改写；
  * - `escaped`：对象被传给未知调用、被返回、被别名化或整体赋值到成员，
- *   之后任何代码都可能改写它的属性。
+ *   之后任何代码都可能改写它的属性。除了“作为调用的被调对象根部”
+ *   （`T.a(...)` / `A[0](...)`）以外的任何引用都保守地视为逃逸：即使只是
+ *   放进另一个对象 / 数组字面量（`{ T }`、`[T]`），别名也可以经该容器
+ *   继续改写属性。
  *
  * 命中任一集合的绑定都不允许用于解码候选。这里刻意保守：宁可少还原，
  * 也不能用可能已被替换的解码函数执行输入。
  *
  * @param {import("@babel/traverse").NodePath} programPath
- * @returns {{ written: WeakSet<object>, escaped: WeakSet<object> }}
+ * @returns {{ written: Set<object>, escaped: Set<object> }}
  */
 function scanObjectHazards(programPath) {
-  const written = new WeakSet();
-  const escaped = new WeakSet();
+  const written = new Set();
+  const escaped = new Set();
 
   const bindingOf = (path) => {
     if (!path?.isIdentifier?.()) return null;
@@ -547,7 +563,7 @@ function scanObjectHazards(programPath) {
 
   const mark = (set, path) => {
     const binding = bindingOf(path);
-    if (binding) set.add(binding);
+    if (binding) set.add(hazardKey(binding));
   };
 
   const markMemberRoot = (path) => {
@@ -564,6 +580,12 @@ function scanObjectHazards(programPath) {
   };
 
   programPath.traverse({
+    ReferencedIdentifier(path) {
+      // 只有“被调对象的根部”是安全引用：`T.a(...)` / `A[0](...)` 直接
+      // 读取解码函数，不会把常量池对象本身交给外部。其余引用（对象 / 数组
+      // 字面量、spread、实参、return、赋值）都可能产生可写别名。
+      if (!isCalleeObjectRoot(path)) mark(escaped, path);
+    },
     AssignmentExpression(path) {
       const left = path.get("left");
       const right = path.get("right");
@@ -590,6 +612,7 @@ function scanObjectHazards(programPath) {
     },
     CallExpression(path) {
       for (const argument of path.get("arguments")) markValueAlias(argument);
+      markMutatingReceiver(path, written);
       scanReflectiveMutator(path, written);
     },
     NewExpression(path) {
@@ -598,6 +621,67 @@ function scanObjectHazards(programPath) {
   });
 
   return { written, escaped };
+}
+
+/**
+ * 数组 / 集合的原地改写方法：即使调用本身不是属性赋值，也会改变常量池
+ * 内容（`A.splice(0, 1, other)`）。接收者根部一旦命中就标记 written。
+ */
+const MUTATING_RECEIVER_METHODS = new Set([
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "splice",
+  "sort",
+  "reverse",
+  "fill",
+  "copyWithin",
+  "set",
+  "delete",
+  "clear",
+]);
+
+function markMutatingReceiver(path, written) {
+  const callee = path.node.callee;
+  if (callee?.type !== "MemberExpression") return;
+
+  const method = staticMemberName(callee);
+  if (method == null || !MUTATING_RECEIVER_METHODS.has(method)) return;
+
+  const binding = bindingOfMemberRoot(callee.object, path.scope);
+  if (binding) written.add(hazardKey(binding));
+}
+
+function bindingOfMemberRoot(node, scope) {
+  let current = node;
+  while (current?.type === "MemberExpression" || current?.type === "ParenthesizedExpression") {
+    current = current.type === "ParenthesizedExpression" ? current.expression : current.object;
+  }
+  if (current?.type !== "Identifier") return null;
+  return scope.getBinding(current.name) ?? null;
+}
+
+/** 标识符是否是某个调用 / 可选调用被调成员链的根部对象。 */
+function isCalleeObjectRoot(path) {
+  let current = path;
+  while (current.parentPath?.isMemberExpression?.()) {
+    if (current.parentPath.node.object !== current.node) return false;
+    current = current.parentPath;
+  }
+  const parent = current.parentPath;
+  if (!parent) return false;
+  if (parent.isCallExpression?.() || parent.isOptionalCallExpression?.()) {
+    return parent.node.callee === current.node;
+  }
+  return false;
+}
+
+function staticMemberName(node) {
+  if (node?.type !== "MemberExpression") return null;
+  if (!node.computed) return node.property?.type === "Identifier" ? node.property.name : null;
+  if (node.property?.type === "StringLiteral") return node.property.value;
+  return null;
 }
 
 function scanReflectiveMutator(path, written) {
@@ -617,6 +701,6 @@ function scanReflectiveMutator(path, written) {
   const [target] = path.get("arguments");
   if (target?.isIdentifier?.()) {
     const binding = target.scope.getBinding(target.node.name);
-    if (binding) written.add(binding);
+    if (binding) written.add(hazardKey(binding));
   }
 }

@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { collectGlobalMemberWrites, collectGlobalTaint } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
@@ -55,7 +55,13 @@ export function foldLocalConstants() {
 
           // 必须在 Program.exit 执行：switch dispatcher 还原等结构 pass 会
           // 依赖 `switch (state)` 这类可识别形态，不能被提前折叠掉。
-          const shared = { taint, captured: collectCapturedBindings(programPath) };
+          const shared = {
+            taint,
+            captured: collectCapturedBindings(programPath),
+            // 脚本顶层 var / 函数声明是全局对象属性；成员写可绕过局部环境，
+            // 因此这些绑定不能参与常量传播（否则会把已被改写的值折成初值）。
+            memberWrites: collectGlobalMemberWrites(programPath),
+          };
 
           programPath.traverse({
             Function: {
@@ -106,6 +112,7 @@ function createContext(shared) {
     env: new Map(),
     taint: shared.taint,
     captured: shared.captured,
+    memberWrites: shared.memberWrites,
     target: null,
     tdz: null,
     externalEffects: false,

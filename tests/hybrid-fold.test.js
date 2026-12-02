@@ -1,3 +1,5 @@
+import vm from "node:vm";
+
 import { describe, expect, it } from "vitest";
 
 import { foldHybridConstants } from "../src/restore/transformer/expression/fold-hybrid-constants.js";
@@ -15,6 +17,14 @@ function fold(code, options = {}) {
 
 function normalize(code) {
   return code.replace(/\s+/g, " ").trim();
+}
+
+const BASE64_GLOBALS = {
+  atob: (value) => Buffer.from(value, "base64").toString("binary"),
+};
+
+function execute(code) {
+  return vm.runInNewContext(code, BASE64_GLOBALS);
 }
 
 describe("hybrid constant folding", () => {
@@ -135,5 +145,56 @@ describe("hybrid constant folding", () => {
   it("respects the replacement budget", () => {
     const output = fold("var a = 1;\nuse(a, a, a);", { maxReplacements: 1 });
     expect(output).toContain("use(1, a, a);");
+  });
+
+  it("does not fold a decoder call whose argument is rewritten through window", () => {
+    // `var s` 在脚本中同时是全局属性；`window.s = ...` 会改写它。调用实参
+    // 分支必须与标识符分支共用同一份全局别名证据。
+    const code = [
+      "var window = globalThis;",
+      'var s = "aGVsbG8=";',
+      'window.s = "eA==";',
+      "var out = atob(s);",
+      "out;",
+    ].join("\n");
+
+    const output = normalize(fold(code));
+
+    expect(output).toContain("atob(s)");
+    expect(execute(output)).toBe(execute(code));
+  });
+
+  it("does not fold a binding rewritten by Object.assign(globalThis, ...)", () => {
+    const code = [
+      "var log = [];",
+      "function use(value) { log.push(value); }",
+      "var s = 1;",
+      "Object.assign(globalThis, { s: 2 });",
+      "use(s);",
+      "JSON.stringify(log);",
+    ].join("\n");
+
+    const output = normalize(fold(code));
+
+    expect(output).toContain("use(s)");
+    expect(execute(output)).toBe(execute(code));
+    expect(execute(output)).toBe("[2]");
+  });
+
+  it("does not fold a binding rewritten by Reflect.set(globalThis, ...)", () => {
+    const code = [
+      "var log = [];",
+      "function use(value) { log.push(value); }",
+      "var s = 1;",
+      'Reflect.set(globalThis, "s", 2);',
+      "use(s);",
+      "JSON.stringify(log);",
+    ].join("\n");
+
+    const output = normalize(fold(code));
+
+    expect(output).toContain("use(s)");
+    expect(execute(output)).toBe(execute(code));
+    expect(execute(output)).toBe("[2]");
   });
 });
