@@ -139,6 +139,38 @@ const dataflow = buildDataFlow(program, { references });
 压缩后的分析摘要（默认关闭，保持既有输出与检测基线不变）。摘要只增加
 证据，不改变 pass 的删除条件；pass 的 fail-closed 守卫仍然是最终裁决者。
 
+沙箱解码 pass 是另一个消费方：`hybrid-analysis.js` 只读取 CFG、数据流、
+抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据，
+`decoder-eligibility.js` 再把这些证据与原有的自包含 / 无副作用门禁组合。
+具体契约：
+
+- 变量实参必须有唯一到达定义，且该定义就是声明的初始化器或唯一一次
+  `=` 赋值；抽象解释在该点必须给出同一常量，符号执行必须存在经过该点
+  的可行路径；
+- 别名链（`var d = dec`）与常量池分派（`T.a` / `A[0]`）同样
+  需要唯一到达定义；常量池对象一旦存在属性写入或 `Object.assign` /
+  `Reflect.set` 等反射改写就整体放弃；
+- 捕获绑定、直接 `eval` / `with`、未收敛、符号预算截断、或抽象解释与
+  符号执行出现 `layer-disagreement` 时一律保持原样；
+- 直接字面量实参与直接函数绑定不构建 CFG，避免给常见路径增加成本。
+
+分析器在这里仍然只读：它不执行输入、不改写 AST；真正的解码执行由
+注入的 QuickJS 沙箱完成。
+
+`fold-hybrid-constants.js` 复用同一份证据做同步折叠（去混淆路径默认开启，
+可用 `hybridFold: false` 关闭；`rebuild` 固定点不启用，避免每轮承担 CFG /
+符号执行成本）：把已证明为常量的**读取位置**替换成字面量，
+并把 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode`
+的变量实参交给同一套证明。它只在 `foldLocalConstants` 之后运行，且：
+
+- 只替换读取位置；赋值 / 更新 / `delete` / 解构目标 / for-in/of 左值、
+  shorthand 属性和 export specifier 保持原样；
+- 同一 CFG 节点内存在对该绑定的写入时放弃（语句级 `before` state 看不到
+  序列表达式或多声明符内部的先写后读）；
+- 未绑定 `arguments`（sloppy 参数别名）、捕获绑定、直接 `eval` / `with`
+  或任一层分析不完整时跳过；
+- 每个 Program 默认最多替换 512 处。
+
 分析引擎不依赖 `src/engine/`，因此可以在不创建 VM 的情况下运行；这与
 `rebuildBundle()` “从不执行输入”的不变量一致。
 

@@ -148,7 +148,12 @@ The sync API cannot run the QuickJS sandbox because `quickjs-wasi` VM creation i
 `deobfuscateAsync()` uses a two-phase loop: a read-only pre-scan collects candidate decoder
 sources, `sandbox.prepare()` executes them asynchronously, then the synchronous Babel pass
 reads cached results. New candidates discovered in one round are picked up in the next, so the
-sandbox path allows more rounds.
+sandbox path allows more rounds. Candidate discovery may consult the analysis engine
+(`hybrid-analysis.js`) to prove variable arguments, constant aliases and constant-pool decoder
+functions; direct literals and direct function bindings never build a CFG. The same evidence
+drives `fold-hybrid-constants.js`, which folds proven-constant reads and known global decoder
+calls in the synchronous fast path (disable with `hybridFold: false`; `rebuildBundle()` does not
+enable it).
 
 ### Rebuild / restore invariants
 
