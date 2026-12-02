@@ -1,22 +1,24 @@
-# cj — JavaScript Bundle 去混淆工具
+# cj — JavaScript Bundle 清洁器 / 去混淆工具
 
-基于 **Babel** 的 JavaScript 去混淆器，覆盖表达式求值、字面量规范化、
-编码解码、查表 / 引用解析和语法糖还原，表达式语句的控制流还原，以及
-跨语句的“声明 + 赋值”合并。
+基于 **Babel** 的 JavaScript 去混淆与 fail-closed 清洁器，覆盖表达式求值、
+字面量规范化、编码解码、查表 / 引用解析和语法糖还原，表达式语句的控制流
+还原，以及跨语句的“声明 + 赋值”合并。
 
-默认开启的变换都带有作用域、Binding、directive prologue、原型链等安全
-约束；启发式的 Base64 / URL / HTML 字符串解码需要显式开启。
+默认入口是**一站式 clean**：无副作用重建 + quickjs 封闭运行时等价验证
+（至少 2 次重放）+ 输出 lint 门禁；任一失败都回退原始输入。快速、未验证的
+去混淆路径需要显式 `--deobfuscate`。所有变换都带有作用域、Binding、
+directive prologue、原型链与完成值（completion value）等安全约束。
 
 ## 使用
 
 ```bash
 pnpm install
 
-# 直接处理文件，输出到 stdout
+# 默认：一站式 clean（重建 + 封闭运行时等价 + lint；失败即回退）
 node src/cli.js target.js
 
-# 写入文件，并生成紧凑输出
-node src/cli.js target.js -o target.deobfuscated.js --compact
+# 快速去混淆（不重建、不验证、不过 lint）
+node src/cli.js target.js --deobfuscate -o target.deobfuscated.js --compact
 
 # 额外尝试 Base64 / URL / HTML 编码字符串解码（启发式）
 node src/cli.js target.js --decode-strings
@@ -24,22 +26,47 @@ node src/cli.js target.js --decode-strings
 # 在 QuickJS 沙箱中执行 XOR / RC4 / 自定义解码函数
 node src/cli.js target.js --sandbox
 
+# 无副作用彻底重建（固定点 + 静态契约 + 审计产物）
+node src/cli.js target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
+pnpm rebuild target.js --audit rebuild.audit.json -o target.rebuilt.js
+
+# 封闭运行时还原：重建 + quickjs 闭环境等价 + 重放（失败即回退）
+node src/cli.js target.js --restore --replays 2 -o target.restored.js --audit restore.audit.json
+pnpm restore target.js -o target.restored.js --audit restore.audit.json
+
+# 一站式 fail-closed 清洁：强制 strict + 验证 + replays >= 2（失败即回退）
+node src/cli.js target.js --clean -o target.clean.js --audit clean.audit.json
+pnpm clean target.js -o target.clean.js --audit clean.audit.json
+
+# 只读程序分析：输出 MECE 分析层 JSON 报告（不执行、不修改输入）
+node src/cli.js target.js --analyze -o analysis.json
+node src/cli.js target.js --analyze --analyses dataflow,taint
+
 # 查看所有选项
 node src/cli.js --help
 ```
 
-| 选项                     | 说明                                        |
-| ------------------------ | ------------------------------------------- |
-| `-o, --output <file>`    | 输出文件；缺省写 stdout                     |
-| `--source-type <type>`   | `script` / `module` / `unambiguous`（默认） |
-| `--jsx`                  | 启用 JSX 语法                               |
-| `--typescript`           | 启用 TypeScript 语法                        |
-| `--compact`              | 紧凑输出                                    |
-| `--decode-strings`       | 启用启发式 Base64 / URL / HTML Entity 解码  |
-| `--sandbox`              | 启用 QuickJS 沙箱执行解码调用               |
-| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000）               |
-| `--max-passes <n>`       | 声明合并迭代上限（默认 10）                 |
-| `--max-rounds <n>`       | 整组 pass 迭代上限（默认 4）                |
+| 选项                     | 说明                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `-o, --output <file>`    | 输出文件；缺省写 stdout                                                                    |
+| `--deobfuscate`          | 快速去混淆；不重建、不验证、不过 lint                                                      |
+| `--source-type <type>`   | `script` / `module` / `unambiguous`（默认）                                                |
+| `--jsx`                  | 启用 JSX 语法                                                                              |
+| `--typescript`           | 启用 TypeScript 语法                                                                       |
+| `--compact`              | 紧凑输出                                                                                   |
+| `--decode-strings`       | 启用启发式 Base64 / URL / HTML Entity 解码                                                 |
+| `--sandbox`              | 启用 QuickJS 沙箱执行解码调用                                                              |
+| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000）                                                              |
+| `--max-passes <n>`       | 声明合并迭代上限（默认 10）                                                                |
+| `--max-rounds <n>`       | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8）                                          |
+| `--rebuild`              | 无副作用彻底重建；失败时 fail-closed                                                       |
+| `--restore`              | 重建 + 封闭运行时等价验证；失败即回退                                                      |
+| `--clean`                | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2                                      |
+| `--analyze`              | 只读程序分析；输出 JSON 报告（不执行、不修改输入）                                         |
+| `--analyses <list>`      | `--analyze` 启用的层（默认全部）：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint` |
+| `--replays <n>`          | `--restore` / `--clean` 每侧重放次数（默认 2）                                             |
+| `--audit <file>`         | 写出重建 / 还原 / clean 审计 manifest                                                      |
+| `--no-strict`            | 保留未通过验证的结果（仅审计用途）                                                         |
 
 作为库使用：
 
@@ -62,7 +89,7 @@ const output2 = await deobfuscateAsync(code, {
 
 ```js
 import { transformSync } from "@babel/core";
-import { mergeDeclarationAndAssignment } from "./src/transformer/declaration/index.js";
+import { mergeDeclarationAndAssignment } from "./src/restore/transformer/declaration/index.js";
 
 transformSync(code, {
   configFile: false,
@@ -76,6 +103,8 @@ transformSync(code, {
 | 类别          | 能力                                                                 | 默认                     |
 | ------------- | -------------------------------------------------------------------- | ------------------------ |
 | 表达式求值    | 算术 / 位运算 / 比较 / 逻辑 / 三元 / 逗号 / 模板字符串常量折叠       | 开                       |
+| 局部常量传播  | 同作用域常量赋值 → 后续读取 / `length` / 纯字符串方法折叠            | 开                       |
+| 右值折叠      | `x = <自包含右值>` → `x = 字面量`（保留赋值本身）                    | 开                       |
 | 编码与转义    | 进制还原（`0x1F`→`31`）、字符串转义解码（`"\x41"`→`"A"`）            | 开                       |
 | 已知解码调用  | `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` | 开                       |
 | 字符串解码    | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码             | 关（`--decode-strings`） |
@@ -84,9 +113,13 @@ transformSync(code, {
 | 语法糖        | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/`    | 开                       |
 | 语句还原      | `&&` / `\|\|` / 三元表达式语句 → `if` 分支                           | 开                       |
 | 声明合并      | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移）                | 开                       |
+| 声明单一化    | 多声明符 / 链式赋值 → 单一声明 / 单一赋值                            | 开                       |
 | 函数内联      | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果                      | 开                       |
 | 沙箱执行      | QuickJS 执行自包含解码函数（循环 XOR / RC4 / 自定义编码）            | 关（`--sandbox`）        |
 | 控制流还原    | 线性 switch 状态机 dispatcher → 顺序语句                             | 开                       |
+| 输出形态      | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义       | 开                       |
+| 无副作用重建  | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核              | 关（`--rebuild`）        |
+| 封闭还原      | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed         | 关（`--restore`）        |
 
 ## 各 pass 的安全边界
 
@@ -114,6 +147,61 @@ null ?? 1       → 1
 ```
 
 `NaN` / `Infinity` / `-0` 不会被折成可被遮蔽的全局标识符，保持原样。
+
+#### 局部常量传播
+
+在同一函数 / Program 的直线语句序列内，pass 会记录局部绑定的字面量值，
+并折叠后续读取、`.length`、字符串下标以及白名单内的纯字符串方法：
+
+```js
+var a = "abcdef";
+a = a.slice(0, 4); // a → "abcd"
+var b = a; // b → "abcd"
+```
+
+初始化器内部针对同一个 `var` 的赋值链也会整体折叠：
+
+```js
+var a = (a = (a = "abcdefgh").slice(0, 6)).slice(0, 4);
+// → var a = "abcd";
+```
+
+安全边界：
+
+- 分支按环境交集处理；循环进入前会剔除循环内被改写的绑定，循环后也不再
+  沿用旧值；
+- 未知调用、成员读取、迭代 / spread、`in` / `instanceof` 等可能执行用户
+  代码的位置会清除被闭包捕获的绑定；
+- 存在直接 `eval`、`with`，或函数使用 `arguments` 别名（sloppy 参数映射）
+  时跳过；
+- `let` / `const` 初始化器中的赋值不整体折叠（TDZ 可能抛异常）；
+- 只折叠白名单字符串方法；任何静态可观察的 `prototype` 方法写入都会使折叠
+  保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 构造器别名、
+  `__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` /
+  `setPrototypeOf`，以及经局部函数参数传入的间接写入；
+- 未声明或可能处于 TDZ 的绑定读取视为可能抛 `ReferenceError`，不会为
+  折叠而删除；
+- `switch (state)` 判别式保持原样，避免破坏 switch dispatcher 还原；
+- 同一套安全规则同时用于 `deobfuscate`、`--rebuild`、`--restore` 与 `--clean`。
+
+#### 右值折叠
+
+对赋值和声明的右值做“整体折叠”：当右值最终值已知，且右值内部的全部
+副作用都只是对**同一个目标绑定**的简单赋值时，把整个右值替换成字面量：
+
+```js
+var a;
+a = (a = (a = "KT0kPwUoNBUePTg=tqg5&WsWjaBE4aNM").slice(0, a.length - 4)).slice(0, a.length - 4);
+// → a = "KT0kPwUoNBUePTg=tqg5&WsW";
+```
+
+不会折叠的情况：
+
+- 右值写入了其它绑定、成员或全局（可能触发 setter / 被闭包观察）；
+- 右值读取未声明或可能处于 TDZ 的绑定（读取可能抛 `ReferenceError`）；
+- 右值包含复合赋值 / 自增自减（类型转换可能抛异常）；
+- `let` / `const` 初始化器内部存在写入（可能触发 TDZ）；
+- 右值调用未知函数、读取未知成员、迭代或 spread。
 
 ### 2. 字面量与编码
 
@@ -212,6 +300,9 @@ a(), b && c(), d();  → a(); if (b) c(); d();
 - 值被使用的位置（`return a && b`、赋值、实参、初始化器）；
 - 存在直接 `eval`：表达式语句的 completion value 会参与 eval，而 `if`
   的 completion value 与原逻辑表达式不同；
+- 语句处于脚本**完成值位置**时，其最后一个元素保持原样（`a && b();`
+  的完成值是 `a` 或 `b()`，变成 `if` 后是 `undefined`）；逗号表达式前面
+  的元素仍可安全语句化；
 - `??`：`document.all` 这类 IsHTMLDDA 对象满足 `x == null` 却不满足
   `??` 的 IsNullOrUndefined，转换并不等价；
 - 拆分逗号表达式时首元素是 directive prologue 位置的字符串字面量。
@@ -224,6 +315,18 @@ directive。工具会：
 - 禁止任何 pass 在 directive prologue 位置把表达式替换成字符串字面量；
 - 把带括号的 prologue 字符串改写为 `(0, "use strict");`，保持非 directive
   语义。
+
+### 7. 条件赋值括号
+
+Babel 生成器只保留语法必需的括号。输入里的 `if ((e = f()))` 常用来表达
+“这是有意的赋值”，重新生成后会变成 `if (e = f())`，触发 oxlint correctness
+的 `no-cond-assign`。工具在 `Program.exit` 末尾把 `if` / `while` / `do-while`
+/ `for` / 三元测试位置上的 `AssignmentExpression` 包回
+`ParenthesizedExpression`：
+
+- 括号是透明节点，求值顺序、次数、异常与绑定写入都不变；
+- 多轮 pipeline 下稳定，最终输出达到固定点；
+- 它只恢复分组写法，不读取或依赖 lint 诊断，因此不构成“为了过 lint 而改写”。
 
 ## 声明与赋值合并
 
@@ -255,6 +358,31 @@ if (cond) var x = compute();
 | `for (var x;;)` 头部                   | 跳过                             |
 | 解构 / 复合赋值 / 非语句位置赋值       | 跳过                             |
 
+## 声明 / 赋值 / 初始化单一化
+
+在声明合并之后，把结果规范化为“一条声明一个 declarator、一条语句一次赋值”：
+
+```js
+var a = 1, b = 2;   → var a = 1; var b = 2;
+let a = 1, b = 2;   → let a = 1; let b = 2;
+a = b = c = 1;      → c = 1; b = c; a = b;
+if (c) var a = 1, b = 2;
+                    → if (c) { var a = 1; var b = 2; }
+```
+
+安全边界：
+
+- 出现直接 `eval` / `with` 时整体跳过；
+- 声明拆分只处理 `var` / `let` / `const`，跳过 `export`、`for` 头部、
+  `for-in/of` 左侧、label 与 TS `declare`；
+- 单语句位置只拆 `var` 并包成 block；`let` / `const` 在该位置本来不合法；
+- 链式赋值只拆所有目标都是**函数局部 Identifier 绑定**的链。局部读取不会
+  触发 getter / Proxy，因此额外的 `b` 读取不可观测；
+- 成员目标、解构目标、全局绑定、`arguments`、复合赋值一律不拆；
+- 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const`
+  的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；
+- 目标既有全局 setter 又有本地读取的组合不在证明范围内，直接拒绝。
+
 ## 受限函数内联（第 1 阶段）
 
 只处理**单一 return 表达式的纯函数**，并且所有实参都是常量：
@@ -279,7 +407,9 @@ var x = d(0x12); // → var x = "c";
 
 ## QuickJS 沙箱执行（第 2 阶段）
 
-用于第 1 阶段无法内联的多语句解码函数：
+用于第 1 阶段无法内联的多语句解码函数。运行时基于 `quickjs-wasi`
+（QuickJS-NG 的 WASM 构建）：WASM 模块进程内只编译一次，每次解码调用创建
+独立 VM。
 
 ```js
 function dec(s, k) {
@@ -295,7 +425,8 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
 实现上：
 
 - 提取候选函数源码 + 常量实参，在 QuickJS 中执行；
-- 每次执行使用独立 Runtime / Context，只暴露标准内建和最小 `atob` / `btoa`；
+- 每次执行使用独立 VM（`quickjs-wasi` / QuickJS-NG），只暴露标准内建和
+  最小 `atob` / `btoa`；WASM 模块进程内只编译一次；
   没有网络、文件、定时器、process；
 - 硬上限：超时、内存、栈、源码长度、返回字符串长度；
 - 只接受原始类型返回值，否则放弃；
@@ -343,15 +474,138 @@ return c();
 - 存在环、无法静态确定入口状态、未展开 case 带 `var` 声明；
 - 程序存在直接 eval，或 loop 位于 with 中。
 
+## 无副作用 bundle 重建（src/restore）
+
+`rebuildBundle()` 把整份 bundle 迭代到固定点，并额外执行三类**可证明安全**的
+结构重建：
+
+- 删除函数体内无副作用的表达式语句 / 空语句；
+- 折叠常量死分支（`if (false)` / `if (true)`）；
+- 删除函数作用域内零引用、零写入、初始化器无副作用的局部绑定。
+
+每个删除都带守卫与证明记录；只要静态契约（directives / moduleLinkage /
+programBindings）、收敛性或幂等性任一不成立，**默认原样返回输入**（fail-closed）。
+重建过程不执行输入、不做 IO、不接受 `--decode-strings` / `--sandbox` 这类有意
+改变语义的选项。
+
+```js
+import { rebuildBundle } from "./src/index.js";
+
+const { code, changed, audit } = rebuildBundle(source);
+if (audit.status !== "verified") {
+  // code === source；audit.rejection 给出失败的契约项
+}
+```
+
+效果分类采用 MECE 口径：`none / read / bind / module / call / env / write /
+async / control / meta`，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with`
+时关闭全部结构变换。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
+四类守卫定律；对抗矩阵按分类逐项给出“朴素实现会破坏语义”的样本。
+
+完整威胁模型、审计字段与不可证明边界见
+[docs/bundle-rebuild.md](docs/bundle-rebuild.md)。
+
+## 封闭运行时 + 等价还原（src/restore）
+
+`restoreProgram()` 在无副作用重建之上再加一层**行为等价验证**：
+
+1. 默认使用 quickjs（quickjs-wasi）封闭运行时，固定 `seed`、`Date.now` /
+   `performance.now` 虚拟时钟与 `Math.random` / crypto 熵流；
+2. 原程序与还原程序各自在独立 sandbox 中重放 `--replays` 次；
+3. 观测面包括完成值、异常、console 日志、超时 / 截断、执行后新增全局与
+   storage / location / cookie / window.name，以及 Promise 微任务和有界
+   虚拟时钟窗口内到期的 `setTimeout` / `setInterval` /
+   `requestAnimationFrame` / `requestIdleCallback` 回调；
+4. 定时器排空从当前虚拟时钟跳到每个到期时刻（默认窗口
+   `limits.maxTimerHorizonMs = 1000`，总回调预算
+   `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
+   三者都进入 `configHash`）。窗口外、预算外仍未结算的 timeout /
+   interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 /
+   超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
+5. 完成值、异常、日志与状态指纹两侧稳定且相同才判定 `equivalent`；
+6. 任一静态契约、重放稳定性或行为比较失败，`strict`（默认）下原样返回
+   输入并标记 `reverted`；ES module 与 `vm` 运行时不会被当作“已验证”。
+
+```js
+import { restoreProgram } from "./src/index.js";
+
+const { code, audit } = await restoreProgram(source, { replays: 2 });
+if (audit.status !== "verified") {
+  // code === source；audit.equivalence.status 给出不同 / 不稳定原因
+}
+```
+
+审计同时包含 `runtime`（runtime / profile / seed / configHash /
+environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
+证明）。规格与验收标准见 [docs/restore-spec.md](docs/restore-spec.md)。
+
+`cleanBundle()` / `--clean` 是同一流程的“一站式”入口：它强制
+`strict: true`、`verify: true`、`replays >= 2`，调用方无法关闭验证。
+被强制修正的选项会记录在 `audit.clean.overrides`，而不是静默忽略。
+在返回 `verified` 前还会执行差分 oxlint 门禁（`-D correctness
+--deny-warnings`）：只拦截输入原本没有的诊断，`no-unused-vars` 作为
+去混淆残留放行；lint 失败或 oxlint 不可用时结果改写为 `reverted`，不写
+输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
+失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
+
+## 程序分析引擎（src/restore/analysis）
+
+`analyzeProgram()` 提供只读、有界、可审计的程序分析，供清理器与安全审计
+消费。分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
+定义 / 活跃变量）、抽象解释（常量 / 区间 / truthiness）、符号执行（路径
+可行性）、污点（source → sink）与调用图；编排层只组合结果，不新增语义。
+
+- 不执行输入、不修改 AST；
+- 循环 / 路径 / 步数都有预算，超限标记 `truncated` / `complete=false`；
+- 直接 `eval` / `with`、动态成员、未解析调用一律降级为 `unknown`，绝不
+  把“未知”当作安全；
+- 同时启用 `abstract` 与 `symbolic` 时做交叉验证：两层都证明同一方向
+  不可行才记为 `corroborated`；出现相反结论则写入 `layer-disagreement`
+  并令 `complete=false`；
+- 报告确定、可哈希，可直接写入审计。
+
+```js
+import { analyzeProgram } from "./src/index.js";
+
+const report = analyzeProgram(source, {
+  analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
+  budgets: { maxPaths: 32, maxSteps: 2000 },
+});
+
+console.log(report.summary.complete);
+console.log(report.hybrid);
+console.log(report.taint.findings);
+```
+
+同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层，
+`--compact` 输出单行 JSON，`-o` 写文件：
+
+```bash
+node src/cli.js target.js --analyze -o analysis.json
+node src/cli.js target.js --analyze --analyses dataflow,taint --compact
+```
+
+`--analyze` 是纯只读模式：解析失败、未知分析层或写出失败返回退出码 1；
+报告里的 `complete: false` / `truncated: true` 表示分析置信度，不是 CLI
+失败，报告本身仍会完整输出。
+
+`rebuildBundle(code, { analysis: true })` 会把压缩摘要写入
+`audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加
+证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见
+[docs/program-analysis.md](docs/program-analysis.md)。
+
 ## 运行时引擎（src/engine）
 
-`src/engine/` 是独立于去混淆 pass 的**统一运行时封装**，由三部分组成：
+`src/engine/` 是独立于去混淆 pass 的**统一运行时封装**，由四部分组成：
 
 - **runtime**：`quickjs`（WASM，强宿主隔离）与 `vm`（Node V8 context，
   弱隔离）两个执行驱动；
 - **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator /
   location / screen / document / storage / timers / performance / crypto /
   console / events / network；
+- **closed runtime**：`closed.js` / `snapshot.js` / `describe.js` /
+  `equivalence.js`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
+  重放与等价判定；
 - **verify**：54 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
 
 ```js
@@ -380,81 +634,104 @@ pnpm vitest run tests/engine
 src/
   index.js                                      # 公共入口，仅 re-export
   cli.js                                        # CLI 入口 + parseArgs / runCli
-  transformer/
-    control-flow/
-      index.js
-      switch-dispatcher.js                      # pass 入口
-      analyze-dispatcher.js                     # 组合各分析步骤
-      loop-pattern.js                           # 无限循环 + switch 识别
-      case-parser.js                            # case 解析
-      case-body-safety.js                       # case body 安全校验
-      state-assignment.js                       # `state = const` 解析
-      state-key.js                              # switch 值 → key
-      entry-state.js                            # 入口状态读取
-      state-usage.js                            # 状态变量使用范围校验
-      linearize.js                              # 状态图线性化
-    declaration/
-      index.js
-      merge-declaration-and-assignment.js       # pass 入口
-      run-pass.js                               # 一轮完整处理
-      collect-candidates.js                     # 声明 / 赋值候选收集
-      process-declaration.js                    # 单声明调度
-      fold-adjacent.js                          # 紧邻赋值合并
-      move-to-assignment.js                     # var 下移到赋值
-    expression/
-      index.js
-      evaluator.js                              # 常量表达式求值
-      literal-node.js                           # 原始值 → AST 字面量
-      constant-folding.js
-      literal-normalizer.js
-      decoder-calls.js
-      member-access.js
-      literal-lookup.js
-      regexp-literal.js
-      string-decoders.js
-      decode-literals.js
-      sequence.js
-      assignment.js
-      static-initializer.js
-    inline/
-      index.js
-      function-inlining.js                      # pass 入口
-      resolve-function.js                       # 函数绑定解析
-      return-expression.js                      # 单 return 提取
-      expression-purity.js                      # 纯 / 小表达式检查
-      free-references.js                        # 捕获 / 自由引用校验
-      constant-arguments.js                     # 常量实参
-      binding-initialization.js                 # TDZ / 初始化顺序
-      with-scope.js                             # with 检测
-      substitute-expression.js                  # 参数替换
-      simplify-inlined-expression.js            # 内联结果化简
-    reference/
-      index.js
-      table-analysis.js                         # 常量表只读 / mutation 分析
-      literal-tables.js                         # 字符串数组 / 对象常量池
-    sandbox/
-      index.js
-      quickjs.js                                # QuickJS 封装 + 资源限制
-      execute-decoder.js                        # pass 入口
-      call-eligibility.js                       # 候选调用组合门禁
-      sandbox-source.js                         # 沙箱源码构造
-      function-safety.js                        # 安全遍历编排
-      check-reference.js                        # 自由标识符检查
-      check-member.js                           # 成员访问检查
-      check-write-target.js                     # 写目标检查
-      check-callee.js                           # 调用目标检查
-      member-chain.js                           # 成员链解析
-      safety-constants.js                       # 白名单 / 常量
-    statement/
-      index.js
-      statement.js                              # 语句列表 / 替换 / 删除
-      expression-to-if.js                       # 表达式语句（逻辑 / 三元）转 if
-      directive.js                              # directive 安全保护
+  restore/
+    index.js                                    # 公共入口，re-export
+    restore.js                                  # restoreProgram：重建 + 闭环境等价
+    rebuild.js                                  # rebuildBundle / 固定点 / 审计
+    analysis/
+      effect-model.js                           # MECE 效果分类与纯度判定
+    model/
+      contract.js                               # directives / module / binding 契约
+      stats.js                                  # 变换计数与拒绝记录
+    transformer/
+      control-flow/
+        index.js
+        switch-dispatcher.js                      # pass 入口
+        analyze-dispatcher.js                     # 组合各分析步骤
+        loop-pattern.js                           # 无限循环 + switch 识别
+        case-parser.js                            # case 解析
+        case-body-safety.js                       # case body 安全校验
+        state-assignment.js                       # `state = const` 解析
+        state-key.js                              # switch 值 → key
+        entry-state.js                            # 入口状态读取
+        state-usage.js                            # 状态变量使用范围校验
+        linearize.js                              # 状态图线性化
+      declaration/
+        index.js
+        merge-declaration-and-assignment.js       # pass 入口
+        normalize-single-bindings.js              # 声明 / 赋值 / 初始化单一化
+        run-pass.js                               # 一轮完整处理
+        collect-candidates.js                     # 声明 / 赋值候选收集
+        process-declaration.js                    # 单声明调度
+        fold-adjacent.js                          # 紧邻赋值合并
+        move-to-assignment.js                     # var 下移到赋值
+        dead-bindings.js                          # 零引用局部绑定删除
+      expression/
+        index.js
+        evaluator.js                              # 常量表达式求值
+        literal-node.js                           # 原始值 → AST 字面量
+        constant-folding.js
+        literal-normalizer.js
+        decoder-calls.js
+        member-access.js
+        literal-lookup.js
+        regexp-literal.js
+        string-decoders.js
+        decode-literals.js
+        sequence.js
+        assignment.js
+        static-initializer.js
+        execute-decoder.js                        # QuickJS 解码执行 pass 入口
+        decoder-eligibility.js                    # 候选调用组合门禁
+        decoder-source.js                         # 沙箱源码构造
+        decoder-safety.js                         # 安全遍历编排
+        decoder-check-reference.js                # 自由标识符检查
+        decoder-check-member.js                   # 成员访问检查
+        decoder-check-write-target.js             # 写目标检查
+        decoder-check-callee.js                   # 调用目标检查
+        decoder-member-chain.js                   # 成员链解析
+        decoder-safety-constants.js               # 白名单 / 常量
+      inline/
+        index.js
+        function-inlining.js                      # pass 入口
+        resolve-function.js                       # 函数绑定解析
+        return-expression.js                      # 单 return 提取
+        expression-purity.js                      # 纯 / 小表达式检查
+        free-references.js                        # 捕获 / 自由引用校验
+        constant-arguments.js                     # 常量实参
+        binding-initialization.js                 # TDZ / 初始化顺序
+        with-scope.js                             # with 检测
+        substitute-expression.js                  # 参数替换
+        simplify-inlined-expression.js            # 内联结果化简
+      reference/
+        index.js
+        table-analysis.js                         # 常量表只读 / mutation 分析
+        literal-tables.js                         # 字符串数组 / 对象常量池
+      statement/
+        index.js
+        statement.js                              # 语句列表 / 替换 / 删除
+        expression-to-if.js                       # 表达式语句（逻辑 / 三元）转 if
+        directive.js                              # directive 安全保护
+        pure-statements.js                        # 函数体内纯语句删除
+        dead-branches.js                          # 常量死分支折叠
+  engine/
+    index.js                                    # 运行时公共入口
+    sandbox.js                                  # 隔离引擎 + 补环境
+    closed.js                                   # 封闭运行时（固定 seed / 时钟）
+    equivalence.js                              # 重放 / 差分 / 指纹等价
+    quickjs-sandbox.js                          # 受限 QuickJS 解码沙箱
+    snapshot.js                                 # 执行后状态快照
+    describe.js                                 # 行为指纹序列化（Map/Set/typed）
+    runtime/                                    # quickjs / vm 驱动
+    shim/                                       # 浏览器补环境
+    verify/                                     # 对抗性探针
   utils/
     deobfuscate.js                              # buildPlugins / runPipeline / 去混淆 API
     babel.js                                    # transform / generate 封装
     fs.js                                       # 文件读取 / 写入封装
-    globals.js                                  # 全局污染 / 直接 eval 检测
+    globals.js                                  # 全局污染 / 直接 eval / with 检测
+    output-lint.js                              # clean 输出的差分 oxlint 门禁
+    quickjs-wasi.js                             # quickjs-wasi WASM 加载 / VM 封装
     scope.js                                    # Babel Scope / Binding 工具
     path.js                                     # NodePath 存活判断
 tests/vv/                                       # 严格 V&V（仓库级工具，非发布库）
@@ -470,24 +747,27 @@ tests/vv/                                       # 严格 V&V（仓库级工具�
   evidence.js                                   # payload / chain hash、证据目录读写
   report.js                                     # Markdown / 终端摘要
   lanes.js                                      # lane 执行器 / 缺失与崩溃处理
-  checks/                                       # 11 项代码质量检查
+  checks/                                       # 12 项代码质量检查
     index.js
-    format.js lint.js types.js syntax.js static.js
+    format.js lint.js output-lint.js types.js syntax.js static.js
     dead-code.js duplicate.js complexity.js
     code-smell.js api-compat.js documentation.js
-  test-lanes/                                   # 10 项测试分类
+  test-lanes/                                   # 11 项测试分类
     index.js
-    suite-groups.js                             # 单元 / 模块 / 接口分类
+    suite-groups.js                             # 单元 / 模块 / 接口 / 验收分类
     differential.js metamorphic.js combinatorial.js
     fuzz.js property.js boundary.js compilation.js
     generators.js helpers.js
-  validate/                                     # 5 项验证驱动
+  validate/                                     # 8 项验证驱动
     index.js
     formal.js                                   # z3 数据证明
     simulation.js                               # expected 模型仿真
     static-analysis.js                          # 作用域 / 自由变量
     runtime-monitor.js                          # 内建对象 / options 监控
     statistical.js                              # Wilson 置信区间
+    engine.js                                   # 运行时对抗探针
+    rebuild.js                                  # 无副作用重建验证
+    restore.js                                  # 封闭运行时等价验证
   corpus/
     builtin.js                                  # 内置语义语料
     index.js                                    # 语料加载 / 规范化 / corpusHash
@@ -517,14 +797,43 @@ tests/
   semantics-random.test.js    # 随机程序差分语义测试
   cli.test.js                 # CLI 参数与 IO
   target.test.js              # 真实 bundle 集成测试
+  rebuild/                    # 无副作用重建：对抗 / 形式化 / 性质 / 差分 / CLI
+    fixtures.js
+    helpers.js
+    effect-model.test.js
+    rebuild.test.js
+    adversarial.test.js
+    formal.test.js
+    property.test.js
+    semantics.test.js
+    purity.test.js
+    cli.test.js
+  restore/                    # 封闭运行时 + 等价还原
+    closed-runtime.test.js
+    equivalence.test.js
+    fingerprint.test.js
+    restore.test.js
+    adversarial.test.js
+    formal.test.js
+    property.test.js
+    bundle.test.js
+    cli.test.js
+  engine/                     # 运行时对抗 / 性质 / 形式化 / 探针
+    adversarial.test.js
+    engine.test.js
+    formal.test.js
+    probes.test.js
+    property.test.js
+    report.js
+  quickjs-runtime.test.js     # quickjs-wasi 替换与隔离
   vv.test.js                  # V&V 框架自测（漂移 / 篡改 / 豁免 / CLI）
 ```
 
 ### 扩展新 pass
 
-1. 在 `src/transformer/` 对应子目录新建原子实现文件；
+1. 在 `src/restore/` 对应子目录新建原子实现文件；
 2. 在该目录的 `index.js`（barrel）中追加 re-export；
-3. 在 `src/deobfuscate.js` 的 `buildPlugins()` 中按需要加入；
+3. 在 `src/utils/deobfuscate.js` 的 `buildPlugins()` 中按需要加入；
 4. 在 `tests/` 中同时断言输出形态与运行时语义。
 
 `deobfuscate()` 会重复执行整组 pass（默认最多 4 轮），以处理 pass 之间
@@ -547,21 +856,25 @@ pnpm test          # 或 ./node_modules/.bin/vitest run
 - 表达式语句的逻辑 / 三元还原，以及 eval / directive 安全边界；
 - 声明合并的嵌套函数、遮蔽、TDZ、求值顺序；
 - 随机生成程序的**原代码 vs 去混淆代码运行时行为对比**；
-- 245KB 真实 bundle 的集成与幂等性测试。
+- 245KB 真实 bundle 的集成与幂等性测试；
+- 无副作用重建的 MECE 效果分类、死代码删除守卫、z3 定律、fast-check
+  性质测试与真实 bundle 幂等性；
+- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与
+  `restoreProgram` fail-closed 语义。
 
 ## Verification & Validation（严格 V&V）
 
 除单元 / 集成测试外，仓库内置 fail-closed 的六阶段 V&V 工作流，用于回答
 “输出是否等价、证据是否可信、能否验收”：
 
-| 阶段          | 命令               | 作用                                                                   |
-| ------------- | ------------------ | ---------------------------------------------------------------------- |
-| 检测 detect   | `pnpm vv:detect`   | 输出解析、directive / 风险 / 全局污染漂移、体积与残留特征、基线回归    |
-| 测试 test     | `pnpm vv:test`     | 执行 vitest，要求全绿且测试数达标                                      |
-| 验证 verify   | `pnpm vv:verify`   | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为           |
-| 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值             |
-| 确认 confirm  | `pnpm vv:confirm`  | payload / chain hash、配置与语料绑定、抽样重放、需求追溯               |
-| 验收 accept   | `pnpm vv:accept`   | 12 条验收标准（9 核心 + 3 类覆盖）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
+| 阶段          | 命令               | 作用                                                                                 |
+| ------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| 检测 detect   | `pnpm vv:detect`   | 输出解析、directive / 风险 / 全局污染漂移、体积与残留特征、基线回归                  |
+| 测试 test     | `pnpm vv:test`     | 执行 vitest，要求全绿且测试数达标                                                    |
+| 验证 verify   | `pnpm vv:verify`   | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为                         |
+| 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值                           |
+| 确认 confirm  | `pnpm vv:confirm`  | payload / chain hash、配置与语料绑定、抽样重放、需求追溯                             |
+| 验收 accept   | `pnpm vv:accept`   | 15 条验收标准（12 核心 + 3 类覆盖 + 3 条 clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
 
 ```bash
 pnpm vv                 # 六阶段全量（默认 strict）
@@ -572,12 +885,13 @@ pnpm vv:baseline        # 重建检测基线 tests/vv/baselines/detection.json
 
 分类矩阵：
 
-- **检测**：format / lint / types / syntax / static / dead-code / duplicate /
-  complexity / code-smell / api-compat / documentation，共 11 项；
-- **测试**：unit / module / interface / differential / metamorphic /
-  combinatorial / fuzz / property / boundary / compilation，共 10 项；
+- **检测**：format / lint / output-lint / types / syntax / static / dead-code /
+  duplicate / complexity / code-smell / api-compat / documentation，共 12 项；
+- **测试**：unit / module / interface / acceptance / differential / metamorphic /
+  combinatorial / fuzz / property / boundary / compilation，共 11 项；
 - **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis /
-  runtime-monitor / statistical（Wilson 95%），共 5 项。
+  runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/
+  rebuild（无副作用重建）/ restore（封闭运行时等价），共 8 项。
 
 任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
 覆盖矩阵全部通过。

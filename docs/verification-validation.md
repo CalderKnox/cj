@@ -54,8 +54,8 @@ flowchart LR
 `accept` 只消费前五个阶段，不重新做验证。`--skip` 可以用于调试，但
 `accept` 会因为缺少上游证据而拒绝。
 
-每个阶段内部还执行分类 lane：检测 11 项 check、测试 10 项 test、
-验证 5 项 validate；评估阶段汇总 26 项覆盖矩阵。lane 的缺失、崩溃或
+每个阶段内部还执行分类 lane：检测 12 项 check、测试 11 项 test、
+验证 8 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
 失败都会让所属阶段失败。
 
 ## 3. 运行
@@ -176,12 +176,13 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 体积使用**压缩 AST 重新生成后的字节数**，避免 pretty-print 噪声。
 严格模式下 warn 也会导致阶段失败（`strict && detect.failOnWarnings`）。
 
-检测阶段同时执行 11 项代码质量 lane：
+检测阶段同时执行 12 项代码质量 lane：
 
 | lane                  | 实现                                  | 通过条件                                            |
 | --------------------- | ------------------------------------- | --------------------------------------------------- |
 | `check/format`        | `oxfmt --check`                       | src / tests / docs / 配置全部符合格式               |
 | `check/lint`          | `oxlint -f json`                      | error、warning 均不超过阈值（默认 0）               |
+| `check/output-lint`   | 产物 `oxlint -D correctness`          | 相对输入的差分预算内 0 条新引入诊断                 |
 | `check/types`         | 运行时类型契约                        | 公共 API、返回类型、错误契约、配置类型全部成立      |
 | `check/syntax`        | Babel parser                          | 所有 JS / JSON 可解析                               |
 | `check/static`        | AST 扫描                              | 无新增 eval / with / Function / debugger / 原型写入 |
@@ -210,13 +211,14 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 
 失败测试的文件、标题、错误信息会写入产物。
 
-测试阶段同时执行 10 项分类 lane：
+测试阶段同时执行 11 项分类 lane：
 
 | lane                 | 内容                                                                             |
 | -------------------- | -------------------------------------------------------------------------------- |
 | `test/unit`          | 按文件归类 `tests/*.test.js` 中的表达式 / 声明 / 内联 / 查表 / 沙箱 / 控制流测试 |
 | `test/module`        | 随机语义测试与真实 bundle 集成测试                                               |
 | `test/interface`     | CLI 与 V&V 自测的接口契约                                                        |
+| `test/acceptance`    | `tests/acceptance/` 的 BDD/ATDD 验收场景                                         |
 | `test/differential`  | 27 个可执行 case 的原程序 vs 输出差分执行                                        |
 | `test/metamorphic`   | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变                                 |
 | `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合              |
@@ -241,15 +243,18 @@ lane 结果写入 `02-test.json` 的顶层 `lanes`。
 | `differential`      | 原程序与输出在隔离 vm 中的执行指纹一致              |
 | `expected-behavior` | 声明式分歧 case 的预期新行为匹配（validation）      |
 
-验证阶段同时执行 5 项验证驱动 lane：
+验证阶段同时执行 8 项验证驱动 lane：
 
-| lane                       | 驱动     | 内容                                                                            |
-| -------------------------- | -------- | ------------------------------------------------------------------------------- |
-| `validate/formal`          | 数据证明 | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check    |
-| `validate/simulation`      | 模型仿真 | 28 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致                   |
-| `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定                                                  |
-| `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行        |
-| `validate/statistical`     | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
+| lane                       | 驱动         | 内容                                                                                                                                     |
+| -------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `validate/formal`          | 数据证明     | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check                                                             |
+| `validate/simulation`      | 模型仿真     | 28 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致                                                                            |
+| `validate/static-analysis` | 程序分析     | 输出不得新增自由变量或顶层绑定                                                                                                           |
+| `validate/runtime-monitor` | 行为监控     | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行                                                                 |
+| `validate/statistical`     | 概率统计     | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定                                                          |
+| `validate/engine`          | 引擎对抗     | QuickJS / vm 两个运行时执行 54 条探针；确定性、跨运行时差分、环境源码一致                                                                |
+| `validate/rebuild`         | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核                                                      |
+| `validate/restore`         | 封闭等价     | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive |
 
 lane 结果写入 `03-verify.json` 的顶层 `validations`。
 
@@ -347,13 +352,14 @@ capabilities: {
 | `VV-DIR-1`      | directive prologue 语义不变                 |
 | `VV-SAFE-1`     | 不引入新的全局污染 / eval / with / 危险构造 |
 | `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料    |
-| `VV-CHECK-1`    | 11 类代码质量检查全部执行并通过             |
-| `VV-TEST-1`     | 10 类测试全部执行并通过                     |
-| `VV-VALIDATE-1` | 5 类验证驱动全部执行并通过                  |
+| `VV-CHECK-1`    | 12 类代码质量检查全部执行并通过             |
+| `VV-TEST-1`     | 11 类测试全部执行并通过                     |
+| `VV-VALIDATE-1` | 8 类验证驱动全部执行并通过                  |
+| `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据    |
 
 ### 5.6 验收 Acceptance
 
-十二条验收标准（全部来自已有证据，不重新验证）：
+十五条验收标准（全部来自已有证据，不重新验证）：
 
 1. `evidence.complete`：六个阶段产物齐全；
 2. `evidence.binding`：所有产物与 manifest 绑定当前配置 / 语料；
@@ -364,9 +370,12 @@ capabilities: {
 7. `evaluate.thresholds`：0 阈值失败、0 skip、0 transform error；
 8. `confirm.integrity`：确认检查与需求矩阵全部通过；
 9. `requirements.traceability`：需求全部覆盖且通过；
-10. `check.categories`：11 项 check lane 全部执行并通过；
-11. `test.categories`：10 项 test lane 全部执行并通过；
-12. `validate.categories`：5 项 validate lane 全部执行并通过。
+10. `check.categories`：12 项 check lane 全部执行并通过；
+11. `test.categories`：11 项 test lane 全部执行并通过；
+12. `validate.categories`：8 项 validate lane 全部执行并通过；
+13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
+14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
+15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）。
 
 被配置显式关闭的分类记为 `{ enabled: false }` 并通过（仅用于自测 /
 裁剪场景）；默认 release 配置全部启用。
