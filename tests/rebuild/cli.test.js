@@ -9,6 +9,7 @@ import { parseArgs, runCli } from "../../src/cli.js";
 function makeIo() {
   const stdout = [];
   const stderr = [];
+
   return {
     stdout: { write: (chunk) => stdout.push(chunk) },
     stderr: { write: (chunk) => stderr.push(chunk) },
@@ -34,35 +35,48 @@ describe("rebuild CLI", () => {
   });
 
   it("rebuilds to stdout and does not claim success on rejection", async () => {
-    fs.writeFileSync(inputPath, "(function () { var unused; return 1; })();", "utf8");
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 1; })();",
+      "utf-8"
+    );
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--rebuild"], io)).toBe(0);
-    const output = io.stdoutText().replace(/\s+/g, " ").trim();
+    await expect(runCli([inputPath, "--rebuild"], io)).resolves.toBe(0);
+    const output = io.stdoutText().replaceAll(/\s+/g, " ").trim();
     expect(output).toBe("(function () { return 1; })();");
     expect(io.stderrText()).toBe("");
   });
 
   it("writes the audit manifest", async () => {
-    fs.writeFileSync(inputPath, "(function () { var unused; return 1; })();", "utf8");
-
-    const io = makeIo();
-    expect(await runCli([inputPath, "--rebuild", "-o", outputPath, "--audit", auditPath], io)).toBe(
-      0,
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 1; })();",
+      "utf-8"
     );
 
-    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--rebuild", "-o", outputPath, "--audit", auditPath],
+        io
+      )
+    ).resolves.toBe(0);
+
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
     expect(audit.schemaVersion).toBe(1);
     expect(audit.status).toBe("verified");
     expect(audit.transforms.deadBindingRemoval).toBe(1);
-    expect(fs.readFileSync(outputPath, "utf8")).not.toContain("unused");
+    expect(fs.readFileSync(outputPath, "utf-8")).not.toContain("unused");
   });
 
   it("rejects semantics-changing options on the rebuild path", async () => {
-    fs.writeFileSync(inputPath, "1;", "utf8");
+    fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--rebuild", "--decode-strings"], io)).toBe(1);
+    await expect(
+      runCli([inputPath, "--rebuild", "--decode-strings"], io)
+    ).resolves.toBe(1);
     expect(io.stderrText()).toMatch(/semantics/i);
   });
 });

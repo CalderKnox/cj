@@ -1,5 +1,5 @@
-import { init, killThreads } from "z3-solver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { init, killThreads } from "z3-solver";
 
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { expectSameBehavior } from "./helpers.js";
@@ -21,12 +21,15 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (api) await killThreads(api.em).catch(() => undefined);
+  if (api) {
+    await killThreads(api.em).catch(() => {});
+  }
 });
 
 async function prove(id, buildSolver) {
   const solver = buildSolver();
   const result = await solver.check();
+
   return { id, result, status: result === "unsat" ? "pass" : "fail" };
 }
 
@@ -38,8 +41,14 @@ function sums(context, terms) {
 
 describe("formal: pure elimination preserves the effect trace", () => {
   it("keeps the relative order of all surviving effectful units", async () => {
-    const effects = Array.from({ length: N }, (_, i) => context.Bool.const(`e${i}`));
-    const removed = Array.from({ length: N }, (_, i) => context.Bool.const(`r${i}`));
+    const effects = Array.from({ length: N }, (_, i) =>
+      context.Bool.const(`e${i}`)
+    );
+
+    const removed = Array.from({ length: N }, (_, i) =>
+      context.Bool.const(`r${i}`)
+    );
+
     const { Int, If, Not, Implies } = context;
     const guard = removed.map((r, i) => Implies(r, Not(effects[i])));
 
@@ -47,21 +56,28 @@ describe("formal: pure elimination preserves the effect trace", () => {
     const keptBefore = (index) =>
       sums(
         context,
-        removed.slice(0, index).map((r) => If(r, Int.val(0), Int.val(1))),
+        removed.slice(0, index).map((r) => If(r, Int.val(0), Int.val(1)))
       );
 
     const laws = [];
+
     for (let i = 0; i < N; i++) {
       for (let j = i + 1; j < N; j++) {
         laws.push(
           prove(`order/kept/${i}<${j}`, () => {
             const solver = new context.Solver();
             solver.add(...guard);
-            solver.add(effects[i], effects[j], Not(removed[i]), Not(removed[j]));
+            solver.add(
+              effects[i],
+              effects[j],
+              Not(removed[i]),
+              Not(removed[j])
+            );
             // 目标：idx(i) < idx(j)。取反应 UNSAT。
             solver.add(Not(keptBefore(i).lt(keptBefore(j))));
+
             return solver;
-          }),
+          })
         );
       }
     }
@@ -71,24 +87,35 @@ describe("formal: pure elimination preserves the effect trace", () => {
   });
 
   it("preserves the number of executed effects", async () => {
-    const effects = Array.from({ length: N }, (_, i) => context.Bool.const(`ce${i}`));
-    const removed = Array.from({ length: N }, (_, i) => context.Bool.const(`cr${i}`));
+    const effects = Array.from({ length: N }, (_, i) =>
+      context.Bool.const(`ce${i}`)
+    );
+
+    const removed = Array.from({ length: N }, (_, i) =>
+      context.Bool.const(`cr${i}`)
+    );
+
     const { Int, If, Not, Implies, And } = context;
 
     const guard = removed.map((r, i) => Implies(r, Not(effects[i])));
+
     const before = sums(
       context,
-      effects.map((effect) => If(effect, Int.val(1), Int.val(0))),
+      effects.map((effect) => If(effect, Int.val(1), Int.val(0)))
     );
+
     const after = sums(
       context,
-      effects.map((effect, i) => If(And(effect, Not(removed[i])), Int.val(1), Int.val(0))),
+      effects.map((effect, i) =>
+        If(And(effect, Not(removed[i])), Int.val(1), Int.val(0))
+      )
     );
 
     const law = await prove("count/effects", () => {
       const solver = new context.Solver();
       solver.add(...guard);
       solver.add(Not(before.eq(after)));
+
       return solver;
     });
 
@@ -109,6 +136,7 @@ describe("formal: dead-branch folding selects exactly one branch", () => {
       // 定义：if 的轨迹是先求 test，再求被选中的分支。
       solver.add(traceIf.eq(If(test, traceA, traceB)), test);
       solver.add(Not(traceIf.eq(traceA)));
+
       return solver;
     });
 
@@ -126,6 +154,7 @@ describe("formal: dead-branch folding selects exactly one branch", () => {
       const solver = new context.Solver();
       solver.add(traceIf.eq(If(test, traceA, traceB)), Not(test));
       solver.add(Not(traceIf.eq(traceB)));
+
       return solver;
     });
 
@@ -149,8 +178,10 @@ describe("formal: unread bindings cannot affect the read environment", () => {
         solver.add(Not(read.eq(declared)));
         // 目标：Select(next, read) = Select(env, read)。取反应 UNSAT。
         solver.add(Not(Select(next, read).eq(Select(env, read))));
+
         return solver;
       });
+
       expect(law.status).toBe("pass");
     }
   });
@@ -165,7 +196,9 @@ describe("formal: spot checks align proofs with implementation", () => {
   });
 
   it("dead branch spot check", () => {
-    const input = '(function () { if (false) { log.push("x"); } return 3; })();';
+    const input =
+      '(function () { if (false) { log.push("x"); } return 3; })();';
+
     const output = rebuildBundle(input).code;
     expectSameBehavior(input, output, "spot/branch");
     expect(output).not.toContain("log.push");

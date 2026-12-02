@@ -1,8 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate } from "../../src/utils/deobfuscate.js";
 import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { deobfuscate } from "../../src/utils/deobfuscate.js";
 import { execute } from "../vv/harness/execute.js";
 
 /**
@@ -105,46 +105,80 @@ function expressionArbitrary({ includeSequences = true } = {}) {
         ? [
             fc
               .tuple(tie("expr"), tie("expr"), tie("expr"))
-              .map(([first, second, third]) => `((${first}), (${second}), (${third}))`),
+              .map(
+                ([first, second, third]) =>
+                  `((${first}), (${second}), (${third}))`
+              ),
           ]
         : []),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) && (${right}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) || (${right}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) ?? (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) && (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) || (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) ?? (${right}))`),
       fc
         .tuple(tie("expr"), tie("expr"), tie("expr"))
-        .map(([test, whenTrue, whenFalse]) => `((${test}) ? (${whenTrue}) : (${whenFalse}))`),
+        .map(
+          ([test, whenTrue, whenFalse]) =>
+            `((${test}) ? (${whenTrue}) : (${whenFalse}))`
+        ),
       // string methods on known-string receivers
       fc
         .tuple(
           fc.constantFrom(...STRING_RECEIVERS),
           fc.integer({ min: -3, max: 4 }),
-          fc.integer({ min: -3, max: 4 }),
+          fc.integer({ min: -3, max: 4 })
         )
-        .map(([receiver, start, end]) => `(${receiver}).slice(${start}, ${end})`),
+        .map(
+          ([receiver, start, end]) => `(${receiver}).slice(${start}, ${end})`
+        ),
       fc
-        .tuple(fc.constantFrom(...STRING_RECEIVERS), fc.integer({ min: -3, max: 4 }))
+        .tuple(
+          fc.constantFrom(...STRING_RECEIVERS),
+          fc.integer({ min: -3, max: 4 })
+        )
         .map(([receiver, index]) => `(${receiver}).charAt(${index})`),
       fc
-        .tuple(fc.constantFrom('"ab"', '"Hello"', "s"), fc.constantFrom('"b"', '"ll"', '""', "s"))
+        .tuple(
+          fc.constantFrom('"ab"', '"Hello"', "s"),
+          fc.constantFrom('"b"', '"ll"', '""', "s")
+        )
         .map(([receiver, needle]) => `(${receiver}).indexOf(${needle})`),
-      fc.constantFrom(...STRING_RECEIVERS).map((receiver) => `(${receiver}).toUpperCase()`),
-      fc.constantFrom(...STRING_RECEIVERS).map((receiver) => `(${receiver}).length`),
       fc
-        .tuple(fc.constantFrom(...STRING_RECEIVERS), fc.integer({ min: -2, max: 3 }))
+        .constantFrom(...STRING_RECEIVERS)
+        .map((receiver) => `(${receiver}).toUpperCase()`),
+      fc
+        .constantFrom(...STRING_RECEIVERS)
+        .map((receiver) => `(${receiver}).length`),
+      fc
+        .tuple(
+          fc.constantFrom(...STRING_RECEIVERS),
+          fc.integer({ min: -2, max: 3 })
+        )
         .map(([receiver, index]) => `(${receiver})[${index}]`),
       fc.tuple(tie("expr")).map(([value]) => `String(${value})`),
       fc.tuple(tie("expr")).map(([value]) => `\`v=\${${value}}\``),
       fc.tuple(tie("expr")).map(([value]) => `(+(${value}))`),
       // member access on a single-property object literal
       fc.tuple(tie("expr")).map(([value]) => `({ x: (${value}) }).x`),
-      fc.tuple(tie("expr")).map(([value]) => `({ nested: { inner: (${value}) } }).nested.inner`),
+      fc
+        .tuple(tie("expr"))
+        .map(([value]) => `({ nested: { inner: (${value}) } }).nested.inner`),
       fc
         .tuple(tie("expr"), fc.constantFrom("x", "y"))
-        .map(([value, key]) => `({ ${key}: (${value}) })[${JSON.stringify(key)}]`),
+        .map(
+          ([value, key]) => `({ ${key}: (${value}) })[${JSON.stringify(key)}]`
+        ),
       // optional chaining short-circuits argument/key evaluation
       fc
-        .tuple(fc.constantFrom(...MAYBE_NULL), fc.constantFrom("x", "y", "length"))
+        .tuple(
+          fc.constantFrom(...MAYBE_NULL),
+          fc.constantFrom("x", "y", "length")
+        )
         .map(([receiver, property]) => `(${receiver})?.${property}`),
       fc
         .tuple(fc.constantFrom(...MAYBE_NULL))
@@ -159,10 +193,16 @@ function expressionArbitrary({ includeSequences = true } = {}) {
       fc.constant("o.g"),
       fc
         .tuple(tie("expr"))
-        .map(([value]) => `({ get p() { log.push("lit-get"); return (${value}); } }).p`),
+        .map(
+          ([value]) =>
+            `({ get p() { log.push("lit-get"); return (${value}); } }).p`
+        ),
       fc
         .tuple(tie("expr"))
-        .map(([value]) => `(({ set p(v) { log.push("lit-set:" + v); } }).p = (${value}))`),
+        .map(
+          ([value]) =>
+            `(({ set p(v) { log.push("lit-set:" + v); } }).p = (${value}))`
+        ),
       // array literal member access. KNOWN BUG excluded from the search:
       // `[<effectful>].length` is folded to the element count without
       // evaluating the elements (see `array literal .length drops element side effects`).
@@ -180,27 +220,35 @@ function expressionArbitrary({ includeSequences = true } = {}) {
       fc.tuple(tie("expr")).map(([value]) => `({ 0: (${value}) })[0]`),
       // `__proto__` must never be folded to the literal value
       fc.constant('String(({ ["__proto__"]: 1 })["__proto__"])'),
-      fc.tuple(tie("expr")).map(([value]) => `(delete ({ x: 1, y: (${value}) }).x)`),
+      fc
+        .tuple(tie("expr"))
+        .map(([value]) => `(delete ({ x: 1, y: (${value}) }).x)`),
       fc.tuple(tie("expr")).map(([value]) => `((${value}) instanceof Object)`),
       // assignment / update expressions embedded in larger expressions
       fc
         .tuple(
           fc.constantFrom("a", "b", "n", "s", "o.x", "o.y"),
           fc.constantFrom("=", "+=", "-=", "||=", "&&=", "??="),
-          tie("expr"),
+          tie("expr")
         )
         .map(([target, op, value]) => `(${target} ${op} (${value}))`),
       fc
-        .tuple(fc.constantFrom("a", "b", "n"), fc.constantFrom("++", "--"), fc.constantFrom("", ""))
+        .tuple(
+          fc.constantFrom("a", "b", "n"),
+          fc.constantFrom("++", "--"),
+          fc.constantFrom("", "")
+        )
         .map(([target, op]) => `(${op}${target})`),
       fc
         .tuple(fc.constantFrom("a", "b", "n"), fc.constantFrom("++", "--"))
         .map(([target, op]) => `(${target}${op})`),
       // numeric helpers
       fc.tuple(tie("expr")).map(([value]) => `Math.abs(${value})`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `Math.max(${left}, ${right})`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `Math.max(${left}, ${right})`),
       fc.tuple(tie("expr")).map(([value]) => `Number(${value})`),
-      fc.tuple(tie("expr")).map(([value]) => `parseInt(${value}, 10)`),
+      fc.tuple(tie("expr")).map(([value]) => `parseInt(${value}, 10)`)
     ),
   }));
 
@@ -208,6 +256,7 @@ function expressionArbitrary({ includeSequences = true } = {}) {
 }
 
 const EXPR = expressionArbitrary();
+
 // Sequences are still exercised everywhere else, but a bare sequence statement
 // containing a logical expression currently trips a known `resolve-literal-tables`
 // stale-reference crash (see `sequence statement over a literal table does not crash`).
@@ -224,8 +273,10 @@ const SIMPLE_STATEMENTS = [
   (expr) => `b &&= (${expr});`,
   (expr) => `n ??= (${expr});`,
   (expr) => `a = (a = (${expr}), b);`,
-  (_expr) => `String.prototype.slice = function () { log.push("slice-hack"); return "Z"; };`,
-  (_expr) => `String.prototype.charAt = function () { log.push("char-at-hack"); return "Q"; };`,
+  (_expr) =>
+    `String.prototype.slice = function () { log.push("slice-hack"); return "Z"; };`,
+  (_expr) =>
+    `String.prototype.charAt = function () { log.push("char-at-hack"); return "Q"; };`,
   (_expr) =>
     `Object.defineProperty(String.prototype, "slice", { configurable: true, get() { log.push("slice-get"); return function () { return "D"; }; } });`,
   (_expr) =>
@@ -238,7 +289,8 @@ const SIMPLE_STATEMENTS = [
   (expr) => `o.g = (${expr});`,
   (_expr, _index) => `log.push("c" + counter());`,
   (expr, _index) => `log.push("g" + (a < 5 ? (${expr}) : "hi"));`,
-  (expr, index) => `if (${expr}) { log.push("then${index}"); } else { log.push("else${index}"); }`,
+  (expr, index) =>
+    `if (${expr}) { log.push("then${index}"); } else { log.push("else${index}"); }`,
   (expr, index) => `{ let t${index} = (${expr}); log.push("t" + t${index}); }`,
   (expr, index) => `var v${index} = (${expr}); log.push("v" + v${index});`,
   (_expr) =>
@@ -269,26 +321,29 @@ const simpleStatement = fc
   .tuple(
     fc.integer({ min: 0, max: SIMPLE_STATEMENTS.length - 1 }),
     fc.integer({ min: 0, max: 99 }),
-    EXPR,
+    EXPR
   )
   .map(([pattern, suffix, expr]) => SIMPLE_STATEMENTS[pattern](expr, suffix));
 
 const abruptStatement = fc.oneof(
   fc
     .tuple(EXPR)
-    .map(([expr]) => `try { throw (${expr}); } catch (e) { log.push("caught:" + String(e)); }`),
+    .map(
+      ([expr]) =>
+        `try { throw (${expr}); } catch (e) { log.push("caught:" + String(e)); }`
+    ),
   fc
     .tuple(EXPR)
     .map(
       ([expr]) =>
-        `log.push("ret:" + (function () { try { return (${expr}); } finally { log.push("finally"); } })());`,
+        `log.push("ret:" + (function () { try { return (${expr}); } finally { log.push("finally"); } })());`
     ),
   fc
     .tuple(simpleStatement)
     .map(
       ([statement]) =>
-        `try { (function () { try { ${statement} throw "boom"; } finally { log.push("fin2"); } })(); } catch (e) { log.push("caught2:" + String(e)); }`,
-    ),
+        `try { (function () { try { ${statement} throw "boom"; } finally { log.push("fin2"); } })(); } catch (e) { log.push("caught2:" + String(e)); }`
+    )
 );
 
 const bareStatement = EXPR_STATEMENT.map((expr) => `${expr};`);
@@ -302,16 +357,17 @@ const statement = fc.oneof(
     .tuple(EXPR)
     .map(
       ([expr]) =>
-        `log.push("cap:" + (function () { var captured = 0; function set() { captured += 1; return (${expr}); } var first = set(); var second = set(); return captured + ":" + first + ":" + second; })());`,
-    ),
+        `log.push("cap:" + (function () { var captured = 0; function set() { captured += 1; return (${expr}); } var first = set(); var second = set(); return captured + ":" + first + ":" + second; })());`
+    )
 );
 
 const FINAL_EXPRESSION = EXPR;
 
 const program = fc
   .tuple(fc.array(statement, { minLength: 1, maxLength: 6 }), FINAL_EXPRESSION)
-  .map(([statements, finalExpression]) => {
-    return `(function () {
+  .map(
+    ([statements, finalExpression]) =>
+      `(function () {
   var log = [];
   var a = 3, b = 4, n = 2;
   var s = "Hello";
@@ -326,8 +382,8 @@ const program = fc
   var counter = makeCounter();
   ${statements.join("\n  ")}
   return log.join("|") + "#" + String(${finalExpression});
-})()`;
-  });
+})()`
+  );
 
 function behavior(code) {
   // 生成程序都是小脚本；250ms 足以完成，同时把病态样本的代价限制在可接受范围。
@@ -337,7 +393,11 @@ function behavior(code) {
 function compare(label, code, output) {
   const before = behavior(code);
   const after = behavior(output);
-  expect(after, `${label}\n--- input ---\n${code}\n--- output ---\n${output}`).toEqual(before);
+  expect(
+    after,
+    `${label}\n--- input ---\n${code}\n--- output ---\n${output}`
+  ).toEqual(before);
+
   return { before, after };
 }
 
@@ -347,10 +407,10 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
       fc.property(program, (code) => {
         const output = deobfuscate(code);
         // The transform must always produce parseable, executable output.
-        expect(typeof output).toBe("string");
+        expect(output).toBeTypeOf("string");
         compare("deobfuscate", code, output);
       }),
-      { numRuns: 200, seed: 0x5eed_aa01 },
+      { numRuns: 200, seed: 0x5e_ed_aa_01 }
     );
   }, 60_000);
 
@@ -361,7 +421,7 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
         const second = deobfuscate(first);
         expect(second).toBe(first);
       }),
-      { numRuns: 100, seed: 0x5eed_aa02 },
+      { numRuns: 100, seed: 0x5e_ed_aa_02 }
     );
   }, 60_000);
 
@@ -370,12 +430,14 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
       fc.property(program, (code) => {
         const result = rebuildBundle(code);
         expect(["verified", "reverted"]).toContain(result.audit.status);
+
         if (result.audit.status === "reverted") {
           expect(result.code).toBe(code);
         }
+
         compare("rebuildBundle", code, result.code);
       }),
-      { numRuns: 200, seed: 0x5eed_aa03 },
+      { numRuns: 200, seed: 0x5e_ed_aa_03 }
     );
   }, 60_000);
 
@@ -389,7 +451,7 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
         const again = rebuildBundle(first.code);
         expect(again.code).toBe(first.code);
       }),
-      { numRuns: 100, seed: 0x5eed_aa04 },
+      { numRuns: 100, seed: 0x5e_ed_aa_04 }
     );
   }, 60_000);
 });
@@ -401,7 +463,10 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
 // ---------------------------------------------------------------------------
 
 const SOUND_CASES = [
-  ["array literal index keeps element effects", `var log=[]; [log.push("x")][0]; log.join(",");`],
+  [
+    "array literal index keeps element effects",
+    `var log=[]; [log.push("x")][0]; log.join(",");`,
+  ],
   [
     "object literal getter is evaluated",
     `var log=[]; ({ get p(){ log.push("x"); return 1; } }).p; log.join(",");`,
@@ -414,7 +479,10 @@ const SOUND_CASES = [
     "optional chain short-circuits computed key",
     `var log=[]; var o=null; o?.[log.push("k")]; log.join(",");`,
   ],
-  ["optional chain short-circuits assignment", `var x=0; var o=null; o?.[(x=1)]; String(x);`],
+  [
+    "optional chain short-circuits assignment",
+    `var x=0; var o=null; o?.[(x=1)]; String(x);`,
+  ],
   [
     "tainted string prototype disables method folding",
     `String.prototype.slice = function(){ return "X"; }; "abcd".slice(0,2);`,

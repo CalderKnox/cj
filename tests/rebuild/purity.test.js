@@ -33,7 +33,7 @@ const REBUILD_FILES = [
 describe("tool purity: no execution or IO dependencies", () => {
   const files = REBUILD_FILES.map((name) => ({
     name,
-    source: fs.readFileSync(new URL(name, ROOT), "utf8"),
+    source: fs.readFileSync(new URL(name, ROOT), "utf-8"),
   }));
 
   it("ships at least one implementation file", () => {
@@ -47,7 +47,9 @@ describe("tool purity: no execution or IO dependencies", () => {
     [/from\s+["']node:worker_threads["']/, "node:worker_threads"],
   ])("does not import %s", (pattern, label) => {
     for (const file of files) {
-      expect(pattern.test(file.source), `${file.name} imports ${label}`).toBe(false);
+      expect(pattern.test(file.source), `${file.name} imports ${label}`).toBe(
+        false
+      );
     }
   });
 
@@ -61,16 +63,22 @@ describe("tool purity: no execution or IO dependencies", () => {
 
   it("does not import the engine's execution sandbox", () => {
     for (const file of files) {
-      expect(/engine\/(runtime|sandbox)/.test(file.source), file.name).toBe(false);
+      expect(/engine\/(runtime|sandbox)/.test(file.source), file.name).toBe(
+        false
+      );
     }
   });
 
   it("remains deterministic across repeated calls", () => {
-    const input = '(function () { var unused; 0; if (false) { log.push("dead"); } return 1; })();';
+    const input =
+      '(function () { var unused; 0; if (false) { log.push("dead"); } return 1; })();';
+
     const outputs = Array.from({ length: 3 }, () => rebuildBundle(input));
 
     expect(new Set(outputs.map((entry) => entry.code)).size).toBe(1);
-    expect(new Set(outputs.map((entry) => entry.audit.outputHash)).size).toBe(1);
+    expect(new Set(outputs.map((entry) => entry.audit.outputHash)).size).toBe(
+      1
+    );
   });
 });
 
@@ -91,6 +99,8 @@ describe("analysis purity: effect model is read-only and deterministic", () => {
 
     expect(classifyExpression(node)).toBe("call");
     expect(classifyExpression(node)).toBe(classifyExpression(node));
-    expect(classifyExpressionEffects(node)).toEqual(classifyExpressionEffects(node));
+    expect(classifyExpressionEffects(node)).toEqual(
+      classifyExpressionEffects(node)
+    );
   });
 });

@@ -35,7 +35,7 @@ describe("rebuildBundle analysis integration", () => {
       schemaVersion: 1,
       engine: "cj-analysis",
     });
-    expect(typeof analyzed.audit.analysis.complete).toBe("boolean");
+    expect(analyzed.audit.analysis.complete).toBeTypeOf("boolean");
     expect(analyzed.audit.analysis.functions).toBeGreaterThan(0);
   });
 
@@ -57,8 +57,8 @@ describe("rebuildBundle analysis integration", () => {
 
   it("rejects invalid analysis option types", () => {
     expect(() => rebuildBundle(CODE, { analysis: "yes" })).toThrow(/analysis/);
-    expect(() => rebuildBundle(CODE, { analysis: { analyses: ["not-a-layer"] } })).toThrow(
-      /unknown analysis/,
-    );
+    expect(() =>
+      rebuildBundle(CODE, { analysis: { analyses: ["not-a-layer"] } })
+    ).toThrow(/unknown analysis/);
   });
 });

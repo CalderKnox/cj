@@ -16,7 +16,8 @@ const traverse = traverseModule.default ?? traverseModule;
 /** 按 severity 顺序排序，用于断言 `classifyExpressionEffects` 的稳定顺序。 */
 function effectOrder(categories) {
   return [...categories].sort(
-    (left, right) => EFFECT_CATEGORIES.indexOf(left) - EFFECT_CATEGORIES.indexOf(right),
+    (left, right) =>
+      EFFECT_CATEGORIES.indexOf(left) - EFFECT_CATEGORIES.indexOf(right)
   );
 }
 
@@ -116,6 +117,7 @@ describe("effect model: MECE taxonomy", () => {
     const node = source.startsWith("export")
       ? parse(source, { sourceType: "module" }).program.body[0]
       : parseStatement(source);
+
     expect(classifyStatement(node)).toBe(expected);
   });
 
@@ -158,9 +160,13 @@ describe("effect model: MECE taxonomy", () => {
 
       expect(effects.length, source).toBeGreaterThan(0);
       expect(new Set(effects).size, source).toBe(effects.length);
-      for (const effect of effects) expect(EFFECT_CATEGORIES, source).toContain(effect);
+
+      for (const effect of effects) {
+        expect(EFFECT_CATEGORIES, source).toContain(effect);
+      }
+
       expect(effectOrder(effects), source).toEqual(effects);
-      expect(category, source).toBe(effects[effects.length - 1]);
+      expect(category, source).toBe(effects.at(-1));
       expect(EFFECT_CATEGORIES, source).toContain(category);
     }
   });
@@ -196,9 +202,11 @@ describe("effect model: MECE taxonomy", () => {
 
     for (const source of effectful) {
       const isStatement = source.startsWith("with ");
+
       const category = isStatement
         ? classifyStatement(parseStatement(source))
         : classifyExpression(parseExpression(source));
+
       expect(category, source).not.toBe("none");
     }
   });
@@ -248,7 +256,10 @@ describe("effect model: purity", () => {
   });
 
   it("rejects typeof of an unbound identifier (global accessor hazard)", () => {
-    const ast = parse("function f() { var local; typeof local; typeof __missing__; }");
+    const ast = parse(
+      "function f() { var local; typeof local; typeof __missing__; }"
+    );
+
     const expressions = [];
 
     traverse(ast, {

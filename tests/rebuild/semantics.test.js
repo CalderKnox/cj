@@ -11,16 +11,19 @@ import { expectSameBehavior } from "./helpers.js";
 const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
 
 describe("differential: input and rebuilt program have identical behavior", () => {
-  it.each([...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES])("$id", (testCase) => {
-    const result = rebuildBundle(testCase.code);
-    expect(result.audit.status).toBe("verified");
-    expectSameBehavior(testCase.code, result.code, testCase.id);
-  });
+  it.each([...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES])(
+    "$id",
+    (testCase) => {
+      const result = rebuildBundle(testCase.code);
+      expect(result.audit.status).toBe("verified");
+      expectSameBehavior(testCase.code, result.code, testCase.id);
+    }
+  );
 });
 
 describe("differential: real bundle integration", () => {
   it("rebuilds the sample bundle without changing top-level shape", () => {
-    const source = fs.readFileSync(targetPath, "utf8");
+    const source = fs.readFileSync(targetPath, "utf-8");
     const result = rebuildBundle(source, { filename: "target.js" });
 
     expect(result.audit.status).toBe("verified");
@@ -28,31 +31,32 @@ describe("differential: real bundle integration", () => {
       parse(result.code, {
         sourceType: "script",
         allowReturnOutsideFunction: true,
-      }),
+      })
     ).not.toThrow();
 
     // 真实 bundle 的顶层是 `(function(){...})();`；重建不得把它拆开或提升。
-    const squeeze = result.code.replace(/\s+/g, " ").trim();
+    const squeeze = result.code.replaceAll(/\s+/g, " ").trim();
     expect(squeeze.startsWith("(function () {")).toBe(true);
     expect(squeeze.endsWith("})();")).toBe(true);
     expect(result.audit.contract.programBindings).toBe("pass");
     expect(result.audit.contract.directives).toBe("pass");
     expect(result.audit.idempotent).toBe(true);
-  }, 30000);
+  }, 30_000);
 
   it("is idempotent on the real bundle", () => {
-    const source = fs.readFileSync(targetPath, "utf8");
+    const source = fs.readFileSync(targetPath, "utf-8");
     const once = rebuildBundle(source, { filename: "target.js" });
     const twice = rebuildBundle(once.code, { filename: "target.js" });
 
     expect(twice.code).toBe(once.code);
     expect(twice.audit.status).toBe("verified");
-  }, 30000);
+  }, 30_000);
 });
 
 describe("differential: failure modes stay fail-closed", () => {
   it("returns the original source when the output cannot be re-parsed", () => {
     const input = "(function () { return 1; })();";
+
     const result = rebuildBundle(input, {
       __forceContractFailure: "parse",
     });
@@ -78,7 +82,9 @@ describe("differential: failure modes stay fail-closed", () => {
   });
 
   it("marks unverifiable source-text introspection explicitly", () => {
-    const input = "(function () { return (function () { return 1; }).toString(); })();";
+    const input =
+      "(function () { return (function () { return 1; }).toString(); })();";
+
     const result = rebuildBundle(input);
     expect(result.audit.limitations).toContain("source-text-introspection");
   });

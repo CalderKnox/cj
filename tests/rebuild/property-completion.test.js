@@ -91,18 +91,31 @@ function expressionArbitrary() {
         .map(([op, operand]) => `(${op}(${operand}))`),
       fc
         .tuple(tie("expr"), tie("expr"), tie("expr"))
-        .map(([test, whenTrue, whenFalse]) => `((${test}) ? (${whenTrue}) : (${whenFalse}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}), (${right}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) && (${right}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) || (${right}))`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `((${left}) ?? (${right}))`),
+        .map(
+          ([test, whenTrue, whenFalse]) =>
+            `((${test}) ? (${whenTrue}) : (${whenFalse}))`
+        ),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}), (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) && (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) || (${right}))`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `((${left}) ?? (${right}))`),
       fc.tuple(tie("expr")).map(([value]) => `String(${value})`),
       fc.tuple(tie("expr")).map(([value]) => `(+(${value}))`),
       fc.tuple(tie("expr")).map(([value]) => `[(${value})]`),
-      fc.tuple(tie("expr"), tie("expr")).map(([left, right]) => `[(${left}), (${right})]`),
+      fc
+        .tuple(tie("expr"), tie("expr"))
+        .map(([left, right]) => `[(${left}), (${right})]`),
       fc.tuple(tie("expr")).map(([value]) => `({ a: (${value}) })`),
       fc.tuple(tie("expr")).map(([value]) => `({ a: (${value}) }).a`),
-      fc.tuple(tie("expr")).map(([value]) => `\`v=\${${value}}\``),
+      fc.tuple(tie("expr")).map(([value]) => `\`v=\${${value}}\``)
     ),
   }));
 
@@ -113,8 +126,18 @@ const EXPR = expressionArbitrary();
 
 const BOOLEAN = fc.oneof(
   fc.boolean().map(String),
-  fc.constantFrom("0", "1", '""', '"x"', "null", "undefined", "NaN", "[]", "({})"),
-  fc.integer({ min: -2, max: 2 }).map((value) => `(${value} !== 0)`),
+  fc.constantFrom(
+    "0",
+    "1",
+    '""',
+    '"x"',
+    "null",
+    "undefined",
+    "NaN",
+    "[]",
+    "({})"
+  ),
+  fc.integer({ min: -2, max: 2 }).map((value) => `(${value} !== 0)`)
 );
 
 /**
@@ -138,17 +161,23 @@ function leafForm(id) {
     // 末尾表达式语句：完成值来自表达式本身。
     fc.tuple(EXPR).map(([expr]) => `${expr};`),
     // 声明 + 赋值不再位于完成值位置（后面的表达式覆盖了它）。
-    fc.tuple(EXPR, EXPR).map(([first, second]) => `var ${value}; ${value} = ${first}; ${second};`),
-    fc.tuple(EXPR, EXPR).map(([first, second]) => `var ${value} = ${first}; ${second};`),
+    fc
+      .tuple(EXPR, EXPR)
+      .map(
+        ([first, second]) => `var ${value}; ${value} = ${first}; ${second};`
+      ),
+    fc
+      .tuple(EXPR, EXPR)
+      .map(([first, second]) => `var ${value} = ${first}; ${second};`),
     // 多次写入：合并后仍应保持最后一次的值。
     fc
       .tuple(EXPR, EXPR)
       .map(
         ([first, second]) =>
-          `var ${value}; ${value} = ${first}; ${other}; ${other} = ${second}; ${value} + ${other};`,
+          `var ${value}; ${value} = ${first}; ${other}; ${other} = ${second}; ${value} + ${other};`
       ),
     // 完成值为 undefined 的形态。
-    fc.tuple(EXPR).map(([expr]) => `void (${expr});`),
+    fc.tuple(EXPR).map(([expr]) => `void (${expr});`)
   );
 }
 
@@ -158,7 +187,9 @@ function leafForm(id) {
  */
 function programArbitrary() {
   function form(depth, id) {
-    if (depth <= 0) return leafForm(id);
+    if (depth <= 0) {
+      return leafForm(id);
+    }
 
     const child = (suffix) => form(depth - 1, `${id}${suffix}`);
 
@@ -174,93 +205,150 @@ function programArbitrary() {
       // if / else 与仅有 then 分支。
       fc
         .tuple(BOOLEAN, child("T"), child("E"))
-        .map(([test, whenTrue, whenFalse]) => `if (${test}) { ${whenTrue} } else { ${whenFalse} }`),
-      fc.tuple(BOOLEAN, child("I")).map(([test, inner]) => `if (${test}) { ${inner} }`),
+        .map(
+          ([test, whenTrue, whenFalse]) =>
+            `if (${test}) { ${whenTrue} } else { ${whenFalse} }`
+        ),
+      fc
+        .tuple(BOOLEAN, child("I"))
+        .map(([test, inner]) => `if (${test}) { ${inner} }`),
       // 有界循环：子形态后可以直接 break / continue。
       fc
         .tuple(child("W"))
-        .map(([inner]) => `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} }`),
+        .map(
+          ([inner]) =>
+            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} }`
+        ),
       fc
         .tuple(child("WB"))
-        .map(([inner]) => `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} break; }`),
+        .map(
+          ([inner]) =>
+            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} break; }`
+        ),
       fc
         .tuple(child("WC"))
-        .map(([inner]) => `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} continue; }`),
+        .map(
+          ([inner]) =>
+            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} continue; }`
+        ),
       // 条件 break / continue：死分支折叠不能把 `if (true) break;` 变成裸 break。
       fc
         .tuple(child("WI"), BOOLEAN)
         .map(
           ([inner, test]) =>
-            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} if (${test}) break; }`,
+            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} if (${test}) break; }`
         ),
       fc
         .tuple(child("WJ"), BOOLEAN)
         .map(
           ([inner, test]) =>
-            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} if (${test}) continue; }`,
+            `var i_${id} = 0; while (i_${id} < 1) { i_${id}++; ${inner} if (${test}) continue; }`
         ),
       fc.tuple(child("D")).map(([inner]) => `do { ${inner} } while (false);`),
-      fc.tuple(child("DB")).map(([inner]) => `do { ${inner} break; } while (true);`),
+      fc
+        .tuple(child("DB"))
+        .map(([inner]) => `do { ${inner} break; } while (true);`),
       fc
         .tuple(child("F"))
-        .map(([inner]) => `for (var j_${id} = 0; j_${id} < 1; j_${id}++) { ${inner} }`),
+        .map(
+          ([inner]) =>
+            `for (var j_${id} = 0; j_${id} < 1; j_${id}++) { ${inner} }`
+        ),
       fc
         .tuple(child("FB"))
-        .map(([inner]) => `for (var j_${id} = 0; j_${id} < 1; j_${id}++) { ${inner} break; }`),
+        .map(
+          ([inner]) =>
+            `for (var j_${id} = 0; j_${id} < 1; j_${id}++) { ${inner} break; }`
+        ),
       // labeled statement。
       fc.tuple(child("L")).map(([inner]) => `lab_${id}: { ${inner} }`),
-      fc.tuple(child("LB")).map(([inner]) => `labb_${id}: { ${inner} break labb_${id}; }`),
+      fc
+        .tuple(child("LB"))
+        .map(([inner]) => `labb_${id}: { ${inner} break labb_${id}; }`),
       fc
         .tuple(child("LI"), BOOLEAN)
-        .map(([inner, test]) => `labi_${id}: { ${inner} if (${test}) break labi_${id}; }`),
+        .map(
+          ([inner, test]) =>
+            `labi_${id}: { ${inner} if (${test}) break labi_${id}; }`
+        ),
       fc
         .tuple(child("LF"))
-        .map(([inner]) => `labf_${id}: for (var k_${id} = 0; k_${id} < 1; k_${id}++) { ${inner} }`),
+        .map(
+          ([inner]) =>
+            `labf_${id}: for (var k_${id} = 0; k_${id} < 1; k_${id}++) { ${inner} }`
+        ),
       // try / catch / finally。
       fc
         .tuple(child("C"))
-        .map(([inner]) => `try { throw new Error("boom"); } catch (err_${id}) { ${inner} }`),
+        .map(
+          ([inner]) =>
+            `try { throw new Error("boom"); } catch (err_${id}) { ${inner} }`
+        ),
       fc
         .tuple(child("TC"), EXPR)
         .map(
           ([inner, tail]) =>
-            `try { throw new Error("boom"); } catch (err_${id}) { ${inner} } finally { ${tail}; }`,
+            `try { throw new Error("boom"); } catch (err_${id}) { ${inner} } finally { ${tail}; }`
         ),
-      fc.tuple(child("TF"), EXPR).map(([inner, tail]) => `try { ${inner} } finally { ${tail}; }`),
-      fc.tuple(child("TE"), EXPR).map(([inner, tail]) => `try { ${inner} ; } finally { ${tail}; }`),
+      fc
+        .tuple(child("TF"), EXPR)
+        .map(([inner, tail]) => `try { ${inner} } finally { ${tail}; }`),
+      fc
+        .tuple(child("TE"), EXPR)
+        .map(([inner, tail]) => `try { ${inner} ; } finally { ${tail}; }`),
       fc
         .tuple(child("CE"))
-        .map(([inner]) => `try { throw new Error("boom"); } catch (err_${id}) { ${inner} ; }`),
+        .map(
+          ([inner]) =>
+            `try { throw new Error("boom"); } catch (err_${id}) { ${inner} ; }`
+        ),
       // switch fallthrough：每个 case 的子形态整体作为该 case 的 consequent。
       fc
-        .tuple(fc.integer({ min: 0, max: 2 }), child("S0"), child("S1"), child("SD"))
+        .tuple(
+          fc.integer({ min: 0, max: 2 }),
+          child("S0"),
+          child("S1"),
+          child("SD")
+        )
         .map(
           ([which, first, second, fallback]) =>
-            `var sw_${id} = ${which}; switch (sw_${id}) { case 0: ${first} case 1: ${second} default: ${fallback} }`,
+            `var sw_${id} = ${which}; switch (sw_${id}) { case 0: ${first} case 1: ${second} default: ${fallback} }`
         ),
       // switch：case 值后跟 break；从 case 0 fallthrough 到 case 1 后 break。
       fc
-        .tuple(fc.integer({ min: 0, max: 2 }), child("B0"), child("B1"), child("BD"))
+        .tuple(
+          fc.integer({ min: 0, max: 2 }),
+          child("B0"),
+          child("B1"),
+          child("BD")
+        )
         .map(
           ([which, first, second, fallback]) =>
-            `var swb_${id} = ${which}; switch (swb_${id}) { case 0: ${first} case 1: ${second} break; default: ${fallback} }`,
+            `var swb_${id} = ${which}; switch (swb_${id}) { case 0: ${first} case 1: ${second} break; default: ${fallback} }`
         ),
       // 每个 case 都以 break 结束。
       fc
-        .tuple(fc.integer({ min: 0, max: 2 }), child("X0"), child("X1"), child("XD"))
+        .tuple(
+          fc.integer({ min: 0, max: 2 }),
+          child("X0"),
+          child("X1"),
+          child("XD")
+        )
         .map(
           ([which, first, second, fallback]) =>
-            `var sxb_${id} = ${which}; switch (sxb_${id}) { case 0: ${first} break; case 1: ${second} break; default: ${fallback} }`,
+            `var sxb_${id} = ${which}; switch (sxb_${id}) { case 0: ${first} break; case 1: ${second} break; default: ${fallback} }`
         ),
       // switch + break：break 前只放表达式语句。
       fc
         .tuple(fc.integer({ min: 0, max: 2 }), EXPR, EXPR, EXPR)
         .map(
           ([which, first, second, fallback]) =>
-            `var sb_${id} = ${which}; switch (sb_${id}) { case 0: ${first}; case 1: ${second}; break; default: ${fallback}; }`,
+            `var sb_${id} = ${which}; switch (sb_${id}) { case 0: ${first}; case 1: ${second}; break; default: ${fallback}; }`
         ),
       // labeled break：前面只有表达式语句。
-      fc.tuple(EXPR).map(([expr]) => `lblb_${id}: { ${expr}; break lblb_${id}; }`),
+      fc
+        .tuple(EXPR)
+        .map(([expr]) => `lblb_${id}: { ${expr}; break lblb_${id}; }`)
     );
   }
 
@@ -272,9 +360,12 @@ const PROGRAM = programArbitrary();
 /** 去掉堆栈位置信息，避免同样的语义错误因行列号变化被判为不同。 */
 function sanitizeMessage(message) {
   return String(message)
-    .replace(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
-    .replace(new RegExp(`${VM_FILENAME.replace(".", "\\.")}:\\d+:\\d+`, "g"), VM_FILENAME)
-    .replace(/\n\s+at .*/g, "");
+    .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
+    .replaceAll(
+      new RegExp(`${VM_FILENAME.replace(".", "\\.")}:\\d+:\\d+`, "g"),
+      VM_FILENAME
+    )
+    .replaceAll(/\n\s+at .*/g, "");
 }
 
 /**
@@ -300,8 +391,9 @@ function runCompletion(code) {
         filename: VM_FILENAME,
         displayErrors: false,
         timeout: VM_TIMEOUT_MS,
-      },
+      }
     );
+
     return { ok: true, value: describeValueDetailed(completion).text };
   } catch (error) {
     return {
@@ -319,7 +411,7 @@ function runCompletion(code) {
 function expectSameCompletion(output, input, label) {
   expect(
     runCompletion(output),
-    `${label}\n--- input ---\n${input}\n--- output ---\n${output}`,
+    `${label}\n--- input ---\n${input}\n--- output ---\n${output}`
   ).toEqual(runCompletion(input));
 }
 
@@ -328,10 +420,10 @@ describe("property: top-level completion value survives deobfuscate()", () => {
     fc.assert(
       fc.property(PROGRAM, (code) => {
         const output = deobfuscate(code);
-        expect(typeof output).toBe("string");
+        expect(output).toBeTypeOf("string");
         expectSameCompletion(output, code, "deobfuscate");
       }),
-      { numRuns: 200, seed: 0xc0de_1001 },
+      { numRuns: 200, seed: 0xc0_de_10_01 }
     );
   }, 60_000);
 });
@@ -342,12 +434,14 @@ describe("property: top-level completion value survives rebuildBundle()", () => 
       fc.property(PROGRAM, (code) => {
         const result = rebuildBundle(code);
         expect(["verified", "reverted"]).toContain(result.audit.status);
+
         if (result.audit.status === "reverted") {
           expect(result.code).toBe(code);
         }
+
         expectSameCompletion(result.code, code, "rebuildBundle");
       }),
-      { numRuns: 200, seed: 0xc0de_1002 },
+      { numRuns: 200, seed: 0xc0_de_10_02 }
     );
   }, 60_000);
 });
@@ -362,17 +456,29 @@ const PRESERVED_CASES = [
   ["top-level let declaration + assignment", "let b; b = 2;"],
   ["const declaration then reference", "const c = 3; c;"],
   ["var initializer then reference", "var d = 4; d;"],
-  ["if/else branch value", "if (true) { var a; a = 5; } else { var a; a = 6; }"],
+  [
+    "if/else branch value",
+    "if (true) { var a; a = 5; } else { var a; a = 6; }",
+  ],
   ["if without else (taken)", "if (true) { var a; a = 7; }"],
   ["while body value", "var i = 0; while (i < 1) { i++; var a; a = 8; }"],
-  ["do-while body value", "var j = 0; do { j++; var a; a = 9; } while (j < 1);"],
+  [
+    "do-while body value",
+    "var j = 0; do { j++; var a; a = 9; } while (j < 1);",
+  ],
   ["for body value", "for (var k = 0; k < 1; k++) { var a; a = 10; }"],
   [
     "switch fallthrough value",
     "var s = 0; switch (s) { case 0: var a; a = 11; case 1: var b; b = 12; }",
   ],
-  ["switch break keeps earlier value", "switch (0) { case 0: 13; case 1: break; }"],
-  ["try/catch value", 'try { throw new Error("x"); } catch (e) { var a; a = 14; }'],
+  [
+    "switch break keeps earlier value",
+    "switch (0) { case 0: 13; case 1: break; }",
+  ],
+  [
+    "try/catch value",
+    'try { throw new Error("x"); } catch (e) { var a; a = 14; }',
+  ],
   ["try/finally value", "try { var a; a = 15; } finally { var z; z = 16; }"],
   ["labeled block value", "l: { var a; a = 17; }"],
   ["labeled block with terminal break", "l: { 18; break l; }"],
@@ -385,14 +491,26 @@ const PRESERVED_CASES = [
   ["value before an empty block", "var a; a = 1; {}"],
   ["value before a trailing var declaration", "{ var a; a = 1; var z; }"],
   ["value before a trailing var in try", "try { var a; a = 1; ; } finally {}"],
-  ["value before a trailing var in catch", "try { throw 1; } catch (e) { var a; a = 1; ; }"],
-  ["switch-case value before break", "switch (0) { case 0: var a; a = 1; break; }"],
+  [
+    "value before a trailing var in catch",
+    "try { throw 1; } catch (e) { var a; a = 1; ; }",
+  ],
+  [
+    "switch-case value before break",
+    "switch (0) { case 0: var a; a = 1; break; }",
+  ],
   ["labeled-block value before break", "l: { var a; a = 1; break l; }"],
   ["while-body value before break", "while (1) { var a; a = 1; break; }"],
   ["for-body value before break", "for (;;) { var a; a = 1; break; }"],
   ["do-body value before break", "do { var a; a = 1; break; } while (1);"],
-  ["while-body value before continue", "var i = 0; while (i < 1) { i++; var a; a = 1; continue; }"],
-  ["labeled-while value before break", "l: while (1) { var a; a = 1; break l; }"],
+  [
+    "while-body value before continue",
+    "var i = 0; while (i < 1) { i++; var a; a = 1; continue; }",
+  ],
+  [
+    "labeled-while value before break",
+    "l: while (1) { var a; a = 1; break l; }",
+  ],
 ];
 
 describe("regression: completion value is preserved for covered forms", () => {
@@ -442,7 +560,8 @@ function expectBaseline(code, value) {
 }
 
 describe("regression: conditional break keeps the completion value", () => {
-  const code = "var i = 0; for (; i < 1;) { i++; var a; a = 1; if (true) break; }";
+  const code =
+    "var i = 0; for (; i < 1;) { i++; var a; a = 1; if (true) break; }";
 
   it("deobfuscate keeps the conditional-break completion value", () => {
     expectBaseline(code, "undefined");

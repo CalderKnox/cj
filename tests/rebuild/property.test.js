@@ -24,7 +24,10 @@ const STATEMENTS = [
 ];
 
 function render(sequence) {
-  const body = sequence.map((index, position) => STATEMENTS[index](position)).join("\n      ");
+  const body = sequence
+    .map((index, position) => STATEMENTS[index](position))
+    .join("\n      ");
+
   return `(function () {
       var a = 0, b = 0, c = 0;
       var log = [];
@@ -35,7 +38,11 @@ function render(sequence) {
 
 function parseable(code) {
   try {
-    parse(code, { sourceType: "unambiguous", allowReturnOutsideFunction: true });
+    parse(code, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+    });
+
     return true;
   } catch {
     return false;
@@ -56,7 +63,11 @@ describe("property: rebuild invariants over generated programs", () => {
 
           expect(first.audit.status).toBe("verified");
           expect(parseable(first.code)).toBe(true);
-          expectSameBehavior(input, first.code, `sequence ${sequence.join(",")}`);
+          expectSameBehavior(
+            input,
+            first.code,
+            `sequence ${sequence.join(",")}`
+          );
 
           const second = rebuildBundle(first.code);
           expect(second.code).toBe(first.code);
@@ -64,9 +75,9 @@ describe("property: rebuild invariants over generated programs", () => {
 
           const third = rebuildBundle(input);
           expect(third.code).toBe(first.code);
-        },
+        }
       ),
-      { numRuns: 80, seed: 20261201 },
+      { numRuns: 80, seed: 20_261_201 }
     );
   });
 
@@ -79,19 +90,20 @@ describe("property: rebuild invariants over generated programs", () => {
         }),
         (sequence) => {
           const result = rebuildBundle(render(sequence));
+
           for (const transform of result.audit.proofs) {
             expect(transform.status).toBe("pass");
             expect(transform.guard).toMatch(/^[a-z][a-z-]*$/);
             expect(transform.effect).toBeTypeOf("string");
           }
-        },
+        }
       ),
-      { numRuns: 40, seed: 7 },
+      { numRuns: 40, seed: 7 }
     );
   });
 
   it("preserves behavior on the repository program generator", () => {
-    const programs = generatePrograms({ count: 250, seed: 0x5eed });
+    const programs = generatePrograms({ count: 250, seed: 0x5e_ed });
 
     for (const [index, code] of programs.entries()) {
       const result = rebuildBundle(code);
@@ -99,11 +111,14 @@ describe("property: rebuild invariants over generated programs", () => {
 
       const original = execute(code);
       const rebuilt = execute(result.code);
-      if (original.truncated || rebuilt.truncated) continue;
+
+      if (original.truncated || rebuilt.truncated) {
+        continue;
+      }
 
       expect(
         rebuilt.fingerprint,
-        `differential mismatch at index ${index}\n--- input ---\n${code}\n--- output ---\n${result.code}`,
+        `differential mismatch at index ${index}\n--- input ---\n${code}\n--- output ---\n${result.code}`
       ).toBe(original.fingerprint);
     }
   });

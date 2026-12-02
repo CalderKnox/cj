@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 
-const squeeze = (code) => code.replace(/\s+/g, " ").trim();
+const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();
 
 describe("rebuildBundle: result contract", () => {
   it("returns code, changed and a verified audit", () => {
@@ -34,6 +34,7 @@ describe("rebuildBundle: result contract", () => {
   it("is idempotent and deterministic", () => {
     const input =
       '(function () { var unused; 0; if (false) { log.push("dead"); } return 0x10 * 2; })();';
+
     const first = rebuildBundle(input);
     const second = rebuildBundle(input);
     const third = rebuildBundle(first.code);
@@ -58,6 +59,7 @@ describe("rebuildBundle: result contract", () => {
 
   it("records a rejected audit instead of claiming an unproven result", () => {
     const input = "(function () { var unused; return 1; })();";
+
     const result = rebuildBundle(input, {
       // 注入一个故意破坏模块链接的“证明”以验证 fail-closed 路径。
       __forceContractFailure: "moduleLinkage",
@@ -72,6 +74,7 @@ describe("rebuildBundle: result contract", () => {
 
   it("keeps an unverified result only when strict is disabled", () => {
     const input = "(function () { var unused; return 1; })();";
+
     const result = rebuildBundle(input, {
       strict: false,
       __forceContractFailure: "moduleLinkage",
@@ -84,8 +87,13 @@ describe("rebuildBundle: result contract", () => {
 
   it("honours transform selection", () => {
     const input = "(function () { var unused; 0; return 1; })();";
+
     const result = rebuildBundle(input, {
-      transforms: { deadBindings: false, pureStatements: false, deadBranches: false },
+      transforms: {
+        deadBindings: false,
+        pureStatements: false,
+        deadBranches: false,
+      },
     });
 
     expect(result.code).toContain("var unused");
@@ -108,13 +116,16 @@ describe("rebuildBundle: test-only hooks", () => {
     expect(() =>
       rebuildBundle("(function () { var unused; return 1; })();", {
         __forceContractFailure: "moduleLinkage",
-      }),
+      })
     ).toThrow(/test-only hook/);
   });
 
   it("keeps __forceContractFailure available inside the test process", () => {
     const input = "(function () { var unused; return 1; })();";
-    const result = rebuildBundle(input, { __forceContractFailure: "moduleLinkage" });
+
+    const result = rebuildBundle(input, {
+      __forceContractFailure: "moduleLinkage",
+    });
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(input);
@@ -138,7 +149,9 @@ describe("rebuildBundle: test-only hooks", () => {
 
 describe("rebuildBundle: structural transforms", () => {
   it("removes pure expression statements inside function bodies", () => {
-    const input = '(function () { 0; "x"; 1 + 2; log.push("keep"); return 1; })();';
+    const input =
+      '(function () { 0; "x"; 1 + 2; log.push("keep"); return 1; })();';
+
     const result = rebuildBundle(input);
     const output = squeeze(result.code);
 
@@ -160,6 +173,7 @@ describe("rebuildBundle: structural transforms", () => {
   it("removes unreferenced local bindings", () => {
     const input =
       "(function (x) { var a = 1; var b = 2; let c = 3; const d = 4; function g() { return a; } return g() + x; })();";
+
     const result = rebuildBundle(input);
     const output = squeeze(result.code);
 
@@ -171,16 +185,22 @@ describe("rebuildBundle: structural transforms", () => {
   });
 
   it("refuses to remove a binding whose initializer is effectful", () => {
-    const input = "(function () { var unused = log.push('init'); return 1; })();";
+    const input =
+      "(function () { var unused = log.push('init'); return 1; })();";
+
     const result = rebuildBundle(input);
     const output = squeeze(result.code);
 
     expect(output).toContain("var unused = log.push");
-    expect(result.audit.refusals.map((entry) => entry.code)).toContain("effectful-initializer");
+    expect(result.audit.refusals.map((entry) => entry.code)).toContain(
+      "effectful-initializer"
+    );
   });
 
   it("refuses to remove top-level bindings", () => {
-    const input = "var global = 1; function helper() {} (function () { return 1; })();";
+    const input =
+      "var global = 1; function helper() {} (function () { return 1; })();";
+
     const result = rebuildBundle(input);
     const output = squeeze(result.code);
 
@@ -189,7 +209,9 @@ describe("rebuildBundle: structural transforms", () => {
   });
 
   it("folds constant dead branches", () => {
-    const input = 'function f() { if (false) { log.push("dead"); } if (true) { return 1; } }';
+    const input =
+      'function f() { if (false) { log.push("dead"); } if (true) { return 1; } }';
+
     const result = rebuildBundle(input);
     const output = squeeze(result.code);
 
@@ -211,7 +233,7 @@ describe("rebuildBundle: structural transforms", () => {
       expect(output).toContain("if (false)");
       expect(result.audit.transforms.deadBranchFold).toBe(0);
       expect(result.audit.refusals.map((entry) => entry.code)).toContain(
-        "hoisted-binding-in-branch",
+        "hoisted-binding-in-branch"
       );
     }
   });
@@ -232,23 +254,30 @@ describe("rebuildBundle: structural transforms", () => {
 
 describe("rebuildBundle: option safety", () => {
   it("rejects semantics-changing options", () => {
-    expect(() => rebuildBundle("1;", { decodeStrings: true })).toThrow(/semantics/i);
+    expect(() => rebuildBundle("1;", { decodeStrings: true })).toThrow(
+      /semantics/i
+    );
     expect(() => rebuildBundle("1;", { sandbox: true })).toThrow(/sandbox/i);
-    expect(() => rebuildBundle("1;", { sandboxOptions: {} })).toThrow(/sandbox/i);
+    expect(() => rebuildBundle("1;", { sandboxOptions: {} })).toThrow(
+      /sandbox/i
+    );
   });
 
   it("rejects invalid transform selections", () => {
-    expect(() => rebuildBundle("1;", { transforms: { deadBindings: "yes" } })).toThrow(
-      /transforms/i,
-    );
+    expect(() =>
+      rebuildBundle("1;", { transforms: { deadBindings: "yes" } })
+    ).toThrow(/transforms/i);
   });
 
   it("keeps output parseable for modules", () => {
     const input =
       "import x from 'm'; export const y = 0x10 * 2; export default function f() { return y; }";
+
     const result = rebuildBundle(input, { sourceType: "module" });
 
-    expect(() => parse(result.code, { sourceType: "module", plugins: [] })).not.toThrow();
+    expect(() =>
+      parse(result.code, { sourceType: "module", plugins: [] })
+    ).not.toThrow();
     expect(squeeze(result.code)).toContain('import x from "m"');
     expect(squeeze(result.code)).toContain("export default function f");
     expect(result.audit.contract.moduleLinkage).toBe("pass");

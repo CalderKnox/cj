@@ -56,7 +56,10 @@ function parseFirst(variants, source) {
     try {
       const ast = parse(variant.code, PARSER_OPTIONS);
       const picked = variant.pick(ast.program.body);
-      if (picked) return picked;
+
+      if (picked) {
+        return picked;
+      }
     } catch (error) {
       lastError = error;
     }
@@ -69,6 +72,10 @@ function parseFirst(variants, source) {
 export function expectSameBehavior(input, output, label = "") {
   const before = execute(input);
   const after = execute(output);
-  expect(after, `${label}\n--- input ---\n${input}\n--- output ---\n${output}`).toEqual(before);
+  expect(
+    after,
+    `${label}\n--- input ---\n${input}\n--- output ---\n${output}`
+  ).toEqual(before);
+
   return { before, after };
 }
