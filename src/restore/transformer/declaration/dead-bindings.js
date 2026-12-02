@@ -4,6 +4,7 @@ import { collectGlobalTaint } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
 import { isPureExpression } from "../../analysis/effect-model.js";
 import { refuse } from "../../model/stats.js";
+import { removalPromotesDirective } from "../statement/directive.js";
 import { removeStatementOrEmpty } from "../statement/statement.js";
 
 /**
@@ -77,6 +78,17 @@ export function removeDeadBindings(stats) {
               continue;
             }
 
+            // 删除函数声明后，紧随其后的字符串语句可能被提升为 directive。
+            if (removalPromotesDirective(path)) {
+              refuse(
+                stats,
+                "directive-promotion",
+                "control",
+                "删除函数声明会把后续字符串提升为 directive"
+              );
+              continue;
+            }
+
             path.remove();
             removed.add(path);
             stats.deadBindingRemoval++;
@@ -95,6 +107,17 @@ export function removeDeadBindings(stats) {
               declarators.length === declarationPath.node.declarations.length;
 
             if (allDead) {
+              // 删除整条声明后，紧随其后的字符串语句可能被提升为 directive。
+              if (removalPromotesDirective(declarationPath)) {
+                refuse(
+                  stats,
+                  "directive-promotion",
+                  "control",
+                  "删除声明会把后续字符串提升为 directive"
+                );
+                continue;
+              }
+
               removeStatementOrEmpty(declarationPath);
               removed.add(declarationPath);
               stats.deadBindingRemoval += declarators.length;
