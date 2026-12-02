@@ -1,6 +1,6 @@
-import { transformSync } from "@babel/core";
 import vm from "node:vm";
 
+import { transformSync } from "@babel/core";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
@@ -17,7 +17,7 @@ function transform(code, options = {}) {
 }
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function execute(code) {
@@ -26,25 +26,33 @@ function execute(code) {
 
 describe("normalizeSingleBindings: declarations", () => {
   it("splits multi-declarator var/let/const into one declarator each", () => {
-    expect(normalize(transform("var a = 1, b = 2;"))).toBe("var a = 1; var b = 2;");
-    expect(normalize(transform("let a = 1, b = 2;"))).toBe("let a = 1; let b = 2;");
-    expect(normalize(transform("const a = 1, b = 2;"))).toBe("const a = 1; const b = 2;");
+    expect(normalize(transform("var a = 1, b = 2;"))).toBe(
+      "var a = 1; var b = 2;"
+    );
+    expect(normalize(transform("let a = 1, b = 2;"))).toBe(
+      "let a = 1; let b = 2;"
+    );
+    expect(normalize(transform("const a = 1, b = 2;"))).toBe(
+      "const a = 1; const b = 2;"
+    );
   });
 
   it("splits declarations in single-statement positions only for var", () => {
     expect(normalize(transform("if (c) var a = 1, b = 2;"))).toBe(
-      "if (c) { var a = 1; var b = 2; }",
+      "if (c) { var a = 1; var b = 2; }"
     );
   });
 
   it("keeps for-head, export and label declarations intact", () => {
-    expect(normalize(transform("for (var i = 0, j = 0; i < 1; i++) {}"))).toContain(
-      "var i = 0, j = 0;",
+    expect(
+      normalize(transform("for (var i = 0, j = 0; i < 1; i++) {}"))
+    ).toContain("var i = 0, j = 0;");
+    expect(
+      normalize(transform("export var a = 1, b = 2;", { sourceType: "module" }))
+    ).toContain("export var a = 1, b = 2;");
+    expect(normalize(transform("label: var a = 1, b = 2;"))).toContain(
+      "var a = 1, b = 2;"
     );
-    expect(normalize(transform("export var a = 1, b = 2;", { sourceType: "module" }))).toContain(
-      "export var a = 1, b = 2;",
-    );
-    expect(normalize(transform("label: var a = 1, b = 2;"))).toContain("var a = 1, b = 2;");
   });
 
   it("still splits around a destructuring declarator", () => {
@@ -57,7 +65,9 @@ describe("normalizeSingleBindings: declarations", () => {
 describe("normalizeSingleBindings: assignments", () => {
   it("splits a chained assignment with function-local targets", () => {
     const output = normalize(
-      transform("function f() { var a; var b; var c; a = b = c = 1; return [a, b, c]; }"),
+      transform(
+        "function f() { var a; var b; var c; a = b = c = 1; return [a, b, c]; }"
+      )
     );
 
     expect(output).toContain("c = 1; b = c; a = b;");
@@ -73,6 +83,7 @@ describe("normalizeSingleBindings: assignments", () => {
       a = b = c = step(7);
       return [a, b, c, log];
     })()`;
+
     const output = deobfuscate(input, { maxRounds: 6 });
 
     expect(execute(output)).toEqual(execute(input));
@@ -80,32 +91,36 @@ describe("normalizeSingleBindings: assignments", () => {
   });
 
   it("does not split member targets, global targets, compound assignments or arguments", () => {
-    expect(normalize(transform("function f(o) { var a; a = o.x = 1; return a; }"))).toContain(
-      "a = o.x = 1;",
-    );
+    expect(
+      normalize(transform("function f(o) { var a; a = o.x = 1; return a; }"))
+    ).toContain("a = o.x = 1;");
     expect(normalize(transform("a = b = 1;"))).toContain("a = b = 1;");
-    expect(normalize(transform("function f() { var a, b; a += b = 1; return a; }"))).toContain(
-      "a += b = 1;",
-    );
-    expect(normalize(transform("function f() { arguments[0] = 1; }"))).toContain(
-      "arguments[0] = 1;",
-    );
+    expect(
+      normalize(transform("function f() { var a, b; a += b = 1; return a; }"))
+    ).toContain("a += b = 1;");
+    expect(
+      normalize(transform("function f() { arguments[0] = 1; }"))
+    ).toContain("arguments[0] = 1;");
   });
 
   it("leaves assignment chains inside initializers unchanged", () => {
-    expect(normalize(transform("function f() { var a = (b = 1); return a; }"))).toContain(
-      "var a = b = 1;",
-    );
-    expect(normalize(transform("function f() { let a = (b = 1); return a; }"))).toContain(
-      "let a = b = 1;",
-    );
+    expect(
+      normalize(transform("function f() { var a = (b = 1); return a; }"))
+    ).toContain("var a = b = 1;");
+    expect(
+      normalize(transform("function f() { let a = (b = 1); return a; }"))
+    ).toContain("let a = b = 1;");
   });
 
   it("skips direct eval and with", () => {
-    expect(normalize(transform("function f() { eval('1'); var a; var b; a = b = 1; }"))).toContain(
-      "a = b = 1;",
-    );
-    expect(normalize(transform("with (o) { var a; var b; a = b = 1; }"))).toContain("a = b = 1;");
+    expect(
+      normalize(
+        transform("function f() { eval('1'); var a; var b; a = b = 1; }")
+      )
+    ).toContain("a = b = 1;");
+    expect(
+      normalize(transform("with (o) { var a; var b; a = b = 1; }"))
+    ).toContain("a = b = 1;");
   });
 });
 
@@ -115,8 +130,9 @@ describe("normalizeSingleBindings: pipeline", () => {
       "var a = 1, b = 2; function f(){ var c; var d; c = d = 3; return c; } f();",
       {
         maxRounds: 6,
-      },
+      }
     );
+
     const twice = deobfuscate(once, { maxRounds: 6 });
 
     expect(twice).toBe(once);

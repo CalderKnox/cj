@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code) {
@@ -73,17 +73,21 @@ describe("local constant propagation", () => {
     `);
 
     expect(output).toContain("var b = 10;");
-    expect(run(deobfuscate("var a = 1; a += 2; a *= 3; var b = a + 1; b;"))).toBe(10);
+    expect(
+      run(deobfuscate("var a = 1; a += 2; a *= 3; var b = a + 1; b;"))
+    ).toBe(10);
   });
 
   it("keeps postfix update semantics", () => {
-    const output = transform("var n = 1; var old = n++; var next = n; [old, next];");
+    const output = transform(
+      "var n = 1; var old = n++; var next = n; [old, next];"
+    );
 
     expect(output).toContain("var old = n++;");
     expect(output).toContain("var next = 2;");
-    expect(run(deobfuscate("var n = 1; var old = n++; var next = n; [old, next];"))).toEqual([
-      1, 2,
-    ]);
+    expect(
+      run(deobfuscate("var n = 1; var old = n++; var next = n; [old, next];"))
+    ).toEqual([1, 2]);
   });
 
   it("does not propagate through an unknown call into a captured binding", () => {
@@ -121,6 +125,7 @@ describe("local constant propagation", () => {
       var b = a;
       b;
     `;
+
     const output = transform(code);
 
     expect(output).toContain("a.slice(0, -1)");
@@ -256,6 +261,7 @@ describe("local constant propagation", () => {
       var b = a.slice(0, 2);
       b;
     `;
+
     const computed = `
       var key = "slice";
       String.prototype.__defineGetter__(key, function () {
@@ -301,6 +307,7 @@ describe("local constant propagation", () => {
       var second = a[1];
       [length, second];
     `;
+
     const output = transform(code);
 
     expect(output).toContain("var length = 4;");
@@ -322,6 +329,7 @@ describe("local constant propagation", () => {
   it("does not delete throwing calls and member reads in comma expressions", () => {
     const nullRead = "var a = (null.x, 2); a;";
     const knownBadRepeat = 'var a = ("abc".repeat(-1), 2); a;';
+
     const unknownArg = `
       function f(n) { var a = ("abc".repeat(n), 2); return a; }
       f(Symbol());
@@ -331,7 +339,9 @@ describe("local constant propagation", () => {
     expect(transform(knownBadRepeat)).toContain("repeat(-1)");
     expect(transform(unknownArg)).toContain("repeat(n)");
     expect(runOutcome(deobfuscate(nullRead))).toEqual(runOutcome(nullRead));
-    expect(runOutcome(deobfuscate(knownBadRepeat))).toEqual(runOutcome(knownBadRepeat));
+    expect(runOutcome(deobfuscate(knownBadRepeat))).toEqual(
+      runOutcome(knownBadRepeat)
+    );
     expect(runOutcome(deobfuscate(unknownArg))).toEqual(runOutcome(unknownArg));
   });
 
@@ -355,6 +365,7 @@ describe("local constant propagation", () => {
       var c = ([...unknownIterable], 4);
       [a, b, c];
     `;
+
     const output = transform(code);
 
     expect(output).toContain("1n + 1");

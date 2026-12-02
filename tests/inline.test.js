@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code) {
@@ -22,50 +22,52 @@ function execute(code) {
 
 describe("simple function inlining", () => {
   it("inlines arithmetic helpers with constant arguments", () => {
-    expect(transform("function add(a, b) { return a + b; } var x = add(1, 2);")).toBe(
-      "function add(a, b) { return a + b; } var x = 3;",
-    );
+    expect(
+      transform("function add(a, b) { return a + b; } var x = add(1, 2);")
+    ).toBe("function add(a, b) { return a + b; } var x = 3;");
   });
 
   it("inlines identity, string and member lookups", () => {
     expect(transform('function f(x) { return x; } var y = f("s");')).toBe(
-      'function f(x) { return x; } var y = "s";',
+      'function f(x) { return x; } var y = "s";'
     );
 
     expect(transform('const d = (i) => ["a", "b"][i]; var x = d(1);')).toBe(
-      'const d = i => ["a", "b"][i]; var x = "b";',
+      'const d = i => ["a", "b"][i]; var x = "b";'
     );
 
-    expect(transform("function f(x) { return { a: x }.a; } var y = f(5);")).toBe(
-      "function f(x) { return { a: x }.a; } var y = 5;",
-    );
+    expect(
+      transform("function f(x) { return { a: x }.a; } var y = f(5);")
+    ).toBe("function f(x) { return { a: x }.a; } var y = 5;");
 
-    expect(transform('function f(s) { return s.length; } var n = f("abc");')).toBe(
-      "function f(s) { return s.length; } var n = 3;",
-    );
+    expect(
+      transform('function f(s) { return s.length; } var n = f("abc");')
+    ).toBe("function f(s) { return s.length; } var n = 3;");
   });
 
   it("applies offset tables through parameter substitution", () => {
     expect(
       transform(
-        'function d(i) { return table[i - 0x10]; } var table = ["a", "b", "c"]; var x = d(0x12);',
-      ),
-    ).toBe('function d(i) { return table[i - 16]; } var table = ["a", "b", "c"]; var x = "c";');
+        'function d(i) { return table[i - 0x10]; } var table = ["a", "b", "c"]; var x = d(0x12);'
+      )
+    ).toBe(
+      'function d(i) { return table[i - 16]; } var table = ["a", "b", "c"]; var x = "c";'
+    );
   });
 
   it("chains inner inlining with outer folding", () => {
     expect(
       transform(
-        'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = add(d(2), "!");',
-      ),
+        'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = add(d(2), "!");'
+      )
     ).toBe(
-      'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = "y!";',
+      'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = "y!";'
     );
   });
 
   it("inlines hoisted functions called before their declaration", () => {
     expect(transform("var y = h(); function h() { return 1; }")).toBe(
-      "var y = 1; function h() { return 1; }",
+      "var y = 1; function h() { return 1; }"
     );
   });
 
@@ -98,15 +100,20 @@ describe("simple function inlining", () => {
   });
 
   it("does not inline before the binding is initialized", () => {
-    expect(transform("var y = f(); const f = (x) => x;")).toBe("var y = f(); const f = x => x;");
+    expect(transform("var y = f(); const f = (x) => x;")).toBe(
+      "var y = f(); const f = x => x;"
+    );
 
-    const tableTdz = 'function d(i) { return table[i]; } var x = d(1); var table = ["a", "b"];';
+    const tableTdz =
+      'function d(i) { return table[i]; } var x = d(1); var table = ["a", "b"];';
+
     expect(transform(tableTdz)).toBe(tableTdz);
   });
 
   it("does not inline when the call site would capture a different binding", () => {
     const code =
       "const x = 1; function f() { return x; } function g() { const x = 2; return f(); } var y = g();";
+
     expect(transform(code)).toBe(code);
   });
 
@@ -133,16 +140,21 @@ describe("simple function inlining", () => {
   it("does not resolve mutated tables", () => {
     const code =
       'var table = ["a"]; function d(i) { return table[i]; } table.push("b"); var x = d(1);';
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not resolve out-of-range table reads", () => {
-    const code = 'var table = ["a"]; function d(i) { return table[i]; } var x = d(-1);';
+    const code =
+      'var table = ["a"]; function d(i) { return table[i]; } var x = d(-1);';
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not inline into a directive prologue", () => {
-    const code = 'f(); function f() { return "use strict"; } undeclaredInline = 1;';
+    const code =
+      'f(); function f() { return "use strict"; } undeclaredInline = 1;';
+
     const output = deobfuscate(code);
 
     expect(normalize(output).startsWith("f();")).toBe(true);

@@ -9,33 +9,35 @@ const targetPath = new URL("../sample/mssdk.min.js", import.meta.url);
 
 describe("integration: sample/mssdk.min.js", () => {
   it("normalizes the hoisted declaration block into single declarations and still parses", () => {
-    const source = fs.readFileSync(targetPath, "utf8");
+    const source = fs.readFileSync(targetPath, "utf-8");
     const output = deobfuscate(source, { filename: "target.js" });
 
     // 输出必须是合法 JS
     expect(() =>
-      parse(output, { sourceType: "script", allowReturnOutsideFunction: true }),
+      parse(output, { sourceType: "script", allowReturnOutsideFunction: true })
     ).not.toThrow();
 
     // 原文件顶部是 `var t,r,...;w=!0,g="A$!",...`
     // 常量折叠后 !0 → true，合并后再由 single-bindings pass 拆成单一声明
-    const normalized = output.replace(/\s+/g, " ");
-    expect(normalized).toMatch(/\bvar w = true; var g = "A\$!"; var A = 77; var I = "7SK"/);
+    const normalized = output.replaceAll(/\s+/g, " ");
+    expect(normalized).toMatch(
+      /\bvar w = true; var g = "A\$!"; var A = 77; var I = "7SK"/
+    );
 
     // 常量折叠与逻辑短路也应生效
     expect(normalized).not.toContain("!0");
 
     // 原来的“裸声明 + 后续逗号赋值”形态不应再出现
     expect(normalized).not.toMatch(
-      /var t, r, i, o, e, u, f, c, a, v, s, d, h, l, w, g, A, I, p, Q, M, y, E, b, S, C; w = !0/,
+      /var t, r, i, o, e, u, f, c, a, v, s, d, h, l, w, g, A, I, p, Q, M, y, E, b, S, C; w = !0/
     );
-  }, 30000);
+  }, 30_000);
 
   it("is idempotent", () => {
-    const source = fs.readFileSync(targetPath, "utf8");
+    const source = fs.readFileSync(targetPath, "utf-8");
     const once = deobfuscate(source);
     const twice = deobfuscate(once);
 
     expect(twice).toBe(once);
-  }, 30000);
+  }, 30_000);
 });

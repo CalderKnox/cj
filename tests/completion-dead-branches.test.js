@@ -3,12 +3,15 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
-import { rebuildBundle } from "../src/restore/rebuild.js";
 import { cleanBundle } from "../src/restore/index.js";
+import { rebuildBundle } from "../src/restore/rebuild.js";
 
 function observe(code) {
   try {
-    return { status: "normal", value: vm.runInNewContext(code, {}, { timeout: 1000 }) };
+    return {
+      status: "normal",
+      value: vm.runInNewContext(code, {}, { timeout: 1000 }),
+    };
   } catch (error) {
     return { status: "throw", value: String(error?.message ?? error) };
   }
@@ -40,6 +43,8 @@ describe("dead branch folding and script completion values", () => {
 
     expect(result.audit.status).toBe("verified");
     expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(observe(result.code)).toEqual(observe("var a; a = 1; if (false) {}"));
-  }, 30000);
+    expect(observe(result.code)).toEqual(
+      observe("var a; a = 1; if (false) {}")
+    );
+  }, 30_000);
 });

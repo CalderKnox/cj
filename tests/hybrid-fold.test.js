@@ -3,8 +3,8 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { foldHybridConstants } from "../src/restore/transformer/expression/fold-hybrid-constants.js";
-import { buildPlugins } from "../src/utils/deobfuscate.js";
 import { transformSync } from "../src/utils/babel.js";
+import { buildPlugins } from "../src/utils/deobfuscate.js";
 
 function fold(code, options = {}) {
   const result = transformSync(code, {
@@ -12,11 +12,12 @@ function fold(code, options = {}) {
     sourceType: "unambiguous",
     plugins: [foldHybridConstants(options)],
   });
+
   return result.code;
 }
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 const BASE64_GLOBALS = {
@@ -29,10 +30,12 @@ function execute(code) {
 
 describe("hybrid constant folding", () => {
   it("is opt-in for direct buildPlugins callers and on for the fast path", () => {
-    expect(buildPlugins({ hybridFold: true }).map((plugin) => plugin.name)).toContain(
-      "fold-hybrid-constants",
+    expect(
+      buildPlugins({ hybridFold: true }).map((plugin) => plugin.name)
+    ).toContain("fold-hybrid-constants");
+    expect(buildPlugins({}).map((plugin) => plugin.name)).not.toContain(
+      "fold-hybrid-constants"
     );
-    expect(buildPlugins({}).map((plugin) => plugin.name)).not.toContain("fold-hybrid-constants");
   });
 
   it("folds a read whose binding is a declared constant", () => {
@@ -87,8 +90,9 @@ describe("hybrid constant folding", () => {
 
   it("does not fold a shadowed decoder name", () => {
     const output = normalize(
-      fold('function atob(x) { return x; }\nvar x = "aGVsbG8=";\nuse(atob(x));'),
+      fold('function atob(x) { return x; }\nvar x = "aGVsbG8=";\nuse(atob(x));')
     );
+
     expect(output).toContain("atob(x)");
   });
 
@@ -118,7 +122,10 @@ describe("hybrid constant folding", () => {
   });
 
   it("does not fold a duplicate declaration initializer", () => {
-    const output = fold('var b = "x";\nvar b = String(a), a = b + "x";\nuse(b);');
+    const output = fold(
+      'var b = "x";\nvar b = String(a), a = b + "x";\nuse(b);'
+    );
+
     expect(output).toContain('b + "x"');
   });
 

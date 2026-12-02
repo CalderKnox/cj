@@ -4,12 +4,12 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { parseArgs } from "../src/cli.js";
-import { runCli } from "../src/cli.js";
+import { parseArgs, runCli } from "../src/cli.js";
 
 function makeIo() {
   const stdout = [];
   const stderr = [];
+
   return {
     stdout: { write: (chunk) => stdout.push(chunk) },
     stderr: { write: (chunk) => stderr.push(chunk) },
@@ -18,7 +18,7 @@ function makeIo() {
   };
 }
 
-describe("parseArgs", () => {
+describe(parseArgs, () => {
   it("parses input, output and options", () => {
     expect(
       parseArgs([
@@ -32,7 +32,7 @@ describe("parseArgs", () => {
         "--decode-strings",
         "--max-rounds",
         "2",
-      ]),
+      ])
     ).toEqual({
       input: "in.js",
       output: "out.js",
@@ -51,20 +51,30 @@ describe("parseArgs", () => {
   });
 
   it("parses the explicit fast path and rejects mixing it with verified modes", () => {
-    expect(parseArgs(["in.js", "--deobfuscate"]).options.deobfuscate).toBe(true);
-    expect(() => parseArgs(["in.js", "--deobfuscate", "--clean"])).toThrow(/mutually exclusive/);
-    expect(() => parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])).toThrow(/--audit/);
+    expect(parseArgs(["in.js", "--deobfuscate"]).options.deobfuscate).toBe(
+      true
+    );
+    expect(() => parseArgs(["in.js", "--deobfuscate", "--clean"])).toThrow(
+      /mutually exclusive/
+    );
+    expect(() =>
+      parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])
+    ).toThrow(/--audit/);
   });
 
   it("throws on invalid arguments", () => {
     expect(() => parseArgs([])).toThrow("Missing input file");
     expect(() => parseArgs(["a.js", "--nope"])).toThrow("Unknown option");
-    expect(() => parseArgs(["a.js", "--max-passes", "0"])).toThrow("positive integer");
-    expect(() => parseArgs(["a.js", "--sandbox-timeout", "0"])).toThrow("positive integer");
+    expect(() => parseArgs(["a.js", "--max-passes", "0"])).toThrow(
+      "positive integer"
+    );
+    expect(() => parseArgs(["a.js", "--sandbox-timeout", "0"])).toThrow(
+      "positive integer"
+    );
   });
 });
 
-describe("runCli", () => {
+describe(runCli, () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-cli-"));
   const inputPath = path.join(directory, "input.js");
   const outputPath = path.join(directory, "output.js");
@@ -74,51 +84,61 @@ describe("runCli", () => {
   });
 
   it("runs clean by default and preserves the completion value", async () => {
-    fs.writeFileSync(inputPath, "var a; a = 1;", "utf8");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath], io)).toBe(0);
-    expect(io.stdoutText().replace(/\s+/g, " ").trim()).toBe("var a; a = 1;");
+    await expect(runCli([inputPath], io)).resolves.toBe(0);
+    expect(io.stdoutText().replaceAll(/\s+/g, " ").trim()).toBe(
+      "var a; a = 1;"
+    );
     expect(io.stderrText()).toBe("");
   });
 
   it("writes the default-clean audit manifest when requested", async () => {
-    fs.writeFileSync(inputPath, "var a; a = 1;", "utf8");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
     const auditPath = path.join(directory, "default.audit.json");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--audit", auditPath], io)).toBe(0);
-    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    await expect(runCli([inputPath, "--audit", auditPath], io)).resolves.toBe(
+      0
+    );
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
     expect(audit.mode).toBe("clean");
     expect(audit.status).toBe("verified");
-  }, 30000);
+  }, 30_000);
 
   it("runs the fast deobfuscate path when explicitly requested", async () => {
-    fs.writeFileSync(inputPath, "var a; a = 0x10;", "utf8");
+    fs.writeFileSync(inputPath, "var a; a = 0x10;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "--deobfuscate"], io)).toBe(0);
-    expect(io.stdoutText().replace(/\s+/g, " ").trim()).toBe("var a; a = 16;");
+    await expect(runCli([inputPath, "--deobfuscate"], io)).resolves.toBe(0);
+    expect(io.stdoutText().replaceAll(/\s+/g, " ").trim()).toBe(
+      "var a; a = 16;"
+    );
   });
 
   it("writes to an output file when requested", async () => {
-    fs.writeFileSync(inputPath, "let b; b = 2;", "utf8");
+    fs.writeFileSync(inputPath, "let b; b = 2;", "utf-8");
 
     const io = makeIo();
-    expect(await runCli([inputPath, "-o", outputPath], io)).toBe(0);
+    await expect(runCli([inputPath, "-o", outputPath], io)).resolves.toBe(0);
     expect(io.stdoutText()).toBe("");
-    expect(fs.readFileSync(outputPath, "utf8").replace(/\s+/g, " ").trim()).toBe("let b; b = 2;");
-  }, 30000);
+    expect(
+      fs.readFileSync(outputPath, "utf-8").replaceAll(/\s+/g, " ").trim()
+    ).toBe("let b; b = 2;");
+  }, 30_000);
 
   it("returns exit code 1 when the input cannot be read", async () => {
     const io = makeIo();
-    expect(await runCli([path.join(directory, "missing.js")], io)).toBe(1);
+    await expect(
+      runCli([path.join(directory, "missing.js")], io)
+    ).resolves.toBe(1);
     expect(io.stderrText()).toContain("cannot read");
   });
 
   it("returns exit code 1 on invalid options", async () => {
     const io = makeIo();
-    expect(await runCli([inputPath, "--nope"], io)).toBe(1);
+    await expect(runCli([inputPath, "--nope"], io)).resolves.toBe(1);
     expect(io.stderrText()).toContain("Unknown option");
   });
 });

@@ -5,13 +5,13 @@ import vm from "node:vm";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { deobfuscate, deobfuscateAsync } from "../src/index.js";
 import { runCli } from "../src/cli.js";
+import { deobfuscate, deobfuscateAsync } from "../src/index.js";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function execute(code) {
@@ -62,7 +62,10 @@ describe("QuickJS sandbox decoder execution", () => {
     const output = await transform(XOR_DECODER);
 
     expect(output).toContain('var out = "hello";');
-    expect(execute(`${XOR_DECODER}\nout`)).toEqual({ ok: true, value: "hello" });
+    expect(execute(`${XOR_DECODER}\nout`)).toEqual({
+      ok: true,
+      value: "hello",
+    });
     expect(execute(`${output}\nout`)).toEqual({ ok: true, value: "hello" });
   });
 
@@ -113,6 +116,7 @@ describe("QuickJS sandbox decoder execution", () => {
 
   it("enforces the string length limit", async () => {
     const code = 'function dec() { return "x".repeat(100); } var out = dec();';
+
     const output = await transform(code, {
       sandboxOptions: { timeoutMs: 500, maxStringLength: 50 },
     });
@@ -122,6 +126,7 @@ describe("QuickJS sandbox decoder execution", () => {
 
   it("enforces the time limit", async () => {
     const code = "function spin() { while (true) {} } var out = spin();";
+
     const output = await transform(code, {
       sandboxOptions: { timeoutMs: 50 },
     });
@@ -156,7 +161,8 @@ describe("QuickJS sandbox decoder execution", () => {
       }
       var out = dec("h");
     `;
-    expect(await transform(tainted)).toContain("dec(");
+
+    await expect(transform(tainted)).resolves.toContain("dec(");
 
     const unrelated = `
       var arr = [];
@@ -170,16 +176,19 @@ describe("QuickJS sandbox decoder execution", () => {
       }
       var out = dec("\\x10\\x1d\\x14\\x14\\x17");
     `;
-    expect(await transform(unrelated)).toContain('var out = "hello";');
+
+    await expect(transform(unrelated)).resolves.toContain('var out = "hello";');
   });
 
   it("requires deobfuscateAsync for sandbox mode", () => {
-    expect(() => deobfuscate("var a; a = 1;", { sandbox: true })).toThrow(/deobfuscateAsync/);
+    expect(() => deobfuscate("var a; a = 1;", { sandbox: true })).toThrow(
+      /deobfuscateAsync/
+    );
   });
 
   it("is equivalent to the sync API when sandbox is off", async () => {
     const code = "var a; a = 1;";
-    expect(await deobfuscateAsync(code)).toBe(deobfuscate(code));
+    await expect(deobfuscateAsync(code)).resolves.toBe(deobfuscate(code));
   });
 });
 
@@ -192,16 +201,17 @@ describe("CLI sandbox integration", () => {
   });
 
   it("runs with --sandbox", async () => {
-    fs.writeFileSync(inputPath, XOR_DECODER, "utf8");
+    fs.writeFileSync(inputPath, XOR_DECODER, "utf-8");
 
     const stdout = [];
     const stderr = [];
+
     const io = {
       stdout: { write: (chunk) => stdout.push(chunk) },
       stderr: { write: (chunk) => stderr.push(chunk) },
     };
 
-    expect(await runCli([inputPath, "--sandbox"], io)).toBe(0);
+    await expect(runCli([inputPath, "--sandbox"], io)).resolves.toBe(0);
     expect(stdout.join("")).toContain('var out = "hello";');
     expect(stderr.join("")).toBe("");
   });

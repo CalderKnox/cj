@@ -7,7 +7,7 @@ import { deobfuscateAsync } from "../src/index.js";
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function execute(code) {
@@ -85,6 +85,7 @@ describe("hybrid dataflow decoder resolution", () => {
       var T = { a: dec };
       var out = T.a(s, 0x78);
     `);
+
     expect(object).toContain('var out = "hello";');
 
     const array = await transform(`
@@ -93,6 +94,7 @@ describe("hybrid dataflow decoder resolution", () => {
       var A = [dec];
       var out = A[0](s, 0x78);
     `);
+
     expect(array).toContain('var out = "hello";');
   });
 

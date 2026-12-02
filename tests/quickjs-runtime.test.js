@@ -8,7 +8,7 @@ import { createQuickJSVM, loadQuickJSWasm } from "../src/utils/quickjs-wasi.js";
 describe("quickjs-wasi runtime", () => {
   it("replaces quickjs-emscripten in package metadata", () => {
     const packageJson = JSON.parse(
-      fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf-8")
     );
 
     expect(packageJson.devDependencies["quickjs-wasi"]).toBeDefined();
@@ -41,9 +41,17 @@ describe("quickjs-wasi runtime", () => {
 describe("quickjs-wasi decoder sandbox", () => {
   it("executes prepared sources synchronously", async () => {
     const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
-    await sandbox.prepare(['atob("aGVsbG8=")', "1 + 1", "({ a: 1 })", "while (true) {}"]);
+    await sandbox.prepare([
+      'atob("aGVsbG8=")',
+      "1 + 1",
+      "({ a: 1 })",
+      "while (true) {}",
+    ]);
 
-    expect(sandbox.evaluate('atob("aGVsbG8=")')).toEqual({ ok: true, value: "hello" });
+    expect(sandbox.evaluate('atob("aGVsbG8=")')).toEqual({
+      ok: true,
+      value: "hello",
+    });
     expect(sandbox.evaluate("1 + 1")).toEqual({ ok: true, value: 2 });
     expect(sandbox.evaluate("({ a: 1 })").ok).toBe(false);
     expect(sandbox.evaluate("while (true) {}").ok).toBe(false);

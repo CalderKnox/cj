@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code) {
@@ -37,25 +37,35 @@ describe("expression statements to if", () => {
   });
 
   it("recursively converts branches", () => {
-    expect(transform("a && (b ? c() : d()); 0;")).toBe("if (a) if (b) c();else d(); 0;");
-    expect(transform("a ? b || c() : d(); 0;")).toBe("if (a) { if (!b) c(); } else d(); 0;");
+    expect(transform("a && (b ? c() : d()); 0;")).toBe(
+      "if (a) if (b) c();else d(); 0;"
+    );
+    expect(transform("a ? b || c() : d(); 0;")).toBe(
+      "if (a) { if (!b) c(); } else d(); 0;"
+    );
   });
 
   it("adds braces when a nested if would capture the else", () => {
-    expect(transform("a ? b && c() : d(); 0;")).toBe("if (a) { if (b) c(); } else d(); 0;");
-    expect(transform("if (x) a && b(); else c(); 0;")).toBe("if (x) { if (a) b(); } else c(); 0;");
+    expect(transform("a ? b && c() : d(); 0;")).toBe(
+      "if (a) { if (b) c(); } else d(); 0;"
+    );
+    expect(transform("if (x) a && b(); else c(); 0;")).toBe(
+      "if (x) { if (a) b(); } else c(); 0;"
+    );
   });
 
   it("splits comma expressions while keeping evaluation order", () => {
     expect(transform("a(), b && c(), d();")).toBe("a(); if (b) c(); d();");
-    expect(transform("a(), b ? c() : d(), e();")).toBe("a(); if (b) c();else d(); e();");
+    expect(transform("a(), b ? c() : d(), e();")).toBe(
+      "a(); if (b) c();else d(); e();"
+    );
   });
 
   it("does not convert when the value is used", () => {
     expect(transform("var x = a && b;")).toBe("var x = a && b;");
     expect(transform("x = a ? b : c;")).toBe("x = a ? b : c;");
     expect(transform("function f(a, b) { return a && b; }")).toBe(
-      "function f(a, b) { return a && b; }",
+      "function f(a, b) { return a && b; }"
     );
   });
 
@@ -65,7 +75,9 @@ describe("expression statements to if", () => {
 
   it("skips the rewrite when direct eval can observe completion values", () => {
     expect(transform('eval("x"); a && b();')).toBe('eval("x"); a && b();');
-    expect(transform('eval("x"); c ? a() : b();')).toBe('eval("x"); c ? a() : b();');
+    expect(transform('eval("x"); c ? a() : b();')).toBe(
+      'eval("x"); c ? a() : b();'
+    );
   });
 
   it("preserves a parenthesized prologue string when splitting", () => {
@@ -77,7 +89,7 @@ describe("expression statements to if", () => {
 
   it("may split a leading string once the prologue has ended", () => {
     expect(transform('a(); ("use strict", b && c()); 0;')).toBe(
-      'a(); "use strict"; if (b) c(); 0;',
+      'a(); "use strict"; if (b) c(); 0;'
     );
   });
 

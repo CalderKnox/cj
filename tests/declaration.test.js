@@ -6,7 +6,7 @@ import { deobfuscate } from "../src/index.js";
 
 /** 只用于测试断言：把 Babel 生成器的换行/缩进差异抹平。 */
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code, options) {
@@ -26,6 +26,7 @@ function expectSameSemantics(code) {
   const output = deobfuscate(code);
 
   expect(execute(output)).toEqual(original);
+
   return output;
 }
 
@@ -35,11 +36,15 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("merges several declarators and statements", () => {
-    expect(transform("var a, b; a = 1; b = 2; 0;")).toBe("var a = 1; var b = 2; 0;");
+    expect(transform("var a, b; a = 1; b = 2; 0;")).toBe(
+      "var a = 1; var b = 2; 0;"
+    );
   });
 
   it("splits a following comma expression and merges it", () => {
-    expect(transform("var a, b; a = 1, b = 2; 0;")).toBe("var a = 1; var b = 2; 0;");
+    expect(transform("var a, b; a = 1, b = 2; 0;")).toBe(
+      "var a = 1; var b = 2; 0;"
+    );
   });
 
   it("moves the declaration down to a later assignment", () => {
@@ -47,11 +52,15 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("moves the declaration into a conditional branch", () => {
-    expect(transform("var a; if (cond) { a = f(); } 0;")).toBe("if (cond) { var a = f(); } 0;");
+    expect(transform("var a; if (cond) { a = f(); } 0;")).toBe(
+      "if (cond) { var a = f(); } 0;"
+    );
   });
 
   it("moves the declaration into a loop body", () => {
-    expect(transform("var a; while (c) { a = f(); } 0;")).toBe("while (c) { var a = f(); } 0;");
+    expect(transform("var a; while (c) { a = f(); } 0;")).toBe(
+      "while (c) { var a = f(); } 0;"
+    );
   });
 
   it("does not touch assignments inside nested functions", () => {
@@ -73,11 +82,15 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("does not merge destructuring assignments", () => {
-    expect(transform("var a, b; [a, b] = [1, 2];")).toBe("var a; var b; [a, b] = [1, 2];");
+    expect(transform("var a, b; [a, b] = [1, 2];")).toBe(
+      "var a; var b; [a, b] = [1, 2];"
+    );
   });
 
   it("does not merge declarations in for-loop heads", () => {
-    expect(transform("for (var i;;) { i = 1; }")).toBe("for (var i;;) { i = 1; }");
+    expect(transform("for (var i;;) { i = 1; }")).toBe(
+      "for (var i;;) { i = 1; }"
+    );
   });
 
   it("preserves evaluation order when later declarators have initializers", () => {
@@ -92,17 +105,21 @@ describe("mergeDeclarationAndAssignment: var", () => {
     expectSameSemantics(code);
 
     const output = transform(code);
-    expect(output).toContain('var b = (log.push("b"), 2); var a = (log.push("a"), 3);');
+    expect(output).toContain(
+      'var b = (log.push("b"), 2); var a = (log.push("a"), 3);'
+    );
   });
 
   it("keeps the assignment order when the target is not first in a sequence", () => {
-    expect(transform("var x; foo(), x = 1, bar();")).toBe("foo(); var x = 1; bar();");
+    expect(transform("var x; foo(), x = 1, bar();")).toBe(
+      "foo(); var x = 1; bar();"
+    );
   });
 
   it("replaces a declaration in a single-statement position with an empty statement", () => {
     // x = 1 之后，局部常量传播会把 return x 折叠成 return 1
     expect(transform("function f(c) { if (c) var x; x = 1; return x; }")).toBe(
-      "function f(c) { if (c) ; var x = 1; return 1; }",
+      "function f(c) { if (c) ; var x = 1; return 1; }"
     );
   });
 
@@ -111,69 +128,83 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("removes an emptied declaration used as an if-else body", () => {
-    expect(transform("if (c) foo(); else var x; x = 1; 0;")).toBe("if (c) foo(); var x = 1; 0;");
-  });
-
-  it("turns an emptied loop-body declaration into an empty statement", () => {
-    expect(transform("while (c) var x; x = 1; 0;")).toBe("while (c); var x = 1; 0;");
-  });
-
-  it("does not merge declarations under export non-adjacently", () => {
-    expect(transform("export var a; foo(); a = 1;", { sourceType: "module" })).toBe(
-      "export var a; foo(); a = 1;",
+    expect(transform("if (c) foo(); else var x; x = 1; 0;")).toBe(
+      "if (c) foo(); var x = 1; 0;"
     );
   });
 
+  it("turns an emptied loop-body declaration into an empty statement", () => {
+    expect(transform("while (c) var x; x = 1; 0;")).toBe(
+      "while (c); var x = 1; 0;"
+    );
+  });
+
+  it("does not merge declarations under export non-adjacently", () => {
+    expect(
+      transform("export var a; foo(); a = 1;", { sourceType: "module" })
+    ).toBe("export var a; foo(); a = 1;");
+  });
+
   it("merges an adjacent assignment into an exported declaration", () => {
-    expect(transform("export var a; a = 1;", { sourceType: "module" })).toBe("export var a = 1;");
+    expect(transform("export var a; a = 1;", { sourceType: "module" })).toBe(
+      "export var a = 1;"
+    );
   });
 
   it("keeps directives intact", () => {
-    expect(transform('"use strict"; var a; a = 1; 0;')).toBe('"use strict"; var a = 1; 0;');
+    expect(transform('"use strict"; var a; a = 1; 0;')).toBe(
+      '"use strict"; var a = 1; 0;'
+    );
   });
 
   it("flattens nested comma expressions while preserving order", () => {
-    expect(transform("var x; foo(), (x = 1, bar());")).toBe("foo(); var x = 1; bar();");
+    expect(transform("var x; foo(), (x = 1, bar());")).toBe(
+      "foo(); var x = 1; bar();"
+    );
   });
 
   it("merges into a switch case", () => {
     expect(transform("var x; switch (k) { case 1: x = 1; } 0;")).toBe(
-      "switch (k) { case 1: var x = 1; } 0;",
+      "switch (k) { case 1: var x = 1; } 0;"
     );
   });
 
   it("merges in a class static block", () => {
     expect(transform("class C { static { var x; x = 1; } }")).toBe(
-      "class C { static { var x = 1; } }",
+      "class C { static { var x = 1; } }"
     );
   });
 
   it("does not merge a var redeclaring a catch parameter", () => {
     expect(transform("var e; try {} catch (e) { e = 1; }")).toBe(
-      "var e; try {} catch (e) { e = 1; }",
+      "var e; try {} catch (e) { e = 1; }"
     );
   });
 
   it("does not merge a var redeclaring a function parameter", () => {
-    expect(transform("function f(x) { var x; x = 1; }")).toBe("function f(x) { var x; x = 1; }");
+    expect(transform("function f(x) { var x; x = 1; }")).toBe(
+      "function f(x) { var x; x = 1; }"
+    );
   });
 
   it("leaves writes from nested functions alone even when an outer merge happens", () => {
     // 末尾的 `0;` 让脚本完成值由它决定，外层合并才是可观察等价的；
     // 否则 `var x; x = 1; function f() {...}` 的完成值 1 会变成 undefined。
     expect(transform("var x; x = 1; function f() { x = 2; } 0;")).toBe(
-      "var x = 1; function f() { x = 2; } 0;",
+      "var x = 1; function f() { x = 2; } 0;"
     );
   });
 
   it("does not move a var into a nested arrow function", () => {
     expect(transform("var x; const f = () => { x = 1; };")).toBe(
-      "var x; const f = () => { x = 1; };",
+      "var x; const f = () => { x = 1; };"
     );
   });
 
   it("uses the first statement-position assignment for the move", () => {
-    expect(transform("var x; if (a) x = 1; if (b) x = 2;")).toBe("if (a) var x = 1; if (b) x = 2;");
+    expect(transform("var x; if (a) x = 1; if (b) x = 2;")).toBe(
+      "if (a) var x = 1; if (b) x = 2;"
+    );
   });
 });
 
@@ -195,17 +226,21 @@ describe("mergeDeclarationAndAssignment: let", () => {
   });
 
   it("does not merge when the RHS reads a later declarator (TDZ)", () => {
-    expect(transform("let a, b; a = b; b = 1;")).toBe("let a; let b; a = b; b = 1;");
+    expect(transform("let a, b; a = b; b = 1;")).toBe(
+      "let a; let b; a = b; b = 1;"
+    );
   });
 
   it("merges when the RHS only reads earlier declarators", () => {
     // a 已知为 1，a + 1 会先被折叠成 2
-    expect(transform("let a = 1, b; b = a + 1; 0;")).toBe("let a = 1; let b = 2; 0;");
+    expect(transform("let a = 1, b; b = a + 1; 0;")).toBe(
+      "let a = 1; let b = 2; 0;"
+    );
   });
 
   it("does not merge an RHS that reads the target indirectly through a call", () => {
     expect(transform("let x; function f() { return x; } x = f();")).toBe(
-      "let x; function f() { return x; } x = f();",
+      "let x; function f() { return x; } x = f();"
     );
   });
 
@@ -219,7 +254,7 @@ describe("mergeDeclarationAndAssignment: let", () => {
 
   it("merges an object literal whose getter is not executed", () => {
     expect(transform("let a; a = { get x() { return a; } }; 0;")).toBe(
-      "let a = { get x() { return a; } }; 0;",
+      "let a = { get x() { return a; } }; 0;"
     );
   });
 
@@ -230,7 +265,7 @@ describe("mergeDeclarationAndAssignment: let", () => {
 
   it("merges let declarations inside loops", () => {
     expect(transform("for (var i = 0; i < 3; i++) { let a; a = 1; } 0;")).toBe(
-      "for (var i = 0; i < 3; i++) { let a = 1; } 0;",
+      "for (var i = 0; i < 3; i++) { let a = 1; } 0;"
     );
   });
 });
@@ -247,7 +282,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         var before = x;
         x = 1;
         return String(before) + "|" + x;
-      })()`,
+      })()`
     );
   });
 
@@ -257,14 +292,14 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         var x;
         if (cond) { x = 5; }
         return String(x);
-      })(true)`,
+      })(true)`
     );
     expectSameSemantics(
       `(function (cond) {
         var x;
         if (cond) { x = 5; }
         return String(x);
-      })(false)`,
+      })(false)`
     );
   });
 
@@ -274,7 +309,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         var x, sum = 0;
         for (var i = 0; i < 3; i++) { x = i; sum += x; }
         return sum;
-      })()`,
+      })()`
     );
   });
 
@@ -285,7 +320,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         function set() { x = 7; }
         set();
         return x;
-      })()`,
+      })()`
     );
   });
 
@@ -295,7 +330,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         var x = 1;
         { let x; x = 2; }
         return x;
-      })()`,
+      })()`
     );
   });
 
@@ -306,6 +341,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
       with (o) { x = 1; }
       return o.x + "|" + String(x);
     })()`;
+
     const output = expectSameSemantics(code);
     expect(normalize(output)).toContain("with (o) { var x = 1; }");
   });
@@ -320,7 +356,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         let a;
         try { a = a || 1; return a; }
         catch (error) { return error.name; }
-      })()`,
+      })()`
     );
   });
 
@@ -336,7 +372,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
           total += a + b;
         }
         return total;
-      })()`,
+      })()`
     );
 
     expectSameSemantics(
@@ -348,7 +384,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
           default: x = "other";
         }
         return x;
-      })(2)`,
+      })(2)`
     );
   });
 
@@ -359,7 +395,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         try { throw "thrown"; }
         catch (e) { e = e + "!"; }
         return e;
-      })()`,
+      })()`
     );
   });
 
@@ -368,7 +404,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
       `(function () {
         class C { static { var x; x = 41; this.value = x + 1; } }
         return C.value;
-      })()`,
+      })()`
     );
   });
 
@@ -379,7 +415,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
         if (a) { x = 1; }
         if (b) { x = 2; }
         return String(x);
-      })(true, true)`,
+      })(true, true)`
     );
   });
 });

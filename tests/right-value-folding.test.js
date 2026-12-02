@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code) {
@@ -42,7 +42,9 @@ describe("right-hand-side folding", () => {
   });
 
   it("folds pure right-hand sides", () => {
-    const output = transform('var a = 1 + 2, b = "ab".toUpperCase(), c = b; [a, b, c];');
+    const output = transform(
+      'var a = 1 + 2, b = "ab".toUpperCase(), c = b; [a, b, c];'
+    );
 
     expect(output).toContain("var a = 3;");
     expect(output).toContain('var b = "AB";');

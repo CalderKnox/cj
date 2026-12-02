@@ -16,6 +16,7 @@ describe("parenthesize conditions", () => {
       function f() { return 1; }
       if ((e = f())) { e; }
     `;
+
     const output = deobfuscate(code);
 
     expect(output).toMatch(/if \(\(e = [^)]+\)\)/);

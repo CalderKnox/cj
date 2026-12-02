@@ -14,12 +14,14 @@ import { deobfuscate } from "../src/index.js";
 
 function mulberry32(seed) {
   let state = seed >>> 0;
+
   return function next() {
-    state = (state + 0x6d2b79f5) >>> 0;
+    state = (state + 0x6d_2b_79_f5) >>> 0;
     let t = state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
 }
 
@@ -33,14 +35,21 @@ function makeExpression(random, variables) {
   const variable = pick(random, variables);
 
   switch (kind) {
-    case "read":
+    case "read": {
       return variable;
-    case "binary":
+    }
+
+    case "binary": {
       return `${pick(random, variables)} + ${literal}`;
-    case "call":
+    }
+
+    case "call": {
       return `String(${pick(random, variables)})`;
-    default:
+    }
+
+    default: {
       return literal;
+    }
   }
 }
 
@@ -57,7 +66,8 @@ function makeAssignmentStatement(random, variables, functionCounter) {
     (v, e) => `{ ${v} = ${e}; }`,
     (v, e) =>
       `for (var i${functionCounter} = 0; i${functionCounter} < 2; i${functionCounter}++) { ${v} = ${e}; }`,
-    (v, e) => `function f${functionCounter}() { ${v} = ${e}; } f${functionCounter}();`,
+    (v, e) =>
+      `function f${functionCounter}() { ${v} = ${e}; } f${functionCounter}();`,
     (v, e) => `try { ${v} = ${e}; } catch (error) {}`,
     (v, e) =>
       `switch (${pick(random, ["1", "2"])}) { case 1: ${v} = ${e}; break; default: log.push(String(${v})); }`,
@@ -71,7 +81,9 @@ function makeVarDeclaration(random, variables) {
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
   const declarators = chosen.map((variable) =>
-    random() < 0.5 ? variable : `${variable} = ${makeExpression(random, variables)}`,
+    random() < 0.5
+      ? variable
+      : `${variable} = ${makeExpression(random, variables)}`
   );
 
   return `var ${declarators.join(", ")};`;
@@ -82,7 +94,9 @@ function makeLetDeclaration(random, variables) {
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
   const declarators = chosen.map((variable) =>
-    random() < 0.5 ? variable : `${variable} = ${pick(random, ["0", "1", '"x"'])}`,
+    random() < 0.5
+      ? variable
+      : `${variable} = ${pick(random, ["0", "1", '"x"'])}`
   );
 
   return `let ${declarators.join(", ")};`;
@@ -102,6 +116,7 @@ function makeProgram(random, { useLet }) {
   }
 
   const statementCount = 2 + Math.floor(random() * 6);
+
   for (let i = 0; i < statementCount; i++) {
     body.push(makeAssignmentStatement(random, variables, i));
 
@@ -110,7 +125,9 @@ function makeProgram(random, { useLet }) {
     }
   }
 
-  const reads = variables.map((variable) => `String(${variable})`).join(' + "," + ');
+  const reads = variables
+    .map((variable) => `String(${variable})`)
+    .join(' + "," + ');
 
   return `(function () {
     var log = [];
@@ -129,7 +146,7 @@ function execute(code) {
 
 describe("randomized semantic equivalence", () => {
   it("preserves var program behavior across generated orderings", () => {
-    const random = mulberry32(0x5eed);
+    const random = mulberry32(0x5e_ed);
 
     for (let iteration = 0; iteration < 120; iteration++) {
       const code = makeProgram(random, { useLet: false });
@@ -137,12 +154,15 @@ describe("randomized semantic equivalence", () => {
       const original = execute(code);
       const transformed = execute(output);
 
-      expect(transformed, `iteration ${iteration}\n${code}\n---\n${output}`).toEqual(original);
+      expect(
+        transformed,
+        `iteration ${iteration}\n${code}\n---\n${output}`
+      ).toEqual(original);
     }
   });
 
   it("preserves let program behavior across generated orderings", () => {
-    const random = mulberry32(0xc0ffee);
+    const random = mulberry32(0xc0_ff_ee);
 
     for (let iteration = 0; iteration < 120; iteration++) {
       const code = makeProgram(random, { useLet: true });
@@ -150,7 +170,10 @@ describe("randomized semantic equivalence", () => {
       const original = execute(code);
       const transformed = execute(output);
 
-      expect(transformed, `iteration ${iteration}\n${code}\n---\n${output}`).toEqual(original);
+      expect(
+        transformed,
+        `iteration ${iteration}\n${code}\n---\n${output}`
+      ).toEqual(original);
     }
   });
 });

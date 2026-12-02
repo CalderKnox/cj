@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
-  return code.replace(/\s+/g, " ").trim();
+  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function transform(code) {
@@ -34,8 +34,10 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
-    ).toBe('function run() { var state = 0; log.push("a"); log.push("b"); return log.join(","); }');
+      `)
+    ).toBe(
+      'function run() { var state = 0; log.push("a"); log.push("b"); return log.join(","); }'
+    );
   });
 
   it("treats break transitions as continues when the switch is the whole body", () => {
@@ -50,7 +52,7 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe('function run() { var state = 0; log.push("a"); return "done"; }');
   });
 
@@ -65,7 +67,7 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe('function run() { log.push("a"); return "done"; }');
   });
 
@@ -81,8 +83,10 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
-    ).toBe('function run() { var state = "start"; log.push("a"); return "done"; }');
+      `)
+    ).toBe(
+      'function run() { var state = "start"; log.push("a"); return "done"; }'
+    );
 
     expect(
       transform(`
@@ -95,7 +99,7 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe('function run() { var state = 99; return "other"; }');
   });
 
@@ -140,9 +144,9 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe(
-      'function run(x) { var state = 0; if (x) { log.push("a"); } else { log.push("b"); } return "done"; }',
+      'function run(x) { var state = 0; if (x) { log.push("a"); } else { log.push("b"); } return "done"; }'
     );
   });
 
@@ -161,9 +165,9 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe(
-      'function run(a, b) { var state = 0; if (a) { if (b) { return "c"; } else { return "d"; } } else { return "e"; } }',
+      'function run(a, b) { var state = 0; if (a) { if (b) { return "c"; } else { return "d"; } } else { return "e"; } }'
     );
 
     expect(
@@ -178,8 +182,10 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
-    ).toBe('function run(x) { var state = 0; if (x) { return "a"; } else { return "b"; } }');
+      `)
+    ).toBe(
+      'function run(x) { var state = 0; if (x) { return "a"; } else { return "b"; } }'
+    );
   });
 
   it("reconstructs a branch that exits while the other continues", () => {
@@ -196,9 +202,9 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe(
-      'function run(x) { var state = 0; if (x) { return "early"; } else { log.push("late"); return "done"; } }',
+      'function run(x) { var state = 0; if (x) { return "early"; } else { log.push("late"); return "done"; } }'
     );
   });
 
@@ -215,8 +221,10 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
-    ).toBe('function run(x) { var state = 0; if (x) { return "a"; } else { return "other"; } }');
+      `)
+    ).toBe(
+      'function run(x) { var state = 0; if (x) { return "a"; } else { return "other"; } }'
+    );
   });
 
   it("preserves runtime behavior across conditional paths", () => {
@@ -256,7 +264,7 @@ describe("switch dispatcher restoration", () => {
             }
           }
         }
-      `),
+      `)
     ).toBe('function run(x) { var state = 0; void consume(x); return "a"; }');
   });
 
@@ -397,6 +405,8 @@ describe("switch dispatcher restoration", () => {
 
     const output = deobfuscate(code);
     expect(execute(output)).toEqual(execute(code));
-    expect(normalize(output)).toContain('log.push("a"); log.push("b"); log.push("c"); return');
+    expect(normalize(output)).toContain(
+      'log.push("a"); log.push("b"); log.push("c"); return'
+    );
   });
 });
