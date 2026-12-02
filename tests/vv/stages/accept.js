@@ -153,6 +153,7 @@ export async function runAccept(ctx) {
   });
 
   addLaneCriteria(add, ctx);
+  addCleanCriteria(add, ctx);
 
   applyWaivers(criteria, ctx);
 
@@ -179,7 +180,7 @@ export async function runAccept(ctx) {
   };
 }
 
-/** 三类覆盖矩阵：11 check / 10 test / 5 validate lane 必须全部执行并通过。 */
+/** 三类覆盖矩阵：12 check / 11 test / 8 validate lane 必须全部执行并通过。 */
 function addLaneCriteria(add, ctx) {
   const checkLanes = ctx.config.check?.lanes ?? [];
   const check = laneCriterion(
@@ -204,6 +205,54 @@ function addLaneCriteria(add, ctx) {
     validateLanes.length,
   );
   add("validate.categories", validate.status, validate.detail);
+}
+
+/**
+ * clean（一站式门禁）的显式验收条件。
+ *
+ * 这三条不重复执行验证，只把已有证据钉到 clean 的底线：
+ * - 输出 lint 使用 pinned correctness profile 且通过；
+ * - clean 的 ATDD 场景 lane 通过；
+ * - 封闭运行时等价（validate/restore）通过。
+ */
+function addCleanCriteria(add, ctx) {
+  const checkEnabled =
+    ctx.config.check?.enabled !== false && (ctx.config.check?.lanes?.length ?? 0) > 0;
+  const outputLint = ctx.artifacts.detect?.checks?.find((lane) => lane.id === "check/output-lint");
+  add(
+    "clean.output-lint",
+    !checkEnabled ? "pass" : outputLint?.status === "pass" ? "pass" : "fail",
+    !checkEnabled
+      ? { enabled: false }
+      : outputLint
+        ? { status: outputLint.status, profile: outputLint.summary?.profile ?? null }
+        : { reason: "check/output-lint lane missing" },
+  );
+
+  const testEnabled = (ctx.config.test?.lanes?.length ?? 0) > 0;
+  const acceptance = ctx.artifacts.test?.lanes?.find((lane) => lane.id === "test/acceptance");
+  add(
+    "clean.acceptance",
+    !testEnabled ? "pass" : acceptance?.status === "pass" ? "pass" : "fail",
+    !testEnabled
+      ? { enabled: false }
+      : acceptance
+        ? { status: acceptance.status }
+        : { reason: "test/acceptance lane missing" },
+  );
+
+  const validateEnabled =
+    ctx.config.validate?.enabled !== false && (ctx.config.validate?.lanes?.length ?? 0) > 0;
+  const restore = ctx.artifacts.verify?.validations?.find((lane) => lane.id === "validate/restore");
+  add(
+    "clean.equivalence",
+    !validateEnabled ? "pass" : restore?.status === "pass" ? "pass" : "fail",
+    !validateEnabled
+      ? { enabled: false }
+      : restore
+        ? { status: restore.status }
+        : { reason: "validate/restore lane missing" },
+  );
 }
 
 function laneCriterion(enabled, summary, expected) {

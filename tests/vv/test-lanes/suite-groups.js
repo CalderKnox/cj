@@ -60,6 +60,7 @@ function createSuiteLane(id, label, patterns) {
 export const unitLane = createSuiteLane("test/unit", "单元测试", [
   "tests/expression.test.js",
   "tests/declaration.test.js",
+  "tests/single-bindings.test.js",
   "tests/inline.test.js",
   "tests/reference.test.js",
   "tests/sandbox.test.js",
@@ -75,4 +76,8 @@ export const moduleLane = createSuiteLane("test/module", "模块测试", [
 export const interfaceLane = createSuiteLane("test/interface", "接口测试", [
   "tests/cli.test.js",
   "tests/vv.test.js",
+]);
+
+export const acceptanceLane = createSuiteLane("test/acceptance", "验收测试", [
+  "tests/acceptance/clean.test.js",
 ]);

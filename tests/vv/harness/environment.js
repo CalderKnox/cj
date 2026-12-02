@@ -25,7 +25,7 @@ export function collectEnvironment(options = {}) {
       "@babel/core": versionOf(packageJson, "@babel/core"),
       "@babel/parser": versionOf(packageJson, "@babel/parser"),
       vitest: versionOf(packageJson, "vitest"),
-      "quickjs-emscripten": versionOf(packageJson, "quickjs-emscripten"),
+      "quickjs-wasi": versionOf(packageJson, "quickjs-wasi"),
     },
     git: collectGit(cwd),
   };

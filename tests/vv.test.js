@@ -140,6 +140,14 @@ async function okRunner({ minTests = 0 } = {}) {
       minTests,
       success: true,
     },
+    fileResults: [
+      { name: "tests/expression.test.js", status: "pass", tests: 1, failed: 0 },
+      { name: "tests/semantics-random.test.js", status: "pass", tests: 1, failed: 0 },
+      { name: "tests/target.test.js", status: "pass", tests: 1, failed: 0 },
+      { name: "tests/cli.test.js", status: "pass", tests: 1, failed: 0 },
+      { name: "tests/vv.test.js", status: "pass", tests: 1, failed: 0 },
+      { name: "tests/acceptance/clean.test.js", status: "pass", tests: 1, failed: 0 },
+    ],
     failedTests: [],
     command: ["fake-vitest"],
     exitCode: 0,
@@ -566,10 +574,10 @@ describe("test stage", () => {
 });
 
 describe("lane taxonomy", () => {
-  it("registers 11 check, 10 test and 6 validate lanes with unique ids", () => {
-    expect(CHECK_LANES).toHaveLength(11);
-    expect(TEST_LANES).toHaveLength(10);
-    expect(VALIDATE_LANES).toHaveLength(6);
+  it("registers 12 check, 11 test and 8 validate lanes with unique ids", () => {
+    expect(CHECK_LANES).toHaveLength(12);
+    expect(TEST_LANES).toHaveLength(11);
+    expect(VALIDATE_LANES).toHaveLength(8);
 
     const lanes = [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES];
     expect(new Set(lanes.map((lane) => lane.id)).size).toBe(lanes.length);
@@ -792,12 +800,20 @@ describe("acceptance stage", () => {
         findings: errorCount
           ? [{ id: "x", caseId: "x", code: "parse-error", severity: "error", message: "x" }]
           : [],
+        checks: [
+          {
+            id: "check/output-lint",
+            status: "pass",
+            summary: { profile: "-D correctness --deny-warnings -f json" },
+          },
+        ],
         summary: { findings: { error: errorCount, warn: 0, info: 0 }, baseline: { drift: 0 } },
       },
       test: {
         meta,
         status: "pass",
         summary: { total: 5, passed: 5, failed: 0, minTests: 0 },
+        lanes: [{ id: "test/acceptance", status: "pass" }],
       },
       verify: {
         meta,
@@ -806,6 +822,7 @@ describe("acceptance stage", () => {
         summary: { failed: 0, checksByName: {} },
         semantic: { executed: 2, matched: 2, mismatched: 0, declaredSkips: 0 },
         validation: { checked: 1, passed: 1, failed: 0 },
+        validations: [{ id: "validate/restore", status: "pass" }],
         coverage: { ok: true },
       },
       evaluate: {
@@ -837,6 +854,33 @@ describe("acceptance stage", () => {
     const result = await runAccept(craftedContext());
     expect(result.verdict).toBe("ACCEPTED");
     expect(result.criteria.every((entry) => entry.status === "pass")).toBe(true);
+  });
+
+  it("fails clean.output-lint when the output-lint lane failed", async () => {
+    const ctx = craftedContext();
+    ctx.config.check = { enabled: true, lanes: ["check/output-lint"] };
+    ctx.artifacts.detect.checks = [{ id: "check/output-lint", status: "fail" }];
+
+    const result = await runAccept(ctx);
+    expect(result.criteria.find((entry) => entry.id === "clean.output-lint").status).toBe("fail");
+  });
+
+  it("fails clean.acceptance when the ATDD lane failed", async () => {
+    const ctx = craftedContext();
+    ctx.config.test = { ...ctx.config.test, lanes: ["test/acceptance"] };
+    ctx.artifacts.test.lanes = [{ id: "test/acceptance", status: "fail" }];
+
+    const result = await runAccept(ctx);
+    expect(result.criteria.find((entry) => entry.id === "clean.acceptance").status).toBe("fail");
+  });
+
+  it("fails clean.equivalence when closed-runtime restore validation failed", async () => {
+    const ctx = craftedContext();
+    ctx.config.validate = { enabled: true, lanes: ["validate/restore"] };
+    ctx.artifacts.verify.validations = [{ id: "validate/restore", status: "fail" }];
+
+    const result = await runAccept(ctx);
+    expect(result.criteria.find((entry) => entry.id === "clean.equivalence").status).toBe("fail");
   });
 
   it("rejects a failed criterion", async () => {

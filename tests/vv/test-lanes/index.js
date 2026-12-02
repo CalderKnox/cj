@@ -5,17 +5,18 @@ import { differentialLane } from "./differential.js";
 import { fuzzLane } from "./fuzz.js";
 import { metamorphicLane } from "./metamorphic.js";
 import { propertyLane } from "./property.js";
-import { interfaceLane, moduleLane, unitLane } from "./suite-groups.js";
+import { interfaceLane, moduleLane, unitLane, acceptanceLane } from "./suite-groups.js";
 
 /**
- * 10 项测试分类：
- * unit / module / interface / differential / metamorphic /
+ * 11 项测试分类：
+ * unit / module / interface / acceptance / differential / metamorphic /
  * combinatorial / fuzz / property / boundary / compilation。
  */
 export const TEST_LANES = [
   unitLane,
   moduleLane,
   interfaceLane,
+  acceptanceLane,
   differentialLane,
   metamorphicLane,
   combinatorialLane,

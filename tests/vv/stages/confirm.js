@@ -368,26 +368,54 @@ function evaluateRequirements(ctx, checks) {
   requirements.push(
     laneRequirement({
       id: "VV-CHECK-1",
-      text: "11 类代码质量检查全部执行并通过",
+      text: "12 类代码质量检查全部执行并通过",
       enabled: ctx.config.check?.enabled !== false,
       summary: ctx.artifacts.detect?.summary?.checks,
       configured: ctx.config.check?.lanes ?? [],
     }),
     laneRequirement({
       id: "VV-TEST-1",
-      text: "10 类测试全部执行并通过",
+      text: "11 类测试全部执行并通过",
       enabled: (ctx.config.test?.lanes?.length ?? 0) > 0,
       summary: ctx.artifacts.test?.summary?.lanes,
       configured: ctx.config.test?.lanes ?? [],
     }),
     laneRequirement({
       id: "VV-VALIDATE-1",
-      text: "5 类验证驱动全部执行并通过",
+      text: "8 类验证驱动全部执行并通过",
       enabled: ctx.config.validate?.enabled !== false,
       summary: ctx.artifacts.verify?.summary?.validations,
       configured: ctx.config.validate?.lanes ?? [],
     }),
   );
+
+  const outputLint = (ctx.artifacts.detect?.checks ?? []).find(
+    (lane) => lane.id === "check/output-lint",
+  );
+  const acceptance = (ctx.artifacts.test?.lanes ?? []).find(
+    (lane) => lane.id === "test/acceptance",
+  );
+  const checkEnabled =
+    ctx.config.check?.enabled !== false && (ctx.config.check?.lanes?.length ?? 0) > 0;
+  const testEnabled = (ctx.config.test?.lanes?.length ?? 0) > 0;
+  const cleanEnabled = checkEnabled && testEnabled;
+
+  requirements.push({
+    id: "VV-CLEAN-1",
+    text: "clean 路径具备输出 lint 与 ATDD 验收证据",
+    status: !cleanEnabled
+      ? "pass"
+      : !outputLint || !acceptance
+        ? "not-covered"
+        : outputLint.status === "pass" && acceptance.status === "pass"
+          ? "pass"
+          : "fail",
+    evidence: {
+      enabled: cleanEnabled,
+      outputLint: outputLint?.status ?? null,
+      acceptance: acceptance?.status ?? null,
+    },
+  });
 
   return requirements;
 }
