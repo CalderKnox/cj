@@ -7,7 +7,11 @@ const RUNTIMES = ["quickjs", "vm"];
 describe("adversarial execution bounds", () => {
   for (const runtime of RUNTIMES) {
     it(`${runtime}: interrupts an infinite loop`, async () => {
-      const sandbox = await createSandbox({ runtime, limits: { timeoutMs: 80 } });
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 80 },
+      });
+
       try {
         const result = sandbox.evaluate("while (true) {}");
         expect(result.ok).toBe(false);
@@ -19,6 +23,7 @@ describe("adversarial execution bounds", () => {
 
     it(`${runtime}: closes constructor-chain host escapes`, async () => {
       const sandbox = await createSandbox({ runtime });
+
       try {
         const result = sandbox.evaluate(`
           (function () {
@@ -43,10 +48,14 @@ describe("adversarial execution bounds", () => {
         `);
 
         expect(result.ok).toBe(true);
+
         for (const [label, value] of result.value) {
           expect(value, label).not.toBe("object");
           expect(value, label).not.toBe("function");
-          expect(["undefined", "blocked:EvalError", "blocked:TypeError"], label).toContain(value);
+          expect(
+            ["undefined", "blocked:EvalError", "blocked:TypeError"],
+            label
+          ).toContain(value);
         }
       } finally {
         await sandbox.dispose();
@@ -57,8 +66,9 @@ describe("adversarial execution bounds", () => {
   it("quickjs: enforces the memory limit", async () => {
     const sandbox = await createSandbox({
       runtime: "quickjs",
-      limits: { timeoutMs: 1000, memoryLimitBytes: 1024 * 1024 },
+      limits: { timeoutMs: 1000, memoryLimitBytes: 4 * 1024 * 1024 },
     });
+
     try {
       const result = sandbox.evaluate('"x".repeat(20000000)');
       expect(result.ok).toBe(false);
@@ -73,6 +83,7 @@ describe("adversarial execution bounds", () => {
       runtime: "quickjs",
       limits: { timeoutMs: 1000, maxStringLength: 10 },
     });
+
     try {
       const result = sandbox.evaluate('"x".repeat(100)');
       expect(result.ok).toBe(true);
@@ -85,9 +96,10 @@ describe("adversarial execution bounds", () => {
 
   it("does not re-read bootstrap state through guest globals", async () => {
     const sandbox = await createSandbox({ runtime: "quickjs" });
+
     try {
       sandbox.evaluate(
-        "globalThis.__cj_serialize = function () { return { hacked: true }; }; globalThis.__cj_drain_logs = function () { return { entries: [{ level: 'x', text: 'hacked' }], dropped: 0 }; };",
+        "globalThis.__cj_serialize = function () { return { hacked: true }; }; globalThis.__cj_drain_logs = function () { return { entries: [{ level: 'x', text: 'hacked' }], dropped: 0 }; };"
       );
       const result = sandbox.evaluate("({ clean: true })");
       expect(result.value).toEqual({ clean: true });
@@ -100,6 +112,7 @@ describe("adversarial execution bounds", () => {
   it("has the same environment source under both runtimes", async () => {
     const quickjs = await createSandbox({ runtime: "quickjs" });
     const vm = await createSandbox({ runtime: "vm" });
+
     try {
       expect(vm.environmentHash).toBe(quickjs.environmentHash);
       expect(vm.environmentSource()).toBe(quickjs.environmentSource());

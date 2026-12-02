@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { PROBE_IDS, PROBE_SET_HASH, createSandbox, runProbes } from "../../src/engine/index.js";
+import {
+  PROBE_IDS,
+  PROBE_SET_HASH,
+  createSandbox,
+  runProbes,
+} from "../../src/engine/index.js";
 
 const RUNTIMES = ["quickjs", "vm"];
 
@@ -8,9 +13,13 @@ for (const runtime of RUNTIMES) {
   describe(`adversarial probes (${runtime})`, () => {
     it("passes the full probe set", async () => {
       const sandbox = await createSandbox({ runtime });
+
       try {
         const report = runProbes(sandbox);
-        const failures = report.results.filter((entry) => entry.status !== "pass");
+
+        const failures = report.results.filter(
+          (entry) => entry.status !== "pass"
+        );
 
         expect(failures, JSON.stringify(failures, null, 2)).toEqual([]);
         expect(report.total).toBe(PROBE_IDS.length);
@@ -24,6 +33,7 @@ for (const runtime of RUNTIMES) {
     it("produces an identical digest on an identical sandbox", async () => {
       const first = await createSandbox({ runtime });
       const second = await createSandbox({ runtime });
+
       try {
         const a = runProbes(first);
         const b = runProbes(second);
@@ -42,6 +52,7 @@ describe("cross-runtime differential", () => {
   it("agrees on every runtime-independent category", async () => {
     const quickjs = await createSandbox({ runtime: "quickjs" });
     const vm = await createSandbox({ runtime: "vm" });
+
     try {
       const filter = (probe) => probe.category !== "isolation";
       const a = runProbes(quickjs, { filter });
@@ -50,7 +61,8 @@ describe("cross-runtime differential", () => {
       const mismatches = a.results
         .map((entry, index) => ({ entry, other: b.results[index] }))
         .filter(
-          ({ entry, other }) => entry.status !== other.status || entry.actual !== other.actual,
+          ({ entry, other }) =>
+            entry.status !== other.status || entry.actual !== other.actual
         )
         .map(({ entry, other }) => ({
           id: entry.id,
@@ -69,11 +81,20 @@ describe("cross-runtime differential", () => {
   it("intentionally diverges only on documented isolation capabilities", async () => {
     const quickjs = await createSandbox({ runtime: "quickjs" });
     const vm = await createSandbox({ runtime: "vm" });
-    try {
-      const a = runProbes(quickjs, { filter: (probe) => probe.category === "isolation" });
-      const b = runProbes(vm, { filter: (probe) => probe.category === "isolation" });
 
-      const byId = Object.fromEntries(b.results.map((entry) => [entry.id, entry]));
+    try {
+      const a = runProbes(quickjs, {
+        filter: (probe) => probe.category === "isolation",
+      });
+
+      const b = runProbes(vm, {
+        filter: (probe) => probe.category === "isolation",
+      });
+
+      const byId = Object.fromEntries(
+        b.results.map((entry) => [entry.id, entry])
+      );
+
       for (const entry of a.results) {
         if (entry.id === "isolation.function-codegen") {
           expect(entry.actual).toBe("42");

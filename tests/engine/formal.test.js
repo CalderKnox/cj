@@ -1,5 +1,5 @@
-import { init, killThreads } from "z3-solver";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { init, killThreads } from "z3-solver";
 
 /**
  * 引擎核心代数不变量的形式化证明。
@@ -17,12 +17,15 @@ describe("formal engine invariants", () => {
   });
 
   afterAll(async () => {
-    if (api) await killThreads(api.em).catch(() => undefined);
+    if (api) {
+      await killThreads(api.em).catch(() => {});
+    }
   });
 
   async function checkUnsat(build) {
     const solver = new context.Solver();
     build(solver);
+
     return solver.check();
   }
 
@@ -62,8 +65,8 @@ describe("formal engine invariants", () => {
           now
             .add(first)
             .add(second)
-            .eq(now.add(first.add(second))),
-        ),
+            .eq(now.add(first.add(second)))
+        )
       );
     });
 
@@ -79,13 +82,17 @@ describe("formal engine invariants", () => {
       solver.add(length.gt(max));
       solver.add(context.Not(length.ge(max.add(1))));
     });
+
     const atBoundaryIsNotTooLarge = await checkUnsat((solver) => {
       solver.add(max.ge(0));
       solver.add(context.Not(length.gt(max)));
       solver.add(length.ge(max.add(1)));
     });
 
-    expect([tooLargeIsNotAtBoundary, atBoundaryIsNotTooLarge]).toEqual(["unsat", "unsat"]);
+    expect([tooLargeIsNotAtBoundary, atBoundaryIsNotTooLarge]).toEqual([
+      "unsat",
+      "unsat",
+    ]);
   });
 
   it("proves entry truncation is monotone", async () => {

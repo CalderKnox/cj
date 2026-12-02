@@ -13,13 +13,14 @@ const SHARED_CATEGORY = (probe) => probe.category !== "isolation";
 
 const args = process.argv.slice(2);
 const outputIndex = args.indexOf("--output");
-const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : null;
+const outputPath = outputIndex === -1 ? null : args[outputIndex + 1];
 const timeoutMs = 1000;
 
 const runtimes = {};
 
 for (const runtime of RUNTIMES) {
   const sandbox = await createSandbox({ runtime, limits: { timeoutMs } });
+
   try {
     const report = runProbes(sandbox);
     runtimes[runtime] = {
@@ -41,19 +42,31 @@ for (const runtime of RUNTIMES) {
   }
 }
 
-const repeat = await createSandbox({ runtime: "quickjs", limits: { timeoutMs } });
+const repeat = await createSandbox({
+  runtime: "quickjs",
+  limits: { timeoutMs },
+});
+
 let repeatDigest;
+
 try {
   repeatDigest = runProbes(repeat).digest;
 } finally {
   await repeat.dispose();
 }
 
-const determinism = runtimes.quickjs && repeatDigest === runtimes.quickjs.digest ? "pass" : "fail";
-const differential =
-  runtimes.quickjs && runtimes.vm && runtimes.quickjs.sharedDigest === runtimes.vm.sharedDigest
+const determinism =
+  runtimes.quickjs && repeatDigest === runtimes.quickjs.digest
     ? "pass"
     : "fail";
+
+const differential =
+  runtimes.quickjs &&
+  runtimes.vm &&
+  runtimes.quickjs.sharedDigest === runtimes.vm.sharedDigest
+    ? "pass"
+    : "fail";
+
 const environment =
   runtimes.quickjs &&
   runtimes.vm &&
@@ -62,7 +75,7 @@ const environment =
     : "fail";
 
 const failures = Object.entries(runtimes).flatMap(([runtime, report]) =>
-  report.failures.map((failure) => ({ runtime, ...failure })),
+  report.failures.map((failure) => ({ runtime, ...failure }))
 );
 
 const status =
@@ -90,7 +103,7 @@ const evidence = { ...body, digest: hashJson(body) };
 const text = `${JSON.stringify(evidence, null, 2)}\n`;
 
 if (outputPath) {
-  writeFileSync(outputPath, text, "utf8");
+  writeFileSync(outputPath, text, "utf-8");
 } else {
   process.stdout.write(text);
 }
@@ -101,6 +114,10 @@ function sharedDigest(report) {
   return hashJson(
     report.results
       .filter(SHARED_CATEGORY)
-      .map(({ id, status: probeStatus, actual }) => ({ id, status: probeStatus, actual })),
+      .map(({ id, status: probeStatus, actual }) => ({
+        id,
+        status: probeStatus,
+        actual,
+      }))
   );
 }
