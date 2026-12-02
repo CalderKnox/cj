@@ -1,0 +1,622 @@
+import { buildProgramCFG } from "../../analysis/cfg.js";
+import { createBindingTable, extractReferences } from "../../analysis/references.js";
+import { buildDataFlow } from "../../analysis/dataflow.js";
+import {
+  evaluateAbstract,
+  runAbstractInterpretation,
+} from "../../analysis/abstract-interpretation.js";
+import { executeSymbolically } from "../../analysis/symbolic.js";
+import { crossValidateBranches } from "../../analysis/cross-validate.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
+import { collectCapturedBindings } from "./captured-bindings.js";
+import { applyBinaryOperator, applyUnaryOperator, evaluateConstant } from "./evaluator.js";
+
+/**
+ * 混合数据流驱动的解码实参 / 被调解析。
+ *
+ * 目标是把“哪些解码调用可以在编译期执行”从纯语法判断升级为可验证的
+ * 证明。每个候选项必须同时通过三层互相独立的证据：
+ *
+ * 1. **数据流**：读取点只有唯一一个到达定义，且该定义就是候选绑定 /
+ *    赋值语句本身（may-def 唯一 ⇒ 所有路径都来自同一处）；
+ * 2. **抽象解释**：在包含调用的 CFG 节点 state 上，该表达式的抽象值
+ *    是常量且与语法解析值相同；
+ * 3. **符号执行**：调用点位于至少一条可行路径上，且抽象解释与符号
+ *    执行对分支可行性没有分歧。
+ *
+ * 任一层不可用、未收敛、被 `eval` / `with` 降级，或结论不一致时一律
+ * 返回 `null`，调用方保持原样。该模块只读 AST，不执行输入、不改写节点。
+ */
+
+const MAX_EXPRESSION_DEPTH = 6;
+const MAX_ALIAS_DEPTH = 4;
+const SYMBOLIC_BUDGETS = Object.freeze({ maxPaths: 32, maxSteps: 2000, maxLoopIterations: 2 });
+
+export { MAX_ALIAS_DEPTH };
+
+/**
+ * 为一次 Program 遍历创建混合解码分析器。
+ *
+ * CFG / 数据流 / 抽象解释按函数惰性构建；符号执行只有在真正需要证明
+ * 调用点可行性时才运行。所有结果以 Babel Binding / AST 节点身份缓存，
+ * 因此同一次遍历内的重复查询不会重复求解。
+ *
+ * @param {import("@babel/traverse").NodePath} programPath
+ * @returns {object | null}
+ */
+export function createHybridAnalysis(programPath) {
+  if (!programPath?.isProgram?.()) return null;
+
+  try {
+    // Program.exit 可能跟在结构 pass 之后；先刷新绑定信息，避免使用
+    // 已被替换节点的陈旧 scope。
+    programPath.scope.crawl();
+    return createAnalyzer(programPath);
+  } catch {
+    return null;
+  }
+}
+
+function createAnalyzer(programPath) {
+  const context = {
+    table: createBindingTable(),
+    program: buildProgramCFG(programPath),
+    captured: collectCapturedBindings(programPath),
+    hazards: scanObjectHazards(programPath),
+    taint: collectGlobalTaint(programPath),
+    bundles: new Map(),
+  };
+
+  context.cfgFor = (path) => cfgFor(context.program, path);
+  context.bundleFor = (cfg) => bundleFor(context, cfg);
+
+  return {
+    table: context.table,
+    program: context.program,
+    resolveConstant: (path) => resolveConstant(context, path),
+    provesBindingValue: (path) => provesBindingValue(context, path),
+    hasObjectMutation: (binding) => context.hazards.written.has(binding),
+    hasObjectEscape: (binding) => context.hazards.escaped.has(binding),
+    abstractIsReference: (path) => abstractIsReference(context, path),
+    symbolicReachable: (path) => symbolicReachable(context, path),
+    cfgFor: context.cfgFor,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CFG / 分析 bundle
+// ---------------------------------------------------------------------------
+
+function cfgFor(program, path) {
+  let current = path;
+  while (current) {
+    if (current.isProgram?.()) return program.program;
+    if (current.isFunction?.()) {
+      const cfg = program.functionByNode.get(current.node);
+      if (cfg) return cfg;
+    }
+    current = current.parentPath;
+  }
+  return program.program;
+}
+
+/**
+ * 找到当前函数 / Program 作用域内第一个 class 的源码位置。
+ *
+ * class 定义可能执行 static block / static field / computed key / decorator，
+ * 这些写入不被 CFG 与数据流建模。只要读取点位于任一 class 之后，就不使用
+ * “唯一到达定义”结论。嵌套函数整体跳过：它们的写入通过捕获绑定检查拦截。
+ */
+function scanClassEffects(cfg) {
+  const root = cfg.path;
+  if (!root?.node) return Number.POSITIVE_INFINITY;
+
+  let start = Number.POSITIVE_INFINITY;
+  root.traverse({
+    Function(path) {
+      path.skip();
+    },
+    Class(path) {
+      start = path.node.start == null ? 0 : Math.min(start, path.node.start);
+      path.skip();
+    },
+  });
+  return start;
+}
+
+function bundleFor(context, cfg) {
+  const cached = context.bundles.get(cfg.id);
+  if (cached) return cached;
+
+  const bundle = {
+    cfg,
+    taint: context.taint,
+    dataflow: null,
+    abstract: null,
+    symbolic: null,
+    cross: null,
+    byId: null,
+    byAst: null,
+    readByAst: null,
+    definitionNodesByKey: null,
+    classEffectStart: Number.POSITIVE_INFINITY,
+    unavailable: false,
+  };
+  context.bundles.set(cfg.id, bundle);
+
+  try {
+    const references = extractReferences(cfg, context.table);
+    bundle.dataflow = buildDataFlow(cfg, { references });
+    bundle.abstract = runAbstractInterpretation(cfg, { table: context.table });
+    bundle.byId = new Map(
+      bundle.dataflow.definitions.map((definition) => [definition.id, definition]),
+    );
+    bundle.byAst = new Map();
+    for (const node of cfg.nodes) {
+      if (node.node && !bundle.byAst.has(node.node)) bundle.byAst.set(node.node, node);
+    }
+    bundle.readByAst = new Map();
+    for (const read of bundle.dataflow.references.reads) {
+      if (read.node && !bundle.readByAst.has(read.node)) bundle.readByAst.set(read.node, read);
+    }
+    // 同一 CFG 节点内（重复声明 / 序列表达式 / 多声明符）存在定义时，
+    // 该节点的 before state 不再是读取点的值。
+    bundle.definitionNodesByKey = new Map();
+    for (const definition of bundle.dataflow.definitions) {
+      let nodes = bundle.definitionNodesByKey.get(definition.bindingKey);
+      if (!nodes) {
+        nodes = new Set();
+        bundle.definitionNodesByKey.set(definition.bindingKey, nodes);
+      }
+      nodes.add(definition.nodeId);
+    }
+    bundle.classEffectStart = scanClassEffects(cfg);
+  } catch {
+    bundle.unavailable = true;
+  }
+
+  return bundle;
+}
+
+function ensureSymbolic(bundle) {
+  if (bundle.unavailable) return null;
+  if (bundle.symbolic) return bundle.symbolic;
+
+  try {
+    bundle.symbolic = executeSymbolically(bundle.cfg, {
+      budgets: SYMBOLIC_BUDGETS,
+      includeObservations: false,
+    });
+  } catch {
+    bundle.symbolic = { unavailable: true, paths: [], truncated: true };
+  }
+  return bundle.symbolic;
+}
+
+function crossValidation(bundle) {
+  if (bundle.cross) return bundle.cross;
+  const symbolic = ensureSymbolic(bundle);
+  if (!symbolic || bundle.abstract?.converged === false) {
+    bundle.cross = { disagreements: [{ code: "layer-disagreement" }] };
+    return bundle.cross;
+  }
+  bundle.cross = crossValidateBranches(
+    [bundle.cfg],
+    new Map([[bundle.cfg.id, bundle.abstract]]),
+    new Map([[bundle.cfg.id, symbolic]]),
+  );
+  return bundle.cross;
+}
+
+function cfgNodeFor(bundle, path) {
+  let current = path;
+  while (current) {
+    const node = bundle.byAst?.get(current.node);
+    if (node) return node;
+    current = current.parentPath;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 数据流 / 抽象解释 / 符号执行证据
+// ---------------------------------------------------------------------------
+
+/**
+ * 读取点的唯一到达定义。返回 `{ definition, reference }` 或 null。
+ */
+function uniqueDefinition(bundle, readPath) {
+  if (bundle.unavailable) return null;
+  if (bundle.dataflow.reachingDefinitions.converged === false) return null;
+
+  const reference = bundle.readByAst?.get(readPath.node);
+  if (!reference) return null;
+
+  // 同一语句内可能先写后读（序列表达式 / 重复 `var` 声明 / 多声明符）。
+  // 此时到达定义是语句前的 may 状态，不能代表读取点的值，整条语句放弃。
+  if (bundle.definitionNodesByKey?.get(reference.bindingKey)?.has(reference.nodeId)) {
+    return null;
+  }
+
+  // class 的 static block / static field / computed key / decorator 可以在
+  // 声明点执行用户代码并改写外层绑定，而 CFG 与数据流不建模这些写入。
+  // 读取点之后若出现过 class，则整段读取点放弃（保守）。
+  if (bundle.classEffectStart !== Number.POSITIVE_INFINITY) {
+    if (readPath.node.start == null || readPath.node.start >= bundle.classEffectStart) {
+      return null;
+    }
+  }
+
+  const state = bundle.dataflow.reachingDefinitions.inStates.get(reference.nodeId);
+  if (!state) return null;
+
+  const reaching = [];
+  for (const id of state) {
+    const definition = bundle.byId.get(id);
+    if (definition && definition.bindingKey === reference.bindingKey) reaching.push(definition);
+  }
+
+  if (reaching.length !== 1) return null;
+  return { definition: reaching[0], reference };
+}
+
+function definitionMatchesPath(bundle, definition, path) {
+  const node = cfgNodeFor(bundle, path);
+  return node != null && node.id === definition.nodeId;
+}
+
+/** 读取点的绑定值只能来自声明的初始化器。 */
+function provesDeclaration(context, readPath) {
+  const binding = readPath.scope.getBinding(readPath.node.name);
+  if (!binding || context.captured.has(binding)) return null;
+  if (!binding.path?.isVariableDeclarator()) return null;
+  if (!binding.path.get("init")?.node) return null;
+
+  const bundle = context.bundleFor(context.cfgFor(readPath));
+  if (bundle.unavailable) return null;
+
+  // 不要求 `binding.constant`：唯一到达定义已经证明该读取点在所有路径上
+  // 都来自这个声明；声明之后的写入可能根本不到达这里（例如读取发生在
+  // 赋值之前）。
+  const proof = uniqueDefinition(bundle, readPath);
+  if (!proof) return null;
+  if (proof.definition.kind !== "declaration") return null;
+  if (!definitionMatchesPath(bundle, proof.definition, binding.path)) return null;
+
+  return { binding, bundle, proof, initPath: binding.path.get("init") };
+}
+
+/** 读取点的绑定值只能来自唯一一次 `=` 赋值。 */
+function provesAssignment(context, readPath) {
+  const binding = readPath.scope.getBinding(readPath.node.name);
+  if (!binding || context.captured.has(binding)) return null;
+  const violations = binding.constantViolations ?? [];
+  if (violations.length !== 1) return null;
+
+  const violation = violations[0];
+  if (!violation.isAssignmentExpression() || violation.node.operator !== "=") return null;
+  const left = violation.get("left");
+  if (!left?.isIdentifier?.()) return null;
+  if (left.scope.getBinding(left.node.name) !== binding) return null;
+  if (!violation.get("right")?.node) return null;
+
+  const bundle = context.bundleFor(context.cfgFor(readPath));
+  if (bundle.unavailable) return null;
+
+  const proof = uniqueDefinition(bundle, readPath);
+  if (!proof) return null;
+  if (proof.definition.kind !== "assignment") return null;
+  if (!definitionMatchesPath(bundle, proof.definition, violation)) return null;
+
+  return { binding, bundle, proof, valuePath: violation.get("right") };
+}
+
+function resolveKeyFor(path, table) {
+  return (identifier) => {
+    const binding = path.scope.getBinding(identifier.name);
+    return binding ? table.keyOf(binding, identifier.name) : null;
+  };
+}
+
+function abstractStateAt(bundle, path) {
+  if (bundle.unavailable || bundle.abstract?.converged === false) return null;
+  if (hasHazard(bundle.abstract)) return null;
+
+  const node = cfgNodeFor(bundle, path);
+  if (!node) return null;
+  return bundle.abstract.states.get(node.id)?.before ?? null;
+}
+
+/** 抽象解释：读取点所在 CFG 节点的 before state 必须给出同一常量。 */
+function abstractAgrees(context, bundle, path, value) {
+  const state = abstractStateAt(bundle, path);
+  if (!state) return false;
+
+  const abstractValue = evaluateAbstract(path.node, state, {
+    resolveKey: resolveKeyFor(path, context.table),
+  });
+  return abstractValue?.kind === "constant" && Object.is(abstractValue.value, value);
+}
+
+/** 抽象解释：读取点的值必须是对象 / 数组一类的引用值。 */
+function abstractIsReference(context, path) {
+  const bundle = context.bundleFor(context.cfgFor(path));
+  const state = abstractStateAt(bundle, path);
+  if (!state) return false;
+
+  const abstractValue = evaluateAbstract(path.node, state, {
+    resolveKey: resolveKeyFor(path, context.table),
+  });
+  return abstractValue?.kind === "object";
+}
+
+/** 符号执行：调用点必须位于至少一条可行路径上，且两层分支结论无分歧。 */
+function symbolicReachable(context, path) {
+  const bundle = context.bundleFor(context.cfgFor(path));
+  const symbolic = ensureSymbolic(bundle);
+  if (!symbolic || symbolic.unavailable || symbolic.truncated) return false;
+
+  if ((crossValidation(bundle).disagreements ?? []).length > 0) return false;
+
+  const node = cfgNodeFor(bundle, path);
+  if (!node) return false;
+
+  return symbolic.paths.some(
+    (candidate) => candidate.feasibility === "feasible" && candidate.nodes.includes(node.id),
+  );
+}
+
+/**
+ * 证明 `readPath` 处的绑定值来自其声明初始化器（用于别名 / 常量池
+ * 对象本身）。只做数据流证明，不要求值域是常量。
+ */
+function provesBindingValue(context, readPath) {
+  if (!readPath?.isIdentifier?.()) return false;
+  return provesDeclaration(context, readPath) != null && symbolicReachable(context, readPath);
+}
+
+// ---------------------------------------------------------------------------
+// 常量表达式解析
+// ---------------------------------------------------------------------------
+
+function resolveConstant(context, path, depth = 0, seen = new Set()) {
+  if (!path?.node || depth > MAX_EXPRESSION_DEPTH) return null;
+
+  const folded = evaluateConstant(path.node);
+  if (folded.ok) return { value: folded.value, layers: ["syntax"] };
+
+  if (path.isIdentifier()) return resolveIdentifier(context, path, depth, seen);
+  if (path.isParenthesizedExpression()) {
+    return resolveConstant(context, path.get("expression"), depth + 1, seen);
+  }
+
+  if (path.isUnaryExpression()) {
+    if (!path.node.operator || path.node.operator === "delete") return null;
+    const argument = resolveConstant(context, path.get("argument"), depth + 1, seen);
+    if (!argument) return null;
+    try {
+      return {
+        value: applyUnaryOperator(path.node.operator, argument.value),
+        layers: [...argument.layers, "syntax"],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (path.isBinaryExpression()) {
+    const left = resolveConstant(context, path.get("left"), depth + 1, seen);
+    const right = resolveConstant(context, path.get("right"), depth + 1, seen);
+    if (!left || !right) return null;
+    try {
+      return {
+        value: applyBinaryOperator(path.node.operator, left.value, right.value),
+        layers: [...left.layers, ...right.layers, "syntax"],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (path.isLogicalExpression()) return resolveLogical(context, path, depth, seen);
+  if (path.isConditionalExpression()) return resolveConditional(context, path, depth, seen);
+  if (path.isSequenceExpression()) return resolveSequence(context, path, depth, seen);
+  if (path.isTemplateLiteral()) return resolveTemplate(context, path, depth, seen);
+
+  return null;
+}
+
+function resolveLogical(context, path, depth, seen) {
+  const left = resolveConstant(context, path.get("left"), depth + 1, seen);
+  if (!left) return null;
+  if (path.node.operator === "&&") {
+    return left.value ? resolveConstant(context, path.get("right"), depth + 1, seen) : left;
+  }
+  if (path.node.operator === "||") {
+    return left.value ? left : resolveConstant(context, path.get("right"), depth + 1, seen);
+  }
+  if (path.node.operator === "??") {
+    return left.value !== null && left.value !== undefined
+      ? left
+      : resolveConstant(context, path.get("right"), depth + 1, seen);
+  }
+  return null;
+}
+
+function resolveConditional(context, path, depth, seen) {
+  const test = resolveConstant(context, path.get("test"), depth + 1, seen);
+  if (!test) return null;
+  return resolveConstant(
+    context,
+    test.value ? path.get("consequent") : path.get("alternate"),
+    depth + 1,
+    seen,
+  );
+}
+
+function resolveSequence(context, path, depth, seen) {
+  let result = null;
+  for (const expression of path.get("expressions")) {
+    result = resolveConstant(context, expression, depth + 1, seen);
+    if (!result) return null;
+  }
+  return result;
+}
+
+function resolveTemplate(context, path, depth, seen) {
+  const quasis = path.node.quasis;
+  const expressions = path.get("expressions");
+  let value = "";
+  const layers = [];
+  for (let index = 0; index < quasis.length; index++) {
+    const cooked = quasis[index].value.cooked;
+    if (cooked == null) return null;
+    value += cooked;
+    if (index < expressions.length) {
+      const expression = resolveConstant(context, expressions[index], depth + 1, seen);
+      if (!expression) return null;
+      layers.push(...expression.layers);
+      value += String(expression.value);
+    }
+  }
+  return { value, layers: [...layers, "syntax"] };
+}
+
+function resolveIdentifier(context, path, depth, seen) {
+  const binding = path.scope.getBinding(path.node.name);
+  if (!binding || seen.has(binding)) return null;
+
+  const next = new Set(seen);
+  next.add(binding);
+
+  const declaration = provesDeclaration(context, path);
+  if (declaration) {
+    const resolved = resolveConstant(context, declaration.initPath, depth + 1, next);
+    if (!resolved) return null;
+    if (!abstractAgrees(context, declaration.bundle, path, resolved.value)) return null;
+    if (!symbolicReachable(context, path)) return null;
+    return toResult(resolved, ["dataflow", "abstract", "symbolic"]);
+  }
+
+  const assignment = provesAssignment(context, path);
+  if (!assignment) return null;
+
+  const resolved = resolveConstant(context, assignment.valuePath, depth + 1, next);
+  if (!resolved) return null;
+  if (!abstractAgrees(context, assignment.bundle, path, resolved.value)) return null;
+  if (!symbolicReachable(context, path)) return null;
+  return toResult(resolved, ["dataflow", "abstract", "symbolic"]);
+}
+
+function toResult(resolved, layers) {
+  return { value: resolved.value, layers: [...resolved.layers, ...layers] };
+}
+
+function hasHazard(abstract) {
+  return (abstract?.limitations ?? []).some(
+    (limitation) => limitation.code === "direct-eval" || limitation.code === "with-statement",
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 常量池危害扫描
+// ---------------------------------------------------------------------------
+
+/**
+ * 扫描程序中所有可能改变常量池对象身份 / 内容的位置。
+ *
+ * - `written`：直接属性写入（`D.a = ...`、`D[k]++`、`delete D[k]`）以及
+ *   `Object.assign` / `Object.defineProperty` / `Reflect.set` 等反射改写；
+ * - `escaped`：对象被传给未知调用、被返回、被别名化或整体赋值到成员，
+ *   之后任何代码都可能改写它的属性。
+ *
+ * 命中任一集合的绑定都不允许用于解码候选。这里刻意保守：宁可少还原，
+ * 也不能用可能已被替换的解码函数执行输入。
+ *
+ * @param {import("@babel/traverse").NodePath} programPath
+ * @returns {{ written: WeakSet<object>, escaped: WeakSet<object> }}
+ */
+function scanObjectHazards(programPath) {
+  const written = new WeakSet();
+  const escaped = new WeakSet();
+
+  const bindingOf = (path) => {
+    if (!path?.isIdentifier?.()) return null;
+    return path.scope.getBinding(path.node.name) ?? null;
+  };
+
+  const mark = (set, path) => {
+    const binding = bindingOf(path);
+    if (binding) set.add(binding);
+  };
+
+  const markMemberRoot = (path) => {
+    let current = path;
+    while (current?.isMemberExpression?.()) {
+      current = current.get("object");
+    }
+    mark(written, current);
+    mark(escaped, current);
+  };
+
+  const markValueAlias = (path) => {
+    if (path?.isIdentifier?.()) mark(escaped, path);
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      const left = path.get("left");
+      const right = path.get("right");
+      if (left.isMemberExpression()) {
+        markMemberRoot(left);
+        markValueAlias(right);
+      } else if (left.isIdentifier()) {
+        markValueAlias(right);
+      }
+    },
+    UpdateExpression(path) {
+      if (path.get("argument").isMemberExpression()) markMemberRoot(path.get("argument"));
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete" && path.get("argument").isMemberExpression()) {
+        markMemberRoot(path.get("argument"));
+      }
+    },
+    VariableDeclarator(path) {
+      markValueAlias(path.get("init"));
+    },
+    ReturnStatement(path) {
+      markValueAlias(path.get("argument"));
+    },
+    CallExpression(path) {
+      for (const argument of path.get("arguments")) markValueAlias(argument);
+      scanReflectiveMutator(path, written);
+    },
+    NewExpression(path) {
+      for (const argument of path.get("arguments")) markValueAlias(argument);
+    },
+  });
+
+  return { written, escaped };
+}
+
+function scanReflectiveMutator(path, written) {
+  const callee = path.node.callee;
+  if (callee?.type !== "MemberExpression" || callee.computed) return;
+  if (callee.object?.type !== "Identifier" || callee.property?.type !== "Identifier") return;
+  if (path.scope.getBinding(callee.object.name)) return;
+
+  const mutators =
+    callee.object.name === "Object"
+      ? new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"])
+      : callee.object.name === "Reflect"
+        ? new Set(["set", "defineProperty", "setPrototypeOf"])
+        : null;
+  if (!mutators?.has(callee.property.name)) return;
+
+  const [target] = path.get("arguments");
+  if (target?.isIdentifier?.()) {
+    const binding = target.scope.getBinding(target.node.name);
+    if (binding) written.add(binding);
+  }
+}
