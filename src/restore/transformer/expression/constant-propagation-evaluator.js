@@ -4,6 +4,7 @@ import {
   isGlobalObjectAliasRisk,
   isPrototypeTainted,
 } from "../../../utils/globals.js";
+import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { applyBinaryOperator, applyUnaryOperator } from "./evaluator.js";
 import { toLiteralNode } from "./literal-node.js";
@@ -181,6 +182,7 @@ function evaluateNode(path, ctx) {
       if (path.node.argument) {
         processExpression(path.get("argument"), ctx);
       }
+
       // 挂起期间其他任务可能改写全局 / 可达绑定，恢复后不再沿用旧值
       markEffect(ctx);
       ctx.env.clear();
@@ -206,6 +208,7 @@ function evaluateNode(path, ctx) {
       if (path.node.options) {
         processExpression(path.get("options"), ctx);
       }
+
       markEffect(ctx);
 
       return UNKNOWN;
@@ -669,12 +672,26 @@ function evaluateAssignment(path, ctx) {
     ctx.unsafeWrite = true;
     processAssignmentTarget(left, ctx);
     processExpression(right, ctx);
+    // 解构赋值会写入模式中的绑定；目标不是 Identifier 时也必须让这些
+    // 绑定退出环境，否则后续读取会折成旧值。
+    invalidatePatternBindings(left, ctx);
     markEffect(ctx);
 
     return UNKNOWN;
   }
 
   const binding = path.scope.getBinding(node.left.name);
+
+  // 具名函数 / 类表达式的名字绑定不可变：非严格模式下写入被静默忽略，
+  // 严格模式下抛 TypeError。两种情况都不能把写入值当作后续读取的常量。
+  if (isImmutableExpressionNameBinding(binding)) {
+    processExpression(right, ctx);
+    ctx.env.delete(binding);
+    ctx.unsafeWrite = true;
+    markEffect(ctx);
+
+    return UNKNOWN;
+  }
 
   // let / const 初始化器内读写自身会抛 TDZ，不能删除该副作用
   if (ctx.tdz?.has(binding)) {
@@ -752,6 +769,15 @@ function evaluateUpdate(path, ctx) {
   const binding = path.scope.getBinding(argument.node.name);
 
   if (!binding || ctx.tdz?.has(binding)) {
+    markEffect(ctx);
+
+    return UNKNOWN;
+  }
+
+  // 不可变名字绑定的自增 / 自减同样不能当作有效写入。
+  if (isImmutableExpressionNameBinding(binding)) {
+    ctx.env.delete(binding);
+    ctx.unsafeWrite = true;
     markEffect(ctx);
 
     return UNKNOWN;
@@ -989,6 +1015,17 @@ function noteWrite(ctx, binding) {
 
   if (!binding || binding !== ctx.target) {
     ctx.externalEffects = true;
+  }
+}
+
+/** 解构写入会使模式中的所有绑定退出常量环境。 */
+function invalidatePatternBindings(patternPath, ctx) {
+  for (const name of Object.keys(t.getBindingIdentifiers(patternPath.node))) {
+    const binding = patternPath.scope.getBinding(name);
+
+    if (binding) {
+      ctx.env.delete(binding);
+    }
   }
 }
 

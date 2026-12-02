@@ -1,4 +1,5 @@
 import { collectGlobalTaint } from "../../../utils/globals.js";
+import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
@@ -421,6 +422,12 @@ function provesAssignment(context, readPath) {
   const binding = readPath.scope.getBinding(readPath.node.name);
 
   if (!binding || context.captured.has(binding)) {
+    return null;
+  }
+
+  // 具名函数 / 类表达式的名字绑定不可变：对它的写入不会改变读取值，
+  // “唯一赋值”证明不成立。
+  if (isImmutableExpressionNameBinding(binding)) {
     return null;
   }
 

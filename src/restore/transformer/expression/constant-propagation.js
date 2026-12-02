@@ -182,6 +182,7 @@ function processStatement(path, ctx) {
       if (path.node.argument) {
         processExpression(path.get("argument"), ctx);
       }
+
       return true;
     }
 
@@ -238,6 +239,7 @@ function processStatement(path, ctx) {
       if (path.node.declaration) {
         processStatement(path.get("declaration"), ctx);
       }
+
       return false;
     }
 
@@ -431,6 +433,13 @@ function processIf(path, ctx) {
 
 function processLoop(path, ctx) {
   const written = collectWrittenBindings(path);
+
+  // collectWrittenBindings 只遍历子孙节点，根节点的 for-in / for-of 左值
+  // 不在遍历结果里；必须单独登记，否则循环后的读取会沿用旧常量。
+  if (path.isForInStatement() || path.isForOfStatement()) {
+    addTargetBindings(path.get("left"), written);
+  }
+
   pruneBindings(ctx, written);
   clearCaptured(ctx);
 
