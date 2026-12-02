@@ -6,13 +6,15 @@
  * guest 代码，因此不存在 getter / Proxy 陷阱的执行风险。
  */
 
-const OMIT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
 /**
  * 解码 `__cj_serialize` 产生的标签树。
  *
  * 无法在宿主侧忠实表示的类型（guest 函数、accessor、被截断的节点）会
  * 退化成带 `$type` 的普通对象，保证调用方永远拿不到可执行引用。
+ *
+ * `__proto__` / `constructor` / `prototype` 等键通过
+ * `defineDataProperty()` 还原为**自有数据属性**，既不会被原型污染，
+ * 也不会在行为比较中被静默丢弃。
  *
  * @param {unknown} node
  * @returns {unknown}
@@ -127,7 +129,6 @@ function decodeObject(node) {
   for (const entry of entries) {
     if (!Array.isArray(entry) || entry.length < 2) continue;
     const key = String(entry[0]);
-    if (OMIT_KEYS.has(key)) continue;
     defineDataProperty(result, key, decodeValue(entry[1]));
   }
   if (node.truncated) defineDataProperty(result, "$truncated", true);
