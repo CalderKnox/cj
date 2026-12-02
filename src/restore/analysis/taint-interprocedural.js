@@ -3,7 +3,7 @@ import * as t from "@babel/types";
 import { createBindingTable, extractReferences } from "./references.js";
 import { reachableIds } from "./taint-findings.js";
 import { evalExpr } from "./taint-flow.js";
-import { emptyInfo, joinInfo, joinState } from "./taint-state.js";
+import { emptyInfo, joinInfo, joinState, overrideKey } from "./taint-state.js";
 
 /**
  * 过程间传播与动态作用域检测。
@@ -103,8 +103,14 @@ export function computeInterprocedural(callGraph, graph, records, mainCfg) {
     const callNodeId = resolveCallNodeId(edge, callsById, caller.refs);
     if (callNodeId == null) continue;
     const call = findCallReference(caller.refs, callNodeId, callsById.get(edge.callId)?.name);
-    const argumentPaths = call?.path?.get?.("arguments") ?? [];
     const params = callee.refs.entryDefs.filter((definition) => definition.defKind === "param");
+
+    // return 摘要与形参无关：零形参 callee 仍可能返回 source。必须在 params
+    // 早退之前记录 override，否则 `function g(){return document.cookie}` 永不传播。
+    if (callee.returnTaint && callee.returnTaint.sources.size > 0) {
+      const key = overrideKey(callerCfg, callNodeId);
+      overrides.set(key, joinInfo(overrides.get(key), callee.returnTaint));
+    }
     if (params.length === 0) continue;
 
     caller.ctx.currentNodeId = callNodeId;
@@ -112,7 +118,7 @@ export function computeInterprocedural(callGraph, graph, records, mainCfg) {
     const state = caller.outStates.get(callNodeId) ?? caller.inStates.get(callNodeId) ?? new Map();
     const paramState = new Map();
     for (const [index, parameter] of params.entries()) {
-      const argument = argumentPaths[index];
+      const argument = call?.path?.get?.("arguments")?.[index];
       const info = argument?.node
         ? evalExpr(
             argument.node.type === "SpreadElement" ? argument.get("argument") : argument,
@@ -123,10 +129,6 @@ export function computeInterprocedural(callGraph, graph, records, mainCfg) {
       if (info.sources.size > 0 || info.unknown) paramState.set(parameter.accessPath, info);
     }
     if (paramState.size > 0) seeds.set(calleeCfg, mergeStates(seeds.get(calleeCfg), paramState));
-
-    if (callee.returnTaint && callee.returnTaint.sources.size > 0) {
-      overrides.set(callNodeId, joinInfo(overrides.get(callNodeId), callee.returnTaint));
-    }
   }
 
   return { seeds, overrides };
@@ -182,7 +184,7 @@ export function computeReturnTaint(record) {
     if (target?.node) {
       info = joinInfo(
         info,
-        evalExpr(target, record.inStates.get(node.id) ?? new Map(), record.ctx),
+        evalExpr(target, new Map(record.inStates.get(node.id) ?? []), record.ctx),
       );
     }
   }

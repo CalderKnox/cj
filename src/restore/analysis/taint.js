@@ -55,6 +55,7 @@ export { createTaintSpec } from "./taint-spec.js";
  *   entryState?: Map<string, TaintInfo> | Record<string, TaintInfo>,
  *   callGraph?: object,
  *   maxIterations?: number,
+ *   maxInterproceduralRounds?: number,
  * }} [options]
  * @returns {{
  *   cfg: object,
@@ -96,6 +97,18 @@ export function analyzeTaint(cfg, options = {}) {
     limitations.push("interprocedural-disabled");
   } else {
     shared.interprocedural = true;
+    // 调用图不完整时污点结论不能声称完整；未解析调用可能携带敏感值。
+    if (options.callGraph.complete === false) {
+      complete = false;
+      limitations.push("callgraph-incomplete");
+    }
+    for (const limitation of options.callGraph.limitations ?? []) {
+      if (typeof limitation === "string") limitations.push(limitation);
+    }
+    if ((options.callGraph.unresolvedCalls ?? []).length > 0) {
+      complete = false;
+      limitations.push("unresolved-calls");
+    }
     for (const extra of graph.cfgs) {
       if (records.has(extra)) continue;
       const refs = resolveReferences(extra, null);
@@ -105,8 +118,24 @@ export function analyzeTaint(cfg, options = {}) {
       complete = false;
       limitations.push("interprocedural-incomplete");
     } else {
-      const flow = computeInterprocedural(options.callGraph, graph, records, cfg);
-      if (flow.seeds.size > 0 || flow.overrides.size > 0) {
+      // 迭代到过程间摘要稳定：调用链 / 递归可能让“实参 → 形参”或
+      // “return 摘要 → 调用结果”多轮才传播到位。轮数有界，超限即失败关闭。
+      const maxRounds = options.maxInterproceduralRounds ?? 3;
+      let signature = null;
+      let stable = false;
+      for (let round = 0; round < maxRounds; round++) {
+        const flow = computeInterprocedural(options.callGraph, graph, records, cfg);
+        if (flow.seeds.size === 0 && flow.overrides.size === 0) {
+          stable = true;
+          break;
+        }
+        const nextSignature = interproceduralSignature(flow);
+        if (nextSignature === signature) {
+          stable = true;
+          break;
+        }
+        signature = nextSignature;
+
         shared.callOverrides = flow.overrides;
         const next = new Map();
         for (const [target, record] of records) {
@@ -115,6 +144,10 @@ export function analyzeTaint(cfg, options = {}) {
         }
         records = next;
         mainRecord = records.get(cfg);
+      }
+      if (!stable) {
+        complete = false;
+        limitations.push("interprocedural-budget-exceeded");
       }
     }
   }
@@ -211,4 +244,32 @@ function analyzeOne(cfg, refs, shared, entryState, limits) {
   collectFindings(cfg, refs, record.ctx, record, findings);
   record.findings = [...findings.values()];
   return record;
+}
+
+/** 过程间摘要的稳定签名，用于判断不动点是否已收敛。 */
+function interproceduralSignature(flow) {
+  const seeds = [];
+  for (const [target, state] of flow.seeds) {
+    const cfgId = target?.id ?? -1;
+    const entries = [...state.entries()].sort((left, right) => compareText(left[0], right[0]));
+    for (const [accessPath, info] of entries) {
+      seeds.push(`${cfgId}|${accessPath}|${infoSignature(info)}`);
+    }
+  }
+  const overrides = [...flow.overrides.entries()]
+    .map(([nodeId, info]) => `${nodeId}|${infoSignature(info)}`)
+    .sort(compareText);
+  return `${seeds.sort(compareText).join(";")}#${overrides.join(";")}`;
+}
+
+function infoSignature(info) {
+  const provenance = info.provenance
+    .map((entry) => `${entry.nodeId}:${entry.accessPath}:${entry.kind}`)
+    .join(">");
+  return [
+    [...info.sources].sort(compareText).join(","),
+    info.unknown ? 1 : 0,
+    info.sanitized ? 1 : 0,
+    provenance,
+  ].join("|");
 }

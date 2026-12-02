@@ -26,6 +26,11 @@ export function isCleanInfo(info) {
   return info.sources.size === 0 && !info.unknown && !info.sanitized;
 }
 
+/** 过程间 override 的身份：CFG id + 调用点节点 id，跨 CFG 不碰撞。 */
+export function overrideKey(cfg, nodeId) {
+  return `${cfg?.id ?? -1}:${nodeId}`;
+}
+
 /** 深拷贝污点值（Set / provenance 数组均复制）。 */
 export function cloneInfo(info) {
   return {

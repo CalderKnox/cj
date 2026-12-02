@@ -47,7 +47,8 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
 
     ctx.currentNodeId = call.nodeId;
     ctx.currentLoc = call.loc;
-    const state = solved.inStates.get(call.nodeId) ?? new Map();
+    // 求值实参可能包含赋值副作用；报告阶段不得修改已收敛状态。
+    const state = new Map(solved.inStates.get(call.nodeId) ?? []);
     const argumentPaths = call.path.get("arguments") ?? [];
     const indices = SINK_ARGUMENTS.get(sinkPattern) ?? argumentPaths.map((_, index) => index);
     for (const index of indices) {
@@ -75,7 +76,7 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
 
     ctx.currentNodeId = write.nodeId;
     ctx.currentLoc = write.loc;
-    const state = solved.inStates.get(write.nodeId) ?? new Map();
+    const state = new Map(solved.inStates.get(write.nodeId) ?? []);
     const info = evalExpr(parent.get("right"), state, ctx);
     emitFindings(info, pattern, write.nodeId, write.loc, 0, ctx, out);
   }
