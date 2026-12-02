@@ -9,6 +9,10 @@
 去混淆路径需要显式 `--deobfuscate`。所有变换都带有作用域、Binding、
 directive prologue、原型链与完成值（completion value）等安全约束。
 
+> 本文档只负责用户可见能力、CLI 用法、各 pass 的安全边界与已知限制。代理 / 开发者工作流、
+> 架构分层、不变量与 V&V 操作说明见 [AGENTS.md](AGENTS.md)；代码验证过的语义模型见
+> [ontology/README.md](ontology/README.md)。
+
 ## 使用
 
 ```bash

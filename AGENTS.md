@@ -2,17 +2,80 @@
 
 ## What this repository is
 
-`cj` is a pure-ESM JavaScript (Node, Babel 8) deobfuscator with three increasingly strict modes:
+`cj` is a pure-ESM JavaScript (Node, Babel 8) deobfuscator with one fast unverified path and
+three fail-closed modes of increasing strictness:
 
-1. **deobfuscate** (default) — iterative Babel passes that simplify expressions, literals,
-   lookup tables, inlining, statement sugar and switch dispatchers;
+1. **deobfuscate** (`--deobfuscate`) — fast, unverified Babel passes that simplify expressions,
+   literals, lookup tables, inlining, statement sugar and switch dispatchers;
 2. **rebuild** (`--rebuild`) — side-effect-free whole-program fixed-point rebuild with
    structural deletions, static contracts, proofs and fail-closed audit;
 3. **restore** (`--restore`) — rebuild plus closed-runtime behavioral equivalence
-   verification (quickjs, fixed seed/clock, replay + state fingerprints).
+   verification;
+4. **clean** (default) — rebuild + closed-runtime equivalence (quickjs, fixed seed/clock,
+   replay + state fingerprints) + output lint, fail-closed.
+
+`--analyze` is a read-only JSON analysis mode, not a transformation mode.
 
 There is no build step and no TypeScript. `src/cli.js` is the executable (`cj`); the library
 entry is `src/index.js`.
+
+This file is the agent/developer operating manual. User-facing capabilities, the CLI option
+reference and pass-by-pass safety boundaries live in [README.md](README.md); do not duplicate
+them here. The code-verified semantic model lives in [ontology/README.md](ontology/README.md).
+
+### Documentation ownership
+
+| Area                                                                        | Canonical document                       | Owns                                       | Does not own                                |
+| --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| Product capabilities, CLI usage, pass safety boundaries, known limitations  | [README.md](README.md)                   | user-facing behavior and examples          | agent workflow, ontology                    |
+| Agent workflow, architecture, layering, invariants, V&V, definition of done | this file                                | how to change and verify the repo          | CLI option reference, pass-by-pass examples |
+| Code-verified semantic facts and constraints                                | [ontology/README.md](ontology/README.md) | modules, passes, guards, lanes, invariants | tutorials, full source                      |
+| Specs and proof obligations                                                 | [docs/](docs/)                           | SDD contracts and threat models            | quick start                                 |
+
+### Where to look
+
+| Task                                   | Read first                                                                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Understand CLI behavior or pass safety | [README.md](README.md)                                                                                                                   |
+| Change/add a transform pass            | Architecture, Layering rules, then query the ontology                                                                                    |
+| Touch engine/runtime                   | [src/engine/README.md](src/engine/README.md), [docs/engine-verification.md](docs/engine-verification.md)                                 |
+| Change rebuild/restore/clean           | [docs/bundle-rebuild.md](docs/bundle-rebuild.md), [docs/restore-spec.md](docs/restore-spec.md), [docs/clean-spec.md](docs/clean-spec.md) |
+| Add/change an analysis layer           | [docs/program-analysis.md](docs/program-analysis.md), [src/restore/analysis/README.md](src/restore/analysis/README.md)                   |
+| Add/change a V&V lane                  | [docs/verification-validation.md](docs/verification-validation.md), `tests/vv/config.json`                                               |
+| Ask what depends on what               | Query the ontology first (below)                                                                                                         |
+
+## Semantic knowledge base (ontology)
+
+`ontology/` is the project's code-verified semantic model. Treat it as the first stop for
+architecture questions, not as generated documentation to ignore.
+
+- `ontology/schema/cj-ontology.ttl` — OWL classes/properties for modules, layers, interfaces,
+  transform passes, guards, analysis layers, effect categories, runtimes, V&V stages/lanes,
+  invariants and status values.
+- `ontology/facts/cj-facts.ttl` — individuals verified against source files; every fact carries
+  `cj:sourceFile` (repo-relative) and at least one `rdfs:label` / `rdfs:comment`.
+- `ontology/shapes/cj-shapes.ttl` — SHACL constraints for evidence binding, module/interface
+  shape, structural-pass guards, stage ordering and layering rules.
+- `ontology/shapes/cj-invariants.sparql` — ASK invariants that SHACL Core cannot express
+  (effect-rank uniqueness, only `none` deletable, forbidden dependency edges, V&V chain,
+  source binding, lane counts).
+
+Before implementing or reviewing a change that touches architecture, transform passes,
+analysis layers, public interfaces, engine/runtime or V&V, query the ontology first:
+
+1. Load the combined graph because `onto_load` replaces the active store:
+   `cat ontology/schema/*.ttl ontology/facts/*.ttl ontology/shapes/*.ttl > "$TMPDIR/cj-ontology-all.ttl"`,
+   then `onto_load` that file.
+2. Use `onto_query` for module dependencies, pass → guard → effect, V&V lane counts,
+   invariant evidence and public API arity.
+3. Use `onto_shacl` with `ontology/shapes/cj-shapes.ttl`, and run the ASK queries in
+   `ontology/shapes/cj-invariants.sparql`; both must pass (`conforms: true`, each ASK `true`).
+4. Do not copy full source into the graph. Add only facts you verified, each bound to a
+   repo-relative `cj:sourceFile`; do not infer or invent business rules.
+5. After a code change that adds/removes a module, pass, guard, analysis layer, V&V lane,
+   status, invariant or public export, update `ontology/facts/cj-facts.ttl` (and schema/shapes
+   if the vocabulary changed) in the same change. Re-run `onto_validate`, `onto_lint`,
+   `onto_shacl` and the ASK invariants.
 
 ## Commands
 
@@ -37,11 +100,15 @@ pnpm oxfmt src tests README.md docs package.json   # format (no config, defaults
 pnpm oxlint -f agent src tests                    # lint
 ```
 
-`pnpm vv` is the repository-level definition of done. It runs the 11 static checks
-(format/lint/types/syntax/static/dead-code/duplicate/complexity/code-smell/api-compat/
-documentation), the Vitest suite, 8 verification lanes, evaluation, confirmation and
-acceptance. Evidence is written under `.vv/reports/<run-id>/`; `accept` fails if an upstream
+`pnpm vv` is the repository-level definition of done. It runs the detection stage (12 static
+checks: format/lint/output-lint/types/syntax/static/dead-code/duplicate/complexity/
+code-smell/api-compat/documentation), the Vitest suite, 8 validate lanes, evaluation,
+confirmation and acceptance. Evidence is written under `.vv/reports/<run-id>/`; `accept` fails if an upstream
 stage is missing or evidence was tampered with.
+
+A code change is not complete until `pnpm vv` passes and any ontology facts affected by the
+change are updated and re-validated (see below). Refresh V&V baselines only for intentional
+output changes.
 
 CLI modes:
 
@@ -53,37 +120,6 @@ node src/cli.js input.js --rebuild --audit rebuild.audit.json
 node src/cli.js input.js --restore --replays 2 --audit restore.audit.json
 node src/cli.js input.js --clean --audit clean.audit.json   # strict + verify + replays >= 2, enforced
 node src/cli.js input.js --analyze [--analyses dataflow,taint]  # read-only JSON model report
-```
-
-## Architecture
-
-```
-src/
-  cli.js                    # argument parsing + IO; no transform logic
-  index.js                  # public barrel
-  utils/                    # shared layer
-    deobfuscate.js          # buildPlugins / runPipeline / sync + async APIs
-    babel.js                # transform/generate wrappers
-    globals.js              # global taint, direct eval / with detection
-    quickjs-wasi.js         # WASM loader + low-level QuickJS VM
-  engine/                   # execution runtime (no Babel passes)
-    sandbox.js              # createSandbox(): driver + shim environment
-    runtime/                # quickjs (strong isolation, default) and vm (weak isolation)
-    shim/                   # browser-shaped environment injected into the guest
-    closed.js               # closed runtime: fixed seed + virtual clock + fingerprint
-    snapshot.js             # post-execution observable state
-    describe.js             # stable value serialization for fingerprints
-    equivalence.js          # replayProgram / verifyEquivalence
-    quickjs-sandbox.js      # restricted decoder executor (async prepare + sync evaluate)
-    verify/                 # adversarial probes
-  restore/                  # restore platform
-    analysis/effect-model.js # MECE effect classification + purity
-    model/contract.js        # directives / module linkage / program bindings contract
-    transformer/             # ONLY transform categories and their pass-internal helpers
-      expression/ statement/ declaration/ control-flow/ inline/ reference/
-    rebuild.js               # fixed-point rebuild + audit
-    restore.js               # rebuild + closed-runtime equivalence orchestrator
-    clean.js                 # one-stop fail-closed cleaner (strict + verify + replays >= 2 enforced)
 ```
 
 ### Layering rules
@@ -161,9 +197,16 @@ sandbox path allows more rounds.
 
 ## Further reading
 
-- `README.md` — capabilities, CLI options, pass safety boundaries.
+Canonical ownership is defined in [Documentation ownership](#documentation-ownership);
+this list is only a routing table.
+
+- [README.md](README.md) — user-facing capabilities, CLI options, pass safety boundaries.
+- [ontology/README.md](ontology/README.md) — semantic model layout, validation and query workflow.
 - `src/engine/README.md` — isolation model, shim architecture, detection gaps.
+- `src/restore/analysis/README.md` — MECE analysis layers, conventions and boundaries.
 - `docs/bundle-rebuild.md` — effect taxonomy, guards, z3 laws, audit schema.
 - `docs/restore-spec.md` — SDD spec and acceptance criteria for closed-runtime restore.
+- `docs/clean-spec.md` — one-stop clean requirements, BDD scenarios and failure semantics.
+- `docs/program-analysis.md` — analysis report contract and budgets.
 - `docs/verification-validation.md` — six-stage V&V contract and evidence format.
 - `docs/engine-verification.md` — engine proof obligations and threat model.
