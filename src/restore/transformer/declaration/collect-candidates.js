@@ -1,7 +1,7 @@
 import * as t from "@babel/types";
 
 import { flattenSequenceExpression } from "../expression/index.js";
-import { getVarScope } from "../../utils/scope.js";
+import { getVarScope } from "../../../utils/scope.js";
 
 /**
  * 收集一轮声明合并需要的两类信息：

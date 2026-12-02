@@ -1,7 +1,7 @@
-import { toLiteralNode } from "../expression/literal-node.js";
+import { toLiteralNode } from "./literal-node.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalTaint } from "../../utils/globals.js";
-import { analyzeSandboxCall } from "./call-eligibility.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
+import { analyzeSandboxCall } from "./decoder-eligibility.js";
 
 /**
  * 在 QuickJS 沙箱中执行“纯函数 + 常量实参”的解码调用。
@@ -27,18 +27,7 @@ export function executeDecoderCalls(sandbox, options = {}) {
     visitor: {
       Program: {
         exit(programPath) {
-          const taint = collectGlobalTaint(programPath);
-          if (taint.hasDirectEval) return;
-
-          const candidates = [];
-
-          programPath.traverse({
-            CallExpression(callPath) {
-              const candidate = analyzeSandboxCall(callPath, taint, maxSourceLength);
-              if (candidate) candidates.push(candidate);
-            },
-          });
-
+          const candidates = collectSandboxCandidates(programPath, maxSourceLength);
           const cache = new Map();
 
           for (const { callPath, source } of candidates) {
@@ -62,4 +51,31 @@ export function executeDecoderCalls(sandbox, options = {}) {
       },
     },
   };
+}
+
+/**
+ * 收集当前 AST 中所有可交给沙箱执行的调用。
+ *
+ * 异步编排层（`deobfuscateAsync`）会在同步 Babel pass 之前先用它做一次
+ * 预扫描，把候选源码交给 `sandbox.prepare()`；真正的 pass 再用同一组
+ * 判定逻辑读取预计算结果。
+ *
+ * @param {import("@babel/traverse").NodePath} programPath
+ * @param {number} maxSourceLength
+ * @returns {Array<{ callPath: import("@babel/traverse").NodePath, source: string }>}
+ */
+export function collectSandboxCandidates(programPath, maxSourceLength) {
+  const taint = collectGlobalTaint(programPath);
+  if (taint.hasDirectEval) return [];
+
+  const candidates = [];
+
+  programPath.traverse({
+    CallExpression(callPath) {
+      const candidate = analyzeSandboxCall(callPath, taint, maxSourceLength);
+      if (candidate) candidates.push(candidate);
+    },
+  });
+
+  return candidates;
 }

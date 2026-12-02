@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint, isUnshadowedGlobal } from "../../utils/globals.js";
+import { collectGlobalTaint, isUnshadowedGlobal } from "../../../utils/globals.js";
 import { evaluateConstant } from "./evaluator.js";
 
 const VALID_FLAGS = /^[dgimsuvy]*$/;

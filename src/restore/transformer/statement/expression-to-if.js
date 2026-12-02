@@ -1,7 +1,8 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../utils/globals.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
 import { flattenSequenceExpression } from "../expression/index.js";
+import { isProgramCompletionPosition } from "./completion-value.js";
 import { isInDirectivePrologue } from "./directive.js";
 import { replaceStatementWithStatements } from "./statement.js";
 
@@ -28,6 +29,9 @@ import { replaceStatementWithStatements } from "./statement.js";
  * 安全边界：
  * - 存在直接 eval 时整体跳过：eval 会读取表达式语句的 completion value，
  *   而 `if` 的 completion value 与原逻辑表达式不同；
+ * - 脚本完成值位置（Program 最后一条语句链）的最后一个元素保持原样：
+ *   `a && b()` 的完成值是 `a` 或 `b()`，`if (a) b();` 则是 undefined；
+ *   逗号表达式前面的元素仍可安全语句化；
  * - 逗号表达式拆成多条语句时，若第一条是字符串字面量且位于 directive
  *   prologue，则跳过，避免把它变成真正的 directive；
  * - `??` 不转换：`document.all` 这类 IsHTMLDDA 对象满足 `x == null` 却
@@ -78,8 +82,16 @@ function buildStatements(stmtPath) {
     return null;
   }
 
+  // 脚本完成值可被宿主观察：`a && b()` 的完成值是 a 或 b()，而
+  // `if (a) b()` 是 undefined。只保护可能构成完成值的**最后一个元素**；
+  // 逗号表达式前面的元素仍可安全语句化。
+  const completionSensitive = isProgramCompletionPosition(stmtPath);
+
   let changed = false;
-  const statements = elements.map((element) => {
+  const statements = elements.map((element, index) => {
+    if (completionSensitive && index === elements.length - 1) {
+      return t.expressionStatement(element);
+    }
     const statement = expressionToStatement(element);
     if (statement) {
       changed = true;

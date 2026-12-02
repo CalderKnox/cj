@@ -34,6 +34,78 @@ const UNARY_OPERATORS = new Set(["+", "-", "~", "!", "void", "typeof"]);
  *
  * 求值失败时返回 `{ ok: false }`，调用方保持原表达式不变。
  */
+/**
+ * 应用一元运算符。调用方必须保证该运算符受支持。
+ *
+ * 抽出来供“局部常量传播”复用，避免两套运算符语义漂移。
+ */
+export function applyUnaryOperator(operator, value) {
+  switch (operator) {
+    case "+":
+      return +value;
+    case "-":
+      return -value;
+    case "~":
+      return ~value;
+    case "!":
+      return !value;
+    case "void":
+      return undefined;
+    case "typeof":
+      return typeof value;
+    default:
+      throw new Error(`unsupported unary operator: ${operator}`);
+  }
+}
+
+/** 应用二元运算符。调用方必须保证该运算符受支持。 */
+export function applyBinaryOperator(operator, left, right) {
+  switch (operator) {
+    case "+":
+      return left + right;
+    case "-":
+      return left - right;
+    case "*":
+      return left * right;
+    case "/":
+      return left / right;
+    case "%":
+      return left % right;
+    case "**":
+      return left ** right;
+    case "<<":
+      return left << right;
+    case ">>":
+      return left >> right;
+    case ">>>":
+      return left >>> right;
+    case "&":
+      return left & right;
+    case "|":
+      return left | right;
+    case "^":
+      return left ^ right;
+    case "<":
+      return left < right;
+    case "<=":
+      return left <= right;
+    case ">":
+      return left > right;
+    case ">=":
+      return left >= right;
+    case "==":
+      return left == right;
+    case "!=":
+      return left != right;
+    case "===":
+      return left === right;
+    case "!==":
+      return left !== right;
+    default:
+      throw new Error(`unsupported binary operator: ${operator}`);
+  }
+}
+
 export function evaluateConstant(node) {
   try {
     return { ok: true, value: evaluate(node) };
@@ -92,21 +164,7 @@ function evaluateUnary(node) {
   }
 
   const value = evaluate(node.argument);
-
-  switch (node.operator) {
-    case "+":
-      return +value;
-    case "-":
-      return -value;
-    case "~":
-      return ~value;
-    case "!":
-      return !value;
-    case "void":
-      return undefined;
-    default:
-      return typeof value;
-  }
+  return applyUnaryOperator(node.operator, value);
 }
 
 function evaluateBinary(node) {
@@ -116,49 +174,7 @@ function evaluateBinary(node) {
 
   const left = evaluate(node.left);
   const right = evaluate(node.right);
-
-  switch (node.operator) {
-    case "+":
-      return left + right;
-    case "-":
-      return left - right;
-    case "*":
-      return left * right;
-    case "/":
-      return left / right;
-    case "%":
-      return left % right;
-    case "**":
-      return left ** right;
-    case "<<":
-      return left << right;
-    case ">>":
-      return left >> right;
-    case ">>>":
-      return left >>> right;
-    case "&":
-      return left & right;
-    case "|":
-      return left | right;
-    case "^":
-      return left ^ right;
-    case "<":
-      return left < right;
-    case "<=":
-      return left <= right;
-    case ">":
-      return left > right;
-    case ">=":
-      return left >= right;
-    case "==":
-      return left == right;
-    case "!=":
-      return left != right;
-    case "===":
-      return left === right;
-    default:
-      return left !== right;
-  }
+  return applyBinaryOperator(node.operator, left, right);
 }
 
 function evaluateLogical(node) {

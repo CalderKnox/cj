@@ -2,8 +2,9 @@ import * as t from "@babel/types";
 
 import { flattenSequenceExpression, isSimpleAssignmentTo } from "../expression/index.js";
 import { replaceStatementWithStatements } from "../statement/index.js";
-import { isAlive } from "../../utils/path.js";
-import { isSameBinding } from "../../utils/scope.js";
+import { isProgramCompletionPosition } from "../statement/completion-value.js";
+import { isAlive } from "../../../utils/path.js";
+import { isSameBinding } from "../../../utils/scope.js";
 
 /**
  * 情况 2：赋值在函数内的其他语句里（var 专用）。
@@ -47,6 +48,10 @@ export function tryMoveDeclarationToAssignment(declPath, index, name, binding, c
   ]);
 
   const after = elements.slice(elementIndex + 1).map((element) => t.expressionStatement(element));
+
+  // 若赋值是这条语句的最后一个值，且语句处于脚本完成值位置，把它改成
+  // `var x = ...` 会把可观察的完成值变成 undefined。
+  if (after.length === 0 && isProgramCompletionPosition(stmtPath)) return false;
 
   replaceStatementWithStatements(stmtPath, [...before, varDeclaration, ...after]);
 

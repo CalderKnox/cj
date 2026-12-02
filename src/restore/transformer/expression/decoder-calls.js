@@ -1,7 +1,7 @@
 import * as t from "@babel/types";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectGlobalTaint, isUnshadowedGlobal } from "../../utils/globals.js";
+import { collectGlobalTaint, isUnshadowedGlobal } from "../../../utils/globals.js";
 import { evaluateConstant } from "./evaluator.js";
 
 const STRING_DECODERS = new Set(["atob", "unescape", "decodeURI", "decodeURIComponent"]);

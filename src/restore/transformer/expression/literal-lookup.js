@@ -14,13 +14,17 @@ const PATTERN_TYPES = new Set([
 export function isReadUse(memberPath) {
   // 解构赋值目标里也可能出现 MemberExpression，例如 `[arr[0]] = x`
   let ancestor = memberPath.parentPath;
-  while (ancestor && !ancestor.isStatement()) {
+  while (ancestor) {
+    // 之前的 pass 可能移除 / 替换节点，留下 node 为 null 的路径；
+    // 这种状态无法证明读取安全，按“非纯读取”处理。
+    if (!ancestor.node) return false;
     if (PATTERN_TYPES.has(ancestor.node.type)) return false;
+    if (ancestor.isStatement()) break;
     ancestor = ancestor.parentPath;
   }
 
   const parent = memberPath.parentPath;
-  if (!parent) return true;
+  if (!parent || !parent.node) return false;
 
   if (parent.isAssignmentExpression() && parent.node.left === memberPath.node) {
     return false;
@@ -68,6 +72,11 @@ export function resolveArrayLiteralProperty(arrayNode, key) {
   const elements = arrayNode.elements;
 
   if (elements.some((element) => t.isSpreadElement(element))) return null;
+  // 数组字面量会求值全部元素。只有每个非空洞元素都是自包含常量时，
+  // 替换成员读取才不丢失副作用（例如 `[n++].length` 不能折叠成 1）。
+  if (!elements.every((element) => element == null || resolveConstantNode(element) != null)) {
+    return null;
+  }
 
   if (key === "length") return t.numericLiteral(elements.length);
 
@@ -75,7 +84,7 @@ export function resolveArrayLiteralProperty(arrayNode, key) {
   if (index == null || index >= elements.length) return null;
 
   const element = elements[index];
-  if (element == null || t.isSpreadElement(element)) return null;
+  if (element == null) return null;
 
   return resolveConstantNode(element);
 }

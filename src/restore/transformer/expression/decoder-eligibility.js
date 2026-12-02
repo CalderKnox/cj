@@ -2,8 +2,8 @@ import { isBindingInitializedBefore } from "../inline/binding-initialization.js"
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import { resolveInlineFunction } from "../inline/resolve-function.js";
 import { isInsideWith } from "../inline/with-scope.js";
-import { isSandboxSafeFunction } from "./function-safety.js";
-import { buildSandboxSource } from "./sandbox-source.js";
+import { isSandboxSafeFunction } from "./decoder-safety.js";
+import { buildSandboxSource } from "./decoder-source.js";
 
 /**
  * 判断一个 CallExpression 是否可以交给沙箱执行；可以则返回

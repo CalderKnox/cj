@@ -1,20 +1,20 @@
 import * as t from "@babel/types";
 
-import { isSafeCallee } from "./check-callee.js";
-import { isSafeMember } from "./check-member.js";
-import { isSafeReference } from "./check-reference.js";
-import { isSafeWriteTarget } from "./check-write-target.js";
-import { MAX_FUNCTION_NODES } from "./safety-constants.js";
+import { isSafeCallee } from "./decoder-check-callee.js";
+import { isSafeMember } from "./decoder-check-member.js";
+import { isSafeReference } from "./decoder-check-reference.js";
+import { isSafeWriteTarget } from "./decoder-check-write-target.js";
+import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
 
 /**
  * 沙箱执行只接受“自包含 + 纯”的候选函数。
  *
  * 本文件只负责遍历与门禁编排，具体判断拆在：
- * - `check-reference.js`：自由标识符；
- * - `check-member.js`：成员访问 / 原型污染 / 逃逸入口；
- * - `check-write-target.js`：赋值 / update / delete 目标；
- * - `check-callee.js`：调用目标；
- * - `safety-constants.js`：白名单与常量。
+ * - `decoder-check-reference.js`：自由标识符；
+ * - `decoder-check-member.js`：成员访问 / 原型污染 / 逃逸入口；
+ * - `decoder-check-write-target.js`：赋值 / update / delete 目标；
+ * - `decoder-check-callee.js`：调用目标；
+ * - `decoder-safety-constants.js`：白名单与常量。
  *
  * @param {import("@babel/traverse").NodePath} functionPath
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint

@@ -1,8 +1,8 @@
 import * as t from "@babel/types";
 
 import { removeStatementOrEmpty } from "../statement/index.js";
-import { isAlive } from "../../utils/path.js";
-import { getVarScope } from "../../utils/scope.js";
+import { isAlive } from "../../../utils/path.js";
+import { getVarScope } from "../../../utils/scope.js";
 import { tryFoldAdjacentStatement } from "./fold-adjacent.js";
 import { tryMoveDeclarationToAssignment } from "./move-to-assignment.js";
 

@@ -19,7 +19,9 @@ export function toLiteralNode(value) {
       return t.booleanLiteral(value);
 
     case "bigint":
-      return t.bigIntLiteral(value);
+      // 负数 BigInt 不能直接塞进 BigIntLiteral：生成器会输出 `-1n`，它作为
+      // `**` 左操作数时非法。拆成 UnaryExpression 让生成器按优先级补括号。
+      return value < 0n ? t.unaryExpression("-", t.bigIntLiteral(-value)) : t.bigIntLiteral(value);
 
     case "number":
       if (!Number.isFinite(value) || Object.is(value, -0)) return null;

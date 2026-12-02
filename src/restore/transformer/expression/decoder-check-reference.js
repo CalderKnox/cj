@@ -1,5 +1,5 @@
-import { isScopeInside } from "../../utils/scope.js";
-import { SAFE_GLOBALS } from "./safety-constants.js";
+import { isScopeInside } from "../../../utils/scope.js";
+import { SAFE_GLOBALS } from "./decoder-safety-constants.js";
 
 /**
  * 自由标识符是否安全：

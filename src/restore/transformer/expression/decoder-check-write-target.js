@@ -1,6 +1,6 @@
-import { isScopeInside } from "../../utils/scope.js";
-import { getMemberChain } from "./member-chain.js";
-import { FORBIDDEN_MEMBER_NAMES } from "./safety-constants.js";
+import { isScopeInside } from "../../../utils/scope.js";
+import { getMemberChain } from "./decoder-member-chain.js";
+import { FORBIDDEN_MEMBER_NAMES } from "./decoder-safety-constants.js";
 
 /**
  * 赋值 / update / delete 目标是否只影响候选函数内部状态。

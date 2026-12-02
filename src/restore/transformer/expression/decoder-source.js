@@ -1,4 +1,4 @@
-import { generate } from "../../utils/babel.js";
+import { generate } from "../../../utils/babel.js";
 
 /**
  * 把候选函数 + 常量实参拼成独立、可在沙箱中执行的源码。

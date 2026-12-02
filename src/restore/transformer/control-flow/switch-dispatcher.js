@@ -1,5 +1,5 @@
 import { replaceStatementWithStatements } from "../statement/statement.js";
-import { collectGlobalTaint } from "../../utils/globals.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
 import { analyzeDispatcher } from "./analyze-dispatcher.js";
 
 /**

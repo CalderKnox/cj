@@ -1,4 +1,4 @@
-import { isAlive } from "../../utils/path.js";
+import { isAlive } from "../../../utils/path.js";
 import { collectCandidates } from "./collect-candidates.js";
 import { processDeclaration } from "./process-declaration.js";
 

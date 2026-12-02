@@ -36,6 +36,10 @@ function fold(path) {
   // `void 0` 本身已经是安全表示；继续折叠会导致无限替换
   if (t.isUnaryExpression(node) && node.operator === "void") return;
 
+  // tagged template 的 quasi 必须保持 TemplateLiteral；把它折成字符串会
+  // 破坏 AST，也会改变 tag 函数收到的原始模板对象。
+  if (t.isTemplateLiteral(node) && path.parentPath?.isTaggedTemplateExpression()) return;
+
   if (t.isLogicalExpression(node) && foldShortCircuit(path)) return;
 
   const result = evaluateConstant(node);
@@ -111,6 +115,16 @@ function isCanonicalLiteralOf(node, value) {
   ) {
     const numeric = node.operator === "-" ? -node.argument.value : +node.argument.value;
     return typeof value === "number" && Object.is(numeric, value);
+  }
+  if (
+    t.isUnaryExpression(node) &&
+    (node.operator === "-" || node.operator === "+") &&
+    t.isBigIntLiteral(node.argument)
+  ) {
+    // BigIntLiteral.value 是字符串，不能先转 Number（会丢精度）。
+    const magnitude = BigInt(node.argument.value);
+    const numeric = node.operator === "-" ? -magnitude : magnitude;
+    return typeof value === "bigint" && numeric === value;
   }
   return false;
 }

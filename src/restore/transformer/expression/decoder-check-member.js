@@ -1,6 +1,7 @@
-import { isScopeInside } from "../../utils/scope.js";
-import { getMemberChain } from "./member-chain.js";
-import { FORBIDDEN_MEMBER_NAMES, SAFE_GLOBAL_OBJECTS } from "./safety-constants.js";
+import { isPrototypeTainted } from "../../../utils/globals.js";
+import { isScopeInside } from "../../../utils/scope.js";
+import { getMemberChain } from "./decoder-member-chain.js";
+import { FORBIDDEN_MEMBER_NAMES, SAFE_GLOBAL_OBJECTS } from "./decoder-safety-constants.js";
 
 /**
  * 成员访问是否安全：
@@ -26,7 +27,7 @@ export function isSafeMember(path, functionScope, taint) {
 
     if (binding) {
       if (!isScopeInside(binding.scope, functionScope)) return false;
-      return !chain.names.some((member) => taint.prototypeTainted.has(member));
+      return !chain.names.some((member) => isPrototypeTainted(taint, member));
     }
 
     if (!SAFE_GLOBAL_OBJECTS.has(name) || taint.tainted.has(name)) return false;
@@ -37,5 +38,5 @@ export function isSafeMember(path, functionScope, taint) {
   }
 
   // 字面量 / new 表达式等本地值：只关心里原型方法污染
-  return !chain.names.some((member) => taint.prototypeTainted.has(member));
+  return !chain.names.some((member) => isPrototypeTainted(taint, member));
 }

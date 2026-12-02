@@ -6,7 +6,8 @@ import {
   isStaticInitializer,
 } from "../expression/index.js";
 import { getNextStatementSibling, isStatementListParent } from "../statement/index.js";
-import { collectPatternNames, isSameBinding } from "../../utils/scope.js";
+import { isProgramCompletionPosition } from "../statement/completion-value.js";
+import { collectPatternNames, isSameBinding } from "../../../utils/scope.js";
 
 /**
  * 情况 1：声明语句的下一条语句就是赋值。
@@ -33,6 +34,10 @@ export function tryFoldAdjacentStatement(declPath, hostPath, index, name, bindin
   const first = elements[0];
 
   if (!isSimpleAssignmentTo(first, name)) return false;
+
+  // 最后一条表达式语句可能构成脚本完成值；把它并入声明会把它变成空值。
+  const rest = elements.slice(1);
+  if (rest.length === 0 && isProgramCompletionPosition(next)) return false;
 
   // 同名不代表同一个变量：必须解析到同一个 Binding
   if (!isSameBinding(next.scope, name, binding)) return false;
@@ -65,7 +70,6 @@ export function tryFoldAdjacentStatement(declPath, hostPath, index, name, bindin
   // 执行合并
   declarators[index].init = first.right;
 
-  const rest = elements.slice(1);
   if (rest.length === 0) {
     next.remove();
   } else {
