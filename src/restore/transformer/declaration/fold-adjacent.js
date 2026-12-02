@@ -3,7 +3,7 @@ import * as t from "@babel/types";
 import { collectPatternNames, isSameBinding } from "../../../utils/scope.js";
 import {
   flattenSequenceExpression,
-  isSimpleAssignmentTo,
+  isUnchainedAssignmentTo,
   isStaticInitializer,
 } from "../expression/index.js";
 import { isProgramCompletionPosition } from "../statement/completion-value.js";
@@ -45,7 +45,7 @@ export function tryFoldAdjacentStatement(
   const elements = flattenSequenceExpression(next.node.expression);
   const first = elements[0];
 
-  if (!isSimpleAssignmentTo(first, name)) {
+  if (!isUnchainedAssignmentTo(first, name)) {
     return false;
   }
 

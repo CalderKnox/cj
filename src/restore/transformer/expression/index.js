@@ -1,4 +1,4 @@
-export { isSimpleAssignmentTo } from "./assignment.js";
+export { isSimpleAssignmentTo, isUnchainedAssignmentTo } from "./assignment.js";
 
 export { foldConstants } from "./constant-folding.js";
 

@@ -4,10 +4,16 @@ import { isAlive } from "../../../utils/path.js";
 import { isSameBinding } from "../../../utils/scope.js";
 import {
   flattenSequenceExpression,
-  isSimpleAssignmentTo,
+  isUnchainedAssignmentTo,
 } from "../expression/index.js";
 import { isProgramCompletionPosition } from "../statement/completion-value.js";
-import { replaceStatementWithStatements } from "../statement/index.js";
+import {
+  isInEffectiveDirectivePrologue,
+  isInEffectiveDirectivePrologueIgnoring,
+  isStringLiteralExpression,
+  removalPromotesDirective,
+  replaceStatementWithStatements,
+} from "../statement/index.js";
 
 /**
  * 情况 2：赋值在函数内的其他语句里（var 专用）。
@@ -57,7 +63,31 @@ export function tryMoveDeclarationToAssignment(
 
   const assignment = elements[elementIndex];
 
-  if (!isSimpleAssignmentTo(assignment, name)) {
+  if (!isUnchainedAssignmentTo(assignment, name)) {
+    return false;
+  }
+
+  // 原语句位于函数体 / Program 开头的 directive prologue 时，把首个
+  // 元素原样放成独立语句可能让它变成真正的 directive（改变严格模式）。
+  //
+  // 声明语句若会在下移后整体删除，还要模拟“删除后”的语句列表：删除
+  // 本身可能把紧邻的字符串语句提升到 prologue 开头。
+  const removesDeclarationStatement = declPath.node.declarations.length === 1;
+
+  const sameStatementList =
+    removesDeclarationStatement && declPath.parentPath === stmtPath.parentPath;
+
+  if (removesDeclarationStatement && removalPromotesDirective(declPath)) {
+    return false;
+  }
+
+  if (
+    elementIndex > 0 &&
+    isStringLiteralExpression(elements[0]) &&
+    (sameStatementList
+      ? isInEffectiveDirectivePrologueIgnoring(stmtPath, declPath.node)
+      : isInEffectiveDirectivePrologue(stmtPath.get("expression")))
+  ) {
     return false;
   }
 
