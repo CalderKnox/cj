@@ -1,0 +1,79 @@
+# cj ontology SPARQL invariants
+#
+# These ASK queries are the machine-checkable form of constraints that SHACL
+# Core cannot express directly (uniqueness over a set, conditional permissions,
+# absence of forbidden dependency edges, global source binding).
+# Every query MUST return true. Run against the combined graph:
+#
+#   cat ontology/schema/*.ttl ontology/facts/*.ttl ontology/shapes/*.ttl \
+#     > "$TMPDIR/cj-ontology-all.ttl"
+#
+# then load it and run the queries (or register them with
+# onto_invariant_register).
+
+PREFIX cj: <https://github.com/CalderKnox/cj/ontology#>
+
+# INV-1: exactly ten MECE effect categories, with ten distinct severity ranks.
+ASK {
+  { SELECT (COUNT(*) AS ?n) (COUNT(DISTINCT ?rank) AS ?distinctRanks)
+    WHERE { ?category a cj:EffectCategory ; cj:severityRank ?rank . } }
+  FILTER (?n = 10 && ?distinctRanks = 10)
+}
+
+# INV-2: only the `none` effect category may be structurally deletable.
+ASK {
+  FILTER EXISTS { cj:effectNone cj:structurallyDeletable true . }
+  FILTER NOT EXISTS {
+    ?category a cj:EffectCategory ;
+              cj:structurallyDeletable true .
+    FILTER (?category != cj:effectNone)
+  }
+}
+
+# INV-3: no forbidden layering edge exists.
+ASK {
+  FILTER NOT EXISTS { cj:engineModule cj:dependsOn cj:restoreModule . }
+  FILTER NOT EXISTS { cj:cliModule cj:dependsOn cj:engineModule . }
+  FILTER NOT EXISTS {
+    cj:transformerModule cj:dependsOn ?runtime .
+    ?runtime a cj:EngineRuntimeComponent .
+  }
+  FILTER NOT EXISTS {
+    cj:rebuildComponent cj:dependsOn ?runtime .
+    ?runtime a cj:EngineRuntimeComponent .
+  }
+}
+
+# INV-4: the six V&V stages form a complete, ordered chain.
+ASK {
+  cj:detectStage cj:precedes cj:testStage .
+  cj:testStage cj:precedes cj:verifyStage .
+  cj:verifyStage cj:precedes cj:evaluateStage .
+  cj:evaluateStage cj:precedes cj:confirmStage .
+  cj:confirmStage cj:precedes cj:acceptStage .
+  { SELECT (COUNT(*) AS ?n) (COUNT(DISTINCT ?order) AS ?distinctOrders)
+    WHERE { ?stage a cj:VerificationStage ; cj:stageOrder ?order . } }
+  FILTER (?n = 6 && ?distinctOrders = 6)
+}
+
+# INV-5: every knowledge entity carries exactly one repo-relative source file.
+ASK {
+  FILTER NOT EXISTS {
+    ?subject a ?type .
+    ?type <http://www.w3.org/2000/01/rdf-schema#subClassOf>* cj:KnowledgeEntity .
+    FILTER NOT EXISTS { ?subject cj:sourceFile ?source . }
+  }
+}
+
+# INV-6: declared lane counts match the wired lane sets.
+ASK {
+  { SELECT (COUNT(?lane) AS ?checkCount)
+    WHERE { cj:checkLaneSet cj:hasLane ?lane . } }
+  FILTER (?checkCount = 12)
+  { SELECT (COUNT(?lane) AS ?testCount)
+    WHERE { cj:testLaneSet cj:hasLane ?lane . } }
+  FILTER (?testCount = 11)
+  { SELECT (COUNT(?lane) AS ?validateCount)
+    WHERE { cj:validateLaneSet cj:hasLane ?lane . } }
+  FILTER (?validateCount = 8)
+}

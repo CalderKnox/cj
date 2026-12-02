@@ -1,0 +1,573 @@
+@prefix cj: <https://github.com/CalderKnox/cj/ontology#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<https://github.com/CalderKnox/cj/ontology> a owl:Ontology ;
+    rdfs:label "cj project ontology"@en , "cj 项目语义本体"@zh ;
+    rdfs:comment "cj JavaScript bundle cleaner / deobfuscator 的模块、接口、不变量与验证证据本体。只记录经代码与文档核对的事实，不放完整源码。"@zh ;
+    owl:versionInfo "1.0.0" ;
+    dcterms:source <https://github.com/CalderKnox/cj> ;
+    dcterms:created "2026-12-02"^^xsd:date ;
+    rdfs:seeAlso <https://github.com/CalderKnox/cj/blob/main/AGENTS.md> .
+
+# ---------------------------------------------------------------------------
+# Classes
+# ---------------------------------------------------------------------------
+
+cj:KnowledgeEntity a owl:Class ;
+    rdfs:label "Knowledge entity"@en , "知识实体"@zh ;
+    rdfs:comment "所有需要关联源文件的项目事实的基类。"@zh .
+
+cj:Project a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Project"@en , "项目"@zh ;
+    rdfs:comment "仓库级项目实体，绑定 package.json 与入口。"@zh .
+
+cj:Module a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Module"@en , "模块"@zh ;
+    rdfs:comment "具有目录或文件边界的代码模块。"@zh .
+
+cj:CliModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "CLI module"@en , "CLI 模块"@zh ;
+    rdfs:comment "命令行入口模块，只做参数解析与 IO 编排。"@zh .
+
+cj:LibraryModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Library module"@en , "库入口模块"@zh ;
+    rdfs:comment "公共库入口模块，仅 re-export，不含业务逻辑。"@zh .
+
+cj:UtilsModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Utilities module"@en , "工具模块"@zh ;
+    rdfs:comment "共享工具层：Babel、文件、作用域、全局污染与流水线。"@zh .
+
+cj:EngineModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Engine module"@en , "运行时引擎模块"@zh ;
+    rdfs:comment "执行运行时、补环境、封闭运行时、指纹与等价验证。"@zh .
+
+cj:RestoreModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Restore module"@en , "还原模块"@zh ;
+    rdfs:comment "重建、还原与一站式清洁编排层。"@zh .
+
+cj:AnalysisModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Analysis module"@en , "分析模块"@zh ;
+    rdfs:comment "只读、有界、可审计的 MECE 程序分析引擎。"@zh .
+
+cj:ModelModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Model module"@en , "建模模块"@zh ;
+    rdfs:comment "结构契约与变换统计模型。"@zh .
+
+cj:TransformerModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "Transformer module"@en , "变换模块"@zh ;
+    rdfs:comment "等价变换 pass 的唯一边界，按 expression / statement / declaration / control-flow / inline / reference 分类。"@zh .
+
+cj:VvSuiteModule a owl:Class ;
+    rdfs:subClassOf cj:Module ;
+    rdfs:label "V&V suite module"@en , "V&V 套件模块"@zh ;
+    rdfs:comment "仓库级六阶段 Verification & Validation 框架。"@zh .
+
+cj:Layer a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Layer"@en , "分层"@zh ;
+    rdfs:comment "项目级架构分层，带单向依赖约束。"@zh .
+
+cj:Component a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Component"@en , "组件"@zh ;
+    rdfs:comment "模块内部的实现组件。"@zh .
+
+cj:EngineRuntimeComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Engine runtime component"@en , "引擎运行时组件"@zh ;
+    rdfs:comment "会创建或驱动 VM 的引擎组件；transform pass 不得直接依赖。"@zh .
+
+cj:EngineHashComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Engine hash component"@en , "引擎哈希组件"@zh ;
+    rdfs:comment "纯哈希叶子原语，允许被 model 等非运行时层复用。"@zh .
+
+cj:RebuildComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Rebuild component"@en , "重建组件"@zh ;
+    rdfs:comment "无副作用固定点重建；从不执行输入。"@zh .
+
+cj:RestoreOrchestratorComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Restore orchestrator component"@en , "还原编排组件"@zh ;
+    rdfs:comment "重建 + 封闭运行时等价 + fail-closed 审计编排。"@zh .
+
+cj:CleanComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Clean component"@en , "一站式清洁组件"@zh ;
+    rdfs:comment "强制 strict / verify / replays >= 2 并追加输出 lint 门禁。"@zh .
+
+cj:EntryPoint a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Entry point"@en , "入口"@zh ;
+    rdfs:comment "可执行或可导入的入口。"@zh .
+
+cj:PublicInterface a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Public interface"@en , "公共接口"@zh ;
+    rdfs:comment "src/index.js 暴露的稳定库接口。"@zh .
+
+cj:Command a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Command"@en , "命令"@zh ;
+    rdfs:comment "CLI 模式或 npm script。"@zh .
+
+cj:TransformPass a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Transform pass"@en , "变换 pass"@zh ;
+    rdfs:comment "Babel pass，位于 src/restore/transformer/<category>/ 下。"@zh .
+
+cj:StructuralTransformPass a owl:Class ;
+    rdfs:subClassOf cj:TransformPass ;
+    rdfs:label "Structural transform pass"@en , "结构变换 pass"@zh ;
+    rdfs:comment "会删除或折叠结构、因此必须带守卫与效果证明的 pass。"@zh .
+
+cj:Guard a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Guard"@en , "守卫"@zh ;
+    rdfs:comment "结构删除 / 折叠前必须满足的静态谓词。"@zh .
+
+cj:AnalysisLayer a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Analysis layer"@en , "分析层"@zh ;
+    rdfs:comment "MECE 程序分析层，按“回答的问题”划分。"@zh .
+
+cj:RuntimeEngine a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Runtime engine"@en , "运行时引擎"@zh ;
+    rdfs:comment "quickjs 或 vm 执行驱动。"@zh .
+
+cj:RuntimeComponent a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Runtime component"@en , "运行组件"@zh ;
+    rdfs:comment "运行时引擎内部的补环境、快照或序列化组件。"@zh .
+
+cj:VerificationStage a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Verification stage"@en , "验证阶段"@zh ;
+    rdfs:comment "六阶段 V&V workflow 的一个阶段。"@zh .
+
+cj:VerificationLane a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Verification lane"@en , "验证 lane"@zh ;
+    rdfs:comment "阶段内部可独立失败的质量检查分类。"@zh .
+
+cj:CheckLane a owl:Class ;
+    rdfs:subClassOf cj:VerificationLane ;
+    rdfs:label "Check lane"@en , "静态检查 lane"@zh ;
+    rdfs:comment "检测阶段的 12 项静态检查。"@zh .
+
+cj:TestLane a owl:Class ;
+    rdfs:subClassOf cj:VerificationLane ;
+    rdfs:label "Test lane"@en , "测试 lane"@zh ;
+    rdfs:comment "测试阶段的 11 项测试分类。"@zh .
+
+cj:ValidateLane a owl:Class ;
+    rdfs:subClassOf cj:VerificationLane ;
+    rdfs:label "Validate lane"@en , "验证 lane"@zh ;
+    rdfs:comment "验证阶段的 8 项验证驱动。"@zh .
+
+cj:LaneSet a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Lane set"@en , "lane 集合"@zh ;
+    rdfs:comment "同一阶段内 lane 的集合。"@zh .
+
+cj:Invariant a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Invariant"@en , "不变量"@zh ;
+    rdfs:comment "项目声明并由代码 / 测试 / 证据支持的不变量。"@zh .
+
+cj:EffectCategory a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Effect category"@en , "效果类别"@zh ;
+    rdfs:comment "MECE 可观测效果分区；严重度由 severityRank 给出。"@zh .
+
+cj:StatusValue a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Status value"@en , "状态值"@zh ;
+    rdfs:comment "审计或等价验证的允许状态。"@zh .
+
+cj:AuditArtifact a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Audit artifact"@en , "审计产物"@zh ;
+    rdfs:comment "V&V 阶段写入 .vv/reports 的证据文件。"@zh .
+
+cj:TestSuite a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Test suite"@en , "测试套件"@zh ;
+    rdfs:comment "一组测试或验证入口。"@zh .
+
+cj:VvSuite a owl:Class ;
+    rdfs:subClassOf cj:TestSuite ;
+    rdfs:label "V&V suite"@en , "V&V 套件"@zh ;
+    rdfs:comment "六阶段、fail-closed、证据绑定的仓库级验证套件。"@zh .
+
+cj:Document a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Document"@en , "文档"@zh ;
+    rdfs:comment "规格、架构或验证文档。"@zh .
+
+# ---------------------------------------------------------------------------
+# Object properties
+# ---------------------------------------------------------------------------
+
+cj:hasModule a owl:ObjectProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range cj:Module ;
+    rdfs:label "has module"@en , "包含模块"@zh ;
+    rdfs:comment "项目包含的顶层模块。"@zh .
+
+cj:hasLayer a owl:ObjectProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range cj:Layer ;
+    rdfs:label "has layer"@en , "包含分层"@zh ;
+    rdfs:comment "项目声明的架构分层。"@zh .
+
+cj:hasComponent a owl:ObjectProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range cj:Component ;
+    rdfs:label "has component"@en , "包含组件"@zh ;
+    rdfs:comment "模块或组件包含的子组件。"@zh .
+
+cj:implementsTransform a owl:ObjectProperty ;
+    rdfs:domain cj:Module ;
+    rdfs:range cj:TransformPass ;
+    rdfs:label "implements transform"@en , "实现变换"@zh ;
+    rdfs:comment "模块实现的变换 pass。"@zh .
+
+cj:dependsOn a owl:ObjectProperty ;
+    rdfs:domain cj:Module ;
+    rdfs:range cj:KnowledgeEntity ;
+    rdfs:label "depends on"@en , "依赖于"@zh ;
+    rdfs:comment "代码级依赖边；受 SHACL 分层约束。"@zh .
+
+cj:dependsOnLayer a owl:ObjectProperty ;
+    rdfs:domain cj:AnalysisLayer ;
+    rdfs:range cj:AnalysisLayer ;
+    rdfs:label "depends on layer"@en , "分析层依赖"@zh ;
+    rdfs:comment "分析层之间的单向依赖。"@zh .
+
+cj:hasEntryPoint a owl:ObjectProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range cj:EntryPoint ;
+    rdfs:label "has entry point"@en , "包含入口"@zh ;
+    rdfs:comment "项目提供的入口。"@zh .
+
+cj:exportsInterface a owl:ObjectProperty ;
+    rdfs:domain cj:Module ;
+    rdfs:range cj:PublicInterface ;
+    rdfs:label "exports interface"@en , "导出接口"@zh ;
+    rdfs:comment "模块导出的公共接口。"@zh .
+
+cj:exportedFrom a owl:ObjectProperty ;
+    rdfs:domain cj:PublicInterface ;
+    rdfs:range cj:Module ;
+    rdfs:label "exported from"@en , "导出位置"@zh ;
+    rdfs:comment "公共接口所在的模块。"@zh .
+
+cj:hasGuard a owl:ObjectProperty ;
+    rdfs:domain cj:TransformPass ;
+    rdfs:range cj:Guard ;
+    rdfs:label "has guard"@en , "守卫"@zh ;
+    rdfs:comment "结构变换必须满足的守卫。"@zh .
+
+cj:hasEffectCategory a owl:ObjectProperty ;
+    rdfs:domain cj:TransformPass ;
+    rdfs:range cj:EffectCategory ;
+    rdfs:label "has effect category"@en , "效果类别"@zh ;
+    rdfs:comment "变换涉及的 MECE 效果类别。"@zh .
+
+cj:hasAnalysisLayer a owl:ObjectProperty ;
+    rdfs:domain cj:AnalysisModule ;
+    rdfs:range cj:AnalysisLayer ;
+    rdfs:label "has analysis layer"@en , "包含分析层"@zh ;
+    rdfs:comment "分析模块提供的分析层。"@zh .
+
+cj:usesRuntime a owl:ObjectProperty ;
+    rdfs:domain cj:Module ;
+    rdfs:range cj:RuntimeEngine ;
+    rdfs:label "uses runtime"@en , "使用运行时"@zh ;
+    rdfs:comment "模块可使用的执行运行时。"@zh .
+
+cj:hasStage a owl:ObjectProperty ;
+    rdfs:domain cj:TestSuite ;
+    rdfs:range cj:VerificationStage ;
+    rdfs:label "has stage"@en , "包含阶段"@zh ;
+    rdfs:comment "V&V 套件的阶段。"@zh .
+
+cj:hasLaneSet a owl:ObjectProperty ;
+    rdfs:domain cj:TestSuite ;
+    rdfs:range cj:LaneSet ;
+    rdfs:label "has lane set"@en , "包含 lane 集合"@zh ;
+    rdfs:comment "V&V 套件的三类 lane 集合。"@zh .
+
+cj:hasLane a owl:ObjectProperty ;
+    rdfs:domain cj:LaneSet ;
+    rdfs:range cj:VerificationLane ;
+    rdfs:label "has lane"@en , "包含 lane"@zh ;
+    rdfs:comment "lane 集合中的具体 lane。"@zh .
+
+cj:precedes a owl:ObjectProperty ;
+    rdfs:domain cj:VerificationStage ;
+    rdfs:range cj:VerificationStage ;
+    rdfs:label "precedes"@en , "先于"@zh ;
+    rdfs:comment "V&V 阶段顺序契约。"@zh .
+
+cj:producesArtifact a owl:ObjectProperty ;
+    rdfs:domain cj:VerificationStage ;
+    rdfs:range cj:AuditArtifact ;
+    rdfs:label "produces artifact"@en , "产出证据"@zh ;
+    rdfs:comment "阶段写入的证据文件。"@zh .
+
+cj:verifiedBy a owl:ObjectProperty ;
+    rdfs:domain cj:Invariant ;
+    rdfs:range cj:VerificationLane ;
+    rdfs:label "verified by lane"@en , "由 lane 验证"@zh ;
+    rdfs:comment "支撑不变量的 V&V lane。"@zh .
+
+cj:verifiedByStage a owl:ObjectProperty ;
+    rdfs:domain cj:Invariant ;
+    rdfs:range cj:VerificationStage ;
+    rdfs:label "verified by stage"@en , "由阶段验证"@zh ;
+    rdfs:comment "支撑不变量的 V&V 阶段。"@zh .
+
+cj:coveredBy a owl:ObjectProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range cj:TestSuite ;
+    rdfs:label "covered by"@en , "由测试覆盖"@zh ;
+    rdfs:comment "实体由哪个测试套件覆盖。"@zh .
+
+cj:documentedIn a owl:ObjectProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range cj:Document ;
+    rdfs:label "documented in"@en , "记录于文档"@zh ;
+    rdfs:comment "实体的规格或设计文档。"@zh .
+
+# ---------------------------------------------------------------------------
+# Datatype properties
+# ---------------------------------------------------------------------------
+
+cj:sourceFile a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "source file"@en , "源文件"@zh ;
+    rdfs:comment "事实对应的仓库相对源文件路径。"@zh .
+
+cj:implementationFile a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "implementation file"@en , "实现文件"@zh ;
+    rdfs:comment "接口或事实的实际实现文件。"@zh .
+
+cj:sourceLine a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:integer ;
+    rdfs:label "source line"@en , "源码行"@zh ;
+    rdfs:comment "关键事实在源文件中的起始行。"@zh .
+
+cj:registeredIn a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "registered in"@en , "注册于"@zh ;
+    rdfs:comment "lane 或分析层被注册的清单文件。"@zh .
+
+cj:modulePath a owl:DatatypeProperty ;
+    rdfs:domain cj:Module ;
+    rdfs:range xsd:string ;
+    rdfs:label "module path"@en , "模块路径"@zh ;
+    rdfs:comment "模块的目录或文件路径。"@zh .
+
+cj:layerId a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "layer id"@en , "分层 id"@zh ;
+    rdfs:comment "分析层或架构分层的稳定 id。"@zh .
+
+cj:layerRank a owl:DatatypeProperty ;
+    rdfs:domain cj:Layer ;
+    rdfs:range xsd:integer ;
+    rdfs:label "layer rank"@en , "分层序号"@zh ;
+    rdfs:comment "自上而下的架构分层顺序。"@zh .
+
+cj:exportName a owl:DatatypeProperty ;
+    rdfs:domain cj:PublicInterface ;
+    rdfs:range xsd:string ;
+    rdfs:label "export name"@en , "导出名"@zh ;
+    rdfs:comment "src/index.js 的导出标识符。"@zh .
+
+cj:arity a owl:DatatypeProperty ;
+    rdfs:domain cj:PublicInterface ;
+    rdfs:range xsd:integer ;
+    rdfs:label "arity"@en , "参数个数"@zh ;
+    rdfs:comment "函数导出在 API 基线上的 arity。"@zh .
+
+cj:cliFlag a owl:DatatypeProperty ;
+    rdfs:domain cj:Command ;
+    rdfs:range xsd:string ;
+    rdfs:label "CLI flag"@en , "命令行选项"@zh ;
+    rdfs:comment "触发该模式的命令行选项。"@zh .
+
+cj:npmScript a owl:DatatypeProperty ;
+    rdfs:domain cj:Command ;
+    rdfs:range xsd:string ;
+    rdfs:label "npm script"@en , "npm 脚本"@zh ;
+    rdfs:comment "对应的 package.json script 名。"@zh .
+
+cj:invocation a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "invocation"@en , "调用方式"@zh ;
+    rdfs:comment "入口或命令的最小调用示例。"@zh .
+
+cj:defaultMode a owl:DatatypeProperty ;
+    rdfs:domain cj:Command ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "default mode"@en , "默认模式"@zh ;
+    rdfs:comment "是否是无选项时的默认 CLI 模式。"@zh .
+
+cj:guardCode a owl:DatatypeProperty ;
+    rdfs:domain cj:Guard ;
+    rdfs:range xsd:string ;
+    rdfs:label "guard code"@en , "守卫代码"@zh ;
+    rdfs:comment "审计中使用的守卫 / refusal 代码。"@zh .
+
+cj:effectId a owl:DatatypeProperty ;
+    rdfs:domain cj:EffectCategory ;
+    rdfs:range xsd:string ;
+    rdfs:label "effect id"@en , "效果 id"@zh ;
+    rdfs:comment "MECE 效果类别的稳定 id。"@zh .
+
+cj:severityRank a owl:DatatypeProperty ;
+    rdfs:domain cj:EffectCategory ;
+    rdfs:range xsd:integer ;
+    rdfs:label "severity rank"@en , "严重度序号"@zh ;
+    rdfs:comment "0 最低；类别取命中项中的最高严重度。"@zh .
+
+cj:structurallyDeletable a owl:DatatypeProperty ;
+    rdfs:domain cj:EffectCategory ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "structurally deletable"@en , "可结构删除"@zh ;
+    rdfs:comment "只有 none 允许被结构重建删除。"@zh .
+
+cj:statusValue a owl:DatatypeProperty ;
+    rdfs:domain cj:StatusValue ;
+    rdfs:range xsd:string ;
+    rdfs:label "status value"@en , "状态字面量"@zh ;
+    rdfs:comment "审计 / 等价报告中的状态字符串。"@zh .
+
+cj:laneId a owl:DatatypeProperty ;
+    rdfs:domain cj:VerificationLane ;
+    rdfs:range xsd:string ;
+    rdfs:label "lane id"@en , "lane id"@zh ;
+    rdfs:comment "V&V lane 的稳定 id。"@zh .
+
+cj:laneCount a owl:DatatypeProperty ;
+    rdfs:domain cj:LaneSet ;
+    rdfs:range xsd:integer ;
+    rdfs:label "lane count"@en , "lane 数量"@zh ;
+    rdfs:comment "lane 集合中的 lane 数量。"@zh .
+
+cj:stageOrder a owl:DatatypeProperty ;
+    rdfs:domain cj:VerificationStage ;
+    rdfs:range xsd:integer ;
+    rdfs:label "stage order"@en , "阶段序号"@zh ;
+    rdfs:comment "六阶段 workflow 中的位置，1..6。"@zh .
+
+cj:artifactName a owl:DatatypeProperty ;
+    rdfs:domain cj:VerificationStage ;
+    rdfs:range xsd:string ;
+    rdfs:label "artifact name"@en , "证据文件名"@zh ;
+    rdfs:comment "阶段写入 .vv/reports/<run-id>/ 的文件名。"@zh .
+
+cj:requirementId a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "requirement id"@en , "需求 / 不变量 id"@zh ;
+    rdfs:comment "规格中的需求或不变量编号。"@zh .
+
+cj:answeredQuestion a owl:DatatypeProperty ;
+    rdfs:domain cj:AnalysisLayer ;
+    rdfs:range xsd:string ;
+    rdfs:label "answered question"@en , "回答的问题"@zh ;
+    rdfs:comment "该分析层唯一回答的问题。"@zh .
+
+cj:guarantee a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "guarantee"@en , "保证"@zh ;
+    rdfs:comment "verified 状态下声明的保证 tag。"@zh .
+
+cj:limitation a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "limitation"@en , "限制"@zh ;
+    rdfs:comment "明确不保证的边界或审计中的 limitation。"@zh .
+
+cj:evidence a owl:DatatypeProperty ;
+    rdfs:domain cj:Invariant ;
+    rdfs:range xsd:string ;
+    rdfs:label "evidence"@en , "证据"@zh ;
+    rdfs:comment "支撑不变量的代码、测试或审计证据。"@zh .
+
+cj:defaultValue a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:string ;
+    rdfs:label "default value"@en , "默认值"@zh ;
+    rdfs:comment "封闭运行时或组件的默认配置。"@zh .
+
+cj:version a owl:DatatypeProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range xsd:string ;
+    rdfs:label "version"@en , "版本"@zh ;
+    rdfs:comment "package.json 的版本。"@zh .
+
+cj:packageType a owl:DatatypeProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range xsd:string ;
+    rdfs:label "package type"@en , "包类型"@zh ;
+    rdfs:comment "package.json 的 type 字段。"@zh .
+
+cj:binName a owl:DatatypeProperty ;
+    rdfs:domain cj:Project ;
+    rdfs:range xsd:string ;
+    rdfs:label "bin name"@en , "可执行名"@zh ;
+    rdfs:comment "package.json 暴露的 CLI 名。"@zh .
+
+cj:minTests a owl:DatatypeProperty ;
+    rdfs:domain cj:TestSuite ;
+    rdfs:range xsd:integer ;
+    rdfs:label "minimum tests"@en , "最少测试数"@zh ;
+    rdfs:comment "V&V 测试阶段的测试数量下限。"@zh .
+
+cj:strictMode a owl:DatatypeProperty ;
+    rdfs:domain cj:TestSuite ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "strict mode"@en , "严格模式"@zh ;
+    rdfs:comment "是否启用 fail-closed 严格模式。"@zh .
+
+cj:refusesOn a owl:DatatypeProperty ;
+    rdfs:domain cj:TransformPass ;
+    rdfs:range xsd:string ;
+    rdfs:label "refuses on"@en , "拒绝条件"@zh ;
+    rdfs:comment "pass 显式拒绝并写入 audit.refusals 的条件。"@zh .
+
+cj:isDefault a owl:DatatypeProperty ;
+    rdfs:domain cj:KnowledgeEntity ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is default"@en , "是否默认"@zh ;
+    rdfs:comment "是否是默认运行时 / 配置。"@zh .

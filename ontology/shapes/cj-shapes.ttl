@@ -1,0 +1,361 @@
+@prefix cj: <https://github.com/CalderKnox/cj/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# ---------------------------------------------------------------------------
+# Evidence binding: every fact must have a repo-relative source file, a label
+# and a comment. This is the machine-checkable form of "每条关键事实关联源文件".
+# ---------------------------------------------------------------------------
+
+cj:KnowledgeEntityShape a sh:NodeShape ;
+    sh:targetSubjectsOf cj:sourceFile ;
+    sh:property [
+        sh:path cj:sourceFile ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^(src/|tests/|docs/|README\\.md$|AGENTS\\.md$|package\\.json$)" ;
+        sh:message "Each fact must bind exactly one repo-relative source file." ;
+    ] ;
+    sh:property [
+        sh:path rdfs:label ;
+        sh:minCount 1 ;
+        sh:nodeKind sh:Literal ;
+        sh:message "Each fact must have at least one rdfs:label." ;
+    ] ;
+    sh:property [
+        sh:path rdfs:comment ;
+        sh:minCount 1 ;
+        sh:nodeKind sh:Literal ;
+        sh:message "Each fact must have at least one rdfs:comment (why it is true)." ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# Module and interface shapes
+# ---------------------------------------------------------------------------
+
+cj:ModuleShape a sh:NodeShape ;
+    sh:targetClass cj:Module , cj:CliModule , cj:LibraryModule , cj:UtilsModule ,
+        cj:EngineModule , cj:RestoreModule , cj:AnalysisModule , cj:ModelModule ,
+        cj:TransformerModule , cj:VvSuiteModule ;
+    sh:property [
+        sh:path cj:modulePath ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A module must declare exactly one modulePath." ;
+    ] .
+
+cj:PublicInterfaceShape a sh:NodeShape ;
+    sh:targetClass cj:PublicInterface ;
+    sh:property [
+        sh:path cj:exportName ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A public interface must declare its export name." ;
+    ] ;
+    sh:property [
+        sh:path cj:arity ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:message "A public interface must declare its API baseline arity." ;
+    ] ;
+    sh:property [
+        sh:path cj:exportedFrom ;
+        sh:minCount 1 ;
+        sh:message "A public interface must point at its exporting module." ;
+    ] .
+
+cj:EntryPointShape a sh:NodeShape ;
+    sh:targetClass cj:EntryPoint ;
+    sh:property [
+        sh:path cj:invocation ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An entry point must show a minimal invocation." ;
+    ] .
+
+cj:CommandShape a sh:NodeShape ;
+    sh:targetClass cj:Command ;
+    sh:or (
+        [ sh:path cj:cliFlag ; sh:minCount 1 ]
+        [ sh:path cj:npmScript ; sh:minCount 1 ]
+    ) ;
+    sh:property [
+        sh:path cj:defaultMode ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:message "defaultMode may be declared at most once." ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# Transform / guard / analysis shapes
+# ---------------------------------------------------------------------------
+
+cj:StructuralTransformPassShape a sh:NodeShape ;
+    sh:targetClass cj:StructuralTransformPass ;
+    sh:property [
+        sh:path cj:hasGuard ;
+        sh:minCount 1 ;
+        sh:message "Every structural deletion/fold must name its guard." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasEffectCategory ;
+        sh:minCount 1 ;
+        sh:message "Every structural pass must name the MECE effect it relies on." ;
+    ] ;
+    sh:property [
+        sh:path cj:refusesOn ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "Every structural pass must list its refusal conditions." ;
+    ] .
+
+cj:GuardShape a sh:NodeShape ;
+    sh:targetClass cj:Guard ;
+    sh:property [
+        sh:path cj:guardCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A guard must have exactly one audit code." ;
+    ] ;
+    sh:property [
+        sh:path cj:documentedIn ;
+        sh:minCount 1 ;
+        sh:message "A guard must be documented." ;
+    ] ;
+    sh:property [
+        sh:path cj:verifiedBy ;
+        sh:minCount 1 ;
+        sh:message "A guard must be verified by at least one lane." ;
+    ] .
+
+cj:AnalysisLayerShape a sh:NodeShape ;
+    sh:targetClass cj:AnalysisLayer ;
+    sh:property [
+        sh:path cj:layerId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An analysis layer must have exactly one id." ;
+    ] ;
+    sh:property [
+        sh:path cj:answeredQuestion ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An analysis layer must state the single question it answers." ;
+    ] ;
+    sh:property [
+        sh:path cj:dependsOnLayer ;
+        sh:nodeKind sh:IRI ;
+        sh:message "Analysis layer dependencies must be IRIs." ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# Effect and status shapes
+# ---------------------------------------------------------------------------
+
+cj:EffectCategoryShape a sh:NodeShape ;
+    sh:targetClass cj:EffectCategory ;
+    sh:property [
+        sh:path cj:effectId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An effect category must have exactly one id." ;
+    ] ;
+    sh:property [
+        sh:path cj:severityRank ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:in ( 0 1 2 3 4 5 6 7 8 9 ) ;
+        sh:message "Severity ranks must be the unique integers 0..9." ;
+    ] ;
+    sh:property [
+        sh:path cj:structurallyDeletable ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:message "Every effect category must declare deletability." ;
+    ] .
+
+cj:StatusValueShape a sh:NodeShape ;
+    sh:targetClass cj:StatusValue ;
+    sh:property [
+        sh:path cj:statusValue ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "verified" "reverted" "unverified" "equivalent" "different"
+            "unstable" "inconclusive" "skipped" "error" ) ;
+        sh:message "Status values must come from the declared audit/equivalence set." ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# V&V shapes
+# ---------------------------------------------------------------------------
+
+cj:VerificationLaneShape a sh:NodeShape ;
+    sh:targetClass cj:VerificationLane , cj:CheckLane , cj:TestLane , cj:ValidateLane ;
+    sh:property [
+        sh:path cj:laneId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A V&V lane must have exactly one stable lane id." ;
+    ] ;
+    sh:property [
+        sh:path cj:registeredIn ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A V&V lane must name the registry file it is wired into." ;
+    ] .
+
+cj:VerificationStageShape a sh:NodeShape ;
+    sh:targetClass cj:VerificationStage ;
+    sh:property [
+        sh:path cj:stageOrder ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:in ( 1 2 3 4 5 6 ) ;
+        sh:message "V&V stage order must be 1..6." ;
+    ] ;
+    sh:property [
+        sh:path cj:producesArtifact ;
+        sh:minCount 1 ;
+        sh:message "A V&V stage must produce an evidence artifact." ;
+    ] .
+
+cj:LaneSetShape a sh:NodeShape ;
+    sh:targetClass cj:LaneSet ;
+    sh:property [
+        sh:path cj:laneCount ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:message "A lane set must declare its lane count." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasLane ;
+        sh:minCount 1 ;
+        sh:message "A lane set must list its lanes." ;
+    ] .
+
+cj:VvSuiteShape a sh:NodeShape ;
+    sh:targetClass cj:VvSuite ;
+    sh:property [
+        sh:path cj:strictMode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:hasValue true ;
+        sh:message "The repository V&V suite must run in strict mode." ;
+    ] ;
+    sh:property [
+        sh:path cj:minTests ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:message "The V&V suite must declare a minimum test count." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasStage ;
+        sh:minCount 6 ;
+        sh:message "The V&V suite must wire all six stages." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasLaneSet ;
+        sh:minCount 3 ;
+        sh:message "The V&V suite must wire check/test/validate lane sets." ;
+    ] .
+
+cj:InvariantShape a sh:NodeShape ;
+    sh:targetClass cj:Invariant ;
+    sh:property [
+        sh:path cj:evidence ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An invariant must point at concrete evidence." ;
+    ] ;
+    sh:property [
+        sh:path cj:verifiedBy ;
+        sh:minCount 1 ;
+        sh:message "An invariant must be verified by at least one V&V lane." ;
+    ] .
+
+# ---------------------------------------------------------------------------
+# Layering constraints from AGENTS.md / docs/clean-spec.md §3.1
+# ---------------------------------------------------------------------------
+
+cj:EngineIndependenceShape a sh:NodeShape ;
+    sh:targetClass cj:EngineModule ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:not [ sh:class cj:RestoreModule ] ;
+        sh:message "src/engine must not depend on src/restore." ;
+    ] .
+
+cj:CliIndependenceShape a sh:NodeShape ;
+    sh:targetClass cj:CliModule ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:not [ sh:class cj:EngineModule ] ;
+        sh:message "src/cli.js must not import engine internals directly." ;
+    ] .
+
+cj:TransformerIndependenceShape a sh:NodeShape ;
+    sh:targetClass cj:TransformerModule ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:not [ sh:class cj:EngineRuntimeComponent ] ;
+        sh:message "Transform passes may use engine only through injected executors, never by direct runtime dependency." ;
+    ] .
+
+cj:RebuildPurityShape a sh:NodeShape ;
+    sh:targetClass cj:RebuildComponent ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:not [ sh:class cj:EngineRuntimeComponent ] ;
+        sh:message "rebuildBundle() must never depend on an executing runtime." ;
+    ] .
+
+cj:CleanDependencyShape a sh:NodeShape ;
+    sh:targetClass cj:CleanComponent ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:hasValue cj:restoreComponent ;
+        sh:message "cleanBundle() must obtain equivalence evidence through restoreProgram()." ;
+    ] .
+
+cj:RestoreDependencyShape a sh:NodeShape ;
+    sh:targetClass cj:RestoreOrchestratorComponent ;
+    sh:property [
+        sh:path cj:dependsOn ;
+        sh:hasValue cj:engineModule ;
+        sh:hasValue cj:rebuildComponent ;
+        sh:message "restoreProgram() must combine rebuildBundle() with the engine equivalence API." ;
+    ] .
+
+cj:ProjectShape a sh:NodeShape ;
+    sh:targetClass cj:Project ;
+    sh:property [
+        sh:path cj:hasEntryPoint ;
+        sh:minCount 1 ;
+        sh:message "A project must declare at least one entry point." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasModule ;
+        sh:minCount 1 ;
+        sh:message "A project must declare its modules." ;
+    ] ;
+    sh:property [
+        sh:path cj:coveredBy ;
+        sh:minCount 1 ;
+        sh:message "A project must bind its verification suite." ;
+    ] .
