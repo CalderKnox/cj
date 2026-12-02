@@ -347,6 +347,37 @@ describe("buildDataFlow", () => {
     expect(JSON.stringify(unrelated.definitions)).toBe(JSON.stringify(report.definitions));
   });
 
+  it("does not let a field write kill the root binding definition", () => {
+    const { cfg, references, reaching } = analyze("function f(o) { o.x = 1; return o; }");
+    const returnNode = cfg.nodes.find((node) => node.kind === "return");
+    const read = references.reads.find(
+      (record) => record.name === "o" && record.nodeId === returnNode.id,
+    );
+    expect(read).toBeTruthy();
+
+    const definitions = reachingAt(reaching, read.nodeId);
+    expect(definitions.some((definition) => definition.kind === "param")).toBe(true);
+    expect(definitions.every((definition) => definition.field !== true)).toBe(true);
+  });
+
+  it("fails closed when closures or dynamic members are invisible", () => {
+    const closure = buildFixture("function f() { let x = 0; x = 1; const g = () => x; return g; }");
+    const closureCfg = findFunction(closure.functions, "f");
+    const closureReport = buildDataFlow(closureCfg, {
+      references: closure.referencesFor(closureCfg),
+    });
+    expect(closureReport.complete).toBe(false);
+    expect(closureReport.limitations.some((entry) => entry.includes("闭包"))).toBe(true);
+
+    const dynamic = buildFixture("function f(o, k) { return o[k]; }");
+    const dynamicCfg = findFunction(dynamic.functions, "f");
+    const dynamicReport = buildDataFlow(dynamicCfg, {
+      references: dynamic.referencesFor(dynamicCfg),
+    });
+    expect(dynamicReport.complete).toBe(false);
+    expect(dynamicReport.limitations.some((entry) => entry.includes("[*]"))).toBe(true);
+  });
+
   it("marks dynamic constructs as incomplete and records limitations", () => {
     const withFixture = buildFixture(`
       function f(s) {
