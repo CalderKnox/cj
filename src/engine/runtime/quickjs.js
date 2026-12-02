@@ -11,6 +11,7 @@ import { decodeValue } from "./serialize.js";
 const CLEANUP_SOURCE = bootstrapGlobals()
   .map((name) => `delete globalThis.${name};`)
   .join("\n");
+const BOOTSTRAP_TIMEOUT_MS = 5_000;
 
 /**
  * QuickJS（quickjs-wasi / WebAssembly）运行时。
@@ -122,7 +123,8 @@ export const quickjsRuntime = Object.freeze({
 
 function bootstrapQuickJS({ vm, state, limits, source }) {
   try {
-    state.deadline = Date.now() + limits.timeoutMs;
+    state.deadline =
+      Date.now() + Math.max(limits.timeoutMs, BOOTSTRAP_TIMEOUT_MS);
     const bootstrap = vm.evalCode(source, "cj-engine-bootstrap.js");
     bootstrap.dispose();
   } catch (error) {
