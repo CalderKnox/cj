@@ -1,0 +1,180 @@
+import { performance } from "node:perf_hooks";
+
+import {
+  OUTPUT_LINT_ARGS,
+  RESIDUE_RULES,
+  buildCaseMap,
+  classifyDiagnostics,
+  createLintWorkspace,
+  isValidLintReport,
+  lintConfigHash,
+  normalizeResidueLimit,
+  resolveLintVersion,
+  roundMs,
+  runOutputLint,
+  toFindings,
+  writeTransformOutputs,
+} from "../harness/output-lint.js";
+import { truncate } from "../harness/stable.js";
+
+/**
+ * 输出 lint 检查：对每个 case 的去混淆产物执行 oxlint。
+ *
+ * 先跑最严格的 `correctness + --deny-warnings`。由于当前语料包含一个真实
+ * bundle，其原始源码本身就带有既有诊断，若要求产物“绝对零诊断”，只能
+ * 禁用大量真实缺陷规则，反而更弱。因此采用差分门槛：
+ *
+ * - 同一规则名的诊断，按输入中已有的数量抵扣（输入也触发的视为继承）；
+ *   line number 会漂移，故意不参与比较；
+ * - 仅 `no-unused-vars` 作为变换残留放行；默认不限，lane 可通过
+ *   `check.outputLint.residueLimit` 显式收紧并在证据中记录；
+ * - 其余任何产物新引入的诊断都判定失败；
+ * - 输入 / 产物任一报告缺失或畸形都 fail-closed。
+ *
+ * 这样既能在当前语料上全绿，又能拦住 `no-unsafe-finally`、`no-unreachable`
+ * 等真实缺陷的回归。profile / version / configHash 写入 lane summary，
+ * 随 detect 产物进入 V&V 证据链。
+ */
+export const outputLintLane = {
+  id: "check/output-lint",
+  label: "输出 lint 检查",
+  category: "check",
+  async run(ctx) {
+    const started = performance.now();
+    const timeoutMs = ctx.config?.check?.lint?.timeoutMs ?? 60000;
+    const residueLimit = normalizeResidueLimit(ctx.config?.check?.outputLint?.residueLimit);
+    const version = resolveLintVersion(ctx, timeoutMs);
+    const evidence = {
+      tool: "oxlint",
+      version,
+      profile: OUTPUT_LINT_ARGS.join(" "),
+      profileArgs: [...OUTPUT_LINT_ARGS],
+      configHash: lintConfigHash(version, residueLimit),
+      mode: "differential",
+      allowedRules: [...RESIDUE_RULES],
+      residueLimit,
+    };
+    const workspace = createLintWorkspace();
+
+    try {
+      const { entries, skipped } = await writeTransformOutputs(ctx, workspace);
+
+      if (entries.length === 0) {
+        return {
+          status: "pass",
+          summary: {
+            ...evidence,
+            cases: ctx.cases?.length ?? 0,
+            linted: 0,
+            skipped: skipped.length,
+            errors: 0,
+            warnings: 0,
+            diagnostics: 0,
+            inherited: 0,
+            allowedResidue: 0,
+            residueOverLimit: 0,
+            inputDiagnostics: 0,
+            inputReportMissing: false,
+            durationMs: roundMs(performance.now() - started),
+          },
+          findings: [],
+        };
+      }
+
+      const inputRun = runOutputLint(ctx, workspace.inputDir, timeoutMs);
+      const outputRun = runOutputLint(ctx, workspace.outputDir, timeoutMs);
+
+      if (!isValidLintReport(outputRun.report)) {
+        return {
+          status: "fail",
+          summary: {
+            ...evidence,
+            cases: ctx.cases?.length ?? 0,
+            linted: entries.length,
+            skipped: skipped.length,
+            exitCode: outputRun.status,
+            inputReportMissing: !isValidLintReport(inputRun.report),
+            error: outputRun.error,
+            durationMs: roundMs(performance.now() - started),
+          },
+          findings: [
+            {
+              severity: "error",
+              code: "output-lint-report-missing",
+              message: truncate(
+                `${outputRun.stdout}\n${outputRun.stderr}`.trim() ||
+                  "oxlint produced no usable JSON report for transform outputs",
+                4000,
+              ),
+            },
+          ],
+        };
+      }
+
+      if (!isValidLintReport(inputRun.report)) {
+        return {
+          status: "fail",
+          summary: {
+            ...evidence,
+            cases: ctx.cases?.length ?? 0,
+            linted: entries.length,
+            skipped: skipped.length,
+            exitCode: inputRun.status,
+            inputReportMissing: true,
+            error: inputRun.error,
+            durationMs: roundMs(performance.now() - started),
+          },
+          findings: [
+            {
+              severity: "error",
+              code: "output-lint-input-report-missing",
+              message: truncate(
+                `${inputRun.stdout}\n${inputRun.stderr}`.trim() ||
+                  "oxlint produced no usable JSON report for input sources",
+                4000,
+              ),
+            },
+          ],
+        };
+      }
+
+      const inputDiagnostics = inputRun.diagnostics;
+      const classification = classifyDiagnostics(
+        outputRun.diagnostics,
+        inputDiagnostics,
+        RESIDUE_RULES,
+        residueLimit,
+      );
+      const caseByFile = buildCaseMap(entries, "outputFile");
+      const findings = toFindings(outputRun.diagnostics, classification, caseByFile);
+
+      const introducedErrors = classification.introduced.filter(
+        (diagnostic) => diagnostic.severity === "error",
+      ).length;
+      const introducedWarnings = classification.introduced.length - introducedErrors;
+
+      return {
+        status: classification.introduced.length === 0 ? "pass" : "fail",
+        summary: {
+          ...evidence,
+          cases: ctx.cases?.length ?? 0,
+          linted: entries.length,
+          skipped: skipped.length,
+          errors: introducedErrors,
+          warnings: introducedWarnings,
+          diagnostics: outputRun.diagnostics.length,
+          inherited: classification.inherited.length,
+          allowedResidue: classification.allowed.length,
+          residueOverLimit: classification.residueOverLimit.length,
+          inputDiagnostics: inputDiagnostics.length,
+          inputReportMissing: false,
+          toolDurationMs: roundMs(outputRun.durationMs + inputRun.durationMs),
+          durationMs: roundMs(performance.now() - started),
+        },
+        findings,
+      };
+    } finally {
+      workspace.dispose();
+    }
+  },
+};
