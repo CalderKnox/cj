@@ -1,0 +1,278 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  evaluateSymbolic,
+  executeSymbolically,
+  isFeasible,
+} from "../../../src/restore/analysis/symbolic.js";
+
+import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
+
+function symbol(id = "s0", name = "x") {
+  return { kind: "symbol", id, name, bindingKey: `${name}#b0` };
+}
+
+function constant(value) {
+  return { kind: "constant", value };
+}
+
+function snapshot(result) {
+  return {
+    paths: result.paths,
+    prunedBranches: result.prunedBranches,
+    infeasiblePaths: result.infeasiblePaths,
+    truncated: result.truncated,
+    explorations: result.explorations,
+    limitations: result.limitations,
+    complete: result.complete,
+  };
+}
+
+describe("isFeasible", () => {
+  it("returns sat for trivially consistent and empty conjunctions", () => {
+    expect(isFeasible([])).toBe("sat");
+    expect(isFeasible([{ kind: "eq", left: symbol(), right: constant(1) }])).toBe("sat");
+    expect(isFeasible([{ kind: "gt", left: symbol(), right: constant(5) }])).toBe("sat");
+  });
+
+  it("proves eq/neq and eq/eq contradictions on the same term", () => {
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(1) },
+        { kind: "eq", left: symbol(), right: constant(2) },
+      ]),
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(1) },
+        { kind: "neq", left: symbol(), right: constant(1) },
+      ]),
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(1) },
+        { kind: "neq", left: symbol(), right: constant(2) },
+      ]),
+    ).toBe("sat");
+  });
+
+  it("proves contradictory intervals, truthiness and typeof constraints", () => {
+    expect(
+      isFeasible([
+        { kind: "gt", left: symbol(), right: constant(5) },
+        { kind: "lt", left: symbol(), right: constant(3) },
+      ]),
+    ).toBe("unsat");
+    expect(isFeasible([{ kind: "lt", left: symbol(), right: constant("5") }])).toBe("unknown");
+    expect(
+      isFeasible([
+        { kind: "truthy", left: symbol() },
+        { kind: "falsy", left: symbol() },
+      ]),
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "typeof", left: symbol(), right: constant("string") },
+        { kind: "typeof", left: symbol(), right: constant("number") },
+      ]),
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "typeof", left: symbol(), right: constant("number") },
+        { kind: "eq", left: symbol(), right: constant("text") },
+      ]),
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(0) },
+        { kind: "truthy", left: symbol() },
+      ]),
+    ).toBe("unsat");
+  });
+
+  it("stays unknown for opaque calls and operators", () => {
+    expect(isFeasible([{ kind: "truthy", left: { kind: "unknown", reason: "call" } }])).toBe(
+      "unknown",
+    );
+    expect(
+      isFeasible([{ kind: "eq", left: { kind: "unknown", reason: "call" }, right: constant(1) }]),
+    ).toBe("unknown");
+    expect(
+      isFeasible([
+        {
+          kind: "eq",
+          left: { kind: "operator", operator: "f", args: [symbol()] },
+          right: constant(1),
+        },
+      ]),
+    ).toBe("unknown");
+  });
+});
+
+describe("executeSymbolically: pruning and forking", () => {
+  it("prunes the true branch of if (false) and reports it", () => {
+    const fixture = buildFixture("if (false) { sink(); }");
+    const test = firstNodeOfKind(fixture.program, "test");
+    const result = executeSymbolically(fixture.program);
+
+    expect(result.paths).toHaveLength(1);
+    expect(result.paths[0].termination).toBe("exit");
+    expect(result.prunedBranches).toHaveLength(1);
+    expect(result.prunedBranches[0]).toMatchObject({
+      nodeId: test.id,
+      taken: "true",
+      reason: "constant-test",
+    });
+    expect(result.paths[0].observations).toHaveLength(0);
+    expect(result.complete).toBe(true);
+  });
+
+  it("forks an if (x) into truthy and falsy paths with observations", () => {
+    const fixture = buildFixture("if (x) { sink(); }");
+    const result = executeSymbolically(fixture.program);
+
+    expect(result.paths).toHaveLength(2);
+    expect(result.prunedBranches).toHaveLength(0);
+    expect(result.infeasiblePaths).toBe(0);
+
+    const truthy = result.paths.find((path) => path.constraints.some((c) => c.kind === "truthy"));
+    const falsy = result.paths.find((path) => path.constraints.some((c) => c.kind === "falsy"));
+    expect(truthy).toBeDefined();
+    expect(falsy).toBeDefined();
+    expect(truthy.feasibility).toBe("feasible");
+    expect(falsy.feasibility).toBe("feasible");
+
+    expect(truthy.observations.some((o) => o.kind === "call" && o.target === "sink")).toBe(true);
+    expect(falsy.observations.some((o) => o.kind === "call")).toBe(false);
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("unresolved-call");
+  });
+
+  it("marks a contradictory inner assumption infeasible", () => {
+    const fixture = buildFixture("function f(x) { if (x === 1) { if (x === 2) { sink(); } } }");
+    const fn = findFunction(fixture.functions, "f");
+    const result = executeSymbolically(fn);
+
+    expect(result.infeasiblePaths).toBeGreaterThanOrEqual(1);
+    expect(result.prunedBranches.some((p) => p.reason === "infeasible-constraint")).toBe(true);
+    expect(result.paths.every((path) => path.feasibility !== "infeasible")).toBe(true);
+    // 外层 true + 内层 false，及外层 false 两条可行路径；sink 分支不可达。
+    expect(result.paths).toHaveLength(2);
+    expect(result.paths.every((path) => !path.observations.some((o) => o.target === "sink"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("executeSymbolically: symbolic values", () => {
+  it("folds constant return values", () => {
+    const fixture = buildFixture("function f() { return 1 + 2; }");
+    const result = executeSymbolically(findFunction(fixture.functions, "f"));
+    const path = result.paths.find((candidate) => candidate.termination === "return");
+
+    expect(path).toBeDefined();
+    expect(path.returnValue).toEqual({ kind: "constant", value: 3 });
+  });
+
+  it("keeps symbolic operands in return values", () => {
+    const fixture = buildFixture("function f(x) { return x + 1; }");
+    const result = executeSymbolically(findFunction(fixture.functions, "f"));
+    const path = result.paths.find((candidate) => candidate.termination === "return");
+
+    expect(path.returnValue.kind).toBe("operator");
+    expect(path.returnValue.operator).toBe("+");
+    expect(path.returnValue.args[0].kind).toBe("symbol");
+    expect(path.returnValue.args[1]).toEqual({ kind: "constant", value: 1 });
+  });
+
+  it("allocates a fresh symbol id on reassignment", () => {
+    const fixture = buildFixture("x = 1; x = 2;");
+    const statements = fixture.program.nodes.filter((node) => node.kind === "statement");
+    const state = new Map();
+    const context = {};
+
+    const first = evaluateSymbolic(statements[0].path.get("expression"), state, context);
+    const second = evaluateSymbolic(statements[1].path.get("expression"), state, context);
+
+    expect(first.kind).toBe("symbol");
+    expect(second.kind).toBe("symbol");
+    expect(first.id).not.toBe(second.id);
+    expect(state.get("global:x")).toBe(second);
+  });
+
+  it("records a call observation and returns an unknown call value", () => {
+    const fixture = buildFixture("f(1);");
+    const statement = fixture.program.nodes.find((node) => node.kind === "statement");
+    const context = { observations: [] };
+    const value = evaluateSymbolic(statement.path.get("expression"), new Map(), context);
+
+    expect(value).toMatchObject({ kind: "unknown", reason: "call" });
+    expect(context.sawCall).toBe(true);
+    expect(context.observations).toEqual([{ kind: "call", nodeId: -1, target: "f" }]);
+  });
+
+  it("records write observations for assignments", () => {
+    const fixture = buildFixture("x = 1;");
+    const statement = fixture.program.nodes.find((node) => node.kind === "statement");
+    const context = { observations: [] };
+    evaluateSymbolic(statement.path.get("expression"), new Map(), context);
+
+    expect(context.observations).toEqual([{ kind: "write", nodeId: -1, target: "global:x" }]);
+  });
+});
+
+describe("executeSymbolically: budgets and determinism", () => {
+  it("bounds infinite loops and reports truncation", () => {
+    const fixture = buildFixture("while (true) {}");
+    const result = executeSymbolically(fixture.program);
+
+    expect(result.paths.some((path) => path.termination === "loop-bound")).toBe(true);
+    expect(
+      result.paths
+        .filter((path) => path.termination === "loop-bound")
+        .every((path) => path.truncated),
+    ).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations).toContain("loop-bound");
+    expect(result.complete).toBe(false);
+  });
+
+  it("bounds symbolic loops as well", () => {
+    const fixture = buildFixture("while (x) { sink(); }");
+    const result = executeSymbolically(fixture.program);
+
+    expect(result.paths.some((path) => path.termination === "loop-bound")).toBe(true);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("truncates deterministically when maxPaths is exceeded", () => {
+    const fixture = buildFixture("if (a) { if (b) {} } if (c) {}");
+    const result = executeSymbolically(fixture.program, { budgets: { maxPaths: 2 } });
+
+    const completed = result.paths.filter((path) => path.termination !== "path-bound");
+    expect(completed.length).toBeLessThanOrEqual(2);
+    expect(result.truncated).toBe(true);
+    expect(result.limitations).toContain("max-paths");
+    expect(result.paths.some((path) => path.termination === "path-bound")).toBe(true);
+  });
+
+  it("returns identical results for two runs", () => {
+    const fixture = buildFixture(
+      "function f(x) { if (x === 1) { return 1; } if (x) { return 2; } return 3; }",
+    );
+    const fn = findFunction(fixture.functions, "f");
+
+    const first = executeSymbolically(fn);
+    const second = executeSymbolically(fn);
+
+    expect(JSON.stringify(snapshot(second))).toBe(JSON.stringify(snapshot(first)));
+  });
+
+  it("can suppress observations", () => {
+    const fixture = buildFixture("if (x) { sink(); }");
+    const result = executeSymbolically(fixture.program, { includeObservations: false });
+
+    expect(result.paths.every((path) => path.observations.length === 0)).toBe(true);
+    expect(result.complete).toBe(false);
+  });
+});
