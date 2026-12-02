@@ -14,6 +14,9 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxLogEntries: 200,
   maxStringLength: 100_000,
   settleMicrotasks: 1000,
+  maxTimerHorizonMs: 1000,
+  maxTimerCallbacks: 10_000,
+  maxTimerDrainRounds: 16,
 });
 
 const INTEGER_LIMITS = Object.freeze([
@@ -26,6 +29,9 @@ const INTEGER_LIMITS = Object.freeze([
   "maxLogEntries",
   "maxStringLength",
   "settleMicrotasks",
+  "maxTimerHorizonMs",
+  "maxTimerCallbacks",
+  "maxTimerDrainRounds",
 ]);
 
 /**
@@ -57,6 +63,12 @@ export function normalizeLimits(input = {}) {
   }
   if (limits.maxResultEntries <= 0) {
     throw new TypeError("limits.maxResultEntries must be positive");
+  }
+  if (limits.maxTimerCallbacks <= 0) {
+    throw new TypeError("limits.maxTimerCallbacks must be positive");
+  }
+  if (limits.maxTimerDrainRounds <= 0) {
+    throw new TypeError("limits.maxTimerDrainRounds must be positive");
   }
 
   return limits;

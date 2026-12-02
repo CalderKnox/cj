@@ -292,12 +292,9 @@ var __cj_helpers = (function () {
     return best;
   }
 
-  function advance(ms) {
-    var delta = Number(ms);
-    if (!numberIsFinite(delta) || delta < 0) delta = 0;
-    var target = clock.now + delta;
+  function fireDue(target, limit) {
     var fired = 0;
-    while (fired < 10000) {
+    while (fired < limit) {
       var timer = earliestTimer(target);
       if (!timer) break;
       clock.now = Math.max(clock.now, timer.at);
@@ -315,8 +312,36 @@ var __cj_helpers = (function () {
         log("error", ["timer callback threw", error]);
       }
     }
+    return fired;
+  }
+
+  function advance(ms) {
+    var delta = Number(ms);
+    if (!numberIsFinite(delta) || delta < 0) delta = 0;
+    var target = clock.now + delta;
+    var fired = fireDue(target, 10000);
     clock.now = Math.max(clock.now, target);
     return fired;
+  }
+
+  /* 有界排空：跳到窗口内到期时刻；预算耗尽且仍有到期定时器时为截断。 */
+  function drain(horizonMs, maxCallbacks) {
+    var horizon = Number(horizonMs);
+    if (!numberIsFinite(horizon) || horizon < 0) horizon = 0;
+    var budget = Number(maxCallbacks);
+    if (!numberIsFinite(budget) || budget < 0) budget = 0;
+    budget = Math.floor(budget);
+    var deadline = clock.now + horizon;
+    var fired = fireDue(deadline, budget);
+    var pending = 0;
+    for (var index = 0; index < timers.length; index++) {
+      if (timers[index].active) pending++;
+    }
+    return {
+      fired: fired,
+      truncated: fired === budget && earliestTimer(deadline) !== null,
+      pending: pending
+    };
   }
 
   function installDateShim() {
@@ -922,7 +947,31 @@ var __cj_helpers = (function () {
     seen.push(value);
     var output;
     try {
-      if (arrayIsArray(value)) {
+      if (value instanceof Date) {
+        output = Number.isNaN(value.getTime()) ? "Date(Invalid)" : "Date(" + value.toISOString() + ")";
+      } else if (value instanceof RegExp) {
+        output = "RegExp(" + value.source + "/" + value.flags + ")";
+      } else if (value instanceof Error) {
+        output = "Error(" + value.name + ": " + value.message + ")";
+      } else if (value instanceof Map) {
+        var mapItems = [];
+        var mapCount = 0;
+        value.forEach(function (item, key) {
+          if (mapCount >= 10) return;
+          mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
+          mapCount++;
+        });
+        output = "Map{" + mapItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
+      } else if (value instanceof Set) {
+        var setItems = [];
+        var setCount = 0;
+        value.forEach(function (item) {
+          if (setCount >= 10) return;
+          setItems.push(preview(item, depth + 1, seen));
+          setCount++;
+        });
+        output = "Set{" + setItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
+      } else if (arrayIsArray(value)) {
         var items = [];
         for (var i = 0; i < Math.min(value.length, 10); i++) items.push(preview(value[i], depth + 1, seen));
         output = "[" + items.join(", ") + (value.length > 10 ? ", …" : "") + "]";
@@ -991,6 +1040,7 @@ var __cj_helpers = (function () {
     schedule: schedule,
     cancelTimer: cancel,
     advance: advance,
+    drain: drain,
     mathRandom: mathRandom,
     entropyRandom: entropyRandom,
     installDateShim: installDateShim,
@@ -1038,6 +1088,12 @@ Object.defineProperty(globalThis, "__cj_advance", {
   enumerable: false,
   configurable: true
 });
+Object.defineProperty(globalThis, "__cj_drain", {
+  value: __cj_helpers.drain,
+  writable: false,
+  enumerable: false,
+  configurable: true
+});
 Object.defineProperty(globalThis, "__cj_now", {
   value: __cj_helpers.now,
   writable: false,
@@ -1051,5 +1107,6 @@ export const BOOTSTRAP_GLOBALS = Object.freeze([
   "__cj_serialize",
   "__cj_drain_logs",
   "__cj_advance",
+  "__cj_drain",
   "__cj_now",
 ]);

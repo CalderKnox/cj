@@ -28,7 +28,8 @@ export async function createSandbox(options = {}) {
 
   const environmentSource = buildEnvironmentSource(config, limits, { shims });
   const environmentHash = sha256(environmentSource);
-  const configHash = hashJson(config);
+  // limits（超时、日志上限、定时器窗口/预算等）会改变可观测行为，必须绑定。
+  const configHash = hashJson({ config, limits });
 
   const instance = await runtime.create({
     config,
@@ -100,6 +101,21 @@ export async function createSandbox(options = {}) {
     },
 
     /**
+     * 有界排空到期定时器。
+     *
+     * 只推进到 `horizonMs` 窗口内的到期时刻；返回 `{ fired, truncated,
+     * pending }`。窗口外或预算外仍待执行的回调由调用方根据快照判定截断。
+     *
+     * @param {number} horizonMs
+     * @param {number} maxCallbacks
+     * @returns {{ fired: number, truncated: boolean, pending: number }}
+     */
+    drain(horizonMs, maxCallbacks) {
+      if (disposed) return { fired: 0, truncated: true, pending: 0 };
+      return instance.drain(horizonMs, maxCallbacks);
+    },
+
+    /**
      * 当前虚拟时钟（毫秒时间戳）。
      *
      * @returns {number}
@@ -109,7 +125,16 @@ export async function createSandbox(options = {}) {
     },
 
     /**
-     * 释放底层 Runtime / Context。
+     * 取出并清空最近一次异步结算（微任务 / 定时器回调）产生的异常。
+     *
+     * @returns {null | { name: string, message: string, code: string | null }}
+     */
+    takeAsyncError() {
+      return typeof instance.takeAsyncError === "function" ? instance.takeAsyncError() : null;
+    },
+
+    /**
+     * 释放底层运行时（QuickJS VM 或 Node vm context）。
      *
      * @returns {Promise<void>}
      */

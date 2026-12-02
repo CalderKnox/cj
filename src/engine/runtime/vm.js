@@ -3,7 +3,7 @@ import vm from "node:vm";
 import { sha256 } from "../hash.js";
 import { buildEnvironmentSource, bootstrapGlobals } from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
-import { buildFailure, isVmTimeout, sanitizeMessage } from "./result.js";
+import { buildFailure, describeThrown, isVmTimeout, sanitizeMessage } from "./result.js";
 import { decodeValue } from "./serialize.js";
 
 const CLEANUP_SOURCE = bootstrapGlobals()
@@ -111,8 +111,10 @@ export const vmRuntime = Object.freeze({
             displayErrors: false,
           });
         } catch (error) {
+          const info = describeThrown(error);
           return {
-            ...buildFailure(error?.name ?? "Error", sanitizeMessage(error?.message ?? error), {
+            ...buildFailure(info.name, sanitizeMessage(info.message), {
+              code: info.code,
               timedOut: isVmTimeout(error),
               durationMs: Date.now() - started,
               sourceHash,
@@ -125,8 +127,10 @@ export const vmRuntime = Object.freeze({
         try {
           payload = callGuarded(context, captured.serialize, [completion], limits.timeoutMs);
         } catch (error) {
+          const info = describeThrown(error);
           return {
-            ...buildFailure(error?.name ?? "Error", sanitizeMessage(error?.message ?? error), {
+            ...buildFailure(info.name, sanitizeMessage(info.message), {
+              code: info.code,
               timedOut: isVmTimeout(error),
               durationMs: Date.now() - started,
               sourceHash,
@@ -159,6 +163,18 @@ export const vmRuntime = Object.freeze({
         }
       },
 
+      drain(horizonMs, maxCallbacks) {
+        if (disposed) return { fired: 0, truncated: true, pending: 0 };
+        try {
+          return normalizeDrainPayload(
+            callGuarded(context, captured.drain, [horizonMs, maxCallbacks], limits.timeoutMs),
+          );
+        } catch (error) {
+          void error;
+          return { fired: 0, truncated: true, pending: 0 };
+        }
+      },
+
       now() {
         if (disposed) return 0;
         try {
@@ -188,7 +204,19 @@ function capture(context) {
     serialize: read("__cj_serialize"),
     drainLogs: read("__cj_drain_logs"),
     advance: read("__cj_advance"),
+    drain: read("__cj_drain"),
     now: read("__cj_now"),
+  };
+}
+
+function normalizeDrainPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    return { fired: 0, truncated: true, pending: 0 };
+  }
+  return {
+    fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
+    truncated: Boolean(payload.truncated),
+    pending: Math.max(0, Math.floor(Number(payload.pending) || 0)),
   };
 }
 

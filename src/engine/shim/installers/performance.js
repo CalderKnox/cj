@@ -4,6 +4,15 @@
  * `now()` 从 0 开始单调递增；宿主调用 `sandbox.advance(ms)` 后同步增长。
  */
 export function installPerformance(g, config, h) {
+  // quickjs-wasi 基于 QuickJS-NG，原生就带一个 `performance` 全局。它的
+  // 插入位置早于所有 shim，会让 Object.keys(window) 的顺序与 V8 不一致；
+  // 先删除原生属性，再由本 installer 按统一的 shim 顺序重新定义。
+  try {
+    delete g.performance;
+  } catch (error) {
+    void error;
+  }
+
   var Performance = h.defineClass("Performance");
   var origin = config.clock.performanceOriginMs;
 

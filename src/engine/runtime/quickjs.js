@@ -1,5 +1,4 @@
-import { getQuickJS } from "quickjs-emscripten";
-
+import { createQuickJSVM } from "../../utils/quickjs-wasi.js";
 import { sha256 } from "../hash.js";
 import { buildEnvironmentSource, bootstrapGlobals } from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
@@ -10,19 +9,12 @@ const CLEANUP_SOURCE = bootstrapGlobals()
   .map((name) => `delete globalThis.${name};`)
   .join("\n");
 
-let quickJSPromise = null;
-
-function loadQuickJS() {
-  quickJSPromise ??= getQuickJS();
-  return quickJSPromise;
-}
-
 /**
- * QuickJS（WebAssembly）运行时。
+ * QuickJS（quickjs-wasi / WebAssembly）运行时。
  *
  * guest 运行在独立的 WASM 堆中，宿主对象、文件、网络、定时器都不可达；
- * 每个 sandbox 创建独立 Runtime / Context，并受内存、栈、时间上限约束。
- * 这是默认运行时，也是唯一提供「强宿主隔离」声明的运行时。
+ * 每个 sandbox 创建独立 VM，并受内存、栈、时间上限约束。这是默认运行时，
+ * 也是唯一提供「强宿主隔离」声明的运行时。
  */
 export const quickjsRuntime = Object.freeze({
   id: "quickjs",
@@ -44,20 +36,40 @@ export const quickjsRuntime = Object.freeze({
    * @returns {Promise<object>}
    */
   async create(options) {
-    const QuickJS = await loadQuickJS();
     const limits = normalizeLimits(options.limits);
-    const runtime = QuickJS.newRuntime();
-    runtime.setMemoryLimit(limits.memoryLimitBytes);
-    runtime.setMaxStackSize(limits.maxStackSizeBytes);
+    const state = {
+      deadline: Number.POSITIVE_INFINITY,
+      disposed: false,
+      interrupted: false,
+      settleTruncated: false,
+      asyncError: null,
+    };
+    const vm = await createQuickJSVM({
+      memoryLimit: limits.memoryLimitBytes,
+      maxStackSize: limits.maxStackSizeBytes,
+      interruptHandler: () => {
+        const expired = Date.now() >= state.deadline;
+        if (expired) state.interrupted = true;
+        return expired;
+      },
+      onUnhandledRejection: (_promise, reason, isHandled) => {
+        if (isHandled || state.asyncError) return;
+        state.asyncError = describeHandle(reason);
+      },
+    });
 
-    const state = { deadline: Number.POSITIVE_INFINITY, disposed: false };
-    runtime.setInterruptHandler(() => Date.now() >= state.deadline);
-
-    const context = runtime.newContext();
     const source =
       options.environmentSource ?? buildEnvironmentSource(options.config, limits, options);
-    const handles = bootstrapQuickJS({ context, runtime, state, limits, source });
-    const session = { runtime, context, handles, limits, state };
+
+    let handles;
+    try {
+      handles = bootstrapQuickJS({ vm, state, limits, source });
+    } catch (error) {
+      vm.dispose();
+      throw error;
+    }
+
+    const session = { vm, handles, limits, state };
 
     return {
       runtime: "quickjs",
@@ -75,8 +87,16 @@ export const quickjsRuntime = Object.freeze({
       advance(ms) {
         return advanceQuickJS(session, ms);
       },
+      drain(horizonMs, maxCallbacks) {
+        return drainTimersQuickJS(session, horizonMs, maxCallbacks);
+      },
       now() {
         return nowQuickJS(session);
+      },
+      takeAsyncError() {
+        const error = state.asyncError;
+        state.asyncError = null;
+        return error;
       },
       async dispose() {
         return disposeQuickJS(session);
@@ -85,19 +105,12 @@ export const quickjsRuntime = Object.freeze({
   },
 });
 
-function bootstrapQuickJS({ context, runtime, state, limits, source }) {
+function bootstrapQuickJS({ vm, state, limits, source }) {
   try {
     state.deadline = Date.now() + limits.timeoutMs;
-    const bootstrap = context.evalCode(source, "cj-engine-bootstrap.js");
-    if (bootstrap.error) {
-      const error = readError(context, bootstrap.error);
-      bootstrap.error.dispose();
-      throw new Error(`${error.name}: ${error.message}`);
-    }
-    bootstrap.value.dispose();
+    const bootstrap = vm.evalCode(source, "cj-engine-bootstrap.js");
+    bootstrap.dispose();
   } catch (error) {
-    context.dispose();
-    runtime.dispose();
     throw new Error(
       `failed to bootstrap quickjs environment: ${sanitizeMessage(error?.message ?? error)}`,
     );
@@ -105,29 +118,51 @@ function bootstrapQuickJS({ context, runtime, state, limits, source }) {
     state.deadline = Number.POSITIVE_INFINITY;
   }
 
-  let handles;
   try {
-    handles = {
-      serialize: getFunction(context, "__cj_serialize"),
-      drainLogs: getFunction(context, "__cj_drain_logs"),
-      advance: getFunction(context, "__cj_advance"),
-      now: getFunction(context, "__cj_now"),
+    const handles = {
+      serialize: getFunction(vm, "__cj_serialize"),
+      drainLogs: getFunction(vm, "__cj_drain_logs"),
+      advance: getFunction(vm, "__cj_advance"),
+      drain: getFunction(vm, "__cj_drain"),
+      now: getFunction(vm, "__cj_now"),
     };
-    const cleanup = context.evalCode(CLEANUP_SOURCE, "cj-engine-cleanup.js");
-    if (cleanup.error) cleanup.error.dispose();
-    else cleanup.value.dispose();
+    const cleanup = vm.evalCode(CLEANUP_SOURCE, "cj-engine-cleanup.js");
+    cleanup.dispose();
     return handles;
   } catch (error) {
-    context.dispose();
-    runtime.dispose();
     throw new Error(
       `failed to capture quickjs environment: ${sanitizeMessage(error?.message ?? error)}`,
     );
   }
 }
 
+/**
+ * 在同步求值后执行微任务队列。
+ *
+ * 浏览器 / V8 会在脚本结束后清空 Promise 微任务；QuickJS 的 `evalCode`
+ * 不会。这里只排空微任务（不推进虚拟时钟），并用 `settleMicrotasks`
+ * 上限防止自调度微任务拖死宿主；触顶时把结果标记为 truncated，等价性
+ * 验证会因此判为 inconclusive 而不是静默通过。
+ */
+function settleQuickJS(session) {
+  const { vm, limits, state } = session;
+  if (state.disposed) return;
+
+  for (let index = 0; index < limits.settleMicrotasks; index++) {
+    let executed = 0;
+    try {
+      executed = vm.executePendingJobs();
+    } catch (error) {
+      if (!state.asyncError) state.asyncError = errorInfo(error);
+      return;
+    }
+    if (!executed) return;
+    if (index === limits.settleMicrotasks - 1) state.settleTruncated = true;
+  }
+}
+
 function evaluateQuickJS(session, code, evalOptions) {
-  const { context, limits, state } = session;
+  const { vm, limits, state } = session;
   if (state.disposed) return buildFailure("SandboxError", "sandbox disposed");
   if (typeof code !== "string") {
     return buildFailure("TypeError", "source must be a string");
@@ -143,63 +178,48 @@ function evaluateQuickJS(session, code, evalOptions) {
   }
 
   state.deadline = started + limits.timeoutMs;
+  state.interrupted = false;
+  state.settleTruncated = false;
+  state.asyncError = null;
 
   let outcome;
   try {
-    outcome = context.evalCode(code, evalOptions.filename ?? "bundle.js");
+    outcome = vm.evalCode(code, evalOptions.filename ?? "bundle.js");
   } catch (error) {
+    const info = errorInfo(error);
+    if (!state.interrupted) settleQuickJS(session);
     state.deadline = Number.POSITIVE_INFINITY;
     const logResult = drainQuickJS(session);
     return {
-      ...buildFailure("Error", sanitizeMessage(error?.message ?? error), {
+      ...buildFailure(info.name, info.message, {
+        code: info.code,
+        timedOut: state.interrupted,
         durationMs: Date.now() - started,
         sourceHash,
       }),
+      truncated: state.settleTruncated,
+      asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
   }
 
-  if (outcome.error) {
-    const error = readError(context, outcome.error);
-    outcome.error.dispose();
-    const timedOut = isInterrupt(error.message);
-    state.deadline = Number.POSITIVE_INFINITY;
-    const logResult = drainQuickJS(session);
-    return {
-      ...buildFailure(error.name, error.message, {
-        timedOut,
-        durationMs: Date.now() - started,
-        sourceHash,
-      }),
-      logs: logResult.entries,
-      droppedLogs: logResult.dropped,
-    };
-  }
+  if (!state.interrupted) settleQuickJS(session);
 
   let payload = null;
   let serializationError = null;
 
   try {
-    const serialized = context.callFunction(
-      session.handles.serialize,
-      context.undefined,
-      outcome.value,
-    );
-    if (serialized.error) {
-      serializationError = readError(context, serialized.error);
-      serialized.error.dispose();
-    } else {
-      payload = safeDump(context, serialized.value);
-      serialized.value.dispose();
+    const serialized = vm.callFunction(session.handles.serialize, vm.undefined, outcome);
+    try {
+      payload = safeDump(vm, serialized);
+    } finally {
+      serialized.dispose();
     }
   } catch (error) {
-    serializationError = {
-      name: "Error",
-      message: sanitizeMessage(error?.message ?? error),
-    };
+    serializationError = errorInfo(error);
   } finally {
-    outcome.value.dispose();
+    outcome.dispose();
     state.deadline = Number.POSITIVE_INFINITY;
   }
 
@@ -208,10 +228,13 @@ function evaluateQuickJS(session, code, evalOptions) {
   if (serializationError) {
     return {
       ...buildFailure(serializationError.name, serializationError.message, {
-        timedOut: isInterrupt(serializationError.message),
+        code: serializationError.code,
+        timedOut: state.interrupted || isInterrupt(serializationError.message),
         durationMs: Date.now() - started,
         sourceHash,
       }),
+      truncated: state.settleTruncated,
+      asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
@@ -220,30 +243,29 @@ function evaluateQuickJS(session, code, evalOptions) {
   return {
     ok: true,
     value: payload ? decodeValue(payload.node) : undefined,
-    truncated: Boolean(payload && payload.truncated),
+    truncated: Boolean(payload && payload.truncated) || state.settleTruncated,
+    asyncError: state.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
     error: null,
-    timedOut: false,
+    timedOut: state.interrupted,
     durationMs: Date.now() - started,
     sourceHash,
   };
 }
 
 function drainQuickJS(session) {
-  const { context, limits, state } = session;
+  const { vm, limits, state } = session;
   if (state.disposed) return { entries: [], dropped: 0 };
   const previous = state.deadline;
   state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
   try {
-    const result = context.callFunction(session.handles.drainLogs, context.undefined);
-    if (result.error) {
-      result.error.dispose();
-      return { entries: [], dropped: 0 };
+    const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
+    try {
+      return normalizeLogs(safeDump(vm, result));
+    } finally {
+      result.dispose();
     }
-    const payload = safeDump(context, result.value);
-    result.value.dispose();
-    return normalizeLogs(payload);
   } catch (error) {
     void error;
     return { entries: [], dropped: 0 };
@@ -253,23 +275,21 @@ function drainQuickJS(session) {
 }
 
 function advanceQuickJS(session, ms) {
-  const { context, limits, state } = session;
+  const { vm, limits, state } = session;
   if (state.disposed) return 0;
   const previous = state.deadline;
   state.deadline = Date.now() + limits.timeoutMs;
   let argument = null;
   try {
-    argument = context.newNumber(Number(ms) || 0);
-    const result = context.callFunction(session.handles.advance, context.undefined, argument);
-    if (result.error) {
-      result.error.dispose();
-      return 0;
+    argument = vm.newNumber(Number(ms) || 0);
+    const result = vm.callFunction(session.handles.advance, vm.undefined, argument);
+    try {
+      return Number(safeDump(vm, result)) || 0;
+    } finally {
+      result.dispose();
     }
-    const value = safeDump(context, result.value);
-    result.value.dispose();
-    return Number(value) || 0;
   } catch (error) {
-    void error;
+    if (!state.asyncError) state.asyncError = errorInfo(error);
     return 0;
   } finally {
     if (argument) argument.dispose();
@@ -277,20 +297,66 @@ function advanceQuickJS(session, ms) {
   }
 }
 
+/**
+ * 有界排空定时器队列。
+ *
+ * 只推进到窗口内的到期时刻，回调预算由调用方给出；返回值的字段均为
+ * 原始值，宿主只接收 `vm.dump` 后的普通对象。
+ */
+function drainTimersQuickJS(session, horizonMs, maxCallbacks) {
+  const { vm, limits, state } = session;
+  if (state.disposed) return { fired: 0, truncated: true, pending: 0 };
+  const previous = state.deadline;
+  state.deadline = Date.now() + limits.timeoutMs;
+  let horizonArgument = null;
+  let budgetArgument = null;
+  try {
+    horizonArgument = vm.newNumber(Number(horizonMs) || 0);
+    budgetArgument = vm.newNumber(Number(maxCallbacks) || 0);
+    const result = vm.callFunction(
+      session.handles.drain,
+      vm.undefined,
+      horizonArgument,
+      budgetArgument,
+    );
+    try {
+      return normalizeDrainPayload(safeDump(vm, result));
+    } finally {
+      result.dispose();
+    }
+  } catch (error) {
+    if (!state.asyncError) state.asyncError = errorInfo(error);
+    return { fired: 0, truncated: true, pending: 0 };
+  } finally {
+    if (horizonArgument) horizonArgument.dispose();
+    if (budgetArgument) budgetArgument.dispose();
+    state.deadline = previous;
+  }
+}
+
+function normalizeDrainPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    return { fired: 0, truncated: true, pending: 0 };
+  }
+  return {
+    fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
+    truncated: Boolean(payload.truncated),
+    pending: Math.max(0, Math.floor(Number(payload.pending) || 0)),
+  };
+}
+
 function nowQuickJS(session) {
-  const { context, limits, state } = session;
+  const { vm, limits, state } = session;
   if (state.disposed) return 0;
   const previous = state.deadline;
   state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
   try {
-    const result = context.callFunction(session.handles.now, context.undefined);
-    if (result.error) {
-      result.error.dispose();
-      return 0;
+    const result = vm.callFunction(session.handles.now, vm.undefined);
+    try {
+      return Number(safeDump(vm, result)) || 0;
+    } finally {
+      result.dispose();
     }
-    const value = safeDump(context, result.value);
-    result.value.dispose();
-    return Number(value) || 0;
   } catch (error) {
     void error;
     return 0;
@@ -300,7 +366,7 @@ function nowQuickJS(session) {
 }
 
 async function disposeQuickJS(session) {
-  const { context, runtime, handles, state } = session;
+  const { vm, handles, state } = session;
   if (state.disposed) return;
   state.disposed = true;
   for (const handle of Object.values(handles)) {
@@ -311,44 +377,166 @@ async function disposeQuickJS(session) {
     }
   }
   try {
-    context.dispose();
-  } catch (error) {
-    void error;
-  }
-  try {
-    runtime.dispose();
+    vm.dispose();
   } catch (error) {
     void error;
   }
 }
 
-function getFunction(context, name) {
-  const handle = context.getProp(context.global, name);
-  if (context.typeof(handle) !== "function") {
+function getFunction(vm, name) {
+  const handle = vm.global.getProp(name);
+  if (!handle.isFunction) {
     handle.dispose();
     throw new Error(`missing bootstrap function ${name}`);
   }
   return handle;
 }
 
-function readError(context, handle) {
-  const name = readString(context, handle, "name") || "Error";
-  const message = readString(context, handle, "message") || "execution failed";
-  return { name, message: sanitizeMessage(message) };
+function errorInfo(error) {
+  let described = null;
+  try {
+    described = describeHandle(error?.handle);
+  } catch (handleError) {
+    void handleError;
+  }
+
+  const info = described ?? {
+    name: typeof error?.name === "string" ? error.name : "Error",
+    message: sanitizeMessage(typeof error?.message === "string" ? error.message : String(error)),
+    code: readErrorCode(error?.handle),
+  };
+
+  // JSException 持有 guest 异常值的 handle；读取后即可释放。
+  try {
+    error?.dispose?.();
+  } catch (disposeError) {
+    void disposeError;
+  }
+
+  return info;
 }
 
-function readString(context, handle, property) {
-  const value = context.getProp(handle, property);
+/**
+ * 描述任意 guest 值（异常 / Promise rejection reason）。
+ * Error 使用 name/message/code；原始值与其他对象保留类型与可安全读取的字段。
+ */
+function describeHandle(handle) {
+  if (!handle || handle.disposed) return null;
+
+  if (handle.isError) {
+    return {
+      name: readStringProp(handle, "name") || "Error",
+      message: readStringProp(handle, "message") || "",
+      code: readErrorCode(handle),
+    };
+  }
+
+  return thrownFromHandle(handle);
+}
+
+function readStringProp(handle, key) {
+  let value = null;
   try {
-    return context.typeof(value) === "string" ? context.getString(value) : "";
+    value = handle.getProp(key);
+    return value.isString ? value.toString() : null;
+  } catch (error) {
+    void error;
+    return null;
   } finally {
-    value.dispose();
+    if (value) value.dispose();
   }
 }
 
-function safeDump(context, handle) {
+/** 读取 guest 异常对象上的字符串 / 数字 code；失败时返回 null。 */
+function readErrorCode(handle) {
+  if (!handle || handle.disposed || !handle.isError) return null;
+
+  let code = null;
   try {
-    return context.dump(handle);
+    code = handle.getProp("code");
+    if (code.isString || code.isNumber) return code.toString();
+    return null;
+  } catch (error) {
+    void error;
+    return null;
+  } finally {
+    if (code) code.dispose();
+  }
+}
+
+/**
+ * 区分 `throw 42` / `throw "x"` 与 `throw new Error("42")`。
+ *
+ * `JSException.name/message` 对原始值会退化成 `Error` + `String(value)`；
+ * 通过异常 handle 的引擎级 brand 保留真实类型，避免行为指纹误判等价。
+ */
+function thrownFromHandle(handle) {
+  if (!handle || handle.disposed) return null;
+  if (handle.isError) return null;
+
+  switch (handle.typeof) {
+    case "object":
+      if (handle.isNull) return { name: "Throw:null", message: "null" };
+      if (handle.isArray) return { name: "Throw:array", message: `length=${handle.length}` };
+      return {
+        name: "Throw:object",
+        message: describeThrownObject(handle),
+      };
+    case "undefined":
+      return { name: "Throw:undefined", message: "undefined" };
+    case "string":
+      return { name: "Throw:string", message: handle.toString() };
+    case "number":
+      return { name: "Throw:number", message: describeThrownNumber(handle.toNumber()) };
+    case "boolean":
+      return { name: "Throw:boolean", message: String(handle.toBoolean()) };
+    case "bigint":
+      return { name: "Throw:bigint", message: `${handle.toBigInt()}n` };
+    case "symbol":
+      return { name: "Throw:symbol", message: handle.toString() };
+    default:
+      return { name: `Throw:${handle.typeof}`, message: "" };
+  }
+}
+
+function describeThrownNumber(value) {
+  if (Number.isNaN(value)) return "NaN";
+  if (Object.is(value, -0)) return "-0";
+  return String(value);
+}
+
+/**
+ * 读取非 Error 抛出对象的 `name` / `message` 数据属性（不触发 getter）。
+ * 只作为类型之外的补充，未知属性不在观测范围内。
+ */
+function describeThrownObject(handle) {
+  const parts = [];
+  const name = readDataString(handle, "name");
+  const message = readDataString(handle, "message");
+  if (name != null) parts.push(`name=${name}`);
+  if (message != null) parts.push(`message=${message}`);
+  return parts.join(";");
+}
+
+function readDataString(handle, key) {
+  let descriptor = null;
+  let value = null;
+  try {
+    descriptor = handle.getOwnPropertyDescriptor(key);
+    if (!descriptor || !descriptor.value) return null;
+    value = descriptor.value;
+    return value.isString ? value.toString() : null;
+  } catch (error) {
+    void error;
+    return null;
+  } finally {
+    if (value) value.dispose();
+  }
+}
+
+function safeDump(vm, handle) {
+  try {
+    return vm.dump(handle);
   } catch (error) {
     void error;
     return null;

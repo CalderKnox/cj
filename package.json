@@ -11,8 +11,13 @@
   "type": "module",
   "main": "src/index.js",
   "scripts": {
-    "deobfuscate": "node src/cli.js",
+    "deobfuscate": "node src/cli.js --deobfuscate",
+    "rebuild": "node src/cli.js --rebuild",
+    "restore": "node src/cli.js --restore",
+    "clean": "node src/cli.js --clean",
     "test": "vitest run",
+    "test:rebuild": "vitest run tests/rebuild",
+    "test:restore": "vitest run tests/restore",
     "test:watch": "vitest",
     "oxlint:agent": "oxlint -f agent --ignore-pattern 'node_modules'",
     "vv": "node tests/vv/cli.js all",
@@ -42,7 +47,7 @@
     "fast-check": "^4.11.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
-    "quickjs-emscripten": "^0.32.0",
+    "quickjs-wasi": "^3.7.1",
     "vitest": "^5.1.1",
     "z3-solver": "^5.3.1"
   }
