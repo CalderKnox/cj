@@ -17,7 +17,7 @@
 | `engine/quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取） |
 | `restore/transformer/declaration/index.js` | 公共入口，re-export |
 | `restore/transformer/declaration/merge-declaration-and-assignment.js` | pass 入口 |
-| `restore/transformer/declaration/normalize-single-bindings.js` | 声明 / 赋值 / 初始化单一化 |
+| `restore/transformer/declaration/normalize-single-bindings.js` | 声明 / 赋值 / 初始化 / 逗号表达式单一化 |
 | `restore/transformer/declaration/run-pass.js` | 一轮完整处理 |
 | `restore/transformer/declaration/collect-candidates.js` | 声明 / 赋值候选收集 |
 | `restore/transformer/declaration/process-declaration.js` | 单声明调度 |
@@ -39,7 +39,7 @@
 | `restore/transformer/expression/string-decoders.js` | Base64 / Base64URL / URL / HTML 解码 |
 | `restore/transformer/expression/decode-literals.js` | 启发式字符串解码 pass（可选） |
 | `restore/transformer/expression/sequence.js` | 逗号表达式展平 |
-| `restore/transformer/expression/assignment.js` | 简单赋值判断 |
+| `restore/transformer/expression/assignment.js` | 简单 / 非链式赋值判断 |
 | `restore/transformer/expression/static-initializer.js` | `let` 静态初始化器安全判断 |
 | `restore/transformer/expression/execute-decoder.js` | QuickJS 解码执行 pass |
 | `restore/transformer/expression/decoder-eligibility.js` | 候选调用组合门禁 |

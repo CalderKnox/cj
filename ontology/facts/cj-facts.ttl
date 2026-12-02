@@ -380,7 +380,7 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
     cj:sourceFile "src/restore/transformer/declaration/dead-bindings.js" ;
     cj:hasGuard cj:unreferencedBindingPureInitGuard ;
     cj:hasEffectCategory cj:effectBind ;
-    cj:refusesOn "program-scope, exported-binding, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, direct-eval, with-statement" ;
+    cj:refusesOn "program-scope, exported-binding, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:normalizeLiteralsPass a cj:TransformPass ;

@@ -187,6 +187,9 @@ var a = (a = (a = "abcdefgh").slice(0, 6)).slice(0, 4);
   保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 构造器别名、 `__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` / `setPrototypeOf`，以及经局部函数参数传入的间接写入；
 - 未声明或可能处于 TDZ 的绑定读取视为可能抛 `ReferenceError`，不会为
   折叠而删除；
+- 具名函数 / 类表达式的不可变名字绑定不参与常量传播：非严格模式下对它们
+  的写入会被静默忽略，严格模式下会抛 `TypeError`；混合分析也不会把这类
+  写入当作唯一到达定义；
 - `switch (state)` 判别式保持原样，避免破坏 switch dispatcher 还原；
 - 同一套安全规则同时用于 `deobfuscate`、`--rebuild`、`--restore` 与 `--clean`。
 
@@ -362,9 +365,17 @@ if (cond) var x = compute();
 ```js
 var a = 1, b = 2;   → var a = 1; var b = 2;
 let a = 1, b = 2;   → let a = 1; let b = 2;
-a = b = c = 1;      → c = 1; b = c; a = b;
+a = 1, b = 2;       → a = 1; b = 2;
+foo(), bar();       → foo(); bar();
 if (c) var a = 1, b = 2;
                     → if (c) { var a = 1; var b = 2; }
+
+// 链式赋值要求所有目标都是函数局部 Identifier 绑定：
+function f() {
+  var a, b, c;
+  a = b = c = 1;    → c = 1; b = c; a = b;
+  a = b = 1, c = 2; → b = 1; a = b; c = 2;
+}
 ```
 
 安全边界：
@@ -373,9 +384,16 @@ if (c) var a = 1, b = 2;
 - 声明拆分只处理 `var` / `let` / `const`，跳过 `export`、`for` 头部、 `for-in/of` 左侧、label 与 TS `declare`；
 - 单语句位置只拆 `var` 并包成 block；`let` / `const` 在该位置本来不合法；
 - 链式赋值只拆所有目标都是**函数局部 Identifier 绑定**的链。局部读取不会
-  触发 getter / Proxy，因此额外的 `b` 读取不可观测；
+  触发 getter / Proxy，因此额外的 `b` 读取不可观测；具名函数 / 类表达式的
+  不可变名字绑定不拆（非严格模式下写入会被静默忽略）；
 - 成员目标、解构目标、全局绑定、`arguments`、复合赋值一律不拆；
-- 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const` 的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；
+- 逗号表达式只在 **ExpressionStatement** 位置拆分。拆分后最后一个元素仍是
+  最后一条语句，因此 Program / block 的 completion value 不变；
+- directive prologue 中**首元素**是字符串字面量的逗号表达式保持原样：拆成
+  独立语句会把它变成真正的 directive，改变严格模式语义；普通嵌套块与 class static block 没有 directive prologue，仍可正常拆分；`(0, "use strict")` 这类 protectDirectives 保护序列也保留，避免新增 `no-unused-expressions` 诊断；
+- 值仍被使用的逗号表达式（`return a, b`、实参、条件、初始化器）不在本 pass 的证明范围，保持原样；
+- 声明合并与死绑定删除带有 directive-promotion 守卫：删除整条语句不会把紧随其后的字符串提升为真正的 directive；
+- 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const` 的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；同时声明合并不会把 `a = b = c` 整体搬进 declarator，避免**制造**新的初始化器链；
 - 目标既有全局 setter 又有本地读取的组合不在证明范围内，直接拒绝。
 
 ## 受限函数内联（第 1 阶段）

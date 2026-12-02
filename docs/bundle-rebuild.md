@@ -43,7 +43,7 @@
 | --- | --- | --- | --- |
 | 纯语句删除 | `transformer/statement/pure-statements.js` | `no-observable-effect`：表达式必须 `isPureExpression`；只在函数体内；批量保留 directive 前缀 | L1 效果子序列 / 次数不变 |
 | 常量死分支折叠 | `transformer/statement/dead-branches.js` | `constant-test-no-hoisting`：test 可静态求值；被删分支不含 `var` / 函数声明；选中分支不以字符串开头 | L2 分支选择律 |
-| 死绑定删除 | `transformer/declaration/dead-bindings.js` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层 | L3 读环境不变 |
+| 死绑定删除 | `transformer/declaration/dead-bindings.js` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层；删除整条声明不得把后续字符串提升为 directive | L3 读环境不变 |
 | 固定点迭代 | `rebuild.js` | 振荡 / `maxRounds` 未收敛即回退 | 确定性 + 幂等性 |
 | 静态契约 | `model/contract.js` | directives / moduleLinkage / programBindings 哈希相等 | 结构不变量 |
 | 既有去混淆 pass | `src/restore/**` | 各 pass 自带安全边界 | 单元 + 差分 |
