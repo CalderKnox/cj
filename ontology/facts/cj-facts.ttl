@@ -148,8 +148,9 @@ cj:transformerModule a cj:TransformerModule ;
         cj:declarationCategory , cj:controlFlowCategory , cj:inlineCategory ,
         cj:referenceCategory ;
     cj:implementsTransform cj:normalizeLiteralsPass , cj:foldConstantsPass ,
-        cj:resolveLiteralTablesPass , cj:inlineSimpleFunctionsPass ,
-        cj:restoreSwitchDispatchersPass , cj:protectDirectivesPass ;
+        cj:foldHybridConstantsPass , cj:resolveLiteralTablesPass ,
+        cj:inlineSimpleFunctionsPass , cj:restoreSwitchDispatchersPass ,
+        cj:protectDirectivesPass ;
     cj:documentedIn cj:readmeDoc , cj:srcReadmeDoc .
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
@@ -280,7 +281,17 @@ cj:expressionCategory a cj:Component ;
     rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/index.js" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
-        cj:executeDecoderCallsPass .
+        cj:foldHybridConstantsPass , cj:executeDecoderCallsPass .
+
+cj:hybridAnalysisComponent a cj:Component ;
+    rdfs:label "expression/hybrid-analysis.js"@en ;
+    rdfs:comment "混合证明：唯一到达定义 + 抽象解释常量 + 符号可达性；供解码与折叠消费；只读、fail-closed。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/hybrid-analysis.js" .
+
+cj:resolveDecoderComponent a cj:Component ;
+    rdfs:label "expression/resolve-decoder.js"@en ;
+    rdfs:comment "解析常量别名链与对象 / 数组常量池中的解码函数；属性写入或捕获即放弃。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/resolve-decoder.js" .
 
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
@@ -382,6 +393,11 @@ cj:foldConstantsPass a cj:TransformPass ;
     rdfs:comment "只求值自包含常量表达式；不解析标识符或函数调用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/constant-folding.js" .
 
+cj:foldHybridConstantsPass a cj:TransformPass ;
+    rdfs:label "foldHybridConstants"@en ;
+    rdfs:comment "混合分析证明的常量读取 / 已知解码调用折叠；只替换读取位置，去混淆路径默认开启，rebuild 不启用。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/fold-hybrid-constants.js" .
+
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
     rdfs:comment "还原字符串数组 / 对象常量池的直接成员读取。"@zh ;
@@ -410,7 +426,7 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行自包含解码函数；同步 API 不可用。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行自包含解码函数；实参 / 被调可由混合数据流分析证明；同步 API 不可用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" .
 
 # ---------------------------------------------------------------------------
