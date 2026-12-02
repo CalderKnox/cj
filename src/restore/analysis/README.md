@@ -9,26 +9,29 @@
 按“回答的问题”划分职责，而不是按算法名字划分。每个模块只回答一个问题，
 互不重复，合起来覆盖清理器需要的全部静态证据：
 
-| 层         | 模块                         | 唯一回答的问题                                       | 不负责                       |
-| ---------- | ---------------------------- | ---------------------------------------------------- | ---------------------------- |
-| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？                         | 值、污点、可行性             |
-| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？是否可安全删除？           | 数据流、路径、信息流         |
-| 引用层     | `references.js`              | 名字在何处被定义 / 读取 / 写入 / 调用？              | 定义是否到达、值是什么       |
-| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量在该点活跃？               | 值的具体范围、路径可行性     |
-| 抽象解释层 | `abstract-interpretation.js` | 每个点上变量的可能抽象值（常量 / 区间 / truthiness） | 路径约束、source→sink 信息流 |
-| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束与符号返回值是什么？           | 全程序污点、过程间摘要       |
-| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？函数摘要是什么？               | 数据流 / 污点传播本身        |
-| 信息流层   | `taint.js`                   | 敏感 source 能否到达 sink？经过哪些点？              | 数值范围、路径条件求解       |
-| 编排层     | `index.js`                   | 如何按需组合以上分析并输出稳定报告？                 | 任何具体分析算法             |
+| 层         | 模块                         | 唯一回答的问题                                                   | 不负责                          |
+| ---------- | ---------------------------- | ---------------------------------------------------------------- | ------------------------------- |
+| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？                                     | 值、污点、可行性                |
+| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？是否可安全删除？                       | 数据流、路径、信息流            |
+| 引用层     | `references.js`              | 名字在何处被定义 / 读取 / 写入 / 调用？                          | 定义是否到达、值是什么          |
+| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量在该点活跃？                           | 值的具体范围、路径可行性        |
+| 抽象解释层 | `abstract-interpretation.js` | 每个点上变量的可能抽象值（常量 / 区间 / truthiness）             | 路径约束、source→sink 信息流    |
+| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束与符号返回值是什么？                       | 全程序污点、过程间摘要          |
+| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？函数摘要是什么？                           | 数据流 / 污点传播本身           |
+| 信息流层   | `taint.js`                   | 敏感 source 能否到达 sink？经过哪些点？                          | 数值范围、路径条件求解          |
+| 动态证据层 | `dynamic.js`                 | 运行时实际执行了哪些分支 / 触达了哪些 sink？与静态证明是否一致？ | 执行输入、创建 VM、完整覆盖证明 |
+| 编排层     | `index.js`                   | 如何按需组合以上分析并输出稳定报告？                             | 任何具体分析算法                |
 
 `lattice.js` 是共享的格运算与不动点原语，`report.js` 负责报告稳定化，
-`cross-validate.js` 负责混合证据合并；三者是实现基础设施，不单独构成分析层。
+`cross-validate.js` 负责集合内静态证据合并；`symbolic-concolic.js` 是符号
+执行的具体输入桥（helper，不单独构成分析层）。它们都属于实现基础设施。
 
 “互斥”体现在：效果层只判断可观测效果；数据流只产出到达 / 活跃集合，
 不判断值；抽象解释只产出值域，不做 source→sink；符号执行只探索路径，
-不做全程序传播；污点只传播信息流，不做区间运算。高层可以消费低层
-（`taint → callgraph`，`symbolic → cfg`，`hybrid → abstract + symbolic`），
-但低层不得反向依赖。
+不做全程序传播；污点只传播信息流，不做区间运算；动态层只消费运行时观察，
+不执行输入、不新增静态语义。高层可以消费低层（`symbolic → references`，
+`taint → callgraph`，`dynamic → abstract + symbolic + taint`，
+`hybrid → abstract + symbolic`），但低层不得反向依赖。
 
 ## 混合交叉验证
 
@@ -47,7 +50,57 @@
 “穷尽”体现在清理器需要回答的七类问题：**能不能到达（结构）**、
 **有没有可观测效果（效果）**、**用没用（引用/数据流）**、**值可能是什么
 （抽象值）**、**这条路径可能吗（符号执行）**、**信息从哪来到哪去（污点）**、
-**跨函数怎么连（调用图）**。编排层负责组合与报告，不新增分析语义。
+**跨函数怎么连（调用图）**。动态证据层回答第八类问题：**实际运行时发生了什么
+（分支 / sink / 具体输入）**，并用它检验前七类结论。编排层负责组合与报告，
+不新增分析语义。
+
+## 动态证据与 concolic
+
+动态层**不执行输入**。调用方（引擎、测试或审计管线）把运行时观察以纯数据
+注入 `analyzeProgram(input, { dynamic: observations })`：
+
+```jsonc
+{
+  "runtime": "quickjs-wasi",
+  "sourceHash": "9f2c…",
+  "seed": 1,
+  "complete": true,
+  "branches": [
+    { "line": 12, "column": 4, "taken": true }, // 也可用 nodeId
+    { "line": 18, "taken": "false" },
+  ],
+  "taint": [
+    { "sink": { "name": "eval", "line": 12 }, "source": { "accessPath": "document.cookie" } },
+  ],
+  "inputs": {
+    // 可选：驱动 concolic 的具体值
+    "globals": { "flag": true },
+    "functions": { "decoder": [42, "abc"] },
+  },
+}
+```
+
+交叉验证规则：
+
+- **确认（confirmed）**：静态层（抽象解释 / 符号执行）已证明该方向可行；
+- **精化（refined）**：静态层给出 `both` 或没有结论，运行时补充了“该方向
+  可达”的证据；
+- **矛盾（dynamic-contradiction）**：静态层证明某方向不可行，运行时却走了
+  该方向。这是模型不健全的信号，写入 findings 并令 `complete=false`；
+- **未观察到 ≠ 不可行**：未出现的分支 / taint finding 只记为未覆盖，不反证；
+- **无法归属**：观察位置匹配不到 CFG（或同一行有多个 test）时，记
+  `dynamic-unmatched-branch` / `dynamic-branch-ambiguous` 并失败关闭；
+- **必须可绑定**：`sourceHash` 必须与 `sourceHash(source)` 一致且
+  `complete === true`；未绑定、过期或“程序有 test 却零事件”分别记
+  `dynamic-unbound` / `dynamic-stale` / `dynamic-no-events`，并失败关闭。
+
+`inputs` 会触发 **concolic** 执行（`symbolic-concolic.js`）：把具体实参 /
+全局值灌入符号状态，让原本未知的分支坍缩为一条具体路径。这条路径与运行时
+分支逐节点比对；不一致记为 `concolic-disagreement`，同样失败关闭。
+
+动态层默认不运行（避免把“没有观察”误报成一层空结果）；只有显式请求
+`--analyses dynamic` 或传入 `dynamic` 观察时才出现。CLI 用
+`--analyze --dynamic observations.json` 注入，仍然只读、不执行输入。
 
 ## 统一约定
 
@@ -70,6 +123,11 @@ const report = analyzeProgram(astOrCode, {
   analyses: ["dataflow", "abstract", "symbolic", "taint", "callgraph"],
   budgets: { maxPaths: 32, maxSteps: 2000 },
 });
+
+// 有运行时观察时（由调用方收集，分析器只读消费）：
+const hybrid = analyzeProgram(astOrCode, {
+  dynamic: { branches: [{ line: 12, taken: true }], inputs: { globals: { flag: true } } },
+});
 ```
 
 单个模块也可以直接使用；它们只依赖 `cfg.js` / `references.js` / `lattice.js`，
@@ -85,4 +143,17 @@ const report = analyzeProgram(astOrCode, {
   约束，`feasible` 可能包含未能求解的路径。
 - 污点分析区分 source / sink / sanitizer，但不会自动把“未知调用”判为安全；
   未解析调用会传播 `unknown` 并降低置信度。
+- 调用是不透明边界：被嵌套函数写入的外层绑定（以及未绑定全局）在调用后会
+  被抽象解释置为 unknown、被符号执行换成新符号。只读闭包不会触发该降级，
+  因此常见常量折叠不受影响。
+- 字段写入不 kill 根绑定的到达定义；闭包读取 / 写入与动态成员（`[*]`）
+  对数据流不可见时 `complete=false`。
+- 符号执行只在可证明未被改写时保留对象字面量属性：成员写入 / 更新 / delete、
+  别名共享、调用逃逸都会让根绑定失效；getter / setter 视为不透明。
+- 严格相等按 `===`（NaN 不等于自身、-0 等于 0），宽松 `==`/`!=` 单独建模；
+  同一符号的反射性比较不再被当作矛盾证明。
+- CFG 对 labeled break、for 循环体顺序与 switch case 谓词采用标准形状，
+  case 值不会被误当成 boolean truthiness 精化。
+- 动态证据只是**输入**：未观察到的分支 / sink 不构成反证；观察无法匹配 CFG、
+  被截断、未绑定源码指纹或与静态证明矛盾时，`complete=false`。
 - 源码自省（`Function.prototype.toString`、栈行列）永远不在等价性保证内。

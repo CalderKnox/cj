@@ -170,9 +170,13 @@ enable it).
   `none < read < bind < module < call < env < write < async < control < meta`; the reported
   category is the maximum severity.
 - `analysis/` is a layered hybrid engine (CFG, effects, references, dataflow, abstract
-  interpretation, symbolic execution, call graph, taint). When `abstract` and `symbolic` both
-  run, `cross-validate.js` compares their branch proofs into `report.hybrid`; contradictory
-  proofs are reported as `layer-disagreement` and force `complete=false`.
+  interpretation, symbolic execution, call graph, taint, dynamic evidence). When `abstract`
+  and `symbolic` both run, `cross-validate.js` compares their branch proofs into
+  `report.hybrid`; contradictory proofs are reported as `layer-disagreement` and force
+  `complete=false`. `dynamic.js` cross-validates caller-injected runtime observations
+  (branches, sinks, concrete inputs) against the static proofs and runs concolic
+  execution via `symbolic-concolic.js`; it never executes input or creates a VM, and
+  unobserved branches/sinks are never treated as refutations.
 - Cross-pass hazards are real: declaration merging can move `var` into a dead branch, so the
   dead-branch guard must inspect the branch root itself, not only descendants. Destructuring
   declarations are refused because destructuring can trigger getters.

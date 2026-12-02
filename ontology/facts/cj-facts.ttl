@@ -126,7 +126,7 @@ cj:analysisModule a cj:AnalysisModule ;
     cj:modulePath "src/restore/analysis" ;
     cj:hasAnalysisLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
-        cj:taintLayer , cj:orchestrationLayer ;
+        cj:taintLayer , cj:dynamicLayer , cj:orchestrationLayer ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc .
 
 cj:modelModule a cj:ModelModule ;
@@ -478,11 +478,11 @@ cj:abstractLayer a cj:AnalysisLayer ;
 
 cj:symbolicLayer a cj:AnalysisLayer ;
     rdfs:label "symbolic"@en ;
-    rdfs:comment "符号执行层：有界路径探索与路径约束。"@zh ;
+    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.js。"@zh ;
     cj:sourceFile "src/restore/analysis/symbolic.js" ;
     cj:layerId "symbolic" ;
     cj:answeredQuestion "哪些路径可行？路径约束与符号返回值是什么？" ;
-    cj:dependsOnLayer cj:structureLayer ;
+    cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
     cj:registeredIn "src/restore/analysis/taxonomy.js" .
 
 cj:callgraphLayer a cj:AnalysisLayer ;
@@ -503,6 +503,16 @@ cj:taintLayer a cj:AnalysisLayer ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer , cj:callgraphLayer ;
     cj:registeredIn "src/restore/analysis/taxonomy.js" .
 
+cj:dynamicLayer a cj:AnalysisLayer ;
+    rdfs:label "dynamic"@en ;
+    rdfs:comment "动态证据层：消费调用方注入的运行时分支 / sink 观察，与静态证明交叉验证；不执行输入、不创建 VM。"@zh ;
+    cj:sourceFile "src/restore/analysis/dynamic.js" ;
+    cj:layerId "dynamic" ;
+    cj:answeredQuestion "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？" ;
+    cj:dependsOnLayer cj:structureLayer , cj:abstractLayer , cj:symbolicLayer ,
+        cj:taintLayer ;
+    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+
 cj:orchestrationLayer a cj:AnalysisLayer ;
     rdfs:label "orchestration"@en ;
     rdfs:comment "编排层：按需组合分析并输出稳定报告；不新增分析语义。"@zh ;
@@ -511,7 +521,7 @@ cj:orchestrationLayer a cj:AnalysisLayer ;
     cj:answeredQuestion "如何按需组合以上分析并输出稳定报告？" ;
     cj:dependsOnLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
-        cj:taintLayer ;
+        cj:taintLayer , cj:dynamicLayer ;
     cj:registeredIn "src/restore/analysis/taxonomy.js" .
 
 # ---------------------------------------------------------------------------
