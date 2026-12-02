@@ -109,6 +109,7 @@ export function executeSymbolically(cfg, options = {}) {
   };
   const ctx = ensureContext({});
   ctx.includeObservations = options.includeObservations !== false;
+  ctx.seed = options.seed ?? null;
   for (const key of options.capturedKeys ?? []) ctx.capturedKeys.add(key);
   // 调用会打断“闭包写入的外层绑定保持原值”的假设。在探索前一次性算出这些
   // key（使用与求值相同的绑定表，保证 key 一致），调用点据此刷新状态。
@@ -517,37 +518,66 @@ function toPath(state, termination, returnValue, truncated) {
 
 function seedState(cfg, ctx) {
   const state = new Map();
-  if (cfg.kind !== "function" || !cfg.path?.get) return state;
-  for (const parameter of cfg.path.get("params") ?? []) seedPattern(parameter, state, ctx);
+  if (cfg.kind !== "function" || !cfg.path?.get) {
+    seedGlobals(cfg, state, ctx);
+    return state;
+  }
+  const parameters = cfg.path.get("params") ?? [];
+  const args = ctx.seed?.args ?? [];
+  parameters.forEach((parameter, index) => {
+    seedPattern(parameter, state, ctx, index < args.length ? constantValue(args[index]) : null);
+  });
+  seedGlobals(cfg, state, ctx);
   return state;
 }
 
-function seedPattern(patternPath, state, ctx) {
+/** concolic：把运行时观察到的全局值写入入口状态（按名字解析绑定）。 */
+function seedGlobals(cfg, state, ctx) {
+  const globals = ctx.seed?.globals;
+  if (!globals || typeof globals !== "object") return;
+  for (const name of Object.keys(globals).sort()) {
+    const binding = cfg.path?.scope?.getBinding?.(name) ?? null;
+    // 只有程序级绑定或未绑定名字才代表“全局”。函数内同名局部 / 形参不能被
+    // 全局输入覆盖，否则会把错误的常量灌进局部绑定。
+    const isGlobal = binding
+      ? cfg.kind === "program" || binding.scope?.path?.isProgram?.() === true
+      : true;
+    if (!isGlobal) continue;
+    const key = binding ? bindingKeyOf(binding.path ?? cfg.path, name, ctx) : `global:${name}`;
+    if (!state.has(key)) state.set(key, constantValue(globals[name]));
+  }
+}
+
+function seedPattern(patternPath, state, ctx, value = null) {
   if (!patternPath?.node) return;
   const pattern = patternPath.node;
   if (t.isIdentifier(pattern)) {
     const key = bindingKeyOf(patternPath, pattern.name, ctx);
-    state.set(key, stableSymbol(pattern.name, key, ctx));
+    state.set(key, value ?? stableSymbol(pattern.name, key, ctx));
     return;
   }
   if (t.isAssignmentPattern(pattern)) {
-    seedPattern(patternPath.get("left"), state, ctx);
+    let next = value;
+    // 默认值在实参为 undefined（或未提供）时生效。
+    if (next == null || (next.kind === "constant" && next.value === undefined)) {
+      const right = patternPath.get("right");
+      if (right?.node) next = evaluateSymbolic(right, state, ctx);
+    }
+    seedPattern(patternPath.get("left"), state, ctx, next);
     return;
   }
   if (t.isRestElement(pattern)) {
-    seedPattern(patternPath.get("argument"), state, ctx);
+    seedPattern(patternPath.get("argument"), state, ctx, null);
     return;
   }
   if (t.isArrayPattern(pattern)) {
-    for (const element of patternPath.get("elements")) {
-      if (element?.node) seedPattern(element, state, ctx);
-    }
+    for (const element of patternPath.get("elements")) seedPattern(element, state, ctx, null);
     return;
   }
   if (t.isObjectPattern(pattern)) {
     for (const property of patternPath.get("properties")) {
-      if (property.isRestElement()) seedPattern(property.get("argument"), state, ctx);
-      else seedPattern(property.get("value"), state, ctx);
+      if (property.isRestElement()) seedPattern(property.get("argument"), state, ctx, null);
+      else seedPattern(property.get("value"), state, ctx, null);
     }
   }
 }
