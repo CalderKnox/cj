@@ -25,7 +25,7 @@ export const documentInstaller = Object.freeze({
  * 监听与 ownerDocument 关系。
  */
 function installDocument(g, config, h) {
-  var ctx = documentCreateContext(g, config, h);
+  const ctx = documentCreateContext(g, config, h);
 
   documentDefineElementClass(ctx);
   documentDefineTextClasses(ctx);
@@ -46,9 +46,9 @@ function installDocument(g, config, h) {
 
 function documentCreateContext(g, config, h) {
   return {
-    g: g,
-    config: config,
-    h: h,
+    g,
+    config,
+    h,
     elementState: new WeakMap(),
     nodeState: new WeakMap(),
     Element: null,
@@ -64,7 +64,8 @@ function documentCreateContext(g, config, h) {
 }
 
 function documentElementState(ctx, element) {
-  var state = ctx.elementState.get(element);
+  let state = ctx.elementState.get(element);
+
   if (!state) {
     state = {
       tagName: "DIV",
@@ -79,59 +80,78 @@ function documentElementState(ctx, element) {
     };
     ctx.elementState.set(element, state);
   }
+
   return state;
 }
 
 function documentCreateStyle(h) {
-  var values = Object.create(null);
-  var style = {
-    getPropertyValue: function (name) {
+  const values = Object.create(null);
+
+  const style = {
+    getPropertyValue(name) {
       return values[String(name)] || "";
     },
-    setProperty: function (name, value) {
+    setProperty(name, value) {
       values[String(name)] = String(value);
     },
-    removeProperty: function (name) {
+    removeProperty(name) {
       var key = String(name);
       var previous = values[key] || "";
       delete values[key];
       return previous;
     },
   };
-  for (var key in style) {
-    if (typeof style[key] === "function") h.mark(style[key], key);
+
+  for (const key in style) {
+    if (typeof style[key] === "function") {
+      h.mark(style[key], key);
+    }
   }
+
   return style;
 }
 
 function documentCreateClassList(h) {
-  var tokens = [];
-  var classList = {
+  let tokens = [];
+
+  const classList = {
     add(token) {
-      var value = String(token);
-      if (tokens.indexOf(value) < 0) tokens.push(value);
+      const value = String(token);
+      if (tokens.indexOf(value) < 0) {
+        tokens.push(value);
+      }
     },
     remove(token) {
-      var index = tokens.indexOf(String(token));
-      if (index >= 0) tokens.splice(index, 1);
+      const index = tokens.indexOf(String(token));
+      if (index >= 0) {
+        tokens.splice(index, 1);
+      }
     },
     contains(token) {
       return tokens.indexOf(String(token)) >= 0;
     },
     toggle(token, force) {
-      var value = String(token);
-      var present = tokens.indexOf(value) >= 0;
+      const value = String(token);
+      const present = tokens.indexOf(value) >= 0;
       if (force === true || (force === undefined && !present)) {
-        if (!present) tokens.push(value);
+        if (!present) {
+          tokens.push(value);
+        }
         return true;
       }
-      if (present) tokens.splice(tokens.indexOf(value), 1);
+
+      if (present) {
+        tokens.splice(tokens.indexOf(value), 1);
+      }
       return false;
     },
     replace(from, to) {
-      var index = tokens.indexOf(String(from));
-      if (index < 0) return false;
+      const index = tokens.indexOf(String(from));
+      if (index < 0) {
+        return false;
+      }
       tokens[index] = String(to);
+
       return true;
     },
     item(index) {
@@ -141,73 +161,81 @@ function documentCreateClassList(h) {
       return tokens.join(" ");
     },
   };
-  for (var key in classList) {
-    if (typeof classList[key] === "function") h.mark(classList[key], key);
+
+  for (const key in classList) {
+    if (typeof classList[key] === "function") {
+      h.mark(classList[key], key);
+    }
   }
+
   h.accessor(
     classList,
     "length",
     {
-      get: function () {
+      get() {
         return tokens.length;
       },
     },
-    { enumerable: false },
+    { enumerable: false }
   );
   h.accessor(
     classList,
     "value",
     {
-      get: function () {
+      get() {
         return tokens.join(" ");
       },
-      set: function (value) {
+      set(value) {
         tokens = String(value).split(/\s+/).filter(Boolean);
       },
     },
-    { enumerable: false },
+    { enumerable: false }
   );
+
   return classList;
 }
 
 function documentCollection(h, items) {
-  var list = {
-    item: function (index) {
+  const list = {
+    item(index) {
       return items[Number(index)] || null;
     },
-    namedItem: function () {
+    namedItem() {
       return null;
     },
   };
+
   h.define(list, "length", items.length, {
     writable: false,
     enumerable: false,
     configurable: true,
   });
-  h.define(
-    list,
-    Symbol.iterator,
-    function () {
-      return items[Symbol.iterator]();
-    },
-    { writable: true, enumerable: false, configurable: true },
-  );
-  for (var key in list) {
-    if (typeof list[key] === "function") h.mark(list[key], key);
+  h.define(list, Symbol.iterator, () => items[Symbol.iterator](), {
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+
+  for (const key in list) {
+    if (typeof list[key] === "function") {
+      h.mark(list[key], key);
+    }
   }
+
   return list;
 }
 
 function documentDefineElementClass(ctx) {
-  var Element = ctx.h.defineClass("Element", ctx.g.EventTarget.prototype);
+  const Element = ctx.h.defineClass("Element", ctx.g.EventTarget.prototype);
   ctx.Element = Element;
   documentDefineElementAccessors(ctx, Element);
   documentDefineElementMethods(ctx, Element);
+
   return Element;
 }
 
 function documentDefineElementAccessors(ctx, Element) {
-  var h = ctx.h;
+  const { h } = ctx;
   h.accessors(Element.prototype, {
     get tagName() {
       return documentElementState(ctx, this).tagName;
@@ -234,17 +262,24 @@ function documentDefineElementAccessors(ctx, Element) {
       return ctx.document;
     },
     get children() {
-      return documentCollection(ctx.h, documentElementState(ctx, this).children);
+      return documentCollection(
+        ctx.h,
+        documentElementState(ctx, this).children
+      );
     },
     get childNodes() {
-      return documentCollection(ctx.h, documentElementState(ctx, this).children);
+      return documentCollection(
+        ctx.h,
+        documentElementState(ctx, this).children
+      );
     },
     get firstChild() {
       return documentElementState(ctx, this).children[0] || null;
     },
     get lastChild() {
-      var children = documentElementState(ctx, this).children;
-      return children[children.length - 1] || null;
+      const { children } = documentElementState(ctx, this);
+
+      return children.at(-1) || null;
     },
     get nextSibling() {
       return null;
@@ -265,12 +300,14 @@ function documentDefineElementAccessors(ctx, Element) {
       return documentElementState(ctx, this).classList.toString();
     },
     set className(value) {
-      var state = documentElementState(ctx, this);
+      const state = documentElementState(ctx, this);
       state.classList = documentCreateClassList(ctx.h);
       String(value)
         .split(/\s+/)
-        .forEach(function (token) {
-          if (token) state.classList.add(token);
+        .forEach((token) => {
+          if (token) {
+            state.classList.add(token);
+          }
         });
     },
     get id() {
@@ -286,16 +323,11 @@ function documentDefineElementAccessors(ctx, Element) {
       documentElementState(ctx, this).html = String(value);
     },
     get outerHTML() {
-      var state = documentElementState(ctx, this);
-      return (
-        "<" +
-        state.tagName.toLowerCase() +
-        ">" +
-        state.html +
-        "</" +
-        state.tagName.toLowerCase() +
-        ">"
-      );
+      const state = documentElementState(ctx, this);
+
+      return `<${state.tagName.toLowerCase()}>${
+        state.html
+      }</${state.tagName.toLowerCase()}>`;
     },
     get textContent() {
       return documentElementState(ctx, this).text;
@@ -358,17 +390,18 @@ function documentDefineElementMethods(ctx, Element) {
       documentElementState(ctx, this).attributes[String(name)] = String(value);
     },
     getAttribute(name) {
-      var key = String(name);
-      var attributes = documentElementState(ctx, this).attributes;
-      return Object.prototype.hasOwnProperty.call(attributes, key) ? attributes[key] : null;
+      const key = String(name);
+      const { attributes } = documentElementState(ctx, this);
+
+      return Object.hasOwn(attributes, key) ? attributes[key] : null;
     },
     removeAttribute(name) {
       delete documentElementState(ctx, this).attributes[String(name)];
     },
     hasAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(
+      return Object.hasOwn(
         documentElementState(ctx, this).attributes,
-        String(name),
+        String(name)
       );
     },
     getAttributeNames() {
@@ -376,20 +409,32 @@ function documentDefineElementMethods(ctx, Element) {
     },
     appendChild(child) {
       if (!child) {
-        throw new TypeError("Failed to execute 'appendChild': parameter 1 is not of type 'Node'.");
+        throw new TypeError(
+          "Failed to execute 'appendChild': parameter 1 is not of type 'Node'."
+        );
       }
-      var state = documentElementState(ctx, this);
+
+      const state = documentElementState(ctx, this);
       state.children.push(child);
-      if (ctx.elementState.has(child)) documentElementState(ctx, child).parent = this;
+
+      if (ctx.elementState.has(child)) {
+        documentElementState(ctx, child).parent = this;
+      }
+
       return child;
     },
     removeChild(child) {
-      var children = documentElementState(ctx, this).children;
-      var index = children.indexOf(child);
-      if (index >= 0) {
+      const { children } = documentElementState(ctx, this);
+      const index = children.indexOf(child);
+
+      if (index !== -1) {
         children.splice(index, 1);
-        if (ctx.elementState.has(child)) documentElementState(ctx, child).parent = null;
+
+        if (ctx.elementState.has(child)) {
+          documentElementState(ctx, child).parent = null;
+        }
       }
+
       return child;
     },
     insertBefore(child) {
@@ -399,22 +444,39 @@ function documentDefineElementMethods(ctx, Element) {
       return this.appendChild(child);
     },
     contains(other) {
-      var current = other;
+      let current = other;
+
       while (current) {
-        if (current === this) return true;
-        current = ctx.elementState.has(current) ? documentElementState(ctx, current).parent : null;
+        if (current === this) {
+          return true;
+        }
+
+        current = ctx.elementState.has(current)
+          ? documentElementState(ctx, current).parent
+          : null;
       }
+
       return false;
     },
     cloneNode() {
-      var clone = ctx.document.createElement(documentElementState(ctx, this).tagName);
-      var attributes = documentElementState(ctx, this).attributes;
-      for (var key in attributes) clone.setAttribute(key, attributes[key]);
+      const clone = ctx.document.createElement(
+        documentElementState(ctx, this).tagName
+      );
+
+      const { attributes } = documentElementState(ctx, this);
+
+      for (const key in attributes) {
+        clone.setAttribute(key, attributes[key]);
+      }
+
       return clone;
     },
     remove() {
-      var parent = documentElementState(ctx, this).parent;
-      if (parent) parent.removeChild(this);
+      const { parent } = documentElementState(ctx, this);
+
+      if (parent) {
+        parent.removeChild(this);
+      }
     },
     matches() {
       return false;
@@ -432,7 +494,16 @@ function documentDefineElementMethods(ctx, Element) {
       return documentCollection(ctx.h, []);
     },
     getBoundingClientRect() {
-      return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
+      return {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+      };
     },
     focus() {},
     blur() {},
@@ -445,8 +516,8 @@ function documentDefineElementMethods(ctx, Element) {
 }
 
 function documentDefineTextClasses(ctx) {
-  var h = ctx.h;
-  var Text = h.defineClass("Text", ctx.g.EventTarget.prototype);
+  const { h } = ctx;
+  const Text = h.defineClass("Text", ctx.g.EventTarget.prototype);
   h.accessors(Text.prototype, {
     get nodeType() {
       return 3;
@@ -485,7 +556,11 @@ function documentDefineTextClasses(ctx) {
   ctx.Text = Text;
   h.define(ctx.g, "Text", Text, { enumerable: true });
 
-  var DocumentFragment = h.defineClass("DocumentFragment", ctx.g.EventTarget.prototype);
+  const DocumentFragment = h.defineClass(
+    "DocumentFragment",
+    ctx.g.EventTarget.prototype
+  );
+
   h.accessors(DocumentFragment.prototype, {
     get nodeType() {
       return 11;
@@ -505,18 +580,20 @@ function documentDefineTextClasses(ctx) {
 }
 
 function documentDefineDocumentClass(ctx) {
-  var Document = ctx.h.defineClass("Document", ctx.g.EventTarget.prototype);
+  const Document = ctx.h.defineClass("Document", ctx.g.EventTarget.prototype);
   ctx.Document = Document;
   documentDefineDocumentAccessors(ctx, Document);
   documentDefineDocumentMethods(ctx, Document);
+
   return Document;
 }
 
 function documentDefineDocumentAccessors(ctx, Document) {
-  var h = ctx.h;
-  var cookieJar = String(ctx.config.document.cookie || "")
+  const { h } = ctx;
+
+  let cookieJar = String(ctx.config.document.cookie || "")
     .split(";")
-    .map(function (entry) {
+    .map((entry) => {
       return entry.trim();
     })
     .filter(Boolean);
@@ -547,12 +624,14 @@ function documentDefineDocumentAccessors(ctx, Document) {
       return cookieJar.join("; ");
     },
     set cookie(value) {
-      var text = String(value).split(";")[0].trim();
-      if (!text) return;
-      var name = text.split("=")[0];
-      cookieJar = cookieJar.filter(function (entry) {
-        return entry.split("=")[0] !== name;
-      });
+      const text = String(value).split(";")[0].trim();
+
+      if (!text) {
+        return;
+      }
+
+      const name = text.split("=")[0];
+      cookieJar = cookieJar.filter((entry) => entry.split("=")[0] !== name);
       cookieJar.push(text);
     },
     get readyState() {
@@ -640,20 +719,26 @@ function documentDefineDocumentAccessors(ctx, Document) {
 function documentDefineDocumentMethods(ctx, Document) {
   ctx.h.methods(Document.prototype, {
     createElement(tagName) {
-      var name = String(tagName || "div").toUpperCase();
-      var element = Object.create(ctx.Element.prototype);
-      var state = documentElementState(ctx, element);
+      const name = String(tagName || "div").toUpperCase();
+      const element = Object.create(ctx.Element.prototype);
+      const state = documentElementState(ctx, element);
       state.tagName = name;
-      ctx.h.tag(element, "HTML" + name.charAt(0) + name.slice(1).toLowerCase() + "Element");
+      ctx.h.tag(
+        element,
+        `HTML${name.charAt(0)}${name.slice(1).toLowerCase()}Element`
+      );
+
       return element;
     },
     createElementNS(namespace, tagName) {
       void namespace;
+
       return this.createElement(tagName);
     },
     createTextNode(text) {
-      var node = Object.create(ctx.Text.prototype);
+      const node = Object.create(ctx.Text.prototype);
       ctx.nodeState.set(node, String(text));
+
       return node;
     },
     createComment(text) {
@@ -667,11 +752,20 @@ function documentDefineDocumentMethods(ctx, Document) {
     },
     createRange() {
       return {
-        setStart: function () {},
-        setEnd: function () {},
+        setStart() {},
+        setEnd() {},
         commonAncestorContainer: null,
-        getBoundingClientRect: function () {
-          return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
+        getBoundingClientRect() {
+          return {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+          };
         },
       };
     },
@@ -712,25 +806,29 @@ function documentDefineDocumentMethods(ctx, Document) {
 }
 
 function documentCreateInstance(ctx) {
-  var fonts = {
+  const fonts = {
     ready: Promise.resolve(),
-    check: function () {
+    check() {
       return true;
     },
-    add: function () {},
-    delete: function () {},
-    clear: function () {},
-    forEach: function () {},
-    load: function () {
+    add() {},
+    delete() {},
+    clear() {},
+    forEach() {},
+    load() {
       return Promise.resolve([]);
     },
   };
-  for (var fontKey in fonts) {
-    if (typeof fonts[fontKey] === "function") ctx.h.mark(fonts[fontKey], fontKey);
+
+  for (const fontKey in fonts) {
+    if (typeof fonts[fontKey] === "function") {
+      ctx.h.mark(fonts[fontKey], fontKey);
+    }
   }
+
   ctx.fonts = fonts;
 
-  var document = Object.create(ctx.Document.prototype);
+  const document = Object.create(ctx.Document.prototype);
   ctx.document = document;
   ctx.documentElement = document.createElement("html");
   ctx.head = document.createElement("head");

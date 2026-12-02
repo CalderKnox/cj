@@ -13,8 +13,8 @@ export function installPerformance(g, config, h) {
     void error;
   }
 
-  var Performance = h.defineClass("Performance");
-  var origin = config.clock.performanceOriginMs;
+  const Performance = h.defineClass("Performance");
+  const origin = config.clock.performanceOriginMs;
 
   h.accessors(Performance.prototype, {
     get timeOrigin() {
@@ -50,9 +50,9 @@ export function installPerformance(g, config, h) {
     },
     get memory() {
       return {
-        jsHeapSizeLimit: 2172649472,
-        totalJSHeapSize: 10000000,
-        usedJSHeapSize: 8000000,
+        jsHeapSizeLimit: 2_172_649_472,
+        totalJSHeapSize: 10_000_000,
+        usedJSHeapSize: 8_000_000,
       };
     },
   });
@@ -79,7 +79,7 @@ export function installPerformance(g, config, h) {
     },
   });
 
-  var performance = Object.create(Performance.prototype);
+  const performance = Object.create(Performance.prototype);
 
   h.windowAccessors({
     get performance() {

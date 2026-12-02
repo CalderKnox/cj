@@ -9,8 +9,12 @@ export function installTimers(g, config, h) {
   void config;
 
   function collectArguments(args, start) {
-    var rest = [];
-    for (var i = start; i < args.length; i++) rest.push(args[i]);
+    const rest = [];
+
+    for (let i = start; i < args.length; i++) {
+      rest.push(args[i]);
+    }
+
     return rest;
   }
 
@@ -18,10 +22,20 @@ export function installTimers(g, config, h) {
     g,
     {
       setTimeout(fn) {
-        return h.schedule(fn, arguments[1], collectArguments(arguments, 2), false);
+        return h.schedule(
+          fn,
+          arguments[1],
+          collectArguments(arguments, 2),
+          false
+        );
       },
       setInterval(fn) {
-        return h.schedule(fn, arguments[1], collectArguments(arguments, 2), true);
+        return h.schedule(
+          fn,
+          arguments[1],
+          collectArguments(arguments, 2),
+          true
+        );
       },
       clearTimeout(id) {
         h.cancelTimer(id);
@@ -38,24 +52,26 @@ export function installTimers(g, config, h) {
       queueMicrotask(fn) {
         if (typeof fn !== "function") {
           throw new TypeError(
-            "Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.",
+            "Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'."
           );
         }
+
         Promise.resolve().then(fn);
       },
       requestAnimationFrame(fn) {
         if (typeof fn !== "function") {
           throw new TypeError(
-            "Failed to execute 'requestAnimationFrame': parameter 1 is not of type 'Function'.",
+            "Failed to execute 'requestAnimationFrame': parameter 1 is not of type 'Function'."
           );
         }
+
         return h.schedule(
-          function () {
+          () => {
             fn(h.now() - config.clock.performanceOriginMs);
           },
           16,
           [],
-          false,
+          false
         );
       },
       cancelAnimationFrame(id) {
@@ -64,27 +80,28 @@ export function installTimers(g, config, h) {
       requestIdleCallback(fn) {
         if (typeof fn !== "function") {
           throw new TypeError(
-            "Failed to execute 'requestIdleCallback': parameter 1 is not of type 'Function'.",
+            "Failed to execute 'requestIdleCallback': parameter 1 is not of type 'Function'."
           );
         }
+
         return h.schedule(
-          function () {
+          () => {
             fn({
               didTimeout: false,
-              timeRemaining: function () {
+              timeRemaining() {
                 return 50;
               },
             });
           },
           1,
           [],
-          false,
+          false
         );
       },
       cancelIdleCallback(id) {
         h.cancelTimer(id);
       },
     },
-    { enumerable: true },
+    { enumerable: true }
   );
 }

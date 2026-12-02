@@ -2,14 +2,22 @@ import { hashJson, sha256 } from "../hash.js";
 import { resolveConfig } from "./config.js";
 import { mulberry32 } from "./identity.js";
 import { INSTALLERS } from "./installers/index.js";
-import { BOOTSTRAP_GLOBALS, ENVIRONMENT_EPILOGUE, HELPERS_SOURCE } from "./prelude.js";
+import {
+  BOOTSTRAP_GLOBALS,
+  ENVIRONMENT_EPILOGUE,
+  HELPERS_SOURCE,
+} from "./prelude.js";
 
 /** 环境源码版本；任何影响 guest 可见语义的改动都应递增。 */
 export const ENVIRONMENT_VERSION = 1;
 
-const LINE_SEPARATOR = String.fromCharCode(0x2028);
-const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
-const SEPARATOR_PATTERN = new RegExp(`[${LINE_SEPARATOR}${PARAGRAPH_SEPARATOR}]`, "g");
+const LINE_SEPARATOR = String.fromCharCode(0x20_28);
+const PARAGRAPH_SEPARATOR = String.fromCharCode(0x20_29);
+
+const SEPARATOR_PATTERN = new RegExp(
+  `[${LINE_SEPARATOR}${PARAGRAPH_SEPARATOR}]`,
+  "g"
+);
 
 /**
  * 构建完整的环境源码。
@@ -31,20 +39,32 @@ const SEPARATOR_PATTERN = new RegExp(`[${LINE_SEPARATOR}${PARAGRAPH_SEPARATOR}]`
 export function buildEnvironmentSource(config, limits, options = {}) {
   const resolved = resolveConfig(config);
   const shimNames = options.shims ?? resolved.shims;
+
   const selected = shimNames.map((name) => {
     const installer = INSTALLERS[name];
-    if (!installer) throw new Error(`unknown shim: ${name}`);
+
+    if (!installer) {
+      throw new Error(`unknown shim: ${name}`);
+    }
+
     return { name, installer };
   });
 
   const guestConfig = { ...resolved, limits };
-  const helpers = HELPERS_SOURCE.replace("__MULBERRY_SOURCE__", mulberry32.toString());
+
+  const helpers = HELPERS_SOURCE.replace(
+    "__MULBERRY_SOURCE__",
+    mulberry32.toString()
+  );
+
   const installations = selected
     .map(({ name, installer }) => {
       const parts = installerParts(installer);
+
       const definitions = parts
         .map((part) => `var ${part.name} = (${part.toString()});`)
         .join("\n");
+
       return `/* shim: ${name} */\n${definitions}\n${parts[0].name}(globalThis, __cj_config, __cj_helpers);`;
     })
     .join("\n");
@@ -70,6 +90,7 @@ export function buildEnvironmentSource(config, limits, options = {}) {
 export function fingerprintEnvironment(config, limits, options = {}) {
   const resolved = resolveConfig(config);
   const source = buildEnvironmentSource(resolved, limits, options);
+
   return {
     version: ENVIRONMENT_VERSION,
     sourceHash: sha256(source),
@@ -88,19 +109,25 @@ export function bootstrapGlobals() {
 
 function toJsLiteral(value) {
   const json = JSON.stringify(value);
+
   if (json === undefined) {
     throw new TypeError("config is not JSON-serializable");
   }
+
   // U+2028 / U+2029 在旧引擎中会终止字符串字面量；统一转义。
-  return json.replace(SEPARATOR_PATTERN, (character) => {
-    return character === LINE_SEPARATOR ? "\\u2028" : "\\u2029";
-  });
+  return json.replaceAll(SEPARATOR_PATTERN, (character) =>
+    character === LINE_SEPARATOR ? "\\u2028" : "\\u2029"
+  );
 }
 
 function installerParts(installer) {
-  if (typeof installer === "function") return [installer];
+  if (typeof installer === "function") {
+    return [installer];
+  }
+
   if (installer && typeof installer.main === "function") {
     return [installer.main, ...(installer.helpers ?? [])];
   }
+
   throw new Error("invalid installer: expected function or { main, helpers }");
 }

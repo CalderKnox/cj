@@ -1,14 +1,19 @@
 export const eventsInstaller = Object.freeze({
   main: installEvents,
-  helpers: [eventsDefineTarget, eventsDefineClasses, eventsDefineObserver, eventsCreateHistory],
+  helpers: [
+    eventsDefineTarget,
+    eventsDefineClasses,
+    eventsDefineObserver,
+    eventsCreateHistory,
+  ],
 });
 
 /**
  * 事件模型安装器（注入 guest 执行）。
  */
 function installEvents(g, config, h) {
-  var listenerStore = new WeakMap();
-  var EventTarget = eventsDefineTarget(g, h, listenerStore);
+  const listenerStore = new WeakMap();
+  const EventTarget = eventsDefineTarget(g, h, listenerStore);
 
   if (h.windowProto) {
     try {
@@ -20,7 +25,7 @@ function installEvents(g, config, h) {
 
   eventsDefineClasses(g, config, h);
 
-  var history = eventsCreateHistory(h);
+  const history = eventsCreateHistory(h);
   h.windowAccessors({
     get history() {
       return history;
@@ -35,43 +40,65 @@ function installEvents(g, config, h) {
 
 function eventsDefineTarget(g, h, listenerStore) {
   function listenersFor(target) {
-    var listeners = listenerStore.get(target);
+    let listeners = listenerStore.get(target);
+
     if (!listeners) {
       listeners = Object.create(null);
       listenerStore.set(target, listeners);
     }
+
     return listeners;
   }
 
   function EventTarget() {
     if (!new.target) {
-      throw new TypeError("Failed to construct 'EventTarget': Please use the 'new' operator.");
+      throw new TypeError(
+        "Failed to construct 'EventTarget': Please use the 'new' operator."
+      );
     }
+
     listenerStore.set(this, Object.create(null));
   }
 
   h.methods(EventTarget.prototype, {
     addEventListener(type, listener) {
-      var options = arguments[2];
-      if (typeof listener !== "function" && (typeof listener !== "object" || listener === null)) {
+      const options = arguments[2];
+
+      if (
+        typeof listener !== "function" &&
+        (typeof listener !== "object" || listener === null)
+      ) {
         return;
       }
-      var key = String(type);
-      var listeners = listenersFor(this);
-      var bucket = listeners[key];
-      if (!bucket) bucket = listeners[key] = [];
-      for (var i = 0; i < bucket.length; i++) {
-        if (bucket[i].listener === listener) return;
+
+      const key = String(type);
+      const listeners = listenersFor(this);
+      let bucket = listeners[key];
+
+      if (!bucket) {
+        bucket = listeners[key] = [];
       }
-      bucket.push({ listener: listener, once: Boolean(options && options.once) });
+
+      for (let i = 0; i < bucket.length; i++) {
+        if (bucket[i].listener === listener) {
+          return;
+        }
+      }
+
+      bucket.push({ listener, once: Boolean(options && options.once) });
     },
     removeEventListener(type, listener) {
-      var listeners = listenersFor(this);
-      var bucket = listeners[type];
-      if (!bucket) return;
-      for (var i = 0; i < bucket.length; i++) {
+      const listeners = listenersFor(this);
+      const bucket = listeners[type];
+
+      if (!bucket) {
+        return;
+      }
+
+      for (let i = 0; i < bucket.length; i++) {
         if (bucket[i].listener === listener) {
           bucket.splice(i, 1);
+
           return;
         }
       }
@@ -79,20 +106,31 @@ function eventsDefineTarget(g, h, listenerStore) {
     dispatchEvent(event) {
       if (!event || typeof event.type !== "string") {
         throw new TypeError(
-          "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.",
+          "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'."
         );
       }
-      if (typeof event.target === "undefined" || event.target === null) event.target = this;
+
+      if (event.target === undefined || event.target === null) {
+        event.target = this;
+      }
+
       event.currentTarget = this;
-      var bucket = listenersFor(this)[event.type];
+      const bucket = listenersFor(this)[event.type];
+
       if (bucket) {
-        var snapshot = bucket.slice();
-        for (var i = 0; i < snapshot.length; i++) {
-          var entry = snapshot[i];
+        const snapshot = [...bucket];
+
+        for (let i = 0; i < snapshot.length; i++) {
+          const entry = snapshot[i];
+
           if (entry.once) {
-            var index = bucket.indexOf(entry);
-            if (index >= 0) bucket.splice(index, 1);
+            const index = bucket.indexOf(entry);
+
+            if (index !== -1) {
+              bucket.splice(index, 1);
+            }
           }
+
           try {
             if (typeof entry.listener === "function") {
               entry.listener.call(this, event);
@@ -102,15 +140,20 @@ function eventsDefineTarget(g, h, listenerStore) {
           } catch (error) {
             h.log("error", ["event listener threw", error]);
           }
-          if (event.cancelBubble) break;
+
+          if (event.cancelBubble) {
+            break;
+          }
         }
       }
+
       return !event.defaultPrevented;
     },
   });
   h.tag(EventTarget.prototype, "EventTarget");
   h.mark(EventTarget, "EventTarget");
   h.define(g, "EventTarget", EventTarget, { enumerable: true });
+
   return EventTarget;
 }
 
@@ -137,13 +180,21 @@ function eventsDefineClasses(g, config, h) {
       enumerable: false,
       configurable: false,
     });
-    h.define(event, "target", null, { writable: true, enumerable: false, configurable: true });
+    h.define(event, "target", null, {
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
     h.define(event, "currentTarget", null, {
       writable: true,
       enumerable: false,
       configurable: true,
     });
-    h.define(event, "eventPhase", 0, { writable: true, enumerable: false, configurable: true });
+    h.define(event, "eventPhase", 0, {
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
     h.define(event, "defaultPrevented", false, {
       writable: true,
       enumerable: false,
@@ -168,13 +219,19 @@ function eventsDefineClasses(g, config, h) {
 
   function Event(type, init) {
     if (!new.target) {
-      throw new TypeError("Failed to construct 'Event': Please use the 'new' operator.");
+      throw new TypeError(
+        "Failed to construct 'Event': Please use the 'new' operator."
+      );
     }
+
     initializeEvent(this, type, init);
   }
+
   h.methods(Event.prototype, {
     preventDefault() {
-      if (this.cancelable) this.defaultPrevented = true;
+      if (this.cancelable) {
+        this.defaultPrevented = true;
+      }
     },
     stopPropagation() {
       this.cancelBubble = true;
@@ -186,7 +243,7 @@ function eventsDefineClasses(g, config, h) {
       return this.target ? [this.target] : [];
     },
     initEvent(type, bubbles, cancelable) {
-      initializeEvent(this, type, { bubbles: bubbles, cancelable: cancelable });
+      initializeEvent(this, type, { bubbles, cancelable });
     },
   });
   h.tag(Event.prototype, "Event");
@@ -195,8 +252,11 @@ function eventsDefineClasses(g, config, h) {
 
   function CustomEvent(type, init) {
     if (!new.target) {
-      throw new TypeError("Failed to construct 'CustomEvent': Please use the 'new' operator.");
+      throw new TypeError(
+        "Failed to construct 'CustomEvent': Please use the 'new' operator."
+      );
     }
+
     initializeEvent(this, type, init);
     h.define(this, "detail", init && "detail" in init ? init.detail : null, {
       writable: false,
@@ -204,6 +264,7 @@ function eventsDefineClasses(g, config, h) {
       configurable: false,
     });
   }
+
   CustomEvent.prototype = Object.create(Event.prototype);
   h.define(CustomEvent.prototype, "constructor", CustomEvent, {
     writable: true,
@@ -216,22 +277,35 @@ function eventsDefineClasses(g, config, h) {
 
   function MessageEvent(type, init) {
     if (!new.target) {
-      throw new TypeError("Failed to construct 'MessageEvent': Please use the 'new' operator.");
+      throw new TypeError(
+        "Failed to construct 'MessageEvent': Please use the 'new' operator."
+      );
     }
+
     init = init || {};
     initializeEvent(this, type, init);
     h.define(this, "data", "data" in init ? init.data : null, {
       writable: false,
       enumerable: false,
     });
-    h.define(this, "origin", String(init.origin || ""), { writable: false, enumerable: false });
+    h.define(this, "origin", String(init.origin || ""), {
+      writable: false,
+      enumerable: false,
+    });
     h.define(this, "lastEventId", String(init.lastEventId || ""), {
       writable: false,
       enumerable: false,
     });
-    h.define(this, "source", init.source || null, { writable: false, enumerable: false });
-    h.define(this, "ports", init.ports || [], { writable: false, enumerable: false });
+    h.define(this, "source", init.source || null, {
+      writable: false,
+      enumerable: false,
+    });
+    h.define(this, "ports", init.ports || [], {
+      writable: false,
+      enumerable: false,
+    });
   }
+
   MessageEvent.prototype = Object.create(Event.prototype);
   h.define(MessageEvent.prototype, "constructor", MessageEvent, {
     writable: true,
@@ -244,8 +318,11 @@ function eventsDefineClasses(g, config, h) {
 
   function ErrorEvent(type, init) {
     if (!new.target) {
-      throw new TypeError("Failed to construct 'ErrorEvent': Please use the 'new' operator.");
+      throw new TypeError(
+        "Failed to construct 'ErrorEvent': Please use the 'new' operator."
+      );
     }
+
     init = init || {};
     initializeEvent(this, type, init);
     h.define(this, "message", String(init.message || ""), {
@@ -256,10 +333,20 @@ function eventsDefineClasses(g, config, h) {
       writable: false,
       enumerable: false,
     });
-    h.define(this, "lineno", Number(init.lineno || 0), { writable: false, enumerable: false });
-    h.define(this, "colno", Number(init.colno || 0), { writable: false, enumerable: false });
-    h.define(this, "error", init.error || null, { writable: false, enumerable: false });
+    h.define(this, "lineno", Number(init.lineno || 0), {
+      writable: false,
+      enumerable: false,
+    });
+    h.define(this, "colno", Number(init.colno || 0), {
+      writable: false,
+      enumerable: false,
+    });
+    h.define(this, "error", init.error || null, {
+      writable: false,
+      enumerable: false,
+    });
   }
+
   ErrorEvent.prototype = Object.create(Event.prototype);
   h.define(ErrorEvent.prototype, "constructor", ErrorEvent, {
     writable: true,
@@ -286,37 +373,55 @@ function eventsCreateHistory(h) {
     forward() {},
     go() {},
   };
-  for (var key in history) {
-    if (typeof history[key] === "function") h.mark(history[key], key);
+
+  for (const key in history) {
+    if (typeof history[key] === "function") {
+      h.mark(history[key], key);
+    }
   }
+
   return history;
 }
 
 function eventsDefineObserver(g, h, name) {
-  var store = new WeakMap();
-  var Observer = function (callback) {
+  const store = new WeakMap();
+
+  const Observer = function Observer(callback) {
     if (!new.target) {
-      throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator.");
+      throw new TypeError(
+        `Failed to construct '${name}': Please use the 'new' operator.`
+      );
     }
-    store.set(this, { callback: callback, records: [] });
+
+    store.set(this, { callback, records: [] });
   };
+
   h.methods(Observer.prototype, {
     observe() {},
     unobserve() {},
     disconnect() {
-      var state = store.get(this);
-      if (state) state.records = [];
+      const state = store.get(this);
+
+      if (state) {
+        state.records = [];
+      }
     },
     takeRecords() {
-      var state = store.get(this);
-      if (!state) return [];
-      var records = state.records.slice();
+      const state = store.get(this);
+
+      if (!state) {
+        return [];
+      }
+
+      const records = [...state.records];
       state.records = [];
+
       return records;
     },
   });
   h.tag(Observer.prototype, name);
   h.mark(Observer, name);
   h.define(g, name, Observer, { enumerable: true });
+
   return Observer;
 }

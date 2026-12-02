@@ -1,7 +1,7 @@
+import { describeObservable } from "./describe.js";
+import { hashJson, sha256 } from "./hash.js";
 import { createSandbox } from "./sandbox.js";
 import { DEFAULT_SEED } from "./shim/identity.js";
-import { hashJson, sha256 } from "./hash.js";
-import { describeObservable } from "./describe.js";
 import { buildSnapshotInstaller, SNAPSHOT_CALL } from "./snapshot.js";
 
 /** 封闭运行时默认值；seed 同时驱动 Math.random 与 crypto 熵流。 */
@@ -58,19 +58,28 @@ export async function createClosedRuntime(options = {}) {
     await sandbox.dispose();
     throw new Error("closed runtime requires deterministic Math.random");
   }
+
   if (sandbox.config?.clock?.mode !== "virtual") {
     await sandbox.dispose();
     throw new Error("closed runtime requires clock.mode = 'virtual'");
   }
+
   if (sandbox.limits.settleMicrotasks === 0) {
     await sandbox.dispose();
     throw new Error("closed runtime requires settleMicrotasks > 0");
   }
 
   const baselineProbe = sandbox.evaluate("Object.keys(globalThis)");
+
   const baselineNames =
-    baselineProbe.ok && Array.isArray(baselineProbe.value) ? baselineProbe.value : null;
-  const installer = baselineNames ? sandbox.evaluate(buildSnapshotInstaller(baselineNames)) : null;
+    baselineProbe.ok && Array.isArray(baselineProbe.value)
+      ? baselineProbe.value
+      : null;
+
+  const installer = baselineNames
+    ? sandbox.evaluate(buildSnapshotInstaller(baselineNames))
+    : null;
+
   const snapshotReady = Boolean(installer && installer.ok);
   const snapshotSource = snapshotReady ? SNAPSHOT_CALL : null;
 
@@ -96,34 +105,56 @@ export async function createClosedRuntime(options = {}) {
     let drainRounds = 0;
     let drainTruncated = false;
     let drainAsyncError = null;
+
     while (true) {
       if (drainRounds >= sandbox.limits.maxTimerDrainRounds) {
         // 轮次预算耗尽时仍有回调在运行：无法证明其余队列已被观测。
         drainTruncated = true;
         break;
       }
+
       drainRounds++;
       const remainingHorizon = Math.max(0, drainDeadline - sandbox.now());
-      const remainingBudget = Math.max(0, sandbox.limits.maxTimerCallbacks - drainedFired);
+
+      const remainingBudget = Math.max(
+        0,
+        sandbox.limits.maxTimerCallbacks - drainedFired
+      );
+
       const report = sandbox.drain(remainingHorizon, remainingBudget);
       drainedFired += report.fired;
-      if (report.truncated) drainTruncated = true;
+
+      if (report.truncated) {
+        drainTruncated = true;
+      }
+
       drainAsyncError ??= sandbox.takeAsyncError();
 
       // 结算该轮回调遗留的微任务；它们可能安排新的定时器。
       const settled = sandbox.evaluate("0");
       settleResults.push(settled);
       drainAsyncError ??= settled.asyncError ?? sandbox.takeAsyncError();
-      if (report.fired === 0) break;
+
+      if (report.fired === 0) {
+        break;
+      }
     }
 
-    const settleResult = settleResults[settleResults.length - 1] ?? null;
-    const settleTruncated = settleResults.some((part) => part.truncated || part.timedOut);
-    const stateResult = snapshotSource ? sandbox.evaluate(snapshotSource) : null;
+    const settleResult = settleResults.at(-1) ?? null;
+
+    const settleTruncated = settleResults.some(
+      (part) => part.truncated || part.timedOut
+    );
+
+    const stateResult = snapshotSource
+      ? sandbox.evaluate(snapshotSource)
+      : null;
+
     const stateAsyncError = sandbox.takeAsyncError() ?? stateResult?.asyncError;
     const stateUnavailable = !stateResult || !stateResult.ok;
     const state = stateResult?.ok ? stateResult.value : null;
     const stateTruncated = Boolean(stateResult && stateResult.truncated);
+
     // 有界排空后仍 pending 的定时器（超出窗口 / 预算，或 interval 仍未到界）
     // 其后续行为未被观测，必须标记为截断，否则差异会被静默判为等价。
     // setImmediate 以 delay=0 调度，会被排空，因此不在此列。
@@ -132,15 +163,31 @@ export async function createClosedRuntime(options = {}) {
       Number(state?.timer?.pendingIntervals) > 0 ||
       Number(state?.timer?.pendingFrames) > 0 ||
       Number(state?.timer?.pendingIdleCallbacks) > 0;
+
     const parts = [result, ...settleResults, stateResult].filter(Boolean);
+
     const asyncError =
-      drainAsyncError ?? result.asyncError ?? settleResult?.asyncError ?? stateAsyncError ?? null;
+      drainAsyncError ??
+      result.asyncError ??
+      settleResult?.asyncError ??
+      stateAsyncError ??
+      null;
+
     const logs = parts.flatMap((part) => part.logs ?? []);
-    const droppedLogs = parts.reduce((sum, part) => sum + (part.droppedLogs ?? 0), 0);
-    const logTruncated = droppedLogs > 0 || logs.some((entry) => String(entry.text).endsWith("…"));
+
+    const droppedLogs = parts.reduce(
+      (sum, part) => sum + (part.droppedLogs ?? 0),
+      0
+    );
+
+    const logTruncated =
+      droppedLogs > 0 || logs.some((entry) => String(entry.text).endsWith("…"));
 
     return {
-      fingerprint: fingerprintResult({ ...result, logs, droppedLogs, asyncError }, state),
+      fingerprint: fingerprintResult(
+        { ...result, logs, droppedLogs, asyncError },
+        state
+      ),
       truncated:
         Boolean(result.truncated) ||
         Boolean(result.timedOut) ||
@@ -253,27 +300,36 @@ export function sourceHash(code) {
  * @returns {boolean}
  */
 function isInterruptedError(error) {
-  if (!error) return false;
+  if (!error) {
+    return false;
+  }
+
   return (
-    /interrupt/i.test(String(error.name ?? "")) || /interrupt/i.test(String(error.message ?? ""))
+    /interrupt/i.test(String(error.name ?? "")) ||
+    /interrupt/i.test(String(error.message ?? ""))
   );
 }
 
 function normalizeSeal(options) {
   const randomOverride = options.overrides?.random;
+
   if (
     randomOverride &&
-    Object.prototype.hasOwnProperty.call(randomOverride, "deterministic") &&
+    Object.hasOwn(randomOverride, "deterministic") &&
     randomOverride.deterministic !== true
   ) {
     throw new Error("closed runtime requires deterministic Math.random");
   }
 
-  if (options.overrides?.clock?.mode !== undefined && options.overrides.clock.mode !== "virtual") {
+  if (
+    options.overrides?.clock?.mode !== undefined &&
+    options.overrides.clock.mode !== "virtual"
+  ) {
     throw new Error("closed runtime requires clock.mode = 'virtual'");
   }
 
   const clock = { mode: "virtual", ...options.clock };
+
   if (clock.mode !== "virtual") {
     throw new Error("closed runtime requires clock.mode = 'virtual'");
   }
@@ -285,7 +341,9 @@ function normalizeSeal(options) {
     clock,
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.shims === undefined ? {} : { shims: options.shims }),
-    ...(options.overrides === undefined ? {} : { overrides: options.overrides }),
+    ...(options.overrides === undefined
+      ? {}
+      : { overrides: options.overrides }),
     ...(options.locale === undefined ? {} : { locale: options.locale }),
   };
 }

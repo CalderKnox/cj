@@ -2,8 +2,8 @@
  * screen / orientation：尺寸、色深、设备像素比。
  */
 export function installScreen(g, config, h) {
-  var spec = config.screen;
-  var Screen = h.defineClass("Screen");
+  const spec = config.screen;
+  const Screen = h.defineClass("Screen");
 
   h.accessors(Screen.prototype, {
     get width() {
@@ -49,11 +49,14 @@ export function installScreen(g, config, h) {
     },
     unlock() {},
   };
-  for (var key in orientation) {
-    if (typeof orientation[key] === "function") h.mark(orientation[key], key);
+
+  for (const key in orientation) {
+    if (typeof orientation[key] === "function") {
+      h.mark(orientation[key], key);
+    }
   }
 
-  var screen = Object.create(Screen.prototype);
+  const screen = Object.create(Screen.prototype);
 
   h.windowAccessors({
     get screen() {

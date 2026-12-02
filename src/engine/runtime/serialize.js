@@ -20,49 +20,98 @@
  * @returns {unknown}
  */
 export function decodeValue(node) {
-  if (!isRecord(node) || typeof node.type !== "string") return undefined;
+  if (!isRecord(node) || typeof node.type !== "string") {
+    return;
+  }
 
   switch (node.type) {
-    case "undefined":
-      return undefined;
-    case "null":
+    case "undefined": {
+      return;
+    }
+
+    case "null": {
       return null;
-    case "boolean":
+    }
+
+    case "boolean": {
       return Boolean(node.value);
-    case "number":
+    }
+
+    case "number": {
       return decodeNumber(node.value);
-    case "bigint":
+    }
+
+    case "bigint": {
       return decodeBigInt(node.value);
-    case "string":
+    }
+
+    case "string": {
       return String(node.value ?? "");
-    case "symbol":
+    }
+
+    case "symbol": {
       return Symbol(String(node.description ?? ""));
-    case "function":
-      return { $type: "function", name: node.name ?? "", length: node.length ?? 0 };
-    case "array":
+    }
+
+    case "function": {
+      return {
+        $type: "function",
+        name: node.name ?? "",
+        length: node.length ?? 0,
+      };
+    }
+
+    case "array": {
       return decodeArray(node);
-    case "object":
+    }
+
+    case "object": {
       return decodeObject(node);
-    case "date":
+    }
+
+    case "date": {
       return new Date(Number(node.value));
-    case "regexp":
+    }
+
+    case "regexp": {
       return decodeRegExp(node);
-    case "error":
+    }
+
+    case "error": {
       return decodeError(node);
-    case "map":
+    }
+
+    case "map": {
       return decodeMap(node);
-    case "set":
+    }
+
+    case "set": {
       return decodeSet(node);
-    case "typed":
+    }
+
+    case "typed": {
       return decodeTyped(node);
-    case "accessor":
-      return { $type: "accessor", get: Boolean(node.get), set: Boolean(node.set) };
-    case "opaque":
+    }
+
+    case "accessor": {
+      return {
+        $type: "accessor",
+        get: Boolean(node.get),
+        set: Boolean(node.set),
+      };
+    }
+
+    case "opaque": {
       return { $type: "opaque", tag: String(node.tag ?? "Object") };
-    case "truncated":
+    }
+
+    case "truncated": {
       return { $type: "truncated", reason: String(node.reason ?? "unknown") };
-    default:
+    }
+
+    default: {
       return { $type: "unknown", tag: node.type };
+    }
   }
 }
 
@@ -73,18 +122,46 @@ export function decodeValue(node) {
  * @returns {string}
  */
 export function describeValue(value) {
-  if (value === undefined) return "undefined";
-  if (typeof value === "bigint") return `${value}n`;
-  if (typeof value === "symbol") return `Symbol(${value.description ?? ""})`;
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  if (typeof value === "bigint") {
+    return `${value}n`;
+  }
+
+  if (typeof value === "symbol") {
+    return `Symbol(${value.description ?? ""})`;
+  }
+
   if (typeof value === "number") {
-    if (Number.isNaN(value)) return "NaN";
-    if (Object.is(value, -0)) return "-0";
+    if (Number.isNaN(value)) {
+      return "NaN";
+    }
+
+    if (Object.is(value, -0)) {
+      return "-0";
+    }
+
     return String(value);
   }
-  if (value instanceof Date) return `Date(${value.toISOString()})`;
-  if (value instanceof RegExp) return `RegExp(${value.source}/${value.flags})`;
-  if (value instanceof Map) return `Map(${value.size})`;
-  if (value instanceof Set) return `Set(${value.size})`;
+
+  if (value instanceof Date) {
+    return `Date(${value.toISOString()})`;
+  }
+
+  if (value instanceof RegExp) {
+    return `RegExp(${value.source}/${value.flags})`;
+  }
+
+  if (value instanceof Map) {
+    return `Map(${value.size})`;
+  }
+
+  if (value instanceof Set) {
+    return `Set(${value.size})`;
+  }
+
   try {
     return JSON.stringify(value);
   } catch {
@@ -93,10 +170,22 @@ export function describeValue(value) {
 }
 
 function decodeNumber(value) {
-  if (value === "NaN") return Number.NaN;
-  if (value === "Infinity") return Number.POSITIVE_INFINITY;
-  if (value === "-Infinity") return Number.NEGATIVE_INFINITY;
-  if (value === "-0") return -0;
+  if (value === "NaN") {
+    return Number.NaN;
+  }
+
+  if (value === "Infinity") {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  if (value === "-Infinity") {
+    return Number.NEGATIVE_INFINITY;
+  }
+
+  if (value === "-0") {
+    return -0;
+  }
+
   return Number(value);
 }
 
@@ -112,26 +201,42 @@ function decodeRegExp(node) {
   try {
     return new RegExp(String(node.source ?? ""), String(node.flags ?? ""));
   } catch {
-    return { $type: "regexp", source: String(node.source ?? ""), flags: String(node.flags ?? "") };
+    return {
+      $type: "regexp",
+      source: String(node.source ?? ""),
+      flags: String(node.flags ?? ""),
+    };
   }
 }
 
 function decodeArray(node) {
   const items = Array.isArray(node.items) ? node.items : [];
   const result = items.map(decodeValue);
-  if (node.truncated) result.push({ $type: "truncated", reason: "entries" });
+
+  if (node.truncated) {
+    result.push({ $type: "truncated", reason: "entries" });
+  }
+
   return result;
 }
 
 function decodeObject(node) {
   const entries = Array.isArray(node.entries) ? node.entries : [];
   const result = {};
+
   for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length < 2) continue;
+    if (!Array.isArray(entry) || entry.length < 2) {
+      continue;
+    }
+
     const key = String(entry[0]);
     defineDataProperty(result, key, decodeValue(entry[1]));
   }
-  if (node.truncated) defineDataProperty(result, "$truncated", true);
+
+  if (node.truncated) {
+    defineDataProperty(result, "$truncated", true);
+  }
+
   return result;
 }
 
@@ -141,22 +246,32 @@ function decodeError(node) {
     name: String(node.name ?? "Error"),
     message: String(node.message ?? ""),
   };
-  if (typeof node.stack === "string") error.stack = node.stack;
+
+  if (typeof node.stack === "string") {
+    error.stack = node.stack;
+  }
+
   return error;
 }
 
 function decodeMap(node) {
   const entries = Array.isArray(node.entries) ? node.entries : [];
   const result = new Map();
+
   for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length < 2) continue;
+    if (!Array.isArray(entry) || entry.length < 2) {
+      continue;
+    }
+
     result.set(decodeValue(entry[0]), decodeValue(entry[1]));
   }
+
   return result;
 }
 
 function decodeSet(node) {
   const items = Array.isArray(node.items) ? node.items : [];
+
   return new Set(items.map(decodeValue));
 }
 
@@ -164,7 +279,11 @@ function decodeTyped(node) {
   const ctor = String(node.ctor ?? "Uint8Array");
   const items = Array.isArray(node.items) ? node.items.map(Number) : [];
   const Constructor = globalThis[ctor];
-  if (typeof Constructor !== "function") return { $type: "typed", ctor, items };
+
+  if (typeof Constructor !== "function") {
+    return { $type: "typed", ctor, items };
+  }
+
   try {
     return new Constructor(items);
   } catch {

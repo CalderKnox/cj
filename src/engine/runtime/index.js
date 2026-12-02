@@ -27,6 +27,10 @@ export function listRuntimes() {
  */
 export function getRuntime(id) {
   const runtime = RUNTIMES[id];
-  if (!runtime) throw new Error(`unknown runtime: ${id}`);
+
+  if (!runtime) {
+    throw new Error(`unknown runtime: ${id}`);
+  }
+
   return runtime;
 }

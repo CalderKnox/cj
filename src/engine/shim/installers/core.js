@@ -11,8 +11,9 @@ export function installCore(g, config, h) {
   h.installUrl();
   h.installTextCodec();
 
-  var windowProto = Object.create(Object.prototype);
-  var linked = true;
+  const windowProto = Object.create(Object.prototype);
+  let linked = true;
+
   try {
     Object.setPrototypeOf(g, windowProto);
   } catch (error) {
@@ -23,6 +24,7 @@ export function installCore(g, config, h) {
   function Window() {
     throw new TypeError("Illegal constructor");
   }
+
   Window.prototype = linked ? windowProto : g;
   h.define(Window.prototype, "constructor", Window, {
     writable: true,
@@ -30,13 +32,17 @@ export function installCore(g, config, h) {
     configurable: true,
   });
   h.tag(Window.prototype, "Window");
+
   // QuickJS 给全局对象自带 own Symbol.toStringTag = "global"；浏览器里
   // window 的 tag 来自 Window.prototype。这里把不一致的 own tag 修正掉。
   try {
-    if (Object.prototype.toString.call(g) !== "[object Window]") h.tag(g, "Window");
+    if (Object.prototype.toString.call(g) !== "[object Window]") {
+      h.tag(g, "Window");
+    }
   } catch (error) {
     void error;
   }
+
   h.mark(Window, "Window");
   h.windowProto = Window.prototype;
 
@@ -133,37 +139,50 @@ export function installCore(g, config, h) {
         return g.navigator;
       },
     },
-    { enumerable: true },
+    { enumerable: true }
   );
 
   function emptyStyle() {
-    var style = {
-      getPropertyValue: function (name) {
+    const style = {
+      getPropertyValue(name) {
         void name;
         return "";
       },
-      getPropertyPriority: function (name) {
+      getPropertyPriority(name) {
         void name;
         return "";
       },
-      setProperty: function (name, value) {
+      setProperty(name, value) {
         void name;
         void value;
       },
-      removeProperty: function (name) {
+      removeProperty(name) {
         void name;
         return "";
       },
-      item: function (index) {
+      item(index) {
         void index;
         return "";
       },
     };
-    h.define(style, "length", 0, { writable: false, enumerable: false, configurable: true });
-    h.define(style, "cssText", "", { writable: true, enumerable: false, configurable: true });
-    for (var key in style) {
-      if (typeof style[key] === "function") h.mark(style[key], key);
+
+    h.define(style, "length", 0, {
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    h.define(style, "cssText", "", {
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+
+    for (const key in style) {
+      if (typeof style[key] === "function") {
+        h.mark(style[key], key);
+      }
     }
+
     return style;
   }
 
@@ -196,7 +215,7 @@ export function installCore(g, config, h) {
         return emptyStyle();
       },
       matchMedia(query) {
-        var list = {
+        const list = {
           matches: false,
           media: String(query),
           onchange: null,
@@ -208,12 +227,16 @@ export function installCore(g, config, h) {
             return true;
           },
         };
-        for (var key in list) {
-          if (typeof list[key] === "function") h.mark(list[key], key);
+
+        for (const key in list) {
+          if (typeof list[key] === "function") {
+            h.mark(list[key], key);
+          }
         }
+
         return list;
       },
     },
-    { enumerable: true },
+    { enumerable: true }
   );
 }

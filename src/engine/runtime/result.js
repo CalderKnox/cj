@@ -9,10 +9,10 @@
  */
 export function sanitizeMessage(message) {
   return String(message ?? "")
-    .replace(/(?:\/Users\/|\/home\/|\/root\/)[^\s)'"]*/g, "<path>")
-    .replace(/\bnode:[\w/.-]+/g, "<node>")
-    .replace(/\bquickjs\w*/gi, "<engine>")
-    .replace(/\s+at\s+[^\n]*/g, "");
+    .replaceAll(/(?:\/Users\/|\/home\/|\/root\/)[^\s)'"]*/g, "<path>")
+    .replaceAll(/\bnode:[\w/.-]+/g, "<node>")
+    .replaceAll(/\bquickjs\w*/gi, "<engine>")
+    .replaceAll(/\s+at\s+[^\n]*/g, "");
 }
 
 /**
@@ -28,6 +28,7 @@ export function describeThrown(error) {
   if (error === null) {
     return { name: "Throw:null", message: "null", code: null };
   }
+
   if (typeof error !== "object" && typeof error !== "function") {
     return {
       name: `Throw:${typeof error}`,
@@ -37,7 +38,11 @@ export function describeThrown(error) {
   }
 
   if (Array.isArray(error)) {
-    return { name: "Throw:array", message: describeThrownArray(error), code: null };
+    return {
+      name: "Throw:array",
+      message: describeThrownArray(error),
+      code: null,
+    };
   }
 
   if (typeof error.name === "string" && typeof error.message === "string") {
@@ -56,20 +61,40 @@ function describeThrownArray(value) {
     return JSON.stringify(value);
   } catch (error) {
     void error;
+
     return `length=${value.length}`;
   }
 }
 
 function formatThrownPrimitive(value) {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") {
+    return value;
+  }
+
   if (typeof value === "number") {
-    if (Number.isNaN(value)) return "NaN";
-    if (Object.is(value, -0)) return "-0";
+    if (Number.isNaN(value)) {
+      return "NaN";
+    }
+
+    if (Object.is(value, -0)) {
+      return "-0";
+    }
+
     return String(value);
   }
-  if (typeof value === "bigint") return `${value}n`;
-  if (typeof value === "symbol") return `Symbol(${value.description ?? ""})`;
-  if (typeof value === "undefined") return "undefined";
+
+  if (typeof value === "bigint") {
+    return `${value}n`;
+  }
+
+  if (typeof value === "symbol") {
+    return `Symbol(${value.description ?? ""})`;
+  }
+
+  if (value === undefined) {
+    return "undefined";
+  }
+
   return String(value);
 }
 
@@ -80,7 +105,10 @@ function formatThrownPrimitive(value) {
  * @returns {boolean}
  */
 export function isVmTimeout(error) {
-  return Boolean(error) && /** @type {any} */ (error).code === "ERR_SCRIPT_EXECUTION_TIMEOUT";
+  return (
+    Boolean(error) &&
+    /** @type {any} */ (error).code === "ERR_SCRIPT_EXECUTION_TIMEOUT"
+  );
 }
 
 /**

@@ -1,6 +1,9 @@
 import { createQuickJSVM } from "../../utils/quickjs-wasi.js";
 import { sha256 } from "../hash.js";
-import { buildEnvironmentSource, bootstrapGlobals } from "../shim/environment.js";
+import {
+  buildEnvironmentSource,
+  bootstrapGlobals,
+} from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
 import { buildFailure, sanitizeMessage } from "./result.js";
 import { decodeValue } from "./serialize.js";
@@ -37,6 +40,7 @@ export const quickjsRuntime = Object.freeze({
    */
   async create(options) {
     const limits = normalizeLimits(options.limits);
+
     const state = {
       deadline: Number.POSITIVE_INFINITY,
       disposed: false,
@@ -44,24 +48,34 @@ export const quickjsRuntime = Object.freeze({
       settleTruncated: false,
       asyncError: null,
     };
+
     const vm = await createQuickJSVM({
       memoryLimit: limits.memoryLimitBytes,
       maxStackSize: limits.maxStackSizeBytes,
       interruptHandler: () => {
         const expired = Date.now() >= state.deadline;
-        if (expired) state.interrupted = true;
+
+        if (expired) {
+          state.interrupted = true;
+        }
+
         return expired;
       },
       onUnhandledRejection: (_promise, reason, isHandled) => {
-        if (isHandled || state.asyncError) return;
+        if (isHandled || state.asyncError) {
+          return;
+        }
+
         state.asyncError = describeHandle(reason);
       },
     });
 
     const source =
-      options.environmentSource ?? buildEnvironmentSource(options.config, limits, options);
+      options.environmentSource ??
+      buildEnvironmentSource(options.config, limits, options);
 
     let handles;
+
     try {
       handles = bootstrapQuickJS({ vm, state, limits, source });
     } catch (error) {
@@ -96,6 +110,7 @@ export const quickjsRuntime = Object.freeze({
       takeAsyncError() {
         const error = state.asyncError;
         state.asyncError = null;
+
         return error;
       },
       async dispose() {
@@ -113,6 +128,7 @@ function bootstrapQuickJS({ vm, state, limits, source }) {
   } catch (error) {
     throw new Error(
       `failed to bootstrap quickjs environment: ${sanitizeMessage(error?.message ?? error)}`,
+      { cause: error }
     );
   } finally {
     state.deadline = Number.POSITIVE_INFINITY;
@@ -126,12 +142,15 @@ function bootstrapQuickJS({ vm, state, limits, source }) {
       drain: getFunction(vm, "__cj_drain"),
       now: getFunction(vm, "__cj_now"),
     };
+
     const cleanup = vm.evalCode(CLEANUP_SOURCE, "cj-engine-cleanup.js");
     cleanup.dispose();
+
     return handles;
   } catch (error) {
     throw new Error(
       `failed to capture quickjs environment: ${sanitizeMessage(error?.message ?? error)}`,
+      { cause: error }
     );
   }
 }
@@ -146,30 +165,48 @@ function bootstrapQuickJS({ vm, state, limits, source }) {
  */
 function settleQuickJS(session) {
   const { vm, limits, state } = session;
-  if (state.disposed) return;
+
+  if (state.disposed) {
+    return;
+  }
 
   for (let index = 0; index < limits.settleMicrotasks; index++) {
     let executed = 0;
+
     try {
       executed = vm.executePendingJobs();
     } catch (error) {
-      if (!state.asyncError) state.asyncError = errorInfo(error);
+      if (!state.asyncError) {
+        state.asyncError = errorInfo(error);
+      }
+
       return;
     }
-    if (!executed) return;
-    if (index === limits.settleMicrotasks - 1) state.settleTruncated = true;
+
+    if (!executed) {
+      return;
+    }
+
+    if (index === limits.settleMicrotasks - 1) {
+      state.settleTruncated = true;
+    }
   }
 }
 
 function evaluateQuickJS(session, code, evalOptions) {
   const { vm, limits, state } = session;
-  if (state.disposed) return buildFailure("SandboxError", "sandbox disposed");
+
+  if (state.disposed) {
+    return buildFailure("SandboxError", "sandbox disposed");
+  }
+
   if (typeof code !== "string") {
     return buildFailure("TypeError", "source must be a string");
   }
 
   const started = Date.now();
   const sourceHash = sha256(code);
+
   if (code.length > limits.maxSourceLength) {
     return buildFailure("SandboxError", "source too large", {
       durationMs: Date.now() - started,
@@ -183,13 +220,19 @@ function evaluateQuickJS(session, code, evalOptions) {
   state.asyncError = null;
 
   let outcome;
+
   try {
     outcome = vm.evalCode(code, evalOptions.filename ?? "bundle.js");
   } catch (error) {
     const info = errorInfo(error);
-    if (!state.interrupted) settleQuickJS(session);
+
+    if (!state.interrupted) {
+      settleQuickJS(session);
+    }
+
     state.deadline = Number.POSITIVE_INFINITY;
     const logResult = drainQuickJS(session);
+
     return {
       ...buildFailure(info.name, info.message, {
         code: info.code,
@@ -204,13 +247,20 @@ function evaluateQuickJS(session, code, evalOptions) {
     };
   }
 
-  if (!state.interrupted) settleQuickJS(session);
+  if (!state.interrupted) {
+    settleQuickJS(session);
+  }
 
   let payload = null;
   let serializationError = null;
 
   try {
-    const serialized = vm.callFunction(session.handles.serialize, vm.undefined, outcome);
+    const serialized = vm.callFunction(
+      session.handles.serialize,
+      vm.undefined,
+      outcome
+    );
+
     try {
       payload = safeDump(vm, serialized);
     } finally {
@@ -256,11 +306,17 @@ function evaluateQuickJS(session, code, evalOptions) {
 
 function drainQuickJS(session) {
   const { vm, limits, state } = session;
-  if (state.disposed) return { entries: [], dropped: 0 };
+
+  if (state.disposed) {
+    return { entries: [], dropped: 0 };
+  }
+
   const previous = state.deadline;
   state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
+
   try {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
+
     try {
       return normalizeLogs(safeDump(vm, result));
     } finally {
@@ -268,6 +324,7 @@ function drainQuickJS(session) {
     }
   } catch (error) {
     void error;
+
     return { entries: [], dropped: 0 };
   } finally {
     state.deadline = previous;
@@ -276,23 +333,40 @@ function drainQuickJS(session) {
 
 function advanceQuickJS(session, ms) {
   const { vm, limits, state } = session;
-  if (state.disposed) return 0;
+
+  if (state.disposed) {
+    return 0;
+  }
+
   const previous = state.deadline;
   state.deadline = Date.now() + limits.timeoutMs;
   let argument = null;
+
   try {
     argument = vm.newNumber(Number(ms) || 0);
-    const result = vm.callFunction(session.handles.advance, vm.undefined, argument);
+
+    const result = vm.callFunction(
+      session.handles.advance,
+      vm.undefined,
+      argument
+    );
+
     try {
       return Number(safeDump(vm, result)) || 0;
     } finally {
       result.dispose();
     }
   } catch (error) {
-    if (!state.asyncError) state.asyncError = errorInfo(error);
+    if (!state.asyncError) {
+      state.asyncError = errorInfo(error);
+    }
+
     return 0;
   } finally {
-    if (argument) argument.dispose();
+    if (argument) {
+      argument.dispose();
+    }
+
     state.deadline = previous;
   }
 }
@@ -305,31 +379,47 @@ function advanceQuickJS(session, ms) {
  */
 function drainTimersQuickJS(session, horizonMs, maxCallbacks) {
   const { vm, limits, state } = session;
-  if (state.disposed) return { fired: 0, truncated: true, pending: 0 };
+
+  if (state.disposed) {
+    return { fired: 0, truncated: true, pending: 0 };
+  }
+
   const previous = state.deadline;
   state.deadline = Date.now() + limits.timeoutMs;
   let horizonArgument = null;
   let budgetArgument = null;
+
   try {
     horizonArgument = vm.newNumber(Number(horizonMs) || 0);
     budgetArgument = vm.newNumber(Number(maxCallbacks) || 0);
+
     const result = vm.callFunction(
       session.handles.drain,
       vm.undefined,
       horizonArgument,
-      budgetArgument,
+      budgetArgument
     );
+
     try {
       return normalizeDrainPayload(safeDump(vm, result));
     } finally {
       result.dispose();
     }
   } catch (error) {
-    if (!state.asyncError) state.asyncError = errorInfo(error);
+    if (!state.asyncError) {
+      state.asyncError = errorInfo(error);
+    }
+
     return { fired: 0, truncated: true, pending: 0 };
   } finally {
-    if (horizonArgument) horizonArgument.dispose();
-    if (budgetArgument) budgetArgument.dispose();
+    if (horizonArgument) {
+      horizonArgument.dispose();
+    }
+
+    if (budgetArgument) {
+      budgetArgument.dispose();
+    }
+
     state.deadline = previous;
   }
 }
@@ -338,6 +428,7 @@ function normalizeDrainPayload(payload) {
   if (!payload || typeof payload !== "object") {
     return { fired: 0, truncated: true, pending: 0 };
   }
+
   return {
     fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
     truncated: Boolean(payload.truncated),
@@ -347,11 +438,17 @@ function normalizeDrainPayload(payload) {
 
 function nowQuickJS(session) {
   const { vm, limits, state } = session;
-  if (state.disposed) return 0;
+
+  if (state.disposed) {
+    return 0;
+  }
+
   const previous = state.deadline;
   state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
+
   try {
     const result = vm.callFunction(session.handles.now, vm.undefined);
+
     try {
       return Number(safeDump(vm, result)) || 0;
     } finally {
@@ -359,6 +456,7 @@ function nowQuickJS(session) {
     }
   } catch (error) {
     void error;
+
     return 0;
   } finally {
     state.deadline = previous;
@@ -367,8 +465,13 @@ function nowQuickJS(session) {
 
 async function disposeQuickJS(session) {
   const { vm, handles, state } = session;
-  if (state.disposed) return;
+
+  if (state.disposed) {
+    return;
+  }
+
   state.disposed = true;
+
   for (const handle of Object.values(handles)) {
     try {
       handle.dispose();
@@ -376,6 +479,7 @@ async function disposeQuickJS(session) {
       void error;
     }
   }
+
   try {
     vm.dispose();
   } catch (error) {
@@ -385,15 +489,18 @@ async function disposeQuickJS(session) {
 
 function getFunction(vm, name) {
   const handle = vm.global.getProp(name);
+
   if (!handle.isFunction) {
     handle.dispose();
     throw new Error(`missing bootstrap function ${name}`);
   }
+
   return handle;
 }
 
 function errorInfo(error) {
   let described = null;
+
   try {
     described = describeHandle(error?.handle);
   } catch (handleError) {
@@ -402,7 +509,9 @@ function errorInfo(error) {
 
   const info = described ?? {
     name: typeof error?.name === "string" ? error.name : "Error",
-    message: sanitizeMessage(typeof error?.message === "string" ? error.message : String(error)),
+    message: sanitizeMessage(
+      typeof error?.message === "string" ? error.message : String(error)
+    ),
     code: readErrorCode(error?.handle),
   };
 
@@ -421,7 +530,9 @@ function errorInfo(error) {
  * Error 使用 name/message/code；原始值与其他对象保留类型与可安全读取的字段。
  */
 function describeHandle(handle) {
-  if (!handle || handle.disposed) return null;
+  if (!handle || handle.disposed) {
+    return null;
+  }
 
   if (handle.isError) {
     return {
@@ -436,31 +547,46 @@ function describeHandle(handle) {
 
 function readStringProp(handle, key) {
   let value = null;
+
   try {
     value = handle.getProp(key);
+
     return value.isString ? value.toString() : null;
   } catch (error) {
     void error;
+
     return null;
   } finally {
-    if (value) value.dispose();
+    if (value) {
+      value.dispose();
+    }
   }
 }
 
 /** 读取 guest 异常对象上的字符串 / 数字 code；失败时返回 null。 */
 function readErrorCode(handle) {
-  if (!handle || handle.disposed || !handle.isError) return null;
+  if (!handle || handle.disposed || !handle.isError) {
+    return null;
+  }
 
   let code = null;
+
   try {
     code = handle.getProp("code");
-    if (code.isString || code.isNumber) return code.toString();
+
+    if (code.isString || code.isNumber) {
+      return code.toString();
+    }
+
     return null;
   } catch (error) {
     void error;
+
     return null;
   } finally {
-    if (code) code.dispose();
+    if (code) {
+      code.dispose();
+    }
   }
 }
 
@@ -471,37 +597,70 @@ function readErrorCode(handle) {
  * 通过异常 handle 的引擎级 brand 保留真实类型，避免行为指纹误判等价。
  */
 function thrownFromHandle(handle) {
-  if (!handle || handle.disposed) return null;
-  if (handle.isError) return null;
+  if (!handle || handle.disposed) {
+    return null;
+  }
+
+  if (handle.isError) {
+    return null;
+  }
 
   switch (handle.typeof) {
-    case "object":
-      if (handle.isNull) return { name: "Throw:null", message: "null" };
-      if (handle.isArray) return { name: "Throw:array", message: `length=${handle.length}` };
+    case "object": {
+      if (handle.isNull) {
+        return { name: "Throw:null", message: "null" };
+      }
+      if (handle.isArray) {
+        return { name: "Throw:array", message: `length=${handle.length}` };
+      }
       return {
         name: "Throw:object",
         message: describeThrownObject(handle),
       };
-    case "undefined":
+    }
+
+    case "undefined": {
       return { name: "Throw:undefined", message: "undefined" };
-    case "string":
+    }
+
+    case "string": {
       return { name: "Throw:string", message: handle.toString() };
-    case "number":
-      return { name: "Throw:number", message: describeThrownNumber(handle.toNumber()) };
-    case "boolean":
+    }
+
+    case "number": {
+      return {
+        name: "Throw:number",
+        message: describeThrownNumber(handle.toNumber()),
+      };
+    }
+
+    case "boolean": {
       return { name: "Throw:boolean", message: String(handle.toBoolean()) };
-    case "bigint":
+    }
+
+    case "bigint": {
       return { name: "Throw:bigint", message: `${handle.toBigInt()}n` };
-    case "symbol":
+    }
+
+    case "symbol": {
       return { name: "Throw:symbol", message: handle.toString() };
-    default:
+    }
+
+    default: {
       return { name: `Throw:${handle.typeof}`, message: "" };
+    }
   }
 }
 
 function describeThrownNumber(value) {
-  if (Number.isNaN(value)) return "NaN";
-  if (Object.is(value, -0)) return "-0";
+  if (Number.isNaN(value)) {
+    return "NaN";
+  }
+
+  if (Object.is(value, -0)) {
+    return "-0";
+  }
+
   return String(value);
 }
 
@@ -513,24 +672,40 @@ function describeThrownObject(handle) {
   const parts = [];
   const name = readDataString(handle, "name");
   const message = readDataString(handle, "message");
-  if (name != null) parts.push(`name=${name}`);
-  if (message != null) parts.push(`message=${message}`);
+
+  if (name != null) {
+    parts.push(`name=${name}`);
+  }
+
+  if (message != null) {
+    parts.push(`message=${message}`);
+  }
+
   return parts.join(";");
 }
 
 function readDataString(handle, key) {
   let descriptor = null;
   let value = null;
+
   try {
     descriptor = handle.getOwnPropertyDescriptor(key);
-    if (!descriptor || !descriptor.value) return null;
+
+    if (!descriptor || !descriptor.value) {
+      return null;
+    }
+
     value = descriptor.value;
+
     return value.isString ? value.toString() : null;
   } catch (error) {
     void error;
+
     return null;
   } finally {
-    if (value) value.dispose();
+    if (value) {
+      value.dispose();
+    }
   }
 }
 
@@ -539,16 +714,22 @@ function safeDump(vm, handle) {
     return vm.dump(handle);
   } catch (error) {
     void error;
+
     return null;
   }
 }
 
 function normalizeLogs(payload) {
-  if (!payload || !Array.isArray(payload.entries)) return { entries: [], dropped: 0 };
+  if (!payload || !Array.isArray(payload.entries)) {
+    return { entries: [], dropped: 0 };
+  }
+
   const entries = [];
+
   for (const entry of payload.entries) {
     entries.push({ level: String(entry.level), text: String(entry.text) });
   }
+
   return { entries, dropped: Number(payload.dropped) || 0 };
 }
 

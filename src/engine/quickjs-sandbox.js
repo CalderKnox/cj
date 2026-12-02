@@ -38,7 +38,10 @@ export async function createQuickJSSandbox(options = {}) {
 
     async prepare(sources) {
       for (const source of new Set(sources)) {
-        if (cache.has(source)) continue;
+        if (cache.has(source)) {
+          continue;
+        }
+
         cache.set(source, await evaluate(limits, source));
       }
     },
@@ -53,6 +56,7 @@ async function evaluate(limits, source) {
   if (typeof source !== "string") {
     return failure("invalid source");
   }
+
   if (source.length > limits.maxSourceLength) {
     return failure("source too large");
   }
@@ -85,11 +89,13 @@ async function evaluate(limits, source) {
     return { ok: true, value };
   } catch (error) {
     const message = error?.message ?? String(error);
+
     try {
       error?.dispose?.();
     } catch (disposeError) {
       void disposeError;
     }
+
     return failure(message);
   } finally {
     state.deadline = Number.POSITIVE_INFINITY;
@@ -104,10 +110,12 @@ function installBase64Globals(vm) {
       const input = inputHandle.toString();
 
       try {
-        const output = name === "atob" ? globalThis.atob(input) : globalThis.btoa(input);
+        const output =
+          name === "atob" ? globalThis.atob(input) : globalThis.btoa(input);
+
         return vm.newString(output);
       } catch (error) {
-        throw new Error(error?.message ?? `${name} failed`);
+        throw new Error(error?.message ?? `${name} failed`, { cause: error });
       }
     });
 

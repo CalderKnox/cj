@@ -25,70 +25,118 @@ export function describeObservable(value) {
 const MAX_DEPTH = 16;
 
 function walk(value, depth, seen) {
-  if (depth > MAX_DEPTH) return "[depth]";
-  if (value === null) return "null";
-
-  switch (typeof value) {
-    case "undefined":
-      return "undefined";
-    case "boolean":
-      return value ? "true" : "false";
-    case "number":
-      return describeNumber(value);
-    case "bigint":
-      return `${value}n`;
-    case "string":
-      return JSON.stringify(value);
-    case "symbol":
-      return `Symbol(${value.description ?? ""})`;
-    case "function":
-      return `[function ${value.name || "<anonymous>"}/${value.length}]`;
-    default:
-      break;
+  if (depth > MAX_DEPTH) {
+    return "[depth]";
   }
 
-  if (seen.has(value)) return "[Circular]";
+  if (value === null) {
+    return "null";
+  }
+
+  switch (typeof value) {
+    case "undefined": {
+      return "undefined";
+    }
+
+    case "boolean": {
+      return value ? "true" : "false";
+    }
+
+    case "number": {
+      return describeNumber(value);
+    }
+
+    case "bigint": {
+      return `${value}n`;
+    }
+
+    case "string": {
+      return JSON.stringify(value);
+    }
+
+    case "symbol": {
+      return `Symbol(${value.description ?? ""})`;
+    }
+
+    case "function": {
+      return `[function ${value.name || "<anonymous>"}/${value.length}]`;
+    }
+
+    default: {
+      break;
+    }
+  }
+
+  if (seen.has(value)) {
+    return "[Circular]";
+  }
+
   seen.add(value);
 
   try {
     if (value instanceof Date) {
-      return Number.isNaN(value.getTime()) ? "Date(Invalid)" : `Date(${value.toISOString()})`;
+      return Number.isNaN(value.getTime())
+        ? "Date(Invalid)"
+        : `Date(${value.toISOString()})`;
     }
-    if (value instanceof RegExp) return `RegExp(${value.source}/${value.flags})`;
-    if (value instanceof Error) return `Error(${value.name}:${value.message})`;
+
+    if (value instanceof RegExp) {
+      return `RegExp(${value.source}/${value.flags})`;
+    }
+
+    if (value instanceof Error) {
+      return `Error(${value.name}:${value.message})`;
+    }
 
     if (value instanceof Map) {
       const entries = [];
+
       for (const [key, item] of value) {
-        entries.push(`${walk(key, depth + 1, seen)}:${walk(item, depth + 1, seen)}`);
+        entries.push(
+          `${walk(key, depth + 1, seen)}:${walk(item, depth + 1, seen)}`
+        );
       }
+
       return `Map([${entries.join(",")}])`;
     }
 
     if (value instanceof Set) {
       const items = [];
-      for (const item of value) items.push(walk(item, depth + 1, seen));
+
+      for (const item of value) {
+        items.push(walk(item, depth + 1, seen));
+      }
+
       return `Set([${items.join(",")}])`;
     }
 
     if (value instanceof ArrayBuffer) {
-      return `ArrayBuffer([${Array.from(new Uint8Array(value)).join(",")}])`;
+      return `ArrayBuffer([${[...new Uint8Array(value)].join(",")}])`;
     }
 
     if (value instanceof DataView) {
-      const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-      return `DataView([${Array.from(bytes).join(",")}])`;
+      const bytes = new Uint8Array(
+        value.buffer,
+        value.byteOffset,
+        value.byteLength
+      );
+
+      return `DataView([${[...bytes].join(",")}])`;
     }
 
     if (ArrayBuffer.isView(value)) {
-      return `${value.constructor.name}(${Array.from(value).join(",")})`;
+      return `${value.constructor.name}(${[...value].join(",")})`;
     }
 
     if (Array.isArray(value)) {
       const items = [];
+
       for (let index = 0; index < value.length; index++) {
-        items.push(index in value ? walk(value[index], depth + 1, seen) : "[hole]");
+        items.push(
+          index in value ? walk(value[index], depth + 1, seen) : "[hole]"
+        );
       }
+
       return `[${items.join(",")}]`;
     }
 
@@ -99,9 +147,11 @@ function walk(value, depth, seen) {
     }
 
     const keys = Object.keys(value);
+
     const entries = keys.map(
-      (key) => `${JSON.stringify(key)}:${walk(value[key], depth + 1, seen)}`,
+      (key) => `${JSON.stringify(key)}:${walk(value[key], depth + 1, seen)}`
     );
+
     return `{${entries.join(",")}}`;
   } finally {
     seen.delete(value);
@@ -109,9 +159,21 @@ function walk(value, depth, seen) {
 }
 
 function describeNumber(value) {
-  if (Number.isNaN(value)) return "NaN";
-  if (Object.is(value, -0)) return "-0";
-  if (value === Number.POSITIVE_INFINITY) return "Infinity";
-  if (value === Number.NEGATIVE_INFINITY) return "-Infinity";
+  if (Number.isNaN(value)) {
+    return "NaN";
+  }
+
+  if (Object.is(value, -0)) {
+    return "-0";
+  }
+
+  if (value === Number.POSITIVE_INFINITY) {
+    return "Infinity";
+  }
+
+  if (value === Number.NEGATIVE_INFINITY) {
+    return "-Infinity";
+  }
+
   return String(value);
 }

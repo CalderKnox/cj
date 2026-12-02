@@ -8,7 +8,11 @@ export const codecProbes = [
     description: "btoa / atob 编解码与非法输入",
     code: '(function () { var threw = false; try { btoa("\\u0100"); } catch (error) { threw = true; } return { enc: btoa("hello"), dec: atob("aGVsbG8="), threw: threw }; })()',
     check(value) {
-      return value.enc === "aGVsbG8=" && value.dec === "hello" && value.threw === true;
+      return (
+        value.enc === "aGVsbG8=" &&
+        value.dec === "hello" &&
+        value.threw === true
+      );
     },
   },
   {
@@ -32,7 +36,9 @@ export const codecProbes = [
     description: "TextEncoder / TextDecoder UTF-8 往返",
     code: '(function () { var text = "h\\u00e9\\u4e16"; var bytes = new TextEncoder().encode(text); return { text: new TextDecoder().decode(bytes), length: bytes.length, isView: ArrayBuffer.isView(bytes) }; })()',
     check(value) {
-      return value.text === "hé世" && value.length === 6 && value.isView === true;
+      return (
+        value.text === "hé世" && value.length === 6 && value.isView === true
+      );
     },
   },
   {

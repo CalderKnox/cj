@@ -38,7 +38,8 @@ export async function createSandbox(options = {}) {
     environmentSource,
     name: options.name,
     codeGeneration:
-      options.codeGeneration ?? (runtimeId === "vm" ? { strings: false, wasm: false } : undefined),
+      options.codeGeneration ??
+      (runtimeId === "vm" ? { strings: false, wasm: false } : undefined),
   });
 
   let disposed = false;
@@ -86,7 +87,9 @@ export async function createSandbox(options = {}) {
           environmentHash,
         };
       }
+
       const result = instance.evaluate(code, evalOptions);
+
       return { ...result, runtime: runtimeId, configHash, environmentHash };
     },
 
@@ -111,7 +114,10 @@ export async function createSandbox(options = {}) {
      * @returns {{ fired: number, truncated: boolean, pending: number }}
      */
     drain(horizonMs, maxCallbacks) {
-      if (disposed) return { fired: 0, truncated: true, pending: 0 };
+      if (disposed) {
+        return { fired: 0, truncated: true, pending: 0 };
+      }
+
       return instance.drain(horizonMs, maxCallbacks);
     },
 
@@ -130,7 +136,9 @@ export async function createSandbox(options = {}) {
      * @returns {null | { name: string, message: string, code: string | null }}
      */
     takeAsyncError() {
-      return typeof instance.takeAsyncError === "function" ? instance.takeAsyncError() : null;
+      return typeof instance.takeAsyncError === "function"
+        ? instance.takeAsyncError()
+        : null;
     },
 
     /**
@@ -139,7 +147,10 @@ export async function createSandbox(options = {}) {
      * @returns {Promise<void>}
      */
     async dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
+
       disposed = true;
       await instance.dispose();
     },

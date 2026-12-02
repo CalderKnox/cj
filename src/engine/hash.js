@@ -20,7 +20,7 @@ export function stableStringify(value) {
  * @returns {string}
  */
 export function sha256(text) {
-  return createHash("sha256").update(String(text), "utf8").digest("hex");
+  return createHash("sha256").update(String(text), "utf-8").digest("hex");
 }
 
 /**
@@ -34,14 +34,23 @@ export function hashJson(value) {
 }
 
 function sortDeep(value) {
-  if (Array.isArray(value)) return value.map(sortDeep);
+  if (Array.isArray(value)) {
+    return value.map(sortDeep);
+  }
+
   if (value && typeof value === "object") {
     const result = {};
+
     for (const key of Object.keys(value).sort()) {
-      if (value[key] === undefined) continue;
+      if (value[key] === undefined) {
+        continue;
+      }
+
       result[key] = sortDeep(value[key]);
     }
+
     return result;
   }
+
   return value;
 }

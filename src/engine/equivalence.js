@@ -31,6 +31,7 @@ export async function replayProgram(code, options = {}) {
   }
 
   const replays = options.replays ?? DEFAULT_SEAL.replays;
+
   if (!Number.isInteger(replays) || replays <= 0) {
     throw new TypeError("replays must be a positive integer");
   }
@@ -41,8 +42,12 @@ export async function replayProgram(code, options = {}) {
 
   for (let index = 0; index < replays; index++) {
     const runtime = await createClosedRuntime(options);
+
     try {
-      if (!runtimeMeta) runtimeMeta = describeRuntime(runtime);
+      if (!runtimeMeta) {
+        runtimeMeta = describeRuntime(runtime);
+      }
+
       const measured = runtime.measure(code, options.evalOptions ?? {});
       fingerprints.push(measured.fingerprint);
       truncated = truncated || measured.truncated;
@@ -100,12 +105,13 @@ export async function verifyEquivalence(original, restored, options = {}) {
   const same = left.fingerprints[0] === right.fingerprints[0];
 
   let status;
+
   if (!configMatch || left.truncated || right.truncated) {
     status = "inconclusive";
-  } else if (!stable) {
-    status = "unstable";
-  } else {
+  } else if (stable) {
     status = same ? "equivalent" : "different";
+  } else {
+    status = "unstable";
   }
 
   return {
@@ -118,7 +124,8 @@ export async function verifyEquivalence(original, restored, options = {}) {
     stabilityChecked: left.replays >= 2,
     observable: {
       completion: "value",
-      exceptions: "name+message+code; primitives typed; non-Error objects partial",
+      exceptions:
+        "name+message+code; primitives typed; non-Error objects partial",
       logs: "preview; truncation heuristic",
       state: "added-globals/env-watch/storage/location/cookie/window.name",
       snapshot: "bootstrap-captured-intrinsics",

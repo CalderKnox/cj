@@ -10,10 +10,13 @@ import { DEFAULT_SEED, normalizeSeed } from "./identity.js";
 
 const CHROME_MACOS_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
 const CHROME_WINDOWS_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
 const FIREFOX_WINDOWS_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
+
 const SAFARI_MACOS_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15";
 
@@ -344,24 +347,33 @@ export const DEFAULT_SHIMS = Object.freeze([
 export function resolveConfig(input = {}) {
   const profileName = input.profile ?? DEFAULT_PROFILE;
   const profile = PROFILES[profileName];
+
   if (!profile) {
     throw new Error(`unknown profile: ${profileName}`);
   }
 
   const config = clone(profile);
 
-  if (input.overrides) deepMerge(config, input.overrides);
+  if (input.overrides) {
+    deepMerge(config, input.overrides);
+  }
+
   for (const section of PROFILE_SECTIONS) {
-    if (input[section] !== undefined) deepMerge(config, { [section]: input[section] });
+    if (input[section] !== undefined) {
+      deepMerge(config, { [section]: input[section] });
+    }
   }
 
   config.profile = profileName;
   config.seed = normalizeSeed(input.seed ?? DEFAULT_SEED);
   config.locale = input.locale ?? config.locale ?? "en-US";
-  config.shims = Array.isArray(input.shims) ? [...input.shims] : [...DEFAULT_SHIMS];
+  config.shims = Array.isArray(input.shims)
+    ? [...input.shims]
+    : [...DEFAULT_SHIMS];
   config.policy = { ...BASE_POLICY, ...config.policy };
 
   validateConfig(config);
+
   return config;
 }
 
@@ -374,50 +386,80 @@ export function validateConfig(config) {
   if (!Array.isArray(config.shims) || config.shims.length === 0) {
     throw new Error("config.shims must be a non-empty array");
   }
+
   if (typeof config.locale !== "string") {
     throw new Error("config.locale must be a string");
   }
-  for (const section of ["navigator", "screen", "location", "document", "clock"]) {
+
+  for (const section of [
+    "navigator",
+    "screen",
+    "location",
+    "document",
+    "clock",
+  ]) {
     if (typeof config[section] !== "object" || config[section] === null) {
       throw new Error(`config.${section} must be an object`);
     }
   }
+
   if (!Number.isFinite(config.clock.startEpochMs)) {
     throw new Error("config.clock.startEpochMs must be a finite number");
   }
+
   if (!Number.isFinite(config.clock.performanceOriginMs)) {
     throw new Error("config.clock.performanceOriginMs must be a finite number");
   }
+
   if (typeof config.navigator.userAgent !== "string") {
     throw new Error("config.navigator.userAgent must be a string");
   }
+
   if (typeof config.location.href !== "string") {
     throw new Error("config.location.href must be a string");
   }
 }
 
 function clone(value) {
-  if (Array.isArray(value)) return value.map(clone);
+  if (Array.isArray(value)) {
+    return value.map(clone);
+  }
+
   if (value && typeof value === "object") {
     const result = {};
-    for (const key of Object.keys(value)) result[key] = clone(value[key]);
+
+    for (const key of Object.keys(value)) {
+      result[key] = clone(value[key]);
+    }
+
     return result;
   }
+
   return value;
 }
 
 function deepMerge(target, source) {
-  if (!source || typeof source !== "object") return target;
+  if (!source || typeof source !== "object") {
+    return target;
+  }
+
   for (const key of Object.keys(source)) {
     const value = source[key];
+
     if (value && typeof value === "object" && !Array.isArray(value)) {
-      if (!target[key] || typeof target[key] !== "object" || Array.isArray(target[key])) {
+      if (
+        !target[key] ||
+        typeof target[key] !== "object" ||
+        Array.isArray(target[key])
+      ) {
         target[key] = {};
       }
+
       deepMerge(target[key], value);
     } else {
       target[key] = clone(value);
     }
   }
+
   return target;
 }

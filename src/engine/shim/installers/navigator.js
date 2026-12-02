@@ -7,10 +7,10 @@ export const navigatorInstaller = Object.freeze({
  * navigator 安装器（注入 guest 执行）。
  */
 function installNavigator(g, config, h) {
-  var spec = config.navigator;
-  var Navigator = h.defineClass("Navigator");
-  var arrays = navigatorDefinePlugins(g, h, spec);
-  var userAgentData = navigatorDefineUserAgentData(spec, h);
+  const spec = config.navigator;
+  const Navigator = h.defineClass("Navigator");
+  const arrays = navigatorDefinePlugins(g, h, spec);
+  const userAgentData = navigatorDefineUserAgentData(spec, h);
 
   h.accessors(Navigator.prototype, {
     get userAgent() {
@@ -44,7 +44,7 @@ function installNavigator(g, config, h) {
       return spec.language;
     },
     get languages() {
-      return spec.languages.slice();
+      return [...spec.languages];
     },
     get onLine() {
       return spec.onLine;
@@ -111,13 +111,14 @@ function installNavigator(g, config, h) {
     addEventListener() {},
     removeEventListener() {},
   };
-  for (var connectionKey in connection) {
+
+  for (const connectionKey in connection) {
     if (typeof connection[connectionKey] === "function") {
       h.mark(connection[connectionKey], connectionKey);
     }
   }
 
-  var navigator = Object.create(Navigator.prototype);
+  const navigator = Object.create(Navigator.prototype);
 
   h.windowAccessors({
     get navigator() {
@@ -129,11 +130,12 @@ function installNavigator(g, config, h) {
 }
 
 function navigatorDefinePlugins(g, h, spec) {
-  var pluginData = new WeakMap();
-  var Plugin = h.defineClass("Plugin");
+  const pluginData = new WeakMap();
+  const Plugin = h.defineClass("Plugin");
   h.accessors(Plugin.prototype, {
     get name() {
-      var data = pluginData.get(this);
+      const data = pluginData.get(this);
+
       return data ? data.name : "";
     },
     get filename() {
@@ -155,7 +157,7 @@ function navigatorDefinePlugins(g, h, spec) {
     },
   });
 
-  var MimeType = h.defineClass("MimeType");
+  const MimeType = h.defineClass("MimeType");
   h.accessors(MimeType.prototype, {
     get type() {
       return "application/pdf";
@@ -171,7 +173,7 @@ function navigatorDefinePlugins(g, h, spec) {
     },
   });
 
-  var pluginNames = Array.isArray(spec.plugins)
+  const pluginNames = Array.isArray(spec.plugins)
     ? spec.plugins
     : String(spec.productSub) === "20030107"
       ? [
@@ -182,9 +184,10 @@ function navigatorDefinePlugins(g, h, spec) {
           "WebKit built-in PDF",
         ]
       : [];
-  var plugins = [];
 
-  var PluginArray = h.defineClass("PluginArray");
+  const plugins = [];
+
+  const PluginArray = h.defineClass("PluginArray");
   h.accessors(PluginArray.prototype, {
     get length() {
       return plugins.length;
@@ -195,23 +198,27 @@ function navigatorDefinePlugins(g, h, spec) {
       return plugins[Number(index)] || null;
     },
     namedItem(name) {
-      var target = String(name);
-      for (var i = 0; i < plugins.length; i++) {
-        if (plugins[i].name === target) return plugins[i];
+      const target = String(name);
+
+      for (let i = 0; i < plugins.length; i++) {
+        if (plugins[i].name === target) {
+          return plugins[i];
+        }
       }
+
       return null;
     },
     refresh() {},
   });
   var pluginArray = Object.create(PluginArray.prototype);
 
-  for (var index = 0; index < pluginNames.length; index++) {
-    var plugin = Object.create(Plugin.prototype);
+  for (let index = 0; index < pluginNames.length; index++) {
+    const plugin = Object.create(Plugin.prototype);
     pluginData.set(plugin, { name: String(pluginNames[index]) });
     plugins.push(plugin);
   }
 
-  var MimeTypeArray = h.defineClass("MimeTypeArray");
+  const MimeTypeArray = h.defineClass("MimeTypeArray");
   h.accessors(MimeTypeArray.prototype, {
     get length() {
       return plugins.length > 0 ? 1 : 0;
@@ -219,7 +226,9 @@ function navigatorDefinePlugins(g, h, spec) {
   });
   h.methods(MimeTypeArray.prototype, {
     item(index) {
-      return Number(index) === 0 && plugins.length > 0 ? Object.create(MimeType.prototype) : null;
+      return Number(index) === 0 && plugins.length > 0
+        ? Object.create(MimeType.prototype)
+        : null;
     },
     namedItem(name) {
       return String(name) === "application/pdf" && plugins.length > 0
@@ -227,26 +236,30 @@ function navigatorDefinePlugins(g, h, spec) {
         : null;
     },
   });
-  var mimeTypeArray = Object.create(MimeTypeArray.prototype);
+  const mimeTypeArray = Object.create(MimeTypeArray.prototype);
 
   h.define(g, "Plugin", Plugin, { enumerable: true });
   h.define(g, "PluginArray", PluginArray, { enumerable: true });
   h.define(g, "MimeType", MimeType, { enumerable: true });
   h.define(g, "MimeTypeArray", MimeTypeArray, { enumerable: true });
 
-  return { pluginArray: pluginArray, mimeTypeArray: mimeTypeArray };
+  return { pluginArray, mimeTypeArray };
 }
 
 function navigatorDefineUserAgentData(spec, h) {
-  if (!spec.userAgentData) return null;
-  var brands = spec.userAgentData.brands.map(function (entry) {
+  if (!spec.userAgentData) {
+    return null;
+  }
+
+  const brands = spec.userAgentData.brands.map((entry) => {
     return { brand: String(entry.brand), version: String(entry.version) };
   });
-  var data = {
-    brands: brands,
+
+  const data = {
+    brands,
     mobile: Boolean(spec.userAgentData.mobile),
     platform: String(spec.userAgentData.platform),
-    getHighEntropyValues: function (hints) {
+    getHighEntropyValues(hints) {
       void hints;
       return Promise.resolve({
         brands: brands.slice(),
@@ -254,7 +267,7 @@ function navigatorDefineUserAgentData(spec, h) {
         platform: String(spec.userAgentData.platform),
       });
     },
-    toJSON: function () {
+    toJSON() {
       return {
         brands: brands.slice(),
         mobile: Boolean(spec.userAgentData.mobile),
@@ -262,7 +275,9 @@ function navigatorDefineUserAgentData(spec, h) {
       };
     },
   };
+
   h.mark(data.getHighEntropyValues, "getHighEntropyValues");
   h.mark(data.toJSON, "toJSON");
+
   return data;
 }

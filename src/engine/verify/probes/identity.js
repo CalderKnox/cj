@@ -68,6 +68,7 @@ export const identityProbes = [
     code: "({ ua: navigator.userAgent, platform: navigator.platform, language: navigator.language, languages: navigator.languages, webdriver: navigator.webdriver, cookieEnabled: navigator.cookieEnabled, hardwareConcurrency: navigator.hardwareConcurrency })",
     check(value, context) {
       const spec = context.config.navigator;
+
       return (
         value.ua === spec.userAgent &&
         value.platform === spec.platform &&
@@ -96,6 +97,7 @@ export const identityProbes = [
     code: "({ pluginLength: navigator.plugins.length, hasItem: typeof navigator.plugins.item, hasNamed: typeof navigator.plugins.namedItem, mimeLength: navigator.mimeTypes.length })",
     check(value, context) {
       const isChromium = context.config.profile.indexOf("chrome") === 0;
+
       return (
         typeof value.pluginLength === "number" &&
         value.hasItem === "function" &&
@@ -112,6 +114,7 @@ export const identityProbes = [
     code: "typeof navigator.userAgentData",
     check(value, context) {
       const isChromium = context.config.profile.indexOf("chrome") === 0;
+
       return isChromium ? value === "object" : value === "undefined";
     },
   },
@@ -145,6 +148,7 @@ export const identityProbes = [
     code: "({ width: screen.width, height: screen.height, availWidth: screen.availWidth, colorDepth: screen.colorDepth, orientation: screen.orientation.type, tag: Object.prototype.toString.call(screen) })",
     check(value, context) {
       const spec = context.config.screen;
+
       return (
         value.width === spec.width &&
         value.height === spec.height &&

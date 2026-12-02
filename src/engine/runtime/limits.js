@@ -48,25 +48,34 @@ export function normalizeLimits(input = {}) {
 
   for (const key of INTEGER_LIMITS) {
     const value = input[key];
-    if (value === undefined) continue;
+
+    if (value === undefined) {
+      continue;
+    }
+
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
       throw new TypeError(`limits.${key} must be a non-negative finite number`);
     }
+
     limits[key] = Math.floor(value);
   }
 
   if (limits.timeoutMs <= 0) {
     throw new TypeError("limits.timeoutMs must be positive");
   }
+
   if (limits.maxResultDepth <= 0) {
     throw new TypeError("limits.maxResultDepth must be positive");
   }
+
   if (limits.maxResultEntries <= 0) {
     throw new TypeError("limits.maxResultEntries must be positive");
   }
+
   if (limits.maxTimerCallbacks <= 0) {
     throw new TypeError("limits.maxTimerCallbacks must be positive");
   }
+
   if (limits.maxTimerDrainRounds <= 0) {
     throw new TypeError("limits.maxTimerDrainRounds must be positive");
   }

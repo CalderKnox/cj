@@ -5,8 +5,9 @@
  * 不触发任何网络行为。
  */
 export function installLocation(g, config, h) {
-  var Location = h.defineClass("Location");
-  var state = h.parseUrl(config.location.href) || {
+  const Location = h.defineClass("Location");
+
+  let state = h.parseUrl(config.location.href) || {
     href: config.location.href,
     origin: config.location.origin,
     protocol: config.location.protocol,
@@ -21,11 +22,16 @@ export function installLocation(g, config, h) {
   };
 
   function navigate(value) {
-    var parsed = h.parseUrl(value, state.href);
-    if (!parsed)
+    const parsed = h.parseUrl(value, state.href);
+
+    if (!parsed) {
       throw new TypeError(
-        "Failed to set the 'href' property on 'Location': '" + value + "' is not a valid URL.",
+        `Failed to set the 'href' property on 'Location': '${
+          value
+        }' is not a valid URL.`
       );
+    }
+
     state = parsed;
   }
 
@@ -73,15 +79,15 @@ export function installLocation(g, config, h) {
       return state.search;
     },
     set search(value) {
-      var text = String(value);
-      state.search = text && text.charAt(0) !== "?" ? "?" + text : text;
+      const text = String(value);
+      state.search = text && text.charAt(0) !== "?" ? `?${text}` : text;
     },
     get hash() {
       return state.hash;
     },
     set hash(value) {
-      var text = String(value);
-      state.hash = text && text.charAt(0) !== "#" ? "#" + text : text;
+      const text = String(value);
+      state.hash = text && text.charAt(0) !== "#" ? `#${text}` : text;
     },
     get username() {
       return state.username;
@@ -107,7 +113,7 @@ export function installLocation(g, config, h) {
     },
   });
 
-  var location = Object.create(Location.prototype);
+  const location = Object.create(Location.prototype);
 
   h.windowAccessors({
     get location() {

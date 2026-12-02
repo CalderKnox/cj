@@ -11,7 +11,10 @@ export const timingProbes = [
     id: "clock.performance",
     category: "timing",
     description: "performance.now 随虚拟时钟推进",
-    steps: [{ code: "performance.now()" }, { advanceMs: 100, code: "performance.now()" }],
+    steps: [
+      { code: "performance.now()" },
+      { advanceMs: 100, code: "performance.now()" },
+    ],
     check(value, context) {
       return value === context.values[0] + 100;
     },
@@ -47,8 +50,14 @@ export const timingProbes = [
       {
         code: "(function () { globalThis.__orbitTimeline = []; globalThis.__orbitTick = 0; setTimeout(function () { globalThis.__orbitTick = 1; }, 10); __orbitTimeline.push(__orbitTick); return __orbitTimeline; })()",
       },
-      { advanceMs: 5, code: "__orbitTimeline.push(__orbitTick); __orbitTimeline" },
-      { advanceMs: 10, code: "__orbitTimeline.push(__orbitTick); __orbitTimeline" },
+      {
+        advanceMs: 5,
+        code: "__orbitTimeline.push(__orbitTick); __orbitTimeline",
+      },
+      {
+        advanceMs: 10,
+        code: "__orbitTimeline.push(__orbitTick); __orbitTimeline",
+      },
     ],
     check(value) {
       return Array.isArray(value) && value.join(",") === "0,0,1";
@@ -105,10 +114,13 @@ export const timingProbes = [
     check(value, context) {
       const random = mulberry32(context.config.seed);
       const expected = [random(), random(), random()];
+
       return (
         Array.isArray(value) &&
         value.length === 3 &&
-        value.every((sample, index) => Math.abs(sample - expected[index]) < 1e-12)
+        value.every(
+          (sample, index) => Math.abs(sample - expected[index]) < 1e-12
+        )
       );
     },
   },
@@ -118,9 +130,13 @@ export const timingProbes = [
     description: "crypto.getRandomValues 与熵流完全一致",
     code: "Array.from(crypto.getRandomValues(new Uint8Array(8)))",
     check(value, context) {
-      const random = mulberry32((context.config.seed ^ 0x5bd1e995) >>> 0);
+      const random = mulberry32((context.config.seed ^ 0x5b_d1_e9_95) >>> 0);
       const expected = [];
-      for (let index = 0; index < 8; index++) expected.push(Math.floor(random() * 256));
+
+      for (let index = 0; index < 8; index++) {
+        expected.push(Math.floor(random() * 256));
+      }
+
       return Array.isArray(value) && value.join(",") === expected.join(",");
     },
   },
@@ -130,7 +146,9 @@ export const timingProbes = [
     description: "crypto.randomUUID 生成 v4 UUID",
     code: "crypto.randomUUID()",
     check(value) {
-      return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        value
+      );
     },
   },
 ];

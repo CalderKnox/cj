@@ -22,7 +22,9 @@ export const nativeProbes = [
     description: "用户函数源码不被伪装",
     code: "(function foo() { return 1; }).toString()",
     check(value) {
-      return value.indexOf("return 1") >= 0 && value.indexOf("[native code]") < 0;
+      return (
+        value.indexOf("return 1") >= 0 && value.indexOf("[native code]") < 0
+      );
     },
   },
   {

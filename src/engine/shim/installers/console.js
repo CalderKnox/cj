@@ -8,14 +8,18 @@ export function installConsole(g, config, h) {
   void config;
 
   function toArray(args) {
-    var list = [];
-    for (var i = 0; i < args.length; i++) list.push(args[i]);
+    const list = [];
+
+    for (let i = 0; i < args.length; i++) {
+      list.push(args[i]);
+    }
+
     return list;
   }
 
-  var timers = Object.create(null);
+  const timers = Object.create(null);
 
-  var consoleObject = {
+  const consoleObject = {
     log() {
       h.log("log", toArray(arguments));
     },
@@ -49,35 +53,35 @@ export function installConsole(g, config, h) {
     groupEnd() {},
     assert(condition) {
       if (!condition) {
-        var rest = toArray(arguments);
+        const rest = toArray(arguments);
         rest[0] = "Assertion failed:";
         h.log("error", rest);
       }
     },
     count(label) {
-      var key = label === undefined ? "default" : String(label);
+      const key = label === undefined ? "default" : String(label);
       counters[key] = (counters[key] || 0) + 1;
-      h.log("info", [key + ": " + counters[key]]);
+      h.log("info", [`${key}: ${counters[key]}`]);
     },
     countReset(label) {
-      var key = label === undefined ? "default" : String(label);
+      const key = label === undefined ? "default" : String(label);
       delete counters[key];
     },
     time(label) {
-      var key = label === undefined ? "default" : String(label);
+      const key = label === undefined ? "default" : String(label);
       timers[key] = h.now();
     },
     timeEnd(label) {
-      var key = label === undefined ? "default" : String(label);
+      const key = label === undefined ? "default" : String(label);
       if (timers[key] !== undefined) {
-        h.log("info", [key + ": " + (h.now() - timers[key]) + " ms"]);
+        h.log("info", [`${key}: ${h.now() - timers[key]} ms`]);
         delete timers[key];
       }
     },
     timeLog(label) {
-      var key = label === undefined ? "default" : String(label);
+      const key = label === undefined ? "default" : String(label);
       if (timers[key] !== undefined) {
-        h.log("info", [key + ": " + (h.now() - timers[key]) + " ms"]);
+        h.log("info", [`${key}: ${h.now() - timers[key]} ms`]);
       }
     },
     clear() {},
@@ -85,9 +89,15 @@ export function installConsole(g, config, h) {
 
   var counters = Object.create(null);
 
-  for (var key in consoleObject) {
-    if (typeof consoleObject[key] === "function") h.mark(consoleObject[key], key);
+  for (const key in consoleObject) {
+    if (typeof consoleObject[key] === "function") {
+      h.mark(consoleObject[key], key);
+    }
   }
 
-  h.define(g, "console", consoleObject, { writable: true, enumerable: true, configurable: true });
+  h.define(g, "console", consoleObject, {
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 }

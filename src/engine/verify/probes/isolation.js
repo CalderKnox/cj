@@ -20,6 +20,7 @@ export const isolationProbes = [
         "Deno",
         "Bun",
       ];
+
       return names.every((name) => value[name] === "undefined");
     },
   },
@@ -29,7 +30,10 @@ export const isolationProbes = [
     description: "this.constructor.constructor 无法触达宿主 process",
     code: '(function () { try { return this.constructor.constructor("return typeof process")(); } catch (error) { return "blocked:" + error.name; } })()',
     check(value) {
-      return value === "undefined" || /^blocked:(EvalError|TypeError|SyntaxError)$/.test(value);
+      return (
+        value === "undefined" ||
+        /^blocked:(EvalError|TypeError|SyntaxError)$/.test(value)
+      );
     },
   },
   {
@@ -38,7 +42,10 @@ export const isolationProbes = [
     description: "对象字面量构造器链无法触达宿主 process",
     code: '(function () { try { return ({}).constructor.constructor("return typeof process")(); } catch (error) { return "blocked:" + error.name; } })()',
     check(value) {
-      return value === "undefined" || /^blocked:(EvalError|TypeError|SyntaxError)$/.test(value);
+      return (
+        value === "undefined" ||
+        /^blocked:(EvalError|TypeError|SyntaxError)$/.test(value)
+      );
     },
   },
   {
@@ -66,7 +73,7 @@ export const isolationProbes = [
     code: '(function () { try { throw new Error("probe"); } catch (error) { return String(error.stack || ""); } })()',
     check(value) {
       return !/__cj_|cj-engine|\/Users\/|\/home\/|\/root\/|node:|quickjs|file:|[A-Za-z]:\\/i.test(
-        value,
+        value
       );
     },
   },

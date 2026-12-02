@@ -1,6 +1,5 @@
 import { hashJson } from "../hash.js";
 import { describeValue } from "../runtime/serialize.js";
-
 import { PROBES, PROBE_SET_HASH } from "./probes/index.js";
 
 /**
@@ -19,7 +18,10 @@ export function runProbes(sandbox, options = {}) {
   const results = [];
 
   for (const probe of probes) {
-    if (options.filter && !options.filter(probe)) continue;
+    if (options.filter && !options.filter(probe)) {
+      continue;
+    }
+
     results.push(runProbe(sandbox, probe));
   }
 
@@ -31,9 +33,14 @@ export function runProbes(sandbox, options = {}) {
     if (!groups[entry.category]) {
       groups[entry.category] = { total: 0, passed: 0, failed: 0 };
     }
+
     groups[entry.category].total++;
-    if (entry.status === "pass") groups[entry.category].passed++;
-    else groups[entry.category].failed++;
+
+    if (entry.status === "pass") {
+      groups[entry.category].passed++;
+    } else {
+      groups[entry.category].failed++;
+    }
   }
 
   return {
@@ -49,7 +56,12 @@ export function runProbes(sandbox, options = {}) {
     groups,
     results,
     digest: hashJson(
-      results.map(({ id, status, actual, reason }) => ({ id, status, actual, reason })),
+      results.map(({ id, status, actual, reason }) => ({
+        id,
+        status,
+        actual,
+        reason,
+      }))
     ),
   };
 }
@@ -63,15 +75,24 @@ function runProbe(sandbox, probe) {
   const started = Date.now();
 
   for (const step of steps) {
-    if (step.advanceMs) sandbox.advance(step.advanceMs);
+    if (step.advanceMs) {
+      sandbox.advance(step.advanceMs);
+    }
+
     const outcome = sandbox.evaluate(step.code, step.options);
-    for (const entry of outcome.logs ?? []) logs.push(entry);
+
+    for (const entry of outcome.logs ?? []) {
+      logs.push(entry);
+    }
+
     last = outcome;
+
     if (!outcome.ok) {
       failure = outcome.error;
       values.push(undefined);
       break;
     }
+
     values.push(outcome.value);
   }
 
@@ -89,8 +110,12 @@ function runProbe(sandbox, probe) {
         logs,
         last,
       });
-      if (passed) status = "pass";
-      else reason = "oracle rejected the observed value";
+
+      if (passed) {
+        status = "pass";
+      } else {
+        reason = "oracle rejected the observed value";
+      }
     } catch (error) {
       reason = error?.message ?? String(error);
     }

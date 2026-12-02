@@ -86,7 +86,9 @@ export const domProbes = [
     description: "EventTarget 监听与派发",
     code: '(function () { var target = new EventTarget(); var seen = 0; target.addEventListener("x", function () { seen += 1; }); var ok = target.dispatchEvent(new Event("x")); return { seen: seen, ok: ok, tag: Object.prototype.toString.call(new Event("x")) }; })()',
     check(value) {
-      return value.seen === 1 && value.ok === true && value.tag === "[object Event]";
+      return (
+        value.seen === 1 && value.ok === true && value.tag === "[object Event]"
+      );
     },
   },
   {

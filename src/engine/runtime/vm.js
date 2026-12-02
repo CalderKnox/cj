@@ -1,9 +1,17 @@
 import vm from "node:vm";
 
 import { sha256 } from "../hash.js";
-import { buildEnvironmentSource, bootstrapGlobals } from "../shim/environment.js";
+import {
+  buildEnvironmentSource,
+  bootstrapGlobals,
+} from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
-import { buildFailure, describeThrown, isVmTimeout, sanitizeMessage } from "./result.js";
+import {
+  buildFailure,
+  describeThrown,
+  isVmTimeout,
+  sanitizeMessage,
+} from "./result.js";
 import { decodeValue } from "./serialize.js";
 
 const CLEANUP_SOURCE = bootstrapGlobals()
@@ -47,30 +55,51 @@ export const vmRuntime = Object.freeze({
    */
   async create(options) {
     const limits = normalizeLimits(options.limits);
+
     const context = vm.createContext(
       {},
       {
         name: options.name ?? "cj-engine-vm",
-        codeGeneration: options.codeGeneration ?? { strings: false, wasm: false },
+        codeGeneration: options.codeGeneration ?? {
+          strings: false,
+          wasm: false,
+        },
         microtaskMode: "afterEvaluate",
-      },
+      }
     );
 
     const source = buildEnvironmentSource(options.config, limits, options);
-    const bootstrap = new vm.Script(source, { filename: "cj-engine-bootstrap.js" });
-    bootstrap.runInContext(context, { timeout: limits.timeoutMs, displayErrors: false });
+
+    const bootstrap = new vm.Script(source, {
+      filename: "cj-engine-bootstrap.js",
+    });
+
+    bootstrap.runInContext(context, {
+      timeout: limits.timeoutMs,
+      displayErrors: false,
+    });
 
     const captured = capture(context);
-    const cleanup = new vm.Script(CLEANUP_SOURCE, { filename: "cj-engine-cleanup.js" });
-    cleanup.runInContext(context, { timeout: limits.timeoutMs, displayErrors: false });
+
+    const cleanup = new vm.Script(CLEANUP_SOURCE, {
+      filename: "cj-engine-cleanup.js",
+    });
+
+    cleanup.runInContext(context, {
+      timeout: limits.timeoutMs,
+      displayErrors: false,
+    });
 
     let disposed = false;
 
     function drain() {
       try {
-        return normalizeLogs(callGuarded(context, captured.drainLogs, [], limits.timeoutMs));
+        return normalizeLogs(
+          callGuarded(context, captured.drainLogs, [], limits.timeoutMs)
+        );
       } catch (error) {
         void error;
+
         return { entries: [], dropped: 0 };
       }
     }
@@ -82,19 +111,25 @@ export const vmRuntime = Object.freeze({
         hostIsolation: "weak",
         memoryLimit: false,
         codeGeneration:
-          (options.codeGeneration ?? { strings: false }).strings === false ? "blocked" : "allowed",
+          (options.codeGeneration ?? { strings: false }).strings === false
+            ? "blocked"
+            : "allowed",
         deterministicTimers: true,
       },
       environmentHash: sha256(source),
 
       evaluate(code, evalOptions = {}) {
-        if (disposed) return buildFailure("SandboxError", "sandbox disposed");
+        if (disposed) {
+          return buildFailure("SandboxError", "sandbox disposed");
+        }
+
         if (typeof code !== "string") {
           return buildFailure("TypeError", "source must be a string");
         }
 
         const started = Date.now();
         const sourceHash = sha256(code);
+
         if (code.length > limits.maxSourceLength) {
           return buildFailure("SandboxError", "source too large", {
             durationMs: Date.now() - started,
@@ -104,14 +139,20 @@ export const vmRuntime = Object.freeze({
 
         const filename = evalOptions.filename ?? "bundle.js";
         let completion;
+
         try {
-          const script = new vm.Script(code, { filename, displayErrors: false });
+          const script = new vm.Script(code, {
+            filename,
+            displayErrors: false,
+          });
+
           completion = script.runInContext(context, {
             timeout: limits.timeoutMs,
             displayErrors: false,
           });
         } catch (error) {
           const info = describeThrown(error);
+
           return {
             ...buildFailure(info.name, sanitizeMessage(info.message), {
               code: info.code,
@@ -124,10 +165,17 @@ export const vmRuntime = Object.freeze({
         }
 
         let payload;
+
         try {
-          payload = callGuarded(context, captured.serialize, [completion], limits.timeoutMs);
+          payload = callGuarded(
+            context,
+            captured.serialize,
+            [completion],
+            limits.timeoutMs
+          );
         } catch (error) {
           const info = describeThrown(error);
+
           return {
             ...buildFailure(info.name, sanitizeMessage(info.message), {
               code: info.code,
@@ -140,6 +188,7 @@ export const vmRuntime = Object.freeze({
         }
 
         const logResult = drain();
+
         return {
           ok: true,
           value: payload ? decodeValue(payload.node) : undefined,
@@ -154,33 +203,57 @@ export const vmRuntime = Object.freeze({
       },
 
       advance(ms) {
-        if (disposed) return 0;
+        if (disposed) {
+          return 0;
+        }
+
         try {
-          return Number(callGuarded(context, captured.advance, [ms], limits.timeoutMs)) || 0;
+          return (
+            Number(
+              callGuarded(context, captured.advance, [ms], limits.timeoutMs)
+            ) || 0
+          );
         } catch (error) {
           void error;
+
           return 0;
         }
       },
 
       drain(horizonMs, maxCallbacks) {
-        if (disposed) return { fired: 0, truncated: true, pending: 0 };
+        if (disposed) {
+          return { fired: 0, truncated: true, pending: 0 };
+        }
+
         try {
           return normalizeDrainPayload(
-            callGuarded(context, captured.drain, [horizonMs, maxCallbacks], limits.timeoutMs),
+            callGuarded(
+              context,
+              captured.drain,
+              [horizonMs, maxCallbacks],
+              limits.timeoutMs
+            )
           );
         } catch (error) {
           void error;
+
           return { fired: 0, truncated: true, pending: 0 };
         }
       },
 
       now() {
-        if (disposed) return 0;
+        if (disposed) {
+          return 0;
+        }
+
         try {
-          return Number(callGuarded(context, captured.now, [], limits.timeoutMs)) || 0;
+          return (
+            Number(callGuarded(context, captured.now, [], limits.timeoutMs)) ||
+            0
+          );
         } catch (error) {
           void error;
+
           return 0;
         }
       },
@@ -194,12 +267,17 @@ export const vmRuntime = Object.freeze({
 
 function capture(context) {
   const read = (name) => {
-    const fn = vm.runInContext(`globalThis.${name}`, context, { displayErrors: false });
+    const fn = vm.runInContext(`globalThis.${name}`, context, {
+      displayErrors: false,
+    });
+
     if (typeof fn !== "function") {
       throw new Error(`failed to capture bootstrap function ${name}`);
     }
+
     return fn;
   };
+
   return {
     serialize: read("__cj_serialize"),
     drainLogs: read("__cj_drain_logs"),
@@ -213,6 +291,7 @@ function normalizeDrainPayload(payload) {
   if (!payload || typeof payload !== "object") {
     return { fired: 0, truncated: true, pending: 0 };
   }
+
   return {
     fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
     truncated: Boolean(payload.truncated),
@@ -250,18 +329,29 @@ function callGuarded(context, fn, args, timeoutMs) {
   const expression = `globalThis.${fnKey}(${argKeys.map((key) => `globalThis.${key}`).join(", ")})`;
 
   try {
-    return vm.runInContext(expression, context, { timeout: timeoutMs, displayErrors: false });
+    return vm.runInContext(expression, context, {
+      timeout: timeoutMs,
+      displayErrors: false,
+    });
   } finally {
     Reflect.deleteProperty(context, fnKey);
-    for (const key of argKeys) Reflect.deleteProperty(context, key);
+
+    for (const key of argKeys) {
+      Reflect.deleteProperty(context, key);
+    }
   }
 }
 
 function normalizeLogs(payload) {
-  if (!payload || !Array.isArray(payload.entries)) return { entries: [], dropped: 0 };
+  if (!payload || !Array.isArray(payload.entries)) {
+    return { entries: [], dropped: 0 };
+  }
+
   const entries = [];
+
   for (const entry of payload.entries) {
     entries.push({ level: String(entry.level), text: String(entry.text) });
   }
+
   return { entries, dropped: Number(payload.dropped) || 0 };
 }
