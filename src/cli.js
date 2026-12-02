@@ -4,22 +4,43 @@ import process from "node:process";
 
 import { deobfuscateAsync } from "./utils/deobfuscate.js";
 import { readTextFile, writeTextFile } from "./utils/fs.js";
+import {
+  ANALYSIS_IDS,
+  analyzeProgram,
+  cleanBundle,
+  rebuildBundle,
+  restoreProgram,
+} from "./restore/index.js";
 
 export const HELP = `Usage: cj <input.js> [options]
 
-Deobfuscate a JavaScript bundle with Babel.
+Clean or deobfuscate a JavaScript bundle.
+
+By default runs the one-stop fail-closed clean pipeline: strict rebuild +
+closed-runtime equivalence verification (>= 2 replays) + output lint gate.
+Use --deobfuscate for the fast, unverified transform.
 
 Options:
   -o, --output <file>       Write result to <file> (default: stdout)
+      --deobfuscate         Fast deobfuscation without rebuild/verification
       --source-type <type>  script | module | unambiguous (default: unambiguous)
       --jsx                 Enable the JSX parser plugin
       --typescript          Enable the TypeScript parser plugin
       --compact             Generate compact output
-      --decode-strings      Enable heuristic Base64/URL/HTML decoding
-      --sandbox             Execute decoders in the QuickJS sandbox
+      --decode-strings      Enable heuristic Base64/URL/HTML decoding (implies --deobfuscate)
+      --sandbox             Execute decoders in the QuickJS sandbox (implies --deobfuscate)
       --sandbox-timeout <ms> Sandbox timeout per call (default: 1000)
       --max-passes <n>      Maximum merge iterations (default: 10)
-      --max-rounds <n>      Maximum whole-pipeline iterations (default: 4)
+      --max-rounds <n>      Maximum whole-pipeline iterations (default: 4; rebuild/restore/clean: 8)
+      --rebuild             Side-effect-free whole-program rebuild (fixpoint + audit)
+      --restore             Rebuild + closed-runtime equivalence verification
+      --clean               One-stop fail-closed clean (default; explicit form)
+      --analyze             Static analysis only: write a JSON model report
+      --analyses <list>     Comma-separated analyses for --analyze
+                            (${ANALYSIS_IDS.join(", ")}; default: all)
+      --replays <n>         Replay count per side for --restore/--clean (default 2)
+      --audit <file>        Write the restore/rebuild/clean audit manifest
+      --no-strict           Keep a rebuild/restore that failed verification (audited)
   -h, --help                Show this help
 `;
 
@@ -46,23 +67,16 @@ export function parseArgs(argv) {
 
       case "-o":
       case "--output":
-        output = argv[++i];
-        if (!output) throw new Error(`${arg} requires a file path`);
+        output = requireValue(argv, ++i, arg, "a file path");
         break;
 
       case "--source-type":
-        options.sourceType = argv[++i];
-        if (!options.sourceType) {
-          throw new Error("--source-type requires a value");
-        }
+        options.sourceType = requireValue(argv, ++i, arg);
         break;
 
       case "--jsx":
-        options.parserPlugins.push("jsx");
-        break;
-
       case "--typescript":
-        options.parserPlugins.push("typescript");
+        options.parserPlugins.push(arg.slice(2));
         break;
 
       case "--compact":
@@ -77,32 +91,50 @@ export function parseArgs(argv) {
         options.sandbox = true;
         break;
 
-      case "--sandbox-timeout": {
-        const value = Number(argv[++i]);
-        if (!Number.isInteger(value) || value <= 0) {
-          throw new Error("--sandbox-timeout requires a positive integer");
-        }
-        options.sandboxOptions = { ...options.sandboxOptions, timeoutMs: value };
+      case "--sandbox-timeout":
+        options.sandboxOptions = {
+          ...options.sandboxOptions,
+          timeoutMs: parsePositiveInteger(argv, ++i, arg),
+        };
         break;
-      }
 
-      case "--max-passes": {
-        const value = Number(argv[++i]);
-        if (!Number.isInteger(value) || value <= 0) {
-          throw new Error("--max-passes requires a positive integer");
-        }
-        options.maxPasses = value;
+      case "--max-passes":
+        options.maxPasses = parsePositiveInteger(argv, ++i, arg);
         break;
-      }
 
-      case "--max-rounds": {
-        const value = Number(argv[++i]);
-        if (!Number.isInteger(value) || value <= 0) {
-          throw new Error("--max-rounds requires a positive integer");
-        }
-        options.maxRounds = value;
+      case "--max-rounds":
+        options.maxRounds = parsePositiveInteger(argv, ++i, arg);
         break;
-      }
+
+      case "--rebuild":
+      case "--restore":
+      case "--clean":
+        options[arg.slice(2)] = true;
+        break;
+
+      case "--analyze":
+        options.analyze = true;
+        break;
+
+      case "--analyses":
+        options.analyses = parseAnalysisList(argv, ++i, arg);
+        break;
+
+      case "--deobfuscate":
+        options.deobfuscate = true;
+        break;
+
+      case "--replays":
+        options.replays = parsePositiveInteger(argv, ++i, arg);
+        break;
+
+      case "--audit":
+        options.audit = requireValue(argv, ++i, arg, "a file path");
+        break;
+
+      case "--no-strict":
+        options.strict = false;
+        break;
 
       default:
         if (arg.startsWith("-")) {
@@ -114,8 +146,88 @@ export function parseArgs(argv) {
   }
 
   if (!input) throw new Error("Missing input file");
+  validateAnalyzeOptions(options);
+  if (options.audit && options.deobfuscate) {
+    throw new Error(
+      "--audit requires a verified mode (default clean, --rebuild, --restore or --clean)",
+    );
+  }
+  if (options.rebuild && options.restore) {
+    throw new Error("--rebuild and --restore are mutually exclusive");
+  }
+  if (options.clean && (options.rebuild || options.restore)) {
+    throw new Error("--clean is mutually exclusive with --rebuild and --restore");
+  }
+  if (options.deobfuscate && (options.rebuild || options.restore || options.clean)) {
+    throw new Error("--deobfuscate is mutually exclusive with --rebuild, --restore and --clean");
+  }
 
   return { input, output, options };
+}
+
+function requireValue(argv, index, option, what = "a value") {
+  const value = argv[index];
+  if (!value) throw new Error(`${option} requires ${what}`);
+  return value;
+}
+
+function parseAnalysisList(argv, index, option) {
+  const value = requireValue(argv, index, option, "a comma-separated analysis list");
+  const analyses = [
+    ...new Set(
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (analyses.length === 0) throw new Error(`${option} requires at least one analysis`);
+
+  const unknown = analyses.filter((entry) => !ANALYSIS_IDS.includes(entry));
+  if (unknown.length > 0) {
+    throw new Error(
+      `${option} has unknown analyses: ${unknown.join(", ")} (expected ${ANALYSIS_IDS.join(", ")})`,
+    );
+  }
+  return analyses;
+}
+
+/**
+ * `--analyze` 是只读模式：只接受影响解析 / 报告的选项，拒绝任何变换或
+ * 验证选项，避免用户误以为分析会顺带清洁代码。
+ */
+function validateAnalyzeOptions(options) {
+  if (!options.analyze) {
+    if (options.analyses) throw new Error("--analyses requires --analyze");
+    return;
+  }
+
+  const unsupported = [
+    options.deobfuscate && "--deobfuscate",
+    options.rebuild && "--rebuild",
+    options.restore && "--restore",
+    options.clean && "--clean",
+    options.sandbox && "--sandbox",
+    options.decodeStrings && "--decode-strings",
+    options.sandboxOptions && "--sandbox-timeout",
+    options.maxPasses !== undefined && "--max-passes",
+    options.maxRounds !== undefined && "--max-rounds",
+    options.replays !== undefined && "--replays",
+    options.audit && "--audit",
+    options.strict === false && "--no-strict",
+  ].filter(Boolean);
+
+  if (unsupported.length > 0) {
+    throw new Error(`--analyze cannot be combined with ${unsupported.join(", ")}`);
+  }
+}
+
+function parsePositiveInteger(argv, index, option) {
+  const value = Number(argv[index]);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+  return value;
 }
 
 /**
@@ -155,23 +267,214 @@ export async function runCli(argv, io = {}) {
     return 1;
   }
 
+  if (options.analyze) {
+    return runAnalyzeCli(code, output, options, { stdout, stderr });
+  }
+
+  if (options.clean) {
+    return runCleanCli(code, input, output, options, { stdout, stderr });
+  }
+
+  if (options.restore) {
+    return runRestoreCli(code, input, output, options, { stdout, stderr });
+  }
+
+  if (options.rebuild) {
+    return runRebuildCli(code, input, output, options, { stdout, stderr });
+  }
+
+  // 默认入口是 fail-closed 的一站式 clean；只有显式 --deobfuscate（或
+  // 只有 deobfuscate 路径支持的 --sandbox / --decode-strings）才走快速路径。
+  if (options.deobfuscate || options.sandbox || options.decodeStrings) {
+    return runDeobfuscateCli(code, input, output, options, { stdout, stderr });
+  }
+
+  return runCleanCli(code, input, output, options, { stdout, stderr });
+}
+
+/**
+ * 只读分析入口：输出 `analyzeProgram()` 的稳定 JSON 报告。
+ *
+ * 不执行输入、不修改 AST；`complete:false` / `truncated:true` 表示分析
+ * 置信度，不是 CLI 失败，因此仍返回 0，除非解析或分析本身抛错。
+ */
+function runAnalyzeCli(code, output, options, io) {
+  let report;
+  try {
+    report = analyzeProgram(code, {
+      analyses: options.analyses,
+      sourceType: options.sourceType ?? "unambiguous",
+      parserPlugins: options.parserPlugins,
+    });
+  } catch (error) {
+    io.stderr.write(`cj: ${error.message}\n`);
+    return 1;
+  }
+
+  const text = `${JSON.stringify(report, null, options.compact ? 0 : 2)}\n`;
+
+  if (!output) {
+    io.stdout.write(text);
+    return 0;
+  }
+
+  try {
+    writeTextFile(output, text);
+  } catch (error) {
+    io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+    return 1;
+  }
+
+  return 0;
+}
+
+async function runDeobfuscateCli(code, input, output, options, io) {
   let result;
   try {
     result = await deobfuscateAsync(code, { ...options, filename: input });
   } catch (error) {
-    stderr.write(`cj: ${error.message}\n`);
+    io.stderr.write(`cj: ${error.message}\n`);
     return 1;
   }
 
   if (!output) {
-    stdout.write(result);
+    io.stdout.write(result);
     return 0;
   }
 
   try {
     writeTextFile(output, result);
   } catch (error) {
-    stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+    io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+    return 1;
+  }
+
+  return 0;
+}
+
+/**
+ * 还原路径：无副作用重建 + 封闭运行时等价验证，fail-closed。
+ *
+ * - `status === "verified"`：写输出 / stdout；
+ * - `status === "unverified"`（显式 `--no-strict`）：写输出并在 stderr 提示；
+ * - `status === "reverted"`：不写输出，返回退出码 1。
+ */
+async function runRestoreCli(code, input, output, options, io) {
+  const { restore: _restore, rebuild: _rebuild, audit: auditPath, strict, ...rest } = options;
+
+  return runVerifiedCli({
+    kind: "restore",
+    output,
+    io,
+    auditPath,
+    produce: () =>
+      restoreProgram(code, {
+        ...rest,
+        strict: strict ?? true,
+        filename: input,
+      }),
+  });
+}
+
+/**
+ * 一站式清洁入口：强制 strict + verify + replays >= 2。
+ *
+ * `--no-strict` / `--replays 1` 等请求不会被采纳，但会作为
+ * `audit.clean.overrides` 出现在审计里，而不是被静默忽略。
+ */
+async function runCleanCli(code, input, output, options, io) {
+  const {
+    clean: _clean,
+    rebuild: _rebuild,
+    restore: _restore,
+    audit: auditPath,
+    strict,
+    verify,
+    replays,
+    ...rest
+  } = options;
+
+  return runVerifiedCli({
+    kind: "clean",
+    output,
+    io,
+    auditPath,
+    produce: () =>
+      cleanBundle(code, {
+        ...rest,
+        filename: input,
+        strict,
+        verify,
+        replays,
+      }),
+  });
+}
+
+async function runRebuildCli(code, input, output, options, io) {
+  const { rebuild: _rebuild, restore: _restore, audit: auditPath, strict, ...rest } = options;
+
+  return runVerifiedCli({
+    kind: "rebuild",
+    output,
+    io,
+    auditPath,
+    produce: async () =>
+      rebuildBundle(code, {
+        ...rest,
+        strict: strict ?? true,
+        filename: input,
+      }),
+  });
+}
+
+/**
+ * 重建 / 还原共用的 fail-closed 输出路径。
+ *
+ * - `status === "verified"`：写输出 / stdout；
+ * - `status === "unverified"`（显式 `--no-strict`）：写输出并在 stderr 提示；
+ * - `status === "reverted"`：不写输出，返回退出码 1。
+ */
+async function runVerifiedCli({ kind, output, io, auditPath, produce }) {
+  let result;
+  try {
+    result = await produce();
+  } catch (error) {
+    io.stderr.write(`cj: ${error.message}\n`);
+    return 1;
+  }
+
+  if (auditPath) {
+    try {
+      writeTextFile(auditPath, `${JSON.stringify(result.audit, null, 2)}\n`);
+    } catch (error) {
+      io.stderr.write(`cj: cannot write ${auditPath}: ${error.message}\n`);
+      return 1;
+    }
+  }
+
+  if (result.audit.status === "reverted") {
+    const rejection = result.audit.rejection;
+    io.stderr.write(
+      `cj: ${kind} reverted (${rejection.code}: ${rejection.message}); input is unchanged\n`,
+    );
+    return 1;
+  }
+
+  if (result.audit.status === "unverified") {
+    io.stderr.write(
+      `cj: warning: ${kind} kept an unverified result (${result.audit.rejection.code})\n`,
+    );
+  }
+
+  if (!output) {
+    io.stdout.write(result.code);
+    return 0;
+  }
+
+  try {
+    writeTextFile(output, result.code);
+  } catch (error) {
+    io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
     return 1;
   }
 
