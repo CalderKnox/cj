@@ -22,8 +22,11 @@ export function isSameBinding(scope, name, binding) {
 /** `scope` 是否位于 `ancestorScope` 之内（含自身）。 */
 export function isScopeInside(scope, ancestorScope) {
   for (let current = scope; current; current = current.parent) {
-    if (current === ancestorScope) return true;
+    if (current === ancestorScope) {
+      return true;
+    }
   }
+
   return false;
 }
 
@@ -35,5 +38,6 @@ export function collectPatternNames(pattern, out = new Set()) {
   for (const name of Object.keys(t.getBindingIdentifiers(pattern))) {
     out.add(name);
   }
+
   return out;
 }

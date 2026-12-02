@@ -14,9 +14,10 @@ let wasmModulePromise = null;
  * @returns {Promise<WebAssembly.Module>}
  */
 export function loadQuickJSWasm() {
-  wasmModulePromise ??= readFile(new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))).then(
-    (bytes) => WebAssembly.compile(bytes),
-  );
+  wasmModulePromise ??= readFile(
+    new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))
+  ).then((bytes) => WebAssembly.compile(bytes));
+
   return wasmModulePromise;
 }
 
@@ -42,7 +43,12 @@ export async function createQuickJSVM(options = {}) {
     wasm,
     ...(maxStackSize == null
       ? {}
-      : { maxStackSize: Math.min(Math.max(0, Math.floor(maxStackSize)), MAX_STACK_SIZE) }),
+      : {
+          maxStackSize: Math.min(
+            Math.max(0, Math.floor(maxStackSize)),
+            MAX_STACK_SIZE
+          ),
+        }),
   });
 }
 

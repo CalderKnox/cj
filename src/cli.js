@@ -2,8 +2,6 @@
 
 import process from "node:process";
 
-import { deobfuscateAsync } from "./utils/deobfuscate.js";
-import { readTextFile, writeTextFile } from "./utils/fs.js";
 import {
   ANALYSIS_IDS,
   analyzeProgram,
@@ -11,6 +9,8 @@ import {
   rebuildBundle,
   restoreProgram,
 } from "./restore/index.js";
+import { deobfuscateAsync } from "./utils/deobfuscate.js";
+import { readTextFile, writeTextFile } from "./utils/fs.js";
 
 export const HELP = `Usage: cj <input.js> [options]
 
@@ -64,108 +64,144 @@ export function parseArgs(argv) {
 
     switch (arg) {
       case "-h":
-      case "--help":
+      case "--help": {
         return { help: true };
+      }
 
       case "-o":
-      case "--output":
+      case "--output": {
         output = requireValue(argv, ++i, arg, "a file path");
         break;
+      }
 
-      case "--source-type":
+      case "--source-type": {
         options.sourceType = requireValue(argv, ++i, arg);
         break;
+      }
 
       case "--jsx":
-      case "--typescript":
+      case "--typescript": {
         options.parserPlugins.push(arg.slice(2));
         break;
+      }
 
-      case "--compact":
+      case "--compact": {
         options.compact = true;
         break;
+      }
 
-      case "--decode-strings":
+      case "--decode-strings": {
         options.decodeStrings = true;
         break;
+      }
 
-      case "--sandbox":
+      case "--sandbox": {
         options.sandbox = true;
         break;
+      }
 
-      case "--sandbox-timeout":
+      case "--sandbox-timeout": {
         options.sandboxOptions = {
           ...options.sandboxOptions,
           timeoutMs: parsePositiveInteger(argv, ++i, arg),
         };
         break;
+      }
 
-      case "--max-passes":
+      case "--max-passes": {
         options.maxPasses = parsePositiveInteger(argv, ++i, arg);
         break;
+      }
 
-      case "--max-rounds":
+      case "--max-rounds": {
         options.maxRounds = parsePositiveInteger(argv, ++i, arg);
         break;
+      }
 
       case "--rebuild":
       case "--restore":
-      case "--clean":
+      case "--clean": {
         options[arg.slice(2)] = true;
         break;
+      }
 
-      case "--analyze":
+      case "--analyze": {
         options.analyze = true;
         break;
+      }
 
-      case "--analyses":
+      case "--analyses": {
         options.analyses = parseAnalysisList(argv, ++i, arg);
         break;
+      }
 
-      case "--dynamic":
+      case "--dynamic": {
         options.dynamicFile = requireValue(argv, ++i, arg, "a JSON file path");
         break;
+      }
 
-      case "--deobfuscate":
+      case "--deobfuscate": {
         options.deobfuscate = true;
         break;
+      }
 
-      case "--replays":
+      case "--replays": {
         options.replays = parsePositiveInteger(argv, ++i, arg);
         break;
+      }
 
-      case "--audit":
+      case "--audit": {
         options.audit = requireValue(argv, ++i, arg, "a file path");
         break;
+      }
 
-      case "--no-strict":
+      case "--no-strict": {
         options.strict = false;
         break;
+      }
 
-      default:
+      default: {
         if (arg.startsWith("-")) {
           throw new Error(`Unknown option: ${arg}`);
         }
-        if (input) throw new Error(`Unexpected argument: ${arg}`);
+
+        if (input) {
+          throw new Error(`Unexpected argument: ${arg}`);
+        }
         input = arg;
+      }
     }
   }
 
-  if (!input) throw new Error("Missing input file");
+  if (!input) {
+    throw new Error("Missing input file");
+  }
+
   validateAnalyzeOptions(options);
+
   if (options.audit && options.deobfuscate) {
     throw new Error(
-      "--audit requires a verified mode (default clean, --rebuild, --restore or --clean)",
+      "--audit requires a verified mode (default clean, --rebuild, --restore or --clean)"
     );
   }
+
   if (options.rebuild && options.restore) {
     throw new Error("--rebuild and --restore are mutually exclusive");
   }
+
   if (options.clean && (options.rebuild || options.restore)) {
-    throw new Error("--clean is mutually exclusive with --rebuild and --restore");
+    throw new Error(
+      "--clean is mutually exclusive with --rebuild and --restore"
+    );
   }
-  if (options.deobfuscate && (options.rebuild || options.restore || options.clean)) {
-    throw new Error("--deobfuscate is mutually exclusive with --rebuild, --restore and --clean");
+
+  if (
+    options.deobfuscate &&
+    (options.rebuild || options.restore || options.clean)
+  ) {
+    throw new Error(
+      "--deobfuscate is mutually exclusive with --rebuild, --restore and --clean"
+    );
   }
 
   return { input, output, options };
@@ -173,28 +209,43 @@ export function parseArgs(argv) {
 
 function requireValue(argv, index, option, what = "a value") {
   const value = argv[index];
-  if (!value) throw new Error(`${option} requires ${what}`);
+
+  if (!value) {
+    throw new Error(`${option} requires ${what}`);
+  }
+
   return value;
 }
 
 function parseAnalysisList(argv, index, option) {
-  const value = requireValue(argv, index, option, "a comma-separated analysis list");
+  const value = requireValue(
+    argv,
+    index,
+    option,
+    "a comma-separated analysis list"
+  );
+
   const analyses = [
     ...new Set(
       value
         .split(",")
         .map((entry) => entry.trim())
-        .filter(Boolean),
+        .filter(Boolean)
     ),
   ];
-  if (analyses.length === 0) throw new Error(`${option} requires at least one analysis`);
+
+  if (analyses.length === 0) {
+    throw new Error(`${option} requires at least one analysis`);
+  }
 
   const unknown = analyses.filter((entry) => !ANALYSIS_IDS.includes(entry));
+
   if (unknown.length > 0) {
     throw new Error(
-      `${option} has unknown analyses: ${unknown.join(", ")} (expected ${ANALYSIS_IDS.join(", ")})`,
+      `${option} has unknown analyses: ${unknown.join(", ")} (expected ${ANALYSIS_IDS.join(", ")})`
     );
   }
+
   return analyses;
 }
 
@@ -204,8 +255,14 @@ function parseAnalysisList(argv, index, option) {
  */
 function validateAnalyzeOptions(options) {
   if (!options.analyze) {
-    if (options.analyses) throw new Error("--analyses requires --analyze");
-    if (options.dynamicFile) throw new Error("--dynamic requires --analyze");
+    if (options.analyses) {
+      throw new Error("--analyses requires --analyze");
+    }
+
+    if (options.dynamicFile) {
+      throw new Error("--dynamic requires --analyze");
+    }
+
     return;
   }
 
@@ -225,15 +282,19 @@ function validateAnalyzeOptions(options) {
   ].filter(Boolean);
 
   if (unsupported.length > 0) {
-    throw new Error(`--analyze cannot be combined with ${unsupported.join(", ")}`);
+    throw new Error(
+      `--analyze cannot be combined with ${unsupported.join(", ")}`
+    );
   }
 }
 
 function parsePositiveInteger(argv, index, option) {
   const value = Number(argv[index]);
+
   if (!Number.isInteger(value) || value <= 0) {
     throw new Error(`${option} requires a positive integer`);
   }
+
   return value;
 }
 
@@ -252,25 +313,30 @@ export async function runCli(argv, io = {}) {
   const stderr = io.stderr ?? process.stderr;
 
   let parsed;
+
   try {
     parsed = parseArgs(argv);
   } catch (error) {
     stderr.write(`cj: ${error.message}\n\n${HELP}`);
+
     return 1;
   }
 
   if (parsed.help) {
     stdout.write(HELP);
+
     return 0;
   }
 
   const { input, output, options } = parsed;
 
   let code;
+
   try {
     code = readTextFile(input);
   } catch (error) {
     stderr.write(`cj: cannot read ${input}: ${error.message}\n`);
+
     return 1;
   }
 
@@ -307,19 +373,25 @@ export async function runCli(argv, io = {}) {
  */
 function runAnalyzeCli(code, output, options, io) {
   let dynamic;
+
   if (options.dynamicFile) {
     try {
       dynamic = JSON.parse(readTextFile(options.dynamicFile));
+
       if (!dynamic || typeof dynamic !== "object" || Array.isArray(dynamic)) {
         throw new Error("observations must be a JSON object");
       }
     } catch (error) {
-      io.stderr.write(`cj: cannot read ${options.dynamicFile}: ${error.message}\n`);
+      io.stderr.write(
+        `cj: cannot read ${options.dynamicFile}: ${error.message}\n`
+      );
+
       return 1;
     }
   }
 
   let report;
+
   try {
     report = analyzeProgram(code, {
       analyses: options.analyses,
@@ -329,6 +401,7 @@ function runAnalyzeCli(code, output, options, io) {
     });
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);
+
     return 1;
   }
 
@@ -336,6 +409,7 @@ function runAnalyzeCli(code, output, options, io) {
 
   if (!output) {
     io.stdout.write(text);
+
     return 0;
   }
 
@@ -343,6 +417,7 @@ function runAnalyzeCli(code, output, options, io) {
     writeTextFile(output, text);
   } catch (error) {
     io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+
     return 1;
   }
 
@@ -351,15 +426,18 @@ function runAnalyzeCli(code, output, options, io) {
 
 async function runDeobfuscateCli(code, input, output, options, io) {
   let result;
+
   try {
     result = await deobfuscateAsync(code, { ...options, filename: input });
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);
+
     return 1;
   }
 
   if (!output) {
     io.stdout.write(result);
+
     return 0;
   }
 
@@ -367,6 +445,7 @@ async function runDeobfuscateCli(code, input, output, options, io) {
     writeTextFile(output, result);
   } catch (error) {
     io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+
     return 1;
   }
 
@@ -381,7 +460,13 @@ async function runDeobfuscateCli(code, input, output, options, io) {
  * - `status === "reverted"`：不写输出，返回退出码 1。
  */
 async function runRestoreCli(code, input, output, options, io) {
-  const { restore: _restore, rebuild: _rebuild, audit: auditPath, strict, ...rest } = options;
+  const {
+    restore: _restore,
+    rebuild: _rebuild,
+    audit: auditPath,
+    strict,
+    ...rest
+  } = options;
 
   return runVerifiedCli({
     kind: "restore",
@@ -432,7 +517,13 @@ async function runCleanCli(code, input, output, options, io) {
 }
 
 async function runRebuildCli(code, input, output, options, io) {
-  const { rebuild: _rebuild, restore: _restore, audit: auditPath, strict, ...rest } = options;
+  const {
+    rebuild: _rebuild,
+    restore: _restore,
+    audit: auditPath,
+    strict,
+    ...rest
+  } = options;
 
   return runVerifiedCli({
     kind: "rebuild",
@@ -457,10 +548,12 @@ async function runRebuildCli(code, input, output, options, io) {
  */
 async function runVerifiedCli({ kind, output, io, auditPath, produce }) {
   let result;
+
   try {
     result = await produce();
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);
+
     return 1;
   }
 
@@ -469,26 +562,29 @@ async function runVerifiedCli({ kind, output, io, auditPath, produce }) {
       writeTextFile(auditPath, `${JSON.stringify(result.audit, null, 2)}\n`);
     } catch (error) {
       io.stderr.write(`cj: cannot write ${auditPath}: ${error.message}\n`);
+
       return 1;
     }
   }
 
   if (result.audit.status === "reverted") {
-    const rejection = result.audit.rejection;
+    const { rejection } = result.audit;
     io.stderr.write(
-      `cj: ${kind} reverted (${rejection.code}: ${rejection.message}); input is unchanged\n`,
+      `cj: ${kind} reverted (${rejection.code}: ${rejection.message}); input is unchanged\n`
     );
+
     return 1;
   }
 
   if (result.audit.status === "unverified") {
     io.stderr.write(
-      `cj: warning: ${kind} kept an unverified result (${result.audit.rejection.code})\n`,
+      `cj: warning: ${kind} kept an unverified result (${result.audit.rejection.code})\n`
     );
   }
 
   if (!output) {
     io.stdout.write(result.code);
+
     return 0;
   }
 
@@ -496,6 +592,7 @@ async function runVerifiedCli({ kind, output, io, auditPath, produce }) {
     writeTextFile(output, result.code);
   } catch (error) {
     io.stderr.write(`cj: cannot write ${output}: ${error.message}\n`);
+
     return 1;
   }
 

@@ -31,6 +31,8 @@ export function isTestProcess() {
  */
 export function assertTestHookAllowed(name) {
   if (!isTestProcess()) {
-    throw new Error(`${name} is a test-only hook; it is rejected outside a test process`);
+    throw new Error(
+      `${name} is a test-only hook; it is rejected outside a test process`
+    );
   }
 }

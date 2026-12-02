@@ -1,8 +1,12 @@
+import { restoreSwitchDispatchers } from "../restore/transformer/control-flow/index.js";
 import {
   mergeDeclarationAndAssignment,
   normalizeSingleBindings,
 } from "../restore/transformer/declaration/index.js";
-import { restoreSwitchDispatchers } from "../restore/transformer/control-flow/index.js";
+import {
+  collectSandboxCandidates,
+  executeDecoderCalls,
+} from "../restore/transformer/expression/execute-decoder.js";
 import {
   decodeStringLiterals,
   desugarRegExp,
@@ -16,10 +20,6 @@ import {
 } from "../restore/transformer/expression/index.js";
 import { inlineSimpleFunctions } from "../restore/transformer/inline/index.js";
 import { resolveLiteralTables } from "../restore/transformer/reference/index.js";
-import {
-  collectSandboxCandidates,
-  executeDecoderCalls,
-} from "../restore/transformer/expression/execute-decoder.js";
 import {
   convertExpressionsToIf,
   parenthesizeConditions,
@@ -85,7 +85,7 @@ export function buildPlugins(options = {}) {
     // 在生成前恢复 `if ((e = f()))` 的显式分组；不改变语义，仅避免产物
     // 因丢失额外括号而触发 no-cond-assign。
     parenthesizeConditions(),
-    protectDirectives(),
+    protectDirectives()
   );
 
   return plugins;
@@ -131,9 +131,11 @@ function transformOptions(options, sandbox) {
 
 function transformOnce(code, options, sandbox) {
   const result = transformSync(code, transformOptions(options, sandbox));
+
   if (!result || typeof result.code !== "string") {
     throw new Error("Babel did not produce any output for this input");
   }
+
   return result.code;
 }
 
@@ -148,7 +150,11 @@ export function runPipeline(code, options) {
 
   for (let round = 0; round < maxRounds; round++) {
     const output = transformOnce(current, options, options.sandbox);
-    if (output === current) return current;
+
+    if (output === current) {
+      return current;
+    }
+
     current = output;
   }
 
@@ -172,10 +178,17 @@ async function runSandboxPipeline(code, options) {
 
   for (let round = 0; round < maxRounds; round++) {
     const sources = collectSandboxSources(current, options, maxSourceLength);
-    if (sources.length > 0) await sandbox.prepare(sources);
+
+    if (sources.length > 0) {
+      await sandbox.prepare(sources);
+    }
 
     const output = transformOnce(current, options, sandbox);
-    if (output === current) return current;
+
+    if (output === current) {
+      return current;
+    }
+
     current = output;
   }
 
@@ -202,7 +215,10 @@ function collectSandboxSources(code, options, maxSourceLength) {
         visitor: {
           Program: {
             exit(programPath) {
-              for (const candidate of collectSandboxCandidates(programPath, maxSourceLength)) {
+              for (const candidate of collectSandboxCandidates(
+                programPath,
+                maxSourceLength
+              )) {
                 sources.push(candidate.source);
               }
             },
@@ -237,7 +253,7 @@ function collectSandboxSources(code, options, maxSourceLength) {
 export function deobfuscate(code, options = {}) {
   if (options.sandbox) {
     throw new Error(
-      "Sandbox execution requires deobfuscateAsync(); the sync API cannot await QuickJS initialization",
+      "Sandbox execution requires deobfuscateAsync(); the sync API cannot await QuickJS initialization"
     );
   }
 
