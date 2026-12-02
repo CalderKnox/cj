@@ -22,28 +22,28 @@ function execute(code) {
 
 describe("expression statements to if", () => {
   it("converts && and || in statement position", () => {
-    expect(transform("a && b();")).toBe("if (a) b();");
-    expect(transform("a || b();")).toBe("if (!a) b();");
+    expect(transform("a && b(); 0;")).toBe("if (a) b(); 0;");
+    expect(transform("a || b(); 0;")).toBe("if (!a) b(); 0;");
   });
 
   it("converts ternaries to if / else", () => {
-    expect(transform("c ? a() : b();")).toBe("if (c) a();else b();");
+    expect(transform("c ? a() : b(); 0;")).toBe("if (c) a();else b(); 0;");
   });
 
   it("keeps the left operand's short-circuit value in the test", () => {
-    expect(transform("a() && b();")).toBe("if (a()) b();");
-    expect(transform("a() || b();")).toBe("if (!a()) b();");
-    expect(transform("a.b ? c() : d();")).toBe("if (a.b) c();else d();");
+    expect(transform("a() && b(); 0;")).toBe("if (a()) b(); 0;");
+    expect(transform("a() || b(); 0;")).toBe("if (!a()) b(); 0;");
+    expect(transform("a.b ? c() : d(); 0;")).toBe("if (a.b) c();else d(); 0;");
   });
 
   it("recursively converts branches", () => {
-    expect(transform("a && (b ? c() : d());")).toBe("if (a) if (b) c();else d();");
-    expect(transform("a ? b || c() : d();")).toBe("if (a) { if (!b) c(); } else d();");
+    expect(transform("a && (b ? c() : d()); 0;")).toBe("if (a) if (b) c();else d(); 0;");
+    expect(transform("a ? b || c() : d(); 0;")).toBe("if (a) { if (!b) c(); } else d(); 0;");
   });
 
   it("adds braces when a nested if would capture the else", () => {
-    expect(transform("a ? b && c() : d();")).toBe("if (a) { if (b) c(); } else d();");
-    expect(transform("if (x) a && b(); else c();")).toBe("if (x) { if (a) b(); } else c();");
+    expect(transform("a ? b && c() : d(); 0;")).toBe("if (a) { if (b) c(); } else d(); 0;");
+    expect(transform("if (x) a && b(); else c(); 0;")).toBe("if (x) { if (a) b(); } else c(); 0;");
   });
 
   it("splits comma expressions while keeping evaluation order", () => {
@@ -76,7 +76,9 @@ describe("expression statements to if", () => {
   });
 
   it("may split a leading string once the prologue has ended", () => {
-    expect(transform('a(); ("use strict", b && c());')).toBe('a(); "use strict"; if (b) c();');
+    expect(transform('a(); ("use strict", b && c()); 0;')).toBe(
+      'a(); "use strict"; if (b) c(); 0;',
+    );
   });
 
   it("matches runtime behavior for side effects and branch order", () => {
