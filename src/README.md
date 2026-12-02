@@ -78,7 +78,8 @@ Scope、全局污染分析等）。
 | `restore/transformer/control-flow/state-key.js`                       | switch 值 → key                                                                           |
 | `restore/transformer/control-flow/entry-state.js`                     | 入口状态读取                                                                              |
 | `restore/transformer/control-flow/state-usage.js`                     | 状态变量使用范围校验                                                                      |
-| `restore/transformer/control-flow/linearize.js`                       | 状态图线性化                                                                              |
+| `restore/transformer/control-flow/dominator-tree.js`                  | 支配 / 后支配树计算                                                                       |
+| `restore/transformer/control-flow/reconstruct.js`                     | 基于支配关系的结构化还原                                                                  |
 | `restore/transformer/statement/statement.js`                          | 语句列表识别、语句替换 / 删除                                                             |
 | `restore/transformer/statement/expression-to-if.js`                   | 表达式语句（逻辑短路 / 三元）转 if                                                        |
 | `restore/transformer/statement/directive.js`                          | directive prologue 安全保护                                                               |

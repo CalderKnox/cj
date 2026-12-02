@@ -16,7 +16,12 @@ import { analyzeDispatcher } from "./analyze-dispatcher.js";
  *       }
  *     }
  *
- * 只有在状态转移图从入口开始是一条无环、无歧义的链时才展开成顺序语句。
+ * 沿状态转移图做结构化重建：
+ * - 线性状态链展开为顺序语句；
+ * - `if (test) state = A; else state = B` 恢复为 `if` 分支；
+ * - 分支的汇合点由后支配树给出，共享尾部只展开一次；
+ * - 前向支配树的回边用于识别循环并拒绝还原。
+ *
  * 任何以下情况都保持原结构：
  * - case 内有分支赋值 / 条件跳转 / fallthrough；
  * - 状态变量在 dispatcher 之外被读取或写入；
@@ -29,7 +34,8 @@ import { analyzeDispatcher } from "./analyze-dispatcher.js";
  * - `case-parser.js` / `case-body-safety.js` 解析并校验 case；
  * - `entry-state.js` 读取入口状态；
  * - `state-usage.js` 校验状态变量只在 dispatcher 内使用；
- * - `linearize.js` 沿状态图展开。
+ * - `dominator-tree.js` 计算支配 / 后支配树；
+ * - `reconstruct.js` 按支配关系展开成结构化语句。
  */
 export function restoreSwitchDispatchers() {
   return {

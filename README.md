@@ -116,7 +116,7 @@ transformSync(code, {
 | 声明单一化    | 多声明符 / 链式赋值 → 单一声明 / 单一赋值                            | 开                       |
 | 函数内联      | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果                      | 开                       |
 | 沙箱执行      | QuickJS 执行自包含解码函数（循环 XOR / RC4 / 自定义编码）            | 关（`--sandbox`）        |
-| 控制流还原    | 线性 switch 状态机 dispatcher → 顺序语句                             | 开                       |
+| 控制流还原    | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）           | 开                       |
 | 输出形态      | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义       | 开                       |
 | 无副作用重建  | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核              | 关（`--rebuild`）        |
 | 封闭还原      | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed         | 关（`--restore`）        |
@@ -440,7 +440,7 @@ QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过
 
 ## switch dispatcher 还原（第 3 阶段子集）
 
-识别经典控制流平坦化：
+识别经典控制流平坦化，并用**支配树 / 后支配树**恢复结构化控制流：
 
 ```js
 var state = 0;
@@ -459,19 +459,42 @@ while (true) {
   }
 }
 // →
+var state = 0;
 a();
 b();
 return c();
 ```
 
-只有在状态图从入口开始是一条**无环、无歧义**的链时才展开。以下情况保持
-原结构：
+状态转移图先做支配分析：
 
-- case 内存在条件赋值 / 分支跳转 / fallthrough；
+- **前向支配树**证明可达性与线性链；回边（`to` 支配 `from`）即循环，
+  出现循环时整体保持原结构；
+- **后支配树**给出条件分支的汇合点：`if (test) state = A; else state = B`
+  在汇合点之前分别展开两条路径，汇合点之后只展开一次，因此共享尾部不会
+  重复执行。
+
+```js
+case 0: if (x) state = 1; else state = 2; continue;
+case 1: log.push("a"); state = 3; continue;
+case 2: log.push("b"); state = 3; continue;
+case 3: return "done";
+// →
+if (x) {
+  log.push("a");
+} else {
+  log.push("b");
+}
+return "done";
+```
+
+以下情况保持原结构：
+
+- fallthrough；
 - 状态变量在 dispatcher 之外被读取或写入；
 - case 内出现 `let` / `const` / function / class 等作用域相关声明；
 - case body 内出现 break / continue / return / throw（终止符除外）；
-- 存在环、无法静态确定入口状态、未展开 case 带 `var` 声明；
+- 存在环、转移目标无法解析、状态无法到达出口、无法静态确定入口状态、
+  未展开 case 带 `var` 声明；
 - 程序存在直接 eval，或 loop 位于 with 中。
 
 ## 无副作用 bundle 重建（src/restore）
@@ -655,7 +678,8 @@ src/
         state-key.js                              # switch 值 → key
         entry-state.js                            # 入口状态读取
         state-usage.js                            # 状态变量使用范围校验
-        linearize.js                              # 状态图线性化
+        dominator-tree.js                         # 支配 / 后支配树计算
+        reconstruct.js                            # 基于支配关系的结构化还原
       declaration/
         index.js
         merge-declaration-and-assignment.js       # pass 入口
@@ -912,8 +936,8 @@ pnpm vv:baseline        # 重建检测基线 tests/vv/baselines/detection.json
   S-box / 常量表 / helper 函数，目前不会自动打包依赖，会保持原样。
 - AES / RC4 的具体实现若使用未列入白名单的全局或外部 binding，也会被
   安全门禁拒绝。
-- switch dispatcher 只还原**线性无环**状态链；条件分支、fallthrough、
-  循环状态图、case 内复杂声明都保持原结构。
+- switch dispatcher 已用支配树 / 后支配树还原线性链与条件菱形；fallthrough、
+  循环状态图、case 内复杂声明仍保持原结构。
 - 尚未实现通用的有界抽象解释 / 符号执行；第 3 阶段目前只落地了 dispatcher
   这一确定性较高的子集。
 - 字符串数组 / 对象常量池只处理**直接成员读取**；不追踪解码函数、偏移函数

@@ -2,12 +2,12 @@ import * as t from "@babel/types";
 
 import { parseCases } from "./case-parser.js";
 import { readEntry } from "./entry-state.js";
-import { linearize } from "./linearize.js";
 import { getLoopSwitch, isTruthyInfiniteLoop } from "./loop-pattern.js";
+import { reconstructControlFlow } from "./reconstruct.js";
 import { stateUsesAreContained } from "./state-usage.js";
 
 /**
- * 分析一个候选 loop 并返回线性化后的语句数组；不满足条件返回 null。
+ * 分析一个候选 loop 并返回结构化还原后的语句数组；不满足条件返回 null。
  */
 export function analyzeDispatcher(loopPath) {
   if (loopPath.findParent((path) => path.isWithStatement())) return null;
@@ -33,12 +33,24 @@ export function analyzeDispatcher(loopPath) {
   const allowedAssignments = new Set(entry.assignments);
 
   for (const parsed of cases.list.values()) {
-    if (parsed.transitionNode) allowedAssignments.add(parsed.transitionNode);
+    collectTransitionNodes(parsed, allowedAssignments);
   }
 
   if (!stateUsesAreContained(binding, discriminant, allowedAssignments)) {
     return null;
   }
 
-  return linearize(cases, entry.key);
+  return reconstructControlFlow(cases, entry.key);
+}
+
+function collectTransitionNodes(parsed, allowed) {
+  if (parsed.kind === "jump") {
+    allowed.add(parsed.transitionNode);
+    return;
+  }
+
+  if (parsed.kind === "branch") {
+    allowed.add(parsed.consequent.transitionNode);
+    allowed.add(parsed.alternate.transitionNode);
+  }
 }
