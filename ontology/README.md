@@ -1,16 +1,15 @@
 # cj ontology
 
-Code-verified semantic model for the cj repository. It records **facts**, not source code:
-every individual binds a repo-relative `cj:sourceFile`, and every constraint is machine-checkable.
+Code-verified semantic model for the cj repository. It records **facts**, not source code: every individual binds a repo-relative `cj:sourceFile`, and every constraint is machine-checkable.
 
 ## Layout
 
-| Path                              | Purpose                                                                 |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `schema/cj-ontology.ttl`          | OWL classes and properties.                                             |
-| `facts/cj-facts.ttl`              | Modules, components, interfaces, passes, guards, analysis layers, V&V.  |
-| `shapes/cj-shapes.ttl`            | SHACL shape and layering constraints.                                   |
-| `shapes/cj-invariants.sparql`     | ASK invariants for constraints SHACL Core cannot express.               |
+| Path | Purpose |
+| --- | --- |
+| `schema/cj-ontology.ttl` | OWL classes and properties. |
+| `facts/cj-facts.ttl` | Modules, components, interfaces, passes, guards, analysis layers, V&V. |
+| `shapes/cj-shapes.ttl` | SHACL shape and layering constraints. |
+| `shapes/cj-invariants.sparql` | ASK invariants for constraints SHACL Core cannot express. |
 
 Namespace: `https://github.com/CalderKnox/cj/ontology#`.
 
@@ -59,6 +58,4 @@ ORDER BY ?pass
 
 ## Maintenance
 
-Update the facts in the same change as the code. Do not add inferred business rules and do
-not paste implementation bodies into the graph; record only what a source file, test or
-document proves.
+Update the facts in the same change as the code. Do not add inferred business rules and do not paste implementation bodies into the graph; record only what a source file, test or document proves.
