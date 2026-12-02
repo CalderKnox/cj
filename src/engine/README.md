@@ -1,12 +1,15 @@
 # src/engine — 运行时隔离 / 补环境
 
-`src/engine/` 是一个**独立于去混淆 pass** 的统一运行时封装，由三部分组成：
+`src/engine/` 是一个**独立于去混淆 pass** 的统一运行时封装，由四部分组成：
 
-| 目录       | 职责                                                            |
-| ---------- | --------------------------------------------------------------- |
-| `runtime/` | 隔离/执行引擎：`quickjs`（WASM）与 `vm`（Node）两个驱动         |
-| `shim/`    | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等 |
-| `verify/`  | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用          |
+| 目录 / 文件                                 | 职责                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `runtime/`                                  | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动 |
+| `shim/`                                     | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等              |
+| `verify/`                                   | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用                       |
+| `closed.js` / `snapshot.js` / `describe.js` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹                   |
+| `equivalence.js`                            | 重放、差分与行为等价判定                                                     |
+| `quickjs-sandbox.js`                        | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取）                               |
 
 设计目标不是“让任意样本永远无法识破”，而是把**可证明的属性**与**不可证明的
 猜测**分开：隔离、无痕引导、确定性、资源边界都有对应证据；浏览器等价性不作
@@ -34,9 +37,15 @@ console.log(report.status, report.passed, report.total);
 await sandbox.dispose();
 ```
 
-`createSandbox()` 是异步的（QuickJS WASM 初始化）；`evaluate()`、`advance()`、
+`createSandbox()` 是异步的（quickjs-wasi 的 WASM 实例化）；`evaluate()`、`advance()`、
 `now()` 是同步的。环境源码可通过 `sandbox.environmentSource()` 取出，注入到
 外部引擎。
+
+需要行为等价判定时使用 `createClosedRuntime()`：它在 sandbox 之上固定
+`seed` / 虚拟时钟，执行用户代码后结算 delay=0 定时器与微任务，抓取新增全局、
+storage、location、cookie 等状态快照，并生成可比较的 SHA-256 指纹。
+`equivalence.js` 在其上提供 `replayProgram()` 重放与 `verifyEquivalence()`
+差分判定；`restore` 的闭环境等价验证基于它们。
 
 ## 架构
 
@@ -45,7 +54,7 @@ createSandbox(options)
   ├─ resolveConfig()                  profile + overrides + seed
   ├─ buildEnvironmentSource()         guest 源码（配置 + prelude + installers）
   ├─ runtime.create()
-  │    ├─ QuickJS Runtime/Context     独立 WASM 堆 + 内存/栈/中断限制
+  │    ├─ QuickJS VM（quickjs-wasi）  独立 WASM 堆 + 内存/栈/中断限制
   │    └─ vm.createContext()          独立 V8 context（弱隔离）
   ├─ capture + delete bootstrap      取走 serialize/drain/advance/now 后删除全局
   └─ evaluate()
