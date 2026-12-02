@@ -1,0 +1,68 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { parseArgs, runCli } from "../../src/cli.js";
+
+function makeIo() {
+  const stdout = [];
+  const stderr = [];
+  return {
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdoutText: () => stdout.join(""),
+    stderrText: () => stderr.join(""),
+  };
+}
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-rebuild-cli-"));
+const inputPath = path.join(directory, "input.js");
+const outputPath = path.join(directory, "output.js");
+const auditPath = path.join(directory, "audit.json");
+
+afterAll(() => {
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+describe("rebuild CLI", () => {
+  it("parses --rebuild and --audit", () => {
+    const parsed = parseArgs(["in.js", "--rebuild", "--audit", "audit.json"]);
+    expect(parsed.options.rebuild).toBe(true);
+    expect(parsed.options.audit).toBe("audit.json");
+  });
+
+  it("rebuilds to stdout and does not claim success on rejection", async () => {
+    fs.writeFileSync(inputPath, "(function () { var unused; return 1; })();", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--rebuild"], io)).toBe(0);
+    const output = io.stdoutText().replace(/\s+/g, " ").trim();
+    expect(output).toBe("(function () { return 1; })();");
+    expect(io.stderrText()).toBe("");
+  });
+
+  it("writes the audit manifest", async () => {
+    fs.writeFileSync(inputPath, "(function () { var unused; return 1; })();", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--rebuild", "-o", outputPath, "--audit", auditPath], io)).toBe(
+      0,
+    );
+
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    expect(audit.schemaVersion).toBe(1);
+    expect(audit.status).toBe("verified");
+    expect(audit.transforms.deadBindingRemoval).toBe(1);
+    expect(fs.readFileSync(outputPath, "utf8")).not.toContain("unused");
+  });
+
+  it("rejects semantics-changing options on the rebuild path", async () => {
+    fs.writeFileSync(inputPath, "1;", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--rebuild", "--decode-strings"], io)).toBe(1);
+    expect(io.stderrText()).toMatch(/semantics/i);
+  });
+});
