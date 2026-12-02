@@ -52,6 +52,135 @@ export function canReplaceWithStringLiteral(expressionPath, replacement) {
 }
 
 /**
+ * 判断节点是否是字符串字面量表达式（含括号包裹的字符串）。
+ *
+ * Babel 默认不生成 ParenthesizedExpression 节点，而是用
+ * `extra.parenthesized` 标记；两种形态都要识别，因为生成器会丢掉括号，
+ * 让 `("use strict")` 重新解析成 directive。
+ */
+export function isStringLiteralExpression(node) {
+  const expression = t.isParenthesizedExpression(node) ? node.expression : node;
+
+  return t.isStringLiteral(expression);
+}
+
+/**
+ * 判断表达式是否位于 **真正会生效** 的 directive prologue：Program 或
+ * 函数体开头。
+ *
+ * Babel 只为 Program 与函数体解析 `directives`；普通 `BlockStatement` 与
+ * class `StaticBlock` 没有 directive 语义，其中的首字符串不会改变严格
+ * 模式，因此可以安全地拆分。
+ */
+export function isInEffectiveDirectivePrologue(expressionPath) {
+  if (!isInDirectivePrologue(expressionPath)) {
+    return false;
+  }
+
+  const blockPath = expressionPath.parentPath?.parentPath;
+
+  return isDirectiveHostBlock(blockPath ?? null);
+}
+
+/** 该块是否拥有真正生效的 directive prologue（Program / 函数体）。 */
+function isDirectiveHostBlock(blockPath) {
+  if (!blockPath) {
+    return false;
+  }
+
+  if (blockPath.isProgram()) {
+    return true;
+  }
+
+  if (!blockPath.isBlockStatement()) {
+    return false;
+  }
+
+  const hostPath = blockPath.parentPath;
+
+  return Boolean(
+    hostPath?.isFunction() && hostPath.node.body === blockPath.node
+  );
+}
+
+/** 是否为字符串字面量表达式语句（生成器可能丢掉括号）。 */
+function isStringExpressionStatement(node) {
+  return Boolean(
+    node &&
+    t.isExpressionStatement(node) &&
+    isStringLiteralExpression(node.expression)
+  );
+}
+
+/**
+ * 判断表达式是否位于 **忽略某条将被删除的语句后** 的有效 directive
+ * prologue。
+ *
+ * 声明合并会把 `var` 下移到赋值点；如果声明语句随后被删除，它之前的
+ * 字符串语句可能被提升为函数体 / Program 的首语句。这里模拟删除后的
+ * 语句列表，供调用方在改写前判断。
+ */
+export function isInEffectiveDirectivePrologueIgnoring(
+  statementPath,
+  excludedNode
+) {
+  const blockPath = statementPath.parentPath;
+
+  if (!isDirectiveHostBlock(blockPath)) {
+    return false;
+  }
+
+  const body = blockPath.node.body;
+  const index = body.indexOf(statementPath.node);
+
+  if (index === -1) {
+    return false;
+  }
+
+  for (let i = 0; i < index; i++) {
+    if (body[i] === excludedNode) {
+      continue;
+    }
+
+    if (!isStringExpressionStatement(body[i])) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * 删除该语句是否会把紧随其后的字符串字面量语句提升为 directive。
+ *
+ * 条件：所在块是 Program / 函数体；该语句之前的语句全部是字符串表达式
+ * 语句（或为空）；下一条语句正是字符串表达式语句。删除后这条字符串会
+ * 进入 directive prologue，重新 parse 时可能变成真正的指令。
+ */
+export function removalPromotesDirective(statementPath) {
+  const blockPath = statementPath.parentPath;
+
+  if (!isDirectiveHostBlock(blockPath)) {
+    return false;
+  }
+
+  const body = blockPath.node.body;
+  const index = body.indexOf(statementPath.node);
+
+  if (index === -1) {
+    return false;
+  }
+
+  for (let i = 0; i < index; i++) {
+    if (!isStringExpressionStatement(body[i])) {
+      return false;
+    }
+  }
+
+  return isStringExpressionStatement(body[index + 1]);
+}
+
+/**
  * 保护 **带括号** 的 prologue 字符串。
  *
  *     ("use strict");   // 不是 directive

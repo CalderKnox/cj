@@ -1,8 +1,12 @@
 export {
   canReplaceWithStringLiteral,
   isInDirectivePrologue,
+  isInEffectiveDirectivePrologue,
+  isInEffectiveDirectivePrologueIgnoring,
+  isStringLiteralExpression,
   protectDirectives,
   protectParenthesizedPrologueStrings,
+  removalPromotesDirective,
 } from "./directive.js";
 
 export { convertExpressionsToIf } from "./expression-to-if.js";

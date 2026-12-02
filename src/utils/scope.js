@@ -31,6 +31,21 @@ export function isScopeInside(scope, ancestorScope) {
 }
 
 /**
+ * 判断绑定是否是具名函数 / 类表达式自身的不可变名字绑定。
+ *
+ * 非严格模式下对这类绑定的写入会被静默忽略，回读得到的是函数 / 类对象
+ * 而不是赋入的值；严格模式下写入会抛 TypeError。因此它们既不能参与
+ * “先写、后读”的链式赋值拆分，也不能把写入值当作常量传播。
+ */
+export function isImmutableExpressionNameBinding(binding) {
+  return Boolean(
+    binding &&
+    binding.kind === "local" &&
+    (binding.path.isFunctionExpression() || binding.path.isClassExpression())
+  );
+}
+
+/**
  * 收集一个绑定模式（Identifier / ObjectPattern / ArrayPattern / RestElement）
  * 中出现的所有绑定名。用于判断 let 初始化表达式是否引用了后续声明。
  */
