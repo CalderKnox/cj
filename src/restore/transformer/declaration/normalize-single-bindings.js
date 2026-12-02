@@ -1,8 +1,13 @@
 import * as t from "@babel/types";
 
 import { collectGlobalTaint } from "../../../utils/globals.js";
+import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
+import { flattenSequenceExpression } from "../expression/index.js";
 import {
+  isInDirectivePrologue,
+  isInEffectiveDirectivePrologue,
   isStatementListParent,
+  isStringLiteralExpression,
   replaceStatementWithStatements,
 } from "../statement/index.js";
 
@@ -11,7 +16,7 @@ import {
  *
  * 目标规范形：
  * - 一条 `VariableDeclaration` 只含一个 declarator；
- * - 一条 `ExpressionStatement` 只做一次赋值；
+ * - 一条 `ExpressionStatement` 只做一次赋值，且不含逗号运算符；
  * - 每个 declarator 只保留自己的初始化器。
  *
  * 变换：
@@ -20,6 +25,8 @@ import {
  *     let a = 1, b = 2;        → let a = 1; let b = 2;
  *     if (c) var a = 1, b = 2; → if (c) { var a = 1; var b = 2; }
  *     a = b = c = 1;           → c = 1; b = c; a = b;
+ *     a = 1, b = 2;            → a = 1; b = 2;
+ *     foo(), bar();            → foo(); bar();
  *
  * 安全边界：
  * - 出现直接 `eval` / `with` 时整体跳过：它们可以观察 completion value
@@ -32,7 +39,16 @@ import {
  *   读取不会被 getter / Proxy 观察，因此 `b = c; a = b;` 与
  *   `a = b = c;` 的求值顺序、写入次数和 completion value 一致；
  * - 成员表达式、解构目标、全局绑定、`arguments`、复合赋值（`+=` 等）
- *   一律不拆。
+ *   一律不拆；
+ * - 逗号表达式只在 **ExpressionStatement** 位置拆分。拆分后最后一个元素
+ *   仍是最后一条语句，因此 Program / block 的 completion value 不变；
+ * - directive prologue 中首元素是字符串字面量的逗号表达式保持原样：拆成
+ *   独立语句会把它变成真正的 directive，改变严格模式语义；普通嵌套块与
+ *   class static block 没有 directive prologue，仍可正常拆分；
+ * - `(0, "use strict")` 这类 protectDirectives 生成的保护序列保持原样：
+ *   拆分虽然语义不变，但会新增 `no-unused-expressions` 诊断；
+ * - 值仍被使用的逗号表达式（`return a, b`、实参、条件、初始化器）不在
+ *   本 pass 的证明范围，保持原样。
  */
 export function normalizeSingleBindings() {
   return {
@@ -56,7 +72,7 @@ export function normalizeSingleBindings() {
               }
             },
             ExpressionStatement(stmtPath) {
-              const statements = buildAssignmentStatements(stmtPath);
+              const statements = buildStatements(stmtPath);
 
               if (statements) {
                 assignments.push({ stmtPath, statements });
@@ -143,14 +159,93 @@ function splitDeclaration(declPath) {
 }
 
 /**
+ * 把一条 ExpressionStatement 规范化为“一条语句一次赋值”。
+ *
+ * 先展平顶层逗号表达式，再对每个元素单独拆分链式赋值：
+ *
+ *     a = b = 1, c = 2;  → b = 1; a = b; c = 2;
+ *
+ * 没有可拆分内容时返回 null。
+ */
+function buildStatements(stmtPath) {
+  const { expression } = stmtPath.node;
+
+  if (expression == null) {
+    return null;
+  }
+
+  const elements = flattenSequenceExpression(expression);
+
+  if (elements.length > 1 && splitsIntoDirective(stmtPath, elements)) {
+    return null;
+  }
+
+  const statements = [];
+  let changed = elements.length > 1;
+
+  for (const element of elements) {
+    const chain = buildChainStatements(element, stmtPath.scope);
+
+    if (chain) {
+      statements.push(...chain);
+      changed = true;
+
+      continue;
+    }
+
+    statements.push(t.expressionStatement(element));
+  }
+
+  if (!changed) {
+    return null;
+  }
+
+  // 注释只保留在第一段，避免同一段注释在每条新语句上重复。
+  t.inheritsComments(statements[0], stmtPath.node);
+
+  return statements;
+}
+
+/**
+ * 拆分逗号表达式是否会把字符串字面量变成 directive prologue 中的指令。
+ *
+ * 只有 **首元素** 是字符串时才可能制造 directive：后续元素前面已经有一条
+ * 非字符串语句，prologue 已经结束。例外是 protectDirectives 生成的
+ * `(0, "<string>")` 保护序列，拆分它会新增 lint 诊断，因此保持原样。
+ */
+function splitsIntoDirective(stmtPath, elements) {
+  const expressionPath = stmtPath.get("expression");
+
+  if (
+    isDirectiveProtectionSequence(elements) &&
+    isInDirectivePrologue(expressionPath)
+  ) {
+    return true;
+  }
+
+  if (!isInEffectiveDirectivePrologue(expressionPath)) {
+    return false;
+  }
+
+  return isStringLiteralExpression(elements[0]);
+}
+
+/** `protectDirectives` 用来保持非 directive 语义的 `(0, "<string>")`。 */
+function isDirectiveProtectionSequence(elements) {
+  return (
+    elements.length === 2 &&
+    t.isNumericLiteral(elements[0], { value: 0 }) &&
+    t.isStringLiteral(elements[1])
+  );
+}
+
+/**
  * 把 `a = b = c` 拆成 `b = c; a = b;`；不满足安全条件时返回 null。
  *
  * 所有目标都必须是函数局部的简单 Identifier：局部读取不会被 getter 或
  * Proxy 观察，额外的 `b` 读取因此不可观测。
  */
-function buildAssignmentStatements(stmtPath) {
-  const { expression } = stmtPath.node;
-
+function buildChainStatements(expression, scope) {
   if (!t.isAssignmentExpression(expression) || expression.operator !== "=") {
     return null;
   }
@@ -163,7 +258,7 @@ function buildAssignmentStatements(stmtPath) {
       return null;
     }
 
-    if (!isLocalWriteTarget(right.left, stmtPath.scope)) {
+    if (!isLocalWriteTarget(right.left, scope)) {
       return null;
     }
 
@@ -201,6 +296,13 @@ function isLocalWriteTarget(identifier, scope) {
   const binding = scope.getBinding(identifier.name);
 
   if (!binding) {
+    return false;
+  }
+
+  // 具名函数 / 类表达式的名字绑定是不可变的：非严格模式下对具名函数
+  // 表达式的写入会被静默忽略，回读得到的是函数对象而不是赋入的值。
+  // 因此不能拆成“先写、后读”的形式。
+  if (isImmutableExpressionNameBinding(binding)) {
     return false;
   }
 

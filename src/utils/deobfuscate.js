@@ -45,7 +45,7 @@ import { transformSync } from "./babel.js";
  * 12. 局部常量传播（Program.exit）；
  * 13. 混合分析常量折叠 / 解码（Program.exit，可在 `hybridFold: false` 关闭）；
  * 14. 声明与赋值合并（Program.exit）；
- * 15. 声明 / 赋值 / 初始化单一化（Program.exit）；
+ * 15. 声明 / 赋值 / 初始化 / 逗号表达式单一化（Program.exit）；
  * 16. 条件位置赋值恢复显式括号（Program.exit，纯输出形态）；
  * 17. directive 保护（Program.exit，必须最后执行）。
  */
