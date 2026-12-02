@@ -16,6 +16,64 @@ export function sanitizeMessage(message) {
 }
 
 /**
+ * 归一化任意抛出值。
+ *
+ * Error 使用 `name + message`；原始值（`throw 42` / `throw "x"`）保留
+ * 类型，避免与 `throw new Error("42")` 被误判为同一行为。
+ *
+ * @param {unknown} error
+ * @returns {{ name: string, message: string }}
+ */
+export function describeThrown(error) {
+  if (error === null) {
+    return { name: "Throw:null", message: "null", code: null };
+  }
+  if (typeof error !== "object" && typeof error !== "function") {
+    return {
+      name: `Throw:${typeof error}`,
+      message: formatThrownPrimitive(error),
+      code: null,
+    };
+  }
+
+  if (Array.isArray(error)) {
+    return { name: "Throw:array", message: describeThrownArray(error), code: null };
+  }
+
+  if (typeof error.name === "string" && typeof error.message === "string") {
+    return {
+      name: error.name,
+      message: error.message,
+      code: typeof error.code === "string" ? error.code : null,
+    };
+  }
+
+  return { name: "Throw:object", message: "", code: null };
+}
+
+function describeThrownArray(value) {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    void error;
+    return `length=${value.length}`;
+  }
+}
+
+function formatThrownPrimitive(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "NaN";
+    if (Object.is(value, -0)) return "-0";
+    return String(value);
+  }
+  if (typeof value === "bigint") return `${value}n`;
+  if (typeof value === "symbol") return `Symbol(${value.description ?? ""})`;
+  if (typeof value === "undefined") return "undefined";
+  return String(value);
+}
+
+/**
  * 判断 vm 是否因执行超时而中断。
  *
  * @param {unknown} error
@@ -43,6 +101,7 @@ export function buildFailure(name, message, options = {}) {
     error: {
       name: String(name || "SandboxError"),
       message: sanitizeMessage(message),
+      code: typeof options.code === "string" ? options.code : null,
     },
     timedOut: Boolean(options.timedOut),
     durationMs: options.durationMs ?? 0,
