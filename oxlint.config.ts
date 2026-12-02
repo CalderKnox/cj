@@ -1,12 +1,14 @@
 import { defineConfig } from "oxlint";
+import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
+import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
+import landmines from "ultracite/oxlint/landmines";
+import vitest from "ultracite/oxlint/vitest";
 
-// Ultracite core rules this codebase does not satisfy yet. The V&V gate
-// requires zero diagnostics, so they are disabled explicitly; re-enable them
-// one at a time as the codebase is cleaned up. The opt-in presets (vitest,
-// js-plugins, landmines, anti-slop) are intentionally not extended: their
-// overrides re-enable rules after this block and they are far stricter than
-// the existing code.
+const jsPlugins = selectJsPlugins(["github", "jsdoc-js", "sonarjs"]);
+
+// The V&V lint gate requires zero diagnostics. Re-enable deferred rules
+// individually as the codebase is brought into compliance.
 const deferredRules = {
   "arrow-body-style": "off",
   "block-scoped-var": "off",
@@ -88,9 +90,129 @@ const deferredRules = {
   yoda: "off",
 } as const;
 
+// Existing diagnostics from the opt-in presets. Keep the remaining rules active.
+const deferredPresetRules = {
+  "anti-slop/no-array-filter-map": "off",
+  "anti-slop/no-conditional-empty-object-spread": "off",
+  "anti-slop/no-module-mocking": "off",
+  "anti-slop/no-reflect-get": "off",
+  "anti-slop/no-runtime-typeof": "off",
+  "anti-slop/require-readable-spacing": "off",
+  "github/array-foreach": "off",
+  "landmines-structure/colocated-tests": "off",
+  "landmines-structure/test-file-names": "off",
+  "landmines-style/no-comments": "off",
+  "landmines-testing/no-flake-masking": "off",
+  "landmines-testing/no-test-doubles": "off",
+  "sonarjs/arguments-usage": "off",
+  "sonarjs/cognitive-complexity": "off",
+  "sonarjs/destructuring-assignment-syntax": "off",
+  "sonarjs/expression-complexity": "off",
+  "sonarjs/for-in": "off",
+  "sonarjs/function-name": "off",
+  "sonarjs/no-collapsible-if": "off",
+  "sonarjs/no-duplicate-string": "off",
+  "sonarjs/no-duplicated-branches": "off",
+  "sonarjs/no-function-declaration-in-block": "off",
+  "sonarjs/no-identical-functions": "off",
+  "sonarjs/no-inverted-boolean-check": "off",
+  "sonarjs/no-nested-incdec": "off",
+  "sonarjs/no-nested-template-literals": "off",
+  "sonarjs/no-require-or-define": "off",
+  "sonarjs/no-undefined-assignment": "off",
+  "sonarjs/no-variable-usage-before-declaration": "off",
+  "sonarjs/parameterized-tests": "off",
+  "sonarjs/shorthand-property-grouping": "off",
+  "sonarjs/too-many-break-or-continue-in-loop": "off",
+  "sonarjs/void-use": "off",
+} as const;
+
+// The Vitest preset enables these rules in a test-file override.
+const deferredVitestRules = {
+  "vitest/consistent-test-it": "off",
+  "vitest/expect-expect": "off",
+  "vitest/max-expects": "off",
+  "vitest/no-conditional-expect": "off",
+  "vitest/no-standalone-expect": "off",
+  "vitest/prefer-each": "off",
+  "vitest/prefer-strict-equal": "off",
+  "vitest/prefer-to-be": "off",
+  "vitest/prefer-to-be-falsy": "off",
+  "vitest/prefer-to-be-truthy": "off",
+  "vitest/require-top-level-describe": "off",
+  "vitest/valid-expect": "off",
+} as const;
+
 export default defineConfig({
   env: core.env,
-  extends: [core],
+  extends: [
+    core,
+    {
+      ...vitest,
+      overrides: vitest.overrides.map((override) => ({
+        ...override,
+        rules: { ...override.rules, ...deferredVitestRules },
+      })),
+    },
+    jsPlugins,
+    landmines,
+    antiSlop,
+  ],
   ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
-  rules: deferredRules,
+  // Scope correctness exceptions to the existing runtime and fixtures.
+  overrides: [
+    {
+      files: ["src/engine/runtime/vm.js", "tests/**"],
+      rules: { "sonarjs/code-eval": "off" },
+    },
+    {
+      files: [
+        "src/engine/runtime/result.js",
+        "src/restore/transformer/expression/string-decoders.js",
+        "tests/rebuild/property-completion.test.js",
+        "tests/vv/checks/documentation.js",
+        "tests/vv/harness/execute.js",
+      ],
+      rules: { "sonarjs/super-linear-regex": "off" },
+    },
+    {
+      files: [
+        "src/restore/analysis/symbolic-feasibility.js",
+        "tests/restore/formal.test.js",
+      ],
+      rules: { "sonarjs/arguments-order": "off" },
+    },
+    {
+      files: ["src/engine/verify/probes/isolation.js"],
+      rules: { "sonarjs/duplicates-in-character-class": "off" },
+    },
+    {
+      files: [
+        "src/engine/runtime/serialize.js",
+        "src/restore/analysis/effect-model.js",
+        "src/restore/transformer/expression/evaluator.js",
+      ],
+      rules: { "sonarjs/no-inconsistent-returns": "off" },
+    },
+    {
+      files: ["src/restore/transformer/expression/constant-propagation.js"],
+      rules: { "sonarjs/no-invariant-returns": "off" },
+    },
+    {
+      files: ["tests/vv/harness/environment.js"],
+      rules: { "sonarjs/no-os-command-from-path": "off" },
+    },
+    {
+      files: ["src/restore/analysis/callgraph.js"],
+      rules: { "sonarjs/no-unused-collection": "off" },
+    },
+    {
+      files: [
+        "src/restore/analysis/cfg.js",
+        "tests/rebuild/property-grammar.test.js",
+      ],
+      rules: { "sonarjs/no-unused-function-argument": "off" },
+    },
+  ],
+  rules: { ...deferredRules, ...deferredPresetRules },
 });
