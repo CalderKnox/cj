@@ -59,10 +59,14 @@ const require = createRequire(import.meta.url);
 export function assertReadOnlyArgs(args) {
   for (const arg of args) {
     const [flag] = String(arg).split("=", 1);
+
     if (OUTPUT_LINT_FORBIDDEN_ARGS.includes(flag)) {
-      throw new Error(`output lint must be read-only; forbidden argument: ${arg}`);
+      throw new Error(
+        `output lint must be read-only; forbidden argument: ${arg}`
+      );
     }
   }
+
   return args;
 }
 
@@ -76,7 +80,11 @@ export function assertReadOnlyArgs(args) {
  * @returns {boolean}
  */
 export function isValidLintReport(report) {
-  return Boolean(report) && typeof report === "object" && Array.isArray(report.diagnostics);
+  return (
+    Boolean(report) &&
+    typeof report === "object" &&
+    Array.isArray(report.diagnostics)
+  );
 }
 
 /**
@@ -119,14 +127,18 @@ export function resolveOxlintInfo() {
 
   try {
     const packagePath = require.resolve("oxlint/package.json");
-    const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+    const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf-8"));
     version = packageJson.version ?? null;
 
     const entry =
       typeof packageJson.bin === "string"
         ? packageJson.bin
         : (packageJson.bin?.oxlint ?? Object.values(packageJson.bin ?? {})[0]);
-    if (!entry) return null;
+
+    if (!entry) {
+      return null;
+    }
+
     bin = path.resolve(path.dirname(packagePath), entry);
   } catch {
     return null;
@@ -206,8 +218,7 @@ export function lintCleanOutput(input, output, options = {}) {
     };
   }
 
-  const timeoutMs = options.timeoutMs ?? 60000;
-  const cwd = options.cwd ?? process.cwd();
+  const timeoutMs = options.timeoutMs ?? 60_000;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cj-output-lint-"));
   const inputDir = path.join(root, "input");
   const outputDir = path.join(root, "output");
@@ -215,11 +226,17 @@ export function lintCleanOutput(input, output, options = {}) {
   try {
     fs.mkdirSync(inputDir, { recursive: true });
     fs.mkdirSync(outputDir, { recursive: true });
-    fs.writeFileSync(path.join(inputDir, "input.js"), input, "utf8");
-    fs.writeFileSync(path.join(outputDir, "output.js"), output, "utf8");
+    fs.writeFileSync(path.join(inputDir, "input.js"), input, "utf-8");
+    fs.writeFileSync(path.join(outputDir, "output.js"), output, "utf-8");
 
-    const inputRun = runOxlint(resolved.bin, inputDir, { cwd, timeoutMs });
-    const outputRun = runOxlint(resolved.bin, outputDir, { cwd, timeoutMs });
+    const inputRun = runOxlint(resolved.bin, inputDir, {
+      cwd: root,
+      timeoutMs,
+    });
+    const outputRun = runOxlint(resolved.bin, outputDir, {
+      cwd: root,
+      timeoutMs,
+    });
     const inputReportMissing = !isValidLintReport(inputRun.report);
 
     if (!isValidLintReport(outputRun.report)) {
@@ -228,8 +245,12 @@ export function lintCleanOutput(input, output, options = {}) {
         status: "fail",
         inputReportMissing,
         error: {
-          code: outputRun.result?.error ? "output-lint-tool-error" : "output-lint-report-missing",
-          message: summarizeToolOutput(outputRun) || "oxlint produced no usable JSON report",
+          code: outputRun.result?.error
+            ? "output-lint-tool-error"
+            : "output-lint-report-missing",
+          message:
+            summarizeToolOutput(outputRun) ||
+            "oxlint produced no usable JSON report",
         },
       };
     }
@@ -241,7 +262,9 @@ export function lintCleanOutput(input, output, options = {}) {
         inputReportMissing: true,
         error: {
           code: "output-lint-input-report-missing",
-          message: summarizeToolOutput(inputRun) || "oxlint produced no usable input report",
+          message:
+            summarizeToolOutput(inputRun) ||
+            "oxlint produced no usable input report",
         },
       };
     }
@@ -250,7 +273,7 @@ export function lintCleanOutput(input, output, options = {}) {
       outputRun.diagnostics,
       inputRun.diagnostics,
       OUTPUT_LINT_RESIDUE_RULES,
-      residueLimit,
+      residueLimit
     );
 
     return {
@@ -283,10 +306,11 @@ export function classifyDiagnostics(
   outputDiagnostics,
   inputDiagnostics,
   allowedRules = OUTPUT_LINT_RESIDUE_RULES,
-  residueLimit = OUTPUT_LINT_RESIDUE_LIMIT,
+  residueLimit = OUTPUT_LINT_RESIDUE_LIMIT
 ) {
   const limit = normalizeResidueLimit(residueLimit) ?? Infinity;
   const budget = new Map();
+
   for (const diagnostic of inputDiagnostics) {
     const rule = diagnosticKey(diagnostic);
     budget.set(rule, (budget.get(rule) ?? 0) + 1);
@@ -314,6 +338,7 @@ export function classifyDiagnostics(
         residueOverLimit.push(diagnostic);
         introduced.push(diagnostic);
       }
+
       continue;
     }
 
@@ -361,7 +386,10 @@ export function summarizeLint(lint) {
  * @returns {number | null}
  */
 export function normalizeResidueLimit(limit) {
-  if (!Number.isFinite(limit)) return null;
+  if (!Number.isFinite(limit)) {
+    return null;
+  }
+
   return Math.max(0, Math.floor(limit));
 }
 
@@ -372,15 +400,20 @@ function diagnosticKey(diagnostic) {
 function runOxlint(bin, directory, { cwd, timeoutMs }) {
   assertReadOnlyArgs(OUTPUT_LINT_ARGS);
 
-  const result = spawnSync(process.execPath, [bin, ...OUTPUT_LINT_ARGS, directory], {
-    cwd,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
-  });
+  const result = spawnSync(
+    process.execPath,
+    [bin, ...OUTPUT_LINT_ARGS, directory],
+    {
+      cwd,
+      encoding: "utf-8",
+      timeout: timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
+    }
+  );
 
   let report = null;
+
   try {
     report = JSON.parse(result.stdout);
   } catch {
@@ -395,6 +428,8 @@ function runOxlint(bin, directory, { cwd, timeoutMs }) {
 }
 
 function summarizeToolOutput(run) {
-  const output = `${run.result.stdout ?? ""}\n${run.result.stderr ?? ""}`.trim();
+  const output =
+    `${run.result.stdout ?? ""}\n${run.result.stderr ?? ""}`.trim();
+
   return output.length > 4000 ? `${output.slice(0, 4000)}…` : output;
 }

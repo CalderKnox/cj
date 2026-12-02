@@ -9,13 +9,17 @@ const require = createRequire(import.meta.url);
 /** 解析 npm 包的 bin 入口（兼容 pnpm 的深层 node_modules 布局）。 */
 export function resolvePackageBin(name) {
   const packagePath = require.resolve(`${name}/package.json`);
-  const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+  const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf-8"));
+
   const bin =
     typeof packageJson.bin === "string"
       ? packageJson.bin
       : (packageJson.bin?.[name] ?? Object.values(packageJson.bin ?? {})[0]);
 
-  if (!bin) throw new Error(`Package ${name} has no bin entry`);
+  if (!bin) {
+    throw new Error(`Package ${name} has no bin entry`);
+  }
+
   return path.resolve(path.dirname(packagePath), bin);
 }
 
@@ -27,6 +31,7 @@ export function runNodeBin(ctx, name, args, options = {}) {
   const started = performance.now();
 
   let bin;
+
   try {
     bin = resolvePackageBin(name);
   } catch (error) {
@@ -41,9 +46,9 @@ export function runNodeBin(ctx, name, args, options = {}) {
   }
 
   const result = spawnSync(process.execPath, [bin, ...args], {
-    cwd: ctx.cwd,
-    encoding: "utf8",
-    timeout: options.timeoutMs ?? 60000,
+    cwd: options.cwd ?? ctx.cwd,
+    encoding: "utf-8",
+    timeout: options.timeoutMs ?? 60_000,
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
   });
@@ -54,7 +59,10 @@ export function runNodeBin(ctx, name, args, options = {}) {
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
     error: result.error
-      ? { code: result.error.code ?? "spawn-error", message: result.error.message }
+      ? {
+          code: result.error.code ?? "spawn-error",
+          message: result.error.message,
+        }
       : null,
     durationMs: Math.round((performance.now() - started) * 1000) / 1000,
   };

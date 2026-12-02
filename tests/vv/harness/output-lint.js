@@ -18,7 +18,13 @@ import { runNodeBin } from "./commands.js";
  * 输出 lint 的固定配置来自 `src/utils/output-lint.js`，保证 CLI 的
  * clean 门禁与 V&V lane 使用同一份 profile 和差分判定。
  */
-export { OUTPUT_LINT_ARGS, classifyDiagnostics, isValidLintReport, normalizeResidueLimit };
+export {
+  OUTPUT_LINT_ARGS,
+  classifyDiagnostics,
+  isValidLintReport,
+  normalizeResidueLimit,
+};
+
 export const RESIDUE_RULES = OUTPUT_LINT_RESIDUE_RULES;
 
 const MAX_STEM_LENGTH = 96;
@@ -55,7 +61,7 @@ export function createLintWorkspace() {
  */
 export function safeFileStem(caseId, index) {
   const cleaned = String(caseId ?? "")
-    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replaceAll(/[^A-Za-z0-9._-]+/g, "_")
     .replace(/^[._-]+/, "")
     .slice(0, MAX_STEM_LENGTH);
 
@@ -79,6 +85,7 @@ export async function writeTransformOutputs(ctx, workspace) {
 
   for (const testCase of ctx.cases ?? []) {
     let outcome;
+
     try {
       outcome = await ctx.transforms.get(testCase);
     } catch (error) {
@@ -102,14 +109,14 @@ export async function writeTransformOutputs(ctx, workspace) {
     const stem = safeFileStem(testCase.id, index++);
     const inputFile = path.join(workspace.inputDir, `${stem}.js`);
     const outputFile = path.join(workspace.outputDir, `${stem}.js`);
-    fs.writeFileSync(inputFile, testCase.code, "utf8");
-    fs.writeFileSync(outputFile, outcome.output, "utf8");
+    fs.writeFileSync(inputFile, testCase.code, "utf-8");
+    fs.writeFileSync(outputFile, outcome.output, "utf-8");
 
     entries.push({
       case: testCase.id,
       inputFile,
       outputFile,
-      bytes: Buffer.byteLength(outcome.output, "utf8"),
+      bytes: Buffer.byteLength(outcome.output, "utf-8"),
     });
   }
 
@@ -124,16 +131,24 @@ export async function writeTransformOutputs(ctx, workspace) {
  */
 export function resolveLintVersion(ctx, timeoutMs) {
   const info = resolveOxlintInfo();
-  if (info?.version) return info.version;
+
+  if (info?.version) {
+    return info.version;
+  }
 
   const result = runNodeBin(ctx, "oxlint", ["--version"], { timeoutMs });
   const match = /Version:\s*(\S+)/.exec(result.stdout);
+
   return match ? match[1] : null;
 }
 
 /** 与 clean 门禁一致的 profile / 版本 / 残留上限绑定哈希。 */
 export function lintConfigHash(version, residueLimit = null) {
-  return outputLintConfigHash({ version, profileArgs: OUTPUT_LINT_ARGS, residueLimit });
+  return outputLintConfigHash({
+    version,
+    profileArgs: OUTPUT_LINT_ARGS,
+    residueLimit,
+  });
 }
 
 /**
@@ -144,9 +159,13 @@ export function lintConfigHash(version, residueLimit = null) {
 export function runOutputLint(ctx, directory, timeoutMs) {
   const args = [...OUTPUT_LINT_ARGS, directory];
   assertReadOnlyArgs(args);
-  const result = runNodeBin(ctx, "oxlint", args, { timeoutMs });
+  const result = runNodeBin(ctx, "oxlint", args, {
+    cwd: path.dirname(directory),
+    timeoutMs,
+  });
 
   let report = null;
+
   try {
     report = JSON.parse(result.stdout);
   } catch {
@@ -164,16 +183,28 @@ export function runOutputLint(ctx, directory, timeoutMs) {
 /** 把 oxlint 诊断转成 lane findings；只有新引入的才可能是 error / warn。 */
 export function toFindings(outputDiagnostics, classification, caseByFile) {
   const kindByDiagnostic = new Map();
-  for (const diagnostic of classification.inherited) kindByDiagnostic.set(diagnostic, "inherited");
-  for (const diagnostic of classification.allowed) kindByDiagnostic.set(diagnostic, "residue");
-  for (const diagnostic of classification.residueOverLimit ?? [])
+
+  for (const diagnostic of classification.inherited) {
+    kindByDiagnostic.set(diagnostic, "inherited");
+  }
+
+  for (const diagnostic of classification.allowed) {
+    kindByDiagnostic.set(diagnostic, "residue");
+  }
+
+  for (const diagnostic of classification.residueOverLimit ?? []) {
     kindByDiagnostic.set(diagnostic, "residue-limit");
+  }
+
   for (const diagnostic of classification.introduced) {
-    if (!kindByDiagnostic.has(diagnostic)) kindByDiagnostic.set(diagnostic, "introduced");
+    if (!kindByDiagnostic.has(diagnostic)) {
+      kindByDiagnostic.set(diagnostic, "introduced");
+    }
   }
 
   return outputDiagnostics.map((diagnostic) => {
     const kind = kindByDiagnostic.get(diagnostic) ?? "introduced";
+
     const severity =
       kind === "introduced" || kind === "residue-limit"
         ? diagnostic.severity === "error"
@@ -206,10 +237,12 @@ export function toFindings(outputDiagnostics, classification, caseByFile) {
 /** 把 oxlint 返回的绝对路径映射回 case id；路径解析兜底相对路径。 */
 export function buildCaseMap(entries, field) {
   const map = new Map();
+
   for (const entry of entries) {
     const file = path.resolve(entry[field]);
     map.set(file, entry.case);
     map.set(entry[field], entry.case);
   }
+
   return map;
 }
