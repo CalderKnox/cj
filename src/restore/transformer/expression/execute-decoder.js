@@ -2,6 +2,7 @@ import { toLiteralNode } from "./literal-node.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
+import { createHybridAnalysis } from "./hybrid-analysis.js";
 
 /**
  * 在 QuickJS 沙箱中执行“纯函数 + 常量实参”的解码调用。
@@ -11,12 +12,20 @@ import { analyzeSandboxCall } from "./decoder-eligibility.js";
  *     function dec(s, k) { ...循环... }
  *     var out = dec("\x10\x1d...", 0x78);   →   var out = "hello";
  *
+ * 实参与被调既可以是直接字面量 / 直接函数，也可以由混合数据流分析
+ * （到达定义 + 抽象解释 + 符号可达性）证明为常量或常量池条目：
+ *
+ *     var s = "\x10\x1d...";  var k = 0x78;  var d = dec;
+ *     var out = d(s, k);                    →   var out = "hello";
+ *     var T = { a: dec };  var out = T.a(s, k);
+ *
  * 安全门禁：
  * - 函数绑定已初始化（复用 TDZ / 顺序检查）；
  * - 函数自包含：只引用局部绑定和确定性标准内建；
  * - 无 this / arguments / eval / with / async / generator；
  * - 无全局 / 外部 mutation，无非确定性来源（Math.random / Date 等）；
- * - 实参全部是常量；
+ * - 实参全部是常量（由语法或混合分析证明）；
+ * - 常量池对象不得被属性写入 / 反射改写；
  * - 沙箱有超时、内存、结果长度上限。
  */
 export function executeDecoderCalls(sandbox, options = {}) {
@@ -60,6 +69,9 @@ export function executeDecoderCalls(sandbox, options = {}) {
  * 预扫描，把候选源码交给 `sandbox.prepare()`；真正的 pass 再用同一组
  * 判定逻辑读取预计算结果。
  *
+ * 混合分析器只在遇到字面量以外的候选时才惰性创建；因此普通“纯函数 +
+ * 直接字面量”调用不会承担 CFG / 数据流的构建成本。
+ *
  * @param {import("@babel/traverse").NodePath} programPath
  * @param {number} maxSourceLength
  * @returns {Array<{ callPath: import("@babel/traverse").NodePath, source: string }>}
@@ -68,11 +80,17 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
   const taint = collectGlobalTaint(programPath);
   if (taint.hasDirectEval) return [];
 
+  let analysis;
+  const getAnalysis = () => {
+    if (analysis === undefined) analysis = createHybridAnalysis(programPath);
+    return analysis;
+  };
+
   const candidates = [];
 
   programPath.traverse({
     CallExpression(callPath) {
-      const candidate = analyzeSandboxCall(callPath, taint, maxSourceLength);
+      const candidate = analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis);
       if (candidate) candidates.push(candidate);
     },
   });

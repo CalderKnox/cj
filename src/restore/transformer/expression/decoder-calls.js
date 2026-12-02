@@ -15,6 +15,9 @@ const STRING_DECODERS = new Set(["atob", "unescape", "decodeURI", "decodeURIComp
  *
  * 只有在该全局没有被本地绑定遮蔽、且程序中没有静态赋值改写它时才折叠；
  * 存在直接 eval / with 时整体放弃。
+ *
+ * 同样的判定被混合折叠 pass 复用：传入 `resolveArgument` 时，非字面量
+ * 实参可以来自数据流 / 抽象解释 / 符号执行证明。
  */
 export function foldDecoderCalls() {
   return {
@@ -41,7 +44,15 @@ export function foldDecoderCalls() {
   };
 }
 
-function decodeCall(path, taint) {
+/**
+ * 尝试把一次已知全局解码调用折叠成字符串字面量。
+ *
+ * @param {import("@babel/traverse").NodePath} path
+ * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
+ * @param {((argumentPath: import("@babel/traverse").NodePath) => { value: unknown } | null) | undefined} [resolveArgument]
+ * @returns {import("@babel/types").StringLiteral | null}
+ */
+export function decodeCall(path, taint, resolveArgument) {
   const { callee, arguments: args } = path.node;
 
   if (args.some((argument) => t.isSpreadElement(argument))) return null;
@@ -50,7 +61,7 @@ function decodeCall(path, taint) {
     if (!STRING_DECODERS.has(callee.name)) return null;
     if (!isUnshadowedGlobal(path, callee.name, taint)) return null;
 
-    const values = evaluateArguments(args);
+    const values = evaluateArguments(path, resolveArgument);
     if (!values) return null;
 
     try {
@@ -72,7 +83,7 @@ function decodeCall(path, taint) {
     if (!isUnshadowedGlobal(path, "String", taint)) return null;
     if (taint.tainted.has(method)) return null;
 
-    const values = evaluateArguments(args);
+    const values = evaluateArguments(path, resolveArgument);
     if (!values) return null;
 
     try {
@@ -86,13 +97,23 @@ function decodeCall(path, taint) {
   return null;
 }
 
-function evaluateArguments(args) {
+function evaluateArguments(path, resolveArgument) {
   const values = [];
+  const argumentPaths = path.get("arguments");
 
-  for (const argument of args) {
-    const result = evaluateConstant(argument);
-    if (!result.ok) return null;
-    values.push(result.value);
+  for (const argumentPath of argumentPaths) {
+    if (!argumentPath?.node) return null;
+
+    const result = evaluateConstant(argumentPath.node);
+    if (result.ok) {
+      values.push(result.value);
+      continue;
+    }
+
+    if (typeof resolveArgument !== "function") return null;
+    const resolved = resolveArgument(argumentPath);
+    if (!resolved) return null;
+    values.push(resolved.value);
   }
 
   return values;

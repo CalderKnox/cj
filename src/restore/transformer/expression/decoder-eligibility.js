@@ -1,32 +1,40 @@
 import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
-import { resolveInlineFunction } from "../inline/resolve-function.js";
 import { isInsideWith } from "../inline/with-scope.js";
 import { isSandboxSafeFunction } from "./decoder-safety.js";
 import { buildSandboxSource } from "./decoder-source.js";
+import { resolveDecoderFunction } from "./resolve-decoder.js";
 
 /**
  * 判断一个 CallExpression 是否可以交给沙箱执行；可以则返回
  * `{ callPath, source }`。
  *
  * 组合了内联阶段的绑定 / 初始化 / 常量实参检查，以及沙箱阶段
- * 的自包含 / 纯函数检查。
+ * 的自包含 / 纯函数检查。`getAnalysis` 是可选的惰性混合分析器：
+ * 只有直接语法解析失败（别名被调、变量实参、常量池分派）时才创建，
+ * 因此纯字面量调用的成本不变。
+ *
+ * @param {import("@babel/traverse").NodePath} callPath
+ * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
+ * @param {number} maxSourceLength
+ * @param {(() => object | null) | undefined} [getAnalysis]
+ * @returns {{ callPath: import("@babel/traverse").NodePath, source: string } | null}
  */
-export function analyzeSandboxCall(callPath, taint, maxSourceLength) {
-  const calleePath = callPath.get("callee");
-  if (!calleePath.isIdentifier()) return null;
+export function analyzeSandboxCall(callPath, taint, maxSourceLength, getAnalysis) {
   if (isInsideWith(callPath)) return null;
 
-  const resolved = resolveInlineFunction(calleePath);
+  const calleePath = callPath.get("callee");
+  const resolved = resolveDecoderFunction(calleePath, getAnalysis);
   if (!resolved) return null;
 
   const { binding, functionPath, params } = resolved;
 
   if (isInsideWith(functionPath)) return null;
-  if (!isBindingInitializedBefore(binding, callPath)) return null;
+  // 常量池函数没有绑定初始化顺序概念；对象本身的可达性已由混合分析证明。
+  if (binding && !isBindingInitializedBefore(binding, callPath)) return null;
   if (!isSandboxSafeFunction(functionPath, taint)) return null;
 
-  const argumentNodes = getConstantArgumentNodes(callPath, params);
+  const argumentNodes = getConstantArgumentNodes(callPath, params, getAnalysis);
   if (!argumentNodes) return null;
 
   const source = buildSandboxSource(resolved, argumentNodes);
