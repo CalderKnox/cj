@@ -929,6 +929,9 @@ pnpm vv:detect                                        # 单阶段；也有 vv:te
 pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）
 pnpm engine:verify                                    # engine 探针 + 确定性报告
 
+# Git 钩子（已有依赖的工作区可手动安装）
+pnpm exec lefthook install
+
 # 格式化与 lint
 pnpm oxfmt src tests README.md docs package.json      # 格式化（oxfmt 默认值）
 pnpm oxlint -f agent src tests                        # lint
@@ -936,6 +939,10 @@ pnpm check                                            # Ultracite 预设检查
 pnpm fix                                              # Ultracite 预设自动修复
 pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 ```
+
+本地首次安装依赖时，Lefthook 的 postinstall 会安装 pre-commit 钩子。已有工作区可手动安装。如果本地 Git 配置中的 `core.hooksPath` 仍指向旧的 Husky 目录，先确认没有需要保留的钩子，再运行 `git config --local --unset-all core.hooksPath`，然后重新安装 Lefthook 钩子。
+
+提交时，钩子对匹配的暂存文件运行 Ultracite，并将修复加入暂存区。部分暂存文件的未暂存修改会在修复后恢复。如果修复与未暂存修改重叠，钩子会中止提交。可先暂存目标修改，再重试提交。
 
 CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
