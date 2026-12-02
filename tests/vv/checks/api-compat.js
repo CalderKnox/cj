@@ -32,7 +32,10 @@ export const apiCompatLane = {
 
     const baseline = readJson(baselinePath);
     const findings = compareSurfaces(baseline.surfaces ?? {}, current.surfaces);
-    const errors = findings.filter((entry) => entry.severity === "error").length;
+
+    const errors = findings.filter(
+      (entry) => entry.severity === "error"
+    ).length;
 
     return {
       status: errors > 0 ? "fail" : "pass",
@@ -42,10 +45,11 @@ export const apiCompatLane = {
         surfaces: Object.keys(current.surfaces),
         exports: Object.values(current.surfaces).reduce(
           (sum, surface) => sum + Object.keys(surface).length,
-          0,
+          0
         ),
         breaking: errors,
-        additions: findings.filter((entry) => entry.code === "api-addition").length,
+        additions: findings.filter((entry) => entry.code === "api-addition")
+          .length,
       },
       findings,
     };
@@ -69,6 +73,7 @@ export async function captureApi() {
 
 function describeModule(module) {
   const surface = {};
+
   for (const name of Object.keys(module).sort()) {
     const value = module[name];
     surface[name] = {
@@ -76,6 +81,7 @@ function describeModule(module) {
       arity: typeof value === "function" ? value.length : null,
     };
   }
+
   return surface;
 }
 
@@ -84,6 +90,7 @@ function compareSurfaces(baseline, current) {
 
   for (const [surfaceName, baselineSurface] of Object.entries(baseline)) {
     const currentSurface = current[surfaceName];
+
     if (!currentSurface) {
       findings.push({
         severity: "error",
@@ -95,6 +102,7 @@ function compareSurfaces(baseline, current) {
 
     for (const [name, expected] of Object.entries(baselineSurface)) {
       const actual = currentSurface[name];
+
       if (!actual) {
         findings.push({
           severity: "error",
@@ -104,6 +112,7 @@ function compareSurfaces(baseline, current) {
         });
         continue;
       }
+
       if (actual.type !== expected.type) {
         findings.push({
           severity: "error",
@@ -113,6 +122,7 @@ function compareSurfaces(baseline, current) {
         });
         continue;
       }
+
       if (expected.arity != null && actual.arity !== expected.arity) {
         findings.push({
           severity: "error",
@@ -124,7 +134,10 @@ function compareSurfaces(baseline, current) {
     }
 
     for (const name of Object.keys(currentSurface)) {
-      if (baselineSurface[name]) continue;
+      if (baselineSurface[name]) {
+        continue;
+      }
+
       findings.push({
         severity: "info",
         code: "api-addition",

@@ -23,8 +23,14 @@ export const complexityLane = {
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
-      const parsed = parseCode(fs.readFileSync(file, "utf8"), { sourceType: "unambiguous" });
-      if (!parsed.ok) continue;
+
+      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
+        sourceType: "unambiguous",
+      });
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       traverse(parsed.ast, {
         Function(path) {
@@ -33,7 +39,10 @@ export const complexityLane = {
           maxCyclomatic = Math.max(maxCyclomatic, metrics.cyclomatic);
           maxCognitive = Math.max(maxCognitive, metrics.cognitive);
 
-          if (metrics.cyclomatic > config.cyclomatic || metrics.cognitive > config.cognitive) {
+          if (
+            metrics.cyclomatic > config.cyclomatic ||
+            metrics.cognitive > config.cognitive
+          ) {
             findings.push({
               severity: "warn",
               code: "high-complexity",
@@ -54,7 +63,10 @@ export const complexityLane = {
         functions,
         violations: findings.length,
         maxViolations: config.maxViolations,
-        thresholds: { cyclomatic: config.cyclomatic, cognitive: config.cognitive },
+        thresholds: {
+          cyclomatic: config.cyclomatic,
+          cognitive: config.cognitive,
+        },
         maxCyclomatic,
         maxCognitive,
       },
@@ -68,10 +80,14 @@ function measure(node) {
   let cognitive = 0;
   const start = node.body;
 
-  if (!start) return { cyclomatic, cognitive };
+  if (!start) {
+    return { cyclomatic, cognitive };
+  }
 
   if (start.type === "BlockStatement") {
-    for (const statement of start.body) visit(statement, 0);
+    for (const statement of start.body) {
+      visit(statement, 0);
+    }
   } else {
     visit(start, 0);
   }
@@ -79,13 +95,25 @@ function measure(node) {
   return { cyclomatic, cognitive };
 
   function visit(current, depth) {
-    if (!current || typeof current !== "object") return;
-    if (Array.isArray(current)) {
-      for (const entry of current) visit(entry, depth);
+    if (!current || typeof current !== "object") {
       return;
     }
-    if (!current.type) return;
-    if (t.isFunction(current)) return;
+
+    if (Array.isArray(current)) {
+      for (const entry of current) {
+        visit(entry, depth);
+      }
+
+      return;
+    }
+
+    if (!current.type) {
+      return;
+    }
+
+    if (t.isFunction(current)) {
+      return;
+    }
 
     let increment = 0;
     let nest = false;
@@ -97,22 +125,33 @@ function measure(node) {
       case "ForOfStatement":
       case "WhileStatement":
       case "DoWhileStatement":
-      case "CatchClause":
+      case "CatchClause": {
         increment = 1;
         nest = true;
         break;
-      case "ConditionalExpression":
+      }
+
+      case "ConditionalExpression": {
         increment = 1;
         nest = true;
         break;
-      case "LogicalExpression":
+      }
+
+      case "LogicalExpression": {
         increment = 1;
         break;
-      case "SwitchCase":
-        if (current.test) increment = 1;
+      }
+
+      case "SwitchCase": {
+        if (current.test) {
+          increment = 1;
+        }
         break;
-      default:
+      }
+
+      default: {
         break;
+      }
     }
 
     if (increment > 0) {
@@ -121,10 +160,15 @@ function measure(node) {
     }
 
     const nextDepth = nest ? depth + 1 : depth;
+
     for (const key of t.VISITOR_KEYS[current.type] ?? []) {
       const value = current[key];
-      if (Array.isArray(value)) visit(value, nextDepth);
-      else if (value) visit(value, nextDepth);
+
+      if (Array.isArray(value)) {
+        visit(value, nextDepth);
+      } else if (value) {
+        visit(value, nextDepth);
+      }
     }
   }
 }

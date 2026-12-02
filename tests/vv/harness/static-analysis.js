@@ -21,9 +21,17 @@ export const RESIDUE_KEYS = [
   "switchStatements",
 ];
 
-export const FEATURE_KEYS = [...RESIDUE_KEYS, "templateLiterals", "uninitializedDeclarators"];
+export const FEATURE_KEYS = [
+  ...RESIDUE_KEYS,
+  "templateLiterals",
+  "uninitializedDeclarators",
+];
 
-export const RISK_KEYS = ["evalCalls", "withStatements", "functionConstructors"];
+export const RISK_KEYS = [
+  "evalCalls",
+  "withStatements",
+  "functionConstructors",
+];
 
 /**
  * 解析源码。options 与去混淆 API 保持一致（sourceType / parserPlugins）。
@@ -41,6 +49,7 @@ export function parseCode(code, options = {}) {
       errorRecovery: false,
       attachComment: options.attachComment ?? false,
     });
+
     return { ok: true, ast };
   } catch (error) {
     return {
@@ -63,12 +72,18 @@ export function collectFeatures(ast) {
   traverse(ast, {
     NumericLiteral(path) {
       const raw = path.node.extra?.raw;
-      if (typeof raw === "string" && /^0[xXbBoO]/.test(raw)) features.hexLiterals++;
+
+      if (typeof raw === "string" && /^0[xXbBoO]/.test(raw)) {
+        features.hexLiterals++;
+      }
     },
     UnaryExpression(path) {
       const { operator, argument } = path.node;
+
       if (operator === "!" && argument.type === "NumericLiteral") {
-        if (argument.value === 0 || argument.value === 1) features.negatedBooleans++;
+        if (argument.value === 0 || argument.value === 1) {
+          features.negatedBooleans++;
+        }
       }
     },
     MemberExpression(path) {
@@ -83,6 +98,7 @@ export function collectFeatures(ast) {
       if (isUnshadowedIdentifier(path.get("callee"), "RegExp")) {
         features.regexpConstructors++;
       }
+
       if (isUnshadowedIdentifier(path.get("callee"), "Function")) {
         // 风险统计在 collectRisks 中；这里不重复。
       }
@@ -91,9 +107,11 @@ export function collectFeatures(ast) {
       if (isUnshadowedIdentifier(path.get("callee"), "RegExp")) {
         features.regexpConstructors++;
       }
+
       if (isUnshadowedIdentifier(path.get("callee"), "atob")) {
         features.atobCalls++;
       }
+
       if (isFromCharCode(path.node.callee)) {
         features.fromCharCodeCalls++;
       }
@@ -102,7 +120,9 @@ export function collectFeatures(ast) {
       features.switchStatements++;
     },
     VariableDeclarator(path) {
-      if (path.node.init == null) features.uninitializedDeclarators++;
+      if (path.node.init == null) {
+        features.uninitializedDeclarators++;
+      }
     },
   });
 
@@ -124,6 +144,7 @@ export function collectDirectives(ast) {
       path.node.type === "Program"
         ? (path.node.directives ?? [])
         : (path.node.body?.directives ?? []);
+
     const values = list.map((directive) => directive.value?.value ?? "");
     directives.push({ kind: directiveKind(path.node.type), values });
   };
@@ -145,11 +166,18 @@ export function collectRisks(ast) {
       risks.withStatements++;
     },
     CallExpression(path) {
-      if (isUnshadowedIdentifier(path.get("callee"), "eval")) risks.evalCalls++;
-      if (isUnshadowedIdentifier(path.get("callee"), "Function")) risks.functionConstructors++;
+      if (isUnshadowedIdentifier(path.get("callee"), "eval")) {
+        risks.evalCalls++;
+      }
+
+      if (isUnshadowedIdentifier(path.get("callee"), "Function")) {
+        risks.functionConstructors++;
+      }
     },
     NewExpression(path) {
-      if (isUnshadowedIdentifier(path.get("callee"), "Function")) risks.functionConstructors++;
+      if (isUnshadowedIdentifier(path.get("callee"), "Function")) {
+        risks.functionConstructors++;
+      }
     },
   });
 
@@ -186,7 +214,8 @@ export function compactCode(ast) {
 
 export function compactByteLength(ast) {
   const code = compactCode(ast);
-  return code == null ? null : Buffer.byteLength(code, "utf8");
+
+  return code == null ? null : Buffer.byteLength(code, "utf-8");
 }
 
 /**
@@ -197,7 +226,7 @@ export function compactByteLength(ast) {
  */
 export function analyzeCode(code, options = {}) {
   const parsed = parseCode(code, options);
-  const bytes = Buffer.byteLength(code, "utf8");
+  const bytes = Buffer.byteLength(code, "utf-8");
 
   if (!parsed.ok) {
     return {
@@ -215,11 +244,12 @@ export function analyzeCode(code, options = {}) {
 
   const { ast } = parsed;
   const compact = compactCode(ast);
+
   return {
     parse: parsed,
     hash: sha256(code),
     bytes,
-    compactBytes: compact == null ? null : Buffer.byteLength(compact, "utf8"),
+    compactBytes: compact == null ? null : Buffer.byteLength(compact, "utf-8"),
     compactHash: compact == null ? null : sha256(compact),
     features: collectFeatures(ast),
     directives: collectDirectives(ast),
@@ -237,14 +267,22 @@ export function createAnalyzer() {
 
   return function analyze(code, options = {}) {
     const key = `${sha256(code)}:${sha256(stableStringify(options))}`;
-    if (!cache.has(key)) cache.set(key, analyzeCode(code, options));
+
+    if (!cache.has(key)) {
+      cache.set(key, analyzeCode(code, options));
+    }
+
     return cache.get(key);
   };
 }
 
 function isUnshadowedIdentifier(path, name) {
   const node = path?.node;
-  if (node?.type !== "Identifier" || node.name !== name) return false;
+
+  if (node?.type !== "Identifier" || node.name !== name) {
+    return false;
+  }
+
   return !path.scope.getBinding(name);
 }
 
@@ -260,7 +298,13 @@ function isFromCharCode(callee) {
 }
 
 function directiveKind(type) {
-  if (type === "Program") return "Program";
-  if (type === "ArrowFunctionExpression") return "ArrowFunction";
+  if (type === "Program") {
+    return "Program";
+  }
+
+  if (type === "ArrowFunctionExpression") {
+    return "ArrowFunction";
+  }
+
   return "Function";
 }

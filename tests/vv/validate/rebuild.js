@@ -1,5 +1,8 @@
 import { rebuildBundle } from "../../../src/restore/rebuild.js";
-import { DIFFERENTIAL_ONLY_CASES, SEMANTIC_CASES } from "../../rebuild/fixtures.js";
+import {
+  DIFFERENTIAL_ONLY_CASES,
+  SEMANTIC_CASES,
+} from "../../rebuild/fixtures.js";
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
 
@@ -60,6 +63,7 @@ export const rebuildLane = {
 
     async function validateCase({ id, code, options, differential }) {
       let result;
+
       try {
         result = rebuildBundle(code, options);
       } catch (error) {
@@ -75,10 +79,13 @@ export const rebuildLane = {
           file: id,
           message: truncate(error?.message ?? String(error), 1000),
         });
+
         return;
       }
 
-      const contractOk = Object.values(result.audit.contract).every((value) => value === "pass");
+      const contractOk = Object.values(result.audit.contract).every(
+        (value) => value === "pass"
+      );
 
       checks.push({
         id,
@@ -100,6 +107,7 @@ export const rebuildLane = {
           message: `重建状态为 ${result.audit.status}`,
           evidence: { rejection: result.audit.rejection },
         });
+
         return;
       }
 
@@ -114,8 +122,11 @@ export const rebuildLane = {
       }
 
       const again = rebuildBundle(code, options);
+
       const deterministic =
-        again.code === result.code && again.audit.outputHash === result.audit.outputHash;
+        again.code === result.code &&
+        again.audit.outputHash === result.audit.outputHash;
+
       checks.push({
         id: `${id}/deterministic`,
         kind: "determinism",
@@ -123,6 +134,7 @@ export const rebuildLane = {
         expected: result.audit.outputHash,
         actual: again.audit.outputHash,
       });
+
       if (!deterministic) {
         findings.push({
           severity: "error",
@@ -141,6 +153,7 @@ export const rebuildLane = {
         expected: result.audit.outputHash,
         actual: twice.audit.outputHash,
       });
+
       if (!idempotent) {
         findings.push({
           severity: "error",
@@ -157,13 +170,16 @@ export const rebuildLane = {
           status: "skip",
           reason: "not-executable-in-vm",
         });
+
         return;
       }
 
       const original = execute(code, { timeoutMs });
       const rebuilt = execute(result.code, { timeoutMs });
       const comparable = !original.truncated && !rebuilt.truncated;
-      const matched = comparable && original.fingerprint === rebuilt.fingerprint;
+
+      const matched =
+        comparable && original.fingerprint === rebuilt.fingerprint;
 
       checks.push({
         id: `${id}/differential`,
@@ -177,9 +193,13 @@ export const rebuildLane = {
       if (!matched) {
         findings.push({
           severity: "error",
-          code: comparable ? "rebuild-behavior-mismatch" : "rebuild-behavior-inconclusive",
+          code: comparable
+            ? "rebuild-behavior-mismatch"
+            : "rebuild-behavior-inconclusive",
           file: id,
-          message: comparable ? "重建前后的行为指纹不一致" : "行为指纹被截断，无法证明等价",
+          message: comparable
+            ? "重建前后的行为指纹不一致"
+            : "行为指纹被截断，无法证明等价",
           evidence: {
             original: truncate(JSON.stringify(original), 1000),
             rebuilt: truncate(JSON.stringify(rebuilt), 1000),
@@ -189,10 +209,15 @@ export const rebuildLane = {
     }
 
     const allRebuildChecks = checks.filter((check) => check.kind === "rebuild");
-    const executed = allRebuildChecks.filter((check) => check.status !== "skip");
+
+    const executed = allRebuildChecks.filter(
+      (check) => check.status !== "skip"
+    );
+
     const passed = executed.filter((check) => check.status === "pass").length;
+
     const differentialChecks = checks.filter(
-      (check) => check.kind === "differential" && check.status !== "skip",
+      (check) => check.kind === "differential" && check.status !== "skip"
     );
 
     return {
@@ -205,7 +230,9 @@ export const rebuildLane = {
         failed: executed.length - passed,
         skipped: allRebuildChecks.length - executed.length,
         differential: differentialChecks.length,
-        differentialPassed: differentialChecks.filter((check) => check.status === "pass").length,
+        differentialPassed: differentialChecks.filter(
+          (check) => check.status === "pass"
+        ).length,
       },
       checks,
       findings,

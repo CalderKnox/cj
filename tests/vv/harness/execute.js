@@ -39,16 +39,21 @@ export function execute(code, options = {}) {
 
   const logs = [];
   let truncated = false;
-  const record = (level) => {
-    return (...args) => {
+
+  const record =
+    (level) =>
+    (...args) => {
       const rendered = args.map((arg) => {
         const described = describeValueDetailed(arg, { maxDepth, maxEntries });
-        if (described.truncated) truncated = true;
+
+        if (described.truncated) {
+          truncated = true;
+        }
         return described.text;
       });
+
       logs.push(`${level}: ${rendered.join(" ")}`);
     };
-  };
 
   const context = vm.createContext(
     {
@@ -66,16 +71,28 @@ export function execute(code, options = {}) {
         return Buffer.from(String(value), "binary").toString("base64");
       },
     },
-    { name: `cj-vv:${filename}` },
+    { name: `cj-vv:${filename}` }
   );
 
   let result;
 
   try {
     const script = new vm.Script(code, { filename, displayErrors: false });
-    const completion = script.runInContext(context, { timeout: timeoutMs, displayErrors: false });
-    const described = describeValueDetailed(completion, { maxDepth, maxEntries });
-    if (described.truncated) truncated = true;
+
+    const completion = script.runInContext(context, {
+      timeout: timeoutMs,
+      displayErrors: false,
+    });
+
+    const described = describeValueDetailed(completion, {
+      maxDepth,
+      maxEntries,
+    });
+
+    if (described.truncated) {
+      truncated = true;
+    }
+
     result = {
       ok: true,
       value: described.text,
@@ -114,7 +131,7 @@ function describeError(error) {
 /** 去掉堆栈位置信息，避免同样的语义错误因行列号变化而被判为不同。 */
 function sanitizeMessage(message) {
   return String(message)
-    .replace(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
-    .replace(/cj-vv-case\.js:\d+:\d+/g, "cj-vv-case.js")
-    .replace(/\n\s+at .*/g, "");
+    .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
+    .replaceAll(/cj-vv-case\.js:\d+:\d+/g, "cj-vv-case.js")
+    .replaceAll(/\n\s+at .*/g, "");
 }

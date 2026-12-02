@@ -15,14 +15,16 @@ export const combinatorialLane = {
   label: "组合测试",
   category: "test",
   async run(ctx) {
-    const maxCases = ctx.config.test.combinatorial.maxCases;
+    const { maxCases } = ctx.config.test.combinatorial;
     const combinations = pairwise(DIMENSIONS);
+
     const eligible = ctx.cases.filter(
       (testCase) =>
         testCase.capabilities?.differential !== false &&
         !testCase.options?.sandbox &&
-        testCase.options?.sourceType !== "module",
+        testCase.options?.sourceType !== "module"
     );
+
     const selected = eligible.slice(0, maxCases);
 
     if (selected.length === 0) {
@@ -46,7 +48,12 @@ export const combinatorialLane = {
     for (const testCase of selected) {
       for (const combination of combinations) {
         const options = { ...testCase.options, ...combination };
-        const fresh = await ctx.transforms.fresh({ ...testCase, options }, testCase.code);
+
+        const fresh = await ctx.transforms.fresh(
+          { ...testCase, options },
+          testCase.code
+        );
+
         executed++;
 
         if (!fresh.ok) {
@@ -65,14 +72,16 @@ export const combinatorialLane = {
           ctx,
           testCase.code,
           fresh.output,
-          `${testCase.id}-combinatorial.js`,
+          `${testCase.id}-combinatorial.js`
         );
 
         if (!comparison.comparable || !comparison.matched) {
           mismatched++;
           findings.push({
             severity: "error",
-            code: comparison.comparable ? "combinatorial-mismatch" : "combinatorial-truncated",
+            code: comparison.comparable
+              ? "combinatorial-mismatch"
+              : "combinatorial-truncated",
             file: testCase.id,
             message: "选项组合下语义不一致",
             evidence: {
@@ -108,12 +117,20 @@ function pairwise(dimensions) {
       for (const leftValue of dimensions[left].values) {
         for (const rightValue of dimensions[right].values) {
           const combination = {};
-          for (const dimension of dimensions) combination[dimension.key] = dimension.values[0];
+
+          for (const dimension of dimensions) {
+            combination[dimension.key] = dimension.values[0];
+          }
+
           combination[dimensions[left].key] = leftValue;
           combination[dimensions[right].key] = rightValue;
 
           const key = JSON.stringify(combination);
-          if (seen.has(key)) continue;
+
+          if (seen.has(key)) {
+            continue;
+          }
+
           seen.add(key);
           combinations.push(combination);
         }

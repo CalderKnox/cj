@@ -9,8 +9,9 @@ export const propertyLane = {
   label: "属性测试",
   category: "test",
   async run(ctx) {
-    const runs = ctx.config.test.property.runs;
-    const seed = ctx.config.test.fuzz.seed;
+    const { runs } = ctx.config.test.property;
+    const { seed } = ctx.config.test.fuzz;
+
     const properties = [
       {
         id: "constant-arithmetic",
@@ -21,10 +22,13 @@ export const propertyLane = {
               fc.integer({ min: -1_000_000, max: 1_000_000 }),
               (a, b) => {
                 const code = `(function () { return ((${a} * 2 + ${b}) | 0); })();`;
-                return execute(deobfuscate(code)).value === String((a * 2 + b) | 0);
-              },
+
+                return (
+                  execute(deobfuscate(code)).value === String((a * 2 + b) | 0)
+                );
+              }
             ),
-            { numRuns: runs, seed },
+            { numRuns: runs, seed }
           );
         },
       },
@@ -34,9 +38,10 @@ export const propertyLane = {
           fc.assert(
             fc.property(fc.integer(), fc.integer(), (a, b) => {
               const code = `(function () { return ${a} > ${b} ? !0 : !1; })();`;
+
               return execute(deobfuscate(code)).value === String(a > b);
             }),
-            { numRuns: runs, seed },
+            { numRuns: runs, seed }
           );
         },
       },
@@ -44,11 +49,18 @@ export const propertyLane = {
         id: "string-concatenation",
         run() {
           fc.assert(
-            fc.property(fc.string({ maxLength: 20 }), fc.string({ maxLength: 20 }), (a, b) => {
-              const code = `(function () { return ${JSON.stringify(a)} + ${JSON.stringify(b)}; })();`;
-              return execute(deobfuscate(code)).value === JSON.stringify(a + b);
-            }),
-            { numRuns: runs, seed },
+            fc.property(
+              fc.string({ maxLength: 20 }),
+              fc.string({ maxLength: 20 }),
+              (a, b) => {
+                const code = `(function () { return ${JSON.stringify(a)} + ${JSON.stringify(b)}; })();`;
+
+                return (
+                  execute(deobfuscate(code)).value === JSON.stringify(a + b)
+                );
+              }
+            ),
+            { numRuns: runs, seed }
           );
         },
       },
@@ -62,13 +74,14 @@ export const propertyLane = {
               (table, rawIndex) => {
                 const index = rawIndex % table.length;
                 const code = `(function () { var t = ${JSON.stringify(table)}; return t.length + ":" + t[${index}]; })();`;
+
                 return (
                   execute(deobfuscate(code)).value ===
                   JSON.stringify(`${table.length}:${table[index]}`)
                 );
-              },
+              }
             ),
-            { numRuns: runs, seed },
+            { numRuns: runs, seed }
           );
         },
       },

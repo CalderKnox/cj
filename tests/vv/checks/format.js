@@ -8,12 +8,14 @@ export const formatLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.format;
+
     const result = runNodeBin(ctx, "oxfmt", ["--check", ...config.roots], {
       timeoutMs: config.timeoutMs,
     });
+
     const output = `${result.stdout}\n${result.stderr}`.trim();
     const files = parseFileCount(output);
-    const ok = result.ok;
+    const { ok } = result;
 
     return {
       status: ok ? "pass" : "fail",
@@ -30,7 +32,10 @@ export const formatLane = {
             {
               severity: "error",
               code: "format-diff",
-              message: truncate(output || "oxfmt reported formatting differences", 4000),
+              message: truncate(
+                output || "oxfmt reported formatting differences",
+                4000
+              ),
             },
           ],
     };
@@ -39,5 +44,6 @@ export const formatLane = {
 
 function parseFileCount(output) {
   const match = /on (\d+) files/.exec(output);
+
   return match ? Number(match[1]) : null;
 }

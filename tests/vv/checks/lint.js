@@ -9,13 +9,16 @@ export const lintLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.lint;
+
     const result = runNodeBin(ctx, "oxlint", ["-f", "json", ...config.roots], {
       timeoutMs: config.timeoutMs,
     });
 
     const report = parseReport(result.stdout);
+
     if (!report) {
       const output = `${result.stdout}\n${result.stderr}`.trim();
+
       return {
         status: "fail",
         summary: {
@@ -35,8 +38,15 @@ export const lintLane = {
     }
 
     const diagnostics = report.diagnostics ?? [];
-    const errors = diagnostics.filter((entry) => entry.severity === "error").length;
-    const warnings = diagnostics.filter((entry) => entry.severity === "warning").length;
+
+    const errors = diagnostics.filter(
+      (entry) => entry.severity === "error"
+    ).length;
+
+    const warnings = diagnostics.filter(
+      (entry) => entry.severity === "warning"
+    ).length;
+
     const ok = errors <= config.maxErrors && warnings <= config.maxWarnings;
 
     return {

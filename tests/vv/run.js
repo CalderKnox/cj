@@ -1,9 +1,9 @@
 import { performance } from "node:perf_hooks";
 
 import { collectEnvironment } from "./harness/environment.js";
+import { sha256, stableStringify } from "./harness/stable.js";
 import { createAnalyzer } from "./harness/static-analysis.js";
 import { createTransformCache } from "./harness/transform.js";
-import { sha256, stableStringify } from "./harness/stable.js";
 import { STAGE_META, STAGE_ORDER } from "./stage-order.js";
 import { runAccept } from "./stages/accept.js";
 import { runConfirm } from "./stages/confirm.js";
@@ -41,7 +41,7 @@ export function createContext({
   writer,
   options = {},
 }) {
-  const context = {
+  return {
     cases,
     config,
     configHash,
@@ -60,8 +60,6 @@ export function createContext({
     note: options.note ?? null,
     now: options.now ?? (() => new Date()),
   };
-
-  return context;
 }
 
 /**
@@ -72,7 +70,10 @@ export function createContext({
  */
 export async function runStage(name, ctx) {
   const stageFn = STAGE_FNS[name];
-  if (!stageFn) throw new Error(`Unknown V&V stage: ${name}`);
+
+  if (!stageFn) {
+    throw new Error(`Unknown V&V stage: ${name}`);
+  }
 
   const startedAt = ctx.now().toISOString();
   const started = performance.now();
@@ -87,7 +88,9 @@ export async function runStage(name, ctx) {
         name: error?.name ?? "Error",
         message: error?.message ?? String(error),
         stack:
-          typeof error?.stack === "string" ? error.stack.split("\n").slice(0, 8).join("\n") : null,
+          typeof error?.stack === "string"
+            ? error.stack.split("\n").slice(0, 8).join("\n")
+            : null,
       },
       checks: [],
       summary: {},
@@ -114,6 +117,7 @@ export async function runStage(name, ctx) {
   }
 
   ctx.artifacts[name] = result;
+
   return result;
 }
 
@@ -155,7 +159,9 @@ export function buildManifest({
     strict: Boolean(config.strict),
     options: {
       updateBaseline: Boolean(options.updateBaseline),
-      baseline: config.detect.baseline.enabled ? config.detect.baseline.path : null,
+      baseline: config.detect.baseline.enabled
+        ? config.detect.baseline.path
+        : null,
       approver: options.approver ?? null,
       note: options.note ?? null,
     },
@@ -171,7 +177,7 @@ export function buildManifest({
 }
 
 function createRunId(date) {
-  return date.toISOString().replace(/[:.]/g, "-");
+  return date.toISOString().replaceAll(/[:.]/g, "-");
 }
 
 function roundMs(value) {

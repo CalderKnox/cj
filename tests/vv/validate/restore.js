@@ -1,5 +1,8 @@
 import { restoreProgram } from "../../../src/restore/index.js";
-import { DIFFERENTIAL_ONLY_CASES, SEMANTIC_CASES } from "../../rebuild/fixtures.js";
+import {
+  DIFFERENTIAL_ONLY_CASES,
+  SEMANTIC_CASES,
+} from "../../rebuild/fixtures.js";
 import { truncate } from "../harness/stable.js";
 
 /**
@@ -62,6 +65,7 @@ export const restoreLane = {
 
     async function verifyCase(id, code, options) {
       let result;
+
       try {
         result = await restoreProgram(code, options);
       } catch (error) {
@@ -77,13 +81,16 @@ export const restoreLane = {
           file: id,
           message: truncate(error?.message ?? String(error), 1000),
         });
+
         return;
       }
 
       const equivalent =
         result.audit.equivalence.status === "equivalent" ||
         result.audit.equivalence.reason === "no-candidate-changes";
+
       const verified = result.audit.status === "verified";
+
       const runtimeOk =
         result.audit.runtime?.runtime === "quickjs" ||
         result.audit.equivalence.reason === "no-candidate-changes";
@@ -111,6 +118,7 @@ export const restoreLane = {
           evidence: { rejection: result.audit.rejection },
         });
       }
+
       if (!equivalent) {
         findings.push({
           severity: "error",
@@ -123,6 +131,7 @@ export const restoreLane = {
           },
         });
       }
+
       if (!runtimeOk) {
         findings.push({
           severity: "error",

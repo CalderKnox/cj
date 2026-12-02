@@ -1,4 +1,8 @@
-import { createSandbox, hashJson, runProbes } from "../../../src/engine/index.js";
+import {
+  createSandbox,
+  hashJson,
+  runProbes,
+} from "../../../src/engine/index.js";
 import { truncate } from "../harness/stable.js";
 
 const RUNTIMES = ["quickjs", "vm"];
@@ -23,6 +27,7 @@ export const engineLane = {
 
     for (const runtime of RUNTIMES) {
       let sandbox = null;
+
       try {
         sandbox = await createSandbox({ runtime, limits: { timeoutMs } });
         const report = runProbes(sandbox);
@@ -38,7 +43,9 @@ export const engineLane = {
           environmentHash: report.environmentHash,
         });
 
-        for (const result of report.results.filter((entry) => entry.status !== "pass")) {
+        for (const result of report.results.filter(
+          (entry) => entry.status !== "pass"
+        )) {
           findings.push({
             severity: "error",
             code: "engine-probe-failed",
@@ -55,11 +62,19 @@ export const engineLane = {
           message: truncate(error?.message ?? error, 1000),
         });
       } finally {
-        if (sandbox) await sandbox.dispose();
+        if (sandbox) {
+          await sandbox.dispose();
+        }
       }
     }
 
-    const determinism = await checkDeterminism(timeoutMs, reports, findings, checks);
+    const determinism = await checkDeterminism(
+      timeoutMs,
+      reports,
+      findings,
+      checks
+    );
+
     const differential = checkDifferential(reports, findings, checks);
     const environment = checkEnvironmentIdentity(reports, findings, checks);
 
@@ -80,11 +95,18 @@ export const engineLane = {
 
 async function checkDeterminism(timeoutMs, reports, findings, checks) {
   const baseline = reports.quickjs;
-  if (!baseline) return "skipped";
+
+  if (!baseline) {
+    return "skipped";
+  }
 
   let sandbox = null;
+
   try {
-    sandbox = await createSandbox({ runtime: "quickjs", limits: { timeoutMs } });
+    sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs },
+    });
     const repeat = runProbes(sandbox);
     const stable = repeat.digest === baseline.digest;
     checks.push({
@@ -94,6 +116,7 @@ async function checkDeterminism(timeoutMs, reports, findings, checks) {
       expected: baseline.digest,
       actual: repeat.digest,
     });
+
     if (!stable) {
       findings.push({
         severity: "error",
@@ -101,6 +124,7 @@ async function checkDeterminism(timeoutMs, reports, findings, checks) {
         message: "同一配置的两次探针运行摘要不一致",
       });
     }
+
     return stable ? "pass" : "fail";
   } catch (error) {
     findings.push({
@@ -108,14 +132,19 @@ async function checkDeterminism(timeoutMs, reports, findings, checks) {
       code: "engine-determinism-error",
       message: truncate(error?.message ?? error, 1000),
     });
+
     return "error";
   } finally {
-    if (sandbox) await sandbox.dispose();
+    if (sandbox) {
+      await sandbox.dispose();
+    }
   }
 }
 
 function checkDifferential(reports, findings, checks) {
-  if (!reports.quickjs || !reports.vm) return "skipped";
+  if (!reports.quickjs || !reports.vm) {
+    return "skipped";
+  }
 
   const quickjs = sharedDigest(reports.quickjs);
   const vm = sharedDigest(reports.vm);
@@ -130,11 +159,21 @@ function checkDifferential(reports, findings, checks) {
   });
 
   if (!matched) {
-    const vmById = Object.fromEntries(reports.vm.results.map((entry) => [entry.id, entry]));
+    const vmById = Object.fromEntries(
+      reports.vm.results.map((entry) => [entry.id, entry])
+    );
+
     for (const entry of reports.quickjs.results) {
       const other = vmById[entry.id];
-      if (!other) continue;
-      if (entry.status === other.status && entry.actual === other.actual) continue;
+
+      if (!other) {
+        continue;
+      }
+
+      if (entry.status === other.status && entry.actual === other.actual) {
+        continue;
+      }
+
       findings.push({
         severity: "error",
         code: "engine-runtime-divergence",
@@ -152,8 +191,12 @@ function checkDifferential(reports, findings, checks) {
 }
 
 function checkEnvironmentIdentity(reports, findings, checks) {
-  if (!reports.quickjs || !reports.vm) return "skipped";
-  const matched = reports.quickjs.environmentHash === reports.vm.environmentHash;
+  if (!reports.quickjs || !reports.vm) {
+    return "skipped";
+  }
+
+  const matched =
+    reports.quickjs.environmentHash === reports.vm.environmentHash;
 
   checks.push({
     id: "engine/environment-identity",
@@ -179,7 +222,7 @@ function sharedDigest(report) {
     digest: hashJson(
       report.results
         .filter(SHARED_CATEGORY)
-        .map(({ id, status, actual }) => ({ id, status, actual })),
+        .map(({ id, status, actual }) => ({ id, status, actual }))
     ),
   };
 }

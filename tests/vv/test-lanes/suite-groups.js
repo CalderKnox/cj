@@ -10,6 +10,7 @@ function createSuiteLane(id, label, patterns) {
     category: "test",
     async run(ctx) {
       const fileResults = ctx.suiteResult?.fileResults;
+
       if (!Array.isArray(fileResults) || fileResults.length === 0) {
         return {
           status: "skip",
@@ -18,8 +19,9 @@ function createSuiteLane(id, label, patterns) {
       }
 
       const matched = fileResults.filter((file) =>
-        patterns.some((pattern) => file.name.endsWith(pattern)),
+        patterns.some((pattern) => file.name.endsWith(pattern))
       );
+
       if (matched.length === 0) {
         return {
           status: "fail",

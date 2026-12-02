@@ -16,17 +16,25 @@ import { rate, roundNumber, roundRatio } from "./helpers.js";
  * 强制要求 verify 证据。
  */
 export async function runEvaluate(ctx) {
-  const thresholds = ctx.config.evaluate.thresholds;
+  const { thresholds } = ctx.config.evaluate;
   const verify = ctx.artifacts.verify ?? null;
-  const verifyCases = new Map((verify?.cases ?? []).map((testCase) => [testCase.id, testCase]));
+
+  const verifyCases = new Map(
+    (verify?.cases ?? []).map((testCase) => [testCase.id, testCase])
+  );
 
   const metrics = [];
 
   for (const testCase of ctx.cases) {
     const outcome = await ctx.transforms.get(testCase);
     const input = ctx.analyze(testCase.code, testCase.options);
-    const output = outcome.ok ? ctx.analyze(outcome.output, testCase.options) : null;
+
+    const output = outcome.ok
+      ? ctx.analyze(outcome.output, testCase.options)
+      : null;
+
     const parsed = Boolean(output?.parse.ok);
+
     const changed =
       parsed && input.parse.ok
         ? input.compactHash !== output.compactHash
@@ -34,17 +42,27 @@ export async function runEvaluate(ctx) {
 
     const inputCompact = input.compactBytes;
     const outputCompact = output?.compactBytes ?? null;
+
     const delta =
-      inputCompact != null && outputCompact != null ? outputCompact - inputCompact : null;
+      inputCompact != null && outputCompact != null
+        ? outputCompact - inputCompact
+        : null;
+
     const deltaPercent =
-      delta != null && inputCompact ? roundNumber((delta / inputCompact) * 100, 2) : null;
+      delta != null && inputCompact
+        ? roundNumber((delta / inputCompact) * 100, 2)
+        : null;
 
     const verifyCase = verifyCases.get(testCase.id);
 
     metrics.push({
       id: testCase.id,
       status:
-        !outcome.ok || (outcome.ok && !parsed) ? "error" : changed ? "transformed" : "unchanged",
+        !outcome.ok || (outcome.ok && !parsed)
+          ? "error"
+          : changed
+            ? "transformed"
+            : "unchanged",
       changed,
       verified: verifyCase ? verifyCase.status === "pass" : null,
       durationMs: outcome.durationMs,
@@ -63,14 +81,21 @@ export async function runEvaluate(ctx) {
             before: input.features?.[key] ?? null,
             after: output?.features?.[key] ?? null,
           },
-        ]),
+        ])
       ),
     });
   }
 
   const errors = metrics.filter((metric) => metric.status === "error").length;
-  const transformed = metrics.filter((metric) => metric.status === "transformed").length;
-  const unchanged = metrics.filter((metric) => metric.status === "unchanged").length;
+
+  const transformed = metrics.filter(
+    (metric) => metric.status === "transformed"
+  ).length;
+
+  const unchanged = metrics.filter(
+    (metric) => metric.status === "unchanged"
+  ).length;
+
   const changedRate = rate(transformed, metrics.length);
 
   const size = aggregateSize(metrics);
@@ -81,6 +106,7 @@ export async function runEvaluate(ctx) {
   const semanticPassRate = verify?.semantic?.executed
     ? rate(verify.semantic.matched, verify.semantic.executed)
     : null;
+
   const idempotencyRate = rateOfCheck(verify, "idempotent");
   const determinismRate = rateOfCheck(verify, "deterministic");
 
@@ -91,25 +117,49 @@ export async function runEvaluate(ctx) {
     "minSemanticPassRate",
     semanticPassRate,
     thresholds.minSemanticPassRate,
-    ">=",
+    ">="
   );
-  addThreshold(checks, "minIdempotencyRate", idempotencyRate, thresholds.minIdempotencyRate, ">=");
-  addThreshold(checks, "minDeterminismRate", determinismRate, thresholds.minDeterminismRate, ">=");
-  addThreshold(checks, "minChangedRate", changedRate, thresholds.minChangedRate, ">=");
+  addThreshold(
+    checks,
+    "minIdempotencyRate",
+    idempotencyRate,
+    thresholds.minIdempotencyRate,
+    ">="
+  );
+  addThreshold(
+    checks,
+    "minDeterminismRate",
+    determinismRate,
+    thresholds.minDeterminismRate,
+    ">="
+  );
+  addThreshold(
+    checks,
+    "minChangedRate",
+    changedRate,
+    thresholds.minChangedRate,
+    ">="
+  );
   addThreshold(
     checks,
     "maxSizeDeltaPercent",
     size.deltaPercent,
     thresholds.maxSizeDeltaPercent,
-    "<=",
+    "<="
   );
-  addThreshold(checks, "maxP95TransformMs", timings.p95Ms, thresholds.maxP95TransformMs, "<=");
+  addThreshold(
+    checks,
+    "maxP95TransformMs",
+    timings.p95Ms,
+    thresholds.maxP95TransformMs,
+    "<="
+  );
   addThreshold(
     checks,
     "minResidueReductionRate",
     residue.reductionRate,
     thresholds.minResidueReductionRate,
-    ">=",
+    ">="
   );
 
   const thresholdSummary = {
@@ -133,10 +183,17 @@ export async function runEvaluate(ctx) {
     test: ctx.artifacts.test?.summary?.lanes ?? null,
     validate: ctx.artifacts.verify?.summary?.validations ?? null,
   };
+
   const laneTotals = { total: 0, passed: 0, failed: 0, skipped: 0, missing: 0 };
+
   for (const entry of Object.values(laneMatrix)) {
-    if (!entry) continue;
-    for (const key of Object.keys(laneTotals)) laneTotals[key] += entry[key] ?? 0;
+    if (!entry) {
+      continue;
+    }
+
+    for (const key of Object.keys(laneTotals)) {
+      laneTotals[key] += entry[key] ?? 0;
+    }
   }
 
   return {
@@ -175,6 +232,7 @@ function addThreshold(checks, id, actual, limit, comparator) {
       status: "skip",
       detail: "metric not available",
     });
+
     return;
   }
 
@@ -196,18 +254,25 @@ function aggregateSize(metrics) {
   for (const metric of metrics) {
     const before = metric.bytes.inputCompact;
     const after = metric.bytes.outputCompact;
-    if (before == null || after == null) continue;
+
+    if (before == null || after == null) {
+      continue;
+    }
+
     inputCompact += before;
     outputCompact += after;
     observed++;
   }
 
   const delta = outputCompact - inputCompact;
+
   return {
     inputCompact,
     outputCompact,
     delta,
-    deltaPercent: inputCompact ? roundNumber((delta / inputCompact) * 100, 2) : 0,
+    deltaPercent: inputCompact
+      ? roundNumber((delta / inputCompact) * 100, 2)
+      : 0,
     observed,
   };
 }
@@ -223,12 +288,13 @@ function aggregateTimings(metrics) {
   }
 
   const totalMs = durations.reduce((sum, value) => sum + value, 0);
+
   return {
     totalMs: roundNumber(totalMs, 3),
     meanMs: roundNumber(totalMs / durations.length, 3),
     medianMs: roundNumber(percentile(durations, 0.5), 3),
     p95Ms: roundNumber(percentile(durations, 0.95), 3),
-    maxMs: roundNumber(durations[durations.length - 1], 3),
+    maxMs: roundNumber(durations.at(-1), 3),
   };
 }
 
@@ -242,7 +308,11 @@ function aggregateFeatures(metrics) {
 
     for (const metric of metrics) {
       const entry = metric.features[key];
-      if (entry?.before == null || entry?.after == null) continue;
+
+      if (entry?.before == null || entry?.after == null) {
+        continue;
+      }
+
       before += entry.before;
       after += entry.after;
       observed++;
@@ -274,19 +344,29 @@ function aggregateResidue(features) {
     after,
     reduction: before - after,
     // 没有任何残留特征时视为 100% 消除，而不是“无数据”。
-    reductionRate: before > 0 ? roundRatio(Math.max(0, (before - after) / before)) : 1,
+    reductionRate:
+      before > 0 ? roundRatio(Math.max(0, (before - after) / before)) : 1,
   };
 }
 
 function rateOfCheck(verify, name) {
   const bucket = verify?.summary?.checksByName?.[name];
-  if (!bucket) return null;
+
+  if (!bucket) {
+    return null;
+  }
+
   const executed = bucket.pass + bucket.fail;
+
   return executed ? rate(bucket.pass, executed) : null;
 }
 
 function percentile(sorted, p) {
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
+  const index = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil(p * sorted.length) - 1)
+  );
+
   return sorted[index];
 }
 
@@ -303,7 +383,10 @@ function qualityScore({
   let totalWeight = 0;
 
   const take = (weight, ratio) => {
-    if (ratio == null || !Number.isFinite(ratio)) return;
+    if (ratio == null || !Number.isFinite(ratio)) {
+      return;
+    }
+
     weighted += weight * clamp01(ratio);
     totalWeight += weight;
   };
@@ -316,11 +399,13 @@ function qualityScore({
     10,
     sizeDeltaPercent <= 0
       ? 1
-      : 1 - sizeDeltaPercent / Math.max(thresholds.maxSizeDeltaPercent, 0.0001),
+      : 1 - sizeDeltaPercent / Math.max(thresholds.maxSizeDeltaPercent, 0.0001)
   );
   take(10, 1 - p95Ms / Math.max(thresholds.maxP95TransformMs, 1));
 
-  return totalWeight > 0 ? roundNumber((weighted / totalWeight) * 100, 2) : null;
+  return totalWeight > 0
+    ? roundNumber((weighted / totalWeight) * 100, 2)
+    : null;
 }
 
 function clamp01(value) {

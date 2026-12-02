@@ -1,7 +1,7 @@
 import vm from "node:vm";
 
-import { parseCode } from "../harness/static-analysis.js";
 import { truncate } from "../harness/stable.js";
+import { parseCode } from "../harness/static-analysis.js";
 
 /** 编译测试：输出不仅能解析，还应能通过 V8 的脚本编译。 */
 export const compilationLane = {
@@ -15,6 +15,7 @@ export const compilationLane = {
 
     for (const testCase of ctx.cases) {
       const outcome = await ctx.transforms.get(testCase);
+
       if (!outcome.ok) {
         findings.push({
           severity: "error",
@@ -26,10 +27,13 @@ export const compilationLane = {
       }
 
       const sourceType = testCase.options?.sourceType ?? "unambiguous";
+
       if (sourceType === "module") {
         const parsed = parseCode(outcome.output, { sourceType: "module" });
-        if (parsed.ok) parsedModules++;
-        else {
+
+        if (parsed.ok) {
+          parsedModules++;
+        } else {
           findings.push({
             severity: "error",
             code: "compile-module-error",
@@ -37,6 +41,7 @@ export const compilationLane = {
             message: parsed.error.message,
           });
         }
+
         continue;
       }
 

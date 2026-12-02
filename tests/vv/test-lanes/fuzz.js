@@ -17,7 +17,11 @@ export const fuzzLane = {
     let parseErrors = 0;
 
     for (const [index, code] of programs.entries()) {
-      const fresh = await ctx.transforms.fresh({ id: `fuzz/${index}`, code, options: {} }, code);
+      const fresh = await ctx.transforms.fresh(
+        { id: `fuzz/${index}`, code, options: {} },
+        code
+      );
+
       if (!fresh.ok) {
         transformErrors++;
         findings.push({
@@ -31,6 +35,7 @@ export const fuzzLane = {
       }
 
       const parsed = ctx.analyze(fresh.output, {});
+
       if (!parsed.parse.ok) {
         parseErrors++;
         findings.push({
@@ -38,12 +43,21 @@ export const fuzzLane = {
           code: "fuzz-parse-error",
           file: `fuzz/${index}`,
           message: parsed.parse.error.message,
-          evidence: { code: truncate(code, 1500), output: truncate(fresh.output, 1500) },
+          evidence: {
+            code: truncate(code, 1500),
+            output: truncate(fresh.output, 1500),
+          },
         });
         continue;
       }
 
-      const comparison = compareBehavior(ctx, code, fresh.output, `fuzz-${index}.js`);
+      const comparison = compareBehavior(
+        ctx,
+        code,
+        fresh.output,
+        `fuzz-${index}.js`
+      );
+
       if (comparison.comparable && comparison.matched) {
         matched++;
         continue;
@@ -64,7 +78,10 @@ export const fuzzLane = {
     }
 
     return {
-      status: mismatched > 0 || transformErrors > 0 || parseErrors > 0 ? "fail" : "pass",
+      status:
+        mismatched > 0 || transformErrors > 0 || parseErrors > 0
+          ? "fail"
+          : "pass",
       summary: {
         seed,
         programs: programs.length,

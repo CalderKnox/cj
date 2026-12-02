@@ -20,28 +20,39 @@ export const codeSmellLane = {
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
-      const code = fs.readFileSync(file, "utf8");
+      const code = fs.readFileSync(file, "utf-8");
       const lineCount = code.split(/\r?\n/).length;
 
       if (lineCount > config.hardFileLines) {
         addError(
           "oversized-file",
           `文件 ${lineCount} 行，超过硬上限 ${config.hardFileLines}`,
-          null,
+          null
         );
       } else if (lineCount > config.softFileLines) {
-        addWarn("long-file", `文件 ${lineCount} 行，超过建议上限 ${config.softFileLines}`, null);
+        addWarn(
+          "long-file",
+          `文件 ${lineCount} 行，超过建议上限 ${config.softFileLines}`,
+          null
+        );
       }
 
       const parsed = parseCode(code, { sourceType: "unambiguous" });
-      if (!parsed.ok) continue;
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       traverse(parsed.ast, {
         Function(path) {
-          const node = path.node;
+          const { node } = path;
           const line = node.loc?.start?.line ?? null;
           const name = node.id?.name ?? node.key?.name ?? "<anonymous>";
-          const length = node.loc ? node.loc.end.line - node.loc.start.line + 1 : 0;
+
+          const length = node.loc
+            ? node.loc.end.line - node.loc.start.line + 1
+            : 0;
+
           const params = node.params.length;
 
           if (length > config.hardFunctionLines) {
@@ -57,6 +68,7 @@ export const codeSmellLane = {
           }
 
           const nesting = maxNesting(node.body);
+
           if (nesting > config.hardNesting) {
             addError("deep-nesting", `${name} 嵌套深度 ${nesting}`, line);
           } else if (nesting > config.softNesting) {
@@ -78,14 +90,29 @@ export const codeSmellLane = {
       });
 
       function addError(codeName, message, line) {
-        findings.push({ severity: "error", code: codeName, file: relative, line, message });
+        findings.push({
+          severity: "error",
+          code: codeName,
+          file: relative,
+          line,
+          message,
+        });
       }
+
       function addWarn(codeName, message, line) {
-        findings.push({ severity: "warn", code: codeName, file: relative, line, message });
+        findings.push({
+          severity: "warn",
+          code: codeName,
+          file: relative,
+          line,
+          message,
+        });
       }
     }
 
-    const errors = findings.filter((entry) => entry.severity === "error").length;
+    const errors = findings.filter(
+      (entry) => entry.severity === "error"
+    ).length;
 
     return {
       status: errors > 0 ? "fail" : "pass",
@@ -101,13 +128,22 @@ export const codeSmellLane = {
 };
 
 function maxNesting(body) {
-  if (!body) return 0;
+  if (!body) {
+    return 0;
+  }
 
   function visit(current, depth) {
-    if (!current || typeof current !== "object") return depth;
-    if (Array.isArray(current))
+    if (!current || typeof current !== "object") {
+      return depth;
+    }
+
+    if (Array.isArray(current)) {
       return Math.max(depth, ...current.map((entry) => visit(entry, depth)));
-    if (!current.type || t.isFunction(current)) return depth;
+    }
+
+    if (!current.type || t.isFunction(current)) {
+      return depth;
+    }
 
     const nesting = [
       "IfStatement",
@@ -126,12 +162,16 @@ function maxNesting(body) {
 
     for (const key of t.VISITOR_KEYS[current.type] ?? []) {
       const value = current[key];
+
       if (Array.isArray(value)) {
-        for (const entry of value) maximum = Math.max(maximum, visit(entry, nextDepth));
+        for (const entry of value) {
+          maximum = Math.max(maximum, visit(entry, nextDepth));
+        }
       } else if (value) {
         maximum = Math.max(maximum, visit(value, nextDepth));
       }
     }
+
     return maximum;
   }
 

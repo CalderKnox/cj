@@ -58,7 +58,16 @@ Exit codes:
   2  usage, config or evidence error
 `;
 
-const COMMANDS = ["detect", "test", "verify", "evaluate", "confirm", "accept", "all"];
+const COMMANDS = new Set([
+  "detect",
+  "test",
+  "verify",
+  "evaluate",
+  "confirm",
+  "accept",
+  "all",
+]);
+
 const VALUE_FLAGS = new Set([
   "--corpus",
   "--config",
@@ -98,29 +107,36 @@ export function parseVvArgs(argv) {
 
     switch (arg) {
       case "-h":
-      case "--help":
+      case "--help": {
         return { help: true };
+      }
 
-      case "--json":
+      case "--json": {
         parsed.json = true;
         break;
-      case "--force":
+      }
+      case "--force": {
         parsed.force = true;
         break;
-      case "--update-baseline":
+      }
+      case "--update-baseline": {
         parsed.updateBaseline = true;
         break;
-      case "--no-baseline":
+      }
+      case "--no-baseline": {
         parsed.noBaseline = true;
         break;
-      case "--strict":
+      }
+      case "--strict": {
         parsed.strict = true;
         break;
-      case "--no-strict":
+      }
+      case "--no-strict": {
         parsed.strict = false;
         break;
+      }
 
-      default:
+      default: {
         if (VALUE_FLAGS.has(arg)) {
           const value = argv[++index];
           if (value === undefined || value.startsWith("--")) {
@@ -131,65 +147,97 @@ export function parseVvArgs(argv) {
         }
 
         if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
-        if (parsed.command !== null) throw new Error(`Unexpected argument: ${arg}`);
-        if (!COMMANDS.includes(arg)) throw new Error(`Unknown command: ${arg}`);
+        if (parsed.command !== null)
+          throw new Error(`Unexpected argument: ${arg}`);
+        if (!COMMANDS.has(arg)) {
+          throw new Error(`Unknown command: ${arg}`);
+        }
         parsed.command = arg;
+      }
     }
   }
 
-  if (parsed.command === null) throw new Error("Missing command");
+  if (parsed.command === null) {
+    throw new Error("Missing command");
+  }
 
   return parsed;
 }
 
 function applyValueFlag(parsed, flag, value) {
   switch (flag) {
-    case "--corpus":
+    case "--corpus": {
       parsed.corpus = value;
       break;
-    case "--config":
+    }
+
+    case "--config": {
       parsed.config = value;
       break;
-    case "--out":
+    }
+
+    case "--out": {
       parsed.out = value;
       break;
-    case "--only":
+    }
+
+    case "--only": {
       parsed.only = value
         .split(",")
         .map((id) => id.trim())
         .filter(Boolean);
-      if (parsed.only.length === 0) throw new Error("--only requires at least one case id");
+
+      if (parsed.only.length === 0) {
+        throw new Error("--only requires at least one case id");
+      }
       break;
+    }
+
     case "--skip": {
       const stages = value
         .split(",")
         .map((stage) => stage.trim())
         .filter(Boolean);
+
       for (const stage of stages) {
-        if (!STAGE_ORDER.includes(stage)) throw new Error(`Unknown stage in --skip: ${stage}`);
+        if (!STAGE_ORDER.includes(stage)) {
+          throw new Error(`Unknown stage in --skip: ${stage}`);
+        }
       }
+
       parsed.skip = stages;
       break;
     }
+
     case "--timeout": {
       const timeout = Number(value);
+
       if (!Number.isInteger(timeout) || timeout <= 0) {
         throw new Error("--timeout requires a positive integer");
       }
+
       parsed.timeout = timeout;
       break;
     }
-    case "--baseline":
+
+    case "--baseline": {
       parsed.baseline = value;
       break;
-    case "--approver":
+    }
+
+    case "--approver": {
       parsed.approver = value;
       break;
-    case "--note":
+    }
+
+    case "--note": {
       parsed.note = value;
       break;
-    default:
+    }
+
+    default: {
       break;
+    }
   }
 }
 
@@ -207,42 +255,61 @@ export async function runVvCli(argv, io = {}, deps = {}) {
   const deobfuscate = deps.deobfuscateAsync ?? deobfuscateAsync;
 
   let parsed;
+
   try {
     parsed = parseVvArgs(argv);
   } catch (error) {
     stderr.write(`cj-vv: ${error.message}\n\n${HELP}`);
+
     return 2;
   }
 
   if (parsed.help) {
     stdout.write(HELP);
+
     return 0;
   }
 
   let loaded;
+
   try {
     loaded = loadConfig({ file: parsed.config, cwd });
   } catch (error) {
     stderr.write(`cj-vv: ${error.message}\n`);
+
     return 2;
   }
 
   const { config } = loaded;
-  if (parsed.strict != null) config.strict = parsed.strict;
-  if (parsed.timeout != null) config.execute.timeoutMs = parsed.timeout;
-  if (parsed.baseline != null) config.detect.baseline.path = parsed.baseline;
-  if (parsed.noBaseline) config.detect.baseline.enabled = false;
+
+  if (parsed.strict != null) {
+    config.strict = parsed.strict;
+  }
+
+  if (parsed.timeout != null) {
+    config.execute.timeoutMs = parsed.timeout;
+  }
+
+  if (parsed.baseline != null) {
+    config.detect.baseline.path = parsed.baseline;
+  }
+
+  if (parsed.noBaseline) {
+    config.detect.baseline.enabled = false;
+  }
 
   try {
     validateConfig(config);
   } catch (error) {
     stderr.write(`cj-vv: invalid config: ${error.message}\n`);
+
     return 2;
   }
 
   const configHash = hashJson(config);
 
   let corpus;
+
   try {
     corpus = await (deps.loadCorpus ?? loadCorpus)({
       file: parsed.corpus,
@@ -252,6 +319,7 @@ export async function runVvCli(argv, io = {}, deps = {}) {
     });
   } catch (error) {
     stderr.write(`cj-vv: ${error.message}\n`);
+
     return 2;
   }
 
@@ -277,6 +345,7 @@ export async function runVvCli(argv, io = {}, deps = {}) {
       : [parsed.command];
 
   let outDir;
+
   try {
     outDir = parsed.out
       ? path.resolve(cwd, parsed.out)
@@ -284,10 +353,12 @@ export async function runVvCli(argv, io = {}, deps = {}) {
     assertWritableOut(outDir, parsed.force);
   } catch (error) {
     stderr.write(`cj-vv: ${error.message}\n`);
+
     return 2;
   }
 
   const environment = deps.environment ?? collectEnvironment({ cwd });
+
   const manifest = buildManifest({
     command: parsed.command,
     stages,
@@ -305,7 +376,12 @@ export async function runVvCli(argv, io = {}, deps = {}) {
     },
   });
 
-  const writer = createEvidenceWriter({ outDir, configHash, corpusHash: corpus.corpusHash });
+  const writer = createEvidenceWriter({
+    outDir,
+    configHash,
+    corpusHash: corpus.corpusHash,
+  });
+
   writer.writeManifest(manifest);
 
   const ctx = createContext({
@@ -328,17 +404,25 @@ export async function runVvCli(argv, io = {}, deps = {}) {
   });
 
   let results;
+
   try {
     results = await runStages(ctx, stages);
   } catch (error) {
     stderr.write(`cj-vv: ${error?.message ?? error}\n`);
+
     return 2;
   }
 
-  const markdown = renderMarkdown({ manifest: ctx.manifest, artifacts: ctx.artifacts, outDir });
+  const markdown = renderMarkdown({
+    manifest: ctx.manifest,
+    artifacts: ctx.artifacts,
+    outDir,
+  });
+
   writer.writeSummary(markdown);
 
   const acceptance = ctx.artifacts.accept ?? null;
+
   const exitCode = acceptance
     ? acceptance.status === "pass"
       ? 0
@@ -375,31 +459,39 @@ async function runAgainstExistingEvidence({
   stdout,
   stderr,
 }) {
-  const evidenceDir = parsed.out ? path.resolve(cwd, parsed.out) : findLatestReportDir(cwd);
+  const evidenceDir = parsed.out
+    ? path.resolve(cwd, parsed.out)
+    : findLatestReportDir(cwd);
 
   if (!evidenceDir) {
     stderr.write(
-      "cj-vv: no evidence run found. Run `node tools/vv/cli.js all` first, or pass --out <dir>.\n",
+      "cj-vv: no evidence run found. Run `node tools/vv/cli.js all` first, or pass --out <dir>.\n"
     );
+
     return 2;
   }
+
   if (!fs.existsSync(evidenceDir)) {
     stderr.write(`cj-vv: evidence directory not found: ${evidenceDir}\n`);
+
     return 2;
   }
 
   let artifacts;
   let manifest;
+
   try {
     artifacts = loadArtifacts(evidenceDir);
     manifest = loadManifest(evidenceDir);
   } catch (error) {
     stderr.write(`cj-vv: ${error.message}\n`);
+
     return 2;
   }
 
   if (!manifest) {
     stderr.write(`cj-vv: run-manifest.json missing in ${evidenceDir}\n`);
+
     return 2;
   }
 
@@ -424,17 +516,21 @@ async function runAgainstExistingEvidence({
   });
 
   let result;
+
   try {
     result = await runStage(command, ctx);
   } catch (error) {
     stderr.write(`cj-vv: ${error?.message ?? error}\n`);
+
     return 2;
   }
 
   const exitCode = result.status === "pass" ? 0 : 1;
 
   if (parsed.json) {
-    stdout.write(`${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`);
+    stdout.write(
+      `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
+    );
   } else {
     stdout.write(renderStandaloneSummary(command, result, evidenceDir));
     stdout.write("\n");
@@ -462,7 +558,7 @@ function writeOutput({
           status: artifacts[stage].status,
           durationMs: artifacts[stage].durationMs,
         },
-      ]),
+      ])
     );
 
     stdout.write(
@@ -479,9 +575,10 @@ function writeOutput({
           criteria: acceptance?.criteria ?? null,
         },
         null,
-        2,
-      )}\n`,
+        2
+      )}\n`
     );
+
     return;
   }
 
@@ -495,33 +592,42 @@ function renderStandaloneSummary(command, result, evidenceDir) {
 
   if (command === "accept") {
     lines.push(`Verdict: ${result.verdict}`);
+
     for (const criterion of result.criteria ?? []) {
-      if (criterion.status === "pass") continue;
+      if (criterion.status === "pass") {
+        continue;
+      }
+
       lines.push(`  ${criterion.status.toUpperCase()} ${criterion.id}`);
     }
   } else {
     lines.push(
       `Checks: ${result.summary?.checks?.passed ?? 0}/${result.summary?.checks?.total ?? 0} passed`,
-    );
-    lines.push(
       `Requirements: ${result.summary?.requirements?.passed ?? 0}/${result.summary?.requirements?.total ?? 0} passed`,
+      `Replay: ${result.summary?.replay?.matched ?? 0}/${result.summary?.replay?.total ?? 0} matched`
     );
-    lines.push(
-      `Replay: ${result.summary?.replay?.matched ?? 0}/${result.summary?.replay?.total ?? 0} matched`,
-    );
+
     for (const check of result.checks ?? []) {
-      if (check.status === "pass") continue;
+      if (check.status === "pass") {
+        continue;
+      }
+
       lines.push(`  ${check.status.toUpperCase()} ${check.name}`);
     }
   }
 
   lines.push(`Evidence: ${evidenceDir}`);
+
   return lines.join("\n");
 }
 
 function assertWritableOut(outDir, force) {
-  if (!fs.existsSync(outDir)) return;
+  if (!fs.existsSync(outDir)) {
+    return;
+  }
+
   const entries = fs.readdirSync(outDir);
+
   if (entries.length > 0 && !force) {
     throw new Error(`Evidence directory is not empty: ${outDir} (use --force)`);
   }

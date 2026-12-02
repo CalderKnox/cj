@@ -38,9 +38,11 @@ export function collectGit(cwd) {
   if (inside.error) {
     return unavailable("git-command-unavailable");
   }
+
   if (inside.status !== 0) {
     return unavailable("not-a-git-repository");
   }
+
   if (inside.stdout.trim() !== "true") {
     return unavailable("not-a-git-work-tree");
   }
@@ -65,7 +67,7 @@ function unavailable(reason) {
 function spawnGit(cwd, args) {
   return spawnSync("git", args, {
     cwd,
-    encoding: "utf8",
+    encoding: "utf-8",
     timeout: 5000,
     maxBuffer: 1024 * 1024,
   });
@@ -73,19 +75,30 @@ function spawnGit(cwd, args) {
 
 function git(cwd, args) {
   const result = spawnGit(cwd, args);
-  if (result.error || result.status !== 0) return null;
+
+  if (result.error || result.status !== 0) {
+    return null;
+  }
+
   return result.stdout.trim();
 }
 
 function readPackageJson(cwd) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
   } catch {
     return null;
   }
 }
 
 function versionOf(packageJson, name) {
-  if (!packageJson) return null;
-  return packageJson.devDependencies?.[name] ?? packageJson.dependencies?.[name] ?? null;
+  if (!packageJson) {
+    return null;
+  }
+
+  return (
+    packageJson.devDependencies?.[name] ??
+    packageJson.dependencies?.[name] ??
+    null
+  );
 }

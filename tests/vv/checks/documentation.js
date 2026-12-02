@@ -28,19 +28,31 @@ export const documentationLane = {
       }
     }
 
-    const markdownFiles = listFiles(ctx.cwd, config.roots, { extensions: [".md"] });
+    const markdownFiles = listFiles(ctx.cwd, config.roots, {
+      extensions: [".md"],
+    });
+
     let links = 0;
     let brokenLinks = 0;
 
     for (const file of markdownFiles) {
       const relative = rel(ctx.cwd, file);
-      const content = fs.readFileSync(file, "utf8");
+      const content = fs.readFileSync(file, "utf-8");
+
       for (const link of collectLinks(content)) {
         links++;
         const target = normalizeLink(link);
-        if (!target) continue;
+
+        if (!target) {
+          continue;
+        }
+
         const resolved = path.resolve(path.dirname(file), target);
-        if (fs.existsSync(resolved)) continue;
+
+        if (fs.existsSync(resolved)) {
+          continue;
+        }
+
         brokenLinks++;
         findings.push({
           severity: "error",
@@ -57,22 +69,30 @@ export const documentationLane = {
 
     for (const file of jsFiles) {
       const relative = rel(ctx.cwd, file);
-      const parsed = parseCode(fs.readFileSync(file, "utf8"), {
+
+      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
         attachComment: true,
       });
-      if (!parsed.ok) continue;
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       traverse(parsed.ast, {
         ExportNamedDeclaration(path) {
-          const declaration = path.node.declaration;
+          const { declaration } = path.node;
+
           if (
             !declaration ||
-            (declaration.type !== "FunctionDeclaration" && declaration.type !== "ClassDeclaration")
+            (declaration.type !== "FunctionDeclaration" &&
+              declaration.type !== "ClassDeclaration")
           ) {
             return;
           }
+
           exportedFunctions++;
+
           if (!hasJsDoc(declaration) && !hasJsDoc(path.node)) {
             missingJsdoc++;
             findings.push({
@@ -85,14 +105,17 @@ export const documentationLane = {
           }
         },
         ExportDefaultDeclaration(path) {
-          const declaration = path.node.declaration;
+          const { declaration } = path.node;
+
           if (
             declaration.type !== "FunctionDeclaration" &&
             declaration.type !== "ClassDeclaration"
           ) {
             return;
           }
+
           exportedFunctions++;
+
           if (!hasJsDoc(declaration) && !hasJsDoc(path.node)) {
             missingJsdoc++;
             findings.push({
@@ -107,7 +130,9 @@ export const documentationLane = {
       });
     }
 
-    const errors = findings.filter((entry) => entry.severity === "error").length;
+    const errors = findings.filter(
+      (entry) => entry.severity === "error"
+    ).length;
 
     return {
       status: errors > 0 ? "fail" : "pass",
@@ -134,24 +159,42 @@ function collectLinks(content) {
       inFence = !inFence;
       continue;
     }
-    if (inFence) continue;
+
+    if (inFence) {
+      continue;
+    }
 
     const pattern = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
     let match;
-    while ((match = pattern.exec(line)) !== null) links.push(match[1]);
+
+    while ((match = pattern.exec(line)) !== null) {
+      links.push(match[1]);
+    }
   }
 
   return links;
 }
 
 function normalizeLink(link) {
-  if (!link || link.startsWith("#")) return null;
-  if (/^(https?:|mailto:|tel:)/i.test(link)) return null;
-  if (link.startsWith("<")) return null;
+  if (!link || link.startsWith("#")) {
+    return null;
+  }
+
+  if (/^(https?:|mailto:|tel:)/i.test(link)) {
+    return null;
+  }
+
+  if (link.startsWith("<")) {
+    return null;
+  }
+
   const withoutAnchor = link.split("#")[0].split("?")[0];
+
   return withoutAnchor || null;
 }
 
 function hasJsDoc(node) {
-  return (node.leadingComments ?? []).some((comment) => comment.value.trim().startsWith("*"));
+  return (node.leadingComments ?? []).some((comment) =>
+    comment.value.trim().startsWith("*")
+  );
 }

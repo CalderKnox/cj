@@ -33,24 +33,30 @@ export const formalLane = {
       const bitB = BitVec.const("y", 32);
       const bitC = BitVec.const("z", 32);
 
-      laws.push(await prove("int.add-sub", Solver, Not(intA.add(intB).sub(intB).eq(intA))));
-      laws.push(await prove("int.mul-two", Solver, Not(intA.mul(2).eq(intA.add(intA)))));
       laws.push(
+        await prove(
+          "int.add-sub",
+          Solver,
+          Not(intA.add(intB).sub(intB).eq(intA))
+        ),
+        await prove("int.mul-two", Solver, Not(intA.mul(2).eq(intA.add(intA)))),
         await prove(
           "bool.demorgan-and",
           Solver,
-          Not(Not(And(boolP, boolQ)).eq(Or(Not(boolP), Not(boolQ)))),
+          Not(Not(And(boolP, boolQ)).eq(Or(Not(boolP), Not(boolQ))))
         ),
-      );
-      laws.push(
         await prove(
           "bool.demorgan-or",
           Solver,
-          Not(Not(Or(boolP, boolQ)).eq(And(Not(boolP), Not(boolQ)))),
-        ),
+          Not(Not(Or(boolP, boolQ)).eq(And(Not(boolP), Not(boolQ))))
+        )
       );
-      laws.push(await prove("bitvec.xor-self", Solver, Not(bitA.xor(bitB).xor(bitB).eq(bitA))));
       laws.push(
+        await prove(
+          "bitvec.xor-self",
+          Solver,
+          Not(bitA.xor(bitB).xor(bitB).eq(bitA))
+        ),
         await prove(
           "bitvec.and-or-distribute",
           Solver,
@@ -58,9 +64,9 @@ export const formalLane = {
             bitA
               .and(bitB)
               .or(bitA.and(bitC))
-              .eq(bitA.and(bitB.or(bitC))),
-          ),
-        ),
+              .eq(bitA.and(bitB.or(bitC)))
+          )
+        )
       );
     } catch (error) {
       findings.push({
@@ -70,11 +76,12 @@ export const formalLane = {
       });
     } finally {
       if (api) {
-        await killThreads(api.em).catch(() => undefined);
+        await killThreads(api.em).catch(() => {});
       }
     }
 
     const failedLaws = laws.filter((law) => law.status !== "pass");
+
     for (const law of failedLaws) {
       findings.push({
         severity: "error",
@@ -85,7 +92,11 @@ export const formalLane = {
     }
 
     const spotChecks = runSpotChecks();
-    const failedSpotChecks = spotChecks.filter((entry) => entry.status !== "pass");
+
+    const failedSpotChecks = spotChecks.filter(
+      (entry) => entry.status !== "pass"
+    );
+
     for (const entry of failedSpotChecks) {
       findings.push({
         severity: "error",
@@ -101,7 +112,8 @@ export const formalLane = {
         laws: laws.length,
         proved: laws.filter((law) => law.status === "pass").length,
         spotChecks: spotChecks.length,
-        spotChecksPassed: spotChecks.filter((entry) => entry.status === "pass").length,
+        spotChecksPassed: spotChecks.filter((entry) => entry.status === "pass")
+          .length,
       },
       checks: [...laws, ...spotChecks],
       findings,
@@ -113,17 +125,23 @@ async function prove(id, Solver, negatedFormula) {
   const solver = new Solver();
   solver.add(negatedFormula);
   const result = await solver.check();
-  return { id, kind: "law", result, status: result === "unsat" ? "pass" : "fail" };
+
+  return {
+    id,
+    kind: "law",
+    result,
+    status: result === "unsat" ? "pass" : "fail",
+  };
 }
 
 const PAIRS = [
   [0, 0],
   [1, 2],
   [-1, 5],
-  [12345, 6789],
-  [-98765, 12345],
-  [2147483647, 1],
-  [-2147483648, -1],
+  [12_345, 6789],
+  [-98_765, 12_345],
+  [2_147_483_647, 1],
+  [-2_147_483_648, -1],
   [255, 170],
 ];
 

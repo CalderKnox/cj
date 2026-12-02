@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
@@ -24,15 +24,28 @@ export const duplicateLane = {
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
-      const parsed = parseCode(fs.readFileSync(file, "utf8"), { sourceType: "unambiguous" });
-      if (!parsed.ok) continue;
+
+      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
+        sourceType: "unambiguous",
+      });
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       traverse(parsed.ast, {
         Function(path) {
-          const body = path.node.body;
-          if (!body) return;
+          const { body } = path.node;
+
+          if (!body) {
+            return;
+          }
+
           const size = nodeSize(body);
-          if (size < config.minNodes) return;
+
+          if (size < config.minNodes) {
+            return;
+          }
 
           entries.push({
             file: relative,
@@ -46,14 +59,20 @@ export const duplicateLane = {
     }
 
     const groups = new Map();
+
     for (const entry of entries) {
-      if (!groups.has(entry.hash)) groups.set(entry.hash, []);
+      if (!groups.has(entry.hash)) {
+        groups.set(entry.hash, []);
+      }
+
       groups.get(entry.hash).push(entry);
     }
 
     const duplicates = [...groups.values()]
       .filter((group) => group.length > 1)
-      .map((group) => group.sort((left, right) => left.file.localeCompare(right.file)))
+      .map((group) =>
+        group.sort((left, right) => left.file.localeCompare(right.file))
+      )
       .sort((left, right) => right[0].size - left[0].size);
 
     return {
@@ -89,24 +108,48 @@ function functionName(node) {
 }
 
 function nodeSize(node) {
-  if (Array.isArray(node)) return node.reduce((sum, entry) => sum + nodeSize(entry), 0);
-  if (!node || typeof node !== "object" || !node.type) return 0;
+  if (Array.isArray(node)) {
+    return node.reduce((sum, entry) => sum + nodeSize(entry), 0);
+  }
+
+  if (!node || typeof node !== "object" || !node.type) {
+    return 0;
+  }
+
   let size = 1;
+
   for (const key of t.VISITOR_KEYS[node.type] ?? []) {
     const value = node[key];
-    if (Array.isArray(value)) size += nodeSize(value);
-    else if (value) size += nodeSize(value);
+
+    if (Array.isArray(value)) {
+      size += nodeSize(value);
+    } else if (value) {
+      size += nodeSize(value);
+    }
   }
+
   return size;
 }
 
 function fingerprint(node) {
-  if (Array.isArray(node)) return `[${node.map(fingerprint).join(",")}]`;
-  if (!node || typeof node !== "object" || !node.type) return "";
-  if (node.type === "Identifier") return "Id";
-  if (node.type.endsWith("Literal")) return "Lit";
+  if (Array.isArray(node)) {
+    return `[${node.map(fingerprint).join(",")}]`;
+  }
+
+  if (!node || typeof node !== "object" || !node.type) {
+    return "";
+  }
+
+  if (node.type === "Identifier") {
+    return "Id";
+  }
+
+  if (node.type.endsWith("Literal")) {
+    return "Lit";
+  }
 
   const fields = [];
+
   for (const key of [
     "operator",
     "kind",
@@ -120,12 +163,20 @@ function fingerprint(node) {
     "shorthand",
     "static",
   ]) {
-    if (key in node) fields.push(`${key}:${String(node[key])}`);
+    if (key in node) {
+      fields.push(`${key}:${String(node[key])}`);
+    }
   }
+
   for (const key of t.VISITOR_KEYS[node.type] ?? []) {
     const value = node[key];
-    if (Array.isArray(value)) fields.push(`${key}:${fingerprint(value)}`);
-    else if (value) fields.push(`${key}:${fingerprint(value)}`);
+
+    if (Array.isArray(value)) {
+      fields.push(`${key}:${fingerprint(value)}`);
+    } else if (value) {
+      fields.push(`${key}:${fingerprint(value)}`);
+    }
   }
+
   return `${node.type}(${fields.join(";")})`;
 }

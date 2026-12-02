@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CHECK_LANES } from "../checks/index.js";
-import { RESIDUE_KEYS, RISK_KEYS } from "../harness/static-analysis.js";
 import { stableStringify } from "../harness/stable.js";
+import { RESIDUE_KEYS, RISK_KEYS } from "../harness/static-analysis.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
 import { finding as makeFinding, roundNumber } from "./helpers.js";
 
@@ -24,9 +24,11 @@ export async function runDetect(ctx) {
   const config = ctx.config.detect;
   const failOnWarnings = Boolean(ctx.config.strict && config.failOnWarnings);
   const baselinePath = path.resolve(ctx.cwd, config.baseline.path);
+
   const baselineState = config.baseline.enabled
     ? readBaseline(baselinePath)
     : { status: "disabled", value: null };
+
   const baseline = baselineState.value;
   const baselineCompatible = baseline?.configHash === ctx.configHash;
   const baselineFound = baseline != null;
@@ -42,7 +44,7 @@ export async function runDetect(ctx) {
           code: "baseline-missing",
           severity: "info",
           message: `No baseline file at ${config.baseline.path}; drift detection is inactive`,
-        }),
+        })
       );
     } else if (baselineState.status === "invalid") {
       findings.push(
@@ -51,7 +53,7 @@ export async function runDetect(ctx) {
           code: "baseline-invalid",
           severity: "error",
           message: `Baseline at ${config.baseline.path} is not a valid baseline document`,
-        }),
+        })
       );
     } else if (!baselineCompatible) {
       findings.push(
@@ -60,7 +62,7 @@ export async function runDetect(ctx) {
           code: "baseline-stale-config",
           severity: "info",
           message: "Baseline was generated with a different config",
-        }),
+        })
       );
     }
   }
@@ -68,14 +70,26 @@ export async function runDetect(ctx) {
   for (const testCase of ctx.cases) {
     const outcome = await ctx.transforms.get(testCase);
     const input = ctx.analyze(testCase.code, testCase.options);
-    const output = outcome.ok ? ctx.analyze(outcome.output, testCase.options) : null;
+
+    const output = outcome.ok
+      ? ctx.analyze(outcome.output, testCase.options)
+      : null;
+
     const caseFindings = [];
+
     const add = (code, severity, message, evidence) => {
-      caseFindings.push(makeFinding({ caseId: testCase.id, code, severity, message, evidence }));
+      caseFindings.push(
+        makeFinding({ caseId: testCase.id, code, severity, message, evidence })
+      );
     };
 
     if (!outcome.ok) {
-      add("transform-error", "error", `Transform failed: ${outcome.error.message}`, outcome.error);
+      add(
+        "transform-error",
+        "error",
+        `Transform failed: ${outcome.error.message}`,
+        outcome.error
+      );
     }
 
     if (!input.parse.ok) {
@@ -83,12 +97,17 @@ export async function runDetect(ctx) {
         "input-unparseable",
         "info",
         "Input cannot be parsed for static analysis",
-        input.parse.error,
+        input.parse.error
       );
     }
 
     if (outcome.ok && input.parse.ok && !output.parse.ok) {
-      add("parse-error", "error", "Transform output does not parse", output.parse.error);
+      add(
+        "parse-error",
+        "error",
+        "Transform output does not parse",
+        output.parse.error
+      );
     }
 
     if (outcome.ok && output?.parse.ok) {
@@ -121,7 +140,10 @@ export async function runDetect(ctx) {
   }
 
   const severity = countSeverity(findings);
-  const driftCount = findings.filter((entry) => entry.code === "output-drift").length;
+
+  const driftCount = findings.filter(
+    (entry) => entry.code === "output-drift"
+  ).length;
 
   const checkRun =
     ctx.config.check?.enabled === false
@@ -143,13 +165,15 @@ export async function runDetect(ctx) {
             inputCompactBytes: testCase.bytes.inputCompact,
             outputCompactBytes: testCase.bytes.outputCompact,
           },
-        ]),
+        ])
       ),
     });
   }
 
   const status =
-    severity.error > 0 || (failOnWarnings && severity.warn > 0) || laneHasFailures(checkRun.summary)
+    severity.error > 0 ||
+    (failOnWarnings && severity.warn > 0) ||
+    laneHasFailures(checkRun.summary)
       ? "fail"
       : "pass";
 
@@ -185,6 +209,7 @@ export async function runDetect(ctx) {
 function checkDirectives(add, input, output) {
   const before = stableStringify(input.directives);
   const after = stableStringify(output.directives);
+
   if (before !== after) {
     add("directive-drift", "error", "Directive prologue structure changed", {
       before: input.directives,
@@ -197,31 +222,51 @@ function checkRisks(add, input, output) {
   for (const key of RISK_KEYS) {
     const before = input.risks[key];
     const after = output.risks[key];
+
     if (after > before) {
-      add("risky-construct-drift", "error", `Output introduces ${key} (${before} -> ${after})`, {
-        construct: key,
-        before,
-        after,
-      });
+      add(
+        "risky-construct-drift",
+        "error",
+        `Output introduces ${key} (${before} -> ${after})`,
+        {
+          construct: key,
+          before,
+          after,
+        }
+      );
     }
   }
 }
 
 function checkTaint(add, input, output) {
-  const newlyTainted = output.taint.tainted.filter((name) => !input.taint.tainted.includes(name));
+  const newlyTainted = output.taint.tainted.filter(
+    (name) => !input.taint.tainted.includes(name)
+  );
+
   if (newlyTainted.length > 0) {
-    add("global-taint-drift", "error", "Output introduces new global write / taint targets", {
-      names: newlyTainted,
-    });
+    add(
+      "global-taint-drift",
+      "error",
+      "Output introduces new global write / taint targets",
+      {
+        names: newlyTainted,
+      }
+    );
   }
 
   const newlyPrototypeTainted = output.taint.prototypeTainted.filter(
-    (name) => !input.taint.prototypeTainted.includes(name),
+    (name) => !input.taint.prototypeTainted.includes(name)
   );
+
   if (newlyPrototypeTainted.length > 0) {
-    add("prototype-taint-drift", "error", "Output introduces prototype mutation", {
-      names: newlyPrototypeTainted,
-    });
+    add(
+      "prototype-taint-drift",
+      "error",
+      "Output introduces prototype mutation",
+      {
+        names: newlyPrototypeTainted,
+      }
+    );
   }
 
   if (output.taint.hasDirectEval && !input.taint.hasDirectEval) {
@@ -230,18 +275,29 @@ function checkTaint(add, input, output) {
 }
 
 function checkGrowth(add, input, output, maxGrowthPercent) {
-  if (input.compactBytes == null || output.compactBytes == null) return;
-  if (input.compactBytes === 0) return;
+  if (input.compactBytes == null || output.compactBytes == null) {
+    return;
+  }
 
-  const growthPercent = ((output.compactBytes - input.compactBytes) / input.compactBytes) * 100;
+  if (input.compactBytes === 0) {
+    return;
+  }
+
+  const growthPercent =
+    ((output.compactBytes - input.compactBytes) / input.compactBytes) * 100;
 
   if (growthPercent > maxGrowthPercent) {
-    add("output-growth", "warn", `Compact output grew by ${roundNumber(growthPercent)}%`, {
-      inputCompactBytes: input.compactBytes,
-      outputCompactBytes: output.compactBytes,
-      growthPercent: roundNumber(growthPercent),
-      limitPercent: maxGrowthPercent,
-    });
+    add(
+      "output-growth",
+      "warn",
+      `Compact output grew by ${roundNumber(growthPercent)}%`,
+      {
+        inputCompactBytes: input.compactBytes,
+        outputCompactBytes: output.compactBytes,
+        growthPercent: roundNumber(growthPercent),
+        limitPercent: maxGrowthPercent,
+      }
+    );
   }
 }
 
@@ -251,11 +307,16 @@ function checkResidue(add, input, output) {
     const after = output.features[key];
 
     if (after > before) {
-      add("feature-increase", "warn", `Output increases ${key} (${before} -> ${after})`, {
-        feature: key,
-        before,
-        after,
-      });
+      add(
+        "feature-increase",
+        "warn",
+        `Output increases ${key} (${before} -> ${after})`,
+        {
+          feature: key,
+          before,
+          after,
+        }
+      );
       continue;
     }
 
@@ -271,13 +332,20 @@ function checkResidue(add, input, output) {
 
 function checkBaseline(add, { baseline, testCase, input, outcome }) {
   const entry = baseline.cases?.[testCase.id];
+
   if (!entry) {
     add("baseline-new-case", "info", "Case is not present in the baseline");
+
     return;
   }
 
   if (entry.inputHash !== input.hash) {
-    add("baseline-input-drift", "info", "Corpus input changed since the baseline");
+    add(
+      "baseline-input-drift",
+      "info",
+      "Corpus input changed since the baseline"
+    );
+
     return;
   }
 
@@ -290,22 +358,35 @@ function checkBaseline(add, { baseline, testCase, input, outcome }) {
 }
 
 function caseStatus(findings) {
-  if (findings.some((entry) => entry.severity === "error")) return "fail";
-  if (findings.some((entry) => entry.severity === "warn")) return "warn";
+  if (findings.some((entry) => entry.severity === "error")) {
+    return "fail";
+  }
+
+  if (findings.some((entry) => entry.severity === "warn")) {
+    return "warn";
+  }
+
   return "pass";
 }
 
 function countSeverity(findings) {
   const counts = { error: 0, warn: 0, info: 0 };
-  for (const entry of findings) counts[entry.severity]++;
+
+  for (const entry of findings) {
+    counts[entry.severity]++;
+  }
+
   return counts;
 }
 
 function readBaseline(file) {
-  if (!fs.existsSync(file)) return { status: "missing", value: null };
+  if (!fs.existsSync(file)) {
+    return { status: "missing", value: null };
+  }
 
   try {
-    const value = JSON.parse(fs.readFileSync(file, "utf8"));
+    const value = JSON.parse(fs.readFileSync(file, "utf-8"));
+
     if (
       !value ||
       typeof value !== "object" ||
@@ -314,6 +395,7 @@ function readBaseline(file) {
     ) {
       return { status: "invalid", value: null };
     }
+
     return { status: "ok", value };
   } catch {
     return { status: "invalid", value: null };
@@ -323,6 +405,10 @@ function readBaseline(file) {
 function writeBaseline(file, baseline) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(baseline, null, 2)}\n`, "utf8");
+  fs.writeFileSync(
+    temporary,
+    `${JSON.stringify(baseline, null, 2)}\n`,
+    "utf-8"
+  );
   fs.renameSync(temporary, file);
 }

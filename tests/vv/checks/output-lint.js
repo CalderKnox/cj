@@ -41,9 +41,14 @@ export const outputLintLane = {
   category: "check",
   async run(ctx) {
     const started = performance.now();
-    const timeoutMs = ctx.config?.check?.lint?.timeoutMs ?? 60000;
-    const residueLimit = normalizeResidueLimit(ctx.config?.check?.outputLint?.residueLimit);
+    const timeoutMs = ctx.config?.check?.lint?.timeoutMs ?? 60_000;
+
+    const residueLimit = normalizeResidueLimit(
+      ctx.config?.check?.outputLint?.residueLimit
+    );
+
     const version = resolveLintVersion(ctx, timeoutMs);
+
     const evidence = {
       tool: "oxlint",
       version,
@@ -54,6 +59,7 @@ export const outputLintLane = {
       allowedRules: [...RESIDUE_RULES],
       residueLimit,
     };
+
     const workspace = createLintWorkspace();
 
     try {
@@ -104,7 +110,7 @@ export const outputLintLane = {
               message: truncate(
                 `${outputRun.stdout}\n${outputRun.stderr}`.trim() ||
                   "oxlint produced no usable JSON report for transform outputs",
-                4000,
+                4000
               ),
             },
           ],
@@ -131,7 +137,7 @@ export const outputLintLane = {
               message: truncate(
                 `${inputRun.stdout}\n${inputRun.stderr}`.trim() ||
                   "oxlint produced no usable JSON report for input sources",
-                4000,
+                4000
               ),
             },
           ],
@@ -139,19 +145,28 @@ export const outputLintLane = {
       }
 
       const inputDiagnostics = inputRun.diagnostics;
+
       const classification = classifyDiagnostics(
         outputRun.diagnostics,
         inputDiagnostics,
         RESIDUE_RULES,
-        residueLimit,
+        residueLimit
       );
+
       const caseByFile = buildCaseMap(entries, "outputFile");
-      const findings = toFindings(outputRun.diagnostics, classification, caseByFile);
+
+      const findings = toFindings(
+        outputRun.diagnostics,
+        classification,
+        caseByFile
+      );
 
       const introducedErrors = classification.introduced.filter(
-        (diagnostic) => diagnostic.severity === "error",
+        (diagnostic) => diagnostic.severity === "error"
       ).length;
-      const introducedWarnings = classification.introduced.length - introducedErrors;
+
+      const introducedWarnings =
+        classification.introduced.length - introducedErrors;
 
       return {
         status: classification.introduced.length === 0 ? "pass" : "fail",

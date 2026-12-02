@@ -30,7 +30,7 @@ export const typesLane = {
         ]) {
           assert(
             typeof library[name] === "function",
-            `src/index.js export ${name} must be a function`,
+            `src/index.js export ${name} must be a function`
           );
         }
       }),
@@ -41,22 +41,36 @@ export const typesLane = {
       }),
       check("library.deobfuscate.sync-sandbox-contract", () => {
         let message = "";
+
         try {
           library.deobfuscate("var a = 1;", { sandbox: true });
         } catch (error) {
           message = error?.message ?? "";
         }
-        assert(message.includes("deobfuscateAsync"), "sync sandbox must point at deobfuscateAsync");
+
+        assert(
+          message.includes("deobfuscateAsync"),
+          "sync sandbox must point at deobfuscateAsync"
+        );
       }),
       check("library.deobfuscateAsync.returns-string", async () => {
         const output = await library.deobfuscateAsync("var a = 1;");
-        assert(typeof output === "string", "deobfuscateAsync must resolve to a string");
+        assert(
+          typeof output === "string",
+          "deobfuscateAsync must resolve to a string"
+        );
       }),
       check("cli.parseArgs.shape", () => {
         const parsed = cli.parseArgs(["input.js"]);
         assert(parsed.input === "input.js", "parseArgs must return input");
-        assert(typeof parsed.options === "object", "parseArgs must return options");
-        assert(cli.parseArgs(["--help"]).help === true, "parseArgs help contract");
+        assert(
+          typeof parsed.options === "object",
+          "parseArgs must return options"
+        );
+        assert(
+          cli.parseArgs(["--help"]).help === true,
+          "parseArgs help contract"
+        );
       }),
       check("cli.runCli.contract", () => {
         assert(typeof cli.runCli === "function", "runCli must be a function");
@@ -65,10 +79,19 @@ export const typesLane = {
       check("vv.execute.contract", () => {
         const result = execute("(function () { return 1; })();");
         assert(result.ok === true, "execute.ok must be boolean true");
-        assert(typeof result.value === "string", "execute.value must be a string");
+        assert(
+          typeof result.value === "string",
+          "execute.value must be a string"
+        );
         assert(Array.isArray(result.logs), "execute.logs must be an array");
-        assert(typeof result.fingerprint === "string", "execute.fingerprint must be a string");
-        assert(typeof result.truncated === "boolean", "execute.truncated must be a boolean");
+        assert(
+          typeof result.fingerprint === "string",
+          "execute.fingerprint must be a string"
+        );
+        assert(
+          typeof result.truncated === "boolean",
+          "execute.truncated must be a boolean"
+        );
       }),
       check("config.validateConfig.rejects-wrong-type", () => {
         const invalid = mergeConfig(DEFAULT_CONFIG, {});
@@ -78,11 +101,13 @@ export const typesLane = {
     ];
 
     const results = [];
+
     for (const entry of checks) {
       results.push(await entry);
     }
 
     const failed = results.filter((entry) => entry.status === "fail").length;
+
     return {
       status: failed > 0 ? "fail" : "pass",
       summary: {
@@ -108,6 +133,7 @@ function check(name, fn) {
   return (async () => {
     try {
       await fn();
+
       return { name, status: "pass" };
     } catch (error) {
       return { name, status: "fail", detail: error?.message ?? String(error) };
@@ -116,7 +142,9 @@ function check(name, fn) {
 }
 
 function assert(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 function assertThrows(fn) {
@@ -125,12 +153,14 @@ function assertThrows(fn) {
   } catch {
     return;
   }
+
   throw new Error("expected function to throw");
 }
 
 function typescriptStatus() {
   try {
     require.resolve("typescript/package.json");
+
     return "installed";
   } catch {
     return "not-installed";

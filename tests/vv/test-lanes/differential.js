@@ -6,7 +6,10 @@ export const differentialLane = {
   label: "差分测试",
   category: "test",
   async run(ctx) {
-    const cases = ctx.cases.filter((testCase) => testCase.capabilities?.differential !== false);
+    const cases = ctx.cases.filter(
+      (testCase) => testCase.capabilities?.differential !== false
+    );
+
     const findings = [];
     let checked = 0;
     let matched = 0;
@@ -15,6 +18,7 @@ export const differentialLane = {
 
     for (const testCase of cases) {
       const outcome = await ctx.transforms.get(testCase);
+
       if (!outcome.ok) {
         mismatched++;
         findings.push({
@@ -26,7 +30,13 @@ export const differentialLane = {
         continue;
       }
 
-      const comparison = compareBehavior(ctx, testCase.code, outcome.output, `${testCase.id}.js`);
+      const comparison = compareBehavior(
+        ctx,
+        testCase.code,
+        outcome.output,
+        `${testCase.id}.js`
+      );
+
       checked++;
 
       if (!comparison.comparable) {

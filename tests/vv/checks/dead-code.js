@@ -20,8 +20,14 @@ export const deadCodeLane = {
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
-      const parsed = parseCode(fs.readFileSync(file, "utf8"), { sourceType: "unambiguous" });
-      if (!parsed.ok) continue;
+
+      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
+        sourceType: "unambiguous",
+      });
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       let programPath = null;
       traverse(parsed.ast, {
@@ -31,16 +37,31 @@ export const deadCodeLane = {
           path.stop();
         },
       });
-      if (!programPath) continue;
+
+      if (!programPath) {
+        continue;
+      }
 
       const exported = collectExportedNames(parsed.ast);
-      for (const [name, binding] of Object.entries(programPath.scope.bindings)) {
-        if (exported.has(name) || name.startsWith("_")) continue;
-        if (binding.kind === "param") continue;
+
+      for (const [name, binding] of Object.entries(
+        programPath.scope.bindings
+      )) {
+        if (exported.has(name) || name.startsWith("_")) {
+          continue;
+        }
+
+        if (binding.kind === "param") {
+          continue;
+        }
 
         const unused =
-          binding.referencePaths.length === 0 && binding.constantViolations.length === 0;
-        if (!unused) continue;
+          binding.referencePaths.length === 0 &&
+          binding.constantViolations.length === 0;
+
+        if (!unused) {
+          continue;
+        }
 
         const isImport = binding.kind === "module";
         findings.push({
@@ -48,16 +69,26 @@ export const deadCodeLane = {
           code: isImport ? "unused-import" : "unused-binding",
           file: relative,
           line: binding.identifier?.loc?.start?.line ?? null,
-          message: isImport ? `未使用的 import: ${name}` : `未使用的顶层声明: ${name}`,
+          message: isImport
+            ? `未使用的 import: ${name}`
+            : `未使用的顶层声明: ${name}`,
         });
       }
     }
 
-    const errors = findings.filter((entry) => entry.severity === "error").length;
-    const warnings = findings.filter((entry) => entry.severity === "warn").length;
+    const errors = findings.filter(
+      (entry) => entry.severity === "error"
+    ).length;
+
+    const warnings = findings.filter(
+      (entry) => entry.severity === "warn"
+    ).length;
 
     return {
-      status: errors > config.maxErrors || warnings > config.maxWarnings ? "fail" : "pass",
+      status:
+        errors > config.maxErrors || warnings > config.maxWarnings
+          ? "fail"
+          : "pass",
       summary: {
         files: files.length,
         errors,
@@ -75,22 +106,37 @@ function collectExportedNames(ast) {
 
   traverse(ast, {
     ExportNamedDeclaration(path) {
-      const declaration = path.node.declaration;
-      if (declaration?.type === "FunctionDeclaration" || declaration?.type === "ClassDeclaration") {
-        if (declaration.id?.name) names.add(declaration.id.name);
-      }
-      if (declaration?.type === "VariableDeclaration") {
-        for (const declarator of declaration.declarations) {
-          if (declarator.id?.type === "Identifier") names.add(declarator.id.name);
+      const { declaration } = path.node;
+
+      if (
+        declaration?.type === "FunctionDeclaration" ||
+        declaration?.type === "ClassDeclaration"
+      ) {
+        if (declaration.id?.name) {
+          names.add(declaration.id.name);
         }
       }
+
+      if (declaration?.type === "VariableDeclaration") {
+        for (const declarator of declaration.declarations) {
+          if (declarator.id?.type === "Identifier") {
+            names.add(declarator.id.name);
+          }
+        }
+      }
+
       for (const specifier of path.node.specifiers ?? []) {
-        if (specifier.local?.name) names.add(specifier.local.name);
+        if (specifier.local?.name) {
+          names.add(specifier.local.name);
+        }
       }
     },
     ExportDefaultDeclaration(path) {
-      const declaration = path.node.declaration;
-      if (declaration?.id?.name) names.add(declaration.id.name);
+      const { declaration } = path.node;
+
+      if (declaration?.id?.name) {
+        names.add(declaration.id.name);
+      }
     },
   });
 

@@ -20,9 +20,12 @@ export const staticLane = {
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
-      const code = fs.readFileSync(file, "utf8");
+      const code = fs.readFileSync(file, "utf-8");
       const parsed = parseCode(code, { sourceType: "unambiguous" });
-      if (!parsed.ok) continue;
+
+      if (!parsed.ok) {
+        continue;
+      }
 
       const add = (codeName, severity, message, path) => {
         findings.push({
@@ -41,9 +44,11 @@ export const staticLane = {
           if (isUnboundIdentifier(path.get("callee"), "eval")) {
             add("direct-eval", "error", "库 / 测试代码中出现直接 eval", path);
           }
+
           if (isUnboundIdentifier(path.get("callee"), "Function")) {
             add("function-constructor", "warn", "使用 Function 构造器", path);
           }
+
           if (
             callee.type === "MemberExpression" &&
             !callee.computed &&
@@ -54,6 +59,7 @@ export const staticLane = {
           ) {
             add("process-exit", "error", "直接调用 process.exit", path);
           }
+
           if (
             relative.startsWith("src/") &&
             callee.type === "MemberExpression" &&
@@ -61,7 +67,12 @@ export const staticLane = {
             callee.object.type === "Identifier" &&
             callee.object.name === "console"
           ) {
-            add("console-in-library", "warn", "库代码中出现 console 调用", path);
+            add(
+              "console-in-library",
+              "warn",
+              "库代码中出现 console 调用",
+              path
+            );
           }
         },
         NewExpression(path) {
@@ -100,11 +111,19 @@ export const staticLane = {
       });
     }
 
-    const errors = findings.filter((entry) => entry.severity === "error").length;
-    const warnings = findings.filter((entry) => entry.severity === "warn").length;
+    const errors = findings.filter(
+      (entry) => entry.severity === "error"
+    ).length;
+
+    const warnings = findings.filter(
+      (entry) => entry.severity === "warn"
+    ).length;
 
     return {
-      status: errors > config.maxErrors || warnings > config.maxWarnings ? "fail" : "pass",
+      status:
+        errors > config.maxErrors || warnings > config.maxWarnings
+          ? "fail"
+          : "pass",
       summary: {
         files: files.length,
         errors,
@@ -120,14 +139,25 @@ export const staticLane = {
 
 function isUnboundIdentifier(path, name) {
   return (
-    path?.node?.type === "Identifier" && path.node.name === name && !path.scope.getBinding(name)
+    path?.node?.type === "Identifier" &&
+    path.node.name === name &&
+    !path.scope.getBinding(name)
   );
 }
 
 function isProtoMember(node) {
-  if (node?.type !== "MemberExpression") return false;
-  if (!node.computed) {
-    return node.property?.type === "Identifier" && node.property.name === "__proto__";
+  if (node?.type !== "MemberExpression") {
+    return false;
   }
-  return node.property?.type === "StringLiteral" && node.property.value === "__proto__";
+
+  if (!node.computed) {
+    return (
+      node.property?.type === "Identifier" && node.property.name === "__proto__"
+    );
+  }
+
+  return (
+    node.property?.type === "StringLiteral" &&
+    node.property.value === "__proto__"
+  );
 }

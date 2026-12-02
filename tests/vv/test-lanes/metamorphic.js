@@ -7,7 +7,7 @@ const RELATIONS = [
   },
   {
     id: "crlf",
-    transform: (code) => code.replace(/\r?\n/g, "\r\n"),
+    transform: (code) => code.replaceAll(/\r?\n/g, "\r\n"),
   },
   {
     id: "bom",
@@ -28,13 +28,15 @@ export const metamorphicLane = {
   label: "蜕变测试",
   category: "test",
   async run(ctx) {
-    const maxCases = ctx.config.test.metamorphic.maxCases;
+    const { maxCases } = ctx.config.test.metamorphic;
+
     const eligible = ctx.cases.filter(
       (testCase) =>
         testCase.capabilities?.differential !== false &&
         !testCase.options?.sandbox &&
-        testCase.options?.sourceType !== "module",
+        testCase.options?.sourceType !== "module"
     );
+
     const selected = eligible.slice(0, maxCases);
 
     if (selected.length === 0) {
@@ -57,6 +59,7 @@ export const metamorphicLane = {
 
     for (const testCase of selected) {
       const base = await ctx.transforms.get(testCase);
+
       if (!base.ok) {
         mismatched++;
         findings.push({
@@ -88,14 +91,16 @@ export const metamorphicLane = {
           ctx,
           base.output,
           fresh.output,
-          `${testCase.id}-${relation.id}.js`,
+          `${testCase.id}-${relation.id}.js`
         );
 
         if (!comparison.comparable || !comparison.matched) {
           mismatched++;
           findings.push({
             severity: "error",
-            code: comparison.comparable ? "metamorphic-mismatch" : "metamorphic-truncated",
+            code: comparison.comparable
+              ? "metamorphic-mismatch"
+              : "metamorphic-truncated",
             file: testCase.id,
             message: `${relation.id}: 蜕变关系不成立`,
             evidence: {

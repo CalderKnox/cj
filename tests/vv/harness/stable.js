@@ -16,7 +16,7 @@ export function stableStringify(value) {
 
 /** 计算 UTF-8 文本的 SHA-256。 */
 export function sha256(text) {
-  return createHash("sha256").update(String(text), "utf8").digest("hex");
+  return createHash("sha256").update(String(text), "utf-8").digest("hex");
 }
 
 /** 计算任意 JSON-safe 数据的规范化 SHA-256。 */
@@ -25,15 +25,24 @@ export function hashJson(value) {
 }
 
 function sortDeep(value) {
-  if (Array.isArray(value)) return value.map(sortDeep);
+  if (Array.isArray(value)) {
+    return value.map(sortDeep);
+  }
+
   if (value && typeof value === "object") {
     const result = {};
+
     for (const key of Object.keys(value).sort()) {
-      if (value[key] === undefined) continue;
+      if (value[key] === undefined) {
+        continue;
+      }
+
       result[key] = sortDeep(value[key]);
     }
+
     return result;
   }
+
   return value;
 }
 
@@ -74,72 +83,126 @@ export function describeValueDetailed(value, options = {}) {
 }
 
 function walk(current, depth, state) {
-  if (current === null) return "null";
+  if (current === null) {
+    return "null";
+  }
 
   switch (typeof current) {
-    case "undefined":
+    case "undefined": {
       return "undefined";
-    case "boolean":
+    }
+
+    case "boolean": {
       return current ? "true" : "false";
-    case "number":
-      if (Object.is(current, -0)) return "-0";
+    }
+
+    case "number": {
+      if (Object.is(current, -0)) {
+        return "-0";
+      }
       return String(current);
-    case "bigint":
+    }
+
+    case "bigint": {
       return `${current}n`;
-    case "string":
+    }
+
+    case "string": {
       return JSON.stringify(current);
-    case "symbol":
+    }
+
+    case "symbol": {
       return `Symbol(${current.description ?? ""})`;
-    case "function":
+    }
+
+    case "function": {
       return `[Function ${current.name || "anonymous"}]`;
-    default:
+    }
+
+    default: {
       break;
+    }
   }
 
   if (depth >= state.maxDepth) {
     state.truncated = true;
+
     return "[MaxDepth]";
   }
+
   if (state.seen.has(current)) {
     state.truncated = true;
+
     return "[Circular]";
   }
+
   state.seen.add(current);
 
   try {
     if (Array.isArray(current)) {
-      const items = current.slice(0, state.maxEntries).map((item) => walk(item, depth + 1, state));
+      const items = current
+        .slice(0, state.maxEntries)
+        .map((item) => walk(item, depth + 1, state));
+
       if (current.length > state.maxEntries) {
         state.truncated = true;
         items.push(`[+${current.length - state.maxEntries}]`);
       }
+
       return `[${items.join(",")}]`;
     }
 
-    if (current instanceof Date) return `Date(${current.toISOString()})`;
-    if (current instanceof RegExp) return `RegExp(${current.source}/${current.flags})`;
-    if (current instanceof Error) return `Error(${current.name}:${current.message})`;
+    if (current instanceof Date) {
+      return `Date(${current.toISOString()})`;
+    }
+
+    if (current instanceof RegExp) {
+      return `RegExp(${current.source}/${current.flags})`;
+    }
+
+    if (current instanceof Error) {
+      return `Error(${current.name}:${current.message})`;
+    }
 
     // node:vm 返回的是 cross-realm 对象，instanceof 会失败；用 tag 判断。
     const tag = Object.prototype.toString.call(current);
-    if (tag === "[object Date]") return `Date(${current.toISOString()})`;
-    if (tag === "[object RegExp]") return `RegExp(${current.source}/${current.flags})`;
-    if (tag === "[object Error]") return `Error(${current.name}:${current.message})`;
+
+    if (tag === "[object Date]") {
+      return `Date(${current.toISOString()})`;
+    }
+
+    if (tag === "[object RegExp]") {
+      return `RegExp(${current.source}/${current.flags})`;
+    }
+
+    if (tag === "[object Error]") {
+      return `Error(${current.name}:${current.message})`;
+    }
 
     if (tag === "[object Map]") {
       const entries = [...current.entries()]
         .map(
           ([key, entryValue]) =>
-            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`,
+            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
         )
         .sort();
-      if (entries.length > state.maxEntries) state.truncated = true;
+
+      if (entries.length > state.maxEntries) {
+        state.truncated = true;
+      }
+
       return `Map{${entries.slice(0, state.maxEntries).join(",")}}`;
     }
 
     if (tag === "[object Set]") {
-      const entries = [...current.values()].map((entry) => walk(entry, depth + 1, state)).sort();
-      if (entries.length > state.maxEntries) state.truncated = true;
+      const entries = [...current.values()]
+        .map((entry) => walk(entry, depth + 1, state))
+        .sort();
+
+      if (entries.length > state.maxEntries) {
+        state.truncated = true;
+      }
+
       return `Set{${entries.slice(0, state.maxEntries).join(",")}}`;
     }
 
@@ -147,23 +210,41 @@ function walk(current, depth, state) {
       const entries = [...current.entries()]
         .map(
           ([key, entryValue]) =>
-            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`,
+            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
         )
         .sort();
-      if (entries.length > state.maxEntries) state.truncated = true;
+
+      if (entries.length > state.maxEntries) {
+        state.truncated = true;
+      }
+
       return `Map{${entries.slice(0, state.maxEntries).join(",")}}`;
     }
 
     if (current instanceof Set) {
-      const entries = [...current.values()].map((entry) => walk(entry, depth + 1, state)).sort();
-      if (entries.length > state.maxEntries) state.truncated = true;
+      const entries = [...current.values()]
+        .map((entry) => walk(entry, depth + 1, state))
+        .sort();
+
+      if (entries.length > state.maxEntries) {
+        state.truncated = true;
+      }
+
       return `Set{${entries.slice(0, state.maxEntries).join(",")}}`;
     }
 
     const allKeys = Object.keys(current).sort();
-    if (allKeys.length > state.maxEntries) state.truncated = true;
+
+    if (allKeys.length > state.maxEntries) {
+      state.truncated = true;
+    }
+
     const keys = allKeys.slice(0, state.maxEntries);
-    const entries = keys.map((key) => `${key}:${readProperty(current, key, depth, state)}`);
+
+    const entries = keys.map(
+      (key) => `${key}:${readProperty(current, key, depth, state)}`
+    );
+
     return `{${entries.join(",")}}`;
   } finally {
     state.seen.delete(current);
@@ -175,6 +256,7 @@ function readProperty(object, key, depth, state) {
     return walk(object[key], depth + 1, state);
   } catch (error) {
     state.truncated = true;
+
     return `[Throws ${error?.name ?? "Error"}]`;
   }
 }
@@ -182,6 +264,10 @@ function readProperty(object, key, depth, state) {
 /** 截断过长的字符串，避免把完整 bundle 写进证据 / 终端。 */
 export function truncate(value, limit = 4000) {
   const text = typeof value === "string" ? value : String(value);
-  if (text.length <= limit) return text;
+
+  if (text.length <= limit) {
+    return text;
+  }
+
   return `${text.slice(0, limit)}…[+${text.length - limit} chars]`;
 }

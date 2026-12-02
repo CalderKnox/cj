@@ -17,8 +17,10 @@ export function createTransformCache({ deobfuscateAsync }) {
 
   async function run(code, options, testCase) {
     const started = performance.now();
+
     try {
       const output = await deobfuscateAsync(code, options);
+
       return {
         ok: true,
         output,
@@ -44,9 +46,11 @@ export function createTransformCache({ deobfuscateAsync }) {
     /** 取缓存结果；同一个 case 的 options 视为不可变。 */
     get(testCase) {
       const key = `${testCase.id}\u0000${stableStringify(testCase.options ?? {})}`;
+
       if (!cache.has(key)) {
         cache.set(key, run(testCase.code, testCase.options ?? {}, testCase));
       }
+
       return cache.get(key);
     },
 

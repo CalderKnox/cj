@@ -11,42 +11,61 @@ const REQUIRED = ["detect", "test", "verify", "evaluate", "confirm"];
 export async function runAccept(ctx) {
   const missing = REQUIRED.filter((stage) => !ctx.artifacts[stage]);
   const criteria = [];
+
   const add = (id, status, detail) => {
     const record = { id, status };
-    if (detail !== undefined) record.detail = detail;
+
+    if (detail !== undefined) {
+      record.detail = detail;
+    }
+
     criteria.push(record);
   };
 
   add(
     "evidence.complete",
     missing.length === 0 ? "pass" : "fail",
-    missing.length === 0 ? { stages: REQUIRED } : { missing },
+    missing.length === 0 ? { stages: REQUIRED } : { missing }
   );
 
   const bindingFailures = bindingIssues(ctx);
   add(
     "evidence.binding",
     bindingFailures.length === 0 ? "pass" : "fail",
-    bindingFailures.length === 0 ? undefined : { failures: bindingFailures },
+    bindingFailures.length === 0 ? undefined : { failures: bindingFailures }
   );
 
-  const chain = computeChain(ctx.artifacts, { genesis: genesisHash(ctx), order: REQUIRED });
-  const recordedChain = ctx.artifacts.confirm?.evidence?.chainHash ?? null;
-  const stepsMatch = chain.steps.every(
-    (step) => ctx.artifacts[step.stage]?.evidence?.chainHash === step.chainHash,
-  );
-  add("evidence.chain", recordedChain === chain.chainHash && stepsMatch ? "pass" : "fail", {
-    expected: recordedChain,
-    actual: chain.chainHash,
-    stepsMatch,
+  const chain = computeChain(ctx.artifacts, {
+    genesis: genesisHash(ctx),
+    order: REQUIRED,
   });
 
-  const detect = ctx.artifacts.detect;
+  const recordedChain = ctx.artifacts.confirm?.evidence?.chainHash ?? null;
+
+  const stepsMatch = chain.steps.every(
+    (step) => ctx.artifacts[step.stage]?.evidence?.chainHash === step.chainHash
+  );
+
+  add(
+    "evidence.chain",
+    recordedChain === chain.chainHash && stepsMatch ? "pass" : "fail",
+    {
+      expected: recordedChain,
+      actual: chain.chainHash,
+      stepsMatch,
+    }
+  );
+
+  const { detect } = ctx.artifacts;
   const detectFindings = detect?.summary?.findings ?? {};
   const detectErrors = detectFindings.error ?? null;
   const detectWarnings = detectFindings.warn ?? null;
+
   const detectClean =
-    detect?.status === "pass" && detectErrors === 0 && (!ctx.config.strict || detectWarnings === 0);
+    detect?.status === "pass" &&
+    detectErrors === 0 &&
+    (!ctx.config.strict || detectWarnings === 0);
+
   add(
     "detect.clean",
     detectClean ? "pass" : "fail",
@@ -57,14 +76,16 @@ export async function runAccept(ctx) {
           warnings: detectWarnings,
           strict: Boolean(ctx.config.strict),
         }
-      : { reason: "detect artifact missing" },
+      : { reason: "detect artifact missing" }
   );
 
-  const test = ctx.artifacts.test;
+  const { test } = ctx.artifacts;
+
   const testGreen =
     test?.status === "pass" &&
     test.summary?.failed === 0 &&
     (test.summary?.total ?? 0) >= ctx.config.test.minTests;
+
   add(
     "test.green",
     testGreen ? "pass" : "fail",
@@ -75,12 +96,13 @@ export async function runAccept(ctx) {
           failed: test.summary?.failed ?? null,
           minTests: ctx.config.test.minTests,
         }
-      : { reason: "test artifact missing" },
+      : { reason: "test artifact missing" }
   );
 
-  const verify = ctx.artifacts.verify;
+  const { verify } = ctx.artifacts;
   const semantic = verify?.semantic ?? {};
   const validation = verify?.validation ?? {};
+
   const verifyOk =
     verify?.status === "pass" &&
     verify.summary?.failed === 0 &&
@@ -88,6 +110,7 @@ export async function runAccept(ctx) {
     semantic.mismatched === 0 &&
     (semantic.inconclusive ?? 0) === 0 &&
     (validation.failed ?? 0) === 0;
+
   add(
     "verify.semantic",
     verifyOk ? "pass" : "fail",
@@ -101,16 +124,18 @@ export async function runAccept(ctx) {
           validationFailed: validation.failed ?? null,
           coverage: verify.coverage ?? null,
         }
-      : { reason: "verify artifact missing" },
+      : { reason: "verify artifact missing" }
   );
 
-  const evaluate = ctx.artifacts.evaluate;
+  const { evaluate } = ctx.artifacts;
   const thresholdSummary = evaluate?.summary?.thresholds ?? {};
+
   const evaluateOk =
     evaluate?.status === "pass" &&
     thresholdSummary.failed === 0 &&
     thresholdSummary.skipped === 0 &&
     (evaluate.summary?.errors ?? 0) === 0;
+
   add(
     "evaluate.thresholds",
     evaluateOk ? "pass" : "fail",
@@ -121,15 +146,17 @@ export async function runAccept(ctx) {
           errors: evaluate.summary?.errors ?? null,
           score: evaluate.summary?.score ?? null,
         }
-      : { reason: "evaluate artifact missing" },
+      : { reason: "evaluate artifact missing" }
   );
 
-  const confirm = ctx.artifacts.confirm;
+  const { confirm } = ctx.artifacts;
+
   const confirmOk =
     confirm?.status === "pass" &&
     confirm.summary?.checks?.failed === 0 &&
     confirm.summary?.requirements?.failed === 0 &&
     confirm.summary?.requirements?.notCovered === 0;
+
   add(
     "confirm.integrity",
     confirmOk ? "pass" : "fail",
@@ -140,16 +167,20 @@ export async function runAccept(ctx) {
           requirements: confirm.summary?.requirements ?? null,
           replay: confirm.summary?.replay ?? null,
         }
-      : { reason: "confirm artifact missing" },
+      : { reason: "confirm artifact missing" }
   );
 
   const requirements = confirm?.requirements ?? [];
+
   const requirementsOk =
-    requirements.length > 0 && requirements.every((entry) => entry.status === "pass");
+    requirements.length > 0 &&
+    requirements.every((entry) => entry.status === "pass");
+
   add("requirements.traceability", requirementsOk ? "pass" : "fail", {
     total: requirements.length,
     failed: requirements.filter((entry) => entry.status === "fail").length,
-    notCovered: requirements.filter((entry) => entry.status === "not-covered").length,
+    notCovered: requirements.filter((entry) => entry.status === "not-covered")
+      .length,
   });
 
   addLaneCriteria(add, ctx);
@@ -160,7 +191,10 @@ export async function runAccept(ctx) {
   const failed = criteria.filter((entry) => entry.status === "fail").length;
   const waived = criteria.filter((entry) => entry.status === "waived").length;
   const passed = criteria.filter((entry) => entry.status === "pass").length;
-  const verdict = failed === 0 && missing.length === 0 ? "ACCEPTED" : "REJECTED";
+
+  const verdict =
+    failed === 0 && missing.length === 0 ? "ACCEPTED" : "REJECTED";
+
   const acceptedAt = ctx.now().toISOString();
 
   return {
@@ -183,27 +217,33 @@ export async function runAccept(ctx) {
 /** 三类覆盖矩阵：12 check / 11 test / 8 validate lane 必须全部执行并通过。 */
 function addLaneCriteria(add, ctx) {
   const checkLanes = ctx.config.check?.lanes ?? [];
+
   const check = laneCriterion(
     ctx.config.check?.enabled !== false,
     ctx.artifacts.detect?.summary?.checks,
-    checkLanes.length,
+    checkLanes.length
   );
+
   add("check.categories", check.status, check.detail);
 
   const testLanes = ctx.config.test?.lanes ?? [];
+
   const test = laneCriterion(
     testLanes.length > 0,
     ctx.artifacts.test?.summary?.lanes,
-    testLanes.length,
+    testLanes.length
   );
+
   add("test.categories", test.status, test.detail);
 
   const validateLanes = ctx.config.validate?.lanes ?? [];
+
   const validate = laneCriterion(
     ctx.config.validate?.enabled !== false,
     ctx.artifacts.verify?.summary?.validations,
-    validateLanes.length,
+    validateLanes.length
   );
+
   add("validate.categories", validate.status, validate.detail);
 }
 
@@ -217,51 +257,78 @@ function addLaneCriteria(add, ctx) {
  */
 function addCleanCriteria(add, ctx) {
   const checkEnabled =
-    ctx.config.check?.enabled !== false && (ctx.config.check?.lanes?.length ?? 0) > 0;
-  const outputLint = ctx.artifacts.detect?.checks?.find((lane) => lane.id === "check/output-lint");
+    ctx.config.check?.enabled !== false &&
+    (ctx.config.check?.lanes?.length ?? 0) > 0;
+
+  const outputLint = ctx.artifacts.detect?.checks?.find(
+    (lane) => lane.id === "check/output-lint"
+  );
+
   add(
     "clean.output-lint",
-    !checkEnabled ? "pass" : outputLint?.status === "pass" ? "pass" : "fail",
-    !checkEnabled
-      ? { enabled: false }
-      : outputLint
-        ? { status: outputLint.status, profile: outputLint.summary?.profile ?? null }
-        : { reason: "check/output-lint lane missing" },
+    checkEnabled ? (outputLint?.status === "pass" ? "pass" : "fail") : "pass",
+    checkEnabled
+      ? outputLint
+        ? {
+            status: outputLint.status,
+            profile: outputLint.summary?.profile ?? null,
+          }
+        : { reason: "check/output-lint lane missing" }
+      : { enabled: false }
   );
 
   const testEnabled = (ctx.config.test?.lanes?.length ?? 0) > 0;
-  const acceptance = ctx.artifacts.test?.lanes?.find((lane) => lane.id === "test/acceptance");
+
+  const acceptance = ctx.artifacts.test?.lanes?.find(
+    (lane) => lane.id === "test/acceptance"
+  );
+
   add(
     "clean.acceptance",
-    !testEnabled ? "pass" : acceptance?.status === "pass" ? "pass" : "fail",
-    !testEnabled
-      ? { enabled: false }
-      : acceptance
+    testEnabled ? (acceptance?.status === "pass" ? "pass" : "fail") : "pass",
+    testEnabled
+      ? acceptance
         ? { status: acceptance.status }
-        : { reason: "test/acceptance lane missing" },
+        : { reason: "test/acceptance lane missing" }
+      : { enabled: false }
   );
 
   const validateEnabled =
-    ctx.config.validate?.enabled !== false && (ctx.config.validate?.lanes?.length ?? 0) > 0;
-  const restore = ctx.artifacts.verify?.validations?.find((lane) => lane.id === "validate/restore");
+    ctx.config.validate?.enabled !== false &&
+    (ctx.config.validate?.lanes?.length ?? 0) > 0;
+
+  const restore = ctx.artifacts.verify?.validations?.find(
+    (lane) => lane.id === "validate/restore"
+  );
+
   add(
     "clean.equivalence",
-    !validateEnabled ? "pass" : restore?.status === "pass" ? "pass" : "fail",
-    !validateEnabled
-      ? { enabled: false }
-      : restore
+    validateEnabled ? (restore?.status === "pass" ? "pass" : "fail") : "pass",
+    validateEnabled
+      ? restore
         ? { status: restore.status }
-        : { reason: "validate/restore lane missing" },
+        : { reason: "validate/restore lane missing" }
+      : { enabled: false }
   );
 }
 
 function laneCriterion(enabled, summary, expected) {
-  if (!enabled) return { status: "pass", detail: { enabled: false } };
-  if (!summary) {
-    return { status: "fail", detail: { reason: "lane summary missing", expected } };
+  if (!enabled) {
+    return { status: "pass", detail: { enabled: false } };
   }
 
-  const ok = summary.failed === 0 && summary.missing === 0 && summary.passed === expected;
+  if (!summary) {
+    return {
+      status: "fail",
+      detail: { reason: "lane summary missing", expected },
+    };
+  }
+
+  const ok =
+    summary.failed === 0 &&
+    summary.missing === 0 &&
+    summary.passed === expected;
+
   return {
     status: ok ? "pass" : "fail",
     detail: {
@@ -279,24 +346,38 @@ function bindingIssues(ctx) {
 
   for (const stage of REQUIRED) {
     const artifact = ctx.artifacts[stage];
-    if (!artifact) continue;
+
+    if (!artifact) {
+      continue;
+    }
+
     if (artifact.meta?.configHash !== ctx.configHash) {
       failures.push({ stage, field: "configHash", expected: ctx.configHash });
     }
+
     if (artifact.meta?.corpusHash !== ctx.corpusHash) {
       failures.push({ stage, field: "corpusHash", expected: ctx.corpusHash });
     }
   }
 
-  if (!ctx.manifest) {
-    failures.push({ stage: "manifest", field: "present", expected: true });
-  } else {
+  if (ctx.manifest) {
     if (ctx.manifest.configHash !== ctx.configHash) {
-      failures.push({ stage: "manifest", field: "configHash", expected: ctx.configHash });
+      failures.push({
+        stage: "manifest",
+        field: "configHash",
+        expected: ctx.configHash,
+      });
     }
+
     if (ctx.manifest.corpusHash !== ctx.corpusHash) {
-      failures.push({ stage: "manifest", field: "corpusHash", expected: ctx.corpusHash });
+      failures.push({
+        stage: "manifest",
+        field: "corpusHash",
+        expected: ctx.corpusHash,
+      });
     }
+  } else {
+    failures.push({ stage: "manifest", field: "present", expected: true });
   }
 
   return failures;
@@ -307,9 +388,12 @@ function bindingIssues(ctx) {
  * 豁免不会生效，并在 criterion 上留下原因。
  */
 function applyWaivers(criteria, ctx) {
-  if (!ctx.config.acceptance.allowWaivers) return;
+  if (!ctx.config.acceptance.allowWaivers) {
+    return;
+  }
 
   const waivers = new Map();
+
   for (const waiver of ctx.config.acceptance.waivers) {
     waivers.set(waiver.criterion, waiver);
   }
@@ -317,17 +401,24 @@ function applyWaivers(criteria, ctx) {
   const now = ctx.now().getTime();
 
   for (const criterion of criteria) {
-    if (criterion.status !== "fail") continue;
+    if (criterion.status !== "fail") {
+      continue;
+    }
 
     const waiver = waivers.get(criterion.id);
-    if (!waiver) continue;
+
+    if (!waiver) {
+      continue;
+    }
 
     const expires = waiver.expires == null ? null : Date.parse(waiver.expires);
+
     if (expires != null && !Number.isFinite(expires)) {
       criterion.waiverInvalid = true;
       criterion.waiver = waiver;
       continue;
     }
+
     if (expires != null && expires < now) {
       criterion.waiverExpired = true;
       criterion.waiver = waiver;

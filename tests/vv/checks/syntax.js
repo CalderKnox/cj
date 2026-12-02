@@ -16,12 +16,14 @@ export const syntaxLane = {
     let parsed = 0;
 
     for (const file of files) {
-      const code = fs.readFileSync(file, "utf8");
+      const code = fs.readFileSync(file, "utf-8");
       const result = parseCode(code, { sourceType: "unambiguous" });
+
       if (result.ok) {
         parsed++;
         continue;
       }
+
       findings.push({
         severity: "error",
         code: "syntax-error",
@@ -32,9 +34,14 @@ export const syntaxLane = {
     }
 
     const jsonFiles = config.jsonFiles ?? [];
+
     for (const relative of jsonFiles) {
       const file = path.resolve(ctx.cwd, relative);
-      if (!fs.existsSync(file)) continue;
+
+      if (!fs.existsSync(file)) {
+        continue;
+      }
+
       try {
         readJson(file);
       } catch (error) {

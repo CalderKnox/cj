@@ -60,6 +60,7 @@ export async function runLaneSet(lanes, ctx, { enabled = null } = {}) {
   const selected = lanes.filter((lane) => wanted.has(lane.id));
 
   const results = [];
+
   for (const lane of selected) {
     results.push(await runLane(lane, ctx));
   }
@@ -76,7 +77,9 @@ export function summarizeLaneResults(results, missing = []) {
 
   for (const lane of results) {
     for (const finding of lane.findings ?? []) {
-      if (findings[finding.severity] !== undefined) findings[finding.severity]++;
+      if (findings[finding.severity] !== undefined) {
+        findings[finding.severity]++;
+      }
     }
   }
 
@@ -110,5 +113,7 @@ export function emptyLaneRun() {
 }
 
 function normalizeStatus(status) {
-  return status === "pass" || status === "fail" || status === "skip" ? status : "fail";
+  return status === "pass" || status === "fail" || status === "skip"
+    ? status
+    : "fail";
 }

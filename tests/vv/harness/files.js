@@ -24,7 +24,11 @@ export function listFiles(cwd, roots, options = {}) {
 
   for (const root of roots) {
     const absolute = path.resolve(cwd, root);
-    if (!fs.existsSync(absolute)) continue;
+
+    if (!fs.existsSync(absolute)) {
+      continue;
+    }
+
     walk(absolute);
   }
 
@@ -32,23 +36,37 @@ export function listFiles(cwd, roots, options = {}) {
 
   function walk(current) {
     const stat = fs.statSync(current);
+
     if (stat.isFile()) {
-      if (extensions.has(path.extname(current))) files.push(current);
+      if (extensions.has(path.extname(current))) {
+        files.push(current);
+      }
+
       return;
     }
-    if (!stat.isDirectory()) return;
+
+    if (!stat.isDirectory()) {
+      return;
+    }
 
     const entries = fs
       .readdirSync(current, { withFileTypes: true })
       .sort((left, right) => left.name.localeCompare(right.name));
 
     for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+
       if (entry.isDirectory()) {
-        if (ignoreDirs.has(entry.name)) continue;
+        if (ignoreDirs.has(entry.name)) {
+          continue;
+        }
+
         walk(path.join(current, entry.name));
         continue;
       }
+
       if (entry.isFile() && extensions.has(path.extname(entry.name))) {
         files.push(path.join(current, entry.name));
       }
@@ -61,7 +79,7 @@ export function listJavaScriptFiles(cwd, roots = ["src", "tests"]) {
 }
 
 export function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
+  return JSON.parse(fs.readFileSync(file, "utf-8"));
 }
 
 export function rel(cwd, file) {

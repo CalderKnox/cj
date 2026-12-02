@@ -20,17 +20,26 @@ export const staticAnalysisLane = {
 
     for (const testCase of ctx.cases) {
       const outcome = await ctx.transforms.get(testCase);
-      if (!outcome.ok) continue;
+
+      if (!outcome.ok) {
+        continue;
+      }
 
       const input = ctx.analyze(testCase.code, testCase.options);
       const output = ctx.analyze(outcome.output, testCase.options);
-      if (!input.parse.ok || !output.parse.ok) continue;
+
+      if (!input.parse.ok || !output.parse.ok) {
+        continue;
+      }
 
       const before = scopeFacts(input.parse.ast);
       const after = scopeFacts(output.parse.ast);
       checked++;
 
-      const addedFree = after.free.filter((name) => !before.free.includes(name));
+      const addedFree = after.free.filter(
+        (name) => !before.free.includes(name)
+      );
+
       if (addedFree.length > 0) {
         newFreeReferences += addedFree.length;
         findings.push({
@@ -41,7 +50,10 @@ export const staticAnalysisLane = {
         });
       }
 
-      const addedTopLevel = after.topLevel.filter((name) => !before.topLevel.includes(name));
+      const addedTopLevel = after.topLevel.filter(
+        (name) => !before.topLevel.includes(name)
+      );
+
       if (addedTopLevel.length > 0) {
         newTopLevelBindings += addedTopLevel.length;
         findings.push({
@@ -54,7 +66,8 @@ export const staticAnalysisLane = {
     }
 
     return {
-      status: newFreeReferences > 0 || newTopLevelBindings > 0 ? "fail" : "pass",
+      status:
+        newFreeReferences > 0 || newTopLevelBindings > 0 ? "fail" : "pass",
       summary: {
         checked,
         newFreeReferences,
@@ -72,8 +85,11 @@ function scopeFacts(ast) {
 
   traverse(ast, {
     ReferencedIdentifier(path) {
-      const name = path.node.name;
-      if (!path.scope.getBinding(name)) free.add(name);
+      const { name } = path.node;
+
+      if (!path.scope.getBinding(name)) {
+        free.add(name);
+      }
     },
     Program(path) {
       topLevel = new Set(Object.keys(path.scope.bindings));

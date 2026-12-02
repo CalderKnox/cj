@@ -22,7 +22,10 @@ export const runtimeMonitorLane = {
   async run(ctx) {
     const findings = [];
     const before = snapshotBuiltins();
-    const sample = ctx.cases.filter((testCase) => !testCase.options?.sandbox).slice(0, 5);
+
+    const sample = ctx.cases
+      .filter((testCase) => !testCase.options?.sandbox)
+      .slice(0, 5);
 
     if (sample.length === 0) {
       return {
@@ -39,11 +42,16 @@ export const runtimeMonitorLane = {
     }
 
     let mutations = 0;
+
     for (const testCase of sample) {
       await ctx.transforms.fresh(testCase);
       const after = snapshotBuiltins();
+
       for (let index = 0; index < before.length; index++) {
-        if (before[index].hash === after[index].hash) continue;
+        if (before[index].hash === after[index].hash) {
+          continue;
+        }
+
         mutations++;
         findings.push({
           severity: "error",
@@ -56,6 +64,7 @@ export const runtimeMonitorLane = {
 
     let optionsMutation = false;
     const frozenCase = sample[0];
+
     try {
       const options = deepFreeze({ ...frozenCase.options });
       await ctx.deobfuscateAsync(frozenCase.code, options);
@@ -94,6 +103,7 @@ function describeObject(object) {
     .sort()
     .map((name) => {
       const descriptor = Object.getOwnPropertyDescriptor(object, name);
+
       return {
         name,
         configurable: descriptor.configurable,
@@ -107,8 +117,15 @@ function describeObject(object) {
 }
 
 function deepFreeze(value, seen = new Set()) {
-  if (!value || typeof value !== "object" || seen.has(value)) return value;
+  if (!value || typeof value !== "object" || seen.has(value)) {
+    return value;
+  }
+
   seen.add(value);
-  for (const entry of Object.values(value)) deepFreeze(entry, seen);
+
+  for (const entry of Object.values(value)) {
+    deepFreeze(entry, seen);
+  }
+
   return Object.freeze(value);
 }

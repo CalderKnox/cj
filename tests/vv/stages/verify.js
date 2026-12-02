@@ -21,6 +21,7 @@ import { fail, pass, skip, summarizeChecks } from "./helpers.js";
 export async function runVerify(ctx) {
   const config = ctx.config.verify;
   const cases = [];
+
   const semantic = {
     executed: 0,
     matched: 0,
@@ -28,6 +29,7 @@ export async function runVerify(ctx) {
     inconclusive: 0,
     declaredSkips: 0,
   };
+
   const validation = { checked: 0, passed: 0, failed: 0 };
 
   for (const testCase of ctx.cases) {
@@ -54,7 +56,7 @@ export async function runVerify(ctx) {
       checks.push(
         output.parse.ok
           ? pass("parse-output")
-          : fail("parse-output", { error: output.parse.error }),
+          : fail("parse-output", { error: output.parse.error })
       );
     }
 
@@ -67,32 +69,35 @@ export async function runVerify(ctx) {
         checks.push(
           before === after
             ? pass("directives")
-            : fail("directives", { before: input.directives, after: output.directives }),
+            : fail("directives", {
+                before: input.directives,
+                after: output.directives,
+              })
         );
       }
     }
 
     if (config.deterministic) {
       const fresh = await ctx.transforms.fresh(testCase);
-      if (!fresh.ok) {
-        checks.push(fail("deterministic", { error: fresh.error }));
-      } else {
+
+      if (fresh.ok) {
         checks.push(
           fresh.outputHash === outcome.outputHash
             ? pass("deterministic")
             : fail("deterministic", {
                 firstHash: outcome.outputHash,
                 secondHash: fresh.outputHash,
-              }),
+              })
         );
+      } else {
+        checks.push(fail("deterministic", { error: fresh.error }));
       }
     }
 
     if (config.idempotent) {
       const second = await ctx.transforms.fresh(testCase, outcome.output);
-      if (!second.ok) {
-        checks.push(fail("idempotent", { error: second.error }));
-      } else {
+
+      if (second.ok) {
         checks.push(
           second.output === outcome.output
             ? pass("idempotent")
@@ -101,8 +106,10 @@ export async function runVerify(ctx) {
                 secondHash: second.outputHash,
                 outputPreview: truncate(outcome.output, 2000),
                 secondPreview: truncate(second.output, 2000),
-              }),
+              })
         );
+      } else {
+        checks.push(fail("idempotent", { error: second.error }));
       }
     }
 
@@ -113,51 +120,63 @@ export async function runVerify(ctx) {
       const original = execute(testCase.code, execOptions);
       const transformed = execute(outcome.output, execOptions);
       const comparable = !original.truncated && !transformed.truncated;
-      const matched = comparable && original.fingerprint === transformed.fingerprint;
+
+      const matched =
+        comparable && original.fingerprint === transformed.fingerprint;
 
       semantic.executed++;
-      if (!comparable) semantic.inconclusive++;
-      else if (matched) semantic.matched++;
-      else semantic.mismatched++;
+
+      if (!comparable) {
+        semantic.inconclusive++;
+      } else if (matched) {
+        semantic.matched++;
+      } else {
+        semantic.mismatched++;
+      }
 
       checks.push(
-        !comparable
-          ? fail("differential", {
-              reason: "comparison-truncated",
-              original: snapshot(original),
-              transformed: snapshot(transformed),
-              inputHash: outcome.inputHash,
-              outputHash: outcome.outputHash,
-            })
-          : matched
+        comparable
+          ? matched
             ? pass("differential")
             : fail("differential", {
                 original: snapshot(original),
                 transformed: snapshot(transformed),
                 inputHash: outcome.inputHash,
                 outputHash: outcome.outputHash,
-              }),
+              })
+          : fail("differential", {
+              reason: "comparison-truncated",
+              original: snapshot(original),
+              transformed: snapshot(transformed),
+              inputHash: outcome.inputHash,
+              outputHash: outcome.outputHash,
+            })
       );
     } else if (config.differential) {
       semantic.declaredSkips++;
       checks.push(
         skip(
           "differential",
-          testCase.capabilities?.differentialReason ?? "declared-not-executable",
-        ),
+          testCase.capabilities?.differentialReason ?? "declared-not-executable"
+        )
       );
     }
 
     if (testCase.expected) {
       const transformed = execute(outcome.output, execOptions);
       const expectedValue = testCase.expected.value;
+
       const matched =
         expectedValue === undefined ||
         (!transformed.truncated && transformed.value === expectedValue);
 
       validation.checked++;
-      if (matched) validation.passed++;
-      else validation.failed++;
+
+      if (matched) {
+        validation.passed++;
+      } else {
+        validation.failed++;
+      }
 
       checks.push(
         matched
@@ -165,13 +184,15 @@ export async function runVerify(ctx) {
           : fail("expected-behavior", {
               expected: expectedValue ?? null,
               actual: snapshot(transformed),
-            }),
+            })
       );
     }
 
     cases.push({
       id: testCase.id,
-      status: checks.some((record) => record.status === "fail") ? "fail" : "pass",
+      status: checks.some((record) => record.status === "fail")
+        ? "fail"
+        : "pass",
       inputHash: outcome.inputHash,
       outputHash: outcome.outputHash,
       durationMs: outcome.durationMs,
@@ -186,10 +207,15 @@ export async function runVerify(ctx) {
   const validateRun =
     ctx.config.validate?.enabled === false
       ? emptyLaneRun()
-      : await runLaneSet(VALIDATE_LANES, ctx, { enabled: ctx.config.validate.lanes });
+      : await runLaneSet(VALIDATE_LANES, ctx, {
+          enabled: ctx.config.validate.lanes,
+        });
 
   return {
-    status: failed > 0 || !coverageOk || laneHasFailures(validateRun.summary) ? "fail" : "pass",
+    status:
+      failed > 0 || !coverageOk || laneHasFailures(validateRun.summary)
+        ? "fail"
+        : "pass",
     cases,
     semantic,
     validation,
@@ -220,7 +246,7 @@ function executionOptions(executeConfig, testCase) {
     timeoutMs: executeConfig.timeoutMs,
     maxDepth: executeConfig.maxDepth,
     maxEntries: executeConfig.maxEntries,
-    filename: `${testCase.id.replace(/[^\w.-]+/g, "_")}.js`,
+    filename: `${testCase.id.replaceAll(/[^\w.-]+/g, "_")}.js`,
   };
 }
 

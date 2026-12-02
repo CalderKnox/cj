@@ -15,8 +15,12 @@ export function genesisHash({ configHash, corpusHash }) {
 
 /** 计算阶段产物的 payload hash（排除 evidence 自身，避免自引用）。 */
 export function computePayloadHash(result) {
-  if (!result || typeof result !== "object") return hashJson(result ?? null);
+  if (!result || typeof result !== "object") {
+    return hashJson(result ?? null);
+  }
+
   const { evidence: _evidence, ...payload } = result;
+
   return hashJson(payload);
 }
 
@@ -32,7 +36,11 @@ export function computeChain(artifacts, { genesis, order = STAGE_ORDER }) {
 
   for (const stage of order) {
     const artifact = artifacts[stage];
-    if (!artifact) continue;
+
+    if (!artifact) {
+      continue;
+    }
+
     const payloadHash = computePayloadHash(artifact);
     chain = sha256(`${chain}:${payloadHash}`);
     steps.push({ stage, payloadHash, chainHash: chain });
@@ -86,16 +94,19 @@ export function createEvidenceWriter({ outDir, configHash, corpusHash }) {
       };
 
       writeJsonFile(path.join(outDir, stageFile(stage)), finalResult);
+
       return { result: finalResult, chainHash: chain };
     },
 
     writeSummary(markdown) {
-      fs.writeFileSync(path.join(outDir, SUMMARY_FILE), markdown, "utf8");
+      fs.writeFileSync(path.join(outDir, SUMMARY_FILE), markdown, "utf-8");
+
       return path.join(outDir, SUMMARY_FILE);
     },
 
     writeText(name, contents) {
-      fs.writeFileSync(path.join(outDir, name), contents, "utf8");
+      fs.writeFileSync(path.join(outDir, name), contents, "utf-8");
+
       return path.join(outDir, name);
     },
   };
@@ -107,7 +118,11 @@ export function loadArtifacts(outDir) {
 
   for (const stage of STAGE_ORDER) {
     const file = path.join(outDir, stageFile(stage));
-    if (!fs.existsSync(file)) continue;
+
+    if (!fs.existsSync(file)) {
+      continue;
+    }
+
     artifacts[stage] = readJsonFile(file);
   }
 
@@ -116,14 +131,21 @@ export function loadArtifacts(outDir) {
 
 export function loadManifest(outDir) {
   const file = path.join(outDir, MANIFEST_FILE);
-  if (!fs.existsSync(file)) return null;
+
+  if (!fs.existsSync(file)) {
+    return null;
+  }
+
   return readJsonFile(file);
 }
 
 /** 在 .vv/reports 下寻找最近一次完整运行目录。 */
 export function findLatestReportDir(cwd) {
   const root = path.join(cwd, ".vv", "reports");
-  if (!fs.existsSync(root)) return null;
+
+  if (!fs.existsSync(root)) {
+    return null;
+  }
 
   const candidates = fs
     .readdirSync(root, { withFileTypes: true })
@@ -134,7 +156,10 @@ export function findLatestReportDir(cwd) {
 
   for (const name of candidates) {
     const directory = path.join(root, name);
-    if (fs.existsSync(path.join(directory, MANIFEST_FILE))) return directory;
+
+    if (fs.existsSync(path.join(directory, MANIFEST_FILE))) {
+      return directory;
+    }
   }
 
   return null;
@@ -142,7 +167,7 @@ export function findLatestReportDir(cwd) {
 
 /** 生成文件系统安全的运行 id，例如 2026-11-30T23-25-10-123Z。 */
 export function createRunId(date = new Date()) {
-  return date.toISOString().replace(/[:.]/g, "-");
+  return date.toISOString().replaceAll(/[:.]/g, "-");
 }
 
 /** 阶段产物只使用 STAGE_META 中登记的文件名。 */
@@ -153,14 +178,16 @@ export function artifactFileName(stage) {
 function writeJsonFile(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf-8");
   fs.renameSync(temporary, file);
 }
 
 function readJsonFile(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch (error) {
-    throw new Error(`Cannot read evidence ${file}: ${error.message}`);
+    throw new Error(`Cannot read evidence ${file}: ${error.message}`, {
+      cause: error,
+    });
   }
 }

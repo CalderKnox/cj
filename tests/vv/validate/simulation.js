@@ -12,7 +12,11 @@ export const simulationLane = {
   category: "validate",
   async run(ctx) {
     const minimum = ctx.config.validate.simulation.minExpectedCases;
-    const cases = ctx.cases.filter((testCase) => testCase.expected?.value !== undefined);
+
+    const cases = ctx.cases.filter(
+      (testCase) => testCase.expected?.value !== undefined
+    );
+
     const findings = [];
     let checked = 0;
     let modelMismatched = 0;
@@ -23,7 +27,7 @@ export const simulationLane = {
         timeoutMs: ctx.config.execute.timeoutMs,
         maxDepth: ctx.config.execute.maxDepth,
         maxEntries: ctx.config.execute.maxEntries,
-        filename: `${testCase.id.replace(/[^\w.-]+/g, "_")}.js`,
+        filename: `${testCase.id.replaceAll(/[^\w.-]+/g, "_")}.js`,
       };
 
       const original = execute(testCase.code, options);
@@ -50,6 +54,7 @@ export const simulationLane = {
       }
 
       const outcome = await ctx.transforms.get(testCase);
+
       if (!outcome.ok) {
         outputMismatched++;
         findings.push({
@@ -64,7 +69,10 @@ export const simulationLane = {
       const transformed = execute(outcome.output, options);
       checked++;
 
-      if (transformed.truncated || transformed.value !== testCase.expected.value) {
+      if (
+        transformed.truncated ||
+        transformed.value !== testCase.expected.value
+      ) {
         outputMismatched++;
         findings.push({
           severity: "error",
@@ -79,7 +87,10 @@ export const simulationLane = {
     const coverageOk = checked >= minimum;
 
     return {
-      status: modelMismatched > 0 || outputMismatched > 0 || !coverageOk ? "fail" : "pass",
+      status:
+        modelMismatched > 0 || outputMismatched > 0 || !coverageOk
+          ? "fail"
+          : "pass",
       summary: {
         modelCases: cases.length,
         checked,

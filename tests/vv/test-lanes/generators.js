@@ -6,21 +6,25 @@
  */
 export function mulberry32(seed) {
   let state = seed >>> 0;
+
   return function next() {
-    state = (state + 0x6d2b79f5) >>> 0;
+    state = (state + 0x6d_2b_79_f5) >>> 0;
     let t = state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
 }
 
 export function generatePrograms({ count, seed, useLetEvery = 4 }) {
   const random = mulberry32(seed);
   const programs = [];
+
   for (let index = 0; index < count; index++) {
     programs.push(makeProgram(random, { useLet: index % useLetEvery === 0 }));
   }
+
   return programs;
 }
 
@@ -31,16 +35,25 @@ export function makeProgram(random, { useLet }) {
   if (useLet) {
     body.push(makeLetDeclaration(random, variables));
   } else {
-    for (let index = 0; index < 3; index++) body.push(makeVarDeclaration(random, variables));
+    for (let index = 0; index < 3; index++) {
+      body.push(makeVarDeclaration(random, variables));
+    }
   }
 
   const statementCount = 2 + Math.floor(random() * 6);
+
   for (let index = 0; index < statementCount; index++) {
     body.push(makeAssignmentStatement(random, variables, index));
-    if (!useLet && random() < 0.25) body.push(makeVarDeclaration(random, variables));
+
+    if (!useLet && random() < 0.25) {
+      body.push(makeVarDeclaration(random, variables));
+    }
   }
 
-  const reads = variables.map((variable) => `String(${variable})`).join(' + "," + ');
+  const reads = variables
+    .map((variable) => `String(${variable})`)
+    .join(' + "," + ');
+
   return `(function () {
     var log = [];
     ${body.join("\n    ")}
@@ -58,14 +71,21 @@ function makeExpression(random, variables) {
   const variable = pick(random, variables);
 
   switch (kind) {
-    case "read":
+    case "read": {
       return variable;
-    case "binary":
+    }
+
+    case "binary": {
       return `${pick(random, variables)} + ${literal}`;
-    case "call":
+    }
+
+    case "call": {
       return `String(${pick(random, variables)})`;
-    default:
+    }
+
+    default: {
       return literal;
+    }
   }
 }
 
@@ -80,7 +100,8 @@ function makeAssignmentStatement(random, variables, counter) {
     (v, e) => `if (${pick(random, ["true", "false"])}) ${v} = ${e};`,
     (v, e) => `if (${pick(random, ["true", "false"])}) { ${v} = ${e}; }`,
     (v, e) => `{ ${v} = ${e}; }`,
-    (v, e) => `for (var i${counter} = 0; i${counter} < 2; i${counter}++) { ${v} = ${e}; }`,
+    (v, e) =>
+      `for (var i${counter} = 0; i${counter} < 2; i${counter}++) { ${v} = ${e}; }`,
     (v, e) => `function f${counter}() { ${v} = ${e}; } f${counter}();`,
     (v, e) => `try { ${v} = ${e}; } catch (error) {}`,
     (v, e) =>
@@ -93,17 +114,25 @@ function makeAssignmentStatement(random, variables, counter) {
 function makeVarDeclaration(random, variables) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
+
   const declarators = chosen.map((variable) =>
-    random() < 0.5 ? variable : `${variable} = ${makeExpression(random, variables)}`,
+    random() < 0.5
+      ? variable
+      : `${variable} = ${makeExpression(random, variables)}`
   );
+
   return `var ${declarators.join(", ")};`;
 }
 
 function makeLetDeclaration(random, variables) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
+
   const declarators = chosen.map((variable) =>
-    random() < 0.5 ? variable : `${variable} = ${pick(random, ["0", "1", '"x"'])}`,
+    random() < 0.5
+      ? variable
+      : `${variable} = ${pick(random, ["0", "1", '"x"'])}`
   );
+
   return `let ${declarators.join(", ")};`;
 }

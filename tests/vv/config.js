@@ -38,7 +38,7 @@ export const DEFAULT_CONFIG = {
     minDifferentialCases: 10,
   },
   test: {
-    timeoutMs: 300000,
+    timeoutMs: 300_000,
     minTests: 200,
     extraArgs: [],
     lanes: [
@@ -54,7 +54,7 @@ export const DEFAULT_CONFIG = {
       "test/boundary",
       "test/compilation",
     ],
-    fuzz: { cases: 36, seed: 0x5eed },
+    fuzz: { cases: 36, seed: 0x5e_ed },
     metamorphic: { maxCases: 10 },
     combinatorial: { maxCases: 6 },
     property: { runs: 40 },
@@ -85,13 +85,13 @@ export const DEFAULT_CONFIG = {
         "tests/vv/config.json",
         "tests/vv/baselines",
       ],
-      timeoutMs: 60000,
+      timeoutMs: 60_000,
     },
     lint: {
       roots: ["src", "tests"],
       maxErrors: 0,
       maxWarnings: 0,
-      timeoutMs: 60000,
+      timeoutMs: 60_000,
     },
     types: {},
     syntax: {
@@ -242,7 +242,12 @@ const ALLOWED = {
   "check.static": new Set(["includeTests", "maxErrors", "maxWarnings"]),
   "check.deadCode": new Set(["includeTests", "maxErrors", "maxWarnings"]),
   "check.duplicate": new Set(["roots", "minNodes", "maxGroups"]),
-  "check.complexity": new Set(["roots", "cyclomatic", "cognitive", "maxViolations"]),
+  "check.complexity": new Set([
+    "roots",
+    "cyclomatic",
+    "cognitive",
+    "maxViolations",
+  ]),
   "check.smell": new Set([
     "roots",
     "softFunctionLines",
@@ -287,10 +292,15 @@ export function loadConfig(options = {}) {
 
   if (options.file) {
     source = path.resolve(cwd, options.file);
-    if (!fs.existsSync(source)) throw new Error(`Config file not found: ${source}`);
+
+    if (!fs.existsSync(source)) {
+      throw new Error(`Config file not found: ${source}`);
+    }
+
     override = readJson(source);
   } else {
     const defaultPath = path.join(cwd, "tests", "vv", "config.json");
+
     if (fs.existsSync(defaultPath)) {
       source = defaultPath;
       override = readJson(defaultPath);
@@ -309,6 +319,7 @@ export function mergeConfig(base, override) {
   }
 
   const result = deepClone(base);
+
   for (const [key, value] of Object.entries(override)) {
     if (isPlainObject(value) && isPlainObject(result[key])) {
       result[key] = mergeConfig(result[key], value);
@@ -316,6 +327,7 @@ export function mergeConfig(base, override) {
       result[key] = deepClone(value);
     }
   }
+
   return result;
 }
 
@@ -327,7 +339,10 @@ export function validateConfig(config) {
   assertInteger(config.schemaVersion, "schemaVersion", 1);
 
   assertKnownKeys(config.corpus, ALLOWED.corpus, "config.corpus");
-  assertBoolean(config.corpus.includeTargetBundle, "corpus.includeTargetBundle");
+  assertBoolean(
+    config.corpus.includeTargetBundle,
+    "corpus.includeTargetBundle"
+  );
 
   assertKnownKeys(config.execute, ALLOWED.execute, "config.execute");
   assertPositiveInteger(config.execute.timeoutMs, "execute.timeoutMs");
@@ -336,76 +351,186 @@ export function validateConfig(config) {
 
   assertKnownKeys(config.detect, ALLOWED.detect, "config.detect");
   assertBoolean(config.detect.failOnWarnings, "detect.failOnWarnings");
-  assertNonNegativeNumber(config.detect.maxGrowthPercent, "detect.maxGrowthPercent");
-  assertKnownKeys(config.detect.baseline, ALLOWED["detect.baseline"], "config.detect.baseline");
+  assertNonNegativeNumber(
+    config.detect.maxGrowthPercent,
+    "detect.maxGrowthPercent"
+  );
+  assertKnownKeys(
+    config.detect.baseline,
+    ALLOWED["detect.baseline"],
+    "config.detect.baseline"
+  );
   assertBoolean(config.detect.baseline.enabled, "detect.baseline.enabled");
   assertString(config.detect.baseline.path, "detect.baseline.path");
-  assertBoolean(config.detect.baseline.failOnDrift, "detect.baseline.failOnDrift");
+  assertBoolean(
+    config.detect.baseline.failOnDrift,
+    "detect.baseline.failOnDrift"
+  );
 
   assertKnownKeys(config.verify, ALLOWED.verify, "config.verify");
-  for (const key of ["differential", "idempotent", "deterministic", "directives", "parseOutput"]) {
+
+  for (const key of [
+    "differential",
+    "idempotent",
+    "deterministic",
+    "directives",
+    "parseOutput",
+  ]) {
     assertBoolean(config.verify[key], `verify.${key}`);
   }
-  assertNonNegativeInteger(config.verify.minDifferentialCases, "verify.minDifferentialCases");
+
+  assertNonNegativeInteger(
+    config.verify.minDifferentialCases,
+    "verify.minDifferentialCases"
+  );
 
   assertKnownKeys(config.test, ALLOWED.test, "config.test");
   assertPositiveInteger(config.test.timeoutMs, "test.timeoutMs");
   assertNonNegativeInteger(config.test.minTests, "test.minTests");
+
   if (
     !Array.isArray(config.test.extraArgs) ||
     !config.test.extraArgs.every((arg) => typeof arg === "string")
   ) {
     throw new Error("test.extraArgs must be an array of strings");
   }
+
   assertStringArray(config.test.lanes, "test.lanes");
   assertKnownKeys(config.test.fuzz, ALLOWED["test.fuzz"], "config.test.fuzz");
   assertPositiveInteger(config.test.fuzz.cases, "test.fuzz.cases");
   assertNonNegativeInteger(config.test.fuzz.seed, "test.fuzz.seed");
-  assertKnownKeys(config.test.metamorphic, ALLOWED["test.metamorphic"], "config.test.metamorphic");
-  assertNonNegativeInteger(config.test.metamorphic.maxCases, "test.metamorphic.maxCases");
+  assertKnownKeys(
+    config.test.metamorphic,
+    ALLOWED["test.metamorphic"],
+    "config.test.metamorphic"
+  );
+  assertNonNegativeInteger(
+    config.test.metamorphic.maxCases,
+    "test.metamorphic.maxCases"
+  );
   assertKnownKeys(
     config.test.combinatorial,
     ALLOWED["test.combinatorial"],
-    "config.test.combinatorial",
+    "config.test.combinatorial"
   );
-  assertNonNegativeInteger(config.test.combinatorial.maxCases, "test.combinatorial.maxCases");
-  assertKnownKeys(config.test.property, ALLOWED["test.property"], "config.test.property");
+  assertNonNegativeInteger(
+    config.test.combinatorial.maxCases,
+    "test.combinatorial.maxCases"
+  );
+  assertKnownKeys(
+    config.test.property,
+    ALLOWED["test.property"],
+    "config.test.property"
+  );
   assertPositiveInteger(config.test.property.runs, "test.property.runs");
 
   assertKnownKeys(config.check, ALLOWED.check, "config.check");
   assertBoolean(config.check.enabled, "check.enabled");
   assertStringArray(config.check.lanes, "check.lanes");
-  assertKnownKeys(config.check.format, ALLOWED["check.format"], "config.check.format");
+  assertKnownKeys(
+    config.check.format,
+    ALLOWED["check.format"],
+    "config.check.format"
+  );
   assertStringArray(config.check.format.roots, "check.format.roots");
-  assertPositiveInteger(config.check.format.timeoutMs, "check.format.timeoutMs");
-  assertKnownKeys(config.check.lint, ALLOWED["check.lint"], "config.check.lint");
+  assertPositiveInteger(
+    config.check.format.timeoutMs,
+    "check.format.timeoutMs"
+  );
+  assertKnownKeys(
+    config.check.lint,
+    ALLOWED["check.lint"],
+    "config.check.lint"
+  );
   assertStringArray(config.check.lint.roots, "check.lint.roots");
   assertNonNegativeInteger(config.check.lint.maxErrors, "check.lint.maxErrors");
-  assertNonNegativeInteger(config.check.lint.maxWarnings, "check.lint.maxWarnings");
+  assertNonNegativeInteger(
+    config.check.lint.maxWarnings,
+    "check.lint.maxWarnings"
+  );
   assertPositiveInteger(config.check.lint.timeoutMs, "check.lint.timeoutMs");
-  assertKnownKeys(config.check.types, ALLOWED["check.types"], "config.check.types");
-  assertKnownKeys(config.check.syntax, ALLOWED["check.syntax"], "config.check.syntax");
+  assertKnownKeys(
+    config.check.types,
+    ALLOWED["check.types"],
+    "config.check.types"
+  );
+  assertKnownKeys(
+    config.check.syntax,
+    ALLOWED["check.syntax"],
+    "config.check.syntax"
+  );
   assertStringArray(config.check.syntax.roots, "check.syntax.roots");
   assertStringArray(config.check.syntax.jsonFiles, "check.syntax.jsonFiles");
-  assertKnownKeys(config.check.static, ALLOWED["check.static"], "config.check.static");
+  assertKnownKeys(
+    config.check.static,
+    ALLOWED["check.static"],
+    "config.check.static"
+  );
   assertBoolean(config.check.static.includeTests, "check.static.includeTests");
-  assertNonNegativeInteger(config.check.static.maxErrors, "check.static.maxErrors");
-  assertNonNegativeInteger(config.check.static.maxWarnings, "check.static.maxWarnings");
-  assertKnownKeys(config.check.deadCode, ALLOWED["check.deadCode"], "config.check.deadCode");
-  assertBoolean(config.check.deadCode.includeTests, "check.deadCode.includeTests");
-  assertNonNegativeInteger(config.check.deadCode.maxErrors, "check.deadCode.maxErrors");
-  assertNonNegativeInteger(config.check.deadCode.maxWarnings, "check.deadCode.maxWarnings");
-  assertKnownKeys(config.check.duplicate, ALLOWED["check.duplicate"], "config.check.duplicate");
+  assertNonNegativeInteger(
+    config.check.static.maxErrors,
+    "check.static.maxErrors"
+  );
+  assertNonNegativeInteger(
+    config.check.static.maxWarnings,
+    "check.static.maxWarnings"
+  );
+  assertKnownKeys(
+    config.check.deadCode,
+    ALLOWED["check.deadCode"],
+    "config.check.deadCode"
+  );
+  assertBoolean(
+    config.check.deadCode.includeTests,
+    "check.deadCode.includeTests"
+  );
+  assertNonNegativeInteger(
+    config.check.deadCode.maxErrors,
+    "check.deadCode.maxErrors"
+  );
+  assertNonNegativeInteger(
+    config.check.deadCode.maxWarnings,
+    "check.deadCode.maxWarnings"
+  );
+  assertKnownKeys(
+    config.check.duplicate,
+    ALLOWED["check.duplicate"],
+    "config.check.duplicate"
+  );
   assertStringArray(config.check.duplicate.roots, "check.duplicate.roots");
-  assertPositiveInteger(config.check.duplicate.minNodes, "check.duplicate.minNodes");
-  assertNonNegativeInteger(config.check.duplicate.maxGroups, "check.duplicate.maxGroups");
-  assertKnownKeys(config.check.complexity, ALLOWED["check.complexity"], "config.check.complexity");
+  assertPositiveInteger(
+    config.check.duplicate.minNodes,
+    "check.duplicate.minNodes"
+  );
+  assertNonNegativeInteger(
+    config.check.duplicate.maxGroups,
+    "check.duplicate.maxGroups"
+  );
+  assertKnownKeys(
+    config.check.complexity,
+    ALLOWED["check.complexity"],
+    "config.check.complexity"
+  );
   assertStringArray(config.check.complexity.roots, "check.complexity.roots");
-  assertPositiveInteger(config.check.complexity.cyclomatic, "check.complexity.cyclomatic");
-  assertPositiveInteger(config.check.complexity.cognitive, "check.complexity.cognitive");
-  assertNonNegativeInteger(config.check.complexity.maxViolations, "check.complexity.maxViolations");
-  assertKnownKeys(config.check.smell, ALLOWED["check.smell"], "config.check.smell");
+  assertPositiveInteger(
+    config.check.complexity.cyclomatic,
+    "check.complexity.cyclomatic"
+  );
+  assertPositiveInteger(
+    config.check.complexity.cognitive,
+    "check.complexity.cognitive"
+  );
+  assertNonNegativeInteger(
+    config.check.complexity.maxViolations,
+    "check.complexity.maxViolations"
+  );
+  assertKnownKeys(
+    config.check.smell,
+    ALLOWED["check.smell"],
+    "config.check.smell"
+  );
   assertStringArray(config.check.smell.roots, "check.smell.roots");
+
   for (const key of [
     "softFunctionLines",
     "hardFunctionLines",
@@ -418,8 +543,13 @@ export function validateConfig(config) {
   ]) {
     assertPositiveInteger(config.check.smell[key], `check.smell.${key}`);
   }
+
   assertString(config.check.apiBaseline, "check.apiBaseline");
-  assertKnownKeys(config.check.docs, ALLOWED["check.docs"], "config.check.docs");
+  assertKnownKeys(
+    config.check.docs,
+    ALLOWED["check.docs"],
+    "config.check.docs"
+  );
   assertStringArray(config.check.docs.required, "check.docs.required");
   assertStringArray(config.check.docs.roots, "check.docs.roots");
   assertStringArray(config.check.docs.codeRoots, "check.docs.codeRoots");
@@ -430,32 +560,39 @@ export function validateConfig(config) {
   assertKnownKeys(
     config.validate.simulation,
     ALLOWED["validate.simulation"],
-    "config.validate.simulation",
+    "config.validate.simulation"
   );
   assertNonNegativeInteger(
     config.validate.simulation.minExpectedCases,
-    "validate.simulation.minExpectedCases",
+    "validate.simulation.minExpectedCases"
   );
   assertKnownKeys(
     config.validate.statistical,
     ALLOWED["validate.statistical"],
-    "config.validate.statistical",
+    "config.validate.statistical"
   );
-  assertPositiveInteger(config.validate.statistical.samples, "validate.statistical.samples");
-  assertRate(config.validate.statistical.minPassRate, "validate.statistical.minPassRate");
+  assertPositiveInteger(
+    config.validate.statistical.samples,
+    "validate.statistical.samples"
+  );
+  assertRate(
+    config.validate.statistical.minPassRate,
+    "validate.statistical.minPassRate"
+  );
   assertPositiveInteger(
     config.validate.statistical.repetitions,
-    "validate.statistical.repetitions",
+    "validate.statistical.repetitions"
   );
 
   assertKnownKeys(config.evaluate, ALLOWED.evaluate, "config.evaluate");
   assertKnownKeys(
     config.evaluate.thresholds,
     ALLOWED["evaluate.thresholds"],
-    "config.evaluate.thresholds",
+    "config.evaluate.thresholds"
   );
-  const thresholds = config.evaluate.thresholds;
+  const { thresholds } = config.evaluate;
   assertNonNegativeInteger(thresholds.minCases, "evaluate.thresholds.minCases");
+
   for (const key of [
     "minSemanticPassRate",
     "minIdempotencyRate",
@@ -465,34 +602,49 @@ export function validateConfig(config) {
   ]) {
     assertRate(thresholds[key], `evaluate.thresholds.${key}`);
   }
+
   assertNonNegativeNumber(
     thresholds.maxSizeDeltaPercent,
-    "evaluate.thresholds.maxSizeDeltaPercent",
+    "evaluate.thresholds.maxSizeDeltaPercent"
   );
-  assertPositiveInteger(thresholds.maxP95TransformMs, "evaluate.thresholds.maxP95TransformMs");
+  assertPositiveInteger(
+    thresholds.maxP95TransformMs,
+    "evaluate.thresholds.maxP95TransformMs"
+  );
 
   assertKnownKeys(config.confirm, ALLOWED.confirm, "config.confirm");
-  assertNonNegativeInteger(config.confirm.replaySamples, "confirm.replaySamples");
+  assertNonNegativeInteger(
+    config.confirm.replaySamples,
+    "confirm.replaySamples"
+  );
+
   if (!Array.isArray(config.confirm.requireUpstream)) {
     throw new Error("confirm.requireUpstream must be an array");
   }
 
   assertKnownKeys(config.acceptance, ALLOWED.acceptance, "config.acceptance");
   assertBoolean(config.acceptance.allowWaivers, "acceptance.allowWaivers");
+
   if (!Array.isArray(config.acceptance.waivers)) {
     throw new Error("acceptance.waivers must be an array");
   }
+
   for (const [index, waiver] of config.acceptance.waivers.entries()) {
     if (!waiver || typeof waiver !== "object" || Array.isArray(waiver)) {
       throw new Error(`acceptance.waivers[${index}] must be an object`);
     }
+
     assertString(waiver.criterion, `acceptance.waivers[${index}].criterion`);
     assertString(waiver.reason, `acceptance.waivers[${index}].reason`);
+
     if (waiver.reason.trim() === "") {
       throw new Error(`acceptance.waivers[${index}].reason must not be empty`);
     }
+
     if (waiver.expires != null && typeof waiver.expires !== "string") {
-      throw new Error(`acceptance.waivers[${index}].expires must be a string or null`);
+      throw new Error(
+        `acceptance.waivers[${index}].expires must be a string or null`
+      );
     }
   }
 
@@ -501,25 +653,36 @@ export function validateConfig(config) {
 
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch (error) {
-    throw new Error(`Cannot parse config ${file}: ${error.message}`);
+    throw new Error(`Cannot parse config ${file}: ${error.message}`, {
+      cause: error,
+    });
   }
 }
 
 function assertKnownKeys(object, allowed, location) {
-  if (!isPlainObject(object)) throw new Error(`${location} must be an object`);
+  if (!isPlainObject(object)) {
+    throw new Error(`${location} must be an object`);
+  }
+
   for (const key of Object.keys(object)) {
-    if (!allowed.has(key)) throw new Error(`Unknown config key: ${location}.${key}`);
+    if (!allowed.has(key)) {
+      throw new Error(`Unknown config key: ${location}.${key}`);
+    }
   }
 }
 
 function assertBoolean(value, location) {
-  if (typeof value !== "boolean") throw new Error(`${location} must be a boolean`);
+  if (typeof value !== "boolean") {
+    throw new Error(`${location} must be a boolean`);
+  }
 }
 
 function assertString(value, location) {
-  if (typeof value !== "string") throw new Error(`${location} must be a string`);
+  if (typeof value !== "string") {
+    throw new Error(`${location} must be a string`);
+  }
 }
 
 function assertInteger(value, location, min) {
@@ -529,7 +692,10 @@ function assertInteger(value, location, min) {
 }
 
 function assertStringArray(value, location) {
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+  if (
+    !Array.isArray(value) ||
+    !value.every((entry) => typeof entry === "string")
+  ) {
     throw new Error(`${location} must be an array of strings`);
   }
 }
@@ -549,7 +715,12 @@ function assertNonNegativeNumber(value, location) {
 }
 
 function assertRate(value, location) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  ) {
     throw new Error(`${location} must be a number between 0 and 1`);
   }
 }
@@ -559,11 +730,19 @@ function isPlainObject(value) {
 }
 
 function deepClone(value) {
-  if (Array.isArray(value)) return value.map(deepClone);
+  if (Array.isArray(value)) {
+    return value.map(deepClone);
+  }
+
   if (isPlainObject(value)) {
     const result = {};
-    for (const [key, entry] of Object.entries(value)) result[key] = deepClone(entry);
+
+    for (const [key, entry] of Object.entries(value)) {
+      result[key] = deepClone(entry);
+    }
+
     return result;
   }
+
   return value;
 }

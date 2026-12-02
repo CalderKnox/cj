@@ -21,7 +21,7 @@ import { truncate } from "./stable.js";
  */
 export function runVitest(options = {}) {
   const cwd = options.cwd ?? process.cwd();
-  const timeoutMs = options.timeoutMs ?? 300000;
+  const timeoutMs = options.timeoutMs ?? 300_000;
   const minTests = options.minTests ?? 1;
   const extraArgs = options.extraArgs ?? [];
   const vitestEntry = path.join(cwd, "node_modules", "vitest", "vitest.mjs");
@@ -36,6 +36,7 @@ export function runVitest(options = {}) {
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cj-vv-test-"));
   const reportPath = path.join(tempDir, "vitest.json");
+
   const command = [
     process.execPath,
     vitestEntry,
@@ -47,15 +48,20 @@ export function runVitest(options = {}) {
 
   try {
     const started = performance.now();
+
     const child = spawnSync(command[0], command.slice(1), {
       cwd,
-      encoding: "utf8",
+      encoding: "utf-8",
       timeout: timeoutMs,
       maxBuffer: 64 * 1024 * 1024,
       env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
     });
+
     const durationMs = roundMs(performance.now() - started);
-    const timedOut = child.error?.code === "ETIMEDOUT" || child.signal === "SIGTERM";
+
+    const timedOut =
+      child.error?.code === "ETIMEDOUT" || child.signal === "SIGTERM";
+
     const stdout = tail(child.stdout ?? "");
     const stderr = tail(child.stderr ?? "");
     const report = readReport(reportPath);
@@ -94,11 +100,21 @@ export function runVitest(options = {}) {
     const failedCount = numberOr(report.numFailedTests, 0);
     const pending = numberOr(report.numPendingTests, 0);
     const todo = numberOr(report.numTodoTests, 0);
-    const files = Array.isArray(report.testResults) ? report.testResults.length : 0;
+
+    const files = Array.isArray(report.testResults)
+      ? report.testResults.length
+      : 0;
+
     const fileResults = normalizeFileResults(report.testResults ?? [], cwd);
     const reportSuccess = report.success === true;
     const enoughTests = total >= minTests;
-    const ok = !timedOut && child.status === 0 && reportSuccess && failedCount === 0 && enoughTests;
+
+    const ok =
+      !timedOut &&
+      child.status === 0 &&
+      reportSuccess &&
+      failedCount === 0 &&
+      enoughTests;
 
     return {
       status: ok ? "pass" : "fail",
@@ -123,10 +139,10 @@ export function runVitest(options = {}) {
       error: ok
         ? null
         : {
-            code: !enoughTests ? "insufficient-tests" : "tests-failed",
-            message: !enoughTests
-              ? `Expected at least ${minTests} tests, found ${total}`
-              : `${failedCount} test(s) failed`,
+            code: enoughTests ? "tests-failed" : "insufficient-tests",
+            message: enoughTests
+              ? `${failedCount} test(s) failed`
+              : `Expected at least ${minTests} tests, found ${total}`,
           },
     };
   } finally {
@@ -160,9 +176,12 @@ function failure(code, { message, minTests, command }) {
 }
 
 function readReport(file) {
-  if (!fs.existsSync(file)) return null;
+  if (!fs.existsSync(file)) {
+    return null;
+  }
+
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch {
     return null;
   }
@@ -173,7 +192,10 @@ function collectFailedTests(report) {
 
   for (const file of report.testResults ?? []) {
     for (const assertion of file.assertionResults ?? []) {
-      if (assertion.status !== "failed") continue;
+      if (assertion.status !== "failed") {
+        continue;
+      }
+
       failures.push({
         file: file.name ?? file.testFilePath ?? null,
         title: assertion.fullName ?? assertion.title ?? null,
@@ -188,9 +210,17 @@ function collectFailedTests(report) {
 function normalizeFileResults(files, cwd) {
   return files.map((file) => {
     const rawName = file.name ?? file.testFilePath ?? "";
-    const name = path.isAbsolute(rawName) ? path.relative(cwd, rawName) : rawName;
+
+    const name = path.isAbsolute(rawName)
+      ? path.relative(cwd, rawName)
+      : rawName;
+
     const assertions = file.assertionResults ?? [];
-    const failed = assertions.filter((assertion) => assertion.status === "failed").length;
+
+    const failed = assertions.filter(
+      (assertion) => assertion.status === "failed"
+    ).length;
+
     return {
       name: name.replaceAll("\\", "/"),
       status: failed > 0 || file.status === "failed" ? "fail" : "pass",

@@ -5,7 +5,12 @@ import { differentialLane } from "./differential.js";
 import { fuzzLane } from "./fuzz.js";
 import { metamorphicLane } from "./metamorphic.js";
 import { propertyLane } from "./property.js";
-import { interfaceLane, moduleLane, unitLane, acceptanceLane } from "./suite-groups.js";
+import {
+  interfaceLane,
+  moduleLane,
+  unitLane,
+  acceptanceLane,
+} from "./suite-groups.js";
 
 /**
  * 11 项测试分类：

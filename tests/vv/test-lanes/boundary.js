@@ -1,5 +1,5 @@
-import { parseCode } from "../harness/static-analysis.js";
 import { truncate } from "../harness/stable.js";
+import { parseCode } from "../harness/static-analysis.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
 const CASES = [
@@ -37,7 +37,12 @@ export const boundaryLane = {
     let idempotencyErrors = 0;
 
     for (const boundary of CASES) {
-      const testCase = { id: `boundary/${boundary.id}`, code: boundary.code, options: {} };
+      const testCase = {
+        id: `boundary/${boundary.id}`,
+        code: boundary.code,
+        options: {},
+      };
+
       const fresh = await ctx.transforms.fresh(testCase, boundary.code);
 
       if (!fresh.ok) {
@@ -52,6 +57,7 @@ export const boundaryLane = {
       }
 
       const parsed = parseCode(fresh.output, { sourceType: "script" });
+
       if (!parsed.ok) {
         parseErrors++;
         findings.push({
@@ -65,6 +71,7 @@ export const boundaryLane = {
       }
 
       const second = await ctx.transforms.fresh(testCase, fresh.output);
+
       if (!second.ok || second.output !== fresh.output) {
         idempotencyErrors++;
         findings.push({
@@ -75,15 +82,26 @@ export const boundaryLane = {
         });
       }
 
-      if (boundary.execute === false) continue;
+      if (boundary.execute === false) {
+        continue;
+      }
 
-      const comparison = compareBehavior(ctx, boundary.code, fresh.output, `${boundary.id}.js`);
+      const comparison = compareBehavior(
+        ctx,
+        boundary.code,
+        fresh.output,
+        `${boundary.id}.js`
+      );
+
       executed++;
+
       if (!comparison.comparable || !comparison.matched) {
         mismatched++;
         findings.push({
           severity: "error",
-          code: comparison.comparable ? "boundary-mismatch" : "boundary-truncated",
+          code: comparison.comparable
+            ? "boundary-mismatch"
+            : "boundary-truncated",
           file: boundary.id,
           message: "边界输入的去混淆行为不一致",
           evidence: {

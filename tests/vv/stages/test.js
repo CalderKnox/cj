@@ -18,6 +18,7 @@ export async function runTest(ctx) {
   const started = performance.now();
 
   let result;
+
   try {
     result = await runner({
       cwd: ctx.cwd,
@@ -53,16 +54,23 @@ export async function runTest(ctx) {
   const total = result.summary?.total ?? 0;
   const failed = result.summary?.failed ?? 0;
   const enoughTests = total >= config.minTests;
-  const suiteStatus = result.status === "pass" && failed === 0 && enoughTests ? "pass" : "fail";
+
+  const suiteStatus =
+    result.status === "pass" && failed === 0 && enoughTests ? "pass" : "fail";
 
   // 单元 / 模块 / 接口 lane 复用本次 vitest 的结果，不重复执行套件。
   ctx.suiteResult = result;
   const lanes = Array.isArray(config.lanes) ? config.lanes : [];
 
   const laneRun =
-    lanes.length > 0 ? await runLaneSet(TEST_LANES, ctx, { enabled: lanes }) : emptyLaneRun();
+    lanes.length > 0
+      ? await runLaneSet(TEST_LANES, ctx, { enabled: lanes })
+      : emptyLaneRun();
 
-  const status = suiteStatus === "pass" && !laneHasFailures(laneRun.summary) ? "pass" : "fail";
+  const status =
+    suiteStatus === "pass" && !laneHasFailures(laneRun.summary)
+      ? "pass"
+      : "fail";
 
   return {
     status,
