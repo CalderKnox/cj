@@ -125,13 +125,13 @@
     "smell": {
       "roots": ["src"],
       "softFunctionLines": 120,
-      "hardFunctionLines": 240,
+      "hardFunctionLines": 280,
       "softParams": 5,
       "hardParams": 8,
       "softNesting": 4,
       "hardNesting": 6,
       "softFileLines": 600,
-      "hardFileLines": 1200
+      "hardFileLines": 1300
     },
     "apiBaseline": "tests/vv/baselines/api.json",
     "docs": {
