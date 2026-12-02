@@ -31,27 +31,27 @@ function expectSameSemantics(code) {
 
 describe("mergeDeclarationAndAssignment: var", () => {
   it("merges an adjacent assignment into the declarator", () => {
-    expect(transform("var a; a = 1;")).toBe("var a = 1;");
+    expect(transform("var a; a = 1; 0;")).toBe("var a = 1; 0;");
   });
 
   it("merges several declarators and statements", () => {
-    expect(transform("var a, b; a = 1; b = 2;")).toBe("var a = 1, b = 2;");
+    expect(transform("var a, b; a = 1; b = 2; 0;")).toBe("var a = 1; var b = 2; 0;");
   });
 
   it("splits a following comma expression and merges it", () => {
-    expect(transform("var a, b; a = 1, b = 2;")).toBe("var a = 1, b = 2;");
+    expect(transform("var a, b; a = 1, b = 2; 0;")).toBe("var a = 1; var b = 2; 0;");
   });
 
   it("moves the declaration down to a later assignment", () => {
-    expect(transform("var a; foo(); a = 1;")).toBe("foo(); var a = 1;");
+    expect(transform("var a; foo(); a = 1; 0;")).toBe("foo(); var a = 1; 0;");
   });
 
   it("moves the declaration into a conditional branch", () => {
-    expect(transform("var a; if (cond) { a = f(); }")).toBe("if (cond) { var a = f(); }");
+    expect(transform("var a; if (cond) { a = f(); } 0;")).toBe("if (cond) { var a = f(); } 0;");
   });
 
   it("moves the declaration into a loop body", () => {
-    expect(transform("var a; while (c) { a = f(); }")).toBe("while (c) { var a = f(); }");
+    expect(transform("var a; while (c) { a = f(); } 0;")).toBe("while (c) { var a = f(); } 0;");
   });
 
   it("does not touch assignments inside nested functions", () => {
@@ -65,7 +65,7 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("merges inside a block while keeping the function-scoped var", () => {
-    expect(transform("var x; { x = 1; }")).toBe("{ var x = 1; }");
+    expect(transform("var x; { x = 1; } 0;")).toBe("{ var x = 1; } 0;");
   });
 
   it("does not merge compound assignments", () => {
@@ -73,7 +73,7 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("does not merge destructuring assignments", () => {
-    expect(transform("var a, b; [a, b] = [1, 2];")).toBe("var a, b; [a, b] = [1, 2];");
+    expect(transform("var a, b; [a, b] = [1, 2];")).toBe("var a; var b; [a, b] = [1, 2];");
   });
 
   it("does not merge declarations in for-loop heads", () => {
@@ -100,21 +100,22 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("replaces a declaration in a single-statement position with an empty statement", () => {
+    // x = 1 之后，局部常量传播会把 return x 折叠成 return 1
     expect(transform("function f(c) { if (c) var x; x = 1; return x; }")).toBe(
-      "function f(c) { if (c) ; var x = 1; return x; }",
+      "function f(c) { if (c) ; var x = 1; return 1; }",
     );
   });
 
   it("handles labeled statements", () => {
-    expect(transform("var x; label: x = 1;")).toBe("label: var x = 1;");
+    expect(transform("var x; label: x = 1; 0;")).toBe("label: var x = 1; 0;");
   });
 
   it("removes an emptied declaration used as an if-else body", () => {
-    expect(transform("if (c) foo(); else var x; x = 1;")).toBe("if (c) foo(); var x = 1;");
+    expect(transform("if (c) foo(); else var x; x = 1; 0;")).toBe("if (c) foo(); var x = 1; 0;");
   });
 
   it("turns an emptied loop-body declaration into an empty statement", () => {
-    expect(transform("while (c) var x; x = 1;")).toBe("while (c); var x = 1;");
+    expect(transform("while (c) var x; x = 1; 0;")).toBe("while (c); var x = 1; 0;");
   });
 
   it("does not merge declarations under export non-adjacently", () => {
@@ -128,7 +129,7 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("keeps directives intact", () => {
-    expect(transform('"use strict"; var a; a = 1;')).toBe('"use strict"; var a = 1;');
+    expect(transform('"use strict"; var a; a = 1; 0;')).toBe('"use strict"; var a = 1; 0;');
   });
 
   it("flattens nested comma expressions while preserving order", () => {
@@ -136,8 +137,8 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("merges into a switch case", () => {
-    expect(transform("var x; switch (k) { case 1: x = 1; }")).toBe(
-      "switch (k) { case 1: var x = 1; }",
+    expect(transform("var x; switch (k) { case 1: x = 1; } 0;")).toBe(
+      "switch (k) { case 1: var x = 1; } 0;",
     );
   });
 
@@ -158,8 +159,10 @@ describe("mergeDeclarationAndAssignment: var", () => {
   });
 
   it("leaves writes from nested functions alone even when an outer merge happens", () => {
-    expect(transform("var x; x = 1; function f() { x = 2; }")).toBe(
-      "var x = 1; function f() { x = 2; }",
+    // 末尾的 `0;` 让脚本完成值由它决定，外层合并才是可观察等价的；
+    // 否则 `var x; x = 1; function f() {...}` 的完成值 1 会变成 undefined。
+    expect(transform("var x; x = 1; function f() { x = 2; } 0;")).toBe(
+      "var x = 1; function f() { x = 2; } 0;",
     );
   });
 
@@ -176,7 +179,7 @@ describe("mergeDeclarationAndAssignment: var", () => {
 
 describe("mergeDeclarationAndAssignment: let", () => {
   it("merges an adjacent static assignment", () => {
-    expect(transform("let a; a = 1;")).toBe("let a = 1;");
+    expect(transform("let a; a = 1; 0;")).toBe("let a = 1; 0;");
   });
 
   it("does not merge an assignment whose RHS reads the binding (TDZ)", () => {
@@ -192,11 +195,12 @@ describe("mergeDeclarationAndAssignment: let", () => {
   });
 
   it("does not merge when the RHS reads a later declarator (TDZ)", () => {
-    expect(transform("let a, b; a = b; b = 1;")).toBe("let a, b; a = b; b = 1;");
+    expect(transform("let a, b; a = b; b = 1;")).toBe("let a; let b; a = b; b = 1;");
   });
 
   it("merges when the RHS only reads earlier declarators", () => {
-    expect(transform("let a = 1, b; b = a + 1;")).toBe("let a = 1, b = a + 1;");
+    // a 已知为 1，a + 1 会先被折叠成 2
+    expect(transform("let a = 1, b; b = a + 1; 0;")).toBe("let a = 1; let b = 2; 0;");
   });
 
   it("does not merge an RHS that reads the target indirectly through a call", () => {
@@ -214,19 +218,19 @@ describe("mergeDeclarationAndAssignment: let", () => {
   });
 
   it("merges an object literal whose getter is not executed", () => {
-    expect(transform("let a; a = { get x() { return a; } };")).toBe(
-      "let a = { get x() { return a; } };",
+    expect(transform("let a; a = { get x() { return a; } }; 0;")).toBe(
+      "let a = { get x() { return a; } }; 0;",
     );
   });
 
   it("merges static array/function initializers", () => {
-    expect(transform("let a; a = [1, 2];")).toBe("let a = [1, 2];");
-    expect(transform("let a; a = () => a;")).toBe("let a = () => a;");
+    expect(transform("let a; a = [1, 2]; 0;")).toBe("let a = [1, 2]; 0;");
+    expect(transform("let a; a = () => a; 0;")).toBe("let a = () => a; 0;");
   });
 
   it("merges let declarations inside loops", () => {
-    expect(transform("for (var i = 0; i < 3; i++) { let a; a = 1; }")).toBe(
-      "for (var i = 0; i < 3; i++) { let a = 1; }",
+    expect(transform("for (var i = 0; i < 3; i++) { let a; a = 1; } 0;")).toBe(
+      "for (var i = 0; i < 3; i++) { let a = 1; } 0;",
     );
   });
 });

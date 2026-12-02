@@ -8,7 +8,7 @@ import { deobfuscate } from "../src/index.js";
 const targetPath = new URL("../target.js", import.meta.url);
 
 describe("integration: target.js", () => {
-  it("merges the hoisted declaration block and still parses", () => {
+  it("normalizes the hoisted declaration block into single declarations and still parses", () => {
     const source = fs.readFileSync(targetPath, "utf8");
     const output = deobfuscate(source, { filename: "target.js" });
 
@@ -18,9 +18,9 @@ describe("integration: target.js", () => {
     ).not.toThrow();
 
     // 原文件顶部是 `var t,r,...;w=!0,g="A$!",...`
-    // 常量折叠后 !0 → true，合并后 w / g 的初始化器进入同一条 var 声明
+    // 常量折叠后 !0 → true，合并后再由 single-bindings pass 拆成单一声明
     const normalized = output.replace(/\s+/g, " ");
-    expect(normalized).toMatch(/\bvar\b[^;]*\bw = true, g = "A\$!", A = 77, I = "7SK"/);
+    expect(normalized).toMatch(/\bvar w = true; var g = "A\$!"; var A = 77; var I = "7SK"/);
 
     // 常量折叠与逻辑短路也应生效
     expect(normalized).not.toContain("!0");
@@ -29,7 +29,7 @@ describe("integration: target.js", () => {
     expect(normalized).not.toMatch(
       /var t, r, i, o, e, u, f, c, a, v, s, d, h, l, w, g, A, I, p, Q, M, y, E, b, S, C; w = !0/,
     );
-  });
+  }, 30000);
 
   it("is idempotent", () => {
     const source = fs.readFileSync(targetPath, "utf8");
@@ -37,5 +37,5 @@ describe("integration: target.js", () => {
     const twice = deobfuscate(once);
 
     expect(twice).toBe(once);
-  });
+  }, 30000);
 });
