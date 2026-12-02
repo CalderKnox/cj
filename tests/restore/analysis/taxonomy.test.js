@@ -1,0 +1,68 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { ANALYSIS_LAYERS, validateAnalysisLayers } from "../../../src/restore/analysis/taxonomy.js";
+
+const ANALYSIS_DIR = path.resolve(import.meta.dirname, "../../../src/restore/analysis");
+
+/**
+ * 通过 `-` 后缀拆出的 pass 内部 helper 不是独立分析层。
+ * `abstract-interpretation.js` 是公开层名，不能按前缀误伤。
+ */
+function isHelperModule(file) {
+  if (file === "abstract-interpretation.js") return false;
+  return (
+    file.startsWith("dataflow-") ||
+    file.startsWith("abstract-") ||
+    file.startsWith("symbolic-") ||
+    file.startsWith("taint-")
+  );
+}
+
+describe("analysis taxonomy (MECE)", () => {
+  it("has unique layer ids and module ownership", () => {
+    const ids = ANALYSIS_LAYERS.map((layer) => layer.id);
+    const modules = ANALYSIS_LAYERS.map((layer) => layer.module);
+
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(modules).size).toBe(modules.length);
+  });
+
+  it("has no unknown or cyclic dependencies", () => {
+    const result = validateAnalysisLayers();
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("maps every analysis module to exactly one layer", () => {
+    const listed = new Set(ANALYSIS_LAYERS.map((layer) => layer.module));
+    const infrastructure = new Set(["lattice.js", "taxonomy.js", "report.js", "cross-validate.js"]);
+    const files = fs
+      .readdirSync(ANALYSIS_DIR)
+      .filter((file) => file.endsWith(".js"))
+      .filter((file) => !infrastructure.has(file))
+      .filter((file) => !isHelperModule(file));
+
+    for (const file of files) {
+      expect(listed.has(file), `module ${file} is not claimed by any MECE layer`).toBe(true);
+    }
+
+    for (const module of listed) {
+      expect(fs.existsSync(path.join(ANALYSIS_DIR, module)), `${module} is missing`).toBe(true);
+    }
+  });
+
+  it("keeps higher layers depending only on lower layers", () => {
+    const order = new Map(ANALYSIS_LAYERS.map((layer, index) => [layer.id, index]));
+
+    for (const layer of ANALYSIS_LAYERS) {
+      for (const dependency of layer.dependsOn) {
+        expect(order.get(dependency), `${layer.id} -> ${dependency}`).toBeLessThan(
+          order.get(layer.id),
+        );
+      }
+    }
+  });
+});
