@@ -1,17 +1,29 @@
-import { mergeDeclarationAndAssignment } from "../transformer/declaration/index.js";
-import { restoreSwitchDispatchers } from "../transformer/control-flow/index.js";
+import {
+  mergeDeclarationAndAssignment,
+  normalizeSingleBindings,
+} from "../restore/transformer/declaration/index.js";
+import { restoreSwitchDispatchers } from "../restore/transformer/control-flow/index.js";
 import {
   decodeStringLiterals,
   desugarRegExp,
   foldConstants,
   foldDecoderCalls,
+  foldLocalConstants,
+  foldRightHandSides,
   normalizeLiterals,
   resolveMemberAccess,
-} from "../transformer/expression/index.js";
-import { inlineSimpleFunctions } from "../transformer/inline/index.js";
-import { resolveLiteralTables } from "../transformer/reference/index.js";
-import { executeDecoderCalls } from "../transformer/sandbox/execute-decoder.js";
-import { convertExpressionsToIf, protectDirectives } from "../transformer/statement/index.js";
+} from "../restore/transformer/expression/index.js";
+import { inlineSimpleFunctions } from "../restore/transformer/inline/index.js";
+import { resolveLiteralTables } from "../restore/transformer/reference/index.js";
+import {
+  collectSandboxCandidates,
+  executeDecoderCalls,
+} from "../restore/transformer/expression/execute-decoder.js";
+import {
+  convertExpressionsToIf,
+  parenthesizeConditions,
+  protectDirectives,
+} from "../restore/transformer/statement/index.js";
 import { transformSync } from "./babel.js";
 
 /**
@@ -19,22 +31,27 @@ import { transformSync } from "./babel.js";
  *
  * 顺序说明：
  * 1. 字面量规范化 / 常量折叠：先降低表达式复杂度，为后续查表准备常量键；
- * 2. 已知全局解码调用（atob / URI / fromCharCode）；
- * 3. 字面量对象 / 数组 / 字符串的成员访问解析；
- * 4. RegExp 字面量化；
- * 5. 受限函数内联 / 特化；
- * 6. 表达式语句转 if（逻辑短路 / 三元 → 分支语句）；
- * 7. （可选）启发式字符串解码；
- * 8. 字符串数组 / 对象常量池还原（Program.exit）；
- * 9. （可选）QuickJS 沙箱执行解码调用（Program.exit）；
- * 10. switch dispatcher 还原（Program.exit）；
- * 11. 声明与赋值合并（Program.exit）；
- * 12. directive 保护（Program.exit，必须最后执行）。
+ * 2. 右值折叠：`x = <自包含右值>` → `x = 字面量`；
+ * 3. 已知全局解码调用（atob / URI / fromCharCode）；
+ * 4. 字面量对象 / 数组 / 字符串的成员访问解析；
+ * 5. RegExp 字面量化；
+ * 6. 受限函数内联 / 特化；
+ * 7. 表达式语句转 if（逻辑短路 / 三元 → 分支语句）；
+ * 8. （可选）启发式字符串解码；
+ * 9. 字符串数组 / 对象常量池还原（Program.exit）；
+ * 10. （可选）QuickJS 沙箱执行解码调用（Program.exit）；
+ * 11. switch dispatcher 还原（Program.exit）；
+ * 12. 局部常量传播（Program.exit）；
+ * 13. 声明与赋值合并（Program.exit）；
+ * 14. 声明 / 赋值 / 初始化单一化（Program.exit）；
+ * 15. 条件位置赋值恢复显式括号（Program.exit，纯输出形态）；
+ * 16. directive 保护（Program.exit，必须最后执行）。
  */
 export function buildPlugins(options = {}) {
   const plugins = [
     normalizeLiterals(),
     foldConstants(),
+    foldRightHandSides(),
     foldDecoderCalls(),
     resolveMemberAccess(),
     desugarRegExp(),
@@ -54,11 +71,63 @@ export function buildPlugins(options = {}) {
 
   plugins.push(
     restoreSwitchDispatchers(),
+    // 必须排在 switch dispatcher 还原之后，避免先把 `switch (state)`
+    // 折成字面量而破坏可识别形态。
+    ...(options.localConstants === false ? [] : [foldLocalConstants()]),
     mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
+    normalizeSingleBindings(),
+    // 在生成前恢复 `if ((e = f()))` 的显式分组；不改变语义，仅避免产物
+    // 因丢失额外括号而触发 no-cond-assign。
+    parenthesizeConditions(),
     protectDirectives(),
   );
 
   return plugins;
+}
+
+/**
+ * 构造单轮 Babel transform 的完整选项。
+ *
+ * `sandbox` 是同步 `evaluate()` 的执行器：真实 QuickJS 沙箱在异步阶段
+ * 预计算，Babel pass 只读取结果。
+ */
+function transformOptions(options, sandbox) {
+  const {
+    sourceType = "unambiguous",
+    parserPlugins = [],
+    compact = false,
+    comments = true,
+    maxPasses = 10,
+    decodeStrings = false,
+    filename,
+    sourceMaps = false,
+  } = options;
+
+  return {
+    filename,
+    configFile: false,
+    babelrc: false,
+    sourceType,
+    sourceMaps,
+    parserOpts: {
+      plugins: parserPlugins,
+      allowReturnOutsideFunction: true,
+    },
+    generatorOpts: {
+      comments,
+      compact,
+      retainLines: false,
+    },
+    plugins: buildPlugins({ maxPasses, decodeStrings, sandbox }),
+  };
+}
+
+function transformOnce(code, options, sandbox) {
+  const result = transformSync(code, transformOptions(options, sandbox));
+  if (!result || typeof result.code !== "string") {
+    throw new Error("Babel did not produce any output for this input");
+  }
+  return result.code;
 }
 
 /**
@@ -67,50 +136,76 @@ export function buildPlugins(options = {}) {
  * 每轮都重新 parse / generate，保证后一轮看到前一轮产生的完整 AST。
  */
 export function runPipeline(code, options) {
-  const {
-    sourceType = "unambiguous",
-    parserPlugins = [],
-    compact = false,
-    comments = true,
-    maxPasses = 10,
-    maxRounds = 4,
-    decodeStrings = false,
-    filename,
-    sourceMaps = false,
-    sandbox,
-  } = options;
-
+  const maxRounds = options.maxRounds ?? 4;
   let current = code;
 
   for (let round = 0; round < maxRounds; round++) {
-    const result = transformSync(current, {
-      filename,
-      configFile: false,
-      babelrc: false,
-      sourceType,
-      sourceMaps,
-      parserOpts: {
-        plugins: parserPlugins,
-        allowReturnOutsideFunction: true,
-      },
-      generatorOpts: {
-        comments,
-        compact,
-        retainLines: false,
-      },
-      plugins: buildPlugins({ maxPasses, decodeStrings, sandbox }),
-    });
-
-    if (!result || typeof result.code !== "string") {
-      throw new Error("Babel did not produce any output for this input");
-    }
-
-    if (result.code === current) return current;
-
-    current = result.code;
+    const output = transformOnce(current, options, options.sandbox);
+    if (output === current) return current;
+    current = output;
   }
 
   return current;
+}
+
+/**
+ * 沙箱版流水线。
+ *
+ * `quickjs-wasi` 的 VM 创建是异步的，而 Babel pass 是同步的。因此每轮先
+ * 用只读的预扫描收集候选源码，异步 `sandbox.prepare()` 后在同步 pass 中
+ * 读取结果。pass 内新出现的候选（例如常量折叠之后才满足条件）会在下一轮
+ * 被预扫描捕获，所以沙箱路径保留比默认更多的轮次。
+ */
+async function runSandboxPipeline(code, options) {
+  const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
+  const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
+  const maxSourceLength = sandbox.limits.maxSourceLength ?? 50_000;
+  const maxRounds = Math.max(options.maxRounds ?? 4, 8);
+  let current = code;
+
+  for (let round = 0; round < maxRounds; round++) {
+    const sources = collectSandboxSources(current, options, maxSourceLength);
+    if (sources.length > 0) await sandbox.prepare(sources);
+
+    const output = transformOnce(current, options, sandbox);
+    if (output === current) return current;
+    current = output;
+  }
+
+  return current;
+}
+
+/** 只读预扫描：收集当前源码中可交给沙箱执行的候选。 */
+function collectSandboxSources(code, options, maxSourceLength) {
+  const sources = [];
+
+  transformSync(code, {
+    filename: options.filename,
+    configFile: false,
+    babelrc: false,
+    sourceType: options.sourceType ?? "unambiguous",
+    sourceMaps: false,
+    parserOpts: {
+      plugins: options.parserPlugins ?? [],
+      allowReturnOutsideFunction: true,
+    },
+    plugins: [
+      {
+        name: "collect-sandbox-sources",
+        visitor: {
+          Program: {
+            exit(programPath) {
+              for (const candidate of collectSandboxCandidates(programPath, maxSourceLength)) {
+                sources.push(candidate.source);
+              }
+            },
+          },
+        },
+      },
+    ],
+  });
+
+  return sources;
 }
 
 /**
@@ -156,8 +251,5 @@ export async function deobfuscateAsync(code, options = {}) {
     return runPipeline(code, options);
   }
 
-  const { createQuickJSSandbox } = await import("../transformer/sandbox/quickjs.js");
-  const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
-
-  return runPipeline(code, { ...options, sandbox });
+  return runSandboxPipeline(code, options);
 }
