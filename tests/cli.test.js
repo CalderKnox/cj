@@ -50,6 +50,12 @@ describe("parseArgs", () => {
     expect(parseArgs(["--help"])).toEqual({ help: true });
   });
 
+  it("parses the explicit fast path and rejects mixing it with verified modes", () => {
+    expect(parseArgs(["in.js", "--deobfuscate"]).options.deobfuscate).toBe(true);
+    expect(() => parseArgs(["in.js", "--deobfuscate", "--clean"])).toThrow(/mutually exclusive/);
+    expect(() => parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])).toThrow(/--audit/);
+  });
+
   it("throws on invalid arguments", () => {
     expect(() => parseArgs([])).toThrow("Missing input file");
     expect(() => parseArgs(["a.js", "--nope"])).toThrow("Unknown option");
@@ -67,13 +73,32 @@ describe("runCli", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  it("writes deobfuscated output to stdout", async () => {
+  it("runs clean by default and preserves the completion value", async () => {
     fs.writeFileSync(inputPath, "var a; a = 1;", "utf8");
 
     const io = makeIo();
     expect(await runCli([inputPath], io)).toBe(0);
-    expect(io.stdoutText().replace(/\s+/g, " ").trim()).toBe("var a = 1;");
+    expect(io.stdoutText().replace(/\s+/g, " ").trim()).toBe("var a; a = 1;");
     expect(io.stderrText()).toBe("");
+  });
+
+  it("writes the default-clean audit manifest when requested", async () => {
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf8");
+    const auditPath = path.join(directory, "default.audit.json");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--audit", auditPath], io)).toBe(0);
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    expect(audit.mode).toBe("clean");
+    expect(audit.status).toBe("verified");
+  }, 30000);
+
+  it("runs the fast deobfuscate path when explicitly requested", async () => {
+    fs.writeFileSync(inputPath, "var a; a = 0x10;", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--deobfuscate"], io)).toBe(0);
+    expect(io.stdoutText().replace(/\s+/g, " ").trim()).toBe("var a; a = 16;");
   });
 
   it("writes to an output file when requested", async () => {
@@ -82,8 +107,8 @@ describe("runCli", () => {
     const io = makeIo();
     expect(await runCli([inputPath, "-o", outputPath], io)).toBe(0);
     expect(io.stdoutText()).toBe("");
-    expect(fs.readFileSync(outputPath, "utf8").replace(/\s+/g, " ").trim()).toBe("let b = 2;");
-  });
+    expect(fs.readFileSync(outputPath, "utf8").replace(/\s+/g, " ").trim()).toBe("let b; b = 2;");
+  }, 30000);
 
   it("returns exit code 1 when the input cannot be read", async () => {
     const io = makeIo();
