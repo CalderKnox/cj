@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { parseArgs, runCli } from "../../../src/cli.js";
+import { sourceHash } from "../../../src/restore/analysis/dynamic.js";
 
 function makeIo() {
   const stdout = [];
@@ -48,6 +49,14 @@ describe("analyze CLI options", () => {
 
   it("rejects --analyses without --analyze", () => {
     expect(() => parseArgs(["in.js", "--analyses", "dataflow"])).toThrow(/requires --analyze/);
+  });
+
+  it("parses --dynamic observations for --analyze", () => {
+    const parsed = parseArgs(["in.js", "--analyze", "--dynamic", "observations.json"]);
+    expect(parsed.options.dynamicFile).toBe("observations.json");
+    expect(() => parseArgs(["in.js", "--dynamic", "observations.json"])).toThrow(
+      /requires --analyze/,
+    );
   });
 
   it("rejects unknown analyses before doing any IO", () => {
@@ -120,6 +129,31 @@ describe("analyze CLI output", () => {
     expect(report.hybrid).not.toBeNull();
     expect(report.hybrid.compared).toBeGreaterThan(0);
     expect(report.hybrid.disagreements).toEqual([]);
+  });
+
+  it("cross-validates injected runtime observations without executing input", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf8");
+    const dynamicPath = path.join(directory, "observations.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        sourceHash: sourceHash(FIXTURE),
+        complete: true,
+        branches: [{ line: 9, taken: true }],
+      }),
+      "utf8",
+    );
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)).toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.dynamic).not.toBeNull();
+    expect(report.dynamic.confirmed).toBe(1);
+    expect(report.dynamic.contradicted).toBe(0);
+    expect(report.dynamic.complete).toBe(true);
+    expect(fs.readFileSync(inputPath, "utf8")).toBe(FIXTURE);
   });
 
   it("writes the report to a file and keeps stdout empty", async () => {
