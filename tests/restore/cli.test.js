@@ -1,0 +1,232 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { parseArgs, runCli } from "../../src/cli.js";
+
+function makeIo() {
+  const stdout = [];
+  const stderr = [];
+  return {
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdoutText: () => stdout.join(""),
+    stderrText: () => stderr.join(""),
+  };
+}
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-restore-cli-"));
+const inputPath = path.join(directory, "input.js");
+const outputPath = path.join(directory, "output.js");
+const auditPath = path.join(directory, "audit.json");
+
+afterAll(() => {
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+describe("restore CLI", () => {
+  it("parses --restore and --replays", () => {
+    const parsed = parseArgs(["in.js", "--restore", "--replays", "3", "--audit", "a.json"]);
+
+    expect(parsed.options.restore).toBe(true);
+    expect(parsed.options.replays).toBe(3);
+    expect(parsed.options.audit).toBe("a.json");
+  });
+
+  it("allows --audit on the default clean path and rejects mixing modes", () => {
+    const parsed = parseArgs(["in.js", "--audit", "a.json"]);
+    expect(parsed.options.audit).toBe("a.json");
+    expect(() => parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])).toThrow(/--audit/);
+    expect(() => parseArgs(["in.js", "--restore", "--rebuild"])).toThrow(/mutually exclusive/);
+    expect(() => parseArgs(["in.js", "--restore", "--replays", "0"])).toThrow(/positive integer/);
+  });
+
+  it("parses --clean and rejects mixing it with rebuild/restore", () => {
+    const parsed = parseArgs(["in.js", "--clean", "--replays", "3", "--audit", "a.json"]);
+
+    expect(parsed.options.clean).toBe(true);
+    expect(parsed.options.replays).toBe(3);
+    expect(() => parseArgs(["in.js", "--clean", "--restore"])).toThrow(/mutually exclusive/);
+    expect(() => parseArgs(["in.js", "--clean", "--rebuild"])).toThrow(/mutually exclusive/);
+  });
+
+  it("writes restored code and an audit manifest", async () => {
+    fs.writeFileSync(inputPath, "(function () { var unused; return 7; })();", "utf8");
+
+    const io = makeIo();
+    expect(
+      await runCli(
+        [inputPath, "--restore", "--replays", "1", "-o", outputPath, "--audit", auditPath],
+        io,
+      ),
+    ).toBe(0);
+
+    expect(io.stderrText()).toBe("");
+    expect(fs.readFileSync(outputPath, "utf8")).not.toContain("unused");
+
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+    expect(audit.status).toBe("verified");
+    expect(audit.tool).toBe("cj-restore");
+    expect(audit.equivalence.status).toBe("equivalent");
+    expect(audit.runtime.runtime).toBe("quickjs");
+  });
+
+  it("rejects semantics-changing options on the restore path", async () => {
+    fs.writeFileSync(inputPath, "1;", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--restore", "--sandbox"], io)).toBe(1);
+    expect(io.stderrText()).toMatch(/sandbox|execute/i);
+
+    expect(await runCli([inputPath, "--restore", "--decode-strings"], io)).toBe(1);
+    expect(io.stderrText()).toMatch(/semantics/i);
+  });
+
+  it("runs --clean with enforced verification and records overrides", async () => {
+    const cleanInput = path.join(directory, "clean-input.js");
+    const cleanOutput = path.join(directory, "clean-output.js");
+    const cleanAudit = path.join(directory, "clean-audit.json");
+    fs.writeFileSync(cleanInput, "(function () { var unused; return 7; })();", "utf8");
+
+    const io = makeIo();
+    expect(
+      await runCli(
+        [
+          cleanInput,
+          "--clean",
+          "--replays",
+          "1",
+          "--no-strict",
+          "-o",
+          cleanOutput,
+          "--audit",
+          cleanAudit,
+        ],
+        io,
+      ),
+    ).toBe(0);
+
+    const audit = JSON.parse(fs.readFileSync(cleanAudit, "utf8"));
+    expect(audit.mode).toBe("clean");
+    expect(audit.status).toBe("verified");
+    expect(audit.clean.replays).toBe(2);
+    expect(audit.clean.strict).toBe(true);
+    expect(audit.clean.overrides).toContainEqual({
+      option: "replays",
+      requested: 1,
+      applied: 2,
+    });
+    expect(audit.clean.overrides).toContainEqual({
+      option: "strict",
+      requested: false,
+      applied: true,
+    });
+    expect(audit.clean.lint.status).toBe("pass");
+    expect(audit.clean.lint.introduced).toEqual([]);
+    expect(fs.readFileSync(cleanOutput, "utf8")).not.toContain("unused");
+  });
+
+  it("rejects semantics-changing options on the clean path", async () => {
+    fs.writeFileSync(inputPath, "1;", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([inputPath, "--clean", "--sandbox"], io)).toBe(1);
+    expect(await runCli([inputPath, "--clean", "--decode-strings"], io)).toBe(1);
+  });
+
+  it("fails closed on unparseable input and writes no output file", async () => {
+    const badInput = path.join(directory, "bad.js");
+    const badOutput = path.join(directory, "bad.out.js");
+    const badAudit = path.join(directory, "bad.audit.json");
+    fs.writeFileSync(badInput, "var = ;", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([badInput, "--restore", "-o", badOutput, "--audit", badAudit], io)).toBe(1);
+
+    expect(io.stderrText()).toContain("restore reverted");
+    expect(fs.existsSync(badOutput)).toBe(false);
+
+    const audit = JSON.parse(fs.readFileSync(badAudit, "utf8"));
+    expect(audit.status).toBe("reverted");
+    expect(audit.rejection.check).toBe("parse");
+  });
+
+  it("writes an unverified --no-strict result and warns instead of failing", async () => {
+    const moduleInput = path.join(directory, "module-input.js");
+    const moduleOutput = path.join(directory, "module-output.js");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+
+    const io = makeIo();
+    expect(await runCli([moduleInput, "--restore", "--no-strict", "-o", moduleOutput], io)).toBe(0);
+
+    expect(io.stderrText()).toMatch(/warning/);
+    expect(io.stderrText()).toMatch(/unverified/);
+    expect(fs.existsSync(moduleOutput)).toBe(true);
+    expect(fs.readFileSync(moduleOutput, "utf8")).not.toBe("");
+  });
+
+  it("fails closed on a reverted --clean run and writes no output file", async () => {
+    const moduleInput = path.join(directory, "clean-module.js");
+    const moduleOutput = path.join(directory, "clean-module.out.js");
+    const moduleAudit = path.join(directory, "clean-module.audit.json");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+
+    const io = makeIo();
+    expect(
+      await runCli([moduleInput, "--clean", "-o", moduleOutput, "--audit", moduleAudit], io),
+    ).toBe(1);
+
+    expect(io.stderrText()).toContain("clean reverted");
+    expect(fs.existsSync(moduleOutput)).toBe(false);
+
+    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf8"));
+    expect(audit.status).toBe("reverted");
+    expect(audit.mode).toBe("clean");
+    expect(audit.equivalence).toMatchObject({
+      status: "skipped",
+      reason: "module-source-not-executable",
+    });
+  });
+
+  it("ignores --no-strict on the clean path and records the override", async () => {
+    const moduleInput = path.join(directory, "clean-strict-module.js");
+    const moduleOutput = path.join(directory, "clean-strict-module.out.js");
+    const moduleAudit = path.join(directory, "clean-strict-module.audit.json");
+    fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf8");
+
+    const io = makeIo();
+    expect(
+      await runCli(
+        [
+          moduleInput,
+          "--clean",
+          "--no-strict",
+          "--replays",
+          "1",
+          "-o",
+          moduleOutput,
+          "--audit",
+          moduleAudit,
+        ],
+        io,
+      ),
+    ).toBe(1);
+
+    // A non-strict clean would have kept the unverified candidate; the clean
+    // path must still revert because strict/verify/replays are enforced.
+    expect(fs.existsSync(moduleOutput)).toBe(false);
+
+    const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf8"));
+    expect(audit.status).toBe("reverted");
+    expect(audit.clean.strict).toBe(true);
+    expect(audit.clean.replays).toBe(2);
+    expect(audit.clean.overrides).toEqual(
+      expect.arrayContaining([
+        { option: "strict", requested: false, applied: true },
+        { option: "replays", requested: 1, applied: 2 },
+      ]),
+    );
+  });
+});
