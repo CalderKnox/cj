@@ -1,0 +1,473 @@
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import * as t from "@babel/types";
+
+import { hashJson, sha256 } from "../engine/hash.js";
+import { transformSync } from "../utils/babel.js";
+import { buildPlugins } from "../utils/deobfuscate.js";
+import { assertTestHookAllowed } from "../utils/test-hooks.js";
+import { analyzeProgram, ANALYSIS_IDS } from "./analysis/index.js";
+import { classifyExpression, classifyStatement } from "./analysis/effect-model.js";
+import { buildContract, checkContract } from "./model/contract.js";
+import { removeDeadBindings } from "./transformer/declaration/dead-bindings.js";
+import { foldDeadBranches } from "./transformer/statement/dead-branches.js";
+import { removePureStatements } from "./transformer/statement/pure-statements.js";
+import { createStats, snapshotStats } from "./model/stats.js";
+
+const traverse = traverseModule.default ?? traverseModule;
+
+const TRANSFORM_IDS = ["pureStatements", "deadBranches", "deadBindings"];
+
+const GUARANTEES = [
+  "effect-trace-preservation",
+  "evaluation-order-preservation",
+  "evaluation-count-preservation",
+  "binding-identity-preservation",
+  "module-linkage-preservation",
+  "deterministic-output",
+  "idempotent-output",
+];
+
+/**
+ * 无副作用的 bundle 彻底重建。
+ *
+ * 与 `deobfuscate()` 的差别：
+ * - 整组 pass 迭代到**固定点**，并在振荡 / 未收敛时 fail-closed；
+ * - 额外执行结构化重建：删除纯语句、折叠常量死分支、删除不可达局部绑定；
+ * - 每条删除都带守卫与证明记录，并用静态契约 + 幂等性复核输出；
+ * - 从不执行输入代码，也不接受有意改变语义的选项（`decodeStrings` /
+ *   `sandbox`）——后两者请使用 `deobfuscate()`。
+ *
+ * 返回值在 `strict`（默认 true）下只有两种：
+ * - `status: "verified"`：输出满足全部静态契约；
+ * - `status: "reverted"`：任一契约失败，`code` 原样返回输入。
+ *
+ * @param {string} code
+ * @param {{
+ *   sourceType?: "script" | "module" | "unambiguous",
+ *   parserPlugins?: string[],
+ *   filename?: string,
+ *   compact?: boolean,
+ *   comments?: boolean,
+ *   maxPasses?: number,
+ *   maxRounds?: number,
+ *   strict?: boolean,
+ *   transforms?: Partial<Record<"pureStatements" | "deadBranches" | "deadBindings", boolean>>,
+ *   analysis?: boolean | { analyses?: string[], budgets?: object, taint?: object },
+ *   __forceContractFailure?: string,
+ * }} [options]
+ *
+ * `__forceContractFailure` 是**测试专用钩子**（clean-spec §5 S5）：它把指定契约
+ * 检查强制为失败，只允许在测试进程中传入；生产调用会在解析/重建之前直接抛错。
+ *
+ * @returns {{
+ *   code: string,
+ *   changed: boolean,
+ *   audit: object,
+ * }}
+ */
+export function rebuildBundle(code, options = {}) {
+  const settings = normalizeOptions(options);
+
+  if (typeof code !== "string") {
+    throw new TypeError("rebuildBundle() expects source code as a string");
+  }
+
+  const inputAst = parseSource(code, settings);
+  const inputContract = buildContract(inputAst);
+  const inputEffects = summarizeEffects(inputAst);
+  const limitations = collectLimitations(inputAst);
+  const analysis = settings.analysis ? runAnalysis(inputAst, settings.analysis) : null;
+  const stats = createStats();
+  const first = runToFixpoint(code, settings, stats);
+
+  const outputAst = tryParse(first.code, settings);
+  const contract = checkContract(inputContract, outputAst, settings.forceContractFailure);
+  const idempotent = first.converged ? isIdempotent(first.code, settings) : false;
+
+  const rejection = pickRejection({ contract, converged: first.converged, idempotent });
+  const verified = rejection === null;
+
+  const finalCode = verified || settings.strict === false ? first.code : code;
+  const status = verified ? "verified" : settings.strict === false ? "unverified" : "reverted";
+  const snapshot = snapshotStats(stats);
+
+  return {
+    code: finalCode,
+    changed: finalCode !== code,
+    audit: {
+      schemaVersion: 1,
+      engine: "cj-rebuild",
+      status,
+      rejection,
+      inputHash: sha256(code),
+      outputHash: sha256(finalCode),
+      inputContractHash: hashJson(inputContract),
+      sourceType: settings.sourceType,
+      resolvedSourceType: inputAst.program.sourceType,
+      rounds: first.rounds,
+      converged: first.converged,
+      idempotent,
+      transforms: {
+        pureStatementRemoval: snapshot.pureStatementRemoval,
+        deadBranchFold: snapshot.deadBranchFold,
+        deadBindingRemoval: snapshot.deadBindingRemoval,
+      },
+      refusals: snapshot.refusals,
+      proofs: buildProofs(snapshot),
+      contract: contract.checks,
+      effects: inputEffects,
+      limitations,
+      guarantees: status === "verified" ? [...GUARANTEES] : [],
+      ...(analysis ? { analysis } : {}),
+    },
+  };
+}
+
+function normalizeOptions(options) {
+  if (options.__forceContractFailure !== undefined) {
+    assertTestHookAllowed("__forceContractFailure");
+  }
+
+  if (options.decodeStrings) {
+    throw new Error(
+      "rebuildBundle() is side-effect-free: decodeStrings intentionally rewrites string semantics; use deobfuscate() for that capability",
+    );
+  }
+  if (options.sandbox || options.sandboxOptions) {
+    throw new Error(
+      "rebuildBundle() never executes the bundle; sandbox execution is not supported (it would violate tool purity)",
+    );
+  }
+
+  const transforms = {
+    pureStatements: true,
+    deadBranches: true,
+    deadBindings: true,
+  };
+
+  if (options.transforms != null) {
+    if (typeof options.transforms !== "object" || Array.isArray(options.transforms)) {
+      throw new Error("transforms must be an object");
+    }
+    for (const [key, value] of Object.entries(options.transforms)) {
+      if (!TRANSFORM_IDS.includes(key)) {
+        throw new Error(`unknown transform: ${key} (expected ${TRANSFORM_IDS.join(", ")})`);
+      }
+      if (typeof value !== "boolean") {
+        throw new Error(`transforms.${key} must be a boolean`);
+      }
+      transforms[key] = value;
+    }
+  }
+
+  for (const key of ["maxPasses", "maxRounds"]) {
+    if (options[key] != null && (!Number.isInteger(options[key]) || options[key] <= 0)) {
+      throw new Error(`${key} must be a positive integer`);
+    }
+  }
+
+  return {
+    sourceType: options.sourceType ?? "unambiguous",
+    parserPlugins: options.parserPlugins ?? [],
+    filename: options.filename,
+    compact: options.compact ?? false,
+    comments: options.comments ?? true,
+    maxPasses: options.maxPasses ?? 10,
+    maxRounds: options.maxRounds ?? 8,
+    strict: options.strict ?? true,
+    transforms,
+    analysis: normalizeAnalysisOption(options.analysis),
+    forceContractFailure: options.__forceContractFailure ?? null,
+  };
+}
+
+/**
+ * 校验并归一化 `analysis` 选项。
+ *
+ * 布尔值 / 对象之外一律拒绝；分析层 id 在进入编排层之前就校验，
+ * 避免拼写错误被静默忽略。
+ *
+ * @param {unknown} value
+ * @returns {object | null}
+ */
+function normalizeAnalysisOption(value) {
+  if (value == null || value === false) return null;
+  if (value === true) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("analysis must be a boolean or an options object");
+  }
+
+  const analyses = value.analyses;
+  if (analyses != null) {
+    const ids = Array.isArray(analyses)
+      ? analyses
+      : Object.entries(analyses)
+          .filter(([, enabled]) => enabled)
+          .map(([id]) => id);
+    for (const id of ids) {
+      if (!ANALYSIS_IDS.includes(id)) {
+        throw new Error(`unknown analysis: ${id} (expected ${ANALYSIS_IDS.join(", ")})`);
+      }
+    }
+  }
+
+  return { ...value };
+}
+
+/**
+ * 在输入 AST 上运行分析引擎，只把压缩摘要写入审计。
+ *
+ * 分析是**辅助证据**：即使分析内部失败，也不改变重建结论；失败信息进入
+ * `audit.analysis.error`，并令摘要 `complete=false`。
+ *
+ * @param {import("@babel/types").File} ast
+ * @param {object} options
+ * @returns {object}
+ */
+function runAnalysis(ast, options) {
+  try {
+    return analyzeProgram(ast, options).summary;
+  } catch (error) {
+    return {
+      schemaVersion: 1,
+      engine: "cj-analysis",
+      complete: false,
+      error: {
+        code: error?.code ?? "analysis-error",
+        message: error?.message ?? String(error),
+      },
+      limitations: ["analysis-failed"],
+    };
+  }
+}
+
+function parseSource(code, settings) {
+  return parse(code, {
+    sourceType: settings.sourceType,
+    allowReturnOutsideFunction: true,
+    plugins: settings.parserPlugins,
+  });
+}
+
+function tryParse(code, settings) {
+  try {
+    return parseSource(code, settings);
+  } catch {
+    return null;
+  }
+}
+
+function transformOptions(settings, stats) {
+  const plugins = [...buildPlugins({ maxPasses: settings.maxPasses })];
+
+  if (settings.transforms.pureStatements) plugins.push(removePureStatements(stats));
+  if (settings.transforms.deadBranches) plugins.push(foldDeadBranches(stats));
+  if (settings.transforms.deadBindings) plugins.push(removeDeadBindings(stats));
+
+  return {
+    filename: settings.filename,
+    configFile: false,
+    babelrc: false,
+    sourceType: settings.sourceType,
+    parserOpts: {
+      plugins: settings.parserPlugins,
+      allowReturnOutsideFunction: true,
+    },
+    generatorOpts: {
+      comments: settings.comments,
+      compact: settings.compact,
+      retainLines: false,
+    },
+    plugins,
+  };
+}
+
+function runToFixpoint(code, settings, stats) {
+  let current = code;
+  const seen = new Set([code]);
+
+  for (let round = 0; round < settings.maxRounds; round++) {
+    const result = transformSync(current, transformOptions(settings, stats));
+    if (!result || typeof result.code !== "string") {
+      throw new Error("Babel did not produce any output for this input");
+    }
+
+    if (result.code === current) {
+      return { code: current, converged: true, rounds: round + 1 };
+    }
+
+    if (seen.has(result.code)) {
+      return { code: current, converged: false, rounds: round + 1, cycle: true };
+    }
+
+    seen.add(result.code);
+    current = result.code;
+  }
+
+  return { code: current, converged: false, rounds: settings.maxRounds };
+}
+
+/** 输出本身是否已经是整组 pass 的固定点。 */
+function isIdempotent(code, settings) {
+  const result = transformSync(code, transformOptions(settings, createStats()));
+  return Boolean(result && result.code === code);
+}
+
+function pickRejection({ contract, converged, idempotent }) {
+  if (!contract.ok) {
+    return {
+      code: "contract-violation",
+      check: contract.failure.check,
+      message: contract.failure.message,
+    };
+  }
+  if (!converged) {
+    return {
+      code: "not-converged",
+      check: "convergence",
+      message: "整组 pass 在 maxRounds 内未达到固定点",
+    };
+  }
+  if (!idempotent) {
+    return {
+      code: "not-idempotent",
+      check: "idempotent",
+      message: "对输出再次重建会继续改变代码",
+    };
+  }
+  return null;
+}
+
+function buildProofs(stats) {
+  return [
+    {
+      id: "pure-statement-removal",
+      guard: "no-observable-effect",
+      effect: "none",
+      laws: ["L1a-effect-order", "L1b-effect-count"],
+      status: "pass",
+      count: stats.pureStatementRemoval,
+    },
+    {
+      id: "dead-branch-fold",
+      guard: "constant-test-no-hoisting",
+      effect: "control",
+      laws: ["L2a-branch-true", "L2b-branch-false"],
+      status: "pass",
+      count: stats.deadBranchFold,
+    },
+    {
+      id: "dead-binding-removal",
+      guard: "unreferenced-binding-pure-init",
+      effect: "bind",
+      laws: ["L3-read-closure"],
+      status: "pass",
+      count: stats.deadBindingRemoval,
+    },
+  ];
+}
+
+function summarizeEffects(ast) {
+  const program = ast.program.body.map((node, index) => ({
+    index,
+    type: node.type,
+    category: classifyStatement(node),
+  }));
+
+  const counts = {};
+  for (const unit of program) counts[unit.category] = (counts[unit.category] ?? 0) + 1;
+
+  return { program, counts, atoms: countAtoms(ast) };
+}
+
+/** 静态效果清单：遍历所有表达式，统计“可能发生的效果”种类。 */
+function countAtoms(ast) {
+  const counts = {};
+
+  traverse(ast, {
+    enter(path) {
+      if (path.isExpression()) {
+        bump(counts, classifyExpression(path.node));
+        return;
+      }
+      if (
+        path.isVariableDeclaration() ||
+        path.isFunctionDeclaration() ||
+        path.isClassDeclaration()
+      ) {
+        bump(counts, "bind");
+        return;
+      }
+      if (
+        path.isImportDeclaration() ||
+        path.isExportNamedDeclaration() ||
+        path.isExportDefaultDeclaration() ||
+        path.isExportAllDeclaration()
+      ) {
+        bump(counts, "module");
+        return;
+      }
+      if (
+        path.isIfStatement() ||
+        path.isWhileStatement() ||
+        path.isDoWhileStatement() ||
+        path.isForStatement() ||
+        path.isForInStatement() ||
+        path.isForOfStatement() ||
+        path.isSwitchStatement() ||
+        path.isTryStatement() ||
+        path.isThrowStatement() ||
+        path.isReturnStatement() ||
+        path.isBreakStatement() ||
+        path.isContinueStatement()
+      ) {
+        bump(counts, "control");
+        return;
+      }
+      if (path.isWithStatement() || path.isDebuggerStatement()) bump(counts, "meta");
+    },
+  });
+
+  return counts;
+}
+
+function bump(counts, category) {
+  counts[category] = (counts[category] ?? 0) + 1;
+}
+
+function collectLimitations(ast) {
+  // 任何重建都会改变源码文本；这是不可消除的限制，必须显式记录。
+  const limitations = new Set(["source-text-not-preserved"]);
+
+  traverse(ast, {
+    CallExpression(path) {
+      const callee = path.node.callee;
+      if (t.isIdentifier(callee, { name: "eval" })) limitations.add("dynamic-scope");
+      if (
+        t.isMemberExpression(callee) &&
+        !callee.computed &&
+        t.isIdentifier(callee.property, { name: "toString" })
+      ) {
+        limitations.add("source-text-introspection");
+      }
+      if (
+        t.isMemberExpression(callee) &&
+        !callee.computed &&
+        t.isIdentifier(callee.property, { name: "captureStackTrace" })
+      ) {
+        limitations.add("stack-trace-introspection");
+      }
+    },
+    WithStatement() {
+      limitations.add("dynamic-scope");
+    },
+    MemberExpression(path) {
+      if (!path.node.computed && t.isIdentifier(path.node.property, { name: "stack" })) {
+        limitations.add("stack-trace-introspection");
+      }
+    },
+  });
+
+  return [...limitations].sort();
+}
