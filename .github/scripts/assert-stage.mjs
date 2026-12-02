@@ -24,7 +24,7 @@ const stage = process.argv[2];
 
 if (!Object.hasOwn(STAGE_FILES, stage)) {
   console.error(
-    `usage: node .github/scripts/assert-stage.mjs <${Object.keys(STAGE_FILES).join("|")}>`,
+    `usage: node .github/scripts/assert-stage.mjs <${Object.keys(STAGE_FILES).join("|")}>`
   );
   process.exit(2);
 }
@@ -45,27 +45,35 @@ const runIds = fs
 
 for (const runId of runIds) {
   const artifactPath = path.join(reportsRoot, runId, STAGE_FILES[stage]);
-  if (!fs.existsSync(artifactPath)) continue;
+
+  if (!fs.existsSync(artifactPath)) {
+    continue;
+  }
 
   let artifact;
+
   try {
-    artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+    artifact = JSON.parse(fs.readFileSync(artifactPath, "utf-8"));
   } catch (error) {
     console.error(`Cannot parse ${artifactPath}: ${error.message}`);
     process.exit(1);
   }
 
-  const accepted = artifact.status === "pass" && artifact.verdict === "ACCEPTED";
+  const accepted =
+    artifact.status === "pass" && artifact.verdict === "ACCEPTED";
   const passed = stage === "accept" ? accepted : artifact.status === "pass";
 
   const detail =
     stage === "accept"
       ? `status=${artifact.status} verdict=${artifact.verdict}`
       : `status=${artifact.status}`;
+
   console.log(`[${stage}] ${detail} evidence=${runId}`);
 
   if (!passed) {
-    console.error(`[${stage}] gate failed: expected a passing ${stage} artifact`);
+    console.error(
+      `[${stage}] gate failed: expected a passing ${stage} artifact`
+    );
     process.exit(1);
   }
 
@@ -73,4 +81,5 @@ for (const runId of runIds) {
 }
 
 console.error(`No ${stage} artifact found under ${reportsRoot}`);
+
 process.exit(1);
