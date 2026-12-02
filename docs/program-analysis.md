@@ -1,0 +1,154 @@
+# 程序分析引擎
+
+`src/restore/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改
+AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
+让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
+
+## 为什么需要它
+
+现有清理器的结构删除只依赖三类局部证明：纯表达式、常量测试、零引用绑定。
+这已经足以处理大量混淆，但对以下问题没有统一答案：
+
+- 一个变量在某点是否仍然活跃？
+- 两条分支汇合后，某个定义是否仍然可达？
+- 一个条件在抽象值上是否恒真 / 恒假？
+- 哪些路径在符号约束下根本不可行？
+- 敏感值是否从 source 流到了 sink？
+- 调用点到底会进入哪个函数体？
+
+程序分析引擎把这些问题的答案放在同一层，并保持 MECE 边界，避免 pass 各自
+实现一份不一致的近似。
+
+## MECE 分层
+
+按“回答的问题”而不是算法名称分层：
+
+| 层         | 模块                         | 唯一回答的问题                          | 消费者                  |
+| ---------- | ---------------------------- | --------------------------------------- | ----------------------- |
+| 结构层     | `cfg.js`                     | 哪些点可达？控制流如何连接？            | 所有上层                |
+| 效果层     | `effect-model.js`            | 求值会产生哪些可观测效果？              | 清理守卫、报告          |
+| 引用层     | `references.js`              | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图    |
+| 数据流层   | `dataflow.js`                | 哪些定义到达某点？哪些变量活跃？        | 清理守卫、污点          |
+| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？            | 分支可行性、清理守卫    |
+| 符号执行层 | `symbolic.js`                | 哪些路径可行？路径约束是什么？          | 清理守卫、测试生成      |
+| 过程间层   | `callgraph.js`               | 调用点解析到哪些函数？                  | 污点摘要、内联守卫      |
+| 信息流层   | `taint.js`                   | source 能否到达 sink？                  | 安全审计                |
+| 编排层     | `index.js`                   | 如何组合并输出稳定报告？                | CLI / rebuild / restore |
+
+互斥性：效果层只判断可观测效果；数据流不判断值，抽象解释不做污点，符号
+执行不做全程序传播，污点不求解区间，调用图不做数据流。穷尽性：清理器需要
+的“可达 / 效果 / 使用 / 值 / 可行性 / 信息流 / 跨函数”七类问题都被覆盖。
+
+## 使用
+
+```js
+import { analyzeProgram } from "./src/restore/analysis/index.js";
+
+const report = analyzeProgram(source, {
+  analyses: ["callgraph", "dataflow", "abstract", "symbolic", "taint"],
+  budgets: {
+    maxPaths: 32,
+    maxSteps: 2000,
+    maxLoopIterations: 3,
+  },
+});
+
+console.log(report.summary);
+console.log(report.taint.findings);
+console.log(report.symbolic.functions[0].infeasiblePaths);
+```
+
+命令行等价入口是 `--analyze`。它只解析并分析输入，不执行、不修改 AST，
+把报告作为 JSON 写到 stdout 或 `-o`：
+
+```bash
+node src/cli.js target.js --analyze -o analysis.json
+node src/cli.js target.js --analyze --analyses dataflow,taint --compact
+```
+
+`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`
+的逗号分隔子集（默认全部）。未知层名、解析失败或写出失败返回退出码 1；
+报告中的 `complete: false` / `truncated: true` 只表示分析置信度，CLI 仍
+返回 0，并把完整报告交给调用方判断。`--analyze` 与任何变换 / 验证选项
+（`--deobfuscate`、`--rebuild`、`--restore`、`--clean`、`--audit` 等）
+互斥。
+
+单个模块也可以直接使用：
+
+```js
+import { buildProgramCFG } from "./src/restore/analysis/cfg.js";
+import { extractReferences, createBindingTable } from "./src/restore/analysis/references.js";
+import { buildDataFlow } from "./src/restore/analysis/dataflow.js";
+
+const { program, functions } = buildProgramCFG(programPath);
+const table = createBindingTable();
+const references = extractReferences(program, table);
+const dataflow = buildDataFlow(program, { references });
+```
+
+## 混合交叉验证
+
+引擎是“混合”的：各层独立回答自己的问题，但编排层会把可比较的证据合并。
+当前实现的交叉验证发生在抽象解释与符号执行之间——它们都回答“某个分支
+是否可行”，只是证据来源不同（值域不动点 vs 有界路径约束求解）。
+
+同时请求 `abstract` 与 `symbolic` 时，报告新增 `hybrid` 段：
+
+- `corroborated`：两层都证明同一分支方向不可行，属高置信证据；
+- `abstractOnly` / `symbolicOnly`：只有一层给出结论，另一层更保守；
+- `disagreements`：两层证明相反方向不可行。这是模型不健全的信号，会写入
+  `findings`（`code: "layer-disagreement"`）并把整体 `complete` 置为
+  `false`，但不会据此删除或重写任何代码；
+- `complete` / `limitations`：任一上游层不完整时记录
+  `cross-validation-incomplete`，不冒充完整证明。
+
+交叉验证只合并证据，不新增值域、路径或污点语义；它和 `report.js` 一样是
+编排层基础设施，不构成新的分析层。
+
+## 报告契约
+
+`analyzeProgram()` 返回稳定、可 JSON 序列化的对象：
+
+- `schemaVersion` / `engine`：报告版本与引擎名；
+- `functions`：每张 CFG 的节点数、边数、可达与不可达节点；
+- `effects`：顶层语句的 MECE 效果分类与计数；
+- `callgraph`：函数、调用点、解析边、未解析调用与摘要；
+- `dataflow` / `abstract` / `symbolic` / `taint`：各层结果与 findings；
+- `hybrid`：抽象解释与符号执行的分支证据交叉验证（仅两层同时启用时存在）；
+- `findings`：合并后的发现，按 `nodeId`、`code` 排序；
+- `summary`：计数、`complete`、`limitations`、预算与截断标志。
+
+所有分析都可能返回 `complete: false`。**未知不等于安全**：调用方不得把
+`complete: false`、`truncated: true` 或 `unknown` 当作删除 / 等价的证明。
+
+## Fail-closed 与边界
+
+- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入
+  `limitations`。
+- 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明
+  “没有更多路径”。
+- CFG 对 `try/catch` 与 `switch` 采用保守过近似；数据流结论必须与 pass
+  自身的守卫共同使用。
+- 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
+  数值转换才会清除。
+- 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
+
+## 与清理器的集成
+
+`rebuildBundle(code, { analysis: true })` 会在 `audit.analysis` 中附带
+压缩后的分析摘要（默认关闭，保持既有输出与检测基线不变）。摘要只增加
+证据，不改变 pass 的删除条件；pass 的 fail-closed 守卫仍然是最终裁决者。
+
+分析引擎不依赖 `src/engine/`，因此可以在不创建 VM 的情况下运行；这与
+`rebuildBundle()` “从不执行输入”的不变量一致。
+
+## 预算
+
+| 选项                        | 默认 | 说明                      |
+| --------------------------- | ---- | ------------------------- |
+| `budgets.maxPaths`          | 64   | 符号执行最多路径数        |
+| `budgets.maxSteps`          | 5000 | 符号执行最多节点步数      |
+| `budgets.maxLoopIterations` | 3    | 单路径同节点访问上限      |
+| `budgets.maxIterations`     | 自动 | 数据流 / 抽象解释迭代上限 |
+
+预算耗尽时结果标记 `truncated: true` / `complete: false`，调用方必须降级。
