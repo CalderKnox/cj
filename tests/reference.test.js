@@ -46,8 +46,9 @@ describe("string/constant array resolution", () => {
   });
 
   it("does not resolve dynamic index reads", () => {
-    expect(transform('var table = ["a", "b"]; var i = 1; use(table[i]);')).toBe(
-      'var table = ["a", "b"]; var i = 1; use(table[i]);',
+    // 索引来自未知调用，无法静态确定
+    expect(transform('var table = ["a", "b"]; var i = pick(); use(table[i]);')).toBe(
+      'var table = ["a", "b"]; var i = pick(); use(table[i]);',
     );
   });
 
