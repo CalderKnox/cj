@@ -1,5 +1,6 @@
 export { isSimpleAssignmentTo } from "./assignment.js";
 export { foldConstants } from "./constant-folding.js";
+export { foldHybridConstants } from "./fold-hybrid-constants.js";
 export { foldLocalConstants } from "./constant-propagation.js";
 export { foldRightHandSides } from "./right-value-folding.js";
 export { decodeStringLiterals } from "./decode-literals.js";

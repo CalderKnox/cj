@@ -8,6 +8,7 @@ import {
   desugarRegExp,
   foldConstants,
   foldDecoderCalls,
+  foldHybridConstants,
   foldLocalConstants,
   foldRightHandSides,
   normalizeLiterals,
@@ -42,10 +43,11 @@ import { transformSync } from "./babel.js";
  * 10. （可选）QuickJS 沙箱执行解码调用（Program.exit）；
  * 11. switch dispatcher 还原（Program.exit）；
  * 12. 局部常量传播（Program.exit）；
- * 13. 声明与赋值合并（Program.exit）；
- * 14. 声明 / 赋值 / 初始化单一化（Program.exit）；
- * 15. 条件位置赋值恢复显式括号（Program.exit，纯输出形态）；
- * 16. directive 保护（Program.exit，必须最后执行）。
+ * 13. 混合分析常量折叠 / 解码（Program.exit，可在 `hybridFold: false` 关闭）；
+ * 14. 声明与赋值合并（Program.exit）；
+ * 15. 声明 / 赋值 / 初始化单一化（Program.exit）；
+ * 16. 条件位置赋值恢复显式括号（Program.exit，纯输出形态）；
+ * 17. directive 保护（Program.exit，必须最后执行）。
  */
 export function buildPlugins(options = {}) {
   const plugins = [
@@ -74,6 +76,10 @@ export function buildPlugins(options = {}) {
     // 必须排在 switch dispatcher 还原之后，避免先把 `switch (state)`
     // 折成字面量而破坏可识别形态。
     ...(options.localConstants === false ? [] : [foldLocalConstants()]),
+    // 在局部传播之后运行：只处理局部传播因保守而放弃、但程序分析仍能
+    // 证明的读取点与已知解码调用。只在显式启用的快速路径上运行；rebuild
+    // 固定点不承担额外的 CFG / 符号执行成本。
+    ...(options.hybridFold === true ? [foldHybridConstants()] : []),
     mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
     normalizeSingleBindings(),
     // 在生成前恢复 `if ((e = f()))` 的显式分组；不改变语义，仅避免产物
@@ -99,6 +105,7 @@ function transformOptions(options, sandbox) {
     comments = true,
     maxPasses = 10,
     decodeStrings = false,
+    hybridFold = true,
     filename,
     sourceMaps = false,
   } = options;
@@ -118,7 +125,7 @@ function transformOptions(options, sandbox) {
       compact,
       retainLines: false,
     },
-    plugins: buildPlugins({ maxPasses, decodeStrings, sandbox }),
+    plugins: buildPlugins({ maxPasses, decodeStrings, hybridFold, sandbox }),
   };
 }
 
@@ -223,6 +230,7 @@ function collectSandboxSources(code, options, maxSourceLength) {
  * @param {number} [options.maxPasses=10] 声明合并 pass 的迭代上限
  * @param {number} [options.maxRounds=4] 整组 pass 的迭代上限
  * @param {boolean} [options.decodeStrings=false] 启用启发式 Base64/URL/HTML 解码
+ * @param {boolean} [options.hybridFold=true] 启用程序分析证明的常量折叠 / 解码
  * @param {string} [options.filename]
  * @returns {string}
  */
