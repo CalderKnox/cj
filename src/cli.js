@@ -44,6 +44,10 @@ Options:
       --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
                             cross-validation (--analyze only; never executes input)
       --replays <n>         Replay count per side for --restore/--clean (default 2)
+      --reduce              Closed-runtime verified reduction: delete / stub
+                            unobserved code, accept only replayed equivalence
+      --reduce-candidates <n> Maximum reduction candidates to try (default 48)
+      --reduce-rounds <n>     Maximum reduction rounds (default 8)
       --audit <file>        Write the restore/rebuild/clean audit manifest
       --no-strict           Keep a rebuild/restore that failed verification (audited)
   -h, --help                Show this help
@@ -153,6 +157,27 @@ export function parseArgs(argv) {
         break;
       }
 
+      case "--reduce": {
+        options.reduce = true;
+        break;
+      }
+
+      case "--reduce-candidates": {
+        options.reduction = {
+          ...options.reduction,
+          maxCandidates: parsePositiveInteger(argv, ++i, arg),
+        };
+        break;
+      }
+
+      case "--reduce-rounds": {
+        options.reduction = {
+          ...options.reduction,
+          maxRounds: parsePositiveInteger(argv, ++i, arg),
+        };
+        break;
+      }
+
       case "--audit": {
         options.audit = requireValue(argv, ++i, arg, "a file path");
         break;
@@ -227,6 +252,16 @@ function validateModeOptions(options) {
       "--decode-strings is a semantics-changing option; only supported on the fast deobfuscate path"
     );
   }
+
+  if (options.reduce && (options.rebuild || options.deobfuscate)) {
+    throw new Error(
+      "--reduce requires the closed-runtime path: use --restore or --clean"
+    );
+  }
+
+  if (options.reduction && !options.reduce) {
+    throw new Error("--reduce-candidates / --reduce-rounds require --reduce");
+  }
 }
 
 function requireValue(argv, index, option, what = "a value") {
@@ -299,6 +334,8 @@ function validateAnalyzeOptions(options) {
     options.maxPasses !== undefined && "--max-passes",
     options.maxRounds !== undefined && "--max-rounds",
     options.replays !== undefined && "--replays",
+    options.reduce && "--reduce",
+    options.reduction && "--reduce-candidates/--reduce-rounds",
     options.audit && "--audit",
     options.strict === false && "--no-strict",
   ].filter(Boolean);

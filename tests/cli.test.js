@@ -165,3 +165,43 @@ describe("sandbox option compatibility", () => {
     );
   });
 });
+
+describe("verified reduction option compatibility", () => {
+  it("accepts --reduce on restore and clean paths", () => {
+    expect(
+      parseArgs([
+        "in.js",
+        "--restore",
+        "--reduce",
+        "--reduce-candidates",
+        "5",
+        "--reduce-rounds",
+        "2",
+      ]).options
+    ).toMatchObject({
+      restore: true,
+      reduce: true,
+      reduction: { maxCandidates: 5, maxRounds: 2 },
+    });
+
+    expect(
+      parseArgs(["in.js", "--clean", "--sandbox", "--reduce"]).options
+    ).toMatchObject({
+      clean: true,
+      sandbox: true,
+      reduce: true,
+    });
+  });
+
+  it("rejects --reduce on non-executing modes", () => {
+    for (const mode of ["--rebuild", "--deobfuscate", "--analyze"]) {
+      expect(() => parseArgs(["in.js", mode, "--reduce"])).toThrow(/--reduce/);
+    }
+  });
+
+  it("requires --reduce for reduction budget options", () => {
+    expect(() =>
+      parseArgs(["in.js", "--clean", "--reduce-candidates", "5"])
+    ).toThrow(/require --reduce/);
+  });
+});
