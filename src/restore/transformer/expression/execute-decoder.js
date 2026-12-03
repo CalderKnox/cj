@@ -4,6 +4,7 @@ import {
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
+import { analyzeReplayCall } from "./decoder-prelude.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 import { toLiteralNode } from "./literal-node.js";
 
@@ -42,8 +43,13 @@ export function executeDecoderCalls(sandbox, options = {}) {
         exit(programPath) {
           const candidates = collectSandboxCandidates(
             programPath,
-            maxSourceLength
+            maxSourceLength,
+            sandbox.limits?.maxReplaySourceLength ?? maxSourceLength
           );
+
+          if (typeof options.onSources === "function") {
+            options.onSources(candidates);
+          }
 
           const cache = new Map();
 
@@ -93,9 +99,14 @@ export function executeDecoderCalls(sandbox, options = {}) {
  *
  * @param {import("@babel/traverse").NodePath} programPath
  * @param {number} maxSourceLength
- * @returns {Array<{ callPath: import("@babel/traverse").NodePath, source: string }>}
+ * @param {number} [replayMaxSourceLength]
+ * @returns {Array<{ callPath: import("@babel/traverse").NodePath, source: string, kind: "direct" | "replay" }>}
  */
-export function collectSandboxCandidates(programPath, maxSourceLength) {
+export function collectSandboxCandidates(
+  programPath,
+  maxSourceLength,
+  replayMaxSourceLength = maxSourceLength
+) {
   const taint = collectGlobalTaint(programPath);
 
   if (taint.hasDirectEval) {
@@ -119,7 +130,7 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
 
   programPath.traverse({
     CallExpression(callPath) {
-      const candidate = analyzeSandboxCall(
+      const direct = analyzeSandboxCall(
         callPath,
         taint,
         maxSourceLength,
@@ -127,8 +138,22 @@ export function collectSandboxCandidates(programPath, maxSourceLength) {
         memberWrites
       );
 
-      if (candidate) {
-        candidates.push(candidate);
+      if (direct) {
+        candidates.push({ ...direct, kind: "direct" });
+
+        return;
+      }
+
+      const replay = analyzeReplayCall(
+        callPath,
+        taint,
+        memberWrites,
+        getAnalysis,
+        replayMaxSourceLength
+      );
+
+      if (replay) {
+        candidates.push({ ...replay, kind: "replay" });
       }
     },
   });

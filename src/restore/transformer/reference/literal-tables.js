@@ -1,5 +1,6 @@
 import * as t from "@babel/types";
 
+import { functionBindingOf } from "../../../utils/scope.js";
 import { getStaticPropertyKey } from "../expression/literal-lookup.js";
 import {
   isBindingInitializedBeforeUse,
@@ -182,7 +183,7 @@ function functionRunsAfter(
   declarationIndex,
   seen
 ) {
-  const binding = functionBinding(functionPath);
+  const binding = functionBindingOf(functionPath);
 
   if (!binding) {
     return anonymousRunsAfter(
@@ -282,24 +283,4 @@ function anonymousRunsAfter(
   }
 
   return list.indexOf(current.node) > declarationIndex;
-}
-
-function functionBinding(functionPath) {
-  const { node } = functionPath;
-
-  if (t.isFunctionDeclaration(node) && node.id) {
-    return (
-      functionPath.scope.getBinding(node.id.name) ??
-      functionPath.parentPath?.scope.getBinding(node.id.name) ??
-      null
-    );
-  }
-
-  const parent = functionPath.parentPath;
-
-  if (parent?.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
-    return parent.scope.getBinding(parent.node.id.name) ?? null;
-  }
-
-  return null;
 }

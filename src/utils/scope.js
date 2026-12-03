@@ -56,3 +56,31 @@ export function collectPatternNames(pattern, out = new Set()) {
 
   return out;
 }
+
+/**
+ * 函数路径对应的绑定（函数声明名 / 变量声明符名）。
+ *
+ * 匿名函数表达式返回 null。
+ *
+ * @param {import("@babel/traverse").NodePath} functionPath
+ * @returns {object | null}
+ */
+export function functionBindingOf(functionPath) {
+  const { node } = functionPath;
+
+  if (t.isFunctionDeclaration(node) && node.id) {
+    return (
+      functionPath.scope.getBinding(node.id.name) ??
+      functionPath.parentPath?.scope.getBinding(node.id.name) ??
+      null
+    );
+  }
+
+  const parent = functionPath.parentPath;
+
+  if (parent?.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
+    return parent.scope.getBinding(parent.node.id.name) ?? null;
+  }
+
+  return null;
+}

@@ -90,10 +90,16 @@ function isSupportedFunction(node) {
  * 这是惰性记忆化实现的常见形态；函数体外的重赋值仍然拒绝。
  */
 function isSelfMemoizing(binding, options) {
-  if (options.allowSelfMutation !== true) {
-    return false;
-  }
+  return options.allowSelfMutation === true && isSelfMemoizingBinding(binding);
+}
 
+/**
+ * 绑定的所有重赋值是否都是“在自身函数体内把自己重赋值为函数表达式”。
+ *
+ * 导出给重放规划器使用：这类绑定可以出现在依赖闭包里，但只允许沙箱内
+ * 的写入（运行的是副本）。
+ */
+export function isSelfMemoizingBinding(binding) {
   const functionNode = functionNodeOf(binding);
   const violations = binding.constantViolations ?? [];
 

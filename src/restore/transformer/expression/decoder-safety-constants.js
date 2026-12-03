@@ -59,3 +59,9 @@ export const FORBIDDEN_MEMBER_NAMES = new Set([
 ]);
 
 export const MAX_FUNCTION_NODES = 5000;
+
+/**
+ * 重放路径允许更大的函数体：sojson 的字符串表 provider 有 5,523 个节点，
+ * 旋转 IIFE 与解码器合计约 6,195 个节点。
+ */
+export const MAX_REPLAY_NODES = 20_000;

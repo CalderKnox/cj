@@ -238,6 +238,58 @@ export const BUILTIN_CASES = [
     expected: { value: '"hello"' },
   },
   {
+    id: "sandbox/prelude-replay",
+    code: `function table() {
+      var store = ["a", "b"];
+      table = function () { return store; };
+      return table();
+    }
+    function dec(i) {
+      dec = function (j) { return table()[j]; };
+      return dec(i);
+    }
+    (function () { var t = table(); t.push(t.shift()); })();
+    dec(1);`,
+    options: { sandbox: true, sandboxOptions: { timeoutMs: 1000 } },
+    expected: { value: '"a"' },
+  },
+  {
+    id: "sandbox/prelude-callback-anchor",
+    code: `function table() {
+      var store = ["a", "b"];
+      table = function () { return store; };
+      return table();
+    }
+    function dec(i) {
+      dec = function (j) { return table()[j]; };
+      return dec(i);
+    }
+    (function () { var t = table(); t.push(t.shift()); })();
+    function helper(f, v) { return f(v); }
+    const fn = () => dec(1);
+    helper(fn, 0);`,
+    options: { sandbox: true, sandboxOptions: { timeoutMs: 1000 } },
+    expected: { value: '"a"' },
+  },
+  {
+    id: "sandbox/prelude-held-object-anchor",
+    code: `function table() {
+      var store = ["a", "b"];
+      table = function () { return store; };
+      return table();
+    }
+    function dec(i) {
+      dec = function (j) { return table()[j]; };
+      return dec(i);
+    }
+    (function () { var t = table(); t.push(t.shift()); })();
+    const helpers = { run: function (f, v) { return f(v); } };
+    const fn = () => dec(1);
+    helpers.run(fn, 0);`,
+    options: { sandbox: true, sandboxOptions: { timeoutMs: 1000 } },
+    expected: { value: '"a"' },
+  },
+  {
     id: "decode-strings/disabled-guard",
     code: '(function () { return "aGVsbG8="; })();',
     options: {},

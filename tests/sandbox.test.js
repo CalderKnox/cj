@@ -326,3 +326,276 @@ describe("CLI sandbox integration", () => {
     expect(stderr.join("")).toBe("");
   });
 });
+
+const ROTATION_PRELUDE = `
+  function table() {
+    var store = ["a", "b"];
+    table = function () { return store; };
+    return table();
+  }
+  function dec(i) {
+    dec = function (j) { return table()[j]; };
+    return dec(i);
+  }
+  (function () {
+    var t = table();
+    t.push(t.shift());
+  })();
+`;
+
+describe("deterministic prelude replay", () => {
+  it("replays a rotating table prelude before the decoder call", async () => {
+    const code = `${ROTATION_PRELUDE}
+      var out = dec(1);`;
+
+    const output = await transform(code);
+
+    expect(output).toContain('var out = "a"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("keeps the call when the prelude has unsafe effects", async () => {
+    const code = `
+      function table() {
+        var store = ["a", "b"];
+        table = function () { return store; };
+        return table();
+      }
+      function dec(i) {
+        dec = function (j) { return table()[j]; };
+        return dec(i);
+      }
+      (function () {
+        console.log("x");
+        var t = table();
+        t.push(t.shift());
+      })();
+      var out = dec(1);
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("keeps the call when the entry is behind ambiguous invocations", async () => {
+    const code = `
+      function table() {
+        var store = ["a", "b"];
+        table = function () { return store; };
+        return table();
+      }
+      function dec(i) {
+        dec = function (j) { return table()[j]; };
+        return dec(i);
+      }
+      function run() {
+        return dec(1);
+      }
+      run();
+      run();
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("honors the replay source-length budget", async () => {
+    const code = `${ROTATION_PRELUDE}
+      var out = dec(1);`;
+
+    const output = await transform(code, {
+      sandboxOptions: { maxReplaySourceLength: 20 },
+    });
+
+    expect(output).toContain("dec(1)");
+  });
+});
+
+describe("prelude replay: local dependency scopes", () => {
+  it("replays a local table from the same function as the wrapper call", async () => {
+    const code = `
+      function dec(s) {
+        return s + "!";
+      }
+      function outer() {
+        const table = { v: "hi" };
+        function wrapper() {
+          return dec(table.v);
+        }
+        return wrapper();
+      }
+      var out = outer();
+    `;
+
+    const output = await transform(code);
+
+    expect(output).toContain('var out = "hi!"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("initializes dependencies from earlier declarators in the same declaration", async () => {
+    const code = `
+      const table = { v: "hi" }, result = wrapper();
+      function wrapper() {
+        return table.v;
+      }
+      var out = result;
+    `;
+
+    const output = await transform(code);
+
+    expect(output).toContain('result = "hi"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("rejects local dependencies declared after the call", async () => {
+    const code = `
+      function dec(s) {
+        return s + "!";
+      }
+      function outer() {
+        function wrapper() {
+          return dec(table.v);
+        }
+        var out = wrapper();
+        const table = { v: "hi" };
+        return out;
+      }
+      outer();
+    `;
+
+    await expect(transform(code)).resolves.toContain("wrapper()");
+  });
+});
+
+describe("prelude replay: at-most-once execution", () => {
+  const TABLE_DECODER = `
+    function table() {
+      var store = ["a"];
+      table = function () { return store; };
+      return table();
+    }
+    function dec(i) {
+      dec = function (j) { return table()[j]; };
+      return dec(i);
+    }
+  `;
+
+  it("rejects a decoder call inside a loop", async () => {
+    const code = `${TABLE_DECODER}
+      function run() {
+        for (var i = 0; i < 2; i++) {
+          dec(0);
+        }
+      }
+      run();
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+
+  it("rejects a decoder call inside a conditional", async () => {
+    const code = `${TABLE_DECODER}
+      function run(flag) {
+        if (flag) {
+          dec(0);
+        }
+      }
+      run(true);
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+
+  it("rejects an enclosing function invoked in a loop", async () => {
+    const code = `${TABLE_DECODER}
+      function run() {
+        return dec(0);
+      }
+      for (var i = 0; i < 2; i++) {
+        run();
+      }
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+});
+
+describe("prelude replay: callback and held-function anchors", () => {
+  const SETUP = `
+    function table() {
+      var store = ["a", "b"];
+      table = function () { return store; };
+      return table();
+    }
+    function dec(i) {
+      dec = function (j) { return table()[j]; };
+      return dec(i);
+    }
+    (function () { var t = table(); t.push(t.shift()); })();
+  `;
+
+  it("anchors through a local helper that invokes its callback once", async () => {
+    const code = `${SETUP}
+      function helper(f, v) { return f(v); }
+      const fn = () => dec(1);
+      helper(fn, 0);
+    `;
+
+    const output = await transform(code);
+
+    expect(normalize(output)).toContain('() => "a"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("anchors through a static key on a local held object", async () => {
+    const code = `${SETUP}
+      const helpers = { run: function (f, v) { return f(v); } };
+      const fn = () => dec(1);
+      helpers.run(fn, 0);
+    `;
+
+    const output = await transform(code);
+
+    expect(normalize(output)).toContain('() => "a"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("rejects .call/.apply invocation edges", async () => {
+    const code = `${SETUP}
+      const fn = () => dec(1);
+      fn.call(null);
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("rejects helpers that do not invoke the callback exactly once", async () => {
+    const code = `${SETUP}
+      function helper(f) { return 0; }
+      const fn = () => dec(1);
+      helper(fn);
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("rejects conditional callback invocation", async () => {
+    const code = `${SETUP}
+      function helper(f) { return f(0); }
+      const fn = () => dec(1);
+      if (flag) { helper(fn); }
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("rejects mutated or escaped held objects", async () => {
+    const code = `${SETUP}
+      const helpers = { run: function (f, v) { return f(v); } };
+      helpers.run = other;
+      const fn = () => dec(1);
+      helpers.run(fn, 0);
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+});

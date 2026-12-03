@@ -3,10 +3,7 @@ import {
   mergeDeclarationAndAssignment,
   normalizeSingleBindings,
 } from "../restore/transformer/declaration/index.js";
-import {
-  collectSandboxCandidates,
-  executeDecoderCalls,
-} from "../restore/transformer/expression/execute-decoder.js";
+import { executeDecoderCalls } from "../restore/transformer/expression/execute-decoder.js";
 import {
   decodeStringLiterals,
   desugarRegExp,
@@ -68,7 +65,11 @@ export function buildPlugins(options = {}) {
   plugins.push(resolveLiteralTables());
 
   if (options.sandbox) {
-    plugins.push(executeDecoderCalls(options.sandbox));
+    plugins.push(
+      executeDecoderCalls(options.sandbox, {
+        onSources: options.onSandboxSources,
+      })
+    );
   }
 
   plugins.push(
@@ -106,6 +107,7 @@ function transformOptions(options, sandbox) {
     maxPasses = 10,
     decodeStrings = false,
     hybridFold = true,
+    onSandboxSources,
     filename,
     sourceMaps = false,
   } = options;
@@ -125,7 +127,13 @@ function transformOptions(options, sandbox) {
       compact,
       retainLines: false,
     },
-    plugins: buildPlugins({ maxPasses, decodeStrings, hybridFold, sandbox }),
+    plugins: buildPlugins({
+      maxPasses,
+      decodeStrings,
+      hybridFold,
+      sandbox,
+      onSandboxSources,
+    }),
   };
 }
 
@@ -172,61 +180,75 @@ export function runPipeline(code, options) {
 async function runSandboxPipeline(code, options) {
   const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
   const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
-  const maxSourceLength = sandbox.limits.maxSourceLength ?? 50_000;
   const maxRounds = Math.max(options.maxRounds ?? 4, 8);
   let current = code;
 
   for (let round = 0; round < maxRounds; round++) {
-    const sources = collectSandboxSources(current, options, maxSourceLength);
+    const sources = collectSandboxSources(current, options, sandbox);
 
-    if (sources.length > 0) {
-      await sandbox.prepare(sources);
+    if (sources.direct.length > 0) {
+      await sandbox.prepare(sources.direct);
+    }
+
+    if (sources.replay.length > 0) {
+      await sandbox.prepareReplays(sources.replay);
     }
 
     const output = transformOnce(current, options, sandbox);
 
     if (output === current) {
-      return current;
+      return {
+        code: current,
+        sandbox: sandbox.stats?.() ?? null,
+        rounds: round + 1,
+        converged: true,
+      };
     }
 
     current = output;
   }
 
-  return current;
+  return {
+    code: current,
+    sandbox: sandbox.stats?.() ?? null,
+    rounds: maxRounds,
+    converged: false,
+  };
 }
 
-/** 只读预扫描：收集当前源码中可交给沙箱执行的候选。 */
-function collectSandboxSources(code, options, maxSourceLength) {
-  const sources = [];
-
-  transformSync(code, {
-    filename: options.filename,
-    configFile: false,
-    babelrc: false,
-    sourceType: options.sourceType ?? "unambiguous",
-    sourceMaps: false,
-    parserOpts: {
-      plugins: options.parserPlugins ?? [],
-      allowReturnOutsideFunction: true,
+/**
+ * 只读预扫描：用与真实 transform **相同**的 pass 顺序和 `Program.exit`
+ * 位置收集候选源码。
+ *
+ * 关键点：候选源码必须与实际 pass 生成的字符串逐字节一致，否则缓存
+ * key 对不上。因此这里不是“只解析原始源码”，而是跑一遍完整流水线，
+ * 把沙箱执行器换成不回填结果的 collector；`executeDecoderCalls` 在
+ * 原位置收集候选并交给回调。预扫描的输出被丢弃。
+ */
+function collectSandboxSources(code, options, sandbox) {
+  const sources = { direct: [], replay: [] };
+  const collector = {
+    limits: sandbox.limits,
+    evaluate() {
+      return {
+        ok: false,
+        error: { name: "SandboxError", message: "sandbox result not prepared" },
+      };
     },
-    plugins: [
-      {
-        name: "collect-sandbox-sources",
-        visitor: {
-          Program: {
-            exit(programPath) {
-              for (const candidate of collectSandboxCandidates(
-                programPath,
-                maxSourceLength
-              )) {
-                sources.push(candidate.source);
-              }
-            },
-          },
-        },
+  };
+
+  transformOnce(
+    code,
+    {
+      ...options,
+      onSandboxSources(candidates) {
+        for (const candidate of candidates) {
+          sources[candidate.kind].push(candidate.source);
+        }
       },
-    ],
-  });
+    },
+    collector
+  );
 
   return sources;
 }
@@ -273,6 +295,31 @@ export function deobfuscate(code, options = {}) {
 export async function deobfuscateAsync(code, options = {}) {
   if (!options.sandbox) {
     return runPipeline(code, options);
+  }
+
+  const result = await runSandboxPipeline(code, options);
+
+  return result.code;
+}
+
+/**
+ * 带执行证据的异步去混淆（供 clean 的审计使用）。
+ *
+ * 返回 `{ code, sandbox, rounds, converged }`；`sandbox` 是
+ * `quickjs-sandbox.stats()` 的快照（源码数 / 执行次数 / 字节数 /
+ * 双跑一致性 / 预算）。未启用沙箱时 `sandbox` 为 null。
+ *
+ * @param {string} code
+ * @param {object} [options]
+ */
+export async function deobfuscateAsyncWithEvidence(code, options = {}) {
+  if (!options.sandbox) {
+    return {
+      code: runPipeline(code, options),
+      sandbox: null,
+      rounds: 0,
+      converged: true,
+    };
   }
 
   return runSandboxPipeline(code, options);

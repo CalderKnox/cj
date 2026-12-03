@@ -5,7 +5,7 @@ import { parse } from "@babel/parser";
 import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate } from "../src/index.js";
+import { deobfuscate, deobfuscateAsync } from "../src/index.js";
 
 const targetPath = new URL("../sample/mssdk.min.js", import.meta.url);
 
@@ -128,4 +128,51 @@ describe("integration: sample/jsconfuser.js", () => {
 
     expect(deobfuscate(output)).toBe(output);
   }, 60_000);
+});
+
+const sojsonPath = new URL("../sample/sojson.v7.js", import.meta.url);
+
+describe("integration: sample/sojson.v7.js", () => {
+  it("replays the rotating table prelude and preserves the completion value", async () => {
+    const source = fs.readFileSync(sojsonPath, "utf-8");
+    const output = await deobfuscateAsync(source, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 3000 },
+    });
+    const run = (code) =>
+      vm.runInNewContext(code, { console: { log() {} } }, { timeout: 5000 });
+
+    expect(output).not.toContain("_0x1d6db6(4899");
+    expect(output).toContain('"width"');
+    expect(run(output)).toBe(run(source));
+    expect(run(source)).toBe("width");
+  }, 120_000);
+});
+
+const obfuscatorPath = new URL("../sample/obfuscator-io.js", import.meta.url);
+
+function runLogging(code) {
+  const logs = [];
+  const value = vm.runInNewContext(
+    code,
+    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    { timeout: 10_000 }
+  );
+
+  return { logs, value };
+}
+
+describe("integration: sample/obfuscator-io.js", () => {
+  it("replays the rotation prelude and preserves console output", async () => {
+    const source = fs.readFileSync(obfuscatorPath, "utf-8");
+    const output = await deobfuscateAsync(source, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 3000 },
+    });
+
+    expect(output).toContain('"main executed, num ="');
+    expect(output).toContain('"test message"');
+    expect(output).not.toContain("_0x489a5c(_0x374737");
+    expect(runLogging(output)).toEqual(runLogging(source));
+  }, 180_000);
 });
