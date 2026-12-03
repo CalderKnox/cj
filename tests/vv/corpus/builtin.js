@@ -90,6 +90,24 @@ export const BUILTIN_CASES = [
     expected: { value: '"1x"' },
   },
   {
+    id: "table/object-method-sibling",
+    code: "(function () { var pool = { f() { return 1; }, a: 2 }; return typeof pool.f + pool.a; })();",
+    options: {},
+    expected: { value: '"function2"' },
+  },
+  {
+    id: "table/object-spread-override",
+    code: "(function () { var extra = { a: 9 }; var pool = { a: 1, ...extra }; return pool.a; })();",
+    options: {},
+    expected: { value: "9" },
+  },
+  {
+    id: "table/array-nonconstant-sibling",
+    code: '(function () { var calls = 0; function bump() { calls += 1; return 0; } var t = [bump(), "b"]; return t[1] + calls; })();',
+    options: {},
+    expected: { value: '"b1"' },
+  },
+  {
     id: "table/escape-guard",
     code: '(function () { var t = ["a"]; t.push("b"); return t[0] + t.length; })();',
     options: {},
