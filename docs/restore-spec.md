@@ -142,6 +142,8 @@ restoreProgram(code, options) -> {
 
 若输入（或其重建候选）出现直接 `eval` / `with`，整个阶段 fail closed：`audit.reduction = { status: "skipped", reason: "direct-eval" | "with-statement" }`，不生成任何候选。动态名称解析下，删除 / 桩化无法仅由封闭运行时重放观察证明等价。
 
+删除 / 改写范围覆盖内建原型写入（直接 `X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、`__defineGetter__` / `__defineSetter__`、原型别名与原型实参调用）的候选被**静态拒绝**：封闭运行时指纹只观测完成值、异常、日志、全局 / 存储 / 位置状态与定时器，不观测内建原型状态；重放等价不能证明隐藏通道未被改写。静态拒绝计入 `audit.staticRefused`，不进入重放预算。
+
 ### R5.2 接受条件
 
 每个候选与**原始输入**在 quickjs 封闭运行时中比较：
@@ -165,6 +167,7 @@ restoreProgram(code, options) -> {
   "candidatesTried": 8,
   "accepted": 6,
   "rejected": 2,
+  "staticRefused": 1,
   "converged": true,
   "stopReason": "fixed-point",
   "reduction": { "maxCandidates": 48, "maxAccepted": 16, "maxRounds": 8 },
