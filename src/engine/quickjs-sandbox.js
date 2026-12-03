@@ -6,6 +6,10 @@ const DEFAULT_LIMITS = {
   maxStackSizeBytes: 512 * 1024,
   maxStringLength: 10_000,
   maxSourceLength: 50_000,
+  // 前导重放需要容纳较大的字符串表（sojson 约 100 KB）。
+  maxReplaySourceLength: 262_144,
+  maxReplayExecutions: 48,
+  maxReplayTotalBytes: 8 * 1024 * 1024,
 };
 
 export { loadQuickJSWasm };
@@ -17,7 +21,10 @@ export { loadQuickJSWasm };
  * 拆成两步：
  *
  * 1. `prepare(sources)`：异步为每个候选源码创建独立 VM 并执行；
- * 2. `evaluate(source)`：同步读取预计算结果。
+ * 2. `prepareReplays(sources)`：同一源码在两个全新 VM 中各执行一次，只有
+ *    两次结果完全一致（`Object.is`）才接受；任一失败 / 超时 / 非原始值 /
+ *    结果不一致都缓存为拒绝；
+ * 3. `evaluate(source)`：同步读取预计算结果。
  *
  * 每次执行都使用独立的 VM，只暴露标准 JS 内建对象以及最小化的
  * atob / btoa；没有网络、文件、定时器、process 等宿主能力。
@@ -26,12 +33,15 @@ export { loadQuickJSWasm };
  * @returns {Promise<{
  *   limits: object,
  *   prepare(sources: Iterable<string>): Promise<void>,
+ *   prepareReplays(sources: Iterable<string>): Promise<void>,
  *   evaluate(source: string): { ok: boolean, value?: unknown, error?: object },
  * }>}
  */
 export async function createQuickJSSandbox(options = {}) {
   const limits = { ...DEFAULT_LIMITS, ...options };
   const cache = new Map();
+  let replayExecutions = 0;
+  let replayBytes = 0;
 
   return {
     limits,
@@ -46,18 +56,92 @@ export async function createQuickJSSandbox(options = {}) {
       }
     },
 
+    async prepareReplays(sources) {
+      for (const source of new Set(sources)) {
+        if (cache.has(source)) {
+          continue;
+        }
+
+        const budget = replayBudget(
+          limits,
+          source,
+          replayExecutions,
+          replayBytes
+        );
+
+        if (!budget.ok) {
+          cache.set(source, failure(budget.message));
+          continue;
+        }
+
+        const first = await evaluate(
+          limits,
+          source,
+          limits.maxReplaySourceLength
+        );
+
+        replayExecutions += 1;
+        replayBytes += source.length;
+
+        if (!first.ok) {
+          cache.set(source, first);
+          continue;
+        }
+
+        const second = await evaluate(
+          limits,
+          source,
+          limits.maxReplaySourceLength
+        );
+
+        replayExecutions += 1;
+        replayBytes += source.length;
+
+        cache.set(
+          source,
+          second.ok && Object.is(second.value, first.value)
+            ? first
+            : failure("nondeterministic replay")
+        );
+      }
+    },
+
     evaluate(source) {
       return cache.get(source) ?? failure("sandbox result not prepared");
     },
   };
 }
 
-async function evaluate(limits, source) {
+function replayBudget(limits, source, executions, bytes) {
+  if (typeof source !== "string") {
+    return { ok: false, message: "invalid source" };
+  }
+
+  if (source.length > limits.maxReplaySourceLength) {
+    return { ok: false, message: "replay source too large" };
+  }
+
+  if (executions + 2 > limits.maxReplayExecutions) {
+    return { ok: false, message: "replay execution budget exceeded" };
+  }
+
+  if (bytes + source.length * 2 > limits.maxReplayTotalBytes) {
+    return { ok: false, message: "replay byte budget exceeded" };
+  }
+
+  return { ok: true, message: null };
+}
+
+async function evaluate(
+  limits,
+  source,
+  maxSourceLength = limits.maxSourceLength
+) {
   if (typeof source !== "string") {
     return failure("invalid source");
   }
 
-  if (source.length > limits.maxSourceLength) {
+  if (source.length > maxSourceLength) {
     return failure("source too large");
   }
 

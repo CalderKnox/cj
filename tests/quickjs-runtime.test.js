@@ -72,4 +72,40 @@ describe("quickjs-wasi decoder sandbox", () => {
 
     expect(sandbox.evaluate("1 + 1 + 1").ok).toBe(false);
   });
+
+  it("accepts deterministic sources after a double replay", async () => {
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
+    await sandbox.prepareReplays(["1 + 1", 'atob("aGVsbG8=")']);
+
+    expect(sandbox.evaluate("1 + 1")).toEqual({ ok: true, value: 2 });
+    expect(sandbox.evaluate('atob("aGVsbG8=")')).toEqual({
+      ok: true,
+      value: "hello",
+    });
+  });
+
+  it("rejects nondeterministic replay results", async () => {
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
+    const source =
+      "var t = Date.now(); while (Date.now() - t < 10) {} Date.now()";
+    await sandbox.prepareReplays([source]);
+
+    expect(sandbox.evaluate(source)).toMatchObject({
+      ok: false,
+      error: { message: "nondeterministic replay" },
+    });
+  });
+
+  it("enforces replay source-length and execution budgets", async () => {
+    const short = await createQuickJSSandbox({ maxReplaySourceLength: 4 });
+    await short.prepareReplays(["1 + 1 + 1"]);
+    expect(short.evaluate("1 + 1 + 1").ok).toBe(false);
+
+    const budget = await createQuickJSSandbox({ maxReplayExecutions: 1 });
+    await budget.prepareReplays(["1 + 1"]);
+    expect(budget.evaluate("1 + 1")).toMatchObject({
+      ok: false,
+      error: { message: "replay execution budget exceeded" },
+    });
+  });
 });

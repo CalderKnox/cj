@@ -258,7 +258,7 @@ cj:equivalenceComponent a cj:EngineRuntimeComponent ;
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/quickjs-sandbox.js"@en ;
-    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate，供 Babel pass 读取缓存结果。"@zh ;
+    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致，且有独立的源码 / 执行次数 / 字节预算。"@zh ;
     cj:sourceFile "src/engine/quickjs-sandbox.js" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
