@@ -139,3 +139,15 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。
+
+## 9. 生产路径：验证驱动重建（`--reduce`）
+
+基准里的“候选 → 封闭运行时等价 → 只接受等价”思路已经在生产路径落地：
+
+- `src/restore/verified-reduction.js` 生成确定性的删除 / 桩化候选；
+- `restoreProgram(code, { reduce: true })` / `clean --reduce` 在重建之后调用；
+- 每个候选与**原始输入**在 quickjs 封闭运行时比较（`replays >= 2`），只有 `equivalent` 才接受；预算按候选数 / 轮次计；
+- `rebuildBundle()` 拒绝 `reduce`，仍然从不执行输入；
+- 审计写入 `audit.reduction`。
+
+这与基准共享同一原则，但不是同一个证明对象：基准对 delimited 表达式子集给出 Z3 证书；生产 reducer 对完整 bundle 给出封闭运行时差分证据。两者都在 `pnpm vv` 的 `validate/reconstruction` / 单元测试中留下可复核证据。

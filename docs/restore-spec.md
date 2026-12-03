@@ -121,7 +121,75 @@ restoreProgram(code, options) -> {
 | ES module 源码 | `reverted`，返回输入 | `unverified`，返回候选输出 |
 | 无候选变化 | `verified`（`no-change-identity`） | 同左 |
 
-## 6. 明确不保证
+## 6. 验证驱动激进重建（`reduce`）
+
+`restoreProgram(code, { reduce: true })` / `clean --reduce` 在重建之后追加一个 **封闭运行时验证驱动**的删除 / 桩化阶段。它是 opt-in 的，且只存在于 `restore` / `clean`；`rebuildBundle()` 明确拒绝 `reduce`，仍然从不执行输入。
+
+### R5.1 候选生成
+
+确定性候选（按预计收益降序、源码位置升序）：
+
+- 无引用、无写入的 `VariableDeclarator` 删除；
+- 函数体桩化（保留函数名 / 参数长度，移除 body）；
+- 大数组 / 对象初始化器桩化为 `[]` / `{}`；
+- 被覆盖的原始字面量初始化器移除（`var x = "..."` → `var x`）；
+- 顶层 IIFE 表达式语句移除（替换为 `EmptyStatement`）；
+- 无参/带参 IIFE 解包为 `BlockStatement`：参数物化为块级 `let`；顶层 `var` 转为块级 `let`（嵌套 `var` 仍拒绝，因为提升目标不同）；始终拒绝 function / class / `this` / `arguments` / `eval` / `await` / `yield` / `break` / `continue` / directive；
+- 简单单 `return` 调用内联（复用 `inlineSimpleFunctions` 的受限内联）；
+- 单 `return` 的无参/字面量实参 IIFE 调用内联为返回表达式（含箭头表达式体）；语句位置的尾部 `return E` 转为 `E;` 后解包（调用返回值本来就被丢弃，`E` 的求值副作用保留）；
+- 多语句 IIFE 初始化器/赋值提升为 `var|let target; { params; body; target = E; }`；没有 return 的赋值提升写 `target = void 0`；
+- `if (identifier) target = value` 赋值解包为直接赋值。
+
+若输入（或其重建候选）出现直接 `eval` / `with`，整个阶段 fail closed：`audit.reduction = { status: "skipped", reason: "direct-eval" | "with-statement" }`，不生成任何候选。动态名称解析下，删除 / 桩化无法仅由封闭运行时重放观察证明等价。
+
+### R5.2 接受条件
+
+每个候选与**原始输入**在 quickjs 封闭运行时中比较：
+
+- `replays >= 2`；
+- 只有 `equivalent` 才接受；
+- `different` / `unstable` / `inconclusive` / 执行异常一律拒绝；
+- 预算按候选数 / 轮次计（不是墙钟），同样输入 + 选项得到确定输出；
+- 验证时限按输入尺寸放大，并保留引擎默认下限（`maxSourceLength` 不低于 100,000，`maxStringLength` 默认 2,000,000），避免环境 prelude 或大 bundle 被裁剪成假等价。
+
+接受后重新收集候选（引用关系已变），直到预算耗尽或不再有收益。
+
+### R5.3 审计与失败语义
+
+`audit.reduction` 记录：
+
+```json
+{
+  "status": "verified | unchanged | skipped | failed",
+  "rounds": 7,
+  "candidatesTried": 8,
+  "accepted": 6,
+  "rejected": 2,
+  "converged": true,
+  "stopReason": "fixed-point",
+  "reduction": { "maxCandidates": 48, "maxAccepted": 16, "maxRounds": 8 },
+  "attempts": [
+    {
+      "kind": "stub-function-body",
+      "label": "_0x2c4c",
+      "status": "rejected",
+      "reason": "different"
+    }
+  ]
+}
+```
+
+最终仍走 `restoreProgram` 的原始输入 × 最终输出等价验证；任何一步失败都按 strict 语义回退。`guarantees` 在至少接受一个候选时追加 `verified-reduction`。
+
+`converged` 只在 `stopReason === "fixed-point"`（本轮没有任何可接受候选）时为 `true`；`round-budget` / `candidate-budget` / `accepted-budget` 表示预算耗尽，审计不再声称收敛。动态作用域 skip 时 `stopReason` 为 `dynamic-scope`。
+
+### R5.4 验收样本
+
+- `sample/sojson.v7.js` + `--clean --sandbox --reduce --compact`： 101,730 bytes → 82 bytes，`equivalence.status === "equivalent"`；
+- 行为改变的函数体桩化（例如 `used()` 的结果被观察）必须 `status: "rejected", reason: "different"`；
+- 同一输入重复运行得到相同输出与相同 accepted 计数；对输出再次运行不再变化。
+
+## 7. 明确不保证
 
 - 不保证与真实浏览器逐字节一致；只证明在指定封闭运行时与配置下行为相同。
 - 源码文本自省（`Function.prototype.toString` / 栈行列号）不可证； `rebuild.audit.limitations` 始终包含 `source-text-not-preserved`。

@@ -45,6 +45,10 @@ pnpm clean target.js -o target.clean.js --audit clean.audit.json
 # 再重建 / 验证 / lint；任一步失败都回退原始输入
 node src/cli.js target.js --clean --sandbox -o target.clean.js --audit clean.audit.json
 
+# 在封闭运行时重放等价门禁下做验证驱动重建：
+# 删除 / 桩化未被观测的代码，只有重放指纹相同的候选才会被接受
+node src/cli.js target.js --clean --sandbox --reduce --compact -o target.clean.js --audit clean.audit.json
+
 # 只读程序分析：输出 MECE 分析层 JSON 报告（不执行、不修改输入）
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint
@@ -75,6 +79,9 @@ node src/cli.js --help
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
+| `--reduce` | 验证驱动重建：删除 / 桩化未被观测的代码；仅接受封闭运行时重放等价（`--restore` / `--clean`） |
+| `--reduce-candidates <n>` | 单次最多尝试的 reduction 候选数（默认 48） |
+| `--reduce-rounds <n>` | 最多 reduction 轮次（默认 8） |
 | `--audit <file>` | 写出重建 / 还原 / clean 审计 manifest |
 | `--no-strict` | 保留未通过验证的结果（仅审计用途） |
 
@@ -131,6 +138,7 @@ transformSync(code, {
 | 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）；`sum(states)` 数组成员状态机展开 | 开 |
 | 输出形态 | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义 | 开 |
 | 无副作用重建 | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核 | 关（`--rebuild`） |
+| 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选在闭环境重放等价后才接受 | 关（`--reduce`） |
 | 封闭还原 | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed | 关（`--restore`） |
 
 ## 各 pass 的安全边界
@@ -680,6 +688,21 @@ if (audit.status !== "verified") {
 
 审计同时包含 `runtime`（runtime / profile / seed / configHash / environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
 证明）。规格与验收标准见 [docs/restore-spec.md](docs/restore-spec.md)。
+
+### 验证驱动激进重建（`--reduce`）
+
+`restoreProgram(code, { reduce: true })` / `clean --reduce` 在重建之后追加一个 **封闭运行时验证驱动**的删除 / 桩化阶段：
+
+- 候选：无引用声明删除、函数体桩化、大数组 / 对象初始化器桩化、被覆盖的原始
+  字面量初始化器移除、顶层 IIFE 表达式语句移除、无参/带参 IIFE 解包为 `BlockStatement`（参数物化为 `let`，顶层 `var` 转块级 `let`）、单 `return` IIFE 调用内联为返回表达式（含字面量实参替换、箭头表达式体）、尾部 `return` 转表达式语句后解包、多语句 IIFE 初始化器/赋值提升、简单单 `return` 调用内联、`if (x) y = z` 赋值解包；
+- 每个候选都与**原始输入**在 quickjs 封闭运行时中重放比较（`replays >= 2`）；
+  只有 `equivalent` 才接受，`different` / `unstable` / `inconclusive` 一律拒绝；
+- 预算按候选数 / 轮次计（不是墙钟），同样输入 + 选项得到确定输出；
+- 验证时限按输入尺寸放大（`maxSourceLength` / `maxStringLength`），避免大 bundle 被默认上限截断成假等价；
+- `rebuildBundle()` **拒绝** `reduce`：它仍然从不执行输入。只有 `restore` / `clean` 走这条路径；
+- 审计写入 `audit.reduction`：候选、接受 / 拒绝原因、轮次、收敛与 limits。
+
+示例（sojson v7，`--clean --sandbox --reduce --compact`）：101,730 bytes → 82 bytes，闭环境等价通过；4–6 个候选被接受，2 个行为改变候选被拒绝。
 
 `cleanBundle()` / `--clean` 是同一流程的“一站式”入口：它强制 `strict: true`、`verify: true`、`replays >= 2`，调用方无法关闭验证。
 被强制修正的选项会记录在 `audit.clean.overrides`，而不是静默忽略。
