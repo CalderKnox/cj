@@ -10,6 +10,8 @@ const DEFAULT_LIMITS = {
   maxReplaySourceLength: 262_144,
   maxReplayExecutions: 48,
   maxReplayTotalBytes: 8 * 1024 * 1024,
+  // verified clean 会强制为 true：普通解码器也在两个全新 VM 中各执行一次。
+  doubleRunDirect: false,
 };
 
 export { loadQuickJSWasm };
@@ -42,9 +44,34 @@ export async function createQuickJSSandbox(options = {}) {
   const cache = new Map();
   let replayExecutions = 0;
   let replayBytes = 0;
+  const stats = {
+    direct: { sources: 0, executions: 0, bytes: 0, failed: 0 },
+    replay: { sources: 0, executions: 0, bytes: 0, failed: 0, refused: 0 },
+    doubleRun: { checked: 0, agreed: 0, mismatched: 0, failed: 0 },
+  };
 
   return {
     limits,
+
+    /** 执行证据快照：源码数 / 执行次数 / 字节数 / 双跑一致性 / 预算。 */
+    stats() {
+      return {
+        direct: { ...stats.direct },
+        replay: { ...stats.replay },
+        doubleRun: { ...stats.doubleRun },
+        limits: {
+          timeoutMs: limits.timeoutMs,
+          memoryLimitBytes: limits.memoryLimitBytes,
+          maxStackSizeBytes: limits.maxStackSizeBytes,
+          maxStringLength: limits.maxStringLength,
+          maxSourceLength: limits.maxSourceLength,
+          maxReplaySourceLength: limits.maxReplaySourceLength,
+          maxReplayExecutions: limits.maxReplayExecutions,
+          maxReplayTotalBytes: limits.maxReplayTotalBytes,
+          doubleRunDirect: limits.doubleRunDirect === true,
+        },
+      };
+    },
 
     async prepare(sources) {
       for (const source of new Set(sources)) {
@@ -52,7 +79,43 @@ export async function createQuickJSSandbox(options = {}) {
           continue;
         }
 
-        cache.set(source, await evaluate(limits, source));
+        stats.direct.sources += 1;
+        stats.direct.executions += 1;
+        stats.direct.bytes += typeof source === "string" ? source.length : 0;
+
+        const outcome = await evaluate(limits, source);
+
+        if (!outcome.ok) {
+          stats.direct.failed += 1;
+          cache.set(source, outcome);
+          continue;
+        }
+
+        if (limits.doubleRunDirect !== true) {
+          cache.set(source, outcome);
+          continue;
+        }
+
+        // verified clean：普通解码器也要在两个全新 VM 中各执行一次。
+        stats.direct.executions += 1;
+        stats.direct.bytes += typeof source === "string" ? source.length : 0;
+
+        const second = await evaluate(limits, source);
+
+        stats.doubleRun.checked += 1;
+
+        if (second.ok && Object.is(second.value, outcome.value)) {
+          stats.doubleRun.agreed += 1;
+          cache.set(source, outcome);
+        } else {
+          if (second.ok) {
+            stats.doubleRun.mismatched += 1;
+          } else {
+            stats.doubleRun.failed += 1;
+          }
+
+          cache.set(source, failure("nondeterministic direct decoder"));
+        }
       }
     },
 
@@ -62,6 +125,8 @@ export async function createQuickJSSandbox(options = {}) {
           continue;
         }
 
+        stats.replay.sources += 1;
+
         const budget = replayBudget(
           limits,
           source,
@@ -70,6 +135,7 @@ export async function createQuickJSSandbox(options = {}) {
         );
 
         if (!budget.ok) {
+          stats.replay.refused += 1;
           cache.set(source, failure(budget.message));
           continue;
         }
@@ -82,8 +148,11 @@ export async function createQuickJSSandbox(options = {}) {
 
         replayExecutions += 1;
         replayBytes += source.length;
+        stats.replay.executions += 1;
+        stats.replay.bytes += source.length;
 
         if (!first.ok) {
+          stats.replay.failed += 1;
           cache.set(source, first);
           continue;
         }
@@ -96,13 +165,22 @@ export async function createQuickJSSandbox(options = {}) {
 
         replayExecutions += 1;
         replayBytes += source.length;
+        stats.replay.executions += 1;
+        stats.replay.bytes += source.length;
+        stats.doubleRun.checked += 1;
 
-        cache.set(
-          source,
-          second.ok && Object.is(second.value, first.value)
-            ? first
-            : failure("nondeterministic replay")
-        );
+        if (second.ok && Object.is(second.value, first.value)) {
+          stats.doubleRun.agreed += 1;
+          cache.set(source, first);
+        } else {
+          if (second.ok) {
+            stats.doubleRun.mismatched += 1;
+          } else {
+            stats.doubleRun.failed += 1;
+          }
+
+          cache.set(source, failure("nondeterministic replay"));
+        }
       }
     },
 

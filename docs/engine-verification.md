@@ -61,7 +61,7 @@
 - 依据：配置只含 JSON 数据；`mulberry32` 源码由同一实现注入；对象 key 顺序在
   构建期固定。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
-  拒绝，绝不在两个结果中挑选。
+  拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
 - 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`、`quickjs-runtime.test.js` 的 `prepareReplays` 确定性 / 非确定性用例。
 
 ### PO-5 资源边界

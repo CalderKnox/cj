@@ -109,3 +109,71 @@ describe("quickjs-wasi decoder sandbox", () => {
     });
   });
 });
+
+describe("quickjs decoder sandbox execution stats", () => {
+  it("reports direct, replay and double-run counters", async () => {
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
+    await sandbox.prepare(["1 + 1"]);
+    await sandbox.prepareReplays(["2 + 2"]);
+
+    const stats = sandbox.stats();
+
+    expect(stats.direct).toMatchObject({
+      sources: 1,
+      executions: 1,
+      failed: 0,
+    });
+    expect(stats.replay).toMatchObject({
+      sources: 1,
+      executions: 2,
+      failed: 0,
+      refused: 0,
+    });
+    expect(stats.doubleRun).toMatchObject({
+      checked: 1,
+      agreed: 1,
+      mismatched: 0,
+      failed: 0,
+    });
+    expect(stats.limits.maxReplayExecutions).toBeGreaterThan(0);
+  });
+});
+
+describe("quickjs decoder sandbox double-run direct sources", () => {
+  it("executes deterministic direct sources twice and agrees", async () => {
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      doubleRunDirect: true,
+    });
+    await sandbox.prepare(["1 + 1"]);
+
+    expect(sandbox.evaluate("1 + 1")).toEqual({ ok: true, value: 2 });
+
+    const stats = sandbox.stats();
+
+    expect(stats.direct.executions).toBe(2);
+    expect(stats.doubleRun).toMatchObject({
+      checked: 1,
+      agreed: 1,
+      mismatched: 0,
+      failed: 0,
+    });
+    expect(stats.limits.doubleRunDirect).toBe(true);
+  });
+
+  it("rejects nondeterministic direct sources", async () => {
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      doubleRunDirect: true,
+    });
+    const source =
+      "var t = Date.now(); while (Date.now() - t < 10) {} Date.now()";
+    await sandbox.prepare([source]);
+
+    expect(sandbox.evaluate(source)).toMatchObject({
+      ok: false,
+      error: { message: "nondeterministic direct decoder" },
+    });
+    expect(sandbox.stats().doubleRun.mismatched).toBe(1);
+  });
+});
