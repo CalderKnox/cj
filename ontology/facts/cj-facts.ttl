@@ -212,7 +212,7 @@ cj:restoreComponent a cj:RestoreOrchestratorComponent ;
 
 cj:verifiedReductionComponent a cj:Component ;
     rdfs:label "restore/verified-reduction.js"@en ;
-    rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
+    rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；删除 / 改写范围覆盖内建原型写入的候选静态拒绝并在 audit.staticRefused 计数；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
     cj:sourceFile "src/restore/verified-reduction.js" ;
     cj:dependsOn cj:engineModule , cj:utilsModule ,
         cj:iifeReductionComponent ;
@@ -443,6 +443,14 @@ cj:verifiedReductionDynamicScopeGuard a cj:Guard ;
     rdfs:comment "verified reduction 在直接 eval / with 存在时整体 skip：动态名称解析下删除 / 桩化无法仅由封闭运行时重放观察证明等价。"@zh ;
     cj:sourceFile "src/restore/verified-reduction.js" ;
     cj:guardCode "dynamic-scope" ;
+    cj:documentedIn cj:restoreSpecDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:verifiedReductionUnobservableEffectGuard a cj:Guard ;
+    rdfs:label "verified-reduction-unobservable-effect"@en ;
+    rdfs:comment "删除 / 桩化候选的范围覆盖内建原型写入时静态拒绝：封闭运行时指纹不观测原型状态，重放等价不构成隐藏通道的证明。"@zh ;
+    cj:sourceFile "src/restore/verified-reduction.js" ;
+    cj:guardCode "unobservable-effect" ;
     cj:documentedIn cj:restoreSpecDoc ;
     cj:verifiedBy cj:testUnitLane .
 
