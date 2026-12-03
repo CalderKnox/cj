@@ -158,6 +158,16 @@ export const DEFAULT_CONFIG = {
     simulation: { minExpectedCases: 10 },
     statistical: { samples: 100, minPassRate: 0.95, repetitions: 5 },
   },
+  reconstruction: {
+    count: 10,
+    seed: 7,
+    tier: "proven",
+    includeCff: true,
+    bound: 1_048_576,
+    canonicalExactRate: 0.95,
+    oraclePassRate: 1,
+    certificatePassRate: 1,
+  },
   evaluate: {
     thresholds: {
       minCases: 20,
@@ -191,6 +201,7 @@ const ALLOWED = {
     "test",
     "check",
     "validate",
+    "reconstruction",
     "evaluate",
     "confirm",
     "acceptance",
@@ -264,6 +275,16 @@ const ALLOWED = {
   validate: new Set(["enabled", "lanes", "simulation", "statistical"]),
   "validate.simulation": new Set(["minExpectedCases"]),
   "validate.statistical": new Set(["samples", "minPassRate", "repetitions"]),
+  reconstruction: new Set([
+    "count",
+    "seed",
+    "tier",
+    "includeCff",
+    "bound",
+    "canonicalExactRate",
+    "oraclePassRate",
+    "certificatePassRate",
+  ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
     "minCases",
@@ -584,6 +605,30 @@ export function validateConfig(config) {
     config.validate.statistical.repetitions,
     "validate.statistical.repetitions"
   );
+
+  assertKnownKeys(
+    config.reconstruction,
+    ALLOWED.reconstruction,
+    "config.reconstruction"
+  );
+  assertPositiveInteger(config.reconstruction.count, "reconstruction.count");
+  assertPositiveInteger(config.reconstruction.seed, "reconstruction.seed");
+  assertString(config.reconstruction.tier, "reconstruction.tier");
+
+  if (!["proven", "tested"].includes(config.reconstruction.tier)) {
+    throw new Error("reconstruction.tier must be proven or tested");
+  }
+
+  assertBoolean(config.reconstruction.includeCff, "reconstruction.includeCff");
+  assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
+
+  for (const key of [
+    "canonicalExactRate",
+    "oraclePassRate",
+    "certificatePassRate",
+  ]) {
+    assertRate(config.reconstruction[key], `reconstruction.${key}`);
+  }
 
   assertKnownKeys(config.evaluate, ALLOWED.evaluate, "config.evaluate");
   assertKnownKeys(

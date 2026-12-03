@@ -686,10 +686,10 @@ describe("test stage", () => {
 });
 
 describe("lane taxonomy", () => {
-  it("registers 12 check, 11 test and 9 validate lanes with unique ids", () => {
+  it("registers 12 check, 11 test and 10 validate lanes with unique ids", () => {
     expect(CHECK_LANES).toHaveLength(12);
     expect(TEST_LANES).toHaveLength(11);
-    expect(VALIDATE_LANES).toHaveLength(9);
+    expect(VALIDATE_LANES).toHaveLength(10);
 
     const lanes = [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES];
     expect(new Set(lanes.map((lane) => lane.id)).size).toBe(lanes.length);

@@ -232,7 +232,7 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 | `differential`      | 原程序与输出在隔离 vm 中的执行指纹一致              |
 | `expected-behavior` | 声明式分歧 case 的预期新行为匹配（validation）      |
 
-验证阶段同时执行 9 项验证驱动 lane：
+验证阶段同时执行 10 项验证驱动 lane：
 
 | lane | 驱动 | 内容 |
 | --- | --- | --- |
@@ -243,6 +243,7 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
 | `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 54 条探针；确定性、跨运行时差分、环境源码一致 |
 | `validate/rebuild` | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核 |
+| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash` |
 | `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive |
 | `validate/clean` | 一站式清洁 | `cleanBundle`（含 sandbox）：`verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空 |
 
