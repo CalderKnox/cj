@@ -756,7 +756,7 @@ cj:cleanBundleExport a cj:PublicInterface ;
 
 cj:cleanBundleAsyncExport a cj:PublicInterface ;
     rdfs:label "cleanBundleAsync"@en ;
-    rdfs:comment "显式沙箱前导的 fail-closed 清洁：预重放 + 原始 vs 预处理等价 + 重建/验证 + 原始 vs 最终等价 + lint。"@zh ;
+    rdfs:comment "显式沙箱前导的 fail-closed 清洁：预重放 + 原始 vs 预处理等价 + 重建/验证 + 原始 vs 最终等价 + lint；module 预处理变化直接回退。"@zh ;
     cj:sourceFile "src/index.js" ;
     cj:implementationFile "src/restore/clean.js" ;
     cj:exportName "cleanBundleAsync" ;

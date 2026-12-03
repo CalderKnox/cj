@@ -43,6 +43,13 @@ const CLEAN_FIXTURES = [
     console.log(a, b);`,
   },
   {
+    id: "module-source",
+    expect: "reverted",
+    options: { sourceType: "module" },
+    code: `export const value = dec(0);
+    function dec(i) { return ["x"][i]; }`,
+  },
+  {
     id: "prelude-replay",
     expect: "verified",
     code: `function table() {
@@ -79,7 +86,7 @@ export const cleanLane = {
       ...CLEAN_FIXTURES.map((fixture) => ({
         id: `fixture:${fixture.id}`,
         code: fixture.code,
-        options: { sandbox: true },
+        options: { sandbox: true, ...fixture.options },
         expect: fixture.expect,
       })),
       ...corpusCases,

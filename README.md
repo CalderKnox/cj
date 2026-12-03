@@ -1079,7 +1079,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 - 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写，`--sandbox` 会在沙箱中按源码顺序重放确定性的前导（双 VM 一致性 + 预算）；`sojson.v7` 与 `obfuscator-io` 均已可完整还原（含回调 / 对象持有的局部包装器）。
   跨调用解码器状态无法由重放本身证明：`clean --sandbox` 会用 Stage A 检测并回退，
-  快速 `--sandbox` 路径不做该验证。
+  快速 `--sandbox` 路径不做该验证。module 源码若被预处理改变，`clean --sandbox` 会直接回退（`prepass-module-unverifiable`），因为封闭运行时无法执行 module。
   实参、常量别名与常量池分派可以由混合分析解析，但解码函数**体内**的
   外部依赖仍受依赖闭包门禁限制。
 - AES / RC4 的具体实现若使用未列入白名单的全局或外部 binding，也会被

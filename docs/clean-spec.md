@@ -375,6 +375,7 @@ clean 模式强制 `strict: true`、`verify: true`、`replays >= 2`；下表"cle
 | 运行时报错 | `error` | `reverted`，输出=input | `unverified`，输出=候选 |
 | 调用方请求 `verify:false` | — | 抛错或覆盖并记录，**不得**跳过验证 | `unverified`（`verification-skipped`） |
 | module 且代码变化 | `skipped` | `reverted`（`module-source-not-executable`） | `unverified`，输出=候选 |
+| sandbox 预处理改变 module 源码 | — | `reverted`（`prepass-module-unverifiable`） | 不适用 |
 | `runtime: "vm"` | — | 抛错 | 抛错 |
 | 输入无法解析 | `skipped` | `reverted`，输出=input | `reverted`，输出=input |
 | output lint 失败（R6） | 不影响等价判定 | `reverted`，输出=input，`rejection.code="output-lint"` | 不适用（clean 专属） |

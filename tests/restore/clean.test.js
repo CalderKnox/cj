@@ -375,3 +375,25 @@ describe("clean sandbox fail-closed: cross-call decoder state", () => {
     expect(result.audit.prepare.equivalence.status).toBe("different");
   });
 });
+
+describe("clean sandbox fail-closed: module sources", () => {
+  it("rejects a sandbox-changed module even when both sides fail to execute", async () => {
+    const code = `export const value = dec(0);
+      function dec(i) { return ["x"][i]; }`;
+
+    for (const sourceType of ["module", "unambiguous"]) {
+      const result = await cleanBundle(code, {
+        sandbox: true,
+        sourceType,
+        sandboxOptions: { timeoutMs: 500 },
+      });
+
+      expect(result.audit.status).toBe("reverted");
+      expect(result.code).toBe(code);
+      expect(result.audit.rejection).toMatchObject({
+        code: "prepass-module-unverifiable",
+        check: "prepare",
+      });
+    }
+  });
+});

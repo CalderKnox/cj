@@ -241,6 +241,20 @@ async function cleanSandboxBundle(code, options) {
   };
 
   if (preCode !== code) {
+    if (options.sourceType === "module") {
+      return revertClean(
+        code,
+        clean,
+        {
+          code: "prepass-module-unverifiable",
+          check: "prepare",
+          stage: "prepare",
+          message: "module source cannot be executed for equivalence",
+        },
+        { ...prepare, status: "failed" }
+      );
+    }
+
     let stageA;
 
     try {
@@ -292,6 +306,25 @@ async function cleanSandboxBundle(code, options) {
         stage: "rebuild",
         message: `restore did not verify: ${result.audit.rejection?.code ?? "unknown"}`,
         cause: result.audit.rejection ?? null,
+      },
+      prepare,
+      { restoreEquivalence: result.audit.equivalence }
+    );
+  }
+
+  // module 源码无法在封闭运行时执行；即使两侧“同样报错”，也不能当作等价。
+  if (
+    preCode !== code &&
+    result.audit.rebuild?.resolvedSourceType === "module"
+  ) {
+    return revertClean(
+      code,
+      clean,
+      {
+        code: "prepass-module-unverifiable",
+        check: "prepare",
+        stage: "prepare",
+        message: "module source cannot be executed for equivalence",
       },
       prepare,
       { restoreEquivalence: result.audit.equivalence }
