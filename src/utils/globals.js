@@ -92,11 +92,14 @@ const INTRINSIC_CONSTRUCTORS = new Set([
  *   `PROTOTYPE_WILDCARD`；
  * - hasDirectEval: 是否存在直接 eval；
  * - hasDynamicCode: 是否存在 eval / Function 动态代码入口（含间接形式）；
- * - hasWith: 是否存在 `with`（会重定向标识符解析）。
+ * - hasWith: 是否存在 `with`（会重定向标识符解析）；
+ * - prototypeWrites: 会改动原型命名空间的写入位置（`node.start`）。封闭运行时
+ *   指纹不观测内建原型状态，验证驱动的删除 / 桩化必须据此做静态拒绝。
  */
 export function collectGlobalTaint(programPath) {
   const tainted = new Set();
   const prototypeTainted = new Set();
+  const prototypeWrites = [];
   const aliases = collectPrototypeAliases(programPath);
   let hasDirectEval = false;
   let hasDynamicCode = false;
@@ -144,6 +147,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
+        prototypeWrites,
         path.scope,
         aliases
       );
@@ -153,6 +157,7 @@ export function collectGlobalTaint(programPath) {
         path.node.argument,
         tainted,
         prototypeTainted,
+        prototypeWrites,
         path.scope,
         aliases
       );
@@ -162,6 +167,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
+        prototypeWrites,
         path.scope,
         aliases
       );
@@ -171,6 +177,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
+        prototypeWrites,
         path.scope,
         aliases
       );
@@ -200,6 +207,7 @@ export function collectGlobalTaint(programPath) {
         )
       ) {
         prototypeTainted.add(PROTOTYPE_WILDCARD);
+        prototypeWrites.push(path.node.start);
       }
 
       const method = staticMemberName(callee);
@@ -226,10 +234,12 @@ export function collectGlobalTaint(programPath) {
           // 该对象本身；原型实参经由调用边界传入的情况由上面的实参规则覆盖。
           if (targetIsPrototype) {
             prototypeTainted.add(keyNode.value);
+            prototypeWrites.push(path.node.start);
           }
         } else if (targetIsPrototype) {
           // 计算键无法确定改写了哪个成员：保守地污染整个原型命名空间。
           prototypeTainted.add(PROTOTYPE_WILDCARD);
+          prototypeWrites.push(path.node.start);
         }
 
         return;
@@ -240,15 +250,26 @@ export function collectGlobalTaint(programPath) {
         const target = callee.object;
         const keyNode = args[0];
 
+        const targetIsPrototype = isPrototypeWriteTarget(
+          target,
+          path.scope,
+          aliases
+        );
+
         if (t.isStringLiteral(keyNode)) {
           if (
-            isPrototypeWriteTarget(target, path.scope, aliases) ||
+            targetIsPrototype ||
             PURE_STRING_METHOD_NAME_SET.has(keyNode.value)
           ) {
             prototypeTainted.add(keyNode.value);
           }
-        } else if (isPrototypeWriteTarget(target, path.scope, aliases)) {
+
+          if (targetIsPrototype) {
+            prototypeWrites.push(path.node.start);
+          }
+        } else if (targetIsPrototype) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
+          prototypeWrites.push(path.node.start);
         }
 
         return;
@@ -263,12 +284,20 @@ export function collectGlobalTaint(programPath) {
       ) {
         if (isIntrinsicPrototypeTarget(args[0], path.scope, aliases)) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
+          prototypeWrites.push(path.node.start);
         }
       }
     },
   });
 
-  return { tainted, prototypeTainted, hasDirectEval, hasDynamicCode, hasWith };
+  return {
+    tainted,
+    prototypeTainted,
+    prototypeWrites,
+    hasDirectEval,
+    hasDynamicCode,
+    hasWith,
+  };
 }
 
 /**
@@ -336,7 +365,14 @@ export function isUnshadowedGlobal(path, name, taint) {
   return true;
 }
 
-function addAssignmentTarget(node, tainted, prototypeTainted, scope, aliases) {
+function addAssignmentTarget(
+  node,
+  tainted,
+  prototypeTainted,
+  prototypeWrites,
+  scope,
+  aliases
+) {
   if (t.isIdentifier(node)) {
     tainted.add(node.name);
 
@@ -362,6 +398,7 @@ function addAssignmentTarget(node, tainted, prototypeTainted, scope, aliases) {
     // 无法知道被改写的方法名，保守地污染整个原型命名空间。
     if (targetIsPrototype) {
       prototypeTainted.add(PROTOTYPE_WILDCARD);
+      prototypeWrites.push(node.start);
     }
 
     return;
@@ -379,6 +416,7 @@ function addAssignmentTarget(node, tainted, prototypeTainted, scope, aliases) {
 
   if (targetIsPrototype) {
     prototypeTainted.add(name);
+    prototypeWrites.push(node.start);
 
     // 改写原型对象的 `__proto__` 会替换整条原型链，所有继承成员都可能变化。
     if (
