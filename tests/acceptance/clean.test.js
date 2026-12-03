@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -86,6 +87,13 @@ export const scenarios = [
     title: "determinism and idempotence",
     requirements: ["R3", "R7"],
     lanes: ["validate/restore"],
+    tests: [],
+  },
+  {
+    id: "S9",
+    title: "sandbox pre-pass is behaviorally verified or reverted",
+    requirements: ["R9"],
+    lanes: ["validate/clean", "validate/restore"],
     tests: [],
   },
 ];
@@ -615,7 +623,7 @@ describe("bundle cleaner acceptance: S8 determinism", () => {
 });
 
 describe("bundle cleaner acceptance: R8 ATDD traceability", () => {
-  it("maps every BDD scenario S1-S8 to R requirements, V&V lanes and executed tests", () => {
+  it("maps every BDD scenario S1-S9 to R requirements, V&V lanes and executed tests", () => {
     expect(scenarios.map((scenario) => scenario.id)).toEqual([
       "S1",
       "S2",
@@ -625,6 +633,7 @@ describe("bundle cleaner acceptance: R8 ATDD traceability", () => {
       "S6",
       "S7",
       "S8",
+      "S9",
     ]);
 
     const seen = new Set();
@@ -644,7 +653,7 @@ describe("bundle cleaner acceptance: R8 ATDD traceability", () => {
         expect(
           requirement,
           `${scenario.id} has an invalid requirement id`
-        ).toMatch(/^R[1-7]$/);
+        ).toMatch(/^R[1-9]$/);
       }
 
       expect(
@@ -661,4 +670,95 @@ describe("bundle cleaner acceptance: R8 ATDD traceability", () => {
     // Every scenario must have registered at least one test.
     expect(new Set(registered)).toEqual(seen);
   });
+});
+
+describe("bundle cleaner acceptance: S9 sandbox pre-pass", () => {
+  const XOR_DECODER = `(function () {
+    function dec(s, k) {
+      var r = "";
+      for (var i = 0; i < s.length; i++) {
+        r += String.fromCharCode(s.charCodeAt(i) ^ k);
+      }
+      return r;
+    }
+    return dec("\\x10\\x1d\\x14\\x14\\x17", 0x78);
+  })();`;
+
+  const CROSS_CALL_STATE = `function dec(x) {
+    dec.count = (dec.count || 0) + 1;
+    return x + dec.count;
+  }
+  var a = dec(10);
+  var b = dec(10);
+  console.log(a, b);`;
+
+  scenarioIt(
+    "S9",
+    "Given a decoder that needs sandbox execution, When clean --sandbox runs, Then the pre-pass is verified against the original and the final output is equivalent",
+    async () => {
+      const result = await cleanBundle(XOR_DECODER, {
+        sandbox: true,
+        sandboxOptions: { timeoutMs: 500 },
+        replays: REPLAYS,
+      });
+
+      expect(result.audit.status).toBe("verified");
+      expect(result.audit.prepare.status).toBe("verified");
+      expect(result.audit.prepare.equivalence.status).toBe("equivalent");
+      expect(result.audit.equivalence.status).toBe("equivalent");
+      expect(result.audit.clean.lint.status).toBe("pass");
+      expect(result.code).toContain('"hello"');
+    },
+    60_000
+  );
+
+  scenarioIt(
+    "S9",
+    "Given decoder state shared across call sites, When replay cannot reproduce it, Then clean returns the original input",
+    async () => {
+      const result = await cleanBundle(CROSS_CALL_STATE, {
+        sandbox: true,
+        sandboxOptions: { timeoutMs: 500 },
+        replays: REPLAYS,
+      });
+
+      expect(result.audit.status).toBe("reverted");
+      expect(result.code).toBe(CROSS_CALL_STATE);
+      expect(result.changed).toBe(false);
+      expect(result.audit.rejection).toMatchObject({
+        code: "behavior-mismatch",
+        check: "prepare-equivalence",
+        stage: "prepare",
+      });
+    },
+    60_000
+  );
+});
+
+describe("bundle cleaner acceptance: S9 real samples", () => {
+  for (const name of ["jsconfuser", "sojson.v7", "obfuscator-io"]) {
+    scenarioIt(
+      "S9",
+      `Given sample/${name}.js, When clean --sandbox runs, Then the pre-pass and final output are verified equivalent with clean lint`,
+      async () => {
+        const source = readFileSync(
+          new URL(`../../sample/${name}.js`, import.meta.url),
+          "utf-8"
+        );
+        const result = await cleanBundle(source, {
+          sandbox: true,
+          sandboxOptions: { timeoutMs: 3000 },
+          replays: REPLAYS,
+        });
+
+        expect(result.audit.status).toBe("verified");
+        expect(result.audit.prepare.status).toBe("verified");
+        expect(result.audit.prepare.equivalence.status).toBe("equivalent");
+        expect(result.audit.equivalence.status).toBe("equivalent");
+        expect(result.audit.clean.lint.status).toBe("pass");
+        expect(result.code.length).toBeLessThan(source.length);
+      },
+      120_000
+    );
+  }
 });
