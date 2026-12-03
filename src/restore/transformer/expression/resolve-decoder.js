@@ -21,31 +21,37 @@ import { getStaticPropertyKey } from "./literal-lookup.js";
  * @param {import("@babel/traverse").NodePath} calleePath
  * @param {(() => object | null) | undefined} getAnalysis
  * @param {number} [depth]
+ * @param {{ allowSelfMutation?: boolean }} [options]
  * @returns {{ binding: object | null, functionNode: object, functionPath: object, params: object[] } | null}
  */
-export function resolveDecoderFunction(calleePath, getAnalysis, depth = 0) {
+export function resolveDecoderFunction(
+  calleePath,
+  getAnalysis,
+  depth = 0,
+  options = {}
+) {
   if (!calleePath?.node || depth > MAX_ALIAS_DEPTH) {
     return null;
   }
 
-  const direct = resolveInlineFunction(calleePath);
+  const direct = resolveInlineFunction(calleePath, options);
 
   if (direct) {
     return direct;
   }
 
   if (calleePath.isIdentifier()) {
-    return resolveAlias(calleePath, getAnalysis, depth);
+    return resolveAlias(calleePath, getAnalysis, depth, options);
   }
 
   if (calleePath.isMemberExpression() && !calleePath.node.optional) {
-    return resolveTable(calleePath, getAnalysis, depth);
+    return resolveTable(calleePath, getAnalysis, depth, options);
   }
 
   return null;
 }
 
-function resolveAlias(calleePath, getAnalysis, depth) {
+function resolveAlias(calleePath, getAnalysis, depth, options) {
   const binding = calleePath.scope.getBinding(calleePath.node.name);
 
   if (!binding || !binding.constant) {
@@ -76,10 +82,10 @@ function resolveAlias(calleePath, getAnalysis, depth) {
     return null;
   }
 
-  return resolveDecoderFunction(initPath, getAnalysis, depth + 1);
+  return resolveDecoderFunction(initPath, getAnalysis, depth + 1, options);
 }
 
-function resolveTable(calleePath, getAnalysis, depth) {
+function resolveTable(calleePath, getAnalysis, depth, options) {
   const key = getStaticPropertyKey(calleePath.node);
 
   if (key == null || key === "__proto__") {
@@ -147,7 +153,7 @@ function resolveTable(calleePath, getAnalysis, depth) {
   }
 
   if (valuePath.isIdentifier() || valuePath.isMemberExpression()) {
-    return resolveDecoderFunction(valuePath, getAnalysis, depth + 1);
+    return resolveDecoderFunction(valuePath, getAnalysis, depth + 1, options);
   }
 
   return null;
