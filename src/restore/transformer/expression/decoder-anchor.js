@@ -23,7 +23,10 @@ const MAX_ANCHOR_DEPTH = 8;
 
 /**
  * @param {import("@babel/traverse").NodePath} callPath
- * @param {{ memberWrites?: Set<string> }} [context]
+ * @param {{ memberWrites?: Set<string>, allowInitialLoop?: boolean }} [context]
+ *   `allowInitialLoop`：调用点本身位于循环内时跳过首层的“至多一次”检查；
+ *   调用方必须另行证明逐迭代不变性（见 `decoder-prelude.js`）。更上层的
+ *   调用边仍要求至多执行一次。
  * @returns {{ statement: import("@babel/traverse").NodePath, rootCall: import("@babel/traverse").NodePath } | null}
  */
 export function findReplayAnchor(callPath, context = {}) {
@@ -31,7 +34,10 @@ export function findReplayAnchor(callPath, context = {}) {
   let current = callPath;
 
   for (let depth = 0; depth < MAX_ANCHOR_DEPTH; depth++) {
-    if (!isAtMostOnceWithin(current)) {
+    if (
+      !(depth === 0 && context.allowInitialLoop) &&
+      !isAtMostOnceWithin(current)
+    ) {
       return null;
     }
 

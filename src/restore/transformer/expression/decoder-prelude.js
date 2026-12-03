@@ -9,7 +9,6 @@ import {
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { findReplayAnchor } from "./decoder-anchor.js";
-import { isAtMostOnceWithin } from "./decoder-dependencies.js";
 import { MAX_REPLAY_NODES } from "./decoder-safety-constants.js";
 import { isSandboxSafeFunction } from "./decoder-safety.js";
 import { resolveDecoderFunction } from "./resolve-decoder.js";
@@ -28,10 +27,15 @@ import { resolveDecoderFunction } from "./resolve-decoder.js";
  *   （数组 / 对象必须通过只读常量表契约；原始值可以只在前导里被改写）；
  * - 所有被包含函数都通过沙箱安全门禁（允许 `arguments`、允许写自身绑定；
  *   数据表的写入只允许发生在前导语句里）；
+ * - 循环内调用额外要求：参数恒定，且循环区域（调用自身除外）不写任何依赖
+ *   或全局；重放源连续调用多次并要求 `Object.is` 全部一致；
  * - 任一不满足即返回 null，AST 不变。
  */
 
 const SKIP = Symbol("skip");
+
+/** 循环重放连续调用次数：每次都必须与第一次结果 `Object.is` 一致。 */
+const REPEAT_CHECKS = 4;
 
 /**
  * @param {import("@babel/traverse").NodePath} callPath
@@ -52,8 +56,12 @@ export function analyzeReplayCall(
     return null;
   }
 
-  // 重放只执行一次调用；调用点必须至多执行一次（不在循环 / 条件 / try 内）。
-  if (!isAtMostOnceWithin(callPath)) {
+  // 重放默认只执行一次调用，因此要求调用点至多执行一次；唯一例外是
+  // 循环内调用：参数恒定且循环区域内不写任何依赖时，每次迭代返回同值，
+  // 重放源会连续调用多次并要求 Object.is 一致。
+  const repeat = analyzeRepeatContext(callPath);
+
+  if (repeat.kind === "reject") {
     return null;
   }
 
@@ -63,7 +71,10 @@ export function analyzeReplayCall(
     return null;
   }
 
-  const anchor = anchorStatement(callPath, { memberWrites });
+  const anchor = anchorStatement(callPath, {
+    memberWrites,
+    allowInitialLoop: repeat.kind === "loop",
+  });
 
   if (!anchor || anchor.statement.parentPath !== programPath) {
     return null;
@@ -150,11 +161,28 @@ export function analyzeReplayCall(
     return null;
   }
 
+  if (
+    repeat.kind === "loop" &&
+    rejectsLoopInvariance(repeat.paths, callPath, dependencies, resolved)
+  ) {
+    return null;
+  }
+
+  // 循环重放会连续调用解码器多次；成员写（如 `dec.n = ...`）会让值随
+  // 调用次数漂移，而 REPEAT_CHECKS 只是采样，不能证明稳定。
+  if (
+    repeat.kind === "loop" &&
+    hasPersistentMemberState(resolved, dependencies)
+  ) {
+    return null;
+  }
+
   const source = buildReplaySource(
     resolved,
     argumentNodes,
     dependencies,
-    prelude
+    prelude,
+    repeat.kind === "loop"
   );
 
   if (!source || source.length > maxSourceLength) {
@@ -828,7 +856,313 @@ function gatePrelude(prelude, dependencies) {
   return true;
 }
 
-function buildReplaySource(resolved, argumentNodes, dependencies, prelude) {
+/**
+ * 调用点的重复执行上下文。
+ *
+ * - `once`：至多执行一次（与原行为一致）；
+ * - `loop`：位于循环内，需要额外的逐迭代不变性证明；
+ * - `reject`：位于条件 / try / 逻辑 / 嵌套函数等位置，保持原有拒绝策略。
+ */
+function analyzeRepeatContext(callPath) {
+  const container = callPath.getFunctionParent();
+  let current = callPath;
+  const loopPaths = [];
+
+  while (current && current !== container) {
+    if (isLoopStatement(current)) {
+      loopPaths.push(current);
+    } else if (isReplayBarrier(current)) {
+      return { kind: "reject" };
+    }
+
+    current = current.parentPath;
+  }
+
+  return loopPaths.length > 0
+    ? { kind: "loop", paths: loopPaths }
+    : { kind: "once" };
+}
+
+function isLoopStatement(path) {
+  return (
+    path.isForStatement() ||
+    path.isWhileStatement() ||
+    path.isDoWhileStatement() ||
+    path.isForInStatement() ||
+    path.isForOfStatement()
+  );
+}
+
+function isReplayBarrier(path) {
+  return (
+    path.isIfStatement() ||
+    path.isSwitchStatement() ||
+    path.isTryStatement() ||
+    path.isConditionalExpression() ||
+    path.isLogicalExpression() ||
+    path.isOptionalCallExpression() ||
+    path.isOptionalMemberExpression() ||
+    path.isWithStatement() ||
+    path.isFunction() ||
+    path.isClass()
+  );
+}
+
+/**
+ * 循环内调用是否仍能逐迭代返回同一个值。
+ *
+ * 参数已由调用方证明为常量；这里证明**每一层**包含该调用的循环区域
+ * （调用自身子树之外）都不会改写任何解码器依赖或全局。成员写入可能是
+ * 依赖别名（`const t = dep; t[0] = 1`），无法廉价证明，整体拒绝。
+ */
+function rejectsLoopInvariance(loopPaths, callPath, dependencies, resolved) {
+  const protectedBindings = new Set(dependencies.bindings);
+
+  if (resolved.binding) {
+    protectedBindings.add(resolved.binding);
+  }
+
+  if (resolved.containerBinding) {
+    protectedBindings.add(resolved.containerBinding);
+  }
+
+  let unsafe = false;
+
+  const checkTarget = (targetPath) => {
+    if (unsafe || !targetPath?.node) {
+      return;
+    }
+
+    const { node } = targetPath;
+
+    if (t.isIdentifier(node)) {
+      if (node.name === "arguments") {
+        unsafe = true;
+        return;
+      }
+
+      const binding = targetPath.scope.getBinding(node.name);
+
+      // 未绑定标识符是全局写入；任何依赖绑定都可能在循环外被解码器读取。
+      if (!binding || protectedBindings.has(binding)) {
+        unsafe = true;
+      }
+
+      return;
+    }
+
+    if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+      unsafe = true;
+      return;
+    }
+
+    if (t.isArrayPattern(node)) {
+      for (const element of targetPath.get("elements")) {
+        checkTarget(element);
+      }
+
+      return;
+    }
+
+    if (t.isObjectPattern(node)) {
+      for (const property of targetPath.get("properties")) {
+        checkTarget(
+          property.isRestElement()
+            ? property.get("argument")
+            : property.get("value")
+        );
+      }
+
+      return;
+    }
+
+    if (t.isAssignmentPattern(node)) {
+      checkTarget(targetPath.get("left"));
+      return;
+    }
+
+    if (t.isRestElement(node)) {
+      checkTarget(targetPath.get("argument"));
+      return;
+    }
+
+    unsafe = true;
+  };
+
+  for (const loopPath of loopPaths) {
+    loopPath.traverse({
+      // 循环内其它调用可能在调用点之外改写依赖（例如 helper 透过闭包修改
+      // 嵌套表）。无法廉价证明其纯度时，整体放弃循环重放。
+      CallExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          unsafe = true;
+        }
+      },
+      OptionalCallExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          unsafe = true;
+        }
+      },
+      NewExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          unsafe = true;
+        }
+      },
+      TaggedTemplateExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          unsafe = true;
+        }
+      },
+      ImportExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          unsafe = true;
+        }
+      },
+      AssignmentExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          checkTarget(path.get("left"));
+        }
+      },
+      UpdateExpression(path) {
+        if (!isInsidePath(path, callPath)) {
+          checkTarget(path.get("argument"));
+        }
+      },
+      UnaryExpression(path) {
+        if (path.node.operator === "delete" && !isInsidePath(path, callPath)) {
+          checkTarget(path.get("argument"));
+        }
+      },
+      ForInStatement(path) {
+        if (
+          !t.isVariableDeclaration(path.node.left) &&
+          !isInsidePath(path, callPath)
+        ) {
+          checkTarget(path.get("left"));
+        }
+      },
+      ForOfStatement(path) {
+        if (
+          !t.isVariableDeclaration(path.node.left) &&
+          !isInsidePath(path, callPath)
+        ) {
+          checkTarget(path.get("left"));
+        }
+      },
+    });
+
+    if (unsafe) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 解码器 / 依赖函数是否通过成员写保留跨调用状态（例如 `dec.n++`）。
+ * 裸标识符自赋值（`dec = function...` 的惰性记忆化）不在此列：它只在
+ * 首次调用稳定下来，重复采样可以覆盖；成员写则可能在第 N 次才漂移。
+ */
+function hasPersistentMemberState(resolved, dependencies) {
+  const protectedBindings = new Set(dependencies.bindings);
+
+  if (resolved.binding) {
+    protectedBindings.add(resolved.binding);
+  }
+
+  if (resolved.containerBinding) {
+    protectedBindings.add(resolved.containerBinding);
+  }
+
+  const check = (functionPath) => {
+    let found = false;
+
+    functionPath.traverse({
+      AssignmentExpression(path) {
+        if (isProtectedMemberTarget(path.get("left"), protectedBindings)) {
+          found = true;
+        }
+      },
+      UpdateExpression(path) {
+        if (isProtectedMemberTarget(path.get("argument"), protectedBindings)) {
+          found = true;
+        }
+      },
+      UnaryExpression(path) {
+        if (
+          path.node.operator === "delete" &&
+          isProtectedMemberTarget(path.get("argument"), protectedBindings)
+        ) {
+          found = true;
+        }
+      },
+    });
+
+    return found;
+  };
+
+  if (check(resolved.functionPath)) {
+    return true;
+  }
+
+  for (const functionPath of dependencies.functions) {
+    if (check(functionPath)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isProtectedMemberTarget(targetPath, protectedBindings) {
+  if (
+    !targetPath?.node ||
+    (!t.isMemberExpression(targetPath.node) &&
+      !t.isOptionalMemberExpression(targetPath.node))
+  ) {
+    return false;
+  }
+
+  let current = targetPath;
+
+  while (
+    current?.isMemberExpression() ||
+    current?.isOptionalMemberExpression()
+  ) {
+    current = current.get("object");
+  }
+
+  if (!current?.isIdentifier()) {
+    return false;
+  }
+
+  const binding = current.scope.getBinding(current.node.name);
+
+  return Boolean(binding && protectedBindings.has(binding));
+}
+
+function isInsidePath(path, ancestorPath) {
+  let current = path;
+
+  while (current) {
+    if (current.node === ancestorPath.node) {
+      return true;
+    }
+
+    current = current.parentPath;
+  }
+
+  return false;
+}
+
+function buildReplaySource(
+  resolved,
+  argumentNodes,
+  dependencies,
+  prelude,
+  repeatCalls
+) {
   const parts = ['"use strict";'];
   const seen = new Set();
 
@@ -880,7 +1214,23 @@ function buildReplaySource(resolved, argumentNodes, dependencies, prelude) {
   const args = argumentNodes.map((node) => generate(node)).join(", ");
   const name = resolved.binding.identifier.name;
 
-  parts.push(`${name}(${args});`);
+  if (!repeatCalls) {
+    parts.push(`${name}(${args});`);
+
+    return parts.join("\n");
+  }
+
+  // 循环调用：连续多次调用必须返回同一个原始值；否则说明解码器会随
+  // 迭代漂移，沙箱判为失败，候选整体放弃（fail-closed）。
+  parts.push(`const __cj_repeat_value = ${name}(${args});`);
+
+  for (let index = 0; index < REPEAT_CHECKS; index++) {
+    parts.push(
+      `if (!Object.is(__cj_repeat_value, ${name}(${args}))) throw new Error("cj-replay-unstable");`
+    );
+  }
+
+  parts.push("__cj_repeat_value;");
 
   return parts.join("\n");
 }

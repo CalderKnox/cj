@@ -519,6 +519,96 @@ describe("prelude replay: at-most-once execution", () => {
   });
 });
 
+describe("prelude replay: loop-invariant calls", () => {
+  it("folds a constant decoder call inside a loop", async () => {
+    const code = `${ROTATION_PRELUDE}
+      function run() {
+        var out = "";
+        for (var i = 0; i < 2; i++) {
+          out += dec(1);
+        }
+        return out;
+      }
+      var out = run();`;
+
+    const output = await transform(code);
+
+    expect(output).not.toContain("dec(1)");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("keeps loop calls when the loop rebinds a dependency", async () => {
+    const code = `${ROTATION_PRELUDE}
+      function run() {
+        var out = "";
+        for (var i = 0; i < 2; i++) {
+          dec = function (j) { return table()[j] + "!"; };
+          out += dec(1);
+        }
+        return out;
+      }
+      run();`;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("keeps loop calls when the loop writes through a dependency object", async () => {
+    const code = `${ROTATION_PRELUDE}
+      function run() {
+        var out = "";
+        for (var i = 0; i < 2; i++) {
+          table()[0] = "z";
+          out += dec(1);
+        }
+        return out;
+      }
+      run();`;
+
+    await expect(transform(code)).resolves.toContain("dec(1)");
+  });
+
+  it("keeps loop calls when a helper call can mutate the rotated table", async () => {
+    const code = `${ROTATION_PRELUDE}
+      function mutate() {
+        var t = table();
+        t.push(t.shift());
+      }
+      function run() {
+        var out = "";
+        for (var i = 0; i < 2; i++) {
+          mutate();
+          out += dec(0);
+        }
+        return out;
+      }
+      run();`;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+
+  it("keeps loop calls when the decoder keeps member state across calls", async () => {
+    const code = `
+      var table = ["a"];
+      function dec(i) {
+        dec.n = (dec.n || 0) + 1;
+        return dec.n <= 5 ? table[i] : "X";
+      }
+      function run() {
+        var out = "";
+        for (var i = 0; i < 8; i++) {
+          out += dec(0);
+        }
+        return out;
+      }
+      var out = run();`;
+
+    const output = await transform(code);
+
+    expect(output).toContain("dec(0)");
+    expect(execute(output)).toEqual(execute(code));
+  });
+});
+
 describe("prelude replay: callback and held-function anchors", () => {
   const SETUP = `
     function table() {
