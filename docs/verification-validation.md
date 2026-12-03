@@ -354,10 +354,11 @@ capabilities: {
 9. `requirements.traceability`：需求全部覆盖且通过；
 10. `check.categories`：12 项 check lane 全部执行并通过；
 11. `test.categories`：11 项 test lane 全部执行并通过；
-12. `validate.categories`：8 项 validate lane 全部执行并通过；
+12. `validate.categories`：9 项 validate lane 全部执行并通过；
 13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
 14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
-15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）。
+15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）；
+16. `clean.prepare-equivalence`：`validate/clean` lane 通过（沙箱前导与 clean 不变量）。
 
 被配置显式关闭的分类记为 `{ enabled: false }` 并通过（仅用于自测 / 裁剪场景）；默认 release 配置全部启用。
 

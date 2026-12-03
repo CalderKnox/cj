@@ -451,7 +451,7 @@ function evaluateRequirements(ctx, checks) {
     }),
     laneRequirement({
       id: "VV-VALIDATE-1",
-      text: "8 类验证驱动全部执行并通过",
+      text: "9 类验证驱动全部执行并通过",
       enabled: ctx.config.validate?.enabled !== false,
       summary: ctx.artifacts.verify?.summary?.validations,
       configured: ctx.config.validate?.lanes ?? [],
@@ -472,6 +472,9 @@ function evaluateRequirements(ctx, checks) {
 
   const testEnabled = (ctx.config.test?.lanes?.length ?? 0) > 0;
   const cleanEnabled = checkEnabled && testEnabled;
+  const validateEnabled =
+    ctx.config.validate?.enabled !== false &&
+    (ctx.config.validate?.lanes?.length ?? 0) > 0;
 
   requirements.push({
     id: "VV-CLEAN-1",
@@ -487,6 +490,27 @@ function evaluateRequirements(ctx, checks) {
       enabled: cleanEnabled,
       outputLint: outputLint?.status ?? null,
       acceptance: acceptance?.status ?? null,
+    },
+  });
+
+  const cleanLane = (ctx.artifacts.verify?.validations ?? []).find(
+    (lane) => lane.id === "validate/clean"
+  );
+
+  requirements.push({
+    id: "VV-CLEAN-2",
+    text: "沙箱前导与一站式 clean 不变量由 validate/clean 验证",
+    status: validateEnabled
+      ? cleanLane?.status === "pass"
+        ? "pass"
+        : "fail"
+      : "pass",
+    evidence: {
+      enabled: validateEnabled,
+      status: cleanLane?.status ?? null,
+      cases: cleanLane?.summary?.cases ?? null,
+      verified: cleanLane?.summary?.verified ?? null,
+      reverted: cleanLane?.summary?.reverted ?? null,
     },
   });
 

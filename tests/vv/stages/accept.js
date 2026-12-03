@@ -310,6 +310,24 @@ function addCleanCriteria(add, ctx) {
         : { reason: "validate/restore lane missing" }
       : { enabled: false }
   );
+
+  const cleanLane = ctx.artifacts.verify?.validations?.find(
+    (lane) => lane.id === "validate/clean"
+  );
+
+  add(
+    "clean.prepare-equivalence",
+    validateEnabled ? (cleanLane?.status === "pass" ? "pass" : "fail") : "pass",
+    validateEnabled
+      ? cleanLane
+        ? {
+            status: cleanLane.status,
+            verified: cleanLane.summary?.verified ?? 0,
+            reverted: cleanLane.summary?.reverted ?? 0,
+          }
+        : { reason: "validate/clean lane missing" }
+      : { enabled: false }
+  );
 }
 
 function laneCriterion(enabled, summary, expected) {
