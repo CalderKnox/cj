@@ -35,6 +35,7 @@ This file is the agent/developer operating manual: workflow, architecture, invar
 | Touch engine/runtime | [src/engine/README.md](src/engine/README.md), [docs/engine-verification.md](docs/engine-verification.md) |
 | Change rebuild/restore/clean | [docs/bundle-rebuild.md](docs/bundle-rebuild.md), [docs/restore-spec.md](docs/restore-spec.md), [docs/clean-spec.md](docs/clean-spec.md) |
 | Add/change an analysis layer | [docs/program-analysis.md](docs/program-analysis.md), [src/restore/analysis/README.md](src/restore/analysis/README.md) |
+| Work on reconstruction fidelity, paired ground truth or proof-carrying rewrites | [docs/reconstruction-inverse-problem.md](docs/reconstruction-inverse-problem.md), `tests/reconstruction/` |
 | Add/change a V&V lane | [docs/verification-validation.md](docs/verification-validation.md), `tests/vv/config.json` |
 | Ask what depends on what | Query the ontology first (below) |
 
@@ -59,7 +60,7 @@ Before implementing or reviewing a change that touches architecture, transform p
 
 The command reference lives in [README.md → 开发命令](README.md#开发命令) (install, tests, V&V, engine verification, formatting/lint) and [README.md → 使用](README.md#使用) (CLI modes). Keep it there and update README whenever a `package.json` script changes; do not duplicate command lists in this file.
 
-`pnpm vv` is the repository-level definition of done. It runs the detection stage (12 static checks: format/lint/output-lint/types/syntax/static/dead-code/duplicate/complexity/ code-smell/api-compat/documentation), the Vitest suite, 9 validate lanes, evaluation, confirmation and acceptance. Evidence is written under `.vv/reports/<run-id>/`; `accept` fails if an upstream stage is missing or evidence was tampered with.
+`pnpm vv` is the repository-level definition of done. It runs the detection stage (12 static checks: format/lint/output-lint/types/syntax/static/dead-code/duplicate/complexity/ code-smell/api-compat/documentation), the Vitest suite, 10 validate lanes, evaluation, confirmation and acceptance. Evidence is written under `.vv/reports/<run-id>/`; `accept` fails if an upstream stage is missing or evidence was tampered with.
 
 A code change is not complete until `pnpm vv` passes and any ontology facts affected by the change are updated and re-validated (see below). Refresh V&V baselines only for intentional output changes.
 
@@ -89,7 +90,8 @@ The sync API cannot run the QuickJS sandbox because `quickjs-wasi` VM creation i
 ### Testing and V&V
 
 - Tests mirror modules under `tests/`; `tests/engine/`, `tests/rebuild/` and `tests/restore/` add adversarial matrices, z3 formal proofs, fast-check property tests and semantic differential tests. The engine tests execute the real quickjs-wasi runtime — do not mock it.
-- `tests/vv/` is the repo-level V&V framework, not library API. Its config is strict: 12 checks, 11 test lanes, 9 validate lanes, minimum test count and fail-closed evidence binding (`configHash` + `corpusHash`). Baselines live in `tests/vv/baselines/`; refresh them only when an output change is intentional.
+- `tests/reconstruction/` is the inverse-problem benchmark, not library API: paired `(original, obfuscated, config)` corpora, normalized AST/token/CFG fidelity, independent V8 / QuickJS / reference oracles, and Z3-checked proof-carrying rewrites. It is not yet part of the six-stage evidence chain; promoting a lane requires a config, baseline and ontology update.
+- `tests/vv/` is the repo-level V&V framework, not library API. Its config is strict: 12 checks, 11 test lanes, 10 validate lanes, minimum test count and fail-closed evidence binding (`configHash` + `corpusHash`). Baselines live in `tests/vv/baselines/`; refresh them only when an output change is intentional.
 - Public API shape is baselined in `tests/vv/baselines/api.json`; changing exports from `src/index.js` requires an intentional baseline update.
 - Formatting uses oxfmt defaults and linting uses oxlint with zero tolerated errors/warnings in V&V. Complexity and file-size thresholds are enforced by `tests/vv/checks/`.
 
@@ -105,6 +107,7 @@ Canonical ownership is defined in [Documentation ownership](#documentation-owner
 - `docs/restore-spec.md` — SDD spec and acceptance criteria for closed-runtime restore.
 - `docs/clean-spec.md` — one-stop clean requirements, BDD scenarios and failure semantics.
 - `docs/program-analysis.md` — analysis report contract and budgets.
+- `docs/reconstruction-inverse-problem.md` — paired ground truth, proof-carrying rewrites, independent oracles, fidelity metrics and explicit proof boundaries.
 - `docs/verification-validation.md` — six-stage V&V contract and evidence format.
 - `docs/engine-verification.md` — engine proof obligations and threat model.
 

@@ -946,7 +946,7 @@ tests/vv/                                       # 严格 V&V（仓库级工具�
     differential.js metamorphic.js combinatorial.js
     fuzz.js property.js boundary.js compilation.js
     generators.js helpers.js
-  validate/                                     # 9 项验证驱动
+  validate/                                     # 10 项验证驱动
     index.js
     formal.js                                   # z3 数据证明
     simulation.js                               # expected 模型仿真
@@ -955,6 +955,7 @@ tests/vv/                                       # 严格 V&V（仓库级工具�
     statistical.js                              # Wilson 置信区间
     engine.js                                   # 运行时对抗探针
     rebuild.js                                  # 无副作用重建验证
+    reconstruction.js                           # 成对语料 / 证明规范形 / 独立 oracle
     restore.js                                  # 封闭运行时等价验证
   corpus/
     builtin.js                                  # 内置语义语料
@@ -1052,6 +1053,8 @@ pnpm test:restore
 pnpm vv                                               # 完整六阶段 gate
 pnpm vv:detect                                        # 单阶段；也有 vv:test / vv:verify / vv:evaluate / vv:confirm / vv:accept
 pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）
+pnpm vv:score                                         # 重建深度 / 覆盖率记分板（混淆残留倍数）
+pnpm reconstruct:bench                                # 成对语料逆问题基准（证明规范形 + 独立 oracle）
 pnpm engine:verify                                    # engine 探针 + 确定性报告
 
 # Git 钩子（已有依赖的工作区可手动安装）
@@ -1108,7 +1111,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 - **检测**：format / lint / output-lint / types / syntax / static / dead-code / duplicate / complexity / code-smell / api-compat / documentation，共 12 项；
 - **测试**：unit / module / interface / acceptance / differential / metamorphic / combinatorial / fuzz / property / boundary / compilation，共 11 项；
-- **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis / runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/ rebuild（无副作用重建）/ restore（封闭运行时等价），共 8 项。
+- **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis / runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/ rebuild（无副作用重建）/ reconstruction（成对语料逆问题 + Z3 证书 + 独立 oracle）/ restore（封闭运行时等价）/ clean（一站式 fail-closed），共 10 项。
 
 任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
 覆盖矩阵全部通过。

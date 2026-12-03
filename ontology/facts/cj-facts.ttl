@@ -998,12 +998,12 @@ cj:testLaneSet a cj:LaneSet ;
 
 cj:validateLaneSet a cj:LaneSet ;
     rdfs:label "validate lanes"@en ;
-    rdfs:comment "验证阶段的 9 项验证驱动。"@zh ;
+    rdfs:comment "验证阶段的 10 项验证驱动。"@zh ;
     cj:sourceFile "tests/vv/validate/index.js" ;
-    cj:laneCount 9 ;
+    cj:laneCount 10 ;
     cj:hasLane cj:formalLane , cj:simulationLane , cj:staticAnalysisLane ,
         cj:runtimeMonitorLane , cj:statisticalLane , cj:engineLane , cj:rebuildLane ,
-        cj:restoreLane , cj:cleanLane .
+        cj:reconstructionLane , cj:restoreLane , cj:cleanLane .
 
 cj:checkFormatLane a cj:CheckLane ;
     rdfs:label "check/format"@en ;
@@ -1213,6 +1213,13 @@ cj:rebuildLane a cj:ValidateLane ;
     rdfs:comment "无副作用重建验证 lane。"@zh ;
     cj:sourceFile "tests/vv/validate/rebuild.js" ;
     cj:laneId "validate/rebuild" ;
+    cj:registeredIn "tests/vv/validate/index.js" .
+
+cj:reconstructionLane a cj:ValidateLane ;
+    rdfs:label "validate/reconstruction"@en ;
+    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明。"@zh ;
+    cj:sourceFile "tests/vv/validate/reconstruction.js" ;
+    cj:laneId "validate/reconstruction" ;
     cj:registeredIn "tests/vv/validate/index.js" .
 
 cj:restoreLane a cj:ValidateLane ;
