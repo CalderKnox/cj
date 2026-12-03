@@ -2,6 +2,7 @@ import vm from "node:vm";
 
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
@@ -276,5 +277,220 @@ describe("inline resolution: self-memoizing decoders", () => {
     expect(
       resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
     ).toBeNull();
+  });
+});
+
+describe("inline resolution: constant pool methods", () => {
+  it("inlines pure methods called with constant arguments", () => {
+    const output = normalize(
+      transform(
+        'const pool = { add: (a, b) => a + b, pick: (t, i) => t[i] }; var out = pool.add(1, 2) + pool.pick("xy", 1);'
+      )
+    );
+
+    expect(output).toContain('var out = "3y"');
+  });
+
+  it("uses the last duplicate property like JavaScript", () => {
+    const output = normalize(
+      transform(
+        "const pool = { add: (a) => a + 1, add: (a) => a + 2 }; var out = pool.add(1);"
+      )
+    );
+
+    expect(output).toContain("var out = 3;");
+  });
+
+  it("resolves pools declared in the same multi-declarator", () => {
+    const output = normalize(
+      transform("const pool = { f: (a) => a + 1 }, out = pool.f(1);")
+    );
+
+    expect(output).toContain("out = 2");
+  });
+
+  it("does not inline methods that use this or getters", () => {
+    for (const code of [
+      "const pool = { f: function () { return this.x; } }; var out = pool.f();",
+      "const pool = { get f() { return 1; } }; var out = pool.f();",
+    ]) {
+      expect(normalize(transform(code))).toContain("pool.f()");
+    }
+  });
+
+  it("does not inline mutated or escaped pools", () => {
+    for (const code of [
+      "const pool = { f: (a) => a + 1 }; pool.f = other; var out = pool.f(1);",
+      "const pool = { f: (a) => a + 1 }; use(pool); var out = pool.f(1);",
+    ]) {
+      expect(normalize(transform(code))).toContain("pool.f(1)");
+    }
+  });
+
+  it("does not inline pools mutated through a method call", () => {
+    const code =
+      "const pool = { f: (a) => a + 1, m: function (x) { this.f = x; } }; pool.m((a) => a + 10); var out = pool.f(1);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("pool.f(1)");
+    expect(execute(deobfuscate(code))).toEqual(execute(code));
+  });
+
+  it("does not inline destructured pool bindings", () => {
+    const code =
+      "const { a } = { a: [10, 20], at: function (i) { return i * 100; } }; var out = a.at(1);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("a.at(1)");
+    expect(execute(deobfuscate(code))).toEqual(execute(code));
+  });
+
+  it("does not inline pools when eval or __defineGetter__ can mutate them", () => {
+    for (const code of [
+      "const P = { m: function () { return 2; } }; eval('P.m = function () { return 999; }'); var out = P.m();",
+      "const P = { m: function () { return 2; } }; P.__defineGetter__('m', function () { return 999; }); var out = P.m();",
+    ]) {
+      expect(normalize(transform(code))).toContain("P.m(");
+    }
+  });
+
+  it("does not inline delete expressions from arithmetic bodies", () => {
+    const code =
+      "const pool = { f: function (a) { return delete a; } }; var out = pool.f(1);";
+    expect(normalize(transform(code))).toContain("pool.f(1)");
+  });
+
+  it("does not inline pools when dynamic code or global aliases can mutate them", () => {
+    const cases = [
+      "var P = { m: function (x) { return x + 1; } }; Function('P.m = function () { return 999; }')(); P.m(1);",
+      "var P = { m: function (x) { return x + 1; } }; new Function('P.m = function () { return 999; }')(); P.m(1);",
+      "var P = { m: function (x) { return x + 1; } }; (0, eval)('P.m = function () { return 999; }'); P.m(1);",
+      "var P = { m: function (x) { return x + 1; } }; eval?.('P.m = function () { return 999; }'); P.m(1);",
+      "var P = { m: function (x) { return x + 1; } }; globalThis.P = { m: function () { return 999; } }; P.m(1);",
+      "var P = { m: function (x) { return x + 1; } }; globalThis.P.m = function () { return 999; }; P.m(1);",
+      "const P = { m: function (x) { return x + 1; } }; Function('P.m = function () { return 999; }')(); P.m(1);",
+    ];
+
+    for (const code of cases) {
+      const output = deobfuscate(code);
+
+      expect(normalize(output)).toContain("P.m(1)");
+      expect(execute(output)).toEqual(execute(code));
+    }
+  });
+
+  it("does not inline function declarations rewritten through the global object", () => {
+    const code =
+      "function f(a) { return a + 1; } globalThis.f = function () { return 999; }; f(1);";
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("f(1)");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not inline non-constant arguments", () => {
+    const output = normalize(
+      transform("const pool = { f: (a) => a + 1 }; var out = pool.f(x);")
+    );
+
+    expect(output).toContain("pool.f(x)");
+  });
+
+  it("does not let inlining capture a shadowed free reference", () => {
+    const code =
+      "const x = 1; const pool = { f: () => x }; function g() { const x = 2; return pool.f(); }";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("pool.f()");
+  });
+});
+
+describe("inline resolution: pool methods with identifier arguments", () => {
+  it("inlines arithmetic-only methods with initialized identifier arguments", () => {
+    const output = normalize(
+      transform(
+        "const pool = { lt: (a, b) => a < b, mul: (a, b) => a * b }; for (let i = 0; i < 3; i++) { use(pool.lt(i, 2), pool.mul(i, 2)); }"
+      )
+    );
+
+    expect(output).toContain("use(i < 2, i * 2)");
+    expect(output).not.toContain("pool.lt(");
+  });
+
+  it("does not treat member reads or calls as arithmetic bodies", () => {
+    for (const code of [
+      "const pool = { read: (a) => a.x }; var out = pool.read(obj);",
+      "const pool = { call: (a) => f(a) }; var out = pool.call(obj);",
+    ]) {
+      expect(normalize(transform(code))).toContain("pool.");
+      expect(normalize(transform(code))).toContain("obj");
+    }
+  });
+
+  it("does not inline uninitialized identifier arguments", () => {
+    const code =
+      "const pool = { f: (a) => a + 1 }; function g() { return pool.f(x); } let x = 1; g();";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("pool.f(x)");
+  });
+
+  it("does not treat earlier for declarators as initialized", () => {
+    const functionCase =
+      "(function () { function f(x) { return 1; } var out; for (let a = f(b), b = 1; ; ) { out = b; break; } return out; })()";
+    const functionOutput = deobfuscate(functionCase);
+
+    expect(execute(functionOutput)).toEqual(execute(functionCase));
+    expect(normalize(functionOutput)).toContain("f(b)");
+
+    const varCase =
+      "(function () { var out; for (var U = T[0], T = ['a'];;) { out = typeof U; break; } return out; })()";
+    expect(execute(deobfuscate(varCase))).toEqual(execute(varCase));
+  });
+});
+
+describe("constant pool method inlining properties", () => {
+  const OPS = ["+", "-", "*", "&", "|", "^"];
+  const TERMS = ["a", "b", "1", "2", "3", "a", "b"];
+
+  const arithmeticBody = fc
+    .array(
+      fc.record({
+        op: fc.constantFrom(...OPS),
+        term: fc.constantFrom(...TERMS),
+      }),
+      { minLength: 1, maxLength: 4 }
+    )
+    .map((entries) => {
+      let expression = entries[0].term;
+
+      for (let index = 1; index < entries.length; index++) {
+        expression = `(${expression} ${entries[index].op} ${entries[index].term})`;
+      }
+
+      return expression;
+    });
+
+  const argument = fc.oneof(
+    fc.constantFrom("x", "y"),
+    fc.integer({ min: -5, max: 5 }).map(String)
+  );
+
+  it("preserves behavior and inlines random arithmetic pool methods", () => {
+    fc.assert(
+      fc.property(arithmeticBody, argument, argument, (body, left, right) => {
+        const code = `(function () {
+          let x = 7, y = 3;
+          const pool = { f: (a, b) => ${body} };
+          return pool.f(${left}, ${right});
+        })();`;
+
+        const output = deobfuscate(code);
+
+        expect(execute(output)).toEqual(execute(code));
+        expect(normalize(output)).not.toContain("pool.f(");
+      }),
+      { numRuns: 25, seed: 0x1f_1e_05 }
+    );
   });
 });

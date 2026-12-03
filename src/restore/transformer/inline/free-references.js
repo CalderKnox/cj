@@ -1,3 +1,5 @@
+import * as t from "@babel/types";
+
 import { isBindingInitializedBefore } from "./binding-initialization.js";
 
 /**
@@ -16,57 +18,64 @@ export function validateFreeReferences(
 ) {
   let valid = true;
 
+  const checkIdentifier = (path) => {
+    if (!valid) {
+      return;
+    }
+
+    const { name } = path.node;
+
+    if (name === "arguments") {
+      valid = false;
+
+      return;
+    }
+
+    const binding = path.scope.getBinding(name);
+
+    if (binding && paramBindings.has(binding)) {
+      return;
+    } // 将被参数替换
+
+    if (binding && binding === functionBinding) {
+      valid = false; // 递归
+
+      return;
+    }
+
+    if (binding) {
+      if (!binding.constant) {
+        valid = false;
+
+        return;
+      }
+
+      if (callPath.scope.getBinding(name) !== binding) {
+        valid = false; // 调用点会被不同绑定捕获
+
+        return;
+      }
+
+      if (!isBindingInitializedBefore(binding, callPath)) {
+        valid = false; // 绑定在内联位置可能仍处于 TDZ / 尚未赋值
+      }
+
+      return;
+    }
+
+    // 全局引用：调用点不能有同名本地绑定，否则内联后会被捕获
+    if (callPath.scope.getBinding(name)) {
+      valid = false;
+    }
+  };
+
+  // path.traverse 不访问根节点；裸 `return x` 必须单独检查。
+  if (t.isIdentifier(returnExpressionPath.node)) {
+    checkIdentifier(returnExpressionPath);
+  }
+
   returnExpressionPath.traverse({
-    ReferencedIdentifier(path) {
-      if (!valid) {
-        return;
-      }
-
-      const { name } = path.node;
-
-      if (name === "arguments") {
-        valid = false;
-
-        return;
-      }
-
-      const binding = path.scope.getBinding(name);
-
-      if (binding && paramBindings.has(binding)) {
-        return;
-      } // 将被参数替换
-
-      if (binding && binding === functionBinding) {
-        valid = false; // 递归
-
-        return;
-      }
-
-      if (binding) {
-        if (!binding.constant) {
-          valid = false;
-
-          return;
-        }
-
-        if (callPath.scope.getBinding(name) !== binding) {
-          valid = false; // 调用点会被不同绑定捕获
-
-          return;
-        }
-
-        if (!isBindingInitializedBefore(binding, callPath)) {
-          valid = false; // 绑定在内联位置可能仍处于 TDZ / 尚未赋值
-        }
-
-        return;
-      }
-
-      // 全局引用：调用点不能有同名本地绑定，否则内联后会被捕获
-      if (callPath.scope.getBinding(name)) {
-        valid = false;
-      }
-    },
+    ReferencedIdentifier: checkIdentifier,
   });
 
   return valid;

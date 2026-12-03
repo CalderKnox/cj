@@ -123,6 +123,19 @@ export function isBindingInitializedBeforeUse(binding, usePath) {
     return false;
   }
 
+  // for 头部的声明先于循环体 / 测试 / 更新求值；但声明自身内部的读取仍要
+  // 按 declarator 从左到右判断（`for (var a = b, b = 1;;)` 的 b 尚未初始化）。
+  const forPath = declaration.parentPath;
+
+  if (
+    forPath?.isForStatement() &&
+    forPath.node.init === declaration.node &&
+    isNodeInside(usePath.node, forPath.node) &&
+    !isNodeInside(usePath.node, declaration.node)
+  ) {
+    return true;
+  }
+
   let current = usePath;
 
   while (current && current.parentPath !== declaration) {
@@ -139,5 +152,15 @@ export function isBindingInitializedBeforeUse(binding, usePath) {
 
   return (
     declarationIndex !== -1 && useIndex !== -1 && declarationIndex < useIndex
+  );
+}
+
+function isNodeInside(node, ancestor) {
+  return (
+    Boolean(node) &&
+    typeof node.start === "number" &&
+    typeof ancestor.start === "number" &&
+    node.start >= ancestor.start &&
+    node.end <= ancestor.end
   );
 }
