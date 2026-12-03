@@ -29,6 +29,20 @@ const DEFAULT_REDUCTION = Object.freeze({
 });
 
 /**
+ * 原型状态不在封闭运行时指纹的观测范围内（`observable.state` 只记录全局
+ * 自有属性、存储、位置与定时器）。删除或改写范围覆盖原型写入的候选即使
+ * 重放等价也不得接受：运行时一致不构成隐藏通道的证明。
+ */
+const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
+  "inline-iife-expression",
+  "remove-declarator",
+  "remove-statement",
+  "stub-function-body",
+  "stub-initializer",
+  "unwrap-if-assignment",
+]);
+
+/**
  * 验证驱动的激进重建（verified reduction）。
  *
  * 只在 `restoreProgram()` / `cleanBundle()` 的封闭运行时门禁内运行：
@@ -77,6 +91,7 @@ export async function reduceVerified(code, options = {}) {
   }
 
   const attempts = [];
+  const stats = { staticRefused: 0 };
   let current = code;
   let tried = 0;
   let accepted = 0;
@@ -93,7 +108,7 @@ export async function reduceVerified(code, options = {}) {
     progressed = false;
     rounds += 1;
 
-    const candidates = collectCandidates(current, options);
+    const candidates = collectCandidates(current, options, stats);
 
     for (const candidate of candidates) {
       if (accepted >= settings.maxAccepted) {
@@ -197,6 +212,7 @@ export async function reduceVerified(code, options = {}) {
       candidatesTried: tried,
       accepted,
       rejected: tried - accepted,
+      staticRefused: stats.staticRefused,
       converged: stopReason === "fixed-point",
       stopReason,
       reduction: settings,
@@ -240,6 +256,7 @@ function skippedAudit(code, original, settings, reason) {
     candidatesTried: 0,
     accepted: 0,
     rejected: 0,
+    staticRefused: 0,
     converged: false,
     stopReason: "dynamic-scope",
     reduction: settings,
@@ -248,13 +265,24 @@ function skippedAudit(code, original, settings, reason) {
 }
 
 /** 收集确定性的删除 / 桩化候选，按预计收益降序、源码位置升序排列。 */
-export function collectCandidates(code, options = {}) {
+export function collectCandidates(code, options = {}, stats = null) {
   const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
   const ast = parse(code, parseOptions(options));
+  const prototypeWrites = collectPrototypeWriteStarts(ast);
   const candidates = new Map();
   let callCount = 0;
+  let staticRefused = 0;
 
   const add = (candidate) => {
+    if (
+      UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
+      rangeContainsPrototypeWrite(prototypeWrites, candidate)
+    ) {
+      staticRefused += 1;
+
+      return;
+    }
+
     const key = `${candidate.kind}:${candidate.nodeType}:${candidate.start}:${candidate.end}`;
 
     if (!candidates.has(key)) {
@@ -486,8 +514,39 @@ export function collectCandidates(code, options = {}) {
     });
   }
 
+  if (stats) {
+    stats.staticRefused += staticRefused;
+  }
+
   return [...candidates.values()].sort(
     (left, right) => right.estimate - left.estimate || left.start - right.start
+  );
+}
+
+/** 当前 AST 中会改动原型命名空间的写入位置（与候选使用同一份源码偏移）。 */
+function collectPrototypeWriteStarts(ast) {
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  return programPath ? collectGlobalTaint(programPath).prototypeWrites : [];
+}
+
+/** 候选的删除 / 改写范围是否覆盖原型写入。 */
+function rangeContainsPrototypeWrite(prototypeWrites, candidate) {
+  if (prototypeWrites.length === 0) {
+    return false;
+  }
+
+  const { start, end } = candidate;
+
+  return prototypeWrites.some(
+    (position) => position >= start && position < end
   );
 }
 

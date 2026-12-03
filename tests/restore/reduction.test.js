@@ -272,6 +272,65 @@ describe("verified reduction", () => {
   });
 });
 
+const PROTOTYPE_WRITING_FUNCTION = `
+function patchStringPrototype() {
+  const ignored = 12345;
+  String.prototype.__cj_probe = 1;
+  return ignored + 6;
+}
+patchStringPrototype();
+var keep = 1;
+keep;
+`;
+
+describe("verified reduction unobservable effects", () => {
+  it("refuses to stub a function whose body mutates an intrinsic prototype", async () => {
+    const result = await reduceVerified(PROTOTYPE_WRITING_FUNCTION, {
+      original: PROTOTYPE_WRITING_FUNCTION,
+    });
+
+    expect(result.changed).toBe(false);
+    expect(result.audit.accepted).toBe(0);
+    expect(result.code).toContain("String.prototype.__cj_probe = 1");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses to remove a top-level IIFE that mutates an intrinsic prototype", async () => {
+    const code =
+      '(function () { Object.defineProperty(String.prototype, "__cj_iife", { value: 1, configurable: true }); })(); var keep = 1; keep;';
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.code).toContain("Object.defineProperty(String.prototype");
+    expect(result.audit.attempts).not.toContainEqual(
+      expect.objectContaining({ kind: "remove-statement", status: "accepted" })
+    );
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses to unwrap a conditional prototype write without a truthiness proof", async () => {
+    const code =
+      "var flag = 0; var keep = 1; if (flag) String.prototype.__cj_cond = 1; keep;";
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("if (flag)");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("does not refuse reduction for a prototype write outside the candidate range", async () => {
+    const code = UNUSED_FUNCTION.replace(
+      "keep;",
+      "String.prototype.__outside = 1; keep;"
+    );
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.code).toContain("function unused() {}");
+    expect(result.code).toContain("String.prototype.__outside = 1");
+    expect(result.audit.staticRefused).toBe(0);
+  });
+});
+
 describe("verified reduction integration", () => {
   it("runs through restoreProgram and keeps the verified status", async () => {
     const result = await restoreProgram(UNUSED_FUNCTION, {
