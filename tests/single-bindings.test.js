@@ -133,6 +133,30 @@ describe("normalizeSingleBindings: comma expressions", () => {
     expect(output).toContain("a = 1; b = 2;");
   });
 
+  it("keeps unreachable sequences unsplit", () => {
+    for (const code of [
+      "function f() { return 1; a = 1, b = 2; }",
+      "function f() { throw 1; a = 1, b = 2; }",
+      "function f() { while (1) { break; a = 1, b = 2; } }",
+      "function f() { outer: while (1) { continue outer; a = 1, b = 2; } }",
+      "function f(x) { switch (x) { case 1: return; a = 1, b = 2; } }",
+    ]) {
+      expect(normalize(transform(code))).toContain("a = 1, b = 2;");
+    }
+  });
+
+  it("keeps unreachable declarations unsplit", () => {
+    expect(
+      normalize(transform("function f() { return 1; var a = 1, b = 2; }"))
+    ).toContain("var a = 1, b = 2;");
+  });
+
+  it("still splits sequences reachable after a conditional terminator", () => {
+    expect(
+      normalize(transform("function f(c) { if (c) return 1; a = 1, b = 2; }"))
+    ).toContain("a = 1; b = 2;");
+  });
+
   it("splits comma expressions without assignments", () => {
     expect(normalize(transform("function f() { foo(), bar(); }"))).toContain(
       "foo(); bar();"

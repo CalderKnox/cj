@@ -47,6 +47,9 @@ import {
  *   class static block 没有 directive prologue，仍可正常拆分；
  * - `(0, "use strict")` 这类 protectDirectives 生成的保护序列保持原样：
  *   拆分虽然语义不变，但会新增 `no-unused-expressions` 诊断；
+ * - 位于无条件终止语句（`return` / `throw` / `break` / `continue`）之后的
+ *   不可达语句保持原样：拆分不会改变语义，只会把一条 `no-unreachable`
+ *   诊断变成多条，让差分类 lint 门禁误判为“新引入诊断”；
  * - 值仍被使用的逗号表达式（`return a, b`、实参、条件、初始化器）不在
  *   本 pass 的证明范围，保持原样。
  */
@@ -101,10 +104,64 @@ export function normalizeSingleBindings() {
   };
 }
 
+/**
+ * 语句是否位于同一语句列表中某个无条件终止语句之后。
+ *
+ * 这类语句不可达。拆分它们不会改变程序行为，却会把一条 `no-unreachable`
+ * 诊断变成多条；clean 的差分类 lint 门禁按规则计数，会把这种增加误判为
+ * “新引入诊断”并回退等价产物。因此保持不可达语句原样。
+ */
+function isAfterUnconditionalTerminator(path) {
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  let list = null;
+
+  if (parent.isSwitchCase()) {
+    list = parent.node.consequent;
+  } else if (
+    parent.isProgram() ||
+    parent.isBlockStatement() ||
+    parent.isStaticBlock()
+  ) {
+    list = parent.node.body;
+  }
+
+  if (!Array.isArray(list)) {
+    return false;
+  }
+
+  const index = list.indexOf(path.node);
+
+  for (let i = index - 1; i >= 0; i--) {
+    const previous = list[i];
+
+    if (t.isEmptyStatement(previous)) {
+      continue;
+    }
+
+    return (
+      t.isReturnStatement(previous) ||
+      t.isThrowStatement(previous) ||
+      t.isBreakStatement(previous) ||
+      t.isContinueStatement(previous)
+    );
+  }
+
+  return false;
+}
+
 function canSplitDeclaration(declPath) {
   const { node } = declPath;
 
   if (node.declarations.length <= 1) {
+    return false;
+  }
+
+  if (isAfterUnconditionalTerminator(declPath)) {
     return false;
   }
 
@@ -171,6 +228,10 @@ function buildStatements(stmtPath) {
   const { expression } = stmtPath.node;
 
   if (expression == null) {
+    return null;
+  }
+
+  if (isAfterUnconditionalTerminator(stmtPath)) {
     return null;
   }
 
