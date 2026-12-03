@@ -68,6 +68,7 @@ export function normalizeSingleBindings() {
 
           const declarations = [];
           const assignments = [];
+          const returnSequences = [];
 
           programPath.traverse({
             VariableDeclaration(declPath) {
@@ -80,6 +81,11 @@ export function normalizeSingleBindings() {
 
               if (statements) {
                 assignments.push({ stmtPath, statements });
+              }
+            },
+            ReturnStatement(returnPath) {
+              if (isSplittableReturnSequence(returnPath)) {
+                returnSequences.push(returnPath);
               }
             },
           });
@@ -100,11 +106,152 @@ export function normalizeSingleBindings() {
             replaceStatementWithStatements(stmtPath, statements);
           }
 
+          for (const returnPath of returnSequences) {
+            if (!returnPath.node || returnPath.removed) {
+              continue;
+            }
+
+            splitReturnSequence(returnPath);
+          }
+
           collapseVarRedeclarations(programPath);
         },
       },
     },
   };
+}
+
+/**
+ * `return (e1, e2, ..., en);` 是否可以拆成
+ * `e1; e2; ...; return en;`。
+ *
+ * 只有语句块中的 return 才可拆；前 n-1 个元素必须在**表达式语句**位置
+ * 也合法且不会触发 lint（赋值 / 更新 / 调用 / new / delete 等），
+ * 因此排除三元、逻辑短路与 tagged template。嵌套逗号先展平，拆分后不会
+ * 残留顶层 SequenceExpression。yield / await / super / import() 保持原样，
+ * 避免改变语法位置带来的边界问题。
+ */
+function isSplittableReturnSequence(returnPath) {
+  const { node } = returnPath;
+
+  if (!node.argument || !t.isSequenceExpression(node.argument)) {
+    return false;
+  }
+
+  if (!returnPath.parentPath?.isBlockStatement()) {
+    return false;
+  }
+
+  if (isAfterUnconditionalTerminator(returnPath)) {
+    return false;
+  }
+
+  const elements = flattenSequenceExpression(node.argument);
+
+  if (elements.length < 2) {
+    return false;
+  }
+
+  // directive 检查放在白名单之前：字符串字面量当前不在白名单内，但显式
+  // 检查让“未来放宽白名单”不会悄悄制造 `"use strict"` directive。
+  if (mayIntroduceDirective(returnPath, elements[0])) {
+    return false;
+  }
+
+  if (!elements.slice(0, -1).every(isLintSafeStatementExpression)) {
+    return false;
+  }
+
+  return elements.every(
+    (element) => !containsUnsupportedSequenceExpression(element)
+  );
+}
+
+/** 该表达式放在语句位置不会触发 `no-unused-expressions`。 */
+function isLintSafeStatementExpression(node) {
+  if (
+    t.isAssignmentExpression(node) ||
+    t.isUpdateExpression(node) ||
+    t.isCallExpression(node) ||
+    t.isNewExpression(node) ||
+    t.isAwaitExpression(node) ||
+    t.isYieldExpression(node)
+  ) {
+    return true;
+  }
+
+  if (t.isUnaryExpression(node) && node.operator === "delete") {
+    return true;
+  }
+
+  return (
+    t.isSequenceExpression(node) &&
+    node.expressions.every(isLintSafeStatementExpression)
+  );
+}
+
+/**
+ * 拆分后第一个新语句若落在 directive prologue 位置，字符串字面量会变成
+ * 真正的 directive（例如凭空出现 `"use strict";`），必须保持原样。
+ */
+function mayIntroduceDirective(returnPath, firstElement) {
+  if (!t.isStringLiteral(firstElement)) {
+    return false;
+  }
+
+  const block = returnPath.parentPath;
+  const host = block?.parentPath;
+
+  if (!host?.isFunction?.() || host.node.body !== block.node) {
+    return false;
+  }
+
+  const index = block.node.body.indexOf(returnPath.node);
+
+  for (let i = 0; i < index; i++) {
+    const statement = block.node.body[i];
+
+    if (
+      !t.isExpressionStatement(statement) ||
+      !t.isStringLiteral(statement.expression)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function containsUnsupportedSequenceExpression(node) {
+  let found = false;
+
+  t.traverseFast(node, (child) => {
+    if (found) {
+      return;
+    }
+
+    if (
+      t.isYieldExpression(child) ||
+      t.isAwaitExpression(child) ||
+      t.isSuper(child) ||
+      child.type === "ImportExpression"
+    ) {
+      found = true;
+    }
+  });
+
+  return found;
+}
+
+function splitReturnSequence(returnPath) {
+  const elements = flattenSequenceExpression(returnPath.node.argument);
+  const statements = elements
+    .slice(0, -1)
+    .map((expression) => t.expressionStatement(expression));
+
+  statements.push(t.returnStatement(elements.at(-1)));
+  t.inheritsComments(statements[0], returnPath.node);
+  returnPath.replaceWithMultiple(statements);
 }
 
 /**

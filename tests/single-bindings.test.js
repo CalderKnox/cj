@@ -359,3 +359,91 @@ describe("normalizeSingleBindings: var redeclarations", () => {
     );
   });
 });
+
+describe("normalizeSingleBindings: return sequences", () => {
+  it("splits effectful return sequences into statements", () => {
+    expect(normalize(transform("function f(){ return a = 1, a + 1; }"))).toBe(
+      "function f() { a = 1; return a + 1; }"
+    );
+  });
+
+  it("splits multi-element assignment sequences", () => {
+    expect(
+      normalize(transform("function f(){ return a = 1, b = 2, a + b; }"))
+    ).toBe("function f() { a = 1; b = 2; return a + b; }");
+  });
+
+  it("keeps sequences whose first element would be an unused expression", () => {
+    const code = "function f(){ return a ? 1 : 2, 3; }";
+    expect(normalize(transform(code))).toBe(
+      "function f() { return a ? 1 : 2, 3; }"
+    );
+  });
+
+  it("keeps sequences with yield, await or super", () => {
+    expect(
+      normalize(transform("async function f(){ return await g(), 1; }"))
+    ).toContain("return await g(), 1;");
+  });
+
+  it("preserves behavior when splitting return sequences", () => {
+    const code = `(function () {
+      var log = [];
+      function f() { return log.push("a"), log.push("b"), log.length; }
+      return [f(), log.join("")];
+    })()`;
+    const output = deobfuscate(code, { maxRounds: 6 });
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+});
+
+describe("normalizeSingleBindings: return sequence edge cases", () => {
+  it("keeps directive-position string sequences", () => {
+    for (const code of [
+      'function f(){ return ("use strict", typeof this); }',
+      'function f(a = 1){ return ("use strict", a); }',
+      'function f(a, a){ return ("use strict", a); }',
+      'function g(){ return ("use strict", "\\1"); }',
+    ]) {
+      const output = deobfuscate(code);
+
+      expect(normalize(output)).not.toContain("use strict;");
+      expect(execute(output)).toEqual(execute(code));
+    }
+  });
+
+  it("keeps tagged-template sequences", () => {
+    const output = normalize(
+      deobfuscate("function f(tag){ return (tag`x`, 2); }")
+    );
+
+    expect(output).toContain("return tag`x`, 2;");
+    expect(output).not.toContain("tag`x`;");
+  });
+
+  it("flattens nested sequences before splitting", () => {
+    expect(
+      normalize(deobfuscate("function g(){ return ((a(), b()), 2); }"))
+    ).toBe("function g() { a(); b(); return 2; }");
+  });
+
+  it("keeps unreachable return sequences", () => {
+    const output = normalize(
+      deobfuscate("function f(){ return 1; return (a(), b); }")
+    );
+
+    expect(output).toContain("return a(), b;");
+  });
+
+  it("splits assignment-pattern and let-member returns safely", () => {
+    for (const code of [
+      "function f(o){ return (({ x } = o), o.x); }",
+      "var let = { k: 1 }; function f(){ return (let[k] = 7, let[k]); }",
+    ]) {
+      const output = deobfuscate(code);
+
+      expect(execute(output)).toEqual(execute(code));
+    }
+  });
+});
