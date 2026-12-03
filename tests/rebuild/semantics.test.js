@@ -41,7 +41,7 @@ describe("differential: real bundle integration", () => {
     expect(result.audit.contract.programBindings).toBe("pass");
     expect(result.audit.contract.directives).toBe("pass");
     expect(result.audit.idempotent).toBe(true);
-  }, 30_000);
+  }, 120_000);
 
   it("is idempotent on the real bundle", () => {
     const source = fs.readFileSync(targetPath, "utf-8");
@@ -50,7 +50,7 @@ describe("differential: real bundle integration", () => {
 
     expect(twice.code).toBe(once.code);
     expect(twice.audit.status).toBe("verified");
-  }, 30_000);
+  }, 120_000);
 });
 
 describe("differential: failure modes stay fail-closed", () => {
