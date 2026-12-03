@@ -6,8 +6,14 @@ import { isSafeReference } from "./decoder-check-reference.js";
 import { isSafeWriteTarget } from "./decoder-check-write-target.js";
 import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
 
+const EMPTY_BINDINGS = new Set();
+
 /**
  * 沙箱执行只接受“自包含 + 纯”的候选函数。
+ *
+ * `allowedBindings` 是依赖闭包（顶层纯 helper / 只读常量表）的绑定集合：
+ * 读取它们是被允许的，但**写入仍然禁止**——沙箱运行的是副本，写入会与
+ * 宿主状态分叉。
  *
  * 本文件只负责遍历与门禁编排，具体判断拆在：
  * - `decoder-check-reference.js`：自由标识符；
@@ -18,8 +24,13 @@ import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
  *
  * @param {import("@babel/traverse").NodePath} functionPath
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
+ * @param {Set<object>} [allowedBindings]
  */
-export function isSandboxSafeFunction(functionPath, taint) {
+export function isSandboxSafeFunction(
+  functionPath,
+  taint,
+  allowedBindings = EMPTY_BINDINGS
+) {
   if (taint.hasDirectEval) {
     return false;
   }
@@ -67,13 +78,16 @@ export function isSandboxSafeFunction(functionPath, taint) {
     },
 
     ReferencedIdentifier(path) {
-      if (safe && !isSafeReference(path, functionScope, taint)) {
+      if (
+        safe &&
+        !isSafeReference(path, functionScope, taint, allowedBindings)
+      ) {
         reject();
       }
     },
 
     MemberExpression(path) {
-      if (safe && !isSafeMember(path, functionScope, taint)) {
+      if (safe && !isSafeMember(path, functionScope, taint, allowedBindings)) {
         reject();
       }
     },
@@ -129,13 +143,13 @@ export function isSandboxSafeFunction(functionPath, taint) {
     },
 
     CallExpression(path) {
-      if (safe && !isSafeCallee(path, functionScope, taint)) {
+      if (safe && !isSafeCallee(path, functionScope, taint, allowedBindings)) {
         reject();
       }
     },
 
     NewExpression(path) {
-      if (safe && !isSafeCallee(path, functionScope, taint)) {
+      if (safe && !isSafeCallee(path, functionScope, taint, allowedBindings)) {
         reject();
       }
     },

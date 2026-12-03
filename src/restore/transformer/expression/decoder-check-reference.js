@@ -6,7 +6,12 @@ import { SAFE_GLOBALS } from "./decoder-safety-constants.js";
  * - 必须在候选函数作用域内；
  * - 否则只能是未被改写的确定性全局标量 / 对象。
  */
-export function isSafeReference(path, functionScope, taint) {
+export function isSafeReference(
+  path,
+  functionScope,
+  taint,
+  allowedBindings = null
+) {
   const { name } = path.node;
 
   if (name === "arguments") {
@@ -16,7 +21,10 @@ export function isSafeReference(path, functionScope, taint) {
   const binding = path.scope.getBinding(name);
 
   if (binding) {
-    return isScopeInside(binding.scope, functionScope);
+    return (
+      isScopeInside(binding.scope, functionScope) ||
+      (allowedBindings?.has(binding) ?? false)
+    );
   }
 
   return SAFE_GLOBALS.has(name) && !taint.tainted.has(name);

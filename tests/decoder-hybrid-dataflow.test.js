@@ -216,8 +216,8 @@ describe("hybrid dataflow decoder resolution", () => {
     expect(output).not.toContain('var out = "hello"');
   });
 
-  it("keeps rejecting decoders with external bindings", async () => {
-    const code = `
+  it("bundles constant external bindings but rejects mutable ones", async () => {
+    const constant = `
       var key = 0x78;
       function dec(s) {
         var r = "";
@@ -230,10 +230,26 @@ describe("hybrid dataflow decoder resolution", () => {
       var out = dec(s);
     `;
 
-    const output = await transform(code);
+    const mutable = `
+      let key = 0x78;
+      key = 0x79;
+      function dec(s) {
+        var r = "";
+        for (var i = 0; i < s.length; i++) {
+          r += String.fromCharCode(s.charCodeAt(i) ^ key);
+        }
+        return r;
+      }
+      var s = "${ENCODED}";
+      var out = dec(s);
+    `;
 
-    expect(output).toContain("dec(s)");
-    expect(output).not.toContain('var out = "hello"');
+    await expect(transform(constant)).resolves.toContain('var out = "hello"');
+
+    const rejected = await transform(mutable);
+
+    expect(rejected).toContain("dec(s)");
+    expect(rejected).not.toContain('var out = "hello"');
   });
 
   it("refuses decoder arguments rewritten through the global object", async () => {

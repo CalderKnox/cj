@@ -5,8 +5,12 @@ import {
 import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import { isInsideWith } from "../inline/with-scope.js";
+import { collectDecoderDependencies } from "./decoder-dependencies.js";
 import { isSandboxSafeFunction } from "./decoder-safety.js";
-import { buildSandboxSource } from "./decoder-source.js";
+import {
+  buildBundledSandboxSource,
+  buildSandboxSource,
+} from "./decoder-source.js";
 import { resolveDecoderFunction } from "./resolve-decoder.js";
 
 /**
@@ -67,7 +71,30 @@ export function analyzeSandboxCall(
   }
 
   if (!isSandboxSafeFunction(functionPath, taint)) {
-    return null;
+    // 自包含检查失败时，尝试收集同一文件里的纯 helper / 只读常量表闭包。
+    const dependencies = collectDecoderDependencies(
+      functionPath,
+      binding,
+      callPath.scope.getProgramParent().path,
+      callPath,
+      taint,
+      writes
+    );
+
+    if (!dependencies || dependencies.declarations.length === 0) {
+      return null;
+    }
+
+    if (
+      !isSandboxSafeFunction(functionPath, taint, dependencies.bindings) ||
+      !dependencies.functionPaths.every((helperPath) =>
+        isSandboxSafeFunction(helperPath, taint, dependencies.bindings)
+      )
+    ) {
+      return null;
+    }
+
+    resolved.dependencies = dependencies.declarations;
   }
 
   const argumentNodes = getConstantArgumentNodes(
@@ -81,7 +108,9 @@ export function analyzeSandboxCall(
     return null;
   }
 
-  const source = buildSandboxSource(resolved, argumentNodes);
+  const source = resolved.dependencies
+    ? buildBundledSandboxSource(resolved, argumentNodes, resolved.dependencies)
+    : buildSandboxSource(resolved, argumentNodes);
 
   if (!source || source.length > maxSourceLength) {
     return null;

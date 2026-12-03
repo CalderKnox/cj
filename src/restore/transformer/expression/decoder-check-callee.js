@@ -9,7 +9,12 @@ import { SAFE_CALL_GLOBALS } from "./decoder-safety-constants.js";
  * - 本地函数 / 局部变量：要求位于候选函数作用域内；
  * - 未绑定全局：必须在确定性调用白名单内且未被改写。
  */
-export function isSafeCallee(path, functionScope, taint) {
+export function isSafeCallee(
+  path,
+  functionScope,
+  taint,
+  allowedBindings = null
+) {
   const callee = path.get("callee");
 
   if (!callee?.node) {
@@ -24,7 +29,10 @@ export function isSafeCallee(path, functionScope, taint) {
   const binding = callee.scope.getBinding(name);
 
   if (binding) {
-    return isScopeInside(binding.scope, functionScope);
+    return (
+      isScopeInside(binding.scope, functionScope) ||
+      (allowedBindings?.has(binding) ?? false)
+    );
   }
 
   return SAFE_CALL_GLOBALS.has(name) && !taint.tainted.has(name);

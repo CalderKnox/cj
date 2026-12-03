@@ -14,7 +14,12 @@ import {
  * - 本地值上的方法名不能命中 prototype 污染；
  * - 全局对象上的动态属性访问无法静态验证，直接拒绝。
  */
-export function isSafeMember(path, functionScope, taint) {
+export function isSafeMember(
+  path,
+  functionScope,
+  taint,
+  allowedBindings = null
+) {
   const chain = getMemberChain(path);
 
   if (!chain) {
@@ -34,7 +39,10 @@ export function isSafeMember(path, functionScope, taint) {
     const binding = root.scope.getBinding(name);
 
     if (binding) {
-      if (!isScopeInside(binding.scope, functionScope)) {
+      if (
+        !isScopeInside(binding.scope, functionScope) &&
+        !(allowedBindings?.has(binding) ?? false)
+      ) {
         return false;
       }
 

@@ -76,8 +76,8 @@ describe("QuickJS sandbox decoder execution", () => {
     expect(execute(`${output}\nout`)).toEqual({ ok: true, value: "hello" });
   });
 
-  it("does not execute functions with external bindings", async () => {
-    const code = `
+  it("bundles provably constant dependencies into the sandbox", async () => {
+    const keyed = `
       var key = 0x78;
       function dec(s) {
         var r = "";
@@ -89,9 +89,119 @@ describe("QuickJS sandbox decoder execution", () => {
       var out = dec("\\x10\\x1d\\x14\\x14\\x17");
     `;
 
-    const output = await transform(code);
-    expect(output).toContain("dec(");
-    expect(output).not.toContain('var out = "hello"');
+    const table = `
+      const KEYS = ["a", "b"];
+      const offset = 1;
+      function pick(i) { return KEYS[i - offset]; }
+      function dec(i) { return pick(i); }
+      var out = dec(2);
+    `;
+
+    await expect(transform(keyed)).resolves.toContain('var out = "hello";');
+    await expect(transform(table)).resolves.toContain('var out = "b";');
+  });
+
+  it("rejects mutable or escaping dependencies", async () => {
+    for (const code of [
+      // 重新赋值
+      "var key = 0x78; key = 0x79; function dec() { return String.fromCharCode(key); } var out = dec();",
+      // 全局对象成员写入（顶层 var 是全局属性）
+      "var key = 0x78; globalThis.key = 0x79; function dec() { return String.fromCharCode(key); } var out = dec();",
+      // 常量表被 push 修改
+      'const T = ["a"]; function dec(i) { return T[i]; } T.push("b"); var out = dec(0);',
+      // 常量表逃逸到未知调用
+      'const T = ["a"]; function dec(i) { return T[i]; } use(T); var out = dec(0);',
+      // 初始化器不是字面量
+      "const key = getKey(); function dec() { return String.fromCharCode(key); } var out = dec();",
+      // helper 有外部副作用
+      'function table() { globalThis.x = 1; return ["a"]; } function dec(i) { return table()[i]; } var out = dec(0);',
+      // var 声明在调用点之后（调用时仍是 undefined）
+      'var out = dec(); function dec() { return table(); } var table = function () { return "a"; };',
+    ]) {
+      const output = await transform(code);
+
+      expect(output).toContain("dec(");
+    }
+  });
+
+  it("bundles top-level constants through a unique call chain", async () => {
+    const code = `
+      const TABLE = ["hello"];
+      function dec(i) { return TABLE[i]; }
+      function run() { return dec(0); }
+      var out = run();
+    `;
+
+    await expect(transform(code)).resolves.toContain('var out = "hello"');
+  });
+
+  it("rejects dependencies initialized after the top-level trigger call", async () => {
+    const code = `
+      function dec(i) { return TABLE[i]; }
+      function run() { return dec(0); }
+      var out = run();
+      const TABLE = ["hello"];
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+
+  it("rejects a dependency behind an ambiguous call chain", async () => {
+    const code = `
+      const TABLE = ["hello"];
+      function dec(i) { return TABLE[i]; }
+      function run() { return dec(0); }
+      var a = run();
+      var b = run();
+    `;
+
+    await expect(transform(code)).resolves.toContain("dec(0)");
+  });
+
+  it("proves decoder arguments from read-only literal tables", async () => {
+    const code = `
+      const ARGS = { k: 0x78 };
+      function dec(s, k) {
+        var r = "";
+        for (var i = 0; i < s.length; i++) {
+          r += String.fromCharCode(s.charCodeAt(i) ^ k);
+        }
+        return r;
+      }
+      var out = dec("\\x10\\x1d\\x14\\x14\\x17", ARGS.k);
+    `;
+
+    await expect(transform(code)).resolves.toContain('var out = "hello"');
+  });
+
+  it("rejects table-derived arguments that are mutated or used before init", async () => {
+    const mutable = `
+      const ARGS = { k: 0x78 };
+      function dec(s, k) {
+        var r = "";
+        for (var i = 0; i < s.length; i++) {
+          r += String.fromCharCode(s.charCodeAt(i) ^ k);
+        }
+        return r;
+      }
+      ARGS.k = 0x79;
+      var out = dec("\\x10\\x1d\\x14\\x14\\x17", ARGS.k);
+    `;
+
+    const before = `
+      var out = dec("\\x10\\x1d\\x14\\x14\\x17", ARGS.k);
+      function dec(s, k) {
+        var r = "";
+        for (var i = 0; i < s.length; i++) {
+          r += String.fromCharCode(s.charCodeAt(i) ^ k);
+        }
+        return r;
+      }
+      const ARGS = { k: 0x78 };
+    `;
+
+    await expect(transform(mutable)).resolves.toContain("dec(");
+    await expect(transform(before)).resolves.toContain("dec(");
   });
 
   it("rejects this / arguments / unknown globals", async () => {

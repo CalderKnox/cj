@@ -12,12 +12,15 @@ import {
   extractReferences,
 } from "../../analysis/references.js";
 import { executeSymbolically } from "../../analysis/symbolic.js";
+import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
+import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
   applyBinaryOperator,
   applyUnaryOperator,
   evaluateConstant,
 } from "./evaluator.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
 
 /**
  * 混合数据流驱动的解码实参 / 被调解析。
@@ -598,6 +601,10 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
     return resolveIdentifier(context, path, depth, seen);
   }
 
+  if (path.isMemberExpression() && !path.node.optional) {
+    return resolveTableMember(path);
+  }
+
   if (path.isParenthesizedExpression()) {
     return resolveConstant(context, path.get("expression"), depth + 1, seen);
   }
@@ -663,6 +670,57 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
   }
 
   return null;
+}
+
+/**
+ * 解析 `TABLE.key` / `TABLE[静态键]`：
+ * - 表必须绑定到只读字面量（`safeLiteralTableForBinding`）；
+ * - 键必须静态可求值；
+ * - 读取点必须可证明在声明初始化之后（避免把 TDZ 读取折成常量）。
+ *
+ * 只做语法 + 只读表证明，不构建 CFG；表一旦被改写 / 逃逸即失败。
+ */
+function resolveTableMember(path) {
+  const key = getStaticPropertyKey(path.node);
+
+  if (key == null) {
+    return null;
+  }
+
+  const objectPath = path.get("object");
+
+  if (!objectPath.isIdentifier()) {
+    return null;
+  }
+
+  const binding = objectPath.scope.getBinding(objectPath.node.name);
+
+  if (!binding || !isBindingInitializedBefore(binding, path)) {
+    return null;
+  }
+
+  const table = safeLiteralTableForBinding(binding);
+
+  if (!table) {
+    return null;
+  }
+
+  const node = table.resolve(key);
+
+  if (!node) {
+    return null;
+  }
+
+  const evaluated = evaluateConstant(node);
+
+  if (
+    !evaluated.ok ||
+    (evaluated.value !== null && typeof evaluated.value === "object")
+  ) {
+    return null;
+  }
+
+  return { value: evaluated.value, layers: ["syntax"] };
 }
 
 function resolveLogical(context, path, depth, seen) {
