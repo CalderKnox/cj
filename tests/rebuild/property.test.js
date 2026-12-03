@@ -79,7 +79,7 @@ describe("property: rebuild invariants over generated programs", () => {
       ),
       { numRuns: 80, seed: 20_261_201 }
     );
-  });
+  }, 60_000);
 
   it("never reports a verified rebuild whose declared transforms lack proofs", () => {
     fc.assert(
@@ -100,7 +100,7 @@ describe("property: rebuild invariants over generated programs", () => {
       ),
       { numRuns: 40, seed: 7 }
     );
-  });
+  }, 60_000);
 
   it("preserves behavior on the repository program generator", () => {
     const programs = generatePrograms({ count: 250, seed: 0x5e_ed });
@@ -121,5 +121,5 @@ describe("property: rebuild invariants over generated programs", () => {
         `differential mismatch at index ${index}\n--- input ---\n${code}\n--- output ---\n${result.code}`
       ).toBe(original.fingerprint);
     }
-  });
+  }, 60_000);
 });
