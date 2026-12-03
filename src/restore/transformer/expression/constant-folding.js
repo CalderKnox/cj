@@ -5,6 +5,20 @@ import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
 import { toLiteralNode } from "./literal-node.js";
 
+const NUMERIC_OPERATORS = new Set([
+  "-",
+  "*",
+  "/",
+  "%",
+  "**",
+  "<<",
+  ">>",
+  ">>>",
+  "&",
+  "|",
+  "^",
+]);
+
 /**
  * 常量折叠 pass。
  *
@@ -80,6 +94,8 @@ function fold(path, state) {
   const result = evaluateConstant(node, state.foldOptions);
 
   if (!result.ok) {
+    normalizeNumericStringOperands(path);
+
     return;
   }
 
@@ -137,6 +153,49 @@ function coalesceStringRun(path) {
     path,
     t.binaryExpression("+", left, t.stringLiteral(pieces.join("")))
   );
+}
+
+/**
+ * 把算术 / 位运算中的数字字符串字面量规范化为数值。
+ *
+ *     x - "0x1d3"   →   x - 467
+ *
+ * 只处理 `- * / % ** << >> >>> & | ^`（`+` 可能是字符串拼接，关系 / 相等
+ * 运算不在本规则内）。字符串字面量的 ToNumber 没有副作用；`NaN` /
+ * `Infinity` / `-0` 无法安全字面量化时保持原样。
+ */
+function normalizeNumericStringOperands(path) {
+  const { node } = path;
+
+  if (!t.isBinaryExpression(node) || !NUMERIC_OPERATORS.has(node.operator)) {
+    return;
+  }
+
+  const left = numericStringToNumber(node.left);
+
+  if (left) {
+    node.left = left;
+  }
+
+  const right = numericStringToNumber(node.right);
+
+  if (right) {
+    node.right = right;
+  }
+}
+
+function numericStringToNumber(node) {
+  if (!t.isStringLiteral(node)) {
+    return null;
+  }
+
+  const value = Number(node.value);
+
+  if (!Number.isFinite(value) || Object.is(value, -0)) {
+    return null;
+  }
+
+  return toLiteralNode(value);
 }
 
 /**

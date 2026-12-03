@@ -80,6 +80,51 @@ describe("constant folding", () => {
     );
   });
 
+  it("normalizes numeric strings in arithmetic and bitwise operands", () => {
+    expect(transform('var a = x - "0x1d3";')).toBe("var a = x - 467;");
+    expect(transform('var a = "0x10" & x;')).toBe("var a = 16 & x;");
+    expect(transform('var a = "" / x;')).toBe("var a = 0 / x;");
+  });
+
+  it("keeps numeric strings for +, NaN and -0", () => {
+    for (const code of [
+      'var a = x + "0x10";',
+      'var a = x - "foo";',
+      'var a = x - "-0";',
+      'var a = x - "NaN";',
+      'var a = x - "Infinity";',
+      'var a = x - "1e400";',
+      'var a = x - "-1e-400";',
+      'var a = x < "2";',
+      'var a = x == "2";',
+    ]) {
+      expect(transform(code)).toBe(code);
+    }
+  });
+
+  it("normalizes large and whitespace numeric strings", () => {
+    expect(transform('var a = x - " 1 ";')).toBe("var a = x - 1;");
+    expect(transform('var a = x - "9007199254740993";')).toBe(
+      "var a = x - 9007199254740992;"
+    );
+  });
+
+  it("keeps BigInt mixing errors after normalization", () => {
+    const code = '1n - "2";';
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("1n - 2;");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("preserves ** precedence when normalizing negative strings", () => {
+    const code =
+      "(function () { var f = x => ('-2' ** x); return [f(3), f(0.5)]; })()";
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+
   it("folds ternary, comma and comparisons", () => {
     expect(transform("var a = true ? 1 : 2, b = (1, 2, 3), c = 1 < 2;")).toBe(
       "var a = 1; var b = 3; var c = true;"
