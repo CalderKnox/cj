@@ -40,7 +40,7 @@ jobs:
 
       - name: Upload V&V evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vv-evidence
           path: .vv/reports
