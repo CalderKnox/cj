@@ -298,7 +298,10 @@ function isReadOnlyPool(binding, initPath) {
   return true;
 }
 
-/** 被调用的池方法必须只有一条纯表达式 return；`this` / 调用 / 写入都拒绝。 */
+/** 被调用的池方法必须只有一条纯表达式 return；`this` / 调用 / 写入都拒绝。
+ *  恒等 call-through 方法（`return f(v);`）**不**在此放宽：它会把调用点
+ *  实参重新发射成被调，回调可通过闭包/别名改写池，因此池整体只能按
+ *  普通非纯方法处理（即拒绝该池）。 */
 function isPurePoolMethodValue(valuePath) {
   if (
     !valuePath ||

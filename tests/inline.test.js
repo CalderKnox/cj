@@ -94,7 +94,6 @@ describe("simple function inlining", () => {
 
   it("does not inline impure return expressions", () => {
     for (const code of [
-      "function f(x) { return g(x); } var z = f(1);",
       "function f() { return this; } var z = f();",
       "function f(x) { return arguments[0]; } var z = f(1);",
       "function f(x) { return x = 1; } var z = f(2);",
@@ -492,5 +491,87 @@ describe("constant pool method inlining properties", () => {
       }),
       { numRuns: 25, seed: 0x1f_1e_05 }
     );
+  });
+});
+
+describe("inline resolution: identity call-through", () => {
+  it("inlines an identity call-through function declaration", () => {
+    const code = "function call(f, v) { return f(v); } var out = call(fn, 3);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("var out = fn(3);");
+    expect(output).not.toContain("out = call(");
+  });
+
+  it("inlines a zero-argument call-through", () => {
+    const code = "function call(f) { return f(); } var out = call(fn);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("var out = fn();");
+    expect(output).not.toContain("out = call(");
+  });
+
+  it("preserves behavior and evaluation order", () => {
+    const code = `(function () {
+      var log = [];
+      function f(x) { log.push("call" + x); return x + 1; }
+      var v = 2;
+      function call(fn, arg) { return fn(arg); }
+      var out = call(f, v);
+      return [out, log.join(",")];
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).not.toContain("out = call(");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not widen pool purity through identity call-through methods", () => {
+    const code =
+      "const pool = { call: function (f, v) { return f(v); } }; var out = pool.call(fn, 3);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("pool.call(");
+  });
+
+  it("rejects swapped, member, or extra arguments", () => {
+    for (const code of [
+      "function call(f, v) { return v(f); } var out = call(fn, 3);",
+      "function call(f, v) { return f(v); } var out = call(obj.fn, 3);",
+      "function call(f) { return f(); } var out = call(fn, 3);",
+    ]) {
+      expect(normalize(transform(code))).toContain("out = call(");
+    }
+  });
+
+  it("refuses eval-shaped call-through", () => {
+    for (const code of [
+      "(function () { var eval = globalThis.eval; function w(f, v) { return f(v); } return w(eval, 'typeof this'); })()",
+      "function w(a) { return eval(a); } var out = w('typeof this');",
+    ]) {
+      const output = deobfuscate(code);
+
+      expect(normalize(output)).toContain("w(");
+      expect(execute(output)).toEqual(execute(code));
+    }
+  });
+
+  it("inlines a pure offset call-through wrapper with literal arguments", () => {
+    const code =
+      "function dec(a, b) { return a; } function w(a, b, c) { return dec(b - 96, a); } var out = w('x', 336, 0);";
+    const output = normalize(transform(code));
+
+    expect(output).toContain("var out = 240;");
+    expect(output).not.toContain("out = w(");
+  });
+
+  it("rejects offset call-through with non-literal or impure arguments", () => {
+    for (const code of [
+      "function dec(a, b) { return a; } function w(a, b) { return dec(b - 96, a); } var out = w(obj.v, 336);",
+      "function dec(a, b) { return a; } function w(a, b) { return dec(b.a - 96, a); } var out = w('x', 336);",
+      "function dec(a, b) { return a; } function w(a, b) { return dec(f(b), a); } var out = w('x', 336);",
+    ]) {
+      expect(normalize(transform(code))).toContain("out = w(");
+    }
   });
 });

@@ -11,6 +11,10 @@ import { getConstantArgumentNodes } from "./constant-arguments.js";
 import { isPureSmallExpression } from "./expression-purity.js";
 import { validateFreeReferences } from "./free-references.js";
 import {
+  isIdentityCallThrough,
+  isPureCallThrough,
+} from "./identity-call-through.js";
+import {
   resolveInlineFunction,
   resolvePoolMethod,
 } from "./resolve-function.js";
@@ -89,7 +93,18 @@ function inlineCall(callPath) {
     return;
   }
 
-  if (!isPureSmallExpression(returnExpressionPath)) {
+  const identityCallThrough = isIdentityCallThrough(
+    returnExpressionPath,
+    params
+  );
+  const pureCallThrough =
+    !identityCallThrough && isPureCallThrough(returnExpressionPath, params);
+
+  if (
+    !identityCallThrough &&
+    !pureCallThrough &&
+    !isPureSmallExpression(returnExpressionPath)
+  ) {
     return;
   }
 
@@ -108,17 +123,18 @@ function inlineCall(callPath) {
       returnExpressionPath,
       paramBindings,
       binding,
-      callPath
+      callPath,
+      { allowNonConstantReferences: pureCallThrough }
     )
   ) {
     return;
   }
 
-  const argumentNodes = getInlineArguments(
-    callPath,
-    params,
-    returnExpressionPath
-  );
+  const argumentNodes = identityCallThrough
+    ? getCallThroughArgumentNodes(callPath, params)
+    : pureCallThrough
+      ? getLiteralOnlyArgumentNodes(callPath, params)
+      : getInlineArguments(callPath, params, returnExpressionPath);
 
   if (!argumentNodes) {
     return;
@@ -141,7 +157,11 @@ function inlineCall(callPath) {
   // 标识符实参）即使无法进一步化简，替换后的表达式也已被证明安全。
   const replacement =
     simplifyInlinedExpression(inlined, returnExpressionPath.scope, callPath) ??
-    (isArithmeticBody(returnExpressionPath, params) ? inlined : null);
+    (identityCallThrough ||
+    pureCallThrough ||
+    isArithmeticBody(returnExpressionPath, params)
+      ? inlined
+      : null);
 
   if (!replacement) {
     return;
@@ -152,6 +172,94 @@ function inlineCall(callPath) {
   }
 
   callPath.replaceWith(replacement);
+}
+
+/**
+ * 恒等 call-through 的实参：只接受字面量与普通标识符。
+ *
+ * 这些表达式在内联后会移动到“被调 / 实参”位置，但求值时机与顺序不变
+ * （标识符读取仍发生在调用之前，字面量没有副作用）。成员表达式会改变
+ * 被调函数的 `this`，因此拒绝。
+ */
+function getCallThroughArgumentNodes(callPath, params) {
+  const args = callPath.get("arguments");
+
+  if (args.length !== params.length || args.length > 8) {
+    return null;
+  }
+
+  const nodes = [];
+
+  for (const argumentPath of args) {
+    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
+      return null;
+    }
+
+    if (argumentPath.isIdentifier()) {
+      // 实参可能被替换到“被调”位置；`eval` 在调用语法位置会被引擎当作
+      // 直接 eval，作用域与原始间接调用不同，必须拒绝。
+      if (argumentPath.node.name === "eval") {
+        return null;
+      }
+
+      nodes.push(t.cloneNode(argumentPath.node, true));
+      continue;
+    }
+
+    const value = evaluateConstant(argumentPath.node);
+
+    if (!value.ok) {
+      return null;
+    }
+
+    const node = toLiteralNode(value.value);
+
+    if (!node) {
+      return null;
+    }
+
+    nodes.push(node);
+  }
+
+  return nodes;
+}
+
+/**
+ * 纯偏移 call-through 的实参：必须是字面量。
+ *
+ * 字面量没有副作用、不会抛错，因此形参可以在表达式任意位置使用，未使用
+ * 形参对应的实参也可以安全丢弃。
+ */
+function getLiteralOnlyArgumentNodes(callPath, params) {
+  const args = callPath.get("arguments");
+
+  if (args.length !== params.length || args.length > 8) {
+    return null;
+  }
+
+  const nodes = [];
+
+  for (const argumentPath of args) {
+    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
+      return null;
+    }
+
+    const value = evaluateConstant(argumentPath.node);
+
+    if (!value.ok) {
+      return null;
+    }
+
+    const node = toLiteralNode(value.value);
+
+    if (!node) {
+      return null;
+    }
+
+    nodes.push(node);
+  }
+
+  return nodes;
 }
 
 /**

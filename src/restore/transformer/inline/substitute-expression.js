@@ -113,6 +113,10 @@ function substitute(node, substitutions) {
       return t.templateLiteral(quasis, expressions);
     }
 
+    case "CallExpression": {
+      return substituteCallExpression(node, substitutions);
+    }
+
     case "ArrayExpression": {
       const elements = [];
 
@@ -206,4 +210,29 @@ function substitute(node, substitutions) {
       return null;
     }
   }
+}
+
+/**
+ * 恒等 call-through 内联：被调与实参都必须是可替换的简单表达式
+ * （调用方已证明形状）。可选调用与 spread 不在该证明范围内。
+ */
+function substituteCallExpression(node, substitutions) {
+  if (node.optional) {
+    return null;
+  }
+
+  const callee = substitute(node.callee, substitutions);
+  const args = [];
+
+  for (const argument of node.arguments) {
+    const substituted = substitute(argument, substitutions);
+
+    if (!substituted) {
+      return null;
+    }
+
+    args.push(substituted);
+  }
+
+  return callee ? t.callExpression(callee, args) : null;
 }
