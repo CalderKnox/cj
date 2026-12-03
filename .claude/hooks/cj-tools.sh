@@ -7,11 +7,13 @@ project="${CLAUDE_PROJECT_DIR:-$PWD}"
 gate_dir=""
 cleanup() { [ -n "$gate_dir" ] && rm -rf "$gate_dir"; }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cd "$project" 2>/dev/null || exit 0
 
 session_start() {
   local index="codegraph index missing"
-  if [ -f .codegraph/codegraph.db ] && codegraph status >/dev/null 2>&1; then
+  if codegraph status >/dev/null 2>&1; then
     index="codegraph index ready"
   fi
   jq -n --arg ctx "cj tool protocol (${index}): (1) For any code question, or before editing src/ or tests/, call codegraph_explore first. Its output is Read-equivalent; do not re-grep those symbols. (2) Before architecture, transform-pass, analysis, engine/runtime or V&V changes, load ontology/schema/*.ttl + ontology/facts/*.ttl + ontology/shapes/*.ttl via onto_load, run onto_shacl and every ASK in ontology/shapes/cj-invariants.sparql, and update cj-facts.ttl in the same change. Details: .claude/rules/codegraph.md and .claude/rules/open-ontologies.md." \
@@ -19,21 +21,25 @@ session_start() {
 }
 
 ontology_validate() {
-  local payload file out
+  local payload file out err detail
   payload=$(cat)
   file=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
   [ -n "$file" ] || exit 0
   case "$file" in
     ontology/*.ttl | ontology/*.rdf | ontology/*.owl | ontology/*.nt | ontology/*.n3 | ontology/*.jsonld) ;;
-    */ontology/*.ttl | */ontology/*.rdf | */ontology/*.owl | */ontology/*.nt | */ontology/*.n3 | */ontology/*.jsonld) ;;
+    "$project"/ontology/*.ttl | "$project"/ontology/*.rdf | "$project"/ontology/*.owl | "$project"/ontology/*.nt | "$project"/ontology/*.n3 | "$project"/ontology/*.jsonld) ;;
     *) exit 0 ;;
   esac
   command -v open-ontologies >/dev/null 2>&1 || exit 0
-  out=$(open-ontologies validate "$file" --data-dir ./.open-ontologies --no-connect 2>&1) || true
+  err=$(mktemp "${TMPDIR:-/tmp}/cj-ontology-validate-XXXXXX") || exit 0
+  out=$(open-ontologies validate "$file" --data-dir ./.open-ontologies --no-connect 2>"$err") || true
   if ! printf '%s' "$out" | jq -e '.ok == true' >/dev/null 2>&1; then
-    jq -n --arg m "Ontology validation failed for ${file}: ${out}" \
+    detail="$out"
+    [ -s "$err" ] && detail="${detail:+${detail} }$(cat "$err")"
+    jq -n --arg m "Ontology validation failed for ${file}: ${detail}" \
       '{systemMessage:$m, hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}'
   fi
+  rm -f "$err"
 }
 
 ontology_gate() {
@@ -49,14 +55,14 @@ ontology_gate() {
   gate_tmp="${gate_dir}/combined.ttl"
   gate_batch="${gate_dir}/batch.txt"
 
-  expected=$(grep -c '^ASK {' ontology/shapes/cj-invariants.sparql 2>/dev/null) || expected=0
+  expected=$(grep -c '^[[:space:]]*ASK[[:space:]]*{' ontology/shapes/cj-invariants.sparql 2>/dev/null) || expected=0
 
-  cat ontology/schema/*.ttl ontology/facts/*.ttl ontology/shapes/*.ttl >"$gate_tmp" || exit 0
+  cat ontology/schema/*.ttl ontology/facts/*.ttl ontology/shapes/*.ttl >"$gate_tmp"
   {
     printf 'load %s\n' "$gate_tmp"
     printf 'shacl %s\n' ontology/shapes/cj-shapes.ttl
     awk '
-      /^ASK \{/ { inq = 1; q = $0; next }
+      /^[[:space:]]*ASK[[:space:]]*\{/ { inq = 1; q = $0; next }
       inq {
         q = q " " $0
         if ($0 ~ /^\}/) {
@@ -72,12 +78,13 @@ ontology_gate() {
     failed="invariant extraction: expected ${expected} ASK queries, emitted ${actual}"
   fi
 
-  out=$(open-ontologies batch "$gate_batch" --data-dir ./.open-ontologies --no-connect 2>&1)
+  local batch_err batch_failed detail
+  batch_err="${gate_dir}/batch.err"
+  out=$(open-ontologies batch "$gate_batch" --data-dir ./.open-ontologies --no-connect 2>"$batch_err")
   status=$?
-  local batch_failed
   batch_failed=$(printf '%s\n' "$out" | jq -r '
     select(.seq != null)
-    | if .error != null then "\(.command): \(.error)"
+    | if ((.result.error? // .error) != null) then "\(.command): \(.result.error // .error)"
       elif ((.result | type) == "object") and (.result | has("conforms")) and (.result.conforms == false)
         then "shacl: \((.result.violation_count // "?") | tostring) violation(s)"
       elif ((.result | type) == "object") and (.result | has("result")) and (.result.result == false)
@@ -87,8 +94,12 @@ ontology_gate() {
   [ -n "$batch_failed" ] && failed="${failed:+${failed}; }${batch_failed}"
 
   if [ -n "$failed" ] || [ "$status" -ne 0 ]; then
-    [ -n "$failed" ] || failed="open-ontologies batch exited ${status}: ${out}"
-    jq -n --arg r "Ontology gate failed while ontology/ has uncommitted changes: ${failed}. Re-run the SHACL + ASK checks before finishing." \
+    if [ -z "$failed" ]; then
+      detail="$out"
+      [ -s "$batch_err" ] && detail="${detail:+${detail} }$(cat "$batch_err")"
+      failed="open-ontologies batch exited ${status}: ${detail:0:2000}"
+    fi
+    jq -n --arg r "Ontology gate failed while ontology/ has uncommitted changes: ${failed:0:2000}. Re-run the SHACL + ASK checks before finishing." \
       '{decision:"block", reason:$r}'
   fi
 }
