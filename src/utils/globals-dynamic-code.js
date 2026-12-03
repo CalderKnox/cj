@@ -1,0 +1,336 @@
+import * as t from "@babel/types";
+
+/**
+ * 未绑定全局对象属性写入的通配标记。只要出现无法静态确定键的全局对象写入
+ * （`Object.defineProperty(globalThis, key, ...)`、`Object.assign(globalThis, x)`、
+ * `globalThis[key] = ...` 等），就认为任意顶层 `var` / 函数声明的同名属性都可能
+ * 被改写，相关折叠必须保守放弃。
+ */
+export const GLOBAL_MEMBER_WILDCARD = "*";
+
+/** 全局对象（脚本顶层 `this` 与常见宿主 / 引擎别名）。 */
+const GLOBAL_OBJECT_NAMES = new Set([
+  "globalThis",
+  "window",
+  "self",
+  "global",
+  "frames",
+  "top",
+]);
+
+/**
+ * 收集可能通过全局对象改写顶层 `var` / 函数声明的成员名。
+ *
+ * 脚本模式下，顶层 `var` 与函数声明同时是全局对象属性，`window.a = ...`、
+ * `Object.assign(globalThis, { a: ... })`、`Reflect.set(globalThis, "a", ...)`
+ * 这类写入会绕过局部数据流。返回的集合用于 `isGlobalObjectAliasRisk`。
+ *
+ * 无法静态确定键的写入以 {@link GLOBAL_MEMBER_WILDCARD} 表示；调用方必须把它
+ * 当作“任意名字都可能被改写”。这里刻意收集得比实际需要的更宽：漏折叠只是
+ * 少优化，错折叠会改变可观察行为。
+ *
+ * @param {import("@babel/traverse").NodePath} programPath
+ * @returns {Set<string>}
+ */
+export function collectGlobalMemberWrites(programPath) {
+  const names = new Set();
+
+  const addStatic = (value) => {
+    if (typeof value === "string") {
+      names.add(value);
+    } else {
+      names.add(GLOBAL_MEMBER_WILDCARD);
+    }
+  };
+
+  const addMemberWrite = (path) => {
+    const node = path?.node;
+
+    if (node?.type !== "MemberExpression") {
+      return;
+    }
+
+    const chain = staticMemberChain(node);
+
+    // 全局对象上的写链（`globalThis.P.m = ...`）必须记录链上所有名字，
+    // 否则只记录叶子 `m` 会漏掉顶层绑定 `P` 被改写。
+    if (isGlobalObjectExpression(chain.root, path.scope)) {
+      if (chain.wildcard) {
+        names.add(GLOBAL_MEMBER_WILDCARD);
+      }
+
+      for (const key of chain.keys) {
+        names.add(key);
+      }
+
+      return;
+    }
+
+    if (!node.computed && node.property?.type === "Identifier") {
+      names.add(node.property.name);
+
+      return;
+    }
+
+    if (node.computed && node.property?.type === "StringLiteral") {
+      names.add(node.property.value);
+
+      return;
+    }
+
+    // 计算键无法静态确定：只有接收者是全局对象时才会命中顶层绑定。
+    if (node.computed && isGlobalObjectExpression(node.object, path.scope)) {
+      names.add(GLOBAL_MEMBER_WILDCARD);
+    }
+  };
+
+  const addSourceKeys = (argumentPath) => {
+    if (!argumentPath?.node) {
+      names.add(GLOBAL_MEMBER_WILDCARD);
+
+      return;
+    }
+
+    if (!argumentPath.isObjectExpression()) {
+      names.add(GLOBAL_MEMBER_WILDCARD);
+
+      return;
+    }
+
+    for (const propertyPath of argumentPath.get("properties")) {
+      const key = staticObjectPropertyName(propertyPath.node);
+
+      if (key == null) {
+        names.add(GLOBAL_MEMBER_WILDCARD);
+
+        return;
+      }
+
+      names.add(key);
+    }
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      addMemberWrite(path.get("left"));
+    },
+    UpdateExpression(path) {
+      addMemberWrite(path.get("argument"));
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete") {
+        addMemberWrite(path.get("argument"));
+      }
+    },
+    ForInStatement(path) {
+      addMemberWrite(path.get("left"));
+    },
+    ForOfStatement(path) {
+      addMemberWrite(path.get("left"));
+    },
+    CallExpression(path) {
+      const { callee } = path.node;
+
+      if (callee?.type !== "MemberExpression") {
+        return;
+      }
+
+      const method = staticMemberName(callee);
+
+      if (method == null) {
+        return;
+      }
+
+      const args = path.get("arguments");
+
+      // Object.defineProperty / Reflect.defineProperty / Reflect.set:
+      // 第二个实参是成员键；target 本身若是全局对象上的成员链，链上名字也
+      // 可能指向顶层绑定（`Object.defineProperty(globalThis.P, "m", ...)`）。
+      if (method === "defineProperty" || method === "set") {
+        addMemberWrite(args[0]);
+        addStatic(staticStringValue(args[1]?.node));
+
+        return;
+      }
+
+      // Object.defineProperties(target, descriptors): descriptors 的属性名。
+      if (method === "defineProperties") {
+        addMemberWrite(args[0]);
+        addSourceKeys(args[1]);
+
+        return;
+      }
+
+      // Object.assign(target, ...sources): 每个 source 的属性名。
+      if (method === "assign") {
+        addMemberWrite(args[0]);
+
+        for (const source of args.slice(1)) {
+          addSourceKeys(source);
+        }
+
+        return;
+      }
+
+      // Reflect.setPrototypeOf(target, proto): proto 的属性会成为 target 的继承成员。
+      if (method === "setPrototypeOf") {
+        addMemberWrite(args[0]);
+
+        const proto = args[1]?.node;
+
+        if (proto?.type === "NullLiteral") {
+          return;
+        }
+
+        addSourceKeys(args[1]);
+      }
+    },
+  });
+
+  return names;
+}
+
+/** callee 是否可能动态执行代码（eval / Function 及其间接形式）。 */
+export function isDynamicCallee(node, scope) {
+  if (!node) {
+    return false;
+  }
+
+  if (node.type === "Identifier") {
+    return (
+      (node.name === "eval" || node.name === "Function") &&
+      !scope?.getBinding(node.name)
+    );
+  }
+
+  if (node.type === "SequenceExpression") {
+    return isDynamicCallee(node.expressions.at(-1), scope);
+  }
+
+  if (
+    node.type === "MemberExpression" ||
+    node.type === "OptionalMemberExpression"
+  ) {
+    const name = staticMemberName(node);
+
+    return (
+      (name === "eval" || name === "Function") &&
+      isGlobalObjectExpression(node.object, scope)
+    );
+  }
+
+  return false;
+}
+
+export function isGlobalObjectExpression(node, scope) {
+  if (!node) {
+    return false;
+  }
+
+  if (node.type === "ThisExpression") {
+    return true;
+  }
+
+  if (node.type !== "Identifier") {
+    return false;
+  }
+
+  if (!GLOBAL_OBJECT_NAMES.has(node.name)) {
+    return false;
+  }
+
+  return !scope?.getBinding(node.name);
+}
+
+function staticObjectPropertyName(property) {
+  if (!property || property.type !== "ObjectProperty") {
+    return null;
+  }
+
+  const { key, computed } = property;
+
+  if (!computed) {
+    if (key.type === "Identifier") {
+      return key.name;
+    }
+
+    if (key.type === "StringLiteral") {
+      return key.value;
+    }
+
+    if (key.type === "NumericLiteral" || key.type === "BigIntLiteral") {
+      return String(key.value);
+    }
+
+    return null;
+  }
+
+  if (key.type === "StringLiteral") {
+    return key.value;
+  }
+
+  if (key.type === "NumericLiteral") {
+    return String(key.value);
+  }
+
+  return null;
+}
+
+function staticStringValue(node) {
+  if (node?.type === "StringLiteral") {
+    return node.value;
+  }
+
+  if (node?.type === "NumericLiteral") {
+    return String(node.value);
+  }
+
+  return null;
+}
+
+/** 静态成员链的键序列；遇到计算键返回 wildcard。 */
+function staticMemberChain(node) {
+  const keys = [];
+  let current = node;
+
+  while (current?.type === "MemberExpression") {
+    const key = staticMemberKey(current);
+
+    if (key == null) {
+      return { root: current.object, keys, wildcard: true };
+    }
+
+    keys.unshift(key);
+    current = current.object;
+  }
+
+  return { root: current, keys, wildcard: false };
+}
+
+function staticMemberKey(node) {
+  if (!node.computed && node.property?.type === "Identifier") {
+    return node.property.name;
+  }
+
+  if (node.computed && node.property?.type === "StringLiteral") {
+    return node.property.value;
+  }
+
+  if (node.computed && node.property?.type === "NumericLiteral") {
+    return String(node.property.value);
+  }
+
+  return null;
+}
+
+export function staticMemberName(node) {
+  if (!t.isMemberExpression(node)) {
+    return null;
+  }
+
+  if (!node.computed) {
+    return t.isIdentifier(node.property) ? node.property.name : null;
+  }
+
+  return t.isStringLiteral(node.property) ? node.property.value : null;
+}

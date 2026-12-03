@@ -1,6 +1,15 @@
 import * as t from "@babel/types";
 
+import {
+  collectGlobalMemberWrites,
+  GLOBAL_MEMBER_WILDCARD,
+  isDynamicCallee,
+  isGlobalObjectExpression,
+  staticMemberName,
+} from "./globals-dynamic-code.js";
 import { PURE_STRING_METHOD_NAME_SET } from "./string-method-names.js";
+
+export { collectGlobalMemberWrites, GLOBAL_MEMBER_WILDCARD };
 
 /**
  * 计算型属性名无法静态确定时的通配标记。只要某个原型成员以未知键写入
@@ -82,6 +91,7 @@ const INTRINSIC_CONSTRUCTORS = new Set([
  *   值上的方法调用是否可能受原型污染影响）；未知键写入时包含
  *   `PROTOTYPE_WILDCARD`；
  * - hasDirectEval: 是否存在直接 eval；
+ * - hasDynamicCode: 是否存在 eval / Function 动态代码入口（含间接形式）；
  * - hasWith: 是否存在 `with`（会重定向标识符解析）。
  */
 export function collectGlobalTaint(programPath) {
@@ -89,11 +99,45 @@ export function collectGlobalTaint(programPath) {
   const prototypeTainted = new Set();
   const aliases = collectPrototypeAliases(programPath);
   let hasDirectEval = false;
+  let hasDynamicCode = false;
   let hasWith = false;
 
   programPath.traverse({
     WithStatement() {
       hasWith = true;
+    },
+    ReferencedIdentifier(path) {
+      const { name } = path.node;
+
+      // eval / Function 的任何未绑定参考都可能被用于动态执行。这里只标记
+      // hasDynamicCode，避免把普通 `Function.prototype` 等引用误当成直接
+      // eval 而关闭无关的语句变换。
+      if (
+        (name === "eval" || name === "Function") &&
+        !path.scope.getBinding(name)
+      ) {
+        hasDynamicCode = true;
+      }
+    },
+    MemberExpression(path) {
+      const name = staticMemberName(path.node);
+
+      if (
+        (name === "eval" || name === "Function") &&
+        isGlobalObjectExpression(path.node.object, path.scope)
+      ) {
+        hasDynamicCode = true;
+      }
+    },
+    NewExpression(path) {
+      if (isDynamicCallee(path.node.callee, path.scope)) {
+        hasDynamicCode = true;
+      }
+    },
+    OptionalCallExpression(path) {
+      if (isDynamicCallee(path.node.callee, path.scope)) {
+        hasDynamicCode = true;
+      }
     },
     AssignmentExpression(path) {
       addAssignmentTarget(
@@ -139,6 +183,10 @@ export function collectGlobalTaint(programPath) {
         !path.scope.getBinding("eval")
       ) {
         hasDirectEval = true;
+      }
+
+      if (isDynamicCallee(callee, path.scope)) {
+        hasDynamicCode = true;
       }
 
       // 把原型对象作为实参传递在真实 bundle 中很罕见；无法追踪被调函数如何
@@ -220,174 +268,7 @@ export function collectGlobalTaint(programPath) {
     },
   });
 
-  return { tainted, prototypeTainted, hasDirectEval, hasWith };
-}
-
-/**
- * 未绑定全局对象属性写入的通配标记。只要出现无法静态确定键的全局对象写入
- * （`Object.defineProperty(globalThis, key, ...)`、`Object.assign(globalThis, x)`、
- * `globalThis[key] = ...` 等），就认为任意顶层 `var` / 函数声明的同名属性都可能
- * 被改写，相关折叠必须保守放弃。
- */
-export const GLOBAL_MEMBER_WILDCARD = "*";
-
-/** 全局对象（脚本顶层 `this` 与常见宿主 / 引擎别名）。 */
-const GLOBAL_OBJECT_NAMES = new Set([
-  "globalThis",
-  "window",
-  "self",
-  "global",
-  "frames",
-  "top",
-]);
-
-/**
- * 收集可能通过全局对象改写顶层 `var` / 函数声明的成员名。
- *
- * 脚本模式下，顶层 `var` 与函数声明同时是全局对象属性，`window.a = ...`、
- * `Object.assign(globalThis, { a: ... })`、`Reflect.set(globalThis, "a", ...)`
- * 这类写入会绕过局部数据流。返回的集合用于 `isGlobalObjectAliasRisk`。
- *
- * 无法静态确定键的写入以 {@link GLOBAL_MEMBER_WILDCARD} 表示；调用方必须把它
- * 当作“任意名字都可能被改写”。这里刻意收集得比实际需要的更宽：漏折叠只是
- * 少优化，错折叠会改变可观察行为。
- *
- * @param {import("@babel/traverse").NodePath} programPath
- * @returns {Set<string>}
- */
-export function collectGlobalMemberWrites(programPath) {
-  const names = new Set();
-
-  const addStatic = (value) => {
-    if (typeof value === "string") {
-      names.add(value);
-    } else {
-      names.add(GLOBAL_MEMBER_WILDCARD);
-    }
-  };
-
-  const addMemberWrite = (path) => {
-    const node = path?.node;
-
-    if (node?.type !== "MemberExpression") {
-      return;
-    }
-
-    if (!node.computed && node.property?.type === "Identifier") {
-      names.add(node.property.name);
-
-      return;
-    }
-
-    if (node.computed && node.property?.type === "StringLiteral") {
-      names.add(node.property.value);
-
-      return;
-    }
-
-    // 计算键无法静态确定：只有接收者是全局对象时才会命中顶层绑定。
-    if (node.computed && isGlobalObjectExpression(node.object, path.scope)) {
-      names.add(GLOBAL_MEMBER_WILDCARD);
-    }
-  };
-
-  const addSourceKeys = (argumentPath) => {
-    if (!argumentPath?.node) {
-      names.add(GLOBAL_MEMBER_WILDCARD);
-
-      return;
-    }
-
-    if (!argumentPath.isObjectExpression()) {
-      names.add(GLOBAL_MEMBER_WILDCARD);
-
-      return;
-    }
-
-    for (const propertyPath of argumentPath.get("properties")) {
-      const key = staticObjectPropertyName(propertyPath.node);
-
-      if (key == null) {
-        names.add(GLOBAL_MEMBER_WILDCARD);
-
-        return;
-      }
-
-      names.add(key);
-    }
-  };
-
-  programPath.traverse({
-    AssignmentExpression(path) {
-      addMemberWrite(path.get("left"));
-    },
-    UpdateExpression(path) {
-      addMemberWrite(path.get("argument"));
-    },
-    UnaryExpression(path) {
-      if (path.node.operator === "delete") {
-        addMemberWrite(path.get("argument"));
-      }
-    },
-    ForInStatement(path) {
-      addMemberWrite(path.get("left"));
-    },
-    ForOfStatement(path) {
-      addMemberWrite(path.get("left"));
-    },
-    CallExpression(path) {
-      const { callee } = path.node;
-
-      if (callee?.type !== "MemberExpression") {
-        return;
-      }
-
-      const method = staticMemberName(callee);
-
-      if (method == null) {
-        return;
-      }
-
-      const args = path.get("arguments");
-
-      // Object.defineProperty / Reflect.defineProperty / Reflect.set:
-      // 第二个实参是成员键。
-      if (method === "defineProperty" || method === "set") {
-        addStatic(staticStringValue(args[1]?.node));
-
-        return;
-      }
-
-      // Object.defineProperties(target, descriptors): descriptors 的属性名。
-      if (method === "defineProperties") {
-        addSourceKeys(args[1]);
-
-        return;
-      }
-
-      // Object.assign(target, ...sources): 每个 source 的属性名。
-      if (method === "assign") {
-        for (const source of args.slice(1)) {
-          addSourceKeys(source);
-        }
-
-        return;
-      }
-
-      // Reflect.setPrototypeOf(target, proto): proto 的属性会成为 target 的继承成员。
-      if (method === "setPrototypeOf") {
-        const proto = args[1]?.node;
-
-        if (proto?.type === "NullLiteral") {
-          return;
-        }
-
-        addSourceKeys(args[1]);
-      }
-    },
-  });
-
-  return names;
+  return { tainted, prototypeTainted, hasDirectEval, hasDynamicCode, hasWith };
 }
 
 /**
@@ -432,72 +313,6 @@ export function isGlobalObjectAliasRisk(readPath, memberWrites) {
   }
 
   return binding.kind === "var" || binding.kind === "hoisted";
-}
-
-function isGlobalObjectExpression(node, scope) {
-  if (!node) {
-    return false;
-  }
-
-  if (node.type === "ThisExpression") {
-    return true;
-  }
-
-  if (node.type !== "Identifier") {
-    return false;
-  }
-
-  if (!GLOBAL_OBJECT_NAMES.has(node.name)) {
-    return false;
-  }
-
-  return !scope?.getBinding(node.name);
-}
-
-function staticObjectPropertyName(property) {
-  if (!property || property.type !== "ObjectProperty") {
-    return null;
-  }
-
-  const { key, computed } = property;
-
-  if (!computed) {
-    if (key.type === "Identifier") {
-      return key.name;
-    }
-
-    if (key.type === "StringLiteral") {
-      return key.value;
-    }
-
-    if (key.type === "NumericLiteral" || key.type === "BigIntLiteral") {
-      return String(key.value);
-    }
-
-    return null;
-  }
-
-  if (key.type === "StringLiteral") {
-    return key.value;
-  }
-
-  if (key.type === "NumericLiteral") {
-    return String(key.value);
-  }
-
-  return null;
-}
-
-function staticStringValue(node) {
-  if (node?.type === "StringLiteral") {
-    return node.value;
-  }
-
-  if (node?.type === "NumericLiteral") {
-    return String(node.value);
-  }
-
-  return null;
 }
 
 /** 该标识符是否是当前作用域中未被遮蔽 / 未被改写的全局。 */
@@ -1253,16 +1068,4 @@ function hasProtoTail(node) {
   }
 
   return false;
-}
-
-function staticMemberName(node) {
-  if (!t.isMemberExpression(node)) {
-    return null;
-  }
-
-  if (!node.computed) {
-    return t.isIdentifier(node.property) ? node.property.name : null;
-  }
-
-  return t.isStringLiteral(node.property) ? node.property.value : null;
 }
