@@ -327,3 +327,35 @@ describe("normalizeSingleBindings: pipeline", () => {
     }
   });
 });
+
+describe("normalizeSingleBindings: var redeclarations", () => {
+  it("collapses a duplicate initialized var into an assignment", () => {
+    expect(normalize(transform("var o = 1; var o = o + 1; use(o);"))).toBe(
+      "var o = 1; o = o + 1; use(o);"
+    );
+  });
+
+  it("drops a duplicate uninitialized var", () => {
+    expect(normalize(transform("var o = 1; var o; use(o);"))).toBe(
+      "var o = 1; use(o);"
+    );
+  });
+
+  it("keeps distinct bindings and for-head declarations", () => {
+    expect(
+      normalize(
+        transform("function f() { var o = 1; } function g() { var o = 2; }")
+      )
+    ).toContain("var o = 2;");
+
+    expect(
+      normalize(transform("for (var o = 0; o < 1; o++) {} var o = 2; use(o);"))
+    ).toBe("for (var o = 0; o < 1; o++) {} o = 2; use(o);");
+  });
+
+  it("does not change a program-completion declaration", () => {
+    expect(normalize(transform("var o = 1; var o = 2;"))).toBe(
+      "var o = 1; var o = 2;"
+    );
+  });
+});

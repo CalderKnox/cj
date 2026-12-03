@@ -3,6 +3,7 @@ import * as t from "@babel/types";
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import { flattenSequenceExpression } from "../expression/index.js";
+import { isProgramCompletionPosition } from "../statement/completion-value.js";
 import {
   isInDirectivePrologue,
   isInEffectiveDirectivePrologue,
@@ -98,10 +99,116 @@ export function normalizeSingleBindings() {
 
             replaceStatementWithStatements(stmtPath, statements);
           }
+
+          collapseVarRedeclarations(programPath);
         },
       },
     },
   };
+}
+
+/**
+ * `var` 重复声明折叠成赋值。
+ *
+ *     var o = r[0];
+ *     var o = W + o;   →   var o = r[0];  o = W + o;
+ *
+ * `var` 绑定在进入函数 / Program 时已经创建，重复声明没有运行时效果；
+ * 只有初始化器是一次赋值。因此第二次声明可以改写成普通赋值。无初始化器
+ * 的重复声明（`var o;`）可以直接删除。
+ *
+ * 安全边界：
+ * - 只处理语句位置、单一简单标识符 declarator；
+ * - 必须解析到**同一个** `var` Binding（不是被 let / const / 参数遮蔽）；
+ * - 跳过 export / for 头部 / label / 直接 eval / with（由调用方统一跳过）；
+ * - 初始化器所在语句若可能构成脚本完成值则保持原样：`var o = 1` 的完成值
+ *   为空，改成 `o = 1` 会把完成值变成 1。
+ */
+function collapseVarRedeclarations(programPath) {
+  // 前两步的替换 / 删除让 binding 信息过期，重新爬取作用域。
+  programPath.scope.crawl();
+
+  const redeclarations = [];
+
+  programPath.traverse({
+    VariableDeclaration(declPath) {
+      if (isVarRedeclaration(declPath)) {
+        redeclarations.push(declPath);
+      }
+    },
+  });
+
+  for (const declPath of redeclarations) {
+    if (!declPath.node || declPath.removed) {
+      continue;
+    }
+
+    collapseRedeclaration(declPath);
+  }
+}
+
+function isVarRedeclaration(declPath) {
+  const { node } = declPath;
+
+  if (node.kind !== "var" || node.declare || node.declarations.length !== 1) {
+    return false;
+  }
+
+  const [declarator] = node.declarations;
+
+  if (!t.isIdentifier(declarator.id) || declarator.id.name === "arguments") {
+    return false;
+  }
+
+  const parent = declPath.parentPath;
+
+  if (
+    !parent ||
+    parent.isExportNamedDeclaration() ||
+    parent.isExportDefaultDeclaration()
+  ) {
+    return false;
+  }
+
+  if (
+    (parent.isForStatement() && parent.node.init === node) ||
+    parent.isForInStatement() ||
+    parent.isForOfStatement() ||
+    parent.isLabeledStatement()
+  ) {
+    return false;
+  }
+
+  const binding = declPath.scope.getBinding(declarator.id.name);
+
+  return Boolean(
+    binding && binding.kind === "var" && binding.identifier !== declarator.id
+  );
+}
+
+function collapseRedeclaration(declPath) {
+  const [declarator] = declPath.node.declarations;
+
+  if (!declarator.init) {
+    // 没有初始化器就没有运行时效果；仅在语句列表中删除，避免破坏
+    // `if (c) var o;` 这类单语句位置。
+    if (isStatementListParent(declPath.parentPath)) {
+      declPath.remove();
+    }
+
+    return;
+  }
+
+  if (isProgramCompletionPosition(declPath)) {
+    return;
+  }
+
+  const assignment = t.expressionStatement(
+    t.assignmentExpression("=", t.cloneNode(declarator.id), declarator.init)
+  );
+
+  t.inheritsComments(assignment, declPath.node);
+  declPath.replaceWith(assignment);
 }
 
 /**
