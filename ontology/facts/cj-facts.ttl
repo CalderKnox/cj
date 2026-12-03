@@ -118,7 +118,9 @@ cj:restoreModule a cj:RestoreModule ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
         cj:engineModule , cj:utilsModule ;
     cj:usesRuntime cj:quickjsRuntime ;
-    cj:hasComponent cj:rebuildComponent , cj:restoreComponent , cj:cleanComponent ;
+    cj:hasComponent cj:rebuildComponent , cj:restoreComponent ,
+        cj:cleanComponent , cj:verifiedReductionComponent ,
+        cj:iifeReductionComponent ;
     cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc .
 
 cj:analysisModule a cj:AnalysisModule ;
@@ -204,7 +206,22 @@ cj:restoreComponent a cj:RestoreOrchestratorComponent ;
     rdfs:label "restore/restore.js"@en ;
     rdfs:comment "重建 + quickjs 封闭运行时等价验证 + fail-closed 审计。"@zh ;
     cj:sourceFile "src/restore/restore.js" ;
-    cj:dependsOn cj:rebuildComponent , cj:engineModule ;
+    cj:dependsOn cj:rebuildComponent , cj:verifiedReductionComponent ,
+        cj:engineModule ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:verifiedReductionComponent a cj:Component ;
+    rdfs:label "restore/verified-reduction.js"@en ;
+    rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
+    cj:sourceFile "src/restore/verified-reduction.js" ;
+    cj:dependsOn cj:engineModule , cj:utilsModule ,
+        cj:iifeReductionComponent ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:iifeReductionComponent a cj:Component ;
+    rdfs:label "restore/iife-reduction.js"@en ;
+    rdfs:comment "无参/带参 IIFE 解包、参数物化、顶层 var 转 let、尾部 return 降级、单 return 调用内联与多语句 IIFE 初始化器/赋值提升的静态分析。"@zh ;
+    cj:sourceFile "src/restore/iife-reduction.js" ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:cleanComponent a cj:CleanComponent ;
@@ -420,6 +437,14 @@ cj:deterministicPreludeReplayGuard a cj:Guard ;
     cj:guardCode "deterministic-prelude-replay" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
+
+cj:verifiedReductionDynamicScopeGuard a cj:Guard ;
+    rdfs:label "verified-reduction-dynamic-scope"@en ;
+    rdfs:comment "verified reduction 在直接 eval / with 存在时整体 skip：动态名称解析下删除 / 桩化无法仅由封闭运行时重放观察证明等价。"@zh ;
+    cj:sourceFile "src/restore/verified-reduction.js" ;
+    cj:guardCode "dynamic-scope" ;
+    cj:documentedIn cj:restoreSpecDoc ;
+    cj:verifiedBy cj:testUnitLane .
 
 # ---------------------------------------------------------------------------
 # Transform passes
