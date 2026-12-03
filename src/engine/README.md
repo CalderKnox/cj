@@ -9,7 +9,7 @@
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
 | `closed.js` / `snapshot.js` / `describe.js` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
 | `equivalence.js` | 重放、差分与行为等价判定 |
-| `quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取） |
+| `quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取；重放路径双 VM 确定性校验 + 资源预算） |
 
 设计目标不是“让任意样本永远无法识破”，而是把**可证明的属性**与**不可证明的
 猜测**分开：隔离、无痕引导、确定性、资源边界都有对应证据；浏览器等价性不作

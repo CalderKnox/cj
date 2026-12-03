@@ -60,11 +60,14 @@
   探针摘要。
 - 依据：配置只含 JSON 数据；`mulberry32` 源码由同一实现注入；对象 key 顺序在
   构建期固定。
-- 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`。
+- 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
+  拒绝，绝不在两个结果中挑选。
+- 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`、`quickjs-runtime.test.js` 的 `prepareReplays` 确定性 / 非确定性用例。
 
 ### PO-5 资源边界
 
 - 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。
+- 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内。
 - 证据：`adversarial.test.js` 的超时、内存、深度、宽度、字符串用例； `formal.test.js` 的边界谓词证明。
