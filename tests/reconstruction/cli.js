@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+import { runBenchmark } from "./benchmark.js";
+import { createProofContext } from "./certificate.js";
+
+const HELP = `Usage: node tests/reconstruction/cli.js [options]
+
+Reconstruction inverse-problem benchmark (paired ground truth + independent
+oracles + Z3-checked proof-carrying rewrites).
+
+Options:
+  --count <n>     Number of expression cases (default: 10)
+  --seed <n>      Deterministic seed (default: 1)
+  --tier <name>   proven | tested (default: proven)
+  --cff           Include control-flow-flattening cases
+  --bound <n>     Integer bound for translation validation (default: 1048576)
+  --json          Print machine-readable JSON
+  --out <file>    Write JSON report to <file>
+  -h, --help      Show this help
+`;
+
+export async function main(argv) {
+  const options = parseArgs(argv);
+
+  if (options.help) {
+    process.stdout.write(HELP);
+
+    return 0;
+  }
+
+  const proof = await createProofContext("cj-reconstruction-cli");
+
+  try {
+    const report = await runBenchmark({
+      ...options,
+      context: proof.context,
+    });
+    const serialized = JSON.stringify(report, null, 2);
+
+    if (options.out) {
+      fs.writeFileSync(path.resolve(options.out), serialized);
+    }
+
+    if (options.json) {
+      process.stdout.write(`${serialized}\n`);
+    } else {
+      process.stdout.write(`${renderTable(report)}\n`);
+    }
+
+    return report.summary.status === "pass" ? 0 : 1;
+  } finally {
+    await proof.dispose();
+  }
+}
+
+function parseArgs(argv) {
+  const options = {
+    count: 10,
+    seed: 1,
+    tier: "proven",
+    includeCff: false,
+    bound: 1_048_576,
+    json: false,
+    out: null,
+    help: false,
+  };
+
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+
+    switch (argument) {
+      case "--count": {
+        options.count = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--seed": {
+        options.seed = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--tier": {
+        options.tier = argv[++index];
+        break;
+      }
+
+      case "--cff": {
+        options.includeCff = true;
+        break;
+      }
+
+      case "--bound": {
+        options.bound = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--json": {
+        options.json = true;
+        break;
+      }
+
+      case "--out": {
+        options.out = argv[++index];
+        break;
+      }
+
+      case "-h":
+      case "--help": {
+        options.help = true;
+        break;
+      }
+
+      default: {
+        throw new Error(`unknown argument: ${argument}`);
+      }
+    }
+  }
+
+  if (options.tier !== "proven" && options.tier !== "tested") {
+    throw new Error("--tier must be proven or tested");
+  }
+
+  return options;
+}
+
+function positiveInteger(value, option) {
+  const number = Number(value);
+
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  return number;
+}
+
+function renderTable(report) {
+  const header = [
+    "id".padEnd(28),
+    "kind".padEnd(10),
+    "canonical".padStart(10),
+    "raw".padStart(6),
+    "oracle".padStart(8),
+    "certs".padStart(10),
+  ].join(" ");
+
+  const rows = report.cases.map((entry) => {
+    const canonical =
+      entry.kind === "expression"
+        ? entry.canonicalExact
+          ? "exact"
+          : "differ"
+        : "-";
+    const raw = entry.rawExact ? "exact" : "differ";
+    const oracle =
+      entry.obfuscationOracle && entry.reconstructionOracle
+        ? "match"
+        : "mismatch";
+    const certs = `${entry.certificatesVerified}/${entry.certificates}`;
+
+    return [
+      entry.id.padEnd(28),
+      entry.kind.padEnd(10),
+      canonical.padStart(10),
+      raw.padStart(6),
+      oracle.padStart(8),
+      certs.padStart(10),
+    ].join(" ");
+  });
+
+  const { summary } = report;
+  const footer = [
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases})`,
+    `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
+    `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
+    `certificates ${summary.certificatesVerified}/${summary.certificates}`,
+    `status ${summary.status.toUpperCase()}`,
+  ].join(" · ");
+
+  return [header, ...rows, "", footer].join("\n");
+}
+
+const entry = process.argv[1];
+
+if (entry && import.meta.url === pathToFileURL(path.resolve(entry)).href) {
+  main(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error) => {
+      process.stderr.write(`${error?.stack ?? error}\n`);
+      process.exitCode = 2;
+    });
+}

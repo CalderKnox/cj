@@ -30,6 +30,8 @@
     "engine:verify": "node tests/engine/report.js",
     "vv:baseline": "node tests/vv/cli.js detect --update-baseline",
     "vv:json": "node tests/vv/cli.js all --json",
+    "vv:score": "node tests/vv/scoreboard.js",
+    "reconstruct:bench": "node tests/reconstruction/cli.js",
     "check": "ultracite check",
     "fix": "ultracite fix"
   },

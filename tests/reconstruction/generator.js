@@ -1,0 +1,717 @@
+import * as t from "@babel/types";
+
+import { sha256, stableStringify } from "../vv/harness/stable.js";
+import {
+  CORE_SUBSET,
+  normalizeExpression,
+  numberNode,
+  toSource,
+} from "./expression-core.js";
+
+/**
+ * 成对语料生成器（ground truth）。
+ *
+ * 每个 case 是 `(original, obfuscated, config)` 三元组：
+ * - `original` 是已知的、语义正确的源表达式/程序；
+ * - `obfuscated` 由**确定性、语义保持**的变换生成；
+ * - `config` 记录 seed、变换序列、变量界与证明层，附 provenance hash。
+ *
+ * 因为 original 是已知的，重建质量可以用“与 original 的 AST 距离”衡量，
+ * 而不是用残留代理指标。外部混淆器（javascript-obfuscator 等）通过
+ * `EXTERNAL_OBFUSCATORS` 清单声明固定版本 / 配置 / 语料 hash，适配器可
+ * 后续接入；内置生成器保证离线、可复现。
+ */
+export const EXTERNAL_OBFUSCATORS = Object.freeze([
+  {
+    id: "javascript-obfuscator",
+    pinnedVersion: "4.1.1",
+    config: {
+      controlFlowFlattening: true,
+      deadCodeInjection: true,
+      stringArray: true,
+      selfDefending: false,
+    },
+  },
+  {
+    id: "obfuscator.io",
+    pinnedVersion: "2.19.0",
+    config: {
+      controlFlowFlattening: true,
+      stringArray: true,
+      rotateStringArray: true,
+      selfDefending: false,
+    },
+  },
+  {
+    id: "jsjiami",
+    pinnedVersion: "v7",
+    config: { stringArray: true, selfDefending: true },
+  },
+  {
+    id: "jsconfuser",
+    pinnedVersion: "1.0.0",
+    config: { stringArray: true, controlFlowFlattening: true },
+  },
+  {
+    id: "sojson",
+    pinnedVersion: "v7",
+    config: { stringArray: true, selfDefending: true },
+  },
+  {
+    id: "jsfuck",
+    pinnedVersion: "0.5.0",
+    config: { encoding: "jsfuck" },
+  },
+  {
+    id: "cff-generator",
+    pinnedVersion: "builtin-v0",
+    config: { dispatch: "while-switch", stateEncoding: "integer" },
+  },
+]);
+
+const VARIABLES = Object.freeze(["a", "b", "c"]);
+
+const PROVEN_BINARY = Object.freeze(["+", "-", "*"]);
+const TESTED_BINARY = Object.freeze([
+  "/",
+  "%",
+  "**",
+  "|",
+  "&",
+  "^",
+  "<<",
+  ">>",
+  ">>>",
+]);
+const COMPARISONS = Object.freeze(["===", "!==", "<", ">", "<=", ">="]);
+const LOGICAL = Object.freeze(["&&", "||"]);
+
+const PROVEN_RULES = Object.freeze([
+  "add-zero",
+  "mul-one",
+  "sub-zero",
+  "double-negative",
+  "sub-negative",
+  "opaque-conditional",
+  "dead-comparison",
+  "constant-encode",
+  "associate-add",
+]);
+
+const TESTED_RULES = Object.freeze(["scale-divide", "bitwise-mba"]);
+
+/** 生成一组确定性成对语料。 */
+export function generateCorpus(options = {}) {
+  const count = options.count ?? 20;
+  const seed = options.seed ?? 1;
+  const tier = options.tier ?? "proven";
+  const cases = [];
+
+  for (let index = 0; index < count; index++) {
+    cases.push(generateCase({ seed, index, tier }));
+  }
+
+  const corpusHash = sha256(
+    stableStringify(
+      cases.map((entry) => ({
+        id: entry.id,
+        originalHash: entry.provenance.originalHash,
+        obfuscatedHash: entry.provenance.obfuscatedHash,
+        configHash: entry.provenance.configHash,
+      }))
+    )
+  );
+
+  return { cases, corpusHash, seed, tier };
+}
+
+/** 生成单个表达式 case。 */
+export function generateCase({ seed, index, tier = "proven" }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const env = makeEnvironment(random);
+  const originalAst = generateIntExpression(random, VARIABLES, 3, tier);
+  const applied = [];
+  let obfuscatedAst = t.cloneNode(originalAst, true);
+
+  const allowed =
+    tier === "proven" ? PROVEN_RULES : [...PROVEN_RULES, ...TESTED_RULES];
+  const rounds = 1 + Math.floor(random() * 3);
+
+  for (let round = 0; round < rounds; round++) {
+    const rule = pick(random, allowed);
+
+    if (rule === "scale-divide" || rule === "bitwise-mba") {
+      continue;
+    }
+
+    const next = applyRule(random, obfuscatedAst, rule);
+
+    if (next) {
+      obfuscatedAst = next;
+      applied.push(rule);
+    }
+  }
+
+  const original = toSource(originalAst);
+  const obfuscated = toSource(obfuscatedAst);
+  const config = {
+    kind: "expression",
+    tier: caseTier(originalAst, applied, tier),
+    seed,
+    index,
+    env,
+    variables: [...VARIABLES],
+    obfuscations: applied,
+    subset: CORE_SUBSET.id,
+  };
+
+  return {
+    id: `expr-${tier}-${seed}-${index}`,
+    kind: "expression",
+    tier: config.tier,
+    env,
+    original,
+    obfuscated,
+    config,
+    originalAst,
+    obfuscatedAst,
+    originalNormalized: normalizeExpression(originalAst),
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
+/**
+ * CFF（控制流平坦化）case：Tier 2，只做差分验证。
+ *
+ * original 是顺序语句的 IIFE；obfuscated 把同一序列压进
+ * `while(true) switch(state)` 状态机。两者完成值相同。
+ */
+export function generateCffCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const env = makeEnvironment(random);
+  const add = intBetween(random, -20, 20);
+  const mul = intBetween(random, -5, 5);
+  const threshold = intBetween(random, -10, 10);
+
+  const original = `(function () {
+  var a = ${env.a};
+  var b = ${env.b};
+  a = a + ${add};
+  b = b * ${mul};
+  if (a < ${threshold}) { a = a + 1; } else { b = b + 1; }
+  return a * 1000 + b;
+})()`;
+
+  const obfuscated = `(function () {
+  var a = ${env.a};
+  var b = ${env.b};
+  var __state = 0;
+  while (true) {
+    switch (__state) {
+      case 0: a = a + ${add}; __state = 1; continue;
+      case 1: b = b * ${mul}; __state = 2; continue;
+      case 2:
+        if (a < ${threshold}) { a = a + 1; } else { b = b + 1; }
+        __state = 3;
+        continue;
+      case 3: return a * 1000 + b;
+    }
+  }
+})()`;
+
+  const config = {
+    kind: "cff",
+    tier: "tested",
+    seed,
+    index,
+    env,
+    obfuscations: ["control-flow-flattening"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `cff-${seed}-${index}`,
+    kind: "cff",
+    tier: "tested",
+    env,
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
+function provenanceOf(original, obfuscated, config) {
+  const configHash = sha256(stableStringify(config));
+
+  return {
+    originalHash: sha256(original),
+    obfuscatedHash: sha256(obfuscated),
+    configHash,
+  };
+}
+
+function caseTier(originalAst, applied, requested) {
+  if (requested === "tested") {
+    return "tested";
+  }
+
+  const usesTested =
+    containsTestedOperator(originalAst) ||
+    applied.some((rule) => TESTED_RULES.includes(rule));
+
+  return usesTested ? "tested" : "proven";
+}
+
+function containsTestedOperator(node) {
+  if (!node || typeof node !== "object") {
+    return false;
+  }
+
+  if (
+    node.type === "BinaryExpression" &&
+    TESTED_BINARY.includes(node.operator)
+  ) {
+    return true;
+  }
+
+  if (
+    node.type === "UnaryExpression" &&
+    (node.operator === "~" || node.operator === "typeof")
+  ) {
+    return true;
+  }
+
+  if (node.type === "LogicalExpression" && node.operator === "??") {
+    return true;
+  }
+
+  return childrenOf(node).some((child) => containsTestedOperator(child));
+}
+
+function childrenOf(node) {
+  switch (node.type) {
+    case "UnaryExpression": {
+      return [node.argument];
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      return [node.left, node.right];
+    }
+
+    case "ConditionalExpression": {
+      return [node.test, node.consequent, node.alternate];
+    }
+
+    case "SequenceExpression": {
+      return node.expressions;
+    }
+
+    case "ParenthesizedExpression": {
+      return [node.expression];
+    }
+
+    default: {
+      return [];
+    }
+  }
+}
+
+function makeEnvironment(random) {
+  return {
+    a: intBetween(random, -50, 50),
+    b: intBetween(random, -50, 50),
+    c: intBetween(random, -50, 50),
+  };
+}
+
+function generateIntExpression(random, variables, depth, tier) {
+  if (depth <= 0 || random() < 0.28) {
+    return terminal(random, variables, tier);
+  }
+
+  const kind = pick(random, [
+    "binary",
+    "binary",
+    "binary",
+    "unary",
+    "conditional",
+    "logical",
+    "sequence",
+  ]);
+
+  if (kind === "unary") {
+    const operator = random() < 0.5 ? "-" : "+";
+
+    return t.unaryExpression(
+      operator,
+      generateIntExpression(random, variables, depth - 1, tier)
+    );
+  }
+
+  if (kind === "conditional") {
+    return t.conditionalExpression(
+      generateBooleanExpression(random, variables, depth - 1, tier),
+      generateIntExpression(random, variables, depth - 1, tier),
+      generateIntExpression(random, variables, depth - 1, tier)
+    );
+  }
+
+  if (kind === "logical") {
+    return t.logicalExpression(
+      pick(random, LOGICAL),
+      generateIntExpression(random, variables, depth - 1, tier),
+      generateIntExpression(random, variables, depth - 1, tier)
+    );
+  }
+
+  if (kind === "sequence") {
+    return t.sequenceExpression([
+      generateIntExpression(random, variables, depth - 1, tier),
+      generateIntExpression(random, variables, depth - 1, tier),
+    ]);
+  }
+
+  const operators =
+    tier === "proven" ? PROVEN_BINARY : [...PROVEN_BINARY, ...TESTED_BINARY];
+
+  return t.binaryExpression(
+    pick(random, operators),
+    generateIntExpression(random, variables, depth - 1, tier),
+    generateIntExpression(random, variables, depth - 1, tier)
+  );
+}
+
+function generateBooleanExpression(random, variables, depth, tier) {
+  if (depth <= 0 || random() < 0.3) {
+    return t.binaryExpression(
+      pick(random, COMPARISONS),
+      generateIntExpression(random, variables, depth, tier),
+      generateIntExpression(random, variables, depth, tier)
+    );
+  }
+
+  const kind = pick(random, ["comparison", "comparison", "not", "logical"]);
+
+  if (kind === "not") {
+    return t.unaryExpression(
+      "!",
+      generateBooleanExpression(random, variables, depth - 1, tier)
+    );
+  }
+
+  if (kind === "logical") {
+    return t.logicalExpression(
+      pick(random, LOGICAL),
+      generateBooleanExpression(random, variables, depth - 1, tier),
+      generateBooleanExpression(random, variables, depth - 1, tier)
+    );
+  }
+
+  return t.binaryExpression(
+    pick(random, COMPARISONS),
+    generateIntExpression(random, variables, depth - 1, tier),
+    generateIntExpression(random, variables, depth - 1, tier)
+  );
+}
+
+function terminal(random, variables, tier) {
+  if (random() < 0.45) {
+    return t.identifier(pick(random, variables));
+  }
+
+  const magnitude =
+    tier === "proven" ? 10 ** (1 + Math.floor(random() * 4)) : 1000;
+
+  return numberNode(intBetween(random, -magnitude, magnitude));
+}
+
+function applyRule(random, root, rule) {
+  switch (rule) {
+    case "add-zero": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? withSide(random)
+            ? t.binaryExpression("+", node, t.numericLiteral(0))
+            : t.binaryExpression("+", t.numericLiteral(0), node)
+          : null
+      );
+    }
+
+    case "mul-one": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? t.binaryExpression("*", node, t.numericLiteral(1))
+          : null
+      );
+    }
+
+    case "sub-zero": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? t.binaryExpression("-", node, t.numericLiteral(0))
+          : null
+      );
+    }
+
+    case "double-negative": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? t.unaryExpression("-", t.unaryExpression("-", node))
+          : null
+      );
+    }
+
+    case "sub-negative": {
+      return replaceRandom(root, random, (node) => {
+        if (
+          node.type !== "BinaryExpression" ||
+          node.operator !== "+" ||
+          !isIntExpression(node.left) ||
+          !isIntExpression(node.right)
+        ) {
+          return null;
+        }
+
+        return t.binaryExpression(
+          "-",
+          node.left,
+          t.unaryExpression("-", node.right)
+        );
+      });
+    }
+
+    case "opaque-conditional": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? withSide(random)
+            ? t.conditionalExpression(
+                t.numericLiteral(1),
+                node,
+                numberNode(intBetween(random, -5, 5))
+              )
+            : t.conditionalExpression(
+                t.numericLiteral(0),
+                numberNode(intBetween(random, -5, 5)),
+                node
+              )
+          : null
+      );
+    }
+
+    case "dead-comparison": {
+      return replaceRandom(root, random, (node) =>
+        isIntExpression(node)
+          ? t.conditionalExpression(
+              t.binaryExpression(
+                "===",
+                t.numericLiteral(0),
+                t.numericLiteral(0)
+              ),
+              node,
+              numberNode(intBetween(random, -5, 5))
+            )
+          : null
+      );
+    }
+
+    case "constant-encode": {
+      return replaceRandom(root, random, (node) => {
+        if (node.type !== "NumericLiteral") {
+          return null;
+        }
+
+        const offset = intBetween(random, 1, 9);
+
+        return t.binaryExpression(
+          "-",
+          t.binaryExpression("+", node, numberNode(offset)),
+          numberNode(offset)
+        );
+      });
+    }
+
+    case "associate-add": {
+      return replaceRandom(root, random, (node) => {
+        if (
+          node.type !== "BinaryExpression" ||
+          node.operator !== "+" ||
+          node.left.type !== "BinaryExpression" ||
+          node.left.operator !== "+"
+        ) {
+          return null;
+        }
+
+        return t.binaryExpression(
+          "+",
+          node.left.left,
+          t.binaryExpression("+", node.left.right, node.right)
+        );
+      });
+    }
+
+    default: {
+      return null;
+    }
+  }
+}
+
+function withSide(random) {
+  return random() < 0.5;
+}
+
+function isIntExpression(node) {
+  if (!node) {
+    return false;
+  }
+
+  switch (node.type) {
+    case "NumericLiteral":
+    case "Identifier": {
+      return true;
+    }
+
+    case "UnaryExpression": {
+      return node.operator !== "!" && node.operator !== "typeof";
+    }
+
+    case "BinaryExpression": {
+      return !COMPARISONS.includes(node.operator);
+    }
+
+    case "LogicalExpression": {
+      return true;
+    }
+
+    case "ConditionalExpression": {
+      return (
+        isIntExpression(node.consequent) && isIntExpression(node.alternate)
+      );
+    }
+
+    case "SequenceExpression": {
+      return node.expressions.every((expression) =>
+        isIntExpression(expression)
+      );
+    }
+
+    case "ParenthesizedExpression": {
+      return isIntExpression(node.expression);
+    }
+
+    default: {
+      return false;
+    }
+  }
+}
+
+function replaceRandom(root, random, build) {
+  const candidates = [];
+
+  walkNodes(root, (node, parent, key, index) => {
+    if (build(node)) {
+      candidates.push({ node, parent, key, index });
+    }
+  });
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const target = pick(random, candidates);
+  const replacement = build(target.node);
+
+  if (!replacement) {
+    return null;
+  }
+
+  if (target.parent == null) {
+    return replacement;
+  }
+
+  if (target.index != null && Array.isArray(target.parent[target.key])) {
+    target.parent[target.key][target.index] = replacement;
+  } else {
+    target.parent[target.key] = replacement;
+  }
+
+  return root;
+}
+
+function walkNodes(node, visitor, parent = null, key = null, index = null) {
+  if (!node || typeof node !== "object") {
+    return;
+  }
+
+  visitor(node, parent, key, index);
+
+  for (const entry of childEntries(node)) {
+    walkNodes(entry.node, visitor, node, entry.key, entry.index ?? null);
+  }
+}
+
+export function childEntries(node) {
+  switch (node.type) {
+    case "UnaryExpression": {
+      return [{ key: "argument", node: node.argument }];
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      return [
+        { key: "left", node: node.left },
+        { key: "right", node: node.right },
+      ];
+    }
+
+    case "ConditionalExpression": {
+      return [
+        { key: "test", node: node.test },
+        { key: "consequent", node: node.consequent },
+        { key: "alternate", node: node.alternate },
+      ];
+    }
+
+    case "SequenceExpression": {
+      return node.expressions.map((expression, index) => ({
+        key: "expressions",
+        index,
+        node: expression,
+      }));
+    }
+
+    case "ParenthesizedExpression": {
+      return [{ key: "expression", node: node.expression }];
+    }
+
+    default: {
+      return [];
+    }
+  }
+}
+
+function pick(random, values) {
+  return values[Math.floor(random() * values.length)];
+}
+
+function intBetween(random, min, max) {
+  return min + Math.floor(random() * (max - min + 1));
+}
+
+function mixSeed(seed, index) {
+  return (seed + Math.imul(index + 1, 0x9e_37_79_b9)) >>> 0;
+}
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+
+  return function next() {
+    state = (state + 0x6d_2b_79_f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+
+    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}

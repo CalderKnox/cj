@@ -1,0 +1,141 @@
+# 重建逆向问题（Reconstruction as an Inverse Problem）
+
+本文件定义 `tests/reconstruction/` 的目标、可证明边界与证据格式。它回答的不是 “输出看起来更干净”，而是：
+
+> 已知原始程序 `P` 与混淆程序 `O(P)`，重建器能否恢复 `P` 的**证明规范形**，
+> 并用不依赖实现者的证据说明它做对了？
+
+## 1. 为什么不是“残留代理 + 1000×”
+
+在五个固定样本上优化残留计数或字节数会同时奖励两件事：真实能力，以及把
+残留检测器调松。它既不可证伪，也不能区分“恢复了结构”和“删掉了字节”。
+本基准把问题改成**成对语料上的逆问题**：
+
+- `original`：已知正确的源；
+- `obfuscated`：由确定性、语义保持的变换生成；
+- `config`：seed、变换序列、变量界、子集 id；
+- 证据：corpus / config / 两侧源码的 SHA-256。
+
+主指标是**对证明规范形的精确恢复率**，不是残留数。
+
+## 2. 子集：CJ-Core-Int-Pure v0
+
+`tests/reconstruction/expression-core.js` 定义了唯一的允许集合：
+
+| 维度 | 允许 | 禁止 |
+| --- | --- | --- |
+| 值 | 原始值（number / string / boolean / null / undefined） | 对象、数组、函数、Proxy |
+| 表达式 | 字面量、标识符、`! - + ~`、算术/位运算/比较/相等、`&& \|\| ??`、三元、逗号、括号 | 调用、成员、赋值、`this` / `arguments`、`eval` / `with`、async、模块、模板、正则 |
+| 环境 | 预先给定的原始值标识符；未定义读取抛 `ReferenceError` | TDZ、getter、Proxy、动态作用域 |
+
+`evaluateExpression()` 是该子集的**参考操作语义**：求值顺序、短路、真值转换、 ToNumber / ToInt32 / Uint32、宽松相等、完成值都由它定义。
+
+### 2.1 证明子集 vs 仅测试子集
+
+- **证明子集**：整数算术 `+ - *`、比较、`&& || !`、三元、逗号；不含 `/ % **`、位运算、字符串、`null`、`??`、`typeof`。 Z3 在“数学整数 + 给定变量界”下证明 `before = after`。
+- **仅测试子集**：其余允许节点。它们只通过 V8 / QuickJS / 参考语义的差分
+  验证，不产生“已证明”声明。
+- **显式边界**：Z3 证明不等同于 JS double 语义；同一 case 的 double 行为由
+  独立 oracle 覆盖。证书假设里写入 `integer-arithmetic` 与 `bound`，不隐藏
+  这个差距。
+
+## 3. 成对语料
+
+`tests/reconstruction/generator.js` 生成确定性语料：
+
+- 原始表达式由 seed 驱动，环境 `{a,b,c}` 固定；
+- 内置语义保持变换：
+  - `add-zero` / `mul-one` / `sub-zero`
+  - `double-negative` / `sub-negative`
+  - `opaque-conditional` / `dead-comparison`
+  - `constant-encode`（`n` → `(n+k)-k`）
+  - `associate-add`（右结合化；重建器规范化为左结合）
+- `generateCffCase()` 生成 `while(true) switch(state)` 控制流平坦化样本，
+  只做差分验证；
+- 外部混淆器（javascript-obfuscator / obfuscator.io / jsjiami v7 / jsconfuser / sojson / jsfuck）以 `EXTERNAL_OBFUSCATORS` 清单固定版本与配置；适配器
+  接入后必须把 config hash 写入 evidence。
+
+`corpusHash` 绑定每个 case 的 `id + originalHash + obfuscatedHash + configHash`；
+改变语料会改变 hash，不能静默复用旧证据。
+
+## 4. 指标
+
+`tests/reconstruction/fidelity.js`：
+
+| 指标                                  | 含义                                 |
+| ------------------------------------- | ------------------------------------ |
+| `exact`                               | 规范化 AST 完全相等                  |
+| `ast.distance` / `ast.recovery`       | 有序树编辑距离及其归一化恢复率       |
+| `tokens.distance` / `tokens.recovery` | 词法序列 Levenshtein                 |
+| `controlFlow.distance`                | 控制流节点计数距离（CFF 粗粒度代理） |
+| `residue`                             | scoreboard 的语义标记计数，仅作辅助  |
+
+基准的主指标：
+
+- `canonicalExactRate`：`reconstruct(original)` 与 `reconstruct(obfuscated)` 是否到达同一**证明规范形**。这是主指标，因为规范形每一步都有证书。
+- `rawExactRate`：重建结果是否连原始里的冗余也逐字恢复。次要指标；原始本身
+  可能包含可折叠的 `||`、逗号前缀等，不能作为唯一目标。
+- `oraclePassRate`：V8 / QuickJS / reference 三者一致。
+- `certificatePassRate`：所有证书都能被独立校验器重新证明。
+
+### 4.1 尚未完成的测量
+
+- **人工标注的残留 gold set**：当前 `residue` 是语义标记计数，尚未计算 precision / recall；在接入人工标注前，不得把残留数当作主指标。
+- **test262 / SpiderMonkey**：`EXTERNAL_CORPORA` 只声明它们为外部语料；
+  离线默认路径不伪造 conformance 结果。
+- **控制流程序的重建**：CFF case 只有 oracle 差分，没有 statement-level 证明规范形；`canonicalExact` 对 CFF 为 `null`，不参与主指标。
+
+## 5. 证明携带的重写
+
+`tests/reconstruction/certificate.js`：
+
+1. 规则只产生**候选**；
+2. `proveRewrite()` 对**整个表达式**做翻译验证：`Not(before = after)` 在 `bound` 内 UNSAT 才接受；
+3. 证书包含 `before/after` 源码、规范化树、假设、Z3 结果；
+4. `checkCertificate()` 独立重解析、重规范化、重证明；不信任重写器的内部树；
+5. `reconstructExpression()` 维护 `seen` 集合，禁止循环；每一步都重新证明。
+
+证书假设显式写为：
+
+```json
+{
+  "semantics": "integer-arithmetic",
+  "bound": 1048576,
+  "environment": "predefined-primitive-identifiers",
+  "purity": "no-calls-no-members-no-writes"
+}
+```
+
+## 6. 独立 oracle 与观测面
+
+`tests/reconstruction/oracle.js`：
+
+| oracle      | 引擎                      | 观测面                        |
+| ----------- | ------------------------- | ----------------------------- |
+| `node`      | Node 内置 V8（`node:vm`） | 完成值、异常、console、超时   |
+| `quickjs`   | quickjs-wasi（独立 VM）   | 返回原始值、异常、日志、截断  |
+| `reference` | CJ-Core 参考语义          | 原始值 / 异常（仅表达式子集） |
+
+表达式在 oracle 中会被**预置环境**包裹（`var a=...; (expr);`），避免两侧都因 `ReferenceError` 而“匹配”的假通过。`kind: "program"` 时 reference 显式标记 `skipped`，不把未覆盖当作通过。
+
+## 7. 运行
+
+```bash
+node tests/reconstruction/cli.js --count 10 --seed 7
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff
+node tests/reconstruction/cli.js --count 10 --seed 7 --json --out reconstruction.json
+pnpm vitest run tests/reconstruction/reconstruction.test.js
+```
+
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`。`status: "open"` 表示未达标，
+不是“部分正确”。
+
+## 8. 明确不保证
+
+- 证明只覆盖整数语义下的表达式子集；double 舍入、`-0`、`NaN` 由 oracle 覆盖，
+  不是 Z3 证明；
+- `rebuild` 仍不执行输入；本基准不改变 `rebuild` 的纯静态承诺；
+- CFF 只有差分验证，没有 statement-level 证书；
+- 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
+- 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
+  声明内。

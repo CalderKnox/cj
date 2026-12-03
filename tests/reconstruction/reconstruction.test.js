@@ -1,0 +1,252 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { runBenchmark, wilsonInterval } from "./benchmark.js";
+import {
+  checkCertificate,
+  createProofContext,
+  reconstructExpression,
+} from "./certificate.js";
+import {
+  collectVariables,
+  describeCoreValue,
+  evaluateExpression,
+  normalizeExpression,
+  parseCoreExpression,
+} from "./expression-core.js";
+import { measureReconstruction } from "./fidelity.js";
+import { generateCase, generateCorpus, generateCffCase } from "./generator.js";
+import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
+
+let proof;
+
+beforeAll(async () => {
+  proof = await createProofContext("cj-reconstruction-test");
+});
+
+afterAll(async () => {
+  await proof?.dispose();
+});
+
+describe("CJ-Core reference semantics", () => {
+  const env = { a: 7, b: -3, c: 2 };
+  const expressions = [
+    "a + b",
+    "a - b",
+    "a * b",
+    "a / b",
+    "a % b",
+    "a ** b",
+    "a | b",
+    "a & b",
+    "a ^ b",
+    "a << b",
+    "a >> b",
+    "a >>> b",
+    "~a",
+    "!a",
+    "a < b",
+    "a === b",
+    "a == b",
+    "a && b",
+    "a || b",
+    "a ? b : c",
+    "(a, b)",
+  ];
+
+  it("matches V8 and QuickJS for every primitive operator", async () => {
+    for (const code of expressions) {
+      const reference = describeCoreValue(
+        evaluateExpression(parseCoreExpression(code), env)
+      );
+      const node = runNodeOracle(code, { env, wrap: true });
+      const quickjs = await runQuickJSOracle(code, { env, wrap: true });
+
+      expect(node.ok).toBe(true);
+      expect(quickjs.ok).toBe(true);
+      expect(node.value).toBe(reference);
+      expect(quickjs.value).toBe(reference);
+    }
+  });
+
+  it("collects free variables deterministically", () => {
+    expect(collectVariables(parseCoreExpression("(b + a) * b"))).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+});
+
+describe("paired corpus generator", () => {
+  it("is deterministic for a fixed seed", () => {
+    const first = generateCorpus({ count: 5, seed: 42 });
+    const second = generateCorpus({ count: 5, seed: 42 });
+    const different = generateCorpus({ count: 5, seed: 43 });
+
+    expect(first.corpusHash).toBe(second.corpusHash);
+    expect(first.corpusHash).not.toBe(different.corpusHash);
+    expect(first.cases.map((entry) => entry.obfuscated)).toEqual(
+      second.cases.map((entry) => entry.obfuscated)
+    );
+  });
+
+  it("keeps obfuscated expressions semantically equivalent", async () => {
+    const corpus = generateCorpus({ count: 5, seed: 7 });
+
+    for (const testCase of corpus.cases) {
+      const oracle = await compareOracles(
+        testCase.original,
+        testCase.obfuscated,
+        { kind: "expression", env: testCase.env }
+      );
+
+      expect(oracle.ok).toBe(true);
+    }
+  });
+
+  it("keeps CFF programs semantically equivalent", async () => {
+    const testCase = generateCffCase({ seed: 7, index: 0 });
+    const oracle = await compareOracles(
+      testCase.original,
+      testCase.obfuscated,
+      { kind: "program" }
+    );
+
+    expect(oracle.ok).toBe(true);
+    expect(oracle.reference.status).toBe("skipped");
+  });
+});
+
+describe("proof-carrying reconstruction", () => {
+  it("recovers the proof normal form exactly", async () => {
+    const corpus = generateCorpus({ count: 10, seed: 7 });
+    let exact = 0;
+
+    for (const testCase of corpus.cases) {
+      const canonical = await reconstructExpression(testCase.original, {
+        context: proof.context,
+      });
+      const reconstructed = await reconstructExpression(testCase.obfuscated, {
+        context: proof.context,
+      });
+
+      expect(reconstructed.code).toBe(canonical.code);
+      exact += 1;
+    }
+
+    expect(exact).toBe(10);
+  });
+
+  it("verifies every emitted certificate independently", async () => {
+    const testCase = generateCase({ seed: 7, index: 0 });
+    const result = await reconstructExpression(testCase.obfuscated, {
+      context: proof.context,
+    });
+
+    expect(result.certificates.length).toBeGreaterThan(0);
+
+    for (const certificate of result.certificates) {
+      const check = await checkCertificate(certificate, {
+        context: proof.context,
+      });
+
+      expect(check.ok).toBe(true);
+    }
+  });
+
+  it("rejects a tampered certificate", async () => {
+    const testCase = generateCase({ seed: 7, index: 0 });
+    const result = await reconstructExpression(testCase.obfuscated, {
+      context: proof.context,
+    });
+    const certificate = structuredClone(result.certificates[0]);
+
+    certificate.after.source = "1 + 2";
+
+    const check = await checkCertificate(certificate, {
+      context: proof.context,
+    });
+
+    expect(check.ok).toBe(false);
+    expect(check.reason).toBe("after-normalized-mismatch");
+  });
+
+  it("rejects a certificate whose rewrite is not equivalent", async () => {
+    const before = "a + 1";
+    const after = "a + 2";
+    const certificate = {
+      schemaVersion: 1,
+      rule: "forged",
+      before: {
+        source: before,
+        normalized: normalizeExpression(parseCoreExpression(before)),
+      },
+      after: {
+        source: after,
+        normalized: normalizeExpression(parseCoreExpression(after)),
+      },
+      assumptions: {
+        semantics: "integer-arithmetic",
+        bound: 1_048_576,
+        environment: "predefined-primitive-identifiers",
+        purity: "no-calls-no-members-no-writes",
+      },
+      evidence: {
+        solver: "z3",
+        result: "unsat",
+        sort: "int",
+        variables: ["a"],
+      },
+    };
+
+    const check = await checkCertificate(certificate, {
+      context: proof.context,
+    });
+
+    expect(check.ok).toBe(false);
+    expect(check.reason).toBe("proof-failed");
+  });
+});
+
+describe("fidelity metric", () => {
+  it("reports exact recovery for identical expressions", () => {
+    const metrics = measureReconstruction("a + 1", "a + 1");
+
+    expect(metrics.exact).toBe(true);
+    expect(metrics.ast.distance).toBe(0);
+    expect(metrics.tokens.distance).toBe(0);
+  });
+
+  it("reports positive distance for a changed expression", () => {
+    const metrics = measureReconstruction("a + 1", "a + 2");
+
+    expect(metrics.exact).toBe(false);
+    expect(metrics.ast.distance).toBeGreaterThan(0);
+    expect(metrics.tokens.distance).toBeGreaterThan(0);
+    expect(metrics.ast.recovery).toBeLessThan(1);
+  });
+});
+
+describe("benchmark evidence", () => {
+  it("passes the canonical-exact, oracle and certificate thresholds", async () => {
+    const report = await runBenchmark({
+      count: 5,
+      seed: 7,
+      context: proof.context,
+    });
+
+    expect(report.summary.status).toBe("pass");
+    expect(report.summary.oraclePassRate).toBe(1);
+    expect(report.summary.certificatePassRate).toBe(1);
+    expect(report.summary.canonicalExactRate).toBe(1);
+    expect(report.corpusHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(report.configHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("computes a bounded Wilson interval", () => {
+    const interval = wilsonInterval(10, 10);
+
+    expect(interval.low).toBeLessThan(1);
+    expect(interval.high).toBe(1);
+    expect(interval.centre).toBeGreaterThan(0.8);
+  });
+});
