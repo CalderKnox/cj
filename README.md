@@ -290,11 +290,16 @@ pool.a         → 1
 pool["b"]      → "x"
 ```
 
-要求绑定没有被重新赋值，且**所有引用**都是可静态解析的成员读取。只要出现
-一次 `push`、元素赋值、`delete`、`Object.freeze`、把表传给其他函数等 “逃逸”行为，整个表就保持原样。声明本身不会被删除，因此副作用和全局
-绑定语义不变。
+要求绑定没有被重新赋值，且**所有引用**都是成员读取（动态键读取允许，但只跳过
+该引用）。只要出现一次成员写入、`delete`、把表传给其他函数等 “逃逸”行为，
+整张表就保持原样。声明本身不会被删除，因此副作用和全局绑定语义不变。
 
-读取还必须可证明发生在表初始化之后：`use(table[0]); var table = [...]` （读到 `undefined`）与 `use(pool.a); const pool = ...`（TDZ）都保持原样。
+读取还必须可证明发生在表初始化之后：`use(table[0]); var table = [...]` （读到 `undefined`）与 `use(pool.a); const pool = ...`（TDZ）都保持原样；
+不可证明的单个读取只跳过该引用，不影响同一张表其它已初始化位置的静态键折叠。
+但表内只要出现函数值、访问器 / 方法、spread 或动态键，整表的值就无法静态
+确定（其它引用可能通过读取 getter 或 `.call` / `?.()` 调用改写表），整表保持原样。
+顶层 `var` / 函数声明还是全局对象属性：若程序存在 `globalThis.table = ...`、 `Object.defineProperty(globalThis, "table", ...)` 或动态键全局写入，顶层表保持
+原样；程序出现直接 eval / `(0, eval)` / `Function` 构造器引用时整个 pass 保守跳过。
 嵌套函数里的读取只有在函数的所有引用都位于声明之后的兄弟语句时才还原。
 
 ### 4. 语法糖
@@ -334,6 +339,13 @@ a(), b && c(), d();  → a(); if (b) c(); d();
   的元素仍可安全语句化；
 - `??`：`document.all` 这类 IsHTMLDDA 对象满足 `x == null` 却不满足 `??` 的 IsNullOrUndefined，转换并不等价；
 - 拆分逗号表达式时首元素是 directive prologue 位置的字符串字面量。
+
+### 5.1 未使用 catch 绑定删除
+
+`try {...} catch (e) {...}` 中的 `e` 若零引用、零写入（嵌套闭包捕获也计为
+引用），改为 ES2019 的 `catch {...}`。catch 绑定创建本身没有可观察副作用；
+解构参数、直接 `eval` / `with`，以及 catch 体内同名 `var` / function 声明
+（sloppy 模式的 Annex B 初始化会把值写入外层同名绑定）都保持原样。删除后同时消除 `no-unused-vars` 诊断，改善最严格 lint 结果。
 
 ### 6. directive 保护
 
@@ -420,7 +432,8 @@ function f() {
 
 ## 受限函数内联（第 1 阶段）
 
-只处理**单一 return 表达式的纯函数**，并且所有实参都是常量：
+只处理**单一 return 表达式的纯函数**，并且实参可内联；同时支持只读常量池上的
+纯方法调用（`pool.f(...)`）：
 
 ```js
 function d(i) {
@@ -428,15 +441,20 @@ function d(i) {
 }
 var table = ["a", "b", "c"];
 var x = d(0x12); // → var x = "c";
+
+const pool = { lt: (a, b) => a < b };
+for (let i = 0; i < 3; i++) use(pool.lt(i, 2)); // → use(i < 2)
 ```
 
-内联后必须能化简成字面量或常量表读取结果，否则放弃，不留下半成品。
-安全约束：
+内联后必须能化简成字面量或常量表读取结果；纯算术体（参数 / 已初始化标识符）
+即使无法进一步化简也会安全替换，其他情况不留下半成品。安全约束：
 
-- 函数绑定未被重新赋值，且初始化顺序可证明（避免把 `f(); const f = ...` 的 TDZ 错误折叠掉）；
-- 实参全部是常量（有副作用 / 非常量的实参直接跳过）；
+- 函数绑定 / 常量池绑定未被重新赋值，且初始化顺序可证明（含 for 头部声明与多声明符顺序）；
+- 实参全部是常量；或返回表达式是只对参数 / 字面量做运算的纯算术体，且实参是
+  已初始化绑定标识符或字面量（读取无副作用、不会抛错）；
+- 常量池必须只读：所有引用都是成员读取，写入 / 逃逸 / getter 目标 / spread 直接跳过；
 - return 表达式不含调用、赋值、`this`、`arguments`、嵌套函数、eval、with；
-- 自由引用在调用点解析到同一 Binding（防捕获），外部绑定必须 constant；
+- 自由引用在调用点解析到同一 Binding（防捕获，包含裸 `return x` 的根节点检查），外部绑定必须 constant；
 - 递归、默认参数、rest 参数、实参个数不匹配都跳过。
 
 ## QuickJS 沙箱执行（第 2 阶段）
@@ -486,8 +504,12 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
   各执行一次，只有结果 `Object.is` 一致才替换。任一失败 / 超时 / 非原始值 / 不一致都保持原样。重放受独立的源码长度（256 KiB）、执行次数与字节预算约束；
   前导只接受 IIFE、简单赋值与 `if (<identifier>) <simple assign>`，任何未知
   顶层副作用、全局写入、`console` / `Date` / `Math.random` 都会拒绝；
-  调用点必须至多执行一次（位于循环 / 条件 / try / 逻辑短路内时整体放弃），
-  因为重放只执行一次调用；
+  调用点必须至多执行一次；唯一例外是调用点位于循环内：要求实参恒定、每一层
+  包含该调用的循环区域（调用自身子树除外）不写任何依赖或全局、且循环内除
+  被解码调用外没有其它调用 / new / tagged template / import，重放源连续调用
+  多次并要求 `Object.is` 全部一致。条件 / try / 逻辑短路内的调用仍整体放弃；
+  循环折叠仍要求锚点是 Program 顶层语句（通常是只被调用一次的函数）；
+  直接在 Program 顶层 `for` / `while` 内的调用没有锚点，保持原样；
   锚点除直接调用链外，还接受：本地 helper 只把回调参数直接调用一次、 IIFE 实参、以及本地未逃逸对象字面量上的静态键函数（`.call` / `.apply` / 动态键 / 逃逸 / 条件或多重调用一律放弃）；
   依赖可以来自调用点所在函数的局部作用域（如包装器 + 局部常量池），但必须
   能证明声明先于调用点（同一语句声明内则按 declarator 从左到右求值）；
@@ -857,6 +879,7 @@ src/
         directive.js                              # directive 安全保护
         pure-statements.js                        # 函数体内纯语句删除
         dead-branches.js                          # 常量死分支折叠
+        drop-unused-catch-binding.js              # 未使用 catch 参数删除
   engine/
     index.js                                    # 运行时公共入口
     sandbox.js                                  # 隔离引擎 + 补环境
@@ -873,6 +896,7 @@ src/
     babel.js                                    # transform / generate 封装
     fs.js                                       # 文件读取 / 写入封装
     globals.js                                  # 全局污染 / 直接 eval / with 检测
+    globals-dynamic-code.js                     # Function / 间接 eval / 全局对象成员写入检测
     output-lint.js                              # clean 输出的差分 oxlint 门禁
     quickjs-wasi.js                             # quickjs-wasi WASM 加载 / VM 封装
     scope.js                                    # Babel Scope / Binding 工具

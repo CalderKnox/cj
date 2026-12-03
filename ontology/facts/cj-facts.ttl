@@ -95,7 +95,7 @@ cj:utilsModule a cj:UtilsModule ;
     cj:sourceFile "src/utils/index.js" ;
     cj:modulePath "src/utils" ;
     cj:dependsOn cj:transformerModule ;
-    cj:hasComponent cj:deobfuscateComponent , cj:globalsComponent , cj:outputLintComponent ;
+    cj:hasComponent cj:deobfuscateComponent , cj:globalsComponent , cj:globalsDynamicCodeComponent , cj:outputLintComponent ;
     cj:documentedIn cj:srcReadmeDoc .
 
 cj:engineModule a cj:EngineModule ;
@@ -152,7 +152,7 @@ cj:transformerModule a cj:TransformerModule ;
     cj:implementsTransform cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:resolveLiteralTablesPass ,
         cj:inlineSimpleFunctionsPass , cj:restoreSwitchDispatchersPass ,
-        cj:protectDirectivesPass ;
+        cj:protectDirectivesPass , cj:dropUnusedCatchBindingPass ;
     cj:documentedIn cj:readmeDoc , cj:srcReadmeDoc .
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
@@ -176,6 +176,11 @@ cj:globalsComponent a cj:Component ;
     rdfs:label "utils/globals.js"@en ;
     rdfs:comment "全局污染、原型别名、通配污染、直接 eval 与 with 检测。"@zh ;
     cj:sourceFile "src/utils/globals.js" .
+
+cj:globalsDynamicCodeComponent a cj:Component ;
+    rdfs:label "utils/globals-dynamic-code.js"@en ;
+    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键。"@zh ;
+    cj:sourceFile "src/utils/globals-dynamic-code.js" .
 
 cj:outputLintComponent a cj:Component ;
     rdfs:label "utils/output-lint.js"@en ;
@@ -317,10 +322,10 @@ cj:constantArrayComponent a cj:Component ;
 
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
-    rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值与结构删除。"@zh ;
+    rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值、结构删除与未使用 catch 绑定删除。"@zh ;
     cj:sourceFile "src/restore/transformer/statement/index.js" ;
     cj:hasComponent cj:protectDirectivesPass , cj:pureStatementsPass ,
-        cj:deadBranchesPass .
+        cj:deadBranchesPass , cj:dropUnusedCatchBindingPass .
 
 cj:declarationCategory a cj:Component ;
     rdfs:label "transformer/declaration"@en ;
@@ -384,6 +389,14 @@ cj:unreferencedBindingPureInitGuard a cj:Guard ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
 
+cj:unusedCatchBindingGuard a cj:Guard ;
+    rdfs:label "unused-catch-binding"@en ;
+    rdfs:comment "catch 参数是简单标识符、零引用 / 零写入（含嵌套闭包捕获），catch 体内无同名 var / function 声明（Annex B 初始化会写入外层同名绑定），且程序无直接 eval / with。"@zh ;
+    cj:sourceFile "src/restore/transformer/statement/drop-unused-catch-binding.js" ;
+    cj:guardCode "unused-catch-binding" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane , cj:rebuildLane .
+
 cj:decoderDependencyClosureGuard a cj:Guard ;
     rdfs:label "decoder-dependency-closure"@en ;
     rdfs:comment "沙箱解码依赖闭包：仅 Program 顶层、从未重赋值、声明先于调用点、无全局别名写入的纯 helper 与只读字面量表；写入闭包绑定或表被 mutation / 逃逸即拒绝。"@zh ;
@@ -402,7 +415,7 @@ cj:checksumArrayDispatchGuard a cj:Guard ;
 
 cj:deterministicPreludeReplayGuard a cj:Guard ;
     rdfs:label "deterministic-prelude-replay"@en ;
-    rdfs:comment "前导重放：锚点唯一且无条件执行；每条调用边至多执行一次（不在循环 / 条件 / try / 逻辑短路内）；锚点支持直接调用、回调 helper、IIFE 实参与本地未逃逸对象静态键；前导只含 IIFE / 简单赋值 / 简单 if；依赖声明先于调用点（同一多声明符按从左到右求值）；禁用未知全局与 eval / with；双 VM 结果 Object.is 一致；预算内。"@zh ;
+    rdfs:comment "前导重放：锚点唯一且无条件执行；每条调用边至多执行一次，唯一例外是初始调用点位于循环内——要求实参恒定、每一层循环区域（调用自身子树除外）不写任何依赖 / 全局、循环内除被解码调用外没有其它调用 / new / tagged template / import，且重放源连续调用多次结果 Object.is 全部一致；循环内调用仍要求锚点是 Program 顶层语句，顶层循环内的调用不重放；锚点支持直接调用、回调 helper、IIFE 实参与本地未逃逸对象静态键；前导只含 IIFE / 简单赋值 / 简单 if；依赖声明先于调用点（同一多声明符按从左到右求值）；禁用未知全局与 eval / with；双 VM 结果 Object.is 一致；预算内。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/decoder-prelude.js" ;
     cj:guardCode "deterministic-prelude-replay" ;
     cj:documentedIn cj:readmeDoc ;
@@ -456,12 +469,13 @@ cj:foldHybridConstantsPass a cj:TransformPass ;
 
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
-    rdfs:comment "还原字符串数组 / 对象常量池的直接成员读取；读取必须可证明发生在表初始化之后（TDZ / var undefined 保持原样）。"@zh ;
+    rdfs:comment "字面量查表还原：绑定未被重新赋值、所有引用都是成员读取；表必须是整表常量数据（函数值 / 访问器 / spread / 动态键整表拒绝）；顶层 var / 函数声明被全局对象成员写（含动态键通配）命中时跳过；存在直接 / 间接 eval、Function 构造器引用或 with 时整个 pass 跳过。"@zh ;
+    rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后。"@zh ;
     cj:sourceFile "src/restore/transformer/reference/literal-tables.js" .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;
-    rdfs:comment "单 return 纯函数 + 常量实参的受限内联。"@zh ;
+    rdfs:comment "单 return 纯函数 + 常量实参的受限内联；也支持只读常量池上的纯方法（算术体可接受已初始化标识符实参）。"@zh ;
     cj:sourceFile "src/restore/transformer/inline/function-inlining.js" .
 
 cj:restoreSwitchDispatchersPass a cj:TransformPass ;
@@ -476,6 +490,14 @@ cj:protectDirectivesPass a cj:TransformPass ;
     rdfs:comment "directive prologue 安全保护；在 buildPlugins 中必须最后执行。"@zh ;
     cj:sourceFile "src/restore/transformer/statement/directive.js" ;
     cj:documentedIn cj:readmeDoc .
+
+cj:dropUnusedCatchBindingPass a cj:TransformPass ;
+    rdfs:label "dropUnusedCatchBinding"@en ;
+    rdfs:comment "删除零引用 / 零写入的简单 catch 参数（ES2019 optional catch binding）；catch 体内同名 var / function 声明、直接 eval / with 时保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/statement/drop-unused-catch-binding.js" ;
+    cj:hasGuard cj:unusedCatchBindingGuard ;
+    cj:hasEffectCategory cj:effectNone ;
+    cj:refusesOn "used-binding, written-binding, destructured-parameter, catch-body-redeclaration, direct-eval, with-statement" .
 
 cj:mergeDeclarationPass a cj:TransformPass ;
     rdfs:label "mergeDeclarationAndAssignment"@en ;
