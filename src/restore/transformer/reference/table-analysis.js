@@ -88,6 +88,9 @@ export function analyzeSafeLiteralTable(declaratorPath) {
   return {
     init,
     resolve(key) {
+      // 虽然表声明保留、只替换读取点，但表内只要存在 accessor / 方法 /
+      // 函数值 / spread / 动态键，别的引用就可能通过读取 getter 或
+      // `.call` / `?.()` 调用而改写表，因此仍要求整表是常量数据。
       return t.isArrayExpression(init)
         ? resolveArrayLiteralProperty(init, key)
         : resolveObjectLiteralProperty(init, key);

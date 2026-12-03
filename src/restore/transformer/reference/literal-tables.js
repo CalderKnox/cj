@@ -1,5 +1,10 @@
 import * as t from "@babel/types";
 
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
+} from "../../../utils/globals.js";
 import { functionBindingOf } from "../../../utils/scope.js";
 import { getStaticPropertyKey } from "../expression/literal-lookup.js";
 import {
@@ -25,11 +30,22 @@ export function resolveLiteralTables() {
     visitor: {
       Program: {
         exit(programPath) {
+          const taint = collectGlobalTaint(programPath);
+
+          // 直接 / 间接 eval、Function 构造器或 with 都可以按名改写绑定，
+          // 整趟跳过（hasDynamicCode 覆盖未绑定的 eval / Function 参考）。
+          if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+            return;
+          }
+
+          const guard = {
+            memberWrites: collectGlobalMemberWrites(programPath),
+          };
           const candidates = [];
 
           programPath.traverse({
             VariableDeclarator(declaratorPath) {
-              const candidate = analyze(declaratorPath);
+              const candidate = analyze(declaratorPath, guard);
 
               if (candidate) {
                 candidates.push(candidate);
@@ -46,7 +62,7 @@ export function resolveLiteralTables() {
   };
 }
 
-function analyze(declaratorPath) {
+function analyze(declaratorPath, guard) {
   const declarator = declaratorPath.node;
 
   if (!t.isIdentifier(declarator.id)) {
@@ -62,6 +78,11 @@ function analyze(declaratorPath) {
   const table = analyzeSafeLiteralTable(declaratorPath);
 
   if (!table) {
+    return null;
+  }
+
+  // 顶层绑定可能被 globalThis.X 写入、间接 eval 或 Function 构造器改写。
+  if (hasGlobalMutationRisk(binding, guard)) {
     return null;
   }
 
@@ -86,30 +107,34 @@ function analyze(declaratorPath) {
 
     // 读取必须可证明发生在表初始化之后：`read(); const T = [...]` 里的
     // `T.x` 会抛 TDZ（或读到 var 的 undefined），不能折成表里的值。
+    // 该引用不可证明时只跳过它；同一张表的其它静态键读取仍然安全。
     if (!isInitializedBeforeRead(binding, memberPath)) {
-      return null;
+      continue;
     }
 
+    // 动态键读取不参与折叠，但也不影响其它静态键读取（表本身仍只读）。
     const key = getStaticPropertyKey(memberPath.node);
 
     if (key == null) {
-      return null;
+      continue;
     }
 
+    // 整表含函数值 / 嵌套对象 / 访问器 / spread / 动态键时，所有键都无法
+    // 字面量化（整表保持原样）；动态键、缺失键、未初始化读取只跳过当前引用。
     const replacement = table.resolve(key);
 
     if (!replacement) {
-      return null;
+      continue;
     }
 
     if (!canReplaceWithStringLiteral(memberPath, replacement)) {
-      return null;
+      continue;
     }
 
     replacements.push({ memberPath, replacement });
   }
 
-  return replacements;
+  return replacements.length > 0 ? replacements : null;
 }
 
 function apply(replacements) {
@@ -120,6 +145,34 @@ function apply(replacements) {
 
     memberPath.replaceWith(replacement);
   }
+}
+
+/**
+ * 顶层绑定是否可能被全局对象成员写改写。
+ *
+ * 脚本顶层的 `var` / 函数声明是全局对象属性，`globalThis.name = ...`、
+ * `Object.defineProperty(globalThis, "name", ...)` 或动态键写入都会直接
+ * 改掉它；函数局部表与模块绑定不受影响。间接 eval / Function 构造器已由
+ * `collectGlobalTaint().hasDirectEval` 统一关闭本 pass。
+ */
+function hasGlobalMutationRisk(binding, guard) {
+  const scopePath = binding?.scope?.path;
+
+  if (!scopePath?.isProgram?.() || scopePath.node.sourceType === "module") {
+    return false;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return false;
+  }
+
+  const name = binding.identifier?.name;
+
+  return Boolean(
+    name &&
+    (guard.memberWrites.has(name) ||
+      guard.memberWrites.has(GLOBAL_MEMBER_WILDCARD))
+  );
 }
 
 /**

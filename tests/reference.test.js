@@ -1,5 +1,6 @@
 import vm from "node:vm";
 
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
@@ -15,6 +16,14 @@ function transform(code) {
 function execute(code) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+  } catch (error) {
+    return { ok: false, error: error.name };
+  }
+}
+
+function executeWith(code, context) {
+  try {
+    return { ok: true, value: vm.runInNewContext(code, context) };
   } catch (error) {
     return { ok: false, error: error.name };
   }
@@ -165,5 +174,330 @@ describe("object constant pool resolution", () => {
 
     const object = "var first = pool.a; const pool = { a: 1 };";
     expect(transform(object)).toBe(object);
+  });
+});
+
+describe("literal tables: per-reference resolution", () => {
+  it("folds static keys even when other references use dynamic keys", () => {
+    const output = transform(
+      "const pool = { a: 1, b: 2 }; use(pool[key], pool.a, pool.b);"
+    );
+
+    expect(output).toContain("pool[key]");
+    expect(output).toContain("use(pool[key], 1, 2)");
+  });
+
+  it("does not fold tables containing function-valued properties", () => {
+    const code =
+      "const pool = { f: function () { return 1; }, a: 2 }; use(pool.f, pool.a);";
+    expect(transform(code)).toBe(code);
+  });
+
+  it("does not fold arrays with non-constant sibling elements", () => {
+    for (const code of [
+      'var table = [start(), "b"]; use(table[1]);',
+      "var table = [start()]; use(table.length);",
+    ]) {
+      expect(transform(code)).toBe(code);
+    }
+  });
+
+  it("skips reads that are not provably initialized", () => {
+    const output = transform(
+      "var first = pool.a; var pool = { a: 1 }; var second = pool.a;"
+    );
+
+    expect(output).toContain("first = pool.a");
+    expect(output).toContain("second = 1");
+  });
+
+  it("still refuses escaped or mutated tables entirely", () => {
+    for (const code of [
+      "const pool = { a: 1 }; use(pool); use(pool.a);",
+      "const pool = { a: 1 }; pool[key] = 2; use(pool.a);",
+    ]) {
+      expect(transform(code)).toBe(code);
+    }
+  });
+
+  it("does not fold tables containing methods or accessors", () => {
+    for (const code of [
+      "const pool = { f() { return 1; }, a: 2 }; use(pool.f, pool.a);",
+      "const pool = { get a() { return 1; } }; use(pool.a);",
+      "const pool = { a: 1, get a() { return 2; } }; use(pool.a);",
+    ]) {
+      expect(transform(code)).toBe(code);
+    }
+  });
+
+  it("does not fold tables with spread or dynamic keys", () => {
+    for (const code of [
+      "const pool = { a: 1, ...{}, a: 2 }; use(pool.a);",
+      "const pool = { [key]: 1, a: 2 }; use(pool.a);",
+      "const pool = { a: 1, ...rest }; use(pool.a);",
+      "const pool = { a: 1, [key]: 2 }; use(pool.a);",
+    ]) {
+      expect(transform(code)).toBe(code);
+    }
+  });
+
+  it("does not fold object tables with a __proto__ definition", () => {
+    const code = "const pool = { __proto__: null, a: 1 }; use(pool.a);";
+    expect(transform(code)).toBe(code);
+  });
+
+  it("does not resolve reads that precede the declaration in a for header", () => {
+    for (const declaration of ["var", "let"]) {
+      const code = `(function () {
+        try {
+          for (${declaration} first = table[0], table = ["a"];;) { break; }
+        } catch (error) {
+          return error.name;
+        }
+        return typeof first;
+      })()`;
+
+      const output = deobfuscate(code);
+
+      expect(normalize(output)).toContain("table[0]");
+      expect(execute(output)).toEqual(execute(code));
+    }
+  });
+});
+
+describe("literal tables: mutation and prototype hazards", () => {
+  it("keeps reads when a sibling getter can mutate the table", () => {
+    const code = `(function () {
+      const pool = { a: 1, get b() { this.a = 2; return 2; } };
+      const x = pool.b;
+      return [x, pool.a].join(",");
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("pool.a");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("keeps reads when a non-null prototype can supply accessors", () => {
+    const code = `(function () {
+      const src = { get b() { this.a = 2; return 2; } };
+      const pool = { __proto__: src, a: 1 };
+      const x = pool.b;
+      return [x, pool.a].join(",");
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("pool.a");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not treat object methods as array read-only methods", () => {
+    const code = `(function () {
+      const pool = { a: 1, slice() { this.a = 2; return 0; } };
+      pool.slice();
+      return pool.a;
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("pool.a");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not fold through optional calls", () => {
+    const code = `(function () {
+      const pool = { a: 1, m() { this.a = 2; } };
+      pool.m?.();
+      return pool.a;
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("pool.a");
+    expect(execute(output)).toEqual(execute(code));
+  });
+});
+
+describe("literal tables: global-scope mutation hazards", () => {
+  it("does not fold top-level tables writable through the global object", () => {
+    const code =
+      'var table = ["a"]; globalThis.table = ["b"]; var out = table[0]; out;';
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("table[0]");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not fold top-level tables reachable from indirect eval", () => {
+    const inner = 'table = ["b"];';
+    const code = `let table = ["a"]; (0, eval)(${JSON.stringify(inner)}); var out = table[0]; out;`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("table[0]");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("does not fold top-level tables reachable from the Function constructor", () => {
+    const inner = 'table = ["b"];';
+    const code = `var table = ["a"]; new Function(${JSON.stringify(inner)})(); var out = table[0]; out;`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("table[0]");
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("skips table folding entirely when global code execution exists", () => {
+    // eval / Function 构造器会按名改写任意作用域绑定，沿用 collectGlobalTaint
+    // 的保守策略：整个 pass 跳过，函数局部表也不折叠。
+    const code = `function f() { const table = ["a"]; return table[0]; } var out = f(); new Function("return 1")(); out;`;
+
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("table[0]");
+    expect(execute(output)).toEqual(execute(code));
+  });
+});
+
+describe("literal-table resolution properties", () => {
+  const OBJECT_KEYS = ["alpha", "beta", "gamma", "delta"];
+
+  const objectRow = fc.record({
+    key: fc.constantFrom(...OBJECT_KEYS),
+    value: fc.oneof(
+      fc.integer({ min: -9, max: 9 }),
+      fc.constantFrom("v0", "v1", "word")
+    ),
+  });
+
+  const objectTable = fc.uniqueArray(objectRow, {
+    maxLength: OBJECT_KEYS.length,
+    selector: (row) => row.key,
+  });
+
+  const objectRead = fc.record({
+    bracket: fc.boolean(),
+    key: fc.constantFrom(...OBJECT_KEYS, "idx", "missing"),
+  });
+
+  function renderObjectRead({ bracket, key }) {
+    if (key === "idx") {
+      return "pool[idx]";
+    }
+
+    return bracket ? `pool[${JSON.stringify(key)}]` : `pool.${key}`;
+  }
+
+  it("folds only static present keys in constant object tables", () => {
+    fc.assert(
+      fc.property(
+        objectTable,
+        fc.array(objectRead, { maxLength: 5, minLength: 1 }),
+        (rows, reads) => {
+          const entries = rows
+            .map(({ key, value }) => `${key}: ${JSON.stringify(value)}`)
+            .join(", ");
+          const observed = reads.map(renderObjectRead).join(", ");
+          const code = `(function () {
+            const pool = { ${entries} };
+            return [${observed}].join("|");
+          })()`;
+
+          const output = deobfuscate(code);
+          const normalized = normalize(output);
+          const context = { idx: 1 };
+
+          expect(executeWith(output, context)).toEqual(
+            executeWith(code, context)
+          );
+
+          const present = new Set(rows.map((row) => row.key));
+
+          for (const read of reads) {
+            if (present.has(read.key)) {
+              // 证明可初始化 + 静态键 + 原始值：该引用必须折叠。
+              expect(normalized).not.toContain(`pool.${read.key}`);
+              expect(normalized).not.toContain(
+                `pool[${JSON.stringify(read.key)}]`
+              );
+            } else if (read.key === "idx") {
+              // 动态键：只跳过该引用，原样保留。
+              expect(normalized).toContain("pool[idx]");
+            } else {
+              // 缺失键：只跳过该引用，读取点仍然存在
+              //（字符串键可能被规范化为点访问形式）。
+              const forms = [
+                `pool.${read.key}`,
+                `pool[${JSON.stringify(read.key)}]`,
+              ];
+
+              expect(forms.some((form) => normalized.includes(form))).toBe(
+                true
+              );
+            }
+          }
+        }
+      ),
+      { numRuns: 40, seed: 0x7ab1e }
+    );
+  });
+
+  const arrayElement = fc.oneof(
+    fc.integer({ min: -9, max: 9 }),
+    fc.constantFrom("alpha", "beta")
+  );
+
+  const arrayRead = fc.oneof(
+    fc.integer({ min: 0, max: 5 }),
+    fc.constant("idx")
+  );
+
+  it("folds only in-bounds array reads across random tables", () => {
+    fc.assert(
+      fc.property(
+        fc.array(arrayElement, { maxLength: 4, minLength: 1 }),
+        fc.array(arrayRead, { maxLength: 5, minLength: 1 }),
+        (elements, reads) => {
+          const table = `[${elements
+            .map((value) => JSON.stringify(value))
+            .join(", ")}]`;
+          const observed = reads.map((read) => `table[${read}]`).join(", ");
+          const code = `(function () {
+            const table = ${table};
+            return [${observed}].join("|");
+          })()`;
+
+          const output = deobfuscate(code);
+          const normalized = normalize(output);
+          const context = { idx: 1 };
+
+          expect(executeWith(output, context)).toEqual(
+            executeWith(code, context)
+          );
+
+          if (reads.includes("idx")) {
+            // 动态键无法静态确定，必须原样保留。
+            expect(normalized).toContain("table[idx]");
+          }
+
+          for (const read of new Set(reads)) {
+            if (typeof read !== "number") {
+              continue;
+            }
+
+            if (read < elements.length) {
+              expect(normalized).not.toContain(`table[${read}]`);
+            } else {
+              expect(normalized).toContain(`table[${read}]`);
+            }
+          }
+        }
+      ),
+      { numRuns: 40, seed: 0x7ab1f }
+    );
   });
 });
