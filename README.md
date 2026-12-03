@@ -487,6 +487,8 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
   没有网络、文件、定时器、process；
 - 硬上限：超时、内存、栈、源码长度、返回字符串长度；
 - 只接受原始类型返回值，否则放弃；
+- 沙箱解码 pass 排在 switch / `sum(states)` 数组 dispatcher 展开之后：状态机
+  展开后才变成字面量的实参也能参与解码（例如 jsconfuser 的 4 个索引解码调用）；
 - 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、 `this` / `arguments`、`eval` / with、`Math.random`、`constructor` / `prototype` / `__proto__` 链、外部 mutation 都会拒绝；
 - 自包含检查失败时，会尝试**依赖闭包打包**：递归收集同一文件里满足以下条件的
   顶层绑定，与解码函数一起编译进独立的沙箱源码——

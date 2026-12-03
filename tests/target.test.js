@@ -130,6 +130,24 @@ describe("integration: sample/jsconfuser.js", () => {
   }, 60_000);
 });
 
+describe("integration: sample/jsconfuser.js (sandbox)", () => {
+  it("folds decoder calls whose arguments only become literals after dispatcher unrolling", async () => {
+    const source = fs.readFileSync(jsconfuserPath, "utf-8");
+    const output = await deobfuscateAsync(source, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 3000 },
+    });
+
+    expect(() =>
+      parse(output, { sourceType: "script", allowReturnOutsideFunction: true })
+    ).not.toThrow();
+
+    // 4 个索引解码调用展开后成为静态键；只剩函数声明本身。
+    expect(output.match(/__p_zVek_cff_xor\(/g)?.length ?? 0).toBe(1);
+    expect(output).toContain("console.log(11)");
+  }, 60_000);
+});
+
 const sojsonPath = new URL("../sample/sojson.v7.js", import.meta.url);
 
 describe("integration: sample/sojson.v7.js", () => {

@@ -38,8 +38,9 @@ import { transformSync } from "./babel.js";
  * 7. 表达式语句转 if（逻辑短路 / 三元 → 分支语句）；
  * 8. （可选）启发式字符串解码；
  * 9. 字符串数组 / 对象常量池还原（Program.exit）；
- * 10. （可选）QuickJS 沙箱执行解码调用（Program.exit）；
- * 11. switch dispatcher 还原（Program.exit）；
+ * 10. switch dispatcher / 数组成员状态机还原（Program.exit）；
+ * 11. （可选）QuickJS 沙箱执行解码调用（Program.exit，排在 dispatcher 之后，
+ *     这样展开状态机后才变成字面量的实参也能参与解码）；
  * 12. 局部常量传播（Program.exit）；
  * 13. 混合分析常量折叠 / 解码（Program.exit，可在 `hybridFold: false` 关闭）；
  * 14. 声明与赋值合并（Program.exit）；
@@ -65,16 +66,17 @@ export function buildPlugins(options = {}) {
 
   plugins.push(resolveLiteralTables());
 
-  if (options.sandbox) {
-    plugins.push(
-      executeDecoderCalls(options.sandbox, {
-        onSources: options.onSandboxSources,
-      })
-    );
-  }
-
   plugins.push(
     restoreSwitchDispatchers(),
+    // dispatcher 展开会把部分解码调用的实参变成字面量；沙箱解码排在它
+    // 之后才能命中这些调用。预扫描复用同一插件顺序，缓存键保持一致。
+    ...(options.sandbox
+      ? [
+          executeDecoderCalls(options.sandbox, {
+            onSources: options.onSandboxSources,
+          }),
+        ]
+      : []),
     // 必须排在 switch dispatcher 还原之后，避免先把 `switch (state)`
     // 折成字面量而破坏可识别形态。
     ...(options.localConstants === false ? [] : [foldLocalConstants()]),
