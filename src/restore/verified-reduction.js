@@ -1,0 +1,832 @@
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import * as t from "@babel/types";
+
+import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
+import { transformSync } from "../utils/babel.js";
+import { collectGlobalTaint } from "../utils/globals.js";
+import {
+  analyzeIife,
+  buildHoistedBlock,
+  buildIifeBlock,
+  hoistableIifeAssignment,
+  hoistableIifeInitializer,
+  iifeOverhead,
+  inlineIifeExpression,
+  isPrimitiveLiteral,
+} from "./iife-reduction.js";
+import { inlineSimpleFunctions } from "./transformer/inline/index.js";
+
+const traverse = traverseModule.default ?? traverseModule;
+
+const DEFAULT_REDUCTION = Object.freeze({
+  maxCandidates: 48,
+  maxAccepted: 16,
+  maxRounds: 8,
+  minBodyBytes: 40,
+  minLiteralEntries: 8,
+  maxAttemptsInAudit: 128,
+});
+
+/**
+ * 验证驱动的激进重建（verified reduction）。
+ *
+ * 只在 `restoreProgram()` / `cleanBundle()` 的封闭运行时门禁内运行：
+ *
+ * 1. 从当前**已验证**的候选（通常是 rebuild 输出）生成确定性的删除 / 桩化
+ *    候选；
+ * 2. 每个候选都与**原始输入**在 quickjs 封闭运行时中做重放等价（replays >= 2）；
+ * 3. 只有 `equivalent` 才接受；`different` / `unstable` / `inconclusive` /
+ *    异常一律拒绝；
+ * 4. 接受后重新收集候选（引用关系已变），直到预算耗尽或不再有收益。
+ *
+ * 这不是 `rebuildBundle()` 的一部分：`rebuild` 仍然从不执行输入。本模块只
+ * 能被 restore / clean 调用。预算全部是**计数**而不是墙钟时间，保证同样的
+ * 输入 + 选项得到确定的输出与审计。
+ *
+ * @param {string} code 已验证的候选源码
+ * @param {{
+ *   original?: string,
+ *   sourceType?: "script" | "module" | "unambiguous",
+ *   parserPlugins?: string[],
+ *   replays?: number,
+ *   profile?: string,
+ *   seed?: number | string,
+ *   clock?: object,
+ *   limits?: object,
+ *   reduction?: Partial<typeof DEFAULT_REDUCTION>,
+ * }} [options]
+ */
+export async function reduceVerified(code, options = {}) {
+  if (typeof code !== "string") {
+    throw new TypeError("reduceVerified() expects source code as a string");
+  }
+
+  const original = options.original ?? code;
+  const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
+  const dynamicReason =
+    dynamicScopeReason(code, options) ??
+    (original === code ? null : dynamicScopeReason(original, options));
+
+  if (dynamicReason) {
+    return {
+      code,
+      changed: false,
+      audit: skippedAudit(code, original, settings, dynamicReason),
+    };
+  }
+
+  const attempts = [];
+  let current = code;
+  let tried = 0;
+  let accepted = 0;
+  let rounds = 0;
+  let progressed = true;
+  let stopReason = null;
+
+  while (
+    progressed &&
+    rounds < settings.maxRounds &&
+    tried < settings.maxCandidates &&
+    accepted < settings.maxAccepted
+  ) {
+    progressed = false;
+    rounds += 1;
+
+    const candidates = collectCandidates(current, options);
+
+    for (const candidate of candidates) {
+      if (accepted >= settings.maxAccepted) {
+        stopReason = "accepted-budget";
+        break;
+      }
+
+      if (tried >= settings.maxCandidates) {
+        stopReason = "candidate-budget";
+        break;
+      }
+
+      tried += 1;
+
+      let next;
+
+      try {
+        next = applyCandidate(current, candidate, options);
+      } catch (error) {
+        attempts.push({
+          ...summarizeCandidate(candidate),
+          status: "error",
+          reason: error?.message ?? String(error),
+        });
+        continue;
+      }
+
+      if (!next || next === current || sameProgram(current, next, options)) {
+        attempts.push({
+          ...summarizeCandidate(candidate),
+          status: "no-change",
+        });
+        continue;
+      }
+
+      let equivalence;
+
+      try {
+        equivalence = await verifyEquivalence(
+          original,
+          next,
+          verificationOptions(original, next, options)
+        );
+      } catch (error) {
+        attempts.push({
+          ...summarizeCandidate(candidate),
+          status: "error",
+          reason: error?.message ?? String(error),
+        });
+        continue;
+      }
+
+      if (equivalence.status !== "equivalent") {
+        attempts.push({
+          ...summarizeCandidate(candidate),
+          status: "rejected",
+          reason: equivalence.status,
+        });
+        continue;
+      }
+
+      current = next;
+      accepted += 1;
+      progressed = true;
+      attempts.push({
+        ...summarizeCandidate(candidate),
+        status: "accepted",
+        equivalence: "equivalent",
+      });
+      break;
+    }
+
+    if (stopReason) {
+      break;
+    }
+  }
+
+  if (!stopReason) {
+    if (!progressed) {
+      stopReason = "fixed-point";
+    } else if (accepted >= settings.maxAccepted) {
+      stopReason = "accepted-budget";
+    } else if (tried >= settings.maxCandidates) {
+      stopReason = "candidate-budget";
+    } else {
+      stopReason = "round-budget";
+    }
+  }
+
+  return {
+    code: current,
+    changed: current !== code,
+    audit: {
+      schemaVersion: 1,
+      engine: "cj-verified-reduction",
+      status: current === code ? "unchanged" : "verified",
+      inputHash: sha256(code),
+      outputHash: sha256(current),
+      originalHash: sha256(original),
+      rounds,
+      candidatesTried: tried,
+      accepted,
+      rejected: tried - accepted,
+      converged: stopReason === "fixed-point",
+      stopReason,
+      reduction: settings,
+      attempts: attempts.slice(0, settings.maxAttemptsInAudit),
+    },
+  };
+}
+
+/** 动态作用域会重定向标识符解析：与其它结构 pass 一样，整体 fail closed。 */
+function dynamicScopeReason(code, options) {
+  const ast = parse(code, parseOptions(options));
+  let reason = null;
+
+  traverse(ast, {
+    Program(path) {
+      const taint = collectGlobalTaint(path);
+
+      if (taint.hasDirectEval) {
+        reason = "direct-eval";
+      } else if (taint.hasWith) {
+        reason = "with-statement";
+      }
+
+      path.stop();
+    },
+  });
+
+  return reason;
+}
+
+function skippedAudit(code, original, settings, reason) {
+  return {
+    schemaVersion: 1,
+    engine: "cj-verified-reduction",
+    status: "skipped",
+    reason,
+    inputHash: sha256(code),
+    outputHash: sha256(code),
+    originalHash: sha256(original),
+    rounds: 0,
+    candidatesTried: 0,
+    accepted: 0,
+    rejected: 0,
+    converged: false,
+    stopReason: "dynamic-scope",
+    reduction: settings,
+    attempts: [],
+  };
+}
+
+/** 收集确定性的删除 / 桩化候选，按预计收益降序、源码位置升序排列。 */
+export function collectCandidates(code, options = {}) {
+  const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
+  const ast = parse(code, parseOptions(options));
+  const candidates = new Map();
+  let callCount = 0;
+
+  const add = (candidate) => {
+    const key = `${candidate.kind}:${candidate.nodeType}:${candidate.start}:${candidate.end}`;
+
+    if (!candidates.has(key)) {
+      candidates.set(key, candidate);
+    }
+  };
+
+  traverse(ast, {
+    Function(path) {
+      if (
+        !path.isFunctionDeclaration() &&
+        !path.isFunctionExpression() &&
+        !path.isArrowFunctionExpression()
+      ) {
+        return;
+      }
+
+      const { body, start, end } = path.node;
+
+      if (!body || start == null || end == null) {
+        return;
+      }
+
+      const bodyLength = body.end - body.start;
+
+      if (bodyLength < settings.minBodyBytes) {
+        return;
+      }
+
+      if (body.type === "BlockStatement" && body.body.length === 0) {
+        return;
+      }
+
+      add({
+        kind: "stub-function-body",
+        nodeType: path.node.type,
+        start,
+        end,
+        estimate: Math.max(0, bodyLength - 2),
+        label: path.node.id?.name ?? "<anonymous>",
+      });
+    },
+    VariableDeclarator(path) {
+      const { init, id, start, end } = path.node;
+
+      if (!init || start == null || end == null || !t.isIdentifier(id)) {
+        return;
+      }
+
+      const binding = path.scope.getBinding(id.name);
+      const initLength = init.end - init.start;
+
+      if (
+        binding &&
+        binding.referencePaths.length === 0 &&
+        binding.constantViolations.length === 0
+      ) {
+        add({
+          kind: "remove-declarator",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, end - start),
+          label: id.name,
+        });
+      }
+
+      if (
+        t.isArrayExpression(init) &&
+        init.elements.length >= settings.minLiteralEntries
+      ) {
+        add({
+          kind: "stub-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength - 2),
+          label: id.name,
+          literalKind: "array",
+        });
+      }
+
+      if (
+        t.isObjectExpression(init) &&
+        init.properties.length >= settings.minLiteralEntries
+      ) {
+        add({
+          kind: "stub-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength - 2),
+          label: id.name,
+          literalKind: "object",
+        });
+      }
+
+      if (isPrimitiveLiteral(init) && path.parentPath.node.kind !== "const") {
+        add({
+          kind: "strip-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength + 3),
+          label: id.name,
+        });
+      }
+
+      if (hoistableIifeInitializer(path)) {
+        add({
+          kind: "hoist-iife-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength),
+          label: id.name,
+        });
+      }
+    },
+    AssignmentExpression(path) {
+      const statementPath = path.parentPath;
+
+      if (!statementPath?.isExpressionStatement()) {
+        return;
+      }
+
+      if (!hoistableIifeAssignment(path.node)) {
+        return;
+      }
+
+      add({
+        kind: "hoist-iife-assignment",
+        nodeType: statementPath.node.type,
+        start: statementPath.node.start,
+        end: statementPath.node.end,
+        estimate: Math.max(0, path.node.right.end - path.node.right.start),
+        label: "iife-assign",
+      });
+    },
+    IfStatement(path) {
+      const statement = unwrapIfAssignment(path.node);
+
+      if (!statement) {
+        return;
+      }
+
+      add({
+        kind: "unwrap-if-assignment",
+        nodeType: path.node.type,
+        start: path.node.start,
+        end: path.node.end,
+        estimate: Math.max(
+          0,
+          path.node.end - path.node.start - (statement.end - statement.start)
+        ),
+        label: "if-assignment",
+      });
+    },
+    ExpressionStatement(path) {
+      const allowVar = !path.parentPath?.isProgram();
+      const analysis = analyzeIife(path.node, {
+        allowVar,
+        allowTopLevelVar: true,
+        allowTrailingReturn: true,
+      });
+
+      if (analysis) {
+        add({
+          kind: analysis.trailingReturn ? "unwrap-iife-return" : "unwrap-iife",
+          nodeType: "ExpressionStatement",
+          start: path.node.start,
+          end: path.node.end,
+          estimate: iifeOverhead(path.node, {
+            allowVar,
+            allowTopLevelVar: true,
+          }),
+          label: "iife",
+        });
+
+        return;
+      }
+
+      if (!path.parentPath?.isProgram()) {
+        return;
+      }
+
+      if (!isRemovableTopLevelStatement(path.node)) {
+        return;
+      }
+
+      add({
+        kind: "remove-statement",
+        nodeType: path.node.type,
+        start: path.node.start,
+        end: path.node.end,
+        estimate: Math.max(0, path.node.end - path.node.start - 1),
+        label: "top-level-statement",
+      });
+    },
+    CallExpression(path) {
+      callCount += 1;
+
+      const argument = inlineIifeExpression(path.node);
+
+      if (argument) {
+        add({
+          kind: "inline-iife-expression",
+          nodeType: "CallExpression",
+          start: path.node.start,
+          end: path.node.end,
+          estimate: Math.max(
+            0,
+            path.node.end - path.node.start - (argument.end - argument.start)
+          ),
+          label: "iife-call",
+        });
+      }
+    },
+  });
+
+  if (callCount > 0) {
+    add({
+      kind: "inline-simple-functions",
+      nodeType: "Program",
+      start: -1,
+      end: -1,
+      estimate: 500,
+      label: "inline",
+    });
+  }
+
+  return [...candidates.values()].sort(
+    (left, right) => right.estimate - left.estimate || left.start - right.start
+  );
+}
+
+function isRemovableTopLevelStatement(node) {
+  const expression = node.expression;
+
+  if (!expression) {
+    return false;
+  }
+
+  if (
+    expression.type === "CallExpression" &&
+    (expression.callee.type === "FunctionExpression" ||
+      expression.callee.type === "ArrowFunctionExpression")
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function unwrapIfAssignment(node) {
+  if (node.alternate || !t.isIdentifier(node.test)) {
+    return null;
+  }
+
+  let statement = node.consequent;
+
+  if (t.isBlockStatement(statement)) {
+    if (statement.body.length !== 1) {
+      return null;
+    }
+
+    statement = statement.body[0];
+  }
+
+  if (
+    !t.isExpressionStatement(statement) ||
+    !t.isAssignmentExpression(statement.expression)
+  ) {
+    return null;
+  }
+
+  return statement;
+}
+
+function applyCandidate(code, candidate, options) {
+  if (candidate.kind === "inline-simple-functions") {
+    const result = transformSync(code, {
+      ...baseTransformOptions(options),
+      plugins: [inlineSimpleFunctions()],
+    });
+
+    return result?.code ?? null;
+  }
+
+  const result = transformSync(code, {
+    ...baseTransformOptions(options),
+    plugins: [
+      {
+        visitor: {
+          Function(path) {
+            tryApply(path, candidate);
+          },
+          CallExpression(path) {
+            tryApply(path, candidate);
+          },
+          VariableDeclarator(path) {
+            tryApply(path, candidate);
+          },
+          IfStatement(path) {
+            tryApply(path, candidate);
+          },
+          ExpressionStatement(path) {
+            tryApply(path, candidate);
+          },
+        },
+      },
+    ],
+  });
+
+  return result?.code ?? null;
+}
+
+function tryApply(path, candidate) {
+  if (
+    path.node.start !== candidate.start ||
+    path.node.end !== candidate.end ||
+    path.node.type !== candidate.nodeType
+  ) {
+    return;
+  }
+
+  if (applyTransform(path, candidate)) {
+    path.stop();
+  }
+}
+
+function applyTransform(path, candidate) {
+  if (candidate.kind === "stub-function-body") {
+    path.node.body = t.blockStatement([]);
+
+    return true;
+  }
+
+  if (candidate.kind === "stub-initializer") {
+    path.node.init =
+      candidate.literalKind === "array"
+        ? t.arrayExpression([])
+        : t.objectExpression([]);
+
+    return true;
+  }
+
+  if (candidate.kind === "remove-declarator") {
+    const declaration = path.parentPath;
+
+    path.remove();
+
+    if (
+      declaration?.isVariableDeclaration() &&
+      declaration.node.declarations.length === 0
+    ) {
+      declaration.remove();
+    }
+
+    return true;
+  }
+
+  if (candidate.kind === "remove-statement") {
+    path.replaceWith(t.emptyStatement());
+
+    return true;
+  }
+
+  if (
+    candidate.kind === "unwrap-iife" ||
+    candidate.kind === "unwrap-iife-return"
+  ) {
+    const analysis = analyzeIife(path.node, {
+      allowVar: !path.parentPath?.isProgram(),
+      allowTopLevelVar: true,
+      allowTrailingReturn: true,
+    });
+
+    if (!analysis) {
+      return false;
+    }
+
+    path.replaceWith(buildIifeBlock(analysis));
+
+    return true;
+  }
+
+  if (candidate.kind === "inline-iife-expression") {
+    const argument = inlineIifeExpression(path.node);
+
+    if (!argument) {
+      return false;
+    }
+
+    path.replaceWith(t.cloneNode(argument, true));
+
+    return true;
+  }
+
+  if (candidate.kind === "hoist-iife-initializer") {
+    const hoisted = hoistableIifeInitializer(path);
+    const declarationPath = path.parentPath;
+
+    if (!hoisted || !declarationPath?.isVariableDeclaration()) {
+      return false;
+    }
+
+    const declaration = t.variableDeclaration(declarationPath.node.kind, [
+      t.variableDeclarator(t.cloneNode(path.node.id, true)),
+    ]);
+
+    declarationPath.replaceWithMultiple([
+      declaration,
+      buildHoistedBlock(hoisted.analysis, path.node.id, {
+        assignUndefined: false,
+      }),
+    ]);
+
+    return true;
+  }
+
+  if (candidate.kind === "hoist-iife-assignment") {
+    const hoisted = hoistableIifeAssignment(path.node.expression);
+
+    if (!hoisted) {
+      return false;
+    }
+
+    path.replaceWith(
+      buildHoistedBlock(hoisted.analysis, hoisted.target, {
+        assignUndefined: true,
+      })
+    );
+
+    return true;
+  }
+
+  if (candidate.kind === "strip-initializer") {
+    path.node.init = null;
+
+    return true;
+  }
+
+  if (candidate.kind === "unwrap-if-assignment") {
+    const statement = unwrapIfAssignment(path.node);
+
+    if (!statement) {
+      return false;
+    }
+
+    path.replaceWith(t.cloneNode(statement, true));
+
+    return true;
+  }
+
+  return false;
+}
+
+function parseOptions(options) {
+  return {
+    sourceType: options.sourceType ?? "unambiguous",
+    plugins: options.parserPlugins ?? [],
+    allowReturnOutsideFunction: true,
+    attachComment: false,
+  };
+}
+
+function baseTransformOptions(options) {
+  return {
+    filename: options.filename,
+    configFile: false,
+    babelrc: false,
+    sourceType: options.sourceType ?? "unambiguous",
+    parserOpts: {
+      plugins: options.parserPlugins ?? [],
+      allowReturnOutsideFunction: true,
+    },
+    generatorOpts: {
+      comments: true,
+      compact: options.compact === true,
+      retainLines: false,
+    },
+  };
+}
+
+function verificationOptions(original, candidate, options) {
+  const maxSource = Math.max(original.length, candidate.length) + 8_192;
+
+  return {
+    replays: Math.max(options.replays ?? 2, 2),
+    runtime: "quickjs",
+    profile: options.profile,
+    seed: options.seed,
+    clock: options.clock,
+    limits: {
+      ...options.limits,
+      timeoutMs: options.limits?.timeoutMs ?? 5_000,
+      maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
+      maxSourceLength: Math.max(
+        options.limits?.maxSourceLength ?? 0,
+        maxSource,
+        50_000
+      ),
+      maxReplaySourceLength: Math.max(
+        options.limits?.maxReplaySourceLength ?? 0,
+        maxSource,
+        262_144
+      ),
+      maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
+      maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
+    },
+  };
+}
+
+function summarizeCandidate(candidate) {
+  return {
+    kind: candidate.kind,
+    nodeType: candidate.nodeType,
+    label: candidate.label,
+    start: candidate.start,
+    end: candidate.end,
+    estimate: candidate.estimate,
+  };
+}
+
+const STRUCTURAL_SKIP_KEYS = new Set([
+  "loc",
+  "start",
+  "end",
+  "range",
+  "extra",
+  "comments",
+  "tokens",
+  "leadingComments",
+  "trailingComments",
+  "innerComments",
+  "errors",
+]);
+
+/** 只比较结构，忽略位置 / 原始文本 / 注释；避免把纯格式化当成候选。 */
+function sameProgram(leftCode, rightCode, options) {
+  try {
+    const left = parse(leftCode, parseOptions(options)).program;
+    const right = parse(rightCode, parseOptions(options)).program;
+
+    return (
+      stableStringify(structuralKey(left)) ===
+      stableStringify(structuralKey(right))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function structuralKey(node) {
+  if (Array.isArray(node)) {
+    return node.map((entry) => structuralKey(entry));
+  }
+
+  if (!node || typeof node !== "object") {
+    return node;
+  }
+
+  const output = {};
+
+  for (const [key, value] of Object.entries(node)) {
+    if (STRUCTURAL_SKIP_KEYS.has(key)) {
+      continue;
+    }
+
+    output[key] = structuralKey(value);
+  }
+
+  return output;
+}
