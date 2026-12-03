@@ -11,6 +11,8 @@ export {
 
 export { convertExpressionsToIf } from "./expression-to-if.js";
 
+export { dropUnusedCatchBinding } from "./drop-unused-catch-binding.js";
+
 export { parenthesizeConditions } from "./parenthesize-conditions.js";
 
 export {

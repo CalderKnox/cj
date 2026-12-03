@@ -128,3 +128,59 @@ describe("expression statements to if", () => {
     }
   });
 });
+
+describe("drop unused catch bindings", () => {
+  it("removes an unused catch parameter", () => {
+    expect(transform("try { a(); } catch (error) { b(); }")).toBe(
+      "try { a(); } catch { b(); }"
+    );
+  });
+
+  it("keeps used, written or destructured catch parameters", () => {
+    for (const code of [
+      "try { a(); } catch (error) { b(error); }",
+      "try { a(); } catch (error) { error = 1; b(); }",
+      "try { a(); } catch ({ message }) { b(); }",
+    ]) {
+      expect(transform(code)).toContain("catch");
+      expect(transform(code)).not.toContain("catch {");
+    }
+  });
+
+  it("keeps the parameter when the body redeclares it with var or function", () => {
+    for (const code of [
+      "function f() { try { throw 7; } catch (e) { var e = 5; } return e; }",
+      "try { a(); } catch (e) { var e; b(); }",
+      "try { a(); } catch (e) { for (var e in obj) b(); }",
+      "try { a(); } catch (e) { var { x: e } = obj; b(); }",
+    ]) {
+      expect(transform(code)).toContain("catch (e)");
+    }
+
+    const code =
+      "(function () { var e = 1; try { throw 2; } catch (e) { var e = 5; } return e; })()";
+    expect(execute(transform(code))).toEqual(execute(code));
+  });
+
+  it("still removes the parameter when only a nested function redeclares it", () => {
+    const output = transform(
+      "try { a(); } catch (e) { function f() { var e; } b(); }"
+    );
+    expect(output).not.toContain("catch (e)");
+  });
+
+  it("keeps the parameter when a closure captures it", () => {
+    const code =
+      "try { a(); } catch (error) { var f = function () { return error; }; }";
+    expect(transform(code)).toContain("catch (error)");
+  });
+
+  it("skips programs with direct eval or with", () => {
+    for (const code of [
+      'try { a(); } catch (error) { eval("error"); }',
+      "with (obj) { try { a(); } catch (error) { b(); } }",
+    ]) {
+      expect(transform(code)).toContain("catch (error)");
+    }
+  });
+});

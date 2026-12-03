@@ -19,6 +19,7 @@ import { inlineSimpleFunctions } from "../restore/transformer/inline/index.js";
 import { resolveLiteralTables } from "../restore/transformer/reference/index.js";
 import {
   convertExpressionsToIf,
+  dropUnusedCatchBinding,
   parenthesizeConditions,
   protectDirectives,
 } from "../restore/transformer/statement/index.js";
@@ -83,6 +84,7 @@ export function buildPlugins(options = {}) {
     ...(options.hybridFold === true ? [foldHybridConstants()] : []),
     mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
     normalizeSingleBindings(),
+    dropUnusedCatchBinding(),
     // 在生成前恢复 `if ((e = f()))` 的显式分组；不改变语义，仅避免产物
     // 因丢失额外括号而触发 no-cond-assign。
     parenthesizeConditions(),
