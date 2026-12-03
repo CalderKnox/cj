@@ -123,8 +123,8 @@ transformSync(code, {
 | 声明合并 | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移） | 开 |
 | 声明单一化 | 多声明符 / 链式赋值 → 单一声明 / 单一赋值 | 开 |
 | 函数内联 | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果 | 开 |
-| 沙箱执行 | QuickJS 执行自包含解码函数；混合分析解析变量实参 / 常量别名 / 常量池 | 关（`--sandbox`） |
-| 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化） | 开 |
+| 沙箱执行 | QuickJS 执行解码函数；混合分析解析变量实参 / 常量别名 / 常量池；打包顶层纯 helper 与只读字面量表 | 关（`--sandbox`） |
+| 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）；`sum(states)` 数组成员状态机展开 | 开 |
 | 输出形态 | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义 | 开 |
 | 无副作用重建 | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核 | 关（`--rebuild`） |
 | 封闭还原 | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed | 关（`--restore`） |
@@ -155,6 +155,21 @@ null ?? 1       → 1
 ```
 
 `NaN` / `Infinity` / `-0` 不会被折成可被遮蔽的全局标识符，保持原样。
+
+字面量数组 / 对象也可以参与求值，但只允许读取**自身数据属性**：
+
+```js
+![]              → false
++[]              → 0
+[] + []          → ""
+"false"[0]       → "f"
+[1, 2].length    → 2
+({ a: 1 }).a     → 1
+[][[]]           → undefined   // 仅当程序不存在任何原型写入时
+```
+
+原型继承属性（`[]["filter"]`、`({}).toString`）、越界下标、getter / spread / 计算键不会被求值。`[][[]]` 的空键补全只在 `collectGlobalTaint` 证明没有 `.prototype` 写入、直接 `eval` 或 `with` 时启用；否则保持原样，避免把
+被污染的原型读取误折成 `undefined`。
 
 #### 局部常量传播
 
@@ -274,6 +289,9 @@ pool["b"]      → "x"
 要求绑定没有被重新赋值，且**所有引用**都是可静态解析的成员读取。只要出现
 一次 `push`、元素赋值、`delete`、`Object.freeze`、把表传给其他函数等 “逃逸”行为，整个表就保持原样。声明本身不会被删除，因此副作用和全局
 绑定语义不变。
+
+读取还必须可证明发生在表初始化之后：`use(table[0]); var table = [...]` （读到 `undefined`）与 `use(pool.a); const pool = ...`（TDZ）都保持原样。
+嵌套函数里的读取只有在函数的所有引用都位于声明之后的兄弟语句时才还原。
 
 ### 4. 语法糖
 
@@ -448,6 +466,17 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
 - 硬上限：超时、内存、栈、源码长度、返回字符串长度；
 - 只接受原始类型返回值，否则放弃；
 - 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、 `this` / `arguments`、`eval` / with、`Math.random`、`constructor` / `prototype` / `__proto__` 链、外部 mutation 都会拒绝；
+- 自包含检查失败时，会尝试**依赖闭包打包**：递归收集同一文件里满足以下条件的
+  顶层绑定，与解码函数一起编译进独立的沙箱源码——
+  - 纯 helper（函数声明 / `const f = function/arrow`），自身也要通过同一套
+    自包含、无外部 mutation 检查；
+  - 只读字面量常量表（数组 / 对象 / 原始值），必须从未重赋值，且所有引用都是
+    只读成员访问（`push` / `sort` / 反射写入 / 作为实参逃逸都会拒绝）；
+  - 声明必须可证明先于调用点执行；顶层 `var` / 函数声明还要排除 `globalThis.x = ...` 这类全局别名写入。
+
+  闭包绑定只允许**读取**，任何写入仍然拒绝：沙箱运行的是副本，写入会让
+  沙箱状态与宿主分叉。因此“运行期会旋转 / 改写字符串表”的混淆器（如 obfuscator.io、sojson 的自保护前导）不会被静态打包，保持原样；
+
 - 程序存在直接 eval 或使用的全局被静态改写时，整体跳过。
 
 QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过 `deobfuscateAsync()` / `--sandbox` 提供；同步 API 传入 sandbox 会明确报错。
@@ -509,6 +538,35 @@ return "done";
 - 存在环、转移目标无法解析、状态无法到达出口、无法静态确定入口状态、
   未展开 case 带 `var` 声明；
 - 程序存在直接 eval，或 loop 位于 with 中。
+
+### checksum 数组成员状态机（`sum(states)` dispatcher）
+
+另一类平坦化把状态放在数字数组里，用数组和分派：
+
+```js
+while (sum(states) !== EXIT) {
+  switch (sum(states)) {
+    case 6: states[0] += 1; break;
+    case 7: if (flag) { ...; break }
+            ...; break;
+    case 8: return result;
+  }
+}
+```
+
+还原方式：入口向量必须唯一且可静态解析（字面量 / 只读常量表的 `slice` 展开），用具体数值向量模拟 `states[i] op= 常量` 转移；仅依赖常量的 `if` 直接消解，依赖外部值（scope / 参数）的 `if` 保留为符号分支，两条分支各自
+继续展开到 `return` 或循环出口。状态更新只是簿记，不再发射。
+
+以下情况保持原结构：
+
+- 入口向量不唯一 / 非常量 / 含洞或非数字；
+- `sum` 不是可识别的纯求和形态，或 while 测试 / switch 判别式不是同一次 `sum(states)` 调用；
+- 状态数组在 dispatcher 之外被读取 / 写入 / 逃逸（实参、返回值、别名）；
+- 转移写入无法静态求值（非常量索引、非线性下标、非有限结果）；
+- case 内出现声明、嵌套循环 / switch / try / label / continue；
+- 存在重复向量（可能不终止）、超出调度 / 语句预算；
+- 常量表被改写 / 逃逸，或 `Array.prototype.slice` 被污染；
+- 直接 eval / with / `arguments` 别名 / async / generator。
 
 ## 无副作用 bundle 重建（src/restore）
 
@@ -716,6 +774,8 @@ src/
         state-usage.js                            # 状态变量使用范围校验
         dominator-tree.js                         # 支配 / 后支配树计算
         reconstruct.js                            # 基于支配关系的结构化还原
+        array-dispatcher.js                       # sum(states) 数组成员状态机展开
+        array-state-values.js                     # 状态向量表达式求值 / 替换
       declaration/
         index.js
         merge-declaration-and-assignment.js       # pass 入口
@@ -731,6 +791,7 @@ src/
         evaluator.js                              # 常量表达式求值
         literal-node.js                           # 原始值 → AST 字面量
         constant-folding.js
+        constant-array.js                         # 常量数组入口向量解析
         literal-normalizer.js
         decoder-calls.js
         member-access.js
@@ -746,6 +807,7 @@ src/
         hybrid-analysis.js                        # 混合证明（到达定义 / 抽象 / 符号）
         resolve-decoder.js                        # 别名链 / 常量池被调解析
         decoder-eligibility.js                    # 候选调用组合门禁
+        decoder-dependencies.js                   # 解码依赖闭包收集
         decoder-source.js                         # 沙箱源码构造
         decoder-safety.js                         # 安全遍历编排
         decoder-check-reference.js                # 自由标识符检查
@@ -997,13 +1059,17 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 ## 已知限制
 
-- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数；如果函数依赖外部的 S-box / 常量表 / helper 函数，目前不会自动打包依赖，会保持原样。
+- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写（obfuscator.io、 sojson 的自保护前导），静态打包会得到错误结果，因此整体保持原样；
+  正确解出这类样本需要在沙箱中按源码顺序重放确定性的自保护前导，属于后续工作。
   实参、常量别名与常量池分派可以由混合分析解析，但解码函数**体内**的
-  外部依赖仍然受自包含门禁限制。
+  外部依赖仍受依赖闭包门禁限制。
 - AES / RC4 的具体实现若使用未列入白名单的全局或外部 binding，也会被
   安全门禁拒绝。
 - switch dispatcher 已用支配树 / 后支配树还原线性链与条件菱形；fallthrough、
   循环状态图、case 内复杂声明仍保持原结构。
+- `sum(states)` 数组成员状态机已支持常量入口向量、`slice` 常量池展开、
+  符号分支与 fallthrough；入口不唯一、状态逃逸、非线性下标、循环状态图
+  与未知写入仍保持原结构。
 - `src/restore/analysis/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
   只读分析；目前由沙箱解码候选消费这些证据，结构删除仍只使用各自的局部
   证明，不直接读取分析报告。

@@ -285,13 +285,23 @@ cj:expressionCategory a cj:Component ;
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
-    rdfs:comment "混合证明：唯一到达定义 + 抽象解释常量 + 符号可达性；供解码与折叠消费；只读、fail-closed。"@zh ;
+    rdfs:comment "混合证明：唯一到达定义 + 抽象解释常量 + 符号可达性；并解析只读字面量表成员（TABLE.key）作为常量实参；供解码与折叠消费；只读、fail-closed。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/hybrid-analysis.js" .
 
 cj:resolveDecoderComponent a cj:Component ;
     rdfs:label "expression/resolve-decoder.js"@en ;
     rdfs:comment "解析常量别名链与对象 / 数组常量池中的解码函数；属性写入或捕获即放弃。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/resolve-decoder.js" .
+
+cj:decoderDependencyClosureComponent a cj:Component ;
+    rdfs:label "expression/decoder-dependencies.js"@en ;
+    rdfs:comment "收集解码函数的顶层纯 helper / 只读字面量依赖闭包；允许读取、禁止写入，要求声明先于调用点。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/decoder-dependencies.js" .
+
+cj:constantArrayComponent a cj:Component ;
+    rdfs:label "expression/constant-array.js"@en ;
+    rdfs:comment "静态解析字面量 / 只读常量表 slice 拼出的常量数组；作为状态机入口向量，无法证明即放弃。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/constant-array.js" .
 
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
@@ -308,9 +318,19 @@ cj:declarationCategory a cj:Component ;
 
 cj:controlFlowCategory a cj:Component ;
     rdfs:label "transformer/control-flow"@en ;
-    rdfs:comment "基于支配 / 后支配树的 switch dispatcher 结构化还原。"@zh ;
+    rdfs:comment "switch 状态机 dispatcher 与 sum(states) 数组成员状态机还原。"@zh ;
     cj:sourceFile "src/restore/transformer/control-flow/index.js" ;
     cj:hasComponent cj:restoreSwitchDispatchersPass .
+
+cj:arrayDispatcherComponent a cj:Component ;
+    rdfs:label "control-flow/array-dispatcher.js"@en ;
+    rdfs:comment "checksum 数组成员状态机展开：具体向量 + 符号分支，有界、fail-closed。"@zh ;
+    cj:sourceFile "src/restore/transformer/control-flow/array-dispatcher.js" .
+
+cj:arrayStateValuesComponent a cj:Component ;
+    rdfs:label "control-flow/array-state-values.js"@en ;
+    rdfs:comment "状态向量表达式求值、状态读取替换与写入识别；只读、不修改输入 AST。"@zh ;
+    cj:sourceFile "src/restore/transformer/control-flow/array-state-values.js" .
 
 cj:inlineCategory a cj:Component ;
     rdfs:label "transformer/inline"@en ;
@@ -351,6 +371,22 @@ cj:unreferencedBindingPureInitGuard a cj:Guard ;
     cj:guardCode "unreferenced-binding-pure-init" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
+
+cj:decoderDependencyClosureGuard a cj:Guard ;
+    rdfs:label "decoder-dependency-closure"@en ;
+    rdfs:comment "沙箱解码依赖闭包：仅 Program 顶层、从未重赋值、声明先于调用点、无全局别名写入的纯 helper 与只读字面量表；写入闭包绑定或表被 mutation / 逃逸即拒绝。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/decoder-dependencies.js" ;
+    cj:guardCode "decoder-dependency-closure" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
+
+cj:checksumArrayDispatchGuard a cj:Guard ;
+    rdfs:label "checksum-array-dispatch"@en ;
+    rdfs:comment "sum(states) 数组成员状态机：入口向量唯一可解析、sum 形态可识别、状态不逃逸、转移可静态求值、无环 / 预算内、slice 未被原型污染、无 eval / with / arguments 别名。"@zh ;
+    cj:sourceFile "src/restore/transformer/control-flow/array-dispatcher.js" ;
+    cj:guardCode "checksum-array-dispatch" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
 
 # ---------------------------------------------------------------------------
 # Transform passes
@@ -400,7 +436,7 @@ cj:foldHybridConstantsPass a cj:TransformPass ;
 
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
-    rdfs:comment "还原字符串数组 / 对象常量池的直接成员读取。"@zh ;
+    rdfs:comment "还原字符串数组 / 对象常量池的直接成员读取；读取必须可证明发生在表初始化之后（TDZ / var undefined 保持原样）。"@zh ;
     cj:sourceFile "src/restore/transformer/reference/literal-tables.js" .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
@@ -410,8 +446,10 @@ cj:inlineSimpleFunctionsPass a cj:TransformPass ;
 
 cj:restoreSwitchDispatchersPass a cj:TransformPass ;
     rdfs:label "restoreSwitchDispatchers"@en ;
-    rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序与条件语句。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/switch-dispatcher.js" .
+    rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序与条件语句；同一 pass 也尝试 sum(states) 数组成员状态机展开。"@zh ;
+    cj:sourceFile "src/restore/transformer/control-flow/switch-dispatcher.js" ;
+    cj:hasGuard cj:checksumArrayDispatchGuard ;
+    cj:refusesOn "non-unique-entry-vector, escaping-state-array, non-linear-state-index, repeated-state-vector, case-declaration, nested-control-flow, prototype-tainted-slice, direct-eval, with-statement, arguments-alias" .
 
 cj:protectDirectivesPass a cj:TransformPass ;
     rdfs:label "protectDirectives"@en ;
@@ -426,8 +464,10 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行自包含解码函数；实参 / 被调可由混合数据流分析证明；同步 API 不可用。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" .
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；同步 API 不可用。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
+    cj:hasGuard cj:decoderDependencyClosureGuard ;
+    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, direct-eval, with-statement" .
 
 # ---------------------------------------------------------------------------
 # Analysis layers
