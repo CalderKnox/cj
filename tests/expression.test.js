@@ -69,6 +69,33 @@ describe("constant folding", () => {
       "var a = 1 / 0; var b = 0 / 0;"
     );
   });
+
+  it("folds literal array/object coercion and own-property reads", () => {
+    expect(
+      transform(
+        'var a = ![], b = +[], c = [] + [], d = "false"[0], e = [1, 2][1], f = ({k: "v"}).k;'
+      )
+    ).toBe(
+      'var a = false; var b = 0; var c = ""; var d = "f"; var e = 2; var f = "v";'
+    );
+  });
+
+  it("folds the JSFuck undefined marker only when prototypes are clean", () => {
+    expect(transform("var a = [][[]];")).toBe("var a = void 0;");
+    expect(transform("var b = ([][[]] + []);")).toBe('var b = "undefined";');
+
+    const tainted = transform("Array.prototype.undefined = 1; var a = [][[]];");
+
+    expect(tainted).toContain("[][[]]");
+  });
+
+  it("never folds inherited prototype reads", () => {
+    const output = transform('var a = []["fill"], b = ({}).toString;');
+
+    expect(output).not.toContain("undefined");
+    expect(output).toContain("fill");
+    expect(output).toContain("toString");
+  });
 });
 
 describe("literal normalization", () => {

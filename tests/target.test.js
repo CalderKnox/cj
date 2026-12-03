@@ -60,3 +60,23 @@ describe("integration: sample/mssdk.min.js", () => {
     expect(twice).toBe(once);
   }, 30_000);
 });
+
+const jsfuckPath = new URL("../sample/jsfuck.js", import.meta.url);
+
+describe("integration: sample/jsfuck.js", () => {
+  it("folds bracket-notation literals without executing the payload", () => {
+    const source = fs.readFileSync(jsfuckPath, "utf-8");
+    const output = deobfuscate(source, { filename: "jsfuck.js" });
+
+    expect(() =>
+      parse(output, { sourceType: "script", allowReturnOutsideFunction: true })
+    ).not.toThrow();
+
+    // `[][[]]`（JSFuck 的 undefined）应已被折叠；剩余的是原型继承的
+    // Function 构造器调用，必须保持原样，绝不能在变换期求值。
+    expect(output).not.toContain("[][[]]");
+    expect(output).toContain("[].fill");
+    expect(output.length).toBeLessThan(1200);
+    expect(deobfuscate(output)).toBe(output);
+  }, 30_000);
+});
