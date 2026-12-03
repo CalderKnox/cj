@@ -3,7 +3,7 @@ import * as t from "@babel/types";
 import { generate } from "../../../utils/babel.js";
 import { GLOBAL_MEMBER_WILDCARD } from "../../../utils/globals.js";
 import { isScopeInside } from "../../../utils/scope.js";
-import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
+import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 
 /**
@@ -299,13 +299,13 @@ function isGlobalPropertyBinding(binding) {
 /**
  * 依赖初始化是否一定先于调用链执行。
  *
- * `isBindingInitializedBefore` 只证明同一语句列表内的直接调用；解码调用
+ * `isBindingInitializedBeforeUse` 只证明同一语句列表内的直接调用；解码调用
  * 常位于嵌套函数里（如状态机还原后的 `main`），而依赖是 Program 顶层常量。
  * 这里额外证明：从调用点逐层向上，每层函数都只有一个直接调用，最终到达
  * Program 顶层，且该顶层调用语句位于依赖声明之后。
  */
 function isReachableAfterInitialization(binding, callPath) {
-  if (isBindingInitializedBefore(binding, callPath)) {
+  if (isBindingInitializedBeforeUse(binding, callPath)) {
     return true;
   }
 
@@ -333,7 +333,7 @@ function isReachableAfterInitialization(binding, callPath) {
   return body.indexOf(rootStatement.node) > body.indexOf(declaration.node);
 }
 
-function findTopLevelCall(callPath) {
+export function findTopLevelCall(callPath) {
   const seen = new Set();
   let current = callPath;
 
@@ -386,7 +386,55 @@ function uniqueCallOf(functionPath) {
     return null;
   }
 
+  // “唯一引用”不等于“最多执行一次”：同一引用位于循环 / 条件 / try 里时，
+  // 原程序可能执行多次。重放只执行一次，因此必须在这类位置整体放弃。
+  if (!isAtMostOnceWithin(reference)) {
+    return null;
+  }
+
   return parent;
+}
+
+/**
+ * 路径是否最多执行一次。
+ *
+ * 从 `path` 向上走到最近的函数 / Program 边界，拒绝循环、条件、switch、
+ * try、逻辑 / 三元、可选调用以及嵌套函数 / 类边界。块语句、label 与普通
+ * 表达式不影响“至多一次”。
+ */
+export function isAtMostOnceWithin(path) {
+  const container = path.getFunctionParent();
+  let current = path;
+
+  while (current && current !== container) {
+    if (isRepeatingOrConditional(current)) {
+      return false;
+    }
+
+    current = current.parentPath;
+  }
+
+  return true;
+}
+
+function isRepeatingOrConditional(path) {
+  return (
+    path.isForStatement() ||
+    path.isWhileStatement() ||
+    path.isDoWhileStatement() ||
+    path.isForInStatement() ||
+    path.isForOfStatement() ||
+    path.isIfStatement() ||
+    path.isSwitchStatement() ||
+    path.isTryStatement() ||
+    path.isConditionalExpression() ||
+    path.isLogicalExpression() ||
+    path.isOptionalCallExpression() ||
+    path.isOptionalMemberExpression() ||
+    path.isFunction() ||
+    path.isClass() ||
+    path.isWithStatement()
+  );
 }
 
 function functionName(functionPath) {
