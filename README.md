@@ -160,6 +160,10 @@ null ?? 1       → 1
 
 `NaN` / `Infinity` / `-0` 不会被折成可被遮蔽的全局标识符，保持原样。
 
+算术 / 位运算中的数字字符串操作数会先做无副作用的 ToNumber 规范化
+（`x - "0x1d3"` → `x - 467`，`"0x10" & x` → `16 & x`）；`+`（可能是字符串
+拼接）、关系 / 相等运算以及 `NaN` / `Infinity` / `-0` 保持原样。
+
 字面量数组 / 对象也可以参与求值，但只允许读取**自身数据属性**：
 
 ```js
@@ -412,6 +416,10 @@ function f() {
 }
 ```
 
+语句块位置的 `return (a = 1, a + 1);` 也会拆成 `a = 1; return a + 1;`；
+前 n-1 项必须是赋值 / 更新 / 调用 / new / `delete` 这类在语句位置也合法的
+表达式（三元、逻辑短路与 tagged template 保持原样，避免 `no-unused-expressions`），且拆分后不会把字符串字面量提升为 directive。
+
 安全边界：
 
 - 出现直接 `eval` / `with` 时整体跳过；
@@ -421,11 +429,10 @@ function f() {
   触发 getter / Proxy，因此额外的 `b` 读取不可观测；具名函数 / 类表达式的
   不可变名字绑定不拆（非严格模式下写入会被静默忽略）；
 - 成员目标、解构目标、全局绑定、`arguments`、复合赋值一律不拆；
-- 逗号表达式只在 **ExpressionStatement** 位置拆分。拆分后最后一个元素仍是
-  最后一条语句，因此 Program / block 的 completion value 不变；
+- 逗号表达式只在 **ExpressionStatement** 位置与可安全拆分的 **return** 位置拆分。语句位置拆分后最后一个元素仍是最后一条语句，因此 Program / block 的 completion value 不变；
 - directive prologue 中**首元素**是字符串字面量的逗号表达式保持原样：拆成
   独立语句会把它变成真正的 directive，改变严格模式语义；普通嵌套块与 class static block 没有 directive prologue，仍可正常拆分；`(0, "use strict")` 这类 protectDirectives 保护序列也保留，避免新增 `no-unused-expressions` 诊断；
-- 值仍被使用的逗号表达式（`return a, b`、实参、条件、初始化器）不在本 pass 的证明范围，保持原样；
+- 值仍被使用的逗号表达式（实参、条件、初始化器、非语句块的 `return a, b`）不在本 pass 的证明范围，保持原样；
 - 声明合并与死绑定删除带有 directive-promotion 守卫：删除整条语句不会把紧随其后的字符串提升为真正的 directive；
 - 初始化器内部嵌套的赋值链（如 `var a = (b = c)`）不拆：`let` / `const` 的 TDZ 无法通过“先声明、后赋值”保持，因此不纳入本 pass 的证明范围；同时声明合并不会把 `a = b = c` 整体搬进 declarator，避免**制造**新的初始化器链；
 - 目标既有全局 setter 又有本地读取的组合不在证明范围内，直接拒绝。
@@ -444,7 +451,18 @@ var x = d(0x12); // → var x = "c";
 
 const pool = { lt: (a, b) => a < b };
 for (let i = 0; i < 3; i++) use(pool.lt(i, 2)); // → use(i < 2)
+
+const wrapper = { call: (f, v) => f(v) };
+use(wrapper.call(fn, 3)); // → use(fn(3))
 ```
+
+恒等 call-through（`return f(v)`：被调是第 0 个形参、其余形参按原顺序）也会
+内联；实参只接受字面量 / 标识符，成员实参（会改变被调函数的 `this`）与
+多余实参一律拒绝。
+
+纯偏移 call-through（`return dec(b - 96, a)`：被调是自由函数绑定，实参是
+形参与字面量的纯算术）在调用点实参**全为字面量**时也会内联；此时形参可
+出现在任意位置、未使用形参的实参可以安全丢弃，因为字面量没有副作用。
 
 内联后必须能化简成字面量或常量表读取结果；纯算术体（参数 / 已初始化标识符）
 即使无法进一步化简也会安全替换，其他情况不留下半成品。安全约束：
@@ -862,6 +880,7 @@ src/
         index.js
         function-inlining.js                      # pass 入口
         resolve-function.js                       # 函数绑定解析
+        identity-call-through.js                  # 恒等 call-through 形状证明
         return-expression.js                      # 单 return 提取
         expression-purity.js                      # 纯 / 小表达式检查
         free-references.js                        # 捕获 / 自由引用校验
