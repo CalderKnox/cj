@@ -1,7 +1,10 @@
+import vm from "node:vm";
+
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
+  cleanBundle,
   createClosedRuntime,
   replayProgram,
   restoreProgram,
@@ -198,4 +201,58 @@ describe("property: restore pipeline invariants over generated programs", () => 
       { numRuns: 12, seed: 0x5e_ed_05 }
     );
   });
+});
+
+function runLogging(code) {
+  const logs = [];
+  vm.runInNewContext(
+    code,
+    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    { timeout: 1000 }
+  );
+
+  return logs;
+}
+
+describe("clean sandbox property invariants", () => {
+  it("verified outputs are behaviorally equivalent; otherwise input is returned", async () => {
+    const decoderProgram = fc
+      .array(fc.stringMatching(/^[a-z]{1,4}$/), {
+        minLength: 1,
+        maxLength: 4,
+      })
+      .chain((table) =>
+        fc.nat({ max: table.length - 1 }).map(
+          (index) => `function dec(i) {
+              return TABLE[i];
+            }
+            const TABLE = ${JSON.stringify(table)};
+            var out = dec(${index});
+            console.log(out);`
+        )
+      );
+
+    await fc.assert(
+      fc.asyncProperty(decoderProgram, async (code) => {
+        const result = await cleanBundle(code, {
+          sandbox: true,
+          sandboxOptions: { timeoutMs: 500 },
+          replays: 2,
+        });
+
+        if (result.audit.status === "verified") {
+          expect(runLogging(result.code)).toEqual(runLogging(code));
+          expect(result.audit.equivalence.status).toBe("equivalent");
+          expect(["verified", "skipped"]).toContain(
+            result.audit.prepare.status
+          );
+          expect(result.audit.clean.lint.status).toBe("pass");
+        } else {
+          expect(result.audit.status).toBe("reverted");
+          expect(result.code).toBe(code);
+        }
+      }),
+      { numRuns: 6, seed: 0xc1_e4_05 }
+    );
+  }, 60_000);
 });
