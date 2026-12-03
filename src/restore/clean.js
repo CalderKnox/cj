@@ -227,6 +227,11 @@ async function cleanSandboxBundle(code, options) {
     });
   }
 
+  const verifyLimits =
+    options.reduce === true || code.length > 100_000 || preCode.length > 100_000
+      ? adaptiveLimits(code, preCode, options)
+      : options.limits;
+
   prepare = {
     schemaVersion: 1,
     tool: "cj-prepare",
@@ -261,6 +266,7 @@ async function cleanSandboxBundle(code, options) {
       stageA = await verifyEquivalence(code, preCode, {
         ...restoreOptions(options),
         replays,
+        limits: verifyLimits,
       });
     } catch (error) {
       return revertClean(code, clean, {
@@ -294,6 +300,7 @@ async function cleanSandboxBundle(code, options) {
     strict: true,
     verify: true,
     replays,
+    limits: verifyLimits,
   });
 
   if (result.audit.status !== "verified") {
@@ -339,6 +346,7 @@ async function cleanSandboxBundle(code, options) {
       finalEquivalence = await verifyEquivalence(code, finalCode, {
         ...restoreOptions(options),
         replays,
+        limits: verifyLimits,
       });
     } catch (error) {
       return revertClean(
@@ -403,6 +411,28 @@ async function cleanSandboxBundle(code, options) {
       mode: "clean",
       clean,
     },
+  };
+}
+
+/** 按输入尺寸放大封闭运行时限；环境 prelude 也受 maxSourceLength 约束。 */
+function adaptiveLimits(original, candidate, options) {
+  const maxSource = Math.max(original.length, candidate?.length ?? 0) + 8_192;
+
+  return {
+    ...options.limits,
+    maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
+    maxSourceLength: Math.max(
+      options.limits?.maxSourceLength ?? 0,
+      maxSource,
+      100_000
+    ),
+    maxReplaySourceLength: Math.max(
+      options.limits?.maxReplaySourceLength ?? 0,
+      maxSource,
+      262_144
+    ),
+    maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
+    maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
   };
 }
 

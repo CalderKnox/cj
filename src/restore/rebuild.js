@@ -161,6 +161,12 @@ function normalizeOptions(options) {
     );
   }
 
+  if (options.reduce === true || options.reduction != null) {
+    throw new Error(
+      "rebuildBundle() never executes input: verified reduction requires the closed runtime; use restoreProgram() or cleanBundle()"
+    );
+  }
+
   if (options.sandbox || options.sandboxOptions) {
     throw new Error(
       "rebuildBundle() never executes the bundle; sandbox execution is not supported (it would violate tool purity)"

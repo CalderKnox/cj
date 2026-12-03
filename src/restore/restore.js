@@ -1,6 +1,7 @@
 import { sha256, verifyEquivalence } from "../engine/index.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
 import { rebuildBundle } from "./rebuild.js";
+import { reduceVerified } from "./verified-reduction.js";
 
 const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
 
@@ -33,6 +34,14 @@ const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
  *   clock?: object,
  *   limits?: object,
  *   filename?: string,
+ *   reduce?: boolean,
+ *   reduction?: {
+ *     maxCandidates?: number,
+ *     maxAccepted?: number,
+ *     maxRounds?: number,
+ *     minBodyBytes?: number,
+ *     minLiteralEntries?: number,
+ *   },
  *   __forceEquivalence?: "different" | "unstable",
  * }} [options]
  * @returns {Promise<{
@@ -55,11 +64,16 @@ export async function restoreProgram(code, options = {}) {
   validateTestHooks(options);
 
   const strict = options.strict ?? true;
+  const {
+    reduce: reduceRequested = false,
+    reduction: reductionOptions = null,
+    ...rebuildOptions
+  } = options;
 
   let rebuild;
 
   try {
-    rebuild = rebuildBundle(code, options);
+    rebuild = rebuildBundle(code, rebuildOptions);
   } catch (error) {
     if (error instanceof SyntaxError || error?.name === "SyntaxError") {
       return rejectedInput(code, error);
@@ -71,7 +85,18 @@ export async function restoreProgram(code, options = {}) {
   const rebuildVerified = rebuild.audit.status === "verified";
   const callerSkipped = options.verify === false;
   const moduleUnverifiable = rebuild.audit.resolvedSourceType === "module";
-  const candidateDiffers = rebuild.code !== code;
+  const { candidateCode, reduction } = await runVerifiedReduction({
+    code,
+    rebuild,
+    options,
+    reduceRequested,
+    reductionOptions,
+    rebuildVerified,
+    callerSkipped,
+    moduleUnverifiable,
+  });
+
+  const candidateDiffers = candidateCode !== code;
 
   const shouldVerify =
     !callerSkipped && !moduleUnverifiable && candidateDiffers;
@@ -81,7 +106,11 @@ export async function restoreProgram(code, options = {}) {
 
   if (shouldVerify) {
     try {
-      equivalence = await verifyEquivalence(code, rebuild.code, options);
+      equivalence = await verifyEquivalence(
+        code,
+        candidateCode,
+        equivalenceOptions(options, code, candidateCode, reduceRequested)
+      );
     } catch (error) {
       verificationError = error;
       equivalence = {
@@ -121,38 +150,17 @@ export async function restoreProgram(code, options = {}) {
       ? shouldVerify && equivalence.status === "equivalent"
       : true;
 
-  let status;
-  let rejection;
+  const { status, rejection } = decideStatus({
+    strict,
+    rebuildVerified,
+    callerSkipped,
+    behaviorVerified,
+    verificationError,
+    equivalence,
+    rebuild,
+  });
 
-  if (!rebuildVerified) {
-    status = strict ? "reverted" : "unverified";
-    rejection = rebuild.audit.rejection;
-  } else if (callerSkipped) {
-    status = "unverified";
-    rejection = {
-      code: "verification-skipped",
-      check: "equivalence",
-      message: "closed-runtime verification was disabled",
-    };
-  } else if (behaviorVerified) {
-    status = "verified";
-    rejection = null;
-  } else {
-    status = strict ? "reverted" : "unverified";
-    rejection = verificationError
-      ? {
-          code: "runtime-error",
-          check: "equivalence",
-          message: verificationError?.message ?? String(verificationError),
-        }
-      : {
-          code: "behavior-mismatch",
-          check: "equivalence",
-          message: `closed-runtime equivalence is ${equivalence.status}`,
-        };
-  }
-
-  const finalCode = status === "reverted" ? code : rebuild.code;
+  const finalCode = status === "reverted" ? code : candidateCode;
 
   return {
     code: finalCode,
@@ -166,20 +174,15 @@ export async function restoreProgram(code, options = {}) {
       outputHash: sha256(finalCode),
       runtime: equivalence.runtime ?? null,
       equivalence,
+      ...(reduceRequested ? { reduction } : {}),
       rebuild: rebuild.audit,
-      guarantees:
-        status === "verified"
-          ? [
-              ...rebuild.audit.guarantees,
-              ...(candidateDiffers
-                ? [
-                    "closed-runtime-determinism",
-                    "behavioral-equivalence",
-                    ...(equivalence.replays >= 2 ? ["replay-stability"] : []),
-                  ]
-                : ["no-change-identity"]),
-            ]
-          : [],
+      guarantees: buildGuarantees({
+        status,
+        rebuild,
+        candidateDiffers,
+        equivalence,
+        reduction,
+      }),
       limitations: [
         ...new Set([
           ...(rebuild.audit.limitations ?? []),
@@ -200,8 +203,189 @@ export async function restoreProgram(code, options = {}) {
                 "symbol-identity-not-observed",
               ]
             : []),
+          ...(reduceRequested
+            ? ["reduction-candidates-bounded", "reduction-observation-surface"]
+            : []),
         ]),
       ],
+    },
+  };
+}
+
+async function runVerifiedReduction({
+  code,
+  rebuild,
+  options,
+  reduceRequested,
+  reductionOptions,
+  rebuildVerified,
+  callerSkipped,
+  moduleUnverifiable,
+}) {
+  if (!reduceRequested) {
+    return { candidateCode: rebuild.code, reduction: null };
+  }
+
+  if (!rebuildVerified) {
+    return {
+      candidateCode: rebuild.code,
+      reduction: { status: "skipped", reason: "rebuild-not-verified" },
+    };
+  }
+
+  if (moduleUnverifiable) {
+    return {
+      candidateCode: rebuild.code,
+      reduction: {
+        status: "skipped",
+        reason: "module-source-not-executable",
+      },
+    };
+  }
+
+  if (callerSkipped) {
+    return {
+      candidateCode: rebuild.code,
+      reduction: { status: "skipped", reason: "verification-disabled" },
+    };
+  }
+
+  try {
+    const reduced = await reduceVerified(rebuild.code, {
+      ...options,
+      original: code,
+      reduction: reductionOptions,
+    });
+
+    return {
+      candidateCode: reduced.changed ? reduced.code : rebuild.code,
+      reduction: reduced.audit,
+    };
+  } catch (error) {
+    return {
+      candidateCode: rebuild.code,
+      reduction: {
+        status: "failed",
+        error: {
+          name: error?.name ?? "Error",
+          message: error?.message ?? String(error),
+        },
+      },
+    };
+  }
+}
+
+function decideStatus({
+  strict,
+  rebuildVerified,
+  callerSkipped,
+  behaviorVerified,
+  verificationError,
+  equivalence,
+  rebuild,
+}) {
+  if (!rebuildVerified) {
+    return {
+      status: strict ? "reverted" : "unverified",
+      rejection: rebuild.audit.rejection,
+    };
+  }
+
+  if (callerSkipped) {
+    return {
+      status: "unverified",
+      rejection: {
+        code: "verification-skipped",
+        check: "equivalence",
+        message: "closed-runtime verification was disabled",
+      },
+    };
+  }
+
+  if (behaviorVerified) {
+    return { status: "verified", rejection: null };
+  }
+
+  return {
+    status: strict ? "reverted" : "unverified",
+    rejection: verificationError
+      ? {
+          code: "runtime-error",
+          check: "equivalence",
+          message: verificationError?.message ?? String(verificationError),
+        }
+      : {
+          code: "behavior-mismatch",
+          check: "equivalence",
+          message: `closed-runtime equivalence is ${equivalence.status}`,
+        },
+  };
+}
+
+function buildGuarantees({
+  status,
+  rebuild,
+  candidateDiffers,
+  equivalence,
+  reduction,
+}) {
+  if (status !== "verified") {
+    return [];
+  }
+
+  const guarantees = [...rebuild.audit.guarantees];
+
+  if (candidateDiffers) {
+    guarantees.push("closed-runtime-determinism", "behavioral-equivalence");
+
+    if (equivalence.replays >= 2) {
+      guarantees.push("replay-stability");
+    }
+  } else {
+    guarantees.push("no-change-identity");
+  }
+
+  if (reduction?.accepted > 0) {
+    guarantees.push("verified-reduction");
+  }
+
+  return guarantees;
+}
+
+function equivalenceOptions(options, original, candidate, adaptive) {
+  const base = {
+    replays: options.replays,
+    runtime: options.runtime,
+    profile: options.profile,
+    seed: options.seed,
+    clock: options.clock,
+    limits: options.limits,
+  };
+
+  if (!adaptive) {
+    return base;
+  }
+
+  const maxSource = Math.max(original.length, candidate.length) + 8_192;
+
+  return {
+    ...base,
+    limits: {
+      ...options.limits,
+      timeoutMs: options.limits?.timeoutMs ?? 5_000,
+      maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
+      maxSourceLength: Math.max(
+        options.limits?.maxSourceLength ?? 0,
+        maxSource,
+        50_000
+      ),
+      maxReplaySourceLength: Math.max(
+        options.limits?.maxReplaySourceLength ?? 0,
+        maxSource,
+        262_144
+      ),
+      maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
+      maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
     },
   };
 }
