@@ -410,3 +410,144 @@ describe("switch dispatcher restoration", () => {
     );
   });
 });
+
+const SUM_HELPER = `
+  function sum(array) {
+    for (var total = 0, i = 0; i < array.length; i++) {
+      total += array[i];
+    }
+    return total;
+  }
+`;
+
+describe("checksum array dispatcher restoration", () => {
+  it("unrolls a linear state-array chain", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      function run(states) {
+        while (sum(states) !== 20) {
+          switch (sum(states)) {
+            case 6: log.push("a"); states[0] += 1; break;
+            case 7: states[1] += 1; break;
+            case 8: log.push("b"); states[2] += 1; break;
+            case 9: return "done";
+          }
+        }
+      }
+      run([1, 2, 3]);
+      return log.join(",");
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).not.toContain("while");
+    expect(normalize(output)).not.toContain("switch");
+    expect(normalize(output)).toContain(
+      'log.push("a"); log.push("b"); return "done";'
+    );
+  });
+
+  it("keeps a symbolic branch and unrolls both sides", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      function run(states, flag) {
+        while (sum(states) !== 30) {
+          switch (sum(states)) {
+            case 10:
+              if (flag) { log.push("t"); states[0] += 5; break; }
+              log.push("f"); states[0] += 10; break;
+            case 15: return "t";
+            case 20: return "f";
+          }
+        }
+      }
+      return [run([10], true), run([10], false), log.join(",")].join("|");
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("if (flag)");
+  });
+
+  it("resolves the entry vector through a read-only slice table", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var TABLE = [1, 2, 3, 4];
+      function slice(min, max) { return TABLE.slice(min, max); }
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: states[0] += 1; break;
+            case 7: return "ok";
+          }
+        }
+      }
+      return run([...slice(0, 2), 3]);
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).not.toContain("while");
+  });
+
+  it("keeps a cycle untouched", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: states[0] += 0; break;
+          }
+        }
+      }
+      return typeof run;
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps escaped or externally written state untouched", () => {
+    for (const body of [
+      "case 6: consume(states); break;",
+      "case 6: states[0] = states[0] + 1; break;",
+    ]) {
+      const code = `(function () {
+        ${SUM_HELPER}
+        function consume() {}
+        function run(states) {
+          while (sum(states) !== 99) {
+            switch (sum(states)) {
+              ${body}
+            }
+          }
+        }
+        run([1, 2, 3]);
+        return typeof run;
+      })()`;
+      const output = deobfuscate(code);
+
+      expect(normalize(output)).toContain("while");
+    }
+  });
+
+  it("keeps non-constant entries, declarations and prototype taint untouched", () => {
+    const variants = [
+      // 非常量入口
+      `(function () { ${SUM_HELPER} function run(states) { while (sum(states) !== 99) { switch (sum(states)) { case 6: return 1; } } } run([1, 2, x]); })()`,
+      // case 内声明
+      `(function () { ${SUM_HELPER} function run(states) { while (sum(states) !== 99) { switch (sum(states)) { case 6: var z = 1; states[0] += 1; break; case 7: return z; } } } run([1, 2, 3]); })()`,
+      // 原型污染：slice 语义不可信
+      `Array.prototype.slice = function () { return []; }; (function () { ${SUM_HELPER} var T = [1, 2, 3]; function run(states) { while (sum(states) !== 99) { switch (sum(states)) { case 6: states[0] += 1; break; case 7: return "x"; } } } run([...T.slice(0, 2), 3]); })()`,
+    ];
+
+    for (const code of variants) {
+      expect(normalize(deobfuscate(code))).toContain("while");
+    }
+  });
+});

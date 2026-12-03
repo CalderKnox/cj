@@ -28,6 +28,22 @@ const MUTATING_METHODS = new Set([
 ]);
 
 /**
+ * 非破坏性数组方法：在只读常量表上调用它们不会改写表本身。
+ *
+ * `slice` 用于控制流平坦化的入口向量拼接；其余方法同样返回新值。
+ * 调用这些方法仍然要求表的所有其它引用都是只读访问。
+ */
+const READ_ONLY_METHODS = new Set([
+  "slice",
+  "join",
+  "concat",
+  "indexOf",
+  "lastIndexOf",
+  "includes",
+  "at",
+]);
+
+/**
  * 分析一个 `const/var/let name = [..] | {..}` 是否可以作为“只读常量表”使用。
  *
  * 安全条件：
@@ -138,7 +154,7 @@ function isSafeTableReference(reference) {
     (parent.isCallExpression() || parent.isNewExpression()) &&
     parent.node.callee === memberPath.node
   ) {
-    return false;
+    return key != null && READ_ONLY_METHODS.has(key);
   }
 
   return true;

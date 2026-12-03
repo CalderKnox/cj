@@ -1,6 +1,7 @@
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { replaceStatementWithStatements } from "../statement/statement.js";
 import { analyzeDispatcher } from "./analyze-dispatcher.js";
+import { analyzeArrayDispatcher } from "./array-dispatcher.js";
 
 /**
  * 保守的 switch 状态机（control-flow flattening）还原。
@@ -43,7 +44,12 @@ export function restoreSwitchDispatchers() {
     visitor: {
       Program: {
         exit(programPath) {
-          if (collectGlobalTaint(programPath).hasDirectEval) {
+          // 前置 Program.exit pass 可能已替换节点；刷新绑定后再解析。
+          programPath.scope.crawl();
+
+          const taint = collectGlobalTaint(programPath);
+
+          if (taint.hasDirectEval) {
             return;
           }
 
@@ -51,7 +57,9 @@ export function restoreSwitchDispatchers() {
 
           programPath.traverse({
             "WhileStatement|ForStatement"(loopPath) {
-              const statements = analyzeDispatcher(loopPath);
+              const statements =
+                analyzeDispatcher(loopPath) ??
+                analyzeArrayDispatcher(loopPath, taint);
 
               if (statements) {
                 targets.push({ loopPath, statements });

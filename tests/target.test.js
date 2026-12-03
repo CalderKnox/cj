@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import vm from "node:vm";
 
 import { parse } from "@babel/parser";
 import * as t from "@babel/types";
@@ -79,4 +80,52 @@ describe("integration: sample/jsfuck.js", () => {
     expect(output.length).toBeLessThan(1200);
     expect(deobfuscate(output)).toBe(output);
   }, 30_000);
+});
+
+const jsconfuserPath = new URL("../sample/jsconfuser.js", import.meta.url);
+const TARGET_CALL = /console(?:\["log"\]|\.log)\(target\(\s*3\s*,\s*4\s*\)\);?/;
+
+function runWithTargetArgs(code, a, b) {
+  const source = code.replace(TARGET_CALL, `console.log(target(${a}, ${b}));`);
+  const logs = [];
+
+  vm.runInNewContext(
+    source,
+    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    { timeout: 2000 }
+  );
+
+  return logs;
+}
+
+describe("integration: sample/jsconfuser.js", () => {
+  it("unrolls the checksum state machine with equivalent behavior", () => {
+    const source = fs.readFileSync(jsconfuserPath, "utf-8");
+    const output = deobfuscate(source, { filename: "jsconfuser.js" });
+
+    expect(() =>
+      parse(output, { sourceType: "script", allowReturnOutsideFunction: true })
+    ).not.toThrow();
+
+    expect(output).not.toContain("while (");
+    expect(output).not.toContain("switch (");
+    expect(output.length).toBeLessThan(5000);
+
+    for (const [a, b] of [
+      [3, 4],
+      [0, 0],
+      [1, 1],
+      [10, 1],
+      [-5, 20],
+      [100, -100],
+      [7, 5],
+      [20, 20],
+    ]) {
+      expect(runWithTargetArgs(output, a, b)).toEqual(
+        runWithTargetArgs(source, a, b)
+      );
+    }
+
+    expect(deobfuscate(output)).toBe(output);
+  }, 60_000);
 });

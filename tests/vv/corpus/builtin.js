@@ -130,6 +130,57 @@ export const BUILTIN_CASES = [
     expected: { value: '"a,b"' },
   },
   {
+    id: "control-flow/checksum-array-dispatcher",
+    code: `(function () {
+      function sum(array) {
+        for (var total = 0, i = 0; i < array.length; i++) {
+          total += array[i];
+        }
+        return total;
+      }
+      var log = [];
+      function main(states) {
+        while (sum(states) !== 20) {
+          switch (sum(states)) {
+            case 6: log.push("a"); states[0] += 1; break;
+            case 7: states[1] += 1; break;
+            case 8: log.push("b"); states[2] += 1; break;
+            case 9: return "done";
+          }
+        }
+      }
+      return main([1, 2, 3]) + "|" + log.join(",");
+    })();`,
+    options: {},
+    expected: { value: '"done|a,b"' },
+  },
+  {
+    id: "control-flow/checksum-array-symbolic",
+    code: `(function () {
+      function sum(array) {
+        for (var total = 0, i = 0; i < array.length; i++) {
+          total += array[i];
+        }
+        return total;
+      }
+      var log = [];
+      function main(states, flag) {
+        while (sum(states) !== 30) {
+          switch (sum(states)) {
+            case 10:
+              if (flag) { log.push("t"); states[0] += 5; break; }
+              log.push("f"); states[0] += 10; break;
+            case 15: return "t";
+            case 20: return "f";
+          }
+        }
+      }
+      return main([10], true) + "|" + log.join(",");
+    })();`,
+    options: {},
+    expected: { value: '"t|t"' },
+  },
+  {
     id: "declaration/merge",
     code: "(function () { var a; a = 1; var b; b = 2; return a + b; })();",
     options: {},
