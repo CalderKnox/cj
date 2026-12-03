@@ -24,6 +24,14 @@ const IDENTIFIER_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
  *    原型），访问器 / spread 也不折叠。
  *
  * 2. `obj["key"]` → `obj.key`（仅限合法 ASCII 标识符）。
+ *
+ * 3. 对象字面量 / 方法上的静态计算键展平：
+ *
+ *        ({ ["a"]: 1 })   → ({ a: 1 })
+ *        ({ ["m"]() {} }) → ({ m() {} })
+ *
+ *    例外是 `"__proto__"`：计算键创建**自有属性**，非计算键设置原型，
+ *    两者语义不同，必须保持原样。
  */
 export function resolveMemberAccess() {
   return {
@@ -37,6 +45,12 @@ export function resolveMemberAccess() {
 
           convertComputedKey(path);
         },
+      },
+      ObjectProperty: {
+        exit: flattenComputedObjectKey,
+      },
+      ObjectMethod: {
+        exit: flattenComputedObjectKey,
       },
     },
   };
@@ -89,5 +103,30 @@ function convertComputedKey(path) {
   }
 
   node.property = t.identifier(node.property.value);
+  node.computed = false;
+}
+
+/**
+ * `{ ["key"]: value }` → `{ key: value }`。
+ *
+ * 计算键 `"__proto__"` 创建自有属性，而非计算键会设置原型，语义不同，
+ * 必须保持原样。
+ */
+function flattenComputedObjectKey(path) {
+  const { node } = path;
+
+  if (!node.computed || !t.isStringLiteral(node.key)) {
+    return;
+  }
+
+  if (node.key.value === "__proto__") {
+    return;
+  }
+
+  if (!IDENTIFIER_NAME.test(node.key.value)) {
+    return;
+  }
+
+  node.key = t.identifier(node.key.value);
   node.computed = false;
 }

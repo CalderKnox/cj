@@ -1,5 +1,6 @@
 import vm from "node:vm";
 
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
@@ -35,6 +36,48 @@ describe("constant folding", () => {
 
   it("folds string concatenation", () => {
     expect(transform('var a = "he" + "llo";')).toBe('var a = "hello";');
+  });
+
+  it("coalesces string literal runs on a non-constant + spine", () => {
+    expect(transform('var a = x + "n" + "s" + "t";')).toBe(
+      'var a = x + "nst";'
+    );
+
+    expect(transform('var a = f() + "a" + "b";')).toBe('var a = f() + "ab";');
+  });
+
+  it("preserves coercion order and result when coalescing string runs", () => {
+    const code = `(function () {
+      var log = [];
+      var x = { toString: function () { log.push("t"); return "v"; } };
+      var joined = x + "n" + "s" + "t";
+      return [joined, log.join(",")];
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("preserves behavior for random string runs", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.stringMatching(/^[a-z]{1,4}$/), {
+          minLength: 1,
+          maxLength: 5,
+        }),
+        (pieces) => {
+          const terms = pieces
+            .map((piece) => JSON.stringify(piece))
+            .join(" + ");
+          const code = `(function (x) { return x + ${terms}; })("pre");`;
+          const output = deobfuscate(code);
+
+          expect(execute(output)).toEqual(execute(code));
+        }
+      ),
+      { numRuns: 25, seed: 0x51_17_ae }
+    );
   });
 
   it("folds ternary, comma and comparisons", () => {
@@ -292,6 +335,16 @@ describe("member access resolution", () => {
     expect(
       transform('var a = obj["foo"], b = obj["foo-bar"], c = obj["default"];')
     ).toBe('var a = obj.foo; var b = obj["foo-bar"]; var c = obj.default;');
+  });
+
+  it("flattens static computed object keys", () => {
+    expect(transform('var a = ({ ["a"]: 1 }).a;')).toBe("var a = 1;");
+    expect(transform('var a = ({ ["get"]: 1 }).get;')).toBe("var a = 1;");
+
+    // 计算键 "__proto__" 创建自有属性，非计算键会设置原型。
+    expect(transform('var a = ({ ["__proto__"]: 1 }).a;')).toContain(
+      '["__proto__"]'
+    );
   });
 });
 

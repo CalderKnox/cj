@@ -55,6 +55,10 @@ function fold(path, state) {
     return;
   }
 
+  if (coalesceStringRun(path)) {
+    return;
+  }
+
   // 赋值 / update / delete 目标上的成员读取不是右值，替换会破坏写入语义。
   if (t.isMemberExpression(node) && isWriteTarget(path)) {
     return;
@@ -90,6 +94,49 @@ function fold(path, state) {
   }
 
   replace(path, replacement);
+}
+
+/**
+ * 合并 `+` 左结合链上连续的字符串字面量。
+ *
+ *     X + "n" + "s" + "t"   →   X + "nst"
+ *
+ * 逐节点求值看不到这种形态：`X` 非常量时 `(X + "n")` 整体不可求值，但它
+ * 的右操作数是字符串，后续拼接必然仍是字符串连接。左值只做一次
+ * `ToPrimitive`，两种写法调用 `valueOf` / `toString` 的次数、抛错位置和
+ * 结果都相同。
+ */
+function coalesceStringRun(path) {
+  const { node } = path;
+
+  if (!t.isBinaryExpression(node, { operator: "+" })) {
+    return false;
+  }
+
+  if (!t.isStringLiteral(node.right)) {
+    return false;
+  }
+
+  const pieces = [node.right.value];
+  let left = node.left;
+
+  while (
+    t.isBinaryExpression(left, { operator: "+" }) &&
+    t.isStringLiteral(left.right)
+  ) {
+    pieces.unshift(left.right.value);
+    left = left.left;
+  }
+
+  // 只有一段时交给普通常量折叠处理。
+  if (pieces.length < 2) {
+    return false;
+  }
+
+  return replace(
+    path,
+    t.binaryExpression("+", left, t.stringLiteral(pieces.join("")))
+  );
 }
 
 /**
