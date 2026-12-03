@@ -11,6 +11,10 @@
         "type": "function",
         "arity": 1
       },
+      "cleanBundleAsync": {
+        "type": "function",
+        "arity": 1
+      },
       "deobfuscate": {
         "type": "function",
         "arity": 1

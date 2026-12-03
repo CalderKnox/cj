@@ -2,6 +2,11 @@ export { buildPlugins, deobfuscate, deobfuscateAsync } from "./utils/index.js";
 
 export { mergeDeclarationAndAssignment } from "./restore/transformer/declaration/index.js";
 
-export { cleanBundle, rebuildBundle, restoreProgram } from "./restore/index.js";
+export {
+  cleanBundle,
+  cleanBundleAsync,
+  rebuildBundle,
+  restoreProgram,
+} from "./restore/index.js";
 
 export { analyzeProgram } from "./restore/analysis/index.js";

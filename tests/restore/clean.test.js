@@ -257,3 +257,121 @@ describe("__forceEquivalence is a test-only hook", () => {
     ).rejects.toThrow(/different.*unstable/);
   });
 });
+
+describe("clean with sandbox pre-pass", () => {
+  const SANDBOX_INPUT = `(function () {
+    function dec(s, k) {
+      var r = "";
+      for (var i = 0; i < s.length; i++) {
+        r += String.fromCharCode(s.charCodeAt(i) ^ k);
+      }
+      return r;
+    }
+    return dec("\\x10\\x1d\\x14\\x14\\x17", 0x78);
+  })();`;
+
+  it("verifies the sandbox pre-pass against the original input", async () => {
+    const result = await cleanBundle(SANDBOX_INPUT, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 500 },
+      replays: 2,
+    });
+
+    expect(result.audit.status).toBe("verified");
+    expect(result.code).toContain('"hello"');
+    expect(result.audit.clean).toMatchObject({
+      preprocessing: "sandbox",
+      prepareEquivalence: "required",
+    });
+    expect(result.audit.prepare).toMatchObject({
+      tool: "cj-prepare",
+      mode: "sandbox",
+      status: "verified",
+      changed: true,
+    });
+    expect(result.audit.prepare.equivalence.status).toBe("equivalent");
+    expect(result.audit.prepare.rounds).toBeGreaterThan(0);
+    expect(result.audit.prepare.converged).toBeTypeOf("boolean");
+    expect(result.audit.prepare.sandbox).toMatchObject({
+      direct: { failed: 0 },
+      replay: { refused: 0 },
+      doubleRun: { mismatched: 0 },
+    });
+    expect(
+      result.audit.prepare.sandbox.doubleRun.agreed
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      result.audit.prepare.sandbox.direct.executions
+    ).toBeGreaterThanOrEqual(2);
+    expect(result.audit.prepare.sandbox.limits.doubleRunDirect).toBe(true);
+    expect(result.audit.equivalence.status).toBe("equivalent");
+    expect(result.audit.clean.lint.status).toBe("pass");
+  });
+
+  it("records a skipped pre-pass when nothing changes", async () => {
+    const first = await cleanBundle("(function () { return 1; })();", {
+      sandbox: true,
+    });
+    const second = await cleanBundle(first.code, { sandbox: true });
+
+    expect(second.audit.status).toBe("verified");
+    expect(second.code).toBe(first.code);
+    expect(second.audit.prepare).toMatchObject({
+      status: "skipped",
+      changed: false,
+    });
+  });
+
+  it("does not run a pre-pass without the sandbox opt-in", async () => {
+    const result = await cleanBundle(SANDBOX_INPUT, { replays: 2 });
+
+    expect(result.audit.prepare).toBeUndefined();
+    expect(result.audit.clean.preprocessing).toBeUndefined();
+  });
+
+  it("is idempotent on already-decoded output", async () => {
+    const first = await cleanBundle(SANDBOX_INPUT, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 500 },
+    });
+    const second = await cleanBundle(first.code, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 500 },
+    });
+
+    expect(second.audit.status).toBe("verified");
+    expect(second.code).toBe(first.code);
+    expect(second.audit.prepare.changed).toBe(false);
+  });
+});
+
+describe("clean sandbox fail-closed: cross-call decoder state", () => {
+  it("reverts when per-call-site replay cannot reproduce shared decoder state", async () => {
+    const code = `
+      function dec(x) {
+        dec.count = (dec.count || 0) + 1;
+        return x + dec.count;
+      }
+      var a = dec(10);
+      var b = dec(10);
+      console.log(a, b);
+    `;
+
+    const result = await cleanBundle(code, {
+      sandbox: true,
+      sandboxOptions: { timeoutMs: 500 },
+    });
+
+    expect(result.audit.status).toBe("reverted");
+    expect(result.code).toBe(code);
+    expect(result.changed).toBe(false);
+    expect(result.audit.rejection).toMatchObject({
+      code: "behavior-mismatch",
+      check: "prepare-equivalence",
+      stage: "prepare",
+      equivalenceStatus: "different",
+    });
+    expect(result.audit.prepare.status).toBe("failed");
+    expect(result.audit.prepare.equivalence.status).toBe("different");
+  });
+});

@@ -1,3 +1,6 @@
+import { verifyEquivalence } from "../engine/equivalence.js";
+import { sha256 } from "../engine/hash.js";
+import { deobfuscateAsyncWithEvidence } from "../utils/deobfuscate.js";
 import { lintCleanOutput, summarizeLint } from "../utils/output-lint.js";
 import { restoreProgram } from "./restore.js";
 
@@ -44,29 +47,18 @@ export async function cleanBundle(code, options = {}) {
     throw new TypeError("cleanBundle() expects source code as a string");
   }
 
-  const overrides = [];
-
-  if (options.strict === false) {
-    overrides.push({ option: "strict", requested: false, applied: true });
+  // 显式 opt-in：先用受限 QuickJS 沙箱执行解码器与前导重放，再对结果做
+  // 与原始输入的封闭运行时等价验证 + 重建 + lint。默认 clean 不执行任何
+  // 解码器片段。
+  if (options.sandbox === true) {
+    return cleanSandboxBundle(code, options);
   }
 
-  if (options.verify === false) {
-    overrides.push({ option: "verify", requested: false, applied: true });
-  }
+  return cleanWithoutSandbox(code, options);
+}
 
-  let replays = MIN_REPLAYS;
-
-  if (options.replays !== undefined) {
-    const requested = options.replays;
-
-    if (Number.isInteger(requested) && requested >= MIN_REPLAYS) {
-      replays = requested;
-    }
-
-    if (requested !== replays) {
-      overrides.push({ option: "replays", requested, applied: replays });
-    }
-  }
+async function cleanWithoutSandbox(code, options) {
+  const { overrides, replays } = cleanSettings(options);
 
   const result = await restoreProgram(code, {
     ...options,
@@ -132,4 +124,280 @@ export async function cleanBundle(code, options = {}) {
       clean,
     },
   };
+}
+
+/** 强制 clean 的底线选项，并记录被修正的请求。 */
+function cleanSettings(options) {
+  const overrides = [];
+
+  if (options.strict === false) {
+    overrides.push({ option: "strict", requested: false, applied: true });
+  }
+
+  if (options.verify === false) {
+    overrides.push({ option: "verify", requested: false, applied: true });
+  }
+
+  if (options.decodeStrings) {
+    overrides.push({
+      option: "decodeStrings",
+      requested: true,
+      applied: false,
+    });
+  }
+
+  let replays = MIN_REPLAYS;
+
+  if (options.replays !== undefined) {
+    const requested = options.replays;
+
+    if (Number.isInteger(requested) && requested >= MIN_REPLAYS) {
+      replays = requested;
+    }
+
+    if (requested !== replays) {
+      overrides.push({ option: "replays", requested, applied: replays });
+    }
+  }
+
+  return { overrides, replays };
+}
+
+/** 去掉只属于沙箱预处理的选项，避免传给 rebuild / restore。 */
+function restoreOptions(options) {
+  const {
+    sandbox: _sandbox,
+    sandboxOptions: _sandboxOptions,
+    decodeStrings: _decodeStrings,
+    onSandboxSources: _onSandboxSources,
+    ...rest
+  } = options;
+
+  return rest;
+}
+
+/**
+ * 带沙箱前导的 fail-closed clean。
+ *
+ * 五步：
+ * 1. 受限 QuickJS 沙箱执行解码器 / 确定性前导重放；
+ * 2. Stage A：原始输入 vs 预处理输出的封闭运行时等价；
+ * 3. Stage B：对预处理输出执行 strict rebuild + restore；
+ * 4. Stage C：原始输入 vs 最终输出的等价（未变化时复用 Stage A）；
+ * 5. 差分 oxlint 门禁（原始输入为基线）。
+ *
+ * 任一步失败都回退原始输入，绝不输出未验证的中间产物。
+ */
+async function cleanSandboxBundle(code, options) {
+  const { overrides, replays } = cleanSettings(options);
+  const clean = {
+    profile: "strict",
+    replays,
+    verification: "required",
+    strict: true,
+    preprocessing: "sandbox",
+    prepareEquivalence: "required",
+    overrides,
+  };
+
+  let preCode;
+  let prepare;
+  let prepareResult;
+
+  try {
+    prepareResult = await deobfuscateAsyncWithEvidence(code, {
+      sourceType: options.sourceType,
+      parserPlugins: options.parserPlugins,
+      filename: options.filename,
+      maxRounds: options.maxRounds,
+      sandbox: true,
+      sandboxOptions: {
+        ...options.sandboxOptions,
+        // verified clean 强制普通解码器也双跑。
+        doubleRunDirect: true,
+      },
+    });
+    preCode = prepareResult.code;
+  } catch (error) {
+    return revertClean(code, clean, {
+      code: "prepass-error",
+      check: "prepare",
+      stage: "prepare",
+      message: error?.message ?? String(error),
+    });
+  }
+
+  prepare = {
+    schemaVersion: 1,
+    tool: "cj-prepare",
+    mode: "sandbox",
+    inputHash: sha256(code),
+    outputHash: sha256(preCode),
+    changed: preCode !== code,
+    rounds: prepareResult.rounds,
+    converged: prepareResult.converged,
+    sandbox: prepareResult.sandbox,
+    status: "skipped",
+  };
+
+  if (preCode !== code) {
+    let stageA;
+
+    try {
+      stageA = await verifyEquivalence(code, preCode, {
+        ...restoreOptions(options),
+        replays,
+      });
+    } catch (error) {
+      return revertClean(code, clean, {
+        code: "runtime-error",
+        check: "prepare-equivalence",
+        stage: "prepare",
+        message: error?.message ?? String(error),
+      });
+    }
+
+    if (stageA.status !== "equivalent") {
+      return revertClean(
+        code,
+        clean,
+        {
+          code: "behavior-mismatch",
+          check: "prepare-equivalence",
+          stage: "prepare",
+          message: `pre-pass equivalence is ${stageA.status}`,
+          equivalenceStatus: stageA.status,
+        },
+        { ...prepare, status: "failed", equivalence: stageA }
+      );
+    }
+
+    prepare = { ...prepare, status: "verified", equivalence: stageA };
+  }
+
+  const result = await restoreProgram(preCode, {
+    ...restoreOptions(options),
+    strict: true,
+    verify: true,
+    replays,
+  });
+
+  if (result.audit.status !== "verified") {
+    return revertClean(
+      code,
+      clean,
+      {
+        code: "post-prepare-rebuild-failed",
+        check: "rebuild",
+        stage: "rebuild",
+        message: `restore did not verify: ${result.audit.rejection?.code ?? "unknown"}`,
+        cause: result.audit.rejection ?? null,
+      },
+      prepare,
+      { restoreEquivalence: result.audit.equivalence }
+    );
+  }
+
+  const finalCode = result.code;
+  let finalEquivalence = prepare.equivalence ?? result.audit.equivalence;
+
+  if (preCode !== code && finalCode !== preCode) {
+    try {
+      finalEquivalence = await verifyEquivalence(code, finalCode, {
+        ...restoreOptions(options),
+        replays,
+      });
+    } catch (error) {
+      return revertClean(
+        code,
+        clean,
+        {
+          code: "runtime-error",
+          check: "equivalence",
+          stage: "equivalence",
+          message: error?.message ?? String(error),
+        },
+        prepare
+      );
+    }
+
+    if (finalEquivalence.status !== "equivalent") {
+      return revertClean(
+        code,
+        clean,
+        {
+          code: "behavior-mismatch",
+          check: "equivalence",
+          stage: "equivalence",
+          message: `original vs final equivalence is ${finalEquivalence.status}`,
+          equivalenceStatus: finalEquivalence.status,
+        },
+        prepare
+      );
+    }
+  }
+
+  const lint = lintCleanOutput(code, finalCode);
+  clean.lint = summarizeLint(lint);
+
+  if (lint.status !== "pass") {
+    return revertClean(
+      code,
+      clean,
+      lint.status === "unavailable"
+        ? {
+            code: "output-lint-unavailable",
+            check: "lint",
+            message: lint.error?.message ?? "oxlint is unavailable",
+          }
+        : {
+            code: "output-lint",
+            check: "lint",
+            message: `output has ${lint.introduced.length} introduced lint diagnostic(s)`,
+          },
+      prepare
+    );
+  }
+
+  return {
+    code: finalCode,
+    changed: finalCode !== code,
+    audit: {
+      ...result.audit,
+      equivalence: finalEquivalence,
+      restoreEquivalence: result.audit.equivalence,
+      prepare,
+      mode: "clean",
+      clean,
+    },
+  };
+}
+
+/** 回退到原始输入，并保留已获得的审计证据。 */
+function revertClean(original, clean, rejection, prepare = null, extra = {}) {
+  return {
+    code: original,
+    changed: false,
+    audit: {
+      ...extra,
+      ...(prepare ? { prepare } : {}),
+      status: "reverted",
+      rejection,
+      inputHash: sha256(original),
+      outputHash: sha256(original),
+      guarantees: [],
+      mode: "clean",
+      clean,
+    },
+  };
+}
+
+/**
+ * 显式异步 clean：强制启用沙箱前导重放。
+ *
+ * @param {string} code
+ * @param {object} [options]
+ */
+export async function cleanBundleAsync(code, options = {}) {
+  return cleanBundle(code, { ...options, sandbox: true });
 }

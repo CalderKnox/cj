@@ -142,3 +142,26 @@ describe(runCli, () => {
     expect(io.stderrText()).toContain("Unknown option");
   });
 });
+
+describe("sandbox option compatibility", () => {
+  it("accepts --clean --sandbox", () => {
+    expect(parseArgs(["in.js", "--clean", "--sandbox"]).options).toMatchObject({
+      clean: true,
+      sandbox: true,
+    });
+  });
+
+  it("rejects --sandbox with verified rebuild modes", () => {
+    for (const mode of ["--rebuild", "--restore"]) {
+      expect(() => parseArgs(["in.js", mode, "--sandbox"])).toThrow(
+        /semantics-changing/
+      );
+    }
+  });
+
+  it("rejects --decode-strings on verified clean", () => {
+    expect(() => parseArgs(["in.js", "--clean", "--decode-strings"])).toThrow(
+      /semantics-changing/
+    );
+  });
+});

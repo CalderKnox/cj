@@ -30,7 +30,7 @@ export { buildContract, checkContract } from "./model/contract.js";
 
 export { rebuildBundle } from "./rebuild.js";
 
-export { cleanBundle } from "./clean.js";
+export { cleanBundle, cleanBundleAsync } from "./clean.js";
 
 export { restoreProgram } from "./restore.js";
 

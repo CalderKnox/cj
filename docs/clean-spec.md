@@ -242,6 +242,19 @@ clean 审计至少绑定：
 2. 删除任一场景测试会让验收失败（防止空跑）；
 3. 场景失败信息包含需求编号与审计 rejection code。
 
+### R9 沙箱前导必须被行为验证
+
+- `cleanBundleAsync` / `--clean --sandbox` 可以先在受限 QuickJS 沙箱中执行
+  解码器与确定性前导重放；但该步骤**不是证据**，只是候选变换。
+- 预处理结果必须与**原始输入**在封闭运行时等价（Stage A），否则回退原始输入；
+- verified clean 强制普通解码器也**双跑**（`doubleRunDirect`）：同一源码在两个
+  全新 VM 中各执行一次，结果不一致即拒绝该候选；
+- 之后仍执行 strict rebuild + restore（Stage B），最终输出必须再次与原始
+  输入等价（Stage C），并通过差分 lint；
+- 审计必须记录 `audit.prepare`（输入 / 输出 hash、是否变化、Stage A 结论），
+  且 `prepare.outputHash === rebuild.inputHash`。
+- 任一阶段失败、超时、非确定性或 lint 失败都回退原始输入，不输出中间产物。
+
 ## 5. BDD 场景
 
 以下场景即 ATDD 套件应新增的验收测试。所有场景默认 `strict`，运行在 quickjs 封闭运行时；除非另行说明，期望时间上限沿用 `config.execute.timeoutMs`。
@@ -288,6 +301,12 @@ clean 审计至少绑定：
 
 **Given** 同一输入与同一选项集； **When** 连续两次运行 clean，并对输出再运行一次 clean； **Then** 两次 `outputHash`、`equivalence.evidenceHash` 完全相同； `clean(clean(x)) === clean(x)`（幂等）；不得依赖墙钟、进程状态或环境变量。
 
+### S9 沙箱前导（正面 / 回退）
+
+**Given** 一份依赖沙箱解码 / 前导重放才能简化的输入； **When** 运行 `clean --sandbox`； **Then** 预处理结果先与原始输入等价，最终输出再与原始
+输入等价，`audit.prepare.status === "verified"` 且 lint 通过；任一阶段不等价
+时必须返回原始输入并标记 `reverted`。
+
 ## 6. ATDD / V&V 证据映射
 
 | 需求 / 场景 | 证据 lane / 测试 | 当前状态 |
@@ -296,6 +315,7 @@ clean 审计至少绑定：
 | I3 / R6 | `check/lint`（项目源码）+ `check/output-lint`（产物） | 已存在 |
 | R6 | `check/output-lint`（oxlint correctness 差分预算）+ CLI `audit.clean.lint` | 已存在 |
 | R1 / R3 / R4 / R5 | `validate/restore`（fixtures + 语料，`restoreProgram` 闭环境等价） | 已存在 |
+| R9 | `validate/clean`（沙箱语料：verified 必须等价且 prepare 可审计；reverted 必须原样返回输入） | 已存在 |
 | R2 / R4 | `validate/rebuild`（40 对抗 + 差分，契约/幂等/确定性） | 已存在 |
 | R2 | `validate/formal`（z3：L1a/L1b/L2a/L2b/L3） | 已存在 |
 | R3 / R4 / R5 | `tests/restore/{restore,equivalence,closed-runtime,fingerprint}.test.js` | 已存在 |
@@ -334,6 +354,10 @@ clean 审计至少绑定：
   也不证明对所有检测脚本不可区分。
 - **其他已声明限制**：symbol 身份、guest 序列化标签可伪造、非 Error 抛出对象
   只部分观测、环境对象内部状态、日志预览深度截断。
+- **跨调用解码器状态**：沙箱重放按“前导 + 单个调用点”在全新 VM 中执行；若解码器
+  在多个调用点之间保留共享状态（例如函数对象上的计数器），重放本身无法证明
+  调用顺序。`clean --sandbox` 通过 Stage A（原始输入 vs 预处理输出）检测并
+  回退；快速 `--sandbox` 路径不做此验证（`cross-call-decoder-state-unproven`）。
 
 ## 8. 失败语义
 

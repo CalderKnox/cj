@@ -28,13 +28,16 @@ Options:
       --typescript          Enable the TypeScript parser plugin
       --compact             Generate compact output
       --decode-strings      Enable heuristic Base64/URL/HTML decoding (implies --deobfuscate)
-      --sandbox             Execute decoders in the QuickJS sandbox (implies --deobfuscate)
+      --sandbox             Execute decoders in the QuickJS sandbox, including
+                            deterministic prelude replay (implies --deobfuscate)
       --sandbox-timeout <ms> Sandbox timeout per call (default: 1000)
       --max-passes <n>      Maximum merge iterations (default: 10)
       --max-rounds <n>      Maximum whole-pipeline iterations (default: 4; rebuild/restore/clean: 8)
       --rebuild             Side-effect-free whole-program rebuild (fixpoint + audit)
       --restore             Rebuild + closed-runtime equivalence verification
-      --clean               One-stop fail-closed clean (default; explicit form)
+      --clean               One-stop fail-closed clean (default; explicit form).
+                            Combine with --sandbox to run the deterministic
+                            sandbox pre-pass before rebuild + verification.
       --analyze             Static analysis only: write a JSON model report
       --analyses <list>     Comma-separated analyses for --analyze
                             (${ANALYSIS_IDS.join(", ")}; default: all static)
@@ -178,7 +181,13 @@ export function parseArgs(argv) {
   }
 
   validateAnalyzeOptions(options);
+  validateModeOptions(options);
 
+  return { input, output, options };
+}
+
+/** 校验各模式的互斥关系与语义变换选项的适用范围。 */
+function validateModeOptions(options) {
   if (options.audit && options.deobfuscate) {
     throw new Error(
       "--audit requires a verified mode (default clean, --rebuild, --restore or --clean)"
@@ -204,7 +213,20 @@ export function parseArgs(argv) {
     );
   }
 
-  return { input, output, options };
+  if (options.sandbox && (options.rebuild || options.restore)) {
+    throw new Error(
+      "--sandbox is a semantics-changing option; only supported with --deobfuscate or --clean"
+    );
+  }
+
+  if (
+    options.decodeStrings &&
+    (options.clean || options.rebuild || options.restore)
+  ) {
+    throw new Error(
+      "--decode-strings is a semantics-changing option; only supported on the fast deobfuscate path"
+    );
+  }
 }
 
 function requireValue(argv, index, option, what = "a value") {

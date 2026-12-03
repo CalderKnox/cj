@@ -150,7 +150,8 @@
       "validate/statistical",
       "validate/engine",
       "validate/rebuild",
-      "validate/restore"
+      "validate/restore",
+      "validate/clean"
     ],
     "simulation": {
       "minExpectedCases": 10

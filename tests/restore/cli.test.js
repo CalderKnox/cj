@@ -174,12 +174,12 @@ describe("restore CLI", () => {
     expect(fs.readFileSync(cleanOutput, "utf-8")).not.toContain("unused");
   });
 
-  it("rejects semantics-changing options on the clean path", async () => {
+  it("allows sandbox on clean but rejects other semantics-changing options", async () => {
     fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
     await expect(runCli([inputPath, "--clean", "--sandbox"], io)).resolves.toBe(
-      1
+      0
     );
     await expect(
       runCli([inputPath, "--clean", "--decode-strings"], io)
