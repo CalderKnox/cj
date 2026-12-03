@@ -10,12 +10,13 @@ export function isSafeReference(
   path,
   functionScope,
   taint,
-  allowedBindings = null
+  allowedBindings = null,
+  allowArguments = false
 ) {
   const { name } = path.node;
 
   if (name === "arguments") {
-    return false;
+    return allowArguments;
   }
 
   const binding = path.scope.getBinding(name);

@@ -10,7 +10,12 @@ import { FORBIDDEN_MEMBER_NAMES } from "./decoder-safety-constants.js";
  * - 根对象是候选函数作用域内绑定的成员写入（局部数组 / 对象 mutation）；
  * - 由上述目标组成的解构模式。
  */
-export function isSafeWriteTarget(path, functionScope) {
+export function isSafeWriteTarget(
+  path,
+  functionScope,
+  writableBindings = null,
+  readOnlyBindings = null
+) {
   if (!path || !path.node) {
     return false;
   }
@@ -18,7 +23,12 @@ export function isSafeWriteTarget(path, functionScope) {
   if (path.isIdentifier()) {
     const binding = path.scope.getBinding(path.node.name);
 
-    return Boolean(binding) && isScopeInside(binding.scope, functionScope);
+    return isWritableBinding(
+      binding,
+      functionScope,
+      writableBindings,
+      readOnlyBindings
+    );
   }
 
   if (path.isMemberExpression()) {
@@ -37,7 +47,12 @@ export function isSafeWriteTarget(path, functionScope) {
     if (root.isIdentifier()) {
       const binding = root.scope.getBinding(root.node.name);
 
-      return Boolean(binding) && isScopeInside(binding.scope, functionScope);
+      return isWritableBinding(
+        binding,
+        functionScope,
+        writableBindings,
+        readOnlyBindings
+      );
     }
 
     // 字面量 / new 表达式等本地值
@@ -47,11 +62,21 @@ export function isSafeWriteTarget(path, functionScope) {
   if (path.isObjectPattern()) {
     return path.get("properties").every((property) => {
       if (property.isRestElement()) {
-        return isSafeWriteTarget(property.get("argument"), functionScope);
+        return isSafeWriteTarget(
+          property.get("argument"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        );
       }
 
       if (property.isObjectProperty()) {
-        return isSafeWriteTarget(property.get("value"), functionScope);
+        return isSafeWriteTarget(
+          property.get("value"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        );
       }
 
       return false;
@@ -62,17 +87,61 @@ export function isSafeWriteTarget(path, functionScope) {
     return path
       .get("elements")
       .every(
-        (element) => !element?.node || isSafeWriteTarget(element, functionScope)
+        (element) =>
+          !element?.node ||
+          isSafeWriteTarget(
+            element,
+            functionScope,
+            writableBindings,
+            readOnlyBindings
+          )
       );
   }
 
   if (path.isAssignmentPattern()) {
-    return isSafeWriteTarget(path.get("left"), functionScope);
+    return isSafeWriteTarget(
+      path.get("left"),
+      functionScope,
+      writableBindings,
+      readOnlyBindings
+    );
   }
 
   if (path.isRestElement()) {
-    return isSafeWriteTarget(path.get("argument"), functionScope);
+    return isSafeWriteTarget(
+      path.get("argument"),
+      functionScope,
+      writableBindings,
+      readOnlyBindings
+    );
   }
 
   return false;
+}
+
+/**
+ * 写入目标绑定是否安全：
+ * - 函数内部绑定：允许；
+ * - 闭包绑定：只有在 `writableBindings` 中且不在 `readOnlyBindings` 中才允许
+ *   （重放前导可以旋转表；解码函数体不行）。
+ */
+function isWritableBinding(
+  binding,
+  functionScope,
+  writableBindings,
+  readOnlyBindings
+) {
+  if (!binding) {
+    return false;
+  }
+
+  if (isScopeInside(binding.scope, functionScope)) {
+    return true;
+  }
+
+  if (!(writableBindings?.has(binding) ?? false)) {
+    return false;
+  }
+
+  return !(readOnlyBindings?.has(binding) ?? false);
 }

@@ -25,11 +25,21 @@ const EMPTY_BINDINGS = new Set();
  * @param {import("@babel/traverse").NodePath} functionPath
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
  * @param {Set<object>} [allowedBindings]
+ * @param {{
+ *   writableBindings?: Set<object>,
+ *   readOnlyBindings?: Set<object>,
+ *   allowArguments?: boolean,
+ *   maxNodes?: number,
+ * }} [options]
+ *   `writableBindings`：允许写入的闭包绑定（仅重放前导使用）；
+ *   `readOnlyBindings`：闭包中的只读数据表，任何写入都拒绝；
+ *   `allowArguments`：允许裸 `arguments` 引用（`arguments.callee` 仍然拒绝）。
  */
 export function isSandboxSafeFunction(
   functionPath,
   taint,
-  allowedBindings = EMPTY_BINDINGS
+  allowedBindings = EMPTY_BINDINGS,
+  options = {}
 ) {
   if (taint.hasDirectEval) {
     return false;
@@ -39,6 +49,10 @@ export function isSandboxSafeFunction(
     return false;
   }
 
+  const writableBindings = options.writableBindings ?? EMPTY_BINDINGS;
+  const readOnlyBindings = options.readOnlyBindings ?? EMPTY_BINDINGS;
+  const allowArguments = options.allowArguments === true;
+  const maxNodes = options.maxNodes ?? MAX_FUNCTION_NODES;
   const functionScope = functionPath.scope;
   let safe = true;
   let nodeCount = 0;
@@ -55,7 +69,7 @@ export function isSandboxSafeFunction(
 
       nodeCount++;
 
-      if (nodeCount > MAX_FUNCTION_NODES) {
+      if (nodeCount > maxNodes) {
         reject();
       }
     },
@@ -80,7 +94,13 @@ export function isSandboxSafeFunction(
     ReferencedIdentifier(path) {
       if (
         safe &&
-        !isSafeReference(path, functionScope, taint, allowedBindings)
+        !isSafeReference(
+          path,
+          functionScope,
+          taint,
+          allowedBindings,
+          allowArguments
+        )
       ) {
         reject();
       }
@@ -93,20 +113,43 @@ export function isSandboxSafeFunction(
     },
 
     AssignmentExpression(path) {
-      if (safe && !isSafeWriteTarget(path.get("left"), functionScope)) {
+      if (
+        safe &&
+        !isSafeWriteTarget(
+          path.get("left"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        )
+      ) {
         reject();
       }
     },
 
     UpdateExpression(path) {
-      if (safe && !isSafeWriteTarget(path.get("argument"), functionScope)) {
+      if (
+        safe &&
+        !isSafeWriteTarget(
+          path.get("argument"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        )
+      ) {
         reject();
       }
     },
 
     UnaryExpression(path) {
       if (safe && path.node.operator === "delete") {
-        if (!isSafeWriteTarget(path.get("argument"), functionScope)) {
+        if (
+          !isSafeWriteTarget(
+            path.get("argument"),
+            functionScope,
+            writableBindings,
+            readOnlyBindings
+          )
+        ) {
           reject();
         }
       }
@@ -121,7 +164,12 @@ export function isSandboxSafeFunction(
 
       if (
         !t.isVariableDeclaration(left) &&
-        !isSafeWriteTarget(path.get("left"), functionScope)
+        !isSafeWriteTarget(
+          path.get("left"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        )
       ) {
         reject();
       }
@@ -136,7 +184,12 @@ export function isSandboxSafeFunction(
 
       if (
         !t.isVariableDeclaration(left) &&
-        !isSafeWriteTarget(path.get("left"), functionScope)
+        !isSafeWriteTarget(
+          path.get("left"),
+          functionScope,
+          writableBindings,
+          readOnlyBindings
+        )
       ) {
         reject();
       }

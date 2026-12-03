@@ -1,7 +1,13 @@
+import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
 import { describe, expect, it } from "vitest";
 
+import { isSandboxSafeFunction } from "../src/restore/transformer/expression/decoder-safety.js";
 import { collectSandboxCandidates } from "../src/restore/transformer/expression/execute-decoder.js";
 import { transformSync } from "../src/utils/babel.js";
+import { collectGlobalTaint } from "../src/utils/globals.js";
+
+const traverse = _traverse.default ?? _traverse;
 
 /**
  * 运行只读预扫描，返回可交给 QuickJS 沙箱执行的候选数量。
@@ -129,5 +135,97 @@ describe("decoder sandbox prototype taint", () => {
     `;
 
     expect(countCandidates(code)).toBeGreaterThan(0);
+  });
+});
+
+function gateResult(code, build) {
+  const ast = parse(code, { sourceType: "script" });
+  let functionPath = null;
+
+  traverse(ast, {
+    FunctionDeclaration(path) {
+      if (!functionPath) {
+        functionPath = path;
+      }
+    },
+  });
+
+  const program = functionPath.scope.getProgramParent().path;
+  const taint = collectGlobalTaint(program);
+  const decBinding = functionPath.scope.getBinding(functionPath.node.id.name);
+  const tableBinding = program.scope.getBinding("TABLE");
+  const { allowed, options } = build({ decBinding, tableBinding });
+
+  return isSandboxSafeFunction(functionPath, taint, allowed, options);
+}
+
+const SELF_MEMOIZING = `
+  function dec(i) {
+    dec = function (j) { return String.fromCharCode(106); };
+    return dec(i);
+  }
+`;
+
+describe("decoder sandbox replay gate options", () => {
+  it("rejects self-memoizing decoders by default", () => {
+    expect(
+      gateResult(SELF_MEMOIZING, () => ({ allowed: new Set(), options: {} }))
+    ).toBe(false);
+  });
+
+  it("accepts self-memoizing decoders with allowed and writable bindings", () => {
+    expect(
+      gateResult(SELF_MEMOIZING, ({ decBinding }) => ({
+        allowed: new Set([decBinding]),
+        options: {
+          writableBindings: new Set([decBinding]),
+          allowArguments: true,
+        },
+      }))
+    ).toBe(true);
+  });
+
+  it("forbids writes to read-only data tables even when writable", () => {
+    const code = `
+      var TABLE = [1, 2];
+      function dec(i) { TABLE[0] = 3; return TABLE[i]; }
+    `;
+
+    expect(
+      gateResult(code, ({ decBinding, tableBinding }) => ({
+        allowed: new Set([decBinding, tableBinding]),
+        options: { writableBindings: new Set([tableBinding]) },
+      }))
+    ).toBe(true);
+
+    expect(
+      gateResult(code, ({ decBinding, tableBinding }) => ({
+        allowed: new Set([decBinding, tableBinding]),
+        options: {
+          writableBindings: new Set([tableBinding]),
+          readOnlyBindings: new Set([tableBinding]),
+        },
+      }))
+    ).toBe(false);
+  });
+
+  it("allows bare arguments only in replay mode and never callee", () => {
+    const bare = "function dec() { var a = arguments; return a.length; }";
+
+    expect(gateResult(bare, () => ({ allowed: new Set(), options: {} }))).toBe(
+      false
+    );
+    expect(
+      gateResult(bare, () => ({
+        allowed: new Set(),
+        options: { allowArguments: true },
+      }))
+    ).toBe(true);
+    expect(
+      gateResult("function dec() { return arguments.callee; }", () => ({
+        allowed: new Set(),
+        options: { allowArguments: true },
+      }))
+    ).toBe(false);
   });
 });
