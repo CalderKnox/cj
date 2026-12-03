@@ -1,8 +1,13 @@
 import vm from "node:vm";
 
+import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
 import { describe, expect, it } from "vitest";
 
 import { deobfuscate } from "../src/index.js";
+import { resolveInlineFunction } from "../src/restore/transformer/inline/resolve-function.js";
+
+const traverse = _traverse.default ?? _traverse;
 
 function normalize(code) {
   return code.replaceAll(/\s+/g, " ").trim();
@@ -208,5 +213,68 @@ describe("function inlining runtime equivalence", () => {
     const output = deobfuscate(code);
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain("f(arg())");
+  });
+});
+
+function topLevelCall(code) {
+  const ast = parse(code, { sourceType: "script" });
+  let found = null;
+
+  traverse(ast, {
+    CallExpression(path) {
+      if (found || !path.get("callee").isIdentifier({ name: "dec" })) {
+        return;
+      }
+
+      if (!path.parentPath?.parentPath?.isProgram()) {
+        return;
+      }
+
+      found = path;
+    },
+  });
+
+  return found;
+}
+
+describe("inline resolution: self-memoizing decoders", () => {
+  it("accepts only in-body self reassignment when opted in", () => {
+    const code =
+      'function dec(i) { dec = function (j) { return "x"; }; return dec(i); } dec(1);';
+    const call = topLevelCall(code);
+
+    expect(resolveInlineFunction(call.get("callee"))).toBeNull();
+    expect(
+      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+    ).not.toBeNull();
+  });
+
+  it("accepts a self-memoizing function expression binding", () => {
+    const code =
+      "var dec = function (i) { dec = function () { return 1; }; return i; }; dec(1);";
+    const call = topLevelCall(code);
+
+    expect(
+      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+    ).not.toBeNull();
+  });
+
+  it("rejects reassignment outside the function body", () => {
+    const code =
+      "function dec(i) { return i; } dec = function () { return 2; }; dec(1);";
+    const call = topLevelCall(code);
+
+    expect(
+      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+    ).toBeNull();
+  });
+
+  it("rejects non-function self assignment", () => {
+    const code = "function dec(i) { dec = 1; return i; } dec(1);";
+    const call = topLevelCall(code);
+
+    expect(
+      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+    ).toBeNull();
   });
 });
