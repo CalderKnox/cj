@@ -84,8 +84,10 @@ cj:libraryModule a cj:LibraryModule ;
     cj:dependsOn cj:utilsModule , cj:restoreModule , cj:analysisModule ,
         cj:transformerModule ;
     cj:exportsInterface cj:buildPluginsExport , cj:deobfuscateExport ,
-        cj:deobfuscateAsyncExport , cj:mergeDeclarationExport , cj:cleanBundleExport ,
-        cj:rebuildBundleExport , cj:restoreProgramExport , cj:analyzeProgramExport .
+        cj:deobfuscateAsyncExport , cj:mergeDeclarationExport ,
+        cj:cleanBundleExport , cj:cleanBundleAsyncExport ,
+        cj:rebuildBundleExport , cj:restoreProgramExport ,
+        cj:analyzeProgramExport .
 
 cj:utilsModule a cj:UtilsModule ;
     rdfs:label "src/utils"@en ;
@@ -258,7 +260,7 @@ cj:equivalenceComponent a cj:EngineRuntimeComponent ;
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/quickjs-sandbox.js"@en ;
-    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致，且有独立的源码 / 执行次数 / 字节预算。"@zh ;
+    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；stats() 暴露执行证据。"@zh ;
     cj:sourceFile "src/engine/quickjs-sandbox.js" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
@@ -297,6 +299,16 @@ cj:decoderDependencyClosureComponent a cj:Component ;
     rdfs:label "expression/decoder-dependencies.js"@en ;
     rdfs:comment "收集解码函数的顶层纯 helper / 只读字面量依赖闭包；允许读取、禁止写入，要求声明先于调用点。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/decoder-dependencies.js" .
+
+cj:decoderPreludeComponent a cj:Component ;
+    rdfs:label "expression/decoder-prelude.js"@en ;
+    rdfs:comment "确定性前导重放规划：选择顶层锚点 / 前导语句，收集函数与只读表依赖，组装“声明 → 前导 → 调用”源码；fail-closed。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/decoder-prelude.js" .
+
+cj:decoderAnchorComponent a cj:Component ;
+    rdfs:label "expression/decoder-anchor.js"@en ;
+    rdfs:comment "重放锚点证明：直接调用链、回调 helper（参数直接调用一次）、IIFE 实参与本地未逃逸对象的静态键函数；每条边至多执行一次。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/decoder-anchor.js" .
 
 cj:constantArrayComponent a cj:Component ;
     rdfs:label "expression/constant-array.js"@en ;
@@ -388,6 +400,14 @@ cj:checksumArrayDispatchGuard a cj:Guard ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
 
+cj:deterministicPreludeReplayGuard a cj:Guard ;
+    rdfs:label "deterministic-prelude-replay"@en ;
+    rdfs:comment "前导重放：锚点唯一且无条件执行；每条调用边至多执行一次（不在循环 / 条件 / try / 逻辑短路内）；锚点支持直接调用、回调 helper、IIFE 实参与本地未逃逸对象静态键；前导只含 IIFE / 简单赋值 / 简单 if；依赖声明先于调用点（同一多声明符按从左到右求值）；禁用未知全局与 eval / with；双 VM 结果 Object.is 一致；预算内。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/decoder-prelude.js" ;
+    cj:guardCode "deterministic-prelude-replay" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
+
 # ---------------------------------------------------------------------------
 # Transform passes
 # ---------------------------------------------------------------------------
@@ -464,10 +484,10 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；同步 API 不可用。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同步 API 不可用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
-    cj:hasGuard cj:decoderDependencyClosureGuard ;
-    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, direct-eval, with-statement" .
+    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard ;
+    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, with-statement" .
 
 # ---------------------------------------------------------------------------
 # Analysis layers
@@ -727,10 +747,19 @@ cj:mergeDeclarationExport a cj:PublicInterface ;
 
 cj:cleanBundleExport a cj:PublicInterface ;
     rdfs:label "cleanBundle"@en ;
-    rdfs:comment "一站式 fail-closed 清洁；强制 strict / verify / replays >= 2。"@zh ;
+    rdfs:comment "一站式 fail-closed 清洁；强制 strict / verify / replays >= 2；sandbox:true 时先做沙箱预重放，预重放结果也要与原始输入等价。"@zh ;
     cj:sourceFile "src/index.js" ;
     cj:implementationFile "src/restore/clean.js" ;
     cj:exportName "cleanBundle" ;
+    cj:arity 1 ;
+    cj:exportedFrom cj:libraryModule .
+
+cj:cleanBundleAsyncExport a cj:PublicInterface ;
+    rdfs:label "cleanBundleAsync"@en ;
+    rdfs:comment "显式沙箱前导的 fail-closed 清洁：预重放 + 原始 vs 预处理等价 + 重建/验证 + 原始 vs 最终等价 + lint。"@zh ;
+    cj:sourceFile "src/index.js" ;
+    cj:implementationFile "src/restore/clean.js" ;
+    cj:exportName "cleanBundleAsync" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
 
@@ -947,12 +976,12 @@ cj:testLaneSet a cj:LaneSet ;
 
 cj:validateLaneSet a cj:LaneSet ;
     rdfs:label "validate lanes"@en ;
-    rdfs:comment "验证阶段的 8 项验证驱动。"@zh ;
+    rdfs:comment "验证阶段的 9 项验证驱动。"@zh ;
     cj:sourceFile "tests/vv/validate/index.js" ;
-    cj:laneCount 8 ;
+    cj:laneCount 9 ;
     cj:hasLane cj:formalLane , cj:simulationLane , cj:staticAnalysisLane ,
         cj:runtimeMonitorLane , cj:statisticalLane , cj:engineLane , cj:rebuildLane ,
-        cj:restoreLane .
+        cj:restoreLane , cj:cleanLane .
 
 cj:checkFormatLane a cj:CheckLane ;
     rdfs:label "check/format"@en ;
@@ -1169,6 +1198,13 @@ cj:restoreLane a cj:ValidateLane ;
     rdfs:comment "封闭运行时等价与重放稳定性验证 lane。"@zh ;
     cj:sourceFile "tests/vv/validate/restore.js" ;
     cj:laneId "validate/restore" ;
+    cj:registeredIn "tests/vv/validate/index.js" .
+
+cj:cleanLane a cj:ValidateLane ;
+    rdfs:label "validate/clean"@en ;
+    rdfs:comment "一站式 clean（含沙箱前导）验证 lane：verified 必须等价且 prepare 可审计；reverted 必须原样返回输入。"@zh ;
+    cj:sourceFile "tests/vv/validate/clean.js" ;
+    cj:laneId "validate/clean" ;
     cj:registeredIn "tests/vv/validate/index.js" .
 
 # ---------------------------------------------------------------------------

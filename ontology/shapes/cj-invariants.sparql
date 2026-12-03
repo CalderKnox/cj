@@ -75,5 +75,5 @@ ASK {
   FILTER (?testCount = 11)
   { SELECT (COUNT(?lane) AS ?validateCount)
     WHERE { cj:validateLaneSet cj:hasLane ?lane . } }
-  FILTER (?validateCount = 8)
+  FILTER (?validateCount = 9)
 }

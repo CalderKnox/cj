@@ -41,6 +41,10 @@ pnpm restore target.js -o target.restored.js --audit restore.audit.json
 node src/cli.js target.js --clean -o target.clean.js --audit clean.audit.json
 pnpm clean target.js -o target.clean.js --audit clean.audit.json
 
+# 一站式 clean + 沙箱前导重放：预处理结果先与原始输入做封闭运行时等价，
+# 再重建 / 验证 / lint；任一步失败都回退原始输入
+node src/cli.js target.js --clean --sandbox -o target.clean.js --audit clean.audit.json
+
 # 只读程序分析：输出 MECE 分析层 JSON 报告（不执行、不修改输入）
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint
@@ -123,7 +127,7 @@ transformSync(code, {
 | 声明合并 | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移） | 开 |
 | 声明单一化 | 多声明符 / 链式赋值 → 单一声明 / 单一赋值 | 开 |
 | 函数内联 | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果 | 开 |
-| 沙箱执行 | QuickJS 执行解码函数；混合分析解析变量实参 / 常量别名 / 常量池；打包顶层纯 helper 与只读字面量表 | 关（`--sandbox`） |
+| 沙箱执行 | QuickJS 执行解码函数；混合分析解析变量实参 / 常量别名 / 常量池；打包顶层纯 helper 与只读字面量表；确定性前导重放 | 关（`--sandbox`） |
 | 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）；`sum(states)` 数组成员状态机展开 | 开 |
 | 输出形态 | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义 | 开 |
 | 无副作用重建 | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核 | 关（`--rebuild`） |
@@ -475,11 +479,25 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
   - 声明必须可证明先于调用点执行；顶层 `var` / 函数声明还要排除 `globalThis.x = ...` 这类全局别名写入。
 
   闭包绑定只允许**读取**，任何写入仍然拒绝：沙箱运行的是副本，写入会让
-  沙箱状态与宿主分叉。因此“运行期会旋转 / 改写字符串表”的混淆器（如 obfuscator.io、sojson 的自保护前导）不会被静态打包，保持原样；
+  沙箱状态与宿主分叉。因此“运行期会旋转 / 改写字符串表”的混淆器（如 obfuscator.io、sojson 的自保护前导）不会被静态打包；
 
+- **确定性前导重放**：当字符串表在解码调用前会被确定性 IIFE 旋转 / 改写时，
+  按源码顺序构造“声明 → 前导语句 → 调用”的重放源码，在两个**全新 VM** 中
+  各执行一次，只有结果 `Object.is` 一致才替换。任一失败 / 超时 / 非原始值 / 不一致都保持原样。重放受独立的源码长度（256 KiB）、执行次数与字节预算约束；
+  前导只接受 IIFE、简单赋值与 `if (<identifier>) <simple assign>`，任何未知
+  顶层副作用、全局写入、`console` / `Date` / `Math.random` 都会拒绝；
+  调用点必须至多执行一次（位于循环 / 条件 / try / 逻辑短路内时整体放弃），
+  因为重放只执行一次调用；
+  锚点除直接调用链外，还接受：本地 helper 只把回调参数直接调用一次、 IIFE 实参、以及本地未逃逸对象字面量上的静态键函数（`.call` / `.apply` / 动态键 / 逃逸 / 条件或多重调用一律放弃）；
+  依赖可以来自调用点所在函数的局部作用域（如包装器 + 局部常量池），但必须
+  能证明声明先于调用点（同一语句声明内则按 declarator 从左到右求值）；
+  同名跨作用域绑定会导致整体放弃；
 - 程序存在直接 eval 或使用的全局被静态改写时，整体跳过。
 
 QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过 `deobfuscateAsync()` / `--sandbox` 提供；同步 API 传入 sandbox 会明确报错。
+
+`--clean --sandbox` 的审计在 `audit.prepare` 中记录：`status` （`verified | skipped | failed`）、`inputHash` / `outputHash`、`changed`、 `rounds` / `converged`、Stage A 的 `equivalence`，以及 `sandbox` 执行证据
+（direct / replay 的源码数、执行次数、字节数、双跑 `checked/agreed/mismatched` 与预算）。verified clean 还会强制**普通解码器双跑**（`doubleRunDirect`）：两个全新 VM 结果不一致即拒绝该候选。任一阶段失败时 `rejection` 指出具体 stage 与 code。
 
 ## switch dispatcher 还原（第 3 阶段子集）
 
@@ -883,7 +901,7 @@ tests/vv/                                       # 严格 V&V（仓库级工具�
     differential.js metamorphic.js combinatorial.js
     fuzz.js property.js boundary.js compilation.js
     generators.js helpers.js
-  validate/                                     # 8 项验证驱动
+  validate/                                     # 9 项验证驱动
     index.js
     formal.js                                   # z3 数据证明
     simulation.js                               # expected 模型仿真
@@ -1059,8 +1077,9 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 ## 已知限制
 
-- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写（obfuscator.io、 sojson 的自保护前导），静态打包会得到错误结果，因此整体保持原样；
-  正确解出这类样本需要在沙箱中按源码顺序重放确定性的自保护前导，属于后续工作。
+- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写，`--sandbox` 会在沙箱中按源码顺序重放确定性的前导（双 VM 一致性 + 预算）；`sojson.v7` 与 `obfuscator-io` 均已可完整还原（含回调 / 对象持有的局部包装器）。
+  跨调用解码器状态无法由重放本身证明：`clean --sandbox` 会用 Stage A 检测并回退，
+  快速 `--sandbox` 路径不做该验证。
   实参、常量别名与常量池分派可以由混合分析解析，但解码函数**体内**的
   外部依赖仍受依赖闭包门禁限制。
 - AES / RC4 的具体实现若使用未列入白名单的全局或外部 binding，也会被
