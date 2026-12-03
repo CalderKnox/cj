@@ -36,7 +36,7 @@ export function isBindingInitializedBefore(binding, callPath) {
     return false;
   }
 
-  const declarationStatement = bindingPath.getStatementParent();
+  const declarationStatement = statementParentOf(bindingPath);
 
   if (!declarationStatement) {
     return false;
@@ -80,4 +80,64 @@ function findStatementChildOfBlock(path, blockPath) {
   }
 
   return null;
+}
+
+/**
+ * `getStatementParent` 在 binding 路径已脱离当前树（被前置 pass 替换）时会
+ * 直接抛错；这里统一降级为 null，让调用方 fail-closed。
+ */
+export function statementParentOf(path) {
+  try {
+    return path?.getStatementParent?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 在 `isBindingInitializedBefore` 之外，额外允许**同一条多声明符声明**里
+ * “前面的 declarator 先于后面的 declarator 求值”：
+ *
+ *     const table = { a: 1 }, args = { a: table.a };
+ *
+ * 声明符从左到右求值，因此前面的初始化器一定先执行；反过来
+ * （`const a = b, b = 1`）仍然拒绝，因为会读到 TDZ / undefined。
+ *
+ * @param {object} binding
+ * @param {import("@babel/traverse").NodePath} usePath
+ */
+export function isBindingInitializedBeforeUse(binding, usePath) {
+  if (isBindingInitializedBefore(binding, usePath)) {
+    return true;
+  }
+
+  const declarator = binding?.path;
+
+  if (!declarator?.isVariableDeclarator()) {
+    return false;
+  }
+
+  const declaration = declarator.parentPath;
+
+  if (!declaration?.isVariableDeclaration()) {
+    return false;
+  }
+
+  let current = usePath;
+
+  while (current && current.parentPath !== declaration) {
+    current = current.parentPath;
+  }
+
+  if (!current || current.parentPath !== declaration) {
+    return false;
+  }
+
+  const declarators = declaration.get("declarations");
+  const declarationIndex = declarators.indexOf(declarator);
+  const useIndex = declarators.indexOf(current);
+
+  return (
+    declarationIndex !== -1 && useIndex !== -1 && declarationIndex < useIndex
+  );
 }

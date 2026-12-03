@@ -1,7 +1,10 @@
 import * as t from "@babel/types";
 
 import { getStaticPropertyKey } from "../expression/literal-lookup.js";
-import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
+import {
+  isBindingInitializedBeforeUse,
+  statementParentOf,
+} from "../inline/binding-initialization.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSafeLiteralTable } from "./table-analysis.js";
 
@@ -129,11 +132,11 @@ function apply(replacements) {
  * 无法证明时返回 false，保持原样。
  */
 function isInitializedBeforeRead(binding, readPath) {
-  if (isBindingInitializedBefore(binding, readPath)) {
+  if (isBindingInitializedBeforeUse(binding, readPath)) {
     return true;
   }
 
-  const declaration = binding.path.getStatementParent();
+  const declaration = statementParentOf(binding.path);
   const container = declaration?.parentPath;
 
   if (!declaration || !isStatementContainer(container)) {

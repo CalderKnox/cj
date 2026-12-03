@@ -12,7 +12,7 @@ import {
   extractReferences,
 } from "../../analysis/references.js";
 import { executeSymbolically } from "../../analysis/symbolic.js";
-import { isBindingInitializedBefore } from "../inline/binding-initialization.js";
+import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
@@ -695,7 +695,7 @@ function resolveTableMember(path) {
 
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
-  if (!binding || !isBindingInitializedBefore(binding, path)) {
+  if (!binding || !isBindingInitializedBeforeUse(binding, path)) {
     return null;
   }
 
