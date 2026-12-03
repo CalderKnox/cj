@@ -158,4 +158,12 @@ describe("object constant pool resolution", () => {
     const spread = "const pool = { ...rest }; use(pool.a);";
     expect(transform(spread)).toBe(spread);
   });
+
+  it("does not resolve reads before the table is initialized", () => {
+    const array = 'var first = table[0]; var table = ["x"];';
+    expect(transform(array)).toBe(array);
+
+    const object = "var first = pool.a; const pool = { a: 1 };";
+    expect(transform(object)).toBe(object);
+  });
 });
