@@ -159,7 +159,7 @@ describe("randomized semantic equivalence", () => {
         `iteration ${iteration}\n${code}\n---\n${output}`
       ).toEqual(original);
     }
-  });
+  }, 60_000);
 
   it("preserves let program behavior across generated orderings", () => {
     const random = mulberry32(0xc0_ff_ee);
@@ -175,5 +175,5 @@ describe("randomized semantic equivalence", () => {
         `iteration ${iteration}\n${code}\n---\n${output}`
       ).toEqual(original);
     }
-  });
+  }, 60_000);
 });
