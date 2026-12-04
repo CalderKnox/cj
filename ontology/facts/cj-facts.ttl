@@ -734,7 +734,7 @@ cj:inlineSimpleFunctionsPass a cj:TransformPass ;
 
 cj:restoreSwitchDispatchersPass a cj:TransformPass ;
     rdfs:label "restoreSwitchDispatchers"@en ;
-    rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序与条件语句；同一 pass 也尝试 sum(states) 数组成员状态机展开。"@zh ;
+    rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序、条件与单入口自然循环（while）语句；同一 pass 也尝试 sum(states) 数组成员状态机展开。"@zh ;
     cj:sourceFile "src/restore/transformer/control-flow/switch-dispatcher.js" ;
     cj:hasGuard cj:checksumArrayDispatchGuard ;
     cj:refusesOn "non-unique-entry-vector, escaping-state-array, non-linear-state-index, repeated-state-vector, case-declaration, nested-control-flow, prototype-tainted-slice, direct-eval, with-statement, arguments-alias" .

@@ -130,6 +130,67 @@ describe("switch dispatcher restoration", () => {
     }
   });
 
+  it("reconstructs a single-exit natural loop into a while statement", () => {
+    expect(
+      transform(`
+        function run() {
+          var i = 0, s = 0;
+          var state = 0;
+          while (true) {
+            switch (state) {
+              case 0: if (i < 5) { state = 1; continue; } else { state = 2; continue; }
+              case 1: s = s + i; i = i + 1; state = 0; continue;
+              case 2: return s;
+            }
+          }
+        }
+      `)
+    ).toBe(
+      "function run() { var i = 0; var s = 0; var state = 0; while (i < 5) { s = s + i; i = i + 1; } return s; }"
+    );
+  });
+
+  it("keeps a cycle with a leading header statement untouched", () => {
+    // 头节点在条件之前还有语句：`while (test)` 会先求值 test 再执行头语句，
+    // 顺序与原状态机不同，必须拒绝还原。
+    const output = deobfuscate(`
+      function run() {
+        var i = 0;
+        var state = 0;
+        while (true) {
+          switch (state) {
+            case 0: i = i + 1; if (i < 5) { state = 1; continue; } else { state = 2; continue; }
+            case 1: state = 0; continue;
+            case 2: return i;
+          }
+        }
+      }
+    `);
+
+    expect(output).toContain("while (true)");
+    expect(output).toContain("switch (state)");
+  });
+
+  it("keeps a cycle whose body branches untouched", () => {
+    const output = deobfuscate(`
+      function run() {
+        var i = 0;
+        var state = 0;
+        while (true) {
+          switch (state) {
+            case 0: if (i < 5) { state = 1; continue; } else { state = 3; continue; }
+            case 1: if (i > 2) { state = 0; continue; } else { state = 2; continue; }
+            case 2: i = i + 1; state = 1; continue;
+            case 3: return i;
+          }
+        }
+      }
+    `);
+
+    expect(output).toContain("while (true)");
+    expect(output).toContain("switch (state)");
+  });
+
   it("reconstructs conditional diamonds with a shared join", () => {
     expect(
       transform(`
