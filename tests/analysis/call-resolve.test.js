@@ -100,8 +100,84 @@ describe("call-resolve: resolved edges", () => {
     expect(
       resolveAll(
         "const o = { m() {} }; Object.assign(o, { m: g }); o.m();"
-      ).find((entry) => entry.call.name === "m")?.outcome.resolution
-    ).toBe("method");
+      ).find((entry) => entry.call.name === "m")?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; const p = o; p.m = g; o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; Reflect.set(o, 'm', g); o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll(
+        "const o = { m() {} }; Object.defineProperty(o, 'm', { value: g }); o.m();"
+      ).find((entry) => entry.call.name === "m")?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; mutate(o); o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; new Mutator(o); o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; let p; p = o; p.m = g; o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll(
+        "const o = { m() {} }; function leak() { return o; } o.m();"
+      ).find((entry) => entry.call.name === "m")?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
+    expect(
+      resolveAll("const o = { m() {} }; const box = [o]; o.m();").find(
+        (entry) => entry.call.name === "m"
+      )?.outcome
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-literal-object",
+      resolved: [],
+    });
   });
 });
 

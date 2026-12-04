@@ -275,9 +275,30 @@ function objectExpressionOf(objectPath) {
   return init?.isObjectExpression?.() ? init : null;
 }
 
-function hasMemberMutation(binding) {
-  for (const reference of binding?.referencePaths ?? []) {
+function hasMemberMutation(binding, seen = new Set()) {
+  if (!binding || seen.has(binding)) return false;
+  seen.add(binding);
+  for (const reference of binding.referencePaths ?? []) {
     const parent = reference.parentPath;
+
+    // 对象一旦离开本地可证明范围（实参、赋值右值、return、容器），
+    // 任何持有者都可能改写它的成员（`mutate(o)`、`p = o`、`[o]`）。
+    if (escapesReference(reference, parent)) {
+      return true;
+    }
+
+    const declarator = reference.parentPath;
+
+    if (
+      declarator?.isVariableDeclarator?.() &&
+      declarator.node.init === reference.node &&
+      declarator.node.id?.type === "Identifier"
+    ) {
+      const alias = declarator.scope.getBinding(declarator.node.id.name);
+
+      if (alias && alias !== binding && hasMemberMutation(alias, seen))
+        return true;
+    }
 
     if (
       !parent?.isMemberExpression?.() ||
@@ -288,57 +309,46 @@ function hasMemberMutation(binding) {
 
     const grand = parent.parentPath;
 
-    if (grand?.isAssignmentExpression?.() && grand.node.left === parent.node) {
+    if (grand?.isAssignmentExpression?.() && grand.node.left === parent.node)
       return true;
-    }
-
-    if (grand?.isUpdateExpression?.()) {
-      return true;
-    }
-
-    if (grand?.isUnaryExpression?.({ operator: "delete" })) {
-      return true;
-    }
-
-    if (grand?.isCallExpression?.() && isReflectiveMutator(grand.node)) {
-      return true;
-    }
+    if (grand?.isUpdateExpression?.()) return true;
+    if (grand?.isUnaryExpression?.({ operator: "delete" })) return true;
   }
 
   return false;
 }
 
-function isReflectiveMutator(node) {
-  const callee = node?.callee;
-
-  if (callee?.type !== "MemberExpression" || callee.computed) {
+/**
+ * 对象离开本地可证明范围的所有通道：调用 / 构造实参、赋值右值、return、
+ * 数组与对象字面量容器、spread。任一通道都意味着别的代码可能持有并改写它。
+ */
+function escapesReference(reference, parent) {
+  if (!parent?.node) {
     return false;
   }
+
+  const node = reference.node;
 
   if (
-    callee.object?.type !== "Identifier" ||
-    callee.property?.type !== "Identifier"
+    (parent.isCallExpression?.() || parent.isNewExpression?.()) &&
+    (parent.node.arguments ?? []).includes(node)
   ) {
-    return false;
+    return true;
   }
 
-  const object = callee.object.name;
-  const method = callee.property.name;
-
-  if (object === "Object") {
-    return [
-      "assign",
-      "defineProperty",
-      "defineProperties",
-      "setPrototypeOf",
-    ].includes(method);
+  if (parent.isAssignmentExpression?.() && parent.node.right === node) {
+    return true;
   }
 
-  if (object === "Reflect") {
-    return ["set", "defineProperty", "setPrototypeOf"].includes(method);
+  if (parent.isReturnStatement?.() || parent.isArrayExpression?.()) {
+    return true;
   }
 
-  return false;
+  if (parent.isObjectProperty?.() && parent.node.value === node) {
+    return true;
+  }
+
+  return Boolean(parent.isSpreadElement?.());
 }
 
 function resolvedAs(kind, targets, context) {
