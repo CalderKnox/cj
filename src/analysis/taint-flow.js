@@ -1,11 +1,6 @@
+import { isClassNode, isFunctionNode } from "./op-ast.js";
 import { accessPathOf } from "./references.js";
-import {
-  CLASS_TYPES,
-  FUNCTION_TYPES,
-  calleeIdentity,
-  firstMatch,
-  matchSourcePattern,
-} from "./taint-spec.js";
+import { calleeIdentity, taintPolicyOf } from "./taint-spec.js";
 import {
   cloneInfo,
   cloneState,
@@ -29,14 +24,6 @@ import {
  *
  * @typedef {import("./taint-state.js").TaintInfo} TaintInfo
  */
-
-function isFunctionNode(node) {
-  return FUNCTION_TYPES.has(node?.type);
-}
-
-function isClassNode(node) {
-  return CLASS_TYPES.has(node?.type);
-}
 
 function isExpressionType(type) {
   return typeof type === "string" && type.endsWith("Expression");
@@ -225,14 +212,9 @@ function evalCall(path, state, ctx) {
     )
   );
 
-  if (
-    firstMatch(
-      ctx.spec.sanitizers,
-      callee.accessPath,
-      callee.name,
-      ctx.spec.patternsArePrefixes
-    )
-  ) {
+  const policy = taintPolicyOf(callee, ctx.spec);
+
+  if (policy.sanitized) {
     return {
       sources: new Set(),
       provenance: [],
@@ -241,19 +223,8 @@ function evalCall(path, state, ctx) {
     };
   }
 
-  const sourcePattern = matchSourcePattern(
-    ctx.spec,
-    callee.accessPath,
-    callee.name
-  );
-
-  let result = sourcePattern
-    ? makeSource(
-        sourcePattern,
-        callee.accessPath ?? callee.name,
-        path.node.loc,
-        ctx
-      )
+  let result = policy.source
+    ? makeSource(policy.source, policy.sourceLabel, path.node.loc, ctx)
     : emptyInfo();
 
   const argumentTaint = argumentInfos.reduce(
@@ -292,7 +263,7 @@ function evalCall(path, state, ctx) {
     );
   }
 
-  if (!sourcePattern && (result.sources.size > 0 || result.unknown)) {
+  if (!policy.source && (result.sources.size > 0 || result.unknown)) {
     result = { ...result, unknown: true, sanitized: false };
   }
 

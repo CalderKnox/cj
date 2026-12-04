@@ -191,4 +191,37 @@ describe(analyzeProgram, () => {
       "dynamic",
     ]);
   });
+
+  it("does not report a per-layer complete when the layer throws", () => {
+    const report = analyzeProgram("const x = document.cookie; eval(x);", {
+      analyses: ["taint"],
+      taint: { spec: {} },
+    });
+
+    expect(report.taint.complete).toBe(false);
+    expect(report.complete).toBe(false);
+  });
+
+  it("turns call-graph truncation into an explicit incomplete report", () => {
+    const report = analyzeProgram("function f() { return 1; } f(); f();", {
+      analyses: ["callgraph"],
+      budgets: { maxCalls: 1 },
+    });
+
+    expect(report.callgraph.calls).toHaveLength(1);
+    expect(report.callgraph.limitations).toContain("call-budget");
+    expect(report.callgraph.complete).toBe(false);
+    expect(report.complete).toBe(false);
+  });
+
+  it("propagates call-graph truncation into taint completeness", () => {
+    const report = analyzeProgram("var v = document.cookie; f(v); eval(v);", {
+      analyses: ["taint"],
+      budgets: { maxCalls: 1 },
+    });
+
+    expect(report.taint.limitations).toContain("call-budget");
+    expect(report.taint.complete).toBe(false);
+    expect(report.complete).toBe(false);
+  });
 });

@@ -1,6 +1,9 @@
 import * as t from "@babel/types";
 
+import { resolveCall } from "./call-resolve.js";
+import { calleeIdentityOf } from "./call-shape.js";
 import { EFFECT_CATEGORIES } from "./eff.js";
+import { accessPathOf } from "./op-symbol.js";
 
 /**
  * 调用内在效果：只回答“调用本身产生什么效果”，不含 callee / 参数的遍历效果。
@@ -44,8 +47,16 @@ export const ENV_MEMBERS = Object.freeze(
  * @returns {string[]}
  */
 export function intrinsicCallEffects(node) {
+  return intrinsicEffectsFor(node?.callee);
+}
+
+/** tagged template 的内在效果：tag 是被调函数，语法位置不同、效果语义相同。 */
+export function taggedTemplateEffects(node) {
+  return intrinsicEffectsFor(node?.tag);
+}
+
+function intrinsicEffectsFor(callee) {
   const found = new Set(["call"]);
-  const callee = node?.callee;
 
   if (isMetaCallee(callee)) {
     found.add("meta");
@@ -101,4 +112,213 @@ function isEnvCallee(callee) {
   }
 
   return members === null || members.has(callee.property.name);
+}
+
+/** MLIR 形状的 js dialect：两个生产 op；registry 仍延后到需要按名查询时。 */
+const JS_CALL = "js.call";
+const JS_TAGGED_TEMPLATE = "js.tagged_template";
+
+/** 构造程序级 `js.call` op 流；只投影已有事实，顺序为 (cfgId, nodeId, 发现顺序)。 */
+export function buildCallOps(programCFG, options = {}) {
+  if (!programCFG?.program || !Array.isArray(programCFG.functions)) {
+    throw new TypeError("buildCallOps() expects a buildProgramCFG() result");
+  }
+
+  const cfgs = options.cfgs ?? programCFG.functions;
+  const { table, referencesById, context = null } = options;
+
+  if (!table || !referencesById) {
+    throw new TypeError("buildCallOps() requires table and referencesById");
+  }
+
+  const raw = [];
+  let sequence = 0;
+
+  for (const cfg of cfgs) {
+    const references = referencesById.get(cfg.id);
+    const calls = references?.calls ?? [];
+    const taggedTemplates = references?.taggedTemplates ?? [];
+
+    for (let sourceOrder = 0; sourceOrder < calls.length; sourceOrder++) {
+      const call = calls[sourceOrder];
+      raw.push({
+        cfg,
+        kind: "call",
+        call,
+        nodeId: call.nodeId,
+        sourceOrder,
+        sequence: sequence++,
+      });
+    }
+
+    for (
+      let sourceOrder = 0;
+      sourceOrder < taggedTemplates.length;
+      sourceOrder++
+    ) {
+      const tagged = taggedTemplates[sourceOrder];
+      raw.push({
+        cfg,
+        kind: "tagged",
+        tagged,
+        nodeId: tagged.nodeId,
+        sourceOrder,
+        sequence: sequence++,
+      });
+    }
+  }
+
+  raw.sort(
+    (left, right) =>
+      left.cfg.id - right.cfg.id ||
+      left.nodeId - right.nodeId ||
+      left.sequence - right.sequence
+  );
+
+  const maxOps = Number.isInteger(options.maxOps)
+    ? Math.max(0, options.maxOps)
+    : raw.length;
+  const selected = raw.slice(0, maxOps);
+
+  const byId = new Map();
+  const byNodeId = new Map();
+  const byNode = new WeakMap();
+
+  const ops = selected.map((entry, id) => {
+    const op =
+      entry.kind === "call"
+        ? buildCallOp(entry, id, table, context)
+        : buildTaggedTemplateOp(entry, id, table);
+    const { node } = op;
+
+    byId.set(op.id, op);
+
+    if (node) {
+      byNode.set(node, op);
+    }
+
+    const bucket = byNodeId.get(op.nodeId);
+
+    if (bucket) {
+      bucket.push(op);
+    } else {
+      byNodeId.set(op.nodeId, [op]);
+    }
+
+    return op;
+  });
+
+  return {
+    ops,
+    total: raw.length,
+    truncated: raw.length > ops.length,
+    byId,
+    byNodeId,
+    byNode,
+  };
+}
+
+function buildCallOp({ cfg, call, sourceOrder }, id, table, context) {
+  const node = call.path?.node ?? null;
+  const identity = calleeIdentityOf(node, call.path ?? null, table);
+  const outcome = context
+    ? resolveCall(identity, call.path ?? null, context)
+    : { resolution: "none", resolved: [], reason: null };
+  return freezeOp({
+    opName: JS_CALL,
+    id,
+    dialect: "js",
+    cfgId: cfg.id,
+    nodeId: call.nodeId,
+    caller: context?.functionIdByCfgId?.get(cfg.id) ?? null,
+    sourceOrder,
+    span: call.loc ?? null,
+    attributes: identity,
+    effects: intrinsicCallEffects(node),
+    resolution: outcome.resolution,
+    targets: outcome.resolved,
+    reason: outcome.reason,
+    inputs: {
+      callee: identity.accessPath,
+      receiver: identity.receiverPath,
+      key: identity.property,
+      args: identity.argumentPaths,
+    },
+    ...identity,
+    node,
+    path: call.path ?? null,
+    loc: call.loc ?? null,
+    site: call,
+  });
+}
+
+function buildTaggedTemplateOp({ cfg, tagged, sourceOrder }, id, table) {
+  const node = tagged.path?.node ?? null;
+  const argumentPaths = (tagged.expressions ?? []).map((path) =>
+    accessPathOf(path, table)
+  );
+  return freezeOp({
+    opName: JS_TAGGED_TEMPLATE,
+    id,
+    dialect: "js",
+    cfgId: cfg.id,
+    nodeId: tagged.nodeId,
+    sourceOrder,
+    span: tagged.loc ?? null,
+    attributes: {
+      tagAccessPath: tagged.tagAccessPath,
+      tagName: tagged.tagName,
+    },
+    effects: taggedTemplateEffects(node),
+    resolution: "unresolved",
+    targets: [],
+    reason: "unsupported-callee",
+    inputs: {
+      callee: tagged.tagAccessPath,
+      receiver: null,
+      key: null,
+      args: argumentPaths,
+    },
+    form: "tagged-template",
+    calleeKind: "tagged",
+    name: tagged.tagName,
+    patternName: tagged.tagName,
+    accessPath: tagged.tagAccessPath,
+    targetName: tagged.tagName,
+    argumentPaths,
+    argumentKinds: argumentPaths.map(() => "value"),
+    node,
+    path: tagged.path ?? null,
+    loc: tagged.loc ?? null,
+    site: tagged,
+  });
+}
+
+/** callgraph 消费者需要的字段；保持与 references 调用记录逐字段一致。 */
+export function callGraphFieldsOf(op) {
+  return {
+    nodeId: op.nodeId,
+    name: op.name ?? null,
+    accessPath: op.accessPath ?? null,
+    argumentAccessPaths: op.argumentPaths,
+    node: op.node,
+    path: op.path,
+    loc: op.loc ?? null,
+  };
+}
+
+/** abstract 层对“未解析调用”的既有语义；不与 callgraph resolution 合并。 */
+export function abstractUnresolvedOf(op) {
+  return !op.bindingKey || op.bindingKey.startsWith("global:");
+}
+
+function freezeOp(op) {
+  Object.freeze(op.effects);
+  Object.freeze(op.targets);
+  Object.freeze(op.argumentPaths);
+  Object.freeze(op.argumentKinds);
+  Object.freeze(op.inputs);
+  Object.freeze(op.attributes);
+
+  return Object.freeze(op);
 }

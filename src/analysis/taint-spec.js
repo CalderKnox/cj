@@ -86,17 +86,6 @@ export const SINK_ARGUMENTS = new Map([
 /** 只作为赋值目标（写）出现的 sink。 */
 export const WRITE_ONLY_SINKS = new Set(["innerHTML", "outerHTML"]);
 
-export const FUNCTION_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-  "ClassPrivateMethod",
-]);
-
-export const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
-
 /**
  * 归一化污点配置。
  *
@@ -278,6 +267,26 @@ export function matchSourcePattern(spec, accessPath, name) {
   }
 
   return null;
+}
+
+/**
+ * 一次调用点的 source / sink / sanitizer 匹配；op 与 legacy identity 共用。
+ *
+ * @param {{ accessPath: string | null, name: string | null }} identity
+ * @param {object} spec
+ */
+export function taintPolicyOf(identity, spec) {
+  const { accessPath, name } = identity;
+
+  return {
+    sanitized: Boolean(
+      firstMatch(spec.sanitizers, accessPath, name, spec.patternsArePrefixes)
+    ),
+    source: matchSourcePattern(spec, accessPath, name),
+    sink: firstMatch(spec.sinks, accessPath, name, spec.patternsArePrefixes),
+    label: accessPath ?? name ?? "<call>",
+    sourceLabel: accessPath ?? name,
+  };
 }
 
 /**

@@ -1,5 +1,3 @@
-import { collectGlobalTaint } from "../../../utils/globals.js";
-import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
@@ -12,6 +10,8 @@ import {
   extractReferences,
 } from "../../../analysis/references.js";
 import { executeSymbolically } from "../../../analysis/symbolic.js";
+import { collectGlobalTaint } from "../../../utils/globals.js";
+import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
@@ -198,7 +198,10 @@ function bundleFor(context, cfg) {
   try {
     const references = extractReferences(cfg, context.table);
     bundle.dataflow = buildDataFlow(cfg, { references });
-    bundle.abstract = runAbstractInterpretation(cfg, { table: context.table });
+    bundle.abstract = runAbstractInterpretation(cfg, {
+      table: context.table,
+      references,
+    });
     bundle.byId = new Map(
       bundle.dataflow.definitions.map((definition) => [
         definition.id,

@@ -378,6 +378,36 @@ describe("executeSymbolically: budgets and determinism", () => {
     );
   });
 
+  it("truncates deterministically when maxSteps is exceeded", () => {
+    const fixture = buildFixture("if (a) { sink(); }");
+
+    const result = executeSymbolically(fixture.program, {
+      budgets: { maxSteps: 1 },
+    });
+
+    expect(result.truncated).toBe(true);
+    expect(result.limitations).toContain("max-steps");
+    expect(result.paths.some((path) => path.termination === "step-bound")).toBe(
+      true
+    );
+    expect(result.complete).toBe(false);
+  });
+
+  it("bounds loop revisits by maxLoopIterations", () => {
+    const fixture = buildFixture("while (x) { sink(); }");
+
+    const result = executeSymbolically(fixture.program, {
+      budgets: { maxLoopIterations: 1 },
+    });
+
+    expect(result.truncated).toBe(true);
+    expect(result.limitations).toContain("loop-bound");
+    expect(result.paths.some((path) => path.termination === "loop-bound")).toBe(
+      true
+    );
+    expect(result.complete).toBe(false);
+  });
+
   it("returns identical results for two runs", () => {
     const fixture = buildFixture(
       "function f(x) { if (x === 1) { return 1; } if (x) { return 2; } return 3; }"

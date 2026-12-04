@@ -8,10 +8,7 @@ import {
   validateAnalysisLayers,
 } from "../../src/analysis/taxonomy.js";
 
-const ANALYSIS_DIR = path.resolve(
-  import.meta.dirname,
-  "../../src/analysis"
-);
+const ANALYSIS_DIR = path.resolve(import.meta.dirname, "../../src/analysis");
 
 /**
  * 通过 `-` 后缀拆出的 pass 内部 helper 不是独立分析层。
@@ -60,6 +57,8 @@ describe("analysis taxonomy (MECE)", () => {
       "call-op.js",
       "call-resolve.js",
       "call-boundary.js",
+      "ir-verify.js",
+      "ir.js",
     ]);
 
     const files = fs

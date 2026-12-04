@@ -26,7 +26,11 @@ function analyze(code, settings = {}) {
 
   const table = settings.table ?? createBindingTable();
   const references = fixture.referencesFor(cfg, table);
-  const result = runAbstractInterpretation(cfg, { table, ...settings.options });
+  const result = runAbstractInterpretation(cfg, {
+    table,
+    references,
+    ...settings.options,
+  });
 
   return { fixture, cfg, table, references, result };
 }
@@ -443,7 +447,7 @@ describe("unknown sources", () => {
         parameter.cfg.nodes.find((node) => node.kind === "declaration"),
         p
       )
-    ).toBe(undefined);
+    ).toBeUndefined();
 
     const opaque = analyze("let a = foo();\nlet b = obj.prop;");
 
@@ -494,5 +498,25 @@ describe("binding identity and determinism", () => {
     const first = analyze(code);
     const second = analyze(code);
     expect(snapshot(second.result)).toEqual(snapshot(first.result));
+  });
+});
+
+describe("dynamic code fail-closed", () => {
+  it.each([
+    `let x = 1; Function("x = 2")(); if (x === 1) { 0; } else { 1; }`,
+    `let x = 1; (0, eval)("x = 2"); if (x === 1) { 0; } else { 1; }`,
+    `let x = 1; globalThis.eval("x = 2"); if (x === 1) { 0; } else { 1; }`,
+  ])("does not claim an infeasible branch for %s", (code) => {
+    const { result } = analyze(code);
+
+    expect(result.complete).toBe(false);
+    expect(
+      result.limitations.some((entry) =>
+        ["dynamic-code", "direct-eval"].includes(entry.code)
+      )
+    ).toBe(true);
+    expect(
+      result.findings.some((entry) => entry.code === "infeasible-branch")
+    ).toBe(false);
   });
 });

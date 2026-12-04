@@ -13,7 +13,7 @@ import {
   sourceHash,
 } from "./dynamic.js";
 import { classifyStatement, EFFECT_CATEGORIES } from "./effect-model.js";
-import { createBindingTable, extractReferences } from "./references.js";
+import { buildProgramIR } from "./ir.js";
 import {
   createAnalysisSummary,
   sortFindings,
@@ -111,23 +111,16 @@ export function analyzeProgram(input, options = {}) {
     }
   }
 
-  const table = createBindingTable();
-  const referencesById = new Map();
-
-  for (const cfg of programCFG.functions) {
-    referencesById.set(cfg.id, extractReferences(cfg, table));
-  }
-
   const needsCallGraph =
     analyses.includes("callgraph") || analyses.includes("taint");
+  const programIR = buildProgramIR(programCFG, {
+    maxOps: needsCallGraph ? budgets.maxCalls : 0,
+  });
+  const { referencesById } = programIR;
 
   const callgraph = needsCallGraph
     ? runSafely("callgraph", errors, () =>
-        buildCallGraph(programCFG, {
-          maxCalls: budgets.maxCalls,
-          table,
-          referencesById,
-        })
+        buildCallGraph(programCFG, { ir: programIR })
       )
     : null;
 
@@ -715,7 +708,9 @@ function mergeLayerFindings(entries) {
 }
 
 function allComplete(entries) {
-  return entries.every((entry) => entry.complete !== false);
+  return (
+    entries.length > 0 && entries.every((entry) => entry.complete !== false)
+  );
 }
 
 function requestedComplete(analyses, results) {

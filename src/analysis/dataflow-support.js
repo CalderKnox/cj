@@ -1,5 +1,7 @@
 import * as t from "@babel/types";
 
+import { isClassNode, isFunctionNode } from "./op-ast.js";
+
 /**
  * `dataflow.js` 的 pass 内辅助：定义归一、transfer、状态排序、动态构造识别与
  * 精度限制汇总。这里不新增分析语义，MECE 职责仍属于数据流层；这些导出只供
@@ -39,17 +41,6 @@ const DIRECT_DEFINITION_KINDS = new Set([
   "import",
   "catch",
 ]);
-
-const FUNCTION_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-  "ClassPrivateMethod",
-]);
-
-const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
 
 /**
  * 把引用层的定义记录转换为 DefinitionSite（保留 `dN` id）。
@@ -558,7 +549,7 @@ function scanDynamic(root, found) {
       continue;
     }
 
-    if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) {
+    if (isFunctionNode(node) || isClassNode(node)) {
       continue;
     }
 

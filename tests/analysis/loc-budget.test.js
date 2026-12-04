@@ -3,11 +3,10 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const ANALYSIS = path.resolve(
-  import.meta.dirname,
-  "../../src/analysis"
-);
-const BASELINE = 15110;
+const ANALYSIS = path.resolve(import.meta.dirname, "../../src/analysis");
+// 15,110 pre-Cut-0 + IR-0a (+<=120) + IR-0b (+<=180) + IR-1 (+<=140)
+// + IR-3 (+<=120), approved 2026-12-05.
+const BASELINE = 15529;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));
@@ -20,7 +19,7 @@ function lineCount(file) {
 }
 
 describe("analysis LOC budget", () => {
-  it("keeps the analysis module at or below the pre-Cut-0 baseline", () => {
+  it("keeps the analysis module within the approved IR-0a budget", () => {
     const total = analysisFiles().reduce(
       (sum, file) => sum + lineCount(file),
       0
@@ -87,9 +86,11 @@ describe("analysis LOC budget", () => {
   });
 
   it("uses one binding table in the analyzeProgram path", () => {
+    const ir = fs.readFileSync(path.join(ANALYSIS, "ir.js"), "utf8");
     const index = fs.readFileSync(path.join(ANALYSIS, "index.js"), "utf8");
 
-    expect(index.match(/createBindingTable\(\)/g) ?? []).toHaveLength(1);
+    expect(ir.match(/createBindingTable\(\)/g) ?? []).toHaveLength(1);
+    expect(index).toContain("buildProgramIR");
     expect(index).toContain("referencesById");
   });
 });

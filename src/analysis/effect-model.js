@@ -1,7 +1,7 @@
 import * as t from "@babel/types";
 
 import { evaluateConstant } from "../restore/transformer/expression/evaluator.js";
-import { intrinsicCallEffects } from "./call-op.js";
+import { intrinsicCallEffects, taggedTemplateEffects } from "./call-op.js";
 import { isCallNode } from "./call-shape.js";
 import { EFFECT_CATEGORIES, highest } from "./eff.js";
 import { isExpressionFunction, mayBeObject } from "./op-ast.js";
@@ -268,7 +268,9 @@ function walkExpression(node, found) {
     }
 
     case "TaggedTemplateExpression": {
-      add(found, "call");
+      for (const effect of taggedTemplateEffects(node)) {
+        add(found, effect);
+      }
       walkExpression(node.tag, found);
       walkAll(node.quasi.expressions, found);
 

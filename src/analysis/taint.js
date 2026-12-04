@@ -187,6 +187,13 @@ export function analyzeTaint(cfg, options = {}) {
     limitations.push("interprocedural-disabled");
   }
 
+  if (
+    [...records.values()].some((record) => record.refs?.taggedTemplates?.length)
+  ) {
+    complete = false;
+    limitations.push("tagged-template-not-modeled");
+  }
+
   const dynamic = detectDynamicScope(records);
 
   if (dynamic.directEval) {

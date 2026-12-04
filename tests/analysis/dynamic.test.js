@@ -176,6 +176,8 @@ describe("dynamic cross-validation", () => {
     expect(report.dynamic.taint.corroborated).toBe(1);
     expect(report.dynamic.taint.dynamicOnly).toBe(1);
     expect(report.dynamic.limitations).toContain("dynamic-taint-unexplained");
+    expect(report.dynamic.complete).toBe(false);
+    expect(report.complete).toBe(false);
     expect(
       report.findings.some(
         (finding) => finding.code === "dynamic-taint-unexplained"

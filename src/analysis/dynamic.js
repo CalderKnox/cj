@@ -27,7 +27,7 @@
  * }} TaintObservation
  */
 
-import { toSerializable } from "./report.js";
+import { toSerializable, uniqueSorted } from "./report.js";
 
 const DEFAULT_MAX_DYNAMIC_EVENTS = 20_000;
 
@@ -382,6 +382,7 @@ export function crossValidateDynamic(options = {}) {
     unmatched === 0 &&
     ambiguous === 0 &&
     contradicted === 0 &&
+    taint.dynamicOnly === 0 &&
     concolic.disagreements === 0 &&
     concolic.incomplete === 0 &&
     observations.errors.length === 0 &&
@@ -885,20 +886,4 @@ function toConcolicEntries(value) {
   }
 
   return [];
-}
-
-/* ------------------------------------------------------------------ */
-/* 稳定排序                                                            */
-/* ------------------------------------------------------------------ */
-
-function compareText(left, right) {
-  if (left === right) {
-    return 0;
-  }
-
-  return left < right ? -1 : 1;
-}
-
-function uniqueSorted(values) {
-  return [...new Set(values)].sort(compareText);
 }

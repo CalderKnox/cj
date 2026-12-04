@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { callSiteOf } from "./call-shape.js";
+import { callSiteOf, targetNameOf } from "./call-shape.js";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
 import { accessPathOf, rootSymbolOf } from "./op-symbol.js";
 
@@ -114,8 +114,9 @@ export function createBindingTable() {
  *   reads: ReferenceAccess[],
  *   writes: ReferenceAccess[],
  *   calls: ReferenceCall[],
+ *   taggedTemplates: object[],
  *   entryDefs: ReferenceDef[],
- *   byNode: Map<number, { defs: ReferenceDef[], reads: ReferenceAccess[], writes: ReferenceAccess[], calls: ReferenceCall[] }>,
+ *   byNode: Map<number, { defs: ReferenceDef[], reads: ReferenceAccess[], writes: ReferenceAccess[], calls: ReferenceCall[], taggedTemplates: object[] }>,
  *   boundKeys: Set<string>,
  *   externalReads: ReferenceAccess[],
  *   externalWrites: ReferenceAccess[],
@@ -129,6 +130,7 @@ export function extractReferences(cfg, table = createBindingTable()) {
     reads: [],
     writes: [],
     calls: [],
+    taggedTemplates: [],
     entryDefs: [],
     byNode: new Map(),
     boundKeys: new Set(),
@@ -170,7 +172,14 @@ function ensureBucket(index, nodeId) {
   let bucket = index.byNode.get(nodeId);
 
   if (!bucket) {
-    bucket = { nodeId, defs: [], reads: [], writes: [], calls: [] };
+    bucket = {
+      nodeId,
+      defs: [],
+      reads: [],
+      writes: [],
+      calls: [],
+      taggedTemplates: [],
+    };
     index.byNode.set(nodeId, bucket);
   }
 
@@ -575,6 +584,12 @@ function walk(rootPath, bucket, context) {
       return;
     }
 
+    if (path.isTaggedTemplateExpression()) {
+      addTaggedTemplate(path, bucket, context);
+
+      return;
+    }
+
     if (
       (path.isMemberExpression() || path.isOptionalMemberExpression()) &&
       !isWriteTarget(path)
@@ -874,6 +889,24 @@ function addCall(path, bucket, context) {
 
   bucket.calls.push(record);
   context.index.calls.push(record);
+}
+
+function addTaggedTemplate(path, bucket, context) {
+  const tag = path.get("tag");
+  const expressions = path.get("quasi.expressions") ?? [];
+  const record = {
+    nodeId: context.currentNodeId,
+    tag,
+    tagAccessPath: accessPathOf(tag, context.table),
+    tagName: targetNameOf(path.node.tag),
+    expressions,
+    node: path.node,
+    path,
+    loc: path.node.loc ?? null,
+  };
+
+  bucket.taggedTemplates.push(record);
+  context.index.taggedTemplates.push(record);
 }
 
 function isWriteTarget(path) {

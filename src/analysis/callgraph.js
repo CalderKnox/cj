@@ -1,8 +1,8 @@
 import { collectGlobalTaint } from "../utils/globals.js";
-import { resolveCall } from "./call-resolve.js";
-import { calleeIdentityOf } from "./call-shape.js";
+import { callGraphFieldsOf } from "./call-op.js";
+import { verifyOps } from "./ir-verify.js";
+import { buildProgramIR } from "./ir.js";
 import { isFunctionNode } from "./op-ast.js";
-import { createBindingTable, extractReferences } from "./references.js";
 
 /**
  * 过程间调用图（MECE：过程间层）。
@@ -89,101 +89,72 @@ export function buildCallGraph(programCFG, options = {}) {
   }
 
   const { program } = programCFG;
-  const functionByNode = programCFG.functionByNode ?? new WeakMap();
-  const cfgs = orderedCFGs(program, programCFG.functions);
-
-  const maxCalls = Number.isInteger(options.maxCalls)
+  const maxOps = Number.isInteger(options.maxCalls)
     ? Math.max(0, options.maxCalls)
-    : Infinity;
+    : undefined;
+  const ir =
+    options.ir ??
+    buildProgramIR(programCFG, {
+      table: options.table,
+      referencesById: options.referencesById,
+      maxOps,
+    });
+  const { cfgs, table, referencesById, context } = ir;
+  const { functionByNode, functionIdByCfgId } = context;
 
-  // 关键：整张程序共用一张绑定表，跨 CFG 的绑定 key 才可比较。
-  const table = options.table ?? createBindingTable();
-  const referencesById = options.referencesById ?? new Map();
+  const functions = cfgs.map((cfg, index) => ({
+    id: `fn${index}`,
+    cfgId: cfg.id,
+    name: cfg.name ?? null,
+    kind: cfg.kind === "program" ? "program" : "function",
+    bindingKey: bindingKeyOfFunction(cfg, table),
+    nodeId: parentNodeIdOf(cfg, program, functionByNode),
+    loc: cfg.node?.loc ?? null,
+  }));
 
-  if (!options.referencesById) {
-    for (const cfg of cfgs) {
-      referencesById.set(cfg.id, extractReferences(cfg, table));
-    }
-  }
-
-  const functionIdByCfgId = new Map();
-  const functionIdByNode = new WeakMap();
-
-  const functions = cfgs.map((cfg, index) => {
-    const id = `fn${index}`;
-    functionIdByCfgId.set(cfg.id, id);
-    functionIdByNode.set(cfg.node, id);
-
-    return {
-      id,
-      cfgId: cfg.id,
-      name: cfg.name ?? null,
-      kind: cfg.kind === "program" ? "program" : "function",
-      bindingKey: bindingKeyOfFunction(cfg, table),
-      nodeId: parentNodeIdOf(cfg, program, functionByNode),
-      loc: cfg.node?.loc ?? null,
-    };
+  const truncated = ir.opsTruncated;
+  const selected = ir.ops;
+  const diagnostics = verifyOps(selected, {
+    requireResolution: true,
+    partial: truncated,
   });
 
-  // 先收集原始调用，再按 (cfgId, nodeId, 发现顺序) 排序以保证确定性。
-  const rawCalls = [];
-  let sequence = 0;
-
-  for (const cfg of cfgs) {
-    const references = referencesById.get(cfg.id);
-
-    for (const call of references.calls) {
-      rawCalls.push({ cfg, call, sequence: sequence++ });
-    }
-  }
-
-  rawCalls.sort(
-    (left, right) =>
-      left.cfg.id - right.cfg.id ||
-      left.call.nodeId - right.call.nodeId ||
-      left.sequence - right.sequence
-  );
-
-  const truncated = rawCalls.length > maxCalls;
-  const selected = truncated ? rawCalls.slice(0, maxCalls) : rawCalls;
-
-  const context = { functionByNode, functionIdByCfgId };
   const calls = [];
   const edges = [];
   const callsByCaller = new Map();
 
   for (let index = 0; index < selected.length; index++) {
-    const { cfg, call } = selected[index];
+    const op = selected[index];
     const callId = `c${index}`;
-    const caller = functionIdByCfgId.get(cfg.id);
-    const callee = calleeIdentityOf(
-      call.path?.node ?? null,
-      call.path ?? null,
-      table
-    );
-    const outcome = resolveCall(callee, call.path, context);
+    const caller = context.functionIdByCfgId.get(op.cfgId);
+    const fields = callGraphFieldsOf(op);
 
     const callRecord = {
       id: callId,
       caller,
-      nodeId: call.nodeId,
-      cfgId: cfg.id,
-      name: call.name ?? null,
-      accessPath: call.accessPath ?? null,
-      resolved: outcome.resolved,
-      resolution: outcome.resolution,
-      reason: outcome.reason,
-      argumentAccessPaths: [...(call.argumentAccessPaths ?? [])],
-      loc: call.loc ?? null,
+      nodeId: fields.nodeId,
+      cfgId: op.cfgId,
+      name: fields.name,
+      accessPath: fields.accessPath,
+      resolved: op.targets,
+      resolution: op.resolution,
+      reason: op.reason,
+      argumentAccessPaths: [...fields.argumentAccessPaths],
+      loc: fields.loc,
     };
 
     calls.push(callRecord);
 
-    if (outcome.resolved.length === 0) {
+    if (op.targets.length === 0) {
       edges.push({ caller, callee: null, callId, kind: "unresolved" });
     } else {
-      for (const callee of outcome.resolved) {
-        edges.push({ caller, callee, callId, kind: outcome.resolution });
+      for (const target of op.targets) {
+        edges.push({
+          caller,
+          callee: target,
+          callId,
+          kind: op.resolution,
+        });
       }
     }
 
@@ -209,6 +180,11 @@ export function buildCallGraph(programCFG, options = {}) {
   );
 
   const limitations = [];
+
+  for (const code of new Set(diagnostics.map((entry) => entry.code))) {
+    limitations.push(code);
+  }
+
   const taint = collectGlobalTaint(program.path);
 
   if (taint.hasDirectEval) {
@@ -230,6 +206,7 @@ export function buildCallGraph(programCFG, options = {}) {
     unresolvedCalls,
     summaries,
     limitations,
+    diagnostics,
     complete: limitations.length === 0,
     stats: {
       functions: functions.length,
@@ -242,39 +219,10 @@ export function buildCallGraph(programCFG, options = {}) {
 }
 
 /**
- * 按 id 去除重复并保证 Program 在最前，其余保持传入顺序。
- *
- * @param {import("./cfg.js").FunctionCFG} program
- * @param {import("./cfg.js").FunctionCFG[]} listed
- * @returns {import("./cfg.js").FunctionCFG[]}
- */
-function orderedCFGs(program, listed) {
-  const result = [];
-  const seen = new Set();
-
-  const push = (cfg) => {
-    if (!cfg || seen.has(cfg.id)) {
-      return;
-    }
-
-    seen.add(cfg.id);
-    result.push(cfg);
-  };
-
-  push(program);
-
-  for (const cfg of listed) {
-    push(cfg);
-  }
-
-  return result;
-}
-
-/**
  * 计算函数名在共享绑定表中的 key；无法确定时返回 null。
  *
  * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {ReturnType<typeof createBindingTable>} table
+ * @param {{ keyOf: (binding: object | null, name: string) => string }} table
  * @returns {string | null}
  */
 function bindingKeyOfFunction(cfg, table) {

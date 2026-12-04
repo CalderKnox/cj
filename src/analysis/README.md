@@ -31,9 +31,10 @@ Cut 0 之后，调用相关的共享基础设施进一步收敛到：
 - `call-shape.js`：`isCallNode`、`targetNameOf`、`calleeIdentityOf`、`callSiteOf`；
 - `call-resolve.js`：`resolveCall`；
 - `call-op.js`：调用内在效果（`intrinsicCallEffects`）；
-- `call-boundary.js`：调用后绑定失效。
+- `call-boundary.js`：调用后绑定失效；
+- `ir.js`：`ProgramIR` 一次构建 table / references / ops，callgraph 与 `analyzeProgram` 共用。
 
-这些模块都由 `taxonomy.test.js` 登记为基础设施。`js.call` op / registry / verifier 仍延后到 `buildCallOps` 落地时加入，避免没有生产调用方的 shadow surface。
+这些模块都由 `taxonomy.test.js` 登记为基础设施。`js.call` op 已由 `buildCallOps` 构造并由 callgraph 消费；`ir-verify.js` 在 build 时校验 12 个结构码，诊断并入 `limitations` 并置 `complete=false`。registry 仍延后到第二个 op/interface。
 
 “互斥”体现在：效果层只判断可观测效果；数据流只产出到达 / 活跃集合，
 不判断值；抽象解释只产出值域，不做 source→sink；符号执行只探索路径，

@@ -63,6 +63,16 @@ describe(analyzeTaint, () => {
     expect(finding.trace.at(-1).kind).toBe("sink");
   });
 
+  it("fails closed on tagged-template sinks", () => {
+    const { report } = run(
+      "const value = document.cookie; document.write`${value}`;"
+    );
+
+    expect(report.findings).toEqual([]);
+    expect(report.complete).toBe(false);
+    expect(report.limitations).toContain("tagged-template-not-modeled");
+  });
+
   it("reports nothing when the source never reaches the sink", () => {
     const { report } = run(
       "const value = document.cookie; const safe = 'ok'; document.write(safe);"
@@ -275,7 +285,8 @@ describe(analyzeTaint, () => {
       (cfg) => cfg.kind === "function" && cfg.name === "sink"
     );
 
-    expect(mid && sink).toBeTruthy();
+    expect(mid).toBeDefined();
+    expect(sink).toBeDefined();
 
     const callMid = fixture
       .referencesFor(program)
@@ -285,7 +296,8 @@ describe(analyzeTaint, () => {
       .referencesFor(mid)
       .calls.find((call) => call.name === "sink");
 
-    expect(callMid && callSink).toBeTruthy();
+    expect(callMid).toBeDefined();
+    expect(callSink).toBeDefined();
 
     const callGraph = {
       functions: [

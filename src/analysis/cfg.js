@@ -1,5 +1,7 @@
 import * as t from "@babel/types";
 
+import { isClassNode, isFunctionNode } from "./op-ast.js";
+
 /**
  * 函数级控制流图（CFG）。
  *
@@ -42,17 +44,6 @@ import * as t from "@babel/types";
  *   unreachable: number[],
  * }} FunctionCFG
  */
-
-const FUNCTION_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-  "ClassPrivateMethod",
-]);
-
-const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
 
 /**
  * 为 `Program` 及其中所有嵌套函数建立 CFG。
@@ -872,14 +863,6 @@ function finishCFG(cfg) {
   cfg.unreachable = cfg.nodes
     .filter((node) => !seen.has(node.id))
     .map((node) => node.id);
-}
-
-function isFunctionNode(node) {
-  return FUNCTION_TYPES.has(node?.type);
-}
-
-function isClassNode(node) {
-  return CLASS_TYPES.has(node?.type);
 }
 
 function functionName(node) {

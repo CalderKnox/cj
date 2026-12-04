@@ -22,6 +22,7 @@ import {
 } from "./abstract-state.js";
 import { abstractBinary, evalNode, numberRange } from "./abstract-value.js";
 import { invalidateCapturedAndGlobals } from "./call-boundary.js";
+import { abstractUnresolvedOf } from "./call-op.js";
 import { isCallNode } from "./call-shape.js";
 import {
   UNKNOWN,
@@ -29,11 +30,8 @@ import {
   joinValues,
   solveMonotone,
 } from "./lattice.js";
-import {
-  createBindingTable,
-  extractReferences,
-  collectClosureWriteKeys,
-} from "./references.js";
+import { isClassNode, isFunctionNode } from "./op-ast.js";
+import { createBindingTable, collectClosureWriteKeys } from "./references.js";
 
 /**
  * 抽象解释：回答“每个绑定在程序点上可能取哪些抽象值”，以及
@@ -45,17 +43,6 @@ import {
  *
  * 所有输出由 CFG 遍历顺序决定，可直接写入审计并被哈希。
  */
-
-const FUNCTION_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-  "ClassPrivateMethod",
-]);
-
-const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
 
 /**
  * 求表达式在给定抽象状态下的抽象值。绝不抛异常，不支持的形式返回 unknown。
@@ -99,6 +86,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
   }
 
   const table = options.table ?? createBindingTable();
+  const references = options.references;
   const widenAfter = options.widenAfter ?? 3;
   const augmented = augmentGraph(cfg);
 
@@ -173,6 +161,9 @@ export function runAbstractInterpretation(cfg, options = {}) {
     );
   }
 
+  const hazards = detectHazards(cfg);
+  const impreciseScope =
+    hazards.dynamicCode || hazards.evalCalls > 0 || hazards.withStatements > 0;
   const findings = [];
 
   for (const node of cfg.nodes) {
@@ -187,6 +178,11 @@ export function runAbstractInterpretation(cfg, options = {}) {
     }
 
     const literal = evaluateConstant(node.node).ok;
+
+    if (!literal && impreciseScope) {
+      continue;
+    }
+
     findings.push({
       code: literal ? "constant-branch" : "infeasible-branch",
       nodeId: node.id,
@@ -201,7 +197,6 @@ export function runAbstractInterpretation(cfg, options = {}) {
 
   const limitations = [];
   let complete = true;
-  const hazards = detectHazards(cfg);
 
   if (hazards.evalCalls > 0) {
     complete = false;
@@ -209,6 +204,14 @@ export function runAbstractInterpretation(cfg, options = {}) {
       code: "direct-eval",
       message: `${hazards.evalCalls} direct eval site(s) block precise analysis`,
       count: hazards.evalCalls,
+    });
+  }
+
+  if (hazards.dynamicCode && hazards.evalCalls === 0) {
+    complete = false;
+    limitations.push({
+      code: "dynamic-code",
+      message: "eval / Function dynamic code blocks precise branch feasibility",
     });
   }
 
@@ -230,7 +233,7 @@ export function runAbstractInterpretation(cfg, options = {}) {
     });
   }
 
-  const calls = countCalls(cfg, table);
+  const calls = countCalls(references);
 
   if (calls.total > 0 && calls.unresolved * 2 > calls.total) {
     complete = false;
@@ -419,7 +422,7 @@ function applyExpressionEffects(node, state, context) {
     return state;
   }
 
-  if (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type)) {
+  if (isFunctionNode(node) || isClassNode(node)) {
     return state;
   }
 
@@ -587,26 +590,35 @@ function detectHazards(cfg) {
   let evalCalls = 0;
   let withStatements = 0;
   let tryStatements = 0;
+  let dynamicCode = false;
   const root = cfg.path?.node;
 
   if (!root) {
-    return { evalCalls, withStatements, tryStatements };
+    return { evalCalls, withStatements, tryStatements, dynamicCode };
   }
 
   walk(root, true);
 
-  return { evalCalls, withStatements, tryStatements };
+  return { evalCalls, withStatements, tryStatements, dynamicCode };
 
   function walk(node, isRoot) {
     if (!node || typeof node.type !== "string") {
       return;
     }
 
-    if (
-      !isRoot &&
-      (FUNCTION_TYPES.has(node.type) || CLASS_TYPES.has(node.type))
-    ) {
+    if (!isRoot && (isFunctionNode(node) || isClassNode(node))) {
       return;
+    }
+
+    if (
+      (node.type === "Identifier" &&
+        (node.name === "eval" || node.name === "Function")) ||
+      (node.type === "MemberExpression" &&
+        !node.computed &&
+        node.property?.type === "Identifier" &&
+        (node.property.name === "eval" || node.property.name === "Function"))
+    ) {
+      dynamicCode = true;
     }
 
     if (
@@ -639,19 +651,15 @@ function detectHazards(cfg) {
   }
 }
 
-function countCalls(cfg, table) {
-  try {
-    const { calls } = extractReferences(cfg, table);
-    let unresolved = 0;
+function countCalls(references) {
+  const calls = references?.calls ?? [];
+  let unresolved = 0;
 
-    for (const call of calls) {
-      if (!call.bindingKey || call.bindingKey.startsWith("global:")) {
-        unresolved++;
-      }
+  for (const call of calls) {
+    if (abstractUnresolvedOf(call)) {
+      unresolved++;
     }
-
-    return { total: calls.length, unresolved };
-  } catch {
-    return { total: 0, unresolved: 0 };
   }
+
+  return { total: calls.length, unresolved };
 }

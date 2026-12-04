@@ -47,6 +47,6 @@
   "(async function(){ await x; })()": ["call"],
   "tag`x`": ["read", "call"],
   "tag`${f()}`": ["read", "call"],
-  "eval`1`": ["read", "call"],
-  "console.log`x`": ["read", "call"]
+  "eval`1`": ["read", "call", "meta"],
+  "console.log`x`": ["read", "call", "env"]
 }

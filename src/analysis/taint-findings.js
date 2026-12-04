@@ -3,7 +3,7 @@ import {
   SINK_ARGUMENTS,
   WRITE_ONLY_SINKS,
   calleeIdentity,
-  firstMatch,
+  taintPolicyOf,
 } from "./taint-spec.js";
 import {
   MAX_PROVENANCE,
@@ -47,24 +47,13 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
     }
 
     const callee = calleeIdentity(call.path, ctx.table);
+    const policy = taintPolicyOf(callee, ctx.spec);
 
-    if (
-      firstMatch(
-        ctx.spec.sanitizers,
-        callee.accessPath,
-        callee.name,
-        ctx.spec.patternsArePrefixes
-      )
-    ) {
+    if (policy.sanitized) {
       continue;
     }
 
-    const sinkPattern = firstMatch(
-      ctx.spec.sinks,
-      callee.accessPath,
-      callee.name,
-      ctx.spec.patternsArePrefixes
-    );
+    const sinkPattern = policy.sink;
 
     if (!sinkPattern || WRITE_ONLY_SINKS.has(sinkPattern)) {
       continue;
@@ -101,12 +90,10 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
       continue;
     }
 
-    const pattern = firstMatch(
-      ctx.spec.sinks,
-      write.accessPath,
-      write.name,
-      ctx.spec.patternsArePrefixes
-    );
+    const pattern = taintPolicyOf(
+      { accessPath: write.accessPath, name: write.name },
+      ctx.spec
+    ).sink;
 
     if (!pattern) {
       continue;
