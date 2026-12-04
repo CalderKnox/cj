@@ -154,7 +154,9 @@ function renderTable(report) {
         ? entry.canonicalExact
           ? "exact"
           : "differ"
-        : "-";
+        : entry.programCanonicalExact
+          ? "program"
+          : "differ";
     const raw = entry.rawExact ? "exact" : "differ";
     const oracle =
       entry.obfuscationOracle && entry.reconstructionOracle
@@ -176,6 +178,7 @@ function renderTable(report) {
   const footer = [
     `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
+    `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,

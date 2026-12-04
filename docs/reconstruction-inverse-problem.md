@@ -77,13 +77,18 @@
   可能包含可折叠的 `||`、逗号前缀等，不能作为唯一目标。
 - `oraclePassRate`：V8 / QuickJS / reference 三者一致。
 - `certificatePassRate`：所有证书都能被独立校验器重新证明。
+- `programCanonicalExactRate`：CFF 程序级规范形的恢复率。规范形由 `restoreProgram` 给出（strict rebuild + 封闭运行时等价验证，`replays >= 2`）； original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同。它与表达式
+  的 Z3 证明规范形是**不同证据类别**，作为独立指标报告，不并入 `canonicalExactRate`。
 
 ### 4.1 尚未完成的测量
 
 - **人工标注的残留 gold set**：当前 `residue` 是语义标记计数，尚未计算 precision / recall；在接入人工标注前，不得把残留数当作主指标。
 - **test262 / SpiderMonkey**：`EXTERNAL_CORPORA` 只声明它们为外部语料；
   离线默认路径不伪造 conformance 结果。
-- **控制流程序的重建**：CFF case 只有 oracle 差分，没有 statement-level 证明规范形；`canonicalExact` 对 CFF 为 `null`，不参与主指标。
+- **控制流程序的重建**：CFF 现有线性状态链与单出口自然循环两种独立真值
+  样本，用 `programCanonicalExactRate` 计量；它是封闭运行时验证的规范形，
+  不是 statement-level 的 Z3 证明，因此 CFF 的 `canonicalExact` 仍不参与
+  表达式主指标。无出口环、多入口环与循环体内再分支仍拒绝还原。
 
 ## 5. 证明携带的重写
 

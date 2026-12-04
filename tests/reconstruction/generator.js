@@ -241,6 +241,58 @@ export function generateCffCase({ seed, index }) {
   };
 }
 
+/**
+ * 生成“带单出口自然循环”的 CFF 样本。
+ *
+ * 原程序是一个正常 `while` 循环；混淆版把循环拆成
+ * `while (true) switch (__state)` 状态机，控制流图里存在回边
+ * （1 → 0）。这是 `restoreSwitchDispatchers` 的“单入口自然循环”还原
+ * 目标；它与线性 CFF 一起构成程序级规范形的独立真值语料。
+ */
+export function generateCffLoopCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const limit = intBetween(random, 1, 9);
+
+  const original = `(function () {
+  var i = 0, s = 0;
+  while (i < ${limit}) { s = s + i; i = i + 1; }
+  return s;
+})()`;
+
+  const obfuscated = `(function () {
+  var i = 0, s = 0;
+  var __state = 0;
+  while (true) {
+    switch (__state) {
+      case 0: if (i < ${limit}) { __state = 1; continue; } else { __state = 2; continue; }
+      case 1: s = s + i; i = i + 1; __state = 0; continue;
+      case 2: return s;
+    }
+  }
+})()`;
+
+  const config = {
+    kind: "cff-loop",
+    tier: "tested",
+    seed,
+    index,
+    limit,
+    obfuscations: ["control-flow-flattening"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `cff-loop-${seed}-${index}`,
+    kind: "cff",
+    variant: "natural-loop",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function provenanceOf(original, obfuscated, config) {
   const configHash = sha256(stableStringify(config));
 

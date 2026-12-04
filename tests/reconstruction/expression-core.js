@@ -608,11 +608,24 @@ export function normalizeExpression(node) {
     }
 
     case "SequenceExpression": {
+      const expressions = [];
+
+      // 逗号运算满足结合律：`(a, b), c` 与 `a, b, c` 的求值顺序和结果值
+      // 相同。toSource() 会省略嵌套序列的括号，若这里保留嵌套结构，证书
+      // 的 normalized 字段将与源码重新解析的结果不一致。
+      for (const expression of node.expressions) {
+        const normalized = normalizeExpression(expression);
+
+        if (normalized.type === "sequence") {
+          expressions.push(...normalized.expressions);
+        } else {
+          expressions.push(normalized);
+        }
+      }
+
       return {
         type: "sequence",
-        expressions: node.expressions.map((expression) =>
-          normalizeExpression(expression)
-        ),
+        expressions,
       };
     }
 

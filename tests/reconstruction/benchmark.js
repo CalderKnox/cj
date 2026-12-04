@@ -1,3 +1,4 @@
+import { restoreProgram } from "../../src/restore/restore.js";
 import { sha256, stableStringify } from "../vv/harness/stable.js";
 import { checkCertificate, reconstructExpression } from "./certificate.js";
 import {
@@ -6,7 +7,11 @@ import {
   parseCoreExpression,
 } from "./expression-core.js";
 import { measureReconstruction } from "./fidelity.js";
-import { generateCorpus, generateCffCase } from "./generator.js";
+import {
+  generateCorpus,
+  generateCffCase,
+  generateCffLoopCase,
+} from "./generator.js";
 import { compareOracles } from "./oracle.js";
 
 /**
@@ -26,6 +31,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   canonicalExactRate: 0.95,
   oraclePassRate: 1,
   certificatePassRate: 1,
+  programCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -57,6 +63,7 @@ export async function runBenchmark(options = {}) {
 
     for (let index = 0; index < cffCount; index++) {
       cases.push(await evaluateCffCase(generateCffCase({ seed, index })));
+      cases.push(await evaluateCffCase(generateCffLoopCase({ seed, index })));
     }
   }
 
@@ -166,9 +173,31 @@ async function evaluateCffCase(testCase) {
     }
   );
 
+  // 程序级规范形由 `restoreProgram` 给出：strict rebuild + 封闭运行时
+  // 等价验证（>= 2 replays）。两侧必须都 verified，且达到同一字节输出，
+  // 才算 canonical exact。CFF 仍不进入表达式主指标（`canonicalExact`
+  // 保持 false），而是作为独立的程序级类别单独计量。
+  const canonicalForm = await restoreProgram(testCase.original, {
+    replays: 2,
+  });
+  const reconstructedForm = await restoreProgram(testCase.obfuscated, {
+    replays: 2,
+  });
+  const bothVerified =
+    canonicalForm.audit.status === "verified" &&
+    reconstructedForm.audit.status === "verified";
+  const programCanonicalExact =
+    bothVerified && canonicalForm.code === reconstructedForm.code;
+  const programOracle = programCanonicalExact
+    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
+        kind: "program",
+      })
+    : null;
+
   return {
     id: testCase.id,
     kind: "cff",
+    variant: testCase.variant ?? "linear",
     tier: "tested",
     original: testCase.original,
     obfuscated: testCase.obfuscated,
@@ -177,8 +206,19 @@ async function evaluateCffCase(testCase) {
     canonicalExact: false,
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: true,
-    oracle: { obfuscation: oracle, reconstruction: null },
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    oracle: { obfuscation: oracle, reconstruction: programOracle },
+    programCanonicalForm: "closed-runtime-verified",
+    programCanonical: canonicalForm.code,
+    programReconstructed: reconstructedForm.code,
+    programCanonicalExact,
+    programEvidence: {
+      canonicalStatus: canonicalForm.audit.status,
+      reconstructedStatus: reconstructedForm.audit.status,
+      canonicalHash: canonicalForm.audit.outputHash,
+      reconstructedHash: reconstructedForm.audit.outputHash,
+      replays: 2,
+    },
     certificates: 0,
     certificatesVerified: 0,
     fidelity: { canonical: null, raw: fidelity },
@@ -188,8 +228,12 @@ async function evaluateCffCase(testCase) {
 
 function summarize(cases, thresholds) {
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
+  const programCases = cases.filter((entry) => entry.kind === "cff");
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
+  ).length;
+  const programCanonicalExact = programCases.filter(
+    (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
   const oraclePass = cases.filter(
@@ -205,6 +249,7 @@ function summarize(cases, thresholds) {
   );
 
   const canonicalRate = rate(canonicalExact, expressionCases.length);
+  const programCanonicalRate = rate(programCanonicalExact, programCases.length);
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -214,6 +259,8 @@ function summarize(cases, thresholds) {
     cffCases: cases.length - expressionCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
+    programCanonicalExact,
+    programCanonicalExactRate: programCanonicalRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -223,13 +270,19 @@ function summarize(cases, thresholds) {
     certificatePassRate: certificateRate,
     confidence: {
       canonicalExact: wilsonInterval(canonicalExact, expressionCases.length),
+      programCanonicalExact: wilsonInterval(
+        programCanonicalExact,
+        programCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
     status:
       canonicalRate >= thresholds.canonicalExactRate &&
       oracleRate >= thresholds.oraclePassRate &&
-      certificateRate >= thresholds.certificatePassRate
+      certificateRate >= thresholds.certificatePassRate &&
+      (programCases.length === 0 ||
+        programCanonicalRate >= thresholds.programCanonicalExactRate)
         ? "pass"
         : "open",
   };

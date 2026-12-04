@@ -14,7 +14,12 @@ import {
   parseCoreExpression,
 } from "./expression-core.js";
 import { measureReconstruction } from "./fidelity.js";
-import { generateCase, generateCorpus, generateCffCase } from "./generator.js";
+import {
+  generateCase,
+  generateCorpus,
+  generateCffCase,
+  generateCffLoopCase,
+} from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
 let proof;
@@ -114,6 +119,17 @@ describe("paired corpus generator", () => {
     expect(oracle.ok).toBe(true);
     expect(oracle.reference.status).toBe("skipped");
   });
+
+  it("generates deterministic natural-loop CFF cases", () => {
+    const first = generateCffLoopCase({ seed: 7, index: 0 });
+    const second = generateCffLoopCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+  });
 });
 
 describe("proof-carrying reconstruction", () => {
@@ -142,6 +158,38 @@ describe("proof-carrying reconstruction", () => {
       context: proof.context,
     });
 
+    expect(result.certificates.length).toBeGreaterThan(0);
+
+    for (const certificate of result.certificates) {
+      const check = await checkCertificate(certificate, {
+        context: proof.context,
+      });
+
+      expect(check.ok).toBe(true);
+    }
+  });
+
+  it("normalizes nested comma expressions to one canonical sequence", () => {
+    const pairs = [
+      ["(a, b), c", "a, b, c"],
+      ["a, (b, c)", "a, b, c"],
+      ["((a, b), c), d", "a, b, c, d"],
+      ["a, (b, (c, d))", "a, b, c, d"],
+    ];
+
+    for (const [nested, flat] of pairs) {
+      expect(normalizeExpression(parseCoreExpression(nested))).toEqual(
+        normalizeExpression(parseCoreExpression(flat))
+      );
+    }
+  });
+
+  it("verifies certificates for a parenthesized comma rewrite", async () => {
+    const result = await reconstructExpression("(-819,948- -5)-0,-58", {
+      context: proof.context,
+    });
+
+    expect(result.code).toBe("-819,953,-58");
     expect(result.certificates.length).toBeGreaterThan(0);
 
     for (const certificate of result.certificates) {
@@ -240,6 +288,32 @@ describe("benchmark evidence", () => {
     expect(report.summary.canonicalExactRate).toBe(1);
     expect(report.corpusHash).toMatch(/^[a-f0-9]{64}$/);
     expect(report.configHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("recovers the program canonical form for both CFF variants", async () => {
+    const report = await runBenchmark({
+      count: 5,
+      seed: 7,
+      includeCff: true,
+      context: proof.context,
+    });
+    const cffCases = report.cases.filter((entry) => entry.kind === "cff");
+
+    expect(cffCases).toHaveLength(2);
+    expect(cffCases.some((entry) => entry.variant === "natural-loop")).toBe(
+      true
+    );
+
+    for (const entry of cffCases) {
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+    }
+
+    expect(report.summary.programCanonicalExact).toBe(2);
+    expect(report.summary.programCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
   });
 
   it("computes a bounded Wilson interval", () => {
