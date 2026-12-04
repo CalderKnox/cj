@@ -204,7 +204,11 @@ export async function restoreProgram(code, options = {}) {
               ]
             : []),
           ...(reduceRequested
-            ? ["reduction-candidates-bounded", "reduction-observation-surface"]
+            ? [
+                "reduction-candidates-bounded",
+                "reduction-observation-surface",
+                ...(reduction?.limitations ?? []),
+              ]
             : []),
         ]),
       ],

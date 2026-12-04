@@ -93,13 +93,14 @@ const INTRINSIC_CONSTRUCTORS = new Set([
  * - hasDirectEval: 是否存在直接 eval；
  * - hasDynamicCode: 是否存在 eval / Function 动态代码入口（含间接形式）；
  * - hasWith: 是否存在 `with`（会重定向标识符解析）；
- * - prototypeWrites: 会改动原型命名空间的写入位置（`node.start`）。封闭运行时
- *   指纹不观测内建原型状态，验证驱动的删除 / 桩化必须据此做静态拒绝。
+ * - unobservableWrites: 封闭运行时指纹看不到的写入位置（`node.start`）：原型
+ *   命名空间写、非枚举 / accessor 描述符、原型链替换。验证驱动的删除 / 桩化
+ *   必须据此做静态拒绝。
  */
 export function collectGlobalTaint(programPath) {
   const tainted = new Set();
   const prototypeTainted = new Set();
-  const prototypeWrites = [];
+  const unobservableWrites = [];
   const aliases = collectPrototypeAliases(programPath);
   let hasDirectEval = false;
   let hasDynamicCode = false;
@@ -147,7 +148,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
-        prototypeWrites,
+        unobservableWrites,
         path.scope,
         aliases
       );
@@ -157,7 +158,7 @@ export function collectGlobalTaint(programPath) {
         path.node.argument,
         tainted,
         prototypeTainted,
-        prototypeWrites,
+        unobservableWrites,
         path.scope,
         aliases
       );
@@ -167,7 +168,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
-        prototypeWrites,
+        unobservableWrites,
         path.scope,
         aliases
       );
@@ -177,7 +178,7 @@ export function collectGlobalTaint(programPath) {
         path.node.left,
         tainted,
         prototypeTainted,
-        prototypeWrites,
+        unobservableWrites,
         path.scope,
         aliases
       );
@@ -207,7 +208,7 @@ export function collectGlobalTaint(programPath) {
         )
       ) {
         prototypeTainted.add(PROTOTYPE_WILDCARD);
-        prototypeWrites.push(path.node.start);
+        unobservableWrites.push(path.node.start);
       }
 
       const method = staticMemberName(callee);
@@ -234,12 +235,22 @@ export function collectGlobalTaint(programPath) {
           // 该对象本身；原型实参经由调用边界传入的情况由上面的实参规则覆盖。
           if (targetIsPrototype) {
             prototypeTainted.add(keyNode.value);
-            prototypeWrites.push(path.node.start);
           }
         } else if (targetIsPrototype) {
           // 计算键无法确定改写了哪个成员：保守地污染整个原型命名空间。
           prototypeTainted.add(PROTOTYPE_WILDCARD);
-          prototypeWrites.push(path.node.start);
+        }
+
+        // 非枚举 / accessor / 符号键描述符写入指纹看不到的通道。
+        const staticKey =
+          t.isStringLiteral(keyNode) || t.isNumericLiteral(keyNode);
+
+        if (
+          targetIsPrototype ||
+          !staticKey ||
+          !descriptorIsObservable(args[2])
+        ) {
+          unobservableWrites.push(path.node.start);
         }
 
         return;
@@ -263,14 +274,12 @@ export function collectGlobalTaint(programPath) {
           ) {
             prototypeTainted.add(keyNode.value);
           }
-
-          if (targetIsPrototype) {
-            prototypeWrites.push(path.node.start);
-          }
         } else if (targetIsPrototype) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
-          prototypeWrites.push(path.node.start);
         }
+
+        // accessor 定义对指纹不透明：任何目标上的 getter / setter 都不可观测。
+        unobservableWrites.push(path.node.start);
 
         return;
       }
@@ -284,7 +293,16 @@ export function collectGlobalTaint(programPath) {
       ) {
         if (isIntrinsicPrototypeTarget(args[0], path.scope, aliases)) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
-          prototypeWrites.push(path.node.start);
+          unobservableWrites.push(path.node.start);
+        }
+
+        // 原型链替换对指纹不透明；描述符表里的非枚举 / accessor 同理。
+        if (
+          method === "setPrototypeOf" ||
+          (method === "defineProperties" &&
+            descriptorsHaveUnobservable(args[1]))
+        ) {
+          unobservableWrites.push(path.node.start);
         }
       }
     },
@@ -293,7 +311,7 @@ export function collectGlobalTaint(programPath) {
   return {
     tainted,
     prototypeTainted,
-    prototypeWrites,
+    unobservableWrites,
     hasDirectEval,
     hasDynamicCode,
     hasWith,
@@ -391,7 +409,7 @@ function addAssignmentTarget(
   node,
   tainted,
   prototypeTainted,
-  prototypeWrites,
+  unobservableWrites,
   scope,
   aliases
 ) {
@@ -420,7 +438,7 @@ function addAssignmentTarget(
     // 无法知道被改写的方法名，保守地污染整个原型命名空间。
     if (targetIsPrototype) {
       prototypeTainted.add(PROTOTYPE_WILDCARD);
-      prototypeWrites.push(node.start);
+      unobservableWrites.push(node.start);
     }
 
     return;
@@ -438,7 +456,7 @@ function addAssignmentTarget(
 
   if (targetIsPrototype) {
     prototypeTainted.add(name);
-    prototypeWrites.push(node.start);
+    unobservableWrites.push(node.start);
 
     // 改写原型对象的 `__proto__` 会替换整条原型链，所有继承成员都可能变化。
     if (
@@ -448,6 +466,70 @@ function addAssignmentTarget(
       prototypeTainted.add(PROTOTYPE_WILDCARD);
     }
   }
+}
+
+/**
+ * 描述符对象是否只包含可被指纹观测的可枚举数据属性。
+ *
+ * `Object.defineProperty` 缺省 `enumerable: false`，而封闭运行时快照只枚举
+ * 全局对象的可枚举自有属性，因此非枚举或 accessor 描述符都写入了一个指纹
+ * 看不到的通道。
+ */
+function descriptorIsObservable(node) {
+  if (!t.isObjectExpression(node)) {
+    return false;
+  }
+
+  let enumerable = false;
+
+  for (const property of node.properties) {
+    if (!t.isObjectProperty(property) || property.computed) {
+      return false;
+    }
+
+    const key = staticObjectKey(property);
+
+    if (key === "get" || key === "set") {
+      return false;
+    }
+
+    if (key === "enumerable") {
+      if (!t.isBooleanLiteral(property.value, { value: true })) {
+        return false;
+      }
+
+      enumerable = true;
+    }
+  }
+
+  return enumerable;
+}
+
+/** 描述符表（`Object.defineProperties` 第二实参）是否含不可观测描述符。 */
+function descriptorsHaveUnobservable(node) {
+  if (!t.isObjectExpression(node)) {
+    return true;
+  }
+
+  return node.properties.some((property) => {
+    if (!t.isObjectProperty(property) || property.computed) {
+      return true;
+    }
+
+    return !descriptorIsObservable(property.value);
+  });
+}
+
+function staticObjectKey(property) {
+  if (t.isIdentifier(property.key)) {
+    return property.key.name;
+  }
+
+  if (t.isStringLiteral(property.key)) {
+    return property.key.value;
+  }
+
+  return null;
 }
 
 /**

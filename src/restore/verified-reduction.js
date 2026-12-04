@@ -4,8 +4,8 @@ import * as t from "@babel/types";
 
 import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
 import { transformSync } from "../utils/babel.js";
-import { collectGlobalTaint, dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";
-import { isDeadBinding } from "./analysis/references.js";
+import { dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";
+import { isDeadBinding, isDirectFunctionBody } from "./analysis/references.js";
 import {
   analyzeIife,
   buildHoistedBlock,
@@ -16,6 +16,10 @@ import {
   inlineIifeExpression,
   isPrimitiveLiteral,
 } from "./iife-reduction.js";
+import {
+  collectUnobservableEffectStarts,
+  rangeContainsUnobservableWrite,
+} from "./reduction-observability.js";
 import { inlineSimpleFunctions } from "./transformer/inline/index.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -30,9 +34,10 @@ const DEFAULT_REDUCTION = Object.freeze({
 });
 
 /**
- * 原型状态不在封闭运行时指纹的观测范围内（`observable.state` 只记录全局
- * 自有属性、存储、位置与定时器）。删除或改写范围覆盖原型写入的候选即使
- * 重放等价也不得接受：运行时一致不构成隐藏通道的证明。
+ * 原型状态、非枚举 / accessor 描述符与原型链都不在封闭运行时指纹的观测
+ * 范围内（`observable.state` 只记录全局可枚举自有属性、存储、位置与定时器）。
+ * 删除或改写范围覆盖这类写入的候选即使重放等价也不得接受：运行时一致不
+ * 构成隐藏通道的证明。
  */
 const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
   "inline-iife-expression",
@@ -92,7 +97,11 @@ export async function reduceVerified(code, options = {}) {
   }
 
   const attempts = [];
-  const stats = { staticRefused: 0 };
+  const stats = {
+    staticRefused: 0,
+    replayOnlyStub: false,
+    unresolvedHiddenEdge: false,
+  };
   let current = code;
   let tried = 0;
   let accepted = 0;
@@ -174,6 +183,18 @@ export async function reduceVerified(code, options = {}) {
       current = next;
       accepted += 1;
       progressed = true;
+
+      if (
+        candidate.kind === "stub-function-body" &&
+        !candidate.staticallyDead
+      ) {
+        stats.replayOnlyStub = true;
+      }
+
+      if (candidate.unresolvedHiddenCall) {
+        stats.unresolvedHiddenEdge = true;
+      }
+
       attempts.push({
         ...summarizeCandidate(candidate),
         status: "accepted",
@@ -214,6 +235,7 @@ export async function reduceVerified(code, options = {}) {
       accepted,
       rejected: tried - accepted,
       staticRefused: stats.staticRefused,
+      limitations: reductionLimitations(stats),
       converged: stopReason === "fixed-point",
       stopReason,
       reduction: settings,
@@ -251,6 +273,7 @@ function skippedAudit(code, original, settings, reason) {
     accepted: 0,
     rejected: 0,
     staticRefused: 0,
+    limitations: ["dynamic-scope"],
     converged: false,
     stopReason: "dynamic-scope",
     reduction: settings,
@@ -262,7 +285,8 @@ function skippedAudit(code, original, settings, reason) {
 export function collectCandidates(code, options = {}, stats = null) {
   const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
   const ast = parse(code, parseOptions(options));
-  const prototypeWrites = collectPrototypeWriteStarts(ast);
+  const { starts: unobservableWrites, unresolvedStarts } =
+    collectUnobservableEffectStarts(ast);
   const candidates = new Map();
   let callCount = 0;
   let staticRefused = 0;
@@ -270,11 +294,18 @@ export function collectCandidates(code, options = {}, stats = null) {
   const add = (candidate) => {
     if (
       UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
-      rangeContainsPrototypeWrite(prototypeWrites, candidate)
+      rangeContainsUnobservableWrite(unobservableWrites, candidate)
     ) {
       staticRefused += 1;
 
       return;
+    }
+
+    if (
+      UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
+      rangeContainsUnobservableWrite(unresolvedStarts, candidate)
+    ) {
+      candidate.unresolvedHiddenCall = true;
     }
 
     const key = `${candidate.kind}:${candidate.nodeType}:${candidate.start}:${candidate.end}`;
@@ -317,6 +348,7 @@ export function collectCandidates(code, options = {}, stats = null) {
         end,
         estimate: Math.max(0, bodyLength - 2),
         label: path.node.id?.name ?? "<anonymous>",
+        staticallyDead: isStaticallyDeadFunction(path),
       });
     },
     VariableDeclarator(path) {
@@ -510,33 +542,6 @@ export function collectCandidates(code, options = {}, stats = null) {
 
   return [...candidates.values()].sort(
     (left, right) => right.estimate - left.estimate || left.start - right.start
-  );
-}
-
-/** 当前 AST 中会改动原型命名空间的写入位置（与候选使用同一份源码偏移）。 */
-function collectPrototypeWriteStarts(ast) {
-  let programPath = null;
-
-  traverse(ast, {
-    Program(path) {
-      programPath = path;
-      path.stop();
-    },
-  });
-
-  return programPath ? collectGlobalTaint(programPath).prototypeWrites : [];
-}
-
-/** 候选的删除 / 改写范围是否覆盖原型写入。 */
-function rangeContainsPrototypeWrite(prototypeWrites, candidate) {
-  if (prototypeWrites.length === 0) {
-    return false;
-  }
-
-  const { start, end } = candidate;
-
-  return prototypeWrites.some(
-    (position) => position >= start && position < end
   );
 }
 
@@ -816,6 +821,60 @@ function verificationOptions(original, candidate, options) {
       maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
     },
   };
+}
+
+/** 审计披露的、无法由静态证明消除的减缩不确定性。 */
+function reductionLimitations(stats) {
+  const limitations = [];
+
+  if (stats.replayOnlyStub) {
+    limitations.push("replay-only-stub-reachability");
+  }
+
+  if (stats.unresolvedHiddenEdge) {
+    limitations.push("unresolved-hidden-effect-edge");
+  }
+
+  return limitations;
+}
+
+/**
+ * 与 dead-bindings 相同的静态死绑定证明：非 Program 作用域、零引用、零写入、
+ * 直接函数体。Program 作用域函数可经全局名到达，不能据此证明不可达。
+ */
+function isStaticallyDeadFunction(path) {
+  if (path.isFunctionDeclaration()) {
+    const { id } = path.node;
+
+    if (!id) {
+      return false;
+    }
+
+    const binding = path.scope.getBinding(id.name);
+
+    return (
+      isDeadBinding(binding) &&
+      !path.scope.path.isProgram() &&
+      isDirectFunctionBody(path)
+    );
+  }
+
+  if (path.isFunctionExpression() || path.isArrowFunctionExpression()) {
+    const declarator = path.parentPath;
+
+    if (
+      !declarator?.isVariableDeclarator() ||
+      !t.isIdentifier(declarator.node.id)
+    ) {
+      return false;
+    }
+
+    const binding = declarator.scope.getBinding(declarator.node.id.name);
+
+    return isDeadBinding(binding) && !declarator.scope.path.isProgram();
+  }
+
+  return false;
 }
 
 function summarizeCandidate(candidate) {

@@ -331,6 +331,426 @@ describe("verified reduction unobservable effects", () => {
   });
 });
 
+describe("verified reduction hidden descriptor state", () => {
+  it("refuses to stub a function that defines a non-enumerable property", async () => {
+    const code = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "secret", { value: 42 });
+  return 0;
+}
+install();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("Object.defineProperty(sink");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses to stub a function that installs an accessor", async () => {
+    const code = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "read", {
+    get: function () {
+      return 7;
+    },
+    configurable: true,
+  });
+  return 0;
+}
+install();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("get: function");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses to stub a function that replaces an object prototype", async () => {
+    const code = `
+var holder = {};
+function install() {
+  Object.setPrototypeOf(holder, { inherited: 5 });
+  return 0;
+}
+install();
+holder.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("Object.setPrototypeOf(holder");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("still reduces when the descriptor write is enumerable", async () => {
+    const code = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "shown", { value: 7, enumerable: true });
+  return 0;
+}
+install();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.staticRefused).toBe(0);
+    expect(result.code).toContain("Object.defineProperty(sink");
+    expect(result.audit.attempts).toContainEqual(
+      expect.objectContaining({
+        kind: "stub-function-body",
+        status: "rejected",
+        reason: "different",
+      })
+    );
+  });
+});
+
+const CALL_BOUNDARY_HIDDEN = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "secret", { value: 42 });
+  return 0;
+}
+function wrapper() {
+  const ignored = install();
+  return ignored + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+
+const CALL_BOUNDARY_TRANSITIVE_HIDDEN = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "secret", { value: 42 });
+  return 0;
+}
+function outer() {
+  return install();
+}
+function wrapper() {
+  const ignored = outer();
+  return ignored + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+
+describe("verified reduction call-boundary hidden effects", () => {
+  it("refuses to stub a caller that reaches a hidden write through a call boundary", async () => {
+    const result = await reduceVerified(CALL_BOUNDARY_HIDDEN, {
+      original: CALL_BOUNDARY_HIDDEN,
+    });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("const ignored = install();");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses a transitive call chain to a hidden write", async () => {
+    const result = await reduceVerified(CALL_BOUNDARY_TRANSITIVE_HIDDEN, {
+      original: CALL_BOUNDARY_TRANSITIVE_HIDDEN,
+    });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("const ignored = outer();");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("does not refuse a caller that only reaches pure helpers", async () => {
+    const code = `
+function helper() {
+  return 41;
+}
+function wrapper() {
+  const value = helper();
+  return value + 1;
+}
+wrapper();
+var keep = 1;
+keep;
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.code).toContain("function wrapper() {}");
+    expect(result.audit.staticRefused).toBe(0);
+  });
+
+  it("refuses to stub a caller that reaches a hidden write through an object method", async () => {
+    const code = `
+var sink = {};
+var helpers = {
+  install: function () {
+    Object.defineProperty(sink, "secret", { value: 42 });
+    return 0;
+  },
+};
+function wrapper() {
+  const ignored = helpers.install();
+  return ignored + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("helpers.install();");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("resolves shorthand object methods to their hidden writes", async () => {
+    const code = `
+var sink = {};
+var helpers = {
+  install() {
+    Object.defineProperty(sink, "secret", { value: 42 });
+    return 0;
+  },
+};
+function wrapper() {
+  const ignored = helpers.install();
+  return ignored + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("helpers.install();");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("does not refuse a member call to a pure method", async () => {
+    const code = `
+var helpers = {
+  value: function () {
+    return 41;
+  },
+};
+function wrapper() {
+  const result = helpers.value();
+  return result + 1;
+}
+wrapper();
+var keep = 1;
+keep;
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.code).toContain("function wrapper() {}");
+    expect(result.audit.staticRefused).toBe(0);
+  });
+});
+
+describe("verified reduction accessor-mediated hidden effects", () => {
+  it("refuses to unwrap a conditional write that triggers a hidden setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+var flag = 0;
+if (flag) sink.trap = 1;
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("if (flag)");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("refuses to stub a caller that reads a property with a hidden getter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = sink.trap;
+  return value + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("const value = sink.trap;");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("does not refuse a caller that reads a pure accessor", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    return 41;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = sink.trap;
+  return value + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.code).toContain("function wrapper() {}");
+    expect(result.audit.staticRefused).toBe(0);
+  });
+});
+
+describe("verified reduction static aliases", () => {
+  it("follows a simple alias to the accessor target", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+var alias = sink;
+var flag = 0;
+if (flag) alias.trap = 1;
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("if (flag)");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("resolves a descriptor held in a variable", async () => {
+    const code = `
+var sink = {};
+var trapDescriptor = {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+};
+Object.defineProperty(sink, "trap", trapDescriptor);
+var flag = 0;
+if (flag) sink.trap = 1;
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(false);
+    expect(result.code).toContain("if (flag)");
+    expect(result.audit.staticRefused).toBeGreaterThan(0);
+  });
+
+  it("does not statically refuse an alias to a pure observable setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    sink.seen = value;
+  },
+  configurable: true,
+});
+var alias = sink;
+var flag = 0;
+if (flag) alias.trap = 1;
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.staticRefused).toBe(0);
+    expect(result.code).toContain("if (flag)");
+    expect(result.audit.attempts).toContainEqual(
+      expect.objectContaining({
+        kind: "unwrap-if-assignment",
+        status: "rejected",
+        reason: "different",
+      })
+    );
+  });
+});
+
+describe("verified reduction limitations", () => {
+  it("reports replay-only stub reachability for a Program-scope stub", async () => {
+    const result = await reduceVerified(UNUSED_FUNCTION, {
+      original: UNUSED_FUNCTION,
+    });
+
+    expect(result.audit.limitations).toContain("replay-only-stub-reachability");
+  });
+
+  it("reports unresolved hidden-effect edges reached from an accepted stub", async () => {
+    const code = `
+var sink = {};
+var helpers = {
+  install: function () {
+    Object.defineProperty(sink, "secret", { value: 42 });
+    return 0;
+  },
+  run: function () {
+    return 1;
+  },
+};
+function wrapper(api) {
+  const value = api.run();
+  return value + 1;
+}
+wrapper(helpers);
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.limitations).toContain("unresolved-hidden-effect-edge");
+    expect(result.audit.limitations).toContain("replay-only-stub-reachability");
+  });
+
+  it("reports no limitations when only relocation rewrites are accepted", async () => {
+    const code =
+      "(function () { let x = 1; console.log(x); })(); var keep = 1; keep;";
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.limitations).toEqual([]);
+  });
+});
+
 describe("verified reduction integration", () => {
   it("runs through restoreProgram and keeps the verified status", async () => {
     const result = await restoreProgram(UNUSED_FUNCTION, {
