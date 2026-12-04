@@ -34,10 +34,10 @@ const DEFAULT_REDUCTION = Object.freeze({
 });
 
 /**
- * 原型状态、非枚举 / accessor 描述符与原型链都不在封闭运行时指纹的观测
- * 范围内（`observable.state` 只记录全局可枚举自有属性、存储、位置与定时器）。
- * 删除或改写范围覆盖这类写入的候选即使重放等价也不得接受：运行时一致不
- * 构成隐藏通道的证明。
+ * 原型状态、非枚举 / accessor 描述符、__proto__ 与原型链替换都不在封闭运行时
+ * 指纹的观测范围内（`observable.state` 记录全局自有字符串 / 符号键、受监控的
+ * 环境描述符、存储、位置与定时器）。删除或改写范围覆盖这类写入的候选即使
+ * 重放等价也不得接受：运行时一致不构成隐藏通道的证明。
  */
 const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
   "inline-iife-expression",

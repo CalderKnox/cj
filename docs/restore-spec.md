@@ -142,7 +142,7 @@ restoreProgram(code, options) -> {
 
 若输入（或其重建候选）出现直接 `eval` / `with`，整个阶段 fail closed：`audit.reduction = { status: "skipped", reason: "direct-eval" | "with-statement" }`，不生成任何候选。动态名称解析下，删除 / 桩化无法仅由封闭运行时重放观察证明等价。
 
-删除 / 改写范围覆盖**封闭运行时指纹看不到的写入**的候选被**静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、原型别名与原型实参调用）、非枚举或 accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`），以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。判定同时沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与重绑定、IIFE，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性读写解析到对应函数：setter 体内的隐藏写入使赋值点、getter 体内的隐藏写入使读取点同样不可删除。目标对象与描述符支持未重绑定的静态别名（`var alias = target`、`var descriptor = { … }`）。成员调用无法解析、别名传递与动态代码等边仍由重放兜底。指纹只观测完成值、异常、日志、全局**可枚举**自有属性、存储 / 位置状态与定时器；重放等价不能证明这些隐藏通道未被改写。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
+删除 / 改写范围覆盖**封闭运行时指纹看不到的写入**的候选被**静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、内建构造器的原型别名与内建原型实参调用）、非枚举或 accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`）、`__proto__` 赋值（普通对象与对象字面量）以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。判定沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与未重绑定别名（`var alias = install`、`var fn = helpers.install`）、IIFE、`new` / 可选调用 / 标签模板，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性访问解析到对应函数：setter 体内的隐藏写入使赋值、复合赋值、更新表达式、for-in/of 目标、解构赋值、对象展开及 `Object.assign` / `Reflect.set` 等写入点，getter 体内的隐藏写入使读取、解构 / 展开及 `Object.values` / `Object.entries` / `JSON.stringify` 等读取点同样不可删除。目标对象、描述符与 accessor 函数支持未重绑定的静态别名；`delete` 不触发 getter / setter。无法静态解析的成员调用、参数传递、回调与动态代码等边只由重放接受，并记入 `unresolved-hidden-effect-edge`；重放不能证明这些隐藏通道未被改写。指纹观测完成值、异常、日志、全局自有字符串 / 符号键、受监控的环境描述符、存储 / 位置状态与定时器。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
 
 ### R5.2 接受条件
 
@@ -187,7 +187,7 @@ restoreProgram(code, options) -> {
 
 `converged` 只在 `stopReason === "fixed-point"`（本轮没有任何可接受候选）时为 `true`；`round-budget` / `candidate-budget` / `accepted-budget` 表示预算耗尽，审计不再声称收敛。动态作用域 skip 时 `stopReason` 为 `dynamic-scope`。
 
-`limitations` 披露无法由静态证明消除的不确定性：接受至少一个未证明不可达的 `stub-function-body` 时加入 `replay-only-stub-reachability`；程序存在隐藏写入函数、且被接受的候选范围内含静态不可解析调用时加入 `unresolved-hidden-effect-edge`；动态作用域 skip 时为 `["dynamic-scope"]`。这些值同时合并进 `restoreProgram()` 顶层 `audit.limitations`。
+`limitations` 披露无法由静态证明消除的不确定性：接受至少一个未证明不可达的 `stub-function-body` 时加入 `replay-only-stub-reachability`；程序存在隐藏写入函数、且被接受的不可观测敏感候选范围内含静态不可解析调用时加入 `unresolved-hidden-effect-edge`；动态作用域 skip 时为 `["dynamic-scope"]`。这些值同时合并进 `restoreProgram()` 顶层 `audit.limitations`。
 
 ### R5.4 验收样本
 

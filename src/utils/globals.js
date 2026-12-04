@@ -79,6 +79,16 @@ const INTRINSIC_CONSTRUCTORS = new Set([
   "FinalizationRegistry",
 ]);
 
+/** 只有未绑定的 `Object` / `Reflect` 才是内建静态方法的接收者。 */
+const OBJECT_RECEIVER_NAMES = new Set(["Object"]);
+const OBJECT_OR_REFLECT_RECEIVER_NAMES = new Set(["Object", "Reflect"]);
+
+function isBuiltinReceiver(node, scope, names) {
+  return Boolean(
+    t.isIdentifier(node) && names.has(node.name) && !scope.getBinding(node.name)
+  );
+}
+
 /**
  * 扫描程序中可能改写“全局函数 / 内建原型”的静态证据。
  *
@@ -183,6 +193,18 @@ export function collectGlobalTaint(programPath) {
         aliases
       );
     },
+    ObjectExpression(path) {
+      if (
+        path.node.properties.some(
+          (property) =>
+            t.isObjectProperty(property) &&
+            !property.computed &&
+            staticObjectKey(property) === "__proto__"
+        )
+      ) {
+        unobservableWrites.push(path.node.start);
+      }
+    },
     CallExpression(path) {
       const { callee, arguments: args } = path.node;
 
@@ -218,6 +240,12 @@ export function collectGlobalTaint(programPath) {
       }
 
       if (method === "defineProperty") {
+        if (
+          !isBuiltinReceiver(callee.object, path.scope, OBJECT_RECEIVER_NAMES)
+        ) {
+          return;
+        }
+
         // Object.defineProperty(target, "atob", ...)
         const target = args[0];
         const keyNode = args[1];
@@ -248,7 +276,7 @@ export function collectGlobalTaint(programPath) {
         if (
           targetIsPrototype ||
           !staticKey ||
-          !descriptorIsObservable(args[2])
+          !descriptorIsObservable(args[2], path.scope)
         ) {
           unobservableWrites.push(path.node.start);
         }
@@ -291,6 +319,15 @@ export function collectGlobalTaint(programPath) {
         method === "assign" ||
         method === "setPrototypeOf"
       ) {
+        const receiverNames =
+          method === "setPrototypeOf"
+            ? OBJECT_OR_REFLECT_RECEIVER_NAMES
+            : OBJECT_RECEIVER_NAMES;
+
+        if (!isBuiltinReceiver(callee.object, path.scope, receiverNames)) {
+          return;
+        }
+
         if (isIntrinsicPrototypeTarget(args[0], path.scope, aliases)) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
           unobservableWrites.push(path.node.start);
@@ -300,7 +337,7 @@ export function collectGlobalTaint(programPath) {
         if (
           method === "setPrototypeOf" ||
           (method === "defineProperties" &&
-            descriptorsHaveUnobservable(args[1]))
+            descriptorsHaveUnobservable(args[1], path.scope))
         ) {
           unobservableWrites.push(path.node.start);
         }
@@ -465,31 +502,36 @@ function addAssignmentTarget(
     ) {
       prototypeTainted.add(PROTOTYPE_WILDCARD);
     }
+  } else if (name === "__proto__") {
+    // 普通对象的 `__proto__` 赋值同样替换原型链，指纹看不到。
+    unobservableWrites.push(node.start);
   }
 }
 
 /**
  * 描述符对象是否只包含可被指纹观测的可枚举数据属性。
  *
- * `Object.defineProperty` 缺省 `enumerable: false`，而封闭运行时快照只枚举
- * 全局对象的可枚举自有属性，因此非枚举或 accessor 描述符都写入了一个指纹
- * 看不到的通道。
+ * `Object.defineProperty` 缺省 `enumerable: false`，而指纹只暴露部分自有属性
+ * 的值与 accessor 存在性；非枚举或 accessor 描述符都可能写入指纹看不到的
+ * 通道。
  */
-function descriptorIsObservable(node) {
-  if (!t.isObjectExpression(node)) {
+function descriptorIsObservable(node, scope) {
+  const object = staticDescriptorObject(node, scope);
+
+  if (!object) {
     return false;
   }
 
   let enumerable = false;
 
-  for (const property of node.properties) {
-    if (!t.isObjectProperty(property) || property.computed) {
+  for (const property of object.properties) {
+    if (!t.isObjectProperty(property)) {
       return false;
     }
 
     const key = staticObjectKey(property);
 
-    if (key === "get" || key === "set") {
+    if (key == null || key === "get" || key === "set") {
       return false;
     }
 
@@ -506,27 +548,57 @@ function descriptorIsObservable(node) {
 }
 
 /** 描述符表（`Object.defineProperties` 第二实参）是否含不可观测描述符。 */
-function descriptorsHaveUnobservable(node) {
-  if (!t.isObjectExpression(node)) {
+function descriptorsHaveUnobservable(node, scope) {
+  const object = staticDescriptorObject(node, scope);
+
+  if (!object) {
     return true;
   }
 
-  return node.properties.some((property) => {
-    if (!t.isObjectProperty(property) || property.computed) {
+  return object.properties.some((property) => {
+    if (!t.isObjectProperty(property)) {
       return true;
     }
 
-    return !descriptorIsObservable(property.value);
+    return !descriptorIsObservable(property.value, scope);
   });
 }
 
+/** 解析对象字面量或其未重绑定的静态别名；用于描述符参数。 */
+export function staticDescriptorObject(node, scope) {
+  if (t.isObjectExpression(node)) {
+    return node;
+  }
+
+  if (!t.isIdentifier(node)) {
+    return null;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (
+    !binding?.path.isVariableDeclarator() ||
+    binding.constantViolations.length > 0
+  ) {
+    return null;
+  }
+
+  const { init } = binding.path.node;
+
+  return t.isObjectExpression(init) ? init : null;
+}
+
 function staticObjectKey(property) {
-  if (t.isIdentifier(property.key)) {
+  if (!property.computed && t.isIdentifier(property.key)) {
     return property.key.name;
   }
 
   if (t.isStringLiteral(property.key)) {
     return property.key.value;
+  }
+
+  if (t.isNumericLiteral(property.key)) {
+    return String(property.key.value);
   }
 
   return null;

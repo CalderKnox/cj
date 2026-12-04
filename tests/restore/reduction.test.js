@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { restoreProgram } from "../../src/restore/restore.js";
-import { reduceVerified } from "../../src/restore/verified-reduction.js";
+import {
+  collectCandidates,
+  reduceVerified,
+} from "../../src/restore/verified-reduction.js";
 
 const UNUSED_FUNCTION = `
 var keep = 1;
@@ -751,6 +754,528 @@ sink.visible = 1;
   });
 });
 
+describe("verified reduction statically resolvable hidden edges", () => {
+  const wrapperCandidate = (code) =>
+    collectCandidates(code).find(
+      (candidate) =>
+        candidate.kind === "stub-function-body" && candidate.label === "wrapper"
+    );
+
+  it("follows a function-valued call alias", async () => {
+    const code = `
+var sink = {};
+function install() {
+  Object.defineProperty(sink, "secret", { value: 42 });
+  return 0;
+}
+var alias = install;
+function wrapper() {
+  const value = alias();
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.attempts).not.toContainEqual(
+      expect.objectContaining({
+        kind: "stub-function-body",
+        label: "wrapper",
+        status: "accepted",
+      })
+    );
+  });
+
+  it("follows a member call held in a variable", async () => {
+    const code = `
+var sink = {};
+var helpers = {
+  install: function () {
+    Object.defineProperty(sink, "secret", { value: 42 });
+    return 0;
+  },
+};
+var install = helpers.install;
+function wrapper() {
+  const value = install();
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses an update expression that invokes a hidden setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    return 0;
+  },
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+function wrapper() {
+  sink.trap++;
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a for-of write that invokes a hidden setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+function wrapper() {
+  for (sink.trap of [1]) {
+    const value = 1;
+    const a = value + 1;
+    const b = a + 2;
+    return b;
+  }
+  return 0;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves a descriptor accessor held in a variable", async () => {
+    const code = `
+var sink = {};
+var getter = function () {
+  Object.defineProperty(sink, "secret", { value: 1 });
+  return 2;
+};
+Object.defineProperty(sink, "trap", {
+  get: getter,
+  configurable: true,
+});
+function wrapper() {
+  const value = sink.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves a descriptor accessor written as a method shorthand", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = sink.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a __proto__ replacement on an ordinary object", async () => {
+    const code = `
+var sink = {};
+function wrapper() {
+  sink.__proto__ = { inherited: 1 };
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a hidden constructor invoked with new", async () => {
+    const code = `
+var sink = {};
+function Hidden() {
+  Object.defineProperty(sink, "secret", { value: 1 });
+}
+function wrapper() {
+  new Hidden();
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses an Object.assign write that invokes a hidden setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+function wrapper() {
+  Object.assign(sink, { trap: 1 });
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a Reflect.set write that invokes a hidden setter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+function wrapper() {
+  Reflect.set(sink, "trap", 1);
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a destructuring read that invokes a hidden getter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const { trap } = sink;
+  const a = trap + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a spread read that invokes a hidden getter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const copy = { ...sink };
+  const a = copy.trap + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("does not link a computed accessor key to the identifier name", async () => {
+    const code = `
+var sink = {};
+var key = "other";
+var holder = {
+  get [key]() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+};
+function wrapper() {
+  const value = holder.key;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
+
+  it("does not report an unresolved edge for an unbound global call", async () => {
+    const code = `
+var sink = {};
+function hidden() {
+  Object.defineProperty(sink, "secret", { value: 1 });
+}
+function wrapper() {
+  const value = parseInt("1");
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.limitations).not.toContain(
+      "unresolved-hidden-effect-edge"
+    );
+  });
+
+  it("resolves a __defineGetter__ accessor", async () => {
+    const code = `
+var sink = {};
+sink.__defineGetter__("trap", function () {
+  Object.defineProperty(sink, "secret", { value: 1 });
+  return 2;
+});
+function wrapper() {
+  const value = sink.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves an accessor from Object.defineProperties", async () => {
+    const code = `
+var sink = {};
+Object.defineProperties(sink, {
+  trap: {
+    get: function () {
+      Object.defineProperty(sink, "secret", { value: 1 });
+      return 2;
+    },
+    configurable: true,
+  },
+});
+function wrapper() {
+  const value = sink.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves an object-literal accessor", async () => {
+    const code = `
+var sink = {};
+var holder = {
+  get trap() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+};
+function wrapper() {
+  const value = holder.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a defineProperty call with a dynamic key", async () => {
+    const code = `
+var sink = {};
+var key = "secret";
+function wrapper() {
+  Object.defineProperty(sink, key, { value: 1 });
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("follows a multi-hop alias to the accessor target", async () => {
+    const code = `
+var sink = {};
+var first = sink;
+var second = first;
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = second.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("does not follow a rebound object alias", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+var alias = sink;
+alias = {};
+function wrapper() {
+  const value = alias.trap;
+  const a = value + 1;
+  const b = a + 2;
+  const c = b + 3;
+  return c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
+
+  it("does not treat a custom setPrototypeOf method as the builtin", async () => {
+    const code = `
+var lib = {
+  setPrototypeOf: function () {
+    return 0;
+  },
+};
+function wrapper() {
+  lib.setPrototypeOf();
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+var keep = 1;
+keep;
+`;
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
+
+  it("resolves an enumerable descriptor held in a variable", async () => {
+    const code = `
+var sink = {};
+function wrapper() {
+  var descriptor = { value: 7, enumerable: true };
+  Object.defineProperty(sink, "shown", descriptor);
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
+});
+
 describe("verified reduction integration", () => {
   it("runs through restoreProgram and keeps the verified status", async () => {
     const result = await restoreProgram(UNUSED_FUNCTION, {
@@ -762,6 +1287,10 @@ describe("verified reduction integration", () => {
     expect(result.audit.reduction?.status).toBe("verified");
     expect(result.audit.reduction?.accepted).toBeGreaterThan(0);
     expect(result.audit.guarantees).toContain("verified-reduction");
+    expect(result.audit.reduction?.limitations).toContain(
+      "replay-only-stub-reachability"
+    );
+    expect(result.audit.limitations).toContain("replay-only-stub-reachability");
   });
 
   it("skips reduction when verification is disabled", async () => {

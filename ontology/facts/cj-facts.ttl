@@ -212,7 +212,7 @@ cj:restoreComponent a cj:RestoreOrchestratorComponent ;
 
 cj:verifiedReductionComponent a cj:Component ;
     rdfs:label "restore/verified-reduction.js"@en ;
-    rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；删除 / 改写范围覆盖原型写入、非枚举 / accessor 描述符或原型链替换、或沿静态调用边触达这些写入的候选静态拒绝并在 audit.staticRefused 计数；audit.limitations 披露 replay-only 桩化可达性与未解析隐藏效应边；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
+    rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；删除 / 改写范围覆盖原型写入、非枚举 / accessor 描述符、__proto__ 赋值或原型链替换，或沿静态调用边（含未重绑定别名、new / 可选调用 / 标签模板、对象字面量方法与 accessor 隐式读写）触达这些写入的候选静态拒绝并在 audit.staticRefused 计数；audit.limitations 披露 replay-only 桩化可达性与未解析隐藏效应边；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
     cj:sourceFile "src/restore/verified-reduction.js" ;
     cj:dependsOn cj:engineModule , cj:utilsModule ,
         cj:iifeReductionComponent , cj:reductionObservabilityComponent ;
@@ -226,7 +226,7 @@ cj:iifeReductionComponent a cj:Component ;
 
 cj:reductionObservabilityComponent a cj:Component ;
     rdfs:label "restore/reduction-observability.js"@en ;
-    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：收集封闭运行时指纹看不到的写入位置（原型、非枚举 / accessor 描述符、原型链替换），并沿静态可解析调用边与 accessor 属性读写做传递闭包。"@zh ;
+    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含解构 / 展开 / 更新 / 复合赋值 / Object.assign / Reflect.set）做传递闭包。"@zh ;
     cj:sourceFile "src/restore/reduction-observability.js" ;
     cj:dependsOn cj:utilsModule ;
     cj:documentedIn cj:restoreSpecDoc .
@@ -455,7 +455,7 @@ cj:verifiedReductionDynamicScopeGuard a cj:Guard ;
 
 cj:verifiedReductionUnobservableEffectGuard a cj:Guard ;
     rdfs:label "verified-reduction-unobservable-effect"@en ;
-    rdfs:comment "删除 / 桩化候选的范围覆盖原型写入、非枚举 / accessor 描述符或原型链替换时静态拒绝，并沿静态可解析调用边（含对象字面量方法调用）与静态可确定 accessor 的属性读写（含未重绑定的静态别名与描述符变量）做传递闭包：封闭运行时指纹不观测这些隐藏通道，重放等价不构成等价证明。"@zh ;
+    rdfs:comment "删除 / 桩化候选的范围覆盖原型写入、非枚举 / accessor 描述符、__proto__ 赋值或原型链替换时静态拒绝，并沿静态可解析调用边（含未重绑定别名、new / 可选调用 / 标签模板、对象字面量方法调用）与静态可确定 accessor 的属性访问（含解构 / 展开 / 更新 / 复合赋值 / for-in/of / Object.assign / Reflect.set 与未重绑定的静态别名、描述符变量）做传递闭包：封闭运行时指纹不观测这些隐藏通道，重放等价不构成等价证明。"@zh ;
     cj:sourceFile "src/restore/verified-reduction.js" ;
     cj:guardCode "unobservable-effect" ;
     cj:documentedIn cj:restoreSpecDoc ;

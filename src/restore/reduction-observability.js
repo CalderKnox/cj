@@ -1,7 +1,10 @@
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../utils/globals.js";
+import {
+  collectGlobalTaint,
+  staticDescriptorObject,
+} from "../utils/globals.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -69,6 +72,21 @@ function collectHiddenEffectStarts(programPath, writeStarts) {
     }
   };
 
+  const recordCallEdge = (path, callee, node) => {
+    markOwner(node);
+
+    const caller = stack.at(-1) ?? null;
+    const targets = resolveCallTargets(callee, path.scope);
+
+    if (targets.length === 0 && isUnresolvedCallee(callee, path.scope)) {
+      unresolved.push(node.start);
+    }
+
+    for (const target of targets) {
+      edges.push({ start: node.start, caller, target });
+    }
+  };
+
   programPath.traverse({
     Function: {
       enter(path) {
@@ -80,6 +98,18 @@ function collectHiddenEffectStarts(programPath, writeStarts) {
     },
     AssignmentExpression(path) {
       markOwner(path.node.left);
+
+      if (accessors.size > 0) {
+        recordDestructuringAccess(
+          path.node.left,
+          path.node.right,
+          path.scope,
+          path.node.start,
+          accessors,
+          accesses,
+          stack
+        );
+      }
     },
     UpdateExpression(path) {
       markOwner(path.node.argument);
@@ -90,27 +120,44 @@ function collectHiddenEffectStarts(programPath, writeStarts) {
     ForOfStatement(path) {
       markOwner(path.node.left);
     },
+    VariableDeclarator(path) {
+      if (accessors.size > 0) {
+        recordDestructuringAccess(
+          path.node.id,
+          path.node.init,
+          path.scope,
+          path.node.start,
+          accessors,
+          accesses,
+          stack
+        );
+      }
+    },
     MemberExpression(path) {
       if (accessors.size > 0) {
         recordMemberAccess(path, accesses, stack);
       }
     },
+    SpreadElement(path) {
+      if (accessors.size > 0) {
+        recordSpreadAccess(path, accessors, accesses, stack);
+      }
+    },
     CallExpression(path) {
-      markOwner(path.node);
+      recordCallEdge(path, path.node.callee, path.node);
 
-      const caller = stack.at(-1) ?? null;
-      const targets = resolveCallTargets(path);
-
-      if (
-        targets.length === 0 &&
-        isUnresolvedCallee(path.node.callee, path.scope)
-      ) {
-        unresolved.push(path.node.start);
+      if (accessors.size > 0) {
+        recordBuiltinAccessorCall(path, accessors, accesses, stack);
       }
-
-      for (const target of targets) {
-        edges.push({ start: path.node.start, caller, target });
-      }
+    },
+    NewExpression(path) {
+      recordCallEdge(path, path.node.callee, path.node);
+    },
+    OptionalCallExpression(path) {
+      recordCallEdge(path, path.node.callee, path.node);
+    },
+    TaggedTemplateExpression(path) {
+      recordCallEdge(path, path.node.tag, path.node);
     },
   });
 
@@ -121,7 +168,17 @@ function collectHiddenEffectStarts(programPath, writeStarts) {
       continue;
     }
 
-    for (const target of access.kind === "set" ? kinds.set : kinds.get) {
+    const targets = [];
+
+    if (access.kind === "set" || access.kind === "both") {
+      targets.push(...kinds.set);
+    }
+
+    if (access.kind === "get" || access.kind === "both") {
+      targets.push(...kinds.get);
+    }
+
+    for (const target of targets) {
       edges.push({ start: access.start, caller: access.caller, target });
     }
   }
@@ -206,14 +263,14 @@ function recordCallAccessor(path, accessors) {
       return;
     }
 
-    const descriptors = resolveStaticObject(args[1], path.scope);
+    const descriptors = staticDescriptorObject(args[1], path.scope);
 
     if (!descriptors) {
       return;
     }
 
     for (const property of descriptors.properties) {
-      if (!t.isObjectProperty(property) || property.computed) {
+      if (!t.isObjectProperty(property)) {
         continue;
       }
 
@@ -237,43 +294,44 @@ function recordCallAccessor(path, accessors) {
     return;
   }
 
-  const fn = args[1];
-
-  if (!isFunctionValue(fn)) {
-    return;
-  }
-
-  addAccessor(
-    accessors,
-    resolveAliasBinding(path.scope.getBinding(callee.object.name)),
-    staticKeyValue(args[0]),
-    method === "__defineSetter__" ? "set" : "get",
-    fn
+  const accessor = method === "__defineSetter__" ? "set" : "get";
+  const binding = resolveAliasBinding(
+    path.scope.getBinding(callee.object.name)
   );
+  const key = staticKeyValue(args[0]);
+
+  for (const target of resolveValueTargets(args[1], path.scope)) {
+    addAccessor(accessors, binding, key, accessor, target);
+  }
 }
 
 function addDescriptorAccessors(accessors, binding, key, descriptor, scope) {
-  const object = resolveStaticObject(descriptor, scope);
+  const object = staticDescriptorObject(descriptor, scope);
 
   if (!object) {
     return;
   }
 
   for (const property of object.properties) {
-    if (!t.isObjectProperty(property) || property.computed) {
+    if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) {
       continue;
     }
 
     const name = staticPropertyKey(property);
 
-    if (
-      (name !== "get" && name !== "set") ||
-      !isFunctionValue(property.value)
-    ) {
+    if (name !== "get" && name !== "set") {
       continue;
     }
 
-    addAccessor(accessors, binding, key, name, property.value);
+    if (t.isObjectMethod(property)) {
+      addAccessor(accessors, binding, key, name, property);
+
+      continue;
+    }
+
+    for (const target of resolveValueTargets(property.value, scope)) {
+      addAccessor(accessors, binding, key, name, target);
+    }
   }
 }
 
@@ -292,16 +350,223 @@ function recordMemberAccess(path, accesses, stack) {
     return;
   }
 
-  const parent = path.parentPath;
-  const writing = parent?.isAssignmentExpression() && parent.node.left === node;
+  const kind = memberAccessKind(path);
+
+  if (kind === "none") {
+    return;
+  }
 
   accesses.push({
     start: node.start,
     caller: stack.at(-1) ?? null,
     binding,
     key,
-    kind: writing ? "set" : "get",
+    kind,
   });
+}
+
+/** 成员表达式在父节点中的访问方式：读取、写入或读写。 */
+function memberAccessKind(path) {
+  let current = path;
+  let parent = current.parentPath;
+
+  while (
+    parent &&
+    (parent.isArrayPattern() ||
+      parent.isObjectPattern() ||
+      parent.isRestElement() ||
+      parent.isAssignmentPattern())
+  ) {
+    current = parent;
+    parent = parent.parentPath;
+  }
+
+  if (parent?.isAssignmentExpression() && parent.node.left === current.node) {
+    return parent.node.operator === "=" ? "set" : "both";
+  }
+
+  if (parent?.isUpdateExpression() && parent.node.argument === current.node) {
+    return "both";
+  }
+
+  if (
+    (parent?.isForInStatement() || parent?.isForOfStatement()) &&
+    parent.node.left === current.node
+  ) {
+    return "set";
+  }
+
+  if (
+    parent?.isUnaryExpression({ operator: "delete" }) &&
+    parent.node.argument === current.node
+  ) {
+    return "none";
+  }
+
+  return "get";
+}
+
+/** 解构读取会触发源对象的 getter。 */
+function recordDestructuringAccess(
+  pattern,
+  source,
+  scope,
+  start,
+  accessors,
+  accesses,
+  stack
+) {
+  if (!t.isObjectPattern(pattern) || !t.isIdentifier(source)) {
+    return;
+  }
+
+  const binding = resolveAliasBinding(scope.getBinding(source.name));
+
+  if (!binding) {
+    return;
+  }
+
+  const caller = stack.at(-1) ?? null;
+
+  for (const property of pattern.properties) {
+    if (t.isRestElement(property)) {
+      pushAllAccessorKeys(binding, accessors, accesses, start, caller, "get");
+
+      continue;
+    }
+
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const key = staticPropertyKey(property);
+
+    if (key == null) {
+      pushAllAccessorKeys(binding, accessors, accesses, start, caller, "get");
+
+      continue;
+    }
+
+    accesses.push({ start, caller, binding, key, kind: "get" });
+  }
+}
+
+/** 对象展开会读取源对象的全部可枚举属性（含 getter）。 */
+function recordSpreadAccess(path, accessors, accesses, stack) {
+  const { argument } = path.node;
+
+  if (!path.parentPath?.isObjectExpression() || !t.isIdentifier(argument)) {
+    return;
+  }
+
+  const binding = resolveAliasBinding(path.scope.getBinding(argument.name));
+
+  if (!binding) {
+    return;
+  }
+
+  pushAllAccessorKeys(
+    binding,
+    accessors,
+    accesses,
+    path.node.start,
+    stack.at(-1) ?? null,
+    "get"
+  );
+}
+
+/** `Object.assign` / `Reflect.set` / `Object.values` / `JSON.stringify` 的隐式 accessor 调用。 */
+function recordBuiltinAccessorCall(path, accessors, accesses, stack) {
+  const { callee, arguments: args } = path.node;
+  const method = staticCalleeName(callee);
+  const receiver = t.isIdentifier(callee.object) ? callee.object.name : null;
+
+  if (!receiver || path.scope.getBinding(receiver)) {
+    return;
+  }
+
+  const caller = stack.at(-1) ?? null;
+  const start = path.node.start;
+
+  if (method === "assign" && receiver === "Object") {
+    const target = bindingOf(args[0], path.scope);
+
+    if (target && t.isObjectExpression(args[1])) {
+      for (const property of args[1].properties) {
+        if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) {
+          continue;
+        }
+
+        const key = staticPropertyKey(property);
+
+        if (key != null) {
+          accesses.push({ start, caller, binding: target, key, kind: "set" });
+        }
+      }
+    }
+
+    const source = bindingOf(args[1], path.scope);
+
+    if (source) {
+      pushAllAccessorKeys(source, accessors, accesses, start, caller, "get");
+    }
+
+    return;
+  }
+
+  if (method === "set" && receiver === "Reflect") {
+    const target = bindingOf(args[0], path.scope);
+    const key = staticKeyValue(args[1]);
+
+    if (target && key != null) {
+      accesses.push({ start, caller, binding: target, key, kind: "set" });
+    }
+
+    return;
+  }
+
+  if ((method === "values" || method === "entries") && receiver === "Object") {
+    const source = bindingOf(args[0], path.scope);
+
+    if (source) {
+      pushAllAccessorKeys(source, accessors, accesses, start, caller, "get");
+    }
+
+    return;
+  }
+
+  if (method === "stringify" && receiver === "JSON") {
+    const source = bindingOf(args[0], path.scope);
+
+    if (source) {
+      pushAllAccessorKeys(source, accessors, accesses, start, caller, "get");
+    }
+  }
+}
+
+function bindingOf(node, scope) {
+  return t.isIdentifier(node)
+    ? resolveAliasBinding(scope.getBinding(node.name))
+    : null;
+}
+
+function pushAllAccessorKeys(
+  binding,
+  accessors,
+  accesses,
+  start,
+  caller,
+  kind
+) {
+  const entry = accessors.get(binding);
+
+  if (!entry) {
+    return;
+  }
+
+  for (const key of entry.keys()) {
+    accesses.push({ start, caller, binding, key, kind });
+  }
 }
 
 /** 跟随 `var alias = target` 形式的静态别名链（别名不得被重绑定）。 */
@@ -327,30 +592,6 @@ function resolveAliasBinding(binding, seen = new Set()) {
   const next = path.scope.getBinding(init.name);
 
   return next && next !== binding ? resolveAliasBinding(next, seen) : binding;
-}
-
-/** 解析对象字面量或其静态别名绑定；重绑定的绑定不解析。 */
-function resolveStaticObject(node, scope) {
-  if (t.isObjectExpression(node)) {
-    return node;
-  }
-
-  if (!t.isIdentifier(node)) {
-    return null;
-  }
-
-  const binding = scope.getBinding(node.name);
-
-  if (
-    !binding?.path.isVariableDeclarator() ||
-    binding.constantViolations.length > 0
-  ) {
-    return null;
-  }
-
-  const { init } = binding.path.node;
-
-  return t.isObjectExpression(init) ? init : null;
 }
 
 function addAccessor(accessors, binding, key, kind, node) {
@@ -387,39 +628,46 @@ function staticKeyValue(node) {
   return t.isStringLiteral(node) ? node.value : null;
 }
 
-/** 静态可解析的调用目标：直接函数值与未重绑定的函数绑定。 */
-function resolveCallTargets(path) {
-  const { callee } = path.node;
-
-  if (isFunctionValue(callee)) {
+/** 静态可解析的调用目标：直接函数值、未重绑定的函数绑定与静态别名。 */
+function resolveCallTargets(callee, scope) {
+  if (isFunctionValue(callee) || t.isObjectMethod?.(callee)) {
     return [callee];
   }
 
-  if (t.isMemberExpression(callee)) {
-    return resolveMemberTargets(callee, path.scope);
+  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression?.(callee)) {
+    return resolveMemberTargets(callee, scope);
   }
 
   if (!t.isIdentifier(callee)) {
     return [];
   }
 
-  const binding = path.scope.getBinding(callee.name);
+  return resolveIdentifierTargets(callee, scope);
+}
 
-  if (!binding) {
+function resolveIdentifierTargets(identifier, scope, seen = new Set()) {
+  const binding = scope.getBinding(identifier.name);
+
+  if (!binding || seen.has(binding)) {
     return [];
   }
+
+  seen.add(binding);
 
   const targets = [];
   const { path: bindingPath } = binding;
 
   if (bindingPath.isFunctionDeclaration()) {
     targets.push(bindingPath.node);
+  } else if (
+    isFunctionValue(bindingPath.node) ||
+    t.isObjectMethod?.(bindingPath.node)
+  ) {
+    targets.push(bindingPath.node);
   } else if (bindingPath.isVariableDeclarator()) {
-    const { init } = bindingPath.node;
-
-    if (isFunctionValue(init)) {
-      targets.push(init);
-    }
+    targets.push(
+      ...resolveValueTargets(bindingPath.node.init, bindingPath.scope, seen)
+    );
   }
 
   for (const violation of binding.constantViolations) {
@@ -427,14 +675,32 @@ function resolveCallTargets(path) {
       continue;
     }
 
-    const { right } = violation.node;
-
-    if (isFunctionValue(right)) {
-      targets.push(right);
-    }
+    targets.push(
+      ...resolveValueTargets(violation.node.right, violation.scope, seen)
+    );
   }
 
   return targets;
+}
+
+function resolveValueTargets(node, scope, seen = new Set()) {
+  if (!node) {
+    return [];
+  }
+
+  if (isFunctionValue(node) || t.isObjectMethod?.(node)) {
+    return [node];
+  }
+
+  if (t.isIdentifier(node)) {
+    return resolveIdentifierTargets(node, scope, seen);
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression?.(node)) {
+    return resolveMemberTargets(node, scope, seen);
+  }
+
+  return [];
 }
 
 function isFunctionValue(node) {
@@ -444,10 +710,14 @@ function isFunctionValue(node) {
 /** 调用的静态目标是否未知且可能指向用户函数（排除未绑定的全局内建）。 */
 function isUnresolvedCallee(callee, scope) {
   if (t.isIdentifier(callee)) {
-    return !scope.getBinding(callee.name);
+    return Boolean(scope.getBinding(callee.name));
   }
 
-  if (!t.isMemberExpression(callee) || !t.isIdentifier(callee.object)) {
+  if (
+    (!t.isMemberExpression(callee) &&
+      !t.isOptionalMemberExpression?.(callee)) ||
+    !t.isIdentifier(callee.object)
+  ) {
     return true;
   }
 
@@ -455,16 +725,16 @@ function isUnresolvedCallee(callee, scope) {
 }
 
 /** `obj.method()`：obj 绑定到对象字面量且成员是静态函数值时解析到该函数。 */
-function resolveMemberTargets(member, scope) {
+function resolveMemberTargets(member, scope, seen = new Set()) {
   const property = staticMemberKey(member);
 
   if (property == null || !t.isIdentifier(member.object)) {
     return [];
   }
 
-  const binding = scope.getBinding(member.object.name);
+  const binding = resolveAliasBinding(scope.getBinding(member.object.name));
 
-  if (!binding || !binding.path.isVariableDeclarator()) {
+  if (!binding?.path.isVariableDeclarator()) {
     return [];
   }
 
@@ -481,14 +751,14 @@ function resolveMemberTargets(member, scope) {
       continue;
     }
 
-    if (entry.computed || staticPropertyKey(entry) !== property) {
+    if (staticPropertyKey(entry) !== property) {
       continue;
     }
 
     if (t.isObjectMethod(entry)) {
       targets.push(entry);
-    } else if (isFunctionValue(entry.value)) {
-      targets.push(entry.value);
+    } else {
+      targets.push(...resolveValueTargets(entry.value, scope, seen));
     }
   }
 
@@ -508,12 +778,16 @@ function staticMemberKey(member) {
 }
 
 function staticPropertyKey(property) {
-  if (t.isIdentifier(property.key)) {
+  if (!property.computed && t.isIdentifier(property.key)) {
     return property.key.name;
   }
 
   if (t.isStringLiteral(property.key)) {
     return property.key.value;
+  }
+
+  if (t.isNumericLiteral(property.key)) {
+    return String(property.key.value);
   }
 
   return null;
