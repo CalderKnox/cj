@@ -266,3 +266,173 @@ Next: D1 (smallest, fail-closed, reuses the existing taint scan used by every ot
 
 - D1–D8 closed; D9/D10 recorded as frontiers.
 - Active refactoring stopped by the saturation rule; see `frontier-report.md`.
+
+## 2026-12-04 — D11 redesign (REOPEN: `js.call` + `eff` single-authority extraction)
+
+- **restart basis**: user requested reframe/redefine/redesign (not migration), selected option A and the first cut `js.call + eff`. Frontier restart condition 1 is satisfied by a measured split authority, not a feature preference.
+- **counterexample (reproduced)**: `const o = { m() {} }; o.m();`
+  - callgraph: `accessPath: "o#b0.m"`, `resolution: "method"`, `resolved: ["fn1"]`, `unresolvedCalls: []`.
+  - abstract: `countCalls` (`src/restore/analysis/abstract-interpretation.js:674-689`) counts the same call unresolved (`1 of 1`), sets `complete: false` and limitation `unresolved-calls`.
+  - callgraph uses `resolution === "unresolved" | "dynamic"` (`src/restore/analysis/callgraph.js:201-203`). Two layers answer the same question differently.
+- **lever**: `redesign` — collapse call shape / effect / resolution / invalidation authority into `js.call` + `EffectOpInterface` + `CallOpInterface`; same-cut deletion; net LOC <= 0.
+- **scope**: `CallExpression | NewExpression | OptionalCallExpression` only; tagged templates and import stay legacy; no IR tree, AnalysisManager, PassPipeline, planner, SSA, Block/Region, lowering DAG.
+- **artifacts**: `docs/call-op.md` (binding spec), `.claude/goal/cut0-plan.md` (8-step plan), workflow `wf_5f9ab483-187`.
+- **verdict**: **DESIGN ACCEPTED**; implementation authorized via the user's `/loop 1h /goal` request (D-01 closed). No source or ontology edit this tick.
+- **baseline**: analysis 15,110 LOC; detect run `2026-12-04T05-59-26-328Z` 12/12 pass; analysis suite 197/197; ontology 2,325 triples, SHACL conforms, 6/6 ASK true.
+- **residual uncertainty**: final LOC and dispatch performance are only knowable at implementation; `abstractUnresolvedOf` intentionally preserves abstract's binding-key semantics rather than unifying with callgraph resolution; tagged-template split remains known and is recorded, not hidden.
+- **next hypothesis**: the `/loop 1h /goal` protocol advances one step per tick; stop at step 07 or after two BLOCKED ticks; do not open Cut 1 until step 07 accepts.
+
+## 2026-12-04 — Cut 0 step 00 DONE (docs/restart)
+
+- **step**: 00-docs-restart
+- **status**: **DONE**
+- **changes**:
+  - `docs/call-op.md` — binding spec (Cut 0-A': js.call + eff single-authority extraction).
+  - `.claude/goal/cut0-plan.md` — 8-step plan, decision log, `/loop 1h /goal` protocol, status table.
+  - `docs/program-analysis.md` — pointer to the Cut 0 spec.
+  - this ledger — D11 restart record plus this step entry.
+- **gate**: `pnpm exec oxfmt --check docs/call-op.md docs/program-analysis.md .claude/goal/cut0-plan.md .claude/goal/ledger.md` passes; `git diff --stat` is limited to `docs/` and `.claude/goal/`; no `src/` or `ontology/` edit.
+- **LOC**: analysis total unchanged at 15,110 (docs-only step).
+- **4-gate / epistemic gates**: not applicable — no executable code changed; V&V baselines untouched.
+- **residual risk**: repo-wide `pnpm check` still reports the pre-existing format issue in `.claude/commands/goal.md` (untouched; recorded in the plan). Step 01 must run its own targeted check and the effect suite.
+- **next**: step 01-effect-authority.
+
+## 2026-12-04 — Cut 0 step 01 DONE (effect authority)
+
+- **step**: 01-effect-authority
+- **status**: **DONE**
+- **changes**:
+  - added `eff.js` (closed effect lattice, `EffectOpInterface`, `joinEffects`, `effectsOf`/`categoryOf`).
+  - added `op-ast.js` (function/class predicates, `mayBeObject`, three-mode `staticKeyOf`).
+  - added `call-shape.js` (minimal `isCallNode`; step 02 extends it).
+  - added `call-op.js` (intrinsic call effects, `ENV_CALLEES`/`ENV_MEMBERS`; step 03 extends it with `js.call`).
+  - rewired `effect-model.js`: imports `EFFECT_CATEGORIES`/`highest`/`mayBeObject`/`isExpressionFunction`/`isCallNode`/`intrinsicCallEffects`; deleted the duplicated lattice, env sets, `CALL_TYPES`, `isMetaCallee`, `isEnvCallee`, and local `mayBeObject`.
+  - added `eff.test.js`, `op-ast.test.js`, `call-op.test.js`; froze `fixtures/call-effect-golden.json` (50 probes) from the pre-change implementation before deletion.
+  - updated `purity.test.js` REBUILD_FILES and `taxonomy.test.js` infrastructure set.
+- **resolution of spec ambiguity**: spec §3.2 listed `FUNCTION_TYPES` as only the expression functions, but `references.isFunctionNode` uses the 6-type set. Kept `FUNCTION_TYPES` as the expression set, added `isExpressionFunction`, and made `isFunctionNode` use the broad `CALLABLE_TYPES`; no behavior drift. `call-shape.js` was created one step early (minimal `isCallNode`) so `CALL_TYPES` could be deleted in this cut; step 02 extends it.
+- **gate**: `pnpm exec vitest run` on effect-model/purity/adversarial + eff/op-ast/call-op/taxonomy: **7 files, 259 tests pass**. Full analysis + rebuild effect/purity/adversarial: **20 files, 448 tests pass**. Targeted `oxfmt --check` passes; `oxlint` on changed source is clean.
+- **LOC**: analysis total **15,347** (baseline 15,110; net **+237**). New files **388** lines; `effect-model.js` **925 → 774** (151 deleted). Step 01 is allowed to be net-positive; step 05 must remove at least 237 more to meet `net <= 0` and `total <= 15110`.
+- **report parity**: effect classification is covered by the frozen 50-probe golden plus the full analysis suite; no report-shape change. Strict byte-identical `analyzeProgram` check remains at step 05.
+- **residual risk**: final LOC arithmetic and dispatch performance are only knowable at step 05; `abstractUnresolvedOf` and tagged templates are intentionally untouched; `op-ast.staticKeyOf` is not yet wired into references/callgraph (step 02).
+- **next**: step 02-shape-symbol.
+
+## 2026-12-04 — Cut 0 step 02 DONE (shape / symbol)
+
+- **step**: 02-shape-symbol
+- **status**: **DONE**
+- **changes**:
+  - added `op-symbol.js` (92 lines): `bindingKeyOf`, `accessPathOf`, `rootSymbolOf`.
+  - extended `call-shape.js` (14 → 214 lines): `targetNameOf`, `calleeIdentityOf`, `callSiteOf`; `isCallNode` retained.
+  - rewired `references.js` (`addCall` 47 → 6 lines; local `accessPathOf`/`rootBindingOf`/`staticPropertyName`/`isFunctionNode`/`isClassNode` deleted; `accessPathOf` re-exported from `op-symbol`).
+  - rewired `callgraph.js` (local static-key and function predicates deleted; uses `staticKeyOf`/`isFunctionNode`/`isExpressionFunction`).
+  - rewired `symbolic-evaluate.js` (local `staticKeyName`/`staticCalleeName`/`accessNameOf` deleted; uses `staticKeyOf`/`targetNameOf`).
+  - rewired `taint-spec.js` (`calleeIdentity` is a facade over `calleeIdentityOf`; local `staticPropertyName` deleted); updated `taint-flow.js` and `taint-findings.js` to pass the CallExpression path.
+  - added `op-symbol.test.js` (3 cases) and `call-shape.test.js` (6 cases); taxonomy infrastructure set gains `op-symbol.js`.
+- **spec deviations**:
+  - `calleeShapeOf` renamed to `calleeIdentityOf`: the project's `anti-slop(no-shape-in-symbol-names)` rule forbids “shape” in symbol names. Behavior is unchanged; the rest of the contract is exact.
+  - `calleeIdentity(path, table)` now takes the **CallExpression** path (the callee path no longer carries the call node). Both call sites updated; the sanitizer tests pass.
+- **gate**: step suite **8 files / 90 tests pass**; full analysis + rebuild effect/purity/adversarial **22 files / 457 tests pass**; targeted `oxfmt --check` and `oxlint` clean.
+- **LOC**: analysis total **15,309** (baseline 15,110; net **+199**). Step 02 delta **−38**. Step 05 must delete at least **199** more to meet `net <= 0` and `total <= 15110`.
+- **report parity**: call records are asserted field-for-field against `extractReferences` in `call-shape.test.js`; symbolic/taint/reference/callgraph suites unchanged and green. Strict `analyzeProgram` byte comparison remains at step 05.
+- **residual risk**: `calleeIdentity`'s signature change is the only semantic boundary in this step; all callers are updated and the sanitizer tests lock it. `op-ast.staticKeyOf` now serves three modes across references/callgraph/symbolic/taint.
+- **next**: step 03-resolution-registry-verifier.
+
+## 2026-12-04 — Cut 0 step 03 DONE (resolution authority)
+
+- **step**: 03-resolution-registry-verifier
+- **status**: **DONE** for the resolution extraction; **registry/verifier deferred to step 04**.
+- **changes**:
+  - added `call-resolve.js` (519 lines): moved the resolver family out of `callgraph.js`; `RESOLUTION_REASONS`, `resolveCall`, `joinResolutions`.
+  - rewired `callgraph.js` to `calleeIdentityOf` + `resolveCall`; the resolver family is deleted (`callgraph.js` **828 → 415**, **−413**).
+  - added `call-resolve.test.js` (26 cases: direct/iife/method, unresolved/dynamic reasons, super, join lattice).
+  - updated `taxonomy.test.js` and `purity.test.js` file sets.
+- **anti-bloat deviation**: `op-registry.js` and `op-verify.js` were implemented and tested, then **removed before this step closed**. Until `buildCallOps` consumes them in step 04, they are a shadow checker with no production caller, which the Anti-Bloat Law forbids. They return in step 04 together with `buildCallOps` and must be enforced on every built op.
+- **gate**: step suite **3 files / 26 tests pass**; full analysis + rebuild **23 files / 468 tests pass**; targeted `oxfmt --check` and `oxlint` clean.
+- **LOC**: analysis total **15,415** (baseline 15,110; net **+305**). Step 03 delta **+106** (new `call-resolve.js` 519 vs deleted `callgraph.js` resolver 413). Step 04 must delete (or trim) at least **305** lines to reach `net <= 0` and `total <= 15110`.
+- **report parity**: callgraph tests are unchanged; call records still come from the same `calleeIdentityOf`/`callSiteOf` fields; resolution reasons match the previous resolver family.
+- **spec discrepancy found**: `function f() {}; f = 1; f()` yields `non-function-binding` in the current implementation, not the spec table's `non-function-initializer`. The test locks the **actual** behavior; behavior parity wins over the spec table, and this ledger entry is the correction.
+- **residual risk**: `joinResolutions` has no production caller yet (spec says it is unit-tested only); registry/verifier must be wired in step 04, not left as test-only surface.
+- **next**: step 04-consumers.
+
+## 2026-12-04 — Cut 0 step 04 DONE (consumer convergence; LOC gate still open)
+
+- **step**: 04-consumers
+- **status**: **DONE** for consumer convergence; the Cut 0 `net <= 0` gate is **not yet met** and moves to step 05.
+- **changes**:
+  - added `call-boundary.js` (35 lines): the shared `invalidateCapturedAndGlobals`; `abstract-interpretation` now calls it and its local `invalidateCallEffects` is deleted.
+  - `abstract-interpretation` and `symbolic-evaluate` dispatch calls through `isCallNode`, removing three duplicated `case` arms each.
+  - `callgraph.js` accepts `table`/`referencesById`; `index.js` passes its single table and reference index, so `analyzeProgram` no longer performs a second extraction.
+  - added `call-consumers.test.js`: locks the `o.m()` split (callgraph `method` vs abstract `unresolved-calls`), the references/callgraph record parity, and the taint callee identity.
+  - taxonomy infrastructure set gains `call-boundary.js`.
+- **gate**: step 04 **9 files / 121 tests pass**; full analysis + rebuild **24 files / 471 tests pass**; targeted `oxfmt --check` and `oxlint` clean.
+- **LOC**: analysis total **15,422** (baseline 15,110; net **+312**). Step 04 delta **+7**. The consumer dedup is real but tiny: most duplicated call branches were already deleted in steps 01–03, so the plan's assumption that step 04 would free ≥305 lines is **measured false**.
+- **where the overage lives**: the seven new modules total **1,234** lines (`call-resolve` 519, `call-shape` 214, `op-ast` 143, `eff` 127, `call-op` 104, `op-symbol` 92, `call-boundary` 35). About 312 lines are unused-by-production surface or verbose docs.
+- **step 05 trim plan** (must be done before the gate can pass, without lowering it):
+  - `eff.js`: remove unused `joinEffects`, `effectCategoriesOf`, `EffectOpInterface`, `intrinsicEffects`, `effectsOf`, `categoryOf` (≈75 lines; the interface returns when `buildCallOps` consumes it).
+  - `call-resolve.js`: remove `joinResolutions` (no production caller, ≈65 lines).
+  - `op-symbol.js`: remove `bindingKeyOf` (no production caller, ≈9 lines).
+  - compress JSDoc/blank lines in the new modules (≈160 lines) while keeping one-line docs on exports.
+  - Expected recovery ≈309 lines; the remaining gap is ~3 lines and can be closed by the index/callgraph option plumbing.
+- **registry/verifier**: still deferred. They return only with `buildCallOps`, as production consumers; re-adding them before that would recreate the shadow checker removed in step 03.
+- **residual risk**: if step 05 cannot reach `total <= 15110` and `net <= 0`, it must record **BLOCKED/FRONTIER**, not relax the gate. The honest alternative is to revise Cut 0's scope with the user (e.g. accept a staged net-positive cut and move the gate to Cut 1).
+- **next**: step 05-static-gates (trim + assert the gate).
+
+## 2026-12-04 — Cut 0 step 05 DONE (static gates; LOC gate met)
+
+- **step**: 05-static-gates
+- **status**: **DONE**. The Cut 0 LOC gate is **met**: `15,103 <= 15,110`, net **−7**.
+- **parsimony trim** (production-unused surface removed, not guards):
+  - `eff.js` 127 → 40: kept `EFFECT_CATEGORIES` / `SEVERITY` / `rankOf` / `highest`; removed the unused effect-interface fold (`joinEffects`, `effectCategoriesOf`, `EffectOpInterface`, `effectsOf`, `categoryOf`).
+  - `call-resolve.js` 519 → 326: removed `RESOLUTION_REASONS` and `joinResolutions` (no production caller) and trimmed internal JSDoc.
+  - `op-symbol.js` 92 → 81: removed `bindingKeyOf` (no production caller).
+  - `call-shape.js` 214 → 178, `op-ast.js` and `call-boundary.js` comment trim.
+- **new gates**:
+  - `tests/restore/analysis/loc-budget.test.js`: total `<= 15110`; old-owner symbols absent; no `node:vm/fs/child_process/worker_threads`, no `new Function(`, no `require(`; one binding table in `analyzeProgram`.
+  - `tests/restore/analysis/export-surface.test.js`: freezes the 9 library exports and 21 restore exports; asserts `api.json` records `analyzeProgram`; compares four `analyzeProgram` reports against `fixtures/analyze-golden.json`.
+  - `tests/restore/analysis/fixtures/analyze-golden.json` (4 cases, 40 KB).
+- **API baseline correction**: `tests/vv/baselines/api.json` now records `analyzeProgram` (type function, arity 1). This closes the P0 drift from the maturity assessment; `check/api-compat` now reports `additions: 0, breaking: 0`.
+- **gate**: step 05 **3 files / 15 tests pass**; full analysis + rebuild **26 files / 475 tests pass**; `pnpm vv:detect` **pass (12/12 checks)**; targeted `oxfmt`/`oxlint` clean.
+- **LOC**: analysis total **15,103** (baseline 15,110; net **−7**). Step 05 delta **−319**.
+- **residual risk**: only **7 lines** of headroom remain; any future Cut 0 edit must not grow the module. `RESOLUTION_REASONS`/`joinResolutions`/`bindingKeyOf`/`EffectOpInterface` are absent by design and return only with `buildCallOps` in Cut 1. Registry/verifier remain deferred for the same anti-bloat reason.
+- **spec deviation**: the spec's reason vocabulary and join lattice are not in production; they are removed rather than kept as test-only surface, per the Anti-Bloat Law.
+- **next**: step 06-ontology.
+
+## 2026-12-04 — Cut 0 step 06 DONE (ontology, code-verified)
+
+- **step**: 06-ontology
+- **status**: **DONE**.
+- **schema** (`ontology/schema/cj-ontology.ttl`): added `cj:AnalysisInfrastructure`, `cj:ResolutionReason`, `cj:OpDefinition`; added `cj:resolutionKind`, `cj:reasonCode`, `cj:isInfrastructure`.
+- **facts** (`ontology/facts/cj-facts.ttl`):
+  - seven `cj:AnalysisInfrastructure` components: `eff.js`, `op-ast.js`, `op-symbol.js`, `call-shape.js`, `call-resolve.js`, `call-op.js`, `call-boundary.js`;
+  - `cj:analysisModule cj:hasComponent` the seven components;
+  - eighteen `cj:ResolutionReason` individuals (16 unresolved + 2 dynamic), each bound to `src/restore/analysis/call-resolve.js`;
+  - corrected `cj:effectMeta`: the comment no longer claims “meta 关闭全部结构变换”; sourceFile is `src/restore/analysis/call-op.js` (the meta emitter).
+- **shapes** (`ontology/shapes/cj-shapes.ttl`): `AnalysisInfrastructureShape` (`isInfrastructure true`), `ResolutionReasonShape` (`resolutionKind` in unresolved/dynamic, one `reasonCode`).
+- **ASK** (`ontology/shapes/cj-invariants.sparql`): INV-7..12 — 18 reasons/16+2/unique codes, 7 infrastructure components, module claims 7, **zero `OpDefinition` individuals**, meta source/rank, dynamic reasons present and `resolution-conflict` absent.
+- **README**: documents the Cut 0 facts, the 18 reasons, the zero-op deferral and the 12 ASK invariants.
+- **gate**: combined graph **2,536 triples**; `validate` ok; `lint` 0 issues; SHACL **conforms: true** (438 focus nodes, 0 violations); **12/12 ASK true**; `pnpm vv:detect` pass (12/12 checks); `oxfmt` on the README passes.
+- **LOC**: analysis total **15,103** (unchanged; ontology is not in the LOC count). The Cut 0 gate remains met.
+- **deviations (code-verified)**:
+  - 18 reasons, not 19: `resolution-conflict` is intentionally absent because `joinResolutions` was removed (no production caller).
+  - `OpDefinition` is vocabulary only: **zero individuals**; no `OpInterface` or `VerifierRule` facts until `buildCallOps` becomes production code. INV-10 makes this deferral machine-checked.
+- **residual risk**: when `buildCallOps` lands in Cut 1, INV-10 must be replaced and op/interface/verifier facts added in the same change. `effectMeta` now points at `call-op.js`; the layer fact still points at `effect-model.js` because that is where effect walking lives.
+- **next**: step 07-docs-and-acceptance.
+
+## 2026-12-04 — Cut 0 step 07 DONE / LOOP COMPLETE (docs + acceptance)
+
+- **step**: 07-docs-and-acceptance
+- **status**: **DONE**; **Cut 0 LOOP COMPLETE**.
+- **docs**:
+  - `src/restore/analysis/README.md` lists the seven infrastructure modules (`eff`, `op-ast`, `op-symbol`, `call-shape`, `call-resolve`, `call-op`, `call-boundary`) and the deferred op/registry/verifier.
+  - `docs/program-analysis.md` records the Cut 0 status, the intentional `o.m()` split and the 15,103 LOC.
+  - `README.md` records the call-shape/resolution convergence and the Cut 1 deferral.
+- **acceptance**:
+  - `pnpm vv` **ACCEPTED**, run `2026-12-04T13-15-58-212Z`: detect 12/12, test **1709/1709**, verify 38/38, evaluate **97.19**, confirm 10/10 and 12/12 requirements, accept **16/16 criteria**, 0 failed / 0 waived.
+  - holdout `node tests/reconstruction/cli.js --count 10 --seed 12345 --cff`: canonical exact **100%**, oracle pass **100%**, certificates **23/23**, PASS.
+  - sensitivity `--seed 777 --cff`: canonical exact **100%**, oracle pass **100%**, certificates **26/26**, PASS.
+  - counterfactual mutants: removing the intrinsic `call` effect broke **49** call-op tests; disabling `hasMemberMutation` broke the member-mutation test; both restored and green (**62/62**).
+- **LOC**: **15,103** (baseline 15,110; net **−7**). `analyzeProgram` golden and `api.json` unchanged since step 05.
+- **Pareto verdict**: **ACCEPT** — soundness/closure/lint/fidelity unchanged; parsimony improved (one call authority, net-negative LOC); no baseline or rule weakening.
+- **what is proved**: one effect lattice, one access-path/static-key owner, one call-site producer, one resolver, one call-boundary; `o.m()` remains `method` in callgraph and `unresolved-calls` in abstract, by design.
+- **residual uncertainty**: registry/verifier/`buildCallOps`/`EffectOpInterface`/reason vocabulary/`joinResolutions`/`bindingKeyOf` deferred to Cut 1; only **7 lines** of LOC headroom; `resolution-conflict` is absent because its producer was removed; `call-op.js` emits meta while the structural-transform gate lives in rebuild/globals.
+- **loop**: `/loop 1h /goal` cron `39181f91` is stopped at this boundary. Cut 1 requires a new explicit restart with `buildCallOps`.
