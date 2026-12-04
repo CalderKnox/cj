@@ -76,7 +76,9 @@ export function crossValidateBranches(
 
     for (const nodeId of nodeIds) {
       const verdict = feasibility.get(nodeId);
-      const directions = pruned.get(nodeId) ?? new Set();
+      const groups = [...(pruned.get(nodeId)?.values() ?? [])];
+      const directions = new Set(groups.flatMap((group) => [...group]));
+      const samePathContradiction = groups.some((group) => group.size === 2);
       const abstractInfeasible = infeasibleForVerdict(verdict);
 
       if (abstractInfeasible == null && directions.size === 0) {
@@ -86,8 +88,9 @@ export function crossValidateBranches(
       compared += 1;
       functionCompared += 1;
 
-      // 同一层同时证明两个方向不可行：内部矛盾，不能算 corroboration。
-      if (directions.size === 2) {
+      // 同一路径同时证明两个方向不可行才是模型矛盾。不同路径各剪掉一个
+      // 方向是正常的路径敏感结果，不能归并成 `{true, false}` 后误报。
+      if (samePathContradiction) {
         disagreements.push({
           code: "symbolic-inconsistent",
           layer: "hybrid",
@@ -166,29 +169,30 @@ export function crossValidateBranches(
 }
 
 /**
- * 把符号执行的剪枝记录归并为 `nodeId → 被证明不可行的方向集合`。
- *
- * `taken` 在符号执行报告里表示“被剪枝 / 判定不可行的分支方向”，
- * 而不是实际执行的方向。
+ * 归并剪枝记录为 `nodeId → 每条路径的方向集合`。只有同一路径同时剪掉
+ * true 与 false 才是模型矛盾；不同路径各剪一个方向是正常的路径敏感结果。
  */
 function prunedByNode(prunedBranches) {
-  const map = new Map();
+  const byNode = new Map();
 
   for (const entry of prunedBranches) {
     if (!Number.isInteger(entry?.nodeId)) {
       continue;
     }
-
     if (entry.taken !== "true" && entry.taken !== "false") {
       continue;
     }
-
-    if (!map.has(entry.nodeId)) {
-      map.set(entry.nodeId, new Set());
+    let groups = byNode.get(entry.nodeId);
+    if (!groups) {
+      groups = new Map();
+      byNode.set(entry.nodeId, groups);
     }
-
-    map.get(entry.nodeId).add(entry.taken);
+    // 旧证据缺少路径或访问次数时，按已有的上下文归并。
+    const key = JSON.stringify([entry.pathId ?? null, entry.visit ?? null]);
+    const directions = groups.get(key) ?? new Set();
+    directions.add(entry.taken);
+    groups.set(key, directions);
   }
 
-  return map;
+  return byNode;
 }

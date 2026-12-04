@@ -164,4 +164,66 @@ describe(crossValidateBranches, () => {
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("symbolic-inconsistent");
   });
+
+  it("treats opposite prunes from different paths as path-local evidence", () => {
+    const result = crossValidateBranches(
+      [cfg(9, "path-local")],
+      new Map([[9, abstractResult({ 90: "both" })]]),
+      new Map([
+        [
+          9,
+          symbolicResult([
+            { nodeId: 90, taken: "true", pathId: "p1" },
+            { nodeId: 90, taken: "false", pathId: "p2" },
+          ]),
+        ],
+      ])
+    );
+
+    expect(result.disagreements).toEqual([]);
+    expect(result.symbolicOnly).toBe(1);
+    expect(result.complete).toBe(true);
+    expect(result.limitations).toEqual([]);
+  });
+
+  it("keeps repeated visits to a branch separate within a path", () => {
+    const result = crossValidateBranches(
+      [cfg(11, "loop")],
+      new Map([[11, abstractResult({ 110: "both" })]]),
+      new Map([
+        [
+          11,
+          symbolicResult([
+            { nodeId: 110, taken: "false", pathId: "p1", visit: 1 },
+            { nodeId: 110, taken: "true", pathId: "p1", visit: 2 },
+          ]),
+        ],
+      ])
+    );
+
+    expect(result.disagreements).toEqual([]);
+    expect(result.symbolicOnly).toBe(1);
+    expect(result.complete).toBe(true);
+  });
+
+  it("flags opposite prunes on the same path as inconsistent", () => {
+    const result = crossValidateBranches(
+      [cfg(10, "same-path")],
+      new Map([[10, abstractResult({ 100: "both" })]]),
+      new Map([
+        [
+          10,
+          symbolicResult([
+            { nodeId: 100, taken: "true", pathId: "p1" },
+            { nodeId: 100, taken: "false", pathId: "p1" },
+          ]),
+        ],
+      ])
+    );
+
+    expect(result.disagreements).toHaveLength(1);
+    expect(result.disagreements[0].code).toBe("symbolic-inconsistent");
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("symbolic-inconsistent");
+  });
 });

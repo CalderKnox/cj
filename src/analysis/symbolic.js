@@ -89,7 +89,7 @@ const KIND_TEXT = Object.freeze({
  * @returns {{
  *   cfg: object,
  *   paths: SymbolicPath[],
- *   prunedBranches: Array<{ nodeId: number, taken: "true" | "false", reason: "constant-test" | "infeasible-constraint", constraints: Constraint[] }>,
+ *   prunedBranches: Array<{ nodeId: number, pathId: string, visit: number, taken: "true" | "false", reason: "constant-test" | "infeasible-constraint", constraints: Constraint[] }>,
  *   infeasiblePaths: number,
  *   truncated: boolean,
  *   explorations: number,
@@ -417,6 +417,8 @@ function expandTest(node, current, cfg, ctx, outcome) {
     for (const edge of prunedEdges) {
       outcome.pruned.push({
         nodeId: node.id,
+        pathId: current.id,
+        visit: current.visits.get(node.id),
         taken: edge.kind,
         reason: "constant-test",
         constraints: [...current.constraints],
@@ -442,6 +444,8 @@ function expandTest(node, current, cfg, ctx, outcome) {
       outcome.infeasible += 1;
       outcome.pruned.push({
         nodeId: node.id,
+        pathId: current.id,
+        visit: current.visits.get(node.id),
         taken: direction,
         reason: "infeasible-constraint",
         constraints: [...nextConstraints],
