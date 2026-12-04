@@ -174,10 +174,12 @@
     "seed": 7,
     "tier": "proven",
     "includeCff": true,
+    "includeNativeSource": true,
     "bound": 1048576,
     "canonicalExactRate": 0.95,
     "oraclePassRate": 1,
-    "certificatePassRate": 1
+    "certificatePassRate": 1,
+    "nativeSourceCanonicalExactRate": 1
   },
   "evaluate": {
     "thresholds": {

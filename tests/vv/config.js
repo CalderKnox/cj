@@ -169,10 +169,12 @@ export const DEFAULT_CONFIG = {
     seed: 7,
     tier: "proven",
     includeCff: true,
+    includeNativeSource: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
     certificatePassRate: 1,
+    nativeSourceCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -288,10 +290,12 @@ const ALLOWED = {
     "seed",
     "tier",
     "includeCff",
+    "includeNativeSource",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
     "certificatePassRate",
+    "nativeSourceCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -638,12 +642,17 @@ export function validateConfig(config) {
   }
 
   assertBoolean(config.reconstruction.includeCff, "reconstruction.includeCff");
+  assertBoolean(
+    config.reconstruction.includeNativeSource,
+    "reconstruction.includeNativeSource"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
     "canonicalExactRate",
     "oraclePassRate",
     "certificatePassRate",
+    "nativeSourceCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }

@@ -29,11 +29,14 @@ export const reconstructionLane = {
         seed: settings.seed ?? 7,
         tier: settings.tier ?? "proven",
         includeCff: settings.includeCff ?? true,
+        includeNativeSource: settings.includeNativeSource ?? true,
         bound: settings.bound ?? 1_048_576,
         thresholds: {
           canonicalExactRate: settings.canonicalExactRate ?? 0.95,
           oraclePassRate: settings.oraclePassRate ?? 1,
           certificatePassRate: settings.certificatePassRate ?? 1,
+          nativeSourceCanonicalExactRate:
+            settings.nativeSourceCanonicalExactRate ?? 1,
         },
         context: proof.context,
       });
