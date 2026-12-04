@@ -1,5 +1,11 @@
 import * as t from "@babel/types";
 
+import { callSiteOf } from "./call-shape.js";
+import { isClassNode, isFunctionNode } from "./op-ast.js";
+import { accessPathOf, rootSymbolOf } from "./op-symbol.js";
+
+export { accessPathOf };
+
 /**
  * 绑定 / 引用索引：把 CFG 节点上的标识符出现分类为“定义、读取、写入、调用”。
  *
@@ -49,17 +55,6 @@ import * as t from "@babel/types";
  *   loc: object | null,
  * }} ReferenceCall
  */
-
-const FUNCTION_TYPES = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ObjectMethod",
-  "ClassMethod",
-  "ClassPrivateMethod",
-]);
-
-const CLASS_TYPES = new Set(["ClassDeclaration", "ClassExpression"]);
 
 const SKIP_KINDS = new Set([
   "entry",
@@ -875,43 +870,7 @@ function addDef(context, target, entry) {
 }
 
 function addCall(path, bucket, context) {
-  const { node } = path;
-  const calleePath = path.get("callee");
-  let name = null;
-  let bindingKey = null;
-  let accessPath = null;
-
-  if (calleePath?.isIdentifier()) {
-    name = calleePath.node.name;
-    const binding = calleePath.scope.getBinding(name);
-    bindingKey = context.table.keyOf(binding, name);
-    accessPath = binding ? `${name}#${bindingKey}` : `global:${name}`;
-  } else if (
-    calleePath?.isMemberExpression() ||
-    calleePath?.isOptionalMemberExpression()
-  ) {
-    accessPath = accessPathOf(calleePath, context.table);
-    name = staticPropertyName(calleePath.node);
-  }
-
-  const argumentPaths = (path.get("arguments") ?? []).map((argument) => {
-    if (argument.isSpreadElement()) {
-      return accessPathOf(argument.get("argument"), context.table);
-    }
-
-    return accessPathOf(argument, context.table);
-  });
-
-  const record = {
-    nodeId: context.currentNodeId,
-    name,
-    bindingKey,
-    accessPath,
-    argumentAccessPaths: argumentPaths,
-    node,
-    path,
-    loc: node.loc ?? null,
-  };
+  const record = callSiteOf(path, context.table, context.currentNodeId);
 
   bucket.calls.push(record);
   context.index.calls.push(record);
@@ -968,105 +927,7 @@ function isWriteTarget(path) {
   return false;
 }
 
-/**
- * 把访问路径解析为稳定 key：局部绑定带 `#bN` 后缀，全局以 `global:` 前缀。
- *
- * @param {import("@babel/traverse").NodePath} path
- * @param {ReturnType<typeof createBindingTable>} table
- * @returns {string | null}
- */
-export function accessPathOf(path, table) {
-  if (!path?.node) {
-    return null;
-  }
-
-  const { node } = path;
-
-  if (t.isIdentifier(node)) {
-    const binding = path.scope.getBinding(node.name);
-
-    return binding
-      ? `${node.name}#${table.keyOf(binding, node.name)}`
-      : `global:${node.name}`;
-  }
-
-  if (t.isThisExpression(node)) {
-    return "this";
-  }
-
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const base = accessPathOf(path.get("object"), table);
-
-    if (!base) {
-      return null;
-    }
-
-    const property = staticPropertyName(node);
-
-    return property == null ? `${base}[*]` : `${base}.${property}`;
-  }
-
-  return null;
-}
-
-function rootBindingOf(path, table) {
-  let current = path;
-
-  while (
-    current?.isMemberExpression?.() ||
-    current?.isOptionalMemberExpression?.()
-  ) {
-    current = current.get("object");
-  }
-
-  if (current?.isIdentifier?.()) {
-    const { name } = current.node;
-    const binding = current.scope.getBinding(name);
-    const bindingKey = table.keyOf(binding, name);
-
-    return { name, bindingKey };
-  }
-
-  if (current?.isThisExpression?.()) {
-    return { name: "this", bindingKey: "this" };
-  }
-
-  return { name: "<unknown>", bindingKey: null };
-}
-
-function staticPropertyName(node) {
-  const { property } = node;
-
-  if (!property) {
-    return null;
-  }
-
-  if (!node.computed && t.isIdentifier(property)) {
-    return property.name;
-  }
-
-  if (!node.computed && t.isPrivateName(property)) {
-    return `#${property.id.name}`;
-  }
-
-  if (node.computed && t.isStringLiteral(property)) {
-    return property.value;
-  }
-
-  if (node.computed && t.isNumericLiteral(property)) {
-    return String(property.value);
-  }
-
-  return null;
-}
-
-function isFunctionNode(node) {
-  return FUNCTION_TYPES.has(node?.type);
-}
-
-function isClassNode(node) {
-  return CLASS_TYPES.has(node?.type);
-}
+const rootBindingOf = rootSymbolOf;
 
 /**
  * 收集嵌套函数对**外层绑定**的读取与写入 key，以及未绑定全局名。
