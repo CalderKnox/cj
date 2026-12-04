@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { deobfuscateAsync } from "../src/index.js";
 import { parseVvArgs, runVvCli } from "./vv/cli.js";
+import { collectWorktree } from "./vv/harness/environment.js";
 import {
   describeValue,
   hashJson,
@@ -186,6 +188,7 @@ async function runWorkflow({
   testRunner = okRunner,
   stages = STAGE_ORDER,
   cwd = process.cwd(),
+  environment = ENVIRONMENT,
 } = {}) {
   const dir = makeTempDir();
   const corpusHash = hashCorpus(cases);
@@ -199,7 +202,7 @@ async function runWorkflow({
     configHash,
     corpusHash,
     cwd,
-    environment: ENVIRONMENT,
+    environment,
     now: () => NOW,
     options: {},
   });
@@ -215,7 +218,7 @@ async function runWorkflow({
     cwd,
     deobfuscateAsync: deobfuscate,
     testRunner,
-    environment: ENVIRONMENT,
+    environment,
     manifest,
     writer,
     options: { now: () => NOW },
@@ -1310,3 +1313,54 @@ describe("CLI end-to-end", () => {
     expect(io.stderrText()).toContain("no evidence run found");
   });
 });
+
+describe("worktree content binding", () => {
+  it("hashes tracked and untracked files deterministically and detects edits", () => {
+    const dir = makeTempDir("cj-vv-worktree-");
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    fs.writeFileSync(path.join(dir, "a.js"), "const a = 1;\n");
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src", "b.js"), "const b = 2;\n");
+
+    const first = collectWorktree(dir);
+
+    expect(first.available).toBe(true);
+    expect(first.files).toBe(2);
+    expect(collectWorktree(dir).hash).toBe(first.hash);
+
+    fs.writeFileSync(path.join(dir, "src", "b.js"), "const b = 3;\n");
+
+    expect(collectWorktree(dir).hash).not.toBe(first.hash);
+  });
+
+  it("degrades when the directory is not a git work tree", () => {
+    const worktree = collectWorktree(makeTempDir());
+
+    expect(worktree.available).toBe(false);
+    expect(worktree.hash).toBeNull();
+  });
+
+  it("fails confirmation when the recorded worktree hash no longer matches", async () => {
+    const environment = {
+      ...ENVIRONMENT,
+      worktree: { available: true, hash: "stale", files: 1 },
+    };
+    const { results } = await runWorkflow({ environment });
+    const check = results.confirm.checks.find(
+      (entry) => entry.name === "worktree-binding"
+    );
+
+    expect(check.status).toBe("fail");
+  });
+
+  it("passes worktree binding when the manifest has no content hash", async () => {
+    const { results } = await runWorkflow();
+    const check = results.confirm.checks.find(
+      (entry) => entry.name === "worktree-binding"
+    );
+
+    expect(check.status).toBe("pass");
+    expect(check.detail.reason).toBe("worktree hash unavailable");
+  });
+});
+

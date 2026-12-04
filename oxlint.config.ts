@@ -199,7 +199,7 @@ export default defineConfig({
       rules: { "sonarjs/no-invariant-returns": "off" },
     },
     {
-      files: ["tests/vv/harness/environment.js"],
+      files: ["tests/vv/harness/environment.js", "tests/vv.test.js"],
       rules: { "sonarjs/no-os-command-from-path": "off" },
     },
     {
@@ -207,10 +207,7 @@ export default defineConfig({
       rules: { "sonarjs/no-unused-collection": "off" },
     },
     {
-      files: [
-        "src/analysis/cfg.js",
-        "tests/rebuild/property-grammar.test.js",
-      ],
+      files: ["src/analysis/cfg.js", "tests/rebuild/property-grammar.test.js"],
       rules: { "sonarjs/no-unused-function-argument": "off" },
     },
   ],

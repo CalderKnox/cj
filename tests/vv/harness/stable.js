@@ -19,6 +19,11 @@ export function sha256(text) {
   return createHash("sha256").update(String(text), "utf-8").digest("hex");
 }
 
+/** 计算原始字节的 SHA-256（工作树内容哈希用，避免文本解码改写二进制）。 */
+export function sha256Bytes(buffer) {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
 /** 计算任意 JSON-safe 数据的规范化 SHA-256。 */
 export function hashJson(value) {
   return sha256(stableStringify(value));

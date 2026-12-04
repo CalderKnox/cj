@@ -156,6 +156,7 @@ export function buildManifest({
     cwd,
     configHash,
     corpusHash,
+    contentHash: environment?.worktree?.hash ?? null,
     strict: Boolean(config.strict),
     options: {
       updateBaseline: Boolean(options.updateBaseline),

@@ -1,4 +1,5 @@
 import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
+import { collectWorktree } from "../harness/environment.js";
 import { STAGE_ORDER } from "../stage-order.js";
 import { fail, pass } from "./helpers.js";
 
@@ -12,7 +13,8 @@ import { fail, pass } from "./helpers.js";
  * 4. 语料输入 hash 与 verify 记录一致；
  * 5. 抽样重放变换，得到与 verify 相同的输出 hash；
  * 6. 需求 → 检查项的可追溯矩阵全部覆盖且通过；
- * 7. git 状态可用于定位证据对应的代码版本。
+ * 7. git 状态可用于定位证据对应的代码版本；
+ * 8. 工作树内容 hash 与 manifest 一致（运行中或事后源码漂移即失败）。
  */
 export async function runConfirm(ctx) {
   const config = ctx.config.confirm;
@@ -196,7 +198,7 @@ export async function runConfirm(ctx) {
   );
 
   const gitCheck = checkGit(ctx);
-  checks.push(gitCheck);
+  checks.push(gitCheck, checkWorktree(ctx));
 
   const requirements = evaluateRequirements(ctx, checks);
 
@@ -409,6 +411,7 @@ function evaluateRequirements(ctx, checks) {
     "corpus-binding",
     "upstream-status",
     "reproducible-replay",
+    "worktree-binding",
   ];
 
   const evidenceRecords = evidenceChecks
@@ -437,7 +440,7 @@ function evaluateRequirements(ctx, checks) {
     },
     laneRequirement({
       id: "VV-CHECK-1",
-      text: "12 类代码质量检查全部执行并通过",
+      text: "13 类代码质量检查全部执行并通过",
       enabled: ctx.config.check?.enabled !== false,
       summary: ctx.artifacts.detect?.summary?.checks,
       configured: ctx.config.check?.lanes ?? [],
@@ -581,4 +584,43 @@ function checkGit(ctx) {
     commit: manifestGit.commit,
     dirty: manifestGit.dirty,
   });
+}
+
+/**
+ * 内容绑定：manifest 记录的工作树 hash 必须等于确认时重新计算的值。
+ * commit 相同但文件被改写时 `git-binding` 看不出来，这一项能。
+ */
+function checkWorktree(ctx) {
+  if (!ctx.manifest) {
+    return fail("worktree-binding", { reason: "manifest missing" });
+  }
+
+  const recorded =
+    ctx.manifest.contentHash ??
+    ctx.manifest.environment?.worktree?.hash ??
+    null;
+
+  if (!recorded) {
+    return pass("worktree-binding", { reason: "worktree hash unavailable" });
+  }
+
+  const current = collectWorktree(ctx.cwd);
+
+  if (!current.available) {
+    return fail("worktree-binding", {
+      reason: current.reason,
+      expected: recorded,
+      actual: null,
+    });
+  }
+
+  if (current.hash !== recorded) {
+    return fail("worktree-binding", {
+      expected: recorded,
+      actual: current.hash,
+      files: current.files,
+    });
+  }
+
+  return pass("worktree-binding", { hash: recorded, files: current.files });
 }

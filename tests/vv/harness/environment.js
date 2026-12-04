@@ -2,6 +2,15 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { hashJson, sha256Bytes } from "./stable.js";
+
+/**
+ * 本地实时写入、但不参与代码语义的路径。`${CLAUDE_PROJECT_DIR}` 是 agent
+ * 工具误建的工作区目录（内含 Open Ontologies 的 SQLite WAL）；把它计入
+ * 内容哈希会让证据在运行中自行漂移。
+ */
+const WORKTREE_EXCLUDES = ["${CLAUDE_PROJECT_DIR}/", ".open-ontologies/"];
+
 /**
  * 证据必须绑定运行环境：同一份代码在不同 Node / 工具版本下可能产生不同
  * 输出。这里记录可复现所需的最小环境指纹。
@@ -28,7 +37,62 @@ export function collectEnvironment(options = {}) {
       "quickjs-wasi": versionOf(packageJson, "quickjs-wasi"),
     },
     git: collectGit(cwd),
+    worktree: collectWorktree(cwd),
   };
+}
+
+/**
+ * 工作树内容哈希：tracked + untracked（遵守 .gitignore）文件的路径与
+ * 内容摘要。commit 相同但文件被改写时，git.commit 不会变，内容哈希会变。
+ *
+ * @param {string} [cwd]
+ */
+export function collectWorktree(cwd = process.cwd()) {
+  const listed = spawnGit(cwd, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+  ]);
+
+  if (listed.error) {
+    return unavailableWorktree("git-command-unavailable");
+  }
+
+  if (listed.status !== 0) {
+    return unavailableWorktree("not-a-git-repository");
+  }
+
+  const paths = listed.stdout
+    .split("\0")
+    .filter((entry) => entry && !isExcluded(entry))
+    .sort();
+
+  const entries = paths.map((relative) => {
+    try {
+      const content = fs.readFileSync(path.join(cwd, relative));
+
+      return { path: relative, hash: sha256Bytes(content) };
+    } catch {
+      return { path: relative, hash: "missing" };
+    }
+  });
+
+  return {
+    available: true,
+    hash: hashJson(entries),
+    files: entries.length,
+    reason: null,
+  };
+}
+
+function isExcluded(relative) {
+  return WORKTREE_EXCLUDES.some((prefix) => relative.startsWith(prefix));
+}
+
+function unavailableWorktree(reason) {
+  return { available: false, hash: null, files: null, reason };
 }
 
 /** 当前 git 状态；仓库未初始化 / 无提交 / git 不可用时降级，而不是抛错。 */
