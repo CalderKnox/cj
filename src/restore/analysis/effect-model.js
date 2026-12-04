@@ -1,6 +1,12 @@
 import * as t from "@babel/types";
 
 import { evaluateConstant } from "../transformer/expression/evaluator.js";
+import { intrinsicCallEffects } from "./call-op.js";
+import { isCallNode } from "./call-shape.js";
+import { EFFECT_CATEGORIES, highest } from "./eff.js";
+import { isExpressionFunction, mayBeObject } from "./op-ast.js";
+
+export { EFFECT_CATEGORIES };
 
 /**
  * 可观测效果分类（MECE）。
@@ -28,50 +34,6 @@ import { evaluateConstant } from "../transformer/expression/evaluator.js";
  *
  * 数组顺序即严重度（后者覆盖前者）。`none` 是唯一允许被结构重建删除的类别。
  */
-export const EFFECT_CATEGORIES = Object.freeze([
-  "none",
-  "read",
-  "bind",
-  "module",
-  "call",
-  "env",
-  "write",
-  "async",
-  "control",
-  "meta",
-]);
-
-const SEVERITY = new Map(
-  EFFECT_CATEGORIES.map((category, index) => [category, index])
-);
-
-const ENV_CALLEES = new Set([
-  "setTimeout",
-  "setInterval",
-  "setImmediate",
-  "clearTimeout",
-  "clearInterval",
-  "queueMicrotask",
-  "fetch",
-  "XMLHttpRequest",
-  "WebSocket",
-  "Worker",
-  "requestAnimationFrame",
-  "alert",
-  "confirm",
-  "prompt",
-  "print",
-  "require",
-]);
-
-const ENV_MEMBERS = new Map([
-  ["console", null],
-  ["performance", null],
-  ["crypto", null],
-  ["process", null],
-  ["Math", new Set(["random"])],
-  ["Date", new Set(["now"])],
-]);
 
 /** 单个表达式 / 语句命中的全部效果类别（按严重度升序）。 */
 export function classifyExpressionEffects(node) {
@@ -225,18 +187,6 @@ function isPureTypeof(argument, path) {
   );
 }
 
-function highest(categories) {
-  let best = "none";
-
-  for (const category of categories) {
-    if ((SEVERITY.get(category) ?? 0) > (SEVERITY.get(best) ?? 0)) {
-      best = category;
-    }
-  }
-
-  return best;
-}
-
 function add(found, category) {
   found.add(category);
 }
@@ -251,60 +201,10 @@ const LITERAL_TYPES = new Set([
   "DecimalLiteral",
 ]);
 
-const FUNCTION_TYPES = new Set([
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-]);
-
 const READ_TYPES = new Set(["Identifier", "ThisExpression", "Super"]);
-
-const CALL_TYPES = new Set([
-  "CallExpression",
-  "NewExpression",
-  "OptionalCallExpression",
-]);
 
 const MEMBER_TYPES = new Set(["MemberExpression", "OptionalMemberExpression"]);
 const ASYNC_TYPES = new Set(["AwaitExpression", "YieldExpression"]);
-
-/** 求值可能得到对象（从而在强制转换时调用 valueOf / toString / @@toPrimitive）。 */
-function mayBeObject(node) {
-  if (!node) {
-    return false;
-  }
-
-  switch (node.type) {
-    case "ObjectExpression":
-    case "ArrayExpression":
-    case "FunctionExpression":
-    case "ArrowFunctionExpression":
-    case "RegExpLiteral":
-    case "ClassExpression": {
-      return true;
-    }
-
-    case "ParenthesizedExpression": {
-      return mayBeObject(node.expression);
-    }
-
-    case "SequenceExpression": {
-      return mayBeObject(node.expressions.at(-1));
-    }
-
-    case "ConditionalExpression": {
-      return mayBeObject(node.consequent) || mayBeObject(node.alternate);
-    }
-
-    case "LogicalExpression": {
-      return mayBeObject(node.left) || mayBeObject(node.right);
-    }
-
-    default: {
-      // 标识符 / 调用等已经由 read / call 覆盖，不会落入 `none`。
-      return false;
-    }
-  }
-}
 
 function walkExpression(node, found) {
   if (!node) {
@@ -314,7 +214,7 @@ function walkExpression(node, found) {
   const { type } = node;
 
   // 字面量与函数创建：求值不执行用户代码。
-  if (LITERAL_TYPES.has(type) || FUNCTION_TYPES.has(type)) {
+  if (LITERAL_TYPES.has(type) || isExpressionFunction(node)) {
     return;
   }
 
@@ -324,7 +224,7 @@ function walkExpression(node, found) {
     return;
   }
 
-  if (CALL_TYPES.has(type)) {
+  if (isCallNode(node)) {
     return walkCall(node, found);
   }
 
@@ -532,14 +432,8 @@ function walkComputedKey(node, found) {
 }
 
 function walkCall(node, found) {
-  add(found, "call");
-
-  if (isMetaCallee(node.callee)) {
-    add(found, "meta");
-  }
-
-  if (isEnvCallee(node.callee)) {
-    add(found, "env");
+  for (const category of intrinsicCallEffects(node)) {
+    found.add(category);
   }
 
   walkExpression(node.callee, found);
@@ -877,49 +771,4 @@ function walkStatement(node, found) {
       add(found, "meta");
     }
   }
-}
-
-function isMetaCallee(callee) {
-  if (t.isIdentifier(callee, { name: "eval" })) {
-    return true;
-  }
-
-  if (t.isIdentifier(callee, { name: "Function" })) {
-    return true;
-  }
-
-  return (
-    t.isMemberExpression(callee) &&
-    t.isIdentifier(callee.object, { name: "Function" }) &&
-    !callee.computed &&
-    t.isIdentifier(callee.property) &&
-    (callee.property.name === "prototype" ||
-      callee.property.name === "constructor")
-  );
-}
-
-function isEnvCallee(callee) {
-  if (t.isIdentifier(callee)) {
-    return ENV_CALLEES.has(callee.name);
-  }
-
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
-    return false;
-  }
-
-  if (callee.computed || !t.isIdentifier(callee.object)) {
-    return false;
-  }
-
-  const members = ENV_MEMBERS.get(callee.object.name);
-
-  if (members === undefined) {
-    return false;
-  }
-
-  if (!t.isIdentifier(callee.property)) {
-    return false;
-  }
-
-  return members === null || members.has(callee.property.name);
 }
