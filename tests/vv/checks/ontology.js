@@ -1,0 +1,293 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { truncate } from "../harness/stable.js";
+
+const INSTALL_HINT =
+  "install open-ontologies v2.1.0 from https://github.com/fabio-rovai/open-ontologies/releases";
+
+/**
+ * 不变量数量下限：删除一条 ASK 就等于静默关闭一项检查。新增不变量时
+ * 必须同时提高这个下限（与 ontology/facts 的 lane 计数同一纪律）。
+ */
+const MIN_INVARIANTS = 12;
+
+/**
+ * 本体一致性检查：把 schema / facts / shapes 合成一张图，运行
+ * validate、lint、SHACL 与 `cj-invariants.sparql` 的全部 ASK 不变量。
+ *
+ * 工具缺失是失败而不是跳过：CI 负责安装二进制，本地 `pnpm vv` 同样需要。
+ */
+export const ontologyLane = {
+  id: "check/ontology",
+  label: "本体一致性检查",
+  category: "check",
+  run(ctx) {
+    const config = ctx.config.check.ontology;
+    const binary =
+      config.binary || process.env.OPEN_ONTOLOGIES_BIN || "open-ontologies";
+    const root = path.resolve(ctx.cwd, "ontology");
+    const constraintsFile = path.join(root, "shapes", "cj-shapes.ttl");
+    const invariantsFile = path.join(root, "shapes", "cj-invariants.sparql");
+    const ttlFiles = [
+      ...listTtl(path.join(root, "schema")),
+      ...listTtl(path.join(root, "facts")),
+      ...listTtl(path.join(root, "shapes")),
+    ];
+
+    if (ttlFiles.length === 0 || !fs.existsSync(constraintsFile)) {
+      return {
+        status: "fail",
+        summary: { files: ttlFiles.length },
+        findings: [
+          {
+            severity: "error",
+            code: "ontology-missing",
+            message: "ontology/schema、facts 或 shapes 缺失",
+          },
+        ],
+      };
+    }
+
+    const invariants = fs.existsSync(invariantsFile)
+      ? parseInvariants(fs.readFileSync(invariantsFile, "utf-8"))
+      : [];
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cj-ontology-"));
+    const combinedFile = path.join(dir, "cj-ontology-all.ttl");
+    const batchFile = path.join(dir, "batch.txt");
+
+    try {
+      fs.writeFileSync(
+        combinedFile,
+        `${ttlFiles.map((file) => fs.readFileSync(file, "utf-8")).join("\n")}\n`
+      );
+
+      const commands = [
+        "status",
+        `load ${combinedFile}`,
+        `validate ${combinedFile}`,
+        `lint ${combinedFile}`,
+        `shacl ${constraintsFile}`,
+        ...invariants.map((entry) => `query ${entry.query}`),
+      ];
+
+      fs.writeFileSync(batchFile, `${commands.join("\n")}\n`);
+
+      const result = spawnSync(
+        binary,
+        [
+          "batch",
+          batchFile,
+          "--data-dir",
+          path.join(dir, "data"),
+          "--no-connect",
+        ],
+        {
+          cwd: ctx.cwd,
+          encoding: "utf-8",
+          timeout: config.timeoutMs,
+          maxBuffer: 64 * 1024 * 1024,
+        }
+      );
+
+      if (result.error) {
+        return toolFailure(result.error, binary);
+      }
+
+      const parsed = parseBatch(result.stdout);
+      const findings = [];
+      const expected = commands.length;
+
+      if (invariants.length < MIN_INVARIANTS) {
+        findings.push({
+          severity: "error",
+          code: "ontology-invariant-count",
+          message: `expected at least ${MIN_INVARIANTS} SPARQL invariants, found ${invariants.length}`,
+        });
+      }
+
+      if (parsed.length < expected) {
+        findings.push({
+          severity: "error",
+          code: "ontology-tool-error",
+          message: `expected ${expected} batch results, received ${parsed.length}`,
+          detail: truncate(result.stderr || result.stdout, 2000),
+        });
+      }
+
+      const [status, load, validate, lint, shacl, ...queries] = parsed;
+      const summary = {
+        version: status?.result?.version ?? null,
+        files: ttlFiles.length,
+        triples: load?.result?.triples_loaded ?? 0,
+        statements: validate?.result?.triples ?? null,
+        lintIssues: lint?.result?.issue_count ?? null,
+        conforms: shacl?.result?.conforms ?? false,
+        focusNodes: shacl?.result?.focus_nodes ?? null,
+        violations: shacl?.result?.violation_count ?? null,
+        invariants: invariants.length,
+        invariantsPassed: queries.filter(
+          (entry) => entry.result?.result === true
+        ).length,
+      };
+
+      if (!load?.result?.ok) {
+        findings.push({
+          severity: "error",
+          code: "ontology-load-failed",
+          message: "combined graph did not load",
+        });
+      }
+
+      if (validate && !validate.result?.ok) {
+        findings.push({
+          severity: "error",
+          code: "ontology-invalid",
+          message: "RDF/OWL syntax validation failed",
+        });
+      }
+
+      for (const issue of (lint?.result?.issues ?? []).slice(0, 20)) {
+        findings.push({
+          severity: "error",
+          code: "ontology-lint",
+          message: issue.message ?? "ontology lint issue",
+          detail: issue,
+        });
+      }
+
+      for (const violation of (shacl?.result?.violations ?? []).slice(0, 20)) {
+        findings.push({
+          severity: "error",
+          code: "ontology-shacl-violation",
+          message: violation.message ?? "SHACL violation",
+          detail: violation,
+        });
+      }
+
+      invariants.forEach((entry, index) => {
+        if (queries[index]?.result?.result !== true) {
+          findings.push({
+            severity: "error",
+            code: "ontology-invariant-failed",
+            message: `${entry.id} returned false`,
+          });
+        }
+      });
+
+      if (result.status !== 0 && findings.length === 0) {
+        findings.push({
+          severity: "error",
+          code: "ontology-tool-error",
+          message: `open-ontologies exited with ${result.status}`,
+          detail: truncate(result.stderr, 2000),
+        });
+      }
+
+      const errors = findings.filter(
+        (entry) => entry.severity === "error"
+      ).length;
+
+      return {
+        status: errors > 0 ? "fail" : "pass",
+        summary: { ...summary, errors },
+        findings,
+      };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+function listTtl(dir) {
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+
+  return fs
+    .readdirSync(dir)
+    .filter((entry) => entry.endsWith(".ttl"))
+    .sort()
+    .map((entry) => path.join(dir, entry));
+}
+
+function parseInvariants(source) {
+  const lines = source.split("\n");
+  const prefix = lines
+    .filter((line) => line.startsWith("PREFIX "))
+    .map((line) => line.trim());
+  const invariants = [];
+  let pendingId = null;
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const idMatch = line.match(/#\s*(INV-\d+)/);
+
+    if (idMatch) {
+      pendingId = idMatch[1];
+    }
+
+    if (!line.startsWith("ASK")) {
+      continue;
+    }
+
+    const body = [line];
+
+    index++;
+
+    while (index < lines.length && lines[index][0] !== "}") {
+      body.push(lines[index]);
+      index++;
+    }
+
+    body.push("}");
+
+    invariants.push({
+      id: pendingId ?? `ASK-${invariants.length + 1}`,
+      query: `${prefix.join(" ")} ${body.join(" ").replaceAll(/\s+/g, " ").trim()}`,
+    });
+
+    pendingId = null;
+  }
+
+  return invariants;
+}
+
+function parseBatch(stdout) {
+  const results = [];
+
+  for (const line of (stdout ?? "").split("\n")) {
+    if (!line.trim()) {
+      continue;
+    }
+
+    try {
+      results.push(JSON.parse(line));
+    } catch {
+      // 非 JSON 行（警告）不参与判定；工具错误由长度检查与退出码暴露。
+    }
+  }
+
+  return results;
+}
+
+function toolFailure(error, binary) {
+  const missing = error.code === "ENOENT";
+
+  return {
+    status: "fail",
+    summary: { errors: 1 },
+    findings: [
+      {
+        severity: "error",
+        code: missing ? "ontology-tool-missing" : "ontology-tool-error",
+        message: missing
+          ? `\`${binary}\` not found; ${INSTALL_HINT}`
+          : `\`${binary}\` failed: ${error.message}`,
+      },
+    ],
+  };
+}

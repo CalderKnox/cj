@@ -81,7 +81,7 @@
     "tests/single-bindings.test.js": 44,
     "tests/statement.test.js": 18,
     "tests/target.test.js": 7,
-    "tests/vv.test.js": 62,
+    "tests/vv.test.js": 63,
     "tests/vv/scoreboard.test.js": 3
   }
 }

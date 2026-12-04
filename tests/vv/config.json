@@ -72,7 +72,8 @@
       "check/complexity",
       "check/code-smell",
       "check/api-compat",
-      "check/documentation"
+      "check/documentation",
+      "check/ontology"
     ],
     "format": {
       "roots": [
@@ -139,6 +140,10 @@
       "required": ["README.md", "docs/verification-validation.md"],
       "roots": ["README.md", "docs"],
       "codeRoots": ["src"]
+    },
+    "ontology": {
+      "binary": "open-ontologies",
+      "timeoutMs": 120000
     }
   },
   "validate": {

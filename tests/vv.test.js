@@ -689,8 +689,8 @@ describe("test stage", () => {
 });
 
 describe("lane taxonomy", () => {
-  it("registers 12 check, 12 test and 10 validate lanes with unique ids", () => {
-    expect(CHECK_LANES).toHaveLength(12);
+  it("registers 13 check, 12 test and 10 validate lanes with unique ids", () => {
+    expect(CHECK_LANES).toHaveLength(13);
     expect(TEST_LANES).toHaveLength(12);
     expect(VALIDATE_LANES).toHaveLength(10);
 
@@ -701,6 +701,21 @@ describe("lane taxonomy", () => {
     expect(VALIDATE_LANES.every((lane) => lane.category === "validate")).toBe(
       true
     );
+  });
+
+  it("fails the ontology lane when the tool is missing", async () => {
+    const lane = CHECK_LANES.find((entry) => entry.id === "check/ontology");
+    const result = await lane.run({
+      cwd: process.cwd(),
+      config: {
+        check: {
+          ontology: { binary: "cj-missing-ontology-tool", timeoutMs: 1000 },
+        },
+      },
+    });
+
+    expect(result.status).toBe("fail");
+    expect(result.findings[0].code).toBe("ontology-tool-missing");
   });
 
   it("fails the analysis lane when required files or budget are missing", async () => {

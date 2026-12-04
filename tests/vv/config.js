@@ -75,6 +75,7 @@ export const DEFAULT_CONFIG = {
       "check/code-smell",
       "check/api-compat",
       "check/documentation",
+      "check/ontology",
     ],
     format: {
       roots: [
@@ -141,6 +142,10 @@ export const DEFAULT_CONFIG = {
       required: ["README.md", "docs/verification-validation.md"],
       roots: ["README.md", "docs"],
       codeRoots: ["src"],
+    },
+    ontology: {
+      binary: "open-ontologies",
+      timeoutMs: 120_000,
     },
   },
   validate: {
@@ -247,6 +252,7 @@ const ALLOWED = {
     "smell",
     "apiBaseline",
     "docs",
+    "ontology",
   ]),
   "check.format": new Set(["roots", "timeoutMs"]),
   "check.lint": new Set(["roots", "maxErrors", "maxWarnings", "timeoutMs"]),
@@ -273,6 +279,7 @@ const ALLOWED = {
     "hardFileLines",
   ]),
   "check.docs": new Set(["required", "roots", "codeRoots"]),
+  "check.ontology": new Set(["binary", "timeoutMs"]),
   validate: new Set(["enabled", "lanes", "simulation", "statistical"]),
   "validate.simulation": new Set(["minExpectedCases"]),
   "validate.statistical": new Set(["samples", "minPassRate", "repetitions"]),
@@ -576,6 +583,16 @@ export function validateConfig(config) {
   assertStringArray(config.check.docs.required, "check.docs.required");
   assertStringArray(config.check.docs.roots, "check.docs.roots");
   assertStringArray(config.check.docs.codeRoots, "check.docs.codeRoots");
+  assertKnownKeys(
+    config.check.ontology,
+    ALLOWED["check.ontology"],
+    "config.check.ontology"
+  );
+  assertString(config.check.ontology.binary, "check.ontology.binary");
+  assertPositiveInteger(
+    config.check.ontology.timeoutMs,
+    "check.ontology.timeoutMs"
+  );
 
   assertKnownKeys(config.validate, ALLOWED.validate, "config.validate");
   assertBoolean(config.validate.enabled, "validate.enabled");

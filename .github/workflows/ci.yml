@@ -35,6 +35,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `check/ontology` fails closed when the tool is missing, so CI must
+      # provide the exact binary the ontology gate was verified against.
+      - name: Install open-ontologies
+        env:
+          VERSION: v2.1.0
+          ASSET: open-ontologies-x86_64-unknown-linux-gnu
+          SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/fabio-rovai/open-ontologies/releases/download/${VERSION}/${ASSET}" -o "${RUNNER_TEMP}/open-ontologies"
+          echo "${SHA256}  ${RUNNER_TEMP}/open-ontologies" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/open-ontologies"
+          sudo mv "${RUNNER_TEMP}/open-ontologies" /usr/local/bin/open-ontologies
+          open-ontologies --help >/dev/null
+
       - name: Run six-stage V&V
         run: pnpm run vv
 
