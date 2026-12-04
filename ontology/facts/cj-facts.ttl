@@ -131,7 +131,183 @@ cj:analysisModule a cj:AnalysisModule ;
     cj:hasAnalysisLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer , cj:orchestrationLayer ;
+    cj:hasComponent cj:analysisEffComponent , cj:analysisOpAstComponent ,
+        cj:analysisOpSymbolComponent , cj:analysisCallShapeComponent ,
+        cj:analysisCallResolveComponent , cj:analysisCallOpComponent ,
+        cj:analysisCallBoundaryComponent ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc .
+
+cj:analysisEffComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/eff.js"@en ;
+    rdfs:comment "效果格与排序的唯一所有者；只回答有哪些可观测效果。"@zh ;
+    cj:sourceFile "src/restore/analysis/eff.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisOpAstComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/op-ast.js"@en ;
+    rdfs:comment "函数 / 类判定、mayBeObject 与三模式 staticKeyOf 的唯一所有者。"@zh ;
+    cj:sourceFile "src/restore/analysis/op-ast.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisOpSymbolComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/op-symbol.js"@en ;
+    rdfs:comment "accessPathOf / rootSymbolOf 的唯一所有者。"@zh ;
+    cj:sourceFile "src/restore/analysis/op-symbol.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCallShapeComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/call-shape.js"@en ;
+    rdfs:comment "调用节点判定、目标名、被调身份与 call site 的唯一读取者。"@zh ;
+    cj:sourceFile "src/restore/analysis/call-shape.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCallResolveComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/call-resolve.js"@en ;
+    rdfs:comment "调用解析的唯一所有者；输出 resolution / resolved / reason。"@zh ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCallOpComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/call-op.js"@en ;
+    rdfs:comment "调用内在效果（call / env / meta）的唯一所有者。"@zh ;
+    cj:sourceFile "src/restore/analysis/call-op.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/call-boundary.js"@en ;
+    rdfs:comment "调用后失效捕获绑定与全局的共享边界。"@zh ;
+    cj:sourceFile "src/restore/analysis/call-boundary.js" ;
+    cj:isInfrastructure true .
+
+# ---------------------------------------------------------------------------
+# Call resolution reasons (code-verified in call-resolve.js)
+# ---------------------------------------------------------------------------
+
+cj:reasonMissingCallPath a cj:ResolutionReason ;
+    rdfs:label "missing-call-path"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "missing-call-path" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonMissingCallee a cj:ResolutionReason ;
+    rdfs:label "missing-callee"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "missing-callee" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonUnsupportedCallee a cj:ResolutionReason ;
+    rdfs:label "unsupported-callee"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "unsupported-callee" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonUnboundIdentifier a cj:ResolutionReason ;
+    rdfs:label "unbound-identifier"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "unbound-identifier" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonBindingWithoutPath a cj:ResolutionReason ;
+    rdfs:label "binding-without-path"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "binding-without-path" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonNonFunctionInitializer a cj:ResolutionReason ;
+    rdfs:label "non-function-initializer"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "non-function-initializer" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonParameterOrLocalBinding a cj:ResolutionReason ;
+    rdfs:label "parameter-or-local-binding"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "parameter-or-local-binding" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonNonFunctionBinding a cj:ResolutionReason ;
+    rdfs:label "non-function-binding"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "non-function-binding" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonThisMember a cj:ResolutionReason ;
+    rdfs:label "this-member"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "this-member" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonNonLiteralObject a cj:ResolutionReason ;
+    rdfs:label "non-literal-object"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "non-literal-object" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonPropertyNotFound a cj:ResolutionReason ;
+    rdfs:label "property-not-found"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "property-not-found" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonDynamicObjectShape a cj:ResolutionReason ;
+    rdfs:label "dynamic-object-shape"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "dynamic-object-shape" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonAccessorProperty a cj:ResolutionReason ;
+    rdfs:label "accessor-property"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "accessor-property" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonNonFunctionProperty a cj:ResolutionReason ;
+    rdfs:label "non-function-property"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "non-function-property" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonUnsupportedProperty a cj:ResolutionReason ;
+    rdfs:label "unsupported-property"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "unsupported-property" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonUnregisteredFunction a cj:ResolutionReason ;
+    rdfs:label "unregistered-function"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "unregistered-function" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonOptionalChaining a cj:ResolutionReason ;
+    rdfs:label "optional-chaining"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "dynamic" ;
+    cj:reasonCode "optional-chaining" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+
+cj:reasonComputedProperty a cj:ResolutionReason ;
+    rdfs:label "computed-property"@en ;
+    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "dynamic" ;
+    cj:reasonCode "computed-property" ;
+    cj:sourceFile "src/restore/analysis/call-resolve.js" .
 
 cj:modelModule a cj:ModelModule ;
     rdfs:label "src/restore/model"@en ;
@@ -724,8 +900,8 @@ cj:effectControl a cj:EffectCategory ;
 
 cj:effectMeta a cj:EffectCategory ;
     rdfs:label "meta"@en ;
-    rdfs:comment "观察或改变语言元层（源码 / 作用域 / 动态代码）；出现即关闭全部结构变换。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    rdfs:comment "meta 包含 eval / Function；只有未绑定直接 eval / with 关闭结构变换，Function 构造器的 meta 不关闭结构变换。"@zh ;
+    cj:sourceFile "src/restore/analysis/call-op.js" ;
     cj:effectId "meta" ;
     cj:severityRank 9 ;
     cj:structurallyDeletable false .

@@ -77,3 +77,74 @@ ASK {
     WHERE { cj:validateLaneSet cj:hasLane ?lane . } }
   FILTER (?validateCount = 10)
 }
+
+# INV-7: exactly 18 resolution reasons (16 unresolved + 2 dynamic), unique
+# codes, all bound to call-resolve.js. `resolution-conflict` is intentionally
+# absent because its only producer (joinResolutions) was removed in Cut 0.
+ASK {
+  { SELECT (COUNT(*) AS ?n)
+    WHERE { ?reason a cj:ResolutionReason . } }
+  FILTER (?n = 18)
+  { SELECT (COUNT(*) AS ?u)
+    WHERE { ?reason a cj:ResolutionReason ; cj:resolutionKind "unresolved" . } }
+  FILTER (?u = 16)
+  { SELECT (COUNT(*) AS ?d)
+    WHERE { ?reason a cj:ResolutionReason ; cj:resolutionKind "dynamic" . } }
+  FILTER (?d = 2)
+  { SELECT (COUNT(?code) AS ?c) (COUNT(DISTINCT ?code) AS ?distinct)
+    WHERE { ?reason a cj:ResolutionReason ; cj:reasonCode ?code . } }
+  FILTER (?c = 18 && ?distinct = 18)
+  FILTER NOT EXISTS {
+    ?reason a cj:ResolutionReason ; cj:sourceFile ?file .
+    FILTER (STR(?file) != "src/restore/analysis/call-resolve.js")
+  }
+}
+
+# INV-8: exactly 7 analysis-infrastructure components, all under the analysis
+# module, each with exactly one sourceFile (SHACL enforces isInfrastructure).
+ASK {
+  { SELECT (COUNT(*) AS ?n)
+    WHERE { ?component a cj:AnalysisInfrastructure . } }
+  FILTER (?n = 7)
+  { SELECT (COUNT(DISTINCT ?file) AS ?files)
+    WHERE { ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file . } }
+  FILTER (?files = 7)
+  FILTER NOT EXISTS {
+    ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file .
+    FILTER (!STRSTARTS(STR(?file), "src/restore/analysis/"))
+  }
+}
+
+# INV-9: the analysis module claims exactly the 7 infrastructure components.
+ASK {
+  { SELECT (COUNT(DISTINCT ?component) AS ?n)
+    WHERE {
+      cj:analysisModule cj:hasComponent ?component .
+      ?component a cj:AnalysisInfrastructure .
+    } }
+  FILTER (?n = 7)
+}
+
+# INV-10: no production op/interface/verifier facts exist in Cut 0. They return
+# only with buildCallOps, so the ontology must not claim them early.
+ASK {
+  FILTER NOT EXISTS { ?op a cj:OpDefinition . }
+}
+
+# INV-11: the meta effect is emitted by call-op.js and remains non-deletable.
+ASK {
+  cj:effectMeta a cj:EffectCategory ;
+      cj:sourceFile "src/restore/analysis/call-op.js" ;
+      cj:severityRank 9 ;
+      cj:structurallyDeletable false .
+}
+
+# INV-12: the dynamic reasons are present and `resolution-conflict` is absent
+# because joinResolutions has no production caller.
+ASK {
+  FILTER EXISTS { cj:reasonOptionalChaining cj:reasonCode "optional-chaining" . }
+  FILTER EXISTS { cj:reasonComputedProperty cj:reasonCode "computed-property" . }
+  FILTER NOT EXISTS {
+    ?reason a cj:ResolutionReason ; cj:reasonCode "resolution-conflict" .
+  }
+}

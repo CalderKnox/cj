@@ -157,6 +157,35 @@ cj:AnalysisLayerShape a sh:NodeShape ;
         sh:message "Analysis layer dependencies must be IRIs." ;
     ] .
 
+cj:AnalysisInfrastructureShape a sh:NodeShape ;
+    sh:targetClass cj:AnalysisInfrastructure ;
+    sh:property [
+        sh:path cj:isInfrastructure ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:message "Analysis infrastructure must be marked isInfrastructure true." ;
+    ] .
+
+cj:ResolutionReasonShape a sh:NodeShape ;
+    sh:targetClass cj:ResolutionReason ;
+    sh:property [
+        sh:path cj:resolutionKind ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:in ( "unresolved" "dynamic" ) ;
+        sh:message "A resolution reason must be unresolved or dynamic." ;
+    ] ;
+    sh:property [
+        sh:path cj:reasonCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A resolution reason must have exactly one code." ;
+    ] .
+
 # ---------------------------------------------------------------------------
 # Effect and status shapes
 # ---------------------------------------------------------------------------

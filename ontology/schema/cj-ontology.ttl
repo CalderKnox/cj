@@ -147,6 +147,21 @@ cj:AnalysisLayer a owl:Class ;
     rdfs:label "Analysis layer"@en , "分析层"@zh ;
     rdfs:comment "MECE 程序分析层，按“回答的问题”划分。"@zh .
 
+cj:AnalysisInfrastructure a owl:Class ;
+    rdfs:subClassOf cj:Component ;
+    rdfs:label "Analysis infrastructure"@en , "分析基础设施"@zh ;
+    rdfs:comment "分析层共享的 op、效果、符号、调用形状与解析组件；不是独立分析层。"@zh .
+
+cj:ResolutionReason a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Resolution reason"@en , "调用解析原因"@zh ;
+    rdfs:comment "call-resolve.js 在无法解析或动态解析时写出的原因码。"@zh .
+
+cj:OpDefinition a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Op definition"@en , "Op 定义"@zh ;
+    rdfs:comment "MLIR-style op 定义；Cut 0 只保留词汇，生产 op 尚未实现，故个体数为零。"@zh .
+
 cj:RuntimeEngine a owl:Class ;
     rdfs:subClassOf cj:Component ;
     rdfs:label "Runtime engine"@en , "运行时引擎"@zh ;
@@ -397,6 +412,24 @@ cj:layerId a owl:DatatypeProperty ;
     rdfs:range xsd:string ;
     rdfs:label "layer id"@en , "分层 id"@zh ;
     rdfs:comment "分析层或架构分层的稳定 id。"@zh .
+
+cj:resolutionKind a owl:DatatypeProperty ;
+    rdfs:domain cj:ResolutionReason ;
+    rdfs:range xsd:string ;
+    rdfs:label "resolution kind"@en , "解析类别"@zh ;
+    rdfs:comment "unresolved 或 dynamic。"@zh .
+
+cj:reasonCode a owl:DatatypeProperty ;
+    rdfs:domain cj:ResolutionReason ;
+    rdfs:range xsd:string ;
+    rdfs:label "reason code"@en , "原因码"@zh ;
+    rdfs:comment "与 call-resolve.js 的字符串字面量一致。"@zh .
+
+cj:isInfrastructure a owl:DatatypeProperty ;
+    rdfs:domain cj:Component ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is infrastructure"@en , "是否基础设施"@zh ;
+    rdfs:comment "分析模块内的共享基础设施为 true。"@zh .
 
 cj:layerRank a owl:DatatypeProperty ;
     rdfs:domain cj:Layer ;
