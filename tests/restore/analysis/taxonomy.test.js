@@ -53,6 +53,13 @@ describe("analysis taxonomy (MECE)", () => {
       "taxonomy.js",
       "report.js",
       "cross-validate.js",
+      "eff.js",
+      "op-ast.js",
+      "op-symbol.js",
+      "call-shape.js",
+      "call-op.js",
+      "call-resolve.js",
+      "call-boundary.js",
     ]);
 
     const files = fs
