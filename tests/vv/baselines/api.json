@@ -1,8 +1,12 @@
 {
   "schemaVersion": 1,
-  "capturedAt": "2026-12-01T15:38:24.414Z",
+  "capturedAt": "2026-12-04T19:16:00.000Z",
   "surfaces": {
     "library": {
+      "analyzeProgram": {
+        "type": "function",
+        "arity": 1
+      },
       "buildPlugins": {
         "type": "function",
         "arity": 0

@@ -1,0 +1,1441 @@
+[
+  {
+    "code": "const o = { m() {} }; o.m();",
+    "analyses": ["callgraph", "abstract"],
+    "report": {
+      "schemaVersion": 1,
+      "engine": "cj-analysis",
+      "sourceType": "script",
+      "analyses": ["abstract", "callgraph"],
+      "taxonomy": [
+        {
+          "id": "structure",
+          "module": "cfg.js",
+          "question": "哪些点可达？控制流如何连接？",
+          "dependsOn": []
+        },
+        {
+          "id": "effects",
+          "module": "effect-model.js",
+          "question": "求值会产生哪些可观测效果？是否可安全删除？",
+          "dependsOn": []
+        },
+        {
+          "id": "references",
+          "module": "references.js",
+          "question": "名字在何处被定义 / 读取 / 写入 / 调用？",
+          "dependsOn": ["structure"]
+        },
+        {
+          "id": "dataflow",
+          "module": "dataflow.js",
+          "question": "哪些定义到达某点？哪些变量在该点活跃？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "abstract",
+          "module": "abstract-interpretation.js",
+          "question": "每点变量的可能抽象值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "symbolic",
+          "module": "symbolic.js",
+          "question": "哪些路径可行？路径约束与符号返回值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "callgraph",
+          "module": "callgraph.js",
+          "question": "调用点解析到哪些函数？函数摘要是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "taint",
+          "module": "taint.js",
+          "question": "敏感 source 能否到达 sink？",
+          "dependsOn": ["structure", "references", "callgraph"]
+        },
+        {
+          "id": "dynamic",
+          "module": "dynamic.js",
+          "question": "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+          "dependsOn": ["structure", "abstract", "symbolic", "taint"]
+        },
+        {
+          "id": "orchestration",
+          "module": "index.js",
+          "question": "如何按需组合以上分析并输出稳定报告？",
+          "dependsOn": [
+            "structure",
+            "effects",
+            "references",
+            "dataflow",
+            "abstract",
+            "symbolic",
+            "taint",
+            "callgraph",
+            "dynamic"
+          ]
+        }
+      ],
+      "functions": [
+        {
+          "cfgId": 0,
+          "kind": "program",
+          "name": null,
+          "entry": 0,
+          "exit": 1,
+          "nodes": 4,
+          "edges": 3,
+          "reachable": 4,
+          "unreachable": 0,
+          "loc": 1
+        },
+        {
+          "cfgId": 1,
+          "kind": "function",
+          "name": "m",
+          "entry": 3,
+          "exit": 4,
+          "nodes": 2,
+          "edges": 1,
+          "reachable": 2,
+          "unreachable": 0,
+          "loc": 1
+        }
+      ],
+      "effects": {
+        "program": [
+          {
+            "index": 0,
+            "type": "VariableDeclaration",
+            "category": "bind"
+          },
+          {
+            "index": 1,
+            "type": "ExpressionStatement",
+            "category": "call"
+          }
+        ],
+        "counts": {
+          "none": 0,
+          "read": 0,
+          "bind": 1,
+          "module": 0,
+          "call": 1,
+          "env": 0,
+          "write": 0,
+          "async": 0,
+          "control": 0,
+          "meta": 0
+        }
+      },
+      "callgraph": {
+        "stats": {
+          "functions": 2,
+          "calls": 1,
+          "edges": 1,
+          "resolved": 1,
+          "unresolved": 0
+        },
+        "complete": true,
+        "limitations": [],
+        "functions": [
+          {
+            "id": "fn0",
+            "cfgId": 0,
+            "name": null,
+            "kind": "program"
+          },
+          {
+            "id": "fn1",
+            "cfgId": 1,
+            "name": "m",
+            "kind": "function"
+          }
+        ],
+        "calls": [
+          {
+            "id": "c0",
+            "caller": "fn0",
+            "nodeId": 5,
+            "name": "m",
+            "accessPath": "o#b0.m",
+            "resolved": ["fn1"],
+            "resolution": "method",
+            "reason": null
+          }
+        ],
+        "edges": [
+          {
+            "caller": "fn0",
+            "callee": "fn1",
+            "callId": "c0",
+            "kind": "method"
+          }
+        ],
+        "unresolvedCalls": [],
+        "summaries": [
+          [
+            "fn0",
+            {
+              "id": "fn0",
+              "name": null,
+              "parameterKeys": [],
+              "returnExpressions": 0,
+              "calls": ["c0"],
+              "writes": [],
+              "mayThrow": false
+            }
+          ],
+          [
+            "fn1",
+            {
+              "id": "fn1",
+              "name": "m",
+              "parameterKeys": [],
+              "returnExpressions": 0,
+              "calls": [],
+              "writes": [],
+              "mayThrow": false
+            }
+          ]
+        ]
+      },
+      "dataflow": null,
+      "abstract": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "converged": true,
+            "complete": false,
+            "branchFeasibility": [],
+            "findings": [],
+            "limitations": [
+              {
+                "code": "unresolved-calls",
+                "message": "1 of 1 call site(s) have unresolved callees",
+                "unresolved": 1,
+                "total": 1
+              }
+            ]
+          },
+          {
+            "cfgId": 1,
+            "kind": "function",
+            "name": "m",
+            "converged": true,
+            "complete": true,
+            "branchFeasibility": [],
+            "findings": [],
+            "limitations": []
+          }
+        ],
+        "findings": [],
+        "complete": false,
+        "limitations": ["unresolved-calls"]
+      },
+      "symbolic": null,
+      "taint": null,
+      "hybrid": null,
+      "dynamic": null,
+      "findings": [],
+      "limitations": ["unresolved-calls"],
+      "complete": false,
+      "errors": [],
+      "budgets": {
+        "maxPaths": 64,
+        "maxSteps": 5000,
+        "maxLoopIterations": 3,
+        "maxCalls": 10000,
+        "maxDynamicEvents": 20000
+      },
+      "summary": {
+        "schemaVersion": 1,
+        "engine": "cj-analysis",
+        "complete": false,
+        "analyses": ["abstract", "callgraph"],
+        "functions": 2,
+        "effects": {
+          "total": 2,
+          "counts": {
+            "none": 0,
+            "read": 0,
+            "bind": 1,
+            "module": 0,
+            "call": 1,
+            "env": 0,
+            "write": 0,
+            "async": 0,
+            "control": 0,
+            "meta": 0
+          }
+        },
+        "findings": {
+          "total": 0,
+          "byLayer": {},
+          "byCode": {}
+        },
+        "callgraph": {
+          "functions": 2,
+          "calls": 1,
+          "unresolved": 0,
+          "complete": true,
+          "limitations": []
+        },
+        "dataflow": null,
+        "abstract": {
+          "functions": 2,
+          "findings": 0,
+          "complete": false
+        },
+        "symbolic": null,
+        "taint": null,
+        "hybrid": null,
+        "dynamic": null,
+        "limitations": ["unresolved-calls"],
+        "budgets": {
+          "maxPaths": 64,
+          "maxSteps": 5000,
+          "maxLoopIterations": 3,
+          "maxCalls": 10000,
+          "maxDynamicEvents": 20000
+        }
+      }
+    }
+  },
+  {
+    "code": "function f(a) { return a + 1; } f(1);",
+    "analyses": ["dataflow", "callgraph", "abstract", "symbolic"],
+    "report": {
+      "schemaVersion": 1,
+      "engine": "cj-analysis",
+      "sourceType": "script",
+      "analyses": ["dataflow", "abstract", "symbolic", "callgraph"],
+      "taxonomy": [
+        {
+          "id": "structure",
+          "module": "cfg.js",
+          "question": "哪些点可达？控制流如何连接？",
+          "dependsOn": []
+        },
+        {
+          "id": "effects",
+          "module": "effect-model.js",
+          "question": "求值会产生哪些可观测效果？是否可安全删除？",
+          "dependsOn": []
+        },
+        {
+          "id": "references",
+          "module": "references.js",
+          "question": "名字在何处被定义 / 读取 / 写入 / 调用？",
+          "dependsOn": ["structure"]
+        },
+        {
+          "id": "dataflow",
+          "module": "dataflow.js",
+          "question": "哪些定义到达某点？哪些变量在该点活跃？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "abstract",
+          "module": "abstract-interpretation.js",
+          "question": "每点变量的可能抽象值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "symbolic",
+          "module": "symbolic.js",
+          "question": "哪些路径可行？路径约束与符号返回值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "callgraph",
+          "module": "callgraph.js",
+          "question": "调用点解析到哪些函数？函数摘要是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "taint",
+          "module": "taint.js",
+          "question": "敏感 source 能否到达 sink？",
+          "dependsOn": ["structure", "references", "callgraph"]
+        },
+        {
+          "id": "dynamic",
+          "module": "dynamic.js",
+          "question": "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+          "dependsOn": ["structure", "abstract", "symbolic", "taint"]
+        },
+        {
+          "id": "orchestration",
+          "module": "index.js",
+          "question": "如何按需组合以上分析并输出稳定报告？",
+          "dependsOn": [
+            "structure",
+            "effects",
+            "references",
+            "dataflow",
+            "abstract",
+            "symbolic",
+            "taint",
+            "callgraph",
+            "dynamic"
+          ]
+        }
+      ],
+      "functions": [
+        {
+          "cfgId": 0,
+          "kind": "program",
+          "name": null,
+          "entry": 0,
+          "exit": 1,
+          "nodes": 4,
+          "edges": 3,
+          "reachable": 4,
+          "unreachable": 0,
+          "loc": 1
+        },
+        {
+          "cfgId": 1,
+          "kind": "function",
+          "name": "f",
+          "entry": 3,
+          "exit": 4,
+          "nodes": 3,
+          "edges": 2,
+          "reachable": 3,
+          "unreachable": 0,
+          "loc": 1
+        }
+      ],
+      "effects": {
+        "program": [
+          {
+            "index": 0,
+            "type": "FunctionDeclaration",
+            "category": "bind"
+          },
+          {
+            "index": 1,
+            "type": "ExpressionStatement",
+            "category": "call"
+          }
+        ],
+        "counts": {
+          "none": 0,
+          "read": 0,
+          "bind": 1,
+          "module": 0,
+          "call": 1,
+          "env": 0,
+          "write": 0,
+          "async": 0,
+          "control": 0,
+          "meta": 0
+        }
+      },
+      "callgraph": {
+        "stats": {
+          "functions": 2,
+          "calls": 1,
+          "edges": 1,
+          "resolved": 1,
+          "unresolved": 0
+        },
+        "complete": true,
+        "limitations": [],
+        "functions": [
+          {
+            "id": "fn0",
+            "cfgId": 0,
+            "name": null,
+            "kind": "program"
+          },
+          {
+            "id": "fn1",
+            "cfgId": 1,
+            "name": "f",
+            "kind": "function"
+          }
+        ],
+        "calls": [
+          {
+            "id": "c0",
+            "caller": "fn0",
+            "nodeId": 6,
+            "name": "f",
+            "accessPath": "f#b0",
+            "resolved": ["fn1"],
+            "resolution": "direct",
+            "reason": null
+          }
+        ],
+        "edges": [
+          {
+            "caller": "fn0",
+            "callee": "fn1",
+            "callId": "c0",
+            "kind": "direct"
+          }
+        ],
+        "unresolvedCalls": [],
+        "summaries": [
+          [
+            "fn0",
+            {
+              "id": "fn0",
+              "name": null,
+              "parameterKeys": [],
+              "returnExpressions": 0,
+              "calls": ["c0"],
+              "writes": [],
+              "mayThrow": false
+            }
+          ],
+          [
+            "fn1",
+            {
+              "id": "fn1",
+              "name": "f",
+              "parameterKeys": ["b1"],
+              "returnExpressions": 1,
+              "calls": [],
+              "writes": [],
+              "mayThrow": false
+            }
+          ]
+        ]
+      },
+      "dataflow": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "definitions": 1,
+            "converged": true,
+            "complete": true,
+            "findings": [],
+            "limitations": ["函数声明提升按入口单一定义建模，重复声明不区分"]
+          },
+          {
+            "cfgId": 1,
+            "kind": "function",
+            "name": "f",
+            "definitions": 1,
+            "converged": true,
+            "complete": true,
+            "findings": [],
+            "limitations": []
+          }
+        ],
+        "findings": [],
+        "complete": true,
+        "limitations": ["函数声明提升按入口单一定义建模，重复声明不区分"]
+      },
+      "abstract": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "converged": true,
+            "complete": true,
+            "branchFeasibility": [],
+            "findings": [],
+            "limitations": []
+          },
+          {
+            "cfgId": 1,
+            "kind": "function",
+            "name": "f",
+            "converged": true,
+            "complete": true,
+            "branchFeasibility": [],
+            "findings": [],
+            "limitations": []
+          }
+        ],
+        "findings": [],
+        "complete": true,
+        "limitations": []
+      },
+      "symbolic": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "paths": 1,
+            "infeasiblePaths": 0,
+            "prunedBranches": 0,
+            "truncated": false,
+            "complete": false,
+            "findings": [],
+            "limitations": ["unresolved-call"]
+          },
+          {
+            "cfgId": 1,
+            "kind": "function",
+            "name": "f",
+            "paths": 1,
+            "infeasiblePaths": 0,
+            "prunedBranches": 0,
+            "truncated": false,
+            "complete": true,
+            "findings": [],
+            "limitations": []
+          }
+        ],
+        "truncated": false,
+        "complete": false,
+        "limitations": ["unresolved-call"]
+      },
+      "taint": null,
+      "hybrid": {
+        "functions": [],
+        "compared": 0,
+        "corroborated": 0,
+        "abstractOnly": 0,
+        "symbolicOnly": 0,
+        "disagreements": [],
+        "complete": true,
+        "limitations": []
+      },
+      "dynamic": null,
+      "findings": [],
+      "limitations": [
+        "unresolved-call",
+        "函数声明提升按入口单一定义建模，重复声明不区分"
+      ],
+      "complete": false,
+      "errors": [],
+      "budgets": {
+        "maxPaths": 64,
+        "maxSteps": 5000,
+        "maxLoopIterations": 3,
+        "maxCalls": 10000,
+        "maxDynamicEvents": 20000
+      },
+      "summary": {
+        "schemaVersion": 1,
+        "engine": "cj-analysis",
+        "complete": false,
+        "analyses": ["dataflow", "abstract", "symbolic", "callgraph"],
+        "functions": 2,
+        "effects": {
+          "total": 2,
+          "counts": {
+            "none": 0,
+            "read": 0,
+            "bind": 1,
+            "module": 0,
+            "call": 1,
+            "env": 0,
+            "write": 0,
+            "async": 0,
+            "control": 0,
+            "meta": 0
+          }
+        },
+        "findings": {
+          "total": 0,
+          "byLayer": {},
+          "byCode": {}
+        },
+        "callgraph": {
+          "functions": 2,
+          "calls": 1,
+          "unresolved": 0,
+          "complete": true,
+          "limitations": []
+        },
+        "dataflow": {
+          "functions": 2,
+          "findings": 0,
+          "complete": true
+        },
+        "abstract": {
+          "functions": 2,
+          "findings": 0,
+          "complete": true
+        },
+        "symbolic": {
+          "functions": 2,
+          "paths": 2,
+          "infeasiblePaths": 0,
+          "prunedBranches": 0,
+          "truncated": false,
+          "complete": false
+        },
+        "taint": null,
+        "hybrid": {
+          "compared": 0,
+          "corroborated": 0,
+          "abstractOnly": 0,
+          "symbolicOnly": 0,
+          "disagreements": 0,
+          "complete": true
+        },
+        "dynamic": null,
+        "limitations": [
+          "unresolved-call",
+          "函数声明提升按入口单一定义建模，重复声明不区分"
+        ],
+        "budgets": {
+          "maxPaths": 64,
+          "maxSteps": 5000,
+          "maxLoopIterations": 3,
+          "maxCalls": 10000,
+          "maxDynamicEvents": 20000
+        }
+      }
+    }
+  },
+  {
+    "code": "const value = document.cookie; document.write(value);",
+    "analyses": ["taint", "callgraph"],
+    "report": {
+      "schemaVersion": 1,
+      "engine": "cj-analysis",
+      "sourceType": "script",
+      "analyses": ["callgraph", "taint"],
+      "taxonomy": [
+        {
+          "id": "structure",
+          "module": "cfg.js",
+          "question": "哪些点可达？控制流如何连接？",
+          "dependsOn": []
+        },
+        {
+          "id": "effects",
+          "module": "effect-model.js",
+          "question": "求值会产生哪些可观测效果？是否可安全删除？",
+          "dependsOn": []
+        },
+        {
+          "id": "references",
+          "module": "references.js",
+          "question": "名字在何处被定义 / 读取 / 写入 / 调用？",
+          "dependsOn": ["structure"]
+        },
+        {
+          "id": "dataflow",
+          "module": "dataflow.js",
+          "question": "哪些定义到达某点？哪些变量在该点活跃？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "abstract",
+          "module": "abstract-interpretation.js",
+          "question": "每点变量的可能抽象值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "symbolic",
+          "module": "symbolic.js",
+          "question": "哪些路径可行？路径约束与符号返回值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "callgraph",
+          "module": "callgraph.js",
+          "question": "调用点解析到哪些函数？函数摘要是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "taint",
+          "module": "taint.js",
+          "question": "敏感 source 能否到达 sink？",
+          "dependsOn": ["structure", "references", "callgraph"]
+        },
+        {
+          "id": "dynamic",
+          "module": "dynamic.js",
+          "question": "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+          "dependsOn": ["structure", "abstract", "symbolic", "taint"]
+        },
+        {
+          "id": "orchestration",
+          "module": "index.js",
+          "question": "如何按需组合以上分析并输出稳定报告？",
+          "dependsOn": [
+            "structure",
+            "effects",
+            "references",
+            "dataflow",
+            "abstract",
+            "symbolic",
+            "taint",
+            "callgraph",
+            "dynamic"
+          ]
+        }
+      ],
+      "functions": [
+        {
+          "cfgId": 0,
+          "kind": "program",
+          "name": null,
+          "entry": 0,
+          "exit": 1,
+          "nodes": 4,
+          "edges": 3,
+          "reachable": 4,
+          "unreachable": 0,
+          "loc": 1
+        }
+      ],
+      "effects": {
+        "program": [
+          {
+            "index": 0,
+            "type": "VariableDeclaration",
+            "category": "bind"
+          },
+          {
+            "index": 1,
+            "type": "ExpressionStatement",
+            "category": "call"
+          }
+        ],
+        "counts": {
+          "none": 0,
+          "read": 0,
+          "bind": 1,
+          "module": 0,
+          "call": 1,
+          "env": 0,
+          "write": 0,
+          "async": 0,
+          "control": 0,
+          "meta": 0
+        }
+      },
+      "callgraph": {
+        "stats": {
+          "functions": 1,
+          "calls": 1,
+          "edges": 1,
+          "resolved": 0,
+          "unresolved": 1
+        },
+        "complete": true,
+        "limitations": [],
+        "functions": [
+          {
+            "id": "fn0",
+            "cfgId": 0,
+            "name": null,
+            "kind": "program"
+          }
+        ],
+        "calls": [
+          {
+            "id": "c0",
+            "caller": "fn0",
+            "nodeId": 3,
+            "name": "write",
+            "accessPath": "global:document.write",
+            "resolved": [],
+            "resolution": "unresolved",
+            "reason": "non-literal-object"
+          }
+        ],
+        "edges": [
+          {
+            "caller": "fn0",
+            "callee": null,
+            "callId": "c0",
+            "kind": "unresolved"
+          }
+        ],
+        "unresolvedCalls": [
+          {
+            "id": "c0",
+            "caller": "fn0",
+            "nodeId": 3,
+            "name": "write",
+            "resolution": "unresolved",
+            "reason": "non-literal-object"
+          }
+        ],
+        "summaries": [
+          [
+            "fn0",
+            {
+              "id": "fn0",
+              "name": null,
+              "parameterKeys": [],
+              "returnExpressions": 0,
+              "calls": ["c0"],
+              "writes": [],
+              "mayThrow": false
+            }
+          ]
+        ]
+      },
+      "dataflow": null,
+      "abstract": null,
+      "symbolic": null,
+      "taint": {
+        "findings": [
+          {
+            "code": "tainted-flow",
+            "source": {
+              "id": "src:document.cookie@2#global:document.cookie",
+              "accessPath": "global:document.cookie",
+              "nodeId": 2,
+              "loc": {
+                "start": {
+                  "line": 1,
+                  "column": 0,
+                  "index": 0
+                },
+                "end": {
+                  "line": 1,
+                  "column": 30,
+                  "index": 30
+                }
+              }
+            },
+            "sink": {
+              "name": "document.write",
+              "nodeId": 3,
+              "loc": {
+                "start": {
+                  "line": 1,
+                  "column": 31,
+                  "index": 31
+                },
+                "end": {
+                  "line": 1,
+                  "column": 52,
+                  "index": 52
+                }
+              },
+              "argumentIndex": 0
+            },
+            "trace": [
+              {
+                "nodeId": 2,
+                "accessPath": "global:document.cookie",
+                "kind": "source"
+              },
+              {
+                "nodeId": 3,
+                "accessPath": "document.write",
+                "kind": "sink"
+              }
+            ],
+            "confidence": "high",
+            "message": "Tainted value from global:document.cookie reaches sink document.write.",
+            "layer": "taint",
+            "cfgId": 0,
+            "functionName": null,
+            "nodeId": null
+          }
+        ],
+        "complete": false,
+        "limitations": ["interprocedural-incomplete", "unresolved-calls"],
+        "spec": {
+          "sources": [
+            "document.cookie",
+            "document.location",
+            "location.*",
+            "window.name",
+            "window.location.*",
+            "localStorage.*",
+            "sessionStorage.*",
+            "process.env.*",
+            "process.argv",
+            "req.*",
+            "request.*",
+            "URLSearchParams",
+            "window.location.search",
+            "window.location.hash"
+          ],
+          "sinks": [
+            "eval",
+            "Function",
+            "setTimeout",
+            "setInterval",
+            "document.write",
+            "document.writeln",
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "child_process.exec",
+            "child_process.execSync",
+            "child_process.spawn",
+            "child_process.spawnSync",
+            "vm.runInContext",
+            "vm.runInNewContext",
+            "vm.runInThisContext",
+            "vm.compileFunction",
+            "require"
+          ],
+          "sanitizers": [
+            "encodeURIComponent",
+            "encodeURI",
+            "DOMPurify.sanitize",
+            "sanitizeHtml",
+            "escapeHtml",
+            "escapeHTML",
+            "htmlEscape",
+            "Number",
+            "parseInt",
+            "parseFloat",
+            "Boolean"
+          ],
+          "patternsArePrefixes": false
+        }
+      },
+      "hybrid": null,
+      "dynamic": null,
+      "findings": [
+        {
+          "code": "tainted-flow",
+          "source": {
+            "id": "src:document.cookie@2#global:document.cookie",
+            "accessPath": "global:document.cookie",
+            "nodeId": 2,
+            "loc": {
+              "start": {
+                "line": 1,
+                "column": 0,
+                "index": 0
+              },
+              "end": {
+                "line": 1,
+                "column": 30,
+                "index": 30
+              }
+            }
+          },
+          "sink": {
+            "name": "document.write",
+            "nodeId": 3,
+            "loc": {
+              "start": {
+                "line": 1,
+                "column": 31,
+                "index": 31
+              },
+              "end": {
+                "line": 1,
+                "column": 52,
+                "index": 52
+              }
+            },
+            "argumentIndex": 0
+          },
+          "trace": [
+            {
+              "nodeId": 2,
+              "accessPath": "global:document.cookie",
+              "kind": "source"
+            },
+            {
+              "nodeId": 3,
+              "accessPath": "document.write",
+              "kind": "sink"
+            }
+          ],
+          "confidence": "high",
+          "message": "Tainted value from global:document.cookie reaches sink document.write.",
+          "layer": "taint",
+          "cfgId": 0,
+          "functionName": null,
+          "nodeId": null
+        }
+      ],
+      "limitations": ["interprocedural-incomplete", "unresolved-calls"],
+      "complete": false,
+      "errors": [],
+      "budgets": {
+        "maxPaths": 64,
+        "maxSteps": 5000,
+        "maxLoopIterations": 3,
+        "maxCalls": 10000,
+        "maxDynamicEvents": 20000
+      },
+      "summary": {
+        "schemaVersion": 1,
+        "engine": "cj-analysis",
+        "complete": false,
+        "analyses": ["callgraph", "taint"],
+        "functions": 1,
+        "effects": {
+          "total": 2,
+          "counts": {
+            "none": 0,
+            "read": 0,
+            "bind": 1,
+            "module": 0,
+            "call": 1,
+            "env": 0,
+            "write": 0,
+            "async": 0,
+            "control": 0,
+            "meta": 0
+          }
+        },
+        "findings": {
+          "total": 1,
+          "byLayer": {
+            "taint": 1
+          },
+          "byCode": {
+            "tainted-flow": 1
+          }
+        },
+        "callgraph": {
+          "functions": 1,
+          "calls": 1,
+          "unresolved": 1,
+          "complete": true,
+          "limitations": []
+        },
+        "dataflow": null,
+        "abstract": null,
+        "symbolic": null,
+        "taint": {
+          "findings": 1,
+          "complete": false
+        },
+        "hybrid": null,
+        "dynamic": null,
+        "limitations": ["interprocedural-incomplete", "unresolved-calls"],
+        "budgets": {
+          "maxPaths": 64,
+          "maxSteps": 5000,
+          "maxLoopIterations": 3,
+          "maxCalls": 10000,
+          "maxDynamicEvents": 20000
+        }
+      }
+    }
+  },
+  {
+    "code": "let x = 1; if (x === 1) { x = 2; }",
+    "analyses": ["abstract", "symbolic"],
+    "report": {
+      "schemaVersion": 1,
+      "engine": "cj-analysis",
+      "sourceType": "script",
+      "analyses": ["abstract", "symbolic"],
+      "taxonomy": [
+        {
+          "id": "structure",
+          "module": "cfg.js",
+          "question": "哪些点可达？控制流如何连接？",
+          "dependsOn": []
+        },
+        {
+          "id": "effects",
+          "module": "effect-model.js",
+          "question": "求值会产生哪些可观测效果？是否可安全删除？",
+          "dependsOn": []
+        },
+        {
+          "id": "references",
+          "module": "references.js",
+          "question": "名字在何处被定义 / 读取 / 写入 / 调用？",
+          "dependsOn": ["structure"]
+        },
+        {
+          "id": "dataflow",
+          "module": "dataflow.js",
+          "question": "哪些定义到达某点？哪些变量在该点活跃？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "abstract",
+          "module": "abstract-interpretation.js",
+          "question": "每点变量的可能抽象值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "symbolic",
+          "module": "symbolic.js",
+          "question": "哪些路径可行？路径约束与符号返回值是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "callgraph",
+          "module": "callgraph.js",
+          "question": "调用点解析到哪些函数？函数摘要是什么？",
+          "dependsOn": ["structure", "references"]
+        },
+        {
+          "id": "taint",
+          "module": "taint.js",
+          "question": "敏感 source 能否到达 sink？",
+          "dependsOn": ["structure", "references", "callgraph"]
+        },
+        {
+          "id": "dynamic",
+          "module": "dynamic.js",
+          "question": "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？",
+          "dependsOn": ["structure", "abstract", "symbolic", "taint"]
+        },
+        {
+          "id": "orchestration",
+          "module": "index.js",
+          "question": "如何按需组合以上分析并输出稳定报告？",
+          "dependsOn": [
+            "structure",
+            "effects",
+            "references",
+            "dataflow",
+            "abstract",
+            "symbolic",
+            "taint",
+            "callgraph",
+            "dynamic"
+          ]
+        }
+      ],
+      "functions": [
+        {
+          "cfgId": 0,
+          "kind": "program",
+          "name": null,
+          "entry": 0,
+          "exit": 1,
+          "nodes": 6,
+          "edges": 6,
+          "reachable": 6,
+          "unreachable": 0,
+          "loc": 1
+        }
+      ],
+      "effects": {
+        "program": [
+          {
+            "index": 0,
+            "type": "VariableDeclaration",
+            "category": "bind"
+          },
+          {
+            "index": 1,
+            "type": "IfStatement",
+            "category": "control"
+          }
+        ],
+        "counts": {
+          "none": 0,
+          "read": 0,
+          "bind": 1,
+          "module": 0,
+          "call": 0,
+          "env": 0,
+          "write": 0,
+          "async": 0,
+          "control": 1,
+          "meta": 0
+        }
+      },
+      "callgraph": null,
+      "dataflow": null,
+      "abstract": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "converged": true,
+            "complete": true,
+            "branchFeasibility": [[3, "true"]],
+            "findings": [
+              {
+                "code": "infeasible-branch",
+                "nodeId": 3,
+                "line": 1,
+                "truthiness": "true",
+                "confidence": "medium",
+                "message": "test is always true under the abstract state; the other branch is unreachable",
+                "layer": "abstract",
+                "cfgId": 0,
+                "functionName": null
+              }
+            ],
+            "limitations": []
+          }
+        ],
+        "findings": [
+          {
+            "code": "infeasible-branch",
+            "nodeId": 3,
+            "line": 1,
+            "truthiness": "true",
+            "confidence": "medium",
+            "message": "test is always true under the abstract state; the other branch is unreachable",
+            "layer": "abstract",
+            "cfgId": 0,
+            "functionName": null
+          }
+        ],
+        "complete": true,
+        "limitations": []
+      },
+      "symbolic": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "paths": 1,
+            "infeasiblePaths": 0,
+            "prunedBranches": 1,
+            "truncated": false,
+            "complete": true,
+            "findings": [
+              {
+                "code": "pruned-branch",
+                "nodeId": 3,
+                "severity": "info",
+                "reason": "constant-test",
+                "taken": "false",
+                "message": "符号执行证明该分支不可行或由常量条件唯一确定（仅作证据）",
+                "layer": "symbolic",
+                "cfgId": 0,
+                "functionName": null
+              }
+            ],
+            "limitations": []
+          }
+        ],
+        "truncated": false,
+        "complete": true,
+        "limitations": []
+      },
+      "taint": null,
+      "hybrid": {
+        "functions": [
+          {
+            "cfgId": 0,
+            "kind": "program",
+            "name": null,
+            "compared": 1,
+            "complete": true
+          }
+        ],
+        "compared": 1,
+        "corroborated": 1,
+        "abstractOnly": 0,
+        "symbolicOnly": 0,
+        "disagreements": [],
+        "complete": true,
+        "limitations": []
+      },
+      "dynamic": null,
+      "findings": [
+        {
+          "code": "infeasible-branch",
+          "nodeId": 3,
+          "line": 1,
+          "truthiness": "true",
+          "confidence": "medium",
+          "message": "test is always true under the abstract state; the other branch is unreachable",
+          "layer": "abstract",
+          "cfgId": 0,
+          "functionName": null
+        },
+        {
+          "code": "pruned-branch",
+          "nodeId": 3,
+          "severity": "info",
+          "reason": "constant-test",
+          "taken": "false",
+          "message": "符号执行证明该分支不可行或由常量条件唯一确定（仅作证据）",
+          "layer": "symbolic",
+          "cfgId": 0,
+          "functionName": null
+        }
+      ],
+      "limitations": [],
+      "complete": true,
+      "errors": [],
+      "budgets": {
+        "maxPaths": 64,
+        "maxSteps": 5000,
+        "maxLoopIterations": 3,
+        "maxCalls": 10000,
+        "maxDynamicEvents": 20000
+      },
+      "summary": {
+        "schemaVersion": 1,
+        "engine": "cj-analysis",
+        "complete": true,
+        "analyses": ["abstract", "symbolic"],
+        "functions": 1,
+        "effects": {
+          "total": 2,
+          "counts": {
+            "none": 0,
+            "read": 0,
+            "bind": 1,
+            "module": 0,
+            "call": 0,
+            "env": 0,
+            "write": 0,
+            "async": 0,
+            "control": 1,
+            "meta": 0
+          }
+        },
+        "findings": {
+          "total": 2,
+          "byLayer": {
+            "abstract": 1,
+            "symbolic": 1
+          },
+          "byCode": {
+            "infeasible-branch": 1,
+            "pruned-branch": 1
+          }
+        },
+        "callgraph": null,
+        "dataflow": null,
+        "abstract": {
+          "functions": 1,
+          "findings": 1,
+          "complete": true
+        },
+        "symbolic": {
+          "functions": 1,
+          "paths": 1,
+          "infeasiblePaths": 0,
+          "prunedBranches": 1,
+          "truncated": false,
+          "complete": true
+        },
+        "taint": null,
+        "hybrid": {
+          "compared": 1,
+          "corroborated": 1,
+          "abstractOnly": 0,
+          "symbolicOnly": 0,
+          "disagreements": 0,
+          "complete": true
+        },
+        "dynamic": null,
+        "limitations": [],
+        "budgets": {
+          "maxPaths": 64,
+          "maxSteps": 5000,
+          "maxLoopIterations": 3,
+          "maxCalls": 10000,
+          "maxDynamicEvents": 20000
+        }
+      }
+    }
+  }
+]
