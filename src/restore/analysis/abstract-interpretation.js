@@ -21,6 +21,8 @@ import {
   widenState,
 } from "./abstract-state.js";
 import { abstractBinary, evalNode, numberRange } from "./abstract-value.js";
+import { invalidateCapturedAndGlobals } from "./call-boundary.js";
+import { isCallNode } from "./call-shape.js";
 import {
   UNKNOWN,
   intervalValue,
@@ -421,6 +423,16 @@ function applyExpressionEffects(node, state, context) {
     return state;
   }
 
+  if (isCallNode(node)) {
+    let next = applyExpressionEffects(node.callee, state, context);
+
+    for (const argument of node.arguments ?? []) {
+      next = applyExpressionEffects(argument, next, context);
+    }
+
+    return invalidateCapturedAndGlobals(next, context);
+  }
+
   switch (node.type) {
     case "AssignmentExpression": {
       return applyAssignmentEffects(node, state, context);
@@ -470,23 +482,11 @@ function applyExpressionEffects(node, state, context) {
       return joinStates(consequent, alternate);
     }
 
-    case "CallExpression":
-    case "NewExpression":
-    case "OptionalCallExpression": {
-      let next = applyExpressionEffects(node.callee, state, context);
-
-      for (const argument of node.arguments ?? []) {
-        next = applyExpressionEffects(argument, next, context);
-      }
-
-      return invalidateCallEffects(next, context);
-    }
-
     case "TaggedTemplateExpression": {
       let next = applyExpressionEffects(node.tag, state, context);
       next = applyExpressionEffects(node.quasi, next, context);
 
-      return invalidateCallEffects(next, context);
+      return invalidateCapturedAndGlobals(next, context);
     }
 
     default: {
@@ -507,38 +507,6 @@ function applyExpressionEffects(node, state, context) {
       return next;
     }
   }
-}
-
-/**
- * 调用之后作废可能被闭包 / 未知代码改写的绑定。
- *
- * - `capturedKeys`：本函数中被嵌套函数写入的外层绑定（`collectClosureWriteKeys`）；
- * - `global:` 开头：未绑定全局，任何调用都可能改写。
- *
- * 这是健全性要求：没有这一步，`var x = 1; f(); if (x === 1)` 会在调用后
- * 继续声称常量分支，而闭包可能已经把 x 改成别的值。
- */
-function invalidateCallEffects(state, context) {
-  const captured = context.capturedKeys;
-  let out = null;
-
-  for (const key of state.keys()) {
-    if (typeof key !== "string") {
-      continue;
-    }
-
-    if (!captured?.has(key) && !key.startsWith("global:")) {
-      continue;
-    }
-
-    if (!out) {
-      out = cloneState(state);
-    }
-
-    out.set(key, UNKNOWN);
-  }
-
-  return out ?? state;
 }
 
 function applyAssignmentEffects(node, state, context) {
