@@ -46,7 +46,7 @@ export function collectFindings(cfg, refs, ctx, solved, out) {
       continue;
     }
 
-    const callee = calleeIdentity(call.path.get("callee"), ctx.table);
+    const callee = calleeIdentity(call.path, ctx.table);
 
     if (
       firstMatch(

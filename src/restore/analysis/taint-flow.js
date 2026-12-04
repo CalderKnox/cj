@@ -212,7 +212,7 @@ function evalObject(path, state, ctx) {
 }
 
 function evalCall(path, state, ctx) {
-  const callee = calleeIdentity(path.get("callee"), ctx.table);
+  const callee = calleeIdentity(path, ctx.table);
   const argumentPaths = path.get("arguments") ?? [];
 
   const argumentInfos = argumentPaths.map((argument) =>

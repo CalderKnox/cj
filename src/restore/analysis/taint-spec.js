@@ -1,6 +1,4 @@
-import * as t from "@babel/types";
-
-import { accessPathOf } from "./references.js";
+import { calleeIdentityOf } from "./call-shape.js";
 
 /**
  * 污点配置与模式匹配。
@@ -282,52 +280,19 @@ export function matchSourcePattern(spec, accessPath, name) {
   return null;
 }
 
-function staticPropertyName(node) {
-  const property = node?.property;
-
-  if (!property) {
-    return null;
-  }
-
-  if (!node.computed && t.isIdentifier(property)) {
-    return property.name;
-  }
-
-  if (node.computed && t.isStringLiteral(property)) {
-    return property.value;
-  }
-
-  if (node.computed && t.isNumericLiteral(property)) {
-    return String(property.value);
-  }
-
-  return null;
-}
-
 /**
- * 解析调用 / new 的被调身份（访问路径 + 静态名字）。
+ * 调用 / new 的被调身份（访问路径 + 静态名字）。
  *
- * @param {import("@babel/traverse").NodePath | null} path
+ * @param {import("@babel/traverse").NodePath | null} path CallExpression NodePath
  * @param {object} table
  * @returns {{ accessPath: string | null, name: string | null }}
  */
 export function calleeIdentity(path, table) {
-  const node = path?.node ?? null;
-
-  if (!node) {
+  if (!path?.node) {
     return { accessPath: null, name: null };
   }
 
-  if (t.isIdentifier(node)) {
-    return { accessPath: accessPathOf(path, table), name: node.name };
-  }
+  const callee = calleeIdentityOf(path.node, path, table);
 
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    return {
-      accessPath: accessPathOf(path, table),
-      name: staticPropertyName(node),
-    };
-  }
-
-  return { accessPath: null, name: null };
+  return { accessPath: callee.accessPath, name: callee.patternName };
 }
