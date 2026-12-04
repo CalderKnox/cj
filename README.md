@@ -728,7 +728,8 @@ if (audit.status !== "verified") {
 - 可选注入运行时观察（分支 / sink / 具体输入）：与抽象解释、符号执行、
   污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
-- 报告确定、可哈希，可直接写入审计。
+- 报告确定、可哈希，可直接写入审计；
+- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；registry / verifier 延后到 Cut 1。
 
 ```js
 import { analyzeProgram } from "./src/index.js";

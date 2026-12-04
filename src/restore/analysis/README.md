@@ -24,6 +24,17 @@
 `lattice.js` 是共享的格运算与不动点原语，`report.js` 负责报告稳定化， `cross-validate.js` 负责集合内静态证据合并；`symbolic-concolic.js` 是符号
 执行的具体输入桥（helper，不单独构成分析层）。它们都属于实现基础设施。
 
+Cut 0 之后，调用相关的共享基础设施进一步收敛到：
+
+- `eff.js`：效果格与严重度排序；
+- `op-ast.js` / `op-symbol.js`：函数 / 类判定、`mayBeObject`、三模式 `staticKeyOf`、`accessPathOf` / `rootSymbolOf`；
+- `call-shape.js`：`isCallNode`、`targetNameOf`、`calleeIdentityOf`、`callSiteOf`；
+- `call-resolve.js`：`resolveCall`；
+- `call-op.js`：调用内在效果（`intrinsicCallEffects`）；
+- `call-boundary.js`：调用后绑定失效。
+
+这些模块都由 `taxonomy.test.js` 登记为基础设施。`js.call` op / registry / verifier 仍延后到 `buildCallOps` 落地时加入，避免没有生产调用方的 shadow surface。
+
 “互斥”体现在：效果层只判断可观测效果；数据流只产出到达 / 活跃集合，
 不判断值；抽象解释只产出值域，不做 source→sink；符号执行只探索路径，
 不做全程序传播；污点只传播信息流，不做区间运算；动态层只消费运行时观察，

@@ -3,6 +3,18 @@
 `src/restore/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
+> **Cut 0 规格**：`js.call` + `eff` 的单一权威提取见 [`call-op.md`](call-op.md)；执行计划见 `.claude/goal/cut0-plan.md`。
+
+## Cut 0 实施状态
+
+`js.call` + `eff` 的单一权威提取已完成。效果格与调用形状 / 解析分别收敛到：
+
+- `eff.js`：效果格与严重度排序；
+- `op-ast.js` / `op-symbol.js` / `call-shape.js`：函数判定、访问路径、被调身份与 call site；
+- `call-resolve.js` / `call-op.js` / `call-boundary.js`：调用解析、内在效果、调用边界。
+
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。registry / verifier / `buildCallOps` 延后到 Cut 1。分析模块总行数为 15,103（≤ 15,110）。
+
 ## 为什么需要它
 
 现有清理器的结构删除只依赖三类局部证明：纯表达式、常量测试、零引用绑定。
