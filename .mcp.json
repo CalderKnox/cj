@@ -1,34 +1,44 @@
 {
   "mcpServers": {
-
     "codegraph": {
+      "type": "stdio",
       "command": "codegraph",
-      "args": [ "serve", "--mcp" ],
-      "env": { "CODEGRAPH_MCP_TOOLS": "explore,node,search,callers,callees,impact,files,status" }
+      "args": [
+        "serve",
+        "--mcp"
+      ],
+      "alwaysLoad": true
     },
-
     "context7": {
       "type": "stdio",
       "command": "npx",
-      "args": [ "-y", "@upstash/context7-mcp" ]
+      "args": [
+        "-y",
+        "@upstash/context7-mcp"
+      ]
     },
-
     "deepwiki": {
       "type": "http",
       "url": "https://mcp.deepwiki.com/mcp"
     },
-
     "web-searcher": {
       "type": "stdio",
       "command": "uvx",
-      "args": [ "free-search-mcp" ]
+      "args": [
+        "free-search-mcp"
+      ]
     },
-
     "open-ontologies": {
       "type": "stdio",
       "command": "open-ontologies",
-      "args": [ "serve" ]
+      "args": [
+        "serve",
+        "--config",
+        "${CLAUDE_PROJECT_DIR}/.open-ontologies/config.toml",
+        "--data-dir",
+        "${CLAUDE_PROJECT_DIR}/.open-ontologies"
+      ],
+      "env": { }
     }
-
   }
 }
