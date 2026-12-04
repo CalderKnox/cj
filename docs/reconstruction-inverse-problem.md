@@ -79,6 +79,10 @@
 - `certificatePassRate`：所有证书都能被独立校验器重新证明。
 - `programCanonicalExactRate`：CFF 程序级规范形的恢复率。规范形由 `restoreProgram` 给出（strict rebuild + 封闭运行时等价验证，`replays >= 2`）； original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同。它与表达式
   的 Z3 证明规范形是**不同证据类别**，作为独立指标报告，不并入 `canonicalExactRate`。
+- `nativeSourceCanonicalExactRate`：原生函数源码字符程序（JSFuck 一类）的
+  程序级规范形恢复率。规范形由 `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须 `verified`，且 `([].fill + [])[i]` 折叠后的输出逐字节相同。
+  只使用 V8 / QuickJS 一致的原生源码前缀 `"function"` 中的字符，因此它可以
+  进入 V8 / QuickJS 差分 oracle；它没有 Z3 证书，单独阈值计量，不并入 `canonicalExactRate` 或 `programCanonicalExactRate`。
 
 ### 4.1 尚未完成的测量
 
@@ -89,6 +93,8 @@
   样本，用 `programCanonicalExactRate` 计量；它是封闭运行时验证的规范形，
   不是 statement-level 的 Z3 证明，因此 CFF 的 `canonicalExact` 仍不参与
   表达式主指标。无出口环、多入口环与循环体内再分支仍拒绝还原。
+- **原生函数源码字符程序**：`native-source` 语料只覆盖 `([].fill + [])[i]` 在封闭沙箱中的折叠；它依赖 `Function.prototype.toString` 的实现定义输出，
+  因此只使用 V8 / QuickJS 一致的前缀字符，且只有差分证据，没有 Z3 证书。
 
 ## 5. 证明携带的重写
 
@@ -128,11 +134,12 @@
 ```bash
 node tests/reconstruction/cli.js --count 10 --seed 7
 node tests/reconstruction/cli.js --count 10 --seed 7 --cff
-node tests/reconstruction/cli.js --count 10 --seed 7 --json --out reconstruction.json
+node tests/reconstruction/cli.js --count 10 --seed 7 --native-source
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --json --out reconstruction.json
 pnpm vitest run tests/reconstruction/reconstruction.test.js
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`。`status: "open"` 表示未达标，
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）。`status: "open"` 表示未达标，
 不是“部分正确”。
 
 ## 8. 明确不保证
@@ -141,6 +148,7 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
   不是 Z3 证明；
 - `rebuild` 仍不执行输入；本基准不改变 `rebuild` 的纯静态承诺；
 - CFF 只有差分验证，没有 statement-level 证书；
+- native-source 只有差分 / 闭环境验证，没有 Z3 证书；它只使用 V8 / QuickJS 一致的原生源码前缀字符，跨引擎不一致的后缀字符不在声明内；
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。

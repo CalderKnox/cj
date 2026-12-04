@@ -19,6 +19,7 @@ import {
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
+  generateNativeSourceCase,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
@@ -129,6 +130,20 @@ describe("paired corpus generator", () => {
     expect(first.provenance.obfuscatedHash).toBe(
       second.provenance.obfuscatedHash
     );
+  });
+
+  it("generates deterministic native-source cases", () => {
+    const first = generateNativeSourceCase({ seed: 7, index: 0 });
+    const second = generateNativeSourceCase({ seed: 7, index: 0 });
+    const different = generateNativeSourceCase({ seed: 7, index: 1 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).not.toBe(different.obfuscated);
+    expect(first.obfuscated).toContain("[].fill");
   });
 });
 
@@ -313,6 +328,32 @@ describe("benchmark evidence", () => {
 
     expect(report.summary.programCanonicalExact).toBe(2);
     expect(report.summary.programCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the sandbox canonical form for native-source programs", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeNativeSource: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter(
+      (entry) => entry.kind === "native-source"
+    );
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toContain("[].fill");
+      expect(entry.programCanonicalForm).toBe("closed-runtime-sandbox");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.nativeSourceCanonicalExactRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 

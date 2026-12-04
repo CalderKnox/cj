@@ -18,6 +18,7 @@ Options:
   --seed <n>      Deterministic seed (default: 1)
   --tier <name>   proven | tested (default: proven)
   --cff           Include control-flow-flattening cases
+  --native-source Include JSFuck-style native-source character cases
   --bound <n>     Integer bound for translation validation (default: 1048576)
   --json          Print machine-readable JSON
   --out <file>    Write JSON report to <file>
@@ -64,6 +65,7 @@ function parseArgs(argv) {
     seed: 1,
     tier: "proven",
     includeCff: false,
+    includeNativeSource: false,
     bound: 1_048_576,
     json: false,
     out: null,
@@ -91,6 +93,11 @@ function parseArgs(argv) {
 
       case "--cff": {
         options.includeCff = true;
+        break;
+      }
+
+      case "--native-source": {
+        options.includeNativeSource = true;
         break;
       }
 
@@ -176,9 +183,10 @@ function renderTable(report) {
 
   const { summary } = report;
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
+    `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,

@@ -1,3 +1,4 @@
+import { cleanBundle } from "../../src/restore/clean.js";
 import { restoreProgram } from "../../src/restore/restore.js";
 import { sha256, stableStringify } from "../vv/harness/stable.js";
 import { checkCertificate, reconstructExpression } from "./certificate.js";
@@ -11,6 +12,7 @@ import {
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
+  generateNativeSourceCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
 
@@ -32,6 +34,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   oraclePassRate: 1,
   certificatePassRate: 1,
   programCanonicalExactRate: 1,
+  nativeSourceCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -45,6 +48,7 @@ export async function runBenchmark(options = {}) {
   const seed = options.seed ?? 1;
   const tier = options.tier ?? "proven";
   const includeCff = options.includeCff ?? false;
+  const includeNativeSource = options.includeNativeSource ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -67,6 +71,18 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeNativeSource) {
+    const nativeSourceCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < nativeSourceCount; index++) {
+      cases.push(
+        await evaluateNativeSourceCase(
+          generateNativeSourceCase({ seed, index })
+        )
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -80,6 +96,7 @@ export async function runBenchmark(options = {}) {
         seed,
         tier,
         includeCff,
+        includeNativeSource,
         bound,
         maxRounds,
         thresholds,
@@ -226,13 +243,84 @@ async function evaluateCffCase(testCase) {
   };
 }
 
+/**
+ * 原生函数源码字符 case 的程序级规范形。
+ *
+ * 该类别必须执行沙箱才能折叠 `([].fill + [])[i]`，因此规范形由
+ * `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须
+ * `verified`，且最终输出逐字节相同。它与 CFF 的 `restoreProgram` 规范形
+ * 是**不同证据类别**，单独阈值计量，不并入 `canonicalExactRate`。
+ *
+ * @param {{ id: string, original: string, obfuscated: string, provenance: object }} testCase
+ */
+async function evaluateNativeSourceCase(testCase) {
+  const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
+    kind: "program",
+  });
+  const fidelity = measureReconstruction(
+    testCase.original,
+    testCase.obfuscated,
+    { kind: "program" }
+  );
+  const options = { sandbox: true, replays: 2 };
+  const canonicalForm = await cleanBundle(testCase.original, options);
+  const reconstructedForm = await cleanBundle(testCase.obfuscated, options);
+  const bothVerified =
+    canonicalForm.audit.status === "verified" &&
+    reconstructedForm.audit.status === "verified";
+  const programCanonicalExact =
+    bothVerified && canonicalForm.code === reconstructedForm.code;
+  const programOracle = programCanonicalExact
+    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
+        kind: "program",
+      })
+    : null;
+
+  return {
+    id: testCase.id,
+    kind: "native-source",
+    variant: "native-source-char",
+    tier: "tested",
+    original: testCase.original,
+    obfuscated: testCase.obfuscated,
+    canonical: null,
+    reconstructed: null,
+    canonicalExact: false,
+    rawExact: fidelity.exact,
+    obfuscationOracle: oracle.ok,
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    oracle: { obfuscation: oracle, reconstruction: programOracle },
+    programCanonicalForm: "closed-runtime-sandbox",
+    programCanonical: canonicalForm.code,
+    programReconstructed: reconstructedForm.code,
+    programCanonicalExact,
+    programEvidence: {
+      canonicalStatus: canonicalForm.audit.status,
+      reconstructedStatus: reconstructedForm.audit.status,
+      canonicalHash: canonicalForm.audit.outputHash,
+      reconstructedHash: reconstructedForm.audit.outputHash,
+      replays: 2,
+    },
+    certificates: 0,
+    certificatesVerified: 0,
+    fidelity: { canonical: null, raw: fidelity },
+    provenance: testCase.provenance,
+  };
+}
+
 function summarize(cases, thresholds) {
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
-  const programCases = cases.filter((entry) => entry.kind === "cff");
+  const cffCases = cases.filter((entry) => entry.kind === "cff");
+  const nativeSourceCases = cases.filter(
+    (entry) => entry.kind === "native-source"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
-  const programCanonicalExact = programCases.filter(
+  const programCanonicalExact = cffCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const nativeSourceCanonicalExact = nativeSourceCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -249,18 +337,25 @@ function summarize(cases, thresholds) {
   );
 
   const canonicalRate = rate(canonicalExact, expressionCases.length);
-  const programCanonicalRate = rate(programCanonicalExact, programCases.length);
+  const programCanonicalRate = rate(programCanonicalExact, cffCases.length);
+  const nativeSourceRate = rate(
+    nativeSourceCanonicalExact,
+    nativeSourceCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
   return {
     cases: cases.length,
     expressionCases: expressionCases.length,
-    cffCases: cases.length - expressionCases.length,
+    cffCases: cffCases.length,
+    nativeSourceCases: nativeSourceCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
     programCanonicalExactRate: programCanonicalRate,
+    nativeSourceCanonicalExact,
+    nativeSourceCanonicalExactRate: nativeSourceRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -272,7 +367,11 @@ function summarize(cases, thresholds) {
       canonicalExact: wilsonInterval(canonicalExact, expressionCases.length),
       programCanonicalExact: wilsonInterval(
         programCanonicalExact,
-        programCases.length
+        cffCases.length
+      ),
+      nativeSourceCanonicalExact: wilsonInterval(
+        nativeSourceCanonicalExact,
+        nativeSourceCases.length
       ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
@@ -281,8 +380,10 @@ function summarize(cases, thresholds) {
       canonicalRate >= thresholds.canonicalExactRate &&
       oracleRate >= thresholds.oraclePassRate &&
       certificateRate >= thresholds.certificatePassRate &&
-      (programCases.length === 0 ||
-        programCanonicalRate >= thresholds.programCanonicalExactRate)
+      (cffCases.length === 0 ||
+        programCanonicalRate >= thresholds.programCanonicalExactRate) &&
+      (nativeSourceCases.length === 0 ||
+        nativeSourceRate >= thresholds.nativeSourceCanonicalExactRate)
         ? "pass"
         : "open",
   };

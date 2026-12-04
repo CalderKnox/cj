@@ -303,6 +303,75 @@ function provenanceOf(original, obfuscated, config) {
   };
 }
 
+/**
+ * 原生函数源码字符 case：Tier 2（仅差分真值，不产生 Z3 证书）。
+ *
+ * original 直接输出一个由稳定字符组成的词；obfuscated 用
+ * `([].fill + [])[i]` 从 `Function.prototype.toString` 的原生源码前缀
+ * `"function"` 中逐字符取出同一内容。只使用 V8 / QuickJS 都一致的前 7 个
+ * 字符，因此三 oracle（V8 / QuickJS / reference 跳过）语义一致；该类别
+ * 的程序级规范形由 `cleanBundle({ sandbox: true, replays: 2 })` 给出。
+ */
+const NATIVE_SOURCE_WORDS = Object.freeze([
+  "co",
+  "in",
+  "on",
+  "no",
+  "to",
+  "icon",
+  "coin",
+  "into",
+  "tint",
+  "con",
+]);
+
+/** `"function fill() {...}"` 的前 7 个字符在 V8 与 QuickJS 中一致。 */
+const NATIVE_SOURCE_INDICES = Object.freeze({
+  f: 0,
+  u: 1,
+  n: 2,
+  c: 3,
+  t: 4,
+  i: 5,
+  o: 6,
+});
+
+export function generateNativeSourceCase({ seed, index }) {
+  const word = NATIVE_SOURCE_WORDS[index % NATIVE_SOURCE_WORDS.length];
+  const indices = [...word].map((character) => {
+    const at = NATIVE_SOURCE_INDICES[character];
+
+    if (at === undefined) {
+      throw new Error(`unencodable native-source character: ${character}`);
+    }
+
+    return at;
+  });
+  const reads = indices.map((at) => `([].fill + [])[${at}]`).join(" + ");
+  const original = `console.log(${JSON.stringify(word)});`;
+  const obfuscated = `console.log(${reads});`;
+  const config = {
+    kind: "native-source",
+    tier: "tested",
+    seed,
+    index,
+    word,
+    indices,
+    obfuscations: ["native-source-char"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `native-source-${seed}-${index}`,
+    kind: "native-source",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";
