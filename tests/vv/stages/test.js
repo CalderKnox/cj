@@ -2,6 +2,10 @@ import { performance } from "node:perf_hooks";
 
 import { runVitest } from "../harness/test-runner.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
+import {
+  checkCorpusFloor,
+  loadCorpusFloor,
+} from "../test-lanes/corpus-floor.js";
 import { TEST_LANES } from "../test-lanes/index.js";
 import { roundNumber } from "./helpers.js";
 
@@ -55,8 +59,23 @@ export async function runTest(ctx) {
   const failed = result.summary?.failed ?? 0;
   const enoughTests = total >= config.minTests;
 
+  // 逐文件下限只在真实语料门禁（minTests > 0）上启用；自测用 0 表示
+  // “合成语料”，不承担仓库基线。
+  const floorEnabled = config.minTests > 0;
+  const floor = floorEnabled
+    ? loadCorpusFloor(ctx.cwd)
+    : { available: true, files: {}, reason: null };
+  const floorFindings = floorEnabled
+    ? checkCorpusFloor(result.fileResults ?? [], floor)
+    : [];
+
   const suiteStatus =
-    result.status === "pass" && failed === 0 && enoughTests ? "pass" : "fail";
+    result.status === "pass" &&
+    failed === 0 &&
+    enoughTests &&
+    floorFindings.length === 0
+      ? "pass"
+      : "fail";
 
   // 单元 / 模块 / 接口 lane 复用本次 vitest 的结果，不重复执行套件。
   ctx.suiteResult = result;
@@ -79,6 +98,16 @@ export async function runTest(ctx) {
       ...result.summary,
       minTests: config.minTests,
       enoughTests,
+      corpusFloor: {
+        enabled: floorEnabled,
+        files: Object.keys(floor.files).length,
+        missing: floorFindings.filter(
+          (entry) => entry.code === "missing-test-file"
+        ).length,
+        below: floorFindings.filter(
+          (entry) => entry.code === "test-file-budget"
+        ).length,
+      },
       durationMs,
       suiteStatus,
       lanes: {
@@ -89,6 +118,7 @@ export async function runTest(ctx) {
     },
     failedTests: result.failedTests ?? [],
     fileResults: result.fileResults ?? [],
+    findings: floorFindings,
     command: result.command ?? null,
     exitCode: result.exitCode ?? null,
     timedOut: Boolean(result.timedOut),

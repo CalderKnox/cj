@@ -689,9 +689,9 @@ describe("test stage", () => {
 });
 
 describe("lane taxonomy", () => {
-  it("registers 12 check, 11 test and 10 validate lanes with unique ids", () => {
+  it("registers 12 check, 12 test and 10 validate lanes with unique ids", () => {
     expect(CHECK_LANES).toHaveLength(12);
-    expect(TEST_LANES).toHaveLength(11);
+    expect(TEST_LANES).toHaveLength(12);
     expect(VALIDATE_LANES).toHaveLength(10);
 
     const lanes = [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES];
@@ -701,6 +701,32 @@ describe("lane taxonomy", () => {
     expect(VALIDATE_LANES.every((lane) => lane.category === "validate")).toBe(
       true
     );
+  });
+
+  it("fails the analysis lane when required files or budget are missing", async () => {
+    const lane = TEST_LANES.find((entry) => entry.id === "test/analysis");
+    const result = await lane.run({
+      suiteResult: {
+        fileResults: [
+          {
+            name: "tests/analysis/ir.test.js",
+            status: "pass",
+            tests: 4,
+            failed: 0,
+          },
+        ],
+      },
+    });
+
+    expect(result.status).toBe("fail");
+    expect(
+      result.findings.some(
+        (finding) => finding.code === "missing-analysis-test"
+      )
+    ).toBe(true);
+    expect(
+      result.findings.some((finding) => finding.code === "analysis-test-budget")
+    ).toBe(true);
   });
 
   it("propagates crashes and reports missing lane ids", async () => {
@@ -1364,3 +1390,70 @@ describe("worktree content binding", () => {
   });
 });
 
+describe("test corpus floor", () => {
+  it("pins minTests near the current suite size", () => {
+    const { config } = loadConfig({ cwd: process.cwd() });
+
+    expect(config.test.minTests).toBeGreaterThanOrEqual(1700);
+  });
+
+  it("rejects acceptance when the suite shrinks below the floor", async () => {
+    const { results } = await runWorkflow({
+      config: makeConfig({ test: { minTests: 1750, lanes: [] } }),
+    });
+    const criterion = results.accept.criteria.find(
+      (entry) => entry.id === "test.green"
+    );
+
+    expect(criterion.status).toBe("fail");
+    expect(criterion.detail.total).toBe(5);
+    expect(criterion.detail.minTests).toBe(1750);
+  });
+
+  it("fails the test stage when a baseline file runs fewer tests", async () => {
+    const cwd = makeTempDir("cj-vv-floor-");
+    fs.mkdirSync(path.join(cwd, "tests", "vv", "baselines"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(cwd, "tests", "vv", "baselines", "test-files.json"),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        files: { "tests/expression.test.js": 2 },
+      })}\n`
+    );
+
+    const { results } = await runWorkflow({
+      cwd,
+      config: makeConfig({ test: { minTests: 1, lanes: [] } }),
+      stages: ["test"],
+    });
+
+    expect(results.test.status).toBe("fail");
+    expect(results.test.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "test-file-budget",
+          file: "tests/expression.test.js",
+          expected: 2,
+          actual: 1,
+        }),
+      ])
+    );
+  });
+
+  it("fails when the per-file baseline is missing on a real corpus", async () => {
+    const { results } = await runWorkflow({
+      cwd: makeTempDir("cj-vv-floor-missing-"),
+      config: makeConfig({ test: { minTests: 1, lanes: [] } }),
+      stages: ["test"],
+    });
+
+    expect(results.test.status).toBe("fail");
+    expect(results.test.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "test-baseline-missing" }),
+      ])
+    );
+  });
+});

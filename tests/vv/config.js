@@ -39,13 +39,14 @@ export const DEFAULT_CONFIG = {
   },
   test: {
     timeoutMs: 300_000,
-    minTests: 200,
+    minTests: 1750,
     extraArgs: [],
     lanes: [
       "test/unit",
       "test/module",
       "test/interface",
       "test/acceptance",
+      "test/analysis",
       "test/differential",
       "test/metamorphic",
       "test/combinatorial",

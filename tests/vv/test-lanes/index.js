@@ -10,18 +10,20 @@ import {
   moduleLane,
   unitLane,
   acceptanceLane,
+  analysisLane,
 } from "./suite-groups.js";
 
 /**
- * 11 项测试分类：
- * unit / module / interface / acceptance / differential / metamorphic /
- * combinatorial / fuzz / property / boundary / compilation。
+ * 12 项测试分类：
+ * unit / module / interface / acceptance / analysis / differential /
+ * metamorphic / combinatorial / fuzz / property / boundary / compilation。
  */
 export const TEST_LANES = [
   unitLane,
   moduleLane,
   interfaceLane,
   acceptanceLane,
+  analysisLane,
   differentialLane,
   metamorphicLane,
   combinatorialLane,

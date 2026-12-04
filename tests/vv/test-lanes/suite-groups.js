@@ -83,3 +83,95 @@ export const interfaceLane = createSuiteLane("test/interface", "接口测试", [
 export const acceptanceLane = createSuiteLane("test/acceptance", "验收测试", [
   "tests/acceptance/clean.test.js",
 ]);
+
+const REQUIRED_ANALYSIS_TESTS = [
+  "abstract-interpretation.test.js",
+  "call-consumers.test.js",
+  "call-op.test.js",
+  "call-resolve.test.js",
+  "call-shape.test.js",
+  "callgraph.test.js",
+  "cfg.test.js",
+  "cli.test.js",
+  "cross-validate.test.js",
+  "dataflow.test.js",
+  "dynamic.test.js",
+  "eff.test.js",
+  "export-surface.test.js",
+  "integration.test.js",
+  "ir-op.test.js",
+  "ir-verify.test.js",
+  "ir.test.js",
+  "lattice.test.js",
+  "loc-budget.test.js",
+  "op-ast.test.js",
+  "op-symbol.test.js",
+  "references.test.js",
+  "symbolic-concolic.test.js",
+  "symbolic.test.js",
+  "tagged-template.test.js",
+  "taint.test.js",
+  "taxonomy.test.js",
+];
+
+export const analysisLane = {
+  id: "test/analysis",
+  label: "分析测试",
+  category: "test",
+  async run(ctx) {
+    const fileResults = ctx.suiteResult?.fileResults;
+
+    if (!Array.isArray(fileResults) || fileResults.length === 0) {
+      return {
+        status: "skip",
+        summary: { reason: "suite-result-unavailable" },
+      };
+    }
+
+    const matched = fileResults.filter((file) =>
+      file.name.includes("tests/analysis/")
+    );
+    const missing = REQUIRED_ANALYSIS_TESTS.filter(
+      (name) => !matched.some((file) => file.name.endsWith(name))
+    );
+    const failed = matched.filter((file) => file.status === "fail");
+    const tests = matched.reduce((sum, file) => sum + file.tests, 0);
+    const underBudget = matched.length < 27 || tests < 317;
+
+    return {
+      status:
+        !underBudget && failed.length === 0 && missing.length === 0
+          ? "pass"
+          : "fail",
+      summary: {
+        files: matched.length,
+        tests,
+        failedFiles: failed.length,
+        missing,
+        names: matched.map((file) => file.name),
+      },
+      findings: [
+        ...failed.map((file) => ({
+          severity: "error",
+          code: "classified-test-failure",
+          file: file.name,
+          message: `${file.failed} 个测试失败`,
+        })),
+        ...missing.map((name) => ({
+          severity: "error",
+          code: "missing-analysis-test",
+          message: `缺少 tests/analysis/${name}`,
+        })),
+        ...(underBudget
+          ? [
+              {
+                severity: "error",
+                code: "analysis-test-budget",
+                message: `analysis lane expects >=27 files / >=317 tests, got ${matched.length}/${tests}`,
+              },
+            ]
+          : []),
+      ],
+    };
+  },
+};
