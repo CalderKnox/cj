@@ -3,7 +3,9 @@
 `src/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
-> **Cut 0 规格**：`js.call` + `eff` 的单一权威提取见 [`call-op.md`](call-op.md)；执行计划见 `.claude/goal/cut0-plan.md`。
+> **Cut 0 规格**：`js.call` + `eff` 的单一权威提取见 [`call-op.md`](call-op.md)。
+>
+> **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。
 
 ## Cut 0 实施状态
 
@@ -13,7 +15,7 @@
 - `op-ast.js` / `op-symbol.js` / `call-shape.js`：函数判定、访问路径、被调身份与 call site；
 - `call-resolve.js` / `call-op.js` / `call-boundary.js`：调用解析、内在效果、调用边界。
 
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。registry / verifier / `buildCallOps` 延后到 Cut 1。分析模块总行数为 15,103（≤ 15,110）。
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.js`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块总行数为 15,523（IR-0a/0b/1/3 批准预算内）。
 
 ## 为什么需要它
 
@@ -162,6 +164,10 @@ const dataflow = buildDataFlow(program, { references });
 ## Fail-closed 与边界
 
 - 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`。
+- 反射 / 别名 mutation（`Object.assign` / `Object.defineProperty` / `Reflect.set`、`const p = o; p.m = g`）以及对象逃逸（`mutate(o)`、`p = o`、`return o`、放数组 / 对象容器）都会使方法解析降级为 `unresolved`（`non-literal-object`），不再错误地解析为 `method`。
+- `Function(...)`、间接 / 成员 / 可选 `eval` 会标记 `dynamic-code`，抑制非字面量的 `infeasible-branch` 并令 `complete=false`；字面量 `constant-branch` 仍可保留。
+- tagged template 目前不作为 sink 建模；出现时 taint 标记 `tagged-template-not-modeled` 并令 `complete=false`（不会静默当作安全）。
+- 运行时观察出现静态未解释的 taint flow（`dynamicOnly > 0`）会令 `dynamic.complete=false` 与顶层 `complete=false`；请求的分析层抛错/无结果时，该层 `complete` 不再默认为 true。
 - 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。
 - CFG 对 `try/catch` 与 `switch` 采用保守过近似；数据流结论必须与 pass 自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
@@ -214,7 +220,8 @@ const dataflow = buildDataFlow(program, { references });
 | `budgets.maxPaths`          | 64    | 符号执行最多路径数        |
 | `budgets.maxSteps`          | 5000  | 符号执行最多节点步数      |
 | `budgets.maxLoopIterations` | 3     | 单路径同节点访问上限      |
+| `budgets.maxCalls`          | 10000 | 程序级 `js.call` op 上限  |
 | `budgets.maxIterations`     | 自动  | 数据流 / 抽象解释迭代上限 |
 | `budgets.maxDynamicEvents`  | 20000 | 动态观察最多保留条数      |
 
-预算耗尽时结果标记 `truncated: true` / `complete: false`，调用方必须降级。
+预算耗尽时 `limitations` 增加 `max-paths` / `max-steps` / `loop-bound` / `call-budget`（抽象解释为 `budget-exhausted`），符号结果同时标记 `truncated: true`，报告置 `complete: false`；调用方必须降级。

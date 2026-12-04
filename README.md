@@ -732,8 +732,8 @@ if (audit.status !== "verified") {
 - Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；registry / verifier 延后到 Cut 1。
 
 ```js
-import { analyzeProgram } from "./src/index.js";
 import { sourceHash } from "./src/analysis/index.js";
+import { analyzeProgram } from "./src/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
@@ -959,12 +959,12 @@ tests/vv/                                       # 严格 V&V（仓库级工具�
   evidence.js                                   # payload / chain hash、证据目录读写
   report.js                                     # Markdown / 终端摘要
   lanes.js                                      # lane 执行器 / 缺失与崩溃处理
-  checks/                                       # 12 项代码质量检查
+  checks/                                       # 13 项代码质量检查
     index.js
     format.js lint.js output-lint.js types.js syntax.js static.js
     dead-code.js duplicate.js complexity.js
     code-smell.js api-compat.js documentation.js
-  test-lanes/                                   # 11 项测试分类
+  test-lanes/                                   # 12 项测试分类
     index.js
     suite-groups.js                             # 单元 / 模块 / 接口 / 验收分类
     differential.js metamorphic.js combinatorial.js
@@ -1074,6 +1074,7 @@ pnpm test:rebuild
 pnpm test:restore
 
 # V&V（仓库级 definition of done）
+# 需要 `open-ontologies` v2.1.0 在 PATH 上（check/ontology 失败关闭）
 pnpm vv                                               # 完整六阶段 gate
 pnpm vv:detect                                        # 单阶段；也有 vv:test / vv:verify / vv:evaluate / vv:confirm / vv:accept
 pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）

@@ -51,7 +51,7 @@ flowchart LR
 
 阶段顺序是契约：`confirm` 只消费 `detect → test → verify → evaluate`， `accept` 只消费前五个阶段，不重新做验证。`--skip` 可以用于调试，但 `accept` 会因为缺少上游证据而拒绝。
 
-每个阶段内部还执行分类 lane：检测 12 项 check、测试 11 项 test、
+每个阶段内部还执行分类 lane：检测 13 项 check、测试 12 项 test、
 验证 8 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
 失败都会让所属阶段失败。
 
@@ -110,7 +110,7 @@ node tests/vv/cli.js all --json
 
 ```
 .vv/reports/<run-id>/
-  run-manifest.json   # 语料 / 配置 / 环境 / git / 每个 case 的输入绑定
+  run-manifest.json   # 语料 / 配置 / 环境 / git / 工作树内容 hash / 每个 case 的输入绑定
   01-detect.json
   02-test.json
   03-verify.json
@@ -141,6 +141,8 @@ chainHash   = sha256(previousChain + ":" + payloadHash)
 
 git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交时会降级为 `available: false` 并记录原因，不会伪造 commit 绑定。
 
+manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希。`git-binding` 只能发现 commit 变化；同一 commit 下文件被改写（例如未提交的工作区改动）由 `worktree-binding` 捕获：确认阶段重算内容哈希，与 manifest 不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/`、`.open-ontologies/` 不计入，避免证据在运行中自行漂移。
+
 ## 5. 各阶段契约
 
 ### 5.1 检测 Detection
@@ -167,7 +169,7 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 体积使用**压缩 AST 重新生成后的字节数**，避免 pretty-print 噪声。
 严格模式下 warn 也会导致阶段失败（`strict && detect.failOnWarnings`）。
 
-检测阶段同时执行 12 项代码质量 lane：
+检测阶段同时执行 13 项代码质量 lane：
 
 | lane | 实现 | 通过条件 |
 | --- | --- | --- |
@@ -183,8 +185,11 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 | `check/code-smell` | 长度 / 参数 / 嵌套 / 文件规模 | 无硬性违规（软阈值只报告） |
 | `check/api-compat` | 与 `tests/vv/baselines/api.json` 对比 | 无删除 / 类型变化 / arity 变化 |
 | `check/documentation` | 文档存在性 / 链接 / JSDoc | 无坏链、必需文档齐全、导出有 JSDoc |
+| `check/ontology` | `open-ontologies` batch | 合并图可加载、validate / lint 通过、SHACL conforms、至少 12 条 ASK 不变量全部为 true；工具缺失或删减不变量即失败 |
 
 任一 lane 缺失、崩溃或失败都会让检测阶段失败。lane 的结果写入 `01-detect.json` 的顶层 `checks`。
+
+`check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制。工具缺失是 **fail-closed**：不会跳过。
 
 `tests/vv/baselines/api.json` 记录公共 API 的 type / arity；有意变更后需更新
 基线（`captureApi()` 会生成当前快照），否则 `check/api-compat` 会按
@@ -197,11 +202,11 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 - 退出码 `0`；
 - JSON reporter `success === true`；
 - `numFailedTests === 0`；
-- `numTotalTests >= config.test.minTests`。
+- `numTotalTests >= config.test.minTests`（当前 1750，阻止批量删测试）。
 
 失败测试的文件、标题、错误信息会写入产物。
 
-测试阶段同时执行 11 项分类 lane：
+测试阶段同时执行 12 项分类 lane：
 
 | lane | 内容 |
 | --- | --- |
@@ -209,6 +214,7 @@ git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交�
 | `test/module` | 随机语义测试与真实 bundle 集成测试 |
 | `test/interface` | CLI 与 V&V 自测的接口契约 |
 | `test/acceptance` | `tests/acceptance/` 的 BDD/ATDD 验收场景 |
+| `test/analysis` | `tests/analysis/` 的 27 个文件、至少 317 个测试；缺失或少于预算即失败 |
 | `test/differential` | 27 个可执行 case 的原程序 vs 输出差分执行 |
 | `test/metamorphic` | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变 |
 | `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合 |
@@ -322,6 +328,7 @@ capabilities: {
 | `upstream-status` | 上游阶段全部 `pass` |
 | `reproducible-replay` | 抽样重跑变换，输出 hash 与 verify 一致 |
 | `git-binding` | 证据对应的 git commit 与当前一致（无仓库时降级） |
+| `worktree-binding` | manifest 记录的 `contentHash`（tracked + untracked 文件内容）与确认时重算一致（无 hash 时降级） |
 | `requirements-traceability` | 需求矩阵全部覆盖且通过 |
 
 需求追溯矩阵：
@@ -335,8 +342,8 @@ capabilities: {
 | `VV-DIR-1`      | directive prologue 语义不变                 |
 | `VV-SAFE-1`     | 不引入新的全局污染 / eval / with / 危险构造 |
 | `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料    |
-| `VV-CHECK-1`    | 12 类代码质量检查全部执行并通过             |
-| `VV-TEST-1`     | 11 类测试全部执行并通过                     |
+| `VV-CHECK-1`    | 13 类代码质量检查全部执行并通过             |
+| `VV-TEST-1`     | 12 类测试全部执行并通过                     |
 | `VV-VALIDATE-1` | 8 类验证驱动全部执行并通过                  |
 | `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据    |
 
@@ -353,8 +360,8 @@ capabilities: {
 7. `evaluate.thresholds`：0 阈值失败、0 skip、0 transform error；
 8. `confirm.integrity`：确认检查与需求矩阵全部通过；
 9. `requirements.traceability`：需求全部覆盖且通过；
-10. `check.categories`：12 项 check lane 全部执行并通过；
-11. `test.categories`：11 项 test lane 全部执行并通过；
+10. `check.categories`：13 项 check lane 全部执行并通过；
+11. `test.categories`：12 项 test lane 全部执行并通过；
 12. `validate.categories`：9 项 validate lane 全部执行并通过；
 13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
 14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
@@ -392,7 +399,8 @@ capabilities: {
 - 检测阶段的 warning 会导致失败；
 - 验收要求 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”。
+- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（实际 1756），删减测试必须同时下调该值，成为可评审的显式决定。
+- 逐文件下限：`tests/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；减少测试必须同一次改动显式修改基线。
 
 `--no-strict` 只关闭 warning 的失败语义；证据完整性、篡改检测、语义验证
 仍然是硬约束。

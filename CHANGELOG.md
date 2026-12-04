@@ -2,10 +2,71 @@
 
 本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`6101a88`，共 **192** 次提交、**28** 次推送/同步到远端 `origin/main`）。
 
-> 说明：当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag；工作区中尚未提交与推送的本地改动不计入已推送历史。
+> 说明：当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag；工作区中尚未提交与推送的本地改动不计入已推送历史（见 [Unreleased](#unreleased)）。
 
 ## [Unreleased]
 
+### 工作区改动（未提交 / 未推送，2026-12-05）
+
+> 以下改动存在于工作区，尚未 commit 或 push；不计入上方已推送历史，也没有 commit hash。
+
+#### 新增（Added）
+
+##### 程序分析机械升格
+
+- 将 `src/restore/analysis/` 整体迁移到顶层 `src/analysis/`，测试目录同步迁移到 `tests/analysis/`；更新源码 import、`oxlint.config.ts`、文档、README 与本体 `sourceFile` / `modulePath` / `registeredIn`。公共导出、报告字段与 `analyzeProgram` golden 保持不变（机械升格专项 V&V ACCEPTED）。
+
+##### CJIR：MLIR 形状的程序分析 IR
+
+- 新增 `buildCallOps` / `buildProgramIR` / `ir-verify`：`js.call` 成为第一个生产 op，callgraph 从 op 读取 `resolution` / `targets` / `effects`，不再逐调用重推身份。
+- 新增 12 个稳定 `ir/*` 结构诊断码与 `verifyOps`；callgraph 在 build 时校验并把诊断并入 `limitations`、置 `complete=false`，非法 op 不静默丢弃。
+- `ProgramIR` 一次构建 binding table / references / function index / ops，`analyzeProgram` 与 `buildCallGraph` 共用同一上下文；删除 callgraph 的重复 table/references/ops 构建与死 `functionIdByNode`。
+- 新增 `js.tagged_template` 第二个生产 op：`references` 记录 tagged templates，callgraph 将其作为 unresolved call site 消费；``eval`...` `` / ``console.log`...` `` 的 effects 强化为 `meta` / `env`。
+- 新增 `taintPolicyOf` 作为 sanitizer / source / sink 匹配的唯一 owner；`countCalls` 改用共享 `references`，删除二次 `extractReferences`；taint 的 `isFunctionNode` / `isClassNode` 改用 `op-ast`。
+
+#### 变更（Changed）
+
+- `effect-model` 的 tagged-template 分支改为消费共享 `taggedTemplateEffects`；`eval` / `console` tagged template 由原来的 `call` 强化为 `call + meta` / `call + env`。
+- `cfg.js` / `dataflow-support.js` / `abstract-interpretation.js` 的 `FUNCTION_TYPES` / `CLASS_TYPES` 本地副本去重，统一使用 `op-ast.js` 的 `isFunctionNode` / `isClassNode`。
+- 本体新增 `cj:jsCallOp` / `cj:jsTaggedTemplateOp` / `cj:jsCallVerifier` / `cj:analysisIrComponent` / `cj:analysisIrVerifyComponent`；INV-8/9 infrastructure 计数更新为 9，INV-13 改为恰好 2 个生产 op。
+
+##### V&V 证据绑定
+
+- V&V manifest 新增 `contentHash`：tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希；`git-binding` 只能发现 commit 变化，同一 commit 下的未提交改写现在由 `confirm` 的 `worktree-binding` 捕获，确认时重算不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/` 与 `.open-ontologies/` 明确排除，避免证据在运行中自行漂移。
+
+##### 测试语料下限
+
+- `test.minTests` 从 200 提到 **1750**（当前 1756）：此前删掉 1,500 个非分析测试仍能让 V&V 变绿；现在批量删测试会失败，任何下调都必须与配置改动一起评审。新增自测：真实配置的 `minTests ≥ 1700`，以及测试数低于下限时 `accept` 的 `test.green` 判失败。
+- 新增逐文件测试基线 `tests/vv/baselines/test-files.json`（82 个文件）：文件消失或单文件测试数下降即让测试阶段失败（`missing-test-file` / `test-file-budget`），补上标量下限挡不住的 1–2 个测试删除。
+
+- 新增第 13 项 check lane `check/ontology`：合并 `ontology/schema`、`facts`、`shapes` 后运行 `open-ontologies` 的 `validate` / `lint` / SHACL 与全部 12 条 SPARQL 不变量；工具缺失、加载失败或删减不变量（下限 12）都让检测阶段 fail-closed。
+- CI 固定安装 `open-ontologies` `v2.1.0`（`open-ontologies-x86_64-unknown-linux-gnu`，SHA-256 校验）后再跑 `pnpm vv`。
+- 本体事实新增 `cj:checkOntologyLane`；`cj:checkLaneSet` laneCount 12→13；INV-6 的 check 计数 12→13；`AGENTS.md`、`README.md`、`docs/verification-validation.md` 与 `tests/vv/config.*` 同步。
+
+#### 修复（Fixed）
+
+- 关闭 `tagged-template-not-a-call-record` split：tagged template 现在是 callgraph 可见的 call site，并进入 `unresolvedCalls`。
+- 修复 tagged template 的 `eval` / host 调用效果漏报（`meta` / `env`）。
+- 修复 abstract 在 `Function(...)` / 间接 / 成员 / 可选 `eval` 下仍产出 `infeasible-branch` 的 unsound 结论：新增 `dynamic-code` limitation，抑制非字面量分支 finding，并保持 `complete=false`。
+- 修复 callgraph 在 `Object.assign` / `Object.defineProperty` / `Reflect.set` 或别名写入后仍把 `o.m()` 解析为 `method` 的问题：反射 / 别名 mutation 现在降级为 `unresolved`（`non-literal-object`）。
+- 关闭对象逃逸 mutation 漏洞：对象绑定一旦作为调用 / 构造实参、赋值右值、`return`、数组 / 对象容器或 spread 离开本地可证明范围，后续 `o.m()` 不再声称 `method`，降级为 `unresolved`（`non-literal-object`）。反射 mutator 的特例被通用逃逸规则吸收（删除独立 `isReflectiveMutator`）；`sample/` 语料只有 1 个解析（mssdk）从 `method` 变为 `unresolved`。
+- tagged template 作为 taint sink 仍未建模；现在出现 tagged template 时 taint 标记 `tagged-template-not-modeled` 并令 `complete=false`，不再静默返回 0 findings。
+- 传播 `complete`：`dynamicOnly > 0` 现在令 `dynamic.complete` 与顶层 `complete` 为 false；请求的分析层抛错/无结果时，per-layer `complete` 不再默认为 true。
+
+#### 测试与文档（Tests & Docs）
+
+- 新增 `tests/analysis/ir-op.test.js`（7）、`ir-verify.test.js`（14）、`ir.test.js`（4）、`tagged-template.test.js`（3）；`call-effect-golden.json` 更新 tagged eval/console 的强化效果；`loc-budget.test.js` 上限按批准预算更新到 15,529。
+- 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断（symbolic）、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（integration）；`docs/program-analysis.md` 补上 `maxCalls` 与各截断 limitation 码。
+- 新增 V&V 内容绑定测试（`tests/vv.test.js`）：工作树哈希确定性 / 编辑可见 / 非 git 目录降级 / `worktree-binding` 漂移即失败；以及 `check/ontology` 缺工具时失败关闭；`docs/verification-validation.md` 同步 manifest 字段、检查项与工具安装要求。
+- 新增 `docs/analysis-ir.md`；同步 `docs/program-analysis.md`、`docs/call-ops.md`、`src/analysis/README.md`、`AGENTS.md` 与 `ontology/README.md`。
+- 新增 `test/analysis` V&V lane：要求 27 个分析测试文件、至少 317 个测试；缺失或少于预算即失败。V&V config、lane 注册、本体 lane 计数（11→12）、AGENTS 与 verification-validation 文档同步。
+- 验收：全量 **1756/1756**、analysis **321/321**、`pnpm vv` run `2026-12-04T20-08-25-663Z` **ACCEPTED**（check **13/13**、test lanes **12/12**、逐文件基线 **82 文件 0 缺失 0 下降**、confirm **11/11**、evaluate **35/35**）、p95 **22.659ms**、holdout `12345` / sensitivity `777` PASS、本体 **2,647 triples / 12 ASK / SHACL 454 focus**、analysis LOC **15,521**。
+
+#### 边界与残留（Unreleased notes）
+
+- IR-2（`verifyIR` + AnalysisManager / PassPipeline）判定为 **FRONTIER**：净正且无新不变量，未落地。
+- IR-4（native MLIR / SSA / regions / lowering / planner）为显式 **NO-GO**。
+- registry 延后（无按名查询消费者）；taint / abstract / symbolic 的 tagged-template 分支仍读 AST。
 - 当前 `main` 与 `origin/main` 均位于 `6101a88`（尚未打版本 Tag）。
 
 ## [2026-12-03] — 102 commits（Push #4–#28：`54817f3`..`6101a88`）

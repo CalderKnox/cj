@@ -35,6 +35,7 @@ This file is the agent/developer operating manual: workflow, architecture, invar
 | Touch engine/runtime | [src/engine/README.md](src/engine/README.md), [docs/engine-verification.md](docs/engine-verification.md) |
 | Change rebuild/restore/clean | [docs/bundle-rebuild.md](docs/bundle-rebuild.md), [docs/restore-spec.md](docs/restore-spec.md), [docs/clean-spec.md](docs/clean-spec.md) |
 | Add/change an analysis layer | [docs/program-analysis.md](docs/program-analysis.md), [src/analysis/README.md](src/analysis/README.md) |
+| Upgrade the analysis IR (MLIR-shaped) | [docs/analysis-ir.md](docs/analysis-ir.md) |
 | Work on reconstruction fidelity, paired ground truth or proof-carrying rewrites | [docs/reconstruction-inverse-problem.md](docs/reconstruction-inverse-problem.md), `tests/reconstruction/` |
 | Add/change a V&V lane | [docs/verification-validation.md](docs/verification-validation.md), `tests/vv/config.json` |
 | Ask what depends on what | Query the ontology first (below) |
@@ -92,7 +93,7 @@ The sync API cannot run the QuickJS sandbox because `quickjs-wasi` VM creation i
 
 - Tests mirror modules under `tests/`; `tests/engine/`, `tests/rebuild/` and `tests/restore/` add adversarial matrices, z3 formal proofs, fast-check property tests and semantic differential tests. The engine tests execute the real quickjs-wasi runtime — do not mock it.
 - `tests/reconstruction/` is the inverse-problem benchmark, not library API: paired `(original, obfuscated, config)` corpora, normalized AST/token/CFG fidelity, independent V8 / QuickJS / reference oracles, and Z3-checked proof-carrying rewrites. It is wired into the six-stage evidence chain as `validate/reconstruction`; changing its corpus, thresholds or proof boundary requires a matching config and ontology update.
-- `tests/vv/` is the repo-level V&V framework, not library API. Its config is strict: 12 checks, 11 test lanes, 10 validate lanes, minimum test count and fail-closed evidence binding (`configHash` + `corpusHash`). Baselines live in `tests/vv/baselines/`; refresh them only when an output change is intentional.
+- `tests/vv/` is the repo-level V&V framework, not library API. Its config is strict: 13 checks, 12 test lanes, 10 validate lanes, a pinned minimum test count (1750) and fail-closed evidence binding (`configHash` + `corpusHash` + `contentHash`). `check/ontology` requires the `open-ontologies` binary (v2.1.0; CI installs it) and fails closed when it is missing. Baselines live in `tests/vv/baselines/`; refresh them only when an output change is intentional.
 - Public API shape is baselined in `tests/vv/baselines/api.json`; changing exports from `src/index.js` requires an intentional baseline update.
 - Formatting uses oxfmt defaults and linting uses oxlint with zero tolerated errors/warnings in V&V. Complexity and file-size thresholds are enforced by `tests/vv/checks/`.
 
