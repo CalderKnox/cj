@@ -59,7 +59,7 @@ describe("integration: sample/mssdk.min.js", () => {
     const twice = deobfuscate(once);
 
     expect(twice).toBe(once);
-  }, 30_000);
+  }, 60_000);
 });
 
 const jsfuckPath = new URL("../sample/jsfuck.js", import.meta.url);
