@@ -124,10 +124,10 @@ cj:restoreModule a cj:RestoreModule ;
     cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc .
 
 cj:analysisModule a cj:AnalysisModule ;
-    rdfs:label "src/restore/analysis"@en ;
+    rdfs:label "src/analysis"@en ;
     rdfs:comment "只读、有界、可审计的 MECE 程序分析；不执行输入、不修改 AST。"@zh ;
-    cj:sourceFile "src/restore/analysis/index.js" ;
-    cj:modulePath "src/restore/analysis" ;
+    cj:sourceFile "src/analysis/index.js" ;
+    cj:modulePath "src/analysis" ;
     cj:hasAnalysisLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer , cj:orchestrationLayer ;
@@ -140,43 +140,43 @@ cj:analysisModule a cj:AnalysisModule ;
 cj:analysisEffComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/eff.js"@en ;
     rdfs:comment "效果格与排序的唯一所有者；只回答有哪些可观测效果。"@zh ;
-    cj:sourceFile "src/restore/analysis/eff.js" ;
+    cj:sourceFile "src/analysis/eff.js" ;
     cj:isInfrastructure true .
 
 cj:analysisOpAstComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/op-ast.js"@en ;
     rdfs:comment "函数 / 类判定、mayBeObject 与三模式 staticKeyOf 的唯一所有者。"@zh ;
-    cj:sourceFile "src/restore/analysis/op-ast.js" ;
+    cj:sourceFile "src/analysis/op-ast.js" ;
     cj:isInfrastructure true .
 
 cj:analysisOpSymbolComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/op-symbol.js"@en ;
     rdfs:comment "accessPathOf / rootSymbolOf 的唯一所有者。"@zh ;
-    cj:sourceFile "src/restore/analysis/op-symbol.js" ;
+    cj:sourceFile "src/analysis/op-symbol.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallShapeComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/call-shape.js"@en ;
     rdfs:comment "调用节点判定、目标名、被调身份与 call site 的唯一读取者。"@zh ;
-    cj:sourceFile "src/restore/analysis/call-shape.js" ;
+    cj:sourceFile "src/analysis/call-shape.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallResolveComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/call-resolve.js"@en ;
     rdfs:comment "调用解析的唯一所有者；输出 resolution / resolved / reason。"@zh ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" ;
+    cj:sourceFile "src/analysis/call-resolve.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallOpComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/call-op.js"@en ;
     rdfs:comment "调用内在效果（call / env / meta）的唯一所有者。"@zh ;
-    cj:sourceFile "src/restore/analysis/call-op.js" ;
+    cj:sourceFile "src/analysis/call-op.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/call-boundary.js"@en ;
     rdfs:comment "调用后失效捕获绑定与全局的共享边界。"@zh ;
-    cj:sourceFile "src/restore/analysis/call-boundary.js" ;
+    cj:sourceFile "src/analysis/call-boundary.js" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------
@@ -188,126 +188,126 @@ cj:reasonMissingCallPath a cj:ResolutionReason ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "missing-call-path" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonMissingCallee a cj:ResolutionReason ;
     rdfs:label "missing-callee"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "missing-callee" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonUnsupportedCallee a cj:ResolutionReason ;
     rdfs:label "unsupported-callee"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unsupported-callee" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonUnboundIdentifier a cj:ResolutionReason ;
     rdfs:label "unbound-identifier"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unbound-identifier" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonBindingWithoutPath a cj:ResolutionReason ;
     rdfs:label "binding-without-path"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "binding-without-path" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonNonFunctionInitializer a cj:ResolutionReason ;
     rdfs:label "non-function-initializer"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-initializer" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonParameterOrLocalBinding a cj:ResolutionReason ;
     rdfs:label "parameter-or-local-binding"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "parameter-or-local-binding" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonNonFunctionBinding a cj:ResolutionReason ;
     rdfs:label "non-function-binding"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-binding" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonThisMember a cj:ResolutionReason ;
     rdfs:label "this-member"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "this-member" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonNonLiteralObject a cj:ResolutionReason ;
     rdfs:label "non-literal-object"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-literal-object" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonPropertyNotFound a cj:ResolutionReason ;
     rdfs:label "property-not-found"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "property-not-found" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonDynamicObjectShape a cj:ResolutionReason ;
     rdfs:label "dynamic-object-shape"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "dynamic-object-shape" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonAccessorProperty a cj:ResolutionReason ;
     rdfs:label "accessor-property"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "accessor-property" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonNonFunctionProperty a cj:ResolutionReason ;
     rdfs:label "non-function-property"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-property" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonUnsupportedProperty a cj:ResolutionReason ;
     rdfs:label "unsupported-property"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unsupported-property" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonUnregisteredFunction a cj:ResolutionReason ;
     rdfs:label "unregistered-function"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unregistered-function" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonOptionalChaining a cj:ResolutionReason ;
     rdfs:label "optional-chaining"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "dynamic" ;
     cj:reasonCode "optional-chaining" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:reasonComputedProperty a cj:ResolutionReason ;
     rdfs:label "computed-property"@en ;
     rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "dynamic" ;
     cj:reasonCode "computed-property" ;
-    cj:sourceFile "src/restore/analysis/call-resolve.js" .
+    cj:sourceFile "src/analysis/call-resolve.js" .
 
 cj:modelModule a cj:ModelModule ;
     rdfs:label "src/restore/model"@en ;
@@ -568,7 +568,7 @@ cj:referenceCategory a cj:Component ;
 cj:noObservableEffectGuard a cj:Guard ;
     rdfs:label "no-observable-effect"@en ;
     rdfs:comment "表达式必须满足 isPureExpression：无副作用且不会抛异常。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:guardCode "no-observable-effect" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
@@ -734,93 +734,93 @@ cj:executeDecoderCallsPass a cj:TransformPass ;
 cj:structureLayer a cj:AnalysisLayer ;
     rdfs:label "structure"@en ;
     rdfs:comment "结构层：可达性与控制流连接。"@zh ;
-    cj:sourceFile "src/restore/analysis/cfg.js" ;
+    cj:sourceFile "src/analysis/cfg.js" ;
     cj:layerId "structure" ;
     cj:answeredQuestion "哪些点可达？控制流如何连接？" ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:effectsLayer a cj:AnalysisLayer ;
     rdfs:label "effects"@en ;
     rdfs:comment "效果层：求值会产生哪些可观测效果，是否可安全删除。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:layerId "effects" ;
     cj:answeredQuestion "求值会产生哪些可观测效果？是否可安全删除？" ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:referencesLayer a cj:AnalysisLayer ;
     rdfs:label "references"@en ;
     rdfs:comment "引用层：名字在何处被定义 / 读取 / 写入 / 调用；并提供结构变换与验证驱动删除共用的死绑定与直接函数体判定。"@zh ;
-    cj:sourceFile "src/restore/analysis/references.js" ;
+    cj:sourceFile "src/analysis/references.js" ;
     cj:layerId "references" ;
     cj:answeredQuestion "名字在何处被定义 / 读取 / 写入 / 调用？" ;
     cj:dependsOnLayer cj:structureLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:dataflowLayer a cj:AnalysisLayer ;
     rdfs:label "dataflow"@en ;
     rdfs:comment "数据流层：到达定义与活跃变量。"@zh ;
-    cj:sourceFile "src/restore/analysis/dataflow.js" ;
+    cj:sourceFile "src/analysis/dataflow.js" ;
     cj:layerId "dataflow" ;
     cj:answeredQuestion "哪些定义到达某点？哪些变量在该点活跃？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:abstractLayer a cj:AnalysisLayer ;
     rdfs:label "abstract"@en ;
     rdfs:comment "抽象解释层：常量 / 区间 / truthiness 抽象值。"@zh ;
-    cj:sourceFile "src/restore/analysis/abstract-interpretation.js" ;
+    cj:sourceFile "src/analysis/abstract-interpretation.js" ;
     cj:layerId "abstract" ;
     cj:answeredQuestion "每点变量的可能抽象值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:symbolicLayer a cj:AnalysisLayer ;
     rdfs:label "symbolic"@en ;
     rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.js。"@zh ;
-    cj:sourceFile "src/restore/analysis/symbolic.js" ;
+    cj:sourceFile "src/analysis/symbolic.js" ;
     cj:layerId "symbolic" ;
     cj:answeredQuestion "哪些路径可行？路径约束与符号返回值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:callgraphLayer a cj:AnalysisLayer ;
     rdfs:label "callgraph"@en ;
     rdfs:comment "过程间层：调用点解析与函数摘要。"@zh ;
-    cj:sourceFile "src/restore/analysis/callgraph.js" ;
+    cj:sourceFile "src/analysis/callgraph.js" ;
     cj:layerId "callgraph" ;
     cj:answeredQuestion "调用点解析到哪些函数？函数摘要是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:taintLayer a cj:AnalysisLayer ;
     rdfs:label "taint"@en ;
     rdfs:comment "信息流层：source → sink 传播与过程间摘要。"@zh ;
-    cj:sourceFile "src/restore/analysis/taint.js" ;
+    cj:sourceFile "src/analysis/taint.js" ;
     cj:layerId "taint" ;
     cj:answeredQuestion "敏感 source 能否到达 sink？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer , cj:callgraphLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:dynamicLayer a cj:AnalysisLayer ;
     rdfs:label "dynamic"@en ;
     rdfs:comment "动态证据层：消费调用方注入的运行时分支 / sink 观察，与静态证明交叉验证；不执行输入、不创建 VM。"@zh ;
-    cj:sourceFile "src/restore/analysis/dynamic.js" ;
+    cj:sourceFile "src/analysis/dynamic.js" ;
     cj:layerId "dynamic" ;
     cj:answeredQuestion "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？" ;
     cj:dependsOnLayer cj:structureLayer , cj:abstractLayer , cj:symbolicLayer ,
         cj:taintLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 cj:orchestrationLayer a cj:AnalysisLayer ;
     rdfs:label "orchestration"@en ;
     rdfs:comment "编排层：按需组合分析并输出稳定报告；不新增分析语义。"@zh ;
-    cj:sourceFile "src/restore/analysis/index.js" ;
+    cj:sourceFile "src/analysis/index.js" ;
     cj:layerId "orchestration" ;
     cj:answeredQuestion "如何按需组合以上分析并输出稳定报告？" ;
     cj:dependsOnLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer ;
-    cj:registeredIn "src/restore/analysis/taxonomy.js" .
+    cj:registeredIn "src/analysis/taxonomy.js" .
 
 # ---------------------------------------------------------------------------
 # MECE effect categories
@@ -829,7 +829,7 @@ cj:orchestrationLayer a cj:AnalysisLayer ;
 cj:effectNone a cj:EffectCategory ;
     rdfs:label "none"@en ;
     rdfs:comment "求值无效果且不抛异常；唯一允许被结构删除的类别。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "none" ;
     cj:severityRank 0 ;
     cj:structurallyDeletable true .
@@ -837,7 +837,7 @@ cj:effectNone a cj:EffectCategory ;
 cj:effectRead a cj:EffectCategory ;
     rdfs:label "read"@en ;
     rdfs:comment "可能抛异常或触发 getter / Proxy 的读取。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "read" ;
     cj:severityRank 1 ;
     cj:structurallyDeletable false .
@@ -845,7 +845,7 @@ cj:effectRead a cj:EffectCategory ;
 cj:effectBind a cj:EffectCategory ;
     rdfs:label "bind"@en ;
     rdfs:comment "绑定、提升或全局属性创建。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "bind" ;
     cj:severityRank 2 ;
     cj:structurallyDeletable false .
@@ -853,7 +853,7 @@ cj:effectBind a cj:EffectCategory ;
 cj:effectModule a cj:EffectCategory ;
     rdfs:label "module"@en ;
     rdfs:comment "模块链接与实时绑定。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "module" ;
     cj:severityRank 3 ;
     cj:structurallyDeletable false .
@@ -861,7 +861,7 @@ cj:effectModule a cj:EffectCategory ;
 cj:effectCall a cj:EffectCategory ;
     rdfs:label "call"@en ;
     rdfs:comment "调用用户代码（含 new / tagged template / 迭代）。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "call" ;
     cj:severityRank 4 ;
     cj:structurallyDeletable false .
@@ -869,7 +869,7 @@ cj:effectCall a cj:EffectCategory ;
 cj:effectEnv a cj:EffectCategory ;
     rdfs:label "env"@en ;
     rdfs:comment "调用宿主环境（时钟 / 随机 / 定时器 / IO / 日志）。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "env" ;
     cj:severityRank 5 ;
     cj:structurallyDeletable false .
@@ -877,7 +877,7 @@ cj:effectEnv a cj:EffectCategory ;
 cj:effectWrite a cj:EffectCategory ;
     rdfs:label "write"@en ;
     rdfs:comment "修改可达状态。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "write" ;
     cj:severityRank 6 ;
     cj:structurallyDeletable false .
@@ -885,7 +885,7 @@ cj:effectWrite a cj:EffectCategory ;
 cj:effectAsync a cj:EffectCategory ;
     rdfs:label "async"@en ;
     rdfs:comment "调度 / 微任务顺序。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "async" ;
     cj:severityRank 7 ;
     cj:structurallyDeletable false .
@@ -893,7 +893,7 @@ cj:effectAsync a cj:EffectCategory ;
 cj:effectControl a cj:EffectCategory ;
     rdfs:label "control"@en ;
     rdfs:comment "非局部控制流（中止、跳转、异常）。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:effectId "control" ;
     cj:severityRank 8 ;
     cj:structurallyDeletable false .
@@ -901,7 +901,7 @@ cj:effectControl a cj:EffectCategory ;
 cj:effectMeta a cj:EffectCategory ;
     rdfs:label "meta"@en ;
     rdfs:comment "meta 包含 eval / Function；只有未绑定直接 eval / with 关闭结构变换，Function 构造器的 meta 不关闭结构变换。"@zh ;
-    cj:sourceFile "src/restore/analysis/call-op.js" ;
+    cj:sourceFile "src/analysis/call-op.js" ;
     cj:effectId "meta" ;
     cj:severityRank 9 ;
     cj:structurallyDeletable false .
@@ -1023,7 +1023,7 @@ cj:analyzeProgramExport a cj:PublicInterface ;
     rdfs:label "analyzeProgram"@en ;
     rdfs:comment "只读程序分析入口；输出稳定、可序列化报告。"@zh ;
     cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/analysis/index.js" ;
+    cj:implementationFile "src/analysis/index.js" ;
     cj:exportName "analyzeProgram" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1594,7 +1594,7 @@ cj:inconclusiveNotEquivalentInvariant a cj:Invariant ;
 cj:onlyNoneDeletableInvariant a cj:Invariant ;
     rdfs:label "only none is structurally deletable"@en ;
     rdfs:comment "MECE 效果分类中只有 none 允许被结构重建删除；其余类别永不删除或重排。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:evidence "EFFECT_CATEGORIES order; isPureExpression guards deletions" ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -1602,7 +1602,7 @@ cj:onlyNoneDeletableInvariant a cj:Invariant ;
 cj:effectSeverityOrderInvariant a cj:Invariant ;
     rdfs:label "effect severity order"@en ;
     rdfs:comment "严重度顺序：none < read < bind < module < call < env < write < async < control < meta；报告取最高者。"@zh ;
-    cj:sourceFile "src/restore/analysis/effect-model.js" ;
+    cj:sourceFile "src/analysis/effect-model.js" ;
     cj:evidence "EFFECT_CATEGORIES array order; highest() selection" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -1723,9 +1723,9 @@ cj:restoreReadmeDoc a cj:Document ;
     cj:sourceFile "src/restore/README.md" .
 
 cj:analysisReadmeDoc a cj:Document ;
-    rdfs:label "src/restore/analysis/README.md"@en ;
+    rdfs:label "src/analysis/README.md"@en ;
     rdfs:comment "分析引擎的 MECE 划分、统一约定与已知边界。"@zh ;
-    cj:sourceFile "src/restore/analysis/README.md" .
+    cj:sourceFile "src/analysis/README.md" .
 
 cj:engineTests a cj:TestSuite ;
     rdfs:label "tests/engine"@en ;

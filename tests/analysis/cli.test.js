@@ -1,0 +1,230 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { sourceHash } from "../../src/analysis/dynamic.js";
+import { parseArgs, runCli } from "../../src/cli.js";
+
+function makeIo() {
+  const stdout = [];
+  const stderr = [];
+
+  return {
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdoutText: () => stdout.join(""),
+    stderrText: () => stderr.join(""),
+  };
+}
+
+const FIXTURE = `
+  function handle(input) {
+    var raw = document.cookie;
+    if (input) { eval(raw); }
+    return raw;
+  }
+  function constantBranch() {
+    var flag = true;
+    if (flag) { return 1; }
+    return 2;
+  }
+`;
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-analyze-cli-"));
+const inputPath = path.join(directory, "input.js");
+const outputPath = path.join(directory, "analysis.json");
+
+afterAll(() => {
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+describe("analyze CLI options", () => {
+  it("parses --analyze and a comma-separated --analyses list", () => {
+    const parsed = parseArgs([
+      "in.js",
+      "--analyze",
+      "--analyses",
+      "dataflow, taint",
+    ]);
+
+    expect(parsed.options.analyze).toBe(true);
+    expect(parsed.options.analyses).toEqual(["dataflow", "taint"]);
+  });
+
+  it("rejects --analyses without --analyze", () => {
+    expect(() => parseArgs(["in.js", "--analyses", "dataflow"])).toThrow(
+      /requires --analyze/
+    );
+  });
+
+  it("parses --dynamic observations for --analyze", () => {
+    const parsed = parseArgs([
+      "in.js",
+      "--analyze",
+      "--dynamic",
+      "observations.json",
+    ]);
+
+    expect(parsed.options.dynamicFile).toBe("observations.json");
+    expect(() =>
+      parseArgs(["in.js", "--dynamic", "observations.json"])
+    ).toThrow(/requires --analyze/);
+  });
+
+  it("rejects unknown analyses before doing any IO", () => {
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--analyses", "nope"])
+    ).toThrow(/unknown analyses/);
+  });
+
+  it("rejects mixing --analyze with transform and verification options", () => {
+    expect(() => parseArgs(["in.js", "--analyze", "--clean"])).toThrow(
+      /cannot be combined/
+    );
+    expect(() => parseArgs(["in.js", "--analyze", "--deobfuscate"])).toThrow(
+      /cannot be combined/
+    );
+    expect(() => parseArgs(["in.js", "--analyze", "--rebuild"])).toThrow(
+      /cannot be combined/
+    );
+    expect(() => parseArgs(["in.js", "--analyze", "--restore"])).toThrow(
+      /cannot be combined/
+    );
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--audit", "a.json"])
+    ).toThrow(/cannot be combined/);
+    expect(() => parseArgs(["in.js", "--analyze", "--replays", "2"])).toThrow(
+      /cannot be combined/
+    );
+  });
+});
+
+describe("analyze CLI output", () => {
+  it("writes a deterministic JSON model report to stdout", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(runCli([inputPath, "--analyze"], io)).resolves.toBe(0);
+
+    expect(io.stderrText()).toBe("");
+    const report = JSON.parse(io.stdoutText());
+    expect(report.engine).toBe("cj-analysis");
+    expect(report.complete).toBe(false);
+    expect(
+      report.taint.findings.some((finding) => finding.code === "tainted-flow")
+    ).toBe(true);
+  });
+
+  it("is read-only and deterministic across runs", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const first = makeIo();
+    const second = makeIo();
+    await expect(runCli([inputPath, "--analyze"], first)).resolves.toBe(0);
+    await expect(runCli([inputPath, "--analyze"], second)).resolves.toBe(0);
+
+    expect(first.stdoutText()).toBe(second.stdoutText());
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
+  });
+
+  it("runs only the requested analysis layers", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--analyses", "dataflow"], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.analyses).toEqual(["dataflow"]);
+    expect(report.dataflow).not.toBeNull();
+    expect(report.abstract).toBeNull();
+    expect(report.symbolic).toBeNull();
+    expect(report.taint).toBeNull();
+    expect(report.callgraph).toBeNull();
+    expect(report.hybrid).toBeNull();
+  });
+
+  it("includes hybrid evidence when abstract and symbolic are both requested", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--analyses", "abstract,symbolic"], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.hybrid).not.toBeNull();
+    expect(report.hybrid.compared).toBeGreaterThan(0);
+    expect(report.hybrid.disagreements).toEqual([]);
+  });
+
+  it("cross-validates injected runtime observations without executing input", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+    const dynamicPath = path.join(directory, "observations.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        sourceHash: sourceHash(FIXTURE),
+        complete: true,
+        branches: [{ line: 9, taken: true }],
+      }),
+      "utf-8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.dynamic).not.toBeNull();
+    expect(report.dynamic.confirmed).toBe(1);
+    expect(report.dynamic.contradicted).toBe(0);
+    expect(report.dynamic.complete).toBe(true);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
+  });
+
+  it("writes the report to a file and keeps stdout empty", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "-o", outputPath], io)
+    ).resolves.toBe(0);
+
+    expect(io.stdoutText()).toBe("");
+    expect(io.stderrText()).toBe("");
+    const report = JSON.parse(fs.readFileSync(outputPath, "utf-8"));
+    expect(report.engine).toBe("cj-analysis");
+  });
+
+  it("emits compact JSON with --compact", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--compact"], io)
+    ).resolves.toBe(0);
+
+    expect(io.stdoutText().trim().split("\n")).toHaveLength(1);
+  });
+
+  it("fails closed on unparseable input without writing output", async () => {
+    const badInput = path.join(directory, "bad.js");
+    const badOutput = path.join(directory, "bad.json");
+    fs.writeFileSync(badInput, "var = ;", "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([badInput, "--analyze", "-o", badOutput], io)
+    ).resolves.toBe(1);
+
+    expect(io.stdoutText()).toBe("");
+    expect(io.stderrText()).not.toBe("");
+    expect(fs.existsSync(badOutput)).toBe(false);
+  });
+});

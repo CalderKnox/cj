@@ -3,15 +3,15 @@ import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
-} from "../../analysis/abstract-interpretation.js";
-import { buildProgramCFG } from "../../analysis/cfg.js";
-import { crossValidateBranches } from "../../analysis/cross-validate.js";
-import { buildDataFlow } from "../../analysis/dataflow.js";
+} from "../../../analysis/abstract-interpretation.js";
+import { buildProgramCFG } from "../../../analysis/cfg.js";
+import { crossValidateBranches } from "../../../analysis/cross-validate.js";
+import { buildDataFlow } from "../../../analysis/dataflow.js";
 import {
   createBindingTable,
   extractReferences,
-} from "../../analysis/references.js";
-import { executeSymbolically } from "../../analysis/symbolic.js";
+} from "../../../analysis/references.js";
+import { executeSymbolically } from "../../../analysis/symbolic.js";
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { collectCapturedBindings } from "./captured-bindings.js";

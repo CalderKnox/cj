@@ -1,8 +1,8 @@
 import * as t from "@babel/types";
 
+import { isPureExpression } from "../../../analysis/effect-model.js";
 import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { isPureExpression } from "../../analysis/effect-model.js";
 import { refuse } from "../../model/stats.js";
 
 /**

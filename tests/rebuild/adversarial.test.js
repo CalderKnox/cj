@@ -2,7 +2,7 @@ import vm from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-import { EFFECT_CATEGORIES } from "../../src/restore/analysis/effect-model.js";
+import { EFFECT_CATEGORIES } from "../../src/analysis/effect-model.js";
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";

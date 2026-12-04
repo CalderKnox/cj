@@ -4,7 +4,6 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `analysis/` | MECE 程序分析引擎（CFG、数据流、抽象解释、符号执行、污点、调用图）与效果分类 |
 | `model/` | directives / module / binding 结构契约、变换统计 |
 | `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass |
 | `rebuild.js` | 无副作用固定点重建 |

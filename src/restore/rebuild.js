@@ -2,15 +2,15 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
+import {
+  classifyExpression,
+  classifyStatement,
+} from "../analysis/effect-model.js";
+import { analyzeProgram, ANALYSIS_IDS } from "../analysis/index.js";
 import { hashJson, sha256 } from "../engine/hash.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
-import {
-  classifyExpression,
-  classifyStatement,
-} from "./analysis/effect-model.js";
-import { analyzeProgram, ANALYSIS_IDS } from "./analysis/index.js";
 import { buildContract, checkContract } from "./model/contract.js";
 import { createStats, snapshotStats } from "./model/stats.js";
 import { removeDeadBindings } from "./transformer/declaration/dead-bindings.js";

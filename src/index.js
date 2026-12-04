@@ -9,4 +9,4 @@ export {
   restoreProgram,
 } from "./restore/index.js";
 
-export { analyzeProgram } from "./restore/analysis/index.js";
+export { analyzeProgram } from "./analysis/index.js";

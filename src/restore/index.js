@@ -2,7 +2,7 @@
  * `src/restore` 公共入口。
  *
  * 内部分层：
- * - `analysis/`：效果分类与纯度；
+ * - 顶层 `../analysis/`：效果分类与纯度；
  * - `model/`：结构契约、变换统计；
  * - 各 pass 目录：等价变换；
  * - `runtime/`：封闭运行时；
@@ -16,7 +16,7 @@ export {
   classifyExpressionEffects,
   classifyStatement,
   isPureExpression,
-} from "./analysis/effect-model.js";
+} from "../analysis/effect-model.js";
 
 export {
   ANALYSIS_IDS,
@@ -24,7 +24,7 @@ export {
   DEFAULT_BUDGETS,
   analyzeProgram,
   validateAnalysisLayers,
-} from "./analysis/index.js";
+} from "../analysis/index.js";
 
 export { buildContract, checkContract } from "./model/contract.js";
 

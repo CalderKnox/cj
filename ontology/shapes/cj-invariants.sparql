@@ -96,7 +96,7 @@ ASK {
   FILTER (?c = 18 && ?distinct = 18)
   FILTER NOT EXISTS {
     ?reason a cj:ResolutionReason ; cj:sourceFile ?file .
-    FILTER (STR(?file) != "src/restore/analysis/call-resolve.js")
+    FILTER (STR(?file) != "src/analysis/call-resolve.js")
   }
 }
 
@@ -111,7 +111,7 @@ ASK {
   FILTER (?files = 7)
   FILTER NOT EXISTS {
     ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file .
-    FILTER (!STRSTARTS(STR(?file), "src/restore/analysis/"))
+    FILTER (!STRSTARTS(STR(?file), "src/analysis/"))
   }
 }
 
@@ -134,7 +134,7 @@ ASK {
 # INV-11: the meta effect is emitted by call-op.js and remains non-deletable.
 ASK {
   cj:effectMeta a cj:EffectCategory ;
-      cj:sourceFile "src/restore/analysis/call-op.js" ;
+      cj:sourceFile "src/analysis/call-op.js" ;
       cj:severityRank 9 ;
       cj:structurallyDeletable false .
 }

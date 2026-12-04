@@ -711,7 +711,7 @@ if (audit.status !== "verified") {
 输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
 失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
 
-## 程序分析引擎（src/restore/analysis）
+## 程序分析引擎（src/analysis）
 
 `analyzeProgram()` 提供只读、有界、可审计的程序分析，供清理器与安全审计
 消费。分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
@@ -733,7 +733,7 @@ if (audit.status !== "verified") {
 
 ```js
 import { analyzeProgram } from "./src/index.js";
-import { sourceHash } from "./src/restore/analysis/index.js";
+import { sourceHash } from "./src/analysis/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
@@ -1161,7 +1161,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 - `sum(states)` 数组成员状态机已支持常量入口向量、`slice` 常量池展开、
   符号分支与 fallthrough；入口不唯一、状态逃逸、非线性下标、循环状态图
   与未知写入仍保持原结构。
-- `src/restore/analysis/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
+- `src/analysis/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
   只读分析；目前由沙箱解码候选消费这些证据，结构删除仍只使用各自的局部
   证明，不直接读取分析报告。
 - 字符串数组 / 对象常量池还原只处理**直接成员读取**；沙箱解码会额外解析
