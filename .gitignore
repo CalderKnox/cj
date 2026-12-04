@@ -16,5 +16,6 @@ target.*.js
 
 # Claude Code personal overrides; shared project config stays tracked
 .claude/settings.local.json
+.claude/settings_*.json
 .claude/.cc-writes/
 .claude/worktrees/
