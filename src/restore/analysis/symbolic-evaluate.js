@@ -5,6 +5,8 @@ import {
   applyUnaryOperator,
   evaluateConstant,
 } from "../transformer/expression/evaluator.js";
+import { isCallNode, targetNameOf } from "./call-shape.js";
+import { staticKeyOf } from "./op-ast.js";
 import {
   bindingKeyOf,
   constantOf,
@@ -56,6 +58,10 @@ function evaluateNode(ast, path, state, ctx) {
       state,
       ctx
     );
+  }
+
+  if (isCallNode(ast)) {
+    return evaluateCall(ast, path, state, ctx);
   }
 
   switch (ast.type) {
@@ -128,12 +134,6 @@ function evaluateNode(ast, path, state, ctx) {
     case "MemberExpression":
     case "OptionalMemberExpression": {
       return evaluateMember(ast, path, state, ctx);
-    }
-
-    case "CallExpression":
-    case "OptionalCallExpression":
-    case "NewExpression": {
-      return evaluateCall(ast, path, state, ctx);
     }
 
     case "TaggedTemplateExpression": {
@@ -378,7 +378,7 @@ function evaluateObject(ast, path, state, ctx) {
       );
     }
 
-    const name = staticKeyName(property.key, property.computed);
+    const name = staticKeyOf(property.key, property.computed, "object-key");
 
     if (name == null) {
       return;
@@ -418,7 +418,7 @@ function evaluateMember(ast, path, state, ctx) {
     evaluateNode(ast.property, path?.get?.("property") ?? null, state, ctx);
   }
 
-  const name = staticKeyName(ast.property, ast.computed);
+  const name = staticKeyOf(ast.property, ast.computed, "reference");
 
   if (object.kind === "object" && name != null && object.properties) {
     if (Object.hasOwn(object.properties, name)) {
@@ -438,7 +438,7 @@ function evaluateCall(ast, path, state, ctx) {
   recordObservation(ctx, {
     kind: "call",
     nodeId: ctx.nodeId,
-    target: staticCalleeName(ast.callee),
+    target: targetNameOf(ast.callee),
   });
   ctx.sawCall = true;
   // 闭包写入的外层绑定 / 未绑定全局可能在调用中改变：换成新的符号，
@@ -457,7 +457,7 @@ function evaluateTagged(ast, path, state, ctx) {
   recordObservation(ctx, {
     kind: "call",
     nodeId: ctx.nodeId,
-    target: staticCalleeName(ast.tag),
+    target: targetNameOf(ast.tag),
   });
   ctx.sawCall = true;
   invalidateCallState(state, ctx);
@@ -581,7 +581,7 @@ function evaluateAssignment(ast, path, state, ctx) {
   recordObservation(ctx, {
     kind: "write",
     nodeId: ctx.nodeId,
-    target: accessNameOf(ast.left),
+    target: targetNameOf(ast.left),
   });
 
   return right;
@@ -610,7 +610,7 @@ function evaluateUpdate(ast, path, state, ctx) {
   recordObservation(ctx, {
     kind: "write",
     nodeId: ctx.nodeId,
-    target: accessNameOf(ast.argument),
+    target: targetNameOf(ast.argument),
   });
 
   return unknownValue("update");
@@ -637,87 +637,6 @@ export function knownTruthiness(value) {
   }
 
   return "unknown";
-}
-
-/** 静态属性名（非计算标识符 / 字符串 / 数字 / 私有名）。 */
-function staticKeyName(key, computed) {
-  if (!key) {
-    return null;
-  }
-
-  if (!computed && t.isIdentifier(key)) {
-    return key.name;
-  }
-
-  if (!computed && t.isPrivateName(key)) {
-    return `#${key.id.name}`;
-  }
-
-  if (t.isStringLiteral(key)) {
-    return key.value;
-  }
-
-  if (t.isNumericLiteral(key)) {
-    return String(key.value);
-  }
-
-  return null;
-}
-
-/** 静态 callee 名，仅用于观测 target，不解析绑定。 */
-function staticCalleeName(callee) {
-  if (!callee) {
-    return null;
-  }
-
-  if (t.isIdentifier(callee)) {
-    return callee.name;
-  }
-
-  if (t.isSuper(callee)) {
-    return "super";
-  }
-
-  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
-    const base = staticCalleeName(callee.object);
-    const property = staticKeyName(callee.property, callee.computed);
-
-    if (property == null) {
-      return base;
-    }
-
-    return base ? `${base}.${property}` : property;
-  }
-
-  if (t.isCallExpression(callee)) {
-    return staticCalleeName(callee.callee);
-  }
-
-  return null;
-}
-
-/** 静态访问路径，仅用于观测 target。 */
-function accessNameOf(node) {
-  if (!node) {
-    return null;
-  }
-
-  if (t.isIdentifier(node)) {
-    return node.name;
-  }
-
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const base = accessNameOf(node.object);
-    const property = staticKeyName(node.property, node.computed);
-
-    if (property == null) {
-      return base;
-    }
-
-    return base ? `${base}.${property}` : property;
-  }
-
-  return null;
 }
 
 function foldUnary(operator, argument) {
