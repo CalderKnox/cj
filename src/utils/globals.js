@@ -301,6 +301,28 @@ export function collectGlobalTaint(programPath) {
 }
 
 /**
+ * 直接 `eval` / `with` 会使标识符解析动态化；返回首个原因码或 `null`。
+ *
+ * 结构变换与验证驱动删除共用这一判定，避免多处实现漂移。
+ *
+ * @param {import("@babel/traverse").NodePath} programPath
+ * @returns {"direct-eval" | "with-statement" | null}
+ */
+export function dynamicScopeReason(programPath) {
+  const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
+
+  if (hasDirectEval) {
+    return "direct-eval";
+  }
+
+  if (hasWith) {
+    return "with-statement";
+  }
+
+  return null;
+}
+
+/**
  * 判断一个读取点是否可能被“通过全局对象”的成员写改写。
  *
  * 只对脚本模式（非 ESM）的 Program 作用域 `var` / 函数声明（hoisted）生效：

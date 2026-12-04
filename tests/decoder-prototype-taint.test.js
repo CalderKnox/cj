@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import { isSandboxSafeFunction } from "../src/restore/transformer/expression/decoder-safety.js";
 import { collectSandboxCandidates } from "../src/restore/transformer/expression/execute-decoder.js";
 import { transformSync } from "../src/utils/babel.js";
-import { collectGlobalTaint } from "../src/utils/globals.js";
+import {
+  collectGlobalTaint,
+  dynamicScopeReason,
+} from "../src/utils/globals.js";
 
 const traverse = _traverse.default ?? _traverse;
 
@@ -40,6 +43,42 @@ const DECODER = `
   function dec(s) { return s.charCodeAt(0); }
   var out = dec("h");
 `;
+
+function programPathOf(code) {
+  let programPath = null;
+
+  const ast = parse(code, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+  });
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  return programPath;
+}
+
+describe("dynamic scope reason", () => {
+  it("returns null for static code", () => {
+    expect(dynamicScopeReason(programPathOf("var x = 1; x;"))).toBeNull();
+  });
+
+  it("reports with statements", () => {
+    expect(dynamicScopeReason(programPathOf("with ({}) {}"))).toBe(
+      "with-statement"
+    );
+  });
+
+  it("prefers direct eval over with", () => {
+    expect(dynamicScopeReason(programPathOf("with ({}) {} eval('1');"))).toBe(
+      "direct-eval"
+    );
+  });
+});
 
 describe("decoder sandbox prototype taint", () => {
   it("accepts a pure decoder when no prototype is tainted", () => {

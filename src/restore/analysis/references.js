@@ -1207,3 +1207,32 @@ export function collectClosureAccessKeys(cfg, keyFor) {
 export function collectClosureWriteKeys(cfg, keyFor) {
   return collectClosureAccessKeys(cfg, keyFor).writes;
 }
+
+/**
+ * 绑定是否在静态意义上死亡：零引用、零写入 / 重绑定。
+ *
+ * `dead-bindings` 与验证驱动删除共用这一判定，避免可达性标准漂移。
+ *
+ * @param {import("@babel/traverse").Binding | undefined} binding
+ * @returns {boolean}
+ */
+export function isDeadBinding(binding) {
+  return Boolean(
+    binding &&
+    binding.referencePaths.length === 0 &&
+    binding.constantViolations.length === 0
+  );
+}
+
+/**
+ * 函数声明是否直接位于函数体中；块级 / 单语句位置受 Annex B 语义影响。
+ *
+ * @param {import("@babel/traverse").NodePath} functionPath 函数声明路径
+ * @returns {boolean}
+ */
+export function isDirectFunctionBody(functionPath) {
+  return Boolean(
+    functionPath.parentPath?.isBlockStatement() &&
+    functionPath.parentPath.parentPath?.isFunction()
+  );
+}

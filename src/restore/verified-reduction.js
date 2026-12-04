@@ -4,7 +4,8 @@ import * as t from "@babel/types";
 
 import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
 import { transformSync } from "../utils/babel.js";
-import { collectGlobalTaint } from "../utils/globals.js";
+import { collectGlobalTaint, dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";
+import { isDeadBinding } from "./analysis/references.js";
 import {
   analyzeIife,
   buildHoistedBlock,
@@ -228,14 +229,7 @@ function dynamicScopeReason(code, options) {
 
   traverse(ast, {
     Program(path) {
-      const taint = collectGlobalTaint(path);
-
-      if (taint.hasDirectEval) {
-        reason = "direct-eval";
-      } else if (taint.hasWith) {
-        reason = "with-statement";
-      }
-
+      reason = globalDynamicScopeReason(path);
       path.stop();
     },
   });
@@ -335,11 +329,7 @@ export function collectCandidates(code, options = {}, stats = null) {
       const binding = path.scope.getBinding(id.name);
       const initLength = init.end - init.start;
 
-      if (
-        binding &&
-        binding.referencePaths.length === 0 &&
-        binding.constantViolations.length === 0
-      ) {
+      if (isDeadBinding(binding)) {
         add({
           kind: "remove-declarator",
           nodeType: path.node.type,

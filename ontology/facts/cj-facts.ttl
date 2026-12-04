@@ -176,7 +176,7 @@ cj:deobfuscateComponent a cj:Component ;
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "utils/globals.js"@en ;
-    rdfs:comment "全局污染、原型别名、通配污染、直接 eval 与 with 检测。"@zh ;
+    rdfs:comment "全局污染、原型别名、通配污染、直接 eval 与 with 检测，以及供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
     cj:sourceFile "src/utils/globals.js" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
@@ -566,7 +566,7 @@ cj:effectsLayer a cj:AnalysisLayer ;
 
 cj:referencesLayer a cj:AnalysisLayer ;
     rdfs:label "references"@en ;
-    rdfs:comment "引用层：名字在何处被定义 / 读取 / 写入 / 调用。"@zh ;
+    rdfs:comment "引用层：名字在何处被定义 / 读取 / 写入 / 调用；并提供结构变换与验证驱动删除共用的死绑定与直接函数体判定。"@zh ;
     cj:sourceFile "src/restore/analysis/references.js" ;
     cj:layerId "references" ;
     cj:answeredQuestion "名字在何处被定义 / 读取 / 写入 / 调用？" ;

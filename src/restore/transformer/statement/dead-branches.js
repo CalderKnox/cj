@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
 import { refuse } from "../../model/stats.js";
 import { evaluateConstant } from "../expression/evaluator.js";
@@ -29,7 +29,7 @@ export function foldDeadBranches(stats) {
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeCode(programPath);
+          const dynamic = dynamicScopeReason(programPath);
 
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使分支折叠不可靠");
@@ -127,20 +127,6 @@ export function foldDeadBranches(stats) {
       },
     },
   };
-}
-
-function dynamicScopeCode(programPath) {
-  const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-
-  if (hasDirectEval) {
-    return "direct-eval";
-  }
-
-  if (hasWith) {
-    return "with-statement";
-  }
-
-  return null;
 }
 
 function startsWithDirectiveString(statement) {

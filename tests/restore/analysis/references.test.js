@@ -1,11 +1,66 @@
+import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
 import { describe, expect, it } from "vitest";
 
 import {
   createBindingTable,
   extractReferences,
   accessPathOf,
+  isDeadBinding,
+  isDirectFunctionBody,
 } from "../../../src/restore/analysis/references.js";
 import { buildFixture, findFunction } from "./helpers.js";
+
+const traverse = _traverse.default ?? _traverse;
+
+function programOf(code) {
+  const ast = parse(code, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+  });
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  return programPath;
+}
+
+describe("dead binding predicates", () => {
+  it("treats unreferenced bindings as dead", () => {
+    const program = programOf("var used = 1; used; var dead = 2;");
+
+    expect(isDeadBinding(program.scope.getBinding("dead"))).toBe(true);
+    expect(isDeadBinding(program.scope.getBinding("used"))).toBe(false);
+  });
+
+  it("rejects bindings with constant violations", () => {
+    const program = programOf("var x = 1; x = 2;");
+
+    expect(isDeadBinding(program.scope.getBinding("x"))).toBe(false);
+  });
+
+  it("recognizes direct function bodies only", () => {
+    const declarations = new Map();
+    const ast = parse(
+      "function outer() { function inner() {} } { function blockLevel() {} }",
+      { sourceType: "unambiguous" }
+    );
+
+    traverse(ast, {
+      FunctionDeclaration(path) {
+        declarations.set(path.node.id.name, path);
+      },
+    });
+
+    expect(isDirectFunctionBody(declarations.get("inner"))).toBe(true);
+    expect(isDirectFunctionBody(declarations.get("blockLevel"))).toBe(false);
+  });
+});
 
 describe("references", () => {
   it("records declarations, params and var hoists separately from entry defs", () => {

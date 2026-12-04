@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { dynamicScopeReason } from "../../../utils/globals.js";
 
 /**
  * 删除未使用的 catch 绑定：`catch (e) {...}` → `catch {...}`（ES2019）。
@@ -20,9 +20,7 @@ export function dropUnusedCatchBinding() {
     visitor: {
       Program: {
         exit(programPath) {
-          const taint = collectGlobalTaint(programPath);
-
-          if (taint.hasDirectEval || taint.hasWith) {
+          if (dynamicScopeReason(programPath)) {
             return;
           }
 

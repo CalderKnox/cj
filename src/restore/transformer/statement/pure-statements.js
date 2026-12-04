@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
 import { isPureExpression } from "../../analysis/effect-model.js";
 import { refuse } from "../../model/stats.js";
@@ -28,7 +28,7 @@ export function removePureStatements(stats) {
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeCode(programPath);
+          const dynamic = dynamicScopeReason(programPath);
 
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使纯语句判定不可靠");
@@ -76,20 +76,6 @@ export function removePureStatements(stats) {
       },
     },
   };
-}
-
-function dynamicScopeCode(programPath) {
-  const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-
-  if (hasDirectEval) {
-    return "direct-eval";
-  }
-
-  if (hasWith) {
-    return "with-statement";
-  }
-
-  return null;
 }
 
 function isInsideFunction(path) {

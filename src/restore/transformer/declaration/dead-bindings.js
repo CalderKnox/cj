@@ -1,8 +1,12 @@
 import * as t from "@babel/types";
 
-import { collectGlobalTaint } from "../../../utils/globals.js";
+import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
 import { isPureExpression } from "../../analysis/effect-model.js";
+import {
+  isDeadBinding,
+  isDirectFunctionBody,
+} from "../../analysis/references.js";
 import { refuse } from "../../model/stats.js";
 import { removalPromotesDirective } from "../statement/directive.js";
 import { removeStatementOrEmpty } from "../statement/statement.js";
@@ -26,7 +30,7 @@ export function removeDeadBindings(stats) {
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeCode(programPath);
+          const dynamic = dynamicScopeReason(programPath);
 
           if (dynamic) {
             refuse(stats, dynamic, "meta", "动态作用域使绑定可达性不可判定");
@@ -140,25 +144,8 @@ export function removeDeadBindings(stats) {
   };
 }
 
-function dynamicScopeCode(programPath) {
-  const { hasDirectEval, hasWith } = collectGlobalTaint(programPath);
-
-  if (hasDirectEval) {
-    return "direct-eval";
-  }
-
-  if (hasWith) {
-    return "with-statement";
-  }
-
-  return null;
-}
-
 function collectCandidate(binding, stats, functions, variables) {
-  if (
-    binding.referencePaths.length > 0 ||
-    binding.constantViolations.length > 0
-  ) {
+  if (!isDeadBinding(binding)) {
     return;
   }
 
@@ -185,7 +172,7 @@ function collectCandidate(binding, stats, functions, variables) {
   }
 
   if (path.isFunctionDeclaration()) {
-    if (!isDirectFunctionBody(declarationPath)) {
+    if (!isDirectFunctionBody(path)) {
       refuse(
         stats,
         "annex-b-function",
@@ -270,13 +257,5 @@ function isForHead(declarationPath) {
     (parent.isForStatement() ||
       parent.isForInStatement() ||
       parent.isForOfStatement())
-  );
-}
-
-function isDirectFunctionBody(declarationPath) {
-  return Boolean(
-    declarationPath.isBlockStatement() &&
-    declarationPath.parentPath &&
-    declarationPath.parentPath.isFunction()
   );
 }
