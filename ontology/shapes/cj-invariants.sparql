@@ -69,10 +69,10 @@ ASK {
 ASK {
   { SELECT (COUNT(?lane) AS ?checkCount)
     WHERE { cj:checkLaneSet cj:hasLane ?lane . } }
-  FILTER (?checkCount = 12)
+  FILTER (?checkCount = 13)
   { SELECT (COUNT(?lane) AS ?testCount)
     WHERE { cj:testLaneSet cj:hasLane ?lane . } }
-  FILTER (?testCount = 11)
+  FILTER (?testCount = 12)
   { SELECT (COUNT(?lane) AS ?validateCount)
     WHERE { cj:validateLaneSet cj:hasLane ?lane . } }
   FILTER (?validateCount = 10)
@@ -100,35 +100,68 @@ ASK {
   }
 }
 
-# INV-8: exactly 7 analysis-infrastructure components, all under the analysis
+# INV-8: exactly 9 analysis-infrastructure components, all under the analysis
 # module, each with exactly one sourceFile (SHACL enforces isInfrastructure).
 ASK {
   { SELECT (COUNT(*) AS ?n)
     WHERE { ?component a cj:AnalysisInfrastructure . } }
-  FILTER (?n = 7)
+  FILTER (?n = 9)
   { SELECT (COUNT(DISTINCT ?file) AS ?files)
     WHERE { ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file . } }
-  FILTER (?files = 7)
+  FILTER (?files = 9)
   FILTER NOT EXISTS {
     ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file .
     FILTER (!STRSTARTS(STR(?file), "src/analysis/"))
   }
 }
 
-# INV-9: the analysis module claims exactly the 7 infrastructure components.
+# INV-9: the analysis module claims exactly the 9 infrastructure components.
 ASK {
   { SELECT (COUNT(DISTINCT ?component) AS ?n)
     WHERE {
       cj:analysisModule cj:hasComponent ?component .
       ?component a cj:AnalysisInfrastructure .
     } }
-  FILTER (?n = 7)
+  FILTER (?n = 9)
 }
 
-# INV-10: no production op/interface/verifier facts exist in Cut 0. They return
-# only with buildCallOps, so the ontology must not claim them early.
+# INV-10 (replaced by INV-13 in IR-0a): production ops now exist.
+
+# INV-13: exactly two production ops (`js.call`, `js.tagged_template`), each
+# with a stable name/dialect, source file, and verifier wiring.
 ASK {
-  FILTER NOT EXISTS { ?op a cj:OpDefinition . }
+  { SELECT (COUNT(*) AS ?n)
+    WHERE { ?op a cj:OpDefinition . } }
+  FILTER (?n = 2)
+  { SELECT (COUNT(DISTINCT ?name) AS ?names)
+    WHERE { ?op a cj:OpDefinition ; cj:opName ?name . } }
+  FILTER (?names = 2)
+  FILTER EXISTS {
+    cj:jsCallOp a cj:OpDefinition ;
+        cj:opName "js.call" ;
+        cj:dialectName "js" ;
+        cj:hasVerifierRule cj:jsCallVerifier ;
+        cj:sourceFile "src/analysis/call-op.js" .
+    cj:jsTaggedTemplateOp a cj:OpDefinition ;
+        cj:opName "js.tagged_template" ;
+        cj:dialectName "js" ;
+        cj:hasVerifierRule cj:jsCallVerifier ;
+        cj:sourceFile "src/analysis/call-op.js" .
+    cj:jsCallVerifier a cj:VerifierRule ;
+        cj:sourceFile "src/analysis/ir-verify.js" ;
+        cj:verifierCode "ir/op-name" .
+  }
+  { SELECT (COUNT(DISTINCT ?code) AS ?codes)
+    WHERE { cj:jsCallVerifier cj:verifierCode ?code . } }
+  FILTER (?codes = 12)
+  FILTER NOT EXISTS {
+    ?op a cj:OpDefinition .
+    FILTER (?op != cj:jsCallOp && ?op != cj:jsTaggedTemplateOp)
+  }
+  FILTER NOT EXISTS {
+    ?op a cj:OpDefinition .
+    FILTER NOT EXISTS { ?op cj:hasVerifierRule ?verifier . }
+  }
 }
 
 # INV-11: the meta effect is emitted by call-op.js and remains non-deletable.

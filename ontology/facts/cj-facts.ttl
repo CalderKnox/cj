@@ -134,7 +134,8 @@ cj:analysisModule a cj:AnalysisModule ;
     cj:hasComponent cj:analysisEffComponent , cj:analysisOpAstComponent ,
         cj:analysisOpSymbolComponent , cj:analysisCallShapeComponent ,
         cj:analysisCallResolveComponent , cj:analysisCallOpComponent ,
-        cj:analysisCallBoundaryComponent ;
+        cj:analysisCallBoundaryComponent , cj:analysisIrVerifyComponent ,
+        cj:analysisIrComponent ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc .
 
 cj:analysisEffComponent a cj:AnalysisInfrastructure ;
@@ -169,8 +170,45 @@ cj:analysisCallResolveComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisCallOpComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/call-op.js"@en ;
-    rdfs:comment "调用内在效果（call / env / meta）的唯一所有者。"@zh ;
+    rdfs:comment "调用内在效果与 js.call op 流的唯一所有者。"@zh ;
     cj:sourceFile "src/analysis/call-op.js" ;
+    cj:isInfrastructure true .
+
+cj:jsCallOp a cj:OpDefinition ;
+    rdfs:label "js.call"@en ;
+    rdfs:comment "buildCallOps() 构造的第一个生产 op；callgraph 消费其 resolution / targets / effects。"@zh ;
+    cj:opName "js.call" ;
+    cj:dialectName "js" ;
+    cj:hasVerifierRule cj:jsCallVerifier ;
+    cj:sourceFile "src/analysis/call-op.js" .
+
+cj:jsTaggedTemplateOp a cj:OpDefinition ;
+    rdfs:label "js.tagged_template"@en ;
+    rdfs:comment "IR-3 的第二个生产 op；tag 的调用效果与 call 共用内在效果分类。"@zh ;
+    cj:opName "js.tagged_template" ;
+    cj:dialectName "js" ;
+    cj:hasVerifierRule cj:jsCallVerifier ;
+    cj:sourceFile "src/analysis/call-op.js" .
+
+cj:jsCallVerifier a cj:VerifierRule ;
+    rdfs:label "js.call verifier"@en ;
+    rdfs:comment "IR-0b 的 js.call 结构校验；诊断码与 ir-verify.js 一致。"@zh ;
+    cj:sourceFile "src/analysis/ir-verify.js" ;
+    cj:verifierCode "ir/op-name" , "ir/form" , "ir/callee-kind" ,
+        "ir/receiver" , "ir/arg-paths" , "ir/effects" , "ir/resolution" ,
+        "ir/targets" , "ir/reason" , "ir/source-order" ,
+        "ir/attribute-node" , "ir/missing-span" .
+
+cj:analysisIrVerifyComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/ir-verify.js"@en ;
+    rdfs:comment "js.call op 的结构校验；只报告，不修复。"@zh ;
+    cj:sourceFile "src/analysis/ir-verify.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "analysis/ir.js"@en ;
+    rdfs:comment "ProgramIR 的单一构建上下文：table、references 与 js.call ops。"@zh ;
+    cj:sourceFile "src/analysis/ir.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
@@ -1194,23 +1232,24 @@ cj:acceptArtifact a cj:AuditArtifact ;
 
 cj:checkLaneSet a cj:LaneSet ;
     rdfs:label "check lanes"@en ;
-    rdfs:comment "检测阶段的 12 项静态检查。"@zh ;
+    rdfs:comment "检测阶段的 13 项静态检查。"@zh ;
     cj:sourceFile "tests/vv/checks/index.js" ;
-    cj:laneCount 12 ;
+    cj:laneCount 13 ;
     cj:hasLane cj:checkFormatLane , cj:checkLintLane , cj:checkOutputLintLane ,
         cj:checkTypesLane , cj:checkSyntaxLane , cj:checkStaticLane ,
         cj:checkDeadCodeLane , cj:checkDuplicateLane , cj:checkComplexityLane ,
-        cj:checkCodeSmellLane , cj:checkApiCompatLane , cj:checkDocumentationLane .
+        cj:checkCodeSmellLane , cj:checkApiCompatLane , cj:checkDocumentationLane ,
+        cj:checkOntologyLane .
 
 cj:testLaneSet a cj:LaneSet ;
     rdfs:label "test lanes"@en ;
-    rdfs:comment "测试阶段的 11 项测试分类。"@zh ;
+    rdfs:comment "测试阶段的 12 项测试分类。"@zh ;
     cj:sourceFile "tests/vv/test-lanes/index.js" ;
-    cj:laneCount 11 ;
+    cj:laneCount 12 ;
     cj:hasLane cj:testUnitLane , cj:testModuleLane , cj:testInterfaceLane ,
-        cj:testAcceptanceLane , cj:testDifferentialLane , cj:testMetamorphicLane ,
-        cj:testCombinatorialLane , cj:testFuzzLane , cj:testPropertyLane ,
-        cj:testBoundaryLane , cj:testCompilationLane .
+        cj:testAcceptanceLane , cj:testAnalysisLane , cj:testDifferentialLane ,
+        cj:testMetamorphicLane , cj:testCombinatorialLane , cj:testFuzzLane ,
+        cj:testPropertyLane , cj:testBoundaryLane , cj:testCompilationLane .
 
 cj:validateLaneSet a cj:LaneSet ;
     rdfs:label "validate lanes"@en ;
@@ -1305,6 +1344,13 @@ cj:checkDocumentationLane a cj:CheckLane ;
     cj:laneId "check/documentation" ;
     cj:registeredIn "tests/vv/checks/index.js" .
 
+cj:checkOntologyLane a cj:CheckLane ;
+    rdfs:label "check/ontology"@en ;
+    rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量。"@zh ;
+    cj:sourceFile "tests/vv/checks/ontology.js" ;
+    cj:laneId "check/ontology" ;
+    cj:registeredIn "tests/vv/checks/index.js" .
+
 cj:testUnitLane a cj:TestLane ;
     rdfs:label "test/unit"@en ;
     rdfs:comment "单元测试分类。"@zh ;
@@ -1331,6 +1377,13 @@ cj:testAcceptanceLane a cj:TestLane ;
     rdfs:comment "验收测试分类。"@zh ;
     cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
     cj:laneId "test/acceptance" ;
+    cj:registeredIn "tests/vv/test-lanes/index.js" .
+
+cj:testAnalysisLane a cj:TestLane ;
+    rdfs:label "test/analysis"@en ;
+    rdfs:comment "程序分析测试分类；要求 27 个文件且至少 317 个测试存在。"@zh ;
+    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:laneId "test/analysis" ;
     cj:registeredIn "tests/vv/test-lanes/index.js" .
 
 cj:testDifferentialLane a cj:TestLane ;

@@ -17,9 +17,10 @@ Namespace: `https://github.com/CalderKnox/cj/ontology#`.
 
 The `js.call + eff` cut adds code-verified analysis facts:
 
-- seven `cj:AnalysisInfrastructure` components (`eff.js`, `op-ast.js`, `op-symbol.js`, `call-shape.js`, `call-resolve.js`, `call-op.js`, `call-boundary.js`);
+- nine `cj:AnalysisInfrastructure` components (`eff.js`, `op-ast.js`, `op-symbol.js`, `call-shape.js`, `call-resolve.js`, `call-op.js`, `call-boundary.js`, `ir-verify.js`, `ir.js`);
 - eighteen `cj:ResolutionReason` individuals (16 unresolved + 2 dynamic), each bound to `src/analysis/call-resolve.js`;
-- `cj:OpDefinition` is declared as vocabulary only: **zero individuals**, because `buildCallOps` and the verifier are not production code in Cut 0.
+- `cj:OpDefinition` now has exactly **two** production individuals: `cj:jsCallOp` (`js.call`, dialect `js`) and `cj:jsTaggedTemplateOp` (`js.tagged_template`, dialect `js`), both sourcing `src/analysis/call-op.js`; `callgraph` consumes their `resolution` / `targets` / `effects`;
+- `cj:jsCallVerifier a cj:VerifierRule` binds the 12 stable `ir/*` structure codes from `src/analysis/ir-verify.js`; `callgraph` fails closed by appending any diagnostic code to `limitations` and setting `complete=false`.
 
 `resolution-conflict` is intentionally absent: its only producer (`joinResolutions`) had no production caller and was removed. It returns with `buildCallOps` in Cut 1.
 

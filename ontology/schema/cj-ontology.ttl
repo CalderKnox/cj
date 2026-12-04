@@ -160,7 +160,12 @@ cj:ResolutionReason a owl:Class ;
 cj:OpDefinition a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;
     rdfs:label "Op definition"@en , "Op 定义"@zh ;
-    rdfs:comment "MLIR-style op 定义；Cut 0 只保留词汇，生产 op 尚未实现，故个体数为零。"@zh .
+    rdfs:comment "MLIR-style op 定义；生产 op 从 IR-0a 的 js.call 开始。"@zh .
+
+cj:VerifierRule a owl:Class ;
+    rdfs:subClassOf cj:KnowledgeEntity ;
+    rdfs:label "Verifier rule"@en , "校验规则"@zh ;
+    rdfs:comment "生产 op 的结构校验规则；诊断码必须稳定。"@zh .
 
 cj:RuntimeEngine a owl:Class ;
     rdfs:subClassOf cj:Component ;
@@ -190,7 +195,7 @@ cj:CheckLane a owl:Class ;
 cj:TestLane a owl:Class ;
     rdfs:subClassOf cj:VerificationLane ;
     rdfs:label "Test lane"@en , "测试 lane"@zh ;
-    rdfs:comment "测试阶段的 11 项测试分类。"@zh .
+    rdfs:comment "测试阶段的 12 项测试分类。"@zh .
 
 cj:ValidateLane a owl:Class ;
     rdfs:subClassOf cj:VerificationLane ;
@@ -313,6 +318,12 @@ cj:hasAnalysisLayer a owl:ObjectProperty ;
     rdfs:label "has analysis layer"@en , "包含分析层"@zh ;
     rdfs:comment "分析模块提供的分析层。"@zh .
 
+cj:hasVerifierRule a owl:ObjectProperty ;
+    rdfs:domain cj:OpDefinition ;
+    rdfs:range cj:VerifierRule ;
+    rdfs:label "has verifier rule"@en , "包含校验规则"@zh ;
+    rdfs:comment "生产 op 必须绑定的结构校验规则。"@zh .
+
 cj:usesRuntime a owl:ObjectProperty ;
     rdfs:domain cj:Module ;
     rdfs:range cj:RuntimeEngine ;
@@ -424,6 +435,24 @@ cj:reasonCode a owl:DatatypeProperty ;
     rdfs:range xsd:string ;
     rdfs:label "reason code"@en , "原因码"@zh ;
     rdfs:comment "与 call-resolve.js 的字符串字面量一致。"@zh .
+
+cj:opName a owl:DatatypeProperty ;
+    rdfs:domain cj:OpDefinition ;
+    rdfs:range xsd:string ;
+    rdfs:label "op name"@en , "op 名称"@zh ;
+    rdfs:comment "与 buildCallOps() 产出的 opName 字面量一致。"@zh .
+
+cj:dialectName a owl:DatatypeProperty ;
+    rdfs:domain cj:OpDefinition ;
+    rdfs:range xsd:string ;
+    rdfs:label "dialect name"@en , "dialect 名称"@zh ;
+    rdfs:comment "与 buildCallOps() 产出的 dialect 字面量一致。"@zh .
+
+cj:verifierCode a owl:DatatypeProperty ;
+    rdfs:domain cj:VerifierRule ;
+    rdfs:range xsd:string ;
+    rdfs:label "verifier code"@en , "校验码"@zh ;
+    rdfs:comment "与 ir-verify.js 的 VERIFIER_CODES 一致。"@zh .
 
 cj:isInfrastructure a owl:DatatypeProperty ;
     rdfs:domain cj:Component ;

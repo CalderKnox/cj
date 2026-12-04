@@ -70,6 +70,38 @@ cj:PublicInterfaceShape a sh:NodeShape ;
         sh:message "A public interface must point at its exporting module." ;
     ] .
 
+cj:OpDefinitionShape a sh:NodeShape ;
+    sh:targetClass cj:OpDefinition ;
+    sh:property [
+        sh:path cj:opName ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^[a-z][a-z0-9]*\\.[a-z][a-z0-9_]*$" ;
+        sh:message "An op must declare exactly one dotted opName." ;
+    ] ;
+    sh:property [
+        sh:path cj:dialectName ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An op must declare exactly one dialectName." ;
+    ] ;
+    sh:property [
+        sh:path cj:hasVerifierRule ;
+        sh:minCount 1 ;
+        sh:message "An op must bind at least one verifier rule." ;
+    ] .
+
+cj:VerifierRuleShape a sh:NodeShape ;
+    sh:targetClass cj:VerifierRule ;
+    sh:property [
+        sh:path cj:verifierCode ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A verifier rule must declare at least one code." ;
+    ] .
+
 cj:EntryPointShape a sh:NodeShape ;
     sh:targetClass cj:EntryPoint ;
     sh:property [
