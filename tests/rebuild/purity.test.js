@@ -16,6 +16,12 @@ const ROOT = new URL("../../", import.meta.url);
 const REBUILD_FILES = [
   "src/restore/rebuild.js",
   "src/restore/analysis/effect-model.js",
+  "src/restore/analysis/eff.js",
+  "src/restore/analysis/op-ast.js",
+  "src/restore/analysis/op-symbol.js",
+  "src/restore/analysis/call-shape.js",
+  "src/restore/analysis/call-op.js",
+  "src/restore/analysis/call-resolve.js",
   "src/restore/model/contract.js",
   "src/restore/model/stats.js",
   "src/restore/transformer/statement/pure-statements.js",

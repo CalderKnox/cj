@@ -123,7 +123,11 @@ export function analyzeProgram(input, options = {}) {
 
   const callgraph = needsCallGraph
     ? runSafely("callgraph", errors, () =>
-        buildCallGraph(programCFG, { maxCalls: budgets.maxCalls })
+        buildCallGraph(programCFG, {
+          maxCalls: budgets.maxCalls,
+          table,
+          referencesById,
+        })
       )
     : null;
 
