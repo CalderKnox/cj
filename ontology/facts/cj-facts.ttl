@@ -558,6 +558,11 @@ cj:constantArrayComponent a cj:Component ;
     rdfs:comment "静态解析字面量 / 只读常量表 slice 拼出的常量数组；作为状态机入口向量，无法证明即放弃。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/constant-array.js" .
 
+cj:nativeSourceReadComponent a cj:Component ;
+    rdfs:label "expression/native-source-read.js"@en ;
+    rdfs:comment "识别 JSFuck 一类“从内建函数源码文本取字符”的读取（例如 ([].fill + [])[3]），只在字面量 / 空数组 / 空字符串上的成员读取与 + ! - ~ void 表达式内成立；原型改写或动态作用域整体拒绝；求值与替换由沙箱 pass 完成。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/native-source-read.js" .
+
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
     rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值、结构删除与未使用 catch 绑定删除。"@zh ;
@@ -642,6 +647,14 @@ cj:decoderDependencyClosureGuard a cj:Guard ;
     cj:guardCode "decoder-dependency-closure" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
+
+cj:nativeSourceReadGuard a cj:Guard ;
+    rdfs:label "native-source-read"@en ;
+    rdfs:comment "原生函数源码字符读取：表达式只含字面量、空数组 / 空字符串、括号、+ ! - ~ void、逻辑 / 条件表达式与其上的成员读取；只接受读取位置（赋值目标 / delete / update / for-in-of 左侧拒绝）；prototypeTainted 非空（含原型成员删除）或存在动态代码入口（直接 / 间接 eval、Function 构造器）或 with 即整体拒绝；沙箱返回单字符字符串才替换；外层封闭运行时等价验证闭环。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/native-source-read.js" ;
+    cj:guardCode "native-source-read" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
 
 cj:checksumArrayDispatchGuard a cj:Guard ;
     rdfs:label "checksum-array-dispatch"@en ;
@@ -760,10 +773,10 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
-    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard ;
-    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, with-statement" .
+    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard ;
+    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character" .
 
 # ---------------------------------------------------------------------------
 # Analysis layers

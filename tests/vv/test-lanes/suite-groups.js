@@ -68,6 +68,7 @@ export const unitLane = createSuiteLane("test/unit", "单元测试", [
   "tests/sandbox.test.js",
   "tests/control-flow.test.js",
   "tests/statement.test.js",
+  "tests/restore/native-source-read.test.js",
 ]);
 
 export const moduleLane = createSuiteLane("test/module", "模块测试", [

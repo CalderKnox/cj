@@ -193,6 +193,19 @@ export function collectGlobalTaint(programPath) {
         aliases
       );
     },
+    UnaryExpression(path) {
+      // 原型成员删除也是写入，但不进入命名的 `tainted` 集合。
+      if (path.node.operator === "delete") {
+        addAssignmentTarget(
+          path.node.argument,
+          new Set(),
+          prototypeTainted,
+          unobservableWrites,
+          path.scope,
+          aliases
+        );
+      }
+    },
     ObjectExpression(path) {
       if (
         path.node.properties.some(

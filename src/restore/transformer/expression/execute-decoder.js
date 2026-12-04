@@ -1,3 +1,5 @@
+import * as t from "@babel/types";
+
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
@@ -7,6 +9,7 @@ import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { analyzeReplayCall } from "./decoder-prelude.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 import { toLiteralNode } from "./literal-node.js";
+import { collectNativeSourceReads } from "./native-source-read.js";
 
 /**
  * 在 QuickJS 沙箱中执行“纯函数 + 常量实参”的解码调用。
@@ -31,6 +34,12 @@ import { toLiteralNode } from "./literal-node.js";
  * - 实参全部是常量（由语法或混合分析证明）；
  * - 常量池对象不得被属性写入 / 反射改写；
  * - 沙箱有超时、内存、结果长度上限。
+ *
+ * 同一个 pass 还折叠 JSFuck 一类的“原生函数源码字符”读取：
+ *
+ *     ([].fill + [])[3]   →   "c"
+ *
+ * 候选识别在 `native-source-read.js`；原型改写或动态作用域会整体禁用。
  */
 export function executeDecoderCalls(sandbox, options = {}) {
   const maxSourceLength =
@@ -53,16 +62,18 @@ export function executeDecoderCalls(sandbox, options = {}) {
 
           const cache = new Map();
 
-          for (const { callPath, source } of candidates) {
-            if (!callPath.node || callPath.removed) {
+          for (const candidate of candidates) {
+            const target = candidate.callPath ?? candidate.nodePath;
+
+            if (!target?.node || target.removed) {
               continue;
             }
 
-            let outcome = cache.get(source);
+            let outcome = cache.get(candidate.source);
 
             if (!outcome) {
-              outcome = sandbox.evaluate(source);
-              cache.set(source, outcome);
+              outcome = sandbox.evaluate(candidate.source);
+              cache.set(candidate.source, outcome);
             }
 
             if (!outcome.ok) {
@@ -75,11 +86,20 @@ export function executeDecoderCalls(sandbox, options = {}) {
               continue;
             }
 
-            if (!canReplaceWithStringLiteral(callPath, replacement)) {
+            // 原生源码读取只产生单字符；其它形状不替换，避免误折叠。
+            if (
+              candidate.nodePath &&
+              (!t.isStringLiteral(replacement) ||
+                replacement.value.length !== 1)
+            ) {
               continue;
             }
 
-            callPath.replaceWith(replacement);
+            if (!canReplaceWithStringLiteral(target, replacement)) {
+              continue;
+            }
+
+            target.replaceWith(replacement);
           }
         },
       },
@@ -127,6 +147,16 @@ export function collectSandboxCandidates(
   };
 
   const candidates = [];
+
+  // 原生源码读取先收集：替换后祖先调用节点仍然有效，反之会让它们脱离
+  // AST；两阶段都从同一份替换前 AST 生成源码，缓存键保持一致。
+  for (const read of collectNativeSourceReads(
+    programPath,
+    taint,
+    maxSourceLength
+  )) {
+    candidates.push(read);
+  }
 
   programPath.traverse({
     CallExpression(callPath) {
