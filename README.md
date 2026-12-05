@@ -70,6 +70,7 @@ node src/cli.js --help
 | `--decode-strings` | 启用启发式 Base64 / URL / HTML Entity 解码 |
 | `--sandbox` | 启用 QuickJS 沙箱执行解码调用 |
 | `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000） |
+| `--timer-horizon <ms>` | 封闭运行时虚拟定时器排空窗口；仅作用于 `--restore` / `--clean`（默认 600000） |
 | `--max-passes <n>` | 声明合并迭代上限（默认 10） |
 | `--max-rounds <n>` | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8） |
 | `--rebuild` | 无副作用彻底重建；失败时 fail-closed |
@@ -676,7 +677,7 @@ if (audit.status !== "verified") {
 2. 原程序与还原程序各自在独立 sandbox 中重放 `--replays` 次；
 3. 观测面包括完成值、异常、console 日志、超时 / 截断、执行后新增全局与 storage / location / cookie / window.name，以及 Promise 微任务和有界
    虚拟时钟窗口内到期的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；
-4. 定时器排空从当前虚拟时钟跳到每个到期时刻（默认窗口 `limits.maxTimerHorizonMs = 1000`，总回调预算 `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
+4. 定时器排空从当前虚拟时钟跳到每个到期时刻（引擎默认窗口 `limits.maxTimerHorizonMs = 1000`；CLI 的 `--restore` / `--clean` 默认 600000，可用 `--timer-horizon <ms>` 覆盖。总回调预算 `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
    三者都进入 `configHash`）。窗口外、预算外仍未结算的 timeout / interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 / 超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
 5. 完成值、异常、日志与状态指纹两侧稳定且相同才判定 `equivalent`；
 6. 任一静态契约、重放稳定性或行为比较失败，`strict`（默认）下原样返回

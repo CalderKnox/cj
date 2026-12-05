@@ -46,6 +46,30 @@ describe(parseArgs, () => {
     });
   });
 
+  it("parses --timer-horizon into closed-runtime limits", () => {
+    expect(parseArgs(["in.js", "--timer-horizon", "600000"])).toEqual({
+      input: "in.js",
+      output: null,
+      options: {
+        parserPlugins: [],
+        compact: false,
+        limits: { maxTimerHorizonMs: 600_000 },
+      },
+    });
+    expect(() => parseArgs(["in.js", "--timer-horizon", "0"])).toThrow(
+      "positive integer"
+    );
+    expect(() => parseArgs(["in.js", "--timer-horizon"])).toThrow(
+      "positive integer"
+    );
+  });
+
+  it("rejects --timer-horizon under --analyze", () => {
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--timer-horizon", "5000"])
+    ).toThrow("--analyze cannot be combined with --timer-horizon");
+  });
+
   it("returns help without performing IO", () => {
     expect(parseArgs(["--help"])).toEqual({ help: true });
   });
@@ -126,6 +150,64 @@ describe(runCli, () => {
     expect(
       fs.readFileSync(outputPath, "utf-8").replaceAll(/\s+/g, " ").trim()
     ).toBe("let b; b = 2;");
+  }, 30_000);
+
+  it("drains long-delay timers under the default --timer-horizon", async () => {
+    const longInput = path.join(directory, "long-timer.js");
+    const longOutput = path.join(directory, "long-timer.out.js");
+    const longAudit = path.join(directory, "long-timer.audit.json");
+    fs.writeFileSync(
+      longInput,
+      '(function () { var unused; return 7; })(); setTimeout(function () { console.log("late"); }, 5000);',
+      "utf-8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli([longInput, "-o", longOutput, "--audit", longAudit], io)
+    ).resolves.toBe(0);
+
+    const audit = JSON.parse(fs.readFileSync(longAudit, "utf-8"));
+    expect(audit.status).toBe("verified");
+    expect(audit.equivalence.status).toBe("equivalent");
+    expect(audit.equivalence.original.truncated).toBe(false);
+    expect(audit.equivalence.restored.truncated).toBe(false);
+  }, 30_000);
+
+  it("fails closed when --timer-horizon truncates the observation", async () => {
+    const longInput = path.join(directory, "long-timer-small-horizon.js");
+    const longOutput = path.join(directory, "long-timer-small-horizon.out.js");
+    const longAudit = path.join(
+      directory,
+      "long-timer-small-horizon.audit.json"
+    );
+    fs.writeFileSync(
+      longInput,
+      '(function () { var unused; return 7; })(); setTimeout(function () { console.log("late"); }, 5000);',
+      "utf-8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [
+          longInput,
+          "-o",
+          longOutput,
+          "--audit",
+          longAudit,
+          "--timer-horizon",
+          "1000",
+        ],
+        io
+      )
+    ).resolves.toBe(1);
+
+    const audit = JSON.parse(fs.readFileSync(longAudit, "utf-8"));
+    expect(audit.status).toBe("reverted");
+    expect(audit.rejection.code).toBe("behavior-mismatch");
+    expect(audit.equivalence.status).toBe("inconclusive");
+    expect(audit.equivalence.original.truncated).toBe(true);
   }, 30_000);
 
   it("returns exit code 1 when the input cannot be read", async () => {

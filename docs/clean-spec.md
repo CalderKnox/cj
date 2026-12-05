@@ -341,7 +341,7 @@ clean 审计至少绑定：
 
 以下性质**不在** clean 的证明范围内。它们必须出现在 `audit.limitations` 与 `equivalence.observable` 中，不能被解释为"已证明相同"：
 
-- **超出有界窗口的定时器**：同步执行后，封闭运行时会以虚拟时钟跳到 `limits.maxTimerHorizonMs`（默认 1000ms）内的每个到期时刻并执行 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；总回调数受 `limits.maxTimerCallbacks` （默认 10000）与 `limits.maxTimerDrainRounds`（默认 16）约束，这些 limits 进入 `configHash`。窗口外、预算外仍未结算的回调（含未到界的 interval）
+- **超出有界窗口的定时器**：同步执行后，封闭运行时会以虚拟时钟跳到 `limits.maxTimerHorizonMs`（引擎默认 1000ms；CLI 的 `--restore` / `--clean` 默认 600000，`--timer-horizon <ms>` 可覆盖）内的每个到期时刻并执行 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；总回调数受 `limits.maxTimerCallbacks` （默认 10000）与 `limits.maxTimerDrainRounds`（默认 16）约束，这些 limits 进入 `configHash`。窗口外、预算外仍未结算的回调（含未到界的 interval）
   会被排空结果与快照标记为 `truncated`，等价判定为 `inconclusive`；窗口内
   已执行回调产生的日志、异常与状态修改参与指纹比较。
 - **函数 / accessor 的实际行为**：函数体与闭包内容不参与比较；getter/setter 的实际返回值是不透明的，只观测调用产生的可见效果。

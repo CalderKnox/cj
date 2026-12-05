@@ -12,6 +12,17 @@ import {
 import { deobfuscateAsync } from "./utils/deobfuscate.js";
 import { readTextFile, writeTextFile } from "./utils/fs.js";
 
+/**
+ * verified 模式（clean / restore）默认的虚拟定时器排空窗口：10 分钟。
+ *
+ * 库 API 保持引擎默认（`DEFAULT_LIMITS.maxTimerHorizonMs = 1000`）；CLI 作为
+ * 交互式入口把窗口放大，避免真实 SDK 的 5 分钟心跳类定时器让等价性永远
+ * 停在 `inconclusive`。虚拟时钟跳转不消耗墙钟，回调数仍受
+ * `maxTimerCallbacks` / `maxTimerDrainRounds` 约束；预算耗尽仍按截断
+ * fail-closed。显式 `--timer-horizon` 覆盖此默认值。
+ */
+const DEFAULT_TIMER_HORIZON_MS = 600_000;
+
 export const HELP = `Usage: cj <input.js> [options]
 
 Clean or deobfuscate a JavaScript bundle.
@@ -31,6 +42,8 @@ Options:
       --sandbox             Execute decoders in the QuickJS sandbox, including
                             deterministic prelude replay (implies --deobfuscate)
       --sandbox-timeout <ms> Sandbox timeout per call (default: 1000)
+      --timer-horizon <ms>  Closed-runtime virtual timer drain horizon for
+                            restore/clean modes (default: 600000)
       --max-passes <n>      Maximum merge iterations (default: 10)
       --max-rounds <n>      Maximum whole-pipeline iterations (default: 4; rebuild/restore/clean: 8)
       --rebuild             Side-effect-free whole-program rebuild (fixpoint + audit)
@@ -111,6 +124,14 @@ export function parseArgs(argv) {
         options.sandboxOptions = {
           ...options.sandboxOptions,
           timeoutMs: parsePositiveInteger(argv, ++i, arg),
+        };
+        break;
+      }
+
+      case "--timer-horizon": {
+        options.limits = {
+          ...options.limits,
+          maxTimerHorizonMs: parsePositiveInteger(argv, ++i, arg),
         };
         break;
       }
@@ -331,6 +352,7 @@ function validateAnalyzeOptions(options) {
     options.sandbox && "--sandbox",
     options.decodeStrings && "--decode-strings",
     options.sandboxOptions && "--sandbox-timeout",
+    options.limits !== undefined && "--timer-horizon",
     options.maxPasses !== undefined && "--max-passes",
     options.maxRounds !== undefined && "--max-rounds",
     options.replays !== undefined && "--replays",
@@ -512,6 +534,14 @@ async function runDeobfuscateCli(code, input, output, options, io) {
 }
 
 /**
+ * verified 路径的默认 limits：CLI 默认排空 10 分钟虚拟时间，显式
+ * `--timer-horizon` 覆盖该值，其余 limits 原样透传。
+ */
+function verifiedLimits(limits) {
+  return { maxTimerHorizonMs: DEFAULT_TIMER_HORIZON_MS, ...limits };
+}
+
+/**
  * 还原路径：无副作用重建 + 封闭运行时等价验证，fail-closed。
  *
  * - `status === "verified"`：写输出 / stdout；
@@ -537,6 +567,7 @@ async function runRestoreCli(code, input, output, options, io) {
         ...rest,
         strict: strict ?? true,
         filename: input,
+        limits: verifiedLimits(rest.limits),
       }),
   });
 }
@@ -571,6 +602,7 @@ async function runCleanCli(code, input, output, options, io) {
         strict,
         verify,
         replays,
+        limits: verifiedLimits(rest.limits),
       }),
   });
 }

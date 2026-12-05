@@ -29,7 +29,7 @@
     "tests/analysis/tagged-template.test.js": 3,
     "tests/analysis/taint.test.js": 24,
     "tests/analysis/taxonomy.test.js": 4,
-    "tests/cli.test.js": 16,
+    "tests/cli.test.js": 20,
     "tests/completion-dead-branches.test.js": 9,
     "tests/completion-value.test.js": 83,
     "tests/constant-propagation.test.js": 39,

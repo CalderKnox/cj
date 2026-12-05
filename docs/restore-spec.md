@@ -67,7 +67,7 @@ restoreProgram(code, options) -> {
 - 超时与截断标志；
 - 执行后状态：新增全局属性、localStorage / sessionStorage、 `location.href`、`document.cookie`、`window.name`；
 - 同步执行后的 Promise 微任务（bounded by `settleMicrotasks`）；
-- 有界虚拟时钟排空：从当前虚拟时钟起 `limits.maxTimerHorizonMs`（默认 1000ms）窗口内的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 到期回调。实现跳过休眠区间，直接推进到下一个到期
+- 有界虚拟时钟排空：从当前虚拟时钟起 `limits.maxTimerHorizonMs`（引擎默认 1000ms；CLI 的 `--restore` / `--clean` 默认 600000，`--timer-horizon <ms>` 可覆盖）窗口内的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 到期回调。实现跳过休眠区间，直接推进到下一个到期
   时刻；总回调数受 `limits.maxTimerCallbacks`（默认 10000）约束，宿主排空
   轮次受 `limits.maxTimerDrainRounds`（默认 16）约束。这三个 limits 与 `timeoutMs` 等一起进入 `configHash`，两侧必须一致。
 
