@@ -8,11 +8,11 @@ import {
   isUnshadowedGlobal,
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { literalDataToValue } from "./literal-data.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写 JSON 后影响折叠结果。 */
 const JSON_STRINGIFY = JSON.stringify;
 const MAX_RESULT_LENGTH = 100_000;
-const UNARY_OPERATORS = new Set(["-", "+", "!", "~", "void"]);
 
 /**
  * `JSON.stringify(<纯字面量数据>)` 投影。
@@ -218,138 +218,3 @@ function staticMethodName(node) {
  * `__proto__` 拒绝（非计算键会设置原型，语义不同）。计算键可能求值代码，
  * 因此整体拒绝；一元表达式只允许作用在原始字面量上。
  */
-function literalDataToValue(node) {
-  if (!node) {
-    return { ok: false };
-  }
-
-  if (t.isStringLiteral(node)) {
-    return { ok: true, value: node.value };
-  }
-
-  if (t.isNumericLiteral(node)) {
-    return { ok: true, value: node.value };
-  }
-
-  if (t.isBooleanLiteral(node)) {
-    return { ok: true, value: node.value };
-  }
-
-  if (t.isNullLiteral(node)) {
-    return { ok: true, value: null };
-  }
-
-  if (t.isUnaryExpression(node) && UNARY_OPERATORS.has(node.operator)) {
-    const argument = literalDataToValue(node.argument);
-
-    if (!argument.ok || isObjectValue(argument.value)) {
-      return { ok: false };
-    }
-
-    // `void` 的值与实参无关，且实参已证明是纯字面量。
-    if (node.operator === "void") {
-      return { ok: true, value: undefined };
-    }
-
-    return { ok: true, value: applyUnary(node.operator, argument.value) };
-  }
-
-  if (t.isArrayExpression(node)) {
-    const value = [];
-
-    for (const element of node.elements) {
-      if (element == null) {
-        value.push(null);
-        continue;
-      }
-
-      if (t.isSpreadElement(element)) {
-        return { ok: false };
-      }
-
-      const child = literalDataToValue(element);
-
-      if (!child.ok) {
-        return { ok: false };
-      }
-
-      value.push(child.value);
-    }
-
-    return { ok: true, value };
-  }
-
-  if (t.isObjectExpression(node)) {
-    // 无原型对象避免宿主 Object.prototype 上的 toJSON 影响结果。
-    const value = Object.create(null);
-
-    for (const property of node.properties) {
-      if (!t.isObjectProperty(property) || property.shorthand) {
-        return { ok: false };
-      }
-
-      const key = literalObjectKey(property);
-
-      if (key == null || key === "__proto__") {
-        return { ok: false };
-      }
-
-      const child = literalDataToValue(property.value);
-
-      if (!child.ok) {
-        return { ok: false };
-      }
-
-      value[key] = child.value;
-    }
-
-    return { ok: true, value };
-  }
-
-  return { ok: false };
-}
-
-function isObjectValue(value) {
-  return value !== null && typeof value === "object";
-}
-
-function applyUnary(operator, value) {
-  switch (operator) {
-    case "-": {
-      return -value;
-    }
-
-    case "+": {
-      return +value;
-    }
-
-    case "!": {
-      return !value;
-    }
-
-    default: {
-      return ~value;
-    }
-  }
-}
-
-/** 对象字面量的非计算键；计算键可能求值代码，整体拒绝。 */
-function literalObjectKey(property) {
-  if (property.computed) {
-    return null;
-  }
-
-  if (t.isIdentifier(property.key)) {
-    return property.key.name;
-  }
-
-  if (t.isStringLiteral(property.key)) {
-    return property.key.value;
-  }
-
-  if (t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-
-  return null;
-}

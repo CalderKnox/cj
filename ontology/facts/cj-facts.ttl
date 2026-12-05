@@ -527,7 +527,8 @@ cj:expressionCategory a cj:Component ;
     cj:sourceFile "src/restore/transformer/expression/index.js" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
-        cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass .
+        cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
+        cj:resolveObjectGlobalsPass .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -768,6 +769,25 @@ cj:resolveNumericBuiltinsPass a cj:TransformPass ;
     rdfs:comment "纯数值内建调用 → 字面量；Math.random、非直接白名单调用的 Math 引用、任何 Math 成员写、非 number 的 Math 实参、非恒定实参与不可表示结果保持原样。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/numeric-builtins.js" ;
     cj:hasGuard cj:numericBuiltinGuard .
+
+cj:objectGlobalGuard a cj:Guard ;
+    rdfs:label "object-global-projection"@en ;
+    rdfs:comment "Object.keys/values/entries 投影：全局 Object 未被遮蔽 / 改写；每个全局 Object 引用都是静态成员读取 / 调用，别名、动态键、写入 / delete / 作为实参传递整体禁用；单实参是内联纯字面量对象（无 getter / spread / 动态键）；数组空洞按 own-property 枚举保留；结果数组继续被静态索引 / 读 length 且终点是原始值（对象 / 数组身份可观测）。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/object-globals.js" ;
+    cj:guardCode "object-global-projection" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:resolveObjectGlobalsPass a cj:TransformPass ;
+    rdfs:label "resolveObjectGlobals"@en ;
+    rdfs:comment "Object.keys/values/entries(<纯字面量对象>) 的终点原始值投影；结果数组整体暴露、别名 / Object 成员写、动态键、非字面量实参与非原始终点保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/object-globals.js" ;
+    cj:hasGuard cj:objectGlobalGuard .
+
+cj:literalDataComponent a cj:Component ;
+    rdfs:label "expression/literal-data.js"@en ;
+    rdfs:comment "纯字面量 AST → 宿主值的共享转换：原始值、数组、数据属性对象与一元常量；数组空洞可按 JSON（null）或 own-property 枚举（保留空洞）语义转换；拒绝 spread / getter / method / 动态键 / 调用 / 标识符；供 JSON 与 Object 投影 Pass 复用。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/literal-data.js" .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;

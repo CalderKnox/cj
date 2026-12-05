@@ -26,6 +26,8 @@ export { resolveJsonLiterals } from "./json-literal.js";
 
 export { resolveNumericBuiltins } from "./numeric-builtins.js";
 
+export { resolveObjectGlobals } from "./object-globals.js";
+
 export { desugarRegExp } from "./regexp-literal.js";
 
 export { flattenSequenceExpression } from "./sequence.js";

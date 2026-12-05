@@ -16,6 +16,7 @@ import {
   resolveJsonLiterals,
   resolveMemberAccess,
   resolveNumericBuiltins,
+  resolveObjectGlobals,
 } from "../restore/transformer/expression/index.js";
 import { inlineSimpleFunctions } from "../restore/transformer/inline/index.js";
 import { resolveLiteralTables } from "../restore/transformer/reference/index.js";
@@ -34,7 +35,7 @@ import { transformSync } from "./babel.js";
  * 1. 字面量规范化 / 常量折叠：先降低表达式复杂度，为后续查表准备常量键；
  * 2. 右值折叠：`x = <自包含右值>` → `x = 字面量`；
  * 3. 已知全局解码调用（atob / URI / fromCharCode）；
- * 4. 字面量对象 / 数组 / 字符串的成员访问解析、JSON.stringify 纯字面量投影与纯数值内建调用折叠；
+ * 4. 字面量对象 / 数组 / 字符串的成员访问解析、JSON.stringify 纯字面量投影、纯数值内建调用折叠与 Object.keys/values/entries 端点投影；
  * 5. RegExp 字面量化；
  * 6. 受限函数内联 / 特化；
  * 7. 表达式语句转 if（逻辑短路 / 三元 → 分支语句）；
@@ -59,6 +60,7 @@ export function buildPlugins(options = {}) {
     resolveMemberAccess(),
     resolveJsonLiterals(),
     resolveNumericBuiltins(),
+    resolveObjectGlobals(),
     desugarRegExp(),
     inlineSimpleFunctions(),
     convertExpressionsToIf(),
