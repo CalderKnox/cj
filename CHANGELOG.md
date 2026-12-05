@@ -37,11 +37,16 @@
 
 - `workflows/ci.yml` 改为薄调用方：只保留触发、最小权限、并发组与对 `reusable-ci.yml` 的调用，并加入 `merge_group`；删除内联的六阶段与六个 gate 实现。
 - Dependabot 增加 `target-branch: main`、Conventional Commit 前缀与标签；npm 更新按 Babel / testing / linting / minor-and-patch 分组，GitHub Actions 按 minor+patch 分组，并禁止 `@babel/*` 的自动 major 升级。
+- `package.json` 补全元数据：`description` 由空字符串改为 `"code rebuilder"`，`author` 由空字符串改为 `"CalderKnox"`（`aba1d0e`）。
+- `.github/workflows/` 下 5 个文件的 `actions/checkout` 引用由 `@v6` 改为 `@main`：`cd.yml`、`codeql.yml`、`dependency-review.yml`、`release.yml` 各 1 处，`reusable-ci.yml` 2 处，共 6 处（`9dcf0cb`）。
 
 ### 测试与文档（Tests & Docs）
 
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。
+- 重写 `README.md` 的 `## 功能概览`：由单张能力表改为五层模型（声明 / 表达式 / 语句 / 数据与数据流 / 控制结构与控制流），新增 MECE 能力地图、跨层运行模式表与固定流水线顺序说明（`bd0f06c`）。
+- `AGENTS.md` 删除 `### React & JSX` 与 `### Framework-Specific Guidance` 两节（含 Next.js / React 19+ / Solid/Svelte/Vue/Qwik），其余通用工程规范保持不变（`3414244`）。
+- 范围说明：本批改动仅涉及 `README.md`、`AGENTS.md`、`package.json` 与 `.github/workflows/` 下 5 个文件；未改动 `src/`、`tests/` 或 `ontology/` 事实，因此无运行时行为变更，也不影响 V&V 阶段、lane 计数或验收结论。
 
 ## [2026-12-05] — 74 commits（Push #35–#72：`4922c8e`..`02bd6ff`）
 
