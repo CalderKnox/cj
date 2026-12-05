@@ -6,7 +6,42 @@
 
 ## [Unreleased]
 
-_无未发布改动。_
+> 说明：本次 `.github/` 治理与自动化改造随 2026-12-06 的 `main` 推送进入历史；完整六阶段 V&V 由推送后的 CI 复核。
+
+### 新增（Added）
+
+#### 协作入口与模板
+
+- 新增 `.github/README.md`，作为协作层、自动化层与治理层的入口地图，并明确 README / AGENTS / ontology / `tests/vv/config.json` 仍是各自事实的唯一 owner。
+- 新增 `CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`SUPPORT.md`、`CODEOWNERS` 与 `PULL_REQUEST_TEMPLATE.md`，统一贡献路径、完成定义、行为准则、私密漏洞报告、文档路由、审查归属与 PR 证据清单。
+- 新增 `ISSUE_TEMPLATE/config.yml`、`bug-report.yml` 与 `feature-request.yml`：关闭空 issue，分别引导可复现缺陷与以问题为中心的功能提案，并指向私密安全公告。
+
+#### CI / CD / Release 自动化
+
+- 新增 `actions/setup-environment/action.yml` 复合 Action，统一安装 pnpm、Node.js、冻结依赖与固定校验和的 `open-ontologies` v2.1.0，作为 CI、CD 与 Release 唯一的工具链定义。
+- 新增 `workflows/reusable-ci.yml`：只运行一次 `pnpm vv`，再用 `scripts/assert-stage.mjs` 把六个阶段 artifact 映射为检查 / 测试 / 验证 / 评估 / 确认 / 验收六个独立 gate，保持累计 SHA-256 证据链不被拆分。
+- 新增 `workflows/cd.yml`：在 `main` 的 CI 成功（或手动触发）后打包 tarball、生成 CycloneDX SBOM 与 `SHA256SUMS`，作为保留 30 天的候选制品；CD 不发布。
+- 新增 `workflows/release.yml`：仅由 `vX.Y.Z` 标签或手动指定标签触发；校验标签与 `package.json` 版本一致、复跑六阶段 V&V、生成 tarball / SBOM / 校验和、写入构建来源证明并创建 GitHub Release。
+- 新增 `.github/release.yml` 自动发布说明分类，并为 `skip-changelog` 标签提供排除规则。
+
+#### 安全门禁
+
+- 新增 `workflows/codeql.yml`：在 PR、`main` 推送与每周计划上分析 JavaScript/TypeScript，结果进入 code scanning。
+- 新增 `workflows/dependency-review.yml`：在 PR 上审查依赖图实际新增或变更的依赖，高危漏洞阻断合并。
+
+#### Copilot 指令
+
+- 新增仓库级 `copilot-instructions.md`，以及 `instructions/` 下 5 个按路径生效的指令文件（`src` / `engine` / `transform` / `analysis` / `testing`），把 fail-closed、分层、pass / guard / effect 与本体同步规则落到对应目录。
+
+### 变更（Changed）
+
+- `workflows/ci.yml` 改为薄调用方：只保留触发、最小权限、并发组与对 `reusable-ci.yml` 的调用，并加入 `merge_group`；删除内联的六阶段与六个 gate 实现。
+- Dependabot 增加 `target-branch: main`、Conventional Commit 前缀与标签；npm 更新按 Babel / testing / linting / minor-and-patch 分组，GitHub Actions 按 minor+patch 分组，并禁止 `@babel/*` 的自动 major 升级。
+
+### 测试与文档（Tests & Docs）
+
+- `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
+- 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。
 
 ## [2026-12-05] — 74 commits（Push #35–#72：`4922c8e`..`02bd6ff`）
 
