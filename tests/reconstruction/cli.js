@@ -27,6 +27,7 @@ Options:
   --json-literal  Include JSON.stringify pure-literal cases
   --numeric-builtin Include pure numeric builtin call cases
   --object-global Include Object.keys/values/entries projection cases
+  --split-string Include String.prototype.split projection cases
   --bound <n>     Integer bound for translation validation (default: 1048576)
   --json          Print machine-readable JSON
   --out <file>    Write JSON report to <file>
@@ -82,6 +83,7 @@ function parseArgs(argv) {
     includeJsonLiteral: false,
     includeNumericBuiltin: false,
     includeObjectGlobal: false,
+    includeSplitString: false,
     bound: 1_048_576,
     json: false,
     out: null,
@@ -154,6 +156,11 @@ function parseArgs(argv) {
 
       case "--object-global": {
         options.includeObjectGlobal = true;
+        break;
+      }
+
+      case "--split-string": {
+        options.includeSplitString = true;
         break;
       }
 
@@ -239,7 +246,7 @@ function renderTable(report) {
 
   const { summary } = report;
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases}, numeric-builtin ${summary.numericBuiltinCases}, object-global ${summary.objectGlobalCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases}, numeric-builtin ${summary.numericBuiltinCases}, object-global ${summary.objectGlobalCases}, split-string ${summary.splitStringCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
@@ -251,6 +258,7 @@ function renderTable(report) {
     `json-literal canonical ${(summary.jsonLiteralCanonicalExactRate * 100).toFixed(1)}% (${summary.jsonLiteralCanonicalExact}/${summary.jsonLiteralCases})`,
     `numeric-builtin canonical ${(summary.numericBuiltinCanonicalExactRate * 100).toFixed(1)}% (${summary.numericBuiltinCanonicalExact}/${summary.numericBuiltinCases})`,
     `object-global canonical ${(summary.objectGlobalCanonicalExactRate * 100).toFixed(1)}% (${summary.objectGlobalCanonicalExact}/${summary.objectGlobalCases})`,
+    `split-string canonical ${(summary.splitStringCanonicalExactRate * 100).toFixed(1)}% (${summary.splitStringCanonicalExact}/${summary.splitStringCases})`,
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,

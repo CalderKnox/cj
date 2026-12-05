@@ -21,6 +21,7 @@ import {
   generateNumericBuiltinCase,
   generateObjectGlobalCase,
   generateSliceTableCase,
+  generateSplitStringCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
 
@@ -51,6 +52,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   jsonLiteralCanonicalExactRate: 1,
   numericBuiltinCanonicalExactRate: 1,
   objectGlobalCanonicalExactRate: 1,
+  splitStringCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -73,6 +75,7 @@ export async function runBenchmark(options = {}) {
   const includeJsonLiteral = options.includeJsonLiteral ?? false;
   const includeNumericBuiltin = options.includeNumericBuiltin ?? false;
   const includeObjectGlobal = options.includeObjectGlobal ?? false;
+  const includeSplitString = options.includeSplitString ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -195,6 +198,16 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeSplitString) {
+    const splitStringCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < splitStringCount; index++) {
+      cases.push(
+        await evaluateSplitStringCase(generateSplitStringCase({ seed, index }))
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -217,6 +230,7 @@ export async function runBenchmark(options = {}) {
         includeJsonLiteral,
         includeNumericBuiltin,
         includeObjectGlobal,
+        includeSplitString,
         bound,
         maxRounds,
         thresholds,
@@ -490,6 +504,14 @@ async function evaluateObjectGlobalCase(testCase) {
   );
 }
 
+async function evaluateSplitStringCase(testCase) {
+  return evaluateRestoreProgramCase(
+    testCase,
+    "split-string",
+    "split-projection"
+  );
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -572,6 +594,9 @@ function summarize(cases, thresholds) {
   const objectGlobalCases = cases.filter(
     (entry) => entry.kind === "object-global"
   );
+  const splitStringCases = cases.filter(
+    (entry) => entry.kind === "split-string"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -603,6 +628,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const objectGlobalCanonicalExact = objectGlobalCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const splitStringCanonicalExact = splitStringCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -650,6 +678,10 @@ function summarize(cases, thresholds) {
     objectGlobalCanonicalExact,
     objectGlobalCases.length
   );
+  const splitStringRate = rate(
+    splitStringCanonicalExact,
+    splitStringCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -666,6 +698,7 @@ function summarize(cases, thresholds) {
     jsonLiteralCases: jsonLiteralCases.length,
     numericBuiltinCases: numericBuiltinCases.length,
     objectGlobalCases: objectGlobalCases.length,
+    splitStringCases: splitStringCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -688,6 +721,8 @@ function summarize(cases, thresholds) {
     numericBuiltinCanonicalExactRate: numericBuiltinRate,
     objectGlobalCanonicalExact,
     objectGlobalCanonicalExactRate: objectGlobalRate,
+    splitStringCanonicalExact,
+    splitStringCanonicalExactRate: splitStringRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -737,6 +772,10 @@ function summarize(cases, thresholds) {
         objectGlobalCanonicalExact,
         objectGlobalCases.length
       ),
+      splitStringCanonicalExact: wilsonInterval(
+        splitStringCanonicalExact,
+        splitStringCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -764,7 +803,9 @@ function summarize(cases, thresholds) {
       (numericBuiltinCases.length === 0 ||
         numericBuiltinRate >= thresholds.numericBuiltinCanonicalExactRate) &&
       (objectGlobalCases.length === 0 ||
-        objectGlobalRate >= thresholds.objectGlobalCanonicalExactRate)
+        objectGlobalRate >= thresholds.objectGlobalCanonicalExactRate) &&
+      (splitStringCases.length === 0 ||
+        splitStringRate >= thresholds.splitStringCanonicalExactRate)
         ? "pass"
         : "open",
   };

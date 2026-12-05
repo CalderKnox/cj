@@ -770,6 +770,46 @@ export function generateObjectGlobalCase({ seed, index }) {
   };
 }
 
+/**
+ * `String.prototype.split` 端点投影 case：Tier 2（仅差分真值）。
+ *
+ * original 直接输出已知结果；obfuscated 对字符串字面量 split 后读取索引 /
+ * length。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const SPLIT_STRING_VARIANTS = Object.freeze([
+  { code: '"a,b,c".split(",")[1]', value: "b" },
+  { code: '"a,b,c".split(",").length', value: 3 },
+  { code: '"abc".split("")[0]', value: "a" },
+  { code: '"a,b".split(",",1)[0]', value: "a" },
+  { code: '"abc".split()[0]', value: "abc" },
+]);
+
+export function generateSplitStringCase({ seed, index }) {
+  const variant = SPLIT_STRING_VARIANTS[index % SPLIT_STRING_VARIANTS.length];
+  const original = `console.log(${JSON.stringify(variant.value)});`;
+  const obfuscated = `console.log(${variant.code});`;
+  const config = {
+    kind: "split-string",
+    tier: "tested",
+    seed,
+    index,
+    call: variant.code,
+    value: variant.value,
+    obfuscations: ["split-projection"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `split-string-${seed}-${index}`,
+    kind: "split-string",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

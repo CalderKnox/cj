@@ -28,6 +28,7 @@ import {
   generateNumericBuiltinCase,
   generateObjectGlobalCase,
   generateSliceTableCase,
+  generateSplitStringCase,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
@@ -251,6 +252,18 @@ describe("paired corpus generator", () => {
       second.provenance.obfuscatedHash
     );
     expect(first.obfuscated).toContain("Object.keys(");
+  });
+
+  it("generates deterministic split-string cases", () => {
+    const first = generateSplitStringCase({ seed: 7, index: 0 });
+    const second = generateSplitStringCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).toContain(".split(");
   });
 });
 
@@ -665,6 +678,30 @@ describe("benchmark evidence", () => {
     }
 
     expect(report.summary.objectGlobalCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the canonical form for split-string projections", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeSplitString: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter((entry) => entry.kind === "split-string");
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toContain(".split(");
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.splitStringCanonicalExactRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 
