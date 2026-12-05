@@ -41,6 +41,7 @@ export function resolveLiteralTables() {
 
           const guard = {
             memberWrites: collectGlobalMemberWrites(programPath),
+            prototypeTainted: taint.prototypeTainted,
           };
           const candidates = [];
 
@@ -96,17 +97,33 @@ function analyze(declaratorPath, guard) {
     return null;
   }
 
-  // 先尝试“嵌套成员链 → 原始值”的保守计划：只有整张表的每个引用都是
-  // 静态链且终点为原始值时才成立（中间对象从未暴露，身份不可观测）。
-  const nested = resolveNestedReferences(binding, table);
+  const replacements = [];
+  const sliceHandled = new Set();
 
-  if (nested) {
-    return nested;
+  // 只读 `slice` 投影：T.slice(a,b)[i] / .length。元素必须是原始常量，
+  // 终点必须是原始值；结果数组整体暴露时不折（身份可观测）。
+  for (const reference of references) {
+    const slice = resolveSliceReference(reference, binding, table, guard);
+
+    if (slice) {
+      replacements.push(slice);
+      sliceHandled.add(reference);
+    }
   }
 
-  const replacements = [];
+  // 嵌套成员链 → 原始值的保守计划：只有整张表（除已处理的 slice 引用）
+  // 的每个引用都是静态链且终点为原始值时才成立。
+  const nested = resolveNestedReferences(binding, table, sliceHandled);
+
+  if (nested) {
+    return [...replacements, ...nested];
+  }
 
   for (const reference of references) {
+    if (sliceHandled.has(reference)) {
+      continue;
+    }
+
     if (!reference.node) {
       return null;
     }
@@ -162,16 +179,179 @@ function apply(replacements) {
 }
 
 /**
+ * `T.slice(a, b)[i]` / `.length` 投影。
+ *
+ * 只接受：直接调用本地字面量数组的 `slice`，实参是常量数字；元素全部是
+ * 原始常量（对象/数组元素在 slice 后仍与源表共享引用）；结果数组必须被
+ * 进一步索引 / 读 length，且终点是原始值。`Array.prototype.slice` 被
+ * 改写或结果数组整体暴露时拒绝。
+ */
+function resolveSliceReference(reference, binding, table, guard) {
+  if (!reference.node) {
+    return null;
+  }
+
+  const memberPath = reference.parentPath;
+
+  if (
+    !memberPath?.isMemberExpression() ||
+    memberPath.node.object !== reference.node
+  ) {
+    return null;
+  }
+
+  if (getStaticPropertyKey(memberPath.node) !== "slice") {
+    return null;
+  }
+
+  const callPath = memberPath.parentPath;
+
+  if (
+    !callPath?.isCallExpression() ||
+    callPath.node.callee !== memberPath.node
+  ) {
+    return null;
+  }
+
+  if (
+    guard.prototypeTainted?.has("slice") ||
+    guard.prototypeTainted?.has(GLOBAL_MEMBER_WILDCARD)
+  ) {
+    return null;
+  }
+
+  if (!t.isArrayExpression(table.init)) {
+    return null;
+  }
+
+  const elements = table.init.elements;
+
+  if (
+    elements.length === 0 ||
+    !elements.every((element) => isPrimitiveElement(element))
+  ) {
+    return null;
+  }
+
+  const values = [];
+
+  for (const argument of callPath.node.arguments) {
+    if (t.isSpreadElement(argument)) {
+      return null;
+    }
+
+    const result = evaluateConstant(argument);
+
+    if (!result.ok || typeof result.value !== "number") {
+      return null;
+    }
+
+    values.push(result.value);
+  }
+
+  const sliced = sliceElements(elements, values);
+  let current = callPath;
+  let outermost = callPath;
+  const keys = [];
+
+  while (true) {
+    const parent = current.parentPath;
+
+    if (parent?.isMemberExpression() && parent.node.object === current.node) {
+      const key = getStaticPropertyKey(parent.node);
+
+      if (key == null) {
+        return null;
+      }
+
+      keys.push(key);
+      current = parent;
+      outermost = parent;
+      continue;
+    }
+
+    break;
+  }
+
+  // 结果数组整体暴露：数组身份可观测，不折。
+  if (keys.length === 0) {
+    return null;
+  }
+
+  if (!isReadUse(outermost)) {
+    return null;
+  }
+
+  if (!isInitializedBeforeRead(binding, outermost)) {
+    return null;
+  }
+
+  const replacement = resolveChain(t.arrayExpression(sliced), keys);
+
+  if (!replacement) {
+    return null;
+  }
+
+  if (!canReplaceWithStringLiteral(outermost, replacement)) {
+    return null;
+  }
+
+  return { memberPath: outermost, replacement };
+}
+
+function isPrimitiveElement(node) {
+  if (!node || t.isSpreadElement(node)) {
+    return false;
+  }
+
+  return evaluateConstant(node).ok;
+}
+
+function sliceElements(elements, values) {
+  const { length } = elements;
+  const start = normalizeSliceIndex(values[0] ?? 0, length);
+  const end =
+    values.length > 1 ? normalizeSliceIndex(values[1], length) : length;
+
+  return elements.slice(start, Math.max(start, end));
+}
+
+/** ECMAScript `Array.prototype.slice` 的 ToIntegerOrInfinity + 负索引。 */
+function normalizeSliceIndex(value, length) {
+  if (Number.isNaN(value)) {
+    return 0;
+  }
+
+  if (!Number.isFinite(value)) {
+    return value > 0 ? length : 0;
+  }
+
+  let index = Math.trunc(value);
+
+  if (index < 0) {
+    index = Math.max(length + index, 0);
+  } else {
+    index = Math.min(index, length);
+  }
+
+  return index;
+}
+
+/**
  * 嵌套链计划：对整张表的每个引用都要求“静态成员链 → 原始值”。
  *
  * 任一引用暴露中间对象、动态键、写入或非原始终点，返回 null，调用方
  * 回退到“只折叠直接原始值读取”的旧路径。这样中间对象的身份始终不可
  * 观测，替换终点原始值不会改变语义。
  */
-function resolveNestedReferences(binding, table) {
+function resolveNestedReferences(binding, table, skip = new Set()) {
   const replacements = [];
 
   for (const reference of binding.referencePaths) {
+    if (skip.has(reference)) {
+      continue;
+    }
+
     if (!reference.node) {
       return null;
     }
