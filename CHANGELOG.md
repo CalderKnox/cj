@@ -8,7 +8,7 @@
 
 _无未发布改动。_
 
-## [2026-12-05] — 30 commits（Push #35–#44：`4922c8e`..`68fd6eb`）
+## [2026-12-05] — 29 commits（Push #35–#44：`4922c8e`..`68fd6eb`）
 
 ### 新增（Added）
 
@@ -236,5 +236,5 @@ _无未发布改动。_
 | 40 | 2026-12-05 10:10:31 | `b582d98` | `011ed2a..b582d98`（3） | 只读字面量表常量别名/工厂折叠、alias-table/factory-table 重建测量与 V&V 独立阈值 |
 | 41 | 2026-12-05 10:15:48 | `d184ffb` | `b582d98..d184ffb`（1） | 升级 CHANGELOG.md 至 b582d98（分析升格、CJIR、V&V、reconstruction 与 timer horizon） |
 | 42 | 2026-12-05 10:22:17 | `c0ef094` | `d184ffb..c0ef094`（3） | 嵌套字面量表静态成员链折叠、nested-table 重建测量与 V&V 独立阈值 |
-| 43 | 2026-12-05 10:22:58 | `f9ffbef` | `c0ef094..f9ffbef`（1） | 升级 CHANGELOG.md 至 c0ef094（nested-table 历史） |
-| 44 | 2026-12-05 10:47:38 | `68fd6eb` | `f9ffbef..68fd6eb`（3） | 字面量数组 slice 投影折叠（`431de0b`）、slice-table 重建测量（`162502e`）与 V&V 第 6 个程序级独立阈值（`68fd6eb`）；随后 docs 提交 `3d1f0ce` 升级本日志 |
+| 43 | 2026-12-05 10:23:15 | `f9ffbef` | `c0ef094..f9ffbef`（1） | 升级 CHANGELOG.md 至 c0ef094（nested-table 历史） |
+| 44 | 2026-12-05 10:47:38 | `68fd6eb` | `f9ffbef..68fd6eb`（3） | 字面量数组 slice 投影折叠（`431de0b`）、slice-table 重建测量（`162502e`）与 V&V 第 6 个程序级独立阈值（`68fd6eb`）；随后 docs 提交 `e41a27c` 升级本日志 |
