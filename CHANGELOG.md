@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`1d3341b`，共 **276** 次提交、**55** 次推送/同步到远端 `origin/main`；`1d3341b` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`f2b1530`，共 **279** 次提交、**57** 次推送/同步到远端 `origin/main`；`f2b1530` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..1d3341b` 为 275）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..f2b1530` 为 278）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 50 commits（Push #35–#55：`4922c8e`..`1d3341b`）
+## [2026-12-05] — 53 commits（Push #35–#57：`4922c8e`..`f2b1530`）
 
 ### 新增（Added）
 
@@ -36,6 +36,7 @@ _无未发布改动。_
 - 只读字面量表支持纯 `slice` 投影 `T.slice(a,b)[i]` / `.length` → 原始值：元素必须是原始常量（对象 / 数组元素 slice 后仍与源表共享引用）、实参必须是常量数字、终点必须是原始值；结果数组整体暴露（身份可观测）、`Array.prototype.slice` 被改写、动态实参或表写入整体保守拒绝（`431de0b`）。
 - 只读字面量表支持 `join` / `at` / `indexOf` / `lastIndexOf` / `includes` 投影到原始值：只用原始常量元素、常量实参与未被改写的对应原型方法；非白名单方法、间接 `.call`、动态实参与非数组表整体拒绝（`4ae4b60`）。
 - 默认路径新增 `JSON.stringify(<纯字面量数据>)` 投影：全局 `JSON` 未被遮蔽 / 改写，且程序中每个全局 `JSON` 引用都是直接 `stringify(<纯字面量>)` 调用；原型 `toJSON` 改写、计算键、一元非字面量实参与 replacer / space 重载整体拒绝（`f741023`）。
+- 同一 `JSON` pass 扩展 `JSON.parse(<常量字符串>)` 投影：原始值结果直接折叠，对象 / 数组结果只在继续静态索引 / 读 `length` 到原始值时折叠；直接 parse 调用视为安全引用，别名 / 间接 `.call` / 任何 `JSON` / `stringify` / `parse` 成员写与 reviver 仍整体拒绝（`d2d83cd`）。
 - 默认路径新增纯数值内建调用折叠：`Math` 白名单方法（排除 `random`）与 `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite` 的常量调用 → 字面量；程序中每个全局 `Math` 引用都必须是直接白名单调用或只读常量读取，别名 / 成员写 / `random` / 非 number 实参 / 不可表示结果整体拒绝（`cd2011b`）。
 - 默认路径新增 `Object.keys` / `Object.values` / `Object.entries(<纯字面量对象>)` 的终点原始值投影：结果数组继续索引 / 读 `length` 且终点为原始值；每个全局 `Object` 引用必须是静态成员读取 / 调用，别名 / 动态键 / 成员写 / 作为实参传递整体禁用；数组空洞按 own-property 枚举保留（`17118dd`）。
 - 默认路径新增 `"<字符串字面量>".split(<常量分隔符>, <常量 limit>)` 的终点原始值投影：结果数组继续索引 / 读 `length` 且终点为原始值；`String.prototype.split` 原型改写与任何 `split` 成员写（含 `Object.getPrototypeOf(..).split` 别名）整体拒绝（`00d7610`）。
@@ -56,9 +57,9 @@ _无未发布改动。_
 
 - 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
 - 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
-- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）、json-literal（`bb0815f`）、numeric-builtin（`a4edc12`）、object-global（`fa89da5`）与 split-string（`20dcfa2`）十一个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）、json-literal（`e1bc44c`）、numeric-builtin（`31084a4`）、object-global（`357f5b8`）与 split-string（`1d3341b`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
-- 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）、JSON 字面量化（7，`f741023`）、纯数值内建（7，`cd2011b`）、对象端点投影（7，`17118dd`）与字符串 split（6，`00d7610`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
-- 验收：clean-archive `pnpm vv` run `2026-12-05T05-22-46-170Z` **ACCEPTED**（检测 **13/13**、测试 **1862/1862**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **21.631ms**、本体 SHACL conforms / ASK 全 true（`1d3341b`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）、json-literal（`bb0815f`，含 stringify + parse）、numeric-builtin（`a4edc12`）、object-global（`fa89da5`）与 split-string（`20dcfa2`）十一个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）、json-literal（`e1bc44c`）、numeric-builtin（`31084a4`）、object-global（`357f5b8`）与 split-string（`1d3341b`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
+- 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）、JSON 字面量化（10，`d2d83cd`）、纯数值内建（7，`cd2011b`）、对象端点投影（7，`17118dd`）与字符串 split（6，`00d7610`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
+- 验收：clean-archive `pnpm vv` run `2026-12-05T05-47-21-784Z` **ACCEPTED**（检测 **13/13**、测试 **1865/1865**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **21.949ms**、本体 SHACL conforms / ASK 全 true（`f2b1530`）。
 
 ## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
@@ -195,10 +196,12 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 55 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 57 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 57 | 2026-12-05 13:49:14 | `f2b1530` | `476c6a1..f2b1530`（2） | `JSON.parse` 常量字面量投影扩展与 json-literal 语料 parse 变体 |
+| 56 | 2026-12-05 13:25:26 | `476c6a1` | `1d3341b..476c6a1`（1） | 升级 CHANGELOG.md 至 1d3341b（split-string 历史） |
 | 55 | 2026-12-05 13:24:38 | `1d3341b` | `3cabfd6..1d3341b`（3） | 字符串 `split` 端点投影、split-string 重建测量与 V&V 第 11 个独立阈值 |
 | 54 | 2026-12-05 12:56:36 | `3cabfd6` | `357f5b8..3cabfd6`（1） | 升级 CHANGELOG.md 至 357f5b8（Object-global 历史） |
 | 53 | 2026-12-05 12:55:49 | `357f5b8` | `5f00490..357f5b8`（3） | `Object.keys/values/entries` 端点投影、object-global 重建测量与 V&V 第 10 个独立阈值 |
