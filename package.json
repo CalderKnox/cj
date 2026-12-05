@@ -1,10 +1,10 @@
 {
   "name": "cj",
   "version": "1.0.0",
-  "description": "",
+  "description": "code rebuilder",
   "keywords": [],
   "license": "ISC",
-  "author": "",
+  "author": "CalderKnox",
   "bin": {
     "cj": "src/cli.js"
   },
