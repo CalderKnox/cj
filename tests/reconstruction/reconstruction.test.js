@@ -25,6 +25,7 @@ import {
   generateJsonLiteralCase,
   generateNativeSourceCase,
   generateNestedTableCase,
+  generateNumericBuiltinCase,
   generateSliceTableCase,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
@@ -225,6 +226,18 @@ describe("paired corpus generator", () => {
       second.provenance.obfuscatedHash
     );
     expect(first.obfuscated).toContain("JSON.stringify(");
+  });
+
+  it("generates deterministic numeric-builtin cases", () => {
+    const first = generateNumericBuiltinCase({ seed: 7, index: 0 });
+    const second = generateNumericBuiltinCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).toContain("Math.");
   });
 });
 
@@ -585,6 +598,34 @@ describe("benchmark evidence", () => {
     }
 
     expect(report.summary.jsonLiteralCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the canonical form for numeric builtin calls", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeNumericBuiltin: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter(
+      (entry) => entry.kind === "numeric-builtin"
+    );
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toMatch(
+        /Math\.|parseInt|Number\(|isNaN|isFinite/
+      );
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.numericBuiltinCanonicalExactRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 

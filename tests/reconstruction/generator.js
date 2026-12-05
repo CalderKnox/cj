@@ -685,6 +685,50 @@ export function generateJsonLiteralCase({ seed, index }) {
   };
 }
 
+/**
+ * 纯数值内建调用 case：Tier 2（仅差分真值）。
+ *
+ * original 直接输出已知结果；obfuscated 调用确定性 `Math` 方法或
+ * `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`。默认
+ * `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const NUMERIC_BUILTIN_VARIANTS = Object.freeze([
+  { code: "Math.max(1,2)", value: 2 },
+  { code: "Math.pow(2,10)", value: 1024 },
+  { code: "Math.floor(1.9)", value: 1 },
+  { code: 'parseInt("10",10)', value: 10 },
+  { code: 'Number("5")', value: 5 },
+  { code: "isNaN(1)", value: false },
+  { code: "isFinite(1)", value: true },
+]);
+
+export function generateNumericBuiltinCase({ seed, index }) {
+  const variant =
+    NUMERIC_BUILTIN_VARIANTS[index % NUMERIC_BUILTIN_VARIANTS.length];
+  const original = `console.log(${JSON.stringify(variant.value)});`;
+  const obfuscated = `console.log(${variant.code});`;
+  const config = {
+    kind: "numeric-builtin",
+    tier: "tested",
+    seed,
+    index,
+    call: variant.code,
+    value: variant.value,
+    obfuscations: ["numeric-builtin-call"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `numeric-builtin-${seed}-${index}`,
+    kind: "numeric-builtin",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

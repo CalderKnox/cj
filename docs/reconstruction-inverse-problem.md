@@ -105,6 +105,9 @@
   方法未被改写；结果直接是原始值。规范形由默认 `restoreProgram` 给出。
 - `jsonLiteralCanonicalExactRate`：`JSON.stringify(<纯字面量数据>)` 程序
   （对象 / 数组 / 原始值）的程序级规范形恢复率。全局 `JSON` 未遮蔽、 `JSON.stringify` 未改写、单实参纯字面量；规范形由默认 `restoreProgram` 给出，单独阈值计量。
+- `numericBuiltinCanonicalExactRate`：纯数值内建调用程序（确定性 `Math` 方法、`parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`）的
+  程序级规范形恢复率。函数未遮蔽 / 改写、常量原始实参、结果为可表示值；
+  规范形由默认 `restoreProgram` 给出，单独阈值计量。
 
 ### 4.1 尚未完成的测量
 
@@ -132,6 +135,7 @@
 - **JSON 字面量程序**：`json-literal` 语料覆盖 `JSON.stringify` 对纯字面量
   数据的投影；replacer / space 重载、getter / spread / 非字面量实参不折；
   只有程序级闭环境证据。
+- **纯数值内建程序**：`numeric-builtin` 语料覆盖确定性 `Math` 方法与 `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`；非恒定实参、 `Math.random` 与 NaN / Infinity / -0 不折；只有程序级闭环境证据。
 
 ## 5. 证明携带的重写
 
@@ -178,11 +182,12 @@ node tests/reconstruction/cli.js --count 10 --seed 7 --nested-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --slice-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --array-method-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --json-literal
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --json --out reconstruction.json
+node tests/reconstruction/cli.js --count 10 --seed 7 --numeric-builtin
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --json --out reconstruction.json
 pnpm vitest run tests/reconstruction/reconstruction.test.js
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）。`status: "open"` 表示未达标，
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）。`status: "open"` 表示未达标，
 不是“部分正确”。
 
 ## 8. 明确不保证
@@ -202,6 +207,8 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
 - array-method-table 只有程序级闭环境验证，没有 Z3 证书；原型方法改写、
   对象元素与动态实参不在声明内；
 - json-literal 只有程序级闭环境验证，没有 Z3 证书；`JSON` 遮蔽 / 改写、 replacer / space 重载与 getter / spread 不在声明内；
+- numeric-builtin 只有程序级闭环境验证，没有 Z3 证书；非确定性方法、
+  非恒定实参与 NaN / Infinity / -0 结果不在声明内；
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。

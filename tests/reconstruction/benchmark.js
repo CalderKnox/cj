@@ -18,6 +18,7 @@ import {
   generateJsonLiteralCase,
   generateNativeSourceCase,
   generateNestedTableCase,
+  generateNumericBuiltinCase,
   generateSliceTableCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
@@ -47,6 +48,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   sliceTableCanonicalExactRate: 1,
   arrayMethodTableCanonicalExactRate: 1,
   jsonLiteralCanonicalExactRate: 1,
+  numericBuiltinCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -67,6 +69,7 @@ export async function runBenchmark(options = {}) {
   const includeSliceTable = options.includeSliceTable ?? false;
   const includeArrayMethodTable = options.includeArrayMethodTable ?? false;
   const includeJsonLiteral = options.includeJsonLiteral ?? false;
+  const includeNumericBuiltin = options.includeNumericBuiltin ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -165,6 +168,18 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeNumericBuiltin) {
+    const numericBuiltinCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < numericBuiltinCount; index++) {
+      cases.push(
+        await evaluateNumericBuiltinCase(
+          generateNumericBuiltinCase({ seed, index })
+        )
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -185,6 +200,7 @@ export async function runBenchmark(options = {}) {
         includeSliceTable,
         includeArrayMethodTable,
         includeJsonLiteral,
+        includeNumericBuiltin,
         bound,
         maxRounds,
         thresholds,
@@ -442,6 +458,14 @@ async function evaluateJsonLiteralCase(testCase) {
   return evaluateRestoreProgramCase(testCase, "json-literal", "json-stringify");
 }
 
+async function evaluateNumericBuiltinCase(testCase) {
+  return evaluateRestoreProgramCase(
+    testCase,
+    "numeric-builtin",
+    "numeric-builtin-call"
+  );
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -518,6 +542,9 @@ function summarize(cases, thresholds) {
   const jsonLiteralCases = cases.filter(
     (entry) => entry.kind === "json-literal"
   );
+  const numericBuiltinCases = cases.filter(
+    (entry) => entry.kind === "numeric-builtin"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -543,6 +570,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const jsonLiteralCanonicalExact = jsonLiteralCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const numericBuiltinCanonicalExact = numericBuiltinCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -582,6 +612,10 @@ function summarize(cases, thresholds) {
     jsonLiteralCanonicalExact,
     jsonLiteralCases.length
   );
+  const numericBuiltinRate = rate(
+    numericBuiltinCanonicalExact,
+    numericBuiltinCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -596,6 +630,7 @@ function summarize(cases, thresholds) {
     sliceTableCases: sliceTableCases.length,
     arrayMethodTableCases: arrayMethodTableCases.length,
     jsonLiteralCases: jsonLiteralCases.length,
+    numericBuiltinCases: numericBuiltinCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -614,6 +649,8 @@ function summarize(cases, thresholds) {
     arrayMethodTableCanonicalExactRate: arrayMethodTableRate,
     jsonLiteralCanonicalExact,
     jsonLiteralCanonicalExactRate: jsonLiteralRate,
+    numericBuiltinCanonicalExact,
+    numericBuiltinCanonicalExactRate: numericBuiltinRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -655,6 +692,10 @@ function summarize(cases, thresholds) {
         jsonLiteralCanonicalExact,
         jsonLiteralCases.length
       ),
+      numericBuiltinCanonicalExact: wilsonInterval(
+        numericBuiltinCanonicalExact,
+        numericBuiltinCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -678,7 +719,9 @@ function summarize(cases, thresholds) {
         arrayMethodTableRate >=
           thresholds.arrayMethodTableCanonicalExactRate) &&
       (jsonLiteralCases.length === 0 ||
-        jsonLiteralRate >= thresholds.jsonLiteralCanonicalExactRate)
+        jsonLiteralRate >= thresholds.jsonLiteralCanonicalExactRate) &&
+      (numericBuiltinCases.length === 0 ||
+        numericBuiltinRate >= thresholds.numericBuiltinCanonicalExactRate)
         ? "pass"
         : "open",
   };
