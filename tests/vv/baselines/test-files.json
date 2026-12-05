@@ -46,6 +46,7 @@
     "tests/expression.test.js": 53,
     "tests/hybrid-fold.test.js": 26,
     "tests/inline.test.js": 51,
+    "tests/literal-tables-alias.test.js": 14,
     "tests/parenthesize-conditions.test.js": 6,
     "tests/quickjs-runtime.test.js": 12,
     "tests/rebuild/adversarial.test.js": 87,
@@ -80,6 +81,7 @@
     "tests/semantics-random.test.js": 2,
     "tests/single-bindings.test.js": 44,
     "tests/statement.test.js": 18,
+    "tests/table-factory.test.js": 8,
     "tests/target.test.js": 7,
     "tests/vv.test.js": 63,
     "tests/vv/scoreboard.test.js": 3

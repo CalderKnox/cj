@@ -1,3 +1,4 @@
+import { functionBindingOf } from "../../../utils/scope.js";
 import { isStatementListParent } from "../statement/statement.js";
 
 /**
@@ -61,9 +62,12 @@ export function isBindingInitializedBefore(binding, callPath) {
     return false;
   }
 
-  const { body } = blockPath.node;
-  const declarationIndex = body.indexOf(declarationStatement.node);
-  const callIndex = body.indexOf(callStatement.node);
+  // SwitchCase 的语句列表是 `consequent`，其它容器是 `body`。
+  const list = blockPath.isSwitchCase()
+    ? blockPath.node.consequent
+    : blockPath.node.body;
+  const declarationIndex = list.indexOf(declarationStatement.node);
+  const callIndex = list.indexOf(callStatement.node);
 
   return declarationIndex !== -1 && callIndex > declarationIndex;
 }
@@ -163,4 +167,167 @@ function isNodeInside(node, ancestor) {
     node.start >= ancestor.start &&
     node.end <= ancestor.end
   );
+}
+
+/**
+ * 读取点是否一定在绑定初始化之后执行。
+ *
+ * - 同一函数作用域：复用语句顺序证明；
+ * - 嵌套函数：要求该函数（以及外层函数）的所有引用都出现在声明之后的
+ *   兄弟语句里——单线程下，函数体只可能在这些引用求值之后运行；
+ * - 匿名函数（IIFE / 回调）：按它所在的语句求值时机判断。
+ *
+ * 无法证明时返回 false，保持原样。
+ */
+export function isInitializedBeforeRead(binding, readPath) {
+  if (isBindingInitializedBeforeUse(binding, readPath)) {
+    return true;
+  }
+
+  const declaration = statementParentOf(binding.path);
+  const container = declaration?.parentPath;
+
+  if (!declaration || !isStatementContainer(container)) {
+    return false;
+  }
+
+  const list = container.node.body;
+  const declarationIndex = list.indexOf(declaration.node);
+
+  if (declarationIndex < 0) {
+    return false;
+  }
+
+  const functionPath = readPath.getFunctionParent();
+
+  if (!functionPath) {
+    return false;
+  }
+
+  return functionRunsAfter(
+    functionPath,
+    container,
+    list,
+    declarationIndex,
+    new Set()
+  );
+}
+
+function isStatementContainer(path) {
+  return Boolean(
+    path &&
+    (path.isProgram() || path.isBlockStatement() || path.isStaticBlock())
+  );
+}
+
+/**
+ * 函数是否只可能在声明之后的兄弟语句求值时被调用。
+ */
+function functionRunsAfter(
+  functionPath,
+  container,
+  list,
+  declarationIndex,
+  seen
+) {
+  const binding = functionBindingOf(functionPath);
+
+  if (!binding) {
+    return anonymousRunsAfter(
+      functionPath,
+      container,
+      list,
+      declarationIndex,
+      seen
+    );
+  }
+
+  if (seen.has(binding)) {
+    return true;
+  }
+
+  seen.add(binding);
+
+  for (const reference of binding.referencePaths) {
+    if (
+      !reference.node ||
+      !referenceIsAfter(
+        reference,
+        container,
+        list,
+        declarationIndex,
+        seen,
+        functionPath
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function referenceIsAfter(
+  reference,
+  container,
+  list,
+  declarationIndex,
+  seen,
+  selfPath
+) {
+  let current = reference;
+
+  while (current?.parentPath && current.parentPath !== container) {
+    if (current.isFunction()) {
+      if (current === selfPath || seen.has(current.node)) {
+        return true;
+      }
+
+      return functionRunsAfter(
+        current,
+        container,
+        list,
+        declarationIndex,
+        seen
+      );
+    }
+
+    current = current.parentPath;
+  }
+
+  if (!current || current.parentPath !== container) {
+    return false;
+  }
+
+  return list.indexOf(current.node) > declarationIndex;
+}
+
+function anonymousRunsAfter(
+  functionPath,
+  container,
+  list,
+  declarationIndex,
+  seen
+) {
+  let current = functionPath;
+
+  while (current?.parentPath && current.parentPath !== container) {
+    if (current !== functionPath && current.isFunction()) {
+      return functionRunsAfter(
+        current,
+        container,
+        list,
+        declarationIndex,
+        seen
+      );
+    }
+
+    current = current.parentPath;
+  }
+
+  if (!current || current.parentPath !== container) {
+    return false;
+  }
+
+  return list.indexOf(current.node) > declarationIndex;
 }

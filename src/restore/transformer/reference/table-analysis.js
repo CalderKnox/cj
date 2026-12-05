@@ -6,6 +6,10 @@ import {
   resolveArrayLiteralProperty,
   resolveObjectLiteralProperty,
 } from "../expression/literal-lookup.js";
+import {
+  isBindingInitializedBeforeUse,
+  isInitializedBeforeRead,
+} from "../inline/binding-initialization.js";
 
 /**
  * 常见会修改数组 / 对象自身的成员方法。即使调用点被省略
@@ -44,28 +48,52 @@ const READ_ONLY_METHODS = new Set([
 ]);
 
 /**
+ * 别名链深度上限。别名只用于把常量绑定闭包到同一张只读字面量表；
+ * 超过上限说明形态可疑，整体拒绝。
+ */
+const MAX_ALIAS_DEPTH = 8;
+
+/**
  * 分析一个 `const/var/let name = [..] | {..}` 是否可以作为“只读常量表”使用。
  *
  * 安全条件：
  * - 声明是简单标识符 + 数组 / 对象字面量；
  * - 绑定没有被重新赋值（binding.constant）；
- * - 所有引用都是读取位置的成员访问；
- * - 成员访问没有被直接调用（`table.push(...)`）、没有作为 new 的 callee、
- *   没有使用已知的 mutation 方法名。
+ * - 所有引用都是读取位置的成员访问，或是另一个**同样安全**的常量别名
+ *   （`const U = T`）；
+ * - 别名链上每个绑定都满足同一条件，且每个别名至多向前指向同一张表。
+ *
+ * 成员访问没有被直接调用（`table.push(...)`）、没有作为 new 的 callee、
+ * 没有使用已知的 mutation 方法名。
  *
  * 注意：键不需要全部静态可求值——调用方在真正解析某个读取时再检查。
  * 这样 `table[i - offset]` 这种参数化索引也能参与内联后的解析。
+ *
+ * @param {import("@babel/traverse").NodePath} declaratorPath
+ * @returns {{ init: object, bindings: Set<object>, resolve: (key: string) => object | null } | null}
  */
 export function analyzeSafeLiteralTable(declaratorPath) {
-  const declarator = declaratorPath.node;
+  return analyzeTable(declaratorPath, {
+    path: new Set(),
+    allowed: new Set(),
+    chain: new Set(),
+    depth: 0,
+  });
+}
 
-  if (!t.isIdentifier(declarator.id)) {
+/**
+ * `state.path` 是当前递归路径（环检测）；`state.allowed` 是从别名起点
+ * 反向走到根表时已经验证过的别名（允许根表引用回它们）；`state.chain`
+ * 汇总整条链上的所有绑定，供调用方做全局成员写检查。
+ */
+function analyzeTable(declaratorPath, state) {
+  if (!declaratorPath?.node || state.depth > MAX_ALIAS_DEPTH) {
     return null;
   }
 
-  const { init } = declarator;
+  const declarator = declaratorPath.node;
 
-  if (!t.isArrayExpression(init) && !t.isObjectExpression(init)) {
+  if (!t.isIdentifier(declarator.id)) {
     return null;
   }
 
@@ -75,27 +103,253 @@ export function analyzeSafeLiteralTable(declaratorPath) {
     return null;
   }
 
-  if (!binding.constant) {
+  if (!binding.constant || state.path.has(binding)) {
     return null;
   }
 
-  for (const reference of binding.referencePaths) {
-    if (!isSafeTableReference(reference)) {
-      return null;
-    }
-  }
+  state.path.add(binding);
+  state.chain.add(binding);
 
+  try {
+    const { init } = declarator;
+
+    if (t.isArrayExpression(init) || t.isObjectExpression(init)) {
+      for (const reference of binding.referencePaths) {
+        if (isSafeTableReference(reference)) {
+          continue;
+        }
+
+        if (!isAliasInitializer(reference, state)) {
+          return null;
+        }
+      }
+
+      return tableResult(init, state.chain);
+    }
+
+    // `const T = make()`：工厂必须是无参、纯、只返回字面量数组 / 对象的
+    // 本地函数；否则返回的字面量无法静态证明。
+    if (t.isCallExpression(init)) {
+      const factory = literalFactoryInit(declaratorPath, init);
+
+      if (!factory) {
+        return null;
+      }
+
+      for (const reference of binding.referencePaths) {
+        if (isSafeTableReference(reference)) {
+          continue;
+        }
+
+        if (!isAliasInitializer(reference, state)) {
+          return null;
+        }
+      }
+
+      state.chain.add(factory.binding);
+
+      return tableResult(factory.init, state.chain);
+    }
+
+    // `const U = T`：别名本身必须是常量，根表必须在别名初始化器读取
+    // 之前就已初始化（否则 `var U = T; var T = {...}` 会把 undefined
+    // 读取折成表值），且别名的所有引用也必须只读。
+    if (t.isIdentifier(init)) {
+      const rootBinding = declaratorPath.scope.getBinding(init.name);
+
+      if (!rootBinding?.path?.isVariableDeclarator()) {
+        return null;
+      }
+
+      if (!isInitializedBeforeRead(rootBinding, declaratorPath.get("init"))) {
+        return null;
+      }
+
+      for (const reference of binding.referencePaths) {
+        if (isSafeTableReference(reference)) {
+          continue;
+        }
+
+        if (!isAliasInitializer(reference, state)) {
+          return null;
+        }
+      }
+
+      const allowed = new Set(state.allowed);
+      allowed.add(binding);
+
+      return analyzeTable(rootBinding.path, {
+        path: state.path,
+        allowed,
+        chain: state.chain,
+        depth: state.depth + 1,
+      });
+    }
+
+    return null;
+  } finally {
+    state.path.delete(binding);
+  }
+}
+
+/**
+ * 表的解析结果。虽然表声明保留、只替换读取点，但表内只要存在 accessor /
+ * 方法 / 函数值 / spread / 动态键，别的引用就可能通过读取 getter 或
+ * `.call` / `?.()` 调用而改写表，因此仍要求整表是常量数据。
+ */
+function tableResult(init, bindings) {
   return {
     init,
+    bindings,
     resolve(key) {
-      // 虽然表声明保留、只替换读取点，但表内只要存在 accessor / 方法 /
-      // 函数值 / spread / 动态键，别的引用就可能通过读取 getter 或
-      // `.call` / `?.()` 调用而改写表，因此仍要求整表是常量数据。
       return t.isArrayExpression(init)
         ? resolveArrayLiteralProperty(init, key)
         : resolveObjectLiteralProperty(init, key);
     },
   };
+}
+
+/**
+ * `const T = make()`：识别无参、纯、只返回字面量数组 / 对象的本地工厂。
+ *
+ * 只接受：
+ * - 直接调用一个本地 `binding.constant` 函数，调用点为 0 实参；
+ * - 函数可证明先于调用点初始化（函数声明可提升）；
+ * - 函数体恰好是单个 `return [..] | {..}`，或无块体的箭头直接返回字面量；
+ * - 无参数、async、generator。
+ *
+ * 返回的字面量每次调用都是新对象；折叠只读取 T 持有的那一份，因此工厂
+ * 在别处的调用或结果 mutation 不影响本表的只读证明。
+ */
+function literalFactoryInit(declaratorPath, call) {
+  if (call.arguments.length !== 0 || !t.isIdentifier(call.callee)) {
+    return null;
+  }
+
+  const binding = declaratorPath.scope.getBinding(call.callee.name);
+
+  if (!binding || !binding.constant) {
+    return null;
+  }
+
+  if (!isBindingInitializedBeforeUse(binding, declaratorPath)) {
+    return null;
+  }
+
+  const init = factoryReturnedLiteral(binding);
+
+  return init ? { init, binding } : null;
+}
+
+function factoryReturnedLiteral(binding) {
+  const path = binding?.path;
+
+  if (!path) {
+    return null;
+  }
+
+  let fn = null;
+
+  if (path.isFunctionDeclaration()) {
+    fn = path.node;
+  } else if (path.isVariableDeclarator() && t.isIdentifier(path.node.id)) {
+    const candidate = path.node.init;
+
+    if (
+      t.isFunctionExpression(candidate) ||
+      t.isArrowFunctionExpression(candidate)
+    ) {
+      fn = candidate;
+    }
+  }
+
+  if (!fn || fn.async || fn.generator || fn.params.length > 0) {
+    return null;
+  }
+
+  if (t.isArrowFunctionExpression(fn) && !t.isBlockStatement(fn.body)) {
+    return isLiteralTableNode(fn.body) ? fn.body : null;
+  }
+
+  const { body } = fn;
+
+  if (!t.isBlockStatement(body) || body.body.length !== 1) {
+    return null;
+  }
+
+  const [statement] = body.body;
+
+  if (!t.isReturnStatement(statement) || !statement.argument) {
+    return null;
+  }
+
+  return isLiteralTableNode(statement.argument) ? statement.argument : null;
+}
+
+function isLiteralTableNode(node) {
+  return t.isArrayExpression(node) || t.isObjectExpression(node);
+}
+
+/**
+ * 引用是否是 `const alias = <table>` 的别名初始化，且别名整条引用链安全。
+ *
+ * `allowed` 覆盖“从别名反向走到根表”时根表对起点的回引用；`path` 负责
+ * 环检测；`chain` 汇总所有别名绑定。
+ */
+function isAliasInitializer(reference, state) {
+  if (!reference?.node || state.depth > MAX_ALIAS_DEPTH) {
+    return false;
+  }
+
+  const declaratorPath = reference.parentPath;
+
+  if (!declaratorPath?.isVariableDeclarator()) {
+    return false;
+  }
+
+  if (declaratorPath.node.init !== reference.node) {
+    return false;
+  }
+
+  if (!t.isIdentifier(declaratorPath.node.id)) {
+    return false;
+  }
+
+  const alias = declaratorPath.scope.getBinding(declaratorPath.node.id.name);
+
+  if (
+    !alias ||
+    alias.identifier !== declaratorPath.node.id ||
+    !alias.constant
+  ) {
+    return false;
+  }
+
+  if (state.allowed.has(alias)) {
+    return true;
+  }
+
+  if (state.path.has(alias)) {
+    return false;
+  }
+
+  state.path.add(alias);
+  state.chain.add(alias);
+
+  try {
+    return alias.referencePaths.every(
+      (referencePath) =>
+        isSafeTableReference(referencePath) ||
+        isAliasInitializer(referencePath, {
+          path: state.path,
+          allowed: state.allowed,
+          chain: state.chain,
+          depth: state.depth + 1,
+        })
+    );
+  } finally {
+    state.path.delete(alias);
+  }
 }
 
 /** 从 Binding 反查声明并做安全分析。 */

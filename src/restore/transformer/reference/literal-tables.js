@@ -5,12 +5,8 @@ import {
   collectGlobalTaint,
   GLOBAL_MEMBER_WILDCARD,
 } from "../../../utils/globals.js";
-import { functionBindingOf } from "../../../utils/scope.js";
 import { getStaticPropertyKey } from "../expression/literal-lookup.js";
-import {
-  isBindingInitializedBeforeUse,
-  statementParentOf,
-} from "../inline/binding-initialization.js";
+import { isInitializedBeforeRead } from "../inline/binding-initialization.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSafeLiteralTable } from "./table-analysis.js";
 
@@ -82,8 +78,11 @@ function analyze(declaratorPath, guard) {
   }
 
   // 顶层绑定可能被 globalThis.X 写入、间接 eval 或 Function 构造器改写。
-  if (hasGlobalMutationRisk(binding, guard)) {
-    return null;
+  // 别名链上的每个绑定都要检查：根表被全局改写时，别名读取同样会变。
+  for (const chainBinding of table.bindings ?? new Set([binding])) {
+    if (hasGlobalMutationRisk(chainBinding, guard)) {
+      return null;
+    }
   }
 
   const references = binding.referencePaths;
@@ -102,7 +101,9 @@ function analyze(declaratorPath, guard) {
     const memberPath = reference.parentPath;
 
     if (!memberPath || !memberPath.isMemberExpression()) {
-      return null;
+      // `analyzeSafeLiteralTable` 已证明非成员引用只能是安全的常量别名
+      // 初始化（`const U = T`）；别名自身的读取由它自己的候选处理。
+      continue;
     }
 
     // 读取必须可证明发生在表初始化之后：`read(); const T = [...]` 里的
@@ -173,167 +174,4 @@ function hasGlobalMutationRisk(binding, guard) {
     (guard.memberWrites.has(name) ||
       guard.memberWrites.has(GLOBAL_MEMBER_WILDCARD))
   );
-}
-
-/**
- * 读取点是否一定在表初始化之后执行。
- *
- * - 同一函数作用域：复用语句顺序证明；
- * - 嵌套函数：要求该函数（以及外层函数）的所有引用都出现在声明之后的
- *   兄弟语句里——单线程下，函数体只可能在这些引用求值之后运行；
- * - 匿名函数（IIFE / 回调）：按它所在的语句求值时机判断。
- *
- * 无法证明时返回 false，保持原样。
- */
-function isInitializedBeforeRead(binding, readPath) {
-  if (isBindingInitializedBeforeUse(binding, readPath)) {
-    return true;
-  }
-
-  const declaration = statementParentOf(binding.path);
-  const container = declaration?.parentPath;
-
-  if (!declaration || !isStatementContainer(container)) {
-    return false;
-  }
-
-  const list = container.node.body;
-  const declarationIndex = list.indexOf(declaration.node);
-
-  if (declarationIndex < 0) {
-    return false;
-  }
-
-  const functionPath = readPath.getFunctionParent();
-
-  if (!functionPath) {
-    return false;
-  }
-
-  return functionRunsAfter(
-    functionPath,
-    container,
-    list,
-    declarationIndex,
-    new Set()
-  );
-}
-
-function isStatementContainer(path) {
-  return Boolean(
-    path &&
-    (path.isProgram() || path.isBlockStatement() || path.isStaticBlock())
-  );
-}
-
-/**
- * 函数是否只可能在声明之后的兄弟语句求值时被调用。
- */
-function functionRunsAfter(
-  functionPath,
-  container,
-  list,
-  declarationIndex,
-  seen
-) {
-  const binding = functionBindingOf(functionPath);
-
-  if (!binding) {
-    return anonymousRunsAfter(
-      functionPath,
-      container,
-      list,
-      declarationIndex,
-      seen
-    );
-  }
-
-  if (seen.has(binding)) {
-    return true;
-  }
-
-  seen.add(binding);
-
-  for (const reference of binding.referencePaths) {
-    if (
-      !reference.node ||
-      !referenceIsAfter(
-        reference,
-        container,
-        list,
-        declarationIndex,
-        seen,
-        functionPath
-      )
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function referenceIsAfter(
-  reference,
-  container,
-  list,
-  declarationIndex,
-  seen,
-  selfPath
-) {
-  let current = reference;
-
-  while (current?.parentPath && current.parentPath !== container) {
-    if (current.isFunction()) {
-      if (current === selfPath || seen.has(current.node)) {
-        return true;
-      }
-
-      return functionRunsAfter(
-        current,
-        container,
-        list,
-        declarationIndex,
-        seen
-      );
-    }
-
-    current = current.parentPath;
-  }
-
-  if (!current || current.parentPath !== container) {
-    return false;
-  }
-
-  return list.indexOf(current.node) > declarationIndex;
-}
-
-function anonymousRunsAfter(
-  functionPath,
-  container,
-  list,
-  declarationIndex,
-  seen
-) {
-  let current = functionPath;
-
-  while (current?.parentPath && current.parentPath !== container) {
-    if (current !== functionPath && current.isFunction()) {
-      return functionRunsAfter(
-        current,
-        container,
-        list,
-        declarationIndex,
-        seen
-      );
-    }
-
-    current = current.parentPath;
-  }
-
-  if (!current || current.parentPath !== container) {
-    return false;
-  }
-
-  return list.indexOf(current.node) > declarationIndex;
 }
