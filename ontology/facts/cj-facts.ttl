@@ -1582,7 +1582,7 @@ cj:rebuildLane a cj:ValidateLane ;
 
 cj:reconstructionLane a cj:ValidateLane ;
     rdfs:label "validate/reconstruction"@en ;
-    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global 与 split-string（restoreProgram）十一个独立阈值。"@zh ;
+    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string 与 array-projection（restoreProgram）十二个独立阈值。"@zh ;
     cj:sourceFile "tests/vv/validate/reconstruction.js" ;
     cj:laneId "validate/reconstruction" ;
     cj:registeredIn "tests/vv/validate/index.js" .
