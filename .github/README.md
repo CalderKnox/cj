@@ -91,7 +91,7 @@
 | PR | `dependency-review.yml` | PR 内的依赖差异审查 | 高危漏洞阻断 |
 | PR / `main` / 每周 | `codeql.yml` | CodeQL SARIF 结果 | 安全问题进入 code scanning |
 
-**为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 只跑一次 `pnpm vv`，再由 `.github/scripts/assert-stage.mjs` 把每个阶段 artifact 映射成独立检查，既保住证据链，又让分支保护可以逐阶段要求。
+**为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 只跑一次 `pnpm vv`，再由 `.github/scripts/assert-stage.mjs` 把每个阶段 artifact 映射成独立检查，既保住证据链，又让 ruleset 可以逐阶段要求。
 
 **为什么 CD 不发布？** 合并只代表“可交付”。发布需要一个显式、不可歧义的版本标签，并在发布前对同一提交重新跑 V&V、生成 SBOM 与来源证明。两件事分开，回滚边界才清楚。
 
@@ -141,7 +141,7 @@
 
 1. 在 `reusable-ci.yml` 的 `gate.matrix.include` 增加阶段，或在独立工作流中增加 job。
 2. 若新增 V&V 阶段，先改 `tests/vv/` 与本体事实，再改 `assert-stage.mjs` 的 `STAGE_FILES`。
-3. 在分支保护中按 job 名启用检查；矩阵 job 的名称形如 `检查 (detect)`。
+3. 在 ruleset / 分支保护中按 job 名启用检查；矩阵 job 的名称形如 `CI / 检查 (detect)`（reusable workflow 的检查带调用方前缀）。
 
 ### 发版
 

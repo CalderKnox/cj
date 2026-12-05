@@ -70,7 +70,7 @@ runs:
           echo "::error::open-ontologies ${VERSION} is pinned for Linux x86_64; run V&V on ubuntu-latest."
           exit 1
         fi
-        curl -fsSL \
+        curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 \
           "https://github.com/fabio-rovai/open-ontologies/releases/download/${VERSION}/${ASSET}" \
           -o "${RUNNER_TEMP}/open-ontologies"
         echo "${SHA256}  ${RUNNER_TEMP}/open-ontologies" | sha256sum -c -

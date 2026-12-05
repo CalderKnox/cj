@@ -29,6 +29,9 @@ jobs:
     name: Verify and publish release
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Configure required reviewers and a v*.*.* deployment tag rule on this
+    # environment before the first publish; GitHub creates it unprotected on
+    # first use.
     environment: release
     steps:
       - name: Checkout the tagged commit
@@ -51,6 +54,11 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           if [ "${tag}" != "v${version}" ]; then
             echo "::error::tag ${tag} does not match package.json version v${version}"
+            exit 1
+          fi
+          commit="$(git rev-parse "${tag}^{commit}")"
+          if [ "${commit}" != "${GITHUB_SHA}" ]; then
+            echo "::error::tag ${tag} points to ${commit}, not the workflow commit ${GITHUB_SHA}; push the tag or dispatch from ${commit}."
             exit 1
           fi
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
