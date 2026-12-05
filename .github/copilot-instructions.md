@@ -16,7 +16,7 @@ Do not duplicate these facts in code comments or new docs; link to them.
 
 ## Definition of done
 
-A change is complete only when `pnpm vv` passes **and** affected ontology facts and docs are updated in the same change. `pnpm vv` runs 13 checks, 12 test lanes, 10 validate lanes, evaluation, confirmation and acceptance; evidence lands in `.vv/reports/<run-id>/`. It requires `open-ontologies` v2.1.0 on `PATH`.
+A change is complete only when `pnpm vv` passes **and** affected ontology facts and docs are updated in the same change. `pnpm vv` runs the check, test, validate, evaluate, confirm and accept stages; lane counts and thresholds come from `tests/vv/config.json`. Evidence lands in `.vv/reports/<run-id>/`. It requires `open-ontologies` v2.1.0 on `PATH`.
 
 ## Hard rules
 
@@ -45,7 +45,7 @@ Use `node src/cli.js <file>` for the default fail-closed clean path. Prefer exis
 
 ## Style
 
-Follow Ultracite: arrow functions assigned to `const`, `const` by default, never `var`, `for...of`, optional chaining / nullish coalescing, template literals, explicit error types. Keep code comments in English; user-facing docs in this repo are Chinese. Match the surrounding file's conventions.
+Follow Ultracite: arrow functions assigned to `const`, `const` by default, never `var`, `for...of`, optional chaining / nullish coalescing, template literals, explicit error types. Match the surrounding file's comment language; user-facing docs in this repo are Chinese.
 
 ## Anti-patterns
 

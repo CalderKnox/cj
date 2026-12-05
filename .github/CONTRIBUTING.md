@@ -39,7 +39,7 @@ pnpm install --frozen-lockfile
 pnpm vv
 ```
 
-`pnpm vv` 是仓库级定义：检查、测试、验证、评估、确认与验收六个阶段；lane 与阈值全部由 `tests/vv/config.json` 定义（当前为 13 项检查、12 条测试 lane、10 条验证 lane）。证据写入 `.vv/reports/<run-id>/`。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
+`pnpm vv` 是仓库级定义：检查、测试、验证、评估、确认与验收六个阶段；lane 与阈值全部由 `tests/vv/config.json` 定义。证据写入 `.vv/reports/<run-id>/`。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
 
 同时满足：
 
