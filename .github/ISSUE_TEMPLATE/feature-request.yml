@@ -1,0 +1,84 @@
+name: 功能请求
+description: 提议新的变换、分析层、CLI 能力、验证门禁或文档改进。
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先说明要解决的**问题**，再说明方案。`cj` 的变换默认必须可证明地保持语义；
+        任何会放宽 fail-closed 边界、跳过验证或删除证据链的提议都需要单独论证。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前检查
+      options:
+        - label: 我已搜索现有 issue 和 README / AGENTS.md / docs，确认不是已有能力或已知限制。
+          required: true
+        - label: 我知道这个仓库的完成定义是 `pnpm vv`，而不是“测试通过”。
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 当前哪类输入、哪条流水线或哪个使用者受影响？不要先讲实现。
+      placeholder: 例如：某类状态机分发器会保守拒绝，导致 restore 覆盖率低。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 你希望增加或改变什么？如果涉及新的 pass / 分析层 / CLI 选项，请描述其输入、输出与安全边界。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案
+      description: 现有 pass、配置或外部工具能否解决？为什么不够？
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响区域
+      description: 选择最贴近的一个；跨区域的提议请在正文中列出全部。
+      options:
+        - 变换 pass（src/restore/transformer）
+        - 程序分析（src/analysis）
+        - 引擎 / 闭环境 / 沙箱（src/engine）
+        - rebuild / restore / clean 编排
+        - CLI / 公共 API
+        - V&V / CI / 发布
+        - 文档 / 本体（docs、ontology）
+    validations:
+      required: true
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: 安全与不变量影响
+      description: |
+        说明是否会触及 effect 分类、结构删除、验证据、效果分级、
+        fail-closed 回退、原型链 / 动态代码限制或公共 API 基线。
+        如果新增模块 / pass / lane / 不变量，请注明需要同步更新 `ontology/facts/cj-facts.ttl`。
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 可验证的验收标准（可选）
+      description: 怎样的测试、语料或指标能证明这个提议完成？最好给出反例或基准。
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意愿
+      options:
+        - label: 我愿意提交实现 PR。
+        - label: 我愿意提供测试语料或复现样本。

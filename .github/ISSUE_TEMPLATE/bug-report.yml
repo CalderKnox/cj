@@ -1,0 +1,119 @@
+name: Bug 报告
+description: 报告可复现的行为错误、崩溃、误改或 fail-closed 退化。
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告。`cj` 的核心承诺是 **fail-closed**：宁可回退原始输入，也不输出未经验证的语义变化。
+        请尽量给出最小复现，并说明实际输出与预期输出。
+
+        > ⚠️ 不要粘贴正在传播的恶意样本、凭据或私有代码。请提供最小化、脱敏后的片段；
+        > 安全问题请走 [私密安全公告](https://github.com/CalderKnox/cj/security/advisories/new)。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前检查
+      options:
+        - label: 我已搜索现有 issue，确认不是重复报告。
+          required: true
+        - label: 我已阅读 README 的命令与安全边界，以及 `.github/SUPPORT.md`。
+          required: true
+        - label: 我已把样本最小化，并移除凭据、个人信息和正在传播的恶意载荷。
+          required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题摘要
+      description: 一句话说明“什么输入、什么模式、发生了什么”。
+      placeholder: 例如：`--clean` 在一个含 switch 分发器的样本上回退到原始输入。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行模式
+      description: 出问题的入口。
+      options:
+        - clean（默认）
+        - restore
+        - rebuild
+        - deobfuscate
+        - analyze
+        - 作为库调用（src/index.js）
+        - 其他（请在复现中说明）
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 最小复现
+      description: |
+        给出可直接运行的命令和最小输入。如果输入不能公开，请描述结构
+        （例如“IIFE + switch 状态机 + 一个 eval”），并用等价的最小样例代替。
+      render: shell
+      placeholder: |
+        node src/cli.js sample.min.js --clean -o out.js --audit audit.json
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      description: 你期望输出的语义、结构或错误处理是什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 实际输出、报错、status 或回退行为。请贴出关键日志，不要贴完整大文件。
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: audit
+    attributes:
+      label: 审计 / 证据（可选）
+      description: |
+        相关 `audit.json` 片段、`.vv/reports/<run-id>/` 中的阶段状态、
+        或 `--analyze` 输出。请删减到最小必要部分。
+      render: json
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      description: "`git rev-parse HEAD` 的输出，或 release 版本。"
+      placeholder: 02bd6ff
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      description: 操作系统、Node.js、pnpm 版本，以及是否使用 `--sandbox`。
+      placeholder: |
+        macOS 27.2 / Node v24.23.0 / pnpm 12.26.0 / --sandbox 未启用
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: 安全相关判断
+      description: 如果任一情况成立，请在摘要中明确写出；必要时改走私密安全公告。
+      options:
+        - label: 输出与输入语义不等价，但 `--clean` / `--restore` 没有回退（fail-open）。
+        - label: "`--sandbox` 或 QuickJS 闭环境访问了宿主环境、网络或文件系统。"
+        - label: 涉及原型链污染、动态代码（eval / Function / with）导致的不安全折叠。
+        - label: 这是一个资源耗尽问题（挂起、超时、内存或栈溢出）。

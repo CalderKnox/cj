@@ -1,0 +1,16 @@
+# Default owner for every path.
+* @CalderKnox
+
+# Governance and automation.
+/.github/ @CalderKnox
+/.github/workflows/ @CalderKnox
+/.github/actions/ @CalderKnox
+/.github/scripts/ @CalderKnox
+
+# Code-verified semantic model and the V&V contract.
+/ontology/ @CalderKnox
+/tests/vv/ @CalderKnox
+
+# Architecture, specs and threat models.
+/docs/ @CalderKnox
+/AGENTS.md @CalderKnox

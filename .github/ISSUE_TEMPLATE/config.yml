@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 安全漏洞 / Security vulnerability
+    url: https://github.com/CalderKnox/cj/security/advisories/new
+    about: 请通过私密安全公告报告；不要开公开 issue，也不要粘贴在野恶意样本。
+
+  - name: 💬 使用问题与支持 / Support
+    url: https://github.com/CalderKnox/cj/blob/main/.github/SUPPORT.md
+    about: 先查支持指南中的文档地图；命令用法与设计问题请先在那里定位。
