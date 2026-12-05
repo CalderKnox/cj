@@ -11,7 +11,7 @@
     },
     "context7": {
       "type": "stdio",
-      "command": "npx",
+      "command": "pnx",
       "args": [
         "-y",
         "@upstash/context7-mcp"
@@ -34,9 +34,9 @@
       "args": [
         "serve",
         "--config",
-        "${CLAUDE_PROJECT_DIR}/.open-ontologies/config.toml",
+        "./.open-ontologies/config.toml",
         "--data-dir",
-        "${CLAUDE_PROJECT_DIR}/.open-ontologies"
+        "./.open-ontologies"
       ],
       "env": { }
     }
