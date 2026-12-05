@@ -149,6 +149,10 @@
 - **内联数组投影程序**：`array-projection` 语料覆盖 `flat` / `concat` 的
   终点索引 / `length`；动态 / spread 实参、原型改写与结果数组暴露不折；
   只有程序级闭环境证据。
+- **逗号表达式提升程序**：`sequence-split` 语料覆盖 `if` 测试、变量初始化器
+  与赋值位置的两元素逗号表达式；original 是拆分后的语句形态，obfuscated 是逗号表达式形态，两侧闭环境验证后必须收敛到同一规范形。`throw` 位置、
+  单语句体、不可达代码、directive 位置与非 lint 安全前导表达式不在本族
+  声明内。
 
 ## 5. 证明携带的重写
 
@@ -199,11 +203,12 @@ node tests/reconstruction/cli.js --count 10 --seed 7 --numeric-builtin
 node tests/reconstruction/cli.js --count 10 --seed 7 --object-global
 node tests/reconstruction/cli.js --count 10 --seed 7 --split-string
 node tests/reconstruction/cli.js --count 10 --seed 7 --array-projection
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --object-global --split-string --array-projection --json --out reconstruction.json
+node tests/reconstruction/cli.js --count 10 --seed 7 --sequence-split
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --object-global --split-string --array-projection --sequence-split --json --out reconstruction.json
 pnpm vitest run tests/reconstruction/reconstruction.test.js
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）。`status: "open"` 表示未达标，
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）、`sequenceSplitCanonicalExactRate = 1`（有 sequence-split 时）。`status: "open"` 表示未达标，
 不是“部分正确”。
 
 ## 8. 明确不保证
@@ -229,6 +234,7 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
   与非原始终点不在声明内；
 - split-string 只有程序级闭环境验证，没有 Z3 证书；原型改写、动态 / regex 实参与结果数组暴露不在声明内；
 - array-projection 只有程序级闭环境验证，没有 Z3 证书；原型改写、动态 / spread 实参与结果数组暴露不在声明内；
+- sequence-split 只有程序级闭环境验证，没有 Z3 证书；`throw` 位置、单语句体、不可达代码、directive 位置与非 lint 安全前导表达式不在声明内；
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。

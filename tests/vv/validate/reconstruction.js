@@ -40,6 +40,7 @@ export const reconstructionLane = {
         includeObjectGlobal: settings.includeObjectGlobal ?? true,
         includeSplitString: settings.includeSplitString ?? true,
         includeArrayProjection: settings.includeArrayProjection ?? true,
+        includeSequenceSplit: settings.includeSequenceSplit ?? true,
         bound: settings.bound ?? 1_048_576,
         thresholds: {
           canonicalExactRate: settings.canonicalExactRate ?? 0.95,
@@ -67,6 +68,8 @@ export const reconstructionLane = {
             settings.splitStringCanonicalExactRate ?? 1,
           arrayProjectionCanonicalExactRate:
             settings.arrayProjectionCanonicalExactRate ?? 1,
+          sequenceSplitCanonicalExactRate:
+            settings.sequenceSplitCanonicalExactRate ?? 1,
         },
         context: proof.context,
       });

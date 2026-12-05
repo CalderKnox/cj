@@ -180,6 +180,7 @@ export const DEFAULT_CONFIG = {
     includeObjectGlobal: true,
     includeSplitString: true,
     includeArrayProjection: true,
+    includeSequenceSplit: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -195,6 +196,7 @@ export const DEFAULT_CONFIG = {
     objectGlobalCanonicalExactRate: 1,
     splitStringCanonicalExactRate: 1,
     arrayProjectionCanonicalExactRate: 1,
+    sequenceSplitCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -321,6 +323,7 @@ const ALLOWED = {
     "includeObjectGlobal",
     "includeSplitString",
     "includeArrayProjection",
+    "includeSequenceSplit",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -336,6 +339,7 @@ const ALLOWED = {
     "objectGlobalCanonicalExactRate",
     "splitStringCanonicalExactRate",
     "arrayProjectionCanonicalExactRate",
+    "sequenceSplitCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -726,6 +730,10 @@ export function validateConfig(config) {
     config.reconstruction.includeArrayProjection,
     "reconstruction.includeArrayProjection"
   );
+  assertBoolean(
+    config.reconstruction.includeSequenceSplit,
+    "reconstruction.includeSequenceSplit"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -743,6 +751,7 @@ export function validateConfig(config) {
     "objectGlobalCanonicalExactRate",
     "splitStringCanonicalExactRate",
     "arrayProjectionCanonicalExactRate",
+    "sequenceSplitCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }

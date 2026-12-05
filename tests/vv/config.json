@@ -185,6 +185,7 @@
     "includeObjectGlobal": true,
     "includeSplitString": true,
     "includeArrayProjection": true,
+    "includeSequenceSplit": true,
     "bound": 1048576,
     "canonicalExactRate": 0.95,
     "oraclePassRate": 1,
@@ -199,7 +200,8 @@
     "numericBuiltinCanonicalExactRate": 1,
     "objectGlobalCanonicalExactRate": 1,
     "splitStringCanonicalExactRate": 1,
-    "arrayProjectionCanonicalExactRate": 1
+    "arrayProjectionCanonicalExactRate": 1,
+    "sequenceSplitCanonicalExactRate": 1
   },
   "evaluate": {
     "thresholds": {

@@ -854,6 +854,56 @@ export function generateArrayProjectionCase({ seed, index }) {
   };
 }
 
+/**
+ * 逗号表达式提升 case：Tier 2（仅差分真值）。
+ *
+ * original 是已拆分的语句形态；obfuscated 把前一元素放回 `if` 测试 /
+ * 变量初始化器的逗号表达式里。两侧 `restoreProgram` 在闭环境验证后必须
+ * 收敛到同一规范形。`throw` 位置在封闭运行时里两侧都会 revert，未纳入。
+ */
+const SEQUENCE_SPLIT_VARIANTS = Object.freeze([
+  {
+    original: "function f(a) { console.log(a); if (a) console.log(2); } f(1);",
+    obfuscated:
+      "function f(a) { if ((console.log(a), a)) console.log(2); } f(1);",
+  },
+  {
+    original:
+      "function f() { console.log(1); var x = 2; return x; } console.log(f());",
+    obfuscated:
+      "function f() { var x = (console.log(1), 2); return x; } console.log(f());",
+  },
+  {
+    original:
+      "function f(o) { o.x = 1; if (o.x) o.y = 2; } var o = {}; f(o); console.log(o.y);",
+    obfuscated:
+      "function f(o) { if ((o.x = 1, o.x)) o.y = 2; } var o = {}; f(o); console.log(o.y);",
+  },
+]);
+
+export function generateSequenceSplitCase({ seed, index }) {
+  const variant =
+    SEQUENCE_SPLIT_VARIANTS[index % SEQUENCE_SPLIT_VARIANTS.length];
+  const config = {
+    kind: "sequence-split",
+    tier: "tested",
+    seed,
+    index,
+    obfuscations: ["sequence-split"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `sequence-split-${seed}-${index}`,
+    kind: "sequence-split",
+    tier: "tested",
+    original: variant.original,
+    obfuscated: variant.obfuscated,
+    config,
+    provenance: provenanceOf(variant.original, variant.obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";
