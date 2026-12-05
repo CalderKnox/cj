@@ -36,6 +36,7 @@ export const reconstructionLane = {
         includeSliceTable: settings.includeSliceTable ?? true,
         includeArrayMethodTable: settings.includeArrayMethodTable ?? true,
         includeJsonLiteral: settings.includeJsonLiteral ?? true,
+        includeNumericBuiltin: settings.includeNumericBuiltin ?? true,
         bound: settings.bound ?? 1_048_576,
         thresholds: {
           canonicalExactRate: settings.canonicalExactRate ?? 0.95,
@@ -55,6 +56,8 @@ export const reconstructionLane = {
             settings.arrayMethodTableCanonicalExactRate ?? 1,
           jsonLiteralCanonicalExactRate:
             settings.jsonLiteralCanonicalExactRate ?? 1,
+          numericBuiltinCanonicalExactRate:
+            settings.numericBuiltinCanonicalExactRate ?? 1,
         },
         context: proof.context,
       });
