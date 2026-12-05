@@ -813,6 +813,47 @@ export function generateSplitStringCase({ seed, index }) {
   };
 }
 
+/**
+ * 内联数组 `flat` / `concat` 端点投影 case：Tier 2（仅差分真值）。
+ *
+ * original 直接输出已知结果；obfuscated 对内联数组字面量做 flat / concat
+ * 后读取索引 / length。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const ARRAY_PROJECTION_VARIANTS = Object.freeze([
+  { code: "[1,[2,[3]]].flat()[1]", value: 2 },
+  { code: "[1,[2,[3]]].flat().length", value: 3 },
+  { code: "[1,[2,[3]]].flat(2)[2]", value: 3 },
+  { code: "[1].concat([2,3],4)[2]", value: 3 },
+  { code: "[1].concat([2,3]).length", value: 3 },
+]);
+
+export function generateArrayProjectionCase({ seed, index }) {
+  const variant =
+    ARRAY_PROJECTION_VARIANTS[index % ARRAY_PROJECTION_VARIANTS.length];
+  const original = `console.log(${JSON.stringify(variant.value)});`;
+  const obfuscated = `console.log(${variant.code});`;
+  const config = {
+    kind: "array-projection",
+    tier: "tested",
+    seed,
+    index,
+    call: variant.code,
+    value: variant.value,
+    obfuscations: ["array-projection"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `array-projection-${seed}-${index}`,
+    kind: "array-projection",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

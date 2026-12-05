@@ -10,6 +10,7 @@ import {
 import { measureReconstruction } from "./fidelity.js";
 import {
   generateArrayMethodCase,
+  generateArrayProjectionCase,
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
@@ -53,6 +54,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   numericBuiltinCanonicalExactRate: 1,
   objectGlobalCanonicalExactRate: 1,
   splitStringCanonicalExactRate: 1,
+  arrayProjectionCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -76,6 +78,7 @@ export async function runBenchmark(options = {}) {
   const includeNumericBuiltin = options.includeNumericBuiltin ?? false;
   const includeObjectGlobal = options.includeObjectGlobal ?? false;
   const includeSplitString = options.includeSplitString ?? false;
+  const includeArrayProjection = options.includeArrayProjection ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -208,6 +211,18 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeArrayProjection) {
+    const arrayProjectionCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < arrayProjectionCount; index++) {
+      cases.push(
+        await evaluateArrayProjectionCase(
+          generateArrayProjectionCase({ seed, index })
+        )
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -231,6 +246,7 @@ export async function runBenchmark(options = {}) {
         includeNumericBuiltin,
         includeObjectGlobal,
         includeSplitString,
+        includeArrayProjection,
         bound,
         maxRounds,
         thresholds,
@@ -512,6 +528,14 @@ async function evaluateSplitStringCase(testCase) {
   );
 }
 
+async function evaluateArrayProjectionCase(testCase) {
+  return evaluateRestoreProgramCase(
+    testCase,
+    "array-projection",
+    "array-projection"
+  );
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -597,6 +621,9 @@ function summarize(cases, thresholds) {
   const splitStringCases = cases.filter(
     (entry) => entry.kind === "split-string"
   );
+  const arrayProjectionCases = cases.filter(
+    (entry) => entry.kind === "array-projection"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -631,6 +658,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const splitStringCanonicalExact = splitStringCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const arrayProjectionCanonicalExact = arrayProjectionCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -682,6 +712,10 @@ function summarize(cases, thresholds) {
     splitStringCanonicalExact,
     splitStringCases.length
   );
+  const arrayProjectionRate = rate(
+    arrayProjectionCanonicalExact,
+    arrayProjectionCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -699,6 +733,7 @@ function summarize(cases, thresholds) {
     numericBuiltinCases: numericBuiltinCases.length,
     objectGlobalCases: objectGlobalCases.length,
     splitStringCases: splitStringCases.length,
+    arrayProjectionCases: arrayProjectionCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -723,6 +758,8 @@ function summarize(cases, thresholds) {
     objectGlobalCanonicalExactRate: objectGlobalRate,
     splitStringCanonicalExact,
     splitStringCanonicalExactRate: splitStringRate,
+    arrayProjectionCanonicalExact,
+    arrayProjectionCanonicalExactRate: arrayProjectionRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -776,6 +813,10 @@ function summarize(cases, thresholds) {
         splitStringCanonicalExact,
         splitStringCases.length
       ),
+      arrayProjectionCanonicalExact: wilsonInterval(
+        arrayProjectionCanonicalExact,
+        arrayProjectionCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -805,7 +846,9 @@ function summarize(cases, thresholds) {
       (objectGlobalCases.length === 0 ||
         objectGlobalRate >= thresholds.objectGlobalCanonicalExactRate) &&
       (splitStringCases.length === 0 ||
-        splitStringRate >= thresholds.splitStringCanonicalExactRate)
+        splitStringRate >= thresholds.splitStringCanonicalExactRate) &&
+      (arrayProjectionCases.length === 0 ||
+        arrayProjectionRate >= thresholds.arrayProjectionCanonicalExactRate)
         ? "pass"
         : "open",
   };
