@@ -49,6 +49,7 @@
     "tests/literal-tables-alias.test.js": 14,
     "tests/literal-tables-chain.test.js": 4,
     "tests/literal-tables-slice.test.js": 5,
+    "tests/literal-tables-methods.test.js": 5,
     "tests/parenthesize-conditions.test.js": 6,
     "tests/quickjs-runtime.test.js": 12,
     "tests/rebuild/adversarial.test.js": 87,

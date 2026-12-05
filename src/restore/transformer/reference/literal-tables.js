@@ -16,6 +16,26 @@ import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSafeLiteralTable } from "./table-analysis.js";
 
 /**
+ * 捕获宿主内置方法，避免工具进程内其它模块改写原型后影响折叠结果。
+ * 被折叠的是**输入程序**里的字面量数组；输入从未执行，因此这里的宿主
+ * 内置只负责计算规范语义。
+ */
+const ARRAY_JOIN = Array.prototype.join;
+const ARRAY_AT = Array.prototype.at;
+const ARRAY_INDEX_OF = Array.prototype.indexOf;
+const ARRAY_LAST_INDEX_OF = Array.prototype.lastIndexOf;
+const ARRAY_INCLUDES = Array.prototype.includes;
+
+/** 直接返回原始值的只读数组方法（结果不是数组，无身份问题）。 */
+const PRIMITIVE_ARRAY_METHODS = new Set([
+  "join",
+  "at",
+  "indexOf",
+  "lastIndexOf",
+  "includes",
+]);
+
+/**
  * 字面量查表还原（字符串数组 / 对象常量池）。
  *
  *     var table = ["alpha", "beta"];     table[0]     → "alpha"
@@ -100,10 +120,10 @@ function analyze(declaratorPath, guard) {
   const replacements = [];
   const sliceHandled = new Set();
 
-  // 只读 `slice` 投影：T.slice(a,b)[i] / .length。元素必须是原始常量，
-  // 终点必须是原始值；结果数组整体暴露时不折（身份可观测）。
+  // 只读数组方法投影：slice / join / at / indexOf / lastIndexOf / includes。
+  // 元素必须是原始常量，终点必须是原始值；结果数组整体暴露时不折。
   for (const reference of references) {
-    const slice = resolveSliceReference(reference, binding, table, guard);
+    const slice = resolveMethodReference(reference, binding, table, guard);
 
     if (slice) {
       replacements.push(slice);
@@ -179,14 +199,15 @@ function apply(replacements) {
 }
 
 /**
- * `T.slice(a, b)[i]` / `.length` 投影。
+ * 只读数组方法投影：`T.slice(a,b)[i]` / `.length`，以及直接返回原始值的
+ * `join` / `at` / `indexOf` / `lastIndexOf` / `includes`。
  *
- * 只接受：直接调用本地字面量数组的 `slice`，实参是常量数字；元素全部是
- * 原始常量（对象/数组元素在 slice 后仍与源表共享引用）；结果数组必须被
- * 进一步索引 / 读 length，且终点是原始值。`Array.prototype.slice` 被
- * 改写或结果数组整体暴露时拒绝。
+ * 只接受：直接调用本地字面量数组的只读方法，实参是常量；元素全部是
+ * 原始常量（对象/数组元素在投影后仍与源表共享引用）；`slice` 的结果数组
+ * 必须被进一步索引 / 读 length，且终点是原始值；其它方法直接返回原始值。
+ * 原型方法被改写或结果数组整体暴露时拒绝。
  */
-function resolveSliceReference(reference, binding, table, guard) {
+function resolveMethodReference(reference, binding, table, guard) {
   if (!reference.node) {
     return null;
   }
@@ -200,7 +221,9 @@ function resolveSliceReference(reference, binding, table, guard) {
     return null;
   }
 
-  if (getStaticPropertyKey(memberPath.node) !== "slice") {
+  const method = getStaticPropertyKey(memberPath.node);
+
+  if (method !== "slice" && !PRIMITIVE_ARRAY_METHODS.has(method)) {
     return null;
   }
 
@@ -214,7 +237,7 @@ function resolveSliceReference(reference, binding, table, guard) {
   }
 
   if (
-    guard.prototypeTainted?.has("slice") ||
+    guard.prototypeTainted?.has(method) ||
     guard.prototypeTainted?.has(GLOBAL_MEMBER_WILDCARD)
   ) {
     return null;
@@ -242,13 +265,50 @@ function resolveSliceReference(reference, binding, table, guard) {
 
     const result = evaluateConstant(argument);
 
-    if (!result.ok || typeof result.value !== "number") {
+    if (!result.ok) {
       return null;
     }
 
     values.push(result.value);
   }
 
+  if (method === "slice") {
+    return resolveSlice(binding, table, callPath, values);
+  }
+
+  const elementValues = elements.map(
+    (element) => evaluateConstant(element).value
+  );
+  const outcome = evaluatePrimitiveArrayMethod(method, elementValues, values);
+
+  if (!outcome) {
+    return null;
+  }
+
+  const replacement = toLiteralNode(outcome.value);
+
+  if (!replacement) {
+    return null;
+  }
+
+  if (!isInitializedBeforeRead(binding, callPath)) {
+    return null;
+  }
+
+  if (!canReplaceWithStringLiteral(callPath, replacement)) {
+    return null;
+  }
+
+  return { memberPath: callPath, replacement };
+}
+
+/** `slice` 返回新数组：只有继续索引 / 读 length 到原始值时才折。 */
+function resolveSlice(binding, table, callPath, values) {
+  if (values.some((value) => typeof value !== "number")) {
+    return null;
+  }
+
+  const elements = table.init.elements;
   const sliced = sliceElements(elements, values);
   let current = callPath;
   let outermost = callPath;
@@ -297,6 +357,101 @@ function resolveSliceReference(reference, binding, table, guard) {
   }
 
   return { memberPath: outermost, replacement };
+}
+
+/**
+ * 用捕获的宿主内置计算只读数组方法。实参类型不满足规范形态时返回 null；
+ * 返回值用 `{ value }` 包装，避免与合法的 false / 0 / undefined 混淆。
+ */
+function evaluatePrimitiveArrayMethod(method, elements, args) {
+  switch (method) {
+    case "join": {
+      if (args.length > 1) {
+        return null;
+      }
+
+      return {
+        value: ARRAY_JOIN.call(elements, args[0]),
+      };
+    }
+
+    case "at": {
+      if (typeof ARRAY_AT !== "function") {
+        return null;
+      }
+
+      if (args.length !== 1 || typeof args[0] !== "number") {
+        return null;
+      }
+
+      return { value: ARRAY_AT.call(elements, args[0]) };
+    }
+
+    case "indexOf": {
+      const fromIndex = primitiveFromIndex(args);
+
+      if (!fromIndex) {
+        return null;
+      }
+
+      return {
+        value: callWithFromIndex(ARRAY_INDEX_OF, elements, args, fromIndex),
+      };
+    }
+
+    case "lastIndexOf": {
+      const fromIndex = primitiveFromIndex(args);
+
+      if (!fromIndex) {
+        return null;
+      }
+
+      return {
+        value: callWithFromIndex(
+          ARRAY_LAST_INDEX_OF,
+          elements,
+          args,
+          fromIndex
+        ),
+      };
+    }
+
+    case "includes": {
+      const fromIndex = primitiveFromIndex(args);
+
+      if (!fromIndex) {
+        return null;
+      }
+
+      return {
+        value: callWithFromIndex(ARRAY_INCLUDES, elements, args, fromIndex),
+      };
+    }
+
+    default: {
+      return null;
+    }
+  }
+}
+
+/** `indexOf` / `lastIndexOf` / `includes` 的 (search, fromIndex) 实参形态。 */
+function primitiveFromIndex(args) {
+  if (args.length < 1 || args.length > 2) {
+    return null;
+  }
+
+  if (args.length === 1) {
+    // 显式 `undefined` 与省略实参语义不同（尤其 lastIndexOf），必须区分。
+    return { present: false, value: undefined };
+  }
+
+  return typeof args[1] === "number" ? { present: true, value: args[1] } : null;
+}
+
+function callWithFromIndex(fn, elements, args, fromIndex) {
+  return fromIndex.present
+    ? fn.call(elements, args[0], fromIndex.value)
+    : fn.call(elements, args[0]);
 }
 
 function isPrimitiveElement(node) {
