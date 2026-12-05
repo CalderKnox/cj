@@ -178,6 +178,7 @@ export const DEFAULT_CONFIG = {
     includeJsonLiteral: true,
     includeNumericBuiltin: true,
     includeObjectGlobal: true,
+    includeSplitString: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -191,6 +192,7 @@ export const DEFAULT_CONFIG = {
     jsonLiteralCanonicalExactRate: 1,
     numericBuiltinCanonicalExactRate: 1,
     objectGlobalCanonicalExactRate: 1,
+    splitStringCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -315,6 +317,7 @@ const ALLOWED = {
     "includeJsonLiteral",
     "includeNumericBuiltin",
     "includeObjectGlobal",
+    "includeSplitString",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -328,6 +331,7 @@ const ALLOWED = {
     "jsonLiteralCanonicalExactRate",
     "numericBuiltinCanonicalExactRate",
     "objectGlobalCanonicalExactRate",
+    "splitStringCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -710,6 +714,10 @@ export function validateConfig(config) {
     config.reconstruction.includeObjectGlobal,
     "reconstruction.includeObjectGlobal"
   );
+  assertBoolean(
+    config.reconstruction.includeSplitString,
+    "reconstruction.includeSplitString"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -725,6 +733,7 @@ export function validateConfig(config) {
     "jsonLiteralCanonicalExactRate",
     "numericBuiltinCanonicalExactRate",
     "objectGlobalCanonicalExactRate",
+    "splitStringCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }
