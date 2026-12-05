@@ -7,6 +7,7 @@ import {
 } from "../../../utils/globals.js";
 import { evaluateConstant } from "../expression/evaluator.js";
 import {
+  getObjectPropertyKey,
   getStaticPropertyKey,
   isReadUse,
 } from "../expression/literal-lookup.js";
@@ -663,7 +664,7 @@ function findObjectProperty(node, key) {
       return null;
     }
 
-    const propertyKey = objectPropertyKey(property);
+    const propertyKey = getObjectPropertyKey(property);
 
     if (
       propertyKey == null ||
@@ -680,34 +681,6 @@ function findObjectProperty(node, key) {
   }
 
   return found ? value : null;
-}
-
-function objectPropertyKey(property) {
-  if (!property.computed) {
-    if (t.isIdentifier(property.key)) {
-      return property.key.name;
-    }
-
-    if (t.isStringLiteral(property.key)) {
-      return property.key.value;
-    }
-
-    if (t.isNumericLiteral(property.key)) {
-      return String(property.key.value);
-    }
-
-    return null;
-  }
-
-  const result = evaluateConstant(property.key);
-
-  if (!result.ok) {
-    return null;
-  }
-
-  return typeof result.value === "string" || typeof result.value === "number"
-    ? String(result.value)
-    : null;
 }
 
 function isPureLiteralData(node) {
@@ -746,7 +719,7 @@ function isPureLiteralData(node) {
         return false;
       }
 
-      const key = objectPropertyKey(property);
+      const key = getObjectPropertyKey(property);
 
       return (
         key != null && key !== "__proto__" && isPureLiteralData(property.value)

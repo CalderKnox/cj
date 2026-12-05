@@ -73,6 +73,7 @@ export const unitLane = createSuiteLane("test/unit", "单元测试", [
   "tests/literal-tables-chain.test.js",
   "tests/literal-tables-slice.test.js",
   "tests/literal-tables-methods.test.js",
+  "tests/json-literal.test.js",
   "tests/table-factory.test.js",
 ]);
 

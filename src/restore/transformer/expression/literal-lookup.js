@@ -182,7 +182,7 @@ function resolveConstantNode(node) {
   return toLiteralNode(result.value);
 }
 
-function getObjectPropertyKey(property) {
+export function getObjectPropertyKey(property) {
   if (property.computed) {
     const result = evaluateConstant(property.key);
 

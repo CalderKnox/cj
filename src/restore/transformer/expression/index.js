@@ -22,6 +22,8 @@ export { normalizeLiterals } from "./literal-normalizer.js";
 
 export { resolveMemberAccess } from "./member-access.js";
 
+export { resolveJsonLiterals } from "./json-literal.js";
+
 export { desugarRegExp } from "./regexp-literal.js";
 
 export { flattenSequenceExpression } from "./sequence.js";
