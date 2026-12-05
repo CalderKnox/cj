@@ -737,7 +737,7 @@ cj:foldHybridConstantsPass a cj:TransformPass ;
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
     rdfs:comment "字面量查表还原：绑定未被重新赋值、所有引用都是成员读取或指向同一张表的常量别名初始化；支持常量别名闭包（const U = T）与纯无参字面量工厂（const T = make()，make 恰好返回一个字面量数组 / 对象），别名链 / 工厂绑定都参与全局成员写检查；环 / 深度超限 / 写 / 逃逸 / 工厂带参数或调用整体拒绝；表必须是整表常量数据（函数值 / 访问器 / spread / 动态键整表拒绝）；顶层 var / 函数声明被全局对象成员写（含动态键通配）命中时跳过；存在直接 / 间接 eval、Function 构造器引用或 with 时整个 pass 跳过。"@zh ;
-    rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后。"@zh ;
+    rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后；嵌套成员链只在整表每个引用都是静态链且终点为原始值时折叠（中间对象不暴露）。"@zh ;
     cj:sourceFile "src/restore/transformer/reference/literal-tables.js" .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;

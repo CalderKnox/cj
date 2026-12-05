@@ -5,7 +5,12 @@ import {
   collectGlobalTaint,
   GLOBAL_MEMBER_WILDCARD,
 } from "../../../utils/globals.js";
-import { getStaticPropertyKey } from "../expression/literal-lookup.js";
+import { evaluateConstant } from "../expression/evaluator.js";
+import {
+  getStaticPropertyKey,
+  isReadUse,
+} from "../expression/literal-lookup.js";
+import { toLiteralNode } from "../expression/literal-node.js";
 import { isInitializedBeforeRead } from "../inline/binding-initialization.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSafeLiteralTable } from "./table-analysis.js";
@@ -91,6 +96,14 @@ function analyze(declaratorPath, guard) {
     return null;
   }
 
+  // 先尝试“嵌套成员链 → 原始值”的保守计划：只有整张表的每个引用都是
+  // 静态链且终点为原始值时才成立（中间对象从未暴露，身份不可观测）。
+  const nested = resolveNestedReferences(binding, table);
+
+  if (nested) {
+    return nested;
+  }
+
   const replacements = [];
 
   for (const reference of references) {
@@ -146,6 +159,283 @@ function apply(replacements) {
 
     memberPath.replaceWith(replacement);
   }
+}
+
+/**
+ * 嵌套链计划：对整张表的每个引用都要求“静态成员链 → 原始值”。
+ *
+ * 任一引用暴露中间对象、动态键、写入或非原始终点，返回 null，调用方
+ * 回退到“只折叠直接原始值读取”的旧路径。这样中间对象的身份始终不可
+ * 观测，替换终点原始值不会改变语义。
+ */
+function resolveNestedReferences(binding, table) {
+  const replacements = [];
+
+  for (const reference of binding.referencePaths) {
+    if (!reference.node) {
+      return null;
+    }
+
+    const chain = collectMemberChain(reference);
+
+    if (!chain || !isReadUse(chain.outermost)) {
+      return null;
+    }
+
+    const replacement = resolveChain(table.init, chain.keys);
+
+    if (!replacement) {
+      return null;
+    }
+
+    if (!isInitializedBeforeRead(binding, chain.outermost)) {
+      continue;
+    }
+
+    if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
+      continue;
+    }
+
+    replacements.push({ memberPath: chain.outermost, replacement });
+  }
+
+  return replacements.length > 0 ? replacements : null;
+}
+
+/** 从根绑定引用向上收集静态成员链；动态键返回 null。 */
+function collectMemberChain(reference) {
+  let current = reference.parentPath;
+
+  if (
+    !current?.isMemberExpression() ||
+    current.node.object !== reference.node
+  ) {
+    return null;
+  }
+
+  const keys = [];
+  let outermost = current;
+
+  while (true) {
+    const key = getStaticPropertyKey(current.node);
+
+    if (key == null) {
+      return null;
+    }
+
+    keys.push(key);
+
+    const parent = current.parentPath;
+
+    if (parent?.isMemberExpression() && parent.node.object === current.node) {
+      current = parent;
+      outermost = parent;
+      continue;
+    }
+
+    return { outermost, keys };
+  }
+}
+
+/** 逐级解析链；只有终点是原始值时才返回字面量。 */
+function resolveChain(init, keys) {
+  let current = init;
+
+  for (let index = 0; index < keys.length; index++) {
+    const next = stepInto(current, keys[index]);
+
+    if (!next) {
+      return null;
+    }
+
+    current = next;
+
+    if (index === keys.length - 1) {
+      return primitiveLiteral(current);
+    }
+
+    if (
+      !t.isArrayExpression(current) &&
+      !t.isObjectExpression(current) &&
+      !t.isStringLiteral(current)
+    ) {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function stepInto(node, key) {
+  if (t.isArrayExpression(node)) {
+    return stepIntoArray(node, key);
+  }
+
+  if (t.isObjectExpression(node)) {
+    return findObjectProperty(node, key);
+  }
+
+  if (t.isStringLiteral(node)) {
+    return stepIntoString(node, key);
+  }
+
+  return null;
+}
+
+function stepIntoArray(node, key) {
+  if (
+    node.elements.some((element) => t.isSpreadElement(element)) ||
+    !node.elements.every(
+      (element) => element == null || isPureLiteralData(element)
+    )
+  ) {
+    return null;
+  }
+
+  if (key === "length") {
+    return t.numericLiteral(node.elements.length);
+  }
+
+  const index = arrayIndex(key);
+
+  if (index == null || index >= node.elements.length) {
+    return null;
+  }
+
+  return node.elements[index] ?? null;
+}
+
+function stepIntoString(node, key) {
+  if (key === "length") {
+    return t.numericLiteral(node.value.length);
+  }
+
+  const index = arrayIndex(key);
+
+  if (index == null || index >= node.value.length) {
+    return null;
+  }
+
+  return t.stringLiteral(node.value[index]);
+}
+
+function findObjectProperty(node, key) {
+  let value = null;
+  let found = false;
+
+  for (const property of node.properties) {
+    if (!t.isObjectProperty(property)) {
+      return null;
+    }
+
+    const propertyKey = objectPropertyKey(property);
+
+    if (
+      propertyKey == null ||
+      propertyKey === "__proto__" ||
+      !isPureLiteralData(property.value)
+    ) {
+      return null;
+    }
+
+    if (propertyKey === key) {
+      value = property.value;
+      found = true;
+    }
+  }
+
+  return found ? value : null;
+}
+
+function objectPropertyKey(property) {
+  if (!property.computed) {
+    if (t.isIdentifier(property.key)) {
+      return property.key.name;
+    }
+
+    if (t.isStringLiteral(property.key)) {
+      return property.key.value;
+    }
+
+    if (t.isNumericLiteral(property.key)) {
+      return String(property.key.value);
+    }
+
+    return null;
+  }
+
+  const result = evaluateConstant(property.key);
+
+  if (!result.ok) {
+    return null;
+  }
+
+  return typeof result.value === "string" || typeof result.value === "number"
+    ? String(result.value)
+    : null;
+}
+
+function isPureLiteralData(node) {
+  if (!node) {
+    return false;
+  }
+
+  if (
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    t.isBigIntLiteral(node)
+  ) {
+    return true;
+  }
+
+  if (
+    t.isUnaryExpression(node) &&
+    ["!", "+", "-", "~", "void"].includes(node.operator)
+  ) {
+    return isPureLiteralData(node.argument);
+  }
+
+  if (t.isArrayExpression(node)) {
+    return node.elements.every(
+      (element) =>
+        element == null ||
+        (!t.isSpreadElement(element) && isPureLiteralData(element))
+    );
+  }
+
+  if (t.isObjectExpression(node)) {
+    return node.properties.every((property) => {
+      if (!t.isObjectProperty(property)) {
+        return false;
+      }
+
+      const key = objectPropertyKey(property);
+
+      return (
+        key != null && key !== "__proto__" && isPureLiteralData(property.value)
+      );
+    });
+  }
+
+  return false;
+}
+
+function primitiveLiteral(node) {
+  const result = evaluateConstant(node);
+
+  return result.ok ? toLiteralNode(result.value) : null;
+}
+
+function arrayIndex(key) {
+  if (!/^(0|[1-9]\d*)$/.test(key)) {
+    return null;
+  }
+
+  const index = Number(key);
+
+  return Number.isSafeInteger(index) ? index : null;
 }
 
 /**
