@@ -15,6 +15,7 @@ import {
   generateCffLoopCase,
   generateAliasTableCase,
   generateFactoryTableCase,
+  generateJsonLiteralCase,
   generateNativeSourceCase,
   generateNestedTableCase,
   generateSliceTableCase,
@@ -45,6 +46,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   nestedTableCanonicalExactRate: 1,
   sliceTableCanonicalExactRate: 1,
   arrayMethodTableCanonicalExactRate: 1,
+  jsonLiteralCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -64,6 +66,7 @@ export async function runBenchmark(options = {}) {
   const includeNestedTable = options.includeNestedTable ?? false;
   const includeSliceTable = options.includeSliceTable ?? false;
   const includeArrayMethodTable = options.includeArrayMethodTable ?? false;
+  const includeJsonLiteral = options.includeJsonLiteral ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -152,6 +155,16 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeJsonLiteral) {
+    const jsonLiteralCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < jsonLiteralCount; index++) {
+      cases.push(
+        await evaluateJsonLiteralCase(generateJsonLiteralCase({ seed, index }))
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -171,6 +184,7 @@ export async function runBenchmark(options = {}) {
         includeNestedTable,
         includeSliceTable,
         includeArrayMethodTable,
+        includeJsonLiteral,
         bound,
         maxRounds,
         thresholds,
@@ -424,6 +438,10 @@ async function evaluateArrayMethodTableCase(testCase) {
   );
 }
 
+async function evaluateJsonLiteralCase(testCase) {
+  return evaluateRestoreProgramCase(testCase, "json-literal", "json-stringify");
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -497,6 +515,9 @@ function summarize(cases, thresholds) {
   const arrayMethodTableCases = cases.filter(
     (entry) => entry.kind === "array-method-table"
   );
+  const jsonLiteralCases = cases.filter(
+    (entry) => entry.kind === "json-literal"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -519,6 +540,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const arrayMethodTableCanonicalExact = arrayMethodTableCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const jsonLiteralCanonicalExact = jsonLiteralCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -554,6 +578,10 @@ function summarize(cases, thresholds) {
     arrayMethodTableCanonicalExact,
     arrayMethodTableCases.length
   );
+  const jsonLiteralRate = rate(
+    jsonLiteralCanonicalExact,
+    jsonLiteralCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -567,6 +595,7 @@ function summarize(cases, thresholds) {
     nestedTableCases: nestedTableCases.length,
     sliceTableCases: sliceTableCases.length,
     arrayMethodTableCases: arrayMethodTableCases.length,
+    jsonLiteralCases: jsonLiteralCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -583,6 +612,8 @@ function summarize(cases, thresholds) {
     sliceTableCanonicalExactRate: sliceTableRate,
     arrayMethodTableCanonicalExact,
     arrayMethodTableCanonicalExactRate: arrayMethodTableRate,
+    jsonLiteralCanonicalExact,
+    jsonLiteralCanonicalExactRate: jsonLiteralRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -620,6 +651,10 @@ function summarize(cases, thresholds) {
         arrayMethodTableCanonicalExact,
         arrayMethodTableCases.length
       ),
+      jsonLiteralCanonicalExact: wilsonInterval(
+        jsonLiteralCanonicalExact,
+        jsonLiteralCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -640,7 +675,10 @@ function summarize(cases, thresholds) {
       (sliceTableCases.length === 0 ||
         sliceTableRate >= thresholds.sliceTableCanonicalExactRate) &&
       (arrayMethodTableCases.length === 0 ||
-        arrayMethodTableRate >= thresholds.arrayMethodTableCanonicalExactRate)
+        arrayMethodTableRate >=
+          thresholds.arrayMethodTableCanonicalExactRate) &&
+      (jsonLiteralCases.length === 0 ||
+        jsonLiteralRate >= thresholds.jsonLiteralCanonicalExactRate)
         ? "pass"
         : "open",
   };

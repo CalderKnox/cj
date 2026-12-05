@@ -643,6 +643,48 @@ export function generateArrayMethodCase({ seed, index }) {
   };
 }
 
+/**
+ * `JSON.stringify` 纯字面量 case：Tier 2（仅差分真值）。
+ *
+ * original 直接输出 JSON 文本字符串；obfuscated 对同一纯字面量调用
+ * `JSON.stringify`。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const JSON_LITERAL_VARIANTS = Object.freeze([
+  {
+    code: '{a:"alpha",b:1,c:[true,null]}',
+    value: { a: "alpha", b: 1, c: [true, null] },
+  },
+  { code: '[1,"beta",{c:true}]', value: [1, "beta", { c: true }] },
+  { code: '{a:{b:{c:"gamma"}}}', value: { a: { b: { c: "gamma" } } } },
+  { code: '{1:"one",x:["y"]}', value: { 1: "one", x: ["y"] } },
+]);
+
+export function generateJsonLiteralCase({ seed, index }) {
+  const variant = JSON_LITERAL_VARIANTS[index % JSON_LITERAL_VARIANTS.length];
+  const jsonText = JSON.stringify(variant.value);
+  const original = `console.log(${JSON.stringify(jsonText)});`;
+  const obfuscated = `console.log(JSON.stringify(${variant.code}));`;
+  const config = {
+    kind: "json-literal",
+    tier: "tested",
+    seed,
+    index,
+    jsonText,
+    obfuscations: ["json-stringify"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `json-literal-${seed}-${index}`,
+    kind: "json-literal",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

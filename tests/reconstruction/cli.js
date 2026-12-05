@@ -24,6 +24,7 @@ Options:
   --nested-table  Include nested literal-table chain cases
   --slice-table   Include literal-array slice projection cases
   --array-method-table Include literal-array read-only method cases
+  --json-literal  Include JSON.stringify pure-literal cases
   --bound <n>     Integer bound for translation validation (default: 1048576)
   --json          Print machine-readable JSON
   --out <file>    Write JSON report to <file>
@@ -76,6 +77,7 @@ function parseArgs(argv) {
     includeNestedTable: false,
     includeSliceTable: false,
     includeArrayMethodTable: false,
+    includeJsonLiteral: false,
     bound: 1_048_576,
     json: false,
     out: null,
@@ -133,6 +135,11 @@ function parseArgs(argv) {
 
       case "--array-method-table": {
         options.includeArrayMethodTable = true;
+        break;
+      }
+
+      case "--json-literal": {
+        options.includeJsonLiteral = true;
         break;
       }
 
@@ -218,7 +225,7 @@ function renderTable(report) {
 
   const { summary } = report;
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
@@ -227,6 +234,7 @@ function renderTable(report) {
     `nested-table canonical ${(summary.nestedTableCanonicalExactRate * 100).toFixed(1)}% (${summary.nestedTableCanonicalExact}/${summary.nestedTableCases})`,
     `slice-table canonical ${(summary.sliceTableCanonicalExactRate * 100).toFixed(1)}% (${summary.sliceTableCanonicalExact}/${summary.sliceTableCases})`,
     `array-method-table canonical ${(summary.arrayMethodTableCanonicalExactRate * 100).toFixed(1)}% (${summary.arrayMethodTableCanonicalExact}/${summary.arrayMethodTableCases})`,
+    `json-literal canonical ${(summary.jsonLiteralCanonicalExactRate * 100).toFixed(1)}% (${summary.jsonLiteralCanonicalExact}/${summary.jsonLiteralCases})`,
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,
