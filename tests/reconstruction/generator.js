@@ -657,6 +657,9 @@ const JSON_LITERAL_VARIANTS = Object.freeze([
   { code: '[1,"beta",{c:true}]', value: [1, "beta", { c: true }] },
   { code: '{a:{b:{c:"gamma"}}}', value: { a: { b: { c: "gamma" } } } },
   { code: '{1:"one",x:["y"]}', value: { 1: "one", x: ["y"] } },
+  { code: 'JSON.parse("{\\"a\\":1}").a', value: 1 },
+  { code: 'JSON.parse("[1,2]").length', value: 2 },
+  { code: 'JSON.parse("1")', value: 1 },
 ]);
 
 export function generateJsonLiteralCase({ seed, index }) {

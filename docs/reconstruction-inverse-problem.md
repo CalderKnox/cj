@@ -103,8 +103,8 @@
 - `arrayMethodTableCanonicalExactRate`：字面量数组只读原语方法程序
   （`T.join(..)` / `T.at(..)` / `T.indexOf(..)` / `T.lastIndexOf(..)` / `T.includes(..)`）的程序级规范形恢复率。原始常量元素、常量实参、原型
   方法未被改写；结果直接是原始值。规范形由默认 `restoreProgram` 给出。
-- `jsonLiteralCanonicalExactRate`：`JSON.stringify(<纯字面量数据>)` 程序
-  （对象 / 数组 / 原始值）的程序级规范形恢复率。全局 `JSON` 未遮蔽、 `JSON.stringify` 未改写、单实参纯字面量；规范形由默认 `restoreProgram` 给出，单独阈值计量。
+- `jsonLiteralCanonicalExactRate`：JSON 字面量程序（`JSON.stringify(<纯字面量 数据>)` 与 `JSON.parse(<常量字符串>)`）的程序级规范形恢复率。全局 `JSON` 未遮蔽 / 改写、实参为常量；parse 的对象 / 数组结果只在端点原始值读取时
+  折叠。规范形由默认 `restoreProgram` 给出，单独阈值计量。
 - `numericBuiltinCanonicalExactRate`：纯数值内建调用程序（确定性 `Math` 方法、`parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`）的
   程序级规范形恢复率。函数未遮蔽 / 改写、常量原始实参、结果为可表示值；
   规范形由默认 `restoreProgram` 给出，单独阈值计量。
@@ -138,8 +138,7 @@
 - **字面量数组只读原语方法程序**：`array-method-table` 语料覆盖 `join` / `at` / `indexOf` / `lastIndexOf` / `includes`；原始常量元素、
   常量实参、原型方法未改写；只有程序级闭环境证据。
 - **JSON 字面量程序**：`json-literal` 语料覆盖 `JSON.stringify` 对纯字面量
-  数据的投影；replacer / space 重载、getter / spread / 非字面量实参不折；
-  只有程序级闭环境证据。
+  数据的投影与 `JSON.parse` 的原始值 / 端点投影；replacer / space / reviver 重载、getter / spread / 非字面量实参不折；只有程序级闭环境证据。
 - **纯数值内建程序**：`numeric-builtin` 语料覆盖确定性 `Math` 方法与 `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`；非恒定实参、 `Math.random` 与 NaN / Infinity / -0 不折；只有程序级闭环境证据。
 - **对象端点投影程序**：`object-global` 语料覆盖 `Object.keys/values/entries` 的内联纯字面量对象投影；结果数组暴露、
   动态键与非原始终点不折；只有程序级闭环境证据。
@@ -217,7 +216,7 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
   原型 `slice` 改写与动态实参不在声明内；
 - array-method-table 只有程序级闭环境验证，没有 Z3 证书；原型方法改写、
   对象元素与动态实参不在声明内；
-- json-literal 只有程序级闭环境验证，没有 Z3 证书；`JSON` 遮蔽 / 改写、 replacer / space 重载与 getter / spread 不在声明内；
+- json-literal 只有程序级闭环境验证，没有 Z3 证书；`JSON` 遮蔽 / 改写、 replacer / space / reviver 重载与 getter / spread 不在声明内；
 - numeric-builtin 只有程序级闭环境验证，没有 Z3 证书；非确定性方法、
   非恒定实参与 NaN / Infinity / -0 结果不在声明内；
 - object-global 只有程序级闭环境验证，没有 Z3 证书；结果数组暴露、动态键
