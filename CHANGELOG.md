@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`68fd6eb`，共 **255** 次提交、**44** 次推送/同步到远端 `origin/main`；`68fd6eb` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`3f0fda2`，共 **260** 次提交、**47** 次推送/同步到远端 `origin/main`；`3f0fda2` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..68fd6eb` 为 254）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..3f0fda2` 为 259）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 29 commits（Push #35–#44：`4922c8e`..`68fd6eb`）
+## [2026-12-05] — 34 commits（Push #35–#47：`4922c8e`..`3f0fda2`）
 
 ### 新增（Added）
 
@@ -34,6 +34,7 @@ _无未发布改动。_
 - CLI `restore` / `clean` 默认排空 10 分钟虚拟定时器窗口（`600000ms`），显式 `--timer-horizon` 可覆盖；`--analyze` 拒绝该选项，预算截断仍 fail-closed（`011ed2a`）。
 - 只读字面量表支持嵌套静态成员链 `T.a.b` / `T[0][1]` → 原始值：只有整张表每个引用都是静态链、终点为原始值且中间对象从未暴露时才折叠；对象 / 数组终点、身份比较、逃逸、写入、动态键、getter、`__proto__` 与越界整体保守失效（`458f982`）。
 - 只读字面量表支持纯 `slice` 投影 `T.slice(a,b)[i]` / `.length` → 原始值：元素必须是原始常量（对象 / 数组元素 slice 后仍与源表共享引用）、实参必须是常量数字、终点必须是原始值；结果数组整体暴露（身份可观测）、`Array.prototype.slice` 被改写、动态实参或表写入整体保守拒绝（`431de0b`）。
+- 只读字面量表支持 `join` / `at` / `indexOf` / `lastIndexOf` / `includes` 投影到原始值：只用原始常量元素、常量实参与未被改写的对应原型方法；非白名单方法、间接 `.call`、动态实参与非数组表整体拒绝（`4ae4b60`）。
 
 ### 变更（Changed）
 
@@ -51,9 +52,9 @@ _无未发布改动。_
 
 - 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
 - 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
-- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）六个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）与 slice-table（`68fd6eb`）独立阈值；升级 CHANGELOG 至 `b582d98`（`d184ffb`）。
-- 新增别名 / 工厂单元测试（14 + 8）、slice 投影单元测试（5，`431de0b`）、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
-- 验收：clean-archive `pnpm vv` run `2026-12-05T02-44-25-557Z` **ACCEPTED**（检测 **13/13**、测试 **1820/1820**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **22.893ms**、本体 SHACL conforms / ASK 全 true（`68fd6eb`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）七个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）与 array-method-table（`3f0fda2`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
+- 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）与只读数组方法（5，`4ae4b60`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
+- 验收：clean-archive `pnpm vv` run `2026-12-05T03-18-47-250Z` **ACCEPTED**（检测 **13/13**、测试 **1827/1827**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **20.61ms**、本体 SHACL conforms / ASK 全 true（`3f0fda2`）。
 
 ## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
@@ -190,10 +191,29 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 44 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 47 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 47 | 2026-12-05 11:20:24 | `3f0fda2` | `47a5b0e..3f0fda2`（3） | `join` / `at` / `indexOf` / `lastIndexOf` / `includes` 投影折叠、array-method-table 重建测量与 V&V 第 7 个独立阈值 |
+| 46 | 2026-12-05 10:49:32 | `47a5b0e` | `e41a27c..47a5b0e`（1） | 修正 slice-table 段计数（29）与 `f9ffbef` 推送时间 |
+| 45 | 2026-12-05 10:48:00 | `e41a27c` | `68fd6eb..e41a27c`（1） | 升级 CHANGELOG.md 至 68fd6eb（slice-table 历史） |
+| 44 | 2026-12-05 10:47:38 | `68fd6eb` | `f9ffbef..68fd6eb`（3） | 字面量数组 slice 投影折叠（`431de0b`）、slice-table 重建测量（`162502e`）与 V&V 第 6 个程序级独立阈值（`68fd6eb`）；随后 docs 提交 `e41a27c` 升级本日志 |
+| 43 | 2026-12-05 10:23:15 | `f9ffbef` | `c0ef094..f9ffbef`（1） | 升级 CHANGELOG.md 至 c0ef094（nested-table 历史） |
+| 42 | 2026-12-05 10:22:17 | `c0ef094` | `d184ffb..c0ef094`（3） | 嵌套字面量表静态成员链折叠、nested-table 重建测量与 V&V 独立阈值 |
+| 41 | 2026-12-05 10:15:48 | `d184ffb` | `b582d98..d184ffb`（1） | 升级 CHANGELOG.md 至 b582d98（分析升格、CJIR、V&V、reconstruction 与 timer horizon） |
+| 40 | 2026-12-05 10:10:31 | `b582d98` | `011ed2a..b582d98`（3） | 只读字面量表常量别名/工厂折叠、alias-table/factory-table 重建测量与 V&V 独立阈值 |
+| 39 | 2026-12-05 08:40:30 | `011ed2a` | `6a3c3ce..011ed2a`（1） | CLI restore/clean 默认排空 10 分钟虚拟定时器窗口 |
+| 38 | 2026-12-05 07:56:12 | `6a3c3ce` | `96e87d4..6a3c3ce`（3） | JSFuck 原生源码字符折叠、native-source 程序重建测量、V&V 门禁 |
+| 37 | 2026-12-05 07:11:41 | `96e87d4` | `bd5beef..96e87d4`（1） | 放宽 mssdk 幂等集成测试超时；fetch 快进 |
+| 36 | 2026-12-05 07:01:48 | `bd5beef` | `705181a..bd5beef`（4） | 符号分支裁剪上下文修复、switch 自然循环还原、控制流重建测量、capability frontier 命令；fetch 快进 |
+| 35 | 2026-12-05 04:15:48 | `705181a` | `4922c8e..705181a`（9） | 分析包顶层升格、反射/别名/逃逸解析修复、ProgramIR/CJIR、V&V 工作树内容绑定 + 逐文件语料下限 + ontology lane、文档、移除 Cut 0 goal 工件 |
+| 34 | 2026-12-04 23:33:15 | `4922c8e` | `bb06ca2..4922c8e`（15） | Cut 0 分析 call/effect 单一权威重构、消费者一致性/loc 预算/API 基线、本体与文档账本、CodeGraph Hook |
+| 33 | 2026-12-04 13:29:15 | `bb06ca2` | `d0e81dc..bb06ca2`（2） | 关闭可静态判定的隐藏效果边，忽略带时间戳的本地 Claude 设置 |
+| 32 | 2026-12-04 13:13:14 | `d0e81dc` | `6586ac4..d0e81dc`（4） | 共享 dynamic-scope/dead-binding 判定、不可观测效果调用边界与 limitations、goal 迭代命令、reduction 声音性账本 |
+| 31 | 2026-12-04 13:06:05 | `6586ac4` | `4c928da..6586ac4`（2） | Dependabot：oxlint 1.95→1.96（#9）、oxfmt 0.80→0.81（#10）；pull 快进 |
+| 30 | 2026-12-04 04:56:08 | `4c928da` | `8c0d681..4c928da`（4） | 暴露原型写位置并静态拒绝覆盖原型写的 reduction 候选，更新本体与文档 |
+| 29 | 2026-12-04 04:24:38 | `8c0d681` | `6101a88..8c0d681`（7） | 新增 CHANGELOG 基线、IIFE 重写辅助与闭环境 verified reduction 引擎，接入 restore/clean/rebuild、CLI `--reduce` 与本体/文档 |
 | 28 | 2026-12-03 23:21:21 | `6101a88` | `ef931be..6101a88`（2） | 加固 Open Ontologies Hook 错误处理并修正 CLI store 语义文档 |
 | 27 | 2026-12-03 23:19:07 | `ef931be` | `2f040d1..ef931be`（2） | AGENTS 标注 reconstruction 通道并新增 CodeGraph / Open Ontologies Hook |
 | 26 | 2026-12-03 23:14:11 | `2f040d1` | `7c30850..2f040d1`（3） | 新增证明携带重构基准、第 10 条 `validate/reconstruction` 通道及本体事实 |
@@ -222,19 +242,3 @@ _无未发布改动。_
 | 3 | 2026-12-02 23:28:24 | `51d4682` | `8fd81d7..51d4682`（5） | 支配树菱形 switch 还原、代码验证语义本体（`ontology/`）与文档所有权整理 |
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
-| 29 | 2026-12-04 04:24:38 | `8c0d681` | `6101a88..8c0d681`（7） | 新增 CHANGELOG 基线、IIFE 重写辅助与闭环境 verified reduction 引擎，接入 restore/clean/rebuild、CLI `--reduce` 与本体/文档 |
-| 30 | 2026-12-04 04:56:08 | `4c928da` | `8c0d681..4c928da`（4） | 暴露原型写位置并静态拒绝覆盖原型写的 reduction 候选，更新本体与文档 |
-| 31 | 2026-12-04 13:06:05 | `6586ac4` | `4c928da..6586ac4`（2） | Dependabot：oxlint 1.95→1.96（#9）、oxfmt 0.80→0.81（#10）；pull 快进 |
-| 32 | 2026-12-04 13:13:14 | `d0e81dc` | `6586ac4..d0e81dc`（4） | 共享 dynamic-scope/dead-binding 判定、不可观测效果调用边界与 limitations、goal 迭代命令、reduction 声音性账本 |
-| 33 | 2026-12-04 13:29:15 | `bb06ca2` | `d0e81dc..bb06ca2`（2） | 关闭可静态判定的隐藏效果边，忽略带时间戳的本地 Claude 设置 |
-| 34 | 2026-12-04 23:33:15 | `4922c8e` | `bb06ca2..4922c8e`（15） | Cut 0 分析 call/effect 单一权威重构、消费者一致性/loc 预算/API 基线、本体与文档账本、CodeGraph Hook |
-| 35 | 2026-12-05 04:15:48 | `705181a` | `4922c8e..705181a`（9） | 分析包顶层升格、反射/别名/逃逸解析修复、ProgramIR/CJIR、V&V 工作树内容绑定 + 逐文件语料下限 + ontology lane、文档、移除 Cut 0 goal 工件 |
-| 36 | 2026-12-05 07:01:48 | `bd5beef` | `705181a..bd5beef`（4） | 符号分支裁剪上下文修复、switch 自然循环还原、控制流重建测量、capability frontier 命令；fetch 快进 |
-| 37 | 2026-12-05 07:11:41 | `96e87d4` | `bd5beef..96e87d4`（1） | 放宽 mssdk 幂等集成测试超时；fetch 快进 |
-| 38 | 2026-12-05 07:56:12 | `6a3c3ce` | `96e87d4..6a3c3ce`（3） | JSFuck 原生源码字符折叠、native-source 程序重建测量、V&V 门禁 |
-| 39 | 2026-12-05 08:40:30 | `011ed2a` | `6a3c3ce..011ed2a`（1） | CLI restore/clean 默认排空 10 分钟虚拟定时器窗口 |
-| 40 | 2026-12-05 10:10:31 | `b582d98` | `011ed2a..b582d98`（3） | 只读字面量表常量别名/工厂折叠、alias-table/factory-table 重建测量与 V&V 独立阈值 |
-| 41 | 2026-12-05 10:15:48 | `d184ffb` | `b582d98..d184ffb`（1） | 升级 CHANGELOG.md 至 b582d98（分析升格、CJIR、V&V、reconstruction 与 timer horizon） |
-| 42 | 2026-12-05 10:22:17 | `c0ef094` | `d184ffb..c0ef094`（3） | 嵌套字面量表静态成员链折叠、nested-table 重建测量与 V&V 独立阈值 |
-| 43 | 2026-12-05 10:23:15 | `f9ffbef` | `c0ef094..f9ffbef`（1） | 升级 CHANGELOG.md 至 c0ef094（nested-table 历史） |
-| 44 | 2026-12-05 10:47:38 | `68fd6eb` | `f9ffbef..68fd6eb`（3） | 字面量数组 slice 投影折叠（`431de0b`）、slice-table 重建测量（`162502e`）与 V&V 第 6 个程序级独立阈值（`68fd6eb`）；随后 docs 提交 `e41a27c` 升级本日志 |
