@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`0c95cb7`，共 **284** 次提交、**60** 次推送/同步到远端 `origin/main`；`0c95cb7` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`2d93ed9`，共 **285** 次提交、**61** 次推送/同步到远端 `origin/main`；`2d93ed9` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..0c95cb7` 为 283）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..2d93ed9` 为 284）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 58 commits（Push #35–#60：`4922c8e`..`0c95cb7`）
+## [2026-12-05] — 59 commits（Push #35–#61：`4922c8e`..`2d93ed9`）
 
 ### 新增（Added）
 
@@ -58,7 +58,7 @@ _无未发布改动。_
 
 - 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
 - 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
-- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）、json-literal（`bb0815f`，含 stringify + parse）、numeric-builtin（`a4edc12`）、object-global（`fa89da5`）、split-string（`20dcfa2`）与 array-projection（`1bae503`）十二个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）、json-literal（`e1bc44c`）、numeric-builtin（`31084a4`）、object-global（`357f5b8`）、split-string（`1d3341b`）与 array-projection（`0c95cb7`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）、json-literal（`bb0815f`，含 stringify + parse）、numeric-builtin（`a4edc12`）、object-global（`fa89da5`）、split-string（`20dcfa2`）与 array-projection（`1bae503`）十二个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）、json-literal（`e1bc44c`）、numeric-builtin（`31084a4`）、object-global（`357f5b8`）、split-string（`1d3341b`）与 array-projection（`0c95cb7`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`, `2d93ed9`）。
 - 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）、JSON 字面量化（10，`d2d83cd`）、纯数值内建（7，`cd2011b`）、对象端点投影（7，`17118dd`）、字符串 split（6，`00d7610`）与内联数组投影（5，`0f084eb`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
 - 验收：clean-archive `pnpm vv` run `2026-12-05T06-20-10-736Z` **ACCEPTED**（检测 **13/13**、测试 **1872/1872**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **23.532ms**、本体 SHACL conforms / ASK 全 true（`0c95cb7`）。
 
@@ -197,10 +197,11 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 60 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 61 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 61 | 2026-12-05 14:22:57 | `2d93ed9` | `0c95cb7..2d93ed9`（1） | 升级 CHANGELOG.md 至 0c95cb7（array-projection 历史） |
 | 60 | 2026-12-05 14:22:09 | `0c95cb7` | `6abc6ca..0c95cb7`（3） | 内联数组 `flat` / `concat` 端点投影、array-projection 重建测量与 V&V 第 12 个独立阈值 |
 | 59 | 2026-12-05 14:01:08 | `6abc6ca` | `c1a9bf1..6abc6ca`（1） | 空提交重触发 V&V（test stage 偶发失败） |
 | 58 | 2026-12-05 13:49:57 | `c1a9bf1` | `f2b1530..c1a9bf1`（1） | 升级 CHANGELOG.md 至 f2b1530（JSON.parse 历史） |
