@@ -372,6 +372,113 @@ export function generateNativeSourceCase({ seed, index }) {
   };
 }
 
+/**
+ * 常量别名查表 case：Tier 2（仅差分真值）。
+ *
+ * original 与 obfuscated 保留同一条 `const U = T` 别名声明，唯一差异是
+ * 读取点：`T.<key>` vs `U.<key>`。两者都应折成同一字面量，因此默认
+ * `restoreProgram` 的规范形逐字节相同。别名链的安全条件由生产 pass
+ * `resolveLiteralTables` 负责。
+ */
+const ALIAS_TABLE_KEYS = Object.freeze(["a", "b", "c", "d"]);
+const ALIAS_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
+
+export function generateAliasTableCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const key = pick(random, ALIAS_TABLE_KEYS);
+  const otherKey = pick(
+    random,
+    ALIAS_TABLE_KEYS.filter((candidate) => candidate !== key)
+  );
+  const value = pick(random, ALIAS_TABLE_VALUES);
+  const table = `{ ${key}: ${JSON.stringify(value)}, ${otherKey}: ${JSON.stringify(`v${index}`)} }`;
+  const original = `(function () {
+  const T = ${table};
+  const U = T;
+  console.log(T.${key});
+})()`;
+  const obfuscated = `(function () {
+  const T = ${table};
+  const U = T;
+  console.log(U.${key});
+})()`;
+  const config = {
+    kind: "alias-table",
+    tier: "tested",
+    seed,
+    index,
+    key,
+    otherKey,
+    value,
+    obfuscations: ["alias-table-read"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `alias-table-${seed}-${index}`,
+    kind: "alias-table",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
+/**
+ * 工厂返回字面量表 case：Tier 2（仅差分真值）。
+ *
+ * 两侧保留同一个纯工厂与 `const T = make()`；original 直接输出已知字面量，
+ * obfuscated 读取工厂表。默认 `restoreProgram` 折叠后两侧规范形逐字节
+ * 相同。工厂安全条件由生产 pass 的只读表证明负责。
+ */
+const FACTORY_TABLE_KEYS = Object.freeze(["a", "b", "c", "d"]);
+const FACTORY_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
+
+export function generateFactoryTableCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const key = pick(random, FACTORY_TABLE_KEYS);
+  const otherKey = pick(
+    random,
+    FACTORY_TABLE_KEYS.filter((candidate) => candidate !== key)
+  );
+  const value = pick(random, FACTORY_TABLE_VALUES);
+  const factory = `function make() {
+    return { ${key}: ${JSON.stringify(value)}, ${otherKey}: ${JSON.stringify(`v${index}`)} };
+  }`;
+  const original = `(function () {
+  ${factory}
+  const T = make();
+  console.log(${JSON.stringify(value)});
+})()`;
+  const obfuscated = `(function () {
+  ${factory}
+  const T = make();
+  console.log(T.${key});
+})()`;
+  const config = {
+    kind: "factory-table",
+    tier: "tested",
+    seed,
+    index,
+    key,
+    otherKey,
+    value,
+    obfuscations: ["factory-table-read"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `factory-table-${seed}-${index}`,
+    kind: "factory-table",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

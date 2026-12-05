@@ -15,10 +15,12 @@ import {
 } from "./expression-core.js";
 import { measureReconstruction } from "./fidelity.js";
 import {
+  generateAliasTableCase,
   generateCase,
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
+  generateFactoryTableCase,
   generateNativeSourceCase,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
@@ -144,6 +146,33 @@ describe("paired corpus generator", () => {
     );
     expect(first.obfuscated).not.toBe(different.obfuscated);
     expect(first.obfuscated).toContain("[].fill");
+  });
+
+  it("generates deterministic alias-table cases", () => {
+    const first = generateAliasTableCase({ seed: 7, index: 0 });
+    const second = generateAliasTableCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).toContain("const U = T");
+    expect(first.original).toContain("console.log(T.");
+    expect(first.obfuscated).toContain("console.log(U.");
+  });
+
+  it("generates deterministic factory-table cases", () => {
+    const first = generateFactoryTableCase({ seed: 7, index: 0 });
+    const second = generateFactoryTableCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).toContain("const T = make()");
+    expect(first.obfuscated).toContain("console.log(T.");
   });
 });
 
@@ -354,6 +383,56 @@ describe("benchmark evidence", () => {
     }
 
     expect(report.summary.nativeSourceCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the canonical form for constant-alias table reads", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeAliasTable: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter((entry) => entry.kind === "alias-table");
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toContain("const U = T");
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.aliasTableCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the canonical form for factory-table reads", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeFactoryTable: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter(
+      (entry) => entry.kind === "factory-table"
+    );
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toContain("const T = make()");
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.factoryTableCanonicalExactRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 

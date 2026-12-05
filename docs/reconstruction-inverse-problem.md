@@ -51,7 +51,8 @@
   - `constant-encode`（`n` → `(n+k)-k`）
   - `associate-add`（右结合化；重建器规范化为左结合）
 - `generateCffCase()` 生成 `while(true) switch(state)` 控制流平坦化样本，
-  只做差分验证；
+  规范形由默认 `restoreProgram`（封闭运行时等价）给出；
+- `generateNativeSourceCase()` / `generateAliasTableCase()` / `generateFactoryTableCase()` 生成程序级样本，前者的规范形由 `cleanBundle({ sandbox: true })` 给出，后两者由默认 `restoreProgram` 给出；
 - 外部混淆器（javascript-obfuscator / obfuscator.io / jsjiami v7 / jsconfuser / sojson / jsfuck）以 `EXTERNAL_OBFUSCATORS` 清单固定版本与配置；适配器
   接入后必须把 config hash 写入 evidence。
 
@@ -83,6 +84,13 @@
   程序级规范形恢复率。规范形由 `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须 `verified`，且 `([].fill + [])[i]` 折叠后的输出逐字节相同。
   只使用 V8 / QuickJS 一致的原生源码前缀 `"function"` 中的字符，因此它可以
   进入 V8 / QuickJS 差分 oracle；它没有 Z3 证书，单独阈值计量，不并入 `canonicalExactRate` 或 `programCanonicalExactRate`。
+- `aliasTableCanonicalExactRate`：常量别名查表程序（`const U = T; U.key`）
+  的程序级规范形恢复率。规范形由默认 `restoreProgram`（strict rebuild + 闭环境等价，`replays >= 2`）给出；original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同。它是默认路径的能力，单独阈值计量，不并入 `canonicalExactRate` 或 `programCanonicalExactRate`。
+- `factoryTableCanonicalExactRate`：工厂返回字面量表程序
+  （`function make(){ return {a:"x"}; } const T = make(); T.a`）的程序级
+  规范形恢复率。规范形同样由默认 `restoreProgram` 给出；工厂必须无参、
+  纯、只返回字面量，别名链 / 全局写 / mutation 守卫复用只读表契约。
+  单独阈值计量，不并入表达式或其它程序级指标。
 
 ### 4.1 尚未完成的测量
 
@@ -95,6 +103,11 @@
   表达式主指标。无出口环、多入口环与循环体内再分支仍拒绝还原。
 - **原生函数源码字符程序**：`native-source` 语料只覆盖 `([].fill + [])[i]` 在封闭沙箱中的折叠；它依赖 `Function.prototype.toString` 的实现定义输出，
   因此只使用 V8 / QuickJS 一致的前缀字符，且只有差分证据，没有 Z3 证书。
+- **常量别名查表程序**：`alias-table` 语料覆盖默认路径的只读字面量表别名
+  折叠（`const U = T; U.key`）；它是程序级闭环境等价证据，没有 Z3 证书。
+- **工厂返回字面量表程序**：`factory-table` 语料覆盖纯无参工厂
+  （`function make(){ return [..] | {..}; } const T = make()`）的读取折叠；
+  工厂带参数 / 调用 / 局部变量 / 重赋值时拒绝；同样只有程序级闭环境证据。
 
 ## 5. 证明携带的重写
 
@@ -135,11 +148,13 @@
 node tests/reconstruction/cli.js --count 10 --seed 7
 node tests/reconstruction/cli.js --count 10 --seed 7 --cff
 node tests/reconstruction/cli.js --count 10 --seed 7 --native-source
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --json --out reconstruction.json
+node tests/reconstruction/cli.js --count 10 --seed 7 --alias-table
+node tests/reconstruction/cli.js --count 10 --seed 7 --factory-table
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --json --out reconstruction.json
 pnpm vitest run tests/reconstruction/reconstruction.test.js
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）。`status: "open"` 表示未达标，
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）。`status: "open"` 表示未达标，
 不是“部分正确”。
 
 ## 8. 明确不保证
@@ -149,6 +164,9 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
 - `rebuild` 仍不执行输入；本基准不改变 `rebuild` 的纯静态承诺；
 - CFF 只有差分验证，没有 statement-level 证书；
 - native-source 只有差分 / 闭环境验证，没有 Z3 证书；它只使用 V8 / QuickJS 一致的原生源码前缀字符，跨引擎不一致的后缀字符不在声明内；
+- alias-table 只有程序级闭环境验证，没有 Z3 证书；别名链安全由生产 pass 的只读表证明负责；
+- factory-table 只有程序级闭环境验证，没有 Z3 证书；工厂纯度由生产 pass 的
+  无参 / 单 return（或表达式体）字面量证明负责；
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。

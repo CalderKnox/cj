@@ -12,6 +12,8 @@ import {
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
+  generateAliasTableCase,
+  generateFactoryTableCase,
   generateNativeSourceCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
@@ -35,6 +37,8 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   certificatePassRate: 1,
   programCanonicalExactRate: 1,
   nativeSourceCanonicalExactRate: 1,
+  aliasTableCanonicalExactRate: 1,
+  factoryTableCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -49,6 +53,8 @@ export async function runBenchmark(options = {}) {
   const tier = options.tier ?? "proven";
   const includeCff = options.includeCff ?? false;
   const includeNativeSource = options.includeNativeSource ?? false;
+  const includeAliasTable = options.includeAliasTable ?? false;
+  const includeFactoryTable = options.includeFactoryTable ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -83,6 +89,28 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeAliasTable) {
+    const aliasTableCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < aliasTableCount; index++) {
+      cases.push(
+        await evaluateAliasTableCase(generateAliasTableCase({ seed, index }))
+      );
+    }
+  }
+
+  if (includeFactoryTable) {
+    const factoryTableCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < factoryTableCount; index++) {
+      cases.push(
+        await evaluateFactoryTableCase(
+          generateFactoryTableCase({ seed, index })
+        )
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -97,6 +125,8 @@ export async function runBenchmark(options = {}) {
         tier,
         includeCff,
         includeNativeSource,
+        includeAliasTable,
+        includeFactoryTable,
         bound,
         maxRounds,
         thresholds,
@@ -308,11 +338,93 @@ async function evaluateNativeSourceCase(testCase) {
   };
 }
 
+/**
+ * 常量别名查表 case 的程序级规范形。
+ *
+ * 默认 `restoreProgram`（strict rebuild + 闭环境等价）即可：original 读
+ * `T.<key>`，obfuscated 读 `U.<key>`（`const U = T`）。两侧都必须
+ * `verified` 且最终输出逐字节相同。它是独立于 CFF / native-source 的
+ * 程序级类别，单独阈值计量。
+ *
+ * @param {{ id: string, original: string, obfuscated: string, provenance: object }} testCase
+ */
+async function evaluateAliasTableCase(testCase) {
+  return evaluateRestoreProgramCase(testCase, "alias-table", "alias-chain");
+}
+
+async function evaluateFactoryTableCase(testCase) {
+  return evaluateRestoreProgramCase(
+    testCase,
+    "factory-table",
+    "factory-return"
+  );
+}
+
+async function evaluateRestoreProgramCase(testCase, kind, variant) {
+  const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
+    kind: "program",
+  });
+  const fidelity = measureReconstruction(
+    testCase.original,
+    testCase.obfuscated,
+    { kind: "program" }
+  );
+  const canonicalForm = await restoreProgram(testCase.original, { replays: 2 });
+  const reconstructedForm = await restoreProgram(testCase.obfuscated, {
+    replays: 2,
+  });
+  const bothVerified =
+    canonicalForm.audit.status === "verified" &&
+    reconstructedForm.audit.status === "verified";
+  const programCanonicalExact =
+    bothVerified && canonicalForm.code === reconstructedForm.code;
+  const programOracle = programCanonicalExact
+    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
+        kind: "program",
+      })
+    : null;
+
+  return {
+    id: testCase.id,
+    kind,
+    variant,
+    tier: "tested",
+    original: testCase.original,
+    obfuscated: testCase.obfuscated,
+    canonical: null,
+    reconstructed: null,
+    canonicalExact: false,
+    rawExact: fidelity.exact,
+    obfuscationOracle: oracle.ok,
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    oracle: { obfuscation: oracle, reconstruction: programOracle },
+    programCanonicalForm: "closed-runtime-verified",
+    programCanonical: canonicalForm.code,
+    programReconstructed: reconstructedForm.code,
+    programCanonicalExact,
+    programEvidence: {
+      canonicalStatus: canonicalForm.audit.status,
+      reconstructedStatus: reconstructedForm.audit.status,
+      canonicalHash: canonicalForm.audit.outputHash,
+      reconstructedHash: reconstructedForm.audit.outputHash,
+      replays: 2,
+    },
+    certificates: 0,
+    certificatesVerified: 0,
+    fidelity: { canonical: null, raw: fidelity },
+    provenance: testCase.provenance,
+  };
+}
+
 function summarize(cases, thresholds) {
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
   const cffCases = cases.filter((entry) => entry.kind === "cff");
   const nativeSourceCases = cases.filter(
     (entry) => entry.kind === "native-source"
+  );
+  const aliasTableCases = cases.filter((entry) => entry.kind === "alias-table");
+  const factoryTableCases = cases.filter(
+    (entry) => entry.kind === "factory-table"
   );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
@@ -321,6 +433,12 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const nativeSourceCanonicalExact = nativeSourceCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const aliasTableCanonicalExact = aliasTableCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const factoryTableCanonicalExact = factoryTableCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -342,6 +460,11 @@ function summarize(cases, thresholds) {
     nativeSourceCanonicalExact,
     nativeSourceCases.length
   );
+  const aliasTableRate = rate(aliasTableCanonicalExact, aliasTableCases.length);
+  const factoryTableRate = rate(
+    factoryTableCanonicalExact,
+    factoryTableCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -350,12 +473,18 @@ function summarize(cases, thresholds) {
     expressionCases: expressionCases.length,
     cffCases: cffCases.length,
     nativeSourceCases: nativeSourceCases.length,
+    aliasTableCases: aliasTableCases.length,
+    factoryTableCases: factoryTableCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
     programCanonicalExactRate: programCanonicalRate,
     nativeSourceCanonicalExact,
     nativeSourceCanonicalExactRate: nativeSourceRate,
+    aliasTableCanonicalExact,
+    aliasTableCanonicalExactRate: aliasTableRate,
+    factoryTableCanonicalExact,
+    factoryTableCanonicalExactRate: factoryTableRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -373,6 +502,14 @@ function summarize(cases, thresholds) {
         nativeSourceCanonicalExact,
         nativeSourceCases.length
       ),
+      aliasTableCanonicalExact: wilsonInterval(
+        aliasTableCanonicalExact,
+        aliasTableCases.length
+      ),
+      factoryTableCanonicalExact: wilsonInterval(
+        factoryTableCanonicalExact,
+        factoryTableCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -383,7 +520,11 @@ function summarize(cases, thresholds) {
       (cffCases.length === 0 ||
         programCanonicalRate >= thresholds.programCanonicalExactRate) &&
       (nativeSourceCases.length === 0 ||
-        nativeSourceRate >= thresholds.nativeSourceCanonicalExactRate)
+        nativeSourceRate >= thresholds.nativeSourceCanonicalExactRate) &&
+      (aliasTableCases.length === 0 ||
+        aliasTableRate >= thresholds.aliasTableCanonicalExactRate) &&
+      (factoryTableCases.length === 0 ||
+        factoryTableRate >= thresholds.factoryTableCanonicalExactRate)
         ? "pass"
         : "open",
   };
