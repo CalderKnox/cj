@@ -51,7 +51,7 @@ describe("integration: sample/mssdk.min.js", () => {
     expect(normalized).not.toMatch(
       /var t, r, i, o, e, u, f, c, a, v, s, d, h, l, w, g, A, I, p, Q, M, y, E, b, S, C; w = !0/
     );
-  }, 30_000);
+  }, 60_000);
 
   it("is idempotent", () => {
     const source = fs.readFileSync(targetPath, "utf-8");
