@@ -30,6 +30,8 @@ export { resolveObjectGlobals } from "./object-globals.js";
 
 export { resolveSplitProjections } from "./split-projection.js";
 
+export { resolveArrayProjections } from "./array-projection.js";
+
 export { desugarRegExp } from "./regexp-literal.js";
 
 export { flattenSequenceExpression } from "./sequence.js";

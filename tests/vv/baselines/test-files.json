@@ -54,6 +54,7 @@
     "tests/numeric-builtins.test.js": 7,
     "tests/object-globals.test.js": 7,
     "tests/split-string.test.js": 6,
+    "tests/array-projections.test.js": 5,
     "tests/parenthesize-conditions.test.js": 6,
     "tests/quickjs-runtime.test.js": 12,
     "tests/rebuild/adversarial.test.js": 87,

@@ -528,7 +528,8 @@ cj:expressionCategory a cj:Component ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
-        cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass .
+        cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass ,
+        cj:resolveArrayProjectionsPass .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -807,6 +808,20 @@ cj:resolveSplitProjectionsPass a cj:TransformPass ;
     rdfs:comment "字符串字面量 split 的终点原始值投影；结果数组整体暴露、动态 / regex 实参、任何 `split` 成员写、原型改写与非原始终点保持原样。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/split-projection.js" ;
     cj:hasGuard cj:splitProjectionGuard .
+
+cj:arrayProjectionGuard a cj:Guard ;
+    rdfs:label "array-projection"@en ;
+    rdfs:comment "内联数组 flat / concat 投影：接收者是数组字面量；flat 的 depth 是 0.. 的整数常量，concat 实参都是纯字面量（无 spread）；数组空洞按 own-property 语义保留（flat 移除、concat 保留）；flat / concat 未被成员写 / 原型改写（含别名 / defineProperty / Reflect.set / 通配；Symbol 键原型写按通配拒绝）；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/array-projection.js" ;
+    cj:guardCode "array-projection" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:resolveArrayProjectionsPass a cj:TransformPass ;
+    rdfs:label "resolveArrayProjections"@en ;
+    rdfs:comment "内联数组字面量 flat / concat 的终点原始值投影；结果数组整体暴露、动态 / spread 实参、原型 / 成员写与非原始终点保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/array-projection.js" ;
+    cj:hasGuard cj:arrayProjectionGuard .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;

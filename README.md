@@ -133,6 +133,7 @@ transformSync(code, {
 | 纯数值内建 | `Math.max(1,2)`、`parseInt("10",10)`、`Number("5")` 等常量调用 → 字面量 | 开 |
 | 对象端点投影 | `Object.keys/values/entries(<纯字面量对象>)` 的终点索引 / `length` → 字面量 | 开 |
 | 字符串 split 投影 | `"a,b,c".split(",")` 的终点索引 / `length` → 字面量 | 开 |
+| 内联数组投影 | `[..].flat()` / `[..].concat(..)` 的终点索引 / `length` → 字面量 | 开 |
 | 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原 | 开 |
 | 语法糖 | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/` | 开 |
 | 语句还原 | `&&` / `\|\|` / 三元表达式语句 → `if` 分支 | 开 |
