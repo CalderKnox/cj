@@ -729,6 +729,47 @@ export function generateNumericBuiltinCase({ seed, index }) {
   };
 }
 
+/**
+ * `Object.keys/values/entries` 终点原始值 case：Tier 2（仅差分真值）。
+ *
+ * original 直接输出已知结果；obfuscated 对内联纯字面量对象做键/值/条目
+ * 投影。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const OBJECT_GLOBAL_VARIANTS = Object.freeze([
+  { code: "Object.keys({a:1,b:2}).length", value: 2 },
+  { code: "Object.keys({a:1,b:2})[0]", value: "a" },
+  { code: "Object.values({a:1,b:2})[1]", value: 2 },
+  { code: "Object.entries({a:1})[0][0]", value: "a" },
+  { code: "Object.entries({a:1})[0][1]", value: 1 },
+  { code: 'Object.keys({2:"x",1:"y"})[0]', value: "1" },
+]);
+
+export function generateObjectGlobalCase({ seed, index }) {
+  const variant = OBJECT_GLOBAL_VARIANTS[index % OBJECT_GLOBAL_VARIANTS.length];
+  const original = `console.log(${JSON.stringify(variant.value)});`;
+  const obfuscated = `console.log(${variant.code});`;
+  const config = {
+    kind: "object-global",
+    tier: "tested",
+    seed,
+    index,
+    call: variant.code,
+    value: variant.value,
+    obfuscations: ["object-global-projection"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `object-global-${seed}-${index}`,
+    kind: "object-global",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

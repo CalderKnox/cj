@@ -19,6 +19,7 @@ import {
   generateNativeSourceCase,
   generateNestedTableCase,
   generateNumericBuiltinCase,
+  generateObjectGlobalCase,
   generateSliceTableCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
@@ -49,6 +50,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   arrayMethodTableCanonicalExactRate: 1,
   jsonLiteralCanonicalExactRate: 1,
   numericBuiltinCanonicalExactRate: 1,
+  objectGlobalCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -70,6 +72,7 @@ export async function runBenchmark(options = {}) {
   const includeArrayMethodTable = options.includeArrayMethodTable ?? false;
   const includeJsonLiteral = options.includeJsonLiteral ?? false;
   const includeNumericBuiltin = options.includeNumericBuiltin ?? false;
+  const includeObjectGlobal = options.includeObjectGlobal ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -180,6 +183,18 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeObjectGlobal) {
+    const objectGlobalCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < objectGlobalCount; index++) {
+      cases.push(
+        await evaluateObjectGlobalCase(
+          generateObjectGlobalCase({ seed, index })
+        )
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -201,6 +216,7 @@ export async function runBenchmark(options = {}) {
         includeArrayMethodTable,
         includeJsonLiteral,
         includeNumericBuiltin,
+        includeObjectGlobal,
         bound,
         maxRounds,
         thresholds,
@@ -466,6 +482,14 @@ async function evaluateNumericBuiltinCase(testCase) {
   );
 }
 
+async function evaluateObjectGlobalCase(testCase) {
+  return evaluateRestoreProgramCase(
+    testCase,
+    "object-global",
+    "object-global-projection"
+  );
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -545,6 +569,9 @@ function summarize(cases, thresholds) {
   const numericBuiltinCases = cases.filter(
     (entry) => entry.kind === "numeric-builtin"
   );
+  const objectGlobalCases = cases.filter(
+    (entry) => entry.kind === "object-global"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -573,6 +600,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const numericBuiltinCanonicalExact = numericBuiltinCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const objectGlobalCanonicalExact = objectGlobalCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -616,6 +646,10 @@ function summarize(cases, thresholds) {
     numericBuiltinCanonicalExact,
     numericBuiltinCases.length
   );
+  const objectGlobalRate = rate(
+    objectGlobalCanonicalExact,
+    objectGlobalCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -631,6 +665,7 @@ function summarize(cases, thresholds) {
     arrayMethodTableCases: arrayMethodTableCases.length,
     jsonLiteralCases: jsonLiteralCases.length,
     numericBuiltinCases: numericBuiltinCases.length,
+    objectGlobalCases: objectGlobalCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -651,6 +686,8 @@ function summarize(cases, thresholds) {
     jsonLiteralCanonicalExactRate: jsonLiteralRate,
     numericBuiltinCanonicalExact,
     numericBuiltinCanonicalExactRate: numericBuiltinRate,
+    objectGlobalCanonicalExact,
+    objectGlobalCanonicalExactRate: objectGlobalRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -696,6 +733,10 @@ function summarize(cases, thresholds) {
         numericBuiltinCanonicalExact,
         numericBuiltinCases.length
       ),
+      objectGlobalCanonicalExact: wilsonInterval(
+        objectGlobalCanonicalExact,
+        objectGlobalCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -721,7 +762,9 @@ function summarize(cases, thresholds) {
       (jsonLiteralCases.length === 0 ||
         jsonLiteralRate >= thresholds.jsonLiteralCanonicalExactRate) &&
       (numericBuiltinCases.length === 0 ||
-        numericBuiltinRate >= thresholds.numericBuiltinCanonicalExactRate)
+        numericBuiltinRate >= thresholds.numericBuiltinCanonicalExactRate) &&
+      (objectGlobalCases.length === 0 ||
+        objectGlobalRate >= thresholds.objectGlobalCanonicalExactRate)
         ? "pass"
         : "open",
   };
