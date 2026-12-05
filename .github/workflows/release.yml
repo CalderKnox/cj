@@ -35,7 +35,7 @@ jobs:
     environment: release
     steps:
       - name: Checkout the tagged commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@main
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0

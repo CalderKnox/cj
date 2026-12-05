@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@main
         with:
           persist-credentials: false
 
@@ -92,7 +92,7 @@ jobs:
             name: 验收
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@main
         with:
           persist-credentials: false
 
