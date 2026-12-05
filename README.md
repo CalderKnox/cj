@@ -137,6 +137,7 @@ transformSync(code, {
 | 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原 | 开 |
 | 语法糖 | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/` | 开 |
 | 语句还原 | `&&` / `\|\|` / 三元表达式语句 → `if` 分支 | 开 |
+| 逗号提升 | `return` / `if` / `throw` / `var` 中两元素逗号表达式的前一元素 → 独立语句（仅 lint 安全表达式；单语句体 / 完成值 / directive 位置保持原样） | 开 |
 | 声明合并 | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移） | 开 |
 | 声明单一化 | 多声明符 / 链式赋值 → 单一声明 / 单一赋值 | 开 |
 | 函数内联 | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果 | 开 |
@@ -364,6 +365,23 @@ a(), b && c(), d();  → a(); if (b) c(); d();
 引用），改为 ES2019 的 `catch {...}`。catch 绑定创建本身没有可观察副作用；
 解构参数、直接 `eval` / `with`，以及 catch 体内同名 `var` / function 声明
 （sloppy 模式的 Annex B 初始化会把值写入外层同名绑定）都保持原样。删除后同时消除 `no-unused-vars` 诊断，改善最严格 lint 结果。
+
+### 5.2 逗号表达式提升
+
+`return` / `if` / `throw` / 单声明符 `var`/`let` 初始值里的**两元素**逗号
+表达式，在值被丢弃、求值顺序不变的位置把前一元素提升为独立语句：
+
+```js
+return (a(), b);      →  a(); return b;
+if ((a(), b)) ...     →  a(); if (b) ...
+var x = (a(), b);     →  a(); var x = b;
+```
+
+只处理两元素：`SequenceExpression` 是一个 AST 节点，拆成 n-1 条语句会让
+三元素以上的节点数增加。安全边界：目标必须在语句列表（label / 循环 / `if` 单语句体不拆）；必须在函数内部（脚本完成值可被宿主观察）；前一元素
+必须是 lint 安全语句表达式（调用 / 赋值 / update / new / await / yield / delete），否则 `x;` / ``tag`x`;`` 会新增 `no-unused-expressions` 诊断；
+不可达代码（无条件终止语句之后）与 directive prologue 位置的字符串保持
+原样；存在直接 `eval` / `with` 时整体跳过。
 
 ### 6. directive 保护
 

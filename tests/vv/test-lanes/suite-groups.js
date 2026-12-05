@@ -78,6 +78,7 @@ export const unitLane = createSuiteLane("test/unit", "单元测试", [
   "tests/object-globals.test.js",
   "tests/split-string.test.js",
   "tests/array-projections.test.js",
+  "tests/restore/sequence-split.test.js",
   "tests/table-factory.test.js",
 ]);
 

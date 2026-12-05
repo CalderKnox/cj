@@ -368,7 +368,8 @@ cj:transformerModule a cj:TransformerModule ;
     cj:implementsTransform cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:resolveLiteralTablesPass ,
         cj:inlineSimpleFunctionsPass , cj:restoreSwitchDispatchersPass ,
-        cj:protectDirectivesPass , cj:dropUnusedCatchBindingPass ;
+        cj:protectDirectivesPass , cj:dropUnusedCatchBindingPass ,
+        cj:splitSequencesPass ;
     cj:documentedIn cj:readmeDoc , cj:srcReadmeDoc .
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
@@ -568,10 +569,11 @@ cj:nativeSourceReadComponent a cj:Component ;
 
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
-    rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值、结构删除与未使用 catch 绑定删除。"@zh ;
+    rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值、结构删除、未使用 catch 绑定删除与两元素逗号表达式提升。"@zh ;
     cj:sourceFile "src/restore/transformer/statement/index.js" ;
     cj:hasComponent cj:protectDirectivesPass , cj:pureStatementsPass ,
-        cj:deadBranchesPass , cj:dropUnusedCatchBindingPass .
+        cj:deadBranchesPass , cj:dropUnusedCatchBindingPass ,
+        cj:splitSequencesPass .
 
 cj:declarationCategory a cj:Component ;
     rdfs:label "transformer/declaration"@en ;
@@ -848,6 +850,20 @@ cj:dropUnusedCatchBindingPass a cj:TransformPass ;
     cj:hasGuard cj:unusedCatchBindingGuard ;
     cj:hasEffectCategory cj:effectNone ;
     cj:refusesOn "used-binding, written-binding, destructured-parameter, catch-body-redeclaration, direct-eval, with-statement" .
+
+cj:sequenceHoistGuard a cj:Guard ;
+    rdfs:label "sequence-hoist-safety"@en ;
+    rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不是 directive 位置的字符串；程序存在直接 eval / with 时整体跳过。"@zh ;
+    cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
+    cj:guardCode "sequence-hoist-safety" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:splitSequencesPass a cj:TransformPass ;
+    rdfs:label "splitSequences"@en ;
+    rdfs:comment "把 return / if / throw / 单声明符初始化器中的两元素逗号表达式前导元素提升为独立语句；只做节点数不增加的两元素形态；在 normalizeSingleBindings 之后、directive 保护之前运行。"@zh ;
+    cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
+    cj:hasGuard cj:sequenceHoistGuard .
 
 cj:mergeDeclarationPass a cj:TransformPass ;
     rdfs:label "mergeDeclarationAndAssignment"@en ;
@@ -1582,7 +1598,7 @@ cj:rebuildLane a cj:ValidateLane ;
 
 cj:reconstructionLane a cj:ValidateLane ;
     rdfs:label "validate/reconstruction"@en ;
-    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string 与 array-projection（restoreProgram）十二个独立阈值。"@zh ;
+    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string、array-projection 与 sequence-split（restoreProgram）十三个独立阈值。"@zh ;
     cj:sourceFile "tests/vv/validate/reconstruction.js" ;
     cj:laneId "validate/reconstruction" ;
     cj:registeredIn "tests/vv/validate/index.js" .

@@ -15,6 +15,8 @@ export { dropUnusedCatchBinding } from "./drop-unused-catch-binding.js";
 
 export { parenthesizeConditions } from "./parenthesize-conditions.js";
 
+export { splitSequences } from "./split-sequences.js";
+
 export {
   getNextStatementSibling,
   isStatementListParent,

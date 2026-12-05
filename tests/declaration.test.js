@@ -106,7 +106,7 @@ describe("mergeDeclarationAndAssignment: var", () => {
 
     const output = transform(code);
     expect(output).toContain(
-      'var b = (log.push("b"), 2); var a = (log.push("a"), 3);'
+      'log.push("b"); var b = 2; log.push("a"); var a = 3;'
     );
   });
 

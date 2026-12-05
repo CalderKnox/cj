@@ -27,6 +27,7 @@ import {
   dropUnusedCatchBinding,
   parenthesizeConditions,
   protectDirectives,
+  splitSequences,
 } from "../restore/transformer/statement/index.js";
 import { transformSync } from "./babel.js";
 
@@ -97,6 +98,9 @@ export function buildPlugins(options = {}) {
     mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
     normalizeSingleBindings(),
     dropUnusedCatchBinding(),
+    // 在生成前把 `return/if/throw/var` 里的两元素逗号表达式提升为语句：
+    // 值被丢弃、求值顺序不变；单语句体 / 脚本完成值 / directive 位置保持原样。
+    splitSequences(),
     // 在生成前恢复 `if ((e = f()))` 的显式分组；不改变语义，仅避免产物
     // 因丢失额外括号而触发 no-cond-assign。
     parenthesizeConditions(),

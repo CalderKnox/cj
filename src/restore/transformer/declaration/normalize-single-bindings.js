@@ -11,6 +11,10 @@ import {
   isStringLiteralExpression,
   replaceStatementWithStatements,
 } from "../statement/index.js";
+import {
+  isAfterUnconditionalTerminator,
+  isLintSafeStatementExpression,
+} from "../statement/lint-safe.js";
 
 /**
  * 声明 / 赋值 / 初始化的单一化。
@@ -164,29 +168,6 @@ function isSplittableReturnSequence(returnPath) {
 
   return elements.every(
     (element) => !containsUnsupportedSequenceExpression(element)
-  );
-}
-
-/** 该表达式放在语句位置不会触发 `no-unused-expressions`。 */
-function isLintSafeStatementExpression(node) {
-  if (
-    t.isAssignmentExpression(node) ||
-    t.isUpdateExpression(node) ||
-    t.isCallExpression(node) ||
-    t.isNewExpression(node) ||
-    t.isAwaitExpression(node) ||
-    t.isYieldExpression(node)
-  ) {
-    return true;
-  }
-
-  if (t.isUnaryExpression(node) && node.operator === "delete") {
-    return true;
-  }
-
-  return (
-    t.isSequenceExpression(node) &&
-    node.expressions.every(isLintSafeStatementExpression)
   );
 }
 
@@ -365,49 +346,6 @@ function collapseRedeclaration(declPath) {
  * 诊断变成多条；clean 的差分类 lint 门禁按规则计数，会把这种增加误判为
  * “新引入诊断”并回退等价产物。因此保持不可达语句原样。
  */
-function isAfterUnconditionalTerminator(path) {
-  const parent = path.parentPath;
-
-  if (!parent) {
-    return false;
-  }
-
-  let list = null;
-
-  if (parent.isSwitchCase()) {
-    list = parent.node.consequent;
-  } else if (
-    parent.isProgram() ||
-    parent.isBlockStatement() ||
-    parent.isStaticBlock()
-  ) {
-    list = parent.node.body;
-  }
-
-  if (!Array.isArray(list)) {
-    return false;
-  }
-
-  const index = list.indexOf(path.node);
-
-  for (let i = index - 1; i >= 0; i--) {
-    const previous = list[i];
-
-    if (t.isEmptyStatement(previous)) {
-      continue;
-    }
-
-    return (
-      t.isReturnStatement(previous) ||
-      t.isThrowStatement(previous) ||
-      t.isBreakStatement(previous) ||
-      t.isContinueStatement(previous)
-    );
-  }
-
-  return false;
-}
-
 function canSplitDeclaration(declPath) {
   const { node } = declPath;
 
