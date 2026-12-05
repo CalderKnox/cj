@@ -119,34 +119,115 @@ transformSync(code, {
 
 ## 功能概览
 
-| 类别 | 能力 | 默认 |
+cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线：它不“猜测”语义，
+而是按编译器的五个层次识别并重建程序结构——声明（绑定从哪来）、表达式
+（值是什么）、语句（求值顺序与完成值）、数据与数据流（值能否被证明恒定）、
+控制结构与控制流（真实的分支、循环与状态转移）。除显式可选的启发式字符串解码与沙箱执行外，每一层只做静态可证明的
+改写，无法证明时保持原样；`rebuild` / `restore` / `clean` 再把“保持原样”升级为 fail-closed。
+
+**结论先行：**
+
+- 日常使用默认 `clean`：重建 → 封闭运行时等价 → lint，任一步失败都回退原输入；
+- 只要快、不要验证：`--deobfuscate`；
+- 只读审计、不执行也不改代码：`--analyze`；
+- 需要离线零执行：`--rebuild`；需要闭环境等价证明：`--restore`。
+
+### 能力地图（MECE）
+
+| 层次 | 回答的问题 | 主要能力 |
 | --- | --- | --- |
-| 表达式求值 | 算术 / 位运算 / 比较 / 逻辑 / 三元 / 逗号 / 模板字符串常量折叠 | 开 |
-| 局部常量传播 | 同作用域常量赋值 → 后续读取 / `length` / 纯字符串方法折叠 | 开 |
-| 混合分析折叠 | 唯一到达定义 + 抽象解释 + 符号可达性证明的读取 / 已知解码调用 | 去混淆路径开（`hybridFold: false`；rebuild/restore/clean 不启用） |
-| 右值折叠 | `x = <自包含右值>` → `x = 字面量`（保留赋值本身） | 开 |
-| 编码与转义 | 进制还原（`0x1F`→`31`）、字符串转义解码（`"\x41"`→`"A"`） | 开 |
-| 已知解码调用 | `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` | 开 |
-| 字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码 | 关（`--decode-strings`） |
-| 查表解析 | 字面量对象 / 数组 / 字符串的自身属性读取 | 开 |
-| JSON 字面量化 | 纯字面量 `JSON.stringify({..})` → 字符串字面量；`JSON.parse(<常量>)` 原始值 / 端点投影（全局 `JSON` 未遮蔽 / 改写） | 开 |
-| 纯数值内建 | `Math.max(1,2)`、`parseInt("10",10)`、`Number("5")` 等常量调用 → 字面量 | 开 |
-| 对象端点投影 | `Object.keys/values/entries(<纯字面量对象>)` 的终点索引 / `length` → 字面量 | 开 |
-| 字符串 split 投影 | `"a,b,c".split(",")` 的终点索引 / `length` → 字面量 | 开 |
-| 内联数组投影 | `[..].flat()` / `[..].concat(..)` 的终点索引 / `length` → 字面量 | 开 |
-| 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原 | 开 |
-| 语法糖 | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/` | 开 |
-| 语句还原 | `&&` / `\|\|` / 三元表达式语句 → `if` 分支 | 开 |
-| 逗号提升 | `return` / `if` / `throw` / `for` 初始化器 / `var` 初始化器中两元素逗号表达式的前一元素 → 独立语句（仅 lint 安全表达式；单语句体 / 完成值 / directive 位置保持原样） | 开 |
-| 声明合并 | `var a; a = 1;` → `var a = 1;`（含跨分支 / 循环下移） | 开 |
-| 声明单一化 | 多声明符 / 链式赋值 → 单一声明 / 单一赋值 | 开 |
-| 函数内联 | 单 return 纯函数 + 常量实参 → 字面量 / 查表结果 | 开 |
-| 沙箱执行 | QuickJS 执行解码函数；混合分析解析变量实参 / 常量别名 / 常量池；打包顶层纯 helper 与只读字面量表；确定性前导重放；JSFuck 一类原生函数源码字符读取 | 关（`--sandbox`） |
-| 控制流还原 | switch 状态机 dispatcher → 顺序 / 条件语句（支配树结构化）；`sum(states)` 数组成员状态机展开 | 开 |
-| 输出形态 | 条件位置赋值恢复显式括号（`if ((e = f()))`），避免丢失分组语义 | 开 |
-| 无副作用重建 | 固定点 + 纯语句 / 死分支 / 死绑定删除 + 契约 / 幂等复核 | 关（`--rebuild`） |
-| 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选在闭环境重放等价后才接受 | 关（`--reduce`） |
-| 封闭还原 | quickjs 封闭运行时 + 固定 seed/时钟 + 重放差分 + fail-closed | 关（`--restore`） |
+| 声明 | 绑定在哪引入、何时初始化、是否仍被使用？ | 声明合并、声明 / 赋值单一化、未使用绑定删除 |
+| 表达式 | 这个表达式的值能否静态确定？ | 常量折叠、字面量与编码、查表、内建与投影、语法糖、右值折叠 |
+| 语句 | 哪些求值顺序、完成值与 directive 语义必须保留？ | 逗号提升、directive 保护、条件括号恢复、纯语句删除 |
+| 数据与数据流 | 值从定义到使用是否唯一、恒定、未逃逸？ | 局部常量传播、混合分析折叠、常量表、受限函数内联 |
+| 控制结构与控制流 | 真实的分支、循环与状态转移是什么？ | 表达式语句 → `if`、switch / `sum(states)` 展开、死分支折叠 |
+
+> 生效路径中，“默认开”表示快速路径与 `--rebuild` 基础 pass 均启用；“快速路径默认开”指去混淆快速路径（含 `--sandbox` / `--decode-strings` 与 `--clean --sandbox` 的预处理段）；“结构删除阶段”只存在于 `--rebuild` / `--restore` / `--clean`，其中 `--clean` 是默认命令。
+
+### 1. 声明
+
+声明层改变声明与赋值的**绑定形态**，但不改变求值顺序与初始化时机：`var` 绑定在进入函数时已经创建，因此可以把声明下移到赋值点；`let` / `const` 受 TDZ 约束，只做就地合并或拒绝。
+
+| 能力 | 做什么 | 生效路径 |
+| --- | --- | --- |
+| 声明合并 | `var a; a = 1;` → `var a = 1;`；支持跨分支 / 循环下移，带遮蔽、TDZ、`export` 与 `for` 头部守卫 | 默认开（`mergeDeclarationAndAssignment`） |
+| 声明 / 赋值 / 初始化单一化 | 多声明符 → 一声明一 declarator；重复 `var` 声明折叠为赋值；`a = 1, b = 2;` → 单语句单赋值；链式 `a = b = c = 1` 拆成顺序赋值（仅函数局部 Identifier 目标） | 默认开（`normalizeSingleBindings`） |
+| 未使用 catch 绑定删除 | 零引用、零写入的 `catch (e)` → `catch`；嵌套闭包捕获计为引用，Annex B 同名 `var` / function 保持原样 | 默认开（`dropUnusedCatchBinding`） |
+| 死绑定删除 | 函数局部零引用、零写入、初始化器无副作用的绑定 | `--rebuild` / `--restore` / `--clean` 的结构删除阶段 |
+
+### 2. 表达式
+
+表达式层处理**单个表达式内部**的值：字面量、常量运算、已知全局函数、
+字面量成员读取、内建调用与投影。求值对象限于自包含常量或可证明未被改写的
+只读数据，不执行用户代码（沙箱路径除外；`--decode-strings` 是启发式解码，可能误判）。
+
+| 能力 | 做什么 | 生效路径 |
+| --- | --- | --- |
+| 常量折叠 | 算术 / 位运算 / 比较 / 逻辑 / 三元 / 逗号 / 模板字符串；逻辑短路在左侧可判定时保留短路 | 默认开（`foldConstants`） |
+| 字面量与编码 | 进制还原（`0x1F` → `31`）、数字分隔符（`1_000` → `1000`）、字符串转义解码（`"\x41B"` → `"AB"`） | 默认开（`normalizeLiterals`） |
+| 已知解码调用 | 未遮蔽、未被静态改写的 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` / `String.fromCodePoint` | 默认开（`foldDecoderCalls`） |
+| 启发式字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 原始字符串解码，跳过模块说明符位置 | 关（`--decode-strings`） |
+| 自身属性查表 | 字面量对象 / 数组 / 字符串的自身数据属性与 `length`；拒绝原型属性、越界下标、getter、spread、`__proto__` | 默认开（`resolveMemberAccess`） |
+| JSON 字面量化 | `JSON.stringify(<纯字面量>)` → 字符串；`JSON.parse(<常量>)` → 原始值 / 端点投影（全局 `JSON` 未遮蔽 / 改写） | 默认开（`resolveJsonLiterals`） |
+| 纯数值内建 | `Math.max(1, 2)`、`parseInt("10", 10)`、`Number("5")` 等常量调用 → 字面量 | 默认开（`resolveNumericBuiltins`） |
+| 端点投影 | `Object.keys/values/entries`、字符串 `split`、数组 `flat` / `concat` 的终点索引与 `length` → 字面量 | 默认开（`resolveObjectGlobals` / `resolveSplitProjections` / `resolveArrayProjections`） |
+| 语法糖 | `obj["key"]` → `obj.key`（仅合法 ASCII 标识符）、静态模板 → 字符串、`RegExp("\\d+")` → `/\d+/` | 默认开（member access / `desugarRegExp`；静态模板由常量折叠处理） |
+| 右值折叠 | 右值整体值已知且副作用只写同一目标绑定 → 右值替换为字面量（保留赋值本身） | 默认开（`foldRightHandSides`） |
+| 沙箱解码 | 多语句解码函数在 QuickJS 中执行；解析变量实参 / 常量别名 / 常量池，支持确定性前导重放与 JSFuck 原生源码字符读取 | 关（`--sandbox`；同步 API 不可用） |
+
+### 3. 语句
+
+语句层处理**语句序列**：求值顺序、被丢弃的表达式值、脚本完成值与 directive prologue。这里不跨语句证明值，只做语法位置上的等价重排。
+
+| 能力 | 做什么 | 生效路径 |
+| --- | --- | --- |
+| 逗号表达式提升 | `return` / `if` / `throw` / `for` 初始化器 / 单声明符初始值中的两元素逗号表达式，把前一元素提升为独立语句；仅目标在函数内语句列表、前导元素为 lint 安全表达式，单语句体 / 完成值 / directive 位置 / 不可达代码之后 / 直接 `eval` / `with` 保持原样 | 默认开（`splitSequences`） |
+| directive 保护 | 禁止在 directive prologue 位置把表达式替换成字符串；带括号的 prologue 字符串改写为 `(0, "use strict")` | 默认开（`protectDirectives`，在基础 pass 列表中最后执行；rebuild 的结构删除阶段在其后追加） |
+| 条件赋值括号 | 在 `if` / `while` / `do-while` / `for` / 三元测试位置恢复 `(e = f())` 的显式分组，避免丢失分组语义 | 默认开（`parenthesizeConditions`） |
+| 纯语句删除 | 函数体内无副作用的表达式语句与空语句 | `--rebuild` / `--restore` / `--clean` 的结构删除阶段 |
+
+### 4. 数据与数据流
+
+数据流层回答“这个值从哪来、是否唯一、是否逃逸”。它把局部常量传播、
+唯一到达定义、抽象解释、符号可达性与引用逃逸分析组合起来，为跨语句 / 跨过程的改写提供证明；证明不成立时不改写。
+
+| 能力 | 做什么 | 生效路径 |
+| --- | --- | --- |
+| 局部常量传播 | 同作用域直线语句内的字面量绑定 → 后续读取、`.length`、字符串下标、白名单纯字符串方法 | 默认开（`foldLocalConstants`） |
+| 混合分析折叠 | 唯一到达定义 + 抽象解释 + 符号可达性共同证明的常量读取与已知解码调用 | 快速路径默认开（`foldHybridConstants`；`hybridFold: false` 可关；rebuild、restore 与不带 `--sandbox` 的 clean 不启用，`--clean --sandbox` 的预处理段会启用） |
+| 常量表与引用解析 | 未重赋值且所有引用均为成员读取的数组 / 对象常量表；写入、`delete`、逃逸、getter、函数值 / spread 保守跳过 | 默认开（`resolveLiteralTables`） |
+| 受限函数内联 | 单 `return` 纯函数 + 常量实参 → 字面量 / 查表结果；恒等与纯偏移 call-through、只读常量池方法调用 | 默认开（`inlineSimpleFunctions`） |
+
+这些证明由 `src/analysis` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。
+
+### 5. 控制结构与控制流
+
+控制流层从平坦化的状态机与短路表达式中恢复**显式分支、循环与顺序结构**。
+展开用支配树 / 后支配树证明可达性与汇合点，删除受效果分类约束。
+
+| 能力 | 做什么 | 生效路径 |
+| --- | --- | --- |
+| 表达式语句 → `if` | 值被丢弃的 `a && b()` / `a \|\| b()` / `c ? a() : b()` → 显式分支；保护脚本完成值、directive 与 `??` | 默认开（`convertExpressionsToIf`） |
+| switch dispatcher 还原 | `while (true) { switch (state) ... }` → 顺序 / 条件语句；前向支配树识别回边（循环）并拒绝，后支配树定位条件分支汇合点并驱动区域展开 | 默认开（`restoreSwitchDispatchers`） |
+| `sum(states)` 状态机 | 数字数组状态向量的 `sum(states)` 分派 → 具体向量模拟 + 符号分支展开 | 默认开（同一 dispatcher pass） |
+| 常量死分支折叠 | `if (false)` / `if (true)` 等常量分支；要求被删除的分支内无 `var` / function 提升，保留分支不得是裸 function / class 声明 | `--rebuild` / `--restore` / `--clean` 的结构删除阶段 |
+| 验证驱动结构折叠 | 无引用声明删除、函数体桩化、IIFE 解包 / 内联、尾部 `return` 降级、初始化器提升等候选 | 关（`--reduce`，仅 `--restore` / `--clean`） |
+
+### 跨层：只读分析与运行模式
+
+五类 pass 之上是**组合层**：同一组改写可以按不同验证强度运行，也可以只分析
+不改写。`--analyze` 与 `--rebuild` 从不执行输入；`--restore` / `--clean` 才使用 `src/engine` 的封闭运行时。
+
+| 能力 | 做什么 | 默认 |
+| --- | --- | --- |
+| 只读程序分析 | CFG、效果分类、引用、数据流、抽象解释、符号执行、调用图、污点与动态证据交叉验证；输出 MECE JSON 报告，不执行、不改 AST | 关（`--analyze`） |
+| 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
+| 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
+| 一站式清洁 | restore 强制 `strict` + `replays >= 2` + 差分 oxlint 门禁 | **默认**（`--clean`） |
+| 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选与原始输入在闭环境重放等价后才接受 | 关（`--reduce`，仅 `--restore` / `--clean`） |
+
+**流水线顺序**固定为：表达式 / 字面量归一化 → 右值折叠与已知解码 → 查表、
+内建与投影 → 语法糖 → 函数内联 → 表达式语句转 `if` →（可选）字符串解码 → 常量表还原 → dispatcher 还原 →（可选）沙箱解码 → 局部常量传播 →（可选）混合分析折叠 → 声明合并与单一化 → 未使用 catch 绑定删除 → 逗号提升 → 条件括号 → directive 保护（基础 pass 列表最后；rebuild 的结构删除阶段在其后追加）。前段先制造常量键，后段再做结构与声明重建。
 
 ## 各 pass 的安全边界
 
