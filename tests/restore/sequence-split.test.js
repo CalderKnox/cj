@@ -40,6 +40,20 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     expectSameBehavior(input, output, "let-initializer");
   });
 
+  it("splits a for-init sequence", () => {
+    const input = "function f(a) { for ((g(a), a); false;) {} }";
+
+    expect(squeeze(deobfuscate(input))).toBe(
+      "function f(a) { g(a); for (a; false;) {} }"
+    );
+  });
+
+  it("does not split a labeled for-init", () => {
+    const input = "function f() { L: for ((g(), 0); false;) {} }";
+
+    expectSameBehavior(input, deobfuscate(input), "labeled-for");
+  });
+
   it("splits a throw argument", () => {
     const input =
       "function f() { throw (g(), 3); } var out; try { f(); } catch (e) { out = e; } out;";

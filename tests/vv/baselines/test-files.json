@@ -84,7 +84,7 @@
     "tests/restore/property.test.js": 6,
     "tests/restore/reduction.test.js": 78,
     "tests/restore/restore.test.js": 15,
-    "tests/restore/sequence-split.test.js": 11,
+    "tests/restore/sequence-split.test.js": 13,
     "tests/right-value-folding.test.js": 13,
     "tests/sandbox.test.js": 39,
     "tests/semantics-random.test.js": 2,

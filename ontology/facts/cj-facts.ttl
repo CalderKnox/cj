@@ -853,7 +853,7 @@ cj:dropUnusedCatchBindingPass a cj:TransformPass ;
 
 cj:sequenceHoistGuard a cj:Guard ;
     rdfs:label "sequence-hoist-safety"@en ;
-    rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不是 directive 位置的字符串；程序存在直接 eval / with 时整体跳过。"@zh ;
+    rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不是 directive 位置的字符串；for 只处理初始化器，不处理每次迭代执行的 update；程序存在直接 eval / with 时整体跳过。"@zh ;
     cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
     cj:guardCode "sequence-hoist-safety" ;
     cj:documentedIn cj:readmeDoc ;
@@ -861,7 +861,7 @@ cj:sequenceHoistGuard a cj:Guard ;
 
 cj:splitSequencesPass a cj:TransformPass ;
     rdfs:label "splitSequences"@en ;
-    rdfs:comment "把 return / if / throw / 单声明符初始化器中的两元素逗号表达式前导元素提升为独立语句；只做节点数不增加的两元素形态；在 normalizeSingleBindings 之后、directive 保护之前运行。"@zh ;
+    rdfs:comment "把 return / if / throw / for 初始化器 / 单声明符初始化器中的两元素逗号表达式前导元素提升为独立语句；只做节点数不增加的两元素形态；在 normalizeSingleBindings 之后、directive 保护之前运行。"@zh ;
     cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
     cj:hasGuard cj:sequenceHoistGuard .
 

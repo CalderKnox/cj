@@ -16,6 +16,7 @@ import { isStatementListParent } from "./statement.js";
  *     return (a(), b);        →  a(); return b;
  *     if ((a(), b)) ...       →  a(); if (b) ...
  *     throw (a(), b);         →  a(); throw b;
+ *     for ((a(), b); t; u)    →  a(); for (b; t; u)
  *     var x = (a(), b);       →  a(); var x = b;
  *
  * 为什么只做两元素：`SequenceExpression` 是一个 AST 节点，拆成 n-1 条
@@ -104,6 +105,12 @@ function hoistTarget(path) {
 
   if (parent.isIfStatement()) {
     return parent.node.test === path.node ? parent : null;
+  }
+
+  // `for ((a(), b); test; update)` 的初始化器只求值一次，且紧挨 for 语句；
+  // 把前导元素提到 for 之前保持同一求值位置。update 每次迭代都执行，不能拆。
+  if (parent.isForStatement()) {
+    return parent.node.init === path.node ? parent : null;
   }
 
   if (parent.isVariableDeclarator()) {
