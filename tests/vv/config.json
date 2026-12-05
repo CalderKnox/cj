@@ -175,11 +175,15 @@
     "tier": "proven",
     "includeCff": true,
     "includeNativeSource": true,
+    "includeAliasTable": true,
+    "includeFactoryTable": true,
     "bound": 1048576,
     "canonicalExactRate": 0.95,
     "oraclePassRate": 1,
     "certificatePassRate": 1,
-    "nativeSourceCanonicalExactRate": 1
+    "nativeSourceCanonicalExactRate": 1,
+    "aliasTableCanonicalExactRate": 1,
+    "factoryTableCanonicalExactRate": 1
   },
   "evaluate": {
     "thresholds": {

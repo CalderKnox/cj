@@ -170,11 +170,15 @@ export const DEFAULT_CONFIG = {
     tier: "proven",
     includeCff: true,
     includeNativeSource: true,
+    includeAliasTable: true,
+    includeFactoryTable: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
     certificatePassRate: 1,
     nativeSourceCanonicalExactRate: 1,
+    aliasTableCanonicalExactRate: 1,
+    factoryTableCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -291,11 +295,15 @@ const ALLOWED = {
     "tier",
     "includeCff",
     "includeNativeSource",
+    "includeAliasTable",
+    "includeFactoryTable",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
     "certificatePassRate",
     "nativeSourceCanonicalExactRate",
+    "aliasTableCanonicalExactRate",
+    "factoryTableCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -646,6 +654,14 @@ export function validateConfig(config) {
     config.reconstruction.includeNativeSource,
     "reconstruction.includeNativeSource"
   );
+  assertBoolean(
+    config.reconstruction.includeAliasTable,
+    "reconstruction.includeAliasTable"
+  );
+  assertBoolean(
+    config.reconstruction.includeFactoryTable,
+    "reconstruction.includeFactoryTable"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -653,6 +669,8 @@ export function validateConfig(config) {
     "oraclePassRate",
     "certificatePassRate",
     "nativeSourceCanonicalExactRate",
+    "aliasTableCanonicalExactRate",
+    "factoryTableCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }

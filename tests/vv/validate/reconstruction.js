@@ -30,6 +30,8 @@ export const reconstructionLane = {
         tier: settings.tier ?? "proven",
         includeCff: settings.includeCff ?? true,
         includeNativeSource: settings.includeNativeSource ?? true,
+        includeAliasTable: settings.includeAliasTable ?? true,
+        includeFactoryTable: settings.includeFactoryTable ?? true,
         bound: settings.bound ?? 1_048_576,
         thresholds: {
           canonicalExactRate: settings.canonicalExactRate ?? 0.95,
@@ -37,6 +39,10 @@ export const reconstructionLane = {
           certificatePassRate: settings.certificatePassRate ?? 1,
           nativeSourceCanonicalExactRate:
             settings.nativeSourceCanonicalExactRate ?? 1,
+          aliasTableCanonicalExactRate:
+            settings.aliasTableCanonicalExactRate ?? 1,
+          factoryTableCanonicalExactRate:
+            settings.factoryTableCanonicalExactRate ?? 1,
         },
         context: proof.context,
       });
