@@ -1,0 +1,79 @@
+name: Setup environment
+description: >-
+  Install pnpm, Node.js, dependencies and the pinned open-ontologies binary that the V&V `check/ontology` lane requires. Every workflow in this repository uses this action so the toolchain has exactly one definition.
+
+inputs:
+  node-version:
+    description: Node.js version to install.
+    required: false
+    default: "26"
+  pnpm-version:
+    description: pnpm version to install.
+    required: false
+    default: "12"
+  frozen-lockfile:
+    description: Fail when pnpm-lock.yaml would change ("true" or "false").
+    required: false
+    default: "true"
+  install-open-ontologies:
+    description: Install the pinned open-ontologies binary ("true" or "false").
+    required: false
+    default: "true"
+
+outputs:
+  node-version:
+    description: The Node.js version that was installed.
+    value: ${{ steps.node.outputs.node-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: ${{ inputs.pnpm-version }}
+        run_install: false
+
+    - name: Install Node.js
+      id: node
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        FROZEN_LOCKFILE: ${{ inputs.frozen-lockfile }}
+      run: |
+        set -euo pipefail
+        if [ "${FROZEN_LOCKFILE}" = "true" ]; then
+          pnpm install --frozen-lockfile
+        else
+          pnpm install
+        fi
+
+    # `check/ontology` fails closed when the tool is missing, so CI must provide
+    # the exact binary the ontology gate was verified against. The checksum is
+    # part of the V&V contract: change it only together with the version.
+    - name: Install open-ontologies
+      if: ${{ inputs.install-open-ontologies == 'true' }}
+      shell: bash
+      env:
+        VERSION: v2.1.0
+        ASSET: open-ontologies-x86_64-unknown-linux-gnu
+        SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
+      run: |
+        set -euo pipefail
+        if [ "$(uname -s)" != "Linux" ]; then
+          echo "::error::open-ontologies ${VERSION} is pinned for Linux x86_64; run V&V on ubuntu-latest."
+          exit 1
+        fi
+        curl -fsSL \
+          "https://github.com/fabio-rovai/open-ontologies/releases/download/${VERSION}/${ASSET}" \
+          -o "${RUNNER_TEMP}/open-ontologies"
+        echo "${SHA256}  ${RUNNER_TEMP}/open-ontologies" | sha256sum -c -
+        chmod +x "${RUNNER_TEMP}/open-ontologies"
+        sudo mv "${RUNNER_TEMP}/open-ontologies" /usr/local/bin/open-ontologies
+        open-ontologies --help >/dev/null

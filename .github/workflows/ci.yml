@@ -1,160 +1,24 @@
 name: CI
 
+# Thin caller: all logic lives in reusable-ci.yml so local, scheduled and
+# manual runs cannot drift from pull-request verification.
+
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # The six V&V stages share a cumulative SHA-256 evidence chain, so they must
-  # run in one process. This job produces the evidence consumed by the gates.
-  vv:
-    name: V&V · 检查 → 测试 → 验证 → 评估 → 确认 → 验收
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # `check/ontology` fails closed when the tool is missing, so CI must
-      # provide the exact binary the ontology gate was verified against.
-      - name: Install open-ontologies
-        env:
-          VERSION: v2.1.0
-          ASSET: open-ontologies-x86_64-unknown-linux-gnu
-          SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
-        run: |
-          set -euo pipefail
-          curl -fsSL "https://github.com/fabio-rovai/open-ontologies/releases/download/${VERSION}/${ASSET}" -o "${RUNNER_TEMP}/open-ontologies"
-          echo "${SHA256}  ${RUNNER_TEMP}/open-ontologies" | sha256sum -c -
-          chmod +x "${RUNNER_TEMP}/open-ontologies"
-          sudo mv "${RUNNER_TEMP}/open-ontologies" /usr/local/bin/open-ontologies
-          open-ontologies --help >/dev/null
-
-      - name: Run six-stage V&V
-        run: pnpm run vv
-
-      - name: Upload V&V evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-          if-no-files-found: warn
-          retention-days: 14
-
-  # Six independent gates: each fails when its stage artifact did not pass.
-  check:
-    name: 检查 (detect)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs detect
-
-  test:
-    name: 测试 (test)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs test
-
-  verify:
-    name: 验证 (verify)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs verify
-
-  evaluate:
-    name: 评估 (evaluate)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs evaluate
-
-  confirm:
-    name: 确认 (confirm)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs confirm
-
-  accept:
-    name: 验收 (accept)
-    needs: vv
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: vv-evidence
-          path: .vv/reports
-      - run: node .github/scripts/assert-stage.mjs accept
+  ci:
+    name: CI
+    uses: ./.github/workflows/reusable-ci.yml

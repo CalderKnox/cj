@@ -1,0 +1,111 @@
+name: Reusable CI
+
+# The six V&V stages share a cumulative SHA-256 evidence chain, so they must run
+# in one process. This workflow runs `pnpm vv` once and then turns each stage
+# artifact into its own required check via .github/scripts/assert-stage.mjs.
+#
+# Callers: ci.yml (push / pull_request), and any future scheduled or manual run.
+# Do not duplicate this logic in another workflow; add a caller instead.
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version.
+        type: string
+        required: false
+        default: "26"
+      pnpm-version:
+        description: pnpm version.
+        type: string
+        required: false
+        default: "12"
+      install-open-ontologies:
+        description: Install the pinned open-ontologies binary for check/ontology.
+        type: boolean
+        required: false
+        default: true
+      evidence-retention-days:
+        description: Retention for the uploaded V&V evidence artifact.
+        type: number
+        required: false
+        default: 14
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  vv:
+    name: V&V · 检查 → 测试 → 验证 → 评估 → 确认 → 验收
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+        with:
+          node-version: ${{ inputs.node-version }}
+          pnpm-version: ${{ inputs.pnpm-version }}
+          install-open-ontologies: ${{ inputs.install-open-ontologies }}
+
+      - name: Run six-stage V&V
+        run: pnpm run vv
+
+      - name: Upload V&V evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vv-evidence
+          path: .vv/reports
+          if-no-files-found: warn
+          retention-days: ${{ inputs.evidence-retention-days }}
+
+  # Six independent gates: each fails when its stage artifact did not pass.
+  # A matrix keeps the names and commands in one place, while each cell is still
+  # a separate check that branch protection can require.
+  gate:
+    name: ${{ matrix.name }} (${{ matrix.stage }})
+    needs: vv
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: detect
+            name: 检查
+          - stage: test
+            name: 测试
+          - stage: verify
+            name: 验证
+          - stage: evaluate
+            name: 评估
+          - stage: confirm
+            name: 确认
+          - stage: accept
+            name: 验收
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Download V&V evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: vv-evidence
+          path: .vv/reports
+
+      - name: Assert ${{ matrix.stage }} stage
+        run: node .github/scripts/assert-stage.mjs ${{ matrix.stage }}
