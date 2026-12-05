@@ -173,6 +173,7 @@ export const DEFAULT_CONFIG = {
     includeAliasTable: true,
     includeFactoryTable: true,
     includeNestedTable: true,
+    includeSliceTable: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -181,6 +182,7 @@ export const DEFAULT_CONFIG = {
     aliasTableCanonicalExactRate: 1,
     factoryTableCanonicalExactRate: 1,
     nestedTableCanonicalExactRate: 1,
+    sliceTableCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -300,6 +302,7 @@ const ALLOWED = {
     "includeAliasTable",
     "includeFactoryTable",
     "includeNestedTable",
+    "includeSliceTable",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -308,6 +311,7 @@ const ALLOWED = {
     "aliasTableCanonicalExactRate",
     "factoryTableCanonicalExactRate",
     "nestedTableCanonicalExactRate",
+    "sliceTableCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -670,6 +674,10 @@ export function validateConfig(config) {
     config.reconstruction.includeNestedTable,
     "reconstruction.includeNestedTable"
   );
+  assertBoolean(
+    config.reconstruction.includeSliceTable,
+    "reconstruction.includeSliceTable"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -680,6 +688,7 @@ export function validateConfig(config) {
     "aliasTableCanonicalExactRate",
     "factoryTableCanonicalExactRate",
     "nestedTableCanonicalExactRate",
+    "sliceTableCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }
