@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`8bc5aa8`，共 **289** 次提交、**64** 次推送/同步到远端 `origin/main`；`8bc5aa8` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`d027c74`，共 **293** 次提交、**67** 次推送/同步到远端 `origin/main`；`d027c74` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..8bc5aa8` 为 288）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..d027c74` 为 292）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 63 commits（Push #35–#64：`4922c8e`..`8bc5aa8`）
+## [2026-12-05] — 67 commits（Push #35–#67：`4922c8e`..`d027c74`）
 
 ### 新增（Added）
 
@@ -42,6 +42,7 @@ _无未发布改动。_
 - 默认路径新增 `"<字符串字面量>".split(<常量分隔符>, <常量 limit>)` 的终点原始值投影：结果数组继续索引 / 读 `length` 且终点为原始值；`String.prototype.split` 原型改写与任何 `split` 成员写（含 `Object.getPrototypeOf(..).split` 别名）整体拒绝（`00d7610`）。
 - 默认路径新增内联数组 `[..].flat(<整数 depth>)` / `[..].concat(<纯字面量>)` 的终点原始值投影：结果数组继续索引 / 读 `length` 且终点为原始值；数组空洞按 own-property 语义保留（flat 移除、concat 保留）；`flat` / `concat` 原型写与任何同名成员写（含 `Symbol.isConcatSpreadable` 通配）整体拒绝（`0f084eb`）。
 - 新增 `splitSequences` pass：把 `return` / `if` / `throw` / 单声明符初始化器中的两元素逗号表达式前导元素提升为独立语句（值被丢弃、求值顺序不变、AST 节点数不增加）；单语句体、脚本完成值、directive 位置、无条件终止语句之后以及存在直接 `eval` / `with` 时保持原样；同时提取共享 `statement/lint-safe.js`（`isLintSafeStatementExpression` / `isAfterUnconditionalTerminator`）（`01fad43`）。
+- `splitSequences` 泛化到 `for` 初始化器：`for ((a(), b); t; u)` → `a(); for (b; t; u)`，沿用同一 lint-safe / 函数内 / 语句列表 / 不可达代码守卫；每次迭代执行的 `for` update 与 label 位置保持原样（`c759b09`）。
 
 ### 变更（Changed）
 
@@ -62,8 +63,9 @@ _无未发布改动。_
 - 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）、json-literal（`bb0815f`，含 stringify + parse）、numeric-builtin（`a4edc12`）、object-global（`fa89da5`）、split-string（`20dcfa2`）与 array-projection（`1bae503`）十二个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）、json-literal（`e1bc44c`）、numeric-builtin（`31084a4`）、object-global（`357f5b8`）、split-string（`1d3341b`）与 array-projection（`0c95cb7`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`, `2d93ed9`）。
 - 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）、JSON 字面量化（10，`d2d83cd`）、纯数值内建（7，`cd2011b`）、对象端点投影（7，`17118dd`）、字符串 split（6，`00d7610`）与内联数组投影（5，`0f084eb`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
 - 验收：clean-archive `pnpm vv` run `2026-12-05T06-20-10-736Z` **ACCEPTED**（检测 **13/13**、测试 **1872/1872**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **23.532ms**、本体 SHACL conforms / ASK 全 true（`0c95cb7`）。
-- 新增 `sequence-split` 重建语料族（generator / benchmark / CLI）与 V&V 独立阈值（`c75b2fb`）；新增 13 项 `tests/restore/sequence-split.test.js`，登记逐文件基线 / unit lane，更新 `tests/declaration.test.js` 期望（`01fad43`）；升级 CHANGELOG（`dc25570`, `8bc5aa8`）。
+- 新增 `sequence-split` 重建语料族（generator / benchmark / CLI）与 V&V 独立阈值（`c75b2fb`）；新增 11 项 `tests/restore/sequence-split.test.js`（for 初始化器扩展后 13 项，`c759b09`），登记逐文件基线 / unit lane，更新 `tests/declaration.test.js` 期望（`01fad43`）；`sequence-split` 语料新增第 4 个 `for` 初始化器变体并将 benchmark count 提到 20 以覆盖全部变体（`d027c74`）；升级 CHANGELOG（`dc25570`, `8bc5aa8`, `eb5adf9`）。
 - 验收：`pnpm vv` run `2026-12-05T09-53-46-202Z` **ACCEPTED**（检测 **13/13**、测试 **1885/1885**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **16/16**）、p95 **22.346ms**；scoreboard residue 1406→1376、compactBytesReduction 0.02464→0.02474、nodeReduction 0.03199→0.03202（`c75b2fb`）。
+- 验收：`pnpm vv` run `2026-12-05T10-17-40-444Z` **ACCEPTED**（检测 **13/13**、测试 **1887/1887**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **16/16**）、p95 **21.518ms**（`d027c74`）。
 
 ## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
@@ -200,10 +202,13 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 64 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 67 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 67 | 2026-12-05 18:19:34 | `d027c74` | `de9fca8..d027c74`（2） | `splitSequences` 支持 `for` 初始化器；sequence-split 语料第 4 个变体 |
+| 66 | 2026-12-05 18:15:35 | `de9fca8` | `eb5adf9..de9fca8`（1） | 空提交重触发 V&V（test stage 偶发失败） |
+| 65 | 2026-12-05 18:07:25 | `eb5adf9` | `8bc5aa8..eb5adf9`（1） | 升级 CHANGELOG.md 至 8bc5aa8（Push #64 历史） |
 | 64 | 2026-12-05 17:58:09 | `8bc5aa8` | `c75b2fb..8bc5aa8`（1） | 升级 CHANGELOG.md 至 c75b2fb（sequence-split 历史） |
 | 63 | 2026-12-05 17:57:30 | `c75b2fb` | `dc25570..c75b2fb`（2） | `splitSequences` 逗号提升 pass、sequence-split 重建测量与 V&V 第 13 个独立阈值 |
 | 62 | 2026-12-05 17:34:27 | `dc25570` | `2d93ed9..dc25570`（1） | 升级 CHANGELOG.md 至 2d93ed9（Push #61 历史） |
