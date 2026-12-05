@@ -479,6 +479,53 @@ export function generateFactoryTableCase({ seed, index }) {
   };
 }
 
+/**
+ * 嵌套字面量表链 case：Tier 2（仅差分真值）。
+ *
+ * 两侧保留同一张嵌套表；original 直接输出已知字面量，obfuscated 读取
+ * 静态成员链。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const NESTED_TABLE_KEYS = Object.freeze(["a", "b", "c"]);
+const NESTED_TABLE_SUBKEYS = Object.freeze(["x", "y", "z"]);
+const NESTED_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
+
+export function generateNestedTableCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const key = pick(random, NESTED_TABLE_KEYS);
+  const subkey = pick(random, NESTED_TABLE_SUBKEYS);
+  const value = pick(random, NESTED_TABLE_VALUES);
+  const table = `{ ${key}: { ${subkey}: ${JSON.stringify(value)} } }`;
+  const original = `(function () {
+  const T = ${table};
+  console.log(${JSON.stringify(value)});
+})()`;
+  const obfuscated = `(function () {
+  const T = ${table};
+  console.log(T.${key}.${subkey});
+})()`;
+  const config = {
+    kind: "nested-table",
+    tier: "tested",
+    seed,
+    index,
+    key,
+    subkey,
+    value,
+    obfuscations: ["nested-table-chain"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `nested-table-${seed}-${index}`,
+    kind: "nested-table",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

@@ -21,6 +21,7 @@ Options:
   --native-source Include JSFuck-style native-source character cases
   --alias-table   Include constant-alias literal-table read cases
   --factory-table Include factory-returned literal-table read cases
+  --nested-table  Include nested literal-table chain cases
   --bound <n>     Integer bound for translation validation (default: 1048576)
   --json          Print machine-readable JSON
   --out <file>    Write JSON report to <file>
@@ -70,6 +71,7 @@ function parseArgs(argv) {
     includeNativeSource: false,
     includeAliasTable: false,
     includeFactoryTable: false,
+    includeNestedTable: false,
     bound: 1_048_576,
     json: false,
     out: null,
@@ -112,6 +114,11 @@ function parseArgs(argv) {
 
       case "--factory-table": {
         options.includeFactoryTable = true;
+        break;
+      }
+
+      case "--nested-table": {
+        options.includeNestedTable = true;
         break;
       }
 
@@ -197,12 +204,13 @@ function renderTable(report) {
 
   const { summary } = report;
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
     `alias-table canonical ${(summary.aliasTableCanonicalExactRate * 100).toFixed(1)}% (${summary.aliasTableCanonicalExact}/${summary.aliasTableCases})`,
     `factory-table canonical ${(summary.factoryTableCanonicalExactRate * 100).toFixed(1)}% (${summary.factoryTableCanonicalExact}/${summary.factoryTableCases})`,
+    `nested-table canonical ${(summary.nestedTableCanonicalExactRate * 100).toFixed(1)}% (${summary.nestedTableCanonicalExact}/${summary.nestedTableCases})`,
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,

@@ -15,6 +15,7 @@ import {
   generateAliasTableCase,
   generateFactoryTableCase,
   generateNativeSourceCase,
+  generateNestedTableCase,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
 
@@ -39,6 +40,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   nativeSourceCanonicalExactRate: 1,
   aliasTableCanonicalExactRate: 1,
   factoryTableCanonicalExactRate: 1,
+  nestedTableCanonicalExactRate: 1,
 });
 
 export async function runBenchmark(options = {}) {
@@ -55,6 +57,7 @@ export async function runBenchmark(options = {}) {
   const includeNativeSource = options.includeNativeSource ?? false;
   const includeAliasTable = options.includeAliasTable ?? false;
   const includeFactoryTable = options.includeFactoryTable ?? false;
+  const includeNestedTable = options.includeNestedTable ?? false;
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
@@ -111,6 +114,16 @@ export async function runBenchmark(options = {}) {
     }
   }
 
+  if (includeNestedTable) {
+    const nestedTableCount = Math.max(1, Math.floor(count / 5));
+
+    for (let index = 0; index < nestedTableCount; index++) {
+      cases.push(
+        await evaluateNestedTableCase(generateNestedTableCase({ seed, index }))
+      );
+    }
+  }
+
   const summary = summarize(cases, thresholds);
 
   return {
@@ -127,6 +140,7 @@ export async function runBenchmark(options = {}) {
         includeNativeSource,
         includeAliasTable,
         includeFactoryTable,
+        includeNestedTable,
         bound,
         maxRounds,
         thresholds,
@@ -360,6 +374,10 @@ async function evaluateFactoryTableCase(testCase) {
   );
 }
 
+async function evaluateNestedTableCase(testCase) {
+  return evaluateRestoreProgramCase(testCase, "nested-table", "nested-chain");
+}
+
 async function evaluateRestoreProgramCase(testCase, kind, variant) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
@@ -426,6 +444,9 @@ function summarize(cases, thresholds) {
   const factoryTableCases = cases.filter(
     (entry) => entry.kind === "factory-table"
   );
+  const nestedTableCases = cases.filter(
+    (entry) => entry.kind === "nested-table"
+  );
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
   ).length;
@@ -439,6 +460,9 @@ function summarize(cases, thresholds) {
     (entry) => entry.programCanonicalExact
   ).length;
   const factoryTableCanonicalExact = factoryTableCases.filter(
+    (entry) => entry.programCanonicalExact
+  ).length;
+  const nestedTableCanonicalExact = nestedTableCases.filter(
     (entry) => entry.programCanonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
@@ -465,6 +489,10 @@ function summarize(cases, thresholds) {
     factoryTableCanonicalExact,
     factoryTableCases.length
   );
+  const nestedTableRate = rate(
+    nestedTableCanonicalExact,
+    nestedTableCases.length
+  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -475,6 +503,7 @@ function summarize(cases, thresholds) {
     nativeSourceCases: nativeSourceCases.length,
     aliasTableCases: aliasTableCases.length,
     factoryTableCases: factoryTableCases.length,
+    nestedTableCases: nestedTableCases.length,
     canonicalExact,
     canonicalExactRate: canonicalRate,
     programCanonicalExact,
@@ -485,6 +514,8 @@ function summarize(cases, thresholds) {
     aliasTableCanonicalExactRate: aliasTableRate,
     factoryTableCanonicalExact,
     factoryTableCanonicalExactRate: factoryTableRate,
+    nestedTableCanonicalExact,
+    nestedTableCanonicalExactRate: nestedTableRate,
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
@@ -510,6 +541,10 @@ function summarize(cases, thresholds) {
         factoryTableCanonicalExact,
         factoryTableCases.length
       ),
+      nestedTableCanonicalExact: wilsonInterval(
+        nestedTableCanonicalExact,
+        nestedTableCases.length
+      ),
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -524,7 +559,9 @@ function summarize(cases, thresholds) {
       (aliasTableCases.length === 0 ||
         aliasTableRate >= thresholds.aliasTableCanonicalExactRate) &&
       (factoryTableCases.length === 0 ||
-        factoryTableRate >= thresholds.factoryTableCanonicalExactRate)
+        factoryTableRate >= thresholds.factoryTableCanonicalExactRate) &&
+      (nestedTableCases.length === 0 ||
+        nestedTableRate >= thresholds.nestedTableCanonicalExactRate)
         ? "pass"
         : "open",
   };
