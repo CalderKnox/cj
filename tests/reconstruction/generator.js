@@ -879,6 +879,12 @@ const SEQUENCE_SPLIT_VARIANTS = Object.freeze([
     obfuscated:
       "function f(o) { if ((o.x = 1, o.x)) o.y = 2; } var o = {}; f(o); console.log(o.y);",
   },
+  {
+    original:
+      "function f() { var i; console.log(1); for (i = 0; i < 2; i++) console.log(i); } f();",
+    obfuscated:
+      "function f() { var i; for ((console.log(1), i = 0); i < 2; i++) console.log(i); } f();",
+  },
 ]);
 
 export function generateSequenceSplitCase({ seed, index }) {

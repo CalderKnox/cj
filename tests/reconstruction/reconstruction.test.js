@@ -760,7 +760,7 @@ describe("benchmark evidence", () => {
 
   it("recovers the canonical form for comma-sequence splits", async () => {
     const report = await runBenchmark({
-      count: 10,
+      count: 20,
       seed: 20_261_219,
       includeSequenceSplit: true,
       context: proof.context,
@@ -770,9 +770,12 @@ describe("benchmark evidence", () => {
     );
 
     expect(cases.length).toBeGreaterThan(0);
+    expect(cases.some((entry) => entry.obfuscated.includes("for (("))).toBe(
+      true
+    );
 
     for (const entry of cases) {
-      expect(entry.obfuscated).toContain("(console.log");
+      expect(entry.obfuscated).toMatch(/\((?:console\.log\(|o\.x = 1,)/);
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
       expect(entry.programEvidence.canonicalStatus).toBe("verified");
       expect(entry.programEvidence.reconstructedStatus).toBe("verified");
