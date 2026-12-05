@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`22241db`，共 **298** 次提交、**70** 次推送/同步到远端 `origin/main`；`22241db` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`02bd6ff`，共 **300** 次提交、**72** 次推送/同步到远端 `origin/main`；`02bd6ff` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..22241db` 为 297）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..02bd6ff` 为 299）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 72 commits（Push #35–#70：`4922c8e`..`22241db`）
+## [2026-12-05] — 74 commits（Push #35–#72：`4922c8e`..`02bd6ff`）
 
 ### 新增（Added）
 
@@ -65,6 +65,7 @@ _无未发布改动。_
 - 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）、JSON 字面量化（10，`d2d83cd`）、纯数值内建（7，`cd2011b`）、对象端点投影（7，`17118dd`）、字符串 split（6，`00d7610`）与内联数组投影（5，`0f084eb`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
 - 验收：clean-archive `pnpm vv` run `2026-12-05T06-20-10-736Z` **ACCEPTED**（检测 **13/13**、测试 **1872/1872**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **23.532ms**、本体 SHACL conforms / ASK 全 true（`0c95cb7`）。
 - 新增 `sequence-split` 重建语料族（generator / benchmark / CLI）与 V&V 独立阈值（`c75b2fb`）；新增 11 项 `tests/restore/sequence-split.test.js`（for 初始化器扩展后 13 项，`c759b09`），登记逐文件基线 / unit lane，更新 `tests/declaration.test.js` 期望（`01fad43`）；`sequence-split` 语料新增第 4 个 `for` 初始化器变体并将 benchmark count 提到 20 以覆盖全部变体（`d027c74`）；升级 CHANGELOG（`dc25570`, `8bc5aa8`, `eb5adf9`, `63e517d`）。
+- 升级 CHANGELOG（`f5a4876`）；放宽 mssdk 规范化集成测试超时（30s→60s，`02bd6ff`）。
 - 验收：`pnpm vv` run `2026-12-05T09-53-46-202Z` **ACCEPTED**（检测 **13/13**、测试 **1885/1885**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **16/16**）、p95 **22.346ms**；scoreboard residue 1406→1376、compactBytesReduction 0.02464→0.02474、nodeReduction 0.03199→0.03202（`c75b2fb`）。
 - 验收：`pnpm vv` run `2026-12-05T10-17-40-444Z` **ACCEPTED**（检测 **13/13**、测试 **1887/1887**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **16/16**）、p95 **21.518ms**（`d027c74`）。
 
@@ -203,10 +204,12 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 70 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 72 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 72 | 2026-12-05 23:47:35 | `02bd6ff` | `f5a4876..02bd6ff`（1） | 放宽 mssdk 规范化集成测试超时（30s→60s） |
+| 71 | 2026-12-05 23:38:19 | `f5a4876` | `22241db..f5a4876`（1） | 升级 CHANGELOG.md 至 22241db（Claude/MCP 配置清理历史） |
 | 70 | 2026-12-05 23:32:50 | `22241db` | `2bde9e6..22241db`（3） | 移除 `/goal` 命令、项目 MCP 服务器改为显式批准、`.mcp.json` 改用 pnpm `pnx` 与项目相对路径 |
 | 69 | 2026-12-05 18:28:18 | `2bde9e6` | `63e517d..2bde9e6`（1） | 空提交重触发 V&V（test stage 偶发失败，第 3 次尝试） |
 | 68 | 2026-12-05 18:20:06 | `63e517d` | `d027c74..63e517d`（1） | 升级 CHANGELOG.md 至 d027c74（for 初始化器序列提升历史） |
