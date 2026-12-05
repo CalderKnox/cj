@@ -1,73 +1,88 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`6101a88`，共 **192** 次提交、**28** 次推送/同步到远端 `origin/main`）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`b582d98`，共 **247** 次提交、**40** 次推送/同步到远端 `origin/main`）。
 
-> 说明：当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag；工作区中尚未提交与推送的本地改动不计入已推送历史（见 [Unreleased](#unreleased)）。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..b582d98` 为 246）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
-### 工作区改动（未提交 / 未推送，2026-12-05）
+_无未发布改动。_
 
-> 以下改动存在于工作区，尚未 commit 或 push；不计入上方已推送历史，也没有 commit hash。
+## [2026-12-05] — 21 commits（Push #35–#40：`4922c8e`..`b582d98`）
 
-#### 新增（Added）
+### 新增（Added）
 
-##### 程序分析机械升格
+#### 分析包升格与 CJIR / ProgramIR
 
-- 将 `src/restore/analysis/` 整体迁移到顶层 `src/analysis/`，测试目录同步迁移到 `tests/analysis/`；更新源码 import、`oxlint.config.ts`、文档、README 与本体 `sourceFile` / `modulePath` / `registeredIn`。公共导出、报告字段与 `analyzeProgram` golden 保持不变（机械升格专项 V&V ACCEPTED）。
+- 将 `src/restore/analysis/` 机械升格为顶层 `src/analysis/`（测试同步到 `tests/analysis/`），更新 import、lint、文档与本体引用；公共导出、报告字段与 `analyzeProgram` golden 保持不变（`a2c0c3c`）。
+- 新增 `buildProgramIR` / `js.call` / `ir-verify`：callgraph 消费共享 op 流，不再重建 binding table 或逐个重推调用身份；`ProgramIR` 一次构建 binding table / references / function index / ops（`c41d921`）。
+- 新增 `js.tagged_template` 第二个生产 op；tagged template 进入 references / callgraph / effects / taint，`eval` / `console` 效果强化为 `meta` / `env`；`taintPolicyOf` 成为 sanitizer / source / sink 的唯一 owner（`c41d921`）。
+- 新增 12 个稳定 `ir/*` 诊断码与 `verifyOps`；非法 op 并入 `limitations` 并置 `complete=false`（`c41d921`）。
 
-##### CJIR：MLIR 形状的程序分析 IR
+#### V&V 证据、语料下限与 ontology lane
 
-- 新增 `buildCallOps` / `buildProgramIR` / `ir-verify`：`js.call` 成为第一个生产 op，callgraph 从 op 读取 `resolution` / `targets` / `effects`，不再逐调用重推身份。
-- 新增 12 个稳定 `ir/*` 结构诊断码与 `verifyOps`；callgraph 在 build 时校验并把诊断并入 `limitations`、置 `complete=false`，非法 op 不静默丢弃。
-- `ProgramIR` 一次构建 binding table / references / function index / ops，`analyzeProgram` 与 `buildCallGraph` 共用同一上下文；删除 callgraph 的重复 table/references/ops 构建与死 `functionIdByNode`。
-- 新增 `js.tagged_template` 第二个生产 op：`references` 记录 tagged templates，callgraph 将其作为 unresolved call site 消费；``eval`...` `` / ``console.log`...` `` 的 effects 强化为 `meta` / `env`。
-- 新增 `taintPolicyOf` 作为 sanitizer / source / sink 匹配的唯一 owner；`countCalls` 改用共享 `references`，删除二次 `extractReferences`；taint 的 `isFunctionNode` / `isClassNode` 改用 `op-ast`。
+- V&V manifest 新增 tracked + untracked 内容哈希；`confirm` 的 `worktree-binding` 捕获同一 commit 下的未提交改写，并排除 `${CLAUDE_PROJECT_DIR}/` 与 `.open-ontologies/`（`ae03887`）。
+- `test.minTests` 200→1750；新增逐文件基线 `tests/vv/baselines/test-files.json`（82 文件）与 `test/analysis` lane（27 文件、至少 317 测试）（`d8f88f9`）。
+- 新增第 13 项 `check/ontology` lane（`validate` / `lint` / SHACL / 12 条 SPARQL 不变量，工具缺失即 fail-closed），CI 固定安装 `open-ontologies` v2.1.0（`59d3c17`）；本体事实新增 `cj:checkOntologyLane`，check laneCount 12→13、test laneCount 11→12，INV-6 / 8 / 9 / 13 同步（`33e6cfb`）。
 
-#### 变更（Changed）
+#### 控制流、native-source、只读字面量表与 CLI
 
-- `effect-model` 的 tagged-template 分支改为消费共享 `taggedTemplateEffects`；`eval` / `console` tagged template 由原来的 `call` 强化为 `call + meta` / `call + env`。
-- `cfg.js` / `dataflow-support.js` / `abstract-interpretation.js` 的 `FUNCTION_TYPES` / `CLASS_TYPES` 本地副本去重，统一使用 `op-ast.js` 的 `isFunctionNode` / `isClassNode`。
-- 本体新增 `cj:jsCallOp` / `cj:jsTaggedTemplateOp` / `cj:jsCallVerifier` / `cj:analysisIrComponent` / `cj:analysisIrVerifyComponent`；INV-8/9 infrastructure 计数更新为 9，INV-13 改为恰好 2 个生产 op。
+- switch 分发器支持还原单入口自然循环；无出口环、多入口环与循环体内再分支仍保守拒绝（`417d8ee`）。
+- 解码器沙箱新增 JSFuck 风格“原生函数源码字符读取”折叠；原型写 / 删除、动态代码与不可证明表达式整体拒绝（`96a35f9`）。
+- 只读字面量表支持常量别名链 `const U = T`：深度上限 8、环检测、每跳证明根表先于别名读取初始化、链上每个绑定参与全局成员写检查；非成员引用仅允许指向同一张表的常量别名。新增测试覆盖根表晚初始化、深度边界、环、链级全局写与逃逸（`e6ee1e5`）。
+- 只读字面量表支持纯无参本地工厂 `const T = make()`：工厂必须是常量绑定、先于调用初始化、恰好返回一个字面量数组 / 对象（含无块体箭头），且无参数 / async / generator；带参数、调用、局部变量、重赋值或表写入整体拒绝（`e6ee1e5`）。
+- CLI `restore` / `clean` 默认排空 10 分钟虚拟定时器窗口（`600000ms`），显式 `--timer-horizon` 可覆盖；`--analyze` 拒绝该选项，预算截断仍 fail-closed（`011ed2a`）。
 
-##### V&V 证据绑定
+### 变更（Changed）
 
-- V&V manifest 新增 `contentHash`：tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希；`git-binding` 只能发现 commit 变化，同一 commit 下的未提交改写现在由 `confirm` 的 `worktree-binding` 捕获，确认时重算不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/` 与 `.open-ontologies/` 明确排除，避免证据在运行中自行漂移。
+- callgraph 在反射 / 别名 / 对象逃逸 mutation 后将 `o.m()` 降级为 `unresolved`（`non-literal-object`），删除独立 `isReflectiveMutator` 特例（`cbeb4c9`）。
+- 保留交叉验证中的符号分支裁剪上下文（`f103a59`）。
+- 同步分析升格 / CJIR / V&V 文档（`2ce57f3`）；新增 Claude capability frontier 命令（`bd5beef`）；移除 Cut 0 goal 命令与 workplan 工件（`705181a`）。
 
-##### 测试语料下限
+### 修复（Fixed）
 
-- `test.minTests` 从 200 提到 **1750**（当前 1756）：此前删掉 1,500 个非分析测试仍能让 V&V 变绿；现在批量删测试会失败，任何下调都必须与配置改动一起评审。新增自测：真实配置的 `minTests ≥ 1700`，以及测试数低于下限时 `accept` 的 `test.green` 判失败。
-- 新增逐文件测试基线 `tests/vv/baselines/test-files.json`（82 个文件）：文件消失或单文件测试数下降即让测试阶段失败（`missing-test-file` / `test-file-budget`），补上标量下限挡不住的 1–2 个测试删除。
+- 反射 / 别名 / 逃逸对象 mutation 的错误 `method` 解析（`cbeb4c9`）。
+- 符号分支裁剪上下文丢失导致的 cross-validation 偏差（`f103a59`）。
+- 常量别名读取根表时的初始化顺序漏洞（`var U=T; var T={..}` 会把 `undefined` 读取折成表值），并为 `SwitchCase` 语句列表补齐顺序证明（`e6ee1e5`）。
 
-- 新增第 13 项 check lane `check/ontology`：合并 `ontology/schema`、`facts`、`shapes` 后运行 `open-ontologies` 的 `validate` / `lint` / SHACL 与全部 12 条 SPARQL 不变量；工具缺失、加载失败或删减不变量（下限 12）都让检测阶段 fail-closed。
-- CI 固定安装 `open-ontologies` `v2.1.0`（`open-ontologies-x86_64-unknown-linux-gnu`，SHA-256 校验）后再跑 `pnpm vv`。
-- 本体事实新增 `cj:checkOntologyLane`；`cj:checkLaneSet` laneCount 12→13；INV-6 的 check 计数 12→13；`AGENTS.md`、`README.md`、`docs/verification-validation.md` 与 `tests/vv/config.*` 同步。
+### 测试与文档（Tests & Docs）
 
-#### 修复（Fixed）
+- 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
+- 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）四个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）与 alias / factory（`b582d98`）独立阈值。
+- 新增别名 / 工厂单元测试（14 + 8）、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
+- 验收：clean-archive `pnpm vv` run `2026-12-05T02-08-47-376Z` **ACCEPTED**（检测 **13/13**、测试 **1807/1807**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **20.854ms**、本体 SHACL conforms / 12 ASK 全 true（`b582d98`）。
 
-- 关闭 `tagged-template-not-a-call-record` split：tagged template 现在是 callgraph 可见的 call site，并进入 `unresolvedCalls`。
-- 修复 tagged template 的 `eval` / host 调用效果漏报（`meta` / `env`）。
-- 修复 abstract 在 `Function(...)` / 间接 / 成员 / 可选 `eval` 下仍产出 `infeasible-branch` 的 unsound 结论：新增 `dynamic-code` limitation，抑制非字面量分支 finding，并保持 `complete=false`。
-- 修复 callgraph 在 `Object.assign` / `Object.defineProperty` / `Reflect.set` 或别名写入后仍把 `o.m()` 解析为 `method` 的问题：反射 / 别名 mutation 现在降级为 `unresolved`（`non-literal-object`）。
-- 关闭对象逃逸 mutation 漏洞：对象绑定一旦作为调用 / 构造实参、赋值右值、`return`、数组 / 对象容器或 spread 离开本地可证明范围，后续 `o.m()` 不再声称 `method`，降级为 `unresolved`（`non-literal-object`）。反射 mutator 的特例被通用逃逸规则吸收（删除独立 `isReflectiveMutator`）；`sample/` 语料只有 1 个解析（mssdk）从 `method` 变为 `unresolved`。
-- tagged template 作为 taint sink 仍未建模；现在出现 tagged template 时 taint 标记 `tagged-template-not-modeled` 并令 `complete=false`，不再静默返回 0 findings。
-- 传播 `complete`：`dynamicOnly > 0` 现在令 `dynamic.complete` 与顶层 `complete` 为 false；请求的分析层抛错/无结果时，per-layer `complete` 不再默认为 true。
+## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
-#### 测试与文档（Tests & Docs）
+### 新增（Added）
 
-- 新增 `tests/analysis/ir-op.test.js`（7）、`ir-verify.test.js`（14）、`ir.test.js`（4）、`tagged-template.test.js`（3）；`call-effect-golden.json` 更新 tagged eval/console 的强化效果；`loc-budget.test.js` 上限按批准预算更新到 15,529。
-- 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断（symbolic）、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（integration）；`docs/program-analysis.md` 补上 `maxCalls` 与各截断 limitation 码。
-- 新增 V&V 内容绑定测试（`tests/vv.test.js`）：工作树哈希确定性 / 编辑可见 / 非 git 目录降级 / `worktree-binding` 漂移即失败；以及 `check/ontology` 缺工具时失败关闭；`docs/verification-validation.md` 同步 manifest 字段、检查项与工具安装要求。
-- 新增 `docs/analysis-ir.md`；同步 `docs/program-analysis.md`、`docs/call-ops.md`、`src/analysis/README.md`、`AGENTS.md` 与 `ontology/README.md`。
-- 新增 `test/analysis` V&V lane：要求 27 个分析测试文件、至少 317 个测试；缺失或少于预算即失败。V&V config、lane 注册、本体 lane 计数（11→12）、AGENTS 与 verification-validation 文档同步。
-- 验收：全量 **1756/1756**、analysis **321/321**、`pnpm vv` run `2026-12-04T20-08-25-663Z` **ACCEPTED**（check **13/13**、test lanes **12/12**、逐文件基线 **82 文件 0 缺失 0 下降**、confirm **11/11**、evaluate **35/35**）、p95 **22.659ms**、holdout `12345` / sensitivity `777` PASS、本体 **2,647 triples / 12 ASK / SHACL 454 focus**、analysis LOC **15,521**。
+#### 封闭运行时验证的 reduction（verified reduction）
 
-#### 边界与残留（Unreleased notes）
+- 新增 IIFE AST 分析与重写辅助、封闭运行时验证的 reduction 引擎，并接入 `restore` / `clean` / `rebuild`；CLI 新增 `--reduce` 与 reduction 预算选项（`50bebca`, `48cc380`, `497b1d3`, `ee87eed`）。
+- `collectGlobalTaint` 暴露原型写入位置；reduction 候选若覆盖原型写入则静态拒绝（`b7e98a4`, `67260ad`）。
+- 新增 reduction 可观测性闭包：把调用边界、对象字面量方法与 accessor 读写纳入隐藏写入检查，并以 `replay-only-stub-reachability` / `unresolved-hidden-effect-edge` 披露限制（`bbd6306`）。
+- 修复可静态判定的隐藏效果边：调用别名、`new` / 可选调用 / tagged template、`__proto__` 赋值、update / compound-assignment setter、for-in/of、解构 / spread、`Object.assign` / `Reflect.set` / `Object.values` / `Object.entries` / `JSON.stringify`、descriptor accessor 等（`1c365fd`）。
 
-- IR-2（`verifyIR` + AnalysisManager / PassPipeline）判定为 **FRONTIER**：净正且无新不变量，未落地。
-- IR-4（native MLIR / SSA / regions / lowering / planner）为显式 **NO-GO**。
-- registry 延后（无按名查询消费者）；taint / abstract / symbolic 的 tagged-template 分支仍读 AST。
-- 当前 `main` 与 `origin/main` 均位于 `6101a88`（尚未打版本 Tag）。
+#### Cut 0：分析 call/effect 单一权威
+
+- 抽取共享 `eff` / `op-ast` / `op-symbol` / `call-shape` / `call-op` / `call-boundary` 模块，统一 call 解析、绑定表、内在调用效果与调用后失效边界；taint / symbolic / abstract 复用同一 call 形状与 callee 身份解析（`2bae0ee`, `e6210af`, `f8cfc98`, `bb8c9e5`, `bd9e842`, `3acf34e`, `9de956e`, `bb34f12`, `5689ef9`）。
+
+### 变更（Changed）
+
+- 将 direct-eval / `with` 判定收敛到 `dynamicScopeReason()`，并把 dead-binding 与直接函数体证明移入 `analysis/references.js`，避免结构 pass 与 verified reduction 漂移（`69043c7`）。
+- 同步 verified reduction 与 Cut 0 的规范 / 本体 / README / AGENTS 文档（`a91227e`, `8c0d681`, `2654091`, `4c928da`, `2a1300c`, `6b79ba2`, `4922c8e`）。
+
+### 修复（Fixed）
+
+- 关闭 verified reduction 的隐藏效果边（`1c365fd`）。
+
+### 测试与文档（Tests & Docs）
+
+- reduction 测试矩阵覆盖原型写拒绝、可观测性闭包与对抗性隐藏效果边（`497b1d3`, `67260ad`, `bbd6306`, `1c365fd`）。
+- 新增消费者一致性、位置预算与 `analyzeProgram` API 基线测试（`44d010e`, `10d504f`）。
+- 新增 CHANGELOG 基线（`f492766`）；记录 reduction 声音性账本与 Pareto 前沿（`d0e81dc`）。
+- 工具与依赖：新增周期性 goal 迭代命令（`9150bb4`）、CodeGraph Hook / 项目 MCP 配置（`d467fca`）、忽略带时间戳的本地 Claude 设置（`bb06ca2`）；Dependabot 升级 oxlint 1.95→1.96（#9）与 oxfmt 0.80→0.81（#10）（`2472857`, `6586ac4`）。
 
 ## [2026-12-03] — 102 commits（Push #4–#28：`54817f3`..`6101a88`）
 
@@ -173,7 +188,7 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 28 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 40 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
@@ -205,3 +220,15 @@
 | 3 | 2026-12-02 23:28:24 | `51d4682` | `8fd81d7..51d4682`（5） | 支配树菱形 switch 还原、代码验证语义本体（`ontology/`）与文档所有权整理 |
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
+| 29 | 2026-12-04 04:24:38 | `8c0d681` | `6101a88..8c0d681`（7） | 新增 CHANGELOG 基线、IIFE 重写辅助与闭环境 verified reduction 引擎，接入 restore/clean/rebuild、CLI `--reduce` 与本体/文档 |
+| 30 | 2026-12-04 04:56:08 | `4c928da` | `8c0d681..4c928da`（4） | 暴露原型写位置并静态拒绝覆盖原型写的 reduction 候选，更新本体与文档 |
+| 31 | 2026-12-04 13:06:05 | `6586ac4` | `4c928da..6586ac4`（2） | Dependabot：oxlint 1.95→1.96（#9）、oxfmt 0.80→0.81（#10）；pull 快进 |
+| 32 | 2026-12-04 13:13:14 | `d0e81dc` | `6586ac4..d0e81dc`（4） | 共享 dynamic-scope/dead-binding 判定、不可观测效果调用边界与 limitations、goal 迭代命令、reduction 声音性账本 |
+| 33 | 2026-12-04 13:29:15 | `bb06ca2` | `d0e81dc..bb06ca2`（2） | 关闭可静态判定的隐藏效果边，忽略带时间戳的本地 Claude 设置 |
+| 34 | 2026-12-04 23:33:15 | `4922c8e` | `bb06ca2..4922c8e`（15） | Cut 0 分析 call/effect 单一权威重构、消费者一致性/loc 预算/API 基线、本体与文档账本、CodeGraph Hook |
+| 35 | 2026-12-05 04:15:48 | `705181a` | `4922c8e..705181a`（9） | 分析包顶层升格、反射/别名/逃逸解析修复、ProgramIR/CJIR、V&V 工作树内容绑定 + 逐文件语料下限 + ontology lane、文档、移除 Cut 0 goal 工件 |
+| 36 | 2026-12-05 07:01:48 | `bd5beef` | `705181a..bd5beef`（4） | 符号分支裁剪上下文修复、switch 自然循环还原、控制流重建测量、capability frontier 命令；fetch 快进 |
+| 37 | 2026-12-05 07:11:41 | `96e87d4` | `bd5beef..96e87d4`（1） | 放宽 mssdk 幂等集成测试超时；fetch 快进 |
+| 38 | 2026-12-05 07:56:12 | `6a3c3ce` | `96e87d4..6a3c3ce`（3） | JSFuck 原生源码字符折叠、native-source 程序重建测量、V&V 门禁 |
+| 39 | 2026-12-05 08:40:30 | `011ed2a` | `6a3c3ce..011ed2a`（1） | CLI restore/clean 默认排空 10 分钟虚拟定时器窗口 |
+| 40 | 2026-12-05 10:10:31 | `b582d98` | `011ed2a..b582d98`（3） | 只读字面量表常量别名/工厂折叠、alias-table/factory-table 重建测量与 V&V 独立阈值 |
