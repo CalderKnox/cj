@@ -78,7 +78,7 @@ describe("JSON.stringify on literal data", () => {
       'Object.defineProperty(JSON,"stringify",{value:function(){return "x"}}); console.log(JSON.stringify({a:1}));',
       'Reflect.set(JSON,"stringify",function(){return "x"}); console.log(JSON.stringify({a:1}));',
       "console.log(JSON.stringify.call(JSON,{a:1}));",
-      'JSON.parse("{}"); console.log(JSON.stringify({a:1}));',
+      'const J=JSON; J.parse("{}"); console.log(JSON.stringify({a:1}));',
     ]) {
       expect(deobfuscate(source)).toContain("stringify");
     }
@@ -95,5 +95,47 @@ describe("JSON.stringify on literal data", () => {
     expect(deobfuscate("console.log(JSON.stringify(-1));")).toContain(
       'console.log("-1")'
     );
+  });
+});
+
+describe("JSON.parse literal projections", () => {
+  it("folds primitive roots and terminal reads", () => {
+    const cases = [
+      ['console.log(JSON.parse("{\\"a\\":1}").a);', "console.log(1)"],
+      ['console.log(JSON.parse("[1,2]").length);', "console.log(2)"],
+      ['console.log(JSON.parse("[1,2]")[1]);', "console.log(2)"],
+      ['console.log(JSON.parse("1"));', "console.log(1)"],
+      ['console.log(JSON.parse("\\"x\\""));', 'console.log("x")'],
+      ['console.log(JSON.parse("true"));', "console.log(true)"],
+      ['console.log(JSON.parse("null"));', "console.log(null)"],
+    ];
+
+    for (const [source, expected] of cases) {
+      expect(deobfuscate(source)).toContain(expected);
+    }
+  });
+
+  it("keeps the program behavior equivalent", async () => {
+    const source = 'console.log(JSON.parse("{\\"a\\":[1,2]}").a[1]);';
+    const output = deobfuscate(source);
+    const equivalence = await verifyEquivalence(source, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
+  });
+
+  it("refuses exposed objects/arrays, malformed JSON and dynamic input", () => {
+    for (const source of [
+      'console.log(JSON.parse("{\\"a\\":1}"));',
+      'console.log(JSON.parse("[1,2]"));',
+      'console.log(JSON.parse("{"));',
+      "function f(s){ console.log(JSON.parse(s).a); }",
+      'JSON.parse=function(){return {}}; console.log(JSON.parse("{}").a);',
+      'globalThis.JSON={parse(){return {}}}; console.log(JSON.parse("{}").a);',
+      'const J=JSON; J.parse=function(){return {}}; console.log(JSON.parse("{}").a);',
+    ]) {
+      expect(deobfuscate(source)).toContain("JSON.parse");
+    }
   });
 });

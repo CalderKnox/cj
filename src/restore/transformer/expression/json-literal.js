@@ -8,25 +8,30 @@ import {
   isUnshadowedGlobal,
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { evaluateConstant } from "./evaluator.js";
 import { literalDataToValue } from "./literal-data.js";
+import { isReadUse } from "./literal-lookup.js";
+import { toLiteralNode } from "./literal-node.js";
+import { collectResultChain, readStaticPath } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写 JSON 后影响折叠结果。 */
 const JSON_STRINGIFY = JSON.stringify;
+const JSON_PARSE = JSON.parse;
 const MAX_RESULT_LENGTH = 100_000;
+const MAX_INPUT_LENGTH = 100_000;
 
 /**
- * `JSON.stringify(<纯字面量数据>)` 投影。
+ * `JSON.stringify(<纯字面量数据>)` 与 `JSON.parse(<常量字符串>)` 投影。
  *
- * 只接受：
- * - 未遮蔽的全局 `JSON`，且 `JSON.stringify` 未被成员写改写；
- * - 程序中每个全局 `JSON` 引用都是直接 `JSON.stringify(<纯字面量>)` 调用
- *   （出现别名、`JSON.parse`、间接 `.call` 或任何写入都整体禁用）；
- * - 单个实参，且实参是纯字面量数据（对象 / 数组 / 原始值 / 一元常量），
- *   不含 getter / method / spread / 函数 / 调用 / 动态键；
- * - 原型链上没有 `toJSON` 改写（`JSON.stringify` 会调用继承的 `toJSON`）；
- * - 结果是非空字符串，长度有界。
+ * 共同安全闸门：
+ * - 未遮蔽的全局 `JSON`，且 `JSON` / `stringify` / `parse` 未被成员写改写；
+ * - 程序中每个全局 `JSON` 引用都是直接 `stringify(<纯字面量>)` 或
+ *   `parse(<常量字符串>)` 调用（别名、间接 `.call` 或任何写入都整体禁用）；
+ * - 原型链上没有 `toJSON` 改写（`JSON.stringify` 会调用继承的 `toJSON`）。
  *
- * 结果直接是字符串，没有对象身份问题；不处理 replacer / space 重载。
+ * `stringify` 只处理单实参纯字面量；结果直接是字符串，没有身份问题。
+ * `parse` 只处理常量字符串：原始值结果直接折叠；对象 / 数组结果必须继续
+ * 被静态索引 / 读 length，终点是原始值（结果对象身份可观测）。
  */
 export function resolveJsonLiterals() {
   let guard = null;
@@ -58,7 +63,9 @@ export function resolveJsonLiterals() {
             return;
           }
 
-          if (staticMethodName(calleePath.node) !== "stringify") {
+          const method = staticMethodName(calleePath.node);
+
+          if (method !== "stringify" && method !== "parse") {
             return;
           }
 
@@ -76,55 +83,128 @@ export function resolveJsonLiterals() {
             return;
           }
 
-          const args = callPath.node.arguments;
+          if (method === "stringify") {
+            handleStringify(callPath);
 
-          if (args.length !== 1 || t.isSpreadElement(args[0])) {
             return;
           }
 
-          const literal = literalDataToValue(args[0]);
-
-          if (!literal.ok) {
-            return;
-          }
-
-          let value;
-
-          try {
-            value = JSON_STRINGIFY(literal.value);
-          } catch {
-            return;
-          }
-
-          if (
-            typeof value !== "string" ||
-            value.length === 0 ||
-            value.length > MAX_RESULT_LENGTH
-          ) {
-            return;
-          }
-
-          const replacement = t.stringLiteral(value);
-
-          if (!canReplaceWithStringLiteral(callPath, replacement)) {
-            return;
-          }
-
-          callPath.replaceWith(replacement);
+          handleParse(callPath);
         },
       },
     },
   };
 }
 
+function handleStringify(callPath) {
+  const args = callPath.node.arguments;
+
+  if (args.length !== 1 || t.isSpreadElement(args[0])) {
+    return;
+  }
+
+  const literal = literalDataToValue(args[0]);
+
+  if (!literal.ok) {
+    return;
+  }
+
+  let value;
+
+  try {
+    value = JSON_STRINGIFY(literal.value);
+  } catch {
+    return;
+  }
+
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_RESULT_LENGTH
+  ) {
+    return;
+  }
+
+  const replacement = t.stringLiteral(value);
+
+  if (!canReplaceWithStringLiteral(callPath, replacement)) {
+    return;
+  }
+
+  callPath.replaceWith(replacement);
+}
+
+function handleParse(callPath) {
+  const args = callPath.node.arguments;
+
+  if (args.length !== 1 || t.isSpreadElement(args[0])) {
+    return;
+  }
+
+  const input = evaluateConstant(args[0]);
+
+  if (
+    !input.ok ||
+    typeof input.value !== "string" ||
+    input.value.length > MAX_INPUT_LENGTH
+  ) {
+    return;
+  }
+
+  let value;
+
+  try {
+    value = JSON_PARSE(input.value);
+  } catch {
+    return;
+  }
+
+  if (value === null || typeof value !== "object") {
+    const replacement = toLiteralNode(value);
+
+    if (!replacement || !canReplaceWithStringLiteral(callPath, replacement)) {
+      return;
+    }
+
+    callPath.replaceWith(replacement);
+    return;
+  }
+
+  // 解析出的对象 / 数组身份可观测：只有继续静态索引 / 读 length 到原始值
+  // 才折叠。
+  const chain = collectResultChain(callPath);
+
+  if (!chain || !isReadUse(chain.outermost)) {
+    return;
+  }
+
+  const resolved = readStaticPath(value, chain.keys);
+
+  if (!resolved.ok) {
+    return;
+  }
+
+  const replacement = toLiteralNode(resolved.value);
+
+  if (!replacement) {
+    return;
+  }
+
+  if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
+    return;
+  }
+
+  chain.outermost.replaceWith(replacement);
+}
+
 /**
  * 全 pass 的安全闸门。任何一条成立都禁用本 pass：
  * - 动态代码 / `with`；
- * - `JSON` 或 `stringify` 被写入（含别名、`delete`、`defineProperty`、
+ * - `JSON` / `stringify` / `parse` 被写入（含别名、`delete`、`defineProperty`、
  *   `Reflect.set` 与通配键）；
  * - 原型链上可能出现 `toJSON`（`JSON.stringify` 读取继承的 `toJSON`）；
- * - 程序中存在任何不是“直接 `JSON.stringify(<纯字面量>)`”的全局 JSON 引用
- *   （别名、`JSON.parse`、间接调用等）。
+ * - 程序中存在任何不是“直接 `stringify(<纯字面量>)` / `parse(<常量字符串>)`”
+ *   的全局 JSON 引用（别名、间接调用等）。
  */
 function isDisabled(programPath, taint, memberWrites) {
   return (
@@ -135,16 +215,17 @@ function isDisabled(programPath, taint, memberWrites) {
     taint.tainted.has("stringify") ||
     memberWrites.has("JSON") ||
     memberWrites.has("stringify") ||
+    memberWrites.has("parse") ||
     memberWrites.has("toJSON") ||
     memberWrites.has(GLOBAL_MEMBER_WILDCARD) ||
     taint.prototypeTainted.has("toJSON") ||
     taint.prototypeTainted.has(GLOBAL_MEMBER_WILDCARD) ||
-    !hasOnlyDirectStringifyReferences(programPath)
+    !hasOnlyDirectJsonLiteralReferences(programPath)
   );
 }
 
-/** 每个未遮蔽的全局 `JSON` 引用都必须是直接 `JSON.stringify(<纯字面量>)`。 */
-function hasOnlyDirectStringifyReferences(programPath) {
+/** 每个未遮蔽的全局 `JSON` 引用都必须是直接 stringify / parse 常量调用。 */
+function hasOnlyDirectJsonLiteralReferences(programPath) {
   let safe = true;
 
   programPath.traverse({
@@ -158,7 +239,7 @@ function hasOnlyDirectStringifyReferences(programPath) {
         return;
       }
 
-      if (!isDirectStringifyLiteralCall(referencePath)) {
+      if (!isDirectJsonLiteralCall(referencePath)) {
         safe = false;
       }
     },
@@ -167,7 +248,7 @@ function hasOnlyDirectStringifyReferences(programPath) {
   return safe;
 }
 
-function isDirectStringifyLiteralCall(referencePath) {
+function isDirectJsonLiteralCall(referencePath) {
   const memberPath = referencePath.parentPath;
 
   if (
@@ -177,7 +258,9 @@ function isDirectStringifyLiteralCall(referencePath) {
     return false;
   }
 
-  if (staticMethodName(memberPath.node) !== "stringify") {
+  const method = staticMethodName(memberPath.node);
+
+  if (method !== "stringify" && method !== "parse") {
     return false;
   }
 
@@ -196,7 +279,13 @@ function isDirectStringifyLiteralCall(referencePath) {
     return false;
   }
 
-  return literalDataToValue(args[0]).ok;
+  if (method === "stringify") {
+    return literalDataToValue(args[0]).ok;
+  }
+
+  const input = evaluateConstant(args[0]);
+
+  return input.ok && typeof input.value === "string";
 }
 
 function staticMethodName(node) {
@@ -210,11 +299,3 @@ function staticMethodName(node) {
 
   return null;
 }
-
-/**
- * 把纯字面量 AST 变成宿主值。失败返回 `{ ok: false }`。
- *
- * 数组空洞按 JSON 语义变成 `null`；对象只接受非计算键的数据属性；
- * `__proto__` 拒绝（非计算键会设置原型，语义不同）。计算键可能求值代码，
- * 因此整体拒绝；一元表达式只允许作用在原始字面量上。
- */

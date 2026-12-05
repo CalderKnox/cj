@@ -744,7 +744,7 @@ cj:resolveLiteralTablesPass a cj:TransformPass ;
 
 cj:jsonLiteralGuard a cj:Guard ;
     rdfs:label "json-literal-data"@en ;
-    rdfs:comment "JSON.stringify 纯字面量投影：全局 JSON 未被遮蔽，JSON.stringify 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量>) 调用（别名 / JSON.parse / 间接 .call 都整体禁用）；原型链无 toJSON 改写；单个实参且为纯字面量数据（对象 / 数组 / 原始值 / 一元常量），对象只用非计算键，无 getter / method / spread / 函数 / 调用；结果字符串长度有界。"@zh ;
+    rdfs:comment "JSON stringify / parse 投影：全局 JSON 未被遮蔽，JSON / stringify / parse 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量>) 或 JSON.parse(<常量字符串>) 调用（别名 / 间接 .call 都整体禁用）；原型链无 toJSON 改写；stringify 只接受纯字面量数据（对象 / 数组 / 原始值 / 一元常量，对象只用非计算键，无 getter / method / spread / 函数 / 调用）；parse 只接受常量字符串，对象 / 数组结果必须继续静态索引 / 读 length 到原始值；结果长度有界。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/json-literal.js" ;
     cj:guardCode "json-literal-data" ;
     cj:documentedIn cj:readmeDoc ;
@@ -752,7 +752,7 @@ cj:jsonLiteralGuard a cj:Guard ;
 
 cj:resolveJsonLiteralsPass a cj:TransformPass ;
     rdfs:label "resolveJsonLiterals"@en ;
-    rdfs:comment "JSON.stringify(<纯字面量数据>) → 字符串字面量；不处理 replacer / space 重载；全局 JSON 被遮蔽 / 改写、原型 toJSON 被改写、存在非直接 stringify 的 JSON 引用或实参非纯字面量时整体保持原样。"@zh ;
+    rdfs:comment "JSON.stringify(<纯字面量数据>) → 字符串字面量；JSON.parse(<常量字符串>) 的原始值直接折叠，对象 / 数组结果只在端点原始值读取时折叠；不处理 replacer / space 与 reviver；全局 JSON 被遮蔽 / 改写、原型 toJSON 被改写、存在非直接调用或实参非常量时整体保持原样。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/json-literal.js" ;
     cj:hasGuard cj:jsonLiteralGuard .
 

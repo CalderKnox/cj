@@ -50,7 +50,7 @@
     "tests/literal-tables-chain.test.js": 4,
     "tests/literal-tables-slice.test.js": 5,
     "tests/literal-tables-methods.test.js": 5,
-    "tests/json-literal.test.js": 7,
+    "tests/json-literal.test.js": 10,
     "tests/numeric-builtins.test.js": 7,
     "tests/object-globals.test.js": 7,
     "tests/split-string.test.js": 6,

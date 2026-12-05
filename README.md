@@ -129,7 +129,7 @@ transformSync(code, {
 | 已知解码调用 | `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` | 开 |
 | 字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码 | 关（`--decode-strings`） |
 | 查表解析 | 字面量对象 / 数组 / 字符串的自身属性读取 | 开 |
-| JSON 字面量化 | 纯字面量 `JSON.stringify({..})` → 字符串字面量（全局 `JSON` 未遮蔽 / 改写） | 开 |
+| JSON 字面量化 | 纯字面量 `JSON.stringify({..})` → 字符串字面量；`JSON.parse(<常量>)` 原始值 / 端点投影（全局 `JSON` 未遮蔽 / 改写） | 开 |
 | 纯数值内建 | `Math.max(1,2)`、`parseInt("10",10)`、`Number("5")` 等常量调用 → 字面量 | 开 |
 | 对象端点投影 | `Object.keys/values/entries(<纯字面量对象>)` 的终点索引 / `length` → 字面量 | 开 |
 | 字符串 split 投影 | `"a,b,c".split(",")` 的终点索引 / `length` → 字面量 | 开 |
