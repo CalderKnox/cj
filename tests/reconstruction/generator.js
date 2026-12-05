@@ -574,6 +574,75 @@ export function generateSliceTableCase({ seed, index }) {
   };
 }
 
+/**
+ * 只读数组方法投影 case：Tier 2（仅差分真值）。
+ *
+ * 两侧保留同一张原始常量数组；original 直接输出已知结果，obfuscated 读取
+ * `T.join(...)` / `T.at(...)` / `T.indexOf(...)` / `T.lastIndexOf(...)` /
+ * `T.includes(...)`。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
+ */
+const ARRAY_METHOD_VALUES = Object.freeze(["alpha", "beta", "alpha", "gamma"]);
+const ARRAY_METHOD_VARIANTS = Object.freeze([
+  { method: "join", args: '"-"', compute: (values) => values.join("-") },
+  { method: "join", args: "", compute: (values) => values.join(",") },
+  { method: "at", args: "1", compute: (values) => values[1] },
+  {
+    method: "indexOf",
+    args: '"alpha"',
+    compute: (values) => values.indexOf("alpha"),
+  },
+  {
+    method: "lastIndexOf",
+    args: '"alpha"',
+    compute: (values) => values.lastIndexOf("alpha"),
+  },
+  {
+    method: "includes",
+    args: '"missing"',
+    compute: (values) => values.includes("missing"),
+  },
+  {
+    method: "includes",
+    args: '"beta"',
+    compute: (values) => values.includes("beta"),
+  },
+]);
+
+export function generateArrayMethodCase({ seed, index }) {
+  const variant = ARRAY_METHOD_VARIANTS[index % ARRAY_METHOD_VARIANTS.length];
+  const expected = variant.compute([...ARRAY_METHOD_VALUES]);
+  const table = `[${ARRAY_METHOD_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
+  const original = `(function () {
+  const T = ${table};
+  console.log(${JSON.stringify(expected)});
+})()`;
+  const obfuscated = `(function () {
+  const T = ${table};
+  console.log(T.${variant.method}(${variant.args}));
+})()`;
+  const config = {
+    kind: "array-method-table",
+    tier: "tested",
+    seed,
+    index,
+    method: variant.method,
+    args: variant.args,
+    expected,
+    obfuscations: ["array-method-projection"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `array-method-table-${seed}-${index}`,
+    kind: "array-method-table",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";

@@ -100,6 +100,9 @@
   （`T.slice(a,b)[i]`）的程序级规范形恢复率。只折叠原始常量的数组元素、
   常量数字实参、终点为原始值的投影；`Array.prototype.slice` 被改写或
   结果数组整体暴露时不折。规范形由默认 `restoreProgram` 给出，单独计量。
+- `arrayMethodTableCanonicalExactRate`：字面量数组只读原语方法程序
+  （`T.join(..)` / `T.at(..)` / `T.indexOf(..)` / `T.lastIndexOf(..)` / `T.includes(..)`）的程序级规范形恢复率。原始常量元素、常量实参、原型
+  方法未被改写；结果直接是原始值。规范形由默认 `restoreProgram` 给出。
 
 ### 4.1 尚未完成的测量
 
@@ -122,6 +125,8 @@
   中间对象逃逸或写入时整表保守失效；只有程序级闭环境证据。
 - **字面量数组 slice 投影程序**：`slice-table` 语料覆盖 `T.slice(a,b)[i]` / `.length`；元素必须是原始常量，实参必须是常量数字，
   原型 `slice` 未被改写；只有程序级闭环境证据。
+- **字面量数组只读原语方法程序**：`array-method-table` 语料覆盖 `join` / `at` / `indexOf` / `lastIndexOf` / `includes`；原始常量元素、
+  常量实参、原型方法未改写；只有程序级闭环境证据。
 
 ## 5. 证明携带的重写
 
@@ -166,11 +171,12 @@ node tests/reconstruction/cli.js --count 10 --seed 7 --alias-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --factory-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --nested-table
 node tests/reconstruction/cli.js --count 10 --seed 7 --slice-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --json --out reconstruction.json
+node tests/reconstruction/cli.js --count 10 --seed 7 --array-method-table
+node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json --out reconstruction.json
 pnpm vitest run tests/reconstruction/reconstruction.test.js
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）。`status: "open"` 表示未达标，
+阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）。`status: "open"` 表示未达标，
 不是“部分正确”。
 
 ## 8. 明确不保证
@@ -187,6 +193,8 @@ pnpm vitest run tests/reconstruction/reconstruction.test.js
   静态链，对象身份与中间对象逃逸都不在声明内；
 - slice-table 只有程序级闭环境验证，没有 Z3 证书；元素必须是原始常量，
   原型 `slice` 改写与动态实参不在声明内；
+- array-method-table 只有程序级闭环境验证，没有 Z3 证书；原型方法改写、
+  对象元素与动态实参不在声明内；
 - 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。
