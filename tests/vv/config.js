@@ -177,6 +177,7 @@ export const DEFAULT_CONFIG = {
     includeArrayMethodTable: true,
     includeJsonLiteral: true,
     includeNumericBuiltin: true,
+    includeObjectGlobal: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -189,6 +190,7 @@ export const DEFAULT_CONFIG = {
     arrayMethodTableCanonicalExactRate: 1,
     jsonLiteralCanonicalExactRate: 1,
     numericBuiltinCanonicalExactRate: 1,
+    objectGlobalCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -312,6 +314,7 @@ const ALLOWED = {
     "includeArrayMethodTable",
     "includeJsonLiteral",
     "includeNumericBuiltin",
+    "includeObjectGlobal",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -324,6 +327,7 @@ const ALLOWED = {
     "arrayMethodTableCanonicalExactRate",
     "jsonLiteralCanonicalExactRate",
     "numericBuiltinCanonicalExactRate",
+    "objectGlobalCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -702,6 +706,10 @@ export function validateConfig(config) {
     config.reconstruction.includeNumericBuiltin,
     "reconstruction.includeNumericBuiltin"
   );
+  assertBoolean(
+    config.reconstruction.includeObjectGlobal,
+    "reconstruction.includeObjectGlobal"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -716,6 +724,7 @@ export function validateConfig(config) {
     "arrayMethodTableCanonicalExactRate",
     "jsonLiteralCanonicalExactRate",
     "numericBuiltinCanonicalExactRate",
+    "objectGlobalCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }

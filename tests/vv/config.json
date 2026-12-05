@@ -182,6 +182,7 @@
     "includeArrayMethodTable": true,
     "includeJsonLiteral": true,
     "includeNumericBuiltin": true,
+    "includeObjectGlobal": true,
     "bound": 1048576,
     "canonicalExactRate": 0.95,
     "oraclePassRate": 1,
@@ -193,7 +194,8 @@
     "sliceTableCanonicalExactRate": 1,
     "arrayMethodTableCanonicalExactRate": 1,
     "jsonLiteralCanonicalExactRate": 1,
-    "numericBuiltinCanonicalExactRate": 1
+    "numericBuiltinCanonicalExactRate": 1,
+    "objectGlobalCanonicalExactRate": 1
   },
   "evaluate": {
     "thresholds": {
