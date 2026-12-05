@@ -175,6 +175,7 @@ export const DEFAULT_CONFIG = {
     includeNestedTable: true,
     includeSliceTable: true,
     includeArrayMethodTable: true,
+    includeJsonLiteral: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -185,6 +186,7 @@ export const DEFAULT_CONFIG = {
     nestedTableCanonicalExactRate: 1,
     sliceTableCanonicalExactRate: 1,
     arrayMethodTableCanonicalExactRate: 1,
+    jsonLiteralCanonicalExactRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -306,6 +308,7 @@ const ALLOWED = {
     "includeNestedTable",
     "includeSliceTable",
     "includeArrayMethodTable",
+    "includeJsonLiteral",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -316,6 +319,7 @@ const ALLOWED = {
     "nestedTableCanonicalExactRate",
     "sliceTableCanonicalExactRate",
     "arrayMethodTableCanonicalExactRate",
+    "jsonLiteralCanonicalExactRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -686,6 +690,10 @@ export function validateConfig(config) {
     config.reconstruction.includeArrayMethodTable,
     "reconstruction.includeArrayMethodTable"
   );
+  assertBoolean(
+    config.reconstruction.includeJsonLiteral,
+    "reconstruction.includeJsonLiteral"
+  );
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -698,6 +706,7 @@ export function validateConfig(config) {
     "nestedTableCanonicalExactRate",
     "sliceTableCanonicalExactRate",
     "arrayMethodTableCanonicalExactRate",
+    "jsonLiteralCanonicalExactRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }
