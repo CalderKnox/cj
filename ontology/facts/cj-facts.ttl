@@ -528,7 +528,7 @@ cj:expressionCategory a cj:Component ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
-        cj:resolveObjectGlobalsPass .
+        cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -788,6 +788,25 @@ cj:literalDataComponent a cj:Component ;
     rdfs:label "expression/literal-data.js"@en ;
     rdfs:comment "纯字面量 AST → 宿主值的共享转换：原始值、数组、数据属性对象与一元常量；数组空洞可按 JSON（null）或 own-property 枚举（保留空洞）语义转换；拒绝 spread / getter / method / 动态键 / 调用 / 标识符；供 JSON 与 Object 投影 Pass 复用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/literal-data.js" .
+
+cj:projectionReadComponent a cj:Component ;
+    rdfs:label "expression/projection-read.js"@en ;
+    rdfs:comment "沿宿主值读取静态成员链，只返回原始终点；数组支持 length / 规范数字下标，对象要求自有属性；对象 / 数组 / 函数终点拒绝（身份可观测）。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/projection-read.js" .
+
+cj:splitProjectionGuard a cj:Guard ;
+    rdfs:label "split-projection"@en ;
+    rdfs:comment "String.prototype.split 投影：接收者是字符串字面量；0–2 个常量实参（分隔符 string / undefined，limit number）；String.prototype.split 未被原型改写（含别名 / defineProperty / Reflect.set / 通配），且任何 `split` 成员写（含 `Object.getPrototypeOf(..).split` 别名）整体拒绝；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/split-projection.js" ;
+    cj:guardCode "split-projection" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:resolveSplitProjectionsPass a cj:TransformPass ;
+    rdfs:label "resolveSplitProjections"@en ;
+    rdfs:comment "字符串字面量 split 的终点原始值投影；结果数组整体暴露、动态 / regex 实参、任何 `split` 成员写、原型改写与非原始终点保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/split-projection.js" ;
+    cj:hasGuard cj:splitProjectionGuard .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;

@@ -11,6 +11,7 @@ import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { literalDataToValue } from "./literal-data.js";
 import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
 import { toLiteralNode } from "./literal-node.js";
+import { readStaticPath, collectResultChain } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写后影响折叠结果。 */
 const OBJECT_METHODS = Object.freeze({
@@ -18,7 +19,6 @@ const OBJECT_METHODS = Object.freeze({
   values: Object.values,
   entries: Object.entries,
 });
-const HAS_OWN = Object.hasOwn;
 
 /**
  * `Object.keys/values/entries(<纯字面量对象>)` 的终点原始值投影。
@@ -87,7 +87,7 @@ export function resolveObjectGlobals() {
             return;
           }
 
-          const resolved = readPath(result, chain.keys);
+          const resolved = readStaticPath(result, chain.keys);
 
           if (!resolved.ok) {
             return;
@@ -214,89 +214,4 @@ function isReadPosition(memberPath) {
     (parent?.isForInStatement() || parent?.isForOfStatement()) &&
     parent.node.left === memberPath.node
   );
-}
-
-/** 结果数组后面的静态成员链；没有继续读取（数组整体暴露）时返回 null。 */
-function collectResultChain(callPath) {
-  let current = callPath;
-  let outermost = callPath;
-  const keys = [];
-
-  while (true) {
-    const parent = current.parentPath;
-
-    if (parent?.isMemberExpression() && parent.node.object === current.node) {
-      const key = getStaticPropertyKey(parent.node);
-
-      if (key == null) {
-        return null;
-      }
-
-      keys.push(key);
-      current = parent;
-      outermost = parent;
-      continue;
-    }
-
-    break;
-  }
-
-  return keys.length > 0 ? { outermost, keys } : null;
-}
-
-/** 沿结果值逐级读取；终点必须是原始值（对象 / 数组身份可观测）。 */
-function readPath(value, keys) {
-  let current = value;
-
-  for (const key of keys) {
-    if (current === null || current === undefined) {
-      return { ok: false };
-    }
-
-    if (Array.isArray(current)) {
-      if (key === "length") {
-        current = current.length;
-        continue;
-      }
-
-      const index = arrayIndex(key);
-
-      if (index == null || index >= current.length) {
-        return { ok: false };
-      }
-
-      current = current[index];
-      continue;
-    }
-
-    if (typeof current === "object") {
-      if (!HAS_OWN(current, key)) {
-        return { ok: false };
-      }
-
-      current = current[key];
-      continue;
-    }
-
-    return { ok: false };
-  }
-
-  if (
-    current !== null &&
-    (typeof current === "object" || typeof current === "function")
-  ) {
-    return { ok: false };
-  }
-
-  return { ok: true, value: current };
-}
-
-function arrayIndex(key) {
-  if (!/^(0|[1-9]\d*)$/.test(key)) {
-    return null;
-  }
-
-  const index = Number(key);
-
-  return Number.isSafeInteger(index) ? index : null;
 }
