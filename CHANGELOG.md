@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`3f0fda2`，共 **260** 次提交、**47** 次推送/同步到远端 `origin/main`；`3f0fda2` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`e1bc44c`，共 **264** 次提交、**49** 次推送/同步到远端 `origin/main`；`e1bc44c` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..3f0fda2` 为 259）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..e1bc44c` 为 263）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 34 commits（Push #35–#47：`4922c8e`..`3f0fda2`）
+## [2026-12-05] — 38 commits（Push #35–#49：`4922c8e`..`e1bc44c`）
 
 ### 新增（Added）
 
@@ -35,6 +35,7 @@ _无未发布改动。_
 - 只读字面量表支持嵌套静态成员链 `T.a.b` / `T[0][1]` → 原始值：只有整张表每个引用都是静态链、终点为原始值且中间对象从未暴露时才折叠；对象 / 数组终点、身份比较、逃逸、写入、动态键、getter、`__proto__` 与越界整体保守失效（`458f982`）。
 - 只读字面量表支持纯 `slice` 投影 `T.slice(a,b)[i]` / `.length` → 原始值：元素必须是原始常量（对象 / 数组元素 slice 后仍与源表共享引用）、实参必须是常量数字、终点必须是原始值；结果数组整体暴露（身份可观测）、`Array.prototype.slice` 被改写、动态实参或表写入整体保守拒绝（`431de0b`）。
 - 只读字面量表支持 `join` / `at` / `indexOf` / `lastIndexOf` / `includes` 投影到原始值：只用原始常量元素、常量实参与未被改写的对应原型方法；非白名单方法、间接 `.call`、动态实参与非数组表整体拒绝（`4ae4b60`）。
+- 默认路径新增 `JSON.stringify(<纯字面量数据>)` 投影：全局 `JSON` 未被遮蔽 / 改写，且程序中每个全局 `JSON` 引用都是直接 `stringify(<纯字面量>)` 调用；原型 `toJSON` 改写、计算键、一元非字面量实参与 replacer / space 重载整体拒绝（`f741023`）。
 
 ### 变更（Changed）
 
@@ -52,9 +53,9 @@ _无未发布改动。_
 
 - 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
 - 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
-- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）七个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）与 array-method-table（`3f0fda2`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
-- 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）与只读数组方法（5，`4ae4b60`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
-- 验收：clean-archive `pnpm vv` run `2026-12-05T03-18-47-250Z` **ACCEPTED**（检测 **13/13**、测试 **1827/1827**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **20.61ms**、本体 SHACL conforms / ASK 全 true（`3f0fda2`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）、array-method-table（`4059b31`）与 json-literal（`bb0815f`）八个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）、slice-table（`68fd6eb`）、array-method-table（`3f0fda2`）与 json-literal（`e1bc44c`）独立阈值；升级 CHANGELOG（`d184ffb`, `e41a27c`, `47a5b0e`）。
+- 新增别名 / 工厂单元测试（14 + 8）、slice 投影（5，`431de0b`）、只读数组方法（5，`4ae4b60`）与 JSON 字面量化（7，`f741023`）单元测试、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
+- 验收：clean-archive `pnpm vv` run `2026-12-05T03-57-46-918Z` **ACCEPTED**（检测 **13/13**、测试 **1836/1836**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **21.558ms**、本体 SHACL conforms / ASK 全 true（`e1bc44c`）。
 
 ## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
@@ -191,10 +192,12 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 47 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 49 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 49 | 2026-12-05 11:59:32 | `e1bc44c` | `8ab55a5..e1bc44c`（3） | `JSON.stringify` 纯字面量投影、json-literal 重建测量与 V&V 第 8 个独立阈值 |
+| 48 | 2026-12-05 11:21:35 | `8ab55a5` | `3f0fda2..8ab55a5`（1） | 升级 CHANGELOG.md 至 3f0fda2（array-method 历史） |
 | 47 | 2026-12-05 11:20:24 | `3f0fda2` | `47a5b0e..3f0fda2`（3） | `join` / `at` / `indexOf` / `lastIndexOf` / `includes` 投影折叠、array-method-table 重建测量与 V&V 第 7 个独立阈值 |
 | 46 | 2026-12-05 10:49:32 | `47a5b0e` | `e41a27c..47a5b0e`（1） | 修正 slice-table 段计数（29）与 `f9ffbef` 推送时间 |
 | 45 | 2026-12-05 10:48:00 | `e41a27c` | `68fd6eb..e41a27c`（1） | 升级 CHANGELOG.md 至 68fd6eb（slice-table 历史） |
