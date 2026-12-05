@@ -51,6 +51,7 @@
     "tests/literal-tables-slice.test.js": 5,
     "tests/literal-tables-methods.test.js": 5,
     "tests/json-literal.test.js": 7,
+    "tests/numeric-builtins.test.js": 7,
     "tests/parenthesize-conditions.test.js": 6,
     "tests/quickjs-runtime.test.js": 12,
     "tests/rebuild/adversarial.test.js": 87,

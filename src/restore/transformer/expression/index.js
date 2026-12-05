@@ -24,6 +24,8 @@ export { resolveMemberAccess } from "./member-access.js";
 
 export { resolveJsonLiterals } from "./json-literal.js";
 
+export { resolveNumericBuiltins } from "./numeric-builtins.js";
+
 export { desugarRegExp } from "./regexp-literal.js";
 
 export { flattenSequenceExpression } from "./sequence.js";

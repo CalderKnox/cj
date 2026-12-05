@@ -130,6 +130,7 @@ transformSync(code, {
 | 字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 启发式解码 | 关（`--decode-strings`） |
 | 查表解析 | 字面量对象 / 数组 / 字符串的自身属性读取 | 开 |
 | JSON 字面量化 | 纯字面量 `JSON.stringify({..})` → 字符串字面量（全局 `JSON` 未遮蔽 / 改写） | 开 |
+| 纯数值内建 | `Math.max(1,2)`、`parseInt("10",10)`、`Number("5")` 等常量调用 → 字面量 | 开 |
 | 数组 / 对象池 | `table[0]`、`pool.key` 形式的常量表还原 | 开 |
 | 语法糖 | `obj["key"]`→`obj.key`、静态模板→字符串、`RegExp("\\d+")`→`/\d+/` | 开 |
 | 语句还原 | `&&` / `\|\|` / 三元表达式语句 → `if` 分支 | 开 |

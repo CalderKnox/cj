@@ -527,7 +527,7 @@ cj:expressionCategory a cj:Component ;
     cj:sourceFile "src/restore/transformer/expression/index.js" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
-        cj:resolveJsonLiteralsPass .
+        cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -754,6 +754,20 @@ cj:resolveJsonLiteralsPass a cj:TransformPass ;
     rdfs:comment "JSON.stringify(<纯字面量数据>) → 字符串字面量；不处理 replacer / space 重载；全局 JSON 被遮蔽 / 改写、原型 toJSON 被改写、存在非直接 stringify 的 JSON 引用或实参非纯字面量时整体保持原样。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/json-literal.js" ;
     cj:hasGuard cj:jsonLiteralGuard .
+
+cj:numericBuiltinGuard a cj:Guard ;
+    rdfs:label "numeric-builtin-call"@en ;
+    rdfs:comment "纯数值内建调用：未遮蔽 / 未被改写的全局；程序中每个全局 Math 引用都是白名单方法的直接调用或只读常量读取，Math.random / 别名 / 成员写（别名 / delete / defineProperty / Reflect.set / 动态键）整体禁用；parseInt / parseFloat / Number / isNaN / isFinite 要求常量原始实参；Math 实参必须是 number；结果为可表示的有限数值或布尔（NaN / Infinity / -0 拒绝）；Math 近似函数以宿主内置计算，由封闭运行时差分验证边界。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/numeric-builtins.js" ;
+    cj:guardCode "numeric-builtin-call" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:resolveNumericBuiltinsPass a cj:TransformPass ;
+    rdfs:label "resolveNumericBuiltins"@en ;
+    rdfs:comment "纯数值内建调用 → 字面量；Math.random、非直接白名单调用的 Math 引用、任何 Math 成员写、非 number 的 Math 实参、非恒定实参与不可表示结果保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/numeric-builtins.js" ;
+    cj:hasGuard cj:numericBuiltinGuard .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;
