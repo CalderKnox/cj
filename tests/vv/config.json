@@ -179,6 +179,7 @@
     "includeFactoryTable": true,
     "includeNestedTable": true,
     "includeSliceTable": true,
+    "includeArrayMethodTable": true,
     "bound": 1048576,
     "canonicalExactRate": 0.95,
     "oraclePassRate": 1,
@@ -187,7 +188,8 @@
     "aliasTableCanonicalExactRate": 1,
     "factoryTableCanonicalExactRate": 1,
     "nestedTableCanonicalExactRate": 1,
-    "sliceTableCanonicalExactRate": 1
+    "sliceTableCanonicalExactRate": 1,
+    "arrayMethodTableCanonicalExactRate": 1
   },
   "evaluate": {
     "thresholds": {
