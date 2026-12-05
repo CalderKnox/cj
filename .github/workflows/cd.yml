@@ -1,0 +1,84 @@
+name: CD
+
+# Continuous delivery of a release-candidate artifact from every green CI run
+# on `main`. This workflow never publishes: publishing happens in release.yml,
+# and only for an explicit `vX.Y.Z` tag.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package release candidate
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+        with:
+          install-open-ontologies: false
+
+      - name: Pack the CLI
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          pnpm pack --pack-destination dist
+
+      - name: Generate SBOM
+        run: |
+          set -euo pipefail
+          pnpm sbom \
+            --sbom-format cyclonedx \
+            --sbom-type application \
+            --out dist/sbom.cdx.json
+
+      - name: Write checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload release candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: cj-release-candidate-${{ github.event.workflow_run.head_sha || github.sha }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Job summary
+        run: |
+          {
+            echo "### Release candidate"
+            echo
+            echo "- Commit: \`${{ github.event.workflow_run.head_sha || github.sha }}\`"
+            echo "- Artifact: \`cj-release-candidate-${{ github.event.workflow_run.head_sha || github.sha }}\`"
+            echo
+            echo "Promote with a \`vX.Y.Z\` tag; the Release workflow re-runs V&V and publishes."
+          } >> "$GITHUB_STEP_SUMMARY"

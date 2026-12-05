@@ -1,0 +1,39 @@
+# GitHub automatically generated release notes.
+# Keep labels aligned with dependabot.yml, the issue templates and CONTRIBUTING.md.
+
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: 🚀 新功能 (Features)
+      labels:
+        - feature
+        - enhancement
+    - title: 🐛 修复 (Fixes)
+      labels:
+        - bug
+        - fix
+    - title: ⚡ 性能 (Performance)
+      labels:
+        - performance
+    - title: ♻️ 重构 (Refactoring)
+      labels:
+        - refactor
+        - refactoring
+    - title: ✅ 测试与 V&V (Testing & V&V)
+      labels:
+        - test
+        - testing
+        - vv
+    - title: 📝 文档与本体 (Docs & Ontology)
+      labels:
+        - documentation
+        - docs
+        - ontology
+    - title: 📦 依赖 (Dependencies)
+      labels:
+        - dependencies
+    - title: 🔧 其他变更 (Other Changes)
+      labels:
+        - "*"
