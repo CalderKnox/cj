@@ -23,6 +23,7 @@ import {
   generateFactoryTableCase,
   generateNativeSourceCase,
   generateNestedTableCase,
+  generateSliceTableCase,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
@@ -186,6 +187,18 @@ describe("paired corpus generator", () => {
       second.provenance.obfuscatedHash
     );
     expect(first.obfuscated).toContain("console.log(T.");
+  });
+
+  it("generates deterministic slice-table cases", () => {
+    const first = generateSliceTableCase({ seed: 7, index: 0 });
+    const second = generateSliceTableCase({ seed: 7, index: 0 });
+
+    expect(first.original).toBe(second.original);
+    expect(first.obfuscated).toBe(second.obfuscated);
+    expect(first.provenance.obfuscatedHash).toBe(
+      second.provenance.obfuscatedHash
+    );
+    expect(first.obfuscated).toContain("T.slice(");
   });
 });
 
@@ -470,6 +483,30 @@ describe("benchmark evidence", () => {
     }
 
     expect(report.summary.nestedTableCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers the canonical form for slice-table projections", async () => {
+    const report = await runBenchmark({
+      count: 10,
+      seed: 20_261_219,
+      includeSliceTable: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter((entry) => entry.kind === "slice-table");
+
+    expect(cases.length).toBeGreaterThan(0);
+
+    for (const entry of cases) {
+      expect(entry.obfuscated).toContain("T.slice(");
+      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
+      expect(entry.programEvidence.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programCanonicalExact).toBe(true);
+      expect(entry.reconstructionOracle).toBe(true);
+    }
+
+    expect(report.summary.sliceTableCanonicalExactRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 

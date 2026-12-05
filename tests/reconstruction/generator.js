@@ -526,6 +526,54 @@ export function generateNestedTableCase({ seed, index }) {
   };
 }
 
+/**
+ * 字面量数组 `slice` 投影 case：Tier 2（仅差分真值）。
+ *
+ * 两侧保留同一张字面量数组；original 直接输出已知元素，obfuscated 读取
+ * `T.slice(start, end)[i]`。默认 `restoreProgram` 折叠后两侧规范形逐字节
+ * 相同。投影安全条件由生产 pass 负责（原始元素、常量实参、无原型改写）。
+ */
+const SLICE_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
+
+export function generateSliceTableCase({ seed, index }) {
+  const random = mulberry32(mixSeed(seed, index));
+  const start = intBetween(random, 0, 2);
+  const end = intBetween(random, start + 1, SLICE_TABLE_VALUES.length);
+  const key = intBetween(random, 0, end - start - 1);
+  const expected = SLICE_TABLE_VALUES.slice(start, end)[key];
+  const table = `[${SLICE_TABLE_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
+  const original = `(function () {
+  const T = ${table};
+  console.log(${JSON.stringify(expected)});
+})()`;
+  const obfuscated = `(function () {
+  const T = ${table};
+  console.log(T.slice(${start}, ${end})[${key}]);
+})()`;
+  const config = {
+    kind: "slice-table",
+    tier: "tested",
+    seed,
+    index,
+    start,
+    end,
+    key,
+    value: expected,
+    obfuscations: ["slice-projection"],
+    subset: "cj-core-stmt-tested-v0",
+  };
+
+  return {
+    id: `slice-table-${seed}-${index}`,
+    kind: "slice-table",
+    tier: "tested",
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";
