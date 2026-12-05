@@ -1,14 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`c0ef094`，共 **251** 次提交、**42** 次推送/同步到远端 `origin/main`）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`68fd6eb`，共 **255** 次提交、**44** 次推送/同步到远端 `origin/main`；`68fd6eb` 之后的 docs 提交见下一次升级）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..c0ef094` 为 250）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..68fd6eb` 为 254）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 _无未发布改动。_
 
-## [2026-12-05] — 25 commits（Push #35–#42：`4922c8e`..`c0ef094`）
+## [2026-12-05] — 30 commits（Push #35–#44：`4922c8e`..`68fd6eb`）
 
 ### 新增（Added）
 
@@ -33,6 +33,7 @@ _无未发布改动。_
 - 只读字面量表支持纯无参本地工厂 `const T = make()`：工厂必须是常量绑定、先于调用初始化、恰好返回一个字面量数组 / 对象（含无块体箭头），且无参数 / async / generator；带参数、调用、局部变量、重赋值或表写入整体拒绝（`e6ee1e5`）。
 - CLI `restore` / `clean` 默认排空 10 分钟虚拟定时器窗口（`600000ms`），显式 `--timer-horizon` 可覆盖；`--analyze` 拒绝该选项，预算截断仍 fail-closed（`011ed2a`）。
 - 只读字面量表支持嵌套静态成员链 `T.a.b` / `T[0][1]` → 原始值：只有整张表每个引用都是静态链、终点为原始值且中间对象从未暴露时才折叠；对象 / 数组终点、身份比较、逃逸、写入、动态键、getter、`__proto__` 与越界整体保守失效（`458f982`）。
+- 只读字面量表支持纯 `slice` 投影 `T.slice(a,b)[i]` / `.length` → 原始值：元素必须是原始常量（对象 / 数组元素 slice 后仍与源表共享引用）、实参必须是常量数字、终点必须是原始值；结果数组整体暴露（身份可观测）、`Array.prototype.slice` 被改写、动态实参或表写入整体保守拒绝（`431de0b`）。
 
 ### 变更（Changed）
 
@@ -50,9 +51,9 @@ _无未发布改动。_
 
 - 新增 `ir-op`（7）/ `ir-verify`（14）/ `ir`（4）/ `tagged-template`（3）测试，更新 call-effect golden 与 analysis LOC 预算到 15,529（`c41d921`）。
 - 新增预算边界测试：`maxSteps` / `maxLoopIterations` 截断、`maxCalls` 端到端截断及 `call-budget` 向 taint 的传播（`c41d921`）。
-- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）五个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）与 nested-table（`c0ef094`）独立阈值；升级 CHANGELOG 至 `b582d98`（`d184ffb`）。
-- 新增别名 / 工厂单元测试（14 + 8）、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
-- 验收：clean-archive `pnpm vv` run `2026-12-05T02-20-32-067Z` **ACCEPTED**（检测 **13/13**、测试 **1813/1813**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **21.309ms**、本体 SHACL conforms / 12 ASK 全 true（`c0ef094`）。
+- 重建基准新增控制流程序（`0257ebd`）、native-source（`32100b9`）、alias-table 与 factory-table（`c626b06`）、nested-table（`cb391b7`）、slice-table（`162502e`）六个程序级类别；V&V 分别接入 native-source（`6a3c3ce`）、alias / factory（`b582d98`）、nested-table（`c0ef094`）与 slice-table（`68fd6eb`）独立阈值；升级 CHANGELOG 至 `b582d98`（`d184ffb`）。
+- 新增别名 / 工厂单元测试（14 + 8）、slice 投影单元测试（5，`431de0b`）、逐文件语料下限登记与 unit lane 分类（`e6ee1e5`）；V&V 内容绑定与 ontology lane 自测（`ae03887`, `59d3c17`）；放宽 mssdk 幂等集成测试超时（`96e87d4`）。
+- 验收：clean-archive `pnpm vv` run `2026-12-05T02-44-25-557Z` **ACCEPTED**（检测 **13/13**、测试 **1820/1820**、验证 **38/38**、评估 **35/35**、确认 **11/11**、验收 **0 failed**）、p95 **22.893ms**、本体 SHACL conforms / ASK 全 true（`68fd6eb`）。
 
 ## [2026-12-04] — 34 commits（Push #29–#34：`6101a88`..`4922c8e`）
 
@@ -189,7 +190,7 @@ _无未发布改动。_
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 42 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 全部 44 次推送/远端快进同步节点（按时间倒序）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
@@ -235,3 +236,5 @@ _无未发布改动。_
 | 40 | 2026-12-05 10:10:31 | `b582d98` | `011ed2a..b582d98`（3） | 只读字面量表常量别名/工厂折叠、alias-table/factory-table 重建测量与 V&V 独立阈值 |
 | 41 | 2026-12-05 10:15:48 | `d184ffb` | `b582d98..d184ffb`（1） | 升级 CHANGELOG.md 至 b582d98（分析升格、CJIR、V&V、reconstruction 与 timer horizon） |
 | 42 | 2026-12-05 10:22:17 | `c0ef094` | `d184ffb..c0ef094`（3） | 嵌套字面量表静态成员链折叠、nested-table 重建测量与 V&V 独立阈值 |
+| 43 | 2026-12-05 10:22:58 | `f9ffbef` | `c0ef094..f9ffbef`（1） | 升级 CHANGELOG.md 至 c0ef094（nested-table 历史） |
+| 44 | 2026-12-05 10:47:38 | `68fd6eb` | `f9ffbef..68fd6eb`（3） | 字面量数组 slice 投影折叠（`431de0b`）、slice-table 重建测量（`162502e`）与 V&V 第 6 个程序级独立阈值（`68fd6eb`）；随后 docs 提交 `3d1f0ce` 升级本日志 |
