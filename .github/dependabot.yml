@@ -1,17 +1,63 @@
 version: 2
+
 updates:
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: main
     schedule:
       interval: daily
       timezone: Asia/Shanghai
     open-pull-requests-limit: 10
     rebase-strategy: disabled
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - dependencies
+      - github_actions
+    groups:
+      github-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: "/"
+    target-branch: main
     schedule:
       interval: daily
       timezone: Asia/Shanghai
     open-pull-requests-limit: 10
     rebase-strategy: disabled
+    versioning-strategy: increase
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+    labels:
+      - dependencies
+    ignore:
+      # Babel 8 is the parser/generator contract for every pass. Upgrade it as a
+      # reviewed migration, never as an automated PR.
+      - dependency-name: "@babel/*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      babel:
+        patterns: ["@babel/*"]
+      testing:
+        patterns:
+          - vitest
+          - fast-check
+          - "@fast-check/*"
+          - z3-solver
+          - quickjs-wasi
+          - "@interfere/landmines"
+        update-types: ["minor", "patch"]
+      linting:
+        patterns:
+          - ultracite
+          - oxlint
+          - oxfmt
+          - lefthook
+          - "eslint-plugin-*"
+        update-types: ["minor", "patch"]
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
