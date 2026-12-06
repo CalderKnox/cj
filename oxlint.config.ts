@@ -2,10 +2,30 @@ import { defineConfig } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
 import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
-import landmines from "ultracite/oxlint/landmines";
 import vitest from "ultracite/oxlint/vitest";
 
 const jsPlugins = selectJsPlugins(["github", "jsdoc-js", "sonarjs"]);
+
+// @interfere/landmines 0.4.0 ships one plugin entry (rule namespace
+// `landmines/`) and no longer exports the `/structure`, `/style`, `/testing`
+// and `/types` subpaths that ultracite 8.3.2's landmines preset imports, so
+// extending that preset fails to load the JS plugin. Mirror the preset
+// against the 0.4.0 namespace to keep the previously active rules running.
+const landmines = {
+  jsPlugins: [{ name: "landmines", specifier: "@interfere/landmines" }],
+  rules: {
+    "landmines/colocated-tests": "error",
+    "landmines/no-comments": ["error", { allow: ["WARNING", "SAFETY"] }],
+    "landmines/no-explicit-return-types": "error",
+    "landmines/no-fixed-sleep": "error",
+    "landmines/no-flake-masking": "error",
+    "landmines/no-test-doubles": "error",
+    "landmines/no-unsignaled-poll": "error",
+    "landmines/package-exports": "error",
+    "landmines/strict-msw": "error",
+    "landmines/test-file-names": "error",
+  },
+};
 
 // The V&V lint gate requires zero diagnostics. Re-enable deferred rules
 // individually as the codebase is brought into compliance.
@@ -99,11 +119,11 @@ const deferredPresetRules = {
   "anti-slop/no-runtime-typeof": "off",
   "anti-slop/require-readable-spacing": "off",
   "github/array-foreach": "off",
-  "landmines-structure/colocated-tests": "off",
-  "landmines-structure/test-file-names": "off",
-  "landmines-style/no-comments": "off",
-  "landmines-testing/no-flake-masking": "off",
-  "landmines-testing/no-test-doubles": "off",
+  "landmines/colocated-tests": "off",
+  "landmines/no-comments": "off",
+  "landmines/no-flake-masking": "off",
+  "landmines/no-test-doubles": "off",
+  "landmines/test-file-names": "off",
   "sonarjs/arguments-usage": "off",
   "sonarjs/cognitive-complexity": "off",
   "sonarjs/destructuring-assignment-syntax": "off",
