@@ -98,6 +98,7 @@ export const acceptanceLane = createSuiteLane("test/acceptance", "验收测试",
 
 const REQUIRED_ANALYSIS_TESTS = [
   "abstract-interpretation.test.js",
+  "cfa.test.js",
   "cdg.test.js",
   "call-consumers.test.js",
   "call-op.test.js",
@@ -106,6 +107,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "callgraph.test.js",
   "cfg.test.js",
   "cli.test.js",
+  "constraints.test.js",
   "cpg-integration.test.js",
   "cpg-query.test.js",
   "cpg.test.js",
@@ -114,6 +116,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "dynamic.test.js",
   "eff.test.js",
   "export-surface.test.js",
+  "insight-taxonomy.test.js",
   "integration.test.js",
   "ir-op.test.js",
   "ir-verify.test.js",
@@ -122,12 +125,14 @@ const REQUIRED_ANALYSIS_TESTS = [
   "loc-budget.test.js",
   "op-ast.test.js",
   "op-symbol.test.js",
+  "probe-plan.test.js",
   "references.test.js",
   "symbolic-concolic.test.js",
   "symbolic.test.js",
   "tagged-template.test.js",
   "taint.test.js",
   "taxonomy.test.js",
+  "type-system.test.js",
 ];
 
 export const analysisLane = {
@@ -152,7 +157,7 @@ export const analysisLane = {
     );
     const failed = matched.filter((file) => file.status === "fail");
     const tests = matched.reduce((sum, file) => sum + file.tests, 0);
-    const underBudget = matched.length < 31 || tests < 317;
+    const underBudget = matched.length < 36 || tests < 317;
 
     return {
       status:
@@ -183,7 +188,7 @@ export const analysisLane = {
               {
                 severity: "error",
                 code: "analysis-test-budget",
-                message: `analysis lane expects >=31 files / >=317 tests, got ${matched.length}/${tests}`,
+                message: `analysis lane expects >=36 files / >=317 tests, got ${matched.length}/${tests}`,
               },
             ]
           : []),

@@ -65,6 +65,11 @@ describe("analysis taxonomy (MECE)", () => {
       "dug.js",
       "cpg-query.js",
       "cpg-verify.js",
+      "cfa.js",
+      "constraints.js",
+      "type-system.js",
+      "probe-plan.js",
+      "insight-taxonomy.js",
     ]);
 
     const files = fs

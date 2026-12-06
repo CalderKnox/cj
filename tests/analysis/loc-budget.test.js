@@ -8,8 +8,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // + IR-3 (+<=120), approved 2026-12-05.
 // CPG cut (2026-12-06): cdg.js + cpg.js + cpg-graph.js + dug.js +
 // cpg-query.js + cpg-verify.js, approved as a new capability increment.
-// src/insights. Approved as the requested capability increment.
-const BASELINE = 18350;
+// Insight kernels cut (2026-12-06): cfa.js + constraints.js + type-system.js +
+// probe-plan.js + insight-taxonomy.js.
+const BASELINE = 22081;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));
