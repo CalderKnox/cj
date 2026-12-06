@@ -86,7 +86,10 @@ export function rebuildBundle(code, options = {}) {
     ? runAnalysis(inputAst, settings.analysis)
     : null;
   const insight = settings.insight
-    ? runInsightEvidence(inputAst, settings.insight)
+    ? runInsightEvidence(inputAst, {
+        ...settings.insight,
+        trace: settings.trace,
+      })
     : null;
 
   const stats = createStats();
@@ -228,6 +231,7 @@ function normalizeOptions(options) {
     transforms,
     analysis: normalizeAnalysisOption(options.analysis),
     insight: normalizeInsightOption(options.insight),
+    trace: normalizeTraceOption(options.trace),
     forceContractFailure: options.__forceContractFailure ?? null,
   };
 }
@@ -270,6 +274,22 @@ function normalizeAnalysisOption(value) {
         );
       }
     }
+  }
+
+  return { ...value };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {object | null}
+ */
+function normalizeTraceOption(value) {
+  if (value == null) {
+    return null;
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("trace must be an object");
   }
 
   return { ...value };

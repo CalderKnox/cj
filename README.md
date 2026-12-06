@@ -54,6 +54,7 @@ node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint
 # 注入运行时观察做静态 × 动态交叉验证（观察由外部收集；本命令仍不执行输入）
 node src/cli.js target.js --analyze --dynamic observations.json
+node src/cli.js target.js --analyze --trace runtime-trace.json
 node src/cli.js target.js --analyze --cpg -o analysis.json
 # 洞察引擎：八动词、能力、证据、解释、probe / concolic 计划与裁决
 node src/cli.js target.js --analyze --insight -o insight.json
@@ -84,6 +85,7 @@ node src/cli.js --help
 | `--analyze` | 只读程序分析；输出 JSON 报告（不执行、不修改输入） |
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
+| `--trace <file>` | `--analyze` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证（不执行输入） |
 | `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
 | `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
@@ -231,6 +233,9 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 只读程序分析 | CFG、效果分类、引用、数据流、抽象解释、符号执行、调用图、污点与动态证据交叉验证；输出 MECE JSON 报告，不执行、不改 AST | 关（`--analyze`） |
 | 代码属性图（CPG） | 把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的图；提供 may 切片、def-use 链与 callers / callees 查询 | 关（`--analyze --cpg`） |
 | 洞察引擎 | 八动词能力分类、CFA、约束求解、类型/作用、probe / fuzz / concolic 计划；输出证据、解释、置信度与裁决 | 关（`--analyze --insight`） |
+| 模式扫描 | AST 规则匹配动态代码、原型 / 反射写入、危险调用、ReDoS、debugger、空 catch | 洞察 / `audit.insight` |
+| 运行时追踪 | 注入调用序列 / 值剖面 / 动态污点，与调用图、类型、静态污点交叉验证 | 关（`--analyze --trace`；库 API `trace`） |
+| Concolic fuzz campaign | 以符号路径为起点生成确定性语料、边界变异与预测覆盖 | 洞察引擎内默认生成 |
 | 洞察审计证据 | 把洞察压缩成 `audit.insight`（候选 / probes / seeds / judgement）；只读、默认关闭 | 关（`--rebuild` / `--restore` / `--clean` + `--insight`） |
 | 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
 | 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
@@ -858,6 +863,7 @@ if (audit.status !== "verified") {
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
+- 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；fuzz campaign 只生成确定性语料与预测覆盖，不执行输入。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
 
 ```js
 import { investigate } from "./src/insights/insight.js";
@@ -905,6 +911,7 @@ console.log(cpgReport.cpg.stats);
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
 node src/cli.js target.js --analyze --dynamic observations.json
+node src/cli.js target.js --analyze --trace runtime-trace.json
 node src/cli.js target.js --analyze --cpg -o analysis.json
 node src/cli.js target.js --analyze --insight -o insight.json
 node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
@@ -984,6 +991,7 @@ src/
     dynamic.js
     eff.js
     effect-model.js
+    fuzz.js
     index.js
     insight-taxonomy.js
     insight.js
@@ -992,6 +1000,7 @@ src/
     lattice.js
     op-ast.js
     op-symbol.js
+    patterns.js
     probe-plan.js
     program-analysis.js
     references.js
@@ -1009,6 +1018,7 @@ src/
     taint-state.js
     taint.js
     taxonomy.js
+    trace.js
     type-system.js
   restore/
     clean.js
@@ -1095,6 +1105,7 @@ tests/
     dynamic.test.js
     eff.test.js
     export-surface.test.js
+    fuzz.test.js
     helpers.js
     insight-taxonomy.test.js
     insight.test.js
@@ -1106,6 +1117,7 @@ tests/
     loc-budget.test.js
     op-ast.test.js
     op-symbol.test.js
+    patterns.test.js
     probe-plan.test.js
     references.test.js
     restore-evidence.test.js
@@ -1114,6 +1126,7 @@ tests/
     tagged-template.test.js
     taint.test.js
     taxonomy.test.js
+    trace.test.js
     type-system.test.js
   acceptance/  rebuild/  restore/  engine/  reconstruction/
   vv/                       # checks / test-lanes / validate / stages / corpus / harness / baselines

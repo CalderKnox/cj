@@ -540,9 +540,58 @@ export function collectCandidates(code, options = {}, stats = null) {
     stats.staticRefused += staticRefused;
   }
 
+  const evidence = options.evidence ?? null;
+
   return [...candidates.values()].sort(
-    (left, right) => right.estimate - left.estimate || left.start - right.start
+    (left, right) =>
+      evidenceHint(right, evidence) - evidenceHint(left, evidence) ||
+      right.estimate - left.estimate ||
+      left.start - right.start
   );
+}
+
+/**
+ * 用洞察证据给 reduction 候选排序。证据只影响**尝试顺序**，不改变任何
+ * 静态守卫或封闭运行时等价判定。
+ *
+ * @param {object} candidate
+ * @param {object | null} evidence
+ * @returns {number}
+ */
+function evidenceHint(candidate, evidence) {
+  const label = candidate.label ?? null;
+
+  if (!label || !evidence?.candidates) {
+    return candidate.staticallyDead === true ? 1 : 0;
+  }
+
+  let score = candidate.staticallyDead === true ? 1 : 0;
+
+  if (
+    (evidence.candidates.unreachableFunctions ?? []).some(
+      (entry) => entry.name === label
+    )
+  ) {
+    score += 3;
+  }
+
+  if (
+    (evidence.candidates.deadBindings ?? []).some(
+      (entry) => entry.bindingKey === label || entry.accessPath === label
+    )
+  ) {
+    score += 2;
+  }
+
+  if (
+    (evidence.candidates.nonCallableCalls ?? []).some(
+      (entry) => entry.bindingKey === label || entry.name === label
+    )
+  ) {
+    score += 1;
+  }
+
+  return score;
 }
 
 function isRemovableTopLevelStatement(node) {

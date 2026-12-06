@@ -1137,6 +1137,12 @@ export { inferTypes, TYPE_TAGS } from "./type-system.js";
 
 export { createProbePlan } from "./probe-plan.js";
 
+export { PATTERN_CODES, scanPatterns } from "./patterns.js";
+
+export { crossValidateTrace, normalizeTrace } from "./trace.js";
+
+export { FUZZ_STRATEGY, createFuzzCampaign } from "./fuzz.js";
+
 export { CPG_MLIR_VERSION, renderCPG } from "./cpg-mlir.js";
 
 export { createProgramAnalysis } from "./program-analysis.js";

@@ -31,6 +31,7 @@ const DEFAULT_MAX_SEEDS = 16;
  *   analyses?: string[] | Record<string, boolean>,
  *   budgets?: object,
  *   dynamic?: object,
+ *   trace?: object,
  *   cpg?: boolean | object,
  *   maxInsights?: number,
  *   maxProbes?: number,
@@ -50,6 +51,7 @@ export function createRestoreEvidence(input, options = {}) {
     analyses: options.analyses,
     budgets: options.budgets,
     dynamic: options.dynamic,
+    trace: options.trace,
     cpg: options.cpg ?? true,
     insight: {
       ...options.insight,
@@ -83,6 +85,9 @@ export function createRestoreEvidence(input, options = {}) {
       deductions: result.deductions?.length ?? 0,
       contradictions: result.contradictions?.length ?? 0,
       capabilities: result.capabilities?.length ?? 0,
+      patterns: result.model?.patterns?.stats?.findings ?? 0,
+      fuzzCases: result.fuzz?.cases?.length ?? 0,
+      traceCalls: result.trace?.calls?.matched ?? 0,
     },
     insights: insights.map(compactInsight),
     candidates: {
@@ -101,7 +106,26 @@ export function createRestoreEvidence(input, options = {}) {
       contradictions: insights
         .filter((insight) => insight.contradictory === true)
         .map(contradiction),
+      patterns: insights
+        .filter((insight) => insight.code.startsWith("pattern/"))
+        .map(patternCandidate),
     },
+    fuzz: result.fuzz
+      ? {
+          strategy: result.fuzz.strategy,
+          cases: result.fuzz.cases?.length ?? 0,
+          coverage: { ...result.fuzz.coverage },
+          complete: result.fuzz.complete === true,
+        }
+      : null,
+    trace: result.trace
+      ? {
+          calls: { ...result.trace.calls },
+          values: { ...result.trace.values },
+          taint: { ...result.trace.taint },
+          complete: result.trace.complete === true,
+        }
+      : null,
     probes: probes.map(compactProbe),
     seeds: seeds.map(compactSeed),
     limitations: [...(result.limitations ?? [])],
@@ -200,6 +224,20 @@ function nonCallableCall(insight) {
     nodeId: insight.location?.nodeId ?? null,
     verdict: insight.verdict,
     confidence: insight.confidence,
+  };
+}
+
+/**
+ * @param {object} insight
+ * @returns {object}
+ */
+function patternCandidate(insight) {
+  return {
+    code: insight.code,
+    severity: insight.severity,
+    line: insight.location?.line ?? null,
+    nodeId: insight.location?.nodeId ?? null,
+    message: insight.explanation,
   };
 }
 

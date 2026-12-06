@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { restoreProgram } from "../../src/restore/index.js";
+import { collectCandidates } from "../../src/restore/verified-reduction.js";
 
 const CODE = `
   function pick(flag) {
@@ -23,5 +24,26 @@ describe("restore insight evidence", () => {
       engine: "cj-restore-evidence",
     });
     expect(result.audit.rebuild.insight.candidates).toBeTypeOf("object");
+  });
+
+  it("ranks reduction candidates with insight evidence", () => {
+    const code = `
+      function used() { return 1; }
+      function orphan() { return 2; }
+    `;
+    const plain = collectCandidates(code, {
+      reduction: { minBodyBytes: 1 },
+    });
+    const ranked = collectCandidates(code, {
+      reduction: { minBodyBytes: 1 },
+      evidence: {
+        candidates: {
+          unreachableFunctions: [{ name: "orphan" }],
+        },
+      },
+    });
+
+    expect(plain.length).toBeGreaterThan(1);
+    expect(ranked[0].label).toBe("orphan");
   });
 });

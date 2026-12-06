@@ -57,6 +57,8 @@ Options:
                             (${ANALYSIS_IDS.join(", ")}; default: all static)
       --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
                             cross-validation (--analyze only; never executes input)
+      --trace <file>        Runtime trace JSON (calls / values / taint) for
+                            --analyze cross-validation (never executes input)
       --cpg                 Emit the fused code property graph JSON
                             (--analyze only)
       --insight             With --analyze: emit the insight engine JSON.
@@ -173,6 +175,11 @@ export function parseArgs(argv) {
 
       case "--dynamic": {
         options.dynamicFile = requireValue(argv, ++i, arg, "a JSON file path");
+        break;
+      }
+
+      case "--trace": {
+        options.traceFile = requireValue(argv, ++i, arg, "a JSON file path");
         break;
       }
 
@@ -359,6 +366,10 @@ function validateAnalyzeOptions(options) {
       throw new Error("--dynamic requires --analyze");
     }
 
+    if (options.traceFile) {
+      throw new Error("--trace requires --analyze");
+    }
+
     if (options.cpg) {
       throw new Error("--cpg requires --analyze");
     }
@@ -484,6 +495,7 @@ export async function runCli(argv, io = {}) {
  */
 function runAnalyzeCli(code, output, options, io) {
   let dynamic;
+  let trace;
 
   if (options.dynamicFile) {
     try {
@@ -501,6 +513,22 @@ function runAnalyzeCli(code, output, options, io) {
     }
   }
 
+  if (options.traceFile) {
+    try {
+      trace = JSON.parse(readTextFile(options.traceFile));
+
+      if (!trace || typeof trace !== "object" || Array.isArray(trace)) {
+        throw new Error("trace must be a JSON object");
+      }
+    } catch (error) {
+      io.stderr.write(
+        `cj: cannot read ${options.traceFile}: ${error.message}\n`
+      );
+
+      return 1;
+    }
+  }
+
   let report;
 
   try {
@@ -510,6 +538,7 @@ function runAnalyzeCli(code, output, options, io) {
           sourceType: options.sourceType ?? "unambiguous",
           parserPlugins: options.parserPlugins,
           dynamic,
+          trace,
           insight: { includeReport: options.cpg === true },
         })
       : analyzeProgram(code, {

@@ -80,6 +80,15 @@ describe("analyze CLI options", () => {
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
+  it("parses --trace for --analyze", () => {
+    const parsed = parseArgs(["in.js", "--analyze", "--trace", "trace.json"]);
+
+    expect(parsed.options.traceFile).toBe("trace.json");
+    expect(() => parseArgs(["in.js", "--trace", "trace.json"])).toThrow(
+      /requires --analyze/
+    );
+  });
+
   it("parses --insight for --analyze and verified modes", () => {
     const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
 

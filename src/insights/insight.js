@@ -24,10 +24,13 @@ import { collectConstraints, solveConstraints } from "./constraints.js";
 import { compareText } from "./cpg-graph.js";
 import { renderCPG } from "./cpg-mlir.js";
 import { cpgBackwardSlice } from "./cpg-query.js";
+import { createFuzzCampaign } from "./fuzz.js";
 import { runAnalysis } from "./index.js";
 import { INSIGHT_CAPABILITIES, INSIGHT_VERBS } from "./insight-taxonomy.js";
+import { scanPatterns } from "./patterns.js";
 import { createProbePlan } from "./probe-plan.js";
 import { uniqueSorted } from "./report.js";
+import { crossValidateTrace, normalizeTrace } from "./trace.js";
 import { inferTypes } from "./type-system.js";
 
 const REQUIRED_ANALYSES = Object.freeze([
@@ -55,6 +58,7 @@ const VERDICT_RANK = {
  *   budgets?: object,
  *   cpg?: boolean | object,
  *   dynamic?: object,
+ *   trace?: object,
  *   taint?: object,
  *   insight?: {
  *     cpg?: boolean,
@@ -111,6 +115,30 @@ export function investigate(input, options = {}) {
     maxProbes: tuning.maxProbes,
     maxSeeds: tuning.maxSeeds,
   });
+  const patterns = scanPatterns(internals.resolved.programPath, {
+    programCFG,
+  });
+  const traceReport =
+    options.trace == null
+      ? null
+      : crossValidateTrace({
+          trace: normalizeTrace(options.trace, {
+            sourceHash: internals.resolved.sourceHash,
+          }),
+          callgraph,
+          types,
+          taintFindings: internals.taintFindings,
+        });
+  const fuzz = createFuzzCampaign({
+    programCFG,
+    ir: programIR,
+    abstractResults: internals.abstractResults,
+    symbolicResults: internals.symbolicResults,
+    callgraph,
+    findings: report.findings,
+    probePlan,
+    maxCases: tuning.maxFuzzCases,
+  });
 
   const insights = mergeInsights([
     ...insightsFromFindings(report, cpg),
@@ -119,6 +147,8 @@ export function investigate(input, options = {}) {
     ...insightsFromConstraints(collected, solved),
     ...insightsFromDynamicCode(programIR),
     ...insightsFromCpg(report),
+    ...insightsFromPatterns(patterns),
+    ...(traceReport ? insightsFromTrace(traceReport) : []),
   ]);
   const capabilities = summarizeCapabilities({
     report,
@@ -127,6 +157,9 @@ export function investigate(input, options = {}) {
     collected,
     solved,
     probePlan,
+    patterns,
+    fuzz,
+    trace: traceReport,
     cpg,
   });
   const judgement = judgeInsights(insights, {
@@ -135,6 +168,9 @@ export function investigate(input, options = {}) {
     types,
     solved,
     probePlan,
+    patterns,
+    fuzz,
+    trace: traceReport,
   });
   const limitations = uniqueSorted([
     ...report.limitations,
@@ -143,6 +179,9 @@ export function investigate(input, options = {}) {
     ...collected.limitations,
     ...solved.limitations,
     ...probePlan.limitations,
+    ...patterns.limitations,
+    ...fuzz.limitations,
+    ...(traceReport?.limitations ?? []),
   ]);
 
   return {
@@ -168,9 +207,29 @@ export function investigate(input, options = {}) {
       controlFlow: { stats: cfa.stats, calls: cfa.calls },
       types: { stats: types.stats, complete: types.complete },
       constraints: solved.stats,
+      patterns: {
+        stats: patterns.stats,
+        complete: patterns.complete,
+      },
+      fuzz: {
+        strategy: fuzz.strategy,
+        cases: fuzz.cases.length,
+        coverage: fuzz.coverage,
+        complete: fuzz.complete,
+      },
+      trace: traceReport
+        ? {
+            calls: traceReport.calls,
+            values: traceReport.values,
+            taint: traceReport.taint,
+            complete: traceReport.complete,
+          }
+        : null,
     },
     insights,
     probePlan,
+    fuzz,
+    ...(traceReport ? { trace: traceReport } : {}),
     deductions: solved.deductions,
     contradictions: solved.contradictions,
     judgement,
@@ -415,6 +474,101 @@ function insightsFromTypes(types) {
     ],
     contradictory: false,
   }));
+}
+
+/**
+ * @param {object} patterns
+ * @returns {object[]}
+ */
+function insightsFromPatterns(patterns) {
+  return (patterns.findings ?? []).map((finding) => ({
+    code: finding.code,
+    verb: "mine",
+    severity: finding.severity,
+    confidence: "high",
+    verdict: "confirmed",
+    title: patternTitle(finding.code),
+    explanation: finding.message,
+    location: {
+      cfgId: finding.cfgId ?? null,
+      nodeId: finding.nodeId ?? null,
+      functionName: null,
+      line: finding.line ?? null,
+    },
+    subject: { bindingKey: null, accessPath: null },
+    evidence: [
+      {
+        kind: "pattern",
+        ref: finding.code,
+        detail: finding.message,
+      },
+    ],
+    contradictory: false,
+  }));
+}
+
+/**
+ * @param {object} trace
+ * @returns {object[]}
+ */
+function insightsFromTrace(trace) {
+  return (trace.findings ?? []).map((finding) => ({
+    code: finding.code,
+    verb: "verify",
+    severity: finding.severity,
+    confidence: "medium",
+    verdict:
+      finding.code === "trace/value-contradiction"
+        ? "inconclusive"
+        : "probable",
+    title: traceTitle(finding.code),
+    explanation: finding.message,
+    location: {
+      cfgId: null,
+      nodeId: finding.nodeId ?? null,
+      functionName: null,
+      line: finding.line ?? null,
+    },
+    subject: {
+      bindingKey: finding.bindingKey ?? null,
+      accessPath: finding.name ?? null,
+    },
+    evidence: [{ kind: "trace", ref: finding.code, detail: finding.message }],
+    contradictory: finding.code === "trace/value-contradiction",
+  }));
+}
+
+/**
+ * @param {string} code
+ * @returns {string}
+ */
+function patternTitle(code) {
+  const titles = {
+    "pattern/dynamic-code": "Dynamic code construct",
+    "pattern/prototype-mutation": "Prototype mutation",
+    "pattern/reflective-mutation": "Reflective object mutation",
+    "pattern/dangerous-call": "Dangerous host call",
+    "pattern/regex-dos": "Potential ReDoS pattern",
+    "pattern/debugger": "Debugger statement",
+    "pattern/empty-catch": "Empty catch block",
+  };
+
+  return titles[code] ?? "Static pattern";
+}
+
+/**
+ * @param {string} code
+ * @returns {string}
+ */
+function traceTitle(code) {
+  const titles = {
+    "trace/call-unmatched": "Runtime call has no static site",
+    "trace/call-ambiguous": "Runtime call matches multiple static sites",
+    "trace/value-contradiction": "Runtime type contradicts static type",
+    "trace/taint-unexplained": "Runtime taint is unexplained",
+  };
+
+  return titles[code] ?? "Trace finding";
 }
 
 /**
@@ -740,7 +894,8 @@ function judgeInsights(insights, context) {
 
   const contradictory = insights.some((insight) => insight.contradictory);
   const reasons = [];
-  const { report, cfa, types, solved, probePlan } = context;
+  const { report, cfa, types, solved, probePlan, patterns, fuzz, trace } =
+    context;
 
   if (!report.complete) {
     reasons.push("analysis-report-incomplete");
@@ -760,6 +915,18 @@ function judgeInsights(insights, context) {
 
   if (!probePlan.complete) {
     reasons.push("probe-plan-incomplete");
+  }
+
+  if (!patterns.complete) {
+    reasons.push("pattern-scan-incomplete");
+  }
+
+  if (!fuzz.complete) {
+    reasons.push("fuzz-campaign-incomplete");
+  }
+
+  if (trace && !trace.complete) {
+    reasons.push("runtime-trace-incomplete");
   }
 
   if (contradictory) {
@@ -828,7 +995,7 @@ function summarizeCapabilities(context) {
       { available: true, complete: context.types.complete },
     ],
     ["analyze/taint", stateOf(context.report.taint)],
-    ["mine/patterns", { available: true, complete: true }],
+    ["mine/patterns", { available: true, complete: context.patterns.complete }],
     [
       "verify/cross-layer",
       context.report.hybrid
@@ -838,21 +1005,36 @@ function summarizeCapabilities(context) {
           }
         : { available: true, complete: true },
     ],
-    ["investigate/dynamic-trace", stateOf(context.report.dynamic)],
-    ["investigate/dynamic-taint", stateOf(context.report.dynamic)],
+    [
+      "investigate/dynamic-trace",
+      context.trace
+        ? { available: true, complete: context.trace.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
+    [
+      "investigate/dynamic-taint",
+      context.trace
+        ? { available: true, complete: context.trace.taint.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
     [
       "investigate/instrumentation-plan",
       { available: true, complete: context.probePlan.complete },
     ],
     [
       "investigate/fuzz-plan",
-      { available: true, complete: context.probePlan.fuzz.complete },
+      { available: true, complete: context.fuzz.complete === true },
     ],
     [
       "investigate/concolic",
-      { available: true, complete: context.probePlan.complete },
+      { available: true, complete: context.fuzz.complete === true },
     ],
-    ["verify/runtime-evidence", stateOf(context.report.dynamic)],
+    [
+      "verify/runtime-evidence",
+      context.trace
+        ? { available: true, complete: context.trace.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
     [
       "deduce/constraints",
       { available: true, complete: context.solved.complete },

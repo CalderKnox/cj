@@ -20,6 +20,9 @@
 - `cpg-mlir.js`：CPG 的 MLIR 形状文本投影（`module @"cj.cpg"`，无原生 MLIR 依赖）；
 - `restore-evidence.js`：restore 面向的洞察证据门面（`audit.insight`）；
 - `program-analysis.js`：restore 混合分析的共享 CFG / binding table / 惰性分层缓存；
+- `patterns.js`：轻量 AST 模式匹配（动态代码、原型 / 反射写入、危险调用、ReDoS 等）；
+- `trace.js`：运行时调用 / 值 / 污点 trace 归一化与静态交叉验证；
+- `fuzz.js`：有界 concolic 模糊测试战役（确定性语料、边界变异、预测覆盖）；
 - `insight-taxonomy.js`：八动词能力分类与结构校验；
 - `insight.js`：一次分析运行之上的洞察、证据、解释与总体裁决。
 
@@ -70,7 +73,7 @@ CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
 - `cpg-query.js`：只读邻接查询、may 切片、def-use 链与 callers / callees；
 - `cpg-verify.js`：CPG 结构校验，失败关闭但保留图。
 
-洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.js`、`constraints.js`、 `type-system.js`、`probe-plan.js`、`cpg-mlir.js`、`restore-evidence.js`、 `program-analysis.js`、`insight-taxonomy.js`、`insight.js`。
+洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.js`、`constraints.js`、 `type-system.js`、`probe-plan.js`、`cpg-mlir.js`、`restore-evidence.js`、 `program-analysis.js`、`patterns.js`、`trace.js`、`fuzz.js`、`insight-taxonomy.js`、 `insight.js`。
 它们由 `taxonomy.test.js` 登记，并由 `docs/insight-engine.md` 给出契约。
 
 只有显式 `cpg` 请求才构建；默认报告与 `ANALYSIS_IDS` 不变。Schema、

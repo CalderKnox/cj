@@ -259,6 +259,7 @@ async function runVerifiedReduction({
       ...options,
       original: code,
       reduction: reductionOptions,
+      evidence: rebuild.audit.insight ?? null,
     });
 
     return {

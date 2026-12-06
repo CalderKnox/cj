@@ -85,4 +85,14 @@ describe("rebuildBundle analysis integration", () => {
   it("rejects invalid insight option types", () => {
     expect(() => rebuildBundle(CODE, { insight: "yes" })).toThrow(/insight/);
   });
+
+  it("passes an injected runtime trace into audit.insight", () => {
+    const result = rebuildBundle(CODE, {
+      insight: true,
+      trace: { complete: true, calls: [], values: [], taint: [] },
+    });
+
+    expect(result.audit.insight.trace).toBeTruthy();
+    expect(result.audit.insight.trace.complete).toBe(true);
+  });
 });

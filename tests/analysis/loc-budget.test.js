@@ -13,7 +13,8 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // src/insights. Approved as the requested capability increment.
 // Restore integration cut (2026-12-06): restore-evidence.js +
 // program-analysis.js.
-const BASELINE = 23823;
+// Static/dynamic coverage cut (2026-12-06): patterns.js + trace.js + fuzz.js.
+const BASELINE = 25151;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

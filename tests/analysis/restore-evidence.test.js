@@ -32,8 +32,10 @@ describe(createRestoreEvidence, () => {
         recursiveCycles: expect.any(Array),
         nonCallableCalls: expect.any(Array),
         contradictions: expect.any(Array),
+        patterns: expect.any(Array),
       })
     );
+    expect(evidence.fuzz?.strategy).toBe("concolic-path-campaign");
     expect(evidence.report).toBeUndefined();
     expect(evidence.model).toBeUndefined();
     expect(JSON.stringify(evidence)).not.toContain('"mlir"');

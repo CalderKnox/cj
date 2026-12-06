@@ -142,7 +142,8 @@ cj:analysisModule a cj:AnalysisModule ;
         cj:insightConstraintsComponent , cj:insightTypesComponent ,
         cj:insightProbePlanComponent , cj:insightTaxonomyComponent ,
         cj:insightEngineComponent , cj:insightCpgMlirComponent ,
-        cj:restoreEvidenceComponent , cj:programAnalysisComponent ;
+        cj:restoreEvidenceComponent , cj:programAnalysisComponent ,
+        cj:patternScanComponent , cj:traceComponent , cj:fuzzComponent ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc ,
         cj:insightDoc .
 
@@ -313,6 +314,24 @@ cj:programAnalysisComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/program-analysis.js"@en ;
     rdfs:comment "restore 混合分析的程序分析门面：共享 CFG / binding table 与惰性引用 / 数据流 / 抽象 / 符号缓存。"@zh ;
     cj:sourceFile "src/insights/program-analysis.js" ;
+    cj:isInfrastructure true .
+
+cj:patternScanComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/patterns.js"@en ;
+    rdfs:comment "轻量 AST 模式匹配：动态代码、原型 / 反射写入、危险调用、ReDoS、debugger 与空 catch。"@zh ;
+    cj:sourceFile "src/insights/patterns.js" ;
+    cj:isInfrastructure true .
+
+cj:traceComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/trace.js"@en ;
+    rdfs:comment "运行时 trace 归一化与静态交叉验证：调用序列、值剖面、动态污点。"@zh ;
+    cj:sourceFile "src/insights/trace.js" ;
+    cj:isInfrastructure true .
+
+cj:fuzzComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/fuzz.js"@en ;
+    rdfs:comment "有界 concolic 模糊测试战役：确定性语料、边界变异与预测覆盖。"@zh ;
+    cj:sourceFile "src/insights/fuzz.js" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------

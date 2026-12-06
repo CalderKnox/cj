@@ -116,6 +116,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "dataflow.test.js",
   "dynamic.test.js",
   "eff.test.js",
+  "fuzz.test.js",
   "export-surface.test.js",
   "insight-taxonomy.test.js",
   "insight.test.js",
@@ -127,6 +128,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "loc-budget.test.js",
   "op-ast.test.js",
   "op-symbol.test.js",
+  "patterns.test.js",
   "probe-plan.test.js",
   "references.test.js",
   "restore-evidence.test.js",
@@ -135,6 +137,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "tagged-template.test.js",
   "taint.test.js",
   "taxonomy.test.js",
+  "trace.test.js",
   "type-system.test.js",
 ];
 
@@ -160,7 +163,7 @@ export const analysisLane = {
     );
     const failed = matched.filter((file) => file.status === "fail");
     const tests = matched.reduce((sum, file) => sum + file.tests, 0);
-    const underBudget = matched.length < 39 || tests < 410;
+    const underBudget = matched.length < 42 || tests < 410;
 
     return {
       status:
@@ -191,7 +194,7 @@ export const analysisLane = {
               {
                 severity: "error",
                 code: "analysis-test-budget",
-                message: `analysis lane expects >=39 files / >=410 tests, got ${matched.length}/${tests}`,
+                message: `analysis lane expects >=42 files / >=410 tests, got ${matched.length}/${tests}`,
               },
             ]
           : []),

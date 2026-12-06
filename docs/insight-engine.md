@@ -86,6 +86,36 @@
 
 动态执行器消费这些计划并回传观察；`dynamic.js` 负责绑定源码指纹、交叉验证与矛盾披露。
 
+### 5.5 静态模式匹配（`patterns.js`）
+
+`scanPatterns()` 直接在 AST 上匹配轻量规则：`eval` / `Function` / `with`、原型与 `__proto__` 写入、`Object.*` / `Reflect.set` 反射写入、`child_process` 危险调用、嵌套量词 ReDoS、`debugger` 与空 `catch`。它不建 CFG、不执行输入；命中位置会尽量绑定到 `cfgId + nodeId`，并进入洞察 `mine` 与 `audit.insight.candidates.patterns`。
+
+### 5.6 运行时 trace（`trace.js`）
+
+`normalizeTrace()` 归一化调用方注入的 `calls` / `values` / `taint`，`crossValidateTrace()` 做三向交叉验证：
+
+- 调用序列 × 静态调用图：`matched` / `ambiguous` / `unmatched`；静态未观察只记 `unobserved`，不是反证；
+- 运行时值类型 × 类型系统：`confirmed` / `refined` / `contradicted`；矛盾失败关闭；
+- 动态污点 × 静态 taint finding：`corroborated` / `dynamicOnly` / `unobservedStatic`。
+
+CLI 入口是 `--analyze --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace` 把 trace 摘要写入 `audit.insight.trace`。
+
+### 5.7 Concolic 模糊测试战役（`fuzz.js`）
+
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**，不执行 fuzzer；动态侧运行后用真实覆盖回填。
+
+### 5.8 证据感知的 reduction 排序（restore）
+
+`restoreProgram({ insight: true, reduce: true })` 会把 `audit.insight.candidates` 传入 `verified-reduction`，只调整候选**尝试顺序**（不可达函数、死绑定、不可调用调用优先）。静态守卫与 quickjs 重放等价仍是唯一接受条件。
+
+### 5.9 静态 / 动态 / 混合覆盖矩阵
+
+| 类别 | 能力 | 实现 |
+| --- | --- | --- |
+| 静态 | DFA / CFA / 抽象解释 / 约束 / 类型与效果 / 符号执行 / 污点 / 切片 / 模式匹配 | `dataflow`、`cfa`、`abstract-interpretation`、`constraints`、`type-system`、`symbolic`、`taint`、`cpg-query`、`patterns` |
+| 动态 | 追踪 / 模糊测试 / 插桩计划 / 动态污点 | `trace`、`fuzz`、`probe-plan`、`dynamic`（消费注入观察） |
+| 混合 | 静态引导动态验证 / 动态辅助静态 / concolic | `probe-plan`、`trace`、`type-system` 运行时类型、`symbolic-concolic`、`fuzz`、`dynamic` |
+
 ## 6. 洞察与裁决模型
 
 ```text
@@ -143,11 +173,14 @@ const result = investigate(source, {
   // 默认运行全部静态层；显式子集会被补齐，避免缺失层静默变成“无发现”。
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
   cpg: true,
+  dynamic: observations, // 可选：运行时分支 / sink 观察
+  trace: runtimeTrace, // 可选：calls / values / taint
   insight: {
     maxConstraints: 5000,
     maxDeductions: 1000,
     maxProbes: 500,
     maxSeeds: 32,
+    maxFuzzCases: 64,
     includeReport: true, // 需要完整分析报告时
     mlir: true, // 在 model.mlir 中附上 MLIR-like CPG 文本
   },
@@ -156,6 +189,8 @@ const result = investigate(source, {
 result.insights; // 带 evidence / explanation / verdict
 result.probePlan.probes;
 result.probePlan.seeds;
+result.fuzz; // concolic fuzz campaign（确定性语料 + 预测覆盖）
+result.trace; // 注入 trace 时的调用 / 值 / 污点交叉验证
 result.deductions;
 result.contradictions;
 result.capabilities;

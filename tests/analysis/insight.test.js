@@ -99,6 +99,39 @@ describe(investigate, () => {
     expect(result.model.types.stats.runtime).toBeGreaterThanOrEqual(1);
   });
 
+  it("mines static patterns and produces a fuzz campaign", () => {
+    const result = investigate(`
+      function f(x) {
+        eval("1");
+        if (x === 5) { return 1; }
+        return 2;
+      }
+    `);
+
+    expect(
+      result.insights.some((entry) => entry.code === "pattern/dynamic-code")
+    ).toBe(true);
+    expect(result.model.patterns.stats.findings).toBeGreaterThan(0);
+    expect(result.fuzz.strategy).toBe("concolic-path-campaign");
+    expect(result.fuzz.cases.length).toBeGreaterThan(0);
+  });
+
+  it("validates an injected runtime trace", () => {
+    const code = "function f(x) { return x; }";
+    const result = investigate(code, {
+      trace: {
+        sourceHash: sourceHash(code),
+        complete: true,
+        calls: [],
+        values: [],
+      },
+    });
+
+    expect(result.trace.bound).toBe(true);
+    expect(result.model.trace).toBeTruthy();
+    expect(result.trace.complete).toBe(true);
+  });
+
   it("keeps CPG optional and reports the capability as unavailable", () => {
     const result = investigate("function f() { return 1; }", { cpg: false });
     const capability = result.capabilities.find(
