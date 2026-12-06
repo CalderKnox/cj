@@ -2,7 +2,7 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { hashJson, sha256 } from "../engine/hash.js";
+import { sha256, hashJson } from "../engine/hash.js";
 import { sourceHash } from "../insights/dynamic.js";
 import {
   classifyExpression,
@@ -10,6 +10,7 @@ import {
 } from "../insights/effect-model.js";
 import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
 import { createRestoreEvidence } from "../insights/restore-evidence.js";
+import { iterateToFixpoint } from "../shared/fixpoint.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
@@ -180,6 +181,12 @@ function normalizeOptions(options) {
   if (options.sandbox || options.sandboxOptions) {
     throw new Error(
       "rebuildBundle() never executes the bundle; sandbox execution is not supported (it would violate tool purity)"
+    );
+  }
+
+  if (options.dynamicEval) {
+    throw new Error(
+      "rebuildBundle() never executes input: dynamic evaluation requires the closed runtime; use restoreProgram() or cleanBundle()"
     );
   }
 
@@ -428,34 +435,26 @@ function transformOptions(settings, stats) {
 }
 
 function runToFixpoint(code, settings, stats) {
-  let current = code;
-  const seen = new Set([code]);
+  const result = iterateToFixpoint(
+    code,
+    (current) => {
+      const output = transformSync(current, transformOptions(settings, stats));
 
-  for (let round = 0; round < settings.maxRounds; round++) {
-    const result = transformSync(current, transformOptions(settings, stats));
+      if (!output || typeof output.code !== "string") {
+        throw new Error("Babel did not produce any output for this input");
+      }
 
-    if (!result || typeof result.code !== "string") {
-      throw new Error("Babel did not produce any output for this input");
-    }
+      return output.code;
+    },
+    { maxRounds: settings.maxRounds }
+  );
 
-    if (result.code === current) {
-      return { code: current, converged: true, rounds: round + 1 };
-    }
-
-    if (seen.has(result.code)) {
-      return {
-        code: current,
-        converged: false,
-        rounds: round + 1,
-        cycle: true,
-      };
-    }
-
-    seen.add(result.code);
-    current = result.code;
-  }
-
-  return { code: current, converged: false, rounds: settings.maxRounds };
+  return {
+    code: result.value,
+    converged: result.converged,
+    rounds: result.rounds,
+    ...(result.cycle ? { cycle: true } : {}),
+  };
 }
 
 /** 输出本身是否已经是整组 pass 的固定点。 */

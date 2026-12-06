@@ -29,6 +29,10 @@ import {
   protectDirectives,
   splitSequences,
 } from "../restore/transformer/statement/index.js";
+import {
+  iterateToFixpoint,
+  iterateToFixpointAsync,
+} from "../shared/fixpoint.js";
 import { transformSync } from "./babel.js";
 
 /**
@@ -45,8 +49,9 @@ import { transformSync } from "./babel.js";
  * 8. （可选）启发式字符串解码；
  * 9. 字符串数组 / 对象常量池还原（Program.exit）；
  * 10. switch dispatcher / 数组成员状态机还原（Program.exit）；
- * 11. （可选）QuickJS 沙箱执行解码调用（Program.exit，排在 dispatcher 之后，
- *     这样展开状态机后才变成字面量的实参也能参与解码）；
+ * 11. （可选）QuickJS 沙箱动态求值（Program.exit，排在 dispatcher 之后，
+ *     这样展开状态机后才变成字面量的实参也能参与解码）：解码函数调用、
+ *     原生源码读取与封闭纯表达式；表达式类可用 `dynamicEval: false` 关闭；
  * 12. 局部常量传播（Program.exit）；
  * 13. 混合分析常量折叠 / 解码（Program.exit，可在 `hybridFold: false` 关闭）；
  * 14. 声明与赋值合并（Program.exit）；
@@ -85,6 +90,8 @@ export function buildPlugins(options = {}) {
       ? [
           executeDecoderCalls(options.sandbox, {
             onSources: options.onSandboxSources,
+            dynamicEval: options.dynamicEval,
+            expressionStats: options.expressionStats,
           }),
         ]
       : []),
@@ -125,6 +132,8 @@ function transformOptions(options, sandbox) {
     maxPasses = 10,
     decodeStrings = false,
     hybridFold = true,
+    dynamicEval = true,
+    expressionStats,
     onSandboxSources,
     filename,
     sourceMaps = false,
@@ -149,6 +158,8 @@ function transformOptions(options, sandbox) {
       maxPasses,
       decodeStrings,
       hybridFold,
+      dynamicEval,
+      expressionStats,
       sandbox,
       onSandboxSources,
     }),
@@ -169,22 +180,17 @@ function transformOnce(code, options, sandbox) {
  * 重复执行整组 pass，直到输出稳定或达到 maxRounds。
  *
  * 每轮都重新 parse / generate，保证后一轮看到前一轮产生的完整 AST。
+ * 终止条件由共享固定点驱动统一为“上一轮状态 === 本轮状态”；振荡会在
+ * 重复状态再次出现时提前停止并返回上一轮结果。
  */
 export function runPipeline(code, options) {
-  const maxRounds = options.maxRounds ?? 4;
-  let current = code;
+  const result = iterateToFixpoint(
+    code,
+    (current) => transformOnce(current, options, options.sandbox),
+    { maxRounds: options.maxRounds ?? 4 }
+  );
 
-  for (let round = 0; round < maxRounds; round++) {
-    const output = transformOnce(current, options, options.sandbox);
-
-    if (output === current) {
-      return current;
-    }
-
-    current = output;
-  }
-
-  return current;
+  return result.value;
 }
 
 /**
@@ -194,44 +200,60 @@ export function runPipeline(code, options) {
  * 用只读的预扫描收集候选源码，异步 `sandbox.prepare()` 后在同步 pass 中
  * 读取结果。pass 内新出现的候选（例如常量折叠之后才满足条件）会在下一轮
  * 被预扫描捕获，所以沙箱路径保留比默认更多的轮次。
+ *
+ * 固定点状态只比较生成后的代码字符串；沙箱统计 / 表达式计数是证据，
+ * 不参与相等判定，否则每轮都会被误判为变化。
  */
 async function runSandboxPipeline(code, options) {
   const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
   const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
   const maxRounds = Math.max(options.maxRounds ?? 4, 8);
-  let current = code;
+  const expressionStats = createExpressionStats();
 
-  for (let round = 0; round < maxRounds; round++) {
-    const sources = collectSandboxSources(current, options, sandbox);
+  const result = await iterateToFixpointAsync(
+    code,
+    async (current) => {
+      const sources = collectSandboxSources(current, options, sandbox);
 
-    if (sources.direct.length > 0) {
-      await sandbox.prepare(sources.direct);
-    }
+      if (sources.direct.length > 0) {
+        await sandbox.prepare(sources.direct);
+      }
 
-    if (sources.replay.length > 0) {
-      await sandbox.prepareReplays(sources.replay);
-    }
+      if (sources.replay.length > 0) {
+        await sandbox.prepareReplays(sources.replay);
+      }
 
-    const output = transformOnce(current, options, sandbox);
-
-    if (output === current) {
-      return {
-        code: current,
-        sandbox: sandbox.stats?.() ?? null,
-        rounds: round + 1,
-        converged: true,
-      };
-    }
-
-    current = output;
-  }
+      return transformOnce(current, { ...options, expressionStats }, sandbox);
+    },
+    { maxRounds }
+  );
 
   return {
-    code: current,
+    code: result.value,
     sandbox: sandbox.stats?.() ?? null,
-    rounds: maxRounds,
-    converged: false,
+    rounds: result.rounds,
+    converged: result.converged,
+    stopReason: fixpointStopReason(result),
+    expressionStats: { ...expressionStats },
   };
+}
+
+function createExpressionStats() {
+  return {
+    rounds: 0,
+    candidates: 0,
+    replaced: 0,
+    failed: 0,
+    refused: 0,
+  };
+}
+
+function fixpointStopReason(result) {
+  if (result.converged) {
+    return "converged";
+  }
+
+  return result.cycle ? "cycle" : "max-rounds";
 }
 
 /**
@@ -306,6 +328,8 @@ export function deobfuscate(code, options = {}) {
  * @param {string} code
  * @param {object} [options] 与 `deobfuscate` 相同，额外支持：
  * @param {boolean} [options.sandbox=false] 启用 QuickJS 沙箱执行解码调用
+ * @param {boolean} [options.dynamicEval=true] 沙箱路径中额外求值封闭纯表达式
+ *   （字符串解码链、确定性内建调用）；`false` 只保留解码函数 / 原生源码读取
  * @param {object} [options.sandboxOptions] 沙箱资源限制
  *   （timeoutMs / memoryLimitBytes / maxStackSizeBytes / maxStringLength）
  * @returns {Promise<string>}
@@ -323,9 +347,10 @@ export async function deobfuscateAsync(code, options = {}) {
 /**
  * 带执行证据的异步去混淆（供 clean 的审计使用）。
  *
- * 返回 `{ code, sandbox, rounds, converged }`；`sandbox` 是
- * `quickjs-sandbox.stats()` 的快照（源码数 / 执行次数 / 字节数 /
- * 双跑一致性 / 预算）。未启用沙箱时 `sandbox` 为 null。
+ * 返回 `{ code, sandbox, rounds, converged, stopReason, expressionStats }`；
+ * `sandbox` 是 `quickjs-sandbox.stats()` 的快照（源码数 / 执行次数 / 字节数 /
+ * 双跑一致性 / 预算）；`expressionStats` 是封闭表达式候选 / 替换 / 失败 /
+ * 拒绝计数。未启用沙箱时两者均为 null。
  *
  * @param {string} code
  * @param {object} [options]
@@ -337,6 +362,8 @@ export async function deobfuscateAsyncWithEvidence(code, options = {}) {
       sandbox: null,
       rounds: 0,
       converged: true,
+      stopReason: "converged",
+      expressionStats: null,
     };
   }
 
