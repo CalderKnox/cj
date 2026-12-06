@@ -88,8 +88,8 @@ node src/cli.js --help
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
 | `--trace <file>` | `--analyze` 或 `--rebuild` / `--restore` / `--clean` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证；verify 模式写入 `audit.insight.trace`（不执行输入） |
-| `--runtime-trace` | `--restore` / `--clean`：在内存副本插桩并真实执行，采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace` |
-| `--fuzz` | `--restore` / `--clean`：在封闭运行时执行 concolic fuzz campaign，记录崩溃与分支覆盖，写入 `audit.fuzz` |
+| `--runtime-trace` | `--restore` / `--clean`：在内存副本插桩并真实执行，采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace`；截断、定时器未排空或事件读取失败时 `complete=false` |
+| `--fuzz` | `--restore` / `--clean`：在封闭运行时执行 concolic fuzz campaign，应用 target 实参并记录崩溃、超时与分支覆盖，写入 `audit.fuzz`；插桩失败 / 超时 / 实参未应用时 `complete=false` |
 | `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
 | `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
@@ -869,7 +869,7 @@ if (audit.status !== "verified") {
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
 - 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.js` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
-- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.js` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（见 limitations），不是完备的跨变换传播证明。
+- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.js` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
 
 ```js
 import { investigate } from "./src/insights/insight.js";
@@ -1166,7 +1166,7 @@ pnpm test:rebuild
 pnpm test:restore
 
 # V&V（仓库级 definition of done）
-# 需要 `open-ontologies` v2.1.0 在 PATH 上（check/ontology 失败关闭）
+# 需要 `open-ontologies` CLI 在 PATH 上（CI 固定 v2.1.0；check/ontology 失败关闭）
 pnpm vv                                               # 完整六阶段 gate
 pnpm vv:detect                                        # 单阶段；也有 vv:test / vv:verify / vv:evaluate / vv:confirm / vv:accept
 pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）
@@ -1234,7 +1234,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
 覆盖矩阵全部通过。
 
-- 默认 strict：缺上游证据、缺差分样本、warning、证据篡改都会失败；
+- 默认 strict：缺上游证据、缺差分样本、检测阶段 warning、证据篡改都会失败（`check/static`、`check/dead-code` 的预算内 advisory 警告除外，见 `config.check.*.maxWarnings`）；
 - 每个可执行 case 在隔离 `node:vm` 中做“原程序 vs 输出”差分执行，比较
   完成值、异常、console 输出与超时；
 - `--decode-strings` 这类有意改变字符串语义的能力必须通过 `expected` 声明并校验，不能伪装成语义等价；

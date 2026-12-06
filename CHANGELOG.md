@@ -16,7 +16,7 @@
 - 新增 `src/insights/cpg.js`（装配）、`cpg-graph.js`（节点 / 边分配与预算）、`dug.js`（定义 / 使用 / may def-use）、`cdg.js`（CHK 后支配者 + FOW 控制依赖）、`cpg-query.js`（may 切片、def-use 链、callers / callees）与 `cpg-verify.js`（结构校验）；全部登记为分析基础设施，不新增 MECE 分析层。
 - 新增 `cpgBackwardSlice` / `cpgForwardSlice` 等查询 API；切片始终携带 `cpg-slice-may`，预算截断与闭包 / 字段 / 异常边界显式失败关闭。
 - 新增 `docs/cpg.md`（schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系），并在 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md` 与本体中同步。
-- 分析模块 LOC 预算更新为 18,256（CPG cut，2026-12-06 批准）；本体 `cj:AnalysisInfrastructure` 由 9 个增至 15 个，INV-8 / INV-9 同步。
+- CPG cut 当时的分析模块 LOC 预算为 18,256（后续洞察引擎 cut 更新为 25,157）；本体 `cj:AnalysisInfrastructure` 由 9 个增至 15 个，INV-8 / INV-9 同步。
 
 #### 洞察引擎（Insight Engine）
 
@@ -31,7 +31,7 @@
 - 新增真实动态执行：`src/restore/runtime-instrument.js` 对内存副本做 `__cj_*` 探针插桩，在 quickjs 封闭运行时执行，采集调用 / 分支 / 参数值 / 值流污点；`--restore/--clean --runtime-trace` 写入 `audit.runtimeTrace`，`--fuzz` 执行 concolic campaign 并记录异常与真实分支覆盖到 `audit.fuzz`。磁盘文件与输出代码不变。
 - 动态侧仍只消费调用方注入的纯数据观察；probe / fuzz / concolic 输出计划与预言，不执行输入、不创建 VM、不插桩。注入的运行时全局值 / 函数实参还会作为 `runtime:global` / `runtime:argument` 证据补充类型系统（动态辅助静态）。
 - 新增 `docs/insight-engine.md`，并同步 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md`、`AGENTS.md` 与本体。
-- 分析 / 洞察模块 LOC 预算更新为 25,151；本体 `cj:AnalysisInfrastructure` 由 15 个增至 27 个，INV-8 / INV-9 同步。
+- 分析 / 洞察模块 LOC 预算更新为 25,157；本体 `cj:AnalysisInfrastructure` 由 15 个增至 27 个，INV-8 / INV-9 同步。
 
 #### 协作入口与模板
 
@@ -63,10 +63,19 @@
 - `package.json` 补全元数据：`description` 由空字符串改为 `"code rebuilder"`，`author` 由空字符串改为 `"CalderKnox"`（`aba1d0e`）。
 - `.github/workflows/` 下 5 个文件的 `actions/checkout` 引用由 `@v6` 改为 `@main`：`cd.yml`、`codeql.yml`、`dependency-review.yml`、`release.yml` 各 1 处，`reusable-ci.yml` 2 处，共 6 处（`9dcf0cb`）。
 
+### 修复（Fixed）
+
+- **运行时 trace 完整性**：插桩始终注入 `__cj_*` helper 前导，探针预算耗尽不再生成调用未定义函数的代码；`localStorage.getItem` / `sessionStorage.getItem` 等方法式 source 记录调用返回值且只求值一次，不再丢失 receiver；`>1,000` 事件按 900 条分块读取并识别序列化截断；执行后默认排空定时器，截断 / 排空失败写入 limitations。
+- **污点正确性**：只匹配 source 先于 sink 的事件并按 source/sink 键去重；字符串 source 要求子串命中，非字符串要求 `Object.is` 同值，消除数值前缀误报；`trace.js` 的 `unobservedStatic` 按命中的静态 finding 去重计数。
+- **fuzz 正确性**：campaign 通过 `targetName` / `args` 注入入口实参，并以 `__cj_fuzz__` call 事件确认实际调用；无法调用时记 `runtime-fuzz-args-not-applied` 且 `complete=false`。失败用例用未插桩 control run 区分程序异常 / 插桩失败；超时单独计数并令 `status=inconclusive`、`complete=false`。
+- **分层与本体**：把常量求值移到中立 `src/shared/constant-eval.js`，`src/insights` 不再 import `src/restore`（旧路径保留兼容 re-export）；新增 import-boundary 测试；本体新增 `cj:sharedModule` 并让 INV-3 显式禁止 `analysisModule → restoreModule`。
+- **V&V 计数与严格语义**：`tests/vv/config.js` 补齐 `validate/reconstruction`（10 lanes）、对齐 smell hard limits 280/1300，并实现 `detect.baseline.failOnDrift`（配置失配 / 输出漂移升级为 warn）；检测基线重新生成并启用 fail-on-drift。文档 / 本体计数对齐 13 checks、12 test lanes、10 validate lanes、16 acceptance criteria、42 文件 / 410 analysis tests、36 expected cases、`minTests 1750`；明确 strict 的零容忍只针对检测语义 warning 与 lint，`check/static` / `check/dead-code` 的 advisory 走 100 条预算。
+
 ### 测试与文档（Tests & Docs）
 
+- 修复后最终验收：`pnpm vv` run `2026-12-06T14-43-43-235Z` **ACCEPTED**（检测 **13/13** / 0 warn / 0 drift、测试 **2035/2035** / 12 lanes、验证 **38/38** / differential **35/35** / validate **10/10**、评估 **score 97.2 / p95 21.931ms**、确认 **11/11 checks + 12/12 requirements**、验收 **16/16 criteria**）；本体合并图 **2,905 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
 - 洞察引擎验收：`pnpm vv` run `2026-12-06T14-01-05-829Z` **ACCEPTED**（检测 **13/13**、测试 **2022/2022**、验证 **38/38**、评估 **score 97.19 / p95 22.702ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）；覆盖 cut 新增 `patterns.js` / `trace.js` / `fuzz.js`。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
-- CodeGraph / Open Ontologies 升级：CodeGraph `sync` 覆盖 **420 files / 5,081 nodes / 20,865 edges**，新模块 `runtime-instrument.js` / `patterns.js` / `trace.js` / `fuzz.js` 可查询；本体新增 `cj:runtimeInstrumentComponent` 与 `--insight` / `--trace` / `--runtime-trace` / `--fuzz` CLI facts，本地 Open Ontologies 切换为持久 RocksDB（`.open-ontologies/triplestore/`，`clear` 后单次 `load`），合并图为 **2,898 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
+- CodeGraph / Open Ontologies 升级：CodeGraph `sync` 覆盖 **420 files / 5,081 nodes / 20,865 edges**，新模块 `runtime-instrument.js` / `patterns.js` / `trace.js` / `fuzz.js` 可查询；本体新增 `cj:runtimeInstrumentComponent` 与 `--insight` / `--trace` / `--runtime-trace` / `--fuzz` CLI facts，本地 Open Ontologies 切换为持久 RocksDB（`.open-ontologies/triplestore/`，`clear` 后单次 `load`），合并图由 **2,898 triples** 增至 **2,905 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
 - 文档对齐：`AGENTS.md` 由 220 行压缩到 89 行（-60%），保留模式、分层、pipeline、effect/删除守卫、restore/clean fail-closed、ontology 与 V&V 全部操作规则；`README.md` 按实际 `src/insights/`、`src/restore/`、`src/engine/`、`src/utils/` 与 `tests/` 重建目录树，补齐 `--insight`、`audit.insight`、CPG/洞察能力表，并把 V&V 计数对齐为 13 checks / 12 test lanes / 10 validate lanes / 16 acceptance criteria。交叉校验：CLI `--help` 选项、`ANALYSIS_IDS`、`tests/vv/config.json` 与文档无漂移。
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。

@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格：MLIR 形状的混合分析升级
 
 - 状态：**IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED**；IR-2 = **FRONTIER**；IR-4 = **NO-GO**。
-- 基线：机械升格后的 `src/insights/`；当前 **15,523** 行（IR-0a/0b/1/3 批准预算内）。
+- 基线：机械升格后的 `src/insights/`；当前 **25,157** 行（IR-0a/0b/1/3 与洞察引擎预算内）。
 - 相关：`docs/call-op.md`（Cut 0）、`docs/call-ops.md`（Cut 1）、`docs/program-analysis.md`。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority / 不可表达不变量驱动，并在同一 Cut 删除被替代代码。
 

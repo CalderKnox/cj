@@ -52,7 +52,7 @@ flowchart LR
 阶段顺序是契约：`confirm` 只消费 `detect → test → verify → evaluate`， `accept` 只消费前五个阶段，不重新做验证。`--skip` 可以用于调试，但 `accept` 会因为缺少上游证据而拒绝。
 
 每个阶段内部还执行分类 lane：检测 13 项 check、测试 12 项 test、
-验证 8 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
+验证 10 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
 失败都会让所属阶段失败。
 
 ## 3. 运行
@@ -161,12 +161,13 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `output-growth` | warn | 压缩 AST 体积增长超过 `maxGrowthPercent` |
 | `feature-increase` | warn | 残留特征计数反而增加 |
 | `residue` | info | 某类残留特征没有减少 |
-| `baseline-missing` / `baseline-stale-config` | info | 无基线 / 基线由不同配置生成 |
+| `baseline-missing` / `baseline-stale-config` | info / warn（`failOnDrift`） | 无基线 / 基线由不同配置生成 |
 | `baseline-invalid` | error | 基线文件存在但不是合法基线文档 |
 | `baseline-input-drift` / `baseline-new-case` | info | 语料变化（不是缺陷） |
-| `output-drift` | info（可配 error） | 同一输入产生不同输出 |
+| `output-drift` | info / warn（`failOnDrift`） | 同一输入产生不同输出 |
 
-体积使用**压缩 AST 重新生成后的字节数**，避免 pretty-print 噪声。
+体积使用**压缩 AST 重新生成后的字节数**，避免 pretty-print 噪声。 `detect.baseline.failOnDrift: true` 时，配置失配与输出漂移升级为 warn， strict 下直接阻止阶段通过；语料输入变化仍为 info（它是可评审的语料更新，
+不是回归）。
 严格模式下 warn 也会导致阶段失败（`strict && detect.failOnWarnings`）。
 
 检测阶段同时执行 13 项代码质量 lane：
@@ -189,7 +190,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 任一 lane 缺失、崩溃或失败都会让检测阶段失败。lane 的结果写入 `01-detect.json` 的顶层 `checks`。
 
-`check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制。工具缺失是 **fail-closed**：不会跳过。
+`check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制（不强制该版本，低于 v2.1.0 时以实际命令支持为准）。工具缺失是 **fail-closed**：不会跳过。
 
 `tests/vv/baselines/api.json` 记录公共 API 的 type / arity；有意变更后需更新
 基线（`captureApi()` 会生成当前快照），否则 `check/api-compat` 会按
@@ -214,8 +215,8 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `test/module` | 随机语义测试与真实 bundle 集成测试 |
 | `test/interface` | CLI 与 V&V 自测的接口契约 |
 | `test/acceptance` | `tests/acceptance/` 的 BDD/ATDD 验收场景 |
-| `test/analysis` | `tests/analysis/` 的 27 个文件、至少 317 个测试；缺失或少于预算即失败 |
-| `test/differential` | 27 个可执行 case 的原程序 vs 输出差分执行 |
+| `test/analysis` | `tests/analysis/` 的 42 个文件、至少 410 个测试；缺失或少于预算即失败 |
+| `test/differential` | 35 个可执行 case 的原程序 vs 输出差分执行 |
 | `test/metamorphic` | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变 |
 | `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合 |
 | `test/fuzz` | 36 个 seeded 随机程序，去混淆后差分执行 |
@@ -243,7 +244,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | lane | 驱动 | 内容 |
 | --- | --- | --- |
 | `validate/formal` | 数据证明 | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check |
-| `validate/simulation` | 模型仿真 | 28 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
+| `validate/simulation` | 模型仿真 | 36 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
 | `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定 |
 | `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行 |
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
@@ -344,17 +345,17 @@ capabilities: {
 | `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料    |
 | `VV-CHECK-1`    | 13 类代码质量检查全部执行并通过             |
 | `VV-TEST-1`     | 12 类测试全部执行并通过                     |
-| `VV-VALIDATE-1` | 8 类验证驱动全部执行并通过                  |
+| `VV-VALIDATE-1` | 10 类验证驱动全部执行并通过                 |
 | `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据    |
 
 ### 5.6 验收 Acceptance
 
-十五条验收标准（全部来自已有证据，不重新验证）：
+十六条验收标准（全部来自已有证据，不重新验证）：
 
 1. `evidence.complete`：六个阶段产物齐全；
 2. `evidence.binding`：所有产物与 manifest 绑定当前配置 / 语料；
 3. `evidence.chain`：链式哈希独立重算一致；
-4. `detect.clean`：0 error；strict 下 0 warn；
+4. `detect.clean`：0 error；strict 下检测阶段 0 warn（`check/static`、`check/dead-code` 的预算内 advisory 警告不计入）；
 5. `test.green`：测试全绿且数量达标；
 6. `verify.semantic`：0 失败、差分样本 > 0、0 mismatch、预期行为 0 失败；
 7. `evaluate.thresholds`：0 阈值失败、0 skip、0 transform error；
@@ -362,7 +363,7 @@ capabilities: {
 9. `requirements.traceability`：需求全部覆盖且通过；
 10. `check.categories`：13 项 check lane 全部执行并通过；
 11. `test.categories`：12 项 test lane 全部执行并通过；
-12. `validate.categories`：9 项 validate lane 全部执行并通过；
+12. `validate.categories`：10 项 validate lane 全部执行并通过；
 13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
 14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
 15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）；
@@ -397,10 +398,14 @@ capabilities: {
 默认 `strict: true`：
 
 - 检测阶段的 warning 会导致失败；
-- 验收要求 0 warning；
+- 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（实际 1756），删减测试必须同时下调该值，成为可评审的显式决定。
+- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（实际 2035），删减测试必须同时下调该值，成为可评审的显式决定。
 - 逐文件下限：`tests/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；减少测试必须同一次改动显式修改基线。
+
+“strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings`（默认 100）预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
+的语义 warning（漂移、体积、特征增长）和 `check/lint` 的 0 warning 门禁
+会让 strict 运行失败；预算内的 static/smell 警告不会。
 
 `--no-strict` 只关闭 warning 的失败语义；证据完整性、篡改检测、语义验证
 仍然是硬约束。
@@ -452,7 +457,7 @@ capabilities: {
 | `expected.value` | 否 | 预期执行完成值（字符串形式的 `describeValue`） |
 
 `expected` 同时是 `validate/simulation` 的模型预言机：普通 case 会先校验
-模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。当前内置语料有 28 个 expected 用例。
+模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。当前内置语料有 36 个 expected 用例。
 
 新增语料的原则：
 
