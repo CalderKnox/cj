@@ -4,7 +4,7 @@ import {
   applyBinaryOperator,
   applyUnaryOperator,
   evaluateConstant,
-} from "../restore/transformer/expression/evaluator.js";
+} from "../shared/constant-eval.js";
 import { isCallNode, targetNameOf } from "./call-shape.js";
 import { staticKeyOf } from "./op-ast.js";
 import {

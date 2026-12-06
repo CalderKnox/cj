@@ -2,7 +2,7 @@ import {
   applyUnaryOperator,
   applyBinaryOperator,
   evaluateConstant,
-} from "../restore/transformer/expression/evaluator.js";
+} from "../shared/constant-eval.js";
 import { isBottomState, lookupIdentifier } from "./abstract-state.js";
 import {
   BOTTOM,

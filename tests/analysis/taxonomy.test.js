@@ -114,4 +114,60 @@ describe("analysis taxonomy (MECE)", () => {
       }
     }
   });
+
+  it("does not let insights or engine import restore", () => {
+    const srcDir = path.resolve(ANALYSIS_DIR, "..");
+    const insights = walkFiles(ANALYSIS_DIR);
+    const engine = walkFiles(path.join(srcDir, "engine"));
+    const shared = walkFiles(path.join(srcDir, "shared"));
+
+    for (const file of insights) {
+      const source = fs.readFileSync(file, "utf8");
+
+      expect(source, `${path.basename(file)} imports restore`).not.toMatch(
+        /from\s+"(?:\.\.\/)+restore\//
+      );
+    }
+
+    for (const file of engine) {
+      const source = fs.readFileSync(file, "utf8");
+
+      expect(
+        source,
+        `${path.basename(file)} imports insights/restore`
+      ).not.toMatch(/from\s+"(?:\.\.\/)+(?:insights|restore)\//);
+      expect(source, `${path.basename(file)} imports Babel`).not.toMatch(
+        /from\s+"@babel\//
+      );
+    }
+
+    for (const file of shared) {
+      const source = fs.readFileSync(file, "utf8");
+
+      expect(
+        source,
+        `${path.basename(file)} imports a higher layer`
+      ).not.toMatch(/from\s+"\.\.\//);
+    }
+  });
 });
+
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
+function walkFiles(dir) {
+  const result = [];
+
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      result.push(...walkFiles(file));
+    } else if (entry.name.endsWith(".js")) {
+      result.push(file);
+    }
+  }
+
+  return result;
+}

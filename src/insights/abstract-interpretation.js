@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { evaluateConstant } from "../restore/transformer/expression/evaluator.js";
+import { evaluateConstant } from "../shared/constant-eval.js";
 import {
   augmentGraph,
   feasibilityOf,

@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { evaluateConstant } from "../restore/transformer/expression/evaluator.js";
+import { evaluateConstant } from "../shared/constant-eval.js";
 import { intrinsicCallEffects, taggedTemplateEffects } from "./call-op.js";
 import { isCallNode } from "./call-shape.js";
 import { EFFECT_CATEGORIES, highest } from "./eff.js";

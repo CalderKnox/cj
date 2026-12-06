@@ -32,6 +32,7 @@ ASK {
 
 # INV-3: no forbidden layering edge exists.
 ASK {
+  FILTER NOT EXISTS { cj:analysisModule cj:dependsOn cj:restoreModule . }
   FILTER NOT EXISTS { cj:engineModule cj:dependsOn cj:restoreModule . }
   FILTER NOT EXISTS { cj:cliModule cj:dependsOn cj:engineModule . }
   FILTER NOT EXISTS {

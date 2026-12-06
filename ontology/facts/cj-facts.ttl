@@ -116,18 +116,24 @@ cj:restoreModule a cj:RestoreModule ;
     cj:sourceFile "src/restore/index.js" ;
     cj:modulePath "src/restore" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
-        cj:engineModule , cj:utilsModule ;
+        cj:engineModule , cj:utilsModule , cj:sharedModule ;
     cj:usesRuntime cj:quickjsRuntime ;
     cj:hasComponent cj:rebuildComponent , cj:restoreComponent ,
         cj:cleanComponent , cj:verifiedReductionComponent ,
         cj:iifeReductionComponent , cj:runtimeInstrumentComponent ;
     cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc .
 
-cj:analysisModule a cj:AnalysisModule ;
-    rdfs:label "src/insights"@en ;
+cj:sharedModule a cj:Module ;
+    rdfs:label "src/shared"@en ;
+    rdfs:comment "中立的纯原语层：常量求值等无副作用共享代码；可被 insights / restore 导入，自身不得依赖它们。"@zh ;
+    cj:sourceFile "src/shared/constant-eval.js" ;
+    cj:modulePath "src/shared" .
+
+cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
     rdfs:comment "只读、有界、可审计的 MECE 程序分析；不执行输入、不修改 AST。"@zh ;
     cj:sourceFile "src/insights/index.js" ;
     cj:modulePath "src/insights" ;
+    cj:dependsOn cj:sharedModule ;
     cj:hasAnalysisLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer , cj:orchestrationLayer ;
