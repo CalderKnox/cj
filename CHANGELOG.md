@@ -1,8 +1,8 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`02bd6ff`，共 **300** 次提交、**72** 次推送/同步到远端 `origin/main`；`02bd6ff` 之后的 docs 提交见下一次升级）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`5a2945a`，共 **326** 次提交、**74** 次推送/同步到远端 `origin/main`）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..02bd6ff` 为 299）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..5a2945a` 为 325）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
@@ -63,7 +63,7 @@
 
 ### 测试与文档（Tests & Docs）
 
-- 洞察引擎验收：`pnpm vv` run `2026-12-06T07-30-27-528Z` **ACCEPTED**（检测 **13/13**、测试 **1996/1996**、验证 **38/38**、评估 **score 97.19 / p95 22.799ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）。
+- 洞察引擎验收：`pnpm vv` run `2026-12-06T07-30-27-528Z` **ACCEPTED**（检测 **13/13**、测试 **1996/1996**、验证 **38/38**、评估 **score 97.19 / p95 22.799ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。
 - 重写 `README.md` 的 `## 功能概览`：由单张能力表改为五层模型（声明 / 表达式 / 语句 / 数据与数据流 / 控制结构与控制流），新增 MECE 能力地图、跨层运行模式表与固定流水线顺序说明（`bd0f06c`）。
@@ -270,6 +270,8 @@
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 74 | 2026-12-06 15:32:49 | `5a2945a` | `d3173d3..5a2945a`（3） | restore 集成：analysis facades、restore wiring、CHANGELOG V&V |
+| 73 | 2026-12-06 14:43:24 | `d3173d3` | `d758cf1..d3173d3`（6） | 洞察引擎：rename、CPG、analysis kernels、orchestrator / CLI / MLIR、CHANGELOG |
 | 72 | 2026-12-05 23:47:35 | `02bd6ff` | `f5a4876..02bd6ff`（1） | 放宽 mssdk 规范化集成测试超时（30s→60s） |
 | 71 | 2026-12-05 23:38:19 | `f5a4876` | `22241db..f5a4876`（1） | 升级 CHANGELOG.md 至 22241db（Claude/MCP 配置清理历史） |
 | 70 | 2026-12-05 23:32:50 | `22241db` | `2bde9e6..22241db`（3） | 移除 `/goal` 命令、项目 MCP 服务器改为显式批准、`.mcp.json` 改用 pnpm `pnx` 与项目相对路径 |
