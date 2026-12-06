@@ -141,7 +141,8 @@ cj:analysisModule a cj:AnalysisModule ;
         cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
         cj:insightConstraintsComponent , cj:insightTypesComponent ,
         cj:insightProbePlanComponent , cj:insightTaxonomyComponent ,
-        cj:insightEngineComponent , cj:insightCpgMlirComponent ;
+        cj:insightEngineComponent , cj:insightCpgMlirComponent ,
+        cj:restoreEvidenceComponent , cj:programAnalysisComponent ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc ,
         cj:insightDoc .
 
@@ -300,6 +301,18 @@ cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/cpg-mlir.js"@en ;
     rdfs:comment "CPG 的 MLIR 形状文本投影：确定性、有界、无原生 MLIR 依赖。"@zh ;
     cj:sourceFile "src/insights/cpg-mlir.js" ;
+    cj:isInfrastructure true .
+
+cj:restoreEvidenceComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/restore-evidence.js"@en ;
+    rdfs:comment "restore 面向的洞察证据门面：压缩 investigate() 输出为纯 JSON 审计证据与候选提示。"@zh ;
+    cj:sourceFile "src/insights/restore-evidence.js" ;
+    cj:isInfrastructure true .
+
+cj:programAnalysisComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/program-analysis.js"@en ;
+    rdfs:comment "restore 混合分析的程序分析门面：共享 CFG / binding table 与惰性引用 / 数据流 / 抽象 / 符号缓存。"@zh ;
+    cj:sourceFile "src/insights/program-analysis.js" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------

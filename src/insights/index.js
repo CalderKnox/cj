@@ -1139,4 +1139,6 @@ export { createProbePlan } from "./probe-plan.js";
 
 export { CPG_MLIR_VERSION, renderCPG } from "./cpg-mlir.js";
 
+export { createProgramAnalysis } from "./program-analysis.js";
+
 export { executeConcolically } from "./symbolic-concolic.js";

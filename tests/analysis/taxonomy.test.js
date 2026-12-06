@@ -72,6 +72,8 @@ describe("analysis taxonomy (MECE)", () => {
       "insight-taxonomy.js",
       "insight.js",
       "cpg-mlir.js",
+      "restore-evidence.js",
+      "program-analysis.js",
     ]);
 
     const files = fs

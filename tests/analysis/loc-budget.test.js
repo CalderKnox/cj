@@ -11,7 +11,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // Insight engine cut (2026-12-06): cfa.js + constraints.js + type-system.js +
 // probe-plan.js + insight-taxonomy.js + insight.js; src/analysis renamed to
 // src/insights. Approved as the requested capability increment.
-const BASELINE = 23421;
+// Restore integration cut (2026-12-06): restore-evidence.js +
+// program-analysis.js.
+const BASELINE = 23823;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));
