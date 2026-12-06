@@ -25,6 +25,17 @@ describe(instrumentProgram, () => {
     expect(result.code).toContain("__cj_source");
     expect(result.probes).toBeGreaterThan(0);
   });
+
+  it("always emits the probe preamble even when the budget is zero", () => {
+    const result = instrumentProgram("function f() { return 1; } f();", {
+      maxProbes: 1,
+    });
+
+    expect(result.probes).toBe(1);
+    expect(result.truncated).toBe(true);
+    expect(result.code).toContain("globalThis.__cj_events = []");
+    expect(result.code).not.toContain("__cj_test(");
+  });
 });
 
 describe(collectRuntimeTrace, () => {
@@ -40,6 +51,68 @@ describe(collectRuntimeTrace, () => {
     expect(trace.branches.some((entry) => entry.taken === true)).toBe(true);
     expect(trace.taint.length).toBeGreaterThan(0);
     expect(trace.taint[0].matchedBy).toBe("value-flow");
+  });
+
+  it("records method-style storage reads without breaking the receiver", async () => {
+    const trace = await collectRuntimeTrace(`
+      localStorage.setItem("token", "secret");
+      var value = localStorage.getItem("token");
+      document.write(value);
+    `);
+
+    expect(trace.complete).toBe(true);
+    expect(
+      trace.taint.some(
+        (entry) =>
+          entry.source.name === "localStorage.getItem" &&
+          entry.sink.name === "write"
+      )
+    ).toBe(true);
+  });
+
+  it("only matches sources that execute before the sink", async () => {
+    const trace = await collectRuntimeTrace(`
+      document.write("secret");
+      localStorage.setItem("token", "secret");
+      var value = localStorage.getItem("token");
+    `);
+
+    expect(trace.taint).toHaveLength(0);
+  });
+
+  it("does not match a string source by numeric prefix", async () => {
+    const trace = await collectRuntimeTrace(`
+      localStorage.setItem("digit", "1");
+      var value = localStorage.getItem("digit");
+      document.write(10);
+    `);
+
+    expect(trace.taint).toHaveLength(0);
+  });
+
+  it("reads more than one serializer chunk of events", async () => {
+    const code = Array.from(
+      { length: 1_050 },
+      (_, index) => `if (true) { var v${index} = ${index}; }`
+    ).join("\n");
+    const trace = await collectRuntimeTrace(code);
+
+    expect(trace.eventCount).toBeGreaterThan(1_000);
+    expect(trace.complete).toBe(true);
+    expect(trace.limitations).not.toContain(
+      "runtime-trace-serializer-truncated"
+    );
+  });
+
+  it("drains timer callbacks before reading events", async () => {
+    const trace = await collectRuntimeTrace(`
+      setTimeout(function () {
+        if (true) { return 1; }
+      }, 0);
+    `);
+
+    expect(trace.branches.length).toBeGreaterThan(0);
+    expect(trace.limitations).toContain("runtime-trace-timers-drained");
   });
 });
 
@@ -61,6 +134,61 @@ describe(runFuzzing, () => {
     expect(result.crashed).toBe(1);
     expect(result.cases).toHaveLength(2);
     expect(result.complete).toBe(true);
+  });
+
+  it("applies a target function's fuzz arguments", async () => {
+    const result = await runFuzzing(
+      'function target(x) { if (x === 7) { throw new Error("boom"); } return x; }',
+      {
+        cases: [
+          { id: "crash", targetName: "target", args: [7] },
+          { id: "safe", targetName: "target", args: [1] },
+        ],
+      },
+      { seed: 1 }
+    );
+
+    expect(result.cases[0].failureKind).toBe("program");
+    expect(result.cases[1].ok).toBe(true);
+    expect(result.crashed).toBe(1);
+    expect(result.complete).toBe(true);
+    expect(result.limitations).not.toContain("runtime-fuzz-args-not-applied");
+  });
+
+  it("reports when a target cannot be invoked", async () => {
+    const result = await runFuzzing(
+      "var value = 1;",
+      { cases: [{ id: "missing", targetName: "target", args: [7] }] },
+      { seed: 1 }
+    );
+
+    expect(result.cases[0].ok).toBe(true);
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("runtime-fuzz-args-not-applied");
+  });
+
+  it("marks a timeout as incomplete rather than completed", async () => {
+    const result = await runFuzzing(
+      "while (true) {}",
+      { cases: [{ id: "hang", targetName: null }] },
+      { seed: 1, limits: { timeoutMs: 50 } }
+    );
+
+    expect(result.timeouts).toBe(1);
+    expect(result.status).toBe("inconclusive");
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("runtime-fuzz-timeout");
+  });
+
+  it("reports when arguments cannot be applied", async () => {
+    const result = await runFuzzing(
+      "var value = 1;",
+      { cases: [{ id: "orphan", args: [1] }] },
+      { seed: 1 }
+    );
+
+    expect(result.cases[0].ok).toBe(true);
+    expect(result.limitations).toContain("runtime-fuzz-args-not-applied");
   });
 
   it("honours the case budget", async () => {

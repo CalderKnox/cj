@@ -171,10 +171,8 @@ export function instrumentProgram(code, options = {}) {
     },
   });
 
-  if (!state.truncated) {
-    const preamble = parse(PROBE_SOURCE, { sourceType: "script" });
-    ast.program.body.unshift(...preamble.program.body);
-  }
+  const preamble = parse(PROBE_SOURCE, { sourceType: "script" });
+  ast.program.body.unshift(...preamble.program.body);
 
   return {
     code: generate(ast, { comments: true, compact: false }),
@@ -207,60 +205,150 @@ export async function runInstrumentedProgram(code, options = {}) {
     seed: options.seed,
     limits: options.limits,
   });
+  const limitations = new Set(instrumented.limitations);
 
   try {
     const prelude = globalsPrelude(options.globals);
-    const result = sandbox.evaluate(`${prelude}\n${instrumented.code}`);
+    const result = sandbox.evaluate(
+      `${prelude}\n${instrumented.code}${callSuffix(options.call)}`
+    );
 
     if (!result.ok || result.timedOut) {
-      const failureEvents = sandbox.evaluate("globalThis.__cj_events");
-      const events = Array.isArray(failureEvents.value)
-        ? failureEvents.value.map(normalizeEvent).filter(Boolean)
-        : [];
+      const failure = readEvents(sandbox, limitations);
+
+      limitations.add("runtime-trace-execution-failed");
 
       return {
         ok: false,
-        events,
+        events: failure.events,
         error: result.error ?? {
           name: "TraceError",
           message: "execution failed",
         },
         timedOut: result.timedOut === true,
-        truncated: instrumented.truncated,
+        truncated: instrumented.truncated || failure.truncated,
         instrumented: instrumented.probes,
         complete: false,
-        limitations: [
-          ...instrumented.limitations,
-          "runtime-trace-execution-failed",
-        ],
+        limitations: [...limitations].sort(),
         sourceHash: sourceHash(code),
       };
     }
 
-    const eventsResult = sandbox.evaluate("globalThis.__cj_events");
-    const events = Array.isArray(eventsResult.value)
-      ? eventsResult.value.map(normalizeEvent).filter(Boolean)
-      : [];
+    let timerTruncated = false;
+
+    if (options.drain !== false) {
+      try {
+        const drained = sandbox.drain(
+          options.timerHorizon ?? 1_000,
+          options.maxTimerCallbacks ?? 1_000
+        );
+
+        limitations.add("runtime-trace-timers-drained");
+
+        if (drained.truncated || drained.pending > 0) {
+          timerTruncated = true;
+          limitations.add("runtime-trace-timers-truncated");
+        }
+      } catch {
+        timerTruncated = true;
+        limitations.add("runtime-trace-timer-failed");
+      }
+    }
+
+    const read = readEvents(sandbox, limitations);
     const truncated =
-      instrumented.truncated || events.length >= DEFAULT_MAX_EVENTS;
+      instrumented.truncated ||
+      read.truncated ||
+      timerTruncated ||
+      read.events.length >= DEFAULT_MAX_EVENTS;
+
+    if (truncated) {
+      limitations.add("runtime-trace-truncated");
+    }
 
     return {
       ok: true,
-      events,
+      events: read.events,
       error: null,
       timedOut: false,
       truncated,
       instrumented: instrumented.probes,
       complete: !truncated,
-      limitations: [
-        ...instrumented.limitations,
-        ...(truncated ? ["runtime-trace-event-budget"] : []),
-      ],
+      limitations: [...limitations].sort(),
       sourceHash: sourceHash(code),
     };
   } finally {
     await sandbox.dispose();
   }
+}
+
+/**
+ * 读取 `__cj_events`，按 900 条分块，避免触发引擎 1,000 条序列化截断。
+ *
+ * @param {object} sandbox
+ * @param {Set<string>} limitations
+ * @returns {{ events: object[], truncated: boolean }}
+ */
+function readEvents(sandbox, limitations) {
+  try {
+    const lengthResult = sandbox.evaluate("globalThis.__cj_events.length");
+    const total = Number(lengthResult.value);
+
+    if (!Number.isFinite(total) || total <= 0) {
+      return { events: [], truncated: lengthResult.truncated === true };
+    }
+
+    const events = [];
+    let truncated = lengthResult.truncated === true;
+    const chunkSize = 900;
+
+    for (let start = 0; start < total; start += chunkSize) {
+      const chunk = sandbox.evaluate(
+        `globalThis.__cj_events.slice(${start}, ${start + chunkSize})`
+      );
+
+      if (chunk.truncated === true) {
+        truncated = true;
+        limitations.add("runtime-trace-serializer-truncated");
+        break;
+      }
+
+      if (Array.isArray(chunk.value)) {
+        events.push(...chunk.value);
+      }
+    }
+
+    const normalized = events.map(normalizeEvent).filter(Boolean);
+
+    if (total > DEFAULT_MAX_EVENTS) {
+      truncated = true;
+      limitations.add("runtime-trace-event-budget");
+    }
+
+    return { events: normalized, truncated };
+  } catch {
+    limitations.add("runtime-trace-events-unreadable");
+
+    return { events: [], truncated: true };
+  }
+}
+
+/**
+ * 在入口函数上执行 fuzz 的具体实参。
+ *
+ * @param {{ name?: string, args?: unknown[] } | null | undefined} call
+ * @returns {string}
+ */
+function callSuffix(call) {
+  if (!call || typeof call.name !== "string" || call.name.length === 0) {
+    return "";
+  }
+
+  const name = JSON.stringify(call.name);
+  const args = JSON.stringify(Array.isArray(call.args) ? call.args : []);
+
+  // `__cj_probe` 只存在于插桩副本；control run 用 typeof 守卫跳过标记。
+  return `\n;if (typeof globalThis[${name}] === "function") { if (typeof globalThis.__cj_probe === "function") { globalThis.__cj_probe("call", "__cj_fuzz__", ${name}, null, null); } globalThis[${name}](...${args}); }`;
 }
 
 /**
@@ -295,19 +383,41 @@ export async function collectRuntimeTrace(code, options = {}) {
     }
   }
 
-  for (const source of run.events.filter((event) => event.kind === "source")) {
+  const taintSeen = new Set();
+
+  for (const [sourceIndex, source] of run.events.entries()) {
+    if (source.kind !== "source") {
+      continue;
+    }
+
     if (typeof source.value !== "string" && typeof source.value !== "number") {
       continue;
     }
 
-    for (const sink of run.events.filter((event) => event.kind === "sink")) {
-      if (matchesTaint(source.value, sink.value)) {
-        taint.push({
-          source: { name: source.name, line: source.line, value: source.value },
-          sink: { name: sink.name, line: sink.line, value: sink.value },
-          matchedBy: "value-flow",
-        });
+    // 只接受“source 先于 sink”的值流；避免执行顺序之外的同值误报。
+    for (
+      let sinkIndex = sourceIndex + 1;
+      sinkIndex < run.events.length;
+      sinkIndex++
+    ) {
+      const sink = run.events[sinkIndex];
+
+      if (sink.kind !== "sink" || !matchesTaint(source.value, sink.value)) {
+        continue;
       }
+
+      const key = `${source.name}|${source.line}|${sink.name}|${sink.line}`;
+
+      if (taintSeen.has(key)) {
+        continue;
+      }
+
+      taintSeen.add(key);
+      taint.push({
+        source: { name: source.name, line: source.line, value: source.value },
+        sink: { name: sink.name, line: sink.line, value: sink.value },
+        matchedBy: "value-flow",
+      });
     }
   }
 
@@ -350,6 +460,8 @@ export async function runFuzzing(code, campaign = {}, options = {}) {
   const cases = [];
   const coverage = new Set();
   let crashed = 0;
+  let instrumentationFailures = 0;
+  let timeouts = 0;
   let truncated = false;
   let argsSkipped = false;
 
@@ -359,13 +471,19 @@ export async function runFuzzing(code, campaign = {}, options = {}) {
       break;
     }
 
-    if (Array.isArray(entry.args) && entry.args.length > 0) {
+    const call =
+      typeof entry.targetName === "string" && Array.isArray(entry.args)
+        ? { name: entry.targetName, args: entry.args }
+        : null;
+
+    if (!call && Array.isArray(entry.args) && entry.args.length > 0) {
       argsSkipped = true;
     }
 
     const run = await runInstrumentedProgram(code, {
       ...options,
       globals: entry.globals ?? {},
+      call,
     });
 
     for (const event of run.events) {
@@ -374,14 +492,34 @@ export async function runFuzzing(code, campaign = {}, options = {}) {
       }
     }
 
-    if (!run.ok) {
+    if (
+      call &&
+      !run.events.some(
+        (event) => event.kind === "call" && event.id === "__cj_fuzz__"
+      )
+    ) {
+      argsSkipped = true;
+    }
+
+    const failureKind = await classifyFailure(code, run, {
+      ...options,
+      globals: entry.globals ?? {},
+      call,
+    });
+
+    if (failureKind === "program") {
       crashed++;
+    } else if (failureKind === "instrumentation") {
+      instrumentationFailures++;
+    } else if (failureKind === "timeout") {
+      timeouts++;
     }
 
     cases.push({
       id: entry.id ?? `case/${cases.length}`,
       ok: run.ok,
       error: run.error,
+      failureKind,
       eventCount: run.events.length,
       branches: run.events.filter((event) => event.kind === "branch").length,
     });
@@ -391,23 +529,106 @@ export async function runFuzzing(code, campaign = {}, options = {}) {
     "runtime-fuzz-instrumented",
     ...(truncated ? ["runtime-fuzz-case-budget"] : []),
     ...(argsSkipped ? ["runtime-fuzz-args-not-applied"] : []),
+    ...(instrumentationFailures > 0
+      ? ["runtime-fuzz-instrumentation-failure"]
+      : []),
+    ...(timeouts > 0 ? ["runtime-fuzz-timeout"] : []),
   ];
 
   return {
     schemaVersion: 1,
     engine: "cj-runtime-fuzz",
-    status: crashed > 0 ? "crashed" : "completed",
+    sourceHash: sourceHash(code),
+    status:
+      crashed > 0
+        ? "crashed"
+        : instrumentationFailures > 0 || timeouts > 0
+          ? "inconclusive"
+          : "completed",
     cases,
     crashed,
+    instrumentationFailures,
+    timeouts,
     coverage: {
       cases: cases.length,
       branchDirections: coverage.size,
       uniqueDirections: [...coverage].sort(),
     },
     truncated,
-    complete: !truncated,
+    complete:
+      !truncated &&
+      instrumentationFailures === 0 &&
+      timeouts === 0 &&
+      !argsSkipped,
     limitations,
   };
+}
+
+/**
+ * 用未插桩执行作为 control run，区分“程序异常”和“插桩导致的失败”。
+ *
+ * @param {string} code
+ * @param {object} run
+ * @param {object} options
+ * @returns {Promise<"program" | "instrumentation" | "timeout" | null>}
+ */
+async function classifyFailure(code, run, options) {
+  if (run.ok) {
+    return null;
+  }
+
+  if (run.timedOut) {
+    return "timeout";
+  }
+
+  const control = await runUninstrumentedProgram(code, options);
+
+  if (control.ok) {
+    return "instrumentation";
+  }
+
+  return sameError(control.error, run.error) ? "program" : "instrumentation";
+}
+
+/**
+ * @param {string} code
+ * @param {object} options
+ * @returns {Promise<{ ok: boolean, error: object | null, timedOut: boolean }>}
+ */
+async function runUninstrumentedProgram(code, options = {}) {
+  const sandbox = await createSandbox({
+    runtime: "quickjs",
+    profile: options.profile,
+    seed: options.seed,
+    limits: options.limits,
+  });
+
+  try {
+    const result = sandbox.evaluate(
+      `${globalsPrelude(options.globals)}\n${code}${callSuffix(options.call)}`
+    );
+
+    return {
+      ok: result.ok === true && result.timedOut !== true,
+      error: result.error ?? null,
+      timedOut: result.timedOut === true,
+    };
+  } finally {
+    await sandbox.dispose();
+  }
+}
+
+/**
+ * @param {object | null} left
+ * @param {object | null} right
+ * @returns {boolean}
+ */
+function sameError(left, right) {
+  if (!left || !right) {
+    return left === right;
+  }
+
+  return left.name === right.name && left.message === right.message;
 }
 
 /**
@@ -491,13 +712,20 @@ function instrumentCall(path, state, addProbe) {
   }
 
   const name = calleeName(path.node.callee);
+  const pathName = calleePath(path.node.callee);
 
   if (!name || name === "eval") {
     return;
   }
 
-  const sink =
-    SINK_PATHS.has(name) || SINK_PATHS.has(calleePath(path.node.callee));
+  // 方法式 source（localStorage.getItem 等）必须记录**返回值**，不能把
+  // callee 成员表达式包成 sequence，否则会丢失 receiver 并破坏调用。
+  if (pathName && SOURCE_PATHS.has(pathName) && name === "getItem") {
+    wrapSourceCall(path, pathName, state, addProbe);
+    return;
+  }
+
+  const sink = SINK_PATHS.has(name) || SINK_PATHS.has(pathName);
 
   if (sink) {
     wrapSink(path, name, state, addProbe);
@@ -578,13 +806,29 @@ function instrumentSourceRead(path, state, addProbe) {
 
   const original = path.node;
   state.wrapped.add(original);
-  path.replaceWith(
-    t.sequenceExpression([
-      sourceCall(id, name, original, lineOf(path)),
-      original,
-    ])
-  );
+  // 单次求值：helper 的参数就是源表达式，返回值即源值；不再使用
+  // `(probe(expr), expr)`，避免 getter / 成员读取被执行两次。
+  path.replaceWith(sourceCall(id, name, original, lineOf(path)));
   path.skip();
+}
+
+/**
+ * @param {object} path
+ * @param {string} name
+ * @param {object} state
+ * @param {() => string | null} addProbe
+ */
+function wrapSourceCall(path, name, state, addProbe) {
+  const id = addProbe();
+
+  if (!id) {
+    return;
+  }
+
+  const original = path.node;
+  state.wrapped.add(original);
+  state.wrapped.add(path.node.callee);
+  path.replaceWith(sourceCall(id, name, original, lineOf(path)));
 }
 
 /**
@@ -684,6 +928,10 @@ function isReadPosition(path) {
     return true;
   }
 
+  if (parent.isCallExpression() && parent.node.callee === path.node) {
+    return false;
+  }
+
   if (parent.isAssignmentExpression() && parent.node.left === path.node) {
     return false;
   }
@@ -709,10 +957,12 @@ function matchesTaint(source, sink) {
     return false;
   }
 
-  const left = String(source);
-  const right = String(sink);
+  if (typeof source === "string" && typeof sink === "string") {
+    return source.length > 0 && sink.includes(source);
+  }
 
-  return left.length > 0 && right.includes(left);
+  // 非字符串只接受同值：避免数值 1 命中字符串 "10" 这类前缀误报。
+  return Object.is(source, sink);
 }
 
 /**
@@ -823,7 +1073,7 @@ function lineOf(path) {
  * @returns {object | null}
  */
 function normalizeEvent(value) {
-  if (!value || typeof value !== "object") {
+  if (!value || typeof value !== "object" || value.kind == null) {
     return null;
   }
 

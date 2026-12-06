@@ -571,7 +571,7 @@ cj:reductionObservabilityComponent a cj:Component ;
 
 cj:runtimeInstrumentComponent a cj:Component ;
     rdfs:label "restore/runtime-instrument.js"@en ;
-    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点 trace，并执行有界 concolic fuzz campaign（crash / 覆盖）；只改内存副本，不写磁盘。"@zh ;
+    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；complete 仅在无截断、无插桩失败、无超时且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
     cj:sourceFile "src/restore/runtime-instrument.js" ;
     cj:dependsOn cj:engineModule , cj:analysisModule , cj:utilsModule ;
     cj:documentedIn cj:insightDoc , cj:restoreReadmeDoc .
