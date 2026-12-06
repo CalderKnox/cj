@@ -62,6 +62,7 @@
 
 ### 测试与文档（Tests & Docs）
 
+- 洞察引擎验收：`pnpm vv` run `2026-12-06T06-33-13-130Z` **ACCEPTED**（检测 **13/13**、测试 **1988/1988**、验证 **38/38**、评估 **score 97.2 / p95 21.941ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。本次改动拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）。
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。
 - 重写 `README.md` 的 `## 功能概览`：由单张能力表改为五层模型（声明 / 表达式 / 语句 / 数据与数据流 / 控制结构与控制流），新增 MECE 能力地图、跨层运行模式表与固定流水线顺序说明（`bd0f06c`）。
