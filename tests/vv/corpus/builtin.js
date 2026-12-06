@@ -256,6 +256,12 @@ export const BUILTIN_CASES = [
     expected: { value: '"hello"' },
   },
   {
+    id: "sandbox/closed-expression",
+    code: '(function () { return "olleh".split("").reverse().join(""); })();',
+    options: { sandbox: true, sandboxOptions: { timeoutMs: 500 } },
+    expected: { value: '"hello"' },
+  },
+  {
     id: "sandbox/prelude-replay",
     code: `function table() {
       var store = ["a", "b"];

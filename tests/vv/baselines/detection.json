@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T14:34:29.224Z",
+  "generatedAt": "2026-12-06T17:45:16.607Z",
   "configHash": "8dc1011d674ddc72970404f10f8796197284c2614d63df68e0aec8b2b34729e6",
-  "corpusHash": "bc5f29b07376af703ad97e1fe4b31699a0e2bf0fabf5db75c6ebaea33037807b",
+  "corpusHash": "4c1357a0ac5862dbf0ef6f055102c748f31ce285583f7d4f4ef71f100cbbffd8",
   "cases": {
     "expression/arithmetic": {
       "inputHash": "b3f0438bb479472f86cf0015cf1f3aba66b78160179dcb2518d94e76572ff02f",
@@ -189,6 +189,12 @@
       "outputHash": "70361a3f26331c137fa65a036302340dc83a3c376fb8307e125f0fe11549e4c4",
       "inputCompactBytes": 146,
       "outputCompactBytes": 136
+    },
+    "sandbox/closed-expression": {
+      "inputHash": "7a234b326cc210827d94bd7eab85fc88ec47375d4b78ae660f88a88bafadd02e",
+      "outputHash": "2a611da7331bd334be9fa9718c013a8bba257c2722b03880b591e108fe8cccab",
+      "inputCompactBytes": 59,
+      "outputCompactBytes": 30
     },
     "sandbox/prelude-replay": {
       "inputHash": "124576f7b5ac02fa04d724b1ca474bc041e5ec9944b64ad62351fb832209de6c",

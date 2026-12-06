@@ -5,6 +5,7 @@ import {
   collectGlobalTaint,
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { collectClosedExpressionCandidates } from "./closed-expression.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { analyzeReplayCall } from "./decoder-prelude.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
@@ -39,80 +40,138 @@ import { collectNativeSourceReads } from "./native-source-read.js";
  *
  *     ([].fill + [])[3]   →   "c"
  *
- * 候选识别在 `native-source-read.js`；原型改写或动态作用域会整体禁用。
+ * 以及在封闭沙箱中求值“封闭纯表达式”（不含自由标识符、没有副作用）：
+ *
+ *     "aGVsbG8=".split("").reverse().join("")
+ *     atob("aGVsbG8=".replace("GVs", "GVs"))
+ *
+ * 原生源码读取的候选识别在 `native-source-read.js`；封闭表达式的候选识别
+ * 在 `closed-expression.js`。三类候选共用同一次 `Program.exit` 收集，
+ * 保证预扫描与真实 pass 看到同一份替换前 AST，缓存键逐字节一致。
  */
 export function executeDecoderCalls(sandbox, options = {}) {
   const maxSourceLength =
     options.maxSourceLength ?? sandbox.limits?.maxSourceLength ?? 50_000;
+  const dynamicEval = options.dynamicEval !== false;
+  const expressionStats = options.expressionStats ?? null;
 
   return {
     name: "execute-decoder-calls",
     visitor: {
       Program: {
         exit(programPath) {
+          if (expressionStats) {
+            expressionStats.rounds += 1;
+          }
+
           const candidates = collectSandboxCandidates(
             programPath,
             maxSourceLength,
-            sandbox.limits?.maxReplaySourceLength ?? maxSourceLength
+            sandbox.limits?.maxReplaySourceLength ?? maxSourceLength,
+            { dynamicEval }
           );
 
           if (typeof options.onSources === "function") {
             options.onSources(candidates);
           }
 
-          const cache = new Map();
-
-          for (const candidate of candidates) {
-            const target = candidate.callPath ?? candidate.nodePath;
-
-            if (!target?.node || target.removed) {
-              continue;
-            }
-
-            let outcome = cache.get(candidate.source);
-
-            if (!outcome) {
-              outcome = sandbox.evaluate(candidate.source);
-              cache.set(candidate.source, outcome);
-            }
-
-            if (!outcome.ok) {
-              continue;
-            }
-
-            const replacement = toLiteralNode(outcome.value);
-
-            if (!replacement) {
-              continue;
-            }
-
-            // 原生源码读取只产生单字符；其它形状不替换，避免误折叠。
-            if (
-              candidate.nodePath &&
-              (!t.isStringLiteral(replacement) ||
-                replacement.value.length !== 1)
-            ) {
-              continue;
-            }
-
-            if (!canReplaceWithStringLiteral(target, replacement)) {
-              continue;
-            }
-
-            target.replaceWith(replacement);
+          if (expressionStats) {
+            expressionStats.candidates += candidates.filter(
+              (candidate) => candidate.category === "expression"
+            ).length;
           }
+
+          applySandboxCandidates(candidates, sandbox, expressionStats);
         },
       },
     },
   };
 }
 
+/** 封闭表达式先替换（它是被调 / 实参的读取点），解码调用最后替换。 */
+const CATEGORY_ORDER = new Map([
+  ["expression", 0],
+  ["native-source", 1],
+  ["decoder", 2],
+]);
+
+function applySandboxCandidates(candidates, sandbox, stats) {
+  const cache = new Map();
+  const ordered = [...candidates].sort(
+    (left, right) => categoryOrder(left) - categoryOrder(right)
+  );
+
+  for (const candidate of ordered) {
+    const target = candidate.callPath ?? candidate.nodePath;
+
+    if (!target?.node || target.removed) {
+      continue;
+    }
+
+    const isExpression = candidate.category === "expression";
+    let outcome = cache.get(candidate.source);
+
+    if (!outcome) {
+      outcome = sandbox.evaluate(candidate.source);
+      cache.set(candidate.source, outcome);
+    }
+
+    if (!outcome.ok) {
+      if (isExpression && stats) {
+        stats.failed += 1;
+      }
+
+      continue;
+    }
+
+    const replacement = toLiteralNode(outcome.value);
+
+    if (!replacement) {
+      if (isExpression && stats) {
+        stats.refused += 1;
+      }
+
+      continue;
+    }
+
+    // 原生源码读取只产生单字符；其它形状不替换，避免误折叠。
+    if (
+      candidate.category === "native-source" &&
+      (!t.isStringLiteral(replacement) || replacement.value.length !== 1)
+    ) {
+      continue;
+    }
+
+    if (!canReplaceWithStringLiteral(target, replacement)) {
+      if (isExpression && stats) {
+        stats.refused += 1;
+      }
+
+      continue;
+    }
+
+    target.replaceWith(replacement);
+
+    if (isExpression && stats) {
+      stats.replaced += 1;
+    }
+  }
+}
+
+function categoryOrder(candidate) {
+  return CATEGORY_ORDER.get(candidate.category) ?? CATEGORY_ORDER.size;
+}
+
 /**
- * 收集当前 AST 中所有可交给沙箱执行的调用。
+ * 收集当前 AST 中所有可交给沙箱执行的候选。
  *
  * 异步编排层（`deobfuscateAsync`）会在同步 Babel pass 之前先用它做一次
  * 预扫描，把候选源码交给 `sandbox.prepare()`；真正的 pass 再用同一组
  * 判定逻辑读取预计算结果。
+ *
+ * 候选顺序固定为原生源码读取 → 解码调用 → 封闭表达式，且全部从同一份
+ * 替换前 AST 生成；封闭表达式会跳过原生源码读取的子树，避免同一节点被
+ * 两个候选重复替换。
  *
  * 混合分析器只在遇到字面量以外的候选时才惰性创建；因此普通“纯函数 +
  * 直接字面量”调用不会承担 CFG / 数据流的构建成本。
@@ -120,12 +179,20 @@ export function executeDecoderCalls(sandbox, options = {}) {
  * @param {import("@babel/traverse").NodePath} programPath
  * @param {number} maxSourceLength
  * @param {number} [replayMaxSourceLength]
- * @returns {Array<{ callPath: import("@babel/traverse").NodePath, source: string, kind: "direct" | "replay" }>}
+ * @param {{ dynamicEval?: boolean }} [options]
+ * @returns {Array<{
+ *   callPath?: import("@babel/traverse").NodePath,
+ *   nodePath?: import("@babel/traverse").NodePath,
+ *   source: string,
+ *   kind: "direct" | "replay",
+ *   category: "decoder" | "native-source" | "expression",
+ * }>}
  */
 export function collectSandboxCandidates(
   programPath,
   maxSourceLength,
-  replayMaxSourceLength = maxSourceLength
+  replayMaxSourceLength = maxSourceLength,
+  options = {}
 ) {
   const taint = collectGlobalTaint(programPath);
 
@@ -150,12 +217,14 @@ export function collectSandboxCandidates(
 
   // 原生源码读取先收集：替换后祖先调用节点仍然有效，反之会让它们脱离
   // AST；两阶段都从同一份替换前 AST 生成源码，缓存键保持一致。
-  for (const read of collectNativeSourceReads(
+  const nativeReads = collectNativeSourceReads(
     programPath,
     taint,
     maxSourceLength
-  )) {
-    candidates.push(read);
+  );
+
+  for (const read of nativeReads) {
+    candidates.push({ ...read, category: "native-source" });
   }
 
   programPath.traverse({
@@ -169,7 +238,7 @@ export function collectSandboxCandidates(
       );
 
       if (direct) {
-        candidates.push({ ...direct, kind: "direct" });
+        candidates.push({ ...direct, kind: "direct", category: "decoder" });
 
         return;
       }
@@ -183,10 +252,39 @@ export function collectSandboxCandidates(
       );
 
       if (replay) {
-        candidates.push({ ...replay, kind: "replay" });
+        candidates.push({ ...replay, kind: "replay", category: "decoder" });
       }
     },
   });
+
+  if (options.dynamicEval !== false) {
+    // 原生源码读取的整个表达式祖先链都保留给 native-source 候选：否则外层
+    // 封闭表达式会连带替换同一子树，让后续 native-source 替换落在已脱离的
+    // 路径上。
+    const reservedNodes = new Set();
+
+    for (const read of nativeReads) {
+      reservedNodes.add(read.nodePath?.node);
+
+      let parent = read.nodePath?.parentPath;
+
+      while (parent?.isExpression?.()) {
+        reservedNodes.add(parent.node);
+        parent = parent.parentPath;
+      }
+    }
+
+    reservedNodes.delete(undefined);
+
+    candidates.push(
+      ...collectClosedExpressionCandidates(programPath, {
+        taint,
+        memberWrites,
+        reservedNodes,
+        maxSourceLength,
+      })
+    );
+  }
 
   return candidates;
 }

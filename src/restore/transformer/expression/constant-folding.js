@@ -260,8 +260,16 @@ function replace(path, replacement) {
   return true;
 }
 
-/** 成员表达式是否处于写入 / 删除目标位置（含解构模式内部）。 */
-function isWriteTarget(path) {
+/**
+ * 表达式是否处于写入 / 删除目标位置（含解构模式内部）。
+ *
+ * 供所有把表达式替换成字面量的 pass 复用：赋值左值、update 参数、
+ * `delete` 参数与 for-in/of 左侧都不是普通读取，替换会破坏写入语义。
+ *
+ * @param {import("@babel/traverse").NodePath} path
+ * @returns {boolean}
+ */
+export function isWriteTarget(path) {
   let current = path;
   let parent = path.parentPath;
 

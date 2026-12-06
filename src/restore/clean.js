@@ -169,6 +169,7 @@ function restoreOptions(options) {
     sandbox: _sandbox,
     sandboxOptions: _sandboxOptions,
     decodeStrings: _decodeStrings,
+    dynamicEval: _dynamicEval,
     onSandboxSources: _onSandboxSources,
     ...rest
   } = options;
@@ -241,6 +242,8 @@ async function cleanSandboxBundle(code, options) {
     changed: preCode !== code,
     rounds: prepareResult.rounds,
     converged: prepareResult.converged,
+    stopReason: prepareResult.stopReason,
+    dynamicEval: prepareResult.expressionStats,
     sandbox: prepareResult.sandbox,
     status: "skipped",
   };
