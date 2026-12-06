@@ -2,8 +2,8 @@ import fs from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { analyzeProgram } from "../../src/insights/index.js";
 import * as library from "../../src/index.js";
+import { analyzeProgram } from "../../src/insights/index.js";
 import * as restore from "../../src/restore/index.js";
 
 const LIBRARY_EXPORTS = [

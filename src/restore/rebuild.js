@@ -2,12 +2,12 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { hashJson, sha256 } from "../engine/hash.js";
 import {
   classifyExpression,
   classifyStatement,
 } from "../insights/effect-model.js";
 import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
-import { hashJson, sha256 } from "../engine/hash.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
