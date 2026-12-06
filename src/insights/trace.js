@@ -269,11 +269,12 @@ function crossValidateValues(traceValues, types) {
  */
 function crossValidateTaint(traceTaint, staticFindings) {
   const findings = [];
+  const matchedStatic = new Set();
   let corroborated = 0;
   let dynamicOnly = 0;
 
   for (const event of traceTaint) {
-    const match = staticFindings.some(
+    const match = staticFindings.find(
       (finding) =>
         (event.sink?.name && finding.sink?.name === event.sink.name) ||
         (event.sink?.line && finding.sink?.loc?.start?.line === event.sink.line)
@@ -281,6 +282,7 @@ function crossValidateTaint(traceTaint, staticFindings) {
 
     if (match) {
       corroborated++;
+      matchedStatic.add(match);
     } else {
       dynamicOnly++;
       findings.push(
@@ -297,7 +299,7 @@ function crossValidateTaint(traceTaint, staticFindings) {
   return {
     corroborated,
     dynamicOnly,
-    unobservedStatic: staticFindings.length,
+    unobservedStatic: staticFindings.length - matchedStatic.size,
     findings,
     complete: dynamicOnly === 0,
   };

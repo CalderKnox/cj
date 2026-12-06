@@ -102,4 +102,25 @@ describe(crossValidateTrace, () => {
     expect(report.taint.corroborated).toBe(1);
     expect(report.complete).toBe(true);
   });
+
+  it("counts unobserved static sinks by finding, not by event", () => {
+    const trace = normalizeTrace({
+      complete: true,
+      taint: [
+        { sink: { name: "eval", line: 4 } },
+        { sink: { name: "eval", line: 5 } },
+      ],
+    });
+    const first = { sink: { name: "eval", loc: { start: { line: 4 } } } };
+    const second = {
+      sink: { name: "innerHTML", loc: { start: { line: 9 } } },
+    };
+    const report = crossValidateTrace({
+      trace,
+      taintFindings: [first, second],
+    });
+
+    expect(report.taint.corroborated).toBe(2);
+    expect(report.taint.unobservedStatic).toBe(1);
+  });
 });
