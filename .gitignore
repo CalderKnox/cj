@@ -12,6 +12,7 @@ target.*.js
 
 # Local open-ontologies database and downloaded model assets
 /.open-ontologies/open-ontologies.db*
+/.open-ontologies/triplestore/
 /.open-ontologies/models/
 
 # Claude Code personal overrides; shared project config stays tracked

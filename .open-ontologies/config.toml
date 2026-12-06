@@ -2,6 +2,10 @@
 data_dir = "./.open-ontologies"
 ontology_dirs = ["./ontology"]
 
+[storage]
+# RocksDB at <data_dir>/triplestore; survives restarts.
+mode = "persistent"
+
 [embeddings]
 provider = "local"
 

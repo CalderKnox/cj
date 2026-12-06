@@ -37,6 +37,8 @@ The `js.call + eff` cut adds code-verified analysis facts:
 } > "$TMPDIR/cj-ontology-all.ttl"
 ```
 
+The repo-local store is persistent RocksDB at `.open-ontologies/triplestore/` (`[storage] mode = "persistent"`). `load` **merges** into the current store: run `open-ontologies clear --data-dir ./.open-ontologies --no-connect` before a full rebuild, then load exactly once. Only one process may hold the store open at a time; V&V uses isolated temp data dirs.
+
 Then, with Open Ontologies:
 
 1. `onto_validate` each source file or the combined file.

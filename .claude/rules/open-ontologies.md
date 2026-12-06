@@ -13,7 +13,7 @@
 4. Run every ASK query in `ontology/shapes/cj-invariants.sparql`; each must return `true`.
 5. Also run `onto_validate` and `onto_lint` on the combined graph.
 
-CLI equivalents: put `load` and every check in one `open-ontologies batch` invocation (`--data-dir ./.open-ontologies --no-connect`) so they share a store. Separate CLI invocations do **not** share the in-memory store: this repo's config uses memory storage, so a standalone `load` followed by a separate `query` starts empty. `validate` and `lint` take a file argument, `shacl` takes the shapes file, and `query` takes the query text.
+CLI equivalents: put `load` and every check in one `open-ontologies batch` invocation (`--data-dir ./.open-ontologies --no-connect`) so they share a store. The repo-local config uses persistent RocksDB (`[storage] mode = "persistent"` at `.open-ontologies/triplestore/`), so separate CLI invocations with the same `--data-dir` share the store; only one process may hold RocksDB open at a time. A batch remains the deterministic path for checks, and V&V uses isolated temp data dirs. `validate` and `lint` take a file argument, `shacl` takes the shapes file, and `query` takes the query text.
 
 ## Fact discipline
 
