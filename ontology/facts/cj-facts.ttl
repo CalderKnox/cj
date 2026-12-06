@@ -112,7 +112,7 @@ cj:engineModule a cj:EngineModule ;
 
 cj:restoreModule a cj:RestoreModule ;
     rdfs:label "src/restore"@en ;
-    rdfs:comment "还原层：analysis、model、transformer 与 rebuild / restore / clean 编排。"@zh ;
+    rdfs:comment "还原层：insights 证据、model、transformer 与 rebuild / restore / clean 编排。"@zh ;
     cj:sourceFile "src/restore/index.js" ;
     cj:modulePath "src/restore" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
@@ -120,7 +120,7 @@ cj:restoreModule a cj:RestoreModule ;
     cj:usesRuntime cj:quickjsRuntime ;
     cj:hasComponent cj:rebuildComponent , cj:restoreComponent ,
         cj:cleanComponent , cj:verifiedReductionComponent ,
-        cj:iifeReductionComponent ;
+        cj:iifeReductionComponent , cj:runtimeInstrumentComponent ;
     cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc .
 
 cj:analysisModule a cj:AnalysisModule ;
@@ -562,6 +562,13 @@ cj:reductionObservabilityComponent a cj:Component ;
     cj:sourceFile "src/restore/reduction-observability.js" ;
     cj:dependsOn cj:utilsModule ;
     cj:documentedIn cj:restoreSpecDoc .
+
+cj:runtimeInstrumentComponent a cj:Component ;
+    rdfs:label "restore/runtime-instrument.js"@en ;
+    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点 trace，并执行有界 concolic fuzz campaign（crash / 覆盖）；只改内存副本，不写磁盘。"@zh ;
+    cj:sourceFile "src/restore/runtime-instrument.js" ;
+    cj:dependsOn cj:engineModule , cj:analysisModule , cj:utilsModule ;
+    cj:documentedIn cj:insightDoc , cj:restoreReadmeDoc .
 
 cj:cleanComponent a cj:CleanComponent ;
     rdfs:label "restore/clean.js"@en ;
@@ -1343,6 +1350,34 @@ cj:analyzeCommand a cj:Command ;
     rdfs:comment "只读分析模式；输出 JSON 报告，与任何变换 / 验证选项互斥。"@zh ;
     cj:sourceFile "src/cli.js" ;
     cj:cliFlag "--analyze" ;
+    cj:defaultMode false .
+
+cj:insightCommand a cj:Command ;
+    rdfs:label "--insight"@en ;
+    rdfs:comment "分析模式输出洞察 JSON；verify 模式附加只读 audit.insight 证据。"@zh ;
+    cj:sourceFile "src/cli.js" ;
+    cj:cliFlag "--insight" ;
+    cj:defaultMode false .
+
+cj:traceCommand a cj:Command ;
+    rdfs:label "--trace"@en ;
+    rdfs:comment "注入运行时 trace JSON：--analyze 交叉验证，或 verify 模式写入 audit.insight.trace。"@zh ;
+    cj:sourceFile "src/cli.js" ;
+    cj:cliFlag "--trace" ;
+    cj:defaultMode false .
+
+cj:runtimeTraceCommand a cj:Command ;
+    rdfs:label "--runtime-trace"@en ;
+    rdfs:comment "restore/clean 内存插桩 + quickjs 真实执行，写入 audit.runtimeTrace。"@zh ;
+    cj:sourceFile "src/cli.js" ;
+    cj:cliFlag "--runtime-trace" ;
+    cj:defaultMode false .
+
+cj:fuzzCommand a cj:Command ;
+    rdfs:label "--fuzz"@en ;
+    rdfs:comment "restore/clean 执行 concolic fuzz campaign，写入 audit.fuzz（crash / 覆盖）。"@zh ;
+    cj:sourceFile "src/cli.js" ;
+    cj:cliFlag "--fuzz" ;
     cj:defaultMode false .
 
 cj:vvCommand a cj:Command ;

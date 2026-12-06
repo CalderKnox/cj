@@ -18,6 +18,8 @@ Namespace: `https://github.com/CalderKnox/cj/ontology#`.
 The `js.call + eff` cut adds code-verified analysis facts:
 
 - twenty-seven `cj:AnalysisInfrastructure` components (`eff.js`, `op-ast.js`, `op-symbol.js`, `call-shape.js`, `call-resolve.js`, `call-op.js`, `call-boundary.js`, `ir-verify.js`, `ir.js`, `cpg.js`, `cpg-graph.js`, `dug.js`, `cdg.js`, `cpg-query.js`, `cpg-verify.js`, `cfa.js`, `constraints.js`, `type-system.js`, `probe-plan.js`, `insight-taxonomy.js`, `insight.js`, `cpg-mlir.js`, `restore-evidence.js`, `program-analysis.js`, `patterns.js`, `trace.js`, `fuzz.js`);
+- `cj:runtimeInstrumentComponent a cj:Component` for `src/restore/runtime-instrument.js`: in-memory probe instrumentation, quickjs execution, runtime trace and bounded fuzz campaign;
+- CLI command facts for `--insight`, `--trace`, `--runtime-trace` and `--fuzz`.
 - eighteen `cj:ResolutionReason` individuals (16 unresolved + 2 dynamic), each bound to `src/insights/call-resolve.js`;
 - `cj:OpDefinition` now has exactly **two** production individuals: `cj:jsCallOp` (`js.call`, dialect `js`) and `cj:jsTaggedTemplateOp` (`js.tagged_template`, dialect `js`), both sourcing `src/insights/call-op.js`; `callgraph` consumes their `resolution` / `targets` / `effects`;
 - `cj:jsCallVerifier a cj:VerifierRule` binds the 12 stable `ir/*` structure codes from `src/insights/ir-verify.js`; `callgraph` fails closed by appending any diagnostic code to `limitations` and setting `complete=false`.
