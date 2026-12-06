@@ -438,6 +438,7 @@ function seedCandidate(cfg, path, parameters) {
 
   return {
     cfgId: cfg.id,
+    functionName: cfg.name ?? null,
     pathId: path.id,
     args,
     globals,

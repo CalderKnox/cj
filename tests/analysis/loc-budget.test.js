@@ -14,7 +14,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // Restore integration cut (2026-12-06): restore-evidence.js +
 // program-analysis.js.
 // Static/dynamic coverage cut (2026-12-06): patterns.js + trace.js + fuzz.js.
-const BASELINE = 25151;
+// Runtime trace correctness cut (2026-12-06): probe chunks, taint ordering,
+// source-call instrumentation, fuzz target args.
+const BASELINE = 25157;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

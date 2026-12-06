@@ -67,6 +67,7 @@ export function createFuzzCampaign(context = {}) {
       cases.push({
         id: `case/${cases.length}`,
         cfgId: seed.cfgId,
+        targetName: seed.functionName ?? null,
         pathId: seed.pathId,
         args: [...mutation.args],
         globals: { ...mutation.globals },

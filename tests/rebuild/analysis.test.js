@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { sourceHash } from "../../src/insights/dynamic.js";
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 
 const CODE = `
@@ -89,7 +90,13 @@ describe("rebuildBundle analysis integration", () => {
   it("passes an injected runtime trace into audit.insight", () => {
     const result = rebuildBundle(CODE, {
       insight: true,
-      trace: { complete: true, calls: [], values: [], taint: [] },
+      trace: {
+        complete: true,
+        sourceHash: sourceHash(CODE),
+        calls: [],
+        values: [],
+        taint: [],
+      },
     });
 
     expect(result.audit.insight.trace).toBeTruthy();

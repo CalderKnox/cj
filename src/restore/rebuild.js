@@ -3,6 +3,7 @@ import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { hashJson, sha256 } from "../engine/hash.js";
+import { sourceHash } from "../insights/dynamic.js";
 import {
   classifyExpression,
   classifyStatement,
@@ -89,6 +90,7 @@ export function rebuildBundle(code, options = {}) {
     ? runInsightEvidence(inputAst, {
         ...settings.insight,
         trace: settings.trace,
+        sourceHash: sourceHash(code),
       })
     : null;
 

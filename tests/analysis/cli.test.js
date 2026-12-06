@@ -235,7 +235,13 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
     fs.writeFileSync(
       tracePath,
-      JSON.stringify({ complete: true, calls: [], values: [], taint: [] }),
+      JSON.stringify({
+        complete: true,
+        sourceHash: sourceHash(FIXTURE),
+        calls: [],
+        values: [],
+        taint: [],
+      }),
       "utf-8"
     );
 

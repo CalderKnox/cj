@@ -32,6 +32,7 @@ const DEFAULT_MAX_SEEDS = 16;
  *   budgets?: object,
  *   dynamic?: object,
  *   trace?: object,
+ *   sourceHash?: string | null,
  *   cpg?: boolean | object,
  *   maxInsights?: number,
  *   maxProbes?: number,
@@ -52,6 +53,7 @@ export function createRestoreEvidence(input, options = {}) {
     budgets: options.budgets,
     dynamic: options.dynamic,
     trace: options.trace,
+    sourceHash: options.sourceHash,
     cpg: options.cpg ?? true,
     insight: {
       ...options.insight,
