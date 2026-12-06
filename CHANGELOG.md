@@ -28,6 +28,7 @@
 - 新增 CLI `--analyze --insight`：输出洞察引擎 JSON（八动词、能力、证据、解释、探针计划与裁决）；`--cpg` 额外嵌入完整分析报告。
 - 新增 restore 集成：`restore-evidence.js` 把 `investigate()` 压缩为 `audit.insight`（judgement / candidates / probes / seeds），`rebuild` / `restore` / `clean` 通过 `--insight` 可选启用；`program-analysis.js` 成为 restore 混合分析的共享 CFG / binding table / 惰性分层缓存门面，`hybrid-analysis.js` 不再直接 import 六个分析模块。
 - 新增静态 / 动态 / 混合覆盖：`patterns.js`（AST 模式匹配）、`trace.js`（运行时调用 / 值 / 污点交叉验证）、`fuzz.js`（有界 concolic 模糊测试战役）；CLI 新增 `--analyze --trace <file>`，`--rebuild/--restore/--clean --trace <file>` 写入 `audit.insight.trace`。`verified-reduction` 使用 `audit.insight.candidates` 调整候选尝试顺序，最终仍只接受 quickjs 重放等价。
+- 新增真实动态执行：`src/restore/runtime-instrument.js` 对内存副本做 `__cj_*` 探针插桩，在 quickjs 封闭运行时执行，采集调用 / 分支 / 参数值 / 值流污点；`--restore/--clean --runtime-trace` 写入 `audit.runtimeTrace`，`--fuzz` 执行 concolic campaign 并记录异常与真实分支覆盖到 `audit.fuzz`。磁盘文件与输出代码不变。
 - 动态侧仍只消费调用方注入的纯数据观察；probe / fuzz / concolic 输出计划与预言，不执行输入、不创建 VM、不插桩。注入的运行时全局值 / 函数实参还会作为 `runtime:global` / `runtime:argument` 证据补充类型系统（动态辅助静态）。
 - 新增 `docs/insight-engine.md`，并同步 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md`、`AGENTS.md` 与本体。
 - 分析 / 洞察模块 LOC 预算更新为 25,151；本体 `cj:AnalysisInfrastructure` 由 15 个增至 27 个，INV-8 / INV-9 同步。
@@ -64,7 +65,7 @@
 
 ### 测试与文档（Tests & Docs）
 
-- 洞察引擎验收：`pnpm vv` run `2026-12-06T12-52-02-895Z` **ACCEPTED**（检测 **13/13**、测试 **2014/2014**、验证 **38/38**、评估 **score 97.2 / p95 22.466ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）；覆盖 cut 新增 `patterns.js` / `trace.js` / `fuzz.js`。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
+- 洞察引擎验收：`pnpm vv` run `2026-12-06T13-11-34-295Z` **ACCEPTED**（检测 **13/13**、测试 **2021/2021**、验证 **38/38**、评估 **score 97.2 / p95 22.386ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）；覆盖 cut 新增 `patterns.js` / `trace.js` / `fuzz.js`。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
 - 文档对齐：`AGENTS.md` 由 220 行压缩到 89 行（-60%），保留模式、分层、pipeline、effect/删除守卫、restore/clean fail-closed、ontology 与 V&V 全部操作规则；`README.md` 按实际 `src/insights/`、`src/restore/`、`src/engine/`、`src/utils/` 与 `tests/` 重建目录树，补齐 `--insight`、`audit.insight`、CPG/洞察能力表，并把 V&V 计数对齐为 13 checks / 12 test lanes / 10 validate lanes / 16 acceptance criteria。交叉校验：CLI `--help` 选项、`ANALYSIS_IDS`、`tests/vv/config.json` 与文档无漂移。
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。

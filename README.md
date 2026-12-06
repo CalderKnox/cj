@@ -60,6 +60,8 @@ node src/cli.js target.js --analyze --cpg -o analysis.json
 node src/cli.js target.js --analyze --insight -o insight.json
 # 可选：把洞察压缩成只读审计证据（rebuild / restore / clean）
 node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
+# 真实动态分析：在封闭运行时执行内存插桩副本，采集 trace / fuzz
+node src/cli.js target.js --restore --runtime-trace --fuzz --audit restore.audit.json
 
 # 查看所有选项
 node src/cli.js --help
@@ -86,6 +88,8 @@ node src/cli.js --help
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
 | `--trace <file>` | `--analyze` 或 `--rebuild` / `--restore` / `--clean` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证；verify 模式写入 `audit.insight.trace`（不执行输入） |
+| `--runtime-trace` | `--restore` / `--clean`：在内存副本插桩并真实执行，采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace` |
+| `--fuzz` | `--restore` / `--clean`：在封闭运行时执行 concolic fuzz campaign，记录崩溃与分支覆盖，写入 `audit.fuzz` |
 | `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
 | `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
@@ -234,8 +238,9 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 代码属性图（CPG） | 把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的图；提供 may 切片、def-use 链与 callers / callees 查询 | 关（`--analyze --cpg`） |
 | 洞察引擎 | 八动词能力分类、CFA、约束求解、类型/作用、probe / fuzz / concolic 计划；输出证据、解释、置信度与裁决 | 关（`--analyze --insight`） |
 | 模式扫描 | AST 规则匹配动态代码、原型 / 反射写入、危险调用、ReDoS、debugger、空 catch | 洞察 / `audit.insight` |
-| 运行时追踪 | 注入调用序列 / 值剖面 / 动态污点，与调用图、类型、静态污点交叉验证 | 关（`--analyze --trace`；库 API `trace`） |
-| Concolic fuzz campaign | 以符号路径为起点生成确定性语料、边界变异与预测覆盖 | 洞察引擎内默认生成 |
+| 运行时追踪 | **真实执行**：内存插桩副本在封闭运行时采集调用序列 / 分支 / 参数值 / 值流污点；也可注入 `--trace` JSON 做静态交叉验证 | 关（`--restore/--clean --runtime-trace`；`--analyze --trace`） |
+| 动态插桩 | 只改写内存副本，插入 `__cj_*` 探针后在 quickjs 执行；磁盘文件不变 | 关（`--runtime-trace`） |
+| 模糊测试 | **真实执行** concolic campaign：逐用例注入 globals，监控异常与分支覆盖 | 关（`--restore/--clean --fuzz`） |
 | 洞察审计证据 | 把洞察压缩成 `audit.insight`（候选 / probes / seeds / judgement）；只读、默认关闭 | 关（`--rebuild` / `--restore` / `--clean` + `--insight`） |
 | 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
 | 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
@@ -863,7 +868,8 @@ if (audit.status !== "verified") {
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
-- 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；fuzz campaign 只生成确定性语料与预测覆盖，不执行输入。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
+- 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.js` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
+- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.js` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（见 limitations），不是完备的跨变换传播证明。
 
 ```js
 import { investigate } from "./src/insights/insight.js";
@@ -1027,6 +1033,7 @@ src/
     rebuild.js
     reduction-observability.js
     restore.js
+    runtime-instrument.js
     verified-reduction.js
     model/
       contract.js

@@ -67,6 +67,13 @@ Options:
                             audit.insight evidence (probes, candidates,
                             contradictions); never changes transformation or
                             equivalence decisions.
+      --runtime-trace       Restore/clean only: instrument an in-memory copy,
+                            execute it in the closed runtime, and record calls,
+                            branches, values and value-flow taint in
+                            audit.runtimeTrace
+      --fuzz                Restore/clean only: execute the concolic fuzz
+                            campaign in the closed runtime and record crashes /
+                            coverage in audit.fuzz
       --replays <n>         Replay count per side for --restore/--clean (default 2)
       --reduce              Closed-runtime verified reduction: delete / stub
                             unobserved code, accept only replayed equivalence
@@ -194,6 +201,16 @@ export function parseArgs(argv) {
         break;
       }
 
+      case "--runtime-trace": {
+        options.runtimeTrace = true;
+        break;
+      }
+
+      case "--fuzz": {
+        options.fuzz = true;
+        break;
+      }
+
       case "--deobfuscate": {
         options.deobfuscate = true;
         break;
@@ -263,6 +280,15 @@ function validateModeOptions(options) {
   if (options.audit && options.deobfuscate) {
     throw new Error(
       "--audit requires a verified mode (default clean, --rebuild, --restore or --clean)"
+    );
+  }
+
+  if (
+    (options.runtimeTrace || options.fuzz) &&
+    !(options.restore || options.clean)
+  ) {
+    throw new Error(
+      "--runtime-trace / --fuzz require --restore or --clean (closed runtime)"
     );
   }
 

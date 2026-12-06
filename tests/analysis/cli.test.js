@@ -93,6 +93,21 @@ describe("analyze CLI options", () => {
     );
   });
 
+  it("parses runtime trace and fuzz for verified modes", () => {
+    const parsed = parseArgs([
+      "in.js",
+      "--restore",
+      "--runtime-trace",
+      "--fuzz",
+    ]);
+
+    expect(parsed.options.runtimeTrace).toBe(true);
+    expect(parsed.options.fuzz).toBe(true);
+    expect(() => parseArgs(["in.js", "--analyze", "--fuzz"])).toThrow(
+      /require --restore or --clean/
+    );
+  });
+
   it("parses --insight for --analyze and verified modes", () => {
     const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
 

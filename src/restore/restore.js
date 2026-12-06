@@ -1,6 +1,8 @@
 import { sha256, verifyEquivalence } from "../engine/index.js";
+import { investigate } from "../insights/insight.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
 import { rebuildBundle } from "./rebuild.js";
+import { collectRuntimeTrace, runFuzzing } from "./runtime-instrument.js";
 import { reduceVerified } from "./verified-reduction.js";
 
 const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
@@ -67,6 +69,8 @@ export async function restoreProgram(code, options = {}) {
   const {
     reduce: reduceRequested = false,
     reduction: reductionOptions = null,
+    runtimeTrace: runtimeTraceRequested = false,
+    fuzz: fuzzRequested = false,
     ...rebuildOptions
   } = options;
 
@@ -161,6 +165,14 @@ export async function restoreProgram(code, options = {}) {
   });
 
   const finalCode = status === "reverted" ? code : candidateCode;
+  const dynamicEvidence = await collectDynamicEvidence({
+    code,
+    runtimeTraceRequested,
+    fuzzRequested,
+    seed: options.seed,
+    limits: options.limits,
+    profile: options.profile,
+  });
 
   return {
     code: finalCode,
@@ -175,6 +187,7 @@ export async function restoreProgram(code, options = {}) {
       runtime: equivalence.runtime ?? null,
       equivalence,
       ...(reduceRequested ? { reduction } : {}),
+      ...dynamicEvidence,
       rebuild: rebuild.audit,
       guarantees: buildGuarantees({
         status,
@@ -213,6 +226,81 @@ export async function restoreProgram(code, options = {}) {
         ]),
       ],
     },
+  };
+}
+
+/**
+ * 可选的运行时证据：只在 restore / clean 的封闭运行时路径上执行。
+ * 失败只写入 `complete=false` 与 limitations，不改变等价结论。
+ *
+ * @param {object} context
+ * @returns {Promise<object>}
+ */
+async function collectDynamicEvidence(context) {
+  const { code, runtimeTraceRequested, fuzzRequested, seed, limits, profile } =
+    context;
+  const result = {};
+
+  if (runtimeTraceRequested) {
+    try {
+      result.runtimeTrace = await collectRuntimeTrace(code, {
+        seed,
+        limits,
+        profile,
+      });
+    } catch (error) {
+      result.runtimeTrace = runtimeFailure(
+        "cj-runtime-trace",
+        "runtime-trace-failed",
+        error
+      );
+    }
+  }
+
+  if (fuzzRequested) {
+    try {
+      const campaign =
+        typeof fuzzRequested === "object" && Array.isArray(fuzzRequested.cases)
+          ? fuzzRequested
+          : investigate(code, {
+              cpg: false,
+              insight: { includeReport: false },
+            }).fuzz;
+
+      result.fuzz = await runFuzzing(code, campaign, {
+        maxCases: fuzzRequested?.maxCases,
+        seed,
+        limits,
+        profile,
+      });
+    } catch (error) {
+      result.fuzz = runtimeFailure(
+        "cj-runtime-fuzz",
+        "runtime-fuzz-failed",
+        error
+      );
+    }
+  }
+
+  return result;
+}
+
+/**
+ * @param {string} engine
+ * @param {string} code
+ * @param {unknown} error
+ * @returns {object}
+ */
+function runtimeFailure(engine, code, error) {
+  return {
+    schemaVersion: 1,
+    engine,
+    complete: false,
+    error: {
+      code,
+      message: error?.message ?? String(error),
+    },
+    limitations: [code],
   };
 }
 

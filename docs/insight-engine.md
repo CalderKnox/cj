@@ -98,22 +98,33 @@
 - 运行时值类型 × 类型系统：`confirmed` / `refined` / `contradicted`；矛盾失败关闭；
 - 动态污点 × 静态 taint finding：`corroborated` / `dynamicOnly` / `unobservedStatic`。
 
-CLI 入口是 `--analyze --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace` 把 trace 摘要写入 `audit.insight.trace`。
+CLI 入口是 `--analyze --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace` 把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.js`。
 
 ### 5.7 Concolic 模糊测试战役（`fuzz.js`）
 
-`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**，不执行 fuzzer；动态侧运行后用真实覆盖回填。
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `runtime-instrument.js` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
 
 ### 5.8 证据感知的 reduction 排序（restore）
 
 `restoreProgram({ insight: true, reduce: true })` 会把 `audit.insight.candidates` 传入 `verified-reduction`，只调整候选**尝试顺序**（不可达函数、死绑定、不可调用调用优先）。静态守卫与 quickjs 重放等价仍是唯一接受条件。
 
-### 5.9 静态 / 动态 / 混合覆盖矩阵
+### 5.9 真实运行时执行（`restore/runtime-instrument.js`）
+
+`--restore/--clean` 可选 `--runtime-trace` / `--fuzz`：
+
+- `instrumentProgram()` 只改写**内存副本**，插入 `__cj_test` / `__cj_probe` / `__cj_source` / `__cj_sink` 探针；
+- `collectRuntimeTrace()` 在 quickjs 封闭 sandbox 执行，采集调用、分支、参数值、source/sink 与**值流污点**；
+- `runFuzzing()` 对 campaign 逐用例注入 globals 执行，记录异常（crash）与真实分支覆盖；
+- 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
+
+动态污点限制：当前是值流匹配（sink 值与 source 值相同或包含其字符串），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。
+
+### 5.10 静态 / 动态 / 混合覆盖矩阵
 
 | 类别 | 能力 | 实现 |
 | --- | --- | --- |
 | 静态 | DFA / CFA / 抽象解释 / 约束 / 类型与效果 / 符号执行 / 污点 / 切片 / 模式匹配 | `dataflow`、`cfa`、`abstract-interpretation`、`constraints`、`type-system`、`symbolic`、`taint`、`cpg-query`、`patterns` |
-| 动态 | 追踪 / 模糊测试 / 插桩计划 / 动态污点 | `trace`、`fuzz`、`probe-plan`、`dynamic`（消费注入观察） |
+| 动态 | 追踪 / 模糊测试 / 插桩 / 动态污点 | `trace`（注入验证）、`fuzz`（campaign）、`probe-plan`、`dynamic`、`restore/runtime-instrument`（真实执行） |
 | 混合 | 静态引导动态验证 / 动态辅助静态 / concolic | `probe-plan`、`trace`、`type-system` 运行时类型、`symbolic-concolic`、`fuzz`、`dynamic` |
 
 ## 6. 洞察与裁决模型

@@ -181,6 +181,12 @@ function normalizeOptions(options) {
     );
   }
 
+  if (options.runtimeTrace || options.fuzz) {
+    throw new Error(
+      "rebuildBundle() never executes input: runtime trace / fuzzing require the closed runtime; use restoreProgram() or cleanBundle()"
+    );
+  }
+
   const transforms = {
     pureStatements: true,
     deadBranches: true,
