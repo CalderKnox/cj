@@ -397,3 +397,18 @@ CJIR 把“混合”从临时比较升级为可验证的不变量：
 - 只读、确定、有界、fail-closed；不执行输入、不修改 AST、不引入图数据库或
   本地依赖；
 - 详细 schema、CDG / DUG 语义与 Joern 对应见 [`cpg.md`](cpg.md)。
+
+## 14. 洞察引擎投影（INSIGHT-1，2026-12-06）
+
+`src/insights/insight.js` 在 CJIR / CPG / 10 个分析层之上增加**洞察编排**，不新增 MECE 分析层：
+
+- 一次 `runAnalysis()` 复用 CFG / IR / 分层原始结果；
+- `cfa.js` 计算支配、自然循环、SCC、可归约性与调用可达性；
+- `constraints.js` 把符号路径、抽象值与类型事实写成有界约束系统；
+- `type-system.js` 推断绑定级抽象类型与函数效果，并诊断不可调用调用；
+- `probe-plan.js` 生成探针、确定性模糊测试语料、concolic 种子与路径预言；
+- `insight.js` 把 findings / CFA / 类型 / 约束 / CPG 诊断合并成带证据、解释、
+  置信度与 verdict 的洞察，并输出总体 `judgement`。
+
+边界与 IR 相同：只读、确定、有界、fail-closed；不执行输入、不插桩、不引入 MLIR 运行时 / 图数据库 / 本地依赖；`ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变。
+完整契约见 [`insight-engine.md`](insight-engine.md)。

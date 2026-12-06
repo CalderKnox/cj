@@ -80,7 +80,16 @@ describe("analyze CLI options", () => {
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
-, () => {
+  it("parses --insight for --analyze", () => {
+    const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
+
+    expect(parsed.options.insight).toBe(true);
+    expect(() => parseArgs(["in.js", "--insight"])).toThrow(
+      /requires --analyze/
+    );
+  });
+
+  it("keeps cpg out of the --analyses vocabulary", () => {
     expect(() =>
       parseArgs(["in.js", "--analyze", "--analyses", "cpg"])
     ).toThrow(/unknown analyses/);
@@ -147,6 +156,40 @@ describe("analyze CLI output", () => {
     expect(report.cpg.engine).toBe("cj-cpg");
     expect(report.cpg.nodes.length).toBeGreaterThan(0);
     expect(report.summary.cpg.nodes).toBe(report.cpg.nodes.length);
+  });
+
+  it("writes the insight engine JSON only when --insight is given", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--insight"], io)
+    ).resolves.toBe(0);
+
+    const result = JSON.parse(io.stdoutText());
+
+    expect(result.engine).toBe("cj-insight");
+    expect(result.verbs).toHaveLength(8);
+    expect(Array.isArray(result.capabilities)).toBe(true);
+    expect(Array.isArray(result.insights)).toBe(true);
+    expect(result.judgement.assessment).toMatch(
+      /sound-within-bounds|degraded|contradictory/
+    );
+    expect(result.report).toBeUndefined();
+  });
+
+  it("embeds the full report when --insight combines with --cpg", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--insight", "--cpg"], io)
+    ).resolves.toBe(0);
+
+    const result = JSON.parse(io.stdoutText());
+
+    expect(result.engine).toBe("cj-insight");
+    expect(result.report?.engine).toBe("cj-analysis");
   });
 
   it("is read-only and deterministic across runs", async () => {

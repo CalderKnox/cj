@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+
+import { sourceHash } from "../../src/insights/dynamic.js";
+import { investigate } from "../../src/insights/insight.js";
+
+/**
+ * @param {object} result
+ * @param {string} code
+ */
+function insightByCode(result, code) {
+  return result.insights.find((insight) => insight.code === code) ?? null;
+}
+
+describe(investigate, () => {
+  it("returns the insight envelope with verbs, capabilities and judgement", () => {
+    const result = investigate(`
+      function f(a) {
+        if (a) { return 1; }
+        return 2;
+      }
+    `);
+
+    expect(result.engine).toBe("cj-insight");
+    expect(result.verbs).toHaveLength(8);
+    expect(result.capabilities.length).toBeGreaterThan(10);
+    expect(result.model.cpg).toBeTruthy();
+    expect(result.model.controlFlow.stats.functions).toBeGreaterThan(0);
+    expect(result.judgement.assessment).toMatch(
+      /sound-within-bounds|degraded|contradictory/
+    );
+    expect(result.complete).toBe(
+      result.judgement.complete && result.analysis.complete
+    );
+  });
+
+  it("turns a taint finding into an explained insight with a slice", () => {
+    const result = investigate(`
+      function f() {
+        var value = document.cookie;
+        eval(value);
+      }
+    `);
+    const insight = insightByCode(result, "tainted-flow");
+
+    expect(insight).toBeTruthy();
+    expect(["confirmed", "probable"]).toContain(insight.verdict);
+    expect(insight.evidence.some((entry) => entry.kind === "sink")).toBe(true);
+    expect(insight.evidence.some((entry) => entry.kind === "slice")).toBe(true);
+    expect(insight.explanation).toContain("taint");
+  });
+
+  it("mines constant branches, unreachable functions and recursion", () => {
+    const result = investigate(`
+      function used() { return 1; }
+      function orphan() { return 2; }
+      function recursive() { return recursive(); }
+      if (false) { used(); }
+      recursive();
+    `);
+
+    expect(insightByCode(result, "constant-branch")).toBeTruthy();
+    expect(insightByCode(result, "unreachable-function")).toBeTruthy();
+    expect(insightByCode(result, "recursive-call-cycle")).toBeTruthy();
+  });
+
+  it("deduces a non-callable binding from the type system", () => {
+    const result = investigate(`
+      function f() {
+        let x = 1;
+        x();
+      }
+    `);
+    const insight = insightByCode(result, "type/call-non-function");
+
+    expect(insight).toBeTruthy();
+    expect(insight.verb).toBe("deduce");
+    expect(insight.subject.bindingKey).toBeTruthy();
+  });
+
+  it("renders the MLIR-shaped CPG when requested", () => {
+    const result = investigate("function f() { return 1; }", {
+      insight: { mlir: true },
+    });
+
+    expect(result.model.mlir).toContain('module @"cj.cpg"');
+    expect(result.model.mlir).toContain("cpg.function");
+  });
+
+  it("uses injected runtime values to refine static types", () => {
+    const code = "function f() { return flag; }";
+    const result = investigate(code, {
+      dynamic: {
+        sourceHash: sourceHash(code),
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+    });
+
+    expect(result.model.types.stats.runtime).toBeGreaterThanOrEqual(1);
+  });
+
+  it("keeps CPG optional and reports the capability as unavailable", () => {
+    const result = investigate("function f() { return 1; }", { cpg: false });
+    const capability = result.capabilities.find(
+      (entry) => entry.id === "model/cpg"
+    );
+
+    expect(result.model.cpg).toBeNull();
+    expect(capability.available).toBe(false);
+    expect(capability.complete).toBeNull();
+  });
+
+  it("embeds the full report only when requested", () => {
+    const without = investigate("function f() { return 1; }");
+    const withReport = investigate("function f() { return 1; }", {
+      insight: { includeReport: true },
+    });
+
+    expect(without.report).toBeUndefined();
+    expect(withReport.report?.engine).toBe("cj-analysis");
+  });
+
+  it("is deterministic", () => {
+    const code = `
+      function f(a) {
+        if (a) { return 1; }
+        return 2;
+      }
+    `;
+
+    expect(JSON.stringify(investigate(code))).toBe(
+      JSON.stringify(investigate(code))
+    );
+  });
+});

@@ -138,7 +138,12 @@ cj:analysisModule a cj:AnalysisModule ;
         cj:analysisIrComponent , cj:analysisCpgComponent ,
         cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
         cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
-    cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc .
+        cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
+        cj:insightConstraintsComponent , cj:insightTypesComponent ,
+        cj:insightProbePlanComponent , cj:insightTaxonomyComponent ,
+        cj:insightEngineComponent , cj:insightCpgMlirComponent ;
+    cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc ,
+        cj:insightDoc .
 
 cj:analysisEffComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/eff.js"@en ;
@@ -255,36 +260,43 @@ cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
     cj:sourceFile "src/insights/cpg-verify.js" ;
     cj:isInfrastructure true .
 
+cj:insightCfaComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/cfa.js"@en ;
     rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。"@zh ;
     cj:sourceFile "src/insights/cfa.js" ;
     cj:isInfrastructure true .
 
+cj:insightConstraintsComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/constraints.js"@en ;
     rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。"@zh ;
     cj:sourceFile "src/insights/constraints.js" ;
     cj:isInfrastructure true .
 
+cj:insightTypesComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/type-system.js"@en ;
     rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。"@zh ;
     cj:sourceFile "src/insights/type-system.js" ;
     cj:isInfrastructure true .
 
+cj:insightProbePlanComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/probe-plan.js"@en ;
     rdfs:comment "探针 / 模糊测试 / concolic 计划：静态引导动态验证，但不执行输入。"@zh ;
     cj:sourceFile "src/insights/probe-plan.js" ;
     cj:isInfrastructure true .
 
+cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/insight-taxonomy.js"@en ;
     rdfs:comment "洞察能力分类：八个动词与 MECE 能力条目，不是新的程序分析层。"@zh ;
     cj:sourceFile "src/insights/insight-taxonomy.js" ;
     cj:isInfrastructure true .
 
+cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/insight.js"@en ;
     rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。"@zh ;
     cj:sourceFile "src/insights/insight.js" ;
     cj:isInfrastructure true .
 
+cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/cpg-mlir.js"@en ;
     rdfs:comment "CPG 的 MLIR 形状文本投影：确定性、有界、无原生 MLIR 依赖。"@zh ;
     cj:sourceFile "src/insights/cpg-mlir.js" ;
@@ -1940,6 +1952,10 @@ cj:cpgDoc a cj:Document ;
     rdfs:comment "CPG 节点 / 边 schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系。"@zh ;
     cj:sourceFile "docs/cpg.md" .
 
+cj:insightDoc a cj:Document ;
+    rdfs:label "docs/insight-engine.md"@en ;
+    rdfs:comment "洞察引擎的八动词能力分类、MECE 边界、probe / fuzz / concolic 计划语义与裁决模型。"@zh ;
+    cj:sourceFile "docs/insight-engine.md" .
 
 cj:verificationValidationDoc a cj:Document ;
     rdfs:label "docs/verification-validation.md"@en ;

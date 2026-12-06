@@ -1,0 +1,170 @@
+# 洞察引擎（Insight Engine）
+
+- 状态：**已实现并接入 `src/insights/`**（2026-12-06，目录由 `src/analysis/` 重命名而来）。
+- 入口：`investigate(source, options)`，见 [`src/insights/insight.js`](../src/insights/insight.js)。
+- 关系：程序混合分析是洞察引擎的子集；`ANALYSIS_LAYERS` 的 10 个分析层仍是证据底座，洞察层是消费这些证据的编排与裁决层。
+- 原则：只读、确定、有界、失败关闭；**采用 MLIR 的契约，不引入 MLIR 的运行时**。
+
+## 1. 结论摘要
+
+1. `src/insights/` 现在同时提供两套入口：
+   - `analyzeProgram()` / `runAnalysis()`：稳定的程序分析报告（默认输出逐字节不变）；
+   - `investigate()`：在**一次**分析运行之上生成洞察、探针计划与裁决。
+2. 洞察按八个动词划分：**investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。每个能力只属于一个主动词，依赖无环（`insight-taxonomy.js`）。
+3. 新增四个分析内核：控制流分析（CFA）、基于约束的分析、类型与作用系统、探针 / 模糊测试 / concolic 计划。它们复用既有 CFG、IR、抽象解释、符号执行、调用图与 CPG，不重建第二套语义。类型系统还会消费注入的运行时值作为**动态辅助静态**证据。
+4. CPG 仍是 CJIR 之上的只读投影：`CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL` 分别对应 AST 包含、CFG、控制依赖、语句内数据流、Reference Graph、may DUG/DFG 与 Call Graph。
+5. 动态侧仍然只消费**调用方注入的纯数据观察**。引擎不执行输入、不创建 VM、不插桩；probe / fuzz / concolic 输出的是计划与预言，不是执行结果。
+
+## 2. 与 MECE 分析层的关系
+
+| 视角 | 问题 | 所有者 |
+| --- | --- | --- |
+| 程序分析层（10 层） | 证据从哪来、由哪个算法负责 | `taxonomy.js` + `ANALYSIS_LAYERS` |
+| 洞察能力（22 项） | 洞察链路的哪一问、由哪些模块支撑 | `insight-taxonomy.js` + `INSIGHT_CAPABILITIES` |
+| CPG / CJIR | 程序如何被统一表示与查询 | `ir.js` / `cpg.js` / `cpg-query.js` |
+
+洞察能力**不新增** `ANALYSIS_IDS`、不改变默认报告、不改变 `analyzeProgram()` 的 golden。缺少某一层时，对应能力标记为 `available:false` 或 `complete:false`，而不是静默给出空结论。
+
+## 3. 八个动词与能力
+
+| 动词 | 回答的问题 | 代表能力 |
+| --- | --- | --- |
+| investigate | 哪些不确定点值得在运行时观察？ | 动态 trace / 动态污点 / 探针计划 / 模糊测试计划 / concolic |
+| explore | 控制流与依赖允许走到哪里？ | 支配 / 循环 / SCC / 调用可达；may 切片；调用图 |
+| analyze | 现有静态近似能推出什么？ | DFA、抽象解释、符号执行、约束求解、类型与作用、污点 |
+| mine | 哪些模式与异常值得注意？ | 不可达函数、递归环、不可约控制流、动态代码、敏感流 |
+| model | 程序如何表示为统一图？ | CJIR（`js.call` / `js.tagged_template`）与 CPG 七类边 |
+| verify | 证据之间是否一致、完整、可绑定？ | 抽象 × 符号、CPG verifier、约束矛盾、运行时证据 |
+| deduce | 从证据必然推出什么，如何解释？ | 约束推论（值 / 类型 / 区间 / truthiness）与证据链 |
+| judge | 置信度、严重度与最终裁决是什么？ | 每条洞察的 verdict + 总体 judgement |
+
+能力条目的完整列表、依赖与状态见 `INSIGHT_CAPABILITIES`；`validateInsightTaxonomy()` 检查 id 唯一、动词合法、依赖存在且无环。
+
+## 4. 程序表示：CJIR + CPG
+
+- **CJIR**：MLIR 形状的只读 IR。`Op` / `Dialect` / `Interface` / `Verifier` 按 MLIR 语义建模；v1 不实现 SSA、Region、lowering、planner。`js.call` 与 `js.tagged_template` 是两个生产 op。
+- **CPG**：在 CJIR 与每函数 CFG 之上投影节点与边。节点：`Function`、`CfgNode`、`Binding`、`Definition`、`Use`、`Call`；边：`CONTAINS`、`CFG`、`CDG`、`FLOWS_TO`、`REF`、`REACHING_DEF`、`CALL`。
+- 对应关系：CFG → `CFG`；PDG → `CDG ∪ REACHING_DEF`；DUG/DFG → `REACHING_DEF`；Reference Graph → `REF`；Call Graph → `CALL`；AST 包含 → `CONTAINS`。本仓库的 CFG 是语句级，因此没有单独的 AST 表达式边层。
+- 查询：`cpgReachable`、`cpgBackwardSlice`、`cpgForwardSlice`、`cpgCallersOf`、`cpgCalleesOf`、`cpgDefUseChain`、`cpgDataFlowEdges`、`cpgProgramDependenceEdges`。
+- MLIR 文本投影：`renderCPG(cpg)` 把节点 / 边渲染成确定性的 MLIR-like 文本（`module @"cj.cpg"`、`cpg.function`、`cpg.edge`、`!cpg.*`、属性）；`investigate(..., { insight: { mlir: true } })` 会在 `model.mlir` 中返回该文本。它是 surface 投影，不是原生 MLIR 运行时。
+
+详细 schema 与算法见 [`cpg.md`](cpg.md) 与 [`analysis-ir.md`](analysis-ir.md)。
+
+## 5. 新增分析内核
+
+### 5.1 控制流分析（CFA，`cfa.js`）
+
+回答“控制流结构允许什么”：
+
+- 每个函数：支配集、直接支配者、支配深度；自然循环的 header / latch / body；SCC；可归约性；能到达出口的节点。
+- 程序级：沿**已解析调用边**的函数可达性、不可达函数、递归调用环、最大调用深度。
+- 边界：不可达函数只是“静态解析不可达”，动态派发仍可能触达（`cfa-unreachable-static-only`）；支配迭代有预算，超限 `complete=false`。
+
+### 5.2 基于约束的分析（`constraints.js`）
+
+把事实写成约束并求解：
+
+- 来源：符号路径约束（按 `cfgId + pathId` 隔离）、抽象解释的 may 事实、类型系统的确定性类型。
+- 求解：等式 / 不等式 / truthiness / typeof / 区间；路径内的矛盾进入 `contradictions`，全局 may 事实只有在全部观察一致时才产生 `deductions`。
+- 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
+
+### 5.3 类型与作用系统（`type-system.js`）
+
+- 类型域：`unknown`、`null`、`undefined`、`boolean`、`number`、`bigint`、`string`、`symbol`、`function`、`object`、`array`、`class`、`regexp`、`promise` 的联合。
+- 证据：抽象值 + 定义种类；`unknown` 表示精度损失，不表示失败。置信度：单一确定类型 `high`，联合 / 含 unknown `medium`，只有 unknown `low`。
+- 作用：复用 `effect-model.js` 为每个函数生成效果摘要。
+- 动态辅助静态：调用方注入的 `dynamic.inputs`（全局值 / 函数实参）会作为 `runtime:global` / `runtime:argument` 证据补充绑定类型；单次观察不冒充完整
+  类型证明，置信度仍由静态证据与观察一致性共同决定。
+- 诊断：解析不到且绑定类型明确不可调用的裸标识符调用（`type/call-non-function`）。
+
+### 5.4 探针 / 模糊测试 / concolic 计划（`probe-plan.js`）
+
+- `probes`：分支、未解析调用、污点 sink、疑似死定义；每条带问题、静态预期、观察字段与优先级。
+- `seeds`：从符号路径的 `eq(symbol, constant)` 提取具体实参 / 全局值；参数按 name 回退匹配（符号执行的 binding key 是路径局部的）。
+- `prediction`：对每个 seed 调用 `executeConcolically()` 得到符号模型预测路径；仍然不执行输入。
+- `fuzz`：确定性边界语料（`null/false/true/0/1/-1/""/"a"/0.5`）与 oracle 列表；不是随机模糊测试执行器。
+
+动态执行器消费这些计划并回传观察；`dynamic.js` 负责绑定源码指纹、交叉验证与矛盾披露。
+
+## 6. 洞察与裁决模型
+
+```text
+Insight = {
+  id, code, verb,
+  severity: "info" | "warning" | "error",
+  confidence: "high" | "medium" | "low",
+  verdict: "confirmed" | "probable" | "inconclusive" | "refuted",
+  title, explanation,
+  location: { cfgId, nodeId, functionName, line },
+  subject: { bindingKey, accessPath },
+  evidence: [{ kind, ref, detail }],
+  contradictory: boolean,
+}
+```
+
+- **confirmed**：至少一条完整证据直接支持（如字面量常量分支、运行时矛盾、语法确定的动态代码）。
+- **probable**：单层证据或 may 分析支持，但缺少第二来源 / 完整性。
+- **inconclusive**：层间矛盾、预算截断或证据无法绑定。
+- **refuted**：保留给后续消费者明确反证；当前内核不主动产生。
+
+总体 `judgement`：
+
+| assessment            | 条件                                   |
+| --------------------- | -------------------------------------- |
+| `contradictory`       | 存在层间矛盾 / CPG 结构错误 / 约束矛盾 |
+| `degraded`            | 任一必需能力不完整或预算截断           |
+| `sound-within-bounds` | 所有已请求能力完整且无矛盾             |
+
+`risk` 由最高严重度聚合：`error → high`，`warning → medium`，否则 `low`。
+
+## 7. 使用
+
+```js
+import { investigate } from "./src/insights/insight.js";
+
+const result = investigate(source, {
+  // 默认运行全部静态层；显式子集会被补齐，避免缺失层静默变成“无发现”。
+  analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
+  cpg: true,
+  insight: {
+    maxConstraints: 5000,
+    maxDeductions: 1000,
+    maxProbes: 500,
+    maxSeeds: 32,
+    includeReport: true, // 需要完整分析报告时
+    mlir: true, // 在 model.mlir 中附上 MLIR-like CPG 文本
+  },
+});
+
+result.insights; // 带 evidence / explanation / verdict
+result.probePlan.probes;
+result.probePlan.seeds;
+result.deductions;
+result.contradictions;
+result.capabilities;
+result.judgement;
+```
+
+只取稳定分析报告时继续使用 `analyzeProgram()`；需要原始分层结果时使用 `runAnalysis()`（同进程，`internals` 不进入 JSON）。
+
+## 8. 预算与边界
+
+| 预算                | 默认   | 说明                        |
+| ------------------- | ------ | --------------------------- |
+| `maxConstraints`    | 5000   | 约束系统最多收集条数        |
+| `maxDeductions`     | 1000   | 推论最多输出条数            |
+| `maxProbes`         | 500    | 探针最多条数                |
+| `maxSeeds`          | 32     | concolic 种子最多条数       |
+| CFA `maxNodes`      | 100000 | 单函数 CFG 节点上限         |
+| CFA `maxIterations` | 100000 | 支配集不动点迭代上限        |
+| 切片 `maxNodes`     | 200    | 单条污点洞察的 may 切片上限 |
+
+明确非目标：
+
+- 不嵌入 LLVM/MLIR、图数据库或本地依赖；不实现 CPGQL 解析器。
+- 不执行输入、不创建 VM、不插桩、不运行真实 fuzzer；动态侧只消费注入观察。
+- 不做 SMT / 完整约束理论组合；不做跨函数 DUG / 过程间切片。
+- 语句级 DUG 不含 AST 表达式层；字段写入只有定义节点，没有 `REACHING_DEF`。
+- `try/catch/finally` 的控制依赖继承 CFG 过近似（`cpg-cdg-exception-approximate`）。
+
+未知不等于安全：`complete=false`、`truncated=true`、`inconclusive` 都要求调用方降级，不能作为删除、等价或“无漏洞”的证明。

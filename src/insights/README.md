@@ -1,7 +1,29 @@
-# 程序分析引擎（`src/insights/`）
+# 洞察引擎（`src/insights/`）
 
 本目录为代码清理器（`rebuild` / `restore` / `clean`）提供**只读、可审计、
-有预算上限**的程序分析。分析永远不执行输入、不修改 AST，也不替转换 pass 做决定；它只把“可证明的事实 / 不可判定的未知”交给调用方。
+有预算上限**的程序分析与洞察。程序混合分析是它的子集：分析层产出证据，
+洞察层把证据组织成问题、解释与裁决。分析永远不执行输入、不修改 AST，
+也不替转换 pass 做决定；它只把“可证明的事实 / 不可判定的未知”交给调用方。
+
+## 洞察层
+
+`insight.js` 是洞察入口；八个动词构成 MECE 能力链： **investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。能力分类、依赖与状态在 `insight-taxonomy.js`，
+完整契约见 [`docs/insight-engine.md`](../../docs/insight-engine.md)。
+
+新增内核：
+
+- `cfa.js`：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性；
+- `constraints.js`：符号 / 抽象 / 类型约束的收集与有界求解（路径内矛盾、
+  全局 may 推论、opaque 披露）；
+- `type-system.js`：绑定级抽象类型、函数效果摘要与不可调用调用的诊断；
+- `probe-plan.js`：探针、确定性模糊测试语料、concolic 种子与路径预言；
+- `cpg-mlir.js`：CPG 的 MLIR 形状文本投影（`module @"cj.cpg"`，无原生 MLIR 依赖）；
+- `insight-taxonomy.js`：八动词能力分类与结构校验；
+- `insight.js`：一次分析运行之上的洞察、证据、解释与总体裁决。
+
+洞察能力不新增 `ANALYSIS_IDS`、不改变默认 `analyzeProgram()` 报告；缺少某一
+层时对应能力标记 `available:false` / `complete:false`。动态侧仍然只消费注入的
+纯数据观察，probe / fuzz / concolic 输出计划，不执行输入。
 
 ## MECE 划分
 
@@ -35,6 +57,22 @@ Cut 0 之后，调用相关的共享基础设施进一步收敛到：
 - `ir.js`：`ProgramIR` 一次构建 table / references / ops，callgraph 与 `analyzeProgram` 共用。
 
 这些模块都由 `taxonomy.test.js` 登记为基础设施。`js.call` op 已由 `buildCallOps` 构造并由 callgraph 消费；`ir-verify.js` 在 build 时校验 12 个结构码，诊断并入 `limitations` 并置 `complete=false`。registry 仍延后到第二个 op/interface。
+
+CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
+
+- `cpg.js`：装配节点 / 边与报告（`Function`、`CfgNode`、`Binding`、 `Definition`、`Use`、`Call`；`CONTAINS`、`CFG`、`CDG`、`FLOWS_TO`、 `REF`、`REACHING_DEF`、`CALL`）；
+- `cpg-graph.js`：节点 / 边分配、预算、稳定 id 与排序键；
+- `dug.js`：定义 / 使用节点、Reference Graph、may Def-Use（`REACHING_DEF`）
+  与闭包边界披露；
+- `cdg.js`：CHK 直接后支配者与 FOW 控制依赖；
+- `cpg-query.js`：只读邻接查询、may 切片、def-use 链与 callers / callees；
+- `cpg-verify.js`：CPG 结构校验，失败关闭但保留图。
+
+洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.js`、`constraints.js`、 `type-system.js`、`probe-plan.js`、`cpg-mlir.js`、`insight-taxonomy.js`、 `insight.js`。
+它们由 `taxonomy.test.js` 登记，并由 `docs/insight-engine.md` 给出契约。
+
+只有显式 `cpg` 请求才构建；默认报告与 `ANALYSIS_IDS` 不变。Schema、
+算法与切片语义见 [`docs/cpg.md`](../../docs/cpg.md)。
 
 “互斥”体现在：效果层只判断可观测效果；数据流只产出到达 / 活跃集合，
 不判断值；抽象解释只产出值域，不做 source→sink；符号执行只探索路径，

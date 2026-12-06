@@ -18,6 +18,18 @@
 - 新增 `docs/cpg.md`（schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系），并在 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md` 与本体中同步。
 - 分析模块 LOC 预算更新为 18,256（CPG cut，2026-12-06 批准）；本体 `cj:AnalysisInfrastructure` 由 9 个增至 15 个，INV-8 / INV-9 同步。
 
+#### 洞察引擎（Insight Engine）
+
+- 将 `src/analysis/` 重命名为 `src/insights/`，同时更新 `src/`、`tests/`、`docs/`、`ontology/`、`oxlint.config.ts` 与协作模板中的路径；`tests/analysis/` 作为测试目录保留。
+- 新增 `investigate(source, options)`（`src/insights/insight.js`）：复用一次 `runAnalysis()` 的 CFG / IR / 分层原始结果，输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察与总体 `judgement`（`sound-within-bounds` / `degraded` / `contradictory`）。
+- 新增八个洞察动词与 MECE 能力分类：`insight-taxonomy.js`（22 项能力、依赖无环、结构校验），不新增 `ANALYSIS_IDS` / MECE 分析层。
+- 新增 `cfa.js`（支配、自然循环、SCC、可归约性、沿已解析调用的函数可达性）、`constraints.js`（路径作用域约束求解、全局 may 推论、opaque 披露）、`type-system.js`（绑定级抽象类型、函数效果摘要、不可调用调用诊断）与 `probe-plan.js`（探针、确定性模糊测试语料、concolic 种子与路径预言）。
+- 新增 `cpg-mlir.js`：把 CPG 渲染成确定性的 MLIR-like 文本（`module @"cj.cpg"`、`cpg.*` op、`cpg.edge`、`!cpg.*` 类型）；采用 MLIR surface 契约，不依赖 LLVM/MLIR 运行时。
+- 新增 CLI `--analyze --insight`：输出洞察引擎 JSON（八动词、能力、证据、解释、探针计划与裁决）；`--cpg` 额外嵌入完整分析报告。
+- 动态侧仍只消费调用方注入的纯数据观察；probe / fuzz / concolic 输出计划与预言，不执行输入、不创建 VM、不插桩。注入的运行时全局值 / 函数实参还会作为 `runtime:global` / `runtime:argument` 证据补充类型系统（动态辅助静态）。
+- 新增 `docs/insight-engine.md`，并同步 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md`、`AGENTS.md` 与本体。
+- 分析 / 洞察模块 LOC 预算更新为 23,421；本体 `cj:AnalysisInfrastructure` 由 15 个增至 22 个，INV-8 / INV-9 同步。
+
 #### 协作入口与模板
 
 - 新增 `.github/README.md`，作为协作层、自动化层与治理层的入口地图，并明确 README / AGENTS / ontology / `tests/vv/config.json` 仍是各自事实的唯一 owner。

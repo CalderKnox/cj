@@ -2,6 +2,7 @@
 
 import process from "node:process";
 
+import { investigate } from "./insights/insight.js";
 import {
   ANALYSIS_IDS,
   analyzeProgram,
@@ -58,6 +59,10 @@ Options:
                             cross-validation (--analyze only; never executes input)
       --cpg                 Emit the fused code property graph JSON
                             (--analyze only)
+      --insight             Emit the insight engine JSON: verbs, capabilities,
+                            evidence, explanations, probe plans and judgement
+                            (--analyze only; implies --cpg; --cpg additionally
+                            embeds the full analysis report)
       --replays <n>         Replay count per side for --restore/--clean (default 2)
       --reduce              Closed-runtime verified reduction: delete / stub
                             unobserved code, accept only replayed equivalence
@@ -172,6 +177,11 @@ export function parseArgs(argv) {
 
       case "--cpg": {
         options.cpg = true;
+        break;
+      }
+
+      case "--insight": {
+        options.insight = true;
         break;
       }
 
@@ -352,6 +362,10 @@ function validateAnalyzeOptions(options) {
       throw new Error("--cpg requires --analyze");
     }
 
+    if (options.insight) {
+      throw new Error("--insight requires --analyze");
+    }
+
     return;
   }
 
@@ -485,13 +499,21 @@ function runAnalyzeCli(code, output, options, io) {
   let report;
 
   try {
-    report = analyzeProgram(code, {
-      analyses: options.analyses,
-      sourceType: options.sourceType ?? "unambiguous",
-      parserPlugins: options.parserPlugins,
-      dynamic,
-      cpg: options.cpg,
-    });
+    report = options.insight
+      ? investigate(code, {
+          analyses: options.analyses,
+          sourceType: options.sourceType ?? "unambiguous",
+          parserPlugins: options.parserPlugins,
+          dynamic,
+          insight: { includeReport: options.cpg === true },
+        })
+      : analyzeProgram(code, {
+          analyses: options.analyses,
+          sourceType: options.sourceType ?? "unambiguous",
+          parserPlugins: options.parserPlugins,
+          dynamic,
+          cpg: options.cpg,
+        });
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);
 

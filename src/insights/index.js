@@ -1123,5 +1123,20 @@ export {
   sourceHash,
 } from "./dynamic.js";
 
+export {
+  INSIGHT_CAPABILITIES,
+  INSIGHT_VERBS,
+  validateInsightTaxonomy,
+} from "./insight-taxonomy.js";
+
+export { analyzeControlFlow } from "./cfa.js";
+
+export { collectConstraints, solveConstraints } from "./constraints.js";
+
+export { inferTypes, TYPE_TAGS } from "./type-system.js";
+
+export { createProbePlan } from "./probe-plan.js";
+
+export { CPG_MLIR_VERSION, renderCPG } from "./cpg-mlir.js";
 
 export { executeConcolically } from "./symbolic-concolic.js";

@@ -10,6 +10,9 @@
 > **CPG 投影**：`analyzeProgram(source, { cpg: true })` 会附加 `report.cpg`（节点 / 边 / 统计 / 完整性），CLI 入口是 `--analyze --cpg`。
 > 它是只读投影与编排基础设施，不是新的分析层；默认报告不包含该键。 Schema、CDG / DUG 语义与切片 API 见 [`cpg.md`](cpg.md)。
 >
+> **洞察引擎**：`investigate(source)` 在**一次**分析运行之上生成洞察、探针 / 模糊测试 / concolic 计划、解释与裁决；
+> 程序混合分析是它的子集。八动词能力分类、CFA / 约束 / 类型 / probe 内核与边界见 [`insight-engine.md`](insight-engine.md)。
+
 ## Cut 0 实施状态
 
 `js.call` + `eff` 的单一权威提取已完成。效果格与调用形状 / 解析分别收敛到：

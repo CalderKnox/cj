@@ -109,6 +109,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "cli.test.js",
   "constraints.test.js",
   "cpg-integration.test.js",
+  "cpg-mlir.test.js",
   "cpg-query.test.js",
   "cpg.test.js",
   "cross-validate.test.js",
@@ -117,6 +118,7 @@ const REQUIRED_ANALYSIS_TESTS = [
   "eff.test.js",
   "export-surface.test.js",
   "insight-taxonomy.test.js",
+  "insight.test.js",
   "integration.test.js",
   "ir-op.test.js",
   "ir-verify.test.js",
@@ -157,7 +159,7 @@ export const analysisLane = {
     );
     const failed = matched.filter((file) => file.status === "fail");
     const tests = matched.reduce((sum, file) => sum + file.tests, 0);
-    const underBudget = matched.length < 36 || tests < 317;
+    const underBudget = matched.length < 38 || tests < 410;
 
     return {
       status:
@@ -188,7 +190,7 @@ export const analysisLane = {
               {
                 severity: "error",
                 code: "analysis-test-budget",
-                message: `analysis lane expects >=36 files / >=317 tests, got ${matched.length}/${tests}`,
+                message: `analysis lane expects >=38 files / >=410 tests, got ${matched.length}/${tests}`,
               },
             ]
           : []),

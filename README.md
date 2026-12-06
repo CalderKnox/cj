@@ -54,6 +54,7 @@ node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint
 # 注入运行时观察做静态 × 动态交叉验证（观察由外部收集；本命令仍不执行输入）
 node src/cli.js target.js --analyze --dynamic observations.json
+node src/cli.js target.js --analyze --cpg -o analysis.json
 
 # 查看所有选项
 node src/cli.js --help
@@ -79,6 +80,7 @@ node src/cli.js --help
 | `--analyze` | 只读程序分析；输出 JSON 报告（不执行、不修改输入） |
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
+| `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
 | `--reduce` | 验证驱动重建：删除 / 桩化未被观测的代码；仅接受封闭运行时重放等价（`--restore` / `--clean`） |
 | `--reduce-candidates <n>` | 单次最多尝试的 reduction 候选数（默认 48） |
@@ -221,6 +223,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 能力 | 做什么 | 默认 |
 | --- | --- | --- |
 | 只读程序分析 | CFG、效果分类、引用、数据流、抽象解释、符号执行、调用图、污点与动态证据交叉验证；输出 MECE JSON 报告，不执行、不改 AST | 关（`--analyze`） |
+| 代码属性图（CPG） | 把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的图；提供 may 切片、def-use 链与 callers / callees 查询 | 关（`--analyze --cpg`） |
 | 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
 | 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
 | 一站式清洁 | restore 强制 `strict` + `replays >= 2` + 差分 oxlint 门禁 | **默认**（`--clean`） |
@@ -822,13 +825,16 @@ if (audit.status !== "verified") {
 输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
 失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
 
-## 程序分析引擎（src/insights）
+## 洞察引擎（src/insights）
 
-`analyzeProgram()` 提供只读、有界、可审计的程序分析，供清理器与安全审计
-消费。分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
+`src/insights/` 提供只读、有界、可审计的程序分析与洞察。程序混合分析是
+洞察引擎的子集：`analyzeProgram()` 输出稳定的 MECE 分析报告； `investigate()` 在**一次**分析运行之上生成洞察、探针计划、解释与裁决。
+
+分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
 定义 / 活跃变量）、抽象解释（常量 / 区间 / truthiness）、符号执行（路径
 可行性）、污点（source → sink）、调用图与动态证据；编排层只组合结果，
-不新增语义。
+不新增语义。洞察层新增控制流分析（CFA）、基于约束的分析、类型与作用系统、
+以及探针 / 模糊测试 / concolic 计划，并用八个动词组织能力： **investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。注入的运行时值还会作为动态辅助静态的类型证据。
 
 - 不执行输入、不修改 AST；
 - 循环 / 路径 / 步数都有预算，超限标记 `truncated` / `complete=false`；
@@ -840,11 +846,27 @@ if (audit.status !== "verified") {
   污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计；
-- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；registry / verifier 延后到 Cut 1。
+- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；op registry / IR verifier 延后到 Cut 1；
+- 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](docs/cpg.md)。
+- `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
 
 ```js
-import { sourceHash } from "./src/insights/index.js";
+import { investigate } from "./src/insights/insight.js";
+
+const insight = investigate(source, {
+  cpg: true,
+  insight: { includeReport: true, mlir: true },
+});
+
+insight.insights; // 证据 + 解释 + verdict
+insight.probePlan.probes; // 动态执行器可消费的纯数据计划
+insight.model.mlir; // MLIR-like CPG 文本
+insight.judgement; // assessment / risk / counts
+```
+
+```js
 import { analyzeProgram } from "./src/index.js";
+import { sourceHash } from "./src/insights/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
@@ -862,6 +884,10 @@ console.log(report.summary.complete);
 console.log(report.hybrid);
 console.log(report.dynamic?.contradictions);
 console.log(report.taint.findings);
+
+// 可选：附加代码属性图（默认不构建）
+const cpgReport = analyzeProgram(source, { cpg: true });
+console.log(cpgReport.cpg.stats);
 ```
 
 同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层， `--dynamic` 注入运行时观察 JSON，`--compact` 输出单行 JSON，`-o` 写文件：
@@ -870,6 +896,7 @@ console.log(report.taint.findings);
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
 node src/cli.js target.js --analyze --dynamic observations.json
+node src/cli.js target.js --analyze --cpg -o analysis.json
 ```
 
 `--analyze` 是纯只读模式：解析失败、未知分析层、观察文件不可读或写出失败
