@@ -94,7 +94,7 @@ cj:utilsModule a cj:UtilsModule ;
     rdfs:comment "统一工具封装层；deobfuscate.js 负责 buildPlugins() / runPipeline()。"@zh ;
     cj:sourceFile "src/utils/index.js" ;
     cj:modulePath "src/utils" ;
-    cj:dependsOn cj:transformerModule ;
+    cj:dependsOn cj:transformerModule , cj:sharedModule ;
     cj:hasComponent cj:deobfuscateComponent , cj:globalsComponent , cj:globalsDynamicCodeComponent , cj:outputLintComponent ;
     cj:documentedIn cj:srcReadmeDoc .
 
@@ -125,9 +125,15 @@ cj:restoreModule a cj:RestoreModule ;
 
 cj:sharedModule a cj:Module ;
     rdfs:label "src/shared"@en ;
-    rdfs:comment "中立的纯原语层：常量求值等无副作用共享代码；可被 insights / restore 导入，自身不得依赖它们。"@zh ;
+    rdfs:comment "中立的纯原语层：常量求值与固定点驱动等无副作用共享代码；可被 insights / restore / utils 导入，自身不得依赖它们。"@zh ;
     cj:sourceFile "src/shared/constant-eval.js" ;
-    cj:modulePath "src/shared" .
+    cj:modulePath "src/shared" ;
+    cj:hasComponent cj:fixpointComponent .
+
+cj:fixpointComponent a cj:Component ;
+    rdfs:label "shared/fixpoint.js"@en ;
+    rdfs:comment "同步 / 异步固定点驱动：终止条件为上一轮状态 === 本轮状态；重复的非相邻状态判为振荡并返回上一轮状态，maxRounds 耗尽返回最后一次输出。不执行输入、不依赖 Babel / engine。"@zh ;
+    cj:sourceFile "src/shared/fixpoint.js" .
 
 cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
     rdfs:comment "只读、有界、可审计的 MECE 程序分析；不执行输入、不修改 AST。"@zh ;
@@ -509,17 +515,18 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
 
 cj:deobfuscateComponent a cj:Component ;
     rdfs:label "utils/deobfuscate.js"@en ;
-    rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() 迭代到稳定或 maxRounds。"@zh ;
-    cj:sourceFile "src/utils/deobfuscate.js" .
+    rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() / runSandboxPipeline() 通过共享固定点驱动迭代到上一轮输出 === 本轮输出或 maxRounds；沙箱路径记录封闭表达式候选证据。"@zh ;
+    cj:sourceFile "src/utils/deobfuscate.js" ;
+    cj:dependsOn cj:fixpointComponent .
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "utils/globals.js"@en ;
-    rdfs:comment "全局污染、原型别名、通配污染、直接 eval 与 with 检测，以及供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
+    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty 与 Object.getPrototypeOf 派生的原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
     cj:sourceFile "src/utils/globals.js" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
     rdfs:label "utils/globals-dynamic-code.js"@en ;
-    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键。"@zh ;
+    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 检测、原型成员名记录）与描述符可观测性判定，供 globals.js 与 reduction-observability.js 复用。"@zh ;
     cj:sourceFile "src/utils/globals-dynamic-code.js" .
 
 cj:outputLintComponent a cj:Component ;
@@ -537,7 +544,7 @@ cj:rebuildComponent a cj:RebuildComponent ;
     rdfs:comment "固定点重建 + 结构删除 + 契约 / 收敛 / 幂等复核；从不执行输入。"@zh ;
     cj:sourceFile "src/restore/rebuild.js" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
-        cj:engineHashComponent , cj:utilsModule ;
+        cj:engineHashComponent , cj:utilsModule , cj:fixpointComponent ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:restoreComponent a cj:RestoreOrchestratorComponent ;
@@ -654,13 +661,29 @@ cj:describeComponent a cj:RuntimeComponent ;
 
 cj:expressionCategory a cj:Component ;
     rdfs:label "transformer/expression"@en ;
-    rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用。"@zh ;
+    rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用与封闭表达式沙箱求值。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/index.js" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
         cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass ,
-        cj:resolveArrayProjectionsPass .
+        cj:resolveArrayProjectionsPass , cj:closedExpressionAllowlistComponent ,
+        cj:closedExpressionSafetyComponent , cj:closedExpressionComponent .
+
+cj:closedExpressionAllowlistComponent a cj:Component ;
+    rdfs:label "expression/closed-expression-allowlist.js"@en ;
+    rdfs:comment "沙箱封闭表达式允许的确定性内建单一名单：未绑定全局调用、静态方法、字符串 / 数组 / 原始值方法及结果类型；排除随机、超越函数、Unicode 大小写、正则形式、回调与宿主 API。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/closed-expression-allowlist.js" .
+
+cj:closedExpressionSafetyComponent a cj:Component ;
+    rdfs:label "expression/closed-expression-safety.js"@en ;
+    rdfs:comment "封闭表达式安全判定：无自由标识符、无 this / arguments / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员访问复用 isSafeMember；全局调用同时检查 isUnshadowedGlobal 与全局成员写证据；整个写目标子树与调用被调位置拒绝替换。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" .
+
+cj:closedExpressionComponent a cj:Component ;
+    rdfs:label "expression/closed-expression.js"@en ;
+    rdfs:comment "收集最外层封闭表达式候选（至少含一次调用或成员读取），按 AST 顺序生成 \"use strict\"; (expr); 源码；跳过原生源码读取子树，保证预扫描与真实 pass 的源码逐字节一致。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/closed-expression.js" .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -788,6 +811,14 @@ cj:nativeSourceReadGuard a cj:Guard ;
     rdfs:comment "原生函数源码字符读取：表达式只含字面量、空数组 / 空字符串、括号、+ ! - ~ void、逻辑 / 条件表达式与其上的成员读取；只接受读取位置（赋值目标 / delete / update / for-in-of 左侧拒绝）；prototypeTainted 非空（含原型成员删除）或存在动态代码入口（直接 / 间接 eval、Function 构造器）或 with 即整体拒绝；沙箱返回单字符字符串才替换；外层封闭运行时等价验证闭环。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/native-source-read.js" ;
     cj:guardCode "native-source-read" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:closedExpressionGuard a cj:Guard ;
+    rdfs:label "closed-sandbox-expression"@en ;
+    rdfs:comment "封闭纯表达式：没有任何自由标识符（只允许白名单未绑定全局），无 this / arguments / super / new.target / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员名复用原型污染与禁用名检查，全局名同时检查遮蔽与全局成员写证据；整个写目标子树、调用被调、tag、shorthand 与模块说明符位置拒绝替换；结果必须是可字面量化的原始值；存在直接 / 间接 eval、Function、with 或任何原型污染时整体禁用。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" ;
+    cj:guardCode "closed-sandbox-expression" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
 
@@ -1002,10 +1033,10 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
-    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard ;
-    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character" .
+    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard , cj:closedExpressionGuard ;
+    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character, closed-expression-free-identifier, closed-expression-non-read-position, closed-expression-global-write, closed-expression-prototype-taint, closed-expression-non-primitive, closed-expression-sandbox-failure" .
 
 # ---------------------------------------------------------------------------
 # Analysis layers
@@ -1980,9 +2011,9 @@ cj:idempotentOutputInvariant a cj:Invariant ;
 
 cj:fixedPointInvariant a cj:Invariant ;
     rdfs:label "fixed-point convergence"@en ;
-    rdfs:comment "整组 pass 迭代到固定点；振荡或 maxRounds 未收敛即回退。"@zh ;
+    rdfs:comment "所有流水线共享同一终止语义：上一轮输出 === 本轮输出即收敛；未相邻的重复状态判为振荡。rebuild 在振荡或 maxRounds 未收敛时 fail-closed 回退；沙箱流水线报告 stopReason 与 converged。"@zh ;
     cj:sourceFile "src/restore/rebuild.js" ;
-    cj:evidence "runToFixpoint(); rejection code not-converged" ;
+    cj:evidence "iterateToFixpoint() / iterateToFixpointAsync(); rebuild rejection code not-converged" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
 
