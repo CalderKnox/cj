@@ -100,4 +100,23 @@ describe("restore runtime evidence", () => {
     expect(result.audit.runtimeTrace.engine).toBe("cj-runtime-trace");
     expect(result.audit.runtimeTrace.calls.length).toBeGreaterThan(0);
   });
+
+  it("executes an injected fuzz campaign during restore", async () => {
+    const result = await restoreProgram(
+      'if (globalThis.flag) { throw new Error("boom"); }',
+      {
+        replays: 2,
+        fuzz: {
+          cases: [
+            { id: "safe", globals: { flag: false } },
+            { id: "crash", globals: { flag: true } },
+          ],
+        },
+      }
+    );
+
+    expect(result.audit.fuzz.engine).toBe("cj-runtime-fuzz");
+    expect(result.audit.fuzz.status).toBe("crashed");
+    expect(result.audit.fuzz.crashed).toBe(1);
+  });
 });
