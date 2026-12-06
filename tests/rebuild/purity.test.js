@@ -6,7 +6,7 @@ import {
   classifyExpression,
   classifyExpressionEffects,
   isPureExpression,
-} from "../../src/analysis/effect-model.js";
+} from "../../src/insights/effect-model.js";
 import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { parseExpression } from "./helpers.js";
 
@@ -15,13 +15,13 @@ const ROOT = new URL("../../", import.meta.url);
 /** 无副作用重建的全部实现文件（restore 层内化布局）。 */
 const REBUILD_FILES = [
   "src/restore/rebuild.js",
-  "src/analysis/effect-model.js",
-  "src/analysis/eff.js",
-  "src/analysis/op-ast.js",
-  "src/analysis/op-symbol.js",
-  "src/analysis/call-shape.js",
-  "src/analysis/call-op.js",
-  "src/analysis/call-resolve.js",
+  "src/insights/effect-model.js",
+  "src/insights/eff.js",
+  "src/insights/op-ast.js",
+  "src/insights/op-symbol.js",
+  "src/insights/call-shape.js",
+  "src/insights/call-op.js",
+  "src/insights/call-resolve.js",
   "src/restore/model/contract.js",
   "src/restore/model/stats.js",
   "src/restore/transformer/statement/pure-statements.js",

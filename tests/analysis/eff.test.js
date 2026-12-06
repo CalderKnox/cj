@@ -5,7 +5,7 @@ import {
   SEVERITY,
   rankOf,
   highest,
-} from "../../src/analysis/eff.js";
+} from "../../src/insights/eff.js";
 
 describe("eff: closed effect lattice", () => {
   it("exposes the closed ordered category set", () => {

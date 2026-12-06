@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   executeConcolically,
   normalizeConcolicInputs,
-} from "../../src/analysis/symbolic-concolic.js";
-import { executeSymbolically } from "../../src/analysis/symbolic.js";
+} from "../../src/insights/symbolic-concolic.js";
+import { executeSymbolically } from "../../src/insights/symbolic.js";
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
 describe(normalizeConcolicInputs, () => {

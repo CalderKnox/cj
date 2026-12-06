@@ -5,7 +5,7 @@ import {
   analyzeReachingDefinitions,
   buildDataFlow,
   collectDefinitions,
-} from "../../src/analysis/dataflow.js";
+} from "../../src/insights/dataflow.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

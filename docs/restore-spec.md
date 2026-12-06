@@ -27,7 +27,7 @@ restoreProgram(code, options) -> {
 
 | 层 | 目录 | 职责 |
 | --- | --- | --- |
-| 分析 | `src/analysis/` | 效果分类、纯度、动态作用域（`src/utils/globals.js`） |
+| 分析 | `src/insights/` | 效果分类、纯度、动态作用域（`src/utils/globals.js`） |
 | 建模 | `src/restore/model/` | 结构契约（directives/module/binding）、变换统计与拒绝 |
 | 等价变换 | `src/restore/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.js` 固定点结构变换 |
 | 封闭运行时 | `src/engine/closed.js` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |

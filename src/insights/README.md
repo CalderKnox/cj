@@ -1,4 +1,4 @@
-# 程序分析引擎（`src/analysis/`）
+# 程序分析引擎（`src/insights/`）
 
 本目录为代码清理器（`rebuild` / `restore` / `clean`）提供**只读、可审计、
 有预算上限**的程序分析。分析永远不执行输入、不修改 AST，也不替转换 pass 做决定；它只把“可证明的事实 / 不可判定的未知”交给调用方。
@@ -118,7 +118,7 @@ Cut 0 之后，调用相关的共享基础设施进一步收敛到：
 ## 消费方式
 
 ```js
-import { analyzeProgram } from "./src/analysis/index.js";
+import { analyzeProgram } from "./src/insights/index.js";
 
 const report = analyzeProgram(astOrCode, {
   analyses: ["dataflow", "abstract", "symbolic", "taint", "callgraph"],

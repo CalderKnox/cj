@@ -4,7 +4,7 @@ import {
   evaluateSymbolic,
   executeSymbolically,
   isFeasible,
-} from "../../src/analysis/symbolic.js";
+} from "../../src/insights/symbolic.js";
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
 function symbol(id = "s0", name = "x") {

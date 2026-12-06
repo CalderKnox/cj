@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCallGraph } from "../../src/analysis/callgraph.js";
+import { buildCallGraph } from "../../src/insights/callgraph.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

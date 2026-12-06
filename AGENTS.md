@@ -34,7 +34,7 @@ This file is the agent/developer operating manual: workflow, architecture, invar
 | Change/add a transform pass | Architecture, Layering rules, then query the ontology |
 | Touch engine/runtime | [src/engine/README.md](src/engine/README.md), [docs/engine-verification.md](docs/engine-verification.md) |
 | Change rebuild/restore/clean | [docs/bundle-rebuild.md](docs/bundle-rebuild.md), [docs/restore-spec.md](docs/restore-spec.md), [docs/clean-spec.md](docs/clean-spec.md) |
-| Add/change an analysis layer | [docs/program-analysis.md](docs/program-analysis.md), [src/analysis/README.md](src/analysis/README.md) |
+| Add/change an analysis layer | [docs/program-analysis.md](docs/program-analysis.md), [src/insights/README.md](src/insights/README.md) |
 | Upgrade the analysis IR (MLIR-shaped) | [docs/analysis-ir.md](docs/analysis-ir.md) |
 | Work on reconstruction fidelity, paired ground truth or proof-carrying rewrites | [docs/reconstruction-inverse-problem.md](docs/reconstruction-inverse-problem.md), `tests/reconstruction/` |
 | Add/change a V&V lane | [docs/verification-validation.md](docs/verification-validation.md), `tests/vv/config.json` |
@@ -104,7 +104,7 @@ Canonical ownership is defined in [Documentation ownership](#documentation-owner
 - [README.md](README.md) — user-facing capabilities, CLI options, pass safety boundaries.
 - [ontology/README.md](ontology/README.md) — semantic model layout, validation and query workflow.
 - `src/engine/README.md` — isolation model, shim architecture, detection gaps.
-- `src/analysis/README.md` — MECE analysis layers, conventions and boundaries.
+- `src/insights/README.md` — MECE analysis layers, conventions and boundaries.
 - `docs/bundle-rebuild.md` — effect taxonomy, guards, z3 laws, audit schema.
 - `docs/restore-spec.md` — SDD spec and acceptance criteria for closed-runtime restore.
 - `docs/clean-spec.md` — one-stop clean requirements, BDD scenarios and failure semantics.

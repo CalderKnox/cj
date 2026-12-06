@@ -8,7 +8,7 @@ import {
   classifyExpressionEffects,
   classifyStatement,
   isPureExpression,
-} from "../../src/analysis/effect-model.js";
+} from "../../src/insights/effect-model.js";
 import { parseExpression, parseStatement } from "./helpers.js";
 
 const traverse = traverseModule.default ?? traverseModule;

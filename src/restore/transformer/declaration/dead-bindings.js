@@ -1,10 +1,10 @@
 import * as t from "@babel/types";
 
-import { isPureExpression } from "../../../analysis/effect-model.js";
+import { isPureExpression } from "../../../insights/effect-model.js";
 import {
   isDeadBinding,
   isDirectFunctionBody,
-} from "../../../analysis/references.js";
+} from "../../../insights/references.js";
 import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
 import { refuse } from "../../model/stats.js";

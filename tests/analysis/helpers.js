@@ -1,11 +1,11 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 
-import { buildProgramCFG } from "../../src/analysis/cfg.js";
+import { buildProgramCFG } from "../../src/insights/cfg.js";
 import {
   extractReferences,
   createBindingTable,
-} from "../../src/analysis/references.js";
+} from "../../src/insights/references.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

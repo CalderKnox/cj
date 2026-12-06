@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { sourceHash } from "../../src/analysis/dynamic.js";
+import { sourceHash } from "../../src/insights/dynamic.js";
 import {
   analyzeProgram,
   crossValidateDynamic,
   normalizeDynamicObservations,
-} from "../../src/analysis/index.js";
+} from "../../src/insights/index.js";
 
 function lineOf(source, needle) {
   const index = source.split("\n").findIndex((line) => line.includes(needle));

@@ -54,7 +54,7 @@
 
 #### 分析包升格与 CJIR / ProgramIR
 
-- 将 `src/restore/analysis/` 机械升格为顶层 `src/analysis/`（测试同步到 `tests/analysis/`），更新 import、lint、文档与本体引用；公共导出、报告字段与 `analyzeProgram` golden 保持不变（`a2c0c3c`）。
+- 将 `src/restore/analysis/` 机械升格为顶层 `src/insights/`（测试同步到 `tests/analysis/`），更新 import、lint、文档与本体引用；公共导出、报告字段与 `analyzeProgram` golden 保持不变（`a2c0c3c`）。
 - 新增 `buildProgramIR` / `js.call` / `ir-verify`：callgraph 消费共享 op 流，不再重建 binding table 或逐个重推调用身份；`ProgramIR` 一次构建 binding table / references / function index / ops（`c41d921`）。
 - 新增 `js.tagged_template` 第二个生产 op；tagged template 进入 references / callgraph / effects / taint，`eval` / `console` 效果强化为 `meta` / `env`；`taintPolicyOf` 成为 sanitizer / source / sink 的唯一 owner（`c41d921`）。
 - 新增 12 个稳定 `ir/*` 诊断码与 `verifyOps`；非法 op 并入 `limitations` 并置 `complete=false`（`c41d921`）。

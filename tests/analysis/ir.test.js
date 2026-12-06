@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCallOps } from "../../src/analysis/call-op.js";
-import { buildCallGraph } from "../../src/analysis/callgraph.js";
-import { buildProgramIR } from "../../src/analysis/ir.js";
+import { buildCallOps } from "../../src/insights/call-op.js";
+import { buildCallGraph } from "../../src/insights/callgraph.js";
+import { buildProgramIR } from "../../src/insights/ir.js";
 import { buildFixture } from "./helpers.js";
 
 function serializableOps(ops) {

@@ -49,7 +49,7 @@ body:
       description: 选择最贴近的一个；跨区域的提议请在正文中列出全部。
       options:
         - 变换 pass（src/restore/transformer）
-        - 程序分析（src/analysis）
+        - 程序分析（src/insights）
         - 引擎 / 闭环境 / 沙箱（src/engine）
         - rebuild / restore / clean 编排
         - CLI / 公共 API

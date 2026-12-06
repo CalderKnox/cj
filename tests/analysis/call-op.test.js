@@ -4,8 +4,8 @@ import { parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 
-import { intrinsicCallEffects } from "../../src/analysis/call-op.js";
-import { classifyExpressionEffects } from "../../src/analysis/effect-model.js";
+import { intrinsicCallEffects } from "../../src/insights/call-op.js";
+import { classifyExpressionEffects } from "../../src/insights/effect-model.js";
 
 const golden = JSON.parse(
   fs.readFileSync(

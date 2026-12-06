@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const ANALYSIS = path.resolve(import.meta.dirname, "../../src/analysis");
+const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // 15,110 pre-Cut-0 + IR-0a (+<=120) + IR-0b (+<=180) + IR-1 (+<=140)
 // + IR-3 (+<=120), approved 2026-12-05.
 const BASELINE = 15529;

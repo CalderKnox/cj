@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格：MLIR 形状的混合分析升级
 
 - 状态：**IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED**；IR-2 = **FRONTIER**；IR-4 = **NO-GO**。
-- 基线：机械升格后的 `src/analysis/`；当前 **15,523** 行（IR-0a/0b/1/3 批准预算内）。
+- 基线：机械升格后的 `src/insights/`；当前 **15,523** 行（IR-0a/0b/1/3 批准预算内）。
 - 相关：`docs/call-op.md`（Cut 0）、`docs/call-ops.md`（Cut 1）、`docs/program-analysis.md`。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority / 不可表达不变量驱动，并在同一 Cut 删除被替代代码。
 
@@ -17,11 +17,11 @@
 
 ### 1.1 测得的 split authority
 
-当前 `src/analysis/` 已经在 Cut 0 收敛了“调用形状 / 解析 / 内在效果”的**实现**，但还没有收敛**实例**与**身份**。同一调用事实仍被多个消费者各自推导：
+当前 `src/insights/` 已经在 Cut 0 收敛了“调用形状 / 解析 / 内在效果”的**实现**，但还没有收敛**实例**与**身份**。同一调用事实仍被多个消费者各自推导：
 
 | 问题 | 当前所有者 / 重复点 | 现象 |
 | --- | --- | --- |
-| call-site 记录 | `references.js#addCall`（`src/analysis/references.js:872`） | 产出一份 `ReferenceCall` |
+| call-site 记录 | `references.js#addCall`（`src/insights/references.js:872`） | 产出一份 `ReferenceCall` |
 | 被调身份 | `call-shape.js#calleeIdentityOf` / `callSiteOf` | 再次从 AST 推导同一身份 |
 | 解析 | `callgraph.js#buildCallGraph` + `call-resolve.js#resolveCall` | callgraph 专用投影 |
 | 内在效果 | `call-op.js#intrinsicCallEffects` | 只有效果，没有 op 实例 |
@@ -350,16 +350,16 @@ CJIR 把“混合”从临时比较升级为可验证的不变量：
 
 ### IR-0（`js.call` 成为第一个生产 op）
 
-- `cj:jsCallOp a cj:OpDefinition`：`opName "js.call"`、`dialectName "js"`、`sourceFile "src/analysis/call-op.js"`、`implementsInterface cj:effectOpInterface, cj:callOpInterface`、`hasVerifierRule cj:jsCallVerifier`。
+- `cj:jsCallOp a cj:OpDefinition`：`opName "js.call"`、`dialectName "js"`、`sourceFile "src/insights/call-op.js"`、`implementsInterface cj:effectOpInterface, cj:callOpInterface`、`hasVerifierRule cj:jsCallVerifier`。
 - `cj:effectOpInterface` / `cj:callOpInterface a cj:OpInterface`。
-- `cj:jsCallVerifier a cj:VerifierRule`：`verifierCode` 覆盖 §4.1 的 code 集；`sourceFile "src/analysis/ir-verify.js"`。
-- 替换 INV-10（零 `OpDefinition`）为 INV-13：恰好 1 个 op、2 个 interface、1 个 verifier；`js.call` 同时实现两个 interface；所有 `OpDefinition.sourceFile` 以 `src/analysis/` 开头。
+- `cj:jsCallVerifier a cj:VerifierRule`：`verifierCode` 覆盖 §4.1 的 code 集；`sourceFile "src/insights/ir-verify.js"`。
+- 替换 INV-10（零 `OpDefinition`）为 INV-13：恰好 1 个 op、2 个 interface、1 个 verifier；`js.call` 同时实现两个 interface；所有 `OpDefinition.sourceFile` 以 `src/insights/` 开头。
 - `taxonomy.test.js` 的 infrastructure 集合加入 `ir-op.js` / `ir-verify.js`（若文件拆分）；`cj:analysisModule cj:hasComponent` 同步。
 
 ### IR-1（ProgramIR）
 
-- `cj:programIRComponent a cj:AnalysisInfrastructure`；`sourceFile "src/analysis/ir.js"`。
-- INV：`cj:analysisModule cj:hasComponent` 包含它；`analysisModule` 的 `modulePath` 仍为 `src/analysis`；不新增 `AnalysisLayer`。
+- `cj:programIRComponent a cj:AnalysisInfrastructure`；`sourceFile "src/insights/ir.js"`。
+- INV：`cj:analysisModule cj:hasComponent` 包含它；`analysisModule` 的 `modulePath` 仍为 `src/insights`；不新增 `AnalysisLayer`。
 
 ### IR-2（Pass / AnalysisManager）
 

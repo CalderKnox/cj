@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCallOps, callGraphFieldsOf } from "../../src/analysis/call-op.js";
+import { buildCallOps, callGraphFieldsOf } from "../../src/insights/call-op.js";
 import {
   createBindingTable,
   extractReferences,
-} from "../../src/analysis/references.js";
+} from "../../src/insights/references.js";
 import { buildFixture } from "./helpers.js";
 
 /**

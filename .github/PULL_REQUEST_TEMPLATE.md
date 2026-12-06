@@ -8,7 +8,7 @@
 
 - [ ] `src/engine/`（执行、沙箱、闭环境、指纹）
 - [ ] `src/restore/transformer/`（pass、guard、effect）
-- [ ] `src/analysis/` / `src/restore/model/`（只读分析层）
+- [ ] `src/insights/` / `src/restore/model/`（只读分析层）
 - [ ] `src/cli.js` / `src/index.js` / 公共 API
 - [ ] rebuild / restore / clean 编排
 - [ ] `tests/` / V&V

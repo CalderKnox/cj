@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
-} from "../../src/analysis/abstract-interpretation.js";
-import { createBindingTable } from "../../src/analysis/references.js";
+} from "../../src/insights/abstract-interpretation.js";
+import { createBindingTable } from "../../src/insights/references.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

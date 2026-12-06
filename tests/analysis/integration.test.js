@@ -7,7 +7,7 @@ import {
   ANALYSIS_LAYERS,
   analyzeProgram,
   validateAnalysisLayers,
-} from "../../src/analysis/index.js";
+} from "../../src/insights/index.js";
 
 const generate = generateModule.default ?? generateModule;
 

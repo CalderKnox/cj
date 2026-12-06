@@ -1,9 +1,9 @@
 import { parseExpression } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 
-import { buildCallGraph } from "../../src/analysis/callgraph.js";
-import { classifyExpressionEffects } from "../../src/analysis/effect-model.js";
-import { buildProgramIR } from "../../src/analysis/ir.js";
+import { buildCallGraph } from "../../src/insights/callgraph.js";
+import { classifyExpressionEffects } from "../../src/insights/effect-model.js";
+import { buildProgramIR } from "../../src/insights/ir.js";
 import { buildFixture } from "./helpers.js";
 
 describe("js.tagged_template", () => {

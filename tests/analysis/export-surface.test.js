@@ -2,7 +2,7 @@ import fs from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { analyzeProgram } from "../../src/analysis/index.js";
+import { analyzeProgram } from "../../src/insights/index.js";
 import * as library from "../../src/index.js";
 import * as restore from "../../src/restore/index.js";
 

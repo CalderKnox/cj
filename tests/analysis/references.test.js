@@ -8,7 +8,7 @@ import {
   accessPathOf,
   isDeadBinding,
   isDirectFunctionBody,
-} from "../../src/analysis/references.js";
+} from "../../src/insights/references.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 const traverse = _traverse.default ?? _traverse;

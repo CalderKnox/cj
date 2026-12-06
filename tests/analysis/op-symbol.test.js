@@ -2,8 +2,8 @@ import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import { describe, expect, it } from "vitest";
 
-import { accessPathOf, rootSymbolOf } from "../../src/analysis/op-symbol.js";
-import { createBindingTable } from "../../src/analysis/references.js";
+import { accessPathOf, rootSymbolOf } from "../../src/insights/op-symbol.js";
+import { createBindingTable } from "../../src/insights/references.js";
 
 const traverse = _traverse.default ?? _traverse;
 

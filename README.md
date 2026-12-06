@@ -198,7 +198,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 常量表与引用解析 | 未重赋值且所有引用均为成员读取的数组 / 对象常量表；写入、`delete`、逃逸、getter、函数值 / spread 保守跳过 | 默认开（`resolveLiteralTables`） |
 | 受限函数内联 | 单 `return` 纯函数 + 常量实参 → 字面量 / 查表结果；恒等与纯偏移 call-through、只读常量池方法调用 | 默认开（`inlineSimpleFunctions`） |
 
-这些证明由 `src/analysis` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。
+这些证明由 `src/insights` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。
 
 ### 5. 控制结构与控制流
 
@@ -822,7 +822,7 @@ if (audit.status !== "verified") {
 输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
 失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
 
-## 程序分析引擎（src/analysis）
+## 程序分析引擎（src/insights）
 
 `analyzeProgram()` 提供只读、有界、可审计的程序分析，供清理器与安全审计
 消费。分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
@@ -843,7 +843,7 @@ if (audit.status !== "verified") {
 - Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；registry / verifier 延后到 Cut 1。
 
 ```js
-import { sourceHash } from "./src/analysis/index.js";
+import { sourceHash } from "./src/insights/index.js";
 import { analyzeProgram } from "./src/index.js";
 
 const report = analyzeProgram(source, {
@@ -1273,7 +1273,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 - `sum(states)` 数组成员状态机已支持常量入口向量、`slice` 常量池展开、
   符号分支与 fallthrough；入口不唯一、状态逃逸、非线性下标、循环状态图
   与未知写入仍保持原结构。
-- `src/analysis/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
+- `src/insights/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
   只读分析；目前由沙箱解码候选消费这些证据，结构删除仍只使用各自的局部
   证明，不直接读取分析报告。
 - 字符串数组 / 对象常量池还原只处理**直接成员读取**；沙箱解码会额外解析

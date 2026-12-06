@@ -8,8 +8,8 @@ import {
   calleeIdentityOf,
   isCallNode,
   targetNameOf,
-} from "../../src/analysis/call-shape.js";
-import { createBindingTable } from "../../src/analysis/references.js";
+} from "../../src/insights/call-shape.js";
+import { createBindingTable } from "../../src/insights/references.js";
 import { buildFixture } from "./helpers.js";
 
 const traverse = _traverse.default ?? _traverse;

@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import {
   ANALYSIS_LAYERS,
   validateAnalysisLayers,
-} from "../../src/analysis/taxonomy.js";
+} from "../../src/insights/taxonomy.js";
 
-const ANALYSIS_DIR = path.resolve(import.meta.dirname, "../../src/analysis");
+const ANALYSIS_DIR = path.resolve(import.meta.dirname, "../../src/insights");
 
 /**
  * 通过 `-` 后缀拆出的 pass 内部 helper 不是独立分析层。

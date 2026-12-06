@@ -2,7 +2,7 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { isDeadBinding, isDirectFunctionBody } from "../analysis/references.js";
+import { isDeadBinding, isDirectFunctionBody } from "../insights/references.js";
 import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
 import { transformSync } from "../utils/babel.js";
 import { dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";

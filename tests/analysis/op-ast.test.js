@@ -8,7 +8,7 @@ import {
   isExpressionFunction,
   mayBeObject,
   staticKeyOf,
-} from "../../src/analysis/op-ast.js";
+} from "../../src/insights/op-ast.js";
 
 describe("op-ast", () => {
   it("classifies function and class nodes without drift", () => {

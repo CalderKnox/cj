@@ -5,8 +5,8 @@ import * as t from "@babel/types";
 import {
   classifyExpression,
   classifyStatement,
-} from "../analysis/effect-model.js";
-import { analyzeProgram, ANALYSIS_IDS } from "../analysis/index.js";
+} from "../insights/effect-model.js";
+import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
 import { hashJson, sha256 } from "../engine/hash.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";

@@ -1,15 +1,15 @@
 import {
   evaluateAbstract,
   runAbstractInterpretation,
-} from "../../../analysis/abstract-interpretation.js";
-import { buildProgramCFG } from "../../../analysis/cfg.js";
-import { crossValidateBranches } from "../../../analysis/cross-validate.js";
-import { buildDataFlow } from "../../../analysis/dataflow.js";
+} from "../../../insights/abstract-interpretation.js";
+import { buildProgramCFG } from "../../../insights/cfg.js";
+import { crossValidateBranches } from "../../../insights/cross-validate.js";
+import { buildDataFlow } from "../../../insights/dataflow.js";
 import {
   createBindingTable,
   extractReferences,
-} from "../../../analysis/references.js";
-import { executeSymbolically } from "../../../analysis/symbolic.js";
+} from "../../../insights/references.js";
+import { executeSymbolically } from "../../../insights/symbolic.js";
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";

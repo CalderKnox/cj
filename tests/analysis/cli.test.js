@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { sourceHash } from "../../src/analysis/dynamic.js";
+import { sourceHash } from "../../src/insights/dynamic.js";
 import { parseArgs, runCli } from "../../src/cli.js";
 
 function makeIo() {

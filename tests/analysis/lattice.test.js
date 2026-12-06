@@ -12,7 +12,7 @@ import {
   solveMonotone,
   stringPrefixValue,
   valuesEqual,
-} from "../../src/analysis/lattice.js";
+} from "../../src/insights/lattice.js";
 
 describe("lattice", () => {
   it("treats bottom as the join identity and unknown as the top", () => {

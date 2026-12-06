@@ -177,7 +177,7 @@ export default defineConfig({
     },
     {
       files: [
-        "src/analysis/symbolic-feasibility.js",
+        "src/insights/symbolic-feasibility.js",
         "tests/restore/formal.test.js",
       ],
       rules: { "sonarjs/arguments-order": "off" },
@@ -189,7 +189,7 @@ export default defineConfig({
     {
       files: [
         "src/engine/runtime/serialize.js",
-        "src/analysis/effect-model.js",
+        "src/insights/effect-model.js",
         "src/restore/transformer/expression/evaluator.js",
       ],
       rules: { "sonarjs/no-inconsistent-returns": "off" },
@@ -203,11 +203,11 @@ export default defineConfig({
       rules: { "sonarjs/no-os-command-from-path": "off" },
     },
     {
-      files: ["src/analysis/callgraph.js"],
+      files: ["src/insights/callgraph.js"],
       rules: { "sonarjs/no-unused-collection": "off" },
     },
     {
-      files: ["src/analysis/cfg.js", "tests/rebuild/property-grammar.test.js"],
+      files: ["src/insights/cfg.js", "tests/rebuild/property-grammar.test.js"],
       rules: { "sonarjs/no-unused-function-argument": "off" },
     },
   ],

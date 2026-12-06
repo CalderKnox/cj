@@ -96,7 +96,7 @@ ASK {
   FILTER (?c = 18 && ?distinct = 18)
   FILTER NOT EXISTS {
     ?reason a cj:ResolutionReason ; cj:sourceFile ?file .
-    FILTER (STR(?file) != "src/analysis/call-resolve.js")
+    FILTER (STR(?file) != "src/insights/call-resolve.js")
   }
 }
 
@@ -111,7 +111,7 @@ ASK {
   FILTER (?files = 9)
   FILTER NOT EXISTS {
     ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file .
-    FILTER (!STRSTARTS(STR(?file), "src/analysis/"))
+    FILTER (!STRSTARTS(STR(?file), "src/insights/"))
   }
 }
 
@@ -141,14 +141,14 @@ ASK {
         cj:opName "js.call" ;
         cj:dialectName "js" ;
         cj:hasVerifierRule cj:jsCallVerifier ;
-        cj:sourceFile "src/analysis/call-op.js" .
+        cj:sourceFile "src/insights/call-op.js" .
     cj:jsTaggedTemplateOp a cj:OpDefinition ;
         cj:opName "js.tagged_template" ;
         cj:dialectName "js" ;
         cj:hasVerifierRule cj:jsCallVerifier ;
-        cj:sourceFile "src/analysis/call-op.js" .
+        cj:sourceFile "src/insights/call-op.js" .
     cj:jsCallVerifier a cj:VerifierRule ;
-        cj:sourceFile "src/analysis/ir-verify.js" ;
+        cj:sourceFile "src/insights/ir-verify.js" ;
         cj:verifierCode "ir/op-name" .
   }
   { SELECT (COUNT(DISTINCT ?code) AS ?codes)
@@ -167,7 +167,7 @@ ASK {
 # INV-11: the meta effect is emitted by call-op.js and remains non-deletable.
 ASK {
   cj:effectMeta a cj:EffectCategory ;
-      cj:sourceFile "src/analysis/call-op.js" ;
+      cj:sourceFile "src/insights/call-op.js" ;
       cj:severityRank 9 ;
       cj:structurallyDeletable false .
 }

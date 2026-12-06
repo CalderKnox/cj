@@ -4,7 +4,7 @@ import {
   VERIFIER_CODES,
   verifyOp,
   verifyOps,
-} from "../../src/analysis/ir-verify.js";
+} from "../../src/insights/ir-verify.js";
 
 function validOp(overrides = {}) {
   return {

@@ -1,10 +1,10 @@
 ---
-applyTo: "src/analysis/**/*.js,src/restore/model/**/*.js"
+applyTo: "src/insights/**/*.js,src/restore/model/**/*.js"
 ---
 
-# Analysis rules (`src/analysis/**`, `src/restore/model/**`)
+# Analysis rules (`src/insights/**`, `src/restore/model/**`)
 
-`src/analysis/` is a read-only, layered hybrid engine: CFG, effects, references, dataflow, abstract interpretation, symbolic execution, call graph, taint and dynamic evidence. `src/restore/model/` holds shared cross-pass models.
+`src/insights/` is a read-only, layered hybrid engine: CFG, effects, references, dataflow, abstract interpretation, symbolic execution, call graph, taint and dynamic evidence. `src/restore/model/` holds shared cross-pass models.
 
 - Analysis is **read-only**: it never executes input, creates a VM, or mutates the AST.
 - Keep layers MECE. A new layer must have a distinct question, a documented report field, and a boundary that does not overlap an existing layer.

@@ -1,6 +1,6 @@
 # 程序分析引擎
 
-`src/analysis/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
+`src/insights/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
 > **Cut 0 规格**：`js.call` + `eff` 的单一权威提取见 [`call-op.md`](call-op.md)。
@@ -56,7 +56,7 @@
 ## 使用
 
 ```js
-import { analyzeProgram, sourceHash } from "./src/analysis/index.js";
+import { analyzeProgram, sourceHash } from "./src/insights/index.js";
 
 const report = analyzeProgram(source, {
   analyses: ["callgraph", "dataflow", "abstract", "symbolic", "taint"],
@@ -98,12 +98,12 @@ node src/cli.js target.js --analyze --dynamic observations.json
 单个模块也可以直接使用：
 
 ```js
-import { buildProgramCFG } from "./src/analysis/cfg.js";
-import { buildDataFlow } from "./src/analysis/dataflow.js";
+import { buildProgramCFG } from "./src/insights/cfg.js";
+import { buildDataFlow } from "./src/insights/dataflow.js";
 import {
   extractReferences,
   createBindingTable,
-} from "./src/analysis/references.js";
+} from "./src/insights/references.js";
 
 const { program, functions } = buildProgramCFG(programPath);
 const table = createBindingTable();
