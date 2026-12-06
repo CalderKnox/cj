@@ -9,7 +9,7 @@
 
 | 切 | 内容 | 不包含 |
 | --- | --- | --- |
-| **Promotion** | `src/restore/analysis/` → `src/insights/`，零语义变化 | 任何新分析能力 |
+| **Promotion** | 历史 `src/restore/analysis/` → 当前 `src/insights/`，零语义变化 | 任何新分析能力 |
 | **Cut 1a** | `buildCallOps` + `CallOp` 投影 + 调用策略；替换 callgraph/taint/abstract/index 的重复编排 | registry、verifier、planner |
 | **Cut 1b** | `verifyOps` 接线；诊断进入 `errors`/`limitations`，失败关闭 | registry（等第二个 op/interface） |
 | **Cut 2** | 第二个 op/interface 出现后引入 registry + verifier 查询 | 全量 MLIR dialect 栈、planner |

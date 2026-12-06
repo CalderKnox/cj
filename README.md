@@ -55,6 +55,10 @@ node src/cli.js target.js --analyze --analyses dataflow,taint
 # 注入运行时观察做静态 × 动态交叉验证（观察由外部收集；本命令仍不执行输入）
 node src/cli.js target.js --analyze --dynamic observations.json
 node src/cli.js target.js --analyze --cpg -o analysis.json
+# 洞察引擎：八动词、能力、证据、解释、probe / concolic 计划与裁决
+node src/cli.js target.js --analyze --insight -o insight.json
+# 可选：把洞察压缩成只读审计证据（rebuild / restore / clean）
+node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
 
 # 查看所有选项
 node src/cli.js --help
@@ -81,12 +85,14 @@ node src/cli.js --help
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
 | `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
+| `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
 | `--reduce` | 验证驱动重建：删除 / 桩化未被观测的代码；仅接受封闭运行时重放等价（`--restore` / `--clean`） |
 | `--reduce-candidates <n>` | 单次最多尝试的 reduction 候选数（默认 48） |
 | `--reduce-rounds <n>` | 最多 reduction 轮次（默认 8） |
 | `--audit <file>` | 写出重建 / 还原 / clean 审计 manifest |
 | `--no-strict` | 保留未通过验证的结果（仅审计用途） |
+| `-h, --help` | 输出 CLI 帮助 |
 
 作为库使用：
 
@@ -224,6 +230,8 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | --- | --- | --- |
 | 只读程序分析 | CFG、效果分类、引用、数据流、抽象解释、符号执行、调用图、污点与动态证据交叉验证；输出 MECE JSON 报告，不执行、不改 AST | 关（`--analyze`） |
 | 代码属性图（CPG） | 把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的图；提供 may 切片、def-use 链与 callers / callees 查询 | 关（`--analyze --cpg`） |
+| 洞察引擎 | 八动词能力分类、CFA、约束求解、类型/作用、probe / fuzz / concolic 计划；输出证据、解释、置信度与裁决 | 关（`--analyze --insight`） |
+| 洞察审计证据 | 把洞察压缩成 `audit.insight`（候选 / probes / seeds / judgement）；只读、默认关闭 | 关（`--rebuild` / `--restore` / `--clean` + `--insight`） |
 | 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
 | 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
 | 一站式清洁 | restore 强制 `strict` + `replays >= 2` + 差分 oxlint 门禁 | **默认**（`--clean`） |
@@ -898,6 +906,8 @@ node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
 node src/cli.js target.js --analyze --dynamic observations.json
 node src/cli.js target.js --analyze --cpg -o analysis.json
+node src/cli.js target.js --analyze --insight -o insight.json
+node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
 ```
 
 `--analyze` 是纯只读模式：解析失败、未知分析层、观察文件不可读或写出失败
@@ -945,245 +955,168 @@ pnpm vitest run tests/engine
 
 ```
 src/
-  index.js                                      # 公共入口，仅 re-export
-  cli.js                                        # CLI 入口 + parseArgs / runCli
-  restore/
-    index.js                                    # 公共入口，re-export
-    restore.js                                  # restoreProgram：重建 + 闭环境等价
-    rebuild.js                                  # rebuildBundle / 固定点 / 审计
-    analysis/
-      index.js                                  # 编排：runAnalyses / sourceHash / dynamic
-      taxonomy.js                               # 分析层分类与依赖
-      cfg.js                                    # 控制流图
-      effect-model.js                           # MECE 效果分类与纯度判定
-      references.js                             # 引用索引 / 闭包访问键
-      dataflow.js                               # 到达定义 / 活跃变量
-      dataflow-support.js                       # 数据流辅助（field / may-read）
-      abstract-value.js                         # 抽象值域
-      abstract-state.js                         # 抽象状态 / 节点上下文
-      abstract-interpretation.js                # 抽象解释
-      abstract-refine.js                        # truthiness / 常量精化
-      lattice.js                                # 常量格与区间
-      symbolic.js                               # 符号执行
-      symbolic-evaluate.js                      # 符号表达式求值
-      symbolic-feasibility.js                   # 路径可行性
-      symbolic-shared.js                        # 符号状态 / 约束共享
-      symbolic-concolic.js                      # 具体输入驱动的 concolic 桥
-      callgraph.js                              # 调用图
-      taint.js                                  # 污点分析编排
-      taint-spec.js                             # source / sink 规格
-      taint-state.js                            # 污点状态与合并
-      taint-flow.js                             # 污点传播
-      taint-interprocedural.js                  # 过程间 fixpoint
-      taint-findings.js                         # 污点发现输出
-      cross-validate.js                         # 抽象 × 符号交叉验证
-      dynamic.js                                # 运行时观察归一化与交叉验证
-      report.js                                 # 报告 / 摘要
-      README.md                                 # 层约定与边界
-    model/
-      contract.js                               # directives / module / binding 契约
-      stats.js                                  # 变换计数与拒绝记录
-    transformer/
-      control-flow/
-        index.js
-        switch-dispatcher.js                      # pass 入口
-        analyze-dispatcher.js                     # 组合各分析步骤
-        loop-pattern.js                           # 无限循环 + switch 识别
-        case-parser.js                            # case 解析
-        case-body-safety.js                       # case body 安全校验
-        state-assignment.js                       # `state = const` 解析
-        state-key.js                              # switch 值 → key
-        entry-state.js                            # 入口状态读取
-        state-usage.js                            # 状态变量使用范围校验
-        dominator-tree.js                         # 支配 / 后支配树计算
-        reconstruct.js                            # 基于支配关系的结构化还原
-        array-dispatcher.js                       # sum(states) 数组成员状态机展开
-        array-state-values.js                     # 状态向量表达式求值 / 替换
-      declaration/
-        index.js
-        merge-declaration-and-assignment.js       # pass 入口
-        normalize-single-bindings.js              # 声明 / 赋值 / 初始化单一化
-        run-pass.js                               # 一轮完整处理
-        collect-candidates.js                     # 声明 / 赋值候选收集
-        process-declaration.js                    # 单声明调度
-        fold-adjacent.js                          # 紧邻赋值合并
-        move-to-assignment.js                     # var 下移到赋值
-        dead-bindings.js                          # 零引用局部绑定删除
-      expression/
-        index.js
-        evaluator.js                              # 常量表达式求值
-        literal-node.js                           # 原始值 → AST 字面量
-        constant-folding.js
-        constant-array.js                         # 常量数组入口向量解析
-        literal-normalizer.js
-        decoder-calls.js
-        member-access.js
-        literal-lookup.js
-        regexp-literal.js
-        string-decoders.js
-        decode-literals.js
-        sequence.js
-        assignment.js
-        static-initializer.js
-        execute-decoder.js                        # QuickJS 解码执行 pass 入口
-        fold-hybrid-constants.js                  # 混合分析常量折叠 / 解码 pass
-        hybrid-analysis.js                        # 混合证明（到达定义 / 抽象 / 符号）
-        resolve-decoder.js                        # 别名链 / 常量池被调解析
-        decoder-eligibility.js                    # 候选调用组合门禁
-        decoder-dependencies.js                   # 解码依赖闭包收集
-        decoder-source.js                         # 沙箱源码构造
-        decoder-safety.js                         # 安全遍历编排
-        decoder-check-reference.js                # 自由标识符检查
-        decoder-check-member.js                   # 成员访问检查
-        decoder-check-write-target.js             # 写目标检查
-        decoder-check-callee.js                   # 调用目标检查
-        decoder-member-chain.js                   # 成员链解析
-        decoder-safety-constants.js               # 白名单 / 常量
-      inline/
-        index.js
-        function-inlining.js                      # pass 入口
-        resolve-function.js                       # 函数绑定解析
-        identity-call-through.js                  # 恒等 call-through 形状证明
-        return-expression.js                      # 单 return 提取
-        expression-purity.js                      # 纯 / 小表达式检查
-        free-references.js                        # 捕获 / 自由引用校验
-        constant-arguments.js                     # 常量实参
-        binding-initialization.js                 # TDZ / 初始化顺序
-        with-scope.js                             # with 检测
-        substitute-expression.js                  # 参数替换
-        simplify-inlined-expression.js            # 内联结果化简
-      reference/
-        index.js
-        table-analysis.js                         # 常量表只读 / mutation 分析
-        literal-tables.js                         # 字符串数组 / 对象常量池
-      statement/
-        index.js
-        statement.js                              # 语句列表 / 替换 / 删除
-        expression-to-if.js                       # 表达式语句（逻辑 / 三元）转 if
-        directive.js                              # directive 安全保护
-        pure-statements.js                        # 函数体内纯语句删除
-        dead-branches.js                          # 常量死分支折叠
-        drop-unused-catch-binding.js              # 未使用 catch 参数删除
-  engine/
-    index.js                                    # 运行时公共入口
-    sandbox.js                                  # 隔离引擎 + 补环境
-    closed.js                                   # 封闭运行时（固定 seed / 时钟）
-    equivalence.js                              # 重放 / 差分 / 指纹等价
-    quickjs-sandbox.js                          # 受限 QuickJS 解码沙箱
-    snapshot.js                                 # 执行后状态快照
-    describe.js                                 # 行为指纹序列化（Map/Set/typed）
-    runtime/                                    # quickjs / vm 驱动
-    shim/                                       # 浏览器补环境
-    verify/                                     # 对抗性探针
-  utils/
-    deobfuscate.js                              # buildPlugins / runPipeline / 去混淆 API
-    babel.js                                    # transform / generate 封装
-    fs.js                                       # 文件读取 / 写入封装
-    globals.js                                  # 全局污染 / 直接 eval / with 检测
-    globals-dynamic-code.js                     # Function / 间接 eval / 全局对象成员写入检测
-    output-lint.js                              # clean 输出的差分 oxlint 门禁
-    quickjs-wasi.js                             # quickjs-wasi WASM 加载 / VM 封装
-    scope.js                                    # Babel Scope / Binding 工具
-    path.js                                     # NodePath 存活判断
-tests/vv/                                       # 严格 V&V（仓库级工具，非发布库）
-  index.js                                      # 公共入口，仅 re-export
-  cli.js                                        # 六阶段 CLI + parseVvArgs / runVvCli
-  config.json                                   # 严格策略 / lane 列表 / 阈值
-  config.js                                     # 严格默认策略 + 未知 key 校验
-  baselines/
-    detection.json                              # 检测基线（--update-baseline）
-    api.json                                    # 公共 API type / arity 基线
-  stage-order.js                                # 阶段顺序 / 产物文件名
-  run.js                                        # 上下文、阶段编排、manifest
-  evidence.js                                   # payload / chain hash、证据目录读写
-  report.js                                     # Markdown / 终端摘要
-  lanes.js                                      # lane 执行器 / 缺失与崩溃处理
-  checks/                                       # 13 项代码质量检查
+  index.js
+  cli.js
+  insights/
+    README.md
+    abstract-interpretation.js
+    abstract-refine.js
+    abstract-state.js
+    abstract-value.js
+    call-boundary.js
+    call-op.js
+    call-resolve.js
+    call-shape.js
+    callgraph.js
+    cdg.js
+    cfa.js
+    cfg.js
+    constraints.js
+    cpg-graph.js
+    cpg-mlir.js
+    cpg-query.js
+    cpg-verify.js
+    cpg.js
+    cross-validate.js
+    dataflow-support.js
+    dataflow.js
+    dug.js
+    dynamic.js
+    eff.js
+    effect-model.js
     index.js
-    format.js lint.js output-lint.js types.js syntax.js static.js
-    dead-code.js duplicate.js complexity.js
-    code-smell.js api-compat.js documentation.js
-  test-lanes/                                   # 12 项测试分类
-    index.js
-    suite-groups.js                             # 单元 / 模块 / 接口 / 验收分类
-    differential.js metamorphic.js combinatorial.js
-    fuzz.js property.js boundary.js compilation.js
-    generators.js helpers.js
-  validate/                                     # 10 项验证驱动
-    index.js
-    formal.js                                   # z3 数据证明
-    simulation.js                               # expected 模型仿真
-    static-analysis.js                          # 作用域 / 自由变量
-    runtime-monitor.js                          # 内建对象 / options 监控
-    statistical.js                              # Wilson 置信区间
-    engine.js                                   # 运行时对抗探针
-    rebuild.js                                  # 无副作用重建验证
-    reconstruction.js                           # 成对语料 / 证明规范形 / 独立 oracle
-    restore.js                                  # 封闭运行时等价验证
-  corpus/
-    builtin.js                                  # 内置语义语料
-    index.js                                    # 语料加载 / 规范化 / corpusHash
-  harness/
-    stable.js                                   # 规范化序列化 / SHA-256
-    execute.js                                  # node:vm 隔离执行 + 行为指纹
-    static-analysis.js                          # 解析 / directive / 风险 / 残留特征
-    transform.js                                # 变换缓存 + fresh 重放
-    test-runner.js                              # vitest JSON reporter 封装
-    environment.js                              # Node / 工具版本 / git 指纹
-  stages/
-    detect.js                                   # 1. 检测
-    test.js                                     # 2. 测试
-    verify.js                                   # 3. 验证
-    evaluate.js                                 # 4. 评估
-    confirm.js                                  # 5. 确认
-    accept.js                                   # 6. 验收
-.vv/                                            # 运行时证据目录（gitignored）
-  reports/<run-id>/                             # 六阶段产物 + summary.md
-tests/
-  declaration.test.js         # 声明合并 + 运行时语义对比
-  expression.test.js          # 表达式 / 字面量 / 成员 / RegExp / 解码
-  inline.test.js              # 函数内联 + 运行时语义对比
-  reference.test.js           # 数组与对象常量池
-  sandbox.test.js             # QuickJS 执行 / 资源限制 / 安全门禁
-  control-flow.test.js        # switch dispatcher 还原
-  semantics-random.test.js    # 随机程序差分语义测试
-  cli.test.js                 # CLI 参数与 IO
-  target.test.js              # 真实 bundle 集成测试
-  rebuild/                    # 无副作用重建：对抗 / 形式化 / 性质 / 差分 / CLI
-    fixtures.js
-    helpers.js
-    effect-model.test.js
-    rebuild.test.js
-    adversarial.test.js
-    formal.test.js
-    property.test.js
-    semantics.test.js
-    purity.test.js
-    cli.test.js
-  restore/                    # 封闭运行时 + 等价还原
-    closed-runtime.test.js
-    equivalence.test.js
-    fingerprint.test.js
-    restore.test.js
-    clean.test.js
-    clean-lint.test.js
-    clean-lint-failure.test.js
-    clean-adversarial.test.js
-    adversarial.test.js
-    formal.test.js
-    property.test.js
-    bundle.test.js
-    cli.test.js
-    analysis/                 # 分析层单测：cfg / lattice / symbolic / taint / dynamic …
-  engine/                     # 运行时对抗 / 性质 / 形式化 / 探针
-    adversarial.test.js
-    engine.test.js
-    formal.test.js
-    probes.test.js
-    property.test.js
+    insight-taxonomy.js
+    insight.js
+    ir-verify.js
+    ir.js
+    lattice.js
+    op-ast.js
+    op-symbol.js
+    probe-plan.js
+    program-analysis.js
+    references.js
     report.js
-  quickjs-runtime.test.js     # quickjs-wasi 替换与隔离
-  vv.test.js                  # V&V 框架自测（漂移 / 篡改 / 豁免 / CLI）
+    restore-evidence.js
+    symbolic-concolic.js
+    symbolic-evaluate.js
+    symbolic-feasibility.js
+    symbolic-shared.js
+    symbolic.js
+    taint-findings.js
+    taint-flow.js
+    taint-interprocedural.js
+    taint-spec.js
+    taint-state.js
+    taint.js
+    taxonomy.js
+    type-system.js
+  restore/
+    clean.js
+    iife-reduction.js
+    index.js
+    rebuild.js
+    reduction-observability.js
+    restore.js
+    verified-reduction.js
+    model/
+      contract.js
+      stats.js
+    transformer/
+      control-flow/   declaration/   expression/
+      inline/         reference/     statement/
+  engine/
+    index.js  sandbox.js  closed.js  equivalence.js  snapshot.js
+    describe.js  hash.js  quickjs-sandbox.js
+    runtime/   shim/   verify/
+  utils/
+    babel.js
+    deobfuscate.js
+    fs.js
+    globals-dynamic-code.js
+    globals.js
+    index.js
+    output-lint.js
+    path.js
+    quickjs-wasi.js
+    scope.js
+    string-method-names.js
+    test-hooks.js
+tests/
+  array-projections.test.js
+  cli.test.js
+  completion-dead-branches.test.js
+  completion-value.test.js
+  constant-propagation.test.js
+  control-flow-dominators.test.js
+  control-flow.test.js
+  declaration.test.js
+  decoder-hybrid-dataflow.test.js
+  decoder-prototype-taint.test.js
+  expression.test.js
+  hybrid-fold.test.js
+  inline.test.js
+  json-literal.test.js
+  literal-tables-alias.test.js
+  literal-tables-chain.test.js
+  literal-tables-methods.test.js
+  literal-tables-slice.test.js
+  numeric-builtins.test.js
+  object-globals.test.js
+  parenthesize-conditions.test.js
+  quickjs-runtime.test.js
+  reference.test.js
+  right-value-folding.test.js
+  sandbox.test.js
+  semantics-random.test.js
+  single-bindings.test.js
+  split-string.test.js
+  statement.test.js
+  table-factory.test.js
+  target.test.js
+  vv.test.js
+  analysis/                 # 分析 / 洞察单测
+    abstract-interpretation.test.js
+    call-consumers.test.js
+    call-op.test.js
+    call-resolve.test.js
+    call-shape.test.js
+    callgraph.test.js
+    cdg.test.js
+    cfa.test.js
+    cfg.test.js
+    cli.test.js
+    constraints.test.js
+    cpg-integration.test.js
+    cpg-mlir.test.js
+    cpg-query.test.js
+    cpg.test.js
+    cross-validate.test.js
+    dataflow.test.js
+    dynamic.test.js
+    eff.test.js
+    export-surface.test.js
+    helpers.js
+    insight-taxonomy.test.js
+    insight.test.js
+    integration.test.js
+    ir-op.test.js
+    ir-verify.test.js
+    ir.test.js
+    lattice.test.js
+    loc-budget.test.js
+    op-ast.test.js
+    op-symbol.test.js
+    probe-plan.test.js
+    references.test.js
+    restore-evidence.test.js
+    symbolic-concolic.test.js
+    symbolic.test.js
+    tagged-template.test.js
+    taint.test.js
+    taxonomy.test.js
+    type-system.test.js
+  acceptance/  rebuild/  restore/  engine/  reconstruction/
+  vv/                       # checks / test-lanes / validate / stages / corpus / harness / baselines
 ```
 
 ### 扩展新 pass
@@ -1254,7 +1187,8 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 - 随机生成程序的**原代码 vs 去混淆代码运行时行为对比**；
 - 245KB 真实 bundle 的集成与幂等性测试；
 - 无副作用重建的 MECE 效果分类、死代码删除守卫、z3 定律、fast-check 性质测试与真实 bundle 幂等性；
-- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与 `restoreProgram` fail-closed 语义。
+- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与 `restoreProgram` fail-closed 语义；
+- CPG / CDG / DUG / may 切片、洞察八动词、CFA / 约束 / 类型 / probe 计划，以及 `audit.insight` 的只读集成。
 
 ## Verification & Validation（严格 V&V）
 
@@ -1267,14 +1201,14 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 | 验证 verify | `pnpm vv:verify` | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为 |
 | 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值 |
 | 确认 confirm | `pnpm vv:confirm` | payload / chain hash、配置与语料绑定、抽样重放、需求追溯 |
-| 验收 accept | `pnpm vv:accept` | 15 条验收标准（12 核心 + 3 类覆盖 + 3 条 clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
+| 验收 accept | `pnpm vv:accept` | 16 条验收标准（证据完整性 / 绑定 / 链 / 阶段 / 需求追溯 / 检查·测试·验证覆盖矩阵 / clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
 
 单阶段与 `vv:baseline` 等完整命令见[开发命令](#开发命令)。
 
 分类矩阵：
 
-- **检测**：format / lint / output-lint / types / syntax / static / dead-code / duplicate / complexity / code-smell / api-compat / documentation，共 12 项；
-- **测试**：unit / module / interface / acceptance / differential / metamorphic / combinatorial / fuzz / property / boundary / compilation，共 11 项；
+- **检测**：format / lint / output-lint / types / syntax / static / dead-code / duplicate / complexity / code-smell / api-compat / documentation / ontology，共 13 项；
+- **测试**：unit / module / interface / acceptance / analysis / differential / metamorphic / combinatorial / fuzz / property / boundary / compilation，共 12 项；
 - **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis / runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/ rebuild（无副作用重建）/ reconstruction（成对语料逆问题 + Z3 证书 + 独立 oracle）/ restore（封闭运行时等价）/ clean（一站式 fail-closed），共 10 项。
 
 任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
@@ -1301,9 +1235,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 - `sum(states)` 数组成员状态机已支持常量入口向量、`slice` 常量池展开、
   符号分支与 fallthrough；入口不唯一、状态逃逸、非线性下标、循环状态图
   与未知写入仍保持原结构。
-- `src/insights/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点等
-  只读分析；目前由沙箱解码候选消费这些证据，结构删除仍只使用各自的局部
-  证明，不直接读取分析报告。
+- `src/insights/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点 / CPG / CFA / 约束 / 类型 / probe 等只读分析；沙箱解码候选与 `hybrid-analysis` 通过 `program-analysis.js` 门面消费同一 CFG / binding table，`rebuild` / `restore` / `clean` 可选 `--insight` 写入 `audit.insight`。结构删除仍只使用各自的局部证明，不直接读取洞察报告。
 - 字符串数组 / 对象常量池还原只处理**直接成员读取**；沙箱解码会额外解析
   常量池里的解码函数，但不追踪运行时构造的索引（`table[decoder(i - 0x10)]` 这类形态保持原样）。
 - 数组 / 对象解构、扩展运算符展开尚未实现。

@@ -33,7 +33,7 @@
 
 #### 协作入口与模板
 
-- 新增 `.github/README.md`，作为协作层、自动化层与治理层的入口地图，并明确 README / AGENTS / ontology / `tests/vv/config.json` 仍是各自事实的唯一 owner。
+- 新增 `.github/GITHUB.md`，作为协作层、自动化层与治理层的入口地图，并明确 README / AGENTS / ontology / `tests/vv/config.json` 仍是各自事实的唯一 owner。
 - 新增 `CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`SUPPORT.md`、`CODEOWNERS` 与 `PULL_REQUEST_TEMPLATE.md`，统一贡献路径、完成定义、行为准则、私密漏洞报告、文档路由、审查归属与 PR 证据清单。
 - 新增 `ISSUE_TEMPLATE/config.yml`、`bug-report.yml` 与 `feature-request.yml`：关闭空 issue，分别引导可复现缺陷与以问题为中心的功能提案，并指向私密安全公告。
 
@@ -63,7 +63,8 @@
 
 ### 测试与文档（Tests & Docs）
 
-- 洞察引擎验收：`pnpm vv` run `2026-12-06T07-30-27-528Z` **ACCEPTED**（检测 **13/13**、测试 **1996/1996**、验证 **38/38**、评估 **score 97.19 / p95 22.799ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
+- 洞察引擎验收：`pnpm vv` run `2026-12-06T11-40-03-221Z` **ACCEPTED**（检测 **13/13**、测试 **1996/1996**、验证 **38/38**、评估 **score 97.2 / p95 21.802ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
+- 文档对齐：`AGENTS.md` 由 220 行压缩到 89 行（-60%），保留模式、分层、pipeline、effect/删除守卫、restore/clean fail-closed、ontology 与 V&V 全部操作规则；`README.md` 按实际 `src/insights/`、`src/restore/`、`src/engine/`、`src/utils/` 与 `tests/` 重建目录树，补齐 `--insight`、`audit.insight`、CPG/洞察能力表，并把 V&V 计数对齐为 13 checks / 12 test lanes / 10 validate lanes / 16 acceptance criteria。交叉校验：CLI `--help` 选项、`ANALYSIS_IDS`、`tests/vv/config.json` 与文档无漂移。
 - `.github/` 现有 26 个文件：本次新增 23 个、修改 2 个（`workflows/ci.yml`、`dependabot.yml`），另含既有的 `scripts/assert-stage.mjs`。
 - 推送前验证：`pnpm vv:detect` 13/13 检查通过，`actionlint` 与 `oxfmt` 通过，本体 `validate` / `lint` / SHACL 与 `cj-invariants.sparql` 的 12 条 ASK 全部通过；完整六阶段由 `main` 推送后的 CI 复核。
 - 重写 `README.md` 的 `## 功能概览`：由单张能力表改为五层模型（声明 / 表达式 / 语句 / 数据与数据流 / 控制结构与控制流），新增 MECE 能力地图、跨层运行模式表与固定流水线顺序说明（`bd0f06c`）。
