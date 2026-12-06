@@ -1411,7 +1411,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     rdfs:comment "六阶段 fail-closed 验证：detect → test → verify → evaluate → confirm → accept。"@zh ;
     cj:sourceFile "tests/vv/index.js" ;
     cj:strictMode true ;
-    cj:minTests 200 ;
+    cj:minTests 1750 ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
@@ -1651,7 +1651,7 @@ cj:testAcceptanceLane a cj:TestLane ;
 
 cj:testAnalysisLane a cj:TestLane ;
     rdfs:label "test/analysis"@en ;
-    rdfs:comment "程序分析测试分类；要求 27 个文件且至少 317 个测试存在。"@zh ;
+    rdfs:comment "程序分析测试分类；要求 42 个文件且至少 410 个测试存在。"@zh ;
     cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
     cj:laneId "test/analysis" ;
     cj:registeredIn "tests/vv/test-lanes/index.js" .

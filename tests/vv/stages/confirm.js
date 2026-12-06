@@ -447,7 +447,7 @@ function evaluateRequirements(ctx, checks) {
     }),
     laneRequirement({
       id: "VV-TEST-1",
-      text: "11 类测试全部执行并通过",
+      text: "12 类测试全部执行并通过",
       enabled: (ctx.config.test?.lanes?.length ?? 0) > 0,
       summary: ctx.artifacts.test?.summary?.lanes,
       configured: ctx.config.test?.lanes ?? [],

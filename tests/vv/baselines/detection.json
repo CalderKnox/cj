@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T02:30:42.223Z",
-  "configHash": "5f5bb7fb2c91d4da5347a70815d94200988af8ca97f465fe5fceb34ae89a981b",
-  "corpusHash": "055da6d1a1159dd9c0297267ab1319e2b08a0da854dd7f802ba6a0b3ec80eae6",
+  "generatedAt": "2026-12-06T14:34:29.224Z",
+  "configHash": "8dc1011d674ddc72970404f10f8796197284c2614d63df68e0aec8b2b34729e6",
+  "corpusHash": "bc5f29b07376af703ad97e1fe4b31699a0e2bf0fabf5db75c6ebaea33037807b",
   "cases": {
     "expression/arithmetic": {
       "inputHash": "b3f0438bb479472f86cf0015cf1f3aba66b78160179dcb2518d94e76572ff02f",
@@ -82,6 +82,24 @@
       "inputCompactBytes": 61,
       "outputCompactBytes": 48
     },
+    "table/object-method-sibling": {
+      "inputHash": "024756f24cb8fd5f0d5019d2e522cea58cd1430926db80a489c9bcd05765d04e",
+      "outputHash": "66e9715903534e5978965f36508b113ba097af4c11997c6aacc4161f70c781bc",
+      "inputCompactBytes": 73,
+      "outputCompactBytes": 73
+    },
+    "table/object-spread-override": {
+      "inputHash": "8642ab132259eb478a253a6b4ddb0fabb8fd3c02939130eaaeac788a1d05a653",
+      "outputHash": "c6ec77b30611a77d472f94cbc21409f9fefd7c55b118b9f565312ef6684e2cbf",
+      "inputCompactBytes": 70,
+      "outputCompactBytes": 70
+    },
+    "table/array-nonconstant-sibling": {
+      "inputHash": "526bd619b1772e41b55801060ba2b7e9575607c8fd99944e70324885044ec2f5",
+      "outputHash": "33f4f711ea2486154a319292be6ad1794eb975c4ac6209035cfa70825fb3575f",
+      "inputCompactBytes": 99,
+      "outputCompactBytes": 99
+    },
     "table/escape-guard": {
       "inputHash": "f388ac9d391071037ec4cfa113ade8416775ca4d0d165f1f143317ce85e87987",
       "outputHash": "4479b91c5cdc98de68241b1732ff0f1954c8731466c5bda6591bef6f2d8a80e8",
@@ -111,6 +129,18 @@
       "outputHash": "77869bec56e3a31ee97bc5b191f811f661a1f7047e8bd0fcbbab3d6e927eb3e2",
       "inputCompactBytes": 171,
       "outputCompactBytes": 88
+    },
+    "control-flow/checksum-array-dispatcher": {
+      "inputHash": "aa090d7cbcf35939857e17cd04da1ce3a6f35bacfd41375e261127bdcb70d89f",
+      "outputHash": "c86fb68881afedf350e0856ddd2bebff84358b0fa7bcdd2ea4fa39e132920e8a",
+      "inputCompactBytes": 349,
+      "outputCompactBytes": 218
+    },
+    "control-flow/checksum-array-symbolic": {
+      "inputHash": "2cafd7f363a16dd17dc24c06bb0d6deea9ad721e2eda69a13aa40942ec7ef2b6",
+      "outputHash": "10a2c2733506f1d50302b88f829e50af0cb1334131f242c458a5b9c3837abce5",
+      "inputCompactBytes": 350,
+      "outputCompactBytes": 247
     },
     "declaration/merge": {
       "inputHash": "0b1bded61f1eaa130774117cafd7793870451c244fe9b18a40381564fca987e7",
@@ -160,6 +190,24 @@
       "inputCompactBytes": 146,
       "outputCompactBytes": 136
     },
+    "sandbox/prelude-replay": {
+      "inputHash": "124576f7b5ac02fa04d724b1ca474bc041e5ec9944b64ad62351fb832209de6c",
+      "outputHash": "4564cb3c1ba41182bd7f6fa7070b555156086ce4ef286e0ea7de4255e31f800d",
+      "inputCompactBytes": 203,
+      "outputCompactBytes": 200
+    },
+    "sandbox/prelude-callback-anchor": {
+      "inputHash": "52389f43533a4b96c19b9ed10ea9b64221edeccdb1ef723cac549a92fffb9152",
+      "outputHash": "74c6029ef2037394f390b7c7a9ec6fe911a5d1c236fb5429ecfff7071fb95b1c",
+      "inputCompactBytes": 262,
+      "outputCompactBytes": 252
+    },
+    "sandbox/prelude-held-object-anchor": {
+      "inputHash": "d067b641534197df1b7845d7b38338d61604c60c948d2cdb2f3a455500fbf9a7",
+      "outputHash": "b46ab5c332c3b941fc6fa987ee6994d92c8ec01f33bf0214bcca1409e143c42a",
+      "inputCompactBytes": 281,
+      "outputCompactBytes": 278
+    },
     "decode-strings/disabled-guard": {
       "inputHash": "3d3430fc5c26f457b477ba92f940f66a9a80c5318bb9a31c0dd12b19b28e6de8",
       "outputHash": "bbf05e00c3b4e2c080c7ff0fb92004fff09fbdcfd04d6046f4faebc7901a29e0",
@@ -180,9 +228,9 @@
     },
     "integration/target-bundle": {
       "inputHash": "6a0be4598a990e8e097f711c147cbcd02bc22b27035d4eac988ab5f4da387cbe",
-      "outputHash": "c87e7ee42fb71a84d593d1fd02fc835e678a6ce0c27b9e0ce394b1ab5619b00a",
+      "outputHash": "71bff2256baa33fff3d7debb9abde26c6fea807584d60bd6f3f71fc34260a40c",
       "inputCompactBytes": 244646,
-      "outputCompactBytes": 255512
+      "outputCompactBytes": 255416
     }
   }
 }

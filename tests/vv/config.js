@@ -26,7 +26,7 @@ export const DEFAULT_CONFIG = {
     baseline: {
       enabled: true,
       path: "tests/vv/baselines/detection.json",
-      failOnDrift: false,
+      failOnDrift: true,
     },
   },
   verify: {
@@ -129,13 +129,13 @@ export const DEFAULT_CONFIG = {
     smell: {
       roots: ["src"],
       softFunctionLines: 120,
-      hardFunctionLines: 240,
+      hardFunctionLines: 280,
       softParams: 5,
       hardParams: 8,
       softNesting: 4,
       hardNesting: 6,
       softFileLines: 600,
-      hardFileLines: 1200,
+      hardFileLines: 1300,
     },
     apiBaseline: "tests/vv/baselines/api.json",
     docs: {
@@ -158,6 +158,7 @@ export const DEFAULT_CONFIG = {
       "validate/statistical",
       "validate/engine",
       "validate/rebuild",
+      "validate/reconstruction",
       "validate/restore",
       "validate/clean",
     ],

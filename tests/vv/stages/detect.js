@@ -60,7 +60,7 @@ export async function runDetect(ctx) {
         makeFinding({
           caseId: "*",
           code: "baseline-stale-config",
-          severity: "info",
+          severity: config.baseline.failOnDrift ? "warn" : "info",
           message: "Baseline was generated with a different config",
         })
       );
@@ -119,7 +119,13 @@ export async function runDetect(ctx) {
     }
 
     if (config.baseline.enabled && baseline && baselineCompatible) {
-      checkBaseline(add, { baseline, testCase, input, outcome });
+      checkBaseline(add, {
+        baseline,
+        testCase,
+        input,
+        outcome,
+        failOnDrift: config.baseline.failOnDrift,
+      });
     }
 
     findings.push(...caseFindings);
@@ -330,7 +336,10 @@ function checkResidue(add, input, output) {
   }
 }
 
-function checkBaseline(add, { baseline, testCase, input, outcome }) {
+function checkBaseline(
+  add,
+  { baseline, testCase, input, outcome, failOnDrift }
+) {
   const entry = baseline.cases?.[testCase.id];
 
   if (!entry) {
@@ -350,10 +359,15 @@ function checkBaseline(add, { baseline, testCase, input, outcome }) {
   }
 
   if (outcome.ok && entry.outputHash !== outcome.outputHash) {
-    add("output-drift", "info", "Same input now produces a different output", {
-      baselineOutputHash: entry.outputHash,
-      currentOutputHash: outcome.outputHash,
-    });
+    add(
+      "output-drift",
+      failOnDrift ? "warn" : "info",
+      "Same input now produces a different output",
+      {
+        baselineOutputHash: entry.outputHash,
+        currentOutputHash: outcome.outputHash,
+      }
+    );
   }
 }
 

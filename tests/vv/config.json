@@ -15,7 +15,7 @@
     "baseline": {
       "enabled": true,
       "path": "tests/vv/baselines/detection.json",
-      "failOnDrift": false
+      "failOnDrift": true
     }
   },
   "verify": {

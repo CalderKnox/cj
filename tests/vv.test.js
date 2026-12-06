@@ -481,6 +481,38 @@ describe("detection stage", () => {
         ?.severity
     ).toBe("error");
   });
+
+  it("upgrades a stale baseline to a warning when failOnDrift is true", async () => {
+    const dir = makeTempDir();
+    const baselinePath = path.join(dir, "baseline.json");
+    fs.writeFileSync(
+      baselinePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        configHash: "generated-with-another-config",
+        corpusHash: "other",
+        cases: {},
+      })
+    );
+
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        detect: {
+          failOnWarnings: true,
+          maxGrowthPercent: 100,
+          baseline: { enabled: true, path: baselinePath, failOnDrift: true },
+        },
+      }),
+      stages: ["detect"],
+    });
+
+    expect(results.detect.status).toBe("fail");
+    expect(
+      results.detect.findings.find(
+        (entry) => entry.code === "baseline-stale-config"
+      )?.severity
+    ).toBe("warn");
+  });
 });
 
 describe("verification stage", () => {
