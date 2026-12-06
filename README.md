@@ -85,7 +85,7 @@ node src/cli.js --help
 | `--analyze` | 只读程序分析；输出 JSON 报告（不执行、不修改输入） |
 | `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
 | `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
-| `--trace <file>` | `--analyze` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证（不执行输入） |
+| `--trace <file>` | `--analyze` 或 `--rebuild` / `--restore` / `--clean` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证；verify 模式写入 `audit.insight.trace`（不执行输入） |
 | `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
 | `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
 | `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |

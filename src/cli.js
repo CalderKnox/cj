@@ -58,7 +58,8 @@ Options:
       --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
                             cross-validation (--analyze only; never executes input)
       --trace <file>        Runtime trace JSON (calls / values / taint) for
-                            --analyze cross-validation (never executes input)
+                            --analyze or --rebuild/--restore/--clean audit
+                            cross-validation (never executes input)
       --cpg                 Emit the fused code property graph JSON
                             (--analyze only)
       --insight             With --analyze: emit the insight engine JSON.
@@ -367,7 +368,16 @@ function validateAnalyzeOptions(options) {
     }
 
     if (options.traceFile) {
-      throw new Error("--trace requires --analyze");
+      if (!(
+        options.analyze ||
+        options.rebuild ||
+        options.restore ||
+        options.clean
+      )) {
+        throw new Error(
+          "--trace requires --analyze, --rebuild, --restore, or --clean"
+        );
+      }
     }
 
     if (options.cpg) {
@@ -462,6 +472,24 @@ export async function runCli(argv, io = {}) {
     return 1;
   }
 
+  if (options.traceFile) {
+    try {
+      options.trace = JSON.parse(readTextFile(options.traceFile));
+
+      if (
+        !options.trace ||
+        typeof options.trace !== "object" ||
+        Array.isArray(options.trace)
+      ) {
+        throw new Error("trace must be a JSON object");
+      }
+    } catch (error) {
+      stderr.write(`cj: cannot read ${options.traceFile}: ${error.message}\n`);
+
+      return 1;
+    }
+  }
+
   if (options.analyze) {
     return runAnalyzeCli(code, output, options, { stdout, stderr });
   }
@@ -495,7 +523,6 @@ export async function runCli(argv, io = {}) {
  */
 function runAnalyzeCli(code, output, options, io) {
   let dynamic;
-  let trace;
 
   if (options.dynamicFile) {
     try {
@@ -513,21 +540,7 @@ function runAnalyzeCli(code, output, options, io) {
     }
   }
 
-  if (options.traceFile) {
-    try {
-      trace = JSON.parse(readTextFile(options.traceFile));
-
-      if (!trace || typeof trace !== "object" || Array.isArray(trace)) {
-        throw new Error("trace must be a JSON object");
-      }
-    } catch (error) {
-      io.stderr.write(
-        `cj: cannot read ${options.traceFile}: ${error.message}\n`
-      );
-
-      return 1;
-    }
-  }
+  const trace = options.trace ?? null;
 
   let report;
 
