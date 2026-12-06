@@ -1,11 +1,16 @@
 import * as t from "@babel/types";
 
 import {
+  addPrototypeName,
   collectGlobalMemberWrites,
+  descriptorIsObservable,
+  descriptorsHaveUnobservable,
   GLOBAL_MEMBER_WILDCARD,
   isDynamicCallee,
   isGlobalObjectExpression,
+  isReflectPrototypeWrite,
   staticMemberName,
+  staticObjectKey,
 } from "./globals-dynamic-code.js";
 import { PURE_STRING_METHOD_NAME_SET } from "./string-method-names.js";
 
@@ -252,6 +257,19 @@ export function collectGlobalTaint(programPath) {
         return;
       }
 
+      // Reflect.set / Reflect.defineProperty 直接写原型成员时，封闭运行时
+      // 指纹同样看不到；`isPrototypeValue` 覆盖 Object.getPrototypeOf 派生原型。
+      if (
+        isReflectPrototypeWrite(callee, args, path.scope, (node) =>
+          isPrototypeValue(node, path.scope, aliases)
+        )
+      ) {
+        addPrototypeName(prototypeTainted, args[1]);
+        unobservableWrites.push(path.node.start);
+
+        return;
+      }
+
       if (method === "defineProperty") {
         if (
           !isBuiltinReceiver(callee.object, path.scope, OBJECT_RECEIVER_NAMES)
@@ -263,7 +281,7 @@ export function collectGlobalTaint(programPath) {
         const target = args[0];
         const keyNode = args[1];
 
-        const targetIsPrototype = isPrototypeWriteTarget(
+        const targetIsPrototype = isPrototypeTarget(
           target,
           path.scope,
           aliases
@@ -302,7 +320,7 @@ export function collectGlobalTaint(programPath) {
         const target = callee.object;
         const keyNode = args[0];
 
-        const targetIsPrototype = isPrototypeWriteTarget(
+        const targetIsPrototype = isPrototypeTarget(
           target,
           path.scope,
           aliases
@@ -341,7 +359,7 @@ export function collectGlobalTaint(programPath) {
           return;
         }
 
-        if (isIntrinsicPrototypeTarget(args[0], path.scope, aliases)) {
+        if (isPrototypeTarget(args[0], path.scope, aliases)) {
           prototypeTainted.add(PROTOTYPE_WILDCARD);
           unobservableWrites.push(path.node.start);
         }
@@ -455,6 +473,13 @@ export function isUnshadowedGlobal(path, name, taint) {
   return true;
 }
 
+function isPrototypeTarget(node, scope, aliases) {
+  return (
+    isPrototypeWriteTarget(node, scope, aliases) ||
+    isPrototypeValue(node, scope, aliases)
+  );
+}
+
 function addAssignmentTarget(
   node,
   tainted,
@@ -481,7 +506,7 @@ function addAssignmentTarget(
     name = node.property.value;
   }
 
-  const targetIsPrototype = isPrototypeWriteTarget(node.object, scope, aliases);
+  const targetIsPrototype = isPrototypeTarget(node.object, scope, aliases);
 
   if (name == null) {
     // 计算键无法静态确定：若写入目标是原型对象（直接 / 别名 / __proto__ 链），
@@ -519,102 +544,6 @@ function addAssignmentTarget(
     // 普通对象的 `__proto__` 赋值同样替换原型链，指纹看不到。
     unobservableWrites.push(node.start);
   }
-}
-
-/**
- * 描述符对象是否只包含可被指纹观测的可枚举数据属性。
- *
- * `Object.defineProperty` 缺省 `enumerable: false`，而指纹只暴露部分自有属性
- * 的值与 accessor 存在性；非枚举或 accessor 描述符都可能写入指纹看不到的
- * 通道。
- */
-function descriptorIsObservable(node, scope) {
-  const object = staticDescriptorObject(node, scope);
-
-  if (!object) {
-    return false;
-  }
-
-  let enumerable = false;
-
-  for (const property of object.properties) {
-    if (!t.isObjectProperty(property)) {
-      return false;
-    }
-
-    const key = staticObjectKey(property);
-
-    if (key == null || key === "get" || key === "set") {
-      return false;
-    }
-
-    if (key === "enumerable") {
-      if (!t.isBooleanLiteral(property.value, { value: true })) {
-        return false;
-      }
-
-      enumerable = true;
-    }
-  }
-
-  return enumerable;
-}
-
-/** 描述符表（`Object.defineProperties` 第二实参）是否含不可观测描述符。 */
-function descriptorsHaveUnobservable(node, scope) {
-  const object = staticDescriptorObject(node, scope);
-
-  if (!object) {
-    return true;
-  }
-
-  return object.properties.some((property) => {
-    if (!t.isObjectProperty(property)) {
-      return true;
-    }
-
-    return !descriptorIsObservable(property.value, scope);
-  });
-}
-
-/** 解析对象字面量或其未重绑定的静态别名；用于描述符参数。 */
-export function staticDescriptorObject(node, scope) {
-  if (t.isObjectExpression(node)) {
-    return node;
-  }
-
-  if (!t.isIdentifier(node)) {
-    return null;
-  }
-
-  const binding = scope.getBinding(node.name);
-
-  if (
-    !binding?.path.isVariableDeclarator() ||
-    binding.constantViolations.length > 0
-  ) {
-    return null;
-  }
-
-  const { init } = binding.path.node;
-
-  return t.isObjectExpression(init) ? init : null;
-}
-
-function staticObjectKey(property) {
-  if (!property.computed && t.isIdentifier(property.key)) {
-    return property.key.name;
-  }
-
-  if (t.isStringLiteral(property.key)) {
-    return property.key.value;
-  }
-
-  if (t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-
-  return null;
 }
 
 /**

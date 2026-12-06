@@ -334,3 +334,175 @@ export function staticMemberName(node) {
 
   return t.isStringLiteral(node.property) ? node.property.value : null;
 }
+
+/**
+ * 记录一次原型成员写入：静态键进入命名集合，无法静态确定时使用通配标记。
+ *
+ * @param {Set<string>} prototypeTainted
+ * @param {object | null | undefined} keyNode
+ */
+export function addPrototypeName(prototypeTainted, keyNode) {
+  if (
+    t.isStringLiteral(keyNode) ||
+    t.isNumericLiteral(keyNode) ||
+    t.isBigIntLiteral(keyNode)
+  ) {
+    prototypeTainted.add(String(keyNode.value));
+
+    return;
+  }
+
+  prototypeTainted.add(PROTOTYPE_WILDCARD);
+}
+
+/**
+ * 判断调用是否是一次针对原型对象的 `Reflect.set` / `Reflect.defineProperty`。
+ *
+ * `isPrototype` 由调用方注入（`globals.js` 的 `isPrototypeValue`），避免
+ * `globals.js` 与 `globals-dynamic-code.js` 互相导入形成循环。
+ *
+ * @param {object} callee
+ * @param {object[]} args
+ * @param {object} scope
+ * @param {(node: object) => boolean} isPrototype
+ * @returns {boolean}
+ */
+export function isReflectPrototypeWrite(callee, args, scope, isPrototype) {
+  if (!t.isMemberExpression(callee)) {
+    return false;
+  }
+
+  const method = staticMemberName(callee);
+
+  if (method !== "defineProperty" && method !== "set") {
+    return false;
+  }
+
+  if (!t.isIdentifier(callee.object, { name: "Reflect" })) {
+    return false;
+  }
+
+  if (scope.getBinding("Reflect")) {
+    return false;
+  }
+
+  return Boolean(isPrototype(args[0]));
+}
+
+/**
+ * 描述符对象是否只包含可被指纹观测的可枚举数据属性。
+ *
+ * `Object.defineProperty` 缺省 `enumerable: false`，而指纹只暴露部分自有属性
+ * 的值与 accessor 存在性；非枚举或 accessor 描述符都可能写入指纹看不到的
+ * 通道。
+ *
+ * @param {object | null | undefined} node
+ * @param {object} scope
+ * @returns {boolean}
+ */
+export function descriptorIsObservable(node, scope) {
+  const object = staticDescriptorObject(node, scope);
+
+  if (!object) {
+    return false;
+  }
+
+  let enumerable = false;
+
+  for (const property of object.properties) {
+    if (!t.isObjectProperty(property)) {
+      return false;
+    }
+
+    const key = staticObjectKey(property);
+
+    if (key == null || key === "get" || key === "set") {
+      return false;
+    }
+
+    if (key === "enumerable") {
+      if (!t.isBooleanLiteral(property.value, { value: true })) {
+        return false;
+      }
+
+      enumerable = true;
+    }
+  }
+
+  return enumerable;
+}
+
+/**
+ * 描述符表（`Object.defineProperties` 第二实参）是否含不可观测描述符。
+ *
+ * @param {object | null | undefined} node
+ * @param {object} scope
+ * @returns {boolean}
+ */
+export function descriptorsHaveUnobservable(node, scope) {
+  const object = staticDescriptorObject(node, scope);
+
+  if (!object) {
+    return true;
+  }
+
+  return object.properties.some((property) => {
+    if (!t.isObjectProperty(property)) {
+      return true;
+    }
+
+    return !descriptorIsObservable(property.value, scope);
+  });
+}
+
+/**
+ * 解析对象字面量或其未重绑定的静态别名；用于描述符参数。
+ *
+ * @param {object | null | undefined} node
+ * @param {object} scope
+ * @returns {object | null}
+ */
+export function staticDescriptorObject(node, scope) {
+  if (t.isObjectExpression(node)) {
+    return node;
+  }
+
+  if (!t.isIdentifier(node)) {
+    return null;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (
+    !binding?.path.isVariableDeclarator() ||
+    binding.constantViolations.length > 0
+  ) {
+    return null;
+  }
+
+  const { init } = binding.path.node;
+
+  return t.isObjectExpression(init) ? init : null;
+}
+
+/**
+ * 对象属性键的静态字符串形式；无法静态确定时返回 null。
+ *
+ * @param {object} property
+ * @returns {string | null}
+ */
+export function staticObjectKey(property) {
+  if (!property.computed && t.isIdentifier(property.key)) {
+    return property.key.name;
+  }
+
+  if (t.isStringLiteral(property.key)) {
+    return property.key.value;
+  }
+
+  if (t.isNumericLiteral(property.key)) {
+    return String(property.key.value);
+  }
+
+  return null;
+}

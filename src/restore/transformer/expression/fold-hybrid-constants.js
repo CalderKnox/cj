@@ -106,16 +106,21 @@ export function foldHybridConstants(options = {}) {
                 return;
               }
 
-              const literal = decodeCall(path, taint, (argumentPath) => {
-                // 解码调用的实参与标识符分支共用同一份全局别名证据，避免
-                // `window.s = ...` / `Object.assign(globalThis, { s: ... })`
-                // 通过调用实参绕过顶层绑定改写检查。
-                if (isGlobalObjectAliasRisk(argumentPath, memberWrites)) {
-                  return null;
-                }
+              const literal = decodeCall(
+                path,
+                taint,
+                (argumentPath) => {
+                  // 解码调用的实参与标识符分支共用同一份全局别名证据，避免
+                  // `window.s = ...` / `Object.assign(globalThis, { s: ... })`
+                  // 通过调用实参绕过顶层绑定改写检查。
+                  if (isGlobalObjectAliasRisk(argumentPath, memberWrites)) {
+                    return null;
+                  }
 
-                return getAnalysis()?.resolveConstant(argumentPath) ?? null;
-              });
+                  return getAnalysis()?.resolveConstant(argumentPath) ?? null;
+                },
+                memberWrites
+              );
 
               if (!literal) {
                 return;

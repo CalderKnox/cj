@@ -1,7 +1,9 @@
 import * as t from "@babel/types";
 
 import {
+  collectGlobalMemberWrites,
   collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
   isUnshadowedGlobal,
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
@@ -34,6 +36,7 @@ export function foldDecoderCalls() {
       Program: {
         enter(programPath, state) {
           state.globalTaint = collectGlobalTaint(programPath);
+          state.memberWrites = collectGlobalMemberWrites(programPath);
         },
       },
 
@@ -43,7 +46,12 @@ export function foldDecoderCalls() {
             return;
           }
 
-          const replacement = decodeCall(path, state.globalTaint);
+          const replacement = decodeCall(
+            path,
+            state.globalTaint,
+            undefined,
+            state.memberWrites
+          );
 
           if (!replacement) {
             return;
@@ -66,9 +74,12 @@ export function foldDecoderCalls() {
  * @param {import("@babel/traverse").NodePath} path
  * @param {{ tainted: Set<string>, prototypeTainted: Set<string>, hasDirectEval: boolean }} taint
  * @param {((argumentPath: import("@babel/traverse").NodePath) => { value: unknown } | null) | undefined} [resolveArgument]
+ * @param {Set<string> | undefined} [memberWrites] 全局对象成员写证据；
+ *   脚本顶层 `var` / 函数声明可能被 `window.atob = ...` 或
+ *   `Object.assign(globalThis, { atob: ... })` 改写，必须与遮蔽 / taint 一并检查。
  * @returns {import("@babel/types").StringLiteral | null}
  */
-export function decodeCall(path, taint, resolveArgument) {
+export function decodeCall(path, taint, resolveArgument, memberWrites) {
   const { callee, arguments: args } = path.node;
 
   if (args.some((argument) => t.isSpreadElement(argument))) {
@@ -81,6 +92,10 @@ export function decodeCall(path, taint, resolveArgument) {
     }
 
     if (!isUnshadowedGlobal(path, callee.name, taint)) {
+      return null;
+    }
+
+    if (hasGlobalMemberWrite(callee.name, memberWrites)) {
       return null;
     }
 
@@ -119,6 +134,13 @@ export function decodeCall(path, taint, resolveArgument) {
       return null;
     }
 
+    if (
+      hasGlobalMemberWrite("String", memberWrites) ||
+      hasGlobalMemberWrite(method, memberWrites)
+    ) {
+      return null;
+    }
+
     const values = evaluateArguments(path, resolveArgument);
 
     if (!values) {
@@ -135,6 +157,12 @@ export function decodeCall(path, taint, resolveArgument) {
   }
 
   return null;
+}
+
+function hasGlobalMemberWrite(name, memberWrites) {
+  return Boolean(
+    memberWrites?.has(name) || memberWrites?.has(GLOBAL_MEMBER_WILDCARD)
+  );
 }
 
 function evaluateArguments(path, resolveArgument) {

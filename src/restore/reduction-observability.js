@@ -1,10 +1,8 @@
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import {
-  collectGlobalTaint,
-  staticDescriptorObject,
-} from "../utils/globals.js";
+import { staticDescriptorObject } from "../utils/globals-dynamic-code.js";
+import { collectGlobalTaint } from "../utils/globals.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
