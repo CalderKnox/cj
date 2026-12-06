@@ -6,7 +6,10 @@
 > **Cut 0 规格**：`js.call` + `eff` 的单一权威提取见 [`call-op.md`](call-op.md)。
 >
 > **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。
-
+>
+> **CPG 投影**：`analyzeProgram(source, { cpg: true })` 会附加 `report.cpg`（节点 / 边 / 统计 / 完整性），CLI 入口是 `--analyze --cpg`。
+> 它是只读投影与编排基础设施，不是新的分析层；默认报告不包含该键。 Schema、CDG / DUG 语义与切片 API 见 [`cpg.md`](cpg.md)。
+>
 ## Cut 0 实施状态
 
 `js.call` + `eff` 的单一权威提取已完成。效果格与调用形状 / 解析分别收敛到：
@@ -88,6 +91,7 @@ console.log(report.dynamic?.contradictions);
 node src/cli.js target.js --analyze -o analysis.json
 node src/cli.js target.js --analyze --analyses dataflow,taint --compact
 node src/cli.js target.js --analyze --dynamic observations.json
+node src/cli.js target.js --analyze --cpg -o analysis.json
 ```
 
 `--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、 `dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
@@ -156,6 +160,7 @@ const dataflow = buildDataFlow(program, { references });
 - `hybrid`：抽象解释与符号执行的分支证据交叉验证（仅两层同时启用时存在）；
 - `dynamic`：运行时观察 × 静态证明的交叉验证、覆盖统计与 concolic 路径比对
   （仅在请求 `dynamic` 或注入观察时存在；没有观察时 `complete=false` 并记录 `dynamic-no-observations`）；
+- `cpg`：仅在显式请求 `cpg` 时存在；包含节点、边、统计、CDG / DUG / Call Graph 完整性标志、诊断与限制（见 [`cpg.md`](cpg.md)）；
 - `findings`：合并后的发现，按 `nodeId`、`code` 排序；
 - `summary`：计数、`complete`、`limitations`、预算与截断标志。
 

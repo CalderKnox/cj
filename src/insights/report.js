@@ -192,6 +192,7 @@ export function uniqueSorted(values) {
  *   taint: { findings: object[] } | null,
  *   hybrid: { compared: number, corroborated: number, agreements?: number } | null,
  *   budgets: object,
+ *   cpg?: object | null,
  * }} report
  */
 export function createAnalysisSummary(report) {
@@ -295,6 +296,26 @@ export function createAnalysisSummary(report) {
           complete: report.dynamic.complete,
         }
       : null,
+    ...(report.cpg
+      ? {
+          cpg: {
+            functions: report.cpg.stats.functions,
+            cfgNodes: report.cpg.stats.cfgNodes,
+            definitions: report.cpg.stats.definitions,
+            uses: report.cpg.stats.uses,
+            calls: report.cpg.stats.calls,
+            nodes: report.cpg.stats.nodes,
+            edges: report.cpg.stats.edges,
+            structureComplete: report.cpg.structureComplete,
+            callComplete: report.cpg.callComplete,
+            dugComplete: report.cpg.dugComplete,
+            cdgComplete: report.cpg.cdgComplete,
+            complete: report.cpg.complete,
+            truncated: report.cpg.truncated,
+            limitations: report.cpg.limitations,
+          },
+        }
+      : {}),
     limitations: uniqueSorted(report.limitations),
     budgets: { ...report.budgets },
   };

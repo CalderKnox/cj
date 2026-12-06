@@ -46,6 +46,7 @@ export function buildFixture(code, options = {}) {
     program: built.program,
     functions: built.functions,
     functionByNode: built.functionByNode,
+    byId: built.byId,
     referencesFor(cfg, table = createBindingTable()) {
       return extractReferences(cfg, table);
     },

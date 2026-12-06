@@ -56,6 +56,8 @@ Options:
                             (${ANALYSIS_IDS.join(", ")}; default: all static)
       --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
                             cross-validation (--analyze only; never executes input)
+      --cpg                 Emit the fused code property graph JSON
+                            (--analyze only)
       --replays <n>         Replay count per side for --restore/--clean (default 2)
       --reduce              Closed-runtime verified reduction: delete / stub
                             unobserved code, accept only replayed equivalence
@@ -165,6 +167,11 @@ export function parseArgs(argv) {
 
       case "--dynamic": {
         options.dynamicFile = requireValue(argv, ++i, arg, "a JSON file path");
+        break;
+      }
+
+      case "--cpg": {
+        options.cpg = true;
         break;
       }
 
@@ -341,6 +348,10 @@ function validateAnalyzeOptions(options) {
       throw new Error("--dynamic requires --analyze");
     }
 
+    if (options.cpg) {
+      throw new Error("--cpg requires --analyze");
+    }
+
     return;
   }
 
@@ -479,6 +490,7 @@ function runAnalyzeCli(code, output, options, io) {
       sourceType: options.sourceType ?? "unambiguous",
       parserPlugins: options.parserPlugins,
       dynamic,
+      cpg: options.cpg,
     });
   } catch (error) {
     io.stderr.write(`cj: ${error.message}\n`);

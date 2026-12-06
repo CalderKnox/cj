@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { sourceHash } from "../../src/insights/dynamic.js";
 import { parseArgs, runCli } from "../../src/cli.js";
+import { sourceHash } from "../../src/insights/dynamic.js";
 
 function makeIo() {
   const stdout = [];
@@ -73,6 +73,19 @@ describe("analyze CLI options", () => {
     ).toThrow(/requires --analyze/);
   });
 
+  it("parses --cpg for --analyze", () => {
+    const parsed = parseArgs(["in.js", "--analyze", "--cpg"]);
+
+    expect(parsed.options.cpg).toBe(true);
+    expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
+  });
+
+, () => {
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--analyses", "cpg"])
+    ).toThrow(/unknown analyses/);
+  });
+
   it("rejects unknown analyses before doing any IO", () => {
     expect(() =>
       parseArgs(["in.js", "--analyze", "--analyses", "nope"])
@@ -115,6 +128,25 @@ describe("analyze CLI output", () => {
     expect(
       report.taint.findings.some((finding) => finding.code === "tainted-flow")
     ).toBe(true);
+  });
+
+  it("writes the CPG only when --cpg is given", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const plain = makeIo();
+    await expect(runCli([inputPath, "--analyze"], plain)).resolves.toBe(0);
+    expect(Object.hasOwn(JSON.parse(plain.stdoutText()), "cpg")).toBe(false);
+
+    const withCpg = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--cpg"], withCpg)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(withCpg.stdoutText());
+
+    expect(report.cpg.engine).toBe("cj-cpg");
+    expect(report.cpg.nodes.length).toBeGreaterThan(0);
+    expect(report.summary.cpg.nodes).toBe(report.cpg.nodes.length);
   });
 
   it("is read-only and deterministic across runs", async () => {

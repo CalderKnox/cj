@@ -1,0 +1,155 @@
+# 代码属性图（CPG）
+
+`src/insights/cpg.js` 把已有的结构层、引用层、数据流层与过程间层投影成 **一张**带类型的节点 / 边图，并提供 `cpg-query.js` 的只读邻接查询与 may 切片。它不执行输入、不修改 AST、不新增分析层，也不重复推导任何层已经给出
+的事实；它是编排 / 基础设施，与 [`ProgramIR`](analysis-ir.md) 同级，而不是
+第 11 个 MECE 分析层。
+
+CPG 默认不进入 `analyzeProgram()` 的报告。只有显式请求时才构建：
+
+```js
+import { analyzeProgram } from "./src/insights/index.js";
+
+const report = analyzeProgram(source, { cpg: true });
+
+report.cpg.nodes; // 节点
+report.cpg.edges; // 边
+report.cpg.stats; // 计数
+report.cpg.complete; // fail-closed 完整性
+```
+
+命令行等价入口：
+
+```bash
+node src/cli.js target.js --analyze --cpg -o analysis.json
+```
+
+`--cpg` 只能与 `--analyze` 组合；`--analyses cpg` 仍然是非法的层名。
+
+## 节点
+
+| 类型 | 含义 | 关键字段 |
+| --- | --- | --- |
+| `Function` | Program / 函数 CFG | `cfgId`、`name`、`kind`、`entry`、`exit`、`bindingKey` |
+| `CfgNode` | CFG 节点 | `cfgId`、`nodeId`、`cfgKind`、`astType`、`loc` |
+| `Binding` | 绑定身份 | `key`（`bN` / `global:name` / `this`）、`name`、`global` |
+| `Definition` | 定义点 | `cfgId`、`nodeId`、`defId`、`bindingKey`、`accessPath`、`defKind`、`field` |
+| `Use` | 读取点 | `cfgId`、`nodeId`、`bindingKey`、`accessPath`、`field` |
+| `Call` | `js.call` / `js.tagged_template` op | `cfgId`、`nodeId`、`opId`、`resolution`、`reason`、`effects` |
+
+节点 id 由构建顺序决定（`n0`、`n1`…），一次构建内稳定；不承诺跨 `analyzeProgram` 调用的持久身份（Babel 重新 parse 后节点会重建）。定义 id `dN` / `wN` 在每个函数内重新开始，因此 CPG 用节点 id 命名空间隔离，绝不把
+不同函数的 `d0` 混成一个节点。
+
+## 边
+
+| 类型 | 方向 | 含义 |
+| --- | --- | --- |
+| `CONTAINS` | Function → CfgNode / Function；CfgNode → Definition / Use / Call | 结构包含（粗粒度 AST 替代） |
+| `CFG` | CfgNode → CfgNode | 控制流；`label` 保留 `next` / `true` / `false` / `back` / `break` / `continue` / `throw` / `throw-out` / `return` / `case` |
+| `CDG` | CfgNode → CfgNode | 控制依赖；`labels` 为诱导边类型的稳定并集 |
+| `FLOWS_TO` | Use → Definition | 同一 CFG 节点内“读取 → 定义”的保守语句级流 |
+| `REF` | Definition / Use / Call → Binding | Reference Graph；`role` 为 `def` / `use` / `call` |
+| `REACHING_DEF` | Definition → Use | may Def-Use Graph（DUG / DFG 边）；`may: true` |
+| `CALL` | Call → Function | Call Graph；`resolution` 为 `direct` / `method` / `iife` |
+
+派生视图（不重复存储边）：
+
+- **CFG**：`kind === "CFG"`；
+- **Reference Graph**：`Binding` 节点 + `REF` 边；
+- **Call Graph**：`Call` 节点 + `CALL` 边；
+- **DUG / DDG**：`REACHING_DEF`；
+- **DFG**：`REACHING_DEF` 的语句级投影（`cpgDataFlowEdges()`）；
+- **CDG**：`CDG`；
+- **PDG**：`CDG ∪ REACHING_DEF`（`cpgProgramDependenceEdges()`）。
+
+## 控制依赖（CDG）
+
+`cdg.js` 只在结构层上计算：
+
+1. 计算域 `D = 从入口可达 ∩ 能到达出口`；入口不可达的死代码不参与， `for (;;) {}` 一类“可达但无法到达出口”的节点记 `cdg-no-exit-path` 并令 CDG 不完整。
+2. 在反向 CFG（根为 `exit`）上按逆后序运行 Cooper–Harvey–Kennedy，
+   得到直接后支配者 `ipdom`。
+3. 对每条 CFG 边 `(Y, Z)`，若 `Z` 不后支配 `Y`，从 `Z` 沿 `ipdom` 上溯到 `ipdom(Y)`（不含）之间的节点控制依赖于 `Y`。
+
+`try/catch/finally` 的异常地点在本仓库的 CFG 中本就是保守过近似（只有显式 `throw` 建异常边）；CPG 继承该过近似并记 `cpg-cdg-exception-approximate`，但不因此宣称 CDG 不完整。CDG 不是路径
+可行性或等价性证明。
+
+## 定义-使用（DUG / DFG）
+
+`REACHING_DEF` 只来自数据流层的 `defUse`，是 **may** 关系（汇合点取并集），
+不是 must 定义。约束：
+
+- 字段写入在当前数据流中不进入 gen/kill，因此只有定义节点、没有 `REACHING_DEF` 出边，并记 `cpg-field-write`；
+- 闭包 / 跨函数绑定保留 `REF` 身份，但不发射跨函数 `REACHING_DEF`；记 `cpg-closure-cross-function` 并令 `dugComplete=false`；
+- `FLOWS_TO` 是语句内部“读取 → 定义”的保守补充，用于 `x = x + 1` / `x++` 一类切片精度；它不是 Joern 的 AST/DDG 边。
+
+## 查询与切片
+
+`cpg-query.js` 提供：
+
+```js
+import {
+  cpgBackwardSlice,
+  cpgForwardSlice,
+  cpgDefUseChain,
+  cpgDefinitionsOf,
+  cpgCallersOf,
+  cpgCalleesOf,
+  cpgDataFlowEdges,
+} from "./src/insights/index.js";
+
+const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
+```
+
+切片是 **may 切片**：数据方向走 `REACHING_DEF` / `FLOWS_TO`，控制方向走 `CDG`，并通过 `CONTAINS` 把站点提升到语句；不沿原始 `CFG`、`REF` 或 `CALL` 当数据边，也不跨函数。结果始终带 `cpg-slice-may`；截断时 `truncated=true`、`complete=false`。切片外的节点不构成“不会执行”或 “值无影响”的证明。
+
+`cpgCallersOf` / `cpgCalleesOf` 只返回已解析的 `CALL` 边；未解析 / 动态调用
+保留在 `Call` 节点的 `resolution` / `reason` 中，绝不猜测被调。
+
+## 预算与 fail-closed
+
+默认预算（`CPG_BUDGETS`，不在 `DEFAULT_BUDGETS` 中，避免改变默认报告）：
+
+| 选项          |   默认 | 说明                |
+| ------------- | -----: | ------------------- |
+| `maxNodes`    | 100000 | 节点上限            |
+| `maxEdges`    | 500000 | 边上限              |
+| `maxCdgEdges` | 100000 | 单函数 CDG 边上限   |
+| `maxCdgNodes` |   2000 | 单函数 CDG 节点上限 |
+
+可通过 `analyzeProgram(source, { cpg: { maxNodes, maxEdges, ... } })` 覆盖。
+超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-edge-budget`、`cdg-node-budget` 等）；绝不静默丢证据。
+
+`cpg-verify.js` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
+（CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全；任何结构
+诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。
+
+报告里的 `cpg` 对象包含 `structureComplete`、`callComplete`、`dugComplete`、 `cdgComplete`、`complete`、`truncated`、`limitations` 与 `diagnostics`。这些
+标志只描述 CPG 自身，不改变 pass 的删除 / 等价判断；`pnpm vv` 仍是完成定义。
+
+## MLIR 文本投影
+
+`renderCPG(cpg)`（`src/insights/cpg-mlir.js`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.function` / `cpg.cfg_node` / `cpg.binding` / `cpg.definition` / `cpg.use` / `cpg.call` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
+节点 / 边顺序与 CPG 数组一致，属性键顺序固定，因此文本可直接 diff。
+渲染器有自己的节点 / 边预算，截断时输出 `renderer budget` 注释，端点缺失
+时以 `!cpg.unknown` 标注，不静默丢边。
+
+```js
+import { renderCPG } from "./src/insights/cpg-mlir.js";
+
+const text = renderCPG(cpg); // deterministic MLIR-like module
+```
+
+## 与 Joern 的对应
+
+| Joern | 本仓库 |
+| --- | --- |
+| `METHOD` / `CALL` / `LOCAL` | `Function` / `Call` / `Binding` |
+| CFG | `CFG`（保留语义边标签） |
+| CDG / PDG | `CDG` / `CDG ∪ REACHING_DEF` |
+| REACHES / reaching-def DDG | `REACHING_DEF`（may） |
+| REF | `REF` |
+| CALL | `CALL` |
+| AST / `ARGUMENT` / `RECEIVER` / `METHOD_RETURN` | 未建模：本仓库的 CFG 是语句级；`CONTAINS` 只是粗粒度包含，参数访问路径保留在 `Call` 节点属性上 |
+
+没有 CPGQL 解析器、图数据库或本地依赖；查询是纯 JavaScript 函数，图本身是
+纯 JSON。

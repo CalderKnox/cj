@@ -135,41 +135,43 @@ cj:analysisModule a cj:AnalysisModule ;
         cj:analysisOpSymbolComponent , cj:analysisCallShapeComponent ,
         cj:analysisCallResolveComponent , cj:analysisCallOpComponent ,
         cj:analysisCallBoundaryComponent , cj:analysisIrVerifyComponent ,
-        cj:analysisIrComponent ;
-    cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc .
+        cj:analysisIrComponent , cj:analysisCpgComponent ,
+        cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
+        cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
+    cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc .
 
 cj:analysisEffComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/eff.js"@en ;
+    rdfs:label "insights/eff.js"@en ;
     rdfs:comment "效果格与排序的唯一所有者；只回答有哪些可观测效果。"@zh ;
     cj:sourceFile "src/insights/eff.js" ;
     cj:isInfrastructure true .
 
 cj:analysisOpAstComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/op-ast.js"@en ;
+    rdfs:label "insights/op-ast.js"@en ;
     rdfs:comment "函数 / 类判定、mayBeObject 与三模式 staticKeyOf 的唯一所有者。"@zh ;
     cj:sourceFile "src/insights/op-ast.js" ;
     cj:isInfrastructure true .
 
 cj:analysisOpSymbolComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/op-symbol.js"@en ;
+    rdfs:label "insights/op-symbol.js"@en ;
     rdfs:comment "accessPathOf / rootSymbolOf 的唯一所有者。"@zh ;
     cj:sourceFile "src/insights/op-symbol.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallShapeComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/call-shape.js"@en ;
+    rdfs:label "insights/call-shape.js"@en ;
     rdfs:comment "调用节点判定、目标名、被调身份与 call site 的唯一读取者。"@zh ;
     cj:sourceFile "src/insights/call-shape.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallResolveComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/call-resolve.js"@en ;
+    rdfs:label "insights/call-resolve.js"@en ;
     rdfs:comment "调用解析的唯一所有者；输出 resolution / resolved / reason。"@zh ;
     cj:sourceFile "src/insights/call-resolve.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallOpComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/call-op.js"@en ;
+    rdfs:label "insights/call-op.js"@en ;
     rdfs:comment "调用内在效果与 js.call op 流的唯一所有者。"@zh ;
     cj:sourceFile "src/insights/call-op.js" ;
     cj:isInfrastructure true .
@@ -200,21 +202,92 @@ cj:jsCallVerifier a cj:VerifierRule ;
         "ir/attribute-node" , "ir/missing-span" .
 
 cj:analysisIrVerifyComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/ir-verify.js"@en ;
+    rdfs:label "insights/ir-verify.js"@en ;
     rdfs:comment "js.call op 的结构校验；只报告，不修复。"@zh ;
     cj:sourceFile "src/insights/ir-verify.js" ;
     cj:isInfrastructure true .
 
 cj:analysisIrComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/ir.js"@en ;
+    rdfs:label "insights/ir.js"@en ;
     rdfs:comment "ProgramIR 的单一构建上下文：table、references 与 js.call ops。"@zh ;
     cj:sourceFile "src/insights/ir.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "analysis/call-boundary.js"@en ;
+    rdfs:label "insights/call-boundary.js"@en ;
     rdfs:comment "调用后失效捕获绑定与全局的共享边界。"@zh ;
     cj:sourceFile "src/insights/call-boundary.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/cpg.js"@en ;
+    rdfs:comment "CPG 投影的装配层：函数 / CFG / 绑定 / 定义 / 使用 / 调用节点与核心边；不是新的 MECE 分析层。"@zh ;
+    cj:sourceFile "src/insights/cpg.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgGraphComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/cpg-graph.js"@en ;
+    rdfs:comment "CPG 节点 / 边分配、预算、稳定 id 与排序键的共享原语。"@zh ;
+    cj:sourceFile "src/insights/cpg-graph.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgDugComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/dug.js"@en ;
+    rdfs:comment "Definition / Use / Binding 节点与 REF、FLOWS_TO、REACHING_DEF 边；may 定义使用与闭包边界披露。"@zh ;
+    cj:sourceFile "src/insights/dug.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/cdg.js"@en ;
+    rdfs:comment "CHK 直接后支配者与 FOW 控制依赖边；结构层投影，不是路径可行性证明。"@zh ;
+    cj:sourceFile "src/insights/cdg.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgQueryComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/cpg-query.js"@en ;
+    rdfs:comment "CPG 的只读邻接查询、may 切片、def-use 链与 callers / callees；CDG / DUG 的首个消费者。"@zh ;
+    cj:sourceFile "src/insights/cpg-query.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/cpg-verify.js"@en ;
+    rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性与 JSON 安全；只报告，不修复。"@zh ;
+    cj:sourceFile "src/insights/cpg-verify.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/cfa.js"@en ;
+    rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。"@zh ;
+    cj:sourceFile "src/insights/cfa.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/constraints.js"@en ;
+    rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。"@zh ;
+    cj:sourceFile "src/insights/constraints.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/type-system.js"@en ;
+    rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。"@zh ;
+    cj:sourceFile "src/insights/type-system.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/probe-plan.js"@en ;
+    rdfs:comment "探针 / 模糊测试 / concolic 计划：静态引导动态验证，但不执行输入。"@zh ;
+    cj:sourceFile "src/insights/probe-plan.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/insight-taxonomy.js"@en ;
+    rdfs:comment "洞察能力分类：八个动词与 MECE 能力条目，不是新的程序分析层。"@zh ;
+    cj:sourceFile "src/insights/insight-taxonomy.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/insight.js"@en ;
+    rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。"@zh ;
+    cj:sourceFile "src/insights/insight.js" ;
+    cj:isInfrastructure true .
+
+    rdfs:label "insights/cpg-mlir.js"@en ;
+    rdfs:comment "CPG 的 MLIR 形状文本投影：确定性、有界、无原生 MLIR 依赖。"@zh ;
+    cj:sourceFile "src/insights/cpg-mlir.js" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------
@@ -1861,6 +1934,12 @@ cj:programAnalysisDoc a cj:Document ;
     rdfs:label "docs/program-analysis.md"@en ;
     rdfs:comment "MECE 分析分层、报告契约与边界。"@zh ;
     cj:sourceFile "docs/program-analysis.md" .
+
+cj:cpgDoc a cj:Document ;
+    rdfs:label "docs/cpg.md"@en ;
+    rdfs:comment "CPG 节点 / 边 schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系。"@zh ;
+    cj:sourceFile "docs/cpg.md" .
+
 
 cj:verificationValidationDoc a cj:Document ;
     rdfs:label "docs/verification-validation.md"@en ;

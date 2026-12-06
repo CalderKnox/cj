@@ -5,6 +5,7 @@ import * as t from "@babel/types";
 import { runAbstractInterpretation } from "./abstract-interpretation.js";
 import { buildCallGraph } from "./callgraph.js";
 import { buildProgramCFG } from "./cfg.js";
+import { buildCPG, CPG_VERSION } from "./cpg.js";
 import { crossValidateBranches } from "./cross-validate.js";
 import { buildDataFlow } from "./dataflow.js";
 import {
@@ -64,29 +65,11 @@ export const DEFAULT_BUDGETS = Object.freeze({
  *   taint?: object,
  *   dynamic?: object,
  * }} [options]
- * @returns {{
- *   schemaVersion: number,
- *   engine: string,
- *   sourceType: string | null,
- *   taxonomy: object[],
- *   functions: object[],
- *   effects: { program: object[], counts: Record<string, number> },
- *   callgraph: object | null,
- *   dataflow: object | null,
- *   abstract: object | null,
- *   symbolic: object | null,
- *   taint: object | null,
- *   hybrid: object | null,
- *   dynamic: object | null,
- *   findings: object[],
- *   limitations: string[],
- *   complete: boolean,
- *   errors: object[],
- *   budgets: object,
- *   summary: object,
- * }}
+ * @returns {{ report: object, internals: object }} `report` 是稳定可序列化
+ *   报告；`internals` 保留本次运行的 CFG / IR / 分层原始结果，仅供同进程
+ *   的洞察引擎复用，不进入报告、不参与 JSON 比较。
  */
-export function analyzeProgram(input, options = {}) {
+export function runAnalysis(input, options = {}) {
   const resolved = resolveProgram(input, options);
   const selection = normalizeAnalyses(options.analyses);
   const dynamicProvided = options.dynamic != null;
@@ -96,6 +79,18 @@ export function analyzeProgram(input, options = {}) {
     analyses = ANALYSIS_IDS.filter(
       (id) => id === "dynamic" || analyses.includes(id)
     );
+  }
+
+  const cpgRequested = options.cpg != null && options.cpg !== false;
+  const cpgOptions =
+    cpgRequested && typeof options.cpg === "object" ? options.cpg : {};
+
+  // CPG 需要引用、数据流与调用图作为输入；显式请求 `cpg` 时补齐这些层，
+  // 并在 `report.analyses` 中如实反映真正运行过的层。
+  if (cpgRequested) {
+    const required = new Set([...analyses, "dataflow", "callgraph"]);
+
+    analyses = ANALYSIS_IDS.filter((id) => required.has(id));
   }
 
   const dynamicRequested = selection.dynamicRequested || dynamicProvided;
@@ -137,6 +132,7 @@ export function analyzeProgram(input, options = {}) {
 
   const {
     dataflowFunctions,
+    dataflowResults,
     abstractFunctions,
     symbolicFunctions,
     abstractResults,
@@ -190,6 +186,20 @@ export function analyzeProgram(input, options = {}) {
     limitations.push(...callgraph.limitations);
   }
 
+  // CPG 是可选的只读投影：只在显式请求时构建，默认报告不新增任何键。
+  // 复用本次运行已经算好的 IR / 调用图 / 数据流结果，不重复构建。
+  const cpg = buildCpgReport({
+    cpgRequested,
+    cpgOptions,
+    programCFG,
+    programIR,
+    callgraph,
+    dataflowResults,
+    errors,
+  });
+  const cpgReport = cpg.report;
+  limitations.push(...cpg.limitations);
+
   const hybrid =
     analyses.includes("abstract") && analyses.includes("symbolic")
       ? crossValidateBranches(
@@ -206,46 +216,21 @@ export function analyzeProgram(input, options = {}) {
 
   // 动态证据层：只消费调用方注入的运行时观察，自身不执行输入。没有观察时
   // 不默认运行（保持既有报告与检测基线不变）；显式请求或提供观察时才出现。
-  let dynamicReport = null;
-
-  if (dynamicProvided) {
-    const normalized = normalizeDynamicObservations(
-      options.dynamic,
-      { maxDynamicEvents: budgets.maxDynamicEvents },
-      { sourceHash: resolved.sourceHash }
-    );
-
-    const concolicResults = runConcolicAnalyses(
-      programCFG,
-      normalized,
-      budgets,
-      errors
-    );
-
-    dynamicReport = runSafely("dynamic", errors, () =>
-      crossValidateDynamic({
-        functions: programCFG.functions,
-        abstractResults,
-        symbolicResults,
-        taintFindings: rawTaintFindings,
-        concolicResults,
-        observations: normalized,
-        sourceHash: resolved.sourceHash,
-        budgets,
-      })
-    );
-
-    if (dynamicReport) {
-      findings.push(...dynamicReport.findings);
-      limitations.push(...dynamicReport.limitations);
-    } else {
-      dynamicReport = emptyDynamicReport("dynamic-failed");
-      limitations.push("dynamic-failed");
-    }
-  } else if (dynamicRequested) {
-    dynamicReport = emptyDynamicReport("dynamic-no-observations");
-    limitations.push("dynamic-no-observations");
-  }
+  const dynamic = analyzeDynamicLayer({
+    dynamicProvided,
+    dynamicRequested,
+    programCFG,
+    abstractResults,
+    symbolicResults,
+    rawTaintFindings,
+    dynamic: options.dynamic,
+    sourceHash: resolved.sourceHash,
+    budgets,
+    errors,
+  });
+  const dynamicReport = dynamic.report;
+  findings.push(...dynamic.findings);
+  limitations.push(...dynamic.limitations);
 
   const mergedFindings = sortFindings(findings);
   const mergedLimitations = uniqueSorted(limitations);
@@ -261,8 +246,91 @@ export function analyzeProgram(input, options = {}) {
       dynamic: dynamicReport,
     }) &&
     (hybrid == null || hybrid.complete) &&
-    (!dynamicRequested || dynamicReport?.complete === true);
+    (!dynamicRequested || dynamicReport?.complete === true) &&
+    (!cpgRequested || cpgReport?.complete === true);
 
+  const report = assembleReport({
+    resolved,
+    analyses,
+    programCFG,
+    callgraph,
+    dataflowFunctions,
+    abstractFunctions,
+    symbolicFunctions,
+    taintFunctions,
+    taintOptions: options.taint,
+    hybrid,
+    dynamicRequested,
+    dynamicReport,
+    cpgRequested,
+    cpgReport,
+    mergedFindings,
+    mergedLimitations,
+    analysisComplete,
+    errors,
+    budgets,
+  });
+
+  return {
+    report,
+    internals: {
+      resolved,
+      programCFG,
+      programIR,
+      callgraph,
+      taintCallGraph,
+      dataflowResults,
+      abstractResults,
+      symbolicResults,
+      taintFindings: rawTaintFindings,
+      cpg: cpgReport,
+      analyses: [...analyses],
+      budgets,
+      hybrid,
+      dynamic: dynamicReport,
+    },
+  };
+}
+
+/**
+ * 稳定报告入口：运行全部分析层（或指定子集）并只返回报告。
+ *
+ * @param {string | object} input 源码、Babel `File` / `Program` AST 或 Program NodePath。
+ * @param {object} [options] 与 `runAnalysis()` 相同。
+ * @returns {object}
+ */
+export function analyzeProgram(input, options = {}) {
+  return runAnalysis(input, options).report;
+}
+
+/**
+ * 把本次运行的原始结果组装成稳定报告。
+ *
+ * @param {object} context
+ * @returns {object}
+ */
+function assembleReport(context) {
+  const {
+    resolved,
+    analyses,
+    programCFG,
+    callgraph,
+    dataflowFunctions,
+    abstractFunctions,
+    symbolicFunctions,
+    taintFunctions,
+    taintOptions,
+    hybrid,
+    dynamicRequested,
+    dynamicReport,
+    cpgRequested,
+    cpgReport,
+    mergedFindings,
+    mergedLimitations,
+    analysisComplete,
+    errors,
+    budgets,
+  } = context;
   const report = {
     schemaVersion: 1,
     engine: "cj-analysis",
@@ -328,7 +396,7 @@ export function analyzeProgram(input, options = {}) {
           limitations: uniqueSorted(
             taintFunctions.flatMap((entry) => entry.limitations)
           ),
-          spec: safeSpec(options.taint),
+          spec: safeSpec(taintOptions),
         }
       : null,
     hybrid: hybrid
@@ -344,6 +412,7 @@ export function analyzeProgram(input, options = {}) {
         }
       : null,
     dynamic: dynamicRequested ? dynamicReport : null,
+    ...(cpgRequested ? { cpg: cpgReport } : {}),
     findings: mergedFindings,
     limitations: mergedLimitations,
     complete: analysisComplete,
@@ -354,6 +423,107 @@ export function analyzeProgram(input, options = {}) {
   report.summary = createAnalysisSummary(report);
 
   return report;
+}
+
+/**
+ * 构建可选的 CPG 报告；失败时返回失败关闭的空图 stub。
+ *
+ * @param {object} context
+ * @returns {{ report: object | null, limitations: string[] }}
+ */
+function buildCpgReport(context) {
+  const {
+    cpgRequested,
+    cpgOptions,
+    programCFG,
+    programIR,
+    callgraph,
+    dataflowResults,
+    errors,
+  } = context;
+
+  if (!cpgRequested) {
+    return { report: null, limitations: [] };
+  }
+
+  const report = runSafely("cpg", errors, () =>
+    buildCPG(programCFG, {
+      ...cpgOptions,
+      ir: programIR,
+      callgraph,
+      dataflowById: dataflowResults,
+    })
+  );
+
+  if (report) {
+    return { report, limitations: report.limitations };
+  }
+
+  return { report: emptyCpgReport(), limitations: ["cpg-failed"] };
+}
+
+/**
+ * 动态证据层：只消费注入的观察，不执行输入。
+ *
+ * @param {object} context
+ * @returns {{ report: object | null, findings: object[], limitations: string[] }}
+ */
+function analyzeDynamicLayer(context) {
+  const {
+    dynamicProvided,
+    dynamicRequested,
+    programCFG,
+    abstractResults,
+    symbolicResults,
+    rawTaintFindings,
+    dynamic,
+    sourceHash,
+    budgets,
+    errors,
+  } = context;
+  const findings = [];
+  const limitations = [];
+  let report = null;
+
+  if (dynamicProvided) {
+    const normalized = normalizeDynamicObservations(
+      dynamic,
+      { maxDynamicEvents: budgets.maxDynamicEvents },
+      { sourceHash }
+    );
+    const concolicResults = runConcolicAnalyses(
+      programCFG,
+      normalized,
+      budgets,
+      errors
+    );
+
+    report = runSafely("dynamic", errors, () =>
+      crossValidateDynamic({
+        functions: programCFG.functions,
+        abstractResults,
+        symbolicResults,
+        taintFindings: rawTaintFindings,
+        concolicResults,
+        observations: normalized,
+        sourceHash,
+        budgets,
+      })
+    );
+
+    if (report) {
+      findings.push(...report.findings);
+      limitations.push(...report.limitations);
+    } else {
+      report = emptyDynamicReport("dynamic-failed");
+      limitations.push("dynamic-failed");
+    }
+  } else if (dynamicRequested) {
+    report = emptyDynamicReport("dynamic-no-observations");
+    limitations.push("dynamic-no-observations");
+  }
+
+  return { report, findings, limitations };
 }
 
 /**
@@ -371,6 +541,7 @@ function runFunctionAnalyses(programCFG, analyses, context) {
   const limitations = [];
   const abstractResults = new Map();
   const symbolicResults = new Map();
+  const dataflowResults = new Map();
 
   for (const cfg of programCFG.functions) {
     const references = referencesById.get(cfg.id);
@@ -384,6 +555,8 @@ function runFunctionAnalyses(programCFG, analyses, context) {
       );
 
       if (result) {
+        dataflowResults.set(cfg.id, result);
+
         const layerFindings = result.findings.map((entry) =>
           enrichFinding(entry, "dataflow", cfg, nodeOwners)
         );
@@ -467,6 +640,7 @@ function runFunctionAnalyses(programCFG, analyses, context) {
 
   return {
     dataflowFunctions,
+    dataflowResults,
     abstractFunctions,
     symbolicFunctions,
     abstractResults,
@@ -814,6 +988,36 @@ function runConcolicAnalyses(programCFG, observations, budgets, errors) {
   return results;
 }
 
+function emptyCpgReport() {
+  return {
+    schemaVersion: 1,
+    version: CPG_VERSION,
+    engine: "cj-cpg",
+    nodes: [],
+    edges: [],
+    stats: {
+      functions: 0,
+      cfgNodes: 0,
+      bindings: 0,
+      definitions: 0,
+      uses: 0,
+      calls: 0,
+      nodes: 0,
+      edges: 0,
+      byType: {},
+      byKind: {},
+    },
+    structureComplete: false,
+    callComplete: false,
+    dugComplete: false,
+    cdgComplete: false,
+    diagnostics: [],
+    complete: false,
+    truncated: false,
+    limitations: ["cpg-failed"],
+  };
+}
+
 function emptyDynamicReport(limitation) {
   return {
     schemaVersion: 1,
@@ -879,6 +1083,32 @@ export {
   summarizeTaint,
 };
 
+export {
+  CPG_BUDGETS,
+  CPG_EDGE_KINDS,
+  CPG_NODE_TYPES,
+  CPG_VERSION,
+  buildCPG,
+} from "./cpg.js";
+
+export { buildControlDependence, computePostDominators } from "./cdg.js";
+
+export { CPG_VERIFIER_CODES, verifyCPG } from "./cpg-verify.js";
+
+export {
+  createCPGIndex,
+  cpgBackwardSlice,
+  cpgCalleesOf,
+  cpgCallersOf,
+  cpgDataFlowEdges,
+  cpgDefinitionsOf,
+  cpgDefUseChain,
+  cpgForwardSlice,
+  cpgNeighbors,
+  cpgProgramDependenceEdges,
+  cpgReachable,
+} from "./cpg-query.js";
+
 export { ANALYSIS_LAYERS, validateAnalysisLayers } from "./taxonomy.js";
 
 export {
@@ -892,5 +1122,6 @@ export {
   normalizeDynamicObservations,
   sourceHash,
 } from "./dynamic.js";
+
 
 export { executeConcolically } from "./symbolic-concolic.js";

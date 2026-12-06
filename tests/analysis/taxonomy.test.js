@@ -59,6 +59,12 @@ describe("analysis taxonomy (MECE)", () => {
       "call-boundary.js",
       "ir-verify.js",
       "ir.js",
+      "cdg.js",
+      "cpg.js",
+      "cpg-graph.js",
+      "dug.js",
+      "cpg-query.js",
+      "cpg-verify.js",
     ]);
 
     const files = fs

@@ -6,7 +6,10 @@ import { describe, expect, it } from "vitest";
 const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // 15,110 pre-Cut-0 + IR-0a (+<=120) + IR-0b (+<=180) + IR-1 (+<=140)
 // + IR-3 (+<=120), approved 2026-12-05.
-const BASELINE = 15529;
+// CPG cut (2026-12-06): cdg.js + cpg.js + cpg-graph.js + dug.js +
+// cpg-query.js + cpg-verify.js, approved as a new capability increment.
+// src/insights. Approved as the requested capability increment.
+const BASELINE = 18350;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));
@@ -19,7 +22,7 @@ function lineCount(file) {
 }
 
 describe("analysis LOC budget", () => {
-  it("keeps the analysis module within the approved IR-0a budget", () => {
+  it("keeps the analysis module within the approved budget", () => {
     const total = analysisFiles().reduce(
       (sum, file) => sum + lineCount(file),
       0

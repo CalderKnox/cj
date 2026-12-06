@@ -384,3 +384,16 @@ CJIR 把“混合”从临时比较升级为可验证的不变量：
 2. **IR-1/IR-2 的“净 ≤ 0”是硬门禁**；测量无法达到时记 `BLOCKED` 并停在已完成 Cut，不降门禁。
 3. **第二个 op 首选 `js.tagged_template`**（IR-3），用于关闭已知 split。
 4. **不暴露 `--ir`**；CJIR 只作为内部基础设施，直到出现第二个消费者。
+
+## 13. CPG 投影（CPG-1，2026-12-06）
+
+`src/insights/cpg.js` 在 CJIR 之上增加一层**只读投影**：它消费 `ProgramIR`（同一个 binding table / references / ops 流）、每函数 CFG、
+调用图与到达定义，产出 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call` 节点与 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL` 边。`cdg.js` 提供 CHK 后支配者与 FOW 控制依赖， `dug.js` 提供 may 定义使用，`cpg-query.js` 是首个消费者（may 切片、 def-use 链、callers / callees），`cpg-verify.js` 校验结构。
+
+边界与 IR 相同：
+
+- CPG 是基础设施 / 编排，不是第 11 个 MECE 层；`ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；
+- 默认 `analyzeProgram` 报告逐字节不变；只有 `cpg: true` / `--cpg` 才附加 `report.cpg`，预算在 `CPG_BUDGETS`（不在 `DEFAULT_BUDGETS`）中；
+- 只读、确定、有界、fail-closed；不执行输入、不修改 AST、不引入图数据库或
+  本地依赖；
+- 详细 schema、CDG / DUG 语义与 Joern 对应见 [`cpg.md`](cpg.md)。

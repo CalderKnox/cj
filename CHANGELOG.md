@@ -10,6 +10,14 @@
 
 ### 新增（Added）
 
+#### 代码属性图（CPG）
+
+- 新增 `analyzeProgram(source, { cpg: true })` 与 CLI `--analyze --cpg`：把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的 JSON 图；默认报告不变，只有显式请求才附加 `report.cpg` 与 `report.summary.cpg`。
+- 新增 `src/insights/cpg.js`（装配）、`cpg-graph.js`（节点 / 边分配与预算）、`dug.js`（定义 / 使用 / may def-use）、`cdg.js`（CHK 后支配者 + FOW 控制依赖）、`cpg-query.js`（may 切片、def-use 链、callers / callees）与 `cpg-verify.js`（结构校验）；全部登记为分析基础设施，不新增 MECE 分析层。
+- 新增 `cpgBackwardSlice` / `cpgForwardSlice` 等查询 API；切片始终携带 `cpg-slice-may`，预算截断与闭包 / 字段 / 异常边界显式失败关闭。
+- 新增 `docs/cpg.md`（schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系），并在 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md` 与本体中同步。
+- 分析模块 LOC 预算更新为 18,256（CPG cut，2026-12-06 批准）；本体 `cj:AnalysisInfrastructure` 由 9 个增至 15 个，INV-8 / INV-9 同步。
+
 #### 协作入口与模板
 
 - 新增 `.github/README.md`，作为协作层、自动化层与治理层的入口地图，并明确 README / AGENTS / ontology / `tests/vv/config.json` 仍是各自事实的唯一 owner。
