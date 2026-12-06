@@ -18,6 +18,8 @@
 - `type-system.js`：绑定级抽象类型、函数效果摘要与不可调用调用的诊断；
 - `probe-plan.js`：探针、确定性模糊测试语料、concolic 种子与路径预言；
 - `cpg-mlir.js`：CPG 的 MLIR 形状文本投影（`module @"cj.cpg"`，无原生 MLIR 依赖）；
+- `restore-evidence.js`：restore 面向的洞察证据门面（`audit.insight`）；
+- `program-analysis.js`：restore 混合分析的共享 CFG / binding table / 惰性分层缓存；
 - `insight-taxonomy.js`：八动词能力分类与结构校验；
 - `insight.js`：一次分析运行之上的洞察、证据、解释与总体裁决。
 
@@ -68,7 +70,7 @@ CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
 - `cpg-query.js`：只读邻接查询、may 切片、def-use 链与 callers / callees；
 - `cpg-verify.js`：CPG 结构校验，失败关闭但保留图。
 
-洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.js`、`constraints.js`、 `type-system.js`、`probe-plan.js`、`cpg-mlir.js`、`insight-taxonomy.js`、 `insight.js`。
+洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.js`、`constraints.js`、 `type-system.js`、`probe-plan.js`、`cpg-mlir.js`、`restore-evidence.js`、 `program-analysis.js`、`insight-taxonomy.js`、`insight.js`。
 它们由 `taxonomy.test.js` 登记，并由 `docs/insight-engine.md` 给出契约。
 
 只有显式 `cpg` 请求才构建；默认报告与 `ANALYSIS_IDS` 不变。Schema、

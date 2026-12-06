@@ -1,15 +1,7 @@
 import {
+  createProgramAnalysis,
   evaluateAbstract,
-  runAbstractInterpretation,
-} from "../../../insights/abstract-interpretation.js";
-import { buildProgramCFG } from "../../../insights/cfg.js";
-import { crossValidateBranches } from "../../../insights/cross-validate.js";
-import { buildDataFlow } from "../../../insights/dataflow.js";
-import {
-  createBindingTable,
-  extractReferences,
-} from "../../../insights/references.js";
-import { executeSymbolically } from "../../../insights/symbolic.js";
+} from "../../../insights/program-analysis.js";
 import { collectGlobalTaint } from "../../../utils/globals.js";
 import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
@@ -77,21 +69,22 @@ export function createHybridAnalysis(programPath) {
 }
 
 function createAnalyzer(programPath) {
+  const analysis = createProgramAnalysis(programPath);
   const context = {
-    table: createBindingTable(),
-    program: buildProgramCFG(programPath),
+    analysis,
+    table: analysis.table,
     captured: collectCapturedBindings(programPath),
     hazards: scanObjectHazards(programPath),
     taint: collectGlobalTaint(programPath),
     bundles: new Map(),
   };
 
-  context.cfgFor = (path) => cfgFor(context.program, path);
+  context.cfgFor = (path) => cfgFor(analysis.program, path);
   context.bundleFor = (cfg) => bundleFor(context, cfg);
 
   return {
-    table: context.table,
-    program: context.program,
+    table: analysis.table,
+    program: analysis.program,
     resolveConstant: (path) => resolveConstant(context, path),
     provesBindingValue: (path) => provesBindingValue(context, path),
     hasObjectMutation: (binding) =>
@@ -180,6 +173,7 @@ function bundleFor(context, cfg) {
 
   const bundle = {
     cfg,
+    analysis: context.analysis,
     taint: context.taint,
     dataflow: null,
     abstract: null,
@@ -196,12 +190,15 @@ function bundleFor(context, cfg) {
   context.bundles.set(cfg.id, bundle);
 
   try {
-    const references = extractReferences(cfg, context.table);
-    bundle.dataflow = buildDataFlow(cfg, { references });
-    bundle.abstract = runAbstractInterpretation(cfg, {
-      table: context.table,
-      references,
-    });
+    const dataflow = context.analysis.dataflowFor(cfg);
+    const abstract = context.analysis.abstractFor(cfg);
+
+    if (!dataflow || !abstract) {
+      throw new Error("analysis layer unavailable");
+    }
+
+    bundle.dataflow = dataflow;
+    bundle.abstract = abstract;
     bundle.byId = new Map(
       bundle.dataflow.definitions.map((definition) => [
         definition.id,
@@ -257,10 +254,13 @@ function ensureSymbolic(bundle) {
   }
 
   try {
-    bundle.symbolic = executeSymbolically(bundle.cfg, {
+    bundle.symbolic = bundle.analysis.symbolicFor(bundle.cfg, {
       budgets: SYMBOLIC_BUDGETS,
-      includeObservations: false,
     });
+
+    if (!bundle.symbolic) {
+      bundle.symbolic = { unavailable: true, paths: [], truncated: true };
+    }
   } catch {
     bundle.symbolic = { unavailable: true, paths: [], truncated: true };
   }
@@ -281,7 +281,7 @@ function crossValidation(bundle) {
     return bundle.cross;
   }
 
-  bundle.cross = crossValidateBranches(
+  bundle.cross = bundle.analysis.crossValidate(
     [bundle.cfg],
     new Map([[bundle.cfg.id, bundle.abstract]]),
     new Map([[bundle.cfg.id, symbolic]])

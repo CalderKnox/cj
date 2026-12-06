@@ -61,4 +61,28 @@ describe("rebuildBundle analysis integration", () => {
       rebuildBundle(CODE, { analysis: { analyses: ["not-a-layer"] } })
     ).toThrow(/unknown analysis/);
   });
+
+  it("does not run insight evidence by default", () => {
+    const result = rebuildBundle(CODE);
+
+    expect(result.audit.insight).toBeUndefined();
+  });
+
+  it("attaches read-only insight evidence without changing output", () => {
+    const baseline = rebuildBundle(CODE);
+    const analyzed = rebuildBundle(CODE, { insight: true });
+
+    expect(analyzed.code).toBe(baseline.code);
+    expect(analyzed.audit.status).toBe("verified");
+    expect(analyzed.audit.insight).toMatchObject({
+      schemaVersion: 1,
+      engine: "cj-restore-evidence",
+    });
+    expect(analyzed.audit.insight.counts.insights).toBeGreaterThanOrEqual(0);
+    expect(analyzed.audit.insight.candidates).toBeTypeOf("object");
+  });
+
+  it("rejects invalid insight option types", () => {
+    expect(() => rebuildBundle(CODE, { insight: "yes" })).toThrow(/insight/);
+  });
 });

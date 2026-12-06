@@ -117,7 +117,24 @@ Insight = {
 
 `risk` 由最高严重度聚合：`error → high`，`warning → medium`，否则 `low`。
 
-## 7. 使用
+## 7. restore 集成（高内聚、低耦合）
+
+`src/restore/` 只通过两个门面消费洞察，不直接依赖 CFA / CPG / 约束 / 类型 / probe 等内部模块：
+
+| 门面 | 职责 |
+| --- | --- |
+| `insights/restore-evidence.js` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
+| `insights/program-analysis.js` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
+
+接入点：
+
+- `rebuildBundle(code, { insight: true })` → `audit.insight`；`restoreProgram()` / `cleanBundle()` 透传后出现在 `audit.rebuild.insight`；
+- `hybrid-analysis.js` 只 import `createProgramAnalysis`，不再各自创建 binding table / CFG；`fold-hybrid-constants` 与解码器资格判定因此共享同一分析上下文；
+- CLI：`--rebuild/--restore/--clean --insight` 附加审计证据；`--analyze --insight` 仍输出洞察 JSON。
+
+边界：证据不改变删除 / 重建 / 等价判定；`audit.insight.complete=false` 与 limitations 必须由调用方降级消费。`rebuild` 仍从不执行输入。
+
+## 8. 使用
 
 ```js
 import { investigate } from "./src/insights/insight.js";
@@ -147,7 +164,7 @@ result.judgement;
 
 只取稳定分析报告时继续使用 `analyzeProgram()`；需要原始分层结果时使用 `runAnalysis()`（同进程，`internals` 不进入 JSON）。
 
-## 8. 预算与边界
+## 9. 预算与边界
 
 | 预算                | 默认   | 说明                        |
 | ------------------- | ------ | --------------------------- |

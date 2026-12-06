@@ -80,11 +80,20 @@ describe("analyze CLI options", () => {
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
-  it("parses --insight for --analyze", () => {
+  it("parses --insight for --analyze and verified modes", () => {
     const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
 
     expect(parsed.options.insight).toBe(true);
-    expect(() => parseArgs(["in.js", "--insight"])).toThrow(
+    expect(parseArgs(["in.js", "--rebuild", "--insight"]).options.insight).toBe(
+      true
+    );
+    expect(parseArgs(["in.js", "--restore", "--insight"]).options.insight).toBe(
+      true
+    );
+    expect(parseArgs(["in.js", "--clean", "--insight"]).options.insight).toBe(
+      true
+    );
+    expect(() => parseArgs(["in.js", "--deobfuscate", "--insight"])).toThrow(
       /requires --analyze/
     );
   });
@@ -190,6 +199,21 @@ describe("analyze CLI output", () => {
 
     expect(result.engine).toBe("cj-insight");
     expect(result.report?.engine).toBe("cj-analysis");
+  });
+
+  it("attaches insight evidence to a rebuild audit", async () => {
+    const auditPath = path.join(directory, "rebuild-audit.json");
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--rebuild", "--insight", "--audit", auditPath], io)
+    ).resolves.toBe(0);
+
+    const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
+
+    expect(audit.insight.engine).toBe("cj-restore-evidence");
+    expect(audit.insight.candidates).toBeTypeOf("object");
   });
 
   it("is read-only and deterministic across runs", async () => {

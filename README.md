@@ -849,6 +849,7 @@ if (audit.status !== "verified") {
 - Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；op registry / IR verifier 延后到 Cut 1；
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
+- `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
 
 ```js
 import { investigate } from "./src/insights/insight.js";

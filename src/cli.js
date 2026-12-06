@@ -59,10 +59,11 @@ Options:
                             cross-validation (--analyze only; never executes input)
       --cpg                 Emit the fused code property graph JSON
                             (--analyze only)
-      --insight             Emit the insight engine JSON: verbs, capabilities,
-                            evidence, explanations, probe plans and judgement
-                            (--analyze only; implies --cpg; --cpg additionally
-                            embeds the full analysis report)
+      --insight             With --analyze: emit the insight engine JSON.
+                            With --rebuild/--restore/--clean: attach read-only
+                            audit.insight evidence (probes, candidates,
+                            contradictions); never changes transformation or
+                            equivalence decisions.
       --replays <n>         Replay count per side for --restore/--clean (default 2)
       --reduce              Closed-runtime verified reduction: delete / stub
                             unobserved code, accept only replayed equivalence
@@ -363,7 +364,11 @@ function validateAnalyzeOptions(options) {
     }
 
     if (options.insight) {
-      throw new Error("--insight requires --analyze");
+      if (!(options.rebuild || options.restore || options.clean)) {
+        throw new Error(
+          "--insight requires --analyze, --rebuild, --restore, or --clean"
+        );
+      }
     }
 
     return;

@@ -26,9 +26,10 @@
 - 新增 `cfa.js`（支配、自然循环、SCC、可归约性、沿已解析调用的函数可达性）、`constraints.js`（路径作用域约束求解、全局 may 推论、opaque 披露）、`type-system.js`（绑定级抽象类型、函数效果摘要、不可调用调用诊断）与 `probe-plan.js`（探针、确定性模糊测试语料、concolic 种子与路径预言）。
 - 新增 `cpg-mlir.js`：把 CPG 渲染成确定性的 MLIR-like 文本（`module @"cj.cpg"`、`cpg.*` op、`cpg.edge`、`!cpg.*` 类型）；采用 MLIR surface 契约，不依赖 LLVM/MLIR 运行时。
 - 新增 CLI `--analyze --insight`：输出洞察引擎 JSON（八动词、能力、证据、解释、探针计划与裁决）；`--cpg` 额外嵌入完整分析报告。
+- 新增 restore 集成：`restore-evidence.js` 把 `investigate()` 压缩为 `audit.insight`（judgement / candidates / probes / seeds），`rebuild` / `restore` / `clean` 通过 `--insight` 可选启用；`program-analysis.js` 成为 restore 混合分析的共享 CFG / binding table / 惰性分层缓存门面，`hybrid-analysis.js` 不再直接 import 六个分析模块。
 - 动态侧仍只消费调用方注入的纯数据观察；probe / fuzz / concolic 输出计划与预言，不执行输入、不创建 VM、不插桩。注入的运行时全局值 / 函数实参还会作为 `runtime:global` / `runtime:argument` 证据补充类型系统（动态辅助静态）。
 - 新增 `docs/insight-engine.md`，并同步 `docs/program-analysis.md`、`docs/analysis-ir.md`、`src/insights/README.md`、`README.md`、`AGENTS.md` 与本体。
-- 分析 / 洞察模块 LOC 预算更新为 23,421；本体 `cj:AnalysisInfrastructure` 由 15 个增至 22 个，INV-8 / INV-9 同步。
+- 分析 / 洞察模块 LOC 预算更新为 23,823；本体 `cj:AnalysisInfrastructure` 由 15 个增至 24 个，INV-8 / INV-9 同步。
 
 #### 协作入口与模板
 

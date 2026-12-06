@@ -26,3 +26,14 @@ console.log(audit.runtime.seed); // 固定 seed
 ```
 
 规格与验收标准见 [`docs/restore-spec.md`](../../docs/restore-spec.md)；重建细节见 [`docs/bundle-rebuild.md`](../../docs/bundle-rebuild.md)。
+
+## 洞察证据（可选）
+
+`rebuildBundle()` / `restoreProgram()` / `cleanBundle()` 接受 `insight: true` 或 `insight: { ... }`。它会调用 `src/insights/restore-evidence.js` 的单一门面，
+把 `investigate()` 压缩成 `audit.insight`（`rebuild` 时位于 `audit.rebuild.insight`）：
+
+- `judgement` / `counts` / `limitations`：总体评估与预算截断；
+- `candidates`：疑似死定义、不可达函数、递归环、不可调用调用、矛盾；
+- `probes` / `seeds`：动态执行器可消费的探针与 concolic 输入计划。
+
+证据是**只读辅助信息**：不会改变任何删除、重建或等价判定；默认关闭。 CLI 入口是 `--rebuild/--restore/--clean --insight`（`--insight` 与 `--analyze` 组合时输出洞察 JSON）。

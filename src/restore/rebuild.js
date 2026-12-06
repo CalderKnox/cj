@@ -8,6 +8,7 @@ import {
   classifyStatement,
 } from "../insights/effect-model.js";
 import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
+import { createRestoreEvidence } from "../insights/restore-evidence.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
@@ -84,6 +85,9 @@ export function rebuildBundle(code, options = {}) {
   const analysis = settings.analysis
     ? runAnalysis(inputAst, settings.analysis)
     : null;
+  const insight = settings.insight
+    ? runInsightEvidence(inputAst, settings.insight)
+    : null;
 
   const stats = createStats();
   const first = runToFixpoint(code, settings, stats);
@@ -146,6 +150,7 @@ export function rebuildBundle(code, options = {}) {
       limitations,
       guarantees: status === "verified" ? [...GUARANTEES] : [],
       ...(analysis ? { analysis } : {}),
+      ...(insight ? { insight } : {}),
     },
   };
 }
@@ -222,6 +227,7 @@ function normalizeOptions(options) {
     strict: options.strict ?? true,
     transforms,
     analysis: normalizeAnalysisOption(options.analysis),
+    insight: normalizeInsightOption(options.insight),
     forceContractFailure: options.__forceContractFailure ?? null,
   };
 }
@@ -270,6 +276,28 @@ function normalizeAnalysisOption(value) {
 }
 
 /**
+ * 校验并归一化 `insight` 选项。
+ *
+ * @param {unknown} value
+ * @returns {object | null}
+ */
+function normalizeInsightOption(value) {
+  if (value == null || value === false) {
+    return null;
+  }
+
+  if (value === true) {
+    return {};
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("insight must be a boolean or an options object");
+  }
+
+  return { ...value };
+}
+
+/**
  * 在输入 AST 上运行分析引擎，只把压缩摘要写入审计。
  *
  * 分析是**辅助证据**：即使分析内部失败，也不改变重建结论；失败信息进入
@@ -292,6 +320,32 @@ function runAnalysis(ast, options) {
         message: error?.message ?? String(error),
       },
       limitations: ["analysis-failed"],
+    };
+  }
+}
+
+/**
+ * 在输入 AST 上生成洞察证据。与 `analysis` 一样，证据是辅助信息：失败只会
+ * 让 `audit.insight.complete=false`，不会改变重建结论。
+ *
+ * @param {import("@babel/types").File} ast
+ * @param {object} options
+ * @returns {object}
+ */
+function runInsightEvidence(ast, options) {
+  try {
+    return createRestoreEvidence(ast, options);
+  } catch (error) {
+    return {
+      schemaVersion: 1,
+      version: 1,
+      engine: "cj-restore-evidence",
+      complete: false,
+      error: {
+        code: error?.code ?? "insight-error",
+        message: error?.message ?? String(error),
+      },
+      limitations: ["insight-failed"],
     };
   }
 }
