@@ -87,8 +87,10 @@ parse(input)
        └─ false → return input  (fail-closed)
 ```
 
-- **不执行输入**：没有任何 `vm` / QuickJS / `new Function` 调用路径；
-- **不接受语义改变选项**：`decodeStrings` / `sandbox` 直接抛错，指向 `deobfuscate()`；
+- **不执行输入**：没有任何 `vm` / QuickJS / `new Function` 调用路径；`sandbox` / `dynamicEval` 选项直接抛错，指向 `deobfuscate()` / `restoreProgram()`；
+- **共享固定点驱动**：`src/shared/fixpoint.js` 以生成后的代码字符串为状态，
+  先判 `previous === current`（收敛），再判非相邻重复（振荡）；振荡返回
+  重复前的状态，`maxRounds` 返回最后一次输出。`rebuild` 把非收敛映射为 `not-converged` 并 fail-closed 回退；
 - **strict（默认）**：失败时原样返回输入；`strict: false` 才返回带 `status: "unverified"` 的输出，供人工审阅。
 
 ## 5. 形式化证明（z3）

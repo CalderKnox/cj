@@ -10,6 +10,14 @@
 
 ### 新增（Added）
 
+#### 沙箱动态求值与固定点驱动
+
+- 扩展 `executeDecoderCalls` 沙箱 pass：在原有解码函数 / 前导重放 / 原生源码字符之外，收集并求值**封闭纯表达式**（`"olleh".split("").reverse().join("")`、`atob("...".replace(...))`、`JSON.stringify([1,2].slice(1))`、`Object.keys(...).join("")` 等），把可字面量化的原始值回填到读取点；候选要求无自由标识符、无 `this` / `arguments` / `eval` / `with` / 可选链 / 赋值 / 函数创建 / RegExp，全局名同时检查遮蔽与全局成员写证据，原型污染时整体禁用；结果非原始值、沙箱抛错或位于写目标 / 被调位置时保持原样。仅 `--sandbox` 路径启用，`dynamicEval:false` 可关闭表达式类。
+- 新增 `src/shared/fixpoint.js`（`iterateToFixpoint` / `iterateToFixpointAsync`）：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；非相邻重复状态判为振荡并返回重复前状态，`maxRounds` 返回最后一次输出。`runPipeline` / `runSandboxPipeline` / `rebuildBundle().runToFixpoint` 统一改用该驱动；沙箱证据新增 `stopReason` 与 `expressionStats`（候选 / 替换 / 失败 / 拒绝计数），`audit.prepare.dynamicEval` 同步记录。
+- 收紧全局 / 原型改写证据：`decodeCall` 现在同时检查全局成员写（`window.atob = ...` / `Object.assign(globalThis, ...)`）；`collectGlobalTaint` 识别 `Reflect.set` / `Reflect.defineProperty` 对原型对象的写入，并把 `Object.getPrototypeOf(..)` 等派生原型纳入原型污染判定。
+- `rebuildBundle()` 继续拒绝 `dynamicEval`（与 `sandbox` / `reduce` / `decodeStrings` 同一 fail-closed 纪律），从不执行输入；`cleanBundle` 的沙箱预处理把动态求值计数作为只读证据记录。
+- 新增 `src/restore/transformer/expression/closed-expression.js`、`closed-expression-allowlist.js`、`closed-expression-safety.js`、`src/shared/fixpoint.js`，以及 `tests/dynamic-evaluation.test.js`、`tests/fixpoint.test.js` 与 V&V 语料 `sandbox/closed-expression`；`pnpm vv` 全量 ACCEPTED（2061/2061 tests、39/39 verify cases），detection baseline 随新语料与输出变化刷新。
+
 #### 代码属性图（CPG）
 
 - 新增 `analyzeProgram(source, { cpg: true })` 与 CLI `--analyze --cpg`：把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的 JSON 图；默认报告不变，只有显式请求才附加 `report.cpg` 与 `report.summary.cpg`。

@@ -5,10 +5,12 @@
 | 目录 | 职责 |
 | --- | --- |
 | `model/` | directives / module / binding 结构契约、变换统计 |
-| `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass |
+| `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass；`expression/` 另含沙箱封闭表达式动态求值（仅 `--sandbox` 路径） |
 | `rebuild.js` | 无副作用固定点重建 |
 | `clean.js` | `cleanBundle()`：一站式 fail-closed 清洁（强制验证） |
 | `restore.js` | `restoreProgram()`：重建 + 闭环境等价 + fail-closed 审计 |
+
+固定点驱动位于 `src/shared/fixpoint.js`：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；`rebuild` 在振荡或 `maxRounds` 未收敛时回退输入。动态求值只接收 `src/engine/` 提供的沙箱执行器，`rebuildBundle()` 仍然从不执行输入。
 
 封闭运行时与等价验证（`closed.js` / `snapshot.js` / `describe.js` / `equivalence.js`）位于 `src/engine/`，`restore` 只通过 `src/engine/index.js` 使用它们。
 

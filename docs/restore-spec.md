@@ -37,6 +37,10 @@ restoreProgram(code, options) -> {
 `src/utils/` 保持为共享工具层；`src/engine/` 是运行时实现（含封闭运行时与
 等价验证），`restore` 只通过其公开 API 使用。
 
+沙箱路径（`--sandbox` / sample 预处理）还会把封闭纯表达式交给 QuickJS 求值
+并回填原始值；该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 会直接抛错。所有流水线共用 `src/shared/fixpoint.js` 的状态相等
+固定点（振荡 / `maxRounds` 显式停止）。
+
 ## 3. 需求
 
 ### R1 封闭运行时

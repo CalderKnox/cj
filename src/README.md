@@ -87,6 +87,8 @@
 | `restore/index.js` | 公共入口，re-export |
 | `restore/restore.js` | `restoreProgram()`：重建 + 封闭运行时等价 + fail-closed 审计 |
 | `restore/rebuild.js` | `rebuildBundle()`：固定点重建、契约 / 幂等复核、审计 |
+| `shared/fixpoint.js` | 同步 / 异步固定点驱动：上一轮状态 === 本轮状态即终止，振荡 / `maxRounds` 显式停止 |
+| `restore/transformer/expression/closed-expression*.js` | 封闭纯表达式候选与安全判定（沙箱动态求值；仅 `--sandbox` 路径） |
 | `analysis/effect-model.js` | MECE 效果分类与纯度判定 |
 | `analysis/cfg.js` | 函数级 CFG、可达性与控制流边 |
 | `analysis/references.js` | 绑定 / 定义 / 读写 / 调用索引 |

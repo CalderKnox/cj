@@ -244,7 +244,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | lane | 驱动 | 内容 |
 | --- | --- | --- |
 | `validate/formal` | 数据证明 | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check |
-| `validate/simulation` | 模型仿真 | 36 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
+| `validate/simulation` | 模型仿真 | 37 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
 | `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定 |
 | `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行 |
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
@@ -457,7 +457,7 @@ capabilities: {
 | `expected.value` | 否 | 预期执行完成值（字符串形式的 `describeValue`） |
 
 `expected` 同时是 `validate/simulation` 的模型预言机：普通 case 会先校验
-模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。当前内置语料有 36 个 expected 用例。
+模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。当前内置语料有 37 个 expected 用例。
 
 新增语料的原则：
 
