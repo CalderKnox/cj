@@ -101,25 +101,32 @@ export function runVitest(options = {}) {
     const pending = numberOr(report.numPendingTests, 0);
     const todo = numberOr(report.numTodoTests, 0);
 
+    // Vitest 的 numTotalTests 包含 skipped / todo；它们没有执行任何断言，
+    // 不能计入最低测试数，也不能让门禁通过。
+    const executed = Math.max(0, total - pending - todo);
+
     const files = Array.isArray(report.testResults)
       ? report.testResults.length
       : 0;
 
     const fileResults = normalizeFileResults(report.testResults ?? [], cwd);
     const reportSuccess = report.success === true;
-    const enoughTests = total >= minTests;
+    const enoughTests = executed >= minTests;
+    const skipped = pending + todo;
 
     const ok =
       !timedOut &&
       child.status === 0 &&
       reportSuccess &&
       failedCount === 0 &&
+      skipped === 0 &&
       enoughTests;
 
     return {
       status: ok ? "pass" : "fail",
       summary: {
         total,
+        executed,
         passed: passedCount,
         failed: failedCount,
         pending,
@@ -139,10 +146,18 @@ export function runVitest(options = {}) {
       error: ok
         ? null
         : {
-            code: enoughTests ? "tests-failed" : "insufficient-tests",
-            message: enoughTests
-              ? `${failedCount} test(s) failed`
-              : `Expected at least ${minTests} tests, found ${total}`,
+            code:
+              skipped > 0
+                ? "skipped-tests"
+                : enoughTests
+                  ? "tests-failed"
+                  : "insufficient-tests",
+            message:
+              skipped > 0
+                ? `${skipped} skipped / todo test(s) are not allowed`
+                : enoughTests
+                  ? `${failedCount} test(s) failed`
+                  : `Expected at least ${minTests} executed tests, found ${executed}`,
           },
     };
   } finally {
@@ -216,15 +231,22 @@ function normalizeFileResults(files, cwd) {
       : rawName;
 
     const assertions = file.assertionResults ?? [];
+    const executedAssertions = assertions.filter(
+      (assertion) =>
+        assertion.status !== "skipped" &&
+        assertion.status !== "pending" &&
+        assertion.status !== "todo"
+    );
 
-    const failed = assertions.filter(
+    const failed = executedAssertions.filter(
       (assertion) => assertion.status === "failed"
     ).length;
 
     return {
       name: name.replaceAll("\\", "/"),
       status: failed > 0 || file.status === "failed" ? "fail" : "pass",
-      tests: assertions.length,
+      tests: executedAssertions.length,
+      skipped: assertions.length - executedAssertions.length,
       failed,
     };
   });

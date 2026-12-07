@@ -22,10 +22,17 @@ function createSuiteLane(id, label, patterns) {
         patterns.some((pattern) => file.name.endsWith(pattern))
       );
 
+      // 每个显式配置的测试文件都必须出现且真的执行了断言：文件被删除、
+      // 改名或整体 skip 时不能只是“匹配数变小”而继续通过。
+      const missing = patterns.filter(
+        (pattern) => !fileResults.some((file) => file.name.endsWith(pattern))
+      );
+      const empty = matched.filter((file) => file.tests === 0);
+
       if (matched.length === 0) {
         return {
           status: "fail",
-          summary: { matched: 0, patterns },
+          summary: { matched: 0, patterns, missing },
           findings: [
             {
               severity: "error",
@@ -41,19 +48,37 @@ function createSuiteLane(id, label, patterns) {
       const tests = matched.reduce((sum, file) => sum + file.tests, 0);
 
       return {
-        status: failed.length === 0 ? "pass" : "fail",
+        status:
+          failed.length === 0 && missing.length === 0 && empty.length === 0
+            ? "pass"
+            : "fail",
         summary: {
           files: matched.length,
           tests,
           failedFiles: failed.length,
+          missing,
+          empty: empty.map((file) => file.name),
           names: matched.map((file) => file.name),
         },
-        findings: failed.map((file) => ({
-          severity: "error",
-          code: "classified-test-failure",
-          file: file.name,
-          message: `${file.failed} 个测试失败`,
-        })),
+        findings: [
+          ...failed.map((file) => ({
+            severity: "error",
+            code: "classified-test-failure",
+            file: file.name,
+            message: `${file.failed} 个测试失败`,
+          })),
+          ...missing.map((pattern) => ({
+            severity: "error",
+            code: "missing-test-file",
+            message: `配置的测试文件不存在或未运行：${pattern}`,
+          })),
+          ...empty.map((file) => ({
+            severity: "error",
+            code: "empty-test-file",
+            file: file.name,
+            message: "测试文件没有执行任何断言",
+          })),
+        ],
       };
     },
   };
