@@ -18,6 +18,15 @@
 - `rebuildBundle()` 继续拒绝 `dynamicEval`（与 `sandbox` / `reduce` / `decodeStrings` 同一 fail-closed 纪律），从不执行输入；`cleanBundle` 的沙箱预处理把动态求值计数作为只读证据记录。
 - 新增 `src/restore/transformer/expression/closed-expression.js`、`closed-expression-allowlist.js`、`closed-expression-safety.js`、`src/shared/fixpoint.js`，以及 `tests/dynamic-evaluation.test.js`、`tests/fixpoint.test.js` 与 V&V 语料 `sandbox/closed-expression`；`pnpm vv` 全量 ACCEPTED（2061/2061 tests、39/39 verify cases），detection baseline 随新语料与输出变化刷新。
 
+#### JSON 字面量投影扩展
+
+- `resolveJsonLiterals` 现在折叠 `JSON.stringify(JSON.parse(<常量>).<静态链>)`：覆盖 `.a`、`.length`、`[1]`、裸 `JSON.parse("1")` 以及对象 / 数组结果。因为值被 stringify 消费、不暴露身份，静态链终点允许对象 / 数组；动态输入、replacer / reviver、JSON 写入或原型 `toJSON` 改写仍整体拒绝。
+- 新增 `tests/json-literal.test.js` 投影用例与等价性回归；`tests/reconstruction` 的 JSON 用例提升到 35 个 expression case（7 个 JSON 变体）。100-case sweep：json-literal canonical 0.6 → 1.0，oracle 97.9% → 100%，status open → pass。
+
+#### 重建基准证明覆盖
+
+- `tests/reconstruction/expression-core.js` 在整数证明语义中按 JS ToNumber 处理一元 `+` / `-` 的布尔操作数（`If(bool,1,0)`）；`double-negative` 生成的 `- -(!(...) && ...)` 不再触发 `ProofSubsetError`。seed 12345 / count 100 sweep 从崩溃变为 PASS（canonical 0.96、oracle 1、certificates 1）。
+
 #### 代码属性图（CPG）
 
 - 新增 `analyzeProgram(source, { cpg: true })` 与 CLI `--analyze --cpg`：把 CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG 投影成一张带类型的 JSON 图；默认报告不变，只有显式请求才附加 `report.cpg` 与 `report.summary.cpg`。
@@ -73,6 +82,7 @@
 
 ### 修复（Fixed）
 
+- **原型改写证据**：`isPrototypeValue` 现在把任意 `Object.getPrototypeOf` / `Reflect.getPrototypeOf` 返回值视为原型对象，`collectGlobalMemberWrites` 记录 `__defineGetter__` / `__defineSetter__` 的键（动态键记为通配），关闭 `toJSON` 间接改写绕过 `JSON.stringify` 投影的路径；新增 guard 级与 JSON 投影回归测试。
 - **运行时 trace 完整性**：插桩始终注入 `__cj_*` helper 前导，探针预算耗尽不再生成调用未定义函数的代码；`localStorage.getItem` / `sessionStorage.getItem` 等方法式 source 记录调用返回值且只求值一次，不再丢失 receiver；`>1,000` 事件按 900 条分块读取并识别序列化截断；执行后默认排空定时器，截断 / 排空失败写入 limitations。
 - **污点正确性**：只匹配 source 先于 sink 的事件并按 source/sink 键去重；字符串 source 要求子串命中，非字符串要求 `Object.is` 同值，消除数值前缀误报；`trace.js` 的 `unobservedStatic` 按命中的静态 finding 去重计数。
 - **fuzz 正确性**：campaign 通过 `targetName` / `args` 注入入口实参，并以 `__cj_fuzz__` call 事件确认实际调用；无法调用时记 `runtime-fuzz-args-not-applied` 且 `complete=false`。失败用例用未插桩 control run 区分程序异常 / 插桩失败；超时单独计数并令 `status=inconclusive`、`complete=false`。
