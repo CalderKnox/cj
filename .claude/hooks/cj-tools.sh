@@ -32,7 +32,11 @@ ontology_validate() {
   esac
   command -v open-ontologies >/dev/null 2>&1 || exit 0
   err=$(mktemp "${TMPDIR:-/tmp}/cj-ontology-validate-XXXXXX") || exit 0
-  out=$(open-ontologies validate "$file" --data-dir ./.open-ontologies --no-connect 2>"$err") || true
+  # 独立 data dir，避免与长期运行的 MCP server 争用持久化 store 锁。
+  local validate_dir
+  validate_dir=$(mktemp -d "${TMPDIR:-/tmp}/cj-ontology-validate-dir-XXXXXX") || exit 0
+  out=$(open-ontologies validate "$file" --data-dir "$validate_dir" --no-connect 2>"$err") || true
+  rm -rf "$validate_dir"
   if ! printf '%s' "$out" | jq -e '.ok == true' >/dev/null 2>&1; then
     detail="$out"
     [ -s "$err" ] && detail="${detail:+${detail} }$(cat "$err")"
@@ -80,7 +84,9 @@ ontology_gate() {
 
   local batch_err batch_failed detail
   batch_err="${gate_dir}/batch.err"
-  out=$(open-ontologies batch "$gate_batch" --data-dir ./.open-ontologies --no-connect 2>"$batch_err")
+  # 必须使用独立 data dir：仓库配置的 MCP server 会长期持有
+  # ./.open-ontologies 的 store 单写锁；复用同一目录会让 gate 永远失败。
+  out=$(open-ontologies batch "$gate_batch" --data-dir "${gate_dir}/data" --no-connect 2>"$batch_err")
   status=$?
   batch_failed=$(printf '%s\n' "$out" | jq -r '
     select(.seq != null)
