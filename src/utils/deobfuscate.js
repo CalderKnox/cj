@@ -207,7 +207,8 @@ export function runPipeline(code, options) {
 async function runSandboxPipeline(code, options) {
   const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
   const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
-  const maxRounds = Math.max(options.maxRounds ?? 4, 8);
+  // 显式传入的 maxRounds 必须被尊重；只有缺省时才使用沙箱路径默认的 8 轮。
+  const maxRounds = options.maxRounds ?? 8;
   const expressionStats = createExpressionStats();
 
   const result = await iterateToFixpointAsync(
