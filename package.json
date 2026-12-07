@@ -1,15 +1,39 @@
 {
   "name": "cj",
   "version": "1.0.0",
-  "description": "code rebuilder",
-  "keywords": [],
+  "description": "Fail-closed JavaScript deobfuscator with rebuild, closed-runtime restore and verified clean",
+  "keywords": [
+    "ast",
+    "babel",
+    "deobfuscator",
+    "javascript",
+    "quickjs",
+    "reverse-engineering"
+  ],
+  "homepage": "https://github.com/CalderKnox/cj#readme",
+  "bugs": {
+    "url": "https://github.com/CalderKnox/cj/issues"
+  },
   "license": "ISC",
   "author": "CalderKnox",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CalderKnox/cj.git"
+  },
   "bin": {
     "cj": "src/cli.js"
   },
+  "files": [
+    "src/**/*.js",
+    "README.md",
+    "LICENSE"
+  ],
   "type": "module",
   "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "deobfuscate": "node src/cli.js --deobfuscate",
     "rebuild": "node src/cli.js --rebuild",
@@ -35,15 +59,19 @@
     "check": "ultracite check",
     "fix": "ultracite fix"
   },
-  "devDependencies": {
-    "@babel/cli": "^8.1.5",
-    "@babel/code-frame": "^8.1.5",
+  "dependencies": {
     "@babel/core": "^8.1.5",
     "@babel/generator": "^8.1.5",
     "@babel/parser": "^8.1.5",
-    "@babel/template": "^8.1.5",
     "@babel/traverse": "^8.1.5",
     "@babel/types": "^8.1.5",
+    "oxlint": "^1.95.0",
+    "quickjs-wasi": "^3.7.1"
+  },
+  "devDependencies": {
+    "@babel/cli": "^8.1.5",
+    "@babel/code-frame": "^8.1.5",
+    "@babel/template": "^8.1.5",
     "@fast-check/vitest": "^0.6.1",
     "@interfere/landmines": "^0.4.0",
     "@types/node": "^26.6.11",
@@ -55,10 +83,12 @@
     "fast-check": "^4.11.0",
     "lefthook": "^2.2.4",
     "oxfmt": "^0.81.0",
-    "oxlint": "^1.95.0",
-    "quickjs-wasi": "^3.7.1",
     "ultracite": "8.3.2",
     "vitest": "^5.1.1",
     "z3-solver": "^5.3.1"
-  }
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "packageManager": "pnpm@12.26.0"
 }

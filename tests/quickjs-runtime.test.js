@@ -11,7 +11,7 @@ describe("quickjs-wasi runtime", () => {
       fs.readFileSync(new URL("../package.json", import.meta.url), "utf-8")
     );
 
-    expect(packageJson.devDependencies["quickjs-wasi"]).toBeDefined();
+    expect(packageJson.dependencies["quickjs-wasi"]).toBeDefined();
     expect(packageJson.devDependencies["quickjs-emscripten"]).toBeUndefined();
   });
 
