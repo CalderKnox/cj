@@ -99,25 +99,65 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
 
     // 无时区后缀的 ISO 日期时间按本地时间解释；宿主时区不能参与计算。
     var LOCAL_ISO =
-      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+      /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+
+    // 显式 Z / 偏移或纯日期的 ISO 形式：绝对时间，与宿主时区无关。
+    var ABSOLUTE_ISO =
+      /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2}))?$/;
+
+    // Chrome 接受的常见本地格式："Nov 14, 2023 12:00:00"。
+    var LOCAL_MONTH_DAY =
+      /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+
+    var MONTHS = SHORT_MONTHS;
+
+    function localFromParts(year, month, day, hours, minutes, seconds, millis) {
+      var base = new RealDate(0);
+      base.setUTCFullYear(Number(year), Number(month), Number(day));
+      base.setUTCHours(
+        Number(hours),
+        Number(minutes),
+        Number(seconds),
+        Number(millis)
+      );
+      return localTime(base);
+    }
 
     function parseDate(value) {
       var text = String(value);
       var match = LOCAL_ISO.exec(text);
-      if (!match) return RealDate.parse(text);
-      var base = new RealDate(0);
-      base.setUTCFullYear(
-        Number(match[1]),
-        Number(match[2]) - 1,
-        Number(match[3])
-      );
-      base.setUTCHours(
-        Number(match[4]),
-        Number(match[5]),
-        Number(match[6] || 0),
-        Number((match[7] || "0").padEnd(3, "0"))
-      );
-      return localTime(base);
+
+      if (match) {
+        return localFromParts(
+          match[1],
+          Number(match[2]) - 1,
+          match[3],
+          match[4],
+          match[5],
+          match[6] || 0,
+          (match[7] || "0").padEnd(3, "0")
+        );
+      }
+
+      var monthDay = LOCAL_MONTH_DAY.exec(text);
+
+      if (monthDay) {
+        return localFromParts(
+          monthDay[3],
+          MONTHS.indexOf(monthDay[1]),
+          monthDay[2],
+          monthDay[4] || 0,
+          monthDay[5] || 0,
+          monthDay[6] || 0,
+          0
+        );
+      }
+
+      // 绝对时间（显式时区 / 纯日期）由原生解析器处理，结果不依赖宿主 TZ；
+      // 其余实现相关格式一律返回 NaN，绝不把宿主时区带进闭环境行为。
+      if (ABSOLUTE_ISO.test(text)) return RealDate.parse(text);
+
+      return NaN;
     }
 
     function ShimDate(year, month, day, hours, minutes, seconds, millis) {
@@ -126,7 +166,15 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         return Reflect.construct(RealDate, [now()], new.target);
       }
       if (arguments.length === 1) {
-        return Reflect.construct(RealDate, [year], new.target);
+        var single = year;
+
+        if (typeof single === "string") {
+          single = parseDate(single);
+        } else if (single instanceof RealDate) {
+          single = single.getTime();
+        }
+
+        return Reflect.construct(RealDate, [single], new.target);
       }
       var base = new RealDate(0);
       base.setUTCFullYear(
