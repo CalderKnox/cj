@@ -454,20 +454,25 @@ function clone(value) {
   return value;
 }
 
+const UNSAFE_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function deepMerge(target, source) {
   if (!source || typeof source !== "object") {
     return target;
   }
 
   for (const key of Object.keys(source)) {
+    // overrides 来自调用方输入：必须拒绝原型链键，否则深层合并会改写
+    // 宿主 Object.prototype（或构造器属性）。
+    if (UNSAFE_MERGE_KEYS.has(key)) {
+      continue;
+    }
+
     const value = source[key];
+    const current = Object.hasOwn(target, key) ? target[key] : undefined;
 
     if (value && typeof value === "object" && !Array.isArray(value)) {
-      if (
-        !target[key] ||
-        typeof target[key] !== "object" ||
-        Array.isArray(target[key])
-      ) {
+      if (!current || typeof current !== "object" || Array.isArray(current)) {
         target[key] = {};
       }
 
