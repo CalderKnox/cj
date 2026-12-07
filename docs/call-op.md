@@ -1,6 +1,14 @@
 # Cut 0 规格：`js.call` + `eff` 单一权威提取
 
-- **状态**：设计完成；实现由 `/goal` 逐刀触发。
+> **历史设计文档（已归档，2026-12-07）**：本文记录 Cut 0 当时的计划与验收
+> 边界，其中若干“预期布局”已随实现收敛而变化。当前事实以 [`ontology/README.md`](../ontology/README.md)、 [`docs/program-analysis.md`](program-analysis.md) 与 `tests/vv/config.json` 为准：
+>
+> - `cj:ResolutionReason` 为 **18** 个（16 unresolved + 2 dynamic），
+>   没有 `resolution-conflict`（`joinResolutions` 无生产调用方，已移除）；
+> - 不存在 `src/insights/op-registry.js` / `op-verify.js`，验证逻辑内联在 `call-op.js` / `ir-verify.js`；
+> - V&V lane 计数为 **13 / 12 / 10**（check / test / validate）。
+
+- **状态**：已归档；实现已落地，后续变更以当前代码与 ontology 为准。
 - **来源**：工作流 `wf_5f9ab483-187`（4 路契约挖掘 + 2 路设计 + 2 路对抗评审 + 合成）。
 - **定位**：MLIR-style 引擎的**垂直切片**，不是完整 dialect / planner 栈。
 - **绑定规则**：Anti-Bloat Law；Pareto-frontier 的重启条件。

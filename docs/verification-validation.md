@@ -400,7 +400,7 @@ capabilities: {
 - 检测阶段的 warning 会导致失败；
 - 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（实际 2069），删减测试必须同时下调该值，成为可评审的显式决定。
+- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（当前实际值以最近一次 `pnpm vv` 报告为准；本地为 **2092**），删减测试必须同时下调该值，成为可评审的显式决定。
 - 逐文件下限：`tests/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；减少测试必须同一次改动显式修改基线。
 
 “strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings`（默认 100）预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段

@@ -72,6 +72,7 @@ pnpm vv
 
 - `CODEOWNERS` 指定审查归属。
 - 必需检查：六个 V&V 阶段检查，以及 CodeQL / Dependency Review（按分支保护配置）。
+- PR 的 `tests/vv/`（harness、`config.json`、baselines）不会作为门禁裁判：CI 从 base 提交覆盖该目录后再运行 V&V，PR 只能改变被测的 `src/` 与 `tests/`。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
 - 审查关注：语义是否保持、证据是否可复现、是否引入未证明的泛化、是否破坏分层。
 - 维护者可以要求拆分 PR、补充反例或先更新规范，再继续审查。
 
@@ -81,8 +82,10 @@ pnpm vv
 
 1. 更新 `package.json` 与 `CHANGELOG.md`。
 2. 合并到 `main`，等待 CI / CD 绿灯。
-3. 推送 `vX.Y.Z` 标签。
-4. `.github/workflows/release.yml` 复跑 V&V、生成 tarball / SBOM / 校验和、证明来源并创建 GitHub Release。
+3. 确认仓库的 `release` environment 已配置 **required reviewers** 与 `v*.*.*` 的 deployment tag 规则（这些保护规则只能在 GitHub 设置 / API 中配置，不在 YAML 里；`release.yml` 的 `environment: release` 依赖它们）。
+4. 推送 `vX.Y.Z` 标签。
+5. `.github/workflows/release.yml` 拆成只读 verify 与最小权限 publish：verify 复跑 V&V、生成 tarball / SBOM / 校验和，并从 tarball 安装后跑 CLI / 库入口冒烟；publish 才持有 `contents:write` / `id-token:write` / `attestations:write`，证明来源并创建 GitHub Release。
+6. 所有远程 `uses:` 必须是 40 位 commit SHA；`node .github/scripts/check-action-pins.mjs` 在 CI 中强制该规则。
 
 ## 9. 行为准则
 

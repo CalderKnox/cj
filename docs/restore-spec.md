@@ -15,7 +15,7 @@ restoreProgram(code, options) -> {
   changed,
   audit: {
     status: "verified" | "reverted" | "unverified",
-    equivalence: { status: "equivalent" | "different" | "unstable" | "skipped" },
+    equivalence: { status: "equivalent" | "different" | "unstable" | "inconclusive" | "skipped" | "error" },
     runtime: { runtime: "quickjs", profile, seed, configHash, environmentHash } | null, // null ⇔ verify:false
     rebuild: { ... },   // 无副作用重建审计
     guarantees: [...],

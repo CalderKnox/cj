@@ -36,7 +36,7 @@
 
 ```text
 .github/
-├── README.md                       # 本文件：入口与维护规则
+├── GITHUB.md                       # 本文件：入口与维护规则
 ├── CONTRIBUTING.md                 # 贡献流程与完成定义
 ├── CODE_OF_CONDUCT.md              # 社区行为准则
 ├── SECURITY.md                     # 漏洞报告与安全范围
@@ -105,7 +105,7 @@
 | 架构、分层、不变量、V&V 操作 | [AGENTS.md](../AGENTS.md) | PR / 指令文件引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `tests/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
-| 阶段 artifact 文件名 | `.github/scripts/assert-stage.mjs` | gate 直接调用该脚本 |
+| 阶段 artifact 文件名 | `tests/vv/stage-order.js`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
 | 变更日志 | [CHANGELOG.md](../CHANGELOG.md) | Release 不替代人工变更日志 |
@@ -118,7 +118,7 @@
 | --- | --- | --- |
 | `package.json` 脚本 | `README.md` 命令章节、`.github/copilot-instructions.md` | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
 | Node / pnpm 版本 | `setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
-| V&V 阶段名或数量 | `.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
+| V&V 阶段名或数量 | `tests/vv/stage-order.js`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
 | lane 数量、测试下限或阈值 | `tests/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；不要在本目录重复这些数字 |
 | 公共导出 | README / AGENTS / 本体、`tests/vv/baselines/api.json` | `check/api-compat` |
 | PR / issue 标签 | `release.yml`、`dependabot.yml`、`CONTRIBUTING.md` | 下一次自动发布说明 |

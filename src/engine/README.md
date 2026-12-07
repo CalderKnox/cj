@@ -107,7 +107,7 @@ createSandbox(options)
 ### 去特征层（stealth / platform / intl / webapi）
 
 `stealth` 在最后运行，删除 quickjs-wasi 自带但目标浏览器没有的全局
-（`InternalError`、`SuppressedError`、`DisposableStack`、`Float16Array`、 `Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`），并按 profile 补齐 `window.chrome`、`window.safari`、Firefox 的 `moz*` 表面。
+（`InternalError`（非 Firefox）、`SuppressedError`、`DisposableStack`、`Float16Array`、 `Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`），并按 profile 补齐 `window.chrome`、`window.safari`、Firefox 的 `moz*` 表面。
 
 `platform` 与 `webapi` 补齐 QuickJS 缺失的现代 API：`Intl`、 `structuredClone`、`AbortController`、`Blob`/`File`/`FormData`/`FileReader`、 `WebAssembly`（形状与空模块校验）、`Notification`、`RTCPeerConnection`、 `AudioContext`、`MediaStream`、`MessageChannel`/`BroadcastChannel`、 `customElements`、`CSS`、`visualViewport` 以及 HTML 元素 / Canvas 2D / WebGL 形状。`intl` 与 `Date` 的本地时间方法共享同一份配置时区，避免 `getTimezoneOffset()` 与 `toString()` 相互矛盾。
 
@@ -148,8 +148,9 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 2. **不保证覆盖所有暗桩 / 蜜罐。** 探针集是有限的、可审计的；未知检测手段
    仍可能区分。
 3. **不保证 `vm` 是安全边界。** 执行不可信样本请使用 `quickjs`。
-4. **不保证完整 Web 平台。** 未实现 WebGL、Canvas、AudioContext、真实事件
-   循环、网络、Worker 线程等；相关探测会暴露缺口。
+4. **不保证完整 Web 平台。** Canvas 2D / WebGL / WebAudio 只有确定性的
+   形状（shim）实现，没有真实渲染、媒体管线、WebRTC 或网络，也没有真实的
+   事件循环与 Worker 线程；相关探测会暴露缺口。
 5. **不保证 `Error.prepareStackTrace` 的隐蔽性。** `vm` 运行时为了清理宿主栈
    帧会安装该属性（不可枚举、已 native 伪装），高级检测仍可通过 `typeof Error.prepareStackTrace` 观察；`quickjs` 不安装它。
 

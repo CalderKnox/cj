@@ -89,18 +89,18 @@
 | `restore/rebuild.js` | `rebuildBundle()`：固定点重建、契约 / 幂等复核、审计 |
 | `shared/fixpoint.js` | 同步 / 异步固定点驱动：上一轮状态 === 本轮状态即终止，振荡 / `maxRounds` 显式停止 |
 | `restore/transformer/expression/closed-expression*.js` | 封闭纯表达式候选与安全判定（沙箱动态求值；仅 `--sandbox` 路径） |
-| `analysis/effect-model.js` | MECE 效果分类与纯度判定 |
-| `analysis/cfg.js` | 函数级 CFG、可达性与控制流边 |
-| `analysis/references.js` | 绑定 / 定义 / 读写 / 调用索引 |
-| `analysis/lattice.js` | 抽象值格与单调数据流求解器 |
-| `analysis/dataflow.js` | 到达定义、活跃变量、def-use（含 `dataflow-support.js`） |
-| `analysis/abstract-interpretation.js` | 抽象值解释与分支可行性 |
-| `analysis/symbolic.js` | 有界符号执行、路径约束与可行性 |
-| `analysis/taint.js` | source → sink 污点传播与过程间摘要 |
-| `analysis/callgraph.js` | 调用点解析与函数摘要 |
-| `analysis/taxonomy.js` | MECE 分层清单与结构校验 |
-| `analysis/report.js` | 报告稳定化与审计摘要 |
-| `analysis/index.js` | `analyzeProgram()` 编排与统一报告 |
+| `insights/effect-model.js` | MECE 效果分类与纯度判定 |
+| `insights/cfg.js` | 函数级 CFG、可达性与控制流边 |
+| `insights/references.js` | 绑定 / 定义 / 读写 / 调用索引 |
+| `insights/lattice.js` | 抽象值格与单调数据流求解器 |
+| `insights/dataflow.js` | 到达定义、活跃变量、def-use（含 `dataflow-support.js`） |
+| `insights/abstract-interpretation.js` | 抽象值解释与分支可行性 |
+| `insights/symbolic.js` | 有界符号执行、路径约束与可行性 |
+| `insights/taint.js` | source → sink 污点传播与过程间摘要 |
+| `insights/callgraph.js` | 调用点解析与函数摘要 |
+| `insights/taxonomy.js` | MECE 分层清单与结构校验 |
+| `insights/report.js` | 报告稳定化与审计摘要 |
+| `insights/index.js` | `analyzeProgram()` 编排与统一报告 |
 | `restore/model/contract.js` | directives / module / binding 结构契约 |
 | `restore/model/stats.js` | 变换计数与拒绝记录 |
 | `restore/transformer/statement/pure-statements.js` | 函数体内纯语句删除 |

@@ -98,7 +98,7 @@
 - 运行时值类型 × 类型系统：`confirmed` / `refined` / `contradicted`；矛盾失败关闭；
 - 动态污点 × 静态 taint finding：`corroborated` / `dynamicOnly` / `unobservedStatic`。
 
-CLI 入口是 `--analyze --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace` 把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.js`。
+CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace`（同时启用 `--insight`）把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.js`。
 
 ### 5.7 Concolic 模糊测试战役（`fuzz.js`）
 
