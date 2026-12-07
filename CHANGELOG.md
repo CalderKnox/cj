@@ -1,12 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 已提交并推送的完整 Git 历史整理（`3e5337b`..`5a2945a`，共 **326** 次提交、**74** 次推送/同步到远端 `origin/main`）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **354** 次提交；下表记录至第 **74** 次推送，`v1.0.0` 发布推送为第 **75** 次）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`；`git rev-list --count 3e5337b..5a2945a` 为 325）。当前 `package.json` 版本为 `1.0.0`，仓库尚未创建 Git Release Tag。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
-> 说明：本次 `.github/` 治理与自动化改造随 2026-12-06 的 `main` 推送进入历史；完整六阶段 V&V 由推送后的 CI 复核。
+## [1.0.0] - 2026-12-07
+
+> 说明：首个正式版本，汇总 `3e5337b` 起的全部开发记录（下方按日期归档的条目为预发布历史）。发布前本地 `pnpm vv` 与打标签后的 Release workflow 均复核完整六阶段 V&V。
 
 ### 新增（Added）
 
@@ -21,7 +23,7 @@
 #### JSON 字面量投影扩展
 
 - `resolveJsonLiterals` 现在折叠 `JSON.stringify(JSON.parse(<常量>).<静态链>)`：覆盖 `.a`、`.length`、`[1]`、裸 `JSON.parse("1")` 以及对象 / 数组结果。因为值被 stringify 消费、不暴露身份，静态链终点允许对象 / 数组；动态输入、replacer / reviver、JSON 写入或原型 `toJSON` 改写仍整体拒绝。
-- 新增 `tests/json-literal.test.js` 投影用例与等价性回归；`tests/reconstruction` 的 JSON 用例提升到 35 个 expression case（7 个 JSON 变体）。100-case sweep：json-literal canonical 0.6 → 1.0，oracle 97.9% → 100%，status open → pass。
+- 新增 `tests/json-literal.test.js` 投影用例、根对象等价性与间接 `toJSON` 改写拒绝测试；`tests/reconstruction` 的 JSON 用例提升到 35 个 expression case（7 个 JSON 变体），V&V reconstruction lane 同步提升到 35。100-case sweep（`node tests/reconstruction/cli.js --count 100 --seed 12345 --json-literal`）：json-literal canonical 0.6 → 1.0，oracle 97.9% → 100%，status open → pass。
 
 #### 重建基准证明覆盖
 
@@ -79,6 +81,7 @@
 - Dependabot 增加 `target-branch: main`、Conventional Commit 前缀与标签；npm 更新按 Babel / testing / linting / minor-and-patch 分组，GitHub Actions 按 minor+patch 分组，并禁止 `@babel/*` 的自动 major 升级。
 - `package.json` 补全元数据：`description` 由空字符串改为 `"code rebuilder"`，`author` 由空字符串改为 `"CalderKnox"`（`aba1d0e`）。
 - `.github/workflows/` 下 5 个文件的 `actions/checkout` 引用由 `@v6` 改为 `@main`：`cd.yml`、`codeql.yml`、`dependency-review.yml`、`release.yml` 各 1 处，`reusable-ci.yml` 2 处，共 6 处（`9dcf0cb`）。
+- 测试发现守卫由 `vitest.config.js` 迁移为等价的 `vitest.config.ts`，仍排除 `.claude/` 与 `.orca/` 工作树副本。
 
 ### 修复（Fixed）
 
@@ -91,6 +94,7 @@
 
 ### 测试与文档（Tests & Docs）
 
+- 发布验收：`pnpm vv` run `2026-12-07T04-33-40-080Z` **ACCEPTED**（检测 **13/13** / 0 warn / 0 drift、测试 **2069/2069** / 12 lanes、验证 **39/39** / differential **36/36** / validate **10/10**、评估 **score 97.2 / p95 24.305ms**、确认 **11/11 checks + 12/12 requirements**、验收 **16/16 criteria**）；本体合并图 **2,936 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
 - 修复后最终验收：`pnpm vv` run `2026-12-06T14-43-43-235Z` **ACCEPTED**（检测 **13/13** / 0 warn / 0 drift、测试 **2035/2035** / 12 lanes、验证 **38/38** / differential **35/35** / validate **10/10**、评估 **score 97.2 / p95 21.931ms**、确认 **11/11 checks + 12/12 requirements**、验收 **16/16 criteria**）；本体合并图 **2,905 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
 - 洞察引擎验收：`pnpm vv` run `2026-12-06T14-01-05-829Z` **ACCEPTED**（检测 **13/13**、测试 **2022/2022**、验证 **38/38**、评估 **score 97.19 / p95 22.702ms**、确认 **11/11 checks + 12/12 requirements**、验收 **0 failed**）；本体 SHACL `conforms`、12/12 ASK 为 true。洞察 cut 拆分为 `ecacb13`（rename）、`40ee295`（CPG）、`1189399`（analysis kernels）、`159aee8`（import order）、`3971579`（insight orchestrator / CLI / MLIR）；restore 集成继续拆分为 `9c58363`（analysis facades）、`d230ea7`（restore wiring）；覆盖 cut 新增 `patterns.js` / `trace.js` / `fuzz.js`。远端 CI（restore 集成 push）`47623409764` 成功，CodeQL 成功，CD `47623897619` 成功。
 - CodeGraph / Open Ontologies 升级：CodeGraph `sync` 覆盖 **420 files / 5,081 nodes / 20,865 edges**，新模块 `runtime-instrument.js` / `patterns.js` / `trace.js` / `fuzz.js` 可查询；本体新增 `cj:runtimeInstrumentComponent` 与 `--insight` / `--trace` / `--runtime-trace` / `--fuzz` CLI facts，本地 Open Ontologies 切换为持久 RocksDB（`.open-ontologies/triplestore/`，`clear` 后单次 `load`），合并图由 **2,898 triples** 增至 **2,905 triples**，`validate` / `lint` 通过、SHACL `conforms`、12/12 ASK 为 true。
@@ -297,7 +301,7 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 全部 72 次推送/远端快进同步节点（按时间倒序）：
+以下记录 `origin/main` 截至第 **74** 次推送/远端快进同步节点（按时间倒序；`v1.0.0` 发布推送为第 75 次）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
@@ -375,3 +379,6 @@
 | 3 | 2026-12-02 23:28:24 | `51d4682` | `8fd81d7..51d4682`（5） | 支配树菱形 switch 还原、代码验证语义本体（`ontology/`）与文档所有权整理 |
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
+
+[Unreleased]: https://github.com/CalderKnox/cj/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/CalderKnox/cj/releases/tag/v1.0.0
