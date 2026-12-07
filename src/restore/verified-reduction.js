@@ -4,6 +4,7 @@ import * as t from "@babel/types";
 
 import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
 import { isDeadBinding, isDirectFunctionBody } from "../insights/references.js";
+import { ROUND_BUDGETS } from "../shared/budgets.js";
 import { transformSync } from "../utils/babel.js";
 import { dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";
 import {
@@ -27,7 +28,7 @@ const traverse = traverseModule.default ?? traverseModule;
 const DEFAULT_REDUCTION = Object.freeze({
   maxCandidates: 48,
   maxAccepted: 16,
-  maxRounds: 8,
+  maxRounds: ROUND_BUDGETS.reduction,
   minBodyBytes: 40,
   minLiteralEntries: 8,
   maxAttemptsInAudit: 128,

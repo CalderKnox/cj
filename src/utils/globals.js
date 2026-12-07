@@ -95,6 +95,21 @@ function isBuiltinReceiver(node, scope, names) {
 }
 
 /**
+ * 每轮变换开始时递增的分析代次。整程序扫描（全局污点 / 动态作用域）在
+ * 同一轮内会被多个 pass 重复请求；按 Program 节点 + 代次缓存，避免 20+
+ * 次全树遍历。pass 只会删除 / 改写节点，不会新增 eval / with / 全局写入，
+ * 因此复用本轮较早的（更保守的）结果仍然安全。
+ */
+let globalAnalysisGeneration = 0;
+
+const globalTaintMemo = new WeakMap();
+
+/** 开始新一轮变换；使上一轮的全程序分析缓存失效。 */
+export function beginGlobalAnalysisRound() {
+  globalAnalysisGeneration += 1;
+}
+
+/**
  * 扫描程序中可能改写“全局函数 / 内建原型”的静态证据。
  *
  * 例如 `atob = ...`、`window.atob = ...`、`String.fromCharCode = ...`、
@@ -113,6 +128,26 @@ function isBuiltinReceiver(node, scope, names) {
  *   必须据此做静态拒绝。
  */
 export function collectGlobalTaint(programPath) {
+  const programNode = programPath?.node;
+  const memoized = programNode ? globalTaintMemo.get(programNode) : undefined;
+
+  if (memoized && memoized.generation === globalAnalysisGeneration) {
+    return memoized.value;
+  }
+
+  const value = computeGlobalTaint(programPath);
+
+  if (programNode) {
+    globalTaintMemo.set(programNode, {
+      generation: globalAnalysisGeneration,
+      value,
+    });
+  }
+
+  return value;
+}
+
+function computeGlobalTaint(programPath) {
   const tainted = new Set();
   const prototypeTainted = new Set();
   const unobservableWrites = [];

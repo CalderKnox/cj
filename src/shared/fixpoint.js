@@ -9,6 +9,8 @@
  * 默认按 `Object.is` 比较状态本身，因此字符串 / 数字可以直接使用。
  */
 
+import { ROUND_BUDGETS } from "./budgets.js";
+
 /**
  * 同步地把状态迭代到固定点。
  *
@@ -70,7 +72,7 @@ export async function iterateToFixpointAsync(initial, step, options = {}) {
 }
 
 function createLoop(initial, options) {
-  const maxRounds = options.maxRounds ?? 4;
+  const maxRounds = options.maxRounds ?? ROUND_BUDGETS.default;
 
   if (!Number.isInteger(maxRounds) || maxRounds <= 0) {
     throw new Error("maxRounds must be a positive integer");

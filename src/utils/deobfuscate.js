@@ -29,11 +29,13 @@ import {
   protectDirectives,
   splitSequences,
 } from "../restore/transformer/statement/index.js";
+import { fixpointStopReason, ROUND_BUDGETS } from "../shared/budgets.js";
 import {
   iterateToFixpoint,
   iterateToFixpointAsync,
 } from "../shared/fixpoint.js";
 import { transformSync } from "./babel.js";
+import { beginGlobalAnalysisRound } from "./globals.js";
 
 /**
  * 构造默认的去混淆 pass 列表。
@@ -102,8 +104,12 @@ export function buildPlugins(options = {}) {
     // 证明的读取点与已知解码调用。只在显式启用的快速路径上运行；rebuild
     // 固定点不承担额外的 CFG / 符号执行成本。
     ...(options.hybridFold === true ? [foldHybridConstants()] : []),
-    mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
+    // normalize 先把多 declarator / 链式赋值拆成单一绑定，merge 再把紧邻
+    // 赋值折回 declarator 初始化器。这个顺序让两者在同一轮内收敛：若先
+    // merge 再 normalize，merge 产出的多 declarator 会被 normalize 立刻
+    // 拆开，下一轮又要重新合并。
     normalizeSingleBindings(),
+    mergeDeclarationAndAssignment({ maxPasses: options.maxPasses }),
     dropUnusedCatchBinding(),
     // 在生成前把 `return/if/throw/var` 里的两元素逗号表达式提升为语句：
     // 值被丢弃、求值顺序不变；单语句体 / 脚本完成值 / directive 位置保持原样。
@@ -124,6 +130,8 @@ export function buildPlugins(options = {}) {
  * 预计算，Babel pass 只读取结果。
  */
 function transformOptions(options, sandbox) {
+  beginGlobalAnalysisRound();
+
   const {
     sourceType = "unambiguous",
     parserPlugins = [],
@@ -187,7 +195,7 @@ export function runPipeline(code, options) {
   const result = iterateToFixpoint(
     code,
     (current) => transformOnce(current, options, options.sandbox),
-    { maxRounds: options.maxRounds ?? 4 }
+    { maxRounds: options.maxRounds ?? ROUND_BUDGETS.default }
   );
 
   return result.value;
@@ -208,7 +216,7 @@ async function runSandboxPipeline(code, options) {
   const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
   const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
   // 显式传入的 maxRounds 必须被尊重；只有缺省时才使用沙箱路径默认的 8 轮。
-  const maxRounds = options.maxRounds ?? 8;
+  const maxRounds = options.maxRounds ?? ROUND_BUDGETS.sandbox;
   const expressionStats = createExpressionStats();
 
   const result = await iterateToFixpointAsync(
@@ -247,14 +255,6 @@ function createExpressionStats() {
     failed: 0,
     refused: 0,
   };
-}
-
-function fixpointStopReason(result) {
-  if (result.converged) {
-    return "converged";
-  }
-
-  return result.cycle ? "cycle" : "max-rounds";
 }
 
 /**
