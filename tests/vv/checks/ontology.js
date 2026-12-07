@@ -168,6 +168,20 @@ export const ontologyLane = {
         });
       }
 
+      // `conforms: false` 即使没有逐条 violation 明细也必须失败；否则
+      // SHACL 结论与门禁结论会互相矛盾。
+      if (
+        shacl?.result &&
+        shacl.result.conforms === false &&
+        (shacl.result.violations ?? []).length === 0
+      ) {
+        findings.push({
+          severity: "error",
+          code: "ontology-shacl-nonconforming",
+          message: "SHACL reported conforms=false without violation details",
+        });
+      }
+
       invariants.forEach((entry, index) => {
         if (queries[index]?.result?.result !== true) {
           findings.push({

@@ -96,7 +96,7 @@ export const documentationLane = {
           if (!hasJsDoc(declaration) && !hasJsDoc(path.node)) {
             missingJsdoc++;
             findings.push({
-              severity: "warn",
+              severity: "error",
               code: "missing-jsdoc",
               file: relative,
               line: declaration.loc?.start?.line ?? null,
@@ -119,7 +119,7 @@ export const documentationLane = {
           if (!hasJsDoc(declaration) && !hasJsDoc(path.node)) {
             missingJsdoc++;
             findings.push({
-              severity: "warn",
+              severity: "error",
               code: "missing-jsdoc",
               file: relative,
               line: declaration.loc?.start?.line ?? null,
