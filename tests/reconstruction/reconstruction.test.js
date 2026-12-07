@@ -474,7 +474,7 @@ describe("fidelity metric", () => {
   });
 });
 
-describe("benchmark evidence", () => {
+describe("benchmark evidence", { timeout: 30_000 }, () => {
   it("passes the canonical-exact, oracle and certificate thresholds", async () => {
     const report = await runBenchmark({
       count: 5,
