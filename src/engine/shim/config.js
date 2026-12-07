@@ -345,6 +345,10 @@ export const DEFAULT_SHIMS = Object.freeze([
   "crypto",
   "console",
   "network",
+  "intl",
+  "platform",
+  "webapi",
+  "stealth",
 ]);
 
 /**

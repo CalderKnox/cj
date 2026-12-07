@@ -3,13 +3,17 @@ import { installCore } from "./core.js";
 import { cryptoInstaller } from "./crypto.js";
 import { documentInstaller } from "./document.js";
 import { eventsInstaller } from "./events.js";
+import { intlInstaller } from "./intl.js";
 import { installLocation } from "./location.js";
 import { navigatorInstaller } from "./navigator.js";
 import { networkInstaller } from "./network.js";
 import { installPerformance } from "./performance.js";
+import { platformInstaller } from "./platform.js";
 import { installScreen } from "./screen.js";
+import { stealthInstaller } from "./stealth.js";
 import { installStorage } from "./storage.js";
 import { installTimers } from "./timers.js";
+import { webapiInstaller } from "./webapi.js";
 
 /**
  * 可按名称组合的 shim 安装器。
@@ -32,6 +36,10 @@ export const INSTALLERS = Object.freeze({
   crypto: cryptoInstaller,
   console: installConsole,
   network: networkInstaller,
+  intl: intlInstaller,
+  platform: platformInstaller,
+  webapi: webapiInstaller,
+  stealth: stealthInstaller,
 });
 
 /** 已注册的 shim 名称。 */
