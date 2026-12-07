@@ -170,7 +170,7 @@
     }
   },
   "reconstruction": {
-    "count": 10,
+    "count": 35,
     "seed": 7,
     "tier": "proven",
     "includeCff": true,
