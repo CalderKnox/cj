@@ -14,6 +14,142 @@ const DEFAULT_LIMITS = {
   doubleRunDirect: false,
 };
 
+const SANDBOX_FILENAME = "https://example.com/";
+
+/**
+ * 解码沙箱的最小去特征引导。
+ *
+ * 不注入完整浏览器环境（解码器只需要内建对象与 atob/btoa），但清理
+ * QuickJS 专有全局、native 源码格式与错误栈，避免解码器通过 `typeof`
+ * 或 `Function.prototype.toString` 识别解释器。
+ */
+const SANDBOX_STEALTH_SOURCE = String.raw`
+(function () {
+  "use strict";
+  var originalToString = Function.prototype.toString;
+  var QUICKJS_NATIVE = /^function(?: [^()]*)?\(\) \{\n    \[native code\]\n\}$/;
+  var V8_NATIVE = /^function(?: [^()]*)?\(\) \{ \[native code\] \}$/;
+
+  function nativeName(fn) {
+    var name = "";
+    try {
+      name = typeof fn.name === "string" ? fn.name : "";
+    } catch (error) {
+      return "";
+    }
+    return /^bound /.test(name) ? "" : name;
+  }
+
+  function normalizedToString() {
+    var fn = this;
+    if (typeof fn !== "function") return originalToString.call(fn);
+    var source = "";
+    try {
+      source = originalToString.call(fn);
+    } catch (error) {
+      source = "";
+    }
+    if (
+      QUICKJS_NATIVE.test(source) ||
+      V8_NATIVE.test(source)
+    ) {
+      return "function " + nativeName(fn) + "() { [native code] }";
+    }
+    return source;
+  }
+
+  Object.defineProperty(Function.prototype, "toString", {
+    value: normalizedToString,
+    writable: true,
+    enumerable: false,
+    configurable: true
+  });
+  Object.defineProperty(normalizedToString, "name", {
+    value: "toString",
+    configurable: true
+  });
+
+  var forbidden = /(?:__cj_|cj-sandbox|node:|quickjs|file:|\/Users\/|\/home\/|internal\/)/i;
+
+  function normalizeStack(error, raw) {
+    if (typeof raw !== "string" || raw.length === 0) return raw;
+    var header = "Error";
+    var message = "";
+    try {
+      header = String(error.name || "Error");
+    } catch (ignored) {
+      void ignored;
+    }
+    try {
+      message = String(error.message || "");
+    } catch (ignoredMessage) {
+      void ignoredMessage;
+    }
+    var lines = raw.split("\n");
+    var frames = [];
+    for (var index = 0; index < lines.length; index++) {
+      var named = /^\s*at (.+?) \((.+?):(\d+):(\d+)\)\s*$/.exec(lines[index]);
+      var frameName = "";
+      var location = "";
+      if (named) {
+        frameName = named[1];
+        location = named[2] + ":" + named[3] + ":" + named[4];
+      } else {
+        var bare = /^\s*at (.+?):(\d+):(\d+)\s*$/.exec(lines[index]);
+        if (!bare) continue;
+        location = bare[1] + ":" + bare[2] + ":" + bare[3];
+      }
+      if (forbidden.test(location)) continue;
+      if (frameName === "<anonymous>" || frameName === "<eval>") {
+        frames.push("    at " + location);
+      } else {
+        frames.push("    at " + frameName + " (" + location + ")");
+      }
+    }
+    var text = message ? header + ": " + message : header;
+    return frames.length > 0 ? text + "\n" + frames.join("\n") : text;
+  }
+
+  var stackDescriptor = Object.getOwnPropertyDescriptor(Error.prototype, "stack");
+  if (stackDescriptor && typeof stackDescriptor.get === "function") {
+    Object.defineProperty(Error.prototype, "stack", {
+      get: function () {
+        return normalizeStack(this, stackDescriptor.get.call(this));
+      },
+      set: stackDescriptor.set,
+      enumerable: false,
+      configurable: true
+    });
+  }
+
+  var removed = [
+    "InternalError",
+    "SuppressedError",
+    "DisposableStack",
+    "AsyncDisposableStack",
+    "Float16Array",
+    "Iterator",
+    "SharedArrayBuffer",
+    "Atomics",
+    "captureStackTrace",
+    "prepareStackTrace"
+  ];
+
+  for (var i = 0; i < removed.length; i++) {
+    var name = removed[i];
+    try {
+      if (name === "captureStackTrace" || name === "prepareStackTrace") {
+        delete Error[name];
+      } else {
+        delete globalThis[name];
+      }
+    } catch (error) {
+      void error;
+    }
+  }
+})();
+`;
+
 export { loadQuickJSWasm };
 
 /**
@@ -236,7 +372,10 @@ async function evaluate(
     state.deadline = Date.now() + limits.timeoutMs;
     installBase64Globals(vm);
 
-    const result = vm.evalCode(source, "cj-sandbox.js");
+    const stealth = vm.evalCode(SANDBOX_STEALTH_SOURCE, SANDBOX_FILENAME);
+    stealth.dispose();
+
+    const result = vm.evalCode(source, SANDBOX_FILENAME);
     const value = safeDump(vm, result);
     result.dispose();
 
