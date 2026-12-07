@@ -33,6 +33,8 @@
 ### 2.1 证明子集 vs 仅测试子集
 
 - **证明子集**：整数算术 `+ - *`、比较、`&& || !`、三元、逗号；不含 `/ % **`、位运算、字符串、`null`、`??`、`typeof`。 Z3 在“数学整数 + 给定变量界”下证明 `before = after`。
+- 一元 `+` / `-` 的操作数按 JS ToNumber 建模：布尔值编码为 `If(bool,1,0)`，因此 `- -(!(...) && ...)` 这类合法形态也留在证明子集内（整数语义下 `-false` 记为 `0`，与 JS 的 `-0` 在整数相等中不可区分）。
+- **canonical exact 的边界**：proof reconstructor 只应用已证明的重写，例如 `x - -y` 经 `sub-negative` 还原为 `x + y`；而 `5539 + -9119` 因 `-9119` 是 `UnaryExpression` 不会被 `fold-numeric-binary` 折叠，保持 `5539+-9119`。生产常量折叠（`src/shared/constant-eval.js`）能算出 `664`，但那是 restore 路径而非本基准的证书路径。上述差异在 oracle 下语义等价，但可能与 generator 的 canonical 文本不同；不为了字符串相等而回退折叠。
 - **仅测试子集**：其余允许节点。它们只通过 V8 / QuickJS / 参考语义的差分
   验证，不产生“已证明”声明。
 - **显式边界**：Z3 证明不等同于 JS double 语义；同一 case 的 double 行为由

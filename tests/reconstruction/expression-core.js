@@ -767,15 +767,22 @@ function encodeUnary(context, node, variables) {
   }
 
   if (node.operator === "-") {
-    const argument = requireInt(
-      encodeExpression(context, node.argument, variables)
-    );
+    const argument = encodeExpression(context, node.argument, variables);
 
-    return { sort: "int", term: context.Int.val(0).sub(argument.term) };
+    return {
+      sort: "int",
+      term: context.Int.val(0).sub(toIntTerm(context, argument)),
+    };
   }
 
   if (node.operator === "+") {
-    return requireInt(encodeExpression(context, node.argument, variables));
+    return {
+      sort: "int",
+      term: toIntTerm(
+        context,
+        encodeExpression(context, node.argument, variables)
+      ),
+    };
   }
 
   throw coreError("ProofSubsetError", `unsupported unary ${node.operator}`);
@@ -911,6 +918,22 @@ function requireInt(encoded) {
   }
 
   return encoded;
+}
+
+/**
+ * 把 int / bool 统一成整数项。JS 的 `+` / `-` 会对布尔值做 ToNumber
+ * （true → 1，false → 0）；整数语义下用 `If(bool, 1, 0)` 建模。
+ */
+function toIntTerm(context, encoded) {
+  if (encoded.sort === "int") {
+    return encoded.term;
+  }
+
+  if (encoded.sort === "bool") {
+    return context.If(encoded.term, context.Int.val(1), context.Int.val(0));
+  }
+
+  throw coreError("ProofSubsetError", `unsupported sort ${encoded.sort}`);
 }
 
 function toBoolTerm(context, encoded) {

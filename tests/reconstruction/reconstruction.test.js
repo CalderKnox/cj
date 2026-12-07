@@ -12,6 +12,7 @@ import {
   evaluateExpression,
   normalizeExpression,
   parseCoreExpression,
+  proveExpressionEquivalence,
 } from "./expression-core.js";
 import { measureReconstruction } from "./fidelity.js";
 import {
@@ -360,6 +361,43 @@ describe("proof-carrying reconstruction", () => {
       });
 
       expect(check.ok).toBe(true);
+    }
+  });
+
+  it("proves unary numeric coercion of boolean expressions", async () => {
+    const source =
+      "- -(!(c>=-3)&&965===5)?!(8<- -b)?233+-2231:52>a?c:8964:b<=(75<a?b:c)?c*1:1";
+    const result = await reconstructExpression(source, {
+      context: proof.context,
+    });
+
+    expect(result.code).toBeTypeOf("string");
+    expect(result.certificates.length).toBeGreaterThan(0);
+
+    for (const certificate of result.certificates) {
+      const check = await checkCertificate(certificate, {
+        context: proof.context,
+      });
+
+      expect(check.ok).toBe(true);
+    }
+  });
+
+  it("proves unary plus and minus over boolean operands", async () => {
+    const cases = [
+      ["+(a<b)", "(a<b)?1:0"],
+      ["-(a<b)", "(a<b)?-1:0"],
+      ["- -(a<b)", "(a<b)?1:0"],
+    ];
+
+    for (const [before, after] of cases) {
+      const check = await proveExpressionEquivalence(
+        proof.context,
+        parseCoreExpression(before),
+        parseCoreExpression(after)
+      );
+
+      expect(check.status).toBe("proved");
     }
   });
 
