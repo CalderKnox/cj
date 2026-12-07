@@ -14,6 +14,7 @@ for (const name of PURE_STRING_METHOD_NAMES) {
   }
 }
 
+/** 名称是否属于可安全调用的纯字符串方法白名单。 */
 export function isPureStringMethod(name) {
   return STRING_METHODS.has(name);
 }

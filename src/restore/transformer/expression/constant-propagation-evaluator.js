@@ -958,6 +958,7 @@ function hasOptionalLink(path) {
   return false;
 }
 
+/** 处理赋值目标的副作用（成员对象与计算键），不折叠节点。 */
 export function processAssignmentTarget(path, ctx) {
   if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
     processExpression(path.get("object"), ctx);

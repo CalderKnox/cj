@@ -23,7 +23,7 @@ const { code, audit } = await restoreProgram(source, {
 });
 
 console.log(audit.status); // verified | reverted | unverified
-console.log(audit.equivalence.status); // equivalent | different | unstable | skipped
+console.log(audit.equivalence.status); // equivalent | different | unstable | inconclusive | skipped | error
 console.log(audit.runtime.seed); // 固定 seed
 ```
 

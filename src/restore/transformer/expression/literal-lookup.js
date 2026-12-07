@@ -182,6 +182,7 @@ function resolveConstantNode(node) {
   return toLiteralNode(result.value);
 }
 
+/** 读取对象属性的静态键（标识符 / 字符串 / 数字 / BigInt），动态键返回 null。 */
 export function getObjectPropertyKey(property) {
   if (property.computed) {
     const result = evaluateConstant(property.key);

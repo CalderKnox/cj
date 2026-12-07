@@ -333,6 +333,7 @@ function isReachableAfterInitialization(binding, callPath) {
   return body.indexOf(rootStatement.node) > body.indexOf(declaration.node);
 }
 
+/** 沿唯一调用链向上找到位于 Program 顶层的调用，找不到返回 null。 */
 export function findTopLevelCall(callPath) {
   const seen = new Set();
   let current = callPath;

@@ -163,6 +163,7 @@ export function rewriteStatement(node, vector, statesName) {
   return rewriteExpression(node, vector, statesName);
 }
 
+/** 把表达式里的具体 states[i] 读取替换为字面量；无法替换时返回 null。 */
 export function rewriteExpression(node, vector, statesName) {
   let failed = false;
 
