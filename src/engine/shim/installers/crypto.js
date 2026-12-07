@@ -43,14 +43,8 @@ export function installCrypto(g, config, h) {
       return array;
     }
 
-    if (typeof array.length === "number") {
-      for (let j = 0; j < array.length; j++) {
-        array[j] = Math.floor(random() * 256);
-      }
-
-      return array;
-    }
-
+    // WebIDL 的 getRandomValues 只接受 ArrayBufferView；普通数组（即使有
+    // length）必须抛 TypeError，而不是被静默填充。
     throw new TypeError(
       "Failed to execute 'getRandomValues': parameter 1 is not of type 'ArrayBufferView'."
     );
