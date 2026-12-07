@@ -5,7 +5,8 @@
  * - `undefined` / `NaN` / `Infinity` / `-0` / bigint / symbol；
  * - Map / Set 的**内容与迭代顺序**（JSON 只保留 size 会导致假等价）；
  * - typed array / DataView 内容；
- * - 深度上限（`[depth]`）。
+ * - 完整结构深度（不静默截断；序列化层已按 maxResultDepth 标记
+ *   truncated，指纹侧不能再制造一个更浅的静默截断点）。
  *
  * 宿主侧包含空洞的数组会保留 `[hole]`；但 guest 序列化当前会把空洞折叠为
  * `undefined`（见 `audit.limitations` 的 `array-holes-not-preserved`）。
@@ -19,16 +20,10 @@
  * @returns {string}
  */
 export function describeObservable(value) {
-  return walk(value, 0, new Set());
+  return walk(value, new Set());
 }
 
-const MAX_DEPTH = 16;
-
-function walk(value, depth, seen) {
-  if (depth > MAX_DEPTH) {
-    return "[depth]";
-  }
-
+function walk(value, seen) {
   if (value === null) {
     return "null";
   }
@@ -92,9 +87,7 @@ function walk(value, depth, seen) {
       const entries = [];
 
       for (const [key, item] of value) {
-        entries.push(
-          `${walk(key, depth + 1, seen)}:${walk(item, depth + 1, seen)}`
-        );
+        entries.push(`${walk(key, seen)}:${walk(item, seen)}`);
       }
 
       return `Map([${entries.join(",")}])`;
@@ -104,7 +97,7 @@ function walk(value, depth, seen) {
       const items = [];
 
       for (const item of value) {
-        items.push(walk(item, depth + 1, seen));
+        items.push(walk(item, seen));
       }
 
       return `Set([${items.join(",")}])`;
@@ -132,9 +125,7 @@ function walk(value, depth, seen) {
       const items = [];
 
       for (let index = 0; index < value.length; index++) {
-        items.push(
-          index in value ? walk(value[index], depth + 1, seen) : "[hole]"
-        );
+        items.push(index in value ? walk(value[index], seen) : "[hole]");
       }
 
       return `[${items.join(",")}]`;
@@ -149,7 +140,7 @@ function walk(value, depth, seen) {
     const keys = Object.keys(value);
 
     const entries = keys.map(
-      (key) => `${JSON.stringify(key)}:${walk(value[key], depth + 1, seen)}`
+      (key) => `${JSON.stringify(key)}:${walk(value[key], seen)}`
     );
 
     return `{${entries.join(",")}}`;

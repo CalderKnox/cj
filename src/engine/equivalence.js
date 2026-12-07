@@ -101,12 +101,16 @@ export async function verifyEquivalence(original, restored, options = {}) {
     left.runtime?.configHash === right.runtime?.configHash &&
     left.runtime?.environmentHash === right.runtime?.environmentHash;
 
+  // `vm` 与宿主共享 V8 堆，不能作为“封闭运行时等价”的证据（AGENTS:
+  // vm / module 配置永远不算等价）。直接调用方也必须 fail closed。
+  const runtimeAccepted = left.runtime?.runtime === "quickjs";
+
   const stable = left.stable && right.stable;
   const same = left.fingerprints[0] === right.fingerprints[0];
 
   let status;
 
-  if (!configMatch || left.truncated || right.truncated) {
+  if (!configMatch || !runtimeAccepted || left.truncated || right.truncated) {
     status = "inconclusive";
   } else if (stable) {
     status = same ? "equivalent" : "different";
@@ -118,6 +122,7 @@ export async function verifyEquivalence(original, restored, options = {}) {
     status,
     replays: left.replays,
     runtime: left.runtime,
+    runtimeAccepted,
     original: left,
     restored: right,
     configMatch,
