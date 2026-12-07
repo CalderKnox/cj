@@ -2,7 +2,7 @@ import { describeObservable } from "./describe.js";
 import { hashJson, sha256 } from "./hash.js";
 import { createSandbox } from "./sandbox.js";
 import { DEFAULT_SEED } from "./shim/identity.js";
-import { buildSnapshotInstaller, SNAPSHOT_CALL } from "./snapshot.js";
+import { buildSnapshotInstaller } from "./snapshot.js";
 
 /** 封闭运行时默认值；seed 同时驱动 Math.random 与 crypto 熵流。 */
 export const DEFAULT_SEAL = Object.freeze({
@@ -76,12 +76,17 @@ export async function createClosedRuntime(options = {}) {
       ? baselineProbe.value
       : null;
 
-  const installer = baselineNames
-    ? sandbox.evaluate(buildSnapshotInstaller(baselineNames))
-    : null;
+  // 引导期安装状态快照，然后立刻取走函数句柄并从 globalThis 删除：
+  // 用户代码执行期间不应看到任何 __cj_* 钩子，也不应能读到快照源码。
+  let snapshotHandle = null;
 
-  const snapshotReady = Boolean(installer && installer.ok);
-  const snapshotSource = snapshotReady ? SNAPSHOT_CALL : null;
+  if (baselineNames) {
+    const installer = sandbox.evaluate(buildSnapshotInstaller(baselineNames));
+
+    if (installer && installer.ok) {
+      snapshotHandle = sandbox.captureGlobal("__cj_snapshot");
+    }
+  }
 
   /**
    * 执行一次并返回指纹与“观测是否被截断”。
@@ -146,8 +151,8 @@ export async function createClosedRuntime(options = {}) {
       (part) => part.truncated || part.timedOut
     );
 
-    const stateResult = snapshotSource
-      ? sandbox.evaluate(snapshotSource)
+    const stateResult = snapshotHandle
+      ? sandbox.invokeCaptured(snapshotHandle)
       : null;
 
     const stateAsyncError = sandbox.takeAsyncError() ?? stateResult?.asyncError;
@@ -211,7 +216,7 @@ export async function createClosedRuntime(options = {}) {
     seed: seal.seed,
     configHash: sandbox.configHash,
     environmentHash: sandbox.environmentHash,
-    snapshotSource,
+    snapshotCaptured: Boolean(snapshotHandle),
 
     evaluate(code, evalOptions = {}) {
       return sandbox.evaluate(code, evalOptions);

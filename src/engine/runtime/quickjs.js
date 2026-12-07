@@ -1,10 +1,10 @@
-import { createQuickJSVM } from "../../utils/quickjs-wasi.js";
 import { sha256 } from "../hash.js";
 import {
   buildEnvironmentSource,
   bootstrapGlobals,
 } from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
+import { createQuickJSVM } from "./quickjs-wasi.js";
 import { buildFailure, sanitizeMessage } from "./result.js";
 import { decodeValue } from "./serialize.js";
 
@@ -89,6 +89,7 @@ export const quickjsRuntime = Object.freeze({
       handles,
       limits,
       state,
+      capturedHandles: [],
       // 用户代码的默认脚本 URL 与页面一致，避免 bundle.js 之类宿主命名
       // 出现在 Error.stack 中。
       defaultFilename: browserScriptUrl(options.config),
@@ -106,6 +107,47 @@ export const quickjsRuntime = Object.freeze({
       environmentHash: sha256(source),
       evaluate(code, evalOptions = {}) {
         return evaluateQuickJS(session, code, evalOptions);
+      },
+      /**
+       * 取走一个 guest 全局函数并立即删除该全局。
+       *
+       * 用于“引导期安装、用户代码执行前必须消失”的宿主钩子（状态快照）：
+       * 宿主持有函数句柄，guest 的 globalThis 上不再可见。
+       *
+       * @param {string} name
+       * @returns {object}
+       */
+      captureGlobal(name) {
+        const handle = getFunction(vm, name);
+        session.capturedHandles.push(handle);
+
+        const cleanup = vm.evalCode(
+          `delete globalThis.${name};`,
+          "cj-engine-capture.js"
+        );
+        cleanup.dispose();
+
+        return handle;
+      },
+      /**
+       * 通过句柄调用一个被捕获的 guest 函数，结果走与 evaluate 相同的序列化
+       * 与资源限制路径。
+       *
+       * @param {object} handle
+       * @returns {object}
+       */
+      invokeCaptured(handle) {
+        if (state.disposed) {
+          return buildFailure("SandboxError", "sandbox disposed", {
+            truncated: true,
+          });
+        }
+
+        // 直接 callFunction，不注入临时全局：快照会枚举 globalThis，
+        // 临时键会让同一程序的指纹在不同重放间漂移。
+        return runQuickJSOutcome(session, Date.now(), null, () =>
+          vm.callFunction(handle, vm.undefined)
+        );
       },
       advance(ms) {
         return advanceQuickJS(session, ms);
@@ -207,7 +249,9 @@ function evaluateQuickJS(session, code, evalOptions) {
   const { vm, limits, state } = session;
 
   if (state.disposed) {
-    return buildFailure("SandboxError", "sandbox disposed");
+    return buildFailure("SandboxError", "sandbox disposed", {
+      truncated: true,
+    });
   }
 
   if (typeof code !== "string") {
@@ -219,10 +263,29 @@ function evaluateQuickJS(session, code, evalOptions) {
 
   if (code.length > limits.maxSourceLength) {
     return buildFailure("SandboxError", "source too large", {
+      truncated: true,
       durationMs: Date.now() - started,
       sourceHash,
     });
   }
+
+  return runQuickJSOutcome(session, started, sourceHash, () =>
+    vm.evalCode(code, evalOptions.filename ?? session.defaultFilename)
+  );
+}
+
+/**
+ * 执行一次 guest 调用（evalCode 或捕获函数），并完成微任务结算、序列化、
+ * 日志排空与资源上限记账。
+ *
+ * @param {object} session
+ * @param {number} started
+ * @param {string | null} sourceHash
+ * @param {() => object} produce
+ * @returns {object}
+ */
+function runQuickJSOutcome(session, started, sourceHash, produce) {
+  const { vm, limits, state } = session;
 
   state.deadline = started + limits.timeoutMs;
   state.interrupted = false;
@@ -232,10 +295,7 @@ function evaluateQuickJS(session, code, evalOptions) {
   let outcome;
 
   try {
-    outcome = vm.evalCode(
-      code,
-      evalOptions.filename ?? session.defaultFilename
-    );
+    outcome = produce();
   } catch (error) {
     const info = errorInfo(error);
 
@@ -477,7 +537,7 @@ function nowQuickJS(session) {
 }
 
 async function disposeQuickJS(session) {
-  const { vm, handles, state } = session;
+  const { vm, handles, capturedHandles, state } = session;
 
   if (state.disposed) {
     return;
@@ -485,7 +545,7 @@ async function disposeQuickJS(session) {
 
   state.disposed = true;
 
-  for (const handle of Object.values(handles)) {
+  for (const handle of [...Object.values(handles), ...capturedHandles]) {
     try {
       handle.dispose();
     } catch (error) {

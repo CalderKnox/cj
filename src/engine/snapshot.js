@@ -183,11 +183,14 @@ ${timerTrackingSource()}
     return out;
   }
 
+  // configurable 必须为 true：宿主在 bootstrap 后立即取走函数句柄并删除
+  // 该全局，用户代码执行时 globalThis 上不能存在 __cj_snapshot。
+  // writable/enumerable 仍为 false，且宿主在删除前不执行任何用户代码。
   defineProperty(g, "__cj_snapshot", {
     value: snapshot,
     writable: false,
     enumerable: false,
-    configurable: false
+    configurable: true
   });
 
   return true;
@@ -370,6 +373,7 @@ function timerTrackingSource() {
   function installTimerTracking() {
     if (typeof realSetTimeout === "function") {
       defineProperty(setTimeoutTracked, "name", { value: "setTimeout", configurable: true });
+      defineProperty(setTimeoutTracked, "length", { value: 0, configurable: true });
       defineProperty(g, "setTimeout", {
         value: setTimeoutTracked,
         writable: true,
@@ -379,6 +383,7 @@ function timerTrackingSource() {
     }
     if (typeof realSetInterval === "function") {
       defineProperty(setIntervalTracked, "name", { value: "setInterval", configurable: true });
+      defineProperty(setIntervalTracked, "length", { value: 0, configurable: true });
       defineProperty(g, "setInterval", {
         value: setIntervalTracked,
         writable: true,
@@ -388,6 +393,7 @@ function timerTrackingSource() {
     }
     if (typeof realClearTimeout === "function") {
       defineProperty(clearTimeoutTracked, "name", { value: "clearTimeout", configurable: true });
+      defineProperty(clearTimeoutTracked, "length", { value: 0, configurable: true });
       defineProperty(g, "clearTimeout", {
         value: clearTimeoutTracked,
         writable: true,
@@ -397,6 +403,7 @@ function timerTrackingSource() {
     }
     if (typeof realClearInterval === "function") {
       defineProperty(clearIntervalTracked, "name", { value: "clearInterval", configurable: true });
+      defineProperty(clearIntervalTracked, "length", { value: 0, configurable: true });
       defineProperty(g, "clearInterval", {
         value: clearIntervalTracked,
         writable: true,

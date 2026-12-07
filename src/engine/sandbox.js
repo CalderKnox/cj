@@ -94,6 +94,56 @@ export async function createSandbox(options = {}) {
     },
 
     /**
+     * 取走一个 guest 全局函数并立即从 globalThis 删除。
+     *
+     * 引导期钩子（如状态快照）不应在用户代码执行期间可见；宿主持有句柄，
+     * 通过 `invokeCaptured()` 调用。
+     *
+     * @param {string} name
+     * @returns {unknown}
+     */
+    captureGlobal(name) {
+      if (typeof instance.captureGlobal !== "function") {
+        throw new Error(`${runtimeId} runtime does not support captureGlobal`);
+      }
+
+      return instance.captureGlobal(name);
+    },
+
+    /**
+     * 通过句柄调用被捕获的 guest 函数。
+     *
+     * @param {unknown} handle
+     * @returns {object}
+     */
+    invokeCaptured(handle) {
+      if (disposed) {
+        return {
+          ok: false,
+          value: undefined,
+          truncated: true,
+          logs: [],
+          droppedLogs: 0,
+          error: { name: "SandboxError", message: "sandbox disposed" },
+          timedOut: false,
+          durationMs: 0,
+          sourceHash: null,
+          runtime: runtimeId,
+          configHash,
+          environmentHash,
+        };
+      }
+
+      if (typeof instance.invokeCaptured !== "function") {
+        throw new Error(`${runtimeId} runtime does not support invokeCaptured`);
+      }
+
+      const result = instance.invokeCaptured(handle);
+
+      return { ...result, runtime: runtimeId, configHash, environmentHash };
+    },
+
+    /**
      * 推进虚拟时钟并执行到期定时器。
      *
      * @param {number} ms

@@ -116,14 +116,16 @@ export function isVmTimeout(error) {
  *
  * @param {string} name
  * @param {string} message
- * @param {{ timedOut?: boolean, durationMs?: number, sourceHash?: string }} [options]
+ * @param {{ timedOut?: boolean, truncated?: boolean, durationMs?: number, sourceHash?: string }} [options]
  * @returns {object}
  */
 export function buildFailure(name, message, options = {}) {
   return {
     ok: false,
     value: undefined,
-    truncated: false,
+    // 引擎拒绝执行（而不是 guest 抛出）时没有观测到任何行为：
+    // 只有显式标记 truncated 才能让等价性判定 fail closed。
+    truncated: Boolean(options.truncated),
     logs: [],
     droppedLogs: 0,
     error: {
