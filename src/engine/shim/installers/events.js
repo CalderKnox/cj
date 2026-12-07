@@ -380,6 +380,8 @@ function eventsCreateHistory(h) {
     }
   }
 
+  h.tag(history, "History");
+
   return history;
 }
 

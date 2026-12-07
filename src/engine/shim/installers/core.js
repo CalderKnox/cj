@@ -34,11 +34,10 @@ export function installCore(g, config, h) {
   h.tag(Window.prototype, "Window");
 
   // QuickJS 给全局对象自带 own Symbol.toStringTag = "global"；浏览器里
-  // window 的 tag 来自 Window.prototype。这里把不一致的 own tag 修正掉。
+  // window 的 tag 来自 Window.prototype。删除 own tag 后仍然通过原型
+  // 返回 [object Window]，同时不再留下引擎特有的自有符号。
   try {
-    if (Object.prototype.toString.call(g) !== "[object Window]") {
-      h.tag(g, "Window");
-    }
+    delete g[Symbol.toStringTag];
   } catch (error) {
     void error;
   }
@@ -131,6 +130,12 @@ export function installCore(g, config, h) {
       },
       get isSecureContext() {
         return config.location.protocol === "https:";
+      },
+      get crossOriginIsolated() {
+        return false;
+      },
+      get originAgentCluster() {
+        return false;
       },
       get origin() {
         return config.location.origin;
@@ -233,6 +238,8 @@ export function installCore(g, config, h) {
             h.mark(list[key], key);
           }
         }
+
+        h.tag(list, "MediaQueryList");
 
         return list;
       },
