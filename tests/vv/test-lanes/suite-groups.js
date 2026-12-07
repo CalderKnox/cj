@@ -13,8 +13,15 @@ function createSuiteLane(id, label, patterns) {
 
       if (!Array.isArray(fileResults) || fileResults.length === 0) {
         return {
-          status: "skip",
+          status: "fail",
           summary: { reason: "suite-result-unavailable" },
+          findings: [
+            {
+              severity: "error",
+              code: "suite-result-unavailable",
+              message: "测试套件结果不可用，无法核对 lane 覆盖",
+            },
+          ],
         };
       }
 
@@ -177,8 +184,15 @@ export const analysisLane = {
 
     if (!Array.isArray(fileResults) || fileResults.length === 0) {
       return {
-        status: "skip",
+        status: "fail",
         summary: { reason: "suite-result-unavailable" },
+        findings: [
+          {
+            severity: "error",
+            code: "suite-result-unavailable",
+            message: "测试套件结果不可用，无法核对 analysis lane 覆盖",
+          },
+        ],
       };
     }
 

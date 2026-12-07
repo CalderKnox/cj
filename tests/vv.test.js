@@ -189,6 +189,7 @@ async function runWorkflow({
   stages = STAGE_ORDER,
   cwd = process.cwd(),
   environment = ENVIRONMENT,
+  updateBaseline = false,
 } = {}) {
   const dir = makeTempDir();
   const corpusHash = hashCorpus(cases);
@@ -221,7 +222,7 @@ async function runWorkflow({
     environment,
     manifest,
     writer,
-    options: { now: () => NOW },
+    options: { now: () => NOW, updateBaseline },
   });
 
   const results = await runStages(ctx, stages);
@@ -457,6 +458,35 @@ describe("detection stage", () => {
     );
 
     expect(missing).toHaveLength(1);
+    expect(missing[0].severity).toBe("error");
+  });
+
+  it("creates a missing baseline when updateBaseline is set", async () => {
+    const dir = makeTempDir();
+    const baselinePath = path.join(dir, "baseline.json");
+
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        detect: {
+          baseline: {
+            enabled: true,
+            path: baselinePath,
+            failOnDrift: false,
+          },
+        },
+      }),
+      updateBaseline: true,
+      stages: ["detect"],
+    });
+
+    expect(fs.existsSync(baselinePath)).toBe(true);
+
+    const missing = results.detect.findings.filter(
+      (entry) => entry.code === "baseline-missing"
+    );
+
+    expect(missing).toHaveLength(1);
+    expect(missing[0].severity).toBe("info");
   });
 
   it("fails on a corrupt baseline document", async () => {
@@ -659,9 +689,9 @@ describe("evaluation stage", () => {
     ).toBe("fail");
   });
 
-  it("marks semantic thresholds as skipped without verify evidence", async () => {
+  it("fails skipped thresholds in strict mode", async () => {
     const { results } = await runWorkflow({ stages: ["evaluate"] });
-    expect(results.evaluate.status).toBe("pass");
+    expect(results.evaluate.status).toBe("fail");
     expect(
       results.evaluate.thresholds.find(
         (entry) => entry.id === "minSemanticPassRate"

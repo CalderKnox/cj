@@ -196,8 +196,11 @@ export async function runEvaluate(ctx) {
     }
   }
 
+  const strictSkip =
+    Boolean(ctx.config?.strict) && thresholdSummary.skipped > 0;
+
   return {
-    status: thresholdSummary.failed > 0 ? "fail" : "pass",
+    status: thresholdSummary.failed > 0 || strictSkip ? "fail" : "pass",
     metrics,
     thresholds: checks,
     summary: {
@@ -343,9 +346,10 @@ function aggregateResidue(features) {
     before,
     after,
     reduction: before - after,
-    // 没有任何残留特征时视为 100% 消除，而不是“无数据”。
+    // 语料里没有残留特征时该指标没有观测对象；返回 null 让 strict 模式
+    // 把它当作不可用门禁，而不是用 1 冒充“100% 消除”。
     reductionRate:
-      before > 0 ? roundRatio(Math.max(0, (before - after) / before)) : 1,
+      before > 0 ? roundRatio(Math.max(0, (before - after) / before)) : null,
   };
 }
 

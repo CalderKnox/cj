@@ -42,7 +42,9 @@ export async function runDetect(ctx) {
         makeFinding({
           caseId: "*",
           code: "baseline-missing",
-          severity: "info",
+          // --update-baseline 的目的就是创建缺失的基线；此时不能把自己
+          // 要写的文件当成错误，否则首次生成永远不会落盘。
+          severity: ctx.updateBaseline ? "info" : "error",
           message: `No baseline file at ${config.baseline.path}; drift detection is inactive`,
         })
       );

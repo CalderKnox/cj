@@ -65,9 +65,19 @@ export const staticAnalysisLane = {
       }
     }
 
+    if (checked === 0) {
+      findings.push({
+        severity: "error",
+        code: "no-cases-checked",
+        message: "静态分析验证没有检查任何用例",
+      });
+    }
+
     return {
       status:
-        newFreeReferences > 0 || newTopLevelBindings > 0 ? "fail" : "pass",
+        checked === 0 || newFreeReferences > 0 || newTopLevelBindings > 0
+          ? "fail"
+          : "pass",
       summary: {
         checked,
         newFreeReferences,
