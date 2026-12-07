@@ -408,3 +408,66 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     expect(measured.truncated).toBe(true);
   });
 });
+
+describe("restore fingerprint: fail-closed observation", () => {
+  it("marks an engine-refused oversized source as truncated, not equivalent", async () => {
+    const left = `var x = 1;${" ".repeat(200)}`;
+    const right = `var x = 2;${" ".repeat(200)}`;
+
+    const report = await verifyEquivalence(left, right, {
+      replays: 1,
+      limits: { maxSourceLength: 50 },
+    });
+
+    expect(report.status).toBe("inconclusive");
+    expect(report.original.truncated || report.restored.truncated).toBe(true);
+  });
+
+  it("removes the snapshot bootstrap hook from the guest global object", async () => {
+    const runtime = await createClosedRuntime();
+
+    try {
+      const result = runtime.evaluate(
+        'Object.getOwnPropertyNames(globalThis).filter(function (name) { return name.indexOf("__cj") === 0; })'
+      );
+
+      expect(result.value).toEqual([]);
+      expect(runtime.snapshotCaptured).toBe(true);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("normalizes timer wrapper source and arity", async () => {
+    const runtime = await createClosedRuntime();
+
+    try {
+      const source = runtime.evaluate("setTimeout.toString()").value;
+      const length = runtime.evaluate("setTimeout.length").value;
+
+      expect(source).toBe("function setTimeout() { [native code] }");
+      expect(length).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("parses local date strings with the configured offset, not the host TZ", async () => {
+    const runtime = await createClosedRuntime();
+
+    try {
+      const offset = runtime.evaluate("new Date(0).getTimezoneOffset()").value;
+      const parsed = runtime.evaluate(
+        'Date.parse("Nov 14, 2023 12:00:00")'
+      ).value;
+      const constructed = runtime.evaluate(
+        'new Date("Nov 14, 2023 12:00:00").getTime()'
+      ).value;
+
+      expect(parsed).toBe(Date.UTC(2023, 10, 14, 12, 0, 0) + offset * 60_000);
+      expect(constructed).toBe(parsed);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});

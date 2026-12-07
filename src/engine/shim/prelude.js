@@ -30,6 +30,7 @@ var __cj_helpers = (function () {
   var getOwnPropertyNames = Object.getOwnPropertyNames;
   var defineProperty = Object.defineProperty;
   var arrayIsArray = Array.isArray;
+  var arraySlice = Array.prototype.slice;
   var numberIsFinite = Number.isFinite;
 
   /* ── native 伪装 ─────────────────────────────────────────────── */
@@ -58,6 +59,8 @@ var __cj_helpers = (function () {
   var QUICKJS_NATIVE_SOURCE =
     /^function(?: [^()]*)?\(\) \{\n    \[native code\]\n\}$/;
   var V8_NATIVE_SOURCE = /^function(?: [^()]*)?\(\) \{ \[native code\] \}$/;
+  var SNAPSHOT_WRAPPER_SOURCE =
+    /pendingDelayedTimers|pendingIntervals|pendingFrameCallbacks|pendingIdleCallbacks/;
 
   function nativeName(fn) {
     var name = "";
@@ -83,7 +86,10 @@ var __cj_helpers = (function () {
     if (
       nativeSet.has(fn) ||
       QUICKJS_NATIVE_SOURCE.test(source) ||
-      V8_NATIVE_SOURCE.test(source)
+      V8_NATIVE_SOURCE.test(source) ||
+      // closed runtime 的定时器计数包装：源码里包含 pending* 计数器，
+      // 不能让 guest 通过 toString 看到快照实现细节。
+      SNAPSHOT_WRAPPER_SOURCE.test(source)
     ) {
       return "function " + nativeName(fn) + "() { [native code] }";
     }
@@ -1096,7 +1102,9 @@ ${DATE_SHIM_SOURCE}
   }
 
   function drainLogs() {
-    var entries = logs.slice();
+    // 用引导期捕获的原始 slice：guest 改写 Array.prototype.slice 不能
+    // 让日志在结算时被静默清空。
+    var entries = arraySlice.call(logs);
     logs.length = 0;
     var dropped = droppedLogs;
     droppedLogs = 0;

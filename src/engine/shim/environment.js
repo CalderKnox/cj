@@ -9,7 +9,7 @@ import {
 } from "./prelude.js";
 
 /** 环境源码版本；任何影响 guest 可见语义的改动都应递增。 */
-export const ENVIRONMENT_VERSION = 2;
+export const ENVIRONMENT_VERSION = 3;
 
 const LINE_SEPARATOR = String.fromCharCode(0x20_28);
 const PARAGRAPH_SEPARATOR = String.fromCharCode(0x20_29);
