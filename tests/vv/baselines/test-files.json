@@ -43,6 +43,7 @@
     "tests/engine/formal.test.js": 6,
     "tests/engine/probes.test.js": 6,
     "tests/engine/property.test.js": 5,
+    "tests/engine/stealth.test.js": 8,
     "tests/expression.test.js": 53,
     "tests/hybrid-fold.test.js": 26,
     "tests/inline.test.js": 51,

@@ -95,4 +95,65 @@ export const isolationProbes = [
       return value === "blocked" || value === "undefined";
     },
   },
+  {
+    id: "isolation.engine-globals",
+    category: "isolation",
+    description: "解释器专有全局与 V8 captureStackTrace 已清除",
+    code: "({ InternalError: typeof InternalError, SuppressedError: typeof SuppressedError, DisposableStack: typeof DisposableStack, AsyncDisposableStack: typeof AsyncDisposableStack, Float16Array: typeof Float16Array, Iterator: typeof Iterator, SharedArrayBuffer: typeof SharedArrayBuffer, Atomics: typeof Atomics, Intl: typeof Intl, WebAssembly: typeof WebAssembly, capture: typeof Error.captureStackTrace, prepare: typeof Error.prepareStackTrace })",
+    check(value, context) {
+      // Firefox 保留 InternalError；其他 profile 必须清除该解释器全局。
+      const isFirefox =
+        String(context.config.profile || "").indexOf("firefox") === 0;
+      const clean =
+        value.InternalError === (isFirefox ? "function" : "undefined") &&
+        value.SuppressedError === "undefined" &&
+        value.DisposableStack === "undefined" &&
+        value.AsyncDisposableStack === "undefined" &&
+        value.Float16Array === "undefined" &&
+        value.Iterator === "undefined" &&
+        value.SharedArrayBuffer === "undefined" &&
+        value.Atomics === "undefined" &&
+        value.Intl === "object" &&
+        value.WebAssembly === "object" &&
+        value.capture === "undefined";
+
+      if (!clean) {
+        return false;
+      }
+
+      // vm 为过滤宿主栈帧仍需要 prepareStackTrace；quickjs 不应留下它。
+      return context.runtime === "quickjs"
+        ? value.prepare === "undefined"
+        : value.prepare === "function";
+    },
+  },
+  {
+    id: "isolation.native-source",
+    category: "isolation",
+    description: "内建函数字符串化与 V8 单行格式一致",
+    code: "[Function.prototype.toString.call(Object), Function.prototype.toString.call(Array.prototype.push), Function.prototype.toString.call(Math.max), (function f() {}).bind(null).toString()]",
+    check(value) {
+      return (
+        Array.isArray(value) &&
+        value.join("|") ===
+          "function Object() { [native code] }|function push() { [native code] }|function max() { [native code] }|function () { [native code] }"
+      );
+    },
+  },
+  {
+    id: "isolation.stack-v8-shape",
+    category: "isolation",
+    description: "Error.stack 采用浏览器格式且不含引擎 / 宿主痕迹",
+    code: '(function probeStack() { try { throw new Error("probe"); } catch (error) { return error.stack; } })()',
+    check(value) {
+      return (
+        typeof value === "string" &&
+        value.indexOf("Error: probe\n") === 0 &&
+        / {4}at probeStack \(https:\/\/example\.com\/:1:\d+\)/.test(value) &&
+        !/bundle\.js|quickjs|cj-engine|node:|file:|\/Users\/|\/home\/|internal\//i.test(
+          value
+        )
+      );
+    },
+  },
 ];

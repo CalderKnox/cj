@@ -50,4 +50,21 @@ export const codecProbes = [
       return value.value === 1 && value.text === '{"a":1}';
     },
   },
+  {
+    id: "codec.sha256",
+    category: "codec",
+    description: "crypto.subtle.digest SHA-256 与标准向量一致",
+    steps: [
+      {
+        code: 'globalThis.__digest = null; crypto.subtle.digest("SHA-256", new TextEncoder().encode("abc")).then(function (buffer) { globalThis.__digest = Array.from(new Uint8Array(buffer)).map(function (byte) { return byte.toString(16).padStart(2, "0"); }).join(""); });',
+      },
+      { code: "__digest" },
+    ],
+    check(value) {
+      return (
+        value ===
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      );
+    },
+  },
 ];

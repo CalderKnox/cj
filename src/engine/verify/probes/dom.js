@@ -145,4 +145,46 @@ export const domProbes = [
       return value.tag === "[object Promise]" && value.then === "function";
     },
   },
+  {
+    id: "dom.element-classes",
+    category: "dom",
+    description: "createElement 返回对应 HTML*Element 原型与标签",
+    code: "(function () { var div = document.createElement('div'); var canvas = document.createElement('canvas'); var context = canvas.getContext('2d'); var gl = canvas.getContext('webgl'); return { divTag: Object.prototype.toString.call(div), divClass: div instanceof HTMLDivElement, htmlClass: div instanceof HTMLElement, nodeClass: div instanceof Node, elementClass: div instanceof Element, canvasTag: Object.prototype.toString.call(canvas), contextTag: Object.prototype.toString.call(context), contextClass: context instanceof CanvasRenderingContext2D, glTag: Object.prototype.toString.call(gl), glClass: gl instanceof WebGLRenderingContext, listTag: Object.prototype.toString.call(document.querySelectorAll('div')), listClass: document.querySelectorAll('div') instanceof NodeList, styleTag: Object.prototype.toString.call(div.style), classTag: Object.prototype.toString.call(div.classList), datasetTag: Object.prototype.toString.call(div.dataset) }; })()",
+    check(value) {
+      return (
+        value.divTag === "[object HTMLDivElement]" &&
+        value.divClass === true &&
+        value.htmlClass === true &&
+        value.nodeClass === true &&
+        value.elementClass === true &&
+        value.canvasTag === "[object HTMLCanvasElement]" &&
+        value.contextTag === "[object CanvasRenderingContext2D]" &&
+        value.contextClass === true &&
+        value.glTag === "[object WebGLRenderingContext]" &&
+        value.glClass === true &&
+        value.listTag === "[object NodeList]" &&
+        value.listClass === true &&
+        value.styleTag === "[object CSSStyleDeclaration]" &&
+        value.classTag === "[object DOMTokenList]" &&
+        value.datasetTag === "[object DOMStringMap]"
+      );
+    },
+  },
+  {
+    id: "dom.canvas-surface",
+    category: "dom",
+    description: "Canvas 2D 度量与像素数据形状",
+    code: "(function () { var canvas = document.createElement('canvas'); var context = canvas.getContext('2d'); var image = context.getImageData(0, 0, 2, 2); return { width: canvas.width, height: canvas.height, metric: context.measureText('abc').width, imageTag: Object.prototype.toString.call(image), imageWidth: image.width, pixels: image.data.length, dataUrl: canvas.toDataURL().indexOf('data:image/png;base64,') === 0 }; })()",
+    check(value) {
+      return (
+        value.width === 300 &&
+        value.height === 150 &&
+        value.metric === 21 &&
+        value.imageTag === "[object ImageData]" &&
+        value.imageWidth === 2 &&
+        value.pixels === 16 &&
+        value.dataUrl === true
+      );
+    },
+  },
 ];
