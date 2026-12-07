@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { isSandboxSafeFunction } from "../src/restore/transformer/expression/decoder-safety.js";
 import { collectSandboxCandidates } from "../src/restore/transformer/expression/execute-decoder.js";
 import { transformSync } from "../src/utils/babel.js";
+import { collectGlobalMemberWrites } from "../src/utils/globals-dynamic-code.js";
 import {
   collectGlobalTaint,
   dynamicScopeReason,
@@ -174,6 +175,47 @@ describe("decoder sandbox prototype taint", () => {
     `;
 
     expect(countCandidates(code)).toBeGreaterThan(0);
+  });
+});
+
+describe("prototype write evidence", () => {
+  it("treats getPrototypeOf of ordinary values as a prototype target", () => {
+    for (const code of [
+      `var key = "toJSON"; Object.getPrototypeOf({})[key] = function () {};`,
+      `var key = "toJSON"; Reflect.getPrototypeOf([])[key] = function () {};`,
+      `var p = Object.getPrototypeOf({}); p.toJSON = function () {};`,
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(
+        taint.prototypeTainted.has("*") || taint.prototypeTainted.has("toJSON")
+      ).toBe(true);
+    }
+  });
+
+  it("records __defineGetter__ and __defineSetter__ keys as member writes", () => {
+    const staticKey = collectGlobalMemberWrites(
+      programPathOf(
+        `Object.getPrototypeOf({}).__defineGetter__("toJSON", function () {});`
+      )
+    );
+
+    expect(staticKey.has("toJSON")).toBe(true);
+
+    const dynamicKey = collectGlobalMemberWrites(
+      programPathOf(
+        `const key = "toJSON"; Object.getPrototypeOf({}).__defineSetter__(key, function () {});`
+      )
+    );
+
+    expect(dynamicKey.has("*")).toBe(true);
+
+    const globalKey = collectGlobalMemberWrites(
+      programPathOf(`globalThis.P.__defineGetter__("m", function () {});`)
+    );
+
+    expect(globalKey.has("P")).toBe(true);
+    expect(globalKey.has("m")).toBe(true);
   });
 });
 

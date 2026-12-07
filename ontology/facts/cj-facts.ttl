@@ -521,12 +521,12 @@ cj:deobfuscateComponent a cj:Component ;
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "utils/globals.js"@en ;
-    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty 与 Object.getPrototypeOf 派生的原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
+    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty，且任意 Object.getPrototypeOf / Reflect.getPrototypeOf 返回值都视为原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
     cj:sourceFile "src/utils/globals.js" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
     rdfs:label "utils/globals-dynamic-code.js"@en ;
-    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 检测、原型成员名记录）与描述符可观测性判定，供 globals.js 与 reduction-observability.js 复用。"@zh ;
+    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 检测、__defineGetter__ / __defineSetter__ 键记录、原型成员名记录）与描述符可观测性判定，供 globals.js 与 reduction-observability.js 复用。"@zh ;
     cj:sourceFile "src/utils/globals-dynamic-code.js" .
 
 cj:outputLintComponent a cj:Component ;

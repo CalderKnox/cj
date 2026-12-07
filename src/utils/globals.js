@@ -787,20 +787,11 @@ function isPrototypeValue(node, scope, context, seen = new Set()) {
     return isPrototypeValue(node.expressions.at(-1), scope, context, seen);
   }
 
-  // Object.getPrototypeOf / Reflect.getPrototypeOf(<prototype-like | string>)
-  // 在运行时派生原型对象；字符串原始值的原型就是 String.prototype。
+  // Object.getPrototypeOf / Reflect.getPrototypeOf(...) 总是返回某个原型对象：
+  // 任意值的原型都可能是内建或用户原型，通过它写入会影响所有继承者。参数
+  // 本身是否是原型不影响结论，因此这里保守地整体视为原型值。
   if (isGetPrototypeOfCall(node, scope, context)) {
-    if (node.arguments.length !== 1) {
-      return false;
-    }
-
-    const argument = node.arguments[0];
-
-    return (
-      isPrototypeValue(argument, scope, context, seen) ||
-      t.isStringLiteral(argument) ||
-      t.isTemplateLiteral(argument)
-    );
+    return true;
   }
 
   // 本地零参数函数只返回一个原型表达式（`function get() { return String.prototype; }`）。

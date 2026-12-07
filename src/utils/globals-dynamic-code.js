@@ -143,6 +143,15 @@ export function collectGlobalMemberWrites(programPath) {
 
       const args = path.get("arguments");
 
+      // Object.prototype.__defineGetter__ / __defineSetter__(key, fn):
+      // 第一个实参是被定义 / 改写的成员键，动态键保守地记为通配。
+      if (method === "__defineGetter__" || method === "__defineSetter__") {
+        addMemberWrite(path.get("callee.object"));
+        addStatic(staticStringValue(args[0]?.node));
+
+        return;
+      }
+
       // Object.defineProperty / Reflect.defineProperty / Reflect.set:
       // 第二个实参是成员键；target 本身若是全局对象上的成员链，链上名字也
       // 可能指向顶层绑定（`Object.defineProperty(globalThis.P, "m", ...)`）。
