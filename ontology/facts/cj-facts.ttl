@@ -107,7 +107,11 @@ cj:engineModule a cj:EngineModule ;
     cj:hasComponent cj:quickjsRuntimeComponent , cj:vmRuntimeComponent ,
         cj:shimComponent , cj:verifyComponent , cj:closedRuntimeComponent ,
         cj:equivalenceComponent , cj:quickjsSandboxComponent , cj:sandboxComponent ,
-        cj:snapshotComponent , cj:describeComponent , cj:engineHashComponent ;
+        cj:snapshotComponent , cj:describeComponent , cj:engineHashComponent ,
+        cj:intlShimComponent , cj:platformShimComponent , cj:webapiShimComponent ,
+        cj:stealthShimComponent , cj:preludeDateComponent ,
+        cj:intlFormattersComponent , cj:documentCanvasComponent ,
+        cj:webapiMediaComponent ;
     cj:documentedIn cj:engineReadmeDoc , cj:engineVerificationDoc .
 
 cj:restoreModule a cj:RestoreModule ;
@@ -614,12 +618,52 @@ cj:vmRuntimeComponent a cj:RuntimeComponent ;
 
 cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
-    rdfs:comment "以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto 等。"@zh ;
+    rdfs:comment "以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层。"@zh ;
     cj:sourceFile "src/engine/shim/environment.js" .
+
+cj:intlShimComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/intl.js"@en ;
+    rdfs:comment "确定性 Intl 补环境：DateTimeFormat / NumberFormat / Collator / PluralRules / RelativeTimeFormat / ListFormat / DisplayNames / Segmenter，与配置时区一致。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/intl.js" .
+
+cj:platformShimComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/platform.js"@en ;
+    rdfs:comment "DOMException、structuredClone、AbortController、Blob/File/FormData/FileReader 与 WebAssembly 形状。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/platform.js" .
+
+cj:webapiShimComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/webapi.js"@en ;
+    rdfs:comment "Notification、RTCPeerConnection、AudioContext、MediaStream、MessageChannel、BroadcastChannel、customElements、CSS、visualViewport 的形状实现。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/webapi.js" .
+
+cj:stealthShimComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/stealth.js"@en ;
+    rdfs:comment "删除解释器专有全局（InternalError / DisposableStack / Float16Array / Iterator / 非隔离 SAB 等），按 profile 补齐 window.chrome / safari / moz* 表面。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/stealth.js" .
+
+cj:preludeDateComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/prelude-date.js"@en ;
+    rdfs:comment "Date 补环境源码片段：本地时间方法、GMT 标签与 toLocale* 共享配置时区。"@zh ;
+    cj:sourceFile "src/engine/shim/prelude-date.js" .
+
+cj:intlFormattersComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/intl-formatters.js"@en ;
+    rdfs:comment "Intl 格式化器实现：与 intl.js 的上下文 / 选项工具共享注入作用域。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/intl-formatters.js" .
+
+cj:documentCanvasComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/document-canvas.js"@en ;
+    rdfs:comment "Canvas 2D / WebGL / ImageData 形状实现，作为 document installer 的 helpers 注入。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/document-canvas.js" .
+
+cj:webapiMediaComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/webapi-media.js"@en ;
+    rdfs:comment "MediaStream / AudioContext / MediaSource 形状实现，作为 webapi installer 的 helpers 注入。"@zh ;
+    cj:sourceFile "src/engine/shim/installers/webapi-media.js" .
 
 cj:verifyComponent a cj:RuntimeComponent ;
     rdfs:label "engine/verify"@en ;
-    rdfs:comment "54 条对抗性探针 + 可哈希证据；被 Vitest 与 V&V 使用。"@zh ;
+    rdfs:comment "64 条对抗性探针 + 可哈希证据；被 Vitest 与 V&V 使用。"@zh ;
     cj:sourceFile "src/engine/verify/index.js" .
 
 cj:closedRuntimeComponent a cj:EngineRuntimeComponent ;
@@ -641,7 +685,7 @@ cj:equivalenceComponent a cj:EngineRuntimeComponent ;
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/quickjs-sandbox.js"@en ;
-    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；stats() 暴露执行证据。"@zh ;
+    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
     cj:sourceFile "src/engine/quickjs-sandbox.js" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
