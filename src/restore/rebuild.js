@@ -10,15 +10,20 @@ import {
 } from "../insights/effect-model.js";
 import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
 import { createRestoreEvidence } from "../insights/restore-evidence.js";
+import { fixpointStopReason, ROUND_BUDGETS } from "../shared/budgets.js";
 import { iterateToFixpoint } from "../shared/fixpoint.js";
 import { transformSync } from "../utils/babel.js";
 import { buildPlugins } from "../utils/deobfuscate.js";
+import {
+  beginGlobalAnalysisRound,
+  dynamicScopeReason,
+} from "../utils/globals.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
 import { buildContract, checkContract } from "./model/contract.js";
 import { createStats, snapshotStats } from "./model/stats.js";
-import { removeDeadBindings } from "./transformer/declaration/dead-bindings.js";
-import { foldDeadBranches } from "./transformer/statement/dead-branches.js";
-import { removePureStatements } from "./transformer/statement/pure-statements.js";
+import { runDeadBindings } from "./transformer/declaration/dead-bindings.js";
+import { runDeadBranches } from "./transformer/statement/dead-branches.js";
+import { runPureStatements } from "./transformer/statement/pure-statements.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -106,14 +111,16 @@ export function rebuildBundle(code, options = {}) {
     settings.forceContractFailure
   );
 
-  const idempotent = first.converged
-    ? isIdempotent(first.code, settings)
-    : false;
+  // 收敛的定义是上一轮输出 === 本轮输出；对确定性 pass 组，把该输出再
+  // 跑一轮必然得到同一字符串。因此幂等性是固定点收敛的推论，不需要再
+  // 花一整轮 25-pass 重新执行。`verify.idempotent` 与性质测试仍独立覆盖
+  // 该不变量。
+  const idempotent = first.converged;
 
   const rejection = pickRejection({
     contract,
     converged: first.converged,
-    idempotent,
+    stopReason: first.stopReason,
   });
 
   const verified = rejection === null;
@@ -142,6 +149,7 @@ export function rebuildBundle(code, options = {}) {
       sourceType: settings.sourceType,
       resolvedSourceType: inputAst.program.sourceType,
       rounds: first.rounds,
+      stopReason: first.stopReason,
       converged: first.converged,
       idempotent,
       transforms: {
@@ -241,7 +249,7 @@ function normalizeOptions(options) {
     compact: options.compact ?? false,
     comments: options.comments ?? true,
     maxPasses: options.maxPasses ?? 10,
-    maxRounds: options.maxRounds ?? 8,
+    maxRounds: options.maxRounds ?? ROUND_BUDGETS.rebuild,
     strict: options.strict ?? true,
     transforms,
     analysis: normalizeAnalysisOption(options.analysis),
@@ -402,19 +410,56 @@ function tryParse(code, settings) {
 }
 
 function transformOptions(settings, stats) {
+  beginGlobalAnalysisRound();
+
   const plugins = [...buildPlugins({ maxPasses: settings.maxPasses })];
 
-  if (settings.transforms.pureStatements) {
-    plugins.push(removePureStatements(stats));
+  // protectDirectives 必须最后执行。rebuild 的结构删除 pass 会移除语句、
+  // 可能把相邻字符串提升到 directive prologue 位置，因此它们必须排在
+  // 保护 pass 之前；这里把保护 pass 摘出再放回，并机器校验 buildPlugins
+  // 仍然以它结尾。
+  const protect = plugins.pop();
+
+  if (protect?.name !== "protect-parenthesized-prologue-strings") {
+    throw new Error(
+      "buildPlugins() must end with protectDirectives() so rebuild can append structural passes"
+    );
   }
 
-  if (settings.transforms.deadBranches) {
-    plugins.push(foldDeadBranches(stats));
+  const structural = settings.transforms;
+
+  if (
+    structural.pureStatements ||
+    structural.deadBranches ||
+    structural.deadBindings
+  ) {
+    // 三类结构删除共用一个 Program.exit：动态作用域只扫描一次，三个
+    // visitor 顺序执行，保持 pure → branches → bindings 的既有顺序。
+    plugins.push({
+      name: "rebuild-structural-deletions",
+      visitor: {
+        Program: {
+          exit(programPath) {
+            const dynamic = dynamicScopeReason(programPath);
+
+            if (structural.pureStatements) {
+              runPureStatements(programPath, stats, dynamic);
+            }
+
+            if (structural.deadBranches) {
+              runDeadBranches(programPath, stats, dynamic);
+            }
+
+            if (structural.deadBindings) {
+              runDeadBindings(programPath, stats, dynamic);
+            }
+          },
+        },
+      },
+    });
   }
 
-  if (settings.transforms.deadBindings) {
-    plugins.push(removeDeadBindings(stats));
-  }
+  plugins.push(protect);
 
   return {
     filename: settings.filename,
@@ -453,18 +498,12 @@ function runToFixpoint(code, settings, stats) {
     code: result.value,
     converged: result.converged,
     rounds: result.rounds,
+    stopReason: fixpointStopReason(result),
     ...(result.cycle ? { cycle: true } : {}),
   };
 }
 
-/** 输出本身是否已经是整组 pass 的固定点。 */
-function isIdempotent(code, settings) {
-  const result = transformSync(code, transformOptions(settings, createStats()));
-
-  return Boolean(result && result.code === code);
-}
-
-function pickRejection({ contract, converged, idempotent }) {
+function pickRejection({ contract, converged, stopReason }) {
   if (!contract.ok) {
     return {
       code: "contract-violation",
@@ -478,14 +517,7 @@ function pickRejection({ contract, converged, idempotent }) {
       code: "not-converged",
       check: "convergence",
       message: "整组 pass 在 maxRounds 内未达到固定点",
-    };
-  }
-
-  if (!idempotent) {
-    return {
-      code: "not-idempotent",
-      check: "idempotent",
-      message: "对输出再次重建会继续改变代码",
+      detail: { stopReason },
     };
   }
 

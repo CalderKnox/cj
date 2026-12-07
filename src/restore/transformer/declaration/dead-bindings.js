@@ -24,120 +24,129 @@ import { removeStatementOrEmpty } from "../statement/statement.js";
  *
  * 直接 `eval` / `with` 存在时整体拒绝，因为运行时可以按名字访问绑定。
  */
+export function runDeadBindings(
+  programPath,
+  stats,
+  dynamic = dynamicScopeReason(programPath)
+) {
+  if (dynamic) {
+    refuse(stats, dynamic, "meta", "动态作用域使绑定可达性不可判定");
+
+    return;
+  }
+
+  programPath.scope.crawl();
+
+  const scopes = new Set([programPath.scope]);
+  programPath.traverse({
+    Scopable(path) {
+      scopes.add(path.scope);
+    },
+  });
+
+  const functions = [];
+  const variables = new Map();
+
+  for (const scope of scopes) {
+    if (scope.path.isProgram()) {
+      refuse(
+        stats,
+        "program-scope",
+        "bind",
+        "顶层绑定可能创建全局属性 / 模块导出"
+      );
+      continue;
+    }
+
+    for (const binding of Object.values(scope.bindings)) {
+      collectCandidate(binding, stats, functions, variables);
+    }
+  }
+
+  const removed = new Set();
+
+  functions.sort(
+    (left, right) => left.getAncestry().length - right.getAncestry().length
+  );
+
+  for (const path of functions) {
+    if (!isAlive(path)) {
+      continue;
+    }
+
+    if (path.findParent((parent) => removed.has(parent))) {
+      continue;
+    }
+
+    // 删除函数声明后，紧随其后的字符串语句可能被提升为 directive。
+    if (removalPromotesDirective(path)) {
+      refuse(
+        stats,
+        "directive-promotion",
+        "control",
+        "删除函数声明会把后续字符串提升为 directive"
+      );
+      continue;
+    }
+
+    path.remove();
+    removed.add(path);
+    stats.deadBindingRemoval++;
+  }
+
+  for (const [declarationPath, declarators] of variables) {
+    if (!isAlive(declarationPath)) {
+      continue;
+    }
+
+    if (declarationPath.findParent((parent) => removed.has(parent))) {
+      continue;
+    }
+
+    const allDead =
+      declarators.length === declarationPath.node.declarations.length;
+
+    if (allDead) {
+      // 删除整条声明后，紧随其后的字符串语句可能被提升为 directive。
+      if (removalPromotesDirective(declarationPath)) {
+        refuse(
+          stats,
+          "directive-promotion",
+          "control",
+          "删除声明会把后续字符串提升为 directive"
+        );
+        continue;
+      }
+
+      removeStatementOrEmpty(declarationPath);
+      removed.add(declarationPath);
+      stats.deadBindingRemoval += declarators.length;
+      continue;
+    }
+
+    for (const declaratorPath of declarators) {
+      if (!isAlive(declaratorPath)) {
+        continue;
+      }
+
+      declaratorPath.remove();
+      removed.add(declaratorPath);
+      stats.deadBindingRemoval++;
+    }
+  }
+}
+
+/**
+ * 结构删除 pass 的独立包装；重建流水线使用合并后的单一 pass，这里保留
+ * 以便单独测试。
+ */
 export function removeDeadBindings(stats) {
   return {
     name: "rebuild-dead-bindings",
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeReason(programPath);
-
-          if (dynamic) {
-            refuse(stats, dynamic, "meta", "动态作用域使绑定可达性不可判定");
-
-            return;
-          }
-
-          programPath.scope.crawl();
-
-          const scopes = new Set([programPath.scope]);
-          programPath.traverse({
-            Scopable(path) {
-              scopes.add(path.scope);
-            },
-          });
-
-          const functions = [];
-          const variables = new Map();
-
-          for (const scope of scopes) {
-            if (scope.path.isProgram()) {
-              refuse(
-                stats,
-                "program-scope",
-                "bind",
-                "顶层绑定可能创建全局属性 / 模块导出"
-              );
-              continue;
-            }
-
-            for (const binding of Object.values(scope.bindings)) {
-              collectCandidate(binding, stats, functions, variables);
-            }
-          }
-
-          const removed = new Set();
-
-          functions.sort(
-            (left, right) =>
-              left.getAncestry().length - right.getAncestry().length
-          );
-
-          for (const path of functions) {
-            if (!isAlive(path)) {
-              continue;
-            }
-
-            if (path.findParent((parent) => removed.has(parent))) {
-              continue;
-            }
-
-            // 删除函数声明后，紧随其后的字符串语句可能被提升为 directive。
-            if (removalPromotesDirective(path)) {
-              refuse(
-                stats,
-                "directive-promotion",
-                "control",
-                "删除函数声明会把后续字符串提升为 directive"
-              );
-              continue;
-            }
-
-            path.remove();
-            removed.add(path);
-            stats.deadBindingRemoval++;
-          }
-
-          for (const [declarationPath, declarators] of variables) {
-            if (!isAlive(declarationPath)) {
-              continue;
-            }
-
-            if (declarationPath.findParent((parent) => removed.has(parent))) {
-              continue;
-            }
-
-            const allDead =
-              declarators.length === declarationPath.node.declarations.length;
-
-            if (allDead) {
-              // 删除整条声明后，紧随其后的字符串语句可能被提升为 directive。
-              if (removalPromotesDirective(declarationPath)) {
-                refuse(
-                  stats,
-                  "directive-promotion",
-                  "control",
-                  "删除声明会把后续字符串提升为 directive"
-                );
-                continue;
-              }
-
-              removeStatementOrEmpty(declarationPath);
-              removed.add(declarationPath);
-              stats.deadBindingRemoval += declarators.length;
-              continue;
-            }
-
-            for (const declaratorPath of declarators) {
-              if (!isAlive(declaratorPath)) {
-                continue;
-              }
-
-              declaratorPath.remove();
-              removed.add(declaratorPath);
-              stats.deadBindingRemoval++;
-            }
-          }
+          runDeadBindings(programPath, stats);
         },
       },
     },

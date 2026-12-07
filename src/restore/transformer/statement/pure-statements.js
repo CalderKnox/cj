@@ -22,56 +22,60 @@ import { refuse } from "../../model/stats.js";
  * 守卫：`no-observable-effect`。表达式必须满足 `isPureExpression`；出现
  * 直接 `eval` / `with` 时整体拒绝。
  */
+export function runPureStatements(
+  programPath,
+  stats,
+  dynamic = dynamicScopeReason(programPath)
+) {
+  if (dynamic) {
+    refuse(stats, dynamic, "meta", "动态作用域使纯语句判定不可靠");
+
+    return;
+  }
+
+  const targets = [];
+
+  programPath.traverse({
+    BlockStatement(path) {
+      if (!isFunctionBodyScope(path)) {
+        return;
+      }
+
+      collectFromList(path, "body", path.node.body, targets, stats);
+    },
+    StaticBlock(path) {
+      collectFromList(path, "body", path.node.body, targets, stats);
+    },
+    SwitchCase(path) {
+      if (!isInsideFunction(path)) {
+        return;
+      }
+
+      collectFromList(path, "consequent", path.node.consequent, targets, stats);
+    },
+  });
+
+  for (const entry of targets) {
+    if (!isAlive(entry.path)) {
+      continue;
+    }
+
+    entry.path.remove();
+    stats.pureStatementRemoval++;
+  }
+}
+
+/**
+ * 结构删除 pass 的独立包装；重建流水线使用合并后的单一 pass，这里保留
+ * 以便单独测试。
+ */
 export function removePureStatements(stats) {
   return {
     name: "rebuild-pure-statements",
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeReason(programPath);
-
-          if (dynamic) {
-            refuse(stats, dynamic, "meta", "动态作用域使纯语句判定不可靠");
-
-            return;
-          }
-
-          const targets = [];
-
-          programPath.traverse({
-            BlockStatement(path) {
-              if (!isFunctionBodyScope(path)) {
-                return;
-              }
-
-              collectFromList(path, "body", path.node.body, targets, stats);
-            },
-            StaticBlock(path) {
-              collectFromList(path, "body", path.node.body, targets, stats);
-            },
-            SwitchCase(path) {
-              if (!isInsideFunction(path)) {
-                return;
-              }
-
-              collectFromList(
-                path,
-                "consequent",
-                path.node.consequent,
-                targets,
-                stats
-              );
-            },
-          });
-
-          for (const entry of targets) {
-            if (!isAlive(entry.path)) {
-              continue;
-            }
-
-            entry.path.remove();
-            stats.pureStatementRemoval++;
-          }
+          runPureStatements(programPath, stats);
         },
       },
     },

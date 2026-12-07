@@ -23,106 +23,108 @@ import { isProgramCompletionPosition } from "./completion-value.js";
  *
  * 守卫：`constant-test-no-hoisting`。
  */
+export function runDeadBranches(
+  programPath,
+  stats,
+  dynamic = dynamicScopeReason(programPath)
+) {
+  if (dynamic) {
+    refuse(stats, dynamic, "meta", "动态作用域使分支折叠不可靠");
+
+    return;
+  }
+
+  const targets = [];
+
+  programPath.traverse({
+    IfStatement(path) {
+      const test = evaluateConstant(path.node.test);
+
+      if (!test.ok) {
+        return;
+      }
+
+      const truthy = Boolean(test.value);
+      const keptPath = path.get(truthy ? "consequent" : "alternate");
+      const removedPath = path.get(truthy ? "alternate" : "consequent");
+      const kept = keptPath?.node ?? null;
+      const removed = removedPath?.node ?? null;
+
+      // IfStatement 会把空完成值的分支结果更新为 undefined（非空）。
+      // 处于脚本完成值位置时，只有能证明替换后仍产生非空完成值才折叠。
+      if (isProgramCompletionPosition(path) && !completionIsNonEmpty(kept)) {
+        refuse(
+          stats,
+          "completion-value",
+          "control",
+          "分支折叠会改变脚本完成值"
+        );
+
+        return;
+      }
+
+      if (
+        kept &&
+        (t.isFunctionDeclaration(kept) || t.isClassDeclaration(kept))
+      ) {
+        refuse(stats, "declaration-branch", "control", "被选中分支是声明语句");
+
+        return;
+      }
+
+      if (kept && startsWithDirectiveString(kept)) {
+        refuse(
+          stats,
+          "directive-branch",
+          "control",
+          "被选中分支会被提升为 directive"
+        );
+
+        return;
+      }
+
+      if (removed && !isBranchRemovable(removedPath)) {
+        refuse(
+          stats,
+          "hoisted-binding-in-branch",
+          "bind",
+          "被删除分支包含 var / function 提升绑定"
+        );
+
+        return;
+      }
+
+      targets.push({ path, kept });
+    },
+  });
+
+  for (const target of targets) {
+    if (!isAlive(target.path)) {
+      continue;
+    }
+
+    const replacement = target.kept
+      ? t.isBlockStatement(target.kept)
+        ? target.kept
+        : t.blockStatement([target.kept])
+      : t.emptyStatement();
+
+    target.path.replaceWith(replacement);
+    stats.deadBranchFold++;
+  }
+}
+
+/**
+ * 结构删除 pass 的独立包装；重建流水线使用合并后的单一 pass，这里保留
+ * 以便单独测试。
+ */
 export function foldDeadBranches(stats) {
   return {
     name: "rebuild-dead-branches",
     visitor: {
       Program: {
         exit(programPath) {
-          const dynamic = dynamicScopeReason(programPath);
-
-          if (dynamic) {
-            refuse(stats, dynamic, "meta", "动态作用域使分支折叠不可靠");
-
-            return;
-          }
-
-          const targets = [];
-
-          programPath.traverse({
-            IfStatement(path) {
-              const test = evaluateConstant(path.node.test);
-
-              if (!test.ok) {
-                return;
-              }
-
-              const truthy = Boolean(test.value);
-              const keptPath = path.get(truthy ? "consequent" : "alternate");
-              const removedPath = path.get(truthy ? "alternate" : "consequent");
-              const kept = keptPath?.node ?? null;
-              const removed = removedPath?.node ?? null;
-
-              // IfStatement 会把空完成值的分支结果更新为 undefined（非空）。
-              // 处于脚本完成值位置时，只有能证明替换后仍产生非空完成值才折叠。
-              if (
-                isProgramCompletionPosition(path) &&
-                !completionIsNonEmpty(kept)
-              ) {
-                refuse(
-                  stats,
-                  "completion-value",
-                  "control",
-                  "分支折叠会改变脚本完成值"
-                );
-
-                return;
-              }
-
-              if (
-                kept &&
-                (t.isFunctionDeclaration(kept) || t.isClassDeclaration(kept))
-              ) {
-                refuse(
-                  stats,
-                  "declaration-branch",
-                  "control",
-                  "被选中分支是声明语句"
-                );
-
-                return;
-              }
-
-              if (kept && startsWithDirectiveString(kept)) {
-                refuse(
-                  stats,
-                  "directive-branch",
-                  "control",
-                  "被选中分支会被提升为 directive"
-                );
-
-                return;
-              }
-
-              if (removed && !isBranchRemovable(removedPath)) {
-                refuse(
-                  stats,
-                  "hoisted-binding-in-branch",
-                  "bind",
-                  "被删除分支包含 var / function 提升绑定"
-                );
-
-                return;
-              }
-
-              targets.push({ path, kept });
-            },
-          });
-
-          for (const target of targets) {
-            if (!isAlive(target.path)) {
-              continue;
-            }
-
-            const replacement = target.kept
-              ? t.isBlockStatement(target.kept)
-                ? target.kept
-                : t.blockStatement([target.kept])
-              : t.emptyStatement();
-
-            target.path.replaceWith(replacement);
-            stats.deadBranchFold++;
-          }
+          runDeadBranches(programPath, stats);
         },
       },
     },
