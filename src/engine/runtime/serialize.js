@@ -275,9 +275,35 @@ function decodeSet(node) {
   return new Set(items.map(decodeValue));
 }
 
+/**
+ * 允许还原的 TypedArray 名称。
+ *
+ * `node.ctor` 由 guest 序列化器写入（`value.constructor.name`），完全受
+ * 不可信代码控制；绝不能把它当作 `globalThis[...]` 的键，否则 guest 可以
+ * 让宿主实例化任意全局构造器（例如 BroadcastChannel，会让进程挂住）。
+ */
+const TYPED_ARRAY_NAMES = new Set([
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+]);
+
 function decodeTyped(node) {
   const ctor = String(node.ctor ?? "Uint8Array");
   const items = Array.isArray(node.items) ? node.items.map(Number) : [];
+
+  if (!TYPED_ARRAY_NAMES.has(ctor)) {
+    return { $type: "typed", ctor, items };
+  }
+
   const Constructor = globalThis[ctor];
 
   if (typeof Constructor !== "function") {

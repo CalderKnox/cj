@@ -122,3 +122,29 @@ describe("adversarial execution bounds", () => {
     }
   });
 });
+
+describe("guest -> host serialization allowlist", () => {
+  it("does not instantiate a host global from a guest-controlled typed-array name", async () => {
+    const sandbox = await createSandbox({ runtime: "quickjs" });
+
+    try {
+      const result = sandbox.evaluate(`
+        (function () {
+          class X extends Uint8Array {}
+          Object.defineProperty(X, "name", { value: "BroadcastChannel" });
+          return new X([1]);
+        })()
+      `);
+
+      expect(result.ok).toBe(true);
+      expect(result.value).toEqual({
+        $type: "typed",
+        ctor: "BroadcastChannel",
+        items: [1],
+      });
+      expect(result.value).not.toBeInstanceOf(Uint8Array);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+});
