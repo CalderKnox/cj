@@ -1,4 +1,4 @@
-import { sha256, verifyEquivalence } from "../engine/index.js";
+import { DEFAULT_LIMITS, sha256, verifyEquivalence } from "../engine/index.js";
 import { investigate } from "../insights/insight.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
 import { rebuildBundle } from "./rebuild.js";
@@ -188,6 +188,7 @@ export async function restoreProgram(code, options = {}) {
       equivalence,
       ...(reduceRequested ? { reduction } : {}),
       ...dynamicEvidence,
+      ...(rebuild.audit.insight ? { insight: rebuild.audit.insight } : {}),
       rebuild: rebuild.audit,
       guarantees: buildGuarantees({
         status,
@@ -455,23 +456,28 @@ function equivalenceOptions(options, original, candidate, adaptive) {
     limits: options.limits,
   };
 
-  if (!adaptive) {
-    return base;
-  }
-
+  // 源码上限必须覆盖实际比较的源文本：否则封闭运行时会在“source too
+  // large”处拒绝执行，而一个从未执行的观测不能被当作等价证据。这里与
+  // cleanSandboxBundle / verified-reduction 的放大策略保持一致。
   const maxSource = Math.max(original.length, candidate.length) + 8_192;
+  const limits = {
+    ...options.limits,
+    maxSourceLength: Math.max(
+      options.limits?.maxSourceLength ?? DEFAULT_LIMITS.maxSourceLength,
+      maxSource
+    ),
+  };
+
+  if (!adaptive) {
+    return { ...base, limits };
+  }
 
   return {
     ...base,
     limits: {
-      ...options.limits,
+      ...limits,
       timeoutMs: options.limits?.timeoutMs ?? 5_000,
       maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
-      maxSourceLength: Math.max(
-        options.limits?.maxSourceLength ?? 0,
-        maxSource,
-        50_000
-      ),
       maxReplaySourceLength: Math.max(
         options.limits?.maxReplaySourceLength ?? 0,
         maxSource,

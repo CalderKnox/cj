@@ -14,6 +14,10 @@ describe("restore: real bundle", () => {
     const result = await restoreProgram(source, {
       filename: "target.js",
       replays: 1,
+      // 库默认的虚拟定时器窗口是 1s；这个真实 SDK 会调度长延迟定时器，
+      // 窗口外仍有 pending 时等价性必须判为 truncated/inconclusive（fail
+      // closed）。这里采用 CLI 的 10 分钟窗口来观测完整行为。
+      limits: { maxTimerHorizonMs: 600_000 },
     });
 
     expect(result.audit.status).toBe("verified");
