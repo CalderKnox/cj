@@ -78,7 +78,7 @@ createSandbox(options)
 | 字符串代码生成 | 允许（与浏览器一致） | 默认禁止（`codeGeneration.strings=false`） |
 | 内存上限 | 支持 | 不支持 |
 | 栈上限 | 支持 | 不支持 |
-| 执行超时 | 中断处理器 | `runInContext({ timeout })` |
+| 执行预算 | 确定性中断 tick（不读取墙钟） | `runInContext({ timeout })`（墙钟，仅用于弱隔离场景） |
 | 确定性虚拟时钟 | 支持 | 支持 |
 
 `vm` 的定位是「可信度较高、需要 V8 语义/速度」的分析场景。默认配置通过 `codeGeneration.strings=false`、把 `globalThis.constructor` 固定到 guest `Window`、以及 `Error.prepareStackTrace` 栈清洗来关闭已知逃逸路径；但这只是

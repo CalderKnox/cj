@@ -68,7 +68,7 @@
 
 ### PO-5 资源边界
 
-- 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。
+- 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。解码沙箱把 `timeoutMs` 换算为固定的 QuickJS 中断 tick 预算（`INTERRUPT_TICKS_PER_MS`），中断判定不读取墙钟，因此同一源码在不同机器 / 负载下得到同一结果。
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内。

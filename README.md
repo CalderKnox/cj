@@ -10,7 +10,7 @@
 
 > 文档分工：本文件是**用户手册，也是命令与目录结构的唯一出处**，拥有产品能力、CLI 用法、
 > 开发命令、目录结构、各 pass 的安全边界与已知限制。代理 / 开发者工作流、架构分层、
-> 不变量与 V&V 操作说明见 [AGENTS.md](AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](ontology/README.md)。
+> 不变量与 V&V 操作说明见 [AGENTS.md](https://github.com/CalderKnox/cj/blob/main/AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](https://github.com/CalderKnox/cj/blob/main/ontology/README.md)。
 
 ## 使用
 
@@ -77,10 +77,10 @@ node src/cli.js --help
 | `--compact` | 紧凑输出 |
 | `--decode-strings` | 启用启发式 Base64 / URL / HTML Entity 解码 |
 | `--sandbox` | 启用 QuickJS 沙箱执行解码调用 |
-| `--sandbox-timeout <ms>` | 单次沙箱执行超时（默认 1000） |
+| `--sandbox-timeout <ms>` | 单次沙箱执行预算；按确定性中断 tick 换算（默认 1000ms），不读取墙钟 |
 | `--timer-horizon <ms>` | 封闭运行时虚拟定时器排空窗口；仅作用于 `--restore` / `--clean`（默认 600000） |
 | `--max-passes <n>` | 声明合并迭代上限（默认 10） |
-| `--max-rounds <n>` | 整组 pass 迭代上限（默认 4 / 重建、还原、清洁 8） |
+| `--max-rounds <n>` | 整组 pass 迭代上限（默认 4；`--rebuild` / `--restore` / `--clean` 为 8） |
 | `--rebuild` | 无副作用彻底重建；失败时 fail-closed |
 | `--restore` | 重建 + 封闭运行时等价验证；失败即回退 |
 | `--clean` | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2 |
@@ -97,7 +97,7 @@ node src/cli.js --help
 | `--reduce-candidates <n>` | 单次最多尝试的 reduction 候选数（默认 48） |
 | `--reduce-rounds <n>` | 最多 reduction 轮次（默认 8） |
 | `--audit <file>` | 写出重建 / 还原 / clean 审计 manifest |
-| `--no-strict` | 保留未通过验证的结果（仅审计用途） |
+| `--no-strict` | 保留未通过验证的结果（仅审计用途；`--clean` 强制 strict，忽略此选项） |
 | `-v, --version` | 输出版本号 |
 | `-h, --help` | 输出 CLI 帮助 |
 
@@ -250,7 +250,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选与原始输入在闭环境重放等价后才接受 | 关（`--reduce`，仅 `--restore` / `--clean`） |
 
 **流水线顺序**固定为：表达式 / 字面量归一化 → 右值折叠与已知解码 → 查表、
-内建与投影 → 语法糖 → 函数内联 → 表达式语句转 `if` →（可选）字符串解码 → 常量表还原 → dispatcher 还原 →（可选）沙箱解码与封闭表达式动态求值 → 局部常量传播 →（可选）混合分析折叠 → 声明合并与单一化 → 未使用 catch 绑定删除 → 逗号提升 → 条件括号 → directive 保护（基础 pass 列表最后；rebuild 的结构删除阶段在其后追加）。前段先制造常量键，后段再做结构与声明重建。整组 pass 由共享固定点驱动迭代，终止条件为上一轮输出 === 本轮输出（振荡或 `maxRounds` 耗尽时停止；`rebuild` 会 fail-closed 回退）。
+内建与投影 → 语法糖 → 函数内联 → 表达式语句转 `if` →（可选）字符串解码 → 常量表还原 → dispatcher 还原 →（可选）沙箱解码与封闭表达式动态求值 → 局部常量传播 →（可选）混合分析折叠 → 声明 / 赋值单一化 → 声明合并 → 未使用 catch 绑定删除 → 逗号提升 → 条件括号 → directive 保护（基础 pass 列表最后；rebuild 的结构删除 pass 在其之前插入，保护仍最后）。前段先制造常量键，后段再做结构与声明重建。整组 pass 由共享固定点驱动迭代，终止条件为上一轮输出 === 本轮输出（振荡或 `maxRounds` 耗尽时停止；`rebuild` 会 fail-closed 回退）。
 
 ## 各 pass 的安全边界
 
@@ -535,7 +535,7 @@ if (cond) var x = compute();
 
 ## 声明 / 赋值 / 初始化单一化
 
-在声明合并之后，把结果规范化为“一条声明一个 declarator、一条语句一次赋值”：
+在声明合并之前，先把多 declarator / 链式赋值拆成“一条声明一个 declarator、一条语句一次赋值”，合并 pass 再把紧邻赋值折回单一 declarator 的初始化器：
 
 ```js
 var a = 1, b = 2;   → var a = 1; var b = 2;
@@ -795,7 +795,7 @@ if (audit.status !== "verified") {
 效果分类采用 MECE 口径：`none / read / bind / module / call / env / write / async / control / meta`，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with` 时关闭全部结构变换。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
 四类守卫定律；对抗矩阵按分类逐项给出“朴素实现会破坏语义”的样本。
 
-完整威胁模型、审计字段与不可证明边界见 [docs/bundle-rebuild.md](docs/bundle-rebuild.md)。
+完整威胁模型、审计字段与不可证明边界见 [docs/bundle-rebuild.md](https://github.com/CalderKnox/cj/blob/main/docs/bundle-rebuild.md)。
 
 ## 封闭运行时 + 等价还原（src/restore）
 
@@ -821,7 +821,7 @@ if (audit.status !== "verified") {
 ```
 
 审计同时包含 `runtime`（runtime / profile / seed / configHash / environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
-证明）。规格与验收标准见 [docs/restore-spec.md](docs/restore-spec.md)。
+证明）。规格与验收标准见 [docs/restore-spec.md](https://github.com/CalderKnox/cj/blob/main/docs/restore-spec.md)。
 
 ### 验证驱动激进重建（`--reduce`）
 
@@ -866,9 +866,9 @@ if (audit.status !== "verified") {
   污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计；
-- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；op registry / IR verifier 延后到 Cut 1；
-- 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](docs/cpg.md)。
-- `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](docs/insight-engine.md)。
+- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；op registry 与 IR verifier 见 `ir.js` / `ir-verify.js`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；
+- 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](https://github.com/CalderKnox/cj/blob/main/docs/cpg.md)。
+- `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](https://github.com/CalderKnox/cj/blob/main/docs/insight-engine.md)。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
 - 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.js` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
 - `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.js` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
@@ -930,7 +930,7 @@ node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
 不是 CLI 失败，报告本身仍会完整输出。
 
 `rebuildBundle(code, { analysis: true })` 会把压缩摘要写入 `audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加
-证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见 [docs/program-analysis.md](docs/program-analysis.md)。
+证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见 [docs/program-analysis.md](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)。
 
 ## 运行时引擎（src/engine）
 
@@ -961,7 +961,7 @@ pnpm vitest run tests/engine
 ```
 
 设计与威胁模型见 [src/engine/README.md](src/engine/README.md)，
-证明义务与不可证明边界见 [docs/engine-verification.md](docs/engine-verification.md)。
+证明义务与不可证明边界见 [docs/engine-verification.md](https://github.com/CalderKnox/cj/blob/main/docs/engine-verification.md)。
 
 ## 目录结构
 
@@ -1241,7 +1241,7 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
   完成值、异常、console 输出与超时；
 - `--decode-strings` 这类有意改变字符串语义的能力必须通过 `expected` 声明并校验，不能伪装成语义等价；
 - 证据写入 `.vv/reports/<run-id>/`，包含 payload / chain SHA-256，绑定 `configHash`、`corpusHash`、git 与 Node 环境；
-- 阈值与豁免见 `tests/vv/config.json`；完整阶段契约、证据格式与扩展方式见 [docs/verification-validation.md](docs/verification-validation.md)。
+- 阈值与豁免的默认值见 `tests/vv/config.js`；`tests/vv/config.json` 只记录本仓库的显式覆盖（`test.minTests`、`reconstruction.count`）。完整阶段契约、证据格式与扩展方式见 [docs/verification-validation.md](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
 
 ## 已知限制
 

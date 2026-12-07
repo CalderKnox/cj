@@ -105,6 +105,7 @@ cj:engineModule a cj:EngineModule ;
     cj:modulePath "src/engine" ;
     cj:usesRuntime cj:quickjsRuntime , cj:vmRuntime ;
     cj:hasComponent cj:quickjsRuntimeComponent , cj:vmRuntimeComponent ,
+        cj:runtimeNormalizeComponent ,
         cj:shimComponent , cj:verifyComponent , cj:closedRuntimeComponent ,
         cj:equivalenceComponent , cj:quickjsSandboxComponent , cj:sandboxComponent ,
         cj:snapshotComponent , cj:describeComponent , cj:engineHashComponent ,
@@ -132,12 +133,17 @@ cj:sharedModule a cj:Module ;
     rdfs:comment "中立的纯原语层：常量求值与固定点驱动等无副作用共享代码；可被 insights / restore / utils 导入，自身不得依赖它们。"@zh ;
     cj:sourceFile "src/shared/constant-eval.js" ;
     cj:modulePath "src/shared" ;
-    cj:hasComponent cj:fixpointComponent .
+    cj:hasComponent cj:fixpointComponent , cj:budgetsComponent .
 
 cj:fixpointComponent a cj:Component ;
     rdfs:label "shared/fixpoint.js"@en ;
     rdfs:comment "同步 / 异步固定点驱动：终止条件为上一轮状态 === 本轮状态；重复的非相邻状态判为振荡并返回上一轮状态，maxRounds 耗尽返回最后一次输出。不执行输入、不依赖 Babel / engine。"@zh ;
     cj:sourceFile "src/shared/fixpoint.js" .
+
+cj:budgetsComponent a cj:Component ;
+    rdfs:label "shared/budgets.js"@en ;
+    rdfs:comment "固定点轮次预算的单一策略：同步去混淆 4 轮；沙箱去混淆、重建 / 还原 / clean、验证驱动 reduction 各 8 轮；显式 maxRounds 优先。stopReason 统一为 converged / cycle / max-rounds。"@zh ;
+    cj:sourceFile "src/shared/budgets.js" .
 
 cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
     rdfs:comment "只读、有界、可审计的 MECE 程序分析；不执行输入、不修改 AST。"@zh ;
@@ -525,7 +531,7 @@ cj:deobfuscateComponent a cj:Component ;
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "utils/globals.js"@en ;
-    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty，且任意 Object.getPrototypeOf / Reflect.getPrototypeOf 返回值都视为原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。"@zh ;
+    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty，且任意 Object.getPrototypeOf / Reflect.getPrototypeOf 返回值都视为原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历。"@zh ;
     cj:sourceFile "src/utils/globals.js" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
@@ -545,10 +551,11 @@ cj:engineHashComponent a cj:EngineHashComponent ;
 
 cj:rebuildComponent a cj:RebuildComponent ;
     rdfs:label "restore/rebuild.js"@en ;
-    rdfs:comment "固定点重建 + 结构删除 + 契约 / 收敛 / 幂等复核；从不执行输入。"@zh ;
+    rdfs:comment "固定点重建 + 结构删除 + 契约 / 收敛复核；三类结构删除在 rebuild 中合并为一个 Program.exit（动态作用域只扫描一次）；从不执行输入。"@zh ;
     cj:sourceFile "src/restore/rebuild.js" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
-        cj:engineHashComponent , cj:utilsModule , cj:fixpointComponent ;
+        cj:engineHashComponent , cj:utilsModule , cj:fixpointComponent ,
+        cj:budgetsComponent ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:restoreComponent a cj:RestoreOrchestratorComponent ;
@@ -615,6 +622,11 @@ cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。"@zh ;
     cj:sourceFile "src/engine/runtime/vm.js" ;
     cj:limitation "vm-is-not-a-security-boundary" .
+
+cj:runtimeNormalizeComponent a cj:RuntimeComponent ;
+    rdfs:label "runtime/normalize.js"@en ;
+    rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空结果规范化；同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
+    cj:sourceFile "src/engine/runtime/normalize.js" .
 
 cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
@@ -685,7 +697,7 @@ cj:equivalenceComponent a cj:EngineRuntimeComponent ;
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/quickjs-sandbox.js"@en ;
-    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
+    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
     cj:sourceFile "src/engine/quickjs-sandbox.js" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
@@ -1267,7 +1279,7 @@ cj:effectMeta a cj:EffectCategory ;
 
 cj:quickjsRuntime a cj:RuntimeEngine ;
     rdfs:label "quickjs"@en ;
-    rdfs:comment "默认运行时：quickjs-wasi，独立 WASM 堆，支持内存 / 栈 / 超时限制。"@zh ;
+    rdfs:comment "默认运行时：quickjs-wasi，独立 WASM 堆，支持内存 / 栈限制；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟。"@zh ;
     cj:sourceFile "src/engine/runtime/quickjs.js" ;
     cj:isDefault true ;
     cj:documentedIn cj:engineReadmeDoc .
@@ -1493,7 +1505,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     rdfs:comment "六阶段 fail-closed 验证：detect → test → verify → evaluate → confirm → accept。"@zh ;
     cj:sourceFile "tests/vv/index.js" ;
     cj:strictMode true ;
-    cj:minTests 1750 ;
+    cj:minTests 2080 ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
@@ -1959,7 +1971,7 @@ cj:directiveProtectionLastInvariant a cj:Invariant ;
     rdfs:label "directive protection stays last"@en ;
     rdfs:comment "buildPlugins() 中 protectDirectives() 必须最后执行，保证 directive prologue 语义。"@zh ;
     cj:sourceFile "src/utils/deobfuscate.js" ;
-    cj:evidence "protectDirectives() is the final plugin in buildPlugins()" ;
+    cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it" ;
     cj:verifiedBy cj:testDifferentialLane ;
     cj:verifiedByStage cj:verifyStage ;
     cj:documentedIn cj:readmeDoc .
@@ -2054,9 +2066,9 @@ cj:deterministicOutputInvariant a cj:Invariant ;
 
 cj:idempotentOutputInvariant a cj:Invariant ;
     rdfs:label "idempotent output"@en ;
-    rdfs:comment "对输出再次重建不得继续改变代码；不幂等即回退。"@zh ;
+    rdfs:comment "对输出再次重建不得继续改变代码；确定性 pass 组下固定点收敛即蕴含幂等，性质测试独立断言该等式。"@zh ;
     cj:sourceFile "src/restore/rebuild.js" ;
-    cj:evidence "isIdempotent(); rejection code not-idempotent" ;
+    cj:evidence "idempotent := converged; convergence means previous === current for a deterministic pass set; tests/rebuild/property.test.js asserts rebuild(rebuild(x)) === rebuild(x)" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
 
@@ -2064,7 +2076,7 @@ cj:fixedPointInvariant a cj:Invariant ;
     rdfs:label "fixed-point convergence"@en ;
     rdfs:comment "所有流水线共享同一终止语义：上一轮输出 === 本轮输出即收敛；未相邻的重复状态判为振荡。rebuild 在振荡或 maxRounds 未收敛时 fail-closed 回退；沙箱流水线报告 stopReason 与 converged。"@zh ;
     cj:sourceFile "src/restore/rebuild.js" ;
-    cj:evidence "iterateToFixpoint() / iterateToFixpointAsync(); rebuild rejection code not-converged" ;
+    cj:evidence "iterateToFixpoint() / iterateToFixpointAsync(); fixpointStopReason() -> converged|cycle|max-rounds; rebuild rejection code not-converged" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
 

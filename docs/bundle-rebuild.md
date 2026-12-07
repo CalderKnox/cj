@@ -81,8 +81,8 @@ parse(input)
   ├─ repeat → full deobfuscation passes + structural passes
   │    until output === input (fixed point) or cycle / maxRounds
   ├─ parse(output); checkContract(input, output)
-  ├─ idempotent := oneMorePass(output) === output
-  └─ verified ⇔ contract.ok ∧ converged ∧ idempotent
+  ├─ idempotent := converged  (确定性 pass 组下，固定点 ⇒ 幂等；不再重复跑一整轮)
+  └─ verified ⇔ contract.ok ∧ converged
        ├─ true  → return output
        └─ false → return input  (fail-closed)
 ```
@@ -91,6 +91,7 @@ parse(input)
 - **共享固定点驱动**：`src/shared/fixpoint.js` 以生成后的代码字符串为状态，
   先判 `previous === current`（收敛），再判非相邻重复（振荡）；振荡返回
   重复前的状态，`maxRounds` 返回最后一次输出。`rebuild` 把非收敛映射为 `not-converged` 并 fail-closed 回退；
+- **统一预算与停止原因**：轮次预算集中在 `src/shared/budgets.js`（同步去混淆 4；沙箱 / rebuild / reduction 8），`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
 - **strict（默认）**：失败时原样返回输入；`strict: false` 才返回带 `status: "unverified"` 的输出，供人工审阅。
 
 ## 5. 形式化证明（z3）

@@ -1,12 +1,14 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **78** 次推送，`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录，引擎去特征批次的 CHANGELOG 升级为第 **79** 次推送）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **78** 次推送，`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79** 次推送为引擎去特征批次，内容见 [Unreleased]，尚未进入下表）。
 
 > 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
 
 > 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；以下新增小节汇总该批次的变更，此前引擎去特征批次的条目保持不变。提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
+>
+> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含一条 **BREAKING**（`--trace` 必须搭配 `--insight`），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
 
 ### 新增（Added）
 
@@ -24,9 +26,20 @@
 
 ### 变更（Changed）
 
+#### 可验证性与冗余收敛（2026-12-07 重新打磨）
+
+- V&V 收紧为 fail-closed：缺失检测基线由 `info` 升为 `error`；测试套件结果不可用时分类 lane 失败而不是 `skip`；`validate/static-analysis` 检查 0 个用例即失败；strict 模式下任何 `skip` 阈值使 evaluate 失败；语料无残留特征时消除率记为不可用而不是 100%。
+- `test.minTests` 由 1750 提升到 2080（实际 2093）；`tests/vv/baselines/test-files.json` 补齐 `tests/analysis/insight.test.js`、`tests/restore/insight.test.js`、`tests/restore/runtime-instrument.test.js` 的逐文件下限。
+- `tests/vv/config.json` 收敛为显式覆盖（`test.minTests`、`reconstruction.count`），不再复制 `config.js` 的全部默认值；合并后的有效配置与配置哈希保持不变。
+- rebuild 的结构删除 pass 现在排在 `protectDirectives` 之前，并由 `transformOptions()` 断言保护 pass 仍最后执行；三类结构删除（纯语句 / 死分支 / 死绑定）合并为一个 `Program.exit`，动态作用域扫描从 3 次降为 1 次；幂等性改为固定点收敛的直接推论，删除每轮重建多跑的一次 25-pass 复核，性质测试继续断言 `rebuild(rebuild(x)) === rebuild(x)`。
+- 确定性预算：解码沙箱与 QuickJS 封闭运行时把 `timeoutMs` 换算为固定中断 tick（`src/engine/runtime/limits.js#INTERRUPT_TICKS_PER_MS`），中断判定不再读取墙钟；`collectGlobalTaint()` 增加按轮次失效的整程序 memo，同一轮内 20+ 次调用共享一次遍历。
+- 固定点策略收敛到 `src/shared/budgets.js`：同步 4 轮，沙箱 / rebuild / reduction 8 轮；`stopReason` 统一为 `converged | cycle | max-rounds`，deobfuscate 返回最后状态，rebuild 映射为 `not-converged` 并回退。声明单一化改为在声明合并之前运行，避免 merge 产出的多 declarator 被 normalize 立刻拆回。
+- 两个运行时共享的定时器 / 日志排空规范化移入 `src/engine/runtime/normalize.js`；删除未引用的 `SNAPSHOT_CALL`、`isFalseyKnown`、`isSameTerm` 导出。
+- 文档同步：README 的仓库内相对链接改为 GitHub 绝对 URL（npm 包只含 `src/`）；IR 进度、`--no-strict`、`--max-rounds` 与 CHANGELOG 推送表边界按当前实现修正。
+
 #### 打包与运行时契约（2026-12-07 工程审计）
 
-- `package.json` 新增 `dependencies`（Babel 运行时 5 个包 + `quickjs-wasi` + `oxlint`）与 `files` 白名单，发布 tarball 从 487 个文件收敛到 `src/` + 根 README + LICENSE + package.json（连同 src 内的模块 README，共 232 个文件）；补 `LICENSE`（ISC）、`exports`、`repository/homepage/bugs/keywords` 与 `engines.node`（`^22.18.0 || >=24.11.0`，与 Babel 8 的 engines 交集一致）。
+- `package.json` 新增 `dependencies`（Babel 运行时 5 个包 + `quickjs-wasi` + `oxlint`）与 `files` 白名单，发布 tarball 从 487 个文件收敛到 `src/` + 根 README + LICENSE + package.json（连同 src 内的模块 README，当前 234 个文件）；补 `LICENSE`（ISC）、`exports`、`repository/homepage/bugs/keywords` 与 `engines.node`（`^22.18.0 || >=24.11.0`，与 Babel 8 的 engines 交集一致）。
 - CLI 新增 `-v, --version` 与 `--option=value` 写法；`--trace` 现在要求同时启用 `--insight`（避免被静默忽略），默认 clean 也接受 `--runtime-trace` / `--fuzz` / `--insight`。
 
   > **BREAKING**：此前 `--analyze --trace` 在未启用 `--insight` 时会被静默忽略；现在任何模式使用 `--trace` 都必须显式搭配 `--insight`，依赖旧行为的脚本需要补上该参数。

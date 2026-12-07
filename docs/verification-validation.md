@@ -161,7 +161,8 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `output-growth` | warn | 压缩 AST 体积增长超过 `maxGrowthPercent` |
 | `feature-increase` | warn | 残留特征计数反而增加 |
 | `residue` | info | 某类残留特征没有减少 |
-| `baseline-missing` / `baseline-stale-config` | info / warn（`failOnDrift`） | 无基线 / 基线由不同配置生成 |
+| `baseline-missing` | error | 无基线时漂移检测被静默关闭，因此按失败处理 |
+| `baseline-stale-config` | info / warn（`failOnDrift`） | 基线由不同配置生成 |
 | `baseline-invalid` | error | 基线文件存在但不是合法基线文档 |
 | `baseline-input-drift` / `baseline-new-case` | info | 语料变化（不是缺陷） |
 | `output-drift` | info / warn（`failOnDrift`） | 同一输入产生不同输出 |
@@ -203,7 +204,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 - 退出码 `0`；
 - JSON reporter `success === true`；
 - `numFailedTests === 0`；
-- `numTotalTests >= config.test.minTests`（当前 1750，阻止批量删测试）。
+- `numTotalTests - numPendingTests - numTodoTests >= config.test.minTests`（当前 2080，阻止批量删测试）；skipped / todo 同时要求为 0。
 
 失败测试的文件、标题、错误信息会写入产物。
 
@@ -224,7 +225,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `test/boundary` | 空输入、注释、BOM、CRLF、Unicode、深嵌套、shebang、top-level return 等 18 个边界 |
 | `test/compilation` | 输出通过 `node:vm` 脚本编译（module 至少可解析） |
 
-单元 / 模块 / 接口 lane 复用同一次 vitest JSON 结果，不重复启动套件。 lane 结果写入 `02-test.json` 的顶层 `lanes`。
+单元 / 模块 / 接口 lane 复用同一次 vitest JSON 结果，不重复启动套件；套件结果不可用时这些 lane 直接失败，不再以 `skip` 放行。 lane 结果写入 `02-test.json` 的顶层 `lanes`。
 
 ### 5.3 验证 Verification
 
@@ -245,7 +246,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | --- | --- | --- |
 | `validate/formal` | 数据证明 | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check |
 | `validate/simulation` | 模型仿真 | 37 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
-| `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定 |
+| `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定；检查用例数为 0 时失败 |
 | `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行 |
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
 | `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 64 条探针；确定性、跨运行时差分、环境源码一致 |
@@ -298,7 +299,7 @@ capabilities: {
 - 与 verify 联动的语义 / 幂等 / 确定性通过率；
 - 0–100 质量评分（仅在对应指标可用时计入权重）。
 
-默认阈值（`tests/vv/config.json`）：
+默认阈值（`tests/vv/config.js`；`tests/vv/config.json` 只记录本仓库覆盖）：
 
 | 阈值                      | 默认值 | 含义             |
 | ------------------------- | -----: | ---------------- |
@@ -311,8 +312,8 @@ capabilities: {
 | `maxP95TransformMs`       |   5000 | transform p95    |
 | `minResidueReductionRate` |    0.5 | 残留特征消除率   |
 
-缺少 verify 证据时，语义 / 幂等 / 确定性阈值记为 `skip`，但 `accept` 会
-因为缺少 verify 产物而拒绝。
+缺少 verify 证据时，语义 / 幂等 / 确定性阈值记为 `skip`；语料里没有残留
+特征时 `minResidueReductionRate` 也记为 `skip`（不再用 100% 冒充有数据）。 strict 模式下任何 `skip` 阈值都会让 evaluate 失败——门禁不可用时不得当作通过。
 
 ### 5.5 确认 Confirmation
 
@@ -400,7 +401,7 @@ capabilities: {
 - 检测阶段的 warning 会导致失败；
 - 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **1750**（当前实际值以最近一次 `pnpm vv` 报告为准；本地为 **2092**），删减测试必须同时下调该值，成为可评审的显式决定。
+- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **2080**（当前实际值以最近一次 `pnpm vv` 报告为准；本地为 **2093**），删减测试必须同时下调该值，成为可评审的显式决定。
 - 逐文件下限：`tests/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；减少测试必须同一次改动显式修改基线。
 
 “strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings`（默认 100）预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
@@ -479,10 +480,10 @@ node tests/vv/cli.js detect --update-baseline
 以及生成时的 `configHash` / `corpusHash`。
 
 - 语料输入变化：`baseline-input-drift`（info，不是缺陷）；
-- 配置变化：`baseline-stale-config`（info，跳过漂移比较）；
-- 同输入输出变化：`output-drift`（默认 info；`failOnDrift: true` 时 error）。
+- 配置变化：`baseline-stale-config`（info；`failOnDrift: true` 时为 warn，strict 下失败）；
+- 同输入输出变化：`output-drift`（默认 info；`failOnDrift: true` 时为 warn，strict 下失败）。
 
-对发布门禁，建议在 `tests/vv/config.json` 打开：
+发布门禁默认已在 `tests/vv/config.js` 打开 `failOnDrift`；如需覆盖，在 `tests/vv/config.json`（本仓库只记录显式覆盖）中写：
 
 ```json
 { "detect": { "baseline": { "failOnDrift": true } } }
