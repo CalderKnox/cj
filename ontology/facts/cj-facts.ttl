@@ -1440,9 +1440,16 @@ cj:insightCommand a cj:Command ;
     cj:cliFlag "--insight" ;
     cj:defaultMode false .
 
+cj:versionCommand a cj:Command ;
+    rdfs:label "--version"@en ;
+    rdfs:comment "输出 package.json 中的版本号后退出；不需要输入文件。"@zh ;
+    cj:sourceFile "src/cli.js" ;
+    cj:cliFlag "--version" ;
+    cj:defaultMode false .
+
 cj:traceCommand a cj:Command ;
     rdfs:label "--trace"@en ;
-    rdfs:comment "注入运行时 trace JSON：--analyze 交叉验证，或 verify 模式写入 audit.insight.trace。"@zh ;
+    rdfs:comment "注入运行时 trace JSON；必须同时启用 --insight：--analyze 交叉验证，或 verify 模式写入 audit.insight.trace。"@zh ;
     cj:sourceFile "src/cli.js" ;
     cj:cliFlag "--trace" ;
     cj:defaultMode false .

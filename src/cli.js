@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readFileSync } from "node:fs";
 import process from "node:process";
 
 import { investigate } from "./insights/insight.js";
@@ -11,7 +12,11 @@ import {
   restoreProgram,
 } from "./restore/index.js";
 import { deobfuscateAsync } from "./utils/deobfuscate.js";
-import { readTextFile, writeTextFile } from "./utils/fs.js";
+import {
+  assertNoPathCollision,
+  readTextFile,
+  writeTextFile,
+} from "./utils/fs.js";
 
 /**
  * verified 模式（clean / restore）默认的虚拟定时器排空窗口：10 分钟。
@@ -23,6 +28,15 @@ import { readTextFile, writeTextFile } from "./utils/fs.js";
  * fail-closed。显式 `--timer-horizon` 覆盖此默认值。
  */
 const DEFAULT_TIMER_HORIZON_MS = 600_000;
+
+/** 读取 package.json 的版本号（`--version`）。 */
+function readPackageVersion() {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf-8")
+  );
+
+  return manifest.version;
+}
 
 export const HELP = `Usage: cj <input.js> [options]
 
@@ -58,8 +72,7 @@ Options:
       --dynamic <file>      Runtime observations JSON for hybrid static/dynamic
                             cross-validation (--analyze only; never executes input)
       --trace <file>        Runtime trace JSON (calls / values / taint) for
-                            --analyze or --rebuild/--restore/--clean audit
-                            cross-validation (never executes input)
+                            insight cross-validation; requires --insight
       --cpg                 Emit the fused code property graph JSON
                             (--analyze only)
       --insight             With --analyze: emit the insight engine JSON.
@@ -81,6 +94,7 @@ Options:
       --reduce-rounds <n>     Maximum reduction rounds (default 8)
       --audit <file>        Write the restore/rebuild/clean audit manifest
       --no-strict           Keep a rebuild/restore that failed verification (audited)
+  -v, --version             Print the cj version
   -h, --help                Show this help
 `;
 
@@ -97,8 +111,22 @@ export function parseArgs(argv) {
   let input = null;
   let output = null;
 
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
+  // 支持 `--option=value`（与 `--option value` 等价）；只拆分长选项，
+  // 值里可以继续包含 `=`。
+  const tokens = [];
+
+  for (const token of argv) {
+    const inline = /^(--[^=]+)=(.*)$/s.exec(token);
+
+    if (inline) {
+      tokens.push(inline[1], inline[2]);
+    } else {
+      tokens.push(token);
+    }
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    const arg = tokens[i];
 
     switch (arg) {
       case "-h":
@@ -106,14 +134,20 @@ export function parseArgs(argv) {
         return { help: true };
       }
 
+      case "-v":
+      case "--version": {
+        options.version = true;
+        break;
+      }
+
       case "-o":
       case "--output": {
-        output = requireValue(argv, ++i, arg, "a file path");
+        output = requireValue(tokens, ++i, arg, "a file path");
         break;
       }
 
       case "--source-type": {
-        options.sourceType = requireValue(argv, ++i, arg);
+        options.sourceType = requireValue(tokens, ++i, arg);
         break;
       }
 
@@ -141,7 +175,7 @@ export function parseArgs(argv) {
       case "--sandbox-timeout": {
         options.sandboxOptions = {
           ...options.sandboxOptions,
-          timeoutMs: parsePositiveInteger(argv, ++i, arg),
+          timeoutMs: parsePositiveInteger(tokens, ++i, arg),
         };
         break;
       }
@@ -149,18 +183,18 @@ export function parseArgs(argv) {
       case "--timer-horizon": {
         options.limits = {
           ...options.limits,
-          maxTimerHorizonMs: parsePositiveInteger(argv, ++i, arg),
+          maxTimerHorizonMs: parsePositiveInteger(tokens, ++i, arg),
         };
         break;
       }
 
       case "--max-passes": {
-        options.maxPasses = parsePositiveInteger(argv, ++i, arg);
+        options.maxPasses = parsePositiveInteger(tokens, ++i, arg);
         break;
       }
 
       case "--max-rounds": {
-        options.maxRounds = parsePositiveInteger(argv, ++i, arg);
+        options.maxRounds = parsePositiveInteger(tokens, ++i, arg);
         break;
       }
 
@@ -177,17 +211,22 @@ export function parseArgs(argv) {
       }
 
       case "--analyses": {
-        options.analyses = parseAnalysisList(argv, ++i, arg);
+        options.analyses = parseAnalysisList(tokens, ++i, arg);
         break;
       }
 
       case "--dynamic": {
-        options.dynamicFile = requireValue(argv, ++i, arg, "a JSON file path");
+        options.dynamicFile = requireValue(
+          tokens,
+          ++i,
+          arg,
+          "a JSON file path"
+        );
         break;
       }
 
       case "--trace": {
-        options.traceFile = requireValue(argv, ++i, arg, "a JSON file path");
+        options.traceFile = requireValue(tokens, ++i, arg, "a JSON file path");
         break;
       }
 
@@ -217,7 +256,7 @@ export function parseArgs(argv) {
       }
 
       case "--replays": {
-        options.replays = parsePositiveInteger(argv, ++i, arg);
+        options.replays = parsePositiveInteger(tokens, ++i, arg);
         break;
       }
 
@@ -229,7 +268,7 @@ export function parseArgs(argv) {
       case "--reduce-candidates": {
         options.reduction = {
           ...options.reduction,
-          maxCandidates: parsePositiveInteger(argv, ++i, arg),
+          maxCandidates: parsePositiveInteger(tokens, ++i, arg),
         };
         break;
       }
@@ -237,13 +276,13 @@ export function parseArgs(argv) {
       case "--reduce-rounds": {
         options.reduction = {
           ...options.reduction,
-          maxRounds: parsePositiveInteger(argv, ++i, arg),
+          maxRounds: parsePositiveInteger(tokens, ++i, arg),
         };
         break;
       }
 
       case "--audit": {
-        options.audit = requireValue(argv, ++i, arg, "a file path");
+        options.audit = requireValue(tokens, ++i, arg, "a file path");
         break;
       }
 
@@ -265,7 +304,7 @@ export function parseArgs(argv) {
     }
   }
 
-  if (!input) {
+  if (!input && !options.version) {
     throw new Error("Missing input file");
   }
 
@@ -283,13 +322,31 @@ function validateModeOptions(options) {
     );
   }
 
-  if (
-    (options.runtimeTrace || options.fuzz) &&
-    !(options.restore || options.clean)
-  ) {
+  // 没有显式模式开关时，CLI 默认走 clean；闭环境选项必须按这个默认判断。
+  const closedRuntimeMode =
+    options.restore ||
+    options.clean ||
+    (!options.deobfuscate && !options.rebuild && !options.analyze);
+
+  if ((options.runtimeTrace || options.fuzz) && !closedRuntimeMode) {
     throw new Error(
       "--runtime-trace / --fuzz require --restore or --clean (closed runtime)"
     );
+  }
+
+  // trace 证据只由 insight 引擎消费；静默忽略会让用户以为已经做了交叉验证。
+  if (options.traceFile) {
+    if (options.deobfuscate) {
+      throw new Error("--trace is not supported on the fast deobfuscate path");
+    }
+
+    if (!options.insight) {
+      throw new Error("--trace requires --insight");
+    }
+  }
+
+  if (options.insight && options.deobfuscate) {
+    throw new Error("--insight is not supported on the fast deobfuscate path");
   }
 
   if (options.rebuild && options.restore) {
@@ -337,19 +394,19 @@ function validateModeOptions(options) {
   }
 }
 
-function requireValue(argv, index, option, what = "a value") {
-  const value = argv[index];
+function requireValue(tokens, index, option, what = "a value") {
+  const value = tokens[index];
 
-  if (!value) {
+  if (value === undefined || (value.startsWith("-") && value !== "-")) {
     throw new Error(`${option} requires ${what}`);
   }
 
   return value;
 }
 
-function parseAnalysisList(argv, index, option) {
+function parseAnalysisList(tokens, index, option) {
   const value = requireValue(
-    argv,
+    tokens,
     index,
     option,
     "a comma-separated analysis list"
@@ -393,29 +450,15 @@ function validateAnalyzeOptions(options) {
       throw new Error("--dynamic requires --analyze");
     }
 
-    if (options.traceFile) {
-      if (!(
-        options.analyze ||
-        options.rebuild ||
-        options.restore ||
-        options.clean
-      )) {
-        throw new Error(
-          "--trace requires --analyze, --rebuild, --restore, or --clean"
-        );
-      }
-    }
-
     if (options.cpg) {
       throw new Error("--cpg requires --analyze");
     }
 
-    if (options.insight) {
-      if (!(options.rebuild || options.restore || options.clean)) {
-        throw new Error(
-          "--insight requires --analyze, --rebuild, --restore, or --clean"
-        );
-      }
+    // --insight 也适用于默认 clean（无显式模式开关）。
+    if (options.insight && options.deobfuscate) {
+      throw new Error(
+        "--insight requires --analyze, --rebuild, --restore, or --clean"
+      );
     }
 
     return;
@@ -446,8 +489,8 @@ function validateAnalyzeOptions(options) {
   }
 }
 
-function parsePositiveInteger(argv, index, option) {
-  const value = Number(argv[index]);
+function parsePositiveInteger(tokens, index, option) {
+  const value = Number(tokens[index]);
 
   if (!Number.isInteger(value) || value <= 0) {
     throw new Error(`${option} requires a positive integer`);
@@ -486,7 +529,25 @@ export async function runCli(argv, io = {}) {
     return 0;
   }
 
+  if (parsed.options?.version) {
+    stdout.write(`${readPackageVersion()}\n`);
+
+    return 0;
+  }
+
   const { input, output, options } = parsed;
+
+  try {
+    assertNoPathCollision(
+      input,
+      [output, options.audit],
+      [options.traceFile, options.dynamicFile]
+    );
+  } catch (error) {
+    stderr.write(`cj: ${error.message}\n`);
+
+    return 1;
+  }
 
   let code;
 
@@ -541,6 +602,11 @@ export async function runCli(argv, io = {}) {
   return runCleanCli(code, input, output, options, { stdout, stderr });
 }
 
+/** JSON 序列化 BigInt 时输出带 `n` 后缀的字符串，而不是抛 TypeError。 */
+function jsonReplacer(_key, value) {
+  return typeof value === "bigint" ? `${value}n` : value;
+}
+
 /**
  * 只读分析入口：输出 `analyzeProgram()` 的稳定 JSON 报告。
  *
@@ -593,7 +659,15 @@ function runAnalyzeCli(code, output, options, io) {
     return 1;
   }
 
-  const text = `${JSON.stringify(report, null, options.compact ? 0 : 2)}\n`;
+  let text;
+
+  try {
+    text = `${JSON.stringify(report, jsonReplacer, options.compact ? 0 : 2)}\n`;
+  } catch (error) {
+    io.stderr.write(`cj: cannot serialize analysis report: ${error.message}\n`);
+
+    return 1;
+  }
 
   if (!output) {
     io.stdout.write(text);
@@ -757,7 +831,10 @@ async function runVerifiedCli({ kind, output, io, auditPath, produce }) {
 
   if (auditPath) {
     try {
-      writeTextFile(auditPath, `${JSON.stringify(result.audit, null, 2)}\n`);
+      writeTextFile(
+        auditPath,
+        `${JSON.stringify(result.audit, jsonReplacer, 2)}\n`
+      );
     } catch (error) {
       io.stderr.write(`cj: cannot write ${auditPath}: ${error.message}\n`);
 

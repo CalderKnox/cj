@@ -286,4 +286,65 @@ describe("verified reduction option compatibility", () => {
       parseArgs(["in.js", "--clean", "--reduce-candidates", "5"])
     ).toThrow(/require --reduce/);
   });
+
+  it("accepts --option=value and rejects a flag as a value", () => {
+    const parsed = parseArgs(["in.js", "--output=out.js", "--max-passes=3"]);
+    const analyzed = parseArgs([
+      "in.js",
+      "--analyze",
+      "--analyses=dataflow,taint",
+    ]);
+
+    expect(parsed.output).toBe("out.js");
+    expect(parsed.options.maxPasses).toBe(3);
+    expect(analyzed.options.analyses).toEqual(["dataflow", "taint"]);
+    expect(() => parseArgs(["in.js", "--output", "--compact"])).toThrow(
+      /--output requires/
+    );
+  });
+});
+
+describe("runCli output-path safety", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-cli-safety-"));
+
+  afterAll(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("refuses to overwrite the input file via --audit", async () => {
+    const inputPath = path.join(directory, "audit-target.js");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
+    const before = fs.readFileSync(inputPath, "utf-8");
+
+    const io = makeIo();
+    await expect(runCli([inputPath, "--audit", inputPath], io)).resolves.toBe(
+      1
+    );
+
+    expect(io.stderrText()).toMatch(/input file/);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(before);
+  });
+
+  it("refuses to overwrite the input file via --analyze -o", async () => {
+    const inputPath = path.join(directory, "analyze-target.js");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
+    const before = fs.readFileSync(inputPath, "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "-o", inputPath], io)
+    ).resolves.toBe(1);
+
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(before);
+  });
+
+  it("rejects non-UTF-8 input instead of silently replacing bytes", async () => {
+    const inputPath = path.join(directory, "invalid-utf8.js");
+    fs.writeFileSync(inputPath, Buffer.from([0x76, 0x61, 0x72, 0xff, 0xfe]));
+
+    const io = makeIo();
+    await expect(runCli([inputPath], io)).resolves.toBe(1);
+
+    expect(io.stderrText()).toMatch(/not valid UTF-8/);
+  });
 });

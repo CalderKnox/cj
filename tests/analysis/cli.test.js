@@ -80,16 +80,26 @@ describe("analyze CLI options", () => {
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
-  it("parses --trace for --analyze and verified modes", () => {
-    const parsed = parseArgs(["in.js", "--analyze", "--trace", "trace.json"]);
+  it("parses --trace for --analyze and verified modes only with --insight", () => {
+    const parsed = parseArgs([
+      "in.js",
+      "--analyze",
+      "--insight",
+      "--trace",
+      "trace.json",
+    ]);
 
     expect(parsed.options.traceFile).toBe("trace.json");
     expect(
-      parseArgs(["in.js", "--rebuild", "--trace", "trace.json"]).options
-        .traceFile
+      parseArgs(["in.js", "--rebuild", "--insight", "--trace", "trace.json"])
+        .options.traceFile
     ).toBe("trace.json");
+    // 没有 --insight 时 trace 会被消费方忽略：必须显式拒绝。
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--trace", "trace.json"])
+    ).toThrow(/requires --insight/);
     expect(() => parseArgs(["in.js", "--trace", "trace.json"])).toThrow(
-      /requires --analyze/
+      /requires --insight/
     );
   });
 
