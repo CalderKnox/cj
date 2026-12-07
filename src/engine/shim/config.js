@@ -58,6 +58,9 @@ export const PROFILES = Object.freeze({
       startEpochMs: 1_700_000_000_000,
       performanceOriginMs: 1_700_000_000_000,
       timezoneOffsetMinutes: 480,
+      timezoneId: "America/Los_Angeles",
+      timezoneShort: "PST",
+      timezoneName: "Pacific Standard Time",
     }),
     navigator: Object.freeze({
       userAgent: CHROME_MACOS_UA,
@@ -125,6 +128,9 @@ export const PROFILES = Object.freeze({
       startEpochMs: 1_700_000_000_000,
       performanceOriginMs: 1_700_000_000_000,
       timezoneOffsetMinutes: 300,
+      timezoneId: "America/New_York",
+      timezoneShort: "EST",
+      timezoneName: "Eastern Standard Time",
     }),
     navigator: Object.freeze({
       userAgent: CHROME_WINDOWS_UA,
@@ -192,6 +198,9 @@ export const PROFILES = Object.freeze({
       startEpochMs: 1_700_000_000_000,
       performanceOriginMs: 1_700_000_000_000,
       timezoneOffsetMinutes: 300,
+      timezoneId: "America/New_York",
+      timezoneShort: "EST",
+      timezoneName: "Eastern Standard Time",
     }),
     navigator: Object.freeze({
       userAgent: FIREFOX_WINDOWS_UA,
@@ -251,6 +260,9 @@ export const PROFILES = Object.freeze({
       startEpochMs: 1_700_000_000_000,
       performanceOriginMs: 1_700_000_000_000,
       timezoneOffsetMinutes: 480,
+      timezoneId: "America/Los_Angeles",
+      timezoneShort: "PST",
+      timezoneName: "Pacific Standard Time",
     }),
     navigator: Object.freeze({
       userAgent: SAFARI_MACOS_UA,

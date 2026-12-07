@@ -15,6 +15,8 @@
  * `__MULBERRY_SOURCE__` 由 environment.js 替换为 identity.js 中同一份
  * `mulberry32` 源码，保证宿主与 guest 的 PRNG 字节级一致。
  */
+import { DATE_SHIM_SOURCE } from "./prelude-date.js";
+
 export const HELPERS_SOURCE = String.raw`
 var __cj_helpers = (function () {
   "use strict";
@@ -472,50 +474,8 @@ var __cj_helpers = (function () {
     };
   }
 
-  function installDateShim() {
-    var RealDate = Date;
-    var readNow = now;
-    function ShimDate(year, month, day, hours, minutes, seconds, millis) {
-      if (!new.target) return new RealDate(now()).toString();
-      if (arguments.length === 0) return Reflect.construct(RealDate, [now()], new.target);
-      return Reflect.construct(RealDate, arguments, new.target);
-    }
-    Object.setPrototypeOf(ShimDate, RealDate);
-    ShimDate.prototype = Object.create(RealDate.prototype);
-    define(ShimDate.prototype, "constructor", ShimDate, {
-      writable: true,
-      enumerable: false,
-      configurable: true
-    });
-    var names = getOwnPropertyNames(RealDate.prototype);
-    for (var i = 0; i < names.length; i++) {
-      if (names[i] === "constructor") continue;
-      defineProperty(
-        ShimDate.prototype,
-        names[i],
-        getOwnPropertyDescriptor(RealDate.prototype, names[i])
-      );
-    }
-    define(ShimDate, "now", markNative(function now() {
-      return readNow();
-    }, "now"), { writable: true, enumerable: false, configurable: true });
-    define(ShimDate, "parse", RealDate.parse, {
-      writable: true,
-      enumerable: false,
-      configurable: true
-    });
-    define(ShimDate, "UTC", RealDate.UTC, {
-      writable: true,
-      enumerable: false,
-      configurable: true
-    });
-    define(ShimDate.prototype, "getTimezoneOffset", markNative(function getTimezoneOffset() {
-      return clock.timezoneOffset;
-    }, "getTimezoneOffset"), { writable: true, enumerable: false, configurable: true });
-    markNative(ShimDate, "Date");
-    define(g, "Date", ShimDate, { writable: true, enumerable: false, configurable: true });
-  }
 
+${DATE_SHIM_SOURCE}
   function installRandom() {
     if (!cfg.random || !cfg.random.deterministic) return;
     define(Math, "random", markNative(function random() {
