@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+> 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；本节汇总该批次的全部变更，提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
+
 ### 新增（Added）
 
 #### 引擎去特征与浏览器平台补环境
@@ -22,16 +24,46 @@
 
 ### 变更（Changed）
 
+#### 打包与运行时契约（2026-12-07 工程审计）
+
+- `package.json` 新增 `dependencies`（Babel 运行时 5 个包 + `quickjs-wasi` + `oxlint`）与 `files` 白名单，发布 tarball 从 487 个文件收敛到 `src/` + 根 README + LICENSE + package.json（连同 src 内的模块 README，共 232 个文件）；补 `LICENSE`（ISC）、`exports`、`repository/homepage/bugs/keywords` 与 `engines.node`（`^22.18.0 || >=24.11.0`，与 Babel 8 的 engines 交集一致）。
+- CLI 新增 `-v, --version` 与 `--option=value` 写法；`--trace` 现在要求同时启用 `--insight`（避免被静默忽略），默认 clean 也接受 `--runtime-trace` / `--fuzz` / `--insight`。
+
+  > **BREAKING**：此前 `--trace` 会被静默忽略；现在必须显式搭配 `--insight`，依赖旧行为的脚本需要补上该参数。
+
+- 测试门禁只统计真正执行过的断言：skipped / todo 一律失败；suite lane 要求每个显式配置的测试文件存在且非空。
+- GitHub Actions 全部固定到 40 位 commit SHA（新增 `check-action-pins.mjs`）；Release 拆分为只读 verify 与最小权限 publish 两个 job，并在发布前从 tarball 安装后跑 CLI / 库入口冒烟。
+- WASM 加载器移入 `src/engine/runtime/quickjs-wasi.js`，`src/utils/quickjs-wasi.js` 变为兼容 re-export；依赖方向恢复为 `utils → engine` 单向。
+
 - `ENVIRONMENT_VERSION` 由 **1** 增至 **2**；`buildEnvironmentSource` 以对象参数传入跨模块 helper（`__cj_helper_bag`），避免宿主打包器把跨模块引用改写成 import 绑定而令注入源码在 guest 内失效（`d25a5fe`）。
 - 对抗性探针由 **54** 条增至 **64** 条，新增 `codec.sha256`、`dom.canvas-surface`、`dom.element-classes`、`identity.browser-apis`、`identity.intl`、`identity.profile-presence`、`identity.timezone-consistency`、`isolation.engine-globals`、`isolation.native-source`、`isolation.stack-v8-shape`（`de593dc`）。
 - `core` 删除全局对象自有的 `Symbol.toStringTag`（不再残留 `"global"`，改由 `Window.prototype` 提供 `[object Window]`），新增 `crossOriginIsolated` / `originAgentCluster`，并为 `MediaQueryList` 与 `History` 补 `Symbol.toStringTag`（`2b8c938`）。
 
 ### 修复（Fixed）
 
+#### 封闭运行时与 fail-closed（2026-12-07 工程审计）
+
+- 引擎拒绝执行（source too large / sandbox disposed）显式标记 `truncated`，`restoreProgram` 自动放大 `maxSourceLength` 覆盖实际比较文本；超大 bundle 不再被当作“等价”而未执行。
+- `verifyEquivalence` 直接拒绝 `vm` 运行时的等价结论（inconclusive）；Date 字符串解析不再读取宿主时区，统一使用配置偏移；关闭运行时的 `__cj_snapshot` 在用户代码执行前被宿主捕获并删除；`vm` 运行时的异步 rejection / 微任务异常被捕获进 `asyncError` 而不是终止宿主进程。
+- 序列化侧 TypedArray 构造器改为白名单，guest 无法再通过伪造 `constructor.name` 实例化宿主全局；解码沙箱的 atob/btoa 改为 guest 内纯 JS 实现，不再泄漏宿主路径；直接解码执行与候选收集加入计数 / 字节预算。
+- CLI 拒绝输入 / 输出 / audit / trace 路径冲突，并以临时文件 + rename 原子写入；非 UTF-8 输入显式失败而非静默替换；`cleanBundle` 的 `decodeStrings` / `dynamicEval` 覆盖被如实记录而不是抛错。
+- 常量传播把解构初始化视为外部副作用；`isStaticInitializer` 拒绝隐式 ToPrimitive / ToString / iterator 位置；`describeObservable` 不再在深度 16 静默截断；guest 改写 `Array.prototype.slice` 不能再清空日志。
+- insights：class 的 heritage / 计算键 / 字段初始化 / static block 进入引用图；全局读取不再误判为闭包；`unknown` 观测阻止不健全的 proven 推导；路径局部符号剪枝不再冒充全局不可行；trace 类型匹配不再按同名跨函数归类；restore 证据截断时 `complete=false`。
+- V&V：`check/ontology` 在 `conforms:false` 时失败；`check/documentation` 把缺失 JSDoc 升级为错误；V&V 入口在旧 Node 上不再静默退出 0。
+- 关闭运行时泄漏的定时器计数包装现在也会被 `Function.prototype.toString` 归一为 native，并把 `setTimeout` / `setInterval` / `clear*` 的 `length` 校正为 0；`ENVIRONMENT_VERSION` 升至 **3**。
+- 解码沙箱候选拒绝 `Date` / `performance` / `Math.random` 依赖，重放确定性不再依赖“两次执行碰巧相同”；CFA 在循环体预算截断时 `complete=false`。
+- `packageManager` 固定为 `pnpm@12.26.0`，CI 的 pnpm 输入同步为精确版本。
+- Ontology Stop gate 改用独立临时 data dir（检查内容不变），避免与长期运行的 `open-ontologies` MCP server 争用持久化 store 的单写锁而导致 gate 永远失败。
+
 - 关闭 QuickJS native 源码格式 / 错误栈对解释器的暴露：统一单行 native 源码、V8 栈形状、页面 URL 文件名，并清除 `Error.captureStackTrace` / `Error.prepareStackTrace` 等宿主专有 API（`6712860`, `1e69fea`）。
 - 修正 `navigator.pdfViewerEnabled` 的文档描述：实现对所有 profile 都暴露该属性，README 与验证契约不再把它列为 Chrome 专有（`349ef91`, `4ca5964`）。
 
 ### 测试与文档（Tests & Docs）
+
+#### 回归测试与文档（2026-12-07 工程审计）
+
+- 新增回归覆盖：超大源码 truncated、快照钩子不可见、Date 时区确定性、TypedArray 白名单、CLI 路径冲突 / 非 UTF-8、解构副作用、class 引用、路径局部剪枝、unknown 观测、`cleanBundle` 覆盖记录；`pnpm test` 2092/2092（114 文件）。
+- 文档修正：`src/README.md` 的 `analysis/` → `insights/`；`docs/call-op.md` 标记为历史设计并给出当前事实；`docs/restore-spec.md` 与 `src/restore/README.md` 补全 `equivalence.status` 联合；`docs/insight-engine.md` 说明 `--trace` 依赖 `--insight`；engine README 修正 `InternalError` / Canvas 限制；V&V 文档同步 differential 36 与测试计数；GITHUB.md 将阶段文件名 owner 改为 `tests/vv/stage-order.js`。
 
 - 新增 `tests/engine/stealth.test.js`（8 项）：解释器专有全局与 V8 宿主 Error API 移除、native 源码归一、V8 栈形状、确定性 Intl 与时区一致、navigator profile 存在性、DOM / Canvas / 平台形状、64 条探针集，以及解码沙箱的同一去特征面；逐文件测试基线同步登记（`de593dc`）。
 - 本地验证：`pnpm vitest run` **2077/2077**（114 文件）、`pnpm vv:detect` **13/13**（0 warn、0 drift）、`pnpm engine:verify` 两个运行时各 **64/64**（`sharedDigest` 与 `environmentHash` 一致）。
