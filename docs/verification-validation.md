@@ -248,7 +248,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定 |
 | `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行 |
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
-| `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 54 条探针；确定性、跨运行时差分、环境源码一致 |
+| `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 64 条探针；确定性、跨运行时差分、环境源码一致 |
 | `validate/rebuild` | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核 |
 | `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash` |
 | `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive |

@@ -47,12 +47,14 @@
 
 ### PO-3 栈不泄漏宿主
 
-- 声明：guest 可见的 `Error.stack` 不含宿主绝对路径、`node:` 模块名、 `quickjs` / `cj-engine` 等解释器痕迹。
+- 声明：guest 可见的 `Error.stack` 采用 V8 浏览器格式，不含宿主绝对路径、 `node:` 模块名、`quickjs` / `cj-engine` 等解释器痕迹。
 - 依据：
-  - QuickJS 的栈由 guest 自身生成，宿主只提供文件名；
-  - `vm` 安装 `Error.prepareStackTrace`，只保留无宿主标记的帧。
+  - 用户代码的脚本 URL 来自配置页面 URL（默认 `https://example.com/`），不再使用 `bundle.js`；
+  - QuickJS 的 `Error.prototype.stack` 是访问器，包装后把 `at <anonymous> (url:1:2)` 改写为 V8 的 `    at url:1:2` / `    at fn (url:1:2)`；
+  - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
+  - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `src/engine/README.md` 的已知限制）；
   - 序列化 `Error` 时 `scrubStack` 再做一次过滤。
-- 证据：`isolation.stack-no-host`。
+- 证据：`isolation.stack-no-host`、`isolation.stack-v8-shape`、 `stealth.test.js` 的栈形状用例。
 
 ### PO-4 确定性
 
@@ -75,14 +77,25 @@
 ### PO-6 结构和 native 伪装
 
 - 声明：主要接口的标签、原型、构造器、arity、`Function.prototype.toString` 形状与浏览器基线一致。
-- 依据：`Symbol.toStringTag`、`Window.prototype` 链、WebIDL 必备参数个数、 WeakSet 驱动的 `toString` 伪装、concise method（无 `prototype`）。
-- 证据：`identity.*`、`native.*` 探针。
+- 依据：`Symbol.toStringTag`、`Window.prototype` 链、WebIDL 必备参数个数、 WeakSet 驱动的 `toString` 伪装、concise method（无 `prototype`）；QuickJS 的多行 native 源码统一改写为 V8 单行格式。
+- 证据：`identity.*`、`native.*`、`isolation.native-source` 探针。
 
 ### PO-7 跨运行时一致性
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
-- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略）。
-- 证据：`validate/engine` 的 `engine/differential`；`probes.test.js`。
+- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace`）。
+- 证据：`validate/engine` 的 `engine/differential`；`probes.test.js` 的 `sharedDigest` 相等断言。
+
+### PO-8 去特征面
+
+- 声明：目标 profile 不暴露解释器专有全局；现代浏览器 API 的存在性、标签与 profile 相关属性与目标浏览器基线一致。
+- 依据：
+  - `stealth` 删除 `InternalError`（非 Firefox）、`SuppressedError`、 `DisposableStack`、`Float16Array`、`Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`；
+  - `platform` / `webapi` / `intl` 补齐 `Intl`、`structuredClone`、 `AbortController`、`Blob`/`File`/`FormData`/`FileReader`、`WebAssembly` 形状、`Notification`、`RTCPeerConnection`、`AudioContext`、`MessageChannel` 以及 HTML 元素 / Canvas 2D / WebGL 形状；
+  - `navigator` 的属性存在性按 profile 分支（Chrome 的 `deviceMemory` / `userAgentData` / `connection`，Firefox 的 `oscpu` / `buildID`），`navigator.languages` 返回冻结数组；
+  - `Date` 的本地时间方法、`getTimezoneOffset` 与 `Intl` 解析使用同一配置
+    时区。
+- 证据：`isolation.engine-globals`、`identity.intl`、 `identity.timezone-consistency`、`identity.browser-apis`、 `identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface`。
 
 ## 4. 形式化证明（z3）
 
@@ -110,8 +123,8 @@
   "probeSetHash": "<sha256 of probe ids>",
   "environmentHash": "<sha256 of environment source>",
   "runtimes": {
-    "quickjs": { "digest": "...", "passed": 54, "failed": 0 },
-    "vm": { "digest": "...", "passed": 54, "failed": 0 }
+    "quickjs": { "digest": "...", "passed": 64, "failed": 0 },
+    "vm": { "digest": "...", "passed": 64, "failed": 0 }
   },
   "determinism": "pass",
   "differential": "pass",
@@ -149,7 +162,10 @@
 
 ### 6.4 Web 平台完整性
 
-未实现的 API（WebGL、Canvas、WebAudio、WebRTC、真实网络、Worker）会被 `typeof` / 行为探测发现。这些是已知缺口，不是“未证明”，而是“未实现”。
+`Intl`、`structuredClone`、`AbortController`、Blob/File/FormData、Canvas 2D、 WebGL、WebAudio、WebRTC、MessageChannel、customElements 等已提供**形状实现**：
+原型、标签、构造器 arity 与常见返回类型对齐，但不执行真实图形、媒体或 WebRTC 协议；`WebAssembly` 只校验 magic/version 并支持空模块语义。读取真实
+渲染像素、媒体轨道或执行非空 WASM 的检测仍会暴露缺口。这是“未实现完整
+平台”，而不是“未证明”。
 
 ### 6.5 虚拟时钟的可见性
 

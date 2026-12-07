@@ -9,7 +9,7 @@
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
 | `closed.js` / `snapshot.js` / `describe.js` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
 | `equivalence.js` | 重放、差分与行为等价判定 |
-| `quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取；重放路径双 VM 确定性校验 + 资源预算） |
+| `quickjs-sandbox.js` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取；重放路径双 VM 确定性校验 + 资源预算；每次执行注入最小去特征引导） |
 
 设计目标不是“让任意样本永远无法识破”，而是把**可证明的属性**与**不可证明的
 猜测**分开：隔离、无痕引导、确定性、资源边界都有对应证据；浏览器等价性不作
@@ -101,9 +101,18 @@ createSandbox(options)
 }
 ```
 
-可用 installer：`core`、`events`、`navigator`、`location`、`screen`、 `document`、`storage`、`timers`、`performance`、`crypto`、`console`、 `network`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；
-较大的接口拆成 `{ main, helpers }`，在同一注入块内按序声明，仍然不携带宿主
-闭包。
+可用 installer：`core`、`events`、`navigator`、`location`、`screen`、 `document`、`storage`、`timers`、`performance`、`crypto`、`console`、 `network`、`intl`、`platform`、`webapi`、`stealth`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
+同一注入块内按序声明，仍然不携带宿主闭包。
+
+### 去特征层（stealth / platform / intl / webapi）
+
+`stealth` 在最后运行，删除 quickjs-wasi 自带但目标浏览器没有的全局
+（`InternalError`、`SuppressedError`、`DisposableStack`、`Float16Array`、 `Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`），并按 profile 补齐 `window.chrome`、`window.safari`、Firefox 的 `moz*` 表面。
+
+`platform` 与 `webapi` 补齐 QuickJS 缺失的现代 API：`Intl`、 `structuredClone`、`AbortController`、`Blob`/`File`/`FormData`/`FileReader`、 `WebAssembly`（形状与空模块校验）、`Notification`、`RTCPeerConnection`、 `AudioContext`、`MediaStream`、`MessageChannel`/`BroadcastChannel`、 `customElements`、`CSS`、`visualViewport` 以及 HTML 元素 / Canvas 2D / WebGL 形状。`intl` 与 `Date` 的本地时间方法共享同一份配置时区，避免 `getTimezoneOffset()` 与 `toString()` 相互矛盾。
+
+`Function.prototype.toString` 会把 QuickJS 的多行 native 源码统一为 V8 的
+单行 `function f() { [native code] }`；QuickJS 的 `Error.stack` 由原型 getter 改写为浏览器格式（含 header、页面 URL 与缩进），并删除 `Error.captureStackTrace` / `Error.prepareStackTrace`。用户代码的脚本 URL 直接使用配置页面 URL，不再出现 `bundle.js`。
 
 ## 确定性
 
@@ -123,7 +132,7 @@ pnpm vitest run tests/engine
 pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证据链
 ```
 
-- **对抗性探针**：`src/engine/verify/probes/`，当前 54 条，覆盖隔离、身份、 DOM、native 伪装、codec、时钟/定时器/随机源。
+- **对抗性探针**：`src/engine/verify/probes/`，当前 64 条，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源。
 - **性质测试**：`tests/engine/property.test.js`（fast-check）。
 - **形式化证明**：`tests/engine/formal.test.js`（z3），证明时钟单调、加法
   结合、长度/条目边界等数学不变量。
@@ -148,10 +157,14 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 
 - `navigator.plugins` / `mimeTypes` 只是形状近似，未复刻真实 PDF 插件的完整
   属性；
-- 没有 WebGL / Canvas / WebAudio / WebRTC 的真实实现；
-- `vm` 的 `Error.prepareStackTrace` 存在性；
-- QuickJS 的栈格式与 V8 浏览器栈格式仍有差异（已清除宿主路径）；
+- Canvas 2D / WebGL / WebAudio / WebRTC / MediaStream 提供的是**形状实现**：
+  原型、标签、构造器与常见方法的返回类型已对齐，但不执行真实图形、媒体或 WebRTC 协议；读取真实渲染像素或媒体轨道的检测仍可区分；
+- `WebAssembly` 在 QuickJS 上只校验 magic/version 并暴露空模块语义，不能
+  执行真实 WASM 字节码；
+- `Intl` 是 en-US 基线实现，不包含完整 CLDR 数据；非 en-US 的复杂格式可能
+  与真实浏览器不同；
+- `vm` 为了过滤宿主栈帧仍安装 `Error.prepareStackTrace`（不可枚举、已 native 伪装）；`quickjs` 已不安装它，但 `Error.prototype` 仍保留 QuickJS 的 `stack` 访问器；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
   （可切换到 `clock.mode = "real"`，但会失去确定性）；
 - WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是 WebIDL 原型访问器；
-- `crypto.subtle` 仅提供拒绝的 Promise，不是真实密码学实现。
+- `crypto.subtle.digest` 支持纯 JS SHA-256；其余密码学操作（generateKey / encrypt / sign 等）返回 `NotSupportedError`，不是完整密码学实现。

@@ -937,10 +937,10 @@ node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
 
 - **runtime**：`quickjs`（WASM，强宿主隔离）与 `vm`（Node V8 context，
   弱隔离）两个执行驱动；
-- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network；
+- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network / intl / platform / webapi / stealth；
 - **closed runtime**：`closed.js` / `snapshot.js` / `describe.js` / `equivalence.js`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
   重放与等价判定；
-- **verify**：54 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
+- **verify**：64 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
 
 ```js
 import { createSandbox, runProbes } from "./src/engine/index.js";
