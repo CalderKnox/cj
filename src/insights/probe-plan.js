@@ -177,6 +177,12 @@ function prunedDirections(symbolic) {
       continue;
     }
 
+    // 与 dynamic 层一致：路径局部的 infeasible-constraint 剪枝不能当作
+    // 全局预期方向。
+    if (entry.reason !== "constant-test") {
+      continue;
+    }
+
     let directions = result.get(entry.nodeId);
 
     if (!directions) {

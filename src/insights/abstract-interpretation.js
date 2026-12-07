@@ -616,7 +616,11 @@ function detectHazards(cfg) {
       (node.type === "MemberExpression" &&
         !node.computed &&
         node.property?.type === "Identifier" &&
-        (node.property.name === "eval" || node.property.name === "Function"))
+        (node.property.name === "eval" || node.property.name === "Function")) ||
+      (node.type === "MemberExpression" &&
+        node.computed &&
+        node.property?.type === "StringLiteral" &&
+        (node.property.value === "eval" || node.property.value === "Function"))
     ) {
       dynamicCode = true;
     }

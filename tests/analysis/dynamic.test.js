@@ -124,6 +124,22 @@ describe("dynamic cross-validation", () => {
     ).toBe(true);
   });
 
+  it("does not treat a path-local symbolic prune as a global contradiction", () => {
+    const source = `function f(x) {
+  if (x < 0) {} else {}
+  if (x > 5) { return 1; }
+  return 2;
+}`;
+
+    const report = analyzeProgram(source, {
+      dynamic: observe(source, { branches: [{ line: 3, taken: true }] }),
+    });
+
+    // x = 10 时该方向完全可行；infeasible-constraint 只是在 x < 0 路径上
+    // 不可满足，不能升级成静态证明。
+    expect(report.dynamic.contradicted).toBe(0);
+  });
+
   it("does not treat an unobserved static proof as a contradiction", () => {
     const source = "if (false) { unreachable(); }";
 

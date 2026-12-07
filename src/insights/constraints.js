@@ -412,7 +412,21 @@ function abstractConstraint(cfgId, nodeId, bindingKey, value, seen) {
     }
 
     default: {
-      return null;
+      // unknown / bottom 观测必须进入求解器：静默丢弃会让“唯一记录到的
+      // 常量”看起来像“所有观察一致”，从而产出 proven-value 误报。
+      const key = `${cfgId}|${bindingKey}|unknown`;
+
+      if (seen.has(key)) {
+        return null;
+      }
+
+      seen.add(key);
+
+      return {
+        ...base,
+        kind: "unknown",
+        text: `${bindingKey} is unknown`,
+      };
     }
   }
 }
@@ -473,6 +487,12 @@ function applyConstraint(constraint, facts, contradictions, scope) {
   }
 
   const fact = ensureFact(facts, key, left);
+
+  if (constraint.kind === "unknown") {
+    fact.unknownObservations = (fact.unknownObservations ?? 0) + 1;
+
+    return "ok";
+  }
 
   if (constraint.kind === "truthy" || constraint.kind === "falsy") {
     return applyTruthiness(constraint, fact, contradictions, scope);
@@ -860,6 +880,7 @@ function ensureFact(facts, key, term) {
       truthiness: new Set(),
       mayTruthiness: new Set(),
       ranges: [],
+      unknownObservations: 0,
       nullish: false,
       lower: null,
       upper: null,
@@ -877,10 +898,18 @@ function ensureFact(facts, key, term) {
  */
 function proposeDeductions(fact) {
   const deductions = [];
+
+  // 至少一个程序点上值是 unknown：不能把“唯一记录到的常量”当成
+  // “所有观察一致”。
+  if ((fact.unknownObservations ?? 0) > 0) {
+    return deductions;
+  }
+
   const term = describeSymbolic(fact.term);
   const bindingKey = fact.bindingKey;
+  const range = fact.ranges.length === 1 ? fact.ranges[0] : null;
 
-  if (fact.mayConstants.size === 1) {
+  if (fact.mayConstants.size === 1 && range == null) {
     const [entry] = fact.mayConstants.values();
 
     deductions.push({

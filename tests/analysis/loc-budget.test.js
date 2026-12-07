@@ -16,7 +16,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // Static/dynamic coverage cut (2026-12-06): patterns.js + trace.js + fuzz.js.
 // Runtime trace correctness cut (2026-12-06): probe chunks, taint ordering,
 // source-call instrumentation, fuzz target args.
-const BASELINE = 25157;
+// Audit correctness cut (2026-12-07): class/static-block references, closure
+// classification, unknown-observation tracking, trace binding identity.
+const BASELINE = 25450;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

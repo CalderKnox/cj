@@ -634,8 +634,11 @@ function infeasibleDirections(symbolic, nodeId) {
   const directions = new Set();
 
   for (const entry of symbolic?.prunedBranches ?? []) {
+    // 只有常量测试剪枝是“全局不可行”的证明；infeasible-constraint 是
+    // 在当前路径约束下不可满足，兄弟路径上同一方向可能完全可行。
     if (
       entry.nodeId === nodeId &&
+      entry.reason === "constant-test" &&
       (entry.taken === "true" || entry.taken === "false")
     ) {
       directions.add(entry.taken);

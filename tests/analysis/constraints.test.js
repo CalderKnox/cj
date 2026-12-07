@@ -220,6 +220,44 @@ describe(solveConstraints, () => {
     ).toBe(true);
   });
 
+  it("does not derive a value when another program point is unknown", () => {
+    const { fixture, abstractResults } = analyze(`
+      function f(c) {
+        let x;
+        if (c) { x = 1; }
+        return x;
+      }
+    `);
+    const solved = solveConstraints(
+      collectConstraints({ programCFG: fixture, abstractResults }).constraints
+    );
+
+    expect(
+      solved.deductions.some(
+        (entry) => entry.kind === "value" && entry.value === 1
+      )
+    ).toBe(false);
+  });
+
+  it("prefers the range over an earlier stale constant", () => {
+    const { fixture, abstractResults } = analyze(`
+      function f() {
+        let x = 0;
+        x++;
+        return x;
+      }
+    `);
+    const solved = solveConstraints(
+      collectConstraints({ programCFG: fixture, abstractResults }).constraints
+    );
+
+    expect(
+      solved.deductions.some(
+        (entry) => entry.kind === "value" && entry.value === 0
+      )
+    ).toBe(false);
+  });
+
   it("marks unsupported constraints opaque instead of dropping them", () => {
     const solved = solveConstraints([
       {
