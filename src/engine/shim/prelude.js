@@ -35,6 +35,11 @@ var __cj_helpers = (function () {
   var nativeSet = new WeakSet();
   var originalToString = Function.prototype.toString;
 
+  // 引导期引擎判别：V8 的 vm context 有 Intl / WebAssembly，quickjs-wasi
+  // 两者都没有。此判断只用于选择宿主清理策略，不会暴露给用户代码。
+  var isQuickJS =
+    typeof g.Intl === "undefined" && typeof g.WebAssembly === "undefined";
+
   function markNative(fn, name) {
     if (typeof fn !== "function") return fn;
     try {
@@ -46,19 +51,41 @@ var __cj_helpers = (function () {
     return fn;
   }
 
+  // QuickJS 的 native 源码是多行缩进格式，V8 是单行格式；
+  // 后者才是浏览器观测面。
+  var QUICKJS_NATIVE_SOURCE =
+    /^function(?: [^()]*)?\(\) \{\n    \[native code\]\n\}$/;
+  var V8_NATIVE_SOURCE = /^function(?: [^()]*)?\(\) \{ \[native code\] \}$/;
+
+  function nativeName(fn) {
+    var name = "";
+    try {
+      name = typeof fn.name === "string" ? fn.name : "";
+    } catch (error) {
+      name = "";
+    }
+    // V8 对 bound function 的 toString 不显示目标名。
+    if (/^bound /.test(name)) return "";
+    return name;
+  }
+
   function nativeToString() {
     var fn = this;
     if (typeof fn !== "function") return originalToString.call(fn);
-    if (nativeSet.has(fn)) {
-      var name = "";
-      try {
-        name = fn.name || "";
-      } catch (error) {
-        name = "";
-      }
-      return "function " + name + "() { [native code] }";
+    var source = "";
+    try {
+      source = originalToString.call(fn);
+    } catch (error) {
+      source = "";
     }
-    return originalToString.call(fn);
+    if (
+      nativeSet.has(fn) ||
+      QUICKJS_NATIVE_SOURCE.test(source) ||
+      V8_NATIVE_SOURCE.test(source)
+    ) {
+      return "function " + nativeName(fn) + "() { [native code] }";
+    }
+    return source;
   }
 
   if (cfg.policy.cloakNative) {
@@ -72,53 +99,154 @@ var __cj_helpers = (function () {
   }
 
   /**
-   * V8 会通过 Error.prepareStackTrace 生成 .stack；vm 的调用栈里混有
-   * 宿主帧（node:vm、绝对路径）。这里只保留 guest 帧，避免宿主路径泄漏。
-   * QuickJS 没有 captureStackTrace，因此不会安装该属性。
+   * 栈清洗。
+   *
+   * QuickJS 的 Error.stack 是原型访问器：包装 getter 即可把 native 的
+   * 帧文本改写成 V8 浏览器格式，同时不留下
+   * Error.prepareStackTrace / Error.captureStackTrace（浏览器没有它们）。
+   *
+   * V8 的 Error.stack 是实例自有数据属性，必须在捕获时就过滤宿主帧，
+   * 因此 vm 运行时仍需 Error.prepareStackTrace；该差异只存在于弱隔离
+   * 运行时，并由 verification 文档显式记录。
    */
-  if (cfg.policy.scrubStack && typeof Error.captureStackTrace === "function") {
-    var prepareStackTrace = function (error, frames) {
-      var header = error && error.name ? String(error.name) : "Error";
-      if (error && error.message) header += ": " + String(error.message);
-      var lines = [header];
-      for (var i = 0; i < frames.length; i++) {
-        var frame = frames[i];
-        var file = "";
-        try {
-          file = frame.getFileName() || "";
-        } catch (ignored) {
-          file = "";
-        }
-        if (file === "cj-engine-bootstrap.js" || file === "cj-engine-cleanup.js") continue;
-        if (
-          file.indexOf("node:") === 0 ||
-          file.indexOf("file:") === 0 ||
-          file.charAt(0) === "/" ||
-          /^[A-Za-z]:[\\/]/.test(file)
-        ) {
-          continue;
-        }
-        var name = "<anonymous>";
-        var lineNumber = 0;
-        var columnNumber = 0;
-        try {
-          name = frame.getFunctionName() || "<anonymous>";
-          lineNumber = frame.getLineNumber() || 0;
-          columnNumber = frame.getColumnNumber() || 0;
-        } catch (ignoredFrame) {
-          void ignoredFrame;
-        }
-        lines.push("    at " + name + " (" + (file || "<anonymous>") + ":" + lineNumber + ":" + columnNumber + ")");
+  var STACK_FORBIDDEN =
+    /(?:__cj_|cj-engine|node:|internal\/|\/Users\/|\/home\/|\/root\/|quickjs|file:)/i;
+
+  function sanitizeStackLocation(location) {
+    if (STACK_FORBIDDEN.test(location)) return null;
+    // Windows 盘符只可能出现在 token 起始处；避免把 https 的冒号斜杠
+    // 误判为宿主路径。
+    if (/(?:^|\s)[A-Za-z]:[\\/]/.test(location)) return null;
+    return location;
+  }
+
+  function normalizeStack(error, raw) {
+    if (typeof raw !== "string" || raw.length === 0) return raw;
+    var name = "Error";
+    var message = "";
+    try {
+      name = String(error.name || "Error");
+    } catch (ignoredName) {
+      void ignoredName;
+    }
+    try {
+      message = String(error.message || "");
+    } catch (ignoredMessage) {
+      void ignoredMessage;
+    }
+    var lines = raw.split("\n");
+    var frames = [];
+    for (var index = 0; index < lines.length; index++) {
+      var line = lines[index];
+      var frameName = "";
+      var location = "";
+      var named = /^\s*at (.+?) \((.+?):(\d+):(\d+)\)\s*$/.exec(line);
+      if (named) {
+        frameName = named[1];
+        location = named[2] + ":" + named[3] + ":" + named[4];
+      } else {
+        var bare = /^\s*at (.+?):(\d+):(\d+)\s*$/.exec(line);
+        if (!bare) continue;
+        location = bare[1] + ":" + bare[2] + ":" + bare[3];
       }
-      return lines.join("\n");
-    };
-    markNative(prepareStackTrace, "prepareStackTrace");
-    defineProperty(Error, "prepareStackTrace", {
-      value: prepareStackTrace,
-      writable: true,
-      enumerable: false,
-      configurable: true
-    });
+      if (!sanitizeStackLocation(location)) continue;
+      if (frameName === "<anonymous>" || frameName === "<eval>") {
+        frames.push("    at " + location);
+      } else {
+        frames.push("    at " + frameName + " (" + location + ")");
+      }
+    }
+    var header = message ? name + ": " + message : name;
+    if (frames.length === 0) return header;
+    return header + "\n" + frames.join("\n");
+  }
+
+  if (cfg.policy.scrubStack) {
+    if (isQuickJS) {
+      var stackDescriptor = getOwnPropertyDescriptor(Error.prototype, "stack");
+      var nativeStackGetter = stackDescriptor && stackDescriptor.get;
+      if (typeof nativeStackGetter === "function") {
+        var normalizedStackGetter = function () {
+          var raw;
+          try {
+            raw = nativeStackGetter.call(this);
+          } catch (stackError) {
+            void stackError;
+            return undefined;
+          }
+          return normalizeStack(this, raw);
+        };
+        markNative(normalizedStackGetter, "get stack");
+        defineProperty(Error.prototype, "stack", {
+          get: normalizedStackGetter,
+          set: stackDescriptor.set,
+          enumerable: false,
+          configurable: true
+        });
+      }
+    } else if (typeof Error.captureStackTrace === "function") {
+      var prepareStackTrace = function (error, frames) {
+        var header = error && error.name ? String(error.name) : "Error";
+        if (error && error.message) header += ": " + String(error.message);
+        var lines = [header];
+        for (var i = 0; i < frames.length; i++) {
+          var frame = frames[i];
+          var file = "";
+          try {
+            file = frame.getFileName() || "";
+          } catch (ignored) {
+            file = "";
+          }
+          if (file === "cj-engine-bootstrap.js" || file === "cj-engine-cleanup.js") continue;
+          if (
+            file.indexOf("node:") === 0 ||
+            file.indexOf("file:") === 0 ||
+            file.charAt(0) === "/" ||
+            /^[A-Za-z]:[\\/]/.test(file)
+          ) {
+            continue;
+          }
+          var frameName = "";
+          var lineNumber = 0;
+          var columnNumber = 0;
+          try {
+            frameName = frame.getFunctionName() || "";
+            lineNumber = frame.getLineNumber() || 0;
+            columnNumber = frame.getColumnNumber() || 0;
+          } catch (ignoredFrame) {
+            void ignoredFrame;
+          }
+          var location = (file || "<anonymous>") + ":" + lineNumber + ":" + columnNumber;
+          if (frameName) {
+            lines.push("    at " + frameName + " (" + location + ")");
+          } else {
+            lines.push("    at " + location);
+          }
+        }
+        return lines.join("\n");
+      };
+      markNative(prepareStackTrace, "prepareStackTrace");
+      defineProperty(Error, "prepareStackTrace", {
+        value: prepareStackTrace,
+        writable: true,
+        enumerable: false,
+        configurable: true
+      });
+    }
+
+    // 浏览器没有 V8 的 captureStackTrace；不清除会在 typeof 上暴露宿主。
+    try {
+      delete Error.captureStackTrace;
+    } catch (ignoredCapture) {
+      void ignoredCapture;
+    }
+    if (isQuickJS) {
+      try {
+        delete Error.prepareStackTrace;
+      } catch (ignoredPrepare) {
+        void ignoredPrepare;
+      }
+    }
   }
 
   /* ── 属性安装助手 ────────────────────────────────────────────── */
@@ -1023,6 +1151,7 @@ var __cj_helpers = (function () {
   return {
     global: g,
     config: cfg,
+    isQuickJS: isQuickJS,
     windowProto: null,
     define: define,
     accessor: accessor,
