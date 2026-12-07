@@ -1,10 +1,41 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **74** 次推送，`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **78** 次推送，`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录，引擎去特征批次的 CHANGELOG 升级为第 **79** 次推送）。
 
 > 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
 
 ## [Unreleased]
+
+### 新增（Added）
+
+#### 引擎去特征与浏览器平台补环境
+
+- 新增 `intl` / `platform` / `webapi` / `stealth` 四个可组合 installer 并注册进 `INSTALLERS` 与 `DEFAULT_SHIMS`；`intl` 提供 en-US 基线、可确定性复现的 `DateTimeFormat` / `NumberFormat` / `Collator` / `PluralRules` / `RelativeTimeFormat` / `ListFormat` / `DisplayNames` / `Segmenter`、`getCanonicalLocales` 与 `supportedValuesOf`，`intl-formatters.js` 作为共享注入作用域的 helper（`e9167c5`, `5ea0a42`）。
+- 新增 `prelude-date.js`：`Date` 的本地时间、`getTimezoneOffset`、`toString` / `toLocale*` 与 `Intl.DateTimeFormat` 使用同一配置时区；四个浏览器 profile 补充 `timezoneId` / `timezoneShort` / `timezoneName`，消除时区证据之间的矛盾（`e9167c5`）。
+- `platform` 补齐 `DOMException`、`structuredClone`、`AbortController`、`Blob` / `File` / `FormData` / `FileReader` 与 `WebAssembly`（只校验 magic/version 并支持空模块语义）；`webapi` 补齐 `Notification`、`RTCPeerConnection`、`AudioContext`、`MediaStream`、`MessageChannel` / `BroadcastChannel`、`customElements`、`CSS`、`visualViewport`、`Navigation` 与 Chrome 侧 `scheduler` 的形状实现，`webapi-media.js` 承载媒体 / 音频 helper（`321dd37`, `cd94894`）。
+- `document` 新增 `Node` → `Element` → `HTMLElement` → `HTML*Element` 元素层级、`Node` 类型常量与 `HTMLUnknownElement`；`document-canvas.js` 新增 `CanvasRenderingContext2D`、`WebGLRenderingContext`、`ImageData` 与 Canvas 元素形状，`getImageData` / `createImageData` 返回确定性空像素，不执行真实渲染（`a320d44`）。
+- `navigator` 按 profile 分支属性存在性：Chrome 才暴露 `deviceMemory` / `userAgentData` / `connection` 与 `gpu`，Firefox 才暴露 `oscpu` / `buildID`；新增 `permissions`、`mediaDevices`、`storage`（StorageManager）、`serviceWorker`、`locks` 与 `userActivation`，`navigator.languages` 返回冻结数组（`349ef91`）。
+- `crypto.subtle.digest` 提供纯 JS `SHA-256`（其余算法返回 `NotSupportedError`）；`performance` 补齐 `PerformanceTiming` / `PerformanceNavigation` / `PerformanceEntry` 与 `mark` / `measure` / `clearMarks` / `clearMeasures` / `getEntries*`；`screen` 新增 `ScreenOrientation` 标签，`mozOrientation` 仅 Firefox 暴露（`af39bfd`, `daab893`）。
+- `stealth` 在最后运行：删除 `SuppressedError`、`DisposableStack`、`AsyncDisposableStack`、`Float16Array`、`Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`，非 Firefox 额外删除 `InternalError`；按 profile 补齐 `window.chrome`（含 `csi` / `loadTimes` / `runtime`）、Safari 的 `window.safari.pushNotification` / `window.webkit`，以及 Firefox 的 `mozInnerScreenX/Y` / `mozPaintCount` / `scrollMaxX/Y` 表面，并清理引导期残留的 `__cj*` 全局（`67e5ce3`）。
+- `Function.prototype.toString` 把 QuickJS 多行 native 源码统一为 V8 单行 `function f() { [native code] }`；`Error.stack` 经 `Error.prototype` getter 改写为 V8 浏览器格式（header + 页面 URL + 缩进，过滤宿主路径 / `__cj_` / `node:` / `quickjs` 帧）；用户代码脚本 URL 改用配置页面 URL，不再出现 `bundle.js`（`d85ef4f`, `6712860`）。
+- 两个运行时统一删除 `Error.captureStackTrace`，`quickjs` 额外删除 `Error.prepareStackTrace`（`vm` 为过滤宿主栈帧保留）；解码沙箱新增最小去特征引导，执行前归一 native `toString`、清洗错误栈并清理 QuickJS 专有全局，脚本 URL 固定为 `https://example.com/`（`6712860`, `1e69fea`）。
+
+### 变更（Changed）
+
+- `ENVIRONMENT_VERSION` 由 **1** 增至 **2**；`buildEnvironmentSource` 以对象参数传入跨模块 helper（`__cj_helper_bag`），避免宿主打包器把跨模块引用改写成 import 绑定而令注入源码在 guest 内失效（`d25a5fe`）。
+- 对抗性探针由 **54** 条增至 **64** 条，新增 `codec.sha256`、`dom.canvas-surface`、`dom.element-classes`、`identity.browser-apis`、`identity.intl`、`identity.profile-presence`、`identity.timezone-consistency`、`isolation.engine-globals`、`isolation.native-source`、`isolation.stack-v8-shape`（`de593dc`）。
+- `core` 删除全局对象自有的 `Symbol.toStringTag`（不再残留 `"global"`，改由 `Window.prototype` 提供 `[object Window]`），新增 `crossOriginIsolated` / `originAgentCluster`，并为 `MediaQueryList` 与 `History` 补 `Symbol.toStringTag`（`2b8c938`）。
+
+### 修复（Fixed）
+
+- 关闭 QuickJS native 源码格式 / 错误栈对解释器的暴露：统一单行 native 源码、V8 栈形状、页面 URL 文件名，并清除 `Error.captureStackTrace` / `Error.prepareStackTrace` 等宿主专有 API（`6712860`, `1e69fea`）。
+- 修正 `navigator.pdfViewerEnabled` 的文档描述：实现对所有 profile 都暴露该属性，README 与验证契约不再把它列为 Chrome 专有（`349ef91`, `4ca5964`）。
+
+### 测试与文档（Tests & Docs）
+
+- 新增 `tests/engine/stealth.test.js`（8 项）：解释器专有全局与 V8 宿主 Error API 移除、native 源码归一、V8 栈形状、确定性 Intl 与时区一致、navigator profile 存在性、DOM / Canvas / 平台形状、64 条探针集，以及解码沙箱的同一去特征面；逐文件测试基线同步登记（`de593dc`）。
+- 本地验证：`pnpm vitest run` **2077/2077**（114 文件）、`pnpm vv:detect` **13/13**（0 warn、0 drift）、`pnpm engine:verify` 两个运行时各 **64/64**（`sharedDigest` 与 `environmentHash` 一致）。
+- 同步 `docs/engine-verification.md`（新增 **PO-8 去特征面**，更新 PO-3 / PO-6 / PO-7、证据计数与已知缺口）、`src/engine/README.md`（installer 列表、去特征层与限制）、根 `README.md`（installer 清单与探测计数）与 `docs/verification-validation.md`（`validate/engine` 计数）；`ontology/facts/cj-facts.ttl` 新增 8 个引擎组件、`verifyComponent` 54→64，并更新沙箱描述（`4ca5964`, `e0f7c24`）。
 
 ## [1.0.0] - 2026-12-07
 
@@ -301,10 +332,11 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 截至第 **74** 次推送/远端快进同步节点（按时间倒序；`v1.0.0` 发布推送为第 75 次）：
+以下记录 `origin/main` 截至第 **78** 次推送/远端快进同步节点（按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 78 | 2026-12-07 15:43:13 | `e0f7c24` | `2e2ac4f..e0f7c24`（17） | 引擎去特征 / 平台补环境：Intl + 时区 Date、DOM 层级 + Canvas、navigator profile、crypto SHA-256、performance/screen、stealth；环境版本 1→2、探针 54→64 |
 | 74 | 2026-12-06 15:32:49 | `5a2945a` | `d3173d3..5a2945a`（3） | restore 集成：analysis facades、restore wiring、CHANGELOG V&V |
 | 73 | 2026-12-06 14:43:24 | `d3173d3` | `d758cf1..d3173d3`（6） | 洞察引擎：rename、CPG、analysis kernels、orchestrator / CLI / MLIR、CHANGELOG |
 | 72 | 2026-12-05 23:47:35 | `02bd6ff` | `f5a4876..02bd6ff`（1） | 放宽 mssdk 规范化集成测试超时（30s→60s） |
