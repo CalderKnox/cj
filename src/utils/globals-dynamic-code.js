@@ -231,6 +231,7 @@ export function isDynamicCallee(node, scope) {
   return false;
 }
 
+/** 表达式是否指向全局对象（脚本顶层 this 或未被遮蔽的全局别名）。 */
 export function isGlobalObjectExpression(node, scope) {
   if (!node) {
     return false;
@@ -332,6 +333,7 @@ function staticMemberKey(node) {
   return null;
 }
 
+/** 取 MemberExpression 的静态属性名；计算键非字符串字面量时返回 null。 */
 export function staticMemberName(node) {
   if (!t.isMemberExpression(node)) {
     return null;

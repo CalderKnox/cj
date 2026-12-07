@@ -120,6 +120,7 @@ export function webapiDefineMediaStreams(g, h) {
   }
 }
 
+/** 在 guest 中补上 AudioContext 及常用音频节点 / 参数形状。 */
 export function webapiDefineAudioContext(g, h) {
   if (typeof g.AudioContext !== "function") {
     const audioState = new WeakMap();
@@ -261,6 +262,7 @@ export function webapiDefineAudioContext(g, h) {
   }
 }
 
+/** 在 guest 中补上 MediaSource 形状，不支持时按规范抛错。 */
 export function webapiDefineMediaSource(g, h) {
   if (typeof g.MediaSource !== "function") {
     function MediaSource() {

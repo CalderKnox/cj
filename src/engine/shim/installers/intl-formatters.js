@@ -124,6 +124,7 @@ export function intlBuildDateTimeFormat(ctx) {
   return DateTimeFormat;
 }
 
+/** 构建 Intl.NumberFormat 兼容构造器，格式化缓存按实例复用。 */
 export function intlBuildNumberFormat(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -209,6 +210,7 @@ export function intlBuildNumberFormat(ctx) {
   return NumberFormat;
 }
 
+/** 构建 Intl.Collator 兼容构造器，compare 按实例惰性绑定。 */
 export function intlBuildCollator(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -270,6 +272,7 @@ export function intlBuildCollator(ctx) {
   return Collator;
 }
 
+/** 构建 Intl.PluralRules 兼容构造器，提供 select / selectRange。 */
 export function intlBuildPluralRules(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -312,6 +315,7 @@ export function intlBuildPluralRules(ctx) {
   return PluralRules;
 }
 
+/** 构建 Intl.RelativeTimeFormat 兼容构造器，支持数字与自动用语。 */
 export function intlBuildRelativeTimeFormat(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -382,6 +386,7 @@ export function intlBuildRelativeTimeFormat(ctx) {
   return RelativeTimeFormat;
 }
 
+/** 构建 Intl.ListFormat 兼容构造器，按语言连接列表项。 */
 export function intlBuildListFormat(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -422,6 +427,7 @@ export function intlBuildListFormat(ctx) {
   return ListFormat;
 }
 
+/** 构建 Intl.DisplayNames 兼容构造器，返回语言 / 地区 / 货币显示名。 */
 export function intlBuildDisplayNames(ctx) {
   const { h } = ctx;
   const state = new WeakMap();
@@ -496,6 +502,7 @@ export function intlBuildDisplayNames(ctx) {
   return DisplayNames;
 }
 
+/** 构建 Intl.Segmenter 兼容构造器，按字素或单词切分文本。 */
 export function intlBuildSegmenter(ctx) {
   const { h } = ctx;
   const state = new WeakMap();

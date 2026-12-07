@@ -51,6 +51,7 @@ export function documentDefineCanvasClasses(ctx) {
   documentDefineCanvasElement(ctx, Canvas);
 }
 
+/** 安装 Canvas 2D 渲染上下文类与绘图状态默认值。 */
 export function documentDefineCanvas2DClasses(ctx) {
   const { h, g } = ctx;
   const Context2D = h.defineClass("CanvasRenderingContext2D");
@@ -189,6 +190,7 @@ export function documentDefineCanvas2DClasses(ctx) {
   h.define(g, "CanvasRenderingContext2D", Context2D, { enumerable: true });
 }
 
+/** 安装 WebGL 渲染上下文类并返回固定的驱动 / 着色器信息。 */
 export function documentDefineCanvasWebGLClasses(ctx) {
   const { h, g } = ctx;
   const WebGL = h.defineClass("WebGLRenderingContext");
@@ -305,6 +307,7 @@ export function documentDefineCanvasWebGLClasses(ctx) {
   h.define(g, "WebGLRenderingContext", WebGL, { enumerable: true });
 }
 
+/** 为 Canvas 元素补上尺寸、getContext、toDataURL 等成员。 */
 export function documentDefineCanvasElement(ctx, Canvas) {
   const { h } = ctx;
   const contextMap = new WeakMap();
