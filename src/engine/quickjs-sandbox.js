@@ -1,3 +1,4 @@
+import { INTERRUPT_TICKS_PER_MS } from "./runtime/limits.js";
 import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
 
 const DEFAULT_LIMITS = {
@@ -446,17 +447,23 @@ async function evaluate(
     return failure("source too large");
   }
 
-  const state = { deadline: Number.POSITIVE_INFINITY };
+  const state = {
+    ticks: 0,
+    maxTicks: Math.max(1, Math.ceil(limits.timeoutMs * INTERRUPT_TICKS_PER_MS)),
+  };
   let vm = null;
 
   try {
     vm = await createQuickJSVM({
       memoryLimit: limits.memoryLimitBytes,
       maxStackSize: limits.maxStackSizeBytes,
-      interruptHandler: () => Date.now() >= state.deadline,
+      interruptHandler: () => {
+        state.ticks += 1;
+
+        return state.ticks > state.maxTicks;
+      },
     });
 
-    state.deadline = Date.now() + limits.timeoutMs;
     const base64 = vm.evalCode(SANDBOX_BASE64_SOURCE, SANDBOX_FILENAME);
     base64.dispose();
 
@@ -487,7 +494,6 @@ async function evaluate(
 
     return failure(message);
   } finally {
-    state.deadline = Number.POSITIVE_INFINITY;
     vm?.dispose();
   }
 }

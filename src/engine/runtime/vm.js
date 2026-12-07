@@ -7,6 +7,7 @@ import {
   bootstrapGlobals,
 } from "../shim/environment.js";
 import { normalizeLimits } from "./limits.js";
+import { normalizeDrainPayload, normalizeLogs } from "./normalize.js";
 import {
   buildFailure,
   describeThrown,
@@ -553,18 +554,6 @@ function capture(context) {
   };
 }
 
-function normalizeDrainPayload(payload) {
-  if (!payload || typeof payload !== "object") {
-    return { fired: 0, truncated: true, pending: 0 };
-  }
-
-  return {
-    fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
-    truncated: Boolean(payload.truncated),
-    pending: Math.max(0, Math.floor(Number(payload.pending) || 0)),
-  };
-}
-
 /**
  * 在 guest context 内调用一个已捕获的 guest 函数，并让 vm 的 timeout 覆盖
  * 整个调用（包括可能的 Proxy / getter 陷阱）。
@@ -606,20 +595,6 @@ function callGuarded(context, fn, args, timeoutMs) {
       Reflect.deleteProperty(context, key);
     }
   }
-}
-
-function normalizeLogs(payload) {
-  if (!payload || !Array.isArray(payload.entries)) {
-    return { entries: [], dropped: 0 };
-  }
-
-  const entries = [];
-
-  for (const entry of payload.entries) {
-    entries.push({ level: String(entry.level), text: String(entry.text) });
-  }
-
-  return { entries, dropped: Number(payload.dropped) || 0 };
 }
 
 /** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */

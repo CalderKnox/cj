@@ -19,6 +19,35 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxTimerDrainRounds: 16,
 });
 
+/**
+ * quickjs-wasi 的中断回调大约每 5000 条字节码触发一次（本机实测约
+ * 5 ticks/ms）。把 `timeoutMs` 换算成固定 tick 预算，使中断决策只取决于
+ * 执行的字节码数量，与机器速度、负载和墙钟无关。
+ */
+export const INTERRUPT_TICKS_PER_MS = 8;
+
+/**
+ * 为一个执行段创建确定性中断预算。
+ *
+ * @param {number} timeoutMs
+ * @returns {{ ticks: number, maxTicks: number }}
+ */
+export function createInterruptBudget(timeoutMs) {
+  return {
+    ticks: 0,
+    maxTicks: Math.max(1, Math.ceil(timeoutMs * INTERRUPT_TICKS_PER_MS)),
+  };
+}
+
+/**
+ * 解除中断预算（宿主侧桥接调用期间）。
+ *
+ * @returns {{ ticks: number, maxTicks: number }}
+ */
+export function createDisarmedBudget() {
+  return { ticks: 0, maxTicks: Number.POSITIVE_INFINITY };
+}
+
 const INTEGER_LIMITS = Object.freeze([
   "timeoutMs",
   "memoryLimitBytes",

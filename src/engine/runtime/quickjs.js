@@ -3,7 +3,12 @@ import {
   buildEnvironmentSource,
   bootstrapGlobals,
 } from "../shim/environment.js";
-import { normalizeLimits } from "./limits.js";
+import {
+  normalizeLimits,
+  createDisarmedBudget,
+  createInterruptBudget,
+} from "./limits.js";
+import { normalizeDrainPayload, normalizeLogs } from "./normalize.js";
 import { createQuickJSVM } from "./quickjs-wasi.js";
 import { buildFailure, sanitizeMessage } from "./result.js";
 import { decodeValue } from "./serialize.js";
@@ -43,7 +48,7 @@ export const quickjsRuntime = Object.freeze({
     const limits = normalizeLimits(options.limits);
 
     const state = {
-      deadline: Number.POSITIVE_INFINITY,
+      budget: createDisarmedBudget(),
       disposed: false,
       interrupted: false,
       settleTruncated: false,
@@ -54,7 +59,15 @@ export const quickjsRuntime = Object.freeze({
       memoryLimit: limits.memoryLimitBytes,
       maxStackSize: limits.maxStackSizeBytes,
       interruptHandler: () => {
-        const expired = Date.now() >= state.deadline;
+        const { budget } = state;
+
+        if (budget.maxTicks === Number.POSITIVE_INFINITY) {
+          return false;
+        }
+
+        budget.ticks += 1;
+
+        const expired = budget.ticks > budget.maxTicks;
 
         if (expired) {
           state.interrupted = true;
@@ -172,9 +185,12 @@ export const quickjsRuntime = Object.freeze({
 });
 
 function bootstrapQuickJS({ vm, state, limits, source }) {
+  const previous = state.budget;
+  state.budget = createInterruptBudget(
+    Math.max(limits.timeoutMs, BOOTSTRAP_TIMEOUT_MS)
+  );
+
   try {
-    state.deadline =
-      Date.now() + Math.max(limits.timeoutMs, BOOTSTRAP_TIMEOUT_MS);
     const bootstrap = vm.evalCode(source, "cj-engine-bootstrap.js");
     bootstrap.dispose();
   } catch (error) {
@@ -183,7 +199,7 @@ function bootstrapQuickJS({ vm, state, limits, source }) {
       { cause: error }
     );
   } finally {
-    state.deadline = Number.POSITIVE_INFINITY;
+    state.budget = previous;
   }
 
   try {
@@ -287,7 +303,7 @@ function evaluateQuickJS(session, code, evalOptions) {
 function runQuickJSOutcome(session, started, sourceHash, produce) {
   const { vm, limits, state } = session;
 
-  state.deadline = started + limits.timeoutMs;
+  state.budget = createInterruptBudget(limits.timeoutMs);
   state.interrupted = false;
   state.settleTruncated = false;
   state.asyncError = null;
@@ -303,7 +319,7 @@ function runQuickJSOutcome(session, started, sourceHash, produce) {
       settleQuickJS(session);
     }
 
-    state.deadline = Number.POSITIVE_INFINITY;
+    state.budget = createDisarmedBudget();
     const logResult = drainQuickJS(session);
 
     return {
@@ -343,7 +359,7 @@ function runQuickJSOutcome(session, started, sourceHash, produce) {
     serializationError = errorInfo(error);
   } finally {
     outcome.dispose();
-    state.deadline = Number.POSITIVE_INFINITY;
+    state.budget = createDisarmedBudget();
   }
 
   const logResult = drainQuickJS(session);
@@ -384,8 +400,8 @@ function drainQuickJS(session) {
     return { entries: [], dropped: 0 };
   }
 
-  const previous = state.deadline;
-  state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
+  const previous = state.budget;
+  state.budget = createInterruptBudget(Math.min(limits.timeoutMs, 1000));
 
   try {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
@@ -400,7 +416,7 @@ function drainQuickJS(session) {
 
     return { entries: [], dropped: 0 };
   } finally {
-    state.deadline = previous;
+    state.budget = previous;
   }
 }
 
@@ -411,8 +427,8 @@ function advanceQuickJS(session, ms) {
     return 0;
   }
 
-  const previous = state.deadline;
-  state.deadline = Date.now() + limits.timeoutMs;
+  const previous = state.budget;
+  state.budget = createInterruptBudget(limits.timeoutMs);
   let argument = null;
 
   try {
@@ -440,7 +456,7 @@ function advanceQuickJS(session, ms) {
       argument.dispose();
     }
 
-    state.deadline = previous;
+    state.budget = previous;
   }
 }
 
@@ -457,8 +473,8 @@ function drainTimersQuickJS(session, horizonMs, maxCallbacks) {
     return { fired: 0, truncated: true, pending: 0 };
   }
 
-  const previous = state.deadline;
-  state.deadline = Date.now() + limits.timeoutMs;
+  const previous = state.budget;
+  state.budget = createInterruptBudget(limits.timeoutMs);
   let horizonArgument = null;
   let budgetArgument = null;
 
@@ -493,20 +509,8 @@ function drainTimersQuickJS(session, horizonMs, maxCallbacks) {
       budgetArgument.dispose();
     }
 
-    state.deadline = previous;
+    state.budget = previous;
   }
-}
-
-function normalizeDrainPayload(payload) {
-  if (!payload || typeof payload !== "object") {
-    return { fired: 0, truncated: true, pending: 0 };
-  }
-
-  return {
-    fired: Math.max(0, Math.floor(Number(payload.fired) || 0)),
-    truncated: Boolean(payload.truncated),
-    pending: Math.max(0, Math.floor(Number(payload.pending) || 0)),
-  };
 }
 
 function nowQuickJS(session) {
@@ -516,8 +520,8 @@ function nowQuickJS(session) {
     return 0;
   }
 
-  const previous = state.deadline;
-  state.deadline = Date.now() + Math.min(limits.timeoutMs, 1000);
+  const previous = state.budget;
+  state.budget = createInterruptBudget(Math.min(limits.timeoutMs, 1000));
 
   try {
     const result = vm.callFunction(session.handles.now, vm.undefined);
@@ -532,7 +536,7 @@ function nowQuickJS(session) {
 
     return 0;
   } finally {
-    state.deadline = previous;
+    state.budget = previous;
   }
 }
 
@@ -790,20 +794,6 @@ function safeDump(vm, handle) {
 
     return null;
   }
-}
-
-function normalizeLogs(payload) {
-  if (!payload || !Array.isArray(payload.entries)) {
-    return { entries: [], dropped: 0 };
-  }
-
-  const entries = [];
-
-  for (const entry of payload.entries) {
-    entries.push({ level: String(entry.level), text: String(entry.text) });
-  }
-
-  return { entries, dropped: Number(payload.dropped) || 0 };
 }
 
 function isInterrupt(message) {
