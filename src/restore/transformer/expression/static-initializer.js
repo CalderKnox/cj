@@ -10,6 +10,78 @@ const STATIC_LITERAL_TYPES = new Set([
   "RegExpLiteral",
 ]);
 
+// 强制类型转换（ToPrimitive / ToString / ToNumber）只会对原始值安全；
+// RegExp 字面量是对象，`+/re/` 会走 RegExp.prototype 的转换方法。
+const PRIMITIVE_LITERAL_TYPES = new Set([
+  "StringLiteral",
+  "NumericLiteral",
+  "BooleanLiteral",
+  "NullLiteral",
+  "BigIntLiteral",
+  "DecimalLiteral",
+]);
+
+/**
+ * 表达式在隐式类型转换位置上是否只产生原始值，且不读取任何标识符。
+ *
+ * BinaryExpression（`a + b`）、TemplateLiteral（`${x}`）与计算键都会对
+ * 操作数执行 ToPrimitive / ToString / ToPropertyKey；对象操作数因此可能
+ * 调用用户改写过的 valueOf / toString / Symbol.toPrimitive。
+ *
+ * @param {import("@babel/types").Node | null} node
+ * @returns {boolean}
+ */
+function isPrimitiveExpression(node) {
+  if (!node) {
+    return false;
+  }
+
+  if (PRIMITIVE_LITERAL_TYPES.has(node.type)) {
+    return true;
+  }
+
+  switch (node.type) {
+    case "ParenthesizedExpression": {
+      return isPrimitiveExpression(node.expression);
+    }
+
+    case "UnaryExpression": {
+      return isPrimitiveExpression(node.argument);
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      return (
+        isPrimitiveExpression(node.left) && isPrimitiveExpression(node.right)
+      );
+    }
+
+    case "ConditionalExpression": {
+      return (
+        isPrimitiveExpression(node.test) &&
+        isPrimitiveExpression(node.consequent) &&
+        isPrimitiveExpression(node.alternate)
+      );
+    }
+
+    case "SequenceExpression": {
+      return node.expressions.every((expression) =>
+        isPrimitiveExpression(expression)
+      );
+    }
+
+    case "TemplateLiteral": {
+      return node.expressions.every((expression) =>
+        isPrimitiveExpression(expression)
+      );
+    }
+
+    default: {
+      return false;
+    }
+  }
+}
+
 /**
  * 判断一个表达式在求值时是否 **不可能执行用户代码**，也不会读取
  * `forbiddenNames` 中的绑定。
@@ -54,14 +126,19 @@ export function isStaticInitializer(node, forbiddenNames = new Set()) {
     }
 
     case "UnaryExpression": {
-      return isStaticInitializer(node.argument, forbiddenNames);
+      // `+ - ~` 会对对象操作数执行 ToPrimitive；typeof / ! / void 不会。
+      return node.operator === "+" ||
+        node.operator === "-" ||
+        node.operator === "~"
+        ? isPrimitiveExpression(node.argument)
+        : isStaticInitializer(node.argument, forbiddenNames);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
+      // 两个操作数都会（或可能）参与隐式转换；只接受原始值表达式。
       return (
-        isStaticInitializer(node.left, forbiddenNames) &&
-        isStaticInitializer(node.right, forbiddenNames)
+        isPrimitiveExpression(node.left) && isPrimitiveExpression(node.right)
       );
     }
 
@@ -80,8 +157,9 @@ export function isStaticInitializer(node, forbiddenNames = new Set()) {
     }
 
     case "TemplateLiteral": {
+      // `${x}` 会执行 ToString(x)。
       return node.expressions.every((expression) =>
-        isStaticInitializer(expression, forbiddenNames)
+        isPrimitiveExpression(expression)
       );
     }
 
@@ -92,7 +170,8 @@ export function isStaticInitializer(node, forbiddenNames = new Set()) {
         } // 数组空位
 
         if (t.isSpreadElement(element)) {
-          return isStaticInitializer(element.argument, forbiddenNames);
+          // 展开会调用 Symbol.iterator，可能执行用户代码。
+          return false;
         }
 
         return isStaticInitializer(element, forbiddenNames);
@@ -102,13 +181,13 @@ export function isStaticInitializer(node, forbiddenNames = new Set()) {
     case "ObjectExpression": {
       return node.properties.every((property) => {
         if (t.isSpreadElement(property)) {
-          return isStaticInitializer(property.argument, forbiddenNames);
+          // 对象展开会读取源对象的 getter。
+          return false;
         }
 
         if (t.isObjectProperty(property)) {
           const keyIsSafe =
-            !property.computed ||
-            isStaticInitializer(property.key, forbiddenNames);
+            !property.computed || isPrimitiveExpression(property.key);
 
           return (
             keyIsSafe && isStaticInitializer(property.value, forbiddenNames)
@@ -117,10 +196,7 @@ export function isStaticInitializer(node, forbiddenNames = new Set()) {
 
         if (t.isObjectMethod(property)) {
           // 方法体 / getter / setter 在对象创建时不会执行
-          return (
-            !property.computed ||
-            isStaticInitializer(property.key, forbiddenNames)
-          );
+          return !property.computed || isPrimitiveExpression(property.key);
         }
 
         return false;
