@@ -9,7 +9,7 @@ import {
 } from "./prelude.js";
 
 /** 环境源码版本；任何影响 guest 可见语义的改动都应递增。 */
-export const ENVIRONMENT_VERSION = 1;
+export const ENVIRONMENT_VERSION = 2;
 
 const LINE_SEPARATOR = String.fromCharCode(0x20_28);
 const PARAGRAPH_SEPARATOR = String.fromCharCode(0x20_29);
@@ -65,7 +65,11 @@ export function buildEnvironmentSource(config, limits, options = {}) {
         .map((part) => `var ${part.name} = (${part.toString()});`)
         .join("\n");
 
-      return `/* shim: ${name} */\n${definitions}\n${parts[0].name}(globalThis, __cj_config, __cj_helpers);`;
+      // Helper 函数可能来自不同宿主模块；以对象参数传入，避免宿主打包器
+      // 把跨模块引用改写成 import 绑定，导致注入源码在 guest 内失效。
+      const bag = parts.map((part) => `${part.name}: ${part.name}`).join(", ");
+
+      return `/* shim: ${name} */\n${definitions}\nvar __cj_helper_bag = { ${bag} };\n${parts[0].name}(globalThis, __cj_config, __cj_helpers, __cj_helper_bag);`;
     })
     .join("\n");
 
