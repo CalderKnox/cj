@@ -1,3 +1,10 @@
+import {
+  documentDefineCanvas2DClasses,
+  documentDefineCanvasClasses,
+  documentDefineCanvasElement,
+  documentDefineCanvasWebGLClasses,
+} from "./document-canvas.js";
+
 export const documentInstaller = Object.freeze({
   main: installDocument,
   helpers: [
@@ -7,6 +14,11 @@ export const documentInstaller = Object.freeze({
     documentCreateClassList,
     documentCollection,
     documentDefineElementClass,
+    documentDefineElementHierarchy,
+    documentDefineCanvasClasses,
+    documentDefineCanvas2DClasses,
+    documentDefineCanvasWebGLClasses,
+    documentDefineCanvasElement,
     documentDefineElementAccessors,
     documentDefineElementMethods,
     documentDefineTextClasses,
@@ -24,10 +36,12 @@ export const documentInstaller = Object.freeze({
  * cookie、createElement 的标签与属性、style/classList、空集合查询、事件
  * 监听与 ownerDocument 关系。
  */
-function installDocument(g, config, h) {
+function installDocument(g, config, h, helpers) {
   const ctx = documentCreateContext(g, config, h);
 
   documentDefineElementClass(ctx);
+  documentDefineElementHierarchy(ctx);
+  helpers.documentDefineCanvasClasses(ctx);
   documentDefineTextClasses(ctx);
   documentDefineDocumentClass(ctx);
   documentCreateInstance(ctx);
@@ -52,6 +66,9 @@ function documentCreateContext(g, config, h) {
     elementState: new WeakMap(),
     nodeState: new WeakMap(),
     Element: null,
+    HTMLElement: null,
+    HTMLUnknownElement: null,
+    elementClasses: null,
     Text: null,
     DocumentFragment: null,
     Document: null,
@@ -78,6 +95,7 @@ function documentElementState(ctx, element) {
       classList: documentCreateClassList(ctx.h),
       dataset: Object.create(null),
     };
+    ctx.h.tag(state.dataset, "DOMStringMap");
     ctx.elementState.set(element, state);
   }
 
@@ -107,6 +125,8 @@ function documentCreateStyle(h) {
       h.mark(style[key], key);
     }
   }
+
+  h.tag(style, "CSSStyleDeclaration");
 
   return style;
 }
@@ -191,20 +211,31 @@ function documentCreateClassList(h) {
     },
     { enumerable: false }
   );
+  h.tag(classList, "DOMTokenList");
 
   return classList;
 }
 
-function documentCollection(h, items) {
-  const list = {
-    item(index) {
-      return items[Number(index)] || null;
-    },
-    namedItem() {
-      return null;
-    },
-  };
+function documentCollection(h, items, kind) {
+  const Constructor = h.collections && h.collections[kind || "NodeList"];
+  const list = Constructor ? Object.create(Constructor.prototype) : {};
 
+  h.define(
+    list,
+    "item",
+    h.mark((index) => {
+      return items[Number(index)] || null;
+    }, "item"),
+    { writable: true, enumerable: false, configurable: true }
+  );
+  h.define(
+    list,
+    "namedItem",
+    h.mark(() => {
+      return null;
+    }, "namedItem"),
+    { writable: true, enumerable: false, configurable: true }
+  );
   h.define(list, "length", items.length, {
     writable: false,
     enumerable: false,
@@ -216,17 +247,19 @@ function documentCollection(h, items) {
     configurable: true,
   });
 
-  for (const key in list) {
-    if (typeof list[key] === "function") {
-      h.mark(list[key], key);
-    }
-  }
-
   return list;
 }
 
 function documentDefineElementClass(ctx) {
-  const Element = ctx.h.defineClass("Element", ctx.g.EventTarget.prototype);
+  let Node = ctx.g.Node;
+
+  if (typeof Node !== "function") {
+    Node = ctx.h.defineClass("Node", ctx.g.EventTarget.prototype);
+    ctx.h.define(ctx.g, "Node", Node, { enumerable: true });
+  }
+
+  ctx.Node = Node;
+  const Element = ctx.h.defineClass("Element", Node.prototype);
   ctx.Element = Element;
   documentDefineElementAccessors(ctx, Element);
   documentDefineElementMethods(ctx, Element);
@@ -234,8 +267,127 @@ function documentDefineElementClass(ctx) {
   return Element;
 }
 
+function documentDefineElementHierarchy(ctx) {
+  const { h, g } = ctx;
+  const NODE_TYPES = {
+    ELEMENT_NODE: 1,
+    ATTRIBUTE_NODE: 2,
+    TEXT_NODE: 3,
+    CDATA_SECTION_NODE: 4,
+    PROCESSING_INSTRUCTION_NODE: 7,
+    COMMENT_NODE: 8,
+    DOCUMENT_NODE: 9,
+    DOCUMENT_TYPE_NODE: 10,
+    DOCUMENT_FRAGMENT_NODE: 11,
+  };
+
+  for (const name of Object.keys(NODE_TYPES)) {
+    h.define(ctx.Node, name, NODE_TYPES[name], {
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+    h.define(ctx.Node.prototype, name, NODE_TYPES[name], {
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  }
+
+  h.collections = Object.create(null);
+
+  for (const name of [
+    "NodeList",
+    "HTMLCollection",
+    "DOMTokenList",
+    "DOMStringMap",
+    "CSSStyleDeclaration",
+  ]) {
+    h.collections[name] = h.defineClass(name);
+    h.define(g, name, h.collections[name], { enumerable: true });
+  }
+
+  const HTMLElement = h.defineClass("HTMLElement", ctx.Element.prototype);
+  const interfaces = Object.create(null);
+  const tags = {
+    HTML: "HTMLHtmlElement",
+    HEAD: "HTMLHeadElement",
+    BODY: "HTMLBodyElement",
+    DIV: "HTMLDivElement",
+    SPAN: "HTMLSpanElement",
+    P: "HTMLParagraphElement",
+    A: "HTMLAnchorElement",
+    IMG: "HTMLImageElement",
+    SCRIPT: "HTMLScriptElement",
+    STYLE: "HTMLStyleElement",
+    LINK: "HTMLLinkElement",
+    META: "HTMLMetaElement",
+    INPUT: "HTMLInputElement",
+    FORM: "HTMLFormElement",
+    BUTTON: "HTMLButtonElement",
+    CANVAS: "HTMLCanvasElement",
+    TEXTAREA: "HTMLTextAreaElement",
+    SELECT: "HTMLSelectElement",
+    OPTION: "HTMLOptionElement",
+    IFRAME: "HTMLIFrameElement",
+    VIDEO: "HTMLVideoElement",
+    AUDIO: "HTMLAudioElement",
+    SOURCE: "HTMLSourceElement",
+    TABLE: "HTMLTableElement",
+    TR: "HTMLTableRowElement",
+    TD: "HTMLTableCellElement",
+    TH: "HTMLTableCellElement",
+    UL: "HTMLUListElement",
+    OL: "HTMLOListElement",
+    LI: "HTMLLIElement",
+    BR: "HTMLBRElement",
+    HR: "HTMLHRElement",
+    PRE: "HTMLPreElement",
+    LABEL: "HTMLLabelElement",
+    H1: "HTMLHeadingElement",
+    H2: "HTMLHeadingElement",
+    H3: "HTMLHeadingElement",
+    H4: "HTMLHeadingElement",
+    H5: "HTMLHeadingElement",
+    H6: "HTMLHeadingElement",
+  };
+
+  function interfaceFor(name) {
+    if (!interfaces[name]) {
+      interfaces[name] = h.defineClass(name, HTMLElement.prototype);
+      h.define(g, name, interfaces[name], { enumerable: true });
+    }
+    return interfaces[name];
+  }
+
+  const classes = Object.create(null);
+
+  for (const tag of Object.keys(tags)) {
+    classes[tag] = interfaceFor(tags[tag]);
+  }
+
+  const HTMLUnknownElement = interfaceFor("HTMLUnknownElement");
+  ctx.HTMLElement = HTMLElement;
+  ctx.HTMLUnknownElement = HTMLUnknownElement;
+  ctx.elementClasses = classes;
+  h.define(g, "HTMLElement", HTMLElement, { enumerable: true });
+}
+
 function documentDefineElementAccessors(ctx, Element) {
   const { h } = ctx;
+
+  function viewportElement(element) {
+    return element === ctx.documentElement || element === ctx.body;
+  }
+
+  function elementWidth(element) {
+    return viewportElement(element) ? ctx.config.screen.innerWidth : 0;
+  }
+
+  function elementHeight(element) {
+    return viewportElement(element) ? ctx.config.screen.innerHeight : 0;
+  }
+
   h.accessors(Element.prototype, {
     get tagName() {
       return documentElementState(ctx, this).tagName;
@@ -264,7 +416,8 @@ function documentDefineElementAccessors(ctx, Element) {
     get children() {
       return documentCollection(
         ctx.h,
-        documentElementState(ctx, this).children
+        documentElementState(ctx, this).children,
+        "HTMLCollection"
       );
     },
     get childNodes() {
@@ -342,22 +495,22 @@ function documentDefineElementAccessors(ctx, Element) {
       documentElementState(ctx, this).text = String(value);
     },
     get offsetWidth() {
-      return 0;
+      return elementWidth(this);
     },
     get offsetHeight() {
-      return 0;
+      return elementHeight(this);
     },
     get clientWidth() {
-      return 0;
+      return elementWidth(this);
     },
     get clientHeight() {
-      return 0;
+      return elementHeight(this);
     },
     get scrollWidth() {
-      return 0;
+      return elementWidth(this);
     },
     get scrollHeight() {
-      return 0;
+      return elementHeight(this);
     },
     get src() {
       return documentElementState(ctx, this).attributes.src || "";
@@ -494,14 +647,22 @@ function documentDefineElementMethods(ctx, Element) {
       return documentCollection(ctx.h, []);
     },
     getBoundingClientRect() {
+      const viewport = this === ctx.documentElement || this === ctx.body;
+      const width = viewport ? ctx.config.screen.innerWidth : 0;
+      const height = viewport ? ctx.config.screen.innerHeight : 0;
+
+      if (typeof ctx.g.DOMRect === "function") {
+        return new ctx.g.DOMRect(0, 0, width, height);
+      }
+
       return {
         x: 0,
         y: 0,
-        width: 0,
-        height: 0,
+        width,
+        height,
         top: 0,
-        right: 0,
-        bottom: 0,
+        right: width,
+        bottom: height,
         left: 0,
       };
     },
@@ -517,7 +678,7 @@ function documentDefineElementMethods(ctx, Element) {
 
 function documentDefineTextClasses(ctx) {
   const { h } = ctx;
-  const Text = h.defineClass("Text", ctx.g.EventTarget.prototype);
+  const Text = h.defineClass("Text", ctx.Node.prototype);
   h.accessors(Text.prototype, {
     get nodeType() {
       return 3;
@@ -558,7 +719,7 @@ function documentDefineTextClasses(ctx) {
 
   const DocumentFragment = h.defineClass(
     "DocumentFragment",
-    ctx.g.EventTarget.prototype
+    ctx.Node.prototype
   );
 
   h.accessors(DocumentFragment.prototype, {
@@ -580,7 +741,7 @@ function documentDefineTextClasses(ctx) {
 }
 
 function documentDefineDocumentClass(ctx) {
-  const Document = ctx.h.defineClass("Document", ctx.g.EventTarget.prototype);
+  const Document = ctx.h.defineClass("Document", ctx.Node.prototype);
   ctx.Document = Document;
   documentDefineDocumentAccessors(ctx, Document);
   documentDefineDocumentMethods(ctx, Document);
@@ -612,6 +773,9 @@ function documentDefineDocumentAccessors(ctx, Document) {
       return ctx.config.location.href;
     },
     get documentURI() {
+      return ctx.config.location.href;
+    },
+    get baseURI() {
       return ctx.config.location.href;
     },
     get referrer() {
@@ -712,6 +876,18 @@ function documentDefineDocumentAccessors(ctx, Document) {
     get fonts() {
       return ctx.fonts;
     },
+    get styleSheets() {
+      return ctx.styleSheets;
+    },
+    get adoptedStyleSheets() {
+      return [];
+    },
+    set adoptedStyleSheets(value) {
+      void value;
+    },
+    get timeline() {
+      return ctx.timeline;
+    },
   });
   void h;
 }
@@ -720,13 +896,13 @@ function documentDefineDocumentMethods(ctx, Document) {
   ctx.h.methods(Document.prototype, {
     createElement(tagName) {
       const name = String(tagName || "div").toUpperCase();
-      const element = Object.create(ctx.Element.prototype);
+      const Constructor =
+        (ctx.elementClasses && ctx.elementClasses[name]) ||
+        ctx.HTMLUnknownElement ||
+        ctx.Element;
+      const element = Object.create(Constructor.prototype);
       const state = documentElementState(ctx, element);
       state.tagName = name;
-      ctx.h.tag(
-        element,
-        `HTML${name.charAt(0)}${name.slice(1).toLowerCase()}Element`
-      );
 
       return element;
     },
@@ -807,6 +983,8 @@ function documentDefineDocumentMethods(ctx, Document) {
 
 function documentCreateInstance(ctx) {
   const fonts = {
+    status: "loaded",
+    size: 0,
     ready: Promise.resolve(),
     check() {
       return true;
@@ -825,8 +1003,28 @@ function documentCreateInstance(ctx) {
       ctx.h.mark(fonts[fontKey], fontKey);
     }
   }
+  ctx.h.tag(fonts, "FontFaceSet");
 
   ctx.fonts = fonts;
+
+  const styleSheets = {
+    length: 0,
+    item() {
+      return null;
+    },
+  };
+  ctx.h.mark(styleSheets.item, "item");
+  ctx.h.tag(styleSheets, "StyleSheetList");
+  ctx.styleSheets = styleSheets;
+
+  const timeline = {};
+  ctx.h.accessor(timeline, "currentTime", {
+    get() {
+      return ctx.g.performance ? ctx.g.performance.now() : 0;
+    },
+  });
+  ctx.h.tag(timeline, "DocumentTimeline");
+  ctx.timeline = timeline;
 
   const document = Object.create(ctx.Document.prototype);
   ctx.document = document;
