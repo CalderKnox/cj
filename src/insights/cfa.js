@@ -194,7 +194,8 @@ function analyzeFunction(cfg, budgets) {
     reducible: irreducible.length === 0,
     exitReachable: canReachExit,
     converged: dominance.converged,
-    complete: dominance.converged,
+    // 循环体被预算截断时，loops/支配关系只覆盖部分自然循环，不能声称完整。
+    complete: dominance.converged && !limitations.has("cfa-loop-budget"),
     limitations: [...limitations].sort(compareText),
   };
 }

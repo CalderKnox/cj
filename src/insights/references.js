@@ -523,7 +523,13 @@ function walk(rootPath, bucket, context) {
     return;
   }
 
-  if (isFunctionNode(rootPath.node) || isClassNode(rootPath.node)) {
+  if (isFunctionNode(rootPath.node)) {
+    return;
+  }
+
+  if (isClassNode(rootPath.node)) {
+    walkClass(rootPath, bucket, context);
+
     return;
   }
 
@@ -534,7 +540,15 @@ function walk(rootPath, bucket, context) {
         return;
       }
 
-      if (isFunctionNode(path.node) || isClassNode(path.node)) {
+      if (isFunctionNode(path.node)) {
+        visitFunctionHeader(path, bucket, context);
+        path.skip();
+
+        return;
+      }
+
+      if (isClassNode(path.node)) {
+        walkClass(path, bucket, context);
         path.skip();
 
         return;
@@ -599,6 +613,97 @@ function walk(rootPath, bucket, context) {
       if (accessPath) {
         addFieldRead(path, accessPath, bucket, context);
       }
+    }
+  }
+}
+
+/**
+ * 收集 class 声明 / 表达式在**定义时**会执行的表达式：
+ * superClass、decorators、计算键、字段初始化器与 static block。
+ * 方法体在调用时才执行，仍由各自的函数分析负责。
+ *
+ * @param {import("@babel/traverse").NodePath} classPath
+ * @param {object} bucket
+ * @param {object} context
+ */
+function walkClass(classPath, bucket, context) {
+  const node = classPath.node;
+
+  if (!node) {
+    return;
+  }
+
+  if (node.superClass) {
+    walk(classPath.get("superClass"), bucket, context);
+  }
+
+  const decorators = classPath.get("decorators");
+
+  if (Array.isArray(decorators)) {
+    for (const decorator of decorators) {
+      walk(decorator, bucket, context);
+    }
+  }
+
+  const body = classPath.get("body");
+
+  if (!body?.node) {
+    return;
+  }
+
+  for (const element of body.get("body") ?? []) {
+    const elementNode = element.node;
+
+    if (!elementNode) {
+      continue;
+    }
+
+    const elementDecorators = element.get("decorators");
+
+    if (Array.isArray(elementDecorators)) {
+      for (const decorator of elementDecorators) {
+        walk(decorator, bucket, context);
+      }
+    }
+
+    if (elementNode.computed && elementNode.key) {
+      walk(element.get("key"), bucket, context);
+    }
+
+    if (element.isClassProperty?.() || element.isClassPrivateProperty?.()) {
+      if (elementNode.value) {
+        walk(element.get("value"), bucket, context);
+      }
+    }
+
+    if (element.isStaticBlock?.()) {
+      for (const statement of element.get("body") ?? []) {
+        walk(statement, bucket, context);
+      }
+    }
+  }
+}
+
+/**
+ * 普通函数 / 方法在定义时只执行计算键与 decorators；参数默认值和方法体
+ * 都在调用时执行。
+ */
+function visitFunctionHeader(functionPath, bucket, context) {
+  const node = functionPath.node;
+
+  if (!node) {
+    return;
+  }
+
+  if (node.computed && node.key) {
+    walk(functionPath.get("key"), bucket, context);
+  }
+
+  const decorators = functionPath.get("decorators");
+
+  if (Array.isArray(decorators)) {
+    for (const decorator of decorators) {
+      walk(decorator, bucket, context);
     }
   }
 }
@@ -984,7 +1089,9 @@ export function collectClosureAccessKeys(cfg, keyFor) {
     return { reads, writes };
   }
 
-  const resolve = (targetPath) => {
+  const rootIsFunction = isFunctionNode(cfg?.path?.node);
+
+  const resolve = (targetPath, kind) => {
     const node = targetPath?.node;
 
     if (!node || node.type !== "Identifier") {
@@ -994,7 +1101,21 @@ export function collectClosureAccessKeys(cfg, keyFor) {
     const binding = targetPath.scope?.getBinding?.(node.name) ?? null;
 
     if (!binding) {
-      return `global:${node.name}`;
+      // 未声明的自由全局：写入必须保留，因为调用边界要用它们做失效；
+      // 读取只有在“嵌套函数内”才真正对数据流不可见（references.walk
+      // 不进入嵌套函数）。根层全局读取已经记录在 references.reads 中，
+      // 不能再算作闭包访问，否则几乎每个真实程序都 complete=false。
+      if (kind === "write") {
+        return `global:${node.name}`;
+      }
+
+      if (!rootIsFunction) {
+        return targetPath.getFunctionParent?.() ? `global:${node.name}` : null;
+      }
+
+      return targetPath.getFunctionParent?.()?.node === cfg.path.node
+        ? null
+        : `global:${node.name}`;
     }
 
     const useFunction = targetPath.scope?.getFunctionParent?.() ?? null;
@@ -1012,7 +1133,7 @@ export function collectClosureAccessKeys(cfg, keyFor) {
 
     switch (node.type) {
       case "Identifier": {
-        const key = resolve(targetPath);
+        const key = resolve(targetPath, "write");
 
         if (key != null) {
           writes.add(key);
@@ -1063,7 +1184,7 @@ export function collectClosureAccessKeys(cfg, keyFor) {
 
   root.traverse({
     ReferencedIdentifier(path) {
-      const key = resolve(path);
+      const key = resolve(path, "read");
 
       if (key != null) {
         reads.add(key);

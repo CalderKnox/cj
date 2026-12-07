@@ -200,4 +200,21 @@ describe("references", () => {
       /^o#b\d+\.a\.b$/
     );
   });
+
+  it("collects executable class parts instead of skipping the class", () => {
+    const fixture = buildFixture(`
+      function helper() { return 1; }
+      function f() {
+        class C {
+          static { helper(); }
+          [helper()]() { return 2; }
+          field = helper();
+        }
+        return C;
+      }
+    `);
+    const index = extractReferences(findFunction(fixture.functions, "f"));
+
+    expect(index.calls.length).toBeGreaterThanOrEqual(3);
+  });
 });

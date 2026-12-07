@@ -64,6 +64,13 @@ export function createRestoreEvidence(input, options = {}) {
   const insights = (result.insights ?? []).slice(0, maxInsights);
   const probes = (result.probePlan?.probes ?? []).slice(0, maxProbes);
   const seeds = (result.probePlan?.seeds ?? []).slice(0, maxSeeds);
+  const truncated = {
+    insights: (result.insights?.length ?? 0) > maxInsights,
+    probes: (result.probePlan?.probes?.length ?? 0) > maxProbes,
+    seeds: (result.probePlan?.seeds?.length ?? 0) > maxSeeds,
+  };
+  const truncatedAny =
+    truncated.insights || truncated.probes || truncated.seeds;
 
   return {
     schemaVersion: 1,
@@ -72,7 +79,10 @@ export function createRestoreEvidence(input, options = {}) {
     sourceHash: result.sourceHash ?? null,
     assessment: result.judgement?.assessment ?? "degraded",
     risk: result.judgement?.risk ?? "low",
-    complete: result.complete === true,
+    // 截断的只读证据不能声明 complete：下游 audit 依赖该标志判断
+    // “是否已经看完证据”，静默截断会把它提升成完整证明。
+    complete: result.complete === true && !truncatedAny,
+    truncated,
     judgement: {
       assessment: result.judgement?.assessment ?? "degraded",
       risk: result.judgement?.risk ?? "low",
@@ -130,7 +140,12 @@ export function createRestoreEvidence(input, options = {}) {
       : null,
     probes: probes.map(compactProbe),
     seeds: seeds.map(compactSeed),
-    limitations: [...(result.limitations ?? [])],
+    limitations: [
+      ...new Set([
+        ...(result.limitations ?? []),
+        ...(truncatedAny ? ["restore-evidence-truncated"] : []),
+      ]),
+    ],
   };
 }
 

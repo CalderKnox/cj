@@ -385,6 +385,8 @@ function compareEntries(left, right) {
  */
 function collectStaticTypes(types) {
   const map = new Map();
+  const byName = new Map();
+  const ambiguousNames = new Set();
 
   for (const fn of types?.functions ?? []) {
     for (const binding of fn.bindings ?? []) {
@@ -394,9 +396,26 @@ function collectStaticTypes(types) {
         map.set(binding.key, entry);
       }
 
-      if (binding.name && !map.has(binding.name)) {
-        map.set(binding.name, entry);
+      if (!binding.name || ambiguousNames.has(binding.name)) {
+        continue;
       }
+
+      // 同名绑定出现在多个函数中时不能按名字匹配：trace 只带 name /
+      // line，没有函数身份，名字回退会把 A 函数的值归到 B 函数的类型上。
+      if (byName.has(binding.name) && byName.get(binding.name) !== entry) {
+        ambiguousNames.add(binding.name);
+        byName.delete(binding.name);
+
+        continue;
+      }
+
+      byName.set(binding.name, entry);
+    }
+  }
+
+  for (const [name, entry] of byName) {
+    if (!map.has(name)) {
+      map.set(name, entry);
     }
   }
 
