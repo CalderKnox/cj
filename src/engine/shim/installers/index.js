@@ -1,6 +1,6 @@
 import { installConsole } from "./console.js";
 import { installCore } from "./core.js";
-import { installCrypto } from "./crypto.js";
+import { cryptoInstaller } from "./crypto.js";
 import { documentInstaller } from "./document.js";
 import { eventsInstaller } from "./events.js";
 import { installLocation } from "./location.js";
@@ -29,7 +29,7 @@ export const INSTALLERS = Object.freeze({
   storage: installStorage,
   timers: installTimers,
   performance: installPerformance,
-  crypto: installCrypto,
+  crypto: cryptoInstaller,
   console: installConsole,
   network: networkInstaller,
 });
