@@ -394,6 +394,23 @@ function bindingIssues(ctx) {
         expected: ctx.corpusHash,
       });
     }
+
+    // 证据必须绑定到同一份工作树内容：独立运行 `vv accept` 时，旧证据
+    // 不能因为 hash 链自洽就被接受。
+    const currentContentHash = ctx.environment?.worktree?.hash ?? null;
+
+    if (
+      ctx.manifest.contentHash &&
+      currentContentHash &&
+      ctx.manifest.contentHash !== currentContentHash
+    ) {
+      failures.push({
+        stage: "manifest",
+        field: "contentHash",
+        expected: currentContentHash,
+        actual: ctx.manifest.contentHash,
+      });
+    }
   } else {
     failures.push({ stage: "manifest", field: "present", expected: true });
   }

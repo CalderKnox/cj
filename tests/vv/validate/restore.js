@@ -23,8 +23,11 @@ export const restoreLane = {
   async run(ctx) {
     const findings = [];
     const checks = [];
+    let quickjsExecutions = 0;
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
-    const limits = { timeoutMs };
+    // 与 CLI 默认一致：真实 bundle 会调度长延迟定时器；1s 虚拟窗口之外的
+    // pending 会让等价性正确地 fail closed 为 inconclusive。
+    const limits = { timeoutMs, maxTimerHorizonMs: 600_000 };
 
     const fixtures = [...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES];
 
@@ -85,6 +88,10 @@ export const restoreLane = {
         return;
       }
 
+      if (result.audit.runtime?.runtime === "quickjs") {
+        quickjsExecutions += 1;
+      }
+
       const equivalent =
         result.audit.equivalence.status === "equivalent" ||
         result.audit.equivalence.reason === "no-candidate-changes";
@@ -142,6 +149,15 @@ export const restoreLane = {
       }
     }
 
+    // 全部 case 都“无变化”时，restore 从不执行 quickjs；这不能算验证通过。
+    if (quickjsExecutions === 0) {
+      findings.push({
+        severity: "error",
+        code: "restore-no-executions",
+        message: "validate/restore 没有执行任何 quickjs 等价验证",
+      });
+    }
+
     const executed = checks.filter((check) => check.status !== "skip");
     const passed = executed.filter((check) => check.status === "pass").length;
 
@@ -154,6 +170,7 @@ export const restoreLane = {
         passed,
         failed: executed.length - passed,
         skipped: checks.length - executed.length,
+        quickjsExecutions,
         seed: executed[0]?.seed ?? null,
       },
       checks,

@@ -633,6 +633,36 @@ function assertWritableOut(outDir, force) {
   }
 }
 
-if (import.meta.main) {
+/**
+ * 入口判定：`import.meta.main` 只在 Node >=24.2 / >=22.16 存在；在这个
+ * 仓库的“definition of done”入口上，旧运行时必须退回到 argv 比较，
+ * 否则 `node tests/vv/cli.js all` 会静默退出 0 且不运行任何阶段。
+ *
+ * @returns {boolean}
+ */
+function isEntryPoint() {
+  if (typeof import.meta.main === "boolean") {
+    return import.meta.main;
+  }
+
+  const invoked = process.argv[1];
+
+  if (!invoked) {
+    return false;
+  }
+
+  try {
+    return (
+      fs.realpathSync(path.resolve(invoked)) ===
+      fs.realpathSync(import.meta.filename)
+    );
+  } catch (error) {
+    void error;
+
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   process.exitCode = await runVvCli(process.argv.slice(2));
 }
