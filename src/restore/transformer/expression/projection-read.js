@@ -44,9 +44,12 @@ export function collectResultChain(callPath) {
  *
  * @param {unknown} value
  * @param {string[]} keys
+ * @param {{ allowObject?: boolean }} [options]
+ *   `allowObject` 为 true 时允许终点是对象 / 数组（仅在调用方会立即消费它、
+ *   不暴露身份时使用，例如作为 `JSON.stringify` 的实参）。
  * @returns {{ ok: boolean, value?: unknown }}
  */
-export function readStaticPath(value, keys) {
+export function readStaticPath(value, keys, options = {}) {
   let current = value;
 
   for (const key of keys) {
@@ -83,6 +86,7 @@ export function readStaticPath(value, keys) {
   }
 
   if (
+    !options.allowObject &&
     current !== null &&
     (typeof current === "object" || typeof current === "function")
   ) {

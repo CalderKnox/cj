@@ -115,6 +115,71 @@ describe("JSON.parse literal projections", () => {
     }
   });
 
+  it("folds JSON.parse projections consumed by JSON.stringify", () => {
+    const cases = [
+      [
+        'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
+        'console.log("1")',
+      ],
+      [
+        'console.log(JSON.stringify(JSON.parse("[1,2]").length));',
+        'console.log("2")',
+      ],
+      [
+        'console.log(JSON.stringify(JSON.parse("[1,2]")[1]));',
+        'console.log("2")',
+      ],
+      ['console.log(JSON.stringify(JSON.parse("1")));', 'console.log("1")'],
+      [
+        'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}")));',
+        'console.log("{\\"a\\":1}")',
+      ],
+    ];
+
+    for (const [source, expected] of cases) {
+      expect(deobfuscate(source)).toContain(expected);
+    }
+  });
+
+  it("keeps stringify(parse) behavior equivalent", async () => {
+    const source =
+      'console.log(JSON.stringify(JSON.parse("{\\"a\\":[1,2]}").a[1]));';
+    const output = deobfuscate(source);
+    const equivalence = await verifyEquivalence(source, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
+  });
+
+  it("keeps root object stringify(parse) behavior equivalent", async () => {
+    const source = `console.log(JSON.stringify(JSON.parse('{"a":[1,2]}')));`;
+    const output = deobfuscate(source);
+    const equivalence = await verifyEquivalence(source, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
+  });
+
+  it("refuses stringify(parse) with non-constant input or rewritten JSON", () => {
+    for (const source of [
+      "console.log(JSON.stringify(JSON.parse(x).a));",
+      'JSON.parse=function(){return {a:1}}; console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
+      'Object.prototype.toJSON=function(){return "x"}; console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
+      'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a, null, 2));',
+      'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}", function(){return {a:1}}).a));',
+      `Object.getPrototypeOf({}).__defineGetter__("toJSON", function(){ return function(){ return "x"; }; }); console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
+      `Object.getPrototypeOf([]).__defineSetter__("toJSON", function(){}); console.log(JSON.stringify(JSON.parse('[1,2]')));`,
+      `var k="toJSON"; Object.getPrototypeOf({})[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
+      `var k="toJSON"; Object.getPrototypeOf([])[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('[1,2]')));`,
+      `var k="toJSON"; var p=Object.getPrototypeOf({}); p[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
+      `var k="toJSON"; Reflect.getPrototypeOf({})[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
+    ]) {
+      expect(deobfuscate(source)).toContain("JSON.stringify");
+    }
+  });
+
   it("keeps the program behavior equivalent", async () => {
     const source = 'console.log(JSON.parse("{\\"a\\":[1,2]}").a[1]);';
     const output = deobfuscate(source);

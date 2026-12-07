@@ -182,7 +182,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 已知解码调用 | 未遮蔽、未被静态改写的 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` / `String.fromCodePoint` | 默认开（`foldDecoderCalls`） |
 | 启发式字符串解码 | Base64 / Base64URL / URL Encode / HTML Entity 原始字符串解码，跳过模块说明符位置 | 关（`--decode-strings`） |
 | 自身属性查表 | 字面量对象 / 数组 / 字符串的自身数据属性与 `length`；拒绝原型属性、越界下标、getter、spread、`__proto__` | 默认开（`resolveMemberAccess`） |
-| JSON 字面量化 | `JSON.stringify(<纯字面量>)` → 字符串；`JSON.parse(<常量>)` → 原始值 / 端点投影（全局 `JSON` 未遮蔽 / 改写） | 默认开（`resolveJsonLiterals`） |
+| JSON 字面量化 | `JSON.stringify(<纯字面量>)` → 字符串；`JSON.stringify(JSON.parse(<常量>).<静态链>)` → 字符串；`JSON.parse(<常量>)` → 原始值 / 端点投影（全局 `JSON` 未遮蔽 / 改写） | 默认开（`resolveJsonLiterals`） |
 | 纯数值内建 | `Math.max(1, 2)`、`parseInt("10", 10)`、`Number("5")` 等常量调用 → 字面量 | 默认开（`resolveNumericBuiltins`） |
 | 端点投影 | `Object.keys/values/entries`、字符串 `split`、数组 `flat` / `concat` 的终点索引与 `length` → 字面量 | 默认开（`resolveObjectGlobals` / `resolveSplitProjections` / `resolveArrayProjections`） |
 | 语法糖 | `obj["key"]` → `obj.key`（仅合法 ASCII 标识符）、静态模板 → 字符串、`RegExp("\\d+")` → `/\d+/` | 默认开（member access / `desugarRegExp`；静态模板由常量折叠处理） |

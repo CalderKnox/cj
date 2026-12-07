@@ -669,8 +669,10 @@ describe("benchmark evidence", () => {
   });
 
   it("recovers the canonical form for JSON literal projections", async () => {
+    // 35 个 expression case 会生成 7 个 JSON 变体，覆盖
+    // `JSON.stringify(JSON.parse(constant).path)` 与对象 / 数组结果。
     const report = await runBenchmark({
-      count: 10,
+      count: 35,
       seed: 20_261_219,
       includeJsonLiteral: true,
       context: proof.context,

@@ -10,7 +10,7 @@ import {
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
 import { literalDataToValue } from "./literal-data.js";
-import { isReadUse } from "./literal-lookup.js";
+import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
 import { toLiteralNode } from "./literal-node.js";
 import { collectResultChain, readStaticPath } from "./projection-read.js";
 
@@ -19,17 +19,21 @@ const JSON_STRINGIFY = JSON.stringify;
 const JSON_PARSE = JSON.parse;
 const MAX_RESULT_LENGTH = 100_000;
 const MAX_INPUT_LENGTH = 100_000;
+const MAX_CHAIN_DEPTH = 32;
 
 /**
  * `JSON.stringify(<纯字面量数据>)` 与 `JSON.parse(<常量字符串>)` 投影。
  *
  * 共同安全闸门：
  * - 未遮蔽的全局 `JSON`，且 `JSON` / `stringify` / `parse` 未被成员写改写；
- * - 程序中每个全局 `JSON` 引用都是直接 `stringify(<纯字面量>)` 或
- *   `parse(<常量字符串>)` 调用（别名、间接 `.call` 或任何写入都整体禁用）；
+ * - 程序中每个全局 `JSON` 引用都是直接 `stringify(<纯字面量或 JSON.parse
+ *   静态投影>)` 或 `parse(<常量字符串>)` 调用（别名、间接 `.call` 或任何
+ *   写入都整体禁用）；
  * - 原型链上没有 `toJSON` 改写（`JSON.stringify` 会调用继承的 `toJSON`）。
  *
- * `stringify` 只处理单实参纯字面量；结果直接是字符串，没有身份问题。
+ * `stringify` 处理单实参纯字面量，或 `JSON.parse(<常量字符串>)` 及其静态
+ * 成员链（例如 `JSON.parse("{\"a\":1}").a`、`.length`）。因为值会被
+ * stringify 消费、不暴露对象身份，静态链终点允许是对象 / 数组。
  * `parse` 只处理常量字符串：原始值结果直接折叠；对象 / 数组结果必须继续
  * 被静态索引 / 读 length，终点是原始值（结果对象身份可观测）。
  */
@@ -84,7 +88,7 @@ export function resolveJsonLiterals() {
           }
 
           if (method === "stringify") {
-            handleStringify(callPath);
+            handleStringify(callPath, guard);
 
             return;
           }
@@ -96,23 +100,27 @@ export function resolveJsonLiterals() {
   };
 }
 
-function handleStringify(callPath) {
+function handleStringify(callPath, guard) {
   const args = callPath.node.arguments;
 
   if (args.length !== 1 || t.isSpreadElement(args[0])) {
     return;
   }
 
-  const literal = literalDataToValue(args[0]);
+  const argumentPath = callPath.get("arguments.0");
+  const literal = literalDataToValue(argumentPath.node);
+  const resolved = literal.ok
+    ? { ok: true, value: literal.value }
+    : resolveJsonParseArgument(argumentPath, guard);
 
-  if (!literal.ok) {
+  if (!resolved.ok) {
     return;
   }
 
   let value;
 
   try {
-    value = JSON_STRINGIFY(literal.value);
+    value = JSON_STRINGIFY(resolved.value);
   } catch {
     return;
   }
@@ -134,11 +142,79 @@ function handleStringify(callPath) {
   callPath.replaceWith(replacement);
 }
 
-function handleParse(callPath) {
+/**
+ * 解析 `JSON.stringify(<JSON.parse 常量>[静态链])` 的实参值。
+ *
+ * `JSON.stringify` 只消费值、不暴露对象身份，因此允许终点是对象 / 数组；
+ * 这覆盖 `JSON.stringify(JSON.parse("1"))`、
+ * `JSON.stringify(JSON.parse('{"a":1}').a)` 与 `.length` 等形态。
+ */
+function resolveJsonParseArgument(argumentPath, guard) {
+  const keys = [];
+  let current = argumentPath;
+  let depth = 0;
+
+  while (current.isMemberExpression()) {
+    if (depth >= MAX_CHAIN_DEPTH) {
+      return { ok: false };
+    }
+
+    const key = getStaticPropertyKey(current.node);
+
+    if (key == null) {
+      return { ok: false };
+    }
+
+    keys.unshift(key);
+    depth += 1;
+    current = current.get("object");
+  }
+
+  if (!isJsonParseCall(current, guard)) {
+    return { ok: false };
+  }
+
+  const parsed = parseJsonArguments(current);
+
+  if (!parsed.ok) {
+    return { ok: false };
+  }
+
+  if (keys.length === 0) {
+    return parsed;
+  }
+
+  return readStaticPath(parsed.value, keys, { allowObject: true });
+}
+
+function isJsonParseCall(callPath, guard) {
+  if (!callPath?.isCallExpression()) {
+    return false;
+  }
+
+  const callee = callPath.get("callee");
+
+  if (
+    !callee.isMemberExpression() ||
+    staticMethodName(callee.node) !== "parse"
+  ) {
+    return false;
+  }
+
+  const object = callee.get("object");
+
+  return (
+    object.isIdentifier({ name: "JSON" }) &&
+    isUnshadowedGlobal(object, "JSON", guard.taint) &&
+    !isGlobalObjectAliasRisk(object, guard.memberWrites)
+  );
+}
+
+function parseJsonArguments(callPath) {
   const args = callPath.node.arguments;
 
   if (args.length !== 1 || t.isSpreadElement(args[0])) {
-    return;
+    return { ok: false };
   }
 
   const input = evaluateConstant(args[0]);
@@ -148,16 +224,24 @@ function handleParse(callPath) {
     typeof input.value !== "string" ||
     input.value.length > MAX_INPUT_LENGTH
   ) {
-    return;
+    return { ok: false };
   }
-
-  let value;
 
   try {
-    value = JSON_PARSE(input.value);
+    return { ok: true, value: JSON_PARSE(input.value) };
   } catch {
+    return { ok: false };
+  }
+}
+
+function handleParse(callPath) {
+  const parsed = parseJsonArguments(callPath);
+
+  if (!parsed.ok) {
     return;
   }
+
+  const { value } = parsed;
 
   if (value === null || typeof value !== "object") {
     const replacement = toLiteralNode(value);
@@ -280,12 +364,63 @@ function isDirectJsonLiteralCall(referencePath) {
   }
 
   if (method === "stringify") {
-    return literalDataToValue(args[0]).ok;
+    return literalDataToValue(args[0]).ok || isJsonParseProjectionNode(args[0]);
   }
 
   const input = evaluateConstant(args[0]);
 
   return input.ok && typeof input.value === "string";
+}
+
+/**
+ * `JSON.parse(<常量字符串>)` 本身，或它后面的静态成员链。
+ *
+ * 只用于 `JSON.stringify` 的实参门禁：值会被 stringify 消费，不暴露身份。
+ */
+function isJsonParseProjectionNode(node) {
+  let current = node;
+  let depth = 0;
+
+  while (t.isMemberExpression(current)) {
+    if (depth >= MAX_CHAIN_DEPTH) {
+      return false;
+    }
+
+    if (getStaticPropertyKey(current) == null) {
+      return false;
+    }
+
+    depth += 1;
+    current = current.object;
+  }
+
+  if (!t.isCallExpression(current)) {
+    return false;
+  }
+
+  const { callee } = current;
+
+  if (
+    !t.isMemberExpression(callee) ||
+    staticMethodName(callee) !== "parse" ||
+    !t.isIdentifier(callee.object, { name: "JSON" })
+  ) {
+    return false;
+  }
+
+  const args = current.arguments;
+
+  if (args.length !== 1 || t.isSpreadElement(args[0])) {
+    return false;
+  }
+
+  const input = evaluateConstant(args[0]);
+
+  return (
+    input.ok &&
+    typeof input.value === "string" &&
+    input.value.length <= MAX_INPUT_LENGTH
+  );
 }
 
 function staticMethodName(node) {
