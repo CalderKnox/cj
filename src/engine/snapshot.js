@@ -417,6 +417,3 @@ function timerTrackingSource() {
   installFrameTracking();
 `;
 }
-
-/** 调用 bootstrap 期安装的快照函数。 */
-export const SNAPSHOT_CALL = "__cj_snapshot()";

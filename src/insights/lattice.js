@@ -93,11 +93,6 @@ export function isUnknown(value) {
   return value?.kind === "unknown";
 }
 
-/** @param {AbstractValue} value */
-export function isFalseyKnown(value) {
-  return abstractTruthiness(value) === "false";
-}
-
 /**
  * 合并两个抽象值。满足交换律、结合律、幂等律，`bottom` 为单位元。
  *

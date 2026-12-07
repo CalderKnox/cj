@@ -125,15 +125,6 @@ export function termKey(value) {
   return "?";
 }
 
-/** @param {SymbolicValue} left @param {SymbolicValue} right */
-export function isSameTerm(left, right) {
-  if (!isConstraintTerm(left) || !isConstraintTerm(right)) {
-    return false;
-  }
-
-  return termKey(left) === termKey(right);
-}
-
 /** @param {unknown} value */
 export function stableScalar(value) {
   if (typeof value === "bigint") {
