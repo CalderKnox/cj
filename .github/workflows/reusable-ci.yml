@@ -19,7 +19,7 @@ on:
         description: pnpm version.
         type: string
         required: false
-        default: "12"
+        default: "12.26.0"
       install-open-ontologies:
         description: Install the pinned open-ontologies binary for check/ontology.
         type: boolean
@@ -42,9 +42,30 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Verify action pins
+        run: node .github/scripts/check-action-pins.mjs
+
+      # PR 的 tests/vv 是评审对象，不能同时充当裁判：从 base 提交取一份
+      # harness（含 config / baselines / scripts）覆盖后再运行 V&V。
+      # 这样 PR 代码只能影响被测的 src/tests，不能改写门禁阈值或通过逻辑。
+      - name: Checkout trusted V&V harness
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .trusted
+          persist-credentials: false
+
+      - name: Use trusted V&V harness
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        run: |
+          set -euo pipefail
+          rsync -a --delete .trusted/tests/vv/ tests/vv/
+          rsync -a .trusted/.github/scripts/ .github/scripts/
 
       - name: Setup environment
         uses: ./.github/actions/setup-environment
@@ -58,7 +79,7 @@ jobs:
 
       - name: Upload V&V evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vv-evidence
           path: .vv/reports
@@ -71,7 +92,9 @@ jobs:
   gate:
     name: ${{ matrix.name }} (${{ matrix.stage }})
     needs: vv
-    if: ${{ !cancelled() }}
+    # 只有 vv 真正成功才允许产出通过结论；!cancelled() 会让失败的 vv 也
+    # 进入 gate（随后仅凭 artifact 内容判定）。
+    if: ${{ needs.vv.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -91,21 +114,47 @@ jobs:
           - stage: accept
             name: 验收
     steps:
-      - name: Checkout
-        uses: actions/checkout@main
+      # 断言脚本从 base 提交读取：PR 不能通过改写 assert-stage.mjs 让
+      # 失败证据“自证通过”。
+      - name: Checkout trusted gate script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'main' }}
+          path: .trusted
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Download V&V evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: vv-evidence
           path: .vv/reports
 
       - name: Assert ${{ matrix.stage }} stage
-        run: node .github/scripts/assert-stage.mjs ${{ matrix.stage }}
+        run: node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}
+
+  # package.json declares `^22.18.0 || >=24.11.0`; the main V&V job runs the
+  # CI default (currently 26). Exercise the declared floor so the engines
+  # range is a tested promise instead of a claim.
+  compatibility:
+    name: Node floor compatibility (22.18.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+        with:
+          node-version: 22.18.0
+          install-open-ontologies: false
+
+      - name: Run unit tests on the declared floor
+        run: pnpm test

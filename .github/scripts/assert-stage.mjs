@@ -11,14 +11,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const STAGE_FILES = {
-  detect: "01-detect.json",
-  test: "02-test.json",
-  verify: "03-verify.json",
-  evaluate: "04-evaluate.json",
-  confirm: "05-confirm.json",
-  accept: "06-accept.json",
-};
+import { STAGE_META } from "../../tests/vv/stage-order.js";
+
+// 阶段 artifact 文件名的唯一来源是 tests/vv/stage-order.js；这里派生，
+// 避免断言脚本与证据写入方各维护一份映射。
+const STAGE_FILES = Object.fromEntries(
+  Object.entries(STAGE_META).map(([stage, meta]) => [stage, meta.file])
+);
 
 const stage = process.argv[2];
 

@@ -1,9 +1,15 @@
 name: Release
 
 # Publishing is deliberate: a `vX.Y.Z` tag must match package.json, V&V must
-# pass again on the tagged commit, and the artifact is attested before the
-# GitHub Release is created. There is no npm publish step; the tarball, SBOM and
-# checksums are the release artifacts.
+# pass again on the tagged commit, the packed artifact must install and run,
+# and the artifact is attested before the GitHub Release is created. There is
+# no npm publish step; the tarball, SBOM and checksums are the release
+# artifacts.
+#
+# Permissions are split: `verify` only reads the repository and produces the
+# candidate; `publish` is the only job with contents:write / id-token:write /
+# attestations:write. Configure required reviewers and a v*.*.* deployment tag
+# rule on the `release` environment before the first publish.
 
 on:
   push:
@@ -15,27 +21,23 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
-
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Verify and publish release
+  verify:
+    name: Verify and package
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Configure required reviewers and a v*.*.* deployment tag rule on this
-    # environment before the first publish; GitHub creates it unprotected on
-    # first use.
-    environment: release
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - name: Checkout the tagged commit
-        uses: actions/checkout@main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
@@ -61,6 +63,11 @@ jobs:
             echo "::error::tag ${tag} points to ${commit}, not the workflow commit ${GITHUB_SHA}; push the tag or dispatch from ${commit}."
             exit 1
           fi
+          # 只允许发布 main 可达的提交：release 环境保护之外的第二道边界。
+          if ! git merge-base --is-ancestor "${commit}" origin/main; then
+            echo "::error::tag ${tag} points to ${commit}, which is not reachable from origin/main."
+            exit 1
+          fi
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
@@ -84,16 +91,56 @@ jobs:
           sha256sum ./* > SHA256SUMS
           cat SHA256SUMS
 
+      # 发布产物的真实冒烟：从 tarball 安装（只带 dependencies），确认 CLI
+      # 与库入口都能加载。打包/依赖分类回归在这里失败，而不是等用户安装。
+      - name: Smoke-test the packed artifact
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "${work}"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --ignore-scripts "${GITHUB_WORKSPACE}"/dist/cj-*.tgz
+          ./node_modules/.bin/cj --version
+          node -e "import('cj').then((m) => { if (typeof m.deobfuscate !== 'function') process.exit(1); })"
+
+      - name: Upload release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cj-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Attest and publish release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Protection rules (required reviewers, deployment tag pattern) live on
+    # the environment, not in this file.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cj-dist
+          path: dist
+
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: dist/*
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.verify.outputs.tag }}
         run: |
+          set -euo pipefail
           gh release create "${TAG}" dist/* \
             --title "${TAG}" \
             --generate-notes \
