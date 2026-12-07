@@ -1,4 +1,4 @@
-import { createQuickJSVM, loadQuickJSWasm } from "../utils/quickjs-wasi.js";
+import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
 
 const DEFAULT_LIMITS = {
   timeoutMs: 1000,
@@ -10,11 +10,76 @@ const DEFAULT_LIMITS = {
   maxReplaySourceLength: 262_144,
   maxReplayExecutions: 48,
   maxReplayTotalBytes: 8 * 1024 * 1024,
+  // 直接解码器同样必须有预算：否则不可信输入可以用无限个独立解码函数
+  // 驱动宿主创建无限个 VM 并无界占用 CPU。
+  maxDirectExecutions: 64,
+  maxDirectTotalBytes: 4 * 1024 * 1024,
   // verified clean 会强制为 true：普通解码器也在两个全新 VM 中各执行一次。
   doubleRunDirect: false,
 };
 
 const SANDBOX_FILENAME = "https://example.com/";
+
+/**
+ * atob / btoa 的 guest 内实现。
+ *
+ * 之前这两个函数桥接到宿主 `globalThis.atob`：宿主抛出的 Error 会带宿主
+ * 绝对路径与模块栈，guest 可以经 `--sandbox` 输出读到它们。纯 JS 实现
+ * 同时在 guest 内完成，既不移交宿主异常，也不依赖宿主行为。
+ */
+const SANDBOX_BASE64_SOURCE = String.raw`
+(function () {
+  "use strict";
+  var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+  function btoa(input) {
+    var text = String(input);
+    var output = "";
+    for (var i = 0; i < text.length; i += 3) {
+      var c1 = text.charCodeAt(i);
+      var c2 = i + 1 < text.length ? text.charCodeAt(i + 1) : NaN;
+      var c3 = i + 2 < text.length ? text.charCodeAt(i + 2) : NaN;
+      if (c1 > 255 || c2 > 255 || c3 > 255) {
+        throw new Error("InvalidCharacterError: The string to be encoded contains characters outside of the Latin1 range.");
+      }
+      output += BASE64.charAt(c1 >> 2);
+      output += BASE64.charAt(((c1 & 3) << 4) | (isNaN(c2) ? 0 : c2 >> 4));
+      output += isNaN(c2) ? "=" : BASE64.charAt(((c2 & 15) << 2) | (isNaN(c3) ? 0 : c3 >> 6));
+      output += isNaN(c3) ? "=" : BASE64.charAt(c3 & 63);
+    }
+    return output;
+  }
+
+  function atob(input) {
+    var text = String(input).replace(/[\t\n\f\r ]/g, "");
+    if (text.length % 4 === 1) {
+      throw new Error("InvalidCharacterError: The string to be decoded is not correctly encoded.");
+    }
+    while (text.length % 4 !== 0) text += "=";
+    var output = "";
+    for (var i = 0; i < text.length; i += 4) {
+      var a = BASE64.indexOf(text.charAt(i));
+      var b = BASE64.indexOf(text.charAt(i + 1));
+      var c = text.charAt(i + 2) === "=" ? -1 : BASE64.indexOf(text.charAt(i + 2));
+      var d = text.charAt(i + 3) === "=" ? -1 : BASE64.indexOf(text.charAt(i + 3));
+      if (a < 0 || b < 0 || (text.charAt(i + 2) !== "=" && c < 0) || (text.charAt(i + 3) !== "=" && d < 0)) {
+        throw new Error("InvalidCharacterError: The string to be decoded is not correctly encoded.");
+      }
+      output += String.fromCharCode((a << 2) | (b >> 4));
+      if (c >= 0) output += String.fromCharCode(((b & 15) << 4) | (c >> 2));
+      if (d >= 0) output += String.fromCharCode(((c & 3) << 6) | d);
+    }
+    return output;
+  }
+
+  Object.defineProperty(globalThis, "btoa", {
+    value: btoa, writable: true, enumerable: true, configurable: true
+  });
+  Object.defineProperty(globalThis, "atob", {
+    value: atob, writable: true, enumerable: true, configurable: true
+  });
+})();
+`;
 
 /**
  * 解码沙箱的最小去特征引导。
@@ -181,7 +246,13 @@ export async function createQuickJSSandbox(options = {}) {
   let replayExecutions = 0;
   let replayBytes = 0;
   const stats = {
-    direct: { sources: 0, executions: 0, bytes: 0, failed: 0 },
+    direct: {
+      sources: 0,
+      executions: 0,
+      bytes: 0,
+      failed: 0,
+      refused: 0,
+    },
     replay: { sources: 0, executions: 0, bytes: 0, failed: 0, refused: 0 },
     doubleRun: { checked: 0, agreed: 0, mismatched: 0, failed: 0 },
   };
@@ -204,6 +275,8 @@ export async function createQuickJSSandbox(options = {}) {
           maxReplaySourceLength: limits.maxReplaySourceLength,
           maxReplayExecutions: limits.maxReplayExecutions,
           maxReplayTotalBytes: limits.maxReplayTotalBytes,
+          maxDirectExecutions: limits.maxDirectExecutions,
+          maxDirectTotalBytes: limits.maxDirectTotalBytes,
           doubleRunDirect: limits.doubleRunDirect === true,
         },
       };
@@ -215,9 +288,23 @@ export async function createQuickJSSandbox(options = {}) {
           continue;
         }
 
+        const sourceLength = typeof source === "string" ? source.length : 0;
+        const runsPerSource = limits.doubleRunDirect === true ? 2 : 1;
+
+        if (
+          stats.direct.executions + runsPerSource >
+            limits.maxDirectExecutions ||
+          stats.direct.bytes + sourceLength * runsPerSource >
+            limits.maxDirectTotalBytes
+        ) {
+          stats.direct.refused += 1;
+          cache.set(source, failure("direct decoder budget exceeded"));
+          continue;
+        }
+
         stats.direct.sources += 1;
         stats.direct.executions += 1;
-        stats.direct.bytes += typeof source === "string" ? source.length : 0;
+        stats.direct.bytes += sourceLength;
 
         const outcome = await evaluate(limits, source);
 
@@ -234,7 +321,7 @@ export async function createQuickJSSandbox(options = {}) {
 
         // verified clean：普通解码器也要在两个全新 VM 中各执行一次。
         stats.direct.executions += 1;
-        stats.direct.bytes += typeof source === "string" ? source.length : 0;
+        stats.direct.bytes += sourceLength;
 
         const second = await evaluate(limits, source);
 
@@ -370,7 +457,8 @@ async function evaluate(
     });
 
     state.deadline = Date.now() + limits.timeoutMs;
-    installBase64Globals(vm);
+    const base64 = vm.evalCode(SANDBOX_BASE64_SOURCE, SANDBOX_FILENAME);
+    base64.dispose();
 
     const stealth = vm.evalCode(SANDBOX_STEALTH_SOURCE, SANDBOX_FILENAME);
     stealth.dispose();
@@ -401,27 +489,6 @@ async function evaluate(
   } finally {
     state.deadline = Number.POSITIVE_INFINITY;
     vm?.dispose();
-  }
-}
-
-/** QuickJS 默认没有 atob/btoa；用宿主的实现补上。 */
-function installBase64Globals(vm) {
-  for (const name of ["atob", "btoa"]) {
-    const handle = vm.newFunction(name, (inputHandle) => {
-      const input = inputHandle.toString();
-
-      try {
-        const output =
-          name === "atob" ? globalThis.atob(input) : globalThis.btoa(input);
-
-        return vm.newString(output);
-      } catch (error) {
-        throw new Error(error?.message ?? `${name} failed`, { cause: error });
-      }
-    });
-
-    vm.setProp(vm.global, name, handle);
-    handle.dispose();
   }
 }
 
