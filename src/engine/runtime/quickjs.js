@@ -84,7 +84,15 @@ export const quickjsRuntime = Object.freeze({
       throw error;
     }
 
-    const session = { vm, handles, limits, state };
+    const session = {
+      vm,
+      handles,
+      limits,
+      state,
+      // 用户代码的默认脚本 URL 与页面一致，避免 bundle.js 之类宿主命名
+      // 出现在 Error.stack 中。
+      defaultFilename: browserScriptUrl(options.config),
+    };
 
     return {
       runtime: "quickjs",
@@ -224,7 +232,10 @@ function evaluateQuickJS(session, code, evalOptions) {
   let outcome;
 
   try {
-    outcome = vm.evalCode(code, evalOptions.filename ?? "bundle.js");
+    outcome = vm.evalCode(
+      code,
+      evalOptions.filename ?? session.defaultFilename
+    );
   } catch (error) {
     const info = errorInfo(error);
 
@@ -737,4 +748,11 @@ function normalizeLogs(payload) {
 
 function isInterrupt(message) {
   return /interrupted|interrupt/i.test(String(message));
+}
+
+/** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
+function browserScriptUrl(config) {
+  return config && config.location && typeof config.location.href === "string"
+    ? config.location.href
+    : "https://example.com/";
 }

@@ -55,6 +55,7 @@ export const vmRuntime = Object.freeze({
    */
   async create(options) {
     const limits = normalizeLimits(options.limits);
+    const defaultFilename = browserScriptUrl(options.config);
 
     const context = vm.createContext(
       {},
@@ -137,7 +138,7 @@ export const vmRuntime = Object.freeze({
           });
         }
 
-        const filename = evalOptions.filename ?? "bundle.js";
+        const filename = evalOptions.filename ?? defaultFilename;
         let completion;
 
         try {
@@ -354,4 +355,11 @@ function normalizeLogs(payload) {
   }
 
   return { entries, dropped: Number(payload.dropped) || 0 };
+}
+
+/** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
+function browserScriptUrl(config) {
+  return config && config.location && typeof config.location.href === "string"
+    ? config.location.href
+    : "https://example.com/";
 }
