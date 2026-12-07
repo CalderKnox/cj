@@ -8,6 +8,45 @@ import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
 
 const EMPTY_BINDINGS = new Set();
 
+// 解码沙箱的重放确定性证明来自“两个全新 VM 结果一致”；真实时间与
+// Math.random 会让同一源码在不同 VM / 不同墙钟时刻产生不同结果，必须在
+// 候选阶段拒绝，而不是依赖两次执行碰巧相同。
+const NONDETERMINISTIC_GLOBALS = new Set(["Date", "performance"]);
+
+function isNondeterministicReference(path, functionScope) {
+  const { node } = path;
+  const name = node?.name;
+
+  if (!name || functionScope.hasBinding(name)) {
+    return false;
+  }
+
+  return NONDETERMINISTIC_GLOBALS.has(name);
+}
+
+function isMathRandomMember(path, functionScope) {
+  if (!path.isMemberExpression()) {
+    return false;
+  }
+
+  const object = path.get("object");
+
+  if (
+    !object.isIdentifier({ name: "Math" }) ||
+    functionScope.hasBinding("Math")
+  ) {
+    return false;
+  }
+
+  const property = path.node.property;
+
+  if (path.node.computed) {
+    return t.isStringLiteral(property) && property.value === "random";
+  }
+
+  return t.isIdentifier(property, { name: "random" });
+}
+
 /**
  * 沙箱执行只接受“自包含 + 纯”的候选函数。
  *
@@ -94,20 +133,25 @@ export function isSandboxSafeFunction(
     ReferencedIdentifier(path) {
       if (
         safe &&
-        !isSafeReference(
-          path,
-          functionScope,
-          taint,
-          allowedBindings,
-          allowArguments
-        )
+        (isNondeterministicReference(path, functionScope) ||
+          !isSafeReference(
+            path,
+            functionScope,
+            taint,
+            allowedBindings,
+            allowArguments
+          ))
       ) {
         reject();
       }
     },
 
     MemberExpression(path) {
-      if (safe && !isSafeMember(path, functionScope, taint, allowedBindings)) {
+      if (
+        safe &&
+        (isMathRandomMember(path, functionScope) ||
+          !isSafeMember(path, functionScope, taint, allowedBindings))
+      ) {
         reject();
       }
     },

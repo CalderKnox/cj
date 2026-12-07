@@ -286,5 +286,15 @@ export function collectSandboxCandidates(
     );
   }
 
-  return candidates;
+  // 候选列表同样有上界：不可信输入可以包含任意多个调用点，而每个候选
+  // 都会驱动一次（或两次）VM 执行。超出部分按遍历顺序丢弃，优先级最低的
+  // 封闭表达式位于末尾。
+  const maxCandidates =
+    Number.isInteger(options.maxCandidates) && options.maxCandidates > 0
+      ? options.maxCandidates
+      : 512;
+
+  return candidates.length > maxCandidates
+    ? candidates.slice(0, maxCandidates)
+    : candidates;
 }

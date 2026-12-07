@@ -688,4 +688,18 @@ describe("prelude replay: callback and held-function anchors", () => {
 
     await expect(transform(code)).resolves.toContain("dec(1)");
   });
+
+  it("rejects decoders that read wall-clock time or Math.random", async () => {
+    const clock = `
+      function dec(s) { return Date.now() + s; }
+      var out = dec("x");
+    `;
+    const random = `
+      function dec(s) { return Math.random() + s; }
+      var out = dec("y");
+    `;
+
+    await expect(transform(clock)).resolves.toContain("Date.now()");
+    await expect(transform(random)).resolves.toContain("Math.random()");
+  });
 });
