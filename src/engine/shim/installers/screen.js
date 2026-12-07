@@ -3,9 +3,10 @@
  */
 export function installScreen(g, config, h) {
   const spec = config.screen;
+  const isFirefox = String(config.profile || "").indexOf("firefox") === 0;
   const Screen = h.defineClass("Screen");
 
-  h.accessors(Screen.prototype, {
+  const accessors = {
     get width() {
       return spec.width;
     },
@@ -33,10 +34,19 @@ export function installScreen(g, config, h) {
     get orientation() {
       return orientation;
     },
-    get mozOrientation() {
-      return spec.orientation.type;
-    },
-  });
+  };
+
+  if (isFirefox) {
+    Object.defineProperty(accessors, "mozOrientation", {
+      get() {
+        return spec.orientation.type;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
+  h.accessors(Screen.prototype, accessors);
 
   var orientation = {
     type: spec.orientation.type,
@@ -55,15 +65,13 @@ export function installScreen(g, config, h) {
       h.mark(orientation[key], key);
     }
   }
+  h.tag(orientation, "ScreenOrientation");
 
   const screen = Object.create(Screen.prototype);
 
   h.windowAccessors({
     get screen() {
       return screen;
-    },
-    get orientation() {
-      return spec.orientation.angle;
     },
   });
 
