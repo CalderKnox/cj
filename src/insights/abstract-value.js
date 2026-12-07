@@ -184,6 +184,7 @@ function evalBinary(node, state, options) {
   return abstractBinary(node.operator, left, right);
 }
 
+/** 对二元运算符做抽象求值：常量折叠、字符串前缀与区间运算。 */
 export function abstractBinary(operator, left, right) {
   const leftConstant = constantOf(left);
   const rightConstant = constantOf(right);

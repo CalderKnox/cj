@@ -34,6 +34,7 @@ const MIRRORED_OPERATORS = {
   "!==": "!==",
 };
 
+/** 在 CFG 的可精化边上插入合成节点，供分支可行性裁剪使用。 */
 export function augmentGraph(cfg) {
   let nextSynthetic =
     cfg.nodes.reduce((max, node) => Math.max(max, node.id), -1) + 1;
@@ -72,6 +73,7 @@ export function augmentGraph(cfg) {
   return { successors, predecessors, synthetic, nodeIds };
 }
 
+/** 测试节点的 true / false 边是否可按真值语义精化（switch case 除外）。 */
 export function isRefinableEdge(node, edge) {
   if (!node || node.kind !== "test") {
     return false;
@@ -90,12 +92,14 @@ function isSwitchCaseTest(node) {
   return node.path?.parentPath?.isSwitchCase?.() === true;
 }
 
+/** 节点是否至少有一条可精化出边。 */
 export function hasRefinementEdges(node, cfg) {
   return (cfg.successors.get(node.id) ?? []).some((edge) =>
     isRefinableEdge(node, edge)
   );
 }
 
+/** 依据测试结果计算合成节点的后继状态；不可行时返回 bottom。 */
 export function transferRefinement(refinement, state, cfg, table, options) {
   if (isBottomState(state)) {
     return state;
@@ -459,6 +463,7 @@ function constantCanInhabit(current, constant) {
   }
 }
 
+/** 判断节点在当前状态下的可行性：infeasible / true / false / both。 */
 export function feasibilityOf(node, state, table, options) {
   if (isBottomState(state)) {
     return "infeasible";

@@ -11,6 +11,7 @@ import { UNKNOWN, constantValue, joinValues, valuesEqual } from "./lattice.js";
 /** 内部状态里的可达性标记，不对外暴露。 */
 export const REACHABLE = Symbol("abstract.reachable");
 
+/** 创建程序入口状态：标记可达且不含绑定信息。 */
 export function createEntryState() {
   const state = new Map();
   state.set(REACHABLE, constantValue(true));
@@ -18,6 +19,7 @@ export function createEntryState() {
   return state;
 }
 
+/** 创建不可达（bottom）状态。 */
 export function createBottomState() {
   const state = new Map();
   state.set(REACHABLE, constantValue(false));
@@ -25,6 +27,7 @@ export function createBottomState() {
   return state;
 }
 
+/** 状态是否代表不可达。 */
 export function isBottomState(state) {
   const marker = state?.get?.(REACHABLE);
 
@@ -37,10 +40,12 @@ function isReachableState(state) {
   return marker?.kind === "constant" ? marker.value === true : true;
 }
 
+/** 浅拷贝状态 Map。 */
 export function cloneState(state) {
   return new Map(state);
 }
 
+/** 合并两个状态：绑定键取并集，同键按格 join。 */
 export function joinStates(left, right) {
   if (left === right) {
     return left;
@@ -87,6 +92,7 @@ export function joinStates(left, right) {
   return next;
 }
 
+/** 按绑定键与抽象值判断两个状态是否等价。 */
 export function sameState(left, right) {
   if (left === right) {
     return true;
@@ -141,6 +147,7 @@ export function exportState(state) {
   return out;
 }
 
+/** 读取键对应的抽象值；缺失时返回 UNKNOWN。 */
 export function lookupRaw(state, key) {
   return state.has(key) ? state.get(key) : UNKNOWN;
 }
@@ -166,6 +173,7 @@ export function widenState(state) {
 // 绑定与作用域
 // ---------------------------------------------------------------------------
 
+/** 基于作用域绑定生成“标识符 → 绑定 key”的解析器。 */
 export function makeResolver(path, table) {
   return (identifier) => {
     if (!identifier || identifier.type !== "Identifier") {
@@ -178,12 +186,14 @@ export function makeResolver(path, table) {
   };
 }
 
+/** 解析名字在当前作用域中的绑定 key。 */
 export function bindingKeyFor(path, name, table) {
   const binding = path?.scope?.getBinding?.(name) ?? null;
 
   return table.keyOf(binding, name);
 }
 
+/** 为节点构造抽象求值上下文（作用域解析与 key 查找）。 */
 export function nodeContext(node, table, options) {
   const path = node?.path ?? null;
 
@@ -197,6 +207,7 @@ export function nodeContext(node, table, options) {
   };
 }
 
+/** 解析标识符对应的状态 key，优先使用调用方的 resolveKey。 */
 export function resolveIdentifierKey(identifier, state, options) {
   if (typeof options?.resolveKey === "function") {
     const key = options.resolveKey(identifier);
@@ -219,6 +230,7 @@ export function resolveIdentifierKey(identifier, state, options) {
   return null;
 }
 
+/** 从状态中读取标识符的抽象值；未知时返回 UNKNOWN。 */
 export function lookupIdentifier(identifier, state, options) {
   const key = resolveIdentifierKey(identifier, state, options);
 
@@ -229,6 +241,7 @@ export function lookupIdentifier(identifier, state, options) {
   return state.get(key) ?? UNKNOWN;
 }
 
+/** 收集解构模式中绑定的所有标识符名。 */
 export function collectPatternIdentifiers(pattern, target = []) {
   if (!pattern) {
     return target;
