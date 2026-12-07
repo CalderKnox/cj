@@ -216,7 +216,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `test/interface` | CLI 与 V&V 自测的接口契约 |
 | `test/acceptance` | `tests/acceptance/` 的 BDD/ATDD 验收场景 |
 | `test/analysis` | `tests/analysis/` 的 42 个文件、至少 410 个测试；缺失或少于预算即失败 |
-| `test/differential` | 35 个可执行 case 的原程序 vs 输出差分执行 |
+| `test/differential` | 36 个可执行 case 的原程序 vs 输出差分执行 |
 | `test/metamorphic` | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变 |
 | `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合 |
 | `test/fuzz` | 36 个 seeded 随机程序，去混淆后差分执行 |

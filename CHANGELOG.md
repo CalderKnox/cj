@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-> 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；本节汇总该批次的全部变更，提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
+> 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；以下新增小节汇总该批次的变更，此前引擎去特征批次的条目保持不变。提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
 
 ### 新增（Added）
 
@@ -29,10 +29,12 @@
 - `package.json` 新增 `dependencies`（Babel 运行时 5 个包 + `quickjs-wasi` + `oxlint`）与 `files` 白名单，发布 tarball 从 487 个文件收敛到 `src/` + 根 README + LICENSE + package.json（连同 src 内的模块 README，共 232 个文件）；补 `LICENSE`（ISC）、`exports`、`repository/homepage/bugs/keywords` 与 `engines.node`（`^22.18.0 || >=24.11.0`，与 Babel 8 的 engines 交集一致）。
 - CLI 新增 `-v, --version` 与 `--option=value` 写法；`--trace` 现在要求同时启用 `--insight`（避免被静默忽略），默认 clean 也接受 `--runtime-trace` / `--fuzz` / `--insight`。
 
-  > **BREAKING**：此前 `--trace` 会被静默忽略；现在必须显式搭配 `--insight`，依赖旧行为的脚本需要补上该参数。
+  > **BREAKING**：此前 `--analyze --trace` 在未启用 `--insight` 时会被静默忽略；现在任何模式使用 `--trace` 都必须显式搭配 `--insight`，依赖旧行为的脚本需要补上该参数。
 
 - 测试门禁只统计真正执行过的断言：skipped / todo 一律失败；suite lane 要求每个显式配置的测试文件存在且非空。
 - GitHub Actions 全部固定到 40 位 commit SHA（新增 `check-action-pins.mjs`）；Release 拆分为只读 verify 与最小权限 publish 两个 job，并在发布前从 tarball 安装后跑 CLI / 库入口冒烟。
+- CI 在 pull_request / merge_group 时从 base 提交覆盖 `tests/vv` 与 `assert-stage.mjs`，gate 要求 `needs.vv.result == 'success'`；新增 Node `22.18.0` 兼容性 job，执行 `engines.node` 声明的下限。
+- `accept` 阶段校验 manifest 的 `contentHash` 与当前 worktree 一致，拒绝自洽但过期的证据；CLI 报告中的 BigInt 以 `"<n>n"` 序列化，`requireValue` 拒绝下一个 flag 充当值；`ontology/facts/cj-facts.ttl` 登记 `cj:versionCommand` 并把 `--trace` 描述改为依赖 `--insight`。
 - WASM 加载器移入 `src/engine/runtime/quickjs-wasi.js`，`src/utils/quickjs-wasi.js` 变为兼容 re-export；依赖方向恢复为 `utils → engine` 单向。
 
 - `ENVIRONMENT_VERSION` 由 **1** 增至 **2**；`buildEnvironmentSource` 以对象参数传入跨模块 helper（`__cj_helper_bag`），避免宿主打包器把跨模块引用改写成 import 绑定而令注入源码在 guest 内失效（`d25a5fe`）。
@@ -66,7 +68,7 @@
 - 文档修正：`src/README.md` 的 `analysis/` → `insights/`；`docs/call-op.md` 标记为历史设计并给出当前事实；`docs/restore-spec.md` 与 `src/restore/README.md` 补全 `equivalence.status` 联合；`docs/insight-engine.md` 说明 `--trace` 依赖 `--insight`；engine README 修正 `InternalError` / Canvas 限制；V&V 文档同步 differential 36 与测试计数；GITHUB.md 将阶段文件名 owner 改为 `tests/vv/stage-order.js`。
 
 - 新增 `tests/engine/stealth.test.js`（8 项）：解释器专有全局与 V8 宿主 Error API 移除、native 源码归一、V8 栈形状、确定性 Intl 与时区一致、navigator profile 存在性、DOM / Canvas / 平台形状、64 条探针集，以及解码沙箱的同一去特征面；逐文件测试基线同步登记（`de593dc`）。
-- 本地验证：`pnpm vitest run` **2077/2077**（114 文件）、`pnpm vv:detect` **13/13**（0 warn、0 drift）、`pnpm engine:verify` 两个运行时各 **64/64**（`sharedDigest` 与 `environmentHash` 一致）。
+- 本地验证（上一引擎去特征批次）：`pnpm vitest run` **2077/2077**（114 文件）、`pnpm vv:detect` **13/13**（0 warn、0 drift）、`pnpm engine:verify` 两个运行时各 **64/64**（`sharedDigest` 与 `environmentHash` 一致）。
 - 同步 `docs/engine-verification.md`（新增 **PO-8 去特征面**，更新 PO-3 / PO-6 / PO-7、证据计数与已知缺口）、`src/engine/README.md`（installer 列表、去特征层与限制）、根 `README.md`（installer 清单与探测计数）与 `docs/verification-validation.md`（`validate/engine` 计数）；`ontology/facts/cj-facts.ttl` 新增 8 个引擎组件、`verifyComponent` 54→64，并更新沙箱描述（`4ca5964`, `e0f7c24`）。
 
 ## [1.0.0] - 2026-12-07
