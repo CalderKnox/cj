@@ -60,8 +60,11 @@ export async function cleanBundle(code, options = {}) {
 async function cleanWithoutSandbox(code, options) {
   const { overrides, replays } = cleanSettings(options);
 
+  // 非沙箱 clean 从不执行输入：decodeStrings / dynamicEval / sandboxOptions
+  // 等语义变换选项必须被剥离（并已在 overrides 中记录），而不是传给
+  // rebuildBundle 触发异常。
   const result = await restoreProgram(code, {
-    ...options,
+    ...restoreOptions(options),
     strict: true,
     verify: true,
     replays,
@@ -141,6 +144,14 @@ function cleanSettings(options) {
   if (options.decodeStrings) {
     overrides.push({
       option: "decodeStrings",
+      requested: true,
+      applied: false,
+    });
+  }
+
+  if (options.dynamicEval) {
+    overrides.push({
+      option: "dynamicEval",
       requested: true,
       applied: false,
     });

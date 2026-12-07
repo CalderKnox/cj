@@ -22,6 +22,22 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("clean option overrides", () => {
+  it("records decodeStrings as an override instead of throwing", async () => {
+    const result = await cleanBundle(INPUT, {
+      replays: 2,
+      decodeStrings: true,
+    });
+
+    expect(result.audit.status).toBe("verified");
+    expect(result.audit.clean.overrides).toContainEqual({
+      option: "decodeStrings",
+      requested: true,
+      applied: false,
+    });
+  });
+});
+
 describe("R3 clean mode requires verification", () => {
   it("verifies a dead-code sample and marks the audit as clean", async () => {
     const result = await cleanBundle(INPUT, { replays: 2 });
