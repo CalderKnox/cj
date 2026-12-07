@@ -292,8 +292,14 @@ function processDeclarator(path, kind, tdz, ctx) {
   }
 
   if (!id.isIdentifier()) {
+    // 解构会执行用户代码：对象 getter / Proxy / Symbol.iterator 都可能在
+    // 初始化时改写被嵌套函数捕获的绑定。这里与未知调用一样标记外部副作用
+    // 并清空捕获绑定，否则后续会把陈旧常量折进去。
     processExpression(init, ctx);
     invalidatePatternBindings(id, ctx);
+    clearCaptured(ctx);
+    ctx.externalEffects = true;
+    ctx.unsafeWrite = true;
 
     return;
   }
