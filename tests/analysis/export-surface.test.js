@@ -7,12 +7,14 @@ import { analyzeProgram } from "../../src/insights/index.js";
 import * as restore from "../../src/restore/index.js";
 
 const LIBRARY_EXPORTS = [
+  "INSIGHT_SCHEMA_VERSION",
   "analyzeProgram",
   "buildPlugins",
   "cleanBundle",
   "cleanBundleAsync",
   "deobfuscate",
   "deobfuscateAsync",
+  "investigate",
   "mergeDeclarationAndAssignment",
   "rebuildBundle",
   "restoreProgram",
@@ -52,6 +54,35 @@ const golden = JSON.parse(
 describe("public surface", () => {
   it("keeps the library export list", () => {
     expect(Object.keys(library).sort()).toEqual(LIBRARY_EXPORTS);
+  });
+
+  it("exposes investigate and its report schema version from the package root", () => {
+    const result = library.investigate("function f() { return 1; }", {
+      cpg: false,
+    });
+
+    expect(result.engine).toBe("cj-insight");
+    expect(result.schemaVersion).toBe(library.INSIGHT_SCHEMA_VERSION);
+    expect(library.INSIGHT_SCHEMA_VERSION).toBe(1);
+  });
+
+  it("validates investigate entry options before analysis", () => {
+    expect(() =>
+      library.investigate("function f() { return 1; }", "not-an-object")
+    ).toThrow(TypeError);
+    expect(() =>
+      library.investigate("function f() { return 1; }", {
+        insight: { maxConstraints: 0 },
+      })
+    ).toThrow(/positive integer/);
+    expect(() =>
+      library.investigate("function f() { return 1; }", {
+        insight: { maxProbes: 1.5 },
+      })
+    ).toThrow(/positive integer/);
+    expect(() =>
+      library.investigate("function f() { return 1; }", { insight: [] })
+    ).toThrow(/must be an object/);
   });
 
   it("keeps the restore export list", () => {

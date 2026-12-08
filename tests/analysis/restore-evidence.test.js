@@ -53,6 +53,36 @@ describe(createRestoreEvidence, () => {
     expect(evidence.seeds.length).toBeLessThanOrEqual(1);
   });
 
+  it("surfaces constraint collection truncation to the audit", () => {
+    const evidence = createRestoreEvidence(
+      "function f(x){if(x===1)return 2;return 3;}",
+      { insight: { maxConstraints: 1 } }
+    );
+
+    expect(evidence.complete).toBe(false);
+    expect(evidence.judgement.complete).toBe(false);
+    expect(evidence.judgement.reasons).toContain(
+      "constraint-solving-incomplete"
+    );
+    expect(evidence.limitations).toContain("constraints-budget");
+    expect(evidence.limitations).toContain("constraints-collection-incomplete");
+  });
+
+  it("does not mark stale dynamic evidence complete in the audit", () => {
+    const code = "function f() { return flag; }";
+    const evidence = createRestoreEvidence(code, {
+      dynamic: {
+        sourceHash: "0000000000000000",
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+    });
+
+    expect(evidence.complete).toBe(false);
+    expect(evidence.limitations).toContain("types-dynamic-stale");
+    expect(evidence.limitations).toContain("types-dynamic-evidence-incomplete");
+  });
+
   it("is deterministic", () => {
     expect(JSON.stringify(createRestoreEvidence(CODE))).toBe(
       JSON.stringify(createRestoreEvidence(CODE))

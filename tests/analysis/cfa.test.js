@@ -195,3 +195,146 @@ describe(analyzeControlFlow, () => {
     expect(cfa.limitations).toContain("cfa-callgraph-missing");
   });
 });
+
+/**
+ * 小图参考实现：经典完整支配集数据流。新实现改成 idom + 区间编号后，
+ * 用它做差分验证，确认语义没有随复杂度优化漂移。
+ *
+ * @param {object} cfg
+ * @returns {Map<number, number | null>}
+ */
+function referenceImmediateDominators(cfg) {
+  const nodes = [...cfg.reachable].sort((left, right) => left - right);
+  const allowed = new Set(nodes);
+  const predecessors = new Map(nodes.map((nodeId) => [nodeId, []]));
+
+  for (const nodeId of nodes) {
+    for (const edge of cfg.predecessors.get(nodeId) ?? []) {
+      if (allowed.has(edge.from)) {
+        predecessors.get(nodeId).push(edge.from);
+      }
+    }
+  }
+
+  const dominators = new Map(nodes.map((nodeId) => [nodeId, new Set(nodes)]));
+
+  dominators.set(cfg.entry, new Set([cfg.entry]));
+
+  for (let round = 0; round <= nodes.length; round++) {
+    let changed = false;
+
+    for (const nodeId of nodes) {
+      if (nodeId === cfg.entry) {
+        continue;
+      }
+
+      const next = new Set([nodeId]);
+      const incoming = predecessors.get(nodeId) ?? [];
+
+      if (incoming.length > 0) {
+        let intersection = null;
+
+        for (const pred of incoming) {
+          const set = dominators.get(pred);
+
+          if (intersection == null) {
+            intersection = new Set(set);
+          } else {
+            for (const value of intersection) {
+              if (!set.has(value)) {
+                intersection.delete(value);
+              }
+            }
+          }
+        }
+
+        for (const value of intersection) {
+          next.add(value);
+        }
+      }
+
+      if (!sameReferenceSet(next, dominators.get(nodeId))) {
+        dominators.set(nodeId, next);
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      break;
+    }
+  }
+
+  const idom = new Map();
+
+  for (const nodeId of nodes) {
+    const strict = [...dominators.get(nodeId)]
+      .filter((candidate) => candidate !== nodeId)
+      .sort((left, right) => left - right);
+    let result = null;
+
+    for (const candidate of strict) {
+      const candidateSet = dominators.get(candidate);
+
+      if (
+        strict.every((other) => other === candidate || candidateSet.has(other))
+      ) {
+        result = candidate;
+        break;
+      }
+    }
+
+    idom.set(nodeId, result);
+  }
+
+  return idom;
+}
+
+/**
+ * @param {Set<number>} left
+ * @param {Set<number>} right
+ * @returns {boolean}
+ */
+function sameReferenceSet(left, right) {
+  if (left.size !== right.size) {
+    return false;
+  }
+
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+describe("CFA dominators against a reference implementation", () => {
+  const samples = [
+    "function f(a) { let b = 0; if (a) { b = 1; } else { b = 2; } return b; }",
+    "function f(a) { let i = 0; while (i < a) { i = i + 1; } return i; }",
+    "function f(a) { for (let i = 0; i < a; i++) { if (i % 2) { continue; } a--; } }",
+    "function f(a) { do { a--; } while (a); return a; }",
+    "function f(a) { switch (a) { case 1: return 1; case 2: break; default: a++; } return a; }",
+    "function f(a) { try { a(); } catch (error) { return 1; } finally { a = 2; } return a; }",
+    "function f(a) { while (a) { while (a > 1) { a--; } a--; } }",
+  ];
+
+  it.each(samples)("matches the reference for %s", (code) => {
+    const { fixture, cfa } = analyze(code);
+
+    for (const cfg of [fixture.program, ...fixture.functions]) {
+      const entry = cfa.functions.find(
+        (candidate) => candidate.cfgId === cfg.id
+      );
+      const reference = referenceImmediateDominators(cfg);
+
+      expect(entry).toBeTruthy();
+
+      for (const [nodeId, expected] of [...reference].sort(
+        (left, right) => left[0] - right[0]
+      )) {
+        expect(entry.immediateDominators[String(nodeId)]).toBe(expected);
+      }
+    }
+  });
+});

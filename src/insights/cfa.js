@@ -142,6 +142,7 @@ function analyzeFunction(cfg, budgets) {
   const predecessors = edgeAdjacency(cfg.predecessors, reachable, "from");
   const dominance = computeDominators(
     reachable,
+    successors,
     predecessors,
     cfg.entry,
     budgets.maxIterations,
@@ -150,16 +151,17 @@ function analyzeFunction(cfg, budgets) {
   const immediateDominators = new Map();
 
   for (const nodeId of reachable) {
-    immediateDominators.set(
-      nodeId,
-      immediateDominatorOf(nodeId, dominance.dominators)
-    );
+    const idom = dominance.idom.get(nodeId) ?? null;
+
+    // 入口的 idom 指向自身（算法内部需要），对外一律投影为 null。
+    immediateDominators.set(nodeId, idom === nodeId ? null : idom);
   }
 
+  const dominanceIndex = buildDominanceIndex(dominance.idom);
   const loops = detectLoops(
     reachable,
     predecessors,
-    dominance.dominators,
+    dominanceIndex,
     budgets.maxLoopNodes,
     limitations
   );
@@ -170,7 +172,7 @@ function analyzeFunction(cfg, budgets) {
       successors.get(component[0])?.includes(component[0]) === true
   );
   const irreducible = cyclic.filter(
-    (component) => !hasDominatingHeader(component, dominance.dominators)
+    (component) => !hasDominatingHeader(component, dominance, dominanceIndex)
   );
   const canReachExit = computeCanReachExit(cfg.exit, predecessors);
 
@@ -261,55 +263,59 @@ function edgeAdjacency(map, nodes, side) {
 }
 
 /**
- * 迭代支配集：经典数据流方程 `dom(n) = {n} ∪ ⋂ dom(p)`。
+ * 迭代支配关系：Cooper–Harvey–Kennedy 的直接支配者不动点。
+ *
+ * 旧实现为每个节点保存完整支配集（`new Set(all)`），初始化即 O(V²) 内存，
+ * 与默认 `maxNodes = 100000` 不相容。这里只保存 immediate dominator
+ * （O(V) 内存），支配关系改由 idom 链查询；逆后序保证每个非入口可达节点
+ * 至少有一个已处理前驱，因此第一轮即可赋值。
  *
  * @param {number[]} nodes
+ * @param {Map<number, number[]>} successors
  * @param {Map<number, number[]>} predecessors
  * @param {number} entry
  * @param {number} maxIterations
  * @param {Set<string>} limitations
- * @returns {{ dominators: Map<number, Set<number>>, converged: boolean }}
+ * @returns {{
+ *   idom: Map<number, number | null>,
+ *   rpoIndex: Map<number, number>,
+ *   converged: boolean,
+ * }}
  */
 function computeDominators(
   nodes,
+  successors,
   predecessors,
   entry,
   maxIterations,
   limitations
 ) {
-  const all = new Set(nodes);
-  const dominators = new Map();
-
-  for (const nodeId of nodes) {
-    dominators.set(nodeId, new Set(all));
-  }
-
-  dominators.set(entry, new Set([entry]));
+  const order = reversePostorder(nodes, successors, entry);
+  const rpoIndex = new Map(order.map((nodeId, index) => [nodeId, index]));
+  const idom = new Map([[entry, entry]]);
   let converged = false;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
     let changed = false;
 
-    for (const nodeId of nodes) {
+    for (const nodeId of order) {
       if (nodeId === entry) {
         continue;
       }
 
-      const preds = predecessors.get(nodeId) ?? [];
-      const next = new Set([nodeId]);
+      let next = null;
 
-      if (preds.length === 0) {
-        // 入口不可达的节点不会出现在这里；空前驱表示孤岛，保守保留自身。
-        dominators.set(nodeId, next);
-        continue;
+      for (const pred of predecessors.get(nodeId) ?? []) {
+        if (!idom.has(pred)) {
+          continue;
+        }
+
+        next =
+          next == null ? pred : intersectDominators(pred, next, rpoIndex, idom);
       }
 
-      for (const candidate of intersectAll(preds, dominators)) {
-        next.add(candidate);
-      }
-
-      if (!sameSet(next, dominators.get(nodeId))) {
-        dominators.set(nodeId, next);
+      if (next != null && idom.get(nodeId) !== next) {
+        idom.set(nodeId, next);
         changed = true;
       }
     }
@@ -320,84 +326,252 @@ function computeDominators(
     }
   }
 
+  for (const nodeId of order) {
+    if (!idom.has(nodeId)) {
+      // 孤岛（无前驱）按旧语义只有自身支配；对外 idom 投影为 null。
+      idom.set(nodeId, null);
+    }
+  }
+
   if (!converged) {
     limitations.add("cfa-dominator-budget");
   }
 
-  return { dominators, converged };
+  return { idom, rpoIndex, converged };
 }
 
 /**
- * @param {number[]} preds
- * @param {Map<number, Set<number>>} dominators
- * @returns {Set<number>}
+ * 从入口做迭代 DFS 得到逆后序（RPO）。RPO 是支配不动点的求值顺序：
+ * 除入口外的每个可达节点，其 DFS 父节点一定先于它出现。
+ *
+ * @param {number[]} nodes
+ * @param {Map<number, number[]>} successors
+ * @param {number} entry
+ * @returns {number[]}
  */
-function intersectAll(preds, dominators) {
-  const [first, ...rest] = preds;
-  const base = new Set(dominators.get(first) ?? []);
+function reversePostorder(nodes, successors, entry) {
+  const allowed = new Set(nodes);
+  const postorder = [];
+  const visited = new Set([entry]);
+  const work = [{ node: entry, edges: successors.get(entry) ?? [], cursor: 0 }];
 
-  for (const pred of rest) {
-    const other = dominators.get(pred) ?? new Set();
+  while (work.length > 0) {
+    const frame = work.at(-1);
 
-    for (const candidate of base) {
-      if (!other.has(candidate)) {
-        base.delete(candidate);
+    if (frame.cursor < frame.edges.length) {
+      const next = frame.edges[frame.cursor];
+
+      frame.cursor++;
+
+      if (allowed.has(next) && !visited.has(next)) {
+        visited.add(next);
+        work.push({ node: next, edges: successors.get(next) ?? [], cursor: 0 });
+      }
+
+      continue;
+    }
+
+    work.pop();
+    postorder.push(frame.node);
+  }
+
+  // 可达集合之外的节点（理论上不会出现）按输入顺序补上，避免静默丢弃。
+  for (const nodeId of nodes) {
+    if (!visited.has(nodeId)) {
+      postorder.push(nodeId);
+    }
+  }
+
+  return postorder.reverse();
+}
+
+/**
+ * CHK 的相交操作：沿 RPO 序号较大的节点上溯，直到两个节点相遇。
+ *
+ * @param {number} left
+ * @param {number} right
+ * @param {Map<number, number>} rpoIndex
+ * @param {Map<number, number | null>} idom
+ * @returns {number}
+ */
+function intersectDominators(left, right, rpoIndex, idom) {
+  let first = left;
+  let second = right;
+
+  while (first !== second) {
+    while ((rpoIndex.get(first) ?? -1) > (rpoIndex.get(second) ?? -1)) {
+      const next = idom.get(first);
+
+      if (next == null || next === first) {
+        return second;
+      }
+
+      first = next;
+    }
+
+    while ((rpoIndex.get(second) ?? -1) > (rpoIndex.get(first) ?? -1)) {
+      const next = idom.get(second);
+
+      if (next == null || next === second) {
+        return first;
+      }
+
+      second = next;
+    }
+  }
+
+  return first;
+}
+
+/**
+ * 支配树的区间编号：u 支配 v 当且仅当 u 的 DFS 区间包含 v。
+ * 一次 O(V) 预处理把支配查询从 O(depth) 降到 O(1)，避免回边检测在
+ * 链状 CFG 上退化为 O(V²)。
+ *
+ * @param {Map<number, number | null>} idom
+ * @returns {{ tin: Map<number, number>, tout: Map<number, number> }}
+ */
+function buildDominanceIndex(idom) {
+  const children = new Map();
+  const roots = [];
+
+  for (const nodeId of idom.keys()) {
+    children.set(nodeId, []);
+  }
+
+  for (const [nodeId, parent] of idom) {
+    if (parent == null || parent === nodeId) {
+      roots.push(nodeId);
+    } else {
+      const list = children.get(parent);
+
+      if (list) {
+        list.push(nodeId);
+      } else {
+        children.set(parent, [nodeId]);
       }
     }
   }
 
-  return base;
-}
-
-/**
- * 严格支配者中支配其余所有严格支配者的那个节点。
- *
- * @param {number} nodeId
- * @param {Map<number, Set<number>>} dominators
- * @returns {number | null}
- */
-function immediateDominatorOf(nodeId, dominators) {
-  const strict = [...(dominators.get(nodeId) ?? [])]
-    .filter((candidate) => candidate !== nodeId)
-    .sort(ascending);
-
-  if (strict.length === 0) {
-    return null;
+  for (const list of children.values()) {
+    list.sort(ascending);
   }
 
-  for (const candidate of strict) {
-    const candidateDominators = dominators.get(candidate) ?? new Set();
-    const dominatesAll = strict.every(
-      (other) => other === candidate || candidateDominators.has(other)
-    );
+  roots.sort(ascending);
 
-    if (dominatesAll) {
-      return candidate;
+  const tin = new Map();
+  const tout = new Map();
+  let counter = 0;
+
+  for (const root of roots) {
+    const work = [{ node: root, cursor: 0, entered: false }];
+
+    while (work.length > 0) {
+      const frame = work.at(-1);
+
+      if (!frame.entered) {
+        tin.set(frame.node, counter++);
+        frame.entered = true;
+      }
+
+      const kids = children.get(frame.node) ?? [];
+
+      if (frame.cursor < kids.length) {
+        const child = kids[frame.cursor];
+
+        frame.cursor++;
+        work.push({ node: child, cursor: 0, entered: false });
+        continue;
+      }
+
+      tout.set(frame.node, counter++);
+      work.pop();
     }
   }
 
-  return null;
+  return { tin, tout };
 }
 
 /**
+ * 区间编号下的支配判定（O(1)）。
+ *
+ * @param {{ tin: Map<number, number>, tout: Map<number, number> }} index
+ * @param {number} ancestor
+ * @param {number} nodeId
+ * @returns {boolean}
+ */
+function dominates(index, ancestor, nodeId) {
+  if (ancestor === nodeId) {
+    return true;
+  }
+
+  const start = index.tin.get(ancestor);
+  const end = index.tout.get(ancestor);
+  const inner = index.tin.get(nodeId);
+  const innerEnd = index.tout.get(nodeId);
+
+  if (
+    start === undefined ||
+    end === undefined ||
+    inner === undefined ||
+    innerEnd === undefined
+  ) {
+    return false;
+  }
+
+  return start <= inner && innerEnd <= end;
+}
+
+/**
+ * 支配深度：idom 链长度，根为 0。用记忆化把旧实现的 O(V·depth) 降到 O(V)，
+ * 否则链状 CFG 上 `maxNodes = 100000` 会退化成 O(V²) 时间。
+ *
  * @param {Map<number, number | null>} immediateDominators
  * @returns {Record<string, number>}
  */
 function dominatorDepths(immediateDominators) {
+  const depths = new Map();
   const result = {};
 
   for (const nodeId of [...immediateDominators.keys()].sort(ascending)) {
-    let depth = 0;
-    let current = immediateDominators.get(nodeId);
-    const seen = new Set([nodeId]);
+    if (!depths.has(nodeId)) {
+      const chain = [];
+      const seen = new Set();
+      let current = nodeId;
 
-    while (current != null && !seen.has(current)) {
-      depth++;
-      seen.add(current);
-      current = immediateDominators.get(current) ?? null;
+      while (current != null && !depths.has(current) && !seen.has(current)) {
+        chain.push(current);
+        seen.add(current);
+        current = immediateDominators.get(current) ?? null;
+      }
+
+      let depth;
+
+      if (current == null) {
+        // 链尾是根（idom 为 null）：根深度 0，逐级加一。
+        depth = 0;
+        depths.set(chain.at(-1), 0);
+
+        for (let index = chain.length - 2; index >= 0; index--) {
+          depth += 1;
+          depths.set(chain[index], depth);
+        }
+      } else if (depths.has(current)) {
+        depth = depths.get(current);
+
+        for (let index = chain.length - 1; index >= 0; index--) {
+          depth += 1;
+          depths.set(chain[index], depth);
+        }
+      } else {
+        // 环（idom 构造保证不会出现）：按 0 处理，保持有界、确定。
+        for (const node of chain) {
+          depths.set(node, 0);
+        }
+      }
     }
 
-    result[String(nodeId)] = depth;
+    result[String(nodeId)] = depths.get(nodeId) ?? 0;
   }
 
   return result;
@@ -408,7 +582,7 @@ function dominatorDepths(immediateDominators) {
  *
  * @param {number[]} nodes
  * @param {Map<number, number[]>} predecessors
- * @param {Map<number, Set<number>>} dominators
+ * @param {{ tin: Map<number, number>, tout: Map<number, number> }} dominanceIndex
  * @param {number} maxLoopNodes
  * @param {Set<string>} limitations
  * @returns {object[]}
@@ -416,7 +590,7 @@ function dominatorDepths(immediateDominators) {
 function detectLoops(
   nodes,
   predecessors,
-  dominators,
+  dominanceIndex,
   maxLoopNodes,
   limitations
 ) {
@@ -425,7 +599,7 @@ function detectLoops(
   for (const nodeId of nodes) {
     for (const pred of predecessors.get(nodeId) ?? []) {
       // 回边 `pred -> nodeId`：目标 nodeId 必须支配源 pred。
-      if (dominators.get(pred)?.has(nodeId) !== true) {
+      if (!dominates(dominanceIndex, nodeId, pred)) {
         continue;
       }
 
@@ -537,18 +711,34 @@ function assignLoopDepths(loops) {
 /**
  * 若 SCC 中存在一个节点支配 SCC 内所有其它节点，则该 SCC 有唯一入口。
  *
+ * 支配者一定更早出现在 RPO；因此唯一可能的 header 是 SCC 中 RPO 最小的
+ * 节点，只需对它做一次支配检查（O(k·depth)），不再对每个候选做 O(k²)。
+ *
  * @param {number[]} component
- * @param {Map<number, Set<number>>} dominators
+ * @param {{ idom: Map<number, number | null>, rpoIndex: Map<number, number> }} dominance
+ * @param {{ tin: Map<number, number>, tout: Map<number, number> }} dominanceIndex
  * @returns {boolean}
  */
-function hasDominatingHeader(component, dominators) {
-  return component.some((candidate) => {
-    const candidateDominators = dominators.get(candidate) ?? new Set();
+function hasDominatingHeader(component, dominance, dominanceIndex) {
+  if (component.length === 0) {
+    return false;
+  }
 
-    return component.every(
-      (other) => other === candidate || candidateDominators.has(other)
-    );
-  });
+  let candidate = component[0];
+
+  for (const nodeId of component) {
+    const index = dominance.rpoIndex.get(nodeId) ?? Number.POSITIVE_INFINITY;
+    const best = dominance.rpoIndex.get(candidate) ?? Number.POSITIVE_INFINITY;
+
+    if (index < best) {
+      candidate = nodeId;
+    }
+  }
+
+  return component.every(
+    (other) =>
+      other === candidate || dominates(dominanceIndex, candidate, other)
+  );
 }
 
 /**
@@ -828,25 +1018,6 @@ function toSortedRecord(map) {
   }
 
   return result;
-}
-
-/**
- * @param {Set<number>} left
- * @param {Set<number>} right
- * @returns {boolean}
- */
-function sameSet(left, right) {
-  if (!right || left.size !== right.size) {
-    return false;
-  }
-
-  for (const value of left) {
-    if (!right.has(value)) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 /**

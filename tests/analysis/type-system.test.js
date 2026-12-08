@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { runAbstractInterpretation } from "../../src/insights/abstract-interpretation.js";
 import { buildDataFlow } from "../../src/insights/dataflow.js";
+import { normalizeDynamicObservations } from "../../src/insights/dynamic.js";
 import { buildProgramIR } from "../../src/insights/ir.js";
 import { inferTypes } from "../../src/insights/type-system.js";
 import { buildFixture } from "./helpers.js";
@@ -143,22 +144,77 @@ describe(inferTypes, () => {
       function f(x) { return x; }
       function g() { return flag; }
     `);
-    const types = inferTypes({
-      programCFG: fixture,
-      ir,
-      abstractResults,
-      dataflowResults,
-      dynamic: {
+    const dynamic = normalizeDynamicObservations(
+      {
+        sourceHash: "source-v1",
+        complete: true,
         inputs: {
           globals: { flag: true },
           functions: { f: [42] },
         },
       },
+      {},
+      { sourceHash: "source-v1" }
+    );
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic,
     });
 
     expect(bindingOf(types, "x")?.types).toContain("number");
     expect(bindingOf(types, "flag")?.types).toEqual(["boolean"]);
     expect(types.stats.runtime).toBeGreaterThanOrEqual(2);
+    expect(types.stats.runtimeRejected).toBe(0);
+    expect(types.complete).toBe(true);
+  });
+
+  it("rejects dynamic evidence with a stale fingerprint", () => {
+    const { fixture, ir, abstractResults, dataflowResults } = analyze(`
+      function f() { return flag; }
+    `);
+    const dynamic = normalizeDynamicObservations(
+      {
+        sourceHash: "source-v1",
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+      {},
+      { sourceHash: "source-v2" }
+    );
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic,
+    });
+
+    expect(types.stats.runtime).toBe(0);
+    expect(types.stats.runtimeRejected).toBe(1);
+    expect(types.complete).toBe(false);
+    expect(types.limitations).toContain("types-dynamic-evidence-incomplete");
+    expect(types.limitations).toContain("types-dynamic-stale");
+  });
+
+  it("rejects raw dynamic input that bypasses fingerprint validation", () => {
+    const { fixture, ir, abstractResults, dataflowResults } = analyze(`
+      function f() { return flag; }
+    `);
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic: { complete: true, inputs: { globals: { flag: true } } },
+    });
+
+    expect(types.stats.runtime).toBe(0);
+    expect(types.stats.runtimeRejected).toBe(1);
+    expect(types.complete).toBe(false);
+    expect(types.limitations).toContain("types-dynamic-evidence-incomplete");
   });
 
   it("fails closed when abstract results are missing", () => {

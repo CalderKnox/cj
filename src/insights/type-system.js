@@ -62,7 +62,9 @@ const NON_CALLABLE = new Set([
  *   dataflowResults?: Map<number, object>,
  *   callgraph?: object | null,
  *   dynamic?: object | null,
- * }} [context] `dynamic.inputs` 可作为运行时类型证据（动态辅助静态）。
+ * }} [context] `dynamic` 必须是 `normalizeDynamicObservations()` 的结果：
+ *   只有通过源码指纹绑定且被观察者标记为完整的证据才进入类型事实；原始
+ *   输入（缺 `complete` / `unbound` / 指纹错误 / 截断）一律拒绝并失败关闭。
  * @returns {object}
  */
 export function inferTypes(context = {}) {
@@ -74,6 +76,24 @@ export function inferTypes(context = {}) {
   const typesByCfg = new Map();
   let complete = true;
   let runtimeEvidence = 0;
+  const dynamicEvidence = context.dynamic ?? null;
+  const dynamicUsable =
+    dynamicEvidence != null &&
+    dynamicEvidence.complete === true &&
+    dynamicEvidence.unbound === false;
+
+  if (dynamicEvidence != null && !dynamicUsable) {
+    // 失败关闭：未通过指纹 / 完整性校验的观察不是类型证据。静默使用
+    // 过期数据会把“另一个版本的运行时值”写成当前程序的类型事实。
+    limitations.add("types-dynamic-evidence-incomplete");
+    complete = false;
+
+    for (const error of dynamicEvidence.errors ?? []) {
+      if (typeof error?.code === "string") {
+        limitations.add(`types-${error.code}`);
+      }
+    }
+  }
 
   const names = collectBindingNames(context.ir ?? null);
 
@@ -105,7 +125,7 @@ export function inferTypes(context = {}) {
       bindings,
       cfg,
       context.ir ?? null,
-      context.dynamic ?? null
+      dynamicUsable ? dynamicEvidence.inputs : null
     );
 
     const effects = summarizeFunctionEffects(cfg);
@@ -154,6 +174,7 @@ export function inferTypes(context = {}) {
         0
       ),
       runtime: runtimeEvidence,
+      runtimeRejected: dynamicEvidence != null && !dynamicUsable ? 1 : 0,
       diagnostics: diagnostics.length,
     },
     complete,
@@ -238,18 +259,18 @@ function inferBindings(cfg, abstract, dataflow, names) {
 }
 
 /**
- * 动态辅助静态：用调用方注入的具体值补充绑定类型。单次观察只作为证据，
+ * 动态辅助静态：用**已验证**的具体值补充绑定类型。单次观察只作为证据，
  * 不冒充完整类型证明；置信度仍由 `confidenceOf` 计算。
  *
  * @param {Map<string, object>} bindings
  * @param {object} cfg
  * @param {object | null} ir
- * @param {object | null | undefined} dynamic
+ * @param {{ globals?: object, functions?: object } | null} inputs
+ *   已通过 `normalizeDynamicObservations()` 校验的 `inputs`；null 表示没有
+ *   可用证据。
  * @returns {number}
  */
-function applyRuntimeInputs(bindings, cfg, ir, dynamic) {
-  const inputs = dynamic?.inputs;
-
+function applyRuntimeInputs(bindings, cfg, ir, inputs) {
   if (!inputs || typeof inputs !== "object") {
     return 0;
   }

@@ -59,6 +59,8 @@
 - 每个函数：支配集、直接支配者、支配深度；自然循环的 header / latch / body；SCC；可归约性；能到达出口的节点。
 - 程序级：沿**已解析调用边**的函数可达性、不可达函数、递归调用环、最大调用深度。
 - 边界：不可达函数只是“静态解析不可达”，动态派发仍可能触达（`cfa-unreachable-static-only`）；支配迭代有预算，超限 `complete=false`。
+- 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)。默认 `maxNodes=100000` 不再因“初始支配集平方级”而不可达；未收敛仍记 `cfa-dominator-budget`。
+- 规模证据：`node tests/optimization/cfa-scale-benchmark.js` 在确定性菱形链 CFG 上复现前后延迟 / 峰值 RSS；语义用 `tests/analysis/cfa.test.js` 的参考实现差分验证。
 
 ### 5.2 基于约束的分析（`constraints.js`）
 
@@ -67,14 +69,14 @@
 - 来源：符号路径约束（按 `cfgId + pathId` 隔离）、抽象解释的 may 事实、类型系统的确定性类型。
 - 求解：等式 / 不等式 / truthiness / typeof / 区间；路径内的矛盾进入 `contradictions`，全局 may 事实只有在全部观察一致时才产生 `deductions`。
 - 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
+- 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
 
 ### 5.3 类型与作用系统（`type-system.js`）
 
 - 类型域：`unknown`、`null`、`undefined`、`boolean`、`number`、`bigint`、`string`、`symbol`、`function`、`object`、`array`、`class`、`regexp`、`promise` 的联合。
 - 证据：抽象值 + 定义种类；`unknown` 表示精度损失，不表示失败。置信度：单一确定类型 `high`，联合 / 含 unknown `medium`，只有 unknown `low`。
 - 作用：复用 `effect-model.js` 为每个函数生成效果摘要。
-- 动态辅助静态：调用方注入的 `dynamic.inputs`（全局值 / 函数实参）会作为 `runtime:global` / `runtime:argument` 证据补充绑定类型；单次观察不冒充完整
-  类型证明，置信度仍由静态证据与观察一致性共同决定。
+- 动态辅助静态：只有通过 `normalizeDynamicObservations()` 校验（`sourceHash` 绑定、`complete === true`、未截断）的 `dynamic.inputs` 才作为 `runtime:global` / `runtime:argument` 证据；过期指纹、缺失指纹与不完整数据一律拒绝，`stats.runtimeRejected=1`、类型层 `complete=false`，并披露 `types-dynamic-stale` / `types-dynamic-evidence-incomplete`。单次观察不冒充完整类型证明，置信度仍由静态证据与观察一致性共同决定。
 - 诊断：解析不到且绑定类型明确不可调用的裸标识符调用（`type/call-non-function`）。
 
 ### 5.4 探针 / 模糊测试 / concolic 计划（`probe-plan.js`）
@@ -159,6 +161,8 @@ Insight = {
 
 `risk` 由最高严重度聚合：`error → high`，`warning → medium`，否则 `low`。
 
+`complete` 要求所有已请求能力完整。约束**收集**触顶会经 `constraints-collection-incomplete` 让 `constraint-solving-incomplete` 进入 reasons，因此不会再出现 `constraints-budget` 与 `sound-within-bounds` / `complete:true` 并存；restore 证据门面 `createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级。
+
 ## 7. restore 集成（高内聚、低耦合）
 
 `src/restore/` 只通过两个门面消费洞察，不直接依赖 CFA / CPG / 约束 / 类型 / probe 等内部模块：
@@ -179,6 +183,9 @@ Insight = {
 ## 8. 使用
 
 ```js
+// 或者从包级入口使用：
+import { investigate, INSIGHT_SCHEMA_VERSION } from "cj";
+
 import { investigate } from "./src/insights/insight.js";
 
 const result = investigate(source, {
@@ -211,6 +218,8 @@ result.judgement;
 
 只取稳定分析报告时继续使用 `analyzeProgram()`；需要原始分层结果时使用 `runAnalysis()`（同进程，`internals` 不进入 JSON）。
 
+入口契约：`options` 必须是对象，`options.insight` 必须是对象；`insight.maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases` 必须是正整数，否则抛 `TypeError`，不会静默回退成默认预算。报告 `schemaVersion` 等于 `INSIGHT_SCHEMA_VERSION`。
+
 ## 9. 预算与边界
 
 | 预算                | 默认   | 说明                        |
@@ -222,6 +231,63 @@ result.judgement;
 | CFA `maxNodes`      | 100000 | 单函数 CFG 节点上限         |
 | CFA `maxIterations` | 100000 | 支配集不动点迭代上限        |
 | 切片 `maxNodes`     | 200    | 单条污点洞察的 may 切片上限 |
+
+### 9.1 CFA 与真实 bundle 规模基线（洞察专项，可重跑）
+
+环境：Node v24.23.0 · darwin/arm64。每个配置 / 规模在独立子进程中测量，`--repeat 3` 取中位数，峰值内存取 `process.resourceUsage().maxRSS`。
+
+```bash
+node tests/optimization/cfa-scale-benchmark.js --sizes 400,800,1600,3200 --repeat 3
+node tests/optimization/cfa-scale-benchmark.js --legacy --sizes 400,800,1600,3200 --repeat 3
+node tests/optimization/cfa-scale-benchmark.js --sizes 100000 --repeat 3
+node tests/optimization/investigate-bundle-benchmark.js \
+  --file sample/mssdk.min.js --repeat 3 --config default,no-cpg --cfa
+
+# 改前 / 改后端到端：HEAD 只读导出，软链当前 node_modules
+headdir=$(mktemp -d)
+git archive HEAD | tar -x -C "$headdir"
+ln -s "$PWD/node_modules" "$headdir/node_modules"
+node tests/optimization/investigate-bundle-benchmark.js \
+  --file sample/mssdk.min.js --repeat 3 --config default,no-cpg \
+  --baseline-module "$headdir/src/insights/insight.js"
+```
+
+真实仓库 bundle（只读 `investigate()`，配置 `default` = 全部分析层 + CPG， `no-cpg` = `{ cpg: false }`）。改前基线由 `git archive HEAD` 导出到临时目录，
+软链当前 `node_modules`；两侧同文件、同配置、同 import 边界、`repeat=3`。
+子进程停机阈值 `timeout=300000 ms`、`--max-old-space-size=4096`，全部 `exit=0`：
+
+| bundle         | 版本     | 配置    | 中位耗时   | 峰值 RSS | complete |
+| -------------- | -------- | ------- | ---------- | -------- | -------- |
+| `mssdk.min.js` | current  | default | 2759.30 ms | 920.3 MB | false    |
+| `mssdk.min.js` | baseline | default | 2992.37 ms | 925.7 MB | false    |
+| `mssdk.min.js` | current  | no-cpg  | 2182.34 ms | 816.7 MB | false    |
+| `mssdk.min.js` | baseline | no-cpg  | 2218.98 ms | 811.6 MB | false    |
+| `sojson.v7.js` | current  | default | 66.98 ms   | 166.5 MB | false    |
+| `sojson.v7.js` | baseline | default | 62.42 ms   | 165.9 MB | false    |
+| `sojson.v7.js` | current  | no-cpg  | 61.53 ms   | 161.4 MB | false    |
+| `sojson.v7.js` | baseline | no-cpg  | 65.99 ms   | 166.9 MB | false    |
+
+`mssdk` 为 1304 个函数、6921 个 CFG 节点、单函数最大 101 节点；默认约束预算 5000 触顶（`constraints-budget`、`constraints-collection-incomplete`、 `constraints-opaque`），因此按契约 `complete=false`。mssdk default 改后比改前
+约快 7.8%；峰值 RSS 受 4 GB 堆上限影响（未设上限的早期单版本运行约 1.49 GB，
+本表约 0.92 GB），不能与未设阈值的数据混用。完整原因与两次运行见 [insights 成熟度复评](insights-maturity-review-2026-12-08.md)。
+
+CFA 新旧相同节点规模（`--legacy` 从 `HEAD:src/insights/cfa.js` 取旧实现；
+确定性菱形链 CFG；全部 `complete`）：
+
+| 版本    | 节点 | 中位耗时   | 峰值 RSS  |
+| ------- | ---- | ---------- | --------- |
+| legacy  | 398  | 18.57 ms   | 97.8 MB   |
+| current | 398  | 1.51 ms    | 55.0 MB   |
+| legacy  | 798  | 108.51 ms  | 231.1 MB  |
+| current | 798  | 2.71 ms    | 62.8 MB   |
+| legacy  | 1598 | 734.38 ms  | 482.5 MB  |
+| current | 1598 | 4.69 ms    | 71.6 MB   |
+| legacy  | 3198 | 5602.56 ms | 1479.5 MB |
+| current | 3198 | 8.50 ms    | 82.5 MB   |
+
+`current` 99998 节点实测 261.46 ms / 599.4 MB；旧版 100000 节点为 O(V²) 内存
+外推（约 1.4–1.5 TB），未实际运行。修复前 3198 节点已到 1.48 GB，因此旧版默认 `maxNodes=100000` 在工程上不可达。语义由 `tests/analysis/cfa.test.js` 的完整
+支配集参考实现做差分验证。
 
 明确非目标：
 

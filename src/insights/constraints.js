@@ -131,6 +131,7 @@ export function collectConstraints(context = {}) {
   return {
     constraints,
     truncated,
+    complete: !truncated,
     limitations: [...limitations].sort(compareText),
     stats: {
       total: constraints.length,
@@ -150,7 +151,10 @@ export function collectConstraints(context = {}) {
  * 给出；符号路径上的事实只在各自路径内检测矛盾，不会被误当成全局常量。
  *
  * @param {object[]} constraints `collectConstraints()` 的结果
- * @param {{ maxDeductions?: number }} [options]
+ * @param {{ maxDeductions?: number, collectionTruncated?: boolean }} [options]
+ *   `collectionTruncated` 表示约束**收集**阶段已触顶：求解器只看得到部分
+ *   证据，因此不能声明 `complete`。调用方必须透传 `collectConstraints()`
+ *   的 `truncated`；否则“求解成功”会被误读成“证据完整”。
  * @returns {object}
  */
 export function solveConstraints(constraints, options = {}) {
@@ -162,6 +166,7 @@ export function solveConstraints(constraints, options = {}) {
     options.maxDeductions,
     DEFAULT_MAX_DEDUCTIONS
   );
+  const collectionTruncated = options.collectionTruncated === true;
   const globalFacts = new Map();
   const pathFacts = new Map();
   const contradictions = [];
@@ -214,6 +219,10 @@ export function solveConstraints(constraints, options = {}) {
     limitations.add("constraints-deduction-budget");
   }
 
+  if (collectionTruncated) {
+    limitations.add("constraints-collection-incomplete");
+  }
+
   contradictions.sort(compareContradictions);
   deductions.sort(compareDeductions);
 
@@ -229,9 +238,15 @@ export function solveConstraints(constraints, options = {}) {
       deductions: deductions.length,
       contradictions: contradictions.length,
       opaque,
+      collectionComplete: !collectionTruncated,
     },
-    complete: !truncated && opaque === 0 && contradictions.length === 0,
-    truncated,
+    complete:
+      !truncated &&
+      !collectionTruncated &&
+      opaque === 0 &&
+      contradictions.length === 0,
+    truncated: truncated || collectionTruncated,
+    collectionTruncated,
     limitations: [...limitations].sort(compareText),
   };
 }

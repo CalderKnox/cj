@@ -350,3 +350,129 @@ export function validateInsightTaxonomy() {
 
   return { ok: errors.length === 0, errors };
 }
+
+/**
+ * 把本次运行各能力层的完整性投影成公开的能力状态列表。
+ *
+ * 能力状态必须由实际执行结果推导，而不是静态写的「已实现」；预算触顶、
+ * 证据缺失或可选层未请求都通过 `available` / `complete` 原样披露。
+ *
+ * @param {object} context
+ * @returns {object[]}
+ */
+export function summarizeCapabilities(context) {
+  const states = new Map([
+    ["model/program-ir", { available: true, complete: true }],
+    [
+      "model/cpg",
+      context.cpg
+        ? { available: true, complete: context.cpg.complete === true }
+        : { available: false, complete: null },
+    ],
+    [
+      "explore/control-flow",
+      { available: true, complete: context.cfa.complete },
+    ],
+    [
+      "explore/call-graph",
+      context.report.callgraph
+        ? {
+            available: true,
+            complete: context.report.callgraph.complete === true,
+          }
+        : { available: false, complete: null },
+    ],
+    [
+      "explore/slicing",
+      context.cpg
+        ? { available: true, complete: context.cpg.complete === true }
+        : { available: false, complete: null },
+    ],
+    ["analyze/data-flow", stateOf(context.report.dataflow)],
+    ["analyze/abstract-interpretation", stateOf(context.report.abstract)],
+    ["analyze/symbolic-execution", stateOf(context.report.symbolic)],
+    [
+      "analyze/constraint-solving",
+      { available: true, complete: context.solved.complete },
+    ],
+    [
+      "analyze/type-effect",
+      { available: true, complete: context.types.complete },
+    ],
+    ["analyze/taint", stateOf(context.report.taint)],
+    ["mine/patterns", { available: true, complete: context.patterns.complete }],
+    [
+      "verify/cross-layer",
+      context.report.hybrid
+        ? {
+            available: true,
+            complete: context.report.hybrid.complete === true,
+          }
+        : { available: true, complete: true },
+    ],
+    [
+      "investigate/dynamic-trace",
+      context.trace
+        ? { available: true, complete: context.trace.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
+    [
+      "investigate/dynamic-taint",
+      context.trace
+        ? { available: true, complete: context.trace.taint.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
+    [
+      "investigate/instrumentation-plan",
+      { available: true, complete: context.probePlan.complete },
+    ],
+    [
+      "investigate/fuzz-plan",
+      { available: true, complete: context.fuzz.complete === true },
+    ],
+    [
+      "investigate/concolic",
+      { available: true, complete: context.fuzz.complete === true },
+    ],
+    [
+      "verify/runtime-evidence",
+      context.trace
+        ? { available: true, complete: context.trace.complete === true }
+        : stateOf(context.report.dynamic),
+    ],
+    [
+      "deduce/constraints",
+      { available: true, complete: context.solved.complete },
+    ],
+    ["deduce/evidence", { available: true, complete: true }],
+    ["judge/verdict", { available: true, complete: true }],
+  ]);
+
+  return INSIGHT_CAPABILITIES.map((capability) => {
+    const state = states.get(capability.id) ?? {
+      available: true,
+      complete: null,
+    };
+
+    return {
+      id: capability.id,
+      verb: capability.verb,
+      question: capability.question,
+      status: capability.status,
+      available: state.available,
+      complete: state.complete,
+    };
+  });
+}
+
+/**
+ * @param {object | null | undefined} layer
+ * @returns {{ available: boolean, complete: boolean | null }}
+ */
+function stateOf(layer) {
+  if (!layer) {
+    return { available: false, complete: null };
+  }
+
+  return { available: true, complete: layer.complete === true };
+}

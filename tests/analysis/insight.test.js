@@ -97,6 +97,107 @@ describe(investigate, () => {
     });
 
     expect(result.model.types.stats.runtime).toBeGreaterThanOrEqual(1);
+    expect(result.model.types.stats.runtimeRejected).toBe(0);
+    expect(result.model.types.complete).toBe(true);
+  });
+
+  it("rejects stale dynamic evidence before it reaches the type layer", () => {
+    const code = "function f() { return flag; }";
+    const result = investigate(code, {
+      dynamic: {
+        sourceHash: "0000000000000000",
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+    });
+    const capability = result.capabilities.find(
+      (entry) => entry.id === "analyze/type-effect"
+    );
+
+    expect(result.model.types.stats.runtime).toBe(0);
+    expect(result.model.types.stats.runtimeRejected).toBe(1);
+    expect(result.model.types.complete).toBe(false);
+    expect(result.limitations).toContain("types-dynamic-stale");
+    expect(result.limitations).toContain("types-dynamic-evidence-incomplete");
+    expect(result.judgement.reasons).toContain("type-system-incomplete");
+    expect(capability.complete).toBe(false);
+    expect(result.complete).toBe(false);
+  });
+
+  it("rejects dynamic evidence without a source fingerprint", () => {
+    const code = "function f() { return flag; }";
+    const result = investigate(code, {
+      dynamic: {
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+    });
+
+    expect(result.model.types.stats.runtime).toBe(0);
+    expect(result.model.types.stats.runtimeRejected).toBe(1);
+    expect(result.limitations).toContain("dynamic-unbound");
+    expect(result.limitations).toContain("types-dynamic-evidence-incomplete");
+  });
+
+  it("rejects incomplete dynamic evidence even with a correct fingerprint", () => {
+    const code = "function f() { return flag; }";
+    const result = investigate(code, {
+      dynamic: {
+        sourceHash: sourceHash(code),
+        complete: false,
+        inputs: { globals: { flag: true } },
+      },
+    });
+
+    expect(result.model.types.stats.runtime).toBe(0);
+    expect(result.model.types.stats.runtimeRejected).toBe(1);
+    expect(result.model.types.complete).toBe(false);
+    expect(result.limitations).toContain("types-dynamic-evidence-incomplete");
+  });
+
+  it("degrades collection, solving and verdict together at the constraint budget", () => {
+    const code = "function f(x){if(x===1)return 2;return 3;}";
+    const result = investigate(code, { insight: { maxConstraints: 1 } });
+    const capability = result.capabilities.find(
+      (entry) => entry.id === "analyze/constraint-solving"
+    );
+
+    expect(result.model.constraints.collectionComplete).toBe(false);
+    expect(result.limitations).toContain("constraints-budget");
+    expect(result.limitations).toContain("constraints-collection-incomplete");
+    expect(result.judgement.assessment).toBe("degraded");
+    expect(result.judgement.complete).toBe(false);
+    expect(result.judgement.reasons).toContain("constraint-solving-incomplete");
+    expect(capability.complete).toBe(false);
+    expect(result.complete).toBe(false);
+  });
+
+  it("does not emit proven deductions from a truncated fact set", () => {
+    const code =
+      "function f(a) { const b = 1; let c = 2; if (a === 3) { c = 4; return b; } return c; }";
+    const partial = investigate(code, { insight: { maxConstraints: 4 } });
+    const proven = partial.insights.filter((entry) =>
+      entry.code.startsWith("proven-")
+    );
+    const budget = partial.insights.find(
+      (entry) => entry.code === "constraint-budget"
+    );
+
+    // 缺失观察会让“全部一致”的推论可能为假；失败关闭，不输出 proven-*。
+    expect(proven).toHaveLength(0);
+    expect(budget).toMatchObject({
+      confidence: "low",
+      verdict: "inconclusive",
+    });
+
+    const complete = investigate(code);
+    const completeProven = complete.insights.filter((entry) =>
+      entry.code.startsWith("proven-")
+    );
+
+    expect(completeProven.some((entry) => entry.verdict === "probable")).toBe(
+      true
+    );
   });
 
   it("mines static patterns and produces a fuzz campaign", () => {

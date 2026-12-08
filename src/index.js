@@ -10,3 +10,4 @@ export {
 } from "./restore/index.js";
 
 export { analyzeProgram } from "./insights/index.js";
+export { investigate, INSIGHT_SCHEMA_VERSION } from "./insights/insight.js";

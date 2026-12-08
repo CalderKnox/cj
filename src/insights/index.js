@@ -288,6 +288,7 @@ export function runAnalysis(input, options = {}) {
       budgets,
       hybrid,
       dynamic: dynamicReport,
+      dynamicObservations: dynamic.observations,
     },
   };
 }
@@ -484,6 +485,7 @@ function analyzeDynamicLayer(context) {
   const findings = [];
   const limitations = [];
   let report = null;
+  let observations = null;
 
   if (dynamicProvided) {
     const normalized = normalizeDynamicObservations(
@@ -497,6 +499,10 @@ function analyzeDynamicLayer(context) {
       budgets,
       errors
     );
+
+    // 归一化后的证据同时交给洞察引擎的类型层复用：指纹校验、去重、
+    // 截断与 errors 已经在这里完成，下游不必重新解释原始输入。
+    observations = normalized;
 
     report = runSafely("dynamic", errors, () =>
       crossValidateDynamic({
@@ -523,7 +529,7 @@ function analyzeDynamicLayer(context) {
     limitations.push("dynamic-no-observations");
   }
 
-  return { report, findings, limitations };
+  return { report, findings, limitations, observations };
 }
 
 /**

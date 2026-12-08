@@ -349,6 +349,67 @@ describe("analyze CLI output", () => {
     expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
   });
 
+  it("accepts fingerprint-bound dynamic inputs in the insight entry", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+    const dynamicPath = path.join(directory, "bound-inputs.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        sourceHash: sourceHash(FIXTURE),
+        complete: true,
+        inputs: { globals: { flag: true } },
+      }),
+      "utf-8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--analyze", "--insight", "--dynamic", dynamicPath],
+        io
+      )
+    ).resolves.toBe(0);
+
+    const result = JSON.parse(io.stdoutText());
+
+    expect(result.model.types.stats.runtime).toBeGreaterThanOrEqual(1);
+    expect(result.model.types.stats.runtimeRejected).toBe(0);
+    expect(result.limitations).not.toContain("types-dynamic-stale");
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
+  });
+
+  it("rejects stale dynamic inputs before they reach the type layer", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+    const dynamicPath = path.join(directory, "stale-inputs.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        sourceHash: "0000000000000000",
+        complete: true,
+        inputs: { globals: { flag: true } },
+      }),
+      "utf-8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--analyze", "--insight", "--dynamic", dynamicPath],
+        io
+      )
+    ).resolves.toBe(0);
+
+    const result = JSON.parse(io.stdoutText());
+
+    expect(result.model.types.stats.runtime).toBe(0);
+    expect(result.model.types.stats.runtimeRejected).toBe(1);
+    expect(result.limitations).toContain("types-dynamic-stale");
+    expect(result.complete).toBe(false);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
+  });
+
   it("writes the report to a file and keeps stdout empty", async () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 

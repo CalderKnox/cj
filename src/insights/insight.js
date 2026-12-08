@@ -26,7 +26,7 @@ import { renderCPG } from "./cpg-mlir.js";
 import { cpgBackwardSlice } from "./cpg-query.js";
 import { createFuzzCampaign } from "./fuzz.js";
 import { runAnalysis } from "./index.js";
-import { INSIGHT_CAPABILITIES, INSIGHT_VERBS } from "./insight-taxonomy.js";
+import { INSIGHT_VERBS, summarizeCapabilities } from "./insight-taxonomy.js";
 import { scanPatterns } from "./patterns.js";
 import { createProbePlan } from "./probe-plan.js";
 import { uniqueSorted } from "./report.js";
@@ -39,6 +39,18 @@ const REQUIRED_ANALYSES = Object.freeze([
   "symbolic",
   "callgraph",
   "taint",
+]);
+
+/** 洞察报告的 schema 版本；报告契约变更时递增。 */
+export const INSIGHT_SCHEMA_VERSION = 1;
+
+/** `insight` 预算键：必须是正整数，否则入口直接拒绝。 */
+const INSIGHT_BUDGET_KEYS = Object.freeze([
+  "maxConstraints",
+  "maxDeductions",
+  "maxProbes",
+  "maxSeeds",
+  "maxFuzzCases",
 ]);
 
 const SEVERITY_RANK = { info: 1, warning: 2, error: 3 };
@@ -72,16 +84,14 @@ const VERDICT_RANK = {
  * @returns {object}
  */
 export function investigate(input, options = {}) {
-  const tuning =
-    options.insight && typeof options.insight === "object"
-      ? options.insight
-      : {};
-  const cpgEnabled = options.cpg !== false && tuning.cpg !== false;
-  const analyses = resolveInsightAnalyses(options.analyses);
+  const settings = validateInvestigateOptions(options);
+  const tuning = settings.insight ?? {};
+  const cpgEnabled = settings.cpg !== false && tuning.cpg !== false;
+  const analyses = resolveInsightAnalyses(settings.analyses);
   const detailed = runAnalysis(input, {
-    ...options,
+    ...settings,
     analyses,
-    cpg: cpgEnabled ? (options.cpg ?? true) : false,
+    cpg: cpgEnabled ? (settings.cpg ?? true) : false,
   });
   const { report, internals } = detailed;
   const { programCFG, programIR, callgraph, cpg } = internals;
@@ -93,7 +103,9 @@ export function investigate(input, options = {}) {
     abstractResults: internals.abstractResults,
     dataflowResults: internals.dataflowResults,
     callgraph,
-    dynamic: options.dynamic,
+    // 复用运行时已经完成指纹校验、归一化与截断判断的动态证据；
+    // 类型层不再直接解释调用方原始输入。
+    dynamic: internals.dynamicObservations,
   });
   const collected = collectConstraints({
     programCFG,
@@ -104,6 +116,8 @@ export function investigate(input, options = {}) {
   });
   const solved = solveConstraints(collected.constraints, {
     maxDeductions: tuning.maxDeductions,
+    // 收集触顶意味着求解器只看到部分证据；必须透传，否则 complete 会误报。
+    collectionTruncated: collected.truncated,
   });
   const probePlan = createProbePlan({
     programCFG,
@@ -185,7 +199,7 @@ export function investigate(input, options = {}) {
   ]);
 
   return {
-    schemaVersion: 1,
+    schemaVersion: INSIGHT_SCHEMA_VERSION,
     engine: "cj-insight",
     sourceHash: internals.resolved.sourceHash ?? null,
     verbs: INSIGHT_VERBS,
@@ -244,6 +258,44 @@ export function investigate(input, options = {}) {
     errors: report.errors,
     limitations,
   };
+}
+
+/**
+ * 入口校验：`investigate()` 是公开 API，选项形状与预算必须在进入分析前
+ * 拒绝，而不是让非法值静默回退成默认预算（那会让调用方误以为限制生效）。
+ *
+ * @param {unknown} options
+ * @returns {object}
+ */
+function validateInvestigateOptions(options) {
+  if (options == null) {
+    return {};
+  }
+
+  if (typeof options !== "object" || Array.isArray(options)) {
+    throw new TypeError("investigate() expects an options object");
+  }
+
+  const insight = options.insight;
+
+  if (
+    insight != null &&
+    (typeof insight !== "object" || Array.isArray(insight))
+  ) {
+    throw new TypeError("investigate() option `insight` must be an object");
+  }
+
+  for (const key of INSIGHT_BUDGET_KEYS) {
+    const value = insight?.[key];
+
+    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+      throw new TypeError(
+        `investigate() option insight.${key} must be a positive integer`
+      );
+    }
+  }
+
+  return options;
 }
 
 /**
@@ -607,35 +659,10 @@ function insightsFromConstraints(collected, solved) {
     });
   }
 
-  for (const deduction of solved.deductions) {
-    insights.push({
-      code: `proven-${deduction.kind}`,
-      verb: "deduce",
-      severity: "info",
-      confidence: deduction.confidence,
-      verdict: "probable",
-      title: `Proven ${deduction.kind}: ${deduction.term}`,
-      explanation: `All collected may-facts agree: ${deduction.term} = ${describeValue(deduction.value)}.`,
-      location: {
-        cfgId: null,
-        nodeId: null,
-        functionName: null,
-        line: null,
-      },
-      subject: {
-        bindingKey: deduction.bindingKey,
-        accessPath: deduction.term,
-      },
-      evidence: deduction.evidence.map((id) => ({
-        kind: "constraint",
-        ref: id,
-        detail: deduction.kind,
-      })),
-      contradictory: false,
-    });
-  }
-
-  if (collected.truncated && insights.length === 0) {
+  // 收集阶段触顶时，“所有已收集观察一致”可能建立在缺失观察之上：
+  // 这不是置信度问题，而是推论可能为假。失败关闭：不输出 proven-*，
+  // 只保留 constraint-budget 说明证据不完整。
+  if (collected.truncated) {
     insights.push({
       code: "constraint-budget",
       verb: "verify",
@@ -655,6 +682,34 @@ function insightsFromConstraints(collected, solved) {
       evidence: [{ kind: "constraint", ref: "budget", detail: null }],
       contradictory: false,
     });
+  } else {
+    for (const deduction of solved.deductions) {
+      insights.push({
+        code: `proven-${deduction.kind}`,
+        verb: "deduce",
+        severity: "info",
+        confidence: deduction.confidence,
+        verdict: "probable",
+        title: `Proven ${deduction.kind}: ${deduction.term}`,
+        explanation: `All collected may-facts agree: ${deduction.term} = ${describeValue(deduction.value)}.`,
+        location: {
+          cfgId: null,
+          nodeId: null,
+          functionName: null,
+          line: null,
+        },
+        subject: {
+          bindingKey: deduction.bindingKey,
+          accessPath: deduction.term,
+        },
+        evidence: deduction.evidence.map((id) => ({
+          kind: "constraint",
+          ref: id,
+          detail: deduction.kind,
+        })),
+        contradictory: false,
+      });
+    }
   }
 
   return insights;
@@ -949,127 +1004,6 @@ function judgeInsights(insights, context) {
     complete: !contradictory && !degraded,
     reasons: reasons.sort(compareText),
   };
-}
-
-/**
- * @param {object} context
- * @returns {object[]}
- */
-function summarizeCapabilities(context) {
-  const states = new Map([
-    ["model/program-ir", { available: true, complete: true }],
-    [
-      "model/cpg",
-      context.cpg
-        ? { available: true, complete: context.cpg.complete === true }
-        : { available: false, complete: null },
-    ],
-    [
-      "explore/control-flow",
-      { available: true, complete: context.cfa.complete },
-    ],
-    [
-      "explore/call-graph",
-      context.report.callgraph
-        ? {
-            available: true,
-            complete: context.report.callgraph.complete === true,
-          }
-        : { available: false, complete: null },
-    ],
-    [
-      "explore/slicing",
-      context.cpg
-        ? { available: true, complete: context.cpg.complete === true }
-        : { available: false, complete: null },
-    ],
-    ["analyze/data-flow", stateOf(context.report.dataflow)],
-    ["analyze/abstract-interpretation", stateOf(context.report.abstract)],
-    ["analyze/symbolic-execution", stateOf(context.report.symbolic)],
-    [
-      "analyze/constraint-solving",
-      { available: true, complete: context.solved.complete },
-    ],
-    [
-      "analyze/type-effect",
-      { available: true, complete: context.types.complete },
-    ],
-    ["analyze/taint", stateOf(context.report.taint)],
-    ["mine/patterns", { available: true, complete: context.patterns.complete }],
-    [
-      "verify/cross-layer",
-      context.report.hybrid
-        ? {
-            available: true,
-            complete: context.report.hybrid.complete === true,
-          }
-        : { available: true, complete: true },
-    ],
-    [
-      "investigate/dynamic-trace",
-      context.trace
-        ? { available: true, complete: context.trace.complete === true }
-        : stateOf(context.report.dynamic),
-    ],
-    [
-      "investigate/dynamic-taint",
-      context.trace
-        ? { available: true, complete: context.trace.taint.complete === true }
-        : stateOf(context.report.dynamic),
-    ],
-    [
-      "investigate/instrumentation-plan",
-      { available: true, complete: context.probePlan.complete },
-    ],
-    [
-      "investigate/fuzz-plan",
-      { available: true, complete: context.fuzz.complete === true },
-    ],
-    [
-      "investigate/concolic",
-      { available: true, complete: context.fuzz.complete === true },
-    ],
-    [
-      "verify/runtime-evidence",
-      context.trace
-        ? { available: true, complete: context.trace.complete === true }
-        : stateOf(context.report.dynamic),
-    ],
-    [
-      "deduce/constraints",
-      { available: true, complete: context.solved.complete },
-    ],
-    ["deduce/evidence", { available: true, complete: true }],
-    ["judge/verdict", { available: true, complete: true }],
-  ]);
-
-  return INSIGHT_CAPABILITIES.map((capability) => {
-    const state = states.get(capability.id) ?? {
-      available: true,
-      complete: null,
-    };
-
-    return {
-      id: capability.id,
-      verb: capability.verb,
-      question: capability.question,
-      status: capability.status,
-      available: state.available,
-      complete: state.complete,
-    };
-  });
-}
-
-/**
- * @param {object | null | undefined} layer
- * @returns {{ available: boolean, complete: boolean | null }}
- */
-function stateOf(layer) {
-  if (!layer) {
-    return { available: false, complete: null };
-  }
-
-  return { available: true, complete: layer.complete === true };
 }
 
 /* ------------------------------------------------------------------ */

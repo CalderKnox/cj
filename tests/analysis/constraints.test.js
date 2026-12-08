@@ -94,7 +94,29 @@ describe(collectConstraints, () => {
 
     expect(collected.constraints).toHaveLength(1);
     expect(collected.truncated).toBe(true);
+    expect(collected.complete).toBe(false);
     expect(collected.limitations).toContain("constraints-budget");
+  });
+
+  it("treats an exactly-at-budget collection as complete", () => {
+    const { fixture, abstractResults, symbolicResults } = analyze(`
+      function f(a) { if (a) { return 1; } return 2; }
+    `);
+    const unbounded = collectConstraints({
+      programCFG: fixture,
+      abstractResults,
+      symbolicResults,
+    });
+    const bounded = collectConstraints({
+      programCFG: fixture,
+      abstractResults,
+      symbolicResults,
+      maxConstraints: unbounded.constraints.length,
+    });
+
+    expect(bounded.constraints).toHaveLength(unbounded.constraints.length);
+    expect(bounded.truncated).toBe(false);
+    expect(bounded.complete).toBe(true);
   });
 });
 
@@ -274,6 +296,41 @@ describe(solveConstraints, () => {
     expect(solved.complete).toBe(false);
     expect(solved.stats.opaque).toBe(1);
     expect(solved.limitations).toContain("constraints-opaque");
+  });
+
+  it("fails closed when collection was truncated", () => {
+    const solved = solveConstraints(
+      [
+        symbolicConstraint({
+          id: "c0",
+          kind: "eq",
+          left: symbol("x"),
+          right: constant(1),
+        }),
+      ],
+      { collectionTruncated: true }
+    );
+
+    expect(solved.complete).toBe(false);
+    expect(solved.collectionTruncated).toBe(true);
+    expect(solved.truncated).toBe(true);
+    expect(solved.stats.collectionComplete).toBe(false);
+    expect(solved.limitations).toContain("constraints-collection-incomplete");
+  });
+
+  it("stays complete when collection was complete", () => {
+    const solved = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "eq",
+        left: symbol("x"),
+        right: constant(1),
+      }),
+    ]);
+
+    expect(solved.complete).toBe(true);
+    expect(solved.collectionTruncated).toBe(false);
+    expect(solved.stats.collectionComplete).toBe(true);
   });
 
   it("is deterministic", () => {

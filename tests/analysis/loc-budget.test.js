@@ -18,7 +18,11 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // source-call instrumentation, fuzz target args.
 // Audit correctness cut (2026-12-07): class/static-block references, closure
 // classification, unknown-observation tracking, trace binding identity.
-const BASELINE = 25450;
+// Insight completeness cut (2026-12-08): constraint collection-completeness
+// threading through solving/capabilities/judgement, validated dynamic evidence
+// reused by the type layer, O(V) dominators + O(1) dominance queries, and the
+// public investigate entry contract. Intentional +300-line maintenance budget.
+const BASELINE = 25750;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));
