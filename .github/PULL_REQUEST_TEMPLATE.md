@@ -44,6 +44,6 @@
 ## 6. 文档与发布
 
 - [ ] 命令 / 目录结构变化已更新 `README.md`（唯一 owner）。
-- [ ] 架构 / 不变量 / 工作流变化已更新 `AGENTS.md`。
+- [ ] 架构 / 不变量变化已更新相关门禁、规格或测试；工作流变化已更新 `AGENTS.md`。
 - [ ] 用户可见变化已记入 `CHANGELOG.md` 的 Unreleased。
 - [ ] PR 带有类型标签（`feature` / `bug` / `test` / `documentation` / `dependencies` 等），用于自动发布说明。

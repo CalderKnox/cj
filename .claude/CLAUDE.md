@@ -10,11 +10,6 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
 <!-- CODEGRAPH_END -->
 
-## Open Ontologies
+## Repository workflow
 
-`ontology/` is the repository's code-verified semantic model. Query it BEFORE implementing or reviewing anything that touches architecture, transform passes, analysis layers, public interfaces, `src/engine/`, rebuild/restore/clean, or V&V:
-
-- **MCP tools** (when available): `onto_load` the combined graph, then `onto_query` for module dependencies, pass → guard → effect, V&V lane counts, invariant evidence and public API arity; `onto_shacl` with `ontology/shapes/cj-shapes.ttl` must return `conforms: true`; every ASK in `ontology/shapes/cj-invariants.sparql` must return `true`; also run `onto_validate` and `onto_lint`. If they are listed but deferred, load them by name via tool search.
-- **CLI** (always works): put `load` and every check in one `open-ontologies batch` invocation (`--data-dir ./.open-ontologies --no-connect`) so they share a store — separate invocations start empty.
-
-Add only facts verified in a source file, test or document, and update `ontology/facts/cj-facts.ttl` in the same change whenever code adds/removes a module, pass, guard, analysis layer, V&V lane, status, invariant or public export. Details: `.claude/rules/open-ontologies.md`.
+Read [AGENTS.md](../AGENTS.md) for change routing, ontology maintenance and acceptance.

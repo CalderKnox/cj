@@ -60,13 +60,13 @@ pnpm vv
 
 ## 6. 文档所有权
 
-| 内容 | Owner | 不要写在哪里 |
-| --- | --- | --- |
+| 内容                                         | Owner       | 不要写在哪里    |
+| -------------------------------------------- | ----------- | --------------- |
 | 产品能力、CLI、命令、目录结构、pass 安全边界 | `README.md` | AGENTS / 本文件 |
-| 代理与开发者工作流、架构、分层、不变量、V&V 操作 | `AGENTS.md` | README |
-| 代码验证过的语义事实 | `ontology/` | 任何散文文档 |
-| 规范、证明义务、威胁模型 | `docs/` | README |
-| GitHub 协作与自动化 | `.github/` | README / AGENTS |
+| 代理与开发者工作流、任务入口                 | `AGENTS.md` | README          |
+| 代码验证过的语义事实                         | `ontology/` | 任何散文文档    |
+| 规范、证明义务、威胁模型                     | `docs/`     | README          |
+| GitHub 协作与自动化                          | `.github/`  | README / AGENTS |
 
 ## 7. 审查与合并
 
