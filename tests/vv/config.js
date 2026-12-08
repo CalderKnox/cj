@@ -139,8 +139,16 @@ export const DEFAULT_CONFIG = {
     },
     apiBaseline: "tests/vv/baselines/api.json",
     docs: {
-      required: ["README.md", "docs/verification-validation.md"],
-      roots: ["README.md", "docs"],
+      required: ["AGENTS.md", "README.md", "docs/verification-validation.md"],
+      roots: [
+        "AGENTS.md",
+        "README.md",
+        ".claude",
+        ".github",
+        "docs",
+        "ontology",
+        "src",
+      ],
       codeRoots: ["src"],
     },
     ontology: {

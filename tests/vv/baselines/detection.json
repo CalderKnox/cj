@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T14:24:27.397Z",
-  "configHash": "5498fbf89c821c090418e0dba49670103209e60dc41bc2335110d6862b37c5e6",
+  "generatedAt": "2026-12-08T02:55:46.693Z",
+  "configHash": "fabf1f6a2577afca0193ba1ddb4494f9ab292555a8662b292f5100a3bc534a5a",
   "corpusHash": "4c1357a0ac5862dbf0ef6f055102c748f31ce285583f7d4f4ef71f100cbbffd8",
   "cases": {
     "expression/arithmetic": {
