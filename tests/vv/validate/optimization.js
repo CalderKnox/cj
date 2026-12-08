@@ -1,0 +1,614 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import * as t from "@babel/types";
+
+import { runCli } from "../../../src/cli.js";
+import { engineCounters } from "../../../src/engine/sandbox.js";
+import { rebuildBundle } from "../../../src/index.js";
+import { runFuzzing } from "../../../src/restore/runtime-fuzz.js";
+import { createAnalysisFacts } from "../../../src/restore/transformer/analysis/facts.js";
+
+const traverse = traverseModule.default ?? traverseModule;
+
+const TRIAL = { transforms: { scalarPropagation: true } };
+const COST_P95_LIMIT = 0.1;
+const COST_RSS_LIMIT = 0.15;
+const COST_PAIRS = 20;
+
+/**
+ * Cut 0–3 的实现证据 lane。
+ *
+ * 它把 A01–A10 的 ATDD 场景、真实 QuickJS fuzz / 差分、默认兼容性、
+ * 确定性与冷 / 热配对成本写入同一个 V&V 产物。成本超出冻结门限时只记录
+ * `status:"skip"` 与诊断，不把试验路径变成默认发布。
+ */
+export const optimizationLane = {
+  id: "validate/optimization",
+  label: "混合分析与静态优化验收",
+  category: "validate",
+
+  async run(ctx) {
+    const cwd = ctx.cwd;
+    const corpus = loadCorpus(cwd);
+    const checks = [];
+    const findings = [];
+
+    addCheck(checks, "A01", checkA01());
+    addCheck(checks, "A02", checkA02());
+    addCheck(checks, "A03", await checkA03(cwd));
+    addCheck(checks, "A04", await checkA04());
+    addCheck(checks, "A05", await checkA05());
+
+    const corpusResult = checkCorpus(corpus);
+    addCheck(checks, "A06", corpusResult.crossBlock);
+    addCheck(checks, "A07", corpusResult.rejects);
+    addCheck(checks, "A08", corpusResult.deadBranches);
+    addCheck(checks, "A09", corpusResult.determinism);
+    addCheck(checks, "A10", corpusResult.regression);
+
+    const cost = measureCost(cwd, corpus);
+    checks.push({
+      name: "COST",
+      status: cost.withinLimits ? "pass" : "skip",
+      detail: cost,
+    });
+
+    for (const check of checks) {
+      if (check.status === "fail") {
+        findings.push({
+          severity: "error",
+          code: `optimization-${check.name.toLowerCase()}-failed`,
+          message: `${check.name} 未满足验收条件`,
+          evidence: check.detail,
+        });
+      }
+    }
+
+    if (!cost.withinLimits) {
+      findings.push({
+        severity: "info",
+        code: "optimization-cost-over-trial-limit",
+        message: "试验路径成本超过默认发布门限，保持试验状态",
+        evidence: cost,
+      });
+    }
+
+    const failed = checks.filter((check) => check.status === "fail").length;
+
+    return {
+      status: failed === 0 ? "pass" : "fail",
+      summary: {
+        cases: checks.length,
+        passed: checks.filter((check) => check.status === "pass").length,
+        failed,
+        anchor: "A01-A10",
+        corpus: {
+          cases: corpus.length,
+          groups: countGroups(corpus),
+        },
+        recovery: corpusResult.recovery,
+        cost: {
+          coldP95Ratio: cost.cold.p95Ratio,
+          warmP95Ratio: cost.warm.p95Ratio,
+          withinLimits: cost.withinLimits,
+          trialRecommended: cost.withinLimits,
+        },
+      },
+      checks,
+      findings,
+    };
+  },
+};
+
+function addCheck(checks, name, result) {
+  checks.push({
+    name,
+    status: result.status ?? (result.ok ? "pass" : "fail"),
+    detail: result,
+  });
+}
+
+function loadCorpus(cwd) {
+  return JSON.parse(
+    fs.readFileSync(path.join(cwd, "tests/optimization/corpus.json"), "utf8")
+  );
+}
+
+function countGroups(corpus) {
+  const groups = {};
+
+  for (const entry of corpus) {
+    groups[entry.group] = (groups[entry.group] ?? 0) + 1;
+  }
+
+  return groups;
+}
+
+function normalize(code) {
+  return code.replaceAll(/\s+/g, " ").trim();
+}
+
+function runBehavior(code, expression) {
+  return vm.runInNewContext(
+    `(() => { ${code}; return (${expression}); })()`,
+    {},
+    { timeout: 1000 }
+  );
+}
+
+function parseFixture(code) {
+  const ast = parse(code, { sourceType: "script" });
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  programPath.scope.crawl();
+
+  return { ast, programPath };
+}
+
+function readsOf(programPath, name) {
+  const reads = [];
+
+  programPath.traverse({
+    ReferencedIdentifier(path) {
+      if (path.node.name === name) {
+        reads.push(path);
+      }
+    },
+  });
+
+  return reads;
+}
+
+function checkA01() {
+  const { programPath } = parseFixture(
+    "function f(p){let x;if(p){x=7}else{x=7}return x+x;}"
+  );
+  const facts = createAnalysisFacts(programPath, { sourceHash: "vv-a01" });
+  const reads = readsOf(programPath, "x");
+  const first = facts.queryConstant(reads[0]);
+  const second = facts.queryConstant(reads[1]);
+  const assignments = [];
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      assignments.push(path);
+    },
+  });
+  assignments.at(-1).node.right = t.numericLiteral(9);
+  programPath.scope.crawl();
+  facts.advance();
+
+  const stale = facts.consume(first);
+  const changed = facts.queryConstant(reads[0]);
+  const ok =
+    reads.length === 2 &&
+    first.result === "proven" &&
+    second.result === "proven" &&
+    first.value === 7 &&
+    second.value === 7 &&
+    first.target.node !== second.target.node &&
+    stale.reasonCode === "stale-snapshot" &&
+    changed.reasonCode === "non-constant-join";
+
+  return ok
+    ? { status: "pass", targets: 2, stale: stale.reasonCode }
+    : { status: "fail", first, second, stale, changed };
+}
+
+function checkA02() {
+  const { programPath } = parseFixture(
+    "function f(p){let x;if(p){x=7}else{x=7}return x;}"
+  );
+  const mismatchFacts = createAnalysisFacts(programPath, {
+    sourceHash: "vv-a02",
+  });
+  const mismatch = mismatchFacts.checkSource("other");
+  const facts = createAnalysisFacts(programPath, { sourceHash: "vv-a02" });
+  const [read] = readsOf(programPath, "x");
+  const ambiguous = facts.queryLocation({ line: 1 });
+  const budgetFacts = createAnalysisFacts(programPath, {
+    sourceHash: "vv-a02",
+    maxIterations: 1,
+  });
+  const budget = budgetFacts.queryConstant(read);
+  const contradicted = facts.recordEvidence(read, {
+    source: "abstract",
+    value: 7,
+  });
+  const conflict = facts.recordEvidence(read, {
+    source: "runtime",
+    value: 9,
+  });
+  const ok =
+    mismatch === false &&
+    ambiguous.reasonCode === "ambiguous-location" &&
+    budget.reasonCode === "budget-exhausted" &&
+    contradicted.result === "proven" &&
+    conflict.result === "contradicted";
+
+  return ok
+    ? {
+        status: "pass",
+        reasons: ["source", "ambiguous", "budget", "contradicted"],
+      }
+    : { status: "fail", mismatch, ambiguous, budget, conflict };
+}
+
+async function checkA03(cwd) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-vv-analyze-"));
+
+  try {
+    const input = path.join(directory, "fixture.js");
+    const traceFile = path.join(directory, "trace.json");
+    const code = [
+      'console.log("EXECUTED");',
+      "globalThis.answer = 42;",
+      "function f(p){return p+1}",
+    ].join("\n");
+
+    fs.writeFileSync(input, code);
+    fs.writeFileSync(
+      traceFile,
+      JSON.stringify({ calls: [], branches: [], values: [], taint: [] })
+    );
+
+    const before = fs.readFileSync(input);
+    const creations = engineCounters.sandboxCreations;
+    let stdout = "";
+    let stderr = "";
+    const exitCode = await runCli(
+      [input, "--analyze", "--insight", "--trace", traceFile],
+      {
+        stdout: { write: (chunk) => (stdout += chunk) },
+        stderr: { write: (chunk) => (stderr += chunk) },
+      }
+    );
+    const unchanged = fs.readFileSync(input).equals(before);
+    const noExecution =
+      engineCounters.sandboxCreations === creations &&
+      !stdout.includes("EXECUTED");
+    let parsed = false;
+
+    try {
+      JSON.parse(stdout);
+      parsed = true;
+    } catch {
+      parsed = false;
+    }
+
+    const ok =
+      cwd &&
+      exitCode === 0 &&
+      unchanged &&
+      noExecution &&
+      parsed &&
+      stderr === "";
+
+    return ok
+      ? {
+          status: "pass",
+          executorCalls: engineCounters.sandboxCreations - creations,
+          inputUnchanged: unchanged,
+        }
+      : { status: "fail", exitCode, unchanged, noExecution, parsed, stderr };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function checkA04() {
+  const code =
+    'function f(p){if(p){console.log("yes")}else{console.log("no")}}';
+  const result = await runFuzzing(
+    code,
+    { cases: [{ targetName: "f", args: [true] }] },
+    { seed: 1, maxCases: 8 }
+  );
+  const directions = result.coverage.uniqueDirections;
+  const ok =
+    directions.filter((entry) => entry.endsWith(":true")).length === 1 &&
+    directions.filter((entry) => entry.endsWith(":false")).length === 1 &&
+    result.feedback.generated > 0 &&
+    result.feedback.uncovered.length === 0;
+
+  return ok
+    ? {
+        status: "pass",
+        directions: result.coverage.branchDirections,
+        feedback: result.feedback.generated,
+      }
+    : { status: "fail", coverage: result.coverage, feedback: result.feedback };
+}
+
+async function checkA05() {
+  const original = 'function f(p){if(p===1){return "one"}return "two"}';
+  const candidate = 'function f(p){if(p===1){return "one"}return "three"}';
+  const result = await runFuzzing(
+    original,
+    {
+      cases: [
+        { targetName: "f", args: [1] },
+        { targetName: "f", args: [2] },
+      ],
+    },
+    {
+      seed: 1,
+      maxCases: 2,
+      candidateCode: candidate,
+      feedback: false,
+    }
+  );
+  const [counterexample] = result.differential.counterexamples;
+  const replay = counterexample
+    ? await runFuzzing(
+        original,
+        { cases: [{ ...counterexample.input }] },
+        { seed: 1, maxCases: 1, candidateCode: candidate, feedback: false }
+      )
+    : null;
+  const ok =
+    result.differential.counterexamples.length === 1 &&
+    counterexample.firstDifference.field === "value" &&
+    replay?.differential.counterexamples.length === 1;
+
+  return ok
+    ? {
+        status: "pass",
+        input: counterexample.input,
+        firstDifference: counterexample.firstDifference,
+      }
+    : { status: "fail", differential: result.differential, replay };
+}
+
+function checkCorpus(corpus) {
+  const crossBlock = [];
+  const rejects = [];
+  const deadBranches = [];
+  let determinism = true;
+  const recovery = { defaultCrossBlock: 0, trialCrossBlock: 0 };
+
+  for (const entry of corpus) {
+    const baseline = rebuildBundle(entry.code);
+    const result = rebuildBundle(entry.code, entry.trial ? TRIAL : {});
+    const output = normalize(result.code);
+
+    if (result.audit.status !== "verified") {
+      const failed = { status: "fail", id: entry.id, reason: "not-verified" };
+
+      if (entry.group === "cross-block") crossBlock.push(failed);
+      if (entry.group === "reject") rejects.push(failed);
+      if (entry.group === "dead-branch") deadBranches.push(failed);
+      continue;
+    }
+
+    const contains = (entry.contains ?? []).every((text) =>
+      output.includes(text)
+    );
+    const absent = (entry.absent ?? []).every((text) => !output.includes(text));
+    const refusals = (entry.refusals ?? []).every((code) =>
+      result.audit.refusals.some((item) => item.code === code)
+    );
+    const behavior = (entry.behavior ?? []).every((check) =>
+      Object.is(runBehavior(result.code, check.expression), check.value)
+    );
+
+    if (!(contains && absent && refusals && behavior)) {
+      const failed = {
+        status: "fail",
+        id: entry.id,
+        contains,
+        absent,
+        refusals,
+        behavior,
+      };
+
+      if (entry.group === "cross-block") crossBlock.push(failed);
+      if (entry.group === "reject") rejects.push(failed);
+      if (entry.group === "dead-branch") deadBranches.push(failed);
+      continue;
+    }
+
+    if (entry.group === "cross-block") {
+      crossBlock.push({ status: "pass", id: entry.id });
+      recovery.defaultCrossBlock += normalize(baseline.code).includes(
+        "return 8;"
+      )
+        ? 1
+        : 0;
+      recovery.trialCrossBlock += output.includes("return 8;") ? 1 : 0;
+    }
+
+    if (entry.group === "reject") {
+      rejects.push({ status: "pass", id: entry.id });
+    }
+
+    if (entry.group === "dead-branch") {
+      deadBranches.push({ status: "pass", id: entry.id });
+    }
+
+    if (entry.trial) {
+      const again = rebuildBundle(entry.code, TRIAL);
+
+      if (again.code !== result.code) {
+        determinism = false;
+      }
+    }
+  }
+
+  return {
+    crossBlock: summarizeGroup(crossBlock),
+    rejects: summarizeGroup(rejects),
+    deadBranches: summarizeGroup(deadBranches),
+    determinism: determinism
+      ? { status: "pass" }
+      : { status: "fail", reason: "non-deterministic" },
+    regression: summarizeGroup(checkRegression(corpus)),
+    recovery,
+  };
+}
+
+function summarizeGroup(entries) {
+  const failed = entries.filter((entry) => entry.status === "fail");
+
+  return failed.length === 0
+    ? { status: "pass", cases: entries.length }
+    : { status: "fail", cases: entries.length, failed };
+}
+
+function checkRegression(corpus) {
+  const entries = [];
+
+  for (const entry of corpus.filter((item) => item.group === "regression")) {
+    const baseline = rebuildBundle(entry.code);
+    const trial = rebuildBundle(entry.code, TRIAL);
+    entries.push(
+      trial.code === baseline.code
+        ? { status: "pass", id: entry.id }
+        : { status: "fail", id: entry.id }
+    );
+  }
+
+  return entries;
+}
+
+function measureCost(cwd, corpus) {
+  const entry = corpus.find((item) => item.id === "cross-block/switch-same");
+  const code = entry?.code ?? "function f(p){return p+1}";
+
+  const cold = pairwise(
+    () => coldRun(cwd, code, false),
+    () => coldRun(cwd, code, true)
+  );
+  warmInProcess(code);
+  const warm = pairwise(
+    () => warmRun(code, false),
+    () => warmRun(code, true)
+  );
+
+  return {
+    pairs: COST_PAIRS,
+    cold,
+    warm,
+    withinLimits:
+      cold.p95Ratio <= 1 + COST_P95_LIMIT &&
+      warm.p95Ratio <= 1 + COST_P95_LIMIT &&
+      cold.rssRatio <= 1 + COST_RSS_LIMIT &&
+      warm.rssRatio <= 1 + COST_RSS_LIMIT,
+  };
+}
+
+function pairwise(baselineRun, trialRun) {
+  const baseline = [];
+  const trial = [];
+
+  for (let index = 0; index < COST_PAIRS; index++) {
+    const first = index % 2 === 0 ? baselineRun : trialRun;
+    const second = index % 2 === 0 ? trialRun : baselineRun;
+    const firstResult = first();
+    const secondResult = second();
+
+    if (index % 2 === 0) {
+      baseline.push(firstResult);
+      trial.push(secondResult);
+    } else {
+      trial.push(firstResult);
+      baseline.push(secondResult);
+    }
+  }
+
+  const baselineP95 = p95(baseline.map((item) => item.ms));
+  const trialP95 = p95(trial.map((item) => item.ms));
+  const baselineRss = p95(baseline.map((item) => item.rss));
+  const trialRss = p95(trial.map((item) => item.rss));
+
+  return {
+    baselineP95,
+    trialP95,
+    p95Ratio: ratio(trialP95, baselineP95),
+    rssRatio: ratio(trialRss, baselineRss),
+  };
+}
+
+const COLD_SCRIPT = `
+const { rebuildBundle } = await import(process.env.CJ_ENTRY);
+const code = process.env.CJ_CODE;
+const trial = process.env.CJ_TRIAL === "1";
+const started = performance.now();
+rebuildBundle(code, trial ? { transforms: { scalarPropagation: true } } : {});
+console.log(JSON.stringify({
+  ms: performance.now() - started,
+  rss: process.resourceUsage().maxRSS * 1024,
+}));
+`;
+
+function coldRun(cwd, code, trial) {
+  const output = execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", COLD_SCRIPT],
+    {
+      cwd,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        CJ_ENTRY: pathToFileURL(path.join(cwd, "src/index.js")).href,
+        CJ_CODE: code,
+        CJ_TRIAL: trial ? "1" : "0",
+      },
+    }
+  );
+
+  return JSON.parse(output.trim().split("\n").at(-1));
+}
+
+function warmInProcess(code) {
+  for (let index = 0; index < 3; index++) {
+    rebuildBundle(code);
+    rebuildBundle(code, TRIAL);
+  }
+}
+
+function warmRun(code, trial) {
+  const started = performance.now();
+  rebuildBundle(code, trial ? TRIAL : {});
+  const elapsed = performance.now() - started;
+
+  return {
+    ms: elapsed,
+    rss: process.memoryUsage().rss,
+  };
+}
+
+function p95(values) {
+  if (values.length === 0) {
+    return 0;
+  }
+
+  const sorted = [...values].sort((left, right) => left - right);
+
+  return sorted[
+    Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)
+  ];
+}
+
+function ratio(value, baseline) {
+  if (!baseline) {
+    return 1;
+  }
+
+  return value / baseline;
+}

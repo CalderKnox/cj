@@ -240,7 +240,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `differential`      | 原程序与输出在隔离 vm 中的执行指纹一致              |
 | `expected-behavior` | 声明式分歧 case 的预期新行为匹配（validation）      |
 
-验证阶段同时执行 10 项验证驱动 lane：
+验证阶段同时执行 11 项验证驱动 lane：
 
 | lane | 驱动 | 内容 |
 | --- | --- | --- |
@@ -254,6 +254,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash` |
 | `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive |
 | `validate/clean` | 一站式清洁 | `cleanBundle`（含 sandbox）：`verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空 |
+| `validate/optimization` | 混合分析与优化 | A01–A10：快照事实与原因码、`--analyze` 只读零执行器、真实 QuickJS 有界反馈 / 未插桩差分、跨块常量与拒绝例、死分支、确定性；冻结语料比较默认 / 试验输出，`tests/optimization/known-counterexamples.test.js` 把同节点写 / getter / IIFE 反例固化到静态与 restore/clean 入口，`tests/optimization/held-out.test.js` 的留出语料另做手写预期与独立参考执行；记录 20 对冷 / 热成本（超门限时保持试验状态） |
 
 lane 结果写入 `03-verify.json` 的顶层 `validations`。
 

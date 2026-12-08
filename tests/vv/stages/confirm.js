@@ -517,6 +517,59 @@ function evaluateRequirements(ctx, checks) {
     },
   });
 
+  const optimizationLane = (ctx.artifacts.verify?.validations ?? []).find(
+    (lane) => lane.id === "validate/optimization"
+  );
+  const optimizationChecks = new Map(
+    (optimizationLane?.checks ?? []).map((check) => [check.name, check])
+  );
+  const optimizationRequirements = [
+    ["HA-01", "分析快照与读取点身份可区分", "A01"],
+    ["HA-02", "事实记录包含结论、依赖、覆盖与原因码", "A02"],
+    ["HA-03", "过期、歧义、预算与矛盾结论 fail-closed", "A02"],
+    ["HA-04", "--analyze 只读且动态反馈不改变输出裁决", "A03"],
+    ["OP-01", "跨块汇合只提交单一常量读取", "A06"],
+    ["OP-02", "传播解锁的分支删除复用既有守卫", "A08"],
+    ["OP-03", "改写后事实失效并重新分析", "A09"],
+    ["VV-01", "默认输出兼容、确定性与失败回退", "A10"],
+    ["VV-02", "需求到测试、收益与成本证据可追溯", "COST"],
+    ["A01", "快照、旧事实与同线读取点", "A01"],
+    ["A02", "指纹、歧义、依赖、预算与矛盾拒绝", "A02"],
+    ["A03", "CLI 只读分析零执行器调用", "A03"],
+    ["A04", "真实 QuickJS 有界双向覆盖", "A04"],
+    ["A05", "未插桩差分反例与不完整采集", "A05"],
+    ["A06", "跨块同值常量折叠", "A06"],
+    ["A07", "异值、TDZ、闭包写与有符号零拒绝", "A07"],
+    ["A08", "死分支清理与提升 / 效果守卫", "A08"],
+    ["A09", "确定性、幂等与非收敛回退", "A09"],
+    ["A10", "冻结语料与严格 V&V", "A10"],
+  ];
+
+  for (const [id, text, checkName] of optimizationRequirements) {
+    const check = optimizationChecks.get(checkName);
+    const status = validateEnabled
+      ? optimizationLane
+        ? check?.status === "fail"
+          ? "fail"
+          : check
+            ? "pass"
+            : "not-covered"
+        : "not-covered"
+      : "pass";
+
+    requirements.push({
+      id,
+      text,
+      status,
+      evidence: {
+        lane: "validate/optimization",
+        check: checkName,
+        status: check?.status ?? null,
+        detail: check?.detail ?? null,
+      },
+    });
+  }
+
   return requirements;
 }
 

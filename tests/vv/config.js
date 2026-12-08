@@ -169,6 +169,7 @@ export const DEFAULT_CONFIG = {
       "validate/reconstruction",
       "validate/restore",
       "validate/clean",
+      "validate/optimization",
     ],
     simulation: { minExpectedCases: 10 },
     statistical: { samples: 100, minPassRate: 0.95, repetitions: 5 },

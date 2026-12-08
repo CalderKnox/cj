@@ -7,6 +7,14 @@
         "type": "function",
         "arity": 1
       },
+      "INSIGHT_SCHEMA_VERSION": {
+        "type": "number",
+        "arity": null
+      },
+      "investigate": {
+        "type": "function",
+        "arity": 1
+      },
       "buildPlugins": {
         "type": "function",
         "arity": 0

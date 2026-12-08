@@ -214,7 +214,7 @@ export async function runAccept(ctx) {
   };
 }
 
-/** 三类覆盖矩阵：13 check / 12 test / 10 validate lane 必须全部执行并通过。 */
+/** 三类覆盖矩阵：13 check / 12 test / 11 validate lane 必须全部执行并通过。 */
 function addLaneCriteria(add, ctx) {
   const checkLanes = ctx.config.check?.lanes ?? [];
 
