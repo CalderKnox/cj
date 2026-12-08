@@ -200,7 +200,7 @@ cj:TestLane a owl:Class ;
 cj:ValidateLane a owl:Class ;
     rdfs:subClassOf cj:VerificationLane ;
     rdfs:label "Validate lane"@en , "验证 lane"@zh ;
-    rdfs:comment "验证阶段的 9 项验证驱动。"@zh .
+    rdfs:comment "验证阶段的 11 项验证驱动。"@zh .
 
 cj:LaneSet a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;

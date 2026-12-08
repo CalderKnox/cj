@@ -87,7 +87,7 @@ cj:libraryModule a cj:LibraryModule ;
         cj:deobfuscateAsyncExport , cj:mergeDeclarationExport ,
         cj:cleanBundleExport , cj:cleanBundleAsyncExport ,
         cj:rebuildBundleExport , cj:restoreProgramExport ,
-        cj:analyzeProgramExport .
+        cj:analyzeProgramExport , cj:investigateExport .
 
 cj:utilsModule a cj:UtilsModule ;
     rdfs:label "src/utils"@en ;
@@ -286,19 +286,19 @@ cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
 
 cj:insightCfaComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/cfa.js"@en ;
-    rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。"@zh ;
+    rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。支配关系保存 O(V) idom 并用支配树区间做 O(1) 查询，默认 maxNodes=100000 不再平方级。"@zh ;
     cj:sourceFile "src/insights/cfa.js" ;
     cj:isInfrastructure true .
 
 cj:insightConstraintsComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/constraints.js"@en ;
-    rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。"@zh ;
+    rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。收集触顶会透传到求解 complete、能力状态与总体裁决；缺失观察时不输出 proven-* 推论，只保留低置信度的 constraint-budget 披露。"@zh ;
     cj:sourceFile "src/insights/constraints.js" ;
     cj:isInfrastructure true .
 
 cj:insightTypesComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/type-system.js"@en ;
-    rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。"@zh ;
+    rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。只复用通过 sourceHash 绑定且 complete 的归一化动态证据；过期 / 缺失指纹 / 不完整数据一律拒绝并失败关闭。"@zh ;
     cj:sourceFile "src/insights/type-system.js" ;
     cj:isInfrastructure true .
 
@@ -316,7 +316,7 @@ cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
 
 cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/insight.js"@en ;
-    rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。"@zh ;
+    rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。公开 investigate 入口，报告 schemaVersion=1，并校验 options 与正整数预算。"@zh ;
     cj:sourceFile "src/insights/insight.js" ;
     cj:isInfrastructure true .
 
@@ -589,10 +589,30 @@ cj:reductionObservabilityComponent a cj:Component ;
 
 cj:runtimeInstrumentComponent a cj:Component ;
     rdfs:label "restore/runtime-instrument.js"@en ;
-    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；complete 仅在无截断、无插桩失败、无超时且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
+    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；探针 id 绑定源码位置，反馈按未覆盖分支做有限边界变异并复用同一用例预算；候选存在时在相同输入 / 环境 / 观测面下对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记为可重放反例，超时 / 截断 / 实参注入失败 / 插桩干扰归为 incomplete。complete 仅在无截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
     cj:sourceFile "src/restore/runtime-instrument.js" ;
     cj:dependsOn cj:engineModule , cj:analysisModule , cj:utilsModule ;
     cj:documentedIn cj:insightDoc , cj:restoreReadmeDoc .
+
+cj:analysisFactsComponent a cj:Component ;
+    rdfs:label "restore/transformer/analysis/facts.js"@en ;
+    rdfs:comment "只读分析事实契约：一次快照绑定源码 / AST，读取点由节点身份 + 绑定 key + CFG 位置共同确定；组合 references / reaching definitions / abstract interpretation，返回 proven / unknown / contradicted 与依赖、覆盖和稳定原因码；同一 CFG 节点内先于读取的赋值 / 更新以 same-node-write 拒绝，因为节点入口状态看不到节点内写入；提交改写后 advance() 推进版本，旧事实只能以 stale-snapshot 拒绝；源码指纹不符、位置歧义、依赖缺失、未收敛 / 预算耗尽一律 unknown，同一有效前提下独立证据冲突为 contradicted。"@zh ;
+    cj:sourceFile "src/restore/transformer/analysis/facts.js" ;
+    cj:dependsOn cj:analysisModule , cj:utilsModule ;
+    cj:documentedIn cj:programAnalysisDoc .
+
+cj:runtimeFuzzComponent a cj:Component ;
+    rdfs:label "restore/runtime-fuzz.js"@en ;
+    rdfs:comment "有界 QuickJS fuzz 编排：探针 id 绑定分支源码位置，未覆盖方向按确定性边界变异生成反馈输入并复用同一用例预算；候选存在时对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记录为可重放反例（输入、指纹、首个差异字段），超时 / 截断归为 incomplete；差分报告显式记录 planned / executed / skipped / empty 与覆盖，输出覆盖、反馈、差分与 limitations 供 audit.fuzz 与 V&V 消费。"@zh ;
+    cj:sourceFile "src/restore/runtime-fuzz.js" ;
+    cj:dependsOn cj:runtimeInstrumentComponent , cj:engineModule , cj:analysisModule ;
+    cj:documentedIn cj:insightDoc .
+
+cj:adjudicationComponent a cj:Component ;
+    rdfs:label "restore/model/adjudication.js"@en ;
+    rdfs:comment "同一候选的可信差分反例裁决：只接受 cj-runtime-fuzz 完整执行后 status=different 且带 firstDifference 的反例；restoreProgram 在等价验证通过后若 fuzz 差分发现可信反例，strict 模式回退原程序并以 check=differential / code=behavior-mismatch 记录拒绝，非 strict 降级 unverified；incomplete、超时与预算跳过不改变等价结论。"@zh ;
+    cj:sourceFile "src/restore/model/adjudication.js" ;
+    cj:documentedIn cj:verificationValidationDoc .
 
 cj:cleanComponent a cj:CleanComponent ;
     rdfs:label "restore/clean.js"@en ;
@@ -940,6 +960,39 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
     cj:hasEffectCategory cj:effectBind ;
     cj:refusesOn "program-scope, exported-binding, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
     cj:documentedIn cj:bundleRebuildDoc .
+
+cj:scalarPropagationGuard a cj:Guard ;
+    rdfs:label "scalar-fact-proven"@en ;
+    rdfs:comment "读取点必须由当前快照的事实证明为单一常量：绑定可解析、读取点在引用索引中、抽象解释收敛且未命中 eval / with / try / class 效果、读取已初始化、汇合值不是丢失符号的区间；同一节点的写入取写入后的新值，但短路赋值、同值 / 异值三元与条件汇合、try/catch 可能写入、别名成员写、TDZ、闭包写、未知调用、堆访问、有符号零 / NaN 不可表示值与矛盾证据全部按保守语义拒绝。同一 CFG 节点内先于读取的赋值 / 更新不会出现在节点入口的 reaching definitions 或 before 状态中，事实层以 same-node-write 拒绝；被嵌套函数（含 getter / IIFE）捕获的绑定即使当前证明为常量也不提交；函数内出现 arguments 时，简单参数列表的读取点按 arguments-alias 拒绝。提交按源码位置稳定排序，重叠候选留给下一轮固定点重新分析。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/scalar-propagation.js" ;
+    cj:guardCode "scalar-fact-proven" ;
+    cj:documentedIn cj:programAnalysisDoc ;
+    cj:verifiedBy cj:testPropertyLane .
+
+cj:scalarPropagationPass a cj:TransformPass ;
+    rdfs:label "scalarPropagation"@en ;
+    rdfs:comment "试验性事实驱动标量常量传播：在 dispatcher 还原与局部直线传播之后、结构删除之前，用 CFG 汇合上的抽象解释证明读取点常量并替换为字面量；覆盖 switch / 多层条件汇合等局部传播放弃的位置，随后由既有 dead-branches 守卫清理被解锁的死分支。默认关闭（transforms.scalarPropagation），开启后审计写入候选 / 替换 / 快照与事实统计。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/scalar-propagation.js" ;
+    cj:dependsOn cj:analysisFactsComponent ;
+    cj:hasGuard cj:scalarPropagationGuard ;
+    cj:hasEffectCategory cj:effectRead ;
+    cj:refusesOn "scalar-dynamic-scope, scalar-global-alias, scalar-closure-write, scalar-arguments-alias, scalar-uninitialized, scalar-same-node-write, scalar-non-constant-join, scalar-signed-zero-ambiguity, scalar-unrepresentable, scalar-contradicted, scalar-budget-exhausted, scalar-not-converged, scalar-missing-dependency, scalar-overlapping-candidate" ;
+    cj:documentedIn cj:programAnalysisDoc .
+
+cj:knownIntraNodeWriteCounterexample a cj:KnowledgeEntity ;
+    rdfs:label "known-counterexamples/intra-node-write"@en ;
+    rdfs:comment "已知反例：function f(p){let x=1;return (p?x=9:x=8)+x} 及其短路赋值变体的读取点与写入位于同一 CFG 节点；节点入口状态只看到初始化值 1，修复前会把末尾 x 替换成 1（原函数 18/16，候选 10/9）。事实层以 same-node-write 拒绝，入口级回归同时覆盖 rebuildBundle、restore（有/无 fuzz）与 clean。"@zh ;
+    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
+
+cj:knownClosureWriteCounterexample a cj:KnowledgeEntity ;
+    rdfs:label "known-counterexamples/closure-write"@en ;
+    rdfs:comment "已知反例：getter 或 IIFE 在读取前通过闭包写入 x，抽象解释不建模该写入；修复前会把 x 替换为初始化值 1。被嵌套函数捕获的绑定即使当前证明为常量也不提交，按 scalar-closure-write 拒绝。"@zh ;
+    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
+
+cj:knownArgumentsAliasCounterexample a cj:KnowledgeEntity ;
+    rdfs:label "known-counterexamples/arguments-alias"@en ;
+    rdfs:comment "已知反例：function f(x){x=1;arguments[0]=9;return x} 在 sloppy 模式下 arguments[0] 按索引别名参数 x；修复前会把末尾 x 替换为 1（原函数 9，候选 1）。函数内出现 arguments 时，简单参数列表的参数读取点按 scalar-arguments-alias 拒绝。"@zh ;
+    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
 
 cj:normalizeLiteralsPass a cj:TransformPass ;
     rdfs:label "normalizeLiterals"@en ;
@@ -1395,6 +1448,15 @@ cj:analyzeProgramExport a cj:PublicInterface ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
 
+cj:investigateExport a cj:PublicInterface ;
+    rdfs:label "investigate"@en ;
+    rdfs:comment "洞察引擎入口；报告以 INSIGHT_SCHEMA_VERSION 版本化，入口校验 options 与正整数预算。只读、失败关闭。"@zh ;
+    cj:sourceFile "src/index.js" ;
+    cj:implementationFile "src/insights/insight.js" ;
+    cj:exportName "investigate" ;
+    cj:arity 1 ;
+    cj:exportedFrom cj:libraryModule .
+
 # ---------------------------------------------------------------------------
 # CLI commands
 # ---------------------------------------------------------------------------
@@ -1617,12 +1679,12 @@ cj:testLaneSet a cj:LaneSet ;
 
 cj:validateLaneSet a cj:LaneSet ;
     rdfs:label "validate lanes"@en ;
-    rdfs:comment "验证阶段的 10 项验证驱动。"@zh ;
+    rdfs:comment "验证阶段的 11 项验证驱动。"@zh ;
     cj:sourceFile "tests/vv/validate/index.js" ;
-    cj:laneCount 10 ;
+    cj:laneCount 11 ;
     cj:hasLane cj:formalLane , cj:simulationLane , cj:staticAnalysisLane ,
         cj:runtimeMonitorLane , cj:statisticalLane , cj:engineLane , cj:rebuildLane ,
-        cj:reconstructionLane , cj:restoreLane , cj:cleanLane .
+        cj:reconstructionLane , cj:restoreLane , cj:cleanLane , cj:optimizationLane .
 
 cj:checkFormatLane a cj:CheckLane ;
     rdfs:label "check/format"@en ;
@@ -1867,6 +1929,13 @@ cj:cleanLane a cj:ValidateLane ;
     rdfs:comment "一站式 clean（含沙箱前导）验证 lane：verified 必须等价且 prepare 可审计；reverted 必须原样返回输入。"@zh ;
     cj:sourceFile "tests/vv/validate/clean.js" ;
     cj:laneId "validate/clean" ;
+    cj:registeredIn "tests/vv/validate/index.js" .
+
+cj:optimizationLane a cj:ValidateLane ;
+    rdfs:label "validate/optimization"@en ;
+    rdfs:comment "Cut 0–3 实现证据 lane：A01–A10 场景（快照 / 事实、只读 --analyze、真实 QuickJS 有界反馈与未插桩差分、跨块常量、拒绝例、死分支、确定性）加上默认兼容与 20 对冷 / 热成本；冻结语料覆盖三元 / 短路 / try / 别名拒绝，并固化同节点写 / getter / IIFE / arguments 别名已知反例；`tests/optimization/intra-node-property.test.js` 以固定种子做确定性属性复评；`tests/optimization/held-out.test.js` 另做手写预期与独立参考执行；成本超出门限时只记录 skip 并保持试验状态。"@zh ;
+    cj:sourceFile "tests/vv/validate/optimization.js" ;
+    cj:laneId "validate/optimization" ;
     cj:registeredIn "tests/vv/validate/index.js" .
 
 # ---------------------------------------------------------------------------
@@ -2127,6 +2196,11 @@ cj:programAnalysisDoc a cj:Document ;
     rdfs:label "docs/program-analysis.md"@en ;
     rdfs:comment "MECE 分析分层、报告契约与边界。"@zh ;
     cj:sourceFile "docs/program-analysis.md" .
+
+cj:hybridAnalysisOptimizationSpecDoc a cj:Document ;
+    rdfs:label "docs/hybrid-analysis-optimization-spec.md"@en ;
+    rdfs:comment "混合分析与编译优化提案，包含 SDD 需求、ATDD 场景和分阶段发布门禁。"@zh ;
+    cj:sourceFile "docs/hybrid-analysis-optimization-spec.md" .
 
 cj:cpgDoc a cj:Document ;
     rdfs:label "docs/cpg.md"@en ;

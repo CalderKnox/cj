@@ -76,7 +76,7 @@ ASK {
   FILTER (?testCount = 12)
   { SELECT (COUNT(?lane) AS ?validateCount)
     WHERE { cj:validateLaneSet cj:hasLane ?lane . } }
-  FILTER (?validateCount = 10)
+  FILTER (?validateCount = 11)
 }
 
 # INV-7: exactly 18 resolution reasons (16 unresolved + 2 dynamic), unique
