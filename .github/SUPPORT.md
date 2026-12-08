@@ -9,7 +9,7 @@
 | 怎么安装、怎么运行 CLI、各选项含义 | [README → 使用](../README.md#使用) |
 | 某个 pass 的安全边界与已知限制 | [README](../README.md) 对应章节 |
 | 开发命令、测试、V&V、格式化 | [README → 开发命令](../README.md#开发命令) |
-| 架构分层、不变量、代理工作流 | [AGENTS.md](../AGENTS.md) |
+| 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) |
 | 模块 / pass / lane / 不变量的语义事实 | [ontology/README.md](../ontology/README.md) |
 | rebuild / restore / clean 规范 | [`docs/`](../docs/) |
 | 如何贡献、完成定义 | [CONTRIBUTING.md](CONTRIBUTING.md) |

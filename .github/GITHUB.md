@@ -4,7 +4,7 @@
 
 - **人**从这里进入：报告问题、提交 PR、了解支持与安全流程。
 - **机器**从这里执行：`pnpm vv` 六阶段证据链、CodeQL、依赖审查、发布与来源证明。
-- **事实**仍归原有 owner：命令看 [README](../README.md)，架构与不变量看 [AGENTS.md](../AGENTS.md)，语义事实看 [ontology/README.md](../ontology/README.md)。本目录若与它们冲突，以它们为准并修正本目录。
+- **事实**仍归原有 owner：命令看 [README](../README.md)，代理工作流看 [AGENTS.md](../AGENTS.md)，语义事实看 [ontology/README.md](../ontology/README.md)。本目录若与它们冲突，以它们为准并修正本目录。
 
 ---
 
@@ -102,7 +102,7 @@
 | 事实 | 唯一 owner | 本目录如何引用 |
 | --- | --- | --- |
 | CLI、命令、目录结构、pass 安全边界 | [README.md](../README.md) | 文档只链接，不复制命令清单 |
-| 架构、分层、不变量、V&V 操作 | [AGENTS.md](../AGENTS.md) | PR / 指令文件引用其章节 |
+| 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR / 指令文件引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `tests/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
 | 阶段 artifact 文件名 | `tests/vv/stage-order.js`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |

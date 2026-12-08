@@ -67,39 +67,8 @@ node src/cli.js target.js --restore --runtime-trace --fuzz --audit restore.audit
 node src/cli.js --help
 ```
 
-| 选项 | 说明 |
-| --- | --- |
-| `-o, --output <file>` | 输出文件；缺省写 stdout |
-| `--deobfuscate` | 快速去混淆；不重建、不验证、不过 lint |
-| `--source-type <type>` | `script` / `module` / `unambiguous`（默认） |
-| `--jsx` | 启用 JSX 语法 |
-| `--typescript` | 启用 TypeScript 语法 |
-| `--compact` | 紧凑输出 |
-| `--decode-strings` | 启用启发式 Base64 / URL / HTML Entity 解码 |
-| `--sandbox` | 启用 QuickJS 沙箱执行解码调用 |
-| `--sandbox-timeout <ms>` | 单次沙箱执行预算；按确定性中断 tick 换算（默认 1000ms），不读取墙钟 |
-| `--timer-horizon <ms>` | 封闭运行时虚拟定时器排空窗口；仅作用于 `--restore` / `--clean`（默认 600000） |
-| `--max-passes <n>` | 声明合并迭代上限（默认 10） |
-| `--max-rounds <n>` | 整组 pass 迭代上限（默认 4；`--rebuild` / `--restore` / `--clean` 为 8） |
-| `--rebuild` | 无副作用彻底重建；失败时 fail-closed |
-| `--restore` | 重建 + 封闭运行时等价验证；失败即回退 |
-| `--clean` | 一站式清洁（**默认**）：强制 strict + 验证 + 重放 ≥ 2 |
-| `--analyze` | 只读程序分析；输出 JSON 报告（不执行、不修改输入） |
-| `--analyses <list>` | `--analyze` 启用的层：`dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、`dynamic`（默认静态层全开） |
-| `--dynamic <file>` | `--analyze` 读取运行时观察 JSON，做静态 × 动态交叉验证与 concolic 比对（不执行输入） |
-| `--trace <file>` | `--analyze --insight` 或 `--rebuild` / `--restore` / `--clean --insight` 读取运行时 trace JSON（调用序列 / 值剖面 / 动态污点），与调用图、类型、污点 finding 交叉验证；verify 模式写入 `audit.insight.trace`（不执行输入；未同时给 `--insight` 时报错） |
-| `--runtime-trace` | `--restore` / `--clean`：在内存副本插桩并真实执行，采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace`；截断、定时器未排空或事件读取失败时 `complete=false` |
-| `--fuzz` | `--restore` / `--clean`：在封闭运行时执行 concolic fuzz campaign，应用 target 实参并记录崩溃、超时与分支覆盖，写入 `audit.fuzz`；插桩失败 / 超时 / 实参未应用时 `complete=false` |
-| `--cpg` | `--analyze` 附加代码属性图（CFG / CDG / Reference Graph / Call Graph / DUG / DFG）与统计、完整性标志 |
-| `--insight` | `--analyze`：输出洞察引擎 JSON；`--rebuild` / `--restore` / `--clean`：附加只读 `audit.insight`（候选、probes、judgement），不改变删除 / 等价判定 |
-| `--replays <n>` | `--restore` / `--clean` 每侧重放次数（默认 2） |
-| `--reduce` | 验证驱动重建：删除 / 桩化未被观测的代码；仅接受封闭运行时重放等价（`--restore` / `--clean`） |
-| `--reduce-candidates <n>` | 单次最多尝试的 reduction 候选数（默认 48） |
-| `--reduce-rounds <n>` | 最多 reduction 轮次（默认 8） |
-| `--audit <file>` | 写出重建 / 还原 / clean 审计 manifest |
-| `--no-strict` | 保留未通过验证的结果（仅审计用途；`--clean` 强制 strict，忽略此选项） |
-| `-v, --version` | 输出版本号 |
-| `-h, --help` | 输出 CLI 帮助 |
+选项与默认值以 `node src/cli.js --help` 为准。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
+运行时观测与洞察字段见 [洞察引擎](#洞察引擎srcinsights)。
 
 作为库使用：
 
@@ -968,178 +937,15 @@ pnpm vitest run tests/engine
 `index.js` 只做入口聚合（barrel），不包含业务逻辑；`src/utils/` 是统一的
 工具封装层（Babel API、文件读写、Scope、全局污染分析等）。
 
-```
-src/
-  index.js
-  cli.js
-  insights/
-    README.md
-    abstract-interpretation.js
-    abstract-refine.js
-    abstract-state.js
-    abstract-value.js
-    call-boundary.js
-    call-op.js
-    call-resolve.js
-    call-shape.js
-    callgraph.js
-    cdg.js
-    cfa.js
-    cfg.js
-    constraints.js
-    cpg-graph.js
-    cpg-mlir.js
-    cpg-query.js
-    cpg-verify.js
-    cpg.js
-    cross-validate.js
-    dataflow-support.js
-    dataflow.js
-    dug.js
-    dynamic.js
-    eff.js
-    effect-model.js
-    fuzz.js
-    index.js
-    insight-taxonomy.js
-    insight.js
-    ir-verify.js
-    ir.js
-    lattice.js
-    op-ast.js
-    op-symbol.js
-    patterns.js
-    probe-plan.js
-    program-analysis.js
-    references.js
-    report.js
-    restore-evidence.js
-    symbolic-concolic.js
-    symbolic-evaluate.js
-    symbolic-feasibility.js
-    symbolic-shared.js
-    symbolic.js
-    taint-findings.js
-    taint-flow.js
-    taint-interprocedural.js
-    taint-spec.js
-    taint-state.js
-    taint.js
-    taxonomy.js
-    trace.js
-    type-system.js
-  restore/
-    clean.js
-    iife-reduction.js
-    index.js
-    rebuild.js
-    reduction-observability.js
-    restore.js
-    runtime-instrument.js
-    verified-reduction.js
-    model/
-      contract.js
-      stats.js
-    transformer/
-      control-flow/   declaration/   expression/
-      inline/         reference/     statement/
-  engine/
-    index.js  sandbox.js  closed.js  equivalence.js  snapshot.js
-    describe.js  hash.js  quickjs-sandbox.js
-    runtime/   shim/   verify/
-  utils/
-    babel.js
-    deobfuscate.js
-    fs.js
-    globals-dynamic-code.js
-    globals.js
-    index.js
-    output-lint.js
-    path.js
-    quickjs-wasi.js
-    scope.js
-    string-method-names.js
-    test-hooks.js
-tests/
-  array-projections.test.js
-  cli.test.js
-  completion-dead-branches.test.js
-  completion-value.test.js
-  constant-propagation.test.js
-  control-flow-dominators.test.js
-  control-flow.test.js
-  declaration.test.js
-  decoder-hybrid-dataflow.test.js
-  decoder-prototype-taint.test.js
-  expression.test.js
-  hybrid-fold.test.js
-  inline.test.js
-  json-literal.test.js
-  literal-tables-alias.test.js
-  literal-tables-chain.test.js
-  literal-tables-methods.test.js
-  literal-tables-slice.test.js
-  numeric-builtins.test.js
-  object-globals.test.js
-  parenthesize-conditions.test.js
-  quickjs-runtime.test.js
-  reference.test.js
-  right-value-folding.test.js
-  sandbox.test.js
-  semantics-random.test.js
-  single-bindings.test.js
-  split-string.test.js
-  statement.test.js
-  table-factory.test.js
-  target.test.js
-  vv.test.js
-  analysis/                 # 分析 / 洞察单测
-    abstract-interpretation.test.js
-    call-consumers.test.js
-    call-op.test.js
-    call-resolve.test.js
-    call-shape.test.js
-    callgraph.test.js
-    cdg.test.js
-    cfa.test.js
-    cfg.test.js
-    cli.test.js
-    constraints.test.js
-    cpg-integration.test.js
-    cpg-mlir.test.js
-    cpg-query.test.js
-    cpg.test.js
-    cross-validate.test.js
-    dataflow.test.js
-    dynamic.test.js
-    eff.test.js
-    export-surface.test.js
-    fuzz.test.js
-    helpers.js
-    insight-taxonomy.test.js
-    insight.test.js
-    integration.test.js
-    ir-op.test.js
-    ir-verify.test.js
-    ir.test.js
-    lattice.test.js
-    loc-budget.test.js
-    op-ast.test.js
-    op-symbol.test.js
-    patterns.test.js
-    probe-plan.test.js
-    references.test.js
-    restore-evidence.test.js
-    symbolic-concolic.test.js
-    symbolic.test.js
-    tagged-template.test.js
-    taint.test.js
-    taxonomy.test.js
-    trace.test.js
-    type-system.test.js
-  acceptance/  rebuild/  restore/  engine/  reconstruction/
-  vv/                       # checks / test-lanes / validate / stages / corpus / harness / baselines
-```
+| 路径                                    | 职责                         |
+| --------------------------------------- | ---------------------------- |
+| `src/cli.js` / `src/index.js`           | CLI / 库入口                 |
+| [src/insights/](src/insights/README.md) | 只读分析、IR、CPG、洞察      |
+| [src/restore/](src/restore/README.md)   | 重建、还原、清洁、AST passes |
+| [src/engine/](src/engine/README.md)     | 隔离运行、重放、指纹与等价   |
+| `src/shared/` / `src/utils/`            | 共享策略 / 工具              |
+| `tests/`                                | 单元、集成、性质与对抗测试   |
+| `tests/vv/`                             | V&V 阶段、门禁与证据         |
 
 ### 扩展新 pass
 
@@ -1214,34 +1020,9 @@ CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
 
 ## Verification & Validation（严格 V&V）
 
-除单元 / 集成测试外，仓库内置 fail-closed 的六阶段 V&V 工作流，用于回答 “输出是否等价、证据是否可信、能否验收”：
-
-| 阶段 | 命令 | 作用 |
-| --- | --- | --- |
-| 检测 detect | `pnpm vv:detect` | 输出解析、directive / 风险 / 全局污染漂移、体积与残留特征、基线回归 |
-| 测试 test | `pnpm vv:test` | 执行 vitest，要求全绿且测试数达标 |
-| 验证 verify | `pnpm vv:verify` | 差分语义、幂等、确定性、可解析性、directive 完整性、预期行为 |
-| 评估 evaluate | `pnpm vv:evaluate` | 变换覆盖率、压缩体积、耗时、残留特征消除率、质量评分与阈值 |
-| 确认 confirm | `pnpm vv:confirm` | payload / chain hash、配置与语料绑定、抽样重放、需求追溯 |
-| 验收 accept | `pnpm vv:accept` | 16 条验收标准（证据完整性 / 绑定 / 链 / 阶段 / 需求追溯 / 检查·测试·验证覆盖矩阵 / clean）+ 豁免，输出 `ACCEPTED` / `REJECTED` |
-
-单阶段与 `vv:baseline` 等完整命令见[开发命令](#开发命令)。
-
-分类矩阵：
-
-- **检测**：format / lint / output-lint / types / syntax / static / dead-code / duplicate / complexity / code-smell / api-compat / documentation / ontology，共 13 项；
-- **测试**：unit / module / interface / acceptance / analysis / differential / metamorphic / combinatorial / fuzz / property / boundary / compilation，共 12 项；
-- **验证**：formal（z3）/ simulation（expected 模型）/ static-analysis / runtime-monitor / statistical（Wilson 95%）/ engine（对抗探针）/ rebuild（无副作用重建）/ reconstruction（成对语料逆问题 + Z3 证书 + 独立 oracle）/ restore（封闭运行时等价）/ clean（一站式 fail-closed），共 10 项。
-
-任一启用 lane 缺失、崩溃或失败都会让对应阶段失败；验收额外要求三类
-覆盖矩阵全部通过。
-
-- 默认 strict：缺上游证据、缺差分样本、检测阶段 warning、证据篡改都会失败（`check/static`、`check/dead-code` 的预算内 advisory 警告除外，见 `config.check.*.maxWarnings`）；
-- 每个可执行 case 在隔离 `node:vm` 中做“原程序 vs 输出”差分执行，比较
-  完成值、异常、console 输出与超时；
-- `--decode-strings` 这类有意改变字符串语义的能力必须通过 `expected` 声明并校验，不能伪装成语义等价；
-- 证据写入 `.vv/reports/<run-id>/`，包含 payload / chain SHA-256，绑定 `configHash`、`corpusHash`、git 与 Node 环境；
-- 阈值与豁免的默认值见 `tests/vv/config.js`；`tests/vv/config.json` 只记录本仓库的显式覆盖（`test.minTests`、`reconstruction.count`）。完整阶段契约、证据格式与扩展方式见 [docs/verification-validation.md](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
+`pnpm vv` 执行完整验收，`pnpm vv:json` 输出机器可读结果。
+证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规格](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
+门禁配置由 `tests/vv/config.js` 提供，仓库覆盖项位于 `tests/vv/config.json`。
 
 ## 已知限制
 

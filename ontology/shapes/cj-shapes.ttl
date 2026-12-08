@@ -16,7 +16,7 @@ cj:KnowledgeEntityShape a sh:NodeShape ;
         sh:minCount 1 ;
         sh:maxCount 1 ;
         sh:datatype xsd:string ;
-        sh:pattern "^(src/|tests/|docs/|README\\.md$|AGENTS\\.md$|package\\.json$)" ;
+        sh:pattern "^(src/|tests/|docs/|README\\.md$|AGENTS\\.md$|oxlint\\.config\\.ts$|package\\.json$)" ;
         sh:message "Each fact must bind exactly one repo-relative source file." ;
     ] ;
     sh:property [

@@ -1971,18 +1971,32 @@ cj:directiveProtectionLastInvariant a cj:Invariant ;
     rdfs:label "directive protection stays last"@en ;
     rdfs:comment "buildPlugins() 中 protectDirectives() 必须最后执行，保证 directive prologue 语义。"@zh ;
     cj:sourceFile "src/utils/deobfuscate.js" ;
-    cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it" ;
-    cj:verifiedBy cj:testDifferentialLane ;
+    cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it; tests/hybrid-fold.test.js asserts the dispatcher-through-directive suffix" ;
+    cj:verifiedBy cj:testUnitLane , cj:testDifferentialLane ;
     cj:verifiedByStage cj:verifyStage ;
     cj:documentedIn cj:readmeDoc .
 
 cj:engineIndependenceInvariant a cj:Invariant ;
     rdfs:label "engine is independent of restore"@en ;
     rdfs:comment "src/engine 不得依赖 restore 或任何去混淆 pass；runtime 关注点只向下。"@zh ;
-    cj:sourceFile "docs/clean-spec.md" ;
-    cj:evidence "§3.1 dependency table; engine imports no restore" ;
-    cj:verifiedBy cj:checkStaticLane ;
-    cj:documentedIn cj:cleanSpecDoc , cj:agentsDoc .
+    cj:sourceFile "oxlint.config.ts" ;
+    cj:evidence "no-restricted-imports rejects direct restore specifiers and pipeline entry points in engine" ;
+    cj:verifiedBy cj:checkLintLane ;
+    cj:documentedIn cj:cleanSpecDoc .
+
+cj:insightsImportBoundaryInvariant a cj:Invariant ;
+    rdfs:label "insights has no direct runtime or restore imports"@en ;
+    rdfs:comment "The analysis layer consumes static inputs and caller-provided observations."@en ;
+    cj:sourceFile "oxlint.config.ts" ;
+    cj:evidence "no-restricted-imports rejects direct engine, restore and VM specifiers in insights" ;
+    cj:verifiedBy cj:checkLintLane .
+
+cj:transformExecutorBoundaryInvariant a cj:Invariant ;
+    rdfs:label "transform passes receive executors"@en ;
+    rdfs:comment "Passes consume synchronous executor results while the runtime owns execution."@en ;
+    cj:sourceFile "oxlint.config.ts" ;
+    cj:evidence "no-restricted-imports rejects direct engine and VM specifiers in transform passes; execute-decoder.js declares the synchronous DecoderExecutor contract" ;
+    cj:verifiedBy cj:checkLintLane .
 
 cj:rebuildNeverExecutesInvariant a cj:Invariant ;
     rdfs:label "rebuild never executes input"@en ;
