@@ -256,8 +256,8 @@ importers:
         specifier: ^5.1.1
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
       z3-solver:
-        specifier: ^5.4.2
-        version: 5.4.2
+        specifier: ^5.5.0
+        version: 5.5.0
 
 packages:
 
@@ -2896,8 +2896,8 @@ packages:
     resolution: {integrity: sha512-xYqdZFUK/VYazNl/oCDYN+3WloWQwMfZxBoiNt6qNyk+xfOdi598muWE42rNZFp1kNOiqW936q5RhUdnpqElSg==}
     engines: {node: '>=18'}
 
-  z3-solver@5.4.2:
-    resolution: {integrity: sha512-n6kU4eXpGl0n/iH17uLMjccGLhP7jWmU2Ve1exVrytg0NtflPT3ja8BpIhkES9irZ+HPBIDraoWjBWfCzyBY8w==}
+  z3-solver@5.5.0:
+    resolution: {integrity: sha512-veHTRw8nhnR/oTEUofs1w5/VlKSsyMTI0BVC4afAJPQXPJPTerZrru8uAtOmNRW8snSEdKiTKrAm3qWFhgbEFg==}
     engines: {node: '>=16'}
 
   zod@4.6.6:
@@ -5515,7 +5515,7 @@ snapshots:
 
   yoctocolors@2.2.0: {}
 
-  z3-solver@5.4.2:
+  z3-solver@5.5.0:
     dependencies:
       async-mutex: 0.3.2
 
