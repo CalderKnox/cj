@@ -5,6 +5,12 @@ import { resolveConfig } from "./shim/config.js";
 import { buildEnvironmentSource } from "./shim/environment.js";
 
 /**
+ * 运行时可观测计数器：只记录引擎实例创建次数，不改变行为。
+ * 供只读分析验收（`--analyze` 的执行器调用必须为零）使用。
+ */
+export const engineCounters = { sandboxCreations: 0 };
+
+/**
  * 创建一个统一的运行时封装：隔离引擎 + 补环境。
  *
  * @param {{
@@ -20,6 +26,8 @@ import { buildEnvironmentSource } from "./shim/environment.js";
  * @returns {Promise<object>}
  */
 export async function createSandbox(options = {}) {
+  engineCounters.sandboxCreations += 1;
+
   const config = resolveConfig(options);
   const limits = normalizeLimits(options.limits);
   const runtimeId = options.runtime ?? DEFAULT_RUNTIME;
