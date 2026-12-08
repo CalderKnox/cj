@@ -22,12 +22,18 @@ import { assertTestHookAllowed } from "../utils/test-hooks.js";
 import { buildContract, checkContract } from "./model/contract.js";
 import { createStats, snapshotStats } from "./model/stats.js";
 import { runDeadBindings } from "./transformer/declaration/dead-bindings.js";
+import { scalarPropagation } from "./transformer/expression/scalar-propagation.js";
 import { runDeadBranches } from "./transformer/statement/dead-branches.js";
 import { runPureStatements } from "./transformer/statement/pure-statements.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
-const TRANSFORM_IDS = ["pureStatements", "deadBranches", "deadBindings"];
+const TRANSFORM_IDS = [
+  "pureStatements",
+  "deadBranches",
+  "deadBindings",
+  "scalarPropagation",
+];
 
 const GUARANTEES = [
   "effect-trace-preservation",
@@ -63,7 +69,7 @@ const GUARANTEES = [
  *   maxPasses?: number,
  *   maxRounds?: number,
  *   strict?: boolean,
- *   transforms?: Partial<Record<"pureStatements" | "deadBranches" | "deadBindings", boolean>>,
+ *   transforms?: Partial<Record<"pureStatements" | "deadBranches" | "deadBindings" | "scalarPropagation", boolean>>,
  *   analysis?: boolean | { analyses?: string[], budgets?: object, taint?: object },
  *   __forceContractFailure?: string,
  * }} [options]
@@ -156,6 +162,15 @@ export function rebuildBundle(code, options = {}) {
         pureStatementRemoval: snapshot.pureStatementRemoval,
         deadBranchFold: snapshot.deadBranchFold,
         deadBindingRemoval: snapshot.deadBindingRemoval,
+        ...(settings.transforms.scalarPropagation
+          ? {
+              scalarCandidates: snapshot.scalarCandidates ?? 0,
+              scalarReplacement: snapshot.scalarReplacement ?? 0,
+              scalarAstVersion: snapshot.scalarAstVersion ?? 0,
+              scalarSnapshot: snapshot.scalarSnapshot ?? null,
+              scalarFactStats: snapshot.scalarFactStats ?? null,
+            }
+          : {}),
       },
       refusals: snapshot.refusals,
       proofs: buildProofs(snapshot),
@@ -428,6 +443,18 @@ function transformOptions(settings, stats) {
 
   const structural = settings.transforms;
 
+  // 试验性标量传播：在 dispatcher 还原与局部直线传播之后、结构删除之前
+  // 运行，因此能利用 CFG 汇合证明 `switch` 等局部传播放弃的位置，同时
+  // 不改变解混淆快速路径的成本。
+  if (structural.scalarPropagation) {
+    plugins.push(
+      scalarPropagation({
+        stats,
+        sourceHash: settings.sourceHash,
+      })
+    );
+  }
+
   if (
     structural.pureStatements ||
     structural.deadBranches ||
@@ -480,10 +507,14 @@ function transformOptions(settings, stats) {
 }
 
 function runToFixpoint(code, settings, stats) {
+  const sourceFingerprint = sourceHash(code);
   const result = iterateToFixpoint(
     code,
     (current) => {
-      const output = transformSync(current, transformOptions(settings, stats));
+      const output = transformSync(
+        current,
+        transformOptions({ ...settings, sourceHash: sourceFingerprint }, stats)
+      );
 
       if (!output || typeof output.code !== "string") {
         throw new Error("Babel did not produce any output for this input");

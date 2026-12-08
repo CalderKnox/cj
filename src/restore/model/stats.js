@@ -17,6 +17,12 @@ export function createStats() {
     pureStatementRemoval: 0,
     deadBranchFold: 0,
     deadBindingRemoval: 0,
+    scalarRan: false,
+    scalarCandidates: 0,
+    scalarReplacement: 0,
+    scalarAstVersion: 0,
+    scalarSnapshot: null,
+    scalarFactStats: null,
     refusals: [],
     refused: new Set(),
   };
@@ -46,6 +52,15 @@ export function snapshotStats(stats) {
     pureStatementRemoval: stats.pureStatementRemoval,
     deadBranchFold: stats.deadBranchFold,
     deadBindingRemoval: stats.deadBindingRemoval,
+    ...(stats.scalarRan
+      ? {
+          scalarCandidates: stats.scalarCandidates,
+          scalarReplacement: stats.scalarReplacement,
+          scalarAstVersion: stats.scalarAstVersion,
+          scalarSnapshot: stats.scalarSnapshot,
+          scalarFactStats: stats.scalarFactStats,
+        }
+      : {}),
     refusals: stats.refusals.map((entry) => ({ ...entry })),
   };
 }

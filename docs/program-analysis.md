@@ -188,6 +188,45 @@ const dataflow = buildDataFlow(program, { references });
 - 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 
+## 快照事实契约
+
+`src/restore/transformer/analysis/facts.js` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：
+
+- 一次快照绑定同一份源码指纹与 AST 版本；读取点身份由 AST 节点身份、
+  绑定 key 与 CFG 位置共同确定，同一行的两个读取点是两个目标；
+- 查询返回 `proven` / `unknown` / `contradicted`，并携带 `version`、 `snapshotId`、依赖定义、覆盖范围和稳定原因码；只有当前快照上的 `proven` 事实可被守卫采用；
+- 源码指纹不符、位置歧义、依赖缺失、未收敛、预算耗尽与未初始化一律 `unknown`；同一有效前提下独立证据冲突为 `contradicted`；
+- 提交改写后调用 `advance()` 推进版本，旧事实只能以 `stale-snapshot` 被拒绝，下一次查询从当前 AST 重新构建分析。
+
+## 试验性标量传播
+
+`src/restore/transformer/expression/scalar-propagation.js` 由 `rebuildBundle(code, { transforms: { scalarPropagation: true } })` 开启
+（默认关闭，保持既有输出与检测基线不变）。它在 dispatcher 还原与 `foldLocalConstants` 之后、结构删除之前运行：
+
+- 对每个读取位置查询事实，只有 `proven` 且 `toLiteralNode` 可安全表示
+  时才替换；`NaN` / `Infinity` / `-0` 拒绝；
+- 候选按源码位置稳定排序，重叠候选留给下一轮固定点重新分析；提交后
+  推进快照版本；
+- `switch` / 多层条件汇合等局部直线传播放弃的位置可以由 CFG 汇合证明，
+  随后既有 `dead-branches` 守卫清理被解锁的死分支；
+- `audit.transforms` 在试验开启时增加候选数、替换数、快照与事实原因码
+  统计；未开启时保持原有三字段形状。
+
+读取点替换的对抗覆盖（`tests/optimization/scalar-propagation.test.js` 与 `tests/optimization/corpus.json`）：同值三元 / 条件汇合会折叠；异值三元、
+未知左值的 `||` / `&&` 短路赋值、`try` / `catch` 中可能写入的绑定、别名成员写、 TDZ、闭包写与同节点写入后的读取都按保守语义保持原样（或只由既有局部传播处理），
+每条拒绝同时校验运行时行为与拒绝原因码。
+
+事实层对两类读取点显式拒绝：同一 CFG 节点内先于读取的赋值 / 更新（reason `same-node-write`），因为节点入口的 reaching definitions 与 before 状态看不到
+节点内写入；被嵌套函数（含 getter / IIFE）捕获的绑定（reason `closure-write`），
+即使抽象解释当前证明为常量也不提交；函数内出现 `arguments` 时，简单参数列表的参数读取点
+（reason `arguments-alias`）同样拒绝。`tests/optimization/known-counterexamples.test.js` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
+与 clean 入口；`tests/optimization/held-out.test.js` 另有一组不参与 A06–A10 的
+留出语料，用手写预期与独立 vm 参考执行复核逐调用行为、抛错类别与幂等性。
+
+试验路径的成本门限仍是默认发布条件：同环境 20 对冷 / 热配对要求 p95 ≤ +10%、 RSS ≤ +15%；超限时 `validate/optimization` 记录 `skip` 与诊断，保持默认关闭。
+
+`--analyze` 仍然只读：它不创建运行时、不执行输入，也不写入输入文件。
+
 ## 与清理器的集成
 
 `rebuildBundle(code, { analysis: true })` 会在 `audit.analysis` 中附带

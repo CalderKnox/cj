@@ -197,6 +197,19 @@ parse(input)
 - 分析失败时记录 `analysis.error` 并令摘要 `complete=false`，重建结论
   仍由原有契约 / 收敛 / 幂等判定。
 
+### 试验性标量传播
+
+`rebuildBundle(code, { transforms: { scalarPropagation: true } })` 会在 dispatcher 还原与局部直线传播之后、结构删除之前运行事实驱动的标量传播
+（见 [程序分析引擎](program-analysis.md)）。它默认关闭，因此既有输出与
+检测基线不变；开启后：
+
+- `audit.transforms` 增加 `scalarCandidates`、`scalarReplacement`、 `scalarSnapshot` 与 `scalarFactStats`；关闭时保持原有三字段形状；
+- 只替换被当前快照证明为单一常量的读取点；TDZ、异值汇合、闭包写、
+  有符号零 / `NaN` 与矛盾事实全部拒绝，拒绝原因写入 `refusals`；
+- 提交按源码位置稳定排序，重叠候选留给下一轮固定点；改写后推进快照
+  版本，旧事实以 `stale-snapshot` 拒绝；
+- 非收敛、契约失败与 lint 失败沿用既有 fail-closed 回退，返回原始输入。
+
 ## 9. 明确不保证的事情
 
 1. **源码文本自省**：任何重建都会改变 `Function.prototype.toString()` / 栈帧

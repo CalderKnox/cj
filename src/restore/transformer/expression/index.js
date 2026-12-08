@@ -6,6 +6,8 @@ export { foldHybridConstants } from "./fold-hybrid-constants.js";
 
 export { foldLocalConstants } from "./constant-propagation.js";
 
+export { scalarPropagation } from "./scalar-propagation.js";
+
 export { foldRightHandSides } from "./right-value-folding.js";
 
 export { decodeStringLiterals } from "./decode-literals.js";
