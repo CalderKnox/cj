@@ -8,9 +8,25 @@
 
 > 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；以下新增小节汇总该批次的变更，此前引擎去特征批次的条目保持不变。提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
 >
+> 2026-12-08 的混合分析优化批次同样按原子提交拆分，提交顺序为：insights 完整性 / CFA → 引擎只读计数 → restore fuzz 差分与裁决 → 试验性标量传播 → V&V `validate/optimization` lane → 本体事实 → 文档 → 本日志。
+>
 > **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含一条 **BREAKING**（`--trace` 必须搭配 `--insight`），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
 
 ### 新增（Added）
+
+#### 混合分析优化、洞察硬化与优化验收 lane（2026-12-08）
+
+- CFA 支配关系改为 Cooper–Harvey–Kennedy 直接支配者不动点，仅保存 O(V) 的 `idom`，支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)；默认 `maxNodes=100000` 不再因初始支配集平方级内存而不可达（99,998 节点实测 0.26 s / 0.60 GB），未收敛仍失败关闭为 `cfa-dominator-budget`。`tests/analysis/cfa.test.js` 以完整支配集参考实现做差分验证。
+- 约束收集完整性贯通到能力与裁决：`collectConstraints()` 返回 `complete: !truncated`，`investigate()` 把收集触顶透传为 `solveConstraints({ collectionTruncated: true })`，令求解器 `complete=false`、`stats.collectionComplete=false`，能力 `analyze/constraint-solving` / `deduce/constraints` 为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`；收集触顶时不再输出 `proven-*`，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明，restore 证据门面同步降级。
+- 类型层只复用通过 `normalizeDynamicObservations()` 校验的动态证据：只有 `sourceHash` 绑定、`complete === true` 且未截断的观察才作为 `runtime:*` 证据；过期指纹、缺失指纹与不完整数据一律拒绝，记 `types-dynamic-stale` / `types-dynamic-evidence-incomplete`，`stats.runtimeRejected=1` 且类型层 `complete=false`。
+- 包级入口导出 `investigate` 与 `INSIGHT_SCHEMA_VERSION`（当前为 `1`），报告以 `schemaVersion` 版本化；入口拒绝非对象 `options`、非对象 `insight` 以及非正整数的 `maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`（抛 `TypeError`），不再静默回退默认预算。API 基线同步登记两个导出。
+- 新增试验性 `transforms.scalarPropagation`（默认关闭）：在 dispatcher 还原与局部直线传播之后、结构删除之前，按 `createAnalysisFacts()` 的读取点快照事实（`proven` / `unknown` / `contradicted`）替换单一常量；读取点身份由 AST 节点、绑定 key 与 CFG 位置共同确定，提交后 `advance()` 推进版本，旧事实以 `stale-snapshot` 拒绝。事实层 / 守卫以 `same-node-write`、`closure-write`、`arguments-alias` 拒绝不可靠读取点；开启时 `audit.transforms` 增加候选 / 替换 / 快照 / 事实统计，关闭时保持原有三字段形状与默认输出。
+- 有界 fuzz / 差分编排从 `runtime-instrument.js` 拆到新增的 `src/restore/runtime-fuzz.js`：探针 id 绑定分支源码位置，未覆盖方向按确定性边界变异生成反馈输入并复用同一用例预算（预算耗尽记 `runtime-fuzz-feedback-budget`）；候选存在时在相同输入、环境与观测面下分别未插桩执行原程序与候选，只把两侧完整且首个可观测差异记为可重放反例（`differential.counterexamples`），超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`。差分报告显式记录 `planned` / `executed` / `skipped` / `empty` 与覆盖。
+- 新增 `src/restore/model/adjudication.js`：同一候选在等价验证通过后若 fuzz 未插桩差分发现完整可信反例，strict 模式回退原程序并以 `check: "differential"` / `code: "behavior-mismatch"` 记录拒绝，非 strict 降级 `unverified`；`incomplete`、超时与预算跳过不改变等价结论。`restoreProgram` 现在先收集动态证据再进入最终裁决。
+- `--analyze` 的只读契约有可观测计数：`src/engine/sandbox.js` 新增 `engineCounters.sandboxCreations`，`tests/optimization/analyze-readonly.test.js` 断言分析路径不创建运行时、不执行输入且输入文件字节不变。
+- 新增第 11 条 verify lane `validate/optimization`（`tests/vv/validate/optimization.js`）：覆盖 A01–A10、默认兼容、确定性、冻结语料与 20 对冷 / 热成本；`confirm` 新增 HA-01…HA-04、OP-01…OP-03、VV-01/VV-02 与 A01–A10 的需求映射，`accept` 的覆盖矩阵同步为 11 条 validate lane。新增 `tests/optimization/{facts,corpus,fuzz-feedback,analyze-readonly,scalar-propagation,known-counterexamples,held-out,intra-node-property,cfa-scale}.test.js`、`tests/restore/adjudication.test.js` 与两个基准脚本。
+- 本体事实与不变量同步：新增 `analysisFacts` / `runtimeFuzz` / `adjudication` 组件、`scalarPropagation` pass 与 `scalar-fact-proven` guard、3 个已知反例 `KnowledgeEntity`、`investigate` 公共接口与 `validate/optimization` lane，validate lane 计数更新为 11（facts / schema / invariants 同步）；`ontology/shapes/cj-invariants.sparql` 的 12 条 ASK 不变量保持通过（12/12）。
+- **已知限制**：试验路径未达发布门限——20 对冷 / 热配对实测冷 p95 ×1.327、热 p95 ×1.963（门限 ≤ +10%），RSS ×1.008 / ×1.000（门限 ≤ +15%）；`validate/optimization` 的 `COST` 因此记为 `skip` 且 `trialRecommended: false`，`transforms.scalarPropagation` 保持 opt-in，默认输出与检测基线不变。
 
 #### 引擎去特征与浏览器平台补环境
 
@@ -25,6 +41,16 @@
 - 两个运行时统一删除 `Error.captureStackTrace`，`quickjs` 额外删除 `Error.prepareStackTrace`（`vm` 为过滤宿主栈帧保留）；解码沙箱新增最小去特征引导，执行前归一 native `toString`、清洗错误栈并清理 QuickJS 专有全局，脚本 URL 固定为 `https://example.com/`（`6712860`, `1e69fea`）。
 
 ### 变更（Changed）
+
+#### 混合分析模块边界与 V&V 形状（2026-12-08）
+
+- `src/restore/runtime-instrument.js` 收敛为插桩 / trace 采集，`runFuzzing` 与未插桩差分编排移入 `src/restore/runtime-fuzz.js`；`restoreProgram` 先收集动态证据再进入 `decideStatus`，`collectRuntimeTrace` / `runFuzzing` 的探针结果新增 `probeMap`（id → 源码位置）。
+- `rebuildBundle` 的 `TRANSFORM_IDS` 加入可选 `scalarPropagation`，默认关闭；固定点内每轮使用同一源码指纹，开启时 `audit.transforms` 增加标量字段，关闭时审计形状与默认输出保持不变。
+- 洞察能力汇总从 `insight.js` 移到 `insight-taxonomy.js#summarizeCapabilities`；能力状态继续由实际层完整性推导（内部重构，输出形状不变）。
+- 类型层动态证据契约收紧为只接受归一化结果，`stats` 增加 `runtimeRejected`；`docs/insight-engine.md` 与 `docs/program-analysis.md` 同步记录快照事实、拒绝原因码与 CFA 规模基线。
+- V&V `verify` 的 `03-verify.json` 增加 `differential` 汇总（`planned` / `executed` / `skipped` / `empty` / `coverage`）；validate lane 计数由 10 增至 11，`tests/vv/config.js`、`accept` 覆盖矩阵与 `docs/verification-validation.md` 同步。
+- 分析模块 LOC 预算由 25,450 提升到 25,750（+300，2026-12-08 实测 25,633），本次能力增量记录在 `tests/analysis/loc-budget.test.js`。
+- 文档同步：更新 `README.md`、`docs/insight-engine.md`、`docs/program-analysis.md`、`docs/verification-validation.md`、`docs/bundle-rebuild.md`、`docs/call-op.md`，并新增 `docs/hybrid-analysis-optimization-spec.md` 与开发计划。
 
 #### 可验证性与冗余收敛（2026-12-07 重新打磨）
 
@@ -55,6 +81,13 @@
 - `core` 删除全局对象自有的 `Symbol.toStringTag`（不再残留 `"global"`，改由 `Window.prototype` 提供 `[object Window]`），新增 `crossOriginIsolated` / `originAgentCluster`，并为 `MediaQueryList` 与 `History` 补 `Symbol.toStringTag`（`2b8c938`）。
 
 ### 修复（Fixed）
+
+#### 洞察完整性与标量传播反例（2026-12-08）
+
+- 修复约束收集触顶仍报 `complete:true` / `sound-within-bounds` 的 fail-open：`constraints-budget` 现在贯通到求解、能力与总体裁决，收集触顶时不输出 `proven-*`，只保留低置信度 `constraint-budget` 披露；`createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级。
+- 修复类型层接受过期 / 不完整动态证据：只有 `sourceHash` 绑定且 `complete === true`、未截断的归一化观察进入类型事实；过期指纹、缺失指纹与不完整数据一律拒绝并失败关闭。
+- 修复标量传播的已知错误改写：`function f(p){let x=1;return (p ? x=9 : x=8)+x}`（原函数 18/16，候选曾 10/9）及短路赋值变体不再把末尾读取替换为初始化值；同节点先写后读（`scalar-same-node-write`）、getter / IIFE 闭包写（`scalar-closure-write`）与 `arguments` 参数别名（`scalar-arguments-alias`）均保守拒绝。6 个反例 × 4 条入口（静态 rebuild、无 fuzz restore、有 fuzz restore、clean）共 24/24 通过，并进入 `tests/optimization/corpus.json` 的 20 例冻结语料（cross-block 3 / dead-branch 1 / reject 14 / regression 2）。
+- 修复 fuzz 未插桩差分只写入审计、不参与最终裁决：可信反例现在按 `check: "differential"` / `code: "behavior-mismatch"` 参与 strict 回退，非 strict 降级 `unverified`；`incomplete`、超时与预算跳过不改变等价结论。
 
 #### 封闭运行时与 fail-closed（2026-12-07 工程审计）
 
