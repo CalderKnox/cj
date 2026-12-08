@@ -1,7 +1,7 @@
 /**
  * 运行时动态分析：对**内存中的源码副本**做探针插桩，在封闭 QuickJS 沙箱里
- * 真实执行，采集函数调用、分支、参数值、source / sink 与动态污点，并可选
- * 运行有界 fuzz campaign。
+ * 真实执行，采集函数调用、分支、参数值、source / sink 与动态污点。
+ * 有界 fuzz / 未插桩差分编排位于 `runtime-fuzz.js`。
  *
  * 边界：
  * - 插桩只发生在内存副本；磁盘上的输入与输出永远不被修改；
@@ -25,7 +25,6 @@ import { generate } from "../utils/babel.js";
 const traverse = traverseModule.default ?? traverseModule;
 
 const DEFAULT_MAX_EVENTS = 20_000;
-const DEFAULT_MAX_FUZZ_CASES = 8;
 
 const SOURCE_PATHS = new Set([
   "document.cookie",
@@ -103,16 +102,25 @@ export function instrumentProgram(code, options = {}) {
     truncated: false,
     wrapped: new WeakSet(),
     functions: new WeakSet(),
+    probeEntries: [],
   };
 
-  const addProbe = () => {
+  const addProbe = (meta = {}) => {
     if (state.probes >= maxProbes) {
       state.truncated = true;
       return null;
     }
 
     state.probes++;
-    return `p${state.nextId++}`;
+    const id = `p${state.nextId++}`;
+    state.probeEntries.push({
+      id,
+      kind: meta.kind ?? "event",
+      line: meta.line ?? null,
+      column: meta.column ?? null,
+    });
+
+    return id;
   };
 
   traverse(ast, {
@@ -177,6 +185,7 @@ export function instrumentProgram(code, options = {}) {
   return {
     code: generate(ast, { comments: true, compact: false }),
     probes: state.probes,
+    probeMap: state.probeEntries,
     truncated: state.truncated,
     limitations: state.truncated ? ["runtime-trace-probe-budget"] : [],
   };
@@ -228,6 +237,7 @@ export async function runInstrumentedProgram(code, options = {}) {
         timedOut: result.timedOut === true,
         truncated: instrumented.truncated || failure.truncated,
         instrumented: instrumented.probes,
+        probeMap: instrumented.probeMap,
         complete: false,
         limitations: [...limitations].sort(),
         sourceHash: sourceHash(code),
@@ -273,6 +283,7 @@ export async function runInstrumentedProgram(code, options = {}) {
       timedOut: false,
       truncated,
       instrumented: instrumented.probes,
+      probeMap: instrumented.probeMap,
       complete: !truncated,
       limitations: [...limitations].sort(),
       sourceHash: sourceHash(code),
@@ -454,116 +465,6 @@ export async function collectRuntimeTrace(code, options = {}) {
  * }} [options]
  * @returns {Promise<object>}
  */
-export async function runFuzzing(code, campaign = {}, options = {}) {
-  const maxCases = positiveInteger(options.maxCases, DEFAULT_MAX_FUZZ_CASES);
-  const source = Array.isArray(campaign.cases) ? campaign.cases : [];
-  const cases = [];
-  const coverage = new Set();
-  let crashed = 0;
-  let instrumentationFailures = 0;
-  let timeouts = 0;
-  let truncated = false;
-  let argsSkipped = false;
-
-  for (const entry of source) {
-    if (cases.length >= maxCases) {
-      truncated = true;
-      break;
-    }
-
-    const call =
-      typeof entry.targetName === "string" && Array.isArray(entry.args)
-        ? { name: entry.targetName, args: entry.args }
-        : null;
-
-    if (!call && Array.isArray(entry.args) && entry.args.length > 0) {
-      argsSkipped = true;
-    }
-
-    const run = await runInstrumentedProgram(code, {
-      ...options,
-      globals: entry.globals ?? {},
-      call,
-    });
-
-    for (const event of run.events) {
-      if (event.kind === "branch") {
-        coverage.add(`${event.line}:${event.value === true}`);
-      }
-    }
-
-    if (
-      call &&
-      !run.events.some(
-        (event) => event.kind === "call" && event.id === "__cj_fuzz__"
-      )
-    ) {
-      argsSkipped = true;
-    }
-
-    const failureKind = await classifyFailure(code, run, {
-      ...options,
-      globals: entry.globals ?? {},
-      call,
-    });
-
-    if (failureKind === "program") {
-      crashed++;
-    } else if (failureKind === "instrumentation") {
-      instrumentationFailures++;
-    } else if (failureKind === "timeout") {
-      timeouts++;
-    }
-
-    cases.push({
-      id: entry.id ?? `case/${cases.length}`,
-      ok: run.ok,
-      error: run.error,
-      failureKind,
-      eventCount: run.events.length,
-      branches: run.events.filter((event) => event.kind === "branch").length,
-    });
-  }
-
-  const limitations = [
-    "runtime-fuzz-instrumented",
-    ...(truncated ? ["runtime-fuzz-case-budget"] : []),
-    ...(argsSkipped ? ["runtime-fuzz-args-not-applied"] : []),
-    ...(instrumentationFailures > 0
-      ? ["runtime-fuzz-instrumentation-failure"]
-      : []),
-    ...(timeouts > 0 ? ["runtime-fuzz-timeout"] : []),
-  ];
-
-  return {
-    schemaVersion: 1,
-    engine: "cj-runtime-fuzz",
-    sourceHash: sourceHash(code),
-    status:
-      crashed > 0
-        ? "crashed"
-        : instrumentationFailures > 0 || timeouts > 0
-          ? "inconclusive"
-          : "completed",
-    cases,
-    crashed,
-    instrumentationFailures,
-    timeouts,
-    coverage: {
-      cases: cases.length,
-      branchDirections: coverage.size,
-      uniqueDirections: [...coverage].sort(),
-    },
-    truncated,
-    complete:
-      !truncated &&
-      instrumentationFailures === 0 &&
-      timeouts === 0 &&
-      !argsSkipped,
-    limitations,
-  };
-}
-
 /**
  * 用未插桩执行作为 control run，区分“程序异常”和“插桩导致的失败”。
  *
@@ -572,7 +473,7 @@ export async function runFuzzing(code, campaign = {}, options = {}) {
  * @param {object} options
  * @returns {Promise<"program" | "instrumentation" | "timeout" | null>}
  */
-async function classifyFailure(code, run, options) {
+export async function classifyFailure(code, run, options) {
   if (run.ok) {
     return null;
   }
@@ -596,6 +497,23 @@ async function classifyFailure(code, run, options) {
  * @returns {Promise<{ ok: boolean, error: object | null, timedOut: boolean }>}
  */
 async function runUninstrumentedProgram(code, options = {}) {
+  const outcome = await runUninstrumentedOutcome(code, options);
+
+  return {
+    ok: outcome.ok,
+    error: outcome.error,
+    timedOut: outcome.timedOut,
+  };
+}
+
+/**
+ * 执行未插桩源码并保留完整可观测面（返回值、错误、日志、截断标志）。
+ *
+ * @param {string} code
+ * @param {object} options
+ * @returns {Promise<object>}
+ */
+export async function runUninstrumentedOutcome(code, options = {}) {
   const sandbox = await createSandbox({
     runtime: "quickjs",
     profile: options.profile,
@@ -612,6 +530,10 @@ async function runUninstrumentedProgram(code, options = {}) {
       ok: result.ok === true && result.timedOut !== true,
       error: result.error ?? null,
       timedOut: result.timedOut === true,
+      truncated: result.truncated === true,
+      value: result.value,
+      logs: Array.isArray(result.logs) ? result.logs : [],
+      sourceHash: result.sourceHash ?? null,
     };
   } finally {
     await sandbox.dispose();
@@ -643,7 +565,11 @@ function instrumentFunction(path, state, addProbe) {
 
   state.functions.add(path.node);
 
-  const id = addProbe();
+  const id = addProbe({
+    kind: "enter",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -690,7 +616,11 @@ function wrapTest(path, key, state, addProbe) {
     return;
   }
 
-  const id = addProbe();
+  const id = addProbe({
+    kind: "branch",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -732,7 +662,11 @@ function instrumentCall(path, state, addProbe) {
     return;
   }
 
-  const id = addProbe();
+  const id = addProbe({
+    kind: "call",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -755,7 +689,11 @@ function instrumentCall(path, state, addProbe) {
  * @param {() => string | null} addProbe
  */
 function wrapSink(path, name, state, addProbe) {
-  const id = addProbe();
+  const id = addProbe({
+    kind: "sink",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -798,7 +736,11 @@ function instrumentSourceRead(path, state, addProbe) {
     return;
   }
 
-  const id = addProbe();
+  const id = addProbe({
+    kind: "source",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -819,7 +761,11 @@ function instrumentSourceRead(path, state, addProbe) {
  * @param {() => string | null} addProbe
  */
 function wrapSourceCall(path, name, state, addProbe) {
-  const id = addProbe();
+  const id = addProbe({
+    kind: "source",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;
@@ -855,7 +801,11 @@ function instrumentSinkAssignment(path, addProbe) {
     return;
   }
 
-  const id = addProbe();
+  const id = addProbe({
+    kind: "sink",
+    line: lineOf(path),
+    column: path.node.loc?.start?.column ?? null,
+  });
 
   if (!id) {
     return;

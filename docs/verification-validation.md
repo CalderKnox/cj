@@ -267,6 +267,8 @@ lane 结果写入 `03-verify.json` 的顶层 `validations`。
 比较有明确的深度 / 条目上限（`execute.maxDepth` / `execute.maxEntries`）。
 一旦发生深度截断、条目截断、循环引用或读取属性抛错，`execute` 会返回 `truncated: true`，`differential` 以 `comparison-truncated` 失败，并计入 `semantic.inconclusive`。**无法完整比较时不会默认为等价**——这是严格 V&V 的 fail-closed 语义。
 
+验证阶段的 `03-verify.json` 还写入 `differential` 汇总：`planned`（参与差分的 case 数）、`executed`（实际比较数）、`skipped`（声明式不可执行）、`empty`（两侧都无返回值 / 日志的空样本）与 `coverage`（执行数 / `minDifferentialCases`）。`restoreProgram(..., { fuzz })` 的 fuzz 差分报告同样记录 `planned` / `executed` / `skipped` / `empty`。同一候选在等价验证通过后若 fuzz 找到完整执行的可信反例，strict 模式回退原程序并以 `check: "differential"` / `code: "behavior-mismatch"` 拒绝；`incomplete`、超时与预算跳过不计入反例。
+
 隔离边界：`node:vm` context 只暴露标准内建与最小 `console` / `atob` / `btoa`，没有 `require` / `process` / 网络 / 定时器；每次执行都有 timeout。
 
 > **安全边界说明**：`node:vm` 用于确定性隔离与差分执行，**不是**对抗恶意

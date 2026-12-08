@@ -1,8 +1,10 @@
 import { DEFAULT_LIMITS, sha256, verifyEquivalence } from "../engine/index.js";
 import { investigate } from "../insights/insight.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
+import { fuzzRejection } from "./model/adjudication.js";
 import { rebuildBundle } from "./rebuild.js";
-import { collectRuntimeTrace, runFuzzing } from "./runtime-instrument.js";
+import { runFuzzing } from "./runtime-fuzz.js";
+import { collectRuntimeTrace } from "./runtime-instrument.js";
 import { reduceVerified } from "./verified-reduction.js";
 
 const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
@@ -154,6 +156,18 @@ export async function restoreProgram(code, options = {}) {
       ? shouldVerify && equivalence.status === "equivalent"
       : true;
 
+  // 动态证据必须先于最终裁决收集：同一候选的 fuzz 未插桩差分反例与等价
+  // 验证观察面不同，可信反例要参与 strict 回退，而不是只写入审计。
+  const dynamicEvidence = await collectDynamicEvidence({
+    code,
+    candidateCode: candidateDiffers ? candidateCode : undefined,
+    runtimeTraceRequested,
+    fuzzRequested,
+    seed: options.seed,
+    limits: options.limits,
+    profile: options.profile,
+  });
+
   const { status, rejection } = decideStatus({
     strict,
     rebuildVerified,
@@ -162,17 +176,10 @@ export async function restoreProgram(code, options = {}) {
     verificationError,
     equivalence,
     rebuild,
+    fuzzConflict: fuzzRejection(dynamicEvidence.fuzz),
   });
 
   const finalCode = status === "reverted" ? code : candidateCode;
-  const dynamicEvidence = await collectDynamicEvidence({
-    code,
-    runtimeTraceRequested,
-    fuzzRequested,
-    seed: options.seed,
-    limits: options.limits,
-    profile: options.profile,
-  });
 
   return {
     code: finalCode,
@@ -238,8 +245,15 @@ export async function restoreProgram(code, options = {}) {
  * @returns {Promise<object>}
  */
 async function collectDynamicEvidence(context) {
-  const { code, runtimeTraceRequested, fuzzRequested, seed, limits, profile } =
-    context;
+  const {
+    code,
+    candidateCode,
+    runtimeTraceRequested,
+    fuzzRequested,
+    seed,
+    limits,
+    profile,
+  } = context;
   const result = {};
 
   if (runtimeTraceRequested) {
@@ -270,6 +284,7 @@ async function collectDynamicEvidence(context) {
 
       result.fuzz = await runFuzzing(code, campaign, {
         maxCases: fuzzRequested?.maxCases,
+        candidateCode,
         seed,
         limits,
         profile,
@@ -377,6 +392,7 @@ function decideStatus({
   verificationError,
   equivalence,
   rebuild,
+  fuzzConflict = null,
 }) {
   if (!rebuildVerified) {
     return {
@@ -397,6 +413,15 @@ function decideStatus({
   }
 
   if (behaviorVerified) {
+    // 等价验证通过但同一候选的 fuzz 差分发现可信反例时，以更强的动态
+    // 证据否决候选；非 strict 模式只降级为 unverified。
+    if (fuzzConflict) {
+      return {
+        status: strict ? "reverted" : "unverified",
+        rejection: fuzzConflict,
+      };
+    }
+
     return { status: "verified", rejection: null };
   }
 

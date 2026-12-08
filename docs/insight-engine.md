@@ -116,8 +116,9 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 - `instrumentProgram()` 只改写**内存副本**，插入 `__cj_test` / `__cj_probe` / `__cj_source` / `__cj_sink` 探针；探针预算耗尽时仍保留 helper 前导，避免生成调用未定义函数的代码；
 - `collectRuntimeTrace()` 在 quickjs 封闭 sandbox 执行，采集调用、分支、参数值、source/sink 与**值流污点**；方法式 source（`localStorage.getItem` 等）记录调用返回值且只求值一次；污点只接受 source 先于 sink 的事件（字符串为子串、非字符串为同值），事件按 900 条分块读取并排空定时器；
-- `runFuzzing()` 对 campaign 逐用例注入 globals 与显式 target 实参执行，记录异常（crash）、超时与真实分支覆盖；失败用例用**未插桩 control run** 区分程序异常 / 插桩失败；target 实参无法应用时记 `runtime-fuzz-args-not-applied`；
-- `complete` 只在无 probe / event / timer 截断、无插桩失败、无超时且实参全部应用时为 true；trace 还必须通过 `sourceHash` 绑定输入；
+- `runFuzzing()` 对 campaign 逐用例注入 globals 与显式 target 实参执行，记录异常（crash）、超时与真实分支覆盖；探针 id 绑定源码位置，未覆盖的分支方向按确定性边界变异生成反馈输入并复用同一用例预算，预算耗尽时记 `runtime-fuzz-feedback-budget` 且未覆盖边保持可能；失败用例用**未插桩 control run** 区分程序异常 / 插桩失败；target 实参无法应用时记 `runtime-fuzz-args-not-applied`；
+- 候选存在时（`candidateCode`），每个用例在相同输入、环境与观测面下分别未插桩执行原程序与候选；只有两侧完整且首个可观测差异才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段），超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
+- `complete` 只在无 probe / event / timer 截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true；trace 还必须通过 `sourceHash` 绑定输入；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
 动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。

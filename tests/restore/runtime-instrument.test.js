@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { investigate } from "../../src/insights/insight.js";
 import { restoreProgram } from "../../src/restore/index.js";
 import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { runFuzzing } from "../../src/restore/runtime-fuzz.js";
 import {
   collectRuntimeTrace,
   instrumentProgram,
-  runFuzzing,
 } from "../../src/restore/runtime-instrument.js";
 
 const TRACE_CODE = `
@@ -114,6 +115,38 @@ describe(collectRuntimeTrace, () => {
     expect(trace.branches.length).toBeGreaterThan(0);
     expect(trace.limitations).toContain("runtime-trace-timers-drained");
   });
+
+  it("binds a real QuickJS trace to investigate and rejects a stale copy", async () => {
+    const code = "function f(x) { if (x) { return flag; } return null; } f(1);";
+    const trace = await collectRuntimeTrace(code, { globals: { flag: true } });
+    const evidence = {
+      sourceHash: trace.sourceHash,
+      complete: trace.complete,
+      branches: trace.branches,
+      taint: trace.taint,
+      inputs: { globals: { flag: true } },
+    };
+    const bound = investigate(code, { dynamic: evidence });
+
+    expect(trace.complete).toBe(true);
+    expect(bound.model.types.stats.runtime).toBeGreaterThanOrEqual(1);
+    expect(bound.model.types.stats.runtimeRejected).toBe(0);
+    expect(bound.limitations).not.toContain("types-dynamic-stale");
+
+    const stale = investigate(code, {
+      dynamic: { ...evidence, sourceHash: "0000000000000000" },
+    });
+
+    expect(stale.model.types.stats.runtime).toBe(0);
+    expect(stale.model.types.stats.runtimeRejected).toBe(1);
+    expect(stale.limitations).toContain("types-dynamic-stale");
+
+    // 真实 QuickJS 重放与等价守卫仍是唯一接受条件；洞察证据只读，不改变结论。
+    const restored = await restoreProgram(code, { replays: 2, insight: true });
+
+    expect(restored.audit.status).toBe("verified");
+    expect(restored.audit.equivalence.status).toBe("equivalent");
+  });
 });
 
 describe(runFuzzing, () => {
@@ -153,6 +186,32 @@ describe(runFuzzing, () => {
     expect(result.crashed).toBe(1);
     expect(result.complete).toBe(true);
     expect(result.limitations).not.toContain("runtime-fuzz-args-not-applied");
+  });
+
+  it("accounts for planned, executed, skipped, and empty differential samples", async () => {
+    const result = await runFuzzing(
+      "function f(p) { return p + 1; }",
+      {
+        cases: [
+          { targetName: "f", args: [1] },
+          { id: "no-input" },
+          { targetName: "f", args: [2] },
+        ],
+      },
+      {
+        seed: 1,
+        maxCases: 4,
+        maxDifferentialRuns: 2,
+        candidateCode: "function f(p) { return p + 2; }",
+        feedback: false,
+      }
+    );
+
+    expect(result.differential.planned).toBe(3);
+    expect(result.differential.executed).toBe(2);
+    expect(result.differential.skipped).toBe(1);
+    expect(result.differential.empty).toBe(1);
+    expect(result.differential.counterexamples).toHaveLength(1);
   });
 
   it("reports when a target cannot be invoked", async () => {
@@ -246,5 +305,11 @@ describe("restore runtime evidence", () => {
     expect(result.audit.fuzz.engine).toBe("cj-runtime-fuzz");
     expect(result.audit.fuzz.status).toBe("crashed");
     expect(result.audit.fuzz.crashed).toBe(1);
+    expect(result.audit.fuzz.differential).toMatchObject({
+      planned: expect.any(Number),
+      executed: expect.any(Number),
+      skipped: expect.any(Number),
+      empty: expect.any(Number),
+    });
   });
 });

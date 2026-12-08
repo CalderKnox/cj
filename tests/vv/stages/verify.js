@@ -28,6 +28,7 @@ export async function runVerify(ctx) {
     mismatched: 0,
     inconclusive: 0,
     declaredSkips: 0,
+    empty: 0,
   };
 
   const validation = { checked: 0, passed: 0, failed: 0 };
@@ -120,6 +121,18 @@ export async function runVerify(ctx) {
       const original = execute(testCase.code, execOptions);
       const transformed = execute(outcome.output, execOptions);
       const comparable = !original.truncated && !transformed.truncated;
+
+      if (
+        comparable &&
+        original.ok &&
+        transformed.ok &&
+        original.value === "undefined" &&
+        transformed.value === "undefined" &&
+        original.logs.length === 0 &&
+        transformed.logs.length === 0
+      ) {
+        semantic.empty++;
+      }
 
       const matched =
         comparable && original.fingerprint === transformed.fingerprint;
@@ -224,6 +237,17 @@ export async function runVerify(ctx) {
       executed: semantic.executed,
       required: config.minDifferentialCases,
       ok: coverageOk,
+    },
+    differential: {
+      planned: cases.length,
+      executed: semantic.executed,
+      skipped: semantic.declaredSkips,
+      empty: semantic.empty,
+      coverage: {
+        executed: semantic.executed,
+        required: config.minDifferentialCases,
+        ok: coverageOk,
+      },
     },
     summary: {
       total: cases.length,
