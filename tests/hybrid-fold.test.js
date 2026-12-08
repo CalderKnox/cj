@@ -28,6 +28,28 @@ function execute(code) {
   return vm.runInNewContext(code, BASE64_GLOBALS);
 }
 
+describe("pipeline order", () => {
+  it("keeps the dispatcher, decoder and cleanup passes in dependency order", () => {
+    const names = buildPlugins({
+      sandbox: { evaluate: () => ({ ok: false }) },
+      hybridFold: true,
+    }).map((plugin) => plugin.name);
+
+    expect(names.slice(names.indexOf("restore-switch-dispatchers"))).toEqual([
+      "restore-switch-dispatchers",
+      "execute-decoder-calls",
+      "fold-local-constants",
+      "fold-hybrid-constants",
+      "normalize-single-bindings",
+      "merge-declaration-and-assignment",
+      "drop-unused-catch-binding",
+      "split-sequences",
+      "parenthesize-conditions",
+      "protect-parenthesized-prologue-strings",
+    ]);
+  });
+});
+
 describe("hybrid constant folding", () => {
   it("is opt-in for direct buildPlugins callers and on for the fast path", () => {
     expect(

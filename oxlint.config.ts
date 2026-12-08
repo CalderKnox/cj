@@ -179,8 +179,71 @@ export default defineConfig({
     antiSlop,
   ],
   ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
-  // Scope correctness exceptions to the existing runtime and fixtures.
   overrides: [
+    {
+      files: ["src/engine/**/*.js"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "(^|/)restore(/|$)",
+                message: "Keep dependencies on restore out of engine.",
+              },
+              {
+                regex: "(^|/)(deobfuscate|cli)[.]js$",
+                message: "Use lower-level helpers from engine.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["src/insights/**/*.js"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: ["node:vm", "vm", "quickjs-wasi"],
+            patterns: [
+              {
+                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                message: "Keep execution in engine.",
+              },
+              {
+                regex: "(^|/)restore(/|$)|(^|/)(deobfuscate|cli)[.]js$",
+                message:
+                  "Keep entry points and restore orchestration out of analysis.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["src/restore/transformer/**/*.js"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: ["node:vm", "vm", "quickjs-wasi"],
+            patterns: [
+              {
+                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                message:
+                  "Keep execution in engine and inject executors into passes.",
+              },
+              {
+                regex: "(^|/)(deobfuscate|cli)[.]js$",
+                message: "Keep entry points out of transform passes.",
+              },
+            ],
+          },
+        ],
+      },
+    },
     {
       files: ["src/engine/runtime/vm.js", "tests/**"],
       rules: { "sonarjs/code-eval": "off" },

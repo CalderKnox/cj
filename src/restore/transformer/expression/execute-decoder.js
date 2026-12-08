@@ -13,6 +13,12 @@ import { toLiteralNode } from "./literal-node.js";
 import { collectNativeSourceReads } from "./native-source-read.js";
 
 /**
+ * @typedef {object} DecoderExecutor
+ * @property {{maxSourceLength?: number, maxReplaySourceLength?: number}} [limits] 候选源码的长度预算。
+ * @property {(source: string) => {ok: boolean, value?: unknown}} evaluate 同步读取已准备的结果。
+ */
+
+/**
  * 在 QuickJS 沙箱中执行“纯函数 + 常量实参”的解码调用。
  *
  * 它用于第 1 阶段内联无法处理的多语句函数（循环 XOR、RC4、自定义编码等）：
@@ -48,6 +54,8 @@ import { collectNativeSourceReads } from "./native-source-read.js";
  * 原生源码读取的候选识别在 `native-source-read.js`；封闭表达式的候选识别
  * 在 `closed-expression.js`。三类候选共用同一次 `Program.exit` 收集，
  * 保证预扫描与真实 pass 看到同一份替换前 AST，缓存键逐字节一致。
+ *
+ * @param {DecoderExecutor} sandbox
  */
 export function executeDecoderCalls(sandbox, options = {}) {
   const maxSourceLength =
@@ -95,6 +103,7 @@ const CATEGORY_ORDER = new Map([
   ["decoder", 2],
 ]);
 
+/** @param {DecoderExecutor} sandbox */
 function applySandboxCandidates(candidates, sandbox, stats) {
   const cache = new Map();
   const ordered = [...candidates].sort(
