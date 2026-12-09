@@ -2,9 +2,28 @@ import * as t from "@babel/types";
 
 import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { refuse } from "../../model/stats.js";
+import { recordDecision, refuse } from "../../model/stats.js";
 import { evaluateConstant } from "../expression/evaluator.js";
 import { isProgramCompletionPosition } from "./completion-value.js";
+
+const PASS = "deadBranches";
+const KIND = "fold-branch";
+const NODE_TYPE = "IfStatement";
+const ACCEPT_CHECK = "constant-test";
+
+/**
+ * 裁决约定（C1 统一）：`check` 是守卫族，`code` 是具体拒绝码。
+ * - accept：`constant-test`；
+ * - 动态作用域：`dynamic-scope` + `direct-eval` / `with-statement`；
+ * - 完成值：`completion-value` + `completion-value`；
+ * - 提升 / 声明位置：`hoisting` + `declaration-branch` /
+ *   `hoisted-binding-in-branch`；
+ * - directive：`directive-prologue` + `directive-branch`。
+ */
+const GUARD_DYNAMIC_SCOPE = "dynamic-scope";
+const GUARD_COMPLETION_VALUE = "completion-value";
+const GUARD_HOISTING = "hoisting";
+const GUARD_DIRECTIVE_PROLOGUE = "directive-prologue";
 
 /**
  * 折叠常量条件分支：`if (false) { ... }` / `if (true) { ... }`。
@@ -30,11 +49,26 @@ export function runDeadBranches(
 ) {
   if (dynamic) {
     refuse(stats, dynamic, "meta", "动态作用域使分支折叠不可靠");
+    // 整 pass 拒绝没有具体 IfStatement 可锚定，用 Program 作为稳定的
+    // 合成 anchor，让裁决日志说明“为什么整个 pass 没有做任何事”。
+    recordDecision(stats, {
+      pass: PASS,
+      kind: KIND,
+      nodeType: "Program",
+      start: null,
+      end: null,
+      path: "Program",
+      ordinal: 0,
+      verdict: "reject",
+      check: GUARD_DYNAMIC_SCOPE,
+      code: dynamic,
+    });
 
     return;
   }
 
   const targets = [];
+  let ordinal = 0;
 
   programPath.traverse({
     IfStatement(path) {
@@ -44,6 +78,7 @@ export function runDeadBranches(
         return;
       }
 
+      const decisionOrdinal = ordinal++;
       const truthy = Boolean(test.value);
       const keptPath = path.get(truthy ? "consequent" : "alternate");
       const removedPath = path.get(truthy ? "alternate" : "consequent");
@@ -59,6 +94,13 @@ export function runDeadBranches(
           "control",
           "分支折叠会改变脚本完成值"
         );
+        recordReject(
+          stats,
+          path,
+          decisionOrdinal,
+          GUARD_COMPLETION_VALUE,
+          "completion-value"
+        );
 
         return;
       }
@@ -68,6 +110,13 @@ export function runDeadBranches(
         (t.isFunctionDeclaration(kept) || t.isClassDeclaration(kept))
       ) {
         refuse(stats, "declaration-branch", "control", "被选中分支是声明语句");
+        recordReject(
+          stats,
+          path,
+          decisionOrdinal,
+          GUARD_HOISTING,
+          "declaration-branch"
+        );
 
         return;
       }
@@ -78,6 +127,13 @@ export function runDeadBranches(
           "directive-branch",
           "control",
           "被选中分支会被提升为 directive"
+        );
+        recordReject(
+          stats,
+          path,
+          decisionOrdinal,
+          GUARD_DIRECTIVE_PROLOGUE,
+          "directive-branch"
         );
 
         return;
@@ -90,11 +146,24 @@ export function runDeadBranches(
           "bind",
           "被删除分支包含 var / function 提升绑定"
         );
+        recordReject(
+          stats,
+          path,
+          decisionOrdinal,
+          GUARD_HOISTING,
+          "hoisted-binding-in-branch"
+        );
 
         return;
       }
 
-      targets.push({ path, kept });
+      targets.push({
+        path,
+        kept,
+        ordinal: decisionOrdinal,
+        start: path.node.start ?? null,
+        end: path.node.end ?? null,
+      });
     },
   });
 
@@ -102,6 +171,17 @@ export function runDeadBranches(
     if (!isAlive(target.path)) {
       continue;
     }
+
+    recordDecision(stats, {
+      pass: PASS,
+      kind: KIND,
+      nodeType: NODE_TYPE,
+      ...anchorFor(target.start, target.end, target.ordinal),
+      ordinal: target.ordinal,
+      verdict: "accept",
+      check: ACCEPT_CHECK,
+      code: null,
+    });
 
     const replacement = target.kept
       ? t.isBlockStatement(target.kept)
@@ -112,6 +192,32 @@ export function runDeadBranches(
     target.path.replaceWith(replacement);
     stats.deadBranchFold++;
   }
+}
+
+/**
+ * 记录一条拒绝裁决，锚点仍是原始 IfStatement 的 span，保证与 accept
+ * 使用同一种稳定身份；缺少 span 时退回到确定性的遍历序号路径。
+ * `check` 是守卫族，`code` 是既有 refusal ledger 的具体拒绝码。
+ */
+function recordReject(stats, path, ordinal, check, code) {
+  recordDecision(stats, {
+    pass: PASS,
+    kind: KIND,
+    nodeType: NODE_TYPE,
+    ...anchorFor(path.node.start ?? null, path.node.end ?? null, ordinal),
+    ordinal,
+    verdict: "reject",
+    check,
+    code,
+  });
+}
+
+function anchorFor(start, end, ordinal) {
+  if (Number.isFinite(start) && Number.isFinite(end)) {
+    return { start, end };
+  }
+
+  return { start: null, end: null, path: `IfStatement[${ordinal}]` };
 }
 
 /**
