@@ -17,6 +17,7 @@ import {
   inlineIifeExpression,
   isPrimitiveLiteral,
 } from "./iife-reduction.js";
+import { recordDecision } from "./model/decision.js";
 import {
   collectUnobservableEffectStarts,
   rangeContainsUnobservableWrite,
@@ -39,6 +40,18 @@ const DEFAULT_REDUCTION = Object.freeze({
  * 指纹的观测范围内（`observable.state` 记录全局自有字符串 / 符号键、受监控的
  * 环境描述符、存储、位置与定时器）。删除或改写范围覆盖这类写入的候选即使
  * 重放等价也不得接受：运行时一致不构成隐藏通道的证明。
+ *
+ * Phase 2/3 审计补充：
+ * - `hoist-iife-initializer` / `hoist-iife-assignment` / `unwrap-iife` /
+ *   `unwrap-iife-return` 会把 IIFE body 搬到外层作用域；虽然 body 语句被保留，
+ *   但候选范围覆盖隐藏写入时仍按 fail-closed 拒绝（保守，不尝试证明搬移
+ *   是否改变隐藏写入的触发时机）。
+ * - `strip-initializer` 只删除 primitive literal 初始化器，不可能包含隐藏
+ *   写入，因此不加入集合。
+ * - `inline-simple-functions` 是整程序候选（span 为 null）；它只内联单 return
+ *   纯表达式体 + 常量 / 纯实参，隐藏写入既无法通过函数体纯度守卫，也无法
+ *   通过实参纯度守卫，因此不会删除 / 改写隐藏写入。该理由由
+ *   `tests/restore/reduction.test.js` 的 targeted test 覆盖。
  */
 const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
   "inline-iife-expression",
@@ -47,7 +60,105 @@ const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
   "stub-function-body",
   "stub-initializer",
   "unwrap-if-assignment",
+  "hoist-iife-initializer",
+  "hoist-iife-assignment",
+  "unwrap-iife",
+  "unwrap-iife-return",
 ]);
+
+/** 裁决日志里标识本 pass 的稳定名字。 */
+const REDUCTION_PASS = "verifiedReduction";
+
+/**
+ * 为一次候选尝试记录一条 A0 裁决。
+ *
+ * 只有调用方显式传入 `options.decisions` 时才写入；日志是纯数据，
+ * 不参与接受判断，因此不影响候选、预算、状态或返回码。
+ *
+ * @param {ReturnType<typeof import("./model/decision.js").createDecisionLog> | null} decisions
+ * @param {object} candidate
+ * @param {{
+ *   verdict: "accept" | "reject" | "defer",
+ *   check: string,
+ *   code?: string | null,
+ *   kind?: string,
+ *   evidenceHash?: string,
+ * }} outcome
+ */
+function recordReductionDecision(decisions, candidate, outcome) {
+  if (!decisions) {
+    return;
+  }
+
+  recordDecision(decisions, {
+    ...reductionAnchor(candidate, outcome.kind ?? candidate.kind),
+    verdict: outcome.verdict,
+    check: outcome.check,
+    code: outcome.code ?? null,
+    ...(outcome.evidenceHash === undefined
+      ? {}
+      : { evidenceHash: normalizeEvidenceHash(outcome.evidenceHash) }),
+  });
+}
+
+/**
+ * 裁决的 `evidenceHash` 统一为 `sha256:<hex>`；`verifyEquivalence()` 的
+ * `evidenceHash` 是裸 hex，直接透传会与 fuzz / scalar 裁决的格式不一致。
+ * 只规范化裁决字段，不改变 `audit.equivalence.evidenceHash` 的既有格式。
+ */
+function normalizeEvidenceHash(value) {
+  if (typeof value !== "string" || value.length === 0) {
+    return value;
+  }
+
+  return value.startsWith("sha256:") ? value : `sha256:${value}`;
+}
+
+/**
+ * 候选的稳定 anchor：kind + span + ordinal，绝不写入 AST。
+ *
+ * `collectCandidates()` 以 `kind:nodeType:start:end` 去重，因此同一轮里
+ * span 已能唯一区分候选；ordinal 固定为 0 只是满足契约的整数要求，
+ * 不引入跨轮次波动的排序位置。缺少 span 时退化为稳定 path。
+ *
+ * `kind` 可被调用方覆盖：no-change 的 defer 使用独立 kind，避免其 anchor
+ * 与同一候选后续的 accept/reject 相同而被 A0 的 accept < defer < reject
+ * 优先级收敛掉。
+ */
+function reductionAnchor(candidate, kind = candidate.kind) {
+  const start =
+    Number.isInteger(candidate.start) && candidate.start >= 0
+      ? candidate.start
+      : null;
+  const end =
+    Number.isInteger(candidate.end) &&
+    candidate.end >= 0 &&
+    start !== null &&
+    candidate.end >= start
+      ? candidate.end
+      : null;
+
+  if (start !== null && end !== null) {
+    return {
+      pass: REDUCTION_PASS,
+      kind,
+      nodeType: candidate.nodeType,
+      start,
+      end,
+      ordinal: 0,
+    };
+  }
+
+  return {
+    pass: REDUCTION_PASS,
+    kind,
+    nodeType: candidate.nodeType,
+    start: null,
+    end: null,
+    ordinal: 0,
+    path: candidate.path ?? `${kind}:${candidate.label ?? "candidate"}`,
+  };
+}
 
 /**
  * 验证驱动的激进重建（verified reduction）。
@@ -84,6 +195,7 @@ export async function reduceVerified(code, options = {}) {
   }
 
   const original = options.original ?? code;
+  const decisions = options.decisions ?? null;
   const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
   const dynamicReason =
     dynamicScopeReason(code, options) ??
@@ -139,6 +251,11 @@ export async function reduceVerified(code, options = {}) {
       try {
         next = applyCandidate(current, candidate, options);
       } catch (error) {
+        recordReductionDecision(decisions, candidate, {
+          verdict: "reject",
+          check: "apply",
+          code: "error",
+        });
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "error",
@@ -148,6 +265,15 @@ export async function reduceVerified(code, options = {}) {
       }
 
       if (!next || next === current || sameProgram(current, next, options)) {
+        // 变换没有产生新程序：没有发生等价判定，记 defer 而不是伪造
+        // reject/error。使用独立 kind，防止该 anchor 与同一候选后续的
+        // accept/reject 冲突后被 A0 的优先级吞掉。
+        recordReductionDecision(decisions, candidate, {
+          verdict: "defer",
+          check: "apply",
+          code: null,
+          kind: "no-change",
+        });
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "no-change",
@@ -164,6 +290,11 @@ export async function reduceVerified(code, options = {}) {
           verificationOptions(original, next, options)
         );
       } catch (error) {
+        recordReductionDecision(decisions, candidate, {
+          verdict: "reject",
+          check: "equivalence",
+          code: "error",
+        });
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "error",
@@ -173,6 +304,12 @@ export async function reduceVerified(code, options = {}) {
       }
 
       if (equivalence.status !== "equivalent") {
+        recordReductionDecision(decisions, candidate, {
+          verdict: "reject",
+          check: "equivalence",
+          code: equivalence.status,
+          evidenceHash: equivalence.evidenceHash,
+        });
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "rejected",
@@ -196,6 +333,12 @@ export async function reduceVerified(code, options = {}) {
         stats.unresolvedHiddenEdge = true;
       }
 
+      recordReductionDecision(decisions, candidate, {
+        verdict: "accept",
+        check: "equivalence",
+        code: null,
+        evidenceHash: equivalence.evidenceHash,
+      });
       attempts.push({
         ...summarizeCandidate(candidate),
         status: "accepted",
@@ -285,6 +428,7 @@ function skippedAudit(code, original, settings, reason) {
 /** 收集确定性的删除 / 桩化候选，按预计收益降序、源码位置升序排列。 */
 export function collectCandidates(code, options = {}, stats = null) {
   const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
+  const decisions = options.decisions ?? null;
   const ast = parse(code, parseOptions(options));
   const { starts: unobservableWrites, unresolvedStarts } =
     collectUnobservableEffectStarts(ast);
@@ -298,6 +442,11 @@ export function collectCandidates(code, options = {}, stats = null) {
       rangeContainsUnobservableWrite(unobservableWrites, candidate)
     ) {
       staticRefused += 1;
+      recordReductionDecision(decisions, candidate, {
+        verdict: "reject",
+        check: "observable-write",
+        code: "observable-write",
+      });
 
       return;
     }
@@ -530,8 +679,9 @@ export function collectCandidates(code, options = {}, stats = null) {
     add({
       kind: "inline-simple-functions",
       nodeType: "Program",
-      start: -1,
-      end: -1,
+      start: null,
+      end: null,
+      path: "inline-simple-functions",
       estimate: 500,
       label: "inline",
     });

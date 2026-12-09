@@ -334,6 +334,101 @@ describe("verified reduction unobservable effects", () => {
   });
 });
 
+describe("verified reduction Phase 2/3 IIFE hidden-write guards", () => {
+  const HIDDEN = 'Object.defineProperty(sink, "secret", { value: 1 });';
+
+  it.each([
+    [
+      "hoist-iife-initializer",
+      `var sink = {};
+var value = (function () {
+  ${HIDDEN}
+  return 7;
+})();
+value;`,
+    ],
+    [
+      "hoist-iife-assignment",
+      `var sink = {};
+var x;
+x = (function () {
+  ${HIDDEN}
+  return 7;
+})();
+x;`,
+    ],
+    [
+      "unwrap-iife",
+      `var sink = {};
+(function () {
+  ${HIDDEN}
+})();
+sink;`,
+    ],
+    [
+      "unwrap-iife-return",
+      `var sink = {};
+(function () {
+  ${HIDDEN}
+  return 7;
+})();
+sink;`,
+    ],
+  ])(
+    "statically refuses %s when its range covers a hidden write",
+    async (kind, code) => {
+      const result = await reduceVerified(code, { original: code });
+
+      expect(result.changed).toBe(false);
+      expect(result.audit.staticRefused).toBeGreaterThan(0);
+      expect(result.code).toContain("Object.defineProperty(sink");
+      expect(result.audit.attempts).not.toContainEqual(
+        expect.objectContaining({ kind, status: "accepted" })
+      );
+    }
+  );
+
+  it("strips a primitive initializer without touching hidden writes", async () => {
+    const code = `var sink = {};
+var flag = 0;
+flag = 1;
+${HIDDEN}
+console.log(flag);`;
+    const candidates = collectCandidates(code);
+
+    expect(
+      candidates.some((candidate) => candidate.kind === "strip-initializer")
+    ).toBe(true);
+
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.attempts).toContainEqual(
+      expect.objectContaining({ kind: "strip-initializer", status: "accepted" })
+    );
+    expect(result.code).toContain("Object.defineProperty(sink");
+  });
+
+  it("keeps hidden writes when inlining is accepted elsewhere", async () => {
+    const code = `var sink = {};
+function hidden() {
+  ${HIDDEN}
+}
+hidden();
+function add(a, b) { return a + b; }
+console.log(add(1, 2));`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.attempts).toContainEqual(
+      expect.objectContaining({
+        kind: "inline-simple-functions",
+        status: "accepted",
+      })
+    );
+    expect(result.code).toContain("Object.defineProperty(sink");
+    expect(result.code).toContain("console.log(3)");
+  });
+});
+
 describe("verified reduction hidden descriptor state", () => {
   it("refuses to stub a function that defines a non-enumerable property", async () => {
     const code = `
