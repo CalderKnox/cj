@@ -16,6 +16,13 @@
 
 ### 新增（Added）
 
+#### CJIR v2 V2-3：op 级 CFG 与条件数据流（2026-12-09）
+
+- 新增 `src/insights/ir-cfg.js`：从 Region 结构派生 op 级程序点（`n<id>`）与 `next` / `true` / `false` / `back` / `case` 边；`BlockStatement`、变量声明符、对象属性等定义时 Region 会被穿透，函数与类体不进入。
+- 新增 `src/insights/ir-dataflow.js`：工作列表、按 op 的转移表、条件常量剪枝、状态汇合与预算。不同常量汇合直接退化为 `unknown`，避免循环里的区间无限增长；预算耗尽返回 `converged: false`。
+- 行为覆盖：`if (true)` 只走可行分支并证明 `x = 2`；两分支同值汇合为常量、异值退化为未知；同语句先写后读保持未知；循环收敛后为未知；遮蔽绑定按 binding key 隔离；`with` / 直接 `eval` 下读取一律未知。
+- 新增 `tests/analysis/ir-dataflow.test.js`（8 个用例）；本体新增 2 个 `cj:AnalysisInfrastructure` 个体（INV-8 / INV-9 由 31 调整为 33）；`loc-budget.test.js` 基线按实测 +832 调整为 28,812。
+
 #### CJIR v2 V2-2：全部核心节点覆盖（2026-12-09）
 
 - op 表扩展到全部 86 个非辅助核心类型：数组与空位（`jsir.none`）、解构模式、函数 / 箭头函数 / 生成器、类与静态块、`if` / 循环 / `switch` / `try`、对象字面量与方法、导入导出与模块说明符、`await` / `yield`。
