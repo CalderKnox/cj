@@ -1,8 +1,8 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **78** 次推送，`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79** 次推送为引擎去特征批次，内容见 [Unreleased]，尚未进入下表）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **97** 次推送（`ed7ed08`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–97** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2 与 CLI 批次，详见 [Unreleased] 与表中各行；第 **98** 次推送为本批原子提交，内容见 [Unreleased]，尚未进入下表）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；两个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
 ## [Unreleased]
 
@@ -501,10 +501,29 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 截至第 **78** 次推送/远端快进同步节点（按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
+以下记录 `origin/main` 截至第 **97** 次推送/远端快进同步节点（至 `ed7ed08`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 97 | 2026-12-09 23:49:31 | `ed7ed08` | `5be4f16..ed7ed08`（3） | CLI 选项注册表单一事实源、`docs/cli.md` 与文档所有权拆分 |
+| 96 | 2026-12-09 17:12:27 | `5be4f16` | `837a91a..5be4f16`（1） | CJIR v2 `analyzeProgram` 冷启动成本 lane |
+| 95 | 2026-12-09 17:04:20 | `837a91a` | `79923c2..837a91a`（3） | CJIR v2 V2-4/V2-5：op 事实、投影与 IR v2 收敛 |
+| 94 | 2026-12-09 16:53:06 | `79923c2` | `3ef638e..79923c2`（1） | CJIR v2 数据流的 `cfg.js` 可达性差分 |
+| 93 | 2026-12-09 16:49:02 | `3ef638e` | `5d863ce..3ef638e`（3） | CJIR v2 V2-3：op 级 CFG 与条件数据流（该次 CI 失败，随后恢复） |
+| 92 | 2026-12-09 16:41:46 | `5d863ce` | `987cfee..5d863ce`（4） | CJIR v2 V2-1/V2-2 核心 IR 与全节点覆盖；原子提交门禁迁至 `SessionEnd` |
+| 91 | 2026-12-09 15:38:36 | `987cfee` | `a638d5e..987cfee`（3） | CJIR v2 设计、规格与开发计划 |
+| 90 | 2026-12-09 15:03:30 | `a638d5e` | `8b02d41..a638d5e`（1） | 注册原子提交目标为 Stop hook |
+| 89 | 2026-12-09 14:52:36 | `8b02d41` | `4626cd1..8b02d41`（2） | 沙箱动态常量求值与只读全局 / 别名常量修复 |
+| 88 | 2026-12-09 12:13:29 | `4626cd1` | `9f15048..4626cd1`（2） | 合并 PR #32：CodeQL 告警自动修复（sanitization） |
+| 87 | 2026-12-09 11:50:04 | `9f15048` | `d6fb52e..9f15048`（6） | 代理上下文与本体证据收敛：消融工具、导入边界与证据路径 |
+| 86 | 2026-12-09 11:39:13 | `d6fb52e` | `98ebc0f..d6fb52e`（2） | Dependabot：linting 组与 z3 5.5.0；fetch --prune 快进 |
+| 85 | 2026-12-08 16:15:29 | `98ebc0f` | `9e5489d..98ebc0f`（8） | 混合分析优化：支配者、完整性、标量传播、fuzz 裁决与优化 lane |
+| 84 | 2026-12-08 11:32:46 | `9e5489d` | `bf22ee6..9e5489d`（4） | 代理上下文审计、分析边界与指引链接校验；合并 PR #29；fetch 快进 |
+| 83 | 2026-12-08 11:04:29 | `bf22ee6` | `eaff6ef..bf22ee6`（4） | Dependabot：attest-build-provenance / download-artifact / checkout / setup-node；fetch 快进 |
+| 82 | 2026-12-08 10:39:01 | `eaff6ef` | `daa82f1..eaff6ef`（5） | Dependabot：dependency-review-action / eslint-plugin-jsdoc / z3 / upload-artifact / codeql-action；fetch 快进 |
+| 81 | 2026-12-08 00:48:11 | `daa82f1` | `04b48d8..daa82f1`（6） | 可验证性与冗余收敛：确定性预算、固定点收敛与文档同步 |
+| 80 | 2026-12-07 20:34:48 | `04b48d8` | `14dda62..04b48d8`（33） | 2026-12-07 工程审计：打包 / 运行时契约、fail-closed、CI 固定与 release 拆分 |
+| 79 | 2026-12-07 15:49:27 | `14dda62` | `e0f7c24..14dda62`（1） | 记录引擎去特征与平台补环境批次的 CHANGELOG |
 | 78 | 2026-12-07 15:43:13 | `e0f7c24` | `2e2ac4f..e0f7c24`（17） | 引擎去特征 / 平台补环境：Intl + 时区 Date、DOM 层级 + Canvas、navigator profile、crypto SHA-256、performance/screen、stealth；环境版本 1→2、探针 54→64 |
 | 74 | 2026-12-06 15:32:49 | `5a2945a` | `d3173d3..5a2945a`（3） | restore 集成：analysis facades、restore wiring、CHANGELOG V&V |
 | 73 | 2026-12-06 14:43:24 | `d3173d3` | `d758cf1..d3173d3`（6） | 洞察引擎：rename、CPG、analysis kernels、orchestrator / CLI / MLIR、CHANGELOG |
