@@ -1,3 +1,5 @@
+import { hashJson } from "../../engine/hash.js";
+
 /**
  * 可信差分反例的最终裁决辅助。
  *
@@ -52,5 +54,47 @@ export function fuzzRejection(fuzz) {
     counterexamples: counterexamples.length,
     input: first.input ?? null,
     firstDifference: first.firstDifference ?? null,
+  };
+}
+
+/**
+ * 把可信 fuzz 反例收敛成一条精细化裁决；没有可信反例时返回 `null`。
+ *
+ * 裁决是纯数据：`evidenceHash` 绑定**首个反例摘要**（输入与首个差异），
+ * 因此同一反例在任意进程 / 时序下得到同一哈希。反例的真实否决仍由
+ * `fuzzRejection()` 驱动，`decideStatus()` 不受这里影响。
+ *
+ * @param {object | null | undefined} fuzz
+ * @returns {object | null} A0 decision（recordDecision 可直接接收）
+ */
+export function fuzzDecision(fuzz) {
+  const counterexamples = trustedCounterexamples(fuzz);
+
+  if (counterexamples.length === 0) {
+    return null;
+  }
+
+  const [first] = counterexamples;
+  const summary = {
+    input: first.input ?? null,
+    firstDifference: first.firstDifference ?? null,
+  };
+
+  return {
+    pass: "restore",
+    kind: "fuzz",
+    nodeType: "Program",
+    start: null,
+    end: null,
+    path: "fuzz.differential.counterexamples[0]",
+    ordinal: 0,
+    verdict: "reject",
+    check: "fuzz-differential",
+    code: "behavior-mismatch",
+    evidenceHash: `sha256:${hashJson(summary)}`,
+    evidence: {
+      counterexamples: counterexamples.length,
+      ...summary,
+    },
   };
 }

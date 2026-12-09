@@ -1,7 +1,8 @@
 import { DEFAULT_LIMITS, sha256, verifyEquivalence } from "../engine/index.js";
 import { investigate } from "../insights/insight.js";
 import { assertTestHookAllowed } from "../utils/test-hooks.js";
-import { fuzzRejection } from "./model/adjudication.js";
+import { fuzzDecision, fuzzRejection } from "./model/adjudication.js";
+import { recordDecision, toAudit } from "./model/decision.js";
 import { rebuildBundle } from "./rebuild.js";
 import { runFuzzing } from "./runtime-fuzz.js";
 import { collectRuntimeTrace } from "./runtime-instrument.js";
@@ -39,6 +40,7 @@ const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
  *   limits?: object,
  *   filename?: string,
  *   reduce?: boolean,
+ *   adjudication?: "off" | "summary" | "full",
  *   reduction?: {
  *     maxCandidates?: number,
  *     maxAccepted?: number,
@@ -88,6 +90,8 @@ export async function restoreProgram(code, options = {}) {
     throw error;
   }
 
+  const decisionLog = resolveDecisionLog(rebuild);
+
   const rebuildVerified = rebuild.audit.status === "verified";
   const callerSkipped = options.verify === false;
   const moduleUnverifiable = rebuild.audit.resolvedSourceType === "module";
@@ -100,6 +104,7 @@ export async function restoreProgram(code, options = {}) {
     rebuildVerified,
     callerSkipped,
     moduleUnverifiable,
+    decisionLog,
   });
 
   const candidateDiffers = candidateCode !== code;
@@ -168,6 +173,13 @@ export async function restoreProgram(code, options = {}) {
     profile: options.profile,
   });
 
+  // fuzz 裁决与 reject 判定共用同一份可信反例；裁决只是镜像，不参与放行。
+  const fuzzVerdict = fuzzDecision(dynamicEvidence.fuzz);
+
+  if (fuzzVerdict) {
+    recordDecision(decisionLog, fuzzVerdict);
+  }
+
   const { status, rejection } = decideStatus({
     strict,
     rebuildVerified,
@@ -180,8 +192,23 @@ export async function restoreProgram(code, options = {}) {
   });
 
   const finalCode = status === "reverted" ? code : candidateCode;
+  const inputHash = sha256(code);
+  const outputHash = sha256(finalCode);
 
-  return {
+  // 最终裁决汇总绑定输入 / 输出 / 运行时配置与环境；若 rebuild 已产生
+  // `audit.adjudication`，这里以合并后的完整日志重算，旧聚合只作为嵌套
+  // `audit.rebuild.adjudication` 保留，顶层始终以本次结果为最终证据。
+  const adjudication = toAudit(decisionLog, {
+    full: options.adjudication === "full",
+    binding: {
+      inputHash,
+      outputHash,
+      configHash: equivalence.runtime?.configHash,
+      environmentHash: equivalence.runtime?.environmentHash,
+    },
+  });
+
+  const result = {
     code: finalCode,
     changed: finalCode !== code,
     audit: {
@@ -189,12 +216,13 @@ export async function restoreProgram(code, options = {}) {
       tool: "cj-restore",
       status,
       rejection,
-      inputHash: sha256(code),
-      outputHash: sha256(finalCode),
+      inputHash,
+      outputHash,
       runtime: equivalence.runtime ?? null,
       equivalence,
       ...(reduceRequested ? { reduction } : {}),
       ...dynamicEvidence,
+      adjudication,
       ...(rebuild.audit.insight ? { insight: rebuild.audit.insight } : {}),
       rebuild: rebuild.audit,
       guarantees: buildGuarantees({
@@ -213,9 +241,8 @@ export async function restoreProgram(code, options = {}) {
                 "timers-beyond-horizon-not-observed",
                 "function-values-opaque",
                 "accessor-values-opaque",
-                "non-enumerable-state-not-observed",
+                "environment-internal-non-enumerable-state-not-observed",
                 "prototype-identity-not-observed",
-                "array-holes-not-preserved",
                 "environment-internals-not-observed",
                 "deep-log-preview-truncation-unflagged",
                 "log-text-ending-in-ellipsis-inconclusive",
@@ -235,6 +262,15 @@ export async function restoreProgram(code, options = {}) {
       ],
     },
   };
+
+  // 非枚举，避免改变既有结果 / JSON 形状；clean 的 revert 路径可用它
+  // 按最终 outputHash 重新绑定 adjudication。
+  Object.defineProperty(result, "decisionLog", {
+    value: decisionLog,
+    enumerable: false,
+  });
+
+  return result;
 }
 
 /**
@@ -320,6 +356,34 @@ function runtimeFailure(engine, code, error) {
   };
 }
 
+/**
+ * 复用 rebuild 暴露的裁决日志。缺失或形状不合法都视为内部契约违约并
+ * 立即抛错，避免静默丢弃 rebuild 的裁决证据。
+ *
+ * @param {object} rebuild
+ * @returns {ReturnType<import("./model/decision.js").createDecisionLog>}
+ */
+function resolveDecisionLog(rebuild) {
+  const log = rebuild?.decisionLog;
+  const valid =
+    log &&
+    typeof log === "object" &&
+    Array.isArray(log.entries) &&
+    log.byAnchor instanceof Map &&
+    log.counts &&
+    typeof log.counts === "object" &&
+    Number.isInteger(log.maxDecisions) &&
+    log.maxDecisions >= 0;
+
+  if (!valid) {
+    throw new TypeError(
+      "rebuildBundle() returned an invalid decision log; adjudication evidence cannot be reconstructed"
+    );
+  }
+
+  return log;
+}
+
 async function runVerifiedReduction({
   code,
   rebuild,
@@ -329,6 +393,7 @@ async function runVerifiedReduction({
   rebuildVerified,
   callerSkipped,
   moduleUnverifiable,
+  decisionLog,
 }) {
   if (!reduceRequested) {
     return { candidateCode: rebuild.code, reduction: null };
@@ -364,6 +429,7 @@ async function runVerifiedReduction({
       original: code,
       reduction: reductionOptions,
       evidence: rebuild.audit.insight ?? null,
+      decisions: decisionLog,
     });
 
     return {

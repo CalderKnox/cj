@@ -2,6 +2,7 @@ import { verifyEquivalence } from "../engine/equivalence.js";
 import { sha256 } from "../engine/hash.js";
 import { deobfuscateAsyncWithEvidence } from "../utils/deobfuscate.js";
 import { lintCleanOutput, summarizeLint } from "../utils/output-lint.js";
+import { toAudit } from "./model/decision.js";
 import { restoreProgram } from "./restore.js";
 
 /** 底线：封闭运行时验证至少要重放两次才能声明稳定性。 */
@@ -111,6 +112,10 @@ async function cleanWithoutSandbox(code, options) {
         status: "reverted",
         rejection,
         outputHash: result.audit.inputHash,
+        adjudication: rebindAdjudication(result, {
+          inputHash: result.audit.inputHash,
+          outputHash: result.audit.inputHash,
+        }),
         guarantees: [],
         mode: "clean",
         clean,
@@ -331,7 +336,8 @@ async function cleanSandboxBundle(code, options) {
         cause: result.audit.rejection ?? null,
       },
       prepare,
-      { restoreEquivalence: result.audit.equivalence }
+      { restoreEquivalence: result.audit.equivalence },
+      result
     );
   }
 
@@ -350,7 +356,8 @@ async function cleanSandboxBundle(code, options) {
         message: "module source cannot be executed for equivalence",
       },
       prepare,
-      { restoreEquivalence: result.audit.equivalence }
+      { restoreEquivalence: result.audit.equivalence },
+      result
     );
   }
 
@@ -374,7 +381,9 @@ async function cleanSandboxBundle(code, options) {
           stage: "equivalence",
           message: error?.message ?? String(error),
         },
-        prepare
+        prepare,
+        {},
+        result
       );
     }
 
@@ -389,7 +398,9 @@ async function cleanSandboxBundle(code, options) {
           message: `original vs final equivalence is ${finalEquivalence.status}`,
           equivalenceStatus: finalEquivalence.status,
         },
-        prepare
+        prepare,
+        {},
+        result
       );
     }
   }
@@ -412,7 +423,9 @@ async function cleanSandboxBundle(code, options) {
             check: "lint",
             message: `output has ${lint.introduced.length} introduced lint diagnostic(s)`,
           },
-      prepare
+      prepare,
+      {},
+      result
     );
   }
 
@@ -452,22 +465,68 @@ function adaptiveLimits(original, candidate, options) {
   };
 }
 
+/**
+ * clean 的 revert / lint 失败路径会丢弃候选输出，因此顶层 adjudication 的
+ * `outputHash` 必须按最终（原始输入）输出重算。裁决日志来自 restore 结果的
+ * 非枚举 `decisionLog`；若日志缺失则保留原 adjudication，事件计数仍可审计，
+ * 但 binding 与最终输出不一致（降级情况，不应出现在正常路径）。
+ */
+function rebindAdjudication(result, { inputHash, outputHash }) {
+  const adjudication = result?.audit?.adjudication;
+  const log = result?.decisionLog;
+
+  if (!adjudication || !log) {
+    return adjudication;
+  }
+
+  return toAudit(log, {
+    full: Object.hasOwn(adjudication, "decisions"),
+    binding: {
+      inputHash,
+      outputHash,
+      configHash: result.audit.runtime?.configHash,
+      environmentHash: result.audit.runtime?.environmentHash,
+    },
+  });
+}
+
 /** 回退到原始输入，并保留已获得的审计证据。 */
-function revertClean(original, clean, rejection, prepare = null, extra = {}) {
+function revertClean(
+  original,
+  clean,
+  rejection,
+  prepare = null,
+  extra = {},
+  restoreResult = null
+) {
+  const inputHash = sha256(original);
+  const audit = {
+    ...extra,
+    ...(prepare ? { prepare } : {}),
+    status: "reverted",
+    rejection,
+    inputHash,
+    outputHash: inputHash,
+    guarantees: [],
+    mode: "clean",
+    clean,
+  };
+
+  if (restoreResult) {
+    const adjudication = rebindAdjudication(restoreResult, {
+      inputHash,
+      outputHash: inputHash,
+    });
+
+    if (adjudication) {
+      audit.adjudication = adjudication;
+    }
+  }
+
   return {
     code: original,
     changed: false,
-    audit: {
-      ...extra,
-      ...(prepare ? { prepare } : {}),
-      status: "reverted",
-      rejection,
-      inputHash: sha256(original),
-      outputHash: sha256(original),
-      guarantees: [],
-      mode: "clean",
-      clean,
-    },
+    audit,
   };
 }
 

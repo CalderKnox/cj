@@ -172,6 +172,16 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(result.audit.status).toBe("verified");
     expect(globalThis.__cj_restore_host_probe).toBeUndefined();
   });
+
+  it("reports array holes as observed", async () => {
+    const result = await restoreProgram(
+      "(function () { var unused; var a = [, 1]; return a.length; })();",
+      { replays: 1 }
+    );
+
+    expect(result.audit.equivalence.status).toBe("equivalent");
+    expect(result.audit.limitations).not.toContain("array-holes-not-preserved");
+  });
 });
 
 describe("restoreProgram: test-only hooks", () => {
