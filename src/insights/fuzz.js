@@ -7,6 +7,7 @@
  * `trace.js` / `dynamic.js` 与静态结论交叉验证。
  */
 
+import { boundaryValues } from "../shared/boundary-values.js";
 import { createProbePlan } from "./probe-plan.js";
 
 const DEFAULT_MAX_CASES = 64;
@@ -126,7 +127,7 @@ function mutateSeed(seed) {
   const mutations = [base];
 
   for (const [index, value] of base.args.entries()) {
-    for (const replacement of boundariesOf(value)) {
+    for (const replacement of boundaryValues(value)) {
       const args = [...base.args];
       args[index] = replacement;
       mutations.push({
@@ -138,7 +139,7 @@ function mutateSeed(seed) {
   }
 
   for (const name of Object.keys(base.globals).sort()) {
-    for (const replacement of boundariesOf(base.globals[name])) {
+    for (const replacement of boundaryValues(base.globals[name])) {
       mutations.push({
         args: [...base.args],
         globals: { ...base.globals, [name]: replacement },
@@ -148,34 +149,6 @@ function mutateSeed(seed) {
   }
 
   return mutations;
-}
-
-/**
- * @param {unknown} value
- * @returns {unknown[]}
- */
-function boundariesOf(value) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return [...new Set([0, 1, -1, value - 1, value + 1])].filter(
-      (candidate) => candidate !== value
-    );
-  }
-
-  if (typeof value === "boolean") {
-    return [!value];
-  }
-
-  if (typeof value === "string") {
-    return [...new Set(["", "a", `${value}a`])].filter(
-      (candidate) => candidate !== value
-    );
-  }
-
-  if (value === null || value === undefined) {
-    return value === null ? [0, ""] : [null];
-  }
-
-  return [];
 }
 
 /**

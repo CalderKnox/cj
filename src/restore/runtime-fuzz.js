@@ -1,5 +1,6 @@
 import { sha256 } from "../engine/hash.js";
 import { sourceHash } from "../insights/dynamic.js";
+import { boundaryValues } from "../shared/boundary-values.js";
 import {
   classifyFailure,
   runInstrumentedProgram,
@@ -548,30 +549,6 @@ function feedbackCase(entry, target, sequence, args, globals, suffix) {
     targetProbe: target.id,
     targetDirection: target.direction,
   };
-}
-
-function boundaryValues(value) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return [...new Set([0, 1, -1, value - 1, value + 1])].filter(
-      (candidate) => candidate !== value
-    );
-  }
-
-  if (typeof value === "boolean") {
-    return [!value];
-  }
-
-  if (typeof value === "string") {
-    return [...new Set(["", "a", `${value}a`])].filter(
-      (candidate) => candidate !== value
-    );
-  }
-
-  if (value === null || value === undefined) {
-    return value === null ? [0, ""] : [null];
-  }
-
-  return [];
 }
 
 function caseKey(entry) {
