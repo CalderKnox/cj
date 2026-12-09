@@ -10,7 +10,7 @@
 
 > 文档分工：本文件是**用户手册**，拥有产品能力、快速上手、开发命令、目录结构、各 pass 的安全边界与已知限制；
 > 按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。
-> 代理 / 开发者工作流、架构分层、不变量与 V&V 操作说明见 [AGENTS.md](https://github.com/CalderKnox/cj/blob/main/AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](https://github.com/CalderKnox/cj/blob/main/ontology/README.md)。
+> 架构与开发工作流见[架构与工程实践](#架构与工程实践)，仓库变更约定见 [AGENTS.md](AGENTS.md)，机器可校验的语义模型见 [ontology/README.md](ontology/README.md)。
 
 ## 使用
 
@@ -937,6 +937,29 @@ pnpm vitest run tests/engine
 
 设计与威胁模型见 [src/engine/README.md](src/engine/README.md)，
 证明义务与不可证明边界见 [docs/engine-verification.md](https://github.com/CalderKnox/cj/blob/main/docs/engine-verification.md)。
+
+## 架构与工程实践
+
+cj 是一个以保留程序行为为目标的源码到源码编译器。它把候选生成、候选验收和项目验收分开。审查任何改写时，先确认候选由谁生成、它依赖哪些假设，以及证据不足时调用方会收到什么。
+
+| 原则与模式 | 代码中的落点 |
+| --- | --- |
+| 关注点分离 · 门面与适配器 | [库入口](src/index.js) 汇总公共 API；[CLI](src/cli.js) 负责 IO 和模式分派，[选项注册表](src/cli/options.js) 统一解析、校验与帮助，[适配器](src/cli/adapters.js) 将 CLI 模型映射为库参数。 |
+| 编译器流水线 · 守卫式重写 | [Babel pass](src/restore/transformer/) 用 AST 形状、绑定和效果证据判定某处能否改写；[共享固定点驱动](src/shared/fixpoint.js) 负责检测收敛、振荡与轮次耗尽，[rebuild](src/restore/rebuild.js) 负责结构契约和候选验收。 |
+| 职责隔离 · 分析与变换 | [分析门面](src/insights/index.js) 提供只读报告，可消费外部运行时观测；[还原编排](src/restore/restore.js) 负责可选的动态采集，并把证据交给对应的裁决逻辑。 |
+| 最小权限 · 隔离与有界观测 | [引擎门面](src/engine/index.js) 封装执行、资源限制、序列化与观测；[等价检查](src/engine/equivalence.js) 在封闭环境下比较重放。结论的适用范围由[运行时证明义务](docs/engine-verification.md)界定。 |
+| 默认拒绝 · 分阶段验收 | `rebuildBundle` 执行静态重建；严格 `restoreProgram` 对变更候选要求封闭运行时证据；`cleanBundle` 强制严格验证，并对通过验证的结果执行输出 lint。候选被拒绝时返回原始源码，审计记录拒绝原因。 |
+
+### 变更与验证工作流
+
+| 变更面 | 审查方法 | 仓库工具 |
+| --- | --- | --- |
+| 改写或新守卫 | 检查作用域、求值顺序和次数、效果及完成值。用接受与拒绝两类样例检验守卫；用差分测试比较行为，用固定点检查幂等性。 | Babel、`pnpm test:rebuild`、`pnpm test:restore`、`pnpm vv:verify` |
+| API 或分析 | 从公共入口验证选项、结果和审计字段。涉及近似分析时检查“未知”与预算耗尽的表现。 | Vitest、`pnpm test`、[分析契约](docs/program-analysis.md) |
+| 引擎或观测 | 确定受影响的证明义务，并检查重放、确定性和资源截断。 | QuickJS、`pnpm engine:verify`、[运行时证明义务](docs/engine-verification.md) |
+| 分层、语料或质量门禁 | 更新有源码证据的[本体事实](ontology/facts/cj-facts.ttl)。审查指标变化，并在调整基线或阈值时说明原因。 | SHACL、SPARQL、`pnpm vv:detect`、`pnpm vv` |
+
+日常开发先跑相关测试，用 `pnpm check` 检查格式和静态规则，再用 `pnpm vv` 验证完整证据链。[可复用 CI](.github/workflows/reusable-ci.yml) 运行同一套六阶段 V&V 并上传证据。语料、配置和证据绑定规则见 [V&V 规范](docs/verification-validation.md)。
 
 ## 目录结构
 
