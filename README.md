@@ -6,11 +6,11 @@
 
 默认入口是**一站式 clean**：无副作用重建 + quickjs 封闭运行时等价验证
 （至少 2 次重放）+ 输出 lint 门禁；任一失败都回退原始输入。快速、未验证的
-去混淆路径需要显式 `--deobfuscate`。所有变换都带有作用域、Binding、 directive prologue、原型链与完成值（completion value）等安全约束。
+去混淆路径需要显式 `--deobfuscate`（`--sandbox` / `--decode-strings` 会隐含进入该路径）。所有变换都带有作用域、Binding、 directive prologue、原型链与完成值（completion value）等安全约束。
 
-> 文档分工：本文件是**用户手册，也是命令与目录结构的唯一出处**，拥有产品能力、CLI 用法、
-> 开发命令、目录结构、各 pass 的安全边界与已知限制。代理 / 开发者工作流、架构分层、
-> 不变量与 V&V 操作说明见 [AGENTS.md](https://github.com/CalderKnox/cj/blob/main/AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](https://github.com/CalderKnox/cj/blob/main/ontology/README.md)。
+> 文档分工：本文件是**用户手册**，拥有产品能力、快速上手、开发命令、目录结构、各 pass 的安全边界与已知限制；
+> 按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。
+> 代理 / 开发者工作流、架构分层、不变量与 V&V 操作说明见 [AGENTS.md](https://github.com/CalderKnox/cj/blob/main/AGENTS.md)；代码验证过的语义模型见 [ontology/README.md](https://github.com/CalderKnox/cj/blob/main/ontology/README.md)。
 
 ## 使用
 
@@ -67,7 +67,7 @@ node src/cli.js target.js --restore --runtime-trace --fuzz --audit restore.audit
 node src/cli.js --help
 ```
 
-选项与默认值以 `node src/cli.js --help` 为准。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
+选项与默认值以 `node src/cli.js --help` 为准；按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
 运行时观测与洞察字段见 [洞察引擎](#洞察引擎srcinsights)。
 
 作为库使用：
@@ -945,7 +945,8 @@ pnpm vitest run tests/engine
 
 | 路径                                    | 职责                         |
 | --------------------------------------- | ---------------------------- |
-| `src/cli.js` / `src/index.js`           | CLI / 库入口                 |
+| `src/cli.js` / `src/cli/`               | CLI 入口 / 选项表与适配      |
+| `src/index.js`                          | 库入口（barrel）             |
 | [src/insights/](src/insights/README.md) | 只读分析、IR、CPG、洞察      |
 | [src/restore/](src/restore/README.md)   | 重建、还原、清洁、AST passes |
 | [src/engine/](src/engine/README.md)     | 隔离运行、重放、指纹与等价   |
@@ -1003,7 +1004,7 @@ pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 
 提交时，钩子对匹配的暂存文件运行 Ultracite，并将修复加入暂存区。部分暂存文件的未暂存修改会在修复后恢复。如果修复与未暂存修改重叠，钩子会中止提交。可先暂存目标修改，再重试提交。
 
-CLI 模式的完整列表见[使用](#使用)与 `node src/cli.js --help`。
+CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`node src/cli.js --help` 是权威选项清单。
 
 ## 测试
 

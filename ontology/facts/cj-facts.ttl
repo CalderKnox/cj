@@ -75,7 +75,7 @@ cj:cliModule a cj:CliModule ;
     cj:modulePath "src/cli.js" ;
     cj:dependsOn cj:utilsModule , cj:restoreModule , cj:cliOptionsModule ,
         cj:cliAdaptersModule ;
-    cj:documentedIn cj:readmeDoc .
+    cj:documentedIn cj:readmeDoc , cj:cliDoc .
 
 cj:cliOptionsModule a cj:CliModule ;
     rdfs:label "src/cli/options.js"@en ;
@@ -2267,8 +2267,13 @@ cj:fixedPointInvariant a cj:Invariant ;
 
 cj:readmeDoc a cj:Document ;
     rdfs:label "README.md"@en ;
-    rdfs:comment "能力、CLI 选项与 pass 安全边界。"@zh ;
+    rdfs:comment "能力、命令入口、目录结构与 pass 安全边界；CLI 选项详见 cj:cliDoc。"@zh ;
     cj:sourceFile "README.md" .
+
+cj:cliDoc a cj:Document ;
+    rdfs:label "docs/cli.md"@en ;
+    rdfs:comment "CLI 模式推断、按用途分组的选项说明与模式 × 选项兼容矩阵。"@zh ;
+    cj:sourceFile "docs/cli.md" .
 
 cj:agentsDoc a cj:Document ;
     rdfs:label "AGENTS.md"@en ;

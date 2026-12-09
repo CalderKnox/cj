@@ -9,7 +9,7 @@
 - [ ] `src/engine/`（执行、沙箱、闭环境、指纹）
 - [ ] `src/restore/transformer/`（pass、guard、effect）
 - [ ] `src/insights/` / `src/restore/model/`（只读分析层）
-- [ ] `src/cli.js` / `src/index.js` / 公共 API
+- [ ] `src/cli.js` / `src/cli/` / `src/index.js` / 公共 API
 - [ ] rebuild / restore / clean 编排
 - [ ] `tests/` / V&V
 - [ ] `ontology/`（语义事实）
@@ -43,7 +43,7 @@
 
 ## 6. 文档与发布
 
-- [ ] 命令 / 目录结构变化已更新 `README.md`（唯一 owner）。
+- [ ] 命令 / 目录结构变化已更新 `README.md`；CLI 选项 / 模式变化已同步 `docs/cli.md` 与 `--help`。
 - [ ] 架构 / 不变量变化已更新相关门禁、规格或测试；工作流变化已更新 `AGENTS.md`。
 - [ ] 用户可见变化已记入 `CHANGELOG.md` 的 Unreleased。
 - [ ] PR 带有类型标签（`feature` / `bug` / `test` / `documentation` / `dependencies` 等），用于自动发布说明。

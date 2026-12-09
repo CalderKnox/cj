@@ -4,7 +4,7 @@
 
 ## 1. 开始之前
 
-- 先读 [README](../README.md) 了解 CLI、命令与各 pass 的安全边界。
+- 先读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 选项与模式细节见 [`docs/cli.md`](../docs/cli.md)。
 - 改架构、变换、分析层、引擎、rebuild/restore/clean 或 V&V 之前，读 [AGENTS.md](../AGENTS.md) 并查询 [ontology](../ontology/README.md)。
 - 安全问题不要开公开 issue，见 [SECURITY.md](SECURITY.md)。
 - 使用问题先看 [SUPPORT.md](SUPPORT.md) 的文档地图。
@@ -28,7 +28,7 @@
 5. **有意改变输出时**，单独说明并刷新 V&V 基线；不要为了让失败消失而改基线。
 6. **打开 PR 时填写模板**，特别是验证证据、不变量影响与回滚方式。
 
-命令、目录结构和选项不在本文重复，见 [README → 开发命令](../README.md#开发命令)。
+命令与目录结构不在本文重复，见 [README → 开发命令](../README.md#开发命令)；CLI 选项详见 [`docs/cli.md`](../docs/cli.md)。
 
 ## 4. 完成定义
 
@@ -48,7 +48,7 @@ pnpm vv
 - [ ] 变换改动带有 guard 与 effect 证据；结构删除只发生在 effect `none`。
 - [ ] 新增/删除模块、pass、guard、分析层、V&V lane、状态、不变量或公共导出时，已同步 `ontology/facts/cj-facts.ttl` 并复跑 SHACL / ASK。
 - [ ] 公共导出的变化已更新 `tests/vv/baselines/api.json`，且是有意变化。
-- [ ] 文档改动遵守所有权：命令在 README，架构在 AGENTS，语义在 ontology。
+- [ ] 文档改动遵守所有权：命令入口在 README，CLI 详解在 `docs/cli.md`，架构在 AGENTS，语义在 ontology。
 
 ## 5. 代码与测试规范
 
@@ -60,13 +60,14 @@ pnpm vv
 
 ## 6. 文档所有权
 
-| 内容                                         | Owner       | 不要写在哪里    |
-| -------------------------------------------- | ----------- | --------------- |
-| 产品能力、CLI、命令、目录结构、pass 安全边界 | `README.md` | AGENTS / 本文件 |
-| 代理与开发者工作流、任务入口                 | `AGENTS.md` | README          |
-| 代码验证过的语义事实                         | `ontology/` | 任何散文文档    |
-| 规范、证明义务、威胁模型                     | `docs/`     | README          |
-| GitHub 协作与自动化                          | `.github/`  | README / AGENTS |
+| 内容 | Owner | 不要写在哪里 |
+| --- | --- | --- |
+| 产品能力、命令入口、目录结构、pass 安全边界 | `README.md` | AGENTS / 本文件 |
+| CLI 选项、模式与兼容矩阵 | `docs/cli.md` | AGENTS / 本文件 |
+| 代理与开发者工作流、任务入口 | `AGENTS.md` | README |
+| 代码验证过的语义事实 | `ontology/` | 任何散文文档 |
+| 规范、证明义务、威胁模型 | `docs/` | README |
+| GitHub 协作与自动化 | `.github/` | README / AGENTS |
 
 ## 7. 审查与合并
 
