@@ -10,9 +10,17 @@
 >
 > 2026-12-08 的混合分析优化批次同样按原子提交拆分，提交顺序为：insights 完整性 / CFA → 引擎只读计数 → restore fuzz 差分与裁决 → 试验性标量传播 → V&V `validate/optimization` lane → 本体事实 → 文档 → 本日志。
 >
+> 2026-12-09 的代理上下文与本体证据收敛批次同样按原子提交拆分，提交顺序为：代理文本消融工具 → 代理上下文与 SessionStart hook 收敛 → CLI / restore 导入边界 lint → 本体证据路径校验 → 归档文档与本体事实 → 本日志。
+>
 > **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含一条 **BREAKING**（`--trace` 必须搭配 `--insight`），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
 
 ### 新增（Added）
+
+#### 本体证据路径校验与导入边界不变量（2026-12-09）
+
+- 新增 `cj:TransformPassSourceShape`：已登记的 `cj:TransformPass` 其 `cj:sourceFile` 必须位于 `src/restore/transformer/` 下。
+- `check/ontology` 在原有 validate / lint / SHACL / ASK 不变量之外，查询图中全部 `cj:sourceFile` 并校验其指向仓库内的真实普通文件：缺失、绝对路径或 `..` 越界、经符号链接逃逸到仓库外、以及指向目录均以 `ontology-source-file-invalid` 失败关闭；`tests/vv.test.js` 覆盖接受与三类拒绝。
+- 新增 `cj:cliImportBoundaryInvariant` 与 `cj:restoreImportBoundaryInvariant`，由 `check/lint` 的 `no-restricted-imports` 规则验证。
 
 #### 混合分析优化、洞察硬化与优化验收 lane（2026-12-08）
 
@@ -41,6 +49,14 @@
 - 两个运行时统一删除 `Error.captureStackTrace`，`quickjs` 额外删除 `Error.prepareStackTrace`（`vm` 为过滤宿主栈帧保留）；解码沙箱新增最小去特征引导，执行前归一 native `toString`、清洗错误栈并清理 QuickJS 专有全局，脚本 URL 固定为 `https://example.com/`（`6712860`, `1e69fea`）。
 
 ### 变更（Changed）
+
+#### 代理上下文、设计文档与本体事实收敛（2026-12-09）
+
+- `.claude/CLAUDE.md` 与 `.github/copilot-instructions.md` 收敛为指向根 [AGENTS.md](../AGENTS.md) 的指针；删除 `.claude/rules/` 与 `.github/instructions/` 下的规则文件；`AGENTS.md` 改为按变更类型路由的判断与证据说明。
+- 移除 `.claude/settings.json` 的 `SessionStart` hook 与 `.claude/hooks/cj-tools.sh` 的 `session-start` 分支；`pnpm-workspace.yaml` 关闭 ultracite 项目 skill 并移除 `.claude/skills` 目录声明。
+- 删除已归档设计文档 `docs/call-op.md`、`docs/call-ops.md`、`docs/codebase-95-iteration-plan.md` 与 `src/README.md`；`docs/analysis-ir.md`、`docs/clean-spec.md`、`docs/program-analysis.md` 精简为当前契约并链接到测试 / 阶段 / 本体。
+- 本体事实与形状刷新：各 `cj:Layer` 的 `cj:sourceFile` 改指真实源码入口；移除 `cj:srcReadmeDoc`；更新 `cj:agentsDoc` 与 `cj:checkOntologyLane` 描述。
+- `oxlint.config.ts` 为 `src/cli.js` 禁止 engine / VM 导入，为 `src/restore/restore.js` 禁止 transformer 导入。
 
 #### 混合分析模块边界与 V&V 形状（2026-12-08）
 
@@ -107,6 +123,10 @@
 - 修正 `navigator.pdfViewerEnabled` 的文档描述：实现对所有 profile 都暴露该属性，README 与验证契约不再把它列为 Chrome 专有（`349ef91`, `4ca5964`）。
 
 ### 测试与文档（Tests & Docs）
+
+#### 代理文本消融实验工具（2026-12-09）
+
+- 新增 `tests/agent-text/` 代理上下文文本消融实验工具：`prepare.py` 生成独立干净仓库，`worker.py` 并行运行非交互 worker，`grade.py` 运行确定性探针与盲评，`audit.py` 审计读取与污染，`probes.mjs` 承载 `--` 分隔符的接受 / 拒绝探针，`protocol.json` 固定任务、三组条件与选择规则。该目录仅用于实验，不属于发布包。
 
 #### 回归测试与文档（2026-12-07 工程审计）
 
