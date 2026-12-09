@@ -67,12 +67,12 @@ restoreProgram(code, options) -> {
 
 在封闭运行时中，对原程序与还原程序分别执行 `replays` 次（默认 2），比较：
 
-- 完成值（保留 `undefined` / `NaN` / `-0` / Infinity / bigint / Date / RegExp / Map / Set 的内容与迭代顺序 / typed array）；循环引用会被序列化器标记为 truncated，从而判 `inconclusive`，而不是“已证明相同”；
+- 完成值（保留 `undefined` / `NaN` / `-0` / Infinity / bigint / Date / RegExp / Map / Set 的内容与迭代顺序 / typed array / **数组空洞**——真实 hole 与显式 `undefined` 可区分；结果图的自有非枚举字符串 / 符号属性及其 `enumerable` / `writable` / `configurable` 标志也进入指纹）；循环引用会被序列化器标记为 truncated，从而判 `inconclusive`，而不是“已证明相同”；
 - 异常 `name + message + code`（**不包含** `stack` 行列号，属于 `source-text-not-preserved` 的已声明限制）；原始值抛出保留类型
   （`throw 42` ≠ `throw new Error("42")`）；
 - `console` 日志顺序与内容（预览截断或 `droppedLogs > 0` → `inconclusive`）；
 - 超时与截断标志；
-- 执行后状态：新增全局属性、localStorage / sessionStorage、 `location.href`、`document.cookie`、`window.name`；
+- 执行后状态：新增全局自有属性（含非枚举字符串 / 符号属性与描述符标志）、localStorage / sessionStorage、 `location.href`、`document.cookie`、`window.name`；
 - 同步执行后的 Promise 微任务（bounded by `settleMicrotasks`）；
 - 有界虚拟时钟排空：从当前虚拟时钟起 `limits.maxTimerHorizonMs`（引擎默认 1000ms；CLI 的 `--restore` / `--clean` 默认 600000，`--timer-horizon <ms>` 可覆盖）窗口内的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 到期回调。实现跳过休眠区间，直接推进到下一个到期
   时刻；总回调数受 `limits.maxTimerCallbacks`（默认 10000）约束，宿主排空
@@ -84,16 +84,122 @@ restoreProgram(code, options) -> {
 明确不观测：超出上述窗口或回调预算仍未结算的 timeout / interval / frame / idle callback，以及自调度超过预算的队列。它们会进入快照或排空结果并被标记
 为 `truncated`，因此等价判定为 `inconclusive`，而不是把未观测的行为静默判
 为等价。窗口内成功执行的回调，其日志、异常与状态修改会参与指纹比较。函数
-体/闭包内容、accessor 实际返回值、
-非枚举属性、原型/构造器身份、数组空洞（guest 序列化会折叠）、环境对象
-内部状态、栈帧、非 Error 抛出对象的深层内容、symbol 身份、guest 序列化标签伪造同样进入 `audit.limitations` 与 `equivalence.observable`，
-不能被解释为“已证明相同”。
+体/闭包内容、accessor 实际返回值、 **环境对象内部的非枚举状态**、原型/构造器身份、栈帧、非 Error 抛出对象的深层内容、symbol 身份、guest 序列化标签伪造同样进入 `audit.limitations` 与 `equivalence.observable`，
+不能被解释为“已证明相同”。结果图与新全局的自有非枚举属性及描述符标志**已经观测**，不在此列；数组空洞同样不在此列：guest 序列化保留真实 hole， `[ , 1 ]` 与 `[undefined, 1]` 在指纹中可区分。
 
 ### R4 证据
 
 - 审计绑定 `inputHash` / `outputHash` / `runtime.configHash` / `runtime.environmentHash` / `seed`。
 - 形式化证明与对抗矩阵由 `tests/rebuild/formal.test.js` 与 `tests/rebuild/adversarial.test.js` 覆盖，审计的 `rebuild.audit.proofs` 记录对应定律（L1a/L1b/L2a/L2b/L3）。
-- V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价与重放稳定性。
+- V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价、重放稳定性与裁决证据。
+
+#### R4.1 精细化裁决日志（`audit.adjudication`）
+
+每个变换 pass 在做出 `accept` / `reject` / `defer` 判断时，把一条**纯数据**裁决写入内存日志
+（`stats.decisions`，契约实现见 `src/restore/model/decision.js`）。日志是既有 `status` / `rejection` / refusal 账本的镜像，**不是新的放行条件**：它不能把失败候选变成通过，
+也不能把通过候选变成失败。
+
+审计输出：
+
+```json
+{
+  "schemaVersion": 1,
+  "summary": {
+    "total": 3,
+    "accept": 1,
+    "reject": 2,
+    "defer": 0,
+    "conflicts": 0,
+    "suppressed": 0,
+    "truncated": false
+  },
+  "hash": "sha256:<hex>"
+}
+```
+
+`decisions` 只在 `full` 模式输出；`summary` 在 `summary` / `full` 模式输出
+（`restoreProgram` / `cleanBundle` 的顶层聚合例外见下表）。三种模式：
+
+| 模式 | `rebuildBundle` | `restoreProgram` / `cleanBundle` |
+| --- | --- | --- |
+| `off` | 不输出 `audit.adjudication` | 顶层仍输出最终聚合；`off` 目前只抑制嵌套的 `audit.rebuild.adjudication` |
+| `summary`（默认） | 输出 `schemaVersion` / `summary` / `hash` | 同左 |
+| `full` | 额外输出按 `anchorId` 字典序排序的 `decisions` | 同左 |
+
+`restoreProgram` 在重建成功进入验证流程的路径上，顶层 `audit.adjudication` 是**合并后的最终证据**：rebuild 的 `decisionLog`、reduction 的裁决与 fuzz 裁决会汇总到同一份内存日志；rebuild 自己的
+聚合只保留在嵌套的 `audit.rebuild.adjudication`。因此顶层 summary / hash 不会被
+较早的 rebuild 聚合覆盖。输入无法解析（`input-error`）时不会产生裁决日志，
+审计中没有 `audit.adjudication`。
+
+单条裁决的字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `anchorId` | string | 由 `{ pass, kind, nodeType, start, end, ordinal, path? }` 的 canonical JSON 哈希得到；span 缺失时必须提供稳定 `path`。 |
+| `pass` | string | 产生裁决的 pass，例如 `pureStatements` / `deadBranches` / `deadBindings` / `scalarPropagation` / `verifiedReduction` / `restore`。 |
+| `kind` | string | pass 内稳定的变换类别，例如 `remove-statement` / `fold-branch` / `remove-binding` / `replace-identifier` / `stub-function-body` / `fuzz`。 |
+| `nodeType` | string | Babel 节点类型或 `Program`。 |
+| `start` / `end` | number \| null | 源码 span；生产者为非负 integer，二者必须同时存在或同时为 `null`。 |
+| `ordinal` | integer | 同一源码位置的稳定顺序号。 |
+| `path` | string（可选） | span 缺失时的稳定位置字符串。 |
+| `verdict` | `"accept"` \| `"reject"` \| `"defer"` | 见下方语义。 |
+| `check` | string | 守卫族（为什么拒绝 / 依据哪类守卫）；不能为空。 |
+| `code` | string \| null | 具体拒绝码；`accept` 通常为 `null`。 |
+| `evidenceHash` | string（可选） | 证据摘要；生产者统一使用 `sha256:<hex>`，不得包含 AST / NodePath。 |
+| `evidence` | object（可选） | 纯 JSON 证据（例如 fuzz 的首个反例摘要）。 |
+| `scope` | object（可选） | 纯 JSON 作用域描述。 |
+
+span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码节点的 pass 级拒绝（例如 dynamic-scope、program-scope、replacement-budget）使用 `start = end = null` 加稳定 `path`（`Program`、`Program.body[0]`、 `nodeType@ordinal` 等）。契约要求 `start` / `end` 为**非负 integer**（Babel 源码偏移），`null` 仅用于无源码节点的哨兵 anchor。`verifiedReduction` 的 `evidenceHash` 会把 `audit.equivalence.evidenceHash` 的裸 hex 规范化为 `sha256:<hex>`，
+不改变 `audit.equivalence.evidenceHash` 自身格式。
+
+跨轮次 anchor：固定点迭代中同一逻辑节点可能因 span 移动得到不同 `anchorId`。因此 `summary` 计数是**每轮裁决事件**计数，不是去重后的唯一
+源码节点数；不要用 `summary.total` 推断程序里的节点数或稳定 anchor 数。
+同一份日志内仍按 `anchorId` 去重，冲突按下方优先级收敛。
+
+`anchorId`、去重与预算：
+
+- 同一 `anchorId` 重复记录且 `verdict` 相同：忽略。
+- `verdict` 冲突：按 `reject > defer > accept` 收敛，并累加 `summary.conflicts`。
+- 聚合始终基于**完整内存日志**。默认上限 `MAX_DECISIONS = 10000`；超过上限时 `suppressed = max(0, entries.length - maxDecisions)`、`truncated = suppressed > 0`，
+  但只截断序列化的 `decisions`，`summary.accept / reject / defer` 仍是完整计数。
+- `hash` 绑定 `schemaVersion`、`summary`、排序后的序列化裁决与调用方传入的 binding；`summary` 与 `full` 得到相同 `hash`。binding：
+  - `rebuildBundle`：`{ inputHash, sourceType, resolvedSourceType, stopReason, converged }`；
+  - `restoreProgram`：`{ inputHash, outputHash, configHash, environmentHash }` （未执行封闭运行时验证时后两项可能缺失）。
+- 相同输入与配置重复运行必须得到相同 `anchorId` 与 `hash`；三次运行一致是验收条件。
+- `restoreProgram` 的结果以**非枚举** `decisionLog` 暴露同一份内存日志（不改变 `Object.keys` / JSON 形状），供 clean 的回退路径按最终输出重新绑定。
+
+**clean / revert 绑定策略**：`cleanBundle` 的正常路径沿用 restore 的 binding； lint 失败与沙箱 revert / failure 路径由 `clean.js` 的 `rebindAdjudication()` 保留 `decisions`，并把 `adjudication.hash` 重新绑定到最终 `inputHash` / `outputHash`（以及可用的 runtime `configHash` / `environmentHash`）。因此
+裁决在 revert 后仍然存在，hash 可由最终审计字段重新计算；比较时不要继续
+使用被丢弃候选的 `outputHash`。沙箱前导尚未运行 restore 的失败路径没有
+裁决来源，不输出 `audit.adjudication`。
+
+`verdict` 的语义：
+
+- `accept`：该 `anchorId` 对应的变换被接受。
+- `reject`：该 `anchorId` 对应的变换被**局部拒绝**，不是整个候选 / 程序被拒绝。
+  全局结果仍只由 `audit.status` 与 `audit.rejection` 决定；`status: "verified"` 的
+  程序可以合法携带 reject（例如 deadBindings 拒绝删除 `program-scope` 绑定）。 `summary.reject > 0` **不是**失败信号。
+- `defer`：尚未裁决（例如 reduction 候选没有产生新程序），既不是接受也不是拒绝，
+  不参与 fail-closed 判定。
+
+`check` / `code` 约定：`check` 是**守卫族**，`code` 是**具体拒绝码**。 `accept` 的 `code` 为 `null`；拒绝时 `code` 必须精确到触发条件，不能用 `check` 代替。常见守卫族：
+
+| `check`（守卫族） | 典型 `code` |
+| --- | --- |
+| `effect-none` | accept 为 `null`；reject 为 `effectful-initializer` |
+| `unreferenced-binding-pure-init` / `constant-test` | `null`（accept） |
+| `single-reaching-definition` / `op-facts` | accept 为 `null`；reject 为 `scalar-arguments-alias`、`scalar-closure-write`、`scalar-<fact-reason>`、`scalar-replacement-budget` |
+| `representability` | `scalar-unrepresentable` |
+| `dynamic-scope` | `scalar-dynamic-scope`、`with-statement`、`direct-eval` |
+| `directive-prologue` | `directive-prologue`、`directive-promotion`、`directive-branch`、`scalar-string-literal` |
+| `completion-value` | `completion-value` |
+| `hoisting` | `hoisted-binding-in-branch`、`declaration-branch`、`program-scope`、`annex-b-function`、`for-head-binding` |
+| `observable-write` | `observable-write`、`class-declaration`、`destructuring-declaration`、`scalar-global-alias` |
+| `equivalence` | accept 为 `null`；reject 为 `different` / `unstable` / `inconclusive` / `error` |
+| `apply` | `error`（reduction 应用失败）；无变化的 defer 为 `null` |
+| `fuzz-differential` | `behavior-mismatch` |
+
+裁决只记录纯数据：不得写入 AST 节点、`NodePath`、函数或带原型的对象。
 
 ## 4. 验收标准
 
@@ -114,6 +220,9 @@ restoreProgram(code, options) -> {
 12. `restoreProgram({ runtime: "vm" })` 必须拒绝；ES module 输入必须显式
     回退（`module-source-not-executable`）。
 13. 原始值抛出保留类型，异常 `code` 参与比较；超时标志不可由 guest `throw new InternalError("interrupted")` 伪造。
+14. `rebuildBundle()` 默认输出 `audit.adjudication.summary`，且 `summary.total === accept + reject + defer`；`adjudication: "off"` 不输出该键； `full` 额外输出按 `anchorId` 字典序排序的 `decisions`。
+15. 同一输入与配置重复运行三次得到相同 `audit.adjudication.hash`；`summary` 与 `full` 的 `hash` 相同；改变 binding 中任一已绑定哈希必须改变 `hash`。
+16. 局部 `reject` 不改变全局结论：`summary.reject > 0` 且 `audit.rejection === null` 时 `status === "verified"`；只有 `status` / `rejection` 决定是否回退输入。
 
 ## 5. 失败语义
 
@@ -149,7 +258,7 @@ restoreProgram(code, options) -> {
 
 若输入（或其重建候选）出现直接 `eval` / `with`，整个阶段 fail closed：`audit.reduction = { status: "skipped", reason: "direct-eval" | "with-statement" }`，不生成任何候选。动态名称解析下，删除 / 桩化无法仅由封闭运行时重放观察证明等价。
 
-删除 / 改写范围覆盖**封闭运行时指纹看不到的写入**的候选被**静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、内建构造器的原型别名与内建原型实参调用）、非枚举或 accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`）、`__proto__` 赋值（普通对象与对象字面量）以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。判定沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与未重绑定别名（`var alias = install`、`var fn = helpers.install`）、IIFE、`new` / 可选调用 / 标签模板，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性访问解析到对应函数：setter 体内的隐藏写入使赋值、复合赋值、更新表达式、for-in/of 目标、解构赋值、对象展开及 `Object.assign` / `Reflect.set` 等写入点，getter 体内的隐藏写入使读取、解构 / 展开及 `Object.values` / `Object.entries` / `JSON.stringify` 等读取点同样不可删除。目标对象、描述符与 accessor 函数支持未重绑定的静态别名；`delete` 不触发 getter / setter。无法静态解析的成员调用、参数传递、回调与动态代码等边只由重放接受，并记入 `unresolved-hidden-effect-edge`；重放不能证明这些隐藏通道未被改写。指纹观测完成值、异常、日志、全局自有字符串 / 符号键、受监控的环境描述符、存储 / 位置状态与定时器。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
+删除 / 改写范围覆盖原型写入、accessor 实际求值、环境对象内部非枚举状态等**仍不能由封闭运行时完整证明**的写入的候选被**保守静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、内建构造器的原型别名与内建原型实参调用）、非枚举 / accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`）、`__proto__` 赋值（普通对象与对象字面量）以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。结果图与新全局的自有非枚举属性 / 描述符标志已由 P3-B 观测，但这里保留静态拒绝作为额外保守层，不把运行时观测当作唯一证据。判定沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与未重绑定别名（`var alias = install`、`var fn = helpers.install`）、IIFE、`new` / 可选调用 / 标签模板，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性访问解析到对应函数：setter 体内的隐藏写入使赋值、复合赋值、更新表达式、for-in/of 目标、解构赋值、对象展开及 `Object.assign` / `Reflect.set` 等写入点，getter 体内的隐藏写入使读取、解构 / 展开及 `Object.values` / `Object.entries` / `JSON.stringify` 等读取点同样不可删除。目标对象、描述符与 accessor 函数支持未重绑定的静态别名；`delete` 不触发 getter / setter。无法静态解析的成员调用、参数传递、回调与动态代码等边只由重放接受，并记入 `unresolved-hidden-effect-edge`；重放不能证明这些隐藏通道未被改写。指纹观测完成值、异常、日志、全局自有字符串 / 符号键（含非枚举与描述符标志）、受监控的环境描述符、存储 / 位置状态与定时器。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
 
 ### R5.2 接受条件
 

@@ -52,7 +52,7 @@ flowchart LR
 阶段顺序是契约：`confirm` 只消费 `detect → test → verify → evaluate`， `accept` 只消费前五个阶段，不重新做验证。`--skip` 可以用于调试，但 `accept` 会因为缺少上游证据而拒绝。
 
 每个阶段内部还执行分类 lane：检测 13 项 check、测试 12 项 test、
-验证 10 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
+验证 11 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
 失败都会让所属阶段失败。
 
 ## 3. 运行
@@ -251,12 +251,32 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
 | `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 64 条探针；确定性、跨运行时差分、环境源码一致 |
 | `validate/rebuild` | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核 |
-| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash` |
-| `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive |
+| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open / gated 口径必须与 benchmark 一致：当前 lane 对 `status: "open"` 的指标也按 `capabilityMetricPassed` 门禁，P3-J 待统一为非门禁或显式转 gated |
+| `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive；`audit.adjudication` 的 summary/full 形状、hash 绑定、局部 reject 语义与三次运行确定性必须成立；`evidenceHash` 出现时必须为 `sha256:<hex>` |
 | `validate/clean` | 一站式清洁 | `cleanBundle`（含 sandbox）：`verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空 |
 | `validate/optimization` | 混合分析与优化 | A01–A10：快照事实与原因码、`--analyze` 只读零执行器、真实 QuickJS 有界反馈 / 未插桩差分、跨块常量与拒绝例、死分支、确定性；冻结语料比较默认 / 试验输出，`tests/optimization/known-counterexamples.test.js` 把同节点写 / getter / IIFE 反例固化到静态与 restore/clean 入口，`tests/optimization/held-out.test.js` 的留出语料另做手写预期与独立参考执行；记录 20 对冷 / 热成本（超门限时保持试验状态） |
 
 lane 结果写入 `03-verify.json` 的顶层 `validations`。
+
+#### 5.3.1 裁决证据断言（`validate/rebuild` / `validate/restore`）
+
+`validate/restore`（以及 `validate/rebuild` 对 `rebuildBundle` 的聚合）在等价检查之外
+还必须断言 `audit.adjudication` 的证据契约；任一断言失败都按 lane 失败处理，不能以 `skip` 放行。
+共享断言实现位于 `tests/vv/validate/adjudication.js`：
+
+- **summary 形状**：`schemaVersion === 1`；`hash` 匹配 `^sha256:[0-9a-f]{64}$`； `summary` 含 `total` / `accept` / `reject` / `defer` / `conflicts` / `suppressed` / `truncated`；计数为非负 integer，`truncated` 为 boolean；`total === accept + reject + defer`； `suppressed > 0` 当且仅当 `truncated === true`。
+- **full 形状**：`adjudication: "full"`（CLI 为 `--decisions`）时 `decisions` 必须是数组，
+  按 `anchorId` 字典序排序，且每条含 `anchorId` / `pass` / `kind` / `nodeType` / `start` / `end` / `ordinal` / `verdict` / `check` / `code`；`anchorId` / `pass` / `kind` / `check` 为非空 string，`code` 为 string 或 `null`，`start` / `end` 为 `null` 或非负 integer，`ordinal` 为 integer，`verdict` ∈ `accept` / `reject` / `defer`。 summary 模式不得带 `decisions` 数组；summary 与 full 模式的 `summary` 和 `hash` 必须完全一致。
+- **hash 绑定与确定性**：同一 fixture 三次运行，`hash`、`summary` 与排序后的 `anchorId` 列表完全一致。改变 binding 必须改变 `hash`：
+  - `validate/restore` 验证不同 `inputHash` 与不同运行时配置（`configHash`）会改变 hash，并断言局部 reject 语义；
+  - `validate/rebuild` 验证不同 `inputHash` 与不同 `sourceType` 会改变 hash；
+  - decision 单元测试对 `inputHash` / `outputHash` / `configHash` / `environmentHash` / `resolvedSourceType` / `stopReason` / `converged` 逐字段验证 hash 敏感性。
+- **evidenceHash 格式**：可选字段；出现时必须匹配 `^sha256:[0-9a-f]{64}$`（小写 hex），由 `adjudicationFindings()` 直接校验。fuzz、scalar 与 verified reduction 的裁决统一使用 `sha256:<hex>`； `audit.equivalence.evidenceHash` 自身仍是裸 hex，只有裁决字段会被规范化。静态 `observable-write` 拒绝没有证据哈希，字段缺省而不是伪造空值。
+- **局部 reject 语义**：`summary.reject > 0` 不得被当作全局失败；只有 `audit.status` / `audit.rejection` 决定是否 `reverted` / `unverified`。 `status: "verified"` 的结果可以携带 pass 级 reject；`validate/rebuild` 与 `validate/restore` 都用 `var top = 1; top;` 这类 fixture 断言 `verified + rejection === null + summary.reject > 0` 同时成立。
+- **预算**：截断只允许减少序列化的 `decisions`，不得改变 `summary` 计数；
+  相同输入与配置下 `hash` 必须保持稳定。
+
+`test/interface` lane 另需覆盖 CLI：`--decisions` 只允许出现在 `rebuild` / `restore` / `clean`，映射为 `adjudication: "full"`，未传时不注入该选项。
 
 差分执行指纹包含：
 
@@ -349,7 +369,7 @@ capabilities: {
 | `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料    |
 | `VV-CHECK-1`    | 13 类代码质量检查全部执行并通过             |
 | `VV-TEST-1`     | 12 类测试全部执行并通过                     |
-| `VV-VALIDATE-1` | 10 类验证驱动全部执行并通过                 |
+| `VV-VALIDATE-1` | 11 类验证驱动全部执行并通过                 |
 | `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据    |
 
 ### 5.6 验收 Acceptance
@@ -367,7 +387,7 @@ capabilities: {
 9. `requirements.traceability`：需求全部覆盖且通过；
 10. `check.categories`：13 项 check lane 全部执行并通过；
 11. `test.categories`：12 项 test lane 全部执行并通过；
-12. `validate.categories`：10 项 validate lane 全部执行并通过；
+12. `validate.categories`：11 项 validate lane 全部执行并通过；
 13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
 14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
 15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）；
