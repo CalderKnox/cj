@@ -3,8 +3,8 @@ import * as t from "@babel/types";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
-  GLOBAL_MEMBER_WILDCARD,
 } from "../../../utils/globals.js";
+import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import {
   getStaticPropertyKey,
   isReadUse,
@@ -51,7 +51,7 @@ export function resolveInlineFunction(calleePath, options = {}) {
     return null;
   }
 
-  if (isGlobalAliasWritten(binding, programMemberWrites(programPath))) {
+  if (isScriptGlobalAliasWritten(binding, programMemberWrites(programPath))) {
     return null;
   }
 
@@ -157,7 +157,7 @@ export function resolvePoolMethod(calleePath) {
     return null;
   }
 
-  if (isGlobalAliasWritten(binding, programMemberWrites(programPath))) {
+  if (isScriptGlobalAliasWritten(binding, programMemberWrites(programPath))) {
     return null;
   }
 
@@ -217,33 +217,6 @@ function programMemberWrites(programPath) {
   }
 
   return writes;
-}
-
-/**
- * 脚本顶层 `var` / 函数声明同时是全局对象属性；`globalThis.name = ...`
- * 或 `globalThis.name.x = ...` 会绕过本地 binding 的常量性。let/const 不是
- * 全局对象属性，不受此路径影响（动态代码另行由 programTaint 拒绝）。
- */
-function isGlobalAliasWritten(binding, memberWrites) {
-  if (!binding || !memberWrites?.size) {
-    return false;
-  }
-
-  const programPath = binding.scope?.path;
-
-  if (!programPath?.isProgram?.() || programPath.node.sourceType === "module") {
-    return false;
-  }
-
-  if (binding.kind !== "var" && binding.kind !== "hoisted") {
-    return false;
-  }
-
-  const name = binding.identifier?.name;
-
-  return Boolean(
-    name && (memberWrites.has(name) || memberWrites.has(GLOBAL_MEMBER_WILDCARD))
-  );
 }
 
 function isReadOnlyPool(binding, initPath) {

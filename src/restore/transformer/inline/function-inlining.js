@@ -1,5 +1,6 @@
 import * as t from "@babel/types";
 
+import { isArithmeticBody } from "../../../shared/ast-predicates.js";
 import { evaluateConstant } from "../expression/evaluator.js";
 import { toLiteralNode } from "../expression/literal-node.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
@@ -320,55 +321,4 @@ function getInlineArguments(callPath, params, returnExpressionPath) {
   }
 
   return nodes;
-}
-
-/** 返回表达式是否只由参数 / 原始字面量与纯算术运算组成。 */
-function isArithmeticBody(returnExpressionPath, params) {
-  const names = new Set(params.map((param) => param.name));
-  let ok = true;
-
-  // traverseFast 包含根节点，避免裸 `return a` / `return a + 1` 漏检。
-  t.traverseFast(returnExpressionPath.node, (node) => {
-    if (!ok) {
-      return;
-    }
-
-    if (t.isIdentifier(node)) {
-      if (!names.has(node.name)) {
-        ok = false;
-      }
-
-      return;
-    }
-
-    if (t.isUnaryExpression(node)) {
-      // `delete a` 变成 `delete x` 后，在 strict 调用方中是语法错误。
-      if (node.operator === "delete") {
-        ok = false;
-      }
-
-      return;
-    }
-
-    if (
-      t.isStringLiteral(node) ||
-      t.isNumericLiteral(node) ||
-      t.isBooleanLiteral(node) ||
-      t.isNullLiteral(node) ||
-      t.isBigIntLiteral(node) ||
-      t.isTemplateLiteral(node) ||
-      t.isTemplateElement(node) ||
-      t.isParenthesizedExpression(node) ||
-      t.isBinaryExpression(node) ||
-      t.isLogicalExpression(node) ||
-      t.isConditionalExpression(node) ||
-      t.isSequenceExpression(node)
-    ) {
-      return;
-    }
-
-    ok = false;
-  });
-
-  return ok;
 }

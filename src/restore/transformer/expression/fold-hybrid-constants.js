@@ -1,3 +1,4 @@
+import { isWritePosition } from "../../../shared/ast-predicates.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
@@ -163,38 +164,6 @@ function isReplaceableIdentifier(path) {
   }
 
   return true;
-}
-
-function isWritePosition(path) {
-  const parent = path.parentPath;
-
-  if (!parent?.node) {
-    return false;
-  }
-
-  if (parent.isAssignmentExpression() && parent.node.left === path.node) {
-    return true;
-  }
-
-  if (parent.isUpdateExpression() && parent.node.argument === path.node) {
-    return true;
-  }
-
-  if (
-    parent.isUnaryExpression({ operator: "delete" }) &&
-    parent.node.argument === path.node
-  ) {
-    return true;
-  }
-
-  if (
-    (parent.isForInStatement() || parent.isForOfStatement()) &&
-    parent.node.left === path.node
-  ) {
-    return true;
-  }
-
-  return false;
 }
 
 function isShorthandValue(path) {
