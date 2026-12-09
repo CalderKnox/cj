@@ -11,15 +11,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 cd "$project" 2>/dev/null || exit 0
 
-session_start() {
-  local index="codegraph index missing"
-  if codegraph status >/dev/null 2>&1; then
-    index="codegraph index ready"
-  fi
-  jq -n --arg ctx "cj tool protocol (${index}): (1) For any code question, or before editing src/ or tests/, call codegraph_explore first. Its output is Read-equivalent; do not re-grep those symbols. (2) Before architecture, transform-pass, analysis, engine/runtime or V&V changes, load ontology/schema/*.ttl + ontology/facts/*.ttl + ontology/shapes/*.ttl via onto_load, run onto_shacl and every ASK in ontology/shapes/cj-invariants.sparql, and update cj-facts.ttl in the same change. Details: .claude/rules/codegraph.md and .claude/rules/open-ontologies.md." \
-    '{hookSpecificOutput:{hookEventName:"SessionStart", additionalContext:$ctx}}'
-}
-
 ontology_validate() {
   local payload file out err detail
   payload=$(cat)
@@ -111,7 +102,6 @@ ontology_gate() {
 }
 
 case "$mode" in
-  session-start) session_start ;;
   ontology-validate) ontology_validate ;;
   ontology-gate) ontology_gate ;;
   *) exit 0 ;;

@@ -45,7 +45,7 @@
 ├── PULL_REQUEST_TEMPLATE.md        # PR 证据清单
 ├── release.yml                     # GitHub 自动发布说明的分类规则
 ├── dependabot.yml                  # 依赖与 Actions 更新策略
-├── copilot-instructions.md         # 仓库级 Copilot 指令
+├── copilot-instructions.md         # 链接到根目录 AGENTS.md
 │
 ├── ISSUE_TEMPLATE/
 │   ├── config.yml                  # 关闭空 issue，给出安全/支持入口
@@ -64,20 +64,12 @@
 │   └── setup-environment/
 │       └── action.yml              # pnpm + Node + 依赖 + open-ontologies 的唯一安装处
 │
-├── instructions/
-│   ├── src.instructions.md         # src/** 基础规则
-│   ├── engine.instructions.md      # 执行/沙箱/闭环境
-│   ├── transform.instructions.md   # pass 顺序、guard、effect
-│   ├── analysis.instructions.md    # 只读分析层
-│   └── testing.instructions.md     # 测试与证据
-│
 └── scripts/
     └── assert-stage.mjs            # 把某个 V&V 阶段 artifact 变成独立检查
 ```
 
-> 与通用模板的差异：本仓库没有前端，因此没有 `frontend.instructions.md`；
-> 取而代之的是与真实分层一一对应的 `engine` / `transform` / `analysis` 三个域。
-> 指令按“域”而不是按“前后端”切分，避免出现永不匹配的路径规则。
+> 与通用模板的差异：本仓库没有按“域”拆分的 instruction 文件；
+> 代理指令统一由根目录 [AGENTS.md](../AGENTS.md) 承担，避免同一规则在多处漂移。
 
 ---
 
@@ -102,7 +94,7 @@
 | 事实 | 唯一 owner | 本目录如何引用 |
 | --- | --- | --- |
 | CLI、命令、目录结构、pass 安全边界 | [README.md](../README.md) | 文档只链接，不复制命令清单 |
-| 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR / 指令文件引用其章节 |
+| 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `tests/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
 | 阶段 artifact 文件名 | `tests/vv/stage-order.js`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
@@ -116,7 +108,7 @@
 
 | 当你改变… | 必须同时更新… | 验证 |
 | --- | --- | --- |
-| `package.json` 脚本 | `README.md` 命令章节、`.github/copilot-instructions.md` | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
+| `package.json` 脚本 | `README.md` 命令章节 | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
 | Node / pnpm 版本 | `setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
 | V&V 阶段名或数量 | `tests/vv/stage-order.js`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
 | lane 数量、测试下限或阈值 | `tests/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；不要在本目录重复这些数字 |

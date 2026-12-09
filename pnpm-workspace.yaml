@@ -2,7 +2,4 @@ allowBuilds:
   lefthook: true
 permissions:
   ultracite:
-    skills: true
-skills:
-  dirs:
-    - .claude/skills
+    skills: false

@@ -21,17 +21,6 @@
         "matcher": "Write|Edit"
       }
     ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/cj-tools.sh\" session-start",
-            "timeout": 15,
-            "type": "command"
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [
@@ -55,6 +44,8 @@
     ]
   },
   "permissions": {
-    "allow": ["mcp__codegraph__*"]
+    "allow": [
+      "mcp__codegraph__*"
+    ]
   }
 }
