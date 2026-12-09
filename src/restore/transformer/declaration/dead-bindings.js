@@ -7,9 +7,29 @@ import {
 } from "../../../insights/references.js";
 import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { refuse } from "../../model/stats.js";
+import { recordDecision, refuse } from "../../model/stats.js";
 import { removalPromotesDirective } from "../statement/directive.js";
 import { removeStatementOrEmpty } from "../statement/statement.js";
+
+const PASS = "deadBindings";
+const KIND = "remove-binding";
+const ACCEPT_CHECK = "unreferenced-binding-pure-init";
+
+/**
+ * 裁决约定（C1 统一）：`check` 是守卫族，`code` 是既有 refusal ledger 的
+ * 具体拒绝码。
+ * - accept：`unreferenced-binding-pure-init`；
+ * - 动态作用域：`dynamic-scope`；
+ * - 提升 / 顶层 / 声明位置：`hoisting`；
+ * - directive：`directive-prologue`；
+ * - 初始化器副作用：`effect-none`；
+ * - 求值期隐藏写入 / getter / 迭代器：`observable-write`。
+ */
+const GUARD_DYNAMIC_SCOPE = "dynamic-scope";
+const GUARD_HOISTING = "hoisting";
+const GUARD_DIRECTIVE_PROLOGUE = "directive-prologue";
+const GUARD_EFFECT_NONE = "effect-none";
+const GUARD_OBSERVABLE_WRITE = "observable-write";
 
 /**
  * 删除函数作用域内“零引用、零写入、初始化器无副作用”的局部绑定。
@@ -23,14 +43,25 @@ import { removeStatementOrEmpty } from "../statement/statement.js";
  *   绑定可能被模块链接观察，二者都跳过。
  *
  * 直接 `eval` / `with` 存在时整体拒绝，因为运行时可以按名字访问绑定。
+ *
+ * 每个删除 / 拒绝决定同时写入 `stats.decisions`（A0 的纯数据裁决日志）：
+ * - accept 的 check 使用既有守卫名 `unreferenced-binding-pure-init`，
+ *   span 是被删除节点的原始位置；
+ * - reject 的 check 是守卫族，code 是既有 `refuse(code, category, reason)`
+ *   的具体拒绝码（refusal ledger 的 code）；
+ * - 外层函数被删除时，连带消失的内部候选绑定仍各自记录一条，使用各自
+ *   span，而不是只记外层。
  */
 export function runDeadBindings(
   programPath,
   stats,
   dynamic = dynamicScopeReason(programPath)
 ) {
+  const decisions = createDecisionContext();
+
   if (dynamic) {
     refuse(stats, dynamic, "meta", "动态作用域使绑定可达性不可判定");
+    recordPassReject(stats, decisions, GUARD_DYNAMIC_SCOPE, dynamic);
 
     return;
   }
@@ -55,11 +86,12 @@ export function runDeadBindings(
         "bind",
         "顶层绑定可能创建全局属性 / 模块导出"
       );
+      recordPassReject(stats, decisions, GUARD_HOISTING, "program-scope");
       continue;
     }
 
     for (const binding of Object.values(scope.bindings)) {
-      collectCandidate(binding, stats, functions, variables);
+      collectCandidate(binding, stats, functions, variables, decisions);
     }
   }
 
@@ -74,7 +106,10 @@ export function runDeadBindings(
       continue;
     }
 
+    // 祖先函数已被删除时，这个候选绑定随子树一起消失；仍按自身 span
+    // 记录 accept，避免只留下外层函数的记录。
     if (path.findParent((parent) => removed.has(parent))) {
+      recordAccept(stats, path.node, decisions);
       continue;
     }
 
@@ -86,12 +121,22 @@ export function runDeadBindings(
         "control",
         "删除函数声明会把后续字符串提升为 directive"
       );
+      recordReject(
+        stats,
+        path.node,
+        decisions,
+        GUARD_DIRECTIVE_PROLOGUE,
+        "directive-promotion"
+      );
       continue;
     }
+
+    const node = path.node;
 
     path.remove();
     removed.add(path);
     stats.deadBindingRemoval++;
+    recordAccept(stats, node, decisions);
   }
 
   for (const [declarationPath, declarators] of variables) {
@@ -99,7 +144,15 @@ export function runDeadBindings(
       continue;
     }
 
+    // 外层函数已删除时，内部声明整体随子树消失；逐 declarator 记录。
     if (declarationPath.findParent((parent) => removed.has(parent))) {
+      for (const declaratorPath of declarators) {
+        if (!isAlive(declaratorPath)) {
+          continue;
+        }
+
+        recordAccept(stats, declaratorPath.node, decisions);
+      }
       continue;
     }
 
@@ -115,12 +168,26 @@ export function runDeadBindings(
           "control",
           "删除声明会把后续字符串提升为 directive"
         );
+        recordReject(
+          stats,
+          declarationPath.node,
+          decisions,
+          GUARD_DIRECTIVE_PROLOGUE,
+          "directive-promotion"
+        );
         continue;
       }
+
+      const nodes = declarators.map((declaratorPath) => declaratorPath.node);
 
       removeStatementOrEmpty(declarationPath);
       removed.add(declarationPath);
       stats.deadBindingRemoval += declarators.length;
+
+      // 整条声明被删除时，每个 declarator 仍是独立的删除对象。
+      for (const node of nodes) {
+        recordAccept(stats, node, decisions);
+      }
       continue;
     }
 
@@ -129,9 +196,12 @@ export function runDeadBindings(
         continue;
       }
 
+      const node = declaratorPath.node;
+
       declaratorPath.remove();
       removed.add(declaratorPath);
       stats.deadBindingRemoval++;
+      recordAccept(stats, node, decisions);
     }
   }
 }
@@ -153,7 +223,7 @@ export function removeDeadBindings(stats) {
   };
 }
 
-function collectCandidate(binding, stats, functions, variables) {
+function collectCandidate(binding, stats, functions, variables, decisions) {
   if (!isDeadBinding(binding)) {
     return;
   }
@@ -174,12 +244,6 @@ function collectCandidate(binding, stats, functions, variables) {
     return;
   }
 
-  if (isExported(declarationPath)) {
-    refuse(stats, "exported-binding", "module", "导出绑定属于模块链接");
-
-    return;
-  }
-
   if (path.isFunctionDeclaration()) {
     if (!isDirectFunctionBody(path)) {
       refuse(
@@ -187,6 +251,13 @@ function collectCandidate(binding, stats, functions, variables) {
         "annex-b-function",
         "bind",
         "块级 / 单语句位置的函数声明具有 Annex B 语义"
+      );
+      recordReject(
+        stats,
+        path.node,
+        decisions,
+        GUARD_HOISTING,
+        "annex-b-function"
       );
 
       return;
@@ -203,6 +274,13 @@ function collectCandidate(binding, stats, functions, variables) {
       "class-declaration",
       "bind",
       "类声明求值可能带静态块 / 计算键"
+    );
+    recordReject(
+      stats,
+      path.node,
+      decisions,
+      GUARD_OBSERVABLE_WRITE,
+      "class-declaration"
     );
 
     return;
@@ -221,12 +299,26 @@ function collectCandidate(binding, stats, functions, variables) {
       "read",
       "解构初始化可能触发 getter / 迭代器"
     );
+    recordReject(
+      stats,
+      path.node,
+      decisions,
+      GUARD_OBSERVABLE_WRITE,
+      "destructuring-declaration"
+    );
 
     return;
   }
 
   if (isForHead(declarationPath)) {
     refuse(stats, "for-head-binding", "bind", "for 头部的声明不能独立删除");
+    recordReject(
+      stats,
+      path.node,
+      decisions,
+      GUARD_HOISTING,
+      "for-head-binding"
+    );
 
     return;
   }
@@ -240,6 +332,13 @@ function collectCandidate(binding, stats, functions, variables) {
       "call",
       "初始化器可能有副作用，不能删除"
     );
+    recordReject(
+      stats,
+      path.node,
+      decisions,
+      GUARD_EFFECT_NONE,
+      "effectful-initializer"
+    );
 
     return;
   }
@@ -247,15 +346,6 @@ function collectCandidate(binding, stats, functions, variables) {
   const group = variables.get(declarationPath) ?? [];
   group.push(path);
   variables.set(declarationPath, group);
-}
-
-function isExported(path) {
-  return Boolean(
-    path.findParent(
-      (parent) =>
-        parent.isExportNamedDeclaration() || parent.isExportDefaultDeclaration()
-    )
-  );
 }
 
 function isForHead(declarationPath) {
@@ -267,4 +357,112 @@ function isForHead(declarationPath) {
       parent.isForInStatement() ||
       parent.isForOfStatement())
   );
+}
+
+/**
+ * 一次 pass 运行的裁决上下文：确定性 ordinal + 节点去重。
+ *
+ * Babel 会为某些声明（例如 class 声明）在内层 / 外层作用域创建同一个
+ * `binding.path`；同一节点只应产生一条裁决，否则同一 span 会出现不同
+ * ordinal 的重复记录。
+ */
+function createDecisionContext() {
+  let next = 0;
+  const nodes = new WeakSet();
+
+  return {
+    next() {
+      return next++;
+    },
+    seen(node) {
+      if (!node) {
+        return false;
+      }
+
+      if (nodes.has(node)) {
+        return true;
+      }
+
+      nodes.add(node);
+
+      return false;
+    },
+  };
+}
+
+function recordAccept(stats, node, decisions) {
+  if (decisions.seen(node)) {
+    return;
+  }
+
+  recordDecision(
+    stats,
+    bindingDecision(node, decisions.next(), {
+      verdict: "accept",
+      check: ACCEPT_CHECK,
+      code: null,
+    })
+  );
+}
+
+function recordReject(stats, node, decisions, check, code) {
+  if (decisions.seen(node)) {
+    return;
+  }
+
+  recordDecision(
+    stats,
+    bindingDecision(node, decisions.next(), {
+      verdict: "reject",
+      check,
+      code,
+    })
+  );
+}
+
+/**
+ * 整 pass 级别的拒绝没有具体绑定可锚定：固定使用 `Program` + null span，
+ * 与 pureStatements / deadBranches 的 pass 级 anchor 保持一致，避免 Program
+ * span 随中间源码变化而在固定点轮次间产生重复 anchor。
+ */
+function recordPassReject(stats, decisions, check, code) {
+  recordDecision(stats, {
+    pass: PASS,
+    kind: KIND,
+    nodeType: "Program",
+    start: null,
+    end: null,
+    path: "Program",
+    ordinal: decisions.next(),
+    verdict: "reject",
+    check,
+    code,
+  });
+}
+
+/**
+ * 构造一条纯数据裁决。span 缺失时用 `nodeType@ordinal` 作为稳定 path，
+ * 满足 A0「无 span 时必须有 path」的约束；不写入任何 AST / NodePath。
+ */
+function bindingDecision(node, ordinal, fields) {
+  const nodeType = node?.type ?? "Unknown";
+  const start =
+    Number.isInteger(node?.start) && node.start >= 0 ? node.start : null;
+  const end =
+    start !== null && Number.isInteger(node?.end) && node.end >= start
+      ? node.end
+      : null;
+  const anchor =
+    start !== null && end !== null
+      ? { start, end }
+      : { start: null, end: null, path: `${nodeType}@${ordinal}` };
+
+  return {
+    pass: PASS,
+    kind: KIND,
+    nodeType,
+    ...anchor,
+    ordinal,
+    ...fields,
+  };
 }

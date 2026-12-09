@@ -1,0 +1,417 @@
+import generateModule from "@babel/generator";
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import { describe, expect, it } from "vitest";
+
+import { createStats, snapshotStats } from "../../src/restore/model/stats.js";
+import { runDeadBindings } from "../../src/restore/transformer/declaration/dead-bindings.js";
+
+const traverse = traverseModule.default ?? traverseModule;
+const generate = generateModule.default ?? generateModule;
+
+const PASS = "deadBindings";
+const KIND = "remove-binding";
+const ACCEPT_CHECK = "unreferenced-binding-pure-init";
+
+function parseProgram(code, sourceType = "script") {
+  const ast = parse(code, { sourceType });
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  return { ast, programPath };
+}
+
+function runFixture(code, options = {}) {
+  const { ast, programPath } = parseProgram(code, options.sourceType);
+
+  const stats = createStats();
+
+  runDeadBindings(programPath, stats);
+
+  return { ast, stats, entries: stats.decisions.entries };
+}
+
+/** 收集原始 AST 中可能被记录的节点 span，用于验证决策锚点。 */
+function collectSpans(code) {
+  const { ast } = parseProgram(code);
+  const spans = [];
+
+  traverse(ast, {
+    enter(path) {
+      const { type, start, end } = path.node;
+
+      if (
+        type === "Program" ||
+        type === "FunctionDeclaration" ||
+        type === "VariableDeclarator" ||
+        type === "ClassDeclaration"
+      ) {
+        spans.push({ type, start, end });
+      }
+    },
+  });
+
+  return spans;
+}
+
+function entriesWith(entries, verdict, check) {
+  return entries.filter(
+    (entry) => entry.verdict === verdict && entry.check === check
+  );
+}
+
+function expectOriginalSpan(entry, code, spans, snippet) {
+  expect(Number.isInteger(entry.start)).toBe(true);
+  expect(Number.isInteger(entry.end)).toBe(true);
+  expect(code.slice(entry.start, entry.end)).toBe(snippet);
+  expect(spans).toContainEqual({
+    type: entry.nodeType,
+    start: entry.start,
+    end: entry.end,
+  });
+}
+
+describe("deadBindings adjudication · accept", () => {
+  it("records each removed function declaration and declarator with its own span", () => {
+    const code = [
+      "(function () {",
+      "  var a = 1;",
+      "  var b = 2;",
+      "  function unused() { return 1; }",
+      "  return a;",
+      "})();",
+    ].join("\n");
+
+    const { stats, entries } = runFixture(code);
+    const spans = collectSpans(code);
+
+    const functions = entriesWith(entries, "accept", ACCEPT_CHECK).filter(
+      (entry) => entry.nodeType === "FunctionDeclaration"
+    );
+    const declarators = entriesWith(entries, "accept", ACCEPT_CHECK).filter(
+      (entry) => entry.nodeType === "VariableDeclarator"
+    );
+
+    expect(functions).toHaveLength(1);
+    expect(functions[0]).toMatchObject({
+      pass: PASS,
+      kind: KIND,
+      verdict: "accept",
+      check: ACCEPT_CHECK,
+      code: null,
+    });
+    expectOriginalSpan(
+      functions[0],
+      code,
+      spans,
+      "function unused() { return 1; }"
+    );
+
+    expect(declarators).toHaveLength(1);
+    expect(declarators[0]).toMatchObject({
+      pass: PASS,
+      kind: KIND,
+      verdict: "accept",
+      check: ACCEPT_CHECK,
+      code: null,
+    });
+    expectOriginalSpan(declarators[0], code, spans, "b = 2");
+
+    expect(stats.deadBindingRemoval).toBe(2);
+    expect(stats.decisions.counts).toEqual({
+      accept: 2,
+      reject: 1,
+      defer: 0,
+    });
+  });
+
+  it("records a declarator removed from a partially dead declaration", () => {
+    const code = [
+      "(function () {",
+      "  var a = 1, b = 2;",
+      "  return a;",
+      "})();",
+    ].join("\n");
+
+    const { stats, entries } = runFixture(code);
+    const spans = collectSpans(code);
+    const declarators = entriesWith(entries, "accept", ACCEPT_CHECK);
+
+    expect(declarators).toHaveLength(1);
+    expect(declarators[0].nodeType).toBe("VariableDeclarator");
+    expectOriginalSpan(declarators[0], code, spans, "b = 2");
+    expect(stats.deadBindingRemoval).toBe(1);
+  });
+
+  it("records inner bindings deleted together with an outer function using their own spans", () => {
+    const code = [
+      "(function () {",
+      "  function outer() {",
+      "    var inner = 1;",
+      "    function innerFn() {}",
+      "  }",
+      "  return 1;",
+      "})();",
+    ].join("\n");
+
+    const { entries } = runFixture(code);
+    const spans = collectSpans(code);
+    const accepts = entriesWith(entries, "accept", ACCEPT_CHECK);
+    const snippets = accepts.map((entry) => code.slice(entry.start, entry.end));
+
+    expect(accepts).toHaveLength(3);
+    expect(snippets).toContain(
+      [
+        "function outer() {",
+        "    var inner = 1;",
+        "    function innerFn() {}",
+        "  }",
+      ].join("\n")
+    );
+    expect(snippets).toContain("function innerFn() {}");
+    expect(snippets).toContain("inner = 1");
+
+    // 每个记录用自己的 span，且不重复记录同一节点。
+    expect(
+      new Set(accepts.map((entry) => `${entry.start}:${entry.end}`)).size
+    ).toBe(3);
+
+    for (const entry of accepts) {
+      expect(entry).toMatchObject({
+        pass: PASS,
+        kind: KIND,
+        check: ACCEPT_CHECK,
+        code: null,
+      });
+      expect(spans).toContainEqual({
+        type: entry.nodeType,
+        start: entry.start,
+        end: entry.end,
+      });
+    }
+  });
+
+  it("keeps dispositions deterministic across repeated runs", () => {
+    const code = [
+      "(function () {",
+      "  function outer() {",
+      "    var a = 1;",
+      "    var b = 2;",
+      "    function inner() {}",
+      "  }",
+      "  class C {}",
+      "  return 1;",
+      "})();",
+    ].join("\n");
+
+    const runs = Array.from({ length: 3 }, () => runFixture(code).entries);
+
+    expect(runs[1]).toEqual(runs[0]);
+    expect(runs[2]).toEqual(runs[0]);
+    expect(runs[0].map((entry) => entry.ordinal)).toEqual(
+      runs[0].map((_, index) => index)
+    );
+  });
+});
+
+describe("deadBindings adjudication · refuse", () => {
+  const cases = [
+    {
+      name: "program scope",
+      code: "(function () { return 1; })();",
+      family: "hoisting",
+      refusalCode: "program-scope",
+      category: "bind",
+      nodeType: "Program",
+      span: false,
+    },
+    {
+      name: "class declaration",
+      code: "(function () { class C {} return 1; })();",
+      family: "observable-write",
+      refusalCode: "class-declaration",
+      category: "bind",
+      nodeType: "ClassDeclaration",
+    },
+    {
+      name: "directive promotion of a function",
+      code: '(function () { function unused() {} "use strict"; return 1; })();',
+      family: "directive-prologue",
+      refusalCode: "directive-promotion",
+      category: "control",
+      nodeType: "FunctionDeclaration",
+    },
+    {
+      name: "Annex B block function",
+      code: "(function () { if (true) { function f() {} } return 1; })();",
+      family: "hoisting",
+      refusalCode: "annex-b-function",
+      category: "bind",
+      nodeType: "FunctionDeclaration",
+    },
+    {
+      name: "destructuring declaration",
+      code: "(function () { var { x } = { x: 1 }; return 1; })();",
+      family: "observable-write",
+      refusalCode: "destructuring-declaration",
+      category: "read",
+      nodeType: "VariableDeclarator",
+    },
+    {
+      name: "for-head binding",
+      code: "(function () { for (var i = 0; ; ) break; return 1; })();",
+      family: "hoisting",
+      refusalCode: "for-head-binding",
+      category: "bind",
+      nodeType: "VariableDeclarator",
+    },
+    {
+      name: "effectful initializer",
+      code: "(function () { var x = sideEffect(); return 1; })();",
+      family: "effect-none",
+      refusalCode: "effectful-initializer",
+      category: "call",
+      nodeType: "VariableDeclarator",
+    },
+  ];
+
+  for (const testCase of cases) {
+    it(`records a reject for ${testCase.name}`, () => {
+      const { stats, entries } = runFixture(testCase.code);
+      const rejects = entriesWith(entries, "reject", testCase.family).filter(
+        (entry) => entry.code === testCase.refusalCode
+      );
+
+      expect(rejects).toHaveLength(1);
+      expect(rejects[0]).toMatchObject({
+        pass: PASS,
+        kind: KIND,
+        nodeType: testCase.nodeType,
+        verdict: "reject",
+        check: testCase.family,
+        code: testCase.refusalCode,
+      });
+      if (testCase.span === false) {
+        expect(rejects[0]).toMatchObject({
+          start: null,
+          end: null,
+          path: "Program",
+        });
+      } else {
+        expect(Number.isInteger(rejects[0].start)).toBe(true);
+        expect(Number.isInteger(rejects[0].end)).toBe(true);
+      }
+      expect(stats.refusals).toContainEqual(
+        expect.objectContaining({
+          code: testCase.refusalCode,
+          category: testCase.category,
+        })
+      );
+    });
+  }
+
+  it("records the dynamic-scope reject with a stable Program anchor", () => {
+    const code = '(function () { var unused; eval("1"); return 1; })();';
+    const first = runFixture(code);
+    const second = runFixture(code);
+
+    expect(first.entries).toHaveLength(1);
+    expect(first.entries[0]).toMatchObject({
+      pass: PASS,
+      kind: KIND,
+      nodeType: "Program",
+      start: null,
+      end: null,
+      path: "Program",
+      verdict: "reject",
+      check: "dynamic-scope",
+      code: "direct-eval",
+    });
+    expect(second.entries[0].anchorId).toBe(first.entries[0].anchorId);
+    expect(first.stats.refusals).toHaveLength(1);
+    expect(first.stats.deadBindingRemoval).toBe(0);
+  });
+
+  it("anchors the program-scope reject on Program without a mutable span", () => {
+    const code = "(function () { return 1; })();";
+    const first = runFixture(code);
+    const second = runFixture(code);
+    const reject = first.entries.find(
+      (entry) => entry.code === "program-scope"
+    );
+
+    expect(reject).toMatchObject({
+      nodeType: "Program",
+      start: null,
+      end: null,
+      path: "Program",
+      check: "hoisting",
+      code: "program-scope",
+    });
+    expect(
+      second.entries.find((entry) => entry.code === "program-scope").anchorId
+    ).toBe(reject.anchorId);
+  });
+
+  it("records directive promotion when a whole declaration would be removed", () => {
+    const code = '(function () { var unused = 1; "use strict"; return 1; })();';
+    const { entries } = runFixture(code);
+    const rejects = entriesWith(entries, "reject", "directive-prologue");
+
+    expect(rejects).toHaveLength(1);
+    expect(rejects[0].nodeType).toBe("VariableDeclaration");
+    expect(rejects[0].code).toBe("directive-promotion");
+  });
+});
+
+describe("deadBindings adjudication · data and behavior boundaries", () => {
+  it("stores only plain JSON data in decisions", () => {
+    const code = [
+      "(function () {",
+      "  var a = 1;",
+      "  function unused() {}",
+      "  return a;",
+      "})();",
+    ].join("\n");
+    const { entries } = runFixture(code);
+
+    for (const entry of entries) {
+      expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
+    }
+  });
+
+  it("leaves snapshot and generated output unchanged", () => {
+    const code = [
+      "(function () {",
+      "  var a = 1;",
+      "  var b = 2;",
+      "  function unused() { return 1; }",
+      "  return a;",
+      "})();",
+    ].join("\n");
+    const { ast, stats } = runFixture(code);
+
+    expect(snapshotStats(stats)).toEqual({
+      pureStatementRemoval: 0,
+      deadBranchFold: 0,
+      deadBindingRemoval: 2,
+      refusals: [
+        {
+          code: "program-scope",
+          category: "bind",
+          reason: "顶层绑定可能创建全局属性 / 模块导出",
+        },
+      ],
+    });
+    expect(snapshotStats(stats)).not.toHaveProperty("decisions");
+    expect(generate(ast).code).toBe(
+      ["(function () {", "  var a = 1;", "  return a;", "})();"].join("\n")
+    );
+  });
+});
