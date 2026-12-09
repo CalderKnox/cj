@@ -30,6 +30,14 @@ Options:
   --split-string Include String.prototype.split projection cases
   --array-projection Include inline array flat/concat projection cases
   --sequence-split Include comma-sequence statement split cases
+  --indirect-call Include indirect-call accept / refuse cases (Phase 2)
+  --indirect-jump Include indirect-jump accept / refuse cases (Phase 2)
+  --webpack       Include webpack unpacking cases (Phase 3)
+  --browserify    Include Browserify unpacking cases (Phase 3)
+  --es6-syntax    Include ES6+ syntax recovery cases (Phase 3)
+  --async-await   Include async/await reconstruction cases (Phase 3)
+  --class         Include class reconstruction cases (Phase 3)
+  --typescript-helpers Include TypeScript helper recovery cases (Phase 3)
   --bound <n>     Integer bound for translation validation (default: 1048576)
   --json          Print machine-readable JSON
   --out <file>    Write JSON report to <file>
@@ -88,6 +96,14 @@ function parseArgs(argv) {
     includeSplitString: false,
     includeArrayProjection: false,
     includeSequenceSplit: false,
+    includeIndirectCall: false,
+    includeIndirectJump: false,
+    includeWebpack: false,
+    includeBrowserify: false,
+    includeEs6Syntax: false,
+    includeAsyncAwait: false,
+    includeClass: false,
+    includeTypeScriptHelpers: false,
     bound: 1_048_576,
     json: false,
     out: null,
@@ -178,6 +194,46 @@ function parseArgs(argv) {
         break;
       }
 
+      case "--indirect-call": {
+        options.includeIndirectCall = true;
+        break;
+      }
+
+      case "--indirect-jump": {
+        options.includeIndirectJump = true;
+        break;
+      }
+
+      case "--webpack": {
+        options.includeWebpack = true;
+        break;
+      }
+
+      case "--browserify": {
+        options.includeBrowserify = true;
+        break;
+      }
+
+      case "--es6-syntax": {
+        options.includeEs6Syntax = true;
+        break;
+      }
+
+      case "--async-await": {
+        options.includeAsyncAwait = true;
+        break;
+      }
+
+      case "--class": {
+        options.includeClass = true;
+        break;
+      }
+
+      case "--typescript-helpers": {
+        options.includeTypeScriptHelpers = true;
+        break;
+      }
+
       case "--bound": {
         options.bound = positiveInteger(argv[++index], argument);
         break;
@@ -234,13 +290,19 @@ function renderTable(report) {
 
   const rows = report.cases.map((entry) => {
     const canonical =
-      entry.kind === "expression"
-        ? entry.canonicalExact
-          ? "exact"
-          : "differ"
-        : entry.programCanonicalExact
-          ? "program"
-          : "differ";
+      entry.verdict === "refuse"
+        ? "refuse"
+        : entry.capability
+          ? entry.capabilityMetricPassed
+            ? "cap"
+            : "differ"
+          : entry.kind === "expression"
+            ? entry.canonicalExact
+              ? "exact"
+              : "differ"
+            : entry.programCanonicalExact
+              ? "program"
+              : "differ";
     const raw = entry.rawExact ? "exact" : "differ";
     const oracle =
       entry.obfuscationOracle && entry.reconstructionOracle
@@ -260,7 +322,7 @@ function renderTable(report) {
 
   const { summary } = report;
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases}, numeric-builtin ${summary.numericBuiltinCases}, object-global ${summary.objectGlobalCases}, split-string ${summary.splitStringCases}, array-projection ${summary.arrayProjectionCases}, sequence-split ${summary.sequenceSplitCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases}, numeric-builtin ${summary.numericBuiltinCases}, object-global ${summary.objectGlobalCases}, split-string ${summary.splitStringCases}, array-projection ${summary.arrayProjectionCases}, sequence-split ${summary.sequenceSplitCases}, indirect-call ${summary.indirectCallCases}, indirect-jump ${summary.indirectJumpCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
@@ -275,6 +337,14 @@ function renderTable(report) {
     `split-string canonical ${(summary.splitStringCanonicalExactRate * 100).toFixed(1)}% (${summary.splitStringCanonicalExact}/${summary.splitStringCases})`,
     `array-projection canonical ${(summary.arrayProjectionCanonicalExactRate * 100).toFixed(1)}% (${summary.arrayProjectionCanonicalExact}/${summary.arrayProjectionCases})`,
     `sequence-split canonical ${(summary.sequenceSplitCanonicalExactRate * 100).toFixed(1)}% (${summary.sequenceSplitCanonicalExact}/${summary.sequenceSplitCases})`,
+    `indirect-call canonical ${(summary.indirectCallCanonicalExactRate * 100).toFixed(1)}% (${summary.indirectCallCanonicalExact}/${summary.indirectCallAcceptCases})`,
+    `indirect-call refuse decisions ${(summary.indirectCallRefuseDecisionRate * 100).toFixed(1)}% (${summary.indirectCallRefuseDecision}/${summary.indirectCallRefuseCases})`,
+    `indirect-jump canonical ${(summary.indirectJumpCanonicalExactRate * 100).toFixed(1)}% (${summary.indirectJumpCanonicalExact}/${summary.indirectJumpAcceptCases})`,
+    `indirect-jump refuse decisions ${(summary.indirectJumpRefuseDecisionRate * 100).toFixed(1)}% (${summary.indirectJumpRefuseDecision}/${summary.indirectJumpRefuseCases})`,
+    ...Object.entries(summary.capabilities ?? {}).map(
+      ([metric, entry]) =>
+        `${metric} ${(entry.rate * 100).toFixed(1)}% (${entry.passed}/${entry.total})${entry.open ? " [open]" : ""}`
+    ),
     `oracle pass ${(summary.oraclePassRate * 100).toFixed(1)}%`,
     `certificates ${summary.certificatesVerified}/${summary.certificates}`,
     `status ${summary.status.toUpperCase()}`,

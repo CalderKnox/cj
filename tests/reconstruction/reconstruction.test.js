@@ -1,6 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { sha256, stableStringify } from "../vv/harness/stable.js";
 import { runBenchmark, wilsonInterval } from "./benchmark.js";
+import {
+  CASE_COUNT,
+  CASE_MODULES,
+  CASES,
+  generateCaseCorpus,
+  generateModuleCases,
+  generateRegisteredCase,
+  hashCorpus,
+} from "./cases/index.js";
 import {
   checkCertificate,
   createProofContext,
@@ -32,6 +43,8 @@ import {
   generateSliceTableCase,
   generateSplitStringCase,
   generateSequenceSplitCase,
+  INDIRECT_CALL_VARIANTS,
+  INDIRECT_JUMP_VARIANTS,
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
@@ -292,6 +305,246 @@ describe("paired corpus generator", () => {
     );
     expect(first.obfuscated).toContain("(console.log");
     expect(first.original).not.toContain("(console.log");
+  });
+});
+
+describe("indirect case modules", { timeout: 60_000 }, () => {
+  it("registers explicit modules without widening the generator", () => {
+    expect(CASE_MODULES.map((module) => module.id)).toEqual([
+      "indirect-call",
+      "indirect-jump",
+      "webpack",
+      "browserify",
+      "es6-syntax",
+      "async-await",
+      "class",
+      "typescript-helpers",
+    ]);
+    expect(CASE_COUNT).toBe(CASES.length);
+    expect(CASE_COUNT).toBe(
+      CASE_MODULES.reduce((total, module) => total + module.variants.length, 0)
+    );
+
+    for (const module of CASE_MODULES) {
+      expect(module.kind).toBe(module.id);
+      expect(module.generate).toBeTypeOf("function");
+      expect(module.variants.length).toBeGreaterThan(0);
+
+      const names = module.variants.map((variant) => variant.name);
+
+      expect(new Set(names).size).toBe(names.length);
+
+      for (const variant of module.variants) {
+        expect(["accept", "refuse"]).toContain(variant.verdict);
+      }
+
+      expect(generateRegisteredCase(module.id, { seed: 7, index: 0 })).toEqual(
+        module.generate({ seed: 7, index: 0 })
+      );
+    }
+  });
+
+  it("emits the shared case shape for every variant", () => {
+    for (const module of CASE_MODULES) {
+      const cases = generateModuleCases(module.id, { seed: 7 });
+
+      expect(cases).toHaveLength(module.variants.length);
+
+      cases.forEach((testCase, index) => {
+        const variant = module.variants[index];
+        const { expected } = testCase.config;
+
+        expect(testCase.id).toBe(`${module.id}-${variant.name}-7-${index}`);
+        expect(testCase.kind).toBe(module.kind);
+        expect(testCase.tier).toBe("tested");
+        expect(testCase.env).toEqual({});
+        expect(testCase.variant).toBe(variant.name);
+        expect(testCase.verdict).toBe(variant.verdict);
+        expect(testCase.original).toBeTypeOf("string");
+        expect(testCase.original.length).toBeGreaterThan(0);
+        expect(testCase.obfuscated).toBeTypeOf("string");
+        expect(testCase.obfuscated.length).toBeGreaterThan(0);
+        // refuse 语料经常用 original === obfuscated 表达“必须保持原样”；
+        // 只有 accept 变体必须证明输入确实被改写。
+        if (testCase.verdict === "accept") {
+          expect(testCase.obfuscated).not.toBe(testCase.original);
+        }
+        expect(testCase.config.kind).toBe(module.kind);
+        expect(testCase.config.seed).toBe(7);
+        expect(testCase.config.index).toBe(index);
+        expect(testCase.config.variant).toBe(variant.name);
+        expect(testCase.config.verdict).toBe(variant.verdict);
+        expect(testCase.provenance.originalHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(testCase.provenance.obfuscatedHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(testCase.provenance.configHash).toMatch(/^[a-f0-9]{64}$/);
+
+        if (testCase.verdict === "accept") {
+          expect(expected.reason).toBeNull();
+          expect(expected.check).toBeTypeOf("string");
+          expect(expected.check.length).toBeGreaterThan(0);
+          expect(
+            expected.code === null || typeof expected.code === "string"
+          ).toBe(true);
+        } else {
+          for (const key of ["reason", "check", "code"]) {
+            expect(expected[key]).toBeTypeOf("string");
+            expect(expected[key].length).toBeGreaterThan(0);
+          }
+        }
+      });
+    }
+  });
+
+  it("covers the accept and refuse forms from the A2 case tables", () => {
+    for (const module of CASE_MODULES) {
+      const verdicts = new Set(
+        generateModuleCases(module.id, { seed: 7 }).map(
+          (testCase) => testCase.verdict
+        )
+      );
+
+      expect(verdicts).toContain("accept");
+      expect(verdicts).toContain("refuse");
+    }
+
+    const callNames = new Set(
+      CASE_MODULES.find((module) => module.id === "indirect-call").variants.map(
+        (variant) => variant.name
+      )
+    );
+
+    for (const name of [
+      "object-pool-static-key",
+      "object-pool-numeric-key",
+      "array-table-index",
+      "factory-table",
+      "alias-table",
+      "pure-offset-call-through",
+      "refuse-mutable-table",
+      "refuse-proxy",
+      "refuse-dynamic-scope",
+    ]) {
+      expect(callNames.has(name)).toBe(true);
+    }
+
+    const jumpNames = new Set(
+      CASE_MODULES.find((module) => module.id === "indirect-jump").variants.map(
+        (variant) => variant.name
+      )
+    );
+
+    for (const name of [
+      "selector-table-linear",
+      "transition-table-linear",
+      "entry-through-table",
+      "diamond-through-table",
+      "refuse-non-primitive-value",
+      "refuse-fallthrough",
+    ]) {
+      expect(jumpNames.has(name)).toBe(true);
+    }
+  });
+
+  it("keeps multi-key and identity-name cases diagnosable", () => {
+    const callCases = generateModuleCases("indirect-call", { seed: 7 });
+
+    const multipleKey = callCases.find(
+      (testCase) => testCase.variant === "refuse-multiple-key-defs"
+    );
+
+    expect(multipleKey.obfuscated).toContain("function run(flag)");
+    expect(multipleKey.obfuscated).toContain("if (flag)");
+    expect(multipleKey.obfuscated).not.toContain("if (0)");
+
+    const identityName = callCases.find(
+      (testCase) => testCase.variant === "refuse-identity-name"
+    );
+
+    expect(identityName.obfuscated).toMatch(/T\["a"\]\(3\)/);
+  });
+
+  it("keeps runtime-unknown jump refusals unchanged in the full pipeline", () => {
+    const disabled = Object.freeze({
+      transforms: { indirectCall: false, indirectJump: false },
+    });
+    const jumpCases = generateModuleCases("indirect-jump", { seed: 7 });
+
+    for (const name of ["refuse-mutable-table", "refuse-multiple-state-defs"]) {
+      const testCase = jumpCases.find((entry) => entry.variant === name);
+      const enabled = rebuildBundle(testCase.obfuscated, {
+        adjudication: "full",
+      });
+      const baseline = rebuildBundle(testCase.obfuscated, disabled);
+      const entries = enabled.decisionLog.entries.filter(
+        (entry) => entry.pass === "indirectJump"
+      );
+
+      expect(enabled.audit.status, name).toBe("verified");
+      expect(enabled.code, name).toBe(baseline.code);
+      expect(entries.length, name).toBeGreaterThan(0);
+      expect(entries.at(-1), name).toMatchObject({
+        verdict: "reject",
+        check: testCase.config.expected.check,
+        code: testCase.config.expected.code,
+      });
+    }
+  });
+
+  it("hashes deterministically per seed and differs across seeds", () => {
+    const first = generateCaseCorpus({ seed: 7 });
+    const second = generateCaseCorpus({ seed: 7 });
+    const different = generateCaseCorpus({ seed: 8 });
+
+    expect(first.count).toBe(CASE_COUNT);
+    expect(first.corpusHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.corpusHash).toBe(second.corpusHash);
+    expect(first.corpusHash).not.toBe(different.corpusHash);
+    expect(first.cases.map((entry) => entry.original)).toEqual(
+      second.cases.map((entry) => entry.original)
+    );
+    expect(first.cases.map((entry) => entry.obfuscated)).toEqual(
+      second.cases.map((entry) => entry.obfuscated)
+    );
+    expect(hashCorpus(first.cases)).toBe(first.corpusHash);
+  });
+
+  it("keeps provenance recomputable by the certificate evidence pipeline", () => {
+    const corpus = generateCaseCorpus({ seed: 7 });
+
+    for (const testCase of corpus.cases) {
+      expect(testCase.provenance.originalHash).toBe(sha256(testCase.original));
+      expect(testCase.provenance.obfuscatedHash).toBe(
+        sha256(testCase.obfuscated)
+      );
+      expect(testCase.provenance.configHash).toBe(
+        sha256(stableStringify(testCase.config))
+      );
+      expect(stableStringify(JSON.parse(JSON.stringify(testCase.config)))).toBe(
+        stableStringify(testCase.config)
+      );
+    }
+  });
+
+  it("is consumable by the differential oracle", async () => {
+    // Phase 3 capability 语料的 original 是语义参考而非等价配对，其等价性
+    // 由 benchmark 的 capability evaluator（closed-runtime verified）单独
+    // 证明；这里只对 Phase 2 的配对 indirect 语料做行为差分。
+    const corpus = generateCaseCorpus({
+      seed: 7,
+      modules: ["indirect-call", "indirect-jump"],
+    });
+
+    for (const testCase of corpus.cases) {
+      const oracle = await compareOracles(
+        testCase.original,
+        testCase.obfuscated,
+        { kind: "program" }
+      );
+
+      expect(oracle.kind).toBe("program");
+      expect(oracle.reference.status).toBe("skipped");
+      expect(oracle.ok).toBe(true);
+    }
   });
 });
 
@@ -824,6 +1077,90 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     }
 
     expect(report.summary.sequenceSplitCanonicalExactRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers indirect-call canonical forms and refuse decisions", async () => {
+    const report = await runBenchmark({
+      count: 5,
+      seed: 20_261_210,
+      includeIndirectCall: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter(
+      (entry) => entry.kind === "indirect-call"
+    );
+    const accepts = cases.filter((entry) => entry.verdict === "accept");
+    const refuses = cases.filter((entry) => entry.verdict === "refuse");
+
+    expect(accepts).toHaveLength(
+      INDIRECT_CALL_VARIANTS.filter((variant) => variant.verdict === "accept")
+        .length
+    );
+    expect(refuses).toHaveLength(
+      INDIRECT_CALL_VARIANTS.filter((variant) => variant.verdict === "refuse")
+        .length
+    );
+
+    for (const entry of accepts) {
+      expect(entry.programCanonicalForm, entry.id).toBe(
+        "closed-runtime-verified"
+      );
+      expect(entry.programCanonicalExact, entry.id).toBe(true);
+      expect(entry.reconstructionOracle, entry.id).toBe(true);
+    }
+
+    for (const entry of refuses) {
+      expect(entry.refuseDecisionMatched, entry.id).toBe(true);
+      expect(entry.passOutputUnchanged, entry.id).toBe(true);
+      expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
+      expect(entry.oracle.obfuscation.ok, entry.id).toBe(true);
+    }
+
+    expect(report.summary.indirectCallCanonicalExactRate).toBe(1);
+    expect(report.summary.indirectCallRefuseDecisionRate).toBe(1);
+    expect(report.summary.status).toBe("pass");
+  });
+
+  it("recovers indirect-jump canonical forms and refuse decisions", async () => {
+    const report = await runBenchmark({
+      count: 5,
+      seed: 20_261_210,
+      includeIndirectJump: true,
+      context: proof.context,
+    });
+    const cases = report.cases.filter(
+      (entry) => entry.kind === "indirect-jump"
+    );
+    const accepts = cases.filter((entry) => entry.verdict === "accept");
+    const refuses = cases.filter((entry) => entry.verdict === "refuse");
+
+    expect(accepts).toHaveLength(
+      INDIRECT_JUMP_VARIANTS.filter((variant) => variant.verdict === "accept")
+        .length
+    );
+    expect(refuses).toHaveLength(
+      INDIRECT_JUMP_VARIANTS.filter((variant) => variant.verdict === "refuse")
+        .length
+    );
+
+    for (const entry of accepts) {
+      expect(entry.programCanonicalForm, entry.id).toBe(
+        "closed-runtime-verified"
+      );
+      expect(entry.programCanonicalExact, entry.id).toBe(true);
+      expect(entry.reconstructionOracle, entry.id).toBe(true);
+    }
+
+    for (const entry of refuses) {
+      expect(entry.refuseDecisionMatched, entry.id).toBe(true);
+      expect(entry.passOutputUnchanged, entry.id).toBe(true);
+      expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
+      expect(entry.oracle.obfuscation.ok, entry.id).toBe(true);
+    }
+
+    expect(report.summary.indirectJumpCanonicalExactRate).toBe(1);
+    expect(report.summary.indirectJumpRefuseDecisionRate).toBe(1);
     expect(report.summary.status).toBe("pass");
   });
 
