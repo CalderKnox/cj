@@ -1,8 +1,16 @@
+import {
+  createDecisionLog,
+  recordDecision as recordDecisionEntry,
+} from "./decision.js";
+
 /**
  * 结构变换的统计与拒绝记录。
  *
  * `refusals` 是可审计的“为什么没做”，而不是静默跳过；同一原因只记录一次，
  * 避免大型 bundle 产生成千上万条重复项。
+ *
+ * `decisions` 是 A0 定义的精细化裁决日志，只在内存中聚合；`snapshotStats`
+ * 不输出它，避免改变既有审计形状。
  *
  * @returns {{
  *   pureStatementRemoval: number,
@@ -10,6 +18,7 @@
  *   deadBindingRemoval: number,
  *   refusals: Array<{ code: string, category: string, reason: string }>,
  *   refused: Set<string>,
+ *   decisions: ReturnType<typeof createDecisionLog>,
  * }}
  */
 export function createStats() {
@@ -25,7 +34,22 @@ export function createStats() {
     scalarFactStats: null,
     refusals: [],
     refused: new Set(),
+    decisions: createDecisionLog(),
   };
+}
+
+/**
+ * 把一条精细化裁决转发到 `stats.decisions`。
+ *
+ * pass 只需持有 `stats`，无需直接导入 decision 模块；这样统计层是唯一
+ * 的转发点，且 `snapshotStats` 的既有输出不受影响。
+ *
+ * @param {ReturnType<typeof createStats>} stats
+ * @param {object} decision
+ * @returns {void}
+ */
+export function recordDecision(stats, decision) {
+  recordDecisionEntry(stats.decisions, decision);
 }
 
 /**
