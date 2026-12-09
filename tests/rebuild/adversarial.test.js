@@ -305,7 +305,9 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
     const safe =
       "(function () { var initialized; typeof initialized; return 1; })();";
 
-    const safeResult = rebuildBundle(safe);
+    const safeResult = rebuildBundle(safe, {
+      transforms: { es6Syntax: false },
+    });
     expect(squeeze(safeResult.code)).not.toContain("typeof initialized");
     expectSameBehavior(safe, safeResult.code, "read/typeof-var-removable");
 

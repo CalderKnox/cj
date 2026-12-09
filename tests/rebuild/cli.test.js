@@ -44,7 +44,7 @@ describe("rebuild CLI", () => {
     const io = makeIo();
     await expect(runCli([inputPath, "--rebuild"], io)).resolves.toBe(0);
     const output = io.stdoutText().replaceAll(/\s+/g, " ").trim();
-    expect(output).toBe("(function () { return 1; })();");
+    expect(output).toBe("(() => { return 1; })();");
     expect(io.stderrText()).toBe("");
   });
 

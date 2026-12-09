@@ -24,7 +24,7 @@ export const SEMANTIC_CASES = [
   {
     id: "pure/dead-binding",
     code: "(function (x) { var a = 1; var b = 2; function g() { return a; } return g() + x; })();",
-    keep: ["var a = 1"],
+    keep: ["const a = 1"],
     drop: ["var b = 2"],
   },
   {

@@ -94,6 +94,7 @@ describe("rebuildBundle: result contract", () => {
         deadBindings: false,
         pureStatements: false,
         deadBranches: false,
+        es6Syntax: false,
       },
     });
 
@@ -175,7 +176,9 @@ describe("rebuildBundle: structural transforms", () => {
     const input =
       "(function (x) { var a = 1; var b = 2; let c = 3; const d = 4; function g() { return a; } return g() + x; })();";
 
-    const result = rebuildBundle(input);
+    const result = rebuildBundle(input, {
+      transforms: { es6Syntax: false },
+    });
     const output = squeeze(result.code);
 
     expect(output).toContain("var a = 1");
@@ -190,7 +193,7 @@ describe("rebuildBundle: structural transforms", () => {
       'function f() { var unused; "use strict", g(); return this === undefined; } function g() {} result = f();';
 
     const result = rebuildBundle(input, {
-      transforms: { pureStatements: false },
+      transforms: { pureStatements: false, es6Syntax: false },
     });
     const output = squeeze(result.code);
 
@@ -207,7 +210,9 @@ describe("rebuildBundle: structural transforms", () => {
     const input =
       "(function () { var unused = log.push('init'); return 1; })();";
 
-    const result = rebuildBundle(input);
+    const result = rebuildBundle(input, {
+      transforms: { es6Syntax: false },
+    });
     const output = squeeze(result.code);
 
     expect(output).toContain("var unused = log.push");
