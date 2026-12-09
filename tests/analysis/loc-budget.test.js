@@ -30,7 +30,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // which V2-4b needs). Approved as part of the CJIR v2 implementation goal.
 // CJIR v2 V2-2 cut (2026-12-09): full core node coverage in the op table;
 // measured +460 over V2-1 (plan estimate +1,050).
-const BASELINE = 27980;
+// CJIR v2 V2-3 cut (2026-12-09): ir-cfg.js + ir-dataflow.js; measured +832
+// over V2-2 (plan estimate +700).
+const BASELINE = 28812;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

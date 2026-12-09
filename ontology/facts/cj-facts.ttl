@@ -159,7 +159,8 @@ cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
         cj:analysisCallBoundaryComponent , cj:analysisIrVerifyComponent ,
         cj:analysisIrComponent , cj:analysisIrCoreComponent ,
         cj:analysisIrOpsComponent , cj:analysisIrLowerComponent ,
-        cj:analysisIrLiftComponent , cj:analysisCpgComponent ,
+        cj:analysisIrLiftComponent , cj:analysisIrCfgComponent ,
+        cj:analysisIrDataflowComponent , cj:analysisCpgComponent ,
         cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
         cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
         cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
@@ -266,6 +267,18 @@ cj:analysisIrLiftComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/ir-lift.js"@en ;
     rdfs:comment "CJIR v2 → AST 的单一通用 lifting 遍历器与 trivia 回挂。"@zh ;
     cj:sourceFile "src/insights/ir-lift.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrCfgComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-cfg.js"@en ;
+    rdfs:comment "从 Region 派生 op 级程序点与控制流边。"@zh ;
+    cj:sourceFile "src/insights/ir-cfg.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-dataflow.js"@en ;
+    rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表。"@zh ;
+    cj:sourceFile "src/insights/ir-dataflow.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
