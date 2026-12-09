@@ -41,6 +41,14 @@ export const reconstructionLane = {
         includeSplitString: settings.includeSplitString ?? true,
         includeArrayProjection: settings.includeArrayProjection ?? true,
         includeSequenceSplit: settings.includeSequenceSplit ?? true,
+        includeIndirectCall: settings.includeIndirectCall ?? true,
+        includeIndirectJump: settings.includeIndirectJump ?? true,
+        includeWebpack: settings.includeWebpack ?? true,
+        includeBrowserify: settings.includeBrowserify ?? true,
+        includeEs6Syntax: settings.includeEs6Syntax ?? true,
+        includeAsyncAwait: settings.includeAsyncAwait ?? true,
+        includeClass: settings.includeClass ?? true,
+        includeTypeScriptHelpers: settings.includeTypeScriptHelpers ?? true,
         bound: settings.bound ?? 1_048_576,
         thresholds: {
           canonicalExactRate: settings.canonicalExactRate ?? 0.95,
@@ -70,19 +78,82 @@ export const reconstructionLane = {
             settings.arrayProjectionCanonicalExactRate ?? 1,
           sequenceSplitCanonicalExactRate:
             settings.sequenceSplitCanonicalExactRate ?? 1,
+          indirectCallCanonicalExactRate:
+            settings.indirectCallCanonicalExactRate ?? 1,
+          indirectJumpCanonicalExactRate:
+            settings.indirectJumpCanonicalExactRate ?? 1,
+          indirectCallRefuseDecisionRate:
+            settings.indirectCallRefuseDecisionRate ?? 1,
+          indirectJumpRefuseDecisionRate:
+            settings.indirectJumpRefuseDecisionRate ?? 1,
+          webpackUnpackCanonicalExactRate:
+            settings.webpackUnpackCanonicalExactRate ?? 1,
+          webpackUnpackRefuseDecisionRate:
+            settings.webpackUnpackRefuseDecisionRate ?? 1,
+          browserifyUnpackCanonicalExactRate:
+            settings.browserifyUnpackCanonicalExactRate ?? 1,
+          browserifyUnpackRefuseDecisionRate:
+            settings.browserifyUnpackRefuseDecisionRate ?? 1,
+          es6SyntaxCanonicalExactRate:
+            settings.es6SyntaxCanonicalExactRate ?? 1,
+          es6SyntaxRefuseDecisionRate:
+            settings.es6SyntaxRefuseDecisionRate ?? 1,
+          asyncAwaitCanonicalExactRate:
+            settings.asyncAwaitCanonicalExactRate ?? 1,
+          asyncAwaitRefuseDecisionRate:
+            settings.asyncAwaitRefuseDecisionRate ?? 1,
+          classCanonicalExactRate: settings.classCanonicalExactRate ?? 1,
+          classRefuseDecisionRate: settings.classRefuseDecisionRate ?? 1,
+          typescriptHelpersCanonicalExactRate:
+            settings.typescriptHelpersCanonicalExactRate ?? 1,
+          typescriptHelpersRefuseDecisionRate:
+            settings.typescriptHelpersRefuseDecisionRate ?? 1,
         },
         context: proof.context,
       });
 
       const checks = [];
       const findings = [];
+      const capabilityKinds = new Set([
+        "webpack",
+        "browserify",
+        "es6-syntax",
+        "async-await",
+        "class",
+        "typescript-helpers",
+      ]);
 
       for (const entry of report.cases) {
         const certificateOk = entry.certificates === entry.certificatesVerified;
         const expressionOk =
           entry.kind === "expression" ? entry.canonicalExact : true;
+        const indirectAccept =
+          (entry.kind === "indirect-call" || entry.kind === "indirect-jump") &&
+          entry.verdict === "accept";
+        const indirectRefuse =
+          (entry.kind === "indirect-call" || entry.kind === "indirect-jump") &&
+          entry.verdict === "refuse";
+        const indirectOk = indirectAccept
+          ? entry.programCanonicalExact && entry.indirectPassEvidence === true
+          : indirectRefuse
+            ? entry.refuseDecisionMatched && entry.passOutputUnchanged
+            : true;
+        // L2：open capability metric 在 benchmark 中不参与总状态门禁；这里
+        // 保持同一口径——open case 只报告证据，不算失败。gated metric 必须
+        // 满足生产 pipeline accept / (适用时) 生产 reject 证据。
+        const capabilityApplicable =
+          entry.capability && capabilityKinds.has(entry.kind);
+        const capabilityOk = capabilityApplicable
+          ? entry.capabilityOpen === true ||
+            entry.capabilityMetricPassed === true
+          : true;
         const oracleOk = entry.obfuscationOracle && entry.reconstructionOracle;
-        const passed = expressionOk && oracleOk && certificateOk;
+        const passed =
+          expressionOk &&
+          indirectOk &&
+          capabilityOk &&
+          oracleOk &&
+          certificateOk;
 
         checks.push({
           id: `case:${entry.id}`,
@@ -90,6 +161,9 @@ export const reconstructionLane = {
           status: passed ? "pass" : "fail",
           caseKind: entry.kind,
           canonicalExact: entry.canonicalExact,
+          indirectOk,
+          capabilityOk,
+          capabilityOpen: entry.capabilityOpen ?? null,
           rawExact: entry.rawExact,
           oracle: oracleOk,
           certificates: entry.certificates,
@@ -105,6 +179,67 @@ export const reconstructionLane = {
             evidence: {
               canonical: truncate(entry.canonical ?? "", 500),
               reconstructed: truncate(entry.reconstructed ?? "", 500),
+            },
+          });
+        }
+
+        if (!indirectOk && indirectAccept) {
+          const canonicalOk = entry.programCanonicalExact === true;
+
+          findings.push({
+            severity: "error",
+            code: canonicalOk
+              ? "reconstruction-indirect-pass-evidence-missing"
+              : "reconstruction-indirect-canonical-mismatch",
+            file: entry.id,
+            message: canonicalOk
+              ? "accept case canonical 相同，但生产 rebuild 未记录 indirect pass accept（证据可能空洞）"
+              : "间接调用 / 跳转 accept case 未到达同一程序级规范形",
+            evidence: {
+              canonical: truncate(entry.programCanonical ?? "", 500),
+              reconstructed: truncate(entry.programReconstructed ?? "", 500),
+              indirectPassEvidence: entry.indirectPassEvidence ?? null,
+              passAcceptDecisions: entry.passAcceptDecisions ?? null,
+              passDisabledAcceptDecisions:
+                entry.passDisabledAcceptDecisions ?? null,
+            },
+          });
+        }
+
+        if (!indirectOk && indirectRefuse) {
+          findings.push({
+            severity: "error",
+            code: "reconstruction-indirect-refuse-decision-missing",
+            file: entry.id,
+            message: "间接调用 / 跳转 refuse case 未记录期望的拒绝裁决",
+            evidence: {
+              expected: entry.expected ?? null,
+              passDecisions: entry.passDecisions,
+              passOutputUnchanged: entry.passOutputUnchanged,
+            },
+          });
+        }
+
+        if (!capabilityOk) {
+          findings.push({
+            severity: "error",
+            code: "reconstruction-capability-metric-failed",
+            file: entry.id,
+            message: `Phase 3 capability ${entry.kind} / ${entry.variant} 未通过其 benchmark evaluator`,
+            evidence: {
+              verdict: entry.verdict,
+              expected: entry.expected ?? null,
+              passEvidence: entry.passEvidence ?? null,
+              pipelineAcceptDecisions: entry.pipelineAcceptDecisions ?? null,
+              passAcceptDecisions: entry.passAcceptDecisions ?? null,
+              passDisabledAcceptDecisions:
+                entry.passDisabledAcceptDecisions ?? null,
+              equivalenceStatus: entry.equivalenceStatus ?? null,
+              refuseDecisionMatched: entry.refuseDecisionMatched ?? null,
+              pipelineRefuseMatched: entry.pipelineRefuseMatched ?? null,
+              pipelineDecisions: entry.pipelineDecisions ?? null,
+              productionRefuseOk: entry.productionRefuseOk ?? null,
+              passBehaviorPreserved: entry.passBehaviorPreserved ?? null,
             },
           });
         }

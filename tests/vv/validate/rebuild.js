@@ -5,6 +5,11 @@ import {
 } from "../../rebuild/fixtures.js";
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
+import {
+  adjudicationFindings,
+  adjudicationFingerprint,
+  adjudicationModeFindings,
+} from "./adjudication.js";
 
 /**
  * 无副作用重建验证。
@@ -86,6 +91,20 @@ export const rebuildLane = {
       const contractOk = Object.values(result.audit.contract).every(
         (value) => value === "pass"
       );
+
+      const adjudicationMode =
+        options.adjudication === "full" ? "full" : "summary";
+      const adjudicationIssues = adjudicationFindings(
+        result.audit.adjudication,
+        { id: `${id}/adjudication`, mode: adjudicationMode }
+      );
+
+      checks.push({
+        id: `${id}/adjudication`,
+        kind: "adjudication",
+        status: adjudicationIssues.length === 0 ? "pass" : "fail",
+      });
+      findings.push(...adjudicationIssues);
 
       checks.push({
         id,
@@ -204,6 +223,139 @@ export const rebuildLane = {
             original: truncate(JSON.stringify(original), 1000),
             rebuilt: truncate(JSON.stringify(rebuilt), 1000),
           },
+        });
+      }
+    }
+
+    validateAdjudicationEvidence();
+
+    /**
+     * 独立验证 rebuild 聚合：summary / full 形状、off、确定性、binding 与
+     * 局部 reject 语义。使用固定小 fixture，不改变重建结论。
+     */
+    function validateAdjudicationEvidence() {
+      const id = "adjudication/rebuild";
+      const code = "(function () { 0; return 1; })();";
+      const other = "(function () { 1; return 1; })();";
+      const runs = Array.from({ length: 3 }, () =>
+        rebuildBundle(code, { adjudication: "full" })
+      );
+      const full = runs[0].audit.adjudication;
+      const fullIssues = adjudicationFindings(full, { id, mode: "full" });
+      const fingerprints = runs.map((run) =>
+        adjudicationFingerprint(run.audit.adjudication)
+      );
+      const deterministic =
+        fingerprints[1].hash === fingerprints[0].hash &&
+        fingerprints[2].hash === fingerprints[0].hash &&
+        JSON.stringify(fingerprints[1].anchors) ===
+          JSON.stringify(fingerprints[0].anchors) &&
+        JSON.stringify(fingerprints[1].summary) ===
+          JSON.stringify(fingerprints[0].summary);
+
+      checks.push({
+        id: `${id}/full`,
+        kind: "adjudication",
+        status: fullIssues.length === 0 ? "pass" : "fail",
+      });
+      findings.push(...fullIssues);
+
+      checks.push({
+        id: `${id}/deterministic`,
+        kind: "adjudication",
+        status: deterministic ? "pass" : "fail",
+      });
+
+      if (!deterministic) {
+        findings.push({
+          severity: "error",
+          code: "rebuild-adjudication-nondeterministic",
+          file: id,
+          message:
+            "三次 rebuild 的 adjudication hash / summary / anchors 不一致",
+        });
+      }
+
+      const summary = rebuildBundle(code, { adjudication: "summary" });
+      const summaryIssues = adjudicationFindings(summary.audit.adjudication, {
+        id: `${id}/summary`,
+        mode: "summary",
+      });
+      const modeIssues = adjudicationModeFindings(
+        summary.audit.adjudication,
+        full,
+        `${id}/mode`
+      );
+
+      checks.push({
+        id: `${id}/mode`,
+        kind: "adjudication",
+        status:
+          summaryIssues.length + modeIssues.length === 0 ? "pass" : "fail",
+      });
+      findings.push(...summaryIssues, ...modeIssues);
+
+      const off = rebuildBundle(code, { adjudication: "off" });
+      const offOk = !("adjudication" in off.audit);
+
+      checks.push({
+        id: `${id}/off`,
+        kind: "adjudication",
+        status: offOk ? "pass" : "fail",
+      });
+
+      if (!offOk) {
+        findings.push({
+          severity: "error",
+          code: "rebuild-adjudication-off",
+          file: id,
+          message: "adjudication: off 仍然输出了 audit.adjudication",
+        });
+      }
+
+      const otherRun = rebuildBundle(other, { adjudication: "summary" });
+      const scriptRun = rebuildBundle(code, {
+        adjudication: "summary",
+        sourceType: "script",
+      });
+      const bindingOk =
+        otherRun.audit.adjudication.hash !== summary.audit.adjudication.hash &&
+        scriptRun.audit.adjudication.hash !== summary.audit.adjudication.hash;
+
+      checks.push({
+        id: `${id}/binding`,
+        kind: "adjudication",
+        status: bindingOk ? "pass" : "fail",
+      });
+
+      if (!bindingOk) {
+        findings.push({
+          severity: "error",
+          code: "rebuild-adjudication-binding",
+          file: id,
+          message: "inputHash / sourceType 变化未改变 adjudication hash",
+        });
+      }
+
+      // pass 级 reject 不等于全局失败：verified 结果可以携带局部拒绝。
+      const local = rebuildBundle("var top = 1; top;");
+      const localOk =
+        local.audit.status === "verified" &&
+        local.audit.rejection === null &&
+        local.audit.adjudication.summary.reject > 0;
+
+      checks.push({
+        id: `${id}/local-reject`,
+        kind: "adjudication",
+        status: localOk ? "pass" : "fail",
+      });
+
+      if (!localOk) {
+        findings.push({
+          severity: "error",
+          code: "rebuild-adjudication-local-reject",
+          file: id,
+          message: "verified 结果的 pass 级 reject 被当成全局失败",
         });
       }
     }

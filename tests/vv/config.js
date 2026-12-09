@@ -191,6 +191,14 @@ export const DEFAULT_CONFIG = {
     includeSplitString: true,
     includeArrayProjection: true,
     includeSequenceSplit: true,
+    includeIndirectCall: true,
+    includeIndirectJump: true,
+    includeWebpack: true,
+    includeBrowserify: true,
+    includeEs6Syntax: true,
+    includeAsyncAwait: true,
+    includeClass: true,
+    includeTypeScriptHelpers: true,
     bound: 1_048_576,
     canonicalExactRate: 0.95,
     oraclePassRate: 1,
@@ -207,6 +215,25 @@ export const DEFAULT_CONFIG = {
     splitStringCanonicalExactRate: 1,
     arrayProjectionCanonicalExactRate: 1,
     sequenceSplitCanonicalExactRate: 1,
+    indirectCallCanonicalExactRate: 1,
+    indirectJumpCanonicalExactRate: 1,
+    indirectCallRefuseDecisionRate: 1,
+    indirectJumpRefuseDecisionRate: 1,
+    webpackUnpackCanonicalExactRate: 1,
+    webpackUnpackRefuseDecisionRate: 1,
+    browserifyUnpackCanonicalExactRate: 1,
+    browserifyUnpackRefuseDecisionRate: 1,
+    es6SyntaxCanonicalExactRate: 1,
+    es6SyntaxRefuseDecisionRate: 1,
+    // async-await / class / typescript-helpers 的 capability 指标沿用 case
+    // 模块的 status:"open"：报告但不参与 benchmark / validate 的总状态门禁。
+    // 阈值保留为 1，便于显式记录目标，而不是放宽或删除。
+    asyncAwaitCanonicalExactRate: 1,
+    asyncAwaitRefuseDecisionRate: 1,
+    classCanonicalExactRate: 1,
+    classRefuseDecisionRate: 1,
+    typescriptHelpersCanonicalExactRate: 1,
+    typescriptHelpersRefuseDecisionRate: 1,
   },
   evaluate: {
     thresholds: {
@@ -334,6 +361,14 @@ const ALLOWED = {
     "includeSplitString",
     "includeArrayProjection",
     "includeSequenceSplit",
+    "includeIndirectCall",
+    "includeIndirectJump",
+    "includeWebpack",
+    "includeBrowserify",
+    "includeEs6Syntax",
+    "includeAsyncAwait",
+    "includeClass",
+    "includeTypeScriptHelpers",
     "bound",
     "canonicalExactRate",
     "oraclePassRate",
@@ -350,6 +385,22 @@ const ALLOWED = {
     "splitStringCanonicalExactRate",
     "arrayProjectionCanonicalExactRate",
     "sequenceSplitCanonicalExactRate",
+    "indirectCallCanonicalExactRate",
+    "indirectJumpCanonicalExactRate",
+    "indirectCallRefuseDecisionRate",
+    "indirectJumpRefuseDecisionRate",
+    "webpackUnpackCanonicalExactRate",
+    "webpackUnpackRefuseDecisionRate",
+    "browserifyUnpackCanonicalExactRate",
+    "browserifyUnpackRefuseDecisionRate",
+    "es6SyntaxCanonicalExactRate",
+    "es6SyntaxRefuseDecisionRate",
+    "asyncAwaitCanonicalExactRate",
+    "asyncAwaitRefuseDecisionRate",
+    "classCanonicalExactRate",
+    "classRefuseDecisionRate",
+    "typescriptHelpersCanonicalExactRate",
+    "typescriptHelpersRefuseDecisionRate",
   ]),
   evaluate: new Set(["thresholds"]),
   "evaluate.thresholds": new Set([
@@ -744,6 +795,26 @@ export function validateConfig(config) {
     config.reconstruction.includeSequenceSplit,
     "reconstruction.includeSequenceSplit"
   );
+  assertBoolean(
+    config.reconstruction.includeIndirectCall,
+    "reconstruction.includeIndirectCall"
+  );
+  assertBoolean(
+    config.reconstruction.includeIndirectJump,
+    "reconstruction.includeIndirectJump"
+  );
+
+  for (const key of [
+    "includeWebpack",
+    "includeBrowserify",
+    "includeEs6Syntax",
+    "includeAsyncAwait",
+    "includeClass",
+    "includeTypeScriptHelpers",
+  ]) {
+    assertBoolean(config.reconstruction[key], `reconstruction.${key}`);
+  }
+
   assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
 
   for (const key of [
@@ -762,6 +833,22 @@ export function validateConfig(config) {
     "splitStringCanonicalExactRate",
     "arrayProjectionCanonicalExactRate",
     "sequenceSplitCanonicalExactRate",
+    "indirectCallCanonicalExactRate",
+    "indirectJumpCanonicalExactRate",
+    "indirectCallRefuseDecisionRate",
+    "indirectJumpRefuseDecisionRate",
+    "webpackUnpackCanonicalExactRate",
+    "webpackUnpackRefuseDecisionRate",
+    "browserifyUnpackCanonicalExactRate",
+    "browserifyUnpackRefuseDecisionRate",
+    "es6SyntaxCanonicalExactRate",
+    "es6SyntaxRefuseDecisionRate",
+    "asyncAwaitCanonicalExactRate",
+    "asyncAwaitRefuseDecisionRate",
+    "classCanonicalExactRate",
+    "classRefuseDecisionRate",
+    "typescriptHelpersCanonicalExactRate",
+    "typescriptHelpersRefuseDecisionRate",
   ]) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }
