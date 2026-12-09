@@ -160,7 +160,8 @@ cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
         cj:analysisIrComponent , cj:analysisIrCoreComponent ,
         cj:analysisIrOpsComponent , cj:analysisIrLowerComponent ,
         cj:analysisIrLiftComponent , cj:analysisIrCfgComponent ,
-        cj:analysisIrDataflowComponent , cj:analysisCpgComponent ,
+        cj:analysisIrDataflowComponent , cj:analysisIrPrintComponent ,
+        cj:analysisCpgComponent ,
         cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
         cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
         cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
@@ -279,6 +280,12 @@ cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/ir-dataflow.js"@en ;
     rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表。"@zh ;
     cj:sourceFile "src/insights/ir-dataflow.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrPrintComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-print.js"@en ;
+    rdfs:comment "CJIR v2 的确定性 MLIR-like 文本投影。"@zh ;
+    cj:sourceFile "src/insights/ir-print.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;

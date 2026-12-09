@@ -35,7 +35,9 @@ describe(buildProgramIR, () => {
       context: ir.context,
     });
 
-    expect(ir.version).toBe(1);
+    // V2-5: ProgramIR is now a projection over the structured ModuleIR.
+    expect(ir.version).toBe(2);
+    expect(ir.module.version).toBe(2);
     expect(ir.referencesById.size).toBe(ir.functions.length);
     expect(ir.ops.length).toBeGreaterThan(0);
     expect(serializableOps(ir.ops)).toEqual(serializableOps(direct.ops));

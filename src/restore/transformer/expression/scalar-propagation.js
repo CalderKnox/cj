@@ -6,6 +6,7 @@ import {
 import { isAlive } from "../../../utils/path.js";
 import { refuse } from "../../model/stats.js";
 import { createAnalysisFacts, FACT_RESULTS } from "../analysis/facts.js";
+import { createOpFacts } from "../analysis/op-facts.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import {
   argumentsOwner,
@@ -74,10 +75,15 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
   programPath.scope.crawl();
 
   const astVersion = stats?.scalarAstVersion ?? 0;
-  const facts = createAnalysisFacts(programPath, {
-    sourceHash: options.sourceHash,
-    astVersion,
-  });
+  const facts = options.opFacts
+    ? createOpFacts(programPath, {
+        sourceHash: options.sourceHash,
+        astVersion,
+      })
+    : createAnalysisFacts(programPath, {
+        sourceHash: options.sourceHash,
+        astVersion,
+      });
 
   if (stats) {
     stats.scalarAstVersion = astVersion + 1;

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { addOp, structuralDigest } from "../../src/insights/ir-core.js";
 import { liftModule } from "../../src/insights/ir-lift.js";
 import { UNLOWERED } from "../../src/insights/ir-ops.js";
+import { renderModule } from "../../src/insights/ir-print.js";
 import { verifyModule } from "../../src/insights/ir-verify.js";
 import { buildModuleIR } from "../../src/insights/ir.js";
 import { createBindingTable } from "../../src/insights/references.js";
@@ -340,5 +341,15 @@ describe("CJIR v2 coverage and verifier", () => {
 
       expect(op.attributes.binding).toBe(expected);
     }
+  });
+
+  it("renders a deterministic text projection", () => {
+    const result = roundtrip("let x = 1; x + 2;");
+    const first = renderModule(result.module);
+    const second = renderModule(result.module);
+
+    expect(first).toBe(second);
+    expect(first).toContain('module @"cj.ir"');
+    expect(first).toContain('"jsir.binary_expression"');
   });
 });

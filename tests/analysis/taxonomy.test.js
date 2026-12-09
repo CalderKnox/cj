@@ -65,6 +65,7 @@ describe("analysis taxonomy (MECE)", () => {
       "ir-lift.js",
       "ir-cfg.js",
       "ir-dataflow.js",
+      "ir-print.js",
       "cdg.js",
       "cpg.js",
       "cpg-graph.js",

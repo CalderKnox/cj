@@ -305,8 +305,8 @@ const HANDLERS = {
     const consequent = op.regions.consequent;
     const alternate = op.regions.alternate;
 
-    add(op.id, regionEntry(consequent), "next");
-    add(regionEntry(alternate), next, "next");
+    add(op.id, regionEntry(consequent), "true");
+    add(op.id, regionEntry(alternate), "false");
     add(regionExit(consequent), next, "next");
     add(regionExit(alternate), next, "next");
   },

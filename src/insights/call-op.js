@@ -118,6 +118,31 @@ function isEnvCallee(callee) {
 const JS_CALL = "js.call";
 const JS_TAGGED_TEMPLATE = "js.tagged_template";
 
+const CALL_LIKE = new Set([
+  "jsir.call_expression",
+  "jsir.optional_call_expression",
+  "jsir.new_expression",
+  "jsir.tagged_template_expression",
+]);
+
+/**
+ * 建立 AST 节点到 v2 call-like op 的索引。
+ *
+ * @param {object | null} module
+ * @returns {WeakMap<object, object>}
+ */
+function buildV2Index(module) {
+  const index = new WeakMap();
+
+  for (const op of module?.ops ?? []) {
+    if (CALL_LIKE.has(op.name) && op.origin) {
+      index.set(op.origin, op);
+    }
+  }
+
+  return index;
+}
+
 /** 构造程序级 `js.call` op 流；只投影已有事实，顺序为 (cfgId, nodeId, 发现顺序)。 */
 export function buildCallOps(programCFG, options = {}) {
   if (!programCFG?.program || !Array.isArray(programCFG.functions)) {
@@ -125,11 +150,13 @@ export function buildCallOps(programCFG, options = {}) {
   }
 
   const cfgs = options.cfgs ?? programCFG.functions;
-  const { table, referencesById, context = null } = options;
+  const { table, referencesById, context = null, module = null } = options;
 
   if (!table || !referencesById) {
     throw new TypeError("buildCallOps() requires table and referencesById");
   }
+
+  const v2ByNode = buildV2Index(module);
 
   const raw = [];
   let sequence = 0;
@@ -187,8 +214,8 @@ export function buildCallOps(programCFG, options = {}) {
   const ops = selected.map((entry, id) => {
     const op =
       entry.kind === "call"
-        ? buildCallOp(entry, id, table, context)
-        : buildTaggedTemplateOp(entry, id, table);
+        ? buildCallOp(entry, id, table, context, v2ByNode)
+        : buildTaggedTemplateOp(entry, id, table, v2ByNode);
     const { node } = op;
 
     byId.set(op.id, op);
@@ -218,7 +245,7 @@ export function buildCallOps(programCFG, options = {}) {
   };
 }
 
-function buildCallOp({ cfg, call, sourceOrder }, id, table, context) {
+function buildCallOp({ cfg, call, sourceOrder }, id, table, context, v2ByNode) {
   const node = call.path?.node ?? null;
   const identity = calleeIdentityOf(node, call.path ?? null, table);
   const outcome = context
@@ -227,6 +254,7 @@ function buildCallOp({ cfg, call, sourceOrder }, id, table, context) {
   return freezeOp({
     opName: JS_CALL,
     id,
+    v2OpId: v2ByNode.get(node)?.id ?? null,
     dialect: "js",
     cfgId: cfg.id,
     nodeId: call.nodeId,
@@ -252,7 +280,12 @@ function buildCallOp({ cfg, call, sourceOrder }, id, table, context) {
   });
 }
 
-function buildTaggedTemplateOp({ cfg, tagged, sourceOrder }, id, table) {
+function buildTaggedTemplateOp(
+  { cfg, tagged, sourceOrder },
+  id,
+  table,
+  v2ByNode
+) {
   const node = tagged.path?.node ?? null;
   const argumentPaths = (tagged.expressions ?? []).map((path) =>
     accessPathOf(path, table)
@@ -260,6 +293,7 @@ function buildTaggedTemplateOp({ cfg, tagged, sourceOrder }, id, table) {
   return freezeOp({
     opName: JS_TAGGED_TEMPLATE,
     id,
+    v2OpId: v2ByNode.get(node)?.id ?? null,
     dialect: "js",
     cfgId: cfg.id,
     nodeId: tagged.nodeId,

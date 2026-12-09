@@ -32,7 +32,9 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // measured +460 over V2-1 (plan estimate +1,050).
 // CJIR v2 V2-3 cut (2026-12-09): ir-cfg.js + ir-dataflow.js; measured +836
 // over V2-2 (plan estimate +700).
-const BASELINE = 28816;
+// CJIR v2 V2-4/V2-5 cut (2026-12-09): ir-print.js, ModuleIR attached to
+// ProgramIR, call ops carry v2OpId; measured +177.
+const BASELINE = 28993;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

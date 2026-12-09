@@ -3,8 +3,8 @@ import { MODULE_IR_VERSION } from "./ir-core.js";
 import { lowerProgram } from "./ir-lower.js";
 import { createBindingTable, extractReferences } from "./references.js";
 
-/** ProgramIR 的版本；缓存与诊断键的一部分。 */
-export const IR_VERSION = 1;
+/** ProgramIR 的版本；缓存与诊断键的一部分。v2 起由结构化 ModuleIR 投影。 */
+export const IR_VERSION = 2;
 
 export { MODULE_IR_VERSION };
 
@@ -38,16 +38,19 @@ export function buildProgramIR(programCFG, options = {}) {
     cfgs.map((cfg, index) => [cfg.id, `fn${index}`])
   );
   const context = { functionByNode, functionIdByCfgId };
+  const module = buildModuleFor(programCFG, table, options);
   const opSet = buildCallOps(programCFG, {
     cfgs,
     table,
     referencesById,
     context,
+    module,
     maxOps: options.maxOps,
   });
 
   return Object.freeze({
     version: IR_VERSION,
+    module,
     program: programCFG.program,
     functions: programCFG.functions,
     byId: programCFG.byId,
@@ -61,6 +64,28 @@ export function buildProgramIR(programCFG, options = {}) {
     byOpId: opSet.byId,
     byNodeId: opSet.byNodeId,
     byNode: opSet.byNode,
+  });
+}
+
+/**
+ * 为一次 ProgramIR 构建共享的 v2 `ModuleIR`；缺少 Program NodePath 时返回 null。
+ *
+ * @param {object} programCFG
+ * @param {object} table
+ * @param {object} options
+ * @returns {object | null}
+ */
+function buildModuleFor(programCFG, table, options) {
+  const programPath = programCFG.program?.path;
+
+  if (programPath?.node?.type !== "Program") {
+    return null;
+  }
+
+  return lowerProgram(programPath, {
+    table,
+    sourceHash: options.sourceHash,
+    astVersion: options.astVersion,
   });
 }
 

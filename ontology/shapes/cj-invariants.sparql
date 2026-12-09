@@ -101,30 +101,30 @@ ASK {
   }
 }
 
-# INV-8: exactly 33 analysis-infrastructure components (31 before the CJIR v2
+# INV-8: exactly 34 analysis-infrastructure components (33 before the CJIR v2
 # V2-1 cut), all under the insights module, each with exactly one sourceFile
 # (SHACL enforces isInfrastructure).
 ASK {
   { SELECT (COUNT(*) AS ?n)
     WHERE { ?component a cj:AnalysisInfrastructure . } }
-  FILTER (?n = 33)
+  FILTER (?n = 34)
   { SELECT (COUNT(DISTINCT ?file) AS ?files)
     WHERE { ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file . } }
-  FILTER (?files = 33)
+  FILTER (?files = 34)
   FILTER NOT EXISTS {
     ?component a cj:AnalysisInfrastructure ; cj:sourceFile ?file .
     FILTER (!STRSTARTS(STR(?file), "src/insights/"))
   }
 }
 
-# INV-9: the analysis module claims exactly the 33 infrastructure components.
+# INV-9: the analysis module claims exactly the 34 infrastructure components.
 ASK {
   { SELECT (COUNT(DISTINCT ?component) AS ?n)
     WHERE {
       cj:analysisModule cj:hasComponent ?component .
       ?component a cj:AnalysisInfrastructure .
     } }
-  FILTER (?n = 33)
+  FILTER (?n = 34)
 }
 
 # INV-10 (replaced by INV-13 in IR-0a): production ops now exist.
