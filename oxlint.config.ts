@@ -181,6 +181,39 @@ export default defineConfig({
   ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
   overrides: [
     {
+      files: ["src/cli.js"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: ["node:vm", "vm", "quickjs-wasi"],
+            patterns: [
+              {
+                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                message: "Use the restore entry points from the CLI.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["src/restore/restore.js"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "(^|/)transformer(/|$)",
+                message: "Use rebuildBundle to run transform passes.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       files: ["src/engine/**/*.js"],
       rules: {
         "no-restricted-imports": [
