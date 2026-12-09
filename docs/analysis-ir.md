@@ -1,6 +1,6 @@
 # CJ Analysis IR（CJIR）规格
 
-- 状态：**V2-1、V2-2 已实现；V2-3 起尚未落地**。v1（IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED；IR-2 = FRONTIER；IR-4 = NO-GO）仍承担默认分析路径，其仍然有效的合同收在[附录 A](#附录-av1-现行合同与决策映射)，直到开发计划 V2-5 删除 v1。
+- 状态：**V2-1、V2-2、V2-3 已实现；V2-4 起尚未落地**。v1（IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED；IR-2 = FRONTIER；IR-4 = NO-GO）仍承担默认分析路径，其仍然有效的合同收在[附录 A](#附录-av1-现行合同与决策映射)，直到开发计划 V2-5 删除 v1。
 - 基线：`src/insights/` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。

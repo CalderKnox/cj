@@ -9,7 +9,7 @@
 | V2-0 门禁与语料 | 当前基线 | 预算包络获批；往返语料冻结；`analyzeProgram` 成本 lane | 包络获批；成本基线记录；语料按路径与哈希登记 | 0 |
 | V2-1 骨架 + F0 | V2-0 | 核心模型、op 表、lowering、lifting、verifier 重写；F0 族 lowering，其余透传 | B01–B06、B10–B13、B20、B21；全语料往返成立；默认报告逐字节一致 | +1,887（实测） |
 | V2-2 核心全覆盖 | V2-1 | F1、F2 族 lowering；文本打印 | B07–B10；核心族零 `unlowered` | +460（实测） |
-| V2-3 CFG 与数据流 | V2-2 | op 级 CFG、条件数据流引擎、对 `cfg.js` 的差分测试 | B14–B18；与 `buildProgramCFG` 的可达性与边种类等价 | +700 |
+| V2-3 CFG 与数据流 | V2-2 | op 级 CFG、条件数据流引擎、对 `cfg.js` 的差分测试 | B14–B18；与 `buildProgramCFG` 的可达性与边种类等价 | +832（实测） |
 | V2-4a 首个消费者 | V2-3 | `op-facts.js` 为 `facts.js` / `scalar-propagation.js` 提供 op 级事实 | 原 `same-node-write` 中可证的用例转 `proven`，拒绝例不变；A06–A10 与成本门限通过；默认关闭 | +80 |
 | V2-4b 调用投影 | V2-1 | callgraph / CPG 在 v2 op 上的投影 | 报告逐字节一致 | ≤ 0 |
 | V2-5 删除 v1 | V2-3、V2-4b | 删除 v1 残留，`IR_VERSION = 2`，收敛本体 / taxonomy / LOC 基线 | B19；`pnpm vv` ACCEPTED | ≤ 0（硬） |
@@ -165,7 +165,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 | V2-0 | 部分完成 | 预算按实测调整并入库；往返语料冻结与 `analyzeProgram` 成本 lane 未做 |
 | V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`tests/analysis/ir-v2.test.js` 23 个用例 |
 | V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.js` 35 个用例 |
-| V2-3 | 未开始 | — |
+| V2-3 | 已完成（2026-12-09） | `ir-cfg.js` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.js` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.js` 8 个用例覆盖 B14–B18 与预算耗尽。与 `buildProgramCFG` 的逐语句差分仍列为后续工作 |
 | V2-4a | 未开始 | `same-node-write` 取舍待确认 |
 | V2-4b | 未开始 | — |
 | V2-5 | 未开始 | — |

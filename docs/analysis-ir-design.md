@@ -1,6 +1,6 @@
 # CJIR v2 设计
 
-- 状态：**V2-1、V2-2（骨架 + 全部核心节点覆盖）已实现**；op 级 CFG 与数据流在后续 Cut。默认分析路径仍是 [CJIR v1](analysis-ir.md#附录-av1-现行合同与决策映射)。
+- 状态：**V2-1、V2-2、V2-3 已实现**（骨架、全部核心节点覆盖、op 级 CFG 与条件数据流）；消费者迁移与 v1 删除在后续 Cut。默认分析路径仍是 [CJIR v1](analysis-ir.md#附录-av1-现行合同与决策映射)。
 - 规范性合同见 [CJIR v2 规格](analysis-ir.md)；交付顺序、门禁与预算见 [开发计划](analysis-ir-development-plan.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）的 IR 设计文档、数据流分析文档与 op 定义，取自其 `main` 分支 2026-12-09 的快照。
 - 原则不变：**采用 MLIR 的契约，不采用 MLIR 的运行时**。纯 ESM、无本地依赖、无构建步骤。
