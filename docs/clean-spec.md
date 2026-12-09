@@ -80,26 +80,9 @@ CLI / 库调用
             oxlint 正确性 profile + 输入差分预算，只读检查，不写回
 ```
 
-### 3.1 依赖方向（已核对当前代码）
+### 3.1 验证职责
 
-| 层 | 允许依赖 | 禁止依赖 | 现状核对 |
-| --- | --- | --- | --- |
-| CLI | `src/restore/index.js` 公共入口 | 直接 import engine 内部模块 | `src/cli.js` 只 import barrel |
-| `restore/clean` | `restore.js` | 绕过 `restoreProgram` 直接调 engine 做"自证" | 只调 `restoreProgram` |
-| `restore/restore.js` | `engine/index.js`（closed/equivalence）、`rebuild.js` | transformer 内部细节 | 已符合 |
-| `restore/rebuild.js` | transformer pass、analysis、model、纯哈希工具 | 执行输入、sandbox、decodeStrings | 已符合 |
-| transformer passes | analysis、model、`src/utils/` 纯工具 | 封闭运行时、等价验证、沙箱执行 | 仅 `model/contract.js` import `engine/hash.js`（纯哈希） |
-| `engine/` | sandbox/runtime/shim/hash | **restore**、任何去混淆 pass | 已核对：engine 不 import restore |
-| `src/utils/deobfuscate.js` | transformer passes；按需**动态** import `engine/quickjs-sandbox.js` | 在同步路径无条件加载 QuickJS | 已符合 |
-
-`engine/hash.js` 是叶子哈希原语，被 `model/contract.js` 与 `rebuild.js` 复用，
-属于允许的"纯工具"依赖；它不得演变成 engine 运行时依赖（例如不得在 transformer 中 import `closed.js` / `equivalence.js`）。
-
-编排约束：
-
-- `cleanBundle` 只能通过 `restoreProgram` 获得等价证据，不得自行拼装 `createClosedRuntime` + 变换后宣称 verified；
-- 输出 lint 在 `cleanBundle` 之后、写文件之前执行，结果进入审计；
-- 写文件 / 退出码由 CLI 负责；失败时不得写出候选输出（`reverted` 输出等于输入）。
+`cleanBundle` 通过 `restoreProgram` 获得还原等价证据。沙箱前导还需分别比较原始输入与预处理及最终输出。重建只复用 `engine/hash.js` 的纯哈希原语。
 
 ## 4. 需求
 
@@ -259,85 +242,11 @@ clean 审计至少绑定：
 
 ## 5. BDD 场景
 
-以下场景即 ATDD 套件应新增的验收测试。所有场景默认 `strict`，运行在 quickjs 封闭运行时；除非另行说明，期望时间上限沿用 `config.execute.timeoutMs`。
-
-### S1 死代码清理（正面）
-
-**Given** 一个 bundle：函数体内存在无副作用的表达式语句、`if (false)` 分支、
-零引用且初始化器为纯的局部 `var`； **When** 调用 `cleanBundle()`； **Then** `changed === true`、`audit.status === "verified"`、 `audit.equivalence.status === "equivalent"`；死语句/死绑定被删除，输出可解析，
-且固定点与幂等性成立。
-
-### S2 getter / Proxy 保留
-
-**Given** 一个对象字面量含 getter、一个 `Proxy` 陷阱、以及仅通过成员读取触发的
-副作用； **When** 调用 `cleanBundle()`； **Then** 成员读取、getter 调用次数与顺序保持不变；`verified` 且差分指纹一致；
-结构 pass 不得把 `read` 当作 `none` 删除。
-
-### S3 随机数与时钟保留且可复现
-
-**Given** 程序调用 `Math.random()`、`Date.now()`、`performance.now()` 并写入
-日志； **When** 以同一 seed 连续 clean 两次，再以不同 seed clean 一次； **Then** 同 seed 的两次输出指纹与审计一致；不同 seed 至少改变随机相关指纹；
-随机/时钟调用没有被折叠或删除。
-
-### S4 状态修改保留
-
-**Given** 程序包含 `s++`、对象属性赋值、`delete`、以及 `await`/微任务顺序； **When** 调用 `cleanBundle()`； **Then** `write` / `async` 效果的顺序与次数不变；差分指纹一致；不得重排或复制。
-
-### S5 强制失败必须回退
-
-**Given** 一个会触发等价验证失败（不同）或重放不稳定（unstable）的测试样本，
-通过测试专用钩子注入，而非生产选项； **When** 调用 `cleanBundle()`； **Then** `audit.status === "reverted"`、`code === input`、`changed === false`、 `audit.rejection.code === "behavior-mismatch"`（或 `runtime-error`）；CLI 不写出
-候选输出，退出码非 0。
-
-### S6 module / vm
-
-**Given** ES module 源码；**When** clean；**Then** 若代码变化， `status === "reverted"` 且 `equivalence.reason === "module-source-not-executable"`；
-不得 `verified`。 **Given** `runtime: "vm"`；**When** clean；**Then** 抛错，且没有任何输出/审计被
-标记为 verified。
-
-### S7 输出 lint
-
-**Given** 一份 clean 输出，包含 profile 明确定义的违规（如重复键、非法正则）； **When** 运行 output-lint； **Then** lane 失败，clean 结果不得标记 `verified`，并回退输入。 **Given** 仅 style/restriction 违规（如保留 `var`、未使用但无法安全删除的绑定）； **When** 运行同一 profile； **Then** lane 通过；且 lint 前后输出 hash 完全相同。
-
-### S8 确定性
-
-**Given** 同一输入与同一选项集； **When** 连续两次运行 clean，并对输出再运行一次 clean； **Then** 两次 `outputHash`、`equivalence.evidenceHash` 完全相同； `clean(clean(x)) === clean(x)`（幂等）；不得依赖墙钟、进程状态或环境变量。
-
-### S9 沙箱前导（正面 / 回退）
-
-**Given** 一份依赖沙箱解码 / 前导重放才能简化的输入； **When** 运行 `clean --sandbox`； **Then** 预处理结果先与原始输入等价，最终输出再与原始
-输入等价，`audit.prepare.status === "verified"` 且 lint 通过；任一阶段不等价
-时必须返回原始输入并标记 `reverted`。
+[S1–S9 验收测试](../tests/acceptance/clean.test.js)定义场景、需求编号、V&V lane 与 QuickJS 断言。
 
 ## 6. ATDD / V&V 证据映射
 
-| 需求 / 场景 | 证据 lane / 测试 | 当前状态 |
-| --- | --- | --- |
-| I2 / R2 / R7 | `check/format`（`oxfmt --check`，roots 含 `docs`） | 已存在 |
-| I3 / R6 | `check/lint`（项目源码）+ `check/output-lint`（产物） | 已存在 |
-| R6 | `check/output-lint`（oxlint correctness 差分预算）+ CLI `audit.clean.lint` | 已存在 |
-| R1 / R3 / R4 / R5 | `validate/restore`（fixtures + 语料，`restoreProgram` 闭环境等价） | 已存在 |
-| R9 | `validate/clean`（沙箱语料：verified 必须等价且 prepare 可审计；reverted 必须原样返回输入） | 已存在 |
-| R2 / R4 | `validate/rebuild`（40 对抗 + 差分，契约/幂等/确定性） | 已存在 |
-| R2 | `validate/formal`（z3：L1a/L1b/L2a/L2b/L3） | 已存在 |
-| R3 / R4 / R5 | `tests/restore/{restore,equivalence,closed-runtime,fingerprint}.test.js` | 已存在 |
-| R2 / R4 | `tests/restore/{adversarial,formal,property}.test.js` | 已存在 |
-| R1 / R2 / R4 | `tests/rebuild/{adversarial,formal,property,semantics}.test.js` | 已存在 |
-| R3 / R5 / R7 | `tests/restore/bundle.test.js`、`tests/restore/cli.test.js` | 已存在 |
-| R8 / S1–S8 | `tests/acceptance/clean.test.js`（Given/When/Then 套件） | 已存在 |
-| R3 | `tests/restore/clean.test.js`（clean 强制策略） | 已存在 |
-| R7 / 全链路 | `confirm`：`payload-integrity`、`chain-integrity`、`artifact-binding` | 已存在 |
-| R8 / 全链路 | `accept`：`requirements.traceability` + `clean.output-lint` / `clean.acceptance` / `clean.equivalence` 3 条显式 clean criterion | 已存在 |
-| 全部 | 六阶段：`pnpm vv:detect → vv:test → vv:verify → vv:evaluate → vv:confirm → vv:accept` | 已存在 |
-
-落地要求：
-
-1. `check/output-lint` 必须注册到 `tests/vv/config.json` 的 `check.lanes`，并在 `stages/confirm.js` 的 `REQUIREMENTS` 与 `stages/accept.js` 的 criterion 中
-   增加对应条目（新增如 `CLEAN-SEM-1` / `CLEAN-OUT-1` / `CLEAN-DET-1`）；
-2. `tests/acceptance/` 的每个场景必须映射到 §5 的 S1–S8 与 §4 的 R 编号；
-3. 新增测试必须同时构造"通过"和"应失败"的用例，证明 lane 真的会失败；
-4. `validate/restore` 的模块/sandbox/decodeStrings case 必须保持显式 `skip` 并
-   记录原因，不能被算作通过。
+[场景登记](../tests/acceptance/clean.test.js)校验 S1–S9 均有需求、lane 与实际执行的测试。[Confirm](../tests/vv/stages/confirm.js)和[accept](../tests/vv/stages/accept.js)检查最终证据。
 
 ## 7. 明确不保证
 

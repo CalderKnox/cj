@@ -37,31 +37,31 @@ cj:cjProject a cj:Project ;
 cj:cliLayer a cj:Layer ;
     rdfs:label "CLI layer"@en ;
     rdfs:comment "参数解析与 IO；不包含变换逻辑，也不直接 import engine 内部模块。"@zh ;
-    cj:sourceFile "AGENTS.md" ;
+    cj:sourceFile "src/cli.js" ;
     cj:layerRank 0 .
 
 cj:utilsLayer a cj:Layer ;
     rdfs:label "Utilities layer"@en ;
     rdfs:comment "共享工具层：Babel 封装、文件、作用域、全局污染与去混淆流水线。"@zh ;
-    cj:sourceFile "AGENTS.md" ;
+    cj:sourceFile "src/utils/index.js" ;
     cj:layerRank 1 .
 
 cj:restoreLayer a cj:Layer ;
     rdfs:label "Restore layer"@en ;
     rdfs:comment "分析、建模、等价变换、重建与还原编排。"@zh ;
-    cj:sourceFile "AGENTS.md" ;
+    cj:sourceFile "src/restore/index.js" ;
     cj:layerRank 2 .
 
 cj:engineLayer a cj:Layer ;
     rdfs:label "Engine layer"@en ;
     rdfs:comment "所有执行与运行时关注点；不得依赖 Babel pass 或 restore。"@zh ;
-    cj:sourceFile "AGENTS.md" ;
+    cj:sourceFile "src/engine/index.js" ;
     cj:layerRank 3 .
 
 cj:verificationLayer a cj:Layer ;
     rdfs:label "Verification layer"@en ;
     rdfs:comment "六阶段 V&V 与证据链；不属于发布库 API。"@zh ;
-    cj:sourceFile "AGENTS.md" ;
+    cj:sourceFile "tests/vv/run.js" ;
     cj:layerRank 4 .
 
 # ---------------------------------------------------------------------------
@@ -74,7 +74,7 @@ cj:cliModule a cj:CliModule ;
     cj:sourceFile "src/cli.js" ;
     cj:modulePath "src/cli.js" ;
     cj:dependsOn cj:utilsModule , cj:restoreModule ;
-    cj:documentedIn cj:srcReadmeDoc .
+    cj:documentedIn cj:readmeDoc .
 
 cj:libraryModule a cj:LibraryModule ;
     rdfs:label "src/index.js"@en ;
@@ -96,7 +96,7 @@ cj:utilsModule a cj:UtilsModule ;
     cj:modulePath "src/utils" ;
     cj:dependsOn cj:transformerModule , cj:sharedModule ;
     cj:hasComponent cj:deobfuscateComponent , cj:globalsComponent , cj:globalsDynamicCodeComponent , cj:outputLintComponent ;
-    cj:documentedIn cj:srcReadmeDoc .
+    cj:documentedIn cj:readmeDoc .
 
 cj:engineModule a cj:EngineModule ;
     rdfs:label "src/engine"@en ;
@@ -509,7 +509,7 @@ cj:transformerModule a cj:TransformerModule ;
         cj:inlineSimpleFunctionsPass , cj:restoreSwitchDispatchersPass ,
         cj:protectDirectivesPass , cj:dropUnusedCatchBindingPass ,
         cj:splitSequencesPass ;
-    cj:documentedIn cj:readmeDoc , cj:srcReadmeDoc .
+    cj:documentedIn cj:readmeDoc .
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
     rdfs:label "tests/vv"@en ;
@@ -1772,7 +1772,7 @@ cj:checkDocumentationLane a cj:CheckLane ;
 
 cj:checkOntologyLane a cj:CheckLane ;
     rdfs:label "check/ontology"@en ;
-    rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量。"@zh ;
+    rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量，并检查证据路径确实指向仓库内的文件；TransformPassSourceShape 检查已登记 pass 的实现位置。"@zh ;
     cj:sourceFile "tests/vv/checks/ontology.js" ;
     cj:laneId "check/ontology" ;
     cj:registeredIn "tests/vv/checks/index.js" .
@@ -2045,6 +2045,20 @@ cj:directiveProtectionLastInvariant a cj:Invariant ;
     cj:verifiedByStage cj:verifyStage ;
     cj:documentedIn cj:readmeDoc .
 
+cj:cliImportBoundaryInvariant a cj:Invariant ;
+    rdfs:label "CLI has no direct engine imports"@en ;
+    rdfs:comment "The CLI uses the restore entry points for closed-runtime work."@en ;
+    cj:sourceFile "oxlint.config.ts" ;
+    cj:evidence "no-restricted-imports rejects engine and VM specifiers in src/cli.js" ;
+    cj:verifiedBy cj:checkLintLane .
+
+cj:restoreImportBoundaryInvariant a cj:Invariant ;
+    rdfs:label "restore orchestrator uses rebuild to run passes"@en ;
+    rdfs:comment "Pass selection belongs to rebuild instead of the restore orchestrator."@en ;
+    cj:sourceFile "oxlint.config.ts" ;
+    cj:evidence "no-restricted-imports rejects transformer specifiers in src/restore/restore.js" ;
+    cj:verifiedBy cj:checkLintLane .
+
 cj:engineIndependenceInvariant a cj:Invariant ;
     rdfs:label "engine is independent of restore"@en ;
     rdfs:comment "src/engine 不得依赖 restore 或任何去混淆 pass；runtime 关注点只向下。"@zh ;
@@ -2174,7 +2188,7 @@ cj:readmeDoc a cj:Document ;
 
 cj:agentsDoc a cj:Document ;
     rdfs:label "AGENTS.md"@en ;
-    rdfs:comment "仓库代理指令：架构、命令、不变量与验证流程。"@zh ;
+    rdfs:comment "仓库代理指令：变更时需人工判断的验证与证据边界。"@zh ;
     cj:sourceFile "AGENTS.md" .
 
 cj:bundleRebuildDoc a cj:Document ;
@@ -2226,11 +2240,6 @@ cj:engineReadmeDoc a cj:Document ;
     rdfs:label "src/engine/README.md"@en ;
     rdfs:comment "隔离模型、补环境架构与已知检测缺口。"@zh ;
     cj:sourceFile "src/engine/README.md" .
-
-cj:srcReadmeDoc a cj:Document ;
-    rdfs:label "src/README.md"@en ;
-    rdfs:comment "src 文件职责表与 pass 列表。"@zh ;
-    cj:sourceFile "src/README.md" .
 
 cj:restoreReadmeDoc a cj:Document ;
     rdfs:label "src/restore/README.md"@en ;

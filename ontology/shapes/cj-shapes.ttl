@@ -359,7 +359,7 @@ cj:InvariantShape a sh:NodeShape ;
     ] .
 
 # ---------------------------------------------------------------------------
-# Layering constraints from AGENTS.md / docs/clean-spec.md §3.1
+# Layering constraints recorded in ontology/facts/cj-facts.ttl
 # ---------------------------------------------------------------------------
 
 cj:EngineIndependenceShape a sh:NodeShape ;

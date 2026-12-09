@@ -2,7 +2,7 @@
 
 - 状态：**IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED**；IR-2 = **FRONTIER**；IR-4 = **NO-GO**。
 - 基线：机械升格后的 `src/insights/`；由 `tests/analysis/loc-budget.test.js` 的 25,450 行硬预算约束（2026-12-07 实测 25,306）。
-- 相关：`docs/call-op.md`（Cut 0）、`docs/call-ops.md`（Cut 1）、`docs/program-analysis.md`。
+- 相关：`docs/program-analysis.md`。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority / 不可表达不变量驱动，并在同一 Cut 删除被替代代码。
 
 ## 0. 结论摘要
@@ -71,7 +71,7 @@
 | --- | --- |
 | 嵌入 LLVM/MLIR（C++/Python/WASM） | 纯 ESM、无本地依赖、闭环境；构建/攻击面/可移植性均不可接受 |
 | SSA 构造、Region/Block arguments | v1 没有需要 SSA 的消费者；现有 access path / binding key 已表达值身份 |
-| lowering / conversion / planner | 不是分析；没有生产消费者；`docs/call-ops.md` 已判定 NO-GO |
+| lowering / conversion / planner | 不是分析；没有生产消费者 |
 | 新的分析层 | IR 是基础设施/编排；`taxonomy.js` 的 10 层不变 |
 | AST 修改 / 执行输入 / 创建 VM | 与 `docs/program-analysis.md` 的只读合同冲突 |
 | 第二套效果模型 / 解析器 / 等价 oracle | 违反 `goal.md` 第 5 条 |
@@ -145,7 +145,7 @@ Op = {
 }
 ```
 
-`js.call` 额外字段（与 `docs/call-ops.md` §2 一致）：
+`js.call` 额外字段：
 
 ```text
 form, calleeKind, computed, optional, optionalMember,
