@@ -3,7 +3,21 @@ import * as t from "@babel/types";
 import { isPureExpression } from "../../../insights/effect-model.js";
 import { dynamicScopeReason } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { refuse } from "../../model/stats.js";
+import { recordDecision, refuse } from "../../model/stats.js";
+import { decisionPath } from "../analysis/indirect-shared.js";
+
+const DECISION_PASS = "pureStatements";
+const DECISION_KIND = "remove-statement";
+const ACCEPT_CHECK = "effect-none";
+
+/**
+ * 裁决约定（C1 统一）：`check` 是守卫族，`code` 是具体拒绝码。
+ * - accept：`effect-none`；
+ * - 动态作用域：`dynamic-scope` + `direct-eval` / `with-statement`；
+ * - directive 保护：`directive-prologue` + `directive-prologue`。
+ */
+const GUARD_DYNAMIC_SCOPE = "dynamic-scope";
+const GUARD_DIRECTIVE_PROLOGUE = "directive-prologue";
 
 /**
  * 删除函数体内的纯表达式语句与空语句。
@@ -29,6 +43,7 @@ export function runPureStatements(
 ) {
   if (dynamic) {
     refuse(stats, dynamic, "meta", "动态作用域使纯语句判定不可靠");
+    recordGuardReject(stats, dynamic);
 
     return;
   }
@@ -59,6 +74,15 @@ export function runPureStatements(
     if (!isAlive(entry.path)) {
       continue;
     }
+
+    recordStatementDecision(stats, {
+      node: entry.path.node,
+      ordinal: entry.ordinal,
+      verdict: "accept",
+      check: ACCEPT_CHECK,
+      code: null,
+      path: entry.path,
+    });
 
     entry.path.remove();
     stats.pureStatementRemoval++;
@@ -106,7 +130,7 @@ function isFunctionBodyScope(path) {
  * @param {import("@babel/traverse").NodePath} listPath
  * @param {"body" | "consequent"} key
  * @param {import("@babel/types").Statement[]} body
- * @param {Array<{ path: import("@babel/traverse").NodePath }>} targets
+ * @param {Array<{ path: import("@babel/traverse").NodePath, ordinal: number }>} targets
  * @param {ReturnType<import("../../model/stats.js").createStats>} stats
  */
 function collectFromList(listPath, key, body, targets, stats) {
@@ -154,6 +178,15 @@ function collectFromList(listPath, key, body, targets, stats) {
       "control",
       "删除会制造新的 directive prologue"
     );
+
+    recordStatementDecision(stats, {
+      node: body[0],
+      ordinal: 0,
+      verdict: "reject",
+      check: GUARD_DIRECTIVE_PROLOGUE,
+      code: "directive-prologue",
+      path: listPath.get(`${key}.0`),
+    });
   }
 
   for (let index = 0; index < candidates.length; index++) {
@@ -161,8 +194,61 @@ function collectFromList(listPath, key, body, targets, stats) {
       continue;
     }
 
-    targets.push({ path: listPath.get(`${key}.${index}`) });
+    targets.push({
+      path: listPath.get(`${key}.${index}`),
+      ordinal: index,
+    });
   }
+}
+
+/**
+ * 记录一条语句级裁决。跨度存在时用 span 作为 anchor；合成节点没有 span 时
+ * 退回确定性的 NodePath 字符串，避免 A0 契约因缺少 anchor 抛错。
+ *
+ * @param {ReturnType<import("../../model/stats.js").createStats>} stats
+ * @param {{
+ *   node: import("@babel/types").Node,
+ *   ordinal: number,
+ *   verdict: "accept" | "reject",
+ *   check: string,
+ *   code: string | null,
+ *   path?: import("@babel/traverse").NodePath | null,
+ * }} entry
+ */
+function recordStatementDecision(
+  stats,
+  { node, ordinal, verdict, check, code, path }
+) {
+  const hasSpan = Number.isFinite(node.start) && Number.isFinite(node.end);
+
+  recordDecision(stats, {
+    pass: DECISION_PASS,
+    kind: DECISION_KIND,
+    nodeType: node.type,
+    start: hasSpan ? node.start : null,
+    end: hasSpan ? node.end : null,
+    ...(hasSpan ? {} : { path: decisionPath(path) }),
+    ordinal,
+    verdict,
+    check,
+    code,
+  });
+}
+
+/** 动态作用域拒绝没有语句 anchor，用 Program 的稳定 path 代替。 */
+function recordGuardReject(stats, code) {
+  recordDecision(stats, {
+    pass: DECISION_PASS,
+    kind: DECISION_KIND,
+    nodeType: "Program",
+    start: null,
+    end: null,
+    path: "Program",
+    ordinal: 0,
+    verdict: "reject",
+    check: GUARD_DYNAMIC_SCOPE,
+    code,
+  });
 }
 
 function isStringExpression(statement) {
