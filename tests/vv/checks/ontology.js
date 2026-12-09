@@ -14,6 +14,9 @@ const INSTALL_HINT =
  */
 const MIN_INVARIANTS = 12;
 
+const SOURCE_FILES_QUERY =
+  "PREFIX cj: <https://github.com/CalderKnox/cj/ontology#> SELECT DISTINCT ?file WHERE { ?entity cj:sourceFile ?file } ORDER BY ?file";
+
 /**
  * 本体一致性检查：把 schema / facts / shapes 合成一张图，运行
  * validate、lint、SHACL 与 `cj-invariants.sparql` 的全部 ASK 不变量。
@@ -71,6 +74,7 @@ export const ontologyLane = {
         `validate ${combinedFile}`,
         `lint ${combinedFile}`,
         `shacl ${constraintsFile}`,
+        `query ${SOURCE_FILES_QUERY}`,
         ...invariants.map((entry) => `query ${entry.query}`),
       ];
 
@@ -118,7 +122,9 @@ export const ontologyLane = {
         });
       }
 
-      const [status, load, validate, lint, shacl, ...queries] = parsed;
+      const [status, load, validate, lint, shacl, sourceFiles, ...queries] =
+        parsed;
+      findings.push(...checkSourceFiles(ctx.cwd, sourceFiles?.result?.results));
       const summary = {
         version: status?.result?.version ?? null,
         files: ttlFiles.length,
@@ -215,6 +221,47 @@ export const ontologyLane = {
     }
   },
 };
+
+function checkSourceFiles(cwd, rows) {
+  if (!(Array.isArray(rows) && rows.length > 0)) {
+    return [
+      {
+        severity: "error",
+        code: "ontology-source-query-failed",
+        message: "expected source files from the ontology graph",
+      },
+    ];
+  }
+
+  const root = fs.realpathSync(cwd);
+  return rows.flatMap(({ file }) => {
+    // The CLI returns plain RDF string literals in quoted N-Triples form.
+    const relative = /^"([^"\\]+)"$/.exec(file)?.[1];
+    if (relative && isRepositoryFile(root, relative)) {
+      return [];
+    }
+    return [
+      {
+        severity: "error",
+        code: "ontology-source-file-invalid",
+        message: `source evidence must name a repository file: ${file}`,
+      },
+    ];
+  });
+}
+
+function isRepositoryFile(root, relative) {
+  if (path.isAbsolute(relative) || relative.split("/").includes("..")) {
+    return false;
+  }
+
+  try {
+    const file = fs.realpathSync(path.join(root, relative));
+    return file.startsWith(`${root}${path.sep}`) && fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
 
 function listTtl(dir) {
   if (!fs.existsSync(dir)) {

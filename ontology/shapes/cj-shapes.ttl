@@ -128,6 +128,14 @@ cj:CommandShape a sh:NodeShape ;
 # Transform / guard / analysis shapes
 # ---------------------------------------------------------------------------
 
+cj:TransformPassSourceShape a sh:NodeShape ;
+    sh:targetClass cj:TransformPass ;
+    sh:property [
+        sh:path cj:sourceFile ;
+        sh:pattern "^src/restore/transformer/" ;
+        sh:message "A registered transform pass must live under src/restore/transformer/." ;
+    ] .
+
 cj:StructuralTransformPassShape a sh:NodeShape ;
     sh:targetClass cj:StructuralTransformPass ;
     sh:property [

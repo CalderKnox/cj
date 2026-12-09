@@ -780,6 +780,55 @@ describe("lane taxonomy", () => {
     expect(result.findings[0].code).toBe("ontology-tool-missing");
   });
 
+  it("accepts real source evidence and rejects missing or escaping paths", () => {
+    const cwd = makeTempDir("cj-ontology-source-");
+    const constraintsDir = path.join(cwd, "ontology", "shapes");
+    fs.mkdirSync(constraintsDir, { recursive: true });
+    fs.writeFileSync(path.join(constraintsDir, "cj-shapes.ttl"), "");
+    fs.writeFileSync(
+      path.join(constraintsDir, "cj-invariants.sparql"),
+      "ASK {\n}\n".repeat(12)
+    );
+    fs.writeFileSync(path.join(cwd, "present.js"), "");
+    const outside = path.join(makeTempDir("cj-ontology-outside-"), "source.js");
+    fs.writeFileSync(outside, "");
+    fs.symlinkSync(outside, path.join(cwd, "escape.js"));
+
+    const lane = CHECK_LANES.find((entry) => entry.id === "check/ontology");
+    const binary = path.join(cwd, "ontology-stub");
+    const runWithSource = (sourceFile) => {
+      const batch = [
+        { version: "test" },
+        { ok: true },
+        { ok: true },
+        { issues: [] },
+        { conforms: true },
+        { results: [{ file: JSON.stringify(sourceFile) }] },
+        ...Array.from({ length: 12 }, () => ({ result: true })),
+      ]
+        .map((result) => JSON.stringify({ result }))
+        .join("\n");
+      fs.writeFileSync(
+        binary,
+        `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(batch)});\n`,
+        { mode: 0o755 }
+      );
+      return lane.run({
+        cwd,
+        config: { check: { ontology: { binary, timeoutMs: 5000 } } },
+      });
+    };
+
+    expect(runWithSource("present.js").status).toBe("pass");
+    for (const invalid of ["missing.js", "../outside.js", "escape.js"]) {
+      const result = runWithSource(invalid);
+      expect(result.status).toBe("fail");
+      expect(result.findings).toContainEqual(
+        expect.objectContaining({ code: "ontology-source-file-invalid" })
+      );
+    }
+  });
+
   it("fails the analysis lane when required files or budget are missing", async () => {
     const lane = TEST_LANES.find((entry) => entry.id === "test/analysis");
     const result = await lane.run({
