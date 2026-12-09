@@ -15,6 +15,7 @@ import {
 } from "./closed-expression-allowlist.js";
 import { isSafeMember } from "./decoder-check-member.js";
 import { evaluateConstant } from "./evaluator.js";
+import { toLiteralNode } from "./literal-node.js";
 
 const MAX_EXPRESSION_NODES = 2000;
 const MAX_EXPRESSION_DEPTH = 64;
@@ -30,6 +31,26 @@ const PRIMITIVE_KINDS = new Set([
 ]);
 
 const FORBIDDEN_BINARY_OPERATORS = new Set(["in", "instanceof"]);
+
+const COMPARISON_OPERATORS = new Set([
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "==",
+  "!=",
+  "===",
+  "!==",
+]);
+
+/** 可作为 `ToNumber` 输入的原语种类（BigInt 与 Number 混合会抛错，交由沙箱拒绝）。 */
+const NUMERIC_KINDS = new Set([
+  "number",
+  "boolean",
+  "null",
+  "undefined",
+  "string",
+]);
 
 /** 可以参与动态求值的最终结果类型；“unknown” 交给沙箱结果与 toLiteralNode 复核。 */
 export function isReplaceableKind(kind) {
@@ -147,6 +168,10 @@ function classify(path, context, depth) {
     return "null";
   }
 
+  if (t.isIdentifier(node)) {
+    return classifyIdentifier(path, context);
+  }
+
   if (t.isParenthesizedExpression(node)) {
     return classify(path.get("expression"), context, depth + 1);
   }
@@ -225,19 +250,35 @@ function classifyUnary(path, context, depth) {
     return null;
   }
 
-  if (!classify(path.get("argument"), context, depth + 1)) {
+  const argumentKind = classify(path.get("argument"), context, depth + 1);
+
+  if (!argumentKind) {
     return null;
   }
 
-  if (node.operator === "typeof") {
-    return "string";
-  }
+  switch (node.operator) {
+    case "typeof": {
+      return "string";
+    }
 
-  if (node.operator === "void") {
-    return "undefined";
-  }
+    case "void": {
+      return "undefined";
+    }
 
-  return evaluatedKind(node) ?? "unknown";
+    case "!": {
+      return "boolean";
+    }
+
+    case "+":
+    case "-":
+    case "~": {
+      return argumentKind === "bigint" ? "bigint" : "number";
+    }
+
+    default: {
+      return null;
+    }
+  }
 }
 
 function classifyBinary(path, context, depth) {
@@ -247,37 +288,81 @@ function classifyBinary(path, context, depth) {
     return null;
   }
 
-  if (
-    !classify(path.get("left"), context, depth + 1) ||
-    !classify(path.get("right"), context, depth + 1)
-  ) {
+  const leftKind = classify(path.get("left"), context, depth + 1);
+  const rightKind = classify(path.get("right"), context, depth + 1);
+
+  if (!leftKind || !rightKind) {
     return null;
   }
 
-  return evaluatedKind(node) ?? "unknown";
+  // 种类推断只用于判断方法白名单是否适用；最终值仍由沙箱实际求值。
+  // 推断过宽最多导致沙箱抛错并保持原样，不会产生错误折叠。
+  return binaryResultKind(node.operator, leftKind, rightKind);
 }
 
 function classifyLogical(path, context, depth) {
-  if (
-    !classify(path.get("left"), context, depth + 1) ||
-    !classify(path.get("right"), context, depth + 1)
-  ) {
+  const leftKind = classify(path.get("left"), context, depth + 1);
+  const rightKind = classify(path.get("right"), context, depth + 1);
+
+  if (!leftKind || !rightKind) {
     return null;
   }
 
-  return "unknown";
+  if (path.node.operator === "??") {
+    if (leftKind === "null" || leftKind === "undefined") {
+      return rightKind;
+    }
+
+    // 非空原语左值一定被返回；unknown 左值只能取保守并集。
+    if (leftKind !== "unknown") {
+      return leftKind;
+    }
+  }
+
+  return leftKind === rightKind ? leftKind : "unknown";
 }
 
 function classifyConditional(path, context, depth) {
-  if (
-    !classify(path.get("test"), context, depth + 1) ||
-    !classify(path.get("consequent"), context, depth + 1) ||
-    !classify(path.get("alternate"), context, depth + 1)
-  ) {
+  if (!classify(path.get("test"), context, depth + 1)) {
     return null;
   }
 
-  return "unknown";
+  const consequentKind = classify(path.get("consequent"), context, depth + 1);
+  const alternateKind = classify(path.get("alternate"), context, depth + 1);
+
+  if (!consequentKind || !alternateKind) {
+    return null;
+  }
+
+  return consequentKind === alternateKind ? consequentKind : "unknown";
+}
+
+function binaryResultKind(operator, leftKind, rightKind) {
+  if (COMPARISON_OPERATORS.has(operator)) {
+    return "boolean";
+  }
+
+  if (operator === "+") {
+    if (leftKind === "string" || rightKind === "string") {
+      return "string";
+    }
+
+    if (leftKind === "bigint" && rightKind === "bigint") {
+      return "bigint";
+    }
+
+    return NUMERIC_KINDS.has(leftKind) && NUMERIC_KINDS.has(rightKind)
+      ? "number"
+      : "unknown";
+  }
+
+  if (leftKind === "bigint" && rightKind === "bigint") {
+    return "bigint";
+  }
+
+  return NUMERIC_KINDS.has(leftKind) && NUMERIC_KINDS.has(rightKind)
+    ? "number"
+    : "unknown";
 }
 
 function classifySequence(path, context, depth) {
@@ -300,6 +385,44 @@ function classifySequence(path, context, depth) {
   return kind;
 }
 
+/**
+ * 常量环境中的自由标识符。
+ *
+ * 默认没有 `resolveBinding` 时返回 null，保持“封闭表达式 = 无自由标识符”
+ * 的契约；调用方（动态常量求值）提供 resolver 后，只有被证明为可字面量
+ * 化原始常量的读取点才参与求值。非原始值、NaN / Infinity / -0 无法写成
+ * 字面量，直接拒绝整个候选。表达式不允许创建嵌套作用域（函数 / 类），
+ * 因此同一名字在整个候选内只有一个绑定。
+ */
+function classifyIdentifier(path, context) {
+  if (typeof context.resolveBinding !== "function") {
+    return null;
+  }
+
+  const resolved = context.resolveBinding(path);
+
+  if (!resolved) {
+    return null;
+  }
+
+  if (!toLiteralNode(resolved.value)) {
+    return null;
+  }
+
+  // 分类器禁止嵌套作用域（函数 / 类 / with），因此同一名字在候选内只有
+  // 一个绑定；若 resolver 仍给出不同值，说明前提失效，整候选拒绝。
+  if (
+    context.bindings?.has(path.node.name) &&
+    !Object.is(context.bindings.get(path.node.name), resolved.value)
+  ) {
+    return null;
+  }
+
+  context.bindings?.set(path.node.name, resolved.value);
+
+  return kindOfValue(resolved.value);
+}
+
 function classifyMember(path, context, depth) {
   const { node } = path;
 
@@ -311,7 +434,9 @@ function classifyMember(path, context, depth) {
     return null;
   }
 
-  if (!classify(path.get("object"), context, depth + 1)) {
+  const objectKind = classify(path.get("object"), context, depth + 1);
+
+  if (!objectKind) {
     return null;
   }
 
@@ -321,6 +446,15 @@ function classifyMember(path, context, depth) {
     if (!isReplaceableKind(keyKind)) {
       return null;
     }
+  }
+
+  // `length` 是字符串 / 数组的稳定原语读取；只用于放行后续方法链，
+  // 实际值仍由沙箱计算。
+  if (
+    staticMemberName(node) === "length" &&
+    (objectKind === "string" || objectKind === "array")
+  ) {
+    return "number";
   }
 
   return evaluatedKind(node) ?? "unknown";

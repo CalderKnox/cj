@@ -228,12 +228,13 @@ clean 审计至少绑定：
 ### R9 沙箱前导必须被行为验证
 
 - `cleanBundleAsync` / `--clean --sandbox` 可以先在受限 QuickJS 沙箱中执行
-  解码器、确定性前导重放与**封闭纯表达式**（字符串 split / reverse / join 链、确定性内建调用等）；但该步骤**不是证据**，只是候选变换。
+  解码器、确定性前导重放、**封闭纯表达式**（字符串 split / reverse / join 链、确定性内建调用等）与**动态常量表达式**（自由标识符被混合分析证明为可字面量化常量）；但该步骤**不是证据**，只是候选变换。
 - 预处理结果必须与**原始输入**在封闭运行时等价（Stage A），否则回退原始输入；
 - verified clean 强制普通解码器也**双跑**（`doubleRunDirect`）：同一源码在两个
   全新 VM 中各执行一次，结果不一致即拒绝该候选；
 - 封闭表达式候选还受“无自由标识符、无副作用、全局 / 原型未被改写、写目标
-  子树不被替换”约束；`audit.prepare.dynamicEval` 记录候选 / 替换 / 失败 / 拒绝计数，这些计数不参与等价判定；
+  子树不被替换”约束；动态常量类别额外要求每个自由标识符的常量证明、
+  顶层别名检查、可字面量化与解析预算，`dynamicConstants:false` 可单独关闭。 `audit.prepare.dynamicEval` 记录顶层候选 / 替换 / 失败 / 拒绝计数，`dynamicConstants` 子桶单独记录常量环境路径，这些计数不参与等价判定；
 - 之后仍执行 strict rebuild + restore（Stage B），最终输出必须再次与原始
   输入等价（Stage C），并通过差分 lint；
 - 审计必须记录 `audit.prepare`（输入 / 输出 hash、是否变化、Stage A 结论），

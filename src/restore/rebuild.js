@@ -213,6 +213,12 @@ function normalizeOptions(options) {
     );
   }
 
+  if (options.dynamicConstants) {
+    throw new Error(
+      "rebuildBundle() never executes input: dynamic constant evaluation requires the closed runtime; use restoreProgram() or cleanBundle()"
+    );
+  }
+
   if (options.runtimeTrace || options.fuzz) {
     throw new Error(
       "rebuildBundle() never executes input: runtime trace / fuzzing require the closed runtime; use restoreProgram() or cleanBundle()"

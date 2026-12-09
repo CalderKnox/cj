@@ -81,6 +81,8 @@ const output = deobfuscate("var a = 0x10 * 2; var b = !0;");
 // var b = true;
 
 // 异步流水线（可选 QuickJS 沙箱）
+// sandbox: true 时默认启用封闭表达式与动态常量求值；
+// dynamicEval: false 关闭表达式类，dynamicConstants: false 只关闭常量环境。
 const output2 = await deobfuscateAsync(code, {
   sandbox: true,
   sandboxOptions: { timeoutMs: 500, maxStringLength: 10_000 },
@@ -159,6 +161,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 右值折叠 | 右值整体值已知且副作用只写同一目标绑定 → 右值替换为字面量（保留赋值本身） | 默认开（`foldRightHandSides`） |
 | 沙箱解码 | 多语句解码函数在 QuickJS 中执行；解析变量实参 / 常量别名 / 常量池，支持确定性前导重放与 JSFuck 原生源码字符读取 | 关（`--sandbox`；同步 API 不可用） |
 | 沙箱动态求值 | 在 QuickJS 中求值**封闭纯表达式**（字符串 split / reverse / join 链、确定性内建调用、JSON / Object 投影等）并把原始值回填到读取点；无自由标识符、无副作用、结果必须可字面量化，失败保持原样 | 关（`--sandbox`；`dynamicEval:false` 只保留解码函数 / 原生源码读取） |
+| 动态常量求值 | 在封闭表达式基础上，把被混合分析证明为**可字面量化原始常量**的自由标识符（含跨分支 / 赋值汇合）以全新临时名打包进 QuickJS，与表达式一起求值；每个读取点只解析一次且总解析次数有预算，非原始值 / `NaN` / `Infinity` / `-0` 拒绝 | 关（`--sandbox` 且 `dynamicEval` 开；`dynamicConstants:false` 可单独关闭） |
 
 ### 3. 语句
 
@@ -219,7 +222,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选与原始输入在闭环境重放等价后才接受 | 关（`--reduce`，仅 `--restore` / `--clean`） |
 
 **流水线顺序**固定为：表达式 / 字面量归一化 → 右值折叠与已知解码 → 查表、
-内建与投影 → 语法糖 → 函数内联 → 表达式语句转 `if` →（可选）字符串解码 → 常量表还原 → dispatcher 还原 →（可选）沙箱解码与封闭表达式动态求值 → 局部常量传播 →（可选）混合分析折叠 → 声明 / 赋值单一化 → 声明合并 → 未使用 catch 绑定删除 → 逗号提升 → 条件括号 → directive 保护（基础 pass 列表最后；rebuild 的结构删除 pass 在其之前插入，保护仍最后）。前段先制造常量键，后段再做结构与声明重建。整组 pass 由共享固定点驱动迭代，终止条件为上一轮输出 === 本轮输出（振荡或 `maxRounds` 耗尽时停止；`rebuild` 会 fail-closed 回退）。
+内建与投影 → 语法糖 → 函数内联 → 表达式语句转 `if` →（可选）字符串解码 → 常量表还原 → dispatcher 还原 →（可选）沙箱解码、封闭表达式与动态常量求值 → 局部常量传播 →（可选）混合分析折叠 → 声明 / 赋值单一化 → 声明合并 → 未使用 catch 绑定删除 → 逗号提升 → 条件括号 → directive 保护（基础 pass 列表最后；rebuild 的结构删除 pass 在其之前插入，保护仍最后）。前段先制造常量键，后段再做结构与声明重建。整组 pass 由共享固定点驱动迭代，终止条件为上一轮输出 === 本轮输出（振荡或 `maxRounds` 耗尽时停止；`rebuild` 会 fail-closed 回退）。
 
 ## 各 pass 的安全边界
 
@@ -645,12 +648,13 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
   只接受读取位置（赋值目标 / `delete` / update 表达式 / `for-in`·`for-of` 左侧拒绝）。任一原型
   写入或删除（`Array.prototype.fill = ...`、`delete Array.prototype.fill`、`Object.defineProperty(Array.prototype, ...)`）
   或直接 / 间接 `eval`、`Function` 构造器 / `with` 都会整体禁用；沙箱返回单字符字符串才替换，结果由外层 `clean --sandbox` 的封闭运行时等价验证闭环。
+- **动态常量求值**：封闭表达式里允许出现自由标识符，但必须由同一混合分析在读取点证明为**可字面量化原始常量**（唯一到达定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。证明通过后，表达式以“常量声明 + 表达式”的形式在沙箱中求值；引用被替换为全新临时名，避免严格模式保留字、遮蔽沙箱引导全局以及与用户代码 `__cj_*` 名字冲突。这样 `split` / `reverse` / `join`、JSON / Object 投影等只有运行时才具备的语义也能作用于跨块常量；接收者种类由常量值与上层表达式保守推断（只用于放行白名单，最终值仍由沙箱计算）。证明器对每条递归跟随的标识符复查全局对象成员写别名（覆盖 `var b = a` 一类传递链），拒绝只读全局（`undefined` / `NaN` / `Infinity`）、间接动态代码可写的全局 `var` / `let`，以及函数内出现未绑定 `arguments` 时的参数读取；常量无法写成字面量（非原始值、`NaN`、`Infinity`、`-0`）、结果是对象 / 数组、或沙箱抛错都保持原样。已知边界：常量物化复用宿主侧 `evaluateConstant`，因此 `**` 与既有常量折叠一样继承引擎 ULP 差异；沙箱只保证 guest 内部一致。动态代码探测覆盖直接 eval / Function、静态全局成员、计算键全局分派与 `.constructor` 构造链；通过 `Reflect.get(globalThis, ...)` 等运行期数据流构造的间接调用不在静态可判定范围内，仍由 `clean` 的封闭运行时等价验证兜底。`dynamicConstants:false` 单独关闭该类别，不影响封闭表达式与解码函数。
 - 程序存在直接 eval 或使用的全局被静态改写时，整体跳过。
 
 QuickJS 的 WASM 初始化是异步的，因此沙箱能力通过 `deobfuscateAsync()` / `--sandbox` 提供；同步 API 传入 sandbox 会明确报错。
 
 `--clean --sandbox` 的审计在 `audit.prepare` 中记录：`status` （`verified | skipped | failed`）、`inputHash` / `outputHash`、`changed`、 `rounds` / `converged`、Stage A 的 `equivalence`，以及 `sandbox` 执行证据
-（direct / replay 的源码数、执行次数、字节数、双跑 `checked/agreed/mismatched` 与预算）。verified clean 还会强制**普通解码器双跑**（`doubleRunDirect`）：两个全新 VM 结果不一致即拒绝该候选。任一阶段失败时 `rejection` 指出具体 stage 与 code。
+（direct / replay 的源码数、执行次数、字节数、双跑 `checked/agreed/mismatched` 与预算）。`audit.prepare.dynamicEval` 记录表达式证据：顶层计数对应封闭表达式，`dynamicConstants` 子桶对应常量环境求值。verified clean 还会强制**普通解码器双跑**（`doubleRunDirect`）：两个全新 VM 结果不一致即拒绝该候选。任一阶段失败时 `rejection` 指出具体 stage 与 code。
 
 ## switch dispatcher 还原（第 3 阶段子集）
 

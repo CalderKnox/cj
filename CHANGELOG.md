@@ -16,6 +16,13 @@
 
 ### 新增（Added）
 
+#### 动态常量求值（2026-12-09）
+
+- 新增 `collectDynamicConstantCandidates()` 与 `dynamic-constant-source.js`：在既有沙箱封闭表达式求值之上，允许表达式出现自由标识符，前提是 `createHybridAnalysis().resolveConstant()` 在当前快照证明其为**可字面量化原始常量**（唯一到达定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。常量源码使用全新临时名（`__cj_dynamic_constant_N`）声明，避免严格模式保留字、遮蔽沙箱引导全局以及与用户代码 `__cj_*` 名字冲突；`closed-expression-safety.js` 默认行为不变（无 resolver 时仍是无自由标识符的封闭表达式）。同批为二元 / 逻辑 / 条件 / 一元表达式与字符串 / 数组 `length` 增加保守的结果种类推断，使 `(a + b).split(...)`、`s.length.toString()` 这类链式接收者也能进入白名单；种类推断只用于放行，最终值仍由沙箱实际求值，推断过宽最多导致沙箱失败并保持原样。
+- `executeDecoderCalls` 新增 `dynamicConstants` 选项（默认开，仅沙箱路径）：证明器对每条递归跟随的标识符复查全局对象成员写别名（覆盖 `var b = a` 一类传递链，修复 `resolveConstant` 只检查最外层读取的漏洞）、拒绝只读全局 `undefined` / `NaN` / `Infinity` 与间接动态代码可写的全局 `var` / `let`，并在函数出现未绑定 `arguments` 时拒绝参数读取（sloppy 索引别名）；每个读取点只解析一次，解析总次数有独立预算（默认 256）；非原始值、`NaN`、`Infinity`、`-0`、对象 / 数组结果与沙箱失败一律保持原样。`expressionStats` 增加 `dynamicConstants` 子桶（候选 / 替换 / 失败 / 拒绝），`deobfuscateAsync` / `deobfuscateAsyncWithEvidence` / `cleanBundleAsync` 透传该选项；`rebuildBundle()` 与 `dynamicEval` 一样显式拒绝它，从不执行输入。
+- 新增 28 个测试（`tests/dynamic-constant-evaluation.test.js`）：覆盖跨块 / 多常量 / JSON 投影 / `undefined` 常量 / 严格模式保留字绑定 / 临时名冲突 / 传递别名 / `arguments` 别名 / 计算键动态代码的接受与拒绝路径，以及重赋值、闭包写、TDZ、不可表示常量、非原始值、全局别名、原型污染、非白名单方法、`eval` / `with` 与单轮固定点差异；本体新增 `dynamicConstantGuard`（`guardCode: dynamic-constant-proven`）、`dynamicConstantSourceComponent` 与 `argumentsAliasComponent`，并同步 README、还原 / 清洁规格与沙箱证据说明。
+- 已知边界：动态常量只解析标识符，不把任意只读表成员或调用结果当作常量；数组 / 对象常量仍由既有常量表与传播 pass 处理。该能力与 `foldHybridConstants` 有意重叠——两者共享同一证明来源，但动态常量在沙箱 pass 内直接完成求值，可在 `hybridFold:false` 或单轮固定点下减少一轮依赖。常量物化复用宿主侧 `evaluateConstant`，因此 `**` 与既有常量折叠一样继承引擎 ULP 差异；沙箱只保证 guest 内部一致。动态代码探测覆盖直接 eval / Function、静态全局成员、计算键全局分派与 `.constructor` 构造链；经 `Reflect.get` 等运行期数据流构造的间接调用不在静态可判定范围内，由 `clean` 的封闭运行时等价验证兜底。
+
 #### 本体证据路径校验与导入边界不变量（2026-12-09）
 
 - 新增 `cj:TransformPassSourceShape`：已登记的 `cj:TransformPass` 其 `cj:sourceFile` 必须位于 `src/restore/transformer/` 下。

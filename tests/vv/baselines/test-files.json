@@ -40,6 +40,7 @@
     "tests/declaration.test.js": 54,
     "tests/decoder-hybrid-dataflow.test.js": 16,
     "tests/decoder-prototype-taint.test.js": 14,
+    "tests/dynamic-constant-evaluation.test.js": 28,
     "tests/engine/adversarial.test.js": 8,
     "tests/engine/engine.test.js": 14,
     "tests/engine/formal.test.js": 6,

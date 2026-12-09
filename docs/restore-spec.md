@@ -38,8 +38,11 @@ restoreProgram(code, options) -> {
 等价验证），`restore` 只通过其公开 API 使用。
 
 沙箱路径（`--sandbox` / sample 预处理）还会把封闭纯表达式交给 QuickJS 求值
-并回填原始值；该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 会直接抛错。所有流水线共用 `src/shared/fixpoint.js` 的状态相等
-固定点（振荡 / `maxRounds` 显式停止）。
+并回填原始值；`dynamicConstants`（默认开）进一步允许表达式里的自由标识符
+参与求值，前提是混合分析在当前快照证明其为可字面量化原始常量（唯一到达
+定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。常量以全新临时名声明后
+与表达式一起执行，避免保留字、遮蔽与 `__cj_*` 冲突；顶层 `var` / hoisted 读取额外拒绝全局对象成员写别名，非原始值 / `NaN` / `Infinity` / `-0` 拒绝。
+该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `src/shared/fixpoint.js` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
 
 ## 3. 需求
 

@@ -5,7 +5,7 @@ import {
   collectGlobalTaint,
 } from "../../../utils/globals.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import { collectClosedExpressionCandidates } from "./closed-expression.js";
+import { collectDynamicConstantCandidates } from "./closed-expression.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { analyzeReplayCall } from "./decoder-prelude.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
@@ -61,6 +61,7 @@ export function executeDecoderCalls(sandbox, options = {}) {
   const maxSourceLength =
     options.maxSourceLength ?? sandbox.limits?.maxSourceLength ?? 50_000;
   const dynamicEval = options.dynamicEval !== false;
+  const dynamicConstants = options.dynamicConstants !== false;
   const expressionStats = options.expressionStats ?? null;
 
   return {
@@ -76,7 +77,7 @@ export function executeDecoderCalls(sandbox, options = {}) {
             programPath,
             maxSourceLength,
             sandbox.limits?.maxReplaySourceLength ?? maxSourceLength,
-            { dynamicEval }
+            { dynamicConstants, dynamicEval }
           );
 
           if (typeof options.onSources === "function") {
@@ -84,9 +85,17 @@ export function executeDecoderCalls(sandbox, options = {}) {
           }
 
           if (expressionStats) {
-            expressionStats.candidates += candidates.filter(
-              (candidate) => candidate.category === "expression"
-            ).length;
+            for (const candidate of candidates) {
+              if (candidate.category === "expression") {
+                expressionStats.candidates += 1;
+              } else if (candidate.category === "dynamic-constant") {
+                const counters = expressionStats.dynamicConstants;
+
+                if (counters) {
+                  counters.candidates += 1;
+                }
+              }
+            }
           }
 
           applySandboxCandidates(candidates, sandbox, expressionStats);
@@ -96,8 +105,9 @@ export function executeDecoderCalls(sandbox, options = {}) {
   };
 }
 
-/** 封闭表达式先替换（它是被调 / 实参的读取点），解码调用最后替换。 */
+/** 封闭 / 动态常量表达式先替换（它们是被调 / 实参的读取点），解码调用最后替换。 */
 const CATEGORY_ORDER = new Map([
+  ["dynamic-constant", 0],
   ["expression", 0],
   ["native-source", 1],
   ["decoder", 2],
@@ -117,7 +127,7 @@ function applySandboxCandidates(candidates, sandbox, stats) {
       continue;
     }
 
-    const isExpression = candidate.category === "expression";
+    const counters = expressionCounters(stats, candidate.category);
     let outcome = cache.get(candidate.source);
 
     if (!outcome) {
@@ -126,8 +136,8 @@ function applySandboxCandidates(candidates, sandbox, stats) {
     }
 
     if (!outcome.ok) {
-      if (isExpression && stats) {
-        stats.failed += 1;
+      if (counters) {
+        counters.failed += 1;
       }
 
       continue;
@@ -136,8 +146,8 @@ function applySandboxCandidates(candidates, sandbox, stats) {
     const replacement = toLiteralNode(outcome.value);
 
     if (!replacement) {
-      if (isExpression && stats) {
-        stats.refused += 1;
+      if (counters) {
+        counters.refused += 1;
       }
 
       continue;
@@ -152,8 +162,8 @@ function applySandboxCandidates(candidates, sandbox, stats) {
     }
 
     if (!canReplaceWithStringLiteral(target, replacement)) {
-      if (isExpression && stats) {
-        stats.refused += 1;
+      if (counters) {
+        counters.refused += 1;
       }
 
       continue;
@@ -161,10 +171,30 @@ function applySandboxCandidates(candidates, sandbox, stats) {
 
     target.replaceWith(replacement);
 
-    if (isExpression && stats) {
-      stats.replaced += 1;
+    if (counters) {
+      counters.replaced += 1;
     }
   }
+}
+
+/**
+ * 表达式类候选的统计桶：封闭表达式沿用顶层计数；动态常量使用独立桶，
+ * 便于审计区分“闭世界”与“常量环境”两条路径。
+ */
+function expressionCounters(stats, category) {
+  if (!stats) {
+    return null;
+  }
+
+  if (category === "expression") {
+    return stats;
+  }
+
+  if (category === "dynamic-constant") {
+    return stats.dynamicConstants ?? null;
+  }
+
+  return null;
 }
 
 function categoryOrder(candidate) {
@@ -178,23 +208,24 @@ function categoryOrder(candidate) {
  * 预扫描，把候选源码交给 `sandbox.prepare()`；真正的 pass 再用同一组
  * 判定逻辑读取预计算结果。
  *
- * 候选顺序固定为原生源码读取 → 解码调用 → 封闭表达式，且全部从同一份
- * 替换前 AST 生成；封闭表达式会跳过原生源码读取的子树，避免同一节点被
- * 两个候选重复替换。
+ * 候选顺序固定为原生源码读取 → 解码调用 → 表达式（封闭 / 动态常量），
+ * 且全部从同一份替换前 AST 生成；表达式候选会跳过原生源码读取的子树，
+ * 避免同一节点被两个候选重复替换。
  *
  * 混合分析器只在遇到字面量以外的候选时才惰性创建；因此普通“纯函数 +
- * 直接字面量”调用不会承担 CFG / 数据流的构建成本。
+ * 直接字面量”调用不会承担 CFG / 数据流的构建成本。动态常量类别额外用
+ * 同一混合分析解析自由标识符，且每个读取点只解析一次、总次数有预算。
  *
  * @param {import("@babel/traverse").NodePath} programPath
  * @param {number} maxSourceLength
  * @param {number} [replayMaxSourceLength]
- * @param {{ dynamicEval?: boolean }} [options]
+ * @param {{ dynamicEval?: boolean, dynamicConstants?: boolean }} [options]
  * @returns {Array<{
  *   callPath?: import("@babel/traverse").NodePath,
  *   nodePath?: import("@babel/traverse").NodePath,
  *   source: string,
  *   kind: "direct" | "replay",
- *   category: "decoder" | "native-source" | "expression",
+ *   category: "decoder" | "native-source" | "expression" | "dynamic-constant",
  * }>}
  */
 export function collectSandboxCandidates(
@@ -216,7 +247,7 @@ export function collectSandboxCandidates(
 
   const getAnalysis = () => {
     if (analysis === undefined) {
-      analysis = createHybridAnalysis(programPath);
+      analysis = createHybridAnalysis(programPath, { memberWrites });
     }
 
     return analysis;
@@ -285,19 +316,29 @@ export function collectSandboxCandidates(
 
     reservedNodes.delete(undefined);
 
+    // 动态常量类别：自由标识符必须由混合分析证明为可字面量化常量。
+    // 全局别名 / 只读全局 / 动态代码 / arguments 别名等策略都在解析器
+    // （hybrid-analysis.resolveIdentifier）内统一执行，调用方只负责接线。
+    const resolveBinding =
+      options.dynamicConstants === false
+        ? null
+        : (identifierPath) =>
+            getAnalysis()?.resolveConstant(identifierPath) ?? null;
+
     candidates.push(
-      ...collectClosedExpressionCandidates(programPath, {
+      ...collectDynamicConstantCandidates(programPath, {
         taint,
         memberWrites,
         reservedNodes,
         maxSourceLength,
+        resolveBinding,
       })
     );
   }
 
   // 候选列表同样有上界：不可信输入可以包含任意多个调用点，而每个候选
   // 都会驱动一次（或两次）VM 执行。超出部分按遍历顺序丢弃，优先级最低的
-  // 封闭表达式位于末尾。
+  // 表达式候选位于末尾。
   const maxCandidates =
     Number.isInteger(options.maxCandidates) && options.maxCandidates > 0
       ? options.maxCandidates

@@ -5,7 +5,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | `model/` | directives / module / binding 结构契约、变换统计 |
-| `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass；`expression/` 另含沙箱封闭表达式动态求值（仅 `--sandbox` 路径） |
+| `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass；`expression/` 另含沙箱封闭表达式与动态常量求值（仅 `--sandbox` 路径） |
 | `rebuild.js` | 无副作用固定点重建 |
 | `clean.js` | `cleanBundle()`：一站式 fail-closed 清洁（强制验证） |
 | `restore.js` | `restoreProgram()`：重建 + 闭环境等价 + fail-closed 审计 |

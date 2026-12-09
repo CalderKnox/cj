@@ -525,7 +525,7 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
 
 cj:deobfuscateComponent a cj:Component ;
     rdfs:label "utils/deobfuscate.js"@en ;
-    rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() / runSandboxPipeline() 通过共享固定点驱动迭代到上一轮输出 === 本轮输出或 maxRounds；沙箱路径记录封闭表达式候选证据。"@zh ;
+    rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() / runSandboxPipeline() 通过共享固定点驱动迭代到上一轮输出 === 本轮输出或 maxRounds；沙箱路径记录封闭表达式候选证据与 dynamicConstants 常量环境子桶；dynamicEval / dynamicConstants 分别控制表达式类求值与常量环境求值。"@zh ;
     cj:sourceFile "src/utils/deobfuscate.js" ;
     cj:dependsOn cj:fixpointComponent .
 
@@ -737,14 +737,15 @@ cj:describeComponent a cj:RuntimeComponent ;
 
 cj:expressionCategory a cj:Component ;
     rdfs:label "transformer/expression"@en ;
-    rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用与封闭表达式沙箱求值。"@zh ;
+    rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用、封闭表达式与动态常量沙箱求值。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/index.js" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
         cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass ,
         cj:resolveArrayProjectionsPass , cj:closedExpressionAllowlistComponent ,
-        cj:closedExpressionSafetyComponent , cj:closedExpressionComponent .
+        cj:closedExpressionSafetyComponent , cj:closedExpressionComponent ,
+        cj:dynamicConstantSourceComponent , cj:argumentsAliasComponent .
 
 cj:closedExpressionAllowlistComponent a cj:Component ;
     rdfs:label "expression/closed-expression-allowlist.js"@en ;
@@ -753,13 +754,23 @@ cj:closedExpressionAllowlistComponent a cj:Component ;
 
 cj:closedExpressionSafetyComponent a cj:Component ;
     rdfs:label "expression/closed-expression-safety.js"@en ;
-    rdfs:comment "封闭表达式安全判定：无自由标识符、无 this / arguments / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员访问复用 isSafeMember；全局调用同时检查 isUnshadowedGlobal 与全局成员写证据；整个写目标子树与调用被调位置拒绝替换。"@zh ;
+    rdfs:comment "表达式安全判定：默认无自由标识符；动态常量模式只接受由调用方 resolver 证明为可字面量化原始常量的标识符读取（非原始值 / NaN / Infinity / -0 整候选拒绝）。无 this / arguments / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员访问复用 isSafeMember；全局调用同时检查 isUnshadowedGlobal 与全局成员写证据；整个写目标子树与调用被调位置拒绝替换。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" .
 
 cj:closedExpressionComponent a cj:Component ;
     rdfs:label "expression/closed-expression.js"@en ;
-    rdfs:comment "收集最外层封闭表达式候选（至少含一次调用或成员读取），按 AST 顺序生成 \"use strict\"; (expr); 源码；跳过原生源码读取子树，保证预扫描与真实 pass 的源码逐字节一致。"@zh ;
+    rdfs:comment "收集最外层封闭表达式候选（至少含一次调用或成员读取），按 AST 顺序生成 \"use strict\"; (expr); 源码；跳过原生源码读取子树，保证预扫描与真实 pass 的源码逐字节一致。动态常量类别额外接收 resolver，每个读取点只解析一次，总解析次数有独立预算；有常量时改用 dynamic-constant-source.js 生成源码。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/closed-expression.js" .
+
+cj:dynamicConstantSourceComponent a cj:Component ;
+    rdfs:label "expression/dynamic-constant-source.js"@en ;
+    rdfs:comment "动态常量源码构造：把证明为常量的自由标识符替换为全新临时名，并在表达式前声明其字面量值；“use strict”; 前缀、完成值语义与解码沙箱一致。用临时名而非按原名补 var 声明，避免严格模式保留字、遮蔽沙箱引导全局以及与用户代码 __cj_* 名字冲突；任一常量不可字面量化即返回 null。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/dynamic-constant-source.js" .
+
+cj:argumentsAliasComponent a cj:Component ;
+    rdfs:label "expression/arguments-alias.js"@en ;
+    rdfs:comment "共享 sloppy arguments 参数别名判定：收集函数体内出现未绑定 arguments 的函数节点（箭头函数归到最近的普通函数），供标量传播与混合分析在证明参数读取点常量前统一拒绝。单一路径避免两套别名判定漂移。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/arguments-alias.js" .
 
 cj:hybridAnalysisComponent a cj:Component ;
     rdfs:label "expression/hybrid-analysis.js"@en ;
@@ -895,6 +906,14 @@ cj:closedExpressionGuard a cj:Guard ;
     rdfs:comment "封闭纯表达式：没有任何自由标识符（只允许白名单未绑定全局），无 this / arguments / super / new.target / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员名复用原型污染与禁用名检查，全局名同时检查遮蔽与全局成员写证据；整个写目标子树、调用被调、tag、shorthand 与模块说明符位置拒绝替换；结果必须是可字面量化的原始值；存在直接 / 间接 eval、Function、with 或任何原型污染时整体禁用。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" ;
     cj:guardCode "closed-sandbox-expression" ;
+    cj:documentedIn cj:readmeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:dynamicConstantGuard a cj:Guard ;
+    rdfs:label "dynamic-constant-proven"@en ;
+    rdfs:comment "动态常量求值：在封闭表达式安全判定的基础上，自由标识符只有在 resolveConstant() 的当前快照证明下才可替换——唯一到达定义 + 抽象解释同一常量 + 符号可达且无分支分歧；证明器对每条递归跟随的标识符复查全局对象成员写别名（覆盖 var b = a 一类传递链）、程序作用域只读全局（undefined / NaN / Infinity）与间接动态代码可写的全局 var / let，并拒绝函数内出现未绑定 arguments 时的参数读取；每个读取点只解析一次，总解析次数有独立预算；全部常量必须能用 toLiteralNode 表示（非原始值、NaN、Infinity、-0 拒绝）；二元 / 逻辑 / 条件 / 一元表达式与字符串 / 数组 length 的结果种类做保守推断，仅用于放行方法白名单，最终值仍由沙箱计算；源码用全新临时名替换并在沙箱中求值，结果仍须可字面量化；任一证明缺失或沙箱失败保持原样。"@zh ;
+    cj:sourceFile "src/restore/transformer/expression/closed-expression.js" ;
+    cj:guardCode "dynamic-constant-proven" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
 
@@ -1147,10 +1166,10 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）与动态常量表达式（自由标识符由同一混合分析证明为可字面量化常量后，以全新临时名打包进沙箱）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。表达式统计分别记录封闭表达式与 dynamicConstants 子桶。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
-    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard , cj:closedExpressionGuard ;
-    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character, closed-expression-free-identifier, closed-expression-non-read-position, closed-expression-global-write, closed-expression-prototype-taint, closed-expression-non-primitive, closed-expression-sandbox-failure" .
+    cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard , cj:closedExpressionGuard , cj:dynamicConstantGuard ;
+    cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character, closed-expression-free-identifier, closed-expression-non-read-position, closed-expression-global-write, closed-expression-prototype-taint, closed-expression-non-primitive, closed-expression-sandbox-failure, dynamic-constant-unproven, dynamic-constant-global-alias, dynamic-constant-unrepresentable, dynamic-constant-binding-budget, dynamic-constant-non-primitive-result, dynamic-constant-sandbox-failure" .
 
 # ---------------------------------------------------------------------------
 # Analysis layers

@@ -181,6 +181,7 @@ function restoreOptions(options) {
     sandboxOptions: _sandboxOptions,
     decodeStrings: _decodeStrings,
     dynamicEval: _dynamicEval,
+    dynamicConstants: _dynamicConstants,
     onSandboxSources: _onSandboxSources,
     ...rest
   } = options;
@@ -222,6 +223,7 @@ async function cleanSandboxBundle(code, options) {
       parserPlugins: options.parserPlugins,
       filename: options.filename,
       maxRounds: options.maxRounds,
+      dynamicConstants: options.dynamicConstants,
       sandbox: true,
       sandboxOptions: {
         ...options.sandboxOptions,

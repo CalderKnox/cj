@@ -53,7 +53,9 @@ import { beginGlobalAnalysisRound } from "./globals.js";
  * 10. switch dispatcher / 数组成员状态机还原（Program.exit）；
  * 11. （可选）QuickJS 沙箱动态求值（Program.exit，排在 dispatcher 之后，
  *     这样展开状态机后才变成字面量的实参也能参与解码）：解码函数调用、
- *     原生源码读取与封闭纯表达式；表达式类可用 `dynamicEval: false` 关闭；
+ *     原生源码读取、封闭纯表达式与动态常量表达式（自由标识符由混合分析
+ *     证明为常量后打包进沙箱）；表达式类可用 `dynamicEval: false` 关闭，
+ *     其中常量环境类别可用 `dynamicConstants: false` 单独关闭；
  * 12. 局部常量传播（Program.exit）；
  * 13. 混合分析常量折叠 / 解码（Program.exit，可在 `hybridFold: false` 关闭）；
  * 14. 声明与赋值合并（Program.exit）；
@@ -93,6 +95,7 @@ export function buildPlugins(options = {}) {
           executeDecoderCalls(options.sandbox, {
             onSources: options.onSandboxSources,
             dynamicEval: options.dynamicEval,
+            dynamicConstants: options.dynamicConstants,
             expressionStats: options.expressionStats,
           }),
         ]
@@ -141,6 +144,7 @@ function transformOptions(options, sandbox) {
     decodeStrings = false,
     hybridFold = true,
     dynamicEval = true,
+    dynamicConstants = true,
     expressionStats,
     onSandboxSources,
     filename,
@@ -167,6 +171,7 @@ function transformOptions(options, sandbox) {
       decodeStrings,
       hybridFold,
       dynamicEval,
+      dynamicConstants,
       expressionStats,
       sandbox,
       onSandboxSources,
@@ -254,6 +259,13 @@ function createExpressionStats() {
     replaced: 0,
     failed: 0,
     refused: 0,
+    // 常量环境路径的独立证据桶：封闭表达式仍计入上面的顶层计数。
+    dynamicConstants: {
+      candidates: 0,
+      replaced: 0,
+      failed: 0,
+      refused: 0,
+    },
   };
 }
 
@@ -331,6 +343,9 @@ export function deobfuscate(code, options = {}) {
  * @param {boolean} [options.sandbox=false] 启用 QuickJS 沙箱执行解码调用
  * @param {boolean} [options.dynamicEval=true] 沙箱路径中额外求值封闭纯表达式
  *   （字符串解码链、确定性内建调用）；`false` 只保留解码函数 / 原生源码读取
+ * @param {boolean} [options.dynamicConstants=true] 动态常量求值：封闭表达式里
+ *   的自由标识符若被混合分析证明为可字面量化常量，则打包进沙箱一起求值；
+ *   `false` 只保留不含自由标识符的封闭表达式。仅在 `sandbox` 路径生效
  * @param {object} [options.sandboxOptions] 沙箱资源限制
  *   （timeoutMs / memoryLimitBytes / maxStackSizeBytes / maxStringLength）
  * @returns {Promise<string>}
@@ -350,8 +365,9 @@ export async function deobfuscateAsync(code, options = {}) {
  *
  * 返回 `{ code, sandbox, rounds, converged, stopReason, expressionStats }`；
  * `sandbox` 是 `quickjs-sandbox.stats()` 的快照（源码数 / 执行次数 / 字节数 /
- * 双跑一致性 / 预算）；`expressionStats` 是封闭表达式候选 / 替换 / 失败 /
- * 拒绝计数。未启用沙箱时两者均为 null。
+ * 双跑一致性 / 预算）；`expressionStats` 是沙箱表达式证据：顶层计数对应
+ * 封闭表达式，`dynamicConstants` 子桶对应常量环境求值（候选 / 替换 / 失败 /
+ * 拒绝）。未启用沙箱时两者均为 null。
  *
  * @param {string} code
  * @param {object} [options]
