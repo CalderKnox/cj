@@ -14,9 +14,43 @@
 >
 > 2026-12-09 的 CLI 选项注册表批次同样按原子提交拆分，提交顺序为：CLI 选项注册表 / 适配器与 V&V 形状断言 → CLI 参考文档与文档所有权 → 移除 SessionEnd atomic-commit hook → 本日志。
 >
-> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
+> 2026-12-10 的能力增强批次按 Phase 1–3 验收结果拆分为 **34** 个逻辑独立的原子提交，提交顺序为：共享边界值与 AST 谓词 → 裁决日志契约与四个结构 pass 的裁决记录 → reduction / fuzz 裁决 → 引擎观测扩展 → 间接语料与 resolver / pass → 契约内部绑定 → ES6+ / async → bundler factory graph / Browserify / Webpack → class / TS helpers → rebuild / restore / clean 接线 → CLI `--decisions` → 重建 benchmark 与 V&V lanes → 规格 / 验收 / 架构文档 → 本体 → 本日志。每个提交只包含一个可独立审查的关注点；共享接线集中在能力源文件之后的接线提交，避免把多个能力混进同一个提交。
+>
+> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。engine 内部导出 `buildSnapshotInstaller` 的旧实参改为可选并被忽略，不属于包级公共 API，不单独改变 SemVer。
 
 ### 新增（Added）
+
+#### 精细化裁决日志与 `--decisions`（2026-12-10）
+
+- 新增 `src/restore/model/decision.js`：定义 `DECISION_SCHEMA_VERSION = 1`、`MAX_DECISIONS = 10000`、`createDecisionLog()` / `recordDecision()` / `summarizeDecisions()` / `decisionHash()` / `toAudit()`。每条裁决是纯数据（`pass` / `kind` / `nodeType` / `start` / `end` / `ordinal` / `path?` / `verdict` / `check` / `code` / `evidenceHash?` / `evidence?` / `scope?`），`anchorId` 由 anchor 字段的 canonical JSON 哈希得到；同一 anchor 重复记录去重，冲突按 `reject > defer > accept` 收敛并累加 `conflicts`。
+- `stats.js` 增加 `decisions` 日志与 `recordDecision()` 转发，`snapshotStats()` 输出保持不变；`rebuildBundle()` 以非枚举 `decisionLog` 暴露同一份内存日志，审计形状不变。
+- `rebuildBundle()` 新增 `adjudication: "off" | "summary" | "full"`（默认 `summary`）：summary 输出 `schemaVersion` / `summary` / `hash`，`full` 额外输出按 `anchorId` 字典序排序的 `decisions`，`off` 完全不输出 `audit.adjudication`。`decisionHash` 绑定 `inputHash` / `sourceType` / `resolvedSourceType` / `stopReason` / `converged`；超过预算只截断序列化输出，`summary` 计数始终来自完整内存日志。
+- 四个结构 pass 接入裁决：`pureStatements`（accept `effect-none`）、`deadBranches`（accept `constant-test`）、`deadBindings`（accept `unreferenced-binding-pure-init`）、`scalarPropagation`（accept `single-reaching-definition` / `op-facts`，并记录事实原因码与 `evidenceHash`）。`reject` 表示该 anchor 的变换被局部拒绝，不改变全局 `status` / `rejection`；`defer` 表示尚未裁决。
+- `restoreProgram()` 合并 rebuild、verified reduction 与 fuzz 的裁决，输出顶层最终 `audit.adjudication`（绑定 `inputHash` / `outputHash` / `configHash` / `environmentHash`），并以非枚举 `decisionLog` 暴露同一份内存日志；rebuild 自己的聚合保留在嵌套 `audit.rebuild.adjudication`。`clean.js` 的 `rebindAdjudication()` 在 lint 失败与沙箱 revert / failure 路径保留 decisions，并按最终 input/output 重算 hash；正常路径沿用 restore 绑定。`adjudication.js` 新增 `fuzzDecision()`：可信 fuzz 反例记 `reject` / `check: "fuzz-differential"` / `code: "behavior-mismatch"`，`evidenceHash` 绑定首个反例摘要。`reduceVerified()` 接受可选 `options.decisions`，为 accept / reject / defer 与静态 `observable-write` 拒绝各记一条裁决；裁决 `evidenceHash` 统一为 `sha256:<hex>`（`equivalence.evidenceHash` 的裸 hex 只做字段规范化）；未传日志时行为与输出不变。
+- CLI 新增 `--decisions`（证据类别，`rebuild` / `restore` / `clean`），映射为 `adjudication: "full"`；默认仍只输出 summary，完整 `decisions` 写入 `--audit` JSON。帮助文本、`docs/cli.md` 与模式 × 选项矩阵同步。
+- V&V 与规格：新增 `tests/vv/validate/adjudication.js` 共享断言并接入 `validate/rebuild` / `validate/restore`（summary / full 形状、模式一致性、hash 绑定、局部 reject 语义、三次运行确定性、`evidenceHash` 小写 hex 与 `off` 三态）；decision 单元测试逐字段覆盖 input/output/config/environment hash 与 resolvedSourceType / stopReason / converged 的绑定敏感性；`docs/verification-validation.md` §5.3.1 与 `docs/restore-spec.md` R4.1 记录 decision schema、三态审计、hash 绑定与 `check` / `code` 约定（`check = 守卫族`，`code = 具体拒绝码`）；
+- 新增 `tests/restore/adjudication-decisions.test.js`、`adjudication-rebuild.test.js`、`adjudication-restore.test.js`、`adjudication-clean.test.js`、`adjudication-pure-statements.test.js`、`adjudication-dead-branches.test.js`、`adjudication-dead-bindings.test.js`、`adjudication-scalar-propagation.test.js`、`adjudication-reduction.test.js`；本体新增 decision 组件、裁决守卫与局部拒绝 / 预算 / hash 绑定的可校验事实。既有输出、`status`、`rejection` 与默认审计形状不变。
+
+#### Inline 间接调用 / 间接跳转恢复（Phase 2，2026-12-10）
+
+- 新增 `src/restore/transformer/inline/indirect-callee.js` 及子模块：解析计算键成员调用，以及对象 / 数组 / 工厂 / 别名函数池的唯一目标；守卫覆盖多到达定义、可变绑定、getter / Proxy、`call/apply/bind`、`this` 敏感与函数身份逃逸，accept / reject 以 `read-only-table` / `callee-resolved` 记录。
+- 新增 `src/restore/transformer/control-flow/indirect-jump.js` 及子模块：解析 `state = table[state]` / `switch (state)` 的唯一常量表与状态变量，拒绝动态写、非字面量键与不可投影入口，记录 `unique-table-and-state` / `entry-projected` 证据。
+- 新增 `src/restore/transformer/analysis/indirect-shared.js`、`src/shared/ast-predicates.js` 与 `src/shared/boundary-values.js`，复用只读池、脚本全局写与 AST 形状判定；`function-inlining` / `resolve-function` / `fold-hybrid-constants` 只做接入所需的最小改动。
+- 新增 `indirectCallPass` / `indirectJumpPass`，默认开启（`transforms.indirectCall` / `transforms.indirectJump`），位于既有 inline / dispatcher 之后、`scalarPropagation` 与结构删除之前；未命中候选时不写输出，固定点仍按代码字符串相等收敛。两个 pass 都是 `Program.exit` visitor，未修改 `buildPlugins()`。
+- 语料与指标：19 个 indirect-call 用例（6 accept / 13 refuse）与 16 个 indirect-jump 用例（4 accept / 12 refuse）；canonical 指标要求 `programCanonicalExact && indirectPassEvidence`，关闭对应 transform 的对照组必须记录 0 条 accept。实测 `indirectCallCanonicalExactRate` / `indirectCallRefuseDecisionRate` / `indirectJumpCanonicalExactRate` / `indirectJumpRefuseDecisionRate` 均为 1，`oraclePassRate = 1`，证书 30/30。
+- 新增 `tests/restore/indirect-callee.test.js`、`indirect-jump.test.js`、`indirect-call-integration.test.js`、`indirect-jump-integration.test.js`、`rebuild-indirect.test.js` 与语料生成器 `INDIRECT_CALL_VARIANTS` / `INDIRECT_JUMP_VARIANTS`；`validate/reconstruction` 同步记录上述六项指标并通过。
+
+#### 封闭可验证的重构能力（Phase 3，2026-12-10）
+
+- **Webpack unpacking**（`src/restore/transformer/bundler/webpack*`）：静态模块图、入口 roots、exports 槽位与 runtime require。没有 `return __webpack_require__(...)` 的 wrapper 在末尾补 `void 0` 以保持完成值；`return` 入口必须是最后一个 root，否则以 `return-root-not-last` fail-closed。
+- **Browserify unpacking**（`.../bundler/browserify*`）：字面量 entry + 2 参数 wrapper、静态 `require` 与可解释 shim；动态 `require` / 异步 chunk 仍拒绝。
+- **ES6+ syntax recovery**（`.../syntax/es6*`）：箭头函数、解构、模板串、简写属性、可选链与 `var` → `let` / `const` 的最保守子集；逐类守卫 `this` / `arguments` / `new` / `prototype` / 求值顺序 / 迭代协议。模板串由 `Program.enter` 保护；`shorthandPrePass` 在常量折叠前记录生产 accept。
+- **Async/await reconstruction**（`.../async*`）：只处理原生 Promise 链，拒绝自定义 thenable 与 Promise monkey-patch，观察微任务与日志顺序；流水线顺序为 async 在 ES6+ 之前，避免 IIFE 候选被箭头化后跳过。
+- **Class reconstruction**（`.../class*`）：只处理构造函数 + 原型方法的窄子集，静态拒绝 prototype / 构造器身份、描述符与 symbol 身份依赖。
+- **TS helper recovery**（`.../typescript/helpers.js`）：仅 `__awaiter` / `__generator` / `__assign` / `__rest` / `__spreadArray` / `__read` / `__extends`；顶层 helper 默认保留，只恢复函数 / IIFE 作用域内的零引用 helper。新增 ES6 前的零引用 pre-pass，防止 helper 结构指纹被无关语法恢复污染。
+- **契约内部绑定**（`src/restore/model/contract.js`）：新增 `internalBindings` 计划，允许 bundler 产生带稳定前缀 `__webpack_unpacked_exports_*` / `__browserify_*` 的顶层 `let` / `const`；未声明的增删仍 fail-closed，且不新增或删除顶层 `var` / `function` 全局属性。
+- **语料自动发现与 benchmark**：`tests/reconstruction/cases/` 新增 `index.js` 与每能力 case 模块；`reconstruction.test.js` 校验注册顺序、case 形状与 provenance hash。新增六个能力的 canonical / refuse 指标（阈值均为 1），`async-await` / `class` / `typescript-helpers` 保持 `status: "open"`，只报告、不参与总状态门禁。
+- 新增 `tests/restore/{webpack-unpack,browserify-unpack,es6-syntax,async-await,class-reconstruction,typescript-helpers,contract-internal-bindings}.test.js`、`tests/reconstruction/case-modules.test.js` 与 `tests/cli/cli.test.js`；全量 vitest 为 **157 files / 2969 tests** 全绿。
 
 #### CJIR v2 V2-4 / V2-5：op 事实、投影与版本收敛（2026-12-09）
 
@@ -90,6 +124,13 @@
 - 两个运行时统一删除 `Error.captureStackTrace`，`quickjs` 额外删除 `Error.prepareStackTrace`（`vm` 为过滤宿主栈帧保留）；解码沙箱新增最小去特征引导，执行前归一 native `toString`、清洗错误栈并清理 QuickJS 专有全局，脚本 URL 固定为 `https://example.com/`（`6712860`, `1e69fea`）。
 
 ### 变更（Changed）
+
+#### 引擎观测扩展与 snapshot installer 兼容性（2026-12-10）
+
+- **兼容性说明**：`buildSnapshotInstaller(baselineNames?)` 的实参现在可选；基线全局名改由 guest 安装期的 `Object.getOwnPropertyNames(globalThis)` 计算，避免宿主侧 `Object.keys` 受 `maxResultEntries` 截断后把内建误判为用户新增。传入的旧参数被忽略，`src/index.js` 公共导出与 `tests/vv/baselines/api.json` 形状不变，因此不构成包级 BREAKING。
+- 观测面扩展：结果图与新全局的自有非枚举字符串 / 符号属性，以及非默认数据属性 / accessor 的 `enumerable` / `writable` / `configurable` 标志进入指纹；序列化边界上的函数 `name` / `length` 也被记录。环境对象内部非枚举状态、prototype / 构造器身份与 symbol 身份仍不观测；`restore.js` 的 limitation 收窄为 `environment-internal-non-enumerable-state-not-observed`。
+- 数组空洞：`prelude-serializer.js` 从 `prelude.js` 抽出；guest 序列化把真实空洞编码为 `hole` 节点，宿主 `decodeArray()` 还原为真实空洞，`[ , 1 ]` 与 `[undefined, 1]` 在指纹中可区分，`array-holes-not-preserved` limitation 被移除。共享边界值提取到 `src/shared/boundary-values.js`。
+- 文档同步：`docs/restore-spec.md` R3、`docs/clean-spec.md`、`docs/observation-gaps.md` 与 `docs/reconstruction-closed-scope.md` 的非枚举观测描述更新；Phase 3 验收报告的 open metric 门禁口径与 `HELPER_SOURCES` 哈希按 P3-J 最终工作树收敛（见 `docs/acceptance-phase3.md` 的 P3-K 复核注记）。
 
 #### CLI 选项注册表单一事实源与分组帮助（2026-12-09）
 
