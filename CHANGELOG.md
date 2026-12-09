@@ -16,6 +16,13 @@
 
 ### 新增（Added）
 
+#### CJIR v2 V2-4 / V2-5：op 事实、投影与版本收敛（2026-12-09）
+
+- 新增 `src/restore/transformer/analysis/op-facts.js`：基于 op 级数据流返回与 `facts.js` 同形的 `proven` / `unknown` 事实；`scalarPropagation` 新增默认关闭的 `opFacts` 选项，同语句先写后读的可证用例不再一律拒绝，冲突汇合、动态作用域与过期快照仍保守拒绝。
+- `buildProgramIR` 现在同时构建 `ModuleIR` 并挂在 `ProgramIR.module`；`IR_VERSION` 升为 2；call op 记录增加内部 `v2OpId`，报告字段与顺序不变（export-surface / CPG / callgraph 测试逐字节通过）。
+- 新增 `src/insights/ir-print.js`：确定性的 MLIR-like 文本投影，键按字典序输出。
+- 新增 `tests/optimization/op-facts.test.js`（5 个用例）；`ir-v2.test.js` 增加打印测试；本体新增 `ir-print` 组件（INV-8 / INV-9 由 33 调整为 34），`loc-budget.test.js` 基线调整为 28,993。
+
 #### CJIR v2 V2-3：op 级 CFG 与条件数据流（2026-12-09）
 
 - 新增 `src/insights/ir-cfg.js`：从 Region 结构派生 op 级程序点（`n<id>`）与 `next` / `true` / `false` / `back` / `case` 边；`BlockStatement`、变量声明符、对象属性等定义时 Region 会被穿透，函数与类体不进入。
