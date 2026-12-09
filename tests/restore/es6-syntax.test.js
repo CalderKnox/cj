@@ -1,0 +1,765 @@
+import generateModule from "@babel/generator";
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import { describe, expect, it } from "vitest";
+
+import { verifyEquivalence } from "../../src/engine/equivalence.js";
+import { createStats } from "../../src/restore/model/stats.js";
+import { rebuildBundle } from "../../src/restore/rebuild.js";
+import {
+  es6SyntaxPass,
+  runEs6SyntaxPass,
+  shorthandPrePass,
+  templateLiteralPrePass,
+} from "../../src/restore/transformer/syntax/es6.js";
+import { transformSync } from "../../src/utils/babel.js";
+import { buildPlugins } from "../../src/utils/deobfuscate.js";
+import { expectSameBehavior } from "../rebuild/helpers.js";
+import { validateCaseModule } from "../reconstruction/cases/contract.js";
+import es6SyntaxCaseModule, {
+  ES6_SYNTAX_BENCHMARK,
+  ES6_SYNTAX_VARIANTS,
+  generateEs6SyntaxCase,
+} from "../reconstruction/cases/es6.js";
+
+const generate = generateModule.default ?? generateModule;
+const traverse = traverseModule.default ?? traverseModule;
+
+const PASS = "es6Syntax";
+
+function parseProgram(code) {
+  const ast = parse(code, { sourceType: "script" });
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  programPath.scope.crawl();
+
+  return { ast, programPath };
+}
+
+/** 不做任何变换时的基线输出，用于判断 pass 是否修改了 AST。 */
+function render(code) {
+  return generate(parseProgram(code).ast).code;
+}
+
+function transform(code) {
+  const { ast, programPath } = parseProgram(code);
+  const stats = createStats();
+
+  runEs6SyntaxPass(programPath, stats);
+
+  return {
+    ast,
+    code: generate(ast).code,
+    entries: stats.decisions.entries,
+    stats,
+  };
+}
+
+function decisions(entries, { kind, verdict, check, code } = {}) {
+  return entries.filter(
+    (entry) =>
+      (kind === undefined || entry.kind === kind) &&
+      (verdict === undefined || entry.verdict === verdict) &&
+      (check === undefined || entry.check === check) &&
+      (code === undefined || entry.code === code)
+  );
+}
+
+function findNode(code, type) {
+  const { ast } = parseProgram(code);
+  let found = null;
+
+  traverse(ast, {
+    enter(path) {
+      if (!found && path.node.type === type) {
+        found = path.node;
+        path.stop();
+      }
+    },
+  });
+
+  return found;
+}
+
+function hasShorthandProperty(code) {
+  const object = findNode(code, "ObjectExpression");
+
+  return Boolean(
+    object &&
+    object.properties.some(
+      (property) => property.type === "ObjectProperty" && property.shorthand
+    )
+  );
+}
+
+function topLevelBindingNames(code) {
+  return Object.keys(parseProgram(code).programPath.scope.bindings).sort();
+}
+
+const ACCEPT_CASES = [
+  {
+    name: "var → const",
+    input: "(function () { var x = 1; return x + 2; })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "const",
+    expect(code, entries) {
+      expect(code).toContain("const x = 1");
+      expect(
+        decisions(entries, { kind: "modernize-binding", verdict: "accept" })
+      ).toHaveLength(1);
+    },
+  },
+  {
+    name: "var → let",
+    input: "(function () { var x = 1; x = x + 1; return x; })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "let",
+    expect(code) {
+      expect(code).toContain("let x = 1");
+    },
+  },
+  {
+    name: "function expression → arrow",
+    input:
+      "(function () { const f = function (a) { return a + 1; }; return f(2); })();",
+    kind: "arrow-function",
+    check: "lexical-this-safe",
+    code: "local-call",
+    expect(code) {
+      expect(code).toContain("=>");
+      expect(code).not.toContain("function (a)");
+    },
+  },
+  {
+    name: "string concatenation → template",
+    input: 'console.log("a" + "b" + "c");',
+    kind: "template-literal",
+    check: "all-operands-string",
+    code: null,
+    expect(code) {
+      expect(code).toContain("`abc`");
+    },
+  },
+  {
+    name: "array extraction → array destructuring",
+    input:
+      "(function () { const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "array",
+    expect(code) {
+      const pattern = findNode(code, "ArrayPattern");
+      expect(pattern).not.toBeNull();
+      expect(pattern.elements.map((element) => element.name)).toEqual([
+        "a",
+        "b",
+      ]);
+    },
+  },
+  {
+    name: "object extraction → object destructuring",
+    input:
+      "(function () { const o = { x: 1, y: 2 }; const a = o.x, b = o.y; return a + b; })();",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "object",
+    expect(code) {
+      const pattern = findNode(code, "ObjectPattern");
+      expect(pattern).not.toBeNull();
+      expect(pattern.properties.map((property) => property.key.name)).toEqual([
+        "x",
+        "y",
+      ]);
+    },
+  },
+  {
+    name: "property value → shorthand",
+    input: "const x = 1; const o = { x: x }; console.log(o.x);",
+    kind: "shorthand-property",
+    check: "identifier-key-value",
+    code: null,
+    expect(code) {
+      expect(hasShorthandProperty(code)).toBe(true);
+    },
+  },
+  {
+    name: "guard expression → optional chain",
+    input: "(function () { const a = { b: 1 }; return a && a.b; })();",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "object",
+    expect(code) {
+      expect(code).toContain("?.");
+    },
+  },
+  {
+    name: "logical-or → nullish coalescing",
+    input: "(function () { const a = undefined; return a || 5; })();",
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "undefined",
+    expect(code) {
+      expect(code).toContain("??");
+    },
+  },
+];
+
+describe("es6Syntax · accept", () => {
+  for (const testCase of ACCEPT_CASES) {
+    it(`accepts ${testCase.name} and preserves behavior`, () => {
+      const { code, entries } = transform(testCase.input);
+
+      expect(
+        decisions(entries, {
+          kind: testCase.kind,
+          verdict: "accept",
+          check: testCase.check,
+          code: testCase.code,
+        })
+      ).toHaveLength(1);
+      testCase.expect(code, entries);
+
+      // 输出必须仍是可解析的 script，且与输入行为等价。
+      expect(parseProgram(code).programPath).not.toBeNull();
+      expect(code).not.toContain("String.raw");
+      expectSameBehavior(testCase.input, code, testCase.name);
+    });
+  }
+
+  it("preserves template cooked values for escape-heavy strings", () => {
+    const values = [
+      "",
+      "a",
+      "a\\b",
+      "`",
+      "${x}",
+      "a\r\nb",
+      "a\nb",
+      "tab\ttab",
+      "\u0000\u0001",
+      "line" +
+        String.fromCharCode(0x20_28) +
+        "separator" +
+        String.fromCharCode(0x20_29) +
+        "paragraph",
+      'quote"',
+      "emoji \u{1F600}",
+      "\\`${}",
+    ];
+
+    for (const value of values) {
+      const input = `console.log(${JSON.stringify(value)} + "");`;
+      const { code } = transform(input);
+
+      expectSameBehavior(input, code, JSON.stringify(value));
+    }
+  });
+
+  it("never changes the set of top-level bindings", () => {
+    for (const testCase of ACCEPT_CASES) {
+      const { code } = transform(testCase.input);
+
+      expect(topLevelBindingNames(code)).toEqual(
+        topLevelBindingNames(testCase.input)
+      );
+    }
+
+    const rejected = transform("var x = 1; console.log(x);");
+    expect(topLevelBindingNames(rejected.code)).toEqual(["x"]);
+  });
+});
+
+const REFUSE_CASES = [
+  {
+    name: "top-level var creates a global property",
+    input: "var x = 1; console.log(x);",
+    kind: "modernize-binding",
+    check: "top-level-scope",
+    code: "program-scope",
+    retain: "var x = 1",
+  },
+  {
+    name: "loop closure observes per-iteration binding",
+    input:
+      "(function () { const fns = []; for (let i = 0; i < 2; i++) { var x = i; fns.push(function () { return x; }); } return fns[0](); })();",
+    kind: "modernize-binding",
+    check: "loop-binding",
+    code: "loop-closure",
+    retain: "var x = i",
+  },
+  {
+    name: "read before var declaration would become TDZ",
+    input: "(function () { console.log(x); var x = 1; })();",
+    kind: "modernize-binding",
+    check: "tdz",
+    code: "use-before-declaration",
+    retain: "var x = 1",
+  },
+  {
+    name: "arrow would change this binding",
+    input:
+      "(function () { const o = { x: 1, f: function () { return this.x; } }; return o.f(); })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "this",
+    retain: "this.x",
+  },
+  {
+    name: "arrow is not constructible",
+    input:
+      "(function () { const F = function () { return 1; }; return new F(); })();",
+    kind: "arrow-function",
+    check: "constructibility",
+    code: "new-call",
+    retain: "new F()",
+  },
+  {
+    name: "template operand is not proven string",
+    input: '(function (n) { return "a" + n; })(1);',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "non-string-operand",
+    retain: '"a" + n',
+  },
+  {
+    name: "object source has a getter",
+    input:
+      "(function () { const o = { get x() { return 1; }, y: 2 }; const a = o.x, b = o.y; return a + b; })();",
+    kind: "destructure",
+    check: "descriptor-difference",
+    code: "accessor-source",
+    retain: "get x()",
+  },
+  {
+    name: "array iterator was rewritten",
+    input:
+      "Array.prototype[Symbol.iterator] = function () {}; (function () { const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "iterator-tampered",
+    retain: "Symbol.iterator",
+  },
+  {
+    name: "duplicate destructuring key",
+    input:
+      "(function () { const o = { x: 1 }; const a = o.x, b = o.x; return a + b; })();",
+    kind: "destructure",
+    check: "unique-target",
+    code: "duplicate-key",
+    retain: "const a = o.x",
+  },
+  {
+    name: "proto key is not a data property",
+    input:
+      "(function () { const x = {}; const o = { __proto__: x }; return o; })();",
+    kind: "shorthand-property",
+    check: "descriptor-difference",
+    code: "proto-key",
+    retain: "__proto__",
+  },
+  {
+    name: "object method is not a data property",
+    input:
+      "(function () { const o = { x() { return 1; } }; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "descriptor-difference",
+    code: "method-shorthand",
+    retain: "x()",
+  },
+  {
+    name: "falsy non-nullish receiver",
+    input: "(function () { const a = 0; return a && a.b; })();",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "falsy-non-nullish",
+    retain: "a && a.b",
+  },
+  {
+    name: "unproven receiver",
+    input: "(function (a) { return a && a.b; })(null);",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "unproven-operand",
+    retain: "a && a.b",
+  },
+  {
+    name: "optional chain in call position would change this",
+    input:
+      "(function () { const a = { b: function () { return 1; } }; return (a && a.b)(); })();",
+    kind: "optional-chain",
+    check: "read-position",
+    code: "call-position",
+    retain: "(a && a.b)()",
+  },
+  {
+    name: "truthy primitive is not proven nullish",
+    input: '(function () { const a = "x"; return a || 5; })();',
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "non-nullish-primitive",
+    retain: "a || 5",
+  },
+];
+
+describe("es6Syntax · refuse", () => {
+  for (const testCase of REFUSE_CASES) {
+    it(`refuses ${testCase.name} without changing behavior`, () => {
+      const { code, entries } = transform(testCase.input);
+      const rejects = decisions(entries, {
+        kind: testCase.kind,
+        verdict: "reject",
+        check: testCase.check,
+        code: testCase.code,
+      });
+
+      expect(rejects.length).toBeGreaterThan(0);
+      expect(
+        decisions(entries, {
+          kind: testCase.kind,
+          verdict: "accept",
+          check: testCase.check,
+        })
+      ).toHaveLength(0);
+
+      // 被拒绝的构造必须保持原样。
+      expect(code).toContain(testCase.retain);
+      expectSameBehavior(testCase.input, code, testCase.name);
+    });
+  }
+});
+
+describe("es6Syntax · decision contract", () => {
+  const COMPOSITE = [
+    "(function () {",
+    "  var total = 1;",
+    "  const arr = [1, 2];",
+    "  const a = arr[0], b = arr[1];",
+    "  const x = a + b;",
+    "  const o = { x: x };",
+    "  const f = function (value) { return value + 1; };",
+    '  const label = "a" + "b";',
+    "  return label + (f(total) + x + o.x);",
+    "})();",
+  ].join("\n");
+
+  it("exposes a Babel plugin that runs the pass on Program.exit", () => {
+    const stats = createStats();
+    const result = transformSync(
+      "(function () { var x = 1; return x + 2; })();",
+      {
+        configFile: false,
+        babelrc: false,
+        parserOpts: { sourceType: "script" },
+        plugins: [es6SyntaxPass({ stats })],
+      }
+    );
+
+    expect(result.code).toContain("const x = 1");
+    expect(
+      decisions(stats.decisions.entries, {
+        kind: "modernize-binding",
+        verdict: "accept",
+        check: "function-local-binding",
+        code: "const",
+      })
+    ).toHaveLength(1);
+  });
+
+  it("exposes a standalone template pre-pass that survives buildPlugins", () => {
+    const stats = createStats();
+    const result = transformSync('console.log("a" + "b");', {
+      configFile: false,
+      babelrc: false,
+      parserOpts: { sourceType: "script" },
+      plugins: [
+        ...buildPlugins({ maxPasses: 10 }),
+        templateLiteralPrePass({ stats }),
+      ],
+    });
+
+    expect(result.code).toContain("`ab`");
+    expect(
+      decisions(stats.decisions.entries, {
+        kind: "template-literal",
+        verdict: "accept",
+        check: "all-operands-string",
+        code: null,
+      })
+    ).toHaveLength(1);
+  });
+
+  it("is deterministic across repeated runs", () => {
+    const runs = Array.from({ length: 3 }, () => transform(COMPOSITE));
+
+    expect(runs[1].entries).toEqual(runs[0].entries);
+    expect(runs[2].entries).toEqual(runs[0].entries);
+    expect(runs[1].code).toBe(runs[0].code);
+    expect(runs[2].code).toBe(runs[0].code);
+    expect(runs[0].entries.map((entry) => entry.anchorId)).toEqual(
+      runs[0].entries.map((entry) => entry.anchorId)
+    );
+    expect(new Set(runs[0].entries.map((entry) => entry.anchorId)).size).toBe(
+      runs[0].entries.length
+    );
+  });
+
+  it("stores only pure JSON in decisions and evidence", () => {
+    const { entries } = transform(COMPOSITE);
+
+    expect(entries.length).toBeGreaterThan(0);
+
+    for (const entry of entries) {
+      expect(entry.pass).toBe(PASS);
+      expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
+    }
+  });
+
+  it("does not touch programs without candidates", () => {
+    const input = "console.log(1 + 2);";
+    const { code, entries } = transform(input);
+
+    expect(entries).toHaveLength(0);
+    expect(code).toBe(render(input));
+  });
+
+  it("fails closed on direct eval with a stable Program anchor", () => {
+    const input = '(function () { var x = 1; eval("x"); return x; })();';
+    const { code, entries } = transform(input);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      pass: PASS,
+      kind: "es6-syntax",
+      nodeType: "Program",
+      start: null,
+      end: null,
+      path: "Program",
+      verdict: "reject",
+      check: "dynamic-scope",
+      code: "direct-eval",
+    });
+    expect(code).toBe(render(input));
+  });
+});
+
+describe("reconstruction case module · es6 syntax", () => {
+  it("validates against the P3-C contract", () => {
+    const module = validateCaseModule(es6SyntaxCaseModule);
+
+    expect(module.id).toBe("es6-syntax");
+    expect(module.kind).toBe("es6-syntax");
+    expect(module.resolver).toBe("runEs6SyntaxPass");
+    expect(module.variants).toHaveLength(ES6_SYNTAX_VARIANTS.length);
+    expect(module.benchmark).toEqual(ES6_SYNTAX_BENCHMARK);
+    expect(module.benchmark.metric).toBe("es6SyntaxCanonicalExactRate");
+    expect(module.benchmark.threshold).toBe(1);
+  });
+
+  it("generates deterministic cases with unique ids", () => {
+    const first = generateEs6SyntaxCase({ seed: 7, index: 0 });
+    const second = generateEs6SyntaxCase({ seed: 7, index: 0 });
+    const next = generateEs6SyntaxCase({ seed: 7, index: 1 });
+
+    expect(first).toEqual(second);
+    expect(first.id).not.toBe(next.id);
+    expect(first.provenance.originalHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.provenance.obfuscatedHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.provenance.configHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("covers accept and refuse for every syntax category", () => {
+    const categories = new Map();
+
+    for (const variant of ES6_SYNTAX_VARIANTS) {
+      const entry = categories.get(variant.category) ?? {
+        accept: 0,
+        refuse: 0,
+      };
+
+      entry[variant.verdict] += 1;
+      categories.set(variant.category, entry);
+    }
+
+    expect([...categories.keys()].sort()).toEqual([
+      "arrow-function",
+      "destructuring",
+      "nullish-coalescing",
+      "optional-chain",
+      "shorthand-property",
+      "template-literal",
+      "var-binding",
+    ]);
+
+    for (const [category, counts] of categories) {
+      expect(counts.accept, `${category} accept`).toBeGreaterThan(0);
+      expect(counts.refuse, `${category} refuse`).toBeGreaterThan(0);
+    }
+  });
+
+  it("matches pass decisions and behavior for every variant", () => {
+    for (let index = 0; index < ES6_SYNTAX_VARIANTS.length; index++) {
+      const testCase = generateEs6SyntaxCase({ seed: 7, index });
+      const expected = testCase.config.expected;
+      const { code, entries } = transform(testCase.obfuscated);
+      const verdict = testCase.verdict === "accept" ? "accept" : "reject";
+      const matches = decisions(entries, {
+        verdict,
+        check: expected.check,
+        code: expected.code,
+      });
+
+      expect(
+        matches.length,
+        `${testCase.variant} should record ${verdict} ${expected.check}/${expected.code}`
+      ).toBeGreaterThan(0);
+
+      if (verdict === "accept") {
+        expectSameBehavior(testCase.original, code, testCase.variant);
+      } else {
+        expectSameBehavior(testCase.obfuscated, code, testCase.variant);
+      }
+    }
+  });
+});
+
+describe("es6Syntax · production pipeline", () => {
+  it("recovers templates before buildPlugins constant folding", () => {
+    const input = 'console.log("a" + "b");';
+    const result = rebuildBundle(input, {
+      adjudication: "full",
+      transforms: { es6Syntax: true },
+    });
+    const pipelineAccepts = (result.audit.adjudication.decisions ?? []).filter(
+      (entry) =>
+        entry.pass === "es6Syntax" &&
+        entry.kind === "template-literal" &&
+        entry.verdict === "accept" &&
+        entry.check === "all-operands-string"
+    );
+
+    expect(pipelineAccepts.length).toBeGreaterThan(0);
+    expect(result.audit.status).toBe("verified");
+
+    const template = findNode(result.code, "TemplateLiteral");
+    expect(template).not.toBeNull();
+    expect(template.quasis[0].value.cooked).toBe("ab");
+    expectSameBehavior(input, result.code, "production template pipeline");
+  });
+
+  it("keeps existing template literals instead of downgrading them to strings", () => {
+    const input = "console.log(`cd`);";
+    const result = rebuildBundle(input, {
+      adjudication: "full",
+      transforms: { es6Syntax: true },
+    });
+    const template = findNode(result.code, "TemplateLiteral");
+
+    expect(template).not.toBeNull();
+    expect(template.quasis[0].value.cooked).toBe("cd");
+    expect(result.audit.status).toBe("verified");
+    expectSameBehavior(input, result.code, "existing template preservation");
+  });
+});
+
+describe("es6Syntax · shorthand pre-pass", () => {
+  it("runs only the shorthand category", () => {
+    const input = [
+      "(function () {",
+      "  var x = 1;",
+      "  var o = { x: x };",
+      "  var f = function (a) { return a + 1; };",
+      "  const arr = [1, 2];",
+      "  const a = arr[0], b = arr[1];",
+      '  const q = "a" + "b";',
+      "  const n = undefined;",
+      "  const z = n || 5;",
+      "  return o.x + f(x) + a + b + q + z;",
+      "})();",
+    ].join("\n");
+    const stats = createStats();
+    const result = transformSync(input, {
+      configFile: false,
+      babelrc: false,
+      parserOpts: { sourceType: "script" },
+      plugins: [shorthandPrePass({ stats })],
+    });
+    const entries = stats.decisions.entries;
+
+    expect(
+      entries.some(
+        (entry) =>
+          entry.pass === "es6Syntax" &&
+          entry.kind === "shorthand-property" &&
+          entry.verdict === "accept" &&
+          entry.check === "identifier-key-value" &&
+          entry.code === null
+      )
+    ).toBe(true);
+
+    // 只允许 shorthand 类别产生决策。
+    expect(entries.every((entry) => entry.kind === "shorthand-property")).toBe(
+      true
+    );
+
+    for (const entry of entries) {
+      expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
+    }
+
+    // 输出只发生简写恢复，其它 ES6+ 目标保持原样。
+    expect(hasShorthandProperty(result.code)).toBe(true);
+    expect(result.code).toContain("var x = 1");
+    expect(result.code).toContain("function (a)");
+    expect(result.code).toContain('"a" + "b"');
+    expect(result.code).toContain("arr[0]");
+    expect(result.code).toContain("arr[1]");
+    expect(result.code).toContain("n || 5");
+    expect(result.code).not.toContain("=>");
+    expect(result.code).not.toContain("?.");
+    expect(result.code).not.toContain("??");
+  });
+
+  it("combines with the async-await production pipeline", async () => {
+    const input =
+      "var x=1; var o={x:x}; (function(){ return Promise.resolve(1).then(function(v){ return v+1; }); })();";
+    const stats = createStats();
+    const pre = transformSync(input, {
+      configFile: false,
+      babelrc: false,
+      parserOpts: { sourceType: "script" },
+      plugins: [shorthandPrePass({ stats })],
+    });
+    const shorthandAccepts = stats.decisions.entries.filter(
+      (entry) =>
+        entry.pass === "es6Syntax" &&
+        entry.kind === "shorthand-property" &&
+        entry.verdict === "accept"
+    );
+
+    expect(shorthandAccepts.length).toBeGreaterThan(0);
+
+    const rebuilt = rebuildBundle(pre.code, { adjudication: "full" });
+    const asyncAccepts = (rebuilt.audit.adjudication.decisions ?? []).filter(
+      (entry) => entry.pass === "asyncAwait" && entry.verdict === "accept"
+    );
+
+    expect(asyncAccepts.length).toBeGreaterThan(0);
+    expect(rebuilt.audit.status).toBe("verified");
+    expect(rebuilt.code).toContain("async function");
+    expect(rebuilt.code).toContain("await ");
+
+    const oracle = await verifyEquivalence(input, rebuilt.code, {
+      replays: 2,
+    });
+
+    expect(oracle.status).toBe("equivalent");
+  });
+});
