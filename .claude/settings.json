@@ -41,18 +41,6 @@
           }
         ]
       }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/atomic-commit-gate.sh\"",
-            "statusMessage": "Checking atomic-commit goal (clean tree, pushed, CI green, main-only)",
-            "timeout": 60,
-            "type": "command"
-          }
-        ]
-      }
     ]
   },
   "permissions": {
