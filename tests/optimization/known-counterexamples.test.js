@@ -61,8 +61,8 @@ const COUNTEREXAMPLES = [
 
 function observe(code, args) {
   return vm.runInNewContext(
-    `(() => { ${code}; return f(${args.map((arg) => JSON.stringify(arg)).join(",")}); })()`,
-    {},
+    `(() => { ${code}; return f(...__args); })()`,
+    { __args: args },
     { timeout: 1000 }
   );
 }
