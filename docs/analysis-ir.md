@@ -1,414 +1,552 @@
-# CJ Analysis IR（CJIR）规格：MLIR 形状的混合分析升级
+# CJ Analysis IR（CJIR）规格
 
-- 状态：**IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED**；IR-2 = **FRONTIER**；IR-4 = **NO-GO**。
-- 基线：机械升格后的 `src/insights/`；由 `tests/analysis/loc-budget.test.js` 的 25,450 行硬预算约束（2026-12-07 实测 25,306）。
-- 相关：`docs/program-analysis.md`。
-- 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority / 不可表达不变量驱动，并在同一 Cut 删除被替代代码。
+- 状态：**v2 规格已定稿；v2 代码尚未落地**。当前实现是 **v1**（IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED；IR-2 = FRONTIER；IR-4 = NO-GO），其仍然有效的合同收在[附录 A](#附录-av1-现行合同与决策映射)，直到开发计划 V2-5 删除 v1。
+- 基线：`src/insights/` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
+- 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
+- 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
+- 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority 或不可表达不变量驱动，并在同一 Cut 删除被替代的代码。
 
 ## 0. 结论摘要
 
-1. 不嵌入 LLVM/MLIR（C++/Python/WASM 绑定），不引入本地依赖；保持纯 ESM、闭环境、只读分析。
-2. 引入 **CJIR**：一个 MLIR 形状的、只读的、投影式 IR。Operation / Dialect / Interface / Verifier / Pass / AnalysisManager 按 MLIR 语义建模；v1 **不**实现 SSA、Region、lowering、planner。
-3. `js.call` 是第一个 dialect op。CJIR 不是新的分析层：它属于编排与基础设施，`taxonomy.js` 的 10 个 MECE 层不变，`ANALYSIS_IDS` 与公共导出不变。
-4. 分四刀：**IR-0**（`js.call` op + verifier，吸收 Cut 1a/1b）→ **IR-1**（ProgramIR + 单一构建上下文）→ **IR-2**（IR verifier + AnalysisManager/PassPipeline）→ **IR-3**（第二个 op/interface，条件触发）。IR-4 为明确的 NO-GO 清单。
-5. 每一刀都必须满足：报告逐字节一致、单一权威、`pnpm vv` ACCEPTED、本体 SHACL + ASK 全绿、LOC 门禁（净 ≤ 0，或用户显式批准的预算）。
+1. CJIR v2 是与 Babel AST 近似一一对应的结构化 IR：每个节点（按角色）一个 op，直线代码是后序遍历，表达式的值是 SSA 结果，控制流用 Region 表达。
+2. v2 可逆：`generate(lift(lower(ast)))` 与 `generate(ast)` 在仓库生成器选项下逐字节一致，是每一刀都成立的不变量。
+3. 每个 op 分为结构、trivia、注解三个互不重叠的平面。
+4. 数据流分析在每个 op 前后设程序点，支持流敏感与条件分析，遵守现有事实合同。
+5. v2 原地替换 v1：位于 `src/insights/` 顶层；消费者经投影迁移；默认报告逐字节不变。
+6. 变换 pass 不在本规格内。
 
-## 1. 为什么现有抽象不够
+## 1. 范围与非目标
 
-### 1.1 测得的 split authority
+### 1.1 范围内
 
-当前 `src/insights/` 已经在 Cut 0 收敛了“调用形状 / 解析 / 内在效果”的**实现**，但还没有收敛**实例**与**身份**。同一调用事实仍被多个消费者各自推导：
+- 只读的 `ModuleIR` / `Op` / `Block` / `Region` / `Value` 模型与 op 表。
+- AST → IR 的 lowering、IR → AST 的 lifting，以及往返不变量。
+- 节点覆盖记录与透传 op。
+- Verifier、确定性文本打印。
+- op 级 CFG 与流敏感、条件数据流引擎。
+- 既有消费者（`facts.js`、callgraph、CPG）经投影迁移。
 
-| 问题 | 当前所有者 / 重复点 | 现象 |
-| --- | --- | --- |
-| call-site 记录 | `references.js#addCall`（`src/insights/references.js:872`） | 产出一份 `ReferenceCall` |
-| 被调身份 | `call-shape.js#calleeIdentityOf` / `callSiteOf` | 再次从 AST 推导同一身份 |
-| 解析 | `callgraph.js#buildCallGraph` + `call-resolve.js#resolveCall` | callgraph 专用投影 |
-| 内在效果 | `call-op.js#intrinsicCallEffects` | 只有效果，没有 op 实例 |
-| 污点策略 | `taint-flow.js#evalCall` / `evalReceiver` / `staticName` | 再次匹配 sanitizer/source/receiver |
-| 符号观测 | `symbolic-evaluate.js#evaluateCall` | 再次推导 `targetName` |
-| 抽象未解析判定 | `abstract-interpretation.js#countCalls`（`:642`） | 再次 `extractReferences`（`:644`），并用 `!bindingKey |  | global:` |
-| 第二套绑定表 | `callgraph.js:100-105` 的 standalone fallback | 未传 `referencesById` 时重建 binding table + 抽取 |
-| 二次编排 | `index.js:134-143` 的 `taintCallGraph` 组装 | 把 CFG 补到 callgraph 结果上 |
-
-这不是“算法重复”，而是**缺少一个共享的 op 实例**：每层都从 `NodePath` 重新回答“这个调用是什么”。Cut 0 把答案的**实现**统一了，但答案仍未被物化。
-
-### 1.2 现有抽象无法表达的 4 个不变量
-
-以下不是“新功能偏好”，而是当前数据结构无法机器检查的完整性/一致性约束：
-
-1. **调用形状覆盖（coverage）**：程序里每一个 call-like 节点（`CallExpression`、`NewExpression`、`OptionalCallExpression`、`TaggedTemplateExpression`、`ImportExpression`）必须要么成为一个 op，要么带一个显式的排除原因。当前 `tagged-template-not-a-call-record` 只是文档里的 limitation，没有任何中心枚举能证明“没有漏掉新的 call-like 语法”。
-2. **op 结构一致性**：`resolution === "direct"` 必须有非空 `targets`；`dynamic` 必须带 dynamic reason 且 `targets` 为空；`effects` 必须排序、去重、至少含 `call`；`sourceOrder` 必须在函数内连续。当前这些由各 resolver/consumer 的局部测试保证，没有一个 `verifyOp` 在构造时统一拒绝。
-3. **单一身份**：`nodeId` 是 CFG 内局部 id，`byNode` 是 callgraph 内的 WeakMap，`bindingKey` / `accessPath` 是引用层身份。没有 `opId + sourceSpan + provenance` 让 callgraph、taint、abstract、symbolic、dynamic 指向同一个实例。动态观察目前只能按 `line/column` 回退匹配，歧义时记 `dynamic-branch-ambiguous`。
-4. **跨层混合不变量**：`abstract ⊗ symbolic`、`static ⊗ dynamic`、`callgraph ⊗ abstract` 的结论目前是并行结构，在编排层临时比较。没有 IR 时，无法表达“同一条 branch/call 证据必须指向同一个 op，且两层结论必须满足 X”的机器检查。
-
-### 1.3 ATDD 反例种子
-
-在写实现前，以下测试必须先红：
-
-| 反例 | 期望 |
-| --- | --- |
-| `const o = { m() {} }; o.m();` | callgraph：`method` + target；abstract：`abstractUnresolvedOf(op) === true`；两者来自**同一个** `js.call` op，verifier 接受这一组合 |
-| `f?.(x)` | `resolution: "dynamic"`，reason `optional-chaining`，targets 为空；verifier 接受 |
-| `tag\`x\`` | 或者成为 `js.tagged_template` op，或者生成 `excluded` 记录 reason `tagged-template-not-a-call-record`；coverage verifier 必须看到它 |
-| `f = 1; f()` | reason `non-function-binding`；targets 为空；verifier 接受 |
-| `Function.prototype.constructor('1')` | intrinsic effects `["call"]`（不是 meta）；verifier 接受 |
-| 手工构造 `{resolution:"direct", targets:[]}` | `verifyOp` 必须返回稳定诊断并让 `complete=false` |
-
-## 2. 范围与非目标
-
-### 2.1 In scope（v1）
-
-- 只读的 `ProgramIR` / `FunctionIR` / `Op` / `Value` / `Dialect` / `Interface` / `Verifier` / `AnalysisManager` / `Pass`。
-- 以现有 CFG 基本块为 block，不引入新的控制流结构。
-- `js.call` op：`CallExpression | NewExpression | OptionalCallExpression`。
-- 投影：`callSiteRecordOf`、`callGraphFieldsOf`、`abstractUnresolvedOf`、`observationTargetOf`。
-- 输出：`analyzeProgram` 报告逐字节一致；IR 不进入报告，**不暴露 `--ir`**（2026-12-05 已决定，直到出现第二个消费者）。
-
-### 2.2 明确非目标（Anti-Bloat）
+### 1.2 非目标
 
 | 非目标 | 原因 |
 | --- | --- |
-| 嵌入 LLVM/MLIR（C++/Python/WASM） | 纯 ESM、无本地依赖、闭环境；构建/攻击面/可移植性均不可接受 |
-| SSA 构造、Region/Block arguments | v1 没有需要 SSA 的消费者；现有 access path / binding key 已表达值身份 |
-| lowering / conversion / planner | 不是分析；没有生产消费者 |
-| 新的分析层 | IR 是基础设施/编排；`taxonomy.js` 的 10 层不变 |
-| AST 修改 / 执行输入 / 创建 VM | 与 `docs/program-analysis.md` 的只读合同冲突 |
-| 第二套效果模型 / 解析器 / 等价 oracle | 违反 `goal.md` 第 5 条 |
-| registry（在第二个 op/interface 之前） | 一 entry registry 是 shadow surface；Anti-Bloat Law 禁止 |
+| 变换 pass、Pattern Rewrite、PassManager、planner | 另立规格；本规格只保证 IR 不妨碍它 |
+| 嵌入 LLVM / MLIR 运行时、TableGen、Bazel | 纯 ESM、无本地依赖、无构建步骤 |
+| 修改 AST、执行输入、创建 VM | 与 `docs/program-analysis.md` 的只读合同冲突；lift 返回新节点 |
+| 第二套效果模型、解析器、求值器或等价 oracle | 单一权威不变 |
+| 新的分析层 | IR 是基础设施；`taxonomy.js` 的 MECE 层不变 |
+| 变量 SSA、phi、block arguments | 见设计 §5 |
+| 替换语句级 `cfg.js` | FRONTIER（设计 §9） |
+| IR 内置动态求值 | `src/insights/**` 不得导入 `engine/` |
+| 公开 API 或 CLI 变化，包括 `--ir` | v1 决定延续：出现第二个消费者前不暴露 |
+| 跨轮稳定身份 | FRONTIER：op 身份只在一次快照内稳定 |
 
-### 2.3 MLIR 保真矩阵
+## 2. 术语
 
-| MLIR 概念 | CJIR v1 | 说明 |
-| --- | --- | --- |
-| Operation | `Op` 记录 | `opName` / inputs / attributes / effects / span；深冻结 |
-| Dialect | `js` 常量 | 第二个 op 出现前不建 registry |
-| Interface | op interfaces | v1：`EffectOpInterface`、`CallOpInterface`；其余按消费者后加 |
-| Trait | 有限 flags | 只保留 verifier 需要的布尔属性，不建通用 trait 系统 |
-| Verifier | `verifyOp` / `verifyIR` | 稳定 code、确定性排序、fail-closed |
-| Pass | 只读 analysis pass | `requires` / `provides` / `run`；禁止 transform |
-| AnalysisManager | 有界缓存 | key = `(sourceHash, irVersion, pass, options)`；只读 IR 无失效 |
-| SSA Value | `Value`（access path / binding key） | v1 不做 SSA dominance |
-| Block / Region | 现有 CFG 基本块 | 不建 Region 树 |
-| Lowering / Conversion | NO-GO | 分析引擎不降级 |
-| Native MLIR | NO-GO | 见 2.2 |
+| 术语 | 含义 |
+| --- | --- |
+| 快照 | 一次 `parse` 得到的 AST，由 `sourceHash` 与 `astVersion` 标识 |
+| 角色 | 同一节点类型在不同字段位置上的语法角色，例如 `Identifier` 作为读取值与作为赋值目标 |
+| 引用 op | 以 `_ref` 结尾、实现 `LValRef` 或 `PatternRef` 的 op |
+| 程序点 | 每个 op 的入口与出口 |
+| 透传 | 未覆盖的节点被包装为 `jsir.unlowered`，提升时原样返回 |
+| 投影 | 从 v2 op 派生 v1 形状记录的只读函数 |
 
-## 3. 模型
+## 3. 规范需求
 
-### 3.1 单位层级
+| ID | 必须满足的行为 |
+| --- | --- |
+| IR-01 | 每个 op 的结构、trivia、注解三个平面的键集合两两不相交。结构属性可 JSON 序列化且不含 AST 节点；未覆盖节点的 AST 只存在于不可序列化的 `origin`。 |
+| IR-02 | 每个 Region 恰好一个 Block。Region 的 kind 由其终结符决定。 |
+| IR-03 | Value 单赋值。op id 与 value id 在 `ModuleIR` 内各自连续，按确定性的遍历顺序分配。 |
+| IR-04 | 变量是按绑定键索引的符号，不是 SSA。`identifier` / `identifier_ref` op 的 `binding` 属性在 lowering 时由现有 binding table 解析。 |
+| IR-10 | 节点到 op 的映射由 op 表驱动。lowering 与 lifting 各只有一个通用遍历器，不包含按节点类型分支的函数。 |
+| IR-11 | lowering 是 `节点 + 角色 → op` 的纯函数：不修改输入 AST，不调用 `scope.crawl()`，不发起独立遍历，不先于 `extractReferences` 调用 `keyOf`。 |
+| IR-12 | trivia 原样搬运：注释（前导、尾随、内部）、`extra`（含 `parenthesized`、`raw`）、位置、`interpreter`。分析不得读取 trivia。 |
+| IR-13 | 往返不变量：对任何输入，`generate(lift(lower(ast)))` 与 `generate(ast)` 字节一致；不一致时必须报告稳定原因码，不得静默。 |
+| IR-14 | 引用位置只接受引用 op；赋值目标、更新参数、解构模式中的绑定位置必须是 `_ref` op。 |
+| IR-20 | 覆盖不变量：`Object.keys(NODE_FIELDS)` 的每个类型在 `NodeCoverage` 中恰好一条记录，状态为 `lowered` 或 `passthrough`，`passthrough` 必须带族原因。 |
+| IR-21 | 透传策略：`jsir.unlowered` 只允许出现在 `passthrough` 类型上；已声明 `lowered` 的类型出现它即为错误。排除族的节点不得计为已覆盖。 |
+| IR-22 | Verifier fail-closed：返回诊断而不抛异常；诊断码是稳定字符串；按 `(opId, code)` 确定性排序；非法 op 不得静默丢弃。 |
+| IR-30 | 绑定键一致：op 的 `binding` 与同一 AST 节点在引用索引中的 `bindingKey` 相同；`scope.crawl()` 之后重建 IR 得到相同的键。 |
+| IR-31 | 处于 `with` 或直接 `eval` 影响范围内的标识符 op 带 `scope: "dynamic"`；对其的常量查询返回 `unknown` / `dynamic-scope`。 |
+| IR-40 | 条件分析：分支条件被证明为常量时，只沿可行边传播；不可达程序点的状态保持 bottom。 |
+| IR-41 | 终止：转移函数单调，值格高度有限。预算耗尽或不收敛时结果为 `unknown`，并带 `budget-exhausted` 或 `not-converged`。 |
+| IR-42 | 汇合覆盖所有可行前驱。同一语句内先写后读且汇合不是单一常量时，保留原因码 `same-node-write`。 |
+| IR-43 | 分析只读：分析 pass 只写注解平面；运行前后 AST 的 JSON 与 IR 的结构摘要不变。 |
+| IR-44 | 数据流事实遵守 `docs/program-analysis.md` 的事实合同：`proven` / `unknown` / `contradicted` 与稳定原因码；`truncated`、`complete: false`、`unknown` 都不是证明。 |
+| IR-50 | 默认 `analyzeProgram` 报告逐字节一致；`src/index.js` 与 `src/cli.js` 的导出及 arity 不变；不暴露 `--ir`。`report.cpg` 中的 `opName` 词汇保持 `js.call` / `js.tagged_template`。 |
+| IR-51 | 确定性：同一输入两次构建得到相同的打印文本、id 与事实 JSON；缓存命中只改变耗时。 |
+| IR-52 | 导入边界：`src/insights/**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`deobfuscate.js`、`cli.js`；不构造代码。 |
+| IR-60 | 预算：每个 Cut 的净 LOC 不超过已批准的上限；不得借助子目录或非 `.js` 文件绕过统计。 |
+| IR-61 | 成本：默认路径 p95 增幅 ≤ 10%，峰值 RSS 增幅 ≤ 15%（20 对冷 / 热测量）。 |
+| IR-62 | 本体：事实与源码或测试同批更新；代码落地之前不新增词汇。 |
+
+## 4. 模型
+
+### 4.1 单位层级
 
 ```text
-ProgramIR
-  sourceHash
-  dialect: "js"
-  functions: FunctionIR[]        # 与 buildProgramCFG().functions 一一对应
-  program: FunctionIR            # 主过程
-  ops: Op[]                      # 全局 id 0..n-1
-  byId / byNodeId / byNode
-  coverage: CallLikeCoverage[]   # 每个 call-like 节点一条
+ModuleIR
+  version: 2
+  sourceHash, astVersion             # 快照身份
+  root: Op                           # jsir.program
+  table                              # 唯一的 binding table（createBindingTable() 只在 ir.js 调用一次）
+  ops: Op[]                          # id 0..n-1
+  values: Value[]                    # id 0..m-1
+  coverage: NodeCoverage[]           # 每个节点类型一条
   diagnostics: Diagnostic[]
 ```
 
-`FunctionIR` 复用 `cfg.js` 的 `FunctionCFG`：`nodes`、`edges`、`predecessors`、`successors`、`entry`、`exit`。CJIR 不重建控制流；它把 op 绑定到 `cfgId + nodeId + sourceOrder`。
-
-### 3.2 Value 模型
-
-v1 的 `Value` 不是 SSA 定义，而是**符号身份**：
-
 ```text
-Value = {
-  kind: "binding" | "access-path" | "global" | "this" | "literal" | "unknown",
-  key: string | null,           # 例如 "x#bN"、"global:document.cookie"、"this.m"
-  display: string,              # 报告/诊断用
-}
+Op     = { name, id, block, index, operands: Value[], results: Value[],
+           regions: {字段名: Region}, attributes, span, trivia, annotations, origin? }
+Block  = { region, ops: Op[] }
+Region = { parent: Op, field, kind, block }
+Value  = { id, def: Op }
 ```
 
-`bindingKey` / `accessPath` 的唯一所有者仍是 `op-symbol.js`；CJIR 只包装，不重算。
+### 4.2 三个平面
 
-### 3.3 Op schema
-
-```text
-Op = {
-  opName: string,               # "js.call"；后续 "js.tagged_template" 等
-  id: number,                   # ProgramIR 内连续
-  cfgId: number,
-  nodeId: number,               # CFG 局部 id
-  sourceOrder: number,          # 函数内 call 记录下标
-  span: { start, end, line, column },
-  attributes: object,           # 可 JSON 序列化；不得含 AST 节点
-  effects: string[],            # 效果格子集，EFFECT_CATEGORIES 顺序
-  inputs: Value[],
-  operands: Value[],
-  results: Value[],
-  provenance: string,           # 产生该 op 的唯一模块
-  origin: { node, path },       # 非序列化；只供内部消费者
-}
-```
-
-`js.call` 额外字段：
-
-```text
-form, calleeKind, computed, optional, optionalMember,
-name, patternName, bindingKey, accessPath, receiverPath, property,
-keyMayBeObject, argumentPaths, argumentKinds, targetName,
-resolution, reason, targets, intrinsicEffects, sourceOrder,
-inputs{callee,receiver,key,args}, site
-```
-
-### 3.4 Dialect 与 op 集合
-
-v1 只注册一个 dialect、一个 op：
-
-- dialect：`js`
-- op：`js.call`
-
-IR-3 才允许第二个 op。**已选定 `js.tagged_template`**（2026-12-05），用于关闭 `tagged-template-not-a-call-record` split；后续候选按真实消费者触发：
-
-| 候选 op | 状态 / 触发条件 | 解决的问题 |
+| 平面 | 字段 | 约束 |
 | --- | --- | --- |
-| `js.tagged_template` | **已选**（IR-3） | 统一 effects / taint / symbolic / abstract 的 tagged-template 语义；coverage 从 `excluded` 变为 `op` |
-| `js.memory` | 出现第二个需要读/写/别名接口的消费者 | 统一 access path 与 mutation 失效 |
-| `js.control` | 出现需要结构化分支证据的消费者 | 统一 branch 证据 |
+| 结构 | `name`、`operands`、`results`、`regions`、`attributes`、`span` | `attributes` 可 JSON 序列化、不含 AST 节点；键集合由 op 表声明 |
+| trivia | `trivia` | 原节点的其余自有属性；只允许出现排除族节点与声明的原子类型 |
+| 注解 | `annotations` | 以分析 id 为键，带快照版本；分析 pass 的唯一写入面 |
 
-在第二个 op 出现前，`op-registry.js` **不得**进入生产；dialect 是冻结常量，避免 shadow registry。
+op 表为每个 op 声明结构键。verifier 检查 `trivia` 的键与结构键不相交（`ir/trivia-overlap`）。
 
-### 3.5 Interfaces
+### 4.3 Region 种类
+
+| kind    | 终结符                                | 用途                     |
+| ------- | ------------------------------------- | ------------------------ |
+| `stmts` | 无                                    | 语句列表                 |
+| `stmt`  | 无                                    | 单条语句                 |
+| `expr`  | `jsir.expr_region_end (%e)`           | 求值时机受控的单个表达式 |
+| `exprs` | `jsir.exprs_region_end (%e1, %e2, …)` | 表达式列表               |
+
+## 5. Op 集合
+
+单一 dialect `jsir`。命名规则：mnemonic 是 Babel 节点类型的 snake_case，引用角色加 `_ref` 后缀。记法：`op {属性} (操作数) [区域: 种类] → 结果`；`?` 表示可选。
+
+### 5.1 语法族与交付
+
+| 族 | 内容 | 交付 |
+| --- | --- | --- |
+| F0 | 程序与 directive、语句容器、叶表达式、call-like、标识符与其引用 | V2-1 |
+| F1 | 其余表达式、pattern、声明、模块 | V2-2 |
+| F2 | 控制流 Region、函数、类 | V2-2 |
+| 排除 | JSX（15）、TypeScript（79）、Flow（57）、实验性（10） | 永久透传 |
+
+### 5.2 容器与语句
 
 ```text
-EffectOpInterface {
-  effectsOf(op): string[]                 # 有序、去重、闭合于 EFFECT_CATEGORIES
-}
-
-CallOpInterface {
-  calleeOf(op): Value
-  resolutionOf(op): "direct" | "method" | "iife" | "dynamic" | "unresolved"
-  targetsOf(op): Node[]
-  argumentPathsOf(op): (string | null)[]
-}
+jsir.program {source_type} [body: stmts, directives: stmts]
+jsir.directive (%value)
+jsir.block_statement [body: stmts, directives: stmts]
+jsir.expression_statement (%expression)
+jsir.empty_statement
+jsir.debugger_statement
+jsir.with_statement (%object) [body: stmt]
+jsir.return_statement (%argument?)
+jsir.labeled_statement (%label) [body: stmt]
+jsir.break_statement (%label?)
+jsir.continue_statement (%label?)
+jsir.if_statement (%test) [consequent: stmt, alternate?: stmt]
+jsir.switch_statement (%discriminant) [cases: stmts]
+jsir.switch_case [test?: expr, consequent: stmts]
+jsir.throw_statement (%argument)
+jsir.catch_clause (%param?) [body: stmt]
+jsir.try_statement [block: stmt, handler?: stmt, finalizer?: stmt]
+jsir.while_statement [test: expr, body: stmt]
+jsir.do_while_statement [body: stmt, test: expr]
+jsir.for_statement [init_declaration?: stmt | init_expression?: expr, test?: expr, update?: expr, body: stmt]
+jsir.for_in_statement  (%left_lval? | [left_declaration: stmt], %right) [body: stmt]
+jsir.for_of_statement  (%left_lval? | [left_declaration: stmt], %right) {await} [body: stmt]
 ```
 
-接口是**查询函数 + verifier 契约**，不是行为继承。消费者通过接口读取 op，不得再从 AST 重推。
-
-### 3.6 覆盖记录
+### 5.3 声明、函数与类
 
 ```text
-CallLikeCoverage = {
-  nodeId: number,
-  nodeType: "CallExpression" | "NewExpression" | "OptionalCallExpression"
-          | "TaggedTemplateExpression" | "ImportExpression",
-  status: "op" | "excluded",
-  opName: string | null,
-  reason: string | null,        # 排除时必填，稳定 code
-}
+jsir.variable_declaration {kind} [declarations: exprs]
+jsir.variable_declarator (%id, %init?) → 值
+jsir.function_declaration (%id?) {generator, async} [params: exprs, body: stmt]
+jsir.function_expression   (%id?) {generator, async} [params: exprs, body: stmt] → 值
+jsir.arrow_function_expression (%id?) {generator, async}
+    [params: exprs, body_statement?: stmt | body_expression?: expr] → 值
+jsir.class_declaration (%super_class?, %id?) [body: stmt]
+jsir.class_expression   (%super_class?, %id?) [body: stmt] → 值
+jsir.class_body [body: stmts]
+jsir.class_method          (%key, %id?) {computed, kind, static, generator, async} [params, body]
+jsir.class_private_method  (%key, %id?) {kind, static, computed, generator, async} [params, body]
+jsir.class_property            (%key) {computed, static} [value?: expr]
+jsir.class_private_property    (%key) {static} [value?: expr]
+jsir.static_block [body: stmts]
+jsir.private_name {name} → 值
 ```
 
-`verifyCoverage` 要求：每个 call-like 节点恰好一条记录；`status:"op"` 必须有对应 op；`status:"excluded"` 必须有稳定 reason。这是 1.2(1) 的机器化。
+### 5.4 模块
 
-### 3.7 身份
+```text
+jsir.import_declaration {import_kind?} (%source) [specifiers: stmts, attributes: exprs]
+jsir.import_specifier (%local, %imported)
+jsir.import_default_specifier (%local)
+jsir.import_namespace_specifier (%local)
+jsir.import_attribute (%key, %value) → 值
+jsir.export_named_declaration {export_kind?} (%source?) [declaration?: stmt, specifiers: stmts, attributes: exprs]
+jsir.export_specifier (%local?, %exported)
+jsir.export_default_specifier (%exported)
+jsir.export_namespace_specifier (%exported)
+jsir.export_default_declaration [declaration_statement?: stmt | declaration_expression?: expr]
+jsir.export_all_declaration {export_kind?} (%source) [exported?: expr, attributes: exprs]
+```
 
-- `opId`：ProgramIR 内连续整数，按 `functions` 顺序 × `references.calls` 存储顺序分配。
-- `span`：来自 `node.loc`；缺省时 verifier 记 `ir/missing-span`。
-- `origin`：`{node, path}`，只供内部；不得进入 `attributes` 或报告。
-- **不承诺跨轮身份**：Babel 重新 parse 后节点重建，`opId` 只在一次 `analyzeProgram` 内稳定。跨轮稳定身份需要源码映射/持久 ID，属于合同变更，见 frontier F3。
+### 5.5 表达式
 
-## 4. Verifier
+```text
+jsir.identifier {name, binding, scope} → 值
+jsir.identifier_ref {name, binding, scope} → 引用
+jsir.this_expression → 值          jsir.super → 值
+jsir.import_expression (%source, %options?) → 值
+jsir.meta_property {meta, property} → 值
+jsir.null_literal → 值             jsir.string_literal {value} → 值
+jsir.numeric_literal {value} → 值  jsir.boolean_literal {value} → 值
+jsir.big_int_literal {value} → 值  jsir.reg_exp_literal {pattern, flags} → 值
+jsir.array_expression (%elements…) → 值          jsir.none → 值   # 数组空位
+jsir.spread_element (%argument) → 值
+jsir.object_expression [properties: exprs] → 值
+jsir.object_property      (%key, %value?) {computed, shorthand} → 值
+jsir.object_property_ref  (%key, %value)   {computed, shorthand} → 引用
+jsir.object_method (%key, %id?) {computed, kind, generator, async} [params, body] → 值
+jsir.unary_expression {operator, prefix} (%argument) → 值
+jsir.update_expression {operator, prefix} (%argument: 引用) → 值
+jsir.binary_expression {operator} (%left, %right) → 值
+jsir.assignment_expression {operator} (%left: 引用, %right) → 值
+jsir.logical_expression {operator} (%left) [right: expr] → 值
+jsir.conditional_expression (%test) [consequent: expr, alternate: expr] → 值
+jsir.member_expression (%object, %property) {computed} → 值
+jsir.member_expression_ref (%object, %property) {computed} → 引用
+jsir.optional_member_expression (%object, %property) {computed} → 值
+jsir.call_expression (%callee, %arguments…) → 值
+jsir.optional_call_expression (%callee, %arguments…) {optional} → 值
+jsir.new_expression (%callee, %arguments…) → 值
+jsir.tagged_template_expression (%tag, %quasi) → 值
+jsir.sequence_expression (%expressions…) → 值
+jsir.template_literal (%quasis…, %expressions…) → 值
+jsir.template_element {raw, cooked?, tail} → 值
+jsir.parenthesized_expression (%expression) → 值
+jsir.parenthesized_expression_ref (%expression) → 引用
+jsir.yield_expression (%argument?) {delegate} → 值
+jsir.await_expression (%argument) → 值
+jsir.array_pattern_ref (%elements…) → 引用
+jsir.object_pattern_ref [properties: exprs] → 引用
+jsir.rest_element_ref (%argument) → 引用
+jsir.assignment_pattern_ref (%left: 引用, %right) → 值
+```
 
-### 4.1 结构诊断
+### 5.6 辅助 op
 
-稳定 code 前缀 `ir/`；按 `(opId, code)` 确定性排序。
+```text
+jsir.expr_region_end (%value)
+jsir.exprs_region_end (%values…)
+jsir.directive_literal {value} → 值
+jsir.unlowered {node_type, family, reason}                 # origin 保存 AST 节点；中间阶段专用
+```
+
+### 5.7 与 google/jsir op 集的对应
+
+| 差异 | JSIR | CJIR v2 | 原因 |
+| --- | --- | --- | --- |
+| dialect | `jsir.*` + `jshir.*` | 单一 `jsir.*` | 设计 §5 |
+| 非计算键 | `literal_property` / `literal_key` 属性 | 键本身是 op（`identifier`、字符串 / 数值字面量、`private_name`） | 节点↔op 规则保持机械，lowering / lifting 才能单表驱动 |
+| 动态导入 | `jsir.import` | `jsir.import_expression` | 与 Babel 8 节点类型一致 |
+| 模块说明符 | 属性数组 | Region 中的 op | 同上 |
+| 模板元素 | `template_element` + `template_element_value` | 单个 `template_element {raw, cooked?, tail}` | Babel 的 `value` 不是节点 |
+| 文件 | `jsir.file {comments}` | 无；`File.comments` 进入 `jsir.program` 的 trivia | 入口都从 `ast.program` 出发 |
+| 标识符 | 只有 `name` | 增加 `binding`、`scope` | 设计 §6 |
+| 透传 | 无 | `jsir.unlowered` | 设计 §7 |
+
+### 5.8 接口
+
+接口是查询函数加 verifier 契约，不是行为继承。v2 新增 `ProgramBodyElement`、`Statement`、`Declaration`、`ModuleDeclaration`、`Expression`、`Literal`、`LValRef`、`PatternRef`、`Function`；v1 的 `EffectOpInterface` 与 `CallOpInterface` 延续为注解接口。MLIR 不支持接口继承，因此每个 op 在 op 表中声明完整的接口列表（含祖先）。
+
+## 6. 绑定属性与动态作用域
+
+- `binding` 是 `createBindingTable().keyOf()` 产生的字符串：`名字#bN` 或 `global:名字`；非引用角色（键、标签、成员属性、导入导出名）为 `null`。
+- `scope` 取 `"lexical"` 或 `"dynamic"`。
+- 绑定键的编号取决于首次调用顺序。因此 IR 只在引用索引建立之后捕获绑定键，并由测试保证一致性（B20、B21）。
+- 改写 AST 之后必须重建 IR：旧 IR 上的注解按 `stale-snapshot` 失效，与 `facts.js#advance()` 的语义一致。
+
+## 7. Lowering、lifting 与无损
+
+### 7.1 Lowering
+
+1. 对 `ast.program` 做一次遍历。子节点按字段所有权表落为操作数、Region、结构属性或 trivia。
+2. 表达式子树输出为后序 op 序列；父 op 通过 value 引用子 op 的结果。
+3. `Identifier` 按角色映射：读取 → `identifier`；绑定或赋值目标 → `identifier_ref`；其余 → 不带 `binding` 的 `identifier`。
+4. 未覆盖的节点包装为 `jsir.unlowered`。
+
+### 7.2 Lifting
+
+1. 结构递归。`stmts` / `stmt` Region 直接映射为语句或语句列表；`expr` / `exprs` Region 从终结符的操作数出发，沿 use-def 链重建表达式树。
+2. trivia 原样挂回对应节点。
+3. `jsir.unlowered` 返回 `origin` 中的节点。
+4. 任何结构错误都使 lift 整体拒绝并返回诊断，不产生部分输出。
+
+### 7.3 无损的定义
+
+| oracle | 断言 |
+| --- | --- |
+| 生成字节 | `generate(lift(lower(ast))) === generate(ast)`，使用仓库现有 generator 选项 |
+| AST 等价 | 去掉位置与 `__clone` 后深比较 |
+| 行为等价 | 封闭运行时中对原程序与往返程序做 QuickJS 等价重放（按语料抽样） |
+
+目标：仓库语料上生成字节一致率为 100%。不一致必须带原因码：`roundtrip/bytes`、`roundtrip/ast`、`roundtrip/comment`、`roundtrip/trivia`。
+
+### 7.4 字段所有权
+
+`NODE_FIELDS` 的每个字段恰好有一个所有者：结构（操作数、Region 或属性）或 trivia。不在 `NODE_FIELDS` 中的自有属性（注释、位置、`extra`）全部属于 trivia。字段级所有权表在 V2-1 从 `NODE_FIELDS` 生成并登记在 `ir-ops.js`；[附录 B](#附录-b节点覆盖清单)是类型级清单。
+
+## 8. Verifier
+
+诊断码是稳定字符串，前缀 `ir/`；按 `(opId, code)` 排序；只返回诊断，不抛异常。
+
+### 8.1 结构诊断（v2 新增）
 
 | code | 条件 |
 | --- | --- |
-| `ir/op-name` | `opName` 不在当前 dialect 的 op 集合 |
-| `ir/form` | `form` 与节点类型不匹配 |
-| `ir/callee-kind` | `calleeKind` 非法 |
-| `ir/receiver` | 有 `receiverPath` 但无 `calleeKind:"member"`，或反之 |
-| `ir/key` | computed 动态键缺少 `keyMayBeObject`/动态标记 |
-| `ir/arg-paths` | `argumentPaths.length !== node.arguments.length` |
-| `ir/effects` | 空、含 `none` 与其它项、未按 `EFFECT_CATEGORIES` 排序、重复 |
-| `ir/resolution` | `resolution` 非法 |
-| `ir/targets` | `direct/method/iife` 的 targets 为空，或 `dynamic/unresolved` 的 targets 非空 |
-| `ir/reason` | `dynamic/unresolved` 的 reason 缺失或不属于对应集合 |
-| `ir/source-order` | 函数内 `sourceOrder` 不连续或重复 |
-| `ir/attribute-node` | `attributes` 含 AST 节点 / NodePath |
+| `ir/unknown-op` | op 名不在 op 表中 |
+| `ir/operand-count` | 操作数数量与 op 表不符 |
+| `ir/operand-dangling` | 操作数的定义不存在，或在同块中晚于使用 |
+| `ir/region-kind` | 终结符与声明的 Region 种类不符 |
+| `ir/region-blocks` | Region 内多于一个 Block |
+| `ir/region-missing` | 必需的 Region 为空 |
+| `ir/region-exclusive` | 互斥的 Region 同时出现（如 `for` 的两种 init、箭头函数的两种 body） |
+| `ir/attribute-node` | 结构属性含 AST 节点 |
+| `ir/trivia-overlap` | trivia 与结构键相交，或 trivia 含核心族节点 |
+| `ir/ref-context` | 要求引用的位置出现非引用 op |
+| `ir/key-computed` | `computed` 与键 op 的种类不一致 |
+| `ir/value-def` | Value 被多次定义 |
 | `ir/missing-span` | 缺少 `span` |
-| `ir/interface` | op 声明实现某接口但缺少接口必需字段 |
 
-### 4.2 语义诊断
+### 8.2 覆盖与透传诊断
 
-| code | 条件 |
+| code                       | 条件                                         |
+| -------------------------- | -------------------------------------------- |
+| `ir/coverage-missing`      | 节点类型没有覆盖记录                         |
+| `ir/coverage-duplicate`    | 同一节点类型多条记录                         |
+| `ir/coverage-reason`       | `passthrough` 缺少族原因                     |
+| `ir/coverage-unknown-type` | `NODE_FIELDS` 中存在 op 表不认识的类型       |
+| `ir/unlowered-covered`     | 已声明 `lowered` 的类型出现 `jsir.unlowered` |
+
+### 8.3 绑定诊断
+
+| code                       | 条件                                        |
+| -------------------------- | ------------------------------------------- |
+| `ir/binding-form`          | `binding` 不符合 `名字#bN` 或 `global:名字` |
+| `ir/dynamic-scope-binding` | 动态作用域内的标识符缺少 `scope: "dynamic"` |
+
+### 8.4 注解诊断（v1 的 12 个码延续）
+
+校验对象从 v1 的结构字段变为注解：`ir/op-name`、`ir/form`、`ir/callee-kind`、`ir/receiver`、`ir/arg-paths`、`ir/effects`、`ir/resolution`、`ir/targets`、`ir/reason`、`ir/source-order`、`ir/attribute-node`、`ir/missing-span`。
+
+### 8.5 计划中（v1 规格承诺、尚未实现）
+
+`ir/coverage-op-missing`、`ir/target-not-function`、`ir/target-other-cfg`、`ir/effect-totality`、`ir/callgraph-edge`、`ir/taint-orphan`、`ir/branch-evidence`、`ir/dynamic-match`、`ir/no-transform`。它们随各自的消费者迁移（V2-4a、V2-4b）落地。
+
+## 9. op 级 CFG 与数据流事实
+
+### 9.1 边的派生
+
+边的派生规则见设计 §9。`ir-cfg.js` 输出 `{ points, edges: {from, to, kind} }`，边种类为 `next`、`true`、`false`、`back`、`break`、`continue`、`case`、`throw`、`return`、`short-circuit`、`finally`。
+
+### 9.2 状态与转移
+
+- 程序点状态：`Map<bindingKey, AbstractValue>`，复用 `abstract-state.js`。
+- 值状态：复用 `lattice.js` 的 `AbstractValue`。
+- 转移函数按 op 名在表中登记。没有转移函数的 op 把它可能写入的绑定置为 `unknown` 并记 `unmodeled-op`。
+
+### 9.3 事实与原因码
+
+数据流事实沿用 `FACT_REASONS` 中语义相同的码：`non-constant-join`、`same-node-write`、`closure-write`、`arguments-alias`、`dynamic-scope`、`uninitialized`、`signed-zero-ambiguity`、`not-converged`、`budget-exhausted`、`stale-snapshot`。v2 新增：`unmodeled-op`、`unlowered-op`。
+
+## 10. 兼容性与公共面
+
+- `analyzeProgram` 的输入、输出字段、顺序、值不变；`analyze-golden.json` 逐字节一致。
+- `src/index.js` / `src/cli.js` 的导出不变；`tests/vv/baselines/api.json` 不变。
+- `ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；IR 仍是基础设施，不是第 11 个分析层。
+- `report.cpg` 中 `Call` 节点的 `opName` 保持 `js.call` / `js.tagged_template`，由投影产生。
+- v2 按消费者惰性构建；在 V2-4 之前默认路径不构建它。
+
+## 11. 预算与节俭门禁
+
+| Cut   |     新增 |   删除 | 净（估算） |      申请上限 |
+| ----- | -------: | -----: | ---------: | ------------: |
+| V2-0  |        0 |      0 |          0 |             0 |
+| V2-1  | 约 1,350 |    179 |  约 +1,170 |    **+1,300** |
+| V2-2  |   约 940 |      0 |    约 +940 |    **+1,050** |
+| V2-3  |   约 610 |      0 |    约 +610 |      **+700** |
+| V2-4a |     ≤ 60 |      0 |      ≤ +60 |       **+80** |
+| V2-4b |     ≤ 60 |   ≥ 60 |        ≤ 0 |       **≤ 0** |
+| V2-5  |        0 | 约 190 |    约 −190 | **≤ 0（硬）** |
+| 合计  | 约 3,020 | 约 430 |  约 +2,590 |  **≤ +3,130** |
+
+估算精度约 ±40%，每刀开工时以实测替换。在现行 25,750 的基线下这项工作被阻断：任何净正预算都必须由用户显式批准，不得通过降低门禁、删除守卫、压缩到不可读，或把代码移入子目录或非 `.js` 文件来满足。其他约束：每个文件 ≤ 600 行（软）/ 1,300 行（硬）；每个函数圈复杂度 ≤ 50、认知复杂度 ≤ 80；重复代码（≥ 60 节点）不超过 2 组。
+
+## 12. 本体增量
+
+代码落地之前不新增词汇。每刀与源码同批提交：
+
+| Cut | 增量 |
 | --- | --- |
-| `ir/target-not-function` | resolution 的 target 不是函数节点 |
-| `ir/target-other-cfg` | target 属于另一个 CFG（跨函数调用时允许，但必须显式标记） |
-| `ir/effect-totality` | `effect-model` 能分类的节点没有对应 effects |
-| `ir/coverage-missing` | call-like 节点没有 coverage 记录 |
-| `ir/coverage-duplicate` | 同一节点多条 coverage |
-| `ir/coverage-op-missing` | coverage 指向不存在的 op |
-| `ir/coverage-reason` | excluded 记录缺少稳定 reason |
+| V2-1 | INV-8 / INV-9 的数量从 27 调整为新文件数；`cj:analysisModule cj:hasComponent` 加入 4 个新组件；`taxonomy.test.js` 的 infrastructure 集合同步 |
+| V2-2、V2-3 | 同上，分别加入 `ir-print.js`、`ir-cfg.js`、`ir-dataflow.js` |
+| V2-4b | `cj:OpDefinition` 重新定义为 v2 的 call-like op；INV-13 的数量、`sourceFile`、verifier 接线随之更新 |
+| V2-5 | INV-11 的 `effectMeta` 来源文件；INV-13 的码数量；删除被替代的 v1 个体 |
 
-### 4.3 跨 op / 跨层诊断（IR-2）
+## 13. 回滚
 
-| code | 条件 |
-| --- | --- |
-| `ir/callgraph-edge` | callgraph 边与 `js.call` op 的 `resolution/targets` 不一致 |
-| `ir/taint-orphan` | taint finding 引用的 call/binding 没有对应 op/Value |
-| `ir/branch-evidence` | abstract/symbolic 的 branch 证据指向不存在的 block/op |
-| `ir/dynamic-match` | dynamic 观察匹配到多个 op（应显式歧义，不得静默取第一个） |
-| `ir/no-transform` | 某个 pass 返回值修改了 IR（只读合同） |
+- 每刀独立可回滚。V2-1 至 V2-3 回滚不改变任何默认输出。
+- V2-4a 通过单一开关回滚，回滚后审计形状与默认输出字节不变。
+- V2-5 回滚把 `IR_VERSION` 恢复为 1 并恢复 v1 文件。
+- 回滚不得删除已暴露真实缺陷的测试。
 
-### 4.4 Fail-closed
+## 14. 验收门禁
 
-- `verifyOp`/`verifyIR` **返回诊断，不抛异常**。
-- `analyzeProgram` 把诊断并入 `errors`/`limitations`，置 `complete=false`。
-- 非法 op **不得静默丢弃**；调用方要么修复，要么带着诊断消费。
-- 诊断 code 是稳定字符串；测试锁定排序与 code 集合。
+每一刀都要满足：
 
-## 5. Pass 与 AnalysisManager
+1. **ATDD**：先写红测试；场景见[开发计划](analysis-ir-development-plan.md)各刀。
+2. **报告 parity**：`tests/analysis/export-surface.test.js` 的 golden 逐字节一致。
+3. **往返**：冻结语料上生成字节一致率 100%。
+4. **确定性**：同一输入两次构建的打印文本、id、事实 JSON 一致。
+5. **只读**：AST 的 JSON 前后一致；无违禁导入。
+6. **反事实 mutant**：删除任一 verifier 码、让 lift 在结构错误时返回部分输出、去掉 trivia，必须打破测试。
+7. **本体**：`validate` / `lint` / SHACL / ASK 全部通过；`cj:sourceFile` 指向真实文件。
+8. **全量**：`pnpm vv` ACCEPTED。
+9. **成本**：IR-61。
+10. **LOC**：IR-60。
 
-### 5.1 Pass 契约
+## 附录 A：v1 现行合同与决策映射
+
+本附录在 V2-5 之前是规范性的。
+
+### A.1 v1 模型
+
+v1 是只读的投影式 IR，op 绑定到 `cfgId + nodeId + sourceOrder`，不重建控制流。
 
 ```text
-Pass = {
-  name: string,
-  requires: string[],     # 需要的分析结果 key
-  provides: string[],     # 产出的结果 key
-  run(ir, ctx): object,   # 只读；不得修改 ir
-}
+ProgramIR = { version: 1, program, functions, byId, cfgs, table, referencesById,
+              context, ops, opsTotal, opsTruncated, byOpId, byNodeId, byNode }
+Op        = { opName, id, cfgId, nodeId, sourceOrder, span, attributes, effects,
+              inputs, operands, results, provenance, origin }
+Value     = { kind: "binding" | "access-path" | "global" | "this" | "literal" | "unknown",
+              key, display }
 ```
 
-- `runPipeline` 先校验 `requires ⊆ provided`，否则 `ir/pipeline-missing`。
-- 只允许 analysis pass；如果 pass 尝试改 IR，`ir/no-transform`。
-- 每个 pass 的预算显式声明；超限由 `complete=false` 披露。
+- dialect `js`；op 为 `js.call`（`CallExpression` / `NewExpression` / `OptionalCallExpression`）与 `js.tagged_template`。
+- `bindingKey` / `accessPath` 的唯一所有者是 `op-symbol.js`；IR 只包装，不重算。
+- 接口：`EffectOpInterface`（`effectsOf`）、`CallOpInterface`（`calleeOf`、`resolutionOf`、`targetsOf`、`argumentPathsOf`）。
+- `opId` 在一次 `analyzeProgram` 内稳定；不承诺跨轮身份。
 
-### 5.2 AnalysisManager
+### A.2 v1 覆盖记录
 
 ```text
-key = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOptionsJson)
+CallLikeCoverage = { nodeId, nodeType, status: "op" | "excluded", opName, reason }
 ```
 
-- 只读 IR 没有“修改后失效”；失效仅来自 source/options/irVersion 变化。
-- 缓存有界（默认 `maxEntries = 64`，可用预算覆盖）；淘汰顺序确定。
-- 缓存命中不得改变报告顺序或内容；只改变耗时。
-- 不跨进程持久化，不写磁盘。
+每个 call-like 节点恰好一条记录。
 
-### 5.3 与现有编排的关系
+### A.3 v1 Verifier
 
-IR-1 之前，`index.js` 的 `runFunctionAnalyses` 是唯一编排。IR-2 只有在**删除**以下重复后才允许引入 pipeline：
+`verifyOp` / `verifyOps` 返回诊断，不抛异常，按 `(opId, code)` 排序。已实现 12 个码见 §8.4。v1 规格另列 `ir/key`、`ir/interface` 以及 §8.5 的语义与跨层码，均未实现。
 
-- `runFunctionAnalyses` 的按层 if/else；
-- `runSafely` 的重复错误包装；
-- `taintCallGraph` 的二次组装；
-- 各层自己的预算归一化。
+### A.4 v1 Pass 与 AnalysisManager
 
-否则 pipeline 只是新的 shadow surface，NO-GO。
+```text
+Pass = { name, requires, provides, run(ir, ctx) }     # 只读
+key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOptionsJson)
+```
 
-## 6. 混合分析不变量
+`runPipeline` 先校验 `requires ⊆ provided`（`ir/pipeline-missing`）。AnalysisManager 为有界缓存（默认 `maxEntries = 64`），不跨进程持久化。IR-2（IR verifier + AnalysisManager / PassPipeline）仍是 FRONTIER。
 
-CJIR 把“混合”从临时比较升级为可验证的不变量：
+### A.5 v1 混合分析不变量
 
-- **H1（abstract ⊗ symbolic）**：同一条 branch 证据必须指向同一个 `cfgId + nodeId`；`corroborated` / `only` / `disagreement` 由一条记录派生，不维护两份平行结构。
-- **H2（static ⊗ dynamic）**：动态观察优先按 `sourceSpan` 匹配 op；同一 span 命中多个 op 记 `ir/dynamic-match`，不得静默取第一个。未观察到的静态 finding 仍只是 `unobservedStatic`，不是反证。
-- **H3（callgraph ⊗ abstract）**：`o.m()` 的 `method` / `unresolved` 差异必须由两个接口显式表达（`CallOpInterface.resolution` vs `SymbolOpInterface.unresolved`），并由 verifier 检查；不得再出现“两层各自算一遍”的隐式 split。
-- **H4（effect ⊗ taint）**：taint sink 若指向 call，必须引用一个带有 `call`/`env`/`write` 效果的 op；否则 `ir/taint-orphan`。
+- **H1（abstract ⊗ symbolic）**：同一条分支证据指向同一个 `cfgId + nodeId`。
+- **H2（static ⊗ dynamic）**：动态观察优先按 `sourceSpan` 匹配 op；一个 span 命中多个 op 记 `ir/dynamic-match`。
+- **H3（callgraph ⊗ abstract）**：`method` / `unresolved` 的差异由两个接口显式表达。
+- **H4（effect ⊗ taint）**：taint sink 指向调用时，必须引用带 `call` / `env` / `write` 效果的 op。
 
-## 7. 兼容性与公共面
+### A.6 v1 CPG 与洞察投影（CPG-1、INSIGHT-1）
 
-- `analyzeProgram` 的输入、输出字段、顺序、值不变；`analyze-golden.json` 逐字节一致（易变字段按现有规则归一化）。
-- `src/index.js` / `src/restore/index.js` 的导出列表不变；`tests/vv/baselines/api.json` 不变。
-- `ANALYSIS_IDS` / `ANALYSIS_LAYERS` 不变；IR 属于基础设施，不是第 11 个分析层。
-- `taxonomy.test.js` 的 infrastructure 集合增加 IR 模块；每个新模块必须被登记，不得靠 `-` 前缀绕过。
-- 默认不改变 CLI；**不暴露 `--ir`**（2026-12-05 已决定）；未来若暴露，必须证明有第二个消费者且报告 parity 不变。
+`src/insights/cpg.js` 在 CJIR 与每函数 CFG 之上做只读投影：节点 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call`，边 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL`；`cpg-verify.js` 校验结构。`insight.js` 在 CJIR / CPG / 10 个分析层之上做洞察编排，不新增 MECE 层。两者边界与 IR 相同：只读、确定、有界、fail-closed；默认报告不变。这两节在 v2 下继续成立。
 
-## 8. 预算与节俭门禁
+### A.7 v1→v2 决策映射
 
-| Cut | 新增 | 删除 | 净 | 门禁 |
-| --- | --: | --: | --: | --- |
-| IR-0a `buildCallOps` + policies | 145–205 | 80–100 | **+45 ~ +125** | **已批准 +≤120**（2026-12-05） |
-| IR-0b verifier | 120–180 | 0–20 | **+120 ~ +180** | 启动时单独确认（未与 IR-0a 合并） |
-| IR-1 ProgramIR + 单一上下文 | 80–140 | ≥ 80 | **+≤140** | **已批准 +≤140**（2026-12-05）；能力刀 |
-| IR-2 IR verifier + AnalysisManager | 120–180 | ≥ 120 | **≤ 0** | 未达净 ≤ 0 即 BLOCKED |
-| IR-3 第二个 op | 60–120 | ≥ 60 | **≤ 0** | 必须有第二个消费者 + 反例 |
+| v1 条目 | v1 状态 | v2 | 原因 |
+| --- | --- | --- | --- |
+| 嵌入 LLVM / MLIR 运行时 | NO-GO | 保持 NO-GO | 纯 JS 对象 |
+| 修改 AST、执行输入、创建 VM | NO-GO | 保持 NO-GO | lift 返回新节点 |
+| 第二套效果模型 / 解析器 / oracle；新分析层；`--ir` | NO-GO | 保持 NO-GO | 不变 |
+| 变换 pass、planner | NO-GO | 本规格内保持 NO-GO | 另立规格 |
+| SSA 构造 | NO-GO | 部分解除：仅表达式的值 | 设计 §5 |
+| Region / block arguments | NO-GO | Region 解除；block arguments 保持 NO-GO | 程序点需要结构 |
+| Lowering / conversion | NO-GO | 解除 | 可逆设计 |
+| 以现有 CFG 基本块为 block，不建 Region 树 | v1 合同 | 替换 | op 级 block；`cfg.js` 为 FRONTIER |
+| 第二个 op 之前不建 registry | NO-GO | 解除为常量 op 表 | 250 个类型需要一张表；不是动态 registry |
+| IR-2 AnalysisManager / PassPipeline | FRONTIER | 保持 FRONTIER | 引擎被直接调用 |
+| 跨轮稳定身份 | FRONTIER | 保持 FRONTIER | 身份只在快照内稳定 |
+| `Value` 是符号身份 | v1 模型 | 扩展 | op 结果 + 符号身份；`op-symbol.js` 仍是所有者 |
+| `ir/coverage-*` 与跨层诊断码 | 已规格、未实现 | 计划中延续 | 不静默丢弃 |
 
-任何 Cut 都不得通过降低门禁、删除守卫、压缩到不可读来满足预算。超出即 `BLOCKED`，由用户决定是否批准净正预算。
+### A.8 v1 已拍板（2026-12-05）
 
-## 9. 验收门禁
+IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 `js.tagged_template`；不暴露 `--ir`。
 
-每一刀都要跑：
+## 附录 B：节点覆盖清单
 
-1. **ATDD**：先写红测试；反例见 §1.3 与各 Cut。
-2. **报告 parity**：`tests/analysis/export-surface.test.js` 的 `analyzeProgram` golden 逐字节一致。
-3. **确定性 / 幂等**：同一输入两次分析 JSON 一致；同一 IR 两次构建 `opId`/排序一致。
-4. **只读**：`JSON.stringify(AST)` 前后一致；无 `node:vm` / `node:fs` / `node:child_process` / `node:worker_threads` / `new Function` / `require(`。
-5. **单一权威**：`analyzeProgram` 只创建一次 binding table；`countCalls` 不再 `extractReferences`；`buildCallGraph` 无 standalone fallback（IR-1 后）。
-6. **反事实 mutant**：删除 `ir/coverage-missing`、破坏 `resolution/targets` 一致性、让一个 pass 修改 IR，必须打破测试。
-7. **本体**：`validate` / `lint` / SHACL `cj-shapes.ttl` / `cj-invariants.sparql` 全部 true；IR-0 起 `OpDefinition` 个体数从 0 变为 1。
-8. **全量**：`pnpm vv` ACCEPTED；holdout `--seed 12345 --cff`、sensitivity `--seed 777 --cff` 均 PASS。
-9. **性能**：`evaluate` 的 p95 不劣于基线 22.576ms；op 构建线性；无 O(n²)。
-10. **LOC**：按 §8 的 Cut 门禁；`loc-budget.test.js` 同步更新上限（只允许随批准的预算调整）。
+数字取自 `@babel/types` 8.1.5 的 `NODE_FIELDS`：250 个类型、619 个字段。
 
-## 10. 本体增量（按 Cut）
+| 族         |             数量 | 处理                             |
+| ---------- | ---------------: | -------------------------------- |
+| 核心       | 89（285 个字段） | F0 / F1 / F2 逐步 lowering       |
+| JSX        |               15 | 透传，原因 `family/jsx`          |
+| TypeScript |               79 | 透传，原因 `family/typescript`   |
+| Flow       |               57 | 透传，原因 `family/flow`         |
+| 实验性     |               10 | 透传，原因 `family/experimental` |
 
-### IR-0（`js.call` 成为第一个生产 op）
+核心族的 89 个类型：
 
-- `cj:jsCallOp a cj:OpDefinition`：`opName "js.call"`、`dialectName "js"`、`sourceFile "src/insights/call-op.js"`、`implementsInterface cj:effectOpInterface, cj:callOpInterface`、`hasVerifierRule cj:jsCallVerifier`。
-- `cj:effectOpInterface` / `cj:callOpInterface a cj:OpInterface`。
-- `cj:jsCallVerifier a cj:VerifierRule`：`verifierCode` 覆盖 §4.1 的 code 集；`sourceFile "src/insights/ir-verify.js"`。
-- 替换 INV-10（零 `OpDefinition`）为 INV-13：恰好 1 个 op、2 个 interface、1 个 verifier；`js.call` 同时实现两个 interface；所有 `OpDefinition.sourceFile` 以 `src/insights/` 开头。
-- `taxonomy.test.js` 的 infrastructure 集合加入 `ir-op.js` / `ir-verify.js`（若文件拆分）；`cj:analysisModule cj:hasComponent` 同步。
+```text
+ArrayExpression ArrayPattern ArrowFunctionExpression AssignmentExpression AssignmentPattern
+AwaitExpression BigIntLiteral BinaryExpression BlockStatement BooleanLiteral BreakStatement
+CallExpression CatchClause ClassBody ClassDeclaration ClassExpression ClassMethod
+ClassPrivateMethod ClassPrivateProperty ClassProperty ConditionalExpression ContinueStatement
+DebuggerStatement Directive DirectiveLiteral DoWhileStatement EmptyStatement
+ExportAllDeclaration ExportDefaultDeclaration ExportDefaultSpecifier ExportNamedDeclaration
+ExportNamespaceSpecifier ExportSpecifier ExpressionStatement File ForInStatement ForOfStatement
+ForStatement FunctionDeclaration FunctionExpression Identifier IfStatement Import
+ImportAttribute ImportDeclaration ImportDefaultSpecifier ImportExpression
+ImportNamespaceSpecifier ImportSpecifier InterpreterDirective LabeledStatement LogicalExpression
+MemberExpression MetaProperty NewExpression NullLiteral NumericLiteral ObjectExpression
+ObjectMethod ObjectPattern ObjectProperty OptionalCallExpression OptionalMemberExpression
+ParenthesizedExpression PrivateName Program RegExpLiteral RestElement ReturnStatement
+SequenceExpression SpreadElement StaticBlock StringLiteral Super SwitchCase SwitchStatement
+TaggedTemplateExpression TemplateElement TemplateLiteral ThisExpression ThrowStatement
+TryStatement UnaryExpression UpdateExpression VariableDeclaration VariableDeclarator
+WhileStatement WithStatement YieldExpression
+```
 
-### IR-1（ProgramIR）
+族归属与字段所有权由脚本从 `NODE_FIELDS` 生成，不手工维护。`File` 不产生 op：它的 `program` 字段就是 IR 根，`comments` 进入 `jsir.program` 的 trivia。`Import`（旧式动态导入的 callee）与 `InterpreterDirective` 只出现在其他节点的字段里。
 
-- `cj:programIRComponent a cj:AnalysisInfrastructure`；`sourceFile "src/insights/ir.js"`。
-- INV：`cj:analysisModule cj:hasComponent` 包含它；`analysisModule` 的 `modulePath` 仍为 `src/insights`；不新增 `AnalysisLayer`。
+## 附录 C：诊断与原因码索引
 
-### IR-2（Pass / AnalysisManager）
-
-- 只有生产代码落地后才加 `cj:AnalysisPass` / `cj:AnalysisManager` 事实。
-- INV：每个 pass 有 `name` / `requires` / `provides` / `sourceFile`；不存在 transform pass；diagnostic code 唯一。
-- 若 AnalysisManager 仅是内部缓存且无消费者可见契约，**不加本体词汇**（避免词汇先于代码）。
-
-### IR-3（第二个 op）
-
-- 第二个 `cj:OpDefinition`；`cj:opRegistryComponent` 仅在 registry 成为生产代码时成立。
-- INV：op/dialect/interface 名称唯一；每个 op 至少 1 个 interface、1 个 verifier；registry 查询确定。
-
-## 11. 回滚
-
-- 每刀独立可回滚；IR 是投影，回滚不改变语义。
-- IR-0 回滚到 Cut 0 的 helper 组合；IR-1 回滚后 `index.js` 恢复第二次组装；IR-2 回滚后恢复 `runFunctionAnalyses`。
-- 回滚不得删除已暴露真实缺陷的测试；保留测试并记录 refuted hypothesis 到 ledger。
-
-## 12. 已拍板（2026-12-05）
-
-1. **IR-0a：接受 +≤120**。IR-0b 按独立门禁处理，启动时单独确认预算（未与 IR-0a 合并）。
-2. **IR-1/IR-2 的“净 ≤ 0”是硬门禁**；测量无法达到时记 `BLOCKED` 并停在已完成 Cut，不降门禁。
-3. **第二个 op 首选 `js.tagged_template`**（IR-3），用于关闭已知 split。
-4. **不暴露 `--ir`**；CJIR 只作为内部基础设施，直到出现第二个消费者。
-
-## 13. CPG 投影（CPG-1，2026-12-06）
-
-`src/insights/cpg.js` 在 CJIR 之上增加一层**只读投影**：它消费 `ProgramIR`（同一个 binding table / references / ops 流）、每函数 CFG、
-调用图与到达定义，产出 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call` 节点与 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL` 边。`cdg.js` 提供 CHK 后支配者与 FOW 控制依赖， `dug.js` 提供 may 定义使用，`cpg-query.js` 是首个消费者（may 切片、 def-use 链、callers / callees），`cpg-verify.js` 校验结构。
-
-边界与 IR 相同：
-
-- CPG 是基础设施 / 编排，不是第 11 个 MECE 层；`ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；
-- 默认 `analyzeProgram` 报告逐字节不变；只有 `cpg: true` / `--cpg` 才附加 `report.cpg`，预算在 `CPG_BUDGETS`（不在 `DEFAULT_BUDGETS`）中；
-- 只读、确定、有界、fail-closed；不执行输入、不修改 AST、不引入图数据库或
-  本地依赖；
-- 详细 schema、CDG / DUG 语义与 Joern 对应见 [`cpg.md`](cpg.md)。
-
-## 14. 洞察引擎投影（INSIGHT-1，2026-12-06）
-
-`src/insights/insight.js` 在 CJIR / CPG / 10 个分析层之上增加**洞察编排**，不新增 MECE 分析层：
-
-- 一次 `runAnalysis()` 复用 CFG / IR / 分层原始结果；
-- `cfa.js` 计算支配、自然循环、SCC、可归约性与调用可达性；
-- `constraints.js` 把符号路径、抽象值与类型事实写成有界约束系统；
-- `type-system.js` 推断绑定级抽象类型与函数效果，并诊断不可调用调用；
-- `probe-plan.js` 生成探针、确定性模糊测试语料、concolic 种子与路径预言；
-- `insight.js` 把 findings / CFA / 类型 / 约束 / CPG 诊断合并成带证据、解释、
-  置信度与 verdict 的洞察，并输出总体 `judgement`。
-
-边界与 IR 相同：只读、确定、有界、fail-closed；不执行输入、不插桩、不引入 MLIR 运行时 / 图数据库 / 本地依赖；`ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变。
-完整契约见 [`insight-engine.md`](insight-engine.md)。
+| 前缀 | 所属 | 定义处 |
+| --- | --- | --- |
+| `ir/` 结构 | IR-22 | §8.1 |
+| `ir/coverage-*`、`ir/unlowered-covered` | IR-20、IR-21 | §8.2 |
+| `ir/binding-*`、`ir/dynamic-scope-binding` | IR-30、IR-31 | §8.3 |
+| `ir/` 注解 | IR-50 | §8.4 |
+| `ir/` 计划中 | — | §8.5 |
+| `roundtrip/` | IR-13 | §7.3 |
+| `family/` | IR-20 | 附录 B |
+| 事实原因码 | IR-44 | §9.3、`facts.js#FACT_REASONS` |
