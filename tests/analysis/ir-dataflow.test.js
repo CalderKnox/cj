@@ -2,7 +2,8 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import { describe, expect, it } from "vitest";
 
-import { buildOpCFG } from "../../src/insights/ir-cfg.js";
+import { buildProgramCFG } from "../../src/insights/cfg.js";
+import { buildOpCFG, pointOf } from "../../src/insights/ir-cfg.js";
 import { runDataflow } from "../../src/insights/ir-dataflow.js";
 import { buildModuleIR } from "../../src/insights/ir.js";
 import { constantOf } from "../../src/insights/lattice.js";
@@ -137,5 +138,53 @@ describe("CJIR v2 conditional dataflow", () => {
     expect(cfg.edges.some((edge) => edge.kind === "true")).toBe(true);
     expect(cfg.edges.some((edge) => edge.kind === "false")).toBe(true);
     expect(cfg.edges.some((edge) => edge.kind === "back")).toBe(true);
+  });
+
+  it("agrees with cfg.js statement reachability", () => {
+    for (const code of [
+      "let x = 1; if (p) { a(); } else { b(); } c();",
+      "if (false) { dead(); } live();",
+    ]) {
+      const ast = parse(code, { sourceType: "script" });
+      let programPath;
+
+      traverse(ast, {
+        Program(path) {
+          programPath = path;
+          path.stop();
+        },
+      });
+
+      const cfg = buildProgramCFG(programPath);
+      const module = buildModuleIR(programPath, {
+        table: createBindingTable(),
+      });
+      const flow = runDataflow(module);
+      const reachable = new Set(cfg.program.reachable);
+
+      for (const node of cfg.program.nodes) {
+        const op = node.node
+          ? module.ops.find((entry) => entry.origin === node.node)
+          : null;
+
+        if (!op) {
+          continue;
+        }
+
+        // 条件分析只会在 cfg.js 的保守可达集内进一步剪枝，不会新增可达语句。
+        if (flow.states.has(pointOf(op))) {
+          expect(reachable.has(node.id)).toBe(true);
+        }
+      }
+    }
+
+    const pruned = analyze("if (false) { dead(); } live();");
+    const deadCall = pruned.module.ops.find(
+      (op) =>
+        op.name === "jsir.call_expression" &&
+        op.segments.callee?.def?.attributes?.name === "dead"
+    );
+
+    expect(pruned.flow.states.has(pointOf(deadCall))).toBe(false);
   });
 });
