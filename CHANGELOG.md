@@ -57,6 +57,13 @@
 
 ### 变更（Changed）
 
+#### CJIR v2 设计、规格与开发计划（2026-12-09）
+
+- 新增 `docs/analysis-ir-design.md`（设计）与 `docs/analysis-ir-development-plan.md`（开发计划），参考 [google/jsir](https://github.com/google/jsir)：每个 AST 节点一个 op、表达式值为 SSA 结果、Region 表达控制流、`generate(lift(lower(ast)))` 与 `generate(ast)` 逐字节一致的可逆不变量、op 级流敏感条件数据流。
+- `docs/analysis-ir.md` 原地重写为 CJIR v2 规格：三平面模型（结构 / trivia / 注解）、单一 `jsir` dialect 的 op 集合、节点覆盖不变量、verifier 诊断码、`IR-01`–`IR-62` 需求与逐刀 LOC 上限。v1 仍有效的合同（模型、12 个诊断码、H1–H4、CPG / 洞察投影）移入附录 A 并附 v1→v2 决策映射；v2 代码尚未落地，当前实现仍是 v1。
+- 本体复核：本次只有文档变化，没有受影响的事实；按「词汇不得先于代码」，逐刀的本体增量登记在开发计划第 9 节，随代码落地时提交。
+- `docs/program-analysis.md` 与 `README.md` 的 CJIR 条目增加指向 v2 设计与计划的链接。
+
 #### 代理上下文、设计文档与本体事实收敛（2026-12-09）
 
 - `.claude/CLAUDE.md` 与 `.github/copilot-instructions.md` 收敛为指向根 [AGENTS.md](../AGENTS.md) 的指针；删除 `.claude/rules/` 与 `.github/instructions/` 下的规则文件；`AGENTS.md` 改为按变更类型路由的判断与证据说明。
