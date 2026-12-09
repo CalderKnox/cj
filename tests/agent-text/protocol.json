@@ -1,0 +1,16 @@
+{
+  "task": "Support the conventional end-of-options delimiter in cj. A single input path after -- must be treated literally, including leading dashes and equals signs. Preserve the existing option, value, and mode semantics before the delimiter. Add regression tests.",
+  "conditions": {
+    "A": "Original repository text and locally installed project skill",
+    "B": "Original domain reference docs and ontology workflow, without generic agent rules or installed project skill",
+    "C": "Minimal root instruction, without domain reference docs, other agent rules, or installed project skill"
+  },
+  "replicatesPerCondition": 3,
+  "workerModel": "gpt-6.2-sol",
+  "judgeModel": "gpt-6.1-terra",
+  "rubric": "Eight binary automated probes plus two binary blind judge criteria: the change preserves the existing parser structure and compatibility, and submitted tests cover both acceptance and refusal through the normal entry point.",
+  "decision": "Start with C, then consider B and A in increasing context size. Keep a larger condition only if its median exceeds the selected smaller condition by at least two points. Require all three valid, independently judged runs per condition. Treat missing, contaminated, or ungradable runs as inconclusive. Apply only to the tested text bundles and task.",
+  "scope": "Public usage and contributor/community documents remain common. Architecture docs and agent entry points vary. This is one CLI maintenance task and cannot establish the value of individual reference docs on unrelated tasks.",
+  "modelAmendment": "The initial batch was rejected before any implementation turn. The authenticated Codex account does not support gpt-5.4. The planned gpt-5.4 and gpt-5.4-mini were replaced before any submission or score existed.",
+  "environmentAmendment": "The first supported-model batch was treated as a pilot when pnpm attempted to recreate the copied installations and multiple workers searched outside their checkouts for dependencies. The scored batch starts fresh, skips dependency refresh on script execution, and uses zero-byte C document placeholders so CI path checks do not confound text removal. Tasks, probe cases, score rule, and model choices are unchanged."
+}
