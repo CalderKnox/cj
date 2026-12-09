@@ -1,0 +1,303 @@
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import { describe, expect, it } from "vitest";
+
+import { verifyEquivalence } from "../../src/engine/equivalence.js";
+import { summarizeDecisions } from "../../src/restore/model/decision.js";
+import { createStats } from "../../src/restore/model/stats.js";
+import { rebuildBundle } from "../../src/restore/rebuild.js";
+import {
+  ASYNC_AWAIT_PASS,
+  asyncAwaitPass,
+  runAsyncAwait,
+} from "../../src/restore/transformer/async/await.js";
+import { transformSync } from "../../src/utils/babel.js";
+import {
+  ASYNC_AWAIT_BENCHMARK,
+  ASYNC_AWAIT_CASE_MODULE,
+  ASYNC_AWAIT_VARIANTS,
+  generateAsyncAwaitCase,
+} from "../reconstruction/cases/async.js";
+import { validateCaseModule } from "../reconstruction/cases/contract.js";
+
+const traverse = traverseModule.default ?? traverseModule;
+
+const PARSER_OPTIONS = { sourceType: "script" };
+
+function prepare(code) {
+  const ast = parse(code, PARSER_OPTIONS);
+  let programPath = null;
+
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  return programPath;
+}
+
+function runPass(code, stats = createStats()) {
+  const programPath = prepare(code);
+
+  runAsyncAwait(programPath, stats);
+
+  return stats;
+}
+
+function transformWithPass(code, stats = createStats()) {
+  const result = transformSync(code, {
+    filename: "async-await-fixture.js",
+    sourceType: "script",
+    plugins: [asyncAwaitPass({ stats })],
+  });
+
+  return { code: result.code, stats };
+}
+
+function decisionsOf(stats, verdict) {
+  return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
+}
+
+function variantIndex(name) {
+  return ASYNC_AWAIT_VARIANTS.findIndex((variant) => variant.name === name);
+}
+
+describe("asyncAwait pass · accept", () => {
+  for (const variant of ASYNC_AWAIT_VARIANTS.filter(
+    (entry) => entry.verdict === "accept"
+  )) {
+    it(`rewrites ${variant.name} and stays closed-runtime equivalent`, async () => {
+      const testCase = generateAsyncAwaitCase({
+        seed: 3,
+        index: variantIndex(variant.name),
+      });
+      const { code, stats } = transformWithPass(testCase.obfuscated);
+      const accepts = decisionsOf(stats, "accept");
+
+      expect(accepts).toHaveLength(1);
+      expect(accepts[0]).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        verdict: "accept",
+        check: variant.check,
+        code: null,
+      });
+      expect(code).toContain("async function");
+      expect(code).toContain("await ");
+
+      const oracle = await verifyEquivalence(testCase.original, code, {
+        replays: 2,
+      });
+
+      expect(oracle.status).toBe("equivalent");
+    });
+  }
+
+  it("emits try/catch for .catch and try/finally for .finally", () => {
+    const catchCase = generateAsyncAwaitCase({
+      seed: 1,
+      index: variantIndex("accept-native-catch"),
+    });
+    const finallyCase = generateAsyncAwaitCase({
+      seed: 1,
+      index: variantIndex("accept-native-finally"),
+    });
+
+    expect(transformWithPass(catchCase.obfuscated).code).toContain("catch (");
+    expect(transformWithPass(finallyCase.obfuscated).code).toContain("finally");
+  });
+
+  it("accepts arrow callbacks and keeps behavior equivalent", async () => {
+    const obfuscated = `function f() {
+  return Promise.resolve(2).then((v) => {
+    console.log(v * 2);
+    return v * 2;
+  });
+}
+f();`;
+    const original = `async function f() {
+  var v = await Promise.resolve(2);
+  console.log(v * 2);
+  return v * 2;
+}
+f();`;
+    const { code, stats } = transformWithPass(obfuscated);
+
+    expect(decisionsOf(stats, "accept")).toHaveLength(1);
+    expect(code).toContain("await ");
+
+    const oracle = await verifyEquivalence(original, code, { replays: 2 });
+
+    expect(oracle.status).toBe("equivalent");
+  });
+
+  it("is deterministic across runs", () => {
+    const testCase = generateAsyncAwaitCase({
+      seed: 9,
+      index: variantIndex("accept-native-chain"),
+    });
+    const first = transformWithPass(testCase.obfuscated);
+    const second = transformWithPass(testCase.obfuscated);
+
+    expect(first.code).toBe(second.code);
+    expect(first.stats.decisions.entries).toEqual(
+      second.stats.decisions.entries
+    );
+    expect(
+      first.stats.decisions.entries.map((entry) => entry.anchorId)
+    ).toEqual(second.stats.decisions.entries.map((entry) => entry.anchorId));
+  });
+
+  it("does not touch output when no candidate matches", () => {
+    const code = "function f(a) { return a + 1; } console.log(f(2));";
+    const baseline = transformSync(code, {
+      filename: "no-candidate.js",
+      sourceType: "script",
+      plugins: [],
+    }).code;
+    const stats = createStats();
+    const result = transformWithPass(code, stats);
+
+    expect(result.code).toBe(baseline);
+    expect(stats.decisions.entries).toHaveLength(0);
+    expect(summarizeDecisions(stats.decisions).total).toBe(0);
+  });
+});
+
+describe("asyncAwait pass · refuse", () => {
+  for (const variant of ASYNC_AWAIT_VARIANTS.filter(
+    (entry) => entry.verdict === "refuse"
+  )) {
+    it(`rejects ${variant.name} with ${variant.check}/${variant.code}`, () => {
+      const testCase = generateAsyncAwaitCase({
+        seed: 5,
+        index: variantIndex(variant.name),
+      });
+      const baseline = transformSync(testCase.obfuscated, {
+        filename: "async-await-refuse.js",
+        sourceType: "script",
+        plugins: [],
+      }).code;
+      const { code, stats } = transformWithPass(testCase.obfuscated);
+      const rejects = decisionsOf(stats, "reject");
+
+      expect(code).toBe(baseline);
+      expect(decisionsOf(stats, "accept")).toHaveLength(0);
+      expect(rejects.length).toBeGreaterThan(0);
+      expect(
+        rejects.some(
+          (entry) =>
+            entry.pass === ASYNC_AWAIT_PASS &&
+            entry.check === variant.check &&
+            entry.code === variant.code
+        )
+      ).toBe(true);
+    });
+  }
+
+  it("records stable anchors across independent runs", () => {
+    const code = `function f() {
+  return Promise.resolve(1).then(function (v) { return this.x + v; });
+}`;
+    const first = runPass(code);
+    const second = runPass(code);
+
+    expect(first.decisions.entries).toEqual(second.decisions.entries);
+    expect(first.decisions.entries[0].anchorId).toBe(
+      second.decisions.entries[0].anchorId
+    );
+  });
+
+  it("records an unsupported-body rejection for extra statements", () => {
+    const stats = runPass(
+      "function f() { log(); return Promise.resolve(1).then(function (v) { return v; }); }"
+    );
+    const reject = decisionsOf(stats, "reject")[0];
+
+    expect(reject).toMatchObject({
+      pass: ASYNC_AWAIT_PASS,
+      check: "supported-body",
+      code: "unsupported-body",
+    });
+  });
+
+  it("rejects prototype rewrites via Object.defineProperty", () => {
+    const stats = runPass(
+      'Object.defineProperty(Promise.prototype, "then", { value: Promise.prototype.then }); function f() { return Promise.resolve(1).then(function (v) { return v; }); }'
+    );
+    const reject = decisionsOf(stats, "reject")[0];
+
+    expect(reject).toMatchObject({
+      pass: ASYNC_AWAIT_PASS,
+      check: "native-promise",
+      code: "promise-prototype-rewritten",
+    });
+  });
+});
+
+describe("asyncAwait production wiring", () => {
+  it("reconstructs an async IIFE in the rebuild pipeline", () => {
+    const input =
+      "(function () { return Promise.resolve(1).then(function (v) { return v + 1; }); })();";
+    const result = rebuildBundle(input, { adjudication: "full" });
+    const entries = result.decisionLog.entries.filter(
+      (entry) => entry.pass === ASYNC_AWAIT_PASS
+    );
+
+    expect(result.audit.status).toBe("verified");
+    expect(entries.some((entry) => entry.verdict === "accept")).toBe(true);
+    expect(result.code).toContain("async");
+    expect(result.code).toContain("await");
+  });
+});
+
+describe("asyncAwait case module (P3-C contract)", () => {
+  it("validates and generates deterministic cases", () => {
+    const module = validateCaseModule(ASYNC_AWAIT_CASE_MODULE);
+
+    expect(module.id).toBe("async-await");
+    expect(module.kind).toBe("async-await");
+    expect(module.resolver).toBe("runAsyncAwait");
+    expect(module.variants).toHaveLength(ASYNC_AWAIT_VARIANTS.length);
+    expect(ASYNC_AWAIT_BENCHMARK.metric).toBe("asyncAwaitCanonicalExactRate");
+
+    const first = ASYNC_AWAIT_VARIANTS.map((_, index) =>
+      generateAsyncAwaitCase({ seed: 7, index })
+    );
+    const second = ASYNC_AWAIT_VARIANTS.map((_, index) =>
+      generateAsyncAwaitCase({ seed: 7, index })
+    );
+
+    expect(first).toEqual(second);
+    expect(new Set(first.map((entry) => entry.id)).size).toBe(first.length);
+
+    for (const testCase of first) {
+      expect(testCase.kind).toBe("async-await");
+      expect(testCase.original.length).toBeGreaterThan(0);
+      expect(testCase.obfuscated.length).toBeGreaterThan(0);
+      expect(testCase.config.expected.check).toBeTruthy();
+      expect(testCase.provenance.originalHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(testCase.provenance.obfuscatedHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(testCase.provenance.configHash).toMatch(/^[a-f0-9]{64}$/);
+    }
+  });
+
+  it("uses the same expected check/code as the pass decisions", () => {
+    for (let index = 0; index < ASYNC_AWAIT_VARIANTS.length; index++) {
+      const variant = ASYNC_AWAIT_VARIANTS[index];
+      const testCase = generateAsyncAwaitCase({ seed: 2, index });
+      const { stats } = transformWithPass(testCase.obfuscated);
+      const expected = testCase.config.expected;
+      const verdict = variant.verdict === "refuse" ? "reject" : "accept";
+      const entries = decisionsOf(stats, verdict);
+
+      expect(
+        entries.some(
+          (entry) =>
+            entry.check === expected.check && entry.code === expected.code
+        )
+      ).toBe(true);
+    }
+  });
+});

@@ -1,0 +1,175 @@
+import * as t from "@babel/types";
+
+import { memberName } from "./ast.js";
+import { ASYNC_AWAIT_CHECKS } from "./constants.js";
+
+const CHECK = ASYNC_AWAIT_CHECKS;
+
+/**
+ * 只允许函数值以「直接调用」出现。
+ *
+ * 这是 async 转换的核心形态守卫：async 函数不可构造、没有 `prototype`，
+ * 且 `Function.prototype.toString` 前缀不同。所有可能观察这些差异的引用
+ * 都拒绝，而不是依赖运行时兜底。
+ *
+ * @returns {{ check: string, code: string } | null}
+ */
+export function validateUsage(functionPath) {
+  const references = collectFunctionReferences(functionPath);
+
+  if (references.error) {
+    return references.error;
+  }
+
+  if (references.mutable) {
+    return { check: CHECK.identityEscape, code: "mutable-binding" };
+  }
+
+  for (const reference of references.paths) {
+    const error = classifyReference(reference);
+
+    if (error) {
+      return error;
+    }
+  }
+
+  return null;
+}
+
+function collectFunctionReferences(functionPath) {
+  const paths = [];
+  const seen = new Set();
+  let mutable = false;
+
+  const addBinding = (binding) => {
+    if (!binding) {
+      return;
+    }
+
+    if (binding.constantViolations.length > 0) {
+      mutable = true;
+    }
+
+    for (const reference of binding.referencePaths) {
+      if (seen.has(reference.node)) {
+        continue;
+      }
+
+      seen.add(reference.node);
+      paths.push(reference);
+    }
+  };
+
+  if (functionPath.isFunctionDeclaration()) {
+    const id = functionPath.node.id;
+
+    if (!id) {
+      return {
+        error: { check: CHECK.identityEscape, code: "identity-escape" },
+      };
+    }
+
+    addBinding(functionPath.scope.getBinding(id.name));
+
+    return { paths, mutable };
+  }
+
+  const id = functionPath.node.id;
+
+  if (id) {
+    addBinding(functionPath.scope.getBinding(id.name));
+  }
+
+  const parent = functionPath.parentPath;
+
+  if (
+    parent?.isVariableDeclarator() &&
+    parent.node.init === functionPath.node &&
+    t.isIdentifier(parent.node.id)
+  ) {
+    addBinding(parent.scope.getBinding(parent.node.id.name));
+
+    return { paths, mutable };
+  }
+
+  if (isDirectlyInvoked(functionPath)) {
+    return { paths, mutable };
+  }
+
+  return { error: { check: CHECK.identityEscape, code: "identity-escape" } };
+}
+
+/** 函数表达式是否是 IIFE（自身直接作为 callee）。 */
+function isDirectlyInvoked(functionPath) {
+  const parent = functionPath.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === functionPath.node
+  ) {
+    return !parent.isOptionalCallExpression();
+  }
+
+  if (parent.isParenthesizedExpression()) {
+    return isDirectlyInvoked(parent);
+  }
+
+  return false;
+}
+
+function classifyReference(reference) {
+  const parent = reference.parentPath;
+
+  if (!parent) {
+    return { check: CHECK.identityEscape, code: "identity-escape" };
+  }
+
+  if (
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === reference.node
+  ) {
+    return parent.isOptionalCallExpression()
+      ? { check: CHECK.exceptionSemantics, code: "optional-chain" }
+      : null;
+  }
+
+  if (parent.isNewExpression()) {
+    return { check: CHECK.functionUsage, code: "constructibility" };
+  }
+
+  if (parent.isMemberExpression() && parent.node.object === reference.node) {
+    const name = memberName(parent.node);
+
+    if (name === "prototype" || name === "name" || name === "length") {
+      return { check: CHECK.functionUsage, code: name };
+    }
+
+    if (name === "call" || name === "apply" || name === "bind") {
+      return { check: CHECK.identityEscape, code: "call-apply-bind" };
+    }
+
+    return { check: CHECK.identityEscape, code: "identity-escape" };
+  }
+
+  if (
+    parent.isBinaryExpression() &&
+    parent.node.operator === "instanceof" &&
+    parent.node.right === reference.node
+  ) {
+    return { check: CHECK.functionUsage, code: "prototype" };
+  }
+
+  if (
+    parent.isAssignmentExpression() ||
+    parent.isUpdateExpression() ||
+    (parent.isUnaryExpression() && parent.node.operator === "delete")
+  ) {
+    return { check: CHECK.identityEscape, code: "identity-escape" };
+  }
+
+  return { check: CHECK.identityEscape, code: "identity-escape" };
+}
