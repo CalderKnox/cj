@@ -127,7 +127,7 @@ cj:engineModule a cj:EngineModule ;
         cj:stealthShimComponent , cj:preludeDateComponent ,
         cj:intlFormattersComponent , cj:documentCanvasComponent ,
         cj:webapiMediaComponent ;
-    cj:documentedIn cj:engineReadmeDoc , cj:engineVerificationDoc .
+    cj:documentedIn cj:engineReadmeDoc , cj:engineVerificationDoc , cj:readmeDoc .
 
 cj:restoreModule a cj:RestoreModule ;
     rdfs:label "src/restore"@en ;
@@ -140,7 +140,7 @@ cj:restoreModule a cj:RestoreModule ;
     cj:hasComponent cj:rebuildComponent , cj:restoreComponent ,
         cj:cleanComponent , cj:verifiedReductionComponent ,
         cj:iifeReductionComponent , cj:runtimeInstrumentComponent ;
-    cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc .
+    cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc , cj:readmeDoc .
 
 cj:sharedModule a cj:Module ;
     rdfs:label "src/shared"@en ;
@@ -548,11 +548,12 @@ cj:reasonComputedProperty a cj:ResolutionReason ;
 
 cj:modelModule a cj:ModelModule ;
     rdfs:label "src/restore/model"@en ;
-    rdfs:comment "结构契约（directives / moduleLinkage / programBindings）与变换统计。"@zh ;
+    rdfs:comment "结构契约（directives / moduleLinkage / programBindings）、变换统计与精细化裁决日志。"@zh ;
     cj:sourceFile "src/restore/model/contract.js" ;
     cj:modulePath "src/restore/model" ;
     cj:dependsOn cj:engineHashComponent ;
-    cj:hasComponent cj:contractComponent , cj:statsComponent ;
+    cj:hasComponent cj:contractComponent , cj:statsComponent ,
+        cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreReadmeDoc .
 
 cj:transformerModule a cj:TransformerModule ;
@@ -615,15 +616,15 @@ cj:rebuildComponent a cj:RebuildComponent ;
     cj:sourceFile "src/restore/rebuild.js" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
         cj:engineHashComponent , cj:utilsModule , cj:fixpointComponent ,
-        cj:budgetsComponent ;
+        cj:budgetsComponent , cj:decisionSchemaComponent ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:restoreComponent a cj:RestoreOrchestratorComponent ;
     rdfs:label "restore/restore.js"@en ;
-    rdfs:comment "重建 + quickjs 封闭运行时等价验证 + fail-closed 审计。"@zh ;
+    rdfs:comment "重建 + quickjs 封闭运行时等价验证 + fail-closed 审计；结果以非枚举 decisionLog 暴露合并后的裁决日志，供 clean 回退路径按最终输出重绑定 adjudication。"@zh ;
     cj:sourceFile "src/restore/restore.js" ;
     cj:dependsOn cj:rebuildComponent , cj:verifiedReductionComponent ,
-        cj:engineModule ;
+        cj:engineModule , cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:verifiedReductionComponent a cj:Component ;
@@ -631,7 +632,8 @@ cj:verifiedReductionComponent a cj:Component ;
     rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；删除 / 改写范围覆盖原型写入、非枚举 / accessor 描述符、__proto__ 赋值或原型链替换，或沿静态调用边（含未重绑定别名、new / 可选调用 / 标签模板、对象字面量方法与 accessor 隐式读写）触达这些写入的候选静态拒绝并在 audit.staticRefused 计数；audit.limitations 披露 replay-only 桩化可达性与未解析隐藏效应边；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
     cj:sourceFile "src/restore/verified-reduction.js" ;
     cj:dependsOn cj:engineModule , cj:utilsModule ,
-        cj:iifeReductionComponent , cj:reductionObservabilityComponent ;
+        cj:iifeReductionComponent , cj:reductionObservabilityComponent ,
+        cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:iifeReductionComponent a cj:Component ;
@@ -670,13 +672,14 @@ cj:runtimeFuzzComponent a cj:Component ;
 
 cj:adjudicationComponent a cj:Component ;
     rdfs:label "restore/model/adjudication.js"@en ;
-    rdfs:comment "同一候选的可信差分反例裁决：只接受 cj-runtime-fuzz 完整执行后 status=different 且带 firstDifference 的反例；restoreProgram 在等价验证通过后若 fuzz 差分发现可信反例，strict 模式回退原程序并以 check=differential / code=behavior-mismatch 记录拒绝，非 strict 降级 unverified；incomplete、超时与预算跳过不改变等价结论。"@zh ;
+    rdfs:comment "同一候选的可信差分反例裁决：只接受 cj-runtime-fuzz 完整执行后 status=different 且带 firstDifference 的反例；restoreProgram 在等价验证通过后若 fuzz 差分发现可信反例，strict 模式回退原程序并以 check=differential / code=behavior-mismatch 记录拒绝，非 strict 降级 unverified；incomplete、超时与预算跳过不改变等价结论。fuzzDecision() 把同一反例收敛为一条纯数据裁决：pass=restore、kind=fuzz、check=fuzz-differential、code=behavior-mismatch，evidenceHash 绑定首个反例摘要；裁决只是镜像，不改变 decideStatus()。"@zh ;
     cj:sourceFile "src/restore/model/adjudication.js" ;
+    cj:dependsOn cj:decisionSchemaComponent ;
     cj:documentedIn cj:verificationValidationDoc .
 
 cj:cleanComponent a cj:CleanComponent ;
     rdfs:label "restore/clean.js"@en ;
-    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，并追加输出 lint 门禁。"@zh ;
+    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，并追加输出 lint 门禁；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash。"@zh ;
     cj:sourceFile "src/restore/clean.js" ;
     cj:dependsOn cj:restoreComponent , cj:outputLintComponent ;
     cj:documentedIn cj:cleanSpecDoc .
@@ -689,8 +692,16 @@ cj:contractComponent a cj:Component ;
 
 cj:statsComponent a cj:Component ;
     rdfs:label "model/stats.js"@en ;
-    rdfs:comment "变换计数与 refusal 记录。"@zh ;
-    cj:sourceFile "src/restore/model/stats.js" .
+    rdfs:comment "变换计数与 refusal 记录；转发 pass 的精细化裁决到 stats.decisions，但 snapshotStats() 不输出该日志，保持既有审计形状。"@zh ;
+    cj:sourceFile "src/restore/model/stats.js" ;
+    cj:dependsOn cj:decisionSchemaComponent .
+
+cj:decisionSchemaComponent a cj:Component ;
+    rdfs:label "model/decision.js"@en ;
+    rdfs:comment "精细化裁决日志的稳定契约：DECISION_SCHEMA_VERSION=1、MAX_DECISIONS=10000；裁决为纯数据（pass / kind / nodeType / span 或 path / ordinal / verdict / check / code / evidenceHash）；anchorId 由 anchor 字段 canonical JSON 哈希得到，同 anchor 去重、冲突按 reject > defer > accept 收敛；summary 计数来自完整内存日志，预算只截断序列化输出；decisionHash 绑定 schemaVersion、summary、排序后裁决与调用方 binding；toAudit 在 summary 模式只输出 schemaVersion / summary / hash，full 追加按 anchorId 字典序排序的 decisions；evidenceHash 出现时统一为 sha256:<64 lowercase hex>。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:dependsOn cj:engineHashComponent ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/quickjs.js"@en ;
@@ -792,7 +803,7 @@ cj:snapshotComponent a cj:RuntimeComponent ;
 
 cj:describeComponent a cj:RuntimeComponent ;
     rdfs:label "engine/describe.js"@en ;
-    rdfs:comment "稳定的可观察值序列化，用于行为指纹。"@zh ;
+    rdfs:comment "稳定的可观察值序列化，用于行为指纹；数组按 own-property 枚举，真实空洞输出 [hole]，与显式 undefined 可区分。"@zh ;
     cj:sourceFile "src/engine/describe.js" .
 
 cj:expressionCategory a cj:Component ;
@@ -1009,6 +1020,30 @@ cj:verifiedReductionUnobservableEffectGuard a cj:Guard ;
     cj:documentedIn cj:restoreSpecDoc ;
     cj:verifiedBy cj:testUnitLane .
 
+cj:decisionAnchorGuard a cj:Guard ;
+    rdfs:label "decision-anchor-stable"@en ;
+    rdfs:comment "裁决 anchor 必须稳定且可复现：anchorId 只由 pass / kind / nodeType / start / end / ordinal / path 的 canonical JSON 哈希得到；span 缺失时必须提供稳定 path；同一 anchor 的相同 verdict 去重，冲突按 reject > defer > accept 收敛并累加 conflicts。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:guardCode "decision-anchor-stable" ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:decisionAggregateGuard a cj:Guard ;
+    rdfs:label "decision-aggregate-complete"@en ;
+    rdfs:comment "裁决聚合必须基于完整内存日志：summary 的 total / accept / reject / defer / conflicts 不受序列化预算影响；MAX_DECISIONS 只截断 decisions 数组，并令 suppressed = max(0, entries.length - maxDecisions)、truncated = suppressed > 0。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:guardCode "decision-aggregate-complete" ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:decisionHashGuard a cj:Guard ;
+    rdfs:label "decision-hash-binding"@en ;
+    rdfs:comment "decisionHash 必须绑定 schemaVersion、summary、排序后的序列化裁决与调用方 binding；rebuild 绑定 inputHash / sourceType / resolvedSourceType / stopReason / converged，restore 绑定 inputHash / outputHash / configHash / environmentHash；summary 与 full 模式得到相同 hash，同一输入与配置重复运行得到相同 hash。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:guardCode "decision-hash-binding" ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
 # ---------------------------------------------------------------------------
 # Transform passes
 # ---------------------------------------------------------------------------
@@ -1037,7 +1072,7 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
     cj:sourceFile "src/restore/transformer/declaration/dead-bindings.js" ;
     cj:hasGuard cj:unreferencedBindingPureInitGuard ;
     cj:hasEffectCategory cj:effectBind ;
-    cj:refusesOn "program-scope, exported-binding, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
+    cj:refusesOn "program-scope, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:scalarPropagationGuard a cj:Guard ;
@@ -1055,7 +1090,7 @@ cj:scalarPropagationPass a cj:TransformPass ;
     cj:dependsOn cj:analysisFactsComponent ;
     cj:hasGuard cj:scalarPropagationGuard ;
     cj:hasEffectCategory cj:effectRead ;
-    cj:refusesOn "scalar-dynamic-scope, scalar-global-alias, scalar-closure-write, scalar-arguments-alias, scalar-uninitialized, scalar-same-node-write, scalar-non-writable-global, scalar-dynamic-code-global-write, scalar-non-constant-join, scalar-signed-zero-ambiguity, scalar-unrepresentable, scalar-contradicted, scalar-budget-exhausted, scalar-not-converged, scalar-missing-dependency, scalar-overlapping-candidate" ;
+    cj:refusesOn "scalar-dynamic-scope, scalar-global-alias, scalar-closure-write, scalar-arguments-alias, scalar-uninitialized, scalar-same-node-write, scalar-non-writable-global, scalar-dynamic-code-global-write, scalar-non-constant-join, scalar-signed-zero-ambiguity, scalar-unrepresentable, scalar-contradicted, scalar-budget-exhausted, scalar-not-converged, scalar-missing-dependency" ;
     cj:documentedIn cj:programAnalysisDoc .
 
 cj:knownIntraNodeWriteCounterexample a cj:KnowledgeEntity ;
@@ -2120,6 +2155,30 @@ cj:failClosedInvariant a cj:Invariant ;
     cj:verifiedBy cj:restoreLane , cj:testAcceptanceLane ;
     cj:documentedIn cj:cleanSpecDoc , cj:restoreSpecDoc .
 
+cj:adjudicationLocalRejectInvariant a cj:Invariant ;
+    rdfs:label "adjudication reject is local"@en ;
+    rdfs:comment "verdict=reject 只表示该 anchor 的变换被拒绝，不是整个候选 / 程序被拒绝；status:verified 可以携带 pass 级 reject，summary.reject > 0 不是失败信号；全局结果仍只由 audit.status / audit.rejection 决定。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:evidence "toAudit() mirrors the existing refusal ledger; adjudication-rebuild.test.js and the validate/rebuild local-reject fixture keep status consistent with audit.rejection; validate/restore asserts the same verified + rejection===null + summary.reject>0 combination" ;
+    cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
+
+cj:adjudicationBudgetInvariant a cj:Invariant ;
+    rdfs:label "decision budget only truncates serialization"@en ;
+    rdfs:comment "裁决聚合始终基于完整内存日志；MAX_DECISIONS 只限制序列化的 decisions 数组，不丢失 summary 计数；suppressed 与 truncated 只描述输出预算。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:evidence "summarizeDecisions() uses in-memory counts; serializedDecisions() sorts then slices at maxDecisions; adjudication-decisions.test.js asserts counts survive truncation" ;
+    cj:verifiedBy cj:testUnitLane ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:adjudicationHashBindingInvariant a cj:Invariant ;
+    rdfs:label "adjudication hash binds input and environment"@en ;
+    rdfs:comment "decisionHash 绑定调用方提供的 inputHash / outputHash / configHash / environmentHash / resolvedSourceType / stopReason / converged 等 binding；同输入同配置三次运行 hash 一致，summary 与 full 模式 hash 相同，任一绑定字段变化必须改变 hash。"@zh ;
+    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:evidence "decisionHash() includes schemaVersion, summary, sorted serialized decisions and binding; adjudication-decisions.test.js iterates every binding field; validate/restore asserts inputHash + configHash sensitivity and validate/rebuild asserts inputHash + sourceType sensitivity" ;
+    cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
+    cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
+
 cj:directiveProtectionLastInvariant a cj:Invariant ;
     rdfs:label "directive protection stays last"@en ;
     rdfs:comment "buildPlugins() 中 protectDirectives() 必须最后执行，保证 directive prologue 语义。"@zh ;
@@ -2188,6 +2247,14 @@ cj:inconclusiveNotEquivalentInvariant a cj:Invariant ;
     cj:evidence "configMatch && !truncated; status precedence inconclusive > unstable" ;
     cj:verifiedBy cj:restoreLane ;
     cj:documentedIn cj:restoreSpecDoc .
+
+cj:arrayHoleObservationInvariant a cj:Invariant ;
+    rdfs:label "array holes are observed"@en ;
+    rdfs:comment "guest 序列化用 i in value 区分真实空洞与显式 undefined，并以 hole 节点编码；宿主解码还原真实空洞，describe 输出 [hole]，因此 [ , 1 ] 与 [undefined, 1] 在完成值指纹中可区分；密集数组输出不变。"@zh ;
+    cj:sourceFile "src/engine/shim/prelude.js" ;
+    cj:evidence "arrayNode checks i in value and emits {type:'hole'}; serialize.js restores real holes; describe.js renders [hole]; tests/engine/array-holes.test.js covers dense, sparse, new Array, delete and truncation cases" ;
+    cj:verifiedBy cj:engineLane ;
+    cj:documentedIn cj:restoreSpecDoc , cj:cleanSpecDoc , cj:observationGapsDoc .
 
 cj:onlyNoneDeletableInvariant a cj:Invariant ;
     rdfs:label "only none is structurally deletable"@en ;
@@ -2267,7 +2334,7 @@ cj:fixedPointInvariant a cj:Invariant ;
 
 cj:readmeDoc a cj:Document ;
     rdfs:label "README.md"@en ;
-    rdfs:comment "能力、命令入口、目录结构与 pass 安全边界；CLI 选项详见 cj:cliDoc。"@zh ;
+    rdfs:comment "能力、命令入口、架构职责、开发验证工作流、目录结构与 pass 安全边界；CLI 选项详见 cj:cliDoc。"@zh ;
     cj:sourceFile "README.md" .
 
 cj:cliDoc a cj:Document ;
@@ -2320,6 +2387,11 @@ cj:verificationValidationDoc a cj:Document ;
     rdfs:comment "六阶段 V&V 契约、证据格式与验收标准。"@zh ;
     cj:sourceFile "docs/verification-validation.md" .
 
+cj:observationGapsDoc a cj:Document ;
+    rdfs:label "docs/observation-gaps.md"@en ;
+    rdfs:comment "封闭运行时验证器的观测盲区、P2-D 数组空洞观测状态与 Phase 2/3 阻断结论。"@zh ;
+    cj:sourceFile "docs/observation-gaps.md" .
+
 cj:engineVerificationDoc a cj:Document ;
     rdfs:label "docs/engine-verification.md"@en ;
     rdfs:comment "运行时的证明义务与威胁模型。"@zh ;
@@ -2356,6 +2428,12 @@ cj:restoreTests a cj:TestSuite ;
     rdfs:label "tests/restore"@en ;
     rdfs:comment "封闭运行时等价、指纹、clean 与 CLI 测试。"@zh ;
     cj:sourceFile "tests/restore/restore.test.js" ;
+    cj:coveredBy cj:vvSuite .
+
+cj:adjudicationTests a cj:TestSuite ;
+    rdfs:label "tests/restore/adjudication-*"@en ;
+    rdfs:comment "精细化裁决测试矩阵：decision schema / anchor / dedupe / budget / hash 与逐 binding 字段敏感性（adjudication-decisions.test.js）、rebuild 的 off / summary / full 三态与 binding（adjudication-rebuild.test.js）、restore 的 rebuild / fuzz / reduction 合并（adjudication-restore.test.js）、clean 的 lint 失败与 sandbox revert 重绑定（adjudication-clean.test.js）、四个结构 pass 的 accept / reject（adjudication-{pure-statements,dead-branches,dead-bindings,scalar-propagation}.test.js）以及 verified reduction 的 accept / reject / defer / observable-write 与无日志兼容（adjudication-reduction.test.js）。"@zh ;
+    cj:sourceFile "tests/restore/adjudication-decisions.test.js" ;
     cj:coveredBy cj:vvSuite .
 
 cj:acceptanceTests a cj:TestSuite ;
