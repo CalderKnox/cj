@@ -12,7 +12,9 @@
 >
 > 2026-12-09 的代理上下文与本体证据收敛批次同样按原子提交拆分，提交顺序为：代理文本消融工具 → 代理上下文与 SessionStart hook 收敛 → CLI / restore 导入边界 lint → 本体证据路径校验 → 归档文档与本体事实 → 本日志。
 >
-> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含一条 **BREAKING**（`--trace` 必须搭配 `--insight`），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
+> 2026-12-09 的 CLI 选项注册表批次同样按原子提交拆分，提交顺序为：CLI 选项注册表 / 适配器与 V&V 形状断言 → CLI 参考文档与文档所有权 → 移除 SessionEnd atomic-commit hook → 本日志。
+>
+> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。
 
 ### 新增（Added）
 
@@ -88,6 +90,20 @@
 - 两个运行时统一删除 `Error.captureStackTrace`，`quickjs` 额外删除 `Error.prepareStackTrace`（`vm` 为过滤宿主栈帧保留）；解码沙箱新增最小去特征引导，执行前归一 native `toString`、清洗错误栈并清理 QuickJS 专有全局，脚本 URL 固定为 `https://example.com/`（`6712860`, `1e69fea`）。
 
 ### 变更（Changed）
+
+#### CLI 选项注册表单一事实源与分组帮助（2026-12-09）
+
+- 新增 `src/cli/options.js`：`OPTION_SPECS` 的 **31** 条定义（**5** 个模式 + **26** 个选项，共 **34** 个 flag / 别名）一次登记 flag、类别、类型、归一化落点、适用模式与依赖；`parseArgs()`、`validateOptions()` 与 `HELP` 全部由这张表派生，`CATEGORIES` 的 **11** 个分组决定帮助文本的顺序与标题。此前 parser、校验与帮助各自维护一份清单。
+- 模式判定收敛到 `resolveMode()` 单一入口：显式模式互斥（`--analyze` 保留专用文案，其余合并为 `mutually exclusive modes: …`）；无显式模式时 `--sandbox` / `--decode-strings` 推断 deobfuscate，否则取 `DEFAULT_MODE = "clean"`。此前分派按「显式 flag 或 sandbox / decodeStrings」判断、校验只看显式 flag，两者可以不一致。
+- 校验改为表驱动：`--audit` / `--no-strict` 仅 rebuild / restore / clean，`--timer-horizon` / `--replays` / `--runtime-trace` / `--fuzz` / `--reduce`（及其两个预算）仅 restore / clean，`--sandbox` / `--sandbox-timeout` / `--decode-strings` 仅 deobfuscate / clean，`--analyses` / `--dynamic` / `--cpg` 仅 analyze，`--trace` 仍要求 `--insight`；`--sandbox-timeout` 新增要求 `--sandbox`，`--source-type` 由任意字符串收紧为 `script` / `module` / `unambiguous` 枚举。
+- 新增 `src/cli/adapters.js`：把归一化模型投影为各库入口的扁平选项（`toDeobfuscateOptions` / `toRebuildOptions` / `toRestoreOptions` / `toCleanOptions` / `toAnalyzeProgramOptions` / `toInvestigateOptions` 共 **6** 个适配器）；CLI 默认的 **600000** ms 定时器排空窗口随 `DEFAULT_TIMER_HORIZON_MS` 迁入该文件，库侧默认（`maxTimerHorizonMs = 1000`）与各入口选项契约不变。缩减预算只写入已设置的键，未设置的一侧继续取库侧 **48** / **8** 默认值，`--reduce --reduce-candidates N` 不再因显式 `undefined` 跳过候选循环。
+- `src/cli.js` 由 **880** 行降到 **361** 行，只保留编排（读文件 → 按 `mode` 分派五个 runner → 写文件或 stdout）与 `HELP` / `parseArgs` 的 re-export；导出集合与 arity 不变。`--max-rounds` 的帮助文案补上 `--sandbox` 快速路径的 8 轮默认值。
+- `oxlint.config.ts` 的 CLI 导入边界从 `src/cli.js` 扩到 `src/cli/**/*.js`，抽取后的模块仍禁止直接 import engine / VM；本体新增 `cj:cliOptionsModule` 与 `cj:cliAdaptersModule` 两个模块个体，`cj:cliImportBoundaryInvariant` 的证据串同步。
+- 新增 `docs/cli.md`（7 节）：模式推断规则、按用途分组的选项说明、**14** 行的模式 × 选项兼容矩阵（D / B / R / C / A）、`--dynamic` 观察文件与退出码判读。README 的文档分工段落改为「本文件是用户手册，拥有产品能力、快速上手、开发命令、目录结构与各 pass 边界」，CLI 用法改由 `docs/cli.md` 承载，`node src/cli.js --help` 仍是权威选项列表；`.github` 的支持 / 贡献 / PR 模板 / 单一事实源表同步。
+- 移除 `.claude/hooks/atomic-commit-gate.sh`（**65** 行）与 `.claude/settings.json` 中的 `SessionEnd` hook：本地不再有「clean tree / 已推送 / CI 绿 / 仅 main」的收尾检查，收尾改由操作者显式驱动。
+- 新增 `tests/cli/options.test.js`（**44** 个用例：spec 完整性、模式解析、模式适用性、归一化取值、选项依赖，以及 25 条「每个选项至少在一个允许模式中可解析」的参数化用例）与 `tests/cli/adapters.test.js`（**3** 个用例：各入口转发、verified 模式的定时器窗口、缩减预算不覆盖库侧默认值）；新增拒绝用例覆盖 `--rebuild --replays`、`--deobfuscate --timer-horizon`、`--deobfuscate --no-strict` 与 `--sandbox --fuzz`，`tests/cli.test.js`、`tests/analysis/cli.test.js`、`tests/rebuild/cli.test.js`、`tests/restore/cli.test.js` 的断言由 `parsed.options.*` 迁到归一化字段。V&V `cli.parseArgs.shape` 同步断言 `input` / `mode` / `parser`，不再要求已删除的 `options` 键。
+
+  > **BREAKING**：`parseArgs()` 的返回值由 `{ input, output, options }` 改为归一化模型 `{ input, output, mode, meta, parser, format, analysis, engine, sandbox, verification, evidence, reduction, transform }`；同时此前被静默忽略的组合改为 fail loudly——`--insight --sandbox`、`--sandbox --audit`、`--sandbox --reduce`、`--decode-strings --runtime-trace`、deobfuscate 模式下的 `--no-strict`、rebuild / deobfuscate 模式下的 `--timer-horizon` / `--replays`、未给 `--sandbox` 的 `--sandbox-timeout`，以及非枚举值的 `--source-type`；多模式冲突的错误文案统一为 `mutually exclusive modes: …`。依赖旧返回结构或旧静默行为的脚本需要改用归一化字段并补齐模式。
 
 #### CJIR v2 设计、规格与开发计划（2026-12-09）
 
