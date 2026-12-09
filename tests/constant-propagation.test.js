@@ -217,7 +217,7 @@ describe("local constant propagation", () => {
     const code = "var a = null; var b = a; b;";
 
     expect(transform(code)).toContain("var b = null;");
-    expect(run(deobfuscate(code))).toBe(null);
+    expect(run(deobfuscate(code))).toBeNull();
   });
 
   it("does not commit writes from an optional-chain short circuit", () => {
@@ -700,5 +700,33 @@ describe("local constant propagation", () => {
       expect(run(deobfuscate(code))).toBe("ab");
       expect(run(deobfuscate(code))).toBe(run(code));
     }
+  });
+
+  it("does not propagate program-scope undefined / NaN / Infinity variables", () => {
+    for (const name of ["undefined", "NaN", "Infinity"]) {
+      const code = `var ${name} = "x"; [${name}].join("");`;
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain(`[${name}].join("")`);
+      expect(runOutcome(deobfuscate(code))).toEqual(runOutcome(code));
+    }
+  });
+
+  it("still propagates function-local undefined variables", () => {
+    const code =
+      'function f() { var undefined = "x"; return [undefined].join(""); } f();';
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain('return ["x"].join("");');
+    expect(run(deobfuscate(code))).toBe("x");
+  });
+
+  it("does not propagate program-scope bindings when dynamic code may write them", () => {
+    const code =
+      'let x = "abc"; globalThis[String.fromCharCode(101, 118, 97, 108)]("x=\'z\'"); x.split("").reverse().join("");';
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("x.split(");
+    expect(runOutcome(deobfuscate(code))).toEqual(runOutcome(code));
   });
 });

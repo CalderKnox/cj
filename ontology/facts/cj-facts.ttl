@@ -976,7 +976,7 @@ cj:scalarPropagationPass a cj:TransformPass ;
     cj:dependsOn cj:analysisFactsComponent ;
     cj:hasGuard cj:scalarPropagationGuard ;
     cj:hasEffectCategory cj:effectRead ;
-    cj:refusesOn "scalar-dynamic-scope, scalar-global-alias, scalar-closure-write, scalar-arguments-alias, scalar-uninitialized, scalar-same-node-write, scalar-non-constant-join, scalar-signed-zero-ambiguity, scalar-unrepresentable, scalar-contradicted, scalar-budget-exhausted, scalar-not-converged, scalar-missing-dependency, scalar-overlapping-candidate" ;
+    cj:refusesOn "scalar-dynamic-scope, scalar-global-alias, scalar-closure-write, scalar-arguments-alias, scalar-uninitialized, scalar-same-node-write, scalar-non-writable-global, scalar-dynamic-code-global-write, scalar-non-constant-join, scalar-signed-zero-ambiguity, scalar-unrepresentable, scalar-contradicted, scalar-budget-exhausted, scalar-not-converged, scalar-missing-dependency, scalar-overlapping-candidate" ;
     cj:documentedIn cj:programAnalysisDoc .
 
 cj:knownIntraNodeWriteCounterexample a cj:KnowledgeEntity ;
@@ -994,6 +994,11 @@ cj:knownArgumentsAliasCounterexample a cj:KnowledgeEntity ;
     rdfs:comment "已知反例：function f(x){x=1;arguments[0]=9;return x} 在 sloppy 模式下 arguments[0] 按索引别名参数 x；修复前会把末尾 x 替换为 1（原函数 9，候选 1）。函数内出现 arguments 时，简单参数列表的参数读取点按 scalar-arguments-alias 拒绝。"@zh ;
     cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
 
+cj:knownNonWritableGlobalCounterexample a cj:KnowledgeEntity ;
+    rdfs:label "known-counterexamples/non-writable-global"@en ;
+    rdfs:comment "已知反例：var undefined = \"x\"; [undefined].join(\"\") 在 sloppy 脚本中读取的仍是内建 undefined（结果为 \"\"），初始化器不会改写只读全局属性；修复前局部传播 / 混合分析 / 事实层会把读取折成 \"x\"。现在程序作用域的 var undefined / NaN / Infinity 绑定在 resolveConstant 与 queryConstant 中统一拒绝（reason non-writable-global），函数作用域的同名局部绑定仍可折叠。"@zh ;
+    cj:sourceFile "tests/constant-propagation.test.js" .
+
 cj:normalizeLiteralsPass a cj:TransformPass ;
     rdfs:label "normalizeLiterals"@en ;
     rdfs:comment "进制 / 转义规范化，先制造常量键供后续查表使用。"@zh ;
@@ -1006,7 +1011,7 @@ cj:foldConstantsPass a cj:TransformPass ;
 
 cj:foldHybridConstantsPass a cj:TransformPass ;
     rdfs:label "foldHybridConstants"@en ;
-    rdfs:comment "混合分析证明的常量读取 / 已知解码调用折叠；只替换读取位置，去混淆路径默认开启，rebuild 不启用。"@zh ;
+    rdfs:comment "混合分析证明的常量读取 / 已知解码调用折叠；只替换读取位置，去混淆路径默认开启，rebuild 不启用。程序作用域的 var undefined / NaN / Infinity 绑定不参与证明（只读全局属性不会被初始化器改写），函数作用域的同名局部绑定不受影响。"@zh ;
     cj:sourceFile "src/restore/transformer/expression/fold-hybrid-constants.js" .
 
 cj:resolveLiteralTablesPass a cj:TransformPass ;

@@ -222,10 +222,18 @@ export function isDynamicCallee(node, scope) {
   ) {
     const name = staticMemberName(node);
 
-    return (
-      (name === "eval" || name === "Function") &&
-      isGlobalObjectExpression(node.object, scope)
-    );
+    if (name === "constructor") {
+      // `[].constructor.constructor("code")()` 一类 Function 构造链。
+      return true;
+    }
+
+    if (name === "eval" || name === "Function") {
+      return isGlobalObjectExpression(node.object, scope);
+    }
+
+    // 计算键的全局分派（`globalThis[key]("code")`）无法静态排除
+    // eval / Function；按间接动态代码保守处理。
+    return node.computed && isGlobalObjectExpression(node.object, scope);
   }
 
   return false;

@@ -2,10 +2,22 @@ import {
   createProgramAnalysis,
   evaluateAbstract,
 } from "../../../insights/program-analysis.js";
-import { collectGlobalTaint } from "../../../utils/globals.js";
-import { isImmutableExpressionNameBinding } from "../../../utils/scope.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  isGlobalObjectAliasRisk,
+} from "../../../utils/globals.js";
+import {
+  isGlobalBindingWritableByDynamicCode,
+  isImmutableExpressionNameBinding,
+  isNonWritableGlobalBinding,
+} from "../../../utils/scope.js";
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
+import {
+  argumentsOwner,
+  collectArgumentsFunctions,
+} from "./arguments-alias.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
   applyBinaryOperator,
@@ -50,9 +62,10 @@ export { MAX_ALIAS_DEPTH };
  * 因此同一次遍历内的重复查询不会重复求解。
  *
  * @param {import("@babel/traverse").NodePath} programPath
+ * @param {{ memberWrites?: Set<string> }} [options]
  * @returns {object | null}
  */
-export function createHybridAnalysis(programPath) {
+export function createHybridAnalysis(programPath, options = {}) {
   if (!programPath?.isProgram?.()) {
     return null;
   }
@@ -62,13 +75,13 @@ export function createHybridAnalysis(programPath) {
     // 已被替换节点的陈旧 scope。
     programPath.scope.crawl();
 
-    return createAnalyzer(programPath);
+    return createAnalyzer(programPath, options);
   } catch {
     return null;
   }
 }
 
-function createAnalyzer(programPath) {
+function createAnalyzer(programPath, options = {}) {
   const analysis = createProgramAnalysis(programPath);
   const context = {
     analysis,
@@ -76,6 +89,12 @@ function createAnalyzer(programPath) {
     captured: collectCapturedBindings(programPath),
     hazards: scanObjectHazards(programPath),
     taint: collectGlobalTaint(programPath),
+    // 顶层 var / hoisted 绑定可能被全局对象成员写改写；解析器在每条
+    // 递归跟随的标识符上复用同一份证据，调用方可选地传入已收集结果。
+    memberWrites:
+      options.memberWrites ?? collectGlobalMemberWrites(programPath),
+    // sloppy 参数别名：函数内出现未绑定 arguments 时，参数读取点不可证明。
+    argumentsFunctions: collectArgumentsFunctions(programPath),
     bundles: new Map(),
   };
 
@@ -605,7 +624,7 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
   }
 
   if (path.isMemberExpression() && !path.node.optional) {
-    return resolveTableMember(path);
+    return resolveTableMember(path, context);
   }
 
   if (path.isParenthesizedExpression()) {
@@ -683,7 +702,7 @@ function resolveConstant(context, path, depth = 0, seen = new Set()) {
  *
  * 只做语法 + 只读表证明，不构建 CFG；表一旦被改写 / 逃逸即失败。
  */
-function resolveTableMember(path) {
+function resolveTableMember(path, context) {
   const key = getStaticPropertyKey(path.node);
 
   if (key == null) {
@@ -699,6 +718,24 @@ function resolveTableMember(path) {
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
   if (!binding || !isBindingInitializedBeforeUse(binding, path)) {
+    return null;
+  }
+
+  if (isNonWritableGlobalBinding(binding)) {
+    return null;
+  }
+
+  if (isGlobalObjectAliasRisk(objectPath, context.memberWrites)) {
+    return null;
+  }
+
+  // 间接 eval / Function 能在全局作用域改写脚本的全局绑定与表内容；
+  // 函数局部 / 模块绑定不可达。表被动态代码改写时静态“只读表”证明失效。
+  if (
+    context.taint?.hasDynamicCode &&
+    binding.scope?.path?.isProgram?.() &&
+    binding.scope.path.node?.sourceType !== "module"
+  ) {
     return null;
   }
 
@@ -822,6 +859,32 @@ function resolveIdentifier(context, path, depth, seen) {
   const binding = path.scope.getBinding(path.node.name);
 
   if (!binding || seen.has(binding)) {
+    return null;
+  }
+
+  // 程序作用域的 var undefined / NaN / Infinity 不能改写只读全局属性；
+  // 初始化器不是读取点的值。
+  if (isNonWritableGlobalBinding(binding)) {
+    return null;
+  }
+
+  // 顶层 var / hoisted 可能被全局对象成员写改写；解析器在这里对每条
+  // 递归跟随的读取统一检查，避免调用方只检查最外层标识符而漏掉别名链。
+  if (isGlobalObjectAliasRisk(path, context.memberWrites)) {
+    return null;
+  }
+
+  // 间接 eval / Function 在全局作用域执行，可以写脚本的全局 var / let。
+  if (isGlobalBindingWritableByDynamicCode(binding, context.taint)) {
+    return null;
+  }
+
+  // sloppy 模式下 arguments[i] 按索引别名参数；函数内出现未绑定
+  // arguments 时，参数读取点的常量证明失效。
+  if (
+    binding.kind === "param" &&
+    context.argumentsFunctions.has(argumentsOwner(binding.scope?.path))
+  ) {
     return null;
   }
 

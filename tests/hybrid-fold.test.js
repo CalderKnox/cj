@@ -226,4 +226,32 @@ describe("hybrid constant folding", () => {
     expect(execute(output)).toBe(execute(code));
     expect(execute(output)).toBe("[2]");
   });
+
+  it("does not fold program-scope undefined / NaN / Infinity variables", () => {
+    for (const name of ["undefined", "NaN", "Infinity"]) {
+      const code = `var ${name} = "x"; var out = [${name}].join("");`;
+      const output = normalize(fold(code));
+
+      expect(output).toContain(`[${name}].join("")`);
+      expect(execute(output)).toBe(execute(code));
+    }
+  });
+
+  it("does not fold through a transitive global-object alias", () => {
+    const code =
+      'var a = "abc"; globalThis.a = "xyz"; var b = a; var out = b.split("").reverse().join("");';
+    const output = normalize(fold(code));
+
+    expect(output).toContain(".split(");
+    expect(execute(output)).toBe(execute(code));
+  });
+
+  it("folds function-local undefined variables from their initializer", () => {
+    const code =
+      'function f() { var undefined = "x"; return [undefined].join(""); } f();';
+    const output = normalize(fold(code));
+
+    expect(output).toContain('return ["x"].join("");');
+    expect(execute(output)).toBe("x");
+  });
 });

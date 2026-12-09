@@ -7,6 +7,10 @@ import { isAlive } from "../../../utils/path.js";
 import { refuse } from "../../model/stats.js";
 import { createAnalysisFacts, FACT_RESULTS } from "../analysis/facts.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import {
+  argumentsOwner,
+  collectArgumentsFunctions,
+} from "./arguments-alias.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import { toLiteralNode } from "./literal-node.js";
 
@@ -283,40 +287,6 @@ function capturedIdentifierSet(programPath) {
  * @param {import("@babel/traverse").NodePath} programPath
  * @returns {Set<object>}
  */
-function collectArgumentsFunctions(programPath) {
-  const functions = new Set();
-
-  programPath.traverse({
-    ReferencedIdentifier(path) {
-      if (path.node.name !== "arguments") {
-        return;
-      }
-
-      const owner = argumentsOwner(path.getFunctionParent());
-
-      if (owner) {
-        functions.add(owner);
-      }
-    },
-  });
-
-  return functions;
-}
-
-/**
- * @param {import("@babel/traverse").NodePath | null | undefined} functionPath
- * @returns {object | null}
- */
-function argumentsOwner(functionPath = null) {
-  let current = functionPath;
-
-  while (current?.isArrowFunctionExpression?.()) {
-    current = current.getFunctionParent?.() ?? null;
-  }
-
-  return current?.isFunction?.() ? current.node : null;
-}
-
 function isReplaceableIdentifier(path) {
   if (!path.isIdentifier()) {
     return false;

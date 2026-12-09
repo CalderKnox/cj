@@ -4,6 +4,10 @@ import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
 } from "../../../utils/globals.js";
+import {
+  isGlobalBindingWritableByDynamicCode,
+  isNonWritableGlobalBinding,
+} from "../../../utils/scope.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
@@ -325,7 +329,11 @@ function processDeclarator(path, kind, tdz, ctx) {
   ctx.unsafeWrite = ctx.unsafeWrite || child.unsafeWrite;
 
   if (binding) {
-    if (info.known) {
+    if (
+      info.known &&
+      !isNonWritableGlobalBinding(binding) &&
+      !isGlobalBindingWritableByDynamicCode(binding, ctx.taint)
+    ) {
       ctx.env.set(binding, info.value);
     } else {
       ctx.env.delete(binding);

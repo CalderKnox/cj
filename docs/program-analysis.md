@@ -214,10 +214,14 @@ const dataflow = buildDataFlow(program, { references });
 未知左值的 `||` / `&&` 短路赋值、`try` / `catch` 中可能写入的绑定、别名成员写、 TDZ、闭包写与同节点写入后的读取都按保守语义保持原样（或只由既有局部传播处理），
 每条拒绝同时校验运行时行为与拒绝原因码。
 
-事实层对两类读取点显式拒绝：同一 CFG 节点内先于读取的赋值 / 更新（reason `same-node-write`），因为节点入口的 reaching definitions 与 before 状态看不到
+事实层对三类读取点显式拒绝：同一 CFG 节点内先于读取的赋值 / 更新（reason `same-node-write`），因为节点入口的 reaching definitions 与 before 状态看不到
 节点内写入；被嵌套函数（含 getter / IIFE）捕获的绑定（reason `closure-write`），
 即使抽象解释当前证明为常量也不提交；函数内出现 `arguments` 时，简单参数列表的参数读取点
-（reason `arguments-alias`）同样拒绝。`tests/optimization/known-counterexamples.test.js` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
+（reason `arguments-alias`）同样拒绝。程序作用域的 `var undefined` / `var NaN` / `var Infinity` 初始化器不是读取点的值（reason `non-writable-global`）：这些是只读
+全局属性，sloppy 脚本中的赋值静默失败，strict / module 在运行期抛错；函数作用域的
+同名局部绑定不受影响。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取另按 reason `dynamic-code-global-write` 拒绝：间接 eval / Function 在全局作用域执行，
+可以写入脚本的全局绑定；函数局部 / 模块绑定不可达。混合分析与动态常量求值共用
+同一套 `arguments` 别名判定（reason `arguments-alias`）。`tests/optimization/known-counterexamples.test.js` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
 与 clean 入口；`tests/optimization/held-out.test.js` 另有一组不参与 A06–A10 的
 留出语料，用手写预期与独立 vm 参考执行复核逐调用行为、抛错类别与幂等性。
 

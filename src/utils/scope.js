@@ -84,3 +84,59 @@ export function functionBindingOf(functionPath) {
 
   return null;
 }
+
+/** 内建只读全局：程序作用域的 var / 函数声明不能改写它们的值。 */
+const NON_WRITABLE_GLOBAL_NAMES = new Set(["undefined", "NaN", "Infinity"]);
+
+/**
+ * 程序作用域的 `var undefined = ...` / `var NaN = ...` / `var Infinity = ...`
+ * 不等于“绑定值就是初始化器”：它们是只读全局属性，sloppy 脚本中的赋值
+ * 静默失败，strict / module 在运行期抛 TypeError。读取点仍然是内建值，
+ * 因此任何常量证明都必须拒绝这类绑定。函数作用域的同名 `var` 是真正的
+ * 局部绑定，不在此列。
+ *
+ * @param {object | null | undefined} binding
+ * @returns {boolean}
+ */
+export function isNonWritableGlobalBinding(binding) {
+  if (!binding || !NON_WRITABLE_GLOBAL_NAMES.has(binding.identifier?.name)) {
+    return false;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return false;
+  }
+
+  return binding.scope?.path?.isProgram?.() === true;
+}
+
+/**
+ * 程序作用域的可写 `var` / `let` 绑定可能被间接动态代码（eval / Function）
+ * 改写：间接 eval 与 Function 构造器在全局作用域执行，能看到并写入脚本的
+ * 全局 `var` / 全局词法 `let`。函数局部绑定、模块绑定与 `const` 不受影响。
+ *
+ * 这是程序作用域常量证明的额外前提：存在动态代码入口时，不能把全局
+ * 可写绑定当作常量，无论其语法初始化器是什么。
+ *
+ * @param {object | null | undefined} binding
+ * @param {{hasDynamicCode?: boolean} | null | undefined} taint
+ * @returns {boolean}
+ */
+export function isGlobalBindingWritableByDynamicCode(binding, taint) {
+  if (!binding || taint?.hasDynamicCode !== true) {
+    return false;
+  }
+
+  const scopePath = binding.scope?.path;
+
+  if (!scopePath?.isProgram?.()) {
+    return false;
+  }
+
+  // 模块绑定不是全局对象 / 全局词法环境的属性，间接 eval 无法写入。
+  if (scopePath.node?.sourceType === "module") {
+    return false;
+  }
+
+  return binding.kind === "var" || binding.kind === "let";
+}

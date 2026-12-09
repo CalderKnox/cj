@@ -239,4 +239,28 @@ describe("analysis facts · unknown and contradicted", () => {
       FACT_REASONS.NON_CONSTANT_JOIN,
     ]).toContain(zero.reasonCode);
   });
+
+  it("rejects program-scope undefined / NaN / Infinity bindings", () => {
+    for (const name of ["undefined", "NaN", "Infinity"]) {
+      const { programPath } = parseFixture(`var ${name} = "x"; ${name};`);
+      const facts = createAnalysisFacts(programPath);
+      const [read] = readsOf(programPath, name);
+      const fact = facts.queryConstant(read);
+
+      expect(fact.result).toBe(FACT_RESULTS.UNKNOWN);
+      expect(fact.reasonCode).toBe(FACT_REASONS.NON_WRITABLE_GLOBAL);
+    }
+  });
+
+  it("rejects program-scope reads when computed dynamic code may write them", () => {
+    const { programPath } = parseFixture(
+      'let x = "abc"; globalThis[String.fromCharCode(101, 118, 97, 108)]("x=\'z\'"); x;'
+    );
+    const facts = createAnalysisFacts(programPath);
+    const [read] = readsOf(programPath, "x");
+    const fact = facts.queryConstant(read);
+
+    expect(fact.result).toBe(FACT_RESULTS.UNKNOWN);
+    expect(fact.reasonCode).toBe(FACT_REASONS.DYNAMIC_CODE_GLOBAL_WRITE);
+  });
 });

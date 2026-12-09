@@ -55,7 +55,7 @@ export function foldHybridConstants(options = {}) {
 
           const getAnalysis = () => {
             if (analysis === undefined) {
-              analysis = createHybridAnalysis(programPath);
+              analysis = createHybridAnalysis(programPath, { memberWrites });
             }
 
             return analysis;

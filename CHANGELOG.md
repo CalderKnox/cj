@@ -98,6 +98,13 @@
 
 ### 修复（Fixed）
 
+#### 只读全局绑定不得作为常量（2026-12-09）
+
+- 修复程序作用域 `var undefined / NaN / Infinity = ...` 被当作常量初始化器的错误折叠：这些名字是只读全局属性，sloppy 脚本中的赋值静默失败，strict / module 在运行期抛错，读取点仍然是内建值。此前 `var undefined = "x"; [undefined].join("")` 会被局部传播 / 混合分析折成 `"x"`（原程序结果为 `""`）。
+- 修复落在所有常量证明消费方：局部常量传播不再把这类绑定放入环境；`resolveConstant()` 在解析标识符时直接放弃（同时覆盖混合折叠与动态常量求值）；事实层 `queryConstant()` 返回 `unknown` 并给出稳定原因码 `non-writable-global`（scalar 传播记为 `scalar-non-writable-global`）。函数作用域的同名局部绑定语义正常，仍可折叠。
+- 回归测试覆盖 `tests/constant-propagation.test.js`、`tests/hybrid-fold.test.js`、`tests/optimization/facts.test.js` 与 `tests/dynamic-constant-evaluation.test.js`，并同步本体已知反例 `known-counterexamples/non-writable-global`、README 与程序分析文档。
+- 同批修复解析器层的两类别名漏洞：`resolveConstant()` 现在对每条递归跟随的标识符复查全局对象成员写（`var a="abc"; globalThis.a="xyz"; var b=a;` 不再把 `b` 折成旧值），并把 sloppy `arguments[i]` 参数别名判定移入共享 helper，混合折叠 / 解码实参 / 动态常量求值共用同一门禁；`isDynamicCallee` 同时识别计算键全局分派（`globalThis[key](...)`）与 `.constructor` 构造链，`hasDynamicCode` 覆盖间接动态代码入口。存在动态代码入口时，局部传播、事实层与混合分析不再把程序作用域可写 `var` / `let` 当作常量（`dynamic-code-global-write`），函数局部 / 模块绑定不受影响。
+
 #### 洞察完整性与标量传播反例（2026-12-08）
 
 - 修复约束收集触顶仍报 `complete:true` / `sound-within-bounds` 的 fail-open：`constraints-budget` 现在贯通到求解、能力与总体裁决，收集触顶时不输出 `proven-*`，只保留低置信度 `constraint-budget` 披露；`createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级。

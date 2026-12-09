@@ -183,7 +183,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 常量表与引用解析 | 未重赋值且所有引用均为成员读取的数组 / 对象常量表；写入、`delete`、逃逸、getter、函数值 / spread 保守跳过 | 默认开（`resolveLiteralTables`） |
 | 受限函数内联 | 单 `return` 纯函数 + 常量实参 → 字面量 / 查表结果；恒等与纯偏移 call-through、只读常量池方法调用 | 默认开（`inlineSimpleFunctions`） |
 
-这些证明由 `src/insights` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。
+这些证明由 `src/insights` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。程序作用域的 `var undefined / NaN / Infinity = ...` 不参与任何常量证明：这些名字是只读全局属性，初始化器不会改写读取值（sloppy 静默失败，strict / module 运行期抛错）；函数作用域的同名局部绑定不受影响，事实层以 `non-writable-global` 拒绝。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取同样拒绝（`dynamic-code-global-write`）：间接 eval / Function 可以在全局作用域写入。
 
 ### 5. 控制结构与控制流
 

@@ -1,6 +1,10 @@
 import { runAbstractInterpretation } from "../../../insights/abstract-interpretation.js";
 import { createProgramAnalysis } from "../../../insights/program-analysis.js";
 import { collectGlobalTaint } from "../../../utils/globals.js";
+import {
+  isGlobalBindingWritableByDynamicCode,
+  isNonWritableGlobalBinding,
+} from "../../../utils/scope.js";
 
 /**
  * 只读分析事实契约：把 CFG / 数据流 / 抽象解释组合成可审计的
@@ -38,6 +42,8 @@ export const FACT_REASONS = Object.freeze({
   BUDGET_EXHAUSTED: "budget-exhausted",
   UNSUPPORTED_CONTROL: "unsupported-control",
   CLOSURE_WRITE: "closure-write",
+  NON_WRITABLE_GLOBAL: "non-writable-global",
+  DYNAMIC_CODE_GLOBAL_WRITE: "dynamic-code-global-write",
   UNINITIALIZED: "uninitialized",
   NON_CONSTANT_JOIN: "non-constant-join",
   SIGNED_ZERO_AMBIGUITY: "signed-zero-ambiguity",
@@ -324,6 +330,21 @@ function queryConstant(state, path) {
 
   if (!binding) {
     return unknownFact(state, path, null, FACT_REASONS.MISSING_BINDING);
+  }
+
+  if (isNonWritableGlobalBinding(binding)) {
+    return unknownFact(state, path, null, FACT_REASONS.NON_WRITABLE_GLOBAL);
+  }
+
+  ensureAnalysis(state);
+
+  if (isGlobalBindingWritableByDynamicCode(binding, state.taint)) {
+    return unknownFact(
+      state,
+      path,
+      null,
+      FACT_REASONS.DYNAMIC_CODE_GLOBAL_WRITE
+    );
   }
 
   const cfg = cfgFor(state, path);
