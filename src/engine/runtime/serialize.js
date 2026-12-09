@@ -29,6 +29,11 @@ export function decodeValue(node) {
       return;
     }
 
+    case "hole": {
+      // 独立出现的空洞标记（数组解码在 `decodeArray` 中还原为真实空洞）。
+      return { $type: "hole" };
+    }
+
     case "null": {
       return null;
     }
@@ -94,10 +99,44 @@ export function decodeValue(node) {
     }
 
     case "accessor": {
-      return {
+      const accessor = {
         $type: "accessor",
         get: Boolean(node.get),
         set: Boolean(node.set),
+      };
+
+      // 只有非默认描述符才会携带这些字段；默认（对象字面量）accessor
+      // 保持既有解码形状，避免改变普通 accessor 的指纹。
+      if (node.enumerable !== undefined) {
+        accessor.enumerable = Boolean(node.enumerable);
+      }
+
+      if (node.configurable !== undefined) {
+        accessor.configurable = Boolean(node.configurable);
+      }
+
+      if (typeof node.getterName === "string") {
+        accessor.getterName = node.getterName;
+        accessor.getterLength = Number(node.getterLength ?? 0);
+      }
+
+      if (typeof node.setterName === "string") {
+        accessor.setterName = node.setterName;
+        accessor.setterLength = Number(node.setterLength ?? 0);
+      }
+
+      return accessor;
+    }
+
+    case "property": {
+      // 非默认数据属性描述符（enumerable / writable / configurable 至少
+      // 一项为 false）。字段顺序固定，保证同一描述符得到同一指纹。
+      return {
+        $type: "property",
+        value: decodeValue(node.value),
+        enumerable: Boolean(node.enumerable),
+        writable: Boolean(node.writable),
+        configurable: Boolean(node.configurable),
       };
     }
 
@@ -211,7 +250,26 @@ function decodeRegExp(node) {
 
 function decodeArray(node) {
   const items = Array.isArray(node.items) ? node.items : [];
-  const result = items.map(decodeValue);
+  const result = [];
+
+  // 空洞必须还原为真实空洞（而不是 `undefined`），否则 `[hole]` 与
+  // `[undefined]` 在 `describeObservable` 中会得到相同指纹。
+  for (let index = 0; index < items.length; index++) {
+    // 保持 `Array#map` 对稀疏 `items` 的既有行为：空洞留在结果里。
+    if (!(index in items)) {
+      result.length = index + 1;
+      continue;
+    }
+
+    const item = items[index];
+
+    if (isRecord(item) && item.type === "hole") {
+      result.length = index + 1;
+      continue;
+    }
+
+    result[index] = decodeValue(item);
+  }
 
   if (node.truncated) {
     result.push({ $type: "truncated", reason: "entries" });
@@ -229,7 +287,11 @@ function decodeObject(node) {
       continue;
     }
 
-    const key = String(entry[0]);
+    // 第三位为 "symbol" 时，键是 guest 侧的符号标签。宿主对象没有稳定的
+    // 跨进程 symbol 身份，因此用保留前缀区分符号键与同名字符串键；身份
+    // 本身仍不可证（见 docs/observation-gaps.md）。
+    const isSymbolKey = entry.length > 2 && entry[2] === "symbol";
+    const key = isSymbolKey ? `@symbol:${String(entry[0])}` : String(entry[0]);
     defineDataProperty(result, key, decodeValue(entry[1]));
   }
 

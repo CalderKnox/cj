@@ -8,24 +8,38 @@
  * 这样即使用户代码改写 `Object.keys`、`Math.min`、`Storage.prototype`，
  * 快照仍然使用原始函数，不会因为 guest 篡改而“看不见”状态变化。
  *
- * @param {string[]} baselineNames 启动后已存在的全局名
+ * 基线全局名在安装时由 guest 侧 `Object.getOwnPropertyNames(globalThis)`
+ * 计算：宿主序列化回来的 `Object.keys` 受 `limits.maxResultEntries`
+ * 约束，可能被截断，进而把内建误判为用户新增。
+ *
+ * @param {string[]} [_baselineNames] 兼容旧调用；当前实现在 guest 侧计算
+ *   基线，参数保留以维持公开 API 形状。
  * @returns {string}
  */
-export function buildSnapshotInstaller(baselineNames) {
-  const baseline = JSON.stringify([...baselineNames].sort());
-
+export function buildSnapshotInstaller(_baselineNames) {
   return `(function () {
   "use strict";
   var g = globalThis;
-  var keys = Object.keys;
   var gopd = Object.getOwnPropertyDescriptor;
   var gops = Object.getOwnPropertySymbols;
+  var gopn = Object.getOwnPropertyNames;
+  var symbolKeyFor =
+    typeof Symbol === "function" && typeof Symbol.keyFor === "function"
+      ? Symbol.keyFor
+      : null;
   var apply = Reflect.apply;
   var string = String;
   var defineProperty = Object.defineProperty;
-  var baseline = ${baseline};
+
+  // 安装期（用户代码执行前）的全局自有名字基线。包含非枚举内建，
+  // 因此快照可以用 getOwnPropertyNames 只报告真正新增的全局（含
+  // defineProperty 写入的非枚举全局）。
+  var baseline = gopn(g);
   var skip = Object.create(null);
-  for (var i = 0; i < baseline.length; i++) skip[baseline[i]] = true;
+  for (var baselineIndex = 0; baselineIndex < baseline.length; baselineIndex++) {
+    skip[baseline[baselineIndex]] = true;
+  }
+  var baselineSymbols = gops ? gops(g) : [];
 
   var captured = {
     localStorage: g.localStorage,
@@ -89,7 +103,120 @@ ${timerTrackingSource()}
     }
   }
 
-  function snapshot() {
+  function safeName(fn) {
+    try {
+      return typeof fn.name === "string" ? fn.name : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function safeLength(fn) {
+    try {
+      var length = fn.length;
+      return typeof length === "number" && length === length ? length : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  // 默认数据属性（全 true）沿用原有“直接记录值”的形状，只有非默认
+  // 描述符才附带标志；非枚举全局属性因此既能被看到，又不改变普通
+  // 全局赋值的既有指纹。accessor 同理：默认（enumerable/configurable
+  // 均 true）保持 "[accessor]"。
+  function descriptorEntry(descriptor) {
+    if ("value" in descriptor) {
+      if (
+        descriptor.enumerable === true &&
+        descriptor.writable === true &&
+        descriptor.configurable === true
+      ) {
+        return descriptor.value;
+      }
+      return {
+        "@@descriptor": "data",
+        value: descriptor.value,
+        enumerable: descriptor.enumerable === true,
+        writable: descriptor.writable === true,
+        configurable: descriptor.configurable === true
+      };
+    }
+
+    if (descriptor.enumerable === true && descriptor.configurable === true) {
+      return "[accessor]";
+    }
+
+    var accessor = {
+      "@@descriptor": "accessor",
+      get: typeof descriptor.get === "function",
+      set: typeof descriptor.set === "function",
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    };
+    if (typeof descriptor.get === "function") {
+      accessor.getterName = safeName(descriptor.get);
+      accessor.getterLength = safeLength(descriptor.get);
+    }
+    if (typeof descriptor.set === "function") {
+      accessor.setterName = safeName(descriptor.set);
+      accessor.setterLength = safeLength(descriptor.set);
+    }
+    return accessor;
+  }
+
+  // symbol 身份：注册符号用 Symbol.for(key) 规范名；同次快照内重复的
+  // 描述字符串追加序号。跨进程 symbol 身份仍不可证。
+  function symbolLabel(symbol, used) {
+    try {
+      var key = symbolKeyFor ? symbolKeyFor(symbol) : null;
+      if (typeof key === "string") return "Symbol.for(" + key + ")";
+    } catch (ignoredKey) {
+      void ignoredKey;
+    }
+    var base = string(symbol);
+    var label = base;
+    var ordinal = 1;
+    while (used[label] === true) {
+      ordinal++;
+      label = base + "#" + ordinal;
+    }
+    used[label] = true;
+    return label;
+  }
+
+  function isBaselineSymbol(symbol) {
+    for (var index = 0; index < baselineSymbols.length; index++) {
+      if (baselineSymbols[index] === symbol) return true;
+    }
+    return false;
+  }
+
+${snapshotFunctionSource()}
+  // configurable 必须为 true：宿主在 bootstrap 后立即取走函数句柄并删除
+  // 该全局，用户代码执行时 globalThis 上不能存在 __cj_snapshot。
+  // writable/enumerable 仍为 false，且宿主在删除前不执行任何用户代码。
+  defineProperty(g, "__cj_snapshot", {
+    value: snapshot,
+    writable: false,
+    enumerable: false,
+    configurable: true
+  });
+
+  return true;
+})()`;
+}
+
+/**
+ * 生成执行后状态快照函数（guest 源码片段）。
+ *
+ * 从 `buildSnapshotInstaller` 的模板中提取，只为控制函数行数；它按字节
+ * 插回原位置，依赖安装器 IIFE 中已捕获的 `g` / `gopd` / `skip` /
+ * `baselineSymbols` / `watchNames` 等局部变量，不能单独执行。
+ *
+ * @returns {string}
+ */
+function snapshotFunctionSource() {
+  return String.raw`  function snapshot() {
     var out = {
       added: {},
       addedSymbols: {},
@@ -110,24 +237,35 @@ ${timerTrackingSource()}
       name: null
     };
 
-    var names = keys(g);
+    var names = gopn(g);
     for (var index = 0; index < names.length; index++) {
       var name = names[index];
       if (skip[name]) continue;
       var descriptor = gopd(g, name);
       if (!descriptor) continue;
-      out.added[name] = "value" in descriptor ? descriptor.value : "[accessor]";
+      // defineProperty 而非赋值：保留 "__proto__" 等键为自有属性。
+      defineProperty(out.added, name, {
+        value: descriptorEntry(descriptor),
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
     }
 
     if (gops) {
       var symbols = gops(g);
+      var usedSymbolLabels = Object.create(null);
       for (var s = 0; s < symbols.length; s++) {
         var symbol = symbols[s];
+        if (isBaselineSymbol(symbol)) continue;
         var symbolDescriptor = gopd(g, symbol);
-        out.addedSymbols[string(symbol)] =
-          symbolDescriptor && "value" in symbolDescriptor
-            ? symbolDescriptor.value
-            : "[accessor]";
+        if (!symbolDescriptor) continue;
+        defineProperty(out.addedSymbols, symbolLabel(symbol, usedSymbolLabels), {
+          value: descriptorEntry(symbolDescriptor),
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
       }
     }
 
@@ -182,19 +320,7 @@ ${timerTrackingSource()}
 
     return out;
   }
-
-  // configurable 必须为 true：宿主在 bootstrap 后立即取走函数句柄并删除
-  // 该全局，用户代码执行时 globalThis 上不能存在 __cj_snapshot。
-  // writable/enumerable 仍为 false，且宿主在删除前不执行任何用户代码。
-  defineProperty(g, "__cj_snapshot", {
-    value: snapshot,
-    writable: false,
-    enumerable: false,
-    configurable: true
-  });
-
-  return true;
-})()`;
+`;
 }
 
 /**

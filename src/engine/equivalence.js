@@ -132,14 +132,19 @@ export async function verifyEquivalence(original, restored, options = {}) {
       exceptions:
         "name+message+code; primitives typed; non-Error objects partial",
       logs: "preview; truncation heuristic",
-      state: "added-globals/env-watch/storage/location/cookie/window.name",
+      state:
+        "added-globals(descriptors incl. non-enumerable)/env-watch/storage/location/cookie/window.name",
       snapshot: "bootstrap-captured-intrinsics",
       microtasks: "settled",
       timers:
         "bounded-virtual-drain(horizon+callback-budget): delay-0, delayed setTimeout, rAF and rIC settled within horizon; intervals and beyond-horizon/budget pending -> truncated",
       timeout: "host-wall-clock",
-      functions: "opaque",
-      accessors: "opaque",
+      functions:
+        "name+length at serialization boundaries; bodies, closures and identity opaque",
+      accessors:
+        "own-property descriptor presence and flags observed; getter/setter name+length for non-default descriptors; return values and call order/count opaque",
+      descriptors:
+        "own string keys (enumerable and non-enumerable) plus symbol-keyed own properties; default data properties keep the legacy shape; symbol identity is not cross-process provable",
       stack: false,
     },
     evidenceHash: hashJson({

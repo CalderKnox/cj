@@ -71,17 +71,16 @@ export async function createClosedRuntime(options = {}) {
 
   const baselineProbe = sandbox.evaluate("Object.keys(globalThis)");
 
-  const baselineNames =
-    baselineProbe.ok && Array.isArray(baselineProbe.value)
-      ? baselineProbe.value
-      : null;
+  // 快照安装器在 guest 侧自行计算全局名字基线（含非枚举内建），这里
+  // 只用 baselineProbe 判断引导环境是否仍可求值。
+  const canSnapshot = baselineProbe.ok;
 
   // 引导期安装状态快照，然后立刻取走函数句柄并从 globalThis 删除：
   // 用户代码执行期间不应看到任何 __cj_* 钩子，也不应能读到快照源码。
   let snapshotHandle = null;
 
-  if (baselineNames) {
-    const installer = sandbox.evaluate(buildSnapshotInstaller(baselineNames));
+  if (canSnapshot) {
+    const installer = sandbox.evaluate(buildSnapshotInstaller());
 
     if (installer && installer.ok) {
       snapshotHandle = sandbox.captureGlobal("__cj_snapshot");

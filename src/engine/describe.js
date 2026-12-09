@@ -8,8 +8,8 @@
  * - 完整结构深度（不静默截断；序列化层已按 maxResultDepth 标记
  *   truncated，指纹侧不能再制造一个更浅的静默截断点）。
  *
- * 宿主侧包含空洞的数组会保留 `[hole]`；但 guest 序列化当前会把空洞折叠为
- * `undefined`（见 `audit.limitations` 的 `array-holes-not-preserved`）。
+ * 宿主侧包含空洞的数组会保留 `[hole]`；guest 序列化把真实空洞编码为
+ * `hole` 节点，解码后仍是空洞，因此与显式 `undefined` 可区分。
  * guest 侧的循环引用会先被序列化器标记为 truncated，最终判定为
  * `inconclusive`，因此这里的 `[Circular]` 只对宿主侧值生效。
  *

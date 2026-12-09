@@ -8,8 +8,12 @@ import {
   HELPERS_SOURCE,
 } from "./prelude.js";
 
-/** 环境源码版本；任何影响 guest 可见语义的改动都应递增。 */
-export const ENVIRONMENT_VERSION = 3;
+/**
+ * 环境源码版本；任何影响观测语义的改动都应递增。
+ *
+ * 4：序列化器开始记录非默认属性描述符、symbol 键与非零函数 arity 日志。
+ */
+export const ENVIRONMENT_VERSION = 4;
 
 const LINE_SEPARATOR = String.fromCharCode(0x20_28);
 const PARAGRAPH_SEPARATOR = String.fromCharCode(0x20_29);

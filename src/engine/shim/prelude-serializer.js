@@ -1,0 +1,431 @@
+/**
+ * guest 安全序列化器源码片段。
+ *
+ * 从 prelude 中拆分出来只为控制单文件行数；它按字节拼接回
+ * `HELPERS_SOURCE` 的原位置，因此生成的 guest 源码、environmentHash
+ * 与观测语义完全不变。片段依赖 prelude IIFE 中已捕获的内建与局部变量
+ * （日志、safeName/safeLength、state 等），不能单独执行。
+ */
+export const SERIALIZER_SOURCE = String.raw`
+  /* ── 日志与安全序列化 ────────────────────────────────────────── */
+
+  var logs = [];
+  var droppedLogs = 0;
+
+  function safeName(fn) {
+    try {
+      return typeof fn.name === "string" ? fn.name : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function safeLength(value) {
+    try {
+      var length = value.length;
+      return numberIsFinite(length) ? Math.floor(length) : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  function safeTag(value) {
+    try {
+      return objectToString.call(value);
+    } catch (error) {
+      return "[object Unknown]";
+    }
+  }
+
+  function numberNode(value) {
+    if (value !== value) return { type: "number", value: "NaN" };
+    if (value === Infinity) return { type: "number", value: "Infinity" };
+    if (value === -Infinity) return { type: "number", value: "-Infinity" };
+    if (value === 0 && 1 / value === -Infinity) return { type: "number", value: "-0" };
+    return { type: "number", value: value };
+  }
+
+  function scrubStack(stack) {
+    if (!cfg.policy.scrubStack) return stack;
+    var forbidden = /(?:__cj_|cj-engine|node:|quickjs|\/Users\/|\/home\/|internal\/)/;
+    return String(stack)
+      .split("\n")
+      .filter(function (line) {
+        return !forbidden.test(line);
+      })
+      .join("\n");
+  }
+
+  function errorNode(error) {
+    var node = {
+      type: "error",
+      name: safeName(error) || "Error",
+      message: ""
+    };
+    try {
+      node.name = String(error.name || node.name);
+    } catch (ignored) {
+      void ignored;
+    }
+    try {
+      node.message = String(error.message || "");
+    } catch (ignored) {
+      void ignored;
+    }
+    if (cfg.policy.captureStack) {
+      try {
+        if (typeof error.stack === "string") node.stack = scrubStack(error.stack);
+      } catch (ignored) {
+        void ignored;
+      }
+    }
+    return node;
+  }
+
+  function serialize(value) {
+    var state = { truncated: false, seen: [], symbols: [], symbolLabels: [] };
+    var node = walk(value, 0, state);
+    return { node: node, truncated: state.truncated };
+  }
+
+  function walk(value, depth, state) {
+    var type = typeof value;
+    try {
+      if (value === null) return { type: "null" };
+      if (type === "undefined") return { type: "undefined" };
+      if (type === "boolean") return { type: "boolean", value: value };
+      if (type === "number") return numberNode(value);
+      if (type === "bigint") return { type: "bigint", value: String(value) };
+      if (type === "symbol") {
+        return { type: "symbol", description: symbolDescription(value) };
+      }
+      if (type === "string") {
+        if (value.length > limits.maxStringLength) {
+          state.truncated = true;
+          return { type: "string", value: value.slice(0, limits.maxStringLength), truncated: true };
+        }
+        return { type: "string", value: value };
+      }
+      if (type === "function") return { type: "function", name: safeName(value), length: safeLength(value) };
+    } catch (error) {
+      return { type: "opaque", tag: "Throwing" };
+    }
+
+    if (depth >= limits.maxResultDepth) {
+      state.truncated = true;
+      return { type: "truncated", reason: "depth" };
+    }
+    for (var s = 0; s < state.seen.length; s++) {
+      if (state.seen[s] === value) {
+        state.truncated = true;
+        return { type: "truncated", reason: "cycle" };
+      }
+    }
+    state.seen.push(value);
+
+    try {
+      var tagName = safeTag(value);
+      if (tagName === "[object Date]") {
+        return { type: "date", value: Number(value.getTime()) };
+      }
+      if (tagName === "[object RegExp]") {
+        return { type: "regexp", source: String(value.source), flags: String(value.flags) };
+      }
+      if (tagName === "[object Error]") return errorNode(value);
+      if (arrayIsArray(value)) return arrayNode(value, depth, state);
+      if (tagName === "[object Map]") return mapNode(value, depth, state);
+      if (tagName === "[object Set]") return setNode(value, depth, state);
+      if (isTypedArray(value)) return typedNode(value, depth, state);
+      return objectNode(value, depth, state);
+    } finally {
+      state.seen.pop();
+    }
+  }
+
+  function isTypedArray(value) {
+    if (typeof ArrayBuffer === "undefined" || typeof ArrayBuffer.isView !== "function") return false;
+    if (!ArrayBuffer.isView(value)) return false;
+    return safeTag(value) !== "[object DataView]";
+  }
+
+  function arrayNode(value, depth, state) {
+    var length = safeLength(value);
+    var limit = Math.min(length, limits.maxResultEntries);
+    var items = [];
+    for (var i = 0; i < limit; i++) {
+      // 'i in value' 区分真实空洞与显式 undefined：两者在 in、
+      // Object.keys、forEach、spread 与解构上语义不同，不能折叠。
+      // 空洞只输出稳定标记，不读取 value[i]，避免触发 getter / Proxy。
+      var present = true;
+      try {
+        present = i in value;
+      } catch (error) {
+        present = true;
+      }
+      if (!present) {
+        items.push({ type: "hole" });
+        continue;
+      }
+      var item;
+      try {
+        item = walk(value[i], depth + 1, state);
+      } catch (error) {
+        item = { type: "opaque", tag: "Throwing" };
+      }
+      items.push(item);
+    }
+    if (length > limit) state.truncated = true;
+    return { type: "array", items: items, truncated: length > limit };
+  }
+
+  // 自有属性：默认数据属性（enumerable/writable/configurable 全为 true）
+  // 保持原有序列化形状；只有非默认描述符才额外记录属性标志，避免改变
+  // 普通对象（全默认属性）的既有指纹。非枚举属性也进入序列化，否则
+  // defineProperty 产生的状态在指纹中完全不可见。
+  function propertyNode(value, key, depth, state) {
+    var descriptor;
+    try {
+      descriptor = getOwnPropertyDescriptor(value, key);
+    } catch (error) {
+      return { type: "opaque", tag: "Throwing" };
+    }
+    if (!descriptor) return { type: "undefined" };
+
+    if ("value" in descriptor) {
+      var node;
+      try {
+        node = walk(descriptor.value, depth + 1, state);
+      } catch (error) {
+        node = { type: "opaque", tag: "Throwing" };
+      }
+      if (
+        descriptor.enumerable === true &&
+        descriptor.writable === true &&
+        descriptor.configurable === true
+      ) {
+        return node;
+      }
+      return {
+        type: "property",
+        value: node,
+        enumerable: descriptor.enumerable === true,
+        writable: descriptor.writable === true,
+        configurable: descriptor.configurable === true
+      };
+    }
+
+    // 对象字面量 accessor 默认 enumerable/configurable 为 true，保持
+    // 既有形状（只记录 get/set）；只有 defineProperty 式非默认描述符
+    // 才记录标志与 accessor 函数的 name/length。
+    if (descriptor.enumerable === true && descriptor.configurable === true) {
+      return {
+        type: "accessor",
+        get: typeof descriptor.get === "function",
+        set: typeof descriptor.set === "function"
+      };
+    }
+    var accessor = {
+      type: "accessor",
+      get: typeof descriptor.get === "function",
+      set: typeof descriptor.set === "function",
+      enumerable: descriptor.enumerable === true,
+      configurable: descriptor.configurable === true
+    };
+    if (typeof descriptor.get === "function") {
+      accessor.getterName = safeName(descriptor.get);
+      accessor.getterLength = safeLength(descriptor.get);
+    }
+    if (typeof descriptor.set === "function") {
+      accessor.setterName = safeName(descriptor.set);
+      accessor.setterLength = safeLength(descriptor.set);
+    }
+    return accessor;
+  }
+
+  function objectNode(value, depth, state) {
+    var keys;
+    try {
+      // getOwnPropertyNames（而非 Object.keys）保留非枚举自有属性：class
+      // 方法、defineProperty 缺省 enumerable:false、bundler 的 __esModule
+      // 都依赖可枚举性，不能继续静默丢弃。
+      keys = getOwnPropertyNames(value);
+    } catch (error) {
+      return { type: "opaque", tag: "Unreadable" };
+    }
+    var limit = Math.min(keys.length, limits.maxResultEntries);
+    var entries = [];
+    for (var i = 0; i < limit; i++) {
+      entries.push([keys[i], propertyNode(value, keys[i], depth, state)]);
+    }
+    var truncated = keys.length > limit;
+
+    // symbol 键在可枚举字符串键之后枚举（与 Reflect.ownKeys 的普通对象
+    // 顺序一致）。用第三位标记 "symbol"，宿主侧据此与同名字符串键区分。
+    // 身份仅在同次序列化内可区分；跨进程 symbol 身份仍不可证。
+    if (getOwnPropertySymbols) {
+      var symbols;
+      try {
+        symbols = getOwnPropertySymbols(value);
+      } catch (error) {
+        symbols = null;
+      }
+      if (symbols) {
+        for (var s = 0; s < symbols.length; s++) {
+          if (entries.length >= limits.maxResultEntries) {
+            truncated = true;
+            break;
+          }
+          entries.push([
+            symbolLabel(symbols[s], state),
+            propertyNode(value, symbols[s], depth, state),
+            "symbol"
+          ]);
+        }
+      }
+    }
+
+    if (truncated) state.truncated = true;
+    return { type: "object", entries: entries, truncated: truncated, tag: safeTag(value) };
+  }
+
+  function mapNode(value, depth, state) {
+    var entries = [];
+    var truncated = false;
+    try {
+      value.forEach(function (entryValue, entryKey) {
+        if (entries.length >= limits.maxResultEntries) {
+          truncated = true;
+          return;
+        }
+        entries.push([walk(entryKey, depth + 1, state), walk(entryValue, depth + 1, state)]);
+      });
+    } catch (error) {
+      return { type: "opaque", tag: "Unreadable" };
+    }
+    if (truncated) state.truncated = true;
+    return { type: "map", entries: entries, truncated: truncated };
+  }
+
+  function setNode(value, depth, state) {
+    var items = [];
+    var truncated = false;
+    try {
+      value.forEach(function (entryValue) {
+        if (items.length >= limits.maxResultEntries) {
+          truncated = true;
+          return;
+        }
+        items.push(walk(entryValue, depth + 1, state));
+      });
+    } catch (error) {
+      return { type: "opaque", tag: "Unreadable" };
+    }
+    if (truncated) state.truncated = true;
+    return { type: "set", items: items, truncated: truncated };
+  }
+
+  function typedNode(value, depth, state) {
+    var length = safeLength(value);
+    var limit = Math.min(length, limits.maxResultEntries);
+    var items = [];
+    for (var i = 0; i < limit; i++) items.push(Number(value[i]));
+    if (length > limit) state.truncated = true;
+    var constructorName = "Uint8Array";
+    try {
+      constructorName = (value.constructor && value.constructor.name) || constructorName;
+    } catch (ignored) {
+      void ignored;
+    }
+    return { type: "typed", ctor: constructorName, items: items, truncated: length > limit };
+  }
+
+  function preview(value, depth, seen) {
+    var type = typeof value;
+    if (value === null) return "null";
+    if (type === "undefined") return "undefined";
+    if (type === "string") return value.length > 200 ? value.slice(0, 200) + "…" : value;
+    if (type === "number") return Object.is(value, -0) ? "-0" : String(value);
+    if (type === "bigint") return String(value) + "n";
+    if (type === "boolean") return value ? "true" : "false";
+    if (type === "symbol") return "Symbol(" + (value.description || "") + ")";
+    if (type === "function") {
+      // 只对非零 arity 追加 length：零参函数的既有日志指纹保持不变，
+      // 同时让 console.log(function (a) {}) 与 function (a, b) {} 可区分。
+      var previewLength = safeLength(value);
+      return "[Function " + safeName(value) + (previewLength ? "/" + previewLength : "") + "]";
+    }
+    if (depth > 2) return "[" + safeTag(value).slice(8, -1) + "]";
+    for (var s = 0; s < seen.length; s++) if (seen[s] === value) return "[Circular]";
+    seen.push(value);
+    var output;
+    try {
+      if (value instanceof Date) {
+        output = Number.isNaN(value.getTime()) ? "Date(Invalid)" : "Date(" + value.toISOString() + ")";
+      } else if (value instanceof RegExp) {
+        output = "RegExp(" + value.source + "/" + value.flags + ")";
+      } else if (value instanceof Error) {
+        output = "Error(" + value.name + ": " + value.message + ")";
+      } else if (value instanceof Map) {
+        var mapItems = [];
+        var mapCount = 0;
+        value.forEach(function (item, key) {
+          if (mapCount >= 10) return;
+          mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
+          mapCount++;
+        });
+        output = "Map{" + mapItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
+      } else if (value instanceof Set) {
+        var setItems = [];
+        var setCount = 0;
+        value.forEach(function (item) {
+          if (setCount >= 10) return;
+          setItems.push(preview(item, depth + 1, seen));
+          setCount++;
+        });
+        output = "Set{" + setItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
+      } else if (arrayIsArray(value)) {
+        var items = [];
+        for (var i = 0; i < Math.min(value.length, 10); i++) items.push(preview(value[i], depth + 1, seen));
+        output = "[" + items.join(", ") + (value.length > 10 ? ", …" : "") + "]";
+      } else {
+        var keys = objectKeys(value);
+        var entries = [];
+        for (var k = 0; k < Math.min(keys.length, 10); k++) {
+          var descriptor = getOwnPropertyDescriptor(value, keys[k]);
+          if (descriptor && "value" in descriptor) {
+            entries.push(keys[k] + ": " + preview(descriptor.value, depth + 1, seen));
+          }
+        }
+        output = "{" + entries.join(", ") + (keys.length > 10 ? ", …" : "") + "}";
+      }
+    } catch (error) {
+      output = "[" + safeTag(value).slice(8, -1) + "]";
+    }
+    seen.pop();
+    return output;
+  }
+
+  function formatArgs(args) {
+    var parts = [];
+    for (var i = 0; i < args.length; i++) parts.push(preview(args[i], 0, []));
+    return parts.join(" ");
+  }
+
+  function log(level, args) {
+    if (logs.length >= limits.maxLogEntries) {
+      droppedLogs++;
+      return;
+    }
+    logs.push({ level: level, text: formatArgs(args) });
+  }
+
+  function drainLogs() {
+    // 用引导期捕获的原始 slice：guest 改写 Array.prototype.slice 不能
+    // 让日志在结算时被静默清空。
+    var entries = arraySlice.call(logs);
+    logs.length = 0;
+    var dropped = droppedLogs;
+    droppedLogs = 0;
+    return { entries: entries, dropped: dropped };
+  }
+`;

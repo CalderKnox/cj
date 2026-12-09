@@ -16,8 +16,10 @@
  * `mulberry32` 源码，保证宿主与 guest 的 PRNG 字节级一致。
  */
 import { DATE_SHIM_SOURCE } from "./prelude-date.js";
+import { SERIALIZER_SOURCE } from "./prelude-serializer.js";
 
-export const HELPERS_SOURCE = String.raw`
+export const HELPERS_SOURCE =
+  String.raw`
 var __cj_helpers = (function () {
   "use strict";
   var g = globalThis;
@@ -28,10 +30,96 @@ var __cj_helpers = (function () {
   var objectKeys = Object.keys;
   var getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   var getOwnPropertyNames = Object.getOwnPropertyNames;
+  var getOwnPropertySymbols = Object.getOwnPropertySymbols;
+  var symbolKeyFor =
+    typeof Symbol === "function" && typeof Symbol.keyFor === "function"
+      ? Symbol.keyFor
+      : null;
   var defineProperty = Object.defineProperty;
   var arrayIsArray = Array.isArray;
   var arraySlice = Array.prototype.slice;
   var numberIsFinite = Number.isFinite;
+
+  // 捕获 symbol 描述 getter 与 well-known symbol 身份：序列化发生在用户
+  // 代码之后，直接读 symbol.description / Symbol.iterator 可能已被
+  // 猴补丁替换。这里只用于生成稳定标签，不改变 symbol 身份本身。
+  var symbolDescriptionGetter = null;
+  try {
+    var symbolDescriptionDescriptor = getOwnPropertyDescriptor(
+      Symbol.prototype,
+      "description"
+    );
+    if (symbolDescriptionDescriptor && typeof symbolDescriptionDescriptor.get === "function") {
+      symbolDescriptionGetter = symbolDescriptionDescriptor.get;
+    }
+  } catch (ignoredSymbolDescriptor) {
+    void ignoredSymbolDescriptor;
+  }
+
+  var wellKnownSymbols = (function () {
+    var result = [];
+    if (typeof Symbol !== "function") return result;
+    try {
+      var names = getOwnPropertyNames(Symbol);
+      for (var i = 0; i < names.length; i++) {
+        var value = Symbol[names[i]];
+        if (typeof value === "symbol") result.push([value, "Symbol." + names[i]]);
+      }
+    } catch (ignoredSymbols) {
+      void ignoredSymbols;
+    }
+    return result;
+  })();
+
+  function symbolDescription(symbol) {
+    try {
+      var description = symbolDescriptionGetter
+        ? symbolDescriptionGetter.call(symbol)
+        : symbol.description;
+      return typeof description === "string" ? description : "";
+    } catch (ignoredDescription) {
+      return "";
+    }
+  }
+
+  // 生成符号键的稳定标签。注册符号使用 Symbol.for(key)；well-known
+  // symbol 使用 Symbol.iterator 等名字；其余按 Symbol(description)
+  // 并在同次序列化内用序号区分同描述符的不同 symbol（身份仍不跨进程
+  // 可证，见 docs/observation-gaps.md）。
+  function symbolLabel(symbol, state) {
+    try {
+      var key = symbolKeyFor ? symbolKeyFor(symbol) : null;
+      if (typeof key === "string") return "Symbol.for(" + key + ")";
+    } catch (ignoredKey) {
+      void ignoredKey;
+    }
+    for (var w = 0; w < wellKnownSymbols.length; w++) {
+      if (wellKnownSymbols[w][0] === symbol) return wellKnownSymbols[w][1];
+    }
+    for (var s = 0; s < state.symbols.length; s++) {
+      if (state.symbols[s] === symbol) return state.symbolLabels[s];
+    }
+    var base = "Symbol(" + symbolDescription(symbol) + ")";
+    var label = base;
+    var ordinal = 1;
+    var taken;
+    do {
+      taken = false;
+      for (var l = 0; l < state.symbolLabels.length; l++) {
+        if (state.symbolLabels[l] === label) {
+          taken = true;
+          break;
+        }
+      }
+      if (taken) {
+        ordinal++;
+        label = base + "#" + ordinal;
+      }
+    } while (taken);
+    state.symbols.push(symbol);
+    state.symbolLabels.push(label);
+    return label;
+  }
 
   /* ── native 伪装 ─────────────────────────────────────────────── */
 
@@ -786,331 +874,9 @@ ${DATE_SHIM_SOURCE}
       define(g, "TextDecoder", TextDecoder, { writable: true, enumerable: false, configurable: true });
     }
   }
-
-  /* ── 日志与安全序列化 ────────────────────────────────────────── */
-
-  var logs = [];
-  var droppedLogs = 0;
-
-  function safeName(fn) {
-    try {
-      return typeof fn.name === "string" ? fn.name : "";
-    } catch (error) {
-      return "";
-    }
-  }
-
-  function safeLength(value) {
-    try {
-      var length = value.length;
-      return numberIsFinite(length) ? Math.floor(length) : 0;
-    } catch (error) {
-      return 0;
-    }
-  }
-
-  function safeTag(value) {
-    try {
-      return objectToString.call(value);
-    } catch (error) {
-      return "[object Unknown]";
-    }
-  }
-
-  function numberNode(value) {
-    if (value !== value) return { type: "number", value: "NaN" };
-    if (value === Infinity) return { type: "number", value: "Infinity" };
-    if (value === -Infinity) return { type: "number", value: "-Infinity" };
-    if (value === 0 && 1 / value === -Infinity) return { type: "number", value: "-0" };
-    return { type: "number", value: value };
-  }
-
-  function scrubStack(stack) {
-    if (!cfg.policy.scrubStack) return stack;
-    var forbidden = /(?:__cj_|cj-engine|node:|quickjs|\/Users\/|\/home\/|internal\/)/;
-    return String(stack)
-      .split("\n")
-      .filter(function (line) {
-        return !forbidden.test(line);
-      })
-      .join("\n");
-  }
-
-  function errorNode(error) {
-    var node = {
-      type: "error",
-      name: safeName(error) || "Error",
-      message: ""
-    };
-    try {
-      node.name = String(error.name || node.name);
-    } catch (ignored) {
-      void ignored;
-    }
-    try {
-      node.message = String(error.message || "");
-    } catch (ignored) {
-      void ignored;
-    }
-    if (cfg.policy.captureStack) {
-      try {
-        if (typeof error.stack === "string") node.stack = scrubStack(error.stack);
-      } catch (ignored) {
-        void ignored;
-      }
-    }
-    return node;
-  }
-
-  function serialize(value) {
-    var state = { truncated: false, seen: [] };
-    var node = walk(value, 0, state);
-    return { node: node, truncated: state.truncated };
-  }
-
-  function walk(value, depth, state) {
-    var type = typeof value;
-    try {
-      if (value === null) return { type: "null" };
-      if (type === "undefined") return { type: "undefined" };
-      if (type === "boolean") return { type: "boolean", value: value };
-      if (type === "number") return numberNode(value);
-      if (type === "bigint") return { type: "bigint", value: String(value) };
-      if (type === "symbol") {
-        return { type: "symbol", description: typeof value.description === "string" ? value.description : "" };
-      }
-      if (type === "string") {
-        if (value.length > limits.maxStringLength) {
-          state.truncated = true;
-          return { type: "string", value: value.slice(0, limits.maxStringLength), truncated: true };
-        }
-        return { type: "string", value: value };
-      }
-      if (type === "function") return { type: "function", name: safeName(value), length: safeLength(value) };
-    } catch (error) {
-      return { type: "opaque", tag: "Throwing" };
-    }
-
-    if (depth >= limits.maxResultDepth) {
-      state.truncated = true;
-      return { type: "truncated", reason: "depth" };
-    }
-    for (var s = 0; s < state.seen.length; s++) {
-      if (state.seen[s] === value) {
-        state.truncated = true;
-        return { type: "truncated", reason: "cycle" };
-      }
-    }
-    state.seen.push(value);
-
-    try {
-      var tagName = safeTag(value);
-      if (tagName === "[object Date]") {
-        return { type: "date", value: Number(value.getTime()) };
-      }
-      if (tagName === "[object RegExp]") {
-        return { type: "regexp", source: String(value.source), flags: String(value.flags) };
-      }
-      if (tagName === "[object Error]") return errorNode(value);
-      if (arrayIsArray(value)) return arrayNode(value, depth, state);
-      if (tagName === "[object Map]") return mapNode(value, depth, state);
-      if (tagName === "[object Set]") return setNode(value, depth, state);
-      if (isTypedArray(value)) return typedNode(value, depth, state);
-      return objectNode(value, depth, state);
-    } finally {
-      state.seen.pop();
-    }
-  }
-
-  function isTypedArray(value) {
-    if (typeof ArrayBuffer === "undefined" || typeof ArrayBuffer.isView !== "function") return false;
-    if (!ArrayBuffer.isView(value)) return false;
-    return safeTag(value) !== "[object DataView]";
-  }
-
-  function arrayNode(value, depth, state) {
-    var length = safeLength(value);
-    var limit = Math.min(length, limits.maxResultEntries);
-    var items = [];
-    for (var i = 0; i < limit; i++) {
-      var item;
-      try {
-        item = walk(value[i], depth + 1, state);
-      } catch (error) {
-        item = { type: "opaque", tag: "Throwing" };
-      }
-      items.push(item);
-    }
-    if (length > limit) state.truncated = true;
-    return { type: "array", items: items, truncated: length > limit };
-  }
-
-  function objectNode(value, depth, state) {
-    var keys;
-    try {
-      keys = objectKeys(value);
-    } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
-    }
-    var limit = Math.min(keys.length, limits.maxResultEntries);
-    var entries = [];
-    for (var i = 0; i < limit; i++) {
-      var key = keys[i];
-      var node;
-      try {
-        var descriptor = getOwnPropertyDescriptor(value, key);
-        if (descriptor && "value" in descriptor) {
-          node = walk(descriptor.value, depth + 1, state);
-        } else if (descriptor) {
-          node = { type: "accessor", get: typeof descriptor.get === "function", set: typeof descriptor.set === "function" };
-        } else {
-          node = { type: "undefined" };
-        }
-      } catch (error) {
-        node = { type: "opaque", tag: "Throwing" };
-      }
-      entries.push([key, node]);
-    }
-    if (keys.length > limit) state.truncated = true;
-    return { type: "object", entries: entries, truncated: keys.length > limit, tag: safeTag(value) };
-  }
-
-  function mapNode(value, depth, state) {
-    var entries = [];
-    var truncated = false;
-    try {
-      value.forEach(function (entryValue, entryKey) {
-        if (entries.length >= limits.maxResultEntries) {
-          truncated = true;
-          return;
-        }
-        entries.push([walk(entryKey, depth + 1, state), walk(entryValue, depth + 1, state)]);
-      });
-    } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
-    }
-    if (truncated) state.truncated = true;
-    return { type: "map", entries: entries, truncated: truncated };
-  }
-
-  function setNode(value, depth, state) {
-    var items = [];
-    var truncated = false;
-    try {
-      value.forEach(function (entryValue) {
-        if (items.length >= limits.maxResultEntries) {
-          truncated = true;
-          return;
-        }
-        items.push(walk(entryValue, depth + 1, state));
-      });
-    } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
-    }
-    if (truncated) state.truncated = true;
-    return { type: "set", items: items, truncated: truncated };
-  }
-
-  function typedNode(value, depth, state) {
-    var length = safeLength(value);
-    var limit = Math.min(length, limits.maxResultEntries);
-    var items = [];
-    for (var i = 0; i < limit; i++) items.push(Number(value[i]));
-    if (length > limit) state.truncated = true;
-    var constructorName = "Uint8Array";
-    try {
-      constructorName = (value.constructor && value.constructor.name) || constructorName;
-    } catch (ignored) {
-      void ignored;
-    }
-    return { type: "typed", ctor: constructorName, items: items, truncated: length > limit };
-  }
-
-  function preview(value, depth, seen) {
-    var type = typeof value;
-    if (value === null) return "null";
-    if (type === "undefined") return "undefined";
-    if (type === "string") return value.length > 200 ? value.slice(0, 200) + "…" : value;
-    if (type === "number") return Object.is(value, -0) ? "-0" : String(value);
-    if (type === "bigint") return String(value) + "n";
-    if (type === "boolean") return value ? "true" : "false";
-    if (type === "symbol") return "Symbol(" + (value.description || "") + ")";
-    if (type === "function") return "[Function " + safeName(value) + "]";
-    if (depth > 2) return "[" + safeTag(value).slice(8, -1) + "]";
-    for (var s = 0; s < seen.length; s++) if (seen[s] === value) return "[Circular]";
-    seen.push(value);
-    var output;
-    try {
-      if (value instanceof Date) {
-        output = Number.isNaN(value.getTime()) ? "Date(Invalid)" : "Date(" + value.toISOString() + ")";
-      } else if (value instanceof RegExp) {
-        output = "RegExp(" + value.source + "/" + value.flags + ")";
-      } else if (value instanceof Error) {
-        output = "Error(" + value.name + ": " + value.message + ")";
-      } else if (value instanceof Map) {
-        var mapItems = [];
-        var mapCount = 0;
-        value.forEach(function (item, key) {
-          if (mapCount >= 10) return;
-          mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
-          mapCount++;
-        });
-        output = "Map{" + mapItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
-      } else if (value instanceof Set) {
-        var setItems = [];
-        var setCount = 0;
-        value.forEach(function (item) {
-          if (setCount >= 10) return;
-          setItems.push(preview(item, depth + 1, seen));
-          setCount++;
-        });
-        output = "Set{" + setItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
-      } else if (arrayIsArray(value)) {
-        var items = [];
-        for (var i = 0; i < Math.min(value.length, 10); i++) items.push(preview(value[i], depth + 1, seen));
-        output = "[" + items.join(", ") + (value.length > 10 ? ", …" : "") + "]";
-      } else {
-        var keys = objectKeys(value);
-        var entries = [];
-        for (var k = 0; k < Math.min(keys.length, 10); k++) {
-          var descriptor = getOwnPropertyDescriptor(value, keys[k]);
-          if (descriptor && "value" in descriptor) {
-            entries.push(keys[k] + ": " + preview(descriptor.value, depth + 1, seen));
-          }
-        }
-        output = "{" + entries.join(", ") + (keys.length > 10 ? ", …" : "") + "}";
-      }
-    } catch (error) {
-      output = "[" + safeTag(value).slice(8, -1) + "]";
-    }
-    seen.pop();
-    return output;
-  }
-
-  function formatArgs(args) {
-    var parts = [];
-    for (var i = 0; i < args.length; i++) parts.push(preview(args[i], 0, []));
-    return parts.join(" ");
-  }
-
-  function log(level, args) {
-    if (logs.length >= limits.maxLogEntries) {
-      droppedLogs++;
-      return;
-    }
-    logs.push({ level: level, text: formatArgs(args) });
-  }
-
-  function drainLogs() {
-    // 用引导期捕获的原始 slice：guest 改写 Array.prototype.slice 不能
-    // 让日志在结算时被静默清空。
-    var entries = arraySlice.call(logs);
-    logs.length = 0;
-    var dropped = droppedLogs;
-    droppedLogs = 0;
-    return { entries: entries, dropped: dropped };
-  }
-
+` +
+  SERIALIZER_SOURCE +
+  String.raw`
   /* ── 导出给 installer 与宿主的接口 ───────────────────────────── */
 
   var encodeBase64 = btoa;
