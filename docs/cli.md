@@ -97,6 +97,17 @@ CLI 有五个模式，**最多选择一个**：
 | --- | --- |
 | `--runtime-trace` | restore / clean：在封闭运行时执行插桩副本，记录 `audit.runtimeTrace` |
 | `--fuzz` | restore / clean：执行 concolic 模糊测试，记录 `audit.fuzz` |
+| `--decisions` | rebuild / restore / clean：在 `audit.adjudication` 中输出每条裁决记录；默认只输出 summary |
+
+`--decisions` 属于证据类别，只改变审计证据的**序列化粒度**，不改变 `status` / `rejection` / 输出代码：
+
+- 默认（不传）：`audit.adjudication` 只含 `schemaVersion` / `summary` / `hash`；
+- `--decisions`：映射为库选项 `adjudication: "full"`，额外输出按 `anchorId` 字典序
+  排序的 `decisions` 数组；`summary` 与 `hash` 与默认模式相同；
+- 库选项还支持 `adjudication: "off"`（rebuild 完全不输出该键）与 `"summary"`； CLI 只暴露默认 summary 与 `--decisions` 两种。
+- 裁决记录写入 `--audit <file>` 指定的 JSON；未给 `--audit` 时审计不会输出，
+  因此看不到 `decisions`。
+- 单条 `reject` 是该 anchor 的**局部拒绝**，不代表整个候选失败；全局结论仍看 `status` / `rejection`。字段与 `check` / `code` 约定见 [还原规格 R4.1](restore-spec.md#r41-精细化裁决日志auditadjudication)。
 
 ### 验证驱动缩减
 
@@ -136,6 +147,7 @@ CLI 有五个模式，**最多选择一个**：
 | `--timer-horizon`, `--replays` |  |  | ✓ | ✓ |  |  |
 | `--audit`, `--no-strict` |  | ✓ | ✓ | ✓ |  |  |
 | `--runtime-trace`, `--fuzz` |  |  | ✓ | ✓ |  |  |
+| `--decisions` |  | ✓ | ✓ | ✓ |  |  |
 | `--reduce` |  |  | ✓ | ✓ |  |  |
 | `--reduce-candidates`, `--reduce-rounds` |  |  | ✓ | ✓ |  | 需要 `--reduce` |
 | `--decode-strings` | ✓ |  |  |  |  |  |
@@ -186,6 +198,10 @@ node src/cli.js target.js --analyze --insight --trace runtime-trace.json
 # 真实动态证据
 node src/cli.js target.js --restore --runtime-trace --fuzz \
   --audit restore.audit.json
+
+# 输出每条精细化裁决（写入 audit.adjudication.decisions）
+node src/cli.js target.js --rebuild --decisions --audit rebuild.audit.json
+node src/cli.js target.js --clean --reduce --decisions --audit clean.audit.json
 ```
 
 ## 5. `--dynamic` 观察文件

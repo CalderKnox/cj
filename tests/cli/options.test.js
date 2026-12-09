@@ -103,6 +103,9 @@ describe("mode applicability", () => {
     expect(() => parseArgs(["in.js", "--sandbox", "--fuzz"])).toThrow(
       /require --restore or --clean/
     );
+    expect(() => parseArgs(["in.js", "--sandbox", "--decisions"])).toThrow(
+      /--decisions only applies to --rebuild, --restore, --clean/
+    );
   });
 
   it("keeps mode-specific error messages", () => {
@@ -117,6 +120,9 @@ describe("mode applicability", () => {
     );
     expect(() => parseArgs(["in.js", "--analyze", "--fuzz"])).toThrow(
       /require --restore or --clean/
+    );
+    expect(() => parseArgs(["in.js", "--analyze", "--decisions"])).toThrow(
+      /--analyze cannot be combined with --decisions/
     );
   });
 });
@@ -181,6 +187,11 @@ describe("normalized value parsing", () => {
     expect(parsed.format.compact).toBe(true);
   });
 
+  it("records --decisions in evidence", () => {
+    expect(parseArgs(["in.js", "--decisions"]).evidence.decisions).toBe(true);
+    expect(parseArgs(["in.js"]).evidence.decisions).toBe(false);
+  });
+
   it("allows --version without an input file", () => {
     expect(parseArgs(["--version"]).meta.version).toBe(true);
     expect(() => parseArgs([])).toThrow("Missing input file");
@@ -242,6 +253,9 @@ describe("every option is accepted in an allowed mode", () => {
     ["in.js", "--no-strict"],
     ["in.js", "--runtime-trace"],
     ["in.js", "--fuzz"],
+    ["in.js", "--decisions"],
+    ["in.js", "--rebuild", "--decisions"],
+    ["in.js", "--restore", "--decisions"],
     ["in.js", "--reduce"],
     ["in.js", "--reduce", "--reduce-candidates", "5"],
     ["in.js", "--reduce", "--reduce-rounds", "2"],

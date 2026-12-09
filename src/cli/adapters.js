@@ -64,6 +64,15 @@ function verifiedLimits(options) {
 }
 
 /**
+ * `--decisions` 只改变审计证据的粒度：默认 `summary`，显式请求时输出
+ * 每条裁决记录（`full`）。未传该选项时不注入 `adjudication`，保持各库
+ * 入口自己的默认值。
+ */
+function adjudicationOptions(options) {
+  return options.evidence.decisions ? { adjudication: "full" } : {};
+}
+
+/**
  * 快速去混淆入口的扁平选项。
  *
  * @param {object} options 归一化 CLI 模型
@@ -95,6 +104,7 @@ export function toRebuildOptions(options) {
     filename: options.input,
     compact: options.format.compact,
     strict: options.verification.strict ?? true,
+    ...adjudicationOptions(options),
   };
 }
 
@@ -138,6 +148,7 @@ export function toCleanOptions(options) {
     ...reductionOptions(options),
     runtimeTrace: options.evidence.runtimeTrace,
     fuzz: options.evidence.fuzz,
+    ...adjudicationOptions(options),
   };
 }
 

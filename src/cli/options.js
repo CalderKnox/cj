@@ -315,6 +315,16 @@ export const OPTION_SPECS = Object.freeze([
     description:
       "Restore/clean only: execute the concolic fuzz campaign in the closed runtime and record crashes / coverage in audit.fuzz",
   },
+  {
+    id: "decisions",
+    flags: ["--decisions"],
+    category: "evidence",
+    type: "boolean",
+    target: ["evidence", "decisions"],
+    modes: ["rebuild", "restore", "clean"],
+    description:
+      "Rebuild/restore/clean only: emit every adjudication decision in audit.adjudication; the default emits only the summary",
+  },
 
   // Verified reduction
   {
@@ -428,7 +438,7 @@ function createDefaultState() {
       replays: undefined,
       auditPath: null,
     },
-    evidence: { runtimeTrace: false, fuzz: false },
+    evidence: { runtimeTrace: false, fuzz: false, decisions: false },
     reduction: {
       enabled: false,
       maxCandidates: undefined,
