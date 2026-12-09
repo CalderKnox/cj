@@ -161,7 +161,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 
 | Cut | 状态 | 说明 |
 | --- | --- | --- |
-| V2-0 | 部分完成 | 冻结往返语料已落地（`tests/analysis/ir-corpus.test.js`，6 个文件逐字节一致）；`analyzeProgram` 成本 lane 未做 |
+| V2-0 | 已完成（单元级） | 冻结往返语料（`ir-corpus.test.js`，6 个文件逐字节一致）；`ir-cost.test.js` 对 `analyzeProgram` 做 3 次冷启动预算测试（5s 上限）。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V |
 | V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`tests/analysis/ir-v2.test.js` 23 个用例 |
 | V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.js` 35 个用例 |
 | V2-3 | 已完成（2026-12-09） | `ir-cfg.js` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.js` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.js` 9 个用例覆盖 B14–B18、预算耗尽，以及“IR 可达 ⇒ cfg.js 可达”的差分（条件分析比 cfg.js 更精确，`if (false)` 的死分支被剪枝） |
