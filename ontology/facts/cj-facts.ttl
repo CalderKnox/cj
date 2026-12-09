@@ -70,11 +70,25 @@ cj:verificationLayer a cj:Layer ;
 
 cj:cliModule a cj:CliModule ;
     rdfs:label "src/cli.js"@en ;
-    rdfs:comment "CLI 入口：parseArgs() / runCli()；默认走 clean，显式 --deobfuscate 才走快速路径。"@zh ;
+    rdfs:comment "CLI 入口编排：读文件、按 mode 分派、写文件 / stdout；选项表、模式判定与帮助由 cj:cliOptionsModule 派生，库选项投影由 cj:cliAdaptersModule 负责。"@zh ;
     cj:sourceFile "src/cli.js" ;
     cj:modulePath "src/cli.js" ;
-    cj:dependsOn cj:utilsModule , cj:restoreModule ;
+    cj:dependsOn cj:utilsModule , cj:restoreModule , cj:cliOptionsModule ,
+        cj:cliAdaptersModule ;
     cj:documentedIn cj:readmeDoc .
+
+cj:cliOptionsModule a cj:CliModule ;
+    rdfs:label "src/cli/options.js"@en ;
+    rdfs:comment "CLI 选项注册表：OPTION_SPECS 登记 flag / 类型 / 归一化落点 / 适用模式，parseArgs()、validateOptions() 与 HELP 由同一张表派生。"@zh ;
+    cj:sourceFile "src/cli/options.js" ;
+    cj:modulePath "src/cli/options.js" ;
+    cj:dependsOn cj:analysisModule .
+
+cj:cliAdaptersModule a cj:CliModule ;
+    rdfs:label "src/cli/adapters.js"@en ;
+    rdfs:comment "把归一化 CLI 模型投影为各库入口的扁平选项；库入口选项契约保持不变。"@zh ;
+    cj:sourceFile "src/cli/adapters.js" ;
+    cj:modulePath "src/cli/adapters.js" .
 
 cj:libraryModule a cj:LibraryModule ;
     rdfs:label "src/index.js"@en ;
@@ -2119,7 +2133,7 @@ cj:cliImportBoundaryInvariant a cj:Invariant ;
     rdfs:label "CLI has no direct engine imports"@en ;
     rdfs:comment "The CLI uses the restore entry points for closed-runtime work."@en ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects engine and VM specifiers in src/cli.js" ;
+    cj:evidence "no-restricted-imports rejects engine and VM specifiers in src/cli.js and src/cli/**/*.js" ;
     cj:verifiedBy cj:checkLintLane .
 
 cj:restoreImportBoundaryInvariant a cj:Invariant ;

@@ -63,9 +63,10 @@ export const typesLane = {
       check("cli.parseArgs.shape", () => {
         const parsed = cli.parseArgs(["input.js"]);
         assert(parsed.input === "input.js", "parseArgs must return input");
+        assert(parsed.mode === "clean", "parseArgs must resolve the mode");
         assert(
-          typeof parsed.options === "object",
-          "parseArgs must return options"
+          typeof parsed.parser === "object" && parsed.parser !== null,
+          "parseArgs must return the normalized model"
         );
         assert(
           cli.parseArgs(["--help"]).help === true,

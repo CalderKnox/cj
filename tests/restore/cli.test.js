@@ -38,14 +38,15 @@ describe("restore CLI", () => {
       "a.json",
     ]);
 
-    expect(parsed.options.restore).toBe(true);
-    expect(parsed.options.replays).toBe(3);
-    expect(parsed.options.audit).toBe("a.json");
+    expect(parsed.mode).toBe("restore");
+    expect(parsed.verification.replays).toBe(3);
+    expect(parsed.verification.auditPath).toBe("a.json");
   });
 
   it("allows --audit on the default clean path and rejects mixing modes", () => {
     const parsed = parseArgs(["in.js", "--audit", "a.json"]);
-    expect(parsed.options.audit).toBe("a.json");
+    expect(parsed.mode).toBe("clean");
+    expect(parsed.verification.auditPath).toBe("a.json");
     expect(() =>
       parseArgs(["in.js", "--deobfuscate", "--audit", "a.json"])
     ).toThrow(/--audit/);
@@ -67,8 +68,8 @@ describe("restore CLI", () => {
       "a.json",
     ]);
 
-    expect(parsed.options.clean).toBe(true);
-    expect(parsed.options.replays).toBe(3);
+    expect(parsed.mode).toBe("clean");
+    expect(parsed.verification.replays).toBe(3);
     expect(() => parseArgs(["in.js", "--clean", "--restore"])).toThrow(
       /mutually exclusive/
     );

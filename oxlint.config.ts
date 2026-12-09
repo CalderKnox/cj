@@ -181,7 +181,7 @@ export default defineConfig({
   ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
   overrides: [
     {
-      files: ["src/cli.js"],
+      files: ["src/cli.js", "src/cli/**/*.js"],
       rules: {
         "no-restricted-imports": [
           "error",

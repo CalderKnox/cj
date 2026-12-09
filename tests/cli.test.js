@@ -19,7 +19,7 @@ function makeIo() {
 }
 
 describe(parseArgs, () => {
-  it("parses input, output and options", () => {
+  it("parses input, output and options into the normalized model", () => {
     expect(
       parseArgs([
         "in.js",
@@ -33,28 +33,23 @@ describe(parseArgs, () => {
         "--max-rounds",
         "2",
       ])
-    ).toEqual({
+    ).toMatchObject({
       input: "in.js",
       output: "out.js",
-      options: {
-        parserPlugins: ["jsx"],
-        compact: true,
-        maxPasses: 3,
-        decodeStrings: true,
-        maxRounds: 2,
-      },
+      mode: "deobfuscate",
+      parser: { plugins: ["jsx"], sourceType: "unambiguous" },
+      format: { compact: true },
+      engine: { maxPasses: 3, maxRounds: 2 },
+      transform: { decodeStrings: true },
     });
   });
 
-  it("parses --timer-horizon into closed-runtime limits", () => {
-    expect(parseArgs(["in.js", "--timer-horizon", "600000"])).toEqual({
+  it("parses --timer-horizon into the normalized engine budget", () => {
+    expect(parseArgs(["in.js", "--timer-horizon", "600000"])).toMatchObject({
       input: "in.js",
       output: null,
-      options: {
-        parserPlugins: [],
-        compact: false,
-        limits: { maxTimerHorizonMs: 600_000 },
-      },
+      mode: "clean",
+      engine: { timerHorizonMs: 600_000 },
     });
     expect(() => parseArgs(["in.js", "--timer-horizon", "0"])).toThrow(
       "positive integer"
@@ -75,9 +70,7 @@ describe(parseArgs, () => {
   });
 
   it("parses the explicit fast path and rejects mixing it with verified modes", () => {
-    expect(parseArgs(["in.js", "--deobfuscate"]).options.deobfuscate).toBe(
-      true
-    );
+    expect(parseArgs(["in.js", "--deobfuscate"]).mode).toBe("deobfuscate");
     expect(() => parseArgs(["in.js", "--deobfuscate", "--clean"])).toThrow(
       /mutually exclusive/
     );
@@ -227,9 +220,9 @@ describe(runCli, () => {
 
 describe("sandbox option compatibility", () => {
   it("accepts --clean --sandbox", () => {
-    expect(parseArgs(["in.js", "--clean", "--sandbox"]).options).toMatchObject({
-      clean: true,
-      sandbox: true,
+    expect(parseArgs(["in.js", "--clean", "--sandbox"])).toMatchObject({
+      mode: "clean",
+      sandbox: { enabled: true },
     });
   });
 
@@ -259,19 +252,18 @@ describe("verified reduction option compatibility", () => {
         "5",
         "--reduce-rounds",
         "2",
-      ]).options
+      ])
     ).toMatchObject({
-      restore: true,
-      reduce: true,
-      reduction: { maxCandidates: 5, maxRounds: 2 },
+      mode: "restore",
+      reduction: { enabled: true, maxCandidates: 5, maxRounds: 2 },
     });
 
     expect(
-      parseArgs(["in.js", "--clean", "--sandbox", "--reduce"]).options
+      parseArgs(["in.js", "--clean", "--sandbox", "--reduce"])
     ).toMatchObject({
-      clean: true,
-      sandbox: true,
-      reduce: true,
+      mode: "clean",
+      sandbox: { enabled: true },
+      reduction: { enabled: true },
     });
   });
 
@@ -296,8 +288,8 @@ describe("verified reduction option compatibility", () => {
     ]);
 
     expect(parsed.output).toBe("out.js");
-    expect(parsed.options.maxPasses).toBe(3);
-    expect(analyzed.options.analyses).toEqual(["dataflow", "taint"]);
+    expect(parsed.engine.maxPasses).toBe(3);
+    expect(analyzed.analysis.layers).toEqual(["dataflow", "taint"]);
     expect(() => parseArgs(["in.js", "--output", "--compact"])).toThrow(
       /--output requires/
     );

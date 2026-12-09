@@ -49,8 +49,8 @@ describe("analyze CLI options", () => {
       "dataflow, taint",
     ]);
 
-    expect(parsed.options.analyze).toBe(true);
-    expect(parsed.options.analyses).toEqual(["dataflow", "taint"]);
+    expect(parsed.mode).toBe("analyze");
+    expect(parsed.analysis.layers).toEqual(["dataflow", "taint"]);
   });
 
   it("rejects --analyses without --analyze", () => {
@@ -67,7 +67,7 @@ describe("analyze CLI options", () => {
       "observations.json",
     ]);
 
-    expect(parsed.options.dynamicFile).toBe("observations.json");
+    expect(parsed.analysis.dynamicPath).toBe("observations.json");
     expect(() =>
       parseArgs(["in.js", "--dynamic", "observations.json"])
     ).toThrow(/requires --analyze/);
@@ -76,7 +76,7 @@ describe("analyze CLI options", () => {
   it("parses --cpg for --analyze", () => {
     const parsed = parseArgs(["in.js", "--analyze", "--cpg"]);
 
-    expect(parsed.options.cpg).toBe(true);
+    expect(parsed.analysis.cpg).toBe(true);
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
@@ -89,10 +89,10 @@ describe("analyze CLI options", () => {
       "trace.json",
     ]);
 
-    expect(parsed.options.traceFile).toBe("trace.json");
+    expect(parsed.analysis.tracePath).toBe("trace.json");
     expect(
       parseArgs(["in.js", "--rebuild", "--insight", "--trace", "trace.json"])
-        .options.traceFile
+        .analysis.tracePath
     ).toBe("trace.json");
     // 没有 --insight 时 trace 会被消费方忽略：必须显式拒绝。
     expect(() =>
@@ -111,8 +111,8 @@ describe("analyze CLI options", () => {
       "--fuzz",
     ]);
 
-    expect(parsed.options.runtimeTrace).toBe(true);
-    expect(parsed.options.fuzz).toBe(true);
+    expect(parsed.evidence.runtimeTrace).toBe(true);
+    expect(parsed.evidence.fuzz).toBe(true);
     expect(() => parseArgs(["in.js", "--analyze", "--fuzz"])).toThrow(
       /require --restore or --clean/
     );
@@ -121,14 +121,14 @@ describe("analyze CLI options", () => {
   it("parses --insight for --analyze and verified modes", () => {
     const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
 
-    expect(parsed.options.insight).toBe(true);
-    expect(parseArgs(["in.js", "--rebuild", "--insight"]).options.insight).toBe(
-      true
-    );
-    expect(parseArgs(["in.js", "--restore", "--insight"]).options.insight).toBe(
-      true
-    );
-    expect(parseArgs(["in.js", "--clean", "--insight"]).options.insight).toBe(
+    expect(parsed.analysis.insight).toBe(true);
+    expect(
+      parseArgs(["in.js", "--rebuild", "--insight"]).analysis.insight
+    ).toBe(true);
+    expect(
+      parseArgs(["in.js", "--restore", "--insight"]).analysis.insight
+    ).toBe(true);
+    expect(parseArgs(["in.js", "--clean", "--insight"]).analysis.insight).toBe(
       true
     );
     expect(() => parseArgs(["in.js", "--deobfuscate", "--insight"])).toThrow(

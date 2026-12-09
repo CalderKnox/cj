@@ -30,8 +30,8 @@ afterAll(() => {
 describe("rebuild CLI", () => {
   it("parses --rebuild and --audit", () => {
     const parsed = parseArgs(["in.js", "--rebuild", "--audit", "audit.json"]);
-    expect(parsed.options.rebuild).toBe(true);
-    expect(parsed.options.audit).toBe("audit.json");
+    expect(parsed.mode).toBe("rebuild");
+    expect(parsed.verification.auditPath).toBe("audit.json");
   });
 
   it("rebuilds to stdout and does not claim success on rejection", async () => {
