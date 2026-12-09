@@ -910,6 +910,935 @@ export function generateSequenceSplitCase({ seed, index }) {
   };
 }
 
+/* -------------------------------------------------------------------------- *
+ * Phase 2 (P2-C): indirect call / indirect jump corpus
+ *
+ * Each case is still an `(original, obfuscated, config)` pair. `verdict`
+ * records what the future resolver is expected to do: `accept` cases must
+ * remain semantically equivalent to `original`; `refuse` cases are also
+ * semantically equivalent but contain a shape the resolver must reject
+ * (mutable table, accessor, Proxy, identity escape, dynamic scope, ...).
+ *
+ * The expected `reason` / `check` / `code` values mirror
+ * `docs/indirect-jump-call-plan.md` §4.2 / §4.3 and §5.2. They are metadata
+ * only: P2-C does not implement or assert a resolver.
+ * -------------------------------------------------------------------------- */
+
+const INDIRECT_SUBSET = "cj-core-stmt-tested-v0";
+
+/** 目标函数体超过 `MAX_EXPRESSION_NODES = 100` 时用于拒绝。 */
+const INDIRECT_BUDGET_ARRAY_LENGTH = 120;
+
+/** 跳转表超过 `MAX_TABLE_ENTRIES = 4096` 时用于拒绝。 */
+const INDIRECT_BUDGET_TABLE_LENGTH = 4097;
+
+const INDIRECT_BUDGET_TABLE = Object.freeze(
+  ["1", "2", "3"]
+    .concat(Array.from({ length: INDIRECT_BUDGET_TABLE_LENGTH - 3 }, () => "0"))
+    .join(", ")
+);
+
+const INDIRECT_BUDGET_ARRAY = Object.freeze(
+  Array.from({ length: INDIRECT_BUDGET_ARRAY_LENGTH }, (_, index) =>
+    String(index + 1)
+  ).join(", ")
+);
+
+const INDIRECT_JUMP_PREFIX = "const log = [];\n";
+const INDIRECT_JUMP_SUFFIX =
+  '\nconsole.log(run());\nconsole.log(log.join(","));';
+
+const INDIRECT_JUMP_LINEAR_ORIGINAL = `${INDIRECT_JUMP_PREFIX}function run() {
+  log.push("a");
+  log.push("b");
+  return "done";
+}${INDIRECT_JUMP_SUFFIX}`;
+
+const INDIRECT_JUMP_DIAMOND_ORIGINAL = `${INDIRECT_JUMP_PREFIX}function run(x) {
+  if (x) {
+    log.push("a");
+  } else {
+    log.push("b");
+  }
+  return "done";
+}
+console.log(run(true));
+console.log(run(false));
+console.log(log.join(","));`;
+
+function jumpProgram(body) {
+  return `${INDIRECT_JUMP_PREFIX}function run() {\n${body}\n}${INDIRECT_JUMP_SUFFIX}`;
+}
+
+/**
+ * 与 `jumpProgram` 相同，但给 `run` 加一个**运行时未知**的参数。
+ *
+ * 用于“表 / 状态被条件写入”的 refuse 语料：`if (0)` 会被 `deadBranches`
+ * 静态折叠，使间接跳转在后续轮次被误接受；参数值在 pass 内不可证明，
+ * 因此写入保持为真实的动态写入。
+ */
+function jumpProgramWithFlag(body) {
+  return `${INDIRECT_JUMP_PREFIX}function run(flag) {\n${body}\n}\nconsole.log(run(false));\nconsole.log(log.join(","));`;
+}
+
+function indirectNumber(random) {
+  return intBetween(random, 1, 9);
+}
+
+/**
+ * 间接调用语料：形状与 `generateCffCase` 一致。
+ *
+ * Accept 形态覆盖对象池（静态键 / 数字键）、数组表、工厂表、别名表与
+ * call-through；Refuse 形态覆盖 A2 §3.1 的 C2/C4/C5/C6/C7/C8/C9/C11/C12/C13。
+ */
+export const INDIRECT_CALL_VARIANTS = Object.freeze([
+  {
+    name: "object-pool-static-key",
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code: null,
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+const k = "a";
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+const k = "a";
+console.log(T[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "object-pool-numeric-key",
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code: "constant-key",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { 0: x => x + ${addend} };
+const i = 0;
+console.log(T[0](3));`,
+        obfuscated: `const T = { 0: x => x + ${addend} };
+const i = 0;
+console.log(T[i](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "array-table-index",
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code: null,
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = [x => x + ${addend}];
+const i = 0;
+console.log(T[0](3));`,
+        obfuscated: `const T = [x => x + ${addend}];
+const i = 0;
+console.log(T[i](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "factory-table",
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code: "factory-table",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `function make() {
+  return { a: x => x + ${addend} };
+}
+const T = make();
+const k = "a";
+console.log(T.a(3));`,
+        obfuscated: `function make() {
+  return { a: x => x + ${addend} };
+}
+const T = make();
+const k = "a";
+console.log(T[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "alias-table",
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code: null,
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+const U = T;
+const k = "a";
+console.log(U.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+const U = T;
+const k = "a";
+console.log(U[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "pure-offset-call-through",
+    verdict: "accept",
+    reason: null,
+    check: "callee-resolved",
+    code: null,
+    build(random) {
+      const offset = indirectNumber(random) + 96;
+
+      return {
+        original: `function add(a, b) {
+  return b + a;
+}
+function w(a, b) {
+  return add(b, a);
+}
+const k = w;
+console.log(w(3, ${offset}));`,
+        obfuscated: `function add(a, b) {
+  return b + a;
+}
+function w(a, b) {
+  return add(b, a);
+}
+const k = w;
+console.log(k(3, ${offset}));`,
+        details: { offset },
+      };
+    },
+  },
+  {
+    name: "refuse-mutable-table",
+    verdict: "refuse",
+    reason: "mutable-binding",
+    check: "immutable-binding",
+    code: "table-reassigned",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `let T = { a: x => x + ${addend} };
+if (0) { T = { a: x => x + ${addend + 1} }; }
+const k = "a";
+console.log(T[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-multiple-key-defs",
+    verdict: "refuse",
+    reason: "multiple-reaching-definitions",
+    check: "unique-reaching-definition",
+    code: "non-static-key",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
+function run(flag) {
+  let k = "a";
+  if (flag) { k = "b"; }
+  console.log(T[k](3));
+}
+run(false);`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-getter",
+    verdict: "refuse",
+    reason: "getter-or-proxy",
+    check: "no-accessor-or-proxy",
+    code: "accessor",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { get a() { return x => x + ${addend}; } };
+const k = "a";
+console.log(T[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-proxy",
+    verdict: "refuse",
+    reason: "getter-or-proxy",
+    check: "no-accessor-or-proxy",
+    code: "proxy",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = new Proxy({ a: x => x + ${addend} }, {});
+const k = "a";
+console.log(T[k](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-call-apply-bind",
+    verdict: "refuse",
+    reason: "call-apply-bind",
+    check: "call-only-references",
+    code: "call",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+console.log(T.a.call(null, 3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-this-sensitive",
+    verdict: "refuse",
+    reason: "this-sensitive",
+    check: "this-insensitive",
+    code: "this",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
+console.log(T.a(3));`,
+        obfuscated: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
+console.log(T["a"](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-identity-escape",
+    verdict: "refuse",
+    reason: "identity-escape",
+    check: "no-identity-escape",
+    code: "argument-as-value",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+const seen = T.a;
+console.log(T.a(3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-identity-name",
+    verdict: "refuse",
+    reason: "identity-escape",
+    check: "no-identity-escape",
+    code: "name",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: function named(x) { return x + ${addend}; } };
+console.log(T.a.name);
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: function named(x) { return x + ${addend}; } };
+console.log(T["a"].name);
+console.log(T["a"](3));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-arity",
+    verdict: "refuse",
+    reason: "unsupported-shape",
+    check: "argument-purity",
+    code: "arity-mismatch",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+console.log(T["a"](3, 99));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-spread",
+    verdict: "refuse",
+    reason: "unsupported-shape",
+    check: "argument-purity",
+    code: "spread",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+const xs = [3];
+console.log(T["a"](...xs));`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-uninitialized",
+    verdict: "refuse",
+    reason: "uninitialized",
+    check: "initialization-order",
+    code: "tdz",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+var x;
+console.log(T.a(x));`,
+        obfuscated: `const T = { a: x => x + ${addend} };
+console.log(T["a"](x));
+var x = 1;`,
+        details: { addend },
+      };
+    },
+  },
+  {
+    name: "refuse-budget",
+    verdict: "refuse",
+    reason: "budget",
+    check: "within-budget",
+    code: "budget-exhausted",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => [${INDIRECT_BUDGET_ARRAY}].length + x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `const T = { a: x => [${INDIRECT_BUDGET_ARRAY}].length + x + ${addend} };
+const k = "a";
+console.log(T[k](3));`,
+        details: {
+          addend,
+          bodyNodes: INDIRECT_BUDGET_ARRAY_LENGTH,
+        },
+      };
+    },
+  },
+  {
+    name: "refuse-dynamic-scope",
+    verdict: "refuse",
+    reason: "dynamic-scope",
+    check: "dynamic-scope-clean",
+    code: "with-statement",
+    build(random) {
+      const addend = indirectNumber(random);
+
+      return {
+        original: `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+        obfuscated: `var o = {};
+with (o) {
+  const T = { a: x => x + ${addend} };
+  const k = "a";
+  console.log(T[k](3));
+}`,
+        details: { addend },
+      };
+    },
+  },
+]);
+
+/**
+ * 间接跳转语料：selector-table / transition-table 两种归一化形态。
+ *
+ * Accept 形态对应 A2 §4.3 的线性、入口投影与菱形；Refuse 形态覆盖
+ * J2/J4/J5/J6/J7/J8/J9/J11/J12/J13 的代表性输入。
+ */
+export const INDIRECT_JUMP_VARIANTS = Object.freeze([
+  {
+    name: "selector-table-linear",
+    verdict: "accept",
+    reason: null,
+    check: "unique-table-and-state",
+    code: null,
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: { variant: "selector-table" },
+      };
+    },
+  },
+  {
+    name: "transition-table-linear",
+    verdict: "accept",
+    reason: null,
+    check: "unique-table-and-state",
+    code: null,
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s = 0;
+  while (true) {
+    switch (s) {
+      case 0: log.push("a"); s = J[s]; continue;
+      case 1: log.push("b"); s = J[s]; continue;
+      case 2: return "done";
+    }
+  }`),
+        details: { variant: "transition-table" },
+      };
+    },
+  },
+  {
+    name: "entry-through-table",
+    verdict: "accept",
+    reason: null,
+    check: "unique-table-and-state",
+    code: "entry-projected",
+    build() {
+      return {
+        original: `${INDIRECT_JUMP_PREFIX}function run() {
+  log.push("a");
+  return "done";
+}${INDIRECT_JUMP_SUFFIX}`,
+        obfuscated: jumpProgram(`  const J = [2, 3];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 2: log.push("a"); s = 1; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: { variant: "selector-table", entry: 2 },
+      };
+    },
+  },
+  {
+    name: "diamond-through-table",
+    verdict: "accept",
+    reason: null,
+    check: "unique-table-and-state",
+    code: null,
+    build() {
+      return {
+        original: INDIRECT_JUMP_DIAMOND_ORIGINAL,
+        obfuscated: `${INDIRECT_JUMP_PREFIX}function run(x) {
+  const J = [1, 2, 3, 4];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: if (x) { s = 1; } else { s = 2; } continue;
+      case 2: log.push("a"); s = 3; continue;
+      case 3: log.push("b"); s = 3; continue;
+      case 4: return "done";
+    }
+  }
+}
+console.log(run(true));
+console.log(run(false));
+console.log(log.join(","));`,
+        details: { variant: "selector-table", branches: 2 },
+      };
+    },
+  },
+  {
+    name: "refuse-mutable-table",
+    verdict: "refuse",
+    reason: "mutable-binding",
+    check: "immutable-binding",
+    code: "table-reassigned",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgramWithFlag(`  let J = [1, 2, 3];
+  if (flag) { J = [9, 9, 9]; }
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-table-mutated",
+    verdict: "refuse",
+    reason: "dynamic-write",
+    check: "no-dynamic-write",
+    code: "table-mutated",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  J.push(4);
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-table-escaped",
+    verdict: "refuse",
+    reason: "identity-escape",
+    check: "no-identity-escape",
+    code: "table-escaped",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  function consume(value) { return value.length; }
+  consume(J);
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-multiple-state-defs",
+    verdict: "refuse",
+    reason: "multiple-reaching-definitions",
+    check: "unique-reaching-definition",
+    code: "state-multiple-definitions",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgramWithFlag(`  const J = [1, 2, 3];
+  var s = 0;
+  if (flag) { s = 1; }
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-getter",
+    verdict: "refuse",
+    reason: "getter-or-proxy",
+    check: "no-accessor-or-proxy",
+    code: "accessor",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = {
+    get 0() { return 1; },
+    get 1() { return 2; },
+    get 2() { return 3; }
+  };
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-proxy",
+    verdict: "refuse",
+    reason: "getter-or-proxy",
+    check: "no-accessor-or-proxy",
+    code: "proxy",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = new Proxy([1, 2, 3], {});
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-dynamic-index",
+    verdict: "refuse",
+    reason: "side-effectful-key",
+    check: "static-selector",
+    code: "call-index",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s = 0;
+  function pick() { return s; }
+  while (true) {
+    switch (J[pick()]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-non-primitive-value",
+    verdict: "refuse",
+    reason: "unsupported-shape",
+    check: "supported-shape",
+    code: "non-primitive-table-value",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3, { x: 4 }];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-uninitialized-entry",
+    verdict: "refuse",
+    reason: "uninitialized",
+    check: "entry-provable",
+    code: "entry-not-provable",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s;
+  if (1) { s = 0; }
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-budget",
+    verdict: "refuse",
+    reason: "budget",
+    check: "within-budget",
+    code: "budget-exhausted",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [${INDIRECT_BUDGET_TABLE}];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: { tableEntries: INDIRECT_BUDGET_TABLE_LENGTH },
+      };
+    },
+  },
+  {
+    name: "refuse-dynamic-scope",
+    verdict: "refuse",
+    reason: "dynamic-scope",
+    check: "dynamic-scope-clean",
+    code: "with-statement",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s = 0;
+  var o = {};
+  with (o) {
+    while (true) {
+      switch (J[s]) {
+        case 1: log.push("a"); s = 1; continue;
+        case 2: log.push("b"); s = 2; continue;
+        case 3: return "done";
+      }
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+  {
+    name: "refuse-fallthrough",
+    verdict: "refuse",
+    reason: "unsupported-shape",
+    check: "supported-graph",
+    code: "fallthrough",
+    build() {
+      return {
+        original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+        obfuscated: jumpProgram(`  const J = [1, 2, 3];
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`),
+        details: {},
+      };
+    },
+  },
+]);
+
+function buildIndirectCase({
+  kind,
+  idPrefix,
+  variants,
+  resolver,
+  seed,
+  index,
+}) {
+  const variant = variants[index % variants.length];
+  const random = mulberry32(mixSeed(seed, index));
+  const built = variant.build(random);
+  const config = {
+    ...built.details,
+    kind,
+    tier: "tested",
+    seed,
+    index,
+    variant: variant.name,
+    verdict: variant.verdict,
+    expected: {
+      reason: variant.reason,
+      check: variant.check,
+      code: variant.code,
+    },
+    resolver,
+    obfuscations: [variant.name],
+    subset: INDIRECT_SUBSET,
+  };
+
+  return {
+    id: `${idPrefix}-${variant.name}-${seed}-${index}`,
+    kind,
+    variant: variant.name,
+    tier: "tested",
+    verdict: variant.verdict,
+    env: {},
+    original: built.original,
+    obfuscated: built.obfuscated,
+    config,
+    provenance: provenanceOf(built.original, built.obfuscated, config),
+  };
+}
+
+/** 生成一个间接调用语料 case。 */
+export function generateIndirectCallCase({ seed, index }) {
+  return buildIndirectCase({
+    kind: "indirect-call",
+    idPrefix: "indirect-call",
+    variants: INDIRECT_CALL_VARIANTS,
+    resolver: "resolveIndirectCallee",
+    seed,
+    index,
+  });
+}
+
+/** 生成一个间接跳转语料 case。 */
+export function generateIndirectJumpCase({ seed, index }) {
+  return buildIndirectCase({
+    kind: "indirect-jump",
+    idPrefix: "indirect-jump",
+    variants: INDIRECT_JUMP_VARIANTS,
+    resolver: "resolveIndirectJump",
+    seed,
+    index,
+  });
+}
+
 function caseTier(originalAst, applied, requested) {
   if (requested === "tested") {
     return "tested";
