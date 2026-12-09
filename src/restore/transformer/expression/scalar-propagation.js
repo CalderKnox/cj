@@ -1,10 +1,13 @@
+import { createHash } from "node:crypto";
+
+import { isWritePosition } from "../../../shared/ast-predicates.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
   isGlobalObjectAliasRisk,
 } from "../../../utils/globals.js";
 import { isAlive } from "../../../utils/path.js";
-import { refuse } from "../../model/stats.js";
+import { recordDecision, refuse } from "../../model/stats.js";
 import { createAnalysisFacts, FACT_RESULTS } from "../analysis/facts.js";
 import { createOpFacts } from "../analysis/op-facts.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
@@ -16,6 +19,31 @@ import { collectCapturedBindings } from "./captured-bindings.js";
 import { toLiteralNode } from "./literal-node.js";
 
 const DEFAULT_MAX_REPLACEMENTS = 256;
+
+/** 精细化裁决的稳定身份；accept 与 reject 共用同一 kind。 */
+const PASS = "scalarPropagation";
+const KIND = "replace-identifier";
+const PROGRAM_KIND = "program";
+
+/** 事实来源决定 accept 的 check；两者都要求唯一到达定义。 */
+const ACCEPT_CHECK_FACTS = "single-reaching-definition";
+const ACCEPT_CHECK_OP_FACTS = "op-facts";
+
+/**
+ * 裁决约定（C1 统一）：`check` 是守卫族，`code` 是具体拒绝码
+ * （与 `refuse()` 写入 refusal ledger 的 code 相同）。
+ * - 动态作用域：`dynamic-scope`；
+ * - 顶层成员写别名：`observable-write`；
+ * - 定义 / 事实未证明（含闭包写、arguments 别名、预算与重叠）：
+ *   `single-reaching-definition`；
+ * - 常量无法字面量化：`representability`；
+ * - directive / 字符串语义：`directive-prologue`。
+ */
+const GUARD_DYNAMIC_SCOPE = "dynamic-scope";
+const GUARD_OBSERVABLE_WRITE = "observable-write";
+const GUARD_SINGLE_DEFINITION = "single-reaching-definition";
+const GUARD_REPRESENTABILITY = "representability";
+const GUARD_DIRECTIVE_PROLOGUE = "directive-prologue";
 
 /**
  * 事实驱动的标量常量传播（SCCP 风格的读取点替换）。
@@ -66,7 +94,8 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
       stats,
       "scalar-dynamic-scope",
       "scalar",
-      "直接 eval / with 使传播不可靠"
+      "直接 eval / with 使传播不可靠",
+      programAnchor(0, GUARD_DYNAMIC_SCOPE)
     );
 
     return result(stats, 0, 0);
@@ -93,6 +122,7 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
   const argumentsFunctions = collectArgumentsFunctions(programPath);
   const candidates = [];
   let budgetExceeded = false;
+  let ordinal = 0;
 
   programPath.traverse({
     ReferencedIdentifier(path) {
@@ -106,12 +136,17 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
         return;
       }
 
+      // 每个参与裁决的标识符按源码遍历顺序取得稳定 ordinal；同一标识符
+      // 名称的多次出现得到连续序号，固定点重跑时序号不变，锚点可去重。
+      const decisionOrdinal = ordinal++;
+
       if (isGlobalObjectAliasRisk(path, memberWrites)) {
         record(
           stats,
           "scalar-global-alias",
           "scalar",
-          "脚本顶层绑定可能被成员写入改写"
+          "脚本顶层绑定可能被成员写入改写",
+          identifierAnchor(path, decisionOrdinal, GUARD_OBSERVABLE_WRITE)
         );
 
         return;
@@ -131,7 +166,8 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
             stats,
             "scalar-arguments-alias",
             "scalar",
-            "arguments 可能按索引别名参数绑定"
+            "arguments 可能按索引别名参数绑定",
+            identifierAnchor(path, decisionOrdinal, GUARD_SINGLE_DEFINITION)
           );
 
           return;
@@ -145,13 +181,14 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
             "scalar-closure-write",
             "scalar",
             "闭包捕获使绑定值不可证明",
+            identifierAnchor(path, decisionOrdinal, GUARD_SINGLE_DEFINITION),
             true
           );
 
           return;
         }
 
-        candidates.push({ path, fact });
+        candidates.push({ path, fact, ordinal: decisionOrdinal });
 
         return;
       }
@@ -161,6 +198,7 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
         `scalar-${fact.reasonCode ?? "not-proven"}`,
         "scalar",
         fact.reason ?? "当前快照无法证明该读取点是常量",
+        identifierAnchor(path, decisionOrdinal, GUARD_SINGLE_DEFINITION),
         Boolean(binding && captured.has(binding.identifier))
       );
     },
@@ -171,28 +209,17 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
       stats,
       "scalar-replacement-budget",
       "scalar",
-      `候选超过 ${maxReplacements} 个，剩余候选留给下一轮`
+      `候选超过 ${maxReplacements} 个，剩余候选留给下一轮`,
+      programAnchor(0, GUARD_SINGLE_DEFINITION)
     );
   }
 
   candidates.sort(compareCandidates);
 
-  const committed = [];
   let replacements = 0;
 
   for (const candidate of candidates) {
     if (!isAlive(candidate.path)) {
-      continue;
-    }
-
-    if (overlapsAny(candidate.path.node, committed)) {
-      record(
-        stats,
-        "scalar-overlapping-candidate",
-        "scalar",
-        "候选与其他已提交改写重叠，留给下一轮重新分析"
-      );
-
       continue;
     }
 
@@ -203,7 +230,12 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
         stats,
         "scalar-unrepresentable",
         "scalar",
-        "常量无法用 AST 字面量安全表示"
+        "常量无法用 AST 字面量安全表示",
+        identifierAnchor(
+          candidate.path,
+          candidate.ordinal,
+          GUARD_REPRESENTABILITY
+        )
       );
 
       continue;
@@ -214,14 +246,24 @@ export function runScalarPropagation(programPath, stats = null, options = {}) {
         stats,
         "scalar-string-literal",
         "scalar",
-        "替换会暴露 directive / 字符串字面量语义"
+        "替换会暴露 directive / 字符串字面量语义",
+        identifierAnchor(
+          candidate.path,
+          candidate.ordinal,
+          GUARD_DIRECTIVE_PROLOGUE
+        )
       );
 
       continue;
     }
 
+    const acceptCheck = options.opFacts
+      ? ACCEPT_CHECK_OP_FACTS
+      : ACCEPT_CHECK_FACTS;
+
+    recordAccept(stats, candidate, acceptCheck);
+
     candidate.path.replaceWith(literal);
-    committed.push(candidate.path.node);
     replacements += 1;
 
     if (stats) {
@@ -259,18 +301,219 @@ function result(stats, candidates, committed) {
   };
 }
 
-function record(stats, code, category, reason, capturedHere = false) {
+function record(stats, code, category, reason, anchor, capturedHere = false) {
   if (!stats) {
     return;
   }
 
-  if (capturedHere) {
-    refuse(stats, "scalar-closure-write", category, "闭包捕获使绑定值不可证明");
+  const effectiveCode = capturedHere ? "scalar-closure-write" : code;
 
+  if (capturedHere) {
+    refuse(stats, effectiveCode, category, "闭包捕获使绑定值不可证明");
+  } else {
+    refuse(stats, code, category, reason);
+  }
+
+  recordDecision(stats, makeDecision(anchor, "reject", effectiveCode));
+}
+
+/**
+ * 记录一次提交的接受裁决。
+ *
+ * 证据哈希只摘要事实数据（结果 / 原因 / 值 / 依赖 / 覆盖），不包含任何
+ * AST 节点或 NodePath；因此裁决可被稳定序列化并跨进程复现。
+ */
+function recordAccept(stats, candidate, check) {
+  if (!stats) {
     return;
   }
 
-  refuse(stats, code, category, reason);
+  recordDecision(
+    stats,
+    makeDecision(
+      identifierAnchor(candidate.path, candidate.ordinal, check),
+      "accept",
+      null,
+      evidenceHashFor(candidate.fact, check)
+    )
+  );
+}
+
+function identifierAnchor(path, ordinal, check) {
+  return {
+    node: path.node,
+    path,
+    ordinal,
+    nodeType: "Identifier",
+    kind: KIND,
+    check,
+  };
+}
+
+/**
+ * pass 级拒绝固定使用 `Program` + null span + 稳定 path，与其它 pass 的
+ * pass 级 anchor 一致；Program 的真实 span 会随中间源码变化，不能作为
+ * 跨固定点轮次的稳定身份。
+ */
+function programAnchor(ordinal, check) {
+  return {
+    node: { type: "Program" },
+    path: "Program",
+    ordinal,
+    nodeType: "Program",
+    kind: PROGRAM_KIND,
+    check,
+  };
+}
+
+function spanStart(node) {
+  return Number.isInteger(node?.start) && node.start >= 0 ? node.start : null;
+}
+
+function spanEnd(node, start) {
+  return Number.isInteger(node?.end) && node.end >= start ? node.end : null;
+}
+
+function makeDecision(anchor, verdict, code, evidenceHash) {
+  const start = spanStart(anchor.node);
+  const end = start === null ? null : spanEnd(anchor.node, start);
+  const decision = {
+    pass: PASS,
+    kind: anchor.kind,
+    nodeType: anchor.nodeType,
+    start,
+    end,
+    ordinal: anchor.ordinal,
+    verdict,
+    check: anchor.check,
+    code: code ?? null,
+  };
+
+  if (start === null || end === null) {
+    decision.path = pathLocation(anchor.path);
+  }
+
+  if (evidenceHash) {
+    decision.evidenceHash = evidenceHash;
+  }
+
+  return decision;
+}
+
+/** 缺少 span 时使用 Babel 的稳定遍历路径，满足 A0 的锚点要求。 */
+function pathLocation(path) {
+  if (typeof path === "string" && path.length > 0) {
+    return path;
+  }
+
+  const location = path?.getPathLocation?.();
+
+  if (typeof location === "string" && location.length > 0) {
+    return location;
+  }
+
+  return path?.node?.type ?? "unknown";
+}
+
+/**
+ * 候选事实的确定性摘要。
+ *
+ * pass 运行在 transformer 层，不能直接依赖 engine 的 `hashJson`；这里按
+ * 固定字段顺序构造 canonical 文本再哈希，避免引入 AST 对象或依赖遍历
+ * 顺序不稳定的通用序列化。
+ */
+function evidenceHashFor(fact, check) {
+  const opFacts = check === ACCEPT_CHECK_OP_FACTS;
+  const fields = [
+    PASS,
+    check,
+    textOf(fact?.result),
+    textOf(fact?.reasonCode),
+    encodeFactValue(fact?.value),
+    opFacts ? "" : textOf(fact?.snapshotId),
+    ...(opFacts ? [] : digestDependencies(fact?.dependencies)),
+    opFacts ? "" : digestCoverage(fact?.coverage),
+  ];
+
+  return `sha256:${createHash("sha256")
+    .update(fields.join("\u0000"), "utf-8")
+    .digest("hex")}`;
+}
+
+function digestDependencies(dependencies) {
+  if (!Array.isArray(dependencies)) {
+    return [];
+  }
+
+  return dependencies.map((dependency) =>
+    [
+      textOf(dependency?.id),
+      textOf(dependency?.kind),
+      textOf(dependency?.nodeId),
+    ].join(":")
+  );
+}
+
+function digestCoverage(coverage) {
+  if (!coverage || typeof coverage !== "object") {
+    return "";
+  }
+
+  return [
+    textOf(coverage.cfgId),
+    textOf(coverage.functionName),
+    textOf(coverage.nodes),
+    coverage.converged === true ? "1" : "0",
+    coverage.complete === true ? "1" : "0",
+  ].join(":");
+}
+
+function encodeFactValue(value) {
+  if (value === null) {
+    return "null";
+  }
+
+  switch (typeof value) {
+    case "undefined": {
+      return "undefined";
+    }
+
+    case "bigint": {
+      return `bigint:${value.toString()}`;
+    }
+
+    case "symbol": {
+      return `symbol:${value.description ?? ""}`;
+    }
+
+    case "function": {
+      return "function";
+    }
+
+    case "number": {
+      return Object.is(value, -0) ? "number:-0" : `number:${String(value)}`;
+    }
+
+    case "string": {
+      return `string:${JSON.stringify(value)}`;
+    }
+
+    case "boolean": {
+      return `boolean:${String(value)}`;
+    }
+
+    default: {
+      return Array.isArray(value) ? "array" : "object";
+    }
+  }
+}
+
+function textOf(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+
+  return value == null ? "" : String(value);
 }
 
 function capturedIdentifierSet(programPath) {
@@ -317,38 +560,6 @@ function isReplaceableIdentifier(path) {
   return true;
 }
 
-function isWritePosition(path) {
-  const parent = path.parentPath;
-
-  if (!parent?.node) {
-    return false;
-  }
-
-  if (parent.isAssignmentExpression() && parent.node.left === path.node) {
-    return true;
-  }
-
-  if (parent.isUpdateExpression() && parent.node.argument === path.node) {
-    return true;
-  }
-
-  if (
-    parent.isUnaryExpression({ operator: "delete" }) &&
-    parent.node.argument === path.node
-  ) {
-    return true;
-  }
-
-  if (
-    (parent.isForInStatement() || parent.isForOfStatement()) &&
-    parent.node.left === path.node
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
 function isShorthandValue(path) {
   const parent = path.parentPath;
 
@@ -379,20 +590,6 @@ function compareCandidates(left, right) {
     (leftNode.start ?? 0) - (rightNode.start ?? 0) ||
     (leftNode.end ?? 0) - (rightNode.end ?? 0) ||
     compareText(leftNode.name ?? "", rightNode.name ?? "")
-  );
-}
-
-function overlapsAny(node, committed) {
-  if (!node || node.start == null || node.end == null) {
-    return false;
-  }
-
-  return committed.some(
-    (other) =>
-      other?.start != null &&
-      other?.end != null &&
-      node.start < other.end &&
-      other.start < node.end
   );
 }
 
