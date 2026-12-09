@@ -16,6 +16,24 @@
 
 ### 新增（Added）
 
+#### CJIR v2 V2-2：全部核心节点覆盖（2026-12-09）
+
+- op 表扩展到全部 86 个非辅助核心类型：数组与空位（`jsir.none`）、解构模式、函数 / 箭头函数 / 生成器、类与静态块、`if` / 循环 / `switch` / `try`、对象字面量与方法、导入导出与模块说明符、`await` / `yield`。
+- 新增 `stmt_or_expr` 与 `stmt_or_ref` 两种字段：`for` 的 init、`export default` 的声明、`for-in` / `for-of` 的左侧按子节点类型选择语句 Region 或表达式 / 引用操作数；lifting 按 Region 实际种类还原。
+- 函数与对象模式的 `params` / `properties` Region 以引用角色降级，l-value 与 r-value 在 IR 中保持区分。
+- 核心族 `family/pending` 透传记录降为 0；排除族与辅助类型仍按族原因透传。
+- `ir-v2.test.js` 增至 35 个用例，覆盖上述语法的往返字节一致与 verifier 清洁；`loc-budget.test.js` 基线按实测 +460 调整为 27,980。
+
+#### CJIR v2 V2-1：结构化 IR 骨架与 F0 族（2026-12-09）
+
+- 新增 `src/insights/ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`：Op / Block / Region / Value 模型、表驱动的 op 布局与节点覆盖、AST → IR 的单一通用 lowering、IR → AST 的单一通用 lifting。直线代码按后序生成 op 与 Value；每个 Region 恰好一个 Block；`expr` / `exprs` Region 以 `expr_region_end` / `exprs_region_end` 终结。
+- 三个平面分离：结构属性、trivia（`extra`、注释、位置原样搬运）与注解；未覆盖节点（JSX / TS / Flow / 实验性 / 未迁移核心类型）包装为 `jsir.unlowered`，保证每一阶段 `generate(lift(lower(ast)))` 与 `generate(ast)` 逐字节一致。
+- 标识符 op 在 lowering 时以现有 binding table 解析 `binding` 与 `scope`；`createBindingTable()` 增加按 `binding.identifier` 节点身份的回退，使 `scope.crawl()` 之后重建 IR 仍得到相同的键。
+- `ir-verify.js` 增加 v2 的结构、覆盖、绑定诊断（`ir/unknown-op`、`ir/operand-count`、`ir/operand-dangling`、`ir/region-kind`、`ir/trivia-overlap`、`ir/ref-context`、`ir/unlowered-covered`、`ir/dynamic-scope-binding` 等），仍只返回诊断、按 `(opId, code)` 排序；v1 的 12 个码保留给现有 callgraph 消费者。
+- `ir.js` 新增惰性 `buildModuleIR(programPath, { table })`；默认 `analyzeProgram` 路径不变，`IR_VERSION` 仍为 1。
+- 新增 `tests/analysis/ir-v2.test.js`（23 个用例）：往返字节一致、注释 / 括号 / 原始字面量 / directive / shebang 保留、确定性、只读且不 `crawl`、覆盖记录、透传拒绝、结构诊断排序、绑定键与 `scope.crawl()` 稳定性。
+- 本体与门禁同步：新增 4 个 `cj:AnalysisInfrastructure` 个体（INV-8 / INV-9 由 27 调整为 31），taxonomy infrastructure 集合同步；`loc-budget.test.js` 基线按实测 +1,887 调整为 27,520，并在注释中记录与计划估算的差异。
+
 #### 动态常量求值（2026-12-09）
 
 - 新增 `collectDynamicConstantCandidates()` 与 `dynamic-constant-source.js`：在既有沙箱封闭表达式求值之上，允许表达式出现自由标识符，前提是 `createHybridAnalysis().resolveConstant()` 在当前快照证明其为**可字面量化原始常量**（唯一到达定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。常量源码使用全新临时名（`__cj_dynamic_constant_N`）声明，避免严格模式保留字、遮蔽沙箱引导全局以及与用户代码 `__cj_*` 名字冲突；`closed-expression-safety.js` 默认行为不变（无 resolver 时仍是无自由标识符的封闭表达式）。同批为二元 / 逻辑 / 条件 / 一元表达式与字符串 / 数组 `length` 增加保守的结果种类推断，使 `(a + b).split(...)`、`s.length.toString()` 这类链式接收者也能进入白名单；种类推断只用于放行，最终值仍由沙箱实际求值，推断过宽最多导致沙箱失败并保持原样。
