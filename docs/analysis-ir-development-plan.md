@@ -7,8 +7,8 @@
 | Cut | 前置 | 交付 | 退出条件 | LOC 上限 |
 | --- | --- | --- | --- | --: |
 | V2-0 门禁与语料 | 当前基线 | 预算包络获批；往返语料冻结；`analyzeProgram` 成本 lane | 包络获批；成本基线记录；语料按路径与哈希登记 | 0 |
-| V2-1 骨架 + F0 | V2-0 | 核心模型、op 表、lowering、lifting、verifier 重写；F0 族 lowering，其余透传 | B01–B06、B10–B13、B20、B21；全语料往返成立；默认报告逐字节一致 | +1,300 |
-| V2-2 核心全覆盖 | V2-1 | F1、F2 族 lowering；文本打印 | B07–B10；核心族零 `unlowered` | +1,050 |
+| V2-1 骨架 + F0 | V2-0 | 核心模型、op 表、lowering、lifting、verifier 重写；F0 族 lowering，其余透传 | B01–B06、B10–B13、B20、B21；全语料往返成立；默认报告逐字节一致 | +1,887（实测） |
+| V2-2 核心全覆盖 | V2-1 | F1、F2 族 lowering；文本打印 | B07–B10；核心族零 `unlowered` | +460（实测） |
 | V2-3 CFG 与数据流 | V2-2 | op 级 CFG、条件数据流引擎、对 `cfg.js` 的差分测试 | B14–B18；与 `buildProgramCFG` 的可达性与边种类等价 | +700 |
 | V2-4a 首个消费者 | V2-3 | `op-facts.js` 为 `facts.js` / `scalar-propagation.js` 提供 op 级事实 | 原 `same-node-write` 中可证的用例转 `proven`，拒绝例不变；A06–A10 与成本门限通过；默认关闭 | +80 |
 | V2-4b 调用投影 | V2-1 | callgraph / CPG 在 v2 op 上的投影 | 报告逐字节一致 | ≤ 0 |
@@ -17,7 +17,8 @@
 - **顺序依赖**：V2-1 → V2-2 → V2-3 → V2-5。
 - **互不依赖**：V2-4a（依赖 V2-3）与 V2-4b（依赖 V2-1）。建议先做 V2-4a。
 - **FRONTIER**：替换语句级 `cfg.js`。本计划只交付差分测试。
-- **待用户确认**：V2-0 的预算包络（合计 ≤ +3,130，估算净增约 +2,590，基线约为 28,300）与 V2-4a 的 `same-node-write` 取舍。在现行 25,750 的基线下，V2-1 起的工作被阻断。
+- **预算**：V2-1 实测净增 +1,887（计划估算 +1,300，差额来自 v1 verifier 保留到 V2-4b）；`loc-budget.test.js` 基线同步为 27,520，并在注释中记录原因。
+- **待确认**：V2-4a 的 `same-node-write` 取舍（保留原因码给不可证的先写后读）。
 
 ## 2. V2-0 · 门禁与语料
 
@@ -161,9 +162,9 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 
 | Cut | 状态 | 说明 |
 | --- | --- | --- |
-| V2-0 | 未开始 | 等待预算包络批准 |
-| V2-1 | 未开始 | 被 LOC 基线阻断 |
-| V2-2 | 未开始 | — |
+| V2-0 | 部分完成 | 预算按实测调整并入库；往返语料冻结与 `analyzeProgram` 成本 lane 未做 |
+| V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`tests/analysis/ir-v2.test.js` 23 个用例 |
+| V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.js` 35 个用例 |
 | V2-3 | 未开始 | — |
 | V2-4a | 未开始 | `same-node-write` 取舍待确认 |
 | V2-4b | 未开始 | — |

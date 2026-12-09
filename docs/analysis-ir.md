@@ -1,6 +1,6 @@
 # CJ Analysis IR（CJIR）规格
 
-- 状态：**v2 规格已定稿；v2 代码尚未落地**。当前实现是 **v1**（IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED；IR-2 = FRONTIER；IR-4 = NO-GO），其仍然有效的合同收在[附录 A](#附录-av1-现行合同与决策映射)，直到开发计划 V2-5 删除 v1。
+- 状态：**V2-1、V2-2 已实现；V2-3 起尚未落地**。v1（IR-0a / IR-0b / IR-1 / IR-3 已实现并 V&V ACCEPTED；IR-2 = FRONTIER；IR-4 = NO-GO）仍承担默认分析路径，其仍然有效的合同收在[附录 A](#附录-av1-现行合同与决策映射)，直到开发计划 V2-5 删除 v1。
 - 基线：`src/insights/` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
@@ -172,8 +172,8 @@ jsir.variable_declaration {kind} [declarations: exprs]
 jsir.variable_declarator (%id, %init?) → 值
 jsir.function_declaration (%id?) {generator, async} [params: exprs, body: stmt]
 jsir.function_expression   (%id?) {generator, async} [params: exprs, body: stmt] → 值
-jsir.arrow_function_expression (%id?) {generator, async}
-    [params: exprs, body_statement?: stmt | body_expression?: expr] → 值
+jsir.arrow_function_expression (%id?) {generator, async, expression}
+    [params: exprs, body: stmt | expr] → 值
 jsir.class_declaration (%super_class?, %id?) [body: stmt]
 jsir.class_expression   (%super_class?, %id?) [body: stmt] → 值
 jsir.class_body [body: stmts]
@@ -182,7 +182,7 @@ jsir.class_private_method  (%key, %id?) {kind, static, computed, generator, asyn
 jsir.class_property            (%key) {computed, static} [value?: expr]
 jsir.class_private_property    (%key) {static} [value?: expr]
 jsir.static_block [body: stmts]
-jsir.private_name {name} → 值
+jsir.private_name (%id) → 值
 ```
 
 ### 5.4 模块
@@ -272,9 +272,9 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ## 6. 绑定属性与动态作用域
 
-- `binding` 是 `createBindingTable().keyOf()` 产生的字符串：`名字#bN` 或 `global:名字`；非引用角色（键、标签、成员属性、导入导出名）为 `null`。
-- `scope` 取 `"lexical"` 或 `"dynamic"`。
-- 绑定键的编号取决于首次调用顺序。因此 IR 只在引用索引建立之后捕获绑定键，并由测试保证一致性（B20、B21）。
+- `binding` 是 `createBindingTable().keyOf()` 产生的键：`bN` 或 `global:名字`（访问路径形式 `名字#bN` 仍由 `op-symbol.js` 组合）；非引用角色（键、标签、成员属性、导入导出名）为 `null`。
+- `scope` 取 `"lexical"`、`"dynamic"` 或 `"none"`（非引用角色）。
+- 绑定键的编号取决于首次调用顺序。因此 IR 只在引用索引建立之后捕获绑定键，并由测试保证一致性（B20、B21）。`createBindingTable()` 同时按 `binding.identifier` 节点身份回退，使 `scope.crawl()` 之后重建 IR 仍得到相同的键。
 - 改写 AST 之后必须重建 IR：旧 IR 上的注解按 `stale-snapshot` 失效，与 `facts.js#advance()` 的语义一致。
 
 ## 7. Lowering、lifting 与无损
@@ -331,13 +331,13 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ### 8.2 覆盖与透传诊断
 
-| code                       | 条件                                         |
-| -------------------------- | -------------------------------------------- |
-| `ir/coverage-missing`      | 节点类型没有覆盖记录                         |
-| `ir/coverage-duplicate`    | 同一节点类型多条记录                         |
-| `ir/coverage-reason`       | `passthrough` 缺少族原因                     |
-| `ir/coverage-unknown-type` | `NODE_FIELDS` 中存在 op 表不认识的类型       |
-| `ir/unlowered-covered`     | 已声明 `lowered` 的类型出现 `jsir.unlowered` |
+| code | 条件 |
+| --- | --- |
+| `ir/coverage-missing` | 节点类型没有覆盖记录 |
+| `ir/coverage-duplicate` | 同一节点类型多条记录 |
+| `ir/coverage-reason` | `passthrough` 缺少族原因 |
+| `ir/coverage-unknown-type` | `NODE_FIELDS` 中存在 op 表不认识的类型 |
+| `ir/unlowered-covered` | 已声明 `lowered` 的类型出现 `jsir.unlowered`，且原因不是登记过的族原因 |
 
 ### 8.3 绑定诊断
 
@@ -513,6 +513,8 @@ IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 
 | TypeScript |               79 | 透传，原因 `family/typescript`   |
 | Flow       |               57 | 透传，原因 `family/flow`         |
 | 实验性     |               10 | 透传，原因 `family/experimental` |
+
+未覆盖的核心族与辅助类型分别透传为 `family/pending` 与 `family/auxiliary`。
 
 核心族的 89 个类型：
 
