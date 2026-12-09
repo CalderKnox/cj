@@ -3,7 +3,7 @@
 `src/insights/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
-> **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。
+> **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。该文档已是 **v2 规格**（可逆的结构化 IR，参考 google/jsir）；v2 代码尚未落地，当前实现是 v1，其合同见该文档附录 A。设计理由见 [`analysis-ir-design.md`](analysis-ir-design.md)，交付顺序见 [`analysis-ir-development-plan.md`](analysis-ir-development-plan.md)。
 >
 > **CPG 投影**：`analyzeProgram(source, { cpg: true })` 会附加 `report.cpg`（节点 / 边 / 统计 / 完整性），CLI 入口是 `--analyze --cpg`。
 > 它是只读投影与编排基础设施，不是新的分析层；默认报告不包含该键。 Schema、CDG / DUG 语义与切片 API 见 [`cpg.md`](cpg.md)。
