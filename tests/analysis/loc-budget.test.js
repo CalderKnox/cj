@@ -22,7 +22,15 @@ const ANALYSIS = path.resolve(import.meta.dirname, "../../src/insights");
 // threading through solving/capabilities/judgement, validated dynamic evidence
 // reused by the type layer, O(V) dominators + O(1) dominance queries, and the
 // public investigate entry contract. Intentional +300-line maintenance budget.
-const BASELINE = 25750;
+// CJIR v2 V2-1 cut (2026-12-09): ir-core.js + ir-ops.js + ir-lower.js +
+// ir-lift.js; ir-verify.js keeps the v1 verifier until V2-4b and gains the v2
+// verifier; ir.js adds the lazy buildModuleIR entry; references.js hardens the
+// binding table against scope.crawl(). Measured +1,887 over the previous
+// baseline (plan estimate +1,300 assumed deleting the v1 verifier in V2-1,
+// which V2-4b needs). Approved as part of the CJIR v2 implementation goal.
+// CJIR v2 V2-2 cut (2026-12-09): full core node coverage in the op table;
+// measured +460 over V2-1 (plan estimate +1,050).
+const BASELINE = 27980;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => file.endsWith(".js"));

@@ -1,8 +1,12 @@
 import { buildCallOps } from "./call-op.js";
+import { MODULE_IR_VERSION } from "./ir-core.js";
+import { lowerProgram } from "./ir-lower.js";
 import { createBindingTable, extractReferences } from "./references.js";
 
 /** ProgramIR 的版本；缓存与诊断键的一部分。 */
 export const IR_VERSION = 1;
+
+export { MODULE_IR_VERSION };
 
 /**
  * 一次构建共享上下文：binding table、references、function index 与 js.call ops。
@@ -58,6 +62,20 @@ export function buildProgramIR(programCFG, options = {}) {
     byNodeId: opSet.byNodeId,
     byNode: opSet.byNode,
   });
+}
+
+/**
+ * 构建 CJIR v2 的 `ModuleIR`（惰性入口）。
+ *
+ * 调用方必须传入已经建立的 binding table，保证绑定键与引用索引同源；
+ * 本函数不创建新的 table，避免重复编号。
+ *
+ * @param {object} programPath Babel Program 的 NodePath
+ * @param {{ table: object, sourceHash?: string, astVersion?: number }} options
+ * @returns {object} ModuleIR
+ */
+export function buildModuleIR(programPath, options = {}) {
+  return lowerProgram(programPath, options);
 }
 
 /**

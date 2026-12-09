@@ -157,7 +157,9 @@ cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
         cj:analysisOpSymbolComponent , cj:analysisCallShapeComponent ,
         cj:analysisCallResolveComponent , cj:analysisCallOpComponent ,
         cj:analysisCallBoundaryComponent , cj:analysisIrVerifyComponent ,
-        cj:analysisIrComponent , cj:analysisCpgComponent ,
+        cj:analysisIrComponent , cj:analysisIrCoreComponent ,
+        cj:analysisIrOpsComponent , cj:analysisIrLowerComponent ,
+        cj:analysisIrLiftComponent , cj:analysisCpgComponent ,
         cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
         cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
         cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
@@ -238,8 +240,32 @@ cj:analysisIrVerifyComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisIrComponent a cj:AnalysisInfrastructure ;
     rdfs:label "insights/ir.js"@en ;
-    rdfs:comment "ProgramIR 的单一构建上下文：table、references 与 js.call ops。"@zh ;
+    rdfs:comment "ProgramIR 的单一构建上下文：table、references 与 js.call ops；惰性暴露 CJIR v2 的 buildModuleIR。"@zh ;
     cj:sourceFile "src/insights/ir.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrCoreComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-core.js"@en ;
+    rdfs:comment "CJIR v2 的 Op / Block / Region / Value 与结构摘要。"@zh ;
+    cj:sourceFile "src/insights/ir-core.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrOpsComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-ops.js"@en ;
+    rdfs:comment "CJIR v2 的 op 布局表、角色映射与节点覆盖记录的单一所有者。"@zh ;
+    cj:sourceFile "src/insights/ir-ops.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrLowerComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-lower.js"@en ;
+    rdfs:comment "AST → CJIR v2 的单一通用 lowering 遍历器与绑定捕获。"@zh ;
+    cj:sourceFile "src/insights/ir-lower.js" ;
+    cj:isInfrastructure true .
+
+cj:analysisIrLiftComponent a cj:AnalysisInfrastructure ;
+    rdfs:label "insights/ir-lift.js"@en ;
+    rdfs:comment "CJIR v2 → AST 的单一通用 lifting 遍历器与 trivia 回挂。"@zh ;
+    cj:sourceFile "src/insights/ir-lift.js" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;

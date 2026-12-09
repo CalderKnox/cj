@@ -76,6 +76,7 @@ const SKIP_KINDS = new Set([
  */
 export function createBindingTable() {
   const keys = new WeakMap();
+  const byIdentifier = new WeakMap();
   const entries = new Map();
   let next = 0;
 
@@ -87,9 +88,25 @@ export function createBindingTable() {
 
       let key = keys.get(binding);
 
+      // `scope.crawl()` 会给作用域自己的 Binding 换新对象身份，但
+      // `binding.identifier` 节点保持稳定。按标识符节点回退，保证同一
+      // 快照重建时键不变。
+      if (!key && binding.identifier) {
+        key = byIdentifier.get(binding.identifier);
+
+        if (key) {
+          keys.set(binding, key);
+        }
+      }
+
       if (!key) {
         key = `b${next++}`;
         keys.set(binding, key);
+
+        if (binding.identifier) {
+          byIdentifier.set(binding.identifier, key);
+        }
+
         entries.set(key, { key, name, kind: binding.kind ?? null, binding });
       }
 
