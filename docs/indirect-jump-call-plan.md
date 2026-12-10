@@ -1,7 +1,7 @@
 # inline 间接跳转 / 间接调用：落点、解析器接口与裁决接入
 
 > 状态：调研（A2），未实施
-> 范围：`packages/restore/src/transformer/control-flow`、`inline/`、`reference/`、`tests/reconstruction/` 约束：只读调研；fail-closed；不改现有输出/状态/rejection 依赖：Phase 1 A0 裁决契约（`docs/capability-enhancement-parallel-plan.md:136-186`）、Phase 2 P2-A/B/C 文件划分（同文件 `:454-471`）
+> 范围：`packages/restore/src/transformer/control-flow`、`inline/`、`reference/`、`packages/verification/src/reconstruction/` 约束：只读调研；fail-closed；不改现有输出/状态/rejection 依赖：Phase 1 A0 裁决契约（`docs/capability-enhancement-parallel-plan.md:136-186`）、Phase 2 P2-A/B/C 文件划分（同文件 `:454-471`）
 
 ---
 
@@ -34,9 +34,9 @@
 | dispatcher | `packages/restore/src/deobfuscate.ts:90` | `restoreSwitchDispatchers()`，在 table 之后 |
 | rebuild 复用 | `packages/restore/src/rebuild.ts:16` | `rebuildBundle` 用同一 `buildPlugins`，按固定点执行（`:109-110`、`:515-522`） |
 | reduction 复用 | `packages/restore/src/verified-reduction.ts:645` | `applyCandidate` 里单跑 `inlineSimpleFunctions()` |
-| 顺序测试 | `tests/hybrid-fold.test.js:32-50` | 断言 dispatcher 之后 pass 顺序 |
+| 顺序测试 | `packages/verification/src/hybrid-fold.test.ts:32-50` | 断言 dispatcher 之后 pass 顺序 |
 
-> Phase 2 新 resolver 必须插在上述既有位置，不新增第二个遍历入口；否则会破坏 `tests/hybrid-fold.test.js:38-49` 的顺序断言。
+> Phase 2 新 resolver 必须插在上述既有位置，不新增第二个遍历入口；否则会破坏 `packages/verification/src/hybrid-fold.test.ts:38-49` 的顺序断言。
 
 ### 1.2 标量 switch dispatcher
 
@@ -57,7 +57,7 @@
 | `control-flow/dominator-tree.js:89` | `buildPostDominatorTree` | 反向图支配分析；不可达 exit 的节点会被排除 |
 | `control-flow/reconstruct.js:33` | `reconstructControlFlow` | `MAX_STATES = 512`、`MAX_STATEMENTS = 4096`（`:8-9`）；构建状态图（`:180`）；解析转移目标（`:240`）；拒绝不可达带 `var` 的 case（`:263-284`）；自然循环只接受单入口两状态形态（`:111-178`）；`emitRegion` 在 `:291` |
 
-已有测试：`tests/control-flow.test.js:23-473`（线性链、default、环/fallthrough、自然循环、菱形、嵌套菱形、分支汇合、外部状态、eval 跳过、行为等价）；程序级规范形：`tests/reconstruction/reconstruction.test.js:493-517`。
+已有测试：`packages/verification/src/control-flow.test.ts:23-473`（线性链、default、环/fallthrough、自然循环、菱形、嵌套菱形、分支汇合、外部状态、eval 跳过、行为等价）；程序级规范形：`packages/verification/src/reconstruction/reconstruction.test.ts:493-517`。
 
 ### 1.3 数组成员状态机（checksum dispatcher）
 
@@ -73,7 +73,7 @@
 | `control-flow/array-state-values.js:270` | `containsStatesWrite` | 识别赋值/update/delete/for-in-of/解构写入 |
 | `control-flow/array-state-values.js:319` | `usesArguments` | sloppy 参数映射会让 `arguments` 别名改写 states |
 
-已有测试：`tests/control-flow.test.js:484-614`（线性向量、符号分支、slice 入口、环、逃逸/外部写、非常量入口/声明/原型污染）。
+已有测试：`packages/verification/src/control-flow.test.ts:484-614`（线性向量、符号分支、slice 入口、环、逃逸/外部写、非常量入口/声明/原型污染）。
 
 ### 1.4 字面量 table / 引用解析
 
@@ -93,7 +93,7 @@
 | `expression/literal-lookup.js:130` | `resolveObjectLiteralProperty` | 只接受 `ObjectProperty`（getter/setter/method/spread 拒绝，`:134-136`）；`__proto__` 拒绝（`:140`）；缺失键不折（`:155`） |
 | `expression/constant-array.js:26` | `resolveConstantArray` | 接受数组字面量、只读常量表标识符、`TABLE.slice(...)` / `sliceHelper(...)`；`MAX_LENGTH = 4096`、`MAX_DEPTH = 8`（`:18-19`）；表 binding 必须 constant 且通过 `safeLiteralTableForBinding`（`:113-138`） |
 
-已有测试：`tests/reference.test.js:32-120`（数组/字符串）、`:122-178`（对象池）、`:180-266`（逐引用）、`:268-321`（mutation/prototype/optional）、`:323-364`（全局作用域改写）、`:366-447`（属性测试）；table 与内联联动：`tests/decoder-hybrid-dataflow.test.js:101`、`tests/target.test.js:134`。
+已有测试：`packages/verification/src/reference.test.ts:32-120`（数组/字符串）、`:122-178`（对象池）、`:180-266`（逐引用）、`:268-321`（mutation/prototype/optional）、`:323-364`（全局作用域改写）、`:366-447`（属性测试）；table 与内联联动：`packages/verification/src/decoder-hybrid-dataflow.test.ts:101`、`packages/verification/src/target.test.ts:134`。
 
 ### 1.5 inline
 
@@ -117,7 +117,7 @@
 | `inline/simplify-inlined-expression.js:20` | `simplifyInlinedExpression` | 必须化简成字面量或常量表读取结果（`:31-71`），否则放弃 |
 | `inline/substitute-expression.js:9` | `substituteExpression` | 只支持纯表达式子集；不支持的类型返回 null（`:209-211`） |
 
-已有测试：`tests/inline.test.js:29-168`（基础内联、偏移表、链式、提升函数、各类拒绝、directive）、`:170-217`（运行时等价）、`:240-280`（自记忆化解码器）、`:282-405`（对象池、getter/this、mutation/escape、eval/全局别名、identifier 实参）、`:407-449`（算术体 + 未初始化 identifier）、`:451-495`（属性测试）、`:497-577`（identity / pure offset call-through）；reduction 路径：`tests/restore/reduction.test.js:101-146`、`:240-247`。
+已有测试：`packages/verification/src/inline.test.ts:29-168`（基础内联、偏移表、链式、提升函数、各类拒绝、directive）、`:170-217`（运行时等价）、`:240-280`（自记忆化解码器）、`:282-405`（对象池、getter/this、mutation/escape、eval/全局别名、identifier 实参）、`:407-449`（算术体 + 未初始化 identifier）、`:451-495`（属性测试）、`:497-577`（identity / pure offset call-through）；reduction 路径：`packages/verification/src/restore/reduction.test.ts:101-146`、`:240-247`。
 
 ---
 
@@ -360,12 +360,12 @@ resolveIndirectJump(loopPath, facts) -> {
 
 按 P2-C（`docs/capability-enhancement-parallel-plan.md:458`、`:468`）：
 
-- 新建 `tests/reconstruction/cases/index.js`：自动发现，导出 `CASES`；每个能力提交一个模块，不改 `generator.js` 以外的人的文件。
-- 在 `tests/reconstruction/generator.js` 新增：
+- 新建 `packages/verification/src/reconstruction/cases/index.ts`：自动发现，导出 `CASES`；每个能力提交一个模块，不改 `generator.js` 以外的人的文件。
+- 在 `packages/verification/src/reconstruction/generator.ts` 新增：
   - `generateIndirectCallCase({ seed, index })` → `kind: "indirect-call"`；
   - `generateIndirectJumpCase({ seed, index })` → `kind: "indirect-jump"`。
 - case 返回形状与 `generateCffCase`（`generator.js:189-242`）一致：`{ id, kind, variant, tier: "tested", original, obfuscated, config, provenance }`；`provenanceOf` 复用 `generator.js:296-304`。
-- 程序级 canonical 由 `restoreProgram(original).code === restoreProgram(obfuscated).code` 判定（`tests/reconstruction/benchmark.js:359-398`）。拒绝 case 不要求 canonical 相等，断言 `restoreProgram(obfuscated).code` 保留 `switch`/`while`，并断言 decision log 出现对应 `reject`。
+- 程序级 canonical 由 `restoreProgram(original).code === restoreProgram(obfuscated).code` 判定（`packages/verification/src/reconstruction/benchmark.ts:359-398`）。拒绝 case 不要求 canonical 相等，断言 `restoreProgram(obfuscated).code` 保留 `switch`/`while`，并断言 decision log 出现对应 `reject`。
 - 所有 case 必须是 **script**，不能是 ESM；否则 `restore.js:136/349` 会走 `module-source-not-executable` 并回退。
 
 ### 4.2 间接调用 case（`generateIndirectCallCase`）
@@ -505,7 +505,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 
 `switch-dispatcher.js:60-62` 按 `resolveIndirectJump -> analyzeDispatcherDetailed -> analyzeArrayDispatcherDetailed` 顺序尝试，并在 `:70-76` 替换前记 accept、在所有失败分支记 reject。这样：
 
-- `analyzeDispatcher` / `analyzeArrayDispatcher` 的现有导出和测试（`tests/control-flow.test.js`）保持不变。
+- `analyzeDispatcher` / `analyzeArrayDispatcher` 的现有导出和测试（`packages/verification/src/control-flow.test.ts`）保持不变。
 - 每个循环最多产生一条 `resolve-indirect-jump` reject 或一条 `restore-switch-dispatchers` accept，不会出现“静默跳过”。
 
 ### 5.4 anchor / evidenceHash / path 规则
@@ -517,7 +517,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
   - callee：`${pass}/${bindingKey}/${start}:${end}/${ordinal}`
   - jump：`${pass}/${tableBindingKey}/${loopStart}:${loopEnd}/${variant}/${ordinal}`
   - `bindingKey` 用 `${binding.kind}:${binding.identifier.name}:${binding.path.node.start}`（与 `analysis/facts.js` 的 `bindingKey` 语义一致，见 `:372-377`、`:485-497`）。
-- `evidenceHash`：对 `{ snapshotId, bindingKey, targetStart, targetEnd, calleeKind, tableKey, variant, entryKey }` 做 `sha256(stableStringify(...))`（`packages/engine/src/hash.ts` 的 `sha256`；`tests/reconstruction/generator.js:296-304` 的 `provenanceOf` 是同一模式）。
+- `evidenceHash`：对 `{ snapshotId, bindingKey, targetStart, targetEnd, calleeKind, tableKey, variant, entryKey }` 做 `sha256(stableStringify(...))`（`packages/engine/src/hash.ts` 的 `sha256`；`packages/verification/src/reconstruction/generator.ts:296-304` 的 `provenanceOf` 是同一模式）。
 - `evidence` 不得包含 AST 节点或 Babel Binding；只放可序列化的 `bindingKey`、span、键、原因码、引用位置列表。
 - `scope`：`{ functionStart, functionEnd }` 或 `{ program: true }`；用于 A0 的 anchor 稳定性和冲突聚合。
 
@@ -579,7 +579,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 | `readIndirectEntry` | 同上 | `readEntry` 不处理表投影入口（`entry-state.js:15-81`） |
 | `parseIndirectCases` / `buildNormalizedCases` | 同上 | 需要把两种间接形态归一化成 `parseCases` 兼容结构（`case-parser.js:15`） |
 | `analyzeDispatcherDetailed` / `analyzeArrayDispatcherDetailed` | `indirect-jump.js` 或 P2-F 指定文件 | 现有分析器返回 `Statement[] | null`，无法记录 reject 原因 |
-| `tests/reconstruction/cases/index.js` + `generateIndirectCallCase` + `generateIndirectJumpCase` | `tests/reconstruction/` | P2-C 的自动发现约定；避免所有能力都改 `generator.js` |
+| `packages/verification/src/reconstruction/cases/index.ts` + `generateIndirectCallCase` + `generateIndirectJumpCase` | `packages/verification/src/reconstruction/` | P2-C 的自动发现约定；避免所有能力都改 `generator.js` |
 
 ---
 
@@ -591,7 +591,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 4. **工厂表 / 别名表的覆盖**：`resolvePoolMethod` 只支持 `ObjectExpression`（`resolve-function.js:172`）；`table-analysis.js:132-151`、`:157-187` 已支持工厂和别名。新 resolver 必须自己组合这两套逻辑，存在守卫漂移风险；建议为 `resolveTableHeldFunction` 写独立 accept/refuse 测试（§4.2）。
 5. **间接转移求值**：`readStateAssignment` 只接受常量（`state-assignment.js:7-27`）；`state = T[state]` / `state = T[state - 1]` 需要新的标量求值器。若实现不当，容易在求值顺序或副作用上引入偏差；J7 必须只允许“状态标识符 + 常量 + 常量算术”，其余 `side-effectful-key`。
 6. **多语句 / 递归内联**：现有 `getReturnExpressionPath` 只接受单一 return（`return-expression.js:12-39`），`inlineCall` 也以此为前提（`function-inlining.js:87-94`）。Phase 2 初期应保持“单一 return / call-through”范围；多语句内联需要新的预算、变量提升和 completion value 守卫，不在 A2 的 resolver 接口内。
-7. **决策接入不改签名**：`analyzeDispatcher` / `analyzeArrayDispatcher` 当前返回 `Statement[]|null`（`analyze-dispatcher.js:12-64`、`array-dispatcher.js:54-68`），直接改成 `{ ok, statements, reason }` 会破坏 `tests/control-flow.test.js` 和 `switch-dispatcher.js:60-62`。P2-F 应新增 `*Detailed` wrapper，保持现有导出不变。
+7. **决策接入不改签名**：`analyzeDispatcher` / `analyzeArrayDispatcher` 当前返回 `Statement[]|null`（`analyze-dispatcher.js:12-64`、`array-dispatcher.js:54-68`），直接改成 `{ ok, statements, reason }` 会破坏 `packages/verification/src/control-flow.test.ts` 和 `switch-dispatcher.js:60-62`。P2-F 应新增 `*Detailed` wrapper，保持现有导出不变。
 8. **`programBindings` 契约**：`model/contract.js:23`、`:50-53` 要求顶层绑定集合不变。间接调用内联本身不会删除顶层函数声明，但后续 B3 deadBindings 可能在函数不再被引用时删除它；Phase 2 的 accept 决策应把“目标函数仍被保留”作为证据，不要假设后续 pass 一定保留。
 9. **ESM 回退**：`restore.js:136`、`:349` 对 ESM 输入走 `module-source-not-executable`；§4 的所有 case 必须是 script。若 generator 误生成 `export`/`import`，等价验证不会执行，决策记录会显示 accept 但最终 `status: "reverted"`，测试会误判。
 10. **Gate G1 依赖**：Phase 2 必须在 Phase 1 C4 ACCEPTED 后启动（`docs/capability-enhancement-parallel-plan.md:452`）。A0 契约已落地且与本文 §5.1 对齐；若后续 C3/C4 调整 `decision.js` 的字段或 `stats.js` 的转发方式，§5.2/§5.3 的 `check/code` 映射需要重新核对。

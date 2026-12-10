@@ -14,8 +14,8 @@
 | 约束完整性 | `packages/analysis/src/constraints.ts`、`packages/analysis/src/insight.ts` |
 | 动态证据校验 | `packages/analysis/src/index.ts`、`packages/analysis/src/type-system.ts`、`packages/analysis/src/insight.ts` |
 | 公开契约 | `packages/cj/src/index.ts`、`packages/analysis/src/insight.ts`、`packages/analysis/src/insight-taxonomy.ts` |
-| 大输入 | `packages/analysis/src/cfa.ts`、`tests/optimization/cfa-scale-benchmark.js`、`tests/optimization/investigate-bundle-benchmark.js`、`tests/optimization/cfa-scale.test.js` |
-| 验收 | `tests/analysis/*`、`tests/restore/runtime-instrument.test.js`、`tests/vv/baselines/api.json` |
+| 大输入 | `packages/analysis/src/cfa.ts`、`packages/verification/src/optimization/cfa-scale-benchmark.ts`、`packages/verification/src/optimization/investigate-bundle-benchmark.ts`、`packages/verification/src/optimization/cfa-scale.test.ts` |
+| 验收 | `packages/verification/src/analysis/*`、`packages/verification/src/restore/runtime-instrument.test.ts`、`packages/verification/src/vv/baselines/api.json` |
 | 文档 / 本体 | `README.md`、`docs/insight-engine.md`、`docs/program-analysis.md`、`ontology/facts/cj-facts.ttl` |
 
 ## 2. 缺口一：`constraints-budget` 与 `complete:true` 并存
@@ -42,7 +42,7 @@ const result = investigate("function f(x){if(x===1)return 2;return 3;}", {
 - `createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级；
 - 收集触顶时缺失观察可能让“全部收集到的观察一致”为假，因此不再输出 `proven-*`，只保留 `constraint-budget`（`low` / `inconclusive`）。
 
-验收：`tests/analysis/constraints.test.js`（正常 / 精确触顶边界 / 触顶 / 拒绝）、 `tests/analysis/insight.test.js`（能力、裁决、部分证据）、 `tests/analysis/restore-evidence.test.js`（下游审计）。
+验收：`packages/verification/src/analysis/constraints.test.ts`（正常 / 精确触顶边界 / 触顶 / 拒绝）、 `packages/verification/src/analysis/insight.test.ts`（能力、裁决、部分证据）、 `packages/verification/src/analysis/restore-evidence.test.ts`（下游审计）。
 同时复核了 CPG / probe / pattern / fuzz / trace 的 `complete` 均由截断或缺失推导，未发现同类不一致。
 
 ## 3. 缺口二：过期 `sourceHash` 仍进入类型层
@@ -173,26 +173,26 @@ pnpm vv
 ```bash
 pnpm vv
 
-pnpm exec vitest run tests/analysis tests/optimization \
-  tests/restore/runtime-instrument.test.js tests/restore/insight.test.js
+pnpm exec vitest run packages/verification/src/analysis packages/verification/src/optimization \
+  packages/verification/src/restore/runtime-instrument.test.ts packages/verification/src/restore/insight.test.ts
 
-node tests/optimization/cfa-scale-benchmark.js \
+node packages/verification/dist/optimization/cfa-scale-benchmark.js \
   --sizes 1000,10000,30000,100000 --repeat 3
-node tests/optimization/cfa-scale-benchmark.js \
+node packages/verification/dist/optimization/cfa-scale-benchmark.js \
   --sizes 400,800,1600,3200 --repeat 3
-node tests/optimization/cfa-scale-benchmark.js --legacy \
+node packages/verification/dist/optimization/cfa-scale-benchmark.js --legacy \
   --sizes 400,800,1600,3200 --repeat 3
 
-node tests/optimization/investigate-bundle-benchmark.js \
+node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
   --file sample/mssdk.min.js --repeat 3 --config default,no-cpg --cfa
-node tests/optimization/investigate-bundle-benchmark.js \
+node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
   --file sample/sojson.v7.js --repeat 3 --config default,no-cpg --cfa
 
 # 改前 / 改后端到端：HEAD 只读导出，软链当前 node_modules
 headdir=$(mktemp -d)
 git archive HEAD | tar -x -C "$headdir"
 ln -s "$PWD/node_modules" "$headdir/node_modules"
-node tests/optimization/investigate-bundle-benchmark.js \
+node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
   --file sample/mssdk.min.js --repeat 3 --config default,no-cpg \
   --baseline-module "$headdir/src/insights/insight.js"
 ```
@@ -206,6 +206,6 @@ node tests/optimization/investigate-bundle-benchmark.js \
 - 真实 bundle 数据的局限：mssdk 单函数最大 101 节点，未触发 CFA 平方级路径；
   默认 `investigate` 在 4 GB 堆上限下峰值约 0.92 GB（未设上限的早期运行约 1.49 GB），主要来自 CPG，关闭 CPG 后约 0.82 GB。大函数路径的结论仍由可控
   合成样本提供。旧版 100000 节点为 O(V²) 内存外推，未实际运行；实测范围止于 3198 节点（1.48 GB）。改前基线是 `/private/tmp` 下的 HEAD 归档，不进入仓库。
-- 分析模块 LOC 预算从 25,450 调整到 25,750（+300，已写入 `tests/analysis/loc-budget.test.js` 的增量记录）；这是本次能力增量的显式记录，
+- 分析模块 LOC 预算从 25,450 调整到 25,750（+300，已写入 `packages/verification/src/analysis/loc-budget.test.ts` 的增量记录）；这是本次能力增量的显式记录，
   不是降低质量门槛。
 - 未提交、未推送、未合并；工作树保留给协调者复核。

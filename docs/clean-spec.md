@@ -6,7 +6,7 @@
 
 - `cleanBundle` 已从 `packages/restore/src/index.ts` / `packages/cj/src/index.ts` 导出，CLI 默认
   走 clean；快速未验证路径需显式 `--deobfuscate`；
-- `tests/restore/clean.test.js` 与 `tests/acceptance/clean.test.js` 已进入 Vitest / V&V 套件；
+- `packages/verification/src/restore/clean.test.ts` 与 `packages/verification/src/acceptance/clean.test.ts` 已进入 Vitest / V&V 套件；
 - `check/output-lint` 已注册到 V&V 的 check lanes，采用“输入差分预算”的 correctness 门禁；
 - `test/acceptance` 已注册为独立测试分类 lane。
 
@@ -114,7 +114,7 @@ CLI / 库调用
 
 **验收**：
 
-1. 对每个 proof，`guard` 属于已知守卫集合，`effect` 属于 MECE 分类，`status` 为 `pass`，且 `laws` 与 `tests/rebuild/formal.test.js` 的 L1a/L1b/L2a/L2b/L3 对应；
+1. 对每个 proof，`guard` 属于已知守卫集合，`effect` 属于 MECE 分类，`status` 为 `pass`，且 `laws` 与 `packages/verification/src/rebuild/formal.test.ts` 的 L1a/L1b/L2a/L2b/L3 对应；
 2. 对抗样本（getter、Proxy、`throw`、带标签 `continue`、不可达 `var` 提升、 Annex B 块级函数、模块说明符）差分指纹不变；
 3. `eval` / `with` 样本的 `audit.transforms` 全为 0，且 `refusals` 含原因。
 
@@ -214,7 +214,7 @@ clean 审计至少绑定：
 
 ### R8 BDD / ATDD 验收映射
 
-- §5 的每个 BDD 场景都必须有对应可执行验收测试；位于 `tests/acceptance/clean.test.js`。
+- §5 的每个 BDD 场景都必须有对应可执行验收测试；位于 `packages/verification/src/acceptance/clean.test.ts`。
 - 每个场景必须至少映射到一条 R1–R7 需求与一条 V&V lane（§6）。
 - 验收套件默认 strict：任一场景失败即拒绝，不能用"跳过"代替失败。
 - ATDD 只消费已有证据，不重新定义"等价"；它验证的是"需求是否被正确构建"。
@@ -243,11 +243,11 @@ clean 审计至少绑定：
 
 ## 5. BDD 场景
 
-[S1–S9 验收测试](../tests/acceptance/clean.test.js)定义场景、需求编号、V&V lane 与 QuickJS 断言。
+[S1–S9 验收测试](../packages/verification/src/acceptance/clean.test.ts)定义场景、需求编号、V&V lane 与 QuickJS 断言。
 
 ## 6. ATDD / V&V 证据映射
 
-[场景登记](../tests/acceptance/clean.test.js)校验 S1–S9 均有需求、lane 与实际执行的测试。[Confirm](../tests/vv/stages/confirm.js)和[accept](../tests/vv/stages/accept.js)检查最终证据。
+[场景登记](../packages/verification/src/acceptance/clean.test.ts)校验 S1–S9 均有需求、lane 与实际执行的测试。[Confirm](../packages/verification/src/vv/stages/confirm.ts)和[accept](../packages/verification/src/vv/stages/accept.ts)检查最终证据。
 
 ## 7. 明确不保证
 

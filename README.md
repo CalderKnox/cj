@@ -931,7 +931,7 @@ await sandbox.dispose();
 
 ```bash
 pnpm engine:verify          # 输出可复现的 JSON 证据
-pnpm vitest run tests/engine
+pnpm vitest run packages/verification/src/engine
 ```
 
 设计与威胁模型见 [packages/engine/src/README.md](packages/engine/src/README.md)，
@@ -973,9 +973,11 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
     ├→ @cj/engine
     ├→ @cj/analysis
     └→ @cj/core
+
+@cj/verification ─→ cj, @cj/restore, @cj/engine, @cj/analysis, @cj/core
 ```
 
-`packages/cj/src/index.ts` 只做公共 API 聚合（barrel），不包含业务逻辑。
+`packages/cj/src/index.ts` 只做公共 API 聚合（barrel），不包含业务逻辑。`@cj/verification` 是私有 workspace 包，承载测试与六阶段 V&V，不进入发布产物。
 
 | 路径 | 职责 |
 | --- | --- |
@@ -984,8 +986,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 | `packages/analysis/` | 只读 CFG、数据流、CPG、CJIR 与洞察 |
 | `packages/restore/` | 守卫式变换、重建、还原、清洁与输出门禁 |
 | `packages/cj/` | CLI、公共 API 门面、发布产物 `dist/` |
-| `tests/` | 单元、集成、性质与对抗测试 |
-| `tests/vv/` | 六阶段 V&V 门禁与证据 |
+| `packages/verification/` | 私有 workspace 包：单元、集成、性质与对抗测试，以及六阶段 V&V 门禁与证据 |
 | `ontology/` | 机器可校验的模块、接口、守卫、分层与验证事实 |
 
 ### 扩展新 pass
@@ -993,7 +994,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 1. 在 `packages/restore/src/transformer/` 对应子目录新建实现；新文件使用 TypeScript；
 2. 在该目录的 barrel 中追加 re-export；
 3. 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入；
-4. 在 `tests/` 中同时提供接受与拒绝样例，并断言输出形态、运行时语义和审计原因；
+4. 在 `packages/verification/src/` 中同时提供接受与拒绝样例，并断言输出形态、运行时语义和审计原因；
 5. 同步 `ontology/facts/cj-facts.ttl` 的 Pass / Guard / sourceFile 证据。
 
 `deobfuscate()` 会重复执行整组 pass（默认最多 4 轮），以处理 pass 之间
@@ -1011,8 +1012,8 @@ pnpm typecheck                                        # tsc project-reference �
 
 # 测试
 pnpm test                                             # 完整 Vitest 套件
-pnpm vitest run tests/expression.test.js              # 单个测试文件
-pnpm vitest run tests/expression.test.js -t "folds"   # 按名称运行单个测试
+pnpm vitest run packages/verification/src/expression.test.ts              # 单个测试文件
+pnpm vitest run packages/verification/src/expression.test.ts -t "folds"   # 按名称运行单个测试
 pnpm test:watch
 pnpm test:rebuild
 pnpm test:restore
@@ -1067,7 +1068,7 @@ CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用
 
 `pnpm vv` 执行完整验收，`pnpm vv:json` 输出机器可读结果。
 证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规格](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
-门禁配置由 `tests/vv/config.js` 提供，仓库覆盖项位于 `tests/vv/config.json`。
+门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。
 
 ## 已知限制
 

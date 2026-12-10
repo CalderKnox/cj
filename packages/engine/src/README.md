@@ -68,7 +68,7 @@ createSandbox(options)
 4. **之后**才允许用户代码执行。
 
 因此用户代码运行时，`Object.getOwnPropertyNames(globalThis)` 中不存在任何 `__cj_*`；即使 guest 事后伪造同名全局，宿主仍持有原始引用，不受影响。对应的
-证据是 `isolation.bootstrap-traces` 与 `adversarial.test.js` 的伪造测试。
+证据是 `isolation.bootstrap-traces` 与 `adversarial.test.ts` 的伪造测试。
 
 ## 隔离能力
 
@@ -128,15 +128,15 @@ createSandbox(options)
 
 ```bash
 pnpm engine:verify        # 运行两个运行时 + 确定性 + 差分，输出 JSON 证据
-pnpm vitest run tests/engine
+pnpm vitest run packages/verification/src/engine
 pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证据链
 ```
 
 - **对抗性探针**：`packages/engine/src/verify/probes`，当前 64 条，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源。
-- **性质测试**：`tests/engine/property.test.js`（fast-check）。
-- **形式化证明**：`tests/engine/formal.test.js`（z3），证明时钟单调、加法
+- **性质测试**：`packages/verification/src/engine/property.test.ts`（fast-check）。
+- **形式化证明**：`packages/verification/src/engine/formal.test.ts`（z3），证明时钟单调、加法
   结合、长度/条目边界等数学不变量。
-- **V&V lane**：`tests/vv/validate/engine.js`，把探针摘要、确定性、跨运行时
+- **V&V lane**：`packages/verification/src/vv/validate/engine.ts`，把探针摘要、确定性、跨运行时
   差分、环境源码一致性纳入仓库级证据链。
 
 详细证明义务与威胁模型见 [`docs/engine-verification.md`](../../../docs/engine-verification.md)。

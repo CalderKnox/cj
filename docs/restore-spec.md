@@ -90,7 +90,7 @@ restoreProgram(code, options) -> {
 ### R4 证据
 
 - 审计绑定 `inputHash` / `outputHash` / `runtime.configHash` / `runtime.environmentHash` / `seed`。
-- 形式化证明与对抗矩阵由 `tests/rebuild/formal.test.js` 与 `tests/rebuild/adversarial.test.js` 覆盖，审计的 `rebuild.audit.proofs` 记录对应定律（L1a/L1b/L2a/L2b/L3）。
+- 形式化证明与对抗矩阵由 `packages/verification/src/rebuild/formal.test.ts` 与 `packages/verification/src/rebuild/adversarial.test.ts` 覆盖，审计的 `rebuild.audit.proofs` 记录对应定律（L1a/L1b/L2a/L2b/L3）。
 - V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价、重放稳定性与裁决证据。
 
 #### R4.1 精细化裁决日志（`audit.adjudication`）

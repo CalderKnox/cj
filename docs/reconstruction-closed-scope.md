@@ -1,7 +1,7 @@
 # 重构能力的封闭可验证范围（Reconstruction Closed Scope）
 
 > 状态：调研结论（A3，只读产出）
-> 适用范围：`cj` 的 `restore` / `clean` / `rebuild` 重构能力与 `tests/reconstruction/` 验收语料
+> 适用范围：`cj` 的 `restore` / `clean` / `rebuild` 重构能力与 `packages/verification/src/reconstruction/` 验收语料
 > 最后更新：2026-12-10
 >
 > 依据：[restore-spec](restore-spec.md)、[reconstruction-inverse-problem](reconstruction-inverse-problem.md)、 [capability-enhancement-parallel-plan](capability-enhancement-parallel-plan.md) §0 / §9、 [AGENTS.md](../AGENTS.md)、[engine-verification](engine-verification.md)。
@@ -56,13 +56,13 @@
 | ID | oracle | 形式 |
 | --- | --- | --- |
 | **O1** | closed-runtime differential | `verifyEquivalence(original, candidate, { replays: >=2 })` 为 `equivalent`；`configHash` / `environmentHash` 一致；无 truncated；最终 `restoreProgram`/`cleanBundle` 为 `verified`（`packages/engine/src/equivalence.ts:94-152`；`packages/restore/src/restore.ts:110-151`） |
-| **O2** | canonical convergence + AST 结构等价 | `restoreProgram(original)` 与 `restoreProgram(obfuscated)` 都 `verified` 且输出逐字节相同（`tests/reconstruction/benchmark.js:363-374`）；再用 `normalizeProgram` 的 `stableStringify` 比较结构（`tests/reconstruction/fidelity.js:21-65,84-113`） |
+| **O2** | canonical convergence + AST 结构等价 | `restoreProgram(original)` 与 `restoreProgram(obfuscated)` 都 `verified` 且输出逐字节相同（`packages/verification/src/reconstruction/benchmark.ts:363-374`）；再用 `normalizeProgram` 的 `stableStringify` 比较结构（`packages/verification/src/reconstruction/fidelity.ts:21-65,84-113`） |
 | **O3** | 裁决证据 | 每个 accept / reject 都写入 Phase 1 A0 的 decision log（anchor + check + code）；summary 与 `status` / rejection 一致 |
 | **O4** | fail-closed 拒绝 | 拒绝用例返回 `reverted` / `unverified`，候选等于输入，reason code 精确匹配；不得静默放行 |
 | **O5** | 映射校验（仅 source map lane） | 生成 map 后对锚点集合做位置映射校验；不参与运行时等价 |
 | **O6** | 非语义 AST / 解析证据（仅 JSX lane） | 启用 jsx 插件解析、`normalizeProgram` 结构比较；不声明运行时等价 |
 
-程序级差分默认只使用 `node` + `quickjs` 两个 oracle；`reference` 在 `kind: "program"` 时显式 `skipped`（`tests/reconstruction/oracle.js:105-159`）。表达式带预置环境，避免两侧同报 `ReferenceError` 的假通过（`tests/reconstruction/oracle.js:161-172`）。
+程序级差分默认只使用 `node` + `quickjs` 两个 oracle；`reference` 在 `kind: "program"` 时显式 `skipped`（`packages/verification/src/reconstruction/oracle.ts:105-159`）。表达式带预置环境，避免两侧同报 `ReferenceError` 的假通过（`packages/verification/src/reconstruction/oracle.ts:161-172`）。
 
 ---
 
@@ -92,7 +92,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 ### 2.3 `moduleLinkage` 与 ESM 的结构性排除
 
 - `moduleLinkage` 只识别真正的 `import` / `export`（`packages/restore/src/model/contract.ts:81-132`）。CJS / UMD 的 `require` / `module.exports` 不在其中，因此 **CJS / IIFE 包不受 moduleLinkage 阻挡**。
-- 任何改变 import/export 的 ESM 重写都会直接违反 `moduleLinkage`；更重要的是，当前引擎用 `vm.evalCode(code, filename)` 以 **script** 方式执行，不传 module flag（`packages/engine/src/runtime/quickjs.ts:289`）。`restoreProgram()` 检测到 `resolvedSourceType === "module"` 后跳过验证并标记 `module-source-not-executable`；strict 下回退（`packages/restore/src/restore.ts:91-143`；`tests/restore/restore.test.js:137-148`；restore-spec:114-115,128）。因此 ESM 输出无法建立封闭运行时等价证明。
+- 任何改变 import/export 的 ESM 重写都会直接违反 `moduleLinkage`；更重要的是，当前引擎用 `vm.evalCode(code, filename)` 以 **script** 方式执行，不传 module flag（`packages/engine/src/runtime/quickjs.ts:289`）。`restoreProgram()` 检测到 `resolvedSourceType === "module"` 后跳过验证并标记 `module-source-not-executable`；strict 下回退（`packages/restore/src/restore.ts:91-143`；`packages/verification/src/restore/restore.test.ts:137-148`；restore-spec:114-115,128）。因此 ESM 输出无法建立封闭运行时等价证明。
 - quickjs-wasi 本身支持 `EvalFlags.TYPE_MODULE`，但当前引擎**有意**只走 script 路径。启用 module 模式会改变证明边界（模块链接、import 解析、异步模块求值），属于 future lane，不在本批。
 
 ### 2.4 `directives` 约束
@@ -112,8 +112,8 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 | **Async/await reconstruction** | **受限**（仅原生 Promise） | `Promise` / `Promise.prototype.then` 必须未被遮蔽或改写；无自定义 thenable；无 monkey-patch；`await` 与 `.then` 的微任务 tick 差异必须由 O1 接受或静态拒绝；async 函数不可构造、无 `prototype`、`name` / `length` 变化需守卫 | O1（含微任务结算与日志顺序）+ O2 + O3 + O4 | `packages/restore/src/transformer/async/await.ts` | P3-C；若函数值暴露，依赖 P3-B 或静态 name/length 守卫；与 TS `__awaiter/__generator` 协同 |
 | **Class reconstruction** | **受限（窄子集）** | 只处理「构造函数 + 原型方法」的窄形态；必须守卫 prototype 身份/逃逸、属性描述符（可枚举性差异）、`name` / `length`、`new` 调用、sloppy `this`、class 严格模式、继承/getter/static/私有字段一律排除；禁止 Program 顶层（全局属性与 TDZ 差异） | O1 + O2 + O3 + O4 + 静态描述符/身份守卫证明 | `packages/restore/src/transformer/class/class.ts` | P3-B（描述符 / name / length 观测扩展）或等价的强制静态守卫；P3-C |
 | **TS helper recovery** | **受限**（允许清单内） | 只允许 `__awaiter` / `__generator` / `__assign` / `__rest` / `__spreadArray` / `__read` / `__extends`；helper 必须精确匹配已知 emitter 形态、未改写、未别名/重绑定、未暴露；排除 `__decorate` / `__param` / `__metadata`；顶层 helper 删除与 `programBindings` / 全局属性观测冲突，需决策 | O1 + O2 + O3 + O4 + helper 形态哈希校验 | `packages/restore/src/transformer/typescript/helpers.ts` | P3-A（内部绑定）+ P3-C；顶层 helper 还需内部绑定观测豁免（或收窄为函数作用域 helper）；`__awaiter/__generator` 依赖 async；`__extends` 依赖 class |
-| **JSX reconstruction** | **排除（默认）** | JSX 不是可执行 script；依赖 React/createElement 宿主语义；quickjs 无该宿主；只能做解析/AST 结构证据 | **O6**（非语义 lane） | 不进入 `packages/restore/src/transformer`；放 `tests/reconstruction/evidence/jsx.js` 或 future lane | 无；不得进入 DEFAULT_THRESHOLDS 的语义指标 |
-| **Source map recovery** | **排除（默认）** | 外部元数据；正确性是映射关系而非运行时行为；栈行列号明确不进行为指纹；仓库无 source-map 依赖 | **O5**（独立映射校验 lane） | 无；future `tests/sourcemap/` 或独立工具 | 无；需要新增 VLQ/consumer 依赖或自研解码 |
+| **JSX reconstruction** | **排除（默认）** | JSX 不是可执行 script；依赖 React/createElement 宿主语义；quickjs 无该宿主；只能做解析/AST 结构证据 | **O6**（非语义 lane） | 不进入 `packages/restore/src/transformer`；放 `packages/verification/src/reconstruction/evidence/jsx.ts` 或 future lane | 无；不得进入 DEFAULT_THRESHOLDS 的语义指标 |
+| **Source map recovery** | **排除（默认）** | 外部元数据；正确性是映射关系而非运行时行为；栈行列号明确不进行为指纹；仓库无 source-map 依赖 | **O5**（独立映射校验 lane） | 无；future `packages/verification/src/sourcemap/` 或独立工具 | 无；需要新增 VLQ/consumer 依赖或自研解码 |
 
 ---
 
@@ -162,7 +162,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 - O1：解包前后的 `verifyEquivalence` 必须 `equivalent`，`replays >= 2`，无 truncated；
 - O2：`restoreProgram(original)` 与 `restoreProgram(obfuscated)` 都 `verified` 且逐字节相同，并用 `normalizeProgram` 校验规范化模块图；
 - O3：每个被接受的 module / require 边都有 decision；
-- 新增阈值建议：`webpackUnpackCanonicalExactRate = 1`（写入 `tests/reconstruction/benchmark.js` 的 `DEFAULT_THRESHOLDS`，由 P3-C/J 统一维护）。
+- 新增阈值建议：`webpackUnpackCanonicalExactRate = 1`（写入 `packages/verification/src/reconstruction/benchmark.ts` 的 `DEFAULT_THRESHOLDS`，由 P3-C/J 统一维护）。
 
 **目录与依赖**
 
@@ -370,13 +370,13 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 **允许的非语义 lane（O6）**
 
 - 启用 `parserPlugins: ["jsx"]` 解析；
-- 用 `normalizeProgram`（`tests/reconstruction/fidelity.js:84-113`）比较 JSX AST 结构；
+- 用 `normalizeProgram`（`packages/verification/src/reconstruction/fidelity.ts:84-113`）比较 JSX AST 结构；
 - 用 `measureReconstruction` 的 AST / token 指标做辅助证据（`fidelity.js:21-65`）；
 - 可选：对 _已编译产物_ 在两个宿主 stub 之间做差分，但只能标记为 advisory，不能进入 `restore` / `clean` 的 fail-closed 语义 lane。
 
 **目录与指标**
 
-- 不进入 `packages/restore/src/transformer`；放 `tests/reconstruction/evidence/jsx.js`（future lane）；
+- 不进入 `packages/restore/src/transformer`；放 `packages/verification/src/reconstruction/evidence/jsx.ts`（future lane）；
 - 不得新增到 `DEFAULT_THRESHOLDS` 的语义指标；如需要，使用 `jsxEvidence...` 且 `status: "open"` 表示未达标。
 
 ---
@@ -399,7 +399,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 
 **目录**
 
-- 无 transformer 目录；future `tests/sourcemap/` 或独立工具。
+- 无 transformer 目录；future `packages/verification/src/sourcemap/` 或独立工具。
 
 ---
 
@@ -415,9 +415,9 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 | `packages/restore/src/transformer/async/await.ts` | Async/await | 原生 Promise 链 → async/await |
 | `packages/restore/src/transformer/class/class.ts` | Class | 窄子集 class 恢复 |
 | `packages/restore/src/transformer/typescript/helpers.ts` | TS helpers | 允许清单内的 helper 消除 |
-| `tests/reconstruction/cases/*.js` | 全部 | P3-C 的自动发现语料；每能力一个模块，避免改 `generator.js` |
-| `tests/reconstruction/evidence/jsx.js`（future） | JSX | 非语义证据 lane |
-| `tests/sourcemap/`（future） | Source map | 映射校验 lane |
+| `packages/verification/src/reconstruction/cases/*.js` | 全部 | P3-C 的自动发现语料；每能力一个模块，避免改 `generator.js` |
+| `packages/verification/src/reconstruction/evidence/jsx.ts`（future） | JSX | 非语义证据 lane |
+| `packages/verification/src/sourcemap/`（future） | Source map | 映射校验 lane |
 
 注册与 `rebuild.js` / `buildPlugins()` 接线由 P3-J 统一完成，避免并行冲突（计划 §9）。新增 pass 必须放在 `packages/restore/src/transformer` 下（AGENTS.md）。
 
@@ -464,8 +464,8 @@ A3（本文档）
 ### 6.3 每项能力的统一验收门槛
 
 - accept 用例、refuse 用例、O1 `equivalent`、O2 规范形一致、O3 决策记录、O4 fail-closed 回退；
-- 新增程序级指标必须 `= 1`（遵循 `tests/reconstruction/benchmark.js:42-59` 的 `DEFAULT_THRESHOLDS` 模式）；
-- 任何修改 `tests/reconstruction/generator.js` / `benchmark.js` / 阈值的动作只由 P3-C / P3-J 执行，能力实现方只贡献 `tests/reconstruction/cases/*.js`；
+- 新增程序级指标必须 `= 1`（遵循 `packages/verification/src/reconstruction/benchmark.ts:42-59` 的 `DEFAULT_THRESHOLDS` 模式）；
+- 任何修改 `packages/verification/src/reconstruction/generator.ts` / `benchmark.js` / 阈值的动作只由 P3-C / P3-J 执行，能力实现方只贡献 `packages/verification/src/reconstruction/cases/*.js`；
 - 不得为了通过而放宽 `equivalent` / `replays >= 2` / truncated 判定。
 
 ---
@@ -495,7 +495,7 @@ A3（本文档）
 
 10. **契约只比较名字，不比较声明种类** `programBindings` 是名字集合（`packages/restore/src/model/contract.ts:155-205`）；`var→let/const`、`function→class` 在顶层都能通过契约但改变全局属性/提升/TDZ。任何依赖契约做安全判断的新 pass 都必须补充运行时或静态守卫。
 
-11. **语料与阈值所有权** 按计划 §2 / §9，`tests/reconstruction/generator.js`、`benchmark.js`、阈值与 loc-budget 基线只能由 P3-C / P3-J / C1 维护；能力实现方只新增 `tests/reconstruction/cases/*.js`，否则并行会冲突。
+11. **语料与阈值所有权** 按计划 §2 / §9，`packages/verification/src/reconstruction/generator.ts`、`benchmark.js`、阈值与 loc-budget 基线只能由 P3-C / P3-J / C1 维护；能力实现方只新增 `packages/verification/src/reconstruction/cases/*.js`，否则并行会冲突。
 
 ---
 

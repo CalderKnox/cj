@@ -19,7 +19,7 @@
 - `op-ast.ts` / `op-symbol.ts` / `call-shape.ts`：函数判定、访问路径、被调身份与 call site；
 - `call-resolve.ts` / `call-op.ts` / `call-boundary.ts`：调用解析、内在效果、调用边界。
 
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `tests/analysis/loc-budget.test.js` 的 25,750 行硬预算约束（2026-12-08 实测 25,633；本次洞察完整性改动按既有增量流程 +300）。
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的 25,750 行硬预算约束（2026-12-08 实测 25,633；本次洞察完整性改动按既有增量流程 +300）。
 
 ## 为什么需要它
 
@@ -210,7 +210,7 @@ const dataflow = buildDataFlow(program, { references });
 - `audit.transforms` 在试验开启时增加候选数、替换数、快照与事实原因码
   统计；未开启时保持原有三字段形状。
 
-读取点替换的对抗覆盖（`tests/optimization/scalar-propagation.test.js` 与 `tests/optimization/corpus.json`）：同值三元 / 条件汇合会折叠；异值三元、
+读取点替换的对抗覆盖（`packages/verification/src/optimization/scalar-propagation.test.ts` 与 `packages/verification/src/optimization/corpus.json`）：同值三元 / 条件汇合会折叠；异值三元、
 未知左值的 `||` / `&&` 短路赋值、`try` / `catch` 中可能写入的绑定、别名成员写、 TDZ、闭包写与同节点写入后的读取都按保守语义保持原样（或只由既有局部传播处理），
 每条拒绝同时校验运行时行为与拒绝原因码。
 
@@ -221,8 +221,8 @@ const dataflow = buildDataFlow(program, { references });
 全局属性，sloppy 脚本中的赋值静默失败，strict / module 在运行期抛错；函数作用域的
 同名局部绑定不受影响。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取另按 reason `dynamic-code-global-write` 拒绝：间接 eval / Function 在全局作用域执行，
 可以写入脚本的全局绑定；函数局部 / 模块绑定不可达。混合分析与动态常量求值共用
-同一套 `arguments` 别名判定（reason `arguments-alias`）。`tests/optimization/known-counterexamples.test.js` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
-与 clean 入口；`tests/optimization/held-out.test.js` 另有一组不参与 A06–A10 的
+同一套 `arguments` 别名判定（reason `arguments-alias`）。`packages/verification/src/optimization/known-counterexamples.test.ts` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
+与 clean 入口；`packages/verification/src/optimization/held-out.test.ts` 另有一组不参与 A06–A10 的
 留出语料，用手写预期与独立 vm 参考执行复核逐调用行为、抛错类别与幂等性。
 
 试验路径的成本门限仍是默认发布条件：同环境 20 对冷 / 热配对要求 p95 ≤ +10%、 RSS ≤ +15%；超限时 `validate/optimization` 记录 `skip` 与诊断，保持默认关闭。

@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格
 
 - 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2，始终附带 `ModuleIR`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
-- 基线：`packages/analysis/src` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
+- 基线：`packages/analysis/src` 由 `packages/verification/src/analysis/loc-budget.test.ts` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority 或不可表达不变量驱动，并在同一 Cut 删除被替代的代码。
@@ -373,7 +373,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 ## 10. 兼容性与公共面
 
 - `analyzeProgram` 的输入、输出字段、顺序、值不变；`analyze-golden.json` 逐字节一致。
-- `packages/cj/src/index.ts` / `packages/cj/src/cli.ts` 的导出不变；`tests/vv/baselines/api.json` 不变。
+- `packages/cj/src/index.ts` / `packages/cj/src/cli.ts` 的导出不变；`packages/verification/src/vv/baselines/api.json` 不变。
 - `ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；IR 仍是基础设施，不是第 11 个分析层。
 - `report.cpg` 中 `Call` 节点的 `opName` 保持 `js.call` / `js.tagged_template`，由投影产生。
 - v2 按消费者惰性构建；在 V2-4 之前默认路径不构建它。
@@ -399,7 +399,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 | Cut | 增量 |
 | --- | --- |
-| V2-1 | INV-8 / INV-9 的数量从 27 调整为新文件数；`cj:analysisModule cj:hasComponent` 加入 4 个新组件；`taxonomy.test.js` 的 infrastructure 集合同步 |
+| V2-1 | INV-8 / INV-9 的数量从 27 调整为新文件数；`cj:analysisModule cj:hasComponent` 加入 4 个新组件；`taxonomy.test.ts` 的 infrastructure 集合同步 |
 | V2-2、V2-3 | 同上，分别加入 `ir-print.js`、`ir-cfg.ts`、`ir-dataflow.ts` |
 | V2-4b | `cj:OpDefinition` 重新定义为 v2 的 call-like op；INV-13 的数量、`sourceFile`、verifier 接线随之更新 |
 | V2-5 | INV-11 的 `effectMeta` 来源文件；INV-13 的码数量；删除被替代的 v1 个体 |
@@ -416,7 +416,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 每一刀都要满足：
 
 1. **ATDD**：先写红测试；场景见[开发计划](analysis-ir-development-plan.md)各刀。
-2. **报告 parity**：`tests/analysis/export-surface.test.js` 的 golden 逐字节一致。
+2. **报告 parity**：`packages/verification/src/analysis/export-surface.test.ts` 的 golden 逐字节一致。
 3. **往返**：冻结语料上生成字节一致率 100%。
 4. **确定性**：同一输入两次构建的打印文本、id、事实 JSON 一致。
 5. **只读**：AST 的 JSON 前后一致；无违禁导入。

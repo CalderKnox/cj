@@ -61,7 +61,7 @@ Cut 0 之后，调用相关的共享基础设施进一步收敛到：
 - `call-boundary.ts`：调用后绑定失效；
 - `ir.ts`：`ProgramIR` 一次构建 table / references / ops，callgraph 与 `analyzeProgram` 共用。
 
-这些模块都由 `taxonomy.test.js` 登记为基础设施。`js.call` op 已由 `buildCallOps` 构造并由 callgraph 消费；`ir-verify.ts` 在 build 时校验 12 个结构码，诊断并入 `limitations` 并置 `complete=false`。registry 仍延后到第二个 op/interface。
+这些模块都由 `taxonomy.test.ts` 登记为基础设施。`js.call` op 已由 `buildCallOps` 构造并由 callgraph 消费；`ir-verify.ts` 在 build 时校验 12 个结构码，诊断并入 `limitations` 并置 `complete=false`。registry 仍延后到第二个 op/interface。
 
 CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
 
@@ -74,7 +74,7 @@ CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
 - `cpg-verify.ts`：CPG 结构校验，失败关闭但保留图。
 
 洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.ts`、`constraints.ts`、 `type-system.ts`、`probe-plan.ts`、`cpg-mlir.ts`、`restore-evidence.ts`、 `program-analysis.ts`、`patterns.ts`、`trace.ts`、`fuzz.ts`、`insight-taxonomy.ts`、 `insight.ts`。
-它们由 `taxonomy.test.js` 登记，并由 `docs/insight-engine.md` 给出契约。
+它们由 `taxonomy.test.ts` 登记，并由 `docs/insight-engine.md` 给出契约。
 
 只有显式 `cpg` 请求才构建；默认报告与 `ANALYSIS_IDS` 不变。Schema、
 算法与切片语义见 [`docs/cpg.md`](../../../docs/cpg.md)。

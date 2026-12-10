@@ -8,7 +8,7 @@
 >
 > - V&V：`.vv/reports/2026-12-09T22-12-58-339Z`
 > - 全量测试：`./node_modules/.bin/vitest run`（157 files / 2969 tests）
-> - benchmark：`node tests/reconstruction/cli.js` 与 `node tests/reconstruction/cli.js --webpack --browserify --es6-syntax --async-await --class --typescript-helpers`
+> - benchmark：`node packages/verification/dist/reconstruction/cli.js` 与 `node packages/verification/dist/reconstruction/cli.js --webpack --browserify --es6-syntax --async-await --class --typescript-helpers`
 >
 > **判定说明**：P3-A/B/D/E/F/G/H 的文件/函数拆分完成后，`check/complexity`、`check/code-smell`、`check/duplicate`、`check/lint`、`check/documentation` 全部通过；本轮最终 V&V 为 ACCEPTED，未使用 ignore 注释、阈值调整或 waiver。
 
@@ -110,11 +110,11 @@ __browserify_*
 ### 1.5 P3-K 集成修正与证据收口
 
 - **B1 / H1 / H2 生产证据**：accept 门禁现在要求 `pipelineAcceptDecisions > 0`（真实 `rebuildBundle()` 生产日志，而不是单独运行 pass），并保留关闭 transform 的 0-accept 对照。模板串由 P3-F 在 `es6SyntaxPass` 的 Program.enter 保护；属性简写在输入含 `{ x: x }` 时通过 `shorthandPrePass` 在 `buildPlugins()` 常量传播前记录生产 accept。refuse 增加生产 evidence：pass 未看到候选、或生产记录了其它 accept 时不强制精确 reject；若生产只看到 reject，则必须命中语料 `check` / `code`。
-- **M1 async IIFE**：主流水线顺序调整为 async/await → ES6+；新增生产 IIFE accept 回归测试（`tests/restore/async-await.test.js`）。
+- **M1 async IIFE**：主流水线顺序调整为 async/await → ES6+；新增生产 IIFE accept 回归测试（`packages/verification/src/restore/async-await.test.ts`）。
 - **L1 webpack 完成值**：`collectRoots()` 要求 return 入口是最后一个 root；否则以 `return-root-not-last` fail-closed。新增 `refuse-return-root-not-last` 语料。
 - **L2 open metrics**：`async-await` / `class` / `typescript-helpers` 的 capability case 带 `capabilityOpen`；benchmark 与 `validate/reconstruction` 均只报告、不参与总状态门禁。配置仍保留阈值 1 作为目标记录，未放宽。
 - **L4 buildSnapshotInstaller 兼容性**：恢复可选参数 `buildSnapshotInstaller(baselineNames?)`；当前实现仍由 guest 侧计算基线，参数不参与输出，因此字节与 sha256 不变，无需 CHANGELOG breaking 记录。
-- **6 个 `tests/rebuild` 失败**：曾在早期「全量 ES6 预变换」下出现（directive / dead-branch 守卫输入被提前改写）。最终方案改为：模板由 P3-F 的 Program.enter 保护；预变换仅在输入含 `{ x: x }` 时触发，并使用 `shorthandPrePass` 只运行简写类别。最终全量 vitest 157 files / 2969 tests 全绿，6 个失败不再出现。
+- **6 个 `packages/verification/src/rebuild` 失败**：曾在早期「全量 ES6 预变换」下出现（directive / dead-branch 守卫输入被提前改写）。最终方案改为：模板由 P3-F 的 Program.enter 保护；预变换仅在输入含 `{ x: x }` 时触发，并使用 `shorthandPrePass` 只运行简写类别。最终全量 vitest 157 files / 2969 tests 全绿，6 个失败不再出现。
 - **limitation 文案**：`restore.js` 的 `non-enumerable-state-not-observed` 收窄为 `environment-internal-non-enumerable-state-not-observed`；结果图 / 新全局的非枚举自有属性与 descriptor flags 由 P3-B 观测。仓库内没有测试/快照断言旧字符串。
 
 ---
@@ -123,7 +123,7 @@ __browserify_*
 
 ### 2.1 P3-C 声明接口
 
-`tests/reconstruction/benchmark.js` 现在读取六个 `CASE_MODULES` 的 `benchmark` 声明（metric / threshold）并实现 evaluator：
+`packages/verification/src/reconstruction/benchmark.ts` 现在读取六个 `CASE_MODULES` 的 `benchmark` 声明（metric / threshold）并实现 evaluator：
 
 - **accept**：pass 级 accept 裁决 > 0；**生产 `rebuildBundle()` 的 `pipelineAcceptDecisions > 0`**（H1/H2，防止「pass 未注册也能通过」）；生产流水线 `transforms.<capability>=false` 对照必须 0 条 accept；生产 rebuild 静态 `verified`；`restoreProgram(obfuscated)` 为 `verified`。`class` 额外要求 `restoreProgram(original)` 与 `restoreProgram(obfuscated)` 逐字节相同。
 - **refuse**：在 pass 级单独运行能力插件，要求命中语料的 `check` / `code` reject；输出与「不运行该 pass」基线逐字节相同，或（对多类别 ES6+）通过 closed-runtime 等价证明行为未变。生产 evidence：若 pass 在生产中看到候选且只产生 reject，则必须命中语料 `check` / `code`；若记录其它 accept 或未看到候选，则精确 reject 由 pass 级证据断言。模块源码无法执行时只接受原样输出。
@@ -141,11 +141,11 @@ classCanonicalExactRate / classRefuseDecisionRate
 typescriptHelpersCanonicalExactRate / typescriptHelpersRefuseDecisionRate
 ```
 
-`tests/reconstruction/cli.js` 新增 `--webpack` / `--browserify` / `--es6-syntax` / `--async-await` / `--class` / `--typescript-helpers`。
+`packages/verification/src/reconstruction/cli.ts` 新增 `--webpack` / `--browserify` / `--es6-syntax` / `--async-await` / `--class` / `--typescript-helpers`。
 
 ### 2.2 实测（seed 1，能力语料全变体）
 
-`node tests/reconstruction/cli.js --webpack --browserify --es6-syntax --async-await --class --typescript-helpers --count 5`：
+`node packages/verification/dist/reconstruction/cli.js --webpack --browserify --es6-syntax --async-await --class --typescript-helpers --count 5`：
 
 | Capability  | accept | refuse | 状态        |
 | ----------- | -----: | -----: | ----------- |
@@ -164,14 +164,14 @@ V&V `validate/reconstruction`（seed 7）实测：261 cases，`status = pass`，
 
 ### 2.3 语料注册
 
-`tests/reconstruction/cases/index.js` 追加（静态 import，顺序确定）：
+`packages/verification/src/reconstruction/cases/index.ts` 追加（静态 import，顺序确定）：
 
 ```text
 indirect-call, indirect-jump,
 webpack, browserify, es6-syntax, async-await, class, typescript-helpers
 ```
 
-已有 35 个 indirect case 的 corpusHash 保持不变：`80b55dda70d0a27d032004ac945abb8d5c9f2efa7ff28a501609f2a837f5922a`（`tests/reconstruction/case-modules.test.js` 断言通过）。`class` 语料补充了 `env: {}` 以符合共享 case 形状；`async-await` 的字符串 provenance 改为直接 `sha256(source)`。
+已有 35 个 indirect case 的 corpusHash 保持不变：`80b55dda70d0a27d032004ac945abb8d5c9f2efa7ff28a501609f2a837f5922a`（`packages/verification/src/reconstruction/case-modules.test.ts` 断言通过）。`class` 语料补充了 `env: {}` 以符合共享 case 形状；`async-await` 的字符串 provenance 改为直接 `sha256(source)`。
 
 ---
 
@@ -214,7 +214,7 @@ behavior 168/168, changed 111
 
 ### 3.5 V&V
 
-`node tests/vv/cli.js all`（`.vv/reports/2026-12-09T22-12-58-339Z`）：
+`node packages/verification/dist/vv/cli.js all`（`.vv/reports/2026-12-09T22-12-58-339Z`）：
 
 | Stage    | Status       | Key metrics                                        |
 | -------- | ------------ | -------------------------------------------------- |
@@ -245,14 +245,14 @@ P3-A/B/D/E/F/G/H 的文件/函数拆分完成后：
 
 ## 4. 基线更新与 P3-B 字节不变量
 
-`tests/vv/baselines/detection.json` 只更新了 `generatedAt` 与 `configHash`：
+`packages/verification/src/vv/baselines/detection.json` 只更新了 `generatedAt` 与 `configHash`：
 
 ```text
 configHash: a3165ab8…（旧）→ d37b1672…（新）
 case outputHash / inputCompactBytes / outputCompactBytes：全部不变
 ```
 
-原因：`tests/vv/config.js` 新增六个 `include*` 能力开关与 12 个阈值，配置 hash 必然变化；fixture 输出 hash 未变，说明默认接入与后续拆分没有改变 V&V 固定语料的重建结果。`corpusHash` 未变。未调整 loc-budget 基线（本轮未改 `packages/analysis/src`）。
+原因：`packages/verification/src/vv/config.ts` 新增六个 `include*` 能力开关与 12 个阈值，配置 hash 必然变化；fixture 输出 hash 未变，说明默认接入与后续拆分没有改变 V&V 固定语料的重建结果。`corpusHash` 未变。未调整 loc-budget 基线（本轮未改 `packages/analysis/src`）。
 
 P3-B 字节不变量（最终工作树实测）：
 

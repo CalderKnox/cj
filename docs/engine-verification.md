@@ -43,7 +43,7 @@
 - 声明：用户代码执行期间 `globalThis` 上不存在 `__cj_*` 属性或符号。
 - 依据：引导期只把捕获函数挂到全局，宿主取走引用后立即 `delete`；随后才执行
   用户代码。宿主调用序列化时使用捕获引用，而非重新读取全局。
-- 证据：`isolation.bootstrap-traces`；`adversarial.test.js` 中「guest 伪造 `__cj_serialize` 后引擎仍正常」的用例。
+- 证据：`isolation.bootstrap-traces`；`adversarial.test.ts` 中「guest 伪造 `__cj_serialize` 后引擎仍正常」的用例。
 
 ### PO-3 栈不泄漏宿主
 
@@ -54,7 +54,7 @@
   - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
   - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；
   - 序列化 `Error` 时 `scrubStack` 再做一次过滤。
-- 证据：`isolation.stack-no-host`、`isolation.stack-v8-shape`、 `stealth.test.js` 的栈形状用例。
+- 证据：`isolation.stack-no-host`、`isolation.stack-v8-shape`、 `stealth.test.ts` 的栈形状用例。
 
 ### PO-4 确定性
 
@@ -64,7 +64,7 @@
   构建期固定。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
-- 证据：`property.test.js`、`probes.test.js` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`、`quickjs-runtime.test.js` 的 `prepareReplays` 确定性 / 非确定性用例。
+- 证据：`property.test.ts`、`probes.test.ts` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`、`quickjs-runtime.test.ts` 的 `prepareReplays` 确定性 / 非确定性用例。
 
 ### PO-5 资源边界
 
@@ -72,7 +72,7 @@
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内。
-- 证据：`adversarial.test.js` 的超时、内存、深度、宽度、字符串用例； `formal.test.js` 的边界谓词证明。
+- 证据：`adversarial.test.ts` 的超时、内存、深度、宽度、字符串用例； `formal.test.ts` 的边界谓词证明。
 
 ### PO-6 结构和 native 伪装
 
@@ -84,7 +84,7 @@
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
 - 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace`）。
-- 证据：`validate/engine` 的 `engine/differential`；`probes.test.js` 的 `sharedDigest` 相等断言。
+- 证据：`validate/engine` 的 `engine/differential`；`probes.test.ts` 的 `sharedDigest` 相等断言。
 
 ### PO-8 去特征面
 
@@ -99,7 +99,7 @@
 
 ## 4. 形式化证明（z3）
 
-`tests/engine/formal.test.js` 证明以下一阶命题（整数模型，UNSAT 取反）：
+`packages/verification/src/engine/formal.test.ts` 证明以下一阶命题（整数模型，UNSAT 取反）：
 
 | 命题                 | 形式                                    | 结果  |
 | -------------------- | --------------------------------------- | ----- |
@@ -181,7 +181,7 @@
 
 ```bash
 pnpm engine:verify                     # 独立证据
-pnpm vitest run tests/engine           # 单元 + 对抗 + 性质 + 形式化
+pnpm vitest run packages/verification/src/engine           # 单元 + 对抗 + 性质 + 形式化
 pnpm vv                                # 全仓库 V&V（含 validate/engine）
 ```
 

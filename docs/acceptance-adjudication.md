@@ -21,20 +21,20 @@ Phase 1 的验收矩阵全部通过。C3 提出的 H1、M1、M2、M3 均可在�
 | QuickJS | `quickjs-wasi` 3.7.1（真实运行时） |
 | Open Ontologies | 2.0.1 |
 | 严格 V&V 报告 | `.vv/reports/2026-12-09T18-57-08-335Z/` |
-| loc-budget 基线 | `tests/analysis/loc-budget.test.js` 仍为 **28993**，本次未改 |
+| loc-budget 基线 | `packages/verification/src/analysis/loc-budget.test.ts` 仍为 **28993**，本次未改 |
 
 ## 3. 验收矩阵
 
 | # | Gate | 命令 / 方法 | 结果 |
 | --- | --- | --- | --- |
 | 1 | 全量测试 | `./node_modules/.bin/vitest run` | **PASS** · 142 files / 2475 tests，0 失败 |
-| 2 | 严格 V&V | `node tests/vv/cli.js all` | **ACCEPTED** · 六阶段全 PASS（见 §4） |
+| 2 | 严格 V&V | `node packages/verification/dist/vv/cli.js all` | **ACCEPTED** · 六阶段全 PASS（见 §4） |
 | 3 | 确定性 | `restoreProgram(..., {reduce:true, adjudication:"full", replays:2})` 三次 | **PASS** · hash / summary / anchors 完全一致 |
 | 4 | 三态审计 | `rebuildBundle` 的 `off` / `summary` / `full`；`restoreProgram` 的 summary / full / off | **PASS** · 形状、排序、summary/hash 一致性均成立（restore `off` 按 R4.1 例外保留顶层聚合） |
 | 5 | CLI smoke | `--restore --decisions`；`--clean --sandbox --decisions` | **PASS** · 两次 exit 0、`status:"verified"`、`decisions` 存在、输出文件写出 |
 | 6 | H1 复现 | 指定 IIFE fixture + `reduce:true` | **PASS** · 无负 span；`inline-simple-functions` 使用 null span + 稳定 path |
 | 7 | M1 复现 | 普通 lint 失败；`--clean --sandbox` revert/failure | **PASS** · decisions 保留；hash 按最终 `inputHash`/`outputHash` 可复算 |
-| 8 | V&V 断言有效性 | 对 `tests/vv/validate/adjudication.js` 做变异探针 + 真实 hash 敏感性 | **PASS** · 非恒真；bounding 真实生效（附一处断言强度缺口，见 §8） |
+| 8 | V&V 断言有效性 | 对 `packages/verification/src/vv/validate/adjudication.ts` 做变异探针 + 真实 hash 敏感性 | **PASS** · 非恒真；bounding 真实生效（附一处断言强度缺口，见 §8） |
 | 9 | 文档一致性 | 全文检索 + 人工核对 R4.1 / ontology / CLI | **PASS** · 旧术语 0 命中；TODO 已替换；`evidenceHash` 格式一致 |
 | 10 | 行为差异 | HEAD 基线 vs 当前，8 fixture × 3 入口 | **PASS** · 归一化后完全相等；仅新增裁决字段与 `-1 → null` |
 | 11 | 本体 / 文档 lane | `open-ontologies validate`；V&V `check/ontology` / `check/documentation` | **PASS** · validate `ok:true` 3237 statements；12/12 invariants；0 断链 |
@@ -150,7 +150,7 @@ cleanBundle("(function () { var unused; 0; return 7; })();", {
 - 用 clean 结果自身的 decisions，加上最终 `inputHash` / `outputHash` 与 restore 的 `configHash` / `environmentHash` 重新 `toAudit()`，得到 `sha256:9496c20dd6083c187bbe7ef73f3b8f393928600bfd0996b2cd2e5eb174c4cf3a`，
   与结果中的 `adjudication.hash` **完全相同**。
 
-**普通 lint 失败**：该路径无法在自然输入上稳定构造，仓库用确定性的 lint mock 覆盖（`tests/restore/adjudication-clean.test.js`）。本次独立运行该文件及其它
+**普通 lint 失败**：该路径无法在自然输入上稳定构造，仓库用确定性的 lint mock 覆盖（`packages/verification/src/restore/adjudication-clean.test.ts`）。本次独立运行该文件及其它
 裁决测试：**4 files / 42 tests 全通过**。断言要求 `status:"reverted"`、 `code` 原样返回、decisions 非空、且 adjudication 等于按最终 input/output 重算的 `toAudit(decisionLog, {full:true, binding:{...}})`，不是只检查字段存在。
 
 代码位置：`packages/restore/src/clean.ts:474-489`（`rebindAdjudication()`）、 `:115-120`（lint 失败路径）、`:516-523`（revert 路径）；日志来源是 `packages/restore/src/restore.ts:269-272` 的非枚举 `decisionLog`。
@@ -178,7 +178,7 @@ x;
 
 ### M3 · V&V 覆盖不足
 
-`tests/vv/validate/adjudication.js` 已被 `validate/rebuild` 与 `validate/restore` 接入；`tests/vv/test-lanes/suite-groups.js` 显式列出 `adjudication*.test.js` 与 `adjudication.test.js`，文件缺失 / 全 skip 会使 lane 失败。
+`packages/verification/src/vv/validate/adjudication.ts` 已被 `validate/rebuild` 与 `validate/restore` 接入；`packages/verification/src/vv/test-lanes/suite-groups.ts` 显式列出 `adjudication*.test.ts` 与 `adjudication.test.ts`，文件缺失 / 全 skip 会使 lane 失败。
 
 独立变异探针（直接调用 `adjudicationFindings` / `adjudicationModeFindings`）
 证明断言不是恒真：
@@ -263,12 +263,12 @@ fixture：IIFE、内联 IIFE、标量传播、死分支、顶层局部拒绝、�
 | 证据 | 位置 |
 | --- | --- |
 | 全量测试 | 本报告运行：142 files / 2475 tests |
-| 定向裁决测试 | `tests/restore/adjudication-{decisions,rebuild,restore,clean,...}.test.js`（4 files / 42 tests 本次复跑） |
+| 定向裁决测试 | `packages/verification/src/restore/adjudication-{decisions,rebuild,restore,clean,...}.test.ts`（4 files / 42 tests 本次复跑） |
 | 严格 V&V | `.vv/reports/2026-12-09T18-57-08-335Z/` |
-| V&V 裁决断言 | `tests/vv/validate/adjudication.js`、`tests/vv/validate/restore.js`、`tests/vv/validate/rebuild.js` |
+| V&V 裁决断言 | `packages/verification/src/vv/validate/adjudication.ts`、`packages/verification/src/vv/validate/restore.ts`、`packages/verification/src/vv/validate/rebuild.ts` |
 | 本体 | `open-ontologies validate` → `{"ok":true,"statements":3237,"triples":3237}` |
 | 文档 lane | V&V `check/documentation`：36 md / 144 links / 0 broken |
-| loc-budget | `tests/analysis/loc-budget.test.js`（BASELINE 28993，1 file / 4 tests 通过） |
+| loc-budget | `packages/verification/src/analysis/loc-budget.test.ts`（BASELINE 28993，1 file / 4 tests 通过） |
 | 基线对比 | `git archive HEAD` 导出的临时基线 + 独立 probe（24 组归一化相等） |
 
 ## 10. 改动与新增文件清单
@@ -278,14 +278,14 @@ fixture：IIFE、内联 IIFE、标量传播、死分支、顶层局部拒绝、�
 - 文档：`CHANGELOG.md`、`docs/cli.md`、`docs/restore-spec.md`、`docs/verification-validation.md`
 - 本体：`ontology/facts/cj-facts.ttl`
 - 实现：`packages/cj/src/cli/adapters.ts`、`packages/cj/src/cli/options.ts`、`packages/restore/src/clean.ts`、 `packages/restore/src/model/adjudication.ts`、`packages/restore/src/model/stats.ts`、 `packages/restore/src/rebuild.ts`、`packages/restore/src/restore.ts`、 `packages/restore/src/transformer/declaration/dead-bindings.ts`、 `packages/restore/src/transformer/expression/scalar-propagation.ts`、 `packages/restore/src/transformer/statement/dead-branches.ts`、 `packages/restore/src/transformer/statement/pure-statements.ts`、 `packages/restore/src/verified-reduction.ts`
-- 测试：`tests/cli/options.test.js`、`tests/vv/test-lanes/suite-groups.js`、 `tests/vv/validate/rebuild.js`、`tests/vv/validate/restore.js`
+- 测试：`packages/verification/src/cli/options.test.ts`、`packages/verification/src/vv/test-lanes/suite-groups.ts`、 `packages/verification/src/vv/validate/rebuild.ts`、`packages/verification/src/vv/validate/restore.ts`
 
 新增（未跟踪）：
 
 - `packages/restore/src/model/decision.ts`
-- `tests/cli/cli.test.js`
-- `tests/restore/adjudication-{clean,dead-bindings,dead-branches,decisions,pure-statements,rebuild,reduction,restore,scalar-propagation}.test.js`
-- `tests/vv/validate/adjudication.js`
+- `packages/verification/src/cli/cli.test.ts`
+- `packages/verification/src/restore/adjudication-{clean,dead-bindings,dead-branches,decisions,pure-statements,rebuild,reduction,restore,scalar-propagation}.test.ts`
+- `packages/verification/src/vv/validate/adjudication.ts`
 - 计划 / 调研文档：`docs/capability-enhancement-parallel-plan.md`、 `docs/indirect-jump-call-plan.md`、`docs/observation-gaps.md`、 `docs/reconstruction-closed-scope.md`、`.claude/plan/`
 
 本报告是本次 C4 验收唯一新增的文件：`docs/acceptance-adjudication.md`。

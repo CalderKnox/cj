@@ -17,13 +17,13 @@
 - **顺序依赖**：V2-1 → V2-2 → V2-3 → V2-5。
 - **互不依赖**：V2-4a（依赖 V2-3）与 V2-4b（依赖 V2-1）。建议先做 V2-4a。
 - **FRONTIER**：替换语句级 `cfg.js`。本计划只交付差分测试。
-- **预算**：V2-1 实测净增 +1,887（计划估算 +1,300，差额来自 v1 verifier 保留到 V2-4b）；V2-2 +460、V2-3 +836、V2-4/5 +177；`loc-budget.test.js` 基线同步为 28,993，并在注释中记录原因。
+- **预算**：V2-1 实测净增 +1,887（计划估算 +1,300，差额来自 v1 verifier 保留到 V2-4b）；V2-2 +460、V2-3 +836、V2-4/5 +177；`loc-budget.test.ts` 基线同步为 28,993，并在注释中记录原因。
 
 ## 2. V2-0 · 门禁与语料
 
 1. 记录基线提交、锁文件、Node / QuickJS 版本、硬件、配置与严格 V&V 报告。
 2. **请用户批准 LOC 包络**（规格 §11）。未获批时不写任何 `packages/analysis/src` 代码。
-3. 冻结往返语料：`sample/`、`tests/vv/corpus/`、各测试的 fixture，以及从 google/jsir 的 55 个 conversion 用例移植的对照夹具（保留 Apache-2.0 出处）。每个文件登记路径与 SHA-256。
+3. 冻结往返语料：`sample/`、`packages/verification/src/vv/corpus/`、各测试的 fixture，以及从 google/jsir 的 55 个 conversion 用例移植的对照夹具（保留 Apache-2.0 出处）。每个文件登记路径与 SHA-256。
 4. 新增 `analyzeProgram` 成本 lane，协议同 §8。参考输入为 `sample/mssdk.min.js`。
 5. 先写 B22（成本与 IR 预算耗尽）。
 
@@ -116,7 +116,7 @@ ATDD 种子：
 | `packages/restore/src/transformer/expression/scalar-propagation.ts`（修改） | 无接口变化 |
 
 - 默认关闭，先例是 `transforms.scalarPropagation`。**不刷新默认输出基线。**
-- **`same-node-write` 取舍（待确认）**：保留该原因码给「同一语句内先写后读且汇合不是单一常量」的读取点。`tests/optimization/known-counterexamples.test.js` 的三个反例、`corpus.json` 的三条拒绝与 `held-out.test.js` 保持不变；新增正例证明原先被拒、现在可证的读取点。
+- **`same-node-write` 取舍（待确认）**：保留该原因码给「同一语句内先写后读且汇合不是单一常量」的读取点。`packages/verification/src/optimization/known-counterexamples.test.ts` 的三个反例、`corpus.json` 的三条拒绝与 `held-out.test.ts` 保持不变；新增正例证明原先被拒、现在可证的读取点。
 
 ATDD：混合分析规格的 A06–A10 在 op 级路径上重跑；新增「同一语句先写后读且可证」的正例与三条既有反例的拒绝；`validate/optimization` 的 20 对冷 / 热成本测量。
 
@@ -150,21 +150,21 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 | --- | --- |
 | INV-8 / INV-9（27 个基础设施组件） | `ontology/shapes/cj-invariants.sparql`、`ontology/facts/cj-facts.ttl` 的 `hasComponent` 列表 |
 | INV-11（`effectMeta` 来源）、INV-13（2 个 op、12 个码） | 同上，V2-4b 与 V2-5 |
-| taxonomy 的 infrastructure 集合 | `tests/analysis/taxonomy.test.js` |
-| LOC 基线与被删符号清单 | `tests/analysis/loc-budget.test.js` |
-| 测试文件下限 | `tests/vv/baselines/test-files.json`（删除 `ir-op` / `ir-verify` / `ir.test.js` 会使 `missing-test-file` 失败） |
-| 分析 lane 的必测清单 | `tests/vv/test-lanes/suite-groups.js` 的 `REQUIRED_ANALYSIS_TESTS` |
+| taxonomy 的 infrastructure 集合 | `packages/verification/src/analysis/taxonomy.test.ts` |
+| LOC 基线与被删符号清单 | `packages/verification/src/analysis/loc-budget.test.ts` |
+| 测试文件下限 | `packages/verification/src/vv/baselines/test-files.json`（删除 `ir-op` / `ir-verify` / `ir.test.ts` 会使 `missing-test-file` 失败） |
+| 分析 lane 的必测清单 | `packages/verification/src/vv/test-lanes/suite-groups.ts` 的 `REQUIRED_ANALYSIS_TESTS` |
 | 文档指针 | `docs/program-analysis.md`、`docs/insight-engine.md`、`docs/cpg.md`、`packages/analysis/src/README.md`、`README.md` |
-| API 基线 | `tests/vv/baselines/api.json` 不受影响：`IR_VERSION` 不从包级入口导出 |
+| API 基线 | `packages/verification/src/vv/baselines/api.json` 不受影响：`IR_VERSION` 不从包级入口导出 |
 
 ## 10. 实施状态（2026-12-09）
 
 | Cut | 状态 | 说明 |
 | --- | --- | --- |
-| V2-0 | 已完成（单元级） | 冻结往返语料（`ir-corpus.test.js`，6 个文件逐字节一致）；`ir-cost.test.js` 对 `analyzeProgram` 做 3 次冷启动预算测试（5s 上限）。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V |
-| V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`tests/analysis/ir-v2.test.js` 23 个用例 |
-| V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.js` 35 个用例 |
-| V2-3 | 已完成（2026-12-09） | `ir-cfg.ts` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.ts` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.js` 9 个用例覆盖 B14–B18、预算耗尽，以及“IR 可达 ⇒ cfg.js 可达”的差分（条件分析比 cfg.js 更精确，`if (false)` 的死分支被剪枝） |
+| V2-0 | 已完成（单元级） | 冻结往返语料（`ir-corpus.test.ts`，6 个文件逐字节一致）；`ir-cost.test.ts` 对 `analyzeProgram` 做 3 次冷启动预算测试（5s 上限）。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V |
+| V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`packages/verification/src/analysis/ir-v2.test.ts` 23 个用例 |
+| V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.ts` 35 个用例 |
+| V2-3 | 已完成（2026-12-09） | `ir-cfg.ts` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.ts` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.ts` 9 个用例覆盖 B14–B18、预算耗尽，以及“IR 可达 ⇒ cfg.js 可达”的差分（条件分析比 cfg.js 更精确，`if (false)` 的死分支被剪枝） |
 | V2-4a | 已完成（默认关闭） | `op-facts.js` 以 op 级数据流返回与 `facts.js` 同形的事实；`scalarPropagation({ opFacts: true })` 可选启用；同语句先写后读可证用例转 `proven`，拒绝例不变；成本门限尚未测量 | `packages/analysis/src` +0 |
 | V2-4b | 已完成 | `buildProgramIR` 同时构建 `ModuleIR`；call op 记录带 `v2OpId` 并保持报告逐字节一致 | +177（含 ir-print） |
 | V2-5 | 已完成 | `IR_VERSION = 2`；`ProgramIR.module` 为 v2 权威；INV-13 的投影标签保持 `js.call` / `js.tagged_template`；本体与基线收敛 | ≤ 0（投影保留） |

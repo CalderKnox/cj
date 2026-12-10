@@ -101,9 +101,9 @@ A1/A3 的调研（`docs/observation-gaps.md`、`docs/reconstruction-closed-scope
 | `docs/indirect-jump-call-plan.md`（新建） | **A2** | 只调研 |
 | `docs/reconstruction-closed-scope.md`（新建） | **A3** | 只调研 |
 | `docs/restore-spec.md` / `docs/verification-validation.md` / `CHANGELOG.md` / `ontology/facts/cj-facts.ttl` | **C2** | 集成后统一改 |
-| `tests/analysis/loc-budget.test.js` 及基线 | **C1** | 只有集成 agent 能改 |
+| `packages/verification/src/analysis/loc-budget.test.ts` 及基线 | **C1** | 只有集成 agent 能改 |
 
-**测试文件也独占**：每个 B 任务新建自己的 `tests/restore/adjudication-*.test.js`，不改别人的测试。现有 `tests/restore/adjudication.test.js` 归 B6（尽量只加不改）。
+**测试文件也独占**：每个 B 任务新建自己的 `packages/verification/src/restore/adjudication-*.test.ts`，不改别人的测试。现有 `packages/verification/src/restore/adjudication.test.ts` 归 B6（尽量只加不改）。
 
 ---
 
@@ -156,7 +156,7 @@ Wave 2
 只改：
 - packages/restore/src/model/decision.ts（新建）
 - packages/restore/src/model/stats.ts（只做增量）
-- tests/restore/adjudication-decisions.test.js（新建）
+- packages/verification/src/restore/adjudication-decisions.test.ts（新建）
 不要改：rebuild.js / restore.js / 任何 pass。
 
 接口必须包含：
@@ -197,8 +197,8 @@ decision 形状：
 - 超预算后 counts 不丢、serialized 截断
 - 排序稳定
 
-验收：pnpm vitest run tests/restore/adjudication-decisions.test.js 全绿；
-pnpm vitest run tests/restore 不回归。
+验收：pnpm vitest run packages/verification/src/restore/adjudication-decisions.test.ts 全绿；
+pnpm vitest run packages/verification/src/restore 不回归。
 ```
 
 ### A1 — 观测盲区调研（只读 + 一份文档）
@@ -226,7 +226,7 @@ packages/restore/src/verified-reduction.ts 的 UNOBSERVABLE_SENSITIVE_KINDS。
 不要改代码。
 
 读：packages/restore/src/transformer/control-flow、inline/、reference/、
-tests/reconstruction/generator.js、oracle.js、certificate.js。
+packages/verification/src/reconstruction/generator.ts、oracle.js、certificate.js。
 
 产出：
 1. 现有 dispatcher / table / inline 能力清单（文件 + 函数 + 当前守卫）。
@@ -248,7 +248,7 @@ tests/reconstruction/generator.js、oracle.js、certificate.js。
 
 读：docs/restore-spec.md、docs/reconstruction-inverse-problem.md、
 packages/restore/src/model/contract.ts、packages/restore/src/rebuild.ts、packages/engine/src、
-tests/reconstruction/。
+packages/verification/src/reconstruction/。
 
 产出表：能力 | 结论 | 关键约束 | 验证 oracle | 需要的新 pass 目录 | 依赖的契约/观测改动。
 必须明确：
@@ -267,7 +267,7 @@ tests/reconstruction/。
 ### B1 — pureStatements 裁决
 
 ```text
-只改：packages/restore/src/transformer/statement/pure-statements.ts、tests/restore/adjudication-pure-statements.test.js（新建）
+只改：packages/restore/src/transformer/statement/pure-statements.ts、packages/verification/src/restore/adjudication-pure-statements.test.ts（新建）
 依赖：A0 的 recordDecision / stats.decisions。
 
 要求：
@@ -286,7 +286,7 @@ tests/reconstruction/。
 ### B2 — deadBranches 裁决
 
 ```text
-只改：packages/restore/src/transformer/statement/dead-branches.ts、tests/restore/adjudication-dead-branches.test.js（新建）
+只改：packages/restore/src/transformer/statement/dead-branches.ts、packages/verification/src/restore/adjudication-dead-branches.test.ts（新建）
 要求同上。
 - 每个折叠的 IfStatement 记 accept（anchor = IfStatement 原始 span，check: "constant-test"）。
 - 每个 refuse 记 reject（completion-value / declaration-branch / directive-branch / hoisted-binding-in-branch）。
@@ -296,7 +296,7 @@ tests/reconstruction/。
 ### B3 — deadBindings 裁决
 
 ```text
-只改：packages/restore/src/transformer/declaration/dead-bindings.ts、tests/restore/adjudication-dead-bindings.test.js（新建）
+只改：packages/restore/src/transformer/declaration/dead-bindings.ts、packages/verification/src/restore/adjudication-dead-bindings.test.ts（新建）
 要求同上。
 - 每个被删除的函数声明 / declarator 记 accept（check: "single-reaching-definition" 或现有守卫名）。
 - 每个 refuse 记 reject（program-scope / directive-promotion / class-declaration 等）。
@@ -307,7 +307,7 @@ tests/reconstruction/。
 ### B4 — scalarPropagation 裁决（最难，建议强模型）
 
 ```text
-只改：packages/restore/src/transformer/expression/scalar-propagation.ts、tests/restore/adjudication-scalar-propagation.test.js（新建）
+只改：packages/restore/src/transformer/expression/scalar-propagation.ts、packages/verification/src/restore/adjudication-scalar-propagation.test.ts（新建）
 依赖：A0。
 
 要求：
@@ -328,7 +328,7 @@ tests/reconstruction/。
 ### B5 — rebuild 聚合
 
 ```text
-只改：packages/restore/src/rebuild.ts、tests/restore/adjudication-rebuild.test.js（新建）
+只改：packages/restore/src/rebuild.ts、packages/verification/src/restore/adjudication-rebuild.test.ts（新建）
 依赖：A0；B1–B4 的 decisions 通过 stats 传入。
 
 要求：
@@ -341,13 +341,13 @@ tests/reconstruction/。
 
 验收：
 - 新测试覆盖 off/summary/full、hash 确定性、与现有 rejection 一致；
-- tests/rebuild、tests/restore/clean.test.js 全绿。
+- packages/verification/src/rebuild、packages/verification/src/restore/clean.test.ts 全绿。
 ```
 
 ### B6 — restore 编排 + fuzz 裁决
 
 ```text
-只改：packages/restore/src/restore.ts、packages/restore/src/model/adjudication.ts、tests/restore/adjudication-restore.test.js（新建）
+只改：packages/restore/src/restore.ts、packages/restore/src/model/adjudication.ts、packages/verification/src/restore/adjudication-restore.test.ts（新建）
 依赖：A0、B5 的 audit 形状。
 
 要求：
@@ -360,7 +360,7 @@ tests/reconstruction/。
 - decisionHash 绑定 inputHash/outputHash/configHash/environmentHash。
 
 验收：
-- tests/restore/adjudication.test.js（现有 fuzz 测试）不改也全绿；
+- packages/verification/src/restore/adjudication.test.ts（现有 fuzz 测试）不改也全绿；
 - 新测试覆盖 rebuild reject、fuzz reject、全 accept 三条路径；
 - 现有 clean/equivalence 测试全绿。
 ```
@@ -368,7 +368,7 @@ tests/reconstruction/。
 ### B7 — verified reduction 裁决
 
 ```text
-只改：packages/restore/src/verified-reduction.ts、tests/restore/adjudication-reduction.test.js（新建）
+只改：packages/restore/src/verified-reduction.ts、packages/verification/src/restore/adjudication-reduction.test.ts（新建）
 依赖：A0；B6 负责把 decisionLog 传进来。
 
 要求：
@@ -385,7 +385,7 @@ tests/reconstruction/。
 ### B8 — CLI `--decisions`
 
 ```text
-只改：packages/cj/src/cli/options.ts、packages/cj/src/cli.ts、docs/cli.md、tests/cli/options.test.js、tests/cli/cli.test.js
+只改：packages/cj/src/cli/options.ts、packages/cj/src/cli.ts、docs/cli.md、packages/verification/src/cli/options.test.ts、packages/verification/src/cli/cli.test.ts
 依赖：B5 的 adjudication 选项语义。
 
 要求：
@@ -395,7 +395,7 @@ tests/reconstruction/。
 - 不改现有 --fuzz / --runtime-trace 的行为与校验。
 - 若 CLI 使用归一化 state，确保 decisions 字段进入 state.evidence。
 
-验收：pnpm vitest run tests/cli 全绿；`node packages/cj/src/cli.ts --help` 能看到新选项。
+验收：pnpm vitest run packages/verification/src/cli 全绿；`node packages/cj/src/cli.ts --help` 能看到新选项。
 ```
 
 ---
@@ -412,7 +412,7 @@ tests/reconstruction/。
 执行：
 1. pnpm test
 2. pnpm vv
-3. pnpm vitest run tests/restore tests/rebuild tests/cli
+3. pnpm vitest run packages/verification/src/restore packages/verification/src/rebuild packages/verification/src/cli
 4. 三次运行同一 fixture，比较 decisionHash 一致
 5. 对比改动前后的输出/status/rejection（用现有 fixture 或临时脚本）
 
@@ -429,8 +429,8 @@ tests/reconstruction/。
 - 固定点跨轮 span 变化可能导致同一逻辑节点重复 anchor；决定是去重还是文档化。
 - 把 `--decisions` 的 normalized-state → 库选项映射从 `packages/cj/src/cli.ts` 移到 `packages/cj/src/cli/adapters.ts`（若与现有模式一致）。
 - B6 已定义 `resolveDecisionLog` 并跑通 `--restore` smoke；C1 复跑 `--restore` / `--clean`，并确认顶层 `audit.adjudication` 是合并后的最终结果、rebuild 自己的聚合在 `audit.rebuild.adjudication`。
-- 新增测试是否需加入 `tests/vv/test-lanes/suite-groups.js`，由 C1/C2 确认。
-- C2 文档已把 adjudication 断言写入 `validate/restore`；C1 需在 `tests/vv/validate/restore.js`（及 rebuild lane）落地 summary/full、hash、局部 reject、determinism 断言。
+- 新增测试是否需加入 `packages/verification/src/vv/test-lanes/suite-groups.ts`，由 C1/C2 确认。
+- C2 文档已把 adjudication 断言写入 `validate/restore`；C1 需在 `packages/verification/src/vv/validate/restore.ts`（及 rebuild lane）落地 summary/full、hash、局部 reject、determinism 断言。
 - 裁决 `adjudication: "off"` 的顶层语义：当前 `restoreProgram` 仍调用 `toAudit`；决定“顶层也省略”还是“只抑制嵌套”，并保持 R4.1 / CLI 文档一致。
 - 统一 `evidenceHash` 格式（fuzz 用 `sha256:<hex>`，reduction 用原始 `equivalence.evidenceHash`）。
 - 在 `restoreProgram` JSDoc 增加 `adjudication` 选项。
@@ -488,7 +488,7 @@ tests/reconstruction/。
 | --- | --- | --- | --- | --- |
 | P2-A | 间接 callee 解析器 | `packages/restore/src/transformer/inline/indirect-callee.ts`（新建）+ test | A1/A2 | 与 P2-B/C/D 并行 |
 | P2-B | 间接跳转解析器 | `packages/restore/src/transformer/control-flow/indirect-jump.ts`（新建）+ test | A1/A2 | 同上 |
-| P2-C | 语料 harness 扩展 | `tests/reconstruction/generator.js`、`reconstruction.test.js`、`tests/reconstruction/cases/index.js`（新建） | 无 | 同上 |
+| P2-C | 语料 harness 扩展 | `packages/verification/src/reconstruction/generator.ts`、`reconstruction.test.ts`、`packages/verification/src/reconstruction/cases/index.ts`（新建） | 无 | 同上 |
 | P2-D | 观测扩展（数组空洞，已完成） | `packages/engine/src` 观测 + tests | A1 | 同上 |
 | P2-E | 间接调用接入 | `inline/` 现有文件（除新 resolver）+ test | P2-A/C | P2-A/C 后 |
 | P2-F | 间接跳转接入 | `control-flow/` 现有文件（除新 resolver）+ test | P2-B/C | P2-B/C 后 |
@@ -510,7 +510,7 @@ tests/reconstruction/。
 
 **P2-B brief 要点**：解析 `state = table[state]` / `while(true) switch(state)`；只接受唯一常量表、无副作用键读取、无动态写；输出直接控制流候选。
 
-**P2-C brief 要点**：新增 `generateIndirectCallCase` / `generateIndirectJumpCase`，并建立 `tests/reconstruction/cases/` 自动发现约定，后续能力各自提交 case 模块，避免都改 `generator.js`。
+**P2-C brief 要点**：新增 `generateIndirectCallCase` / `generateIndirectJumpCase`，并建立 `packages/verification/src/reconstruction/cases/` 自动发现约定，后续能力各自提交 case 模块，避免都改 `generator.js`。
 
 **P2-E/F 验收**：每个解析点有 decision；接受 + 拒绝测试；closed-runtime `equivalent`；残留计数下降；现有 dispatcher/inline 测试全绿。
 
@@ -526,7 +526,7 @@ tests/reconstruction/。
 | --- | --- | --- | --- | --- |
 | P3-A | 契约扩展 + 顶层绑定/全局属性策略 | `packages/restore/src/model/contract.ts` + test | A3 | 阻塞 bundler / TS helper |
 | P3-B | 观测扩展（描述符/name/length） | `packages/engine/src` + test | A1 | 阻塞 class；数组空洞已由 P2-D 观测，不再阻塞 ES6 spread/解构 |
-| P3-C | 语料自动发现 | `tests/reconstruction/cases/` + harness | 无 | 阻塞所有能力 |
+| P3-C | 语料自动发现 | `packages/verification/src/reconstruction/cases/` + harness | 无 | 阻塞所有能力 |
 | P3-D | Webpack unpacking | `packages/restore/src/transformer/bundler/webpack.ts`（新建）+ test | P3-A/C | 与 E–I 并行 |
 | P3-E | Browserify unpacking | `.../bundler/browserify.js`（新建）+ test | P3-A/C | 同上 |
 | P3-F | ES6+ syntax recovery | `.../syntax/es6.js`（新建）+ test | P3-C | 同上 |
@@ -589,11 +589,11 @@ tests/reconstruction/。
 
 | Gate | 检查 | 命令 / 方法 | 负责 |
 | --- | --- | --- | --- |
-| G0 | 裁决 schema、anchor、聚合、hash 单测全绿 | `pnpm vitest run tests/restore/adjudication-decisions.test.js` | A0 |
-| G1 | 四个 pass 的 accept/refuse 决策测试 | 各自的 `adjudication-*.test.js` | B1–B4 |
-| G2 | rebuild 审计形状、off/summary/full | `pnpm vitest run tests/rebuild tests/restore/adjudication-rebuild.test.js` | B5 |
-| G3 | restore + fuzz + reduction 裁决 | `pnpm vitest run tests/restore` | B6/B7 |
-| G4 | CLI `--decisions` | `pnpm vitest run tests/cli` + `node packages/cj/src/cli.ts --help` | B8 |
+| G0 | 裁决 schema、anchor、聚合、hash 单测全绿 | `pnpm vitest run packages/verification/src/restore/adjudication-decisions.test.ts` | A0 |
+| G1 | 四个 pass 的 accept/refuse 决策测试 | 各自的 `adjudication-*.test.ts` | B1–B4 |
+| G2 | rebuild 审计形状、off/summary/full | `pnpm vitest run packages/verification/src/rebuild packages/verification/src/restore/adjudication-rebuild.test.ts` | B5 |
+| G3 | restore + fuzz + reduction 裁决 | `pnpm vitest run packages/verification/src/restore` | B6/B7 |
+| G4 | CLI `--decisions` | `pnpm vitest run packages/verification/src/cli` + `node packages/cj/src/cli.ts --help` | B8 |
 | G5 | 全量测试 | `pnpm test` | C1 |
 | G6 | V&V 六阶段 | `pnpm vv` | C1 |
 | G7 | 行为零变化 | 改动前后 fixture 输出/status/rejection 对比 | C1/C3 |

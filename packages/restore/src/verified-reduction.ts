@@ -72,7 +72,7 @@ const DEFAULT_REDUCTION = Object.freeze({
  * - `inline-simple-functions` 是整程序候选（span 为 null）；它只内联单 return
  *   纯表达式体 + 常量 / 纯实参，隐藏写入既无法通过函数体纯度守卫，也无法
  *   通过实参纯度守卫，因此不会删除 / 改写隐藏写入。该理由由
- *   `tests/restore/reduction.test.js` 的 targeted test 覆盖。
+ *   `packages/verification/src/restore/reduction.test.ts` 的 targeted test 覆盖。
  */
 const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
   "inline-iife-expression",

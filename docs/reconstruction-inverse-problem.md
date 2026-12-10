@@ -1,6 +1,6 @@
 # 重建逆向问题（Reconstruction as an Inverse Problem）
 
-本文件定义 `tests/reconstruction/` 的目标、可证明边界与证据格式。它回答的不是 “输出看起来更干净”，而是：
+本文件定义 `packages/verification/src/reconstruction/` 的目标、可证明边界与证据格式。它回答的不是 “输出看起来更干净”，而是：
 
 > 已知原始程序 `P` 与混淆程序 `O(P)`，重建器能否恢复 `P` 的**证明规范形**，
 > 并用不依赖实现者的证据说明它做对了？
@@ -20,7 +20,7 @@
 
 ## 2. 子集：CJ-Core-Int-Pure v0
 
-`tests/reconstruction/expression-core.js` 定义了唯一的允许集合：
+`packages/verification/src/reconstruction/expression-core.ts` 定义了唯一的允许集合：
 
 | 维度 | 允许 | 禁止 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@
 
 ## 3. 成对语料
 
-`tests/reconstruction/generator.js` 生成确定性语料：
+`packages/verification/src/reconstruction/generator.ts` 生成确定性语料：
 
 - 原始表达式由 seed 驱动，环境 `{a,b,c}` 固定；
 - 内置语义保持变换：
@@ -63,7 +63,7 @@
 
 ## 4. 指标
 
-`tests/reconstruction/fidelity.js`：
+`packages/verification/src/reconstruction/fidelity.ts`：
 
 | 指标                                  | 含义                                 |
 | ------------------------------------- | ------------------------------------ |
@@ -157,7 +157,7 @@
 
 ## 5. 证明携带的重写
 
-`tests/reconstruction/certificate.js`：
+`packages/verification/src/reconstruction/certificate.ts`：
 
 1. 规则只产生**候选**；
 2. `proveRewrite()` 对**整个表达式**做翻译验证：`Not(before = after)` 在 `bound` 内 UNSAT 才接受；
@@ -178,7 +178,7 @@
 
 ## 6. 独立 oracle 与观测面
 
-`tests/reconstruction/oracle.js`：
+`packages/verification/src/reconstruction/oracle.ts`：
 
 | oracle      | 引擎                      | 观测面                        |
 | ----------- | ------------------------- | ----------------------------- |
@@ -191,22 +191,22 @@
 ## 7. 运行
 
 ```bash
-node tests/reconstruction/cli.js --count 10 --seed 7
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff
-node tests/reconstruction/cli.js --count 10 --seed 7 --native-source
-node tests/reconstruction/cli.js --count 10 --seed 7 --alias-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --factory-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --nested-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --slice-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --array-method-table
-node tests/reconstruction/cli.js --count 10 --seed 7 --json-literal
-node tests/reconstruction/cli.js --count 10 --seed 7 --numeric-builtin
-node tests/reconstruction/cli.js --count 10 --seed 7 --object-global
-node tests/reconstruction/cli.js --count 10 --seed 7 --split-string
-node tests/reconstruction/cli.js --count 10 --seed 7 --array-projection
-node tests/reconstruction/cli.js --count 10 --seed 7 --sequence-split
-node tests/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --object-global --split-string --array-projection --sequence-split --json --out reconstruction.json
-pnpm vitest run tests/reconstruction/reconstruction.test.js
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --native-source
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --alias-table
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --factory-table
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --nested-table
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --slice-table
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --array-method-table
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --json-literal
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --numeric-builtin
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --object-global
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --split-string
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --array-projection
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --sequence-split
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --object-global --split-string --array-projection --sequence-split --json --out reconstruction.json
+pnpm vitest run packages/verification/src/reconstruction/reconstruction.test.ts
 ```
 
 阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）、`sequenceSplitCanonicalExactRate = 1`（有 sequence-split 时）。`status: "open"` 表示未达标，

@@ -45,7 +45,7 @@ function f(p) {
 
 ## 4. 入口级回归：修复前失败，修复后通过
 
-`tests/optimization/known-counterexamples.test.js` 对 6 个反例（三元、`||`、`&&`、getter、IIFE、`arguments`）分别验证四条路径：
+`packages/verification/src/optimization/known-counterexamples.test.ts` 对 6 个反例（三元、`||`、`&&`、getter、IIFE、`arguments`）分别验证四条路径：
 
 1. 静态入口 `rebuildBundle(code, { transforms: { scalarPropagation: true } })`；
 2. `restoreProgram` 未配置 fuzz；
@@ -59,7 +59,7 @@ function f(p) {
 - `arguments` 由独立探针在修复前复现：`f(5)` 原返回 9，候选返回 1。
 
 修复后同一文件 **24/24 通过**；每个反例同时断言拒绝原因码、原程序行为与候选行为。
-反例随后写入 `tests/optimization/corpus.json`，成为 `validate/optimization` 的冻结语料
+反例随后写入 `packages/verification/src/optimization/corpus.json`，成为 `validate/optimization` 的冻结语料
 （20 例：cross-block 3、dead-branch 1、reject 14、regression 2），因此严格 V&V 会在回归时失败。
 
 ## 5. 独立对抗复评
@@ -72,7 +72,7 @@ function f(p) {
 | 穷举闭包 / `arguments`（8 值 × 7 模板 × 6 组输入） |    336 |      0 |
 | 固定种子随机（同节点 + 闭包 / `arguments`）        |  4 480 |      0 |
 
-其中一组固化为可重复检查：`tests/optimization/intra-node-property.test.js` 以固定种子生成 40 + 35 个程序（265 次调用）并逐调用比较；`tests/optimization/known-counterexamples.test.js` 提供精确反例与拒绝原因码。安全正例仍保留：同值 `if/else`、`switch` 汇合仍折叠为 `return 8`， `validate/optimization` 的默认恢复 1 → 试验恢复 3。
+其中一组固化为可重复检查：`packages/verification/src/optimization/intra-node-property.test.ts` 以固定种子生成 40 + 35 个程序（265 次调用）并逐调用比较；`packages/verification/src/optimization/known-counterexamples.test.ts` 提供精确反例与拒绝原因码。安全正例仍保留：同值 `if/else`、`switch` 汇合仍折叠为 `return 8`， `validate/optimization` 的默认恢复 1 → 试验恢复 3。
 
 ## 6. 逐阶段验收证据
 
@@ -154,6 +154,6 @@ function f(p) {
 - 规模梯度：`.vv/bench/round2-cfa-scale.json`
 - 真实 bundle：`.vv/bench/round2-investigate-bundle.json`
 - 测试：`pnpm test`（124 files / 2228 tests）
-- 反例：`tests/optimization/known-counterexamples.test.js`、`tests/optimization/corpus.json`
-- 属性复评：`tests/optimization/intra-node-property.test.js`
+- 反例：`packages/verification/src/optimization/known-counterexamples.test.ts`、`packages/verification/src/optimization/corpus.json`
+- 属性复评：`packages/verification/src/optimization/intra-node-property.test.ts`
 - 本体：`ontology/{schema,facts,shapes}/*.ttl`，`check/ontology` 12/12 invariants

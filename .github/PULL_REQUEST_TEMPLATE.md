@@ -11,7 +11,7 @@
 - [ ] `packages/analysis/src` / `packages/restore/src/model`（只读分析层）
 - [ ] `packages/cj` / 公共 API / 发布 tarball
 - [ ] rebuild / restore / clean 编排
-- [ ] `tests/` / V&V
+- [ ] `packages/verification/src/` / V&V
 - [ ] `ontology/`（语义事实）
 - [ ] `docs/` / README / AGENTS
 - [ ] `.github/`（协作或自动化）

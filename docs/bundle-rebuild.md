@@ -65,9 +65,9 @@ if (false) var a = 1;
 扫描分支的**后代**节点，就会漏掉作为分支根节点的 `VariableDeclaration`，从而
 删除分支并连带删除提升绑定，使后续 `a` 从 `undefined` 变成 `ReferenceError`。
 
-对 `tests/vv/test-lanes/generators.js` 生成的 2400 个随机程序做差分压力测试时，
+对 `packages/verification/src/vv/test-lanes/generators.ts` 生成的 2400 个随机程序做差分压力测试时，
 这一缺陷被稳定复现。修复方式是 `isBranchRemovable()` 先检查分支根节点本身，
-再遍历后代；同时 `tests/rebuild/fixtures.js` 增加 `bind/merged-declaration-in-dead-branch` 回归样本。
+再遍历后代；同时 `packages/verification/src/rebuild/fixtures.ts` 增加 `bind/merged-declaration-in-dead-branch` 回归样本。
 
 另一个同类缺陷是**解构声明**：`var { x } = { get x() { ... } }` 的对象字面量
 本身是纯创建，但解构会触发 getter；守卫必须显式拒绝非 `Identifier` 的声明
@@ -96,7 +96,7 @@ parse(input)
 
 ## 5. 形式化证明（z3）
 
-`tests/rebuild/formal.test.js` 证明的是**守卫 → 轨迹不变**这一层抽象不变量，
+`packages/verification/src/rebuild/formal.test.ts` 证明的是**守卫 → 轨迹不变**这一层抽象不变量，
 而不是整个 JavaScript 的程序等价（不可判定）：
 
 | 定律 | 命题 | 结果 |
@@ -111,7 +111,7 @@ parse(input)
 
 ## 6. 对抗矩阵
 
-`tests/rebuild/fixtures.js` 按类别给出“朴素实现会破坏语义”的样本，并在 `tests/rebuild/adversarial.test.js` 中逐项执行：
+`packages/verification/src/rebuild/fixtures.ts` 按类别给出“朴素实现会破坏语义”的样本，并在 `packages/verification/src/rebuild/adversarial.test.ts` 中逐项执行：
 
 - `read`：getter、Proxy、TDZ 下的 `typeof`；
 - `call`：短路丢弃的调用、可选链；
@@ -130,7 +130,7 @@ parse(input)
 
 ## 7. 性质测试
 
-`tests/rebuild/property.test.js` 用 fast-check 生成语句序列，断言：
+`packages/verification/src/rebuild/property.test.ts` 用 fast-check 生成语句序列，断言：
 
 1. 输出可解析；
 2. 输入 / 输出差分指纹一致；
@@ -138,7 +138,7 @@ parse(input)
 4. 重复调用确定性；
 5. 每条声明的变换都带有守卫与通过状态。
 
-此外，同一套测试直接复用 `tests/vv/test-lanes/generators.js` 生成 250 个
+此外，同一套测试直接复用 `packages/verification/src/vv/test-lanes/generators.ts` 生成 250 个
 随机程序做差分；开发期还用 4 个 seed × 600 = 2400 个程序做过压力验证，
 零 mismatch。这一步正是发现 §3.1 跨 pass 缺陷的来源。
 
@@ -227,6 +227,6 @@ parse(input)
 ```bash
 node packages/cj/src/cli.ts input.js --rebuild --audit audit.json -o output.js
 pnpm rebuild input.js --audit audit.json -o output.js
-pnpm vitest run tests/rebuild
+pnpm vitest run packages/verification/src/rebuild
 pnpm vv                     # validate/rebuild 进入证据链
 ```

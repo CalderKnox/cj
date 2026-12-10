@@ -4,8 +4,8 @@
 > 对照计划：[capability-enhancement-parallel-plan](capability-enhancement-parallel-plan.md) §8、[indirect-jump-call-plan](indirect-jump-call-plan.md) 证据：
 >
 > - V&V：`.vv/reports/2026-12-09T20-24-57-893Z`
-> - benchmark：`node tests/reconstruction/cli.js --indirect-call --indirect-jump`
-> - 定向测试：`tests/restore/indirect-{callee,jump}.test.js`、`tests/restore/indirect-{call,jump}-integration.test.js`、`tests/restore/rebuild-indirect.test.js`
+> - benchmark：`node packages/verification/dist/reconstruction/cli.js --indirect-call --indirect-jump`
+> - 定向测试：`packages/verification/src/restore/indirect-{callee,jump}.test.ts`、`packages/verification/src/restore/indirect-{call,jump}-integration.test.ts`、`packages/verification/src/restore/rebuild-indirect.test.ts`
 
 ---
 
@@ -59,11 +59,11 @@ P2-F `indirect-jump-pass.js` 原有映射已符合要求： `evidence.entryProje
 ### 1.3 插件形状
 
 两个 pass 的工厂只返回 `{ name, visitor }`；已新增断言
-（`indirect-{call,jump}-integration.test.js`）确认 `Object.keys(plugin)` 恰为 `["name", "visitor"]`，Babel 8 不会看到未知插件属性。
+（`indirect-{call,jump}-integration.test.ts`）确认 `Object.keys(plugin)` 恰为 `["name", "visitor"]`，Babel 8 不会看到未知插件属性。
 
 ### 1.4 语料对齐（benchmark 集成层）
 
-`tests/reconstruction/generator.js` 的 6 个 indirect-call accept case 做了 **配对语料对齐**：original 与 obfuscated 现在都携带相同的键别名声明
+`packages/verification/src/reconstruction/generator.ts` 的 6 个 indirect-call accept case 做了 **配对语料对齐**：original 与 obfuscated 现在都携带相同的键别名声明
 （`const k = "a"` / `const i = 0` / `const k = w`），与既有 alias-table / factory-table 语料“两侧保留同一别名声明”的约定一致。
 否则 obfuscated 独有 `const k`，而 Phase 1 `deadBindings` 明确拒绝删除 program-scope 绑定，程序级逐字节规范形永远无法相等。此改动不改变任何 resolver / pass 语义，也不改变 case 的运行时行为。
 
@@ -73,17 +73,17 @@ P2-F `indirect-jump-pass.js` 原有映射已符合要求： `evidence.entryProje
 
 ### 2.1 新增指标与阈值
 
-`tests/reconstruction/benchmark.js`：
+`packages/verification/src/reconstruction/benchmark.ts`：
 
 - `DEFAULT_THRESHOLDS` 新增：`indirectCallCanonicalExactRate: 1`、 `indirectJumpCanonicalExactRate: 1`、 `indirectCallRefuseDecisionRate: 1`、`indirectJumpRefuseDecisionRate: 1`；
 - `runBenchmark` 新增 `includeIndirectCall` / `includeIndirectJump`；
 - accept 用 `restoreProgram` 双侧 `verified` + 逐字节相同作为规范形；
 - refuse 在 **pass 级**直接运行 P2-E/P2-F，要求记录与语料期望完全一致的 `reject`（`check` + `code`），且输出与未运行 pass 的基线逐字节相同；
-- `tests/reconstruction/cli.js` 新增 `--indirect-call` / `--indirect-jump`。
+- `packages/verification/src/reconstruction/cli.ts` 新增 `--indirect-call` / `--indirect-jump`。
 
 ### 2.2 实测数值
 
-`node tests/reconstruction/cli.js --indirect-call --indirect-jump`：
+`node packages/verification/dist/reconstruction/cli.js --indirect-call --indirect-jump`：
 
 - indirect-call：19 case（accept 6 / refuse 13）
   - `indirectCallCanonicalExactRate = 1`（6/6）
@@ -124,17 +124,17 @@ Tests       2675 passed (2675)
 定向 Phase 2 + reconstruction 测试（6 个文件）：
 
 ```text
-tests/restore/indirect-callee.test.js
-tests/restore/indirect-jump.test.js
-tests/restore/indirect-call-integration.test.js
-tests/restore/indirect-jump-integration.test.js
-tests/restore/rebuild-indirect.test.js
-tests/reconstruction/reconstruction.test.js
+packages/verification/src/restore/indirect-callee.test.ts
+packages/verification/src/restore/indirect-jump.test.ts
+packages/verification/src/restore/indirect-call-integration.test.ts
+packages/verification/src/restore/indirect-jump-integration.test.ts
+packages/verification/src/restore/rebuild-indirect.test.ts
+packages/verification/src/reconstruction/reconstruction.test.ts
 Test Files  6 passed (6)
 Tests       228 passed (228)
 ```
 
-### 3.2 V&V `node tests/vv/cli.js all`
+### 3.2 V&V `node packages/verification/dist/vv/cli.js all`
 
 | Stage    | Status | Key metrics                                        |
 | -------- | ------ | -------------------------------------------------- |
@@ -147,7 +147,7 @@ Tests       228 passed (228)
 
 ### 3.3 确定性
 
-- `tests/restore/rebuild-indirect.test.js > deterministic adjudication` 通过；
+- `packages/verification/src/restore/rebuild-indirect.test.ts > deterministic adjudication` 通过；
   对同一 jump 输入连续 3 次 `rebuildBundle({ adjudication: "full" })`：
   输出代码、`adjudication.hash`、`summary`、indirect 裁决序列完全一致；
 - 额外 3 次实测（同一输入）：
@@ -216,11 +216,11 @@ check/documentation PASS  missingJsdoc=0
 四个阈值）改变了 `configHash`，首轮 `detect` 报 `baseline-stale-config` （warn，strict 下失败）。按协调授权执行了一次实测基线更新：
 
 ```text
-node tests/vv/cli.js detect --update-baseline
+node packages/verification/dist/vv/cli.js detect --update-baseline
 ```
 
 新基线 `configHash = a3165ab8ef01b308b00c08874cdd8292a0eb000b70e919b5c49a54ff9ca9c763`。
-该更新只记录当前实测输出与配置哈希，**没有修改任何阈值**。最终 `git diff tests/vv/baselines/detection.json` 仅含 `generatedAt` / `configHash`，
+该更新只记录当前实测输出与配置哈希，**没有修改任何阈值**。最终 `git diff packages/verification/src/vv/baselines/detection.json` 仅含 `generatedAt` / `configHash`，
 各 case 的 `inputHash` / `outputHash` / 体积均未变化；`detect` 无 `output-drift`（drift=0）。
 
 ### 4.2 Gate G2 阻塞项与证据修复（最终树）
@@ -229,7 +229,7 @@ node tests/vv/cli.js detect --update-baseline
 | --- | --- | --- |
 | B1 | global-alias 写入拒绝（`global-alias-write`）覆盖 callee 解析 / 表根 / 成员解析 / jump 守卫 | 定向测试与全量 vitest 通过 |
 | B2 | `hasDynamicCode` 拒绝 `function-constructor` | callee-resolution / jump guards 均有守卫 |
-| H2 | runtime-unknown jump refusal 在完整流水线保持原样 | `reconstruction.test.js` H2 full-pipeline 断言；53/53 |
+| H2 | runtime-unknown jump refusal 在完整流水线保持原样 | `reconstruction.test.ts` H2 full-pipeline 断言；53/53 |
 | M2 | 重新纳入 `refuse-multiple-key-defs` / `refuse-identity-name` | call integration 13/13 refuse variant 通过 |
 | H1 | benchmark/validate 要求 pass 级 accept 证据 + 关闭 transform 对照 | `passEvidenceRate = 1`（6/6、4/4） |
 
@@ -243,7 +243,7 @@ node tests/vv/cli.js detect --update-baseline
 
 **ACCEPTED。**
 
-最终 `node tests/vv/cli.js all`：
+最终 `node packages/verification/dist/vv/cli.js all`：
 
 - detect PASS：errors=0 warn=0 checks=13/13
 - test PASS：2675/2675，lanes=12/12
@@ -276,4 +276,4 @@ node tests/vv/cli.js detect --update-baseline
 - **拆分后的模块边界**：resolver 子模块通过入口文件保持公共导出面；
   后续修改应继续遵守 `analysis → shared`、`insights → shared` 的向下依赖，
   避免重新引入跨层导入或重复实现。
-- **loc-budget 基线**：本次未改 `packages/analysis/src` 的审计预算口径， `tests/analysis/loc-budget` 实测不变，基线保持 `28993`，未做调整。
+- **loc-budget 基线**：本次未改 `packages/analysis/src` 的审计预算口径， `packages/verification/src/analysis/loc-budget` 实测不变，基线保持 `28993`，未做调整。
