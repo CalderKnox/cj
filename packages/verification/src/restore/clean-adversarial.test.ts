@@ -468,7 +468,7 @@ const DIFFERENTIAL_PAIRS = [
   },
 ];
 
-async function assertRestoreInvariant(sample) {
+async function assertRestoreInvariant(sample: { id: string; code: string }) {
   const result = await restoreProgram(sample.code, RESTORE_OPTIONS);
   const { audit } = result;
   const { equivalence } = audit;
@@ -506,7 +506,9 @@ async function assertRestoreInvariant(sample) {
       equivalence.status,
       `${sample.id}: verified without equivalence must be identity`
     ).toBe("skipped");
-    expect(equivalence.reason).toBe("no-candidate-changes");
+    const reason = "reason" in equivalence ? equivalence.reason : undefined;
+
+    expect(reason).toBe("no-candidate-changes");
     expect(result.code).toBe(sample.code);
     expect(result.changed).toBe(false);
 

@@ -4,6 +4,7 @@ import {
   summarizeDecisions,
   toAudit,
 } from "@cj/restore/model/decision.js";
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { reduceVerified } from "@cj/restore/verified-reduction.js";
 import { describe, expect, it } from "vitest";
 
@@ -44,12 +45,22 @@ const EQUIVALENCE_CODES = new Set([
   "error",
 ]);
 
-function acceptedEntries(log) {
+function acceptedEntries(log: DecisionLog) {
   return log.entries.filter((entry) => entry.verdict === "accept");
 }
 
-function entriesWithCheck(log, check) {
+function entriesWithCheck(log: DecisionLog, check: string) {
   return log.entries.filter((entry) => entry.check === check);
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one decision");
+  }
+
+  return first;
 }
 
 describe("verified reduction adjudication · accept", () => {
@@ -111,7 +122,7 @@ describe("verified reduction adjudication · reject", () => {
     );
 
     for (const entry of rejects) {
-      expect(EQUIVALENCE_CODES.has(entry.code)).toBe(true);
+      expect(EQUIVALENCE_CODES.has(entry.code ?? "")).toBe(true);
       expect(entry.evidenceHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     }
   });
@@ -207,6 +218,11 @@ describe("verified reduction adjudication · anchors", () => {
     );
 
     expect(inline).toBeDefined();
+
+    if (inline === undefined) {
+      throw new Error("expected an inline-simple-functions decision");
+    }
+
     expect(inline.kind).toBe("no-change");
     expect(inline.start).toBeNull();
     expect(inline.end).toBeNull();
@@ -254,8 +270,11 @@ describe("verified reduction adjudication · compatibility", () => {
 
     expect(new Set(runs.map((run) => run.audit.hash)).size).toBe(1);
     expect(new Set(runs.map((run) => run.hash)).size).toBe(1);
-    expect(runs[0].anchors).toEqual(runs[1].anchors);
-    expect(runs[0].anchors).toEqual(runs[2].anchors);
+
+    const firstRun = firstOf(runs);
+
+    expect(firstRun.anchors).toEqual(firstOf(runs.slice(1)).anchors);
+    expect(firstRun.anchors).toEqual(firstOf(runs.slice(2)).anchors);
   });
 
   it("keeps every record pure JSON with no AST payload", async () => {

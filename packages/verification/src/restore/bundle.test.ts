@@ -4,7 +4,7 @@ import { parse } from "@babel/parser";
 import { restoreProgram } from "@cj/restore";
 import { describe, expect, it } from "vitest";
 
-const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
+const targetPath = new URL("../../../../sample/mssdk.min.js", import.meta.url);
 
 describe("restore: real bundle", () => {
   it("restores the sample bundle and proves equivalence in the closed runtime", async () => {
@@ -21,10 +21,21 @@ describe("restore: real bundle", () => {
 
     expect(result.audit.status).toBe("verified");
     expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.runtime.runtime).toBe("quickjs");
-    expect(result.audit.runtime.isolation).toBe("strong");
-    expect(result.audit.rebuild.status).toBe("verified");
-    expect(result.audit.rebuild.idempotent).toBe(true);
+
+    const runtime = result.audit.runtime;
+    const rebuild = result.audit.rebuild;
+
+    expect(runtime).not.toBeNull();
+    expect(rebuild).not.toBeNull();
+
+    if (runtime === null || rebuild === null) {
+      throw new Error("verified restore must carry runtime and rebuild views");
+    }
+
+    expect(runtime.runtime).toBe("quickjs");
+    expect(runtime.isolation).toBe("strong");
+    expect(rebuild.status).toBe("verified");
+    expect(rebuild.idempotent).toBe(true);
 
     expect(() =>
       parse(result.code, {

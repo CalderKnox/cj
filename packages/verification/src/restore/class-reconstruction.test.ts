@@ -1,7 +1,10 @@
 import vm from "node:vm";
 
+import type { InputOptions, PluginObject } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { classReconstructionPass } from "@cj/restore/transformer/class/class.js";
 import { describe, expect, it } from "vitest";
@@ -12,7 +15,40 @@ import classCases, {
 } from "../reconstruction/cases/class.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
 
-const PARSER_OPTIONS = {
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
+ */
+function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin as PluginObject;
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
+function spanOf(entry: DecisionEntry) {
+  const { start, end } = entry;
+
+  if (start === null || end === null) {
+    throw new Error("expected a numeric decision span");
+  }
+
+  const span: readonly [number, number] = [start, end];
+
+  return span;
+}
+
+const PARSER_OPTIONS: InputOptions = {
   filename: "input.js",
   sourceType: "script",
 };
@@ -26,7 +62,7 @@ const REFUSE_VARIANTS = CLASS_VARIANTS.filter(
 ).map((variant) => variant.name);
 
 /** 生成指定变体的 case（generate 按 index 选变体）。 */
-function caseFor(name, seed = 7) {
+function caseFor(name: string, seed = 7) {
   const index = CLASS_VARIANTS.findIndex((variant) => variant.name === name);
 
   expect(index).toBeGreaterThanOrEqual(0);
@@ -35,27 +71,31 @@ function caseFor(name, seed = 7) {
 }
 
 /** 只做 parse + generate 的基线，用于断言拒绝分支输出不变。 */
-function baseline(code) {
+function baseline(code: string) {
   return transformSync(code, {
     ...PARSER_OPTIONS,
     plugins: [],
-  }).code;
+  })?.code;
 }
 
-function runPass(code, { stats = createStats() } = {}) {
+interface RunPassOptions {
+  stats?: TransformStats;
+}
+
+function runPass(code: string, { stats = createStats() }: RunPassOptions = {}) {
   const result = transformSync(code, {
     ...PARSER_OPTIONS,
-    plugins: [classReconstructionPass({ stats })],
+    plugins: [asPluginItem(classReconstructionPass({ stats }))],
   });
 
-  return { output: result.code, stats };
+  return { output: result?.code ?? "", stats };
 }
 
-function decisions(stats) {
+function decisions(stats: TransformStats) {
   return stats.decisions.entries;
 }
 
-function describeDecision(entry) {
+function describeDecision(entry: DecisionEntry) {
   return {
     anchorId: entry.anchorId,
     verdict: entry.verdict,
@@ -65,11 +105,11 @@ function describeDecision(entry) {
 }
 
 /** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code) {
-  const lines = [];
+function execute(code: string) {
+  const lines: string[] = [];
   const sandbox = {
     console: {
-      log(...args) {
+      log(...args: unknown[]) {
         lines.push(args.map(String).join(" "));
       },
     },
@@ -80,8 +120,11 @@ function execute(code) {
   return lines;
 }
 
+/** 递归遍历裁决值的 JSON 形状。 */
+type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
+
 /** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或函数。 */
-function assertPureDecision(value, path = "decision") {
+function assertPureDecision(value: DecisionTreeValue, path = "decision") {
   if (Array.isArray(value)) {
     value.forEach((item, index) =>
       assertPureDecision(item, `${path}[${index}]`)
@@ -168,8 +211,10 @@ describe("class reconstruction pass: accept (narrow subset)", () => {
       expect(output).not.toBe(baseline(testCase.obfuscated));
       expect(output).toContain("class ");
 
+      const entry = firstOf(entries);
+
       expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({
+      expect(entry).toMatchObject({
         pass: "classReconstruction",
         kind: "class",
         nodeType: "FunctionDeclaration",
@@ -177,8 +222,8 @@ describe("class reconstruction pass: accept (narrow subset)", () => {
         check: testCase.config.expected.check,
         code: testCase.config.expected.code,
       });
-      expect(entries[0].evidence).toEqual({
-        methodCount: 1 + (name === "constructor-and-methods"),
+      expect(entry.evidence).toEqual({
+        methodCount: 1 + Number(name === "constructor-and-methods"),
       });
       expect(summarizeDecisions(stats.decisions)).toMatchObject({
         total: 1,
@@ -187,11 +232,11 @@ describe("class reconstruction pass: accept (narrow subset)", () => {
       });
 
       // anchor 使用构造函数原始 span。
-      expect(entries[0].start).toBeGreaterThanOrEqual(0);
-      expect(entries[0].end).toBeGreaterThan(entries[0].start);
-      expect(
-        testCase.obfuscated.slice(entries[0].start, entries[0].end)
-      ).toMatch(/^function\s+/);
+      const [start, end] = spanOf(entry);
+
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      expect(testCase.obfuscated.slice(start, end)).toMatch(/^function\s+/);
     }
   );
 
@@ -243,7 +288,7 @@ describe("class reconstruction pass: refuse (static guards)", () => {
       expect(output).toBe(baseline(testCase.obfuscated));
 
       expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({
+      expect(firstOf(entries)).toMatchObject({
         pass: "classReconstruction",
         kind: "class",
         nodeType: "FunctionDeclaration",
@@ -256,10 +301,10 @@ describe("class reconstruction pass: refuse (static guards)", () => {
         accept: 0,
         reject: 1,
       });
-      expect(entries[0].start).toBeGreaterThanOrEqual(0);
-      expect(
-        testCase.obfuscated.slice(entries[0].start, entries[0].end)
-      ).toMatch(/^function\s+/);
+      const [start, end] = spanOf(firstOf(entries));
+
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(testCase.obfuscated.slice(start, end)).toMatch(/^function\s+/);
     }
   );
 

@@ -1,18 +1,45 @@
+import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+interface SpawnCall {
+  command: string;
+  args: string[];
+  options: SpawnSyncOptions | undefined;
+}
+
+interface SpawnResult {
+  pid: number;
+  status: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  error: (Error & { code?: string }) | null;
+}
+
+type SpawnSyncFn = typeof import("node:child_process").spawnSync;
+type SpawnHandler = (
+  call: SpawnCall
+) => SpawnResult | SpawnSyncReturns<string | Buffer>;
+
+interface SpawnState {
+  handler: SpawnHandler | null;
+  actual: SpawnSyncFn | null;
+  calls: SpawnCall[];
+}
+
 /**
  * 拦截 spawnSync：默认透传给真实进程（用于真实 oxlint 差分），
  * 仅在 `spawnState.handler` 存在时替换返回值（用于崩溃 / 畸形报告 / 只读断言）。
  */
-const spawnState = vi.hoisted(() => ({
-  handler: null,
-  actual: null,
-  calls: [],
-}));
+const spawnState = vi.hoisted(() => {
+  const state: SpawnState = { handler: null, actual: null, calls: [] };
+
+  return state;
+});
 
 vi.mock(import("node:child_process"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -20,14 +47,24 @@ vi.mock(import("node:child_process"), async (importOriginal) => {
 
   return {
     ...actual,
-    spawnSync: (command, args, options) => {
-      const call = { command, args: [...args], options };
+    // SAFETY: the mock only ever replaces the string/buffer overload that the
+    // lint runner calls, forwarding every other call to the real spawnSync.
+    spawnSync: ((
+      command: string,
+      args?: readonly string[],
+      options?: SpawnSyncOptions
+    ) => {
+      const call: SpawnCall = {
+        command,
+        args: args === undefined ? [] : [...args],
+        options,
+      };
       spawnState.calls.push(call);
 
       return spawnState.handler
         ? spawnState.handler(call)
         : actual.spawnSync(command, args, options);
-    },
+    }) as typeof actual.spawnSync,
   };
 });
 
@@ -45,6 +82,26 @@ import {
 } from "@cj/restore/output-lint.js";
 
 import { outputLintLane } from "../vv/checks/output-lint.js";
+import type { CheckContext, VvConfig } from "../vv/checks/shared.js";
+
+interface LaneCase {
+  id: string;
+  code: string;
+}
+
+interface LaneConfig {
+  outputLint?: {
+    residueLimit?: number | null;
+  };
+}
+
+interface LaneTransforms {
+  get: (testCase: LaneCase) => Promise<{ ok: true; output: string }>;
+}
+
+interface LaneContext extends CheckContext {
+  transforms: LaneTransforms;
+}
 
 const CLEAN_INPUT = "var value = 1;\nconsole.log(value);\n";
 const CLEAN_OUTPUT = "let value = 1;\nconsole.log(value);\n";
@@ -78,7 +135,7 @@ const MUTATIONS = [
   },
 ];
 
-function sha256(text) {
+function sha256(text: string) {
   return createHash("sha256").update(text, "utf-8").digest("hex");
 }
 
@@ -89,7 +146,7 @@ function resetSpawn() {
 
 afterEach(resetSpawn);
 
-function spawnResult(overrides = {}) {
+function spawnResult(overrides: Partial<SpawnResult> = {}) {
   return {
     pid: 1,
     status: 0,
@@ -101,17 +158,35 @@ function spawnResult(overrides = {}) {
   };
 }
 
-function laneCtx(cases, outputs, config = {}) {
-  return {
+function outputFor(outputs: Record<string, string>, id: string) {
+  const output = outputs[id];
+
+  if (output === undefined) {
+    throw new Error(`missing lint output for ${id}`);
+  }
+
+  return output;
+}
+
+function laneCtx(
+  cases: LaneCase[],
+  outputs: Record<string, string>,
+  config: LaneConfig = {}
+) {
+  const context: LaneContext = {
     cwd: process.cwd(),
-    config: { check: { lint: { timeoutMs: 60_000 }, ...config } },
+    // SAFETY: the lane only reads `check.lint` and `check.outputLint`; the rest
+    // of VvConfig is irrelevant to this focused harness test.
+    config: { check: { lint: { timeoutMs: 60_000 }, ...config } } as VvConfig,
     cases,
     transforms: {
       async get(testCase) {
-        return { ok: true, output: outputs[testCase.id] };
+        return { ok: true, output: outputFor(outputs, testCase.id) };
       },
     },
   };
+
+  return context;
 }
 
 describe("clean output lint gate", () => {
@@ -239,7 +314,14 @@ describe("clean output lint gate", () => {
 
     expect(result.status).toBe("fail");
     expect(result.introduced).toHaveLength(1);
-    expect(result.introduced[0].code).toBeUndefined();
+
+    const [diagnostic] = result.introduced;
+
+    if (diagnostic === undefined) {
+      throw new Error("expected an introduced diagnostic");
+    }
+
+    expect(diagnostic.code).toBeUndefined();
   });
 });
 
@@ -289,14 +371,21 @@ describe("output lint edge cases", () => {
   });
 
   it("fails closed when the input report is unusable", () => {
-    spawnState.handler = ({ args }) =>
-      path.basename(args.at(-1)) === "output"
+    spawnState.handler = ({ args }) => {
+      const target = args.at(-1);
+
+      if (target === undefined) {
+        throw new Error("expected a lint directory argument");
+      }
+
+      return path.basename(target) === "output"
         ? spawnResult()
         : spawnResult({
             status: 1,
             stdout: "not json",
             stderr: "input crashed",
           });
+    };
 
     const result = lintCleanOutput(CLEAN_INPUT, CLEAN_OUTPUT);
 
@@ -354,11 +443,22 @@ describe("output lint is read-only", () => {
     const input = CLEAN_INPUT;
     const output = CLEAN_OUTPUT;
     const before = sha256(output);
-    const observed = [];
+    const observed: { args: string[]; bytes: string }[] = [];
 
     spawnState.handler = (call) => {
-      const result = spawnState.actual(call.command, call.args, call.options);
+      const runSpawn = spawnState.actual;
+
+      if (runSpawn === null) {
+        throw new Error("expected the real spawnSync to be captured");
+      }
+
+      const result = runSpawn(call.command, call.args, call.options);
       const directory = call.args.at(-1);
+
+      if (directory === undefined) {
+        throw new Error("expected a lint directory argument");
+      }
+
       const name = path.basename(directory);
       observed.push({
         args: [...call.args],
@@ -394,6 +494,10 @@ describe("output lint evidence binding", () => {
   it("binds the profile and pinned version into a stable config hash", () => {
     const result = lintCleanOutput(CLEAN_INPUT, CLEAN_OUTPUT);
     const info = resolveOxlintInfo();
+
+    if (info === null) {
+      throw new Error("expected oxlint to be available");
+    }
 
     expect(info.version).toBe(result.version);
     expect(result.configHash).toMatch(/^[0-9a-f]{64}$/);
@@ -436,13 +540,19 @@ describe("output lint evidence binding", () => {
     const result = await cleanBundle(input, { replays: 2 });
 
     expect(result.audit.status).toBe("verified");
-    expect(result.audit.clean.lint).toMatchObject({
+    const lint = result.audit.clean.lint;
+
+    if (lint === undefined) {
+      throw new Error("expected clean audit lint evidence");
+    }
+
+    expect(lint).toMatchObject({
       status: "pass",
       tool: "oxlint",
       profile: OUTPUT_LINT_ARGS.join(" "),
     });
-    expect(result.audit.clean.lint.version).toMatch(/^\d+\.\d+\.\d+/);
-    expect(result.audit.clean.lint.configHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(lint.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(lint.configHash).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
@@ -509,10 +619,17 @@ describe("check/output-lint lane", () => {
   });
 
   it("fails when the input report is unusable", async () => {
-    spawnState.handler = ({ args }) =>
-      path.basename(args.at(-1)) === "output"
+    spawnState.handler = ({ args }) => {
+      const target = args.at(-1);
+
+      if (target === undefined) {
+        throw new Error("expected a lint directory argument");
+      }
+
+      return path.basename(target) === "output"
         ? spawnResult()
         : spawnResult({ status: 1, stdout: "garbage", stderr: "boom" });
+    };
     const cases = [{ id: "input-crash", code: CLEAN_INPUT }];
     const outputs = { "input-crash": CLEAN_OUTPUT };
 
@@ -539,7 +656,7 @@ describe("check/output-lint lane", () => {
 
     expect(run.status).toBe("fail");
     expect(run.summary.residueLimit).toBe(1);
-    expect(run.summary.residueOverLimit).toBe(1);
+    expect(run.summary).toMatchObject({ residueOverLimit: 1 });
     expect(run.findings).toContainEqual(
       expect.objectContaining({
         code: "output-lint-residue-limit",

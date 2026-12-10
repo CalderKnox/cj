@@ -4,25 +4,38 @@ import {
   checkContract,
   checkInternalBindings,
 } from "@cj/restore/model/contract.js";
+import type {
+  ContractCheck,
+  ContractFailure,
+  InternalBindingCheck,
+  InternalBindings,
+} from "@cj/restore/model/contract.js";
 import { describe, expect, it } from "vitest";
 
-function ast(code, sourceType = "script") {
+type SourceType = "script" | "module";
+
+function ast(code: string, sourceType: SourceType = "script") {
   return parse(code, {
     sourceType,
     allowReturnOutsideFunction: true,
   });
 }
 
-function script(code) {
+function script(code: string) {
   return ast(code, "script");
 }
 
-function moduleAst(code) {
+function moduleAst(code: string) {
   return ast(code, "module");
 }
 
 /** 以扩展方式构建输入契约，再用同一 plan 校验输出。 */
-function check(inputCode, outputCode, plan, sourceType = "script") {
+function check(
+  inputCode: string,
+  outputCode: string,
+  plan: InternalBindings,
+  sourceType: SourceType = "script"
+) {
   return checkContract(
     buildContract(ast(inputCode, sourceType), { internalBindings: plan }),
     ast(outputCode, sourceType),
@@ -31,11 +44,39 @@ function check(inputCode, outputCode, plan, sourceType = "script") {
   );
 }
 
-function expectRefusal(result, reason) {
+function failureOf(result: ContractCheck | InternalBindingCheck) {
+  if (result.failure === null) {
+    throw new Error("expected a contract failure");
+  }
+
+  return result.failure;
+}
+
+function expectRefusal(
+  result: ContractCheck | InternalBindingCheck,
+  reason: string
+) {
   expect(result.ok).toBe(false);
-  expect(result.failure.check).toBe("internalBindings");
-  expect(result.failure.code).toBe("contract-violation");
-  expect(result.failure.reason).toBe(reason);
+
+  const failure: ContractFailure = failureOf(result);
+
+  expect(failure.check).toBe("internalBindings");
+  expect(failure.code).toBe("contract-violation");
+  expect(failure.reason).toBe(reason);
+}
+
+type InvalidPlanFixture =
+  | { readonly bogus: readonly never[] }
+  | { readonly added: readonly number[] }
+  | "helper";
+
+/**
+ * 故意传入运行时非法的 plan 形状；`buildContract()` 在边界处做 schema 校验。
+ */
+function invalidPlan(plan: InvalidPlanFixture) {
+  // SAFETY: this adversarial fixture deliberately violates InternalBindings so
+  // the runtime plan validator is exercised.
+  return plan as InternalBindings;
 }
 
 describe("contract: default behavior regression", () => {
@@ -99,7 +140,7 @@ describe("contract: default behavior regression", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.check).toBe("programBindings");
+    expect(failureOf(result).check).toBe("programBindings");
   });
 
   it("keeps forced-failure semantics byte-identical", () => {
@@ -130,7 +171,7 @@ describe("contract: default behavior regression", () => {
 
     expect(result.ok).toBe(false);
     expect(result.checks.parse).toBe("fail");
-    expect(result.failure.message).toBe("重建结果无法解析");
+    expect(failureOf(result).message).toBe("重建结果无法解析");
   });
 
   it("does not attach internal-binding metadata without the option", () => {
@@ -334,7 +375,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.check).toBe("programBindings");
+    expect(failureOf(result).check).toBe("programBindings");
   });
 
   it("refuses an undeclared removal", () => {
@@ -360,7 +401,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.check).toBe("programBindings");
+    expect(failureOf(result).check).toBe("programBindings");
   });
 
   it("refuses a removal that was not declared as removed", () => {
@@ -447,15 +488,19 @@ describe("contract: refuse unsafe internal bindings", () => {
 
   it("refuses removing a binding observed through window / top-level this", () => {
     expect(
-      check("let helper = 1; window.helper;", "window.helper;", {
-        removed: ["helper"],
-      }).failure.reason
+      failureOf(
+        check("let helper = 1; window.helper;", "window.helper;", {
+          removed: ["helper"],
+        })
+      ).reason
     ).toBe("internal-binding-host-observed");
 
     expect(
-      check("let helper = 1; this.helper;", "this.helper;", {
-        removed: ["helper"],
-      }).failure.reason
+      failureOf(
+        check("let helper = 1; this.helper;", "this.helper;", {
+          removed: ["helper"],
+        })
+      ).reason
     ).toBe("internal-binding-host-observed");
   });
 
@@ -476,7 +521,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.check).toBe("moduleLinkage");
+    expect(failureOf(result).check).toBe("moduleLinkage");
   });
 
   it("refuses a directives change in extended mode", () => {
@@ -485,7 +530,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     ]);
 
     expect(result.ok).toBe(false);
-    expect(result.failure.check).toBe("directives");
+    expect(failureOf(result).check).toBe("directives");
   });
 
   it("refuses a removal when input metadata is missing", () => {
@@ -509,7 +554,7 @@ describe("contract: refuse unsafe internal bindings", () => {
 
     expect(result.ok).toBe(false);
     expect(result.checks.parse).toBe("fail");
-    expect(result.failure.check).toBe("parse");
+    expect(failureOf(result).check).toBe("parse");
   });
 
   it("standalone checkInternalBindings refuses an unsafe addition", () => {
@@ -520,7 +565,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.reason).toBe("internal-binding-global-property");
+    expect(failureOf(result).reason).toBe("internal-binding-global-property");
   });
 
   it("standalone checkInternalBindings refuses an exported removal", () => {
@@ -540,7 +585,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.reason).toBe("internal-binding-exported");
+    expect(failureOf(result).reason).toBe("internal-binding-exported");
   });
 
   it("standalone checkInternalBindings refuses a missing output AST", () => {
@@ -553,7 +598,7 @@ describe("contract: refuse unsafe internal bindings", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.failure.reason).toBe("parse");
+    expect(failureOf(result).reason).toBe("parse");
   });
 });
 
@@ -577,7 +622,7 @@ describe("contract: plan validation", () => {
   it("rejects unknown plan keys", () => {
     expect(() =>
       buildContract(script("var x = 1;"), {
-        internalBindings: { bogus: [] },
+        internalBindings: invalidPlan({ bogus: [] }),
       })
     ).toThrow(TypeError);
   });
@@ -585,7 +630,7 @@ describe("contract: plan validation", () => {
   it("rejects non-string names", () => {
     expect(() =>
       buildContract(script("var x = 1;"), {
-        internalBindings: { added: [1] },
+        internalBindings: invalidPlan({ added: [1] }),
       })
     ).toThrow(TypeError);
   });
@@ -593,7 +638,7 @@ describe("contract: plan validation", () => {
   it("rejects non-array plan value", () => {
     expect(() =>
       buildContract(script("var x = 1;"), {
-        internalBindings: "helper",
+        internalBindings: invalidPlan("helper"),
       })
     ).toThrow(TypeError);
   });

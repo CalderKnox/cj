@@ -18,11 +18,27 @@ describe("restore insight evidence", () => {
 
     expect(result.audit.status).toBe("verified");
     expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.rebuild.insight).toMatchObject({
+
+    const rebuild = result.audit.rebuild;
+
+    expect(rebuild).not.toBeNull();
+
+    if (rebuild === null) {
+      throw new Error("verified restore must carry a rebuild view");
+    }
+
+    expect(rebuild.insight).toMatchObject({
       schemaVersion: 1,
       engine: "cj-restore-evidence",
     });
-    expect(result.audit.rebuild.insight.candidates).toBeTypeOf("object");
+
+    const insight = rebuild.insight;
+
+    if (insight === undefined || !("candidates" in insight)) {
+      throw new Error("expected full insight evidence with candidates");
+    }
+
+    expect(insight.candidates).toBeTypeOf("object");
   });
 
   it("ranks reduction candidates with insight evidence", () => {
@@ -43,6 +59,13 @@ describe("restore insight evidence", () => {
     });
 
     expect(plain.length).toBeGreaterThan(1);
-    expect(ranked[0].label).toBe("orphan");
+
+    const [firstRanked] = ranked;
+
+    if (firstRanked === undefined) {
+      throw new Error("expected ranked candidates");
+    }
+
+    expect(firstRanked.label).toBe("orphan");
   });
 });

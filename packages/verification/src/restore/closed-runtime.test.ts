@@ -1,5 +1,60 @@
+import type {
+  DecodedRecord,
+  DecodedValue,
+} from "@cj/engine/runtime/serialize.js";
 import { createClosedRuntime, replayProgram } from "@cj/restore";
 import { describe, expect, it } from "vitest";
+
+/** 读取封闭运行时序列化后的普通对象。 */
+function decodeRecord(value: DecodedValue) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    ArrayBuffer.isView(value)
+  ) {
+    throw new Error("expected a decoded object state");
+  }
+
+  const record: DecodedRecord = value;
+
+  return record;
+}
+
+/** 读取虚拟时钟快照 `[Date.now(), performance.now()]`。 */
+function clockPair(value: DecodedValue) {
+  if (!Array.isArray(value)) {
+    throw new Error("expected a clock snapshot array");
+  }
+
+  const [start, now] = value;
+
+  if (typeof start !== "number" || typeof now !== "number") {
+    throw new Error("expected numeric clock snapshot values");
+  }
+
+  const pair: readonly [number, number] = [start, now];
+
+  return pair;
+}
+
+function getGlobal(name: string) {
+  const value: unknown = Reflect.get(globalThis, name);
+
+  return value;
+}
+
+function setGlobal(name: string, value: string) {
+  Reflect.set(globalThis, name, value);
+}
+
+function deleteGlobal(name: string) {
+  Reflect.deleteProperty(globalThis, name);
+}
 
 const OBSERVABLE = `(function () {
   var log = [];
@@ -101,8 +156,8 @@ describe("R1 closed runtime: seed drives Math.random and crypto entropy", () => 
     const right = await createClosedRuntime({ seed: 2 });
 
     try {
-      const leftValue = left.evaluate(ENTROPY_PROGRAM).value;
-      const rightValue = right.evaluate(ENTROPY_PROGRAM).value;
+      const leftValue = decodeRecord(left.evaluate(ENTROPY_PROGRAM).value);
+      const rightValue = decodeRecord(right.evaluate(ENTROPY_PROGRAM).value);
 
       // 时钟部分不依赖 seed；三段随机流必须全部被 seed 驱动，而不是装饰。
       expect(leftValue.date).toBe(rightValue.date);
@@ -145,9 +200,13 @@ describe("R1 closed runtime: virtual clock", () => {
     });
 
     try {
-      const before = runtime.evaluate("[Date.now(), performance.now()]").value;
+      const before = clockPair(
+        runtime.evaluate("[Date.now(), performance.now()]").value
+      );
       expect(runtime.advance(250)).toBe(0);
-      const after = runtime.evaluate("[Date.now(), performance.now()]").value;
+      const after = clockPair(
+        runtime.evaluate("[Date.now(), performance.now()]").value
+      );
 
       expect(after[0] - before[0]).toBe(250);
       expect(after[1] - before[1]).toBe(250);
@@ -192,8 +251,8 @@ describe("R1 closed runtime: fail-closed overrides", () => {
 
 describe("closed runtime: host isolation", () => {
   it("does not let guest writes reach the host realm", async () => {
-    const original = globalThis.__cj_host_probe;
-    globalThis.__cj_host_probe = "host";
+    const original = getGlobal("__cj_host_probe");
+    setGlobal("__cj_host_probe", "host");
 
     const runtime = await createClosedRuntime();
 
@@ -202,19 +261,20 @@ describe("closed runtime: host isolation", () => {
         host: typeof __cj_host_probe,
         guest: (globalThis.__cj_guest_probe = 1),
       })`);
+      const probeValue = decodeRecord(probe.value);
 
-      expect(probe.value.host).toBe("undefined");
-      expect(probe.value.guest).toBe(1);
-      expect(globalThis.__cj_host_probe).toBe("host");
-      expect(globalThis.__cj_guest_probe).toBeUndefined();
-      expect({}.__cj_guest_probe).toBeUndefined();
+      expect(probeValue.host).toBe("undefined");
+      expect(probeValue.guest).toBe(1);
+      expect(getGlobal("__cj_host_probe")).toBe("host");
+      expect(getGlobal("__cj_guest_probe")).toBeUndefined();
+      expect(Reflect.get({}, "__cj_guest_probe")).toBeUndefined();
     } finally {
       await runtime.dispose();
 
       if (original === undefined) {
-        delete globalThis.__cj_host_probe;
+        deleteGlobal("__cj_host_probe");
       } else {
-        globalThis.__cj_host_probe = original;
+        Reflect.set(globalThis, "__cj_host_probe", original);
       }
     }
   });
@@ -233,7 +293,7 @@ describe("closed runtime: host isolation", () => {
         name: "secret",
         length: 0,
       });
-      expect(guestFunction.call).toBeUndefined();
+      expect(decodeRecord(guestFunction).call).toBeUndefined();
     } finally {
       await runtime.dispose();
     }

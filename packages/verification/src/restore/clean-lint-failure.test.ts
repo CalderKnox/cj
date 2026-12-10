@@ -1,3 +1,4 @@
+import type { CleanLintResult } from "@cj/restore/output-lint.js";
 import { describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ mode: "fail" }));
@@ -5,7 +6,18 @@ const state = vi.hoisted(() => ({ mode: "fail" }));
 const PROFILE = "-D correctness --deny-warnings -f json";
 const CONFIG_HASH = "a".repeat(64);
 
-function baseLint(overrides = {}) {
+type LintOverrides = Omit<Partial<CleanLintResult>, "configHash"> & {
+  configHash?: string | null;
+};
+
+type OutputLintResult = ReturnType<
+  typeof import("@cj/restore/output-lint.js").lintCleanOutput
+>;
+
+function baseLint(overrides: LintOverrides = {}) {
+  // SAFETY: the unavailable fixture intentionally sets `configHash: null`
+  // (the runtime result does so even though the declaration types it as a
+  // string); only `status`, `version` and the diagnostic lists are asserted.
   return {
     status: "pass",
     tool: "oxlint",
@@ -22,7 +34,7 @@ function baseLint(overrides = {}) {
     inputReportMissing: false,
     error: null,
     ...overrides,
-  };
+  } as OutputLintResult;
 }
 
 vi.mock(import("@cj/restore/output-lint.js"), async (importOriginal) => {
@@ -114,7 +126,7 @@ describe("cleanBundle output lint failures", () => {
       code: "output-lint-unavailable",
       check: "lint",
     });
-    expect(result.audit.clean.lint.status).toBe("unavailable");
+    expect(result.audit.clean.lint?.status).toBe("unavailable");
   });
 
   it("reverts when no-unused-vars residue exceeds an explicit limit", async () => {

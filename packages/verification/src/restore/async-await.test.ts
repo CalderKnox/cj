@@ -1,9 +1,15 @@
+import type { PluginObject } from "@babel/core";
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import type { ParserOptions } from "@babel/parser";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
   ASYNC_AWAIT_PASS,
@@ -20,13 +26,29 @@ import {
 } from "../reconstruction/cases/async.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
+ */
+function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin as PluginObject;
+}
 
-const PARSER_OPTIONS = { sourceType: "script" };
+/** `rebuildBundle` 在运行时挂载非枚举的 decisionLog（B5 约定）。 */
+function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
+  // SAFETY: rebuildBundle attaches a non-enumerable `decisionLog` at runtime.
+  return (
+    result as ReturnType<typeof rebuildBundle> & { decisionLog: DecisionLog }
+  ).decisionLog;
+}
 
-function prepare(code) {
+const PARSER_OPTIONS: ParserOptions = { sourceType: "script" };
+
+function prepare(code: string) {
   const ast = parse(code, PARSER_OPTIONS);
-  let programPath = null;
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
     Program(path) {
@@ -35,10 +57,14 @@ function prepare(code) {
     },
   });
 
+  if (!programPath) {
+    throw new Error("expected a Program path");
+  }
+
   return programPath;
 }
 
-function runPass(code, stats = createStats()) {
+function runPass(code: string, stats: TransformStats = createStats()) {
   const programPath = prepare(code);
 
   runAsyncAwait(programPath, stats);
@@ -46,21 +72,24 @@ function runPass(code, stats = createStats()) {
   return stats;
 }
 
-function transformWithPass(code, stats = createStats()) {
+function transformWithPass(
+  code: string,
+  stats: TransformStats = createStats()
+) {
   const result = transformSync(code, {
     filename: "async-await-fixture.js",
     sourceType: "script",
-    plugins: [asyncAwaitPass({ stats })],
+    plugins: [asPluginItem(asyncAwaitPass({ stats }))],
   });
 
-  return { code: result.code, stats };
+  return { code: result?.code ?? "", stats };
 }
 
-function decisionsOf(stats, verdict) {
+function decisionsOf(stats: TransformStats, verdict: string) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
 }
 
-function variantIndex(name) {
+function variantIndex(name: string) {
   return ASYNC_AWAIT_VARIANTS.findIndex((variant) => variant.name === name);
 }
 
@@ -155,7 +184,7 @@ f();`;
       filename: "no-candidate.js",
       sourceType: "script",
       plugins: [],
-    }).code;
+    })?.code;
     const stats = createStats();
     const result = transformWithPass(code, stats);
 
@@ -178,7 +207,7 @@ describe("asyncAwait pass · refuse", () => {
         filename: "async-await-refuse.js",
         sourceType: "script",
         plugins: [],
-      }).code;
+      })?.code;
       const { code, stats } = transformWithPass(testCase.obfuscated);
       const rejects = decisionsOf(stats, "reject");
 
@@ -204,8 +233,8 @@ describe("asyncAwait pass · refuse", () => {
     const second = runPass(code);
 
     expect(first.decisions.entries).toEqual(second.decisions.entries);
-    expect(first.decisions.entries[0].anchorId).toBe(
-      second.decisions.entries[0].anchorId
+    expect(first.decisions.entries[0]?.anchorId).toBe(
+      second.decisions.entries[0]?.anchorId
     );
   });
 
@@ -241,7 +270,7 @@ describe("asyncAwait production wiring", () => {
     const input =
       "(function () { return Promise.resolve(1).then(function (v) { return v + 1; }); })();";
     const result = rebuildBundle(input, { adjudication: "full" });
-    const entries = result.decisionLog.entries.filter(
+    const entries = decisionLogOf(result).entries.filter(
       (entry) => entry.pass === ASYNC_AWAIT_PASS
     );
 
@@ -286,6 +315,11 @@ describe("asyncAwait case module (P3-C contract)", () => {
   it("uses the same expected check/code as the pass decisions", () => {
     for (let index = 0; index < ASYNC_AWAIT_VARIANTS.length; index++) {
       const variant = ASYNC_AWAIT_VARIANTS[index];
+
+      if (!variant) {
+        throw new Error(`missing async-await variant at index ${index}`);
+      }
+
       const testCase = generateAsyncAwaitCase({ seed: 2, index });
       const { stats } = transformWithPass(testCase.obfuscated);
       const expected = testCase.config.expected;

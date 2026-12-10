@@ -1,6 +1,9 @@
+import type { PluginObject } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import type { DecisionEntry, DecisionLog } from "@cj/restore/model/decision.js";
 import { toAudit, summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
@@ -30,37 +33,84 @@ const PARSER = Object.freeze({
   filename: "input.js",
 });
 
-function runPass(code, { sourceType = "script", stats = createStats() } = {}) {
+type SourceType = "script" | "module" | "unambiguous";
+
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
+ */
+function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin as PluginObject;
+}
+
+/** `rebuildBundle` 在运行时挂载非枚举的 decisionLog（B5 约定）。 */
+function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
+  // SAFETY: rebuildBundle attaches a non-enumerable `decisionLog` at runtime.
+  return (
+    result as ReturnType<typeof rebuildBundle> & { decisionLog: DecisionLog }
+  ).decisionLog;
+}
+
+/** 按名字读取稳定的 TypeScript helper 源文本。 */
+function helperSource(name: string) {
+  const source = HELPER_SOURCES[name];
+
+  if (source === undefined) {
+    throw new Error(`unknown TypeScript helper source: ${name}`);
+  }
+
+  return source;
+}
+
+interface RunPassOptions {
+  sourceType?: string;
+  stats?: TransformStats;
+}
+
+function runPass(
+  code: string,
+  { sourceType = "script", stats = createStats() }: RunPassOptions = {}
+) {
+  // SAFETY: fixtures only use the three parser source types.
+  const sourceTypeOption: SourceType = sourceType as SourceType;
   const result = transformSync(code, {
     ...PARSER,
-    sourceType,
-    plugins: [typeScriptHelpersPass({ stats })],
+    sourceType: sourceTypeOption,
+    plugins: [asPluginItem(typeScriptHelpersPass({ stats }))],
   });
 
-  return { output: result.code, stats };
+  return { output: result?.code ?? "", stats };
 }
 
-function baseline(code, { sourceType = "script" } = {}) {
+function baseline(
+  code: string,
+  { sourceType = "script" }: { sourceType?: string } = {}
+) {
+  // SAFETY: fixtures only use the three parser source types.
+  const sourceTypeOption: SourceType = sourceType as SourceType;
+
   return transformSync(code, {
     ...PARSER,
-    sourceType,
+    sourceType: sourceTypeOption,
     plugins: [],
-  }).code;
+  })?.code;
 }
 
-function acceptSource(name, seed = 7) {
+function acceptSource(name: string, seed = 7) {
   return `(function () {
-  var ${name} = ${HELPER_SOURCES[name]};
+  var ${name} = ${helperSource(name)};
   console.log(${seed});
   return ${seed};
 })();`;
 }
 
-function entriesOf(stats) {
+function entriesOf(stats: TransformStats) {
   return stats.decisions.entries;
 }
 
-function decisionSummary(entries) {
+function decisionSummary(entries: readonly DecisionEntry[]) {
   return entries.map((entry) => ({
     verdict: entry.verdict,
     check: entry.check,
@@ -71,11 +121,14 @@ function decisionSummary(entries) {
   }));
 }
 
-function assertPureJson(value) {
+/** 裁决日志导出是裁决条目及其数组；递归子值由 JSON 结构提供。 */
+type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
+
+function assertPureJson(value: DecisionTreeValue) {
   expect(JSON.parse(JSON.stringify(value))).toEqual(value);
 }
 
-function assertNoAstFields(value, path = "decision") {
+function assertNoAstFields(value: DecisionTreeValue, path = "decision") {
   if (Array.isArray(value)) {
     value.forEach((item, index) =>
       assertNoAstFields(item, `${path}[${index}]`)
@@ -264,7 +317,7 @@ describe("TypeScript helper recovery: accept", () => {
         code: HELPER_CODES.removed,
         evidence: { helper: name, category: "allowed" },
       });
-      expect(entries[0].evidenceHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(entries[0]?.evidenceHash).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(output).not.toContain(`var ${name} =`);
       expect(output).toContain("console.log(7)");
       assertPureJson(entries);
@@ -304,7 +357,13 @@ describe("TypeScript helper recovery: accept", () => {
 
   it("records the canonical structure digest per allowed helper", () => {
     for (const name of ALLOWED_HELPERS) {
-      expect([...HELPER_FINGERPRINTS.get(name)]).toHaveLength(1);
+      const fingerprints = HELPER_FINGERPRINTS.get(name);
+
+      if (!fingerprints) {
+        throw new Error(`missing helper fingerprints: ${name}`);
+      }
+
+      expect([...fingerprints]).toHaveLength(1);
     }
   });
 });
@@ -362,12 +421,12 @@ describe("TypeScript helper recovery: refuse", () => {
   );
 
   it("fingerprints the whole __extends closure, not only the returned function", () => {
-    const tampered = HELPER_SOURCES.__extends.replace(
+    const tampered = helperSource("__extends").replace(
       "return extendStatics(d, b);",
       'console.log("tampered"); return extendStatics(d, b);'
     );
 
-    expect(tampered).not.toBe(HELPER_SOURCES.__extends);
+    expect(tampered).not.toBe(helperSource("__extends"));
 
     const code = `(function () {
   var __extends = ${tampered};
@@ -461,7 +520,7 @@ describe("TypeScript helper recovery: production pipeline", () => {
     (name) => {
       const input = acceptSource(name);
       const result = rebuildBundle(input, { adjudication: "full" });
-      const decisions = result.decisionLog.entries.filter(
+      const decisions = decisionLogOf(result).entries.filter(
         (entry) => entry.pass === TYPESCRIPT_HELPERS_PASS
       );
       const accepts = decisions.filter((entry) => entry.verdict === "accept");
@@ -529,10 +588,14 @@ describe("TypeScript helper recovery: case module (P3-C)", () => {
     expect(first.provenance.obfuscatedHash).toMatch(/^[a-f0-9]{64}$/);
     expect(first.provenance.configHash).toMatch(/^[a-f0-9]{64}$/);
     expect(() =>
-      validateCaseOutput(first, typescriptHelpersCaseModule, {
-        seed: 7,
-        index: 2,
-      })
+      validateCaseOutput(
+        first,
+        validateCaseModule(typescriptHelpersCaseModule),
+        {
+          seed: 7,
+          index: 2,
+        }
+      )
     ).not.toThrow();
   });
 

@@ -1,10 +1,17 @@
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import {
   JUMP_CODES,
   JUMP_REASONS,
   resolveIndirectJump,
 } from "@cj/restore/transformer/control-flow/indirect-jump.js";
+import type {
+  JumpFacts,
+  JumpVariant,
+  LoopNode,
+} from "@cj/restore/transformer/control-flow/indirect-jump/guards.js";
+import type { IndirectJumpResolution } from "@cj/restore/transformer/control-flow/indirect-jump/index.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,30 +19,44 @@ import {
   INDIRECT_JUMP_VARIANTS,
 } from "../reconstruction/generator.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+interface LoopPathHolder {
+  path: NodePath<LoopNode> | null;
+}
 
-function loopPathOf(code) {
+function loopPathOf(code: string) {
   const ast = parse(code, { sourceType: "script" });
-  let found = null;
+  const holder: LoopPathHolder = { path: null };
 
   traverse(ast, {
     "WhileStatement|ForStatement"(path) {
-      found = path;
+      holder.path = path;
       path.stop();
     },
   });
 
-  return found;
+  return holder.path;
 }
 
-function resolve(code, facts = {}) {
-  return resolveIndirectJump(loopPathOf(code), {
+/**
+ * 把可空路径收敛为 resolver 的参数类型。调用方只在“夹具必然含循环”或
+ * 有意覆盖 MISSING_PATH 分支时使用。
+ */
+function assumeLoopPath(path: NodePath<LoopNode> | null) {
+  // SAFETY: the resolver handles a runtime `null` path as MISSING_PATH; the
+  // assertion only restores its public parameter type.
+  return path as NodePath<LoopNode>;
+}
+
+function resolve(code: string, facts: JumpFacts = {}) {
+  // SAFETY: every resolved fixture contains a loop; the resolver also handles
+  // a missing path explicitly (covered by its own test).
+  return resolveIndirectJump(assumeLoopPath(loopPathOf(code)), {
     snapshotId: "test:1",
     ...facts,
   });
 }
 
-function resolveVariant(name, seed = 11) {
+function resolveVariant(name: string, seed = 11) {
   const index = INDIRECT_JUMP_VARIANTS.findIndex(
     (variant) => variant.name === name
   );
@@ -47,24 +68,44 @@ function resolveVariant(name, seed = 11) {
   return resolve(testCase.obfuscated);
 }
 
-function expectReject(result, reason, code) {
-  expect(result.ok).toBe(false);
-  expect(result.reason).toBe(reason);
-  expect(result.target).toBeNull();
-  expect(result.evidence.code).toBe(code);
+function expectReject(
+  resolution: IndirectJumpResolution,
+  reason: string,
+  code: string
+) {
+  expect(resolution.ok).toBe(false);
 
-  expect(() => JSON.stringify(result.evidence)).not.toThrow();
+  if (resolution.ok) {
+    throw new Error("expected a rejected indirect jump resolution");
+  }
+
+  expect(resolution.reason).toBe(reason);
+  expect(resolution.target).toBeNull();
+  expect(resolution.evidence.code).toBe(code);
+
+  expect(() => JSON.stringify(resolution.evidence)).not.toThrow();
 }
 
-function expectAccept(result, variant) {
-  expect(result.ok).toBe(true);
-  expect(result.reason).toBeNull();
-  expect(result.target.variant).toBe(variant);
-  expect(result.evidence.stage).toBe("resolved");
-  expect(Array.isArray(result.target.statements)).toBe(true);
-  expect(result.target.statements.length).toBeGreaterThan(0);
+function expectAccept(
+  resolution: IndirectJumpResolution,
+  variant: JumpVariant
+) {
+  expect(resolution.ok).toBe(true);
 
-  expect(() => JSON.stringify(result.evidence)).not.toThrow();
+  if (!resolution.ok) {
+    throw new Error("expected an accepted indirect jump resolution");
+  }
+
+  const { target } = resolution;
+
+  expect(target.variant).toBe(variant);
+  expect(resolution.evidence.stage).toBe("resolved");
+  expect(Array.isArray(target.statements)).toBe(true);
+  expect(target.statements.length).toBeGreaterThan(0);
+
+  expect(() => JSON.stringify(resolution.evidence)).not.toThrow();
+
+  return target;
 }
 
 describe("indirect jump resolver: accept", () => {
@@ -83,9 +124,10 @@ describe("indirect jump resolver: accept", () => {
       }
     `);
 
-    expectAccept(result, "transition-table");
-    expect(result.target.entryKey).toBe("n:0");
-    expect(result.target.cases.list).toEqual([
+    const target = expectAccept(result, "transition-table");
+
+    expect(target.entryKey).toBe("n:0");
+    expect(target.cases.list).toEqual([
       { key: "n:0", kind: "jump", targets: ["n:1"] },
       { key: "n:1", kind: "jump", targets: ["n:2"] },
       { key: "n:2", kind: "terminal", targets: [] },
@@ -108,9 +150,10 @@ describe("indirect jump resolver: accept", () => {
       }
     `);
 
-    expectAccept(result, "selector-table");
-    expect(result.target.entryKey).toBe("n:1");
-    expect(result.target.cases.list).toEqual([
+    const target = expectAccept(result, "selector-table");
+
+    expect(target.entryKey).toBe("n:1");
+    expect(target.cases.list).toEqual([
       { key: "n:1", kind: "jump", targets: ["n:2"] },
       { key: "n:2", kind: "jump", targets: ["n:3"] },
       { key: "n:3", kind: "terminal", targets: [] },
@@ -131,8 +174,9 @@ describe("indirect jump resolver: accept", () => {
       }
     `);
 
-    expectAccept(result, "selector-table");
-    expect(result.target.entryKey).toBe("n:2");
+    const target = expectAccept(result, "selector-table");
+
+    expect(target.entryKey).toBe("n:2");
     expect(result.evidence.entryProjected).toBe(false);
     expect(result.evidence.checks).not.toContain("entry-projected");
   });
@@ -169,8 +213,9 @@ describe("indirect jump resolver: accept", () => {
       }
     `);
 
-    expectAccept(result, "selector-table");
-    expect(result.target.entryKey).toBe("n:1");
+    const target = expectAccept(result, "selector-table");
+
+    expect(target.entryKey).toBe("n:1");
   });
 });
 
@@ -788,15 +833,13 @@ describe("indirect jump resolver: script global alias writes", () => {
 describe("indirect jump resolver: P2-C corpus alignment", () => {
   it("reconstructs diamond-through-table branches without throwing", () => {
     const result = resolveVariant("diamond-through-table");
+    const target = expectAccept(result, "selector-table");
 
-    expectAccept(result, "selector-table");
+    expect(target.cases.list.some((entry) => entry.kind === "branch")).toBe(
+      true
+    );
     expect(
-      result.target.cases.list.some((entry) => entry.kind === "branch")
-    ).toBe(true);
-    expect(
-      result.target.statements.some(
-        (statement) => statement.type === "IfStatement"
-      )
+      target.statements.some((statement) => statement.type === "IfStatement")
     ).toBe(true);
   });
 
@@ -860,6 +903,11 @@ describe("indirect jump resolver: determinism and shape", () => {
 
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
+
+    if (!first.ok || !second.ok) {
+      throw new Error("expected deterministic accepted resolutions");
+    }
+
     expect(first.reason).toBe(second.reason);
     expect(first.evidence).toEqual(second.evidence);
     expect(first.target.entryKey).toBe(second.target.entryKey);
@@ -871,7 +919,9 @@ describe("indirect jump resolver: determinism and shape", () => {
   });
 
   it("returns a stable refusal when the path is missing", () => {
-    const result = resolveIndirectJump(null, {});
+    // SAFETY: an empty program has no loop, so the assertion yields the `null`
+    // the resolver expects for its MISSING_PATH branch.
+    const result = resolveIndirectJump(assumeLoopPath(loopPathOf("")), {});
 
     expectReject(
       result,

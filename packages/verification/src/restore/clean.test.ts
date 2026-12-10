@@ -1,7 +1,91 @@
 import { rebuildBundle, restoreProgram } from "@cj/restore";
 import { cleanBundle } from "@cj/restore/clean.js";
+import type { CleanOptions } from "@cj/restore/clean.js";
+import type { RestoreOptions } from "@cj/restore/restore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+type CleanResult = Awaited<ReturnType<typeof cleanBundle>>;
+type ForcedRestoreOptions = Omit<RestoreOptions, "__forceEquivalence"> & {
+  __forceEquivalence?: string;
+};
+
+function withCleanFailure(
+  options: CleanOptions & { __forceContractFailure?: string }
+) {
+  return options;
+}
+
+function forcedRestoreOptions(options: ForcedRestoreOptions) {
+  // SAFETY: the test-only hook intentionally passes an unsupported forced
+  // verdict so restoreProgram's runtime validation is exercised.
+  return options as RestoreOptions;
+}
+
+function equivalenceOf(result: CleanResult) {
+  const audit = result.audit;
+
+  if (!("equivalence" in audit)) {
+    throw new Error("clean audit has no equivalence view");
+  }
+
+  return audit.equivalence;
+}
+
+function runtimeOf(result: CleanResult) {
+  const audit = result.audit;
+
+  if (!("runtime" in audit)) {
+    throw new Error("clean audit has no runtime view");
+  }
+
+  return audit.runtime;
+}
+
+function requireRuntime(result: CleanResult) {
+  const runtime = runtimeOf(result);
+
+  if (runtime === null) {
+    throw new Error("expected a verified runtime");
+  }
+
+  return runtime;
+}
+
+function maybePrepare(result: CleanResult) {
+  const audit = result.audit;
+
+  return "prepare" in audit ? audit.prepare : undefined;
+}
+
+function prepareOf(result: CleanResult) {
+  const prepare = maybePrepare(result);
+
+  if (prepare === undefined) {
+    throw new Error("clean audit has no prepare evidence");
+  }
+
+  return prepare;
+}
+
+function prepareEquivalenceOf(result: CleanResult) {
+  const equivalence = prepareOf(result).equivalence;
+
+  if (equivalence === undefined) {
+    throw new Error("prepare evidence has no equivalence view");
+  }
+
+  return equivalence;
+}
+
+function lintOf(result: CleanResult) {
+  const lint = result.audit.clean.lint;
+
+  if (lint === undefined) {
+    throw new Error("clean audit has no lint summary");
+  }
+
+  return lint;
+}
 const INPUT = `(function () {
   var unused;
   0;
@@ -53,11 +137,11 @@ describe("R3 clean mode requires verification", () => {
       overrides: [],
     });
     expect(result.audit.clean.replays).toBeGreaterThanOrEqual(2);
-    expect(result.audit.equivalence.status).toBe("equivalent");
+    expect(equivalenceOf(result).status).toBe("equivalent");
     expect(result.audit.guarantees).toContain("behavioral-equivalence");
     expect(result.audit.guarantees).toContain("replay-stability");
-    expect(result.audit.clean.lint.status).toBe("pass");
-    expect(result.audit.clean.lint.introduced).toEqual([]);
+    expect(lintOf(result).status).toBe("pass");
+    expect(lintOf(result).introduced).toEqual([]);
   });
 
   it("refuses to let the caller disable verification", async () => {
@@ -69,8 +153,8 @@ describe("R3 clean mode requires verification", () => {
 
     expect(result.audit.status).toBe("verified");
     expect(result.audit.status).not.toBe("unverified");
-    expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.runtime).not.toBeNull();
+    expect(equivalenceOf(result).status).toBe("equivalent");
+    expect(runtimeOf(result)).not.toBeNull();
     expect(result.audit.clean.replays).toBe(2);
     expect(result.audit.clean.overrides).toHaveLength(3);
     expect(result.audit.clean.overrides).toContainEqual({
@@ -96,14 +180,14 @@ describe("R3 clean mode requires verification", () => {
     expect(result.audit.status).toBe("verified");
     expect(result.changed).toBe(false);
     expect(result.code).toBe(NO_CHANGE_INPUT);
-    expect(result.audit.runtime).toBeNull();
-    expect(result.audit.equivalence).toMatchObject({
+    expect(runtimeOf(result)).toBeNull();
+    expect(equivalenceOf(result)).toMatchObject({
       status: "skipped",
       reason: "no-candidate-changes",
     });
     expect(result.audit.guarantees).toContain("no-change-identity");
     expect(result.audit.guarantees).not.toContain("behavioral-equivalence");
-    expect(result.audit.clean.lint.status).toBe("pass");
+    expect(lintOf(result).status).toBe("pass");
   });
 
   it("is deterministic across calls", async () => {
@@ -113,14 +197,17 @@ describe("R3 clean mode requires verification", () => {
     expect(second.audit.status).toBe(first.audit.status);
     expect(second.code).toBe(first.code);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
-    expect(second.audit.runtime.configHash).toBe(
-      first.audit.runtime.configHash
-    );
+    const firstRuntime = requireRuntime(first);
+    const secondRuntime = requireRuntime(second);
+
+    expect(secondRuntime.configHash).toBe(firstRuntime.configHash);
   });
 
   it("throws TypeError for non-string input", async () => {
     for (const value of [123, null, undefined, {}, []]) {
-      await expect(cleanBundle(value)).rejects.toThrow(TypeError);
+      // SAFETY: the fixture deliberately passes non-string values so
+      // cleanBundle's runtime TypeError guard is exercised.
+      await expect(cleanBundle(value as never)).rejects.toThrow(TypeError);
     }
   });
 });
@@ -136,7 +223,7 @@ describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
     expect(result.changed).toBe(false);
     expect(result.audit.outputHash).toBe(result.audit.inputHash);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.equivalence.status).toBe("different");
+    expect(equivalenceOf(result).status).toBe("different");
     expect(result.audit.rejection).toMatchObject({
       code: "behavior-mismatch",
       check: "equivalence",
@@ -151,7 +238,7 @@ describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
     expect(result.changed).toBe(false);
     expect(result.audit.outputHash).toBe(result.audit.inputHash);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.equivalence.status).toBe("unstable");
+    expect(equivalenceOf(result).status).toBe("unstable");
     expect(result.audit.rejection).toMatchObject({
       code: "behavior-mismatch",
       check: "equivalence",
@@ -170,7 +257,7 @@ describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
     expect(result.changed).toBe(false);
     expect(result.audit.outputHash).toBe(result.audit.inputHash);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.equivalence.status).toBe("inconclusive");
+    expect(equivalenceOf(result).status).toBe("inconclusive");
     expect(result.audit.rejection).toMatchObject({
       code: "behavior-mismatch",
       check: "equivalence",
@@ -184,7 +271,7 @@ describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
     expect(result.code).toBe(INPUT);
     expect(result.changed).toBe(false);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.equivalence.status).toBe("error");
+    expect(equivalenceOf(result).status).toBe("error");
     expect(result.audit.rejection).toMatchObject({
       code: "runtime-error",
       check: "equivalence",
@@ -192,15 +279,16 @@ describe("R4 clean mode never treats an unproven verdict as equivalent", () => {
   });
 
   it("reverts when the rebuild contract fails", async () => {
-    const result = await cleanBundle(INPUT, {
-      __forceContractFailure: "moduleLinkage",
-    });
+    const result = await cleanBundle(
+      INPUT,
+      withCleanFailure({ __forceContractFailure: "moduleLinkage" })
+    );
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
     expect(result.changed).toBe(false);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(result.audit.rejection?.check).toBe("moduleLinkage");
   });
 });
 
@@ -213,7 +301,7 @@ describe("R5 module and runtime handling", () => {
     expect(result.code).toBe(source);
     expect(result.changed).toBe(false);
     expect(result.audit.guarantees).toEqual([]);
-    expect(result.audit.equivalence).toMatchObject({
+    expect(equivalenceOf(result)).toMatchObject({
       status: "skipped",
       reason: "module-source-not-executable",
     });
@@ -225,7 +313,7 @@ describe("R5 module and runtime handling", () => {
 
     expect(result.audit.status).toBe("verified");
     expect(result.changed).toBe(false);
-    expect(result.audit.equivalence).toMatchObject({
+    expect(equivalenceOf(result)).toMatchObject({
       status: "skipped",
       reason: "no-candidate-changes",
     });
@@ -268,7 +356,10 @@ describe("__forceEquivalence is a test-only hook", () => {
 
   it("rejects unknown forced verdicts even inside tests", async () => {
     await expect(
-      restoreProgram(INPUT, { __forceEquivalence: "equivalent" })
+      restoreProgram(
+        INPUT,
+        forcedRestoreOptions({ __forceEquivalence: "equivalent" })
+      )
     ).rejects.toThrow(/different.*unstable/);
   });
 });
@@ -298,29 +389,31 @@ describe("clean with sandbox pre-pass", () => {
       preprocessing: "sandbox",
       prepareEquivalence: "required",
     });
-    expect(result.audit.prepare).toMatchObject({
+    expect(prepareOf(result)).toMatchObject({
       tool: "cj-prepare",
       mode: "sandbox",
       status: "verified",
       changed: true,
     });
-    expect(result.audit.prepare.equivalence.status).toBe("equivalent");
-    expect(result.audit.prepare.rounds).toBeGreaterThan(0);
-    expect(result.audit.prepare.converged).toBeTypeOf("boolean");
-    expect(result.audit.prepare.sandbox).toMatchObject({
+    expect(prepareEquivalenceOf(result).status).toBe("equivalent");
+    expect(prepareOf(result).rounds).toBeGreaterThan(0);
+    expect(prepareOf(result).converged).toBeTypeOf("boolean");
+    const sandbox = prepareOf(result).sandbox;
+
+    if (sandbox === null || sandbox === undefined) {
+      throw new Error("expected sandbox prepare evidence");
+    }
+
+    expect(sandbox).toMatchObject({
       direct: { failed: 0 },
       replay: { refused: 0 },
       doubleRun: { mismatched: 0 },
     });
-    expect(
-      result.audit.prepare.sandbox.doubleRun.agreed
-    ).toBeGreaterThanOrEqual(1);
-    expect(
-      result.audit.prepare.sandbox.direct.executions
-    ).toBeGreaterThanOrEqual(2);
-    expect(result.audit.prepare.sandbox.limits.doubleRunDirect).toBe(true);
-    expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.clean.lint.status).toBe("pass");
+    expect(sandbox.doubleRun.agreed).toBeGreaterThanOrEqual(1);
+    expect(sandbox.direct.executions).toBeGreaterThanOrEqual(2);
+    expect(sandbox.limits.doubleRunDirect).toBe(true);
+    expect(equivalenceOf(result).status).toBe("equivalent");
+    expect(lintOf(result).status).toBe("pass");
   });
 
   it("records a skipped pre-pass when nothing changes", async () => {
@@ -331,7 +424,7 @@ describe("clean with sandbox pre-pass", () => {
 
     expect(second.audit.status).toBe("verified");
     expect(second.code).toBe(first.code);
-    expect(second.audit.prepare).toMatchObject({
+    expect(prepareOf(second)).toMatchObject({
       status: "skipped",
       changed: false,
     });
@@ -340,7 +433,7 @@ describe("clean with sandbox pre-pass", () => {
   it("does not run a pre-pass without the sandbox opt-in", async () => {
     const result = await cleanBundle(SANDBOX_INPUT, { replays: 2 });
 
-    expect(result.audit.prepare).toBeUndefined();
+    expect(maybePrepare(result)).toBeUndefined();
     expect(result.audit.clean.preprocessing).toBeUndefined();
   });
 
@@ -356,7 +449,7 @@ describe("clean with sandbox pre-pass", () => {
 
     expect(second.audit.status).toBe("verified");
     expect(second.code).toBe(first.code);
-    expect(second.audit.prepare.changed).toBe(false);
+    expect(prepareOf(second).changed).toBe(false);
   });
 });
 
@@ -386,8 +479,8 @@ describe("clean sandbox fail-closed: cross-call decoder state", () => {
       stage: "prepare",
       equivalenceStatus: "different",
     });
-    expect(result.audit.prepare.status).toBe("failed");
-    expect(result.audit.prepare.equivalence.status).toBe("different");
+    expect(prepareOf(result).status).toBe("failed");
+    expect(prepareEquivalenceOf(result).status).toBe("different");
   });
 });
 
@@ -396,7 +489,7 @@ describe("clean sandbox fail-closed: module sources", () => {
     const code = `export const value = dec(0);
       function dec(i) { return ["x"][i]; }`;
 
-    for (const sourceType of ["module", "unambiguous"]) {
+    for (const sourceType of ["module", "unambiguous"] as const) {
       const result = await cleanBundle(code, {
         sandbox: true,
         sourceType,

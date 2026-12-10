@@ -1,32 +1,54 @@
 import { parse } from "@babel/parser";
+import type { ParserOptions } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type { Program } from "@babel/types";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { DecisionVerdict } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { runDeadBranches } from "@cj/restore/transformer/statement/dead-branches.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 const PARSER_OPTIONS = {
   sourceType: "script",
   allowReturnOutsideFunction: true,
-};
+} satisfies ParserOptions;
 
-function prepare(code) {
+interface Span {
+  start: number | null | undefined;
+  end: number | null | undefined;
+}
+
+interface ProgramPathHolder {
+  programPath: NodePath<Program> | null;
+}
+
+function prepare(code: string) {
   const ast = parse(code, PARSER_OPTIONS);
-  let programPath = null;
+  const holder: ProgramPathHolder = {
+    programPath: null,
+  };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.programPath = path;
       path.stop();
     },
   });
 
+  const { programPath } = holder;
+
+  if (programPath === null) {
+    throw new Error("parse produced no Program path");
+  }
+
   return programPath;
 }
 
-function run(code) {
+function run(code: string) {
   const programPath = prepare(code);
   const stats = createStats();
 
@@ -35,9 +57,9 @@ function run(code) {
   return stats;
 }
 
-function originalIfSpans(code) {
+function originalIfSpans(code: string) {
   const programPath = prepare(code);
-  const spans = [];
+  const spans: Span[] = [];
 
   programPath.traverse({
     IfStatement(path) {
@@ -48,8 +70,18 @@ function originalIfSpans(code) {
   return spans;
 }
 
-function decisionsOf(stats, verdict) {
+function decisionsOf(stats: TransformStats, verdict: DecisionVerdict) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one decision");
+  }
+
+  return first;
 }
 
 describe("deadBranches adjudication · accept", () => {
@@ -103,8 +135,8 @@ describe("deadBranches adjudication · accept", () => {
     // 非常量 test 不参与决策序号；拒绝与接受按遍历顺序连续编号。
     expect(rejects).toHaveLength(1);
     expect(accepts).toHaveLength(1);
-    expect(rejects[0].ordinal).toBe(0);
-    expect(accepts[0].ordinal).toBe(1);
+    expect(firstOf(rejects).ordinal).toBe(0);
+    expect(firstOf(accepts).ordinal).toBe(1);
   });
 
   it("is deterministic across independent runs", () => {
@@ -128,7 +160,7 @@ describe("deadBranches adjudication · reject", () => {
 
     expect(stats.deadBranchFold).toBe(0);
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    expect(firstOf(rejects)).toMatchObject({
       pass: "deadBranches",
       kind: "fold-branch",
       nodeType: "IfStatement",
@@ -136,8 +168,8 @@ describe("deadBranches adjudication · reject", () => {
       check: "hoisting",
       code: "hoisted-binding-in-branch",
     });
-    expect(Number.isInteger(rejects[0].start)).toBe(true);
-    expect(Number.isInteger(rejects[0].end)).toBe(true);
+    expect(Number.isInteger(firstOf(rejects).start)).toBe(true);
+    expect(Number.isInteger(firstOf(rejects).end)).toBe(true);
   });
 
   it("records hoisted-binding-in-branch for a removed function declaration", () => {
@@ -147,7 +179,7 @@ describe("deadBranches adjudication · reject", () => {
     const rejects = decisionsOf(stats, "reject");
 
     expect(rejects).toHaveLength(1);
-    expect(rejects[0].code).toBe("hoisted-binding-in-branch");
+    expect(firstOf(rejects).code).toBe("hoisted-binding-in-branch");
   });
 
   it("records declaration-branch for a kept declaration statement", () => {
@@ -155,7 +187,7 @@ describe("deadBranches adjudication · reject", () => {
     const rejects = decisionsOf(stats, "reject");
 
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    expect(firstOf(rejects)).toMatchObject({
       verdict: "reject",
       check: "hoisting",
       code: "declaration-branch",
@@ -167,7 +199,7 @@ describe("deadBranches adjudication · reject", () => {
     const rejects = decisionsOf(stats, "reject");
 
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    expect(firstOf(rejects)).toMatchObject({
       verdict: "reject",
       check: "directive-prologue",
       code: "directive-branch",
@@ -180,7 +212,7 @@ describe("deadBranches adjudication · reject", () => {
 
     expect(stats.deadBranchFold).toBe(0);
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    expect(firstOf(rejects)).toMatchObject({
       verdict: "reject",
       check: "completion-value",
       code: "completion-value",
@@ -190,8 +222,8 @@ describe("deadBranches adjudication · reject", () => {
   it("anchors a reject at the original IfStatement span", () => {
     const code = "function f() { if (false) { var x = 1; } return x; }";
     const stats = run(code);
-    const reject = decisionsOf(stats, "reject")[0];
-    const span = originalIfSpans(code)[0];
+    const reject = firstOf(decisionsOf(stats, "reject"));
+    const span = firstOf(originalIfSpans(code));
 
     expect({ start: reject.start, end: reject.end }).toEqual(span);
   });
@@ -203,7 +235,7 @@ describe("deadBranches adjudication · reject", () => {
 
     expect(stats.deadBranchFold).toBe(0);
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    expect(firstOf(rejects)).toMatchObject({
       pass: "deadBranches",
       kind: "fold-branch",
       nodeType: "Program",
@@ -218,7 +250,9 @@ describe("deadBranches adjudication · reject", () => {
 
     const again = run(code);
 
-    expect(again.decisions.entries[0].anchorId).toBe(rejects[0].anchorId);
+    expect(firstOf(again.decisions.entries).anchorId).toBe(
+      firstOf(rejects).anchorId
+    );
   });
 
   it("does not record a decision when the test is not constant", () => {

@@ -1,5 +1,55 @@
 import { rebuildBundle, restoreProgram } from "@cj/restore";
+import type { RestoreOptions } from "@cj/restore/restore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
+type ForcedRestoreOptions = RestoreOptions & {
+  __forceContractFailure?: string;
+};
+
+function withContractFailure(options: ForcedRestoreOptions) {
+  return options;
+}
+
+function runtimeOf(result: RestoreResult) {
+  const audit = result.audit;
+
+  if (!("runtime" in audit)) {
+    throw new Error("restore audit has no runtime view");
+  }
+
+  return audit.runtime;
+}
+
+function requireRuntime(result: RestoreResult) {
+  const runtime = runtimeOf(result);
+
+  if (runtime === null) {
+    throw new Error("expected a verified runtime");
+  }
+
+  return runtime;
+}
+
+function requireRebuild(result: RestoreResult) {
+  const rebuild = result.audit.rebuild;
+
+  if (rebuild === null) {
+    throw new Error("expected a rebuild view");
+  }
+
+  return rebuild;
+}
+
+function limitationsOf(result: RestoreResult) {
+  const audit = result.audit;
+
+  if (!("limitations" in audit)) {
+    throw new Error("restore audit has no limitations");
+  }
+
+  return audit.limitations;
+}
 
 const INPUT = `(function () {
   var unused;
@@ -15,14 +65,20 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(result.audit.status).toBe("verified");
     expect(result.audit.tool).toBe("cj-restore");
     expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.runtime.runtime).toBe("quickjs");
-    expect(result.audit.runtime.seed).toBeTypeOf("number");
-    expect(result.audit.rebuild.status).toBe("verified");
+    expect(requireRuntime(result).runtime).toBe("quickjs");
+    expect(requireRuntime(result).seed).toBeTypeOf("number");
+    expect(requireRebuild(result).status).toBe("verified");
     expect(result.audit.guarantees).toContain("behavioral-equivalence");
     expect(result.audit.guarantees).toContain("closed-runtime-determinism");
     expect(result.changed).toBe(true);
     expect(result.code).not.toContain("unused");
-    expect(globalThis.__cj_restore_dead).toBeUndefined();
+    // SAFETY: the test writes an ad-hoc global marker to prove restore never
+    // evaluates the input on the host.
+    const globalWithDead = globalThis as typeof globalThis & {
+      __cj_restore_dead?: unknown;
+    };
+
+    expect(globalWithDead.__cj_restore_dead).toBeUndefined();
   });
 
   it("verifies a no-change restore without executing it", async () => {
@@ -34,7 +90,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
       status: "skipped",
       reason: "no-candidate-changes",
     });
-    expect(result.audit.runtime).toBeNull();
+    expect(runtimeOf(result)).toBeNull();
     expect(result.audit.guarantees).toContain("no-change-identity");
     expect(result.audit.guarantees).not.toContain("behavioral-equivalence");
   });
@@ -44,28 +100,34 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
 
     expect(result.audit.status).toBe("unverified");
     expect(result.audit.equivalence.status).toBe("skipped");
-    expect(result.audit.equivalence.reason).toBe("verification-disabled");
-    expect(result.audit.runtime).toBeNull();
-    expect(result.audit.rejection.code).toBe("verification-skipped");
+    expect(result.audit.equivalence).toMatchObject({
+      reason: "verification-disabled",
+    });
+    expect(runtimeOf(result)).toBeNull();
+    expect(result.audit.rejection?.code).toBe("verification-skipped");
     expect(result.audit.guarantees).toEqual([]);
   });
 
   it("reverts on a rebuild contract failure", async () => {
-    const result = await restoreProgram(INPUT, {
-      __forceContractFailure: "moduleLinkage",
-    });
+    const result = await restoreProgram(
+      INPUT,
+      withContractFailure({ __forceContractFailure: "moduleLinkage" })
+    );
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
     expect(result.changed).toBe(false);
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(result.audit.rejection?.check).toBe("moduleLinkage");
   });
 
   it("returns the candidate only with strict disabled", async () => {
-    const result = await restoreProgram(INPUT, {
-      strict: false,
-      __forceContractFailure: "moduleLinkage",
-    });
+    const result = await restoreProgram(
+      INPUT,
+      withContractFailure({
+        strict: false,
+        __forceContractFailure: "moduleLinkage",
+      })
+    );
 
     expect(result.audit.status).toBe("unverified");
     expect(result.code).not.toBe(INPUT);
@@ -79,12 +141,11 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(second.code).toBe(first.code);
     expect(second.audit.inputHash).toBe(first.audit.inputHash);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
-    expect(second.audit.runtime.configHash).toBe(
-      first.audit.runtime.configHash
-    );
-    expect(second.audit.runtime.environmentHash).toBe(
-      first.audit.runtime.environmentHash
-    );
+    const firstRuntime = requireRuntime(first);
+    const secondRuntime = requireRuntime(second);
+
+    expect(secondRuntime.configHash).toBe(firstRuntime.configHash);
+    expect(secondRuntime.environmentHash).toBe(firstRuntime.environmentHash);
   });
 
   it("reverts when the closed runtime reports a behavior difference", async () => {
@@ -94,8 +155,8 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
-    expect(result.audit.rejection.check).toBe("equivalence");
-    expect(result.audit.rejection.message).toMatch(/different/);
+    expect(result.audit.rejection?.check).toBe("equivalence");
+    expect(result.audit.rejection?.message).toMatch(/different/);
   });
 
   it("reverts when replay stability fails", async () => {
@@ -105,7 +166,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(INPUT);
-    expect(result.audit.rejection.message).toMatch(/unstable/);
+    expect(result.audit.rejection?.message).toMatch(/unstable/);
   });
 
   it("keeps unverified behavior-mismatch output only when strict is disabled", async () => {
@@ -140,20 +201,21 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
       status: "skipped",
       reason: "module-source-not-executable",
     });
-    expect(result.audit.rejection.check).toBe("equivalence");
-    expect(result.audit.rebuild.resolvedSourceType).toBe("module");
+    expect(result.audit.rejection?.check).toBe("equivalence");
+    expect(requireRebuild(result).resolvedSourceType).toBe("module");
   });
 
   it("binds rebuild proof law ids into the audit", async () => {
     const result = await restoreProgram(INPUT, { replays: 1 });
-    const ids = result.audit.rebuild.proofs.map((proof) => proof.id);
+    const rebuild = requireRebuild(result);
+    const ids = rebuild.proofs.map((proof) => proof.id);
 
     expect(ids).toEqual([
       "pure-statement-removal",
       "dead-branch-fold",
       "dead-binding-removal",
     ]);
-    expect(result.audit.rebuild.proofs.flatMap((proof) => proof.laws)).toEqual([
+    expect(rebuild.proofs.flatMap((proof) => proof.laws)).toEqual([
       "L1a-effect-order",
       "L1b-effect-count",
       "L2a-branch-true",
@@ -169,7 +231,13 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     const result = await restoreProgram(input, { replays: 1 });
 
     expect(result.audit.status).toBe("verified");
-    expect(globalThis.__cj_restore_host_probe).toBeUndefined();
+    // SAFETY: the test writes an ad-hoc global marker to prove restore never
+    // evaluates the input on the host.
+    const globalWithProbe = globalThis as typeof globalThis & {
+      __cj_restore_host_probe?: unknown;
+    };
+
+    expect(globalWithProbe.__cj_restore_host_probe).toBeUndefined();
   });
 
   it("reports array holes as observed", async () => {
@@ -179,7 +247,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     );
 
     expect(result.audit.equivalence.status).toBe("equivalent");
-    expect(result.audit.limitations).not.toContain("array-holes-not-preserved");
+    expect(limitationsOf(result)).not.toContain("array-holes-not-preserved");
   });
 });
 
@@ -194,7 +262,10 @@ describe("restoreProgram: test-only hooks", () => {
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "");
 
     await expect(
-      restoreProgram(INPUT, { __forceContractFailure: "moduleLinkage" })
+      restoreProgram(
+        INPUT,
+        withContractFailure({ __forceContractFailure: "moduleLinkage" })
+      )
     ).rejects.toThrow(/test-only hook/);
     await expect(
       restoreProgram(INPUT, { __forceEquivalence: "different" })
@@ -202,12 +273,13 @@ describe("restoreProgram: test-only hooks", () => {
   });
 
   it("keeps both test hooks available inside the test process", async () => {
-    const contract = await restoreProgram(INPUT, {
-      __forceContractFailure: "moduleLinkage",
-    });
+    const contract = await restoreProgram(
+      INPUT,
+      withContractFailure({ __forceContractFailure: "moduleLinkage" })
+    );
 
     expect(contract.audit.status).toBe("reverted");
-    expect(contract.audit.rejection.check).toBe("moduleLinkage");
+    expect(contract.audit.rejection?.check).toBe("moduleLinkage");
 
     const equivalence = await restoreProgram(INPUT, {
       __forceEquivalence: "different",

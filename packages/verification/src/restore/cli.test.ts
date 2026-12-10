@@ -5,13 +5,24 @@ import path from "node:path";
 import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
+/** 参数解析成功路径：测试只会用合法参数调用，help 分支不在此列。 */
+function parsedModel(argv: readonly string[]) {
+  const parsed = parseArgs(argv);
+
+  if ("help" in parsed) {
+    throw new Error("expected a parsed CLI model, not a help request");
+  }
+
+  return parsed;
+}
+
 function makeIo() {
-  const stdout = [];
-  const stderr = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
 
   return {
-    stdout: { write: (chunk) => stdout.push(chunk) },
-    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdout: { write: (chunk: string) => stdout.push(chunk) },
+    stderr: { write: (chunk: string) => stderr.push(chunk) },
     stdoutText: () => stdout.join(""),
     stderrText: () => stderr.join(""),
   };
@@ -28,7 +39,7 @@ afterAll(() => {
 
 describe("restore CLI", () => {
   it("parses --restore and --replays", () => {
-    const parsed = parseArgs([
+    const parsed = parsedModel([
       "in.js",
       "--restore",
       "--replays",
@@ -43,7 +54,7 @@ describe("restore CLI", () => {
   });
 
   it("allows --audit on the default clean path and rejects mixing modes", () => {
-    const parsed = parseArgs(["in.js", "--audit", "a.json"]);
+    const parsed = parsedModel(["in.js", "--audit", "a.json"]);
     expect(parsed.mode).toBe("clean");
     expect(parsed.verification.auditPath).toBe("a.json");
     expect(() =>
@@ -58,7 +69,7 @@ describe("restore CLI", () => {
   });
 
   it("parses --clean and rejects mixing it with rebuild/restore", () => {
-    const parsed = parseArgs([
+    const parsed = parsedModel([
       "in.js",
       "--clean",
       "--replays",

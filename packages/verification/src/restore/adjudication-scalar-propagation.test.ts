@@ -1,32 +1,54 @@
 import { parse } from "@babel/parser";
+import type { ParserOptions } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type { Program } from "@babel/types";
 import { summarizeDecisions, toAudit } from "@cj/restore/model/decision.js";
+import type { DecisionVerdict } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { runScalarPropagation } from "@cj/restore/transformer/expression/scalar-propagation.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 const PARSER_OPTIONS = {
   sourceType: "script",
   allowReturnOutsideFunction: true,
-};
+} satisfies ParserOptions;
 
-function prepare(code) {
+type ScalarOptions = NonNullable<Parameters<typeof runScalarPropagation>[2]>;
+
+interface Span {
+  start: number | null | undefined;
+  end: number | null | undefined;
+}
+
+interface ProgramPathHolder {
+  programPath: NodePath<Program> | null;
+}
+
+function prepare(code: string) {
   const ast = parse(code, PARSER_OPTIONS);
-  let programPath = null;
+  const holder: ProgramPathHolder = { programPath: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.programPath = path;
       path.stop();
     },
   });
 
+  const { programPath } = holder;
+
+  if (programPath === null) {
+    throw new Error("parse produced no Program path");
+  }
+
   return programPath;
 }
 
-function run(code, options = {}) {
+function run(code: string, options: ScalarOptions = {}) {
   const programPath = prepare(code);
   const stats = createStats();
   const result = runScalarPropagation(programPath, stats, options);
@@ -34,17 +56,43 @@ function run(code, options = {}) {
   return { stats, result };
 }
 
-function decisionsOf(stats, verdict) {
+function decisionsOf(stats: TransformStats, verdict: DecisionVerdict) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
 }
 
-function decisionWith(stats, code) {
-  return stats.decisions.entries.find((entry) => entry.code === code);
+function decisionWith(stats: TransformStats, code: string) {
+  const entry = stats.decisions.entries.find(
+    (candidate) => candidate.code === code
+  );
+
+  if (entry === undefined) {
+    throw new Error(`missing decision ${code}`);
+  }
+
+  return entry;
 }
 
-function referencedSpans(code) {
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+function requireNumber(value: number | null) {
+  if (value === null) {
+    throw new Error("expected a numeric span");
+  }
+
+  return value;
+}
+
+function referencedSpans(code: string) {
   const programPath = prepare(code);
-  const spans = [];
+  const spans: Span[] = [];
 
   programPath.traverse({
     ReferencedIdentifier(path) {
@@ -65,6 +113,10 @@ describe("scalarPropagation adjudication · accept", () => {
     expect(accepts).toHaveLength(1);
 
     const [entry] = accepts;
+
+    if (entry === undefined) {
+      throw new Error("expected an accepted replacement decision");
+    }
 
     expect(entry).toMatchObject({
       pass: "scalarPropagation",
@@ -95,13 +147,13 @@ describe("scalarPropagation adjudication · accept", () => {
     const code = "let x = 1; x + 1;";
     const analysis = run(code);
     const op = run(code, { opFacts: true });
-    const entry = decisionsOf(op.stats, "accept")[0];
+    const entry = firstOf(decisionsOf(op.stats, "accept"));
 
     expect(entry.check).toBe("op-facts");
     expect(entry.evidenceHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(op.result.committed).toBe(1);
     expect(entry.evidenceHash).not.toBe(
-      decisionsOf(analysis.stats, "accept")[0].evidenceHash
+      firstOf(decisionsOf(analysis.stats, "accept")).evidenceHash
     );
   });
 });
@@ -239,7 +291,9 @@ describe("scalarPropagation adjudication · stable ordinals", () => {
 
     expect(accepts).toHaveLength(2);
     expect(accepts.map((entry) => entry.ordinal)).toEqual([0, 1]);
-    expect(accepts[0].start).toBeLessThan(accepts[1].start);
+    expect(requireNumber(firstOf(accepts).start)).toBeLessThan(
+      requireNumber(firstOf(accepts.slice(1)).start)
+    );
   });
 
   it("is deterministic across independent runs", () => {

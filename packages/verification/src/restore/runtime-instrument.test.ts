@@ -8,6 +8,24 @@ import {
 } from "@cj/restore/runtime-instrument.js";
 import { describe, expect, it } from "vitest";
 
+type RestoreAudit = Awaited<ReturnType<typeof restoreProgram>>["audit"];
+
+function auditWithRuntimeTrace(audit: RestoreAudit) {
+  if (!("runtimeTrace" in audit)) {
+    throw new Error("restore audit has no runtimeTrace");
+  }
+
+  return audit;
+}
+
+function auditWithFuzz(audit: RestoreAudit) {
+  if (!("fuzz" in audit)) {
+    throw new Error("restore audit has no fuzz evidence");
+  }
+
+  return audit;
+}
+
 const TRACE_CODE = `
   function f(x) {
     if (x) { document.write(window.name); }
@@ -50,7 +68,7 @@ describe(collectRuntimeTrace, () => {
     expect(trace.calls.some((entry) => entry.name === "f")).toBe(true);
     expect(trace.branches.some((entry) => entry.taken === true)).toBe(true);
     expect(trace.taint.length).toBeGreaterThan(0);
-    expect(trace.taint[0].matchedBy).toBe("value-flow");
+    expect(trace.taint[0]?.matchedBy).toBe("value-flow");
   });
 
   it("records method-style storage reads without breaking the receiver", async () => {
@@ -180,8 +198,8 @@ describe(runFuzzing, () => {
       { seed: 1 }
     );
 
-    expect(result.cases[0].failureKind).toBe("program");
-    expect(result.cases[1].ok).toBe(true);
+    expect(result.cases[0]?.failureKind).toBe("program");
+    expect(result.cases[1]?.ok).toBe(true);
     expect(result.crashed).toBe(1);
     expect(result.complete).toBe(true);
     expect(result.limitations).not.toContain("runtime-fuzz-args-not-applied");
@@ -220,7 +238,7 @@ describe(runFuzzing, () => {
       { seed: 1 }
     );
 
-    expect(result.cases[0].ok).toBe(true);
+    expect(result.cases[0]?.ok).toBe(true);
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("runtime-fuzz-args-not-applied");
   });
@@ -245,7 +263,7 @@ describe(runFuzzing, () => {
       { seed: 1 }
     );
 
-    expect(result.cases[0].ok).toBe(true);
+    expect(result.cases[0]?.ok).toBe(true);
     expect(result.limitations).toContain("runtime-fuzz-args-not-applied");
   });
 
@@ -283,8 +301,14 @@ describe("restore runtime evidence", () => {
       runtimeTrace: true,
     });
 
-    expect(result.audit.runtimeTrace.engine).toBe("cj-runtime-trace");
-    expect(result.audit.runtimeTrace.calls.length).toBeGreaterThan(0);
+    const runtimeTrace = auditWithRuntimeTrace(result.audit).runtimeTrace;
+
+    if (!runtimeTrace || !("calls" in runtimeTrace)) {
+      throw new Error("expected runtime trace calls");
+    }
+
+    expect(runtimeTrace.engine).toBe("cj-runtime-trace");
+    expect(runtimeTrace.calls.length).toBeGreaterThan(0);
   });
 
   it("executes an injected fuzz campaign during restore", async () => {
@@ -301,10 +325,16 @@ describe("restore runtime evidence", () => {
       }
     );
 
-    expect(result.audit.fuzz.engine).toBe("cj-runtime-fuzz");
-    expect(result.audit.fuzz.status).toBe("crashed");
-    expect(result.audit.fuzz.crashed).toBe(1);
-    expect(result.audit.fuzz.differential).toMatchObject({
+    const fuzz = auditWithFuzz(result.audit).fuzz;
+
+    if (!fuzz || !("status" in fuzz)) {
+      throw new Error("expected completed fuzz evidence");
+    }
+
+    expect(fuzz.engine).toBe("cj-runtime-fuzz");
+    expect(fuzz.status).toBe("crashed");
+    expect(fuzz.crashed).toBe(1);
+    expect(fuzz.differential).toMatchObject({
       planned: expect.any(Number),
       executed: expect.any(Number),
       skipped: expect.any(Number),

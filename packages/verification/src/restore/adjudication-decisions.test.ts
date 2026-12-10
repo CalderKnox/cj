@@ -1,3 +1,4 @@
+import type { JsonSerializable } from "@cj/engine/hash.js";
 import {
   DECISION_SCHEMA_VERSION,
   MAX_DECISIONS,
@@ -7,6 +8,7 @@ import {
   summarizeDecisions,
   toAudit,
 } from "@cj/restore/model/decision.js";
+import type { DecisionInput, DecisionLog } from "@cj/restore/model/decision.js";
 import {
   createStats,
   recordDecision as recordDecisionOnStats,
@@ -14,26 +16,81 @@ import {
 } from "@cj/restore/model/stats.js";
 import { describe, expect, it } from "vitest";
 
-function makeDecision(overrides = {}) {
-  return {
-    pass: "pureStatements",
-    kind: "statement",
-    nodeType: "ExpressionStatement",
-    start: 10,
-    end: 20,
-    ordinal: 0,
-    verdict: "accept",
-    check: "effect-none",
-    code: null,
-    ...overrides,
-  };
+const DEFAULT_DECISION: DecisionInput = {
+  pass: "pureStatements",
+  kind: "statement",
+  nodeType: "ExpressionStatement",
+  start: 10,
+  end: 20,
+  ordinal: 0,
+  verdict: "accept",
+  check: "effect-none",
+  code: null,
+};
+
+interface DecisionOverrides {
+  pass?: string;
+  kind?: string;
+  nodeType?: string;
+  start?: number | null;
+  end?: number | null;
+  ordinal?: number;
+  path?: string | null;
+  verdict?: string;
+  check?: string;
+  code?: string | null;
+  evidenceHash?: string;
+  evidence?: unknown;
+  scope?: unknown;
 }
 
-function anchorIdOf(decision) {
+/**
+ * 构造一条裁决输入。对抗性用例会故意传入运行时非法值，用于验证
+ * `recordDecision()` 的校验路径，因此这里用比 `DecisionInput` 更宽的形状。
+ */
+function makeDecision(overrides: DecisionOverrides = {}) {
+  // SAFETY: the adversarial fixtures intentionally pass invalid runtime values
+  // (e.g. `verdict: "maybe"`) to exercise recordDecision's validation.
+  return { ...DEFAULT_DECISION, ...overrides } as DecisionInput;
+}
+
+function firstEntry(log: DecisionLog) {
+  const entry = log.entries[0];
+
+  if (entry === undefined) {
+    throw new Error("expected a recorded decision");
+  }
+
+  return entry;
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+function serializedAnchorId(entry: JsonSerializable) {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    throw new Error("serialized decision is not a JSON object");
+  }
+
+  if (!("anchorId" in entry) || typeof entry.anchorId !== "string") {
+    throw new Error("serialized decision lacks an anchorId");
+  }
+
+  return entry.anchorId;
+}
+
+function anchorIdOf(decision: DecisionInput) {
   const log = createDecisionLog();
   recordDecision(log, decision);
 
-  return log.entries[0].anchorId;
+  return firstEntry(log).anchorId;
 }
 
 describe("decision log · deterministic anchors and hashes", () => {
@@ -43,7 +100,7 @@ describe("decision log · deterministic anchors and hashes", () => {
       recordDecision(log, makeDecision());
 
       return {
-        anchorId: log.entries[0].anchorId,
+        anchorId: firstEntry(log).anchorId,
         audit: toAudit(log, {
           full: true,
           binding: { inputHash: "sha256:abc", sourceType: "script" },
@@ -51,10 +108,12 @@ describe("decision log · deterministic anchors and hashes", () => {
       };
     });
 
+    const firstRun = firstOf(runs);
+
     expect(new Set(runs.map((run) => run.anchorId)).size).toBe(1);
     expect(new Set(runs.map((run) => run.audit.hash)).size).toBe(1);
-    expect(runs[0].audit.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(runs[0].audit.summary).toEqual({
+    expect(firstRun.audit.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(firstRun.audit.summary).toEqual({
       total: 1,
       accept: 1,
       reject: 0,
@@ -115,7 +174,7 @@ describe("decision log · deterministic anchors and hashes", () => {
       })
     );
 
-    expect(log.entries[0]).toMatchObject({
+    expect(firstEntry(log)).toMatchObject({
       start: null,
       end: null,
       path: "Program.body[0].declarations[0]",
@@ -165,7 +224,7 @@ describe("decision log · dedupe and fail-closed conflicts", () => {
     );
     recordDecision(acceptThenReject, makeDecision({ verdict: "reject" }));
 
-    expect(acceptThenReject.entries[0]).toMatchObject({
+    expect(firstEntry(acceptThenReject)).toMatchObject({
       verdict: "reject",
       check: "guarded",
     });
@@ -180,7 +239,7 @@ describe("decision log · dedupe and fail-closed conflicts", () => {
     recordDecision(rejectThenAccept, makeDecision({ verdict: "reject" }));
     recordDecision(rejectThenAccept, makeDecision({ verdict: "accept" }));
 
-    expect(rejectThenAccept.entries[0].verdict).toBe("reject");
+    expect(firstEntry(rejectThenAccept).verdict).toBe("reject");
     expect(rejectThenAccept.counts).toEqual({
       accept: 0,
       reject: 1,
@@ -192,7 +251,7 @@ describe("decision log · dedupe and fail-closed conflicts", () => {
     recordDecision(deferThenAccept, makeDecision({ verdict: "defer" }));
     recordDecision(deferThenAccept, makeDecision({ verdict: "accept" }));
 
-    expect(deferThenAccept.entries[0].verdict).toBe("defer");
+    expect(firstEntry(deferThenAccept).verdict).toBe("defer");
     expect(deferThenAccept.counts).toEqual({
       accept: 0,
       reject: 0,
@@ -223,7 +282,7 @@ describe("decision log · dedupe and fail-closed conflicts", () => {
     );
     evidence.reason.nested = 2;
 
-    expect(log.entries[0].evidence).toEqual({ reason: { nested: 1 } });
+    expect(firstEntry(log).evidence).toEqual({ reason: { nested: 1 } });
   });
 });
 
@@ -252,8 +311,8 @@ describe("decision log · span and evidence validation", () => {
     recordDecision(negativeZero, makeDecision({ start: -0, end: 5 }));
     recordDecision(zero, makeDecision({ start: 0, end: 5 }));
 
-    expect(negativeZero.entries[0].start).toBe(0);
-    expect(negativeZero.entries[0].anchorId).toBe(zero.entries[0].anchorId);
+    expect(firstEntry(negativeZero).start).toBe(0);
+    expect(firstEntry(negativeZero).anchorId).toBe(firstEntry(zero).anchorId);
   });
 
   it("rejects evidence hashes that are not sha256:<64 hex>", () => {
@@ -290,9 +349,8 @@ describe("decision log · binding sensitivity", () => {
     };
     const baseline = decisionHash(log, base);
 
-    for (const field of Object.keys(base)) {
-      const changed =
-        typeof base[field] === "boolean" ? !base[field] : `${base[field]}-x`;
+    for (const [field, value] of Object.entries(base)) {
+      const changed = typeof value === "boolean" ? !value : `${value}-x`;
 
       expect(
         decisionHash(log, { ...base, [field]: changed }),
@@ -353,7 +411,14 @@ describe("decision log · audit shape and ordering", () => {
     recordDecision(log, makeDecision({ ordinal: 5 }));
 
     const audit = toAudit(log, { full: true });
-    const ids = audit.decisions.map((entry) => entry.anchorId);
+    const serialized = audit.decisions;
+
+    if (serialized === undefined) {
+      throw new Error("full audit must serialize decisions");
+    }
+
+    // `toAudit({ full: true })` serializes normalized DecisionEntry records.
+    const ids = serialized.map(serializedAnchorId);
 
     expect(ids).toEqual([...ids].sort());
   });

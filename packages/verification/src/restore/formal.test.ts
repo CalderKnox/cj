@@ -5,6 +5,23 @@ import {
 } from "@cj/restore";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { init, killThreads } from "z3-solver";
+import type { Bool, Context } from "z3-solver";
+
+type Z3Api = Awaited<ReturnType<typeof init>>;
+type Z3Context = Context<"cj-restore-formal">;
+type Z3Solver = InstanceType<Z3Context["Solver"]>;
+type Z3Bool = Bool<"cj-restore-formal">;
+
+let api: Z3Api | null = null;
+let context: Z3Context | null = null;
+
+function requireContext() {
+  if (context === null) {
+    throw new Error("z3 context has not been initialized");
+  }
+
+  return context;
+}
 
 /**
  * 封闭运行时等价判定的形式化证明。
@@ -18,22 +35,19 @@ import { init, killThreads } from "z3-solver";
  */
 
 describe("formal: restore closed-runtime decision laws", () => {
-  let api = null;
-  let context = null;
-
   beforeAll(async () => {
     api = await init();
     context = new api.Context("cj-restore-formal");
   });
 
   afterAll(async () => {
-    if (api) {
+    if (api !== null) {
       await killThreads(api.em).catch(() => {});
     }
   });
 
-  async function checkUnsat(build) {
-    const solver = new context.Solver();
+  function checkUnsat(build: (solver: Z3Solver) => void) {
+    const solver = new (requireContext().Solver)();
     build(solver);
 
     return solver.check();
@@ -44,8 +58,12 @@ describe("formal: restore closed-runtime decision laws", () => {
   const EQUIVALENT = 1;
   const DIFFERENT = 2;
 
-  function verdict(stableLeft, stableRight, equalFingerprints) {
-    const { If, Or, Not, Int } = context;
+  function verdict(
+    stableLeft: Z3Bool,
+    stableRight: Z3Bool,
+    equalFingerprints: Z3Bool
+  ) {
+    const { If, Or, Not, Int } = requireContext();
 
     return If(
       Or(Not(stableLeft), Not(stableRight)),
@@ -55,6 +73,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   }
 
   it("proves stable sides + equal fingerprints yield 'equivalent'", async () => {
+    const context = requireContext();
     const stableLeft = context.Bool.const("stableLeft");
     const stableRight = context.Bool.const("stableRight");
     const equal = context.Bool.const("equalFingerprints");
@@ -69,6 +88,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves 'equivalent' implies both sides stable and fingerprints equal", async () => {
+    const context = requireContext();
     const stableLeft = context.Bool.const("stableLeft2");
     const stableRight = context.Bool.const("stableRight2");
     const equal = context.Bool.const("equalFingerprints2");
@@ -83,6 +103,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves stable but unequal fingerprints yield 'different'", async () => {
+    const context = requireContext();
     const stableLeft = context.Bool.const("stableLeft3");
     const stableRight = context.Bool.const("stableRight3");
     const equal = context.Bool.const("equalFingerprints3");
@@ -97,6 +118,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves all-equal replay fingerprints make every pair equal", async () => {
+    const context = requireContext();
     const { Int, And, Not } = context;
     const common = Int.const("commonFingerprint");
 
@@ -113,11 +135,18 @@ describe("formal: restore closed-runtime decision laws", () => {
 
     for (let i = 0; i < fingerprints.length; i++) {
       for (let j = i + 1; j < fingerprints.length; j++) {
+        const left = fingerprints[i];
+        const right = fingerprints[j];
+
+        if (left === undefined || right === undefined) {
+          throw new Error("fingerprint index out of range");
+        }
+
         pairs.push(
           checkUnsat((solver) => {
             solver.add(allEqual);
             // 取反：存在一对不等。
-            solver.add(Not(fingerprints[i].eq(fingerprints[j])));
+            solver.add(Not(left.eq(right)));
           })
         );
       }
@@ -127,6 +156,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves strict mode returns the original input whenever verification fails", async () => {
+    const context = requireContext();
     const { Bool, Int, And, Not, If } = context;
     const strict = Bool.const("strict");
     const rebuildVerified = Bool.const("rebuildVerified");
@@ -154,6 +184,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves the equivalence verdict is symmetric in argument order", async () => {
+    const context = requireContext();
     const { Bool, Int, Not } = context;
     const stableLeft = Bool.const("symStableLeft");
     const stableRight = Bool.const("symStableRight");
@@ -181,6 +212,7 @@ describe("formal: restore closed-runtime decision laws", () => {
   });
 
   it("proves virtual clock advances never move time backwards", async () => {
+    const context = requireContext();
     const { Int, Not } = context;
     const now1 = Int.const("clockNow1");
     const delta = Int.const("clockDelta");
@@ -235,6 +267,12 @@ describe("formal: spot checks align the laws with the implementation", () => {
     expect(result.audit.equivalence.status).toBe("equivalent");
     expect(result.changed).toBe(true);
     expect(result.code).not.toContain("dead");
-    expect(globalThis.__cj_restore_formal_dead).toBeUndefined();
+    // SAFETY: the test writes an ad-hoc global marker to prove the restore
+    // path never observes it.
+    const globalWithFlag = globalThis as typeof globalThis & {
+      __cj_restore_formal_dead?: unknown;
+    };
+
+    expect(globalWithFlag.__cj_restore_formal_dead).toBeUndefined();
   });
 });

@@ -1,32 +1,71 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
+import type { ParserOptions } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type { Program } from "@babel/types";
+import type {
+  DecisionEntry,
+  DecisionVerdict,
+} from "@cj/restore/model/decision.js";
 import { createStats, snapshotStats } from "@cj/restore/model/stats.js";
 import { runDeadBindings } from "@cj/restore/transformer/declaration/dead-bindings.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
-const generate = generateModule.default ?? generateModule;
+const traverse = traverseModule;
+const generate = generateModule;
 
 const PASS = "deadBindings";
 const KIND = "remove-binding";
 const ACCEPT_CHECK = "unreferenced-binding-pure-init";
 
-function parseProgram(code, sourceType = "script") {
+interface Span {
+  type: string;
+  start: number | null | undefined;
+  end: number | null | undefined;
+}
+
+interface ProgramPathHolder {
+  programPath: NodePath<Program> | null;
+}
+
+interface RefusalCase {
+  name: string;
+  code: string;
+  family: string;
+  refusalCode: string;
+  category: string;
+  nodeType: string;
+  span?: boolean;
+}
+
+function parseProgram(
+  code: string,
+  sourceType: ParserOptions["sourceType"] = "script"
+) {
   const ast = parse(code, { sourceType });
-  let programPath = null;
+  const holder: ProgramPathHolder = { programPath: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.programPath = path;
       path.stop();
     },
   });
 
+  const { programPath } = holder;
+
+  if (programPath === null) {
+    throw new Error("parse produced no Program path");
+  }
+
   return { ast, programPath };
 }
 
-function runFixture(code, options = {}) {
+function runFixture(
+  code: string,
+  options: { sourceType?: ParserOptions["sourceType"] } = {}
+) {
   const { ast, programPath } = parseProgram(code, options.sourceType);
 
   const stats = createStats();
@@ -37,9 +76,9 @@ function runFixture(code, options = {}) {
 }
 
 /** 收集原始 AST 中可能被记录的节点 span，用于验证决策锚点。 */
-function collectSpans(code) {
+function collectSpans(code: string) {
   const { ast } = parseProgram(code);
-  const spans = [];
+  const spans: Span[] = [];
 
   traverse(ast, {
     enter(path) {
@@ -59,16 +98,49 @@ function collectSpans(code) {
   return spans;
 }
 
-function entriesWith(entries, verdict, check) {
+function entriesWith(
+  entries: DecisionEntry[],
+  verdict: DecisionVerdict,
+  check: string
+) {
   return entries.filter(
     (entry) => entry.verdict === verdict && entry.check === check
   );
 }
 
-function expectOriginalSpan(entry, code, spans, snippet) {
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+function findByCode(entries: DecisionEntry[], code: string) {
+  const entry = entries.find((candidate) => candidate.code === code);
+
+  if (entry === undefined) {
+    throw new Error(`missing decision ${code}`);
+  }
+
+  return entry;
+}
+
+function sliceSpan(code: string, entry: DecisionEntry) {
+  return code.slice(entry.start ?? 0, entry.end ?? 0);
+}
+
+function expectOriginalSpan(
+  entry: DecisionEntry,
+  code: string,
+  spans: Span[],
+  snippet: string
+) {
   expect(Number.isInteger(entry.start)).toBe(true);
   expect(Number.isInteger(entry.end)).toBe(true);
-  expect(code.slice(entry.start, entry.end)).toBe(snippet);
+  expect(sliceSpan(code, entry)).toBe(snippet);
   expect(spans).toContainEqual({
     type: entry.nodeType,
     start: entry.start,
@@ -98,7 +170,10 @@ describe("deadBindings adjudication · accept", () => {
     );
 
     expect(functions).toHaveLength(1);
-    expect(functions[0]).toMatchObject({
+
+    const functionEntry = firstOf(functions);
+
+    expect(functionEntry).toMatchObject({
       pass: PASS,
       kind: KIND,
       verdict: "accept",
@@ -106,21 +181,24 @@ describe("deadBindings adjudication · accept", () => {
       code: null,
     });
     expectOriginalSpan(
-      functions[0],
+      functionEntry,
       code,
       spans,
       "function unused() { return 1; }"
     );
 
     expect(declarators).toHaveLength(1);
-    expect(declarators[0]).toMatchObject({
+
+    const declaratorEntry = firstOf(declarators);
+
+    expect(declaratorEntry).toMatchObject({
       pass: PASS,
       kind: KIND,
       verdict: "accept",
       check: ACCEPT_CHECK,
       code: null,
     });
-    expectOriginalSpan(declarators[0], code, spans, "b = 2");
+    expectOriginalSpan(declaratorEntry, code, spans, "b = 2");
 
     expect(stats.deadBindingRemoval).toBe(2);
     expect(stats.decisions.counts).toEqual({
@@ -143,8 +221,11 @@ describe("deadBindings adjudication · accept", () => {
     const declarators = entriesWith(entries, "accept", ACCEPT_CHECK);
 
     expect(declarators).toHaveLength(1);
-    expect(declarators[0].nodeType).toBe("VariableDeclarator");
-    expectOriginalSpan(declarators[0], code, spans, "b = 2");
+
+    const declaratorEntry = firstOf(declarators);
+
+    expect(declaratorEntry.nodeType).toBe("VariableDeclarator");
+    expectOriginalSpan(declaratorEntry, code, spans, "b = 2");
     expect(stats.deadBindingRemoval).toBe(1);
   });
 
@@ -162,7 +243,7 @@ describe("deadBindings adjudication · accept", () => {
     const { entries } = runFixture(code);
     const spans = collectSpans(code);
     const accepts = entriesWith(entries, "accept", ACCEPT_CHECK);
-    const snippets = accepts.map((entry) => code.slice(entry.start, entry.end));
+    const snippets = accepts.map((entry) => sliceSpan(code, entry));
 
     expect(accepts).toHaveLength(3);
     expect(snippets).toContain(
@@ -210,17 +291,18 @@ describe("deadBindings adjudication · accept", () => {
     ].join("\n");
 
     const runs = Array.from({ length: 3 }, () => runFixture(code).entries);
+    const firstRun = firstOf(runs);
 
-    expect(runs[1]).toEqual(runs[0]);
-    expect(runs[2]).toEqual(runs[0]);
-    expect(runs[0].map((entry) => entry.ordinal)).toEqual(
-      runs[0].map((_, index) => index)
+    expect(firstOf(runs.slice(1))).toEqual(firstRun);
+    expect(firstOf(runs.slice(2))).toEqual(firstRun);
+    expect(firstRun.map((entry) => entry.ordinal)).toEqual(
+      firstRun.map((_, index) => index)
     );
   });
 });
 
 describe("deadBindings adjudication · refuse", () => {
-  const cases = [
+  const cases: RefusalCase[] = [
     {
       name: "program scope",
       code: "(function () { return 1; })();",
@@ -288,7 +370,10 @@ describe("deadBindings adjudication · refuse", () => {
       );
 
       expect(rejects).toHaveLength(1);
-      expect(rejects[0]).toMatchObject({
+
+      const reject = firstOf(rejects);
+
+      expect(reject).toMatchObject({
         pass: PASS,
         kind: KIND,
         nodeType: testCase.nodeType,
@@ -297,14 +382,14 @@ describe("deadBindings adjudication · refuse", () => {
         code: testCase.refusalCode,
       });
       if (testCase.span === false) {
-        expect(rejects[0]).toMatchObject({
+        expect(reject).toMatchObject({
           start: null,
           end: null,
           path: "Program",
         });
       } else {
-        expect(Number.isInteger(rejects[0].start)).toBe(true);
-        expect(Number.isInteger(rejects[0].end)).toBe(true);
+        expect(Number.isInteger(reject.start)).toBe(true);
+        expect(Number.isInteger(reject.end)).toBe(true);
       }
       expect(stats.refusals).toContainEqual(
         expect.objectContaining({
@@ -321,7 +406,7 @@ describe("deadBindings adjudication · refuse", () => {
     const second = runFixture(code);
 
     expect(first.entries).toHaveLength(1);
-    expect(first.entries[0]).toMatchObject({
+    expect(firstOf(first.entries)).toMatchObject({
       pass: PASS,
       kind: KIND,
       nodeType: "Program",
@@ -332,7 +417,9 @@ describe("deadBindings adjudication · refuse", () => {
       check: "dynamic-scope",
       code: "direct-eval",
     });
-    expect(second.entries[0].anchorId).toBe(first.entries[0].anchorId);
+    expect(firstOf(second.entries).anchorId).toBe(
+      firstOf(first.entries).anchorId
+    );
     expect(first.stats.refusals).toHaveLength(1);
     expect(first.stats.deadBindingRemoval).toBe(0);
   });
@@ -341,9 +428,7 @@ describe("deadBindings adjudication · refuse", () => {
     const code = "(function () { return 1; })();";
     const first = runFixture(code);
     const second = runFixture(code);
-    const reject = first.entries.find(
-      (entry) => entry.code === "program-scope"
-    );
+    const reject = findByCode(first.entries, "program-scope");
 
     expect(reject).toMatchObject({
       nodeType: "Program",
@@ -353,9 +438,9 @@ describe("deadBindings adjudication · refuse", () => {
       check: "hoisting",
       code: "program-scope",
     });
-    expect(
-      second.entries.find((entry) => entry.code === "program-scope").anchorId
-    ).toBe(reject.anchorId);
+    expect(findByCode(second.entries, "program-scope").anchorId).toBe(
+      reject.anchorId
+    );
   });
 
   it("records directive promotion when a whole declaration would be removed", () => {
@@ -364,8 +449,11 @@ describe("deadBindings adjudication · refuse", () => {
     const rejects = entriesWith(entries, "reject", "directive-prologue");
 
     expect(rejects).toHaveLength(1);
-    expect(rejects[0].nodeType).toBe("VariableDeclaration");
-    expect(rejects[0].code).toBe("directive-promotion");
+
+    const reject = firstOf(rejects);
+
+    expect(reject.nodeType).toBe("VariableDeclaration");
+    expect(reject.code).toBe("directive-promotion");
   });
 });
 

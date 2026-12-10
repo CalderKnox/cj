@@ -1,15 +1,103 @@
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
+import type { RuntimeFuzzResult } from "@cj/restore/model/adjudication.js";
+import type {
+  DecisionAudit,
+  DecisionInput,
+  DecisionLog,
+} from "@cj/restore/model/decision.js";
 import {
   createDecisionLog,
   recordDecision,
 } from "@cj/restore/model/decision.js";
+import type { RestoreOptions } from "@cj/restore/restore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const fuzzResult = vi.hoisted(() => ({ current: null }));
-const rebuildOverride = vi.hoisted(() => ({ current: null }));
-const reduceOverride = vi.hoisted(() => ({ current: null }));
+type FuzzResult = Awaited<
+  ReturnType<typeof import("@cj/restore/runtime-fuzz.js").runFuzzing>
+>;
+type RebuildFn = typeof import("@cj/restore/rebuild.js").rebuildBundle;
+type ReduceFn =
+  typeof import("@cj/restore/verified-reduction.js").reduceVerified;
+
+/** 测试夹具额外携带的差分统计。 */
+interface FuzzFixture extends RuntimeFuzzResult {
+  readonly status?: string;
+  readonly differential?: {
+    readonly planned?: number;
+    readonly executed?: number;
+    readonly skipped?: number;
+    readonly empty?: number;
+    readonly runs?: number;
+    readonly incomplete?: number;
+    readonly complete?: boolean;
+    readonly counterexamples?: readonly {
+      readonly status?: string;
+      readonly input?: JsonObject | null;
+      readonly firstDifference?: JsonObject | null;
+    }[];
+  };
+}
+
+/** 合成 rebuild 结果在审计合并路径上只需要这些字段。 */
+interface SyntheticRebuildAudit {
+  status: string;
+  schemaVersion?: number;
+  engine?: string;
+  rejection?: { code: string; check: string; message: string } | null;
+  inputHash?: string;
+  outputHash?: string;
+  resolvedSourceType?: string;
+  limitations?: readonly string[];
+  guarantees?: readonly string[];
+  adjudication?: DecisionAudit;
+}
+
+interface SyntheticRebuildResult {
+  code: string;
+  changed: boolean;
+  audit: SyntheticRebuildAudit;
+  decisionLog?: DecisionLog;
+}
+
+interface SyntheticReduceResult {
+  code: string;
+  changed: boolean;
+  audit: { status: string; accepted?: number };
+}
+
+// SAFETY: the hoisted slots start empty and are populated by each fixture
+// before the mocked entry points are invoked; `null` is the declared empty
+// state.
+const fuzzResult = vi.hoisted(() => ({
+  current: null as FuzzFixture | null,
+}));
+// SAFETY: the rebuild override starts unset; `null` is the declared empty
+// slot and the mock only casts populated synthetic results at its boundary.
+const rebuildOverride = vi.hoisted(() => ({
+  current: null as
+    | ((...args: Parameters<RebuildFn>) => SyntheticRebuildResult)
+    | null,
+}));
+// SAFETY: the reduction override starts unset; `null` is the declared empty
+// slot and the mock only casts populated synthetic results at its boundary.
+const reduceOverride = vi.hoisted(() => ({
+  current: null as
+    | ((...args: Parameters<ReduceFn>) => SyntheticReduceResult)
+    | null,
+}));
 
 vi.mock(import("@cj/restore/runtime-fuzz.js"), () => ({
-  runFuzzing: vi.fn(async () => fuzzResult.current),
+  runFuzzing: vi.fn<typeof import("@cj/restore/runtime-fuzz.js").runFuzzing>(
+    async () => {
+      if (fuzzResult.current === null) {
+        throw new Error("fuzz result not configured");
+      }
+
+      // SAFETY: the adjudication layer only reads `engine` and
+      // `differential.counterexamples`, which these fixtures supply.
+      return fuzzResult.current as FuzzResult;
+    }
+  ),
 }));
 
 // rebuild / reduction 默认走真实实现；需要精确控制裁决日志的用例再切换到
@@ -19,10 +107,16 @@ vi.mock(import("@cj/restore/rebuild.js"), async (importOriginal) => {
 
   return {
     ...actual,
-    rebuildBundle: (...args) =>
-      rebuildOverride.current
-        ? rebuildOverride.current(...args)
-        : actual.rebuildBundle(...args),
+    rebuildBundle: (...args: Parameters<RebuildFn>) => {
+      if (!rebuildOverride.current) {
+        return actual.rebuildBundle(...args);
+      }
+
+      const result = rebuildOverride.current(...args);
+      // SAFETY: the fixture result supplies the code / changed / audit fields
+      // consumed by restore's rebuild-reject and adjudication merge paths.
+      return result as ReturnType<RebuildFn>;
+    },
   };
 });
 
@@ -31,15 +125,72 @@ vi.mock(import("@cj/restore/verified-reduction.js"), async (importOriginal) => {
 
   return {
     ...actual,
-    reduceVerified: (...args) =>
-      reduceOverride.current
-        ? reduceOverride.current(...args)
-        : actual.reduceVerified(...args),
+    reduceVerified: async (...args: Parameters<ReduceFn>) => {
+      if (!reduceOverride.current) {
+        return actual.reduceVerified(...args);
+      }
+
+      const result = reduceOverride.current(...args);
+      // SAFETY: the fixture result supplies the code / changed / audit fields
+      // consumed by restore's reduction merge path.
+      return result as Awaited<ReturnType<ReduceFn>>;
+    },
   };
 });
 
 const { fuzzDecision } = await import("@cj/restore/model/adjudication.js");
 const { restoreProgram } = await import("cj");
+
+type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
+type RestoreAudit = RestoreResult["audit"];
+
+function adjudicationOf(audit: RestoreAudit) {
+  if (!("adjudication" in audit) || audit.adjudication === undefined) {
+    throw new Error("restore audit is missing adjudication");
+  }
+
+  return audit.adjudication;
+}
+
+function reductionOf(audit: RestoreAudit) {
+  if (!("reduction" in audit)) {
+    throw new Error("restore audit is missing reduction");
+  }
+
+  return audit.reduction;
+}
+
+function isJsonObject(value: JsonSerializable): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** 序列化裁决条目中本文件读取的字段。 */
+interface DecisionLike {
+  pass: string;
+  check: string;
+  verdict: string;
+  code: string | null;
+  evidenceHash?: string;
+}
+
+function isDecisionLike(
+  value: JsonSerializable
+): value is JsonObject & DecisionLike {
+  if (!isJsonObject(value)) {
+    return false;
+  }
+
+  return (
+    typeof value.pass === "string" &&
+    typeof value.check === "string" &&
+    typeof value.verdict === "string"
+  );
+}
+
+/** `DecisionAudit.decisions` 是序列化后的裁决条目；夹具逐字段保留。 */
+function decisionEntries(audit: DecisionAudit) {
+  return (audit.decisions ?? []).filter(isDecisionLike);
+}
 
 afterEach(() => {
   fuzzResult.current = null;
@@ -47,8 +198,8 @@ afterEach(() => {
   reduceOverride.current = null;
 });
 
-function makeDecision(overrides = {}) {
-  return {
+function makeDecision(overrides: Partial<DecisionInput> = {}) {
+  const decision: DecisionInput = {
     pass: "pureStatements",
     kind: "statement",
     nodeType: "ExpressionStatement",
@@ -60,11 +211,23 @@ function makeDecision(overrides = {}) {
     code: null,
     ...overrides,
   };
+
+  return decision;
+}
+
+interface SyntheticRebuildOptions {
+  status?: string;
+  decisions?: readonly DecisionInput[];
+  audit?: Omit<SyntheticRebuildAudit, "status">;
 }
 
 function rebuildResult(
-  code,
-  { status = "verified", decisions = [], audit = {} } = {}
+  code: string,
+  {
+    status = "verified",
+    decisions = [],
+    audit = {},
+  }: SyntheticRebuildOptions = {}
 ) {
   const decisionLog = createDecisionLog();
 
@@ -105,7 +268,7 @@ function rebuildResult(
   return result;
 }
 
-function counterexampleResult(input) {
+function counterexampleResult(input: JsonObject | null = null) {
   const replay = input ?? { targetName: "f", args: [1] };
 
   return {
@@ -152,6 +315,10 @@ describe("fuzzDecision", () => {
   it("is a recordable reject bound to the first counterexample summary", () => {
     const decision = fuzzDecision(counterexampleResult());
 
+    if (decision === null) {
+      throw new Error("expected a fuzz decision");
+    }
+
     expect(decision).toMatchObject({
       pass: "restore",
       kind: "fuzz",
@@ -176,6 +343,10 @@ describe("fuzzDecision", () => {
       counterexampleResult({ targetName: "f", args: [2] })
     );
 
+    if (!first || !again || !other) {
+      throw new Error("expected deterministic fuzz decisions");
+    }
+
     expect(again.evidenceHash).toBe(first.evidenceHash);
     expect(other.evidenceHash).not.toBe(first.evidenceHash);
   });
@@ -196,14 +367,18 @@ describe("restore adjudication · rebuild reject path", () => {
 
   it("still reports the rebuild rejection and adds a final adjudication", async () => {
     const code = "(function () { var unused; return 7; })();";
+    // SAFETY: `__forceContractFailure` is the restore test hook (clean-spec
+    // §5 S5); it exists at runtime but is intentionally absent from the public
+    // `RestoreOptions` type.
     const result = await restoreProgram(code, {
       __forceContractFailure: "moduleLinkage",
-    });
+    } as RestoreOptions & { __forceContractFailure?: string });
+    const adjudication = adjudicationOf(result.audit);
 
     expect(result.audit.status).toBe("reverted");
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(result.audit.rejection?.check).toBe("moduleLinkage");
     expect(result.code).toBe(code);
-    expect(result.audit.adjudication).toMatchObject({
+    expect(adjudication).toMatchObject({
       schemaVersion: 1,
       summary: {
         conflicts: 0,
@@ -211,8 +386,8 @@ describe("restore adjudication · rebuild reject path", () => {
         truncated: false,
       },
     });
-    expect(result.audit.adjudication.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(result.audit.adjudication).not.toHaveProperty("decisions");
+    expect(adjudication.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(adjudication).not.toHaveProperty("decisions");
   });
 });
 
@@ -234,18 +409,20 @@ describe("restore adjudication · fuzz differential", () => {
       code: "behavior-mismatch",
     });
 
-    const { adjudication } = result.audit;
+    const audit = adjudicationOf(result.audit);
 
-    expect(adjudication.summary.reject).toBeGreaterThanOrEqual(1);
-    expect(adjudication.summary.total).toBe(
-      adjudication.summary.accept +
-        adjudication.summary.reject +
-        adjudication.summary.defer
+    expect(audit.summary.reject).toBeGreaterThanOrEqual(1);
+    expect(audit.summary.total).toBe(
+      audit.summary.accept + audit.summary.reject + audit.summary.defer
     );
 
-    const fuzz = adjudication.decisions.find(
+    const fuzz = decisionEntries(audit).find(
       (entry) => entry.check === "fuzz-differential"
     );
+
+    if (!fuzz) {
+      throw new Error("expected a fuzz decision entry");
+    }
 
     expect(fuzz).toMatchObject({
       verdict: "reject",
@@ -269,9 +446,11 @@ describe("restore adjudication · fuzz differential", () => {
       adjudication: "full",
     });
 
-    expect(summary.audit.adjudication).not.toHaveProperty("decisions");
-    expect(full.audit.adjudication).toHaveProperty("decisions");
-    expect(full.audit.adjudication.hash).toBe(summary.audit.adjudication.hash);
+    expect(adjudicationOf(summary.audit)).not.toHaveProperty("decisions");
+    expect(adjudicationOf(full.audit)).toHaveProperty("decisions");
+    expect(adjudicationOf(full.audit).hash).toBe(
+      adjudicationOf(summary.audit).hash
+    );
   });
 });
 
@@ -284,16 +463,17 @@ describe("restore adjudication · accept and reduction merge", () => {
       });
 
     const result = await restoreProgram(code, { adjudication: "full" });
+    const adjudication = adjudicationOf(result.audit);
 
     expect(result.audit.status).toBe("verified");
-    expect(result.audit.adjudication.summary).toMatchObject({
+    expect(adjudication.summary).toMatchObject({
       total: 1,
       accept: 1,
       reject: 0,
       defer: 0,
     });
-    expect(result.audit.adjudication.decisions).toHaveLength(1);
-    expect(result.audit.adjudication.decisions[0]).toMatchObject({
+    expect(adjudication.decisions).toHaveLength(1);
+    expect(adjudication.decisions?.[0]).toMatchObject({
       verdict: "accept",
       check: "effect-none",
     });
@@ -302,6 +482,10 @@ describe("restore adjudication · accept and reduction merge", () => {
   it("merges decisions that verified reduction records into options.decisions", async () => {
     const code = "(function () { return 1; })();";
     reduceOverride.current = (source, reductionOptions) => {
+      if (!reductionOptions?.decisions) {
+        throw new Error("expected reduction decision log");
+      }
+
       recordDecision(
         reductionOptions.decisions,
         makeDecision({
@@ -325,9 +509,9 @@ describe("restore adjudication · accept and reduction merge", () => {
     });
 
     expect(result.audit.status).toBe("verified");
-    expect(result.audit.reduction).toMatchObject({ status: "unchanged" });
+    expect(reductionOf(result.audit)).toMatchObject({ status: "unchanged" });
 
-    const reduction = result.audit.adjudication.decisions.find(
+    const reduction = decisionEntries(adjudicationOf(result.audit)).find(
       (entry) => entry.pass === "verifiedReduction"
     );
 
@@ -360,11 +544,17 @@ describe("restore adjudication · accept and reduction merge", () => {
       });
 
     const result = await restoreProgram(code);
+    const adjudication = adjudicationOf(result.audit);
+    const rebuild = result.audit.rebuild;
 
-    expect(result.audit.adjudication.hash).not.toBe("sha256:stale");
-    expect(result.audit.adjudication.summary.total).toBe(1);
+    if (!rebuild) {
+      throw new Error("expected a rebuild audit");
+    }
+
+    expect(adjudication.hash).not.toBe("sha256:stale");
+    expect(adjudication.summary.total).toBe(1);
     // rebuild 自己的聚合只保留在嵌套审计里，不能覆盖顶层的最终结果。
-    expect(result.audit.rebuild.adjudication.hash).toBe("sha256:stale");
+    expect(rebuild.adjudication?.hash).toBe("sha256:stale");
   });
 
   it("keeps the adjudication hash stable across identical runs", async () => {
@@ -376,8 +566,10 @@ describe("restore adjudication · accept and reduction merge", () => {
 
     const first = await restoreProgram(code);
     const second = await restoreProgram(code);
+    const firstAdjudication = adjudicationOf(first.audit);
+    const secondAdjudication = adjudicationOf(second.audit);
 
-    expect(first.audit.adjudication.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(second.audit.adjudication.hash).toBe(first.audit.adjudication.hash);
+    expect(firstAdjudication.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(secondAdjudication.hash).toBe(firstAdjudication.hash);
   });
 });

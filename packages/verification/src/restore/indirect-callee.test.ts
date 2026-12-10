@@ -1,5 +1,7 @@
 import { parse } from "@babel/parser";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import {
   createIndirectFacts,
   resolveIndirectCallee,
@@ -11,28 +13,51 @@ import {
   INDIRECT_CALL_VARIANTS,
 } from "../reconstruction/generator.js";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = traverseModule;
+
+type CalleePath = NodePath<t.CallExpression["callee"]>;
+type MatchesCallee = (calleePath: CalleePath) => boolean;
+type MemberNode = t.MemberExpression | t.OptionalMemberExpression;
+type IndirectFactsOptions = NonNullable<
+  Parameters<typeof createIndirectFacts>[1]
+>;
+
+interface ProgramPathHolder {
+  programPath: NodePath<t.Program> | null;
+}
+
+interface CalleeFound {
+  calleePath: CalleePath | null;
+}
 
 /**
  * 解析脚本并返回 Program NodePath。所有用例都必须是 script：Phase 2 的
  * 语料约束同样适用于解析器单测。
  */
-function programPathOf(code) {
+function programPathOf(code: string) {
   const ast = parse(code, { sourceType: "script" });
-  let programPath = null;
+  const holder: ProgramPathHolder = { programPath: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.programPath = path;
     },
   });
+
+  const { programPath } = holder;
+
+  if (programPath === null) {
+    throw new Error("parse produced no Program path");
+  }
 
   return programPath;
 }
 
-function calleeKeyOf(memberNode) {
-  if (!memberNode?.computed) {
-    return memberNode?.property?.name ?? null;
+function calleeKeyOf(memberNode: MemberNode) {
+  if (!memberNode.computed) {
+    return memberNode.property.type === "Identifier"
+      ? memberNode.property.name
+      : null;
   }
 
   const { property } = memberNode;
@@ -41,11 +66,11 @@ function calleeKeyOf(memberNode) {
     return String(property.value);
   }
 
-  return property.name ?? null;
+  return property.type === "Identifier" ? property.name : null;
 }
 
-function findCallee(programPath, matches) {
-  let found = null;
+function findCallee(programPath: NodePath<t.Program>, matches: MatchesCallee) {
+  let found: CalleePath | null = null;
 
   programPath.traverse({
     CallExpression(path) {
@@ -64,17 +89,27 @@ function findCallee(programPath, matches) {
   return found;
 }
 
-const byName = (name) => (calleePath) => calleePath.isIdentifier({ name });
+const byName = (name: string) => (calleePath: CalleePath) =>
+  calleePath.isIdentifier({ name });
 
-const byKey = (key) => (calleePath) =>
+const byKey = (key: string) => (calleePath: CalleePath) =>
   calleePath.isMemberExpression() && calleeKeyOf(calleePath.node) === key;
 
-function resolveCode(code, matches, options) {
+function resolveCode(
+  code: string,
+  matches: MatchesCallee,
+  options?: IndirectFactsOptions
+) {
   const programPath = programPathOf(code);
   const facts = createIndirectFacts(programPath, options);
-  const calleePath = findCallee(programPath, matches);
+  const holder: CalleeFound = { calleePath: findCallee(programPath, matches) };
+  const { calleePath } = holder;
 
   expect(calleePath).toBeTruthy();
+
+  if (calleePath === null) {
+    throw new Error("expected a matching callee");
+  }
 
   return {
     programPath,
@@ -84,14 +119,36 @@ function resolveCode(code, matches, options) {
   };
 }
 
-function expectAccept(code, matches, options) {
-  return resolveCode(code, matches, options).result;
+function expectAccept(
+  code: string,
+  matches: MatchesCallee,
+  options?: IndirectFactsOptions
+) {
+  const { result } = resolveCode(code, matches, options);
+
+  expect(result.ok).toBe(true);
+
+  if (!result.ok) {
+    throw new Error("expected the callee to resolve");
+  }
+
+  return result;
 }
 
-function expectRefuse(code, matches, reason, expectedCode) {
-  const result = resolveCode(code, matches).result;
+function expectRefuse(
+  code: string,
+  matches: MatchesCallee,
+  reason: string,
+  expectedCode: string
+) {
+  const { result } = resolveCode(code, matches);
 
   expect(result.ok).toBe(false);
+
+  if (result.ok) {
+    throw new Error("expected the callee to be refused");
+  }
+
   expect(result.targetPath).toBeNull();
   expect(result.reason).toBe(reason);
   expect(result.evidence.code).toBe(expectedCode);
@@ -622,12 +679,25 @@ describe("indirect callee resolution: determinism and evidence purity", () => {
     const code = "const T = { a: x => x + 1 }; T.a(1);";
     const programPath = programPathOf(code);
     const facts = createIndirectFacts(programPath);
-    const firstCallee = findCallee(programPath, byKey("a"));
-    const first = resolveIndirectCallee(firstCallee, facts);
-    const second = resolveIndirectCallee(firstCallee, facts);
+    const holder: CalleeFound = {
+      calleePath: findCallee(programPath, byKey("a")),
+    };
+    const { calleePath } = holder;
+
+    if (calleePath === null) {
+      throw new Error("expected a matching callee");
+    }
+
+    const first = resolveIndirectCallee(calleePath, facts);
+    const second = resolveIndirectCallee(calleePath, facts);
 
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
+
+    if (!first.ok || !second.ok) {
+      throw new Error("expected both resolutions to succeed");
+    }
+
     expect(second.targetPath.node.start).toBe(first.targetPath.node.start);
     expect(second.evidence).toEqual(first.evidence);
   });
@@ -636,11 +706,24 @@ describe("indirect callee resolution: determinism and evidence purity", () => {
     const code = "const T = { a: x => x + 1 }; consume(T.a); T.a(1);";
     const programPath = programPathOf(code);
     const facts = createIndirectFacts(programPath);
-    const calleePath = findCallee(programPath, byKey("a"));
+    const holder: CalleeFound = {
+      calleePath: findCallee(programPath, byKey("a")),
+    };
+    const { calleePath } = holder;
+
+    if (calleePath === null) {
+      throw new Error("expected a matching callee");
+    }
+
     const first = resolveIndirectCallee(calleePath, facts);
     const second = resolveIndirectCallee(calleePath, facts);
 
     expect(first.ok).toBe(false);
+
+    if (first.ok || second.ok) {
+      throw new Error("expected both resolutions to be refused");
+    }
+
     expect(second.reason).toBe(first.reason);
     expect(second.evidence).toEqual(first.evidence);
   });
@@ -658,7 +741,7 @@ describe("indirect callee resolution: determinism and evidence purity", () => {
 });
 
 describe("indirect callee resolution: P2-C corpus regressions", () => {
-  function variantIndex(name) {
+  function variantIndex(name: string) {
     const index = INDIRECT_CALL_VARIANTS.findIndex(
       (variant) => variant.name === name
     );
@@ -668,22 +751,24 @@ describe("indirect callee resolution: P2-C corpus regressions", () => {
     return index;
   }
 
-  function hasLocalRootBinding(memberPath) {
-    let rootPath = memberPath.get("object");
+  function hasLocalRootBinding(calleePath: CalleePath) {
+    let rootPath: NodePath = calleePath;
 
-    while (rootPath?.isMemberExpression?.()) {
+    while (
+      rootPath.isMemberExpression() ||
+      rootPath.isOptionalMemberExpression()
+    ) {
       rootPath = rootPath.get("object");
     }
 
     return Boolean(
-      rootPath?.isIdentifier?.() &&
-      rootPath.scope.getBinding(rootPath.node.name)
+      rootPath.isIdentifier() && rootPath.scope.getBinding(rootPath.node.name)
     );
   }
 
   /** 与 P2-E `isIndirectCandidate` 相同的候选判定。 */
-  function isIndirectCandidate(calleePath) {
-    if (!calleePath?.node) {
+  function isIndirectCandidate(calleePath: CalleePath) {
+    if (!calleePath.node) {
       return false;
     }
 
@@ -694,25 +779,33 @@ describe("indirect callee resolution: P2-C corpus regressions", () => {
     if (calleePath.isIdentifier()) {
       const binding = calleePath.scope.getBinding(calleePath.node.name);
 
-      return Boolean(
-        binding?.path?.isVariableDeclarator?.() &&
-        binding.path.get("init")?.isIdentifier?.()
-      );
+      if (!binding || !binding.path.isVariableDeclarator()) {
+        return false;
+      }
+
+      return Boolean(binding.path.get("init").isIdentifier());
     }
 
     return false;
   }
 
-  function resolveVariant(name, { seed = 7 } = {}) {
+  function resolveVariant(name: string, { seed = 7 }: { seed?: number } = {}) {
     const testCase = generateIndirectCallCase({
       seed,
       index: variantIndex(name),
     });
     const programPath = programPathOf(testCase.obfuscated);
     const facts = createIndirectFacts(programPath);
-    const calleePath = findCallee(programPath, isIndirectCandidate);
+    const holder: CalleeFound = {
+      calleePath: findCallee(programPath, isIndirectCandidate),
+    };
+    const { calleePath } = holder;
 
     expect(calleePath, name).toBeTruthy();
+
+    if (calleePath === null) {
+      throw new Error(`expected an indirect candidate for ${name}`);
+    }
 
     return {
       testCase,

@@ -1,7 +1,10 @@
 import vm from "node:vm";
 
+import type { InputOptions, PluginObject } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { indirectCallPass } from "@cj/restore/transformer/inline/indirect-call-pass.js";
 import { describe, expect, it } from "vitest";
@@ -11,13 +14,55 @@ import {
   INDIRECT_CALL_VARIANTS,
 } from "../reconstruction/generator.js";
 
-const PARSER_OPTIONS = {
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
+ */
+function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin as PluginObject;
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
+function spanOf(entry: DecisionEntry) {
+  const { start, end } = entry;
+
+  if (start === null || end === null) {
+    throw new Error("expected a numeric decision span");
+  }
+
+  const span: readonly [number, number] = [start, end];
+
+  return span;
+}
+
+/** 读取夹具中的数值配置字段。 */
+function numericConfig(value: number | undefined) {
+  if (value === undefined) {
+    throw new Error("expected a numeric config value");
+  }
+
+  return value;
+}
+
+const PARSER_OPTIONS: InputOptions = {
   filename: "input.js",
   sourceType: "script",
 };
 
 /** 用 P2-C 语料生成一个指定变体的 case（generator 按 index 选变体）。 */
-function caseFor(name, seed = 7) {
+function caseFor(name: string, seed = 7) {
   const index = INDIRECT_CALL_VARIANTS.findIndex(
     (variant) => variant.name === name
   );
@@ -28,30 +73,35 @@ function caseFor(name, seed = 7) {
 }
 
 /** 只做 parse + generate 的基线，用于断言 refuse 分支“输出不变”。 */
-function baseline(code) {
+function baseline(code: string) {
   return transformSync(code, {
     ...PARSER_OPTIONS,
     plugins: [],
-  }).code;
+  })?.code;
+}
+
+interface RunPassOptions {
+  stats?: TransformStats;
+  sourceHash?: string;
 }
 
 function runPass(
-  code,
-  { stats = createStats(), sourceHash = "test-source" } = {}
+  code: string,
+  { stats = createStats(), sourceHash = "test-source" }: RunPassOptions = {}
 ) {
   const result = transformSync(code, {
     ...PARSER_OPTIONS,
-    plugins: [indirectCallPass({ stats, sourceHash })],
+    plugins: [asPluginItem(indirectCallPass({ stats, sourceHash }))],
   });
 
-  return { output: result.code, stats };
+  return { output: result?.code ?? "", stats };
 }
 
-function decisions(stats) {
+function decisions(stats: TransformStats) {
   return stats.decisions.entries;
 }
 
-function describeDecision(entry) {
+function describeDecision(entry: DecisionEntry) {
   return {
     anchorId: entry.anchorId,
     verdict: entry.verdict,
@@ -61,11 +111,11 @@ function describeDecision(entry) {
 }
 
 /** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code) {
-  const lines = [];
+function execute(code: string) {
+  const lines: string[] = [];
   const sandbox = {
     console: {
-      log(...args) {
+      log(...args: unknown[]) {
         lines.push(args.map(String).join(" "));
       },
     },
@@ -76,8 +126,11 @@ function execute(code) {
   return lines;
 }
 
+/** 递归遍历裁决值的 JSON 形状。 */
+type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
+
 /** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 resolver 的路径字段。 */
-function assertPureDecision(value, path = "decision") {
+function assertPureDecision(value: DecisionTreeValue, path = "decision") {
   if (Array.isArray(value)) {
     value.forEach((item, index) =>
       assertPureDecision(item, `${path}[${index}]`)
@@ -148,7 +201,7 @@ const REFUSE_VARIANTS = [
  * P2-A 的拒绝码已与 P2-C expected 对齐；决策忠实转发 resolver 的
  * `evidence.code`，不在这里改写。
  */
-const RESOLVER_CODE_OVERRIDES = {};
+const RESOLVER_CODE_OVERRIDES: Record<string, string> = {};
 
 describe("indirect call pass: accept", () => {
   it("exposes only Babel plugin fields (name / visitor)", () => {
@@ -185,11 +238,14 @@ describe("indirect call pass: accept", () => {
       });
 
       // anchor 使用调用点原始 span。
-      expect(entries[0].start).toBeGreaterThanOrEqual(0);
-      expect(entries[0].end).toBeGreaterThan(entries[0].start);
-      expect(
-        testCase.obfuscated.slice(entries[0].start, entries[0].end)
-      ).toMatch(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])*\(/);
+      const entry = firstOf(entries);
+      const [start, end] = spanOf(entry);
+
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      expect(testCase.obfuscated.slice(start, end)).toMatch(
+        /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])*\(/
+      );
     }
   );
 
@@ -198,19 +254,21 @@ describe("indirect call pass: accept", () => {
     const staticOutput = runPass(staticKey.obfuscated).output;
 
     expect(staticOutput).toContain(
-      `console.log(${staticKey.config.addend + 3})`
+      `console.log(${numericConfig(staticKey.config.addend) + 3})`
     );
 
     const array = caseFor("array-table-index");
     const arrayOutput = runPass(array.obfuscated).output;
 
-    expect(arrayOutput).toContain(`console.log(${array.config.addend + 3})`);
+    expect(arrayOutput).toContain(
+      `console.log(${numericConfig(array.config.addend) + 3})`
+    );
 
     const factory = caseFor("factory-table");
     const factoryOutput = runPass(factory.obfuscated).output;
 
     expect(factoryOutput).toContain(
-      `console.log(${factory.config.addend + 3})`
+      `console.log(${numericConfig(factory.config.addend) + 3})`
     );
 
     const callThrough = caseFor("pure-offset-call-through");
@@ -266,11 +324,14 @@ describe("indirect call pass: refuse", () => {
         reject: 1,
       });
 
-      expect(entries[0].start).toBeGreaterThanOrEqual(0);
-      expect(entries[0].end).toBeGreaterThan(entries[0].start);
-      expect(
-        testCase.obfuscated.slice(entries[0].start, entries[0].end)
-      ).toMatch(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])*\(/);
+      const entry = firstOf(entries);
+      const [start, end] = spanOf(entry);
+
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      expect(testCase.obfuscated.slice(start, end)).toMatch(
+        /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])*\(/
+      );
     }
   );
 
@@ -357,10 +418,11 @@ describe("indirect call pass: deterministic, pure decisions", () => {
   it("uses original call spans for anchors after a replacement", () => {
     const testCase = caseFor("object-pool-static-key");
     const { stats } = runPass(testCase.obfuscated);
-    const [entry] = decisions(stats);
+    const entry = firstOf(decisions(stats));
+    const [start, end] = spanOf(entry);
 
-    expect(
-      testCase.obfuscated.slice(entry.start, entry.end).trimStart()
-    ).toMatch(/^T\[k\]\(3\)$/);
+    expect(testCase.obfuscated.slice(start, end).trimStart()).toMatch(
+      /^T\[k\]\(3\)$/
+    );
   });
 });

@@ -1,27 +1,48 @@
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import type { ParserOptions } from "@babel/parser";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { runPureStatements } from "@cj/restore/transformer/statement/pure-statements.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
-
-const PARSER_OPTIONS = {
+const PARSER_OPTIONS: ParserOptions = {
   sourceType: "unambiguous",
   allowReturnOutsideFunction: true,
 };
 
+interface ProgramPathHolder {
+  path: NodePath<t.Program> | null;
+}
+
+/** 故意把字符串字面量的 value 放宽，以便测试改写防御分支。 */
+type MutableStringLiteral = Omit<t.StringLiteral, "value"> & {
+  value: unknown;
+};
+
 /** 在 Program 路径上运行 pass；`mutate` 用于构造源码无法触发的防御分支。 */
-function run(code, mutate) {
+function run(
+  code: string,
+  mutate?: (programPath: NodePath<t.Program>) => void
+) {
   const ast = parse(code, PARSER_OPTIONS);
-  let programPath = null;
+  const holder: ProgramPathHolder = { path: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.path = path;
       path.stop();
     },
   });
+
+  const programPath = holder.path;
+
+  if (!programPath) {
+    throw new Error("expected a Program path");
+  }
 
   if (mutate) {
     mutate(programPath);
@@ -33,8 +54,21 @@ function run(code, mutate) {
   return stats;
 }
 
-function entriesWithVerdict(stats, verdict) {
+function entriesWithVerdict(stats: TransformStats, verdict: string) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
+}
+
+/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
+function spanOf(entry: DecisionEntry) {
+  const { start, end } = entry;
+
+  if (start === null || end === null) {
+    throw new Error("expected a numeric decision span");
+  }
+
+  const span: readonly [number, number] = [start, end];
+
+  return span;
 }
 
 describe("runPureStatements adjudication: accept", () => {
@@ -42,6 +76,10 @@ describe("runPureStatements adjudication: accept", () => {
     const code = "function f() { 0; return 1; }";
     const stats = run(code);
     const [entry] = stats.decisions.entries;
+
+    if (!entry) {
+      throw new Error("expected an accept entry");
+    }
 
     expect(stats.pureStatementRemoval).toBe(1);
     expect(entry).toMatchObject({
@@ -53,7 +91,9 @@ describe("runPureStatements adjudication: accept", () => {
       check: "effect-none",
       code: null,
     });
-    expect(code.slice(entry.start, entry.end)).toBe("0;");
+    const [start, end] = spanOf(entry);
+
+    expect(code.slice(start, end)).toBe("0;");
     expect(stats.decisions.counts).toEqual({
       accept: 1,
       reject: 0,
@@ -107,8 +147,25 @@ describe("runPureStatements adjudication: reject", () => {
     // 语句是字符串；这里改写节点值，以覆盖这个防御性分支。
     const code = 'function f() { 0; "keep"; }';
     const stats = run(code, (programPath) => {
-      const body = programPath.node.body[0].body.body;
-      body[1].expression.value = {};
+      const statement = programPath.node.body[0];
+
+      if (!statement || statement.type !== "FunctionDeclaration") {
+        throw new Error("expected a function declaration");
+      }
+
+      const keep = statement.body.body[1];
+
+      if (
+        !keep ||
+        keep.type !== "ExpressionStatement" ||
+        keep.expression.type !== "StringLiteral"
+      ) {
+        throw new Error("expected a string literal statement");
+      }
+
+      // SAFETY: the test intentionally corrupts the literal value to exercise
+      // the defensive directive-prologue branch.
+      (keep.expression as MutableStringLiteral).value = {};
     });
     const rejects = entriesWithVerdict(stats, "reject");
 
@@ -117,7 +174,13 @@ describe("runPureStatements adjudication: reject", () => {
       "directive-prologue"
     );
     expect(rejects).toHaveLength(1);
-    expect(rejects[0]).toMatchObject({
+    const reject = rejects[0];
+
+    if (!reject) {
+      throw new Error("expected a reject entry");
+    }
+
+    expect(reject).toMatchObject({
       pass: "pureStatements",
       kind: "remove-statement",
       nodeType: "ExpressionStatement",
@@ -126,7 +189,9 @@ describe("runPureStatements adjudication: reject", () => {
       check: "directive-prologue",
       code: "directive-prologue",
     });
-    expect(code.slice(rejects[0].start, rejects[0].end)).toBe("0;");
+    const [rejectStart, rejectEnd] = spanOf(reject);
+
+    expect(code.slice(rejectStart, rejectEnd)).toBe("0;");
     expect(stats.decisions.counts.accept).toBe(0);
   });
 });

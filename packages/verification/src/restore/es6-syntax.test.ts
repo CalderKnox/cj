@@ -1,9 +1,17 @@
-import generateModule from "@babel/generator";
+import type { PluginObject } from "@babel/core";
+import babelGenerate from "@babel/generator";
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import { buildPlugins } from "@cj/restore/deobfuscate.js";
+import type {
+  DecisionAudit,
+  DecisionEntry,
+} from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
@@ -22,21 +30,87 @@ import es6SyntaxCaseModule, {
   generateEs6SyntaxCase,
 } from "../reconstruction/cases/es6.js";
 
-const generate = generateModule.default ?? generateModule;
-const traverse = traverseModule.default ?? traverseModule;
-
 const PASS = "es6Syntax";
 
-function parseProgram(code) {
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
+ */
+function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin as PluginObject;
+}
+
+function nthOf<T>(items: readonly T[], index: number) {
+  const value = items[index];
+
+  if (value === undefined) {
+    throw new Error(`expected item at index ${index}`);
+  }
+
+  return value;
+}
+
+/** 读取 `rebuildBundle` 结果中的顶层裁决审计。 */
+function adjudicationOf(audit: ReturnType<typeof rebuildBundle>["audit"]) {
+  const { adjudication } = audit;
+
+  if (!adjudication) {
+    throw new Error("expected rebuild adjudication");
+  }
+
+  return adjudication;
+}
+
+/** 序列化裁决条目中本文件读取的字段。 */
+interface DecisionLike {
+  pass: string;
+  kind: string;
+  verdict: string;
+  check: string;
+}
+
+function isDecisionLike(
+  value: JsonSerializable
+): value is JsonObject & DecisionLike {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  return (
+    typeof Reflect.get(value, "pass") === "string" &&
+    typeof Reflect.get(value, "kind") === "string" &&
+    typeof Reflect.get(value, "verdict") === "string" &&
+    typeof Reflect.get(value, "check") === "string"
+  );
+}
+
+/** `DecisionAudit.decisions` 是序列化后的裁决条目；夹具逐字段保留。 */
+function decisionEntries(audit: DecisionAudit) {
+  return (audit.decisions ?? []).filter(isDecisionLike);
+}
+
+interface ProgramPathHolder {
+  path: NodePath<t.Program> | null;
+}
+
+function parseProgram(code: string) {
   const ast = parse(code, { sourceType: "script" });
-  let programPath = null;
+  const holder: ProgramPathHolder = { path: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.path = path;
       path.stop();
     },
   });
+
+  const programPath = holder.path;
+
+  if (!programPath) {
+    throw new Error("expected a Program path");
+  }
 
   programPath.scope.crawl();
 
@@ -44,11 +118,11 @@ function parseProgram(code) {
 }
 
 /** 不做任何变换时的基线输出，用于判断 pass 是否修改了 AST。 */
-function render(code) {
-  return generate(parseProgram(code).ast).code;
+function render(code: string) {
+  return babelGenerate(parseProgram(code).ast).code;
 }
 
-function transform(code) {
+function transform(code: string) {
   const { ast, programPath } = parseProgram(code);
   const stats = createStats();
 
@@ -56,13 +130,23 @@ function transform(code) {
 
   return {
     ast,
-    code: generate(ast).code,
+    code: babelGenerate(ast).code,
     entries: stats.decisions.entries,
     stats,
   };
 }
 
-function decisions(entries, { kind, verdict, check, code } = {}) {
+interface DecisionFilter {
+  kind?: string;
+  verdict?: string;
+  check?: string;
+  code?: string | null;
+}
+
+function decisions(
+  entries: readonly DecisionEntry[],
+  { kind, verdict, check, code }: DecisionFilter = {}
+) {
   return entries.filter(
     (entry) =>
       (kind === undefined || entry.kind === kind) &&
@@ -72,12 +156,12 @@ function decisions(entries, { kind, verdict, check, code } = {}) {
   );
 }
 
-function findNode(code, type) {
+function findNode<T extends t.Node["type"]>(code: string, type: T) {
   const { ast } = parseProgram(code);
-  let found = null;
+  let found: t.Node | null = null;
 
   traverse(ast, {
-    enter(path) {
+    enter(path: NodePath<t.Node>) {
       if (!found && path.node.type === type) {
         found = path.node;
         path.stop();
@@ -85,10 +169,11 @@ function findNode(code, type) {
     },
   });
 
-  return found;
+  // SAFETY: the runtime `type` filter above selects the requested node kind.
+  return found as Extract<t.Node, { type: T }> | null;
 }
 
-function hasShorthandProperty(code) {
+function hasShorthandProperty(code: string) {
   const object = findNode(code, "ObjectExpression");
 
   return Boolean(
@@ -99,11 +184,20 @@ function hasShorthandProperty(code) {
   );
 }
 
-function topLevelBindingNames(code) {
+function topLevelBindingNames(code: string) {
   return Object.keys(parseProgram(code).programPath.scope.bindings).sort();
 }
 
-const ACCEPT_CASES = [
+interface AcceptCase {
+  name: string;
+  input: string;
+  kind: string;
+  check: string;
+  code: string | null;
+  expect: (code: string, entries: readonly DecisionEntry[]) => void;
+}
+
+const ACCEPT_CASES: readonly AcceptCase[] = [
   {
     name: "var → const",
     input: "(function () { var x = 1; return x + 2; })();",
@@ -158,11 +252,16 @@ const ACCEPT_CASES = [
     code: "array",
     expect(code) {
       const pattern = findNode(code, "ArrayPattern");
-      expect(pattern).not.toBeNull();
-      expect(pattern.elements.map((element) => element.name)).toEqual([
-        "a",
-        "b",
-      ]);
+
+      if (!pattern) {
+        throw new Error("expected an array pattern");
+      }
+
+      expect(
+        pattern.elements.map((element) =>
+          element && "name" in element ? element.name : null
+        )
+      ).toEqual(["a", "b"]);
     },
   },
   {
@@ -174,11 +273,19 @@ const ACCEPT_CASES = [
     code: "object",
     expect(code) {
       const pattern = findNode(code, "ObjectPattern");
-      expect(pattern).not.toBeNull();
-      expect(pattern.properties.map((property) => property.key.name)).toEqual([
-        "x",
-        "y",
-      ]);
+
+      if (!pattern) {
+        throw new Error("expected an object pattern");
+      }
+
+      expect(
+        pattern.properties.map((property) =>
+          property.type === "ObjectProperty" &&
+          property.key.type === "Identifier"
+            ? property.key.name
+            : null
+        )
+      ).toEqual(["x", "y"]);
     },
   },
   {
@@ -459,11 +566,11 @@ describe("es6Syntax · decision contract", () => {
         configFile: false,
         babelrc: false,
         parserOpts: { sourceType: "script" },
-        plugins: [es6SyntaxPass({ stats })],
+        plugins: [asPluginItem(es6SyntaxPass({ stats }))],
       }
     );
 
-    expect(result.code).toContain("const x = 1");
+    expect(result?.code).toContain("const x = 1");
     expect(
       decisions(stats.decisions.entries, {
         kind: "modernize-binding",
@@ -481,12 +588,14 @@ describe("es6Syntax · decision contract", () => {
       babelrc: false,
       parserOpts: { sourceType: "script" },
       plugins: [
-        ...buildPlugins({ maxPasses: 10 }),
-        templateLiteralPrePass({ stats }),
+        ...buildPlugins({ maxPasses: 10 }).map((plugin) =>
+          asPluginItem(plugin)
+        ),
+        asPluginItem(templateLiteralPrePass({ stats })),
       ],
     });
 
-    expect(result.code).toContain("`ab`");
+    expect(result?.code).toContain("`ab`");
     expect(
       decisions(stats.decisions.entries, {
         kind: "template-literal",
@@ -499,16 +608,19 @@ describe("es6Syntax · decision contract", () => {
 
   it("is deterministic across repeated runs", () => {
     const runs = Array.from({ length: 3 }, () => transform(COMPOSITE));
+    const first = nthOf(runs, 0);
+    const second = nthOf(runs, 1);
+    const third = nthOf(runs, 2);
 
-    expect(runs[1].entries).toEqual(runs[0].entries);
-    expect(runs[2].entries).toEqual(runs[0].entries);
-    expect(runs[1].code).toBe(runs[0].code);
-    expect(runs[2].code).toBe(runs[0].code);
-    expect(runs[0].entries.map((entry) => entry.anchorId)).toEqual(
-      runs[0].entries.map((entry) => entry.anchorId)
+    expect(second.entries).toEqual(first.entries);
+    expect(third.entries).toEqual(first.entries);
+    expect(second.code).toBe(first.code);
+    expect(third.code).toBe(first.code);
+    expect(first.entries.map((entry) => entry.anchorId)).toEqual(
+      first.entries.map((entry) => entry.anchorId)
     );
-    expect(new Set(runs[0].entries.map((entry) => entry.anchorId)).size).toBe(
-      runs[0].entries.length
+    expect(new Set(first.entries.map((entry) => entry.anchorId)).size).toBe(
+      first.entries.length
     );
   });
 
@@ -638,7 +750,9 @@ describe("es6Syntax · production pipeline", () => {
       adjudication: "full",
       transforms: { es6Syntax: true },
     });
-    const pipelineAccepts = (result.audit.adjudication.decisions ?? []).filter(
+    const pipelineAccepts = decisionEntries(
+      adjudicationOf(result.audit)
+    ).filter(
       (entry) =>
         entry.pass === "es6Syntax" &&
         entry.kind === "template-literal" &&
@@ -650,8 +764,12 @@ describe("es6Syntax · production pipeline", () => {
     expect(result.audit.status).toBe("verified");
 
     const template = findNode(result.code, "TemplateLiteral");
-    expect(template).not.toBeNull();
-    expect(template.quasis[0].value.cooked).toBe("ab");
+
+    if (!template) {
+      throw new Error("expected a template literal");
+    }
+
+    expect(template.quasis[0]?.value.cooked).toBe("ab");
     expectSameBehavior(input, result.code, "production template pipeline");
   });
 
@@ -663,8 +781,11 @@ describe("es6Syntax · production pipeline", () => {
     });
     const template = findNode(result.code, "TemplateLiteral");
 
-    expect(template).not.toBeNull();
-    expect(template.quasis[0].value.cooked).toBe("cd");
+    if (!template) {
+      throw new Error("expected a template literal");
+    }
+
+    expect(template.quasis[0]?.value.cooked).toBe("cd");
     expect(result.audit.status).toBe("verified");
     expectSameBehavior(input, result.code, "existing template preservation");
   });
@@ -690,9 +811,10 @@ describe("es6Syntax · shorthand pre-pass", () => {
       configFile: false,
       babelrc: false,
       parserOpts: { sourceType: "script" },
-      plugins: [shorthandPrePass({ stats })],
+      plugins: [asPluginItem(shorthandPrePass({ stats }))],
     });
     const entries = stats.decisions.entries;
+    const output = result?.code ?? "";
 
     expect(
       entries.some(
@@ -715,16 +837,16 @@ describe("es6Syntax · shorthand pre-pass", () => {
     }
 
     // 输出只发生简写恢复，其它 ES6+ 目标保持原样。
-    expect(hasShorthandProperty(result.code)).toBe(true);
-    expect(result.code).toContain("var x = 1");
-    expect(result.code).toContain("function (a)");
-    expect(result.code).toContain('"a" + "b"');
-    expect(result.code).toContain("arr[0]");
-    expect(result.code).toContain("arr[1]");
-    expect(result.code).toContain("n || 5");
-    expect(result.code).not.toContain("=>");
-    expect(result.code).not.toContain("?.");
-    expect(result.code).not.toContain("??");
+    expect(hasShorthandProperty(output)).toBe(true);
+    expect(output).toContain("var x = 1");
+    expect(output).toContain("function (a)");
+    expect(output).toContain('"a" + "b"');
+    expect(output).toContain("arr[0]");
+    expect(output).toContain("arr[1]");
+    expect(output).toContain("n || 5");
+    expect(output).not.toContain("=>");
+    expect(output).not.toContain("?.");
+    expect(output).not.toContain("??");
   });
 
   it("combines with the async-await production pipeline", async () => {
@@ -735,7 +857,7 @@ describe("es6Syntax · shorthand pre-pass", () => {
       configFile: false,
       babelrc: false,
       parserOpts: { sourceType: "script" },
-      plugins: [shorthandPrePass({ stats })],
+      plugins: [asPluginItem(shorthandPrePass({ stats }))],
     });
     const shorthandAccepts = stats.decisions.entries.filter(
       (entry) =>
@@ -746,8 +868,8 @@ describe("es6Syntax · shorthand pre-pass", () => {
 
     expect(shorthandAccepts.length).toBeGreaterThan(0);
 
-    const rebuilt = rebuildBundle(pre.code, { adjudication: "full" });
-    const asyncAccepts = (rebuilt.audit.adjudication.decisions ?? []).filter(
+    const rebuilt = rebuildBundle(pre?.code ?? "", { adjudication: "full" });
+    const asyncAccepts = decisionEntries(adjudicationOf(rebuilt.audit)).filter(
       (entry) => entry.pass === "asyncAwait" && entry.verdict === "accept"
     );
 

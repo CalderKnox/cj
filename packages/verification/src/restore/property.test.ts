@@ -27,17 +27,28 @@ const INTEGER_LEAVES = ["0", "1", "2", "3", "5", "8", "-1", "-3"];
 
 const ARITHMETIC_OPS = ["+", "-", "*"];
 
-function buildExpression(entries) {
-  let expression = entries[0].term;
+interface GeneratorEntry {
+  op: string;
+  term: string;
+}
 
-  for (let index = 1; index < entries.length; index++) {
-    expression = `(${expression} ${entries[index].op} ${entries[index].term})`;
+function buildExpression(entries: readonly GeneratorEntry[]) {
+  const [first, ...rest] = entries;
+
+  if (!first) {
+    throw new Error("expression needs at least one term");
+  }
+
+  let expression = first.term;
+
+  for (const entry of rest) {
+    expression = `(${expression} ${entry.op} ${entry.term})`;
   }
 
   return expression;
 }
 
-function expressionGenerator(leaves) {
+function expressionGenerator(leaves: readonly string[]) {
   return fc
     .array(
       fc.record({
@@ -62,17 +73,19 @@ const deterministicScript = deterministicExpression.map(
 
 const smallScript = fc.oneof(randomTimeScript, deterministicScript);
 
-const DEAD_CODE_PATTERNS = [
-  (position, value) => `var u${position} = ${value};`,
-  (_position, value) => `${value} + ${value + 1};`,
-  (position) => `"pure-${position}";`,
-  (_position, value) => `if (false) { a = a + ${value}; }`,
-  (_position, value) => `if (true) { a = a + ${value}; }`,
-  (_position, value) =>
+type DeadCodePattern = (position: number, value: number) => string;
+
+const DEAD_CODE_PATTERNS: readonly DeadCodePattern[] = [
+  (position: number, value: number) => `var u${position} = ${value};`,
+  (_position: number, value: number) => `${value} + ${value + 1};`,
+  (position: number) => `"pure-${position}";`,
+  (_position: number, value: number) => `if (false) { a = a + ${value}; }`,
+  (_position: number, value: number) => `if (true) { a = a + ${value}; }`,
+  (_position: number, value: number) =>
     `if (${value}) { b = b + ${value}; } else { b = b - ${value}; }`,
-  (_position, value) =>
+  (_position: number, value: number) =>
     `if (0) { b = b + ${value}; } else { a = a + ${value}; }`,
-  (position) => `if (false) { throw new Error("dead-${position}"); }`,
+  (position: number) => `if (false) { throw new Error("dead-${position}"); }`,
 ];
 
 const deadCodeStatement = fc.record({
@@ -80,11 +93,22 @@ const deadCodeStatement = fc.record({
   value: fc.integer({ min: 1, max: 99 }),
 });
 
-function renderDeadCode(sequence) {
+interface DeadCodeStatement {
+  pattern: number;
+  value: number;
+}
+
+function renderDeadCode(sequence: readonly DeadCodeStatement[]) {
   const body = sequence
-    .map(({ pattern, value }, position) =>
-      DEAD_CODE_PATTERNS[pattern](position, value)
-    )
+    .map(({ pattern, value }, position) => {
+      const render = DEAD_CODE_PATTERNS[pattern];
+
+      if (!render) {
+        throw new Error(`invalid dead-code pattern: ${pattern}`);
+      }
+
+      return render(position, value);
+    })
     .join("\n  ");
 
   return `(function () {
@@ -202,11 +226,11 @@ describe("property: restore pipeline invariants over generated programs", () => 
   });
 });
 
-function runLogging(code) {
-  const logs = [];
+function runLogging(code: string) {
+  const logs: string[] = [];
   vm.runInNewContext(
     code,
-    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    { console: { log: (...args: unknown[]) => logs.push(args.join(" ")) } },
     { timeout: 1000 }
   );
 
@@ -240,12 +264,17 @@ describe("clean sandbox property invariants", () => {
         });
 
         if (result.audit.status === "verified") {
+          // SAFETY: the verified branch always returns a success-variant audit,
+          // which carries the required `prepare` evidence.
+          const audit = result.audit as Extract<
+            (typeof result)["audit"],
+            { prepare: object }
+          >;
+
           expect(runLogging(result.code)).toEqual(runLogging(code));
-          expect(result.audit.equivalence.status).toBe("equivalent");
-          expect(["verified", "skipped"]).toContain(
-            result.audit.prepare.status
-          );
-          expect(result.audit.clean.lint.status).toBe("pass");
+          expect(audit.equivalence.status).toBe("equivalent");
+          expect(["verified", "skipped"]).toContain(audit.prepare.status);
+          expect(audit.clean.lint?.status).toBe("pass");
         } else {
           expect(result.audit.status).toBe("reverted");
           expect(result.code).toBe(code);

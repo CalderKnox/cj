@@ -1,10 +1,13 @@
 import vm from "node:vm";
 
+import type { InputOptions, PluginObject } from "@babel/core";
 import { parse } from "@babel/parser";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { buildContract, checkContract } from "@cj/restore/model/contract.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import {
   MAX_WEBPACK_MODULES,
   WEBPACK_INTERNAL_PREFIX,
@@ -17,12 +20,34 @@ import {
   WEBPACK_VARIANTS,
 } from "../reconstruction/cases/webpack.js";
 
+type SourceType = "script" | "module" | "commonjs" | "unambiguous";
+
+type DecisionValue =
+  | DecisionEntry
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly DecisionValue[]
+  | { readonly [key: string]: DecisionValue };
+
 const PARSER_OPTIONS = {
   filename: "input.js",
   sourceType: "script",
-};
+} satisfies InputOptions;
 
-function caseFor(name, seed = 7) {
+function transformCode(code: string, options: InputOptions) {
+  const result = transformSync(code, options);
+
+  if (result === null || typeof result.code !== "string") {
+    throw new Error("babel transform produced no code");
+  }
+
+  return result.code;
+}
+
+function caseFor(name: string, seed = 7) {
   const index = WEBPACK_VARIANTS.findIndex((variant) => variant.name === name);
 
   expect(index).toBeGreaterThanOrEqual(0);
@@ -31,33 +56,49 @@ function caseFor(name, seed = 7) {
 }
 
 /** 只做 parse + generate 的基线，用于断言 refuse 分支“输出不变”。 */
-function baseline(code, sourceType = "script") {
-  return transformSync(code, {
+function baseline(code: string, sourceType: SourceType = "script") {
+  return transformCode(code, {
     ...PARSER_OPTIONS,
     sourceType,
     plugins: [],
-  }).code;
+  });
 }
 
-function runPass(code, { sourceType = "script", stats = createStats() } = {}) {
-  const result = transformSync(code, {
+function runPass(
+  code: string,
+  {
+    sourceType = "script",
+    stats = createStats(),
+  }: { sourceType?: SourceType; stats?: TransformStats } = {}
+) {
+  const output = transformCode(code, {
     ...PARSER_OPTIONS,
     sourceType,
-    plugins: [webpackPass({ stats, sourceHash: "test-source" })],
+    plugins: [() => webpackPass({ stats, sourceHash: "test-source" })],
   });
 
-  return { output: result.code, stats };
+  return { output, stats };
 }
 
-function decisions(stats) {
+function decisions(stats: TransformStats) {
   return stats.decisions.entries;
 }
 
-function execute(code) {
-  const lines = [];
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one decision");
+  }
+
+  return first;
+}
+
+function execute(code: string) {
+  const lines: string[] = [];
   const sandbox = {
     console: {
-      log(...args) {
+      log(...args: unknown[]) {
         lines.push(args.map(String).join(" "));
       },
     },
@@ -68,12 +109,27 @@ function execute(code) {
   return lines;
 }
 
-function parseScript(code, sourceType = "script") {
+function parseScript(code: string, sourceType: SourceType = "script") {
   return parse(code, { sourceType });
 }
 
+function sourceTypeOf(value: string) {
+  // SAFETY: generated webpack cases only emit valid Babel sourceType values.
+  return value as SourceType;
+}
+
+function programExit(visitor: PluginObject["visitor"]) {
+  const program = visitor?.Program;
+
+  if (program === undefined || typeof program === "function") {
+    return null;
+  }
+
+  return "exit" in program ? program.exit : null;
+}
+
 /** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 statements 数组。 */
-function assertPureDecision(value, path = "decision") {
+function assertPureDecision(value: DecisionValue, path = "decision") {
   if (Array.isArray(value)) {
     value.forEach((item, index) =>
       assertPureDecision(item, `${path}[${index}]`)
@@ -104,13 +160,13 @@ describe("webpack unpack pass: accept", () => {
 
     expect(Object.keys(plugin).sort()).toEqual(["name", "visitor"]);
     expect(plugin.name).toBe("unpack-webpack-bundles");
-    expect(plugin.visitor.Program.exit).toBeTypeOf("function");
+    expect(programExit(plugin.visitor)).toBeTypeOf("function");
   });
 
   it("unpacks a webpack 4 IIFE and preserves observable behavior", () => {
     const testCase = caseFor("webpack4-static-graph");
     const { output, stats } = runPass(testCase.obfuscated, {
-      sourceType: testCase.config.sourceType,
+      sourceType: sourceTypeOf(testCase.config.sourceType),
     });
     const entries = decisions(stats);
 
@@ -123,7 +179,7 @@ describe("webpack unpack pass: accept", () => {
     expect(execute(output)).toEqual(["hello"]);
 
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
+    expect(firstOf(entries)).toMatchObject({
       pass: "webpack",
       kind: "unpack-bundle",
       nodeType: "ExpressionStatement",
@@ -131,7 +187,7 @@ describe("webpack unpack pass: accept", () => {
       check: "static-factory-graph",
       code: "unpacked",
     });
-    expect(entries[0].evidence).toMatchObject({
+    expect(firstOf(entries).evidence).toMatchObject({
       modules: 2,
       edges: 1,
       roots: 1,
@@ -142,13 +198,13 @@ describe("webpack unpack pass: accept", () => {
       accept: 1,
       reject: 0,
     });
-    assertPureDecision(entries[0]);
+    assertPureDecision(firstOf(entries));
   });
 
   it("unpacks the webpack 5 arrow module map", () => {
     const testCase = caseFor("webpack5-static-graph");
     const { output, stats } = runPass(testCase.obfuscated, {
-      sourceType: testCase.config.sourceType,
+      sourceType: sourceTypeOf(testCase.config.sourceType),
     });
     const [entry] = decisions(stats);
 
@@ -183,8 +239,8 @@ describe("webpack unpack pass: accept", () => {
     const second = runPass(testCase.obfuscated);
 
     expect(second.output).toBe(first.output);
-    expect(decisions(second.stats)[0].anchorId).toBe(
-      decisions(first.stats)[0].anchorId
+    expect(firstOf(decisions(second.stats)).anchorId).toBe(
+      firstOf(decisions(first.stats)).anchorId
     );
   });
 
@@ -215,7 +271,7 @@ describe("webpack unpack pass: accept", () => {
 });`;
     const { output, stats } = runPass(source);
 
-    expect(decisions(stats)[0]).toMatchObject({ verdict: "accept" });
+    expect(firstOf(decisions(stats))).toMatchObject({ verdict: "accept" });
     expect(execute(output)).toEqual(execute(source));
     expect(execute(output)).toEqual(["init2", "init1", "root 42"]);
   });
@@ -255,6 +311,12 @@ describe("webpack unpack pass: accept", () => {
       internalBindings: plan,
     }).internalBindingFacts;
 
+    expect(facts).toBeDefined();
+
+    if (facts === undefined) {
+      throw new Error("expected internal binding facts");
+    }
+
     for (const name of added) {
       expect(facts.kinds[name]).toEqual(["let"]);
       expect(facts.safety[name]).toEqual({
@@ -275,7 +337,7 @@ describe("webpack unpack pass: refuse", () => {
         (entry) => entry.name === variant.name
       );
       const testCase = generateWebpackCase({ seed: 7, index });
-      const sourceType = testCase.config.sourceType;
+      const sourceType = sourceTypeOf(testCase.config.sourceType);
       const { output, stats } = runPass(testCase.obfuscated, {
         sourceType,
       });
@@ -283,7 +345,7 @@ describe("webpack unpack pass: refuse", () => {
 
       expect(output).toBe(baseline(testCase.obfuscated, sourceType));
       expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({
+      expect(firstOf(entries)).toMatchObject({
         pass: "webpack",
         kind: "unpack-bundle",
         verdict: "reject",
@@ -295,7 +357,7 @@ describe("webpack unpack pass: refuse", () => {
         accept: 0,
         reject: 1,
       });
-      assertPureDecision(entries[0]);
+      assertPureDecision(firstOf(entries));
     });
   }
 
@@ -311,12 +373,12 @@ describe("webpack unpack pass: refuse", () => {
     );
 
     expect(runPass(thisSource).output).toBe(baseline(thisSource));
-    expect(decisions(runPass(thisSource).stats)[0]).toMatchObject({
+    expect(firstOf(decisions(runPass(thisSource).stats))).toMatchObject({
       verdict: "reject",
       check: "supported-factory",
       code: "factory-unsafe-node",
     });
-    expect(decisions(runPass(argsSource).stats)[0]).toMatchObject({
+    expect(firstOf(decisions(runPass(argsSource).stats))).toMatchObject({
       verdict: "reject",
       check: "supported-factory",
       code: "factory-arguments",
@@ -332,7 +394,7 @@ describe("webpack unpack pass: refuse", () => {
     const { output, stats } = runPass(source);
 
     expect(output).toBe(baseline(source));
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "no-async-chunk",
       code: "dynamic-import",
@@ -347,7 +409,7 @@ describe("webpack unpack pass: refuse", () => {
     );
     const { stats } = runPass(source);
 
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "static-require",
       code: "require-context",
@@ -362,7 +424,7 @@ describe("webpack unpack pass: refuse", () => {
     );
     const { stats } = runPass(source);
 
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "static-require",
       code: "require-deferred",
@@ -377,7 +439,7 @@ describe("webpack unpack pass: refuse", () => {
     );
     const { stats } = runPass(source);
 
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "static-require",
       code: "require-alias",
@@ -406,7 +468,7 @@ describe("webpack unpack pass: refuse", () => {
     const { output, stats } = runPass(source);
 
     expect(output).toBe(baseline(source));
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "static-require",
       code: "require-not-leading",
@@ -434,7 +496,7 @@ describe("webpack unpack pass: refuse", () => {
     const { output, stats } = runPass(source);
 
     expect(output).toBe(baseline(source));
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "acyclic-graph",
       code: "circular-dependency",
@@ -446,12 +508,12 @@ describe("webpack unpack pass: refuse", () => {
     const { stats } = runPass(testCase.obfuscated);
 
     expect(MAX_WEBPACK_MODULES).toBeGreaterThan(0);
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "within-budget",
       code: "factory-budget",
     });
-    expect(decisions(stats)[0].evidence).toMatchObject({
+    expect(firstOf(decisions(stats)).evidence).toMatchObject({
       maxFactories: MAX_WEBPACK_MODULES,
     });
   });
@@ -471,7 +533,7 @@ describe("webpack unpack pass: no candidate / fail-closed", () => {
     const { output, stats } = runPass(source);
 
     expect(output).toBe(baseline(source));
-    expect(decisions(stats)[0]).toMatchObject({
+    expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "self-contained-wrapper",
       code: "wrapper-not-iife",

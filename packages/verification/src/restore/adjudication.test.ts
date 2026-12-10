@@ -1,16 +1,55 @@
+import type { JsonObject } from "@cj/engine/hash.js";
+import type {
+  FuzzCounterexample,
+  RuntimeFuzzResult,
+} from "@cj/restore/model/adjudication.js";
 import { describe, expect, it, vi } from "vitest";
 
-const fuzzResult = vi.hoisted(() => ({ current: null }));
+type FuzzResult = Awaited<
+  ReturnType<typeof import("@cj/restore/runtime-fuzz.js").runFuzzing>
+>;
+
+/** 测试夹具额外携带的差分统计（生产类型只声明 adjudication 读取的字段）。 */
+interface FuzzFixture extends RuntimeFuzzResult {
+  readonly status?: string;
+  readonly differential?: {
+    readonly planned?: number;
+    readonly executed?: number;
+    readonly skipped?: number;
+    readonly empty?: number;
+    readonly runs?: number;
+    readonly incomplete?: number;
+    readonly complete?: boolean;
+    readonly counterexamples?: readonly FuzzCounterexample[];
+  };
+}
+
+// SAFETY: the hoisted slot starts empty and is populated by each fixture
+// before the mocked runner is invoked; `null` is the declared empty state.
+const fuzzResult = vi.hoisted(() => ({
+  current: null as FuzzFixture | null,
+}));
 
 vi.mock(import("@cj/restore/runtime-fuzz.js"), () => ({
-  runFuzzing: vi.fn(async () => fuzzResult.current),
+  runFuzzing: vi.fn<typeof import("@cj/restore/runtime-fuzz.js").runFuzzing>(
+    async () => {
+      if (fuzzResult.current === null) {
+        throw new Error("fuzz result not configured");
+      }
+
+      // SAFETY: the adjudication layer only reads `engine` and
+      // `differential.counterexamples`, which these fixtures supply; the fuzz
+      // runner itself is never executed under the mock.
+      return fuzzResult.current as FuzzResult;
+    }
+  ),
 }));
 
 const { fuzzRejection, trustedCounterexamples } =
   await import("@cj/restore/model/adjudication.js");
 const { restoreProgram } = await import("cj");
 
-function counterexampleResult(input) {
+function counterexampleResult(input: JsonObject | null = null) {
   const replay = input ?? { targetName: "f", args: [1] };
 
   return {

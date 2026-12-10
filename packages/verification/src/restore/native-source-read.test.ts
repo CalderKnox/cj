@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
  * 值模型按设计拒绝它们。沙箱路径可以在封闭 QuickJS 中求出同一个字符，
  * 再用字面量替换；结果必须与原始程序在封闭运行时中可观测行为一致。
  */
-const flatten = (code) => code.replaceAll(/\s+/g, " ");
+const flatten = (code: string) => code.replaceAll(/\s+/g, " ");
 
 describe("sandbox native-source reads", () => {
   it("folds JSFuck-style native-source character extraction", async () => {

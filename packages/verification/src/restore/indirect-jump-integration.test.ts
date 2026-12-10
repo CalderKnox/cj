@@ -1,8 +1,11 @@
 import vm from "node:vm";
 
+import type { InputOptions } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { indirectJumpPass } from "@cj/restore/transformer/control-flow/indirect-jump-pass.js";
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +17,30 @@ import {
 const PARSER_OPTIONS = {
   filename: "input.js",
   sourceType: "script",
-};
+} satisfies InputOptions;
+
+type DecisionValue =
+  | DecisionEntry
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly DecisionValue[]
+  | { readonly [key: string]: DecisionValue };
+
+function transformCode(code: string, options: InputOptions) {
+  const result = transformSync(code, options);
+
+  if (result === null || typeof result.code !== "string") {
+    throw new Error("babel transform produced no code");
+  }
+
+  return result.code;
+}
 
 /** 用 P2-C 语料生成一个指定变体的 case（generator 按 index 选变体）。 */
-function caseFor(name, seed = 7) {
+function caseFor(name: string, seed = 7) {
   const index = INDIRECT_JUMP_VARIANTS.findIndex(
     (variant) => variant.name === name
   );
@@ -28,30 +51,52 @@ function caseFor(name, seed = 7) {
 }
 
 /** 只做 parse + generate 的基线，用于断言 refuse 分支“输出不变”。 */
-function baseline(code) {
-  return transformSync(code, {
+function baseline(code: string) {
+  return transformCode(code, {
     ...PARSER_OPTIONS,
     plugins: [],
-  }).code;
+  });
 }
 
 function runPass(
-  code,
+  code: string,
   { stats = createStats(), sourceHash = "test-source" } = {}
 ) {
-  const result = transformSync(code, {
+  const output = transformCode(code, {
     ...PARSER_OPTIONS,
-    plugins: [indirectJumpPass({ stats, sourceHash })],
+    plugins: [() => indirectJumpPass({ stats, sourceHash })],
   });
 
-  return { output: result.code, stats };
+  return { output, stats };
 }
 
-function decisions(stats) {
+function decisions(stats: TransformStats) {
   return stats.decisions.entries;
 }
 
-function describeDecision(entry) {
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one decision");
+  }
+
+  return first;
+}
+
+function requireNumber(value: number | null) {
+  if (value === null) {
+    throw new Error("expected a numeric span");
+  }
+
+  return value;
+}
+
+function spanText(code: string, entry: DecisionEntry) {
+  return code.slice(entry.start ?? 0, entry.end ?? 0);
+}
+
+function describeDecision(entry: DecisionEntry) {
   return {
     anchorId: entry.anchorId,
     verdict: entry.verdict,
@@ -61,11 +106,11 @@ function describeDecision(entry) {
 }
 
 /** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code) {
-  const lines = [];
+function execute(code: string) {
+  const lines: string[] = [];
   const sandbox = {
     console: {
-      log(...args) {
+      log(...args: unknown[]) {
         lines.push(args.map(String).join(" "));
       },
     },
@@ -77,7 +122,7 @@ function execute(code) {
 }
 
 /** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 statements 数组。 */
-function assertPureDecision(value, path = "decision") {
+function assertPureDecision(value: DecisionValue, path = "decision") {
   if (Array.isArray(value)) {
     value.forEach((item, index) =>
       assertPureDecision(item, `${path}[${index}]`)
@@ -134,9 +179,9 @@ describe("indirect jump pass: accept", () => {
       // evidence.entryProjected 为 false，因此 accept code 为 null。
       code: null,
     });
-    expect(
-      testCase.obfuscated.slice(entries[0].start, entries[0].end).trimStart()
-    ).toMatch(/^while\s*\(true\)/);
+    expect(spanText(testCase.obfuscated, firstOf(entries)).trimStart()).toMatch(
+      /^while\s*\(true\)/
+    );
     expect(summarizeDecisions(stats.decisions)).toMatchObject({
       total: 1,
       accept: 1,
@@ -270,7 +315,7 @@ describe("indirect jump pass: refuse", () => {
         code: testCase.config.expected.code,
       });
       expect(
-        testCase.obfuscated.slice(entries[0].start, entries[0].end).trimStart()
+        spanText(testCase.obfuscated, firstOf(entries)).trimStart()
       ).toMatch(/^while\s*\(true\)/);
     }
   );
@@ -428,10 +473,16 @@ describe("indirect jump pass: deterministic, pure decisions", () => {
     const { stats } = runPass(testCase.obfuscated);
     const [entry] = decisions(stats);
 
-    expect(entry.start).toBeGreaterThanOrEqual(0);
-    expect(entry.end).toBeGreaterThan(entry.start);
-    expect(
-      testCase.obfuscated.slice(entry.start, entry.end).trimStart()
-    ).toMatch(/^while\s*\(true\)/);
+    if (entry === undefined) {
+      throw new Error("expected an anchored decision");
+    }
+
+    expect(requireNumber(entry.start)).toBeGreaterThanOrEqual(0);
+    expect(requireNumber(entry.end)).toBeGreaterThan(
+      requireNumber(entry.start)
+    );
+    expect(spanText(testCase.obfuscated, entry).trimStart()).toMatch(
+      /^while\s*\(true\)/
+    );
   });
 });

@@ -6,6 +6,39 @@ import {
 } from "@cj/restore/verified-reduction.js";
 import { describe, expect, it } from "vitest";
 
+type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
+type ReduceResult = Awaited<ReturnType<typeof reduceVerified>>;
+
+function reductionOf(result: RestoreResult) {
+  const audit = result.audit;
+
+  if (!("reduction" in audit)) {
+    throw new Error("restore audit has no reduction view");
+  }
+
+  return audit.reduction;
+}
+
+function limitationsOf(result: RestoreResult) {
+  const audit = result.audit;
+
+  if (!("limitations" in audit)) {
+    throw new Error("restore audit has no limitations");
+  }
+
+  return audit.limitations;
+}
+
+function reasonOf(result: ReduceResult) {
+  const audit = result.audit;
+
+  if (!("reason" in audit)) {
+    throw new Error("reduction audit has no reason");
+  }
+
+  return audit.reason;
+}
+
 const UNUSED_FUNCTION = `
 var keep = 1;
 function unused() {
@@ -849,7 +882,7 @@ sink.visible = 1;
 });
 
 describe("verified reduction statically resolvable hidden edges", () => {
-  const wrapperCandidate = (code) =>
+  const wrapperCandidate = (code: string) =>
     collectCandidates(code).find(
       (candidate) =>
         candidate.kind === "stub-function-body" && candidate.label === "wrapper"
@@ -1378,13 +1411,13 @@ describe("verified reduction integration", () => {
     });
 
     expect(result.audit.status).toBe("verified");
-    expect(result.audit.reduction?.status).toBe("verified");
-    expect(result.audit.reduction?.accepted).toBeGreaterThan(0);
+    expect(reductionOf(result)?.status).toBe("verified");
+    expect(reductionOf(result)?.accepted).toBeGreaterThan(0);
     expect(result.audit.guarantees).toContain("verified-reduction");
-    expect(result.audit.reduction?.limitations).toContain(
+    expect(reductionOf(result)?.limitations).toContain(
       "replay-only-stub-reachability"
     );
-    expect(result.audit.limitations).toContain("replay-only-stub-reachability");
+    expect(limitationsOf(result)).toContain("replay-only-stub-reachability");
   });
 
   it("skips reduction when verification is disabled", async () => {
@@ -1393,8 +1426,8 @@ describe("verified reduction integration", () => {
       verify: false,
     });
 
-    expect(result.audit.reduction?.status).toBe("skipped");
-    expect(result.audit.reduction?.reason).toBe("verification-disabled");
+    expect(reductionOf(result)?.status).toBe("skipped");
+    expect(reductionOf(result)?.reason).toBe("verification-disabled");
   });
 
   it("never lets rebuildBundle execute input for reduction", () => {
@@ -1411,7 +1444,7 @@ describe("verified reduction dynamic scope", () => {
 
     expect(result.changed).toBe(false);
     expect(result.audit.status).toBe("skipped");
-    expect(result.audit.reason).toBe("direct-eval");
+    expect(reasonOf(result)).toBe("direct-eval");
     expect(result.audit.accepted).toBe(0);
   });
 
@@ -1424,7 +1457,7 @@ describe("verified reduction dynamic scope", () => {
 
     expect(result.changed).toBe(false);
     expect(result.audit.status).toBe("skipped");
-    expect(result.audit.reason).toBe("with-statement");
+    expect(reasonOf(result)).toBe("with-statement");
     expect(result.audit.accepted).toBe(0);
   });
 
@@ -1432,8 +1465,8 @@ describe("verified reduction dynamic scope", () => {
     const code = "eval('1'); var x = (function () { return 1; })(); x;";
     const result = await restoreProgram(code, { reduce: true, replays: 2 });
 
-    expect(result.audit.reduction?.status).toBe("skipped");
-    expect(result.audit.reduction?.reason).toBe("direct-eval");
+    expect(reductionOf(result)?.status).toBe("skipped");
+    expect(reductionOf(result)?.reason).toBe("direct-eval");
   });
 });
 

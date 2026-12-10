@@ -1,19 +1,50 @@
 import { DECISION_SCHEMA_VERSION } from "@cj/restore/model/decision.js";
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
 
 const INPUT = "(function () { var unused; return 1; })();";
 const OTHER_INPUT = "(function () { return 2; })();";
 
-function adjudicationOf(result) {
-  return result.audit.adjudication;
+type RebuildResult = ReturnType<typeof rebuildBundle>;
+type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
+
+function adjudicationOf(result: RebuildResult) {
+  const adjudication = result.audit.adjudication;
+
+  if (adjudication === undefined) {
+    throw new Error("expected an adjudication audit");
+  }
+
+  return adjudication;
 }
 
-function lengthOfEntries(result) {
-  return Math.min(
-    result.decisionLog.entries.length,
-    result.decisionLog.maxDecisions
-  );
+function decisionLogOf(result: RebuildResult) {
+  // SAFETY: rebuildBundle attaches the in-memory decision log as a
+  // non-enumerable `decisionLog` property that the public type omits.
+  const { decisionLog } = result as RebuildResult & {
+    readonly decisionLog?: DecisionLog;
+  };
+
+  if (decisionLog === undefined) {
+    throw new Error("expected a decision log");
+  }
+
+  return decisionLog;
+}
+
+function invalidOptions(adjudication: "everything" | true) {
+  // SAFETY: the adversarial fixture intentionally passes invalid adjudication
+  // values to exercise rebuildBundle's runtime validation.
+  return {
+    adjudication: adjudication as RebuildOptions["adjudication"],
+  } satisfies RebuildOptions;
+}
+
+function lengthOfEntries(result: RebuildResult) {
+  const log = decisionLogOf(result);
+
+  return Math.min(log.entries.length, log.maxDecisions);
 }
 
 describe("rebuildBundle · adjudication modes", () => {
@@ -61,10 +92,10 @@ describe("rebuildBundle · adjudication modes", () => {
   });
 
   it("rejects unknown adjudication modes instead of silently defaulting", () => {
-    expect(() => rebuildBundle(INPUT, { adjudication: "everything" })).toThrow(
+    expect(() => rebuildBundle(INPUT, invalidOptions("everything"))).toThrow(
       /adjudication must be one of off, summary, full/
     );
-    expect(() => rebuildBundle(INPUT, { adjudication: true })).toThrow(
+    expect(() => rebuildBundle(INPUT, invalidOptions(true))).toThrow(
       /adjudication must be one of off, summary, full/
     );
   });
@@ -93,15 +124,17 @@ describe("rebuildBundle · adjudication hash binding", () => {
 describe("rebuildBundle · non-enumerable decision log", () => {
   it("exposes decisionLog without changing the enumerable result shape", () => {
     const result = rebuildBundle(INPUT);
+    const log = decisionLogOf(result);
+    const adjudication = adjudicationOf(result);
 
-    expect(result.decisionLog).toBeTypeOf("object");
-    expect(result.decisionLog.schemaVersion).toBe(DECISION_SCHEMA_VERSION);
-    expect(Array.isArray(result.decisionLog.entries)).toBe(true);
-    expect(result.decisionLog.byAnchor).toBeInstanceOf(Map);
-    expect(result.decisionLog.counts).toEqual({
-      accept: result.audit.adjudication.summary.accept,
-      reject: result.audit.adjudication.summary.reject,
-      defer: result.audit.adjudication.summary.defer,
+    expect(log).toBeTypeOf("object");
+    expect(log.schemaVersion).toBe(DECISION_SCHEMA_VERSION);
+    expect(Array.isArray(log.entries)).toBe(true);
+    expect(log.byAnchor).toBeInstanceOf(Map);
+    expect(log.counts).toEqual({
+      accept: adjudication.summary.accept,
+      reject: adjudication.summary.reject,
+      defer: adjudication.summary.defer,
     });
     expect(
       Object.getOwnPropertyDescriptor(result, "decisionLog")
@@ -115,7 +148,7 @@ describe("rebuildBundle · non-enumerable decision log", () => {
     const result = rebuildBundle(INPUT);
     const { summary } = adjudicationOf(result);
 
-    expect(summary.total).toBe(result.decisionLog.entries.length);
+    expect(summary.total).toBe(decisionLogOf(result).entries.length);
     expect(summary.total).toBe(summary.accept + summary.reject + summary.defer);
   });
 });

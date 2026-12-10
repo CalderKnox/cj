@@ -1,3 +1,6 @@
+import type { ClosedRuntime, ClosedRuntimeOptions } from "@cj/engine/closed.js";
+import type { EngineEvaluation } from "@cj/engine/runtime/contracts.js";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import {
   createClosedRuntime,
   fingerprintResult,
@@ -5,6 +8,7 @@ import {
   restoreProgram,
   verifyEquivalence,
 } from "@cj/restore";
+import type { RestoreOptions } from "@cj/restore/restore.js";
 import { describe, expect, it } from "vitest";
 
 const CLOCK_SNAPSHOT = "[Date.now(), performance.now()]";
@@ -19,7 +23,12 @@ const CRYPTO_BYTES = `(function () {
   return JSON.stringify(Array.from(crypto.getRandomValues(new Uint8Array(8))));
 })()`;
 
-const SAMPLE_RESULT = Object.freeze({
+type FingerprintInput = Pick<
+  EngineEvaluation,
+  "ok" | "value" | "error" | "logs" | "droppedLogs" | "timedOut" | "truncated"
+>;
+
+const SAMPLE_RESULT: FingerprintInput = Object.freeze({
   ok: true,
   value: undefined,
   error: null,
@@ -29,11 +38,18 @@ const SAMPLE_RESULT = Object.freeze({
   truncated: false,
 });
 
-function fingerprintOf(patch = {}) {
-  return fingerprintResult({ ...SAMPLE_RESULT, ...patch });
+function fingerprintOf(patch: Partial<FingerprintInput> = {}) {
+  // SAFETY: fingerprintResult reads only these engine-evaluation fields.
+  return fingerprintResult({
+    ...SAMPLE_RESULT,
+    ...patch,
+  } as EngineEvaluation);
 }
 
-async function withRuntime(options, body) {
+async function withRuntime<T>(
+  options: ClosedRuntimeOptions,
+  body: (runtime: ClosedRuntime) => T | Promise<T>
+) {
   const runtime = await createClosedRuntime(options);
 
   try {
@@ -41,6 +57,46 @@ async function withRuntime(options, body) {
   } finally {
     await runtime.dispose();
   }
+}
+
+function getGlobal(name: string) {
+  const value: unknown = Reflect.get(globalThis, name);
+
+  return value;
+}
+
+function setGlobal(name: string, value: string) {
+  Reflect.set(globalThis, name, value);
+}
+
+function deleteGlobal(name: string) {
+  Reflect.deleteProperty(globalThis, name);
+}
+
+/** 读取字符串完成值（熵序列夹具总是返回 JSON 字符串）。 */
+function decodedString(value: DecodedValue) {
+  if (typeof value !== "string") {
+    throw new Error("expected a string completion value");
+  }
+
+  return value;
+}
+
+/** 读取虚拟时钟快照 `[Date.now(), performance.now()]`。 */
+function clockPair(value: DecodedValue) {
+  if (!Array.isArray(value)) {
+    throw new Error("expected a clock snapshot array");
+  }
+
+  const [start, now] = value;
+
+  if (typeof start !== "number" || typeof now !== "number") {
+    throw new Error("expected numeric clock snapshot values");
+  }
+
+  const pair: readonly [number, number] = [start, now];
+
+  return pair;
 }
 
 describe("adversarial closed runtime: virtual clock", () => {
@@ -68,16 +124,18 @@ describe("adversarial closed runtime: virtual clock", () => {
     const second = await createClosedRuntime();
 
     try {
-      const start = first.evaluate(CLOCK_SNAPSHOT).value;
+      const start = clockPair(first.evaluate(CLOCK_SNAPSHOT).value);
       expect(second.evaluate(CLOCK_SNAPSHOT).value).toEqual(start);
 
       expect(first.advance(250)).toBe(0);
       expect(second.advance(250)).toBe(0);
 
       const firstAfter = first.evaluate(CLOCK_SNAPSHOT).value;
-      expect(firstAfter[0] - start[0]).toBe(250);
-      expect(firstAfter[1] - start[1]).toBe(250);
-      expect(first.now()).toBe(firstAfter[0]);
+      const after = clockPair(firstAfter);
+
+      expect(after[0] - start[0]).toBe(250);
+      expect(after[1] - start[1]).toBe(250);
+      expect(first.now()).toBe(after[0]);
       expect(second.evaluate(CLOCK_SNAPSHOT).value).toEqual(firstAfter);
 
       // A zero-length advance leaves the clock untouched.
@@ -92,10 +150,9 @@ describe("adversarial closed runtime: virtual clock", () => {
 
 describe("adversarial closed runtime: deterministic randomness", () => {
   it("reproduces Math.random sequences for the same seed and diverges otherwise", async () => {
-    const sequence = (seed) =>
-      withRuntime(
-        { seed },
-        (runtime) => runtime.evaluate(RANDOM_SEQUENCE).value
+    const sequence = (seed: number) =>
+      withRuntime({ seed }, (runtime) =>
+        decodedString(runtime.evaluate(RANDOM_SEQUENCE).value)
       );
 
     const [left, repeated, other] = await Promise.all([
@@ -115,8 +172,10 @@ describe("adversarial closed runtime: deterministic randomness", () => {
   });
 
   it("reproduces crypto.getRandomValues under the same seed", async () => {
-    const bytes = (seed) =>
-      withRuntime({ seed }, (runtime) => runtime.evaluate(CRYPTO_BYTES).value);
+    const bytes = (seed: number) =>
+      withRuntime({ seed }, (runtime) =>
+        decodedString(runtime.evaluate(CRYPTO_BYTES).value)
+      );
 
     const [left, repeated, other] = await Promise.all([
       bytes(77),
@@ -151,7 +210,8 @@ describe("adversarial fingerprint observations", () => {
 
   it("distinguishes thrown primitives from Error values", async () => {
     await withRuntime({}, (runtime) => {
-      const fingerprint = (code) => fingerprintResult(runtime.evaluate(code));
+      const fingerprint = (code: string) =>
+        fingerprintResult(runtime.evaluate(code));
 
       // `throw 42` / `throw "boom"` are observably different from an Error
       // with the same message; the engine preserves the thrown type via the
@@ -344,7 +404,7 @@ describe("adversarial isolation", () => {
       expect(
         second.evaluate("typeof globalThis.__cj_adversarial_leak").value
       ).toBe("undefined");
-      expect(globalThis.__cj_adversarial_leak).toBeUndefined();
+      expect(getGlobal("__cj_adversarial_leak")).toBeUndefined();
     } finally {
       await first.dispose();
       await second.dispose();
@@ -352,7 +412,7 @@ describe("adversarial isolation", () => {
   });
 
   it("does not mutate host globals while restoring", async () => {
-    globalThis.__cj_adversarial_sentinel = "original";
+    setGlobal("__cj_adversarial_sentinel", "original");
 
     try {
       const input = `(function () {
@@ -364,11 +424,11 @@ describe("adversarial isolation", () => {
       const result = await restoreProgram(input, { replays: 1 });
 
       expect(result.audit.status).toBe("verified");
-      expect(globalThis.__cj_adversarial_sentinel).toBe("original");
-      expect(globalThis.__cj_adversarial_new).toBeUndefined();
+      expect(getGlobal("__cj_adversarial_sentinel")).toBe("original");
+      expect(getGlobal("__cj_adversarial_new")).toBeUndefined();
     } finally {
-      delete globalThis.__cj_adversarial_sentinel;
-      delete globalThis.__cj_adversarial_new;
+      deleteGlobal("__cj_adversarial_sentinel");
+      deleteGlobal("__cj_adversarial_new");
     }
   });
 });
@@ -381,10 +441,13 @@ describe("adversarial fail-closed restore", () => {
   })();`;
 
   it("reverts to the original source when a rebuild contract fails", async () => {
+    // SAFETY: `__forceContractFailure` is the restore test hook (clean-spec
+    // §5 S5); it exists at runtime but is intentionally absent from the public
+    // `RestoreOptions` type.
     const result = await restoreProgram(FAIL_CLOSED_INPUT, {
       __forceContractFailure: "moduleLinkage",
       replays: 1,
-    });
+    } as RestoreOptions & { __forceContractFailure?: string });
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(FAIL_CLOSED_INPUT);
@@ -398,11 +461,14 @@ describe("adversarial fail-closed restore", () => {
   });
 
   it("returns the unverified candidate when strict is disabled", async () => {
+    // SAFETY: `__forceContractFailure` is the restore test hook (clean-spec
+    // §5 S5); it exists at runtime but is intentionally absent from the public
+    // `RestoreOptions` type.
     const result = await restoreProgram(FAIL_CLOSED_INPUT, {
       strict: false,
       __forceContractFailure: "parse",
       replays: 1,
-    });
+    } as RestoreOptions & { __forceContractFailure?: string });
 
     expect(result.audit.status).toBe("unverified");
     expect(result.code).not.toBe(FAIL_CLOSED_INPUT);

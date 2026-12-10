@@ -1,7 +1,12 @@
+import type {
+  ClosedMeasurement,
+  ClosedRuntimeOptions,
+} from "@cj/engine/closed.js";
+import type { DecodedRecord } from "@cj/engine/runtime/serialize.js";
 import { createClosedRuntime, verifyEquivalence } from "@cj/restore";
 import { describe, expect, it } from "vitest";
 
-async function fingerprint(code) {
+async function fingerprint(code: string) {
   const runtime = await createClosedRuntime();
 
   try {
@@ -225,7 +230,57 @@ describe("restore fingerprint: observable value coverage", () => {
 });
 
 describe("fingerprint: virtual timers are drained within a bounded horizon", () => {
-  async function measure(code, options = {}) {
+  interface TimerSnapshot {
+    pendingDelayed: number;
+    pendingIntervals: number;
+    pendingFrames: number;
+    pendingIdleCallbacks: number;
+  }
+
+  function numericTimerField(record: DecodedRecord, key: string) {
+    const value = record[key];
+
+    if (typeof value !== "number") {
+      throw new Error(`expected numeric timer field: ${key}`);
+    }
+
+    return value;
+  }
+
+  /**
+   * 取出计时器快照。封闭运行时把执行后状态序列化为普通对象；
+   * 这里校验该形状后返回，避免在每条断言里重复窄化。
+   */
+  function timerState(measured: ClosedMeasurement) {
+    const state = measured.state;
+
+    if (
+      state === null ||
+      typeof state !== "object" ||
+      Array.isArray(state) ||
+      state instanceof Date ||
+      state instanceof RegExp ||
+      state instanceof Map ||
+      state instanceof Set ||
+      ArrayBuffer.isView(state)
+    ) {
+      throw new Error("expected a decoded object state with a timer snapshot");
+    }
+
+    // SAFETY: the closed-runtime fixture always serializes its timer section
+    // as a decoded record with four numeric counters.
+    const timer = state.timer as DecodedRecord;
+    const snapshot: TimerSnapshot = {
+      pendingDelayed: numericTimerField(timer, "pendingDelayed"),
+      pendingIntervals: numericTimerField(timer, "pendingIntervals"),
+      pendingFrames: numericTimerField(timer, "pendingFrames"),
+      pendingIdleCallbacks: numericTimerField(timer, "pendingIdleCallbacks"),
+    };
+
+    return snapshot;
+  }
+
+  async function measure(code: string, options: ClosedRuntimeOptions = {}) {
     const runtime = await createClosedRuntime(options);
 
     try {
@@ -241,7 +296,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingDelayed).toBe(0);
+    expect(timerState(measured).pendingDelayed).toBe(0);
     expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
   });
 
@@ -251,7 +306,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingDelayed).toBe(0);
+    expect(timerState(measured).pendingDelayed).toBe(0);
     expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
   });
 
@@ -261,7 +316,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingDelayed).toBe(0);
+    expect(timerState(measured).pendingDelayed).toBe(0);
   });
 
   it("marks a pending interval as truncated", async () => {
@@ -270,7 +325,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(true);
-    expect(measured.state.timer.pendingIntervals).toBe(1);
+    expect(timerState(measured).pendingIntervals).toBe(1);
   });
 
   it("settles an animation frame callback within the horizon", async () => {
@@ -279,7 +334,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingFrames).toBe(0);
+    expect(timerState(measured).pendingFrames).toBe(0);
     expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
   });
 
@@ -289,7 +344,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingIdleCallbacks).toBe(0);
+    expect(timerState(measured).pendingIdleCallbacks).toBe(0);
     expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
   });
 
@@ -299,7 +354,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingFrames).toBe(0);
+    expect(timerState(measured).pendingFrames).toBe(0);
   });
 
   it("stops counting a cancelled idle callback", async () => {
@@ -308,7 +363,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingIdleCallbacks).toBe(0);
+    expect(timerState(measured).pendingIdleCallbacks).toBe(0);
   });
 
   it("untracks a frame callback once the clock advances to it", async () => {
@@ -321,7 +376,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
       expect(runtime.advance(16)).toBe(1);
       const measured = runtime.measure("0");
 
-      expect(measured.state.timer.pendingFrames).toBe(0);
+      expect(timerState(measured).pendingFrames).toBe(0);
       expect(measured.truncated).toBe(false);
       expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
     } finally {
@@ -335,7 +390,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(false);
-    expect(measured.state.timer.pendingDelayed).toBe(0);
+    expect(timerState(measured).pendingDelayed).toBe(0);
     expect(measured.result.logs).toEqual([{ level: "log", text: "A" }]);
   });
 
@@ -345,7 +400,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(true);
-    expect(measured.state.timer.pendingIntervals).toBe(1);
+    expect(timerState(measured).pendingIntervals).toBe(1);
     expect(measured.result.logs).toHaveLength(10);
   });
 
@@ -358,7 +413,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(true);
-    expect(measured.state.timer.pendingDelayed).toBe(1);
+    expect(timerState(measured).pendingDelayed).toBe(1);
     expect(measured.result.logs).toEqual([]);
   });
 
@@ -368,7 +423,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
     );
 
     expect(measured.truncated).toBe(true);
-    expect(measured.state.timer.pendingDelayed).toBe(1);
+    expect(timerState(measured).pendingDelayed).toBe(1);
     expect(measured.result.logs).toEqual([]);
   });
 
@@ -383,7 +438,7 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
       { level: "log", text: "A" },
       { level: "log", text: "B" },
     ]);
-    expect(measured.state.timer.pendingDelayed).toBe(1);
+    expect(timerState(measured).pendingDelayed).toBe(1);
   });
 
   it("truncates a self-rescheduling zero-delay timer after the callback budget", async () => {
@@ -452,7 +507,9 @@ describe("restore fingerprint: fail-closed observation", () => {
     const runtime = await createClosedRuntime();
 
     try {
-      const offset = runtime.evaluate("new Date(0).getTimezoneOffset()").value;
+      // SAFETY: `getTimezoneOffset()` always returns a number.
+      const offset = runtime.evaluate("new Date(0).getTimezoneOffset()")
+        .value as number;
       const parsed = runtime.evaluate(
         'Date.parse("Nov 14, 2023 12:00:00")'
       ).value;

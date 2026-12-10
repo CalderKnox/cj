@@ -1,5 +1,8 @@
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import type { ParserOptions } from "@babel/parser";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import { buildContract, checkContract } from "@cj/restore/model/contract.js";
@@ -11,6 +14,7 @@ import {
   BROWSERIFY_PASS,
   runBrowserifyUnpack,
 } from "@cj/restore/transformer/bundler/browserify.js";
+import type { BrowserifyUnpackResult } from "@cj/restore/transformer/bundler/browserify/decisions.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,31 +24,65 @@ import {
 } from "../reconstruction/cases/browserify.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+type SourceType = "script" | "module" | "unambiguous";
+type BrowserifyVariant = (typeof BROWSERIFY_VARIANTS)[number];
 
-const PARSER_OPTIONS = {
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+function nthOf<T>(items: readonly T[], index: number) {
+  const value = items[index];
+
+  if (value === undefined) {
+    throw new Error(`expected item at index ${index}`);
+  }
+
+  return value;
+}
+
+const PARSER_OPTIONS: ParserOptions = {
   sourceType: "script",
   allowReturnOutsideFunction: true,
 };
 
-function parseProgram(code, sourceType = "script") {
+interface ProgramPathHolder {
+  path: NodePath<t.Program> | null;
+}
+
+function parseProgram(code: string, sourceType: SourceType = "script") {
   const ast = parse(code, { ...PARSER_OPTIONS, sourceType });
-  let programPath = null;
+  const holder: ProgramPathHolder = { path: null };
 
   traverse(ast, {
     Program(path) {
-      programPath = path;
+      holder.path = path;
       path.stop();
     },
   });
 
+  const programPath = holder.path;
+
+  if (!programPath) {
+    throw new Error("expected a Program path");
+  }
+
   return { ast, programPath };
 }
 
-function runPass(code, sourceType = "script") {
+function runPass(code: string, sourceType: SourceType = "script") {
   const { ast, programPath } = parseProgram(code, sourceType);
   const stats = createStats();
-  const result = runBrowserifyUnpack(programPath, stats);
+  const result: BrowserifyUnpackResult = runBrowserifyUnpack(
+    programPath,
+    stats
+  );
 
   return {
     ast,
@@ -55,15 +93,36 @@ function runPass(code, sourceType = "script") {
   };
 }
 
-function baselineCode(code, sourceType = "script") {
+function baselineCode(code: string, sourceType: SourceType = "script") {
   return generate(parseProgram(code, sourceType).ast);
 }
 
-function variantIndex(variant) {
+function variantIndex(variant: BrowserifyVariant) {
   return BROWSERIFY_VARIANTS.indexOf(variant);
 }
 
-function caseFor(variant, seed = 7) {
+function variantNamed(name: string) {
+  const variant = BROWSERIFY_VARIANTS.find((entry) => entry.name === name);
+
+  if (!variant) {
+    throw new Error(`unknown Browserify variant: ${name}`);
+  }
+
+  return variant;
+}
+
+/** 读取 refuse-budget 夹具声明的模块数量。 */
+function moduleCountOf(config: { moduleCount?: number }) {
+  const { moduleCount } = config;
+
+  if (moduleCount === undefined) {
+    throw new Error("expected the fixture to declare a module count");
+  }
+
+  return moduleCount;
+}
+
+function caseFor(variant: BrowserifyVariant, seed = 7) {
   return generateBrowserifyCase({ seed, index: variantIndex(variant) });
 }
 
@@ -94,7 +153,7 @@ describe("browserify unpack · candidate detection", () => {
   });
 
   it("analyzes without mutating or recording decisions", () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[0]);
+    const testCase = caseFor(firstOf(ACCEPT_VARIANTS));
     const { ast, programPath } = parseProgram(testCase.obfuscated);
     const before = generate(ast);
     const analysis = analyzeBrowserifyBundle(programPath);
@@ -108,7 +167,7 @@ describe("browserify unpack · candidate detection", () => {
 
 describe("browserify unpack · accept", () => {
   it("unpacks the minimal bundle into a script", () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[0]);
+    const testCase = caseFor(firstOf(ACCEPT_VARIANTS));
     const { ast, stats, result } = runPass(testCase.obfuscated);
 
     expect(result.candidate).toBe(true);
@@ -138,7 +197,7 @@ describe("browserify unpack · accept", () => {
         (node) => node.type !== "VariableDeclaration" || node.kind === "const"
       )
     ).toBe(true);
-    expect(body.at(-1).type).toBe("ExpressionStatement");
+    expect(body.at(-1)?.type).toBe("ExpressionStatement");
 
     const entries = stats.decisions.entries.filter(
       (entry) => entry.pass === BROWSERIFY_PASS
@@ -163,7 +222,7 @@ describe("browserify unpack · accept", () => {
   });
 
   it("records static require edges", () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[1]);
+    const testCase = caseFor(nthOf(ACCEPT_VARIANTS, 1));
     const { result } = runPass(testCase.obfuscated);
 
     expect(result.ok).toBe(true);
@@ -178,7 +237,7 @@ describe("browserify unpack · accept", () => {
   });
 
   it("passes the P3-A internalBindings contract", () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[0]);
+    const testCase = caseFor(firstOf(ACCEPT_VARIANTS));
     const { ast, result } = runPass(testCase.obfuscated);
     const inputAst = parseProgram(testCase.obfuscated).ast;
     const inputContract = buildContract(inputAst, {
@@ -199,7 +258,7 @@ describe("browserify unpack · accept", () => {
   });
 
   it("is equivalent in the closed runtime", async () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[0]);
+    const testCase = caseFor(firstOf(ACCEPT_VARIANTS));
     const { ast } = runPass(testCase.obfuscated);
     const output = generate(ast);
     const equivalence = await verifyEquivalence(testCase.obfuscated, output, {
@@ -214,7 +273,7 @@ describe("browserify unpack · accept", () => {
   }, 30_000);
 
   it("keeps lazy require order across a module edge", async () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[1]);
+    const testCase = caseFor(nthOf(ACCEPT_VARIANTS, 1));
     const { ast } = runPass(testCase.obfuscated);
     const output = generate(ast);
     const equivalence = await verifyEquivalence(testCase.obfuscated, output, {
@@ -225,7 +284,7 @@ describe("browserify unpack · accept", () => {
   }, 30_000);
 
   it("is deterministic across runs and seeds", () => {
-    const testCase = caseFor(ACCEPT_VARIANTS[1], 11);
+    const testCase = caseFor(nthOf(ACCEPT_VARIANTS, 1), 11);
     const first = runPass(testCase.obfuscated);
     const second = runPass(testCase.obfuscated);
 
@@ -237,7 +296,7 @@ describe("browserify unpack · accept", () => {
       second.stats.decisions.entries
     );
 
-    const again = runPass(caseFor(ACCEPT_VARIANTS[1], 11).obfuscated);
+    const again = runPass(caseFor(nthOf(ACCEPT_VARIANTS, 1), 11).obfuscated);
 
     expect(again.code).toBe(first.code);
   });
@@ -278,9 +337,7 @@ describe("browserify unpack · refuse (fail-closed)", () => {
   }
 
   it("classifies require rebinding separately from aliasing", () => {
-    const variant = BROWSERIFY_VARIANTS.find(
-      (entry) => entry.name === "refuse-require-rebinding"
-    );
+    const variant = variantNamed("refuse-require-rebinding");
     const { result } = runPass(caseFor(variant).obfuscated);
 
     expect(result.check).toBe("require-binding");
@@ -288,12 +345,8 @@ describe("browserify unpack · refuse (fail-closed)", () => {
   });
 
   it("classifies module table rewrite and escape separately", () => {
-    const rewrite = BROWSERIFY_VARIANTS.find(
-      (entry) => entry.name === "refuse-module-table-rewrite"
-    );
-    const escapeVariant = BROWSERIFY_VARIANTS.find(
-      (entry) => entry.name === "refuse-module-table-escape"
-    );
+    const rewrite = variantNamed("refuse-module-table-rewrite");
+    const escapeVariant = variantNamed("refuse-module-table-escape");
 
     expect(runPass(caseFor(rewrite).obfuscated).result.code).toBe(
       "module-table-rewrite"
@@ -304,22 +357,18 @@ describe("browserify unpack · refuse (fail-closed)", () => {
   });
 
   it("rejects a bundle that exceeds the module budget", () => {
-    const variant = BROWSERIFY_VARIANTS.find(
-      (entry) => entry.name === "refuse-budget"
-    );
+    const variant = variantNamed("refuse-budget");
     const testCase = caseFor(variant);
     const { result } = runPass(testCase.obfuscated);
 
-    expect(testCase.config.moduleCount).toBeGreaterThan(
+    expect(moduleCountOf(testCase.config)).toBeGreaterThan(
       BROWSERIFY_LIMITS.maxModules
     );
     expect(result.code).toBe("module-budget");
   });
 
   it("refuses an ESM input even when it contains a bundle", () => {
-    const variant = BROWSERIFY_VARIANTS.find(
-      (entry) => entry.name === "refuse-esm"
-    );
+    const variant = variantNamed("refuse-esm");
     const { result } = runPass(caseFor(variant).obfuscated, "module");
 
     expect(result.check).toBe("script-only");

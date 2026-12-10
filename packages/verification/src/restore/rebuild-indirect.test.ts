@@ -1,3 +1,4 @@
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
@@ -12,7 +13,7 @@ import {
 /**
  * P2-G：间接调用 / 间接跳转在 `rebuildBundle()` 流水线中的接入证据。
  *
- * 与 `indirect-call-integration.test.js` / `indirect-jump-integration.test.js`
+ * 与 `indirect-call-integration.test.ts` / `indirect-jump-integration.test.ts`
  * 的区别：那两个文件直接跑单个 pass（P2-E / P2-F 契约）；这里验证生产
  * 流水线（`buildPlugins` → 间接 pass → scalarPropagation / 结构删除）的
  * 注册顺序、固定点收敛、裁决记录与“未命中候选时输出不变”。
@@ -22,8 +23,41 @@ const DISABLED = Object.freeze({
   transforms: { indirectCall: false, indirectJump: false },
 });
 
+/** `rebuildBundle` 在运行时挂载非枚举的 decisionLog（B5 约定）。 */
+function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
+  // SAFETY: rebuildBundle attaches a non-enumerable `decisionLog` at runtime.
+  return (
+    result as ReturnType<typeof rebuildBundle> & { decisionLog: DecisionLog }
+  ).decisionLog;
+}
+
+function firstOf<T>(items: readonly T[]) {
+  const [first] = items;
+
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+
+  return first;
+}
+
+function adjudicationOf(result: ReturnType<typeof rebuildBundle>) {
+  const { adjudication } = result.audit;
+
+  if (!adjudication) {
+    throw new Error("expected rebuild adjudication");
+  }
+
+  return adjudication;
+}
+
+interface IndirectTransforms {
+  indirectCall?: boolean;
+  indirectJump?: boolean;
+}
+
 /** 解析 + generate 基线；等价于接入新 pass 之前的重建输出。 */
-function baseline(code, transforms) {
+function baseline(code: string, transforms?: IndirectTransforms) {
   return rebuildBundle(code, {
     ...DISABLED,
     ...(transforms
@@ -32,7 +66,11 @@ function baseline(code, transforms) {
   }).code;
 }
 
-function caseFor(module, name, seed = 7) {
+function caseFor(
+  module: "indirect-call" | "indirect-jump",
+  name: string,
+  seed = 7
+) {
   const moduleVariants =
     module === "indirect-call"
       ? INDIRECT_CALL_VARIANTS
@@ -48,8 +86,8 @@ function caseFor(module, name, seed = 7) {
   return generate({ seed, index });
 }
 
-function passEntries(result, pass) {
-  return result.decisionLog.entries.filter((entry) => entry.pass === pass);
+function passEntries(result: ReturnType<typeof rebuildBundle>, pass: string) {
+  return decisionLogOf(result).entries.filter((entry) => entry.pass === pass);
 }
 
 describe("rebuild pipeline: indirect call", () => {
@@ -256,7 +294,9 @@ console.log(read("a"));`;
 
     // `table[key]` 的 key 是参数，resolver 拒绝；输出必须与旧流水线一致。
     expect(enabled.code).toBe(disabled);
-    expect(summarizeDecisions(enabled.decisionLog).reject).toBeGreaterThan(0);
+    expect(summarizeDecisions(decisionLogOf(enabled)).reject).toBeGreaterThan(
+      0
+    );
   });
 });
 
@@ -352,9 +392,9 @@ describe("rebuild pipeline: deterministic adjudication", () => {
     const runs = Array.from({ length: 3 }, () =>
       rebuildBundle(testCase.obfuscated, { adjudication: "full" })
     );
-    const hashes = runs.map((run) => run.audit.adjudication.hash);
+    const hashes = runs.map((run) => adjudicationOf(run).hash);
     const summaries = runs.map((run) =>
-      JSON.stringify(run.audit.adjudication.summary)
+      JSON.stringify(adjudicationOf(run).summary)
     );
 
     expect(new Set(hashes).size).toBe(1);
@@ -373,7 +413,7 @@ describe("rebuild pipeline: deterministic adjudication", () => {
     ).toEqual(
       Array.from({ length: 3 }, () =>
         JSON.stringify(
-          passEntries(runs[0], "indirectJump").map((entry) => [
+          passEntries(firstOf(runs), "indirectJump").map((entry) => [
             entry.verdict,
             entry.check,
             entry.code,

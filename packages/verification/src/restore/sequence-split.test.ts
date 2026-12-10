@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { expectSameBehavior } from "../rebuild/helpers.js";
 
-const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();
+const squeeze = (code: string) => code.replaceAll(/\s+/g, " ").trim();
 
 describe("sequence splitting: hoist leading elements into statements", () => {
   it("splits a return argument", () => {
