@@ -1,6 +1,6 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **97** 次推送（`ed7ed08`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–97** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2 与 CLI 批次，详见 [Unreleased] 与表中各行；第 **98** 次推送为本批原子提交，内容见 [Unreleased]，尚未进入下表）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **99** 次推送（`f7ec100`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–99** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2、CLI 与 TypeScript monorepo 批次，详见 [Unreleased] 与表中各行；第 **100** 次推送为本日志更新）。
 
 > 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
@@ -26,10 +26,11 @@
 - 将源码按所有权迁为五个 pnpm workspace 包：`@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`cj`；发布包入口与 CLI 改由 `packages/cj/dist` 提供。
 - 固定单向依赖 `cj → restore → {engine, analysis} → core`，消除原 `utils → restore/engine` 反向依赖；跨包源码导入统一为 `@cj/*`。
 - 新增 `tsconfig.base.json`、根 solution `tsconfig.json`、各包 project references 与 `tsc -b` 构建。新 TypeScript 文件按 strict 检查，禁止新增无类型源。
+- 根 `package.json` 显式声明 `cj` 与 `@cj/{core,engine,analysis,restore}` 为 workspace devDependencies：V&V CLI 由纯 Node 执行，frozen install 后必须能从根 `node_modules` 解析这些包；Vitest 的源码别名此前掩盖了缺失链接。
 - strict TypeScript 已覆盖 `@cj/core` 基础边界、`@cj/engine` 的哈希 / 配置 / 环境生成 / sandbox / closed runtime / 等价验证 / 序列化 / 描述器 / 预算 / QuickJS 加载链 / 完整探针集 / 核心浏览器 shim、`@cj/analysis` 的 effect model / 调用解析 / call-op / callgraph / 分析分层 / 结构 CFG / ProgramIR facade / IR core / op table / lowering / verifier / lifting 与投影 / op CFG / IR dataflow / CPG graph / CPG assembler / CPG query / CPG MLIR / verifier / CDG / DUG / lattice / 单调求解器 / type system / fuzz / probe-plan / 运行时 trace 归一化与交叉验证 / concolic / cross-validation / 数据流 / dataflow-support / 共享定义契约 / 报告稳定化 / restore evidence / 抽象状态键与值代数、表达式抽象求值、分支精化、抽象解释编排 / 符号执行共享值、上下文与路径可行性 / 完整污点分析链路（公共 API、配置、状态代数、传播不动点、过程间桥接与 finding 输出）/ dynamic observation / coverage / concolic validation、`@cj/restore` 的 decision / stats / adjudication、声明合并、async/await、ES6+ arrow / var bindings、class、控制流、completion value / directive、pure statement removal、decoder safety / resolver / op facts / indirect-callee evidence facts / 表根解析 / 原生源码读取识别、完整 Browserify analyzer / guards / shim / emit / decisions 共享类型契约、完整 Webpack analyzer / runtime / emit、hybrid folding / expression substitution 与 bundler helper，以及完整 `cj` CLI；`packages/*/src` 已全部迁为 strict TypeScript（341 个 `.ts`、0 个 `.js`，约 117K 行）；发布入口 `packages/cj`、restore transformer / model / runtime 编排均不再包含 JavaScript 源。`tests/` 与 `scripts/` 保留可直接由 Node 执行的 JavaScript 工具层，`allowJs` 已关闭。
 - 按 V&V 硬上限拆分高状态密度模块：`model/contract-types.ts`、`helpers-fingerprint.ts`、`decoder-prelude-types.ts` / `decoder-prelude-helpers.ts`、`hybrid-analysis-types.ts` / `hybrid-analysis-hazards.ts`、`verified-reduction-candidates.ts`；`computeGlobalTaint` 提取两个纯谓词后降到 275 行，`collectCandidates` 拆为发现 / 验证两阶段。全部源文件低于 1,300 行硬上限、函数不超过 280 行，导出面与运行时行为不变。
 - 完整 V&V `2026-12-10T08-48-18-076Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**、评估 lanes **36/36**、确认 **11/11**、验收 **16/16**；p95 **25.835ms**，score **97.19**。报告：`.vv/reports/2026-12-10T08-48-18-076Z/summary.md`。类型迁移同时保持 `pnpm build`、全量 `vitest` 与六阶段 V&V 通过；`allowJs` 关闭后 `check/types` 继续以 `tsc -b` 验证 341 个 TypeScript 模块。
-- 提交前最终工作树复跑 V&V `2026-12-10T10-25-45-482Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**、评估 lanes **36/36**、确认 **11/11**（需求 **31/31**）、验收 **16/16**；p95 **26.306ms**。同批清理迁移后仍指向 `.js` 的文档 / 本体实现路径，并从 `@cj/analysis` 移除未使用的 `@cj/engine` / `z3-solver` 依赖。
+- 提交前最终工作树复跑 V&V `2026-12-10T10-44-42-954Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**、评估 lanes **36/36**、确认 **11/11**（需求 **31/31**）、验收 **16/16**；p95 **23.687ms**。同批清理迁移后仍指向 `.js` 的文档 / 本体实现路径，并从 `@cj/analysis` 移除未使用的 `@cj/engine` / `z3-solver` 依赖；根 `package.json` 的 workspace 链接修复后，CI / CodeQL / CD 在 `f7ec100` 全部通过。
 - 本轮继续以运行时差分约束类型迁移：新增命名领域形状和判别联合，禁止用 `any` / `@ts-ignore` / `@ts-nocheck` 绕过检查；对 Babel 动态字段访问收敛为 `t.isNode` / `Reflect.get` 边界，对 NodePath 的类型谓词保留 `SAFETY:` 证据注释。迁移后的 declaration、async、ES6+、class、browserify / webpack、decoder guard、表达式辅助、静态模式扫描、结构 CFG、格运算 / 单调求解器、类型系统、effect model / purity guard、CJIR op table / lowerer / verifier / symbolic executor / evaluator / dataflow-support、CPG 装配 / 查询 / 切片、探针 / fuzz 计划与运行时 trace 交叉验证均通过对应测试，并把本体 `sourceFile` 证据同步到实际 `.ts` 路径。
 - 完整 V&V `2026-12-10T06-32-28-567Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**（差分 **36/36**、validations **11/11**）、评估 lanes **36/36**、确认 **11/11**、需求 traceability **31/31**、验收 **16/16**；p95 **25.771ms**。报告：`.vv/reports/2026-12-10T06-32-28-567Z/summary.md`。`check/dead-code` 同时统计 Babel 运行时引用与 TypeScript 类型位置引用，避免把已使用的类型 / interface 误报为死代码，同时保留对真实未使用 type-only import 的失败关闭。
 - `check/types` 从“仅运行时契约”升级为 `tsc -b` + 公共运行时契约；CI 的 Node 22.18 下限任务新增构建与类型检查。
@@ -565,10 +566,12 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 截至第 **97** 次推送/远端快进同步节点（至 `ed7ed08`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
+以下记录 `origin/main` 截至第 **99** 次推送/远端快进同步节点（至 `f7ec100`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 99 | 2026-12-10 18:46:54 | `f7ec100` | `585cdb8..f7ec100`（1） | `fix(build)`：根 workspace 依赖显式链接 `cj` / `@cj/*`，修复 V&V CLI 在 frozen install 下的包解析；CI / CodeQL / CD 通过 |
+| 98 | 2026-12-10 18:31:35 | `585cdb8` | `807ea66..585cdb8`（13） | TypeScript monorepo 重构（13 个原子提交）；CI 首跑失败：frozen install 未链接 `cj`，由 #99 修复 |
 | 97 | 2026-12-09 23:49:31 | `ed7ed08` | `5be4f16..ed7ed08`（3） | CLI 选项注册表单一事实源、`docs/cli.md` 与文档所有权拆分 |
 | 96 | 2026-12-09 17:12:27 | `5be4f16` | `837a91a..5be4f16`（1） | CJIR v2 `analyzeProgram` 冷启动成本 lane |
 | 95 | 2026-12-09 17:04:20 | `837a91a` | `79923c2..837a91a`（3） | CJIR v2 V2-4/V2-5：op 事实、投影与 IR v2 收敛 |
