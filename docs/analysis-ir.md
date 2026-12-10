@@ -24,7 +24,7 @@
 - 节点覆盖记录与透传 op。
 - Verifier、确定性文本打印。
 - op 级 CFG 与流敏感、条件数据流引擎。
-- 既有消费者（`facts.js`、callgraph、CPG）经投影迁移。
+- 既有消费者（`packages/restore/src/transformer/analysis/facts.ts`、callgraph、CPG）经投影迁移。
 
 ### 1.2 非目标
 
@@ -34,9 +34,9 @@
 | 嵌入 LLVM / MLIR 运行时、TableGen、Bazel | 纯 ESM、无本地依赖、无构建步骤 |
 | 修改 AST、执行输入、创建 VM | 与 `docs/program-analysis.md` 的只读合同冲突；lift 返回新节点 |
 | 第二套效果模型、解析器、求值器或等价 oracle | 单一权威不变 |
-| 新的分析层 | IR 是基础设施；`taxonomy.js` 的 MECE 层不变 |
+| 新的分析层 | IR 是基础设施；`packages/analysis/src/taxonomy.ts` 的 MECE 层不变 |
 | 变量 SSA、phi、block arguments | 见设计 §5 |
-| 替换语句级 `cfg.js` | FRONTIER（设计 §9） |
+| 替换语句级 `packages/analysis/src/cfg.ts` | FRONTIER（设计 §9） |
 | IR 内置动态求值 | `packages/analysis/src**` 不得导入 `engine/` |
 | 公开 API 或 CLI 变化，包括 `--ir` | v1 决定延续：出现第二个消费者前不暴露 |
 | 跨轮稳定身份 | FRONTIER：op 身份只在一次快照内稳定 |
@@ -47,7 +47,7 @@
 | --- | --- |
 | 快照 | 一次 `parse` 得到的 AST，由 `sourceHash` 与 `astVersion` 标识 |
 | 角色 | 同一节点类型在不同字段位置上的语法角色，例如 `Identifier` 作为读取值与作为赋值目标 |
-| 引用 op | 以 `_ref` 结尾、实现 `LValRef` 或 `PatternRef` 的 op |
+| 引用 op | `LayoutRole` 为 `ref` 的 op（名称以 `_ref` 结尾，集合见 `packages/analysis/src/ir-ops.ts` 的 `REF_OPS`） |
 | 程序点 | 每个 op 的入口与出口 |
 | 透传 | 未覆盖的节点被包装为 `jsir.unlowered`，提升时原样返回 |
 | 投影 | 从 v2 op 派生 v1 形状记录的只读函数 |
@@ -77,8 +77,8 @@
 | IR-44 | 数据流事实遵守 `docs/program-analysis.md` 的事实合同：`proven` / `unknown` / `contradicted` 与稳定原因码；`truncated`、`complete: false`、`unknown` 都不是证明。 |
 | IR-50 | 默认 `analyzeProgram` 报告逐字节一致；`packages/cj/src/index.ts` 与 `packages/cj/src/cli.ts` 的导出及 arity 不变；不暴露 `--ir`。`report.cpg` 中的 `opName` 词汇保持 `js.call` / `js.tagged_template`。 |
 | IR-51 | 确定性：同一输入两次构建得到相同的打印文本、id 与事实 JSON；缓存命中只改变耗时。 |
-| IR-52 | 导入边界：`packages/analysis/src**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`deobfuscate.js`、`cli.js`；不构造代码。 |
-| IR-60 | 预算：每个 Cut 的净 LOC 不超过已批准的上限；不得借助子目录或非 `.js` 文件绕过统计。 |
+| IR-52 | 导入边界：`packages/analysis/src**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`packages/restore/src/deobfuscate.ts`、`packages/cj/src/cli.ts`；不构造代码。 |
+| IR-60 | 预算：每个 Cut 的净 LOC 不超过已批准的上限；不得借助子目录或非 `.js` / `.ts` 文件绕过统计。 |
 | IR-61 | 成本：默认路径 p95 增幅 ≤ 10%，峰值 RSS 增幅 ≤ 15%（20 对冷 / 热测量）。 |
 | IR-62 | 本体：事实与源码或测试同批更新；代码落地之前不新增词汇。 |
 
@@ -261,8 +261,8 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 | 非计算键 | `literal_property` / `literal_key` 属性 | 键本身是 op（`identifier`、字符串 / 数值字面量、`private_name`） | 节点↔op 规则保持机械，lowering / lifting 才能单表驱动 |
 | 动态导入 | `jsir.import` | `jsir.import_expression` | 与 Babel 8 节点类型一致 |
 | 模块说明符 | 属性数组 | Region 中的 op | 同上 |
-| 模板元素 | `template_element` + `template_element_value` | 单个 `template_element {raw, cooked?, tail}` | Babel 的 `value` 不是节点 |
-| 文件 | `jsir.file {comments}` | 无；`File.comments` 进入 `jsir.program` 的 trivia | 入口都从 `ast.program` 出发 |
+| 模板元素 | `template_element` + `template_element_value` | 单个 `template_element {value, tail}` | Babel 的 `value` 不是节点 |
+| 文件 | `jsir.file {comments}` | 无；注释随各节点的注释属性进入对应 op 的 trivia | 入口都从 `ast.program` 出发 |
 | 标识符 | 只有 `name` | 增加 `binding`、`scope` | 设计 §6 |
 | 透传 | 无 | `jsir.unlowered` | 设计 §7 |
 
@@ -272,10 +272,10 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ## 6. 绑定属性与动态作用域
 
-- `binding` 是 `createBindingTable().keyOf()` 产生的键：`bN` 或 `global:名字`（访问路径形式 `名字#bN` 仍由 `op-symbol.js` 组合）；非引用角色（键、标签、成员属性、导入导出名）为 `null`。
+- `binding` 是 `createBindingTable().keyOf()` 产生的键：`bN` 或 `global:名字`（访问路径形式 `名字#bN` 仍由 `packages/analysis/src/op-symbol.ts` 组合）；非引用角色（键、标签、成员属性、导入导出名）为 `null`。
 - `scope` 取 `"lexical"`、`"dynamic"` 或 `"none"`（非引用角色）。
 - 绑定键的编号取决于首次调用顺序。因此 IR 只在引用索引建立之后捕获绑定键，并由测试保证一致性（B20、B21）。`createBindingTable()` 同时按 `binding.identifier` 节点身份回退，使 `scope.crawl()` 之后重建 IR 仍得到相同的键。
-- 改写 AST 之后必须重建 IR：旧 IR 上的注解按 `stale-snapshot` 失效，与 `facts.js#advance()` 的语义一致。
+- 改写 AST 之后必须重建 IR：旧 IR 上的注解按 `stale-snapshot` 失效，与 `packages/restore/src/transformer/analysis/facts.ts#advance()` 的语义一致。
 
 ## 7. Lowering、lifting 与无损
 
@@ -283,7 +283,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 1. 对 `ast.program` 做一次遍历。子节点按字段所有权表落为操作数、Region、结构属性或 trivia。
 2. 表达式子树输出为后序 op 序列；父 op 通过 value 引用子 op 的结果。
-3. `Identifier` 按角色映射：读取 → `identifier`；绑定或赋值目标 → `identifier_ref`；其余 → 不带 `binding` 的 `identifier`。
+3. `Identifier` 按角色映射：读取 → `identifier`；绑定或赋值目标 → `identifier_ref`；其余 → `binding` 为 `null` 的 `identifier`。
 4. 未覆盖的节点包装为 `jsir.unlowered`。
 
 ### 7.2 Lifting
@@ -376,7 +376,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 - `packages/cj/src/index.ts` / `packages/cj/src/cli.ts` 的导出不变；`packages/verification/src/vv/baselines/api.json` 不变。
 - `ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；IR 仍是基础设施，不是第 11 个分析层。
 - `report.cpg` 中 `Call` 节点的 `opName` 保持 `js.call` / `js.tagged_template`，由投影产生。
-- v2 按消费者惰性构建；在 V2-4 之前默认路径不构建它。
+- `buildProgramIR()` 在默认路径上总是构建 `ModuleIR`（缺少 Program NodePath 时为 `null`）；单独的构建入口 `buildModuleIR()` 要求调用方传入已建立的 binding table。
 
 ## 11. 预算与节俭门禁
 
@@ -467,7 +467,7 @@ Pass = { name, requires, provides, run(ir, ctx) }     # 只读
 key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOptionsJson)
 ```
 
-`runPipeline` 先校验 `requires ⊆ provided`（`ir/pipeline-missing`）。AnalysisManager 为有界缓存（默认 `maxEntries = 64`），不跨进程持久化。IR-2（IR verifier + AnalysisManager / PassPipeline）仍是 FRONTIER。
+`runPipeline` 先校验 `requires ⊆ provided`（`ir/pipeline-missing`）。AnalysisManager 为有界缓存（默认 `maxEntries = 64`），不跨进程持久化。IR-2 的 AnalysisManager / PassPipeline 仍是 FRONTIER；IR verifier 已实现，见 §8。
 
 ### A.5 v1 混合分析不变量
 
@@ -491,12 +491,12 @@ key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOption
 | SSA 构造 | NO-GO | 部分解除：仅表达式的值 | 设计 §5 |
 | Region / block arguments | NO-GO | Region 解除；block arguments 保持 NO-GO | 程序点需要结构 |
 | Lowering / conversion | NO-GO | 解除 | 可逆设计 |
-| 以现有 CFG 基本块为 block，不建 Region 树 | v1 合同 | 替换 | op 级 block；`cfg.js` 为 FRONTIER |
+| 以现有 CFG 基本块为 block，不建 Region 树 | v1 合同 | 替换 | op 级 block；`packages/analysis/src/cfg.ts` 为 FRONTIER |
 | 第二个 op 之前不建 registry | NO-GO | 解除为常量 op 表 | 250 个类型需要一张表；不是动态 registry |
 | IR-2 AnalysisManager / PassPipeline | FRONTIER | 保持 FRONTIER | 引擎被直接调用 |
 | 跨轮稳定身份 | FRONTIER | 保持 FRONTIER | 身份只在快照内稳定 |
-| `Value` 是符号身份 | v1 模型 | 扩展 | op 结果 + 符号身份；`op-symbol.js` 仍是所有者 |
-| `ir/coverage-*` 与跨层诊断码 | 已规格、未实现 | 计划中延续 | 不静默丢弃 |
+| `Value` 是符号身份 | v1 模型 | 扩展 | op 结果 + 符号身份；`packages/analysis/src/op-symbol.ts` 仍是所有者 |
+| `ir/coverage-*` 与跨层诊断码 | 已规格、未实现 | 结构 / 覆盖码已实现，跨层诊断码计划中延续 | 不静默丢弃 |
 
 ### A.8 v1 已拍板（2026-12-05）
 

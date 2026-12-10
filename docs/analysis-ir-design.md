@@ -23,8 +23,8 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 | 缺口 | 出处 | 后果 |
 | --- | --- | --- |
 | 250 个 Babel 节点类型中只有 2 个有 op | `packages/analysis/src/call-op.ts#buildCallOps` | 分析层对调用以外的表达式没有统一表示，各层各自遍历 AST |
-| 数据流是语句粒度 | `packages/analysis/src/cfg.ts` 的 `CFGNode` 是语句；`dataflow.js#DefUseRecord` 只有 `nodeId` | 语句内的求值顺序不可见 |
-| 同语句先写后读必须拒绝 | `packages/restore/src/transformer/analysis/facts.ts` 的 `same-node-write`；`hybrid-analysis.js#uniqueDefinition` | `(p ? x=9 : x=8)+x` 这类读取点整条放弃，可证与不可证的用例无法区分 |
+| 数据流是语句粒度 | `packages/analysis/src/cfg.ts` 的 `CFGNode` 是语句；`packages/analysis/src/dataflow-types.ts` 的 `DefUseRecord` 只有 `nodeId` | 语句内的求值顺序不可见 |
+| 同语句先写后读必须拒绝 | `packages/restore/src/transformer/analysis/facts.ts` 的 `same-node-write`；`packages/restore/src/transformer/expression/hybrid-analysis.ts` 的 `uniqueDefinition` | `(p ? x=9 : x=8)+x` 这类读取点整条放弃，可证与不可证的用例无法区分 |
 | 没有表达式级 use-def、SSA、Region | 不存在 | 无法在读取点精度上回答「这个值从哪里来」 |
 | 三套支配者实现 | `packages/analysis/src/cfa.ts`、`packages/analysis/src/cdg.ts`、`packages/restore/src/transformer/control-flow/dominator-tree.ts` | 采用不同算法与预算，结论无法互证 |
 | 跨轮不承诺身份 | `analysis-ir.md` 附录 A | 每轮固定点重新 parse，节点身份在轮次边界失效 |
@@ -38,15 +38,15 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 
 1. **可逆。** AST → IR → AST 的往返在仓库生成器选项下逐字节一致，并且是每一刀都成立的不变量。
 2. **可分析。** 每个 op 前后有程序点；控制流由 Region 结构派生；分析结果满足现有事实合同（`proven` / `unknown` / `contradicted` 与稳定原因码）。
-3. **单一权威。** 绑定身份仍由 `references.js#createBindingTable` 与 `op-symbol.js` 拥有；效果仍由 `eff.js` 与 `effect-model.js` 拥有；求值仍用 `packages/core/src/shared/constant-eval.ts` 与 `abstract-value.ts`。
-4. **原地替换。** v2 位于 `packages/analysis/src` 顶层，最终取代 v1 的 `ir.js` / `ir-verify.js` / `call-op.ts` 中的 op 构造。
+3. **单一权威。** 绑定身份仍由 `packages/analysis/src/references.ts` 的 `createBindingTable` 与 `packages/analysis/src/op-symbol.ts` 拥有；效果仍由 `eff.ts` 与 `effect-model.ts` 拥有；求值仍用 `packages/core/src/shared/constant-eval.ts` 与 `packages/analysis/src/abstract-value.ts`。
+4. **原地替换。** v2 位于 `packages/analysis/src` 顶层，最终取代 v1 的 `packages/analysis/src/ir.ts` / `packages/analysis/src/ir-verify.ts` / `call-op.ts` 中的 op 构造。
 5. **确定、有界、fail-closed。** 与现有分析层相同的边界。
 
 ### 非目标
 
 - 变换 pass、Pattern Rewrite、PassManager：另立规格。
 - 嵌入 MLIR 运行时、TableGen 代码生成、Bazel。
-- 替换语句级 `cfg.js`：列为 FRONTIER（§9）。
+- 替换语句级 `packages/analysis/src/cfg.ts`：列为 FRONTIER（§9）。
 - IR 内置动态求值：`packages/analysis/src**` 不得导入 `engine/`，动态证据仍由 trace / fuzz 层提供。
 - 公开 API 或 CLI 变化，包括 `--ir`。
 
@@ -59,7 +59,7 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 | 采纳 | l-value / r-value 拆分（`identifier_ref` 与 `identifier`） | 显式表达「引用」与「值」 |
 | 采纳 | Region 表达结构化控制流；`expr_region_end` / `exprs_region_end` 终结符 | 嵌套结构完整保留，提升是结构递归 |
 | 采纳 | 接口即 trait | 表达式 / 语句 / 声明 / 字面量 / 引用 / 函数 |
-| 采纳 | 流敏感、条件数据流：程序点 + 值状态 + 工作列表 + join | 见 JSIR `docs/dataflow_analysis.md` |
+| 采纳 | 流敏感、条件数据流：程序点 + 值状态 + 工作列表 + join | 见 JSIR 仓库的数据流分析文档 |
 | 调整 | 标识符身份：JSIR 只有 `name`；v2 带解析后的 `binding` | 见 §6 |
 | 调整 | 无损的定义：JSIR 追求源码文本一致；v2 追求生成字节一致 | 见 §8 |
 | 调整 | 覆盖性：JSIR 无机器检查；v2 有节点覆盖不变量 | 见 §7 |
@@ -113,11 +113,11 @@ Value  = { id, def: Op }                # 单赋值：def 唯一
 
 ### 为什么只有一个 dialect
 
-JSIR 把平铺 op 放在 `jsir`，把带 Region 的结构 op 放在后加的 `jshir`。这个区分是增量开发的产物：`function_expression`、`class_declaration` 同样带 Region，却属于 `jsir`。v2 用一个 dialect，结构化程度由 Region 种类和接口表达。op 表保留一列 JSIR 对应名，便于把它的 55 个 conversion 用例移植为对照夹具。
+JSIR 把平铺 op 放在 `jsir`，把带 Region 的结构 op 放在后加的 `jshir`。这个区分是增量开发的产物：`function_expression`、`class_declaration` 同样带 Region，却属于 `jsir`。v2 用一个 dialect，结构化程度由 Region 种类和角色表达。
 
 ### 变量不是 SSA
 
-与 JSIR 一致：SSA 只用于表达式的值。变量是按绑定键索引的符号，数据流状态是 `Map<bindingKey, AbstractValue>`。原因是 JavaScript 的变量可被闭包、`eval`、`arguments` 从非语法位置写入，强行做变量 SSA 需要一套别名模型，而仓库已有的拒绝原因码（`closure-write`、`arguments-alias`、`dynamic-scope`）正是在表达这些边界。
+与 JSIR 一致：SSA 只用于表达式的值。变量是按绑定键索引的符号，数据流状态是 `Map<bindingKey, AbstractValue>`。原因是 JavaScript 的变量可被闭包、`eval`、`arguments` 从非语法位置写入，强行做变量 SSA 需要一套别名模型，而仓库已有的拒绝原因码（事实层的 `dynamic-scope`，标量传播 pass 的 `scalar-closure-write` 与 `scalar-arguments-alias`）正是在表达这些边界。
 
 ## 6. l-value、r-value 与绑定身份
 
@@ -128,8 +128,8 @@ a = b;
 ```
 
 ```text
-%0 = jsir.identifier_ref {name: "a", binding: "a#b0"}
-%1 = jsir.identifier     {name: "b", binding: "b#b1"}
+%0 = jsir.identifier_ref {name: "a", binding: "b0"}
+%1 = jsir.identifier     {name: "b", binding: "b1"}
 %2 = jsir.assignment_expression {operator: "="} (%0, %1)
 jsir.expression_statement (%2)
 ```
@@ -140,9 +140,9 @@ jsir.expression_statement (%2)
 
 JSIR 的 `identifier` 只有名字，所以同名遮蔽需要分析层自己借助作用域信息解决。v2 在 lowering 时通过现有 binding table 把 `name` 解析成 `binding` 属性：
 
-- 绑定键形如 `x#bN` 或 `global:x`，由 `createBindingTable().keyOf()` 产生，权威所有者不变。
+- 绑定键形如 `bN` 或 `global:x`，由 `createBindingTable().keyOf()` 产生，权威所有者不变；带名字的访问路径 `x#bN` 由 `packages/analysis/src/op-symbol.ts` 组合。
 - 键的编号取决于 `keyOf` 的首次调用顺序，因此 **lowering 不得抢在 `extractReferences` 之前调用 `keyOf`**；中间阶段由差分测试保证 op 的 `binding` 与同一 AST 节点的引用记录键一致。
-- `scope.crawl()` 会给作用域自己的 Binding 换新对象身份（`facts.js` 已记录这一点）。lowering 只读 `path.scope.getBinding()`，不 `crawl`，不发起独立 `traverse()`，把键作为字符串写入 op。
+- `scope.crawl()` 会给作用域自己的 Binding 换新对象身份（`packages/restore/src/transformer/analysis/facts.ts` 已记录这一点）。lowering 只读 `path.scope.getBinding()`，不 `crawl`，不发起独立 `traverse()`，把键作为字符串写入 op。
 - 函数处于 `with` 或直接 `eval` 的影响范围内时，其中的标识符 op 带 `scope: "dynamic"`，分析一律返回 `unknown` / `dynamic-scope`。
 
 ## 7. 覆盖与透传
@@ -152,14 +152,14 @@ JSIR 的 `identifier` 只有名字，所以同名遮蔽需要分析层自己借�
 ```text
 NodeCoverage：对 Object.keys(NODE_FIELDS) 的每个类型恰好一条记录
   status = "lowered" | "passthrough"
-  family = core | jsx | typescript | flow | experimental
+  family = core | jsx | typescript | flow | experimental | auxiliary
   reason = null | 稳定原因码
 ```
 
 - 被排除的族（JSX、TS、Flow、实验性）永久透传，并带族原因。
 - 核心族按 V2-1、V2-2 逐步转为 `lowered`。尚未覆盖的核心类型用 `jsir.unlowered` 透传：它把 AST 节点原样保存在不可序列化的 `origin` 里，提升时原样返回。
 - 一旦某个类型被声明为 `lowered`，IR 中出现它的 `jsir.unlowered` 即为 `ir/unlowered-covered`。
-- `NODE_FIELDS` 中出现而 op 表不认识的类型触发 `ir/coverage-unknown-type`。
+- 覆盖记录里出现 `NODE_FIELDS` 不认识的类型触发 `ir/coverage-unknown-type`；`NODE_FIELDS` 中 op 表尚未覆盖的类型只是带族原因的 `passthrough` 记录。
 
 这让「全覆盖为目标、分 Cut 交付」与「往返不变量每刀成立」同时成立：任何一刀，未覆盖的语法只是分析看不见，不会被改坏。
 
@@ -195,7 +195,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 ### 与语句级 `cfg.js` 的关系
 
-`cfg.js` 有 12 个文件引用 `buildProgramCFG`，其 `nodeId` 出现在公开报告与动态观察匹配中。v2 的 op 级 CFG 是新的权威，但**替换 `cfg.js` 是 FRONTIER**：本计划只交付一份差分测试（把 op 级边收缩到语句粒度后，与 `buildProgramCFG` 的可达性与边种类比较）。触发条件是出现第二个需要 op 程序点进入公开报告的消费者。
+`packages/analysis/src/cfg.ts` 的 `buildProgramCFG` 被多个文件引用，其 `nodeId` 出现在公开报告与动态观察匹配中。v2 的 op 级 CFG 是新的权威，但**替换语句级 CFG 是 FRONTIER**：本计划只交付一份差分测试（把 op 级边收缩到语句粒度后，与 `buildProgramCFG` 的可达性与边种类比较）。触发条件是出现第二个需要 op 程序点进入公开报告的消费者。
 
 ## 10. 数据流引擎
 
@@ -217,14 +217,14 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 ## 11. 消费者如何迁移
 
-在 V2-4 之前，v2 没有生产消费者，默认 `analyzeProgram` 路径不构建它。迁移一律通过投影，而不是改写消费者：
+默认 `analyzeProgram` 路径经 `buildProgramIR()` 已构建 `ModuleIR`，但公开报告不暴露它。迁移一律通过投影，而不是改写消费者：
 
 | v1 表面 | v2 投影 | 时点 |
 | --- | --- | --- |
-| `js.call` / `js.tagged_template` op 记录 | `jsir.call_expression` / `new_expression` / `optional_call_expression` / `tagged_template_expression` 上的注解接口 `CallOpInterface`、`EffectOpInterface` | V2-4b |
-| `callSiteRecordOf` / `callGraphFieldsOf` / `abstractUnresolvedOf` / `observationTargetOf` | 签名不变，内部改为读取投影 | V2-4b |
+| `js.call` / `js.tagged_template` op 记录 | `call-op.ts` 的 `CALL_LIKE` 所列 v2 op（`jsir.call_expression` / `new_expression` / `optional_call_expression` / `tagged_template_expression`）上的投影 | V2-4b |
+| `callGraphFieldsOf` / `abstractUnresolvedOf` | 签名不变，内部改为读取投影 | V2-4b |
 | `report.cpg` 中的 `opName` | 继续输出 `js.call` / `js.tagged_template` 作为投影标签 | 不变 |
-| `facts.js#queryConstant` 的语句粒度到达定义 | op 级到达定义与常量状态（`op-facts.js`） | V2-4a |
+| `packages/restore/src/transformer/analysis/facts.ts#queryConstant` 的语句粒度到达定义 | op 级到达定义与常量状态（`packages/restore/src/transformer/analysis/op-facts.ts`） | V2-4a |
 
 公开报告逐字节一致是每一刀的退出条件。
 
@@ -233,11 +233,11 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 | 方案 | 否决原因 |
 | --- | --- |
 | 新顶层目录 `src/cjir` 或子目录 `packages/analysis/src/ir` | 用户决定原地替换；此外子目录会躲开三道门禁——LOC 统计与 taxonomy 登记都是非递归的 `readdirSync`，INV-8 只检查前缀 |
-| 把 op 表做成 JSON | 同上：LOC 门禁只统计 `.js` |
+| 把 op 表做成 JSON | 同上：LOC 门禁只统计 `.js` / `.ts` |
 | 双 dialect `jsir` / `jshir` | §5 |
 | 把原始 AST 节点整体放进 trivia | 这样往返永远通过，但分析会失去结构；只允许排除族与声明的原子类型进入 trivia |
 | 深冻结的 IR | 与后续变换规格冲突；只读改为合同 + 结构摘要校验 |
-| 在本计划内替换 `cfg.js` | §9 |
+| 在本计划内替换语句级 CFG | §9 |
 | 变量 SSA / phi | §5 |
 
 ## 13. 风险与开放问题
@@ -249,7 +249,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 | R3 | `same-node-write` 的取舍改变已钉住的拒绝断言 | 保留原因码，只让可证用例转 `proven`；需用户确认（计划 V2-4a） |
 | R4 | 绑定键编号依赖首次调用顺序 | lowering 不先于 `extractReferences` 调用 `keyOf`；差分测试 B20 |
 | R5 | `scope.crawl()` 换 Binding 身份 | lowering 不 `crawl`，键以字符串捕获；测试 B13、B21 |
-| R6 | 默认路径成本上升 | v2 按消费者惰性构建；V2-0 起有成本 lane |
+| R6 | 默认路径成本上升 | 默认路径已经构建 `ModuleIR`；V2-0 起有成本 lane |
 | R7 | trivia 范围不清导致无损不可证 | 字段所有权表 + verifier 的不相交检查 |
 | R8 | lowering 与 lifting 分刀会让往返不变量在中间刀不成立 | 二者同刀落地（V2-1） |
 | R9 | 替换 `cfg.js` 需要逐字复现公开报告中的 `nodeId` | FRONTIER，只交付差分测试 |
@@ -263,7 +263,6 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 开放问题（不阻塞文档）：
 
 - op 级 IR 是否真的能让标量传播回到成本门限之内——V2-4a 测量后回答。
-- 是否为 `keyOf` 增加按 `binding.identifier` 节点身份的索引，让全部 7 个调用点都对 `crawl()` 免疫——需要单独的 ATDD 与批准。
 - 跨轮稳定身份是否值得引入持久 ID——保持 FRONTIER。
 
 ## 14. 已拍板（2026-12-09）
