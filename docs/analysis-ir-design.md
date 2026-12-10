@@ -30,7 +30,7 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 | 跨轮不承诺身份 | `analysis-ir.md` 附录 A | 每轮固定点重新 parse，节点身份在轮次边界失效 |
 | 源码保真不保留 | `packages/restore/src/rebuild.ts` 始终记录 `source-text-not-preserved` | 没有「变换前后等价」的结构化证明载体 |
 
-节点类型数字来自 `@babel/types` 8.1.5 的 `NODE_FIELDS`：共 250 个，其中核心 89 个、JSX 15 个、TS 79 个、Flow 57 个、实验性 10 个。
+节点类型的族归属（核心 / JSX / TypeScript / Flow / 实验性 / 辅助）由 `packages/analysis/src/ir-ops.ts` 的 `familyOf()` 判定。
 
 ## 2. 目标与非目标
 
@@ -85,31 +85,11 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 
 ## 5. Op 模型
 
-```text
-ModuleIR
-  version: 2
-  sourceHash, astVersion                 # 快照身份
-  root: jsir.file
-  table                                 # 唯一的 binding table
-  ops: Op[]                             # id 在 ModuleIR 内连续
-  values: Value[]                       # id 在 ModuleIR 内连续
-
-Op     = { name, id, block, index, operands[], results[], regions[], attributes, span, trivia, annotations }
-Block  = { region, ops[] }              # 每个块恰好属于一个 Region
-Region = { parent op, 字段名, kind, block }
-Value  = { id, def: Op }                # 单赋值：def 唯一
-```
+`ModuleIR` / `IROp` / `IRBlock` / `IRRegion` / `IRValue` 的字段以 `packages/analysis/src/ir-core.ts` 为准：根 op 是 `jsir.program`，op id 与 value id 各自在 `ModuleIR` 内连续，每个块恰好属于一个 Region，`Value` 单赋值（`def` 唯一）。
 
 ### Region 种类
 
-种类由块的终结符决定，与 JSIR 相同：
-
-| kind | 终结符 | 用途 |
-| --- | --- | --- |
-| `stmts` | 无（最后一个 op 即末尾） | 语句列表：程序体、块体、`switch` 的 case 列表 |
-| `stmt` | 无 | 单条语句：`if` 的分支、循环体、`try` 的块 |
-| `expr` | `jsir.expr_region_end (%e)` | 求值时机受控的单个表达式：循环条件、逻辑右操作数 |
-| `exprs` | `jsir.exprs_region_end (%e1, %e2, …)` | 表达式列表：函数参数、变量声明符、对象字面量 |
+种类由块的终结符决定，与 JSIR 相同；种类、终结符及每个 op 使用哪种 Region 以 `packages/analysis/src/ir-ops.ts` 的 op 表为准。
 
 ### 为什么只有一个 dialect
 
@@ -179,37 +159,17 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 ## 9. Region 到 op 级 CFG
 
-数据流分析不直接遍历 Region，而是先从 Region 结构派生 op 级程序点与控制流边：
+数据流分析不直接遍历 Region，而是先从 Region 结构派生 op 级程序点与控制流边：直线顺序、条件分支、循环回边与 `switch` 的 case 入口。派生规则以 `packages/analysis/src/ir-cfg.ts` 的 `buildOpCFG()` 为准，边种类以其 `OpCFGEdgeKind` 为准。函数与类的体不与外围连边，属于另一个函数的控制流。
 
-| 结构 | 边 |
-| --- | --- |
-| 直线 | 每个 op 的出口 → 下一个 op 的入口 |
-| `if_statement` | 条件出口 → 两个分支的入口；分支出口 → 汇合点 |
-| `while` / `do_while` / `for` | 条件出口 → 体入口与出口；体出口 → 条件入口（回边） |
-| `for_in` / `for_of` | 右值出口 → 体入口与出口；体出口 → 迭代点 |
-| `switch_statement` | 判别式出口 → 各 case；case 间贯穿 |
-| `try_statement` | 块内每个可能抛出的 op → handler 入口；各出口 → finalizer |
-| `break` / `continue` / `return` / `throw` | 到对应目标的突变边 |
-| `logical_expression` / `conditional_expression` / 可选链 | 短路边 |
-| 函数与类的体 | 不连边；属于另一个函数的 `ModuleIR` 子图 |
-
-### 与语句级 `cfg.js` 的关系
+### 与语句级 `cfg.ts` 的关系
 
 `packages/analysis/src/cfg.ts` 的 `buildProgramCFG` 被多个文件引用，其 `nodeId` 出现在公开报告与动态观察匹配中。v2 的 op 级 CFG 是新的权威，但**替换语句级 CFG 是 FRONTIER**：本计划只交付一份差分测试（把 op 级边收缩到语句粒度后，与 `buildProgramCFG` 的可达性与边种类比较）。触发条件是出现第二个需要 op 程序点进入公开报告的消费者。
 
 ## 10. 数据流引擎
 
-| 概念 | v2 的取法 | 复用 |
-| --- | --- | --- |
-| 程序点 | 每个 op 的入口与出口 | 新增 |
-| 状态 | `Map<bindingKey, AbstractValue>` | `abstract-state.ts` 的 `joinStates` / `sameState` / `widenState` |
-| 值格 | 现有 `AbstractValue`（`bottom` / `constant` / `interval` / `unknown` 等） | `lattice.js` 的 `joinValues` / `valuesEqual` |
-| 转移函数 | 按 op 名分派；没有转移函数的 op 把被写绑定置为 `unknown` 并记 `unmodeled-op` | `abstract-value.ts#abstractBinary`、`packages/core/src/shared/constant-eval.ts` |
-| 驱动 | 工作列表；状态变化时把依赖的程序点重新入队 | 终止语义沿用 `packages/core/src/shared/fixpoint.ts`：状态相等即收敛，回环即停止 |
-| 条件 | 条件被证明为常量时只走可行边；不可达分支的状态保持 bottom | 与抽象解释层相同的 `REACHABLE` 约定 |
-| 预算 | 确定性上限（访问次数、状态键数）；超限记 `budget-exhausted` / `not-converged`，结果为 `unknown` | `packages/core/src/shared/budgets.ts` |
+引擎在 `packages/analysis/src/ir-dataflow.ts`：状态是 `Map<bindingKey, AbstractValue>`，值格复用 `lattice.ts` 的 `AbstractValue`（`joinValues` / `valuesEqual`），常量折叠复用 `packages/analysis/src/abstract-value.ts` 的 `abstractBinary` 与 `packages/core/src/shared/constant-eval.ts`；转移函数按 op 名登记，工作列表在状态变化时把依赖的程序点重新入队，队列排空即 `converged`。访问预算由该文件的 `DEFAULT_MAX_VISITS` 约定，超出即停止并置 `converged=false`；预算耗尽或不收敛时的事实原因码要求见规格 IR-41。
 
-设计约束来自 JSIR 数据流文档的单调性与有限高度要求：转移函数必须保序，格高有限，循环才能终止。
+设计约束来自 JSIR 数据流文档的单调性与有限高度要求：转移函数必须保序，格高有限，循环才能终止。条件被证明为常量时只走可行边；不可达分支的状态保持 bottom，与抽象解释层相同的 `REACHABLE` 约定。
 
 **关于 `same-node-write`。** op 级精度让 `x = 1; if (p) { x = 1 } return x` 这类读取点可以被证明，但不会让 `packages/verification/src/optimization/known-counterexamples.test.ts` 的三个反例变得可证——它们在读取点的 join 本来就非常量。计划保留 `same-node-write` 给「同一语句内先写后读且 join 不是单一常量」的读取点，被钉住的拒绝断言保持不变；只有可证用例从 `unknown` 变为 `proven`。
 
@@ -244,21 +204,21 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 | # | 风险 | 应对 |
 | --- | --- | --- |
-| R1 | 设计时 LOC 门禁：25,633 行，上限 25,750；v2 估算净增约 2,600 行 | 当时需批准预算包络；实际增量与后续 TypeScript 迁移理由记录在 `packages/verification/src/analysis/loc-budget.test.ts`，当前上限为 35,144。 |
-| R2 | 通过子目录或非 `.js` 文件绕过门禁 | 规格明文禁止（规格 §11） |
+| R1 | 设计时 LOC 门禁：v2 的估算净增接近当时的预算上限 | 当时需批准预算包络；实际增量与后续 TypeScript 迁移理由记录在 `packages/verification/src/analysis/loc-budget.test.ts`，当前上限以该测试为准。 |
+| R2 | 通过子目录或不计入统计的文件绕过门禁 | 规格明文禁止（规格 §11） |
 | R3 | `same-node-write` 的取舍改变已钉住的拒绝断言 | 保留原因码，只让可证用例转 `proven`；需用户确认（计划 V2-4a） |
 | R4 | 绑定键编号依赖首次调用顺序 | lowering 不先于 `extractReferences` 调用 `keyOf`；差分测试 B20 |
 | R5 | `scope.crawl()` 换 Binding 身份 | lowering 不 `crawl`，键以字符串捕获；测试 B13、B21 |
 | R6 | 默认路径成本上升 | 默认路径已经构建 `ModuleIR`；V2-0 起有成本 lane |
 | R7 | trivia 范围不清导致无损不可证 | 字段所有权表 + verifier 的不相交检查 |
 | R8 | lowering 与 lifting 分刀会让往返不变量在中间刀不成立 | 二者同刀落地（V2-1） |
-| R9 | 替换 `cfg.js` 需要逐字复现公开报告中的 `nodeId` | FRONTIER，只交付差分测试 |
-| R10 | 每新增一个顶层文件都要改 INV-8 / INV-9、facts 与 taxonomy 集合 | 文件数控制在 8 个以内，本体编辑按刀批量进行 |
+| R9 | 替换语句级 CFG 需要逐字复现公开报告中的 `nodeId` | FRONTIER，只交付差分测试 |
+| R10 | 每新增一个顶层文件都要改 INV-8 / INV-9、facts 与 taxonomy 集合 | 顶层文件数受控，本体编辑按刀批量进行 |
 | R11 | dead-code lane 把导出视为已使用，没有消费者的 v2 模块也能通过 | 规则：没有测试覆盖的 v2 模块不得合入；没有生产消费者不得声称能力 |
-| R12 | 每类型一对 `lowerX` / `liftX` 函数会触发重复代码门禁（60 节点、>2 组），百分支 `switch` 会超过圈复杂度 50 | 两个通用遍历器由同一张表驱动，不写按类型的函数 |
+| R12 | 每类型一对 `lowerX` / `liftX` 函数会触发重复代码门禁，百分支 `switch` 会超过圈复杂度门禁 | 两个通用遍历器由同一张表驱动，不写按类型的函数 |
 | R13 | v1 规格承诺但未实现的 `ir/coverage-*` 与跨层诊断码 | 在 v2 中列为「计划中」延续，不静默丢弃 |
 | R14 | `packages/analysis/src**` 不得导入 `engine/` | IR 不内置动态求值 |
-| R15 | 估算与门禁数字均为评审估计（约 ±40%），非实测 | 每刀开工时以实测替换 |
+| R15 | 估算与门禁数字均为评审估计，非实测 | 每刀开工时以实测替换 |
 
 开放问题（不阻塞文档）：
 

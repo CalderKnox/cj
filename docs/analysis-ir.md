@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格
 
 - 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2；存在 Program NodePath 时附带 `ModuleIR`，否则为 `null`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
-- 当前基线：`packages/analysis/src` 由 `packages/verification/src/analysis/loc-budget.test.ts` 的 **35,144** 行硬预算约束；测试注释记录每次增量的原因。下文预算表保留 v2 开发前的估算。
+- 当前基线：`packages/analysis/src` 的行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束，当前上限与每次增量的原因记录在该测试里；各 Cut 的实际增量见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority 或不可表达不变量驱动，并在同一 Cut 删除被替代的代码。
@@ -86,25 +86,7 @@
 
 ### 4.1 单位层级
 
-```text
-ModuleIR
-  version: 2
-  sourceHash, astVersion             # 快照身份
-  root: Op                           # jsir.program
-  table                              # 唯一的 binding table（createBindingTable() 只在 ir.js 调用一次）
-  ops: Op[]                          # id 0..n-1
-  values: Value[]                    # id 0..m-1
-  coverage: NodeCoverage[]           # 每个节点类型一条
-  diagnostics: Diagnostic[]
-```
-
-```text
-Op     = { name, id, block, index, operands: Value[], results: Value[],
-           regions: {字段名: Region}, attributes, span, trivia, annotations, origin? }
-Block  = { region, ops: Op[] }
-Region = { parent: Op, field, kind, block }
-Value  = { id, def: Op }
-```
+`ModuleIR` / `IROp` / `IRBlock` / `IRRegion` / `IRValue` 的字段以 `packages/analysis/src/ir-core.ts` 为准。根 op 是 `jsir.program`。`ModuleIR.table` 是共享的 binding table：由调用方经 `options.table` 注入，未注入时由 `packages/analysis/src/ir.ts` 的 `buildProgramIR()` 创建。
 
 ### 4.2 三个平面
 
@@ -118,16 +100,11 @@ op 表为每个 op 声明结构键。verifier 检查 `trivia` 的键与结构键
 
 ### 4.3 Region 种类
 
-| kind    | 终结符                                | 用途                     |
-| ------- | ------------------------------------- | ------------------------ |
-| `stmts` | 无                                    | 语句列表                 |
-| `stmt`  | 无                                    | 单条语句                 |
-| `expr`  | `jsir.expr_region_end (%e)`           | 求值时机受控的单个表达式 |
-| `exprs` | `jsir.exprs_region_end (%e1, %e2, …)` | 表达式列表               |
+Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFieldKind` / `TERMINATORS` 为准。
 
 ## 5. Op 集合
 
-单一 dialect `jsir`。命名规则：mnemonic 是 Babel 节点类型的 snake_case，引用角色加 `_ref` 后缀。记法：`op {属性} (操作数) [区域: 种类] → 结果`；`?` 表示可选。
+单一 dialect `jsir`。命名规则：mnemonic 是 Babel 节点类型的 snake_case，引用角色加 `_ref` 后缀。
 
 ### 5.1 语法族与交付
 
@@ -136,124 +113,15 @@ op 表为每个 op 声明结构键。verifier 检查 `trivia` 的键与结构键
 | F0 | 程序与 directive、语句容器、叶表达式、call-like、标识符与其引用 | V2-1 |
 | F1 | 其余表达式、pattern、声明、模块 | V2-2 |
 | F2 | 控制流 Region、函数、类 | V2-2 |
-| 排除 | JSX（15）、TypeScript（79）、Flow（57）、实验性（10） | 永久透传 |
+| 排除 | JSX、TypeScript、Flow、实验性 | 永久透传 |
 
-### 5.2 容器与语句
+族的归属由 `ir-ops.ts` 的 `familyOf()` 判定。
 
-```text
-jsir.program {source_type} [body: stmts, directives: stmts]
-jsir.directive (%value)
-jsir.block_statement [body: stmts, directives: stmts]
-jsir.expression_statement (%expression)
-jsir.empty_statement
-jsir.debugger_statement
-jsir.with_statement (%object) [body: stmt]
-jsir.return_statement (%argument?)
-jsir.labeled_statement (%label) [body: stmt]
-jsir.break_statement (%label?)
-jsir.continue_statement (%label?)
-jsir.if_statement (%test) [consequent: stmt, alternate?: stmt]
-jsir.switch_statement (%discriminant) [cases: stmts]
-jsir.switch_case [test?: expr, consequent: stmts]
-jsir.throw_statement (%argument)
-jsir.catch_clause (%param?) [body: stmt]
-jsir.try_statement [block: stmt, handler?: stmt, finalizer?: stmt]
-jsir.while_statement [test: expr, body: stmt]
-jsir.do_while_statement [body: stmt, test: expr]
-jsir.for_statement [init_declaration?: stmt | init_expression?: expr, test?: expr, update?: expr, body: stmt]
-jsir.for_in_statement  (%left_lval? | [left_declaration: stmt], %right) [body: stmt]
-jsir.for_of_statement  (%left_lval? | [left_declaration: stmt], %right) {await} [body: stmt]
-```
+### 5.2 Op 表
 
-### 5.3 声明、函数与类
+每个 op 的属性、操作数、Region、终结符与辅助 op 以 `packages/analysis/src/ir-ops.ts` 的 `LAYOUTS` 为准：lowering 与 lifting 都只读这张表。未覆盖的节点（排除族与辅助类型）是 `jsir.unlowered`，`origin` 保存 AST 节点。
 
-```text
-jsir.variable_declaration {kind} [declarations: exprs]
-jsir.variable_declarator (%id, %init?) → 值
-jsir.function_declaration (%id?) {generator, async} [params: exprs, body: stmt]
-jsir.function_expression   (%id?) {generator, async} [params: exprs, body: stmt] → 值
-jsir.arrow_function_expression (%id?) {generator, async, expression}
-    [params: exprs, body: stmt | expr] → 值
-jsir.class_declaration (%super_class?, %id?) [body: stmt]
-jsir.class_expression   (%super_class?, %id?) [body: stmt] → 值
-jsir.class_body [body: stmts]
-jsir.class_method          (%key, %id?) {computed, kind, static, generator, async} [params, body]
-jsir.class_private_method  (%key, %id?) {kind, static, computed, generator, async} [params, body]
-jsir.class_property            (%key) {computed, static} [value?: expr]
-jsir.class_private_property    (%key) {static} [value?: expr]
-jsir.static_block [body: stmts]
-jsir.private_name (%id) → 值
-```
-
-### 5.4 模块
-
-```text
-jsir.import_declaration {import_kind?} (%source) [specifiers: stmts, attributes: exprs]
-jsir.import_specifier (%local, %imported)
-jsir.import_default_specifier (%local)
-jsir.import_namespace_specifier (%local)
-jsir.import_attribute (%key, %value) → 值
-jsir.export_named_declaration {export_kind?} (%source?) [declaration?: stmt, specifiers: stmts, attributes: exprs]
-jsir.export_specifier (%local?, %exported)
-jsir.export_default_specifier (%exported)
-jsir.export_namespace_specifier (%exported)
-jsir.export_default_declaration [declaration_statement?: stmt | declaration_expression?: expr]
-jsir.export_all_declaration {export_kind?} (%source) [exported?: expr, attributes: exprs]
-```
-
-### 5.5 表达式
-
-```text
-jsir.identifier {name, binding, scope} → 值
-jsir.identifier_ref {name, binding, scope} → 引用
-jsir.this_expression → 值          jsir.super → 值
-jsir.import_expression (%source, %options?) → 值
-jsir.meta_property {meta, property} → 值
-jsir.null_literal → 值             jsir.string_literal {value} → 值
-jsir.numeric_literal {value} → 值  jsir.boolean_literal {value} → 值
-jsir.big_int_literal {value} → 值  jsir.reg_exp_literal {pattern, flags} → 值
-jsir.array_expression (%elements…) → 值          jsir.none → 值   # 数组空位
-jsir.spread_element (%argument) → 值
-jsir.object_expression [properties: exprs] → 值
-jsir.object_property      (%key, %value?) {computed, shorthand} → 值
-jsir.object_property_ref  (%key, %value)   {computed, shorthand} → 引用
-jsir.object_method (%key, %id?) {computed, kind, generator, async} [params, body] → 值
-jsir.unary_expression {operator, prefix} (%argument) → 值
-jsir.update_expression {operator, prefix} (%argument: 引用) → 值
-jsir.binary_expression {operator} (%left, %right) → 值
-jsir.assignment_expression {operator} (%left: 引用, %right) → 值
-jsir.logical_expression {operator} (%left) [right: expr] → 值
-jsir.conditional_expression (%test) [consequent: expr, alternate: expr] → 值
-jsir.member_expression (%object, %property) {computed} → 值
-jsir.member_expression_ref (%object, %property) {computed} → 引用
-jsir.optional_member_expression (%object, %property) {computed} → 值
-jsir.call_expression (%callee, %arguments…) → 值
-jsir.optional_call_expression (%callee, %arguments…) {optional} → 值
-jsir.new_expression (%callee, %arguments…) → 值
-jsir.tagged_template_expression (%tag, %quasi) → 值
-jsir.sequence_expression (%expressions…) → 值
-jsir.template_literal (%quasis…, %expressions…) → 值
-jsir.template_element {raw, cooked?, tail} → 值
-jsir.parenthesized_expression (%expression) → 值
-jsir.parenthesized_expression_ref (%expression) → 引用
-jsir.yield_expression (%argument?) {delegate} → 值
-jsir.await_expression (%argument) → 值
-jsir.array_pattern_ref (%elements…) → 引用
-jsir.object_pattern_ref [properties: exprs] → 引用
-jsir.rest_element_ref (%argument) → 引用
-jsir.assignment_pattern_ref (%left: 引用, %right) → 值
-```
-
-### 5.6 辅助 op
-
-```text
-jsir.expr_region_end (%value)
-jsir.exprs_region_end (%values…)
-jsir.directive_literal {value} → 值
-jsir.unlowered {node_type, family, reason}                 # origin 保存 AST 节点；中间阶段专用
-```
-
-### 5.7 与 google/jsir op 集的对应
+### 5.3 与 google/jsir op 集的对应
 
 | 差异 | JSIR | CJIR v2 | 原因 |
 | --- | --- | --- | --- |
@@ -266,9 +134,9 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 | 标识符 | 只有 `name` | 增加 `binding`、`scope` | 设计 §6 |
 | 透传 | 无 | `jsir.unlowered` | 设计 §7 |
 
-### 5.8 接口
+### 5.4 接口
 
-接口是查询函数加 verifier 契约，不是行为继承。v2 新增 `ProgramBodyElement`、`Statement`、`Declaration`、`ModuleDeclaration`、`Expression`、`Literal`、`LValRef`、`PatternRef`、`Function`；v1 的 `EffectOpInterface` 与 `CallOpInterface` 延续为注解接口。MLIR 不支持接口继承，因此每个 op 在 op 表中声明完整的接口列表（含祖先）。
+接口是查询函数加 verifier 契约，不是行为继承。op 的角色（根、语句、值、引用、终结符）与字段种类由 `packages/analysis/src/ir-ops.ts` 的 `LayoutRole` / `LayoutFieldKind` 声明。
 
 ## 6. 绑定属性与动态作用域
 
@@ -305,52 +173,21 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ### 7.4 字段所有权
 
-`NODE_FIELDS` 的每个字段恰好有一个所有者：结构（操作数、Region 或属性）或 trivia。不在 `NODE_FIELDS` 中的自有属性（注释、位置、`extra`）全部属于 trivia。字段级所有权表在 V2-1 从 `NODE_FIELDS` 生成并登记在 `ir-ops.js`；[附录 B](#附录-b节点覆盖清单)是类型级清单。
+`NODE_FIELDS` 的每个字段恰好有一个所有者：结构（操作数、Region 或属性）或 trivia。不在 `NODE_FIELDS` 中的自有属性（注释、位置、`extra`）全部属于 trivia。字段级所有权由 `packages/analysis/src/ir-ops.ts` 的 op 表声明；类型级的覆盖记录由同一文件的 `coverageRecords()` 从 `NODE_FIELDS` 生成。
 
 ## 8. Verifier
 
 诊断码是稳定字符串，前缀 `ir/`；按 `(opId, code)` 排序；只返回诊断，不抛异常。
 
-### 8.1 结构诊断（v2 新增）
+### 8.1 结构、覆盖与绑定诊断（v2 新增）
 
-| code | 条件 |
-| --- | --- |
-| `ir/unknown-op` | op 名不在 op 表中 |
-| `ir/operand-count` | 操作数数量与 op 表不符 |
-| `ir/operand-dangling` | 操作数的定义不存在，或在同块中晚于使用 |
-| `ir/region-kind` | 终结符与声明的 Region 种类不符 |
-| `ir/region-blocks` | Region 内多于一个 Block |
-| `ir/region-missing` | 必需的 Region 为空 |
-| `ir/region-exclusive` | 互斥的 Region 同时出现（如 `for` 的两种 init、箭头函数的两种 body） |
-| `ir/attribute-node` | 结构属性含 AST 节点 |
-| `ir/trivia-overlap` | trivia 与结构键相交，或 trivia 含核心族节点 |
-| `ir/ref-context` | 要求引用的位置出现非引用 op |
-| `ir/key-computed` | `computed` 与键 op 的种类不一致 |
-| `ir/value-def` | Value 被多次定义 |
-| `ir/missing-span` | 缺少 `span` |
+已登记的码以 `packages/analysis/src/ir-verify.ts` 的 `VERIFIER_CODES_V2` 为准，由 `verifyModule()` 产生；其中 `ir/region-exclusive` 与 `ir/key-computed` 已登记但尚无产生点。
 
-### 8.2 覆盖与透传诊断
+### 8.2 注解诊断（v1 的 12 个码延续）
 
-| code | 条件 |
-| --- | --- |
-| `ir/coverage-missing` | 节点类型没有覆盖记录 |
-| `ir/coverage-duplicate` | 同一节点类型多条记录 |
-| `ir/coverage-reason` | `passthrough` 缺少族原因 |
-| `ir/coverage-unknown-type` | `NODE_FIELDS` 中存在 op 表不认识的类型 |
-| `ir/unlowered-covered` | 已声明 `lowered` 的类型出现 `jsir.unlowered`，且原因不是登记过的族原因 |
+校验对象从 v1 的结构字段变为注解；码集合以同一文件的 `VERIFIER_CODES`（`verifyOp()` / `verifyOps()`）为准。
 
-### 8.3 绑定诊断
-
-| code                       | 条件                                        |
-| -------------------------- | ------------------------------------------- |
-| `ir/binding-form`          | `binding` 不符合 `名字#bN` 或 `global:名字` |
-| `ir/dynamic-scope-binding` | 动态作用域内的标识符缺少 `scope: "dynamic"` |
-
-### 8.4 注解诊断（v1 的 12 个码延续）
-
-校验对象从 v1 的结构字段变为注解：`ir/op-name`、`ir/form`、`ir/callee-kind`、`ir/receiver`、`ir/arg-paths`、`ir/effects`、`ir/resolution`、`ir/targets`、`ir/reason`、`ir/source-order`、`ir/attribute-node`、`ir/missing-span`。
-
-### 8.5 计划中（v1 规格承诺、尚未实现）
+### 8.3 计划中（v1 规格承诺、尚未实现）
 
 `ir/coverage-op-missing`、`ir/target-not-function`、`ir/target-other-cfg`、`ir/effect-totality`、`ir/callgraph-edge`、`ir/taint-orphan`、`ir/branch-evidence`、`ir/dynamic-match`、`ir/no-transform`。它们随各自的消费者迁移（V2-4a、V2-4b）落地。
 
@@ -358,17 +195,17 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ### 9.1 边的派生
 
-边的派生规则见设计 §9。`ir-cfg.ts` 输出 `{ points, edges: {from, to, kind} }`，边种类为 `next`、`true`、`false`、`back`、`break`、`continue`、`case`、`throw`、`return`、`short-circuit`、`finally`。
+边的派生规则见设计 §9。op 级 CFG 由 `packages/analysis/src/ir-cfg.ts` 的 `buildOpCFG()` 从 Region 结构派生；程序点、边种类与输出形状以该文件为准。
 
 ### 9.2 状态与转移
 
-- 程序点状态：`Map<bindingKey, AbstractValue>`，复用 `abstract-state.ts`。
-- 值状态：复用 `lattice.js` 的 `AbstractValue`。
-- 转移函数按 op 名在表中登记。没有转移函数的 op 把它可能写入的绑定置为 `unknown` 并记 `unmodeled-op`。
+- 程序点状态：`Map<bindingKey, AbstractValue>`；格运算复用 `lattice.ts` 的 `joinValues` / `valuesEqual`。
+- 值状态：复用 `lattice.ts` 的 `AbstractValue`。
+- 转移函数按 op 名登记在 `packages/analysis/src/ir-dataflow.ts` 的 `TRANSFERS`；没有转移函数的 op 不改变状态，值为 `unknown`。
 
 ### 9.3 事实与原因码
 
-数据流事实沿用 `FACT_REASONS` 中语义相同的码：`non-constant-join`、`same-node-write`、`closure-write`、`arguments-alias`、`dynamic-scope`、`uninitialized`、`signed-zero-ambiguity`、`not-converged`、`budget-exhausted`、`stale-snapshot`。v2 新增：`unmodeled-op`、`unlowered-op`。
+事实原因码以 `packages/restore/src/transformer/analysis/facts.ts` 的 `FACT_REASONS` 为准；op 级事实由 `packages/restore/src/transformer/analysis/op-facts.ts` 返回同一形状的 `{ result, value, reasonCode }`。
 
 ## 10. 兼容性与公共面
 
@@ -380,29 +217,11 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ## 11. 预算与节俭门禁
 
-| Cut   |     新增 |   删除 | 净（估算） |      申请上限 |
-| ----- | -------: | -----: | ---------: | ------------: |
-| V2-0  |        0 |      0 |          0 |             0 |
-| V2-1  | 约 1,350 |    179 |  约 +1,170 |    **+1,300** |
-| V2-2  |   约 940 |      0 |    约 +940 |    **+1,050** |
-| V2-3  |   约 610 |      0 |    约 +610 |      **+700** |
-| V2-4a |     ≤ 60 |      0 |      ≤ +60 |       **+80** |
-| V2-4b |     ≤ 60 |   ≥ 60 |        ≤ 0 |       **≤ 0** |
-| V2-5  |        0 | 约 190 |    约 −190 | **≤ 0（硬）** |
-| 合计  | 约 3,020 | 约 430 |  约 +2,590 |  **≤ +3,130** |
-
-以上是开发前的预算估算，精度约 ±40%；25,750 行是当时的基线，不能作为当前阻断状态。实际各阶段增量见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)，之后 TypeScript 迁移的增量及当前基线见 `packages/verification/src/analysis/loc-budget.test.ts`。不得通过降低门禁、删除守卫或移动文件绕过统计。其他约束：每个文件 ≤ 600 行（软）/ 1,300 行（硬）；每个函数圈复杂度 ≤ 50、认知复杂度 ≤ 80；重复代码（≥ 60 节点）不超过 2 组。
+每个 Cut 的净 LOC 上限与实际增量见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)；之后 TypeScript 迁移的增量与当前基线见 `packages/verification/src/analysis/loc-budget.test.ts`，文件行数、复杂度与重复代码阈值见 `packages/verification/src/vv/config.ts` 的 `check` 段。不得通过降低门禁、删除守卫或移动文件绕过统计。
 
 ## 12. 本体增量
 
-代码落地之前不新增词汇。每刀与源码同批提交：
-
-| Cut | 增量 |
-| --- | --- |
-| V2-1 | INV-8 / INV-9 的数量从 27 调整为新文件数；`cj:analysisModule cj:hasComponent` 加入 4 个新组件；`taxonomy.test.ts` 的 infrastructure 集合同步 |
-| V2-2、V2-3 | 同上，分别加入 `ir-print.js`、`ir-cfg.ts`、`ir-dataflow.ts` |
-| V2-4b | `cj:OpDefinition` 重新定义为 v2 的 call-like op；INV-13 的数量、`sourceFile`、verifier 接线随之更新 |
-| V2-5 | INV-11 的 `effectMeta` 来源文件；INV-13 的码数量；删除被替代的 v1 个体 |
+代码落地之前不新增词汇。每刀与源码同批提交；已落地的词汇、不变量数量与组件成员以 `ontology/facts/cj-facts.ttl` 为准。
 
 ## 13. 回滚
 
@@ -428,39 +247,21 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ## 附录 A：v1 现行合同与决策映射
 
-本附录在 V2-5 之前是规范性的。
+本附录是规范性的。
 
-### A.1 v1 模型
+### A.1 call op 记录
 
-v1 是只读的投影式 IR，op 绑定到 `cfgId + nodeId + sourceOrder`，不重建控制流。
-
-```text
-ProgramIR = { version: 1, program, functions, byId, cfgs, table, referencesById,
-              context, ops, opsTotal, opsTruncated, byOpId, byNodeId, byNode }
-Op        = { opName, id, cfgId, nodeId, sourceOrder, span, attributes, effects,
-              inputs, operands, results, provenance, origin }
-Value     = { kind: "binding" | "access-path" | "global" | "this" | "literal" | "unknown",
-              key, display }
-```
+call op 记录是 v2 call-like op 的投影，形状以 `packages/analysis/src/call-op.ts` 的 `CallOp` 为准；`v2OpId` 指向同一 AST 节点对应的 v2 op，其余字段取自引用层与调用解析。
 
 - dialect `js`；op 为 `js.call`（`CallExpression` / `NewExpression` / `OptionalCallExpression`）与 `js.tagged_template`。
-- `bindingKey` / `accessPath` 的唯一所有者是 `op-symbol.js`；IR 只包装，不重算。
-- 接口：`EffectOpInterface`（`effectsOf`）、`CallOpInterface`（`calleeOf`、`resolutionOf`、`targetsOf`、`argumentPathsOf`）。
+- `bindingKey` / `accessPath` 的唯一所有者是 `packages/analysis/src/op-symbol.ts`；IR 只包装，不重算。
 - `opId` 在一次 `analyzeProgram` 内稳定；不承诺跨轮身份。
 
-### A.2 v1 覆盖记录
+### A.2 Verifier
 
-```text
-CallLikeCoverage = { nodeId, nodeType, status: "op" | "excluded", opName, reason }
-```
+`verifyOp` / `verifyOps` 返回诊断，不抛异常，按 `(opId, code)` 排序。已实现 12 个码见 §8.2。v1 规格另列 `ir/key`、`ir/interface` 以及 §8.3 的语义与跨层码，均未实现。
 
-每个 call-like 节点恰好一条记录。
-
-### A.3 v1 Verifier
-
-`verifyOp` / `verifyOps` 返回诊断，不抛异常，按 `(opId, code)` 排序。已实现 12 个码见 §8.4。v1 规格另列 `ir/key`、`ir/interface` 以及 §8.5 的语义与跨层码，均未实现。
-
-### A.4 v1 Pass 与 AnalysisManager
+### A.3 Pass 与 AnalysisManager
 
 ```text
 Pass = { name, requires, provides, run(ir, ctx) }     # 只读
@@ -469,18 +270,18 @@ key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOption
 
 `runPipeline` 先校验 `requires ⊆ provided`（`ir/pipeline-missing`）。AnalysisManager 为有界缓存（默认 `maxEntries = 64`），不跨进程持久化。IR-2 的 AnalysisManager / PassPipeline 仍是 FRONTIER；IR verifier 已实现，见 §8。
 
-### A.5 v1 混合分析不变量
+### A.4 混合分析不变量
 
 - **H1（abstract ⊗ symbolic）**：同一条分支证据指向同一个 `cfgId + nodeId`。
 - **H2（static ⊗ dynamic）**：动态观察优先按 `sourceSpan` 匹配 op；一个 span 命中多个 op 记 `ir/dynamic-match`。
 - **H3（callgraph ⊗ abstract）**：`method` / `unresolved` 的差异由两个接口显式表达。
 - **H4（effect ⊗ taint）**：taint sink 指向调用时，必须引用带 `call` / `env` / `write` 效果的 op。
 
-### A.6 v1 CPG 与洞察投影（CPG-1、INSIGHT-1）
+### A.5 CPG 与洞察投影（CPG-1、INSIGHT-1）
 
-`packages/analysis/src/cpg.ts` 在 CJIR 与每函数 CFG 之上做只读投影：节点 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call`，边 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL`；`cpg-verify.ts` 校验结构。`insight.js` 在 CJIR / CPG / 10 个分析层之上做洞察编排，不新增 MECE 层。两者边界与 IR 相同：只读、确定、有界、fail-closed；默认报告不变。这两节在 v2 下继续成立。
+`packages/analysis/src/cpg.ts` 在 CJIR 与每函数 CFG 之上做只读投影，节点 / 边种类以 `packages/analysis/src/cpg-graph.ts` 为准，`cpg-verify.ts` 校验结构。`packages/analysis/src/insight.ts` 在 CJIR / CPG / 分析层之上做洞察编排，不新增 MECE 层。两者边界与 IR 相同：只读、确定、有界、fail-closed；默认报告不变。这两节在 v2 下继续成立。
 
-### A.7 v1→v2 决策映射
+### A.6 v1→v2 决策映射
 
 | v1 条目 | v1 状态 | v2 | 原因 |
 | --- | --- | --- | --- |
@@ -498,57 +299,6 @@ key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOption
 | `Value` 是符号身份 | v1 模型 | 扩展 | op 结果 + 符号身份；`packages/analysis/src/op-symbol.ts` 仍是所有者 |
 | `ir/coverage-*` 与跨层诊断码 | 已规格、未实现 | 结构 / 覆盖码已实现，跨层诊断码计划中延续 | 不静默丢弃 |
 
-### A.8 v1 已拍板（2026-12-05）
+### A.7 v1 已拍板（2026-12-05）
 
 IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 `js.tagged_template`；不暴露 `--ir`。
-
-## 附录 B：节点覆盖清单
-
-数字取自 `@babel/types` 8.1.5 的 `NODE_FIELDS`：250 个类型、619 个字段。
-
-| 族         |             数量 | 处理                             |
-| ---------- | ---------------: | -------------------------------- |
-| 核心       | 89（285 个字段） | F0 / F1 / F2 逐步 lowering       |
-| JSX        |               15 | 透传，原因 `family/jsx`          |
-| TypeScript |               79 | 透传，原因 `family/typescript`   |
-| Flow       |               57 | 透传，原因 `family/flow`         |
-| 实验性     |               10 | 透传，原因 `family/experimental` |
-
-未覆盖的核心族与辅助类型分别透传为 `family/pending` 与 `family/auxiliary`。
-
-核心族的 89 个类型：
-
-```text
-ArrayExpression ArrayPattern ArrowFunctionExpression AssignmentExpression AssignmentPattern
-AwaitExpression BigIntLiteral BinaryExpression BlockStatement BooleanLiteral BreakStatement
-CallExpression CatchClause ClassBody ClassDeclaration ClassExpression ClassMethod
-ClassPrivateMethod ClassPrivateProperty ClassProperty ConditionalExpression ContinueStatement
-DebuggerStatement Directive DirectiveLiteral DoWhileStatement EmptyStatement
-ExportAllDeclaration ExportDefaultDeclaration ExportDefaultSpecifier ExportNamedDeclaration
-ExportNamespaceSpecifier ExportSpecifier ExpressionStatement File ForInStatement ForOfStatement
-ForStatement FunctionDeclaration FunctionExpression Identifier IfStatement Import
-ImportAttribute ImportDeclaration ImportDefaultSpecifier ImportExpression
-ImportNamespaceSpecifier ImportSpecifier InterpreterDirective LabeledStatement LogicalExpression
-MemberExpression MetaProperty NewExpression NullLiteral NumericLiteral ObjectExpression
-ObjectMethod ObjectPattern ObjectProperty OptionalCallExpression OptionalMemberExpression
-ParenthesizedExpression PrivateName Program RegExpLiteral RestElement ReturnStatement
-SequenceExpression SpreadElement StaticBlock StringLiteral Super SwitchCase SwitchStatement
-TaggedTemplateExpression TemplateElement TemplateLiteral ThisExpression ThrowStatement
-TryStatement UnaryExpression UpdateExpression VariableDeclaration VariableDeclarator
-WhileStatement WithStatement YieldExpression
-```
-
-族归属与字段所有权由脚本从 `NODE_FIELDS` 生成，不手工维护。`File` 不产生 op：它的 `program` 字段就是 IR 根，`comments` 进入 `jsir.program` 的 trivia。`Import`（旧式动态导入的 callee）与 `InterpreterDirective` 只出现在其他节点的字段里。
-
-## 附录 C：诊断与原因码索引
-
-| 前缀 | 所属 | 定义处 |
-| --- | --- | --- |
-| `ir/` 结构 | IR-22 | §8.1 |
-| `ir/coverage-*`、`ir/unlowered-covered` | IR-20、IR-21 | §8.2 |
-| `ir/binding-*`、`ir/dynamic-scope-binding` | IR-30、IR-31 | §8.3 |
-| `ir/` 注解 | IR-50 | §8.4 |
-| `ir/` 计划中 | — | §8.5 |
-| `roundtrip/` | IR-13 | §7.3 |
-| `family/` | IR-20 | 附录 B |
-| 事实原因码 | IR-44 | §9.3、`facts.js#FACT_REASONS` |
