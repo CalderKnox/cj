@@ -4,28 +4,14 @@
 
 ## 布局
 
-| 路径 | 职责 |
-| --- | --- |
-| `src/*.test.ts`、`src/<area>/` | 按领域镜像源码模块的 Vitest 套件 |
-| `src/vv/` | 六阶段 V&V：`checks/`、`test-lanes/`、`validate/`、`stages/`、`harness/`、`baselines/` |
-| `src/reconstruction/` | 逆问题基准、语料生成器与独立 oracle |
-| `src/engine/` | 运行时探针证据生成与 engine 测试 |
-| `src/agent-text/` | 独立代理上下文实验（Python + `probes.mjs`，不参与 Vitest） |
+源码都在 `packages/verification/src/`，V&V harness 在 `packages/verification/src/vv/`；各目录职责以源码为准。
 
 ## 命令
 
-```bash
-pnpm test                       # 根目录：完整 Vitest 套件（直接转译 TypeScript）
-pnpm test:rebuild
-pnpm test:restore
-pnpm vv                         # 先构建，再运行六阶段 V&V（需要 open-ontologies）
-pnpm exec tsc -p packages/verification/tsconfig.check.json --noEmit
-```
-
-`tsc -b` 通过根 project references 检查该包；`tsconfig.check.json` 提供不写 `tsbuildinfo` 的单次检查，供并行工具使用。
+脚本清单见根 `package.json` 与 `packages/verification/package.json`。
 
 ## 边界
 
-- 只依赖 `cj`、`@cj/restore`、`@cj/engine`、`@cj/analysis`、`@cj/core`，不被它们依赖。
-- 测试与 harness 是 strict TypeScript；不要引入 `.js`、`any`、`@ts-ignore` 或 `@ts-nocheck`。
-- 证据、阈值与 lane 定义是 fail-closed 契约：修改阈值或 baseline 时必须在变更说明中给出原因。
+- 只依赖 `cj`、`@cj/restore`、`@cj/engine`、`@cj/analysis`、`@cj/core`，不被它们依赖：由 `src/source-layout.test.ts` 强制。
+- strict TypeScript，不引入 `.js`、`any`、`@ts-ignore` 或 `@ts-nocheck`：由 `tsc`、`src/source-layout.test.ts` 与 lint 预设强制。
+- 证据、阈值与 lane 定义是 fail-closed 契约：改动 `packages/verification/src/vv/baselines/` 或 `packages/verification/src/vv/config.json` 的 PR 必须在描述里写原因，由 `.github/workflows/reusable-ci.yml` 的 `baseline-rationale` job 用 `.github/scripts/assert-baseline-rationale.mjs` 强制，测试是 `src/baseline-rationale.test.ts`。
