@@ -65,7 +65,8 @@
 │       └── action.yml              # pnpm + Node + 依赖 + open-ontologies 的唯一安装处
 │
 └── scripts/
-    └── assert-stage.mjs            # 把某个 V&V 阶段 artifact 变成独立检查
+    ├── assert-stage.mjs            # 把某个 V&V 阶段 artifact 变成独立检查
+    └── check-action-pins.mjs       # 校验 workflow 中的 Action 固定到 commit SHA
 ```
 
 > 与通用模板的差异：本仓库没有按“域”拆分的 instruction 文件；
@@ -79,7 +80,7 @@
 | --- | --- | --- | --- |
 | PR / push `main` | `ci.yml` → `reusable-ci.yml` | `.vv/reports` 证据 artifact + 6 个阶段检查 | 任一类检查失败即阻断合并 |
 | `main` 上 CI 成功 | `cd.yml` | `dist/` tarball、SBOM、SHA256SUMS 候选制品 | 打包失败不产出制品；不发布 |
-| 推送 `vX.Y.Z` 标签 | `release.yml` | GitHub Release + 证明 + 制品 | 标签与 `package.json` 不一致即失败；V&V 失败即不发布 |
+| 推送 `vX.Y.Z` 标签 | `release.yml` | GitHub Release + 证明 + 制品 | 标签与 `packages/cj/package.json` 不一致即失败；V&V 失败即不发布 |
 | PR | `dependency-review.yml` | PR 内的依赖差异审查 | 高危漏洞阻断 |
 | PR / `main` / 每周 | `codeql.yml` | CodeQL SARIF 结果 | 安全问题进入 code scanning |
 
@@ -138,7 +139,7 @@
 
 ### 发版
 
-1. 更新 `package.json` 版本与 `CHANGELOG.md`。
+1. 更新 `packages/cj/package.json` 版本与 `CHANGELOG.md`。
 2. 合并到 `main`，等待 CI 与 CD 绿灯。
 3. 推送与版本一致的标签：`git tag v1.0.0 && git push origin v1.0.0`。
 4. Release 工作流会复跑 V&V，生成 tarball / SBOM / 校验和，证明来源，再创建 Release。

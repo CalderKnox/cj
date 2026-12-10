@@ -44,7 +44,7 @@ body:
         - rebuild
         - deobfuscate
         - analyze
-        - 作为库调用（src/index.js）
+        - 作为库调用（cj 包）
         - 其他（请在复现中说明）
     validations:
       required: true
@@ -58,7 +58,7 @@ body:
         （例如“IIFE + switch 状态机 + 一个 eval”），并用等价的最小样例代替。
       render: shell
       placeholder: |
-        node src/cli.js sample.min.js --clean -o out.js --audit audit.json
+        pnpm cj -- sample.min.js --clean -o out.js --audit audit.json
     validations:
       required: true
 

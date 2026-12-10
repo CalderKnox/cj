@@ -6,10 +6,10 @@
 
 ## 2. 变更范围（MECE，勾选全部适用项）
 
-- [ ] `src/engine/`（执行、沙箱、闭环境、指纹）
-- [ ] `src/restore/transformer/`（pass、guard、effect）
-- [ ] `src/insights/` / `src/restore/model/`（只读分析层）
-- [ ] `src/cli.js` / `src/cli/` / `src/index.js` / 公共 API
+- [ ] `packages/engine/src`（执行、沙箱、闭环境、指纹）
+- [ ] `packages/restore/src/transformer`（pass、guard、effect）
+- [ ] `packages/analysis/src` / `packages/restore/src/model`（只读分析层）
+- [ ] `packages/cj` / 公共 API / 发布 tarball
 - [ ] rebuild / restore / clean 编排
 - [ ] `tests/` / V&V
 - [ ] `ontology/`（语义事实）
