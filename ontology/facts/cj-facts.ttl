@@ -9,18 +9,19 @@
 
 cj:cjProject a cj:Project ;
     rdfs:label "cj"@en ;
-    rdfs:comment "基于 Babel 的 JavaScript 去混淆与 fail-closed 清洁器；默认入口是 clean。"@zh ;
-    cj:sourceFile "package.json" ;
+    rdfs:comment "基于 Babel 的 TypeScript monorepo：发布包 cj 通过单向依赖组合 core、engine、analysis 与 restore；默认入口仍是 clean。"@zh ;
+    cj:sourceFile "packages/cj/package.json" ;
     cj:version "1.0.0" ;
     cj:packageType "module" ;
     cj:binName "cj" ;
     cj:hasEntryPoint cj:cliEntry , cj:libraryEntry , cj:vvEntry ;
-    cj:hasModule cj:cliModule , cj:libraryModule , cj:utilsModule , cj:engineModule ,
-        cj:restoreModule , cj:vvSuiteModule ;
-    cj:hasLayer cj:cliLayer , cj:utilsLayer , cj:restoreLayer , cj:engineLayer ,
-        cj:verificationLayer ;
+    cj:hasModule cj:cliModule , cj:libraryModule , cj:coreModule ,
+        cj:engineModule , cj:restoreModule , cj:analysisModule ,
+        cj:modelModule , cj:transformerModule , cj:vvSuiteModule ;
+    cj:hasLayer cj:cliLayer , cj:restoreLayer , cj:engineLayer ,
+        cj:analysisLayer , cj:coreLayer , cj:verificationLayer ;
     cj:coveredBy cj:vvSuite ;
-    cj:documentedIn cj:readmeDoc , cj:agentsDoc ;
+    cj:documentedIn cj:readmeDoc , cj:agentsDoc , cj:technologySelectionDoc ;
     cj:guarantee "effect-trace-preservation" ;
     cj:guarantee "evaluation-order-preservation" ;
     cj:guarantee "evaluation-count-preservation" ;
@@ -36,32 +37,38 @@ cj:cjProject a cj:Project ;
 
 cj:cliLayer a cj:Layer ;
     rdfs:label "CLI layer"@en ;
-    rdfs:comment "参数解析与 IO；不包含变换逻辑，也不直接 import engine 内部模块。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    rdfs:comment "外层 cj 发布包：参数解析、IO 与公共 API 门面；只依赖下方包，不包含变换逻辑。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:layerRank 0 .
-
-cj:utilsLayer a cj:Layer ;
-    rdfs:label "Utilities layer"@en ;
-    rdfs:comment "共享工具层：Babel 封装、文件、作用域、全局污染与去混淆流水线。"@zh ;
-    cj:sourceFile "src/utils/index.js" ;
-    cj:layerRank 1 .
 
 cj:restoreLayer a cj:Layer ;
     rdfs:label "Restore layer"@en ;
-    rdfs:comment "分析、建模、等价变换、重建与还原编排。"@zh ;
-    cj:sourceFile "src/restore/index.js" ;
-    cj:layerRank 2 .
+    rdfs:comment "变换、建模、重建与 fail-closed 编排；可依赖 engine、analysis 与 core。"@zh ;
+    cj:sourceFile "packages/restore/package.json" ;
+    cj:layerRank 1 .
 
 cj:engineLayer a cj:Layer ;
     rdfs:label "Engine layer"@en ;
-    rdfs:comment "所有执行与运行时关注点；不得依赖 Babel pass 或 restore。"@zh ;
-    cj:sourceFile "src/engine/index.js" ;
+    rdfs:comment "QuickJS、补环境、封闭运行时、资源限制与等价验证；不得依赖 Babel 或 restore。"@zh ;
+    cj:sourceFile "packages/engine/package.json" ;
+    cj:layerRank 2 .
+
+cj:analysisLayer a cj:Layer ;
+    rdfs:label "Analysis layer"@en ;
+    rdfs:comment "只读 CFG、数据流、CPG、CJIR 与洞察；不得依赖 restore 或 engine。"@zh ;
+    cj:sourceFile "packages/analysis/package.json" ;
+    cj:layerRank 2 .
+
+cj:coreLayer a cj:Layer ;
+    rdfs:label "Core layer"@en ;
+    rdfs:comment "无业务依赖的 Babel、文件、作用域、效果与固定点原语；不得依赖更高层包。"@zh ;
+    cj:sourceFile "packages/core/package.json" ;
     cj:layerRank 3 .
 
 cj:verificationLayer a cj:Layer ;
     rdfs:label "Verification layer"@en ;
     rdfs:comment "六阶段 V&V 与证据链；不属于发布库 API。"@zh ;
-    cj:sourceFile "tests/vv/run.js" ;
+    cj:sourceFile "tests/vv/cli.js" ;
     cj:layerRank 4 .
 
 # ---------------------------------------------------------------------------
@@ -69,101 +76,106 @@ cj:verificationLayer a cj:Layer ;
 # ---------------------------------------------------------------------------
 
 cj:cliModule a cj:CliModule ;
-    rdfs:label "src/cli.js"@en ;
-    rdfs:comment "CLI 入口编排：读文件、按 mode 分派、写文件 / stdout；选项表、模式判定与帮助由 cj:cliOptionsModule 派生，库选项投影由 cj:cliAdaptersModule 负责。"@zh ;
-    cj:sourceFile "src/cli.js" ;
-    cj:modulePath "src/cli.js" ;
-    cj:dependsOn cj:utilsModule , cj:restoreModule , cj:cliOptionsModule ,
-        cj:cliAdaptersModule ;
+    rdfs:label "packages/cj/src/cli.ts"@en ;
+    rdfs:comment "cj 包 CLI 编排：读文件、按 mode 分派、写文件 / stdout；选项表、模式判定与帮助由 cj:cliOptionsModule 派生，库选项投影由 cj:cliAdaptersModule 负责。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:modulePath "packages/cj/src/cli.ts" ;
+    cj:dependsOn cj:coreModule , cj:restoreModule , cj:analysisModule ,
+        cj:cliOptionsModule , cj:cliAdaptersModule , cj:cliModelComponent ;
+    cj:hasComponent cj:cliModelComponent ;
     cj:documentedIn cj:readmeDoc , cj:cliDoc .
 
 cj:cliOptionsModule a cj:CliModule ;
-    rdfs:label "src/cli/options.js"@en ;
+    rdfs:label "packages/cj/src/cli/options.ts"@en ;
     rdfs:comment "CLI 选项注册表：OPTION_SPECS 登记 flag / 类型 / 归一化落点 / 适用模式，parseArgs()、validateOptions() 与 HELP 由同一张表派生。"@zh ;
-    cj:sourceFile "src/cli/options.js" ;
-    cj:modulePath "src/cli/options.js" ;
-    cj:dependsOn cj:analysisModule .
+    cj:sourceFile "packages/cj/src/cli/options.ts" ;
+    cj:modulePath "packages/cj/src/cli/options.ts" ;
+    cj:dependsOn cj:analysisModule , cj:cliModelComponent .
 
 cj:cliAdaptersModule a cj:CliModule ;
-    rdfs:label "src/cli/adapters.js"@en ;
+    rdfs:label "packages/cj/src/cli/adapters.ts"@en ;
     rdfs:comment "把归一化 CLI 模型投影为各库入口的扁平选项；库入口选项契约保持不变。"@zh ;
-    cj:sourceFile "src/cli/adapters.js" ;
-    cj:modulePath "src/cli/adapters.js" .
+    cj:sourceFile "packages/cj/src/cli/adapters.ts" ;
+    cj:modulePath "packages/cj/src/cli/adapters.ts" ;
+    cj:dependsOn cj:cliModelComponent .
+
+cj:cliModelComponent a cj:Component ;
+    rdfs:label "packages/cj/src/cli/model.ts"@en ;
+    rdfs:comment "CLI 的 strict 归一化模型：mode、input/output、parser、analysis、budget、sandbox、verification、evidence、reduction 与 transform 分组；parser、adapters 与 runner 共用同一契约。"@zh ;
+    cj:sourceFile "packages/cj/src/cli/model.ts" .
 
 cj:libraryModule a cj:LibraryModule ;
-    rdfs:label "src/index.js"@en ;
-    rdfs:comment "公共入口 barrel，仅 re-export，不含业务逻辑。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:modulePath "src/index.js" ;
-    cj:dependsOn cj:utilsModule , cj:restoreModule , cj:analysisModule ,
-        cj:transformerModule ;
+    rdfs:label "packages/cj/src/index.ts"@en ;
+    rdfs:comment "发布包公共入口 barrel，仅 re-export，不含业务逻辑；运行时只从构建后的 dist 暴露。"@zh ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:modulePath "packages/cj/src/index.ts" ;
+    cj:dependsOn cj:restoreModule , cj:analysisModule , cj:transformerModule ;
+    cj:hasComponent cj:typescriptBuildComponent ;
     cj:exportsInterface cj:buildPluginsExport , cj:deobfuscateExport ,
         cj:deobfuscateAsyncExport , cj:mergeDeclarationExport ,
         cj:cleanBundleExport , cj:cleanBundleAsyncExport ,
         cj:rebuildBundleExport , cj:restoreProgramExport ,
         cj:analyzeProgramExport , cj:investigateExport .
 
-cj:utilsModule a cj:UtilsModule ;
-    rdfs:label "src/utils"@en ;
-    rdfs:comment "统一工具封装层；deobfuscate.js 负责 buildPlugins() / runPipeline()。"@zh ;
-    cj:sourceFile "src/utils/index.js" ;
-    cj:modulePath "src/utils" ;
-    cj:dependsOn cj:transformerModule , cj:sharedModule ;
-    cj:hasComponent cj:deobfuscateComponent , cj:globalsComponent , cj:globalsDynamicCodeComponent , cj:outputLintComponent ;
+cj:coreModule a cj:UtilsModule ;
+    rdfs:label "@cj/core"@en ;
+    rdfs:comment "TypeScript 核心包：Babel / 文件 / 作用域 / 全局污染 / 效果与固定点原语；不依赖 engine、analysis 或 restore。"@zh ;
+    cj:sourceFile "packages/core/package.json" ;
+    cj:modulePath "packages/core" ;
+    cj:hasComponent cj:globalsComponent , cj:globalsPrototypesComponent ,
+        cj:globalsDynamicCodeComponent , cj:constantEvalComponent ,
+        cj:fixpointComponent , cj:budgetsComponent ;
     cj:documentedIn cj:readmeDoc .
 
 cj:engineModule a cj:EngineModule ;
-    rdfs:label "src/engine"@en ;
-    rdfs:comment "独立于 Babel pass 的运行时封装：runtime、shim、verify、封闭运行时与等价验证。"@zh ;
-    cj:sourceFile "src/engine/index.js" ;
-    cj:modulePath "src/engine" ;
+    rdfs:label "@cj/engine"@en ;
+    rdfs:comment "独立运行时包：runtime、shim、verify、封闭运行时与等价验证；不依赖 Babel、analysis 或 restore。"@zh ;
+    cj:sourceFile "packages/engine/package.json" ;
+    cj:modulePath "packages/engine" ;
     cj:usesRuntime cj:quickjsRuntime , cj:vmRuntime ;
     cj:hasComponent cj:quickjsRuntimeComponent , cj:vmRuntimeComponent ,
-        cj:runtimeNormalizeComponent ,
-        cj:shimComponent , cj:verifyComponent , cj:closedRuntimeComponent ,
-        cj:equivalenceComponent , cj:quickjsSandboxComponent , cj:sandboxComponent ,
-        cj:snapshotComponent , cj:describeComponent , cj:engineHashComponent ,
-        cj:intlShimComponent , cj:platformShimComponent , cj:webapiShimComponent ,
+        cj:runtimeNormalizeComponent , cj:shimComponent , cj:verifyComponent ,
+        cj:closedRuntimeComponent , cj:equivalenceComponent ,
+        cj:quickjsSandboxComponent , cj:sandboxComponent , cj:snapshotComponent ,
+        cj:describeComponent , cj:engineHashComponent ,
+        cj:engineRuntimeContractComponent , cj:intlShimComponent ,
+        cj:intlTypesComponent , cj:documentShimComponent ,
+        cj:platformShimComponent , cj:webapiShimComponent ,
         cj:stealthShimComponent , cj:preludeDateComponent ,
         cj:intlFormattersComponent , cj:documentCanvasComponent ,
         cj:webapiMediaComponent ;
     cj:documentedIn cj:engineReadmeDoc , cj:engineVerificationDoc , cj:readmeDoc .
 
 cj:restoreModule a cj:RestoreModule ;
-    rdfs:label "src/restore"@en ;
-    rdfs:comment "还原层：insights 证据、model、transformer 与 rebuild / restore / clean 编排。"@zh ;
-    cj:sourceFile "src/restore/index.js" ;
-    cj:modulePath "src/restore" ;
+    rdfs:label "@cj/restore"@en ;
+    rdfs:comment "变换与还原包：analysis 证据、model、transformer、deobfuscate、rebuild / restore / clean 与输出 lint 编排。"@zh ;
+    cj:sourceFile "packages/restore/package.json" ;
+    cj:modulePath "packages/restore" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
-        cj:engineModule , cj:utilsModule , cj:sharedModule ;
+        cj:engineModule , cj:coreModule ;
     cj:usesRuntime cj:quickjsRuntime ;
-    cj:hasComponent cj:rebuildComponent , cj:restoreComponent ,
-        cj:cleanComponent , cj:verifiedReductionComponent ,
-        cj:iifeReductionComponent , cj:runtimeInstrumentComponent ;
+    cj:hasComponent cj:deobfuscateComponent , cj:outputLintComponent ,
+        cj:rebuildComponent , cj:restoreComponent , cj:cleanComponent ,
+        cj:verifiedReductionComponent , cj:iifeReductionComponent ,
+        cj:runtimeInstrumentComponent ;
     cj:documentedIn cj:restoreReadmeDoc , cj:restoreSpecDoc , cj:readmeDoc .
 
-cj:sharedModule a cj:Module ;
-    rdfs:label "src/shared"@en ;
-    rdfs:comment "中立的纯原语层：常量求值与固定点驱动等无副作用共享代码；可被 insights / restore / utils 导入，自身不得依赖它们。"@zh ;
-    cj:sourceFile "src/shared/constant-eval.js" ;
-    cj:modulePath "src/shared" ;
-    cj:hasComponent cj:fixpointComponent , cj:budgetsComponent .
-
 cj:fixpointComponent a cj:Component ;
-    rdfs:label "shared/fixpoint.js"@en ;
+    rdfs:label "core/shared/fixpoint.ts"@en ;
     rdfs:comment "同步 / 异步固定点驱动：终止条件为上一轮状态 === 本轮状态；重复的非相邻状态判为振荡并返回上一轮状态，maxRounds 耗尽返回最后一次输出。不执行输入、不依赖 Babel / engine。"@zh ;
-    cj:sourceFile "src/shared/fixpoint.js" .
+    cj:sourceFile "packages/core/src/shared/fixpoint.ts" .
 
 cj:budgetsComponent a cj:Component ;
-    rdfs:label "shared/budgets.js"@en ;
+    rdfs:label "core/shared/budgets.ts"@en ;
     rdfs:comment "固定点轮次预算的单一策略：同步去混淆 4 轮；沙箱去混淆、重建 / 还原 / clean、验证驱动 reduction 各 8 轮；显式 maxRounds 优先。stopReason 统一为 converged / cycle / max-rounds。"@zh ;
-    cj:sourceFile "src/shared/budgets.js" .
+    cj:sourceFile "packages/core/src/shared/budgets.ts" .
 
-cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
-    rdfs:comment "只读、有界、可审计的 MECE 程序分析；不执行输入、不修改 AST。"@zh ;
-    cj:sourceFile "src/insights/index.js" ;
-    cj:modulePath "src/insights" ;
-    cj:dependsOn cj:sharedModule ;
+cj:analysisModule a cj:AnalysisModule ;
+    rdfs:label "@cj/analysis"@en ;
+    rdfs:comment "只读、有界、可审计的 MECE 程序分析包；不执行输入、不修改 AST。"@zh ;
+    cj:sourceFile "packages/analysis/package.json" ;
+    cj:modulePath "packages/analysis" ;
+    cj:dependsOn cj:coreModule ;
     cj:hasAnalysisLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer , cj:orchestrationLayer ;
@@ -175,52 +187,52 @@ cj:analysisModule a cj:AnalysisModule ;    rdfs:label "src/insights"@en ;
         cj:analysisIrOpsComponent , cj:analysisIrLowerComponent ,
         cj:analysisIrLiftComponent , cj:analysisIrCfgComponent ,
         cj:analysisIrDataflowComponent , cj:analysisIrPrintComponent ,
-        cj:analysisCpgComponent ,
-        cj:analysisCpgGraphComponent , cj:analysisCpgDugComponent ,
-        cj:analysisCpgCdgComponent , cj:analysisCpgQueryComponent ,
-        cj:analysisCpgVerifyComponent , cj:insightCfaComponent ,
-        cj:insightConstraintsComponent , cj:insightTypesComponent ,
-        cj:insightProbePlanComponent , cj:insightTaxonomyComponent ,
-        cj:insightEngineComponent , cj:insightCpgMlirComponent ,
-        cj:restoreEvidenceComponent , cj:programAnalysisComponent ,
-        cj:patternScanComponent , cj:traceComponent , cj:fuzzComponent ;
+        cj:analysisCpgComponent , cj:analysisCpgGraphComponent ,
+        cj:analysisCpgDugComponent , cj:analysisCpgCdgComponent ,
+        cj:analysisCpgQueryComponent , cj:analysisCpgVerifyComponent ,
+        cj:insightCfaComponent , cj:insightConstraintsComponent ,
+        cj:insightTypesComponent , cj:insightProbePlanComponent ,
+        cj:insightTaxonomyComponent , cj:insightEngineComponent ,
+        cj:insightCpgMlirComponent , cj:restoreEvidenceComponent ,
+        cj:programAnalysisComponent , cj:patternScanComponent , cj:traceComponent ,
+        cj:fuzzComponent ;
     cj:documentedIn cj:analysisReadmeDoc , cj:programAnalysisDoc , cj:cpgDoc ,
         cj:insightDoc .
 
 cj:analysisEffComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/eff.js"@en ;
+    rdfs:label "analysis/eff.ts"@en ;
     rdfs:comment "效果格与排序的唯一所有者；只回答有哪些可观测效果。"@zh ;
-    cj:sourceFile "src/insights/eff.js" ;
+    cj:sourceFile "packages/analysis/src/eff.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisOpAstComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/op-ast.js"@en ;
+    rdfs:label "analysis/op-ast.ts"@en ;
     rdfs:comment "函数 / 类判定、mayBeObject 与三模式 staticKeyOf 的唯一所有者。"@zh ;
-    cj:sourceFile "src/insights/op-ast.js" ;
+    cj:sourceFile "packages/analysis/src/op-ast.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisOpSymbolComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/op-symbol.js"@en ;
+    rdfs:label "analysis/op-symbol.ts"@en ;
     rdfs:comment "accessPathOf / rootSymbolOf 的唯一所有者。"@zh ;
-    cj:sourceFile "src/insights/op-symbol.js" ;
+    cj:sourceFile "packages/analysis/src/op-symbol.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCallShapeComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/call-shape.js"@en ;
+    rdfs:label "analysis/call-shape.ts"@en ;
     rdfs:comment "调用节点判定、目标名、被调身份与 call site 的唯一读取者。"@zh ;
-    cj:sourceFile "src/insights/call-shape.js" ;
+    cj:sourceFile "packages/analysis/src/call-shape.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCallResolveComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/call-resolve.js"@en ;
+    rdfs:label "analysis/call-resolve.ts"@en ;
     rdfs:comment "调用解析的唯一所有者；输出 resolution / resolved / reason。"@zh ;
-    cj:sourceFile "src/insights/call-resolve.js" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCallOpComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/call-op.js"@en ;
+    rdfs:label "analysis/call-op.ts"@en ;
     rdfs:comment "调用内在效果与 js.call op 流的唯一所有者。"@zh ;
-    cj:sourceFile "src/insights/call-op.js" ;
+    cj:sourceFile "packages/analysis/src/call-op.ts" ;
     cj:isInfrastructure true .
 
 cj:jsCallOp a cj:OpDefinition ;
@@ -229,7 +241,7 @@ cj:jsCallOp a cj:OpDefinition ;
     cj:opName "js.call" ;
     cj:dialectName "js" ;
     cj:hasVerifierRule cj:jsCallVerifier ;
-    cj:sourceFile "src/insights/call-op.js" .
+    cj:sourceFile "packages/analysis/src/call-op.ts" .
 
 cj:jsTaggedTemplateOp a cj:OpDefinition ;
     rdfs:label "js.tagged_template"@en ;
@@ -237,331 +249,331 @@ cj:jsTaggedTemplateOp a cj:OpDefinition ;
     cj:opName "js.tagged_template" ;
     cj:dialectName "js" ;
     cj:hasVerifierRule cj:jsCallVerifier ;
-    cj:sourceFile "src/insights/call-op.js" .
+    cj:sourceFile "packages/analysis/src/call-op.ts" .
 
 cj:jsCallVerifier a cj:VerifierRule ;
     rdfs:label "js.call verifier"@en ;
-    rdfs:comment "IR-0b 的 js.call 结构校验；诊断码与 ir-verify.js 一致。"@zh ;
-    cj:sourceFile "src/insights/ir-verify.js" ;
+    rdfs:comment "IR-0b 的 js.call 结构校验；诊断码与 ir-verify.ts 一致。"@zh ;
+    cj:sourceFile "packages/analysis/src/ir-verify.ts" ;
     cj:verifierCode "ir/op-name" , "ir/form" , "ir/callee-kind" ,
         "ir/receiver" , "ir/arg-paths" , "ir/effects" , "ir/resolution" ,
         "ir/targets" , "ir/reason" , "ir/source-order" ,
         "ir/attribute-node" , "ir/missing-span" .
 
 cj:analysisIrVerifyComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-verify.js"@en ;
+    rdfs:label "analysis/ir-verify.ts"@en ;
     rdfs:comment "js.call op 的结构校验；只报告，不修复。"@zh ;
-    cj:sourceFile "src/insights/ir-verify.js" ;
+    cj:sourceFile "packages/analysis/src/ir-verify.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir.js"@en ;
+    rdfs:label "analysis/ir.ts"@en ;
     rdfs:comment "ProgramIR 的单一构建上下文：table、references 与 js.call ops；惰性暴露 CJIR v2 的 buildModuleIR。"@zh ;
-    cj:sourceFile "src/insights/ir.js" ;
+    cj:sourceFile "packages/analysis/src/ir.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrCoreComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-core.js"@en ;
+    rdfs:label "analysis/ir-core.ts"@en ;
     rdfs:comment "CJIR v2 的 Op / Block / Region / Value 与结构摘要。"@zh ;
-    cj:sourceFile "src/insights/ir-core.js" ;
+    cj:sourceFile "packages/analysis/src/ir-core.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrOpsComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-ops.js"@en ;
+    rdfs:label "analysis/ir-ops.ts"@en ;
     rdfs:comment "CJIR v2 的 op 布局表、角色映射与节点覆盖记录的单一所有者。"@zh ;
-    cj:sourceFile "src/insights/ir-ops.js" ;
+    cj:sourceFile "packages/analysis/src/ir-ops.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrLowerComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-lower.js"@en ;
+    rdfs:label "analysis/ir-lower.ts"@en ;
     rdfs:comment "AST → CJIR v2 的单一通用 lowering 遍历器与绑定捕获。"@zh ;
-    cj:sourceFile "src/insights/ir-lower.js" ;
+    cj:sourceFile "packages/analysis/src/ir-lower.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrLiftComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-lift.js"@en ;
+    rdfs:label "analysis/ir-lift.ts"@en ;
     rdfs:comment "CJIR v2 → AST 的单一通用 lifting 遍历器与 trivia 回挂。"@zh ;
-    cj:sourceFile "src/insights/ir-lift.js" ;
+    cj:sourceFile "packages/analysis/src/ir-lift.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrCfgComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-cfg.js"@en ;
+    rdfs:label "analysis/ir-cfg.ts"@en ;
     rdfs:comment "从 Region 派生 op 级程序点与控制流边。"@zh ;
-    cj:sourceFile "src/insights/ir-cfg.js" ;
+    cj:sourceFile "packages/analysis/src/ir-cfg.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-dataflow.js"@en ;
+    rdfs:label "analysis/ir-dataflow.ts"@en ;
     rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表。"@zh ;
-    cj:sourceFile "src/insights/ir-dataflow.js" ;
+    cj:sourceFile "packages/analysis/src/ir-dataflow.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisIrPrintComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/ir-print.js"@en ;
+    rdfs:label "analysis/ir-print.ts"@en ;
     rdfs:comment "CJIR v2 的确定性 MLIR-like 文本投影。"@zh ;
-    cj:sourceFile "src/insights/ir-print.js" ;
+    cj:sourceFile "packages/analysis/src/ir-print.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCallBoundaryComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/call-boundary.js"@en ;
+    rdfs:label "analysis/call-boundary.ts"@en ;
     rdfs:comment "调用后失效捕获绑定与全局的共享边界。"@zh ;
-    cj:sourceFile "src/insights/call-boundary.js" ;
+    cj:sourceFile "packages/analysis/src/call-boundary.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cpg.js"@en ;
+    rdfs:label "analysis/cpg.ts"@en ;
     rdfs:comment "CPG 投影的装配层：函数 / CFG / 绑定 / 定义 / 使用 / 调用节点与核心边；不是新的 MECE 分析层。"@zh ;
-    cj:sourceFile "src/insights/cpg.js" ;
+    cj:sourceFile "packages/analysis/src/cpg.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgGraphComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cpg-graph.js"@en ;
+    rdfs:label "analysis/cpg-graph.ts"@en ;
     rdfs:comment "CPG 节点 / 边分配、预算、稳定 id 与排序键的共享原语。"@zh ;
-    cj:sourceFile "src/insights/cpg-graph.js" ;
+    cj:sourceFile "packages/analysis/src/cpg-graph.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgDugComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/dug.js"@en ;
+    rdfs:label "analysis/dug.ts"@en ;
     rdfs:comment "Definition / Use / Binding 节点与 REF、FLOWS_TO、REACHING_DEF 边；may 定义使用与闭包边界披露。"@zh ;
-    cj:sourceFile "src/insights/dug.js" ;
+    cj:sourceFile "packages/analysis/src/dug.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cdg.js"@en ;
+    rdfs:label "analysis/cdg.ts"@en ;
     rdfs:comment "CHK 直接后支配者与 FOW 控制依赖边；结构层投影，不是路径可行性证明。"@zh ;
-    cj:sourceFile "src/insights/cdg.js" ;
+    cj:sourceFile "packages/analysis/src/cdg.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgQueryComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cpg-query.js"@en ;
+    rdfs:label "analysis/cpg-query.ts"@en ;
     rdfs:comment "CPG 的只读邻接查询、may 切片、def-use 链与 callers / callees；CDG / DUG 的首个消费者。"@zh ;
-    cj:sourceFile "src/insights/cpg-query.js" ;
+    cj:sourceFile "packages/analysis/src/cpg-query.ts" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cpg-verify.js"@en ;
+    rdfs:label "analysis/cpg-verify.ts"@en ;
     rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性与 JSON 安全；只报告，不修复。"@zh ;
-    cj:sourceFile "src/insights/cpg-verify.js" ;
+    cj:sourceFile "packages/analysis/src/cpg-verify.ts" ;
     cj:isInfrastructure true .
 
 cj:insightCfaComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cfa.js"@en ;
+    rdfs:label "analysis/cfa.ts"@en ;
     rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。支配关系保存 O(V) idom 并用支配树区间做 O(1) 查询，默认 maxNodes=100000 不再平方级。"@zh ;
-    cj:sourceFile "src/insights/cfa.js" ;
+    cj:sourceFile "packages/analysis/src/cfa.ts" ;
     cj:isInfrastructure true .
 
 cj:insightConstraintsComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/constraints.js"@en ;
+    rdfs:label "analysis/constraints.ts"@en ;
     rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。收集触顶会透传到求解 complete、能力状态与总体裁决；缺失观察时不输出 proven-* 推论，只保留低置信度的 constraint-budget 披露。"@zh ;
-    cj:sourceFile "src/insights/constraints.js" ;
+    cj:sourceFile "packages/analysis/src/constraints.ts" ;
     cj:isInfrastructure true .
 
 cj:insightTypesComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/type-system.js"@en ;
+    rdfs:label "analysis/type-system.ts"@en ;
     rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。只复用通过 sourceHash 绑定且 complete 的归一化动态证据；过期 / 缺失指纹 / 不完整数据一律拒绝并失败关闭。"@zh ;
-    cj:sourceFile "src/insights/type-system.js" ;
+    cj:sourceFile "packages/analysis/src/type-system.ts" ;
     cj:isInfrastructure true .
 
 cj:insightProbePlanComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/probe-plan.js"@en ;
+    rdfs:label "analysis/probe-plan.ts"@en ;
     rdfs:comment "探针 / 模糊测试 / concolic 计划：静态引导动态验证，但不执行输入。"@zh ;
-    cj:sourceFile "src/insights/probe-plan.js" ;
+    cj:sourceFile "packages/analysis/src/probe-plan.ts" ;
     cj:isInfrastructure true .
 
 cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/insight-taxonomy.js"@en ;
+    rdfs:label "analysis/insight-taxonomy.ts"@en ;
     rdfs:comment "洞察能力分类：八个动词与 MECE 能力条目，不是新的程序分析层。"@zh ;
-    cj:sourceFile "src/insights/insight-taxonomy.js" ;
+    cj:sourceFile "packages/analysis/src/insight-taxonomy.ts" ;
     cj:isInfrastructure true .
 
 cj:insightEngineComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/insight.js"@en ;
+    rdfs:label "analysis/insight.ts"@en ;
     rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。公开 investigate 入口，报告 schemaVersion=1，并校验 options 与正整数预算。"@zh ;
-    cj:sourceFile "src/insights/insight.js" ;
+    cj:sourceFile "packages/analysis/src/insight.ts" ;
     cj:isInfrastructure true .
 
 cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/cpg-mlir.js"@en ;
+    rdfs:label "analysis/cpg-mlir.ts"@en ;
     rdfs:comment "CPG 的 MLIR 形状文本投影：确定性、有界、无原生 MLIR 依赖。"@zh ;
-    cj:sourceFile "src/insights/cpg-mlir.js" ;
+    cj:sourceFile "packages/analysis/src/cpg-mlir.ts" ;
     cj:isInfrastructure true .
 
 cj:restoreEvidenceComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/restore-evidence.js"@en ;
+    rdfs:label "analysis/restore-evidence.ts"@en ;
     rdfs:comment "restore 面向的洞察证据门面：压缩 investigate() 输出为纯 JSON 审计证据与候选提示。"@zh ;
-    cj:sourceFile "src/insights/restore-evidence.js" ;
+    cj:sourceFile "packages/analysis/src/restore-evidence.ts" ;
     cj:isInfrastructure true .
 
 cj:programAnalysisComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/program-analysis.js"@en ;
+    rdfs:label "analysis/program-analysis.ts"@en ;
     rdfs:comment "restore 混合分析的程序分析门面：共享 CFG / binding table 与惰性引用 / 数据流 / 抽象 / 符号缓存。"@zh ;
-    cj:sourceFile "src/insights/program-analysis.js" ;
+    cj:sourceFile "packages/analysis/src/program-analysis.ts" ;
     cj:isInfrastructure true .
 
 cj:patternScanComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/patterns.js"@en ;
+    rdfs:label "analysis/patterns.ts"@en ;
     rdfs:comment "轻量 AST 模式匹配：动态代码、原型 / 反射写入、危险调用、ReDoS、debugger 与空 catch。"@zh ;
-    cj:sourceFile "src/insights/patterns.js" ;
+    cj:sourceFile "packages/analysis/src/patterns.ts" ;
     cj:isInfrastructure true .
 
 cj:traceComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/trace.js"@en ;
+    rdfs:label "analysis/trace.ts"@en ;
     rdfs:comment "运行时 trace 归一化与静态交叉验证：调用序列、值剖面、动态污点。"@zh ;
-    cj:sourceFile "src/insights/trace.js" ;
+    cj:sourceFile "packages/analysis/src/trace.ts" ;
     cj:isInfrastructure true .
 
 cj:fuzzComponent a cj:AnalysisInfrastructure ;
-    rdfs:label "insights/fuzz.js"@en ;
+    rdfs:label "analysis/fuzz.ts"@en ;
     rdfs:comment "有界 concolic 模糊测试战役：确定性语料、边界变异与预测覆盖。"@zh ;
-    cj:sourceFile "src/insights/fuzz.js" ;
+    cj:sourceFile "packages/analysis/src/fuzz.ts" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------
-# Call resolution reasons (code-verified in call-resolve.js)
+# Call resolution reasons (code-verified in call-resolve.ts)
 # ---------------------------------------------------------------------------
 
 cj:reasonMissingCallPath a cj:ResolutionReason ;
     rdfs:label "missing-call-path"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "missing-call-path" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonMissingCallee a cj:ResolutionReason ;
     rdfs:label "missing-callee"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "missing-callee" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonUnsupportedCallee a cj:ResolutionReason ;
     rdfs:label "unsupported-callee"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unsupported-callee" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonUnboundIdentifier a cj:ResolutionReason ;
     rdfs:label "unbound-identifier"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unbound-identifier" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonBindingWithoutPath a cj:ResolutionReason ;
     rdfs:label "binding-without-path"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "binding-without-path" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonNonFunctionInitializer a cj:ResolutionReason ;
     rdfs:label "non-function-initializer"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-initializer" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonParameterOrLocalBinding a cj:ResolutionReason ;
     rdfs:label "parameter-or-local-binding"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "parameter-or-local-binding" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonNonFunctionBinding a cj:ResolutionReason ;
     rdfs:label "non-function-binding"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-binding" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonThisMember a cj:ResolutionReason ;
     rdfs:label "this-member"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "this-member" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonNonLiteralObject a cj:ResolutionReason ;
     rdfs:label "non-literal-object"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-literal-object" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonPropertyNotFound a cj:ResolutionReason ;
     rdfs:label "property-not-found"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "property-not-found" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonDynamicObjectShape a cj:ResolutionReason ;
     rdfs:label "dynamic-object-shape"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "dynamic-object-shape" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonAccessorProperty a cj:ResolutionReason ;
     rdfs:label "accessor-property"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "accessor-property" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonNonFunctionProperty a cj:ResolutionReason ;
     rdfs:label "non-function-property"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "non-function-property" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonUnsupportedProperty a cj:ResolutionReason ;
     rdfs:label "unsupported-property"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unsupported-property" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonUnregisteredFunction a cj:ResolutionReason ;
     rdfs:label "unregistered-function"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "unresolved" ;
     cj:reasonCode "unregistered-function" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonOptionalChaining a cj:ResolutionReason ;
     rdfs:label "optional-chaining"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "dynamic" ;
     cj:reasonCode "optional-chaining" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:reasonComputedProperty a cj:ResolutionReason ;
     rdfs:label "computed-property"@en ;
-    rdfs:comment "call-resolve.js 在该 reasonCode 下返回此原因。"@zh ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
     cj:resolutionKind "dynamic" ;
     cj:reasonCode "computed-property" ;
-    cj:sourceFile "src/insights/call-resolve.js" .
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
 cj:modelModule a cj:ModelModule ;
-    rdfs:label "src/restore/model"@en ;
+    rdfs:label "packages/restore/src/model"@en ;
     rdfs:comment "结构契约（directives / moduleLinkage / programBindings）、变换统计与精细化裁决日志。"@zh ;
-    cj:sourceFile "src/restore/model/contract.js" ;
-    cj:modulePath "src/restore/model" ;
+    cj:sourceFile "packages/restore/src/model/contract.ts" ;
+    cj:modulePath "packages/restore/src/model" ;
     cj:dependsOn cj:engineHashComponent ;
     cj:hasComponent cj:contractComponent , cj:statsComponent ,
         cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreReadmeDoc .
 
 cj:transformerModule a cj:TransformerModule ;
-    rdfs:label "src/restore/transformer"@en ;
+    rdfs:label "packages/restore/src/transformer"@en ;
     rdfs:comment "唯一 AST 变换边界；只按六类目录组织 pass 与其内部 helper。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/index.js" ;
-    cj:modulePath "src/restore/transformer" ;
-    cj:dependsOn cj:analysisModule , cj:modelModule , cj:utilsModule ;
+    cj:sourceFile "packages/restore/src/transformer/expression/index.ts" ;
+    cj:modulePath "packages/restore/src/transformer" ;
+    cj:dependsOn cj:analysisModule , cj:modelModule , cj:coreModule ;
     cj:hasComponent cj:expressionCategory , cj:statementCategory ,
         cj:declarationCategory , cj:controlFlowCategory , cj:inlineCategory ,
         cj:referenceCategory ;
@@ -584,195 +596,232 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
 # Components
 # ---------------------------------------------------------------------------
 
+cj:typescriptBuildComponent a cj:Component ;
+    rdfs:label "TypeScript monorepo build"@en ;
+    rdfs:comment "根构建先由 tsc -b --force 按 project references 生成各包 JavaScript 与声明，再由 Rolldown 将私有 @cj 包折叠进发布包 cj；bundle 断言 CLI shebang 且不泄漏 @cj 导入。"@zh ;
+    cj:sourceFile "scripts/bundle-cj.mjs" ;
+    cj:dependsOn cj:libraryModule .
+
 cj:deobfuscateComponent a cj:Component ;
-    rdfs:label "utils/deobfuscate.js"@en ;
+    rdfs:label "restore/deobfuscate.ts"@en ;
     rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() / runSandboxPipeline() 通过共享固定点驱动迭代到上一轮输出 === 本轮输出或 maxRounds；沙箱路径记录封闭表达式候选证据与 dynamicConstants 常量环境子桶；dynamicEval / dynamicConstants 分别控制表达式类求值与常量环境求值。"@zh ;
-    cj:sourceFile "src/utils/deobfuscate.js" ;
+    cj:sourceFile "packages/restore/src/deobfuscate.ts" ;
     cj:dependsOn cj:fixpointComponent .
 
 cj:globalsComponent a cj:Component ;
-    rdfs:label "utils/globals.js"@en ;
-    rdfs:comment "全局污染、原型别名、通配污染、直接 eval / with 与动态代码检测；原型写入覆盖 Object / Reflect.set / Reflect.defineProperty，且任意 Object.getPrototypeOf / Reflect.getPrototypeOf 返回值都视为原型对象；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历。"@zh ;
-    cj:sourceFile "src/utils/globals.js" .
+    rdfs:label "core/utils/globals.ts"@en ;
+    rdfs:comment "全局污染、通配污染、直接 eval / with 与动态代码检测；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历；原型别名与目标解析委托 globals-prototypes.ts。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals.ts" ;
+    cj:dependsOn cj:globalsPrototypesComponent , cj:globalsDynamicCodeComponent .
+
+cj:globalsPrototypesComponent a cj:Component ;
+    rdfs:label "core/utils/globals-prototypes.ts"@en ;
+    rdfs:comment "原型别名固定点解析：构造器 / prototype 别名、对象与数组持有者、解构、Object.getPrototypeOf 派生值与直线返回工厂；据此判定原型写入目标和内建原型链替换。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-prototypes.ts" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
-    rdfs:label "utils/globals-dynamic-code.js"@en ;
-    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 检测、__defineGetter__ / __defineSetter__ 键记录、原型成员名记录）与描述符可观测性判定，供 globals.js 与 reduction-observability.js 复用。"@zh ;
-    cj:sourceFile "src/utils/globals-dynamic-code.js" .
+    rdfs:label "core/utils/globals-dynamic-code.ts"@en ;
+    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、root-chain 全局写入与通配键；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 检测、__defineGetter__ / __defineSetter__ 键记录、原型成员名记录）与描述符可观测性判定，供 globals.ts 与 reduction-observability.ts 复用。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-dynamic-code.ts" .
+
+cj:constantEvalComponent a cj:Component ;
+    rdfs:label "core/shared/constant-eval.ts"@en ;
+    rdfs:comment "自包含常量表达式求值：字面量、模板、数组 / 对象中间值、自身属性读取与纯运算符；不解析标识符或调用，原型不确定时失败关闭，并导出绑定键的 PrimitiveConstant / 运算符契约。"@zh ;
+    cj:sourceFile "packages/core/src/shared/constant-eval.ts" .
 
 cj:outputLintComponent a cj:Component ;
-    rdfs:label "utils/output-lint.js"@en ;
+    rdfs:label "restore/output-lint.ts"@en ;
     rdfs:comment "clean 输出的差分 oxlint 门禁：correctness + --deny-warnings，只读。"@zh ;
-    cj:sourceFile "src/utils/output-lint.js" .
+    cj:sourceFile "packages/restore/src/output-lint.ts" .
+
+cj:engineRuntimeContractComponent a cj:Component ;
+    rdfs:label "engine/runtime/contracts.ts"@en ;
+    rdfs:comment "QuickJS 与 vm 共用的 strict TypeScript 契约：评估结果、错误、日志、定时器排空、能力声明、运行时实例与 sandbox 结构；closed/equivalence 消费该契约而不依赖未类型化的 object。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/contracts.ts" .
 
 cj:engineHashComponent a cj:EngineHashComponent ;
-    rdfs:label "engine/hash.js"@en ;
+    rdfs:label "engine/hash.ts"@en ;
     rdfs:comment "叶子哈希原语（sha256 / hashJson）；可被 model 等非运行时层复用。"@zh ;
-    cj:sourceFile "src/engine/hash.js" .
+    cj:sourceFile "packages/engine/src/hash.ts" .
 
 cj:rebuildComponent a cj:RebuildComponent ;
-    rdfs:label "restore/rebuild.js"@en ;
+    rdfs:label "restore/rebuild.ts"@en ;
     rdfs:comment "固定点重建 + 结构删除 + 契约 / 收敛复核；三类结构删除在 rebuild 中合并为一个 Program.exit（动态作用域只扫描一次）；从不执行输入。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
-        cj:engineHashComponent , cj:utilsModule , cj:fixpointComponent ,
+        cj:engineHashComponent , cj:coreModule , cj:fixpointComponent ,
         cj:budgetsComponent , cj:decisionSchemaComponent ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:restoreComponent a cj:RestoreOrchestratorComponent ;
-    rdfs:label "restore/restore.js"@en ;
+    rdfs:label "restore/restore.ts"@en ;
     rdfs:comment "重建 + quickjs 封闭运行时等价验证 + fail-closed 审计；结果以非枚举 decisionLog 暴露合并后的裁决日志，供 clean 回退路径按最终输出重绑定 adjudication。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:dependsOn cj:rebuildComponent , cj:verifiedReductionComponent ,
         cj:engineModule , cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:verifiedReductionComponent a cj:Component ;
-    rdfs:label "restore/verified-reduction.js"@en ;
+    rdfs:label "restore/verified-reduction.ts"@en ;
     rdfs:comment "验证驱动的删除 / 桩化 / 无参 IIFE 解包 / 简单单 return 内联：每条候选与原始输入在 quickjs 封闭运行时重放等价后才接受；预算按计数，不执行输入的 rebuild 不经过此组件；直接 eval / with 时整体 skip；删除 / 改写范围覆盖原型写入、非枚举 / accessor 描述符、__proto__ 赋值或原型链替换，或沿静态调用边（含未重绑定别名、new / 可选调用 / 标签模板、对象字面量方法与 accessor 隐式读写）触达这些写入的候选静态拒绝并在 audit.staticRefused 计数；audit.limitations 披露 replay-only 桩化可达性与未解析隐藏效应边；审计以 stopReason 区分 fixed-point / round-budget / candidate-budget / accepted-budget / dynamic-scope。"@zh ;
-    cj:sourceFile "src/restore/verified-reduction.js" ;
-    cj:dependsOn cj:engineModule , cj:utilsModule ,
+    cj:sourceFile "packages/restore/src/verified-reduction.ts" ;
+    cj:dependsOn cj:engineModule , cj:coreModule ,
         cj:iifeReductionComponent , cj:reductionObservabilityComponent ,
         cj:decisionSchemaComponent ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:iifeReductionComponent a cj:Component ;
-    rdfs:label "restore/iife-reduction.js"@en ;
+    rdfs:label "restore/iife-reduction.ts"@en ;
     rdfs:comment "无参/带参 IIFE 解包、参数物化、顶层 var 转 let、尾部 return 降级、单 return 调用内联与多语句 IIFE 初始化器/赋值提升的静态分析。"@zh ;
-    cj:sourceFile "src/restore/iife-reduction.js" ;
+    cj:sourceFile "packages/restore/src/iife-reduction.ts" ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:reductionObservabilityComponent a cj:Component ;
-    rdfs:label "restore/reduction-observability.js"@en ;
+    rdfs:label "restore/reduction-observability.ts"@en ;
     rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含解构 / 展开 / 更新 / 复合赋值 / Object.assign / Reflect.set）做传递闭包。"@zh ;
-    cj:sourceFile "src/restore/reduction-observability.js" ;
-    cj:dependsOn cj:utilsModule ;
+    cj:sourceFile "packages/restore/src/reduction-observability.ts" ;
+    cj:dependsOn cj:coreModule ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:runtimeInstrumentComponent a cj:Component ;
-    rdfs:label "restore/runtime-instrument.js"@en ;
+    rdfs:label "restore/runtime-instrument.ts"@en ;
     rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；探针 id 绑定源码位置，反馈按未覆盖分支做有限边界变异并复用同一用例预算；候选存在时在相同输入 / 环境 / 观测面下对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记为可重放反例，超时 / 截断 / 实参注入失败 / 插桩干扰归为 incomplete。complete 仅在无截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
-    cj:sourceFile "src/restore/runtime-instrument.js" ;
-    cj:dependsOn cj:engineModule , cj:analysisModule , cj:utilsModule ;
+    cj:sourceFile "packages/restore/src/runtime-instrument.ts" ;
+    cj:dependsOn cj:engineModule , cj:analysisModule , cj:coreModule ;
     cj:documentedIn cj:insightDoc , cj:restoreReadmeDoc .
 
 cj:analysisFactsComponent a cj:Component ;
-    rdfs:label "restore/transformer/analysis/facts.js"@en ;
+    rdfs:label "restore/transformer/analysis/facts.ts"@en ;
     rdfs:comment "只读分析事实契约：一次快照绑定源码 / AST，读取点由节点身份 + 绑定 key + CFG 位置共同确定；组合 references / reaching definitions / abstract interpretation，返回 proven / unknown / contradicted 与依赖、覆盖和稳定原因码；同一 CFG 节点内先于读取的赋值 / 更新以 same-node-write 拒绝，因为节点入口状态看不到节点内写入；提交改写后 advance() 推进版本，旧事实只能以 stale-snapshot 拒绝；源码指纹不符、位置歧义、依赖缺失、未收敛 / 预算耗尽一律 unknown，同一有效前提下独立证据冲突为 contradicted。"@zh ;
-    cj:sourceFile "src/restore/transformer/analysis/facts.js" ;
-    cj:dependsOn cj:analysisModule , cj:utilsModule ;
+    cj:sourceFile "packages/restore/src/transformer/analysis/facts.ts" ;
+    cj:dependsOn cj:analysisModule , cj:coreModule ;
     cj:documentedIn cj:programAnalysisDoc .
 
 cj:runtimeFuzzComponent a cj:Component ;
-    rdfs:label "restore/runtime-fuzz.js"@en ;
+    rdfs:label "restore/runtime-fuzz.ts"@en ;
     rdfs:comment "有界 QuickJS fuzz 编排：探针 id 绑定分支源码位置，未覆盖方向按确定性边界变异生成反馈输入并复用同一用例预算；候选存在时对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记录为可重放反例（输入、指纹、首个差异字段），超时 / 截断归为 incomplete；差分报告显式记录 planned / executed / skipped / empty 与覆盖，输出覆盖、反馈、差分与 limitations 供 audit.fuzz 与 V&V 消费。"@zh ;
-    cj:sourceFile "src/restore/runtime-fuzz.js" ;
+    cj:sourceFile "packages/restore/src/runtime-fuzz.ts" ;
     cj:dependsOn cj:runtimeInstrumentComponent , cj:engineModule , cj:analysisModule ;
     cj:documentedIn cj:insightDoc .
 
 cj:adjudicationComponent a cj:Component ;
-    rdfs:label "restore/model/adjudication.js"@en ;
+    rdfs:label "restore/model/adjudication.ts"@en ;
     rdfs:comment "同一候选的可信差分反例裁决：只接受 cj-runtime-fuzz 完整执行后 status=different 且带 firstDifference 的反例；restoreProgram 在等价验证通过后若 fuzz 差分发现可信反例，strict 模式回退原程序并以 check=differential / code=behavior-mismatch 记录拒绝，非 strict 降级 unverified；incomplete、超时与预算跳过不改变等价结论。fuzzDecision() 把同一反例收敛为一条纯数据裁决：pass=restore、kind=fuzz、check=fuzz-differential、code=behavior-mismatch，evidenceHash 绑定首个反例摘要；裁决只是镜像，不改变 decideStatus()。"@zh ;
-    cj:sourceFile "src/restore/model/adjudication.js" ;
+    cj:sourceFile "packages/restore/src/model/adjudication.ts" ;
     cj:dependsOn cj:decisionSchemaComponent ;
     cj:documentedIn cj:verificationValidationDoc .
 
 cj:cleanComponent a cj:CleanComponent ;
-    rdfs:label "restore/clean.js"@en ;
+    rdfs:label "restore/clean.ts"@en ;
     rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，并追加输出 lint 门禁；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash。"@zh ;
-    cj:sourceFile "src/restore/clean.js" ;
+    cj:sourceFile "packages/restore/src/clean.ts" ;
     cj:dependsOn cj:restoreComponent , cj:outputLintComponent ;
     cj:documentedIn cj:cleanSpecDoc .
 
 cj:contractComponent a cj:Component ;
-    rdfs:label "model/contract.js"@en ;
+    rdfs:label "model/contract.ts"@en ;
     rdfs:comment "directives / moduleLinkage / programBindings 的哈希契约。"@zh ;
-    cj:sourceFile "src/restore/model/contract.js" ;
+    cj:sourceFile "packages/restore/src/model/contract.ts" ;
     cj:dependsOn cj:engineHashComponent .
 
 cj:statsComponent a cj:Component ;
-    rdfs:label "model/stats.js"@en ;
+    rdfs:label "model/stats.ts"@en ;
     rdfs:comment "变换计数与 refusal 记录；转发 pass 的精细化裁决到 stats.decisions，但 snapshotStats() 不输出该日志，保持既有审计形状。"@zh ;
-    cj:sourceFile "src/restore/model/stats.js" ;
+    cj:sourceFile "packages/restore/src/model/stats.ts" ;
     cj:dependsOn cj:decisionSchemaComponent .
 
 cj:decisionSchemaComponent a cj:Component ;
-    rdfs:label "model/decision.js"@en ;
+    rdfs:label "model/decision.ts"@en ;
     rdfs:comment "精细化裁决日志的稳定契约：DECISION_SCHEMA_VERSION=1、MAX_DECISIONS=10000；裁决为纯数据（pass / kind / nodeType / span 或 path / ordinal / verdict / check / code / evidenceHash）；anchorId 由 anchor 字段 canonical JSON 哈希得到，同 anchor 去重、冲突按 reject > defer > accept 收敛；summary 计数来自完整内存日志，预算只截断序列化输出；decisionHash 绑定 schemaVersion、summary、排序后裁决与调用方 binding；toAudit 在 summary 模式只输出 schemaVersion / summary / hash，full 追加按 anchorId 字典序排序的 decisions；evidenceHash 出现时统一为 sha256:<64 lowercase hex>。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:dependsOn cj:engineHashComponent ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
-    rdfs:label "runtime/quickjs.js"@en ;
+    rdfs:label "runtime/quickjs.ts"@en ;
     rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。"@zh ;
-    cj:sourceFile "src/engine/runtime/quickjs.js" .
+    cj:sourceFile "packages/engine/src/runtime/quickjs.ts" .
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
-    rdfs:label "runtime/vm.js"@en ;
+    rdfs:label "runtime/vm.ts"@en ;
     rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。"@zh ;
-    cj:sourceFile "src/engine/runtime/vm.js" ;
+    cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
     cj:limitation "vm-is-not-a-security-boundary" .
 
 cj:runtimeNormalizeComponent a cj:RuntimeComponent ;
-    rdfs:label "runtime/normalize.js"@en ;
+    rdfs:label "runtime/normalize.ts"@en ;
     rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空结果规范化；同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
-    cj:sourceFile "src/engine/runtime/normalize.js" .
+    cj:sourceFile "packages/engine/src/runtime/normalize.ts" .
 
 cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
-    rdfs:comment "以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层。"@zh ;
-    cj:sourceFile "src/engine/shim/environment.js" .
+    rdfs:comment "以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
+    cj:sourceFile "packages/engine/src/shim/environment.ts" ;
+    cj:evidence "engine report digest 908855ff5a4c8e57ce9653a39e6f0c528cd6905f6ce4482f5215536d32e4e788: quickjs 64/64, vm 64/64, determinism/differential/environment pass" .
 
 cj:intlShimComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/intl.js"@en ;
-    rdfs:comment "确定性 Intl 补环境：DateTimeFormat / NumberFormat / Collator / PluralRules / RelativeTimeFormat / ListFormat / DisplayNames / Segmenter，与配置时区一致。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/intl.js" .
+    rdfs:label "shim/installers/intl.ts"@en ;
+    rdfs:comment "确定性 Intl 补环境：DateTimeFormat / NumberFormat / Collator / PluralRules / RelativeTimeFormat / ListFormat / DisplayNames / Segmenter，与配置时区一致；安装器与格式化器共享显式 TypeScript 类型契约。"@zh ;
+    cj:sourceFile "packages/engine/src/shim/installers/intl.ts" ;
+    cj:dependsOn cj:intlTypesComponent .
+
+cj:intlTypesComponent a cj:Component ;
+    rdfs:label "shim/installers/intl-types.ts"@en ;
+    rdfs:comment "Intl 安装器与格式化器 helper 的共享类型契约：配置、上下文、选项、格式化部件与构造器工厂，运行时在注入 guest 前擦除。"@zh ;
+    cj:sourceFile "packages/engine/src/shim/installers/intl-types.ts" .
+
+cj:documentShimComponent a cj:RuntimeComponent ;
+    rdfs:label "shim/installers/document.ts"@en ;
+    rdfs:comment "document / Element / Text / DocumentFragment 形状实现：标签、属性、style / classList / dataset、事件关系、DOM 集合与文档实例；依赖 Canvas helper 注入同一 guest 作用域。"@zh ;
+    cj:sourceFile "packages/engine/src/shim/installers/document.ts" ;
+    cj:dependsOn cj:documentCanvasComponent .
 
 cj:platformShimComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/platform.js"@en ;
+    rdfs:label "shim/installers/platform.ts"@en ;
     rdfs:comment "DOMException、structuredClone、AbortController、Blob/File/FormData/FileReader 与 WebAssembly 形状。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/platform.js" .
+    cj:sourceFile "packages/engine/src/shim/installers/platform.ts" .
 
 cj:webapiShimComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/webapi.js"@en ;
+    rdfs:label "shim/installers/webapi.ts"@en ;
     rdfs:comment "Notification、RTCPeerConnection、AudioContext、MediaStream、MessageChannel、BroadcastChannel、customElements、CSS、visualViewport 的形状实现。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/webapi.js" .
+    cj:sourceFile "packages/engine/src/shim/installers/webapi.ts" .
 
 cj:stealthShimComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/stealth.js"@en ;
+    rdfs:label "shim/installers/stealth.ts"@en ;
     rdfs:comment "删除解释器专有全局（InternalError / DisposableStack / Float16Array / Iterator / 非隔离 SAB 等），按 profile 补齐 window.chrome / safari / moz* 表面。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/stealth.js" .
+    cj:sourceFile "packages/engine/src/shim/installers/stealth.ts" .
 
 cj:preludeDateComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/prelude-date.js"@en ;
+    rdfs:label "shim/prelude-date.ts"@en ;
     rdfs:comment "Date 补环境源码片段：本地时间方法、GMT 标签与 toLocale* 共享配置时区。"@zh ;
-    cj:sourceFile "src/engine/shim/prelude-date.js" .
+    cj:sourceFile "packages/engine/src/shim/prelude-date.ts" .
 
 cj:intlFormattersComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/intl-formatters.js"@en ;
-    rdfs:comment "Intl 格式化器实现：与 intl.js 的上下文 / 选项工具共享注入作用域。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/intl-formatters.js" .
+    rdfs:label "shim/installers/intl-formatters.ts"@en ;
+    rdfs:comment "Intl 格式化器实现：与 intl 安装器的上下文 / 选项工具共享注入作用域，并以同一类型契约约束构造器工厂返回。"@zh ;
+    cj:sourceFile "packages/engine/src/shim/installers/intl-formatters.ts" ;
+    cj:dependsOn cj:intlTypesComponent .
 
 cj:documentCanvasComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/document-canvas.js"@en ;
+    rdfs:label "shim/installers/document-canvas.ts"@en ;
     rdfs:comment "Canvas 2D / WebGL / ImageData 形状实现，作为 document installer 的 helpers 注入。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/document-canvas.js" .
+    cj:sourceFile "packages/engine/src/shim/installers/document-canvas.ts" .
 
 cj:webapiMediaComponent a cj:RuntimeComponent ;
-    rdfs:label "shim/installers/webapi-media.js"@en ;
+    rdfs:label "shim/installers/webapi-media.ts"@en ;
     rdfs:comment "MediaStream / AudioContext / MediaSource 形状实现，作为 webapi installer 的 helpers 注入。"@zh ;
-    cj:sourceFile "src/engine/shim/installers/webapi-media.js" .
+    cj:sourceFile "packages/engine/src/shim/installers/webapi-media.ts" .
 
 cj:verifyComponent a cj:RuntimeComponent ;
     rdfs:label "engine/verify"@en ;
-    rdfs:comment "64 条对抗性探针 + 可哈希证据；被 Vitest 与 V&V 使用。"@zh ;
-    cj:sourceFile "src/engine/verify/index.js" .
+    rdfs:comment "64 条 strict TypeScript 对抗性探针 + 可哈希证据；统一 Probe / ProbeContext / ProbeValue 契约由 runner 消费，被 Vitest 与 V&V 使用。"@zh ;
+    cj:sourceFile "packages/engine/src/verify/index.ts" ;
+    cj:evidence "engine report digest 908855ff5a4c8e57ce9653a39e6f0c528cd6905f6ce4482f5215536d32e4e788: quickjs/vm shared digest 68f857c051b56512abb6183adaa08bce727a7ede4630207257c537dc6a3f894d" .
 
 cj:closedRuntimeComponent a cj:EngineRuntimeComponent ;
-    rdfs:label "engine/closed.js"@en ;
+    rdfs:label "engine/closed.ts"@en ;
     rdfs:comment "封闭运行时：固定 seed、虚拟时钟、有界定时器排空与状态指纹。"@zh ;
-    cj:sourceFile "src/engine/closed.js" ;
+    cj:sourceFile "packages/engine/src/closed.ts" ;
     cj:defaultValue "runtime=quickjs" ;
     cj:defaultValue "profile=chrome-120-macos" ;
     cj:defaultValue "seed=0x9e3779b9" ;
@@ -781,35 +830,35 @@ cj:closedRuntimeComponent a cj:EngineRuntimeComponent ;
     cj:documentedIn cj:engineReadmeDoc .
 
 cj:equivalenceComponent a cj:EngineRuntimeComponent ;
-    rdfs:label "engine/equivalence.js"@en ;
+    rdfs:label "engine/equivalence.ts"@en ;
     rdfs:comment "replayProgram() / verifyEquivalence()；截断或配置不一致判 inconclusive。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
-    rdfs:label "engine/quickjs-sandbox.js"@en ;
+    rdfs:label "engine/quickjs-sandbox.ts"@en ;
     rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
-    cj:sourceFile "src/engine/quickjs-sandbox.js" .
+    cj:sourceFile "packages/engine/src/quickjs-sandbox.ts" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
-    rdfs:label "engine/sandbox.js"@en ;
+    rdfs:label "engine/sandbox.ts"@en ;
     rdfs:comment "createSandbox()：driver + shim 环境 + 无痕引导。"@zh ;
-    cj:sourceFile "src/engine/sandbox.js" .
+    cj:sourceFile "packages/engine/src/sandbox.ts" .
 
 cj:snapshotComponent a cj:RuntimeComponent ;
-    rdfs:label "engine/snapshot.js"@en ;
+    rdfs:label "engine/snapshot.ts"@en ;
     rdfs:comment "执行后状态快照：新增全局、storage、location、cookie、window.name。"@zh ;
-    cj:sourceFile "src/engine/snapshot.js" .
+    cj:sourceFile "packages/engine/src/snapshot.ts" .
 
 cj:describeComponent a cj:RuntimeComponent ;
-    rdfs:label "engine/describe.js"@en ;
+    rdfs:label "engine/describe.ts"@en ;
     rdfs:comment "稳定的可观察值序列化，用于行为指纹；数组按 own-property 枚举，真实空洞输出 [hole]，与显式 undefined 可区分。"@zh ;
-    cj:sourceFile "src/engine/describe.js" .
+    cj:sourceFile "packages/engine/src/describe.ts" .
 
 cj:expressionCategory a cj:Component ;
     rdfs:label "transformer/expression"@en ;
     rdfs:comment "表达式 / 字面量规范化、常量折叠与传播、成员解析、解码调用、封闭表达式与动态常量沙箱求值。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/index.ts" ;
     cj:hasComponent cj:normalizeLiteralsPass , cj:foldConstantsPass ,
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
@@ -819,69 +868,69 @@ cj:expressionCategory a cj:Component ;
         cj:dynamicConstantSourceComponent , cj:argumentsAliasComponent .
 
 cj:closedExpressionAllowlistComponent a cj:Component ;
-    rdfs:label "expression/closed-expression-allowlist.js"@en ;
+    rdfs:label "expression/closed-expression-allowlist.ts"@en ;
     rdfs:comment "沙箱封闭表达式允许的确定性内建单一名单：未绑定全局调用、静态方法、字符串 / 数组 / 原始值方法及结果类型；排除随机、超越函数、Unicode 大小写、正则形式、回调与宿主 API。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/closed-expression-allowlist.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/closed-expression-allowlist.ts" .
 
 cj:closedExpressionSafetyComponent a cj:Component ;
-    rdfs:label "expression/closed-expression-safety.js"@en ;
+    rdfs:label "expression/closed-expression-safety.ts"@en ;
     rdfs:comment "表达式安全判定：默认无自由标识符；动态常量模式只接受由调用方 resolver 证明为可字面量化原始常量的标识符读取（非原始值 / NaN / Infinity / -0 整候选拒绝）。无 this / arguments / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员访问复用 isSafeMember；全局调用同时检查 isUnshadowedGlobal 与全局成员写证据；整个写目标子树与调用被调位置拒绝替换。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/closed-expression-safety.ts" .
 
 cj:closedExpressionComponent a cj:Component ;
-    rdfs:label "expression/closed-expression.js"@en ;
-    rdfs:comment "收集最外层封闭表达式候选（至少含一次调用或成员读取），按 AST 顺序生成 \"use strict\"; (expr); 源码；跳过原生源码读取子树，保证预扫描与真实 pass 的源码逐字节一致。动态常量类别额外接收 resolver，每个读取点只解析一次，总解析次数有独立预算；有常量时改用 dynamic-constant-source.js 生成源码。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/closed-expression.js" .
+    rdfs:label "expression/closed-expression.ts"@en ;
+    rdfs:comment "收集最外层封闭表达式候选（至少含一次调用或成员读取），按 AST 顺序生成 \"use strict\"; (expr); 源码；跳过原生源码读取子树，保证预扫描与真实 pass 的源码逐字节一致。动态常量类别额外接收 resolver，每个读取点只解析一次，总解析次数有独立预算；有常量时改用 dynamic-constant-source.ts 生成源码。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/expression/closed-expression.ts" .
 
 cj:dynamicConstantSourceComponent a cj:Component ;
-    rdfs:label "expression/dynamic-constant-source.js"@en ;
+    rdfs:label "expression/dynamic-constant-source.ts"@en ;
     rdfs:comment "动态常量源码构造：把证明为常量的自由标识符替换为全新临时名，并在表达式前声明其字面量值；“use strict”; 前缀、完成值语义与解码沙箱一致。用临时名而非按原名补 var 声明，避免严格模式保留字、遮蔽沙箱引导全局以及与用户代码 __cj_* 名字冲突；任一常量不可字面量化即返回 null。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/dynamic-constant-source.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/dynamic-constant-source.ts" .
 
 cj:argumentsAliasComponent a cj:Component ;
-    rdfs:label "expression/arguments-alias.js"@en ;
+    rdfs:label "expression/arguments-alias.ts"@en ;
     rdfs:comment "共享 sloppy arguments 参数别名判定：收集函数体内出现未绑定 arguments 的函数节点（箭头函数归到最近的普通函数），供标量传播与混合分析在证明参数读取点常量前统一拒绝。单一路径避免两套别名判定漂移。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/arguments-alias.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/arguments-alias.ts" .
 
 cj:hybridAnalysisComponent a cj:Component ;
-    rdfs:label "expression/hybrid-analysis.js"@en ;
+    rdfs:label "expression/hybrid-analysis.ts"@en ;
     rdfs:comment "混合证明：唯一到达定义 + 抽象解释常量 + 符号可达性；并解析只读字面量表成员（TABLE.key）作为常量实参；供解码与折叠消费；只读、fail-closed。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/hybrid-analysis.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/hybrid-analysis.ts" .
 
 cj:resolveDecoderComponent a cj:Component ;
-    rdfs:label "expression/resolve-decoder.js"@en ;
+    rdfs:label "expression/resolve-decoder.ts"@en ;
     rdfs:comment "解析常量别名链与对象 / 数组常量池中的解码函数；属性写入或捕获即放弃。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/resolve-decoder.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/resolve-decoder.ts" .
 
 cj:decoderDependencyClosureComponent a cj:Component ;
-    rdfs:label "expression/decoder-dependencies.js"@en ;
+    rdfs:label "expression/decoder-dependencies.ts"@en ;
     rdfs:comment "收集解码函数的顶层纯 helper / 只读字面量依赖闭包；允许读取、禁止写入，要求声明先于调用点。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/decoder-dependencies.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-dependencies.ts" .
 
 cj:decoderPreludeComponent a cj:Component ;
-    rdfs:label "expression/decoder-prelude.js"@en ;
+    rdfs:label "expression/decoder-prelude.ts"@en ;
     rdfs:comment "确定性前导重放规划：选择顶层锚点 / 前导语句，收集函数与只读表依赖，组装“声明 → 前导 → 调用”源码；fail-closed。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/decoder-prelude.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-prelude.ts" .
 
 cj:decoderAnchorComponent a cj:Component ;
-    rdfs:label "expression/decoder-anchor.js"@en ;
+    rdfs:label "expression/decoder-anchor.ts"@en ;
     rdfs:comment "重放锚点证明：直接调用链、回调 helper（参数直接调用一次）、IIFE 实参与本地未逃逸对象的静态键函数；每条边至多执行一次。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/decoder-anchor.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-anchor.ts" .
 
 cj:constantArrayComponent a cj:Component ;
-    rdfs:label "expression/constant-array.js"@en ;
+    rdfs:label "expression/constant-array.ts"@en ;
     rdfs:comment "静态解析字面量 / 只读常量表 slice 拼出的常量数组；作为状态机入口向量，无法证明即放弃。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/constant-array.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/constant-array.ts" .
 
 cj:nativeSourceReadComponent a cj:Component ;
-    rdfs:label "expression/native-source-read.js"@en ;
+    rdfs:label "expression/native-source-read.ts"@en ;
     rdfs:comment "识别 JSFuck 一类“从内建函数源码文本取字符”的读取（例如 ([].fill + [])[3]），只在字面量 / 空数组 / 空字符串上的成员读取与 + ! - ~ void 表达式内成立；原型改写或动态作用域整体拒绝；求值与替换由沙箱 pass 完成。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/native-source-read.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/native-source-read.ts" .
 
 cj:statementCategory a cj:Component ;
     rdfs:label "transformer/statement"@en ;
     rdfs:comment "语句列表、表达式语句转 if、directive 保护、完成值、结构删除、未使用 catch 绑定删除与两元素逗号表达式提升。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/index.ts" ;
     cj:hasComponent cj:protectDirectivesPass , cj:pureStatementsPass ,
         cj:deadBranchesPass , cj:dropUnusedCatchBindingPass ,
         cj:splitSequencesPass .
@@ -889,35 +938,35 @@ cj:statementCategory a cj:Component ;
 cj:declarationCategory a cj:Component ;
     rdfs:label "transformer/declaration"@en ;
     rdfs:comment "声明 / 赋值合并、单一化与死绑定删除。"@zh ;
-    cj:sourceFile "src/restore/transformer/declaration/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/declaration/index.ts" ;
     cj:hasComponent cj:mergeDeclarationPass , cj:deadBindingsPass .
 
 cj:controlFlowCategory a cj:Component ;
     rdfs:label "transformer/control-flow"@en ;
     rdfs:comment "switch 状态机 dispatcher 与 sum(states) 数组成员状态机还原。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/index.ts" ;
     cj:hasComponent cj:restoreSwitchDispatchersPass .
 
 cj:arrayDispatcherComponent a cj:Component ;
-    rdfs:label "control-flow/array-dispatcher.js"@en ;
+    rdfs:label "control-flow/array-dispatcher.ts"@en ;
     rdfs:comment "checksum 数组成员状态机展开：具体向量 + 符号分支，有界、fail-closed。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/array-dispatcher.js" .
+    cj:sourceFile "packages/restore/src/transformer/control-flow/array-dispatcher.ts" .
 
 cj:arrayStateValuesComponent a cj:Component ;
-    rdfs:label "control-flow/array-state-values.js"@en ;
+    rdfs:label "control-flow/array-state-values.ts"@en ;
     rdfs:comment "状态向量表达式求值、状态读取替换与写入识别；只读、不修改输入 AST。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/array-state-values.js" .
+    cj:sourceFile "packages/restore/src/transformer/control-flow/array-state-values.ts" .
 
 cj:inlineCategory a cj:Component ;
     rdfs:label "transformer/inline"@en ;
     rdfs:comment "受限函数内联：单 return 纯函数 + 常量实参。"@zh ;
-    cj:sourceFile "src/restore/transformer/inline/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/inline/index.ts" ;
     cj:hasComponent cj:inlineSimpleFunctionsPass .
 
 cj:referenceCategory a cj:Component ;
     rdfs:label "transformer/reference"@en ;
     rdfs:comment "字符串数组 / 对象常量池的直接成员读取还原。"@zh ;
-    cj:sourceFile "src/restore/transformer/reference/index.js" ;
+    cj:sourceFile "packages/restore/src/transformer/reference/index.ts" ;
     cj:hasComponent cj:resolveLiteralTablesPass .
 
 # ---------------------------------------------------------------------------
@@ -927,7 +976,7 @@ cj:referenceCategory a cj:Component ;
 cj:noObservableEffectGuard a cj:Guard ;
     rdfs:label "no-observable-effect"@en ;
     rdfs:comment "表达式必须满足 isPureExpression：无副作用且不会抛异常。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:guardCode "no-observable-effect" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
@@ -935,7 +984,7 @@ cj:noObservableEffectGuard a cj:Guard ;
 cj:constantTestNoHoistingGuard a cj:Guard ;
     rdfs:label "constant-test-no-hoisting"@en ;
     rdfs:comment "test 可静态求值；被删分支不含 var / function 提升绑定；选中分支不以字符串开头。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/dead-branches.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/dead-branches.ts" ;
     cj:guardCode "constant-test-no-hoisting" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
@@ -943,7 +992,7 @@ cj:constantTestNoHoistingGuard a cj:Guard ;
 cj:unreferencedBindingPureInitGuard a cj:Guard ;
     rdfs:label "unreferenced-binding-pure-init"@en ;
     rdfs:comment "零引用、零写入 / 重复声明、初始化器纯、仅函数作用域。"@zh ;
-    cj:sourceFile "src/restore/transformer/declaration/dead-bindings.js" ;
+    cj:sourceFile "packages/restore/src/transformer/declaration/dead-bindings.ts" ;
     cj:guardCode "unreferenced-binding-pure-init" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane .
@@ -951,7 +1000,7 @@ cj:unreferencedBindingPureInitGuard a cj:Guard ;
 cj:unusedCatchBindingGuard a cj:Guard ;
     rdfs:label "unused-catch-binding"@en ;
     rdfs:comment "catch 参数是简单标识符、零引用 / 零写入（含嵌套闭包捕获），catch 体内无同名 var / function 声明（Annex B 初始化会写入外层同名绑定），且程序无直接 eval / with。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/drop-unused-catch-binding.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/drop-unused-catch-binding.ts" ;
     cj:guardCode "unused-catch-binding" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:rebuildLane .
@@ -959,7 +1008,7 @@ cj:unusedCatchBindingGuard a cj:Guard ;
 cj:decoderDependencyClosureGuard a cj:Guard ;
     rdfs:label "decoder-dependency-closure"@en ;
     rdfs:comment "沙箱解码依赖闭包：仅 Program 顶层、从未重赋值、声明先于调用点、无全局别名写入的纯 helper 与只读字面量表；写入闭包绑定或表被 mutation / 逃逸即拒绝。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/decoder-dependencies.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-dependencies.ts" ;
     cj:guardCode "decoder-dependency-closure" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
@@ -967,7 +1016,7 @@ cj:decoderDependencyClosureGuard a cj:Guard ;
 cj:nativeSourceReadGuard a cj:Guard ;
     rdfs:label "native-source-read"@en ;
     rdfs:comment "原生函数源码字符读取：表达式只含字面量、空数组 / 空字符串、括号、+ ! - ~ void、逻辑 / 条件表达式与其上的成员读取；只接受读取位置（赋值目标 / delete / update / for-in-of 左侧拒绝）；prototypeTainted 非空（含原型成员删除）或存在动态代码入口（直接 / 间接 eval、Function 构造器）或 with 即整体拒绝；沙箱返回单字符字符串才替换；外层封闭运行时等价验证闭环。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/native-source-read.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/native-source-read.ts" ;
     cj:guardCode "native-source-read" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -975,7 +1024,7 @@ cj:nativeSourceReadGuard a cj:Guard ;
 cj:closedExpressionGuard a cj:Guard ;
     rdfs:label "closed-sandbox-expression"@en ;
     rdfs:comment "封闭纯表达式：没有任何自由标识符（只允许白名单未绑定全局），无 this / arguments / super / new.target / 可选链 / 赋值 / update / delete / 函数创建 / RegExp / in / instanceof；每个成员名复用原型污染与禁用名检查，全局名同时检查遮蔽与全局成员写证据；整个写目标子树、调用被调、tag、shorthand 与模块说明符位置拒绝替换；结果必须是可字面量化的原始值；存在直接 / 间接 eval、Function、with 或任何原型污染时整体禁用。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/closed-expression-safety.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/closed-expression-safety.ts" ;
     cj:guardCode "closed-sandbox-expression" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -983,7 +1032,7 @@ cj:closedExpressionGuard a cj:Guard ;
 cj:dynamicConstantGuard a cj:Guard ;
     rdfs:label "dynamic-constant-proven"@en ;
     rdfs:comment "动态常量求值：在封闭表达式安全判定的基础上，自由标识符只有在 resolveConstant() 的当前快照证明下才可替换——唯一到达定义 + 抽象解释同一常量 + 符号可达且无分支分歧；证明器对每条递归跟随的标识符复查全局对象成员写别名（覆盖 var b = a 一类传递链）、程序作用域只读全局（undefined / NaN / Infinity）与间接动态代码可写的全局 var / let，并拒绝函数内出现未绑定 arguments 时的参数读取；每个读取点只解析一次，总解析次数有独立预算；全部常量必须能用 toLiteralNode 表示（非原始值、NaN、Infinity、-0 拒绝）；二元 / 逻辑 / 条件 / 一元表达式与字符串 / 数组 length 的结果种类做保守推断，仅用于放行方法白名单，最终值仍由沙箱计算；源码用全新临时名替换并在沙箱中求值，结果仍须可字面量化；任一证明缺失或沙箱失败保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/closed-expression.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/closed-expression.ts" ;
     cj:guardCode "dynamic-constant-proven" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -991,7 +1040,7 @@ cj:dynamicConstantGuard a cj:Guard ;
 cj:checksumArrayDispatchGuard a cj:Guard ;
     rdfs:label "checksum-array-dispatch"@en ;
     rdfs:comment "sum(states) 数组成员状态机：入口向量唯一可解析、sum 形态可识别、状态不逃逸、转移可静态求值、无环 / 预算内、slice 未被原型污染、无 eval / with / arguments 别名。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/array-dispatcher.js" ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/array-dispatcher.ts" ;
     cj:guardCode "checksum-array-dispatch" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
@@ -999,7 +1048,7 @@ cj:checksumArrayDispatchGuard a cj:Guard ;
 cj:deterministicPreludeReplayGuard a cj:Guard ;
     rdfs:label "deterministic-prelude-replay"@en ;
     rdfs:comment "前导重放：锚点唯一且无条件执行；每条调用边至多执行一次，唯一例外是初始调用点位于循环内——要求实参恒定、每一层循环区域（调用自身子树除外）不写任何依赖 / 全局、循环内除被解码调用外没有其它调用 / new / tagged template / import，且重放源连续调用多次结果 Object.is 全部一致；循环内调用仍要求锚点是 Program 顶层语句，顶层循环内的调用不重放；锚点支持直接调用、回调 helper、IIFE 实参与本地未逃逸对象静态键；前导只含 IIFE / 简单赋值 / 简单 if；依赖声明先于调用点（同一多声明符按从左到右求值）；禁用未知全局与 eval / with；双 VM 结果 Object.is 一致；预算内。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/decoder-prelude.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-prelude.ts" ;
     cj:guardCode "deterministic-prelude-replay" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane , cj:testModuleLane .
@@ -1007,7 +1056,7 @@ cj:deterministicPreludeReplayGuard a cj:Guard ;
 cj:verifiedReductionDynamicScopeGuard a cj:Guard ;
     rdfs:label "verified-reduction-dynamic-scope"@en ;
     rdfs:comment "verified reduction 在直接 eval / with 存在时整体 skip：动态名称解析下删除 / 桩化无法仅由封闭运行时重放观察证明等价。"@zh ;
-    cj:sourceFile "src/restore/verified-reduction.js" ;
+    cj:sourceFile "packages/restore/src/verified-reduction.ts" ;
     cj:guardCode "dynamic-scope" ;
     cj:documentedIn cj:restoreSpecDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1015,7 +1064,7 @@ cj:verifiedReductionDynamicScopeGuard a cj:Guard ;
 cj:verifiedReductionUnobservableEffectGuard a cj:Guard ;
     rdfs:label "verified-reduction-unobservable-effect"@en ;
     rdfs:comment "删除 / 桩化候选的范围覆盖原型写入、非枚举 / accessor 描述符、__proto__ 赋值或原型链替换时静态拒绝，并沿静态可解析调用边（含未重绑定别名、new / 可选调用 / 标签模板、对象字面量方法调用）与静态可确定 accessor 的属性访问（含解构 / 展开 / 更新 / 复合赋值 / for-in/of / Object.assign / Reflect.set 与未重绑定的静态别名、描述符变量）做传递闭包：封闭运行时指纹不观测这些隐藏通道，重放等价不构成等价证明。"@zh ;
-    cj:sourceFile "src/restore/verified-reduction.js" ;
+    cj:sourceFile "packages/restore/src/verified-reduction.ts" ;
     cj:guardCode "unobservable-effect" ;
     cj:documentedIn cj:restoreSpecDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1023,7 +1072,7 @@ cj:verifiedReductionUnobservableEffectGuard a cj:Guard ;
 cj:decisionAnchorGuard a cj:Guard ;
     rdfs:label "decision-anchor-stable"@en ;
     rdfs:comment "裁决 anchor 必须稳定且可复现：anchorId 只由 pass / kind / nodeType / start / end / ordinal / path 的 canonical JSON 哈希得到；span 缺失时必须提供稳定 path；同一 anchor 的相同 verdict 去重，冲突按 reject > defer > accept 收敛并累加 conflicts。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:guardCode "decision-anchor-stable" ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1031,7 +1080,7 @@ cj:decisionAnchorGuard a cj:Guard ;
 cj:decisionAggregateGuard a cj:Guard ;
     rdfs:label "decision-aggregate-complete"@en ;
     rdfs:comment "裁决聚合必须基于完整内存日志：summary 的 total / accept / reject / defer / conflicts 不受序列化预算影响；MAX_DECISIONS 只截断 decisions 数组，并令 suppressed = max(0, entries.length - maxDecisions)、truncated = suppressed > 0。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:guardCode "decision-aggregate-complete" ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1039,7 +1088,7 @@ cj:decisionAggregateGuard a cj:Guard ;
 cj:decisionHashGuard a cj:Guard ;
     rdfs:label "decision-hash-binding"@en ;
     rdfs:comment "decisionHash 必须绑定 schemaVersion、summary、排序后的序列化裁决与调用方 binding；rebuild 绑定 inputHash / sourceType / resolvedSourceType / stopReason / converged，restore 绑定 inputHash / outputHash / configHash / environmentHash；summary 与 full 模式得到相同 hash，同一输入与配置重复运行得到相同 hash。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:guardCode "decision-hash-binding" ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1051,7 +1100,7 @@ cj:decisionHashGuard a cj:Guard ;
 cj:pureStatementsPass a cj:StructuralTransformPass ;
     rdfs:label "removePureStatements"@en ;
     rdfs:comment "删除函数体内纯表达式语句 / 空语句；批量保留 directive 前缀。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/pure-statements.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/pure-statements.ts" ;
     cj:hasGuard cj:noObservableEffectGuard ;
     cj:hasEffectCategory cj:effectNone ;
     cj:refusesOn "direct-eval, with-statement, directive-prologue, program-completion" ;
@@ -1060,7 +1109,7 @@ cj:pureStatementsPass a cj:StructuralTransformPass ;
 cj:deadBranchesPass a cj:StructuralTransformPass ;
     rdfs:label "foldDeadBranches"@en ;
     rdfs:comment "折叠常量 if 分支；删除分支不得携带提升绑定，且不得改变脚本完成值。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/dead-branches.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/dead-branches.ts" ;
     cj:hasGuard cj:constantTestNoHoistingGuard ;
     cj:hasEffectCategory cj:effectControl ;
     cj:refusesOn "hoisted-binding-in-branch, completion-value, directive-branch, declaration-branch, direct-eval, with-statement" ;
@@ -1069,7 +1118,7 @@ cj:deadBranchesPass a cj:StructuralTransformPass ;
 cj:deadBindingsPass a cj:StructuralTransformPass ;
     rdfs:label "removeDeadBindings"@en ;
     rdfs:comment "删除函数作用域内零引用、零写入、初始化器纯的局部绑定。"@zh ;
-    cj:sourceFile "src/restore/transformer/declaration/dead-bindings.js" ;
+    cj:sourceFile "packages/restore/src/transformer/declaration/dead-bindings.ts" ;
     cj:hasGuard cj:unreferencedBindingPureInitGuard ;
     cj:hasEffectCategory cj:effectBind ;
     cj:refusesOn "program-scope, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
@@ -1078,7 +1127,7 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
 cj:scalarPropagationGuard a cj:Guard ;
     rdfs:label "scalar-fact-proven"@en ;
     rdfs:comment "读取点必须由当前快照的事实证明为单一常量：绑定可解析、读取点在引用索引中、抽象解释收敛且未命中 eval / with / try / class 效果、读取已初始化、汇合值不是丢失符号的区间；同一节点的写入取写入后的新值，但短路赋值、同值 / 异值三元与条件汇合、try/catch 可能写入、别名成员写、TDZ、闭包写、未知调用、堆访问、有符号零 / NaN 不可表示值与矛盾证据全部按保守语义拒绝。同一 CFG 节点内先于读取的赋值 / 更新不会出现在节点入口的 reaching definitions 或 before 状态中，事实层以 same-node-write 拒绝；被嵌套函数（含 getter / IIFE）捕获的绑定即使当前证明为常量也不提交；函数内出现 arguments 时，简单参数列表的读取点按 arguments-alias 拒绝。提交按源码位置稳定排序，重叠候选留给下一轮固定点重新分析。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/scalar-propagation.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/scalar-propagation.ts" ;
     cj:guardCode "scalar-fact-proven" ;
     cj:documentedIn cj:programAnalysisDoc ;
     cj:verifiedBy cj:testPropertyLane .
@@ -1086,7 +1135,7 @@ cj:scalarPropagationGuard a cj:Guard ;
 cj:scalarPropagationPass a cj:TransformPass ;
     rdfs:label "scalarPropagation"@en ;
     rdfs:comment "试验性事实驱动标量常量传播：在 dispatcher 还原与局部直线传播之后、结构删除之前，用 CFG 汇合上的抽象解释证明读取点常量并替换为字面量；覆盖 switch / 多层条件汇合等局部传播放弃的位置，随后由既有 dead-branches 守卫清理被解锁的死分支。默认关闭（transforms.scalarPropagation），开启后审计写入候选 / 替换 / 快照与事实统计。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/scalar-propagation.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/scalar-propagation.ts" ;
     cj:dependsOn cj:analysisFactsComponent ;
     cj:hasGuard cj:scalarPropagationGuard ;
     cj:hasEffectCategory cj:effectRead ;
@@ -1116,28 +1165,28 @@ cj:knownNonWritableGlobalCounterexample a cj:KnowledgeEntity ;
 cj:normalizeLiteralsPass a cj:TransformPass ;
     rdfs:label "normalizeLiterals"@en ;
     rdfs:comment "进制 / 转义规范化，先制造常量键供后续查表使用。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/literal-normalizer.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/literal-normalizer.ts" .
 
 cj:foldConstantsPass a cj:TransformPass ;
     rdfs:label "foldConstants"@en ;
     rdfs:comment "只求值自包含常量表达式；不解析标识符或函数调用。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/constant-folding.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/constant-folding.ts" .
 
 cj:foldHybridConstantsPass a cj:TransformPass ;
     rdfs:label "foldHybridConstants"@en ;
     rdfs:comment "混合分析证明的常量读取 / 已知解码调用折叠；只替换读取位置，去混淆路径默认开启，rebuild 不启用。程序作用域的 var undefined / NaN / Infinity 绑定不参与证明（只读全局属性不会被初始化器改写），函数作用域的同名局部绑定不受影响。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/fold-hybrid-constants.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/fold-hybrid-constants.ts" .
 
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
     rdfs:comment "字面量查表还原：绑定未被重新赋值、所有引用都是成员读取或指向同一张表的常量别名初始化；支持常量别名闭包（const U = T）与纯无参字面量工厂（const T = make()，make 恰好返回一个字面量数组 / 对象），别名链 / 工厂绑定都参与全局成员写检查；环 / 深度超限 / 写 / 逃逸 / 工厂带参数或调用整体拒绝；表必须是整表常量数据（函数值 / 访问器 / spread / 动态键整表拒绝）；顶层 var / 函数声明被全局对象成员写（含动态键通配）命中时跳过；存在直接 / 间接 eval、Function 构造器引用或 with 时整个 pass 跳过。"@zh ;
     rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后；嵌套成员链只在整表每个引用都是静态链且终点为原始值时折叠（中间对象不暴露）；字面量数组的只读方法投影只在原始常量元素、常量实参、原始终点且对应原型方法未被改写时折叠（slice 另要求结果数组继续索引 / 读 length）。"@zh ;
-    cj:sourceFile "src/restore/transformer/reference/literal-tables.js" .
+    cj:sourceFile "packages/restore/src/transformer/reference/literal-tables.ts" .
 
 cj:jsonLiteralGuard a cj:Guard ;
     rdfs:label "json-literal-data"@en ;
     rdfs:comment "JSON stringify / parse 投影：全局 JSON 未被遮蔽，JSON / stringify / parse 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量或 JSON.parse 静态投影>) 或 JSON.parse(<常量字符串>) 调用（别名 / 间接 .call 都整体禁用）；原型链无 toJSON 改写（含任意 getPrototypeOf 派生原型与 __defineGetter__ / __defineSetter__ 定义的键）；stringify 接受纯字面量数据（对象 / 数组 / 原始值 / 一元常量，对象只用非计算键，无 getter / method / spread / 函数 / 调用），也接受 JSON.parse(常量) 本身及其静态成员链（.a / .length / [i]），静态链终点允许对象 / 数组因为值只被 stringify 消费、不暴露身份；parse 只接受常量字符串，对象 / 数组结果必须继续静态索引 / 读 length 到原始值；结果长度有界。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/json-literal.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/json-literal.ts" ;
     cj:guardCode "json-literal-data" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1145,13 +1194,13 @@ cj:jsonLiteralGuard a cj:Guard ;
 cj:resolveJsonLiteralsPass a cj:TransformPass ;
     rdfs:label "resolveJsonLiterals"@en ;
     rdfs:comment "JSON.stringify(<纯字面量数据>) → 字符串字面量；JSON.stringify(JSON.parse(<常量字符串>) 及其静态成员链) → 字符串字面量；JSON.parse(<常量字符串>) 的原始值直接折叠，对象 / 数组结果只在端点原始值读取时折叠；不处理 replacer / space 与 reviver；全局 JSON 被遮蔽 / 改写、原型 toJSON 被改写、存在非直接调用或实参非常量时整体保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/json-literal.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/json-literal.ts" ;
     cj:hasGuard cj:jsonLiteralGuard .
 
 cj:numericBuiltinGuard a cj:Guard ;
     rdfs:label "numeric-builtin-call"@en ;
     rdfs:comment "纯数值内建调用：未遮蔽 / 未被改写的全局；程序中每个全局 Math 引用都是白名单方法的直接调用或只读常量读取，Math.random / 别名 / 成员写（别名 / delete / defineProperty / Reflect.set / 动态键）整体禁用；parseInt / parseFloat / Number / isNaN / isFinite 要求常量原始实参；Math 实参必须是 number；结果为可表示的有限数值或布尔（NaN / Infinity / -0 拒绝）；Math 近似函数以宿主内置计算，由封闭运行时差分验证边界。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/numeric-builtins.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/numeric-builtins.ts" ;
     cj:guardCode "numeric-builtin-call" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1159,13 +1208,13 @@ cj:numericBuiltinGuard a cj:Guard ;
 cj:resolveNumericBuiltinsPass a cj:TransformPass ;
     rdfs:label "resolveNumericBuiltins"@en ;
     rdfs:comment "纯数值内建调用 → 字面量；Math.random、非直接白名单调用的 Math 引用、任何 Math 成员写、非 number 的 Math 实参、非恒定实参与不可表示结果保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/numeric-builtins.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/numeric-builtins.ts" ;
     cj:hasGuard cj:numericBuiltinGuard .
 
 cj:objectGlobalGuard a cj:Guard ;
     rdfs:label "object-global-projection"@en ;
     rdfs:comment "Object.keys/values/entries 投影：全局 Object 未被遮蔽 / 改写；每个全局 Object 引用都是静态成员读取 / 调用，别名、动态键、写入 / delete / 作为实参传递整体禁用；单实参是内联纯字面量对象（无 getter / spread / 动态键）；数组空洞按 own-property 枚举保留；结果数组继续被静态索引 / 读 length 且终点是原始值（对象 / 数组身份可观测）。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/object-globals.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/object-globals.ts" ;
     cj:guardCode "object-global-projection" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1173,23 +1222,23 @@ cj:objectGlobalGuard a cj:Guard ;
 cj:resolveObjectGlobalsPass a cj:TransformPass ;
     rdfs:label "resolveObjectGlobals"@en ;
     rdfs:comment "Object.keys/values/entries(<纯字面量对象>) 的终点原始值投影；结果数组整体暴露、别名 / Object 成员写、动态键、非字面量实参与非原始终点保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/object-globals.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/object-globals.ts" ;
     cj:hasGuard cj:objectGlobalGuard .
 
 cj:literalDataComponent a cj:Component ;
-    rdfs:label "expression/literal-data.js"@en ;
+    rdfs:label "expression/literal-data.ts"@en ;
     rdfs:comment "纯字面量 AST → 宿主值的共享转换：原始值、数组、数据属性对象与一元常量；数组空洞可按 JSON（null）或 own-property 枚举（保留空洞）语义转换；拒绝 spread / getter / method / 动态键 / 调用 / 标识符；供 JSON 与 Object 投影 Pass 复用。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/literal-data.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/literal-data.ts" .
 
 cj:projectionReadComponent a cj:Component ;
-    rdfs:label "expression/projection-read.js"@en ;
+    rdfs:label "expression/projection-read.ts"@en ;
     rdfs:comment "沿宿主值读取静态成员链，只返回原始终点；数组支持 length / 规范数字下标，对象要求自有属性；对象 / 数组 / 函数终点拒绝（身份可观测）。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/projection-read.js" .
+    cj:sourceFile "packages/restore/src/transformer/expression/projection-read.ts" .
 
 cj:splitProjectionGuard a cj:Guard ;
     rdfs:label "split-projection"@en ;
     rdfs:comment "String.prototype.split 投影：接收者是字符串字面量；0–2 个常量实参（分隔符 string / undefined，limit number）；String.prototype.split 未被原型改写（含别名 / defineProperty / Reflect.set / 通配），且任何 `split` 成员写（含 `Object.getPrototypeOf(..).split` 别名）整体拒绝；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/split-projection.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/split-projection.ts" ;
     cj:guardCode "split-projection" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1197,13 +1246,13 @@ cj:splitProjectionGuard a cj:Guard ;
 cj:resolveSplitProjectionsPass a cj:TransformPass ;
     rdfs:label "resolveSplitProjections"@en ;
     rdfs:comment "字符串字面量 split 的终点原始值投影；结果数组整体暴露、动态 / regex 实参、任何 `split` 成员写、原型改写与非原始终点保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/split-projection.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/split-projection.ts" ;
     cj:hasGuard cj:splitProjectionGuard .
 
 cj:arrayProjectionGuard a cj:Guard ;
     rdfs:label "array-projection"@en ;
     rdfs:comment "内联数组 flat / concat 投影：接收者是数组字面量；flat 的 depth 是 0.. 的整数常量，concat 实参都是纯字面量（无 spread）；数组空洞按 own-property 语义保留（flat 移除、concat 保留）；flat / concat 未被成员写 / 原型改写（含别名 / defineProperty / Reflect.set / 通配；Symbol 键原型写按通配拒绝）；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/array-projection.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/array-projection.ts" ;
     cj:guardCode "array-projection" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1211,31 +1260,31 @@ cj:arrayProjectionGuard a cj:Guard ;
 cj:resolveArrayProjectionsPass a cj:TransformPass ;
     rdfs:label "resolveArrayProjections"@en ;
     rdfs:comment "内联数组字面量 flat / concat 的终点原始值投影；结果数组整体暴露、动态 / spread 实参、原型 / 成员写与非原始终点保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/array-projection.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/array-projection.ts" ;
     cj:hasGuard cj:arrayProjectionGuard .
 
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
     rdfs:label "inlineSimpleFunctions"@en ;
     rdfs:comment "单 return 纯函数 + 常量实参的受限内联；也支持只读常量池上的纯方法（算术体可接受已初始化标识符实参）。"@zh ;
-    cj:sourceFile "src/restore/transformer/inline/function-inlining.js" .
+    cj:sourceFile "packages/restore/src/transformer/inline/function-inlining.ts" .
 
 cj:restoreSwitchDispatchersPass a cj:TransformPass ;
     rdfs:label "restoreSwitchDispatchers"@en ;
     rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序、条件与单入口自然循环（while）语句；同一 pass 也尝试 sum(states) 数组成员状态机展开。"@zh ;
-    cj:sourceFile "src/restore/transformer/control-flow/switch-dispatcher.js" ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/switch-dispatcher.ts" ;
     cj:hasGuard cj:checksumArrayDispatchGuard ;
     cj:refusesOn "non-unique-entry-vector, escaping-state-array, non-linear-state-index, repeated-state-vector, case-declaration, nested-control-flow, prototype-tainted-slice, direct-eval, with-statement, arguments-alias" .
 
 cj:protectDirectivesPass a cj:TransformPass ;
     rdfs:label "protectDirectives"@en ;
     rdfs:comment "directive prologue 安全保护；在 buildPlugins 中必须最后执行。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/directive.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/directive.ts" ;
     cj:documentedIn cj:readmeDoc .
 
 cj:dropUnusedCatchBindingPass a cj:TransformPass ;
     rdfs:label "dropUnusedCatchBinding"@en ;
     rdfs:comment "删除零引用 / 零写入的简单 catch 参数（ES2019 optional catch binding）；catch 体内同名 var / function 声明、直接 eval / with 时保持原样。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/drop-unused-catch-binding.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/drop-unused-catch-binding.ts" ;
     cj:hasGuard cj:unusedCatchBindingGuard ;
     cj:hasEffectCategory cj:effectNone ;
     cj:refusesOn "used-binding, written-binding, destructured-parameter, catch-body-redeclaration, direct-eval, with-statement" .
@@ -1243,7 +1292,7 @@ cj:dropUnusedCatchBindingPass a cj:TransformPass ;
 cj:sequenceHoistGuard a cj:Guard ;
     rdfs:label "sequence-hoist-safety"@en ;
     rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不是 directive 位置的字符串；for 只处理初始化器，不处理每次迭代执行的 update；程序存在直接 eval / with 时整体跳过。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/split-sequences.ts" ;
     cj:guardCode "sequence-hoist-safety" ;
     cj:documentedIn cj:readmeDoc ;
     cj:verifiedBy cj:testUnitLane .
@@ -1251,18 +1300,18 @@ cj:sequenceHoistGuard a cj:Guard ;
 cj:splitSequencesPass a cj:TransformPass ;
     rdfs:label "splitSequences"@en ;
     rdfs:comment "把 return / if / throw / for 初始化器 / 单声明符初始化器中的两元素逗号表达式前导元素提升为独立语句；只做节点数不增加的两元素形态；在 normalizeSingleBindings 之后、directive 保护之前运行。"@zh ;
-    cj:sourceFile "src/restore/transformer/statement/split-sequences.js" ;
+    cj:sourceFile "packages/restore/src/transformer/statement/split-sequences.ts" ;
     cj:hasGuard cj:sequenceHoistGuard .
 
 cj:mergeDeclarationPass a cj:TransformPass ;
     rdfs:label "mergeDeclarationAndAssignment"@en ;
     rdfs:comment "把 var 声明下移到赋值点，保持求值顺序；跨分支 / 循环时需保守。"@zh ;
-    cj:sourceFile "src/restore/transformer/declaration/merge-declaration-and-assignment.js" .
+    cj:sourceFile "packages/restore/src/transformer/declaration/merge-declaration-and-assignment.ts" .
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
     rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）与动态常量表达式（自由标识符由同一混合分析证明为可字面量化常量后，以全新临时名打包进沙箱）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。表达式统计分别记录封闭表达式与 dynamicConstants 子桶。"@zh ;
-    cj:sourceFile "src/restore/transformer/expression/execute-decoder.js" ;
+    cj:sourceFile "packages/restore/src/transformer/expression/execute-decoder.ts" ;
     cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard , cj:closedExpressionGuard , cj:dynamicConstantGuard ;
     cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character, closed-expression-free-identifier, closed-expression-non-read-position, closed-expression-global-write, closed-expression-prototype-taint, closed-expression-non-primitive, closed-expression-sandbox-failure, dynamic-constant-unproven, dynamic-constant-global-alias, dynamic-constant-unrepresentable, dynamic-constant-binding-budget, dynamic-constant-non-primitive-result, dynamic-constant-sandbox-failure" .
 
@@ -1273,93 +1322,93 @@ cj:executeDecoderCallsPass a cj:TransformPass ;
 cj:structureLayer a cj:AnalysisLayer ;
     rdfs:label "structure"@en ;
     rdfs:comment "结构层：可达性与控制流连接。"@zh ;
-    cj:sourceFile "src/insights/cfg.js" ;
+    cj:sourceFile "packages/analysis/src/cfg.ts" ;
     cj:layerId "structure" ;
     cj:answeredQuestion "哪些点可达？控制流如何连接？" ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:effectsLayer a cj:AnalysisLayer ;
     rdfs:label "effects"@en ;
     rdfs:comment "效果层：求值会产生哪些可观测效果，是否可安全删除。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:layerId "effects" ;
     cj:answeredQuestion "求值会产生哪些可观测效果？是否可安全删除？" ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:referencesLayer a cj:AnalysisLayer ;
     rdfs:label "references"@en ;
     rdfs:comment "引用层：名字在何处被定义 / 读取 / 写入 / 调用；并提供结构变换与验证驱动删除共用的死绑定与直接函数体判定。"@zh ;
-    cj:sourceFile "src/insights/references.js" ;
+    cj:sourceFile "packages/analysis/src/references.ts" ;
     cj:layerId "references" ;
     cj:answeredQuestion "名字在何处被定义 / 读取 / 写入 / 调用？" ;
     cj:dependsOnLayer cj:structureLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:dataflowLayer a cj:AnalysisLayer ;
     rdfs:label "dataflow"@en ;
     rdfs:comment "数据流层：到达定义与活跃变量。"@zh ;
-    cj:sourceFile "src/insights/dataflow.js" ;
+    cj:sourceFile "packages/analysis/src/dataflow.ts" ;
     cj:layerId "dataflow" ;
     cj:answeredQuestion "哪些定义到达某点？哪些变量在该点活跃？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:abstractLayer a cj:AnalysisLayer ;
     rdfs:label "abstract"@en ;
     rdfs:comment "抽象解释层：常量 / 区间 / truthiness 抽象值。"@zh ;
-    cj:sourceFile "src/insights/abstract-interpretation.js" ;
+    cj:sourceFile "packages/analysis/src/abstract-interpretation.ts" ;
     cj:layerId "abstract" ;
     cj:answeredQuestion "每点变量的可能抽象值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:symbolicLayer a cj:AnalysisLayer ;
     rdfs:label "symbolic"@en ;
-    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.js。"@zh ;
-    cj:sourceFile "src/insights/symbolic.js" ;
+    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.ts。"@zh ;
+    cj:sourceFile "packages/analysis/src/symbolic.ts" ;
     cj:layerId "symbolic" ;
     cj:answeredQuestion "哪些路径可行？路径约束与符号返回值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:callgraphLayer a cj:AnalysisLayer ;
     rdfs:label "callgraph"@en ;
     rdfs:comment "过程间层：调用点解析与函数摘要。"@zh ;
-    cj:sourceFile "src/insights/callgraph.js" ;
+    cj:sourceFile "packages/analysis/src/callgraph.ts" ;
     cj:layerId "callgraph" ;
     cj:answeredQuestion "调用点解析到哪些函数？函数摘要是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:taintLayer a cj:AnalysisLayer ;
     rdfs:label "taint"@en ;
     rdfs:comment "信息流层：source → sink 传播与过程间摘要。"@zh ;
-    cj:sourceFile "src/insights/taint.js" ;
+    cj:sourceFile "packages/analysis/src/taint.ts" ;
     cj:layerId "taint" ;
     cj:answeredQuestion "敏感 source 能否到达 sink？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer , cj:callgraphLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:dynamicLayer a cj:AnalysisLayer ;
     rdfs:label "dynamic"@en ;
     rdfs:comment "动态证据层：消费调用方注入的运行时分支 / sink 观察，与静态证明交叉验证；不执行输入、不创建 VM。"@zh ;
-    cj:sourceFile "src/insights/dynamic.js" ;
+    cj:sourceFile "packages/analysis/src/dynamic.ts" ;
     cj:layerId "dynamic" ;
     cj:answeredQuestion "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？" ;
     cj:dependsOnLayer cj:structureLayer , cj:abstractLayer , cj:symbolicLayer ,
         cj:taintLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:orchestrationLayer a cj:AnalysisLayer ;
     rdfs:label "orchestration"@en ;
     rdfs:comment "编排层：按需组合分析并输出稳定报告；不新增分析语义。"@zh ;
-    cj:sourceFile "src/insights/index.js" ;
+    cj:sourceFile "packages/analysis/src/index.ts" ;
     cj:layerId "orchestration" ;
     cj:answeredQuestion "如何按需组合以上分析并输出稳定报告？" ;
     cj:dependsOnLayer cj:structureLayer , cj:effectsLayer , cj:referencesLayer ,
         cj:dataflowLayer , cj:abstractLayer , cj:symbolicLayer , cj:callgraphLayer ,
         cj:taintLayer , cj:dynamicLayer ;
-    cj:registeredIn "src/insights/taxonomy.js" .
+    cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 # ---------------------------------------------------------------------------
 # MECE effect categories
@@ -1368,7 +1417,7 @@ cj:orchestrationLayer a cj:AnalysisLayer ;
 cj:effectNone a cj:EffectCategory ;
     rdfs:label "none"@en ;
     rdfs:comment "求值无效果且不抛异常；唯一允许被结构删除的类别。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "none" ;
     cj:severityRank 0 ;
     cj:structurallyDeletable true .
@@ -1376,7 +1425,7 @@ cj:effectNone a cj:EffectCategory ;
 cj:effectRead a cj:EffectCategory ;
     rdfs:label "read"@en ;
     rdfs:comment "可能抛异常或触发 getter / Proxy 的读取。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "read" ;
     cj:severityRank 1 ;
     cj:structurallyDeletable false .
@@ -1384,7 +1433,7 @@ cj:effectRead a cj:EffectCategory ;
 cj:effectBind a cj:EffectCategory ;
     rdfs:label "bind"@en ;
     rdfs:comment "绑定、提升或全局属性创建。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "bind" ;
     cj:severityRank 2 ;
     cj:structurallyDeletable false .
@@ -1392,7 +1441,7 @@ cj:effectBind a cj:EffectCategory ;
 cj:effectModule a cj:EffectCategory ;
     rdfs:label "module"@en ;
     rdfs:comment "模块链接与实时绑定。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "module" ;
     cj:severityRank 3 ;
     cj:structurallyDeletable false .
@@ -1400,7 +1449,7 @@ cj:effectModule a cj:EffectCategory ;
 cj:effectCall a cj:EffectCategory ;
     rdfs:label "call"@en ;
     rdfs:comment "调用用户代码（含 new / tagged template / 迭代）。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "call" ;
     cj:severityRank 4 ;
     cj:structurallyDeletable false .
@@ -1408,7 +1457,7 @@ cj:effectCall a cj:EffectCategory ;
 cj:effectEnv a cj:EffectCategory ;
     rdfs:label "env"@en ;
     rdfs:comment "调用宿主环境（时钟 / 随机 / 定时器 / IO / 日志）。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "env" ;
     cj:severityRank 5 ;
     cj:structurallyDeletable false .
@@ -1416,7 +1465,7 @@ cj:effectEnv a cj:EffectCategory ;
 cj:effectWrite a cj:EffectCategory ;
     rdfs:label "write"@en ;
     rdfs:comment "修改可达状态。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "write" ;
     cj:severityRank 6 ;
     cj:structurallyDeletable false .
@@ -1424,7 +1473,7 @@ cj:effectWrite a cj:EffectCategory ;
 cj:effectAsync a cj:EffectCategory ;
     rdfs:label "async"@en ;
     rdfs:comment "调度 / 微任务顺序。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "async" ;
     cj:severityRank 7 ;
     cj:structurallyDeletable false .
@@ -1432,7 +1481,7 @@ cj:effectAsync a cj:EffectCategory ;
 cj:effectControl a cj:EffectCategory ;
     rdfs:label "control"@en ;
     rdfs:comment "非局部控制流（中止、跳转、异常）。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:effectId "control" ;
     cj:severityRank 8 ;
     cj:structurallyDeletable false .
@@ -1440,7 +1489,7 @@ cj:effectControl a cj:EffectCategory ;
 cj:effectMeta a cj:EffectCategory ;
     rdfs:label "meta"@en ;
     rdfs:comment "meta 包含 eval / Function；只有未绑定直接 eval / with 关闭结构变换，Function 构造器的 meta 不关闭结构变换。"@zh ;
-    cj:sourceFile "src/insights/call-op.js" ;
+    cj:sourceFile "packages/analysis/src/call-op.ts" ;
     cj:effectId "meta" ;
     cj:severityRank 9 ;
     cj:structurallyDeletable false .
@@ -1452,14 +1501,14 @@ cj:effectMeta a cj:EffectCategory ;
 cj:quickjsRuntime a cj:RuntimeEngine ;
     rdfs:label "quickjs"@en ;
     rdfs:comment "默认运行时：quickjs-wasi，独立 WASM 堆，支持内存 / 栈限制；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟。"@zh ;
-    cj:sourceFile "src/engine/runtime/quickjs.js" ;
+    cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
     cj:isDefault true ;
     cj:documentedIn cj:engineReadmeDoc .
 
 cj:vmRuntime a cj:RuntimeEngine ;
     rdfs:label "vm"@en ;
     rdfs:comment "Node vm 运行时：弱隔离，只用于可信度较高、需要 V8 语义的分析场景。"@zh ;
-    cj:sourceFile "src/engine/runtime/vm.js" ;
+    cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
     cj:isDefault false ;
     cj:limitation "vm-is-not-a-security-boundary" ;
     cj:documentedIn cj:engineReadmeDoc .
@@ -1470,14 +1519,14 @@ cj:vmRuntime a cj:RuntimeEngine ;
 
 cj:cliEntry a cj:EntryPoint ;
     rdfs:label "cj CLI"@en ;
-    rdfs:comment "可执行入口 src/cli.js；默认 clean。"@zh ;
-    cj:sourceFile "src/cli.js" ;
-    cj:invocation "node src/cli.js <input.js>" .
+    rdfs:comment "可执行入口 packages/cj/dist/cli.js；默认 clean；源码入口为 packages/cj/src/cli.ts。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:invocation "pnpm cj -- <input.js>" .
 
 cj:libraryEntry a cj:EntryPoint ;
     rdfs:label "cj library"@en ;
-    rdfs:comment "库入口 src/index.js；package.json main 与 bin 均指向 src。"@zh ;
-    cj:sourceFile "src/index.js" ;
+    rdfs:comment "库入口 packages/cj/dist/index.js；types 指向 packages/cj/dist/tsc/index.d.ts。"@zh ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
     cj:invocation "import { cleanBundle } from 'cj'" .
 
 cj:vvEntry a cj:EntryPoint ;
@@ -1489,8 +1538,8 @@ cj:vvEntry a cj:EntryPoint ;
 cj:buildPluginsExport a cj:PublicInterface ;
     rdfs:label "buildPlugins"@en ;
     rdfs:comment "构造固定顺序的去混淆 pass 列表。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/utils/deobfuscate.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/deobfuscate.ts" ;
     cj:exportName "buildPlugins" ;
     cj:arity 0 ;
     cj:exportedFrom cj:libraryModule .
@@ -1498,8 +1547,8 @@ cj:buildPluginsExport a cj:PublicInterface ;
 cj:deobfuscateExport a cj:PublicInterface ;
     rdfs:label "deobfuscate"@en ;
     rdfs:comment "同步去混淆；沙箱路径不可用。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/utils/deobfuscate.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/deobfuscate.ts" ;
     cj:exportName "deobfuscate" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1507,8 +1556,8 @@ cj:deobfuscateExport a cj:PublicInterface ;
 cj:deobfuscateAsyncExport a cj:PublicInterface ;
     rdfs:label "deobfuscateAsync"@en ;
     rdfs:comment "异步去混淆；支持 QuickJS 沙箱解码。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/utils/deobfuscate.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/deobfuscate.ts" ;
     cj:exportName "deobfuscateAsync" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1516,8 +1565,8 @@ cj:deobfuscateAsyncExport a cj:PublicInterface ;
 cj:mergeDeclarationExport a cj:PublicInterface ;
     rdfs:label "mergeDeclarationAndAssignment"@en ;
     rdfs:comment "可单独使用的声明合并 pass 工厂。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/transformer/declaration/merge-declaration-and-assignment.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/transformer/declaration/merge-declaration-and-assignment.ts" ;
     cj:exportName "mergeDeclarationAndAssignment" ;
     cj:arity 0 ;
     cj:exportedFrom cj:libraryModule .
@@ -1525,8 +1574,8 @@ cj:mergeDeclarationExport a cj:PublicInterface ;
 cj:cleanBundleExport a cj:PublicInterface ;
     rdfs:label "cleanBundle"@en ;
     rdfs:comment "一站式 fail-closed 清洁；强制 strict / verify / replays >= 2；sandbox:true 时先做沙箱预重放，预重放结果也要与原始输入等价。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/clean.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/clean.ts" ;
     cj:exportName "cleanBundle" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1534,8 +1583,8 @@ cj:cleanBundleExport a cj:PublicInterface ;
 cj:cleanBundleAsyncExport a cj:PublicInterface ;
     rdfs:label "cleanBundleAsync"@en ;
     rdfs:comment "显式沙箱前导的 fail-closed 清洁：预重放 + 原始 vs 预处理等价 + 重建/验证 + 原始 vs 最终等价 + lint；module 预处理变化直接回退。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/clean.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/clean.ts" ;
     cj:exportName "cleanBundleAsync" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1543,8 +1592,8 @@ cj:cleanBundleAsyncExport a cj:PublicInterface ;
 cj:rebuildBundleExport a cj:PublicInterface ;
     rdfs:label "rebuildBundle"@en ;
     rdfs:comment "无副作用固定点重建；从不执行输入。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/rebuild.ts" ;
     cj:exportName "rebuildBundle" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1552,8 +1601,8 @@ cj:rebuildBundleExport a cj:PublicInterface ;
 cj:restoreProgramExport a cj:PublicInterface ;
     rdfs:label "restoreProgram"@en ;
     rdfs:comment "重建 + 封闭运行时等价验证；失败即回退。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/restore/src/restore.ts" ;
     cj:exportName "restoreProgram" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1561,8 +1610,8 @@ cj:restoreProgramExport a cj:PublicInterface ;
 cj:analyzeProgramExport a cj:PublicInterface ;
     rdfs:label "analyzeProgram"@en ;
     rdfs:comment "只读程序分析入口；输出稳定、可序列化报告。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/insights/index.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/analysis/src/index.ts" ;
     cj:exportName "analyzeProgram" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1570,8 +1619,8 @@ cj:analyzeProgramExport a cj:PublicInterface ;
 cj:investigateExport a cj:PublicInterface ;
     rdfs:label "investigate"@en ;
     rdfs:comment "洞察引擎入口；报告以 INSIGHT_SCHEMA_VERSION 版本化，入口校验 options 与正整数预算。只读、失败关闭。"@zh ;
-    cj:sourceFile "src/index.js" ;
-    cj:implementationFile "src/insights/insight.js" ;
+    cj:sourceFile "packages/cj/src/index.ts" ;
+    cj:implementationFile "packages/analysis/src/insight.ts" ;
     cj:exportName "investigate" ;
     cj:arity 1 ;
     cj:exportedFrom cj:libraryModule .
@@ -1583,7 +1632,7 @@ cj:investigateExport a cj:PublicInterface ;
 cj:defaultCleanCommand a cj:Command ;
     rdfs:label "default clean"@en ;
     rdfs:comment "无选项时的默认模式：strict 重建 + 封闭运行时等价 + 输出 lint。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--clean" ;
     cj:npmScript "clean" ;
     cj:defaultMode true .
@@ -1591,7 +1640,7 @@ cj:defaultCleanCommand a cj:Command ;
 cj:deobfuscateCommand a cj:Command ;
     rdfs:label "--deobfuscate"@en ;
     rdfs:comment "快速未验证路径；不重建、不验证、不过 lint。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--deobfuscate" ;
     cj:npmScript "deobfuscate" ;
     cj:defaultMode false .
@@ -1599,14 +1648,14 @@ cj:deobfuscateCommand a cj:Command ;
 cj:sandboxCommand a cj:Command ;
     rdfs:label "--sandbox"@en ;
     rdfs:comment "在 QuickJS 沙箱执行解码调用；隐含 --deobfuscate。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--sandbox" ;
     cj:defaultMode false .
 
 cj:rebuildCommand a cj:Command ;
     rdfs:label "--rebuild"@en ;
     rdfs:comment "无副作用固定点重建；失败即回退。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--rebuild" ;
     cj:npmScript "rebuild" ;
     cj:defaultMode false .
@@ -1614,7 +1663,7 @@ cj:rebuildCommand a cj:Command ;
 cj:restoreCommand a cj:Command ;
     rdfs:label "--restore"@en ;
     rdfs:comment "重建 + 封闭运行时等价验证；失败即回退。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--restore" ;
     cj:npmScript "restore" ;
     cj:defaultMode false .
@@ -1622,42 +1671,42 @@ cj:restoreCommand a cj:Command ;
 cj:analyzeCommand a cj:Command ;
     rdfs:label "--analyze"@en ;
     rdfs:comment "只读分析模式；输出 JSON 报告，与任何变换 / 验证选项互斥。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--analyze" ;
     cj:defaultMode false .
 
 cj:insightCommand a cj:Command ;
     rdfs:label "--insight"@en ;
     rdfs:comment "分析模式输出洞察 JSON；verify 模式附加只读 audit.insight 证据。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--insight" ;
     cj:defaultMode false .
 
 cj:versionCommand a cj:Command ;
     rdfs:label "--version"@en ;
     rdfs:comment "输出 package.json 中的版本号后退出；不需要输入文件。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--version" ;
     cj:defaultMode false .
 
 cj:traceCommand a cj:Command ;
     rdfs:label "--trace"@en ;
     rdfs:comment "注入运行时 trace JSON；必须同时启用 --insight：--analyze 交叉验证，或 verify 模式写入 audit.insight.trace。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--trace" ;
     cj:defaultMode false .
 
 cj:runtimeTraceCommand a cj:Command ;
     rdfs:label "--runtime-trace"@en ;
     rdfs:comment "restore/clean 内存插桩 + quickjs 真实执行，写入 audit.runtimeTrace。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--runtime-trace" ;
     cj:defaultMode false .
 
 cj:fuzzCommand a cj:Command ;
     rdfs:label "--fuzz"@en ;
     rdfs:comment "restore/clean 执行 concolic fuzz campaign，写入 audit.fuzz（crash / 覆盖）。"@zh ;
-    cj:sourceFile "src/cli.js" ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:cliFlag "--fuzz" ;
     cj:defaultMode false .
 
@@ -1828,7 +1877,7 @@ cj:checkOutputLintLane a cj:CheckLane ;
 
 cj:checkTypesLane a cj:CheckLane ;
     rdfs:label "check/types"@en ;
-    rdfs:comment "类型 / JSDoc 检查。"@zh ;
+    rdfs:comment "执行 tsc -b，并补充公共 API、配置与序列化边界的运行时类型契约。"@zh ;
     cj:sourceFile "tests/vv/checks/types.js" ;
     cj:laneId "check/types" ;
     cj:registeredIn "tests/vv/checks/index.js" .
@@ -1849,10 +1898,11 @@ cj:checkStaticLane a cj:CheckLane ;
 
 cj:checkDeadCodeLane a cj:CheckLane ;
     rdfs:label "check/dead-code"@en ;
-    rdfs:comment "死代码检查。"@zh ;
+    rdfs:comment "死代码检查：副作用引用与 TypeScript 类型位置共同决定顶层绑定是否存活，导出类型 / 接口被视为公共面；未使用的 type-only import 仍失败关闭。"@zh ;
     cj:sourceFile "tests/vv/checks/dead-code.js" ;
     cj:laneId "check/dead-code" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "tests/vv/checks/index.js" ;
+    cj:evidence "tests/vv.test.js verifies live type imports / interfaces and a genuinely unused type-only import" .
 
 cj:checkDuplicateLane a cj:CheckLane ;
     rdfs:label "check/duplicate"@en ;
@@ -2064,55 +2114,55 @@ cj:optimizationLane a cj:ValidateLane ;
 cj:statusVerified a cj:StatusValue ;
     rdfs:label "verified"@en ;
     rdfs:comment "重建 / 还原满足全部静态与行为契约。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:statusValue "verified" .
 
 cj:statusReverted a cj:StatusValue ;
     rdfs:label "reverted"@en ;
     rdfs:comment "任何契约或验证失败时回退原始输入。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:statusValue "reverted" .
 
 cj:statusUnverified a cj:StatusValue ;
     rdfs:label "unverified"@en ;
     rdfs:comment "strict:false 时保留未通过验证的候选输出。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:statusValue "unverified" .
 
 cj:eqEquivalent a cj:StatusValue ;
     rdfs:label "equivalent"@en ;
     rdfs:comment "两侧稳定、配置一致且指纹相同。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:statusValue "equivalent" .
 
 cj:eqDifferent a cj:StatusValue ;
     rdfs:label "different"@en ;
     rdfs:comment "两侧稳定但指纹不同。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:statusValue "different" .
 
 cj:eqUnstable a cj:StatusValue ;
     rdfs:label "unstable"@en ;
     rdfs:comment "任一侧重放指纹不稳定。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:statusValue "unstable" .
 
 cj:eqInconclusive a cj:StatusValue ;
     rdfs:label "inconclusive"@en ;
     rdfs:comment "配置不一致或观测被截断；strict 下按失败处理。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:statusValue "inconclusive" .
 
 cj:eqSkipped a cj:StatusValue ;
     rdfs:label "skipped"@en ;
     rdfs:comment "验证未执行（verify:false、module 输入或无候选变化）。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:statusValue "skipped" .
 
 cj:eqError a cj:StatusValue ;
     rdfs:label "error"@en ;
     rdfs:comment "验证过程抛错，等价结论不可用。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:statusValue "error" .
 
 # ---------------------------------------------------------------------------
@@ -2140,7 +2190,7 @@ cj:toolEffectFreeInvariant a cj:Invariant ;
 cj:outputLintGateInvariant a cj:Invariant ;
     rdfs:label "I3 output lint gate"@en ;
     rdfs:comment "clean 输出必须通过 pinned oxlint correctness profile；lint 只做门禁，不得 --fix。"@zh ;
-    cj:sourceFile "src/utils/output-lint.js" ;
+    cj:sourceFile "packages/restore/src/output-lint.ts" ;
     cj:requirementId "I3" ;
     cj:evidence "OUTPUT_LINT_ARGS = -D correctness --deny-warnings; --fix* forbidden" ;
     cj:verifiedBy cj:checkOutputLintLane ;
@@ -2149,7 +2199,7 @@ cj:outputLintGateInvariant a cj:Invariant ;
 cj:failClosedInvariant a cj:Invariant ;
     rdfs:label "I4 fail-closed"@en ;
     rdfs:comment "契约失败、重放不稳定、行为不同、观测截断或 lint 失败都回退原始输入并显式标记。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:requirementId "I4" ;
     cj:evidence "audit.status / audit.rejection; strict default true" ;
     cj:verifiedBy cj:restoreLane , cj:testAcceptanceLane ;
@@ -2158,7 +2208,7 @@ cj:failClosedInvariant a cj:Invariant ;
 cj:adjudicationLocalRejectInvariant a cj:Invariant ;
     rdfs:label "adjudication reject is local"@en ;
     rdfs:comment "verdict=reject 只表示该 anchor 的变换被拒绝，不是整个候选 / 程序被拒绝；status:verified 可以携带 pass 级 reject，summary.reject > 0 不是失败信号；全局结果仍只由 audit.status / audit.rejection 决定。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:evidence "toAudit() mirrors the existing refusal ledger; adjudication-rebuild.test.js and the validate/rebuild local-reject fixture keep status consistent with audit.rejection; validate/restore asserts the same verified + rejection===null + summary.reject>0 combination" ;
     cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
@@ -2166,7 +2216,7 @@ cj:adjudicationLocalRejectInvariant a cj:Invariant ;
 cj:adjudicationBudgetInvariant a cj:Invariant ;
     rdfs:label "decision budget only truncates serialization"@en ;
     rdfs:comment "裁决聚合始终基于完整内存日志；MAX_DECISIONS 只限制序列化的 decisions 数组，不丢失 summary 计数；suppressed 与 truncated 只描述输出预算。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:evidence "summarizeDecisions() uses in-memory counts; serializedDecisions() sorts then slices at maxDecisions; adjudication-decisions.test.js asserts counts survive truncation" ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:restoreSpecDoc .
@@ -2174,7 +2224,7 @@ cj:adjudicationBudgetInvariant a cj:Invariant ;
 cj:adjudicationHashBindingInvariant a cj:Invariant ;
     rdfs:label "adjudication hash binds input and environment"@en ;
     rdfs:comment "decisionHash 绑定调用方提供的 inputHash / outputHash / configHash / environmentHash / resolvedSourceType / stopReason / converged 等 binding；同输入同配置三次运行 hash 一致，summary 与 full 模式 hash 相同，任一绑定字段变化必须改变 hash。"@zh ;
-    cj:sourceFile "src/restore/model/decision.js" ;
+    cj:sourceFile "packages/restore/src/model/decision.ts" ;
     cj:evidence "decisionHash() includes schemaVersion, summary, sorted serialized decisions and binding; adjudication-decisions.test.js iterates every binding field; validate/restore asserts inputHash + configHash sensitivity and validate/rebuild asserts inputHash + sourceType sensitivity" ;
     cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
@@ -2182,7 +2232,7 @@ cj:adjudicationHashBindingInvariant a cj:Invariant ;
 cj:directiveProtectionLastInvariant a cj:Invariant ;
     rdfs:label "directive protection stays last"@en ;
     rdfs:comment "buildPlugins() 中 protectDirectives() 必须最后执行，保证 directive prologue 语义。"@zh ;
-    cj:sourceFile "src/utils/deobfuscate.js" ;
+    cj:sourceFile "packages/restore/src/deobfuscate.ts" ;
     cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it; tests/hybrid-fold.test.js asserts the dispatcher-through-directive suffix" ;
     cj:verifiedBy cj:testUnitLane , cj:testDifferentialLane ;
     cj:verifiedByStage cj:verifyStage ;
@@ -2192,42 +2242,42 @@ cj:cliImportBoundaryInvariant a cj:Invariant ;
     rdfs:label "CLI has no direct engine imports"@en ;
     rdfs:comment "The CLI uses the restore entry points for closed-runtime work."@en ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects engine and VM specifiers in src/cli.js and src/cli/**/*.js" ;
+    cj:evidence "no-restricted-imports rejects engine and VM specifiers in packages/cj/src/cli.ts and packages/cj/src/cli/**/*.ts" ;
     cj:verifiedBy cj:checkLintLane .
 
 cj:restoreImportBoundaryInvariant a cj:Invariant ;
     rdfs:label "restore orchestrator uses rebuild to run passes"@en ;
     rdfs:comment "Pass selection belongs to rebuild instead of the restore orchestrator."@en ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects transformer specifiers in src/restore/restore.js" ;
+    cj:evidence "no-restricted-imports rejects transformer specifiers in packages/restore/src/restore.{js,ts}" ;
     cj:verifiedBy cj:checkLintLane .
 
 cj:engineIndependenceInvariant a cj:Invariant ;
     rdfs:label "engine is independent of restore"@en ;
-    rdfs:comment "src/engine 不得依赖 restore 或任何去混淆 pass；runtime 关注点只向下。"@zh ;
+    rdfs:comment "@cj/engine 不得依赖 Babel、analysis、restore 或任何去混淆 pass；runtime 关注点只向下。"@zh ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects direct restore specifiers and pipeline entry points in engine" ;
+    cj:evidence "no-restricted-imports rejects @babel, @cj/analysis, @cj/restore and cj entry points in @cj/engine" ;
     cj:verifiedBy cj:checkLintLane ;
     cj:documentedIn cj:cleanSpecDoc .
 
 cj:insightsImportBoundaryInvariant a cj:Invariant ;
     rdfs:label "insights has no direct runtime or restore imports"@en ;
-    rdfs:comment "The analysis layer consumes static inputs and caller-provided observations."@en ;
+    rdfs:comment "The analysis package consumes static inputs and caller-provided observations without importing engine or restore."@en ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects direct engine, restore and VM specifiers in insights" ;
+    cj:evidence "no-restricted-imports rejects @cj/engine, @cj/restore and VM specifiers in @cj/analysis" ;
     cj:verifiedBy cj:checkLintLane .
 
 cj:transformExecutorBoundaryInvariant a cj:Invariant ;
     rdfs:label "transform passes receive executors"@en ;
     rdfs:comment "Passes consume synchronous executor results while the runtime owns execution."@en ;
     cj:sourceFile "oxlint.config.ts" ;
-    cj:evidence "no-restricted-imports rejects direct engine and VM specifiers in transform passes; execute-decoder.js declares the synchronous DecoderExecutor contract" ;
+    cj:evidence "no-restricted-imports rejects direct engine and VM specifiers in transform passes; execute-decoder.ts declares the synchronous DecoderExecutor contract" ;
     cj:verifiedBy cj:checkLintLane .
 
 cj:rebuildNeverExecutesInvariant a cj:Invariant ;
     rdfs:label "rebuild never executes input"@en ;
     rdfs:comment "rebuildBundle() 没有 VM / Function / sandbox 路径；decodeStrings 与 sandbox 选项直接抛错。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:evidence "normalizeOptions() throws on decodeStrings / sandbox" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2235,7 +2285,7 @@ cj:rebuildNeverExecutesInvariant a cj:Invariant ;
 cj:cleanCannotDisableVerificationInvariant a cj:Invariant ;
     rdfs:label "clean cannot disable verification"@en ;
     rdfs:comment "cleanBundle() 强制 strict:true、verify:true，replays 至少为 2；被修正的选项写入 audit.clean.overrides。"@zh ;
-    cj:sourceFile "src/restore/clean.js" ;
+    cj:sourceFile "packages/restore/src/clean.ts" ;
     cj:evidence "MIN_REPLAYS = 2; strict / verify forced true" ;
     cj:verifiedBy cj:restoreLane , cj:testAcceptanceLane ;
     cj:documentedIn cj:cleanSpecDoc .
@@ -2243,7 +2293,7 @@ cj:cleanCannotDisableVerificationInvariant a cj:Invariant ;
 cj:inconclusiveNotEquivalentInvariant a cj:Invariant ;
     rdfs:label "inconclusive is not equivalent"@en ;
     rdfs:comment "配置不一致、截断、日志丢失、超时或定时器未结算一律 inconclusive，strict 下按失败处理。"@zh ;
-    cj:sourceFile "src/engine/equivalence.js" ;
+    cj:sourceFile "packages/engine/src/equivalence.ts" ;
     cj:evidence "configMatch && !truncated; status precedence inconclusive > unstable" ;
     cj:verifiedBy cj:restoreLane ;
     cj:documentedIn cj:restoreSpecDoc .
@@ -2251,15 +2301,15 @@ cj:inconclusiveNotEquivalentInvariant a cj:Invariant ;
 cj:arrayHoleObservationInvariant a cj:Invariant ;
     rdfs:label "array holes are observed"@en ;
     rdfs:comment "guest 序列化用 i in value 区分真实空洞与显式 undefined，并以 hole 节点编码；宿主解码还原真实空洞，describe 输出 [hole]，因此 [ , 1 ] 与 [undefined, 1] 在完成值指纹中可区分；密集数组输出不变。"@zh ;
-    cj:sourceFile "src/engine/shim/prelude.js" ;
-    cj:evidence "arrayNode checks i in value and emits {type:'hole'}; serialize.js restores real holes; describe.js renders [hole]; tests/engine/array-holes.test.js covers dense, sparse, new Array, delete and truncation cases" ;
+    cj:sourceFile "packages/engine/src/shim/prelude.ts" ;
+    cj:evidence "arrayNode checks i in value and emits {type:'hole'}; serialize.ts restores real holes; describe.ts renders [hole]; tests/engine/array-holes.test.js covers dense, sparse, new Array, delete and truncation cases" ;
     cj:verifiedBy cj:engineLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:cleanSpecDoc , cj:observationGapsDoc .
 
 cj:onlyNoneDeletableInvariant a cj:Invariant ;
     rdfs:label "only none is structurally deletable"@en ;
     rdfs:comment "MECE 效果分类中只有 none 允许被结构重建删除；其余类别永不删除或重排。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:evidence "EFFECT_CATEGORIES order; isPureExpression guards deletions" ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2267,7 +2317,7 @@ cj:onlyNoneDeletableInvariant a cj:Invariant ;
 cj:effectSeverityOrderInvariant a cj:Invariant ;
     rdfs:label "effect severity order"@en ;
     rdfs:comment "严重度顺序：none < read < bind < module < call < env < write < async < control < meta；报告取最高者。"@zh ;
-    cj:sourceFile "src/insights/effect-model.js" ;
+    cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:evidence "EFFECT_CATEGORIES array order; highest() selection" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2275,7 +2325,7 @@ cj:effectSeverityOrderInvariant a cj:Invariant ;
 cj:moduleNotExecutableInvariant a cj:Invariant ;
     rdfs:label "module source is not executable in closed runtime"@en ;
     rdfs:comment "ES module 输入不能在该脚本式封闭运行时中执行；restore 以 module-source-not-executable 回退。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:evidence "resolvedSourceType === 'module' -> verification skipped/reverted" ;
     cj:verifiedBy cj:restoreLane ;
     cj:documentedIn cj:restoreSpecDoc .
@@ -2283,7 +2333,7 @@ cj:moduleNotExecutableInvariant a cj:Invariant ;
 cj:vmNotSecurityBoundaryInvariant a cj:Invariant ;
     rdfs:label "vm is not a security boundary"@en ;
     rdfs:comment "restoreProgram() 拒绝 runtime:vm；不可信样本必须使用 quickjs。"@zh ;
-    cj:sourceFile "src/restore/restore.js" ;
+    cj:sourceFile "packages/restore/src/restore.ts" ;
     cj:evidence "restoreProgram() throws unless runtime is quickjs" ;
     cj:verifiedBy cj:restoreLane , cj:engineLane ;
     cj:documentedIn cj:engineReadmeDoc , cj:restoreSpecDoc .
@@ -2291,7 +2341,7 @@ cj:vmNotSecurityBoundaryInvariant a cj:Invariant ;
 cj:sourceTextNotPreservedInvariant a cj:Invariant ;
     rdfs:label "source text is not preserved"@en ;
     rdfs:comment "重建会改变 Function.prototype.toString / 栈行列号；source-text-not-preserved 始终记录在审计限制中。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:evidence "collectLimitations() always adds source-text-not-preserved" ;
     cj:verifiedBy cj:restoreLane ;
     cj:documentedIn cj:bundleRebuildDoc , cj:restoreSpecDoc .
@@ -2299,7 +2349,7 @@ cj:sourceTextNotPreservedInvariant a cj:Invariant ;
 cj:quickjsDefaultInvariant a cj:Invariant ;
     rdfs:label "quickjs is the default closed runtime"@en ;
     rdfs:comment "封闭运行时默认 quickjs、chrome-120-macos、固定 seed、virtual clock、replays=2。"@zh ;
-    cj:sourceFile "src/engine/closed.js" ;
+    cj:sourceFile "packages/engine/src/closed.ts" ;
     cj:evidence "DEFAULT_SEAL = {runtime:'quickjs', profile:'chrome-120-macos', seed, clock:{mode:'virtual'}, replays:2}" ;
     cj:verifiedBy cj:engineLane , cj:restoreLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:engineReadmeDoc .
@@ -2307,7 +2357,7 @@ cj:quickjsDefaultInvariant a cj:Invariant ;
 cj:deterministicOutputInvariant a cj:Invariant ;
     rdfs:label "deterministic output"@en ;
     rdfs:comment "相同输入与配置产生确定输出；GUARANTEES 仅在 verified 状态下声明。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:evidence "GUARANTEES includes deterministic-output" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2315,7 +2365,7 @@ cj:deterministicOutputInvariant a cj:Invariant ;
 cj:idempotentOutputInvariant a cj:Invariant ;
     rdfs:label "idempotent output"@en ;
     rdfs:comment "对输出再次重建不得继续改变代码；确定性 pass 组下固定点收敛即蕴含幂等，性质测试独立断言该等式。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:evidence "idempotent := converged; convergence means previous === current for a deterministic pass set; tests/rebuild/property.test.js asserts rebuild(rebuild(x)) === rebuild(x)" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2323,7 +2373,7 @@ cj:idempotentOutputInvariant a cj:Invariant ;
 cj:fixedPointInvariant a cj:Invariant ;
     rdfs:label "fixed-point convergence"@en ;
     rdfs:comment "所有流水线共享同一终止语义：上一轮输出 === 本轮输出即收敛；未相邻的重复状态判为振荡。rebuild 在振荡或 maxRounds 未收敛时 fail-closed 回退；沙箱流水线报告 stopReason 与 converged。"@zh ;
-    cj:sourceFile "src/restore/rebuild.js" ;
+    cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:evidence "iterateToFixpoint() / iterateToFixpointAsync(); fixpointStopReason() -> converged|cycle|max-rounds; rebuild rejection code not-converged" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
@@ -2346,6 +2396,11 @@ cj:agentsDoc a cj:Document ;
     rdfs:label "AGENTS.md"@en ;
     rdfs:comment "仓库代理指令：变更时需人工判断的验证与证据边界。"@zh ;
     cj:sourceFile "AGENTS.md" .
+
+cj:technologySelectionDoc a cj:Document ;
+    rdfs:label "docs/technology-selection.md"@en ;
+    rdfs:comment "从 reframe / redefine / redesign / refine 四个视角记录运行时、前端、分析 IR、TypeScript 首选开发语言、验证工具链的技术选型、替代方案与迁移门槛。"@zh ;
+    cj:sourceFile "docs/technology-selection.md" .
 
 cj:bundleRebuildDoc a cj:Document ;
     rdfs:label "docs/bundle-rebuild.md"@en ;
@@ -2398,19 +2453,19 @@ cj:engineVerificationDoc a cj:Document ;
     cj:sourceFile "docs/engine-verification.md" .
 
 cj:engineReadmeDoc a cj:Document ;
-    rdfs:label "src/engine/README.md"@en ;
+    rdfs:label "packages/engine/src/README.md"@en ;
     rdfs:comment "隔离模型、补环境架构与已知检测缺口。"@zh ;
-    cj:sourceFile "src/engine/README.md" .
+    cj:sourceFile "packages/engine/src/README.md" .
 
 cj:restoreReadmeDoc a cj:Document ;
-    rdfs:label "src/restore/README.md"@en ;
+    rdfs:label "packages/restore/src/README.md"@en ;
     rdfs:comment "restore 目录职责与封闭运行时关系。"@zh ;
-    cj:sourceFile "src/restore/README.md" .
+    cj:sourceFile "packages/restore/src/README.md" .
 
 cj:analysisReadmeDoc a cj:Document ;
-    rdfs:label "src/insights/README.md"@en ;
+    rdfs:label "packages/analysis/src/README.md"@en ;
     rdfs:comment "分析引擎的 MECE 划分、统一约定与已知边界。"@zh ;
-    cj:sourceFile "src/insights/README.md" .
+    cj:sourceFile "packages/analysis/src/README.md" .
 
 cj:engineTests a cj:TestSuite ;
     rdfs:label "tests/engine"@en ;

@@ -120,7 +120,7 @@ cj:EntryPoint a owl:Class ;
 cj:PublicInterface a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;
     rdfs:label "Public interface"@en , "公共接口"@zh ;
-    rdfs:comment "src/index.js 暴露的稳定库接口。"@zh .
+    rdfs:comment "packages/cj/src/index.ts 暴露的稳定库接口。"@zh .
 
 cj:Command a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;
@@ -130,7 +130,7 @@ cj:Command a owl:Class ;
 cj:TransformPass a owl:Class ;
     rdfs:subClassOf cj:Component ;
     rdfs:label "Transform pass"@en , "变换 pass"@zh ;
-    rdfs:comment "Babel pass，位于 src/restore/transformer/<category>/ 下。"@zh .
+    rdfs:comment "Babel pass，位于 packages/restore/src/transformer/<category>/ 下。"@zh .
 
 cj:StructuralTransformPass a owl:Class ;
     rdfs:subClassOf cj:TransformPass ;
@@ -155,7 +155,7 @@ cj:AnalysisInfrastructure a owl:Class ;
 cj:ResolutionReason a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;
     rdfs:label "Resolution reason"@en , "调用解析原因"@zh ;
-    rdfs:comment "call-resolve.js 在无法解析或动态解析时写出的原因码。"@zh .
+    rdfs:comment "call-resolve.ts 在无法解析或动态解析时写出的原因码。"@zh .
 
 cj:OpDefinition a owl:Class ;
     rdfs:subClassOf cj:KnowledgeEntity ;
@@ -434,7 +434,7 @@ cj:reasonCode a owl:DatatypeProperty ;
     rdfs:domain cj:ResolutionReason ;
     rdfs:range xsd:string ;
     rdfs:label "reason code"@en , "原因码"@zh ;
-    rdfs:comment "与 call-resolve.js 的字符串字面量一致。"@zh .
+    rdfs:comment "与 call-resolve.ts 的字符串字面量一致。"@zh .
 
 cj:opName a owl:DatatypeProperty ;
     rdfs:domain cj:OpDefinition ;
@@ -452,7 +452,7 @@ cj:verifierCode a owl:DatatypeProperty ;
     rdfs:domain cj:VerifierRule ;
     rdfs:range xsd:string ;
     rdfs:label "verifier code"@en , "校验码"@zh ;
-    rdfs:comment "与 ir-verify.js 的 VERIFIER_CODES 一致。"@zh .
+    rdfs:comment "与 ir-verify.ts 的 VERIFIER_CODES 一致。"@zh .
 
 cj:isInfrastructure a owl:DatatypeProperty ;
     rdfs:domain cj:Component ;
@@ -470,7 +470,7 @@ cj:exportName a owl:DatatypeProperty ;
     rdfs:domain cj:PublicInterface ;
     rdfs:range xsd:string ;
     rdfs:label "export name"@en , "导出名"@zh ;
-    rdfs:comment "src/index.js 的导出标识符。"@zh .
+    rdfs:comment "packages/cj/src/index.ts 的导出标识符。"@zh .
 
 cj:arity a owl:DatatypeProperty ;
     rdfs:domain cj:PublicInterface ;

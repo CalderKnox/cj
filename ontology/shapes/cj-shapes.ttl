@@ -16,7 +16,7 @@ cj:KnowledgeEntityShape a sh:NodeShape ;
         sh:minCount 1 ;
         sh:maxCount 1 ;
         sh:datatype xsd:string ;
-        sh:pattern "^(src/|tests/|docs/|README\\.md$|AGENTS\\.md$|oxlint\\.config\\.ts$|package\\.json$)" ;
+        sh:pattern "^(packages/|scripts/|tests/|docs/|README\\.md$|AGENTS\\.md$|pnpm-workspace\\.yaml$|tsconfig(?:\\.base)?\\.json$|oxlint\\.config\\.ts$|package\\.json$)" ;
         sh:message "Each fact must bind exactly one repo-relative source file." ;
     ] ;
     sh:property [
@@ -132,8 +132,8 @@ cj:TransformPassSourceShape a sh:NodeShape ;
     sh:targetClass cj:TransformPass ;
     sh:property [
         sh:path cj:sourceFile ;
-        sh:pattern "^src/restore/transformer/" ;
-        sh:message "A registered transform pass must live under src/restore/transformer/." ;
+        sh:pattern "^packages/restore/src/transformer/" ;
+        sh:message "A registered transform pass must live under packages/restore/src/transformer/." ;
     ] .
 
 cj:StructuralTransformPassShape a sh:NodeShape ;
@@ -367,7 +367,7 @@ cj:EngineIndependenceShape a sh:NodeShape ;
     sh:property [
         sh:path cj:dependsOn ;
         sh:not [ sh:class cj:RestoreModule ] ;
-        sh:message "src/engine must not depend on src/restore." ;
+        sh:message "packages/engine must not depend on packages/restore." ;
     ] .
 
 cj:CliIndependenceShape a sh:NodeShape ;
@@ -375,7 +375,7 @@ cj:CliIndependenceShape a sh:NodeShape ;
     sh:property [
         sh:path cj:dependsOn ;
         sh:not [ sh:class cj:EngineModule ] ;
-        sh:message "src/cli.js must not import engine internals directly." ;
+        sh:message "packages/cj/src/cli.ts must not import engine internals directly." ;
     ] .
 
 cj:TransformerIndependenceShape a sh:NodeShape ;
