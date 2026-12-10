@@ -842,7 +842,7 @@ if (audit.status !== "verified") {
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](https://github.com/CalderKnox/cj/blob/main/docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](https://github.com/CalderKnox/cj/blob/main/docs/insight-engine.md)。
 - `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
-- `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
+- `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），默认关闭；启用 `--reduce` 时可影响候选尝试顺序，候选仍须通过封闭运行时等价判定。
 - 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.ts` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
 - `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.ts` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
 
@@ -1031,8 +1031,9 @@ pnpm engine:verify                                    # engine 探针 + 确定�
 pnpm exec lefthook install
 
 # 格式化与 lint
-pnpm oxfmt packages tests README.md docs package.json    # 格式化（oxfmt 默认值）
-pnpm oxlint -f agent packages tests                     # lint
+pnpm format                                           # 格式化 packages/*/src、scripts 和配置文件
+pnpm format:check                                     # 检查上述文件的格式
+pnpm lint                                             # lint packages/*/src 和 scripts
 pnpm check                                            # Ultracite 预设检查
 pnpm fix                                              # Ultracite 预设自动修复
 pnpm clean:build                                      # 删除 TypeScript 构建产物

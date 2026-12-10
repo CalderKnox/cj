@@ -15,7 +15,7 @@ Namespace: `https://github.com/CalderKnox/cj/ontology#`.
 
 ## Validate and query
 
-Run `pnpm vv:detect` to combine the graph and execute validate, lint, SHACL and every ASK invariant in an isolated store. The `check/ontology` result records conformance and the number of passing invariants.
+Run `pnpm vv:detect` to combine the graph and execute validate, lint, SHACL and every ASK invariant in an isolated store. The `check/ontology` result records conformance and the number of passing invariants. It also verifies that each recorded `cj:sourceFile` resolves to a repository file and requires at least 12 invariants. A missing `open-ontologies` executable fails the lane; install the version specified in `packages/verification/src/vv/checks/ontology.ts`.
 
 To explore the graph, create a temporary batch with `load` followed by your queries:
 

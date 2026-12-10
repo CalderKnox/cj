@@ -188,7 +188,8 @@ node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
 node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
   --file sample/sojson.v7.js --repeat 3 --config default,no-cpg --cfa
 
-# 改前 / 改后端到端：HEAD 只读导出，软链当前 node_modules
+# 历史改前 / 改后端到端命令：当时的 HEAD 只读导出，软链当时的 node_modules。
+# 下方 src/insights/insight.js 是迁移前路径，不能直接对当前 HEAD 复跑。
 headdir=$(mktemp -d)
 git archive HEAD | tar -x -C "$headdir"
 ln -s "$PWD/node_modules" "$headdir/node_modules"

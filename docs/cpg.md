@@ -17,10 +17,10 @@ report.cpg.stats; // 计数
 report.cpg.complete; // fail-closed 完整性
 ```
 
-命令行等价入口：
+命令行等价入口（先运行 `pnpm build`）：
 
 ```bash
-node packages/cj/src/cli.ts target.js --analyze --cpg -o analysis.json
+node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 ```
 
 `--cpg` 只能与 `--analyze` 组合；`--analyses cpg` 仍然是非法的层名。

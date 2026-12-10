@@ -5,7 +5,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | `model/` | directives / module / binding 结构契约、变换统计 |
-| `transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 等价变换 pass；`expression/` 另含沙箱封闭表达式与动态常量求值（仅 `--sandbox` 路径） |
+| `transformer/` | 守卫式变换 pass 及其 helper，按表达式、语句、声明、控制流、语法等分类；`expression/` 另含沙箱封闭表达式与动态常量求值（仅 `--sandbox` 路径） |
 | `rebuild.ts` | 无副作用固定点重建 |
 | `clean.ts` | `cleanBundle()`：一站式 fail-closed 清洁（强制验证） |
 | `restore.ts` | `restoreProgram()`：重建 + 闭环境等价 + fail-closed 审计 |
@@ -24,7 +24,7 @@ const { code, audit } = await restoreProgram(source, {
 
 console.log(audit.status); // verified | reverted | unverified
 console.log(audit.equivalence.status); // equivalent | different | unstable | inconclusive | skipped | error
-console.log(audit.runtime.seed); // 固定 seed
+console.log(audit.runtime?.seed); // 有运行时证据时显示 seed；跳过验证时可能为 null
 ```
 
 规格与验收标准见 [`docs/restore-spec.md`](../../../docs/restore-spec.md)；重建细节见 [`docs/bundle-rebuild.md`](../../../docs/bundle-rebuild.md)。
@@ -32,7 +32,7 @@ console.log(audit.runtime.seed); // 固定 seed
 ## 洞察证据（可选）
 
 `rebuildBundle()` / `restoreProgram()` / `cleanBundle()` 接受 `insight: true` 或 `insight: { ... }`。它会调用 `packages/analysis/src/restore-evidence.ts` 的单一门面，
-把 `investigate()` 压缩成 `audit.insight`（`rebuild` 时位于 `audit.rebuild.insight`）：
+把 `investigate()` 压缩成 `audit.insight`；`restore` 的审计还在 `audit.rebuild.insight` 保留重建阶段的同一证据：
 
 - `judgement` / `counts` / `limitations`：总体评估与预算截断；
 - `candidates`：疑似死定义、不可达函数、递归环、不可调用调用、矛盾；
@@ -40,4 +40,4 @@ console.log(audit.runtime.seed); // 固定 seed
 - `--runtime-trace`：`runtime-instrument.ts` 对内存副本插桩，在 quickjs 封闭运行时采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace`。
 - `--fuzz`：执行 concolic campaign，记录异常（crash）与真实分支覆盖到 `audit.fuzz`。
 
-证据是**只读辅助信息**：不会改变任何删除、重建或等价判定；默认关闭。 CLI 入口是 `--rebuild/--restore/--clean --insight`（`--insight` 与 `--analyze` 组合时输出洞察 JSON）。
+证据默认关闭，不直接决定删除或等价判定。启用验证驱动的 `--reduce` 时，洞察候选可调整尝试顺序；每个候选仍须通过封闭运行时等价验证。CLI 入口是 `--rebuild/--restore/--clean --insight`（`--insight` 与 `--analyze` 组合时输出洞察 JSON）。

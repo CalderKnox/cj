@@ -115,26 +115,11 @@
 
 ## 5. 证据结构
 
-`pnpm engine:verify` 输出 JSON：
+`pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据。顶层包含 `schemaVersion`、`status`、`probeSetHash`、`environmentHash`、`configHash`、`determinism`、`differential`、`environment`、`runtimes`、`failures` 和 `digest`。每个运行时记录 `status`、`passed`、`failed`、`total`、`digest`、`sharedDigest`、三个配置 / 环境 / 探针哈希及失败明细；探针数量随探针集变化。
 
-```json
-{
-  "schemaVersion": 1,
-  "probeSetHash": "<sha256 of probe ids>",
-  "environmentHash": "<sha256 of environment source>",
-  "runtimes": {
-    "quickjs": { "digest": "...", "passed": 64, "failed": 0 },
-    "vm": { "digest": "...", "passed": 64, "failed": 0 }
-  },
-  "determinism": "pass",
-  "differential": "pass",
-  "digest": "<sha256 of the evidence body>"
-}
-```
-
-- `environmentHash` 相同 ⇒ 两个运行时注入的环境源码逐字节一致；
-- `digest` 相同 ⇒ 同一运行时两次探针运行观测结果一致；
-- 差分摘要排除 `isolation` 类别 ⇒ 其余观测面跨运行时一致；
+- `environment` 比较两个运行时的环境源码哈希；
+- `determinism` 比较两次全新 QuickJS 沙箱的探针摘要；顶层 `digest` 则是整个证据正文的哈希，不是重放摘要；
+- `differential` 比较两个运行时排除 `isolation` 类别的 `sharedDigest`，只覆盖探针实际观测面；
 - V&V 运行时，`validate/engine` 的 `checks`/`findings` 会进入仓库级证据链，
   与 `formal` / `statistical` 等 lane 一起被哈希串联。
 

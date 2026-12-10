@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格
 
-- 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2，始终附带 `ModuleIR`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
-- 基线：`packages/analysis/src` 由 `packages/verification/src/analysis/loc-budget.test.ts` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
+- 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2；存在 Program NodePath 时附带 `ModuleIR`，否则为 `null`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
+- 当前基线：`packages/analysis/src` 由 `packages/verification/src/analysis/loc-budget.test.ts` 的 **35,144** 行硬预算约束；测试注释记录每次增量的原因。下文预算表保留 v2 开发前的估算。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority 或不可表达不变量驱动，并在同一 Cut 删除被替代的代码。
@@ -391,7 +391,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 | V2-5  |        0 | 约 190 |    约 −190 | **≤ 0（硬）** |
 | 合计  | 约 3,020 | 约 430 |  约 +2,590 |  **≤ +3,130** |
 
-估算精度约 ±40%，每刀开工时以实测替换。在现行 25,750 的基线下这项工作被阻断：任何净正预算都必须由用户显式批准，不得通过降低门禁、删除守卫、压缩到不可读，或把代码移入子目录或非 `.js` 文件来满足。其他约束：每个文件 ≤ 600 行（软）/ 1,300 行（硬）；每个函数圈复杂度 ≤ 50、认知复杂度 ≤ 80；重复代码（≥ 60 节点）不超过 2 组。
+以上是开发前的预算估算，精度约 ±40%；25,750 行是当时的基线，不能作为当前阻断状态。实际各阶段增量见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)，之后 TypeScript 迁移的增量及当前基线见 `packages/verification/src/analysis/loc-budget.test.ts`。不得通过降低门禁、删除守卫或移动文件绕过统计。其他约束：每个文件 ≤ 600 行（软）/ 1,300 行（硬）；每个函数圈复杂度 ≤ 50、认知复杂度 ≤ 80；重复代码（≥ 60 节点）不超过 2 组。
 
 ## 12. 本体增量
 

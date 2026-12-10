@@ -110,7 +110,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 `restoreProgram({ insight: true, reduce: true })` 会把 `audit.insight.candidates` 传入 `verified-reduction`，只调整候选**尝试顺序**（不可达函数、死绑定、不可调用调用优先）。静态守卫与 quickjs 重放等价仍是唯一接受条件。
 
-### 5.9 真实运行时执行（`restore/runtime-instrument.js`）
+### 5.9 真实运行时执行（`packages/restore/src/runtime-instrument.ts`）
 
 `--restore/--clean` 可选 `--runtime-trace` / `--fuzz`：
 
@@ -234,26 +234,16 @@ result.judgement;
 
 ### 9.1 CFA 与真实 bundle 规模基线（洞察专项，可重跑）
 
-环境：Node v24.23.0 · darwin/arm64。每个配置 / 规模在独立子进程中测量，`--repeat 3` 取中位数，峰值内存取 `process.resourceUsage().maxRSS`。
+历史测量环境：Node v24.23.0 · darwin/arm64。先运行 `pnpm build` 才能执行下列当前版本的基准命令。每个配置 / 规模在独立子进程中测量，`--repeat 3` 取中位数，峰值内存取 `process.resourceUsage().maxRSS`。
 
 ```bash
 node packages/verification/dist/optimization/cfa-scale-benchmark.js --sizes 400,800,1600,3200 --repeat 3
-node packages/verification/dist/optimization/cfa-scale-benchmark.js --legacy --sizes 400,800,1600,3200 --repeat 3
 node packages/verification/dist/optimization/cfa-scale-benchmark.js --sizes 100000 --repeat 3
 node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
   --file sample/mssdk.min.js --repeat 3 --config default,no-cpg --cfa
-
-# 改前 / 改后端到端：HEAD 只读导出，软链当前 node_modules
-headdir=$(mktemp -d)
-git archive HEAD | tar -x -C "$headdir"
-ln -s "$PWD/node_modules" "$headdir/node_modules"
-node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
-  --file sample/mssdk.min.js --repeat 3 --config default,no-cpg \
-  --baseline-module "$headdir/src/insights/insight.js"
 ```
 
-真实仓库 bundle（只读 `investigate()`，配置 `default` = 全部分析层 + CPG， `no-cpg` = `{ cpg: false }`）。改前基线由 `git archive HEAD` 导出到临时目录，
-软链当前 `node_modules`；两侧同文件、同配置、同 import 边界、`repeat=3`。
+真实仓库 bundle（只读 `investigate()`，配置 `default` = 全部分析层 + CPG， `no-cpg` = `{ cpg: false }`）。以下改前基线是历史测量，依赖当时的源码布局和基线版本，当前 `HEAD` 不能替代该基线；两侧同文件、同配置、同 import 边界、`repeat=3`。
 子进程停机阈值 `timeout=300000 ms`、`--max-old-space-size=4096`，全部 `exit=0`：
 
 | bundle         | 版本     | 配置    | 中位耗时   | 峰值 RSS | complete |
@@ -271,7 +261,7 @@ node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
 约快 7.8%；峰值 RSS 受 4 GB 堆上限影响（未设上限的早期单版本运行约 1.49 GB，
 本表约 0.92 GB），不能与未设阈值的数据混用。完整原因与两次运行见 [insights 成熟度复评](insights-maturity-review-2026-12-08.md)。
 
-CFA 新旧相同节点规模（`--legacy` 从 `HEAD:packages/analysis/src/cfa.ts` 取旧实现；
+CFA 新旧相同节点规模（历史 `--legacy` 对照依赖当时的 HEAD 与源码布局；当前 HEAD 不保证指向旧实现，也不能直接作为该历史对照；
 确定性菱形链 CFG；全部 `complete`）：
 
 | 版本    | 节点 | 中位耗时   | 峰值 RSS  |

@@ -18,7 +18,7 @@
 pnpm test                       # 根目录：完整 Vitest 套件（直接转译 TypeScript）
 pnpm test:rebuild
 pnpm test:restore
-pnpm build && pnpm vv           # 六阶段 V&V（需要 open-ontologies）
+pnpm vv                         # 先构建，再运行六阶段 V&V（需要 open-ontologies）
 pnpm exec tsc -p packages/verification/tsconfig.check.json --noEmit
 ```
 

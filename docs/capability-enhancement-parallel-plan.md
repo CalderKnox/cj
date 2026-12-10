@@ -395,7 +395,7 @@ packages/verification/src/reconstruction/。
 - 不改现有 --fuzz / --runtime-trace 的行为与校验。
 - 若 CLI 使用归一化 state，确保 decisions 字段进入 state.evidence。
 
-验收：pnpm vitest run packages/verification/src/cli 全绿；`node packages/cj/src/cli.ts --help` 能看到新选项。
+验收：pnpm vitest run packages/verification/src/cli 全绿；`pnpm build && node packages/cj/dist/cli.js --help` 能看到新选项。
 ```
 
 ---
@@ -593,7 +593,7 @@ packages/verification/src/reconstruction/。
 | G1 | 四个 pass 的 accept/refuse 决策测试 | 各自的 `adjudication-*.test.ts` | B1–B4 |
 | G2 | rebuild 审计形状、off/summary/full | `pnpm vitest run packages/verification/src/rebuild packages/verification/src/restore/adjudication-rebuild.test.ts` | B5 |
 | G3 | restore + fuzz + reduction 裁决 | `pnpm vitest run packages/verification/src/restore` | B6/B7 |
-| G4 | CLI `--decisions` | `pnpm vitest run packages/verification/src/cli` + `node packages/cj/src/cli.ts --help` | B8 |
+| G4 | CLI `--decisions` | `pnpm vitest run packages/verification/src/cli` + `pnpm build && node packages/cj/dist/cli.js --help` | B8 |
 | G5 | 全量测试 | `pnpm test` | C1 |
 | G6 | V&V 六阶段 | `pnpm vv` | C1 |
 | G7 | 行为零变化 | 改动前后 fixture 输出/status/rejection 对比 | C1/C3 |

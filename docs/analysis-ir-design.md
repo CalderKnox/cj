@@ -1,9 +1,9 @@
 # CJIR v2 设计
 
-- 状态：**V2-1–V2-5 已实现**；V2-0 的往返语料冻结与 `analyzeProgram` 成本 lane 仍未完成。`ProgramIR` 现为 v2 `ModuleIR` 之上的投影，`IR_VERSION = 2`。
+- 状态：**V2-1–V2-5 已实现**；V2-0 的往返语料与单元级成本测试已落地；发布级冷 / 热测量仍待完成。`ProgramIR` 现为 v2 `ModuleIR` 之上的投影，`IR_VERSION = 2`。
 - 规范性合同见 [CJIR v2 规格](analysis-ir.md)；交付顺序、门禁与预算见 [开发计划](analysis-ir-development-plan.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）的 IR 设计文档、数据流分析文档与 op 定义，取自其 `main` 分支 2026-12-09 的快照。
-- 原则不变：**采用 MLIR 的契约，不采用 MLIR 的运行时**。纯 ESM、无本地依赖、无构建步骤。
+- 原则不变：**采用 MLIR 的契约，不采用 MLIR 的运行时**。保持 ESM；当前仓库以 strict TypeScript 编写并通过 `pnpm build` 构建。
 
 ## 0. 摘要
 
@@ -18,7 +18,7 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 
 ## 1. v1 为什么不够
 
-以下都是现状的实测事实，不是偏好。
+以下记录 v2 设计前的 v1 基线，不代表当前实现；当前状态见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)。
 
 | 缺口 | 出处 | 后果 |
 | --- | --- | --- |
@@ -244,7 +244,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 | # | 风险 | 应对 |
 | --- | --- | --- |
-| R1 | LOC 门禁：`packages/analysis/src` 当前 25,633 行，上限 25,750，只剩 117 行；v2 估算净增约 2,600 行 | 在现行基线下工作被阻断。V2-0 的第一项是批准预算包络，逐刀请批（见计划 §1） |
+| R1 | 设计时 LOC 门禁：25,633 行，上限 25,750；v2 估算净增约 2,600 行 | 当时需批准预算包络；实际增量与后续 TypeScript 迁移理由记录在 `packages/verification/src/analysis/loc-budget.test.ts`，当前上限为 35,144。 |
 | R2 | 通过子目录或非 `.js` 文件绕过门禁 | 规格明文禁止（规格 §11） |
 | R3 | `same-node-write` 的取舍改变已钉住的拒绝断言 | 保留原因码，只让可证用例转 `proven`；需用户确认（计划 V2-4a） |
 | R4 | 绑定键编号依赖首次调用顺序 | lowering 不先于 `extractReferences` 调用 `keyOf`；差分测试 B20 |

@@ -3,7 +3,7 @@
 `packages/analysis/src` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
-> **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。该文档已是 **v2 规格**（可逆的结构化 IR，参考 google/jsir）；v2 代码尚未落地，当前实现是 v1，其合同见该文档附录 A。设计理由见 [`analysis-ir-design.md`](analysis-ir-design.md)，交付顺序见 [`analysis-ir-development-plan.md`](analysis-ir-development-plan.md)。
+> **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。该文档已是 **v2 规格**（可逆的结构化 IR，参考 google/jsir）；v2 已落地：`buildProgramIR` 构建共享的 `ModuleIR` 与调用投影（`IR_VERSION = 2`）；v1 的注解合同及其历史决策留在该文档附录 A。设计理由见 [`analysis-ir-design.md`](analysis-ir-design.md)，交付顺序见 [`analysis-ir-development-plan.md`](analysis-ir-development-plan.md)。
 >
 > **CPG 投影**：`analyzeProgram(source, { cpg: true })` 会附加 `report.cpg`（节点 / 边 / 统计 / 完整性），CLI 入口是 `--analyze --cpg`。
 > 它是只读投影与编排基础设施，不是新的分析层；默认报告不包含该键。 Schema、CDG / DUG 语义与切片 API 见 [`cpg.md`](cpg.md)。
@@ -19,7 +19,7 @@
 - `op-ast.ts` / `op-symbol.ts` / `call-shape.ts`：函数判定、访问路径、被调身份与 call site；
 - `call-resolve.ts` / `call-op.ts` / `call-boundary.ts`：调用解析、内在效果、调用边界。
 
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的 25,750 行硬预算约束（2026-12-08 实测 25,633；本次洞察完整性改动按既有增量流程 +300）。
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的 35,144 行硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
 
 ## 为什么需要它
 
@@ -88,11 +88,13 @@ console.log(report.dynamic?.contradictions);
 命令行等价入口是 `--analyze`。它只解析并分析输入，不执行、不修改 AST，
 把报告作为 JSON 写到 stdout 或 `-o`：
 
+先运行 `pnpm build`，再使用构建后的入口：
+
 ```bash
-node packages/cj/src/cli.ts target.js --analyze -o analysis.json
-node packages/cj/src/cli.ts target.js --analyze --analyses dataflow,taint --compact
-node packages/cj/src/cli.ts target.js --analyze --dynamic observations.json
-node packages/cj/src/cli.ts target.js --analyze --cpg -o analysis.json
+node packages/cj/dist/cli.js target.js --analyze -o analysis.json
+node packages/cj/dist/cli.js target.js --analyze --analyses dataflow,taint --compact
+node packages/cj/dist/cli.js target.js --analyze --dynamic observations.json
+node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 ```
 
 `--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、 `dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有

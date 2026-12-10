@@ -161,7 +161,7 @@ CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
 ## 消费方式
 
 ```js
-import { analyzeProgram } from "@cj/analysis";
+import { analyzeProgram, sourceHash } from "@cj/analysis";
 
 const report = analyzeProgram(astOrCode, {
   analyses: ["dataflow", "abstract", "symbolic", "taint", "callgraph"],
@@ -169,8 +169,10 @@ const report = analyzeProgram(astOrCode, {
 });
 
 // 有运行时观察时（由调用方收集，分析器只读消费）：
-const hybrid = analyzeProgram(astOrCode, {
+const hybrid = analyzeProgram(code, {
   dynamic: {
+    sourceHash: sourceHash(code), // 观察必须来自同一份源码
+    complete: true, // 仅在观察采集完整时设为 true
     branches: [{ line: 12, taken: true }],
     inputs: { globals: { flag: true } },
   },
