@@ -9,7 +9,7 @@
 去混淆路径需要显式 `--deobfuscate`（`--sandbox` / `--decode-strings` 会隐含进入该路径）。所有变换都带有作用域、Binding、 directive prologue、原型链与完成值（completion value）等安全约束。
 
 > 文档分工：本文件是**用户手册**，拥有产品能力、快速上手、开发命令、目录结构、各 pass 的安全边界与已知限制；
-> 按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。
+> 模式推断、选项组合、模式 × 选项兼容规则与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)，逐项选项说明以 `pnpm cj -- --help` 为准。
 > 架构与开发工作流见[架构与工程实践](#架构与工程实践)，仓库变更约定见 [AGENTS.md](AGENTS.md)，机器可校验的语义模型见 [ontology/README.md](ontology/README.md)。
 
 ## 使用
@@ -67,7 +67,7 @@ pnpm cj -- target.js --restore --runtime-trace --fuzz --audit restore.audit.json
 pnpm cj -- --help
 ```
 
-选项与默认值以 `pnpm cj -- --help` 为准；按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
+选项与默认值以 `pnpm cj -- --help` 为准；模式推断、选项组合、模式 × 选项兼容规则与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
 运行时观测与洞察字段见 [洞察引擎](#洞察引擎packagesanalysissrc)。
 
 作为库使用：
@@ -1044,7 +1044,7 @@ pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 
 提交时，钩子对匹配的暂存文件运行 Ultracite，并将修复加入暂存区。部分暂存文件的未暂存修改会在修复后恢复。如果修复与未暂存修改重叠，钩子会中止提交。可先暂存目标修改，再重试提交。
 
-CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`pnpm cj -- --help` 是权威选项清单。
+CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`pnpm cj -- --help` 是权威选项清单。
 
 ## 测试
 

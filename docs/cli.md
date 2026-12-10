@@ -1,6 +1,6 @@
 # CLI 使用文档
 
-`cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `package.json` 的 `bin` 暴露为 `cj`。
+`cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `packages/cj/package.json` 的 `bin` 暴露为 `cj`。
 
 ```bash
 pnpm cj -- <input.js> [options]
@@ -8,96 +8,34 @@ pnpm cj -- <input.js> [options]
 cj <input.js> [options]
 ```
 
-所有选项的定义、默认值、适用模式与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts)；`pnpm cj -- --help` 是权威列表，本文件按用途解释它们如何组合。
+所有选项的定义、默认值、适用模式与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts) 的 `OPTION_SPECS`；`pnpm cj -- --help` 是权威列表，本文件只解释它们如何组合。输入文件是必需的位置参数（`--help` / `--version` 除外）。
 
 ## 1. 模式
 
-CLI 有五个模式，**最多选择一个**：
+CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
-| 模式 | 做什么 | 是否执行输入 | 默认 |
-| --- | --- | --- | --- |
-| `--deobfuscate` | 快速去混淆：只做变换，不重建、不验证、不过 lint | 否（`--sandbox` 只在沙箱内执行解码器与前导） |  |
-| `--clean` | 一站式 fail-closed 清洁：重建 + 封闭运行时等价验证（至少 2 次重放）+ lint 门禁 | 是（仅封闭运行时） | ✅ |
-| `--rebuild` | 无副作用全程序重建：固定点 + 静态契约 + 审计 | 否 |  |
-| `--restore` | 重建 + 封闭运行时等价验证 | 是（仅封闭运行时） |  |
-| `--analyze` | 只读静态分析：输出 JSON 模型报告 | 否 |  |
+| 模式 | 做什么 | 是否执行输入 |
+| --- | --- | --- |
+| `--deobfuscate` | 快速去混淆：只做变换，不重建、不验证、不过 lint | 否（`--sandbox` 只在沙箱内执行解码器与前导） |
+| `--clean` | 一站式 fail-closed 清洁：重建 + 封闭运行时等价验证 + lint 门禁 | 是（仅封闭运行时） |
+| `--rebuild` | 无副作用全程序重建：固定点 + 静态契约 + 审计 | 否 |
+| `--restore` | 重建 + 封闭运行时等价验证 | 是（仅封闭运行时） |
+| `--analyze` | 只读静态分析：输出 JSON 模型报告 | 否 |
+
+`--clean` 的验证底线无法通过选项放宽：`--no-strict` 与小于 2 的 `--replays` 不会被采纳，修正结果记录在 `audit.clean.overrides`。
 
 ### 模式推断规则
 
-```text
-1. 显式模式（--deobfuscate / --rebuild / --restore / --clean / --analyze）
-   → 使用该模式；多个显式模式互斥。
-2. 没有显式模式，但给了 --sandbox 或 --decode-strings
-   → 快速去混淆路径（deobfuscate）。
-3. 没有显式模式
-   → 默认 clean。
-```
+推断由 `packages/cj/src/cli/options.ts` 的 `resolveMode()` 决定：显式模式互斥；没有显式模式但给了 `--sandbox` 或 `--decode-strings` 时走快速去混淆；否则使用默认的 clean。
 
 注意两个容易混淆的组合：
 
 - `--sandbox`：没有显式模式时走**快速去混淆**；
 - `--clean --sandbox`：在 clean 前增加**沙箱预处理**，仍执行重建与等价验证。
 
-## 2. 选项分类
+## 2. 选项如何组合
 
 带值的长选项支持 `--option=value` 和 `--option value`，值里可以继续包含 `=`。模式、布尔和解析插件选项不接受 `=value`。
-
-### 输入 / 输出
-
-| 选项                  | 说明                                          |
-| --------------------- | --------------------------------------------- |
-| `<input.js>`          | 输入文件；必需（`--help` / `--version` 除外） |
-| `-o, --output <file>` | 结果写到文件；省略时写 stdout                 |
-| `--compact`           | 紧凑输出（代码或 JSON）                       |
-
-### 解析
-
-| 选项                   | 说明                                        |
-| ---------------------- | ------------------------------------------- |
-| `--source-type <type>` | `script` / `module` / `unambiguous`（默认） |
-| `--jsx`                | 启用 JSX 解析插件                           |
-| `--typescript`         | 启用 TypeScript 解析插件                    |
-
-### 分析
-
-| 选项 | 说明 |
-| --- | --- |
-| `--analyses <list>` | `--analyze` 的分析层子集：`dataflow, abstract, symbolic, callgraph, taint, dynamic`；默认全部静态层 |
-| `--dynamic <file>` | 注入运行时观察 JSON，做静态 × 动态交叉验证；从不执行输入 |
-| `--cpg` | 附加代码属性图（CPG）JSON |
-| `--insight` | `--analyze` 时输出洞察引擎 JSON；在 rebuild / restore / clean 时附加只读 `audit.insight` 证据 |
-| `--trace <file>` | 洞察交叉验证用的运行时 trace；必须同时给 `--insight` |
-
-### 引擎预算
-
-| 选项 | 说明 |
-| --- | --- |
-| `--max-passes <n>` | 最大合并迭代次数（默认 10） |
-| `--max-rounds <n>` | 最大整条流水线迭代次数（默认 4；`--sandbox` 快速路径与 rebuild / restore / clean 为 8） |
-
-### 沙箱
-
-| 选项 | 说明 |
-| --- | --- |
-| `--sandbox` | 在 QuickJS 沙箱中执行解码器与前导重放；无显式模式时隐含 deobfuscate，配合 `--clean` 时作为预处理 |
-| `--sandbox-timeout <ms>` | 单次沙箱调用超时（默认 1000；需要 `--sandbox`） |
-
-### 验证
-
-| 选项 | 说明 |
-| --- | --- |
-| `--timer-horizon <ms>` | restore / clean 的虚拟定时器排空窗口（默认 600000） |
-| `--replays <n>` | restore / clean 每侧重放次数（默认 2；clean 至少 2） |
-| `--audit <file>` | 审计清单输出路径 |
-| `--no-strict` | 保留未通过验证的 rebuild / restore 结果；clean 会把它记录为 override 但仍强制 strict |
-
-### 运行期证据
-
-| 选项 | 说明 |
-| --- | --- |
-| `--runtime-trace` | restore / clean：在封闭运行时执行插桩副本，记录 `audit.runtimeTrace` |
-| `--fuzz` | restore / clean：执行 concolic 模糊测试，记录 `audit.fuzz` |
-| `--decisions` | rebuild / restore / clean：在 `audit.adjudication` 中输出每条裁决记录；默认只输出 summary |
 
 `--decisions` 属于证据类别，只改变审计证据的**序列化粒度**，不改变 `status` / `rejection` / 输出代码：
 
@@ -109,55 +47,9 @@ CLI 有五个模式，**最多选择一个**：
   因此看不到 `decisions`。
 - 单条 `reject` 是该 anchor 的**局部拒绝**，不代表整个候选失败；全局结论仍看 `status` / `rejection`。字段与 `check` / `code` 约定见 [还原规格 R4.1](restore-spec.md#r41-精细化裁决日志auditadjudication)。
 
-### 验证驱动缩减
+## 3. 模式 × 选项兼容
 
-| 选项                      | 说明                                            |
-| ------------------------- | ----------------------------------------------- |
-| `--reduce`                | 删除 / 桩化未被观测的代码；只接受重放等价的候选 |
-| `--reduce-candidates <n>` | 最大候选尝试数（默认 48；需要 `--reduce`）      |
-| `--reduce-rounds <n>`     | 最大缩减轮数（默认 8；需要 `--reduce`）         |
-
-### 语义变换
-
-| 选项               | 说明                                                |
-| ------------------ | --------------------------------------------------- |
-| `--decode-strings` | 启发式 Base64 / URL / HTML 解码（隐含 deobfuscate） |
-
-### 元信息
-
-| 选项            | 说明                 |
-| --------------- | -------------------- |
-| `-h, --help`    | 打印按类别分组的帮助 |
-| `-v, --version` | 打印版本号           |
-
-## 3. 模式 × 选项兼容矩阵
-
-`D` = deobfuscate，`B` = rebuild，`R` = restore，`C` = clean，`A` = analyze。
-
-| 选项 | D | B | R | C | A | 约束 |
-| --- | :-: | :-: | :-: | :-: | :-: | --- |
-| `-o`, `--compact` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `--source-type`, `--jsx`, `--typescript` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `--analyses`, `--dynamic`, `--cpg` |  |  |  |  | ✓ |  |
-| `--insight` |  | ✓ | ✓ | ✓ | ✓ |  |
-| `--trace` |  | ✓ | ✓ | ✓ | ✓ | 需要 `--insight` |
-| `--max-passes`, `--max-rounds` | ✓ | ✓ | ✓ | ✓ |  |  |
-| `--sandbox` | ✓ |  |  | ✓ |  |  |
-| `--sandbox-timeout` | ✓ |  |  | ✓ |  | 需要 `--sandbox` |
-| `--timer-horizon`, `--replays` |  |  | ✓ | ✓ |  |  |
-| `--audit`, `--no-strict` |  | ✓ | ✓ | ✓ |  |  |
-| `--runtime-trace`, `--fuzz` |  |  | ✓ | ✓ |  |  |
-| `--decisions` |  | ✓ | ✓ | ✓ |  |  |
-| `--reduce` |  |  | ✓ | ✓ |  |  |
-| `--reduce-candidates`, `--reduce-rounds` |  |  | ✓ | ✓ |  | 需要 `--reduce` |
-| `--decode-strings` | ✓ |  |  |  |  |  |
-
-不在允许模式内的组合会 **fail loudly**，而不是被静默忽略。与旧版本相比，`--replays` / `--timer-horizon` / `--no-strict` 以及 `--sandbox` / `--decode-strings` 隐含的快速路径都按这张矩阵校验。例如：
-
-```bash
-pnpm cj -- target.js --sandbox --audit audit.json
-# cj: --audit only applies to --rebuild, --restore, --clean (current mode: --deobfuscate)
-```
+每个选项的适用模式与依赖（例如 `--sandbox-timeout` 需要 `--sandbox`，`--trace` 需要 `--insight`）登记在 `OPTION_SPECS` 的 `modes` / `requires` 字段，并在解析时按解析后的模式校验。不在允许模式内的组合会 **fail loudly**，而不是被静默忽略。例如 `pnpm cj -- target.js --sandbox --audit audit.json` 会被拒绝：`--sandbox` 把模式推断为 `--deobfuscate`，而 `--audit` 只适用于 `--rebuild` / `--restore` / `--clean`。
 
 `--analyze` 是纯只读模式，与任何变换 / 验证选项组合都会报错。
 
@@ -253,7 +145,7 @@ findings, limitations, complete, errors, budgets, summary
 
 - `cpg` 只在请求 `--cpg` 时出现；`dynamic` / `hybrid` 键始终存在，未请求或不可用时为 `null`（默认分析层含 `abstract` + `symbolic`，所以 `hybrid` 默认非 `null`）；
 - `summary` 汇总计数、`complete`、`limitations` 与预算；
-- `findings` 按 `nodeId`、`code` 稳定排序。
+- `findings` 按 `cfgId`、`nodeId`、`layer`、`code` 稳定排序。
 
 报告字段的完整契约见 [程序分析契约](program-analysis.md)。
 
@@ -263,5 +155,5 @@ findings, limitations, complete, errors, budgets, summary
 pnpm cj -- --help
 ```
 
-帮助按类别输出：Modes / Input / Output / Parsing / Analysis / Engine Budgets / Sandbox / Verification / Runtime Evidence / Verified Reduction / Semantic Transforms / Meta。新的选项只需在 `packages/cj/src/cli/options.ts` 登记一次，解析、
+帮助按类别分组输出。新的选项只需在 `packages/cj/src/cli/options.ts` 登记一次，解析、
 校验与帮助文本会同步生成。
