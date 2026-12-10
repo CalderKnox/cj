@@ -2,6 +2,22 @@ import vm from "node:vm";
 
 import { describeValueDetailed, sha256, stableStringify } from "./stable.js";
 
+interface ExecuteOptions {
+  timeoutMs?: number;
+  filename?: string;
+  maxDepth?: number;
+  maxEntries?: number;
+}
+
+interface ExecuteBody {
+  ok: boolean;
+  value?: string;
+  error?: { name: string; message: string; code: string | null };
+  logs: string[];
+  timedOut: boolean;
+  truncated: boolean;
+}
+
 /**
  * 在隔离的 vm context 中执行一段脚本，并返回可比较的执行指纹。
  *
@@ -13,36 +29,19 @@ import { describeValueDetailed, sha256, stableStringify } from "./stable.js";
  *   也能比较副作用顺序。
  *
  * 这是差分验证（原程序 vs 去混淆程序）的唯一执行入口。
- *
- * @param {string} code
- * @param {{
- *   timeoutMs?: number,
- *   filename?: string,
- *   maxDepth?: number,
- *   maxEntries?: number,
- * }} [options]
- * @returns {{
- *   ok: boolean,
- *   value?: string,
- *   error?: { name: string, message: string, code: string | null },
- *   logs: string[],
- *   timedOut: boolean,
- *   truncated: boolean,
- *   fingerprint: string,
- * }}
  */
-export function execute(code, options = {}) {
+export function execute(code: string, options: ExecuteOptions = {}) {
   const timeoutMs = options.timeoutMs ?? 1000;
   const filename = options.filename ?? "cj-vv-case.js";
   const maxDepth = options.maxDepth ?? 8;
   const maxEntries = options.maxEntries ?? 1000;
 
-  const logs = [];
+  const logs: string[] = [];
   let truncated = false;
 
   const record =
-    (level) =>
-    (...args) => {
+    (level: string) =>
+    (...args: unknown[]) => {
       const rendered = args.map((arg) => {
         const described = describeValueDetailed(arg, { maxDepth, maxEntries });
 
@@ -64,20 +63,20 @@ export function execute(code, options = {}) {
         error: record("error"),
         debug: record("debug"),
       },
-      atob(value) {
+      atob(value: string) {
         return Buffer.from(String(value), "base64").toString("binary");
       },
-      btoa(value) {
+      btoa(value: string) {
         return Buffer.from(String(value), "binary").toString("base64");
       },
     },
     { name: `cj-vv:${filename}` }
   );
 
-  let result;
+  let result: ExecuteBody;
 
   try {
-    const script = new vm.Script(code, { filename, displayErrors: false });
+    const script = new vm.Script(code, { filename });
 
     const completion = script.runInContext(context, {
       timeout: timeoutMs,
@@ -116,20 +115,38 @@ export function execute(code, options = {}) {
   };
 }
 
-function isTimeout(error) {
-  return error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT";
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function isTimeout(error: unknown) {
+  return errorCode(error) === "ERR_SCRIPT_EXECUTION_TIMEOUT";
 }
 
-function describeError(error) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorCode(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error
+    ? Reflect.get(error, "code")
+    : undefined;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorField(error: unknown, field: string) {
+  return typeof error === "object" && error !== null && field in error
+    ? String(Reflect.get(error, field))
+    : undefined;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function describeError(error: unknown) {
+  const code = errorCode(error);
+
   return {
-    name: error?.name ?? "Error",
-    message: sanitizeMessage(error?.message ?? String(error)),
-    code: typeof error?.code === "string" ? error.code : null,
+    name: errorField(error, "name") ?? "Error",
+    message: sanitizeMessage(errorField(error, "message") ?? String(error)),
+    code: typeof code === "string" ? code : null,
   };
 }
 
 /** 去掉堆栈位置信息，避免同样的语义错误因行列号变化而被判为不同。 */
-function sanitizeMessage(message) {
+function sanitizeMessage(message: string) {
   return String(message)
     .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
     .replaceAll(/cj-vv-case\.js:\d+:\d+/g, "cj-vv-case.js")

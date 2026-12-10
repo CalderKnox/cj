@@ -1,54 +1,83 @@
 import { createHash } from "node:crypto";
 
+interface DetailOptions {
+  maxDepth?: number;
+  maxEntries?: number;
+}
+
+interface WalkState {
+  maxDepth: number;
+  maxEntries: number;
+  seen: Set<unknown>;
+  truncated: boolean;
+}
+
+/** `stableStringify` 的规范化输出形态；JSON 会忽略 symbol / function。 */
+type Normalized =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined
+  | CallableFunction
+  | Normalized[]
+  | { [key: string]: Normalized };
+
 /**
  * V&V 证据的规范化序列化。
  *
  * 产物既要写入磁盘，也要用于 payload / 链式哈希，因此这里的语义必须与
  * JSON 往返保持一致：对象 key 排序、丢弃 undefined 属性、非有限数字
  * 变成 null。任何写入证据目录的对象都应先经过该规范化。
- *
- * @param {unknown} value
- * @returns {string}
  */
-export function stableStringify(value) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- evidence payloads are intentionally open JSON-like values
+export function stableStringify(value: unknown) {
   return JSON.stringify(sortDeep(value));
 }
 
 /** 计算 UTF-8 文本的 SHA-256。 */
-export function sha256(text) {
+export function sha256(text: string) {
   return createHash("sha256").update(String(text), "utf-8").digest("hex");
 }
 
 /** 计算原始字节的 SHA-256（工作树内容哈希用，避免文本解码改写二进制）。 */
-export function sha256Bytes(buffer) {
+export function sha256Bytes(buffer: string | NodeJS.ArrayBufferView) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
 /** 计算任意 JSON-safe 数据的规范化 SHA-256。 */
-export function hashJson(value) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- evidence payloads are intentionally open JSON-like values
+export function hashJson(value: unknown) {
   return sha256(stableStringify(value));
 }
 
-function sortDeep(value) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive normalization of arbitrary evidence values
+function sortDeep(value: unknown): Normalized {
   if (Array.isArray(value)) {
     return value.map(sortDeep);
   }
 
-  if (value && typeof value === "object") {
-    const result = {};
+  if (typeof value === "object" && value !== null) {
+    const result: { [key: string]: Normalized } = {};
 
     for (const key of Object.keys(value).sort()) {
-      if (value[key] === undefined) {
+      const entry = Reflect.get(value, key);
+
+      if (entry === undefined) {
         continue;
       }
 
-      result[key] = sortDeep(value[key]);
+      result[key] = sortDeep(entry);
     }
 
     return result;
   }
 
-  return value;
+  // SAFETY: every remaining value is a primitive or a function/symbol that
+  // JSON.stringify drops; the recursive normalization only adds structure.
+  return value as Normalized;
 }
 
 /**
@@ -57,12 +86,9 @@ function sortDeep(value) {
  * 与 `stableStringify` 不同，这里面向“执行结果对比”：保留 undefined、
  * NaN、-0、bigint、Map/Set、循环引用等 JSON 无法表达的信息，避免两个
  * 语义不同的值得到相同指纹。
- *
- * @param {unknown} value
- * @param {{ maxDepth?: number, maxEntries?: number }} [options]
- * @returns {string}
  */
-export function describeValue(value, options = {}) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime observation values are intentionally open
+export function describeValue(value: unknown, options: DetailOptions = {}) {
   return describeValueDetailed(value, options).text;
 }
 
@@ -71,13 +97,13 @@ export function describeValue(value, options = {}) {
  *
  * 深度 / 条目上限或循环引用会导致比较不完整。差分验证必须把
  * `truncated: true` 视为“无法证明等价”，而不是静默通过。
- *
- * @param {unknown} value
- * @param {{ maxDepth?: number, maxEntries?: number }} [options]
- * @returns {{ text: string, truncated: boolean }}
  */
-export function describeValueDetailed(value, options = {}) {
-  const state = {
+export function describeValueDetailed(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime observation values are intentionally open
+  value: unknown,
+  options: DetailOptions = {}
+) {
+  const state: WalkState = {
     maxDepth: options.maxDepth ?? 8,
     maxEntries: options.maxEntries ?? 1000,
     seen: new Set(),
@@ -87,7 +113,8 @@ export function describeValueDetailed(value, options = {}) {
   return { text: walk(value, 0, state), truncated: state.truncated };
 }
 
-function walk(current, depth, state) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime observation values are intentionally open
+function walk(current: unknown, depth: number, state: WalkState): string {
   if (current === null) {
     return "null";
   }
@@ -173,19 +200,27 @@ function walk(current, depth, state) {
     const tag = Object.prototype.toString.call(current);
 
     if (tag === "[object Date]") {
-      return `Date(${current.toISOString()})`;
+      // SAFETY: Object.prototype.toString reports Date for cross-realm Dates.
+      const date = current as Date;
+      return `Date(${date.toISOString()})`;
     }
 
     if (tag === "[object RegExp]") {
-      return `RegExp(${current.source}/${current.flags})`;
+      // SAFETY: Object.prototype.toString reports RegExp for cross-realm RegExps.
+      const pattern = current as RegExp;
+      return `RegExp(${pattern.source}/${pattern.flags})`;
     }
 
     if (tag === "[object Error]") {
-      return `Error(${current.name}:${current.message})`;
+      // SAFETY: Object.prototype.toString reports Error for cross-realm Errors.
+      const error = current as Error;
+      return `Error(${error.name}:${error.message})`;
     }
 
     if (tag === "[object Map]") {
-      const entries = [...current.entries()]
+      // SAFETY: Object.prototype.toString reports Map for cross-realm Maps.
+      const map = current as Map<unknown, unknown>;
+      const entries = [...map.entries()]
         .map(
           ([key, entryValue]) =>
             `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
@@ -200,7 +235,9 @@ function walk(current, depth, state) {
     }
 
     if (tag === "[object Set]") {
-      const entries = [...current.values()]
+      // SAFETY: Object.prototype.toString reports Set for cross-realm Sets.
+      const set = current as Set<unknown>;
+      const entries = [...set.values()]
         .map((entry) => walk(entry, depth + 1, state))
         .sort();
 
@@ -246,8 +283,12 @@ function walk(current, depth, state) {
 
     const keys = allKeys.slice(0, state.maxEntries);
 
+    // SAFETY: walk only reaches this branch for non-null objects; cross-realm
+    // objects have no compile-time shape, so properties are read via Reflect.get.
+    const record = current as { [key: string]: Normalized };
+
     const entries = keys.map(
-      (key) => `${key}:${readProperty(current, key, depth, state)}`
+      (key) => `${key}:${readProperty(record, key, depth, state)}`
     );
 
     return `{${entries.join(",")}}`;
@@ -256,18 +297,34 @@ function walk(current, depth, state) {
   }
 }
 
-function readProperty(object, key, depth, state) {
+function readProperty(
+  object: { [key: string]: Normalized },
+  key: string,
+  depth: number,
+  state: WalkState
+) {
   try {
-    return walk(object[key], depth + 1, state);
+    return walk(Reflect.get(object, key), depth + 1, state);
   } catch (error) {
     state.truncated = true;
 
-    return `[Throws ${error?.name ?? "Error"}]`;
+    return `[Throws ${errorName(error)}]`;
   }
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorName(error: unknown) {
+  return typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    typeof error.name === "string"
+    ? error.name
+    : "Error";
+}
+
 /** 截断过长的字符串，避免把完整 bundle 写进证据 / 终端。 */
-export function truncate(value, limit = 4000) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- truncation accepts any evidence value
+export function truncate(value: unknown, limit = 4000) {
   const text = typeof value === "string" ? value : String(value);
 
   if (text.length <= limit) {

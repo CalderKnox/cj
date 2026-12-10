@@ -1,29 +1,35 @@
 import fs from "node:fs";
 
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 
-import { listSourceFiles, rel } from "../harness/files.js";
-import { parseCode } from "../harness/static-analysis.js";
+import { listProductionFiles, listSourceFiles, rel } from "../harness/files.js";
+import { parseSource } from "./shared.js";
+import type { CheckContext, CheckLane, Finding, Severity } from "./shared.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
+
+interface AstPath {
+  node: t.Node;
+}
 
 /** 静态分析：扫描危险构造、空 catch、debugger、库代码中的 console 与 TODO。 */
 export const staticLane = {
   id: "check/static",
   label: "静态检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.static;
-    const roots = config.includeTests
-      ? ["packages", "scripts", "tests"]
-      : ["packages", "scripts"];
-    const files = listSourceFiles(ctx.cwd, roots);
-    const findings = [];
+    const files = config.includeTests
+      ? listSourceFiles(ctx.cwd, ["packages", "scripts"])
+      : listProductionFiles(ctx.cwd, ["packages", "scripts"]);
+    const findings: Finding[] = [];
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
       const code = fs.readFileSync(file, "utf-8");
-      const parsed = parseCode(code, {
+      const parsed = parseSource(code, {
         sourceType: "unambiguous",
         filename: relative,
       });
@@ -32,12 +38,17 @@ export const staticLane = {
         continue;
       }
 
-      const add = (codeName, severity, message, path) => {
+      const add = (
+        codeName: string,
+        severity: Severity,
+        message: string,
+        path: AstPath
+      ) => {
         findings.push({
           severity,
           code: codeName,
           file: relative,
-          line: path?.node?.loc?.start?.line ?? null,
+          line: path.node.loc?.start?.line ?? null,
           message,
         });
       };
@@ -140,17 +151,26 @@ export const staticLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-function isUnboundIdentifier(path, name) {
-  return (
-    path?.node?.type === "Identifier" &&
-    path.node.name === name &&
-    !path.scope.getBinding(name)
-  );
+function isUnboundIdentifier(
+  path: NodePath<t.Node> | null | undefined,
+  name: string
+) {
+  if (!path) {
+    return false;
+  }
+
+  const { node } = path;
+
+  if (node.type !== "Identifier" || node.name !== name) {
+    return false;
+  }
+
+  return !path.scope.getBinding(name);
 }
 
-function isProtoMember(node) {
+function isProtoMember(node: t.Node | null | undefined) {
   if (node?.type !== "MemberExpression") {
     return false;
   }

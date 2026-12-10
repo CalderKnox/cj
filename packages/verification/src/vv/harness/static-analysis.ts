@@ -1,11 +1,14 @@
+import type { ParserPlugin } from "@babel/parser";
 import { parse } from "@babel/parser";
+import type { NodePath } from "@babel/traverse";
 import traverseModule from "@babel/traverse";
+import type * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
 import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
 import { sha256, stableStringify } from "./stable.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /**
  * 去混淆“残留特征”计数。这些是应当被工具消除的语法形态，用于评估变换
@@ -19,30 +22,62 @@ export const RESIDUE_KEYS = [
   "atobCalls",
   "fromCharCodeCalls",
   "switchStatements",
-];
+] as const;
 
 export const FEATURE_KEYS = [
   ...RESIDUE_KEYS,
   "templateLiterals",
   "uninitializedDeclarators",
-];
+] as const;
 
 export const RISK_KEYS = [
   "evalCalls",
   "withStatements",
   "functionConstructors",
-];
+] as const;
+
+/** 解析选项；字段与去混淆 API 保持一致。 */
+export interface ParseOptions {
+  sourceType?: "script" | "module" | "unambiguous";
+  parserPlugins?: readonly (string | ParserPlugin)[];
+  filename?: string;
+  attachComment?: boolean;
+}
+
+/** 解析失败的错误信息。 */
+export interface ParseFailure {
+  ok: false;
+  error: {
+    name: string;
+    message: string;
+    code: string | null;
+    line: number | null;
+    column: number | null;
+  };
+}
+
+/** 解析成功的结果。 */
+export interface ParseSuccess {
+  ok: true;
+  ast: t.File;
+}
+
+/** 解析的判别联合结果。 */
+export type ParseResult = ParseSuccess | ParseFailure;
+
+interface CaughtLocation {
+  line?: number;
+  column?: number;
+}
 
 /**
  * 解析源码。options 与去混淆 API 保持一致（sourceType / parserPlugins）。
- *
- * @param {string} code
- * @param {object} [options]
- * @returns {{ ok: true, ast: object } | { ok: false, error: { name: string, message: string, code: string | null } }}
  */
-export function parseCode(code, options = {}) {
+export function parseCode(code: string, options: ParseOptions = {}) {
   try {
-    const plugins = [...(options.parserPlugins ?? [])];
+    // SAFETY: corpus options carry Babel plugin names; Babel validates each
+    // name when parsing, and ParserPlugin is the literal subset of those names.
+    const plugins = [...(options.parserPlugins ?? [])] as ParserPlugin[];
     const filename = String(options.filename ?? "");
 
     const lowerFilename = filename.toLowerCase();
@@ -68,24 +103,33 @@ export function parseCode(code, options = {}) {
       attachComment: options.attachComment ?? false,
     });
 
-    return { ok: true, ast };
+    const success: ParseResult = { ok: true, ast };
+
+    return success;
   } catch (error) {
-    return {
+    const name = caughtString(error, "name") ?? "SyntaxError";
+    const message = caughtString(error, "message") ?? String(error);
+    const code = caughtString(error, "code");
+    const loc = caughtLocation(error);
+
+    const failure: ParseResult = {
       ok: false,
       error: {
-        name: error?.name ?? "SyntaxError",
-        message: error?.message ?? String(error),
-        code: typeof error?.code === "string" ? error.code : null,
-        line: error?.loc?.line ?? null,
-        column: error?.loc?.column ?? null,
+        name,
+        message,
+        code: code ?? null,
+        line: loc?.line ?? null,
+        column: loc?.column ?? null,
       },
     };
+
+    return failure;
   }
 }
 
 /** 统计去混淆前后的语法特征。 */
-export function collectFeatures(ast) {
-  const features = Object.fromEntries(FEATURE_KEYS.map((key) => [key, 0]));
+export function collectFeatures(ast: t.File) {
+  const features = zeroCounts(FEATURE_KEYS);
 
   traverse(ast, {
     NumericLiteral(path) {
@@ -147,6 +191,12 @@ export function collectFeatures(ast) {
   return features;
 }
 
+/** 一条 directive prologue 记录。 */
+export interface DirectiveRecord {
+  kind: string;
+  values: string[];
+}
+
 /**
  * 记录所有 Program / Function 的 directive prologue。
  *
@@ -154,16 +204,13 @@ export function collectFeatures(ast) {
  * 结构。`("use strict")` 这类带括号的字符串不是 directive，会表现为
  * 空 prologue；如果它被错误地去掉括号，这里就能检测到。
  */
-export function collectDirectives(ast) {
-  const directives = [];
+export function collectDirectives(ast: t.File) {
+  const directives: DirectiveRecord[] = [];
 
-  const record = (path) => {
-    const list =
-      path.node.type === "Program"
-        ? (path.node.directives ?? [])
-        : (path.node.body?.directives ?? []);
-
+  const record = (path: NodePath<t.Program> | NodePath<t.Function>) => {
+    const list = directivesOf(path.node);
     const values = list.map((directive) => directive.value?.value ?? "");
+
     directives.push({ kind: directiveKind(path.node.type), values });
   };
 
@@ -176,8 +223,8 @@ export function collectDirectives(ast) {
 }
 
 /** 检测可能引入安全 / 语义风险的构造。 */
-export function collectRisks(ast) {
-  const risks = Object.fromEntries(RISK_KEYS.map((key) => [key, 0]));
+export function collectRisks(ast: t.File) {
+  const risks = zeroCounts(RISK_KEYS);
 
   traverse(ast, {
     WithStatement() {
@@ -202,9 +249,20 @@ export function collectRisks(ast) {
   return risks;
 }
 
+/** 全局污染证据。 */
+export interface TaintInfo {
+  tainted: string[];
+  prototypeTainted: string[];
+  hasDirectEval: boolean;
+}
+
 /** 收集全局污染证据（赋值目标、原型链方法、直接 eval）。 */
-export function collectTaintInfo(ast) {
-  let info = { tainted: [], prototypeTainted: [], hasDirectEval: false };
+export function collectTaintInfo(ast: t.File) {
+  let info: TaintInfo = {
+    tainted: [],
+    prototypeTainted: [],
+    hasDirectEval: false,
+  };
 
   traverse(ast, {
     Program(path) {
@@ -222,7 +280,7 @@ export function collectTaintInfo(ast) {
 }
 
 /** 用压缩生成后的字节数衡量“信息量”，避免格式化差异污染体积指标。 */
-export function compactCode(ast) {
+export function compactCode(ast: t.File) {
   try {
     return generate(ast, { compact: true, minified: true, comments: false });
   } catch {
@@ -230,7 +288,8 @@ export function compactCode(ast) {
   }
 }
 
-export function compactByteLength(ast) {
+/** 压缩生成后的字节数；生成失败返回 null。 */
+export function compactByteLength(ast: t.File) {
   const code = compactCode(ast);
 
   return code == null ? null : Buffer.byteLength(code, "utf-8");
@@ -238,11 +297,8 @@ export function compactByteLength(ast) {
 
 /**
  * 一次性完成解析与所有静态分析。调用方通常会缓存结果。
- *
- * @param {string} code
- * @param {object} [options]
  */
-export function analyzeCode(code, options = {}) {
+export function analyzeCode(code: string, options: ParseOptions = {}) {
   const parsed = parseCode(code, options);
   const bytes = Buffer.byteLength(code, "utf-8");
 
@@ -280,21 +336,68 @@ export function analyzeCode(code, options = {}) {
  * 创建带缓存的 analyzer。detect / evaluate 会重复分析同一份源码，
  * 缓存以“源码 hash + options hash”为 key，避免重复 parse / generate。
  */
-export function createAnalyzer() {
-  const cache = new Map();
+export function createAnalyzer(cwd?: string) {
+  void cwd;
+  const cache = new Map<string, ReturnType<typeof analyzeCode>>();
 
-  return function analyze(code, options = {}) {
+  return function analyze(code: string, options: ParseOptions = {}) {
     const key = `${sha256(code)}:${sha256(stableStringify(options))}`;
 
-    if (!cache.has(key)) {
-      cache.set(key, analyzeCode(code, options));
+    const cached = cache.get(key);
+
+    if (cached === undefined) {
+      const result = analyzeCode(code, options);
+      cache.set(key, result);
+
+      return result;
     }
 
-    return cache.get(key);
+    return cached;
   };
 }
 
-function isUnshadowedIdentifier(path, name) {
+function zeroCounts<K extends string>(keys: readonly K[]) {
+  // SAFETY: every key in the tuple is initialized to 0, so the mapping is total.
+  return Object.fromEntries(keys.map((key) => [key, 0])) as {
+    [P in K]: number;
+  };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function caughtString(error: unknown, field: string) {
+  return typeof error === "object" && error !== null && field in error
+    ? Reflect.get(error, field)
+    : undefined;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function caughtLocation(error: unknown) {
+  const loc = caughtString(error, "loc");
+
+  if (typeof loc !== "object" || loc === null) {
+    return null;
+  }
+
+  // SAFETY: loc was checked to be a non-null object; Babel syntax errors expose
+  // numeric line/column fields at this boundary.
+  return loc as CaughtLocation;
+}
+
+function directivesOf(node: t.Program | t.Function) {
+  if (node.type === "Program") {
+    return node.directives ?? [];
+  }
+
+  const body = node.body;
+
+  if (body.type !== "BlockStatement") {
+    return [];
+  }
+
+  return body.directives;
+}
+
+function isUnshadowedIdentifier(path: NodePath, name: string) {
   const node = path?.node;
 
   if (node?.type !== "Identifier" || node.name !== name) {
@@ -304,7 +407,7 @@ function isUnshadowedIdentifier(path, name) {
   return !path.scope.getBinding(name);
 }
 
-function isFromCharCode(callee) {
+function isFromCharCode(callee: t.Node | null | undefined) {
   return (
     callee?.type === "MemberExpression" &&
     callee.object?.type === "Identifier" &&
@@ -315,7 +418,7 @@ function isFromCharCode(callee) {
   );
 }
 
-function directiveKind(type) {
+function directiveKind(type: string) {
   if (type === "Program") {
     return "Program";
   }

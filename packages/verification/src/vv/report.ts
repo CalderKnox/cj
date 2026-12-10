@@ -1,4 +1,15 @@
+import type { JsonSerializable } from "@cj/engine/hash.js";
+
+import type {
+  ArtifactCheck,
+  ArtifactMap,
+  ArtifactSummary,
+  EvidenceChainStep,
+  EvidenceManifest,
+  StageArtifact,
+} from "./evidence.js";
 import { STAGE_META, STAGE_ORDER } from "./stage-order.js";
+import type { StageName } from "./stage-order.js";
 
 /**
  * 生成人类可读的 Markdown 报告。
@@ -6,9 +17,18 @@ import { STAGE_META, STAGE_ORDER } from "./stage-order.js";
  * JSON 产物是权威证据；Markdown 只是它的展示层，并显式提示读者以
  * payload / chain hash 校验为准。
  */
-export function renderMarkdown({ manifest, artifacts, outDir }) {
+export function renderMarkdown({
+  manifest,
+  artifacts,
+  outDir,
+}: {
+  manifest: EvidenceManifest | null;
+  artifacts: ArtifactMap;
+  outDir?: string | null;
+}) {
   const acceptance = artifacts.accept;
-  const lines = [];
+  const lines: string[] = [];
+  const environment = manifest?.environment;
 
   lines.push(
     "# cj Verification & Validation Report",
@@ -21,11 +41,14 @@ export function renderMarkdown({ manifest, artifacts, outDir }) {
     `- Verdict: **${acceptance?.verdict ?? "INCOMPLETE"}**`,
     `- Config hash: \`${short(manifest?.configHash)}\``,
     `- Corpus hash: \`${short(manifest?.corpusHash)}\``,
-    `- Environment: Node ${manifest?.environment?.node ?? "?"} · ${manifest?.environment?.platform ?? "?"}/${manifest?.environment?.arch ?? "?"}`
+    `- Environment: Node ${environment?.node ?? "?"} · ${environment?.platform ?? "?"}/${environment?.arch ?? "?"}`
   );
-  if (manifest?.environment?.git?.available) {
+
+  const git = environment?.git;
+
+  if (git?.available) {
     lines.push(
-      `- Git: \`${manifest.environment.git.commit ? manifest.environment.git.commit.slice(0, 12) : "(no commits)"}\`${manifest.environment.git.dirty ? " (dirty)" : ""}`
+      `- Git: \`${git.commit ? git.commit.slice(0, 12) : "(no commits)"}\`${git.dirty ? " (dirty)" : ""}`
     );
   }
 
@@ -71,8 +94,17 @@ export function renderMarkdown({ manifest, artifacts, outDir }) {
   return lines.join("\n");
 }
 
-export function renderConsoleSummary({ artifacts, outDir, acceptance }) {
-  const lines = [];
+/** 生成终端摘要；只展示已存在的阶段，避免刷屏。 */
+export function renderConsoleSummary({
+  artifacts,
+  outDir,
+  acceptance,
+}: {
+  artifacts: ArtifactMap;
+  outDir?: string | null;
+  acceptance?: StageArtifact | null;
+}) {
+  const lines: string[] = [];
 
   for (const stage of STAGE_ORDER) {
     const artifact = artifacts[stage];
@@ -88,7 +120,7 @@ export function renderConsoleSummary({ artifacts, outDir, acceptance }) {
 
   if (acceptance) {
     lines.push("", `Verdict: ${acceptance.verdict}`);
-    const summary = acceptance.summary ?? {};
+    const summary: ArtifactSummary = acceptance.summary ?? {};
     lines.push(
       `Criteria: ${summary.passed ?? 0} passed, ${summary.failed ?? 0} failed, ${summary.waived ?? 0} waived`
     );
@@ -101,12 +133,12 @@ export function renderConsoleSummary({ artifacts, outDir, acceptance }) {
   return lines.join("\n");
 }
 
-function renderDetect(lines, artifact) {
+function renderDetect(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     return;
   }
 
-  const summary = artifact.summary ?? {};
+  const summary: ArtifactSummary = artifact.summary ?? {};
   const findings = artifact.findings ?? [];
 
   lines.push(
@@ -140,12 +172,12 @@ function renderDetect(lines, artifact) {
   lines.push("");
 }
 
-function renderTest(lines, artifact) {
+function renderTest(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     return;
   }
 
-  const summary = artifact.summary ?? {};
+  const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
     "## 测试 Testing",
@@ -155,10 +187,12 @@ function renderTest(lines, artifact) {
     ""
   );
 
-  if (artifact.failedTests?.length > 0) {
+  const failedTests = artifact.failedTests ?? [];
+
+  if (failedTests.length > 0) {
     lines.push("| File | Test | Failure |", "| --- | --- | --- |");
 
-    for (const failed of artifact.failedTests.slice(0, 50)) {
+    for (const failed of failedTests.slice(0, 50)) {
       lines.push(
         `| ${cell(failed.file)} | ${cell(failed.title)} | ${cell(failed.message)} |`
       );
@@ -171,21 +205,19 @@ function renderTest(lines, artifact) {
   lines.push("");
 }
 
-function renderVerify(lines, artifact) {
+function renderVerify(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     return;
   }
 
-  const summary = artifact.summary ?? {};
-  const semantic = artifact.semantic ?? {};
-  const validation = artifact.validation ?? {};
+  const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
     "## 验证 Verification",
     "",
     `Cases: ${summary.passed ?? 0}/${summary.total ?? 0} passed, ${summary.failed ?? 0} failed. ` +
-      `Differential: ${semantic.matched ?? 0}/${semantic.executed ?? 0} matched, ${semantic.declaredSkips ?? 0} declared skip. ` +
-      `Expected-behavior: ${validation.passed ?? 0}/${validation.checked ?? 0}.`,
+      `Differential: ${artifact.semantic?.matched ?? 0}/${artifact.semantic?.executed ?? 0} matched, ${artifact.semantic?.declaredSkips ?? 0} declared skip. ` +
+      `Expected-behavior: ${artifact.validation?.passed ?? 0}/${artifact.validation?.checked ?? 0}.`,
     ""
   );
 
@@ -197,7 +229,7 @@ function renderVerify(lines, artifact) {
     lines.push("| Case | Failed checks | Detail |", "| --- | --- | --- |");
 
     for (const testCase of failedCases.slice(0, 50)) {
-      const failedChecks = testCase.checks.filter(
+      const failedChecks = (testCase.checks ?? []).filter(
         (entry) => entry.status === "fail"
       );
 
@@ -215,12 +247,12 @@ function renderVerify(lines, artifact) {
   lines.push("");
 }
 
-function renderEvaluate(lines, artifact) {
+function renderEvaluate(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     return;
   }
 
-  const summary = artifact.summary ?? {};
+  const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
     "## 评估 Evaluation",
@@ -258,7 +290,15 @@ function renderEvaluate(lines, artifact) {
 
   lines.push("");
 
-  if (summary.lanes) {
+  const lanes = summary.lanes;
+
+  if (lanes) {
+    const categories: readonly ("check" | "test" | "validate")[] = [
+      "check",
+      "test",
+      "validate",
+    ];
+
     lines.push(
       "### Lane coverage",
       "",
@@ -266,8 +306,8 @@ function renderEvaluate(lines, artifact) {
       "| --- | ---: | ---: | ---: | ---: |"
     );
 
-    for (const category of ["check", "test", "validate"]) {
-      const entry = summary.lanes[category];
+    for (const category of categories) {
+      const entry = lanes[category];
 
       if (!entry) {
         continue;
@@ -282,12 +322,12 @@ function renderEvaluate(lines, artifact) {
   }
 }
 
-function renderConfirm(lines, artifact) {
+function renderConfirm(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     return;
   }
 
-  const summary = artifact.summary ?? {};
+  const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
     "## 确认 Confirmation",
@@ -326,7 +366,7 @@ function renderConfirm(lines, artifact) {
   lines.push("");
 }
 
-function renderAccept(lines, artifact) {
+function renderAccept(lines: string[], artifact: StageArtifact | undefined) {
   if (!artifact) {
     lines.push("## 验收 Acceptance", "", "Acceptance was not run.", "");
 
@@ -355,16 +395,16 @@ function renderAccept(lines, artifact) {
   lines.push("");
 }
 
-function renderEvidenceChain(lines, artifacts) {
+function renderEvidenceChain(lines: string[], artifacts: ArtifactMap) {
   const { confirm } = artifacts;
 
   if (!confirm) {
     return;
   }
 
-  const chain = confirm.chain ?? confirm.evidence;
+  const chain = readEvidenceChain(confirm.chain ?? confirm.evidence);
 
-  if (!chain?.steps) {
+  if (!chain) {
     return;
   }
 
@@ -386,8 +426,55 @@ function renderEvidenceChain(lines, artifacts) {
   lines.push("");
 }
 
-function keyMetrics(stage, artifact) {
-  const summary = artifact.summary ?? {};
+/** 从 confirm 产物里收窄链记录（历史证据的 `chain` 是开放 JSON）。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- confirm evidence is open JSON by design
+function readEvidenceChain(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  const rawSteps: unknown = Reflect.get(value, "steps");
+
+  if (!Array.isArray(rawSteps)) {
+    return null;
+  }
+
+  const steps: EvidenceChainStep[] = [];
+
+  for (const rawStep of rawSteps) {
+    if (typeof rawStep !== "object" || rawStep === null) {
+      continue;
+    }
+
+    const stage: unknown = Reflect.get(rawStep, "stage");
+    const payloadHash: unknown = Reflect.get(rawStep, "payloadHash");
+    const chainHash: unknown = Reflect.get(rawStep, "chainHash");
+
+    if (
+      typeof stage === "string" &&
+      typeof payloadHash === "string" &&
+      typeof chainHash === "string"
+    ) {
+      steps.push({ stage, payloadHash, chainHash });
+    }
+  }
+
+  const rawGenesis: unknown = Reflect.get(value, "genesis");
+  const chain: ReadableEvidenceChain = {
+    genesis: typeof rawGenesis === "string" ? rawGenesis : null,
+    steps,
+  };
+
+  return chain;
+}
+
+interface ReadableEvidenceChain {
+  genesis: string | null;
+  steps: EvidenceChainStep[];
+}
+
+function keyMetrics(stage: StageName, artifact: StageArtifact) {
+  const summary: ArtifactSummary = artifact.summary ?? {};
 
   switch (stage) {
     case "detect": {
@@ -420,7 +507,11 @@ function keyMetrics(stage, artifact) {
   }
 }
 
-function renderLanes(lines, title, lanes) {
+function renderLanes(
+  lines: string[],
+  title: string,
+  lanes: readonly ArtifactCheck[] | undefined
+) {
   if (!Array.isArray(lanes) || lanes.length === 0) {
     return;
   }
@@ -443,11 +534,11 @@ function renderLanes(lines, title, lanes) {
   lines.push("");
 }
 
-function label(stage) {
+function label(stage: StageName) {
   return `${STAGE_META[stage]?.label ?? stage} ${stage}`;
 }
 
-function status(value) {
+function status(value: string | null | undefined) {
   const normalized = String(value ?? "unknown").toUpperCase();
 
   if (normalized === "PASS") {
@@ -473,28 +564,31 @@ function status(value) {
   return normalized;
 }
 
-function short(hash) {
+function short(hash: string | null | undefined) {
   return typeof hash === "string" && hash.length > 16
     ? `${hash.slice(0, 16)}…`
     : (hash ?? "-");
 }
 
-function cell(value) {
+function cell(value: JsonSerializable | undefined) {
   return String(value ?? "-")
     .replaceAll("|", "\\|")
     .replaceAll(/\r?\n/g, " ");
 }
 
-function truncateJson(value) {
+function truncateJson(value: JsonSerializable | undefined) {
   if (value === undefined) {
     return "-";
   }
 
-  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const text =
+    typeof value === "string"
+      ? value
+      : (JSON.stringify(value) ?? String(value));
 
   return text.length <= 500 ? text : `${text.slice(0, 500)}…`;
 }
 
-function pad(text, width) {
+function pad(text: string, width: number) {
   return text.length >= width ? text : text + " ".repeat(width - text.length);
 }

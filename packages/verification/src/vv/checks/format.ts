@@ -1,12 +1,13 @@
 import { runNodeBin } from "../harness/commands.js";
 import { truncate } from "../harness/stable.js";
+import type { CheckContext, CheckLane } from "./shared.js";
 
 /** 格式检查：oxfmt --check，覆盖源码、测试、文档与配置。 */
 export const formatLane = {
   id: "check/format",
   label: "格式检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.format;
 
     const result = runNodeBin(ctx, "oxfmt", ["--check", ...config.roots], {
@@ -40,9 +41,9 @@ export const formatLane = {
           ],
     };
   },
-};
+} satisfies CheckLane;
 
-function parseFileCount(output) {
+function parseFileCount(output: string) {
   const match = /on (\d+) files/.exec(output);
 
   return match ? Number(match[1]) : null;

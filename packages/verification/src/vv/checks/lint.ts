@@ -1,13 +1,35 @@
 import { runNodeBin } from "../harness/commands.js";
 import { rel } from "../harness/files.js";
 import { truncate } from "../harness/stable.js";
+import type { CheckContext, CheckLane } from "./shared.js";
+
+interface LintLabel {
+  span?: {
+    line?: number;
+  };
+}
+
+interface LintDiagnostic {
+  severity?: string;
+  code?: string;
+  filename?: string;
+  message?: string;
+  help?: string;
+  labels?: LintLabel[];
+}
+
+interface LintReport {
+  number_of_files?: number;
+  number_of_rules?: number;
+  diagnostics?: LintDiagnostic[];
+}
 
 /** Lint 检查：oxlint JSON reporter，统计 error / warning 并保留规则与位置。 */
 export const lintLane = {
   id: "check/lint",
   label: "Lint 检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.lint;
 
     const result = runNodeBin(ctx, "oxlint", ["-f", "json", ...config.roots], {
@@ -71,12 +93,20 @@ export const lintLane = {
       })),
     };
   },
-};
+} satisfies CheckLane;
 
-function parseReport(stdout) {
+function parseReport(stdout: string) {
+  let parsed: unknown;
+
   try {
-    return JSON.parse(stdout);
+    parsed = JSON.parse(stdout);
   } catch {
     return null;
   }
+
+  return isLintReport(parsed) ? parsed : null;
+}
+
+function isLintReport(value: unknown): value is LintReport {
+  return typeof value === "object" && value !== null;
 }

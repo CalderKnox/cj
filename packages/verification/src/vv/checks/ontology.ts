@@ -4,6 +4,12 @@ import os from "node:os";
 import path from "node:path";
 
 import { truncate } from "../harness/stable.js";
+import type {
+  CheckContext,
+  CheckLane,
+  CheckResult,
+  Finding,
+} from "./shared.js";
 
 const INSTALL_HINT =
   "install open-ontologies v2.1.0 from https://github.com/fabio-rovai/open-ontologies/releases";
@@ -17,6 +23,34 @@ const MIN_INVARIANTS = 12;
 const SOURCE_FILES_QUERY =
   "PREFIX cj: <https://github.com/CalderKnox/cj/ontology#> SELECT DISTINCT ?file WHERE { ?entity cj:sourceFile ?file } ORDER BY ?file";
 
+interface BatchResultValue {
+  version?: string | null;
+  triples_loaded?: number;
+  triples?: number | null;
+  ok?: boolean;
+  issue_count?: number | null;
+  issues?: { message?: string }[];
+  conforms?: boolean;
+  focus_nodes?: number | null;
+  violation_count?: number | null;
+  violations?: { message?: string }[];
+  result?: boolean;
+  results?: SourceFileRow[];
+}
+
+interface BatchEntry {
+  result?: BatchResultValue;
+}
+
+interface Invariant {
+  id: string;
+  query: string;
+}
+
+interface SourceFileRow {
+  file: string;
+}
+
 /**
  * 本体一致性检查：把 schema / facts / shapes 合成一张图，运行
  * validate、lint、SHACL 与 `cj-invariants.sparql` 的全部 ASK 不变量。
@@ -27,7 +61,7 @@ export const ontologyLane = {
   id: "check/ontology",
   label: "本体一致性检查",
   category: "check",
-  run(ctx) {
+  run(ctx: CheckContext) {
     const config = ctx.config.check.ontology;
     const binary =
       config.binary || process.env.OPEN_ONTOLOGIES_BIN || "open-ontologies";
@@ -102,7 +136,7 @@ export const ontologyLane = {
       }
 
       const parsed = parseBatch(result.stdout);
-      const findings = [];
+      const findings: Finding[] = [];
       const expected = commands.length;
 
       if (invariants.length < MIN_INVARIANTS) {
@@ -220,37 +254,49 @@ export const ontologyLane = {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   },
-};
+} satisfies CheckLane;
 
-function checkSourceFiles(cwd, rows) {
+function isSourceFileRow(value: unknown): value is SourceFileRow {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "file" in value &&
+    typeof value.file === "string"
+  );
+}
+
+function checkSourceFiles(cwd: string, rows: SourceFileRow[] | undefined) {
   if (!(Array.isArray(rows) && rows.length > 0)) {
-    return [
-      {
-        severity: "error",
-        code: "ontology-source-query-failed",
-        message: "expected source files from the ontology graph",
-      },
-    ];
+    const failed: Finding = {
+      severity: "error",
+      code: "ontology-source-query-failed",
+      message: "expected source files from the ontology graph",
+    };
+
+    return [failed];
   }
 
   const root = fs.realpathSync(cwd);
-  return rows.flatMap(({ file }) => {
+  return rows.flatMap((row) => {
+    const file = isSourceFileRow(row) ? row.file : String(row);
     // The CLI returns plain RDF string literals in quoted N-Triples form.
     const relative = /^"([^"\\]+)"$/.exec(file)?.[1];
+
     if (relative && isRepositoryFile(root, relative)) {
       return [];
     }
-    return [
-      {
-        severity: "error",
-        code: "ontology-source-file-invalid",
-        message: `source evidence must name a repository file: ${file}`,
-      },
-    ];
+
+    const invalid: Finding = {
+      severity: "error",
+      code: "ontology-source-file-invalid",
+      message: `source evidence must name a repository file: ${file}`,
+    };
+
+    return [invalid];
   });
 }
 
-function isRepositoryFile(root, relative) {
+function isRepositoryFile(root: string, relative: string) {
   if (path.isAbsolute(relative) || relative.split("/").includes("..")) {
     return false;
   }
@@ -263,7 +309,7 @@ function isRepositoryFile(root, relative) {
   }
 }
 
-function listTtl(dir) {
+function listTtl(dir: string) {
   if (!fs.existsSync(dir)) {
     return [];
   }
@@ -275,20 +321,20 @@ function listTtl(dir) {
     .map((entry) => path.join(dir, entry));
 }
 
-function parseInvariants(source) {
+function parseInvariants(source: string) {
   const lines = source.split("\n");
   const prefix = lines
     .filter((line) => line.startsWith("PREFIX "))
     .map((line) => line.trim());
-  const invariants = [];
-  let pendingId = null;
+  const invariants: Invariant[] = [];
+  let pendingId: string | null = null;
 
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     const idMatch = line.match(/#\s*(INV-\d+)/);
 
     if (idMatch) {
-      pendingId = idMatch[1];
+      pendingId = idMatch[1] ?? null;
     }
 
     if (!line.startsWith("ASK")) {
@@ -299,8 +345,13 @@ function parseInvariants(source) {
 
     index++;
 
-    while (index < lines.length && lines[index][0] !== "}") {
-      body.push(lines[index]);
+    while (index < lines.length && (lines[index] ?? "")[0] !== "}") {
+      const next = lines[index];
+
+      if (next !== undefined) {
+        body.push(next);
+      }
+
       index++;
     }
 
@@ -317,28 +368,37 @@ function parseInvariants(source) {
   return invariants;
 }
 
-function parseBatch(stdout) {
-  const results = [];
+function isBatchEntry(value: unknown): value is BatchEntry {
+  return typeof value === "object" && value !== null;
+}
+
+function parseBatch(stdout: string) {
+  const results: BatchEntry[] = [];
 
   for (const line of (stdout ?? "").split("\n")) {
     if (!line.trim()) {
       continue;
     }
 
+    let parsed: unknown;
+
     try {
-      results.push(JSON.parse(line));
+      parsed = JSON.parse(line);
     } catch {
       // 非 JSON 行（警告）不参与判定；工具错误由长度检查与退出码暴露。
+      continue;
     }
+
+    results.push(isBatchEntry(parsed) ? parsed : {});
   }
 
   return results;
 }
 
-function toolFailure(error, binary) {
+function toolFailure(error: NodeJS.ErrnoException, binary: string) {
   const missing = error.code === "ENOENT";
 
-  return {
+  const failed: CheckResult = {
     status: "fail",
     summary: { errors: 1 },
     findings: [
@@ -351,4 +411,6 @@ function toolFailure(error, binary) {
       },
     ],
   };
+
+  return failed;
 }

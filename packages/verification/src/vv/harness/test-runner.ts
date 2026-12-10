@@ -4,22 +4,76 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
+
 import { truncate } from "./stable.js";
+
+type JsonRecord = Record<string, JsonSerializable | undefined>;
+
+/** `runVitest` 的可选参数。 */
+export interface RunVitestOptions {
+  readonly cwd?: string;
+  readonly timeoutMs?: number;
+  readonly minTests?: number;
+  readonly extraArgs?: readonly string[];
+}
+
+/** 测试套件 summary；各 runner 只需提供自己知道的字段。 */
+export interface TestRunnerSummary {
+  total?: number;
+  passed?: number;
+  failed?: number;
+  pending?: number;
+  todo?: number;
+  files?: number;
+  minTests?: number;
+  success?: boolean;
+  [key: string]: JsonSerializable | undefined;
+}
+
+/** 单文件测试结果。 */
+export interface TestFileResult {
+  name: string;
+  status: string;
+  tests: number;
+  failed: number;
+  skipped?: number;
+}
+
+/** 单条失败测试记录。 */
+export interface TestFileFailure {
+  file: string | null;
+  title: string | null;
+  message: string;
+}
+
+/** runner 的统一结果；`runVitest` 与注入的 fake runner 共享该契约。 */
+export interface TestRunnerResult {
+  status: string;
+  summary: TestRunnerSummary;
+  failedTests?: readonly TestFileFailure[];
+  fileResults?: readonly TestFileResult[];
+  command?: readonly string[] | null;
+  exitCode?: number | null;
+  timedOut?: boolean;
+  durationMs?: number;
+  stdout?: string;
+  stderr?: string;
+  error?: { code: string; message: string } | null;
+}
+
+/** 测试套件执行器；可注入以避免 V&V 自测递归启动 vitest。 */
+export type TestRunner = (
+  options?: RunVitestOptions
+) => Promise<TestRunnerResult>;
 
 /**
  * 执行测试套件（默认 vitest），并把 JSON reporter 的结果规范成阶段产物。
  *
  * 通过依赖注入可替换：V&V 自身的测试会传入 fake runner，避免在 vitest
  * 内部递归启动 vitest。
- *
- * @param {{
- *   cwd?: string,
- *   timeoutMs?: number,
- *   minTests?: number,
- *   extraArgs?: string[],
- * }} [options]
  */
-export function runVitest(options = {}) {
+export function runVitest(options: RunVitestOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const timeoutMs = options.timeoutMs ?? 300_000;
   const minTests = options.minTests ?? 1;
@@ -37,7 +91,7 @@ export function runVitest(options = {}) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cj-vv-test-"));
   const reportPath = path.join(tempDir, "vitest.json");
 
-  const command = [
+  const command: [string, ...string[]] = [
     process.execPath,
     vitestEntry,
     "run",
@@ -60,14 +114,14 @@ export function runVitest(options = {}) {
     const durationMs = roundMs(performance.now() - started);
 
     const timedOut =
-      child.error?.code === "ETIMEDOUT" || child.signal === "SIGTERM";
+      spawnErrorCode(child.error) === "ETIMEDOUT" || child.signal === "SIGTERM";
 
     const stdout = tail(child.stdout ?? "");
     const stderr = tail(child.stderr ?? "");
     const report = readReport(reportPath);
 
     if (!report) {
-      return {
+      const missing: TestRunnerResult = {
         status: "fail",
         summary: {
           total: 0,
@@ -93,6 +147,8 @@ export function runVitest(options = {}) {
             : "Vitest did not produce a JSON report",
         },
       };
+
+      return missing;
     }
 
     const total = numberOr(report.numTotalTests, 0);
@@ -109,7 +165,10 @@ export function runVitest(options = {}) {
       ? report.testResults.length
       : 0;
 
-    const fileResults = normalizeFileResults(report.testResults ?? [], cwd);
+    const fileResults = normalizeFileResults(
+      Array.isArray(report.testResults) ? report.testResults : [],
+      cwd
+    );
     const reportSuccess = report.success === true;
     const enoughTests = executed >= minTests;
     const skipped = pending + todo;
@@ -122,7 +181,7 @@ export function runVitest(options = {}) {
       skipped === 0 &&
       enoughTests;
 
-    return {
+    const result: TestRunnerResult = {
       status: ok ? "pass" : "fail",
       summary: {
         total,
@@ -160,13 +219,26 @@ export function runVitest(options = {}) {
                   : `Expected at least ${minTests} executed tests, found ${executed}`,
           },
     };
+
+    return result;
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }
 
-function failure(code, { message, minTests, command }) {
-  return {
+function failure(
+  code: string,
+  {
+    message,
+    minTests,
+    command,
+  }: {
+    message: string;
+    minTests: number;
+    command: readonly string[] | null;
+  }
+) {
+  const result: TestRunnerResult = {
     status: "fail",
     summary: {
       total: 0,
@@ -188,33 +260,64 @@ function failure(code, { message, minTests, command }) {
     stderr: "",
     error: { code, message },
   };
+
+  return result;
 }
 
-function readReport(file) {
+function readReport(file: string) {
   if (!fs.existsSync(file)) {
     return null;
   }
 
   try {
-    return JSON.parse(fs.readFileSync(file, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+    const report: JsonRecord | null = isRecord(parsed) ? parsed : null;
+
+    return report;
   } catch {
     return null;
   }
 }
 
-function collectFailedTests(report) {
-  const failures = [];
+function collectFailedTests(report: JsonRecord) {
+  const failures: TestFileFailure[] = [];
 
-  for (const file of report.testResults ?? []) {
-    for (const assertion of file.assertionResults ?? []) {
+  const files: readonly JsonSerializable[] = Array.isArray(report.testResults)
+    ? report.testResults
+    : [];
+
+  for (const fileValue of files) {
+    const file = recordOf(fileValue);
+    const assertions: readonly JsonSerializable[] = Array.isArray(
+      file.assertionResults
+    )
+      ? file.assertionResults
+      : [];
+
+    for (const assertionValue of assertions) {
+      const assertion = recordOf(assertionValue);
+
       if (assertion.status !== "failed") {
         continue;
       }
 
+      const messages: readonly JsonSerializable[] = Array.isArray(
+        assertion.failureMessages
+      )
+        ? assertion.failureMessages
+        : [];
+
       failures.push({
-        file: file.name ?? file.testFilePath ?? null,
-        title: assertion.fullName ?? assertion.title ?? null,
-        message: truncate((assertion.failureMessages ?? []).join("\n"), 2000),
+        file: stringOrNull(file.name) ?? stringOrNull(file.testFilePath),
+        title:
+          stringOrNull(assertion.fullName) ?? stringOrNull(assertion.title),
+        message: truncate(
+          messages
+            .map((entry) => (typeof entry === "string" ? entry : String(entry)))
+            .join("\n"),
+          2000
+        ),
       });
     }
   }
@@ -222,24 +325,30 @@ function collectFailedTests(report) {
   return failures;
 }
 
-function normalizeFileResults(files, cwd) {
-  return files.map((file) => {
-    const rawName = file.name ?? file.testFilePath ?? "";
+function normalizeFileResults(files: readonly JsonSerializable[], cwd: string) {
+  const results: TestFileResult[] = files.map((fileValue) => {
+    const file = recordOf(fileValue);
+    const rawName =
+      stringOrNull(file.name) ?? stringOrNull(file.testFilePath) ?? "";
 
     const name = path.isAbsolute(rawName)
       ? path.relative(cwd, rawName)
       : rawName;
 
-    const assertions = file.assertionResults ?? [];
-    const executedAssertions = assertions.filter(
-      (assertion) =>
-        assertion.status !== "skipped" &&
-        assertion.status !== "pending" &&
-        assertion.status !== "todo"
-    );
+    const assertions: readonly JsonSerializable[] = Array.isArray(
+      file.assertionResults
+    )
+      ? file.assertionResults
+      : [];
+
+    const executedAssertions = assertions.filter((assertionValue) => {
+      const status = assertionStatus(assertionValue);
+
+      return status !== "skipped" && status !== "pending" && status !== "todo";
+    });
 
     const failed = executedAssertions.filter(
-      (assertion) => assertion.status === "failed"
+      (assertionValue) => assertionStatus(assertionValue) === "failed"
     ).length;
 
     return {
@@ -250,16 +359,49 @@ function normalizeFileResults(files, cwd) {
       failed,
     };
   });
+
+  return results;
 }
 
-function numberOr(value, fallback) {
+function assertionStatus(value: JsonSerializable) {
+  const assertion = recordOf(value);
+
+  return typeof assertion.status === "string" ? assertion.status : null;
+}
+
+function numberOr(value: JsonSerializable | undefined, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-function tail(text, limit = 4000) {
+function stringOrNull(value: JsonSerializable | undefined) {
+  return typeof value === "string" ? value : null;
+}
+
+function recordOf(value: JsonSerializable) {
+  const record: JsonRecord = isJsonObject(value) ? value : {};
+
+  return record;
+}
+
+function isJsonObject(value: JsonSerializable): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON.parse output is unparsed JSON by definition
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function spawnErrorCode(error: Error | undefined) {
+  return error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : null;
+}
+
+function tail(text: string, limit = 4000) {
   return text.length <= limit ? text : text.slice(-limit);
 }
 
-function roundMs(value) {
+function roundMs(value: number) {
   return Math.round(value * 1000) / 1000;
 }

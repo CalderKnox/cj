@@ -4,19 +4,20 @@ import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { listSourceFiles, rel } from "../harness/files.js";
-import { parseCode } from "../harness/static-analysis.js";
+import { astChildNodes, isAstNode, parseSource } from "./shared.js";
+import type { AstValue, CheckContext, CheckLane, Finding } from "./shared.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /** 复杂度检查：圈复杂度（分支数）与认知复杂度（嵌套加权）。 */
 export const complexityLane = {
   id: "check/complexity",
   label: "复杂度检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.complexity;
     const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
-    const findings = [];
+    const findings: Finding[] = [];
     let functions = 0;
     let maxCyclomatic = 0;
     let maxCognitive = 0;
@@ -24,7 +25,7 @@ export const complexityLane = {
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
 
-      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
+      const parsed = parseSource(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
         filename: file,
       });
@@ -74,9 +75,9 @@ export const complexityLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-function measure(node) {
+function measure(node: t.Function) {
   let cyclomatic = 1;
   let cognitive = 0;
   const start = node.body;
@@ -95,20 +96,22 @@ function measure(node) {
 
   return { cyclomatic, cognitive };
 
-  function visit(current, depth) {
+  function visit(current: AstValue, depth: number): void {
     if (!current || typeof current !== "object") {
       return;
     }
 
     if (Array.isArray(current)) {
-      for (const entry of current) {
+      const list: readonly AstValue[] = current;
+
+      for (const entry of list) {
         visit(entry, depth);
       }
 
       return;
     }
 
-    if (!current.type) {
+    if (!isAstNode(current)) {
       return;
     }
 
@@ -162,18 +165,24 @@ function measure(node) {
 
     const nextDepth = nest ? depth + 1 : depth;
 
-    for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const value = current[key];
-
-      if (Array.isArray(value)) {
-        visit(value, nextDepth);
-      } else if (value) {
-        visit(value, nextDepth);
-      }
+    for (const child of astChildNodes(current)) {
+      visit(child, nextDepth);
     }
   }
 }
 
-function functionName(node) {
-  return node.id?.name ?? node.key?.name ?? "<anonymous>";
+function functionName(node: t.Node) {
+  if (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) {
+    return node.id?.name ?? "<anonymous>";
+  }
+
+  if (
+    t.isObjectMethod(node) ||
+    t.isClassMethod(node) ||
+    t.isClassPrivateMethod(node)
+  ) {
+    return t.isIdentifier(node.key) ? node.key.name : "<anonymous>";
+  }
+
+  return "<anonymous>";
 }

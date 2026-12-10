@@ -1,5 +1,7 @@
 import { performance } from "node:perf_hooks";
 
+import { outputLintConfigHash } from "@cj/restore/output-lint.js";
+
 import {
   OUTPUT_LINT_ARGS,
   RESIDUE_RULES,
@@ -7,7 +9,6 @@ import {
   classifyDiagnostics,
   createLintWorkspace,
   isValidLintReport,
-  lintConfigHash,
   normalizeResidueLimit,
   resolveLintVersion,
   roundMs,
@@ -16,6 +17,7 @@ import {
   writeTransformOutputs,
 } from "../harness/output-lint.js";
 import { truncate } from "../harness/stable.js";
+import type { CheckContext, CheckLane } from "./shared.js";
 
 /**
  * 输出 lint 检查：对每个 case 的去混淆产物执行 oxlint。
@@ -39,12 +41,12 @@ export const outputLintLane = {
   id: "check/output-lint",
   label: "输出 lint 检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const started = performance.now();
-    const timeoutMs = ctx.config?.check?.lint?.timeoutMs ?? 60_000;
+    const timeoutMs = ctx.config.check.lint.timeoutMs ?? 60_000;
 
     const residueLimit = normalizeResidueLimit(
-      ctx.config?.check?.outputLint?.residueLimit
+      ctx.config.check.outputLint?.residueLimit
     );
 
     const version = resolveLintVersion(ctx, timeoutMs);
@@ -54,7 +56,12 @@ export const outputLintLane = {
       version,
       profile: OUTPUT_LINT_ARGS.join(" "),
       profileArgs: [...OUTPUT_LINT_ARGS],
-      configHash: lintConfigHash(version, residueLimit),
+      // 与 harness 的 lintConfigHash 等价：绑定 version / profile / residueLimit。
+      configHash: outputLintConfigHash({
+        version,
+        profileArgs: OUTPUT_LINT_ARGS,
+        residueLimit,
+      }),
       mode: "differential",
       allowedRules: [...RESIDUE_RULES],
       residueLimit,
@@ -192,4 +199,4 @@ export const outputLintLane = {
       workspace.dispose();
     }
   },
-};
+} satisfies CheckLane;

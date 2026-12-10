@@ -2,6 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readJson } from "../harness/files.js";
+import type { CheckContext, CheckLane, Finding } from "./shared.js";
+
+interface ApiEntry {
+  type: string;
+  arity: number | null;
+}
+
+type ApiSurface = Record<string, ApiEntry>;
+
+type ApiSurfaces = Record<string, ApiSurface>;
+
+interface ApiBaseline {
+  surfaces?: ApiSurfaces;
+}
 
 /**
  * API 兼容性检查：把 `packages/cj/src/index.ts`（库）与 `packages/cj/src/cli.ts`（CLI）的导出、
@@ -11,7 +25,7 @@ export const apiCompatLane = {
   id: "check/api-compat",
   label: "API 兼容性检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const baselinePath = path.resolve(ctx.cwd, ctx.config.check.apiBaseline);
     const current = await captureApi();
 
@@ -30,7 +44,8 @@ export const apiCompatLane = {
       };
     }
 
-    const baseline = readJson(baselinePath);
+    const rawBaseline: unknown = readJson(baselinePath);
+    const baseline = isApiBaseline(rawBaseline) ? rawBaseline : {};
     const findings = compareSurfaces(baseline.surfaces ?? {}, current.surfaces);
 
     const errors = findings.filter(
@@ -54,9 +69,13 @@ export const apiCompatLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-/** 生成当前 API 快照；供基线生成与兼容性检查共用。 */
+/**
+ * 生成当前 API 快照；供基线生成与兼容性检查共用。
+ *
+ * @returns 带 schema 版本、抓取时间与 library / cli surface 的快照。
+ */
 export async function captureApi() {
   const library = await import("cj");
   const cli = await import("cj/cli.js");
@@ -71,11 +90,11 @@ export async function captureApi() {
   };
 }
 
-function describeModule(module) {
-  const surface = {};
+function describeModule<Module extends object>(module: Module) {
+  const surface: ApiSurface = {};
 
   for (const name of Object.keys(module).sort()) {
-    const value = module[name];
+    const value: unknown = Reflect.get(module, name);
     surface[name] = {
       type: typeof value,
       arity: typeof value === "function" ? value.length : null,
@@ -85,8 +104,12 @@ function describeModule(module) {
   return surface;
 }
 
-function compareSurfaces(baseline, current) {
-  const findings = [];
+function isApiBaseline(value: unknown): value is ApiBaseline {
+  return typeof value === "object" && value !== null;
+}
+
+function compareSurfaces(baseline: ApiSurfaces, current: ApiSurfaces) {
+  const findings: Finding[] = [];
 
   for (const [surfaceName, baselineSurface] of Object.entries(baseline)) {
     const currentSurface = current[surfaceName];

@@ -3,8 +3,23 @@ import { createRequire } from "node:module";
 import { DEFAULT_CONFIG, mergeConfig, validateConfig } from "../config.js";
 import { runNodeBin } from "../harness/commands.js";
 import { execute } from "../harness/execute.js";
+import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 const require = createRequire(import.meta.url);
+
+interface CheckPassed {
+  name: string;
+  status: "pass";
+}
+
+/** 一条失败的 check 评估。 */
+export interface CheckFailed {
+  name: string;
+  status: "fail";
+  detail: string;
+}
+
+type CheckRecord = CheckPassed | CheckFailed;
 
 /**
  * 类型检查。
@@ -17,7 +32,7 @@ export const typesLane = {
   id: "check/types",
   label: "类型检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const typecheck = runNodeBin(
       ctx,
       "typescript",
@@ -29,14 +44,16 @@ export const typesLane = {
 
     const checks = [
       check("library.exports", () => {
-        for (const name of [
-          "buildPlugins",
-          "deobfuscate",
-          "deobfuscateAsync",
-          "mergeDeclarationAndAssignment",
-        ]) {
+        const exported = {
+          buildPlugins: library.buildPlugins,
+          deobfuscate: library.deobfuscate,
+          deobfuscateAsync: library.deobfuscateAsync,
+          mergeDeclarationAndAssignment: library.mergeDeclarationAndAssignment,
+        };
+
+        for (const [name, value] of Object.entries(exported)) {
           assert(
-            typeof library[name] === "function",
+            typeof value === "function",
             `cj export ${name} must be a function`
           );
         }
@@ -52,7 +69,7 @@ export const typesLane = {
         try {
           library.deobfuscate("var a = 1;", { sandbox: true });
         } catch (error) {
-          message = error?.message ?? "";
+          message = thrownMessage(error);
         }
 
         assert(
@@ -69,14 +86,21 @@ export const typesLane = {
       }),
       check("cli.parseArgs.shape", () => {
         const parsed = cli.parseArgs(["input.js"]);
+
+        if ("help" in parsed) {
+          throw new Error("parseArgs must return input");
+        }
+
         assert(parsed.input === "input.js", "parseArgs must return input");
         assert(parsed.mode === "clean", "parseArgs must resolve the mode");
         assert(
           typeof parsed.parser === "object" && parsed.parser !== null,
           "parseArgs must return the normalized model"
         );
+
+        const helpResult = cli.parseArgs(["--help"]);
         assert(
-          cli.parseArgs(["--help"]).help === true,
+          "help" in helpResult && helpResult.help === true,
           "parseArgs help contract"
         );
       }),
@@ -87,6 +111,11 @@ export const typesLane = {
       check("vv.execute.contract", () => {
         const result = execute("(function () { return 1; })();");
         assert(result.ok === true, "execute.ok must be boolean true");
+
+        if (!("value" in result)) {
+          throw new Error("execute.value must be a string");
+        }
+
         assert(
           typeof result.value === "string",
           "execute.value must be a string"
@@ -108,14 +137,14 @@ export const typesLane = {
       }),
     ];
 
-    const results = [];
+    const results: CheckRecord[] = [];
 
     for (const entry of checks) {
       results.push(await entry);
     }
 
     const failed = results.filter((entry) => entry.status === "fail").length;
-    const findings = results
+    const findings: Finding[] = results
       .filter((entry) => entry.status === "fail")
       .map((entry) => ({
         severity: "error",
@@ -149,27 +178,47 @@ export const typesLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-function check(name, fn) {
+function check(name: string, fn: () => void | Promise<void>) {
   return (async () => {
     try {
       await fn();
 
-      return { name, status: "pass" };
+      const passed: CheckRecord = { name, status: "pass" };
+
+      return passed;
     } catch (error) {
-      return { name, status: "fail", detail: error?.message ?? String(error) };
+      const failed: CheckRecord = {
+        name,
+        status: "fail",
+        detail: thrownMessage(error),
+      };
+
+      return failed;
     }
   })();
 }
 
-function assert(condition, message) {
+function thrownMessage(cause: unknown) {
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    const { message } = cause;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return cause === null || cause === undefined ? "" : String(cause);
+}
+
+function assert(condition: boolean, message: string) {
   if (!condition) {
     throw new Error(message);
   }
 }
 
-function assertThrows(fn) {
+function assertThrows(fn: () => void) {
   try {
     fn();
   } catch {

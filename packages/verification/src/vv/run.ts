@@ -1,18 +1,94 @@
 import { performance } from "node:perf_hooks";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
+
+import type { VvConfig } from "./config.js";
+import type { CorpusCase } from "./corpus/index.js";
+import type {
+  ArtifactMap,
+  EvidenceManifest,
+  EvidenceWriter,
+  ManifestCase,
+  StageArtifact,
+} from "./evidence.js";
 import { collectEnvironment } from "./harness/environment.js";
+import type { VvEnvironment } from "./harness/environment.js";
 import { sha256, stableStringify } from "./harness/stable.js";
 import { createAnalyzer } from "./harness/static-analysis.js";
+import type { TestRunner } from "./harness/test-runner.js";
 import { createTransformCache } from "./harness/transform.js";
 import { STAGE_META, STAGE_ORDER } from "./stage-order.js";
+import type { StageName } from "./stage-order.js";
 import { runAccept } from "./stages/accept.js";
 import { runConfirm } from "./stages/confirm.js";
 import { runDetect } from "./stages/detect.js";
 import { runEvaluate } from "./stages/evaluate.js";
+import type { StageContext } from "./stages/helpers.js";
 import { runTest } from "./stages/test.js";
 import { runVerify } from "./stages/verify.js";
 
-const STAGE_FNS = {
+/** 去混淆入口；V&V 只依赖这一个异步变换函数。 */
+export type DeobfuscateAsync = (
+  code: string,
+  options?: DeobfuscateOptions
+) => Promise<string>;
+
+/** 一次运行的可选控制项。 */
+export interface VvRunOptions {
+  updateBaseline?: boolean;
+  approver?: string | null;
+  note?: string | null;
+  now?: () => Date;
+}
+
+/** `createContext` 的输入。 */
+export interface CreateContextOptions {
+  cases: readonly CorpusCase[];
+  config: VvConfig;
+  configHash: string;
+  corpusHash: string;
+  cwd: string;
+  deobfuscateAsync: DeobfuscateAsync;
+  testRunner?: TestRunner | null;
+  environment?: VvEnvironment | null;
+  manifest?: EvidenceManifest | null;
+  artifacts?: ArtifactMap | null;
+  writer?: EvidenceWriter | null;
+  options?: VvRunOptions;
+}
+
+/**
+ * 六个阶段共享的运行上下文。
+ *
+ * 在阶段公共上下文之上，补充证据写入、去混淆入口与测试执行器。
+ */
+export interface VvContext extends StageContext {
+  cases: readonly CorpusCase[];
+  artifacts: ArtifactMap;
+  manifest: EvidenceManifest | null;
+  environment: VvEnvironment;
+  deobfuscateAsync: DeobfuscateAsync;
+  writer: EvidenceWriter | null;
+  testRunner: TestRunner | undefined;
+}
+
+/** `buildManifest` 的输入。 */
+export interface BuildManifestOptions {
+  command: string;
+  stages: readonly StageName[];
+  cases: readonly CorpusCase[];
+  config: VvConfig;
+  configHash: string;
+  corpusHash: string;
+  cwd: string;
+  environment: VvEnvironment;
+  now?: () => Date;
+  options?: VvRunOptions;
+}
+
+type StageFunction = (ctx: StageContext) => Promise<object>;
+
+const STAGE_FNS: Record<StageName, StageFunction> = {
   detect: runDetect,
   test: runTest,
   verify: runVerify,
@@ -40,8 +116,8 @@ export function createContext({
   artifacts,
   writer,
   options = {},
-}) {
-  return {
+}: CreateContextOptions) {
+  const context: VvContext = {
     cases,
     config,
     configHash,
@@ -54,12 +130,14 @@ export function createContext({
     writer: writer ?? null,
     environment: environment ?? collectEnvironment({ cwd }),
     manifest: manifest ?? null,
-    testRunner,
+    testRunner: testRunner ?? undefined,
     updateBaseline: Boolean(options.updateBaseline),
     approver: options.approver ?? null,
     note: options.note ?? null,
     now: options.now ?? (() => new Date()),
   };
+
+  return context;
 }
 
 /**
@@ -68,7 +146,7 @@ export function createContext({
  * 即使阶段实现抛出异常，也会生成一个 fail 产物，保证后续阶段能看到
  * “这里失败了”，而不是整个运行崩溃。
  */
-export async function runStage(name, ctx) {
+export async function runStage(name: StageName, ctx: VvContext) {
   const stageFn = STAGE_FNS[name];
 
   if (!stageFn) {
@@ -77,27 +155,9 @@ export async function runStage(name, ctx) {
 
   const startedAt = ctx.now().toISOString();
   const started = performance.now();
-  let body;
+  const body = await runStageBody(stageFn, ctx);
 
-  try {
-    body = await stageFn(ctx);
-  } catch (error) {
-    body = {
-      status: "fail",
-      error: {
-        name: error?.name ?? "Error",
-        message: error?.message ?? String(error),
-        stack:
-          typeof error?.stack === "string"
-            ? error.stack.split("\n").slice(0, 8).join("\n")
-            : null,
-      },
-      checks: [],
-      summary: {},
-    };
-  }
-
-  let result = {
+  let result: StageArtifact = {
     ...body,
     stage: name,
     label: STAGE_META[name]?.label ?? name,
@@ -122,8 +182,11 @@ export async function runStage(name, ctx) {
 }
 
 /** 顺序执行阶段列表。默认完整顺序；跳过阶段会破坏证据链，由验收拒绝。 */
-export async function runStages(ctx, stages = STAGE_ORDER) {
-  const results = {};
+export async function runStages(
+  ctx: VvContext,
+  stages: readonly StageName[] = STAGE_ORDER
+) {
+  const results: Partial<Record<StageName, StageArtifact>> = {};
 
   for (const name of stages) {
     results[name] = await runStage(name, ctx);
@@ -144,10 +207,18 @@ export function buildManifest({
   environment,
   now = () => new Date(),
   options = {},
-}) {
+}: BuildManifestOptions) {
   const started = now();
 
-  return {
+  const manifestCases: ManifestCase[] = cases.map((testCase) => ({
+    id: testCase.id,
+    kind: testCase.kind ?? "semantic",
+    inputHash: sha256(testCase.code),
+    optionsHash: sha256(stableStringify(testCase.options ?? {})),
+    capabilities: testCase.capabilities ?? {},
+  }));
+
+  const manifest: EvidenceManifest = {
     schemaVersion: 1,
     runId: createRunId(started),
     command,
@@ -167,20 +238,57 @@ export function buildManifest({
       note: options.note ?? null,
     },
     environment,
-    cases: cases.map((testCase) => ({
-      id: testCase.id,
-      kind: testCase.kind ?? "semantic",
-      inputHash: sha256(testCase.code),
-      optionsHash: sha256(stableStringify(testCase.options ?? {})),
-      capabilities: testCase.capabilities ?? {},
-    })),
+    cases: manifestCases,
   };
+
+  return manifest;
 }
 
-function createRunId(date) {
+function createRunId(date: Date) {
   return date.toISOString().replaceAll(/[:.]/g, "-");
 }
 
-function roundMs(value) {
+async function runStageBody(stageFn: StageFunction, ctx: VvContext) {
+  try {
+    return await stageFn(ctx);
+  } catch (error) {
+    return {
+      status: "fail",
+      error: {
+        name: errorField(error, "name") ?? "Error",
+        message: errorField(error, "message") ?? String(error),
+        stack: errorStack(error),
+      },
+      checks: [],
+      summary: {},
+    };
+  }
+}
+
+function roundMs(value: number) {
   return Math.round(value * 1000) / 1000;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorField(error: unknown, field: "name" | "message") {
+  if (typeof error === "object" && error !== null && field in error) {
+    const value: unknown = Reflect.get(error, field);
+
+    return typeof value === "string" ? value : null;
+  }
+
+  return null;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorStack(error: unknown) {
+  if (typeof error === "object" && error !== null && "stack" in error) {
+    const stack: unknown = Reflect.get(error, "stack");
+
+    return typeof stack === "string"
+      ? stack.split("\n").slice(0, 8).join("\n")
+      : null;
+  }
+
+  return null;
 }

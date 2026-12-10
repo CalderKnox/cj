@@ -2,8 +2,50 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
+
 import { sha256, stableStringify } from "../harness/stable.js";
 import { BUILTIN_CASES } from "./builtin.js";
+
+/** 语料文件中的 JSON 值；与证据 / 阶段模型使用同一 JSON 形态。 */
+export type CorpusJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | CorpusJsonValue[]
+  | { [key: string]: CorpusJsonValue };
+
+/** case 声明的能力集合；`differential === false` 表示声明式跳过差分。 */
+export type CorpusCapabilities = Record<string, CorpusJsonValue | undefined>;
+
+/** case 声明的预期行为模型（validate / simulation 使用）。 */
+export type CorpusExpected = Record<string, CorpusJsonValue | undefined>;
+
+/** 规范化后的语料 case。 */
+export interface CorpusCase {
+  id: string;
+  kind: string;
+  code: string;
+  options: DeobfuscateOptions;
+  capabilities: CorpusCapabilities;
+  expected?: CorpusExpected;
+}
+
+/** `loadCorpus` 的选项。 */
+export interface LoadCorpusOptions {
+  file?: string | null;
+  cwd?: string;
+  includeTargetBundle?: boolean;
+  only?: readonly string[] | null;
+}
+
+/** 加载结果：cases 与绑定它们的 corpusHash。 */
+export interface LoadedCorpus {
+  cases: CorpusCase[];
+  source: string;
+  corpusHash: string;
+}
 
 /**
  * 加载并规范化语料。
@@ -14,27 +56,33 @@ import { BUILTIN_CASES } from "./builtin.js";
  *
  * 返回的 corpusHash 绑定 case id、源码 hash、options hash 与能力声明；
  * 后续所有阶段和证据链都以它为锚点，防止不同语料混跑。
- *
- * @param {{ file?: string | null, cwd?: string, includeTargetBundle?: boolean, only?: string[] | null }} [options]
  */
-export async function loadCorpus(options = {}) {
+export async function loadCorpus(options: LoadCorpusOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const only = options.only ?? null;
 
   let source = "builtin";
-  let rawCases;
+  let rawCases: readonly unknown[];
 
   if (options.file) {
     source = path.resolve(cwd, options.file);
-    rawCases = await loadCorpusFile(source, cwd);
+    const loaded = await loadCorpusFile(source, cwd);
+
+    if (loaded === null) {
+      throw new Error(
+        `Corpus file must export an array or { cases: [...] }: ${source}`
+      );
+    }
+
+    rawCases = loaded;
   } else {
-    rawCases = [...BUILTIN_CASES];
+    const builtin: unknown[] = [...BUILTIN_CASES];
 
     if (options.includeTargetBundle !== false) {
       const targetPath = path.join(cwd, "sample", "mssdk.min.js");
 
       if (fs.existsSync(targetPath)) {
-        rawCases.push({
+        builtin.push({
           id: "integration/target-bundle",
           kind: "integration",
           code: fs.readFileSync(targetPath, "utf-8"),
@@ -46,6 +94,8 @@ export async function loadCorpus(options = {}) {
         });
       }
     }
+
+    rawCases = builtin;
   }
 
   let cases = rawCases.map((raw, index) => normalizeCase(raw, index));
@@ -54,12 +104,12 @@ export async function loadCorpus(options = {}) {
   if (only && only.length > 0) {
     const wanted = new Set(only);
 
-    const unknown = only.filter(
+    const unknownIds = only.filter(
       (id) => !cases.some((testCase) => testCase.id === id)
     );
 
-    if (unknown.length > 0) {
-      throw new Error(`Unknown corpus case id(s): ${unknown.join(", ")}`);
+    if (unknownIds.length > 0) {
+      throw new Error(`Unknown corpus case id(s): ${unknownIds.join(", ")}`);
     }
 
     cases = cases.filter((testCase) => wanted.has(testCase.id));
@@ -69,15 +119,17 @@ export async function loadCorpus(options = {}) {
     throw new Error("Corpus is empty; V&V requires at least one case");
   }
 
-  return {
+  const corpus: LoadedCorpus = {
     cases,
     source,
     corpusHash: hashCorpus(cases),
   };
+
+  return corpus;
 }
 
 /** 计算语料 hash；只包含影响语义验证的字段。 */
-export function hashCorpus(cases) {
+export function hashCorpus(cases: readonly CorpusCase[]) {
   const entries = cases
     .map((testCase) => ({
       id: testCase.id,
@@ -91,22 +143,47 @@ export function hashCorpus(cases) {
   return sha256(stableStringify(entries));
 }
 
-async function loadCorpusFile(file, cwd) {
+async function loadCorpusFile(file: string, cwd: string) {
   const absolute = path.resolve(cwd, file);
 
   if (absolute.endsWith(".json")) {
-    const parsed = JSON.parse(fs.readFileSync(absolute, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(absolute, "utf-8"));
 
-    return Array.isArray(parsed) ? parsed : parsed?.cases;
+    return extractCases(parsed);
   }
 
-  const module = await import(pathToFileURL(absolute).href);
+  const moduleImport: unknown = await import(pathToFileURL(absolute).href);
+  const candidate = isRecord(moduleImport)
+    ? (moduleImport.default ?? moduleImport.cases)
+    : null;
 
-  return module.default ?? module.cases;
+  return extractCases(candidate);
 }
 
-function normalizeCase(raw, index) {
-  if (!raw || typeof raw !== "object") {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function extractCases(value: unknown) {
+  if (Array.isArray(value)) {
+    const list: unknown[] = value;
+
+    return list;
+  }
+
+  if (isRecord(value)) {
+    const cases = value.cases;
+
+    if (Array.isArray(cases)) {
+      const list: unknown[] = cases;
+
+      return list;
+    }
+  }
+
+  return null;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function normalizeCase(raw: unknown, index: number) {
+  if (!isRecord(raw)) {
     throw new Error(`Corpus case #${index} must be an object`);
   }
 
@@ -114,51 +191,78 @@ function normalizeCase(raw, index) {
     throw new Error(`Corpus case #${index} is missing a non-empty id`);
   }
 
+  const id = raw.id;
+
   if (typeof raw.code !== "string") {
-    throw new Error(`Corpus case "${raw.id}" is missing a string code field`);
+    throw new Error(`Corpus case "${id}" is missing a string code field`);
   }
 
-  if (
-    raw.options != null &&
-    (typeof raw.options !== "object" || Array.isArray(raw.options))
-  ) {
-    throw new Error(`Corpus case "${raw.id}" has invalid options`);
-  }
-
-  if (
-    raw.capabilities != null &&
-    (typeof raw.capabilities !== "object" || Array.isArray(raw.capabilities))
-  ) {
-    throw new Error(`Corpus case "${raw.id}" has invalid capabilities`);
-  }
-
-  return {
-    id: raw.id,
+  const corpusCase: CorpusCase = {
+    id,
     kind: typeof raw.kind === "string" ? raw.kind : "semantic",
     code: raw.code,
-    options: { ...raw.options },
-    capabilities: { ...raw.capabilities },
+    options: normalizeOptions(raw.options, id),
+    capabilities: normalizeCapabilities(raw.capabilities, id),
     ...(raw.expected == null
       ? {}
-      : { expected: normalizeExpected(raw.expected, raw.id) }),
+      : { expected: normalizeExpected(raw.expected, id) }),
   };
+
+  return corpusCase;
 }
 
-function normalizeExpected(expected, id) {
-  if (typeof expected !== "object" || Array.isArray(expected)) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function normalizeOptions(value: unknown, id: string) {
+  if (value == null) {
+    const empty: DeobfuscateOptions = {};
+
+    return empty;
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Corpus case "${id}" has invalid options`);
+  }
+
+  // The object shape was validated above; corpus options are an opaque JSON bag
+  // forwarded verbatim to the deobfuscation API (which ignores unknown keys) and
+  // hashed verbatim for corpus binding. Every field of DeobfuscateOptions is
+  // optional, so the spread is a valid options value.
+  return { ...value };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function normalizeCapabilities(value: unknown, id: string) {
+  if (value == null) {
+    const empty: CorpusCapabilities = {};
+
+    return empty;
+  }
+
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Corpus case "${id}" has invalid capabilities`);
+  }
+
+  return { ...value };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function normalizeExpected(value: unknown, id: string) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`Corpus case "${id}" has invalid expected block`);
   }
 
-  if (expected.value != null && typeof expected.value !== "string") {
+  const expectedValue: unknown = Reflect.get(value, "value");
+
+  if (expectedValue != null && typeof expectedValue !== "string") {
     throw new Error(`Corpus case "${id}" expected.value must be a string`);
   }
 
-  return { ...expected };
+  return { ...value };
 }
 
 /** 语料 id 唯一性是证据可追踪的前提，单独暴露给 CLI 做前置校验。 */
-export function assertUniqueIds(cases) {
-  const seen = new Set();
+export function assertUniqueIds(cases: readonly CorpusCase[]) {
+  const seen = new Set<string>();
 
   for (const testCase of cases) {
     if (seen.has(testCase.id)) {
@@ -167,4 +271,11 @@ export function assertUniqueIds(cases) {
 
     seen.add(testCase.id);
   }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
+function isRecord(
+  value: unknown
+): value is Record<string, CorpusJsonValue | undefined> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

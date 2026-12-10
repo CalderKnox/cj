@@ -2,20 +2,22 @@ import fs from "node:fs";
 import path from "node:path";
 
 import traverseModule from "@babel/traverse";
+import type * as t from "@babel/types";
 
 import { listFiles, listSourceFiles, rel } from "../harness/files.js";
-import { parseCode } from "../harness/static-analysis.js";
+import { parseSource } from "./shared.js";
+import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /** 文档检查：必需文档、Markdown 相对链接、导出函数的 JSDoc。 */
 export const documentationLane = {
   id: "check/documentation",
   label: "文档检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.docs;
-    const findings = [];
+    const findings: Finding[] = [];
 
     for (const required of config.required) {
       if (!fs.existsSync(path.resolve(ctx.cwd, required))) {
@@ -70,7 +72,7 @@ export const documentationLane = {
     for (const file of jsFiles) {
       const relative = rel(ctx.cwd, file);
 
-      const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
+      const parsed = parseSource(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
         attachComment: true,
         filename: file,
@@ -149,10 +151,10 @@ export const documentationLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-function collectLinks(content) {
-  const links = [];
+function collectLinks(content: string) {
+  const links: string[] = [];
   let inFence = false;
 
   for (const line of content.split(/\r?\n/)) {
@@ -166,17 +168,21 @@ function collectLinks(content) {
     }
 
     const pattern = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-    let match;
+    let match: RegExpExecArray | null;
 
     while ((match = pattern.exec(line)) !== null) {
-      links.push(match[1]);
+      const captured = match[1];
+
+      if (captured !== undefined) {
+        links.push(captured);
+      }
     }
   }
 
   return links;
 }
 
-function normalizeLink(link) {
+function normalizeLink(link: string) {
   if (!link || link.startsWith("#")) {
     return null;
   }
@@ -189,12 +195,13 @@ function normalizeLink(link) {
     return null;
   }
 
-  const withoutAnchor = link.split("#")[0].split("?")[0];
+  const [beforeAnchor = ""] = link.split("#");
+  const [withoutQuery = ""] = beforeAnchor.split("?");
 
-  return withoutAnchor || null;
+  return withoutQuery || null;
 }
 
-function hasJsDoc(node) {
+function hasJsDoc(node: t.Node) {
   return (node.leadingComments ?? []).some((comment) =>
     comment.value.trim().startsWith("*")
   );

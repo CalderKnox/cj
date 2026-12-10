@@ -4,19 +4,20 @@ import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { listSourceFiles, rel } from "../harness/files.js";
-import { parseCode } from "../harness/static-analysis.js";
+import { astChildNodes, isAstNode, parseSource } from "./shared.js";
+import type { AstValue, CheckContext, CheckLane, Finding } from "./shared.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /** 代码坏味道：超长函数、参数过多、嵌套过深、超大文件、TODO。 */
 export const codeSmellLane = {
   id: "check/code-smell",
   label: "坏味道检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.smell;
     const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
-    const findings = [];
+    const findings: Finding[] = [];
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
@@ -37,7 +38,7 @@ export const codeSmellLane = {
         );
       }
 
-      const parsed = parseCode(code, {
+      const parsed = parseSource(code, {
         sourceType: "unambiguous",
         filename: file,
       });
@@ -50,7 +51,7 @@ export const codeSmellLane = {
         Function(path) {
           const { node } = path;
           const line = node.loc?.start?.line ?? null;
-          const name = node.id?.name ?? node.key?.name ?? "<anonymous>";
+          const name = functionName(node);
 
           const length = node.loc
             ? node.loc.end.line - node.loc.start.line + 1
@@ -92,7 +93,11 @@ export const codeSmellLane = {
         }
       });
 
-      function addError(codeName, message, line) {
+      function addError(
+        codeName: string,
+        message: string,
+        line: number | null
+      ) {
         findings.push({
           severity: "error",
           code: codeName,
@@ -102,7 +107,7 @@ export const codeSmellLane = {
         });
       }
 
-      function addWarn(codeName, message, line) {
+      function addWarn(codeName: string, message: string, line: number | null) {
         findings.push({
           severity: "warn",
           code: codeName,
@@ -128,23 +133,41 @@ export const codeSmellLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
 
-function maxNesting(body) {
+function functionName(node: t.Node) {
+  if (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) {
+    return node.id?.name ?? "<anonymous>";
+  }
+
+  if (
+    t.isObjectMethod(node) ||
+    t.isClassMethod(node) ||
+    t.isClassPrivateMethod(node)
+  ) {
+    return t.isIdentifier(node.key) ? node.key.name : "<anonymous>";
+  }
+
+  return "<anonymous>";
+}
+
+function maxNesting(body: AstValue) {
   if (!body) {
     return 0;
   }
 
-  function visit(current, depth) {
+  function visit(current: AstValue, depth: number): number {
     if (!current || typeof current !== "object") {
       return depth;
     }
 
     if (Array.isArray(current)) {
-      return Math.max(depth, ...current.map((entry) => visit(entry, depth)));
+      const list: readonly AstValue[] = current;
+
+      return Math.max(depth, ...list.map((entry) => visit(entry, depth)));
     }
 
-    if (!current.type || t.isFunction(current)) {
+    if (!isAstNode(current) || t.isFunction(current)) {
       return depth;
     }
 
@@ -163,16 +186,8 @@ function maxNesting(body) {
     const nextDepth = nesting ? depth + 1 : depth;
     let maximum = nextDepth;
 
-    for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const value = current[key];
-
-      if (Array.isArray(value)) {
-        for (const entry of value) {
-          maximum = Math.max(maximum, visit(entry, nextDepth));
-        }
-      } else if (value) {
-        maximum = Math.max(maximum, visit(value, nextDepth));
-      }
+    for (const child of astChildNodes(current)) {
+      maximum = Math.max(maximum, visit(child, nextDepth));
     }
 
     return maximum;

@@ -2,22 +2,23 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { listSourceFiles, readJson, rel } from "../harness/files.js";
-import { parseCode } from "../harness/static-analysis.js";
+import { errorMessage, parseSource } from "./shared.js";
+import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 /** 语法检查：所有 JS / TS / JSON 文件都必须能被解析。 */
 export const syntaxLane = {
   id: "check/syntax",
   label: "语法检查",
   category: "check",
-  async run(ctx) {
+  async run(ctx: CheckContext) {
     const config = ctx.config.check.syntax;
     const files = listSourceFiles(ctx.cwd, config.roots);
-    const findings = [];
+    const findings: Finding[] = [];
     let parsed = 0;
 
     for (const file of files) {
       const code = fs.readFileSync(file, "utf-8");
-      const result = parseCode(code, {
+      const result = parseSource(code, {
         sourceType: "unambiguous",
         filename: file,
       });
@@ -52,7 +53,7 @@ export const syntaxLane = {
           severity: "error",
           code: "json-syntax-error",
           file: relative,
-          message: error.message,
+          message: errorMessage(error),
         });
       }
     }
@@ -68,4 +69,4 @@ export const syntaxLane = {
       findings,
     };
   },
-};
+} satisfies CheckLane;
