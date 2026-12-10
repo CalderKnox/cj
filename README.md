@@ -169,7 +169,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 能力 | 做什么 | 生效路径 |
 | --- | --- | --- |
 | 逗号表达式提升 | `return` / `if` / `throw` / `for` 初始化器 / 单声明符初始值中的两元素逗号表达式，把前一元素提升为独立语句；仅目标在函数内语句列表、前导元素为 lint 安全表达式，单语句体 / 完成值 / directive 位置 / 不可达代码之后 / 直接 `eval` / `with` 保持原样 | 默认开（`splitSequences`） |
-| directive 保护 | 禁止在 directive prologue 位置把表达式替换成字符串；带括号的 prologue 字符串改写为 `(0, "use strict")` | 默认开（`protectDirectives`，在基础 pass 列表中最后执行；rebuild 的结构删除阶段在其后追加） |
+| directive 保护 | 禁止在 directive prologue 位置把表达式替换成字符串；带括号的 prologue 字符串改写为 `(0, "use strict")` | 默认开（`protectDirectives`，始终最后执行；rebuild 的结构 pass 插在它之前） |
 | 条件赋值括号 | 在 `if` / `while` / `do-while` / `for` / 三元测试位置恢复 `(e = f())` 的显式分组，避免丢失分组语义 | 默认开（`parenthesizeConditions`） |
 | 纯语句删除 | 函数体内无副作用的表达式语句与空语句 | `--rebuild` / `--restore` / `--clean` 的结构删除阶段 |
 
@@ -215,7 +215,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 动态插桩 | 只改写内存副本，插入 `__cj_*` 探针后在 quickjs 执行；磁盘文件不变 | 关（`--runtime-trace`） |
 | 模糊测试 | **真实执行** concolic campaign：逐用例注入 globals，监控异常与分支覆盖 | 关（`--restore/--clean --fuzz`） |
 | 洞察审计证据 | 把洞察压缩成 `audit.insight`（候选 / probes / seeds / judgement）；只读、默认关闭 | 关（`--rebuild` / `--restore` / `--clean` + `--insight`） |
-| 无副作用重建 | 固定点 + 三类结构删除（纯语句 / 死分支 / 死绑定）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
+| 无副作用重建 | 固定点 + 基础 pass 之外的结构变换（bundler 解包、间接调用 / 跳转、async/await、ES6+ 语法、class 与 TS helper 还原，以及纯语句 / 死分支 / 死绑定三类结构删除；默认开关见 `packages/restore/src/rebuild.ts` 的 `transforms` 默认值）+ 静态契约 / 收敛 / 幂等复核 | 关（`--rebuild`）；从不执行输入 |
 | 封闭还原 | rebuild + quickjs 封闭运行时 + 固定 seed / 虚拟时钟 + 重放差分 | 关（`--restore`） |
 | 一站式清洁 | restore 强制 `strict` + `replays >= 2` + 差分 oxlint 门禁 | **默认**（`--clean`） |
 | 验证驱动重建 | 删除 / 桩化未被观测的代码；每条候选与原始输入在闭环境重放等价后才接受 | 关（`--reduce`，仅 `--restore` / `--clean`） |
@@ -744,12 +744,14 @@ while (sum(states) !== EXIT) {
 
 ## 无副作用 bundle 重建（packages/restore/src）
 
-`rebuildBundle()` 把整份 bundle 迭代到固定点，并额外执行三类**可证明安全**的
-结构重建：
+`rebuildBundle()` 把整份 bundle 迭代到固定点，并在 `buildPlugins()` 的基础 pass 之后、`protectDirectives` 之前追加一组**可证明安全**的结构变换：bundler 解包
+（webpack / browserify）、间接调用 / 间接跳转还原、async/await、ES6+ 语法、 class 与 TypeScript helper 还原，以及三类结构删除：
 
 - 删除函数体内无副作用的表达式语句 / 空语句；
 - 折叠常量死分支（`if (false)` / `if (true)`）；
 - 删除函数作用域内零引用、零写入、初始化器无副作用的局部绑定。
+
+每类变换是否默认开启以 `packages/restore/src/rebuild.ts` 中 `transforms` 的默认值为准。
 
 每个删除都带守卫与证明记录；只要静态契约（directives / moduleLinkage / programBindings）、收敛性或幂等性任一不成立，**默认原样返回输入**（fail-closed）。
 重建过程不执行输入、不做 IO、不接受 `--decode-strings` / `--sandbox` 这类有意
@@ -764,7 +766,7 @@ if (audit.status !== "verified") {
 }
 ```
 
-效果分类采用 MECE 口径：`none / read / bind / module / call / env / write / async / control / meta`，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with` 时关闭全部结构变换。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
+效果分类采用 MECE 口径：类别格由 `EFFECT_CATEGORIES`（`packages/analysis/src/eff.ts`）定义，只有 `none` 允许被结构删除；出现直接 `eval` 或 `with` 时三类结构删除整体拒绝。形式化证明（z3）覆盖效果子序列、次数、分支选择与读闭包
 四类守卫定律；对抗矩阵按分类逐项给出“朴素实现会破坏语义”的样本。
 
 完整威胁模型、审计字段与不可证明边界见 [docs/bundle-rebuild.md](https://github.com/CalderKnox/cj/blob/main/docs/bundle-rebuild.md)。
@@ -804,7 +806,7 @@ if (audit.status !== "verified") {
 - 每个候选都与**原始输入**在 quickjs 封闭运行时中重放比较（`replays >= 2`）；
   只有 `equivalent` 才接受，`different` / `unstable` / `inconclusive` 一律拒绝；
 - 预算按候选数 / 轮次计（不是墙钟），同样输入 + 选项得到确定输出；
-- 验证时限按输入尺寸放大（`maxSourceLength` / `maxStringLength`），避免大 bundle 被默认上限截断成假等价；
+- 验证的源码长度上限按输入尺寸放大（`maxSourceLength`），避免大 bundle 被默认上限截断成假等价；
 - `rebuildBundle()` **拒绝** `reduce`：它仍然从不执行输入。只有 `restore` / `clean` 走这条路径；
 - 审计写入 `audit.reduction`：候选、接受 / 拒绝原因、轮次、收敛与 limits。
 
@@ -838,7 +840,7 @@ if (audit.status !== "verified") {
   污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计；
-- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.ts` / `call-shape.ts` / `call-resolve.ts` / `call-op.ts`；报告不变；op registry 与 IR verifier 见 `ir.ts` / `ir-verify.ts`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；CJIR v2（可逆的结构化 IR）的设计、规格与计划见 [docs/analysis-ir-design.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-design.md)、[docs/analysis-ir.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir.md) 与 [docs/analysis-ir-development-plan.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-development-plan.md)，代码尚未落地；
+- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.ts` / `call-shape.ts` / `call-resolve.ts` / `call-op.ts`；报告不变；op registry 与 IR verifier 见 `ir.ts` / `ir-verify.ts`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；CJIR v2（可逆的结构化 IR）的设计、规格与计划见 [docs/analysis-ir-design.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-design.md)、[docs/analysis-ir.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir.md) 与 [docs/analysis-ir-development-plan.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-development-plan.md)；可逆的结构化 IR（lower / lift / roundtrip、op 级数据流）已落地（`packages/analysis/src/ir.ts` 的 `IR_VERSION`），AnalysisManager / PassPipeline 与替换语句级 CFG 仍是 FRONTIER；
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](https://github.com/CalderKnox/cj/blob/main/docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](https://github.com/CalderKnox/cj/blob/main/docs/insight-engine.md)。
 - `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
@@ -964,7 +966,7 @@ cj 是一个以保留程序行为为目标的源码到源码编译器。它把�
 
 ## 目录结构
 
-仓库是 pnpm workspace 上的 TypeScript monorepo。包边界不是目录改名：每个包都在 `package.json` 中声明依赖，由 TypeScript project references 按拓扑顺序构建，并通过 `@cj/*` 导入形成单向依赖：
+仓库是 pnpm workspace 上的 TypeScript monorepo。包边界不是目录改名：包之间的 `@cj/*` 依赖在各包 `package.json` 中声明（发布包 `cj` 把它们列在 `devDependencies`，构建时打包进 `dist/`），由 TypeScript project references 按拓扑顺序构建，并通过 `@cj/*` 导入形成单向依赖（由 `packages/verification/src/source-layout.test.ts` 的“keeps package dependencies one-way”用例强制：engine 与 core 不导入任何 workspace 包）：
 
 ```text
 cj ─┬→ @cj/restore ─┬→ @cj/engine
@@ -991,15 +993,13 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 
 ### 扩展新 pass
 
-1. 在 `packages/restore/src/transformer/` 对应子目录新建实现；新文件使用 TypeScript；
-2. 在该目录的 barrel 中追加 re-export；
-3. 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入；
+1. 在 `packages/restore/src/transformer/` 对应子目录新建实现（TypeScript）；Babel visitor 只能定义在该目录，例外是 `packages/restore/src/rebuild.ts` 与 `packages/restore/src/verified-reduction.ts` 里内联的 pass；
+2. 导出方式随子目录而定：有 `index.ts` barrel 的子目录从 barrel re-export；没有 barrel 的子目录（以及 barrel 目录中不经 barrel 导出的 pass）由调用方直接从实现文件导入；
+3. 快速路径的 pass 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入（`protectDirectives()` 必须保持最后）；只在 rebuild 生效的 pass 在 `packages/restore/src/rebuild.ts` 的 `transformOptions()` 中、`protectDirectives` 之前注册；
 4. 在 `packages/verification/src/` 中同时提供接受与拒绝样例，并断言输出形态、运行时语义和审计原因；
-5. 同步 `ontology/facts/cj-facts.ttl` 的 Pass / Guard / sourceFile 证据。
+5. `buildPlugins()` 使用的每个 pass 工厂都必须在 `ontology/facts/cj-facts.ttl` 登记为 `cj:TransformPass`（仅测试白名单内的既有 pass 例外），并由 `packages/verification/src/ontology-facts.test.ts` 强制；Guard / sourceFile 证据同步更新。
 
-`deobfuscate()` 会重复执行整组 pass（默认最多 4 轮），以处理 pass 之间
-互相创造机会的情况，例如：常量折叠先把下标变成字面量，字符串数组下一轮
-才能解析。
+`deobfuscate()` 会重复执行整组 pass，以处理 pass 之间互相创造机会的情况，例如：常量折叠先把下标变成字面量，字符串数组下一轮才能解析。轮次上限由 `packages/core/src/shared/budgets.ts` 的 `ROUND_BUDGETS` 决定（快速路径默认取 `default`，沙箱路径取 `sandbox`）。
 
 ## 开发命令
 
@@ -1031,8 +1031,8 @@ pnpm engine:verify                                    # engine 探针 + 确定�
 pnpm exec lefthook install
 
 # 格式化与 lint
-pnpm format                                           # 格式化 packages/*/src、scripts 和配置文件
-pnpm format:check                                     # 检查上述文件的格式
+pnpm format                                           # 格式化 packages/*/src、scripts、package.json 与 tsconfig*.json
+pnpm format:check                                     # 检查上述文件的格式；`pnpm vv` 的 check/format lane 还覆盖 README.md、docs 与其余配置
 pnpm lint                                             # lint packages/*/src 和 scripts
 pnpm check                                            # Ultracite 预设检查
 pnpm fix                                              # Ultracite 预设自动修复
