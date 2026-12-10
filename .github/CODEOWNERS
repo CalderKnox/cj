@@ -9,7 +9,7 @@
 
 # Code-verified semantic model and the V&V contract.
 /ontology/ @CalderKnox
-/tests/vv/ @CalderKnox
+/packages/verification/ @CalderKnox
 
 # Architecture, specs and threat models.
 /docs/ @CalderKnox

@@ -49,9 +49,9 @@ jobs:
       - name: Verify action pins
         run: node .github/scripts/check-action-pins.mjs
 
-      # PR 的 tests/vv 是评审对象，不能同时充当裁判：从 base 提交取一份
+      # PR 的 V&V harness 是评审对象，不能同时充当裁判：从 base 提交取一份
       # harness（含 config / baselines / scripts）覆盖后再运行 V&V。
-      # 这样 PR 代码只能影响被测的 packages/ 与 tests/，不能改写门禁阈值或通过逻辑。
+      # 这样 PR 代码只能影响被测的 packages/*/src 与 verification 包，不能改写门禁阈值或通过逻辑。
       - name: Checkout trusted V&V harness
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +64,14 @@ jobs:
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
-          rsync -a --delete .trusted/tests/vv/ tests/vv/
+          # One-time bootstrap for the migration from tests/vv to
+          # packages/verification/src/vv: the base commit may predate the new
+          # package. Afterwards the trusted harness is always the new path.
+          if [ -d .trusted/packages/verification/src/vv ]; then
+            rsync -a --delete .trusted/packages/verification/src/vv/ packages/verification/src/vv/
+          else
+            echo "Trusted base has no packages/verification; keeping the PR harness for this migration."
+          fi
           rsync -a .trusted/.github/scripts/ .github/scripts/
 
       - name: Setup environment
