@@ -22,9 +22,7 @@
   - run id：`________`
   - 关键阶段：`detect / test / verify / evaluate / confirm / accept`
 - [ ] 新增或修改的测试在失败时会真正失败（不是只覆盖 happy path）。
-- [ ] 若输出有意变化：已说明原因，并单独刷新基线 / golden。
 - [ ] 若涉及 engine：测试执行了真实 quickjs-wasi，未使用 mock。
-- [ ] 若涉及 ontology：`onto_validate` / `onto_lint` / SHACL 与 `ontology/shapes/cj-invariants.sparql` 中的全部 ASK 通过。
 
 ### 基线 / 阈值变更原因
 
@@ -35,10 +33,7 @@
 ## 4. 不变量与安全边界
 
 - [ ] 没有放宽 fail-closed：验证失败仍回退原始输入。
-- [ ] 结构删除只发生在 effect `none`，且 guard 检查了分支根节点。
 - [ ] 没有引入未证明的常量折叠、原型链假设或动态代码放宽。
-- [ ] 分层未被破坏：变换 pass 不创建 VM；engine 不依赖 Babel passes。
-- [ ] 若新增/删除模块、pass、guard、分析层、V&V lane、状态、不变量或公共导出，已同步 `ontology/facts/cj-facts.ttl`。
 
 ## 5. 风险与回滚
 
