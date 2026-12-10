@@ -51,7 +51,7 @@ jobs:
 
       # PR 的 tests/vv 是评审对象，不能同时充当裁判：从 base 提交取一份
       # harness（含 config / baselines / scripts）覆盖后再运行 V&V。
-      # 这样 PR 代码只能影响被测的 src/tests，不能改写门禁阈值或通过逻辑。
+      # 这样 PR 代码只能影响被测的 packages/ 与 tests/，不能改写门禁阈值或通过逻辑。
       - name: Checkout trusted V&V harness
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +137,7 @@ jobs:
       - name: Assert ${{ matrix.stage }} stage
         run: node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}
 
-  # package.json declares `^22.18.0 || >=24.11.0`; the main V&V job runs the
+  # The public cj package declares `^22.18.0 || >=24.11.0`; the main V&V job runs the
   # CI default (currently 26). Exercise the declared floor so the engines
   # range is a tested promise instead of a claim.
   compatibility:
@@ -155,6 +155,9 @@ jobs:
         with:
           node-version: 22.18.0
           install-open-ontologies: false
+
+      - name: Build and typecheck on the declared floor
+        run: pnpm build
 
       - name: Run unit tests on the declared floor
         run: pnpm test

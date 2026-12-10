@@ -1,6 +1,6 @@
 name: Release
 
-# Publishing is deliberate: a `vX.Y.Z` tag must match package.json, V&V must
+# Publishing is deliberate: a `vX.Y.Z` tag must match packages/cj/package.json, V&V must
 # pass again on the tagged commit, the packed artifact must install and run,
 # and the artifact is attested before the GitHub Release is created. There is
 # no npm publish step; the tarball, SBOM and checksums are the release
@@ -53,9 +53,9 @@ jobs:
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          version="$(node -p "require('./package.json').version")"
+          version="$(node -p "require('./packages/cj/package.json').version")"
           if [ "${tag}" != "v${version}" ]; then
-            echo "::error::tag ${tag} does not match package.json version v${version}"
+            echo "::error::tag ${tag} does not match packages/cj/package.json version v${version}"
             exit 1
           fi
           commit="$(git rev-parse "${tag}^{commit}")"
@@ -78,15 +78,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          pnpm pack --pack-destination dist
+          pnpm --dir packages/cj pack --pack-destination "${GITHUB_WORKSPACE}/dist"
 
       - name: Generate SBOM and checksums
         run: |
           set -euo pipefail
-          pnpm sbom \
+          pnpm --dir packages/cj sbom \
             --sbom-format cyclonedx \
             --sbom-type application \
-            --out dist/sbom.cdx.json
+            --out "${GITHUB_WORKSPACE}/dist/sbom.cdx.json"
           cd dist
           sha256sum ./* > SHA256SUMS
           cat SHA256SUMS

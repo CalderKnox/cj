@@ -43,19 +43,20 @@ jobs:
         with:
           install-open-ontologies: false
 
-      - name: Pack the CLI
+      - name: Build and pack the CLI
         run: |
           set -euo pipefail
           mkdir -p dist
-          pnpm pack --pack-destination dist
+          pnpm build
+          pnpm --dir packages/cj pack --pack-destination "${GITHUB_WORKSPACE}/dist"
 
       - name: Generate SBOM
         run: |
           set -euo pipefail
-          pnpm sbom \
+          pnpm --dir packages/cj sbom \
             --sbom-format cyclonedx \
             --sbom-type application \
-            --out dist/sbom.cdx.json
+            --out "${GITHUB_WORKSPACE}/dist/sbom.cdx.json"
 
       - name: Write checksums
         run: |
