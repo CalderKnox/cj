@@ -1,6 +1,14 @@
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
-const RELATIONS = [
+/** 一条语义中性的蜕变关系。 */
+interface Relation {
+  id: string;
+  transform: (code: string) => string;
+}
+
+const RELATIONS: readonly Relation[] = [
   {
     id: "comment-sandwich",
     transform: (code) => `/* vv-metamorphic */\n${code}\n// vv-metamorphic-end`,
@@ -11,7 +19,7 @@ const RELATIONS = [
   },
   {
     id: "bom",
-    transform: (code) => `\uFEFF${code}`,
+    transform: (code) => `﻿${code}`,
   },
   {
     id: "trailing-comment",
@@ -27,7 +35,7 @@ export const metamorphicLane = {
   id: "test/metamorphic",
   label: "蜕变测试",
   category: "test",
-  async run(ctx) {
+  async run(ctx: TestLaneContext) {
     const { maxCases } = ctx.config.test.metamorphic;
 
     const eligible = ctx.cases.filter(
@@ -53,7 +61,7 @@ export const metamorphicLane = {
       };
     }
 
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let checked = 0;
     let mismatched = 0;
 
@@ -66,7 +74,7 @@ export const metamorphicLane = {
           severity: "error",
           code: "metamorphic-base-error",
           file: testCase.id,
-          message: base.error.message,
+          message: base.error?.message ?? "transform failed",
         });
         continue;
       }
@@ -82,7 +90,7 @@ export const metamorphicLane = {
             severity: "error",
             code: "metamorphic-transform-error",
             file: testCase.id,
-            message: `${relation.id}: ${fresh.error.message}`,
+            message: `${relation.id}: ${fresh.error?.message ?? "transform failed"}`,
           });
           continue;
         }
@@ -124,4 +132,4 @@ export const metamorphicLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

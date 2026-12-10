@@ -2,14 +2,16 @@ import vm from "node:vm";
 
 import { truncate } from "../harness/stable.js";
 import { parseCode } from "../harness/static-analysis.js";
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 
 /** 编译测试：输出不仅能解析，还应能通过 V8 的脚本编译。 */
 export const compilationLane = {
   id: "test/compilation",
   label: "编译测试",
   category: "test",
-  async run(ctx) {
-    const findings = [];
+  async run(ctx: TestLaneContext) {
+    const findings: LaneFinding[] = [];
     let compiled = 0;
     let parsedModules = 0;
 
@@ -21,7 +23,7 @@ export const compilationLane = {
           severity: "error",
           code: "compile-transform-error",
           file: testCase.id,
-          message: outcome.error.message,
+          message: outcome.error?.message ?? "transform failed",
         });
         continue;
       }
@@ -53,7 +55,7 @@ export const compilationLane = {
           severity: "error",
           code: "compile-error",
           file: testCase.id,
-          message: error?.message ?? String(error),
+          message: error instanceof Error ? error.message : String(error),
           evidence: { output: truncate(outcome.output, 2000) },
         });
       }
@@ -70,4 +72,4 @@ export const compilationLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

@@ -3,6 +3,14 @@ import path from "node:path";
 
 import { hashJson } from "./harness/stable.js";
 
+/** 验收豁免条目；`criterion` / `reason` 必须非空，`expires` 为可选日期。 */
+// oxlint-disable-next-line typescript/consistent-type-definitions -- an interface would not be assignable to ConfigSection's index signature
+export type WaiverConfig = {
+  criterion: string;
+  reason: string;
+  expires?: string | null;
+};
+
 /**
  * 严格 V&V 的默认策略。
  *
@@ -25,7 +33,7 @@ export const DEFAULT_CONFIG = {
     maxGrowthPercent: 25,
     baseline: {
       enabled: true,
-      path: "tests/vv/baselines/detection.json",
+      path: "packages/verification/src/vv/baselines/detection.json",
       failOnDrift: true,
     },
   },
@@ -81,32 +89,39 @@ export const DEFAULT_CONFIG = {
       roots: [
         "packages",
         "scripts",
-        "tests",
         "README.md",
         "docs",
         "package.json",
         "pnpm-workspace.yaml",
         "tsconfig.json",
         "tsconfig.base.json",
-        "tests/vv/config.json",
-        "tests/vv/baselines",
+        "packages/verification/src/vv/config.json",
+        "packages/verification/src/vv/baselines",
       ],
       timeoutMs: 60_000,
     },
     lint: {
-      roots: ["packages/*/src", "scripts", "tests"],
+      roots: [
+        "packages/core/src",
+        "packages/engine/src",
+        "packages/analysis/src",
+        "packages/restore/src",
+        "packages/cj/src",
+        "packages/verification/src",
+        "scripts",
+      ],
       maxErrors: 0,
       maxWarnings: 0,
       timeoutMs: 60_000,
     },
     types: {},
     syntax: {
-      roots: ["packages", "scripts", "tests"],
+      roots: ["packages", "scripts"],
       jsonFiles: [
         "package.json",
-        "tests/vv/config.json",
-        "tests/vv/baselines/detection.json",
-        "tests/vv/baselines/api.json",
+        "packages/verification/src/vv/config.json",
+        "packages/verification/src/vv/baselines/detection.json",
+        "packages/verification/src/vv/baselines/api.json",
       ],
     },
     static: {
@@ -120,18 +135,36 @@ export const DEFAULT_CONFIG = {
       maxWarnings: 100,
     },
     duplicate: {
-      roots: ["packages"],
+      roots: [
+        "packages/core",
+        "packages/engine",
+        "packages/analysis",
+        "packages/restore",
+        "packages/cj",
+      ],
       minNodes: 60,
       maxGroups: 2,
     },
     complexity: {
-      roots: ["packages"],
+      roots: [
+        "packages/core",
+        "packages/engine",
+        "packages/analysis",
+        "packages/restore",
+        "packages/cj",
+      ],
       cyclomatic: 50,
       cognitive: 80,
       maxViolations: 0,
     },
     smell: {
-      roots: ["packages"],
+      roots: [
+        "packages/core",
+        "packages/engine",
+        "packages/analysis",
+        "packages/restore",
+        "packages/cj",
+      ],
       softFunctionLines: 120,
       hardFunctionLines: 280,
       softParams: 5,
@@ -141,7 +174,7 @@ export const DEFAULT_CONFIG = {
       softFileLines: 600,
       hardFileLines: 1300,
     },
-    apiBaseline: "tests/vv/baselines/api.json",
+    apiBaseline: "packages/verification/src/vv/baselines/api.json",
     docs: {
       required: ["AGENTS.md", "README.md", "docs/verification-validation.md"],
       roots: [
@@ -154,7 +187,14 @@ export const DEFAULT_CONFIG = {
         "packages",
         "scripts",
       ],
-      codeRoots: ["packages", "scripts"],
+      codeRoots: [
+        "packages/core",
+        "packages/engine",
+        "packages/analysis",
+        "packages/restore",
+        "packages/cj",
+        "scripts",
+      ],
     },
     ontology: {
       binary: "open-ontologies",
@@ -258,7 +298,9 @@ export const DEFAULT_CONFIG = {
   },
   acceptance: {
     allowWaivers: true,
-    waivers: [],
+    // SAFETY: the default contains no waivers; validateConfig() checks every
+    // entry before the config is used.
+    waivers: [] as WaiverConfig[],
   },
 };
 
@@ -422,6 +464,23 @@ const ALLOWED = {
   acceptance: new Set(["allowWaivers", "waivers"]),
 };
 
+/** 配置值的 JSON 形态。 */
+/** 配置覆盖项的 JSON 对象形态。 */
+interface ConfigSection {
+  [key: string]: ConfigValue;
+}
+
+type ConfigValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ConfigValue[]
+  | ConfigSection;
+
+/** 默认配置的规范形状；覆盖项在合并后必须通过 `validateConfig`。 */
+export type VvConfig = typeof DEFAULT_CONFIG;
+
 /**
  * 加载配置：默认策略 + （可选的）JSON 覆盖。未知 key 直接报错，避免
  * 拼写错误导致某个严格约束悄悄失效。
@@ -429,10 +488,12 @@ const ALLOWED = {
  * @param {{ file?: string | null, cwd?: string }} [options]
  * @returns {{ config: object, source: string | null, hash: string }}
  */
-export function loadConfig(options = {}) {
+export function loadConfig(
+  options: { file?: string | null; cwd?: string } = {}
+) {
   const cwd = options.cwd ?? process.cwd();
-  let source = null;
-  let override = {};
+  let source: string | null = null;
+  let override: ConfigValue = {};
 
   if (options.file) {
     source = path.resolve(cwd, options.file);
@@ -443,7 +504,14 @@ export function loadConfig(options = {}) {
 
     override = readJson(source);
   } else {
-    const defaultPath = path.join(cwd, "tests", "vv", "config.json");
+    const defaultPath = path.join(
+      cwd,
+      "packages",
+      "verification",
+      "src",
+      "vv",
+      "config.json"
+    );
 
     if (fs.existsSync(defaultPath)) {
       source = defaultPath;
@@ -457,7 +525,8 @@ export function loadConfig(options = {}) {
   return { config, source, hash: hashJson(config) };
 }
 
-export function mergeConfig(base, override) {
+/** 深合并配置覆盖项；对象逐层合并，其余值整体替换。 */
+export function mergeConfig(base: VvConfig, override: ConfigValue): VvConfig {
   if (!isPlainObject(override)) {
     throw new Error("Config override must be a JSON object");
   }
@@ -465,10 +534,14 @@ export function mergeConfig(base, override) {
   const result = deepClone(base);
 
   for (const [key, value] of Object.entries(override)) {
-    if (isPlainObject(value) && isPlainObject(result[key])) {
-      result[key] = mergeConfig(result[key], value);
+    const current: ConfigValue = Reflect.get(result, key);
+
+    if (isPlainObject(value) && isPlainObject(current)) {
+      // SAFETY: isPlainObject() checked both branches; nested config sections
+      // are merged against the same shape after validation.
+      Reflect.set(result, key, mergeConfig(current as VvConfig, value));
     } else {
-      result[key] = deepClone(value);
+      Reflect.set(result, key, deepClone(value));
     }
   }
 
@@ -476,7 +549,7 @@ export function mergeConfig(base, override) {
 }
 
 /** 严格校验类型、范围与未知字段。 */
-export function validateConfig(config) {
+export function validateConfig(config: VvConfig) {
   assertKnownKeys(config, ALLOWED.root, "config");
 
   assertBoolean(config.strict, "strict");
@@ -519,7 +592,7 @@ export function validateConfig(config) {
     "deterministic",
     "directives",
     "parseOutput",
-  ]) {
+  ] as const) {
     assertBoolean(config.verify[key], `verify.${key}`);
   }
 
@@ -684,7 +757,7 @@ export function validateConfig(config) {
     "hardNesting",
     "softFileLines",
     "hardFileLines",
-  ]) {
+  ] as const) {
     assertPositiveInteger(config.check.smell[key], `check.smell.${key}`);
   }
 
@@ -816,7 +889,7 @@ export function validateConfig(config) {
     "includeAsyncAwait",
     "includeClass",
     "includeTypeScriptHelpers",
-  ]) {
+  ] as const) {
     assertBoolean(config.reconstruction[key], `reconstruction.${key}`);
   }
 
@@ -854,7 +927,7 @@ export function validateConfig(config) {
     "classRefuseDecisionRate",
     "typescriptHelpersCanonicalExactRate",
     "typescriptHelpersRefuseDecisionRate",
-  ]) {
+  ] as const) {
     assertRate(config.reconstruction[key], `reconstruction.${key}`);
   }
 
@@ -873,7 +946,7 @@ export function validateConfig(config) {
     "minDeterminismRate",
     "minChangedRate",
     "minResidueReductionRate",
-  ]) {
+  ] as const) {
     assertRate(thresholds[key], `evaluate.thresholds.${key}`);
   }
 
@@ -925,47 +998,54 @@ export function validateConfig(config) {
   return config;
 }
 
-function readJson(file) {
+function readJson(file: string) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf-8"));
+    const parsed: ConfigValue = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+    return parsed;
   } catch (error) {
-    throw new Error(`Cannot parse config ${file}: ${error.message}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Cannot parse config ${file}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    );
   }
 }
 
-function assertKnownKeys(object, allowed, location) {
-  if (!isPlainObject(object)) {
+function assertKnownKeys(
+  value: ConfigValue,
+  allowed: Set<string>,
+  location: string
+) {
+  if (!isPlainObject(value)) {
     throw new Error(`${location} must be an object`);
   }
 
-  for (const key of Object.keys(object)) {
+  for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       throw new Error(`Unknown config key: ${location}.${key}`);
     }
   }
 }
 
-function assertBoolean(value, location) {
+function assertBoolean(value: ConfigValue, location: string) {
   if (typeof value !== "boolean") {
     throw new Error(`${location} must be a boolean`);
   }
 }
 
-function assertString(value, location) {
+function assertString(value: ConfigValue, location: string) {
   if (typeof value !== "string") {
     throw new Error(`${location} must be a string`);
   }
 }
 
-function assertInteger(value, location, min) {
-  if (!Number.isInteger(value) || value < min) {
+function assertInteger(value: ConfigValue, location: string, min: number) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
     throw new Error(`${location} must be an integer >= ${min}`);
   }
 }
 
-function assertStringArray(value, location) {
+function assertStringArray(value: ConfigValue, location: string) {
   if (
     !Array.isArray(value) ||
     !value.every((entry) => typeof entry === "string")
@@ -974,21 +1054,21 @@ function assertStringArray(value, location) {
   }
 }
 
-function assertPositiveInteger(value, location) {
+function assertPositiveInteger(value: ConfigValue, location: string) {
   assertInteger(value, location, 1);
 }
 
-function assertNonNegativeInteger(value, location) {
+function assertNonNegativeInteger(value: ConfigValue, location: string) {
   assertInteger(value, location, 0);
 }
 
-function assertNonNegativeNumber(value, location) {
+function assertNonNegativeNumber(value: ConfigValue, location: string) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     throw new Error(`${location} must be a finite number >= 0`);
   }
 }
 
-function assertRate(value, location) {
+function assertRate(value: ConfigValue, location: string) {
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
@@ -999,23 +1079,28 @@ function assertRate(value, location) {
   }
 }
 
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// oxlint-disable-next-line landmines/no-explicit-return-types -- type predicate requires an explicit signature
+function isPlainObject(value: ConfigValue): value is ConfigSection {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function deepClone(value) {
+// oxlint-disable-next-line landmines/no-explicit-return-types -- recursive generic clone requires an explicit contract
+function deepClone<T extends ConfigValue>(value: T): T {
   if (Array.isArray(value)) {
-    return value.map(deepClone);
+    // SAFETY: Array.isArray narrows to an array of the same element type; the
+    // clone preserves that structure.
+    return value.map((entry) => deepClone(entry)) as T;
   }
 
   if (isPlainObject(value)) {
-    const result = {};
+    const result: ConfigSection = {};
 
     for (const [key, entry] of Object.entries(value)) {
       result[key] = deepClone(entry);
     }
 
-    return result;
+    // SAFETY: cloning a plain dictionary preserves its structural type.
+    return result as T;
   }
 
   return value;

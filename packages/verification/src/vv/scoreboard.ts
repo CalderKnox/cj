@@ -5,16 +5,19 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
+import type { ParserPlugin } from "@babel/parser";
 import { parse } from "@babel/parser";
+import type { Binding, NodePath } from "@babel/traverse";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 import { cleanBundle } from "@cj/restore/clean.js";
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 
 import { analyzeCode } from "./harness/static-analysis.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /** 这些键直接对应“混淆器留下的语法脚手架”，用于覆盖率 / 深度评分。 */
 export const OBFUSCATION_KEYS = Object.freeze([
@@ -38,7 +41,10 @@ export const OBFUSCATION_KEYS = Object.freeze([
   "iifeWrappers",
   "sequenceExpressions",
   "uninitializedDeclarators",
-]);
+] as const);
+
+/** 一份源码里各类混淆形态的计数。 */
+export type ObfuscationKey = (typeof OBFUSCATION_KEYS)[number];
 
 const BASE64_CHARSET =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=";
@@ -59,26 +65,84 @@ const DECODER_CALL_SIGNALS = new Set([
 
 const MODES = new Set(["rebuild", "deobfuscate", "clean", "clean-sandbox"]);
 
+/** 解析 / 分析选项；与去混淆 API 的字段保持一致。 */
+interface MarkerOptions {
+  sourceType?: "script" | "module" | "unambiguous";
+  parserPlugins?: readonly string[];
+}
+
+/** 能识别为字符串表 / 对象表的初始化表达式。 */
+interface TableDescription {
+  kind: "array" | "object";
+  entries: number;
+}
+
+/** 解析器接受的 case 形状。 */
+export interface ScoreboardCase {
+  id: string;
+  code: string;
+  options?: DeobfuscateOptions;
+}
+
+/** 成功 / 失败两态的变换结果。 */
+type TransformOutcome =
+  | { ok: true; code: string }
+  | { ok: false; code: string; error: string };
+
+/** 运行 scoreboard 的选项。 */
+interface ScoreboardOptions {
+  mode?: string;
+  threshold?: number;
+  highLimits?: boolean;
+}
+
+/** 单个 case 的重建结果。 */
+interface ScoreboardCaseResult {
+  id: string;
+  mode: string;
+  ok: boolean;
+  error: string | null;
+  code: string;
+  metrics: ReturnType<typeof compareReconstruction> | null;
+}
+
+/** CLI 解析出的参数。 */
+interface ScoreboardArgs {
+  mode: string;
+  threshold: number;
+  inputs: string[];
+  highLimits: boolean;
+  json: boolean;
+  out: string | null;
+  help?: boolean;
+}
+
+type MarkerCounts = ReturnType<typeof createMarkerCounts>;
+
 /**
  * 统计一份源码里的“混淆形态”。
  *
  * 这不是普通的语法频次统计：只有能绑定到具体字符串表 / 解码函数 / 分派器
  * 的节点才计入，避免把真实业务代码里的 `new RegExp` 或 `switch` 误判为
  * 混淆残留。计数结果是确定性的，可直接进入 V&V 证据。
- *
- * @param {string} code
- * @param {{ sourceType?: string, parserPlugins?: string[] }} [options]
  */
-export function collectObfuscationMarkers(code, options = {}) {
+export function collectObfuscationMarkers(
+  code: string,
+  options: MarkerOptions = {}
+) {
+  // SAFETY: V&V options carry Babel plugin names; ParserPlugin is the parser's
+  // same string-literal plugin union.
+  const parserPlugins = [...(options.parserPlugins ?? [])] as ParserPlugin[];
+
   const ast = parse(code, {
     sourceType: options.sourceType ?? "unambiguous",
-    plugins: options.parserPlugins ?? [],
+    plugins: parserPlugins,
     allowReturnOutsideFunction: true,
     attachComment: false,
   });
 
-  const tables = new Map();
-  const decoders = new Set();
+  const tables = new Map<Binding, TableDescription>();
+  const decoders = new Set<Binding>();
   const counts = createMarkerCounts();
   let nodes = 0;
 
@@ -98,8 +162,8 @@ export function collectObfuscationMarkers(code, options = {}) {
 
       if (
         t.isIdentifier(path.node.id) &&
-        isDecoderFunction(path.get("init")) &&
-        path.get("init").node
+        path.node.init != null &&
+        isDecoderFunction(path)
       ) {
         const binding = path.scope.getBinding(path.node.id.name);
 
@@ -190,8 +254,14 @@ export function collectObfuscationMarkers(code, options = {}) {
 }
 
 /** 单份源码的深度指标：压缩字节与 AST 节点数。 */
-export function measureDepth(code, options = {}) {
-  const analysis = analyzeCode(code, options);
+export function measureDepth(code: string, options: MarkerOptions = {}) {
+  // SAFETY: V&V options carry Babel plugin names; ParserPlugin is the parser's
+  // same string-literal plugin union.
+  const parserPlugins = [...(options.parserPlugins ?? [])] as ParserPlugin[];
+  const analysis = analyzeCode(code, {
+    sourceType: options.sourceType,
+    parserPlugins,
+  });
   const collected = collectObfuscationMarkers(code, options);
 
   return {
@@ -209,7 +279,11 @@ export function measureDepth(code, options = {}) {
  * `residueRatio` 用“输入残留 / 输出残留”表达，便于把 1000× 目标写成
  * 一个可验收的数字；输出完全清零时 `residueZero` 为 true。
  */
-export function compareReconstruction(input, output, options = {}) {
+export function compareReconstruction(
+  input: string,
+  output: string,
+  options: MarkerOptions = {}
+) {
   const before = measureDepth(input, options);
   const after = measureDepth(output, options);
   const residueZero = after.residue === 0;
@@ -256,11 +330,11 @@ export function compareReconstruction(input, output, options = {}) {
 
 /**
  * 在语料上运行一次重建并汇总分数。
- *
- * @param {Array<{ id: string, code: string, options?: object }>} cases
- * @param {{ mode?: string, threshold?: number, highLimits?: boolean }} [options]
  */
-export async function runScoreboard(cases, options = {}) {
+export async function runScoreboard(
+  cases: readonly ScoreboardCase[],
+  options: ScoreboardOptions = {}
+) {
   const mode = options.mode ?? "rebuild";
   const threshold = options.threshold ?? 1000;
 
@@ -270,7 +344,7 @@ export async function runScoreboard(cases, options = {}) {
     );
   }
 
-  const results = [];
+  const results: ScoreboardCaseResult[] = [];
 
   for (const testCase of cases) {
     const output = await transformCase(testCase, mode, options.highLimits);
@@ -278,7 +352,7 @@ export async function runScoreboard(cases, options = {}) {
       id: testCase.id,
       mode,
       ok: output.ok,
-      error: output.error ?? null,
+      error: output.ok ? null : output.error,
       code: output.code,
       metrics: output.ok
         ? compareReconstruction(testCase.code, output.code, testCase.options)
@@ -294,7 +368,11 @@ export async function runScoreboard(cases, options = {}) {
   };
 }
 
-async function transformCase(testCase, mode, highLimits) {
+async function transformCase(
+  testCase: ScoreboardCase,
+  mode: string,
+  highLimits = false
+) {
   const options = {
     ...testCase.options,
     filename: testCase.id,
@@ -302,17 +380,26 @@ async function transformCase(testCase, mode, highLimits) {
 
   try {
     if (mode === "rebuild") {
-      return { ok: true, code: rebuildBundle(testCase.code, options).code };
+      return {
+        ok: true,
+        code: rebuildBundle(testCase.code, options).code,
+      } satisfies TransformOutcome;
     }
 
     if (mode === "deobfuscate") {
-      return { ok: true, code: deobfuscate(testCase.code, options) };
+      return {
+        ok: true,
+        code: deobfuscate(testCase.code, options),
+      } satisfies TransformOutcome;
     }
 
     if (mode === "clean") {
       const result = await cleanBundle(testCase.code, options);
 
-      return { ok: true, code: result.code };
+      return {
+        ok: true,
+        code: result.code,
+      } satisfies TransformOutcome;
     }
 
     const result = await cleanBundle(testCase.code, {
@@ -322,13 +409,16 @@ async function transformCase(testCase, mode, highLimits) {
       ...(highLimits ? { sandboxOptions: SANDBOX_HIGH_LIMITS } : {}),
     });
 
-    return { ok: true, code: result.code };
+    return {
+      ok: true,
+      code: result.code,
+    } satisfies TransformOutcome;
   } catch (error) {
     return {
       ok: false,
       code: testCase.code,
-      error: error?.message ?? String(error),
-    };
+      error: error instanceof Error ? error.message : String(error),
+    } satisfies TransformOutcome;
   }
 }
 
@@ -341,7 +431,10 @@ const SANDBOX_HIGH_LIMITS = Object.freeze({
   maxReplayTotalBytes: 32_000_000,
 });
 
-function summarize(results, threshold) {
+function summarize(
+  results: readonly ScoreboardCaseResult[],
+  threshold: number
+) {
   let residueBefore = 0;
   let residueAfter = 0;
   let bytesBefore = 0;
@@ -394,14 +487,38 @@ function summarize(results, threshold) {
 }
 
 function createMarkerCounts() {
-  return Object.fromEntries(OBFUSCATION_KEYS.map((key) => [key, 0]));
+  return {
+    hexLiterals: 0,
+    escapedStrings: 0,
+    negatedBooleans: 0,
+    voidZero: 0,
+    bracketStringMembers: 0,
+    templateLiterals: 0,
+    unaryCoercions: 0,
+    literalMemberAccess: 0,
+    stringTables: 0,
+    tableEntries: 0,
+    stringTableLookups: 0,
+    resolvedTableLookups: 0,
+    decoderFunctions: 0,
+    decoderCalls: 0,
+    dispatchers: 0,
+    dispatcherStates: 0,
+    opaquePredicates: 0,
+    iifeWrappers: 0,
+    sequenceExpressions: 0,
+    uninitializedDeclarators: 0,
+  };
 }
 
-function sumResidue(counts) {
+function sumResidue(counts: MarkerCounts) {
   return OBFUSCATION_KEYS.reduce((total, key) => total + counts[key], 0);
 }
 
-function reduction(before, after) {
+function reduction(
+  before: number | null | undefined,
+  after: number | null | undefined
+) {
   if (before == null || after == null || before === 0) {
     return null;
   }
@@ -409,7 +526,7 @@ function reduction(before, after) {
   return 1 - after / before;
 }
 
-function describeTable(node) {
+function describeTable(node: t.Node | null | undefined) {
   if (t.isArrayExpression(node)) {
     const values = node.elements.filter((element) => element != null);
     const literal = values.every(
@@ -417,7 +534,12 @@ function describeTable(node) {
     );
 
     if (literal && values.length >= 2) {
-      return { kind: "array", entries: values.length };
+      const description: TableDescription = {
+        kind: "array",
+        entries: values.length,
+      };
+
+      return description;
     }
 
     return null;
@@ -434,14 +556,19 @@ function describeTable(node) {
     );
 
     if (literal && properties.length >= 2) {
-      return { kind: "object", entries: properties.length };
+      const description: TableDescription = {
+        kind: "object",
+        entries: properties.length,
+      };
+
+      return description;
     }
   }
 
   return null;
 }
 
-function isDecoderFunction(functionPath) {
+function isDecoderFunction(functionPath: NodePath | null | undefined) {
   if (!functionPath?.node) {
     return false;
   }
@@ -483,7 +610,7 @@ function isDecoderFunction(functionPath) {
   return signals >= 2;
 }
 
-function countUnary(path, counts) {
+function countUnary(path: NodePath<t.UnaryExpression>, counts: MarkerCounts) {
   const { operator, argument } = path.node;
 
   if (operator === "!" && t.isNumericLiteral(argument)) {
@@ -504,7 +631,11 @@ function countUnary(path, counts) {
   }
 }
 
-function countMember(path, counts, tables) {
+function countMember(
+  path: NodePath<t.MemberExpression>,
+  counts: MarkerCounts,
+  tables: Map<Binding, TableDescription>
+) {
   const { node } = path;
 
   if (node.computed && t.isStringLiteral(node.property)) {
@@ -525,18 +656,27 @@ function countMember(path, counts, tables) {
 
   const binding = path.scope.getBinding(node.object.name);
 
-  if (!binding || !tables.has(binding)) {
+  if (!binding) {
+    return;
+  }
+
+  const table = tables.get(binding);
+
+  if (!table) {
     return;
   }
 
   counts.stringTableLookups += 1;
 
-  if (resolveTableEntry(tables.get(binding), node)) {
+  if (resolveTableEntry(table, node)) {
     counts.resolvedTableLookups += 1;
   }
 }
 
-function resolveTableEntry(table, member) {
+function resolveTableEntry(
+  table: TableDescription,
+  member: t.MemberExpression
+) {
   if (table.kind === "array" && member.computed) {
     return t.isNumericLiteral(member.property);
   }
@@ -550,7 +690,11 @@ function resolveTableEntry(table, member) {
   return false;
 }
 
-function countCall(path, counts, decoders) {
+function countCall(
+  path: NodePath<t.CallExpression>,
+  counts: MarkerCounts,
+  decoders: Set<Binding>
+) {
   const { callee } = path.node;
 
   if (t.isIdentifier(callee)) {
@@ -568,7 +712,7 @@ function countCall(path, counts, decoders) {
   }
 }
 
-function isDispatcher(path) {
+function isDispatcher(path: NodePath<t.SwitchStatement>) {
   const loop = path.findParent(
     (parent) =>
       parent.isWhileStatement() ||
@@ -580,7 +724,13 @@ function isDispatcher(path) {
     return false;
   }
 
-  const test = loop.node.test;
+  const loopNode = loop.node;
+  const test =
+    t.isWhileStatement(loopNode) ||
+    t.isDoWhileStatement(loopNode) ||
+    t.isForStatement(loopNode)
+      ? loopNode.test
+      : null;
 
   if (test != null && !t.isBooleanLiteral(test, { value: true })) {
     return false;
@@ -606,23 +756,23 @@ function isDispatcher(path) {
   return transitions >= 2;
 }
 
-function isConstantTest(test) {
-  if (t.isBooleanLiteral(test) || t.isNumericLiteral(test)) {
+function isConstantTest(node: t.Node | null | undefined) {
+  if (t.isBooleanLiteral(node) || t.isNumericLiteral(node)) {
     return true;
   }
 
   if (
-    t.isUnaryExpression(test, { operator: "!" }) &&
-    t.isNumericLiteral(test.argument)
+    t.isUnaryExpression(node, { operator: "!" }) &&
+    t.isNumericLiteral(node.argument)
   ) {
-    return test.argument.value === 0 || test.argument.value === 1;
+    return node.argument.value === 0 || node.argument.value === 1;
   }
 
   return false;
 }
 
-function parseArgs(argv) {
-  const options = {
+function parseArgs(argv: readonly string[]) {
+  const options: ScoreboardArgs = {
     mode: "rebuild",
     threshold: 1000,
     inputs: [],
@@ -634,18 +784,22 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index];
 
+    if (argument === undefined) {
+      break;
+    }
+
     if (argument === "--mode") {
-      options.mode = argv[++index];
+      options.mode = readValue(argv, ++index, argument);
       continue;
     }
 
     if (argument === "--threshold") {
-      options.threshold = Number(argv[++index]);
+      options.threshold = Number(readValue(argv, ++index, argument));
       continue;
     }
 
     if (argument === "--input") {
-      options.inputs.push(argv[++index]);
+      options.inputs.push(readValue(argv, ++index, argument));
       continue;
     }
 
@@ -660,7 +814,7 @@ function parseArgs(argv) {
     }
 
     if (argument === "--out") {
-      options.out = argv[++index];
+      options.out = readValue(argv, ++index, argument);
       continue;
     }
 
@@ -675,7 +829,17 @@ function parseArgs(argv) {
   return options;
 }
 
-function loadCases(inputs, cwd) {
+function readValue(argv: readonly string[], index: number, flag: string) {
+  const value = argv[index];
+
+  if (value === undefined) {
+    throw new Error(`${flag} requires a value`);
+  }
+
+  return value;
+}
+
+function loadCases(inputs: readonly string[], cwd: string) {
   const targets =
     inputs.length > 0
       ? inputs
@@ -684,7 +848,7 @@ function loadCases(inputs, cwd) {
           .filter((name) => name.endsWith(".js"))
           .map((name) => path.join(cwd, "sample", name));
 
-  return targets.map((target) => {
+  const cases: ScoreboardCase[] = targets.map((target) => {
     const absolute = path.resolve(cwd, target);
 
     return {
@@ -692,9 +856,14 @@ function loadCases(inputs, cwd) {
       code: fs.readFileSync(absolute, "utf-8"),
     };
   });
+
+  return cases;
 }
 
-function renderTable(summary, results) {
+function renderTable(
+  summary: ReturnType<typeof summarize>,
+  results: readonly ScoreboardCaseResult[]
+) {
   const lines = [
     "id".padEnd(24),
     "residue".padStart(16),
@@ -709,7 +878,8 @@ function renderTable(summary, results) {
     }
 
     const { residue, depth } = result.metrics;
-    const ratio = residue.residueZero ? "∞" : residue.residueRatio.toFixed(2);
+    const ratio =
+      residue.residueRatio == null ? "∞" : residue.residueRatio.toFixed(2);
     const depthValue =
       depth.compactBytes.reduction == null
         ? "-"
@@ -719,17 +889,17 @@ function renderTable(summary, results) {
     return `${result.id.padEnd(24)} ${`${residue.before}->${residue.after}`.padStart(16)} ${ratio.padStart(10)} ${depthValue.padStart(10)} ${status.padStart(8)}`;
   });
 
-  const summaryLine = `total residue ${summary.residueBefore} -> ${summary.residueAfter}, ratio ${summary.residueRatio == null ? "∞" : summary.residueRatio.toFixed(2)}x, compact bytes ${(summary.depth.compactBytesReduction * 100).toFixed(1)}% smaller, threshold ${summary.threshold}x: ${summary.meetsThreshold ? "PASS" : "OPEN"}`;
+  const summaryLine = `total residue ${summary.residueBefore} -> ${summary.residueAfter}, ratio ${summary.residueRatio == null ? "∞" : summary.residueRatio.toFixed(2)}x, compact bytes ${((summary.depth.compactBytesReduction ?? 0) * 100).toFixed(1)}% smaller, threshold ${summary.threshold}x: ${summary.meetsThreshold ? "PASS" : "OPEN"}`;
 
   return [lines, ...rows, "", summaryLine].join("\n");
 }
 
-async function main(argv) {
+async function main(argv: readonly string[]) {
   const options = parseArgs(argv);
 
   if (options.help) {
     process.stdout.write(
-      "Usage: node tests/vv/scoreboard.js [--mode rebuild|deobfuscate|clean|clean-sandbox] [--input file] [--threshold n] [--high-limits] [--json] [--out file]\n"
+      "Usage: node packages/verification/dist/vv/scoreboard.js [--mode rebuild|deobfuscate|clean|clean-sandbox] [--input file] [--threshold n] [--high-limits] [--json] [--out file]\n"
     );
     return;
   }

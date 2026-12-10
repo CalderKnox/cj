@@ -1,17 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { LaneFinding } from "../lanes.js";
+
 /** 逐文件测试下限的基线；与 `test/analysis` 的文件清单同一纪律。 */
-export const CORPUS_FLOOR_PATH = "tests/vv/baselines/test-files.json";
+export const CORPUS_FLOOR_PATH =
+  "packages/verification/src/vv/baselines/test-files.json";
+
+/** 读取到的逐文件下限；不可用时 reason 说明原因。 */
+export interface CorpusFloor {
+  available: boolean;
+  files: Record<string, number>;
+  reason: string | null;
+}
+
+/** 测试套件结果中逐文件的最小形状。 */
+export interface FileTestResult {
+  name: string;
+  tests?: number;
+}
 
 /**
  * 读取逐文件测试下限。基线缺失或格式不对时返回 `available:false`，
  * 由调用方失败关闭（只在真实语料门禁上启用）。
- *
- * @param {string} cwd
  */
-export function loadCorpusFloor(cwd) {
-  let parsed;
+export function loadCorpusFloor(cwd: string) {
+  let parsed: unknown;
 
   try {
     parsed = JSON.parse(
@@ -21,16 +35,19 @@ export function loadCorpusFloor(cwd) {
     return { available: false, files: {}, reason: "test-baseline-unreadable" };
   }
 
-  const { files } = parsed ?? {};
+  const files =
+    typeof parsed === "object" && parsed !== null && "files" in parsed
+      ? Reflect.get(parsed, "files")
+      : undefined;
 
   if (!files || typeof files !== "object" || Array.isArray(files)) {
     return { available: false, files: {}, reason: "test-baseline-invalid" };
   }
 
-  const entries = {};
+  const entries: Record<string, number> = {};
 
   for (const [name, count] of Object.entries(files)) {
-    if (!Number.isInteger(count) || count < 0) {
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
       return { available: false, files: {}, reason: "test-baseline-invalid" };
     }
 
@@ -43,11 +60,11 @@ export function loadCorpusFloor(cwd) {
 /**
  * 对比本次运行的逐文件测试数与基线：文件消失或测试数下降都失败。
  * 新增文件不在基线内不算错误；提高基线需要同一次改动显式更新。
- *
- * @param {Array<{ name: string, tests?: number }>} fileResults
- * @param {{ available: boolean, files: Record<string, number>, reason: string | null }} floor
  */
-export function checkCorpusFloor(fileResults, floor) {
+export function checkCorpusFloor(
+  fileResults: readonly FileTestResult[],
+  floor: CorpusFloor
+) {
   if (!floor.available) {
     return [
       {
@@ -55,13 +72,13 @@ export function checkCorpusFloor(fileResults, floor) {
         code: "test-baseline-missing",
         message: `per-file test baseline unavailable: ${floor.reason}`,
       },
-    ];
+    ] satisfies LaneFinding[];
   }
 
   const byName = new Map(
     (fileResults ?? []).map((entry) => [entry.name, entry])
   );
-  const findings = [];
+  const findings: LaneFinding[] = [];
 
   for (const [name, expected] of Object.entries(floor.files)) {
     const entry = byName.get(name);
@@ -77,7 +94,10 @@ export function checkCorpusFloor(fileResults, floor) {
       continue;
     }
 
-    const actual = Number.isInteger(entry.tests) ? entry.tests : 0;
+    const actual =
+      typeof entry.tests === "number" && Number.isInteger(entry.tests)
+        ? entry.tests
+        : 0;
 
     if (actual < expected) {
       findings.push({

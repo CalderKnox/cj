@@ -2,7 +2,7 @@
  * cj 严格 V&V 公共入口。
  *
  * 这是仓库级验证工具，不属于发布库 API。各阶段实现位于
- * `tools/vv/stages/`，跨阶段编排在 `tools/vv/run.js`。
+ * `vv/stages/`，跨阶段编排在 `vv/run.ts`。
  */
 export {
   loadConfig,

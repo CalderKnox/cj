@@ -1,6 +1,14 @@
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
-const DIMENSIONS = [
+/** 一个组合维度：键名与至少一个可选值。 */
+interface Dimension {
+  key: string;
+  values: readonly [boolean | number, ...(boolean | number)[]];
+}
+
+const DIMENSIONS: readonly Dimension[] = [
   { key: "compact", values: [false, true] },
   { key: "comments", values: [true, false] },
   { key: "maxRounds", values: [1, 4] },
@@ -14,7 +22,7 @@ export const combinatorialLane = {
   id: "test/combinatorial",
   label: "组合测试",
   category: "test",
-  async run(ctx) {
+  async run(ctx: TestLaneContext) {
     const { maxCases } = ctx.config.test.combinatorial;
     const combinations = pairwise(DIMENSIONS);
 
@@ -41,7 +49,7 @@ export const combinatorialLane = {
       };
     }
 
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let executed = 0;
     let mismatched = 0;
 
@@ -105,25 +113,32 @@ export const combinatorialLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;
 
 /** 生成覆盖任意两个维度取值对的 pairwise 组合。其余维度取首值。 */
-function pairwise(dimensions) {
-  const combinations = [];
-  const seen = new Set();
+function pairwise(dimensions: readonly Dimension[]) {
+  const combinations: Record<string, boolean | number>[] = [];
+  const seen = new Set<string>();
 
   for (let left = 0; left < dimensions.length; left++) {
     for (let right = left + 1; right < dimensions.length; right++) {
-      for (const leftValue of dimensions[left].values) {
-        for (const rightValue of dimensions[right].values) {
-          const combination = {};
+      const leftDimension = dimensions[left];
+      const rightDimension = dimensions[right];
+
+      if (!leftDimension || !rightDimension) {
+        continue;
+      }
+
+      for (const leftValue of leftDimension.values) {
+        for (const rightValue of rightDimension.values) {
+          const combination: Record<string, boolean | number> = {};
 
           for (const dimension of dimensions) {
             combination[dimension.key] = dimension.values[0];
           }
 
-          combination[dimensions[left].key] = leftValue;
-          combination[dimensions[right].key] = rightValue;
+          combination[leftDimension.key] = leftValue;
+          combination[rightDimension.key] = rightValue;
 
           const key = JSON.stringify(combination);
 

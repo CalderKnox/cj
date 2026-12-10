@@ -2,17 +2,19 @@ import { deobfuscate } from "cj";
 import fc from "fast-check";
 
 import { execute } from "../harness/execute.js";
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 
 /** 属性测试：对常量折叠 / 字符串 / 条件 / 查表施加任意输入，验证输出值。 */
 export const propertyLane = {
   id: "test/property",
   label: "属性测试",
   category: "test",
-  async run(ctx) {
+  async run(ctx: TestLaneContext) {
     const { runs } = ctx.config.test.property;
     const { seed } = ctx.config.test.fuzz;
 
-    const properties = [
+    const properties: readonly { id: string; run: () => void }[] = [
       {
         id: "constant-arithmetic",
         run() {
@@ -87,7 +89,7 @@ export const propertyLane = {
       },
     ];
 
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let passed = 0;
 
     for (const property of properties) {
@@ -99,7 +101,7 @@ export const propertyLane = {
           severity: "error",
           code: "property-failed",
           file: property.id,
-          message: error?.message ?? String(error),
+          message: error instanceof Error ? error.message : String(error),
         });
       }
     }
@@ -116,4 +118,4 @@ export const propertyLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

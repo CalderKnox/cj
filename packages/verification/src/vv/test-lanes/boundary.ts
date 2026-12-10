@@ -1,5 +1,7 @@
 import { truncate } from "../harness/stable.js";
 import { parseCode } from "../harness/static-analysis.js";
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
 const CASES = [
@@ -28,8 +30,8 @@ export const boundaryLane = {
   id: "test/boundary",
   label: "边界测试",
   category: "test",
-  async run(ctx) {
-    const findings = [];
+  async run(ctx: TestLaneContext) {
+    const findings: LaneFinding[] = [];
     let executed = 0;
     let mismatched = 0;
     let transformErrors = 0;
@@ -51,7 +53,7 @@ export const boundaryLane = {
           severity: "error",
           code: "boundary-transform-error",
           file: boundary.id,
-          message: fresh.error.message,
+          message: fresh.error?.message ?? "transform failed",
         });
         continue;
       }
@@ -78,7 +80,9 @@ export const boundaryLane = {
           severity: "error",
           code: "boundary-idempotency-error",
           file: boundary.id,
-          message: second.ok ? "输出不幂等" : second.error.message,
+          message: second.ok
+            ? "输出不幂等"
+            : (second.error?.message ?? "transform failed"),
         });
       }
 
@@ -132,4 +136,4 @@ export const boundaryLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

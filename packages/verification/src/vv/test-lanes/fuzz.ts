@@ -1,5 +1,7 @@
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
 import { generatePrograms } from "./generators.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
 /** 模糊测试：seeded 随机程序 + 去混淆 + 差分执行。 */
@@ -7,10 +9,10 @@ export const fuzzLane = {
   id: "test/fuzz",
   label: "模糊测试",
   category: "test",
-  async run(ctx) {
+  async run(ctx: TestLaneContext) {
     const { cases, seed } = ctx.config.test.fuzz;
     const programs = generatePrograms({ count: cases, seed });
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let matched = 0;
     let mismatched = 0;
     let transformErrors = 0;
@@ -28,7 +30,7 @@ export const fuzzLane = {
           severity: "error",
           code: "fuzz-transform-error",
           file: `fuzz/${index}`,
-          message: fresh.error.message,
+          message: fresh.error?.message ?? "transform failed",
           evidence: { code: truncate(code, 1500) },
         });
         continue;
@@ -93,4 +95,4 @@ export const fuzzLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

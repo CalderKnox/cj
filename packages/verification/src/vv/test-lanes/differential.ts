@@ -1,3 +1,5 @@
+import type { LaneFinding } from "../lanes.js";
+import type { TestLane, TestLaneContext } from "./helpers.js";
 import { compareBehavior, executionSnapshot } from "./helpers.js";
 
 /** 差分测试：原程序 vs 去混淆输出的运行时行为。 */
@@ -5,12 +7,12 @@ export const differentialLane = {
   id: "test/differential",
   label: "差分测试",
   category: "test",
-  async run(ctx) {
+  async run(ctx: TestLaneContext) {
     const cases = ctx.cases.filter(
       (testCase) => testCase.capabilities?.differential !== false
     );
 
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let checked = 0;
     let matched = 0;
     let mismatched = 0;
@@ -25,7 +27,7 @@ export const differentialLane = {
           severity: "error",
           code: "differential-transform-error",
           file: testCase.id,
-          message: outcome.error.message,
+          message: outcome.error?.message ?? "transform failed",
         });
         continue;
       }
@@ -79,4 +81,4 @@ export const differentialLane = {
       findings,
     };
   },
-};
+} satisfies TestLane;

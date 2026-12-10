@@ -1,10 +1,15 @@
+/** 生成器使用的确定性随机源。 */
+type Random = () => number;
+
 /**
  * 确定性随机程序生成器。
  *
  * 只生成自包含、无 IO、可在 node:vm 中运行的小程序；seed 固定时序列完全
  * 可复现。fuzz / property / statistical 三个 lane 共用。
  */
-export function mulberry32(seed) {
+
+/** 创建 mulberry32 PRNG；相同 seed 产生相同序列。 */
+export function mulberry32(seed: number) {
   let state = seed >>> 0;
 
   return function next() {
@@ -17,9 +22,18 @@ export function mulberry32(seed) {
   };
 }
 
-export function generatePrograms({ count, seed, useLetEvery = 4 }) {
+/** 生成 `count` 个可复现的随机程序。 */
+export function generatePrograms({
+  count,
+  seed,
+  useLetEvery = 4,
+}: {
+  count: number;
+  seed: number;
+  useLetEvery?: number;
+}) {
   const random = mulberry32(seed);
-  const programs = [];
+  const programs: string[] = [];
 
   for (let index = 0; index < count; index++) {
     programs.push(makeProgram(random, { useLet: index % useLetEvery === 0 }));
@@ -28,9 +42,10 @@ export function generatePrograms({ count, seed, useLetEvery = 4 }) {
   return programs;
 }
 
-export function makeProgram(random, { useLet }) {
+/** 生成单个自包含程序。 */
+export function makeProgram(random: Random, { useLet }: { useLet: boolean }) {
   const variables = ["a", "b", "c"];
-  const body = [];
+  const body: string[] = [];
 
   if (useLet) {
     body.push(makeLetDeclaration(random, variables));
@@ -61,11 +76,18 @@ export function makeProgram(random, { useLet }) {
   })()`;
 }
 
-function pick(random, values) {
-  return values[Math.floor(random() * values.length)];
+function pick<T>(random: Random, values: readonly T[]) {
+  const index = Math.floor(random() * values.length);
+  const value = values[index];
+
+  if (value === undefined) {
+    throw new Error("pick() requires a non-empty values array");
+  }
+
+  return value;
 }
 
-function makeExpression(random, variables) {
+function makeExpression(random: Random, variables: readonly string[]) {
   const kind = pick(random, ["literal", "literal", "read", "binary", "call"]);
   const literal = pick(random, ["0", "1", "2", '"x"', "true", "null"]);
   const variable = pick(random, variables);
@@ -89,11 +111,18 @@ function makeExpression(random, variables) {
   }
 }
 
-function makeAssignmentStatement(random, variables, counter) {
+function makeAssignmentStatement(
+  random: Random,
+  variables: readonly string[],
+  counter: number
+) {
   const variable = pick(random, variables);
   const expression = makeExpression(random, variables);
 
-  const templates = [
+  const templates: readonly ((
+    variable: string,
+    expression: string
+  ) => string)[] = [
     (v, e) => `${v} = ${e};`,
     (v, e) => `${v} = ${e}, log.push(String(${v}));`,
     (v, e) => `log.push("s"), ${v} = ${e};`,
@@ -111,7 +140,7 @@ function makeAssignmentStatement(random, variables, counter) {
   return pick(random, templates)(variable, expression);
 }
 
-function makeVarDeclaration(random, variables) {
+function makeVarDeclaration(random: Random, variables: readonly string[]) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
@@ -124,7 +153,7 @@ function makeVarDeclaration(random, variables) {
   return `var ${declarators.join(", ")};`;
 }
 
-function makeLetDeclaration(random, variables) {
+function makeLetDeclaration(random: Random, variables: readonly string[]) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
