@@ -28,6 +28,6 @@
     "@cj/analysis": "workspace:*",
     "@cj/core": "workspace:*",
     "@cj/engine": "workspace:*",
-    "oxlint": "^1.95.0"
+    "oxlint": "^1.97.0"
   }
 }
