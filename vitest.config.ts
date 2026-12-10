@@ -1,12 +1,32 @@
+import { fileURLToPath } from "node:url";
+
 /**
- * Vitest discovery guard.
+ * Vitest discovery and workspace package resolution.
  *
- * Agent worktrees (`.claude/`, `.orca/`) contain full copies of the repository.
- * Without this exclusion, `vitest run` discovers their tests too, producing
- * duplicate file names that corrupt V&V lane classification and inflate the
- * test count. Only the canonical checkout under the project root is tested.
+ * Agent worktrees (`.claude/`, `.orca/`) contain full repository copies.
+ * Excluding them keeps lane classification tied to this checkout. Package
+ * aliases point tests at source files while the build resolves published dist
+ * exports through project references.
  */
+const packageSource = (name: string): string =>
+  fileURLToPath(new URL(`./packages/${name}/src`, import.meta.url));
+
 export default {
+  resolve: {
+    alias: [
+      { find: /^@cj\/core(?=\/|$)/, replacement: packageSource("core") },
+      { find: /^@cj\/engine(?=\/|$)/, replacement: packageSource("engine") },
+      {
+        find: /^@cj\/analysis(?=\/|$)/,
+        replacement: packageSource("analysis"),
+      },
+      {
+        find: /^@cj\/restore(?=\/|$)/,
+        replacement: packageSource("restore"),
+      },
+      { find: /^cj(?=\/|$)/, replacement: packageSource("cj") },
+    ],
+  },
   test: {
     exclude: [
       "**/node_modules/**",

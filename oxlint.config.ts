@@ -178,10 +178,19 @@ export default defineConfig({
     landmines,
     antiSlop,
   ],
-  ignorePatterns: [...core.ignorePatterns, "sample/**", ".mcp.json"],
+  ignorePatterns: [
+    ...core.ignorePatterns,
+    "sample/**",
+    ".mcp.json",
+    "packages/*/dist/**",
+    "**/node_modules/**",
+  ],
   overrides: [
     {
-      files: ["src/cli.js", "src/cli/**/*.js"],
+      files: [
+        "packages/cj/src/cli.{js,ts}",
+        "packages/cj/src/cli/**/*.{js,ts}",
+      ],
       rules: {
         "no-restricted-imports": [
           "error",
@@ -189,7 +198,7 @@ export default defineConfig({
             paths: ["node:vm", "vm", "quickjs-wasi"],
             patterns: [
               {
-                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                regex: "^(quickjs-wasi/)|^@cj/engine(?:/|$)",
                 message: "Use the restore entry points from the CLI.",
               },
             ],
@@ -198,7 +207,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/restore/restore.js"],
+      files: ["packages/restore/src/restore.{js,ts}"],
       rules: {
         "no-restricted-imports": [
           "error",
@@ -214,19 +223,21 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/engine/**/*.js"],
+      files: ["packages/engine/src/**/*.{js,ts}"],
       rules: {
         "no-restricted-imports": [
           "error",
           {
             patterns: [
               {
-                regex: "(^|/)restore(/|$)",
-                message: "Keep dependencies on restore out of engine.",
+                regex: "^@cj/(?:analysis|restore)(?:/|$)|^cj(?:/|$)",
+                message:
+                  "Keep analysis and restore dependencies out of engine.",
               },
               {
-                regex: "(^|/)(deobfuscate|cli)[.]js$",
-                message: "Use lower-level helpers from engine.",
+                regex: "^@babel/",
+                message:
+                  "The execution engine must not depend on the parser frontend.",
               },
             ],
           },
@@ -234,7 +245,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/insights/**/*.js"],
+      files: ["packages/analysis/src/**/*.{js,ts}"],
       rules: {
         "no-restricted-imports": [
           "error",
@@ -242,11 +253,11 @@ export default defineConfig({
             paths: ["node:vm", "vm", "quickjs-wasi"],
             patterns: [
               {
-                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                regex: "^(quickjs-wasi/)|^@cj/engine(?:/|$)",
                 message: "Keep execution in engine.",
               },
               {
-                regex: "(^|/)restore(/|$)|(^|/)(deobfuscate|cli)[.]js$",
+                regex: "^@cj/restore(?:/|$)|^cj(?:/|$)",
                 message:
                   "Keep entry points and restore orchestration out of analysis.",
               },
@@ -256,7 +267,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/restore/transformer/**/*.js"],
+      files: ["packages/restore/src/transformer/**/*.{js,ts}"],
       rules: {
         "no-restricted-imports": [
           "error",
@@ -264,12 +275,12 @@ export default defineConfig({
             paths: ["node:vm", "vm", "quickjs-wasi"],
             patterns: [
               {
-                regex: "^(quickjs-wasi/)|(^|/)engine(/|$)",
+                regex: "^(quickjs-wasi/)|^@cj/engine(?:/|$)",
                 message:
                   "Keep execution in engine and inject executors into passes.",
               },
               {
-                regex: "(^|/)(deobfuscate|cli)[.]js$",
+                regex: "^cj(?:/|$)|^@cj/restore/deobfuscate[.]js$",
                 message: "Keep entry points out of transform passes.",
               },
             ],
@@ -278,13 +289,22 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/engine/runtime/vm.js", "tests/**"],
+      files: ["**/*.ts"],
+      rules: {
+        // TypeScript signatures are the authoritative parameter/return contract;
+        // keeping JSDoc tags in sync would duplicate the compiler's work.
+        "jsdoc/require-param": "off",
+        "jsdoc/require-returns": "off",
+      },
+    },
+    {
+      files: ["packages/engine/src/runtime/vm.ts", "tests/**"],
       rules: { "sonarjs/code-eval": "off" },
     },
     {
       files: [
-        "src/engine/runtime/result.js",
-        "src/restore/transformer/expression/string-decoders.js",
+        "packages/engine/src/runtime/result.ts",
+        "packages/restore/src/transformer/expression/string-decoders.ts",
         "tests/rebuild/property-completion.test.js",
         "tests/vv/checks/documentation.js",
         "tests/vv/harness/execute.js",
@@ -293,25 +313,27 @@ export default defineConfig({
     },
     {
       files: [
-        "src/insights/symbolic-feasibility.js",
+        "packages/analysis/src/symbolic-feasibility.ts",
         "tests/restore/formal.test.js",
       ],
       rules: { "sonarjs/arguments-order": "off" },
     },
     {
-      files: ["src/engine/verify/probes/isolation.js"],
+      files: ["packages/engine/src/verify/probes/isolation.ts"],
       rules: { "sonarjs/duplicates-in-character-class": "off" },
     },
     {
       files: [
-        "src/engine/runtime/serialize.js",
-        "src/insights/effect-model.js",
-        "src/restore/transformer/expression/evaluator.js",
+        "packages/engine/src/runtime/serialize.ts",
+        "packages/analysis/src/effect-model.ts",
+        "packages/restore/src/transformer/expression/evaluator.ts",
       ],
       rules: { "sonarjs/no-inconsistent-returns": "off" },
     },
     {
-      files: ["src/restore/transformer/expression/constant-propagation.js"],
+      files: [
+        "packages/restore/src/transformer/expression/constant-propagation.ts",
+      ],
       rules: { "sonarjs/no-invariant-returns": "off" },
     },
     {
@@ -319,11 +341,14 @@ export default defineConfig({
       rules: { "sonarjs/no-os-command-from-path": "off" },
     },
     {
-      files: ["src/insights/callgraph.js"],
+      files: ["packages/analysis/src/callgraph.ts"],
       rules: { "sonarjs/no-unused-collection": "off" },
     },
     {
-      files: ["src/insights/cfg.js", "tests/rebuild/property-grammar.test.js"],
+      files: [
+        "packages/analysis/src/cfg.ts",
+        "tests/rebuild/property-grammar.test.js",
+      ],
       rules: { "sonarjs/no-unused-function-argument": "off" },
     },
   ],

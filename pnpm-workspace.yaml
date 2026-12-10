@@ -1,5 +1,9 @@
+packages:
+  - packages/*
+
 allowBuilds:
   lefthook: true
+
 permissions:
   ultracite:
     skills: false
