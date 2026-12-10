@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-MATERIAL = re.compile(r"^(?:AGENTS\.md|(?:README|CHANGELOG)\.md|\.(?:claude|github|agents)/.*\.md|(?:docs|src|ontology)/.*\.md)$")
+ROOT = HERE.parents[3]
+MATERIAL = re.compile(r"^(?:AGENTS\.md|(?:README|CHANGELOG)\.md|\.(?:claude|github|agents)/.*\.md|(?:docs|packages|scripts|ontology)/.*\.md)$")
 READ_COMMAND = re.compile(r"\b(?:cat|sed|head|tail|awk|read_text|read_file|nl|bat|less)\b")
 SEARCH_COMMAND = re.compile(r"\b(?:rg|grep|git\s+grep)\b")
 
@@ -45,7 +46,7 @@ def audit(repo, tree, transcript, inventory):
         command = item.get("command", "") or json.dumps(item.get("arguments", {}))
         external_command = command.replace(str(repo), "")
         other_checkout = (
-            str(HERE.parents[1]) in external_command
+            str(ROOT) in external_command
             or str(repo.parent) in external_command
             or re.search(r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))", external_command)
         )

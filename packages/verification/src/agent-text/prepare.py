@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tarfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 PROTOCOL = json.loads(Path(__file__).with_name("protocol.json").read_text())
 
 

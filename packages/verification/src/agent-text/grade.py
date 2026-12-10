@@ -55,7 +55,7 @@ def grade(repo, results, transcript):
         package = packages[0]
         run(sandbox, "tar", "-xzf", str(package), check=True)
         built = sandbox / "package"
-        (built / "node_modules").symlink_to(HERE.parents[1] / "node_modules", target_is_directory=True)
+        (built / "node_modules").symlink_to(repo / "node_modules", target_is_directory=True)
         probes = run(sandbox, "node", str(HERE / "probes.mjs"), str(built))
         if probes.returncode:
             return {"valid": False, "reason": "probe harness could not load package"}
