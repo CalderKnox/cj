@@ -1,26 +1,35 @@
 import { buildCallGraph } from "@cj/analysis/callgraph.js";
 import { buildProgramIR } from "@cj/analysis/ir.js";
 import { createProbePlan } from "@cj/analysis/probe-plan.js";
+import type { ProbePlanContext } from "@cj/analysis/probe-plan.js";
 import { executeSymbolically } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
 /**
  * @param {string} code
  * @param {object} [extra]
  */
-function plan(code, extra = {}) {
+function plan(code: string, extra: Partial<ProbePlanContext> = {}) {
   const fixture = buildFixture(code);
   const ir = buildProgramIR(fixture);
   const callgraph = buildCallGraph(fixture, { ir });
-  const symbolicResults = new Map();
+  const symbolicResults = new Map<
+    number,
+    ReturnType<typeof executeSymbolically>
+  >();
 
   for (const cfg of fixture.functions) {
-    symbolicResults.set(
-      cfg.id,
-      executeSymbolically(cfg, { references: ir.referencesById.get(cfg.id) })
-    );
+    symbolicResults.set(cfg.id, executeSymbolically(cfg));
   }
 
   return {
@@ -44,7 +53,9 @@ describe(createProbePlan, () => {
         return 2;
       }
     `);
-    const branch = probePlan.probes.find((entry) => entry.kind === "branch");
+    const branch = defined(
+      probePlan.probes.find((entry) => entry.kind === "branch")
+    );
 
     expect(branch).toBeTruthy();
     expect(branch.question).toContain("test");
@@ -59,7 +70,9 @@ describe(createProbePlan, () => {
         return 2;
       }
     `);
-    const branch = probePlan.probes.find((entry) => entry.kind === "branch");
+    const branch = defined(
+      probePlan.probes.find((entry) => entry.kind === "branch")
+    );
 
     expect(branch.expectation).toBe("false");
     expect(branch.priority).toBe("medium");
@@ -104,7 +117,9 @@ describe(createProbePlan, () => {
         return 2;
       }
     `);
-    const seed = probePlan.seeds.find((entry) => entry.args?.[0] === 5);
+    const seed = defined(
+      probePlan.seeds.find((entry) => entry.args?.[0] === 5)
+    );
 
     expect(seed).toBeTruthy();
     expect(seed.globals).toEqual({});
@@ -154,13 +169,13 @@ describe(createProbePlan, () => {
     `);
 
     const callgraph = buildCallGraph(fixture, { ir });
-    const symbolicResults = new Map();
+    const symbolicResults = new Map<
+      number,
+      ReturnType<typeof executeSymbolically>
+    >();
 
     for (const cfg of fixture.functions) {
-      symbolicResults.set(
-        cfg.id,
-        executeSymbolically(cfg, { references: ir.referencesById.get(cfg.id) })
-      );
+      symbolicResults.set(cfg.id, executeSymbolically(cfg));
     }
 
     const again = createProbePlan({

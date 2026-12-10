@@ -1,5 +1,7 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { resolveCall } from "@cj/analysis/call-resolve.js";
 import { calleeIdentityOf } from "@cj/analysis/call-shape.js";
 import { buildProgramCFG } from "@cj/analysis/cfg.js";
@@ -9,25 +11,43 @@ import {
 } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
-function resolveAll(code) {
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
+
+function resolveAll(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
   });
-  let programPath = null;
+  const programPaths: NodePath<t.Program>[] = [];
 
   traverse(ast, {
-    Program(path) {
-      programPath = path;
+    Program(path: NodePath<t.Program>) {
+      programPaths.push(path);
       path.stop();
     },
   });
 
+  const programPath = programPaths[0];
+
+  if (!programPath) {
+    throw new Error("fixture has no Program");
+  }
+
   const programCFG = buildProgramCFG(programPath);
   const table = createBindingTable();
-  const referencesById = new Map();
+  const referencesById = new Map<
+    number,
+    ReturnType<typeof extractReferences>
+  >();
 
   for (const cfg of programCFG.functions) {
     referencesById.set(cfg.id, extractReferences(cfg, table));
@@ -43,7 +63,12 @@ function resolveAll(code) {
   const results = [];
 
   for (const cfg of programCFG.functions) {
-    for (const call of referencesById.get(cfg.id).calls) {
+    const references = requireValue(
+      referencesById.get(cfg.id),
+      `references for CFG ${cfg.id}`
+    );
+
+    for (const call of references.calls) {
       const identity = calleeIdentityOf(call.path.node, call.path, table);
       results.push({
         call,
@@ -56,11 +81,13 @@ function resolveAll(code) {
   return results;
 }
 
-function first(code) {
-  return resolveAll(code)[0]?.outcome;
+function first(code: string) {
+  const entry = requireValue(resolveAll(code)[0], "resolved call");
+
+  return entry.outcome;
 }
 
-function calleeType(code, type) {
+function calleeType(code: string, type: string) {
   return resolveAll(code).find(
     (entry) => entry.call.path?.node?.callee?.type === type
   )?.outcome;

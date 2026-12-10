@@ -3,10 +3,12 @@ import { investigate } from "@cj/analysis/insight.js";
 import { describe, expect, it } from "vitest";
 
 /**
+ * 在 investigate 结果中按 code 查找 insight。
+ *
  * @param {object} result
  * @param {string} code
  */
-function insightByCode(result, code) {
+function insightByCode(result: ReturnType<typeof investigate>, code: string) {
   return result.insights.find((insight) => insight.code === code) ?? null;
 }
 
@@ -42,6 +44,11 @@ describe(investigate, () => {
     const insight = insightByCode(result, "tainted-flow");
 
     expect(insight).toBeTruthy();
+
+    if (!insight) {
+      throw new Error("tainted-flow insight missing");
+    }
+
     expect(["confirmed", "probable"]).toContain(insight.verdict);
     expect(insight.evidence.some((entry) => entry.kind === "sink")).toBe(true);
     expect(insight.evidence.some((entry) => entry.kind === "slice")).toBe(true);
@@ -72,6 +79,11 @@ describe(investigate, () => {
     const insight = insightByCode(result, "type/call-non-function");
 
     expect(insight).toBeTruthy();
+
+    if (!insight) {
+      throw new Error("non-callable insight missing");
+    }
+
     expect(insight.verb).toBe("deduce");
     expect(insight.subject.bindingKey).toBeTruthy();
   });
@@ -112,6 +124,10 @@ describe(investigate, () => {
     const capability = result.capabilities.find(
       (entry) => entry.id === "analyze/type-effect"
     );
+
+    if (!capability) {
+      throw new Error("type-effect capability missing");
+    }
 
     expect(result.model.types.stats.runtime).toBe(0);
     expect(result.model.types.stats.runtimeRejected).toBe(1);
@@ -160,6 +176,10 @@ describe(investigate, () => {
     const capability = result.capabilities.find(
       (entry) => entry.id === "analyze/constraint-solving"
     );
+
+    if (!capability) {
+      throw new Error("constraint-solving capability missing");
+    }
 
     expect(result.model.constraints.collectionComplete).toBe(false);
     expect(result.limitations).toContain("constraints-budget");
@@ -227,6 +247,10 @@ describe(investigate, () => {
       },
     });
 
+    if (!result.trace) {
+      throw new Error("trace missing");
+    }
+
     expect(result.trace.bound).toBe(true);
     expect(result.model.trace).toBeTruthy();
     expect(result.trace.complete).toBe(true);
@@ -237,6 +261,10 @@ describe(investigate, () => {
     const capability = result.capabilities.find(
       (entry) => entry.id === "model/cpg"
     );
+
+    if (!capability) {
+      throw new Error("cpg capability missing");
+    }
 
     expect(result.model.cpg).toBeNull();
     expect(capability.available).toBe(false);

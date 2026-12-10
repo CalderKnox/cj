@@ -1,5 +1,6 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import {
   callSiteOf,
@@ -7,51 +8,74 @@ import {
   isCallNode,
   targetNameOf,
 } from "@cj/analysis/call-shape.js";
+import type { CallNode } from "@cj/analysis/call-shape.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
-function firstCallPath(code) {
+/** 只带 `type` 的替身节点；`isCallNode` 只读取 `node.type`。 */
+function nodeOfType(type: t.Node["type"]) {
+  // SAFETY: isCallNode inspects only `node.type`; every real node type is
+  // assignable to this shape and vice versa.
+  return { type } as t.Node;
+}
+
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
+
+function firstCallPath(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
   });
   const table = createBindingTable();
-  let callPath = null;
+  const callPaths: NodePath<CallNode>[] = [];
 
   traverse(ast, {
-    CallExpression(path) {
-      callPath = path;
+    CallExpression(path: NodePath<t.CallExpression>) {
+      callPaths.push(path);
       path.stop();
     },
-    OptionalCallExpression(path) {
-      callPath = path;
+    OptionalCallExpression(path: NodePath<t.OptionalCallExpression>) {
+      callPaths.push(path);
       path.stop();
     },
-    NewExpression(path) {
-      callPath = path;
+    NewExpression(path: NodePath<t.NewExpression>) {
+      callPaths.push(path);
       path.stop();
     },
   });
+
+  const callPath = callPaths[0];
+
+  if (!callPath) {
+    throw new Error("fixture has no call");
+  }
 
   return { ast, callPath, table };
 }
 
 describe("call-shape", () => {
   it("recognizes exactly the three call node types", () => {
-    expect(isCallNode({ type: "CallExpression" })).toBe(true);
-    expect(isCallNode({ type: "NewExpression" })).toBe(true);
-    expect(isCallNode({ type: "OptionalCallExpression" })).toBe(true);
-    expect(isCallNode({ type: "TaggedTemplateExpression" })).toBe(false);
-    expect(isCallNode({ type: "ImportExpression" })).toBe(false);
+    expect(isCallNode(nodeOfType("CallExpression"))).toBe(true);
+    expect(isCallNode(nodeOfType("NewExpression"))).toBe(true);
+    expect(isCallNode(nodeOfType("OptionalCallExpression"))).toBe(true);
+    expect(isCallNode(nodeOfType("TaggedTemplateExpression"))).toBe(false);
+    expect(isCallNode(nodeOfType("ImportExpression"))).toBe(false);
     expect(isCallNode(null)).toBe(false);
   });
 
   it("names call targets without resolving bindings", () => {
-    const named = (code) =>
+    const named = (code: string) =>
       targetNameOf(firstCallPath(code).callPath.node.callee);
 
     expect(named("f()")).toBe("f");
@@ -134,15 +158,24 @@ describe("call-shape", () => {
     const fixture = buildFixture("const o = { m() {} }; o.m(x);");
     const table = createBindingTable();
     const references = fixture.referencesFor(fixture.program, table);
-    const recorded = references.calls[0];
-    let callPath = null;
+    const recorded = requireValue(
+      references.calls[0],
+      "recorded call reference"
+    );
+    const callPaths: NodePath<CallNode>[] = [];
 
     traverse(fixture.ast, {
-      CallExpression(path) {
-        callPath = path;
+      CallExpression(path: NodePath<t.CallExpression>) {
+        callPaths.push(path);
         path.stop();
       },
     });
+
+    const callPath = callPaths[0];
+
+    if (!callPath) {
+      throw new Error("fixture has no call path");
+    }
 
     const site = callSiteOf(callPath, table, recorded.nodeId);
 

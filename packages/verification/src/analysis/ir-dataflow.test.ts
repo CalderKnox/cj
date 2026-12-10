@@ -1,14 +1,17 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { buildProgramCFG } from "@cj/analysis/cfg.js";
 import { buildOpCFG, pointOf } from "@cj/analysis/ir-cfg.js";
+import type { IROp } from "@cj/analysis/ir-core.js";
 import { runDataflow } from "@cj/analysis/ir-dataflow.js";
 import { buildModuleIR } from "@cj/analysis/ir.js";
 import { constantOf } from "@cj/analysis/lattice.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /**
  * 解析并运行数据流。
@@ -17,16 +20,23 @@ const traverse = traverseModule.default ?? traverseModule;
  * @param {object} [parserOptions]
  * @returns {{ module: object, flow: object }}
  */
-function analyze(code, parserOptions = {}) {
+function analyze(
+  code: string,
+  parserOptions: Parameters<typeof parse>[1] = {}
+) {
   const ast = parse(code, { sourceType: "unambiguous", ...parserOptions });
-  let programPath;
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
+
+  if (!programPath) {
+    throw new Error("fixture has no Program");
+  }
 
   const module = buildModuleIR(programPath, { table: createBindingTable() });
 
@@ -40,7 +50,7 @@ function analyze(code, parserOptions = {}) {
  * @param {string} name
  * @returns {object}
  */
-function lastRead(module, name) {
+function lastRead(module: ReturnType<typeof buildModuleIR>, name: string) {
   return module.ops
     .filter(
       (op) => op.name === "jsir.identifier" && op.attributes.name === name
@@ -55,7 +65,14 @@ function lastRead(module, name) {
  * @param {object} op
  * @returns {{ ok: boolean, value?: unknown }}
  */
-function constantAt(flow, op) {
+function constantAt(
+  flow: ReturnType<typeof runDataflow>,
+  op: Pick<IROp, "id"> | undefined
+) {
+  if (!op) {
+    throw new Error("expected an op");
+  }
+
   return constantOf(flow.values.get(op.id));
 }
 
@@ -145,14 +162,18 @@ describe("CJIR v2 conditional dataflow", () => {
       "if (false) { dead(); } live();",
     ]) {
       const ast = parse(code, { sourceType: "script" });
-      let programPath;
+      let programPath: NodePath<t.Program> | null = null;
 
       traverse(ast, {
-        Program(path) {
+        Program(path: NodePath<t.Program>) {
           programPath = path;
           path.stop();
         },
       });
+
+      if (!programPath) {
+        throw new Error("fixture has no Program");
+      }
 
       const cfg = buildProgramCFG(programPath);
       const module = buildModuleIR(programPath, {
@@ -178,11 +199,24 @@ describe("CJIR v2 conditional dataflow", () => {
     }
 
     const pruned = analyze("if (false) { dead(); } live();");
-    const deadCall = pruned.module.ops.find(
-      (op) =>
-        op.name === "jsir.call_expression" &&
-        op.segments.callee?.def?.attributes?.name === "dead"
-    );
+    const deadCall = pruned.module.ops.find((op) => {
+      if (op.name !== "jsir.call_expression") {
+        return false;
+      }
+
+      const callee = op.segments.callee;
+
+      return (
+        callee !== null &&
+        callee !== undefined &&
+        "def" in callee &&
+        callee.def.attributes.name === "dead"
+      );
+    });
+
+    if (!deadCall) {
+      throw new Error("fixture has no dead() call");
+    }
 
     expect(pruned.flow.states.has(pointOf(deadCall))).toBe(false);
   });

@@ -35,8 +35,10 @@ describe(createRestoreEvidence, () => {
       })
     );
     expect(evidence.fuzz?.strategy).toBe("concolic-path-campaign");
-    expect(evidence.report).toBeUndefined();
-    expect(evidence.model).toBeUndefined();
+    // `report` / `model` are intentionally absent from the projected evidence;
+    // read them reflectively so their absence can be asserted.
+    expect(Reflect.get(evidence, "report")).toBeUndefined();
+    expect(Reflect.get(evidence, "model")).toBeUndefined();
     expect(JSON.stringify(evidence)).not.toContain('"mlir"');
   });
 

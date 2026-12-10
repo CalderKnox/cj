@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const ANALYSIS = path.resolve(
   import.meta.dirname,
-  "../../packages/analysis/src"
+  "../../../../packages/analysis/src"
 );
 // 15,110 pre-Cut-0 + IR-0a (+<=120) + IR-0b (+<=180) + IR-1 (+<=140)
 // + IR-3 (+<=120), approved 2026-12-05.
@@ -109,7 +109,7 @@ function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
 }
 
-function sourcePath(file) {
+function sourcePath(file: string) {
   const exact = path.join(ANALYSIS, file);
 
   if (fs.existsSync(exact)) {
@@ -129,7 +129,7 @@ function sourcePath(file) {
   throw new Error(`missing analysis source: ${file}`);
 }
 
-function lineCount(file) {
+function lineCount(file: string) {
   const source = fs.readFileSync(sourcePath(file), "utf8");
 
   return source.split("\n").length - (source.endsWith("\n") ? 1 : 0);

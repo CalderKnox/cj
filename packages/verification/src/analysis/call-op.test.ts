@@ -3,67 +3,67 @@ import fs from "node:fs";
 import { parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
 import { intrinsicCallEffects } from "@cj/analysis/call-op.js";
+import { isCallNode } from "@cj/analysis/call-shape.js";
+import type { EffectCategory } from "@cj/analysis/eff.js";
 import { classifyExpressionEffects } from "@cj/analysis/effect-model.js";
 import { describe, expect, it } from "vitest";
 
-const golden = JSON.parse(
+const golden: Record<string, readonly EffectCategory[]> = JSON.parse(
   fs.readFileSync(
     new URL("fixtures/call-effect-golden.json", import.meta.url),
     "utf8"
   )
 );
 
+function callOf(code: string) {
+  const node = parseExpression(code);
+
+  if (!isCallNode(node)) {
+    throw new Error(`not a call expression: ${code}`);
+  }
+
+  return node;
+}
+
 describe("call-op: intrinsic call effects", () => {
   it("keeps the intrinsic set free of read and operand effects", () => {
-    expect(intrinsicCallEffects(parseExpression("f()"))).toEqual(["call"]);
-    expect(intrinsicCallEffects(parseExpression("a.b()"))).toEqual(["call"]);
-    expect(intrinsicCallEffects(parseExpression("f(...xs)"))).toEqual(["call"]);
+    expect(intrinsicCallEffects(callOf("f()"))).toEqual(["call"]);
+    expect(intrinsicCallEffects(callOf("a.b()"))).toEqual(["call"]);
+    expect(intrinsicCallEffects(callOf("f(...xs)"))).toEqual(["call"]);
   });
 
   it("classifies direct eval and the Function constructor as meta", () => {
-    expect(intrinsicCallEffects(parseExpression("eval('1')"))).toEqual([
+    expect(intrinsicCallEffects(callOf("eval('1')"))).toEqual(["call", "meta"]);
+    expect(intrinsicCallEffects(callOf("Function('1')"))).toEqual([
       "call",
       "meta",
     ]);
-    expect(intrinsicCallEffects(parseExpression("Function('1')"))).toEqual([
+    expect(intrinsicCallEffects(callOf("Function.prototype('1')"))).toEqual([
       "call",
       "meta",
     ]);
     expect(
-      intrinsicCallEffects(parseExpression("Function.prototype('1')"))
-    ).toEqual(["call", "meta"]);
-    expect(
-      intrinsicCallEffects(
-        parseExpression("Function.prototype.constructor('1')")
-      )
+      intrinsicCallEffects(callOf("Function.prototype.constructor('1')"))
     ).toEqual(["call"]);
-    expect(intrinsicCallEffects(parseExpression("(0, eval)('1')"))).toEqual([
-      "call",
-    ]);
-    expect(intrinsicCallEffects(parseExpression("window.eval('1')"))).toEqual([
-      "call",
-    ]);
+    expect(intrinsicCallEffects(callOf("(0, eval)('1')"))).toEqual(["call"]);
+    expect(intrinsicCallEffects(callOf("window.eval('1')"))).toEqual(["call"]);
   });
 
   it("classifies host-environment calls without over-matching", () => {
-    expect(intrinsicCallEffects(parseExpression("setTimeout(f, 1)"))).toEqual([
+    expect(intrinsicCallEffects(callOf("setTimeout(f, 1)"))).toEqual([
       "call",
       "env",
     ]);
-    expect(intrinsicCallEffects(parseExpression("console.log(1)"))).toEqual([
+    expect(intrinsicCallEffects(callOf("console.log(1)"))).toEqual([
       "call",
       "env",
     ]);
-    expect(intrinsicCallEffects(parseExpression("console['log']()"))).toEqual([
-      "call",
-    ]);
-    expect(intrinsicCallEffects(parseExpression("Math.random()"))).toEqual([
+    expect(intrinsicCallEffects(callOf("console['log']()"))).toEqual(["call"]);
+    expect(intrinsicCallEffects(callOf("Math.random()"))).toEqual([
       "call",
       "env",
     ]);
-    expect(intrinsicCallEffects(parseExpression("Math.max()"))).toEqual([
-      "call",
-    ]);
+    expect(intrinsicCallEffects(callOf("Math.max()"))).toEqual(["call"]);
   });
 
   it("treats super calls as plain calls", () => {

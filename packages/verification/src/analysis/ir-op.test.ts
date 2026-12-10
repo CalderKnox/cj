@@ -1,4 +1,5 @@
 import { buildCallOps, callGraphFieldsOf } from "@cj/analysis/call-op.js";
+import type { CallOp } from "@cj/analysis/call-op.js";
 import {
   createBindingTable,
   extractReferences,
@@ -7,16 +8,28 @@ import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
+
 /**
  * 构造与 `analyzeProgram` / `buildCallGraph` 相同的共享上下文。
  *
  * @param {string} code
  * @param {{ maxOps?: number }} [options]
  */
-function buildOps(code, options = {}) {
+function buildOps(code: string, options: { maxOps?: number } = {}) {
   const fixture = buildFixture(code);
   const table = createBindingTable();
-  const referencesById = new Map();
+  const referencesById = new Map<
+    number,
+    ReturnType<typeof extractReferences>
+  >();
 
   for (const cfg of fixture.functions) {
     referencesById.set(cfg.id, extractReferences(cfg, table));
@@ -38,7 +51,7 @@ function buildOps(code, options = {}) {
   });
 }
 
-function serializableOps(ops) {
+function serializableOps(ops: CallOp[]) {
   return ops.map((op) => ({
     id: op.id,
     opName: op.opName,
@@ -70,7 +83,7 @@ describe(buildCallOps, () => {
     expect(ops.every((op) => op.opName === "js.call")).toBe(true);
     expect(ops.map((op) => op.id)).toEqual(ops.map((_value, index) => index));
 
-    const byCfg = new Map();
+    const byCfg = new Map<number, number[]>();
 
     for (const op of ops) {
       const list = byCfg.get(op.cfgId) ?? [];
@@ -90,11 +103,12 @@ describe(buildCallOps, () => {
 
     for (const op of ops) {
       expect(byId.get(op.id)).toBe(op);
-      expect(byNode.get(op.node)).toBe(op);
+      expect(op.node === null ? undefined : byNode.get(op.node)).toBe(op);
       expect(byNodeId.get(op.nodeId)).toContain(op);
     }
 
-    expect(byNodeId.get(ops[0].nodeId)).toHaveLength(2);
+    const first = requireValue(ops[0], "first op");
+    expect(byNodeId.get(first.nodeId)).toHaveLength(2);
   });
 
   it("projects call-site fields back to the references record", () => {
@@ -102,46 +116,63 @@ describe(buildCallOps, () => {
 
     for (const op of ops) {
       const fields = callGraphFieldsOf(op);
+      const { site } = op;
 
-      expect(fields.nodeId).toBe(op.site.nodeId);
-      expect(fields.name).toBe(op.site.name);
-      expect(fields.accessPath).toBe(op.site.accessPath);
-      expect(fields.argumentAccessPaths).toEqual(op.site.argumentAccessPaths);
-      expect(fields.loc).toEqual(op.site.loc);
+      if (!("name" in site)) {
+        throw new Error("expected a call site");
+      }
+
+      expect(fields.nodeId).toBe(site.nodeId);
+      expect(fields.name).toBe(site.name);
+      expect(fields.accessPath).toBe(site.accessPath);
+      expect(fields.argumentAccessPaths).toEqual(site.argumentAccessPaths);
+      expect(fields.loc).toEqual(site.loc);
     }
   });
 
   it("keeps direct, method, dynamic and unresolved resolutions on the op", () => {
-    const direct = buildOps(`
+    const direct = requireValue(
+      buildOps(`
       function target() {}
       function caller() { target(); }
       caller();
-    `).ops.find((op) => op.name === "target");
+    `).ops.find((op) => op.name === "target"),
+      "direct call op"
+    );
 
     expect(direct.resolution).toBe("direct");
     expect(direct.targets).toHaveLength(1);
 
-    const method = buildOps(`
+    const method = requireValue(
+      buildOps(`
       const o = { m() {} };
       o.m();
-    `).ops.find((op) => op.name === "m");
+    `).ops.find((op) => op.name === "m"),
+      "method call op"
+    );
 
     expect(method.resolution).toBe("method");
     expect(method.targets).toHaveLength(1);
 
-    const dynamic = buildOps(`
+    const dynamic = requireValue(
+      buildOps(`
       function f() {}
       f?.(1);
-    `).ops.find((op) => op.optional === true);
+    `).ops.find((op) => op.optional === true),
+      "dynamic call op"
+    );
 
     expect(dynamic.resolution).toBe("dynamic");
     expect(dynamic.reason).toBe("optional-chaining");
     expect(dynamic.targets).toEqual([]);
 
-    const unresolved = buildOps(`
+    const unresolved = requireValue(
+      buildOps(`
       let f = 1;
       f();
-    `).ops.find((op) => op.name === "f");
+    `).ops.find((op) => op.name === "f"),
+      "unresolved call op"
+    );
 
     expect(unresolved.resolution).toBe("unresolved");
     expect(unresolved.reason).toEqual(expect.any(String));
@@ -150,6 +181,10 @@ describe(buildCallOps, () => {
 
   it("freezes ops and their arrays", () => {
     const [op] = buildOps("f(g());").ops;
+
+    if (!op) {
+      throw new Error("missing call op");
+    }
 
     expect(Object.isFrozen(op)).toBe(true);
     expect(Object.isFrozen(op.effects)).toBe(true);

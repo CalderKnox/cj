@@ -5,6 +5,27 @@ import * as restore from "@cj/restore";
 import * as library from "cj";
 import { describe, expect, it } from "vitest";
 
+/** `analyze-golden.json` 中单条用例的形状。 */
+interface GoldenEntry {
+  readonly code: string;
+  readonly analyses: readonly string[];
+  readonly report: unknown;
+}
+
+/** 判定一个 JSON 值是否为 golden 用例。 */
+function isGoldenEntry(value: unknown): value is GoldenEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    typeof value.code === "string" &&
+    "analyses" in value &&
+    Array.isArray(value.analyses) &&
+    value.analyses.every((entry) => typeof entry === "string") &&
+    "report" in value
+  );
+}
+
 const LIBRARY_EXPORTS = [
   "INSIGHT_SCHEMA_VERSION",
   "analyzeProgram",
@@ -43,12 +64,18 @@ const RESTORE_EXPORTS = [
   "verifyEquivalence",
 ].sort();
 
-const golden = JSON.parse(
+const parsedGolden: unknown = JSON.parse(
   fs.readFileSync(
     new URL("fixtures/analyze-golden.json", import.meta.url),
     "utf8"
   )
 );
+
+if (!Array.isArray(parsedGolden) || !parsedGolden.every(isGoldenEntry)) {
+  throw new Error("analyze-golden.json has an unexpected shape");
+}
+
+const golden: GoldenEntry[] = parsedGolden;
 
 describe("public surface", () => {
   it("keeps the library export list", () => {
@@ -66,8 +93,15 @@ describe("public surface", () => {
   });
 
   it("validates investigate entry options before analysis", () => {
+    // SAFETY: the value is deliberately outside InvestigateOptions to exercise
+    // the runtime shape check.
+    const notAnObject = "not-an-object" as never;
+    // SAFETY: `insight` is deliberately an array (not a tuning object) to
+    // exercise the runtime shape check.
+    const malformedInsight = [] as never;
+
     expect(() =>
-      library.investigate("function f() { return 1; }", "not-an-object")
+      library.investigate("function f() { return 1; }", notAnObject)
     ).toThrow(TypeError);
     expect(() =>
       library.investigate("function f() { return 1; }", {
@@ -80,7 +114,9 @@ describe("public surface", () => {
       })
     ).toThrow(/positive integer/);
     expect(() =>
-      library.investigate("function f() { return 1; }", { insight: [] })
+      library.investigate("function f() { return 1; }", {
+        insight: malformedInsight,
+      })
     ).toThrow(/must be an object/);
   });
 
@@ -104,9 +140,9 @@ describe("public surface", () => {
 });
 
 describe("analyzeProgram golden", () => {
-  it.each(golden.map((entry) => [entry.code, entry]))(
+  it.each(golden.map((entry) => [entry.code, entry] as const))(
     "keeps the report for %s",
-    (_code, entry) => {
+    (_code: string, entry: GoldenEntry) => {
       const report = JSON.parse(
         JSON.stringify(analyzeProgram(entry.code, { analyses: entry.analyses }))
       );

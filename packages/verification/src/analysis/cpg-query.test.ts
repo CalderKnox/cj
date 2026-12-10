@@ -10,10 +10,32 @@ import {
   cpgProgramDependenceEdges,
   cpgReachable,
 } from "@cj/analysis/cpg-query.js";
+import type { CpgQueryNode } from "@cj/analysis/cpg-query.js";
 import { buildCPG } from "@cj/analysis/cpg.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
+function findNode(
+  cpg: ReturnType<typeof buildCPG>,
+  predicate: (node: CpgQueryNode) => boolean
+) {
+  const found = cpg.nodes.find(predicate);
+
+  if (!found) {
+    throw new Error("missing CPG node");
+  }
+
+  return found;
+}
 
 const CODE = `
   function f(a) {
@@ -27,17 +49,18 @@ const CODE = `
 /**
  * @param {string} code
  */
-function build(code = CODE) {
+function build(code: string = CODE) {
   const cpg = buildCPG(buildFixture(code));
-  const cfgNodeOf = (node) =>
-    cpg.nodes.find(
+  const cfgNodeOf = (node: CpgQueryNode) =>
+    findNode(
+      cpg,
       (candidate) =>
         candidate.type === "CfgNode" &&
         candidate.cfgId === node.cfgId &&
         candidate.nodeId === node.nodeId
     );
-  const functionOf = (name) =>
-    cpg.nodes.find((node) => node.type === "Function" && node.name === name);
+  const functionOf = (name: string) =>
+    findNode(cpg, (node) => node.type === "Function" && node.name === name);
 
   return { cpg, cfgNodeOf, functionOf };
 }
@@ -45,10 +68,12 @@ function build(code = CODE) {
 describe("CPG reference and def-use queries", () => {
   it("returns the def-use chain and reaching definitions", () => {
     const { cpg, cfgNodeOf } = build();
-    const defB = cpg.nodes.find(
+    const defB = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "b"
     );
-    const useB = cpg.nodes.find(
+    const useB = findNode(
+      cpg,
       (node) =>
         node.type === "Use" &&
         node.name === "b" &&
@@ -75,8 +100,8 @@ describe("CPG reference and def-use queries", () => {
     expect(edges.length).toBeGreaterThan(0);
 
     for (const edge of edges) {
-      const from = cpg.nodes.find((node) => node.id === edge.from);
-      const to = cpg.nodes.find((node) => node.id === edge.to);
+      const from = findNode(cpg, (node) => node.id === edge.from);
+      const to = findNode(cpg, (node) => node.id === edge.to);
 
       expect(from.type).toBe("CfgNode");
       expect(to.type).toBe("CfgNode");
@@ -87,13 +112,16 @@ describe("CPG reference and def-use queries", () => {
 describe("CPG slices", () => {
   it("walks data and control dependencies backward from a use", () => {
     const { cpg, cfgNodeOf } = build();
-    const defB = cpg.nodes.find(
+    const defB = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "b"
     );
-    const defA = cpg.nodes.find(
+    const defA = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "a"
     );
-    const useB = cpg.nodes.find(
+    const useB = findNode(
+      cpg,
       (node) =>
         node.type === "Use" &&
         node.name === "b" &&
@@ -110,13 +138,15 @@ describe("CPG slices", () => {
 
   it("can exclude control dependence and stays bounded", () => {
     const { cpg, cfgNodeOf } = build();
-    const useB = cpg.nodes.find(
+    const useB = findNode(
+      cpg,
       (node) =>
         node.type === "Use" &&
         node.name === "b" &&
         cfgNodeOf(node)?.cfgKind === "statement"
     );
-    const test = cpg.nodes.find(
+    const test = findNode(
+      cpg,
       (node) =>
         node.type === "CfgNode" &&
         node.cfgId === useB.cfgId &&
@@ -145,13 +175,15 @@ describe("CPG slices", () => {
       }
       function g(x) { return x; }
     `);
-    const useB = cpg.nodes.find(
+    const useB = findNode(
+      cpg,
       (node) =>
         node.type === "Use" &&
         node.name === "b" &&
         cfgNodeOf(node)?.cfgKind === "statement"
     );
-    const defC = cpg.nodes.find(
+    const defC = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "c"
     );
     const slice = cpgBackwardSlice(cpg, useB.id);
@@ -161,12 +193,13 @@ describe("CPG slices", () => {
 
   it("walks forward from a definition", () => {
     const { cpg } = build();
-    const defB = cpg.nodes.find(
+    const defB = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "b"
     );
     const slice = cpgForwardSlice(cpg, defB.id);
     const uses = slice.nodes.filter(
-      (id) => cpg.nodes.find((node) => node.id === id)?.type === "Use"
+      (id) => findNode(cpg, (node) => node.id === id)?.type === "Use"
     );
 
     expect(uses.length).toBeGreaterThan(0);
@@ -177,7 +210,8 @@ describe("CPG slices", () => {
 describe("CPG traversal", () => {
   it("exposes neighbors, reachability and the PDG view", () => {
     const { cpg } = build();
-    const defB = cpg.nodes.find(
+    const defB = findNode(
+      cpg,
       (node) => node.type === "Definition" && node.name === "b"
     );
     const neighbors = cpgNeighbors(cpg, defB.id, {
@@ -189,7 +223,7 @@ describe("CPG traversal", () => {
     const pdg = cpgProgramDependenceEdges(cpg);
 
     expect(neighbors.length).toBeGreaterThan(0);
-    expect(reachable.nodes).toContain(neighbors[0].node.id);
+    expect(reachable.nodes).toContain(defined(neighbors[0]).node.id);
     expect(pdg.control.length).toBeGreaterThan(0);
     expect(pdg.data).toEqual(cpgDataFlowEdges(cpg));
     expect(reachable.truncated).toBe(false);

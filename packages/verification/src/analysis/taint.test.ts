@@ -8,13 +8,25 @@ import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
+
 /**
  * 在 fixture 的 Program CFG 上运行污点分析。
  *
  * @param {string} code
  * @param {object} [options]
  */
-function run(code, options = {}) {
+function run(
+  code: string,
+  options: NonNullable<Parameters<typeof analyzeTaint>[1]> = {}
+) {
   const fixture = buildFixture(code);
   const report = analyzeTaint(fixture.program, options);
 
@@ -53,14 +65,18 @@ describe(analyzeTaint, () => {
     const { report } = run("const value = document.cookie; eval(value);");
 
     expect(report.findings).toHaveLength(1);
-    const [finding] = report.findings;
+    const finding = requireValue(report.findings[0], "finding");
     expect(finding.code).toBe("tainted-flow");
     expect(finding.source.accessPath).toBe("global:document.cookie");
     expect(finding.sink.name).toBe("eval");
     expect(finding.sink.argumentIndex).toBe(0);
     expect(finding.confidence).toBe("high");
-    expect(finding.trace[0].kind).toBe("source");
-    expect(finding.trace.at(-1).kind).toBe("sink");
+    expect(requireValue(finding.trace[0], "first trace step").kind).toBe(
+      "source"
+    );
+    expect(requireValue(finding.trace.at(-1), "last trace step").kind).toBe(
+      "sink"
+    );
   });
 
   it("fails closed on tagged-template sinks", () => {
@@ -97,8 +113,12 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].sink.name).toBe("innerHTML");
-    expect(report.findings[0].source.accessPath).toBe("global:document.cookie");
+    expect(requireValue(report.findings[0], "finding").sink.name).toBe(
+      "innerHTML"
+    );
+    expect(requireValue(report.findings[0], "finding").source.accessPath).toBe(
+      "global:document.cookie"
+    );
   });
 
   it("taints a sink at a branch merge when either branch is tainted", () => {
@@ -111,7 +131,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].sink.nodeId).toBeGreaterThan(0);
+    expect(
+      requireValue(report.findings[0], "finding").sink.nodeId
+    ).toBeGreaterThan(0);
   });
 
   it("supports custom sources, sinks and sanitizers", () => {
@@ -130,7 +152,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].sink.name).toBe("mySink");
+    expect(requireValue(report.findings[0], "finding").sink.name).toBe(
+      "mySink"
+    );
   });
 
   it("matches segment wildcards for fields and receivers", () => {
@@ -144,8 +168,12 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].sink.name).toBe("*.innerHTML");
-    expect(report.findings[0].source.accessPath).toBe("global:location.href");
+    expect(requireValue(report.findings[0], "finding").sink.name).toBe(
+      "*.innerHTML"
+    );
+    expect(requireValue(report.findings[0], "finding").source.accessPath).toBe(
+      "global:location.href"
+    );
   });
 
   it("keeps taint through unknown calls and downgrades confidence", () => {
@@ -154,7 +182,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].confidence).toBe("medium");
+    expect(requireValue(report.findings[0], "finding").confidence).toBe(
+      "medium"
+    );
   });
 
   it("deduplicates repeated sources and produces deterministic output", () => {
@@ -166,10 +196,9 @@ describe(analyzeTaint, () => {
 
     expect(first.findings).toHaveLength(1);
     expect(summarizeTaint(first)).toEqual(summarizeTaint(second));
-    expect(first.findings[0].trace.map((step) => step.kind)).toEqual([
-      "source",
-      "sink",
-    ]);
+    expect(
+      requireValue(first.findings[0], "finding").trace.map((step) => step.kind)
+    ).toEqual(["source", "sink"]);
   });
 
   it("sorts findings by sink node then source id", () => {
@@ -189,9 +218,9 @@ describe(analyzeTaint, () => {
 
   it("includes source and sink node ids in the trace", () => {
     const { report } = run("const value = document.cookie; eval(value);");
-    const [finding] = report.findings;
+    const finding = requireValue(report.findings[0], "finding");
 
-    expect(finding.trace[0]).toMatchObject({
+    expect(requireValue(finding.trace[0], "first trace step")).toMatchObject({
       kind: "source",
       nodeId: finding.source.nodeId,
     });
@@ -246,24 +275,30 @@ describe(analyzeTaint, () => {
     );
 
     expect(callee).toBeTruthy();
+    const calleeCfg = requireValue(callee, "writeIt CFG");
 
     const { calls } = fixture.referencesFor(program);
     const call = calls.find((entry) => entry.name === "writeIt");
     expect(call).toBeTruthy();
+    const writeItCall = requireValue(call, "writeIt call");
 
     const callGraph = {
       functions: [
         { id: program.id, cfgId: program.id, cfg: program },
-        { id: callee.id, cfgId: callee.id, cfg: callee },
+        { id: calleeCfg.id, cfgId: calleeCfg.id, cfg: calleeCfg },
       ],
-      calls: [{ id: "c1", nodeId: call.nodeId, name: "writeIt" }],
-      edges: [{ caller: program.id, callee: callee.id, callId: "c1" }],
+      calls: [{ id: "c1", nodeId: writeItCall.nodeId, name: "writeIt" }],
+      edges: [{ caller: program.id, callee: calleeCfg.id, callId: "c1" }],
     };
 
     const report = analyzeTaint(program, { callGraph });
     expect(report.findings).toHaveLength(1);
-    expect(report.findings[0].sink.name).toBe("document.write");
-    expect(report.findings[0].source.accessPath).toBe("global:document.cookie");
+    expect(requireValue(report.findings[0], "finding").sink.name).toBe(
+      "document.write"
+    );
+    expect(requireValue(report.findings[0], "finding").source.accessPath).toBe(
+      "global:document.cookie"
+    );
   });
 
   it("propagates through a multi-hop call chain to a fixpoint", () => {
@@ -287,31 +322,35 @@ describe(analyzeTaint, () => {
 
     expect(mid).toBeDefined();
     expect(sink).toBeDefined();
+    const midCfg = requireValue(mid, "mid CFG");
+    const sinkCfg = requireValue(sink, "sink CFG");
 
     const callMid = fixture
       .referencesFor(program)
       .calls.find((call) => call.name === "mid");
 
     const callSink = fixture
-      .referencesFor(mid)
+      .referencesFor(midCfg)
       .calls.find((call) => call.name === "sink");
 
     expect(callMid).toBeDefined();
     expect(callSink).toBeDefined();
+    const midCall = requireValue(callMid, "mid call");
+    const sinkCall = requireValue(callSink, "sink call");
 
     const callGraph = {
       functions: [
         { id: program.id, cfg: program },
-        { id: mid.id, cfg: mid },
-        { id: sink.id, cfg: sink },
+        { id: midCfg.id, cfg: midCfg },
+        { id: sinkCfg.id, cfg: sinkCfg },
       ],
       calls: [
-        { id: "c1", nodeId: callMid.nodeId, name: "mid" },
-        { id: "c2", nodeId: callSink.nodeId, name: "sink" },
+        { id: "c1", nodeId: midCall.nodeId, name: "mid" },
+        { id: "c2", nodeId: sinkCall.nodeId, name: "sink" },
       ],
       edges: [
-        { caller: program.id, callee: mid.id, callId: "c1" },
-        { caller: mid.id, callee: sink.id, callId: "c2" },
+        { caller: program.id, callee: midCfg.id, callId: "c1" },
+        { caller: midCfg.id, callee: sinkCfg.id, callId: "c2" },
       ],
     };
 
@@ -322,7 +361,8 @@ describe(analyzeTaint, () => {
     );
 
     expect(flow).toBeTruthy();
-    expect(flow.source.accessPath).toBe("global:document.cookie");
+    const observed = requireValue(flow, "taint flow");
+    expect(observed.source.accessPath).toBe("global:document.cookie");
   });
 
   it("propagates zero-parameter return sources through the generated call graph", () => {
@@ -334,13 +374,20 @@ describe(analyzeTaint, () => {
       ].join("\n")
     );
 
+    if (!report.taint) {
+      throw new Error("expected a taint report");
+    }
+
     const flow = report.taint.findings.find(
       (finding) => finding.code === "tainted-flow"
     );
 
     expect(flow).toBeTruthy();
-    expect(flow.sink.name).toBe("document.write");
-    expect(flow.source.accessPath).toContain("document.cookie");
+    const observed = requireValue(flow, "taint flow");
+    expect(requireValue(observed.sink, "sink").name).toBe("document.write");
+    expect(requireValue(observed.source, "source").accessPath).toContain(
+      "document.cookie"
+    );
   });
 
   it("propagates taint from a method receiver", () => {
@@ -351,7 +398,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(flow).toBeTruthy();
-    expect(flow.source.accessPath).toContain("document.cookie");
+    expect(requireValue(flow, "taint flow").source.accessPath).toContain(
+      "document.cookie"
+    );
   });
 
   it("fails closed when the supplied call graph is incomplete or has unresolved calls", () => {
@@ -399,8 +448,9 @@ describe(summarizeTaint, () => {
     );
 
     expect(state).toBeTruthy();
-    expect(state.sources).toHaveLength(1);
-    expect(state.unknown).toBe(false);
-    expect(state.sanitized).toBe(false);
+    const entry = requireValue(state, "exit state");
+    expect(entry.sources).toHaveLength(1);
+    expect(entry.unknown).toBe(false);
+    expect(entry.sanitized).toBe(false);
   });
 });

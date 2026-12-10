@@ -1,24 +1,62 @@
 import { crossValidateBranches } from "@cj/analysis/cross-validate.js";
 import { describe, expect, it } from "vitest";
 
-function cfg(id, name = `f${id}`) {
-  return { id, kind: "function", name };
+type CrossValidateFunction = Parameters<
+  typeof crossValidateBranches
+>[0][number];
+type AbstractResultArg =
+  Parameters<typeof crossValidateBranches>[1] extends ReadonlyMap<
+    number,
+    infer Entry
+  >
+    ? Entry
+    : never;
+type AbstractVerdict =
+  NonNullable<AbstractResultArg["branchFeasibility"]> extends ReadonlyMap<
+    number,
+    infer Verdict
+  >
+    ? Verdict
+    : never;
+type SymbolicResultArg =
+  Parameters<typeof crossValidateBranches>[2] extends ReadonlyMap<
+    number,
+    infer Entry
+  >
+    ? Entry
+    : never;
+type PrunedBranchArg = NonNullable<
+  SymbolicResultArg["prunedBranches"]
+>[number] & { readonly reason?: string };
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
+function cfg(id: number, name = `f${id}`) {
+  return { id, kind: "function", name } satisfies CrossValidateFunction;
 }
 
-function abstractResult(branchFeasibility, complete = true) {
+function abstractResult(
+  branchFeasibility: Record<string, AbstractVerdict>,
+  complete = true
+) {
   return {
     branchFeasibility: new Map(
-      Object.entries(branchFeasibility).map(([nodeId, verdict]) => [
-        Number(nodeId),
-        verdict,
-      ])
+      Object.entries(branchFeasibility).map(
+        ([nodeId, verdict]) => [Number(nodeId), verdict] as const
+      )
     ),
     complete,
-  };
+  } satisfies AbstractResultArg;
 }
 
-function symbolicResult(prunedBranches, complete = true) {
-  return { prunedBranches, complete };
+function symbolicResult(prunedBranches: PrunedBranchArg[], complete = true) {
+  return { prunedBranches, complete } satisfies SymbolicResultArg;
 }
 
 describe(crossValidateBranches, () => {
@@ -159,7 +197,7 @@ describe(crossValidateBranches, () => {
     );
 
     expect(result.disagreements).toHaveLength(1);
-    expect(result.disagreements[0].code).toBe("symbolic-inconsistent");
+    expect(defined(result.disagreements[0]).code).toBe("symbolic-inconsistent");
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("symbolic-inconsistent");
   });
@@ -221,7 +259,7 @@ describe(crossValidateBranches, () => {
     );
 
     expect(result.disagreements).toHaveLength(1);
-    expect(result.disagreements[0].code).toBe("symbolic-inconsistent");
+    expect(defined(result.disagreements[0]).code).toBe("symbolic-inconsistent");
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("symbolic-inconsistent");
   });

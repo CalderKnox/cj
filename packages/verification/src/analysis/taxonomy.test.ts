@@ -9,18 +9,29 @@ import { describe, expect, it } from "vitest";
 
 const ANALYSIS_DIR = path.resolve(
   import.meta.dirname,
-  "../../packages/analysis/src"
+  "../../../../packages/analysis/src"
 );
+
+/** 读取层在拓扑序中的下标；夹具保证每个层 id 都已登记。 */
+function orderOf(order: ReadonlyMap<string, number>, id: string) {
+  const index = order.get(id);
+
+  if (index === undefined) {
+    throw new Error(`layer ${id} has no order`);
+  }
+
+  return index;
+}
 
 /**
  * 通过 `-` 后缀拆出的 pass 内部 helper 不是独立分析层。
  * `abstract-interpretation.js` 是公开层名，不能按前缀误伤。
  */
-function stemOf(file) {
+function stemOf(file: string) {
   return file.replace(/\.(?:js|ts)$/, "");
 }
 
-function isHelperModule(file) {
+function isHelperModule(file: string) {
   const stem = stemOf(file);
 
   if (stem === "abstract-interpretation" || stem === "references") {
@@ -133,7 +144,7 @@ describe("analysis taxonomy (MECE)", () => {
         expect(
           order.get(dependency),
           `${layer.id} -> ${dependency}`
-        ).toBeLessThan(order.get(layer.id));
+        ).toBeLessThan(orderOf(order, layer.id));
       }
     }
   });
@@ -177,10 +188,9 @@ describe("analysis taxonomy (MECE)", () => {
 
 /**
  * @param {string} dir
- * @returns {string[]}
  */
-function walkFiles(dir) {
-  const result = [];
+function walkFiles(dir: string) {
+  const result: string[] = [];
 
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);

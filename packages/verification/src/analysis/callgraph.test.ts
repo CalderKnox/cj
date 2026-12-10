@@ -1,7 +1,16 @@
 import { buildCallGraph } from "@cj/analysis/callgraph.js";
+import type { CallGraph } from "@cj/analysis/callgraph.js";
 import { describe, expect, it } from "vitest";
 
-import { buildFixture, findFunction } from "./helpers.js";
+import { buildFixture } from "./helpers.js";
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
 
 /**
  * 取图中某个函数（按语法名）。
@@ -9,8 +18,8 @@ import { buildFixture, findFunction } from "./helpers.js";
  * @param {ReturnType<typeof buildCallGraph>} graph
  * @param {string} name
  */
-function functionNamed(graph, name) {
-  const found = findFunction(graph.functions, name);
+function functionNamed(graph: CallGraph, name: string) {
+  const found = graph.functions.find((entry) => entry.name === name);
 
   if (!found) {
     throw new Error(`missing function ${name}`);
@@ -24,7 +33,7 @@ function functionNamed(graph, name) {
  * @param {string} callerId
  * @param {string | null} name
  */
-function callFrom(graph, callerId, name) {
+function callFrom(graph: CallGraph, callerId: string, name: string | null) {
   const found = graph.calls.find(
     (call) => call.caller === callerId && call.name === name
   );
@@ -41,7 +50,7 @@ function callFrom(graph, callerId, name) {
  *
  * @param {ReturnType<typeof buildCallGraph>} graph
  */
-function serializeGraph(graph) {
+function serializeGraph(graph: CallGraph) {
   return JSON.stringify(graph, (_key, value) =>
     value instanceof Map ? [...value.entries()] : value
   );
@@ -75,10 +84,10 @@ describe(buildCallGraph, () => {
     });
 
     // 顶层调用也属于 Program 这个“函数”。
-    expect(graph.functions[0].kind).toBe("program");
-    expect(callFrom(graph, graph.functions[0].id, "caller").resolved).toEqual([
-      caller.id,
-    ]);
+    expect(defined(graph.functions[0]).kind).toBe("program");
+    expect(
+      callFrom(graph, defined(graph.functions[0]).id, "caller").resolved
+    ).toEqual([caller.id]);
     expect(graph.stats.resolved).toBe(2);
   });
 
@@ -103,7 +112,7 @@ describe(buildCallGraph, () => {
     // 嵌套函数在父图中拥有对应的 function-declaration 节点。
     expect(inner.nodeId).not.toBeNull();
     expect(
-      graph.functions.find((fn) => fn.id === inner.id).cfgId
+      defined(graph.functions.find((fn) => fn.id === inner.id)).cfgId
     ).toBeGreaterThan(outer.cfgId);
   });
 
@@ -115,8 +124,8 @@ describe(buildCallGraph, () => {
       `)
     );
 
-    const arrow = graph.functions.find((fn) => fn.kind === "function");
-    const program = graph.functions[0];
+    const arrow = defined(graph.functions.find((fn) => fn.kind === "function"));
+    const program = defined(graph.functions[0]);
     const call = callFrom(graph, program.id, "handler");
 
     expect(arrow).toBeDefined();
@@ -138,7 +147,7 @@ describe(buildCallGraph, () => {
       .filter((fn) => fn.kind === "function")
       .map((fn) => fn.id);
 
-    const program = graph.functions[0];
+    const program = defined(graph.functions[0]);
     const calls = graph.calls.filter((call) => call.caller === program.id);
 
     expect(calls).toHaveLength(2);
@@ -165,7 +174,7 @@ describe(buildCallGraph, () => {
     );
 
     const shorthand = functionNamed(graph, "shorthand");
-    const program = graph.functions[0];
+    const program = defined(graph.functions[0]);
     const methodCall = callFrom(graph, program.id, "method");
     const shorthandCall = callFrom(graph, program.id, "shorthand");
     const valueCall = callFrom(graph, program.id, "value");
@@ -193,7 +202,9 @@ describe(buildCallGraph, () => {
     );
 
     const dispatch = functionNamed(graph, "dispatch");
-    const dynamicCall = graph.calls.find((call) => call.caller === dispatch.id);
+    const dynamicCall = defined(
+      graph.calls.find((call) => call.caller === dispatch.id)
+    );
 
     expect(dynamicCall.resolution).toBe("dynamic");
     expect(dynamicCall.reason).toBe("computed-property");
@@ -272,7 +283,7 @@ describe(buildCallGraph, () => {
     );
 
     const sum = functionNamed(graph, "sum");
-    const summary = graph.summaries.get(sum.id);
+    const summary = defined(graph.summaries.get(sum.id));
 
     expect(summary).toBeDefined();
     expect(summary.id).toBe(sum.id);
@@ -283,14 +294,16 @@ describe(buildCallGraph, () => {
     expect(summary.writes.some((path) => path.startsWith("total#"))).toBe(true);
     expect(summary.calls).toHaveLength(1);
 
-    const summarizedCall = graph.calls.find(
-      (call) => call.id === summary.calls[0]
+    const summarizedCall = defined(
+      graph.calls.find((call) => call.id === summary.calls[0])
     );
 
     expect(summarizedCall.name).toBe("Error");
     expect(summarizedCall.caller).toBe(sum.id);
 
-    const programSummary = graph.summaries.get(graph.functions[0].id);
+    const programSummary = defined(
+      graph.summaries.get(defined(graph.functions[0]).id)
+    );
     expect(programSummary.calls).toEqual([]);
     expect(programSummary.mayThrow).toBe(false);
   });
@@ -306,7 +319,9 @@ describe(buildCallGraph, () => {
       `)
     );
 
-    const reboundCall = rebound.calls.find((call) => call.name === "h");
+    const reboundCall = defined(
+      rebound.calls.find((call) => call.name === "h")
+    );
     expect(reboundCall).toBeTruthy();
     expect(reboundCall.resolution).not.toBe("direct");
 
@@ -320,7 +335,7 @@ describe(buildCallGraph, () => {
       `)
     );
 
-    const methodCall = mutated.calls.find((call) => call.name === "m");
+    const methodCall = defined(mutated.calls.find((call) => call.name === "m"));
     expect(methodCall).toBeTruthy();
     expect(methodCall.resolution).not.toBe("method");
   });

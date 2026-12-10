@@ -6,9 +6,18 @@ import {
   analyzeProgram,
   validateAnalysisLayers,
 } from "@cj/analysis";
+import type { TaintSpec } from "@cj/analysis/taint-types.js";
 import { describe, expect, it } from "vitest";
 
-const generate = generateModule.default ?? generateModule;
+const generate = generateModule;
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
 
 const FIXTURE = `
   function handle(input) {
@@ -47,7 +56,9 @@ describe(analyzeProgram, () => {
     expect(report.symbolic).not.toBeNull();
     expect(report.taint).not.toBeNull();
     expect(report.effects.counts).toBeTypeOf("object");
-    expect(report.summary.effects.total).toBe(report.effects.program.length);
+    expect(defined(report.summary.effects).total).toBe(
+      report.effects.program.length
+    );
     expect(report.summary.engine).toBe("cj-analysis");
     expect(report.summary.findings.total).toBe(report.findings.length);
   });
@@ -55,13 +66,15 @@ describe(analyzeProgram, () => {
   it("reports a source-to-sink taint flow", () => {
     const report = analyzeProgram(FIXTURE);
 
-    const flow = report.taint.findings.find(
-      (finding) => finding.code === "tainted-flow"
+    const flow = defined(
+      defined(report.taint).findings.find(
+        (finding) => finding.code === "tainted-flow"
+      )
     );
 
     expect(flow).toBeTruthy();
-    expect(flow.sink.name).toBe("eval");
-    expect(flow.source.accessPath).toContain("document.cookie");
+    expect(defined(flow.sink).name).toBe("eval");
+    expect(defined(flow.source).accessPath).toContain("document.cookie");
     expect(flow.layer).toBe("taint");
   });
 
@@ -86,8 +99,8 @@ describe(analyzeProgram, () => {
       "function f() { let a = foo(); let b = obj.prop; return a + b; }"
     );
 
-    expect(report.abstract.complete).toBe(false);
-    expect(report.abstract.limitations).toContain("unresolved-calls");
+    expect(defined(report.abstract).complete).toBe(false);
+    expect(defined(report.abstract).limitations).toContain("unresolved-calls");
     expect(report.limitations).toContain("unresolved-calls");
   });
 
@@ -111,7 +124,7 @@ describe(analyzeProgram, () => {
       "symbolic",
       "callgraph",
       "taint",
-    ]) {
+    ] as const) {
       expect(report[layer], layer).not.toBeNull();
     }
 
@@ -124,13 +137,13 @@ describe(analyzeProgram, () => {
     const report = analyzeProgram(FIXTURE);
 
     expect(report.hybrid).not.toBeNull();
-    expect(report.hybrid.compared).toBeGreaterThan(0);
-    expect(report.hybrid.corroborated).toBeGreaterThan(0);
-    expect(report.hybrid.disagreements).toEqual([]);
-    expect(report.hybrid.complete).toBe(true);
+    expect(defined(report.hybrid).compared).toBeGreaterThan(0);
+    expect(defined(report.hybrid).corroborated).toBeGreaterThan(0);
+    expect(defined(report.hybrid).disagreements).toEqual([]);
+    expect(defined(report.hybrid).complete).toBe(true);
     expect(report.summary.hybrid).toMatchObject({
-      compared: report.hybrid.compared,
-      corroborated: report.hybrid.corroborated,
+      compared: defined(report.hybrid).compared,
+      corroborated: defined(report.hybrid).corroborated,
       disagreements: 0,
       complete: true,
     });
@@ -151,7 +164,7 @@ describe(analyzeProgram, () => {
 
     expect(report.taint).not.toBeNull();
     expect(report.callgraph).toBeNull();
-    expect(report.taint.complete).toBe(false);
+    expect(defined(report.taint).complete).toBe(false);
   });
 
   it("accepts parsed AST input and does not mutate it", () => {
@@ -177,7 +190,8 @@ describe(analyzeProgram, () => {
     expect(() => analyzeProgram(FIXTURE, { budgets: { maxPaths: 0 } })).toThrow(
       /maxPaths/
     );
-    expect(() => analyzeProgram(42)).toThrow(TypeError);
+    // SAFETY: intentionally invalid input to assert the runtime TypeError.
+    expect(() => analyzeProgram(42 as never)).toThrow(TypeError);
   });
 
   it("exposes the selectable analysis ids without foundation layers", () => {
@@ -194,10 +208,11 @@ describe(analyzeProgram, () => {
   it("does not report a per-layer complete when the layer throws", () => {
     const report = analyzeProgram("const x = document.cookie; eval(x);", {
       analyses: ["taint"],
-      taint: { spec: {} },
+      // SAFETY: intentionally incomplete spec; the analysis must fail closed.
+      taint: { spec: {} as TaintSpec },
     });
 
-    expect(report.taint.complete).toBe(false);
+    expect(defined(report.taint).complete).toBe(false);
     expect(report.complete).toBe(false);
   });
 
@@ -207,9 +222,9 @@ describe(analyzeProgram, () => {
       budgets: { maxCalls: 1 },
     });
 
-    expect(report.callgraph.calls).toHaveLength(1);
-    expect(report.callgraph.limitations).toContain("call-budget");
-    expect(report.callgraph.complete).toBe(false);
+    expect(defined(report.callgraph).calls).toHaveLength(1);
+    expect(defined(report.callgraph).limitations).toContain("call-budget");
+    expect(defined(report.callgraph).complete).toBe(false);
     expect(report.complete).toBe(false);
   });
 
@@ -219,8 +234,8 @@ describe(analyzeProgram, () => {
       budgets: { maxCalls: 1 },
     });
 
-    expect(report.taint.limitations).toContain("call-budget");
-    expect(report.taint.complete).toBe(false);
+    expect(defined(report.taint).limitations).toContain("call-budget");
+    expect(defined(report.taint).complete).toBe(false);
     expect(report.complete).toBe(false);
   });
 });

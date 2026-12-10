@@ -3,21 +3,33 @@ import { buildDataFlow } from "@cj/analysis/dataflow.js";
 import { normalizeDynamicObservations } from "@cj/analysis/dynamic.js";
 import { buildProgramIR } from "@cj/analysis/ir.js";
 import { inferTypes } from "@cj/analysis/type-system.js";
+import type { TypeSystemResult } from "@cj/analysis/type-system.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
 /**
  * @param {string} code
  */
-function analyze(code) {
+function analyze(code: string) {
   const fixture = buildFixture(code);
   const ir = buildProgramIR(fixture);
-  const abstractResults = new Map();
-  const dataflowResults = new Map();
+  const abstractResults = new Map<
+    number,
+    ReturnType<typeof runAbstractInterpretation>
+  >();
+  const dataflowResults = new Map<number, ReturnType<typeof buildDataFlow>>();
 
   for (const cfg of fixture.functions) {
-    const references = ir.referencesById.get(cfg.id);
+    const references = defined(ir.referencesById.get(cfg.id));
 
     abstractResults.set(
       cfg.id,
@@ -47,7 +59,7 @@ function analyze(code) {
  * @param {object} types
  * @param {string} name
  */
-function bindingOf(types, name) {
+function bindingOf(types: TypeSystemResult, name: string) {
   for (const fn of types.functions) {
     for (const binding of fn.bindings) {
       if (binding.name === name) {
@@ -100,7 +112,7 @@ describe(inferTypes, () => {
         return x;
       }
     `);
-    const binding = bindingOf(types, "x");
+    const binding = defined(bindingOf(types, "x"));
 
     expect(binding).toBeTruthy();
     expect(binding.types).toEqual(["number", "string"]);
@@ -115,7 +127,7 @@ describe(inferTypes, () => {
         }
       }
     `);
-    const fn = types.functions.find((entry) => entry.name === "f");
+    const fn = defined(types.functions.find((entry) => entry.name === "f"));
 
     expect(fn.effects.effect).not.toBe("none");
     expect(fn.effects.counts.meta ?? 0).toBeGreaterThanOrEqual(0);

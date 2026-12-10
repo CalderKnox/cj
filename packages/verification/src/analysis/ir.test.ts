@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
-function serializableOps(ops) {
+function serializableOps(ops: ReturnType<typeof buildProgramIR>["ops"]) {
   return ops.map((op) => ({
     id: op.id,
     opName: op.opName,
@@ -37,6 +37,11 @@ describe(buildProgramIR, () => {
 
     // V2-5: ProgramIR is now a projection over the structured ModuleIR.
     expect(ir.version).toBe(2);
+
+    if (!ir.module) {
+      throw new Error("missing module IR");
+    }
+
     expect(ir.module.version).toBe(2);
     expect(ir.referencesById.size).toBe(ir.functions.length);
     expect(ir.ops.length).toBeGreaterThan(0);

@@ -1,8 +1,19 @@
+import type { CpgNode } from "@cj/analysis/cpg-graph.js";
 import { verifyCPG } from "@cj/analysis/cpg-verify.js";
+import type { CPGResult } from "@cj/analysis/cpg.js";
 import { CPG_EDGE_KINDS, CPG_NODE_TYPES, buildCPG } from "@cj/analysis/cpg.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
+
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
 
 const CODE = `
   function f(a) {
@@ -17,7 +28,7 @@ const CODE = `
  * @param {string} code
  * @param {object} [options]
  */
-function build(code, options) {
+function build(code: string, options: Parameters<typeof buildCPG>[1] = {}) {
   const fixture = buildFixture(code);
 
   return { fixture, cpg: buildCPG(fixture, options) };
@@ -28,7 +39,11 @@ function build(code, options) {
  * @param {string} type
  * @param {(node: object) => boolean} [predicate]
  */
-function nodesOfType(cpg, type, predicate = () => true) {
+function nodesOfType(
+  cpg: CPGResult,
+  type: string,
+  predicate: (node: CpgNode) => boolean = () => true
+) {
   return cpg.nodes.filter((node) => node.type === type && predicate(node));
 }
 
@@ -36,7 +51,7 @@ function nodesOfType(cpg, type, predicate = () => true) {
  * @param {object} cpg
  * @param {string} kind
  */
-function edgesOfKind(cpg, kind) {
+function edgesOfKind(cpg: CPGResult, kind: string) {
   return cpg.edges.filter((edge) => edge.kind === kind);
 }
 
@@ -89,7 +104,10 @@ describe(buildCPG, () => {
       expect(kinds.has(kind), kind).toBe(true);
     }
 
-    const defB = nodesOfType(cpg, "Definition", (node) => node.name === "b")[0];
+    const defB = requireValue(
+      nodesOfType(cpg, "Definition", (node) => node.name === "b")[0],
+      "definition of b"
+    );
     const usesB = nodesOfType(cpg, "Use", (node) => node.name === "b");
 
     expect(
@@ -124,28 +142,36 @@ describe(buildCPG, () => {
 
   it("links a resolved call to its target function", () => {
     const { cpg } = build(CODE);
-    const call = nodesOfType(cpg, "Call", (node) => node.name === "g")[0];
-    const target = nodesOfType(cpg, "Function", (node) => node.name === "g")[0];
+    const call = requireValue(
+      nodesOfType(cpg, "Call", (node) => node.name === "g")[0],
+      "call node"
+    );
+    const target = requireValue(
+      nodesOfType(cpg, "Function", (node) => node.name === "g")[0],
+      "target function"
+    );
     const edge = edgesOfKind(cpg, "CALL").find(
       (entry) => entry.from === call.id && entry.to === target.id
     );
 
     expect(edge).toBeTruthy();
-    expect(edge.resolution).toBe("direct");
+    expect(requireValue(edge, "CALL edge").resolution).toBe("direct");
   });
 
   it("links a tagged-template call to its tag binding", () => {
     const { cpg } = build("function f(tag) { return tag`x`; }");
-    const call = nodesOfType(
-      cpg,
-      "Call",
-      (node) => node.opName === "js.tagged_template"
-    )[0];
-    const binding = nodesOfType(
-      cpg,
-      "Binding",
-      (node) => node.name === "tag"
-    )[0];
+    const call = requireValue(
+      nodesOfType(
+        cpg,
+        "Call",
+        (node) => node.opName === "js.tagged_template"
+      )[0],
+      "tagged-template call"
+    );
+    const binding = requireValue(
+      nodesOfType(cpg, "Binding", (node) => node.name === "tag")[0],
+      "tag binding"
+    );
 
     expect(call).toBeTruthy();
     expect(binding).toBeTruthy();
@@ -159,17 +185,19 @@ describe(buildCPG, () => {
 
   it("makes the if body control dependent on the test", () => {
     const { cpg } = build(CODE);
-    const test = nodesOfType(
-      cpg,
-      "CfgNode",
-      (node) => node.cfgKind === "test"
-    )[0];
-    const callStatement = nodesOfType(
-      cpg,
-      "CfgNode",
-      (node) =>
-        node.cfgKind === "statement" && node.astType === "ExpressionStatement"
-    )[0];
+    const test = requireValue(
+      nodesOfType(cpg, "CfgNode", (node) => node.cfgKind === "test")[0],
+      "test node"
+    );
+    const callStatement = requireValue(
+      nodesOfType(
+        cpg,
+        "CfgNode",
+        (node) =>
+          node.cfgKind === "statement" && node.astType === "ExpressionStatement"
+      )[0],
+      "call statement"
+    );
 
     expect(
       edgesOfKind(cpg, "CDG").some(
@@ -180,7 +208,7 @@ describe(buildCPG, () => {
 
   it("keeps CDG inducing labels on the projected edge", () => {
     const { cpg } = build("function f(c) { if (c) { x(); } y(); }");
-    const cdg = edgesOfKind(cpg, "CDG")[0];
+    const cdg = requireValue(edgesOfKind(cpg, "CDG")[0], "CDG edge");
 
     expect(cdg).toBeTruthy();
     expect(cdg.labels).toContain("true");
@@ -234,12 +262,13 @@ describe(buildCPG, () => {
   it("does not orphan a Use node for a read-modify-write", () => {
     const { cpg } = build("function f(x) { return x++; }");
     const uses = nodesOfType(cpg, "Use", (node) => node.name === "x");
+    const firstUse = requireValue(uses[0], "first use node");
 
     expect(uses).toHaveLength(1);
     expect(cpg.stats.uses).toBe(cpg.stats.byType.Use);
     expect(
       cpg.edges.some(
-        (edge) => edge.kind === "REACHING_DEF" && edge.to === uses[0].id
+        (edge) => edge.kind === "REACHING_DEF" && edge.to === firstUse.id
       )
     ).toBe(true);
   });
@@ -276,11 +305,10 @@ describe(buildCPG, () => {
 
   it("keeps field writes as definition nodes without REACHING_DEF edges", () => {
     const { cpg } = build("function f(o) { o.a = 1; return o.a; }");
-    const field = nodesOfType(
-      cpg,
-      "Definition",
-      (node) => node.field === true
-    )[0];
+    const field = requireValue(
+      nodesOfType(cpg, "Definition", (node) => node.field === true)[0],
+      "field definition"
+    );
     const outgoing = edgesOfKind(cpg, "REACHING_DEF").filter(
       (edge) => edge.from === field.id
     );
@@ -302,6 +330,10 @@ describe(buildCPG, () => {
       const from = cpg.nodes.find((node) => node.id === edge.from);
       const to = cpg.nodes.find((node) => node.id === edge.to);
 
+      if (!from || !to) {
+        throw new Error("REACHING_DEF edge has a missing endpoint");
+      }
+
       return from.cfgId !== to.cfgId;
     });
 
@@ -322,16 +354,17 @@ describe(verifyCPG, () => {
 
   it("rejects missing endpoints, duplicate ids and bad scopes", () => {
     const { cpg } = build(CODE);
-    const broken = {
-      nodes: [...cpg.nodes, { ...cpg.nodes[0] }],
+    const firstNode = requireValue(cpg.nodes[0], "first CPG node");
+    const broken: NonNullable<Parameters<typeof verifyCPG>[0]> = {
+      nodes: [...cpg.nodes, { ...firstNode }],
       edges: [
         ...cpg.edges,
         { id: "bad-edge", kind: "CFG", from: "missing", to: "missing" },
         {
           id: "bad-scope",
           kind: "CALL",
-          from: cpg.nodes[0].id,
-          to: cpg.nodes[0].id,
+          from: firstNode.id,
+          to: firstNode.id,
         },
       ],
     };

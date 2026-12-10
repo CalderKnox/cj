@@ -1,11 +1,35 @@
+import * as t from "@babel/types";
 import {
   evaluateAbstract,
   runAbstractInterpretation,
 } from "@cj/analysis/abstract-interpretation.js";
+import type { AbstractInterpretationResult } from "@cj/analysis/abstract-interpretation.js";
+import type { AbstractState } from "@cj/analysis/abstract-state.js";
+import type { CFGNode, FunctionCFG } from "@cj/analysis/cfg.js";
 import { createBindingTable } from "@cj/analysis/references.js";
+import type { ReferenceIndex } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture, findFunction } from "./helpers.js";
+
+type AbstractRunOptions = NonNullable<
+  Parameters<typeof runAbstractInterpretation>[1]
+>;
+
+interface AnalyzeSettings {
+  readonly name?: string;
+  readonly options?: AbstractRunOptions;
+  readonly table?: AbstractRunOptions["table"];
+}
+
+/** 断言夹具值存在并返回它。 */
+function requireNode<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
 
 /**
  * 统一的分析入口：解析源码、建 CFG、用同一张绑定表做引用索引与抽象解释。
@@ -13,7 +37,7 @@ import { buildFixture, findFunction } from "./helpers.js";
  * @param {string} code
  * @param {{ name?: string, options?: object, table?: object }} [settings]
  */
-function analyze(code, settings = {}) {
+function analyze(code: string, settings: AnalyzeSettings = {}) {
   const fixture = buildFixture(code);
 
   const cfg = settings.name
@@ -35,49 +59,71 @@ function analyze(code, settings = {}) {
   return { fixture, cfg, table, references, result };
 }
 
-function bindingKey(references, name) {
-  const record = [...references.defs, ...references.entryDefs].find(
-    (def) => def.name === name
+function bindingKey(references: ReferenceIndex, name: string) {
+  const record = requireNode(
+    [...references.defs, ...references.entryDefs].find(
+      (def) => def.name === name
+    ),
+    `binding ${name}`
   );
-
-  if (!record) {
-    throw new Error(`no binding named ${name}`);
-  }
 
   return record.bindingKey;
 }
 
-function bindingKeys(references, name) {
+function bindingKeys(references: ReferenceIndex, name: string) {
   return [...references.defs, ...references.entryDefs]
     .filter((def) => def.name === name)
     .map((def) => def.bindingKey);
 }
 
-function declarationNamed(cfg, name) {
+function declarationNamed(cfg: FunctionCFG, name: string) {
   return (
     cfg.nodes.find(
       (node) =>
         node.kind === "declaration" &&
-        node.node.declarations.some((declarator) => declarator.id.name === name)
+        t.isVariableDeclaration(node.node) &&
+        node.node.declarations.some(
+          (declarator) =>
+            t.isIdentifier(declarator.id) && declarator.id.name === name
+        )
     ) ?? null
   );
 }
 
-function valueAfter(result, node, key) {
+function valueAfter(
+  result: AbstractInterpretationResult,
+  node: CFGNode | null | undefined,
+  key: string
+) {
+  if (!node) {
+    throw new Error("expected a node");
+  }
+
   return result.states.get(node.id)?.after.get(key);
 }
 
-function valueBefore(result, node, key) {
+function valueBefore(
+  result: AbstractInterpretationResult,
+  node: CFGNode | null | undefined,
+  key: string
+) {
+  if (!node) {
+    throw new Error("expected a node");
+  }
+
   return result.states.get(node.id)?.before.get(key);
 }
 
-function sortedEntries(map) {
-  return [...map.entries()].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0
-  );
+function sortedEntries(map: AbstractState) {
+  return [...map.entries()].sort(([left], [right]) => {
+    const leftKey = String(left);
+    const rightKey = String(right);
+
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
 }
 
-function snapshot(result) {
+function snapshot(result: AbstractInterpretationResult) {
   return {
     states: [...result.states].map(([id, state]) => [
       id,
@@ -96,8 +142,13 @@ function snapshot(result) {
 describe(evaluateAbstract, () => {
   it("resolves identifiers through the provided key resolver", () => {
     const { program } = buildFixture("if (x) {}");
-    const test = program.nodes.find((node) => node.kind === "test");
-    const state = new Map([["b0", { kind: "constant", value: 0 }]]);
+    const test = requireNode(
+      program.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+    const state: AbstractState = new Map([
+      ["b0", { kind: "constant", value: 0 }],
+    ]);
     expect(
       evaluateAbstract(test.node, state, { resolveKey: () => "b0" })
     ).toEqual({
@@ -108,7 +159,10 @@ describe(evaluateAbstract, () => {
 
   it("returns unknown for absent bindings and unsupported nodes without throwing", () => {
     const { program } = buildFixture("if (x + 1) {}");
-    const test = program.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      program.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
     expect(
       evaluateAbstract(test.node, new Map(), { resolveKey: () => "b0" })
     ).toEqual({
@@ -154,8 +208,14 @@ describe("constant propagation", () => {
     );
 
     const a = bindingKey(references, "a");
-    const merge = cfg.nodes.find((node) => node.kind === "merge");
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const merge = requireNode(
+      cfg.nodes.find((node) => node.kind === "merge"),
+      "merge node"
+    );
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(valueAfter(result, merge, a)).toEqual({
       kind: "interval",
@@ -170,9 +230,12 @@ describe("branch feasibility and findings", () => {
   it("marks a literal false test infeasible and reports a high-confidence constant branch", () => {
     const { cfg, result } = analyze("if (false) { if (x) { y = 1; } }");
     const tests = cfg.nodes.filter((node) => node.kind === "test");
-    const outer = tests[0];
-    const inner = tests[1];
-    const branch = cfg.nodes.find((node) => node.kind === "statement");
+    const outer = requireNode(tests[0], "outer test node");
+    const inner = requireNode(tests[1], "inner test node");
+    const branch = requireNode(
+      cfg.nodes.find((node) => node.kind === "statement"),
+      "branch node"
+    );
 
     expect(result.branchFeasibility.get(outer.id)).toBe("false");
     expect(result.branchFeasibility.get(inner.id)).toBe("infeasible");
@@ -189,7 +252,10 @@ describe("branch feasibility and findings", () => {
 
   it("propagates a constant flag into a definite true branch", () => {
     const { cfg, result } = analyze("const flag = true;\nif (flag) { x = 1; }");
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("true");
     expect(result.findings[0]).toMatchObject({
@@ -212,7 +278,10 @@ describe("call boundaries and closure writes", () => {
       { name: "f" }
     );
 
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
@@ -228,7 +297,10 @@ describe("call boundaries and closure writes", () => {
       { name: "f" }
     );
 
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("true");
   });
@@ -241,7 +313,10 @@ describe("weak updates, exceptions and kind compatibility", () => {
       { name: "f" }
     );
 
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
@@ -252,7 +327,10 @@ describe("weak updates, exceptions and kind compatibility", () => {
       { name: "f" }
     );
 
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
@@ -263,7 +341,10 @@ describe("weak updates, exceptions and kind compatibility", () => {
       { name: "f" }
     );
 
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(result.branchFeasibility.get(test.id)).toBe("both");
     expect(result.complete).toBe(false);
@@ -333,7 +414,10 @@ describe("branch refinement", () => {
 
     const x = bindingKey(references, "x");
     const yDeclaration = declarationNamed(cfg, "y");
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
 
     expect(valueBefore(result, yDeclaration, x)).toEqual({ kind: "falsy" });
     expect(result.branchFeasibility.get(test.id)).toBe("both");
@@ -345,9 +429,10 @@ describe("branch refinement", () => {
     );
 
     const tests = interval.cfg.nodes.filter((node) => node.kind === "test");
-    expect(interval.result.branchFeasibility.get(tests[1].id)).toBe("true");
+    const secondTest = requireNode(tests[1], "second test node");
+    expect(interval.result.branchFeasibility.get(secondTest.id)).toBe("true");
     expect(interval.result.findings[0]).toMatchObject({
-      nodeId: tests[1].id,
+      nodeId: secondTest.id,
       truthiness: "true",
     });
 
@@ -387,9 +472,10 @@ describe("arithmetic and strings", () => {
 
     const s = bindingKey(references, "s");
 
-    const statement = cfg.nodes
-      .filter((node) => node.kind === "statement")
-      .at(-1);
+    const statement = requireNode(
+      cfg.nodes.filter((node) => node.kind === "statement").at(-1),
+      "statement node"
+    );
 
     expect(valueAfter(result, statement, s)).toEqual({
       kind: "string",
@@ -405,13 +491,17 @@ describe("loops and budgets", () => {
     );
 
     const i = bindingKey(references, "i");
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+    const state = requireNode(result.states.get(test.id), "loop test state");
 
     expect(result.converged).toBe(true);
     expect(result.iterations).toBeLessThan(400);
     expect(result.limitations).toEqual([]);
     // 循环回边不断放宽 i 的取值，widenAfter 之后退化为 unknown 才保证终止。
-    expect(result.states.get(test.id).before.get(i)).toEqual({
+    expect(state.before.get(i)).toEqual({
       kind: "unknown",
     });
   });
@@ -479,15 +569,17 @@ describe("binding identity and determinism", () => {
       (node) => node.kind === "declaration"
     );
 
-    const inner = declarations.find((node) => node.loc.start.line === 3);
+    const inner = declarations.find((node) => node.loc?.start.line === 3);
+    const firstKey = requireNode(keys[0], "first binding key");
+    const secondKey = requireNode(keys[1], "second binding key");
 
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe(keys[1]);
-    expect(valueAfter(result, inner, keys[0])).toEqual({
+    expect(valueAfter(result, inner, firstKey)).toEqual({
       kind: "constant",
       value: 1,
     });
-    expect(valueAfter(result, inner, keys[1])).toEqual({
+    expect(valueAfter(result, inner, secondKey)).toEqual({
       kind: "constant",
       value: 2,
     });

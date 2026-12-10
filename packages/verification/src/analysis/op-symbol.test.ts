@@ -1,30 +1,51 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { accessPathOf, rootSymbolOf } from "@cj/analysis/op-symbol.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
-function programOf(code) {
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
+function programOf(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
   });
-  let programPath = null;
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
 
-  return programPath;
+  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
+  // not observe assignments performed inside the visitor callback.
+  const result = programPath as NodePath<t.Program> | null;
+
+  if (result === null) {
+    throw new Error("fixture has no Program");
+  }
+
+  return result;
 }
 
-function membersBySource(programPath) {
-  const found = new Map();
+function membersBySource(programPath: NodePath<t.Program>) {
+  const found = new Map<
+    string,
+    NodePath<t.MemberExpression | t.OptionalMemberExpression>
+  >();
 
   programPath.traverse({
     MemberExpression(path) {
@@ -43,7 +64,7 @@ describe("op-symbol", () => {
     const program = programOf("const x = 1; { const x = 2; x; } x;");
     const table = createBindingTable();
     const outer = program.scope.getBinding("x");
-    let inner = null;
+    let inner: Binding | null | undefined = null;
 
     program.traverse({
       BlockStatement(path) {
@@ -67,7 +88,7 @@ describe("op-symbol", () => {
     );
     const table = createBindingTable();
     const members = membersBySource(program);
-    const aMember = members.get("a.b");
+    const aMember = defined(members.get("a.b"));
     const aKey = table.keyOf(aMember.scope.getBinding("a"), "a");
 
     expect(accessPathOf(aMember, table)).toBe(`a#${aKey}.b`);
@@ -77,15 +98,13 @@ describe("op-symbol", () => {
       "global:globalThis.document.cookie"
     );
     expect(accessPathOf(members.get("a[k]"), table)).toBe(`a#${aKey}[*]`);
-    expect(
-      accessPathOf({ node: { type: "NumericLiteral" } }, table)
-    ).toBeNull();
+    expect(accessPathOf(program.get("body.0"), table)).toBeNull();
   });
 
   it("returns the root symbol of an access path", () => {
     const program = programOf("function f(a) { return a.b.c; }");
     const table = createBindingTable();
-    const member = membersBySource(program).get("a.b.c");
+    const member = defined(membersBySource(program).get("a.b.c"));
     const aKey = table.keyOf(member.scope.getBinding("a"), "a");
 
     expect(rootSymbolOf(member, table)).toEqual({
@@ -95,7 +114,7 @@ describe("op-symbol", () => {
     expect(
       rootSymbolOf(programOf("this.m;").get("body.0.expression"), table)
     ).toEqual({ name: "this", bindingKey: "this" });
-    expect(rootSymbolOf({ node: { type: "NumericLiteral" } }, table)).toEqual({
+    expect(rootSymbolOf(program.get("body.0"), table)).toEqual({
       name: "<unknown>",
       bindingKey: null,
     });

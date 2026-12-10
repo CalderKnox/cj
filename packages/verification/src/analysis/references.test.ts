@@ -1,5 +1,8 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
+import type { FunctionCFG } from "@cj/analysis/cfg.js";
 import {
   createBindingTable,
   extractReferences,
@@ -11,23 +14,43 @@ import { describe, expect, it } from "vitest";
 
 import { buildFixture, findFunction } from "./helpers.js";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
-function programOf(code) {
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
+function programOf(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
   });
-  let programPath = null;
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
 
-  return programPath;
+  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
+  // not observe assignments performed inside the visitor callback.
+  const result = programPath as NodePath<t.Program> | null;
+
+  if (result === null) {
+    throw new Error("fixture has no Program");
+  }
+
+  return result;
+}
+
+function functionOf(functions: FunctionCFG[], name: string | null) {
+  return defined(findFunction(functions, name));
 }
 
 describe("dead binding predicates", () => {
@@ -45,7 +68,7 @@ describe("dead binding predicates", () => {
   });
 
   it("recognizes direct function bodies only", () => {
-    const declarations = new Map();
+    const declarations = new Map<string, NodePath<t.FunctionDeclaration>>();
     const ast = parse(
       "function outer() { function inner() {} } { function blockLevel() {} }",
       { sourceType: "unambiguous" }
@@ -53,7 +76,7 @@ describe("dead binding predicates", () => {
 
     traverse(ast, {
       FunctionDeclaration(path) {
-        declarations.set(path.node.id.name, path);
+        declarations.set(defined(path.node.id).name, path);
       },
     });
 
@@ -68,7 +91,7 @@ describe("references", () => {
       `function f(a) { var x = 1; let y; const z = 3; return x + y + z + a; }`
     );
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = functionOf(fixture.functions, "f");
     const index = extractReferences(cfg);
 
     expect(index.entryDefs.map((def) => `${def.name}:${def.defKind}`)).toEqual(
@@ -84,7 +107,7 @@ describe("references", () => {
       `function f(o) { o.value = 1; o.value += 2; return o.value; }`
     );
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = functionOf(fixture.functions, "f");
     const index = extractReferences(cfg);
 
     expect(index.writes.map((write) => write.accessPath)).toEqual(
@@ -106,8 +129,8 @@ describe("references", () => {
       function outer(x) { function inner(x) { return x; } return x + inner(1); }
     `);
 
-    const outer = findFunction(fixture.functions, "outer");
-    const inner = findFunction(fixture.functions, "inner");
+    const outer = functionOf(fixture.functions, "outer");
+    const inner = functionOf(fixture.functions, "inner");
     const table = createBindingTable();
     const outerIndex = extractReferences(outer, table);
     const innerIndex = extractReferences(inner, table);
@@ -130,7 +153,7 @@ describe("references", () => {
       `function f(o) { const { a, b: [c] } = o; return a + c; }`
     );
 
-    const index = extractReferences(findFunction(fixture.functions, "f"));
+    const index = extractReferences(functionOf(fixture.functions, "f"));
 
     expect(index.defs.map((def) => def.name).sort()).toEqual(["a", "c"]);
   });
@@ -140,7 +163,7 @@ describe("references", () => {
       `function f(o) { for (var k in o) { total += k; } }`
     );
 
-    const index = extractReferences(findFunction(fixture.functions, "f"));
+    const index = extractReferences(functionOf(fixture.functions, "f"));
 
     expect(
       index.defs.some((def) => def.name === "k" && def.defKind === "var")
@@ -158,8 +181,8 @@ describe("references", () => {
       `function f(a, b) { return a.call(null, b); }`
     );
 
-    const index = extractReferences(findFunction(fixture.functions, "f"));
-    const call = index.calls[0];
+    const index = extractReferences(functionOf(fixture.functions, "f"));
+    const call = defined(index.calls[0]);
 
     expect(call.name).toBe("call");
     expect(call.accessPath).toMatch(/^a#b\d+\.call$/);
@@ -171,7 +194,7 @@ describe("references", () => {
       `function f(a) { const g = () => a + secret; const b = a; return g(b); }`
     );
 
-    const index = extractReferences(findFunction(fixture.functions, "f"));
+    const index = extractReferences(functionOf(fixture.functions, "f"));
     const names = index.reads.map((read) => read.name);
 
     expect(names).toContain("a");
@@ -181,7 +204,7 @@ describe("references", () => {
 
   it("distinguishes globals from local bindings", () => {
     const fixture = buildFixture(`function f() { return document.cookie; }`);
-    const index = extractReferences(findFunction(fixture.functions, "f"));
+    const index = extractReferences(functionOf(fixture.functions, "f"));
 
     expect(index.reads.map((read) => read.accessPath)).toContain(
       "global:document.cookie"
@@ -190,11 +213,13 @@ describe("references", () => {
 
   it("exposes accessPathOf for external consumers", () => {
     const fixture = buildFixture(`function f(o) { return o.a.b; }`);
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = functionOf(fixture.functions, "f");
 
-    const member = cfg.nodes
-      .find((node) => node.kind === "return")
-      .path.get("argument");
+    const returnNode = defined(
+      cfg.nodes.find((node) => node.kind === "return")
+    );
+
+    const member = defined(returnNode.path).get("argument");
 
     expect(accessPathOf(member, createBindingTable())).toMatch(
       /^o#b\d+\.a\.b$/
@@ -213,7 +238,7 @@ describe("references", () => {
         return C;
       }
     `);
-    const index = extractReferences(findFunction(fixture.functions, "f"));
+    const index = extractReferences(functionOf(fixture.functions, "f"));
 
     expect(index.calls.length).toBeGreaterThanOrEqual(3);
   });

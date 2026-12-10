@@ -1,8 +1,18 @@
+import type * as t from "@babel/types";
+import type { CallOp } from "@cj/analysis/call-op.js";
 import { VERIFIER_CODES, verifyOp, verifyOps } from "@cj/analysis/ir-verify.js";
+import type { VerifyOpOptions } from "@cj/analysis/ir-verify.js";
 import { describe, expect, it } from "vitest";
 
-function validOp(overrides = {}) {
-  return {
+/** 构造只带 `type` / `arguments` 的替身节点。 */
+function callNode(type: t.Node["type"], argumentCount: number) {
+  // SAFETY: verifyOp reads `node.type` directly and `node.arguments` through
+  // Reflect.get; the fixture never needs a fully-formed Babel node.
+  return { type, arguments: Array.from({ length: argumentCount }) } as t.Node;
+}
+
+function validOp(overrides: Partial<CallOp> = {}) {
+  const op = {
     opName: "js.call",
     id: 0,
     cfgId: 0,
@@ -22,12 +32,16 @@ function validOp(overrides = {}) {
     receiverPath: null,
     argumentPaths: [],
     argumentKinds: [],
-    node: { type: "CallExpression", arguments: [] },
+    node: callNode("CallExpression", 0),
     ...overrides,
   };
+
+  // SAFETY: verifyOp only dereferences the fields above; the remaining CallOp
+  // fields (`site`, `inputs`, `dialect`, ...) are never read by the verifier.
+  return op as CallOp;
 }
 
-function codes(op, options) {
+function codes(op: CallOp, options: VerifyOpOptions = {}) {
   return verifyOp(op, options).map((diagnostic) => diagnostic.code);
 }
 
@@ -42,7 +56,7 @@ describe(verifyOp, () => {
       codes(
         validOp({
           form: "call",
-          node: { type: "NewExpression", arguments: [] },
+          node: callNode("NewExpression", 0),
         })
       )
     ).toContain("ir/form");
@@ -54,14 +68,14 @@ describe(verifyOp, () => {
   });
 
   it("requires argument paths and kinds to match the node", () => {
-    expect(
-      codes(validOp({ node: { type: "CallExpression", arguments: [{}] } }))
-    ).toContain("ir/arg-paths");
+    expect(codes(validOp({ node: callNode("CallExpression", 1) }))).toContain(
+      "ir/arg-paths"
+    );
     expect(
       codes(
         validOp({
           argumentKinds: ["value"],
-          node: { type: "CallExpression", arguments: [] },
+          node: callNode("CallExpression", 0),
         })
       )
     ).toContain("ir/arg-paths");

@@ -1,21 +1,41 @@
+import type {
+  SymbolicConstant,
+  SymbolicContext,
+  SymbolicSymbol,
+  SymbolicValue,
+} from "@cj/analysis/symbolic-shared.js";
 import {
   evaluateSymbolic,
   executeSymbolically,
   isFeasible,
 } from "@cj/analysis/symbolic.js";
+import type { SymbolicResult } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
 function symbol(id = "s0", name = "x") {
-  return { kind: "symbol", id, name, bindingKey: `${name}#b0` };
+  return {
+    kind: "symbol",
+    id,
+    name,
+    bindingKey: `${name}#b0`,
+  } satisfies SymbolicSymbol;
 }
 
-function constant(value) {
-  return { kind: "constant", value };
+function constant(value: SymbolicConstant["value"]) {
+  return { kind: "constant", value } satisfies SymbolicConstant;
 }
 
-function snapshot(result) {
+function snapshot(result: SymbolicResult) {
   return {
     paths: result.paths,
     prunedBranches: result.prunedBranches,
@@ -122,19 +142,19 @@ describe(isFeasible, () => {
   });
 
   it("never equates distinct opaque subexpressions and respects NaN semantics", () => {
-    const opaque = { kind: "unknown", reason: "call" };
+    const opaque = { kind: "unknown", reason: "call" } satisfies SymbolicValue;
 
     const left = {
       kind: "operator",
       operator: "+",
       args: [opaque, constant(1)],
-    };
+    } satisfies SymbolicValue;
 
     const right = {
       kind: "operator",
       operator: "+",
       args: [opaque, constant(1)],
-    };
+    } satisfies SymbolicValue;
 
     expect(isFeasible([{ kind: "neq", left, right }])).toBe("unknown");
     expect(isFeasible([{ kind: "neq", left: symbol(), right: symbol() }])).toBe(
@@ -169,18 +189,18 @@ describe(isFeasible, () => {
 describe("executeSymbolically: pruning and forking", () => {
   it("prunes the true branch of if (false) and reports it", () => {
     const fixture = buildFixture("if (false) { sink(); }");
-    const test = firstNodeOfKind(fixture.program, "test");
+    const test = defined(firstNodeOfKind(fixture.program, "test"));
     const result = executeSymbolically(fixture.program);
 
     expect(result.paths).toHaveLength(1);
-    expect(result.paths[0].termination).toBe("exit");
+    expect(defined(result.paths[0]).termination).toBe("exit");
     expect(result.prunedBranches).toHaveLength(1);
     expect(result.prunedBranches[0]).toMatchObject({
       nodeId: test.id,
       taken: "true",
       reason: "constant-test",
     });
-    expect(result.paths[0].observations).toHaveLength(0);
+    expect(defined(result.paths[0]).observations).toHaveLength(0);
     expect(result.complete).toBe(true);
   });
 
@@ -192,12 +212,16 @@ describe("executeSymbolically: pruning and forking", () => {
     expect(result.prunedBranches).toHaveLength(0);
     expect(result.infeasiblePaths).toBe(0);
 
-    const truthy = result.paths.find((path) =>
-      path.constraints.some((c) => c.kind === "truthy")
+    const truthy = defined(
+      result.paths.find((path) =>
+        path.constraints.some((c) => c.kind === "truthy")
+      )
     );
 
-    const falsy = result.paths.find((path) =>
-      path.constraints.some((c) => c.kind === "falsy")
+    const falsy = defined(
+      result.paths.find((path) =>
+        path.constraints.some((c) => c.kind === "falsy")
+      )
     );
 
     expect(truthy).toBeDefined();
@@ -243,8 +267,8 @@ describe("executeSymbolically: symbolic values", () => {
     const fixture = buildFixture("function f() { return 1 + 2; }");
     const result = executeSymbolically(findFunction(fixture.functions, "f"));
 
-    const path = result.paths.find(
-      (candidate) => candidate.termination === "return"
+    const path = defined(
+      result.paths.find((candidate) => candidate.termination === "return")
     );
 
     expect(path).toBeDefined();
@@ -255,14 +279,20 @@ describe("executeSymbolically: symbolic values", () => {
     const fixture = buildFixture("function f(x) { return x + 1; }");
     const result = executeSymbolically(findFunction(fixture.functions, "f"));
 
-    const path = result.paths.find(
-      (candidate) => candidate.termination === "return"
+    const path = defined(
+      result.paths.find((candidate) => candidate.termination === "return")
     );
 
-    expect(path.returnValue.kind).toBe("operator");
-    expect(path.returnValue.operator).toBe("+");
-    expect(path.returnValue.args[0].kind).toBe("symbol");
-    expect(path.returnValue.args[1]).toEqual({ kind: "constant", value: 1 });
+    const returnValue = defined(path.returnValue);
+
+    if (returnValue.kind !== "operator") {
+      throw new Error("expected an operator return value");
+    }
+
+    expect(returnValue.kind).toBe("operator");
+    expect(returnValue.operator).toBe("+");
+    expect(returnValue.args[0]?.kind).toBe("symbol");
+    expect(returnValue.args[1]).toEqual({ kind: "constant", value: 1 });
   });
 
   it("allocates a fresh symbol id on reassignment", () => {
@@ -272,23 +302,28 @@ describe("executeSymbolically: symbolic values", () => {
       (node) => node.kind === "statement"
     );
 
-    const state = new Map();
-    const context = {};
+    const state = new Map<string, SymbolicValue>();
+    const context: Partial<SymbolicContext> = {};
 
     const first = evaluateSymbolic(
-      statements[0].path.get("expression"),
+      defined(defined(statements[0]).path).get("expression"),
       state,
       context
     );
 
     const second = evaluateSymbolic(
-      statements[1].path.get("expression"),
+      defined(defined(statements[1]).path).get("expression"),
       state,
       context
     );
 
     expect(first.kind).toBe("symbol");
     expect(second.kind).toBe("symbol");
+
+    if (first.kind !== "symbol" || second.kind !== "symbol") {
+      throw new Error("expected symbolic values");
+    }
+
     expect(first.id).not.toBe(second.id);
     expect(state.get("global:x")).toBe(second);
   });
@@ -296,14 +331,14 @@ describe("executeSymbolically: symbolic values", () => {
   it("records a call observation and returns an unknown call value", () => {
     const fixture = buildFixture("f(1);");
 
-    const statement = fixture.program.nodes.find(
-      (node) => node.kind === "statement"
+    const statement = defined(
+      fixture.program.nodes.find((node) => node.kind === "statement")
     );
 
-    const context = { observations: [] };
+    const context: Partial<SymbolicContext> = { observations: [] };
 
     const value = evaluateSymbolic(
-      statement.path.get("expression"),
+      defined(statement.path).get("expression"),
       new Map(),
       context
     );
@@ -318,12 +353,16 @@ describe("executeSymbolically: symbolic values", () => {
   it("records write observations for assignments", () => {
     const fixture = buildFixture("x = 1;");
 
-    const statement = fixture.program.nodes.find(
-      (node) => node.kind === "statement"
+    const statement = defined(
+      fixture.program.nodes.find((node) => node.kind === "statement")
     );
 
-    const context = { observations: [] };
-    evaluateSymbolic(statement.path.get("expression"), new Map(), context);
+    const context: Partial<SymbolicContext> = { observations: [] };
+    evaluateSymbolic(
+      defined(statement.path).get("expression"),
+      new Map(),
+      context
+    );
 
     expect(context.observations).toEqual([
       { kind: "write", nodeId: -1, target: "global:x" },

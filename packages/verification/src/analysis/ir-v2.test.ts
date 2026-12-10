@@ -1,7 +1,11 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
+import type { ParserOptions } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { addOp, structuralDigest } from "@cj/analysis/ir-core.js";
+import type { IRAttributes, IRValue, ModuleIR } from "@cj/analysis/ir-core.js";
 import { liftModule } from "@cj/analysis/ir-lift.js";
 import { UNLOWERED } from "@cj/analysis/ir-ops.js";
 import { renderModule } from "@cj/analysis/ir-print.js";
@@ -10,8 +14,16 @@ import { buildModuleIR } from "@cj/analysis/ir.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it, vi } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
-const generate = generateModule.default ?? generateModule;
+const traverse = traverseModule;
+const generate = generateModule;
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
 
 /**
  * 解析并取得 Program NodePath。
@@ -20,18 +32,26 @@ const generate = generateModule.default ?? generateModule;
  * @param {object} [parserOptions]
  * @returns {{ ast: object, programPath: object, table: object }}
  */
-function prepare(code, parserOptions = {}) {
+function prepare(code: string, parserOptions: ParserOptions = {}) {
   const ast = parse(code, { sourceType: "unambiguous", ...parserOptions });
-  let programPath;
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
 
-  return { ast, programPath, table: createBindingTable() };
+  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
+  // not observe assignments performed inside the visitor callback.
+  const result = programPath as NodePath<t.Program> | null;
+
+  if (result === null) {
+    throw new Error("fixture has no Program");
+  }
+
+  return { ast, programPath: result, table: createBindingTable() };
 }
 
 /**
@@ -42,7 +62,7 @@ function prepare(code, parserOptions = {}) {
  * @returns {{ before: string, after: string, module: object, ast: object,
  *   programPath: object, table: object }}
  */
-function roundtrip(code, parserOptions = {}) {
+function roundtrip(code: string, parserOptions: ParserOptions = {}) {
   const context = prepare(code, parserOptions);
   const module = buildModuleIR(context.programPath, { table: context.table });
   const before = generate(context.ast.program, { comments: true }).code;
@@ -57,7 +77,7 @@ function roundtrip(code, parserOptions = {}) {
  * @param {object[]} diagnostics
  * @returns {string[]}
  */
-function codesOf(diagnostics) {
+function codesOf(diagnostics: ReturnType<typeof verifyModule>) {
   return diagnostics.map((entry) => entry.code);
 }
 
@@ -117,9 +137,9 @@ describe("CJIR v2 trivia", () => {
   it("keeps directives in the directives region", () => {
     const code = '"use strict";\n"use asm";\nx;';
     const result = roundtrip(code);
-    const directives = result.module.root.regions.directives.block.ops.filter(
-      (op) => op.name === "jsir.directive"
-    );
+    const directives = defined(
+      defined(defined(result.module.root).regions.directives).block
+    ).ops.filter((op) => op.name === "jsir.directive");
 
     expect(result.after).toBe(result.before);
     expect(directives.map((op) => op.name)).toEqual([
@@ -198,7 +218,7 @@ describe("CJIR v2 determinism and read-only", () => {
 
   it("keeps binding keys stable across scope.crawl", () => {
     const context = prepare("let x = 1; { let x = 2; x; } x;");
-    const keysOf = (module) => {
+    const keysOf = (module: ModuleIR) => {
       const entries = [];
 
       for (const op of module.ops) {
@@ -206,7 +226,12 @@ describe("CJIR v2 determinism and read-only", () => {
           op.attributes?.scope === "lexical" ||
           op.attributes?.scope === "dynamic"
         ) {
-          entries.push([op.origin?.start, op.attributes.binding]);
+          const origin = op.origin;
+          const start =
+            origin && typeof origin === "object" && "start" in origin
+              ? origin.start
+              : undefined;
+          entries.push([start, op.attributes.binding]);
         }
       }
 
@@ -235,12 +260,12 @@ describe("CJIR v2 coverage and verifier", () => {
     );
 
     expect(records.size).toBe(module.coverage.length);
-    expect(records.get("Identifier").status).toBe("lowered");
-    expect(records.get("JSXElement")).toMatchObject({
+    expect(defined(records.get("Identifier")).status).toBe("lowered");
+    expect(defined(records.get("JSXElement"))).toMatchObject({
       status: "passthrough",
       reason: "family/jsx",
     });
-    expect(records.get("IfStatement").status).toBe("lowered");
+    expect(defined(records.get("IfStatement")).status).toBe("lowered");
   });
 
   it("lowers every non-auxiliary core type", () => {
@@ -257,11 +282,11 @@ describe("CJIR v2 coverage and verifier", () => {
   it("rejects a covered type wrapped as unlowered", () => {
     const context = prepare("x;");
     const module = buildModuleIR(context.programPath, { table: context.table });
-    const block = module.root.regions.body.block;
+    const block = defined(defined(module.root).regions.body).block;
 
     addOp(module, {
       name: UNLOWERED,
-      block,
+      block: defined(block),
       attributes: {
         node_type: "Identifier",
         family: "core",
@@ -278,13 +303,17 @@ describe("CJIR v2 coverage and verifier", () => {
   it("reports structural diagnostics deterministically", () => {
     const context = prepare("f(x);");
     const module = buildModuleIR(context.programPath, { table: context.table });
-    const body = module.root.regions.body.block;
-    const call = body.ops.find((op) => op.name === "jsir.call_expression");
-    const statement = body.ops.find(
-      (op) => op.name === "jsir.expression_statement"
+    const body = defined(defined(module.root).regions.body).block;
+    const call = defined(
+      defined(body).ops.find((op) => op.name === "jsir.call_expression")
+    );
+    const statement = defined(
+      defined(body).ops.find((op) => op.name === "jsir.expression_statement")
     );
 
-    call.operands.push({ id: -1, def: null });
+    // SAFETY: the fixture is deliberately malformed to exercise the verifier;
+    // omitting `def` reproduces the dangling-operand shape it must report.
+    call.operands.push({ id: -1 } as IRValue);
     statement.segments.expression = null;
 
     addOp(module, {
@@ -298,7 +327,9 @@ describe("CJIR v2 coverage and verifier", () => {
       (op) => op.name === "jsir.identifier" && op.attributes.name === "f"
     );
 
-    identifier.trivia.name = "f";
+    // SAFETY: the verifier reads trivia as a mutable attribute map; the test
+    // deliberately writes a conflicting key to exercise ir/trivia-overlap.
+    (defined(identifier).trivia as IRAttributes).name = "f";
 
     const diagnostics = verifyModule(module);
     const codes = codesOf(diagnostics);
@@ -317,7 +348,7 @@ describe("CJIR v2 coverage and verifier", () => {
 
   it("matches binding keys to the shared binding table", () => {
     const context = prepare("let x = 1; x;");
-    const paths = new Map();
+    const paths = new Map<t.Node, NodePath<t.Identifier>>();
 
     context.programPath.traverse({
       Identifier(path) {
@@ -332,10 +363,13 @@ describe("CJIR v2 coverage and verifier", () => {
         continue;
       }
 
-      const path = paths.get(op.origin);
+      // SAFETY: lowering records the originating AST identifier on ops that
+      // carry a binding key.
+      const origin = op.origin as t.Identifier;
+      const path = defined(paths.get(origin));
       const expected = context.table.keyOf(
-        path.scope.getBinding(op.origin.name),
-        op.origin.name
+        path.scope.getBinding(origin.name),
+        origin.name
       );
 
       expect(op.attributes.binding).toBe(expected);
@@ -344,8 +378,11 @@ describe("CJIR v2 coverage and verifier", () => {
 
   it("renders a deterministic text projection", () => {
     const result = roundtrip("let x = 1; x + 2;");
-    const first = renderModule(result.module);
-    const second = renderModule(result.module);
+    // SAFETY: roundtrip always produces a module with a non-null root op, so
+    // the module satisfies renderModule's narrower input contract.
+    const renderable = result.module as Parameters<typeof renderModule>[0];
+    const first = renderModule(renderable);
+    const second = renderModule(renderable);
 
     expect(first).toBe(second);
     expect(first).toContain('module @"cj.ir"');

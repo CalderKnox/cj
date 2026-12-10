@@ -13,6 +13,17 @@ import {
 } from "@cj/analysis/lattice.js";
 import { describe, expect, it } from "vitest";
 
+/** 读取求解器为某个节点保存的状态；测试夹具保证该节点存在。 */
+function stateAt<State>(states: Map<number, State>, id: number) {
+  const state = states.get(id);
+
+  if (state === undefined) {
+    throw new Error(`no state for node ${id}`);
+  }
+
+  return state;
+}
+
 describe("lattice", () => {
   it("treats bottom as the join identity and unknown as the top", () => {
     expect(joinValues(BOTTOM, constantValue(1))).toEqual(constantValue(1));
@@ -99,7 +110,7 @@ describe("lattice", () => {
       },
     });
 
-    expect([...result.inStates.get(1)]).toEqual([]);
+    expect([...stateAt(result.inStates, 1)]).toEqual([]);
   });
 
   it("solves a forward monotone framework to a fixpoint", () => {
@@ -138,7 +149,7 @@ describe("lattice", () => {
     });
 
     expect(result.converged).toBe(true);
-    expect([...result.outStates.get(2)].sort()).toEqual([0, 1, 2]);
+    expect([...stateAt(result.outStates, 2)].sort()).toEqual([0, 1, 2]);
   });
 
   it("solves a backward analysis", () => {
@@ -178,6 +189,6 @@ describe("lattice", () => {
     });
 
     expect(result.converged).toBe(true);
-    expect([...result.inStates.get(0)].sort()).toEqual([0, 1, 2]);
+    expect([...stateAt(result.inStates, 0)].sort()).toEqual([0, 1, 2]);
   });
 });

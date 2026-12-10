@@ -1,20 +1,36 @@
+import type { FunctionCFG } from "@cj/analysis/cfg.js";
 import {
   analyzeLiveness,
   analyzeReachingDefinitions,
   buildDataFlow,
   collectDefinitions,
 } from "@cj/analysis/dataflow.js";
+import type { ReferenceIndex } from "@cj/analysis/references.js";
 import { describe, it, expect } from "vitest";
 
 import { buildFixture, findFunction } from "./helpers.js";
+
+type Reaching = ReturnType<typeof analyzeReachingDefinitions>;
+
+/** 断言夹具值存在并返回它。 */
+function requireValue<T>(value: T | null | undefined, label: string) {
+  if (value === null || value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+}
 
 /**
  * @param {string} code
  * @param {string | null} [name]
  */
-function analyze(code, name = "f") {
+function analyze(code: string, name: string | null = "f") {
   const fixture = buildFixture(code);
-  const cfg = findFunction(fixture.functions, name);
+  const cfg = requireValue(
+    findFunction(fixture.functions, name),
+    `${name} CFG`
+  );
   const references = fixture.referencesFor(cfg);
   const definitions = collectDefinitions(references);
   const reaching = analyzeReachingDefinitions(cfg, { references, definitions });
@@ -27,7 +43,7 @@ function analyze(code, name = "f") {
  * @param {{ definitions: object[] }} result
  * @param {string} id
  */
-function defById(result, id) {
+function defById(result: Pick<Reaching, "definitions">, id: string) {
   return result.definitions.find((definition) => definition.id === id) ?? null;
 }
 
@@ -35,17 +51,24 @@ function defById(result, id) {
  * @param {{ inStates: Map<number, Set<string>>, definitions: object[] }} result
  * @param {number} nodeId
  */
-function reachingAt(result, nodeId) {
-  const state = result.inStates.get(nodeId) ?? new Set();
+function reachingAt(
+  result: Pick<Reaching, "inStates" | "definitions">,
+  nodeId: number
+) {
+  const state = result.inStates.get(nodeId) ?? new Set<string>();
 
-  return [...state].map((id) => defById(result, id)).filter(Boolean);
+  return [...state].flatMap((id) => {
+    const definition = defById(result, id);
+
+    return definition ? [definition] : [];
+  });
 }
 
 /**
  * @param {object[]} references
  * @param {string} name
  */
-function readNodeId(references, name) {
+function readNodeId(references: ReferenceIndex, name: string) {
   const read = references.reads.find((record) => record.name === name);
 
   if (!read) {
@@ -59,7 +82,7 @@ function readNodeId(references, name) {
  * @param {object} cfg
  * @param {string} kind
  */
-function nodeOfKind(cfg, kind) {
+function nodeOfKind(cfg: FunctionCFG, kind: string) {
   const node = cfg.nodes.find((entry) => entry.kind === kind);
 
   if (!node) {
@@ -89,7 +112,7 @@ describe(collectDefinitions, () => {
     );
 
     expect(declarations).toHaveLength(1);
-    expect(declarations[0].id).toBe("d0");
+    expect(requireValue(declarations[0], "declaration").id).toBe("d0");
     expect(writes.map((definition) => definition.id)).toEqual(["w0", "w1"]);
     expect(writes.map((definition) => definition.kind)).toEqual([
       "assignment",
@@ -137,10 +160,13 @@ describe(analyzeReachingDefinitions, () => {
     `);
 
     const at = reachingAt(result.reaching, readNodeId(result.references, "x"));
+    const firstAt = requireValue(at[0], "reaching definition");
     expect(at).toHaveLength(1);
-    expect(at[0].kind).toBe("assignment");
-    expect(at[0].operator).toBe("=");
-    expect(at[0].nodeId).toBe(result.references.writes[0].nodeId);
+    expect(firstAt.kind).toBe("assignment");
+    expect(firstAt.operator).toBe("=");
+    expect(firstAt.nodeId).toBe(
+      requireValue(result.references.writes[0], "first write").nodeId
+    );
   });
 
   it("joins both branch definitions after an if/else merge", () => {
@@ -207,7 +233,10 @@ describe(analyzeReachingDefinitions, () => {
 
     expect(at.some((definition) => definition.kind === "var-hoist")).toBe(true);
     expect(
-      at.find((definition) => definition.kind === "var-hoist").nodeId
+      requireValue(
+        at.find((definition) => definition.kind === "var-hoist"),
+        "var-hoist definition"
+      ).nodeId
     ).toBe(hoisted.cfg.entry);
 
     const parameter = analyze(`
@@ -225,7 +254,10 @@ describe(analyzeReachingDefinitions, () => {
       true
     );
     expect(
-      paramAt.find((definition) => definition.kind === "param").nodeId
+      requireValue(
+        paramAt.find((definition) => definition.kind === "param"),
+        "param definition"
+      ).nodeId
     ).toBe(parameter.cfg.entry);
   });
 
@@ -242,17 +274,22 @@ describe(analyzeReachingDefinitions, () => {
     );
 
     expect(bindings).toHaveLength(2);
-    expect(bindings[0].bindingKey).not.toBe(bindings[1].bindingKey);
+    const firstBinding = requireValue(bindings[0], "first binding");
+    const secondBinding = requireValue(bindings[1], "second binding");
+    expect(firstBinding.bindingKey).not.toBe(secondBinding.bindingKey);
 
-    const read = result.references.reads.find((record) => record.name === "x");
-    expect(read.bindingKey).toBe(bindings[1].bindingKey);
+    const read = requireValue(
+      result.references.reads.find((record) => record.name === "x"),
+      "read of x"
+    );
+    expect(read.bindingKey).toBe(secondBinding.bindingKey);
 
     const used = [...result.reaching.defUse.entries()].filter(([, records]) =>
       records.some((record) => record.nodeId === read.nodeId)
     );
 
     expect(used).toHaveLength(1);
-    expect(used[0][0]).toBe(bindings[1].id);
+    expect(requireValue(used[0], "def-use entry")[0]).toBe(secondBinding.id);
   });
 
   it("lets a catch binding reach reads in the catch body", () => {
@@ -276,7 +313,7 @@ describe(analyzeReachingDefinitions, () => {
       }
     `);
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
 
     const report = buildDataFlow(cfg, {
       references: fixture.referencesFor(cfg),
@@ -287,9 +324,10 @@ describe(analyzeReachingDefinitions, () => {
     );
 
     expect(dead).toHaveLength(1);
-    expect(dead[0].definitionId).toBe("w0");
-    expect(dead[0].severity).toBe("info");
-    expect(dead[0].deletable).toBeUndefined();
+    const deadFinding = requireValue(dead[0], "dead definition finding");
+    expect(deadFinding.definitionId).toBe("w0");
+    expect(deadFinding.severity).toBe("info");
+    expect(Reflect.get(deadFinding, "deletable")).toBeUndefined();
   });
 });
 
@@ -302,11 +340,17 @@ describe(analyzeLiveness, () => {
       }
     `);
 
-    const aKey = result.definitions.find(
-      (definition) => definition.name === "a"
+    const aKey = requireValue(
+      result.definitions.find((definition) => definition.name === "a"),
+      "parameter definition"
     ).bindingKey;
 
-    expect(result.liveness.inStates.get(result.cfg.entry).has(aKey)).toBe(true);
+    expect(
+      requireValue(
+        result.liveness.inStates.get(result.cfg.entry),
+        "entry liveness state"
+      ).has(aKey)
+    ).toBe(true);
     expect(result.liveness.converged).toBe(true);
   });
 
@@ -319,23 +363,34 @@ describe(analyzeLiveness, () => {
       }
     `);
 
-    const xKey = result.definitions.find(
-      (definition) => definition.name === "x"
+    const xKey = requireValue(
+      result.definitions.find((definition) => definition.name === "x"),
+      "definition of x"
     ).bindingKey;
 
-    const yDeclaration = result.definitions.find(
-      (definition) => definition.name === "y"
+    const yDeclaration = requireValue(
+      result.definitions.find((definition) => definition.name === "y"),
+      "declaration of y"
     );
 
-    expect(result.liveness.inStates.get(yDeclaration.nodeId).has(xKey)).toBe(
-      true
-    );
-    expect(result.liveness.outStates.get(yDeclaration.nodeId).has(xKey)).toBe(
-      false
-    );
-    expect(result.liveness.inStates.get(result.cfg.entry).has(xKey)).toBe(
-      false
-    );
+    expect(
+      requireValue(
+        result.liveness.inStates.get(yDeclaration.nodeId),
+        "in state at y"
+      ).has(xKey)
+    ).toBe(true);
+    expect(
+      requireValue(
+        result.liveness.outStates.get(yDeclaration.nodeId),
+        "out state at y"
+      ).has(xKey)
+    ).toBe(false);
+    expect(
+      requireValue(
+        result.liveness.inStates.get(result.cfg.entry),
+        "entry liveness state"
+      ).has(xKey)
+    ).toBe(false);
   });
 
   it("considers variables read by the return value live up to the return", () => {
@@ -346,13 +401,24 @@ describe(analyzeLiveness, () => {
       }
     `);
 
-    const xKey = result.definitions.find(
-      (definition) => definition.name === "x"
+    const xKey = requireValue(
+      result.definitions.find((definition) => definition.name === "x"),
+      "definition of x"
     ).bindingKey;
 
     const returnNode = nodeOfKind(result.cfg, "return");
-    expect(result.liveness.inStates.get(returnNode.id).has(xKey)).toBe(true);
-    expect(result.liveness.outStates.get(returnNode.id).has(xKey)).toBe(false);
+    expect(
+      requireValue(
+        result.liveness.inStates.get(returnNode.id),
+        "in state at return"
+      ).has(xKey)
+    ).toBe(true);
+    expect(
+      requireValue(
+        result.liveness.outStates.get(returnNode.id),
+        "out state at return"
+      ).has(xKey)
+    ).toBe(false);
   });
 });
 
@@ -366,8 +432,9 @@ describe("writes and compound assignments", () => {
       }
     `);
 
-    const write = result.references.writes.find(
-      (record) => record.operator === "+="
+    const write = requireValue(
+      result.references.writes.find((record) => record.operator === "+="),
+      "compound write"
     );
 
     expect(write).toBeTruthy();
@@ -379,8 +446,9 @@ describe("writes and compound assignments", () => {
       )
     ).toBe(true);
 
-    const definition = result.definitions.find(
-      (entry) => entry.nodeId === write.nodeId
+    const definition = requireValue(
+      result.definitions.find((entry) => entry.nodeId === write.nodeId),
+      "compound definition"
     );
 
     expect(definition.kind).toBe("assignment");
@@ -397,7 +465,7 @@ describe(buildDataFlow, () => {
       }
     `);
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
 
     const report = buildDataFlow(cfg, {
       references: fixture.referencesFor(cfg),
@@ -410,8 +478,9 @@ describe(buildDataFlow, () => {
     );
 
     expect(finding).toBeTruthy();
-    expect(finding.nodeId).toBe(cfg.unreachable[0]);
-    expect(finding.severity).toBe("info");
+    const observedFinding = requireValue(finding, "unreachable-node finding");
+    expect(observedFinding.nodeId).toBe(cfg.unreachable[0]);
+    expect(observedFinding.severity).toBe("info");
   });
 
   it("returns a stable aggregate that reuses a provided reference index", () => {
@@ -422,7 +491,7 @@ describe(buildDataFlow, () => {
       }
     `);
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
     const references = fixture.referencesFor(cfg);
     const report = buildDataFlow(cfg, { references });
 
@@ -448,10 +517,16 @@ describe(buildDataFlow, () => {
       "function f(o) { o.x = 1; return o; }"
     );
 
-    const returnNode = cfg.nodes.find((node) => node.kind === "return");
+    const returnNode = requireValue(
+      cfg.nodes.find((node) => node.kind === "return"),
+      "return node"
+    );
 
-    const read = references.reads.find(
-      (record) => record.name === "o" && record.nodeId === returnNode.id
+    const read = requireValue(
+      references.reads.find(
+        (record) => record.name === "o" && record.nodeId === returnNode.id
+      ),
+      "read of o"
     );
 
     expect(read).toBeTruthy();
@@ -470,7 +545,10 @@ describe(buildDataFlow, () => {
       "function f() { let x = 0; x = 1; const g = () => x; return g; }"
     );
 
-    const closureCfg = findFunction(closure.functions, "f");
+    const closureCfg = requireValue(
+      findFunction(closure.functions, "f"),
+      "f CFG"
+    );
 
     const closureReport = buildDataFlow(closureCfg, {
       references: closure.referencesFor(closureCfg),
@@ -482,7 +560,10 @@ describe(buildDataFlow, () => {
     ).toBe(true);
 
     const dynamic = buildFixture("function f(o, k) { return o[k]; }");
-    const dynamicCfg = findFunction(dynamic.functions, "f");
+    const dynamicCfg = requireValue(
+      findFunction(dynamic.functions, "f"),
+      "f CFG"
+    );
 
     const dynamicReport = buildDataFlow(dynamicCfg, {
       references: dynamic.referencesFor(dynamicCfg),
@@ -501,7 +582,10 @@ describe(buildDataFlow, () => {
       }
     `);
 
-    const withCfg = findFunction(withFixture.functions, "f");
+    const withCfg = requireValue(
+      findFunction(withFixture.functions, "f"),
+      "f CFG"
+    );
 
     const withReport = buildDataFlow(withCfg, {
       references: withFixture.referencesFor(withCfg),
@@ -518,7 +602,10 @@ describe(buildDataFlow, () => {
       }
     `);
 
-    const evalCfg = findFunction(evalFixture.functions, "f");
+    const evalCfg = requireValue(
+      findFunction(evalFixture.functions, "f"),
+      "f CFG"
+    );
 
     const evalReport = buildDataFlow(evalCfg, {
       references: evalFixture.referencesFor(evalCfg),
@@ -546,7 +633,7 @@ describe(buildDataFlow, () => {
 
     const snapshot = () => {
       const fixture = buildFixture(code);
-      const cfg = findFunction(fixture.functions, "f");
+      const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
 
       const report = buildDataFlow(cfg, {
         references: fixture.referencesFor(cfg),
@@ -589,7 +676,7 @@ describe(buildDataFlow, () => {
       }
     `);
 
-    const cfg = findFunction(fixture.functions, "f");
+    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
 
     const report = buildDataFlow(cfg, {
       references: fixture.referencesFor(cfg),

@@ -1,20 +1,30 @@
 import { createFuzzCampaign } from "@cj/analysis/fuzz.js";
 import { buildProgramIR } from "@cj/analysis/ir.js";
+import type { ReferenceIndex } from "@cj/analysis/references.js";
 import { executeSymbolically } from "@cj/analysis/symbolic.js";
+import type { SymbolicOptions } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
-function campaign(code, options = {}) {
+/** 运行一次 fuzz campaign，脚本内的每个函数都单独做符号执行。 */
+function campaign(code: string, options: { maxCases?: number } = {}) {
   const fixture = buildFixture(code);
   const ir = buildProgramIR(fixture);
-  const symbolicResults = new Map();
+  const symbolicResults = new Map<
+    number,
+    ReturnType<typeof executeSymbolically>
+  >();
 
   for (const cfg of fixture.functions) {
-    symbolicResults.set(
-      cfg.id,
-      executeSymbolically(cfg, { references: ir.referencesById.get(cfg.id) })
-    );
+    // The fixture historically threads referenced bindings into the symbolic
+    // run; `SymbolicOptions` does not consume them, so the extra key is kept
+    // only for parity.
+    const symbolicOptions: SymbolicOptions & {
+      references?: ReferenceIndex;
+    } = { references: ir.referencesById.get(cfg.id) };
+
+    symbolicResults.set(cfg.id, executeSymbolically(cfg, symbolicOptions));
   }
 
   return createFuzzCampaign({

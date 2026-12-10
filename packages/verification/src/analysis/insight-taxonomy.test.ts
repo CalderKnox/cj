@@ -5,7 +5,7 @@ import {
 } from "@cj/analysis/insight-taxonomy.js";
 import { describe, expect, it } from "vitest";
 
-describe(INSIGHT_VERBS, () => {
+describe(String(INSIGHT_VERBS), () => {
   it("defines the eight insight verbs once", () => {
     expect(INSIGHT_VERBS.map((verb) => verb.id)).toEqual([
       "investigate",
@@ -20,7 +20,7 @@ describe(INSIGHT_VERBS, () => {
   });
 });
 
-describe(INSIGHT_CAPABILITIES, () => {
+describe(String(INSIGHT_CAPABILITIES), () => {
   it("is a valid, acyclic MECE capability partition", () => {
     const result = validateInsightTaxonomy();
 

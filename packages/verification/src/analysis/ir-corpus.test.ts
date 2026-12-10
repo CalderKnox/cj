@@ -4,13 +4,15 @@ import path from "node:path";
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { liftModule } from "@cj/analysis/ir-lift.js";
 import { buildModuleIR } from "@cj/analysis/ir.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
-const generate = generateModule.default ?? generateModule;
+const traverse = traverseModule;
+const generate = generateModule;
 
 // V2-0 冻结语料：路径固定；任何新增/删除需与基线一起评审。
 const CORPUS = [
@@ -18,11 +20,11 @@ const CORPUS = [
   "sample/obfuscator-io.js",
   "sample/jsconfuser.js",
   "sample/sojson.v7.js",
-  "tests/vv/corpus/builtin.js",
-  "tests/vv/corpus/index.js",
+  "packages/verification/src/vv/corpus/builtin.ts",
+  "packages/verification/src/vv/corpus/index.ts",
 ];
 
-const ROOT = path.resolve(import.meta.dirname, "../..");
+const ROOT = path.resolve(import.meta.dirname, "../../../..");
 
 /**
  * 往返一个源文件并返回生成文本。
@@ -30,18 +32,29 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
  * @param {string} code
  * @returns {{ before: string, after: string }}
  */
-function roundtrip(code) {
-  const ast = parse(code, { sourceType: "unambiguous" });
-  let programPath;
+function roundtrip(code: string) {
+  const ast = parse(code, {
+    sourceType: "unambiguous",
+    plugins: ["typescript"],
+  });
+  let programPath: NodePath<t.Program> | null = null;
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
 
-  const module = buildModuleIR(programPath, {
+  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
+  // not observe assignments performed inside the visitor callback.
+  const resolvedPath = programPath as NodePath<t.Program> | null;
+
+  if (resolvedPath === null) {
+    throw new Error("fixture has no Program");
+  }
+
+  const module = buildModuleIR(resolvedPath, {
     table: createBindingTable(),
     sourceHash: "corpus",
   });

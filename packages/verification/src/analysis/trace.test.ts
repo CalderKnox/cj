@@ -46,6 +46,11 @@ describe(crossValidateTrace, () => {
     `);
     const callgraph = buildCallGraph(fixture);
     const call = callgraph.calls.find((entry) => entry.name === "g");
+
+    if (!call) {
+      throw new Error("fixture has no call to g");
+    }
+
     const trace = normalizeTrace({
       complete: true,
       calls: [{ name: "g", nodeId: call.nodeId, line: call.loc?.start?.line }],

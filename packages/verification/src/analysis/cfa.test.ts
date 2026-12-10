@@ -1,14 +1,28 @@
 import { buildCallGraph } from "@cj/analysis/callgraph.js";
 import { analyzeControlFlow } from "@cj/analysis/cfa.js";
+import type {
+  CFAAnalysisOptions,
+  CFAAnalysisResult,
+  CFAFunctionResult,
+} from "@cj/analysis/cfa.js";
+import type { FunctionCFG } from "@cj/analysis/cfg.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
 
 /**
  * @param {string} code
  * @param {object} [options]
  */
-function analyze(code, options = {}) {
+function analyze(code: string, options: CFAAnalysisOptions = {}) {
   const fixture = buildFixture(code);
   const callgraph = buildCallGraph(fixture);
 
@@ -22,8 +36,14 @@ function analyze(code, options = {}) {
  * @param {object} cfa
  * @param {string} name
  */
-function functionEntry(cfa, name) {
-  return cfa.functions.find((entry) => entry.name === name) ?? null;
+function functionEntry(cfa: CFAAnalysisResult, name: string) {
+  const entry = cfa.functions.find((candidate) => candidate.name === name);
+
+  if (!entry) {
+    throw new Error(`missing function ${name}`);
+  }
+
+  return entry;
 }
 
 /**
@@ -34,8 +54,8 @@ function functionEntry(cfa, name) {
  * @param {number} nodeId
  * @returns {boolean}
  */
-function dominates(entry, ancestor, nodeId) {
-  let current = nodeId;
+function dominates(entry: CFAFunctionResult, ancestor: number, nodeId: number) {
+  let current: number | null | undefined = nodeId;
   const seen = new Set();
 
   while (current != null && !seen.has(current)) {
@@ -86,8 +106,10 @@ describe(analyzeControlFlow, () => {
       }
     `);
     const entry = functionEntry(cfa, "f");
-    const cfg = fixture.functions.find((candidate) => candidate.name === "f");
-    const test = cfg.nodes.find((node) => node.kind === "test");
+    const cfg = defined(
+      fixture.functions.find((candidate) => candidate.name === "f")
+    );
+    const test = defined(cfg.nodes.find((node) => node.kind === "test"));
     const branches = cfg.nodes.filter((node) => node.kind === "statement");
 
     expect(test).toBeTruthy();
@@ -113,8 +135,8 @@ describe(analyzeControlFlow, () => {
     const entry = functionEntry(cfa, "f");
 
     expect(entry.loops).toHaveLength(1);
-    expect(entry.loops[0].size).toBeGreaterThanOrEqual(2);
-    expect(entry.loops[0].latches.length).toBeGreaterThanOrEqual(1);
+    expect(defined(entry.loops[0]).size).toBeGreaterThanOrEqual(2);
+    expect(defined(entry.loops[0]).latches.length).toBeGreaterThanOrEqual(1);
     expect(entry.maxLoopDepth).toBe(1);
     expect(entry.cyclicComponents.length).toBeGreaterThan(0);
     expect(entry.complete).toBe(true);
@@ -203,15 +225,19 @@ describe(analyzeControlFlow, () => {
  * @param {object} cfg
  * @returns {Map<number, number | null>}
  */
-function referenceImmediateDominators(cfg) {
+function referenceImmediateDominators(cfg: FunctionCFG) {
   const nodes = [...cfg.reachable].sort((left, right) => left - right);
   const allowed = new Set(nodes);
-  const predecessors = new Map(nodes.map((nodeId) => [nodeId, []]));
+  const predecessors = new Map<number, number[]>();
+
+  for (const nodeId of nodes) {
+    predecessors.set(nodeId, []);
+  }
 
   for (const nodeId of nodes) {
     for (const edge of cfg.predecessors.get(nodeId) ?? []) {
       if (allowed.has(edge.from)) {
-        predecessors.get(nodeId).push(edge.from);
+        defined(predecessors.get(nodeId)).push(edge.from);
       }
     }
   }
@@ -238,22 +264,22 @@ function referenceImmediateDominators(cfg) {
           const set = dominators.get(pred);
 
           if (intersection == null) {
-            intersection = new Set(set);
+            intersection = new Set(defined(set));
           } else {
             for (const value of intersection) {
-              if (!set.has(value)) {
+              if (!defined(set).has(value)) {
                 intersection.delete(value);
               }
             }
           }
         }
 
-        for (const value of intersection) {
+        for (const value of intersection ?? []) {
           next.add(value);
         }
       }
 
-      if (!sameReferenceSet(next, dominators.get(nodeId))) {
+      if (!sameReferenceSet(next, defined(dominators.get(nodeId)))) {
         dominators.set(nodeId, next);
         changed = true;
       }
@@ -264,16 +290,16 @@ function referenceImmediateDominators(cfg) {
     }
   }
 
-  const idom = new Map();
+  const idom = new Map<number, number | null>();
 
   for (const nodeId of nodes) {
-    const strict = [...dominators.get(nodeId)]
+    const strict = [...defined(dominators.get(nodeId))]
       .filter((candidate) => candidate !== nodeId)
       .sort((left, right) => left - right);
-    let result = null;
+    let result: number | null = null;
 
     for (const candidate of strict) {
-      const candidateSet = dominators.get(candidate);
+      const candidateSet = defined(dominators.get(candidate));
 
       if (
         strict.every((other) => other === candidate || candidateSet.has(other))
@@ -294,7 +320,10 @@ function referenceImmediateDominators(cfg) {
  * @param {Set<number>} right
  * @returns {boolean}
  */
-function sameReferenceSet(left, right) {
+function sameReferenceSet(
+  left: ReadonlySet<number>,
+  right: ReadonlySet<number>
+) {
   if (left.size !== right.size) {
     return false;
   }
@@ -323,8 +352,8 @@ describe("CFA dominators against a reference implementation", () => {
     const { fixture, cfa } = analyze(code);
 
     for (const cfg of [fixture.program, ...fixture.functions]) {
-      const entry = cfa.functions.find(
-        (candidate) => candidate.cfgId === cfg.id
+      const entry = defined(
+        cfa.functions.find((candidate) => candidate.cfgId === cfg.id)
       );
       const reference = referenceImmediateDominators(cfg);
 

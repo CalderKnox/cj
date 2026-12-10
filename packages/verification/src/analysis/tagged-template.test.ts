@@ -6,6 +6,14 @@ import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
 describe("js.tagged_template", () => {
   it("builds a tagged-template op alongside call ops", () => {
     const fixture = buildFixture("function tag() {} tag`x`;");
@@ -13,13 +21,14 @@ describe("js.tagged_template", () => {
     const tagged = ir.ops.filter((op) => op.opName === "js.tagged_template");
 
     expect(tagged).toHaveLength(1);
-    expect(tagged[0]).toMatchObject({
+    const first = defined(tagged[0]);
+    expect(first).toMatchObject({
       form: "tagged-template",
       calleeKind: "tagged",
       name: "tag",
       effects: ["call"],
     });
-    expect(ir.byNode.get(tagged[0].node)).toBe(tagged[0]);
+    expect(ir.byNode.get(defined(first.node))).toBe(first);
   });
 
   it("exposes tagged templates as unresolved call sites", () => {

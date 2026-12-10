@@ -9,6 +9,13 @@ import {
 } from "@cj/analysis/op-ast.js";
 import { describe, expect, it } from "vitest";
 
+/** 只带 `type` 的替身节点；被测谓词只读取 `node.type`。 */
+function nodeOfType(type: t.Node["type"]) {
+  // SAFETY: the predicates under test inspect only `node.type`; every real
+  // node type is assignable to this shape and vice versa.
+  return { type } as t.Node;
+}
+
 describe("op-ast", () => {
   it("classifies function and class nodes without drift", () => {
     for (const type of [
@@ -18,19 +25,19 @@ describe("op-ast", () => {
       "ObjectMethod",
       "ClassMethod",
       "ClassPrivateMethod",
-    ]) {
-      expect(isFunctionNode({ type })).toBe(true);
+    ] as const) {
+      expect(isFunctionNode(nodeOfType(type))).toBe(true);
     }
 
-    expect(isFunctionNode({ type: "ClassDeclaration" })).toBe(false);
-    expect(isClassNode({ type: "ClassDeclaration" })).toBe(true);
-    expect(isClassNode({ type: "ClassExpression" })).toBe(true);
-    expect(isClassNode({ type: "FunctionDeclaration" })).toBe(false);
-    expect(isExpressionFunction({ type: "FunctionExpression" })).toBe(true);
-    expect(isExpressionFunction({ type: "ArrowFunctionExpression" })).toBe(
+    expect(isFunctionNode(nodeOfType("ClassDeclaration"))).toBe(false);
+    expect(isClassNode(nodeOfType("ClassDeclaration"))).toBe(true);
+    expect(isClassNode(nodeOfType("ClassExpression"))).toBe(true);
+    expect(isClassNode(nodeOfType("FunctionDeclaration"))).toBe(false);
+    expect(isExpressionFunction(nodeOfType("FunctionExpression"))).toBe(true);
+    expect(isExpressionFunction(nodeOfType("ArrowFunctionExpression"))).toBe(
       true
     );
-    expect(isExpressionFunction({ type: "FunctionDeclaration" })).toBe(false);
+    expect(isExpressionFunction(nodeOfType("FunctionDeclaration"))).toBe(false);
   });
 
   it("implements the three static-key modes", () => {

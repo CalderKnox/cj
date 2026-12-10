@@ -4,7 +4,7 @@ import path from "node:path";
 import { analyzeProgram } from "@cj/analysis";
 import { describe, expect, it } from "vitest";
 
-const ROOT = path.resolve(import.meta.dirname, "../..");
+const ROOT = path.resolve(import.meta.dirname, "../../../..");
 const SAMPLE = "sample/sojson.v7.js";
 const MAX_MS = 5000;
 
@@ -14,7 +14,11 @@ describe("CJIR v2 analyzeProgram cost lane", () => {
 
     for (let run = 0; run < 3; run++) {
       const started = Date.now();
-      const report = analyzeProgram(code, { budgets: { maxNodes: 5000 } });
+      const budgets = { maxNodes: 5000, maxPaths: 64 } satisfies Record<
+        string,
+        number
+      >;
+      const report = analyzeProgram(code, { budgets });
       const elapsed = Date.now() - started;
 
       expect(report.analyses).toBeTruthy();

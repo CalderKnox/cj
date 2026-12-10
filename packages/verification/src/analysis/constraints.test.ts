@@ -3,18 +3,37 @@ import {
   collectConstraints,
   solveConstraints,
 } from "@cj/analysis/constraints.js";
+import type { CollectedConstraint } from "@cj/analysis/constraints.js";
+import type {
+  SymbolicConstant,
+  SymbolicSymbol,
+} from "@cj/analysis/symbolic-shared.js";
 import { executeSymbolically } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
 
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
+
 /**
  * @param {string} code
  */
-function analyze(code) {
+function analyze(code: string) {
   const fixture = buildFixture(code);
-  const abstractResults = new Map();
-  const symbolicResults = new Map();
+  const abstractResults = new Map<
+    number,
+    ReturnType<typeof runAbstractInterpretation>
+  >();
+  const symbolicResults = new Map<
+    number,
+    ReturnType<typeof executeSymbolically>
+  >();
 
   for (const cfg of fixture.functions) {
     const references = fixture.referencesFor(cfg);
@@ -26,7 +45,7 @@ function analyze(code) {
         table: references.table,
       })
     );
-    symbolicResults.set(cfg.id, executeSymbolically(cfg, { references }));
+    symbolicResults.set(cfg.id, executeSymbolically(cfg));
   }
 
   return { fixture, abstractResults, symbolicResults };
@@ -35,29 +54,40 @@ function analyze(code) {
 /**
  * @param {number} value
  */
-function constant(value) {
-  return { kind: "constant", value };
+function constant(value: SymbolicConstant["value"]) {
+  return { kind: "constant", value } satisfies SymbolicConstant;
 }
 
 /**
  * @param {string} name
  */
-function symbol(name) {
-  return { kind: "symbol", id: `s:${name}`, name, bindingKey: name };
+function symbol(name: string) {
+  return {
+    kind: "symbol",
+    id: `s:${name}`,
+    name,
+    bindingKey: name,
+  } satisfies SymbolicSymbol;
 }
 
 /**
  * @param {object} overrides
  */
-function symbolicConstraint(overrides) {
-  return {
+function symbolicConstraint(
+  overrides: Pick<CollectedConstraint, "id" | "kind" | "left"> &
+    Partial<CollectedConstraint>
+) {
+  const constraint: CollectedConstraint = {
     source: "symbolic",
     definite: true,
     cfgId: 0,
     pathId: "p0",
     nodeId: 1,
+    text: "",
     ...overrides,
   };
+
+  return constraint;
 }
 
 describe(collectConstraints, () => {
@@ -138,7 +168,9 @@ describe(solveConstraints, () => {
     ]);
 
     expect(solved.contradictions).toHaveLength(1);
-    expect(solved.contradictions[0].code).toBe("constraint-value-conflict");
+    expect(defined(solved.contradictions[0]).code).toBe(
+      "constraint-value-conflict"
+    );
     expect(solved.complete).toBe(false);
   });
 
@@ -191,10 +223,12 @@ describe(solveConstraints, () => {
       }),
     ]);
 
-    expect(truthiness.contradictions[0].code).toBe(
+    expect(defined(truthiness.contradictions[0]).code).toBe(
       "constraint-truthiness-conflict"
     );
-    expect(types.contradictions[0].code).toBe("constraint-type-conflict");
+    expect(defined(types.contradictions[0]).code).toBe(
+      "constraint-type-conflict"
+    );
   });
 
   it("detects incompatible relational bounds", () => {
@@ -213,8 +247,10 @@ describe(solveConstraints, () => {
       }),
     ]);
 
-    expect(solved.contradictions[0].code).toBe("constraint-range-conflict");
-    expect(solved.contradictions[0].values).toEqual([5, 1]);
+    expect(defined(solved.contradictions[0]).code).toBe(
+      "constraint-range-conflict"
+    );
+    expect(defined(solved.contradictions[0]).values).toEqual([5, 1]);
   });
 
   it("derives may deductions from abstract facts", () => {
@@ -288,8 +324,10 @@ describe(solveConstraints, () => {
         definite: true,
         cfgId: 0,
         pathId: "p0",
+        nodeId: null,
         kind: "truthy",
         left: { kind: "operator", operator: "call", args: [] },
+        text: "",
       },
     ]);
 

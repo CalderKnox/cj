@@ -50,7 +50,15 @@ describe(renderCPG, () => {
   });
 
   it("rejects non-CPG input", () => {
+    const incompleteGraph: Partial<
+      NonNullable<Parameters<typeof renderCPG>[0]>
+    > = { nodes: [] };
+
     expect(() => renderCPG(null)).toThrow(TypeError);
-    expect(() => renderCPG({ nodes: [] })).toThrow(TypeError);
+    // SAFETY: the fixture is deliberately incomplete so the runtime guard must
+    // reject it; the cast only restores the declared parameter type for tsc.
+    expect(() =>
+      renderCPG(incompleteGraph as NonNullable<Parameters<typeof renderCPG>[0]>)
+    ).toThrow(TypeError);
   });
 });

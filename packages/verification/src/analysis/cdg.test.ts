@@ -1,17 +1,28 @@
+import * as t from "@babel/types";
 import {
   buildControlDependence,
   computePostDominators,
   postDominates,
 } from "@cj/analysis/cdg.js";
+import type { ControlDependenceEdge } from "@cj/analysis/cdg.js";
+import type { FunctionCFG } from "@cj/analysis/cfg.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture, findFunction } from "./helpers.js";
+
+const defined = <T>(value: T | null | undefined) => {
+  if (value == null) {
+    throw new Error("expected a defined value");
+  }
+
+  return value;
+};
 
 /**
  * @param {string} code
  * @param {string} [name]
  */
-function analyze(code, name = "f") {
+function analyze(code: string, name = "f") {
   const fixture = buildFixture(code);
   const cfg = findFunction(fixture.functions, name);
 
@@ -26,14 +37,24 @@ function analyze(code, name = "f") {
  * @param {object} cfg
  * @param {string} [name]
  */
-function testNode(cfg, name) {
-  const node = cfg.nodes.find(
-    (entry) =>
-      entry.kind === "test" &&
-      (name == null ||
-        entry.node?.name === name ||
-        entry.node?.left?.name === name)
-  );
+function testNode(cfg: FunctionCFG, name?: string) {
+  const node = cfg.nodes.find((entry) => {
+    if (entry.kind !== "test") {
+      return false;
+    }
+
+    if (name == null) {
+      return true;
+    }
+
+    // SAFETY: test nodes wrap a test expression; the fixtures only use
+    // identifier tests or a binary expression whose left side is an identifier.
+    const ast = entry.node as
+      | (t.Node & { name?: unknown; left?: { name?: unknown } })
+      | null;
+
+    return ast?.name === name || ast?.left?.name === name;
+  });
 
   if (!node) {
     throw new Error(`no test node${name ? ` for ${name}` : ""}`);
@@ -46,7 +67,7 @@ function testNode(cfg, name) {
  * @param {object} cfg
  * @param {string} type
  */
-function nodeOfType(cfg, type) {
+function nodeOfType(cfg: FunctionCFG, type: string) {
   const node = cfg.nodes.find((entry) => entry.node?.type === type);
 
   if (!node) {
@@ -60,13 +81,22 @@ function nodeOfType(cfg, type) {
  * @param {object} cfg
  * @param {string} name
  */
-function callStatement(cfg, name) {
-  const node = cfg.nodes.find(
-    (entry) =>
-      entry.node?.type === "ExpressionStatement" &&
-      entry.node.expression?.type === "CallExpression" &&
-      entry.node.expression.callee?.name === name
-  );
+function callStatement(cfg: FunctionCFG, name: string) {
+  const node = cfg.nodes.find((entry) => {
+    const ast = entry.node;
+
+    if (!ast || ast.type !== "ExpressionStatement") {
+      return false;
+    }
+
+    const expression = ast.expression;
+
+    return (
+      expression.type === "CallExpression" &&
+      t.isIdentifier(expression.callee) &&
+      expression.callee.name === name
+    );
+  });
 
   if (!node) {
     throw new Error(`no call statement ${name}()`);
@@ -80,7 +110,11 @@ function callStatement(cfg, name) {
  * @param {number} from
  * @param {number} to
  */
-function hasEdge(edges, from, to) {
+function hasEdge(
+  edges: readonly ControlDependenceEdge[],
+  from: number,
+  to: number
+) {
   return edges.some((edge) => edge.from === from && edge.to === to);
 }
 
@@ -104,13 +138,13 @@ describe(computePostDominators, () => {
  *
  * @param {object} cfg
  */
-function setBasedOracle(cfg) {
+function setBasedOracle(cfg: FunctionCFG) {
   const ids = cfg.nodes.map((node) => node.id);
   const canReachExit = new Set([cfg.exit]);
   const queue = [cfg.exit];
 
   for (let index = 0; index < queue.length; index++) {
-    for (const edge of cfg.predecessors.get(queue[index]) ?? []) {
+    for (const edge of cfg.predecessors.get(defined(queue[index])) ?? []) {
       if (!canReachExit.has(edge.from)) {
         canReachExit.add(edge.from);
         queue.push(edge.from);
@@ -121,7 +155,7 @@ function setBasedOracle(cfg) {
   const domain = new Set(
     [...cfg.reachable].filter((id) => canReachExit.has(id))
   );
-  const sets = new Map();
+  const sets = new Map<number, Set<number>>();
 
   for (const id of ids) {
     sets.set(id, canReachExit.has(id) ? new Set(canReachExit) : new Set([id]));
@@ -148,7 +182,7 @@ function setBasedOracle(cfg) {
       let first = true;
 
       for (const successor of successors) {
-        const successorSet = sets.get(successor);
+        const successorSet = defined(sets.get(successor));
 
         if (first) {
           for (const value of successorSet) {
@@ -168,8 +202,8 @@ function setBasedOracle(cfg) {
       }
 
       if (
-        next.size !== sets.get(id).size ||
-        [...next].some((value) => !sets.get(id).has(value))
+        next.size !== defined(sets.get(id)).size ||
+        [...next].some((value) => !defined(sets.get(id)).has(value))
       ) {
         sets.set(id, next);
         changed = true;
@@ -181,35 +215,38 @@ function setBasedOracle(cfg) {
     }
   }
 
-  const immediate = new Map([[cfg.exit, null]]);
+  const immediate = new Map<number, number | null>([[cfg.exit, null]]);
 
   for (const id of ids) {
     if (id === cfg.exit || !domain.has(id)) {
       continue;
     }
 
-    const proper = [...sets.get(id)].filter((candidate) => candidate !== id);
+    const proper = [...defined(sets.get(id))].filter(
+      (candidate) => candidate !== id
+    );
     proper.sort(
       (left, right) =>
-        sets.get(right).size - sets.get(left).size || left - right
+        defined(sets.get(right)).size - defined(sets.get(left)).size ||
+        left - right
     );
     immediate.set(id, proper[0] ?? null);
   }
 
-  const edges = new Set();
+  const edges = new Set<string>();
 
   for (const edge of cfg.edges) {
     if (!domain.has(edge.from) || !domain.has(edge.to)) {
       continue;
     }
 
-    if (sets.get(edge.from).has(edge.to)) {
+    if (defined(sets.get(edge.from)).has(edge.to)) {
       continue;
     }
 
     const stop = immediate.get(edge.from) ?? null;
-    const visited = new Set();
-    let current = edge.to;
+    const visited = new Set<number>();
+    let current: number | null = edge.to;
 
     while (current != null && current !== stop && !visited.has(current)) {
       visited.add(current);
@@ -316,7 +353,7 @@ describe(buildControlDependence, () => {
 
     for (const code of cases) {
       const fixture = buildFixture(code);
-      const cfg = findFunction(fixture.functions, "f");
+      const cfg = defined(findFunction(fixture.functions, "f"));
       const got = computePostDominators(cfg);
       const want = setBasedOracle(cfg);
       const gotImmediate = new Map(

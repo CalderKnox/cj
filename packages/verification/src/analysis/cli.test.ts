@@ -6,13 +6,22 @@ import { sourceHash } from "@cj/analysis/dynamic.js";
 import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
+/** 断言解析结果不是 --help，并返回归一化模型。 */
+function parsedModel(parsed: ReturnType<typeof parseArgs>) {
+  if ("help" in parsed) {
+    throw new Error("unexpected help result");
+  }
+
+  return parsed;
+}
+
 function makeIo() {
-  const stdout = [];
-  const stderr = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
 
   return {
-    stdout: { write: (chunk) => stdout.push(chunk) },
-    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdout: { write: (chunk: string) => stdout.push(chunk) },
+    stderr: { write: (chunk: string) => stderr.push(chunk) },
     stdoutText: () => stdout.join(""),
     stderrText: () => stderr.join(""),
   };
@@ -41,12 +50,9 @@ afterAll(() => {
 
 describe("analyze CLI options", () => {
   it("parses --analyze and a comma-separated --analyses list", () => {
-    const parsed = parseArgs([
-      "in.js",
-      "--analyze",
-      "--analyses",
-      "dataflow, taint",
-    ]);
+    const parsed = parsedModel(
+      parseArgs(["in.js", "--analyze", "--analyses", "dataflow, taint"])
+    );
 
     expect(parsed.mode).toBe("analyze");
     expect(parsed.analysis.layers).toEqual(["dataflow", "taint"]);
@@ -59,12 +65,9 @@ describe("analyze CLI options", () => {
   });
 
   it("parses --dynamic observations for --analyze", () => {
-    const parsed = parseArgs([
-      "in.js",
-      "--analyze",
-      "--dynamic",
-      "observations.json",
-    ]);
+    const parsed = parsedModel(
+      parseArgs(["in.js", "--analyze", "--dynamic", "observations.json"])
+    );
 
     expect(parsed.analysis.dynamicPath).toBe("observations.json");
     expect(() =>
@@ -73,25 +76,22 @@ describe("analyze CLI options", () => {
   });
 
   it("parses --cpg for --analyze", () => {
-    const parsed = parseArgs(["in.js", "--analyze", "--cpg"]);
+    const parsed = parsedModel(parseArgs(["in.js", "--analyze", "--cpg"]));
 
     expect(parsed.analysis.cpg).toBe(true);
     expect(() => parseArgs(["in.js", "--cpg"])).toThrow(/requires --analyze/);
   });
 
   it("parses --trace for --analyze and verified modes only with --insight", () => {
-    const parsed = parseArgs([
-      "in.js",
-      "--analyze",
-      "--insight",
-      "--trace",
-      "trace.json",
-    ]);
+    const parsed = parsedModel(
+      parseArgs(["in.js", "--analyze", "--insight", "--trace", "trace.json"])
+    );
 
     expect(parsed.analysis.tracePath).toBe("trace.json");
     expect(
-      parseArgs(["in.js", "--rebuild", "--insight", "--trace", "trace.json"])
-        .analysis.tracePath
+      parsedModel(
+        parseArgs(["in.js", "--rebuild", "--insight", "--trace", "trace.json"])
+      ).analysis.tracePath
     ).toBe("trace.json");
     // 没有 --insight 时 trace 会被消费方忽略：必须显式拒绝。
     expect(() =>
@@ -103,12 +103,9 @@ describe("analyze CLI options", () => {
   });
 
   it("parses runtime trace and fuzz for verified modes", () => {
-    const parsed = parseArgs([
-      "in.js",
-      "--restore",
-      "--runtime-trace",
-      "--fuzz",
-    ]);
+    const parsed = parsedModel(
+      parseArgs(["in.js", "--restore", "--runtime-trace", "--fuzz"])
+    );
 
     expect(parsed.evidence.runtimeTrace).toBe(true);
     expect(parsed.evidence.fuzz).toBe(true);
@@ -118,18 +115,20 @@ describe("analyze CLI options", () => {
   });
 
   it("parses --insight for --analyze and verified modes", () => {
-    const parsed = parseArgs(["in.js", "--analyze", "--insight"]);
+    const parsed = parsedModel(parseArgs(["in.js", "--analyze", "--insight"]));
 
     expect(parsed.analysis.insight).toBe(true);
     expect(
-      parseArgs(["in.js", "--rebuild", "--insight"]).analysis.insight
+      parsedModel(parseArgs(["in.js", "--rebuild", "--insight"])).analysis
+        .insight
     ).toBe(true);
     expect(
-      parseArgs(["in.js", "--restore", "--insight"]).analysis.insight
+      parsedModel(parseArgs(["in.js", "--restore", "--insight"])).analysis
+        .insight
     ).toBe(true);
-    expect(parseArgs(["in.js", "--clean", "--insight"]).analysis.insight).toBe(
-      true
-    );
+    expect(
+      parsedModel(parseArgs(["in.js", "--clean", "--insight"])).analysis.insight
+    ).toBe(true);
     expect(() => parseArgs(["in.js", "--deobfuscate", "--insight"])).toThrow(
       /requires --analyze/
     );
@@ -181,7 +180,9 @@ describe("analyze CLI output", () => {
     expect(report.engine).toBe("cj-analysis");
     expect(report.complete).toBe(false);
     expect(
-      report.taint.findings.some((finding) => finding.code === "tainted-flow")
+      report.taint.findings.some(
+        (finding: { code: string }) => finding.code === "tainted-flow"
+      )
     ).toBe(true);
   });
 
