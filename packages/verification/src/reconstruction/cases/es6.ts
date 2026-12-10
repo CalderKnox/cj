@@ -1,4 +1,6 @@
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
+import { variantAt } from "./contract.js";
+import type { CaseVariant, Verdict } from "./contract.js";
 
 /**
  * P3-F ES6+ syntax recovery 语料模块（P3-C 契约）。
@@ -10,7 +12,7 @@ import { sha256, stableStringify } from "../../vv/harness/stable.js";
  *
  * `expected.reason` / `check` / `code` 与 `packages/restore/src/transformer/syntax/es6.ts`
  * 的 decision 守卫族逐字一致，供 P3-J 接线后的 benchmark 消费。本模块只是
- * 语料 + 元数据，不注册到 `tests/reconstruction/cases/index.js`（P3-J 负责）。
+ * 语料 + 元数据，不注册到 `packages/verification/src/reconstruction/cases/index.ts`（P3-J 负责）。
  */
 
 const KIND = "es6-syntax";
@@ -27,7 +29,25 @@ const CATEGORY = Object.freeze({
   nullish: "nullish-coalescing",
 });
 
-function variant(name, category, verdict, check, code, reason, built) {
+interface BuiltEs6Case {
+  original: string;
+  obfuscated: string;
+}
+
+interface Es6Variant extends CaseVariant {
+  readonly category: string;
+  readonly build: () => BuiltEs6Case;
+}
+
+function variant(
+  name: string,
+  category: string,
+  verdict: Verdict,
+  check: string,
+  code: string | null,
+  reason: string | null,
+  built: BuiltEs6Case
+) {
   return Object.freeze({
     name,
     category,
@@ -43,7 +63,7 @@ function variant(name, category, verdict, check, code, reason, built) {
  * 语料变体。每类至少一个 accept 与一个 refuse；`build()` 返回固定源码，
  * 保证同一 seed / index 得到逐字节稳定的 case。
  */
-export const ES6_SYNTAX_VARIANTS = Object.freeze([
+export const ES6_SYNTAX_VARIANTS: readonly Es6Variant[] = Object.freeze([
   variant(
     "accept-var-const",
     CATEGORY.varBinding,
@@ -313,7 +333,11 @@ export const ES6_SYNTAX_BENCHMARK = Object.freeze({
   refuseThreshold: 1,
 });
 
-function provenanceOf(original, obfuscated, config) {
+function provenanceOf<T extends object>(
+  original: string,
+  obfuscated: string,
+  config: T
+) {
   return {
     originalHash: sha256(original),
     obfuscatedHash: sha256(obfuscated),
@@ -327,8 +351,14 @@ function provenanceOf(original, obfuscated, config) {
  * @param {{ seed?: number, index?: number }} [options]
  * @returns {object}
  */
-export function generateEs6SyntaxCase({ seed = 1, index = 0 } = {}) {
-  const variant = ES6_SYNTAX_VARIANTS[index % ES6_SYNTAX_VARIANTS.length];
+export function generateEs6SyntaxCase({
+  seed = 1,
+  index = 0,
+}: {
+  seed?: number;
+  index?: number;
+} = {}) {
+  const variant = variantAt(ES6_SYNTAX_VARIANTS, index);
   const built = variant.build();
   const config = {
     kind: KIND,

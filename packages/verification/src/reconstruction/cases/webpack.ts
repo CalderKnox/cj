@@ -1,6 +1,8 @@
 import { MAX_WEBPACK_MODULES } from "@cj/restore/transformer/bundler/webpack.js";
 
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
+import { variantAt } from "./contract.js";
+import type { CaseVariant } from "./contract.js";
 
 /**
  * Webpack unpacking 语料模块（P3-C 契约，P3-J 负责注册）。
@@ -32,13 +34,13 @@ const WEBPACK4_PREFIX = `(function (modules) {
 const WEBPACK4_SUFFIX = `  return __webpack_require__(0);
 })({`;
 
-function webpack4Bundle(factories, extraWrapperStatement = "") {
+function webpack4Bundle(factories: string, extraWrapperStatement = "") {
   return `${WEBPACK4_PREFIX}${extraWrapperStatement}${WEBPACK4_SUFFIX}
 ${factories}
 });`;
 }
 
-function webpack5Bundle(factories) {
+function webpack5Bundle(factories: string) {
   return `(() => {
   var __webpack_modules__ = {
 ${factories}
@@ -57,7 +59,7 @@ ${factories}
 })();`;
 }
 
-function budgetBundle(moduleCount) {
+function budgetBundle(moduleCount: number) {
   const factories = [];
 
   for (let index = 0; index < moduleCount; index += 1) {
@@ -143,7 +145,13 @@ ${webpack4Bundle(`  0: function (module, exports) {
 /**
  * 语料变体。`sourceType` 只用于 ESM 变体；其余默认 script。
  */
-export const WEBPACK_VARIANTS = Object.freeze([
+interface WebpackVariant extends CaseVariant {
+  readonly source: string;
+  readonly original: string;
+  readonly sourceType?: "module" | "script";
+}
+
+export const WEBPACK_VARIANTS: readonly WebpackVariant[] = Object.freeze([
   {
     name: "webpack4-static-graph",
     verdict: "accept",
@@ -238,7 +246,11 @@ export const WEBPACK_VARIANTS = Object.freeze([
   },
 ]);
 
-function provenanceOf(original, obfuscated, config) {
+function provenanceOf<T extends object>(
+  original: string,
+  obfuscated: string,
+  config: T
+) {
   return {
     originalHash: sha256(original),
     obfuscatedHash: sha256(obfuscated),
@@ -252,8 +264,14 @@ function provenanceOf(original, obfuscated, config) {
  * @param {{ seed?: number, index?: number }} [options]
  * @returns {object}
  */
-export function generateWebpackCase({ seed = 1, index = 0 } = {}) {
-  const variant = WEBPACK_VARIANTS[index % WEBPACK_VARIANTS.length];
+export function generateWebpackCase({
+  seed = 1,
+  index = 0,
+}: {
+  seed?: number;
+  index?: number;
+} = {}) {
+  const variant = variantAt(WEBPACK_VARIANTS, index);
   const config = {
     kind,
     tier: "tested",

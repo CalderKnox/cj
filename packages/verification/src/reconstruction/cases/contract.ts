@@ -1,7 +1,7 @@
 /**
  * Reconstruction 语料模块契约（P3-C）。
  *
- * 每个能力只新增 `tests/reconstruction/cases/<capability>.js`，导出：
+ * 每个能力只新增 `packages/verification/src/reconstruction/cases/<capability>.ts`，导出：
  *
  *   {
  *     id: string,          // 注册表键，也是 case id 前缀
@@ -11,13 +11,126 @@
  *     generate({ seed, index }) -> case,
  *   }
  *
- * 注册表由 `tests/reconstruction/cases/index.js` 用**显式静态 import**
+ * 注册表由 `packages/verification/src/reconstruction/cases/index.ts` 用**显式静态 import**
  * 组装；这里不扫描目录，也不使用 `import.meta.glob`，保证 CI 与不同
  * 打包器下的模块枚举顺序完全确定。
  *
  * 校验失败统一抛出 `CaseModuleError`，其 `code` 与 `message` 只依赖输入
  * 本身（模块 id、索引、字段名），因此测试可以精确断言错误信息。
  */
+
+import type { CoreEnvironment } from "../expression-core.js";
+
+/** 语料变体允许的裁决。 */
+export type Verdict = "accept" | "refuse";
+
+/** 生成器参数：`seed` 决定常量，`index` 选择变体。 */
+export interface GenerateOptions {
+  seed: number;
+  index: number;
+}
+
+/** provenance 三元组：原始 / 混淆 / 配置的稳定 hash。 */
+export interface CaseProvenance {
+  originalHash: string;
+  obfuscatedHash: string;
+  configHash: string;
+}
+
+/** 语料期望的 resolver 裁决元数据。 */
+export interface ExpectedDecision {
+  reason: string | null;
+  check: string;
+  code: string | null;
+}
+
+/** 共享 case 配置；能力模块可附加自己的可序列化细节字段。 */
+export interface CaseConfig {
+  kind: string;
+  tier: string;
+  seed: number;
+  index: number;
+  variant?: string;
+  verdict?: Verdict;
+  expected: ExpectedDecision;
+  resolver?: string;
+  subset?: string;
+  sourceType?: string;
+  obfuscations?: readonly string[];
+  value?: unknown;
+  word?: string;
+  indices?: readonly number[];
+  start?: number;
+  end?: number;
+  key?: string;
+  otherKey?: string;
+  subkey?: string;
+  method?: string;
+  args?: string;
+  expectedValue?: unknown;
+  call?: string;
+  jsonText?: string;
+  limit?: number;
+  addend?: number;
+  offset?: number;
+  bodyNodes?: number;
+  tableEntries?: number;
+  entry?: number;
+  branches?: number;
+  helper?: string;
+  modules?: number;
+  edges?: number;
+  moduleCount?: number;
+  hostModule?: string;
+}
+
+/** 共享 case 形状。 */
+export interface ReconstructionCase {
+  id: string;
+  kind: string;
+  tier?: string;
+  variant?: string;
+  verdict?: Verdict;
+  env?: CoreEnvironment;
+  original: string;
+  obfuscated: string;
+  config: CaseConfig;
+  provenance: CaseProvenance;
+}
+
+/** 注册表中的展平变体条目。 */
+export interface RegistryEntry {
+  moduleId: string;
+  kind: string;
+  name: string;
+  verdict: Verdict;
+  expected: ExpectedDecision;
+}
+
+/** 归一化后的语料变体。 */
+export interface ValidatedVariant {
+  name: string;
+  verdict: Verdict;
+  expected: ExpectedDecision;
+}
+
+/** 通过校验、已冻结的语料模块。 */
+export interface ValidatedCaseModule {
+  id: string;
+  kind: string;
+  resolver: string;
+  variants: readonly ValidatedVariant[];
+  generate: (options: Partial<GenerateOptions>) => ReconstructionCase;
+}
+
+/** 模块声明的原始变体形状。 */
+export interface CaseVariant {
+  readonly name: string;
+  readonly verdict: Verdict;
+  readonly reason: string | null;
+  readonly check: string;
+  readonly code: string | null;
+}
 
 /** 模块必须提供的字段。 */
 export const CASE_MODULE_FIELDS = Object.freeze([
@@ -39,34 +152,93 @@ const HASH_PATTERN = /^[a-f0-9]{64}$/;
  * `code` 是稳定的机器可读原因；`message` 对同一输入逐字稳定。
  */
 export class CaseModuleError extends Error {
+  readonly code: string;
+
   /**
-   * @param {string} code
-   * @param {string} message
+   * @param code 稳定的机器可读原因
+   * @param message 逐字稳定的错误信息
    */
-  constructor(code, message) {
+  constructor(code: string, message: string) {
     super(message);
     this.name = "CaseModuleError";
     this.code = code;
   }
 }
 
-function fail(code, message) {
-  throw new CaseModuleError(code, message);
+/**
+ * 待校验对象的字段视图。所有字段都是 `unknown`，由守卫逐项检查。
+ */
+interface CaseFields {
+  id?: unknown;
+  kind?: unknown;
+  resolver?: unknown;
+  variants?: unknown;
+  generate?: unknown;
+  name?: unknown;
+  verdict?: unknown;
+  reason?: unknown;
+  check?: unknown;
+  code?: unknown;
+  expected?: unknown;
+  original?: unknown;
+  obfuscated?: unknown;
+  config?: unknown;
+  provenance?: unknown;
+  variant?: unknown;
+  originalHash?: unknown;
+  obfuscatedHash?: unknown;
+  configHash?: unknown;
 }
 
-function isRecord(value) {
+/** 可通过 `hasOwn` / `Record` 读取的字段名。 */
+type FieldKey = keyof CaseFields;
+
+/** 校验选项。 */
+export interface ProbeOptions {
+  probe?: GenerateOptions;
+  validateOutput?: boolean;
+}
+
+/** 注册校验选项。 */
+export interface ValidateOptions extends ProbeOptions {
+  existingIds?: Iterable<string>;
+}
+
+/** 连续生成选项。 */
+export interface GenerateCasesOptions {
+  seed?: number;
+  count?: number;
+}
+
+const fail: (code: string, message: string) => never = (code, message) => {
+  throw new CaseModuleError(code, message);
+};
+
+function isCaseFields<T>(value: T): value is T & CaseFields {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function requireNonEmptyString(value, code, message) {
+function isCaseArray<T>(value: T): value is T & readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function isVerdict<T>(value: T): value is T & Verdict {
+  return value === "accept" || value === "refuse";
+}
+
+const requireNonEmptyString: <T>(
+  value: T,
+  code: string,
+  message: string
+) => string = (value, code, message) => {
   if (typeof value !== "string" || value.trim().length === 0) {
     fail(code, message);
   }
 
   return value;
-}
+};
 
-function hasOwn(object, key) {
+function hasOwn(object: CaseFields, key: FieldKey) {
   return Object.hasOwn(object, key);
 }
 
@@ -78,25 +250,26 @@ const MISSING = Symbol("case-module-missing-field");
  *
  * 缺失字段返回 `MISSING` 哨兵而不是 `undefined` / `null`，避免把“没写”
  * 与合法的 `reason: null` / `code: null` 混为一谈。
- *
- * @param {object} variant
- * @param {"reason" | "check" | "code"} key
- * @returns {unknown}
  */
-function variantField(variant, key) {
+function variantField(variant: CaseFields, key: "reason" | "check" | "code") {
   if (hasOwn(variant, key)) {
     return variant[key];
   }
 
-  if (isRecord(variant.expected) && hasOwn(variant.expected, key)) {
+  if (isCaseFields(variant.expected) && hasOwn(variant.expected, key)) {
     return variant.expected[key];
   }
 
   return MISSING;
 }
 
-function validateVariant(variant, index, moduleId, names) {
-  if (!isRecord(variant)) {
+function validateVariant<T>(
+  variant: T,
+  index: number,
+  moduleId: string,
+  names: Set<string>
+) {
+  if (!isCaseFields(variant)) {
     fail(
       "case-module-variant-invalid",
       `case module "${moduleId}" variant at index ${index} must be an object`
@@ -118,7 +291,7 @@ function validateVariant(variant, index, moduleId, names) {
 
   names.add(name);
 
-  if (!CASE_VERDICTS.includes(variant.verdict)) {
+  if (!isVerdict(variant.verdict)) {
     fail(
       "case-module-variant-verdict",
       `case module "${moduleId}" variant "${name}" verdict must be "accept" or "refuse"`
@@ -126,7 +299,11 @@ function validateVariant(variant, index, moduleId, names) {
   }
 
   const reason = variantField(variant, "reason");
-  const check = variantField(variant, "check");
+  const check = requireNonEmptyString(
+    variantField(variant, "check"),
+    "case-module-variant-check",
+    `case module "${moduleId}" variant "${name}" check must be a non-empty string`
+  );
   const code = variantField(variant, "code");
 
   if (reason !== null && (typeof reason !== "string" || reason.length === 0)) {
@@ -135,12 +312,6 @@ function validateVariant(variant, index, moduleId, names) {
       `case module "${moduleId}" variant "${name}" reason must be null or a non-empty string`
     );
   }
-
-  requireNonEmptyString(
-    check,
-    "case-module-variant-check",
-    `case module "${moduleId}" variant "${name}" check must be a non-empty string`
-  );
 
   if (code !== null && (typeof code !== "string" || code.length === 0)) {
     fail(
@@ -156,7 +327,11 @@ function validateVariant(variant, index, moduleId, names) {
   });
 }
 
-function validateProvenanceHash(provenance, key, where) {
+function validateProvenanceHash(
+  provenance: CaseFields,
+  key: "originalHash" | "obfuscatedHash" | "configHash",
+  where: string
+) {
   const value = provenance[key];
 
   if (typeof value !== "string" || !HASH_PATTERN.test(value)) {
@@ -173,16 +348,15 @@ function validateProvenanceHash(provenance, key, where) {
  * 共享形状是 `hashCorpus` 与 benchmark 的最小接口：
  * `{ id, kind, original, obfuscated, config, provenance }`。可选的
  * `variant` / `verdict` 若出现也会做一致性检查。
- *
- * @param {object} testCase
- * @param {object} module
- * @param {{ seed: number, index: number }} [probe]
- * @returns {object}
  */
-export function validateCaseOutput(testCase, module, probe = {}) {
+export function validateCaseOutput<T>(
+  testCase: T,
+  module: ValidatedCaseModule,
+  probe: Partial<GenerateOptions> = {}
+) {
   const where = `case module "${module.id}" generate(${probe.seed ?? 1}, ${probe.index ?? 0})`;
 
-  if (!isRecord(testCase)) {
+  if (!isCaseFields(testCase)) {
     fail("case-module-case-invalid", `${where} must return an object`);
   }
 
@@ -207,7 +381,7 @@ export function validateCaseOutput(testCase, module, probe = {}) {
     `${where} obfuscated must be a non-empty string`
   );
 
-  if (!isRecord(testCase.config)) {
+  if (!isCaseFields(testCase.config)) {
     fail("case-module-case-config", `${where} config must be an object`);
   }
 
@@ -218,16 +392,18 @@ export function validateCaseOutput(testCase, module, probe = {}) {
     );
   }
 
-  if (!isRecord(testCase.provenance)) {
+  const provenance = testCase.provenance;
+
+  if (!isCaseFields(provenance)) {
     fail(
       "case-module-case-provenance",
       `${where} provenance must be an object`
     );
   }
 
-  validateProvenanceHash(testCase.provenance, "originalHash", where);
-  validateProvenanceHash(testCase.provenance, "obfuscatedHash", where);
-  validateProvenanceHash(testCase.provenance, "configHash", where);
+  validateProvenanceHash(provenance, "originalHash", where);
+  validateProvenanceHash(provenance, "obfuscatedHash", where);
+  validateProvenanceHash(provenance, "configHash", where);
 
   if (testCase.variant !== undefined) {
     const names = new Set(module.variants.map((variant) => variant.name));
@@ -240,10 +416,7 @@ export function validateCaseOutput(testCase, module, probe = {}) {
     }
   }
 
-  if (
-    testCase.verdict !== undefined &&
-    !CASE_VERDICTS.includes(testCase.verdict)
-  ) {
+  if (testCase.verdict !== undefined && !isVerdict(testCase.verdict)) {
     fail(
       "case-module-case-verdict",
       `${where} verdict must be "accept" or "refuse"`
@@ -259,13 +432,12 @@ export function validateCaseOutput(testCase, module, probe = {}) {
  * 校验项：必需字段、`id` 唯一（相对 `options.existingIds`）、`variants`
  * 非空且变体名唯一、`generate` 为函数、以及一次探针生成的 case 形状。
  * 返回的模块及其变体均已冻结。
- *
- * @param {unknown} module
- * @param {{ existingIds?: Iterable<string>, probe?: { seed: number, index: number }, validateOutput?: boolean }} [options]
- * @returns {object}
  */
-export function validateCaseModule(module, options = {}) {
-  if (!isRecord(module)) {
+export function validateCaseModule<T>(
+  module: T,
+  options: ValidateOptions = {}
+) {
+  if (!isCaseFields(module)) {
     fail("case-module-invalid", "case module must be an object");
   }
 
@@ -291,14 +463,14 @@ export function validateCaseModule(module, options = {}) {
     `case module "${id}" resolver must be a non-empty string`
   );
 
-  if (!Array.isArray(module.variants) || module.variants.length === 0) {
+  if (!isCaseArray(module.variants) || module.variants.length === 0) {
     fail(
       "case-module-variants",
       `case module "${id}" variants must be a non-empty array`
     );
   }
 
-  const names = new Set();
+  const names = new Set<string>();
   const variants = module.variants.map((variant, index) =>
     validateVariant(variant, index, id, names)
   );
@@ -310,25 +482,30 @@ export function validateCaseModule(module, options = {}) {
     );
   }
 
+  // SAFETY: the `typeof` guard above establishes `module.generate` is callable;
+  // every registered generator accepts `{ seed, index }` (the harness always
+  // supplies both) and returns the shared case shape after validation.
+  const generate = module.generate as ValidatedCaseModule["generate"];
+
   const validated = Object.freeze({
     ...module,
     id,
     kind,
     resolver,
     variants: Object.freeze(variants),
-    generate: module.generate,
+    generate,
   });
 
   if (options.validateOutput !== false) {
     const probe = options.probe ?? { seed: 1, index: 0 };
-    let testCase;
+    let testCase: unknown;
 
     try {
       testCase = validated.generate(probe);
     } catch (error) {
       fail(
         "case-module-generate-threw",
-        `case module "${id}" generate() threw: ${error?.message ?? String(error)}`
+        `case module "${id}" generate() threw: ${messageOf(error)}`
       );
     }
 
@@ -340,18 +517,14 @@ export function validateCaseModule(module, options = {}) {
 
 /**
  * 按输入顺序校验并冻结一组模块；重复 id 在第二次出现时拒绝。
- *
- * @param {unknown} modules
- * @param {{ probe?: { seed: number, index: number }, validateOutput?: boolean }} [options]
- * @returns {ReadonlyArray<object>}
  */
-export function registerCaseModules(modules, options = {}) {
-  if (!Array.isArray(modules)) {
+export function registerCaseModules<T>(modules: T, options: ProbeOptions = {}) {
+  if (!isCaseArray(modules)) {
     fail("case-registry-invalid", "case module registry must be an array");
   }
 
-  const registered = [];
-  const existingIds = new Set();
+  const registered: ValidatedCaseModule[] = [];
+  const existingIds = new Set<string>();
 
   for (const candidate of modules) {
     const module = validateCaseModule(candidate, {
@@ -367,18 +540,14 @@ export function registerCaseModules(modules, options = {}) {
 }
 
 /**
- * 从模块数组构建注册表。`tests/reconstruction/cases/index.js` 用它导出
+ * 从模块数组构建注册表。`packages/verification/src/reconstruction/cases/index.ts` 用它导出
  * 全局注册表；harness 测试也用它注册合成的合法模块，从而共享同一条
  * 校验与生成路径。
- *
- * @param {unknown} modules
- * @param {{ probe?: { seed: number, index: number }, validateOutput?: boolean }} [options]
- * @returns {object}
  */
-export function createCaseRegistry(modules, options = {}) {
+export function createCaseRegistry<T>(modules: T, options: ProbeOptions = {}) {
   const registeredModules = registerCaseModules(modules, options);
   const moduleById = new Map(
-    registeredModules.map((module) => [module.id, module])
+    registeredModules.map((module) => [module.id, module] as const)
   );
   const cases = Object.freeze(
     registeredModules.flatMap((module) =>
@@ -394,7 +563,7 @@ export function createCaseRegistry(modules, options = {}) {
     )
   );
 
-  function caseModule(id) {
+  function caseModule(id: string) {
     const module = moduleById.get(id);
 
     if (!module) {
@@ -407,15 +576,15 @@ export function createCaseRegistry(modules, options = {}) {
     return module;
   }
 
-  function generateCase(id, { seed, index } = {}) {
-    return caseModule(id).generate({ seed, index });
+  function generateCase(id: string, options: Partial<GenerateOptions> = {}) {
+    return caseModule(id).generate(options);
   }
 
-  function generateCases(id, options = {}) {
+  function generateCases(id: string, options: GenerateCasesOptions = {}) {
     const module = caseModule(id);
     const seed = options.seed ?? 1;
     const count = options.count ?? module.variants.length;
-    const generated = [];
+    const generated: ReconstructionCase[] = [];
 
     for (let index = 0; index < count; index++) {
       generated.push(module.generate({ seed, index }));
@@ -432,4 +601,29 @@ export function createCaseRegistry(modules, options = {}) {
     generateCase,
     generateCases,
   });
+}
+
+/**
+ * 按索引取变体；空变体表是不可达的内部错误。
+ */
+export function variantAt<T>(variants: readonly T[], index: number) {
+  const variant = variants[index % variants.length];
+
+  if (variant === undefined) {
+    throw new Error("empty variant list");
+  }
+
+  return variant;
+}
+
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
 }

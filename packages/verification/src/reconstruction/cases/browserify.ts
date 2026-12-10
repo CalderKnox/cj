@@ -1,10 +1,12 @@
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
+import { variantAt } from "./contract.js";
+import type { CaseVariant } from "./contract.js";
 
 /**
  * Browserify unpacking 语料模块（P3-E）。
  *
  * 按 P3-C 契约导出 `{ id, kind, resolver, variants, generate }`；P3-J 负责把
- * 它追加到 `tests/reconstruction/cases/index.js`，本文件不修改注册表。
+ * 它追加到 `packages/verification/src/reconstruction/cases/index.ts`，本文件不修改注册表。
  *
  * 每个 case 仍是 `(original, obfuscated, config)` 三元组：
  * - `obfuscated` 是受限子集的 Browserify bundle；
@@ -35,14 +37,14 @@ const SHIM_HEAD = `(function (modules, entry) {
 const SHIM_TAIL = `  return require(entry);
 })`;
 
-function indent(body) {
+function indent(body: string) {
   return body
     .split("\n")
     .map((line) => (line.length > 0 ? `    ${line}` : line))
     .join("\n");
 }
 
-function moduleEntry(id, body) {
+function moduleEntry(id: string, body: string) {
   return `  ${JSON.stringify(id)}: function (require, module, exports) {
 ${indent(body)}
   }`;
@@ -52,7 +54,30 @@ ${indent(body)}
  * 构造受限子集 bundle。`shimExtra` 放在 `return require(entry)` 之前，用于
  * 生成“模块表改写”等拒绝形态。
  */
-function bundle({ entries, entry, shimExtra = "" }) {
+interface BrowserifyDetails {
+  value?: number;
+  modules?: number;
+  edges?: number;
+  hostModule?: string;
+  key?: string;
+  moduleCount?: number;
+}
+
+interface BuiltBrowserifyCase {
+  original: string;
+  obfuscated: string;
+  details: BrowserifyDetails;
+}
+
+function bundle({
+  entries,
+  entry,
+  shimExtra = "",
+}: {
+  entries: readonly (readonly [string, string])[];
+  entry: string;
+  shimExtra?: string;
+}) {
   const map = entries.map(([id, body]) => moduleEntry(id, body)).join(",\n");
 
   return `${SHIM_HEAD}
@@ -61,11 +86,11 @@ ${map}
 }, ${JSON.stringify(entry)});`;
 }
 
-function valueFor(seed, index) {
+function valueFor(seed: number, index: number) {
   return 40 + ((seed * 31 + index * 7) % 10);
 }
 
-function acceptMinimal(seed, index) {
+function acceptMinimal(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -85,7 +110,7 @@ module.exports = ${value};`,
   };
 }
 
-function acceptRequireEdge(seed, index) {
+function acceptRequireEdge(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -108,7 +133,7 @@ module.exports = a + 1;`,
   };
 }
 
-function refuseRequireAlias(seed, index) {
+function refuseRequireAlias(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -128,7 +153,7 @@ module.exports = r("./a") + 1;`,
   };
 }
 
-function refuseRequireNonLiteral(seed, index) {
+function refuseRequireNonLiteral(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -149,7 +174,7 @@ function refuseRequireNonLiteral(seed, index) {
   };
 }
 
-function refuseRequireRebinding(seed, index) {
+function refuseRequireRebinding(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -168,7 +193,7 @@ module.exports = ${value};`,
   };
 }
 
-function refuseHostModule(seed, index) {
+function refuseHostModule(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -187,7 +212,7 @@ module.exports = ${value};`,
   };
 }
 
-function refuseDynamicProperty(seed, index) {
+function refuseDynamicProperty(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -207,7 +232,7 @@ module.exports = ${value};`,
   };
 }
 
-function refuseModuleTableRewrite(seed, index) {
+function refuseModuleTableRewrite(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -221,7 +246,7 @@ function refuseModuleTableRewrite(seed, index) {
   };
 }
 
-function refuseModuleTableEscape(seed, index) {
+function refuseModuleTableEscape(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -236,7 +261,7 @@ function refuseModuleTableEscape(seed, index) {
   };
 }
 
-function refuseEsm(seed, index) {
+function refuseEsm(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -251,7 +276,7 @@ ${bundle({
   };
 }
 
-function refuseGlobalProperty(seed, index) {
+function refuseGlobalProperty(seed: number, index: number) {
   const value = valueFor(seed, index);
 
   return {
@@ -264,9 +289,9 @@ function refuseGlobalProperty(seed, index) {
   };
 }
 
-function refuseBudget(seed, index) {
+function refuseBudget(seed: number, index: number) {
   const value = valueFor(seed, index);
-  const entries = [];
+  const entries: [string, string][] = [];
 
   for (let moduleIndex = 0; moduleIndex < BUDGET_MODULE_COUNT; moduleIndex++) {
     entries.push([
@@ -285,7 +310,11 @@ function refuseBudget(seed, index) {
 /**
  * 变体表。`build(seed, index)` 返回 `{ original, obfuscated, details }`。
  */
-export const BROWSERIFY_VARIANTS = Object.freeze([
+interface BrowserifyVariant extends CaseVariant {
+  readonly build: (seed: number, index: number) => BuiltBrowserifyCase;
+}
+
+export const BROWSERIFY_VARIANTS: readonly BrowserifyVariant[] = Object.freeze([
   {
     name: "accept-minimal-single-module",
     verdict: "accept",
@@ -384,7 +413,11 @@ export const BROWSERIFY_VARIANTS = Object.freeze([
   },
 ]);
 
-function provenanceOf(original, obfuscated, config) {
+function provenanceOf<T extends object>(
+  original: string,
+  obfuscated: string,
+  config: T
+) {
   return {
     originalHash: sha256(original),
     obfuscatedHash: sha256(obfuscated),
@@ -398,8 +431,14 @@ function provenanceOf(original, obfuscated, config) {
  * @param {{ seed?: number, index?: number }} [options]
  * @returns {object}
  */
-export function generateBrowserifyCase({ seed = 1, index = 0 } = {}) {
-  const variant = BROWSERIFY_VARIANTS[index % BROWSERIFY_VARIANTS.length];
+export function generateBrowserifyCase({
+  seed = 1,
+  index = 0,
+}: {
+  seed?: number;
+  index?: number;
+} = {}) {
+  const variant = variantAt(BROWSERIFY_VARIANTS, index);
   const built = variant.build(seed, index);
   const config = {
     ...built.details,

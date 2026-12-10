@@ -1,13 +1,37 @@
 import { describeObservable } from "@cj/engine/describe.js";
+import type {
+  EngineEvaluation,
+  EngineLog,
+} from "@cj/engine/runtime/contracts.js";
 import { createSandbox } from "@cj/engine/sandbox.js";
 
 import { execute } from "../vv/harness/execute.js";
 import { stableStringify } from "../vv/harness/stable.js";
+import type { CoreEnvironment, CoreValue } from "./expression-core.js";
 import {
   describeCoreValue,
   evaluateExpression,
   parseCoreExpression,
 } from "./expression-core.js";
+
+/** 独立 oracle 的选项。 */
+interface OracleOptions {
+  timeoutMs?: number;
+  filename?: string;
+  seed?: number;
+  maxStringLength?: number;
+  wrap?: boolean;
+  env?: CoreEnvironment;
+}
+
+/** QuickJS oracle 的稳定结果。 */
+interface QuickJSOracleResult {
+  ok: boolean;
+  value: string | null;
+  error: { name: string; message: string; code: string | null } | null;
+  logs: EngineLog[];
+  truncated: boolean;
+}
 
 /**
  * 独立 oracle 组。
@@ -37,14 +61,19 @@ export const EXTERNAL_CORPORA = Object.freeze([
   },
 ]);
 
-export function runNodeOracle(code, options = {}) {
+/** 在 Node 内置 V8（`node:vm`）上执行并返回可比较指纹。 */
+export function runNodeOracle(code: string, options: OracleOptions = {}) {
   return execute(withEnvironment(code, options), {
     timeoutMs: options.timeoutMs ?? 1000,
     filename: options.filename ?? "cj-reconstruction-node.js",
   });
 }
 
-export async function runQuickJSOracle(code, options = {}) {
+/** 在独立的 QuickJS 实例上执行并返回稳定结果。 */
+export async function runQuickJSOracle(
+  code: string,
+  options: OracleOptions = {}
+) {
   let sandbox = null;
 
   try {
@@ -63,12 +92,14 @@ export async function runQuickJSOracle(code, options = {}) {
 
     return normalizeQuickJSResult(result);
   } catch (error) {
+    const thrown = thrownOf(error);
+
     return {
       ok: false,
       value: null,
       error: {
-        name: error?.name ?? "Error",
-        message: error?.message ?? String(error),
+        name: thrown.name,
+        message: thrown.message,
         code: null,
       },
       logs: [],
@@ -79,7 +110,9 @@ export async function runQuickJSOracle(code, options = {}) {
   }
 }
 
-function normalizeQuickJSResult(result) {
+const normalizeQuickJSResult: (
+  result: EngineEvaluation
+) => QuickJSOracleResult = (result) => {
   if (result.ok) {
     return {
       ok: true,
@@ -101,9 +134,14 @@ function normalizeQuickJSResult(result) {
     logs: [...(result.logs ?? [])],
     truncated: Boolean(result.truncated),
   };
-}
+};
 
-export function runReferenceOracle(code, env, options = {}) {
+/** 用 CJ-Core 的参考操作语义求值（仅表达式子集）。 */
+export function runReferenceOracle(
+  code: string,
+  env: CoreEnvironment,
+  options: { includeTrace?: boolean } = {}
+) {
   try {
     const ast = parseCoreExpression(code);
     const value = evaluateExpression(ast, env ?? {});
@@ -114,15 +152,17 @@ export function runReferenceOracle(code, env, options = {}) {
       error: null,
     };
   } catch (error) {
+    const thrown = thrownOf(error);
+
     return {
       ok: false,
       value: null,
       error: {
-        name: error?.name ?? "Error",
-        message: error?.message ?? String(error),
-        code: error?.code ?? null,
+        name: thrown.name,
+        message: thrown.message,
+        code: thrown.code,
       },
-      ...(options.includeTrace ? { trace: error?.trace ?? null } : {}),
+      ...(options.includeTrace ? { trace: thrown.trace } : {}),
     };
   }
 }
@@ -133,9 +173,13 @@ export function runReferenceOracle(code, env, options = {}) {
  * `kind: "program"` 时跳过 reference（CJ-Core 只覆盖表达式子集），
  * 并在返回值里显式标记 `reference: "skipped"`，避免把“未覆盖”当成“通过”。
  */
-export async function compareOracles(original, candidate, options = {}) {
+export async function compareOracles(
+  original: string,
+  candidate: string,
+  options: OracleOptions & { kind?: "expression" | "program" } = {}
+) {
   const kind = options.kind ?? "expression";
-  const wrapping = {
+  const wrapping: OracleOptions = {
     ...options,
     env: options.env,
     wrap: kind === "expression",
@@ -160,7 +204,7 @@ export async function compareOracles(original, candidate, options = {}) {
 }
 
 /** 把表达式放进预定义环境，避免两边都以 ReferenceError“匹配”而假通过。 */
-export function withEnvironment(code, options = {}) {
+export function withEnvironment(code: string, options: OracleOptions = {}) {
   if (!options.wrap || !options.env) {
     return code;
   }
@@ -172,7 +216,7 @@ export function withEnvironment(code, options = {}) {
   return `${declarations}\n(${code});`;
 }
 
-function literalSource(value) {
+function literalSource(value: CoreValue) {
   if (value === undefined) {
     return "void 0";
   }
@@ -188,7 +232,11 @@ function literalSource(value) {
   return JSON.stringify(value);
 }
 
-function compareNode(original, candidate, options) {
+function compareNode(
+  original: string,
+  candidate: string,
+  options: OracleOptions
+) {
   const before = runNodeOracle(original, options);
   const after = runNodeOracle(candidate, options);
 
@@ -199,7 +247,11 @@ function compareNode(original, candidate, options) {
   };
 }
 
-async function compareQuickJS(original, candidate, options) {
+async function compareQuickJS(
+  original: string,
+  candidate: string,
+  options: OracleOptions
+) {
   const before = await runQuickJSOracle(original, options);
   const after = await runQuickJSOracle(candidate, options);
   const left = stableStringify(before);
@@ -212,7 +264,11 @@ async function compareQuickJS(original, candidate, options) {
   };
 }
 
-function compareReference(original, candidate, env) {
+function compareReference(
+  original: string,
+  candidate: string,
+  env: CoreEnvironment
+) {
   const before = runReferenceOracle(original, env);
   const after = runReferenceOracle(candidate, env);
 
@@ -234,7 +290,7 @@ function compareReference(original, candidate, env) {
   };
 }
 
-function fingerprintOf(result) {
+function fingerprintOf(result: ReturnType<typeof execute>) {
   return {
     ok: result.ok,
     value: result.value ?? null,
@@ -245,8 +301,32 @@ function fingerprintOf(result) {
   };
 }
 
-function sanitizeMessage(message) {
+function sanitizeMessage(message: string) {
   return String(message)
     .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
     .replaceAll(/[\r\n][ \t]+at [^\r\n]*/g, "");
+}
+
+/** 把抛出的值规范成稳定错误三元组；`trace` 仅参考 oracle 会设置。 */
+function thrownOf<T>(error: T) {
+  if (typeof error === "object" && error !== null) {
+    const name = "name" in error ? error.name : "Error";
+    const message = "message" in error ? error.message : error;
+    const code = "code" in error ? error.code : null;
+    const trace = "trace" in error ? error.trace : null;
+
+    return {
+      name: typeof name === "string" ? name : "Error",
+      message: String(message),
+      code: typeof code === "string" ? code : null,
+      trace,
+    };
+  }
+
+  return {
+    name: "Error",
+    message: String(error),
+    code: null,
+    trace: null,
+  };
 }

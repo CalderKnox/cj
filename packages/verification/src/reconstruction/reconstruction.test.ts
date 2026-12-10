@@ -1,3 +1,4 @@
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -48,7 +49,7 @@ import {
 } from "./generator.js";
 import { compareOracles, runNodeOracle, runQuickJSOracle } from "./oracle.js";
 
-let proof;
+let proof: Awaited<ReturnType<typeof createProofContext>>;
 
 beforeAll(async () => {
   proof = await createProofContext("cj-reconstruction-test");
@@ -57,6 +58,36 @@ beforeAll(async () => {
 afterAll(async () => {
   await proof?.dispose();
 });
+
+/** 按 id 取已注册模块；缺失即测试配置错误。 */
+function requireModule(id: string) {
+  const module = CASE_MODULES.find((entry) => entry.id === id);
+
+  if (!module) {
+    throw new Error(`missing case module: ${id}`);
+  }
+
+  return module;
+}
+
+function isDecisionLog(value: unknown): value is DecisionLog {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray(Reflect.get(value, "entries"))
+  );
+}
+
+/** 读取 `rebuildBundle()` 在运行时挂载的非枚举裁决日志。 */
+function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
+  const log = Reflect.get(result, "decisionLog");
+
+  if (!isDecisionLog(log)) {
+    throw new Error("missing decision log");
+  }
+
+  return log;
+}
 
 describe("CJ-Core reference semantics", () => {
   const env = { a: 7, b: -3, c: 2 };
@@ -352,6 +383,11 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
 
       cases.forEach((testCase, index) => {
         const variant = module.variants[index];
+
+        if (!variant) {
+          throw new Error(`missing variant at index ${index}`);
+        }
+
         const { expected } = testCase.config;
 
         expect(testCase.id).toBe(`${module.id}-${variant.name}-7-${index}`);
@@ -386,9 +422,9 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
             expected.code === null || typeof expected.code === "string"
           ).toBe(true);
         } else {
-          for (const key of ["reason", "check", "code"]) {
+          for (const key of ["reason", "check", "code"] as const) {
             expect(expected[key]).toBeTypeOf("string");
-            expect(expected[key].length).toBeGreaterThan(0);
+            expect(expected[key]?.length).toBeGreaterThan(0);
           }
         }
       });
@@ -408,9 +444,7 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
     }
 
     const callNames = new Set(
-      CASE_MODULES.find((module) => module.id === "indirect-call").variants.map(
-        (variant) => variant.name
-      )
+      requireModule("indirect-call").variants.map((variant) => variant.name)
     );
 
     for (const name of [
@@ -428,9 +462,7 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
     }
 
     const jumpNames = new Set(
-      CASE_MODULES.find((module) => module.id === "indirect-jump").variants.map(
-        (variant) => variant.name
-      )
+      requireModule("indirect-jump").variants.map((variant) => variant.name)
     );
 
     for (const name of [
@@ -452,6 +484,10 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
       (testCase) => testCase.variant === "refuse-multiple-key-defs"
     );
 
+    if (!multipleKey) {
+      throw new Error("missing refuse-multiple-key-defs case");
+    }
+
     expect(multipleKey.obfuscated).toContain("function run(flag)");
     expect(multipleKey.obfuscated).toContain("if (flag)");
     expect(multipleKey.obfuscated).not.toContain("if (0)");
@@ -459,6 +495,10 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
     const identityName = callCases.find(
       (testCase) => testCase.variant === "refuse-identity-name"
     );
+
+    if (!identityName) {
+      throw new Error("missing refuse-identity-name case");
+    }
 
     expect(identityName.obfuscated).toMatch(/T\["a"\]\(3\)/);
   });
@@ -471,11 +511,16 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
 
     for (const name of ["refuse-mutable-table", "refuse-multiple-state-defs"]) {
       const testCase = jumpCases.find((entry) => entry.variant === name);
+
+      if (!testCase) {
+        throw new Error(`missing jump case: ${name}`);
+      }
+
       const enabled = rebuildBundle(testCase.obfuscated, {
         adjudication: "full",
       });
       const baseline = rebuildBundle(testCase.obfuscated, disabled);
-      const entries = enabled.decisionLog.entries.filter(
+      const entries = decisionLogOf(enabled).entries.filter(
         (entry) => entry.pass === "indirectJump"
       );
 
@@ -586,7 +631,7 @@ describe("proof-carrying reconstruction", () => {
   });
 
   it("normalizes nested comma expressions to one canonical sequence", () => {
-    const pairs = [
+    const pairs: readonly (readonly [string, string])[] = [
       ["(a, b), c", "a, b, c"],
       ["a, (b, c)", "a, b, c"],
       ["((a, b), c), d", "a, b, c, d"],
@@ -637,7 +682,7 @@ describe("proof-carrying reconstruction", () => {
   });
 
   it("proves unary plus and minus over boolean operands", async () => {
-    const cases = [
+    const cases: readonly (readonly [string, string])[] = [
       ["+(a<b)", "(a<b)?1:0"],
       ["-(a<b)", "(a<b)?-1:0"],
       ["- -(a<b)", "(a<b)?1:0"],
@@ -659,7 +704,13 @@ describe("proof-carrying reconstruction", () => {
     const result = await reconstructExpression(testCase.obfuscated, {
       context: proof.context,
     });
-    const certificate = structuredClone(result.certificates[0]);
+    const firstCertificate = result.certificates[0];
+
+    if (!firstCertificate) {
+      throw new Error("expected a certificate");
+    }
+
+    const certificate = structuredClone(firstCertificate);
 
     certificate.after.source = "1 + 2";
 
@@ -694,7 +745,7 @@ describe("proof-carrying reconstruction", () => {
       evidence: {
         solver: "z3",
         result: "unsat",
-        sort: "int",
+        sort: "int" as const,
         variables: ["a"],
       },
     };
@@ -759,8 +810,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
 
     for (const entry of cffCases) {
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
     }
 
@@ -785,8 +836,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("[].fill");
       expect(entry.programCanonicalForm).toBe("closed-runtime-sandbox");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -809,8 +860,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("const U = T");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -835,8 +886,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("const T = make()");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -859,8 +910,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("console.log(T.");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -883,8 +934,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("T.slice(");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -911,8 +962,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
         /T\.(join|at|indexOf|lastIndexOf|includes)\(/
       );
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -937,8 +988,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("JSON.stringify(");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -965,8 +1016,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
         /Math\.|parseInt|Number\(|isNaN|isFinite/
       );
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -991,8 +1042,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain("Object.");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -1015,8 +1066,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toContain(".split(");
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -1041,8 +1092,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toMatch(/\.(flat|concat)\(/);
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -1070,8 +1121,8 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     for (const entry of cases) {
       expect(entry.obfuscated).toMatch(/\((?:console\.log\(|o\.x = 1,)/);
       expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence.reconstructedStatus).toBe("verified");
+      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
       expect(entry.programCanonicalExact).toBe(true);
       expect(entry.reconstructionOracle).toBe(true);
     }
@@ -1114,7 +1165,7 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
       expect(entry.refuseDecisionMatched, entry.id).toBe(true);
       expect(entry.passOutputUnchanged, entry.id).toBe(true);
       expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
-      expect(entry.oracle.obfuscation.ok, entry.id).toBe(true);
+      expect(entry.oracle.obfuscation?.ok, entry.id).toBe(true);
     }
 
     expect(report.summary.indirectCallCanonicalExactRate).toBe(1);
@@ -1156,7 +1207,7 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
       expect(entry.refuseDecisionMatched, entry.id).toBe(true);
       expect(entry.passOutputUnchanged, entry.id).toBe(true);
       expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
-      expect(entry.oracle.obfuscation.ok, entry.id).toBe(true);
+      expect(entry.oracle.obfuscation?.ok, entry.id).toBe(true);
     }
 
     expect(report.summary.indirectJumpCanonicalExactRate).toBe(1);

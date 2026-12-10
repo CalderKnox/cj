@@ -22,7 +22,30 @@ import {
  * 合成模块刻意不依赖任何 Phase 3 能力；它只实现共享 case 形状与确定性
  * 生成，因此注册、校验与 hash 路径都可以在能力落地前独立验收。
  */
-const SYNTHETIC_VARIANTS = Object.freeze([
+interface SyntheticVariant {
+  name: string;
+  verdict: "accept" | "refuse";
+  reason: string | null;
+  check: string;
+  code: string | null;
+}
+
+interface SyntheticModule {
+  id: unknown;
+  kind: unknown;
+  resolver: string;
+  variants: readonly SyntheticVariant[];
+  generate: unknown;
+}
+
+interface SyntheticOverrides {
+  id?: unknown;
+  kind?: unknown;
+  variants?: readonly SyntheticVariant[];
+  generate?: unknown;
+}
+
+const SYNTHETIC_VARIANTS: readonly SyntheticVariant[] = Object.freeze([
   {
     name: "accept-shape",
     verdict: "accept",
@@ -39,12 +62,16 @@ const SYNTHETIC_VARIANTS = Object.freeze([
   },
 ]);
 
-function syntheticModule(overrides = {}) {
+function syntheticModule(overrides: SyntheticOverrides = {}) {
   const variants = overrides.variants ?? SYNTHETIC_VARIANTS;
   const generate =
     overrides.generate ??
-    (({ seed, index }) => {
+    (({ seed, index }: { seed: number; index: number }) => {
       const variant = variants[index % variants.length];
+
+      if (!variant) {
+        throw new Error("empty synthetic variants");
+      }
       const original = `console.log(${seed});`;
       const obfuscated = `console.log(${seed} + ${index});`;
       const config = {
@@ -72,7 +99,7 @@ function syntheticModule(overrides = {}) {
       };
     });
 
-  return {
+  const module: SyntheticModule = {
     id: "synthetic",
     kind: "synthetic",
     resolver: "resolveSynthetic",
@@ -80,10 +107,12 @@ function syntheticModule(overrides = {}) {
     generate,
     ...overrides,
   };
+
+  return module;
 }
 
-function expectCaseModuleError(run, code, message) {
-  let caught;
+function expectCaseModuleError(run: () => void, code: string, message: string) {
+  let caught: unknown;
 
   try {
     run();
@@ -92,6 +121,11 @@ function expectCaseModuleError(run, code, message) {
   }
 
   expect(caught).toBeInstanceOf(CaseModuleError);
+
+  if (!(caught instanceof CaseModuleError)) {
+    throw new Error("expected a CaseModuleError");
+  }
+
   expect(caught.code).toBe(code);
   expect(caught.message).toBe(message);
 }
@@ -170,7 +204,12 @@ describe("reconstruction case module contract", () => {
   });
 
   it("re-validates already registered modules without changing them", () => {
-    const [registered] = registerCaseModules([syntheticModule()]);
+    const registered = registerCaseModules([syntheticModule()])[0];
+
+    if (!registered) {
+      throw new Error("expected one registered module");
+    }
+
     const revalidated = validateCaseModule(registered);
 
     expect(revalidated.id).toBe(registered.id);
@@ -203,6 +242,10 @@ describe("reconstruction case module contract", () => {
 
   it("rejects duplicate variant names with a stable error", () => {
     const variant = SYNTHETIC_VARIANTS[0];
+
+    if (!variant) {
+      throw new Error("expected a synthetic variant");
+    }
 
     expectCaseModuleError(
       () =>

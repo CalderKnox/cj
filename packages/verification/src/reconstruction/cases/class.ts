@@ -1,4 +1,6 @@
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
+import { variantAt } from "./contract.js";
+import type { CaseVariant } from "./contract.js";
 
 /**
  * Class reconstruction 语料（P3-H）。
@@ -21,7 +23,16 @@ export const CLASS_BENCHMARK = Object.freeze({
   note: "P3-H narrow class subset (constructor + prototype methods); not registered in rebuild yet.",
 });
 
-export const CLASS_VARIANTS = Object.freeze([
+interface BuiltClassCase {
+  original: string;
+  obfuscated: string;
+}
+
+interface ClassVariant extends CaseVariant {
+  readonly build: (seed?: number, index?: number) => BuiltClassCase;
+}
+
+export const CLASS_VARIANTS: readonly ClassVariant[] = Object.freeze([
   {
     name: "constructor-and-methods",
     verdict: "accept",
@@ -413,7 +424,11 @@ console.log(new GlobalPoint(1).get());`;
   },
 ]);
 
-function provenanceOf(original, obfuscated, config) {
+function provenanceOf<T extends object>(
+  original: string,
+  obfuscated: string,
+  config: T
+) {
   return {
     originalHash: sha256(original),
     obfuscatedHash: sha256(obfuscated),
@@ -427,8 +442,14 @@ function provenanceOf(original, obfuscated, config) {
  * @param {{ seed?: number, index?: number }} [options]
  * @returns {object}
  */
-export function generateClassCase({ seed = 1, index = 0 } = {}) {
-  const variant = CLASS_VARIANTS[index % CLASS_VARIANTS.length];
+export function generateClassCase({
+  seed = 1,
+  index = 0,
+}: {
+  seed?: number;
+  index?: number;
+} = {}) {
+  const variant = variantAt(CLASS_VARIANTS, index);
   const built = variant.build(seed, index);
   const config = {
     kind: "class",

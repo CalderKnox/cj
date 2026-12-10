@@ -6,9 +6,10 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 import { runBenchmark } from "./benchmark.js";
+import type { BenchmarkReport } from "./benchmark.js";
 import { createProofContext } from "./certificate.js";
 
-const HELP = `Usage: node tests/reconstruction/cli.js [options]
+const HELP = `Usage: node packages/verification/dist/reconstruction/cli.js [options]
 
 Reconstruction inverse-problem benchmark (paired ground truth + independent
 oracles + Z3-checked proof-carrying rewrites).
@@ -44,7 +45,40 @@ Options:
   -h, --help      Show this help
 `;
 
-export async function main(argv) {
+/** CLI 解析后的选项。 */
+interface CliOptions {
+  count: number;
+  seed: number;
+  tier: "proven" | "tested";
+  includeCff: boolean;
+  includeNativeSource: boolean;
+  includeAliasTable: boolean;
+  includeFactoryTable: boolean;
+  includeNestedTable: boolean;
+  includeSliceTable: boolean;
+  includeArrayMethodTable: boolean;
+  includeJsonLiteral: boolean;
+  includeNumericBuiltin: boolean;
+  includeObjectGlobal: boolean;
+  includeSplitString: boolean;
+  includeArrayProjection: boolean;
+  includeSequenceSplit: boolean;
+  includeIndirectCall: boolean;
+  includeIndirectJump: boolean;
+  includeWebpack: boolean;
+  includeBrowserify: boolean;
+  includeEs6Syntax: boolean;
+  includeAsyncAwait: boolean;
+  includeClass: boolean;
+  includeTypeScriptHelpers: boolean;
+  bound: number;
+  json: boolean;
+  out: string | null;
+  help: boolean;
+}
+
+/** CLI 入口：解析参数、运行 benchmark 并输出报告。 */
+export async function main(argv: readonly string[]) {
   const options = parseArgs(argv);
 
   if (options.help) {
@@ -78,8 +112,9 @@ export async function main(argv) {
   }
 }
 
-function parseArgs(argv) {
-  const options = {
+/** 解析 CLI 参数；未知参数与非法数值直接抛错。 */
+function parseArgs(argv: readonly string[]) {
+  const options: CliOptions = {
     count: 10,
     seed: 1,
     tier: "proven",
@@ -125,7 +160,8 @@ function parseArgs(argv) {
       }
 
       case "--tier": {
-        options.tier = argv[++index];
+        // SAFETY: validated to be "proven" | "tested" after the argument loop.
+        options.tier = argv[++index] as "proven" | "tested";
         break;
       }
 
@@ -245,7 +281,7 @@ function parseArgs(argv) {
       }
 
       case "--out": {
-        options.out = argv[++index];
+        options.out = argv[++index] ?? null;
         break;
       }
 
@@ -268,7 +304,7 @@ function parseArgs(argv) {
   return options;
 }
 
-function positiveInteger(value, option) {
+function positiveInteger(value: string | undefined, option: string) {
   const number = Number(value);
 
   if (!Number.isInteger(number) || number <= 0) {
@@ -278,7 +314,7 @@ function positiveInteger(value, option) {
   return number;
 }
 
-function renderTable(report) {
+function renderTable(report: BenchmarkReport) {
   const header = [
     "id".padEnd(28),
     "kind".padEnd(10),
@@ -353,6 +389,19 @@ function renderTable(report) {
   return [header, ...rows, "", footer].join("\n");
 }
 
+/** 取错误的 stack（若存在），否则退回字符串形式。 */
+function thrownText<T>(error: T) {
+  if (typeof error === "object" && error !== null && "stack" in error) {
+    const stack = error.stack;
+
+    if (stack !== undefined && stack !== null) {
+      return String(stack);
+    }
+  }
+
+  return String(error);
+}
+
 const entry = process.argv[1];
 
 if (entry && import.meta.url === pathToFileURL(path.resolve(entry)).href) {
@@ -361,7 +410,7 @@ if (entry && import.meta.url === pathToFileURL(path.resolve(entry)).href) {
       process.exitCode = code;
     })
     .catch((error) => {
-      process.stderr.write(`${error?.stack ?? error}\n`);
+      process.stderr.write(`${thrownText(error)}\n`);
       process.exitCode = 2;
     });
 }

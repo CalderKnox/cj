@@ -1,5 +1,7 @@
 import * as t from "@babel/types";
+import type { BinaryExpression, Expression, PrivateName } from "@babel/types";
 import { init, killThreads } from "z3-solver";
+import type { Context } from "z3-solver";
 
 import { stableStringify } from "../vv/harness/stable.js";
 import {
@@ -9,6 +11,7 @@ import {
   proveExpressionEquivalence,
   toSource,
 } from "./expression-core.js";
+import type { NormalizedExpression } from "./expression-core.js";
 import { childEntries } from "./generator.js";
 
 /**
@@ -31,8 +34,41 @@ const COMPARISON_OPERATORS = new Set([
   ">=",
 ]);
 
+/** 证书中的规范化树 / 源码对。 */
+interface CertificateSide {
+  source: string;
+  normalized: NormalizedExpression;
+}
+
+/** 翻译验证证书。 */
+export interface Certificate {
+  schemaVersion: number;
+  rule: string;
+  before: CertificateSide;
+  after: CertificateSide;
+  assumptions: {
+    semantics: string;
+    bound: number;
+    environment: string;
+    purity: string;
+  };
+  evidence: {
+    solver: string;
+    result: string;
+    sort: "int" | "bool" | null;
+    variables: string[];
+  };
+}
+
+/** 一条候选重写规则。 */
+interface RewriteRule {
+  id: string;
+  matches: (node: Expression) => boolean;
+  rewrite: (node: Expression) => Expression;
+}
+
 /** 规则按确定性顺序排列；每一步只应用第一个可证明的候选。 */
-export const RULES = Object.freeze([
+export const RULES: readonly RewriteRule[] = Object.freeze([
   {
     id: "fold-numeric-binary",
     matches: (node) =>
@@ -41,8 +77,12 @@ export const RULES = Object.freeze([
       node.left.type === "NumericLiteral" &&
       node.right.type === "NumericLiteral",
     rewrite: (node) => {
-      const left = node.left.value;
-      const right = node.right.value;
+      if (node.type !== "BinaryExpression") {
+        return node;
+      }
+
+      const left = numericLiteralValue(node.left);
+      const right = numericLiteralValue(node.right);
       const value =
         node.operator === "+"
           ? left + right
@@ -60,7 +100,10 @@ export const RULES = Object.freeze([
       COMPARISON_OPERATORS.has(node.operator) &&
       node.left.type === "NumericLiteral" &&
       node.right.type === "NumericLiteral",
-    rewrite: (node) => t.booleanLiteral(compareNumbers(node)),
+    rewrite: (node) =>
+      t.booleanLiteral(
+        node.type === "BinaryExpression" ? compareNumbers(node) : false
+      ),
   },
   {
     id: "fold-logical-literal",
@@ -69,7 +112,11 @@ export const RULES = Object.freeze([
       (node.operator === "&&" || node.operator === "||") &&
       isLiteral(node.left),
     rewrite: (node) => {
-      const truthy = Boolean(node.left.value);
+      if (node.type !== "LogicalExpression") {
+        return node;
+      }
+
+      const truthy = Boolean(literalValue(node.left));
 
       if (node.operator === "&&") {
         return truthy ? node.right : node.left;
@@ -84,7 +131,12 @@ export const RULES = Object.freeze([
       node.type === "BinaryExpression" &&
       node.operator === "+" &&
       (isZero(node.right) || isZero(node.left)),
-    rewrite: (node) => (isZero(node.right) ? node.left : node.right),
+    rewrite: (node) =>
+      node.type === "BinaryExpression"
+        ? isZero(node.right)
+          ? leftOperand(node)
+          : node.right
+        : node,
   },
   {
     id: "sub-zero",
@@ -92,7 +144,8 @@ export const RULES = Object.freeze([
       node.type === "BinaryExpression" &&
       node.operator === "-" &&
       isZero(node.right),
-    rewrite: (node) => node.left,
+    rewrite: (node) =>
+      node.type === "BinaryExpression" ? leftOperand(node) : node,
   },
   {
     id: "mul-one",
@@ -100,7 +153,12 @@ export const RULES = Object.freeze([
       node.type === "BinaryExpression" &&
       node.operator === "*" &&
       (isOne(node.right) || isOne(node.left)),
-    rewrite: (node) => (isOne(node.right) ? node.left : node.right),
+    rewrite: (node) =>
+      node.type === "BinaryExpression"
+        ? isOne(node.right)
+          ? leftOperand(node)
+          : node.right
+        : node,
   },
   {
     id: "double-negative",
@@ -109,7 +167,11 @@ export const RULES = Object.freeze([
       node.operator === "-" &&
       node.argument.type === "UnaryExpression" &&
       node.argument.operator === "-",
-    rewrite: (node) => node.argument.argument,
+    rewrite: (node) =>
+      node.type === "UnaryExpression" &&
+      node.argument.type === "UnaryExpression"
+        ? node.argument.argument
+        : node,
   },
   {
     id: "sub-negative",
@@ -118,20 +180,35 @@ export const RULES = Object.freeze([
       node.operator === "-" &&
       node.right.type === "UnaryExpression" &&
       node.right.operator === "-",
-    rewrite: (node) => t.binaryExpression("+", node.left, node.right.argument),
+    rewrite: (node) => {
+      if (
+        node.type !== "BinaryExpression" ||
+        node.right.type !== "UnaryExpression"
+      ) {
+        return node;
+      }
+
+      return t.binaryExpression("+", leftOperand(node), node.right.argument);
+    },
   },
   {
     id: "dead-conditional",
     matches: (node) =>
       node.type === "ConditionalExpression" && isLiteral(node.test),
-    rewrite: (node) => (node.test.value ? node.consequent : node.alternate),
+    rewrite: (node) =>
+      node.type === "ConditionalExpression"
+        ? literalValue(node.test)
+          ? node.consequent
+          : node.alternate
+        : node,
   },
   {
     id: "same-branches",
     matches: (node) =>
       node.type === "ConditionalExpression" &&
       sameExpression(node.consequent, node.alternate),
-    rewrite: (node) => node.consequent,
+    rewrite: (node) =>
+      node.type === "ConditionalExpression" ? node.consequent : node,
   },
   {
     id: "sequence-literal-prefix",
@@ -141,7 +218,19 @@ export const RULES = Object.freeze([
       node.expressions
         .slice(0, -1)
         .every((expression) => isLiteral(expression)),
-    rewrite: (node) => node.expressions.at(-1),
+    rewrite: (node) => {
+      if (node.type !== "SequenceExpression") {
+        return node;
+      }
+
+      const last = node.expressions.at(-1);
+
+      if (!last) {
+        throw new Error("sequence expression has no expressions");
+      }
+
+      return last;
+    },
   },
   {
     id: "normalize-add-associativity",
@@ -150,18 +239,26 @@ export const RULES = Object.freeze([
       node.operator === "+" &&
       node.right.type === "BinaryExpression" &&
       node.right.operator === "+",
-    rewrite: (node) =>
-      t.binaryExpression(
+    rewrite: (node) => {
+      if (
+        node.type !== "BinaryExpression" ||
+        node.right.type !== "BinaryExpression"
+      ) {
+        return node;
+      }
+
+      return t.binaryExpression(
         "+",
-        t.binaryExpression("+", node.left, node.right.left),
+        t.binaryExpression("+", leftOperand(node), leftOperand(node.right)),
         node.right.right
-      ),
+      );
+    },
   },
 ]);
 
-function compareNumbers(node) {
-  const left = node.left.value;
-  const right = node.right.value;
+function compareNumbers(node: BinaryExpression) {
+  const left = numericLiteralValue(node.left);
+  const right = numericLiteralValue(node.right);
 
   switch (node.operator) {
     case "===":
@@ -196,29 +293,59 @@ function compareNumbers(node) {
   }
 }
 
-function isLiteral(node) {
+function isLiteral(node: Expression | null | undefined) {
   return node?.type === "NumericLiteral" || node?.type === "BooleanLiteral";
 }
 
-function isZero(node) {
-  return node?.type === "NumericLiteral" && node.value === 0;
+function isZero(node: Expression | PrivateName) {
+  return node.type === "NumericLiteral" && node.value === 0;
 }
 
-function isOne(node) {
-  return node?.type === "NumericLiteral" && node.value === 1;
+function isOne(node: Expression | PrivateName) {
+  return node.type === "NumericLiteral" && node.value === 1;
 }
 
-function sameExpression(left, right) {
+function sameExpression(left: Expression, right: Expression) {
   return (
     stableStringify(normalizeExpression(left)) ===
     stableStringify(normalizeExpression(right))
   );
 }
 
+/**
+ * 取二元表达式的左操作数。`in` 的左侧允许 `PrivateName`，但 CJ-Core 与所有
+ * 规则都不接受 `in`；剩余分支的类型即可保证为 `Expression`。
+ */
+function leftOperand(node: BinaryExpression) {
+  if (node.operator === "in") {
+    throw new Error("unsupported `in` left operand");
+  }
+
+  return node.left;
+}
+
+function numericLiteralValue(node: Expression | PrivateName) {
+  if (node.type === "NumericLiteral") {
+    return node.value;
+  }
+
+  throw new Error("expected a numeric literal");
+}
+
+function literalValue(node: Expression) {
+  if (node.type === "NumericLiteral" || node.type === "BooleanLiteral") {
+    return node.value;
+  }
+
+  throw new Error("expected a literal");
+}
+
 /** 创建 Z3 证明上下文；调用方负责 `disposeProofContext()`。 */
 export async function createProofContext(name = "cj-reconstruction") {
   const api = await init();
-  const context = new api.Context(name);
+  // SAFETY: z3's `Name` type parameter only labels the context; the runtime
+  // context is identical regardless of the name used to construct it.
+  const context = new api.Context(name) as Context<"main">;
 
   return {
     api,
@@ -229,7 +356,15 @@ export async function createProofContext(name = "cj-reconstruction") {
   };
 }
 
-export async function disposeProofContext(proofContext) {
+/** 可释放的证明上下文句柄。 */
+interface DisposableProofContext {
+  dispose?: () => Promise<void>;
+}
+
+/** 释放证明上下文（若存在）。 */
+export async function disposeProofContext(
+  proofContext?: DisposableProofContext | null
+) {
   await proofContext?.dispose?.();
 }
 
@@ -239,25 +374,33 @@ export async function disposeProofContext(proofContext) {
  * 证书证明的是**整个表达式** before = after，而不只是局部规则；因此
  * 规则实现出错也会被 Z3 拒绝，而不是被“规则名字”掩盖。
  */
-export async function proveRewrite(rule, beforeAst, afterAst, options = {}) {
+export async function proveRewrite(
+  rule: RewriteRule,
+  beforeAst: Expression,
+  afterAst: Expression,
+  options: { context?: Context; bound?: number } = {}
+) {
   const bound = options.bound ?? 1_048_576;
-  const proof = await proveExpressionEquivalence(
-    options.context,
-    beforeAst,
-    afterAst,
-    { bound }
-  );
+  const context = options.context;
+
+  if (!context) {
+    throw new Error("proveRewrite() requires a z3 context");
+  }
+
+  const proof = await proveExpressionEquivalence(context, beforeAst, afterAst, {
+    bound,
+  });
 
   if (proof.status !== "proved") {
     return {
-      ok: false,
+      ok: false as const,
       reason: proof.status,
       proof,
     };
   }
 
   return {
-    ok: true,
+    ok: true as const,
     reason: null,
     proof,
     certificate: {
@@ -283,12 +426,15 @@ export async function proveRewrite(rule, beforeAst, afterAst, options = {}) {
         sort: proof.sort,
         variables: proof.variables,
       },
-    },
+    } satisfies Certificate,
   };
 }
 
 /** 独立校验证书：重解析、重规范化、重证明。 */
-export async function checkCertificate(certificate, options = {}) {
+export async function checkCertificate(
+  certificate: Certificate | null | undefined,
+  options: { context?: Context; bound?: number } = {}
+) {
   if (
     !certificate ||
     certificate.schemaVersion !== CERTIFICATE_SCHEMA_VERSION
@@ -303,7 +449,7 @@ export async function checkCertificate(certificate, options = {}) {
     before = parseCoreExpression(certificate.before?.source);
     after = parseCoreExpression(certificate.after?.source);
   } catch (error) {
-    return { ok: false, reason: error?.message ?? "parse-error" };
+    return { ok: false, reason: messageOf(error) || "parse-error" };
   }
 
   if (
@@ -320,12 +466,15 @@ export async function checkCertificate(certificate, options = {}) {
     return { ok: false, reason: "after-normalized-mismatch" };
   }
 
-  const proof = await proveExpressionEquivalence(
-    options.context,
-    before,
-    after,
-    { bound: certificate.assumptions?.bound ?? options.bound ?? 1_048_576 }
-  );
+  const context = options.context;
+
+  if (!context) {
+    throw new Error("checkCertificate() requires a z3 context");
+  }
+
+  const proof = await proveExpressionEquivalence(context, before, after, {
+    bound: certificate.assumptions?.bound ?? options.bound ?? 1_048_576,
+  });
 
   if (proof.status !== "proved") {
     return { ok: false, reason: "proof-failed", proof };
@@ -340,7 +489,10 @@ export async function checkCertificate(certificate, options = {}) {
  * 每一步都重新证明整个表达式；没有证书的变化不会发生。返回的
  * `certificates` 可被 `checkCertificate()` 独立复核。
  */
-export async function reconstructExpression(code, options = {}) {
+export async function reconstructExpression(
+  code: string,
+  options: { context?: Context; bound?: number; maxRounds?: number } = {}
+) {
   const context = options.context;
 
   if (!context) {
@@ -349,9 +501,9 @@ export async function reconstructExpression(code, options = {}) {
 
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
-  let current = parseCoreExpression(code);
-  const certificates = [];
-  const rejections = [];
+  let current: Expression = parseCoreExpression(code);
+  const certificates: Certificate[] = [];
+  const rejections: { rule: string; reason: string | null }[] = [];
   const seen = new Set([stableStringify(normalizeExpression(current))]);
   let rounds = 0;
   let changed = true;
@@ -402,16 +554,18 @@ export async function reconstructExpression(code, options = {}) {
   };
 }
 
-function applyRuleOnce(ast, rule) {
+function applyRuleOnce(ast: Expression, rule: RewriteRule) {
   const clone = t.cloneNode(ast, true);
   const replaced = replaceFirst(clone, rule);
 
   return replaced ? replaced.node : null;
 }
 
-function replaceFirst(node, rule) {
+function replaceFirst(node: Expression, rule: RewriteRule) {
   if (rule.matches(node)) {
-    return { node: rule.rewrite(node) };
+    const rewritten = rule.rewrite(node);
+
+    return rewritten ? { node: rewritten } : null;
   }
 
   for (const entry of childEntries(node)) {
@@ -427,12 +581,28 @@ function replaceFirst(node, rule) {
   return null;
 }
 
-function setChild(parent, entry, replacement) {
-  if (entry.index != null && Array.isArray(parent[entry.key])) {
-    parent[entry.key][entry.index] = replacement;
+function setChild(
+  parent: Expression,
+  entry: ReturnType<typeof childEntries>[number],
+  replacement: Expression
+) {
+  const slot = Reflect.get(parent, entry.key);
 
-    return;
+  if (entry.index != null && Array.isArray(slot)) {
+    Reflect.set(slot, entry.index, replacement);
+  } else {
+    Reflect.set(parent, entry.key, replacement);
+  }
+}
+
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
   }
 
-  parent[entry.key] = replacement;
+  return String(error);
 }

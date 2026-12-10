@@ -9,6 +9,11 @@ import { ASYNC_AWAIT_CASE_MODULE } from "./async.js";
 import { browserifyCaseModule } from "./browserify.js";
 import classCaseModule from "./class.js";
 import { createCaseRegistry } from "./contract.js";
+import type {
+  GenerateCasesOptions,
+  GenerateOptions,
+  ReconstructionCase,
+} from "./contract.js";
 import es6SyntaxCaseModule from "./es6.js";
 import { typescriptHelpersCaseModule } from "./typescript.js";
 import webpackCaseModule from "./webpack.js";
@@ -26,7 +31,7 @@ export {
 /**
  * Reconstruction 语料模块注册表。
  *
- * 约定（P3-C）：后续能力**新增** `tests/reconstruction/cases/<capability>.js`，
+ * 约定（P3-C）：后续能力**新增** `packages/verification/src/reconstruction/cases/<capability>.ts`，
  * 该模块导出：
  *
  *   {
@@ -81,17 +86,23 @@ export const CASES = REGISTRY.cases;
 export const CASE_COUNT = REGISTRY.count;
 
 /** 按注册表键取模块；未知键直接抛错，避免静默跳过。 */
-export function caseModule(id) {
+export function caseModule(id: string) {
   return REGISTRY.caseModule(id);
 }
 
 /** 生成单个已注册 case（index 决定变体，seed 决定常量）。 */
-export function generateRegisteredCase(id, { seed, index } = {}) {
-  return REGISTRY.generateCase(id, { seed, index });
+export function generateRegisteredCase(
+  id: string,
+  options: Partial<GenerateOptions> = {}
+) {
+  return REGISTRY.generateCase(id, options);
 }
 
 /** 生成某个模块的连续 case（默认覆盖全部变体）。 */
-export function generateModuleCases(id, options = {}) {
+export function generateModuleCases(
+  id: string,
+  options: GenerateCasesOptions = {}
+) {
   return REGISTRY.generateCases(id, options);
 }
 
@@ -99,7 +110,7 @@ export function generateModuleCases(id, options = {}) {
  * 与 `generateCorpus` 同口径的语料 hash：只绑定 id 与三个 provenance hash。
  * 同一 seed / 模块顺序必须得到同一 hash。
  */
-export function hashCorpus(cases) {
+export function hashCorpus(cases: readonly ReconstructionCase[]) {
   return sha256(
     stableStringify(
       cases.map((entry) => ({
@@ -113,7 +124,13 @@ export function hashCorpus(cases) {
 }
 
 /** 生成跨模块语料快照，返回 `{ cases, corpusHash, seed }`。 */
-export function generateCaseCorpus(options = {}) {
+export function generateCaseCorpus(
+  options: {
+    seed?: number;
+    modules?: readonly string[];
+    count?: number;
+  } = {}
+) {
   const seed = options.seed ?? 1;
   const ids = options.modules ?? CASE_MODULES.map((module) => module.id);
   const cases = ids.flatMap((id) =>

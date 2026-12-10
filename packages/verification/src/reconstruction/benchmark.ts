@@ -1,7 +1,10 @@
+import type { PluginObject } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import { cleanBundle } from "@cj/restore/clean.js";
+import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
+import type { TransformStats } from "@cj/restore/model/stats.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { restoreProgram } from "@cj/restore/restore.js";
 import { asyncAwaitPass } from "@cj/restore/transformer/async/await.js";
@@ -12,8 +15,14 @@ import { indirectJumpPass } from "@cj/restore/transformer/control-flow/indirect-
 import { indirectCallPass } from "@cj/restore/transformer/inline/indirect-call-pass.js";
 import { es6SyntaxPass } from "@cj/restore/transformer/syntax/es6.js";
 import { typeScriptHelpersPass } from "@cj/restore/transformer/typescript/helpers.js";
+import type { Context } from "z3-solver";
 
 import { sha256, stableStringify } from "../vv/harness/stable.js";
+import type {
+  CaseProvenance,
+  ExpectedDecision,
+  ReconstructionCase,
+} from "./cases/contract.js";
 import { generateModuleCases } from "./cases/index.js";
 import { checkCertificate, reconstructExpression } from "./certificate.js";
 import {
@@ -44,6 +53,144 @@ import {
   INDIRECT_JUMP_VARIANTS,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
+
+type OracleComparison = Awaited<ReturnType<typeof compareOracles>>;
+type MeasureResult = ReturnType<typeof measureReconstruction>;
+type RebuildOutcome = ReturnType<typeof rebuildBundle>;
+
+/** 程序级 evaluator 可接受的最小 case 形状。 */
+interface ProgramLikeCase {
+  id: string;
+  original: string;
+  obfuscated: string;
+  provenance: CaseProvenance;
+  variant?: string;
+}
+
+/** benchmark 的单个 case 结果（按类别可选字段）。 */
+export interface BenchmarkCase {
+  id: string;
+  kind: string;
+  variant?: string;
+  tier?: string;
+  verdict?: "accept" | "refuse";
+  original: string;
+  obfuscated: string;
+  canonical: string | null;
+  reconstructed: string | null;
+  canonicalExact: boolean;
+  rawExact: boolean;
+  obfuscationOracle: boolean;
+  reconstructionOracle: boolean;
+  oracle: {
+    obfuscation: OracleComparison | null;
+    reconstruction: OracleComparison | null;
+  };
+  programCanonicalForm?: string | null;
+  programCanonical?: string | null;
+  programReconstructed?: string | null;
+  programCanonicalExact?: boolean;
+  programEvidence?: {
+    canonicalStatus: string;
+    reconstructedStatus: string;
+    canonicalHash: string;
+    reconstructedHash: string;
+    replays: number;
+  };
+  indirectPassEvidence?: boolean;
+  passAcceptDecisions?: number;
+  passDisabledAcceptDecisions?: number;
+  passEvidence?: boolean;
+  refuseDecisionMatched?: boolean | null;
+  passDecisions?: number | null;
+  passOutputUnchanged?: boolean | null;
+  expected?: ExpectedDecision;
+  certificates: number;
+  certificatesVerified: number;
+  fidelity: {
+    canonical: MeasureResult | null;
+    raw: MeasureResult | null;
+  };
+  provenance: CaseProvenance;
+  capability?: boolean;
+  capabilityOpen?: boolean;
+  capabilityMetricPassed?: boolean;
+  pipelineAcceptDecisions?: number;
+  pipelineRefuseMatched?: boolean;
+  pipelineAcceptMatched?: boolean;
+  pipelineDecisions?: number;
+  productionRefuseOk?: boolean;
+  passBehaviorPreserved?: boolean;
+  passThrew?: boolean;
+  equivalenceStatus?: string | null;
+  canonicalEqual?: boolean | null;
+}
+
+/** 能力模块的 benchmark 声明。 */
+interface CapabilitySpec {
+  pass: string;
+  transform: string;
+  acceptMetric: string;
+  refuseMetric: string;
+  canonicalExact: boolean;
+  open: boolean;
+  create: (stats: TransformStats, sourceHash?: string) => PluginObject;
+}
+
+/** 单个能力指标的聚合结果。 */
+export interface CapabilityMetric {
+  moduleId: string;
+  verdict: string;
+  passed: number;
+  total: number;
+  rate: number;
+  threshold: number;
+  open: boolean;
+}
+
+/** `runBenchmark()` 选项。 */
+interface BenchmarkOptions {
+  context?: Context;
+  count?: number;
+  seed?: number;
+  tier?: "proven" | "tested";
+  includeCff?: boolean;
+  includeNativeSource?: boolean;
+  includeAliasTable?: boolean;
+  includeFactoryTable?: boolean;
+  includeNestedTable?: boolean;
+  includeSliceTable?: boolean;
+  includeArrayMethodTable?: boolean;
+  includeJsonLiteral?: boolean;
+  includeNumericBuiltin?: boolean;
+  includeObjectGlobal?: boolean;
+  includeSplitString?: boolean;
+  includeArrayProjection?: boolean;
+  includeSequenceSplit?: boolean;
+  includeIndirectCall?: boolean;
+  includeIndirectJump?: boolean;
+  includeWebpack?: boolean;
+  includeBrowserify?: boolean;
+  includeEs6Syntax?: boolean;
+  includeAsyncAwait?: boolean;
+  includeClass?: boolean;
+  includeTypeScriptHelpers?: boolean;
+  bound?: number;
+  maxRounds?: number;
+  thresholds?: Record<string, number>;
+}
+
+/** 各能力模块的启用开关。 */
+interface CapabilityIncludes {
+  [moduleId: string]: boolean;
+}
+
+/** evaluator 的共享选项。 */
+interface EvaluateOptions {
+  context: Context;
+  bound: number;
+  maxRounds: number;
+}
 
 /**
  * 重建基准（inverse-problem benchmark）。
@@ -106,66 +253,77 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
  *   （closed-runtime verified）+ O3（pass accept 证据）；
  * - `open`：沿用模块声明的 `status: "open"`，报告指标但不参与总状态门禁。
  */
-const CAPABILITY_MODULES = Object.freeze({
-  webpack: {
-    pass: "webpack",
-    transform: "webpack",
-    acceptMetric: "webpackUnpackCanonicalExactRate",
-    refuseMetric: "webpackUnpackRefuseDecisionRate",
-    canonicalExact: false,
-    open: false,
-    create: (stats, sourceHash) => webpackPass({ stats, sourceHash }),
-  },
-  browserify: {
-    pass: "browserify",
-    transform: "browserify",
-    acceptMetric: "browserifyUnpackCanonicalExactRate",
-    refuseMetric: "browserifyUnpackRefuseDecisionRate",
-    canonicalExact: false,
-    open: false,
-    create: (stats) => browserifyUnpackPass(stats),
-  },
-  "es6-syntax": {
-    pass: "es6Syntax",
-    transform: "es6Syntax",
-    acceptMetric: "es6SyntaxCanonicalExactRate",
-    refuseMetric: "es6SyntaxRefuseDecisionRate",
-    canonicalExact: false,
-    open: false,
-    create: (stats) => es6SyntaxPass({ stats }),
-  },
-  "async-await": {
-    pass: "asyncAwait",
-    transform: "asyncAwait",
-    acceptMetric: "asyncAwaitCanonicalExactRate",
-    refuseMetric: "asyncAwaitRefuseDecisionRate",
-    canonicalExact: false,
-    open: true,
-    create: (stats) => asyncAwaitPass({ stats }),
-  },
-  class: {
-    pass: "classReconstruction",
-    transform: "classReconstruction",
-    acceptMetric: "classCanonicalExactRate",
-    refuseMetric: "classRefuseDecisionRate",
-    canonicalExact: true,
-    open: true,
-    create: (stats) => classReconstructionPass({ stats }),
-  },
-  "typescript-helpers": {
-    pass: "typescriptHelpers",
-    transform: "typescriptHelpers",
-    acceptMetric: "typescriptHelpersCanonicalExactRate",
-    refuseMetric: "typescriptHelpersRefuseDecisionRate",
-    canonicalExact: false,
-    open: true,
-    create: (stats, sourceHash) => typeScriptHelpersPass({ stats, sourceHash }),
-  },
-});
+const CAPABILITY_MODULES: Readonly<Record<string, CapabilitySpec>> =
+  Object.freeze({
+    webpack: {
+      pass: "webpack",
+      transform: "webpack",
+      acceptMetric: "webpackUnpackCanonicalExactRate",
+      refuseMetric: "webpackUnpackRefuseDecisionRate",
+      canonicalExact: false,
+      open: false,
+      create: (stats, sourceHash) => webpackPass({ stats, sourceHash }),
+    },
+    browserify: {
+      pass: "browserify",
+      transform: "browserify",
+      acceptMetric: "browserifyUnpackCanonicalExactRate",
+      refuseMetric: "browserifyUnpackRefuseDecisionRate",
+      canonicalExact: false,
+      open: false,
+      create: (stats) => browserifyUnpackPass(stats),
+    },
+    "es6-syntax": {
+      pass: "es6Syntax",
+      transform: "es6Syntax",
+      acceptMetric: "es6SyntaxCanonicalExactRate",
+      refuseMetric: "es6SyntaxRefuseDecisionRate",
+      canonicalExact: false,
+      open: false,
+      create: (stats) => es6SyntaxPass({ stats }),
+    },
+    "async-await": {
+      pass: "asyncAwait",
+      transform: "asyncAwait",
+      acceptMetric: "asyncAwaitCanonicalExactRate",
+      refuseMetric: "asyncAwaitRefuseDecisionRate",
+      canonicalExact: false,
+      open: true,
+      create: (stats) => asyncAwaitPass({ stats }),
+    },
+    class: {
+      pass: "classReconstruction",
+      transform: "classReconstruction",
+      acceptMetric: "classCanonicalExactRate",
+      refuseMetric: "classRefuseDecisionRate",
+      canonicalExact: true,
+      open: true,
+      create: (stats) => classReconstructionPass({ stats }),
+    },
+    "typescript-helpers": {
+      pass: "typescriptHelpers",
+      transform: "typescriptHelpers",
+      acceptMetric: "typescriptHelpersCanonicalExactRate",
+      refuseMetric: "typescriptHelpersRefuseDecisionRate",
+      canonicalExact: false,
+      open: true,
+      create: (stats, sourceHash) =>
+        typeScriptHelpersPass({ stats, sourceHash }),
+    },
+  });
 
 const CAPABILITY_MODULE_IDS = Object.freeze(Object.keys(CAPABILITY_MODULES));
 
-export async function runBenchmark(options = {}) {
+/** 合并默认阈值与调用方覆盖。 */
+const mergedThresholds: (
+  overrides?: Record<string, number>
+) => Record<string, number> = (overrides) => ({
+  ...DEFAULT_THRESHOLDS,
+  ...overrides,
+});
+
+/** 运行重建基准并返回完整报告。 */
+export async function runBenchmark(options: BenchmarkOptions = {}) {
   const context = options.context;
 
   if (!context) {
@@ -190,7 +348,7 @@ export async function runBenchmark(options = {}) {
   const includeSequenceSplit = options.includeSequenceSplit ?? false;
   const includeIndirectCall = options.includeIndirectCall ?? false;
   const includeIndirectJump = options.includeIndirectJump ?? false;
-  const capabilityIncludes = {
+  const capabilityIncludes: CapabilityIncludes = {
     webpack: options.includeWebpack ?? false,
     browserify: options.includeBrowserify ?? false,
     "es6-syntax": options.includeEs6Syntax ?? false,
@@ -200,10 +358,10 @@ export async function runBenchmark(options = {}) {
   };
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
-  const thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
+  const thresholds = mergedThresholds(options.thresholds);
 
   const corpus = generateCorpus({ count, seed, tier });
-  const cases = [];
+  const cases: BenchmarkCase[] = [];
 
   for (const testCase of corpus.cases) {
     cases.push(
@@ -375,16 +533,16 @@ export async function runBenchmark(options = {}) {
       continue;
     }
 
+    const spec = CAPABILITY_MODULES[moduleId];
+
+    if (!spec) {
+      continue;
+    }
+
     const moduleCases = generateModuleCases(moduleId, { seed });
 
     for (const testCase of moduleCases) {
-      cases.push(
-        await evaluateCapabilityCase(
-          moduleId,
-          testCase,
-          CAPABILITY_MODULES[moduleId]
-        )
-      );
+      cases.push(await evaluateCapabilityCase(moduleId, testCase, spec));
     }
   }
 
@@ -426,7 +584,13 @@ export async function runBenchmark(options = {}) {
   };
 }
 
-async function evaluateExpressionCase(testCase, options) {
+/** `runBenchmark()` 的报告形状。 */
+export type BenchmarkReport = Awaited<ReturnType<typeof runBenchmark>>;
+
+async function evaluateExpressionCase(
+  testCase: ReturnType<typeof generateCorpus>["cases"][number],
+  options: EvaluateOptions
+) {
   const { context, bound, maxRounds } = options;
 
   const obfuscationOracle = await compareOracles(
@@ -471,7 +635,7 @@ async function evaluateExpressionCase(testCase, options) {
     reconstructed.code
   );
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind: "expression",
     tier: testCase.tier,
@@ -495,9 +659,11 @@ async function evaluateExpressionCase(testCase, options) {
     },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
-async function evaluateCffCase(testCase) {
+async function evaluateCffCase(testCase: ProgramLikeCase) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -530,7 +696,7 @@ async function evaluateCffCase(testCase) {
       })
     : null;
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind: "cff",
     variant: testCase.variant ?? "linear",
@@ -542,7 +708,7 @@ async function evaluateCffCase(testCase) {
     canonicalExact: false,
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
     oracle: { obfuscation: oracle, reconstruction: programOracle },
     programCanonicalForm: "closed-runtime-verified",
     programCanonical: canonicalForm.code,
@@ -560,6 +726,8 @@ async function evaluateCffCase(testCase) {
     fidelity: { canonical: null, raw: fidelity },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
 /**
@@ -569,10 +737,8 @@ async function evaluateCffCase(testCase) {
  * `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须
  * `verified`，且最终输出逐字节相同。它与 CFF 的 `restoreProgram` 规范形
  * 是**不同证据类别**，单独阈值计量，不并入 `canonicalExactRate`。
- *
- * @param {{ id: string, original: string, obfuscated: string, provenance: object }} testCase
  */
-async function evaluateNativeSourceCase(testCase) {
+async function evaluateNativeSourceCase(testCase: ProgramLikeCase) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -595,7 +761,7 @@ async function evaluateNativeSourceCase(testCase) {
       })
     : null;
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind: "native-source",
     variant: "native-source-char",
@@ -607,7 +773,7 @@ async function evaluateNativeSourceCase(testCase) {
     canonicalExact: false,
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
     oracle: { obfuscation: oracle, reconstruction: programOracle },
     programCanonicalForm: "closed-runtime-sandbox",
     programCanonical: canonicalForm.code,
@@ -625,6 +791,8 @@ async function evaluateNativeSourceCase(testCase) {
     fidelity: { canonical: null, raw: fidelity },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
 /**
@@ -634,14 +802,12 @@ async function evaluateNativeSourceCase(testCase) {
  * `T.<key>`，obfuscated 读 `U.<key>`（`const U = T`）。两侧都必须
  * `verified` 且最终输出逐字节相同。它是独立于 CFF / native-source 的
  * 程序级类别，单独阈值计量。
- *
- * @param {{ id: string, original: string, obfuscated: string, provenance: object }} testCase
  */
-async function evaluateAliasTableCase(testCase) {
+async function evaluateAliasTableCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(testCase, "alias-table", "alias-chain");
 }
 
-async function evaluateFactoryTableCase(testCase) {
+async function evaluateFactoryTableCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "factory-table",
@@ -649,11 +815,11 @@ async function evaluateFactoryTableCase(testCase) {
   );
 }
 
-async function evaluateNestedTableCase(testCase) {
+async function evaluateNestedTableCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(testCase, "nested-table", "nested-chain");
 }
 
-async function evaluateSliceTableCase(testCase) {
+async function evaluateSliceTableCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "slice-table",
@@ -661,7 +827,7 @@ async function evaluateSliceTableCase(testCase) {
   );
 }
 
-async function evaluateArrayMethodTableCase(testCase) {
+async function evaluateArrayMethodTableCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "array-method-table",
@@ -669,11 +835,11 @@ async function evaluateArrayMethodTableCase(testCase) {
   );
 }
 
-async function evaluateJsonLiteralCase(testCase) {
+async function evaluateJsonLiteralCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(testCase, "json-literal", "json-stringify");
 }
 
-async function evaluateNumericBuiltinCase(testCase) {
+async function evaluateNumericBuiltinCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "numeric-builtin",
@@ -681,7 +847,7 @@ async function evaluateNumericBuiltinCase(testCase) {
   );
 }
 
-async function evaluateObjectGlobalCase(testCase) {
+async function evaluateObjectGlobalCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "object-global",
@@ -689,7 +855,7 @@ async function evaluateObjectGlobalCase(testCase) {
   );
 }
 
-async function evaluateSplitStringCase(testCase) {
+async function evaluateSplitStringCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "split-string",
@@ -697,7 +863,7 @@ async function evaluateSplitStringCase(testCase) {
   );
 }
 
-async function evaluateArrayProjectionCase(testCase) {
+async function evaluateArrayProjectionCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "array-projection",
@@ -705,7 +871,7 @@ async function evaluateArrayProjectionCase(testCase) {
   );
 }
 
-async function evaluateSequenceSplitCase(testCase) {
+async function evaluateSequenceSplitCase(testCase: ProgramLikeCase) {
   return evaluateRestoreProgramCase(
     testCase,
     "sequence-split",
@@ -713,7 +879,11 @@ async function evaluateSequenceSplitCase(testCase) {
   );
 }
 
-async function evaluateRestoreProgramCase(testCase, kind, variant) {
+async function evaluateRestoreProgramCase(
+  testCase: ProgramLikeCase,
+  kind: string,
+  variant: string
+) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -737,7 +907,7 @@ async function evaluateRestoreProgramCase(testCase, kind, variant) {
       })
     : null;
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind,
     variant,
@@ -749,7 +919,7 @@ async function evaluateRestoreProgramCase(testCase, kind, variant) {
     canonicalExact: false,
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
     oracle: { obfuscation: oracle, reconstruction: programOracle },
     programCanonicalForm: "closed-runtime-verified",
     programCanonical: canonicalForm.code,
@@ -767,7 +937,11 @@ async function evaluateRestoreProgramCase(testCase, kind, variant) {
     fidelity: { canonical: null, raw: fidelity },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
+
+type IndirectKind = "indirect-call" | "indirect-jump";
 
 /**
  * Phase 2 间接调用 / 间接跳转 case（P2-G 接入）。
@@ -780,12 +954,11 @@ async function evaluateRestoreProgramCase(testCase, kind, variant) {
  *   这验证“每个拒绝形态都有裁决”，不把未命中的候选静默算作通过。
  *
  * `refuse` 不进入 canonical 分母；`accept` 不进入 refuse 分母。
- *
- * @param {object} testCase `generateIndirectCallCase` / `generateIndirectJumpCase` 结果
- * @param {"indirect-call" | "indirect-jump"} kind
- * @returns {Promise<object>}
  */
-async function evaluateIndirectCase(testCase, kind) {
+async function evaluateIndirectCase(
+  testCase: ReturnType<typeof generateIndirectCallCase>,
+  kind: IndirectKind
+) {
   if (testCase.verdict === "refuse") {
     return evaluateIndirectRefuseCase(testCase, kind);
   }
@@ -798,18 +971,8 @@ async function evaluateIndirectCase(testCase, kind) {
  * `indirectCall` / `indirectJump` accept，且关闭该 transform 的同一输入
  * 必须没有任何 accept。canonical 相等可能是既有 pass 收敛的副作用，不能
  * 单独证明间接 pass 生效。
- *
- * @param {string} code
- * @param {"indirect-call" | "indirect-jump"} kind
- * @returns {{
- *   pass: string,
- *   enabledAccepts: number,
- *   disabledAccepts: number,
- *   applied: boolean,
- *   outputDiffers: boolean,
- * }}
  */
-function indirectPassEvidence(code, kind) {
+function indirectPassEvidence(code: string, kind: IndirectKind) {
   const binding =
     kind === "indirect-call"
       ? { pass: "indirectCall", transform: "indirectCall" }
@@ -819,8 +982,8 @@ function indirectPassEvidence(code, kind) {
     adjudication: "full",
     transforms: { [binding.transform]: false },
   });
-  const countAccepts = (result) =>
-    (result.decisionLog?.entries ?? []).filter(
+  const countAccepts = (result: RebuildOutcome) =>
+    decisionEntries(result).filter(
       (entry) => entry.pass === binding.pass && entry.verdict === "accept"
     ).length;
   const enabledAccepts = countAccepts(enabled);
@@ -835,7 +998,10 @@ function indirectPassEvidence(code, kind) {
   };
 }
 
-async function evaluateIndirectAcceptCase(testCase, kind) {
+async function evaluateIndirectAcceptCase(
+  testCase: ReturnType<typeof generateIndirectCallCase>,
+  kind: IndirectKind
+) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -865,7 +1031,7 @@ async function evaluateIndirectAcceptCase(testCase, kind) {
   // transform 的同一输入作为对照：对照组必须没有任何 accept 裁决。
   const passEvidence = indirectPassEvidence(testCase.obfuscated, kind);
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind,
     variant: testCase.variant,
@@ -878,7 +1044,7 @@ async function evaluateIndirectAcceptCase(testCase, kind) {
     canonicalExact: false,
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle.ok),
+    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
     oracle: { obfuscation: oracle, reconstruction: programOracle },
     programCanonicalForm: "closed-runtime-verified",
     programCanonical: canonicalForm.code,
@@ -887,7 +1053,7 @@ async function evaluateIndirectAcceptCase(testCase, kind) {
     indirectPassEvidence: passEvidence.applied,
     passAcceptDecisions: passEvidence.enabledAccepts,
     passDisabledAcceptDecisions: passEvidence.disabledAccepts,
-    passEvidence,
+    passEvidence: passEvidence.applied,
     programEvidence: {
       canonicalStatus: canonicalForm.audit.status,
       reconstructedStatus: reconstructedForm.audit.status,
@@ -904,9 +1070,14 @@ async function evaluateIndirectAcceptCase(testCase, kind) {
     fidelity: { canonical: null, raw: fidelity },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
-async function evaluateIndirectRefuseCase(testCase, kind) {
+async function evaluateIndirectRefuseCase(
+  testCase: ReturnType<typeof generateIndirectCallCase>,
+  kind: IndirectKind
+) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -919,10 +1090,12 @@ async function evaluateIndirectRefuseCase(testCase, kind) {
     filename: `${testCase.id}.js`,
     sourceType: "script",
     plugins: [
-      binding.create({
-        stats,
-        sourceHash: testCase.provenance.obfuscatedHash,
-      }),
+      asPluginItem(
+        binding.create({
+          stats,
+          sourceHash: testCase.provenance.obfuscatedHash,
+        })
+      ),
     ],
   });
   const baseline = transformSync(testCase.obfuscated, {
@@ -941,7 +1114,7 @@ async function evaluateIndirectRefuseCase(testCase, kind) {
       entry.code === expected.code
   );
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind,
     variant: testCase.variant,
@@ -964,17 +1137,23 @@ async function evaluateIndirectRefuseCase(testCase, kind) {
     programCanonicalExact: false,
     refuseDecisionMatched,
     passDecisions: entries.length,
-    passOutputUnchanged: output.code === baseline.code,
+    passOutputUnchanged: output?.code === baseline?.code,
     expected,
     certificates: 0,
     certificatesVerified: 0,
     fidelity: { canonical: null, raw: null },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
-function countPassDecisions(result, pass, verdict) {
-  return (result.decisionLog?.entries ?? []).filter(
+function countPassDecisions(
+  result: RebuildOutcome,
+  pass: string,
+  verdict: string
+) {
+  return decisionEntries(result).filter(
     (entry) => entry.pass === pass && entry.verdict === verdict
   ).length;
 }
@@ -987,13 +1166,12 @@ function countPassDecisions(result, pass, verdict) {
  * `restoreProgram(original)` 与 `restoreProgram(obfuscated)` 逐字节相同。
  * refuse 在 pass 级单独运行，要求期望的 `check` / `code` reject 且输出与
  * 未运行 pass 的基线逐字节相同（避免前置 pass 改写形态造成假拒绝）。
- *
- * @param {string} moduleId
- * @param {object} testCase
- * @param {object} spec
- * @returns {Promise<object>}
  */
-async function evaluateCapabilityCase(moduleId, testCase, spec) {
+async function evaluateCapabilityCase(
+  moduleId: string,
+  testCase: ReconstructionCase,
+  spec: CapabilitySpec
+) {
   if (testCase.verdict === "refuse") {
     return evaluateCapabilityRefuseCase(moduleId, testCase, spec);
   }
@@ -1001,7 +1179,11 @@ async function evaluateCapabilityCase(moduleId, testCase, spec) {
   return evaluateCapabilityAcceptCase(moduleId, testCase, spec);
 }
 
-async function evaluateCapabilityAcceptCase(moduleId, testCase, spec) {
+async function evaluateCapabilityAcceptCase(
+  moduleId: string,
+  testCase: ReconstructionCase,
+  spec: CapabilitySpec
+) {
   const enabled = rebuildBundle(testCase.obfuscated, { adjudication: "full" });
   const disabled = rebuildBundle(testCase.obfuscated, {
     adjudication: "full",
@@ -1019,8 +1201,12 @@ async function evaluateCapabilityAcceptCase(moduleId, testCase, spec) {
   try {
     transformSync(testCase.obfuscated, {
       filename: `${testCase.id}.js`,
-      sourceType: testCase.config.sourceType ?? "unambiguous",
-      plugins: [spec.create(passStats, testCase.provenance.obfuscatedHash)],
+      sourceType: sourceTypeOf(testCase.config.sourceType),
+      plugins: [
+        asPluginItem(
+          spec.create(passStats, testCase.provenance.obfuscatedHash)
+        ),
+      ],
     });
   } catch {
     passThrew = true;
@@ -1042,8 +1228,8 @@ async function evaluateCapabilityAcceptCase(moduleId, testCase, spec) {
     pipelineAccepts > 0 &&
     disabledAccepts === 0;
 
-  let equivalenceStatus = "skipped";
-  let canonicalEqual = null;
+  let equivalenceStatus: string | null = "skipped";
+  let canonicalEqual: boolean | null = null;
 
   if (bundleOk && passEvidence) {
     const obfuscatedForm = await restoreProgram(testCase.obfuscated, {
@@ -1070,7 +1256,7 @@ async function evaluateCapabilityAcceptCase(moduleId, testCase, spec) {
     verified &&
     (!spec.canonicalExact || canonicalEqual === true);
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind: moduleId,
     variant: testCase.variant,
@@ -1105,20 +1291,28 @@ async function evaluateCapabilityAcceptCase(moduleId, testCase, spec) {
     fidelity: { canonical: null, raw: null },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
-async function evaluateCapabilityRefuseCase(moduleId, testCase, spec) {
+async function evaluateCapabilityRefuseCase(
+  moduleId: string,
+  testCase: ReconstructionCase,
+  spec: CapabilitySpec
+) {
   const stats = createStats();
-  const sourceType = testCase.config.sourceType ?? "unambiguous";
+  const sourceType = sourceTypeOf(testCase.config.sourceType);
   const options = { filename: `${testCase.id}.js`, sourceType };
-  let output = null;
-  let baseline = null;
+  let output: ReturnType<typeof transformSync> = null;
+  let baseline: ReturnType<typeof transformSync> = null;
   let passThrew = false;
 
   try {
     output = transformSync(testCase.obfuscated, {
       ...options,
-      plugins: [spec.create(stats, testCase.provenance.obfuscatedHash)],
+      plugins: [
+        asPluginItem(spec.create(stats, testCase.provenance.obfuscatedHash)),
+      ],
     });
     baseline = transformSync(testCase.obfuscated, { ...options, plugins: [] });
   } catch {
@@ -1151,7 +1345,7 @@ async function evaluateCapabilityRefuseCase(moduleId, testCase, spec) {
     const production = rebuildBundle(testCase.obfuscated, {
       adjudication: "full",
     });
-    const pipelineEntries = production.decisionLog.entries.filter(
+    const pipelineEntries = decisionEntries(production).filter(
       (entry) => entry.pass === spec.pass
     );
 
@@ -1180,9 +1374,16 @@ async function evaluateCapabilityRefuseCase(moduleId, testCase, spec) {
   // 其它类别。此时用 closed-runtime 等价证明“拒绝目标形态后行为仍未改变”，
   // 而不是要求整段代码逐字节不变。模块源码无法执行，只接受原样输出。
   let behaviorEquivalent = passOutputUnchanged;
-  let equivalenceStatus = passOutputUnchanged ? "identical" : null;
+  let equivalenceStatus: string | null = passOutputUnchanged
+    ? "identical"
+    : null;
 
-  if (!passOutputUnchanged && !passThrew && sourceType !== "module") {
+  if (
+    !passOutputUnchanged &&
+    !passThrew &&
+    sourceType !== "module" &&
+    output?.code
+  ) {
     const equivalence = await verifyEquivalence(
       testCase.obfuscated,
       output.code,
@@ -1196,7 +1397,7 @@ async function evaluateCapabilityRefuseCase(moduleId, testCase, spec) {
   const capabilityMetricPassed =
     refuseDecisionMatched && behaviorEquivalent && productionRefuseOk;
 
-  return {
+  const result: BenchmarkCase = {
     id: testCase.id,
     kind: moduleId,
     variant: testCase.variant,
@@ -1234,18 +1435,19 @@ async function evaluateCapabilityRefuseCase(moduleId, testCase, spec) {
     fidelity: { canonical: null, raw: null },
     provenance: testCase.provenance,
   };
+
+  return result;
 }
 
 /**
  * 把 capability case 聚合为模块声明的 metric / threshold。
- *
- * @param {object[]} cases
- * @param {object} thresholds
- * @param {Record<string, boolean>} capabilityIncludes
- * @returns {Record<string, object>}
  */
-function summarizeCapabilities(cases, thresholds, capabilityIncludes) {
-  const metrics = {};
+function summarizeCapabilities(
+  cases: readonly BenchmarkCase[],
+  thresholds: Record<string, number>,
+  capabilityIncludes: Record<string, boolean>
+) {
+  const metrics: Record<string, CapabilityMetric> = {};
 
   for (const moduleId of CAPABILITY_MODULE_IDS) {
     if (!capabilityIncludes[moduleId]) {
@@ -1253,6 +1455,11 @@ function summarizeCapabilities(cases, thresholds, capabilityIncludes) {
     }
 
     const spec = CAPABILITY_MODULES[moduleId];
+
+    if (!spec) {
+      continue;
+    }
+
     const moduleCases = cases.filter(
       (entry) => entry.capability && entry.kind === moduleId
     );
@@ -1288,7 +1495,19 @@ function summarizeCapabilities(cases, thresholds, capabilityIncludes) {
   return metrics;
 }
 
-function summarize(cases, thresholds, capabilityIncludes = {}) {
+/** 读取阈值：显式覆盖优先，否则退回 `DEFAULT_THRESHOLDS`。 */
+function thresholdOf(
+  thresholds: Record<string, number>,
+  key: keyof typeof DEFAULT_THRESHOLDS
+) {
+  return thresholds[key] ?? DEFAULT_THRESHOLDS[key];
+}
+
+function summarize(
+  cases: readonly BenchmarkCase[],
+  thresholds: Record<string, number>,
+  capabilityIncludes: Record<string, boolean> = {}
+) {
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
   const cffCases = cases.filter((entry) => entry.kind === "cff");
   const nativeSourceCases = cases.filter(
@@ -1492,7 +1711,7 @@ function summarize(cases, thresholds, capabilityIncludes = {}) {
     thresholds,
     capabilityIncludes
   );
-  const capabilityFlat = {};
+  const capabilityFlat: Record<string, number> = {};
 
   for (const [metric, entry] of Object.entries(capabilityMetrics)) {
     capabilityFlat[metric.replace(/Rate$/, "")] = entry.passed;
@@ -1648,63 +1867,82 @@ function summarize(cases, thresholds, capabilityIncludes = {}) {
     },
     thresholds,
     status:
-      canonicalRate >= thresholds.canonicalExactRate &&
-      oracleRate >= thresholds.oraclePassRate &&
-      certificateRate >= thresholds.certificatePassRate &&
+      canonicalRate >= thresholdOf(thresholds, "canonicalExactRate") &&
+      oracleRate >= thresholdOf(thresholds, "oraclePassRate") &&
+      certificateRate >= thresholdOf(thresholds, "certificatePassRate") &&
       (cffCases.length === 0 ||
-        programCanonicalRate >= thresholds.programCanonicalExactRate) &&
+        programCanonicalRate >=
+          thresholdOf(thresholds, "programCanonicalExactRate")) &&
       (nativeSourceCases.length === 0 ||
-        nativeSourceRate >= thresholds.nativeSourceCanonicalExactRate) &&
+        nativeSourceRate >=
+          thresholdOf(thresholds, "nativeSourceCanonicalExactRate")) &&
       (aliasTableCases.length === 0 ||
-        aliasTableRate >= thresholds.aliasTableCanonicalExactRate) &&
+        aliasTableRate >=
+          thresholdOf(thresholds, "aliasTableCanonicalExactRate")) &&
       (factoryTableCases.length === 0 ||
-        factoryTableRate >= thresholds.factoryTableCanonicalExactRate) &&
+        factoryTableRate >=
+          thresholdOf(thresholds, "factoryTableCanonicalExactRate")) &&
       (nestedTableCases.length === 0 ||
-        nestedTableRate >= thresholds.nestedTableCanonicalExactRate) &&
+        nestedTableRate >=
+          thresholdOf(thresholds, "nestedTableCanonicalExactRate")) &&
       (sliceTableCases.length === 0 ||
-        sliceTableRate >= thresholds.sliceTableCanonicalExactRate) &&
+        sliceTableRate >=
+          thresholdOf(thresholds, "sliceTableCanonicalExactRate")) &&
       (arrayMethodTableCases.length === 0 ||
         arrayMethodTableRate >=
-          thresholds.arrayMethodTableCanonicalExactRate) &&
+          thresholdOf(thresholds, "arrayMethodTableCanonicalExactRate")) &&
       (jsonLiteralCases.length === 0 ||
-        jsonLiteralRate >= thresholds.jsonLiteralCanonicalExactRate) &&
+        jsonLiteralRate >=
+          thresholdOf(thresholds, "jsonLiteralCanonicalExactRate")) &&
       (numericBuiltinCases.length === 0 ||
-        numericBuiltinRate >= thresholds.numericBuiltinCanonicalExactRate) &&
+        numericBuiltinRate >=
+          thresholdOf(thresholds, "numericBuiltinCanonicalExactRate")) &&
       (objectGlobalCases.length === 0 ||
-        objectGlobalRate >= thresholds.objectGlobalCanonicalExactRate) &&
+        objectGlobalRate >=
+          thresholdOf(thresholds, "objectGlobalCanonicalExactRate")) &&
       (splitStringCases.length === 0 ||
-        splitStringRate >= thresholds.splitStringCanonicalExactRate) &&
+        splitStringRate >=
+          thresholdOf(thresholds, "splitStringCanonicalExactRate")) &&
       (arrayProjectionCases.length === 0 ||
-        arrayProjectionRate >= thresholds.arrayProjectionCanonicalExactRate) &&
+        arrayProjectionRate >=
+          thresholdOf(thresholds, "arrayProjectionCanonicalExactRate")) &&
       (sequenceSplitCases.length === 0 ||
-        sequenceSplitRate >= thresholds.sequenceSplitCanonicalExactRate) &&
+        sequenceSplitRate >=
+          thresholdOf(thresholds, "sequenceSplitCanonicalExactRate")) &&
       (indirectCallAcceptCases.length === 0 ||
-        indirectCallRate >= thresholds.indirectCallCanonicalExactRate) &&
+        indirectCallRate >=
+          thresholdOf(thresholds, "indirectCallCanonicalExactRate")) &&
       (indirectJumpAcceptCases.length === 0 ||
-        indirectJumpRate >= thresholds.indirectJumpCanonicalExactRate) &&
+        indirectJumpRate >=
+          thresholdOf(thresholds, "indirectJumpCanonicalExactRate")) &&
       (indirectCallRefuseCases.length === 0 ||
-        indirectCallRefuseRate >= thresholds.indirectCallRefuseDecisionRate) &&
+        indirectCallRefuseRate >=
+          thresholdOf(thresholds, "indirectCallRefuseDecisionRate")) &&
       (indirectJumpRefuseCases.length === 0 ||
-        indirectJumpRefuseRate >= thresholds.indirectJumpRefuseDecisionRate) &&
+        indirectJumpRefuseRate >=
+          thresholdOf(thresholds, "indirectJumpRefuseDecisionRate")) &&
       capabilityStatusOk
         ? "pass"
         : "open",
   };
 }
 
-function sameNormalized(left, right) {
+/** benchmark 汇总形状。 */
+export type BenchmarkSummary = ReturnType<typeof summarize>;
+
+function sameNormalized(left: string, right: string) {
   return (
     stableStringify(normalizeExpression(parseCoreExpression(left))) ===
     stableStringify(normalizeExpression(parseCoreExpression(right)))
   );
 }
 
-function rate(successes, total) {
+function rate(successes: number, total: number) {
   return total === 0 ? 0 : successes / total;
 }
 
 /** Wilson 95% 置信区间；小样本下比正态近似可靠。 */
-export function wilsonInterval(successes, total, z = 1.96) {
+export function wilsonInterval(successes: number, total: number, z = 1.96) {
   if (total === 0) {
     return { low: 0, high: 1, centre: 0 };
   }
@@ -1723,6 +1961,44 @@ export function wilsonInterval(successes, total, z = 1.96) {
   };
 }
 
-function round(value) {
+function round(value: number) {
   return Math.round(value * 10_000) / 10_000;
+}
+
+/**
+ * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
+ * `{ name, visitor }` 对象；这里把插件适配回公开类型。
+ */
+function asPluginItem(plugin: PluginObject) {
+  // SAFETY: Babel accepts plugin objects at runtime; the published
+  // `PluginItem` union simply omits `PluginObject` in Babel 8.
+  return () => plugin;
+}
+
+/** Babel 的 sourceType 可选值。 */
+type SourceTypeOption = "module" | "commonjs" | "script" | "unambiguous";
+
+/** 把配置中的 sourceType 收窄为 Babel 的可选值。 */
+const sourceTypeOf: (value: string | undefined) => SourceTypeOption = (value) =>
+  value === "module" || value === "commonjs" || value === "script"
+    ? value
+    : "unambiguous";
+
+/** 读取 `rebuildBundle()` 通过 `Object.defineProperty` 附加的内存裁决日志。 */
+function decisionLogOf(result: RebuildOutcome) {
+  const log = Reflect.get(result, "decisionLog");
+
+  return isDecisionLog(log) ? log : null;
+}
+
+function decisionEntries(result: RebuildOutcome) {
+  return decisionLogOf(result)?.entries ?? [];
+}
+
+function isDecisionLog(value: unknown): value is DecisionLog {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray(Reflect.get(value, "entries"))
+  );
 }

@@ -1,4 +1,6 @@
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
+import { variantAt } from "./contract.js";
+import type { CaseVariant } from "./contract.js";
 
 /**
  * Async/await reconstruction 语料模块（P3-G，P3-C 契约）。
@@ -32,7 +34,17 @@ export const ASYNC_AWAIT_BENCHMARK = Object.freeze({
  * 语料变体。`build` 返回 `{ original, obfuscated, details }`；
  * `details` 只包含可序列化的标量，进入 `config`。
  */
-export const ASYNC_AWAIT_VARIANTS = Object.freeze([
+interface BuiltAsyncCase {
+  original: string;
+  obfuscated: string;
+  details: Record<string, never>;
+}
+
+interface AsyncVariant extends CaseVariant {
+  readonly build: () => BuiltAsyncCase;
+}
+
+export const ASYNC_AWAIT_VARIANTS: readonly AsyncVariant[] = Object.freeze([
   {
     name: "accept-native-resolve-then",
     verdict: "accept",
@@ -477,7 +489,7 @@ f();`,
   },
 ]);
 
-function hashOf(value) {
+function hashOf<T>(value: T) {
   return sha256(stableStringify(value));
 }
 
@@ -487,8 +499,14 @@ function hashOf(value) {
  * @param {{ seed?: number, index?: number }} [options]
  * @returns {object}
  */
-export function generateAsyncAwaitCase({ seed = 1, index = 0 } = {}) {
-  const variant = ASYNC_AWAIT_VARIANTS[index % ASYNC_AWAIT_VARIANTS.length];
+export function generateAsyncAwaitCase({
+  seed = 1,
+  index = 0,
+}: {
+  seed?: number;
+  index?: number;
+} = {}) {
+  const variant = variantAt(ASYNC_AWAIT_VARIANTS, index);
   const built = variant.build();
   const original = built.original;
   const obfuscated = built.obfuscated;

@@ -1,11 +1,9 @@
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import traverse from "@babel/traverse";
 
 import { stableStringify } from "../vv/harness/stable.js";
 import { collectObfuscationMarkers } from "../vv/scoreboard.js";
 import { normalizeExpression, parseCoreExpression } from "./expression-core.js";
-
-const traverse = traverseModule.default ?? traverseModule;
 
 /**
  * 重建忠实度指标。
@@ -18,7 +16,11 @@ const traverse = traverseModule.default ?? traverseModule;
  * 另附 `residue`：与 scoreboard 相同的语义标记计数，但这里把它当作
  * “残余混淆”的**辅助**指标，而不是主指标。
  */
-export function measureReconstruction(original, reconstructed, options = {}) {
+export function measureReconstruction(
+  original: string,
+  reconstructed: string,
+  options: { kind?: "expression" | "program" } = {}
+) {
   const kind = options.kind ?? "expression";
   const before = normalizeSource(original, kind);
   const after = normalizeSource(reconstructed, kind);
@@ -64,7 +66,10 @@ export function measureReconstruction(original, reconstructed, options = {}) {
 }
 
 /** 规范化源码 → 可比树。表达式与程序分别使用不同的规范化口径。 */
-export function normalizeSource(code, kind = "expression") {
+export function normalizeSource(
+  code: string,
+  kind: "expression" | "program" = "expression"
+) {
   if (kind === "expression") {
     const ast = parseCoreExpression(code);
 
@@ -80,17 +85,35 @@ export function normalizeSource(code, kind = "expression") {
   return { ast, tree: normalizeProgram(ast.program) };
 }
 
+/** 规范化后的 JSON 形状。 */
+interface NormalizedRecord {
+  [key: string]: NormalizedValue;
+}
+
+/** 规范化树中的原始值。 */
+type PrimitiveValue = string | number | boolean | null | undefined;
+
+/** 规范化树中的任意值。 */
+type NormalizedValue =
+  | PrimitiveValue
+  | bigint
+  | NormalizedRecord
+  | NormalizedValue[];
+
 /** 通用 AST 规范化：剥离位置 / 原始文本 / 注释，只保留结构与规范值。 */
-export function normalizeProgram(node) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- normalizes arbitrary Babel AST value shapes
+const normalizeProgram: (node: unknown) => NormalizedValue = (node) => {
   if (Array.isArray(node)) {
     return node.map((entry) => normalizeProgram(entry));
   }
 
   if (!node || typeof node !== "object") {
-    return node;
+    // SAFETY: Babel AST leaves are JSON primitives; non-object values are
+    // returned verbatim, matching the untyped implementation.
+    return node as NormalizedValue;
   }
 
-  const output = {};
+  const output: NormalizedRecord = {};
 
   for (const [key, value] of Object.entries(node)) {
     if (SKIPPED_KEYS.has(key)) {
@@ -111,7 +134,7 @@ export function normalizeProgram(node) {
   }
 
   return output;
-}
+};
 
 const SKIPPED_KEYS = new Set([
   "loc",
@@ -128,7 +151,11 @@ const SKIPPED_KEYS = new Set([
 ]);
 
 /** 有序树编辑距离：类型 / 键 / 值不同即整棵子树替换。 */
-export function treeDistance(left, right) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- compares arbitrary normalized AST values
+const treeDistance: (left: unknown, right: unknown) => number = (
+  left,
+  right
+) => {
   if (left === right) {
     return 0;
   }
@@ -141,7 +168,16 @@ export function treeDistance(left, right) {
     return Object.is(left, right) ? 0 : 1;
   }
 
-  if (!left || !right || left.type !== right.type) {
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== "object" ||
+    typeof right !== "object"
+  ) {
+    return 1 + treeSize(left) + treeSize(right);
+  }
+
+  if (Reflect.get(left, "type") !== Reflect.get(right, "type")) {
     return 1 + treeSize(left) + treeSize(right);
   }
 
@@ -153,13 +189,14 @@ export function treeDistance(left, right) {
       continue;
     }
 
-    distance += treeDistance(left[key], right[key]);
+    distance += treeDistance(Reflect.get(left, key), Reflect.get(right, key));
   }
 
   return distance;
-}
+};
 
-function arrayDistance(left, right) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- compares arbitrary normalized AST values
+function arrayDistance(left: unknown, right: unknown) {
   const a = Array.isArray(left) ? left : [];
   const b = Array.isArray(right) ? right : [];
   const shared = Math.min(a.length, b.length);
@@ -180,7 +217,8 @@ function arrayDistance(left, right) {
   return distance;
 }
 
-export function treeSize(node) {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- measures arbitrary normalized AST values
+const treeSize: (node: unknown) => number = (node) => {
   if (node == null) {
     return 0;
   }
@@ -190,6 +228,10 @@ export function treeSize(node) {
   }
 
   if (isPrimitive(node)) {
+    return 1;
+  }
+
+  if (typeof node !== "object") {
     return 1;
   }
 
@@ -204,19 +246,17 @@ export function treeSize(node) {
   }
 
   return size;
-}
+};
 
-function isPrimitive(value) {
-  return (
-    value == null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  );
-}
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- classifies arbitrary normalized AST values
+const isPrimitive: (value: unknown) => value is PrimitiveValue = (value) =>
+  value == null ||
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "boolean";
 
 /** 词法序列；数字与字符串使用规范值，避免格式差异。 */
-export function tokenize(code) {
+export function tokenize(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
@@ -224,7 +264,7 @@ export function tokenize(code) {
     tokens: true,
   });
 
-  return ast.tokens.map((token) => {
+  return (ast.tokens ?? []).map((token) => {
     if (token.type.label === "num") {
       return `num:${Number(token.value)}`;
     }
@@ -242,29 +282,32 @@ export function tokenize(code) {
 }
 
 /** Levenshtein 距离（插入 / 删除 / 替换代价均为 1）。 */
-export function levenshtein(left, right) {
-  const a = Array.isArray(left) ? left : [...left];
-  const b = Array.isArray(right) ? right : [...right];
+export function levenshtein(
+  left: string | readonly string[],
+  right: string | readonly string[]
+) {
+  const a: readonly string[] = Array.isArray(left) ? left : [...left];
+  const b: readonly string[] = Array.isArray(right) ? right : [...right];
   const previous = Array.from({ length: b.length + 1 }, (_, index) => index);
 
   for (let i = 1; i <= a.length; i++) {
-    let diagonal = previous[0];
+    let diagonal = previous[0] ?? 0;
     previous[0] = i;
 
     for (let j = 1; j <= b.length; j++) {
-      const saved = previous[j];
+      const saved = previous[j] ?? 0;
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
 
       previous[j] = Math.min(
-        previous[j] + 1,
-        previous[j - 1] + 1,
+        (previous[j] ?? 0) + 1,
+        (previous[j - 1] ?? 0) + 1,
         diagonal + cost
       );
       diagonal = saved;
     }
   }
 
-  return previous[b.length];
+  return previous[b.length] ?? 0;
 }
 
 const CONTROL_FLOW_TYPES = Object.freeze([
@@ -286,20 +329,20 @@ const CONTROL_FLOW_TYPES = Object.freeze([
 ]);
 
 /** 控制流节点计数（粗粒度 CFG 代理，用于衡量 CFF 还原程度）。 */
-export function countControlFlow(code) {
+export function countControlFlow(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
     attachComment: false,
   });
-  const counts = Object.fromEntries(
+  const counts: Record<string, number> = Object.fromEntries(
     CONTROL_FLOW_TYPES.map((type) => [type, 0])
   );
 
   traverse(ast, {
     enter(path) {
       if (Object.hasOwn(counts, path.node.type)) {
-        counts[path.node.type] += 1;
+        counts[path.node.type] = (counts[path.node.type] ?? 0) + 1;
       }
     },
   });
@@ -307,7 +350,11 @@ export function countControlFlow(code) {
   return counts;
 }
 
-export function flowDistance(left, right) {
+/** 控制流计数之间的距离（归一化到 0..1）。 */
+export function flowDistance(
+  left: Record<string, number>,
+  right: Record<string, number>
+) {
   let distance = 0;
   let total = 0;
 
@@ -321,7 +368,7 @@ export function flowDistance(left, right) {
   return total === 0 ? 0 : distance / total;
 }
 
-function markerResidue(code) {
+function markerResidue(code: string) {
   try {
     return collectObfuscationMarkers(code).residue;
   } catch {
@@ -329,6 +376,6 @@ function markerResidue(code) {
   }
 }
 
-function ratio(distance, size) {
+function ratio(distance: number, size: number) {
   return size === 0 ? 1 : Math.max(0, 1 - distance / size);
 }
