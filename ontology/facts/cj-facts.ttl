@@ -1754,7 +1754,7 @@ cj:testStage a cj:VerificationStage ;
     rdfs:label "Testing"@en ;
     rdfs:comment "执行 Vitest，要求全绿且测试数达标。"@zh ;
     cj:sourceFile "packages/verification/src/vv/stages/test.ts" ;
-    cj:evidence "packages/verification/src/source-layout.test.ts checks package JavaScript and test-file placement" ;
+    cj:evidence "packages/verification/src/source-layout.test.ts checks package JavaScript, test-file placement, one-way package dependencies, Babel visitor location and the public barrel" ;
     cj:evidence "packages/verification/src/agent-text-audit.test.ts checks audit contamination detection without writing Python bytecode into the working tree" ;
     cj:stageOrder 2 ;
     cj:artifactName "02-test.json" ;
@@ -2391,7 +2391,7 @@ cj:readmeDoc a cj:Document ;
 
 cj:cliDoc a cj:Document ;
     rdfs:label "docs/cli.md"@en ;
-    rdfs:comment "CLI 模式推断、按用途分组的选项说明与模式 × 选项兼容矩阵。"@zh ;
+    rdfs:comment "CLI 模式表、选项组合规则、模式 × 选项兼容、典型用法、--dynamic 观察文件、退出码与帮助文本；选项定义与模式 × 选项兼容以 packages/cj/src/cli/options.ts 的 OPTION_SPECS 为准，模式推断由同文件的 resolveMode() 决定。"@zh ;
     cj:sourceFile "docs/cli.md" .
 
 cj:agentsDoc a cj:Document ;
@@ -2431,7 +2431,7 @@ cj:hybridAnalysisOptimizationSpecDoc a cj:Document ;
 
 cj:cpgDoc a cj:Document ;
     rdfs:label "docs/cpg.md"@en ;
-    rdfs:comment "CPG 节点 / 边 schema、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系。"@zh ;
+    rdfs:comment "CPG 构建入口、稳定 id、CDG / DUG 语义、切片与 Joern 对应关系；节点 / 边 schema 以 packages/analysis/src/cpg-graph.ts、cpg.ts 与 dug.ts 为准。"@zh ;
     cj:sourceFile "docs/cpg.md" .
 
 cj:insightDoc a cj:Document ;
