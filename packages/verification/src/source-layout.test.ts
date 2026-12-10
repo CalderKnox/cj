@@ -12,12 +12,13 @@ describe("workspace source layout", () => {
     .map((file) => rel(root, file).split(path.sep).join("/"))
     .filter((file) => /^packages\/[^/]+\/src\//.test(file));
 
-  it("keeps JavaScript source out of package sources except the standalone probe", () => {
+  it("keeps runnable JavaScript tooling out of TypeScript package sources", () => {
+    // agent-text/ holds standalone Node probes that tsc does not check.
     expect(
       sources.filter(
         (file) =>
           /\.(?:js|mjs|cjs|jsx)$/.test(file) &&
-          file !== "packages/verification/src/agent-text/probes.mjs"
+          !file.startsWith("packages/verification/src/agent-text/")
       )
     ).toEqual([]);
   });
