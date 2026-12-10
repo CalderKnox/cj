@@ -1,0 +1,723 @@
+import type { NodePath } from "@babel/traverse";
+import * as t from "@babel/types";
+
+import type { CallNode } from "./call-shape.js";
+import { isClassNode, isFunctionNode } from "./op-ast.js";
+import { accessPathOf } from "./references.js";
+import { calleeIdentity, taintPolicyOf } from "./taint-spec.js";
+import {
+  cloneInfo,
+  cloneState,
+  emptyInfo,
+  joinInfo,
+  joinState,
+  lookupPath,
+  lookupRead,
+  markPropagated,
+  makeSource,
+  overrideKey,
+  stateEqual,
+  writePath,
+} from "./taint-state.js";
+import type {
+  TaintAnalysisContext,
+  TaintCFGNode,
+  TaintEvaluationContext,
+  TaintFunctionCFG,
+  TaintInfo,
+  TaintReferenceIndex,
+  TaintSharedContext,
+} from "./taint-types.js";
+
+/**
+ * 表达式求值、CFG 迁移与单调不动点求解。
+ *
+ * MECE 定位：本模块只把“一个 CFG 节点如何改变污点状态”以及“前向传播到
+ * 收敛”实现出来；sink 报告、过程间摘要与配置匹配分别在其他 `taint-*` 模块。
+ *
+ */
+
+type EvalExpr = (
+  path: NodePath<t.Node | null> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) => TaintInfo;
+
+function isExpressionType(type: unknown): type is string {
+  return typeof type === "string" && type.endsWith("Expression");
+}
+
+/**
+ * 求值一个表达式的污点，并执行其中内嵌赋值的状态副作用。
+ *
+ */
+export const evalExpr: EvalExpr = (path, state, ctx) => {
+  if (!path?.node) {
+    return emptyInfo();
+  }
+
+  const { node } = path;
+
+  if (isFunctionNode(node) || isClassNode(node)) {
+    return emptyInfo();
+  }
+
+  switch (node.type) {
+    case "Identifier": {
+      return lookupRead(accessPathOf(path, ctx.table), node.name, state, ctx);
+    }
+
+    case "ThisExpression": {
+      return lookupPath("this", state);
+    }
+
+    case "MemberExpression":
+    case "OptionalMemberExpression": {
+      const accessPath = accessPathOf(path, ctx.table);
+
+      if (accessPath) {
+        return lookupRead(accessPath, staticName(node), state, ctx);
+      }
+
+      const objectInfo = evalExpr(path.get("object"), state, ctx);
+
+      return joinInfo(objectInfo, { ...emptyInfo(), unknown: true });
+    }
+
+    case "CallExpression":
+    case "NewExpression":
+    case "OptionalCallExpression": {
+      // SAFETY: the switch discriminant establishes one of the three call-node shapes.
+      return evalCall(path as EvalCallPath, state, ctx);
+    }
+
+    case "AssignmentExpression": {
+      // SAFETY: the switch discriminant establishes an assignment expression.
+      return evalAssignment(
+        path as NodePath<t.AssignmentExpression>,
+        state,
+        ctx
+      );
+    }
+
+    case "UpdateExpression": {
+      // SAFETY: the switch discriminant establishes an update expression.
+      return evalUpdate(path as NodePath<t.UpdateExpression>, state, ctx);
+    }
+
+    case "LogicalExpression":
+    case "BinaryExpression": {
+      return joinInfo(
+        evalExpr(path.get("left"), state, ctx),
+        evalExpr(path.get("right"), state, ctx)
+      );
+    }
+
+    case "ConditionalExpression": {
+      // SAFETY: the switch discriminant establishes a conditional expression.
+      const conditionalPath = path as NodePath<t.ConditionalExpression>;
+
+      return joinInfo(
+        joinInfo(
+          evalExpr(conditionalPath.get("test"), state, ctx),
+          evalExpr(conditionalPath.get("consequent"), state, ctx)
+        ),
+        evalExpr(conditionalPath.get("alternate"), state, ctx)
+      );
+    }
+
+    case "SequenceExpression": {
+      return unionPaths(pathArray(path.get("expressions")), state, ctx);
+    }
+
+    case "UnaryExpression":
+    case "AwaitExpression":
+    case "YieldExpression":
+    case "SpreadElement": {
+      return evalExpr(node.argument ? path.get("argument") : null, state, ctx);
+    }
+
+    case "TemplateLiteral": {
+      return unionPaths(pathArray(path.get("expressions")), state, ctx);
+    }
+
+    case "TaggedTemplateExpression": {
+      const quasi = path.get("quasi");
+
+      return unionPaths(
+        quasi?.node?.expressions ? pathArray(quasi.get("expressions")) : [],
+        state,
+        ctx
+      );
+    }
+
+    case "ArrayExpression": {
+      return unionPaths(pathArray(path.get("elements")), state, ctx);
+    }
+
+    case "ObjectExpression": {
+      // SAFETY: the switch discriminant establishes an object expression.
+      return evalObject(path as NodePath<t.ObjectExpression>, state, ctx);
+    }
+
+    case "AssignmentPattern": {
+      return evalExpr(path.get("right"), state, ctx);
+    }
+
+    default: {
+      return emptyInfo();
+    }
+  }
+};
+
+type EvalCallPath = NodePath<CallNode>;
+
+interface BabelPathLike {
+  readonly node: t.Node | null;
+}
+
+type PathArrayInput =
+  | BabelPathLike
+  | readonly BabelPathLike[]
+  | null
+  | undefined;
+
+function pathArray(value: PathArrayInput) {
+  if (!value) {
+    return [];
+  }
+
+  // SAFETY: every pathArray() call site passes a Babel child-path or child-path list.
+  return Array.isArray(value)
+    ? ([...value] as NodePath<t.Node | null>[])
+    : [value as NodePath<t.Node | null>];
+}
+
+function staticName(
+  node: Pick<t.MemberExpression, "computed" | "property"> | null | undefined
+) {
+  const property = node?.property;
+
+  if (!property) {
+    return null;
+  }
+
+  if (!node.computed) {
+    return t.isIdentifier(property) ? property.name : null;
+  }
+
+  if (property.type === "StringLiteral" || property.type === "NumericLiteral") {
+    return String(property.value);
+  }
+
+  return null;
+}
+
+function unionPaths(
+  paths: readonly NodePath<t.Node | null>[],
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  let info = emptyInfo();
+
+  for (const path of paths) {
+    if (!path?.node) {
+      continue;
+    }
+
+    // SAFETY: an argument path with a node resolves to an evaluable AST node.
+    const target = (
+      path.node.type === "SpreadElement" ? path.get("argument") : path
+    ) as NodePath<t.Node>;
+
+    info = joinInfo(info, evalExpr(target, state, ctx));
+  }
+
+  return info;
+}
+
+function evalObject(
+  path: NodePath<t.ObjectExpression>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  let info = emptyInfo();
+
+  for (const property of path.get("properties")) {
+    if (!property?.node) {
+      continue;
+    }
+
+    if (t.isSpreadElement(property.node)) {
+      info = joinInfo(info, evalExpr(property.get("argument"), state, ctx));
+    } else if (t.isObjectProperty(property.node)) {
+      info = joinInfo(info, evalExpr(property.get("value"), state, ctx));
+    }
+  }
+
+  return info;
+}
+
+function evalCall(
+  path: EvalCallPath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const callee = calleeIdentity(path, ctx.table);
+  const argumentPaths = path.get("arguments");
+
+  const argumentInfos = argumentPaths.map((argument) => {
+    // SAFETY: an argument path with a node resolves to an evaluable AST node.
+    const target = (
+      argument.node.type === "SpreadElement"
+        ? argument.get("argument")
+        : argument
+    ) as NodePath<t.Node>;
+
+    return evalExpr(target, state, ctx);
+  });
+
+  const policy = taintPolicyOf(callee, ctx.spec);
+
+  if (policy.sanitized) {
+    const sanitized: TaintInfo = {
+      sources: new Set(),
+      provenance: [],
+      unknown: false,
+      sanitized: true,
+    };
+
+    return sanitized;
+  }
+
+  let result = policy.source
+    ? makeSource(policy.source, policy.sourceLabel, path.node.loc, ctx)
+    : emptyInfo();
+
+  const argumentTaint = argumentInfos.reduce<TaintInfo>(
+    (accumulated, info) =>
+      joinInfo(
+        accumulated,
+        markPropagated(
+          info,
+          ctx.currentNodeId,
+          callee.accessPath ?? callee.name ?? "<call>"
+        )
+      ),
+    emptyInfo()
+  );
+
+  result = joinInfo(result, argumentTaint);
+
+  // 方法调用可能把 receiver 上的污点带到返回值：`cookie.trim()`、`arr.join()`。
+  const receiver = evalReceiver(path.get("callee"), state, ctx);
+
+  if (receiver.sources.size > 0 || receiver.unknown) {
+    result = joinInfo(
+      result,
+      markPropagated(receiver, ctx.currentNodeId, "<receiver>")
+    );
+  }
+
+  const override = ctx.callOverrides?.get(
+    overrideKey(ctx.cfg, ctx.currentNodeId)
+  );
+
+  if (override) {
+    result = joinInfo(
+      result,
+      markPropagated(override, ctx.currentNodeId, "<return>")
+    );
+  }
+
+  if (!policy.source && (result.sources.size > 0 || result.unknown)) {
+    result = { ...result, unknown: true, sanitized: false };
+  }
+
+  return result;
+}
+
+function evalReceiver(
+  calleePath: NodePath<t.Node> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const node = calleePath?.node;
+
+  if (!node) {
+    return emptyInfo();
+  }
+
+  if (
+    node.type === "MemberExpression" ||
+    node.type === "OptionalMemberExpression"
+  ) {
+    return evalExpr(calleePath.get("object"), state, ctx);
+  }
+
+  return emptyInfo();
+}
+
+function evalAssignment(
+  path: NodePath<t.AssignmentExpression>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const { node } = path;
+  const leftPath = path.get("left");
+  const rightInfo = evalExpr(path.get("right"), state, ctx);
+  let info = rightInfo;
+
+  if (node.operator !== "=") {
+    const accessPath = accessPathOf(leftPath, ctx.table);
+    info = joinInfo(lookupPath(accessPath, state), rightInfo);
+  }
+
+  writeTarget(leftPath, cloneInfo(info), state, ctx);
+
+  return info;
+}
+
+function evalUpdate(
+  path: NodePath<t.UpdateExpression>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const argumentPath = path.get("argument");
+  const accessPath = accessPathOf(argumentPath, ctx.table);
+
+  const name = t.isIdentifier(argumentPath.node)
+    ? argumentPath.node.name
+    : null;
+  const info = lookupRead(accessPath, name, state, ctx);
+
+  writePath(state, accessPath, info);
+
+  return info;
+}
+
+function writeTarget(
+  path: NodePath<t.Node | null> | null | undefined,
+  info: TaintInfo,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const node = path?.node;
+
+  if (!node) {
+    return;
+  }
+
+  switch (node.type) {
+    case "Identifier":
+    case "MemberExpression":
+    case "OptionalMemberExpression": {
+      writePath(state, accessPathOf(path, ctx.table), info);
+
+      return;
+    }
+
+    case "AssignmentPattern": {
+      // SAFETY: the switch discriminant establishes an assignment pattern.
+      const patternPath = path as NodePath<t.AssignmentPattern>;
+      writeTarget(patternPath.get("left"), info, state, ctx);
+
+      return;
+    }
+
+    case "RestElement": {
+      // SAFETY: the switch discriminant establishes a rest element.
+      const restPath = path as NodePath<t.RestElement>;
+      writeTarget(restPath.get("argument"), info, state, ctx);
+
+      return;
+    }
+
+    case "ArrayPattern": {
+      // SAFETY: the switch discriminant establishes an array pattern.
+      const arrayPath = path as NodePath<t.ArrayPattern>;
+
+      for (const element of pathArray(arrayPath.get("elements"))) {
+        if (element?.node) {
+          writeTarget(element, info, state, ctx);
+        }
+      }
+
+      return;
+    }
+
+    case "ObjectPattern": {
+      // SAFETY: the switch discriminant establishes an object pattern.
+      const objectPath = path as NodePath<t.ObjectPattern>;
+
+      for (const property of pathArray(objectPath.get("properties"))) {
+        if (!property?.node) {
+          continue;
+        }
+        if (property.node.type === "RestElement") {
+          writeTarget(property.get("argument"), info, state, ctx);
+        } else {
+          writeTarget(property.get("value"), info, state, ctx);
+        }
+      }
+
+      return;
+    }
+
+    case "VariableDeclaration": {
+      // SAFETY: the switch discriminant establishes a variable declaration.
+      const declarationPath = path as NodePath<t.VariableDeclaration>;
+
+      for (const declarator of pathArray(declarationPath.get("declarations"))) {
+        if (declarator?.node) {
+          writeTarget(declarator.get("id"), info, state, ctx);
+        }
+      }
+
+      return;
+    }
+
+    default: {
+      return;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* CFG 迁移与不动点                                                    */
+/* ------------------------------------------------------------------ */
+
+function transferNode(
+  node: TaintCFGNode,
+  state: Map<string, TaintInfo>,
+  ctx: TaintAnalysisContext
+) {
+  const { path } = node;
+
+  if (!path?.node) {
+    return state;
+  }
+
+  ctx.currentNodeId = node.id;
+  ctx.currentLoc = node.loc;
+  const ast = node.node;
+
+  switch (node.kind) {
+    case "declaration": {
+      evalDeclaration(path, state, ctx);
+
+      return state;
+    }
+
+    case "iteration": {
+      evalIteration(path, state, ctx);
+
+      return state;
+    }
+
+    case "update":
+    case "test": {
+      evalExpr(path, state, ctx);
+
+      return state;
+    }
+
+    case "catch": {
+      const param = path.get("param");
+
+      if (param?.node) {
+        writeTarget(
+          param,
+          {
+            sources: new Set(),
+            provenance: [],
+            unknown: true,
+            sanitized: false,
+          },
+          state,
+          ctx
+        );
+      }
+
+      return state;
+    }
+
+    case "return":
+    case "throw": {
+      const argument = path.get("argument");
+
+      if (argument?.node) {
+        evalExpr(argument, state, ctx);
+      }
+
+      return state;
+    }
+
+    case "statement": {
+      if (isFunctionNode(ast) || isClassNode(ast)) {
+        return state;
+      }
+
+      if (ast?.type === "ExpressionStatement") {
+        evalExpr(path.get("expression"), state, ctx);
+      } else if (isExpressionType(ast?.type)) {
+        evalExpr(path, state, ctx);
+      }
+
+      return state;
+    }
+
+    default: {
+      return state;
+    }
+  }
+}
+
+function evalDeclaration(
+  path: NodePath<t.Node>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintAnalysisContext
+) {
+  if (path.node.type !== "VariableDeclaration") {
+    return;
+  }
+
+  // SAFETY: evalDeclaration() is only called after checking VariableDeclaration.
+  const declarationPath = path as NodePath<t.VariableDeclaration>;
+
+  for (const declarator of declarationPath.get("declarations")) {
+    if (!declarator?.node?.init) {
+      continue;
+    }
+
+    const info = evalExpr(declarator.get("init"), state, ctx);
+    writeTarget(declarator.get("id"), info, state, ctx);
+  }
+}
+
+function evalIteration(
+  path: NodePath<t.Node>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintAnalysisContext
+) {
+  const right = path.get("right");
+  const info = right?.node ? evalExpr(right, state, ctx) : emptyInfo();
+  const left = path.get("left");
+
+  if (left?.node) {
+    writeTarget(left, info, state, ctx);
+  }
+}
+
+/**
+ * 求解单张 CFG 的污点不动点，并返回最终 in/out 状态。
+ *
+ */
+export function runAnalysis(
+  cfg: TaintFunctionCFG,
+  refs: TaintReferenceIndex,
+  shared: TaintSharedContext,
+  entryState: Map<string, TaintInfo>,
+  limits: { readonly maxIterations?: number }
+) {
+  const ctx = {
+    ...shared,
+    table: refs.table,
+    refs,
+    cfg,
+    currentNodeId: -1,
+    currentLoc: null,
+  };
+
+  const solved = solveCfg(cfg, ctx, entryState, limits.maxIterations);
+
+  return {
+    cfg,
+    refs,
+    ctx,
+    inStates: solved.inStates,
+    outStates: solved.outStates,
+    iterations: solved.iterations,
+    converged: solved.converged,
+  };
+}
+
+function solveCfg(
+  cfg: TaintFunctionCFG,
+  ctx: TaintAnalysisContext,
+  entryState: Map<string, TaintInfo>,
+  maxIterations: number | undefined
+) {
+  const empty = new Map<string, TaintInfo>();
+  const nodeIds = cfg.nodes.map((node) => node.id);
+  const inStates = new Map<number, Map<string, TaintInfo>>();
+  const outStates = new Map<number, Map<string, TaintInfo>>();
+
+  for (const id of nodeIds) {
+    const initial = id === cfg.entry ? entryState : empty;
+    inStates.set(id, initial);
+    outStates.set(id, initial);
+  }
+
+  const worklist = [...nodeIds].sort((left, right) => left - right);
+  const queued = new Set<number>(worklist);
+  const limit = maxIterations ?? nodeIds.length * 20 + 100;
+  // 读指针代替 `shift()`，避免大 CFG 上的 O(n²) 队列搬移。
+  let head = 0;
+  let iterations = 0;
+  let converged = false;
+
+  while (head < worklist.length && iterations < limit) {
+    const id = worklist[head];
+
+    if (id === undefined) {
+      break;
+    }
+
+    head += 1;
+    queued.delete(id);
+    iterations += 1;
+
+    const predecessors = cfg.predecessors.get(id) ?? [];
+    let incoming;
+
+    if (id === cfg.entry || predecessors.length === 0) {
+      incoming = id === cfg.entry ? entryState : empty;
+    } else {
+      incoming = empty;
+
+      for (const edge of predecessors) {
+        incoming = joinState(incoming, outStates.get(edge.from) ?? empty);
+      }
+    }
+
+    if (!stateEqual(inStates.get(id), incoming)) {
+      inStates.set(id, incoming);
+    }
+
+    const node = cfg.nodeById.get(id);
+
+    const next = node
+      ? transferNode(node, cloneState(incoming), ctx)
+      : incoming;
+
+    if (!stateEqual(outStates.get(id), next)) {
+      outStates.set(id, next);
+
+      for (const edge of cfg.successors.get(id) ?? []) {
+        if (queued.has(edge.to)) {
+          continue;
+        }
+
+        queued.add(edge.to);
+        worklist.push(edge.to);
+      }
+    }
+  }
+
+  if (head >= worklist.length) {
+    converged = true;
+  }
+
+  return { inStates, outStates, iterations, converged };
+}
