@@ -298,7 +298,10 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/engine/src/runtime/vm.ts", "packages/verification/src/**"],
+      files: [
+        "packages/engine/src/runtime/vm.ts",
+        "packages/verification/src/**",
+      ],
       rules: { "sonarjs/code-eval": "off" },
     },
     {
@@ -337,7 +340,10 @@ export default defineConfig({
       rules: { "sonarjs/no-invariant-returns": "off" },
     },
     {
-      files: ["packages/verification/src/vv/harness/environment.ts", "packages/verification/src/vv.test.ts"],
+      files: [
+        "packages/verification/src/vv/harness/environment.ts",
+        "packages/verification/src/vv.test.ts",
+      ],
       rules: { "sonarjs/no-os-command-from-path": "off" },
     },
     {
