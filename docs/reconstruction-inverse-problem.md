@@ -46,12 +46,7 @@
 `packages/verification/src/reconstruction/generator.ts` 生成确定性语料：
 
 - 原始表达式由 seed 驱动，环境 `{a,b,c}` 固定；
-- 内置语义保持变换：
-  - `add-zero` / `mul-one` / `sub-zero`
-  - `double-negative` / `sub-negative`
-  - `opaque-conditional` / `dead-comparison`
-  - `constant-encode`（`n` → `(n+k)-k`）
-  - `associate-add`（右结合化；重建器规范化为左结合）
+- 内置语义保持变换（清单见同文件的 `PROVEN_RULES` 与各 `case` 分支）；`associate-add` 右结合化，重建器规范化为左结合；
 - `generateCffCase()` 生成 `while(true) switch(state)` 控制流平坦化样本，
   规范形由默认 `restoreProgram`（封闭运行时等价）给出；
 - `generateNativeSourceCase()` / `generateAliasTableCase()` / `generateFactoryTableCase()` 生成程序级样本，前者的规范形由 `cleanBundle({ sandbox: true })` 给出，后两者由默认 `restoreProgram` 给出；
@@ -63,15 +58,7 @@
 
 ## 4. 指标
 
-`packages/verification/src/reconstruction/fidelity.ts`：
-
-| 指标                                  | 含义                                 |
-| ------------------------------------- | ------------------------------------ |
-| `exact`                               | 规范化 AST 完全相等                  |
-| `ast.distance` / `ast.recovery`       | 有序树编辑距离及其归一化恢复率       |
-| `tokens.distance` / `tokens.recovery` | 词法序列 Levenshtein                 |
-| `controlFlow.distance`                | 控制流节点计数距离（CFF 粗粒度代理） |
-| `residue`                             | scoreboard 的语义标记计数，仅作辅助  |
+指标清单与定义以 `packages/verification/src/reconstruction/fidelity.ts` 为准。
 
 基准的主指标：
 
@@ -86,74 +73,15 @@
   程序级规范形恢复率。规范形由 `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须 `verified`，且 `([].fill + [])[i]` 折叠后的输出逐字节相同。
   只使用 V8 / QuickJS 一致的原生源码前缀 `"function"` 中的字符，因此它可以
   进入 V8 / QuickJS 差分 oracle；它没有 Z3 证书，单独阈值计量，不并入 `canonicalExactRate` 或 `programCanonicalExactRate`。
-- `aliasTableCanonicalExactRate`：常量别名查表程序（`const U = T; U.key`）
-  的程序级规范形恢复率。规范形由默认 `restoreProgram`（strict rebuild + 闭环境等价，`replays >= 2`）给出；original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同。它是默认路径的能力，单独阈值计量，不并入 `canonicalExactRate` 或 `programCanonicalExactRate`。
-- `factoryTableCanonicalExactRate`：工厂返回字面量表程序
-  （`function make(){ return {a:"x"}; } const T = make(); T.a`）的程序级
-  规范形恢复率。规范形同样由默认 `restoreProgram` 给出；工厂必须无参、
-  纯、只返回字面量，别名链 / 全局写 / mutation 守卫复用只读表契约。
-  单独阈值计量，不并入表达式或其它程序级指标。
-- `nestedTableCanonicalExactRate`：嵌套字面量表链程序
-  （`const T={a:{b:"x"}}; T.a.b`）的程序级规范形恢复率。只折叠终点为
-  原始值的静态链：中间对象从未暴露，因此对象身份不可观测；任一引用暴露
-  中间对象 / 动态键 / 写入 / getter / `__proto__` / 越界都整体保守失效。
-  规范形由默认 `restoreProgram` 给出，单独阈值计量。
-- `sliceTableCanonicalExactRate`：字面量数组 `slice` 投影程序
-  （`T.slice(a,b)[i]`）的程序级规范形恢复率。只折叠原始常量的数组元素、
-  常量数字实参、终点为原始值的投影；`Array.prototype.slice` 被改写或
-  结果数组整体暴露时不折。规范形由默认 `restoreProgram` 给出，单独计量。
-- `arrayMethodTableCanonicalExactRate`：字面量数组只读原语方法程序
-  （`T.join(..)` / `T.at(..)` / `T.indexOf(..)` / `T.lastIndexOf(..)` / `T.includes(..)`）的程序级规范形恢复率。原始常量元素、常量实参、原型
-  方法未被改写；结果直接是原始值。规范形由默认 `restoreProgram` 给出。
-- `jsonLiteralCanonicalExactRate`：JSON 字面量程序（`JSON.stringify(<纯字面量 数据>)`、`JSON.stringify(JSON.parse(<常量字符串>) 及其静态成员链)` 与 `JSON.parse(<常量字符串>)`）的程序级规范形恢复率。全局 `JSON` 未遮蔽 / 改写、实参为常量；stringify 的 parse 静态链终点允许对象 / 数组（值只被 stringify 消费、不暴露身份）；parse 的对象 / 数组结果只在端点原始值读取时
-  折叠。规范形由默认 `restoreProgram` 给出，单独阈值计量。
-- `numericBuiltinCanonicalExactRate`：纯数值内建调用程序（确定性 `Math` 方法、`parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`）的
-  程序级规范形恢复率。函数未遮蔽 / 改写、常量原始实参、结果为可表示值；
-  规范形由默认 `restoreProgram` 给出，单独阈值计量。
-- `objectGlobalCanonicalExactRate`：`Object.keys/values/entries(<纯字面量 对象>)` 终点原始值投影的程序级规范形恢复率。结果数组必须继续被静态
-  索引 / 读 `length` 且终点是原始值；规范形由默认 `restoreProgram` 给出。
-- `splitStringCanonicalExactRate`：字符串字面量 `split` 终点原始值投影的
-  程序级规范形恢复率。分隔符 / limit 为常量、`String.prototype.split` 未
-  改写；结果数组继续索引 / 读 `length` 且终点是原始值；规范形由默认 `restoreProgram` 给出，单独阈值计量。
-- `arrayProjectionCanonicalExactRate`：内联数组字面量 `flat` / `concat` 终点原始值投影的程序级规范形恢复率。depth / 实参为常量、原型方法未
-  改写；结果数组继续索引 / 读 `length` 且终点是原始值；规范形由默认 `restoreProgram` 给出，单独阈值计量。
+- 其余程序级语料族（别名查表、工厂表、嵌套表、slice 投影、数组只读方法、JSON 字面量、数值内建、对象端点投影、split 投影、数组投影、逗号表达式拆分）：规范形由默认 `restoreProgram` 给出，original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同；每族单独阈值计量，不并入表达式主指标。上列各族的折叠条件与声明边界见 §8。Phase 2 间接调用 / 跳转与 Phase 3 能力语料模块另按 accept / refuse 计量：accept 另需 pass 裁决证据，两侧输出逐字节相同只对间接调用 / 跳转与 `canonicalExact` 的能力模块成立，refuse 要求命中语料期望的 `check` / `code` 拒绝（见 `packages/verification/src/reconstruction/benchmark.ts` 的 `evaluateIndirectCase()` / `evaluateCapabilityCase()`）。
 
 ### 4.1 尚未完成的测量
 
 - **人工标注的残留 gold set**：当前 `residue` 是语义标记计数，尚未计算 precision / recall；在接入人工标注前，不得把残留数当作主指标。
 - **test262**：`EXTERNAL_CORPORA`（`packages/verification/src/reconstruction/oracle.ts`）把它声明为可选外部语料，v8 与 quickjs-wasi 两个 oracle 始终必需；
   离线默认路径不伪造 conformance 结果。
-- **控制流程序的重建**：CFF 现有线性状态链与单出口自然循环两种独立真值
-  样本，用 `programCanonicalExactRate` 计量；它是封闭运行时验证的规范形，
-  不是 statement-level 的 Z3 证明，因此 CFF 的 `canonicalExact` 仍不参与
-  表达式主指标。无出口环、多入口环与循环体内再分支仍拒绝还原。
-- **原生函数源码字符程序**：`native-source` 语料只覆盖 `([].fill + [])[i]` 在封闭沙箱中的折叠；它依赖 `Function.prototype.toString` 的实现定义输出，
-  因此只使用 V8 / QuickJS 一致的前缀字符，且只有差分证据，没有 Z3 证书。
-- **常量别名查表程序**：`alias-table` 语料覆盖默认路径的只读字面量表别名
-  折叠（`const U = T; U.key`）；它是程序级闭环境等价证据，没有 Z3 证书。
-- **工厂返回字面量表程序**：`factory-table` 语料覆盖纯无参工厂
-  （`function make(){ return [..] | {..}; } const T = make()`）的读取折叠；
-  工厂带参数 / 调用 / 局部变量 / 重赋值时拒绝；同样只有程序级闭环境证据。
-- **嵌套字面量表链程序**：`nested-table` 语料覆盖静态成员链到原始值的
-  折叠（`T.a.b`、`T[0][1]`）；终点是对象 / 数组时不折（身份可观测），
-  中间对象逃逸或写入时整表保守失效；只有程序级闭环境证据。
-- **字面量数组 slice 投影程序**：`slice-table` 语料覆盖 `T.slice(a,b)[i]` / `.length`；元素必须是原始常量，实参必须是常量数字，
-  原型 `slice` 未被改写；只有程序级闭环境证据。
-- **字面量数组只读原语方法程序**：`array-method-table` 语料覆盖 `join` / `at` / `indexOf` / `lastIndexOf` / `includes`；原始常量元素、
-  常量实参、原型方法未改写；只有程序级闭环境证据。
-- **JSON 字面量程序**：`json-literal` 语料覆盖 `JSON.stringify` 对纯字面量
-  数据的投影、`JSON.stringify(JSON.parse(<常量字符串>) 及其静态成员链)`（`.a` / `.length` / `[i]`，终点可为对象 / 数组）与 `JSON.parse` 的原始值 / 端点投影；replacer / space / reviver 重载、getter / spread / 非字面量实参、JSON 写入与原型 `toJSON` 改写不折；只有程序级闭环境证据。
-- **纯数值内建程序**：`numeric-builtin` 语料覆盖确定性 `Math` 方法与 `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`；非恒定实参、 `Math.random` 与 NaN / Infinity / -0 不折；只有程序级闭环境证据。
-- **对象端点投影程序**：`object-global` 语料覆盖 `Object.keys/values/entries` 的内联纯字面量对象投影；结果数组暴露、
-  动态键与非原始终点不折；只有程序级闭环境证据。
-- **字符串 split 投影程序**：`split-string` 语料覆盖字符串字面量 `split` 的终点索引 / `length`；动态 / regex 实参、原型改写与结果数组暴露不折；
-  只有程序级闭环境证据。
-- **内联数组投影程序**：`array-projection` 语料覆盖 `flat` / `concat` 的
-  终点索引 / `length`；动态 / spread 实参、原型改写与结果数组暴露不折；
-  只有程序级闭环境证据。
-- **逗号表达式提升程序**：`sequence-split` 语料覆盖 `if` 测试、变量初始化器、 `for` 初始化器与赋值位置的两元素逗号表达式；original 是拆分后的语句形态，obfuscated 是逗号表达式形态，两侧闭环境验证后必须收敛到同一规范形。`throw` 位置、
-  单语句体、不可达代码、directive 位置与非 lint 安全前导表达式不在本族
-  声明内。
+- **控制流程序的重建**：CFF 只有封闭运行时验证的规范形，不是 statement-level 的 Z3 证明，因此 CFF 的 `canonicalExact` 不参与表达式主指标；无出口环、多入口环与循环体内再分支仍拒绝还原。
+- **程序级语料族**：native-source、alias-table 等各族语料只有程序级闭环境证据，没有 Z3 证书；各族覆盖的范围与不折的条件见 §8 的逐族声明。
 
 ## 5. 证明携带的重写
 
@@ -165,16 +93,7 @@
 4. `checkCertificate()` 独立重解析、重规范化、重证明；不信任重写器的内部树；
 5. `reconstructExpression()` 维护 `seen` 集合，禁止循环；每一步都重新证明。
 
-证书假设显式写为：
-
-```json
-{
-  "semantics": "integer-arithmetic",
-  "bound": 1048576,
-  "environment": "predefined-primitive-identifiers",
-  "purity": "no-calls-no-members-no-writes"
-}
-```
+证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。
 
 ## 6. 独立 oracle 与观测面
 
@@ -190,28 +109,18 @@
 
 ## 7. 运行
 
-以下直接调用编译产物，先执行 `pnpm build`；CLI 默认 seed 为 1，示例显式使用 7。Phase 2 / 3 能力开关见 `--help`，V&V lane 的配置与 CLI 默认值可以不同。
+以下直接调用编译产物，先执行 `pnpm build`；示例显式固定 seed 以便复现；V&V lane 的配置与 CLI 默认值可以不同。
 
 ```bash
 node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7
 node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --native-source
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --alias-table
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --factory-table
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --nested-table
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --slice-table
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --array-method-table
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --json-literal
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --numeric-builtin
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --object-global
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --split-string
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --array-projection
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --sequence-split
-node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff --native-source --alias-table --factory-table --nested-table --slice-table --array-method-table --json-literal --numeric-builtin --object-global --split-string --array-projection --sequence-split --json --out reconstruction.json
+node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --native-source --json --out reconstruction.json
 pnpm vitest run packages/verification/src/reconstruction/reconstruction.test.ts
 ```
 
-阈值（`packages/verification/src/reconstruction/benchmark.ts` 的 `DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）、`sequenceSplitCanonicalExactRate = 1`（有 sequence-split 时）。指标的 `status: "open"` 表示该能力仍开放评估，报告证据但不参与该指标的总状态门禁；不能据此声称该能力已达标。gated 指标按阈值判定，oracle 和证书检查仍适用。
+能力开关的完整列表以 `node packages/verification/dist/reconstruction/cli.js --help`（定义在 `packages/verification/src/reconstruction/cli.ts`）为准。
+
+阈值以 `packages/verification/src/reconstruction/benchmark.ts` 的 `DEFAULT_THRESHOLDS` 为准。指标的 `status: "open"` 表示该能力仍开放评估，报告证据但不参与该指标的总状态门禁；不能据此声称该能力已达标。gated 指标按阈值判定，oracle 和证书检查仍适用。
 
 ## 8. 明确不保证
 

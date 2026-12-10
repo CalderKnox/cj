@@ -82,7 +82,7 @@ CLI / 库调用
 
 ### 3.1 验证职责
 
-`cleanBundle` 通过 `restoreProgram` 获得还原等价证据。沙箱前导还需分别比较原始输入与预处理及最终输出。重建只复用 `packages/engine/src/hash.ts` 的纯哈希原语。
+`cleanBundle` 通过 `restoreProgram`（`packages/restore/src/restore.ts`）获得还原等价证据；封闭运行时与等价验证位于 `packages/engine/src/closed.ts` / `packages/engine/src/equivalence.ts`。沙箱前导还需分别比较原始输入与预处理及最终输出。重建只复用 `packages/engine/src/hash.ts` 的纯哈希原语。
 
 ## 4. 需求
 
@@ -253,7 +253,7 @@ clean 审计至少绑定：
 
 以下性质**不在** clean 的证明范围内。它们必须出现在 `audit.limitations` 与 `equivalence.observable` 中，不能被解释为"已证明相同"：
 
-- **超出有界窗口的定时器**：同步执行后，封闭运行时会以虚拟时钟跳到 `limits.maxTimerHorizonMs`（引擎默认 1000ms；CLI 的 `--restore` / `--clean` 默认 600000，`--timer-horizon <ms>` 可覆盖）内的每个到期时刻并执行 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；总回调数受 `limits.maxTimerCallbacks` （默认 10000）与 `limits.maxTimerDrainRounds`（默认 16）约束，这些 limits 进入 `configHash`。窗口外、预算外仍未结算的回调（含未到界的 interval）
+- **超出有界窗口的定时器**：同步执行后，封闭运行时会以虚拟时钟跳到 `limits.maxTimerHorizonMs`（引擎默认见 `packages/engine/src/runtime/limits.ts` 的 `DEFAULT_LIMITS`；CLI 的 `--restore` / `--clean` 使用 `packages/cj/src/cli/adapters.ts` 的 `DEFAULT_TIMER_HORIZON_MS`，`--timer-horizon <ms>` 可覆盖）内的每个到期时刻并执行 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；总回调数受 `limits.maxTimerCallbacks` 与 `limits.maxTimerDrainRounds` 约束，这些 limits 进入 `configHash`。窗口外、预算外仍未结算的回调（含未到界的 interval）
   会被排空结果与快照标记为 `truncated`，等价判定为 `inconclusive`；窗口内
   已执行回调产生的日志、异常与状态修改参与指纹比较。
 - **函数 / accessor 的实际行为**：函数体与闭包内容不参与比较；getter/setter 的实际返回值是不透明的，只观测调用产生的可见效果。
@@ -274,33 +274,19 @@ clean 审计至少绑定：
 
 ### 8.1 clean / restore 状态
 
-clean 模式强制 `strict: true`、`verify: true`、`replays >= 2`；下表"clean 结果" 是 `cleanBundle` 的最终形态。`strict=false` 列仅用于说明底层 `restoreProgram` 行为，不是 clean 的可选路径。
+clean 模式强制 `strict: true`、`verify: true`、`replays >= 2`；下表的"clean 结果"是 `cleanBundle` 的最终形态。凡是 `restoreProgram` 在 `strict=false` 下会输出候选并标记 `unverified` 的情况（契约 / 收敛 / 幂等失败、行为不同、重放不稳定、观测截断、运行时报错、module 且代码变化），clean 一律 `reverted` 并返回输入。共享的失败语义见 [还原规格 §5](restore-spec.md#5-失败语义)；clean 专属或与 restore 不同的情况如下：
 
-| 情况 | `equivalence.status` | clean（strict 强制） | `restoreProgram(strict=false)` |
-| --- | --- | --- | --- |
-| 无候选变化 | `skipped` | `verified`（`no-change-identity`），输出=input | 同左 |
-| 契约 / 收敛 / 幂等失败 | `skipped` | `reverted`，输出=input | `unverified`，输出=候选 |
-| 行为不同 | `different` | `reverted`，输出=input | `unverified`，输出=候选 |
-| 重放不稳定 | `unstable` | `reverted`，输出=input | `unverified`，输出=候选 |
-| 观测被截断 / 配置不一致 | `inconclusive` | `reverted`，输出=input | `unverified`，输出=候选 |
-| 运行时报错 | `error` | `reverted`，输出=input | `unverified`，输出=候选 |
-| 调用方请求 `verify:false` | — | 抛错或覆盖并记录，**不得**跳过验证 | `unverified`（`verification-skipped`） |
-| module 且代码变化 | `skipped` | `reverted`（`module-source-not-executable`） | `unverified`，输出=候选 |
-| sandbox 预处理改变 module 源码 | — | `reverted`（`prepass-module-unverifiable`） | 不适用 |
-| `runtime: "vm"` | — | 抛错 | 抛错 |
-| 输入无法解析 | `skipped` | `reverted`，输出=input | `reverted`，输出=input |
-| output lint 失败（R6） | 不影响等价判定 | `reverted`，输出=input，`rejection.code="output-lint"` | 不适用（clean 专属） |
-| oxlint 不可用（R6） | 不影响等价判定 | `reverted`，输出=input，`rejection.code="output-lint-unavailable"` | 不适用（clean 专属） |
+| 情况 | `equivalence.status` | clean（strict 强制） |
+| --- | --- | --- |
+| 调用方请求 `verify:false` | — | 抛错或覆盖并记录，**不得**跳过验证 |
+| sandbox 预处理改变 module 源码 | — | `reverted`（`prepass-module-unverifiable`） |
+| `runtime: "vm"` | — | 抛错 |
+| 输入无法解析 | `skipped` | `reverted`，输出=input |
+| output lint 失败（R6） | 不影响等价判定 | `reverted`，输出=input，`rejection.code="output-lint"` |
+| oxlint 不可用（R6） | 不影响等价判定 | `reverted`，输出=input，`rejection.code="output-lint-unavailable"` |
 
 ### 8.2 等价状态定义
 
-| 状态 | 含义 | 是否可作为 verified 依据 |
-| --- | --- | --- |
-| `equivalent` | 两侧均稳定，指纹相同，且未发生截断 / 配置不一致 | 是（还需契约、lint 通过） |
-| `different` | 两侧稳定但指纹不同 | 否 |
-| `unstable` | 任一侧多次重放指纹不一致 | 否 |
-| `inconclusive` | 截断、状态不可用、配置不一致或无法完整比较 | 否 |
-| `skipped` | 无候选变化 / module 不可执行 / 验证被关闭 | 仅 `no-change-identity` 可 verified |
-| `error` | 验证过程抛错 | 否 |
+状态定义与判定规则见 [还原规格 R3](restore-spec.md#r3-行为相同)；在 clean 中，只有 `equivalent`（以及无候选变化的 `skipped` + `no-change-identity`）可作为 verified 依据。
 
 `inconclusive`、`unstable`、`skipped`（module/verification-disabled）与 `error` 都**不是** `equivalent` 的同义词。审计必须保留原始状态与原因，失败时 `code` 等于输入、`changed === false`、`outputHash === inputHash`。

@@ -20,58 +20,22 @@
 ## 2. MECE 效果分类
 
 分区口径是“效果被观察到的机制”；每个节点命中多个机制时，报告取严重度最高者
-（保守），完整命中集合保留在 `classifyExpressionEffects()` 中。
-
-| 类别 | 定义 | 典型节点 | 重建策略 |
-| --- | --- | --- | --- |
-| `none` | 求值无效果且不抛异常 | 字面量、常量运算、函数 / 箭头创建、纯数组 / 对象字面量 | 函数体内可删除 |
-| `read` | 可能抛异常或触发 getter / Proxy | 标识符读、成员读、`this` | 永不删除 / 重排 |
-| `bind` | 绑定、提升、全局属性创建 | `var` / `let` / 函数 / 类声明 | 仅删除函数内零引用绑定 |
-| `module` | 模块链接、实时绑定 | `import` / `export` | 结构契约逐项比对 |
-| `call` | 调用用户代码 | `f()`、`new C()`、tagged template、迭代 | 永不删除 / 重排 |
-| `env` | 调用宿主环境 | `Math.random`、`setTimeout`、`console.*` | 与 `call` 同等保护 |
-| `write` | 修改可达状态 | 赋值、自增、`delete` | 永不删除 / 重排 |
-| `async` | 调度 / 微任务顺序 | `await`、`yield`、`import()` | 永不删除 / 重排 |
-| `control` | 非局部控制流 | `throw` / `return` / 循环 / `switch` / `try` | 只折叠常量分支 |
-| `meta` | 语言元层观察或动态作用域 | `eval`、`with`、`Function`、未知节点 | 出现即关闭全部结构变换 |
-
-严重度顺序（数组顺序）：`none < read < bind < module < call < env < write < async < control < meta`。
+（保守），完整命中集合保留在 `classifyExpressionEffects()` 中。类别、定义与严重度顺序以 `packages/analysis/src/effect-model.ts` 的 `classifyExpressionEffects()`（类别表为 `packages/analysis/src/eff.ts` 的 `EFFECT_CATEGORIES`）为准。各类别对应的重建策略：`none` 可在函数体内删除；`read` / `call` / `env` / `write` / `async` 永不删除 / 重排（`env` 与 `call` 同等保护）；`bind` 仅删除函数内零引用绑定；`module` 由结构契约逐项比对；`control` 只折叠常量分支；`meta` 出现即关闭全部结构变换。
 
 ## 3. 重建变换（全部位于 `packages/restore/src`）
 
 | 变换 | 实现 | 守卫 | 证明 |
 | --- | --- | --- | --- |
-| 纯语句删除 | `packages/restore/src/transformer/statement/pure-statements.ts` | `no-observable-effect`：表达式必须 `isPureExpression`；只在函数体内；批量保留 directive 前缀 | L1 效果子序列 / 次数不变 |
-| 常量死分支折叠 | `packages/restore/src/transformer/statement/dead-branches.ts` | `constant-test-no-hoisting`：test 可静态求值；被删分支不含 `var` / 函数声明；选中分支不以字符串开头 | L2 分支选择律 |
-| 死绑定删除 | `packages/restore/src/transformer/declaration/dead-bindings.ts` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层；删除整条声明不得把后续字符串提升为 directive | L3 读环境不变 |
+| 纯语句删除 | `packages/restore/src/transformer/statement/pure-statements.ts` | `no-observable-effect`：表达式必须 `isPureExpression`；只在函数体内；批量保留 directive 前缀 | `audit.proofs[].laws` 的 L1a / L1b |
+| 常量死分支折叠 | `packages/restore/src/transformer/statement/dead-branches.ts` | `constant-test-no-hoisting`：test 可静态求值；被删分支不含 `var` / 函数声明；选中分支不以字符串开头 | `audit.proofs[].laws` 的 L2a / L2b |
+| 死绑定删除 | `packages/restore/src/transformer/declaration/dead-bindings.ts` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层；删除整条声明不得把后续字符串提升为 directive | `audit.proofs[].laws` 的 L3 |
 | 固定点迭代 | `packages/restore/src/rebuild.ts` | 振荡 / `maxRounds` 未收敛即回退 | 确定性 + 幂等性 |
 | 静态契约 | `packages/restore/src/model/contract.ts` | directives / moduleLinkage / programBindings 哈希相等 | 结构不变量 |
 | 既有去混淆 pass | `packages/restore/src/transformer/` | 各 pass 自带安全边界 | 单元 + 差分 |
 
-所有“没做”的决策都会进入 `audit.refusals`（如 `direct-eval`、`with-statement`、 `hoisted-binding-in-branch`、`effectful-initializer`），不会静默跳过。
+所有“没做”的决策都会进入 `audit.refusals`（具体 code 见各结构 pass 的 `refuse(...)` 调用），不会静默跳过。`audit.proofs` 的条目与定律标签由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 生成。
 
-### 3.1 跨 pass 交互（对抗测试发现的真实缺陷）
-
-声明合并 pass 会把 `var` 声明**下移**到赋值点，以保持求值顺序：
-
-```js
-var a;
-if (false) a = 1;
-// merge pass →
-if (false) var a = 1;
-```
-
-此时 `var a` 的提升绑定仍然存在（`var` 声明在静态上提升）。如果死分支折叠只
-扫描分支的**后代**节点，就会漏掉作为分支根节点的 `VariableDeclaration`，从而
-删除分支并连带删除提升绑定，使后续 `a` 从 `undefined` 变成 `ReferenceError`。
-
-对 `packages/verification/src/vv/test-lanes/generators.ts` 生成的 2400 个随机程序做差分压力测试时，
-这一缺陷被稳定复现。修复方式是 `isBranchRemovable()` 先检查分支根节点本身，
-再遍历后代；同时 `packages/verification/src/rebuild/fixtures.ts` 增加 `bind/merged-declaration-in-dead-branch` 回归样本。
-
-另一个同类缺陷是**解构声明**：`var { x } = { get x() { ... } }` 的对象字面量
-本身是纯创建，但解构会触发 getter；守卫必须显式拒绝非 `Identifier` 的声明
-目标（`destructuring-declaration`）。
+两条跨 pass 约束决定了守卫的形状：声明合并 pass 会把 `var` 声明**下移**到赋值点，被删分支的提升绑定仍可能作为分支根节点存在，所以死分支折叠必须先检查分支根节点本身、再遍历后代（`hoisted-binding-in-branch`）；`var { x } = { get x() { ... } }` 的对象字面量本身是纯创建，但解构会触发 getter，守卫必须显式拒绝非 `Identifier` 的声明目标（`destructuring-declaration`）。
 
 ## 4. 算法
 
@@ -91,7 +55,7 @@ parse(input)
 - **共享固定点驱动**：`packages/core/src/shared/fixpoint.ts` 以生成后的代码字符串为状态，
   先判 `previous === current`（收敛），再判非相邻重复（振荡）；振荡返回
   重复前的状态，`maxRounds` 返回最后一次输出。`rebuild` 把非收敛映射为 `not-converged` 并 fail-closed 回退；
-- **统一预算与停止原因**：轮次预算集中在 `packages/core/src/shared/budgets.ts`（同步去混淆 4；沙箱 / rebuild / reduction 8），`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
+- **统一预算与停止原因**：轮次预算集中在 `packages/core/src/shared/budgets.ts`，`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
 - **strict（默认）**：失败时原样返回输入；`strict: false` 才返回带 `status: "unverified"` 的输出，供人工审阅。
 
 ## 5. 形式化证明（z3）
@@ -106,6 +70,8 @@ parse(input)
 | L2a 分支-真 | `trace(if) = ite(test, traceA, traceB) ∧ test ⇒ trace(if) = traceA` | `unsat` |
 | L2b 分支-假 | 同上，`¬test ⇒ trace(if) = traceB` | `unsat` |
 | L3 读闭包 | `env' = Store(env, declared, v) ∧ read ≠ declared ⇒ Select(env',read) = Select(env,read)` | `unsat` |
+
+定律标签（L1a–L3）是 `audit.proofs[].laws` 的取值，由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 发出；`packages/verification/src/rebuild/formal.test.ts` 的用例名不带这些标签，对应关系是：纯语句删除 ↔ L1a / L1b，死分支折叠 ↔ L2a / L2b，死绑定删除 ↔ L3。
 
 实现与 JS 语义的差距由对抗测试与差分测试覆盖；二者互补。
 
@@ -138,49 +104,23 @@ parse(input)
 4. 重复调用确定性；
 5. 每条声明的变换都带有守卫与通过状态。
 
-此外，同一套测试直接复用 `packages/verification/src/vv/test-lanes/generators.ts` 生成 250 个
-随机程序做差分；开发期还用 4 个 seed × 600 = 2400 个程序做过压力验证，
-零 mismatch。这一步正是发现 §3.1 跨 pass 缺陷的来源。
+此外，同一套测试直接复用 `packages/verification/src/vv/test-lanes/generators.ts` 生成随机程序做差分。
 
 ## 8. 审计产物
 
+审计产物的字段以 `packages/restore/src/rebuild.ts` 返回的 `audit` 对象为准；与证明义务直接相关的 `proofs` 条目形如：
+
 ```json
-{
-  "schemaVersion": 1,
-  "engine": "cj-rebuild",
-  "status": "verified",
-  "inputHash": "<sha256>",
-  "outputHash": "<sha256>",
-  "rounds": 2,
-  "converged": true,
-  "idempotent": true,
-  "transforms": {
-    "pureStatementRemoval": 0,
-    "deadBranchFold": 0,
-    "deadBindingRemoval": 0
-  },
-  "refusals": [
-    { "code": "program-scope", "category": "bind", "reason": "..." }
-  ],
-  "proofs": [
-    {
-      "id": "pure-statement-removal",
-      "guard": "no-observable-effect",
-      "effect": "none",
-      "status": "pass",
-      "count": 0
-    }
-  ],
-  "contract": {
-    "parse": "pass",
-    "directives": "pass",
-    "moduleLinkage": "pass",
-    "programBindings": "pass"
-  },
-  "effects": { "program": [], "counts": {}, "atoms": {} },
-  "limitations": ["source-text-introspection", "source-text-not-preserved"],
-  "guarantees": ["effect-trace-preservation", "..."]
-}
+"proofs": [
+  {
+    "id": "pure-statement-removal",
+    "guard": "no-observable-effect",
+    "effect": "none",
+    "laws": ["L1a-effect-order", "L1b-effect-count"],
+    "status": "pass",
+    "count": 0
+  }
+]
 ```
 
 `effects.program` 是顶层单元分类；`effects.atoms` 是整棵 AST 的静态效果清单
@@ -203,7 +143,7 @@ parse(input)
 （见 [程序分析引擎](program-analysis.md)）。它默认关闭，因此既有输出与
 检测基线不变；开启后：
 
-- `audit.transforms` 增加 `scalarCandidates`、`scalarReplacement`、 `scalarSnapshot` 与 `scalarFactStats`；关闭时保持原有三字段形状；
+- `audit.transforms` 增加标量传播的候选 / 替换计数与快照统计；关闭时保持原有形状；
 - 只替换被当前快照证明为单一常量的读取点；TDZ、异值汇合、闭包写、
   有符号零 / `NaN` 与矛盾事实全部拒绝，拒绝原因写入 `refusals`；
 - 提交按源码位置稳定排序，重叠候选留给下一轮固定点；改写后推进快照
