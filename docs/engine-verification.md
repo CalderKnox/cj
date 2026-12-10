@@ -36,14 +36,12 @@
 
 - 声明：guest 无法通过任何标准 JS 反射路径取得宿主对象。
 - 依据：guest 运行在 WASM 线性内存中的独立 QuickJS 堆；宿主只通过 `context.evalCode` / `callFunction` 传入字符串与 guest handle，不注入宿主对象。
-- 证据：`isolation.host-globals`、`isolation.constructor-escape`、 `isolation.object-escape`、`isolation.no-host-require`。
 
 ### PO-2 无痕引导
 
 - 声明：用户代码执行期间 `globalThis` 上不存在 `__cj_*` 属性或符号。
 - 依据：引导期只把捕获函数挂到全局，宿主取走引用后立即 `delete`；随后才执行
   用户代码。宿主调用序列化时使用捕获引用，而非重新读取全局。
-- 证据：`isolation.bootstrap-traces`；`adversarial.test.ts` 中「guest 伪造 `__cj_serialize` 后引擎仍正常」的用例。
 
 ### PO-3 栈不泄漏宿主
 
@@ -54,7 +52,6 @@
   - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
   - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；
   - 序列化 `Error` 时 `scrubStack` 再做一次过滤。
-- 证据：`isolation.stack-no-host`、`isolation.stack-v8-shape`、 `stealth.test.ts` 的栈形状用例。
 
 ### PO-4 确定性
 
@@ -64,7 +61,6 @@
   构建期固定。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
-- 证据：`property.test.ts`、`probes.test.ts` 的 digest 相等断言、 `validate/engine` 的 `engine/determinism`、`quickjs-runtime.test.ts` 的 `prepareReplays` 确定性 / 非确定性用例。
 
 ### PO-5 资源边界
 
@@ -72,19 +68,16 @@
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内。
-- 证据：`adversarial.test.ts` 的超时、内存、深度、宽度、字符串用例； `formal.test.ts` 的边界谓词证明。
 
 ### PO-6 结构和 native 伪装
 
 - 声明：主要接口的标签、原型、构造器、arity、`Function.prototype.toString` 形状与浏览器基线一致。
 - 依据：`Symbol.toStringTag`、`Window.prototype` 链、WebIDL 必备参数个数、 WeakSet 驱动的 `toString` 伪装、concise method（无 `prototype`）；QuickJS 的多行 native 源码统一改写为 V8 单行格式。
-- 证据：`identity.*`、`native.*`、`isolation.native-source` 探针。
 
 ### PO-7 跨运行时一致性
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
 - 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace`）。
-- 证据：`validate/engine` 的 `engine/differential`；`probes.test.ts` 的 `sharedDigest` 相等断言。
 
 ### PO-8 去特征面
 
@@ -95,29 +88,32 @@
   - `navigator` 的属性存在性按 profile 分支（Chrome 的 `deviceMemory` / `userAgentData` / `connection`，Firefox 的 `oscpu` / `buildID`），`navigator.languages` 返回冻结数组；
   - `Date` 的本地时间方法、`getTimezoneOffset` 与 `Intl` 解析使用同一配置
     时区。
-- 证据：`isolation.engine-globals`、`identity.intl`、 `identity.timezone-consistency`、`identity.browser-apis`、 `identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface`。
+
+每条义务的证据来源如下；探针定义在 `packages/engine/src/verify/probes/`，lane 为 `packages/verification/src/vv/validate/engine.ts`：
+
+| 义务 | 探针 | 测试 / lane |
+| --- | --- | --- |
+| PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require` | — |
+| PO-2 | `isolation.bootstrap-traces` | `packages/verification/src/engine/adversarial.test.ts`（guest 伪造 `__cj_serialize` 后引擎仍正常） |
+| PO-3 | `isolation.stack-no-host`、`isolation.stack-v8-shape` | `packages/verification/src/engine/stealth.test.ts` |
+| PO-4 | — | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）；lane 的 `engine/determinism` |
+| PO-5 | — | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4） |
+| PO-6 | `identity.*`、`native.*`、`isolation.native-source` | — |
+| PO-7 | — | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）；lane 的 `engine/differential` 与 `engine/environment-identity` |
+| PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | — |
 
 ## 4. 形式化证明（z3）
 
-`packages/verification/src/engine/formal.test.ts` 证明以下一阶命题（整数模型，UNSAT 取反）：
-
-| 命题                 | 形式                                    | 结果  |
-| -------------------- | --------------------------------------- | ----- |
-| 时钟单调             | `d ≥ 0 → now + d ≥ now`                 | unsat |
-| performance.now 单调 | `d ≥ 0 → (now+d-origin) ≥ (now-origin)` | unsat |
-| 时钟加法结合         | `(now+d1)+d2 = now+(d1+d2)`             | unsat |
-| 源码长度边界         | `len > max ⇔ len ≥ max+1`               | unsat |
-| 条目截断单调         | `count > max → count+1 > max`           | unsat |
-| 定时器最小值         | `first ≤ second → second ≥ first`       | unsat |
+`packages/verification/src/engine/formal.test.ts` 以整数模型（UNSAT 取反）证明时钟、源码长度、条目截断与定时器的一阶命题；命题原文见该文件。
 
 这些证明覆盖的是抽象数学模型；浮点/溢出等实现细节由具体测试（含边界值）
 覆盖。形式化证明不能替代实现对真实 JS 语义的测试，二者是互补关系。
 
 ## 5. 证据结构
 
-`pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据。顶层包含 `schemaVersion`、`status`、`probeSetHash`、`environmentHash`、`configHash`、`determinism`、`differential`、`environment`、`runtimes`、`failures` 和 `digest`。每个运行时记录 `status`、`passed`、`failed`、`total`、`digest`、`sharedDigest`、三个配置 / 环境 / 探针哈希及失败明细；探针数量随探针集变化。
+`pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据；字段以该文件为准。
 
-- `environment` 比较两个运行时的环境源码哈希；
+- 顶层 `environment` 比较两个运行时的环境源码哈希；
 - `determinism` 比较两次全新 QuickJS 沙箱的探针摘要；顶层 `digest` 则是整个证据正文的哈希，不是重放摘要；
 - `differential` 比较两个运行时排除 `isolation` 类别的 `sharedDigest`，只覆盖探针实际观测面；
 - V&V 运行时，`validate/engine` 的 `checks`/`findings` 会进入仓库级证据链，
