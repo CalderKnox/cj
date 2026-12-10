@@ -629,7 +629,7 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
 
 - **确定性前导重放**：当字符串表在解码调用前会被确定性 IIFE 旋转 / 改写时，
   按源码顺序构造“声明 → 前导语句 → 调用”的重放源码，在两个**全新 VM** 中
-  各执行一次，只有结果 `Object.is` 一致才替换。任一失败 / 超时 / 非原始值 / 不一致都保持原样。重放受独立的源码长度（256 KiB）、执行次数与字节预算约束；
+  各执行一次，只有结果 `Object.is` 一致才替换。任一失败 / 超时 / 非原始值 / 不一致都保持原样。重放受独立的 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 预算约束；
   前导只接受 IIFE、简单赋值与 `if (<identifier>) <simple assign>`，任何未知
   顶层副作用、全局写入、`console` / `Date` / `Math.random` 都会拒绝；
   调用点必须至多执行一次；唯一例外是调用点位于循环内：要求实参恒定、每一层
@@ -779,8 +779,7 @@ if (audit.status !== "verified") {
 2. 原程序与还原程序各自在独立 sandbox 中重放 `--replays` 次；
 3. 观测面包括完成值、异常、console 日志、超时 / 截断、执行后新增全局与 storage / location / cookie / window.name，以及 Promise 微任务和有界
    虚拟时钟窗口内到期的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 回调；
-4. 定时器排空从当前虚拟时钟跳到每个到期时刻（引擎默认窗口 `limits.maxTimerHorizonMs = 1000`；CLI 的 `--restore` / `--clean` 默认 600000，可用 `--timer-horizon <ms>` 覆盖。总回调预算 `maxTimerCallbacks = 10000`，宿主排空轮次 `maxTimerDrainRounds = 16`，
-   三者都进入 `configHash`）。窗口外、预算外仍未结算的 timeout / interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 / 超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
+4. 定时器排空从当前虚拟时钟跳到每个到期时刻（窗口由 `limits.maxTimerHorizonMs` 决定：引擎默认值与回调 / 排空预算 `maxTimerCallbacks` / `maxTimerDrainRounds` 见 `packages/engine/src/runtime/limits.ts`；CLI 的 `--restore` / `--clean` 使用 `packages/cj/src/cli/adapters.ts` 的 `DEFAULT_TIMER_HORIZON_MS`，可用 `--timer-horizon <ms>` 覆盖。这些上限都进入 `configHash`）。窗口外、预算外仍未结算的 timeout / interval / frame / idle callback 使观测截断；任一侧结果截断 / 日志丢失 / 超时 / 配置不一致判为 `inconclusive`，不会默认为等价；
 5. 完成值、异常、日志与状态指纹两侧稳定且相同才判定 `equivalent`；
 6. 任一静态契约、重放稳定性或行为比较失败，`strict`（默认）下原样返回
    输入并标记 `reverted`；ES module 与 `vm` 运行时不会被当作“已验证”。
@@ -794,8 +793,7 @@ if (audit.status !== "verified") {
 }
 ```
 
-审计同时包含 `runtime`（runtime / profile / seed / configHash / environmentHash）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、
-证明）。规格与验收标准见 [docs/restore-spec.md](https://github.com/CalderKnox/cj/blob/main/docs/restore-spec.md)。
+审计同时包含 `runtime`（两侧共用的运行时配置）、`equivalence`（两侧重放指纹）与 `rebuild`（契约、变换、证明）；字段规格与验收标准见 [docs/restore-spec.md](https://github.com/CalderKnox/cj/blob/main/docs/restore-spec.md)。
 
 ### 验证驱动激进重建（`--reduce`）
 
@@ -810,7 +808,7 @@ if (audit.status !== "verified") {
 - `rebuildBundle()` **拒绝** `reduce`：它仍然从不执行输入。只有 `restore` / `clean` 走这条路径；
 - 审计写入 `audit.reduction`：候选、接受 / 拒绝原因、轮次、收敛与 limits。
 
-示例（sojson v7，`--clean --sandbox --reduce --compact`）：101,730 bytes → 82 bytes，闭环境等价通过；4–6 个候选被接受，2 个行为改变候选被拒绝。
+示例（sojson v7，`--clean --sandbox --reduce --compact`）：101,730 bytes → 82 bytes，闭环境等价通过；接受 / 拒绝的候选计数见 `audit.reduction`，验收样本见 [docs/restore-spec.md](https://github.com/CalderKnox/cj/blob/main/docs/restore-spec.md)。
 
 `cleanBundle()` / `--clean` 是同一流程的“一站式”入口：它强制 `strict: true`、`verify: true`、`replays >= 2`，调用方无法关闭验证。
 被强制修正的选项会记录在 `audit.clean.overrides`，而不是静默忽略。
@@ -917,7 +915,7 @@ pnpm cj -- target.js --rebuild --insight --audit rebuild.audit.json
 - **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network / intl / platform / webapi / stealth；
 - **closed runtime**：`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
   重放与等价判定；
-- **verify**：64 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
+- **verify**：对抗性探针（清单为 `packages/engine/src/verify/probes/` 中的 `PROBE_IDS`）+ 确定性 / 差分检查 + z3 形式化证明。
 
 ```js
 import { createSandbox, runProbes } from "@cj/engine";
@@ -1050,20 +1048,7 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 
 测试命令见[开发命令](#开发命令)。
 
-覆盖：
-
-- 常量折叠、字面量规范化、directive 语义保护；
-- 全局解码调用与遮蔽 / 污染 / eval 防护；
-- 字面量成员读取、原型链缺失属性、越界索引、访问器、spread；
-- 字符串数组 / 对象常量池的还原与“任何逃逸即放弃”；
-- RegExp / 模板 / 计算属性语法糖；
-- 表达式语句的逻辑 / 三元还原，以及 eval / directive 安全边界；
-- 声明合并的嵌套函数、遮蔽、TDZ、求值顺序；
-- 随机生成程序的**原代码 vs 去混淆代码运行时行为对比**；
-- 245KB 真实 bundle 的集成与幂等性测试；
-- 无副作用重建的 MECE 效果分类、死代码删除守卫、z3 定律、fast-check 性质测试与真实 bundle 幂等性；
-- 封闭运行时的 seed / 虚拟时钟复现、重放稳定性、行为等价判定与 `restoreProgram` fail-closed 语义；
-- CPG / CDG / DUG / may 切片、洞察八动词、CFA / 约束 / 类型 / probe 计划，以及 `audit.insight` 的只读集成。
+测试全部位于 `packages/verification/src/`，覆盖各 pass 的接受 / 拒绝样例与安全边界、`rebuild` / `restore` / `clean` 的 fail-closed 语义与性质测试，以及随机生成程序和真实 bundle 上**原代码 vs 去混淆代码的运行时行为对比**。分析与洞察的只读契约（CPG、洞察、`audit.insight`）同样在那里测试。
 
 ## Verification & Validation（严格 V&V）
 
