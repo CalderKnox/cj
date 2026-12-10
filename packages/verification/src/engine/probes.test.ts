@@ -6,7 +6,7 @@ import {
 } from "@cj/engine";
 import { describe, expect, it } from "vitest";
 
-const RUNTIMES = ["quickjs", "vm"];
+const RUNTIMES = ["quickjs", "vm"] as const;
 
 for (const runtime of RUNTIMES) {
   describe(`adversarial probes (${runtime})`, () => {
@@ -53,21 +53,24 @@ describe("cross-runtime differential", () => {
     const vm = await createSandbox({ runtime: "vm" });
 
     try {
-      const filter = (probe) => probe.category !== "isolation";
+      const filter = (probe: { category: string }) =>
+        probe.category !== "isolation";
       const a = runProbes(quickjs, { filter });
       const b = runProbes(vm, { filter });
 
-      const mismatches = a.results
-        .map((entry, index) => ({ entry, other: b.results[index] }))
-        .filter(
-          ({ entry, other }) =>
-            entry.status !== other.status || entry.actual !== other.actual
-        )
-        .map(({ entry, other }) => ({
-          id: entry.id,
-          quickjs: entry.actual,
-          vm: other.actual,
-        }));
+      const mismatches = a.results.flatMap((entry, index) => {
+        const other = b.results[index];
+
+        if (!other) {
+          return [];
+        }
+
+        if (entry.status === other.status && entry.actual === other.actual) {
+          return [];
+        }
+
+        return [{ id: entry.id, quickjs: entry.actual, vm: other.actual }];
+      });
 
       expect(mismatches, JSON.stringify(mismatches, null, 2)).toEqual([]);
       expect(b.digest).toBe(a.digest);
@@ -95,11 +98,17 @@ describe("cross-runtime differential", () => {
       );
 
       for (const entry of a.results) {
+        const other = byId[entry.id];
+
+        if (!other) {
+          throw new Error(`missing vm result for ${entry.id}`);
+        }
+
         if (entry.id === "isolation.function-codegen") {
           expect(entry.actual).toBe("42");
-          expect(byId[entry.id].actual).toBe('"blocked:EvalError"');
+          expect(other.actual).toBe('"blocked:EvalError"');
         } else {
-          expect(byId[entry.id].status).toBe(entry.status);
+          expect(other.status).toBe(entry.status);
         }
       }
     } finally {

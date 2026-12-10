@@ -2,6 +2,16 @@ import { runFuzzing } from "@cj/restore/runtime-fuzz.js";
 import { instrumentProgram } from "@cj/restore/runtime-instrument.js";
 import { describe, expect, it } from "vitest";
 
+const at: <T>(items: readonly T[], index: number) => T = (items, index) => {
+  const item = items.at(index);
+
+  if (item === undefined) {
+    throw new RangeError(`missing index ${index}`);
+  }
+
+  return item;
+};
+
 const BRANCH_CODE =
   'function f(p){if(p){console.log("yes")}else{console.log("no")}}';
 
@@ -23,8 +33,8 @@ describe("bounded QuickJS feedback", () => {
 
     expect(trueDirections).toHaveLength(1);
     expect(falseDirections).toHaveLength(1);
-    expect(trueDirections[0].split(":")[0]).toBe(
-      falseDirections[0].split(":")[0]
+    expect(at(trueDirections, 0).split(":")[0]).toBe(
+      at(falseDirections, 0).split(":")[0]
     );
     expect(result.feedback.generated).toBeGreaterThan(0);
     expect(result.feedback.uncovered).toHaveLength(0);
@@ -53,8 +63,8 @@ describe("bounded QuickJS feedback", () => {
     );
 
     expect(branches).toHaveLength(1);
-    expect(branches[0].line).toBe(1);
-    expect(branches[0].column).toBeGreaterThan(0);
+    expect(at(branches, 0).line).toBe(1);
+    expect(at(branches, 0).column).toBeGreaterThan(0);
   });
 });
 
@@ -83,16 +93,21 @@ describe("un-instrumented differential replay", () => {
     expect(result.differential.runs).toBe(2);
     expect(result.differential.counterexamples).toHaveLength(1);
 
-    const [counterexample] = result.differential.counterexamples;
+    const counterexample = at(result.differential.counterexamples, 0);
+    const firstDifference = counterexample.firstDifference;
+
+    if (!firstDifference) {
+      throw new Error("expected a first difference");
+    }
 
     expect(counterexample.input).toEqual({
       targetName: "f",
       args: [2],
       globals: {},
     });
-    expect(counterexample.firstDifference.field).toBe("value");
-    expect(counterexample.firstDifference.original).toBe("two");
-    expect(counterexample.firstDifference.candidate).toBe("three");
+    expect(firstDifference.field).toBe("value");
+    expect(firstDifference.original).toBe("two");
+    expect(firstDifference.candidate).toBe("three");
     expect(counterexample.original.sourceHash).not.toBe(
       counterexample.candidate.sourceHash
     );
@@ -109,7 +124,7 @@ describe("un-instrumented differential replay", () => {
     );
 
     expect(replay.differential.counterexamples).toHaveLength(1);
-    expect(replay.differential.counterexamples[0].input.args).toEqual([2]);
+    expect(at(replay.differential.counterexamples, 0).input.args).toEqual([2]);
   });
 
   it("classifies a candidate timeout as incomplete, not as a rewrite counterexample", async () => {

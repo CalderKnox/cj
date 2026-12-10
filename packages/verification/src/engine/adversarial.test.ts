@@ -1,7 +1,16 @@
 import { createSandbox } from "@cj/engine";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
-const RUNTIMES = ["quickjs", "vm"];
+const RUNTIMES = ["quickjs", "vm"] as const;
+
+const asArray: (value: DecodedValue) => DecodedValue[] = (value) => {
+  if (!Array.isArray(value)) {
+    throw new TypeError("expected a decoded array");
+  }
+
+  return value;
+};
 
 describe("adversarial execution bounds", () => {
   for (const runtime of RUNTIMES) {
@@ -48,12 +57,18 @@ describe("adversarial execution bounds", () => {
 
         expect(result.ok).toBe(true);
 
-        for (const [label, value] of result.value) {
-          expect(value, label).not.toBe("object");
-          expect(value, label).not.toBe("function");
+        for (const attempt of asArray(result.value)) {
+          if (!Array.isArray(attempt)) {
+            throw new TypeError("expected an attempt tuple");
+          }
+
+          const [label, value] = attempt;
+
+          expect(value, String(label)).not.toBe("object");
+          expect(value, String(label)).not.toBe("function");
           expect(
             ["undefined", "blocked:EvalError", "blocked:TypeError"],
-            label
+            String(label)
           ).toContain(value);
         }
       } finally {
@@ -71,6 +86,11 @@ describe("adversarial execution bounds", () => {
     try {
       const result = sandbox.evaluate('"x".repeat(20000000)');
       expect(result.ok).toBe(false);
+
+      if (!result.error) {
+        throw new Error("expected a memory-limit error");
+      }
+
       expect(result.error.message).toMatch(/memory|interrupt/i);
     } finally {
       await sandbox.dispose();

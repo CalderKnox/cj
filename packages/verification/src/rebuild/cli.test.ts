@@ -6,12 +6,12 @@ import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
 function makeIo() {
-  const stdout = [];
-  const stderr = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
 
   return {
-    stdout: { write: (chunk) => stdout.push(chunk) },
-    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdout: { write: (chunk: string) => stdout.push(chunk) },
+    stderr: { write: (chunk: string) => stderr.push(chunk) },
     stdoutText: () => stdout.join(""),
     stderrText: () => stderr.join(""),
   };
@@ -29,6 +29,11 @@ afterAll(() => {
 describe("rebuild CLI", () => {
   it("parses --rebuild and --audit", () => {
     const parsed = parseArgs(["in.js", "--rebuild", "--audit", "audit.json"]);
+
+    if ("help" in parsed) {
+      throw new Error("expected a parsed command, got help");
+    }
+
     expect(parsed.mode).toBe("rebuild");
     expect(parsed.verification.auditPath).toBe("audit.json");
   });

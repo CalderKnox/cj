@@ -18,8 +18,8 @@ function io() {
   let stderr = "";
 
   return {
-    stdout: { write: (chunk) => (stdout += chunk) },
-    stderr: { write: (chunk) => (stderr += chunk) },
+    stdout: { write: (chunk: string) => (stdout += chunk) },
+    stderr: { write: (chunk: string) => (stderr += chunk) },
     stdoutText: () => stdout,
     stderrText: () => stderr,
   };

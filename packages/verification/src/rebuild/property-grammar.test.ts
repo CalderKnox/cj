@@ -17,7 +17,7 @@ import { execute } from "../vv/harness/execute.js";
  *
  * so evaluation order, evaluation count, writes, getter/setter calls and
  * abrupt completion all show up in the differential fingerprint computed by
- * `tests/vv/harness/execute.js`.
+ * `packages/verification/src/vv/harness/execute.ts`.
  *
  * Everything here is a *search* over the categories the transform passes claim
  * to preserve; mismatches are counterexamples, not flaky tests.
@@ -262,7 +262,7 @@ const EXPR = expressionArbitrary();
 // stale-reference crash (see `sequence statement over a literal table does not crash`).
 const EXPR_STATEMENT = expressionArbitrary({ includeSequences: false });
 
-const SIMPLE_STATEMENTS = [
+const SIMPLE_STATEMENTS: ((expr: string, index: number) => string)[] = [
   (expr, _index) => `log.push(String(${expr}));`,
   (expr) => `void (${expr});`,
   (expr) => `a += (${expr});`,
@@ -323,7 +323,17 @@ const simpleStatement = fc
     fc.integer({ min: 0, max: 99 }),
     EXPR
   )
-  .map(([pattern, suffix, expr]) => SIMPLE_STATEMENTS[pattern](expr, suffix));
+  .map(([pattern, suffix, expr]) => simpleStatementAt(pattern)(expr, suffix));
+
+function simpleStatementAt(index: number) {
+  const statement = SIMPLE_STATEMENTS[index];
+
+  if (!statement) {
+    throw new RangeError(`unknown statement pattern: ${index}`);
+  }
+
+  return statement;
+}
 
 const abruptStatement = fc.oneof(
   fc
@@ -385,12 +395,12 @@ const program = fc
 })()`
   );
 
-function behavior(code) {
+function behavior(code: string) {
   // 生成程序都是小脚本；250ms 足以完成，同时把病态样本的代价限制在可接受范围。
   return execute(code, { timeoutMs: 250 });
 }
 
-function compare(label, code, output) {
+function compare(label: string, code: string, output: string) {
   const before = behavior(code);
   const after = behavior(output);
   expect(
@@ -462,7 +472,7 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
 // the transforms are expected to preserve exactly.
 // ---------------------------------------------------------------------------
 
-const SOUND_CASES = [
+const SOUND_CASES: readonly (readonly [string, string])[] = [
   [
     "array literal index keeps element effects",
     `var log=[]; [log.push("x")][0]; log.join(",");`,

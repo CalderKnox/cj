@@ -5,12 +5,26 @@ import { describe, expect, it } from "vitest";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 
+type CallArg = string | number | boolean | null | undefined;
+
+interface HeldOutCall {
+  name: string;
+  args: CallArg[];
+  expected?: number | boolean;
+}
+
+interface HeldOutEntry {
+  id: string;
+  code: string;
+  calls: HeldOutCall[];
+}
+
 /**
- * 冻结留出语料：不参与 `tests/optimization/corpus.json` 的 A06–A10 判定。
+ * 冻结留出语料：不参与 `packages/verification/src/optimization/corpus.json` 的 A06–A10 判定。
  * 每条程序给出手写的调用预期；参考执行是原程序在隔离 vm 中的真实运行，
  * 候选输出必须逐调用与参考一致（包括抛错类别）。
  */
-const HELD_OUT = [
+const HELD_OUT: HeldOutEntry[] = [
   {
     id: "ternary-same",
     code: "function f(p){let x=p?5:5;return x+1}",
@@ -100,7 +114,7 @@ const TDZ = {
   throws: "ReferenceError",
 };
 
-function observe(code, call) {
+function observe(code: string, call: HeldOutCall) {
   const args = call.args.map((arg) => JSON.stringify(arg)).join(",");
   const source = `(() => { ${code}; return (${call.name})(${args}); })()`;
 
@@ -110,11 +124,22 @@ function observe(code, call) {
       value: vm.runInNewContext(source, {}, { timeout: 1000 }),
     };
   } catch (error) {
-    return { ok: false, error: error?.name ?? "Error" };
+    const name =
+      typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      typeof error.name === "string"
+        ? error.name
+        : "Error";
+
+    return {
+      ok: false,
+      error: name,
+    };
   }
 }
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 

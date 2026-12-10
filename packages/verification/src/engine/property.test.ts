@@ -6,10 +6,19 @@ import {
   normalizeLimits,
   resolveConfig,
 } from "@cj/engine";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000 };
+
+function performanceOf(value: DecodedValue) {
+  if (typeof value !== "number") {
+    throw new TypeError("expected a numeric performance reading");
+  }
+
+  return value;
+}
 
 describe("property-based engine invariants", () => {
   it("mulberry32 is deterministic and stays in [0, 1)", () => {
@@ -66,10 +75,14 @@ describe("property-based engine invariants", () => {
       fc.property(
         fc.dictionary(fc.stringMatching(/^[a-z]{1,8}$/), fc.integer()),
         (dictionary) => {
-          const reversed = {};
+          const reversed: Record<string, number> = {};
 
           for (const key of Object.keys(dictionary).reverse()) {
-            reversed[key] = dictionary[key];
+            const value = dictionary[key];
+
+            if (value !== undefined) {
+              reversed[key] = value;
+            }
           }
 
           expect(hashJson(reversed)).toBe(hashJson(dictionary));
@@ -82,8 +95,14 @@ describe("property-based engine invariants", () => {
   it("environment source depends only on resolved config", () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 0xff_ff_ff_ff }), (seed) => {
-        const a = buildEnvironmentSource(resolveConfig({ seed }), LIMITS);
-        const b = buildEnvironmentSource(resolveConfig({ seed }), LIMITS);
+        const a = buildEnvironmentSource(
+          resolveConfig({ seed }),
+          normalizeLimits(LIMITS)
+        );
+        const b = buildEnvironmentSource(
+          resolveConfig({ seed }),
+          normalizeLimits(LIMITS)
+        );
         expect(b).toBe(a);
       }),
       { numRuns: 20 }
@@ -97,7 +116,9 @@ describe("property-based engine invariants", () => {
       const random = mulberry32(0xc0_ff_ee);
       let elapsed = 0;
       let previousWall = sandbox.now();
-      let previousPerformance = sandbox.evaluate("performance.now()").value;
+      let previousPerformance = performanceOf(
+        sandbox.evaluate("performance.now()").value
+      );
 
       for (let index = 0; index < 60; index++) {
         const delta = Math.floor(random() * 500);
@@ -105,7 +126,9 @@ describe("property-based engine invariants", () => {
         elapsed += delta;
 
         const wall = sandbox.now();
-        const performanceNow = sandbox.evaluate("performance.now()").value;
+        const performanceNow = performanceOf(
+          sandbox.evaluate("performance.now()").value
+        );
 
         expect(wall).toBe(previousWall + delta);
         expect(performanceNow).toBe(previousPerformance + delta);
@@ -113,7 +136,17 @@ describe("property-based engine invariants", () => {
         previousPerformance = performanceNow;
       }
 
-      expect(sandbox.now()).toBe(sandbox.config.clock.startEpochMs + elapsed);
+      const clock = sandbox.config.clock;
+
+      if (!clock) {
+        throw new Error("expected a resolved clock config");
+      }
+
+      // SAFETY: the resolved config carries `startEpochMs` at runtime; the
+      // public `RuntimeConfigView` narrows the clock shape to `mode`.
+      const startEpochMs = (clock as { startEpochMs: number }).startEpochMs;
+
+      expect(sandbox.now()).toBe(startEpochMs + elapsed);
     } finally {
       await sandbox.dispose();
     }

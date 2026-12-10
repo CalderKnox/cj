@@ -4,17 +4,26 @@ import { analyzeControlFlow } from "@cj/analysis/cfa.js";
 import { describe, expect, it } from "vitest";
 
 import { buildDiamondChain } from "./cfa-scale-benchmark.js";
+import type { AnalyzeControlFlow } from "./cfa-scale-benchmark.js";
+
+// SAFETY: the synthetic diamond fixture only omits AST fields the CFA never
+// reads; `AnalyzableFixture` captures exactly the topology it does consume.
+const analyze = analyzeControlFlow as AnalyzeControlFlow;
 
 describe("CFA scale", () => {
   it("analyzes a 20000-node diamond chain completely in seconds", () => {
     const blocks = 5000;
     const fixture = buildDiamondChain(blocks);
     const started = performance.now();
-    const result = analyzeControlFlow(fixture, {
+    const result = analyze(fixture, {
       callgraph: fixture.callgraph,
     });
     const elapsed = performance.now() - started;
     const entry = result.functions[0];
+
+    if (!entry) {
+      throw new Error("expected a CFA function result");
+    }
 
     expect(fixture.program.nodes).toHaveLength(blocks * 4 + 2);
     expect(result.complete).toBe(true);

@@ -1,5 +1,7 @@
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import {
   EFFECT_CATEGORIES,
   classifyExpression,
@@ -11,10 +13,21 @@ import { describe, expect, it } from "vitest";
 
 import { parseExpression, parseStatement } from "./helpers.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const required: <T>(value: T | undefined, label: string) => T = (
+  value,
+  label
+) => {
+  if (value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+};
+
+type EffectCategory = (typeof EFFECT_CATEGORIES)[number];
 
 /** 按 severity 顺序排序，用于断言 `classifyExpressionEffects` 的稳定顺序。 */
-function effectOrder(categories) {
+function effectOrder(categories: readonly EffectCategory[]) {
   return [...categories].sort(
     (left, right) =>
       EFFECT_CATEGORIES.indexOf(left) - EFFECT_CATEGORIES.indexOf(right)
@@ -260,7 +273,7 @@ describe("effect model: purity", () => {
       "function f() { var local; typeof local; typeof __missing__; }"
     );
 
-    const expressions = [];
+    const expressions: NodePath<t.Expression>[] = [];
 
     traverse(ast, {
       ExpressionStatement(path) {
@@ -268,7 +281,8 @@ describe("effect model: purity", () => {
       },
     });
 
-    const [declared, unbound] = expressions;
+    const declared = required(expressions[0], "declared expression");
+    const unbound = required(expressions[1], "unbound expression");
     // 已初始化的 var 绑定在作用域入口即存在，读取不会抛异常，也没有 getter。
     expect(isPureExpression(declared.node, declared)).toBe(true);
     // 未绑定标识符可能解析到 globalThis 上的访问器属性：

@@ -4,7 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expectSameBehavior } from "./helpers.js";
 
-const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();
+const squeeze = (code: string) => code.replaceAll(/\s+/g, " ").trim();
+
+function rejectionOf(result: ReturnType<typeof rebuildBundle>) {
+  if (!result.audit.rejection) {
+    throw new Error("expected an audit rejection");
+  }
+
+  return result.audit.rejection;
+}
 
 describe("rebuildBundle: result contract", () => {
   it("returns code, changed and a verified audit", () => {
@@ -69,8 +77,8 @@ describe("rebuildBundle: result contract", () => {
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(input);
     expect(result.changed).toBe(false);
-    expect(result.audit.rejection.code).toBe("contract-violation");
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(rejectionOf(result).code).toBe("contract-violation");
+    expect(rejectionOf(result).check).toBe("moduleLinkage");
   });
 
   it("keeps an unverified result only when strict is disabled", () => {
@@ -131,7 +139,7 @@ describe("rebuildBundle: test-only hooks", () => {
 
     expect(result.audit.status).toBe("reverted");
     expect(result.code).toBe(input);
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(rejectionOf(result).check).toBe("moduleLinkage");
   });
 
   it("honours the explicit CJ_ALLOW_TEST_HOOKS escape hatch", () => {
@@ -145,7 +153,7 @@ describe("rebuildBundle: test-only hooks", () => {
     });
 
     expect(result.audit.status).toBe("unverified");
-    expect(result.audit.rejection.check).toBe("moduleLinkage");
+    expect(rejectionOf(result).check).toBe("moduleLinkage");
   });
 });
 
@@ -288,8 +296,9 @@ describe("rebuildBundle: option safety", () => {
   });
 
   it("rejects invalid transform selections", () => {
+    // SAFETY: this test intentionally passes an invalid runtime transform value.
     expect(() =>
-      rebuildBundle("1;", { transforms: { deadBindings: "yes" } })
+      rebuildBundle("1;", { transforms: { deadBindings: "yes" as never } })
     ).toThrow(/transforms/i);
   });
 

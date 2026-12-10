@@ -17,8 +17,36 @@ const VALUES = [
   "false",
 ];
 
+type ObservedPrimitive =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined;
+
+type Observed =
+  | ObservedPrimitive
+  | Date
+  | RegExp
+  | readonly Observed[]
+  | { readonly [key: string]: Observed };
+
+interface GeneratedProgram {
+  code: string;
+  args: Observed[][];
+}
+
+interface Mismatch {
+  code: string;
+  args: Observed[];
+  original: string;
+  transformed: string;
+}
+
 // 固定种子的线性同余生成器：同一输入每次得到同一程序序列。
-function createRandom(seed) {
+function createRandom(seed: number) {
   let state = seed;
 
   return () => {
@@ -28,12 +56,18 @@ function createRandom(seed) {
   };
 }
 
-function pick(random, values) {
-  return values[Math.floor(random() * values.length)];
+function pick<T>(random: () => number, values: readonly T[]) {
+  const value = values.at(Math.floor(random() * values.length));
+
+  if (value === undefined) {
+    throw new RangeError("cannot pick from an empty list");
+  }
+
+  return value;
 }
 
 /** 标签编码：区分 NaN / -0 / undefined / 对象，避免 JSON 丢失信息。 */
-function encode(value) {
+function encode(value: Observed) {
   if (typeof value === "number") {
     if (Number.isNaN(value)) {
       return "NaN";
@@ -52,7 +86,7 @@ function encode(value) {
   return `${typeof value}:${String(value)}`;
 }
 
-function observe(code, args) {
+function observe(code: string, args: readonly Observed[]) {
   try {
     const value = vm.runInNewContext(
       `(() => { ${code}; return f(${args.map((arg) => JSON.stringify(arg)).join(",")}); })()`,
@@ -62,11 +96,11 @@ function observe(code, args) {
 
     return `ok:${encode(value)}`;
   } catch (error) {
-    return `error:${error?.name ?? "Error"}`;
+    return `error:${error instanceof Error ? error.name : "Error"}`;
   }
 }
 
-const INTRA_NODE_EXPRESSIONS = [
+const INTRA_NODE_EXPRESSIONS: ((w1: string, w2: string) => string)[] = [
   (w1, w2) => `(p ? x=${w1} : x=${w2}) + x`,
   (w1) => `(p || (x=${w1})) + x`,
   (w1) => `(p && (x=${w1})) + x`,
@@ -79,7 +113,7 @@ const INTRA_NODE_EXPRESSIONS = [
   (w1, w2) => `(x=${w1}) + x + (x=${w2})`,
 ];
 
-const CLOSURE_PROGRAMS = [
+const CLOSURE_PROGRAMS: ((w: string) => string)[] = [
   (w) =>
     `function f(q){let x=1;const o={get v(){x=${w};return 0}};return o.v+x}`,
   (w) => `function f(q){let x=1;const o={set v(n){x=${w}}};o.v=0;return x}`,
@@ -90,8 +124,8 @@ const CLOSURE_PROGRAMS = [
   (w) => `function f(q){let x=1;const g=()=>x;x=${w};return g()+x}`,
 ];
 
-function intraNodePrograms(random, count) {
-  const programs = [];
+function intraNodePrograms(random: () => number, count: number) {
+  const programs: GeneratedProgram[] = [];
 
   for (let index = 0; index < count; index++) {
     const init = pick(random, VALUES);
@@ -108,8 +142,8 @@ function intraNodePrograms(random, count) {
   return programs;
 }
 
-function closurePrograms(random, count) {
-  const programs = [];
+function closurePrograms(random: () => number, count: number) {
+  const programs: GeneratedProgram[] = [];
 
   for (let index = 0; index < count; index++) {
     const write = pick(random, VALUES);
@@ -132,7 +166,7 @@ describe("scalar propagation · deterministic property review", () => {
   it("keeps intra-node writes behaviourally equivalent", () => {
     const random = createRandom(0x5eed_1234);
     const programs = intraNodePrograms(random, 40);
-    const mismatches = [];
+    const mismatches: Mismatch[] = [];
 
     for (const program of programs) {
       const result = rebuildBundle(program.code, TRIAL);
@@ -155,7 +189,7 @@ describe("scalar propagation · deterministic property review", () => {
   it("keeps closure and arguments writes behaviourally equivalent", () => {
     const random = createRandom(0xc105_5eed);
     const programs = closurePrograms(random, 35);
-    const mismatches = [];
+    const mismatches: Mismatch[] = [];
 
     for (const program of programs) {
       const result = rebuildBundle(program.code, TRIAL);

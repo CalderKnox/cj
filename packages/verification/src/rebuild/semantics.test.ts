@@ -8,7 +8,7 @@ import { execute } from "../vv/harness/execute.js";
 import { DIFFERENTIAL_ONLY_CASES, SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";
 
-const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
+const targetPath = new URL("../../../../sample/mssdk.min.js", import.meta.url);
 
 describe("differential: input and rebuilt program have identical behavior", () => {
   it.each([...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES])(
@@ -74,11 +74,11 @@ describe("differential: failure modes stay fail-closed", () => {
     const result = rebuildBundle(input);
     expect(result.audit.status).toBe("verified");
     // 如果重建过程执行了源码（例如 new Function），这个全局会被写入。
-    expect(globalThis.__cj_rebuild_probe).toBeUndefined();
+    expect(Reflect.get(globalThis, "__cj_rebuild_probe")).toBeUndefined();
 
     // 该程序在隔离 vm 中确实会写全局，证明上面的断言不是空转。
     execute(input);
-    expect(globalThis.__cj_rebuild_probe).toBeUndefined();
+    expect(Reflect.get(globalThis, "__cj_rebuild_probe")).toBeUndefined();
   });
 
   it("marks unverifiable source-text introspection explicitly", () => {

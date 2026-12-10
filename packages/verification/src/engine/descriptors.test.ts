@@ -5,10 +5,35 @@ import {
   fingerprintResult,
   verifyEquivalence,
 } from "@cj/engine";
+import type {
+  DecodedRecord,
+  DecodedValue,
+} from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 8, maxResultEntries: 50 };
-const RUNTIMES = ["quickjs", "vm"];
+const RUNTIMES = ["quickjs", "vm"] as const;
+
+const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  !(value instanceof Date) &&
+  !(value instanceof RegExp) &&
+  !(value instanceof Map) &&
+  !(value instanceof Set) &&
+  !ArrayBuffer.isView(value);
+
+const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
+  if (!isDecodedRecord(value)) {
+    throw new TypeError("expected a decoded record");
+  }
+
+  return value;
+};
+
+const addedOf: (value: DecodedValue) => DecodedRecord = (value) =>
+  recordOf(recordOf(value).added);
 
 // P3-B 观测扩展：自有属性描述符 / 函数 name-length / symbol 键。
 //
@@ -31,7 +56,7 @@ describe("own property descriptor observation", () => {
           );
 
           expect(describeObservable(plain.value)).toBe('{"x":1}');
-          expect(hidden.value.x).toEqual({
+          expect(recordOf(hidden.value).x).toEqual({
             $type: "property",
             value: 1,
             enumerable: false,
@@ -55,7 +80,7 @@ describe("own property descriptor observation", () => {
             "(function () { var o = {}; o.x = 1; return o; })()"
           );
 
-          expect(writableOnly.value.x).toEqual({
+          expect(recordOf(writableOnly.value).x).toEqual({
             $type: "property",
             value: 1,
             enumerable: true,
@@ -81,12 +106,12 @@ describe("own property descriptor observation", () => {
             "(function () { var o = {}; Object.defineProperty(o, 'x', { get: function () { return 1; } }); return o; })()"
           );
 
-          expect(data.value.x.$type).toBe("property");
-          expect(accessor.value.x.$type).toBe("accessor");
-          expect(accessor.value.x.get).toBe(true);
-          expect(accessor.value.x.set).toBe(false);
-          expect(accessor.value.x.enumerable).toBe(false);
-          expect(accessor.value.x.configurable).toBe(false);
+          expect(recordOf(recordOf(data.value).x).$type).toBe("property");
+          expect(recordOf(recordOf(accessor.value).x).$type).toBe("accessor");
+          expect(recordOf(recordOf(accessor.value).x).get).toBe(true);
+          expect(recordOf(recordOf(accessor.value).x).set).toBe(false);
+          expect(recordOf(recordOf(accessor.value).x).enumerable).toBe(false);
+          expect(recordOf(recordOf(accessor.value).x).configurable).toBe(false);
           expect(fingerprintResult(data)).not.toBe(fingerprintResult(accessor));
         } finally {
           await sandbox.dispose();
@@ -104,10 +129,10 @@ describe("own property descriptor observation", () => {
             "(function () { var o = {}; Object.defineProperty(o, 'x', { set: function (v) {} }); return o; })()"
           );
 
-          expect(getter.value.x.get).toBe(true);
-          expect(getter.value.x.set).toBe(false);
-          expect(setter.value.x.get).toBe(false);
-          expect(setter.value.x.set).toBe(true);
+          expect(recordOf(recordOf(getter.value).x).get).toBe(true);
+          expect(recordOf(recordOf(getter.value).x).set).toBe(false);
+          expect(recordOf(recordOf(setter.value).x).get).toBe(false);
+          expect(recordOf(recordOf(setter.value).x).set).toBe(true);
           expect(fingerprintResult(getter)).not.toBe(fingerprintResult(setter));
         } finally {
           await sandbox.dispose();
@@ -220,7 +245,7 @@ describe("post-execution global descriptors", () => {
         "Object.defineProperty(globalThis, '__hidden', { value: 1 }); 0"
       );
 
-      expect(hidden.state.added.__hidden).toEqual({
+      expect(addedOf(hidden.state).__hidden).toEqual({
         "@@descriptor": "data",
         value: 1,
         enumerable: false,
@@ -238,7 +263,7 @@ describe("post-execution global descriptors", () => {
         "Object.defineProperty(globalThis, '__acc', { get: function () { return 1; } }); 0"
       );
 
-      expect(accessor.state.added.__acc).toMatchObject({
+      expect(addedOf(accessor.state).__acc).toMatchObject({
         "@@descriptor": "accessor",
         get: true,
         set: false,
@@ -272,7 +297,7 @@ describe("post-execution global descriptors", () => {
     try {
       const plain = runtime.measure("globalThis.__p = 1; 0");
 
-      expect(plain.state.added.__p).toBe(1);
+      expect(addedOf(plain.state).__p).toBe(1);
     } finally {
       await runtime.dispose();
     }
@@ -290,8 +315,10 @@ describe("post-execution global descriptors", () => {
         "globalThis[Symbol('x')] = 1; 0"
       ).state;
 
-      expect(registeredState.addedSymbols).toHaveProperty("Symbol.for(x)");
-      expect(uniqueState.addedSymbols).toHaveProperty("Symbol(x)");
+      expect(recordOf(registeredState).addedSymbols).toHaveProperty(
+        "Symbol.for(x)"
+      );
+      expect(recordOf(uniqueState).addedSymbols).toHaveProperty("Symbol(x)");
       expect(
         registered.fingerprint("globalThis[Symbol.for('x')] = 1; 0")
       ).not.toBe(unique.fingerprint("globalThis[Symbol('x')] = 1; 0"));

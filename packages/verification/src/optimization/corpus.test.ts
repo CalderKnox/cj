@@ -4,22 +4,49 @@ import vm from "node:vm";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
-const CASES = JSON.parse(
+interface CorpusBehavior {
+  expression: string;
+  value: unknown;
+}
+
+interface CorpusEntry {
+  id: string;
+  code: string;
+  trial?: boolean;
+  group?: string;
+  contains?: string[];
+  absent?: string[];
+  refusals?: string[];
+  behavior?: CorpusBehavior[];
+}
+
+const CASES: CorpusEntry[] = JSON.parse(
   fs.readFileSync(new URL("corpus.json", import.meta.url), "utf8")
 );
 
-function normalize(code) {
+const required: <T>(value: T | undefined, label: string) => T = (
+  value,
+  label
+) => {
+  if (value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+};
+
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function rebuild(entry) {
+function rebuild(entry: CorpusEntry) {
   return rebuildBundle(
     entry.code,
     entry.trial ? { transforms: { scalarPropagation: true } } : {}
   );
 }
 
-function run(code, expression) {
+function run(code: string, expression: string) {
   return vm.runInNewContext(
     `(() => { ${code}; return (${expression}); })()`,
     {},
@@ -56,7 +83,10 @@ describe("frozen optimization corpus", () => {
   }
 
   it("records at least one verified cross-block recovery over the default entry", () => {
-    const entry = CASES.find((item) => item.id === "cross-block/switch-same");
+    const entry = required(
+      CASES.find((item) => item.id === "cross-block/switch-same"),
+      "cross-block case"
+    );
     const baseline = normalize(rebuildBundle(entry.code).code);
     const trial = rebuild(entry);
 

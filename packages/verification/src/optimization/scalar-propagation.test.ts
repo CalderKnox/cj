@@ -5,15 +5,18 @@ import { describe, expect, it } from "vitest";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 
-function trial(code, options = {}) {
+type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
+type RebuildResult = ReturnType<typeof rebuildBundle>;
+
+function trial(code: string, options: RebuildOptions = {}) {
   return rebuildBundle(code, { ...TRIAL, ...options });
 }
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function run(code, expression) {
+function run(code: string, expression: string) {
   return vm.runInNewContext(
     `(() => { ${code}; return (${expression}); })()`,
     {},
@@ -23,7 +26,7 @@ function run(code, expression) {
   );
 }
 
-function refusalCodes(audit) {
+function refusalCodes(audit: RebuildResult["audit"]) {
   return audit.refusals.map((entry) => entry.code);
 }
 
@@ -47,7 +50,13 @@ describe("scalar propagation · cross-block constants", () => {
     expect(normalize(baseline.code)).toContain("return x + 1;");
     expect(normalize(result.code)).toContain("return 8;");
     expect(result.audit.transforms.scalarReplacement).toBeGreaterThan(0);
-    expect(result.audit.transforms.scalarFactStats.proven).toBeGreaterThan(0);
+    const factStats = result.audit.transforms.scalarFactStats;
+
+    if (!factStats) {
+      throw new Error("expected scalar fact statistics");
+    }
+
+    expect(factStats.proven).toBeGreaterThan(0);
     expect(run(result.code, "f(1)")).toBe(8);
     expect(run(result.code, "f(2)")).toBe(8);
   });
@@ -275,12 +284,12 @@ describe("scalar propagation · adversarial read points", () => {
   });
 });
 
-function runWithLogs(code, expression) {
-  const logs = [];
+function runWithLogs(code: string, expression: string) {
+  const logs: string[] = [];
 
   const value = vm.runInNewContext(
     `(() => { ${code}; return (${expression}); })()`,
-    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    { console: { log: (...args: unknown[]) => logs.push(args.join(" ")) } },
     { timeout: 1000 }
   );
 

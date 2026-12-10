@@ -3,9 +3,19 @@ import vm from "node:vm";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
+import type { Arbitrary } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { describeValueDetailed } from "../vv/harness/stable.js";
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- pipeline output is untyped at this boundary
+const sourceText: (value: unknown) => string = (value) => {
+  if (typeof value !== "string") {
+    throw new TypeError("expected source text");
+  }
+
+  return value;
+};
 
 /**
  * 顶层完成值（script completion value）差分搜索。
@@ -146,7 +156,7 @@ const BOOLEAN = fc.oneof(
  * 每一处声明使用构造期唯一的名字，因此 `let` / `const` 在同一个 switch
  * 词法作用域里也不会重复声明。
  */
-function leafForm(id) {
+function leafForm(id: string) {
   const value = `v_${id}`;
   const other = `w_${id}`;
 
@@ -186,12 +196,15 @@ function leafForm(id) {
  * `break` / `continue`），这正是完成值必须“穿透”后续空值语句的语义。
  */
 function programArbitrary() {
-  function form(depth, id) {
+  const form: (depth: number, id: string) => Arbitrary<string> = (
+    depth,
+    id
+  ) => {
     if (depth <= 0) {
       return leafForm(id);
     }
 
-    const child = (suffix) => form(depth - 1, `${id}${suffix}`);
+    const child = (suffix: string) => form(depth - 1, `${id}${suffix}`);
 
     return fc.oneof(
       { arbitrary: leafForm(id), weight: 3 },
@@ -350,7 +363,7 @@ function programArbitrary() {
         .tuple(EXPR)
         .map(([expr]) => `lblb_${id}: { ${expr}; break lblb_${id}; }`)
     );
-  }
+  };
 
   return form(2, "P");
 }
@@ -358,7 +371,7 @@ function programArbitrary() {
 const PROGRAM = programArbitrary();
 
 /** 去掉堆栈位置信息，避免同样的语义错误因行列号变化被判为不同。 */
-function sanitizeMessage(message) {
+function sanitizeMessage(message: string) {
   return String(message)
     .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
     .replaceAll(
@@ -382,7 +395,7 @@ function sanitizeMessage(message) {
  *   timedOut: boolean,
  * }}
  */
-function runCompletion(code) {
+function runCompletion(code: string) {
   try {
     const completion = vm.runInNewContext(
       code,
@@ -396,19 +409,39 @@ function runCompletion(code) {
 
     return { ok: true, value: describeValueDetailed(completion).text };
   } catch (error) {
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined;
+    const codeValue = typeof errorCode === "string" ? errorCode : null;
+    const name =
+      typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      typeof error.name === "string"
+        ? error.name
+        : "Error";
+    const message =
+      typeof error === "object" &&
+      error !== null &&
+      "message" in error &&
+      typeof error.message === "string"
+        ? error.message
+        : String(error);
+
     return {
       ok: false,
       error: {
-        name: error?.name ?? "Error",
-        message: sanitizeMessage(error?.message ?? String(error)),
-        code: typeof error?.code === "string" ? error.code : null,
+        name,
+        message: sanitizeMessage(message),
+        code: codeValue,
       },
-      timedOut: error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT",
+      timedOut: codeValue === "ERR_SCRIPT_EXECUTION_TIMEOUT",
     };
   }
 }
 
-function expectSameCompletion(output, input, label) {
+function expectSameCompletion(output: string, input: string, label: string) {
   expect(
     runCompletion(output),
     `${label}\n--- input ---\n${input}\n--- output ---\n${output}`
@@ -419,7 +452,7 @@ describe("property: top-level completion value survives deobfuscate()", () => {
   it("keeps the script completion value, thrown errors and timeouts", () => {
     fc.assert(
       fc.property(PROGRAM, (code) => {
-        const output = deobfuscate(code);
+        const output = sourceText(deobfuscate(code));
         expect(output).toBeTypeOf("string");
         expectSameCompletion(output, code, "deobfuscate");
       }),
@@ -439,7 +472,7 @@ describe("property: top-level completion value survives rebuildBundle()", () => 
           expect(result.code).toBe(code);
         }
 
-        expectSameCompletion(result.code, code, "rebuildBundle");
+        expectSameCompletion(sourceText(result.code), code, "rebuildBundle");
       }),
       { numRuns: 200, seed: 0xc0_de_10_02 }
     );
@@ -451,7 +484,7 @@ describe("property: top-level completion value survives rebuildBundle()", () => 
 // 一旦完成值保护回退，它们会立即变红。
 // ---------------------------------------------------------------------------
 
-const PRESERVED_CASES = [
+const PRESERVED_CASES: readonly (readonly [string, string])[] = [
   ["top-level var declaration + assignment", "var a; a = 1;"],
   ["top-level let declaration + assignment", "let b; b = 2;"],
   ["const declaration then reference", "const c = 3; c;"],
@@ -516,19 +549,19 @@ const PRESERVED_CASES = [
 describe("regression: completion value is preserved for covered forms", () => {
   for (const [name, code] of PRESERVED_CASES) {
     it(`deobfuscate keeps ${name}`, () => {
-      expectSameCompletion(deobfuscate(code), code, "deobfuscate");
+      expectSameCompletion(sourceText(deobfuscate(code)), code, "deobfuscate");
     });
 
     it(`rebuildBundle keeps ${name}`, () => {
       const result = rebuildBundle(code);
       expect(result.audit.status).toBe("verified");
-      expectSameCompletion(result.code, code, "rebuildBundle");
+      expectSameCompletion(sourceText(result.code), code, "rebuildBundle");
     });
   }
 });
 
 describe("regression: thrown errors stay identical", () => {
-  const cases = [
+  const cases: readonly (readonly [string, string])[] = [
     ["terminal error", 'var a; a = 1; throw new Error("boom");'],
     ["terminal type error", "var a; a = 1; null.property;"],
     ["bigint mixed arithmetic", "var a; a = 1n + 1;"],
@@ -536,13 +569,13 @@ describe("regression: thrown errors stay identical", () => {
 
   for (const [name, code] of cases) {
     it(`deobfuscate keeps ${name}`, () => {
-      expectSameCompletion(deobfuscate(code), code, "deobfuscate");
+      expectSameCompletion(sourceText(deobfuscate(code)), code, "deobfuscate");
     });
 
     it(`rebuildBundle keeps ${name}`, () => {
       const result = rebuildBundle(code);
       expect(result.audit.status).toBe("verified");
-      expectSameCompletion(result.code, code, "rebuildBundle");
+      expectSameCompletion(sourceText(result.code), code, "rebuildBundle");
     });
   }
 });
@@ -555,7 +588,7 @@ describe("regression: thrown errors stay identical", () => {
 // 的值）。修复后 `break` / `continue` 不再被视为可安全折叠的非空完成值。
 // ---------------------------------------------------------------------------
 
-function expectBaseline(code, value) {
+function expectBaseline(code: string, value: string) {
   expect(runCompletion(code)).toEqual({ ok: true, value });
 }
 

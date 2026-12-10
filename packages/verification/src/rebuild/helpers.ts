@@ -1,28 +1,68 @@
 import { parse } from "@babel/parser";
+import type * as t from "@babel/types";
 import { expect } from "vitest";
 
 import { execute } from "../vv/harness/execute.js";
 
-const PARSER_OPTIONS = {
+const PARSER_OPTIONS: NonNullable<Parameters<typeof parse>[1]> = {
   sourceType: "unambiguous",
   allowReturnOutsideFunction: true,
-  plugins: ["topLevelAwait"],
 };
 
+interface Variant {
+  code: string;
+  pick: (body: readonly t.Statement[]) => t.Node | null | undefined;
+}
+
+function pickExpression(body: readonly t.Statement[]) {
+  const statement = body[0];
+
+  return statement?.type === "ExpressionStatement"
+    ? statement.expression
+    : null;
+}
+
+function returnedArgument(expression: t.Expression) {
+  if (
+    expression.type !== "FunctionExpression" &&
+    expression.type !== "ArrowFunctionExpression"
+  ) {
+    return null;
+  }
+
+  const body = expression.body;
+
+  if (body.type !== "BlockStatement") {
+    return null;
+  }
+
+  const first = body.body[0];
+
+  return first?.type === "ReturnStatement" ? (first.argument ?? null) : null;
+}
+
 /** 把源码解析为单个表达式节点；必要时包进 async / generator 上下文。 */
-export function parseExpression(source) {
-  const variants = [
+export function parseExpression(source: string) {
+  const variants: Variant[] = [
     {
       code: `(${source})`,
-      pick: (body) => body[0].expression,
+      pick: (body) => pickExpression(body),
     },
     {
       code: `(async function () { return (${source}); })`,
-      pick: (body) => body[0].expression.body.body[0].argument,
+      pick: (body) => {
+        const expression = pickExpression(body);
+
+        return expression ? returnedArgument(expression) : null;
+      },
     },
     {
       code: `(function* () { return (${source}); })`,
-      pick: (body) => body[0].expression.body.body[0].argument,
+      pick: (body) => {
+        const expression = pickExpression(body);
+
+        return expression ? returnedArgument(expression) : null;
+      },
     },
   ];
 
@@ -30,27 +70,47 @@ export function parseExpression(source) {
 }
 
 /** 把源码解析为单条语句节点；必要时包进循环 / 函数上下文。 */
-export function parseStatement(source) {
-  const variants = [
+export function parseStatement(source: string) {
+  const variants: Variant[] = [
     {
       code: source,
-      pick: (body) => body[0],
+      pick: (body) => body[0] ?? null,
     },
     {
       code: `while (true) { ${source} }`,
-      pick: (body) => body[0].body.body[0],
+      pick: (body) => {
+        const statement = body[0];
+
+        if (statement?.type !== "WhileStatement") {
+          return null;
+        }
+
+        const block = statement.body;
+
+        return block.type === "BlockStatement" ? (block.body[0] ?? null) : null;
+      },
     },
     {
       code: `function f() { ${source} }`,
-      pick: (body) => body[0].body.body[0],
+      pick: (body) => {
+        const statement = body[0];
+
+        if (statement?.type !== "FunctionDeclaration") {
+          return null;
+        }
+
+        const block = statement.body;
+
+        return block.type === "BlockStatement" ? (block.body[0] ?? null) : null;
+      },
     },
   ];
 
   return parseFirst(variants, source);
 }
 
-function parseFirst(variants, source) {
-  let lastError = null;
+function parseFirst(variants: Variant[], source: string) {
+  let lastError: Error | null = null;
 
   for (const variant of variants) {
     try {
@@ -61,7 +121,7 @@ function parseFirst(variants, source) {
         return picked;
       }
     } catch (error) {
-      lastError = error;
+      lastError = error instanceof Error ? error : new Error(String(error));
     }
   }
 
@@ -69,9 +129,10 @@ function parseFirst(variants, source) {
 }
 
 /** 在隔离 vm 中执行并以行为指纹比较原程序与重建程序。 */
-export function expectSameBehavior(input, output, label = "") {
+export function expectSameBehavior(input: string, output: string, label = "") {
   const before = execute(input);
   const after = execute(output);
+
   expect(
     after,
     `${label}\n--- input ---\n${input}\n--- output ---\n${output}`

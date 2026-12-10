@@ -17,6 +17,17 @@ const TAINTED = `
   }
 `;
 
+const required: <T>(value: T | undefined | null, label: string) => T = (
+  value,
+  label
+) => {
+  if (value === undefined || value === null) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+};
+
 describe("rebuildBundle analysis integration", () => {
   it("does not run analysis by default", () => {
     const result = rebuildBundle(CODE);
@@ -31,12 +42,19 @@ describe("rebuildBundle analysis integration", () => {
 
     expect(analyzed.code).toBe(baseline.code);
     expect(analyzed.audit.status).toBe("verified");
-    expect(analyzed.audit.analysis).toMatchObject({
+    const analysis = required(analyzed.audit.analysis, "analysis");
+
+    expect(analysis).toMatchObject({
       schemaVersion: 1,
       engine: "cj-analysis",
     });
-    expect(analyzed.audit.analysis.complete).toBeTypeOf("boolean");
-    expect(analyzed.audit.analysis.functions).toBeGreaterThan(0);
+    expect(analysis.complete).toBeTypeOf("boolean");
+
+    if (!("functions" in analysis)) {
+      throw new Error("analysis summary has no functions");
+    }
+
+    expect(analysis.functions).toBeGreaterThan(0);
   });
 
   it("accepts analysis options and reports taint findings", () => {
@@ -50,13 +68,26 @@ describe("rebuildBundle analysis integration", () => {
     const baseline = rebuildBundle(TAINTED);
     expect(result.code).toBe(baseline.code);
     expect(result.code).toContain("eval(raw)");
-    expect(result.audit.analysis.analyses).toEqual(["taint"]);
-    expect(result.audit.analysis.taint.findings).toBeGreaterThan(0);
-    expect(result.audit.analysis.complete).toBe(false);
+    const analysis = required(result.audit.analysis, "analysis");
+
+    if (!("analyses" in analysis)) {
+      throw new Error("analysis summary has no analyses");
+    }
+
+    expect(analysis.analyses).toEqual(["taint"]);
+    if (!analysis.taint) {
+      throw new Error("analysis summary has no taint findings");
+    }
+
+    expect(analysis.taint.findings).toBeGreaterThan(0);
+    expect(analysis.complete).toBe(false);
   });
 
   it("rejects invalid analysis option types", () => {
-    expect(() => rebuildBundle(CODE, { analysis: "yes" })).toThrow(/analysis/);
+    // SAFETY: this test intentionally passes an invalid runtime option.
+    expect(() => rebuildBundle(CODE, { analysis: "yes" as never })).toThrow(
+      /analysis/
+    );
     expect(() =>
       rebuildBundle(CODE, { analysis: { analyses: ["not-a-layer"] } })
     ).toThrow(/unknown analysis/);
@@ -74,16 +105,26 @@ describe("rebuildBundle analysis integration", () => {
 
     expect(analyzed.code).toBe(baseline.code);
     expect(analyzed.audit.status).toBe("verified");
-    expect(analyzed.audit.insight).toMatchObject({
+    const insight = required(analyzed.audit.insight, "insight");
+
+    expect(insight).toMatchObject({
       schemaVersion: 1,
       engine: "cj-restore-evidence",
     });
-    expect(analyzed.audit.insight.counts.insights).toBeGreaterThanOrEqual(0);
-    expect(analyzed.audit.insight.candidates).toBeTypeOf("object");
+
+    if (!("counts" in insight)) {
+      throw new Error("insight evidence has no counts");
+    }
+
+    expect(insight.counts.insights).toBeGreaterThanOrEqual(0);
+    expect(insight.candidates).toBeTypeOf("object");
   });
 
   it("rejects invalid insight option types", () => {
-    expect(() => rebuildBundle(CODE, { insight: "yes" })).toThrow(/insight/);
+    // SAFETY: this test intentionally passes an invalid runtime option.
+    expect(() => rebuildBundle(CODE, { insight: "yes" as never })).toThrow(
+      /insight/
+    );
   });
 
   it("passes an injected runtime trace into audit.insight", () => {
@@ -98,7 +139,18 @@ describe("rebuildBundle analysis integration", () => {
       },
     });
 
-    expect(result.audit.insight.trace).toBeTruthy();
-    expect(result.audit.insight.trace.complete).toBe(true);
+    const insight = required(result.audit.insight, "insight");
+
+    if (!("trace" in insight)) {
+      throw new Error("insight evidence has no trace");
+    }
+
+    expect(insight.trace).toBeTruthy();
+
+    if (!insight.trace) {
+      throw new Error("insight evidence has no trace");
+    }
+
+    expect(insight.trace.complete).toBe(true);
   });
 });

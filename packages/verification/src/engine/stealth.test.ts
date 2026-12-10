@@ -1,6 +1,47 @@
 import { createSandbox, runProbes } from "@cj/engine";
 import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
+import type { SandboxOutcome } from "@cj/engine/quickjs-sandbox.js";
+import type {
+  DecodedRecord,
+  DecodedValue,
+} from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
+
+const at: <T>(items: readonly T[], index: number) => T = (items, index) => {
+  const item = items.at(index);
+
+  if (item === undefined) {
+    throw new RangeError(`missing index ${index}`);
+  }
+
+  return item;
+};
+
+const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  !(value instanceof Date) &&
+  !(value instanceof RegExp) &&
+  !(value instanceof Map) &&
+  !(value instanceof Set) &&
+  !ArrayBuffer.isView(value);
+
+const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
+  if (!isDecodedRecord(value)) {
+    throw new TypeError("expected a decoded record");
+  }
+
+  return value;
+};
+
+function successValue(outcome: SandboxOutcome) {
+  if (!outcome.ok) {
+    throw new Error("expected a successful sandbox lookup");
+  }
+
+  return outcome.value;
+}
 
 describe("traceless browser surface", () => {
   it("removes interpreter-only globals and V8 host error APIs", async () => {
@@ -84,12 +125,12 @@ describe("traceless browser surface", () => {
         "({ tag: Object.prototype.toString.call(Intl), number: new Intl.NumberFormat().format(1234.5), date: new Intl.DateTimeFormat().format(new Date(0)), zone: new Intl.DateTimeFormat().resolvedOptions().timeZone, local: new Date(0).toString() })"
       );
 
-      expect(result.value.tag).toBe("[object Intl]");
-      expect(result.value.number).toBe("1,234.5");
-      expect(result.value.date).toBe("12/31/1969");
-      expect(result.value.zone).toBe("America/Los_Angeles");
-      expect(result.value.local).toContain("GMT-0800");
-      expect(result.value.local).toContain("Pacific Standard Time");
+      expect(recordOf(result.value).tag).toBe("[object Intl]");
+      expect(recordOf(result.value).number).toBe("1,234.5");
+      expect(recordOf(result.value).date).toBe("12/31/1969");
+      expect(recordOf(result.value).zone).toBe("America/Los_Angeles");
+      expect(recordOf(result.value).local).toContain("GMT-0800");
+      expect(recordOf(result.value).local).toContain("Pacific Standard Time");
     } finally {
       await sandbox.dispose();
     }
@@ -189,20 +230,20 @@ describe("traceless browser surface", () => {
         })()
       `);
 
-      expect(result.value.div).toEqual([
+      expect(recordOf(result.value).div).toEqual([
         "[object HTMLDivElement]",
         true,
         true,
         true,
       ]);
-      expect(result.value.canvas).toEqual([
+      expect(recordOf(result.value).canvas).toEqual([
         "[object HTMLCanvasElement]",
         "[object CanvasRenderingContext2D]",
         true,
         "[object WebGLRenderingContext]",
       ]);
-      expect(result.value.image).toEqual(["[object ImageData]", 16]);
-      expect(result.value.platform).toEqual([
+      expect(recordOf(result.value).image).toEqual(["[object ImageData]", 16]);
+      expect(recordOf(result.value).platform).toEqual([
         1,
         true,
         1,
@@ -223,7 +264,11 @@ describe("traceless browser surface", () => {
     try {
       const report = runProbes(sandbox);
       expect(report.total).toBeGreaterThanOrEqual(64);
-      expect(report.failures?.length ?? 0).toBe(0);
+      // SAFETY: `failures` is a legacy field removed from the probe report; the
+      // expectation documents that no failure list is produced.
+      const failures = (report as { failures?: unknown[] }).failures;
+
+      expect(failures?.length ?? 0).toBe(0);
       expect(report.results.filter((entry) => entry.status !== "pass")).toEqual(
         []
       );
@@ -243,18 +288,18 @@ describe("traceless browser surface", () => {
 
     await sandbox.prepare(sources);
 
-    expect(sandbox.evaluate(sources[0])).toEqual({
+    expect(sandbox.evaluate(at(sources, 0))).toEqual({
       ok: true,
       value: "function Object() { [native code] }",
     });
-    expect(sandbox.evaluate(sources[1])).toEqual({
+    expect(sandbox.evaluate(at(sources, 1))).toEqual({
       ok: true,
       value: "undefined,undefined,undefined,undefined",
     });
-    expect(sandbox.evaluate(sources[2]).value).toMatch(
+    expect(successValue(sandbox.evaluate(at(sources, 2)))).toMatch(
       /^Error: probe\n {4}at https:\/\/example\.com\/:1:\d+/
     );
-    expect(sandbox.evaluate(sources[3])).toEqual({
+    expect(sandbox.evaluate(at(sources, 3))).toEqual({
       ok: true,
       value: "undefined,undefined",
     });

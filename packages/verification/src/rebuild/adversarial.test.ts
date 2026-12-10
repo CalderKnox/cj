@@ -7,7 +7,18 @@ import { describe, expect, it } from "vitest";
 import { SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";
 
-const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();
+const squeeze = (code: string) => code.replaceAll(/\s+/g, " ").trim();
+
+const required: <T>(value: T | undefined, label: string) => T = (
+  value,
+  label
+) => {
+  if (value === undefined) {
+    throw new Error(`missing ${label}`);
+  }
+
+  return value;
+};
 
 describe("adversarial: every kept construct survives rebuild", () => {
   it.each(SEMANTIC_CASES)("$id", (testCase) => {
@@ -250,6 +261,11 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
     const refusal = result.audit.refusals.find((entry) => entry.code === code);
 
     expect(refusal, `missing refusal ${code}`).toBeDefined();
+
+    if (!refusal) {
+      throw new Error(`missing refusal ${code}`);
+    }
+
     expect(EFFECT_CATEGORIES).toContain(refusal.category);
     expect(refusal.reason).toBeTypeOf("string");
     expect(refusal.reason.length).toBeGreaterThan(0);
@@ -375,15 +391,15 @@ describe("adversarial: audit proofs and refusals are complete", () => {
     });
 
     // proof.count 必须与 audit.transforms 的计数一致，不能只写“已证明”。
-    expect(byId["pure-statement-removal"].count).toBe(
-      result.audit.transforms.pureStatementRemoval
-    );
-    expect(byId["dead-branch-fold"].count).toBe(
+    expect(
+      required(byId["pure-statement-removal"], "pure-statement-removal").count
+    ).toBe(result.audit.transforms.pureStatementRemoval);
+    expect(required(byId["dead-branch-fold"], "dead-branch-fold").count).toBe(
       result.audit.transforms.deadBranchFold
     );
-    expect(byId["dead-binding-removal"].count).toBe(
-      result.audit.transforms.deadBindingRemoval
-    );
+    expect(
+      required(byId["dead-binding-removal"], "dead-binding-removal").count
+    ).toBe(result.audit.transforms.deadBindingRemoval);
   });
 
   it("refusals are unique, structured and JSON-safe", () => {
@@ -418,19 +434,22 @@ describe("adversarial: audit proofs and refusals are complete", () => {
 });
 
 /** 观察脚本完成值（宿主可见），抛错时记录错误信息。 */
-function observeCompletion(code) {
+function observeCompletion(code: string) {
   try {
     return {
       status: "normal",
       value: vm.runInNewContext(code, {}, { timeout: 1000 }),
     };
   } catch (error) {
-    return { status: "throw", value: String(error?.message ?? error) };
+    return {
+      status: "throw",
+      value: String(error instanceof Error ? error.message : error),
+    };
   }
 }
 
 describe("adversarial: rebuild preserves the script completion value", () => {
-  const COMPLETION_CASES = [
+  const COMPLETION_CASES: readonly (readonly [string, string])[] = [
     ["top-level trailing declaration", "var a; a = 1; var b;"],
     ["top-level trailing empty statement", "var a; a = 1; ;"],
     ["top-level trailing function", "var a; a = 1; function g() {}"],

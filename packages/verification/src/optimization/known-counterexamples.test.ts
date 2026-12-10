@@ -5,12 +5,26 @@ import { describe, expect, it } from "vitest";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 
+type CallArg = string | number | boolean | bigint | null | undefined;
+
+interface CounterexampleCall {
+  args: CallArg[];
+  expected: number;
+}
+
+interface Counterexample {
+  id: string;
+  code: string;
+  refusal: string;
+  calls: CounterexampleCall[];
+}
+
 /**
  * 已知反例：读取点与写入位于同一个 CFG 节点，或被嵌套函数捕获。
  * 节点入口的 reaching definitions / before 状态看不到节点内先执行的赋值，
  * 抽象解释也不会建模 getter / IIFE 的闭包写入；两者都不能证明读取点是常量。
  */
-const COUNTEREXAMPLES = [
+const COUNTEREXAMPLES: Counterexample[] = [
   {
     id: "ternary-assignment",
     code: "function f(p){let x=1;return (p ? x=9 : x=8)+x}",
@@ -58,7 +72,7 @@ const COUNTEREXAMPLES = [
   },
 ];
 
-function observe(code, args) {
+function observe(code: string, args: readonly CallArg[]) {
   return vm.runInNewContext(
     `(() => { ${code}; return f(...__args); })()`,
     { __args: args },
@@ -66,7 +80,7 @@ function observe(code, args) {
   );
 }
 
-function fuzzCampaign(entry) {
+function fuzzCampaign(entry: Counterexample) {
   return {
     cases: entry.calls.map((call, index) => ({
       id: `case-${index}`,
@@ -76,11 +90,11 @@ function fuzzCampaign(entry) {
   };
 }
 
-function refusalCodes(audit) {
+function refusalCodes(audit: ReturnType<typeof rebuildBundle>["audit"]) {
   return (audit.refusals ?? []).map((entry) => entry.code);
 }
 
-function expectBehavior(code, entry) {
+function expectBehavior(code: string, entry: Counterexample) {
   for (const call of entry.calls) {
     expect(observe(code, call.args)).toBe(call.expected);
   }
@@ -117,7 +131,13 @@ describe("known counterexamples · restore and clean", () => {
       });
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.fuzz.differential.counterexamples).toHaveLength(0);
+      const fuzz = "fuzz" in result.audit ? result.audit.fuzz : undefined;
+
+      if (!fuzz || !("differential" in fuzz)) {
+        throw new Error("expected fuzz differential evidence");
+      }
+
+      expect(fuzz.differential.counterexamples).toHaveLength(0);
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });
@@ -129,7 +149,13 @@ describe("known counterexamples · restore and clean", () => {
       });
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.fuzz.differential.counterexamples).toHaveLength(0);
+      const fuzz = "fuzz" in result.audit ? result.audit.fuzz : undefined;
+
+      if (!fuzz || !("differential" in fuzz)) {
+        throw new Error("expected fuzz differential evidence");
+      }
+
+      expect(fuzz.differential.counterexamples).toHaveLength(0);
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });

@@ -8,7 +8,7 @@
  * 取到临时模块，不修改工作树。
  *
  * 运行（仓库根目录）：
- *   node tests/optimization/investigate-bundle-benchmark.js \
+ *   node packages/verification/dist/optimization/investigate-bundle-benchmark.js \
  *     --file sample/mssdk.min.js --repeat 3 --config default,no-cpg --cfa
  *
  * 改前 / 改后端到端：把 HEAD 只读导出到临时目录后，用
@@ -28,9 +28,15 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { buildCallGraph } from "@cj/analysis/callgraph.js";
+import type { CFAAnalysisResult } from "@cj/analysis/cfa.js";
+import type {
+  Investigate,
+  InvestigationResult,
+} from "@cj/analysis/insight-types.js";
 
 import { buildFixture } from "../analysis/helpers.js";
 import { loadAnalyzer } from "./cfa-scale-benchmark.js";
+import type { AnalyzeControlFlow } from "./cfa-scale-benchmark.js";
 
 const CONFIGS = Object.freeze({
   default: { insight: { includeReport: true } },
@@ -38,52 +44,104 @@ const CONFIGS = Object.freeze({
 });
 
 const DEFAULT_MODULE = fileURLToPath(
-  new URL("../../packages/analysis/src/insight.ts", import.meta.url)
+  new URL("../../../../packages/analysis/src/insight.ts", import.meta.url)
 );
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OLD_SPACE_MB = 4_096;
 
-/**
- * @param {number} value
- * @returns {number}
- */
-function round(value) {
+interface ChildLimits {
+  timeoutMs: number;
+  maxOldSpaceMb: number;
+}
+
+interface ChildFailure {
+  failed: true;
+  stopped: string;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  thresholds: ChildLimits;
+  stderr: string;
+  label?: string;
+  module?: string | null;
+}
+
+interface InvestigateRow {
+  label: string;
+  module?: string | null;
+  config: string;
+  bytes: number;
+  medianMs: number;
+  peakRssKb: number;
+  functions: number;
+  complete: boolean;
+  reasons: string[];
+  failed?: false;
+}
+
+interface CfaRow {
+  label: string;
+  legacy: boolean;
+  totalNodes: number;
+  maxFunctionNodes: number;
+  medianMs: number;
+  peakRssKb: number;
+  complete: boolean;
+  failed?: false;
+}
+
+function round(value: number) {
   return Math.round(value * 100) / 100;
 }
 
-/**
- * @param {string} file
- * @returns {string}
- */
-function sha256(file) {
+function sampleAt(samples: number[], index: number) {
+  const value = samples.at(index);
+
+  if (value === undefined) {
+    throw new Error("no samples recorded");
+  }
+
+  return value;
+}
+
+function sha256(file: string) {
   return crypto
     .createHash("sha256")
     .update(fs.readFileSync(file))
     .digest("hex");
 }
 
-/**
- * @param {number[]} samples
- * @returns {{ medianMs: number, minMs: number, maxMs: number }}
- */
-function summarize(samples) {
+function summarize(samples: number[]) {
   const sorted = [...samples].sort((left, right) => left - right);
 
   return {
-    medianMs: round(sorted[Math.floor(sorted.length / 2)]),
-    minMs: round(sorted[0]),
-    maxMs: round(sorted.at(-1)),
+    medianMs: round(sampleAt(sorted, Math.floor(sorted.length / 2))),
+    minMs: round(sampleAt(sorted, 0)),
+    maxMs: round(sampleAt(sorted, -1)),
   };
+}
+
+function resolveConfig(configName: string) {
+  switch (configName) {
+    case "default": {
+      return CONFIGS.default;
+    }
+    case "no-cpg": {
+      return CONFIGS["no-cpg"];
+    }
+    default: {
+      throw new Error(`unknown config: ${configName}`);
+    }
+  }
 }
 
 /**
  * 以绝对路径导入指定版本的洞察入口；改前 / 改后使用同一边界。
- *
- * @param {string} modulePath
- * @returns {Promise<Function>}
  */
-async function loadInvestigate(modulePath) {
-  const module = await import(pathToFileURL(modulePath).href);
+async function loadInvestigate(modulePath: string) {
+  const module: { investigate?: Investigate } = await import(
+    pathToFileURL(modulePath).href
+  );
 
   if (typeof module.investigate !== "function") {
     throw new Error(`${modulePath} does not export investigate()`);
@@ -94,30 +152,28 @@ async function loadInvestigate(modulePath) {
 
 /**
  * 子进程：测量 `investigate()`。
- *
- * @param {string} file
- * @param {string} configName
- * @param {number} repeat
- * @param {Function} investigate
- * @param {string} modulePath
- * @returns {object}
  */
-function measureInvestigate(file, configName, repeat, investigate, modulePath) {
+function measureInvestigate(
+  file: string,
+  configName: string,
+  repeat: number,
+  investigate: Investigate,
+  modulePath: string
+) {
   const code = fs.readFileSync(file, "utf8");
-  const options = CONFIGS[configName];
-
-  if (!options) {
-    throw new Error(`unknown config: ${configName}`);
-  }
-
-  const samples = [];
-  let last = null;
+  const options = resolveConfig(configName);
+  const samples: number[] = [];
+  let last: InvestigationResult | null = null;
 
   for (let index = 0; index < repeat; index++) {
     const started = process.hrtime.bigint();
 
     last = investigate(code, options);
     samples.push(Number(process.hrtime.bigint() - started) / 1_000_000);
+  }
+
+  if (!last) {
+    throw new Error("repeat must be a positive integer");
   }
 
   return {
@@ -146,26 +202,25 @@ function measureInvestigate(file, configName, repeat, investigate, modulePath) {
 
 /**
  * 子进程：测量同一 bundle 的 CFA 阶段。
- *
- * @param {string} file
- * @param {boolean} legacy
- * @param {number} repeat
- * @returns {Promise<object>}
  */
-async function measureCfa(file, legacy, repeat) {
+async function measureCfa(file: string, legacy: boolean, repeat: number) {
   const code = fs.readFileSync(file, "utf8");
   const fixture = buildFixture(code, { sourceType: "script" });
   const callgraph = buildCallGraph(fixture);
-  const analyze = await loadAnalyzer(legacy);
+  const analyze: AnalyzeControlFlow = await loadAnalyzer(legacy);
   const sizes = fixture.functions.map((cfg) => cfg.nodes.length);
-  const samples = [];
-  let last = null;
+  const samples: number[] = [];
+  let last: CFAAnalysisResult | null = null;
 
   for (let index = 0; index < repeat; index++) {
     const started = process.hrtime.bigint();
 
     last = analyze(fixture, { callgraph });
     samples.push(Number(process.hrtime.bigint() - started) / 1_000_000);
+  }
+
+  if (!last) {
+    throw new Error("repeat must be a positive integer");
   }
 
   return {
@@ -187,24 +242,20 @@ async function measureCfa(file, legacy, repeat) {
   };
 }
 
-/**
- * @param {string[]} argv
- * @param {string} name
- * @param {string | null} fallback
- * @returns {string | null}
- */
-function optionValue(argv, name, fallback) {
+const optionValue: (
+  argv: string[],
+  name: string,
+  fallback: string | null
+) => string | null = (argv, name, fallback) => {
   const index = argv.indexOf(name);
 
-  return index === -1 ? fallback : argv[index + 1];
-}
+  return index === -1 ? fallback : (argv[index + 1] ?? fallback);
+};
 
-/**
- * @param {string[]} args
- * @param {{ timeoutMs: number, maxOldSpaceMb: number }} limits
- * @returns {object}
- */
-function runChild(args, limits) {
+const runChild: <T>(args: string[], limits: ChildLimits) => T | ChildFailure = (
+  args,
+  limits
+) => {
   const child = spawnSync(
     process.execPath,
     [`--max-old-space-size=${limits.maxOldSpaceMb}`, ...args],
@@ -214,7 +265,10 @@ function runChild(args, limits) {
       timeout: limits.timeoutMs,
     }
   );
-  const timedOut = child.error?.code === "ETIMEDOUT";
+  const timedOut =
+    child.error !== undefined &&
+    "code" in child.error &&
+    child.error.code === "ETIMEDOUT";
 
   if (child.status !== 0) {
     return {
@@ -225,7 +279,7 @@ function runChild(args, limits) {
           ? `signal:${child.signal}`
           : `exit:${child.status}`,
       exitCode: child.status,
-      signal: child.signal ?? null,
+      signal: child.signal,
       timedOut,
       thresholds: { ...limits },
       stderr: (child.stderr ?? "").trim().split("\n").slice(-6).join(" | "),
@@ -240,18 +294,19 @@ function runChild(args, limits) {
     timedOut: false,
     thresholds: { ...limits },
   };
-}
+};
 
 /**
- * @param {string} file
- * @param {string} mode
- * @param {string} configName
- * @param {number} repeat
- * @param {boolean} legacy
- * @param {string | null} modulePath
- * @returns {string[]}
+ * 构造子进程参数。
  */
-function childArgs(file, mode, configName, repeat, legacy, modulePath) {
+function childArgs(
+  file: string,
+  mode: string,
+  configName: string,
+  repeat: number,
+  legacy: boolean,
+  modulePath: string | null
+) {
   const args = [
     new URL(import.meta.url).pathname,
     "--child",
@@ -276,7 +331,7 @@ function childArgs(file, mode, configName, repeat, legacy, modulePath) {
   return args;
 }
 
-function formatInvestigate(row) {
+function formatInvestigate(row: InvestigateRow) {
   return [
     (row.label ?? "?").padEnd(9),
     row.config.padEnd(10),
@@ -289,7 +344,7 @@ function formatInvestigate(row) {
   ].join("  ");
 }
 
-function formatCfa(row) {
+function formatCfa(row: CfaRow) {
   return [
     (row.legacy ? "legacy" : "current").padEnd(10),
     String(row.totalNodes).padStart(9),
@@ -302,7 +357,8 @@ function formatCfa(row) {
 
 async function main() {
   const argv = process.argv;
-  const file = optionValue(argv, "--file", "sample/mssdk.min.js");
+  const file =
+    optionValue(argv, "--file", "sample/mssdk.min.js") ?? "sample/mssdk.min.js";
   const repeat = Number(optionValue(argv, "--repeat", "3"));
   const timeoutMs = Number(
     optionValue(argv, "--timeout-ms", String(DEFAULT_TIMEOUT_MS))
@@ -310,14 +366,14 @@ async function main() {
   const maxOldSpaceMb = Number(
     optionValue(argv, "--max-old-space-mb", String(DEFAULT_MAX_OLD_SPACE_MB))
   );
-  const limits = { timeoutMs, maxOldSpaceMb };
+  const limits: ChildLimits = { timeoutMs, maxOldSpaceMb };
   const modulePath = path.resolve(
-    optionValue(argv, "--module", DEFAULT_MODULE)
+    optionValue(argv, "--module", DEFAULT_MODULE) ?? DEFAULT_MODULE
   );
 
   if (argv.includes("--child")) {
     const mode = optionValue(argv, "--mode", "investigate");
-    const configName = optionValue(argv, "--config", "default");
+    const configName = optionValue(argv, "--config", "default") ?? "default";
     const legacy = argv.includes("--legacy");
 
     if (mode === "cfa") {
@@ -351,12 +407,12 @@ async function main() {
   }
 
   const withCfa = argv.includes("--cfa");
-  const investigateRows = [];
-  const cfaRows = [];
+  const investigateRows: (InvestigateRow | ChildFailure)[] = [];
+  const cfaRows: (CfaRow | ChildFailure)[] = [];
 
   for (const group of groups) {
     for (const configName of configs) {
-      const row = runChild(
+      const row = runChild<InvestigateRow>(
         childArgs(file, "investigate", configName, repeat, false, group.module),
         limits
       );
@@ -368,11 +424,11 @@ async function main() {
   }
 
   if (withCfa) {
-    const currentRow = runChild(
+    const currentRow = runChild<CfaRow>(
       childArgs(file, "cfa", "default", repeat, false, null),
       limits
     );
-    const legacyRow = runChild(
+    const legacyRow = runChild<CfaRow>(
       childArgs(file, "cfa", "default", repeat, true, null),
       limits
     );

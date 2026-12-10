@@ -1,6 +1,7 @@
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { init, killThreads } from "z3-solver";
+import type { Arith, Context, Solver } from "z3-solver";
 
 import { expectSameBehavior } from "./helpers.js";
 
@@ -12,8 +13,11 @@ import { expectSameBehavior } from "./helpers.js";
  * 具体实现与 JS 语义仍由对抗 + 差分测试覆盖，二者互补。
  */
 
-let api;
-let context;
+type Z3Name = "cj-rebuild-formal";
+type Z3Api = Awaited<ReturnType<typeof init>>;
+
+let api: Z3Api | null = null;
+let context: Context<Z3Name> | null = null;
 
 beforeAll(async () => {
   api = await init();
@@ -26,7 +30,21 @@ afterAll(async () => {
   }
 });
 
-async function prove(id, buildSolver) {
+function ctx() {
+  if (!context) {
+    throw new Error("z3 context was not initialized");
+  }
+
+  return context;
+}
+
+function makeSolver() {
+  const Solver = ctx().Solver;
+
+  return new Solver();
+}
+
+async function prove(id: string, buildSolver: () => Solver<Z3Name>) {
   const solver = buildSolver();
   const result = await solver.check();
 
@@ -35,27 +53,37 @@ async function prove(id, buildSolver) {
 
 const N = 6;
 
-function sums(context, terms) {
+function at<T>(items: readonly T[], index: number) {
+  const item = items.at(index);
+
+  if (item === undefined) {
+    throw new RangeError(`missing index ${index}`);
+  }
+
+  return item;
+}
+
+function sums(context: Context<Z3Name>, terms: readonly Arith<Z3Name>[]) {
   return terms.reduce((acc, term) => acc.add(term), context.Int.val(0));
 }
 
 describe("formal: pure elimination preserves the effect trace", () => {
   it("keeps the relative order of all surviving effectful units", async () => {
     const effects = Array.from({ length: N }, (_, i) =>
-      context.Bool.const(`e${i}`)
+      ctx().Bool.const(`e${i}`)
     );
 
     const removed = Array.from({ length: N }, (_, i) =>
-      context.Bool.const(`r${i}`)
+      ctx().Bool.const(`r${i}`)
     );
 
-    const { Int, If, Not, Implies } = context;
-    const guard = removed.map((r, i) => Implies(r, Not(effects[i])));
+    const { Int, If, Not, Implies } = ctx();
+    const guard = removed.map((r, i) => Implies(r, Not(at(effects, i))));
 
     // 过滤后的索引：已保留单元在输出序列中的位置。
-    const keptBefore = (index) =>
+    const keptBefore = (index: number) =>
       sums(
-        context,
+        ctx(),
         removed.slice(0, index).map((r) => If(r, Int.val(0), Int.val(1)))
       );
 
@@ -65,13 +93,13 @@ describe("formal: pure elimination preserves the effect trace", () => {
       for (let j = i + 1; j < N; j++) {
         laws.push(
           prove(`order/kept/${i}<${j}`, () => {
-            const solver = new context.Solver();
+            const solver = makeSolver();
             solver.add(...guard);
             solver.add(
-              effects[i],
-              effects[j],
-              Not(removed[i]),
-              Not(removed[j])
+              at(effects, i),
+              at(effects, j),
+              Not(at(removed, i)),
+              Not(at(removed, j))
             );
             // 目标：idx(i) < idx(j)。取反应 UNSAT。
             solver.add(Not(keptBefore(i).lt(keptBefore(j))));
@@ -88,31 +116,31 @@ describe("formal: pure elimination preserves the effect trace", () => {
 
   it("preserves the number of executed effects", async () => {
     const effects = Array.from({ length: N }, (_, i) =>
-      context.Bool.const(`ce${i}`)
+      ctx().Bool.const(`ce${i}`)
     );
 
     const removed = Array.from({ length: N }, (_, i) =>
-      context.Bool.const(`cr${i}`)
+      ctx().Bool.const(`cr${i}`)
     );
 
-    const { Int, If, Not, Implies, And } = context;
+    const { Int, If, Not, Implies, And } = ctx();
 
-    const guard = removed.map((r, i) => Implies(r, Not(effects[i])));
+    const guard = removed.map((r, i) => Implies(r, Not(at(effects, i))));
 
     const before = sums(
-      context,
+      ctx(),
       effects.map((effect) => If(effect, Int.val(1), Int.val(0)))
     );
 
     const after = sums(
-      context,
+      ctx(),
       effects.map((effect, i) =>
-        If(And(effect, Not(removed[i])), Int.val(1), Int.val(0))
+        If(And(effect, Not(at(removed, i))), Int.val(1), Int.val(0))
       )
     );
 
     const law = await prove("count/effects", () => {
-      const solver = new context.Solver();
+      const solver = makeSolver();
       solver.add(...guard);
       solver.add(Not(before.eq(after)));
 
@@ -125,14 +153,14 @@ describe("formal: pure elimination preserves the effect trace", () => {
 
 describe("formal: dead-branch folding selects exactly one branch", () => {
   it("constant true evaluates only the consequent", async () => {
-    const { Int, Bool, If, Not } = context;
+    const { Int, Bool, If, Not } = ctx();
     const test = Bool.const("t");
     const traceIf = Int.const("traceIf");
     const traceA = Int.const("traceA");
     const traceB = Int.const("traceB");
 
     const law = await prove("branch/true", () => {
-      const solver = new context.Solver();
+      const solver = makeSolver();
       // 定义：if 的轨迹是先求 test，再求被选中的分支。
       solver.add(traceIf.eq(If(test, traceA, traceB)), test);
       solver.add(Not(traceIf.eq(traceA)));
@@ -144,14 +172,14 @@ describe("formal: dead-branch folding selects exactly one branch", () => {
   });
 
   it("constant false evaluates only the alternate", async () => {
-    const { Int, Bool, If, Not } = context;
+    const { Int, Bool, If, Not } = ctx();
     const test = Bool.const("t2");
     const traceIf = Int.const("traceIf2");
     const traceA = Int.const("traceA2");
     const traceB = Int.const("traceB2");
 
     const law = await prove("branch/false", () => {
-      const solver = new context.Solver();
+      const solver = makeSolver();
       solver.add(traceIf.eq(If(test, traceA, traceB)), Not(test));
       solver.add(Not(traceIf.eq(traceB)));
 
@@ -164,7 +192,7 @@ describe("formal: dead-branch folding selects exactly one branch", () => {
 
 describe("formal: unread bindings cannot affect the read environment", () => {
   it("storing an unread name leaves every other read unchanged", async () => {
-    const { Int, Array: Z3Array, Select, Store, Not } = context;
+    const { Int, Array: Z3Array, Select, Store, Not } = ctx();
     const env = Z3Array.const("env", Int.sort(), Int.sort());
     const declared = Int.const("declared");
     const value = Int.const("value");
@@ -173,7 +201,7 @@ describe("formal: unread bindings cannot affect the read environment", () => {
 
     for (let index = 0; index < 5; index++) {
       const law = await prove(`binding/unread/${index}`, () => {
-        const solver = new context.Solver();
+        const solver = makeSolver();
         solver.add(read.eq(Int.val(index + 1)));
         solver.add(Not(read.eq(declared)));
         // 目标：Select(next, read) = Select(env, read)。取反应 UNSAT。

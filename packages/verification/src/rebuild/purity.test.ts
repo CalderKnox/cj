@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseExpression } from "./helpers.js";
 
-const ROOT = new URL("../../", import.meta.url);
+const ROOT = new URL("../../../../", import.meta.url);
 
 /** 无副作用重建的全部实现文件（restore 层内化布局）。 */
 const REBUILD_FILES = [
@@ -36,7 +36,7 @@ const REBUILD_FILES = [
  * 它不能执行输入、不能读写文件、不能启动子进程。这里直接扫描实现文件，
  * 把依赖约束变成会失败的测试，而不是只写在文档里。
  */
-function readSource(name) {
+function readSource(name: string) {
   const direct = new URL(name, ROOT);
 
   if (fs.existsSync(direct)) {

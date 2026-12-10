@@ -4,18 +4,39 @@ import {
   describeObservable,
   fingerprintResult,
 } from "@cj/engine";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 8, maxResultEntries: 50 };
-const RUNTIMES = ["quickjs", "vm"];
+const RUNTIMES = ["quickjs", "vm"] as const;
+
+const asArray: (value: DecodedValue) => DecodedValue[] = (value) => {
+  if (!Array.isArray(value)) {
+    throw new TypeError("expected decoded value to be an array");
+  }
+
+  return value;
+};
+
+const taggedType: (value: DecodedValue | undefined) => DecodedValue = (
+  value
+) => {
+  if (typeof value !== "object" || value === null || !("$type" in value)) {
+    throw new TypeError("expected a tagged decoded value");
+  }
+
+  return value.$type;
+};
 
 describe("array hole observation", () => {
   it("decodes a hole node as a real hole, not undefined", () => {
-    const value = decodeValue({
-      type: "array",
-      items: [{ type: "hole" }, { type: "number", value: 1 }],
-      truncated: false,
-    });
+    const value = asArray(
+      decodeValue({
+        type: "array",
+        items: [{ type: "hole" }, { type: "number", value: 1 }],
+        truncated: false,
+      })
+    );
 
     expect(Array.isArray(value)).toBe(true);
     expect(value).toHaveLength(2);
@@ -26,11 +47,13 @@ describe("array hole observation", () => {
   });
 
   it("keeps an explicit undefined distinct from a hole", () => {
-    const value = decodeValue({
-      type: "array",
-      items: [{ type: "undefined" }, { type: "number", value: 1 }],
-      truncated: false,
-    });
+    const value = asArray(
+      decodeValue({
+        type: "array",
+        items: [{ type: "undefined" }, { type: "number", value: 1 }],
+        truncated: false,
+      })
+    );
 
     expect(value).toHaveLength(2);
     expect(0 in value).toBe(true);
@@ -39,11 +62,13 @@ describe("array hole observation", () => {
   });
 
   it("preserves a trailing hole", () => {
-    const value = decodeValue({
-      type: "array",
-      items: [{ type: "number", value: 1 }, { type: "hole" }],
-      truncated: false,
-    });
+    const value = asArray(
+      decodeValue({
+        type: "array",
+        items: [{ type: "number", value: 1 }, { type: "hole" }],
+        truncated: false,
+      })
+    );
 
     expect(value).toHaveLength(2);
     expect(0 in value).toBe(true);
@@ -52,15 +77,17 @@ describe("array hole observation", () => {
   });
 
   it("leaves dense arrays unchanged", () => {
-    const value = decodeValue({
-      type: "array",
-      items: [
-        { type: "number", value: 1 },
-        { type: "undefined" },
-        { type: "number", value: 2 },
-      ],
-      truncated: false,
-    });
+    const value = asArray(
+      decodeValue({
+        type: "array",
+        items: [
+          { type: "number", value: 1 },
+          { type: "undefined" },
+          { type: "number", value: 2 },
+        ],
+        truncated: false,
+      })
+    );
 
     expect(value).toEqual([1, undefined, 2]);
     expect(describeObservable(value)).toBe("[1,undefined,2]");
@@ -78,16 +105,19 @@ describe("array hole observation", () => {
           expect(hole.ok).toBe(true);
           expect(explicit.ok).toBe(true);
 
-          expect(hole.value).toHaveLength(2);
-          expect(0 in hole.value).toBe(false);
-          expect(hole.value[0]).toBeUndefined();
+          const holeValue = asArray(hole.value);
+          const explicitValue = asArray(explicit.value);
 
-          expect(explicit.value).toHaveLength(2);
-          expect(0 in explicit.value).toBe(true);
-          expect(explicit.value[0]).toBeUndefined();
+          expect(holeValue).toHaveLength(2);
+          expect(0 in holeValue).toBe(false);
+          expect(holeValue[0]).toBeUndefined();
 
-          expect(describeObservable(hole.value)).toBe("[[hole],1]");
-          expect(describeObservable(explicit.value)).toBe("[undefined,1]");
+          expect(explicitValue).toHaveLength(2);
+          expect(0 in explicitValue).toBe(true);
+          expect(explicitValue[0]).toBeUndefined();
+
+          expect(describeObservable(holeValue)).toBe("[[hole],1]");
+          expect(describeObservable(explicitValue)).toBe("[undefined,1]");
           expect(fingerprintResult(hole)).not.toBe(fingerprintResult(explicit));
         } finally {
           await sandbox.dispose();
@@ -101,12 +131,14 @@ describe("array hole observation", () => {
           const result = sandbox.evaluate("new Array(3)");
 
           expect(result.ok).toBe(true);
-          expect(result.value).toHaveLength(3);
-          expect(Object.keys(result.value)).toEqual([]);
-          expect(0 in result.value).toBe(false);
-          expect(1 in result.value).toBe(false);
-          expect(2 in result.value).toBe(false);
-          expect(describeObservable(result.value)).toBe(
+          const resultValue = asArray(result.value);
+
+          expect(resultValue).toHaveLength(3);
+          expect(Object.keys(resultValue)).toEqual([]);
+          expect(0 in resultValue).toBe(false);
+          expect(1 in resultValue).toBe(false);
+          expect(2 in resultValue).toBe(false);
+          expect(describeObservable(resultValue)).toBe(
             "[[hole],[hole],[hole]]"
           );
         } finally {
@@ -123,13 +155,15 @@ describe("array hole observation", () => {
           );
 
           expect(result.ok).toBe(true);
-          expect(result.value).toHaveLength(3);
-          expect(0 in result.value).toBe(true);
-          expect(1 in result.value).toBe(false);
-          expect(2 in result.value).toBe(true);
-          expect(result.value[1]).toBeUndefined();
-          expect(result.value[2].$type).toBe("function");
-          expect(describeObservable(result.value)).toContain("[hole]");
+          const resultValue = asArray(result.value);
+
+          expect(resultValue).toHaveLength(3);
+          expect(0 in resultValue).toBe(true);
+          expect(1 in resultValue).toBe(false);
+          expect(2 in resultValue).toBe(true);
+          expect(resultValue[1]).toBeUndefined();
+          expect(taggedType(resultValue[2])).toBe("function");
+          expect(describeObservable(resultValue)).toContain("[hole]");
         } finally {
           await sandbox.dispose();
         }
@@ -142,8 +176,10 @@ describe("array hole observation", () => {
           const result = sandbox.evaluate("var a = [1, 2, 3]; delete a[1]; a;");
 
           expect(result.ok).toBe(true);
-          expect(1 in result.value).toBe(false);
-          expect(describeObservable(result.value)).toBe("[1,[hole],3]");
+          const resultValue = asArray(result.value);
+
+          expect(1 in resultValue).toBe(false);
+          expect(describeObservable(resultValue)).toBe("[1,[hole],3]");
         } finally {
           await sandbox.dispose();
         }
@@ -160,13 +196,15 @@ describe("array hole observation", () => {
 
           expect(result.ok).toBe(true);
           expect(result.truncated).toBe(true);
-          expect(0 in result.value).toBe(false);
-          expect(result.value[1]).toBe(1);
-          expect(result.value[2]).toEqual({
+          const resultValue = asArray(result.value);
+
+          expect(0 in resultValue).toBe(false);
+          expect(resultValue[1]).toBe(1);
+          expect(resultValue[2]).toEqual({
             $type: "truncated",
             reason: "entries",
           });
-          expect(describeObservable(result.value)).toBe(
+          expect(describeObservable(resultValue)).toBe(
             '[[hole],1,{"$type":"truncated","reason":"entries"}]'
           );
         } finally {

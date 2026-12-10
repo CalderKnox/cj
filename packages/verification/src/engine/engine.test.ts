@@ -7,9 +7,56 @@ import {
   normalizeLimits,
   resolveConfig,
 } from "@cj/engine";
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
+import type {
+  DecodedRecord,
+  DecodedValue,
+} from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 4, maxResultEntries: 20 };
+
+type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
+type Evaluation = ReturnType<Sandbox["evaluate"]>;
+
+function errorOf(result: Evaluation) {
+  if (!result.error) {
+    throw new Error("expected an evaluation error");
+  }
+
+  return result.error;
+}
+
+const isJsonObject = (
+  value: JsonSerializable | undefined
+): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function objectOf(value: JsonSerializable | undefined) {
+  if (!isJsonObject(value)) {
+    throw new TypeError("expected a JSON object");
+  }
+
+  return value;
+}
+
+const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  !(value instanceof Date) &&
+  !(value instanceof RegExp) &&
+  !(value instanceof Map) &&
+  !(value instanceof Set) &&
+  !ArrayBuffer.isView(value);
+
+const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
+  if (!isDecodedRecord(value)) {
+    throw new TypeError("expected a decoded record");
+  }
+
+  return value;
+};
 
 describe("engine config and environment", () => {
   it("resolves profiles and applies overrides without mutating input", () => {
@@ -21,7 +68,7 @@ describe("engine config and environment", () => {
     const config = resolveConfig(input);
 
     expect(config.profile).toBe("chrome-120-macos");
-    expect(config.navigator.platform).toBe("Win32");
+    expect(objectOf(config.navigator).platform).toBe("Win32");
     expect(config.seed).toBeGreaterThan(0);
     expect(input.overrides.navigator.platform).toBe("Win32");
   });
@@ -46,18 +93,26 @@ describe("engine config and environment", () => {
 
   it("builds a deterministic environment source", () => {
     const config = resolveConfig({ seed: 7 });
-    const first = buildEnvironmentSource(config, LIMITS);
-    const second = buildEnvironmentSource(config, LIMITS);
+    const first = buildEnvironmentSource(config, normalizeLimits(LIMITS));
+    const second = buildEnvironmentSource(config, normalizeLimits(LIMITS));
 
     expect(second).toBe(first);
     expect(first).not.toContain("__MULBERRY_SOURCE__");
-    expect(fingerprintEnvironment(config, LIMITS).sourceHash).toHaveLength(64);
+    expect(
+      fingerprintEnvironment(config, normalizeLimits(LIMITS)).sourceHash
+    ).toHaveLength(64);
     expect(hashJson({ b: 2, a: 1 })).toBe(hashJson({ a: 1, b: 2 }));
   });
 
   it("changes the environment fingerprint with the seed", () => {
-    const a = fingerprintEnvironment(resolveConfig({ seed: 1 }), LIMITS);
-    const b = fingerprintEnvironment(resolveConfig({ seed: 2 }), LIMITS);
+    const a = fingerprintEnvironment(
+      resolveConfig({ seed: 1 }),
+      normalizeLimits(LIMITS)
+    );
+    const b = fingerprintEnvironment(
+      resolveConfig({ seed: 2 }),
+      normalizeLimits(LIMITS)
+    );
     expect(a.sourceHash).not.toBe(b.sourceHash);
   });
 });
@@ -84,9 +139,9 @@ describe("engine evaluation contract", () => {
     try {
       const result = sandbox.evaluate("throw new TypeError('boom')");
       expect(result.ok).toBe(false);
-      expect(result.error.name).toBe("TypeError");
-      expect(result.error.message).toContain("boom");
-      expect(result.error.message).not.toMatch(/\/Users\//);
+      expect(errorOf(result).name).toBe("TypeError");
+      expect(errorOf(result).message).toContain("boom");
+      expect(errorOf(result).message).not.toMatch(/\/Users\//);
     } finally {
       await sandbox.dispose();
     }
@@ -101,7 +156,7 @@ describe("engine evaluation contract", () => {
       );
 
       expect(result.ok).toBe(true);
-      expect(result.value.trap).toEqual({
+      expect(recordOf(result.value).trap).toEqual({
         $type: "accessor",
         get: true,
         set: false,
@@ -153,7 +208,7 @@ describe("engine evaluation contract", () => {
     try {
       const result = sandbox.evaluate("var a = 1; a");
       expect(result.ok).toBe(false);
-      expect(result.error.message).toMatch(/too large/);
+      expect(errorOf(result).message).toMatch(/too large/);
     } finally {
       await sandbox.dispose();
     }
@@ -179,7 +234,7 @@ describe("engine evaluation contract", () => {
     await sandbox.dispose();
     const result = sandbox.evaluate("1");
     expect(result.ok).toBe(false);
-    expect(result.error.message).toMatch(/disposed/);
+    expect(errorOf(result).message).toMatch(/disposed/);
   });
 });
 
@@ -188,7 +243,17 @@ describe("engine virtual clock", () => {
     const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
 
     try {
-      expect(sandbox.now()).toBe(sandbox.config.clock.startEpochMs);
+      const clock = sandbox.config.clock;
+
+      if (!clock) {
+        throw new Error("expected a resolved clock config");
+      }
+
+      // SAFETY: the resolved config carries `startEpochMs` at runtime; the
+      // the public `RuntimeConfigView` narrows the clock shape to `mode`.
+      const startEpochMs = (clock as { startEpochMs?: number }).startEpochMs;
+
+      expect(sandbox.now()).toBe(startEpochMs);
 
       const result = sandbox.evaluate(
         "globalThis.tick = 0; setTimeout(function () { globalThis.tick = 1; }, 10); performance.now()"

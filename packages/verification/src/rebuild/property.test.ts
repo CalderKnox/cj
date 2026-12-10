@@ -7,7 +7,7 @@ import { execute } from "../vv/harness/execute.js";
 import { generatePrograms } from "../vv/test-lanes/generators.js";
 import { expectSameBehavior } from "./helpers.js";
 
-const STATEMENTS = [
+const STATEMENTS: ((n: number) => string)[] = [
   (_n) => `a = a + 1;`,
   (_n) => `log.push("v" + a);`,
   (_n) => `0;`,
@@ -23,9 +23,19 @@ const STATEMENTS = [
   (_n) => `b = b + a; c = c + b;`,
 ];
 
-function render(sequence) {
+const at: <T>(items: readonly T[], index: number) => T = (items, index) => {
+  const item = items.at(index);
+
+  if (item === undefined) {
+    throw new RangeError(`missing index ${index}`);
+  }
+
+  return item;
+};
+
+function render(sequence: number[]) {
   const body = sequence
-    .map((index, position) => STATEMENTS[index](position))
+    .map((index, position) => at(STATEMENTS, index)(position))
     .join("\n      ");
 
   return `(function () {
@@ -36,7 +46,7 @@ function render(sequence) {
     })();`;
 }
 
-function parseable(code) {
+function parseable(code: string) {
   try {
     parse(code, {
       sourceType: "unambiguous",
