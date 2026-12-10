@@ -7,21 +7,7 @@
 
 把 `src/transformer` 升维为 `packages/restore/src`：它不只包含语法变换，还包含 **分析（analysis）**、**建模（model）**，并编排 `packages/engine/src` 的 **封闭运行时（runtime）** 与 **等价性验证（equivalence）**。
 
-对外能力：
-
-```js
-restoreProgram(code, options) -> {
-  code,          // 还原后的代码；失败时原样返回输入
-  changed,
-  audit: {
-    status: "verified" | "reverted" | "unverified",
-    equivalence: { status: "equivalent" | "different" | "unstable" | "inconclusive" | "skipped" | "error" },
-    runtime: { runtime: "quickjs", profile, seed, configHash, environmentHash } | null, // null ⇔ verify:false
-    rebuild: { ... },   // 无副作用重建审计
-    guarantees: [...],
-  },
-}
-```
+对外能力：`restoreProgram(code, options)` 返回 `{ code, changed, audit }`（`guarantees` 是 `audit` 的字段）；`strict`（默认）下失败时原样返回输入，字段类型以 `packages/restore/src/restore.ts` 的 `RestoreOptions` 与返回值为准。
 
 ## 2. 分层架构
 
@@ -65,7 +51,7 @@ restoreProgram(code, options) -> {
 
 ### R3 行为相同
 
-在封闭运行时中，对原程序与还原程序分别执行 `replays` 次（默认 2），比较：
+在封闭运行时中，对原程序与还原程序分别执行 `replays` 次（默认值由 `packages/engine/src/equivalence.ts` 的 `replayProgram()` 取 `packages/engine/src/closed.ts` 的 `DEFAULT_SEAL.replays`），比较：
 
 - 完成值（保留 `undefined` / `NaN` / `-0` / Infinity / bigint / Date / RegExp / Map / Set 的内容与迭代顺序 / typed array / **数组空洞**——真实 hole 与显式 `undefined` 可区分；结果图的自有非枚举字符串 / 符号属性及其 `enumerable` / `writable` / `configurable` 标志也进入指纹）；循环引用会被序列化器标记为 truncated，从而判 `inconclusive`，而不是“已证明相同”；
 - 异常 `name + message + code`（**不包含** `stack` 行列号，属于 `source-text-not-preserved` 的已声明限制）；原始值抛出保留类型
@@ -74,9 +60,9 @@ restoreProgram(code, options) -> {
 - 超时与截断标志；
 - 执行后状态：新增全局自有属性（含非枚举字符串 / 符号属性与描述符标志）、localStorage / sessionStorage、 `location.href`、`document.cookie`、`window.name`；
 - 同步执行后的 Promise 微任务（bounded by `settleMicrotasks`）；
-- 有界虚拟时钟排空：从当前虚拟时钟起 `limits.maxTimerHorizonMs`（引擎默认 1000ms；CLI 的 `--restore` / `--clean` 默认 600000，`--timer-horizon <ms>` 可覆盖）窗口内的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 到期回调。实现跳过休眠区间，直接推进到下一个到期
-  时刻；总回调数受 `limits.maxTimerCallbacks`（默认 10000）约束，宿主排空
-  轮次受 `limits.maxTimerDrainRounds`（默认 16）约束。这三个 limits 与 `timeoutMs` 等一起进入 `configHash`，两侧必须一致。
+- 有界虚拟时钟排空：从当前虚拟时钟起 `limits.maxTimerHorizonMs`（引擎默认见 `packages/engine/src/runtime/limits.ts` 的 `DEFAULT_LIMITS`；CLI 的 `--restore` / `--clean` 使用 `packages/cj/src/cli/adapters.ts` 的 `DEFAULT_TIMER_HORIZON_MS` 放大窗口，`--timer-horizon <ms>` 可覆盖）窗口内的 `setTimeout` / `setInterval` / `requestAnimationFrame` / `requestIdleCallback` 到期回调。实现跳过休眠区间，直接推进到下一个到期
+  时刻；总回调数受 `limits.maxTimerCallbacks` 约束，宿主排空
+  轮次受 `limits.maxTimerDrainRounds` 约束。这三个 limits 与 `timeoutMs` 等一起进入 `configHash`，两侧必须一致。
 
 判定：任一侧观测被截断或配置不一致 → `inconclusive`；任一侧重放不稳定 → `unstable`；两侧稳定且指纹相同 → `equivalent`；否则 `different`。 `inconclusive` 在 `strict` 下按失败处理，不默认为等价。`replays >= 2` 才
 声明 `replay-stability` 保证；`replays = 1` 仍可比较但不会检测稳定性。
@@ -90,7 +76,7 @@ restoreProgram(code, options) -> {
 ### R4 证据
 
 - 审计绑定 `inputHash` / `outputHash` / `runtime.configHash` / `runtime.environmentHash` / `seed`。
-- 形式化证明与对抗矩阵由 `packages/verification/src/rebuild/formal.test.ts` 与 `packages/verification/src/rebuild/adversarial.test.ts` 覆盖，审计的 `rebuild.audit.proofs` 记录对应定律（L1a/L1b/L2a/L2b/L3）。
+- 形式化证明与对抗矩阵由 `packages/verification/src/rebuild/formal.test.ts` 与 `packages/verification/src/rebuild/adversarial.test.ts` 覆盖，审计的 `rebuild.audit.proofs[].laws` 记录对应定律标签（L1a/L1b/L2a/L2b/L3，由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 发出）。
 - V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价、重放稳定性与裁决证据。
 
 #### R4.1 精细化裁决日志（`audit.adjudication`）
@@ -99,23 +85,7 @@ restoreProgram(code, options) -> {
 （`stats.decisions`，契约实现见 `packages/restore/src/model/decision.ts`）。日志是既有 `status` / `rejection` / refusal 账本的镜像，**不是新的放行条件**：它不能把失败候选变成通过，
 也不能把通过候选变成失败。
 
-审计输出：
-
-```json
-{
-  "schemaVersion": 1,
-  "summary": {
-    "total": 3,
-    "accept": 1,
-    "reject": 2,
-    "defer": 0,
-    "conflicts": 0,
-    "suppressed": 0,
-    "truncated": false
-  },
-  "hash": "sha256:<hex>"
-}
-```
+审计输出 `schemaVersion` / `summary` / `hash`，形状见 `packages/restore/src/model/decision.ts` 的 `DecisionAudit`。
 
 `decisions` 只在 `full` 模式输出；`summary` 在 `summary` / `full` 模式输出
 （`restoreProgram` / `cleanBundle` 的顶层聚合例外见下表）。三种模式：
@@ -131,23 +101,7 @@ restoreProgram(code, options) -> {
 较早的 rebuild 聚合覆盖。输入无法解析（`input-error`）时不会产生裁决日志，
 审计中没有 `audit.adjudication`。
 
-单条裁决的字段：
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `anchorId` | string | 由 `{ pass, kind, nodeType, start, end, ordinal, path? }` 的 canonical JSON 哈希得到；span 缺失时必须提供稳定 `path`。 |
-| `pass` | string | 产生裁决的 pass，例如 `pureStatements` / `deadBranches` / `deadBindings` / `scalarPropagation` / `verifiedReduction` / `restore`。 |
-| `kind` | string | pass 内稳定的变换类别，例如 `remove-statement` / `fold-branch` / `remove-binding` / `replace-identifier` / `stub-function-body` / `fuzz`。 |
-| `nodeType` | string | Babel 节点类型或 `Program`。 |
-| `start` / `end` | number \| null | 源码 span；生产者为非负 integer，二者必须同时存在或同时为 `null`。 |
-| `ordinal` | integer | 同一源码位置的稳定顺序号。 |
-| `path` | string（可选） | span 缺失时的稳定位置字符串。 |
-| `verdict` | `"accept"` \| `"reject"` \| `"defer"` | 见下方语义。 |
-| `check` | string | 守卫族（为什么拒绝 / 依据哪类守卫）；不能为空。 |
-| `code` | string \| null | 具体拒绝码；`accept` 通常为 `null`。 |
-| `evidenceHash` | string（可选） | 证据摘要；生产者统一使用 `sha256:<hex>`，不得包含 AST / NodePath。 |
-| `evidence` | object（可选） | 纯 JSON 证据（例如 fuzz 的首个反例摘要）。 |
-| `scope` | object（可选） | 纯 JSON 作用域描述。 |
+单条裁决的字段以 `packages/restore/src/model/decision.ts` 的 `DecisionInput` / `DecisionEntry` 为准。`anchorId` 由 `{ pass, kind, nodeType, start, end, ordinal, path? }` 的 canonical JSON 哈希得到。
 
 span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码节点的 pass 级拒绝（例如 dynamic-scope、program-scope、replacement-budget）使用 `start = end = null` 加稳定 `path`（`Program`、`Program.body[0]`、 `nodeType@ordinal` 等）。契约要求 `start` / `end` 为**非负 integer**（Babel 源码偏移），`null` 仅用于无源码节点的哨兵 anchor。`verifiedReduction` 的 `evidenceHash` 会把 `audit.equivalence.evidenceHash` 的裸 hex 规范化为 `sha256:<hex>`，
 不改变 `audit.equivalence.evidenceHash` 自身格式。
@@ -160,7 +114,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 - 同一 `anchorId` 重复记录且 `verdict` 相同：忽略。
 - `verdict` 冲突：按 `reject > defer > accept` 收敛，并累加 `summary.conflicts`。
-- 聚合始终基于**完整内存日志**。默认上限 `MAX_DECISIONS = 10000`；超过上限时 `suppressed = max(0, entries.length - maxDecisions)`、`truncated = suppressed > 0`，
+- 聚合始终基于**完整内存日志**。默认上限为 `packages/restore/src/model/decision.ts` 的 `MAX_DECISIONS`；超过上限时 `suppressed = max(0, entries.length - maxDecisions)`、`truncated = suppressed > 0`，
   但只截断序列化的 `decisions`，`summary.accept / reject / defer` 仍是完整计数。
 - `hash` 绑定 `schemaVersion`、`summary`、排序后的序列化裁决与调用方传入的 binding；`summary` 与 `full` 得到相同 `hash`。binding：
   - `rebuildBundle`：`{ inputHash, sourceType, resolvedSourceType, stopReason, converged }`；
@@ -182,22 +136,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - `defer`：尚未裁决（例如 reduction 候选没有产生新程序），既不是接受也不是拒绝，
   不参与 fail-closed 判定。
 
-`check` / `code` 约定：`check` 是**守卫族**，`code` 是**具体拒绝码**。 `accept` 的 `code` 为 `null`；拒绝时 `code` 必须精确到触发条件，不能用 `check` 代替。常见守卫族：
-
-| `check`（守卫族） | 典型 `code` |
-| --- | --- |
-| `effect-none` | accept 为 `null`；reject 为 `effectful-initializer` |
-| `unreferenced-binding-pure-init` / `constant-test` | `null`（accept） |
-| `single-reaching-definition` / `op-facts` | accept 为 `null`；reject 为 `scalar-arguments-alias`、`scalar-closure-write`、`scalar-<fact-reason>`、`scalar-replacement-budget` |
-| `representability` | `scalar-unrepresentable` |
-| `dynamic-scope` | `scalar-dynamic-scope`、`with-statement`、`direct-eval` |
-| `directive-prologue` | `directive-prologue`、`directive-promotion`、`directive-branch`、`scalar-string-literal` |
-| `completion-value` | `completion-value` |
-| `hoisting` | `hoisted-binding-in-branch`、`declaration-branch`、`program-scope`、`annex-b-function`、`for-head-binding` |
-| `observable-write` | `observable-write`、`class-declaration`、`destructuring-declaration`、`scalar-global-alias` |
-| `equivalence` | accept 为 `null`；reject 为 `different` / `unstable` / `inconclusive` / `error` |
-| `apply` | `error`（reduction 应用失败）；无变化的 defer 为 `null` |
-| `fuzz-differential` | `behavior-mismatch` |
+`check` / `code` 约定：`check` 是**守卫族**，`code` 是**具体拒绝码**。 `accept` 的 `code` 为 `null`；拒绝时 `code` 必须精确到触发条件，不能用 `check` 代替。守卫族常量（`GUARD_*`）定义在各 pass 内；守卫族与拒绝码以各 pass 写入裁决日志的 `recordDecision` 调用及其 `refuse(...)` 调用为准，`refuse` 的 refusal 账本实现在 `packages/restore/src/model/stats.ts`。
 
 裁决只记录纯数据：不得写入 AST 节点、`NodePath`、函数或带原型的对象。
 
@@ -274,30 +213,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 ### R5.3 审计与失败语义
 
-`audit.reduction` 记录：
-
-```json
-{
-  "status": "verified | unchanged | skipped | failed",
-  "rounds": 7,
-  "candidatesTried": 8,
-  "accepted": 6,
-  "rejected": 2,
-  "staticRefused": 1,
-  "limitations": ["replay-only-stub-reachability"],
-  "converged": true,
-  "stopReason": "fixed-point",
-  "reduction": { "maxCandidates": 48, "maxAccepted": 16, "maxRounds": 8 },
-  "attempts": [
-    {
-      "kind": "stub-function-body",
-      "label": "_0x2c4c",
-      "status": "rejected",
-      "reason": "different"
-    }
-  ]
-}
-```
+`audit.reduction` 的形状见 `packages/restore/src/verified-reduction.ts` 的 `reduceVerified()` 返回的 `audit`；预算默认值见同文件的 `DEFAULT_REDUCTION`。
 
 最终仍走 `restoreProgram` 的原始输入 × 最终输出等价验证；任何一步失败都按 strict 语义回退。`guarantees` 在至少接受一个候选时追加 `verified-reduction`。
 
@@ -307,7 +223,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 ### R5.4 验收样本
 
-- `sample/sojson.v7.js` + `--clean --sandbox --reduce --compact`： 101,730 bytes → 82 bytes，`equivalence.status === "equivalent"`；
+- `sample/sojson.v7.js` + `--clean --sandbox --reduce --compact`：`equivalence.status === "equivalent"`；
 - 行为改变的函数体桩化（例如 `used()` 的结果被观察）必须 `status: "rejected", reason: "different"`；
 - 同一输入重复运行得到相同输出与相同 accepted 计数；对输出再次运行不再变化。
 
