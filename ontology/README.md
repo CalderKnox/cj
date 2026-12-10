@@ -2,20 +2,13 @@
 
 Code-verified semantic model for the cj repository. It records **facts**, not source code: every individual binds a repo-relative `cj:sourceFile`, and every constraint is machine-checkable.
 
-## Layout
-
-| Path | Purpose |
-| --- | --- |
-| `schema/cj-ontology.ttl` | OWL classes and properties. |
-| `facts/cj-facts.ttl` | Modules, components, interfaces, passes, guards, analysis layers, V&V. |
-| `shapes/cj-shapes.ttl` | SHACL shape and layering constraints. |
-| `shapes/cj-invariants.sparql` | ASK invariants for constraints SHACL Core cannot express. |
+Files live in `ontology/schema/`, `ontology/facts/` and `ontology/shapes/`; the query recipe below shows how they combine.
 
 Namespace: `https://github.com/CalderKnox/cj/ontology#`.
 
 ## Validate and query
 
-Run `pnpm vv:detect` to combine the graph and execute validate, lint, SHACL and every ASK invariant in an isolated store. The `check/ontology` result records conformance and the number of passing invariants. It also verifies that each recorded `cj:sourceFile` resolves to a repository file and requires at least 12 invariants. A missing `open-ontologies` executable fails the lane; install the version specified in `packages/verification/src/vv/checks/ontology.ts`.
+Run `pnpm vv:detect` to combine the graph and execute validate, lint, SHACL and every ASK invariant in an isolated store. The `check/ontology` result records conformance and the number of passing invariants. It also verifies that each recorded `cj:sourceFile` resolves to a repository file and enforces a minimum number of invariants. A missing `open-ontologies` executable fails the lane; the pinned version is the one installed by `.github/actions/setup-environment/action.yml`.
 
 To explore the graph, create a temporary batch with `load` followed by your queries:
 
