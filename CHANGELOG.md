@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 未发布的后续修正
+
+- CLI 对无值选项的内联赋值（例如 `--compact=false`）报错，正整数预算仅接受安全整数；对应回归测试覆盖拒绝与安全整数上界。
+- 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
+- 代理文本消融工具适配 verification workspace 布局：准备脚本定位仓库根、打包探针使用被测工作区依赖，审计识别 `packages/` 与 `scripts/` 下的 Markdown。
+
 > 本批次按逻辑独立的原子提交拆分，顺序为：workspace 包与构建接线 → analysis → restore → reconstruction → engine / optimization / rebuild → root / CLI / acceptance → V&V checks / harness → stages / validate → stage-order JSON → V&V CLI / config → baselines → CI → 文档 → 本体 → 本日志。
 
 ### 变更（Changed）
