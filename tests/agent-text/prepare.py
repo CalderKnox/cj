@@ -28,7 +28,7 @@ def instruction_file(path):
 
 def domain_reference(path):
     return (
-        path.parts[0] in {"docs", "src", "ontology"}
+        path.parts[0] in {"docs", "packages", "scripts", "ontology"}
         and path.suffix == ".md"
     )
 

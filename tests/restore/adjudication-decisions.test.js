@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import {
   DECISION_SCHEMA_VERSION,
   MAX_DECISIONS,
@@ -8,12 +6,13 @@ import {
   recordDecision,
   summarizeDecisions,
   toAudit,
-} from "../../src/restore/model/decision.js";
+} from "@cj/restore/model/decision.js";
 import {
   createStats,
   recordDecision as recordDecisionOnStats,
   snapshotStats,
-} from "../../src/restore/model/stats.js";
+} from "@cj/restore/model/stats.js";
+import { describe, expect, it } from "vitest";
 
 function makeDecision(overrides = {}) {
   return {

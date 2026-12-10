@@ -1,10 +1,9 @@
 import vm from "node:vm";
 
 import { transformSync } from "@babel/core";
+import { normalizeSingleBindings } from "@cj/restore/transformer/declaration/index.js";
+import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
-import { normalizeSingleBindings } from "../src/restore/transformer/declaration/index.js";
 
 function transform(code, options = {}) {
   return transformSync(code, {

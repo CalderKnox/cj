@@ -1,11 +1,10 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
 import {
   createOpFacts,
   OP_FACT_RESULTS,
-} from "../../src/restore/transformer/analysis/op-facts.js";
+} from "@cj/restore/transformer/analysis/op-facts.js";
+import { describe, expect, it } from "vitest";
 
 const traverse = traverseModule.default ?? traverseModule;
 

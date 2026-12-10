@@ -1,6 +1,5 @@
+import { crossValidateBranches } from "@cj/analysis/cross-validate.js";
 import { describe, expect, it } from "vitest";
-
-import { crossValidateBranches } from "../../src/insights/cross-validate.js";
 
 function cfg(id, name = `f${id}`) {
   return { id, kind: "function", name };

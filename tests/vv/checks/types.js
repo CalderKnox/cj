@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import { DEFAULT_CONFIG, mergeConfig, validateConfig } from "../config.js";
+import { runNodeBin } from "../harness/commands.js";
 import { execute } from "../harness/execute.js";
 
 const require = createRequire(import.meta.url);
@@ -8,17 +9,23 @@ const require = createRequire(import.meta.url);
 /**
  * 类型检查。
  *
- * 仓库是纯 JavaScript；在没有 TypeScript 的环境下，这里用**运行时类型
- * 契约**检查公共 API 的签名、返回类型、错误契约与配置类型。若安装了
- * TypeScript，会额外记录其可用性（便于后续接入 tsc）。
+ * 仓库以 TypeScript 构建；这里保留**运行时类型
+ * 契约**检查公共 API 的签名、返回类型、错误契约与配置类型。`tsc -b` 提供静态类型证据，本 lane
+ * 继续验证序列化边界与公共运行时契约。
  */
 export const typesLane = {
   id: "check/types",
   label: "类型检查",
   category: "check",
-  async run() {
-    const library = await import("../../../src/index.js");
-    const cli = await import("../../../src/cli.js");
+  async run(ctx) {
+    const typecheck = runNodeBin(
+      ctx,
+      "typescript",
+      ["-b", "--pretty", "false"],
+      { timeoutMs: 120_000 }
+    );
+    const library = await import("cj");
+    const cli = await import("cj/cli.js");
 
     const checks = [
       check("library.exports", () => {
@@ -30,7 +37,7 @@ export const typesLane = {
         ]) {
           assert(
             typeof library[name] === "function",
-            `src/index.js export ${name} must be a function`
+            `cj export ${name} must be a function`
           );
         }
       }),
@@ -108,24 +115,38 @@ export const typesLane = {
     }
 
     const failed = results.filter((entry) => entry.status === "fail").length;
+    const findings = results
+      .filter((entry) => entry.status === "fail")
+      .map((entry) => ({
+        severity: "error",
+        code: `type-contract:${entry.name}`,
+        message: entry.detail,
+      }));
+
+    if (!typecheck.ok) {
+      findings.unshift({
+        severity: "error",
+        code: "typescript-build",
+        message: `${typecheck.stdout}\n${typecheck.stderr}`.trim(),
+      });
+    }
 
     return {
-      status: failed > 0 ? "fail" : "pass",
+      status: failed === 0 && typecheck.ok ? "pass" : "fail",
       summary: {
-        mode: "runtime-contract",
+        mode: "tsc-build+runtime-contract",
         typescript: typescriptStatus(),
+        typecheckExitCode: typecheck.status,
+        typecheckDurationMs: typecheck.durationMs,
         checks: results.length,
         passed: results.length - failed,
         failed,
       },
-      checks: results,
-      findings: results
-        .filter((entry) => entry.status === "fail")
-        .map((entry) => ({
-          severity: "error",
-          code: `type-contract:${entry.name}`,
-          message: entry.detail,
-        })),
+      checks: [
+        { name: "typescript.build", status: typecheck.ok ? "pass" : "fail" },
+        ...results,
+      ],
+      findings,
     };
   },
 };

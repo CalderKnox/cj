@@ -1,13 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { sha256 } from "../../src/engine/hash.js";
-import { cleanBundle } from "../../src/restore/clean.js";
-import { restoreProgram } from "../../src/restore/index.js";
+import { sha256 } from "@cj/engine/hash.js";
+import { restoreProgram } from "@cj/restore";
+import { cleanBundle } from "@cj/restore/clean.js";
 import {
   createDecisionLog,
   recordDecision,
   toAudit,
-} from "../../src/restore/model/decision.js";
+} from "@cj/restore/model/decision.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * clean 的 revert / lint 失败路径会丢弃候选输出：裁决必须保留，且 hash 要
@@ -15,7 +14,7 @@ import {
  */
 const lintState = vi.hoisted(() => ({ fail: false }));
 
-vi.mock(import("../../src/utils/output-lint.js"), async (importOriginal) => {
+vi.mock(import("@cj/restore/output-lint.js"), async (importOriginal) => {
   const actual = await importOriginal();
 
   return {

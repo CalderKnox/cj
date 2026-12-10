@@ -1,7 +1,6 @@
+import { restoreProgram } from "@cj/restore";
+import { collectCandidates } from "@cj/restore/verified-reduction.js";
 import { describe, expect, it } from "vitest";
-
-import { restoreProgram } from "../../src/restore/index.js";
-import { collectCandidates } from "../../src/restore/verified-reduction.js";
 
 const CODE = `
   function pick(flag) {

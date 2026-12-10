@@ -1,6 +1,6 @@
+import { deobfuscate } from "cj";
 import { init, killThreads } from "z3-solver";
 
-import { deobfuscate } from "../../../src/index.js";
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
 

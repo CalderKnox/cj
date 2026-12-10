@@ -1,9 +1,8 @@
-import { describe, expect, it } from "vitest";
-
 import {
   iterateToFixpoint,
   iterateToFixpointAsync,
-} from "../src/shared/fixpoint.js";
+} from "@cj/core/shared/fixpoint.js";
+import { describe, expect, it } from "vitest";
 
 describe(iterateToFixpoint, () => {
   it("stops when the produced state equals the input state", () => {

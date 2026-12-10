@@ -1,9 +1,8 @@
-import { describe, expect, it } from "vitest";
-
 import {
   buildDominatorTree,
   buildPostDominatorTree,
-} from "../src/restore/transformer/control-flow/dominator-tree.js";
+} from "@cj/restore/transformer/control-flow/dominator-tree.js";
+import { describe, expect, it } from "vitest";
 
 function graph(entries) {
   return new Map(entries);

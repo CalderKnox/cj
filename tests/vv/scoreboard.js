@@ -8,10 +8,10 @@ import { pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
+import { cleanBundle } from "@cj/restore/clean.js";
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 
-import { cleanBundle } from "../../src/restore/clean.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
-import { deobfuscate } from "../../src/utils/deobfuscate.js";
 import { analyzeCode } from "./harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;

@@ -2,10 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { sourceHash } from "@cj/analysis/dynamic.js";
+import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
-
-import { parseArgs, runCli } from "../../src/cli.js";
-import { sourceHash } from "../../src/insights/dynamic.js";
 
 function makeIo() {
   const stdout = [];

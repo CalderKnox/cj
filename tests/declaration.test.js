@@ -1,8 +1,7 @@
 import vm from "node:vm";
 
+import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
 
 /** 只用于测试断言：把 Babel 生成器的换行/缩进差异抹平。 */
 function normalize(code) {

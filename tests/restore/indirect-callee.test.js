@@ -1,11 +1,11 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
 import {
   createIndirectFacts,
   resolveIndirectCallee,
-} from "../../src/restore/transformer/inline/indirect-callee.js";
+} from "@cj/restore/transformer/inline/indirect-callee.js";
+import { describe, expect, it } from "vitest";
+
 import {
   generateIndirectCallCase,
   INDIRECT_CALL_VARIANTS,

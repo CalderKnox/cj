@@ -2,11 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import * as engine from "@cj/engine";
+import { engineCounters } from "@cj/engine/sandbox.js";
+import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
-
-import { parseArgs, runCli } from "../../src/cli.js";
-import * as engine from "../../src/engine/index.js";
-import { engineCounters } from "../../src/engine/sandbox.js";
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-analyze-facts-"));
 

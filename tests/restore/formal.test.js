@@ -1,11 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { init, killThreads } from "z3-solver";
-
 import {
   createClosedRuntime,
   restoreProgram,
   verifyEquivalence,
-} from "../../src/restore/index.js";
+} from "@cj/restore";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { init, killThreads } from "z3-solver";
 
 /**
  * 封闭运行时等价判定的形式化证明。

@@ -1,17 +1,17 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/engine/equivalence.js";
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
   ASYNC_AWAIT_PASS,
   asyncAwaitPass,
   runAsyncAwait,
-} from "../../src/restore/transformer/async/await.js";
-import { transformSync } from "../../src/utils/babel.js";
+} from "@cj/restore/transformer/async/await.js";
+import { describe, expect, it } from "vitest";
+
 import {
   ASYNC_AWAIT_BENCHMARK,
   ASYNC_AWAIT_CASE_MODULE,

@@ -1,10 +1,9 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { runDeadBranches } from "@cj/restore/transformer/statement/dead-branches.js";
 import { describe, expect, it } from "vitest";
-
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { runDeadBranches } from "../../src/restore/transformer/statement/dead-branches.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

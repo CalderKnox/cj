@@ -1,10 +1,10 @@
+import { runAbstractInterpretation } from "@cj/analysis/abstract-interpretation.js";
+import { buildDataFlow } from "@cj/analysis/dataflow.js";
+import { normalizeDynamicObservations } from "@cj/analysis/dynamic.js";
+import { buildProgramIR } from "@cj/analysis/ir.js";
+import { inferTypes } from "@cj/analysis/type-system.js";
 import { describe, expect, it } from "vitest";
 
-import { runAbstractInterpretation } from "../../src/insights/abstract-interpretation.js";
-import { buildDataFlow } from "../../src/insights/dataflow.js";
-import { normalizeDynamicObservations } from "../../src/insights/dynamic.js";
-import { buildProgramIR } from "../../src/insights/ir.js";
-import { inferTypes } from "../../src/insights/type-system.js";
 import { buildFixture } from "./helpers.js";
 
 /**

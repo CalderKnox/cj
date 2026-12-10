@@ -1,9 +1,5 @@
+import { createClosedRuntime, verifyEquivalence } from "@cj/restore";
 import { describe, expect, it } from "vitest";
-
-import {
-  createClosedRuntime,
-  verifyEquivalence,
-} from "../../src/restore/index.js";
 
 async function fingerprint(code) {
   const runtime = await createClosedRuntime();

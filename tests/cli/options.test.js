@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import {
   CATEGORIES,
   DEFAULT_MODE,
@@ -8,7 +6,8 @@ import {
   MODES,
   OPTION_SPECS,
   parseArgs,
-} from "../../src/cli/options.js";
+} from "cj/cli/options.js";
+import { describe, expect, it } from "vitest";
 
 describe("option spec integrity", () => {
   it("registers every flag exactly once", () => {

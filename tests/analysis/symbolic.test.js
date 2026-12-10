@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   evaluateSymbolic,
   executeSymbolically,
   isFeasible,
-} from "../../src/insights/symbolic.js";
+} from "@cj/analysis/symbolic.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
 function symbol(id = "s0", name = "x") {

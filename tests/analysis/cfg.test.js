@@ -1,6 +1,6 @@
+import { outgoingOfKind } from "@cj/analysis/cfg.js";
 import { describe, expect, it } from "vitest";
 
-import { outgoingOfKind } from "../../src/insights/cfg.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 describe("cfg", () => {

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import process from "node:process";
 
-import { createSandbox, hashJson, runProbes } from "../../src/engine/index.js";
+import { createSandbox, hashJson, runProbes } from "@cj/engine";
 
 /**
  * 独立证据生成器：在两个运行时上执行完整探针集，并验证确定性 / 差分 /

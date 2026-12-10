@@ -1,8 +1,8 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { generate } from "@cj/core/utils/babel.js";
+import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
-import { generate } from "../../../src/utils/babel.js";
-import { collectGlobalTaint } from "../../../src/utils/globals.js";
 import { sha256, stableStringify } from "./stable.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -42,9 +42,27 @@ export const RISK_KEYS = [
  */
 export function parseCode(code, options = {}) {
   try {
+    const plugins = [...(options.parserPlugins ?? [])];
+    const filename = String(options.filename ?? "");
+
+    const lowerFilename = filename.toLowerCase();
+    const typescriptFile =
+      lowerFilename.endsWith(".ts") ||
+      lowerFilename.endsWith(".tsx") ||
+      lowerFilename.endsWith(".mts") ||
+      lowerFilename.endsWith(".cts");
+
+    if (typescriptFile) {
+      plugins.push("typescript");
+
+      if (lowerFilename.endsWith(".tsx")) {
+        plugins.push("jsx");
+      }
+    }
+
     const ast = parse(code, {
       sourceType: options.sourceType ?? "unambiguous",
-      plugins: options.parserPlugins ?? [],
+      plugins,
       allowReturnOutsideFunction: true,
       errorRecovery: false,
       attachComment: options.attachComment ?? false,

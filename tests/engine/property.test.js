@@ -1,6 +1,3 @@
-import fc from "fast-check";
-import { describe, expect, it } from "vitest";
-
 import {
   buildEnvironmentSource,
   createSandbox,
@@ -8,7 +5,9 @@ import {
   mulberry32,
   normalizeLimits,
   resolveConfig,
-} from "../../src/engine/index.js";
+} from "@cj/engine";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000 };
 

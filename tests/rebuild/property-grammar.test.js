@@ -1,8 +1,8 @@
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
-import { deobfuscate } from "../../src/utils/deobfuscate.js";
 import { execute } from "../vv/harness/execute.js";
 
 /**

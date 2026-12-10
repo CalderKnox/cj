@@ -1,8 +1,8 @@
+import { createFuzzCampaign } from "@cj/analysis/fuzz.js";
+import { buildProgramIR } from "@cj/analysis/ir.js";
+import { executeSymbolically } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
-import { createFuzzCampaign } from "../../src/insights/fuzz.js";
-import { buildProgramIR } from "../../src/insights/ir.js";
-import { executeSymbolically } from "../../src/insights/symbolic.js";
 import { buildFixture } from "./helpers.js";
 
 function campaign(code, options = {}) {

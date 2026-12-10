@@ -1,6 +1,5 @@
+import { createClosedRuntime, replayProgram } from "@cj/restore";
 import { describe, expect, it } from "vitest";
-
-import { createClosedRuntime, replayProgram } from "../../src/restore/index.js";
 
 const OBSERVABLE = `(function () {
   var log = [];
@@ -57,7 +56,7 @@ describe("closed runtime: fixed randomness, time and clock", () => {
   });
 
   it("rejects the weak vm runtime in restoreProgram", async () => {
-    const { restoreProgram } = await import("../../src/restore/index.js");
+    const { restoreProgram } = await import("@cj/restore");
     await expect(restoreProgram("1", { runtime: "vm" })).rejects.toThrow(
       /quickjs/
     );

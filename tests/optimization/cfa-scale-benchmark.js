@@ -15,7 +15,7 @@
  * 每个规模在独立子进程中测量，用 `process.resourceUsage().maxRSS` 记录
  * 峰值 RSS（KB），避免父进程堆污染。输出为 JSON，便于前后对比。
  *
- * 旧版对照：`--legacy` 从 `HEAD:src/insights/cfa.js` 取出改前实现到临时
+ * 旧版对照：`--legacy` 从 `HEAD:packages/analysis/src/cfa.ts` 取出改前实现到临时
  * 模块再导入，不修改工作树；同一输入、同一环境即可得到相同节点规模的
  * 新旧成对数据。
  */
@@ -200,15 +200,16 @@ function parseRepeat(argv) {
  */
 export async function loadAnalyzer(legacy) {
   if (!legacy) {
-    const module = await import("../../src/insights/cfa.js");
+    const module = await import("@cj/analysis/cfa.js");
 
     return module.analyzeControlFlow;
   }
 
-  // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixed repo tool, no user input
-  const source = execFileSync("git", ["show", "HEAD:src/insights/cfa.js"], {
-    encoding: "utf8",
-  });
+  const source =
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixed repo tool, no user input
+    execFileSync("git", ["show", "HEAD:packages/analysis/src/cfa.ts"], {
+      encoding: "utf8",
+    });
   const file = path.join(os.tmpdir(), `cj-legacy-cfa-${process.pid}.mjs`);
 
   fs.writeFileSync(file, source, "utf8");

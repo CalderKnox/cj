@@ -1,11 +1,7 @@
+import { verifyCPG } from "@cj/analysis/cpg-verify.js";
+import { CPG_EDGE_KINDS, CPG_NODE_TYPES, buildCPG } from "@cj/analysis/cpg.js";
 import { describe, expect, it } from "vitest";
 
-import { verifyCPG } from "../../src/insights/cpg-verify.js";
-import {
-  CPG_EDGE_KINDS,
-  CPG_NODE_TYPES,
-  buildCPG,
-} from "../../src/insights/cpg.js";
 import { buildFixture } from "./helpers.js";
 
 const CODE = `

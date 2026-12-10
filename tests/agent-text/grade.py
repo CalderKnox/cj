@@ -33,10 +33,10 @@ def grade(repo, results, transcript):
     initial = run(repo, "git", "rev-list", "--max-parents=0", "HEAD", check=True).stdout.strip()
     patch = run(
         repo, "git", "diff", "--no-ext-diff", "--no-textconv", initial, "--",
-        "src", "tests", "ontology", "README.md",
+        "packages", "scripts", "tests", "ontology", "README.md",
     ).stdout
     untracked = run(repo, "git", "ls-files", "--others", "--exclude-standard",
-                    "-z", "--", "src", "tests", "ontology").stdout
+                    "-z", "--", "packages", "scripts", "tests", "ontology").stdout
     for file in untracked.strip("\0").split("\0") if untracked else ():
         patch += run(repo, "git", "diff", "--no-index", "--", "/dev/null", file).stdout
     patch = re.sub(r"^index [0-9a-f]+\.\.[0-9a-f]+.*\n", "", patch, flags=re.M)
@@ -46,7 +46,7 @@ def grade(repo, results, transcript):
     with tempfile.TemporaryDirectory(prefix="cj-judge-") as temp:
         sandbox = Path(temp)
         pack = run(
-            repo, "pnpm", "pack", "--pack-destination", temp,
+            repo, "pnpm", "--dir", "packages/cj", "pack", "--pack-destination", temp,
             env={**os.environ, "npm_config_verify_deps_before_run": "ignore"},
         )
         packages = list(sandbox.glob("*.tgz"))
@@ -60,7 +60,7 @@ def grade(repo, results, transcript):
         if probes.returncode:
             return {"valid": False, "reason": "probe harness could not load package"}
         automated = json.loads(probes.stdout)
-        artifact = run(built, "node", "src/cli.js", "--help").stdout
+        artifact = run(built, "node", "dist/cli.js", "--help").stdout
         # Give the judge an empty cwd. The packaging workspace has assignment paths.
         judge_cwd = sandbox / "blind"
         judge_cwd.mkdir()

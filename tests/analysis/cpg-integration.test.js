@@ -1,6 +1,5 @@
+import { analyzeProgram } from "@cj/analysis";
 import { describe, expect, it } from "vitest";
-
-import { analyzeProgram } from "../../src/insights/index.js";
 
 const CODE = `
   function f(a) {

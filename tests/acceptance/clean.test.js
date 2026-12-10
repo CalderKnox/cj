@@ -6,15 +6,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { describe, expect, it } from "vitest";
-
 import {
   cleanBundle,
   rebuildBundle,
   restoreProgram,
   verifyEquivalence,
-} from "../../src/restore/index.js";
-import { lintCleanOutput } from "../../src/utils/output-lint.js";
+} from "@cj/restore";
+import { lintCleanOutput } from "@cj/restore/output-lint.js";
+import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 

@@ -1,6 +1,5 @@
+import { analyzeProgram } from "@cj/analysis";
 import { describe, expect, it } from "vitest";
-
-import { analyzeProgram } from "../../src/insights/index.js";
 
 describe("call consumers share one authority", () => {
   it("keeps the abstract and callgraph views of o.m() distinct", () => {

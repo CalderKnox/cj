@@ -1,6 +1,5 @@
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/utils/deobfuscate.js";
 
 /**
  * 字面量数组上的其他只读、原语返回方法：

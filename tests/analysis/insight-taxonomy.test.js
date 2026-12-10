@@ -1,10 +1,9 @@
-import { describe, expect, it } from "vitest";
-
 import {
   INSIGHT_CAPABILITIES,
   INSIGHT_VERBS,
   validateInsightTaxonomy,
-} from "../../src/insights/insight-taxonomy.js";
+} from "@cj/analysis/insight-taxonomy.js";
+import { describe, expect, it } from "vitest";
 
 describe(INSIGHT_VERBS, () => {
   it("defines the eight insight verbs once", () => {

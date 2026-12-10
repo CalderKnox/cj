@@ -1,14 +1,13 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
-import { resolveCall } from "../../src/insights/call-resolve.js";
-import { calleeIdentityOf } from "../../src/insights/call-shape.js";
-import { buildProgramCFG } from "../../src/insights/cfg.js";
+import { resolveCall } from "@cj/analysis/call-resolve.js";
+import { calleeIdentityOf } from "@cj/analysis/call-shape.js";
+import { buildProgramCFG } from "@cj/analysis/cfg.js";
 import {
   createBindingTable,
   extractReferences,
-} from "../../src/insights/references.js";
+} from "@cj/analysis/references.js";
+import { describe, expect, it } from "vitest";
 
 const traverse = _traverse.default ?? _traverse;
 

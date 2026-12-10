@@ -1,32 +1,32 @@
 import fs from "node:fs";
 
-import { describe, expect, it } from "vitest";
-
 import {
   classifyExpression,
   classifyExpressionEffects,
   isPureExpression,
-} from "../../src/insights/effect-model.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
+} from "@cj/analysis/effect-model.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { describe, expect, it } from "vitest";
+
 import { parseExpression } from "./helpers.js";
 
 const ROOT = new URL("../../", import.meta.url);
 
 /** 无副作用重建的全部实现文件（restore 层内化布局）。 */
 const REBUILD_FILES = [
-  "src/restore/rebuild.js",
-  "src/insights/effect-model.js",
-  "src/insights/eff.js",
-  "src/insights/op-ast.js",
-  "src/insights/op-symbol.js",
-  "src/insights/call-shape.js",
-  "src/insights/call-op.js",
-  "src/insights/call-resolve.js",
-  "src/restore/model/contract.js",
-  "src/restore/model/stats.js",
-  "src/restore/transformer/statement/pure-statements.js",
-  "src/restore/transformer/statement/dead-branches.js",
-  "src/restore/transformer/declaration/dead-bindings.js",
+  "packages/restore/src/rebuild.ts",
+  "packages/analysis/src/effect-model.ts",
+  "packages/analysis/src/eff.ts",
+  "packages/analysis/src/op-ast.ts",
+  "packages/analysis/src/op-symbol.ts",
+  "packages/analysis/src/call-shape.ts",
+  "packages/analysis/src/call-op.ts",
+  "packages/analysis/src/call-resolve.ts",
+  "packages/restore/src/model/contract.ts",
+  "packages/restore/src/model/stats.ts",
+  "packages/restore/src/transformer/statement/pure-statements.ts",
+  "packages/restore/src/transformer/statement/dead-branches.ts",
+  "packages/restore/src/transformer/declaration/dead-bindings.ts",
 ];
 
 /**
@@ -36,11 +36,28 @@ const REBUILD_FILES = [
  * 它不能执行输入、不能读写文件、不能启动子进程。这里直接扫描实现文件，
  * 把依赖约束变成会失败的测试，而不是只写在文档里。
  */
+function readSource(name) {
+  const direct = new URL(name, ROOT);
+
+  if (fs.existsSync(direct)) {
+    return { name, source: fs.readFileSync(direct, "utf-8") };
+  }
+
+  const typescriptName = name.replace(/\.js$/, ".ts");
+  const typescript = new URL(typescriptName, ROOT);
+
+  if (fs.existsSync(typescript)) {
+    return {
+      name: typescriptName,
+      source: fs.readFileSync(typescript, "utf-8"),
+    };
+  }
+
+  throw new Error(`missing source: ${name}`);
+}
+
 describe("tool purity: no execution or IO dependencies", () => {
-  const files = REBUILD_FILES.map((name) => ({
-    name,
-    source: fs.readFileSync(new URL(name, ROOT), "utf-8"),
-  }));
+  const files = REBUILD_FILES.map(readSource);
 
   it("ships at least one implementation file", () => {
     expect(files.length).toBeGreaterThan(0);

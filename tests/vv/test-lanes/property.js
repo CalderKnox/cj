@@ -1,6 +1,6 @@
+import { deobfuscate } from "cj";
 import fc from "fast-check";
 
-import { deobfuscate } from "../../../src/index.js";
 import { execute } from "../harness/execute.js";
 
 /** 属性测试：对常量折叠 / 字符串 / 条件 / 查表施加任意输入，验证输出值。 */

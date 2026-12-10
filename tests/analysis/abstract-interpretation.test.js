@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   evaluateAbstract,
   runAbstractInterpretation,
-} from "../../src/insights/abstract-interpretation.js";
-import { createBindingTable } from "../../src/insights/references.js";
+} from "@cj/analysis/abstract-interpretation.js";
+import { createBindingTable } from "@cj/analysis/references.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

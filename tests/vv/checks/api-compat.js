@@ -4,7 +4,7 @@ import path from "node:path";
 import { readJson } from "../harness/files.js";
 
 /**
- * API 兼容性检查：把 `src/index.js`（库）与 `src/cli.js`（CLI）的导出、
+ * API 兼容性检查：把 `packages/cj/src/index.ts`（库）与 `packages/cj/src/cli.ts`（CLI）的导出、
  * 类型与 arity 与基线对比。删除导出、类型变化、arity 变化都视为破坏性变更。
  */
 export const apiCompatLane = {
@@ -58,8 +58,8 @@ export const apiCompatLane = {
 
 /** 生成当前 API 快照；供基线生成与兼容性检查共用。 */
 export async function captureApi() {
-  const library = await import("../../../src/index.js");
-  const cli = await import("../../../src/cli.js");
+  const library = await import("cj");
+  const cli = await import("cj/cli.js");
 
   return {
     schemaVersion: 1,

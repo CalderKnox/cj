@@ -1,6 +1,5 @@
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/utils/deobfuscate.js";
 
 /**
  * 嵌套字面量表的**静态成员链**：

@@ -1,6 +1,5 @@
+import { restoreProgram, verifyEquivalence } from "@cj/restore";
 import { describe, expect, it } from "vitest";
-
-import { restoreProgram, verifyEquivalence } from "../../src/restore/index.js";
 
 /**
  * 对抗性“干净重建”不变式套件。

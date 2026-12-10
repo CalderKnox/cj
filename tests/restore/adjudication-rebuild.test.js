@@ -1,7 +1,6 @@
+import { DECISION_SCHEMA_VERSION } from "@cj/restore/model/decision.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
-
-import { DECISION_SCHEMA_VERSION } from "../../src/restore/model/decision.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 
 const INPUT = "(function () { var unused; return 1; })();";
 const OTHER_INPUT = "(function () { return 2; })();";

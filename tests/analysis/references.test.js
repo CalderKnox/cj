@@ -1,14 +1,14 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
 import {
   createBindingTable,
   extractReferences,
   accessPathOf,
   isDeadBinding,
   isDirectFunctionBody,
-} from "../../src/insights/references.js";
+} from "@cj/analysis/references.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture, findFunction } from "./helpers.js";
 
 const traverse = _traverse.default ?? _traverse;

@@ -1,7 +1,7 @@
+import { buildCallGraph } from "@cj/analysis/callgraph.js";
+import { analyzeControlFlow } from "@cj/analysis/cfa.js";
 import { describe, expect, it } from "vitest";
 
-import { buildCallGraph } from "../../src/insights/callgraph.js";
-import { analyzeControlFlow } from "../../src/insights/cfa.js";
 import { buildFixture } from "./helpers.js";
 
 /**

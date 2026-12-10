@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
-
-import { analyzeProgram } from "../../src/insights/index.js";
+import { analyzeProgram } from "@cj/analysis";
 import {
   analyzeTaint,
   createTaintSpec,
   summarizeTaint,
-} from "../../src/insights/taint.js";
+} from "@cj/analysis/taint.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture } from "./helpers.js";
 
 /**

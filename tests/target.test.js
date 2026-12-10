@@ -5,7 +5,7 @@ import { parse } from "@babel/parser";
 import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate, deobfuscateAsync } from "../src/index.js";
+import { deobfuscate, deobfuscateAsync } from "cj";
 
 const targetPath = new URL("../sample/mssdk.min.js", import.meta.url);
 

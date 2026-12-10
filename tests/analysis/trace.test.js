@@ -1,10 +1,7 @@
+import { buildCallGraph } from "@cj/analysis/callgraph.js";
+import { normalizeTrace, crossValidateTrace } from "@cj/analysis/trace.js";
 import { describe, expect, it } from "vitest";
 
-import { buildCallGraph } from "../../src/insights/callgraph.js";
-import {
-  normalizeTrace,
-  crossValidateTrace,
-} from "../../src/insights/trace.js";
 import { buildFixture } from "./helpers.js";
 
 describe(normalizeTrace, () => {

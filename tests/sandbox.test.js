@@ -3,10 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 
+import { deobfuscate, deobfuscateAsync } from "cj";
+import { runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
-
-import { runCli } from "../src/cli.js";
-import { deobfuscate, deobfuscateAsync } from "../src/index.js";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 

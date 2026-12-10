@@ -1,10 +1,9 @@
 import vm from "node:vm";
 
+import { transformSync } from "@cj/core/utils/babel.js";
+import { buildPlugins } from "@cj/restore/deobfuscate.js";
+import { foldHybridConstants } from "@cj/restore/transformer/expression/fold-hybrid-constants.js";
 import { describe, expect, it } from "vitest";
-
-import { foldHybridConstants } from "../src/restore/transformer/expression/fold-hybrid-constants.js";
-import { transformSync } from "../src/utils/babel.js";
-import { buildPlugins } from "../src/utils/deobfuscate.js";
 
 function fold(code, options = {}) {
   const result = transformSync(code, {

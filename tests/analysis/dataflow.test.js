@@ -1,11 +1,11 @@
-import { describe, it, expect } from "vitest";
-
 import {
   analyzeLiveness,
   analyzeReachingDefinitions,
   buildDataFlow,
   collectDefinitions,
-} from "../../src/insights/dataflow.js";
+} from "@cj/analysis/dataflow.js";
+import { describe, it, expect } from "vitest";
+
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

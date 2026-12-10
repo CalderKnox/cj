@@ -1,6 +1,5 @@
+import { rebuildBundle, restoreProgram } from "@cj/restore";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { rebuildBundle, restoreProgram } from "../../src/restore/index.js";
 
 const INPUT = `(function () {
   var unused;

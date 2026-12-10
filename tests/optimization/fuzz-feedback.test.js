@@ -1,7 +1,6 @@
+import { runFuzzing } from "@cj/restore/runtime-fuzz.js";
+import { instrumentProgram } from "@cj/restore/runtime-instrument.js";
 import { describe, expect, it } from "vitest";
-
-import { runFuzzing } from "../../src/restore/runtime-fuzz.js";
-import { instrumentProgram } from "../../src/restore/runtime-instrument.js";
 
 const BRANCH_CODE =
   'function f(p){if(p){console.log("yes")}else{console.log("no")}}';

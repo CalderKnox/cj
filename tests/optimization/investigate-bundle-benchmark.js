@@ -4,7 +4,7 @@
  *
  * 用 `investigate()` 真实入口测量仓库内 bundle 的端到端耗时、峰值 RSS、
  * `complete` 与降级原因；用同一 bundle 的 CFG 再测量改前 / 改后 CFA 阶段，
- * 得到相同节点规模的可比数据。`--legacy` 的改前实现从 `HEAD:src/insights/cfa.js`
+ * 得到相同节点规模的可比数据。`--legacy` 的改前实现从 `HEAD:packages/analysis/src/cfa.ts`
  * 取到临时模块，不修改工作树。
  *
  * 运行（仓库根目录）：
@@ -12,7 +12,7 @@
  *     --file sample/mssdk.min.js --repeat 3 --config default,no-cpg --cfa
  *
  * 改前 / 改后端到端：把 HEAD 只读导出到临时目录后，用
- * `--baseline-module <dir>/src/insights/insight.js` 指定旧版入口；同一文件、
+ * `--baseline-module <dir>/packages/analysis/src/insight.ts` 指定旧版入口；同一文件、
  * 配置、重复次数与 import 边界对测。每个子进程都有 `--timeout-ms` 与
  * `--max-old-space-mb` 停机阈值，超时 / OOM / 非零退出会记录 `stopped`。
  *
@@ -27,7 +27,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { buildCallGraph } from "../../src/insights/callgraph.js";
+import { buildCallGraph } from "@cj/analysis/callgraph.js";
+
 import { buildFixture } from "../analysis/helpers.js";
 import { loadAnalyzer } from "./cfa-scale-benchmark.js";
 
@@ -37,7 +38,7 @@ const CONFIGS = Object.freeze({
 });
 
 const DEFAULT_MODULE = fileURLToPath(
-  new URL("../../src/insights/insight.js", import.meta.url)
+  new URL("../../packages/analysis/src/insight.ts", import.meta.url)
 );
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OLD_SPACE_MB = 4_096;

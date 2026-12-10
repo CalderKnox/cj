@@ -1,12 +1,12 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
 import {
   JUMP_CODES,
   JUMP_REASONS,
   resolveIndirectJump,
-} from "../../src/restore/transformer/control-flow/indirect-jump.js";
+} from "@cj/restore/transformer/control-flow/indirect-jump.js";
+import { describe, expect, it } from "vitest";
+
 import {
   generateIndirectJumpCase,
   INDIRECT_JUMP_VARIANTS,

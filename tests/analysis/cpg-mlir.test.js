@@ -1,7 +1,7 @@
+import { renderCPG } from "@cj/analysis/cpg-mlir.js";
+import { buildCPG } from "@cj/analysis/cpg.js";
 import { describe, expect, it } from "vitest";
 
-import { renderCPG } from "../../src/insights/cpg-mlir.js";
-import { buildCPG } from "../../src/insights/cpg.js";
 import { buildFixture } from "./helpers.js";
 
 const CODE = `

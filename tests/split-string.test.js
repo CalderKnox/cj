@@ -1,7 +1,6 @@
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../src/engine/equivalence.js";
-import { deobfuscate } from "../src/utils/deobfuscate.js";
 
 /**
  * 字符串字面量的 `split` 端点投影：

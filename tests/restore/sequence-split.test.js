@@ -1,10 +1,10 @@
 import vm from "node:vm";
 
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate } from "../../src/index.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { expectSameBehavior } from "../rebuild/helpers.js";
 
 const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();

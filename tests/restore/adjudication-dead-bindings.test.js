@@ -1,10 +1,9 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { createStats, snapshotStats } from "@cj/restore/model/stats.js";
+import { runDeadBindings } from "@cj/restore/transformer/declaration/dead-bindings.js";
 import { describe, expect, it } from "vitest";
-
-import { createStats, snapshotStats } from "../../src/restore/model/stats.js";
-import { runDeadBindings } from "../../src/restore/transformer/declaration/dead-bindings.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 const generate = generateModule.default ?? generateModule;

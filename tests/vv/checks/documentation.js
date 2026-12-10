@@ -3,7 +3,7 @@ import path from "node:path";
 
 import traverseModule from "@babel/traverse";
 
-import { listFiles, listJavaScriptFiles, rel } from "../harness/files.js";
+import { listFiles, listSourceFiles, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -63,7 +63,7 @@ export const documentationLane = {
       }
     }
 
-    const jsFiles = listJavaScriptFiles(ctx.cwd, config.codeRoots ?? ["src"]);
+    const jsFiles = listSourceFiles(ctx.cwd, config.codeRoots ?? ["packages"]);
     let exportedFunctions = 0;
     let missingJsdoc = 0;
 
@@ -73,6 +73,7 @@ export const documentationLane = {
       const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
         attachComment: true,
+        filename: file,
       });
 
       if (!parsed.ok) {

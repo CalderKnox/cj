@@ -1,9 +1,9 @@
 import fs from "node:fs";
 
 import { parse } from "@babel/parser";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { execute } from "../vv/harness/execute.js";
 import { DIFFERENTIAL_ONLY_CASES, SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";

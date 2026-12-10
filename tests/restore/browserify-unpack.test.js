@@ -1,21 +1,18 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/engine/equivalence.js";
-import {
-  buildContract,
-  checkContract,
-} from "../../src/restore/model/contract.js";
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
+import { generate } from "@cj/core/utils/babel.js";
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { buildContract, checkContract } from "@cj/restore/model/contract.js";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
 import {
   analyzeBrowserifyBundle,
   BROWSERIFY_LIMITS,
   BROWSERIFY_PASS,
   runBrowserifyUnpack,
-} from "../../src/restore/transformer/bundler/browserify.js";
-import { generate } from "../../src/utils/babel.js";
+} from "@cj/restore/transformer/bundler/browserify.js";
+import { describe, expect, it } from "vitest";
+
 import {
   browserifyCaseModule,
   BROWSERIFY_VARIANTS,

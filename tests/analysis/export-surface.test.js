@@ -1,10 +1,9 @@
 import fs from "node:fs";
 
+import { analyzeProgram } from "@cj/analysis";
+import * as restore from "@cj/restore";
+import * as library from "cj";
 import { describe, expect, it } from "vitest";
-
-import * as library from "../../src/index.js";
-import { analyzeProgram } from "../../src/insights/index.js";
-import * as restore from "../../src/restore/index.js";
 
 const LIBRARY_EXPORTS = [
   "INSIGHT_SCHEMA_VERSION",

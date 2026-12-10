@@ -1,9 +1,8 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { createStats } from "@cj/restore/model/stats.js";
+import { runPureStatements } from "@cj/restore/transformer/statement/pure-statements.js";
 import { describe, expect, it } from "vitest";
-
-import { createStats } from "../../src/restore/model/stats.js";
-import { runPureStatements } from "../../src/restore/transformer/statement/pure-statements.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

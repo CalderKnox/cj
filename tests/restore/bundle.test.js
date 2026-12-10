@@ -1,9 +1,8 @@
 import fs from "node:fs";
 
 import { parse } from "@babel/parser";
+import { restoreProgram } from "@cj/restore";
 import { describe, expect, it } from "vitest";
-
-import { restoreProgram } from "../../src/restore/index.js";
 
 const targetPath = new URL("../../sample/mssdk.min.js", import.meta.url);
 

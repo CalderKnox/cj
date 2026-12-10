@@ -1,6 +1,6 @@
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { sha256, stableStringify } from "../vv/harness/stable.js";
 import { runBenchmark, wilsonInterval } from "./benchmark.js";
 import {

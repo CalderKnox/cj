@@ -1,10 +1,10 @@
 import vm from "node:vm";
 
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate } from "../../src/index.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { describeValueDetailed } from "../vv/harness/stable.js";
 
 /**
@@ -12,7 +12,7 @@ import { describeValueDetailed } from "../vv/harness/stable.js";
  *
  * `deobfuscate()` / `rebuildBundle()` 会把 `var a; a = <expr>;` 合并成
  * `var a = <expr>;`。在脚本顶层这种合并会改变外部可观察的完成值，因此
- * `src/restore/transformer/statement/completion-value.js` 会保护处于完成值
+ * `packages/restore/src/transformer/statement/completion-value.ts` 会保护处于完成值
  * 位置的声明。这里的生成器专门构造“完成值来自最后一条语句”的脚本：
  *
  *   - `var` / `let` / `const` 声明 + 赋值 / 仅声明后引用；

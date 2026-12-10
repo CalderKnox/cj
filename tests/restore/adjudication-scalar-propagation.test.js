@@ -1,13 +1,9 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { summarizeDecisions, toAudit } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { runScalarPropagation } from "@cj/restore/transformer/expression/scalar-propagation.js";
 import { describe, expect, it } from "vitest";
-
-import {
-  summarizeDecisions,
-  toAudit,
-} from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { runScalarPropagation } from "../../src/restore/transformer/expression/scalar-propagation.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

@@ -1,9 +1,8 @@
 import vm from "node:vm";
 
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
-import { rebuildBundle } from "../src/restore/rebuild.js";
 
 function run(code) {
   return vm.runInNewContext(code, {}, { timeout: 1000 });

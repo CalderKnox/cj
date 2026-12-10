@@ -1,8 +1,8 @@
 import { performance } from "node:perf_hooks";
 
+import { analyzeControlFlow } from "@cj/analysis/cfa.js";
 import { describe, expect, it } from "vitest";
 
-import { analyzeControlFlow } from "../../src/insights/cfa.js";
 import { buildDiamondChain } from "./cfa-scale-benchmark.js";
 
 describe("CFA scale", () => {

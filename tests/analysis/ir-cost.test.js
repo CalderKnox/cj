@@ -1,9 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { analyzeProgram } from "@cj/analysis";
 import { describe, expect, it } from "vitest";
-
-import { analyzeProgram } from "../../src/insights/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SAMPLE = "sample/sojson.v7.js";

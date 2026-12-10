@@ -1,7 +1,6 @@
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../src/engine/equivalence.js";
-import { deobfuscate } from "../src/utils/deobfuscate.js";
 
 /**
  * `Object.keys/values/entries(<纯字面量对象>)` 的终点原始值投影：

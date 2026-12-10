@@ -1,15 +1,14 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
-import { isSandboxSafeFunction } from "../src/restore/transformer/expression/decoder-safety.js";
-import { collectSandboxCandidates } from "../src/restore/transformer/expression/execute-decoder.js";
-import { transformSync } from "../src/utils/babel.js";
-import { collectGlobalMemberWrites } from "../src/utils/globals-dynamic-code.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals-dynamic-code.js";
 import {
   collectGlobalTaint,
   dynamicScopeReason,
-} from "../src/utils/globals.js";
+} from "@cj/core/utils/globals.js";
+import { isSandboxSafeFunction } from "@cj/restore/transformer/expression/decoder-safety.js";
+import { collectSandboxCandidates } from "@cj/restore/transformer/expression/execute-decoder.js";
+import { describe, expect, it } from "vitest";
 
 const traverse = _traverse.default ?? _traverse;
 

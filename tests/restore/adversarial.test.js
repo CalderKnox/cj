@@ -1,12 +1,11 @@
-import { describe, expect, it } from "vitest";
-
 import {
   createClosedRuntime,
   fingerprintResult,
   replayProgram,
   restoreProgram,
   verifyEquivalence,
-} from "../../src/restore/index.js";
+} from "@cj/restore";
+import { describe, expect, it } from "vitest";
 
 const CLOCK_SNAPSHOT = "[Date.now(), performance.now()]";
 

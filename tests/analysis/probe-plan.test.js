@@ -1,9 +1,9 @@
+import { buildCallGraph } from "@cj/analysis/callgraph.js";
+import { buildProgramIR } from "@cj/analysis/ir.js";
+import { createProbePlan } from "@cj/analysis/probe-plan.js";
+import { executeSymbolically } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
-import { buildCallGraph } from "../../src/insights/callgraph.js";
-import { buildProgramIR } from "../../src/insights/ir.js";
-import { createProbePlan } from "../../src/insights/probe-plan.js";
-import { executeSymbolically } from "../../src/insights/symbolic.js";
 import { buildFixture } from "./helpers.js";
 
 /**

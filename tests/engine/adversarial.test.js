@@ -1,6 +1,5 @@
+import { createSandbox } from "@cj/engine";
 import { describe, expect, it } from "vitest";
-
-import { createSandbox } from "../../src/engine/index.js";
 
 const RUNTIMES = ["quickjs", "vm"];
 

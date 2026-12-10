@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import {
   BOTTOM,
   UNKNOWN,
@@ -12,7 +10,8 @@ import {
   solveMonotone,
   stringPrefixValue,
   valuesEqual,
-} from "../../src/insights/lattice.js";
+} from "@cj/analysis/lattice.js";
+import { describe, expect, it } from "vitest";
 
 describe("lattice", () => {
   it("treats bottom as the join identity and unknown as the top", () => {

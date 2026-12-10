@@ -1,7 +1,6 @@
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { deobfuscateAsync } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/engine/equivalence.js";
-import { deobfuscateAsync } from "../../src/utils/deobfuscate.js";
 
 /**
  * JSFuck 一类程序用“内建函数的源码文本”构造字符串：

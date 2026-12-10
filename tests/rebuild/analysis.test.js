@@ -1,7 +1,6 @@
+import { sourceHash } from "@cj/analysis/dynamic.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
-
-import { sourceHash } from "../../src/insights/dynamic.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 
 const CODE = `
   function pick(flag) {

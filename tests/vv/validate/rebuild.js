@@ -1,4 +1,5 @@
-import { rebuildBundle } from "../../../src/restore/rebuild.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+
 import {
   DIFFERENTIAL_ONLY_CASES,
   SEMANTIC_CASES,

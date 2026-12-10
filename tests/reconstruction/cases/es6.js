@@ -8,7 +8,7 @@ import { sha256, stableStringify } from "../../vv/harness/stable.js";
  * 应当在 obfuscated 上恢复对应语法；`verdict: "refuse"` 表示同一类别存在
  * 不可证明的观测面，pass 必须保持原样并记录 reject。
  *
- * `expected.reason` / `check` / `code` 与 `src/restore/transformer/syntax/es6.js`
+ * `expected.reason` / `check` / `code` 与 `packages/restore/src/transformer/syntax/es6.ts`
  * 的 decision 守卫族逐字一致，供 P3-J 接线后的 benchmark 消费。本模块只是
  * 语料 + 元数据，不注册到 `tests/reconstruction/cases/index.js`（P3-J 负责）。
  */

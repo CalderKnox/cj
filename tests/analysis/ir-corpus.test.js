@@ -4,11 +4,10 @@ import path from "node:path";
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { liftModule } from "@cj/analysis/ir-lift.js";
+import { buildModuleIR } from "@cj/analysis/ir.js";
+import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
-
-import { liftModule } from "../../src/insights/ir-lift.js";
-import { buildModuleIR } from "../../src/insights/ir.js";
-import { createBindingTable } from "../../src/insights/references.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 const generate = generateModule.default ?? generateModule;

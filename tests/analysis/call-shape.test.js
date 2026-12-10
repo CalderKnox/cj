@@ -1,15 +1,15 @@
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import * as t from "@babel/types";
-import { describe, expect, it } from "vitest";
-
 import {
   callSiteOf,
   calleeIdentityOf,
   isCallNode,
   targetNameOf,
-} from "../../src/insights/call-shape.js";
-import { createBindingTable } from "../../src/insights/references.js";
+} from "@cj/analysis/call-shape.js";
+import { createBindingTable } from "@cj/analysis/references.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture } from "./helpers.js";
 
 const traverse = _traverse.default ?? _traverse;

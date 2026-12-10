@@ -1,8 +1,8 @@
 import { parse } from "@babel/parser";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { execute } from "../vv/harness/execute.js";
 import { generatePrograms } from "../vv/test-lanes/generators.js";
 import { expectSameBehavior } from "./helpers.js";

@@ -1,9 +1,8 @@
 import vm from "node:vm";
 
+import { deobfuscateAsyncWithEvidence } from "@cj/restore/deobfuscate.js";
+import { deobfuscateAsync, rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscateAsync, rebuildBundle } from "../src/index.js";
-import { deobfuscateAsyncWithEvidence } from "../src/utils/deobfuscate.js";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
 const BASE64_GLOBALS = {

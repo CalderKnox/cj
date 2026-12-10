@@ -25,7 +25,7 @@ function baseLint(overrides = {}) {
   };
 }
 
-vi.mock(import("../../src/utils/output-lint.js"), async (importOriginal) => {
+vi.mock(import("@cj/restore/output-lint.js"), async (importOriginal) => {
   const actual = await importOriginal();
 
   return {
@@ -79,7 +79,7 @@ vi.mock(import("../../src/utils/output-lint.js"), async (importOriginal) => {
   };
 });
 
-import { cleanBundle } from "../../src/restore/clean.js";
+import { cleanBundle } from "@cj/restore/clean.js";
 
 const INPUT = "(function () { var unused; return 7; })();";
 

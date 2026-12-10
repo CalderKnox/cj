@@ -1,9 +1,8 @@
 import fs from "node:fs";
 import vm from "node:vm";
 
+import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { rebuildBundle } from "../../src/index.js";
 
 const CASES = JSON.parse(
   fs.readFileSync(new URL("corpus.json", import.meta.url), "utf8")

@@ -1,6 +1,5 @@
+import { createRestoreEvidence } from "@cj/analysis/restore-evidence.js";
 import { describe, expect, it } from "vitest";
-
-import { createRestoreEvidence } from "../../src/insights/restore-evidence.js";
 
 const CODE = `
   function recursive() { return recursive(); }

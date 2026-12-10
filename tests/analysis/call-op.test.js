@@ -2,10 +2,9 @@ import fs from "node:fs";
 
 import { parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
+import { intrinsicCallEffects } from "@cj/analysis/call-op.js";
+import { classifyExpressionEffects } from "@cj/analysis/effect-model.js";
 import { describe, expect, it } from "vitest";
-
-import { intrinsicCallEffects } from "../../src/insights/call-op.js";
-import { classifyExpressionEffects } from "../../src/insights/effect-model.js";
 
 const golden = JSON.parse(
   fs.readFileSync(

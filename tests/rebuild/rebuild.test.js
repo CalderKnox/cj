@@ -1,7 +1,7 @@
 import { parse } from "@babel/parser";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { expectSameBehavior } from "./helpers.js";
 
 const squeeze = (code) => code.replaceAll(/\s+/g, " ").trim();

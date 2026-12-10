@@ -4,7 +4,7 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listJavaScriptFiles, rel } from "../harness/files.js";
+import { listSourceFiles, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -19,7 +19,7 @@ export const duplicateLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.duplicate;
-    const files = listJavaScriptFiles(ctx.cwd, config.roots ?? ["src"]);
+    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
     const entries = [];
 
     for (const file of files) {
@@ -27,6 +27,7 @@ export const duplicateLane = {
 
       const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
+        filename: file,
       });
 
       if (!parsed.ok) {

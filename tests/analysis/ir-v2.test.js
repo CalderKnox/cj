@@ -1,15 +1,14 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { addOp, structuralDigest } from "@cj/analysis/ir-core.js";
+import { liftModule } from "@cj/analysis/ir-lift.js";
+import { UNLOWERED } from "@cj/analysis/ir-ops.js";
+import { renderModule } from "@cj/analysis/ir-print.js";
+import { verifyModule } from "@cj/analysis/ir-verify.js";
+import { buildModuleIR } from "@cj/analysis/ir.js";
+import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it, vi } from "vitest";
-
-import { addOp, structuralDigest } from "../../src/insights/ir-core.js";
-import { liftModule } from "../../src/insights/ir-lift.js";
-import { UNLOWERED } from "../../src/insights/ir-ops.js";
-import { renderModule } from "../../src/insights/ir-print.js";
-import { verifyModule } from "../../src/insights/ir-verify.js";
-import { buildModuleIR } from "../../src/insights/ir.js";
-import { createBindingTable } from "../../src/insights/references.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 const generate = generateModule.default ?? generateModule;

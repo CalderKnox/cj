@@ -2,12 +2,11 @@ import vm from "node:vm";
 
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { cleanBundle } from "@cj/restore";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { isProgramCompletionPosition } from "@cj/restore/transformer/statement/completion-value.js";
+import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
-import { cleanBundle } from "../src/restore/index.js";
-import { rebuildBundle } from "../src/restore/rebuild.js";
-import { isProgramCompletionPosition } from "../src/restore/transformer/statement/completion-value.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

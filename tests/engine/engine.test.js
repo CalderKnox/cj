@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import {
   DEFAULT_LIMITS,
   buildEnvironmentSource,
@@ -8,7 +6,8 @@ import {
   hashJson,
   normalizeLimits,
   resolveConfig,
-} from "../../src/engine/index.js";
+} from "@cj/engine";
+import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 4, maxResultEntries: 20 };
 

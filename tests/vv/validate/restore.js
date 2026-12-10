@@ -1,4 +1,5 @@
-import { restoreProgram } from "../../../src/restore/index.js";
+import { restoreProgram } from "@cj/restore";
+
 import {
   DIFFERENTIAL_ONLY_CASES,
   SEMANTIC_CASES,

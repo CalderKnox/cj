@@ -1,11 +1,11 @@
 import vm from "node:vm";
 
+import { transformSync } from "@cj/core/utils/babel.js";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { indirectJumpPass } from "@cj/restore/transformer/control-flow/indirect-jump-pass.js";
 import { describe, expect, it } from "vitest";
 
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { indirectJumpPass } from "../../src/restore/transformer/control-flow/indirect-jump-pass.js";
-import { transformSync } from "../../src/utils/babel.js";
 import {
   generateIndirectJumpCase,
   INDIRECT_JUMP_VARIANTS,

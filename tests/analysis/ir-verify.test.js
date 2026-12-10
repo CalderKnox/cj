@@ -1,10 +1,5 @@
+import { VERIFIER_CODES, verifyOp, verifyOps } from "@cj/analysis/ir-verify.js";
 import { describe, expect, it } from "vitest";
-
-import {
-  VERIFIER_CODES,
-  verifyOp,
-  verifyOps,
-} from "../../src/insights/ir-verify.js";
 
 function validOp(overrides = {}) {
   return {

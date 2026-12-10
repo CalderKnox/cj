@@ -9,13 +9,13 @@ const state = vi.hoisted(() => ({
   stderr: "",
 }));
 
-vi.mock(import("../../src/utils/fs.js"), () => ({
+vi.mock(import("@cj/core/utils/fs.js"), () => ({
   assertNoPathCollision: vi.fn(),
   readTextFile: vi.fn(() => "var a = 1;"),
   writeTextFile: vi.fn(),
 }));
 
-vi.mock(import("../../src/restore/index.js"), () => {
+vi.mock(import("@cj/restore"), () => {
   const verified = (code) => ({
     code,
     changed: false,
@@ -36,7 +36,7 @@ vi.mock(import("../../src/restore/index.js"), () => {
   };
 });
 
-import { HELP, runCli } from "../../src/cli.js";
+import { HELP, runCli } from "cj/cli.js";
 
 function capture() {
   return {

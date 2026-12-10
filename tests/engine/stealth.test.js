@@ -1,7 +1,6 @@
+import { createSandbox, runProbes } from "@cj/engine";
+import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
 import { describe, expect, it } from "vitest";
-
-import { createSandbox, runProbes } from "../../src/engine/index.js";
-import { createQuickJSSandbox } from "../../src/engine/quickjs-sandbox.js";
 
 describe("traceless browser surface", () => {
   it("removes interpreter-only globals and V8 host error APIs", async () => {

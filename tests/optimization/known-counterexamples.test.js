@@ -1,8 +1,7 @@
 import vm from "node:vm";
 
+import { cleanBundle, rebuildBundle, restoreProgram } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { cleanBundle, rebuildBundle, restoreProgram } from "../../src/index.js";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 

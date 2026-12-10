@@ -1,7 +1,7 @@
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
 
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import {
   generateIndirectCallCase,
   generateIndirectJumpCase,

@@ -2,7 +2,8 @@ import {
   HELPER_CHECKS,
   HELPER_CODES,
   HELPER_SOURCES,
-} from "../../../src/restore/transformer/typescript/helpers.js";
+} from "@cj/restore/transformer/typescript/helpers.js";
+
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
 
 /**

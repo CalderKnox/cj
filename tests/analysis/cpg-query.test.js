@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import {
   cpgBackwardSlice,
   cpgCalleesOf,
@@ -11,8 +9,10 @@ import {
   cpgNeighbors,
   cpgProgramDependenceEdges,
   cpgReachable,
-} from "../../src/insights/cpg-query.js";
-import { buildCPG } from "../../src/insights/cpg.js";
+} from "@cj/analysis/cpg-query.js";
+import { buildCPG } from "@cj/analysis/cpg.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture } from "./helpers.js";
 
 const CODE = `

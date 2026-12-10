@@ -1,13 +1,12 @@
-import { describe, expect, it } from "vitest";
-
-import { investigate } from "../../src/insights/insight.js";
-import { restoreProgram } from "../../src/restore/index.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
-import { runFuzzing } from "../../src/restore/runtime-fuzz.js";
+import { investigate } from "@cj/analysis/insight.js";
+import { restoreProgram } from "@cj/restore";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { runFuzzing } from "@cj/restore/runtime-fuzz.js";
 import {
   collectRuntimeTrace,
   instrumentProgram,
-} from "../../src/restore/runtime-instrument.js";
+} from "@cj/restore/runtime-instrument.js";
+import { describe, expect, it } from "vitest";
 
 const TRACE_CODE = `
   function f(x) {

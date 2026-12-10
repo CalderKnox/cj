@@ -1,21 +1,20 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
 import {
   createDecisionLog,
   recordDecision,
-} from "../../src/restore/model/decision.js";
+} from "@cj/restore/model/decision.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fuzzResult = vi.hoisted(() => ({ current: null }));
 const rebuildOverride = vi.hoisted(() => ({ current: null }));
 const reduceOverride = vi.hoisted(() => ({ current: null }));
 
-vi.mock(import("../../src/restore/runtime-fuzz.js"), () => ({
+vi.mock(import("@cj/restore/runtime-fuzz.js"), () => ({
   runFuzzing: vi.fn(async () => fuzzResult.current),
 }));
 
 // rebuild / reduction 默认走真实实现；需要精确控制裁决日志的用例再切换到
 // 合成结果，避免依赖 B1–B5 是否已经合入。
-vi.mock(import("../../src/restore/rebuild.js"), async (importOriginal) => {
+vi.mock(import("@cj/restore/rebuild.js"), async (importOriginal) => {
   const actual = await importOriginal();
 
   return {
@@ -27,24 +26,20 @@ vi.mock(import("../../src/restore/rebuild.js"), async (importOriginal) => {
   };
 });
 
-vi.mock(
-  import("../../src/restore/verified-reduction.js"),
-  async (importOriginal) => {
-    const actual = await importOriginal();
+vi.mock(import("@cj/restore/verified-reduction.js"), async (importOriginal) => {
+  const actual = await importOriginal();
 
-    return {
-      ...actual,
-      reduceVerified: (...args) =>
-        reduceOverride.current
-          ? reduceOverride.current(...args)
-          : actual.reduceVerified(...args),
-    };
-  }
-);
+  return {
+    ...actual,
+    reduceVerified: (...args) =>
+      reduceOverride.current
+        ? reduceOverride.current(...args)
+        : actual.reduceVerified(...args),
+  };
+});
 
-const { fuzzDecision } =
-  await import("../../src/restore/model/adjudication.js");
-const { restoreProgram } = await import("../../src/index.js");
+const { fuzzDecision } = await import("@cj/restore/model/adjudication.js");
+const { restoreProgram } = await import("cj");
 
 afterEach(() => {
   fuzzResult.current = null;

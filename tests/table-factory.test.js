@@ -1,7 +1,6 @@
+import { deobfuscate } from "@cj/restore/deobfuscate.js";
+import { restoreProgram } from "@cj/restore/restore.js";
 import { describe, expect, it } from "vitest";
-
-import { restoreProgram } from "../src/restore/restore.js";
-import { deobfuscate } from "../src/utils/deobfuscate.js";
 
 /**
  * 工厂返回的字面量表：

@@ -1,7 +1,7 @@
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { init, killThreads } from "z3-solver";
 
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { expectSameBehavior } from "./helpers.js";
 
 /**

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listJavaScriptFiles, rel } from "../harness/files.js";
+import { listSourceFiles, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -15,7 +15,7 @@ export const codeSmellLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.smell;
-    const files = listJavaScriptFiles(ctx.cwd, config.roots ?? ["src"]);
+    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
     const findings = [];
 
     for (const file of files) {
@@ -37,7 +37,10 @@ export const codeSmellLane = {
         );
       }
 
-      const parsed = parseCode(code, { sourceType: "unambiguous" });
+      const parsed = parseCode(code, {
+        sourceType: "unambiguous",
+        filename: file,
+      });
 
       if (!parsed.ok) {
         continue;

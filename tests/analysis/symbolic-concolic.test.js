@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   executeConcolically,
   normalizeConcolicInputs,
-} from "../../src/insights/symbolic-concolic.js";
-import { executeSymbolically } from "../../src/insights/symbolic.js";
+} from "@cj/analysis/symbolic-concolic.js";
+import { executeSymbolically } from "@cj/analysis/symbolic.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
 
 describe(normalizeConcolicInputs, () => {

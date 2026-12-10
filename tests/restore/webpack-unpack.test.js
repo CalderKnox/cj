@@ -1,20 +1,17 @@
 import vm from "node:vm";
 
 import { parse } from "@babel/parser";
-import { describe, expect, it } from "vitest";
-
-import {
-  buildContract,
-  checkContract,
-} from "../../src/restore/model/contract.js";
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { buildContract, checkContract } from "@cj/restore/model/contract.js";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
 import {
   MAX_WEBPACK_MODULES,
   WEBPACK_INTERNAL_PREFIX,
   webpackPass,
-} from "../../src/restore/transformer/bundler/webpack.js";
-import { transformSync } from "../../src/utils/babel.js";
+} from "@cj/restore/transformer/bundler/webpack.js";
+import { describe, expect, it } from "vitest";
+
 import {
   generateWebpackCase,
   WEBPACK_VARIANTS,

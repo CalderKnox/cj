@@ -74,8 +74,10 @@ export function listFiles(cwd, roots, options = {}) {
   }
 }
 
-export function listJavaScriptFiles(cwd, roots = ["src", "tests"]) {
-  return listFiles(cwd, roots, { extensions: [".js", ".mjs", ".cjs"] });
+export function listSourceFiles(cwd, roots = ["packages", "tests"]) {
+  return listFiles(cwd, roots, {
+    extensions: [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"],
+  });
 }
 
 export function readJson(file) {

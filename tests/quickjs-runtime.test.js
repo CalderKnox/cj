@@ -1,18 +1,21 @@
 import fs from "node:fs";
 
+import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
+import { createQuickJSVM, loadQuickJSWasm } from "@cj/engine/quickjs-wasi.js";
 import { describe, expect, it } from "vitest";
-
-import { createQuickJSSandbox } from "../src/engine/quickjs-sandbox.js";
-import { createQuickJSVM, loadQuickJSWasm } from "../src/utils/quickjs-wasi.js";
 
 describe("quickjs-wasi runtime", () => {
   it("replaces quickjs-emscripten in package metadata", () => {
-    const packageJson = JSON.parse(
-      fs.readFileSync(new URL("../package.json", import.meta.url), "utf-8")
-    );
+    const readManifest = (path) =>
+      JSON.parse(fs.readFileSync(new URL(path, import.meta.url), "utf-8"));
+    const engine = readManifest("../packages/engine/package.json");
+    const cli = readManifest("../packages/cj/package.json");
+    const root = readManifest("../package.json");
 
-    expect(packageJson.dependencies["quickjs-wasi"]).toBeDefined();
-    expect(packageJson.devDependencies["quickjs-emscripten"]).toBeUndefined();
+    expect(engine.dependencies["quickjs-wasi"]).toBeDefined();
+    expect(cli.dependencies["quickjs-wasi"]).toBeDefined();
+    expect(root.dependencies?.["quickjs-emscripten"]).toBeUndefined();
+    expect(root.devDependencies["quickjs-emscripten"]).toBeUndefined();
   });
 
   it("compiles the WASM module once and reuses it", async () => {

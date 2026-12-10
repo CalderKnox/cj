@@ -44,7 +44,6 @@ docs/reconstruction-inverse-problem.md	21229	tracked	§2 grammar, §3 corpus, §
 docs/restore-spec.md	16240	tracked	§2 module map and §3–6 audit/status fields	tests/restore and verify/validate/restore	§1 intended equivalence context and §7 limitations
 docs/verification-validation.md	29207	tracked	§2–9 stages, commands, lane counts, corpus and baseline paths	tests/vv/stage-order.js, config, stages and CI are executable	What constitutes independent evidence; intentional threshold/baseline changes
 ontology/README.md	2123	tracked	File layout and validation command already in V&V	SHACL, ASK and source paths checked by check/ontology	Query examples and evidence judgment
-src/README.md	528	tracked	All entries are discoverable from package.json, the tree or the ontology	—	—
-src/engine/README.md	10580	tracked	Layer, tool and shim inventory, runtime result shape	Runtime and engine verification suites	Design rationale and fidelity gaps
-src/insights/README.md	13453	tracked	Layer and consumer inventories, schemas	Analysis budget/verifier and oracle tests	How to interpret hybrid uncertainty and evidence bounds
-src/restore/README.md	2789	tracked	Directory and pass table, audit result and usage examples	Rebuild non-execution, fixpoint and evidence tests	Boundary between optional observations and equivalence evidence
+packages/engine/src/README.md	10597	tracked	Layer, tool and shim inventory, runtime result shape	Runtime and engine verification suites	Design rationale and fidelity gaps
+packages/analysis/src/README.md	13456	tracked	Layer and consumer inventories, schemas	Analysis budget/verifier and oracle tests	How to interpret hybrid uncertainty and evidence bounds
+packages/restore/src/README.md	2858	tracked	Directory and pass table, audit result and usage examples	Rebuild non-execution, fixpoint and evidence tests	Boundary between optional observations and equivalence evidence

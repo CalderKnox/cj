@@ -1,11 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   PROBE_IDS,
   PROBE_SET_HASH,
   createSandbox,
   runProbes,
-} from "../../src/engine/index.js";
+} from "@cj/engine";
+import { describe, expect, it } from "vitest";
 
 const RUNTIMES = ["quickjs", "vm"];
 

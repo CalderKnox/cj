@@ -1,13 +1,12 @@
-import { describe, expect, it } from "vitest";
-
 import {
   toAnalyzeProgramOptions,
   toCleanOptions,
   toDeobfuscateOptions,
   toRebuildOptions,
   toRestoreOptions,
-} from "../../src/cli/adapters.js";
-import { parseArgs } from "../../src/cli/options.js";
+} from "cj/cli/adapters.js";
+import { parseArgs } from "cj/cli/options.js";
+import { describe, expect, it } from "vitest";
 
 describe("CLI option adapters", () => {
   it("forwards the parsed options to each entry point", () => {

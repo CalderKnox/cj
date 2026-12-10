@@ -1,12 +1,8 @@
-import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/engine/equivalence.js";
-import {
-  toAudit,
-  summarizeDecisions,
-} from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { toAudit, summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
   ALLOWED_HELPERS,
   EXCLUDED_HELPERS,
@@ -16,8 +12,9 @@ import {
   HELPER_SOURCES,
   TYPESCRIPT_HELPERS_PASS,
   typeScriptHelpersPass,
-} from "../../src/restore/transformer/typescript/helpers.js";
-import { transformSync } from "../../src/utils/babel.js";
+} from "@cj/restore/transformer/typescript/helpers.js";
+import { describe, expect, it } from "vitest";
+
 import {
   CASE_MODULES,
   validateCaseModule,

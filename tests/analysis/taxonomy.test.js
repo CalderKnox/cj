@@ -1,29 +1,40 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
-
 import {
   ANALYSIS_LAYERS,
   validateAnalysisLayers,
-} from "../../src/insights/taxonomy.js";
+} from "@cj/analysis/taxonomy.js";
+import { describe, expect, it } from "vitest";
 
-const ANALYSIS_DIR = path.resolve(import.meta.dirname, "../../src/insights");
+const ANALYSIS_DIR = path.resolve(
+  import.meta.dirname,
+  "../../packages/analysis/src"
+);
 
 /**
  * 通过 `-` 后缀拆出的 pass 内部 helper 不是独立分析层。
  * `abstract-interpretation.js` 是公开层名，不能按前缀误伤。
  */
+function stemOf(file) {
+  return file.replace(/\.(?:js|ts)$/, "");
+}
+
 function isHelperModule(file) {
-  if (file === "abstract-interpretation.js") {
+  const stem = stemOf(file);
+
+  if (stem === "abstract-interpretation" || stem === "references") {
     return false;
   }
 
   return (
-    file.startsWith("dataflow-") ||
-    file.startsWith("abstract-") ||
-    file.startsWith("symbolic-") ||
-    file.startsWith("taint-")
+    stem.startsWith("reference-") ||
+    stem.startsWith("insight-") ||
+    stem.startsWith("dataflow-") ||
+    stem.startsWith("abstract-") ||
+    stem.startsWith("constraint-") ||
+    stem.startsWith("symbolic-") ||
+    stem.startsWith("taint-")
   );
 }
 
@@ -43,65 +54,70 @@ describe("analysis taxonomy (MECE)", () => {
   });
 
   it("maps every analysis module to exactly one layer", () => {
-    const listed = new Set(ANALYSIS_LAYERS.map((layer) => layer.module));
+    const listed = new Set(
+      ANALYSIS_LAYERS.map((layer) => stemOf(layer.module))
+    );
 
     const infrastructure = new Set([
-      "lattice.js",
-      "taxonomy.js",
-      "report.js",
-      "cross-validate.js",
-      "eff.js",
-      "op-ast.js",
-      "op-symbol.js",
-      "call-shape.js",
-      "call-op.js",
-      "call-resolve.js",
-      "call-boundary.js",
-      "ir-verify.js",
-      "ir.js",
-      "ir-core.js",
-      "ir-ops.js",
-      "ir-lower.js",
-      "ir-lift.js",
-      "ir-cfg.js",
-      "ir-dataflow.js",
-      "ir-print.js",
-      "cdg.js",
-      "cpg.js",
-      "cpg-graph.js",
-      "dug.js",
-      "cpg-query.js",
-      "cpg-verify.js",
-      "cfa.js",
-      "constraints.js",
-      "type-system.js",
-      "probe-plan.js",
-      "insight-taxonomy.js",
-      "insight.js",
-      "cpg-mlir.js",
-      "restore-evidence.js",
-      "program-analysis.js",
-      "patterns.js",
-      "trace.js",
-      "fuzz.js",
+      "lattice",
+      "taxonomy",
+      "report",
+      "cross-validate",
+      "eff",
+      "op-ast",
+      "op-symbol",
+      "call-shape",
+      "call-op",
+      "call-resolve",
+      "call-boundary",
+      "ir-verify",
+      "ir",
+      "ir-core",
+      "ir-ops",
+      "ir-lower",
+      "ir-lift",
+      "ir-cfg",
+      "ir-dataflow",
+      "ir-print",
+      "cdg",
+      "cpg",
+      "cpg-graph",
+      "dug",
+      "cpg-query",
+      "cpg-verify",
+      "cfa",
+      "constraints",
+      "type-system",
+      "probe-plan",
+      "insight-taxonomy",
+      "insight",
+      "cpg-mlir",
+      "restore-evidence",
+      "program-analysis",
+      "analysis-types",
+      "patterns",
+      "trace",
+      "fuzz",
     ]);
 
     const files = fs
       .readdirSync(ANALYSIS_DIR)
-      .filter((file) => file.endsWith(".js"))
-      .filter((file) => !infrastructure.has(file))
+      .filter((file) => /\.(?:js|ts)$/.test(file))
+      .filter((file) => !infrastructure.has(stemOf(file)))
       .filter((file) => !isHelperModule(file));
 
     for (const file of files) {
       expect(
-        listed.has(file),
+        listed.has(stemOf(file)),
         `module ${file} is not claimed by any MECE layer`
       ).toBe(true);
     }
 
     for (const module of listed) {
       expect(
-        fs.existsSync(path.join(ANALYSIS_DIR, module)),
+        [".js", ".ts"].some((extension) =>
+          fs.existsSync(path.join(ANALYSIS_DIR, `${module}${extension}`))
+        ),
         `${module} is missing`
       ).toBe(true);
     }
@@ -122,17 +138,17 @@ describe("analysis taxonomy (MECE)", () => {
     }
   });
 
-  it("does not let insights or engine import restore", () => {
-    const srcDir = path.resolve(ANALYSIS_DIR, "..");
-    const insights = walkFiles(ANALYSIS_DIR);
-    const engine = walkFiles(path.join(srcDir, "engine"));
-    const shared = walkFiles(path.join(srcDir, "shared"));
+  it("enforces one-way package dependencies", () => {
+    const packages = path.resolve(ANALYSIS_DIR, "..", "..");
+    const analysis = walkFiles(ANALYSIS_DIR);
+    const engine = walkFiles(path.join(packages, "engine", "src"));
+    const core = walkFiles(path.join(packages, "core", "src"));
 
-    for (const file of insights) {
+    for (const file of analysis) {
       const source = fs.readFileSync(file, "utf8");
 
       expect(source, `${path.basename(file)} imports restore`).not.toMatch(
-        /from\s+"(?:\.\.\/)+restore\//
+        /from\s+["']@cj\/restore(?:\/|["'])/
       );
     }
 
@@ -141,20 +157,20 @@ describe("analysis taxonomy (MECE)", () => {
 
       expect(
         source,
-        `${path.basename(file)} imports insights/restore`
-      ).not.toMatch(/from\s+"(?:\.\.\/)+(?:insights|restore)\//);
+        `${path.basename(file)} imports a higher layer`
+      ).not.toMatch(/from\s+["']@cj\/(?:analysis|restore)(?:\/|["'])/);
       expect(source, `${path.basename(file)} imports Babel`).not.toMatch(
-        /from\s+"@babel\//
+        /from\s+["']@babel\//
       );
     }
 
-    for (const file of shared) {
+    for (const file of core) {
       const source = fs.readFileSync(file, "utf8");
 
       expect(
         source,
         `${path.basename(file)} imports a higher layer`
-      ).not.toMatch(/from\s+"\.\.\//);
+      ).not.toMatch(/from\s+["']@cj\/(?:engine|analysis|restore)(?:\/|["'])/);
     }
   });
 });
@@ -171,7 +187,7 @@ function walkFiles(dir) {
 
     if (entry.isDirectory()) {
       result.push(...walkFiles(file));
-    } else if (entry.name.endsWith(".js")) {
+    } else if (/\.(?:js|ts)$/.test(entry.name)) {
       result.push(file);
     }
   }

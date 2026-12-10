@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 const fuzzResult = vi.hoisted(() => ({ current: null }));
 
-vi.mock(import("../../src/restore/runtime-fuzz.js"), () => ({
+vi.mock(import("@cj/restore/runtime-fuzz.js"), () => ({
   runFuzzing: vi.fn(async () => fuzzResult.current),
 }));
 
 const { fuzzRejection, trustedCounterexamples } =
-  await import("../../src/restore/model/adjudication.js");
-const { restoreProgram } = await import("../../src/index.js");
+  await import("@cj/restore/model/adjudication.js");
+const { restoreProgram } = await import("cj");
 
 function counterexampleResult(input) {
   const replay = input ?? { targetName: "f", args: [1] };

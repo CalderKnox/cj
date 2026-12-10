@@ -1,13 +1,12 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { buildProgramCFG } from "@cj/analysis/cfg.js";
+import { buildOpCFG, pointOf } from "@cj/analysis/ir-cfg.js";
+import { runDataflow } from "@cj/analysis/ir-dataflow.js";
+import { buildModuleIR } from "@cj/analysis/ir.js";
+import { constantOf } from "@cj/analysis/lattice.js";
+import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
-
-import { buildProgramCFG } from "../../src/insights/cfg.js";
-import { buildOpCFG, pointOf } from "../../src/insights/ir-cfg.js";
-import { runDataflow } from "../../src/insights/ir-dataflow.js";
-import { buildModuleIR } from "../../src/insights/ir.js";
-import { constantOf } from "../../src/insights/lattice.js";
-import { createBindingTable } from "../../src/insights/references.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 

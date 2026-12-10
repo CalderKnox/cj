@@ -1,8 +1,7 @@
 import vm from "node:vm";
 
+import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
 
 function normalize(code) {
   return code.replaceAll(/\s+/g, " ").trim();

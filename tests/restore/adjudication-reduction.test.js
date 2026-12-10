@@ -1,12 +1,11 @@
-import { describe, expect, it } from "vitest";
-
 import {
   createDecisionLog,
   decisionHash,
   summarizeDecisions,
   toAudit,
-} from "../../src/restore/model/decision.js";
-import { reduceVerified } from "../../src/restore/verified-reduction.js";
+} from "@cj/restore/model/decision.js";
+import { reduceVerified } from "@cj/restore/verified-reduction.js";
+import { describe, expect, it } from "vitest";
 
 const UNUSED_FUNCTION = `
 var keep = 1;

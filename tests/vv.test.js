@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { deobfuscateAsync } from "cj";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { deobfuscateAsync } from "../src/index.js";
+import { collectDeadCodeFindings } from "./vv/checks/dead-code.js";
 import { parseVvArgs, runVvCli } from "./vv/cli.js";
 import { collectWorktree } from "./vv/harness/environment.js";
 import {
@@ -13,6 +14,7 @@ import {
   hashJson,
   stableStringify,
 } from "./vv/harness/stable.js";
+import { parseCode } from "./vv/harness/static-analysis.js";
 import {
   CHECK_LANES,
   DEFAULT_CONFIG,
@@ -86,10 +88,47 @@ const CASES = [
 
 const tempDirs = [];
 
+function deadCodeFindings(code, filename = "fixture.ts") {
+  const parsed = parseCode(code, { sourceType: "module", filename });
+
+  expect(parsed.ok).toBe(true);
+
+  return collectDeadCodeFindings(parsed.ast, filename);
+}
+
 afterAll(() => {
   for (const dir of tempDirs) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("dead-code TypeScript bindings", () => {
+  it("counts type imports, type aliases and interface references as live", () => {
+    const findings = deadCodeFindings(`
+      import type { JsonObject } from "@cj/engine/hash.js";
+      export interface Payload extends JsonObject { value: LocalValue }
+      interface LocalValue { ok: boolean }
+      export type Result = LocalValue;
+      export const value: LocalValue = { ok: true };
+    `);
+
+    expect(findings).toEqual([]);
+  });
+
+  it("still reports a genuinely unused type-only import", () => {
+    const findings = deadCodeFindings(`
+      import type { JsonObject } from "@cj/engine/hash.js";
+      export const value = 1;
+    `);
+
+    expect(findings).toMatchObject([
+      {
+        severity: "error",
+        code: "unused-import",
+        message: "未使用的 import: JsonObject",
+      },
+    ]);
+  });
 });
 
 function makeTempDir(prefix = "cj-vv-unit-") {

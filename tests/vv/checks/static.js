@@ -2,7 +2,7 @@ import fs from "node:fs";
 
 import traverseModule from "@babel/traverse";
 
-import { listJavaScriptFiles, rel } from "../harness/files.js";
+import { listSourceFiles, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -14,14 +14,19 @@ export const staticLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.static;
-    const roots = config.includeTests ? ["src", "tests"] : ["src"];
-    const files = listJavaScriptFiles(ctx.cwd, roots);
+    const roots = config.includeTests
+      ? ["packages", "scripts", "tests"]
+      : ["packages", "scripts"];
+    const files = listSourceFiles(ctx.cwd, roots);
     const findings = [];
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
       const code = fs.readFileSync(file, "utf-8");
-      const parsed = parseCode(code, { sourceType: "unambiguous" });
+      const parsed = parseCode(code, {
+        sourceType: "unambiguous",
+        filename: relative,
+      });
 
       if (!parsed.ok) {
         continue;
@@ -61,7 +66,7 @@ export const staticLane = {
           }
 
           if (
-            relative.startsWith("src/") &&
+            relative.startsWith("packages/") &&
             callee.type === "MemberExpression" &&
             !callee.computed &&
             callee.object.type === "Identifier" &&

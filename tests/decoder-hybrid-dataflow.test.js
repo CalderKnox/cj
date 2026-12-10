@@ -1,8 +1,7 @@
 import vm from "node:vm";
 
+import { deobfuscateAsync } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscateAsync } from "../src/index.js";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 

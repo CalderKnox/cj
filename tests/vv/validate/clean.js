@@ -1,4 +1,5 @@
-import { cleanBundle } from "../../../src/restore/index.js";
+import { cleanBundle } from "@cj/restore";
+
 import { truncate } from "../harness/stable.js";
 
 /**

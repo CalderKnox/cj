@@ -3,7 +3,7 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listJavaScriptFiles, rel } from "../harness/files.js";
+import { listSourceFiles, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
 const traverse = traverseModule.default ?? traverseModule;
@@ -15,7 +15,7 @@ export const complexityLane = {
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.complexity;
-    const files = listJavaScriptFiles(ctx.cwd, config.roots ?? ["src"]);
+    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
     const findings = [];
     let functions = 0;
     let maxCyclomatic = 0;
@@ -26,6 +26,7 @@ export const complexityLane = {
 
       const parsed = parseCode(fs.readFileSync(file, "utf-8"), {
         sourceType: "unambiguous",
+        filename: file,
       });
 
       if (!parsed.ok) {

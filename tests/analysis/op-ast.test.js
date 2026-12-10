@@ -1,14 +1,13 @@
 import { parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
-import { describe, expect, it } from "vitest";
-
 import {
   isFunctionNode,
   isClassNode,
   isExpressionFunction,
   mayBeObject,
   staticKeyOf,
-} from "../../src/insights/op-ast.js";
+} from "@cj/analysis/op-ast.js";
+import { describe, expect, it } from "vitest";
 
 describe("op-ast", () => {
   it("classifies function and class nodes without drift", () => {

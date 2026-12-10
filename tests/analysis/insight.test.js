@@ -1,7 +1,6 @@
+import { sourceHash } from "@cj/analysis/dynamic.js";
+import { investigate } from "@cj/analysis/insight.js";
 import { describe, expect, it } from "vitest";
-
-import { sourceHash } from "../../src/insights/dynamic.js";
-import { investigate } from "../../src/insights/insight.js";
 
 /**
  * @param {object} result

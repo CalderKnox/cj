@@ -8,12 +8,11 @@ import vm from "node:vm";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
-
-import { runCli } from "../../../src/cli.js";
-import { engineCounters } from "../../../src/engine/sandbox.js";
-import { rebuildBundle } from "../../../src/index.js";
-import { runFuzzing } from "../../../src/restore/runtime-fuzz.js";
-import { createAnalysisFacts } from "../../../src/restore/transformer/analysis/facts.js";
+import { engineCounters } from "@cj/engine/sandbox.js";
+import { runFuzzing } from "@cj/restore/runtime-fuzz.js";
+import { createAnalysisFacts } from "@cj/restore/transformer/analysis/facts.js";
+import { rebuildBundle } from "cj";
+import { runCli } from "cj/cli.js";
 
 const traverse = traverseModule.default ?? traverseModule;
 
@@ -565,7 +564,8 @@ function coldRun(cwd, code, trial) {
       timeout: 60_000,
       env: {
         ...process.env,
-        CJ_ENTRY: pathToFileURL(path.join(cwd, "src/index.js")).href,
+        CJ_ENTRY: pathToFileURL(path.join(cwd, "packages/cj/dist/index.js"))
+          .href,
         CJ_CODE: code,
         CJ_TRIAL: trial ? "1" : "0",
       },

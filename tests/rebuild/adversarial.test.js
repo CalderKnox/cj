@@ -1,9 +1,9 @@
 import vm from "node:vm";
 
+import { EFFECT_CATEGORIES } from "@cj/analysis/effect-model.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
 
-import { EFFECT_CATEGORIES } from "../../src/insights/effect-model.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
 import { SEMANTIC_CASES } from "./fixtures.js";
 import { expectSameBehavior } from "./helpers.js";
 

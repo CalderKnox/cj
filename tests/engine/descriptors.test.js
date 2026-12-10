@@ -1,12 +1,11 @@
-import { describe, expect, it } from "vitest";
-
 import {
   createClosedRuntime,
   createSandbox,
   describeObservable,
   fingerprintResult,
   verifyEquivalence,
-} from "../../src/engine/index.js";
+} from "@cj/engine";
+import { describe, expect, it } from "vitest";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 8, maxResultEntries: 50 };
 const RUNTIMES = ["quickjs", "vm"];

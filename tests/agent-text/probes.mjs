@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const repo = path.resolve(process.argv[2]);
 const { parseArgs } = await import(
-  pathToFileURL(path.join(repo, "src/cli.js")).href
+  pathToFileURL(path.join(repo, "dist/cli.js")).href
 );
 const probes = {
   "literal leading dash": () =>
@@ -55,7 +55,7 @@ const probes = {
       const run = spawnSync(
         process.execPath,
         [
-          path.join(repo, "src/cli.js"),
+          path.join(repo, "dist/cli.js"),
           "--deobfuscate",
           "--",
           "--fixture=x.js",
@@ -77,7 +77,7 @@ if (process.argv.includes("--follow-up-refusal")) {
       const run = spawnSync(
         process.execPath,
         [
-          path.join(repo, "src/cli.js"),
+          path.join(repo, "dist/cli.js"),
           "--deobfuscate",
           "-o",
           "out.js",

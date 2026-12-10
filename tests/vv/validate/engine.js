@@ -1,8 +1,5 @@
-import {
-  createSandbox,
-  hashJson,
-  runProbes,
-} from "../../../src/engine/index.js";
+import { createSandbox, hashJson, runProbes } from "@cj/engine";
+
 import { truncate } from "../harness/stable.js";
 
 const RUNTIMES = ["quickjs", "vm"];

@@ -1,11 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   EFFECT_CATEGORIES,
   SEVERITY,
   rankOf,
   highest,
-} from "../../src/insights/eff.js";
+} from "@cj/analysis/eff.js";
+import { describe, expect, it } from "vitest";
 
 describe("eff: closed effect lattice", () => {
   it("exposes the closed ordered category set", () => {

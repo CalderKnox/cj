@@ -31,7 +31,7 @@ vi.mock(import("node:child_process"), async (importOriginal) => {
   };
 });
 
-import { cleanBundle } from "../../src/restore/clean.js";
+import { cleanBundle } from "@cj/restore/clean.js";
 import {
   OUTPUT_LINT_ARGS,
   OUTPUT_LINT_FORBIDDEN_ARGS,
@@ -42,7 +42,8 @@ import {
   outputLintConfigHash,
   resolveOxlintInfo,
   summarizeLint,
-} from "../../src/utils/output-lint.js";
+} from "@cj/restore/output-lint.js";
+
 import { outputLintLane } from "../vv/checks/output-lint.js";
 
 const CLEAN_INPUT = "var value = 1;\nconsole.log(value);\n";

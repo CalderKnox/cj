@@ -1,11 +1,10 @@
 import { parse } from "@babel/parser";
-import { describe, expect, it } from "vitest";
-
 import {
   buildContract,
   checkContract,
   checkInternalBindings,
-} from "../../src/restore/model/contract.js";
+} from "@cj/restore/model/contract.js";
+import { describe, expect, it } from "vitest";
 
 function ast(code, sourceType = "script") {
   return parse(code, {

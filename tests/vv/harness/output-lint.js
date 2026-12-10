@@ -11,11 +11,12 @@ import {
   normalizeResidueLimit,
   outputLintConfigHash,
   resolveOxlintInfo,
-} from "../../../src/utils/output-lint.js";
+} from "@cj/restore/output-lint.js";
+
 import { runNodeBin } from "./commands.js";
 
 /**
- * 输出 lint 的固定配置来自 `src/utils/output-lint.js`，保证 CLI 的
+ * 输出 lint 的固定配置来自 `packages/restore/src/output-lint.ts`，保证 CLI 的
  * clean 门禁与 V&V lane 使用同一份 profile 和差分判定。
  */
 export {

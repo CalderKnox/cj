@@ -1,11 +1,11 @@
 import vm from "node:vm";
 
+import { transformSync } from "@cj/core/utils/babel.js";
+import { summarizeDecisions } from "@cj/restore/model/decision.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { classReconstructionPass } from "@cj/restore/transformer/class/class.js";
 import { describe, expect, it } from "vitest";
 
-import { summarizeDecisions } from "../../src/restore/model/decision.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { classReconstructionPass } from "../../src/restore/transformer/class/class.js";
-import { transformSync } from "../../src/utils/babel.js";
 import classCases, {
   CLASS_BENCHMARK,
   CLASS_VARIANTS,

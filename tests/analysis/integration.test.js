@@ -1,13 +1,12 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
-import { describe, expect, it } from "vitest";
-
 import {
   ANALYSIS_IDS,
   ANALYSIS_LAYERS,
   analyzeProgram,
   validateAnalysisLayers,
-} from "../../src/insights/index.js";
+} from "@cj/analysis";
+import { describe, expect, it } from "vitest";
 
 const generate = generateModule.default ?? generateModule;
 

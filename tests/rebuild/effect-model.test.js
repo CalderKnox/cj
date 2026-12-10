@@ -1,14 +1,14 @@
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
 import {
   EFFECT_CATEGORIES,
   classifyExpression,
   classifyExpressionEffects,
   classifyStatement,
   isPureExpression,
-} from "../../src/insights/effect-model.js";
+} from "@cj/analysis/effect-model.js";
+import { describe, expect, it } from "vitest";
+
 import { parseExpression, parseStatement } from "./helpers.js";
 
 const traverse = traverseModule.default ?? traverseModule;

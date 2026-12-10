@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
-
-import { runAbstractInterpretation } from "../../src/insights/abstract-interpretation.js";
+import { runAbstractInterpretation } from "@cj/analysis/abstract-interpretation.js";
 import {
   collectConstraints,
   solveConstraints,
-} from "../../src/insights/constraints.js";
-import { executeSymbolically } from "../../src/insights/symbolic.js";
+} from "@cj/analysis/constraints.js";
+import { executeSymbolically } from "@cj/analysis/symbolic.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture } from "./helpers.js";
 
 /**

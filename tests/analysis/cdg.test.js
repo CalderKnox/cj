@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
-
 import {
   buildControlDependence,
   computePostDominators,
   postDominates,
-} from "../../src/insights/cdg.js";
+} from "@cj/analysis/cdg.js";
+import { describe, expect, it } from "vitest";
+
 import { buildFixture, findFunction } from "./helpers.js";
 
 /**

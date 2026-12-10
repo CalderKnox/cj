@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { deobfuscateAsync } from "../../src/index.js";
+import { deobfuscateAsync } from "cj";
+
 import { loadConfig, validateConfig } from "./config.js";
 import { loadCorpus } from "./corpus/index.js";
 import {
@@ -81,7 +82,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 /**
- * 解析 CLI 参数。与 src/cli.js 一致：不产生 IO / 退出码副作用。
+ * 解析 CLI 参数。与 packages/cj/src/cli.ts 一致：不产生 IO / 退出码副作用。
  */
 export function parseVvArgs(argv) {
   const parsed = {

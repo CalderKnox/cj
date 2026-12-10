@@ -1,15 +1,14 @@
 import vm from "node:vm";
 
-import fc from "fast-check";
-import { describe, expect, it } from "vitest";
-
 import {
   cleanBundle,
   createClosedRuntime,
   replayProgram,
   restoreProgram,
   verifyEquivalence,
-} from "../../src/restore/index.js";
+} from "@cj/restore";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
 
 const RANDOM_TIME_LEAVES = [
   "Math.random()",

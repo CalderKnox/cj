@@ -1,5 +1,6 @@
-import { describeObservable } from "../../src/engine/describe.js";
-import { createSandbox } from "../../src/engine/sandbox.js";
+import { describeObservable } from "@cj/engine/describe.js";
+import { createSandbox } from "@cj/engine/sandbox.js";
+
 import { execute } from "../vv/harness/execute.js";
 import { stableStringify } from "../vv/harness/stable.js";
 import {

@@ -1,6 +1,6 @@
+import { scanPatterns } from "@cj/analysis/patterns.js";
 import { describe, expect, it } from "vitest";
 
-import { scanPatterns } from "../../src/insights/patterns.js";
 import { buildFixture } from "./helpers.js";
 
 const CODE = `

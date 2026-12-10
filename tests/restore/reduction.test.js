@@ -1,11 +1,10 @@
-import { describe, expect, it } from "vitest";
-
-import { rebuildBundle } from "../../src/restore/rebuild.js";
-import { restoreProgram } from "../../src/restore/restore.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
+import { restoreProgram } from "@cj/restore/restore.js";
 import {
   collectCandidates,
   reduceVerified,
-} from "../../src/restore/verified-reduction.js";
+} from "@cj/restore/verified-reduction.js";
+import { describe, expect, it } from "vitest";
 
 const UNUSED_FUNCTION = `
 var keep = 1;

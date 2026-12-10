@@ -1,19 +1,19 @@
 import generateModule from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
-import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/engine/equivalence.js";
-import { createStats } from "../../src/restore/model/stats.js";
-import { rebuildBundle } from "../../src/restore/rebuild.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import { buildPlugins } from "@cj/restore/deobfuscate.js";
+import { createStats } from "@cj/restore/model/stats.js";
+import { rebuildBundle } from "@cj/restore/rebuild.js";
 import {
   es6SyntaxPass,
   runEs6SyntaxPass,
   shorthandPrePass,
   templateLiteralPrePass,
-} from "../../src/restore/transformer/syntax/es6.js";
-import { transformSync } from "../../src/utils/babel.js";
-import { buildPlugins } from "../../src/utils/deobfuscate.js";
+} from "@cj/restore/transformer/syntax/es6.js";
+import { describe, expect, it } from "vitest";
+
 import { expectSameBehavior } from "../rebuild/helpers.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
 import es6SyntaxCaseModule, {

@@ -1,6 +1,5 @@
+import { verifyEquivalence } from "@cj/restore";
 import { describe, expect, it } from "vitest";
-
-import { verifyEquivalence } from "../../src/restore/index.js";
 
 describe("closed-runtime equivalence", () => {
   it("treats different spellings of the same value as equivalent", async () => {

@@ -1,7 +1,6 @@
 import { parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
-
-import { generate } from "../../src/utils/babel.js";
+import { generate } from "@cj/core/utils/babel.js";
 
 /**
  * CJ-Core-Int-Pure v0：一个**形式化界定**的纯表达式子集。

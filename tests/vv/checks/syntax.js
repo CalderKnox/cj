@@ -1,23 +1,26 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { listJavaScriptFiles, readJson, rel } from "../harness/files.js";
+import { listSourceFiles, readJson, rel } from "../harness/files.js";
 import { parseCode } from "../harness/static-analysis.js";
 
-/** 语法检查：所有 JS / JSON 文件都必须能被解析。 */
+/** 语法检查：所有 JS / TS / JSON 文件都必须能被解析。 */
 export const syntaxLane = {
   id: "check/syntax",
   label: "语法检查",
   category: "check",
   async run(ctx) {
     const config = ctx.config.check.syntax;
-    const files = listJavaScriptFiles(ctx.cwd, config.roots);
+    const files = listSourceFiles(ctx.cwd, config.roots);
     const findings = [];
     let parsed = 0;
 
     for (const file of files) {
       const code = fs.readFileSync(file, "utf-8");
-      const result = parseCode(code, { sourceType: "unambiguous" });
+      const result = parseCode(code, {
+        sourceType: "unambiguous",
+        filename: file,
+      });
 
       if (result.ok) {
         parsed++;

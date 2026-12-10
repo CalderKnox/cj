@@ -1,4 +1,5 @@
-import { MAX_WEBPACK_MODULES } from "../../../src/restore/transformer/bundler/webpack.js";
+import { MAX_WEBPACK_MODULES } from "@cj/restore/transformer/bundler/webpack.js";
+
 import { sha256, stableStringify } from "../../vv/harness/stable.js";
 
 /**

@@ -2,11 +2,10 @@ import vm from "node:vm";
 
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
+import { resolveInlineFunction } from "@cj/restore/transformer/inline/resolve-function.js";
+import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-
-import { deobfuscate } from "../src/index.js";
-import { resolveInlineFunction } from "../src/restore/transformer/inline/resolve-function.js";
 
 const traverse = _traverse.default ?? _traverse;
 
