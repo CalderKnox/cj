@@ -1,8 +1,20 @@
 import { execute } from "../harness/execute.js";
 import { stableStringify, truncate } from "../harness/stable.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
+import type { Lane } from "../lanes.js";
 import { VALIDATE_LANES } from "../validate/index.js";
-import { fail, pass, skip, summarizeChecks } from "./helpers.js";
+import { analyzeSource, fail, pass, skip, summarizeChecks } from "./helpers.js";
+import type {
+  CheckRecord,
+  SemanticSummary,
+  StageContext,
+  TestCase,
+  ValidationSummary,
+  VerifyCaseRecord,
+} from "./helpers.js";
+
+/** 一次隔离执行的返回值。 */
+type ExecutionResult = ReturnType<typeof execute>;
 
 /**
  * 验证（Verification）
@@ -18,11 +30,11 @@ import { fail, pass, skip, summarizeChecks } from "./helpers.js";
  * 差分样本数不足 minDifferentialCases 时整个阶段失败，避免“没有验证也
  * 算通过”。
  */
-export async function runVerify(ctx) {
+export async function runVerify(ctx: StageContext) {
   const config = ctx.config.verify;
-  const cases = [];
+  const cases: VerifyCaseRecord[] = [];
 
-  const semantic = {
+  const semantic: SemanticSummary = {
     executed: 0,
     matched: 0,
     mismatched: 0,
@@ -31,10 +43,10 @@ export async function runVerify(ctx) {
     empty: 0,
   };
 
-  const validation = { checked: 0, passed: 0, failed: 0 };
+  const validation: ValidationSummary = { checked: 0, passed: 0, failed: 0 };
 
   for (const testCase of ctx.cases) {
-    const checks = [];
+    const checks: CheckRecord[] = [];
     const outcome = await ctx.transforms.get(testCase);
 
     if (!outcome.ok) {
@@ -50,8 +62,8 @@ export async function runVerify(ctx) {
       continue;
     }
 
-    const input = ctx.analyze(testCase.code, testCase.options);
-    const output = ctx.analyze(outcome.output, testCase.options);
+    const input = analyzeSource(ctx, testCase.code, testCase.options);
+    const output = analyzeSource(ctx, outcome.output, testCase.options);
 
     if (config.parseOutput) {
       checks.push(
@@ -71,8 +83,8 @@ export async function runVerify(ctx) {
           before === after
             ? pass("directives")
             : fail("directives", {
-                before: input.directives,
-                after: output.directives,
+                before: directiveValue(input.directives),
+                after: directiveValue(output.directives),
               })
         );
       }
@@ -191,9 +203,15 @@ export async function runVerify(ctx) {
         validation.failed++;
       }
 
+      const value = transformed.value;
+      const behavior =
+        value === undefined
+          ? pass("expected-behavior", {})
+          : pass("expected-behavior", { value });
+
       checks.push(
         matched
-          ? pass("expected-behavior", { value: transformed.value })
+          ? behavior
           : fail("expected-behavior", {
               expected: expectedValue ?? null,
               actual: snapshot(transformed),
@@ -220,9 +238,16 @@ export async function runVerify(ctx) {
   const validateRun =
     ctx.config.validate?.enabled === false
       ? emptyLaneRun()
-      : await runLaneSet(VALIDATE_LANES, ctx, {
-          enabled: ctx.config.validate.lanes,
-        });
+      : await runLaneSet(
+          // SAFETY: validate lanes share the same run context; their inferred
+          // literal result types widen severity to string, which defeats the
+          // generic Lane check without changing runtime behavior.
+          VALIDATE_LANES as readonly Lane<StageContext>[],
+          ctx,
+          {
+            enabled: ctx.config.validate.lanes,
+          }
+        );
 
   return {
     status:
@@ -265,7 +290,19 @@ export async function runVerify(ctx) {
   };
 }
 
-function executionOptions(executeConfig, testCase) {
+/** 把可空 directive 记录转换成可写入证据的普通对象。 */
+function directiveValue(
+  directives: readonly { kind: string; values: string[] }[] | null
+) {
+  return directives === null
+    ? null
+    : directives.map((entry) => ({ kind: entry.kind, values: entry.values }));
+}
+
+function executionOptions(
+  executeConfig: StageContext["config"]["execute"],
+  testCase: TestCase
+) {
   return {
     timeoutMs: executeConfig.timeoutMs,
     maxDepth: executeConfig.maxDepth,
@@ -274,7 +311,7 @@ function executionOptions(executeConfig, testCase) {
   };
 }
 
-function snapshot(result) {
+function snapshot(result: ExecutionResult) {
   return {
     ok: result.ok,
     timedOut: result.timedOut,

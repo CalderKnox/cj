@@ -5,7 +5,70 @@ import { CHECK_LANES } from "../checks/index.js";
 import { stableStringify } from "../harness/stable.js";
 import { RESIDUE_KEYS, RISK_KEYS } from "../harness/static-analysis.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
-import { finding as makeFinding, roundNumber } from "./helpers.js";
+import {
+  analyzeSource,
+  finding as makeFinding,
+  roundNumber,
+} from "./helpers.js";
+import type {
+  AnalyzerResult,
+  FindingRecord,
+  JsonValue,
+  Severity,
+  StageContext,
+  TestCase,
+  TransformOutcome,
+} from "./helpers.js";
+
+/** 追加一条阶段 finding 的闭包签名。 */
+type AddFinding = (
+  code: string,
+  severity: Severity,
+  message: string,
+  evidence?: JsonValue
+) => void;
+
+/** detect 产物中的逐 case 记录。 */
+interface DetectCase {
+  id: string;
+  status: string;
+  inputHash: string;
+  outputHash: string | null;
+  bytes: {
+    input: number;
+    output: number | null;
+    inputCompact: number | null;
+    outputCompact: number | null;
+  };
+  durationMs: number;
+  findings: string[];
+}
+
+/** 基线中的逐 case 记录。 */
+interface BaselineEntry {
+  inputHash?: string;
+  outputHash: string | null;
+  inputCompactBytes?: number | null;
+  outputCompactBytes?: number | null;
+}
+
+/** 检测基线的文档形状。 */
+interface BaselineDocument {
+  schemaVersion?: number;
+  generatedAt?: string;
+  configHash?: string;
+  corpusHash?: string;
+  cases?: { [id: string]: BaselineEntry | undefined };
+}
+
+/** checkBaseline 的输入。 */
+interface BaselineCheckInput {
+  baseline: BaselineDocument;
+  testCase: TestCase;
+  input: AnalyzerResult;
+  outcome: TransformOutcome;
+  failOnDrift: boolean;
+}
 
 /**
  * 检测（Detection）
@@ -20,7 +83,7 @@ import { finding as makeFinding, roundNumber } from "./helpers.js";
  *
  * error 必然失败；warn 在 strict 模式下失败。
  */
-export async function runDetect(ctx) {
+export async function runDetect(ctx: StageContext) {
   const config = ctx.config.detect;
   const failOnWarnings = Boolean(ctx.config.strict && config.failOnWarnings);
   const baselinePath = path.resolve(ctx.cwd, config.baseline.path);
@@ -33,8 +96,8 @@ export async function runDetect(ctx) {
   const baselineCompatible = baseline?.configHash === ctx.configHash;
   const baselineFound = baseline != null;
 
-  const findings = [];
-  const cases = [];
+  const findings: FindingRecord[] = [];
+  const cases: DetectCase[] = [];
 
   if (config.baseline.enabled) {
     if (baselineState.status === "missing") {
@@ -71,15 +134,20 @@ export async function runDetect(ctx) {
 
   for (const testCase of ctx.cases) {
     const outcome = await ctx.transforms.get(testCase);
-    const input = ctx.analyze(testCase.code, testCase.options);
+    const input = analyzeSource(ctx, testCase.code, testCase.options);
 
     const output = outcome.ok
-      ? ctx.analyze(outcome.output, testCase.options)
+      ? analyzeSource(ctx, outcome.output, testCase.options)
       : null;
 
-    const caseFindings = [];
+    const caseFindings: FindingRecord[] = [];
 
-    const add = (code, severity, message, evidence) => {
+    const add = (
+      code: string,
+      severity: Severity,
+      message: string,
+      evidence?: JsonValue
+    ) => {
       caseFindings.push(
         makeFinding({ caseId: testCase.id, code, severity, message, evidence })
       );
@@ -103,7 +171,7 @@ export async function runDetect(ctx) {
       );
     }
 
-    if (outcome.ok && input.parse.ok && !output.parse.ok) {
+    if (outcome.ok && input.parse.ok && output && !output.parse.ok) {
       add(
         "parse-error",
         "error",
@@ -214,22 +282,42 @@ export async function runDetect(ctx) {
   };
 }
 
-function checkDirectives(add, input, output) {
+function checkDirectives(
+  add: AddFinding,
+  input: AnalyzerResult,
+  output: AnalyzerResult
+) {
   const before = stableStringify(input.directives);
   const after = stableStringify(output.directives);
 
   if (before !== after) {
     add("directive-drift", "error", "Directive prologue structure changed", {
-      before: input.directives,
-      after: output.directives,
+      before: directiveValue(input.directives),
+      after: directiveValue(output.directives),
     });
   }
 }
 
-function checkRisks(add, input, output) {
+/** 把可空 directive 记录转换成可写入证据的普通对象。 */
+function directiveValue(
+  directives: readonly { kind: string; values: string[] }[] | null
+) {
+  return directives === null
+    ? null
+    : directives.map((entry) => ({ kind: entry.kind, values: entry.values }));
+}
+
+function checkRisks(
+  add: AddFinding,
+  input: AnalyzerResult,
+  output: AnalyzerResult
+) {
+  const inputRisks = requireParsed(input.risks);
+  const outputRisks = requireParsed(output.risks);
+
   for (const key of RISK_KEYS) {
-    const before = input.risks[key];
-    const after = output.risks[key];
+    const before = inputRisks[key];
+    const after = outputRisks[key];
 
     if (after > before) {
       add(
@@ -246,9 +334,16 @@ function checkRisks(add, input, output) {
   }
 }
 
-function checkTaint(add, input, output) {
-  const newlyTainted = output.taint.tainted.filter(
-    (name) => !input.taint.tainted.includes(name)
+function checkTaint(
+  add: AddFinding,
+  input: AnalyzerResult,
+  output: AnalyzerResult
+) {
+  const inputTaint = requireParsed(input.taint);
+  const outputTaint = requireParsed(output.taint);
+
+  const newlyTainted = outputTaint.tainted.filter(
+    (name) => !inputTaint.tainted.includes(name)
   );
 
   if (newlyTainted.length > 0) {
@@ -262,8 +357,8 @@ function checkTaint(add, input, output) {
     );
   }
 
-  const newlyPrototypeTainted = output.taint.prototypeTainted.filter(
-    (name) => !input.taint.prototypeTainted.includes(name)
+  const newlyPrototypeTainted = outputTaint.prototypeTainted.filter(
+    (name) => !inputTaint.prototypeTainted.includes(name)
   );
 
   if (newlyPrototypeTainted.length > 0) {
@@ -277,12 +372,17 @@ function checkTaint(add, input, output) {
     );
   }
 
-  if (output.taint.hasDirectEval && !input.taint.hasDirectEval) {
+  if (outputTaint.hasDirectEval && !inputTaint.hasDirectEval) {
     add("direct-eval-drift", "error", "Output introduces a direct eval");
   }
 }
 
-function checkGrowth(add, input, output, maxGrowthPercent) {
+function checkGrowth(
+  add: AddFinding,
+  input: AnalyzerResult,
+  output: AnalyzerResult,
+  maxGrowthPercent: number
+) {
   if (input.compactBytes == null || output.compactBytes == null) {
     return;
   }
@@ -309,10 +409,17 @@ function checkGrowth(add, input, output, maxGrowthPercent) {
   }
 }
 
-function checkResidue(add, input, output) {
+function checkResidue(
+  add: AddFinding,
+  input: AnalyzerResult,
+  output: AnalyzerResult
+) {
+  const inputFeatures = requireParsed(input.features);
+  const outputFeatures = requireParsed(output.features);
+
   for (const key of RESIDUE_KEYS) {
-    const before = input.features[key];
-    const after = output.features[key];
+    const before = inputFeatures[key];
+    const after = outputFeatures[key];
 
     if (after > before) {
       add(
@@ -339,8 +446,8 @@ function checkResidue(add, input, output) {
 }
 
 function checkBaseline(
-  add,
-  { baseline, testCase, input, outcome, failOnDrift }
+  add: AddFinding,
+  { baseline, testCase, input, outcome, failOnDrift }: BaselineCheckInput
 ) {
   const entry = baseline.cases?.[testCase.id];
 
@@ -373,7 +480,16 @@ function checkBaseline(
   }
 }
 
-function caseStatus(findings) {
+/** 断言解析派生字段存在；解析失败时保持原有的访问错误。 */
+// oxlint-disable-next-line landmines/no-explicit-return-types -- generic narrowing requires an explicit signature
+function requireParsed<T>(value: T | null): T {
+  // SAFETY: callers only reach this on the analysis path that follows a
+  // successful parse; the cast is erased so null still surfaces the same
+  // runtime error the pre-existing code produced.
+  return value as T;
+}
+
+function caseStatus(findings: readonly FindingRecord[]) {
   if (findings.some((entry) => entry.severity === "error")) {
     return "fail";
   }
@@ -385,40 +501,49 @@ function caseStatus(findings) {
   return "pass";
 }
 
-function countSeverity(findings) {
+function countSeverity(findings: readonly FindingRecord[]) {
   const counts = { error: 0, warn: 0, info: 0 };
 
   for (const entry of findings) {
-    counts[entry.severity]++;
+    if (entry.severity === "error") {
+      counts.error++;
+    } else if (entry.severity === "info") {
+      counts.info++;
+    } else {
+      counts.warn++;
+    }
   }
 
   return counts;
 }
 
-function readBaseline(file) {
+function readBaseline(file: string) {
   if (!fs.existsSync(file)) {
     return { status: "missing", value: null };
   }
 
   try {
-    const value = JSON.parse(fs.readFileSync(file, "utf-8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
 
     if (
-      !value ||
-      typeof value !== "object" ||
-      typeof value.cases !== "object" ||
-      value.cases === null
+      !parsed ||
+      typeof parsed !== "object" ||
+      !("cases" in parsed) ||
+      typeof parsed.cases !== "object" ||
+      parsed.cases === null
     ) {
       return { status: "invalid", value: null };
     }
 
-    return { status: "ok", value };
+    // SAFETY: the guard above established an object with a non-null `cases`
+    // map; entries are read defensively through BaselineEntry.
+    return { status: "ok", value: parsed as BaselineDocument };
   } catch {
     return { status: "invalid", value: null };
   }
 }
 
-function writeBaseline(file, baseline) {
+function writeBaseline(file: string, baseline: BaselineDocument) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(

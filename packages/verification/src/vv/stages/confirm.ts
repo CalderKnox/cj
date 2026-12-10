@@ -1,7 +1,34 @@
 import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
 import { collectWorktree } from "../harness/environment.js";
 import { STAGE_ORDER } from "../stage-order.js";
-import { fail, pass } from "./helpers.js";
+import type { StageName } from "../stage-order.js";
+import { fail, pass, analyzeSource } from "./helpers.js";
+import type {
+  CheckRecord,
+  JsonValue,
+  LaneSummary,
+  ReplaySample,
+  RequirementRow,
+  StageArtifact,
+  StageContext,
+  VerifyCaseRecord,
+} from "./helpers.js";
+
+/** lane 需求检查的输入。 */
+interface LaneRequirementInput {
+  id: string;
+  text: string;
+  enabled: boolean;
+  summary: LaneSummary | undefined;
+  configured: readonly string[];
+}
+
+/** confirm 产物中记录的一步链哈希。 */
+interface ChainArtifactRef {
+  stage: StageName;
+  payloadHash: string;
+  chainHash: string;
+}
 
 /**
  * 确认（Confirmation）
@@ -16,22 +43,24 @@ import { fail, pass } from "./helpers.js";
  * 7. git 状态可用于定位证据对应的代码版本；
  * 8. 工作树内容 hash 与 manifest 一致（运行中或事后源码漂移即失败）。
  */
-export async function runConfirm(ctx) {
+export async function runConfirm(ctx: StageContext) {
   const config = ctx.config.confirm;
-  const required = config.requireUpstream;
-  const checks = [];
+  // SAFETY: requireUpstream is the configured upstream stage list; its values
+  // are the V&V stage names consumed by computeChain / artifacts.
+  const required = config.requireUpstream as readonly StageName[];
+  const checks: CheckRecord[] = [];
 
   const missing = required.filter((stage) => !ctx.artifacts[stage]);
   checks.push(
     missing.length === 0
-      ? pass("evidence-complete", { stages: required })
+      ? pass("evidence-complete", { stages: [...required] })
       : fail("evidence-complete", { missing }),
     ctx.manifest
       ? pass("manifest-present")
       : fail("manifest-present", { reason: "run-manifest.json is required" })
   );
 
-  const payloadFailures = [];
+  const payloadFailures: JsonValue[] = [];
 
   for (const stage of STAGE_ORDER) {
     const artifact = ctx.artifacts[stage];
@@ -68,7 +97,9 @@ export async function runConfirm(ctx) {
   const genesis = genesisHash(ctx);
   const chain = computeChain(ctx.artifacts, { genesis, order: required });
   const lastStage = required.at(-1);
-  const recordedChain = ctx.artifacts[lastStage]?.evidence?.chainHash ?? null;
+  const recordedChain = lastStage
+    ? (ctx.artifacts[lastStage]?.evidence?.chainHash ?? null)
+    : null;
 
   const chainStepsMatch = chain.steps.every(
     (step) => ctx.artifacts[step.stage]?.evidence?.chainHash === step.chainHash
@@ -84,7 +115,7 @@ export async function runConfirm(ctx) {
         })
   );
 
-  const bindingFailures = [];
+  const bindingFailures: JsonValue[] = [];
 
   for (const stage of required) {
     const artifact = ctx.artifacts[stage];
@@ -144,7 +175,7 @@ export async function runConfirm(ctx) {
     ctx.cases.map((testCase) => [testCase.id, testCase])
   );
 
-  const corpusFailures = [];
+  const corpusFailures: JsonValue[] = [];
 
   for (const verifiedCase of verify?.cases ?? []) {
     const testCase = currentCases.get(verifiedCase.id);
@@ -154,7 +185,7 @@ export async function runConfirm(ctx) {
       continue;
     }
 
-    const actual = ctx.analyze(testCase.code, testCase.options).hash;
+    const actual = analyzeSource(ctx, testCase.code, testCase.options).hash;
 
     if (actual !== verifiedCase.inputHash) {
       corpusFailures.push({
@@ -175,15 +206,19 @@ export async function runConfirm(ctx) {
         })
   );
 
-  const upstreamFailures = required
-    .filter(
-      (stage) => ctx.artifacts[stage] && ctx.artifacts[stage].status !== "pass"
-    )
-    .map((stage) => ({ stage, status: ctx.artifacts[stage].status }));
+  const upstreamFailures: JsonValue[] = [];
+
+  for (const stage of required) {
+    const artifact = ctx.artifacts[stage];
+
+    if (artifact && artifact.status !== "pass") {
+      upstreamFailures.push({ stage, status: artifact.status ?? null });
+    }
+  }
 
   checks.push(
     upstreamFailures.length === 0
-      ? pass("upstream-status", { stages: required })
+      ? pass("upstream-status", { stages: [...required] })
       : fail("upstream-status", { failures: upstreamFailures })
   );
 
@@ -213,6 +248,19 @@ export async function runConfirm(ctx) {
   );
 
   const failed = checks.filter((entry) => entry.status === "fail").length;
+  const chainArtifacts: ChainArtifactRef[] = [];
+
+  for (const stage of required) {
+    const evidence = ctx.artifacts[stage]?.evidence;
+
+    if (evidence) {
+      chainArtifacts.push({
+        stage,
+        payloadHash: evidence.payloadHash,
+        chainHash: evidence.chainHash,
+      });
+    }
+  }
 
   return {
     status: failed > 0 ? "fail" : "pass",
@@ -253,19 +301,17 @@ export async function runConfirm(ctx) {
       genesis,
       chainHash: chain.chainHash,
       steps: chain.steps,
-      artifacts: required
-        .filter((stage) => ctx.artifacts[stage]?.evidence)
-        .map((stage) => ({
-          stage,
-          payloadHash: ctx.artifacts[stage].evidence.payloadHash,
-          chainHash: ctx.artifacts[stage].evidence.chainHash,
-        })),
+      artifacts: chainArtifacts,
       algorithm: "sha256(previousChain + ':' + payloadHash)",
     },
   };
 }
 
-async function replaySamples(ctx, verify, sampleCount) {
+async function replaySamples(
+  ctx: StageContext,
+  verify: StageArtifact | undefined,
+  sampleCount: number
+) {
   const currentCases = new Map(
     ctx.cases.map((testCase) => [testCase.id, testCase])
   );
@@ -275,10 +321,15 @@ async function replaySamples(ctx, verify, sampleCount) {
     .sort((left, right) => left.id.localeCompare(right.id));
 
   const sampled = pickEvenly(candidates, sampleCount);
-  const samples = [];
+  const samples: ReplaySample[] = [];
 
   for (const verifiedCase of sampled) {
     const testCase = currentCases.get(verifiedCase.id);
+
+    if (!testCase) {
+      continue;
+    }
+
     const fresh = await ctx.transforms.fresh(testCase);
     const matched = fresh.ok && fresh.outputHash === verifiedCase.outputHash;
     samples.push({
@@ -302,7 +353,7 @@ async function replaySamples(ctx, verify, sampleCount) {
  * 均匀抽样：优先覆盖“确实发生了变换”的 case，同时保留顺序稳定性，
  * 使同一语料每次抽取相同样本（证据可复现）。
  */
-function pickEvenly(candidates, count) {
+function pickEvenly(candidates: readonly VerifyCaseRecord[], count: number) {
   if (count <= 0 || candidates.length === 0) {
     return [];
   }
@@ -311,11 +362,15 @@ function pickEvenly(candidates, count) {
     return candidates;
   }
 
-  const selected = [];
+  const selected: VerifyCaseRecord[] = [];
 
   for (let index = 0; index < count; index++) {
     const position = Math.floor((index * candidates.length) / count);
-    selected.push(candidates[position]);
+    const candidate = candidates[position];
+
+    if (candidate !== undefined) {
+      selected.push(candidate);
+    }
   }
 
   return selected;
@@ -344,8 +399,8 @@ const SAFETY_CODES = new Set([
   "risky-construct-drift",
 ]);
 
-function evaluateRequirements(ctx, checks) {
-  const requirements = [];
+function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
+  const requirements: RequirementRow[] = [];
 
   for (const requirement of REQUIREMENTS) {
     const bucket =
@@ -414,9 +469,15 @@ function evaluateRequirements(ctx, checks) {
     "worktree-binding",
   ];
 
-  const evidenceRecords = evidenceChecks
-    .map((name) => checks.find((entry) => entry.name === name))
-    .filter(Boolean);
+  const evidenceRecords: CheckRecord[] = [];
+
+  for (const name of evidenceChecks) {
+    const record = checks.find((entry) => entry.name === name);
+
+    if (record) {
+      evidenceRecords.push(record);
+    }
+  }
 
   const evidenceFailed = evidenceRecords.filter(
     (entry) => entry.status === "fail"
@@ -523,7 +584,7 @@ function evaluateRequirements(ctx, checks) {
   const optimizationChecks = new Map(
     (optimizationLane?.checks ?? []).map((check) => [check.name, check])
   );
-  const optimizationRequirements = [
+  const optimizationRequirements: readonly [string, string, string][] = [
     ["HA-01", "分析快照与读取点身份可区分", "A01"],
     ["HA-02", "事实记录包含结论、依赖、覆盖与原因码", "A02"],
     ["HA-03", "过期、歧义、预算与矛盾结论 fail-closed", "A02"],
@@ -573,18 +634,33 @@ function evaluateRequirements(ctx, checks) {
   return requirements;
 }
 
-function laneRequirement({ id, text, enabled, summary, configured }) {
+function laneRequirement({
+  id,
+  text,
+  enabled,
+  summary,
+  configured,
+}: LaneRequirementInput) {
   if (!enabled) {
-    return { id, text, status: "pass", evidence: { enabled: false } };
+    const requirement: RequirementRow = {
+      id,
+      text,
+      status: "pass",
+      evidence: { enabled: false },
+    };
+
+    return requirement;
   }
 
   if (!summary) {
-    return {
+    const requirement: RequirementRow = {
       id,
       text,
       status: "not-covered",
       evidence: { reason: "stage artifact missing" },
     };
+
+    return requirement;
   }
 
   const expected = configured.length;
@@ -594,7 +670,7 @@ function laneRequirement({ id, text, enabled, summary, configured }) {
     summary.missing === 0 &&
     summary.passed === expected;
 
-  return {
+  const requirement: RequirementRow = {
     id,
     text,
     status: ok ? "pass" : "fail",
@@ -606,9 +682,11 @@ function laneRequirement({ id, text, enabled, summary, configured }) {
       missing: summary.missing,
     },
   };
+
+  return requirement;
 }
 
-function checkGit(ctx) {
+function checkGit(ctx: StageContext) {
   const manifestGit = ctx.manifest?.environment?.git;
   const currentGit = ctx.environment?.git;
 
@@ -634,8 +712,8 @@ function checkGit(ctx) {
   }
 
   return pass("git-binding", {
-    commit: manifestGit.commit,
-    dirty: manifestGit.dirty,
+    commit: manifestGit.commit ?? null,
+    dirty: manifestGit.dirty ?? null,
   });
 }
 
@@ -643,7 +721,7 @@ function checkGit(ctx) {
  * 内容绑定：manifest 记录的工作树 hash 必须等于确认时重新计算的值。
  * commit 相同但文件被改写时 `git-binding` 看不出来，这一项能。
  */
-function checkWorktree(ctx) {
+function checkWorktree(ctx: StageContext) {
   if (!ctx.manifest) {
     return fail("worktree-binding", { reason: "manifest missing" });
   }
@@ -661,7 +739,7 @@ function checkWorktree(ctx) {
 
   if (!current.available) {
     return fail("worktree-binding", {
-      reason: current.reason,
+      reason: current.reason ?? null,
       expected: recorded,
       actual: null,
     });

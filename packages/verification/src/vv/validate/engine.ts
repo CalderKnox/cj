@@ -1,9 +1,31 @@
 import { createSandbox, hashJson, runProbes } from "@cj/engine";
 
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 
-const RUNTIMES = ["quickjs", "vm"];
-const SHARED_CATEGORY = (probe) => probe.category !== "isolation";
+const RUNTIMES = ["quickjs", "vm"] as const;
+
+type Runtime = (typeof RUNTIMES)[number];
+type ProbeReport = ReturnType<typeof runProbes>;
+type ProbeResult = ProbeReport["results"][number];
+type Reports = Partial<Record<Runtime, ProbeReport>>;
+type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
+
+/** engine lane 的逐检查结果。 */
+export interface EngineCheck {
+  id: string;
+  kind: string;
+  status: string;
+  expected: string;
+  actual: string;
+  digest?: string;
+  environmentHash?: string;
+}
+
+function sharedCategory(probe: ProbeResult) {
+  return probe.category !== "isolation";
+}
 
 /**
  * 引擎对抗性验证：
@@ -12,18 +34,30 @@ const SHARED_CATEGORY = (probe) => probe.category !== "isolation";
  * - 跨运行时在「与隔离能力无关」的类别上必须完全一致；
  * - 两个运行时必须使用同一份环境源码。
  */
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
 export const engineLane = {
   id: "validate/engine",
   label: "引擎对抗性验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
-    const checks = [];
-    const reports = {};
+  async run(ctx: StageContext) {
+    const findings: LaneFinding[] = [];
+    const checks: EngineCheck[] = [];
+    const reports: Reports = {};
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
 
     for (const runtime of RUNTIMES) {
-      let sandbox = null;
+      let sandbox: Sandbox | null = null;
 
       try {
         sandbox = await createSandbox({ runtime, limits: { timeoutMs } });
@@ -56,7 +90,7 @@ export const engineLane = {
           severity: "error",
           code: "engine-lane-error",
           file: runtime,
-          message: truncate(error?.message ?? error, 1000),
+          message: truncate(messageOf(error), 1000),
         });
       } finally {
         if (sandbox) {
@@ -90,14 +124,19 @@ export const engineLane = {
   },
 };
 
-async function checkDeterminism(timeoutMs, reports, findings, checks) {
+async function checkDeterminism(
+  timeoutMs: number,
+  reports: Reports,
+  findings: LaneFinding[],
+  checks: EngineCheck[]
+) {
   const baseline = reports.quickjs;
 
   if (!baseline) {
     return "skipped";
   }
 
-  let sandbox = null;
+  let sandbox: Sandbox | null = null;
 
   try {
     sandbox = await createSandbox({
@@ -127,7 +166,7 @@ async function checkDeterminism(timeoutMs, reports, findings, checks) {
     findings.push({
       severity: "error",
       code: "engine-determinism-error",
-      message: truncate(error?.message ?? error, 1000),
+      message: truncate(messageOf(error), 1000),
     });
 
     return "error";
@@ -138,7 +177,11 @@ async function checkDeterminism(timeoutMs, reports, findings, checks) {
   }
 }
 
-function checkDifferential(reports, findings, checks) {
+function checkDifferential(
+  reports: Reports,
+  findings: LaneFinding[],
+  checks: EngineCheck[]
+) {
   if (!reports.quickjs || !reports.vm) {
     return "skipped";
   }
@@ -187,7 +230,11 @@ function checkDifferential(reports, findings, checks) {
   return matched ? "pass" : "fail";
 }
 
-function checkEnvironmentIdentity(reports, findings, checks) {
+function checkEnvironmentIdentity(
+  reports: Reports,
+  findings: LaneFinding[],
+  checks: EngineCheck[]
+) {
   if (!reports.quickjs || !reports.vm) {
     return "skipped";
   }
@@ -214,11 +261,11 @@ function checkEnvironmentIdentity(reports, findings, checks) {
   return matched ? "pass" : "fail";
 }
 
-function sharedDigest(report) {
+function sharedDigest(report: ProbeReport) {
   return {
     digest: hashJson(
       report.results
-        .filter(SHARED_CATEGORY)
+        .filter(sharedCategory)
         .map(({ id, status, actual }) => ({ id, status, actual }))
     ),
   };

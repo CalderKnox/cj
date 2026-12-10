@@ -1,10 +1,13 @@
 import { restoreProgram } from "@cj/restore";
+import type { RestoreOptions } from "@cj/restore/restore.js";
 
 import {
   DIFFERENTIAL_ONLY_CASES,
   SEMANTIC_CASES,
 } from "../../rebuild/fixtures.js";
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 import {
   adjudicationFindings,
   adjudicationFingerprint,
@@ -22,13 +25,81 @@ import {
  * 语义上不可执行的 case（sandbox / decodeStrings / module）显式跳过，
  * 而不是静默通过。
  */
+type RestoreOutcome = Awaited<ReturnType<typeof restoreProgram>>;
+type RestoreAudit = RestoreOutcome["audit"];
+
+const isObject: <T>(value: T) => value is T & object = (value) =>
+  value !== null && typeof value === "object";
+
+function adjudicationOf(audit: RestoreAudit) {
+  return Reflect.get(audit, "adjudication");
+}
+
+function equivalenceReasonOf(audit: RestoreAudit) {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const reason = isObject(equivalence)
+    ? Reflect.get(equivalence, "reason")
+    : undefined;
+
+  return typeof reason === "string" ? reason : undefined;
+}
+
+function fingerprintsOf(audit: RestoreAudit, side: "original" | "restored") {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const replay = isObject(equivalence)
+    ? Reflect.get(equivalence, side)
+    : undefined;
+  const fingerprints = isObject(replay)
+    ? Reflect.get(replay, "fingerprints")
+    : undefined;
+
+  return Array.isArray(fingerprints) ? fingerprints : null;
+}
+
+function summaryRejectOf(audit: RestoreAudit) {
+  const adjudication = adjudicationOf(audit);
+  const summary = isObject(adjudication)
+    ? Reflect.get(adjudication, "summary")
+    : undefined;
+  const reject = isObject(summary) ? Reflect.get(summary, "reject") : undefined;
+
+  return typeof reject === "number" ? reject : 0;
+}
+
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
+/** restore lane 的逐检查结果。 */
+export interface RestoreCheck {
+  id: string;
+  kind: string;
+  status: string;
+  reason?: string;
+  error?: string;
+  expected?: string;
+  actual?: string;
+  outputHash?: string;
+  seed?: number | null;
+  replays?: number;
+  transforms?: unknown;
+}
+
 export const restoreLane = {
   id: "validate/restore",
   label: "封闭运行时等价验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
-    const checks = [];
+  async run(ctx: StageContext) {
+    const findings: LaneFinding[] = [];
+    const checks: RestoreCheck[] = [];
     let quickjsExecutions = 0;
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
     // 与 CLI 默认一致：真实 bundle 会调度长延迟定时器；1s 虚拟窗口之外的
@@ -72,8 +143,12 @@ export const restoreLane = {
       });
     }
 
-    async function verifyCase(id, code, options) {
-      let result;
+    async function verifyCase(
+      id: string,
+      code: string,
+      options: RestoreOptions
+    ) {
+      let result: RestoreOutcome;
 
       try {
         result = await restoreProgram(code, options);
@@ -82,13 +157,13 @@ export const restoreLane = {
           id,
           kind: "restore",
           status: "fail",
-          error: truncate(error?.message ?? String(error), 1000),
+          error: truncate(messageOf(error), 1000),
         });
         findings.push({
           severity: "error",
           code: "restore-error",
           file: id,
-          message: truncate(error?.message ?? String(error), 1000),
+          message: truncate(messageOf(error), 1000),
         });
 
         return;
@@ -100,13 +175,13 @@ export const restoreLane = {
 
       const equivalent =
         result.audit.equivalence.status === "equivalent" ||
-        result.audit.equivalence.reason === "no-candidate-changes";
+        equivalenceReasonOf(result.audit) === "no-candidate-changes";
 
       const verified = result.audit.status === "verified";
 
       const runtimeOk =
         result.audit.runtime?.runtime === "quickjs" ||
-        result.audit.equivalence.reason === "no-candidate-changes";
+        equivalenceReasonOf(result.audit) === "no-candidate-changes";
 
       checks.push({
         id,
@@ -125,7 +200,7 @@ export const restoreLane = {
       const adjudicationMode =
         options.adjudication === "full" ? "full" : "summary";
       const adjudicationIssues = adjudicationFindings(
-        result.audit.adjudication,
+        adjudicationOf(result.audit),
         { id: `${id}/adjudication`, mode: adjudicationMode }
       );
 
@@ -153,8 +228,8 @@ export const restoreLane = {
           file: id,
           message: `封闭运行时判定为 ${result.audit.equivalence.status}`,
           evidence: {
-            original: result.audit.equivalence.original?.fingerprints ?? null,
-            restored: result.audit.equivalence.restored?.fingerprints ?? null,
+            original: fingerprintsOf(result.audit, "original"),
+            restored: fingerprintsOf(result.audit, "restored"),
           },
         });
       }
@@ -178,7 +253,7 @@ export const restoreLane = {
       const options = { replays: 2, limits };
       const code = "(function () { 0; return 0x10 * 2; })();";
       const other = "(function () { 1; return 0x10 * 2; })();";
-      const runs = [];
+      const runs: RestoreOutcome[] = [];
 
       for (let index = 0; index < 3; index++) {
         runs.push(
@@ -186,18 +261,28 @@ export const restoreLane = {
         );
       }
 
-      const full = runs[0].audit.adjudication;
+      const firstRun = runs[0];
+
+      if (!firstRun) {
+        throw new Error("adjudication fixture produced no runs");
+      }
+
+      const full = adjudicationOf(firstRun.audit);
       const fullIssues = adjudicationFindings(full, { id, mode: "full" });
       const fingerprints = runs.map((run) =>
-        adjudicationFingerprint(run.audit.adjudication)
+        adjudicationFingerprint(adjudicationOf(run.audit))
       );
+      const base = fingerprints[0];
+      const second = fingerprints[1];
+      const third = fingerprints[2];
       const deterministic =
-        fingerprints[1].hash === fingerprints[0].hash &&
-        fingerprints[2].hash === fingerprints[0].hash &&
-        JSON.stringify(fingerprints[1].anchors) ===
-          JSON.stringify(fingerprints[0].anchors) &&
-        JSON.stringify(fingerprints[1].summary) ===
-          JSON.stringify(fingerprints[0].summary);
+        base !== undefined &&
+        second !== undefined &&
+        third !== undefined &&
+        second.hash === base.hash &&
+        third.hash === base.hash &&
+        JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
+        JSON.stringify(second.summary) === JSON.stringify(base.summary);
 
       checks.push({
         id: `${id}/full`,
@@ -227,11 +312,11 @@ export const restoreLane = {
         adjudication: "summary",
       });
       const summaryIssues = adjudicationFindings(
-        summaryRun.audit.adjudication,
+        adjudicationOf(summaryRun.audit),
         { id: `${id}/summary`, mode: "summary" }
       );
       const modeIssues = adjudicationModeFindings(
-        summaryRun.audit.adjudication,
+        adjudicationOf(summaryRun.audit),
         full,
         `${id}/mode`
       );
@@ -254,10 +339,11 @@ export const restoreLane = {
         adjudication: "summary",
       });
       const bound =
-        otherRun.audit.adjudication.hash !== summaryRun.audit.adjudication.hash;
+        adjudicationFingerprint(adjudicationOf(otherRun.audit)).hash !==
+        adjudicationFingerprint(adjudicationOf(summaryRun.audit)).hash;
       const configBound =
-        configRun.audit.adjudication.hash !==
-        summaryRun.audit.adjudication.hash;
+        adjudicationFingerprint(adjudicationOf(configRun.audit)).hash !==
+        adjudicationFingerprint(adjudicationOf(summaryRun.audit)).hash;
 
       checks.push({
         id: `${id}/binding`,
@@ -291,7 +377,7 @@ export const restoreLane = {
       const localOk =
         local.audit.status === "verified" &&
         local.audit.rejection === null &&
-        local.audit.adjudication.summary.reject > 0;
+        summaryRejectOf(local.audit) > 0;
 
       checks.push({
         id: `${id}/local-reject`,

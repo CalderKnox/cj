@@ -1,8 +1,10 @@
 import { deobfuscate } from "cj";
 import { init, killThreads } from "z3-solver";
+import type { Bool, Solver as Z3Solver } from "z3-solver";
 
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
 
 /**
  * 形式化验证：用 z3 证明去混淆规则所依赖的代数律对**所有输入**成立
@@ -16,7 +18,7 @@ export const formalLane = {
   label: "形式化验证",
   category: "validate",
   async run() {
-    const findings = [];
+    const findings: LaneFinding[] = [];
     const laws = [];
     let api = null;
 
@@ -72,7 +74,7 @@ export const formalLane = {
       findings.push({
         severity: "error",
         code: "formal-init-error",
-        message: truncate(error?.message ?? String(error), 2000),
+        message: truncate(messageOf(error), 2000),
       });
     } finally {
       if (api) {
@@ -121,7 +123,11 @@ export const formalLane = {
   },
 };
 
-async function prove(id, Solver, negatedFormula) {
+async function prove<N extends string>(
+  id: string,
+  Solver: new (logic?: string) => Z3Solver<N>,
+  negatedFormula: Bool<N>
+) {
   const solver = new Solver();
   solver.add(negatedFormula);
   const result = await solver.check();
@@ -134,6 +140,18 @@ async function prove(id, Solver, negatedFormula) {
   };
 }
 
+const messageOf: <T>(error: T) => string = (error) => {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+};
+
 const PAIRS = [
   [0, 0],
   [1, 2],
@@ -143,10 +161,19 @@ const PAIRS = [
   [2_147_483_647, 1],
   [-2_147_483_648, -1],
   [255, 170],
-];
+] as const;
+
+/** formal lane 的逐检查结果。 */
+export interface SpotCheck {
+  id: string;
+  kind: string;
+  expected: string;
+  actual: string | undefined;
+  status: "pass" | "fail";
+}
 
 function runSpotChecks() {
-  const checks = [];
+  const checks: SpotCheck[] = [];
 
   for (const [a, b] of PAIRS) {
     const code = `(function () { return ((${a} ^ ${b}) ^ ${b}) | 0; })();`;
@@ -168,7 +195,7 @@ function runSpotChecks() {
         id,
         kind: "spot-check",
         expected: String((a ^ b ^ b) | 0),
-        actual: `error: ${error?.message ?? error}`,
+        actual: `error: ${messageOf(error)}`,
         status: "fail",
       });
     }

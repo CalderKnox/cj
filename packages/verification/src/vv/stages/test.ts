@@ -1,13 +1,16 @@
 import { performance } from "node:perf_hooks";
 
 import { runVitest } from "../harness/test-runner.js";
+import type { TestRunnerResult } from "../harness/test-runner.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
 import {
   checkCorpusFloor,
   loadCorpusFloor,
 } from "../test-lanes/corpus-floor.js";
+import type { TestLaneContext } from "../test-lanes/helpers.js";
 import { TEST_LANES } from "../test-lanes/index.js";
 import { roundNumber } from "./helpers.js";
+import type { TestStageContext } from "./helpers.js";
 
 /**
  * 测试（Testing）
@@ -16,12 +19,12 @@ import { roundNumber } from "./helpers.js";
  * differential / metamorphic / combinatorial / fuzz / property / boundary /
  * compilation 七类 lane。runner 可注入，避免 V&V 自测递归启动 vitest。
  */
-export async function runTest(ctx) {
+export async function runTest(ctx: TestStageContext) {
   const config = ctx.config.test;
   const runner = ctx.testRunner ?? runVitest;
   const started = performance.now();
 
-  let result;
+  let result: TestRunnerResult;
 
   try {
     result = await runner({
@@ -50,7 +53,7 @@ export async function runTest(ctx) {
       durationMs: 0,
       stdout: "",
       stderr: "",
-      error: { code: "runner-threw", message: error?.message ?? String(error) },
+      error: { code: "runner-threw", message: caughtMessage(error) },
     };
   }
 
@@ -83,7 +86,9 @@ export async function runTest(ctx) {
 
   const laneRun =
     lanes.length > 0
-      ? await runLaneSet(TEST_LANES, ctx, { enabled: lanes })
+      ? // SAFETY: runStage passes the single shared run context; TestLaneContext
+        // models only the subset of fields the test lanes read from it.
+        await runLaneSet(TEST_LANES, ctx as TestLaneContext, { enabled: lanes })
       : emptyLaneRun();
 
   const status =
@@ -126,4 +131,14 @@ export async function runTest(ctx) {
     stderr: result.stderr ?? "",
     error: status === "pass" ? null : (result.error ?? { code: "test-failed" }),
   };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function caughtMessage(error: unknown) {
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? Reflect.get(error, "message")
+      : undefined;
+
+  return message == null ? String(error) : String(message);
 }

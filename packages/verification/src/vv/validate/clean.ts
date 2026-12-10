@@ -1,6 +1,9 @@
 import { cleanBundle } from "@cj/restore";
+import type { CleanOptions } from "@cj/restore/clean.js";
 
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 
 /**
  * 一站式 clean（含沙箱前导）验证 lane。
@@ -17,7 +20,21 @@ import { truncate } from "../harness/stable.js";
 /**
  * 内置对抗夹具：不依赖语料，即使语料被裁剪也能验证 lane 的核心契约。
  */
-const CLEAN_FIXTURES = [
+interface CleanCase {
+  id: string;
+  code: string;
+  options: CleanOptions;
+  expect?: "verified" | "reverted";
+}
+
+interface CleanFixture {
+  id: string;
+  expect: "verified" | "reverted";
+  code: string;
+  options?: CleanOptions;
+}
+
+const CLEAN_FIXTURES: readonly CleanFixture[] = [
   {
     id: "xor-decoder",
     expect: "verified",
@@ -67,23 +84,95 @@ const CLEAN_FIXTURES = [
   },
 ];
 
+type CleanOutcome = Awaited<ReturnType<typeof cleanBundle>>;
+type CleanAudit = CleanOutcome["audit"];
+
+const isObject: <T>(value: T) => value is T & object = (value) =>
+  value !== null && typeof value === "object";
+
+function equivalenceStatusOf(audit: CleanAudit) {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const status = isObject(equivalence)
+    ? Reflect.get(equivalence, "status")
+    : undefined;
+
+  return typeof status === "string" ? status : undefined;
+}
+
+function equivalenceReasonOf(audit: CleanAudit) {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const reason = isObject(equivalence)
+    ? Reflect.get(equivalence, "reason")
+    : undefined;
+
+  return typeof reason === "string" ? reason : undefined;
+}
+
+function prepareStatusOf(audit: CleanAudit) {
+  const prepare = Reflect.get(audit, "prepare");
+  const status = isObject(prepare) ? Reflect.get(prepare, "status") : undefined;
+
+  return typeof status === "string" ? status : undefined;
+}
+
+function lintOf(audit: CleanAudit) {
+  const clean = Reflect.get(audit, "clean");
+  const lint = isObject(clean) ? Reflect.get(clean, "lint") : undefined;
+
+  if (!isObject(lint)) {
+    return null;
+  }
+
+  const status = Reflect.get(lint, "status");
+
+  return {
+    status: typeof status === "string" ? status : undefined,
+    introduced: Reflect.get(lint, "introduced"),
+  };
+}
+
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
+/** clean lane 的逐检查结果。 */
+export interface CleanCheck {
+  id: string;
+  kind: string;
+  status: string;
+  error?: string;
+  expected?: string;
+  actual?: string;
+  prepare?: string | null;
+  lint?: string | null;
+  changed?: boolean;
+}
+
 export const cleanLane = {
   id: "validate/clean",
   label: "一站式清洁验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
-    const checks = [];
+  async run(ctx: StageContext) {
+    const findings: LaneFinding[] = [];
+    const checks: CleanCheck[] = [];
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
     const limits = { timeoutMs };
-    const corpusCases = (ctx.cases ?? [])
+    const corpusCases: CleanCase[] = (ctx.cases ?? [])
       .filter((testCase) => testCase.options?.sandbox === true)
       .map((testCase) => ({
         id: `corpus:${testCase.id}`,
         code: testCase.code,
         options: testCase.options ?? {},
       }));
-    const cases = [
+    const cases: CleanCase[] = [
       ...CLEAN_FIXTURES.map((fixture) => ({
         id: `fixture:${fixture.id}`,
         code: fixture.code,
@@ -121,13 +210,13 @@ export const cleanLane = {
           id,
           kind: "clean",
           status: "fail",
-          error: truncate(error?.message ?? String(error), 1000),
+          error: truncate(messageOf(error), 1000),
         });
         findings.push({
           severity: "error",
           code: "clean-error",
           file: id,
-          message: truncate(error?.message ?? String(error), 1000),
+          message: truncate(messageOf(error), 1000),
         });
 
         continue;
@@ -138,14 +227,14 @@ export const cleanLane = {
       const reverted = audit.status === "reverted";
       const identity = result.code === testCase.code;
       const equivalenceOk = verified
-        ? audit.equivalence?.status === "equivalent" ||
-          audit.equivalence?.reason === "no-candidate-changes"
+        ? equivalenceStatusOf(audit) === "equivalent" ||
+          equivalenceReasonOf(audit) === "no-candidate-changes"
         : true;
       const prepareOk = verified
-        ? audit.prepare?.status === "verified" ||
-          audit.prepare?.status === "skipped"
+        ? prepareStatusOf(audit) === "verified" ||
+          prepareStatusOf(audit) === "skipped"
         : true;
-      const lintOk = verified ? audit.clean?.lint?.status === "pass" : true;
+      const lintOk = verified ? lintOf(audit)?.status === "pass" : true;
       const revertOk = reverted ? identity && result.changed === false : true;
       const expectedOk =
         !testCase.expect ||
@@ -164,9 +253,9 @@ export const cleanLane = {
         kind: "clean",
         status: ok ? "pass" : "fail",
         expected: testCase.expect ?? "verified-or-reverted-with-invariants",
-        actual: `${audit.status}/${audit.equivalence?.status ?? "-"}`,
-        prepare: audit.prepare?.status ?? null,
-        lint: audit.clean?.lint?.status ?? null,
+        actual: `${audit.status}/${equivalenceStatusOf(audit) ?? "-"}`,
+        prepare: prepareStatusOf(audit) ?? null,
+        lint: lintOf(audit)?.status ?? null,
         changed: result.changed,
       });
 
@@ -193,7 +282,7 @@ export const cleanLane = {
           severity: "error",
           code: "clean-not-equivalent",
           file: id,
-          message: `最终等价状态为 ${audit.equivalence?.status}`,
+          message: `最终等价状态为 ${equivalenceStatusOf(audit)}`,
         });
       }
 
@@ -202,7 +291,7 @@ export const cleanLane = {
           severity: "error",
           code: "clean-prepare-not-verified",
           file: id,
-          message: `prepare 状态为 ${audit.prepare?.status ?? "missing"}`,
+          message: `prepare 状态为 ${prepareStatusOf(audit) ?? "missing"}`,
         });
       }
 
@@ -211,8 +300,8 @@ export const cleanLane = {
           severity: "error",
           code: "clean-lint-failed",
           file: id,
-          message: `输出 lint 状态为 ${audit.clean?.lint?.status ?? "missing"}`,
-          evidence: { introduced: audit.clean?.lint?.introduced ?? null },
+          message: `输出 lint 状态为 ${lintOf(audit)?.status ?? "missing"}`,
+          evidence: { introduced: lintOf(audit)?.introduced ?? null },
         });
       }
 
@@ -255,7 +344,7 @@ export const cleanLane = {
   },
 };
 
-function checkedVerified(checks) {
+function checkedVerified(checks: readonly CleanCheck[]) {
   return checks.filter(
     (check) => check.status === "pass" && check.actual?.startsWith("verified/")
   ).length;

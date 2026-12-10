@@ -1,6 +1,11 @@
 import { hashJson, truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { VvContext } from "../run.js";
+import type { StageContext } from "../stages/helpers.js";
 
-const TARGETS = [
+type Target = readonly [name: string, object: object];
+
+const TARGETS: readonly Target[] = [
   ["Object.prototype", Object.prototype],
   ["Array.prototype", Array.prototype],
   ["String.prototype", String.prototype],
@@ -19,8 +24,8 @@ export const runtimeMonitorLane = {
   id: "validate/runtime-monitor",
   label: "运行时监控验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
+  async run(ctx: StageContext & Pick<VvContext, "deobfuscateAsync">) {
+    const findings: LaneFinding[] = [];
     const before = snapshotBuiltins();
 
     const sample = ctx.cases
@@ -47,8 +52,10 @@ export const runtimeMonitorLane = {
       await ctx.transforms.fresh(testCase);
       const after = snapshotBuiltins();
 
-      for (let index = 0; index < before.length; index++) {
-        if (before[index].hash === after[index].hash) {
+      for (const [index, entry] of before.entries()) {
+        const next = after[index];
+
+        if (!next || entry.hash === next.hash) {
           continue;
         }
 
@@ -56,7 +63,7 @@ export const runtimeMonitorLane = {
         findings.push({
           severity: "error",
           code: "builtin-mutation",
-          file: before[index].name,
+          file: entry.name,
           message: "去混淆过程改写了内建对象 / 原型",
         });
       }
@@ -64,6 +71,10 @@ export const runtimeMonitorLane = {
 
     let optionsMutation = false;
     const frozenCase = sample[0];
+
+    if (!frozenCase) {
+      throw new Error("runtime-monitor requires a sample case");
+    }
 
     try {
       const options = deepFreeze({ ...frozenCase.options });
@@ -74,7 +85,7 @@ export const runtimeMonitorLane = {
         severity: "error",
         code: "options-mutated",
         file: frozenCase.id,
-        message: truncate(error?.message ?? String(error), 1000),
+        message: truncate(messageOf(error), 1000),
       });
     }
 
@@ -98,11 +109,27 @@ function snapshotBuiltins() {
   }));
 }
 
-function describeObject(object) {
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
+function describeObject<T extends object>(object: T) {
   return Object.getOwnPropertyNames(object)
     .sort()
     .map((name) => {
       const descriptor = Object.getOwnPropertyDescriptor(object, name);
+
+      if (!descriptor) {
+        return null;
+      }
 
       return {
         name,
@@ -116,7 +143,10 @@ function describeObject(object) {
     });
 }
 
-function deepFreeze(value, seen = new Set()) {
+const deepFreeze: <T>(value: T, seen?: Set<object>) => T = (
+  value,
+  seen = new Set()
+) => {
   if (!value || typeof value !== "object" || seen.has(value)) {
     return value;
   }
@@ -128,4 +158,4 @@ function deepFreeze(value, seen = new Set()) {
   }
 
   return Object.freeze(value);
-}
+};

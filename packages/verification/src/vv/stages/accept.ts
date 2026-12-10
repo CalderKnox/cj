@@ -1,6 +1,38 @@
+import type { WaiverConfig } from "../config.js";
 import { computeChain, genesisHash } from "../evidence.js";
+import type { StageName } from "../stage-order.js";
+import type {
+  AcceptanceCriterion,
+  JsonValue,
+  LaneSummary,
+  RequirementRow,
+  SemanticSummary,
+  SeverityCounts,
+  StageContext,
+  ThresholdSummary,
+  ValidationSummary,
+} from "./helpers.js";
 
-const REQUIRED = ["detect", "test", "verify", "evaluate", "confirm"];
+/** 追加一条验收 criterion 的闭包签名。 */
+type AddCriterion = (
+  id: string,
+  status: "pass" | "fail",
+  detail?: JsonValue
+) => void;
+
+/** lane 覆盖矩阵的裁决结果。 */
+interface LaneCriterion {
+  status: "pass" | "fail";
+  detail: JsonValue;
+}
+
+const REQUIRED = [
+  "detect",
+  "test",
+  "verify",
+  "evaluate",
+  "confirm",
+] as const satisfies readonly StageName[];
 
 /**
  * 验收（Acceptance）
@@ -8,12 +40,12 @@ const REQUIRED = ["detect", "test", "verify", "evaluate", "confirm"];
  * 最终裁决：只消费六个阶段的证据，不重新做检测 / 验证。任何一项失败
  * 且没有有效豁免，就输出 REJECTED。退出码由 CLI 映射为 1。
  */
-export async function runAccept(ctx) {
+export async function runAccept(ctx: StageContext) {
   const missing = REQUIRED.filter((stage) => !ctx.artifacts[stage]);
-  const criteria = [];
+  const criteria: AcceptanceCriterion[] = [];
 
-  const add = (id, status, detail) => {
-    const record = { id, status };
+  const add: AddCriterion = (id, status, detail) => {
+    const record: AcceptanceCriterion = { id, status };
 
     if (detail !== undefined) {
       record.detail = detail;
@@ -25,7 +57,7 @@ export async function runAccept(ctx) {
   add(
     "evidence.complete",
     missing.length === 0 ? "pass" : "fail",
-    missing.length === 0 ? { stages: REQUIRED } : { missing }
+    evidenceValue(missing.length === 0 ? { stages: REQUIRED } : { missing })
   );
 
   const bindingFailures = bindingIssues(ctx);
@@ -57,7 +89,8 @@ export async function runAccept(ctx) {
   );
 
   const { detect } = ctx.artifacts;
-  const detectFindings = detect?.summary?.findings ?? {};
+  const detectFindings: Partial<SeverityCounts> =
+    detect?.summary?.findings ?? {};
   const detectErrors = detectFindings.error ?? null;
   const detectWarnings = detectFindings.warn ?? null;
 
@@ -69,14 +102,16 @@ export async function runAccept(ctx) {
   add(
     "detect.clean",
     detectClean ? "pass" : "fail",
-    detect
-      ? {
-          status: detect.status,
-          errors: detectErrors,
-          warnings: detectWarnings,
-          strict: Boolean(ctx.config.strict),
-        }
-      : { reason: "detect artifact missing" }
+    evidenceValue(
+      detect
+        ? {
+            status: detect.status,
+            errors: detectErrors,
+            warnings: detectWarnings,
+            strict: Boolean(ctx.config.strict),
+          }
+        : { reason: "detect artifact missing" }
+    )
   );
 
   const { test } = ctx.artifacts;
@@ -89,19 +124,21 @@ export async function runAccept(ctx) {
   add(
     "test.green",
     testGreen ? "pass" : "fail",
-    test
-      ? {
-          status: test.status,
-          total: test.summary?.total ?? null,
-          failed: test.summary?.failed ?? null,
-          minTests: ctx.config.test.minTests,
-        }
-      : { reason: "test artifact missing" }
+    evidenceValue(
+      test
+        ? {
+            status: test.status,
+            total: test.summary?.total ?? null,
+            failed: test.summary?.failed ?? null,
+            minTests: ctx.config.test.minTests,
+          }
+        : { reason: "test artifact missing" }
+    )
   );
 
   const { verify } = ctx.artifacts;
-  const semantic = verify?.semantic ?? {};
-  const validation = verify?.validation ?? {};
+  const semantic: Partial<SemanticSummary> = verify?.semantic ?? {};
+  const validation: Partial<ValidationSummary> = verify?.validation ?? {};
 
   const verifyOk =
     verify?.status === "pass" &&
@@ -114,21 +151,24 @@ export async function runAccept(ctx) {
   add(
     "verify.semantic",
     verifyOk ? "pass" : "fail",
-    verify
-      ? {
-          status: verify.status,
-          executed: semantic.executed ?? null,
-          mismatched: semantic.mismatched ?? null,
-          inconclusive: semantic.inconclusive ?? null,
-          declaredSkips: semantic.declaredSkips ?? null,
-          validationFailed: validation.failed ?? null,
-          coverage: verify.coverage ?? null,
-        }
-      : { reason: "verify artifact missing" }
+    evidenceValue(
+      verify
+        ? {
+            status: verify.status,
+            executed: semantic.executed ?? null,
+            mismatched: semantic.mismatched ?? null,
+            inconclusive: semantic.inconclusive ?? null,
+            declaredSkips: semantic.declaredSkips ?? null,
+            validationFailed: validation.failed ?? null,
+            coverage: verify.coverage ?? null,
+          }
+        : { reason: "verify artifact missing" }
+    )
   );
 
   const { evaluate } = ctx.artifacts;
-  const thresholdSummary = evaluate?.summary?.thresholds ?? {};
+  const thresholdSummary: Partial<ThresholdSummary> =
+    evaluate?.summary?.thresholds ?? {};
 
   const evaluateOk =
     evaluate?.status === "pass" &&
@@ -139,14 +179,16 @@ export async function runAccept(ctx) {
   add(
     "evaluate.thresholds",
     evaluateOk ? "pass" : "fail",
-    evaluate
-      ? {
-          status: evaluate.status,
-          thresholds: thresholdSummary,
-          errors: evaluate.summary?.errors ?? null,
-          score: evaluate.summary?.score ?? null,
-        }
-      : { reason: "evaluate artifact missing" }
+    evidenceValue(
+      evaluate
+        ? {
+            status: evaluate.status,
+            thresholds: thresholdSummary,
+            errors: evaluate.summary?.errors ?? null,
+            score: evaluate.summary?.score ?? null,
+          }
+        : { reason: "evaluate artifact missing" }
+    )
   );
 
   const { confirm } = ctx.artifacts;
@@ -160,17 +202,19 @@ export async function runAccept(ctx) {
   add(
     "confirm.integrity",
     confirmOk ? "pass" : "fail",
-    confirm
-      ? {
-          status: confirm.status,
-          checks: confirm.summary?.checks ?? null,
-          requirements: confirm.summary?.requirements ?? null,
-          replay: confirm.summary?.replay ?? null,
-        }
-      : { reason: "confirm artifact missing" }
+    evidenceValue(
+      confirm
+        ? {
+            status: confirm.status,
+            checks: confirm.summary?.checks ?? null,
+            requirements: confirm.summary?.requirements ?? null,
+            replay: confirm.summary?.replay ?? null,
+          }
+        : { reason: "confirm artifact missing" }
+    )
   );
 
-  const requirements = confirm?.requirements ?? [];
+  const requirements: RequirementRow[] = confirm?.requirements ?? [];
 
   const requirementsOk =
     requirements.length > 0 &&
@@ -214,8 +258,16 @@ export async function runAccept(ctx) {
   };
 }
 
+/** 断言证据对象可被规范化序列化。 */
+// oxlint-disable-next-line landmines/no-explicit-return-types -- helper narrows evidence for the shared builder
+function evidenceValue<T>(value: T): JsonValue {
+  // SAFETY: these evidence objects only contain JSON-safe values; undefined
+  // fields are dropped by stableStringify exactly as before.
+  return value as JsonValue;
+}
+
 /** 三类覆盖矩阵：13 check / 12 test / 11 validate lane 必须全部执行并通过。 */
-function addLaneCriteria(add, ctx) {
+function addLaneCriteria(add: AddCriterion, ctx: StageContext) {
   const checkLanes = ctx.config.check?.lanes ?? [];
 
   const check = laneCriterion(
@@ -255,7 +307,7 @@ function addLaneCriteria(add, ctx) {
  * - clean 的 ATDD 场景 lane 通过；
  * - 封闭运行时等价（validate/restore）通过。
  */
-function addCleanCriteria(add, ctx) {
+function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
   const checkEnabled =
     ctx.config.check?.enabled !== false &&
     (ctx.config.check?.lanes?.length ?? 0) > 0;
@@ -330,16 +382,27 @@ function addCleanCriteria(add, ctx) {
   );
 }
 
-function laneCriterion(enabled, summary, expected) {
+function laneCriterion(
+  enabled: boolean,
+  summary: LaneSummary | undefined,
+  expected: number
+) {
   if (!enabled) {
-    return { status: "pass", detail: { enabled: false } };
+    const result: LaneCriterion = {
+      status: "pass",
+      detail: { enabled: false },
+    };
+
+    return result;
   }
 
   if (!summary) {
-    return {
+    const result: LaneCriterion = {
       status: "fail",
       detail: { reason: "lane summary missing", expected },
     };
+
+    return result;
   }
 
   const ok =
@@ -347,7 +410,7 @@ function laneCriterion(enabled, summary, expected) {
     summary.missing === 0 &&
     summary.passed === expected;
 
-  return {
+  const result: LaneCriterion = {
     status: ok ? "pass" : "fail",
     detail: {
       expected,
@@ -357,10 +420,12 @@ function laneCriterion(enabled, summary, expected) {
       missing: summary.missing,
     },
   };
+
+  return result;
 }
 
-function bindingIssues(ctx) {
-  const failures = [];
+function bindingIssues(ctx: StageContext) {
+  const failures: JsonValue[] = [];
 
   for (const stage of REQUIRED) {
     const artifact = ctx.artifacts[stage];
@@ -422,12 +487,12 @@ function bindingIssues(ctx) {
  * 应用配置中的验收豁免。只对失败的 criterion 生效；过期或无效日期的
  * 豁免不会生效，并在 criterion 上留下原因。
  */
-function applyWaivers(criteria, ctx) {
+function applyWaivers(criteria: AcceptanceCriterion[], ctx: StageContext) {
   if (!ctx.config.acceptance.allowWaivers) {
     return;
   }
 
-  const waivers = new Map();
+  const waivers = new Map<string, WaiverConfig>();
 
   for (const waiver of ctx.config.acceptance.waivers) {
     waivers.set(waiver.criterion, waiver);

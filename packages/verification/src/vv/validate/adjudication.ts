@@ -6,6 +6,8 @@
  * `{ severity: "error" }` finding，由 lane 汇总为失败。
  */
 
+import type { LaneFinding } from "../lanes.js";
+
 const SUMMARY_FIELDS = [
   "total",
   "accept",
@@ -14,7 +16,7 @@ const SUMMARY_FIELDS = [
   "conflicts",
   "suppressed",
   "truncated",
-];
+] as const;
 
 const ENTRY_FIELDS = [
   "pass",
@@ -26,42 +28,98 @@ const ENTRY_FIELDS = [
   "verdict",
   "check",
   "code",
-];
+] as const;
 
 const VERDICTS = new Set(["accept", "reject", "defer"]);
 
 const HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
-function finding(file, code, message, evidence) {
-  return {
-    severity: "error",
-    code,
-    file,
-    message,
-    ...(evidence === undefined ? {} : { evidence }),
-  };
+/** 审计对象的字段视图；值由守卫逐项检查。 */
+interface AdjudicationFields {
+  schemaVersion?: unknown;
+  hash?: unknown;
+  summary?: unknown;
+  decisions?: unknown;
 }
 
-function isCount(value) {
-  return Number.isInteger(value) && value >= 0;
+/** summary 聚合的字段视图。 */
+interface SummaryFields {
+  total?: unknown;
+  accept?: unknown;
+  reject?: unknown;
+  defer?: unknown;
+  conflicts?: unknown;
+  suppressed?: unknown;
+  truncated?: unknown;
 }
 
-function isSpan(value) {
-  return value === null || (Number.isInteger(value) && value >= 0);
+/** 单条裁决记录的字段视图。 */
+interface DecisionFields {
+  anchorId?: unknown;
+  pass?: unknown;
+  kind?: unknown;
+  nodeType?: unknown;
+  start?: unknown;
+  end?: unknown;
+  ordinal?: unknown;
+  verdict?: unknown;
+  check?: unknown;
+  code?: unknown;
+  evidenceHash?: unknown;
+}
+
+const finding: <E>(
+  file: string,
+  code: string,
+  message: string,
+  evidence?: E
+) => LaneFinding = (file, code, message, evidence) => ({
+  severity: "error",
+  code,
+  file,
+  message,
+  ...(evidence === undefined ? {} : { evidence }),
+});
+
+function isAdjudication<T>(value: T): value is T & AdjudicationFields {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isSummary<T>(value: T): value is T & SummaryFields {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isDecision<T>(value: T): value is T & DecisionFields {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isCount<T>(value: T) {
+  return Number.isInteger(value) && Number(value) >= 0;
+}
+
+function isSpan<T>(value: T) {
+  return value === null || (Number.isInteger(value) && Number(value) >= 0);
+}
+
+function asNumber<T>(value: T) {
+  return typeof value === "number" ? value : 0;
 }
 
 /**
  * 校验 summary 形状（`summary` / `full` 模式都适用）。
  *
- * @param {object} adjudication
- * @param {{ id?: string, mode?: "summary" | "full" }} [options]
- * @returns {object[]} findings
+ * @param adjudication 审计对象
+ * @param options 审计 id 与模式
+ * @returns findings
  */
-export function adjudicationFindings(adjudication, options = {}) {
+export function adjudicationFindings<T>(
+  adjudication: T,
+  options: { id?: string; mode?: "summary" | "full" } = {}
+) {
   const { id = "adjudication", mode = "summary" } = options;
-  const findings = [];
+  const findings: LaneFinding[] = [];
 
-  if (!adjudication || typeof adjudication !== "object") {
+  if (!isAdjudication(adjudication)) {
     return [finding(id, "adjudication-missing", "缺少 audit.adjudication")];
   }
 
@@ -77,7 +135,7 @@ export function adjudicationFindings(adjudication, options = {}) {
     );
   }
 
-  if (!HASH_PATTERN.test(adjudication.hash ?? "")) {
+  if (!HASH_PATTERN.test(String(adjudication.hash ?? ""))) {
     findings.push(
       finding(
         id,
@@ -89,11 +147,7 @@ export function adjudicationFindings(adjudication, options = {}) {
 
   const { summary } = adjudication;
 
-  if (!summary || typeof summary !== "object") {
-    findings.push(
-      finding(id, "adjudication-summary", "缺少 adjudication.summary")
-    );
-  } else {
+  if (isSummary(summary)) {
     findings.push(...summaryFindings(summary, id));
 
     if (mode === "summary" && "decisions" in adjudication) {
@@ -105,6 +159,10 @@ export function adjudicationFindings(adjudication, options = {}) {
         )
       );
     }
+  } else {
+    findings.push(
+      finding(id, "adjudication-summary", "缺少 adjudication.summary")
+    );
   }
 
   if (mode === "full") {
@@ -114,8 +172,8 @@ export function adjudicationFindings(adjudication, options = {}) {
   return findings;
 }
 
-function summaryFindings(summary, id) {
-  const findings = [];
+function summaryFindings(summary: SummaryFields, id: string) {
+  const findings: LaneFinding[] = [];
 
   for (const field of SUMMARY_FIELDS) {
     const value = summary[field];
@@ -132,7 +190,12 @@ function summaryFindings(summary, id) {
     }
   }
 
-  const { total, accept, reject, defer, suppressed, truncated } = summary;
+  const total = asNumber(summary.total);
+  const accept = asNumber(summary.accept);
+  const reject = asNumber(summary.reject);
+  const defer = asNumber(summary.defer);
+  const suppressed = asNumber(summary.suppressed);
+  const truncated = summary.truncated;
 
   if (total !== accept + reject + defer) {
     findings.push(
@@ -159,10 +222,10 @@ function summaryFindings(summary, id) {
   return findings;
 }
 
-function checkFullDecisions(adjudication, id) {
-  const findings = [];
+function checkFullDecisions<T>(adjudication: T, id: string) {
+  const findings: LaneFinding[] = [];
 
-  if (!Array.isArray(adjudication.decisions)) {
+  if (!isAdjudication(adjudication)) {
     return [
       finding(
         id,
@@ -172,10 +235,22 @@ function checkFullDecisions(adjudication, id) {
     ];
   }
 
-  const ids = [];
+  const decisions = adjudication.decisions;
 
-  for (const [index, entry] of adjudication.decisions.entries()) {
-    if (!entry || typeof entry !== "object") {
+  if (!Array.isArray(decisions)) {
+    return [
+      finding(
+        id,
+        "adjudication-full-missing",
+        "full 模式必须输出 decisions 数组"
+      ),
+    ];
+  }
+
+  const ids: string[] = [];
+
+  for (const [index, entry] of decisions.entries()) {
+    if (!isDecision(entry)) {
       findings.push(
         finding(id, "adjudication-entry", `decisions[${index}] 不是对象`)
       );
@@ -238,7 +313,7 @@ function checkFullDecisions(adjudication, id) {
       );
     }
 
-    if (!VERDICTS.has(entry.verdict)) {
+    if (!VERDICTS.has(String(entry.verdict))) {
       findings.push(
         finding(id, "adjudication-verdict", `decisions[${index}].verdict 非法`)
       );
@@ -246,7 +321,7 @@ function checkFullDecisions(adjudication, id) {
 
     if (
       entry.evidenceHash !== undefined &&
-      !/^sha256:[0-9a-f]{64}$/.test(entry.evidenceHash)
+      !/^sha256:[0-9a-f]{64}$/.test(String(entry.evidenceHash))
     ) {
       findings.push(
         finding(
@@ -273,13 +348,21 @@ function checkFullDecisions(adjudication, id) {
  * 比较 `summary` 与 `full` 两种模式：summary 与 hash 必须一致，full 才能
  * 带 decisions。
  *
- * @param {object} summaryAudit
- * @param {object} fullAudit
- * @param {string} id
- * @returns {object[]} findings
+ * @param summaryAudit summary 模式审计对象
+ * @param fullAudit full 模式审计对象
+ * @param id 审计 id
+ * @returns findings
  */
-export function adjudicationModeFindings(summaryAudit, fullAudit, id) {
-  const findings = [];
+export function adjudicationModeFindings<S, F>(
+  summaryAudit: S,
+  fullAudit: F,
+  id: string
+) {
+  const findings: LaneFinding[] = [];
+
+  if (!isAdjudication(summaryAudit) || !isAdjudication(fullAudit)) {
+    return [finding(id, "adjudication-mode-missing", "缺少 summary 聚合")];
+  }
 
   if (summaryAudit.summary === undefined || fullAudit.summary === undefined) {
     return [finding(id, "adjudication-mode-missing", "缺少 summary 聚合")];
@@ -313,15 +396,21 @@ export function adjudicationModeFindings(summaryAudit, fullAudit, id) {
 /**
  * 由一次审计结果生成确定性的比较指纹。
  *
- * @param {object} adjudication
- * @returns {{ hash: string, summary: object, anchors: string[] }}
+ * @param adjudication 审计对象
+ * @returns 稳定指纹
  */
-export function adjudicationFingerprint(adjudication) {
+export function adjudicationFingerprint<T>(adjudication: T) {
+  if (!isAdjudication(adjudication)) {
+    return { hash: null, summary: null, anchors: [] };
+  }
+
+  const decisions = adjudication.decisions;
+
   return {
-    hash: adjudication?.hash ?? null,
-    summary: adjudication?.summary ?? null,
-    anchors: Array.isArray(adjudication?.decisions)
-      ? adjudication.decisions.map((entry) => entry.anchorId)
+    hash: adjudication.hash ?? null,
+    summary: adjudication.summary ?? null,
+    anchors: Array.isArray(decisions)
+      ? decisions.map((entry) => (isDecision(entry) ? entry.anchorId : null))
       : [],
   };
 }

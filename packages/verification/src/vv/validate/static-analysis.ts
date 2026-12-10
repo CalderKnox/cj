@@ -1,8 +1,12 @@
-import traverseModule from "@babel/traverse";
+import type { ParserPlugin } from "@babel/parser";
+import traverse from "@babel/traverse";
+import type { Node } from "@babel/types";
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 
 import { truncate } from "../harness/stable.js";
-
-const traverse = traverseModule.default ?? traverseModule;
+import type { createAnalyzer } from "../harness/static-analysis.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 
 /**
  * 程序分析驱动的静态验证：输出不得引入新的自由变量，也不得新增顶层绑定。
@@ -12,8 +16,8 @@ export const staticAnalysisLane = {
   id: "validate/static-analysis",
   label: "静态分析验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
+  async run(ctx: StageContext) {
+    const findings: LaneFinding[] = [];
     let checked = 0;
     let newFreeReferences = 0;
     let newTopLevelBindings = 0;
@@ -25,8 +29,14 @@ export const staticAnalysisLane = {
         continue;
       }
 
-      const input = ctx.analyze(testCase.code, testCase.options);
-      const output = ctx.analyze(outcome.output, testCase.options);
+      const input = ctx.analyze(
+        testCase.code,
+        analyzeOptions(testCase.options)
+      );
+      const output = ctx.analyze(
+        outcome.output,
+        analyzeOptions(testCase.options)
+      );
 
       if (!input.parse.ok || !output.parse.ok) {
         continue;
@@ -89,9 +99,32 @@ export const staticAnalysisLane = {
   },
 };
 
-function scopeFacts(ast) {
-  const free = new Set();
-  let topLevel = new Set();
+type AnalyzeOptions = Parameters<ReturnType<typeof createAnalyzer>>[1];
+
+const analyzeOptions: (options?: DeobfuscateOptions) => AnalyzeOptions = (
+  options
+) => {
+  const result: AnalyzeOptions = {};
+
+  if (options?.sourceType !== undefined) {
+    result.sourceType = options.sourceType;
+  }
+
+  if (options?.filename !== undefined) {
+    result.filename = options.filename;
+  }
+
+  if (options?.parserPlugins !== undefined) {
+    // SAFETY: corpora only carry plain parser plugin names; Babel accepts them.
+    result.parserPlugins = [...options.parserPlugins] as ParserPlugin[];
+  }
+
+  return result;
+};
+
+function scopeFacts(ast: Node) {
+  const free = new Set<string>();
+  let topLevel = new Set<string>();
 
   traverse(ast, {
     ReferencedIdentifier(path) {

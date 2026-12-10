@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import { parse } from "@babel/parser";
-import traverseModule from "@babel/traverse";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { engineCounters } from "@cj/engine/sandbox.js";
 import { runFuzzing } from "@cj/restore/runtime-fuzz.js";
@@ -14,12 +15,80 @@ import { createAnalysisFacts } from "@cj/restore/transformer/analysis/facts.js";
 import { rebuildBundle } from "cj";
 import { runCli } from "cj/cli.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+import type {
+  CheckStatus,
+  JsonValue,
+  StageContext,
+} from "../stages/helpers.js";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 const COST_P95_LIMIT = 0.1;
 const COST_RSS_LIMIT = 0.15;
 const COST_PAIRS = 20;
+
+/** 一条行为断言：在结果代码上求值 `expression` 应得到 `value`。 */
+interface OptimizationBehavior {
+  expression: string;
+  value: JsonValue;
+}
+
+/** 冻结优化语料中的一个 case。 */
+interface OptimizationCorpusCase {
+  id: string;
+  group: string;
+  trial: boolean;
+  code: string;
+  contains?: string[];
+  absent?: string[];
+  refusals?: string[];
+  behavior?: OptimizationBehavior[];
+}
+
+/** 单次重建的耗时与常驻内存样本。 */
+interface RunSample {
+  ms: number;
+  rss: number;
+}
+
+/** 冷 / 热配对成本的统计结果。 */
+interface PairwiseMetrics {
+  baselineP95: number;
+  trialP95: number;
+  p95Ratio: number;
+  rssRatio: number;
+}
+
+/** 语料 case 的逐项断言结果。 */
+interface CorpusCaseResult {
+  status: "pass" | "fail";
+  id: string;
+  reason?: string;
+  contains?: boolean;
+  absent?: boolean;
+  refusals?: boolean;
+  behavior?: boolean;
+}
+
+/** 单个 A0x 检查展开的返回值。 */
+interface CheckResult {
+  status?: string;
+  ok?: boolean;
+}
+
+/** lane 产物中的一条 check。 */
+export interface LaneCheck {
+  name: string;
+  status: CheckStatus;
+  detail: unknown;
+}
+
+/** lane 产物中的一条 finding。 */
+export interface LaneFinding {
+  severity: "error" | "info";
+  code: string;
+  message: string;
+  evidence?: unknown;
+}
 
 /**
  * Cut 0–3 的实现证据 lane。
@@ -33,11 +102,11 @@ export const optimizationLane = {
   label: "混合分析与静态优化验收",
   category: "validate",
 
-  async run(ctx) {
+  async run(ctx: StageContext) {
     const cwd = ctx.cwd;
     const corpus = loadCorpus(cwd);
-    const checks = [];
-    const findings = [];
+    const checks: LaneCheck[] = [];
+    const findings: LaneFinding[] = [];
 
     addCheck(checks, "A01", checkA01());
     addCheck(checks, "A02", checkA02());
@@ -106,22 +175,110 @@ export const optimizationLane = {
   },
 };
 
-function addCheck(checks, name, result) {
-  checks.push({
-    name,
-    status: result.status ?? (result.ok ? "pass" : "fail"),
-    detail: result,
-  });
+function addCheck(checks: LaneCheck[], name: string, result: CheckResult) {
+  const status: CheckStatus =
+    result.status === "pass" ||
+    result.status === "fail" ||
+    result.status === "skip"
+      ? result.status
+      : result.ok
+        ? "pass"
+        : "fail";
+
+  checks.push({ name, status, detail: result });
 }
 
-function loadCorpus(cwd) {
-  return JSON.parse(
-    fs.readFileSync(path.join(cwd, "tests/optimization/corpus.json"), "utf8")
+/** 判断一个未知值是否是可以安全遍历的 JSON 值。 */
+function isJsonValue(value: unknown): value is JsonValue {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(value)) {
+    return value.every((entry) => isJsonValue(entry));
+  }
+
+  if (typeof value === "object") {
+    return Object.values(value).every((entry) => isJsonValue(entry));
+  }
+
+  return false;
+}
+
+/** 判断一个 JSON 值是否是字符串数组。 */
+function isStringArray(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
   );
 }
 
-function countGroups(corpus) {
-  const groups = {};
+/** 判断可选字段是否满足字符串数组契约。 */
+function isOptionalStringArray(value: unknown): value is string[] | undefined {
+  return value === undefined || isStringArray(value);
+}
+
+/** 判断一个 JSON 值是否是一条行为断言。 */
+function isBehavior(value: unknown): value is OptimizationBehavior {
+  if (!(
+    isJsonValue(value) &&
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  )) {
+    return false;
+  }
+
+  return typeof value.expression === "string" && Object.hasOwn(value, "value");
+}
+
+/** 判断一个 JSON 值是否是冻结优化语料中的 case。 */
+function isCorpusCase(value: unknown): value is OptimizationCorpusCase {
+  if (!(
+    isJsonValue(value) &&
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  )) {
+    return false;
+  }
+
+  const record = value;
+
+  return (
+    typeof record.id === "string" &&
+    typeof record.group === "string" &&
+    typeof record.trial === "boolean" &&
+    typeof record.code === "string" &&
+    isOptionalStringArray(record.contains) &&
+    isOptionalStringArray(record.absent) &&
+    isOptionalStringArray(record.refusals) &&
+    (record.behavior === undefined ||
+      (Array.isArray(record.behavior) && record.behavior.every(isBehavior)))
+  );
+}
+
+function loadCorpus(cwd: string) {
+  const raw: unknown = JSON.parse(
+    fs.readFileSync(
+      path.join(cwd, "packages/verification/src/optimization/corpus.json"),
+      "utf8"
+    )
+  );
+
+  if (!(Array.isArray(raw) && raw.every(isCorpusCase))) {
+    throw new TypeError("optimization corpus must be an array of cases");
+  }
+
+  return raw;
+}
+
+function countGroups(corpus: OptimizationCorpusCase[]) {
+  const groups: Record<string, number> = {};
 
   for (const entry of corpus) {
     groups[entry.group] = (groups[entry.group] ?? 0) + 1;
@@ -130,41 +287,49 @@ function countGroups(corpus) {
   return groups;
 }
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function runBehavior(code, expression) {
-  return vm.runInNewContext(
+function runBehavior(code: string, expression: string) {
+  const result: unknown = vm.runInNewContext(
     `(() => { ${code}; return (${expression}); })()`,
     {},
     { timeout: 1000 }
   );
+
+  return result;
 }
 
-function parseFixture(code) {
+function parseFixture(code: string) {
   const ast = parse(code, { sourceType: "script" });
-  let programPath = null;
+  const programPaths: NodePath<t.Program>[] = [];
 
   traverse(ast, {
-    Program(path) {
-      programPath = path;
-      path.stop();
+    Program(astPath) {
+      programPaths.push(astPath);
+      astPath.stop();
     },
   });
+
+  const programPath = programPaths[0];
+
+  if (!programPath) {
+    throw new Error("fixture has no Program path");
+  }
 
   programPath.scope.crawl();
 
   return { ast, programPath };
 }
 
-function readsOf(programPath, name) {
-  const reads = [];
+function readsOf(programPath: NodePath<t.Program>, name: string) {
+  const reads: NodePath[] = [];
 
   programPath.traverse({
-    ReferencedIdentifier(path) {
-      if (path.node.name === name) {
-        reads.push(path);
+    ReferencedIdentifier(astPath) {
+      if (astPath.node.name === name) {
+        reads.push(astPath);
       }
     },
   });
@@ -180,14 +345,21 @@ function checkA01() {
   const reads = readsOf(programPath, "x");
   const first = facts.queryConstant(reads[0]);
   const second = facts.queryConstant(reads[1]);
-  const assignments = [];
+  const assignments: t.AssignmentExpression[] = [];
 
   programPath.traverse({
     AssignmentExpression(path) {
-      assignments.push(path);
+      assignments.push(path.node);
     },
   });
-  assignments.at(-1).node.right = t.numericLiteral(9);
+
+  const lastAssignment = assignments.at(-1);
+
+  if (!lastAssignment) {
+    throw new Error("fixture has no assignment expression");
+  }
+
+  lastAssignment.right = t.numericLiteral(9);
   programPath.scope.crawl();
   facts.advance();
 
@@ -200,11 +372,11 @@ function checkA01() {
     first.value === 7 &&
     second.value === 7 &&
     first.target.node !== second.target.node &&
-    stale.reasonCode === "stale-snapshot" &&
+    stale?.reasonCode === "stale-snapshot" &&
     changed.reasonCode === "non-constant-join";
 
   return ok
-    ? { status: "pass", targets: 2, stale: stale.reasonCode }
+    ? { status: "pass", targets: 2, stale: stale?.reasonCode }
     : { status: "fail", first, second, stale, changed };
 }
 
@@ -236,8 +408,8 @@ function checkA02() {
     mismatch === false &&
     ambiguous.reasonCode === "ambiguous-location" &&
     budget.reasonCode === "budget-exhausted" &&
-    contradicted.result === "proven" &&
-    conflict.result === "contradicted";
+    contradicted?.result === "proven" &&
+    conflict?.result === "contradicted";
 
   return ok
     ? {
@@ -247,7 +419,7 @@ function checkA02() {
     : { status: "fail", mismatch, ambiguous, budget, conflict };
 }
 
-async function checkA03(cwd) {
+async function checkA03(cwd: string) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-vv-analyze-"));
 
   try {
@@ -290,7 +462,7 @@ async function checkA03(cwd) {
     }
 
     const ok =
-      cwd &&
+      cwd.length > 0 &&
       exitCode === 0 &&
       unchanged &&
       noExecution &&
@@ -361,10 +533,10 @@ async function checkA05() {
     : null;
   const ok =
     result.differential.counterexamples.length === 1 &&
-    counterexample.firstDifference.field === "value" &&
+    counterexample?.firstDifference?.field === "value" &&
     replay?.differential.counterexamples.length === 1;
 
-  return ok
+  return ok && counterexample
     ? {
         status: "pass",
         input: counterexample.input,
@@ -373,10 +545,10 @@ async function checkA05() {
     : { status: "fail", differential: result.differential, replay };
 }
 
-function checkCorpus(corpus) {
-  const crossBlock = [];
-  const rejects = [];
-  const deadBranches = [];
+function checkCorpus(corpus: OptimizationCorpusCase[]) {
+  const crossBlock: CorpusCaseResult[] = [];
+  const rejects: CorpusCaseResult[] = [];
+  const deadBranches: CorpusCaseResult[] = [];
   let determinism = true;
   const recovery = { defaultCrossBlock: 0, trialCrossBlock: 0 };
 
@@ -386,7 +558,11 @@ function checkCorpus(corpus) {
     const output = normalize(result.code);
 
     if (result.audit.status !== "verified") {
-      const failed = { status: "fail", id: entry.id, reason: "not-verified" };
+      const failed: CorpusCaseResult = {
+        status: "fail",
+        id: entry.id,
+        reason: "not-verified",
+      };
 
       if (entry.group === "cross-block") crossBlock.push(failed);
       if (entry.group === "reject") rejects.push(failed);
@@ -406,7 +582,7 @@ function checkCorpus(corpus) {
     );
 
     if (!(contains && absent && refusals && behavior)) {
-      const failed = {
+      const failed: CorpusCaseResult = {
         status: "fail",
         id: entry.id,
         contains,
@@ -460,7 +636,7 @@ function checkCorpus(corpus) {
   };
 }
 
-function summarizeGroup(entries) {
+function summarizeGroup(entries: CorpusCaseResult[]) {
   const failed = entries.filter((entry) => entry.status === "fail");
 
   return failed.length === 0
@@ -468,8 +644,8 @@ function summarizeGroup(entries) {
     : { status: "fail", cases: entries.length, failed };
 }
 
-function checkRegression(corpus) {
-  const entries = [];
+function checkRegression(corpus: OptimizationCorpusCase[]) {
+  const entries: CorpusCaseResult[] = [];
 
   for (const entry of corpus.filter((item) => item.group === "regression")) {
     const baseline = rebuildBundle(entry.code);
@@ -484,16 +660,16 @@ function checkRegression(corpus) {
   return entries;
 }
 
-function measureCost(cwd, corpus) {
+function measureCost(cwd: string, corpus: OptimizationCorpusCase[]) {
   const entry = corpus.find((item) => item.id === "cross-block/switch-same");
   const code = entry?.code ?? "function f(p){return p+1}";
 
-  const cold = pairwise(
+  const cold: PairwiseMetrics = pairwise(
     () => coldRun(cwd, code, false),
     () => coldRun(cwd, code, true)
   );
   warmInProcess(code);
-  const warm = pairwise(
+  const warm: PairwiseMetrics = pairwise(
     () => warmRun(code, false),
     () => warmRun(code, true)
   );
@@ -510,9 +686,9 @@ function measureCost(cwd, corpus) {
   };
 }
 
-function pairwise(baselineRun, trialRun) {
-  const baseline = [];
-  const trial = [];
+function pairwise(baselineRun: () => RunSample, trialRun: () => RunSample) {
+  const baseline: RunSample[] = [];
+  const trial: RunSample[] = [];
 
   for (let index = 0; index < COST_PAIRS; index++) {
     const first = index % 2 === 0 ? baselineRun : trialRun;
@@ -554,7 +730,19 @@ console.log(JSON.stringify({
 }));
 `;
 
-function coldRun(cwd, code, trial) {
+/** 判断一个 JSON 值是否是冷启动样本。 */
+function isRunSample(value: unknown): value is RunSample {
+  return (
+    isJsonValue(value) &&
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof value.ms === "number" &&
+    typeof value.rss === "number"
+  );
+}
+
+function coldRun(cwd: string, code: string, trial: boolean) {
   const output = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", COLD_SCRIPT],
@@ -571,18 +759,29 @@ function coldRun(cwd, code, trial) {
       },
     }
   );
+  const lastLine = output.trim().split("\n").at(-1);
 
-  return JSON.parse(output.trim().split("\n").at(-1));
+  if (lastLine === undefined) {
+    throw new Error("cold run produced no output");
+  }
+
+  const parsed: unknown = JSON.parse(lastLine);
+
+  if (!isRunSample(parsed)) {
+    throw new TypeError("cold run output must contain numeric ms and rss");
+  }
+
+  return parsed;
 }
 
-function warmInProcess(code) {
+function warmInProcess(code: string) {
   for (let index = 0; index < 3; index++) {
     rebuildBundle(code);
     rebuildBundle(code, TRIAL);
   }
 }
 
-function warmRun(code, trial) {
+function warmRun(code: string, trial: boolean) {
   const started = performance.now();
   rebuildBundle(code, trial ? TRIAL : {});
   const elapsed = performance.now() - started;
@@ -593,19 +792,20 @@ function warmRun(code, trial) {
   };
 }
 
-function p95(values) {
+function p95(values: number[]) {
   if (values.length === 0) {
     return 0;
   }
 
   const sorted = [...values].sort((left, right) => left - right);
 
-  return sorted[
-    Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)
-  ];
+  return (
+    sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)] ??
+    0
+  );
 }
 
-function ratio(value, baseline) {
+function ratio(value: number, baseline: number) {
   if (!baseline) {
     return 1;
   }

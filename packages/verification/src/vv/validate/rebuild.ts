@@ -6,6 +6,8 @@ import {
 } from "../../rebuild/fixtures.js";
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 import {
   adjudicationFindings,
   adjudicationFingerprint,
@@ -24,17 +26,69 @@ import {
  * 该 lane 把“重建工具本身”的证据放进仓库级 V&V 链，与 formal /
  * simulation / engine 等 lane 并列。
  */
+type RebuildOutcome = ReturnType<typeof rebuildBundle>;
+type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
+type RebuildAudit = RebuildOutcome["audit"];
+
+const isObject: <T>(value: T) => value is T & object = (value) =>
+  value !== null && typeof value === "object";
+
+function adjudicationOf(audit: RebuildAudit) {
+  return Reflect.get(audit, "adjudication");
+}
+
+function adjudicationHashOf(audit: RebuildAudit) {
+  return adjudicationFingerprint(adjudicationOf(audit)).hash;
+}
+
+function summaryRejectOf(audit: RebuildAudit) {
+  const adjudication = adjudicationOf(audit);
+  const summary = isObject(adjudication)
+    ? Reflect.get(adjudication, "summary")
+    : undefined;
+  const reject = isObject(summary) ? Reflect.get(summary, "reject") : undefined;
+
+  return typeof reject === "number" ? reject : 0;
+}
+
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
+/** rebuild lane 的逐检查结果。 */
+export interface RebuildCheck {
+  id: string;
+  kind: string;
+  status: string;
+  reason?: string;
+  error?: string;
+  expected?: string;
+  actual?: string;
+  outputHash?: string;
+  contract?: unknown;
+  transforms?: unknown;
+  refusals?: number;
+}
+
 export const rebuildLane = {
   id: "validate/rebuild",
   label: "无副作用重建验证",
   category: "validate",
-  async run(ctx) {
-    const findings = [];
-    const checks = [];
+  async run(ctx: StageContext) {
+    const findings: LaneFinding[] = [];
+    const checks: RebuildCheck[] = [];
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
 
     const fixtures = [...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES];
-    const fixtureIds = new Set();
+    const fixtureIds = new Set<string>();
 
     for (const testCase of fixtures) {
       fixtureIds.add(`fixture:${testCase.id}`);
@@ -67,8 +121,18 @@ export const rebuildLane = {
       });
     }
 
-    async function validateCase({ id, code, options, differential }) {
-      let result;
+    async function validateCase({
+      id,
+      code,
+      options,
+      differential,
+    }: {
+      id: string;
+      code: string;
+      options: RebuildOptions;
+      differential: boolean;
+    }) {
+      let result: RebuildOutcome;
 
       try {
         result = rebuildBundle(code, options);
@@ -77,13 +141,13 @@ export const rebuildLane = {
           id,
           kind: "rebuild",
           status: "fail",
-          error: truncate(error?.message ?? String(error), 1000),
+          error: truncate(messageOf(error), 1000),
         });
         findings.push({
           severity: "error",
           code: "rebuild-error",
           file: id,
-          message: truncate(error?.message ?? String(error), 1000),
+          message: truncate(messageOf(error), 1000),
         });
 
         return;
@@ -241,18 +305,28 @@ export const rebuildLane = {
       const runs = Array.from({ length: 3 }, () =>
         rebuildBundle(code, { adjudication: "full" })
       );
-      const full = runs[0].audit.adjudication;
+      const firstRun = runs[0];
+
+      if (!firstRun) {
+        throw new Error("adjudication fixture produced no runs");
+      }
+
+      const full = adjudicationOf(firstRun.audit);
       const fullIssues = adjudicationFindings(full, { id, mode: "full" });
       const fingerprints = runs.map((run) =>
-        adjudicationFingerprint(run.audit.adjudication)
+        adjudicationFingerprint(adjudicationOf(run.audit))
       );
+      const base = fingerprints[0];
+      const second = fingerprints[1];
+      const third = fingerprints[2];
       const deterministic =
-        fingerprints[1].hash === fingerprints[0].hash &&
-        fingerprints[2].hash === fingerprints[0].hash &&
-        JSON.stringify(fingerprints[1].anchors) ===
-          JSON.stringify(fingerprints[0].anchors) &&
-        JSON.stringify(fingerprints[1].summary) ===
-          JSON.stringify(fingerprints[0].summary);
+        base !== undefined &&
+        second !== undefined &&
+        third !== undefined &&
+        second.hash === base.hash &&
+        third.hash === base.hash &&
+        JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
+        JSON.stringify(second.summary) === JSON.stringify(base.summary);
 
       checks.push({
         id: `${id}/full`,
@@ -278,12 +352,15 @@ export const rebuildLane = {
       }
 
       const summary = rebuildBundle(code, { adjudication: "summary" });
-      const summaryIssues = adjudicationFindings(summary.audit.adjudication, {
-        id: `${id}/summary`,
-        mode: "summary",
-      });
+      const summaryIssues = adjudicationFindings(
+        adjudicationOf(summary.audit),
+        {
+          id: `${id}/summary`,
+          mode: "summary",
+        }
+      );
       const modeIssues = adjudicationModeFindings(
-        summary.audit.adjudication,
+        adjudicationOf(summary.audit),
         full,
         `${id}/mode`
       );
@@ -320,8 +397,10 @@ export const rebuildLane = {
         sourceType: "script",
       });
       const bindingOk =
-        otherRun.audit.adjudication.hash !== summary.audit.adjudication.hash &&
-        scriptRun.audit.adjudication.hash !== summary.audit.adjudication.hash;
+        adjudicationHashOf(otherRun.audit) !==
+          adjudicationHashOf(summary.audit) &&
+        adjudicationHashOf(scriptRun.audit) !==
+          adjudicationHashOf(summary.audit);
 
       checks.push({
         id: `${id}/binding`,
@@ -343,7 +422,7 @@ export const rebuildLane = {
       const localOk =
         local.audit.status === "verified" &&
         local.audit.rejection === null &&
-        local.audit.adjudication.summary.reject > 0;
+        summaryRejectOf(local.audit) > 0;
 
       checks.push({
         id: `${id}/local-reject`,

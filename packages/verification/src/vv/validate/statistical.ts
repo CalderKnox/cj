@@ -1,4 +1,6 @@
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 import { generatePrograms } from "../test-lanes/generators.js";
 import { compareBehavior, executionSnapshot } from "../test-lanes/helpers.js";
 
@@ -11,13 +13,13 @@ export const statisticalLane = {
   id: "validate/statistical",
   label: "统计验证",
   category: "validate",
-  async run(ctx) {
+  async run(ctx: StageContext) {
     const { samples, minPassRate, repetitions } =
       ctx.config.validate.statistical;
 
     const seed = (ctx.config.test.fuzz.seed ^ 0x9e_37_79_b9) >>> 0;
     const programs = generatePrograms({ count: samples, seed });
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let passed = 0;
     let failed = 0;
 
@@ -127,7 +129,7 @@ export const statisticalLane = {
   },
 };
 
-function wilsonLower(passed, total, z) {
+function wilsonLower(passed: number, total: number, z: number) {
   if (total === 0) {
     return 0;
   }
@@ -140,6 +142,6 @@ function wilsonLower(passed, total, z) {
   return Math.max(0, (centre - margin) / denominator);
 }
 
-function roundRatio(value) {
+function roundRatio(value: number) {
   return Math.round(value * 10_000) / 10_000;
 }

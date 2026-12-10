@@ -1,5 +1,7 @@
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 import { executionSnapshot } from "../test-lanes/helpers.js";
 
 /**
@@ -10,19 +12,25 @@ export const simulationLane = {
   id: "validate/simulation",
   label: "仿真验证",
   category: "validate",
-  async run(ctx) {
+  async run(ctx: StageContext) {
     const minimum = ctx.config.validate.simulation.minExpectedCases;
 
     const cases = ctx.cases.filter(
       (testCase) => testCase.expected?.value !== undefined
     );
 
-    const findings = [];
+    const findings: LaneFinding[] = [];
     let checked = 0;
     let modelMismatched = 0;
     let outputMismatched = 0;
 
     for (const testCase of cases) {
+      const expected = testCase.expected;
+
+      if (expected === undefined) {
+        continue;
+      }
+
       const options = {
         timeoutMs: ctx.config.execute.timeoutMs,
         maxDepth: ctx.config.execute.maxDepth,
@@ -37,7 +45,7 @@ export const simulationLane = {
       // 就应当不同；其余 case 才校验模型与原程序一致。
       if (
         !intendedDivergence &&
-        (original.truncated || original.value !== testCase.expected.value)
+        (original.truncated || original.value !== expected.value)
       ) {
         modelMismatched++;
         findings.push({
@@ -46,7 +54,7 @@ export const simulationLane = {
           file: testCase.id,
           message: "expected 模型与原程序不一致",
           evidence: {
-            expected: testCase.expected.value,
+            expected: expected.value,
             original: executionSnapshot(original),
           },
         });
@@ -69,16 +77,13 @@ export const simulationLane = {
       const transformed = execute(outcome.output, options);
       checked++;
 
-      if (
-        transformed.truncated ||
-        transformed.value !== testCase.expected.value
-      ) {
+      if (transformed.truncated || transformed.value !== expected.value) {
         outputMismatched++;
         findings.push({
           severity: "error",
           code: "simulation-output-mismatch",
           file: testCase.id,
-          message: `输出不符合模型：期望 ${truncate(testCase.expected.value, 200)}`,
+          message: `输出不符合模型：期望 ${truncate(expected.value, 200)}`,
           evidence: { transformed: executionSnapshot(transformed) },
         });
       }

@@ -1,5 +1,69 @@
 import { FEATURE_KEYS, RESIDUE_KEYS } from "../harness/static-analysis.js";
-import { rate, roundNumber, roundRatio } from "./helpers.js";
+import { analyzeSource, rate, roundNumber, roundRatio } from "./helpers.js";
+import type { StageArtifact, StageContext } from "./helpers.js";
+
+/** 单个特征的 before / after 观测值。 */
+interface FeatureSample {
+  before: number | null;
+  after: number | null;
+}
+
+/** 单个 case 的质量指标。 */
+interface QualityMetric {
+  id: string;
+  status: "error" | "transformed" | "unchanged";
+  changed: boolean;
+  verified: boolean | null;
+  durationMs: number;
+  bytes: {
+    input: number;
+    output: number | null;
+    inputCompact: number | null;
+    outputCompact: number | null;
+    delta: number | null;
+    deltaPercent: number | null;
+  };
+  features: { [key: string]: FeatureSample };
+}
+
+/** 特征聚合计数。 */
+interface FeatureAggregate {
+  before: number;
+  after: number;
+  observed: number;
+  reduction: number;
+  reductionRate: number | null;
+}
+
+/** 一条阈值裁决。 */
+interface ThresholdCheck {
+  id: string;
+  actual: number | null;
+  limit: number;
+  comparator: ">=" | "<=";
+  status: "pass" | "fail" | "skip";
+  detail?: string;
+}
+
+/** 质量评分输入。 */
+interface QualityScoreInput {
+  semanticPassRate: number | null;
+  idempotencyRate: number | null;
+  determinismRate: number | null;
+  changedRate: number | null;
+  sizeDeltaPercent: number;
+  p95Ms: number;
+  thresholds: StageContext["config"]["evaluate"]["thresholds"];
+}
+
+/** lane 汇总中参与总计的字段。 */
+const LANE_TOTAL_KEYS = [
+  "total",
+  "passed",
+  "failed",
+  "skipped",
+  "missing",
+] as const;
 
 /**
  * 评估（Evaluation）
@@ -15,7 +79,7 @@ import { rate, roundNumber, roundRatio } from "./helpers.js";
  * 任一阈值不满足则阶段失败。缺少 verify 时相关阈值记为 skip，由验收阶段
  * 强制要求 verify 证据。
  */
-export async function runEvaluate(ctx) {
+export async function runEvaluate(ctx: StageContext) {
   const { thresholds } = ctx.config.evaluate;
   const verify = ctx.artifacts.verify ?? null;
 
@@ -23,20 +87,20 @@ export async function runEvaluate(ctx) {
     (verify?.cases ?? []).map((testCase) => [testCase.id, testCase])
   );
 
-  const metrics = [];
+  const metrics: QualityMetric[] = [];
 
   for (const testCase of ctx.cases) {
     const outcome = await ctx.transforms.get(testCase);
-    const input = ctx.analyze(testCase.code, testCase.options);
+    const input = analyzeSource(ctx, testCase.code, testCase.options);
 
     const output = outcome.ok
-      ? ctx.analyze(outcome.output, testCase.options)
+      ? analyzeSource(ctx, outcome.output, testCase.options)
       : null;
 
     const parsed = Boolean(output?.parse.ok);
 
     const changed =
-      parsed && input.parse.ok
+      parsed && output && input.parse.ok
         ? input.compactHash !== output.compactHash
         : outcome.ok && outcome.output !== testCase.code;
 
@@ -110,7 +174,7 @@ export async function runEvaluate(ctx) {
   const idempotencyRate = rateOfCheck(verify, "idempotent");
   const determinismRate = rateOfCheck(verify, "deterministic");
 
-  const checks = [];
+  const checks: ThresholdCheck[] = [];
   addThreshold(checks, "minCases", metrics.length, thresholds.minCases, ">=");
   addThreshold(
     checks,
@@ -184,14 +248,20 @@ export async function runEvaluate(ctx) {
     validate: ctx.artifacts.verify?.summary?.validations ?? null,
   };
 
-  const laneTotals = { total: 0, passed: 0, failed: 0, skipped: 0, missing: 0 };
+  const laneTotals = {
+    total: 0,
+    passed: 0,
+    failed: 0,
+    skipped: 0,
+    missing: 0,
+  };
 
   for (const entry of Object.values(laneMatrix)) {
     if (!entry) {
       continue;
     }
 
-    for (const key of Object.keys(laneTotals)) {
+    for (const key of LANE_TOTAL_KEYS) {
       laneTotals[key] += entry[key] ?? 0;
     }
   }
@@ -225,7 +295,13 @@ export async function runEvaluate(ctx) {
   };
 }
 
-function addThreshold(checks, id, actual, limit, comparator) {
+function addThreshold(
+  checks: ThresholdCheck[],
+  id: string,
+  actual: number | null,
+  limit: number,
+  comparator: ">=" | "<="
+) {
   if (actual == null) {
     checks.push({
       id,
@@ -249,7 +325,7 @@ function addThreshold(checks, id, actual, limit, comparator) {
   });
 }
 
-function aggregateSize(metrics) {
+function aggregateSize(metrics: readonly QualityMetric[]) {
   let inputCompact = 0;
   let outputCompact = 0;
   let observed = 0;
@@ -280,7 +356,7 @@ function aggregateSize(metrics) {
   };
 }
 
-function aggregateTimings(metrics) {
+function aggregateTimings(metrics: readonly QualityMetric[]) {
   const durations = metrics
     .map((metric) => metric.durationMs)
     .filter((value) => typeof value === "number" && Number.isFinite(value))
@@ -297,12 +373,12 @@ function aggregateTimings(metrics) {
     meanMs: roundNumber(totalMs / durations.length, 3),
     medianMs: roundNumber(percentile(durations, 0.5), 3),
     p95Ms: roundNumber(percentile(durations, 0.95), 3),
-    maxMs: roundNumber(durations.at(-1), 3),
+    maxMs: roundNumber(durations.at(-1) ?? 0, 3),
   };
 }
 
-function aggregateFeatures(metrics) {
-  const features = {};
+function aggregateFeatures(metrics: readonly QualityMetric[]) {
+  const features: Record<string, FeatureAggregate> = {};
 
   for (const key of FEATURE_KEYS) {
     let before = 0;
@@ -333,13 +409,13 @@ function aggregateFeatures(metrics) {
   return features;
 }
 
-function aggregateResidue(features) {
+function aggregateResidue(features: Record<string, FeatureAggregate>) {
   let before = 0;
   let after = 0;
 
   for (const key of RESIDUE_KEYS) {
-    before += features[key].before;
-    after += features[key].after;
+    before += features[key]?.before ?? 0;
+    after += features[key]?.after ?? 0;
   }
 
   return {
@@ -353,7 +429,7 @@ function aggregateResidue(features) {
   };
 }
 
-function rateOfCheck(verify, name) {
+function rateOfCheck(verify: StageArtifact | null, name: string) {
   const bucket = verify?.summary?.checksByName?.[name];
 
   if (!bucket) {
@@ -365,13 +441,13 @@ function rateOfCheck(verify, name) {
   return executed ? rate(bucket.pass, executed) : null;
 }
 
-function percentile(sorted, p) {
+function percentile(sorted: number[], p: number) {
   const index = Math.min(
     sorted.length - 1,
     Math.max(0, Math.ceil(p * sorted.length) - 1)
   );
 
-  return sorted[index];
+  return sorted[index] ?? 0;
 }
 
 function qualityScore({
@@ -382,11 +458,11 @@ function qualityScore({
   sizeDeltaPercent,
   p95Ms,
   thresholds,
-}) {
+}: QualityScoreInput) {
   let weighted = 0;
   let totalWeight = 0;
 
-  const take = (weight, ratio) => {
+  const take = (weight: number, ratio: number | null) => {
     if (ratio == null || !Number.isFinite(ratio)) {
       return;
     }
@@ -412,6 +488,6 @@ function qualityScore({
     : null;
 }
 
-function clamp01(value) {
+function clamp01(value: number) {
   return Math.min(1, Math.max(0, value));
 }

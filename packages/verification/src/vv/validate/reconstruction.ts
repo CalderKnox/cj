@@ -1,11 +1,13 @@
 import { runBenchmark } from "../../reconstruction/benchmark.js";
 import { createProofContext } from "../../reconstruction/certificate.js";
 import { truncate } from "../harness/stable.js";
+import type { LaneFinding } from "../lanes.js";
+import type { StageContext } from "../stages/helpers.js";
 
 /**
  * 重建逆向问题验证（validate/reconstruction）。
  *
- * 把 `tests/reconstruction/` 的成对语料基准接入六阶段 V&V：
+ * 把 `packages/verification/src/reconstruction/` 的成对语料基准接入六阶段 V&V：
  * - 主指标是**证明规范形的精确恢复率**，不是残留代理；
  * - 每个 expression case 必须同时满足：混淆前后 oracle 一致、原/混淆各自
  *   到达同一证明规范形、所有证书可独立重证明；
@@ -15,11 +17,39 @@ import { truncate } from "../harness/stable.js";
  * evidence 绑定 generated corpusHash 与 configHash；改变 seed / 阈值会改变
  * configHash，不能复用旧证据。
  */
+function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}
+
+/** reconstruction lane 的逐检查结果。 */
+export interface ReconstructionCheck {
+  id: string;
+  kind: string;
+  status: "pass" | "fail";
+  caseKind: string;
+  canonicalExact: boolean;
+  indirectOk: boolean;
+  capabilityOk: boolean;
+  capabilityOpen: boolean | null;
+  rawExact: boolean;
+  oracle: boolean;
+  certificates: number;
+  certificatesVerified: number;
+}
+
 export const reconstructionLane = {
   id: "validate/reconstruction",
   label: "重建逆向问题验证",
   category: "validate",
-  async run(ctx) {
+  async run(ctx: StageContext) {
     const settings = ctx.config.reconstruction ?? {};
     const proof = await createProofContext("cj-vv-reconstruction");
 
@@ -27,7 +57,8 @@ export const reconstructionLane = {
       const report = await runBenchmark({
         count: settings.count ?? 10,
         seed: settings.seed ?? 7,
-        tier: settings.tier ?? "proven",
+        // SAFETY: the config schema restricts `tier` to "proven" | "tested".
+        tier: (settings.tier ?? "proven") as "proven" | "tested",
         includeCff: settings.includeCff ?? true,
         includeNativeSource: settings.includeNativeSource ?? true,
         includeAliasTable: settings.includeAliasTable ?? true,
@@ -112,8 +143,8 @@ export const reconstructionLane = {
         context: proof.context,
       });
 
-      const checks = [];
-      const findings = [];
+      const checks: ReconstructionCheck[] = [];
+      const findings: LaneFinding[] = [];
       const capabilityKinds = new Set([
         "webpack",
         "browserify",
@@ -133,11 +164,13 @@ export const reconstructionLane = {
         const indirectRefuse =
           (entry.kind === "indirect-call" || entry.kind === "indirect-jump") &&
           entry.verdict === "refuse";
-        const indirectOk = indirectAccept
-          ? entry.programCanonicalExact && entry.indirectPassEvidence === true
-          : indirectRefuse
-            ? entry.refuseDecisionMatched && entry.passOutputUnchanged
-            : true;
+        const indirectOk = Boolean(
+          indirectAccept
+            ? entry.programCanonicalExact && entry.indirectPassEvidence === true
+            : indirectRefuse
+              ? entry.refuseDecisionMatched && entry.passOutputUnchanged
+              : true
+        );
         // L2：open capability metric 在 benchmark 中不参与总状态门禁；这里
         // 保持同一口径——open case 只报告证据，不算失败。gated metric 必须
         // 满足生产 pipeline accept / (适用时) 生产 reject 证据。
@@ -288,14 +321,14 @@ export const reconstructionLane = {
     } catch (error) {
       return {
         status: "fail",
-        summary: { error: truncate(error?.message ?? String(error), 1000) },
+        summary: { error: truncate(messageOf(error), 1000) },
         checks: [],
         findings: [
           {
             severity: "error",
             code: "reconstruction-lane-error",
-            file: "tests/vv/validate/reconstruction.js",
-            message: truncate(error?.message ?? String(error), 1000),
+            file: "packages/verification/src/vv/validate/reconstruction.ts",
+            message: truncate(messageOf(error), 1000),
           },
         ],
       };
