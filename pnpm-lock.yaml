@@ -221,6 +221,9 @@ importers:
       '@cj/restore':
         specifier: workspace:*
         version: link:packages/restore
+      '@cj/verification':
+        specifier: workspace:*
+        version: link:packages/verification
       '@fast-check/vitest':
         specifier: ^0.6.1
         version: 0.6.1(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1)))
@@ -381,6 +384,49 @@ importers:
       oxlint:
         specifier: ^1.95.0
         version: 1.96.0
+
+  packages/verification:
+    dependencies:
+      '@babel/core':
+        specifier: ^8.1.5
+        version: 8.1.5
+      '@babel/generator':
+        specifier: ^8.1.5
+        version: 8.1.5
+      '@babel/parser':
+        specifier: ^8.1.5
+        version: 8.1.5
+      '@babel/traverse':
+        specifier: ^8.1.5
+        version: 8.1.5
+      '@babel/types':
+        specifier: ^8.1.5
+        version: 8.1.5
+      '@cj/analysis':
+        specifier: workspace:*
+        version: link:../analysis
+      '@cj/core':
+        specifier: workspace:*
+        version: link:../core
+      '@cj/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@cj/restore':
+        specifier: workspace:*
+        version: link:../restore
+      cj:
+        specifier: workspace:*
+        version: link:../cj
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
+      z3-solver:
+        specifier: ^5.5.0
+        version: 5.5.0
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
 
 packages:
 

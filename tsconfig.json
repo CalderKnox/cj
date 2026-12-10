@@ -5,6 +5,7 @@
     { "path": "packages/engine" },
     { "path": "packages/analysis" },
     { "path": "packages/restore" },
-    { "path": "packages/cj" }
+    { "path": "packages/cj" },
+    { "path": "packages/verification" }
   ]
 }

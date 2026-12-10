@@ -298,23 +298,23 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/engine/src/runtime/vm.ts", "tests/**"],
+      files: ["packages/engine/src/runtime/vm.ts", "packages/verification/src/**"],
       rules: { "sonarjs/code-eval": "off" },
     },
     {
       files: [
         "packages/engine/src/runtime/result.ts",
         "packages/restore/src/transformer/expression/string-decoders.ts",
-        "tests/rebuild/property-completion.test.js",
-        "tests/vv/checks/documentation.js",
-        "tests/vv/harness/execute.js",
+        "packages/verification/src/rebuild/property-completion.test.ts",
+        "packages/verification/src/vv/checks/documentation.ts",
+        "packages/verification/src/vv/harness/execute.ts",
       ],
       rules: { "sonarjs/super-linear-regex": "off" },
     },
     {
       files: [
         "packages/analysis/src/symbolic-feasibility.ts",
-        "tests/restore/formal.test.js",
+        "packages/verification/src/restore/formal.test.ts",
       ],
       rules: { "sonarjs/arguments-order": "off" },
     },
@@ -337,7 +337,7 @@ export default defineConfig({
       rules: { "sonarjs/no-invariant-returns": "off" },
     },
     {
-      files: ["tests/vv/harness/environment.js", "tests/vv.test.js"],
+      files: ["packages/verification/src/vv/harness/environment.ts", "packages/verification/src/vv.test.ts"],
       rules: { "sonarjs/no-os-command-from-path": "off" },
     },
     {
@@ -347,7 +347,7 @@ export default defineConfig({
     {
       files: [
         "packages/analysis/src/cfg.ts",
-        "tests/rebuild/property-grammar.test.js",
+        "packages/verification/src/rebuild/property-grammar.test.ts",
       ],
       rules: { "sonarjs/no-unused-function-argument": "off" },
     },

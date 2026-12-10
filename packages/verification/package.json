@@ -1,0 +1,31 @@
+{
+  "name": "@cj/verification",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Verification & validation harness, evidence chain, and test suites for cj",
+  "type": "module",
+  "exports": {
+    "./*": "./dist/*"
+  },
+  "scripts": {
+    "typecheck": "tsc -b --pretty false",
+    "typecheck:check": "tsc -p tsconfig.check.json --pretty false"
+  },
+  "dependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/generator": "^8.1.5",
+    "@babel/parser": "^8.1.5",
+    "@babel/traverse": "^8.1.5",
+    "@babel/types": "^8.1.5",
+    "@cj/analysis": "workspace:*",
+    "@cj/core": "workspace:*",
+    "@cj/engine": "workspace:*",
+    "@cj/restore": "workspace:*",
+    "cj": "workspace:*",
+    "fast-check": "^4.11.0",
+    "z3-solver": "^5.5.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  }
+}

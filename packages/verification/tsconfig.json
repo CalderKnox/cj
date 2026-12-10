@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts", "src/vv/stage-order.json"],
+  "references": [
+    { "path": "../core" },
+    { "path": "../engine" },
+    { "path": "../analysis" },
+    { "path": "../restore" },
+    { "path": "../cj" }
+  ]
+}
