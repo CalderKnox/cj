@@ -2,7 +2,7 @@
 
 本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **97** 次推送（`ed7ed08`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–97** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2 与 CLI 批次，详见 [Unreleased] 与表中各行；第 **98** 次推送为本批原子提交，内容见 [Unreleased]，尚未进入下表）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`）。`package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
 ## [Unreleased]
 
@@ -16,9 +16,32 @@
 >
 > 2026-12-10 的能力增强批次按 Phase 1–3 验收结果拆分为 **34** 个逻辑独立的原子提交，提交顺序为：共享边界值与 AST 谓词 → 裁决日志契约与四个结构 pass 的裁决记录 → reduction / fuzz 裁决 → 引擎观测扩展 → 间接语料与 resolver / pass → 契约内部绑定 → ES6+ / async → bundler factory graph / Browserify / Webpack → class / TS helpers → rebuild / restore / clean 接线 → CLI `--decisions` → 重建 benchmark 与 V&V lanes → 规格 / 验收 / 架构文档 → 本体 → 本日志。每个提交只包含一个可独立审查的关注点；共享接线集中在能力源文件之后的接线提交，避免把多个能力混进同一个提交。
 >
-> **版本策略**：`package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `package.json`。engine 内部导出 `buildSnapshotInstaller` 的旧实参改为可选并被忽略，不属于包级公共 API，不单独改变 SemVer。
+> **版本策略**：发布包 `packages/cj/package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `packages/cj/package.json`。engine 内部导出 `buildSnapshotInstaller` 的旧实参改为可选并被忽略，不属于包级公共 API，不单独改变 SemVer。
 
 ### 新增（Added）
+
+#### TypeScript monorepo 重构（2026-12-10）
+
+- 完成 `@cj/restore` 剩余 53 个 legacy `.js` 的 strict TypeScript 迁移（transformer、model/contract、runtime 编排、output-lint 与 verified reduction），迁移中保持运行时导出面、pass 分派与 Babel / QuickJS 边界行为对等；`tsconfig` 关闭 `allowJs`，包级子路径 `exports` 增加显式 `types` 映射，并补齐 `@babel/traverse` / `@cj/engine` 等 workspace 依赖声明。
+- 将源码按所有权迁为五个 pnpm workspace 包：`@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`cj`；发布包入口与 CLI 改由 `packages/cj/dist` 提供。
+- 固定单向依赖 `cj → restore → {engine, analysis} → core`，消除原 `utils → restore/engine` 反向依赖；跨包源码导入统一为 `@cj/*`。
+- 新增 `tsconfig.base.json`、根 solution `tsconfig.json`、各包 project references 与 `tsc -b` 构建。新 TypeScript 文件按 strict 检查，禁止新增无类型源。
+- strict TypeScript 已覆盖 `@cj/core` 基础边界、`@cj/engine` 的哈希 / 配置 / 环境生成 / sandbox / closed runtime / 等价验证 / 序列化 / 描述器 / 预算 / QuickJS 加载链 / 完整探针集 / 核心浏览器 shim、`@cj/analysis` 的 effect model / 调用解析 / call-op / callgraph / 分析分层 / 结构 CFG / ProgramIR facade / IR core / op table / lowering / verifier / lifting 与投影 / op CFG / IR dataflow / CPG graph / CPG assembler / CPG query / CPG MLIR / verifier / CDG / DUG / lattice / 单调求解器 / type system / fuzz / probe-plan / 运行时 trace 归一化与交叉验证 / concolic / cross-validation / 数据流 / dataflow-support / 共享定义契约 / 报告稳定化 / restore evidence / 抽象状态键与值代数、表达式抽象求值、分支精化、抽象解释编排 / 符号执行共享值、上下文与路径可行性 / 完整污点分析链路（公共 API、配置、状态代数、传播不动点、过程间桥接与 finding 输出）/ dynamic observation / coverage / concolic validation、`@cj/restore` 的 decision / stats / adjudication、声明合并、async/await、ES6+ arrow / var bindings、class、控制流、completion value / directive、pure statement removal、decoder safety / resolver / op facts / indirect-callee evidence facts / 表根解析 / 原生源码读取识别、完整 Browserify analyzer / guards / shim / emit / decisions 共享类型契约、完整 Webpack analyzer / runtime / emit、hybrid folding / expression substitution 与 bundler helper，以及完整 `cj` CLI；`packages/*/src` 已全部迁为 strict TypeScript（341 个 `.ts`、0 个 `.js`，约 117K 行）；发布入口 `packages/cj`、restore transformer / model / runtime 编排均不再包含 JavaScript 源。`tests/` 与 `scripts/` 保留可直接由 Node 执行的 JavaScript 工具层，`allowJs` 已关闭。
+- 按 V&V 硬上限拆分高状态密度模块：`model/contract-types.ts`、`helpers-fingerprint.ts`、`decoder-prelude-types.ts` / `decoder-prelude-helpers.ts`、`hybrid-analysis-types.ts` / `hybrid-analysis-hazards.ts`、`verified-reduction-candidates.ts`；`computeGlobalTaint` 提取两个纯谓词后降到 275 行，`collectCandidates` 拆为发现 / 验证两阶段。全部源文件低于 1,300 行硬上限、函数不超过 280 行，导出面与运行时行为不变。
+- 完整 V&V `2026-12-10T08-48-18-076Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**、评估 lanes **36/36**、确认 **11/11**、验收 **16/16**；p95 **25.835ms**，score **97.19**。报告：`.vv/reports/2026-12-10T08-48-18-076Z/summary.md`。类型迁移同时保持 `pnpm build`、全量 `vitest` 与六阶段 V&V 通过；`allowJs` 关闭后 `check/types` 继续以 `tsc -b` 验证 341 个 TypeScript 模块。
+- 提交前最终工作树复跑 V&V `2026-12-10T10-25-45-482Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**、评估 lanes **36/36**、确认 **11/11**（需求 **31/31**）、验收 **16/16**；p95 **26.306ms**。同批清理迁移后仍指向 `.js` 的文档 / 本体实现路径，并从 `@cj/analysis` 移除未使用的 `@cj/engine` / `z3-solver` 依赖。
+- 本轮继续以运行时差分约束类型迁移：新增命名领域形状和判别联合，禁止用 `any` / `@ts-ignore` / `@ts-nocheck` 绕过检查；对 Babel 动态字段访问收敛为 `t.isNode` / `Reflect.get` 边界，对 NodePath 的类型谓词保留 `SAFETY:` 证据注释。迁移后的 declaration、async、ES6+、class、browserify / webpack、decoder guard、表达式辅助、静态模式扫描、结构 CFG、格运算 / 单调求解器、类型系统、effect model / purity guard、CJIR op table / lowerer / verifier / symbolic executor / evaluator / dataflow-support、CPG 装配 / 查询 / 切片、探针 / fuzz 计划与运行时 trace 交叉验证均通过对应测试，并把本体 `sourceFile` 证据同步到实际 `.ts` 路径。
+- 完整 V&V `2026-12-10T06-32-28-567Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**、验证 **39/39**（差分 **36/36**、validations **11/11**）、评估 lanes **36/36**、确认 **11/11**、需求 traceability **31/31**、验收 **16/16**；p95 **25.771ms**。报告：`.vv/reports/2026-12-10T06-32-28-567Z/summary.md`。`check/dead-code` 同时统计 Babel 运行时引用与 TypeScript 类型位置引用，避免把已使用的类型 / interface 误报为死代码，同时保留对真实未使用 type-only import 的失败关闭。
+- `check/types` 从“仅运行时契约”升级为 `tsc -b` + 公共运行时契约；CI 的 Node 22.18 下限任务新增构建与类型检查。
+- V&V 的源码扫描根从 `src` 扩为 `packages`，支持 `.ts/.mts/.cts` 解析，并保留原有 complexity、dead-code、duplicate、static 与 documentation lane。
+- 本体同步所有源码证据路径、模块/分层事实、SHACL source pattern 与 SPARQL 不变量；新增 `analysisLayer`/`coreLayer` 所有权并移除旧 `sharedModule` 反向依赖。
+- 检测基线只更新 `configHash` 与 `generatedAt`，原因是指纹范围新增 `packages/**`、workspace、scripts 与 tsconfig；语料 hash、用例结果和检测阈值均未改变。
+- analysis LOC 上限从 29,156 调整为 35,144（累计 +5,988），用于 IR core / lifting / 文本投影 / op CFG / dataflow、CPG graph / MLIR / verifier / CDG / DUG、concolic 输入、fuzz campaign、symbolic path branches / feasibility、cross-validation 证据形状、ProgramIR / program-analysis facade、数据流定义 / 状态 / finding、报告序列化 / 摘要、restore evidence 投影、call op、过程间调用图、完整污点分析链路的 TaintInfo / finding / CFG / reference / call-graph 显式类型契约，以及抽象状态键 / 值代数、表达式抽象求值、分支精化、抽象解释状态 / finding、符号共享值 / 上下文边界、模式扫描 finding / stats / CFG 站点索引、trace record / normalization / cross-validation 与 probe / seed / concolic / fuzz-plan 与 CPG index / neighbor / reachability / slice / PDG 查询与结构 CFG 节点 / 边 / 预算与 CPG assembler / stats / diagnostics 与 lattice / monotone solver / type-system result 显式类型契约；dataflow-support 与共享数据流定义在迁移同时去重旧 owner，净减少 62 行；effect-model 的 EffectSet / purity path 类型契约增加 60 行；CJIR op layout / role map / coverage 契约增加 59 行；lowering slot map / span / mutable operands 契约增加 123 行；verifier v1 / v2 diagnostic 与覆盖校验契约增加 102 行；symbolic evaluator / structural path / operator 契约增加 168 行；bounded symbolic executor / path / constraint / concolic 契约增加 300 行，随后提取共享 symbolic path accessor，净增 6 行；dynamic observation / coverage / taint / concolic validation 契约增加 217 行；CFA dominance / loop / SCC / call-reachability 契约增加 122 行；constraint collection / fact domain / contradiction / deduction 契约增加 181 行，并拆出 `constraint-types.ts` 以保持 `constraints.ts` 低于 1,300 行硬上限，净增 40 行；分析算法和测试语料未增加，运行时行为不变。各轮增量均有逐项注释和实测 LOC 证据，不以放宽阈值替代删除或重构。
+
+#### 技术选型决策（2026-12-10）
+
+- `docs/technology-selection.md` 已随实际实现修订：TypeScript strict monorepo 是已落地主方案；Babel 8、CJIR v2、`quickjs-wasi`、z3 与六阶段 V&V 保留。SWC / Oxc 全量替换、Rust 整体重写、MLIR 运行时、`vm` 默认化和浏览器默认 oracle 仍为拒绝条件。
+- `packages/*/src` 的 legacy `.js` 迁移已完成；`tests/` 与 `scripts/` 保留 JavaScript 工具层。禁止用 `any`、`@ts-ignore`、`@ts-nocheck` 或无类型机械改名伪造 TypeScript 完成。
 
 #### 精细化裁决日志与 `--decisions`（2026-12-10）
 
@@ -50,7 +73,7 @@
 - **TS helper recovery**（`.../typescript/helpers.js`）：仅 `__awaiter` / `__generator` / `__assign` / `__rest` / `__spreadArray` / `__read` / `__extends`；顶层 helper 默认保留，只恢复函数 / IIFE 作用域内的零引用 helper。新增 ES6 前的零引用 pre-pass，防止 helper 结构指纹被无关语法恢复污染。
 - **契约内部绑定**（`src/restore/model/contract.js`）：新增 `internalBindings` 计划，允许 bundler 产生带稳定前缀 `__webpack_unpacked_exports_*` / `__browserify_*` 的顶层 `let` / `const`；未声明的增删仍 fail-closed，且不新增或删除顶层 `var` / `function` 全局属性。
 - **语料自动发现与 benchmark**：`tests/reconstruction/cases/` 新增 `index.js` 与每能力 case 模块；`reconstruction.test.js` 校验注册顺序、case 形状与 provenance hash。新增六个能力的 canonical / refuse 指标（阈值均为 1），`async-await` / `class` / `typescript-helpers` 保持 `status: "open"`，只报告、不参与总状态门禁。
-- 新增 `tests/restore/{webpack-unpack,browserify-unpack,es6-syntax,async-await,class-reconstruction,typescript-helpers,contract-internal-bindings}.test.js`、`tests/reconstruction/case-modules.test.js` 与 `tests/cli/cli.test.js`；全量 vitest 为 **157 files / 2969 tests** 全绿。
+- 新增 `tests/restore/{webpack-unpack,browserify-unpack,es6-syntax,async-await,class-reconstruction,typescript-helpers,contract-internal-bindings}.test.js`、`tests/reconstruction/case-modules.test.js` 与 `tests/cli/cli.test.js`；全量 vitest 为 **157 files / 2971 tests** 全绿（新增 2 项 TypeScript 死代码 lane 的接受 / 拒绝测试）。
 
 #### CJIR v2 V2-4 / V2-5：op 事实、投影与版本收敛（2026-12-09）
 
