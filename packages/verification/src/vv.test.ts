@@ -523,6 +523,22 @@ describe("config loading", () => {
 
     fs.writeFileSync(file, JSON.stringify({ unknownKey: true }));
     expect(() => loadConfig({ file, cwd: dir })).toThrow("Unknown config key");
+
+    // The output-lint lane reads this knob; it must survive config validation.
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ check: { outputLint: { residueLimit: 3 } } })
+    );
+    expect(
+      loadConfig({ file, cwd: dir }).config.check.outputLint?.residueLimit
+    ).toBe(3);
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ check: { outputLint: { residueLimit: -1 } } })
+    );
+    expect(() => loadConfig({ file, cwd: dir })).toThrow(
+      "config.check.outputLint.residueLimit"
+    );
   });
 });
 

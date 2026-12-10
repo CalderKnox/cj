@@ -200,6 +200,10 @@ export const DEFAULT_CONFIG = {
       binary: "open-ontologies",
       timeoutMs: 120_000,
     },
+    // null 表示不限制残留诊断数量；check/output-lint 读取该值。
+    outputLint: {
+      residueLimit: null,
+    },
   },
   validate: {
     enabled: true,
@@ -361,6 +365,7 @@ const ALLOWED = {
     "apiBaseline",
     "docs",
     "ontology",
+    "outputLint",
   ]),
   "check.format": new Set(["roots", "timeoutMs"]),
   "check.lint": new Set(["roots", "maxErrors", "maxWarnings", "timeoutMs"]),
@@ -388,6 +393,7 @@ const ALLOWED = {
   ]),
   "check.docs": new Set(["required", "roots", "codeRoots"]),
   "check.ontology": new Set(["binary", "timeoutMs"]),
+  "check.outputLint": new Set(["residueLimit"]),
   validate: new Set(["enabled", "lanes", "simulation", "statistical"]),
   "validate.simulation": new Set(["minExpectedCases"]),
   "validate.statistical": new Set(["samples", "minPassRate", "repetitions"]),
@@ -780,6 +786,21 @@ export function validateConfig(config: VvConfig) {
     config.check.ontology.timeoutMs,
     "check.ontology.timeoutMs"
   );
+  if (config.check.outputLint !== undefined) {
+    assertKnownKeys(
+      config.check.outputLint,
+      ALLOWED["check.outputLint"],
+      "config.check.outputLint"
+    );
+    const { residueLimit } = config.check.outputLint;
+
+    if (residueLimit !== undefined && residueLimit !== null) {
+      assertNonNegativeInteger(
+        residueLimit,
+        "config.check.outputLint.residueLimit"
+      );
+    }
+  }
 
   assertKnownKeys(config.validate, ALLOWED.validate, "config.validate");
   assertBoolean(config.validate.enabled, "validate.enabled");
