@@ -515,7 +515,7 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
     }),
     laneRequirement({
       id: "VV-VALIDATE-1",
-      text: "10 类验证驱动全部执行并通过",
+      text: "全部验证驱动 lane 执行并通过",
       enabled: ctx.config.validate?.enabled !== false,
       summary: ctx.artifacts.verify?.summary?.validations,
       configured: ctx.config.validate?.lanes ?? [],
