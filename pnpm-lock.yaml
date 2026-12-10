@@ -209,6 +209,18 @@ importers:
       '@babel/types':
         specifier: ^8.1.5
         version: 8.1.5
+      '@cj/analysis':
+        specifier: workspace:*
+        version: link:packages/analysis
+      '@cj/core':
+        specifier: workspace:*
+        version: link:packages/core
+      '@cj/engine':
+        specifier: workspace:*
+        version: link:packages/engine
+      '@cj/restore':
+        specifier: workspace:*
+        version: link:packages/restore
       '@fast-check/vitest':
         specifier: ^0.6.1
         version: 0.6.1(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1)))
@@ -224,6 +236,9 @@ importers:
       ajv-formats:
         specifier: ^3.0.1
         version: 3.0.1(ajv@8.20.0)
+      cj:
+        specifier: workspace:*
+        version: link:packages/cj
       eslint-plugin-github:
         specifier: 6.1.2
         version: 6.1.2(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)
