@@ -68,7 +68,7 @@ cj:coreLayer a cj:Layer ;
 cj:verificationLayer a cj:Layer ;
     rdfs:label "Verification layer"@en ;
     rdfs:comment "六阶段 V&V 与证据链；不属于发布库 API。"@zh ;
-    cj:sourceFile "tests/vv/cli.js" ;
+    cj:sourceFile "packages/verification/src/vv/cli.ts" ;
     cj:layerRank 4 .
 
 # ---------------------------------------------------------------------------
@@ -585,10 +585,10 @@ cj:transformerModule a cj:TransformerModule ;
     cj:documentedIn cj:readmeDoc .
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
-    rdfs:label "tests/vv"@en ;
+    rdfs:label "packages/verification/src/vv"@en ;
     rdfs:comment "仓库级 V&V 框架；不是发布库 API。"@zh ;
-    cj:sourceFile "tests/vv/index.js" ;
-    cj:modulePath "tests/vv" ;
+    cj:sourceFile "packages/verification/src/vv/index.ts" ;
+    cj:modulePath "packages/verification/src/vv" ;
     cj:dependsOn cj:libraryModule , cj:cliModule ;
     cj:documentedIn cj:verificationValidationDoc .
 
@@ -1145,22 +1145,22 @@ cj:scalarPropagationPass a cj:TransformPass ;
 cj:knownIntraNodeWriteCounterexample a cj:KnowledgeEntity ;
     rdfs:label "known-counterexamples/intra-node-write"@en ;
     rdfs:comment "已知反例：function f(p){let x=1;return (p?x=9:x=8)+x} 及其短路赋值变体的读取点与写入位于同一 CFG 节点；节点入口状态只看到初始化值 1，修复前会把末尾 x 替换成 1（原函数 18/16，候选 10/9）。事实层以 same-node-write 拒绝，入口级回归同时覆盖 rebuildBundle、restore（有/无 fuzz）与 clean。"@zh ;
-    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
+    cj:sourceFile "packages/verification/src/optimization/known-counterexamples.test.ts" .
 
 cj:knownClosureWriteCounterexample a cj:KnowledgeEntity ;
     rdfs:label "known-counterexamples/closure-write"@en ;
     rdfs:comment "已知反例：getter 或 IIFE 在读取前通过闭包写入 x，抽象解释不建模该写入；修复前会把 x 替换为初始化值 1。被嵌套函数捕获的绑定即使当前证明为常量也不提交，按 scalar-closure-write 拒绝。"@zh ;
-    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
+    cj:sourceFile "packages/verification/src/optimization/known-counterexamples.test.ts" .
 
 cj:knownArgumentsAliasCounterexample a cj:KnowledgeEntity ;
     rdfs:label "known-counterexamples/arguments-alias"@en ;
     rdfs:comment "已知反例：function f(x){x=1;arguments[0]=9;return x} 在 sloppy 模式下 arguments[0] 按索引别名参数 x；修复前会把末尾 x 替换为 1（原函数 9，候选 1）。函数内出现 arguments 时，简单参数列表的参数读取点按 scalar-arguments-alias 拒绝。"@zh ;
-    cj:sourceFile "tests/optimization/known-counterexamples.test.js" .
+    cj:sourceFile "packages/verification/src/optimization/known-counterexamples.test.ts" .
 
 cj:knownNonWritableGlobalCounterexample a cj:KnowledgeEntity ;
     rdfs:label "known-counterexamples/non-writable-global"@en ;
     rdfs:comment "已知反例：var undefined = \"x\"; [undefined].join(\"\") 在 sloppy 脚本中读取的仍是内建 undefined（结果为 \"\"），初始化器不会改写只读全局属性；修复前局部传播 / 混合分析 / 事实层会把读取折成 \"x\"。现在程序作用域的 var undefined / NaN / Infinity 绑定在 resolveConstant 与 queryConstant 中统一拒绝（reason non-writable-global），函数作用域的同名局部绑定仍可折叠。"@zh ;
-    cj:sourceFile "tests/constant-propagation.test.js" .
+    cj:sourceFile "packages/verification/src/constant-propagation.test.ts" .
 
 cj:normalizeLiteralsPass a cj:TransformPass ;
     rdfs:label "normalizeLiterals"@en ;
@@ -1532,8 +1532,8 @@ cj:libraryEntry a cj:EntryPoint ;
 cj:vvEntry a cj:EntryPoint ;
     rdfs:label "cj V&V"@en ;
     rdfs:comment "仓库级 V&V CLI；不属于发布库 API。"@zh ;
-    cj:sourceFile "tests/vv/cli.js" ;
-    cj:invocation "node tests/vv/cli.js all" .
+    cj:sourceFile "packages/verification/src/vv/cli.ts" ;
+    cj:invocation "node packages/verification/dist/vv/cli.js all" .
 
 cj:buildPluginsExport a cj:PublicInterface ;
     rdfs:label "buildPlugins"@en ;
@@ -1733,7 +1733,7 @@ cj:engineVerifyCommand a cj:Command ;
 cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     rdfs:label "cj V&V suite"@en ;
     rdfs:comment "六阶段 fail-closed 验证：detect → test → verify → evaluate → confirm → accept。"@zh ;
-    cj:sourceFile "tests/vv/index.js" ;
+    cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:strictMode true ;
     cj:minTests 2080 ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
@@ -1744,7 +1744,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
 cj:detectStage a cj:VerificationStage ;
     rdfs:label "Detection"@en ;
     rdfs:comment "静态缺陷与基线漂移检测。"@zh ;
-    cj:sourceFile "tests/vv/stages/detect.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/detect.ts" ;
     cj:stageOrder 1 ;
     cj:artifactName "01-detect.json" ;
     cj:producesArtifact cj:detectArtifact ;
@@ -1753,7 +1753,7 @@ cj:detectStage a cj:VerificationStage ;
 cj:testStage a cj:VerificationStage ;
     rdfs:label "Testing"@en ;
     rdfs:comment "执行 Vitest，要求全绿且测试数达标。"@zh ;
-    cj:sourceFile "tests/vv/stages/test.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/test.ts" ;
     cj:stageOrder 2 ;
     cj:artifactName "02-test.json" ;
     cj:producesArtifact cj:testArtifact ;
@@ -1762,7 +1762,7 @@ cj:testStage a cj:VerificationStage ;
 cj:verifyStage a cj:VerificationStage ;
     rdfs:label "Verification"@en ;
     rdfs:comment "语义 / 幂等 / 确定性 / 结构保持验证。"@zh ;
-    cj:sourceFile "tests/vv/stages/verify.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/verify.ts" ;
     cj:stageOrder 3 ;
     cj:artifactName "03-verify.json" ;
     cj:producesArtifact cj:verifyArtifact ;
@@ -1771,7 +1771,7 @@ cj:verifyStage a cj:VerificationStage ;
 cj:evaluateStage a cj:VerificationStage ;
     rdfs:label "Evaluation"@en ;
     rdfs:comment "变换效果、体积、性能与残留特征评估。"@zh ;
-    cj:sourceFile "tests/vv/stages/evaluate.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/evaluate.ts" ;
     cj:stageOrder 4 ;
     cj:artifactName "04-evaluate.json" ;
     cj:producesArtifact cj:evaluateArtifact ;
@@ -1780,7 +1780,7 @@ cj:evaluateStage a cj:VerificationStage ;
 cj:confirmStage a cj:VerificationStage ;
     rdfs:label "Confirmation"@en ;
     rdfs:comment "证据完整性、可复现性与链式哈希确认。"@zh ;
-    cj:sourceFile "tests/vv/stages/confirm.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/confirm.ts" ;
     cj:stageOrder 5 ;
     cj:artifactName "05-confirm.json" ;
     cj:producesArtifact cj:confirmArtifact ;
@@ -1789,7 +1789,7 @@ cj:confirmStage a cj:VerificationStage ;
 cj:acceptStage a cj:VerificationStage ;
     rdfs:label "Acceptance"@en ;
     rdfs:comment "消费前五阶段证据并裁决 ACCEPTED / REJECTED。"@zh ;
-    cj:sourceFile "tests/vv/stages/accept.js" ;
+    cj:sourceFile "packages/verification/src/vv/stages/accept.ts" ;
     cj:stageOrder 6 ;
     cj:artifactName "06-accept.json" ;
     cj:producesArtifact cj:acceptArtifact .
@@ -1827,7 +1827,7 @@ cj:acceptArtifact a cj:AuditArtifact ;
 cj:checkLaneSet a cj:LaneSet ;
     rdfs:label "check lanes"@en ;
     rdfs:comment "检测阶段的 13 项静态检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/index.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/index.ts" ;
     cj:laneCount 13 ;
     cj:hasLane cj:checkFormatLane , cj:checkLintLane , cj:checkOutputLintLane ,
         cj:checkTypesLane , cj:checkSyntaxLane , cj:checkStaticLane ,
@@ -1838,7 +1838,7 @@ cj:checkLaneSet a cj:LaneSet ;
 cj:testLaneSet a cj:LaneSet ;
     rdfs:label "test lanes"@en ;
     rdfs:comment "测试阶段的 12 项测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/index.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/index.ts" ;
     cj:laneCount 12 ;
     cj:hasLane cj:testUnitLane , cj:testModuleLane , cj:testInterfaceLane ,
         cj:testAcceptanceLane , cj:testAnalysisLane , cj:testDifferentialLane ,
@@ -1848,7 +1848,7 @@ cj:testLaneSet a cj:LaneSet ;
 cj:validateLaneSet a cj:LaneSet ;
     rdfs:label "validate lanes"@en ;
     rdfs:comment "验证阶段的 11 项验证驱动。"@zh ;
-    cj:sourceFile "tests/vv/validate/index.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/index.ts" ;
     cj:laneCount 11 ;
     cj:hasLane cj:formalLane , cj:simulationLane , cj:staticAnalysisLane ,
         cj:runtimeMonitorLane , cj:statisticalLane , cj:engineLane , cj:rebuildLane ,
@@ -1857,255 +1857,255 @@ cj:validateLaneSet a cj:LaneSet ;
 cj:checkFormatLane a cj:CheckLane ;
     rdfs:label "check/format"@en ;
     rdfs:comment "oxfmt 格式检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/format.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/format.ts" ;
     cj:laneId "check/format" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkLintLane a cj:CheckLane ;
     rdfs:label "check/lint"@en ;
     rdfs:comment "oxlint 零 error / warning 检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/lint.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/lint.ts" ;
     cj:laneId "check/lint" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkOutputLintLane a cj:CheckLane ;
     rdfs:label "check/output-lint"@en ;
     rdfs:comment "clean 输出的差分 oxlint 正确性门禁。"@zh ;
-    cj:sourceFile "tests/vv/checks/output-lint.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/output-lint.ts" ;
     cj:laneId "check/output-lint" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkTypesLane a cj:CheckLane ;
     rdfs:label "check/types"@en ;
     rdfs:comment "执行 tsc -b，并补充公共 API、配置与序列化边界的运行时类型契约。"@zh ;
-    cj:sourceFile "tests/vv/checks/types.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/types.ts" ;
     cj:laneId "check/types" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkSyntaxLane a cj:CheckLane ;
     rdfs:label "check/syntax"@en ;
     rdfs:comment "源码与 JSON 语法检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/syntax.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/syntax.ts" ;
     cj:laneId "check/syntax" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkStaticLane a cj:CheckLane ;
     rdfs:label "check/static"@en ;
     rdfs:comment "静态分析检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/static.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/static.ts" ;
     cj:laneId "check/static" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkDeadCodeLane a cj:CheckLane ;
     rdfs:label "check/dead-code"@en ;
     rdfs:comment "死代码检查：副作用引用与 TypeScript 类型位置共同决定顶层绑定是否存活，导出类型 / 接口被视为公共面；未使用的 type-only import 仍失败关闭。"@zh ;
-    cj:sourceFile "tests/vv/checks/dead-code.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/dead-code.ts" ;
     cj:laneId "check/dead-code" ;
-    cj:registeredIn "tests/vv/checks/index.js" ;
-    cj:evidence "tests/vv.test.js verifies live type imports / interfaces and a genuinely unused type-only import" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" ;
+    cj:evidence "packages/verification/src/vv.test.ts verifies live type imports / interfaces and a genuinely unused type-only import" .
 
 cj:checkDuplicateLane a cj:CheckLane ;
     rdfs:label "check/duplicate"@en ;
     rdfs:comment "重复代码检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/duplicate.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/duplicate.ts" ;
     cj:laneId "check/duplicate" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkComplexityLane a cj:CheckLane ;
     rdfs:label "check/complexity"@en ;
     rdfs:comment "圈复杂度与认知复杂度检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/complexity.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/complexity.ts" ;
     cj:laneId "check/complexity" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkCodeSmellLane a cj:CheckLane ;
     rdfs:label "check/code-smell"@en ;
     rdfs:comment "函数 / 参数 / 嵌套 / 文件规模阈值检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/code-smell.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/code-smell.ts" ;
     cj:laneId "check/code-smell" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkApiCompatLane a cj:CheckLane ;
     rdfs:label "check/api-compat"@en ;
     rdfs:comment "公共 API 导出、类型与 arity 基线兼容检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/api-compat.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/api-compat.ts" ;
     cj:laneId "check/api-compat" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkDocumentationLane a cj:CheckLane ;
     rdfs:label "check/documentation"@en ;
     rdfs:comment "文档覆盖与链接检查。"@zh ;
-    cj:sourceFile "tests/vv/checks/documentation.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/documentation.ts" ;
     cj:laneId "check/documentation" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkOntologyLane a cj:CheckLane ;
     rdfs:label "check/ontology"@en ;
     rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量，并检查证据路径确实指向仓库内的文件；TransformPassSourceShape 检查已登记 pass 的实现位置。"@zh ;
-    cj:sourceFile "tests/vv/checks/ontology.js" ;
+    cj:sourceFile "packages/verification/src/vv/checks/ontology.ts" ;
     cj:laneId "check/ontology" ;
-    cj:registeredIn "tests/vv/checks/index.js" .
+    cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:testUnitLane a cj:TestLane ;
     rdfs:label "test/unit"@en ;
     rdfs:comment "单元测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/unit" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testModuleLane a cj:TestLane ;
     rdfs:label "test/module"@en ;
     rdfs:comment "模块级测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/module" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testInterfaceLane a cj:TestLane ;
     rdfs:label "test/interface"@en ;
     rdfs:comment "接口测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/interface" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testAcceptanceLane a cj:TestLane ;
     rdfs:label "test/acceptance"@en ;
     rdfs:comment "验收测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/acceptance" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testAnalysisLane a cj:TestLane ;
     rdfs:label "test/analysis"@en ;
     rdfs:comment "程序分析测试分类；要求 42 个文件且至少 410 个测试存在。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/suite-groups.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/analysis" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testDifferentialLane a cj:TestLane ;
     rdfs:label "test/differential"@en ;
     rdfs:comment "差分语义测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/differential.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/differential.ts" ;
     cj:laneId "test/differential" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testMetamorphicLane a cj:TestLane ;
     rdfs:label "test/metamorphic"@en ;
     rdfs:comment "蜕变测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/metamorphic.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/metamorphic.ts" ;
     cj:laneId "test/metamorphic" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testCombinatorialLane a cj:TestLane ;
     rdfs:label "test/combinatorial"@en ;
     rdfs:comment "组合测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/combinatorial.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/combinatorial.ts" ;
     cj:laneId "test/combinatorial" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testFuzzLane a cj:TestLane ;
     rdfs:label "test/fuzz"@en ;
     rdfs:comment "模糊测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/fuzz.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/fuzz.ts" ;
     cj:laneId "test/fuzz" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testPropertyLane a cj:TestLane ;
     rdfs:label "test/property"@en ;
     rdfs:comment "性质测试分类（fast-check）。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/property.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/property.ts" ;
     cj:laneId "test/property" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testBoundaryLane a cj:TestLane ;
     rdfs:label "test/boundary"@en ;
     rdfs:comment "边界测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/boundary.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/boundary.ts" ;
     cj:laneId "test/boundary" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testCompilationLane a cj:TestLane ;
     rdfs:label "test/compilation"@en ;
     rdfs:comment "编译 / 解析测试分类。"@zh ;
-    cj:sourceFile "tests/vv/test-lanes/compilation.js" ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/compilation.ts" ;
     cj:laneId "test/compilation" ;
-    cj:registeredIn "tests/vv/test-lanes/index.js" .
+    cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:formalLane a cj:ValidateLane ;
     rdfs:label "validate/formal"@en ;
     rdfs:comment "z3 形式化证明 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/formal.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/formal.ts" ;
     cj:laneId "validate/formal" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:simulationLane a cj:ValidateLane ;
     rdfs:label "validate/simulation"@en ;
     rdfs:comment "expected 模型仿真 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/simulation.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/simulation.ts" ;
     cj:laneId "validate/simulation" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:staticAnalysisLane a cj:ValidateLane ;
     rdfs:label "validate/static-analysis"@en ;
     rdfs:comment "静态分析验证 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/static-analysis.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/static-analysis.ts" ;
     cj:laneId "validate/static-analysis" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:runtimeMonitorLane a cj:ValidateLane ;
     rdfs:label "validate/runtime-monitor"@en ;
     rdfs:comment "运行时监控验证 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/runtime-monitor.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/runtime-monitor.ts" ;
     cj:laneId "validate/runtime-monitor" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:statisticalLane a cj:ValidateLane ;
     rdfs:label "validate/statistical"@en ;
     rdfs:comment "统计置信验证 lane（Wilson 95%）。"@zh ;
-    cj:sourceFile "tests/vv/validate/statistical.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/statistical.ts" ;
     cj:laneId "validate/statistical" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:engineLane a cj:ValidateLane ;
     rdfs:label "validate/engine"@en ;
     rdfs:comment "对抗探针、确定性与跨运行时差分验证 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/engine.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/engine.ts" ;
     cj:laneId "validate/engine" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:rebuildLane a cj:ValidateLane ;
     rdfs:label "validate/rebuild"@en ;
     rdfs:comment "无副作用重建验证 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/rebuild.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/rebuild.ts" ;
     cj:laneId "validate/rebuild" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:reconstructionLane a cj:ValidateLane ;
     rdfs:label "validate/reconstruction"@en ;
     rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string、array-projection 与 sequence-split（restoreProgram）十三个独立阈值。"@zh ;
-    cj:sourceFile "tests/vv/validate/reconstruction.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/reconstruction.ts" ;
     cj:laneId "validate/reconstruction" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:restoreLane a cj:ValidateLane ;
     rdfs:label "validate/restore"@en ;
     rdfs:comment "封闭运行时等价与重放稳定性验证 lane。"@zh ;
-    cj:sourceFile "tests/vv/validate/restore.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/restore.ts" ;
     cj:laneId "validate/restore" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:cleanLane a cj:ValidateLane ;
     rdfs:label "validate/clean"@en ;
     rdfs:comment "一站式 clean（含沙箱前导）验证 lane：verified 必须等价且 prepare 可审计；reverted 必须原样返回输入。"@zh ;
-    cj:sourceFile "tests/vv/validate/clean.js" ;
+    cj:sourceFile "packages/verification/src/vv/validate/clean.ts" ;
     cj:laneId "validate/clean" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:optimizationLane a cj:ValidateLane ;
     rdfs:label "validate/optimization"@en ;
-    rdfs:comment "Cut 0–3 实现证据 lane：A01–A10 场景（快照 / 事实、只读 --analyze、真实 QuickJS 有界反馈与未插桩差分、跨块常量、拒绝例、死分支、确定性）加上默认兼容与 20 对冷 / 热成本；冻结语料覆盖三元 / 短路 / try / 别名拒绝，并固化同节点写 / getter / IIFE / arguments 别名已知反例；`tests/optimization/intra-node-property.test.js` 以固定种子做确定性属性复评；`tests/optimization/held-out.test.js` 另做手写预期与独立参考执行；成本超出门限时只记录 skip 并保持试验状态。"@zh ;
-    cj:sourceFile "tests/vv/validate/optimization.js" ;
+    rdfs:comment "Cut 0–3 实现证据 lane：A01–A10 场景（快照 / 事实、只读 --analyze、真实 QuickJS 有界反馈与未插桩差分、跨块常量、拒绝例、死分支、确定性）加上默认兼容与 20 对冷 / 热成本；冻结语料覆盖三元 / 短路 / try / 别名拒绝，并固化同节点写 / getter / IIFE / arguments 别名已知反例；`packages/verification/src/optimization/intra-node-property.test.ts` 以固定种子做确定性属性复评；`packages/verification/src/optimization/held-out.test.ts` 另做手写预期与独立参考执行；成本超出门限时只记录 skip 并保持试验状态。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/validate/optimization.ts" ;
     cj:laneId "validate/optimization" ;
-    cj:registeredIn "tests/vv/validate/index.js" .
+    cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 # ---------------------------------------------------------------------------
 # Status values
@@ -2209,7 +2209,7 @@ cj:adjudicationLocalRejectInvariant a cj:Invariant ;
     rdfs:label "adjudication reject is local"@en ;
     rdfs:comment "verdict=reject 只表示该 anchor 的变换被拒绝，不是整个候选 / 程序被拒绝；status:verified 可以携带 pass 级 reject，summary.reject > 0 不是失败信号；全局结果仍只由 audit.status / audit.rejection 决定。"@zh ;
     cj:sourceFile "packages/restore/src/model/decision.ts" ;
-    cj:evidence "toAudit() mirrors the existing refusal ledger; adjudication-rebuild.test.js and the validate/rebuild local-reject fixture keep status consistent with audit.rejection; validate/restore asserts the same verified + rejection===null + summary.reject>0 combination" ;
+    cj:evidence "toAudit() mirrors the existing refusal ledger; adjudication-rebuild.test.ts and the validate/rebuild local-reject fixture keep status consistent with audit.rejection; validate/restore asserts the same verified + rejection===null + summary.reject>0 combination" ;
     cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
 
@@ -2217,7 +2217,7 @@ cj:adjudicationBudgetInvariant a cj:Invariant ;
     rdfs:label "decision budget only truncates serialization"@en ;
     rdfs:comment "裁决聚合始终基于完整内存日志；MAX_DECISIONS 只限制序列化的 decisions 数组，不丢失 summary 计数；suppressed 与 truncated 只描述输出预算。"@zh ;
     cj:sourceFile "packages/restore/src/model/decision.ts" ;
-    cj:evidence "summarizeDecisions() uses in-memory counts; serializedDecisions() sorts then slices at maxDecisions; adjudication-decisions.test.js asserts counts survive truncation" ;
+    cj:evidence "summarizeDecisions() uses in-memory counts; serializedDecisions() sorts then slices at maxDecisions; adjudication-decisions.test.ts asserts counts survive truncation" ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:restoreSpecDoc .
 
@@ -2225,7 +2225,7 @@ cj:adjudicationHashBindingInvariant a cj:Invariant ;
     rdfs:label "adjudication hash binds input and environment"@en ;
     rdfs:comment "decisionHash 绑定调用方提供的 inputHash / outputHash / configHash / environmentHash / resolvedSourceType / stopReason / converged 等 binding；同输入同配置三次运行 hash 一致，summary 与 full 模式 hash 相同，任一绑定字段变化必须改变 hash。"@zh ;
     cj:sourceFile "packages/restore/src/model/decision.ts" ;
-    cj:evidence "decisionHash() includes schemaVersion, summary, sorted serialized decisions and binding; adjudication-decisions.test.js iterates every binding field; validate/restore asserts inputHash + configHash sensitivity and validate/rebuild asserts inputHash + sourceType sensitivity" ;
+    cj:evidence "decisionHash() includes schemaVersion, summary, sorted serialized decisions and binding; adjudication-decisions.test.ts iterates every binding field; validate/restore asserts inputHash + configHash sensitivity and validate/rebuild asserts inputHash + sourceType sensitivity" ;
     cj:verifiedBy cj:testUnitLane , cj:restoreLane , cj:rebuildLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:verificationValidationDoc .
 
@@ -2233,7 +2233,7 @@ cj:directiveProtectionLastInvariant a cj:Invariant ;
     rdfs:label "directive protection stays last"@en ;
     rdfs:comment "buildPlugins() 中 protectDirectives() 必须最后执行，保证 directive prologue 语义。"@zh ;
     cj:sourceFile "packages/restore/src/deobfuscate.ts" ;
-    cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it; tests/hybrid-fold.test.js asserts the dispatcher-through-directive suffix" ;
+    cj:evidence "protectDirectives() is the final plugin in buildPlugins(); rebuild transformOptions() asserts that and inserts structural passes before it; packages/verification/src/hybrid-fold.test.ts asserts the dispatcher-through-directive suffix" ;
     cj:verifiedBy cj:testUnitLane , cj:testDifferentialLane ;
     cj:verifiedByStage cj:verifyStage ;
     cj:documentedIn cj:readmeDoc .
@@ -2302,7 +2302,7 @@ cj:arrayHoleObservationInvariant a cj:Invariant ;
     rdfs:label "array holes are observed"@en ;
     rdfs:comment "guest 序列化用 i in value 区分真实空洞与显式 undefined，并以 hole 节点编码；宿主解码还原真实空洞，describe 输出 [hole]，因此 [ , 1 ] 与 [undefined, 1] 在完成值指纹中可区分；密集数组输出不变。"@zh ;
     cj:sourceFile "packages/engine/src/shim/prelude.ts" ;
-    cj:evidence "arrayNode checks i in value and emits {type:'hole'}; serialize.ts restores real holes; describe.ts renders [hole]; tests/engine/array-holes.test.js covers dense, sparse, new Array, delete and truncation cases" ;
+    cj:evidence "arrayNode checks i in value and emits {type:'hole'}; serialize.ts restores real holes; describe.ts renders [hole]; packages/verification/src/engine/array-holes.test.ts covers dense, sparse, new Array, delete and truncation cases" ;
     cj:verifiedBy cj:engineLane ;
     cj:documentedIn cj:restoreSpecDoc , cj:cleanSpecDoc , cj:observationGapsDoc .
 
@@ -2366,7 +2366,7 @@ cj:idempotentOutputInvariant a cj:Invariant ;
     rdfs:label "idempotent output"@en ;
     rdfs:comment "对输出再次重建不得继续改变代码；确定性 pass 组下固定点收敛即蕴含幂等，性质测试独立断言该等式。"@zh ;
     cj:sourceFile "packages/restore/src/rebuild.ts" ;
-    cj:evidence "idempotent := converged; convergence means previous === current for a deterministic pass set; tests/rebuild/property.test.js asserts rebuild(rebuild(x)) === rebuild(x)" ;
+    cj:evidence "idempotent := converged; convergence means previous === current for a deterministic pass set; packages/verification/src/rebuild/property.test.ts asserts rebuild(rebuild(x)) === rebuild(x)" ;
     cj:verifiedBy cj:rebuildLane ;
     cj:documentedIn cj:bundleRebuildDoc .
 
@@ -2468,31 +2468,31 @@ cj:analysisReadmeDoc a cj:Document ;
     cj:sourceFile "packages/analysis/src/README.md" .
 
 cj:engineTests a cj:TestSuite ;
-    rdfs:label "tests/engine"@en ;
+    rdfs:label "packages/verification/src/engine"@en ;
     rdfs:comment "真实 quickjs-wasi 运行时、对抗矩阵、z3 证明与性质测试。"@zh ;
-    cj:sourceFile "tests/engine/engine.test.js" ;
+    cj:sourceFile "packages/verification/src/engine/engine.test.ts" ;
     cj:coveredBy cj:vvSuite .
 
 cj:rebuildTests a cj:TestSuite ;
-    rdfs:label "tests/rebuild"@en ;
+    rdfs:label "packages/verification/src/rebuild"@en ;
     rdfs:comment "重建对抗矩阵、效果模型、形式化证明与性质测试。"@zh ;
-    cj:sourceFile "tests/rebuild/rebuild.test.js" ;
+    cj:sourceFile "packages/verification/src/rebuild/rebuild.test.ts" ;
     cj:coveredBy cj:vvSuite .
 
 cj:restoreTests a cj:TestSuite ;
-    rdfs:label "tests/restore"@en ;
+    rdfs:label "packages/verification/src/restore"@en ;
     rdfs:comment "封闭运行时等价、指纹、clean 与 CLI 测试。"@zh ;
-    cj:sourceFile "tests/restore/restore.test.js" ;
+    cj:sourceFile "packages/verification/src/restore/restore.test.ts" ;
     cj:coveredBy cj:vvSuite .
 
 cj:adjudicationTests a cj:TestSuite ;
-    rdfs:label "tests/restore/adjudication-*"@en ;
-    rdfs:comment "精细化裁决测试矩阵：decision schema / anchor / dedupe / budget / hash 与逐 binding 字段敏感性（adjudication-decisions.test.js）、rebuild 的 off / summary / full 三态与 binding（adjudication-rebuild.test.js）、restore 的 rebuild / fuzz / reduction 合并（adjudication-restore.test.js）、clean 的 lint 失败与 sandbox revert 重绑定（adjudication-clean.test.js）、四个结构 pass 的 accept / reject（adjudication-{pure-statements,dead-branches,dead-bindings,scalar-propagation}.test.js）以及 verified reduction 的 accept / reject / defer / observable-write 与无日志兼容（adjudication-reduction.test.js）。"@zh ;
-    cj:sourceFile "tests/restore/adjudication-decisions.test.js" ;
+    rdfs:label "packages/verification/src/restore/adjudication-*"@en ;
+    rdfs:comment "精细化裁决测试矩阵：decision schema / anchor / dedupe / budget / hash 与逐 binding 字段敏感性（adjudication-decisions.test.ts）、rebuild 的 off / summary / full 三态与 binding（adjudication-rebuild.test.ts）、restore 的 rebuild / fuzz / reduction 合并（adjudication-restore.test.ts）、clean 的 lint 失败与 sandbox revert 重绑定（adjudication-clean.test.ts）、四个结构 pass 的 accept / reject（adjudication-{pure-statements,dead-branches,dead-bindings,scalar-propagation}.test.ts）以及 verified reduction 的 accept / reject / defer / observable-write 与无日志兼容（adjudication-reduction.test.ts）。"@zh ;
+    cj:sourceFile "packages/verification/src/restore/adjudication-decisions.test.ts" ;
     cj:coveredBy cj:vvSuite .
 
 cj:acceptanceTests a cj:TestSuite ;
-    rdfs:label "tests/acceptance"@en ;
+    rdfs:label "packages/verification/src/acceptance"@en ;
     rdfs:comment "clean 端到端验收场景。"@zh ;
-    cj:sourceFile "tests/acceptance/clean.test.js" ;
+    cj:sourceFile "packages/verification/src/acceptance/clean.test.ts" ;
     cj:coveredBy cj:vvSuite .
