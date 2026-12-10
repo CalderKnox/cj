@@ -1,0 +1,47 @@
+path	bytes_at_head	bytes_now	status	restates%	enforceable%	judgment%	context%	stale%	disposition	enforcement
+AGENTS.md	929	480	pruned	25	50	25	0	0	Shrink after the ablation; enforced sentences deleted	tsc; lint presets; source-layout.test.ts; SHACL TransformPassSourceShape; baseline-rationale CI job; check/ontology; ontology-facts.test.ts
+.claude/CLAUDE.md	52	52	kept	0	0	0	100	0	Keep: pointer to AGENTS.md	-
+.github/copilot-instructions.md	52	52	kept	0	0	0	100	0	Keep: pointer to AGENTS.md	-
+.claude/hooks/cj-tools.sh	4555	4555	kept	10	90	0	0	0	Keep: executable gate	ontology-validate and Stop gate
+.claude/settings.json	981	981	kept	0	100	0	0	0	Keep: executable hook wiring	-
+.claude/rules/	dir-or-absent	dir-or-absent	kept	0	0	0	0	0	Empty: no rule files	-
+.claude/skills/	38	dir-or-absent	none	0	0	0	0	0	No skills mounted (only .gitignore)	pnpm-workspace.yaml disables the ultracite skill
+README.md	75161	76683	pruned	19	10	10	61	0	Fix contradictions; numbers -> owning constants; keep user manual	docs-sync.test.ts
+docs/cli.md	11880	7125	pruned	78	12	0	10	0	Prune option tables and matrix -> OPTION_SPECS	docs-sync.test.ts (examples parsed by the real parser)
+docs/verification-validation.md	33539	26646	pruned	60	15	5	20	0	Prune lane/threshold/finding tables -> config and lane registries	vv.test.ts; INV-4/INV-6
+docs/engine-verification.md	11775	11243	pruned	55	15	5	25	0	Compress evidence columns; keep threat model and non-provable list	engineLane; formal.test.ts
+docs/bundle-rebuild.md	12986	11328	pruned	50	15	5	30	0	Drop defect history and measurements; fix paths and proofs example	rebuild/*.test.ts; validate/rebuild
+docs/clean-spec.md	22749	22011	pruned	25	45	5	25	0	Drop duplicate limits and status tables; remove unusable config key	restore/clean*.test.ts; acceptance/clean.test.ts
+docs/restore-spec.md	26171	23471	pruned	45	35	5	15	0	Field and mode tables -> model/decision.ts	restore/*.test.ts; validate/restore
+docs/analysis-ir.md	33727	21241	pruned	45	30	10	15	0	Replace op/verifier/CFG tables and appendices -> ir-*.ts	analysis/ir-v2.test.ts; ir-dataflow.test.ts
+docs/analysis-ir-design.md	20650	19271	pruned	17	63	5	15	0	Fix stale v1 text; drop model sketch and numbers	analysis/ir-v2.test.ts
+docs/program-analysis.md	20917	19197	pruned	30	45	5	20	0	Budget and layer tables -> taxonomy.ts and index.ts	analysis/*.test.ts; cli.test.ts
+docs/cpg.md	8154	7110	pruned	30	45	8	17	0	Node/edge/budget tables -> cpg-graph.ts	analysis/cpg*.test.ts; cdg.test.ts
+docs/insight-engine.md	22859	21909	pruned	22	40	5	33	0	Fix facade paths and v1 text; drop budget table	analysis/insight*.test.ts
+docs/technology-selection.md	20405	18863	pruned	15	25	15	35	10	Keep as ADR; fix dependency arrow; drop migration counts	source-layout.test.ts; oxlint no-restricted-imports
+docs/reconstruction-inverse-problem.md	22104	12968	pruned	40	12	3	45	0	Metric/threshold/flag tables -> benchmark.ts; fix corpora	reconstruction/*.test.ts; validate/reconstruction
+docs/hybrid-analysis-optimization-spec.md	13138	12813	pruned	5	45	20	25	5	Keep: requirement IDs are wired into confirm/validate	validate/optimization.ts; stages/confirm.ts
+docs/acceptance-adjudication.md	18061	18061	kept	14	8	3	75	0	Snapshot: retained as an acceptance record	restore/adjudication-*.test.ts
+docs/acceptance-phase2.md	16013	16013	kept	20	10	4	66	0	Snapshot: retained as an acceptance record	restore/indirect-*.test.ts
+docs/acceptance-phase3.md	21507	21507	kept	24	12	4	60	0	Snapshot: retained as an acceptance record	reconstruction/cases/*.ts
+docs/acceptance-report-95.md	11412	11412	kept	10	6	12	72	0	Snapshot: retained as a scoring record	-
+docs/reconstruction-closed-scope.md	42800	42800	kept	26	14	18	42	0	Snapshot: retained (self-declared A3 research snapshot)	reconstruction/cases/contract.ts
+docs/observation-gaps.md	47209	47209	kept	8	6	22	40	24	Snapshot: retained; 24% stale paths and line anchors	-
+docs/indirect-jump-call-plan.md	68219	68219	kept	3	1	3	63	30	Snapshot: retained; 90 stale .js path references	restore/indirect-{callee,jump}.test.ts
+docs/capability-enhancement-parallel-plan.md	37562	37562	kept	8	10	8	62	12	Snapshot: completed plan retained as a record	restore/adjudication-*.test.ts
+docs/analysis-ir-development-plan.md	14461	14461	kept	12	52	5	31	0	Snapshot: plan retained; several ATDD seeds still untested	analysis/ir-*.test.ts
+docs/hybrid-analysis-optimization-development-plan.md	9009	9009	kept	15	25	5	40	15	Snapshot: retained; fuzz cost gate not implemented	validate/optimization.ts
+docs/insights-maturity-review-2026-12-08.md	14795	14795	kept	15	10	5	62	8	Snapshot: dated review retained	analysis/loc-budget.test.ts
+CHANGELOG.md	125089	129889	pruned	0	0	0	100	0	Keep: release record, not instructions	-
+packages/analysis/src/README.md	13596	10209	pruned	73	20	7	0	0	Drop kernel and layer tables -> taxonomy.ts	analysis/taxonomy.test.ts
+packages/engine/src/README.md	10677	10279	pruned	60	27	7	6	0	Drop config/installer/probe enumerations; keep non-guarantees	engine/*.test.ts; validate/engine
+packages/restore/src/README.md	3052	2694	pruned	69	31	0	0	0	Drop directory table; fix engine import claim	rebuild/purity.test.ts
+packages/cj/README.md	567	567	kept	40	40	0	20	0	Keep: minimal and accurate	check/api-compat; acceptance/clean.test.ts
+packages/verification/README.md	1492	1045	pruned	45	55	0	0	0	Command block and layout table -> pointers; rules named as enforced	source-layout.test.ts; baseline-rationale job
+ontology/README.md	2381	2157	pruned	33	33	17	17	0	Drop duplicated layout and invariant count	check/ontology
+.github/CONTRIBUTING.md	6527	6131	pruned	20	73	7	0	0	Keep only what no machine proves	reusable-ci.yml; source-layout.test.ts; ontology-facts.test.ts
+.github/GITHUB.md	9784	8407	pruned	40	47	7	6	0	Drop tree and workflow tables; fix stale statements	check-action-pins.mjs; assert-stage.mjs
+.github/PULL_REQUEST_TEMPLATE.md	2301	2074	pruned	7	65	21	7	0	Drop machine-proved checkboxes; add rationale field	baseline-rationale job
+.github/CODE_OF_CONDUCT.md	3926	3926	kept	0	0	0	100	0	Keep: community policy	-
+.github/SECURITY.md	3822	3822	kept	0	0	0	100	0	Keep: disclosure policy	-
+.github/SUPPORT.md	2563	2563	kept	0	0	0	100	0	Keep: support routing	-
