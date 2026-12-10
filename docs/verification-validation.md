@@ -51,9 +51,8 @@ flowchart LR
 
 阶段顺序是契约：`confirm` 只消费 `detect → test → verify → evaluate`， `accept` 只消费前五个阶段，不重新做验证。`--skip` 可以用于调试，但 `accept` 会因为缺少上游证据而拒绝。
 
-每个阶段内部还执行分类 lane：检测 13 项 check、测试 12 项 test、
-验证 11 项 validate；评估阶段汇总覆盖矩阵。lane 的缺失、崩溃或
-失败都会让所属阶段失败。
+每个阶段内部还执行分类 lane：检测的 check、测试的 test、验证的 validate，
+分别登记在 `packages/verification/src/vv/checks/index.ts` 的 `CHECK_LANES`、 `packages/verification/src/vv/test-lanes/index.ts` 的 `TEST_LANES` 与 `packages/verification/src/vv/validate/index.ts` 的 `VALIDATE_LANES`；评估阶段汇总覆盖矩阵。 lane 的缺失、崩溃或失败都会让所属阶段失败。
 
 ## 3. 运行
 
@@ -83,23 +82,11 @@ npm run vv:baseline
 node packages/verification/dist/vv/cli.js all --json
 ```
 
-常用选项：
+全部选项由 `packages/verification/src/vv/cli.ts` 的 `parseVvArgs()` 定义；配置默认读取 `packages/verification/src/vv/config.json`，自定义语料见 §7。其中三个选项的组合语义需要说明：
 
-| 选项 | 说明 |
-| --- | --- |
-| `--corpus <file>` | 自定义语料（JSON / ESM，见 §7） |
-| `--config <file>` | 配置 JSON；默认读取 `packages/verification/src/vv/config.json` |
-| `--out <dir>` | `all` / 独立阶段：证据输出目录；`confirm` / `accept`：证据输入目录 |
-| `--only <ids>` | 只运行指定语料 case（逗号分隔） |
-| `--skip <stages>` | `all` 中跳过阶段（会导致验收失败，仅供调试） |
-| `--timeout <ms>` | 差分执行的 vm 超时 |
-| `--update-baseline` | 运行后重写检测基线 |
-| `--baseline <file>` | 覆盖基线路径 |
-| `--no-baseline` | 关闭基线比较 |
-| `--strict` / `--no-strict` | 覆盖配置中的严格模式 |
-| `--approver <name>` / `--note <text>` | 记录到验收产物 |
-| `--json` | 输出机器可读摘要 |
-| `--force` | 允许写入非空证据目录 |
+- `--out`：对 `all` / 独立阶段是证据输出目录，对 `confirm` / `accept` 是证据输入目录；
+- `--skip`：`all` 中跳过阶段（会导致验收失败，仅供调试）；
+- `--strict` / `--no-strict`：覆盖配置中的严格模式（见 §6）。
 
 退出码：
 
@@ -150,49 +137,13 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 ### 5.1 检测 Detection
 
-只做静态、结构性检查，不重复 `verify` 的运行时差分。
-
-| finding code | 严重级别 | 触发条件 |
-| --- | --- | --- |
-| `transform-error` | error | 去混淆抛错 |
-| `parse-error` | error | 输出无法解析 |
-| `directive-drift` | error | Program / Function directive prologue 结构变化 |
-| `risky-construct-drift` | error | 输出新增 eval / with / Function 构造 |
-| `global-taint-drift` | error | 输出新增全局写入 / 污染目标 |
-| `prototype-taint-drift` | error | 输出新增原型链方法改写 |
-| `direct-eval-drift` | error | 输出新增直接 eval |
-| `output-growth` | warn | 压缩 AST 体积增长超过 `maxGrowthPercent` |
-| `feature-increase` | warn | 残留特征计数反而增加 |
-| `residue` | info | 某类残留特征没有减少 |
-| `baseline-missing` | error | 无基线时漂移检测被静默关闭，因此按失败处理 |
-| `baseline-stale-config` | info / warn（`failOnDrift`） | 基线由不同配置生成 |
-| `baseline-invalid` | error | 基线文件存在但不是合法基线文档 |
-| `baseline-input-drift` / `baseline-new-case` | info | 语料变化（不是缺陷） |
-| `output-drift` | info / warn（`failOnDrift`） | 同一输入产生不同输出 |
+只做静态、结构性检查，不重复 `verify` 的运行时差分。finding code、严重级别与触发条件以 `packages/verification/src/vv/stages/detect.ts` 为准；基线启用时，基线缺失（`baseline-missing`，仅 `--update-baseline` 时降为 info）或基线不是合法文档（`baseline-invalid`）都按 error 处理，漂移检测不会因没有基线而被静默关闭。
 
 体积使用**压缩 AST 重新生成后的字节数**，避免 pretty-print 噪声。 `detect.baseline.failOnDrift: true` 时，配置失配与输出漂移升级为 warn， strict 下直接阻止阶段通过；语料输入变化仍为 info（它是可评审的语料更新，
 不是回归）。
 严格模式下 warn 也会导致阶段失败（`strict && detect.failOnWarnings`）。
 
-检测阶段同时执行 13 项代码质量 lane：
-
-| lane | 实现 | 通过条件 |
-| --- | --- | --- |
-| `check/format` | `oxfmt --check` | src / tests / docs / 配置全部符合格式 |
-| `check/lint` | `oxlint -f json` | error、warning 均不超过阈值（默认 0） |
-| `check/output-lint` | 产物 `oxlint -D correctness` | 相对输入的差分预算内 0 条新引入诊断 |
-| `check/types` | 运行时类型契约 | 公共 API、返回类型、错误契约、配置类型全部成立 |
-| `check/syntax` | Babel parser | 所有 JS / JSON 可解析 |
-| `check/static` | AST 扫描 | 无新增 eval / with / Function / debugger / 原型写入 |
-| `check/dead-code` | Babel scope + TypeScript 类型引用 | 无未使用 import / 顶层声明（可配预算）；类型位置引用、导出 interface / type 计为存活，未使用的 type-only import 仍失败关闭 |
-| `check/duplicate` | AST 结构指纹 | 超过 `minNodes` 的重复函数组不超过 `maxGroups` |
-| `check/complexity` | cyclomatic / cognitive | 不超过配置阈值，violations 不超过预算 |
-| `check/code-smell` | 长度 / 参数 / 嵌套 / 文件规模 | 无硬性违规（软阈值只报告） |
-| `check/api-compat` | 与 `packages/verification/src/vv/baselines/api.json` 对比 | 无删除 / 类型变化 / arity 变化 |
-| `check/documentation` | 文档存在性 / 链接 / JSDoc | 无坏链、必需文档齐全、导出有 JSDoc |
-| `check/ontology` | `open-ontologies` batch | 合并图可加载、validate / lint 通过、SHACL conforms、至少 12 条 ASK 不变量全部为 true；工具缺失或删减不变量即失败 |
-
-任一 lane 缺失、崩溃或失败都会让检测阶段失败。lane 的结果写入 `01-detect.json` 的顶层 `checks`。
+检测阶段同时执行代码质量 lane（`CHECK_LANES`，通过条件见 `packages/verification/src/vv/checks/` 下各 lane 的实现）。任一 lane 缺失、崩溃或失败都会让检测阶段失败。lane 的结果写入 `01-detect.json` 的顶层 `checks`。
 
 `check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制（不强制该版本，低于 v2.1.0 时以实际命令支持为准）。工具缺失是 **fail-closed**：不会跳过。
 
@@ -207,26 +158,11 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 - 退出码 `0`；
 - JSON reporter `success === true`；
 - `numFailedTests === 0`；
-- `numTotalTests - numPendingTests - numTodoTests >= config.test.minTests`（当前 2080，阻止批量删测试）；skipped / todo 同时要求为 0。
+- 实际执行的测试数不少于 `config.test.minTests`（阻止批量删测试）；skipped / todo 同时要求为 0。
 
 失败测试的文件、标题、错误信息会写入产物。
 
-测试阶段同时执行 12 项分类 lane：
-
-| lane | 内容 |
-| --- | --- |
-| `test/unit` | 按文件归类 `packages/verification/src/*.test.ts` 中的表达式 / 声明 / 内联 / 查表 / 沙箱 / 控制流测试 |
-| `test/module` | 随机语义测试与真实 bundle 集成测试 |
-| `test/interface` | CLI 与 V&V 自测的接口契约 |
-| `test/acceptance` | `packages/verification/src/acceptance/` 的 BDD/ATDD 验收场景 |
-| `test/analysis` | `packages/verification/src/analysis/` 至少 42 个文件、410 个测试；必需清单缺失或少于任一下限即失败 |
-| `test/differential` | 36 个可执行 case 的原程序 vs 输出差分执行 |
-| `test/metamorphic` | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变 |
-| `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合 |
-| `test/fuzz` | 36 个 seeded 随机程序，去混淆后差分执行 |
-| `test/property` | fast-check 生成整数 / 字符串 / 表，验证折叠结果 |
-| `test/boundary` | 空输入、注释、BOM、CRLF、Unicode、深嵌套、shebang、top-level return 等 18 个边界 |
-| `test/compilation` | 输出通过 `node:vm` 脚本编译（module 至少可解析） |
+测试阶段同时执行分类 lane（`TEST_LANES`，各自内容见 `packages/verification/src/vv/test-lanes/` 下的实现）。
 
 单元 / 模块 / 接口 lane 复用同一次 vitest JSON 结果，不重复启动套件；套件结果不可用时这些 lane 直接失败，不再以 `skip` 放行。 lane 结果写入 `02-test.json` 的顶层 `lanes`。
 
@@ -243,21 +179,14 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `differential`      | 原程序与输出在隔离 vm 中的执行指纹一致              |
 | `expected-behavior` | 声明式分歧 case 的预期新行为匹配（validation）      |
 
-验证阶段同时执行 11 项验证驱动 lane：
+验证阶段同时执行验证驱动 lane（`VALIDATE_LANES`，样本数与阈值见 `packages/verification/src/vv/validate/` 下各 lane 的实现与 `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`）。其中四条 lane 的契约是语义性的，不属于可从类型读出的内容：
 
-| lane | 驱动 | 内容 |
-| --- | --- | --- |
-| `validate/formal` | 数据证明 | z3 证明 6 条 Int / Bool / BitVec 代数律（UNSAT 取反）+ 8 个运行时 spot check |
-| `validate/simulation` | 模型仿真 | 37 个 `expected` 模型用例；普通 case 同时校验模型与原程序一致 |
-| `validate/static-analysis` | 程序分析 | 输出不得新增自由变量或顶层绑定；检查用例数为 0 时失败 |
-| `validate/runtime-monitor` | 行为监控 | 7 个关键内建对象 / 原型在变换前后 hash 不变；深度冻结的 options 仍可运行 |
-| `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
-| `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 64 条探针；确定性、跨运行时差分、环境源码一致 |
-| `validate/rebuild` | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核 |
-| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open 指标只报告证据，不作为该能力指标的门禁；gated 指标必须通过。所有 case 仍须满足适用的 oracle 与证书检查 |
-| `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive；`audit.adjudication` 的 summary/full 形状、hash 绑定、局部 reject 语义与三次运行确定性必须成立；`evidenceHash` 出现时必须为 `sha256:<hex>` |
-| `validate/clean` | 一站式清洁 | `cleanBundle`（含 sandbox）：`verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空 |
-| `validate/optimization` | 混合分析与优化 | A01–A10：快照事实与原因码、`--analyze` 只读零执行器、真实 QuickJS 有界反馈 / 未插桩差分、跨块常量与拒绝例、死分支、确定性；冻结语料比较默认 / 试验输出，`packages/verification/src/optimization/known-counterexamples.test.ts` 把同节点写 / getter / IIFE 反例固化到静态与 restore/clean 入口，`packages/verification/src/optimization/held-out.test.ts` 的留出语料另做手写预期与独立参考执行；记录 20 对冷 / 热成本（超门限时保持试验状态） |
+- `validate/static-analysis`：输出不得新增自由变量或顶层绑定；一个用例都没有检查（`no-cases-checked`）同样按失败处理。
+- `validate/restore`：`restoreProgram` 的完成值 / 异常 / 日志 / 微任务 / delay-0 定时器 / 执行后状态重放指纹必须一致，截断判 inconclusive；`evidenceHash` 出现时必须为 `sha256:<hex>`。
+- `validate/clean`：`cleanBundle`（含 sandbox）的 `verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空。
+- `validate/reconstruction`：成对 `(original, obfuscated, config)` 语料上证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open 指标只报告证据，不作为该能力指标的门禁；gated 指标必须通过。
+
+`audit.adjudication` 的证据契约见 §5.3.1；A01–A10 的断言见 [混合分析与优化规格](hybrid-analysis-optimization-spec.md)。
 
 lane 结果写入 `03-verify.json` 的顶层 `validations`。
 
@@ -267,7 +196,7 @@ lane 结果写入 `03-verify.json` 的顶层 `validations`。
 还必须断言 `audit.adjudication` 的证据契约；任一断言失败都按 lane 失败处理，不能以 `skip` 放行。
 共享断言实现位于 `packages/verification/src/vv/validate/adjudication.ts`：
 
-- **summary 形状**：`schemaVersion === 1`；`hash` 匹配 `^sha256:[0-9a-f]{64}$`； `summary` 含 `total` / `accept` / `reject` / `defer` / `conflicts` / `suppressed` / `truncated`；计数为非负 integer，`truncated` 为 boolean；`total === accept + reject + defer`； `suppressed > 0` 当且仅当 `truncated === true`。
+- **summary 形状**：`schemaVersion === 1`；`hash` 匹配 `^sha256:[0-9a-f]{64}$`； `summary` 含 `total` / `accept` / `reject` / `defer` / `conflicts` / `suppressed` / `truncated`；计数为非负 integer，`truncated` 为 boolean；`total === accept + reject + defer`；`suppressed > 0` 当且仅当 `truncated === true`。
 - **full 形状**：`adjudication: "full"`（CLI 为 `--decisions`）时 `decisions` 必须是数组，
   按 `anchorId` 字典序排序，且每条含 `anchorId` / `pass` / `kind` / `nodeType` / `start` / `end` / `ordinal` / `verdict` / `check` / `code`；`anchorId` / `pass` / `kind` / `check` 为非空 string，`code` 为 string 或 `null`，`start` / `end` 为 `null` 或非负 integer，`ordinal` 为 integer，`verdict` ∈ `accept` / `reject` / `defer`。 summary 模式不得带 `decisions` 数组；summary 与 full 模式的 `summary` 和 `hash` 必须完全一致。
 - **hash 绑定与确定性**：同一 fixture 三次运行，`hash`、`summary` 与排序后的 `anchorId` 列表完全一致。改变 binding 必须改变 `hash`：
@@ -325,76 +254,37 @@ capabilities: {
 - 与 verify 联动的语义 / 幂等 / 确定性通过率；
 - 0–100 质量评分（仅在对应指标可用时计入权重）。
 
-默认阈值（`packages/verification/src/vv/config.ts`；`packages/verification/src/vv/config.json` 只记录本仓库覆盖）：
-
-| 阈值                      | 默认值 | 含义             |
-| ------------------------- | -----: | ---------------- |
-| `minCases`                |     20 | 语料规模         |
-| `minSemanticPassRate`     |      1 | 差分语义通过率   |
-| `minIdempotencyRate`      |      1 | 幂等通过率       |
-| `minDeterminismRate`      |      1 | 确定性通过率     |
-| `minChangedRate`          |    0.5 | 实质变换覆盖率   |
-| `maxSizeDeltaPercent`     |     15 | 压缩体积最大增长 |
-| `maxP95TransformMs`       |   5000 | transform p95    |
-| `minResidueReductionRate` |    0.5 | 残留特征消除率   |
+阈值以 `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`evaluate.thresholds`）为准；`packages/verification/src/vv/config.json` 只记录本仓库覆盖。
 
 缺少 verify 证据时，语义 / 幂等 / 确定性阈值记为 `skip`；语料里没有残留
 特征时 `minResidueReductionRate` 也记为 `skip`（不再用 100% 冒充有数据）。 strict 模式下任何 `skip` 阈值都会让 evaluate 失败——门禁不可用时不得当作通过。
 
 ### 5.5 确认 Confirmation
 
-检查项：
-
-| check | 内容 |
-| --- | --- |
-| `evidence-complete` | 上游阶段齐全 |
-| `manifest-present` | `run-manifest.json` 存在 |
-| `payload-integrity` | 每份产物 payload hash 可重算 |
-| `chain-integrity` | 链式 hash 与记录一致 |
-| `artifact-binding` | 每份产物绑定当前 configHash / corpusHash |
-| `corpus-binding` | verify 记录的输入 hash 与当前语料一致 |
-| `upstream-status` | 上游阶段全部 `pass` |
-| `reproducible-replay` | 抽样重跑变换，输出 hash 与 verify 一致 |
-| `git-binding` | 证据对应的 git commit 与当前一致（无仓库时降级） |
-| `worktree-binding` | manifest 记录的 `contentHash`（tracked + untracked 文件内容）与确认时重算一致（无 hash 时降级） |
-| `requirements-traceability` | 需求矩阵全部覆盖且通过 |
+检查项由 `packages/verification/src/vv/stages/confirm.ts` 定义。其中 `git-binding` 在无仓库时降级、`worktree-binding` 在 manifest 无 hash 时降级（语义见 §4）。
 
 需求追溯矩阵：
 
-| ID              | 需求                                        |
-| --------------- | ------------------------------------------- |
-| `VV-SEM-1`      | 输出与原程序语义等价（声明式分歧除外）      |
-| `VV-IDEM-1`     | 去混淆幂等                                  |
-| `VV-DET-1`      | 相同输入产生相同输出                        |
-| `VV-SYN-1`      | 输出始终可解析                              |
-| `VV-DIR-1`      | directive prologue 语义不变                 |
-| `VV-SAFE-1`     | 不引入新的全局污染 / eval / with / 危险构造 |
-| `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料    |
-| `VV-CHECK-1`    | 13 类代码质量检查全部执行并通过             |
-| `VV-TEST-1`     | 12 类测试全部执行并通过                     |
-| `VV-VALIDATE-1` | 11 类验证驱动全部执行并通过                 |
-| `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据    |
+| ID              | 需求                                                  |
+| --------------- | ----------------------------------------------------- |
+| `VV-SEM-1`      | 输出与原程序语义等价（声明式分歧除外）                |
+| `VV-IDEM-1`     | 去混淆幂等                                            |
+| `VV-DET-1`      | 相同输入产生相同输出                                  |
+| `VV-SYN-1`      | 输出始终可解析                                        |
+| `VV-DIR-1`      | directive prologue 语义不变                           |
+| `VV-SAFE-1`     | 不引入新的全局污染 / eval / with / 危险构造           |
+| `VV-EVID-1`     | 证据完整、未篡改、可复现、绑定配置与语料              |
+| `VV-CHECK-1`    | 代码质量检查 lane 全部执行并通过                      |
+| `VV-TEST-1`     | 测试 lane 全部执行并通过                              |
+| `VV-VALIDATE-1` | 验证驱动 lane 全部执行并通过                          |
+| `VV-CLEAN-1`    | clean 路径具备输出 lint 与 ATDD 验收证据              |
+| `VV-CLEAN-2`    | 沙箱前导与一站式 clean 不变量由 `validate/clean` 验证 |
+
+矩阵本身以 `packages/verification/src/vv/stages/confirm.ts` 的需求列表为准，其中还包含混合分析与优化规格的 HA / OP / VV-01 / VV-02 / A01–A10 行。
 
 ### 5.6 验收 Acceptance
 
-十六条验收标准（全部来自已有证据，不重新验证）：
-
-1. `evidence.complete`：六个阶段产物齐全；
-2. `evidence.binding`：所有产物与 manifest 绑定当前配置 / 语料；
-3. `evidence.chain`：链式哈希独立重算一致；
-4. `detect.clean`：0 error；strict 下检测阶段 0 warn（`check/static`、`check/dead-code` 的预算内 advisory 警告不计入）；
-5. `test.green`：测试全绿且数量达标；
-6. `verify.semantic`：0 失败、差分样本 > 0、0 mismatch、预期行为 0 失败；
-7. `evaluate.thresholds`：0 阈值失败、0 skip、0 transform error；
-8. `confirm.integrity`：确认检查与需求矩阵全部通过；
-9. `requirements.traceability`：需求全部覆盖且通过；
-10. `check.categories`：13 项 check lane 全部执行并通过；
-11. `test.categories`：12 项 test lane 全部执行并通过；
-12. `validate.categories`：11 项 validate lane 全部执行并通过；
-13. `clean.output-lint`：`check/output-lint` lane 通过（pinned correctness profile）；
-14. `clean.acceptance`：`test/acceptance` lane 通过（BDD/ATDD 场景）；
-15. `clean.equivalence`：`validate/restore` lane 通过（封闭运行时等价）；
-16. `clean.prepare-equivalence`：`validate/clean` lane 通过（沙箱前导与 clean 不变量）。
+验收 criterion 定义在 `packages/verification/src/vv/stages/accept.ts`（全部来自已有证据，不重新验证），覆盖六类：证据完整 / 绑定 / 链（`evidence.*`）、检测与测试门禁（`detect.clean`、`test.green`）、语义（`verify.semantic`）、阈值（`evaluate.thresholds`）、确认与需求（`confirm.integrity`、`requirements.traceability`）以及分类 lane（`check.categories`、`test.categories`、`validate.categories`、`clean.*`）。其中 `detect.clean` 在 strict 下要求检测阶段 0 warn（`check/static`、`check/dead-code` 的预算内 advisory 警告不计入）。
 
 被配置显式关闭的分类记为 `{ enabled: false }` 并通过（仅用于自测 / 裁剪场景）；默认 release 配置全部启用。
 
@@ -427,10 +317,10 @@ capabilities: {
 - 检测阶段的 warning 会导致失败；
 - 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **2080**（实际测试数以本次 `pnpm vv` 报告为准）。删减测试不一定要求调整此总下限；若确需下调，必须说明理由并审查。
+- `test.minTests` 防止“删掉测试让门禁变绿”：默认值在 `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`，本仓库的覆盖在 `packages/verification/src/vv/config.json`（实际测试数以本次 `pnpm vv` 报告为准）。删减测试不一定要求调整此总下限；若确需下调，必须说明理由并审查。
 - 逐文件下限：`packages/verification/src/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；若测试数低于对应基线，必须在同一次改动中明确调整基线并说明理由。
 
-“strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings`（默认 100）预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
+“strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings` 预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
 的语义 warning（漂移、体积、特征增长）和 `check/lint` 的 0 warning 门禁
 会让 strict 运行失败；预算内的 static/smell 警告不会。
 
@@ -446,7 +336,7 @@ capabilities: {
   不可差分执行（需要宿主环境），但仍参与解析、directive、幂等、确定性、
   体积和残留评估。
 
-自定义语料（JSON 或 ESM 默认导出）：
+自定义语料（JSON 或 ESM 默认导出），字段以 `packages/verification/src/vv/corpus/index.ts` 的类型为准：
 
 ```json
 {
@@ -472,19 +362,9 @@ capabilities: {
 }
 ```
 
-字段说明：
-
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `id` | 是 | 唯一 id；参与 corpusHash |
-| `code` | 是 | 源码 |
-| `options` | 否 | 传给 `deobfuscateAsync` 的参数 |
-| `capabilities.differential` | 否 | `false` 表示声明式跳过差分 |
-| `capabilities.differentialReason` | 否 | 跳过原因，写入证据 |
-| `expected.value` | 否 | 预期执行完成值（字符串形式的 `describeValue`） |
-
-`expected` 同时是 `validate/simulation` 的模型预言机：普通 case 会先校验
-模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。当前内置语料有 37 个 expected 用例。
+`id` 参与 corpusHash；`expected.value` 是预期执行完成值（字符串形式的 `describeValue`），
+同时是 `validate/simulation` 的模型预言机：普通 case 会先校验
+模型与原程序一致；`capabilities.differential: false` 的声明式分歧 case 只校验输出（原程序本应不同）。
 
 新增语料的原则：
 
