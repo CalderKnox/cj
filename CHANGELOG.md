@@ -227,6 +227,10 @@
 
 ### 修复（Fixed）
 
+#### Release 发布作业缺少仓库检出（2026-12-10）
+
+- 修复 `Release` 的 `publish` job 在未检出仓库时执行 `gh release create --generate-notes` 而失败（`fatal: not a git repository`）：现在按发布 tag 检出完整历史，再生成 release notes、证明并上传 tarball / SBOM / 校验和。
+
 #### 只读全局绑定不得作为常量（2026-12-09）
 
 - 修复程序作用域 `var undefined / NaN / Infinity = ...` 被当作常量初始化器的错误折叠：这些名字是只读全局属性，sloppy 脚本中的赋值静默失败，strict / module 在运行期抛错，读取点仍然是内建值。此前 `var undefined = "x"; [undefined].join("")` 会被局部传播 / 混合分析折成 `"x"`（原程序结果为 `""`）。
