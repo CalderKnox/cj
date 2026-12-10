@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+> 本批次按逻辑独立的原子提交拆分，顺序为：workspace 包与构建接线 → analysis → restore → reconstruction → engine / optimization / rebuild → root / CLI / acceptance → V&V checks / harness → stages / validate → stage-order JSON → V&V CLI / config → baselines → CI → 文档 → 本体 → 本日志。
+
+### 变更（Changed）
+
+#### `@cj/verification`：测试与 V&V 迁入 TypeScript workspace 包（2026-12-10）
+
+- 新增私有 workspace 包 `packages/verification`（`@cj/verification`）：原 `tests/` 的 244 个模块迁入 `src/` 并全部改为 strict TypeScript；连同新增的 `shared.ts` 与 `cj-cli-modules.d.ts`，共 **246** 个 `.ts` 模块（其中 **157** 个测试文件）。测试由 Vitest 直接转译运行，`tsc -b` 通过根 project references 检查；`scripts/` 与 `agent-text/probes.mjs` 等独立探针继续保留可直接执行的 JavaScript。
+- 根 `package.json` 的 `test` / `test:rebuild` / `test:restore` / `vv*` / `engine:verify` / `reconstruct:bench` 脚本、`vitest.config.ts` 的发现范围、根 `tsconfig.json` 的 project references、lint / format 范围以及 CI 的 trusted V&V harness 路径全部指向新包；`@cj/verification` 只作为根 workspace devDependency 链接，不进入发布产物。
+- V&V 默认配置、suite lane 模式、`test-files.json` 基线、ontology `sourceFile` 证据与文档中的测试路径同步更新；历史 CHANGELOG 条目保持原样。
+- 运行时套件保持 **157 files / 2971 tests** 全绿；V&V 门禁继续以 `tsc -b` 和六阶段证据链作为类型与行为契约。
+- 完整六阶段 V&V `2026-12-10T13-39-57-605Z` **ACCEPTED**：检测 **13/13**、测试 **2971/2971**（lanes **12/12**）、验证 **39/39**（差分 **36/36**、validations **11/11**）、评估 lanes **36/36**（score **97.2**、p95 **25.273ms**）、确认 **11/11**（需求 **31/31**）、验收 **16/16**；`tsc -b --force` 与 `pnpm build` 同时通过。报告：`.vv/reports/2026-12-10T13-39-57-605Z/summary.md`。
+- 检测基线只更新 `generatedAt`（`2026-12-10T13:39:31.542Z`）与 `configHash`（`9ed26bb0…`），原因是扫描根与 V&V 配置路径迁移到 `packages/verification`；`corpusHash`（`4c1357a0…`）与用例输出、阈值均未改变。`test-files.json` 仅把 98 个条目的 `tests/*.test.js` 路径重映射为 `packages/verification/src/*.test.ts`，各文件用例数不变。
+- 类型化过程中仅对 malformed 输入路径补充 fail-closed 检查（例如 V&V 参数缺值、缺失/非对象证据字段），有效输入与既有证据形状保持不变。
+- `check/lint` 的扫描根改为显式源码目录：`oxlint` 实际扫描 **590** 个文件（迁移前 spawn 无法展开 `packages/*/src` 字面量，只报告 2 个文件，lint 覆盖实际失效）；检测基线的 `configHash` 因此再次更新，阈值与用例结果不变。
+
 ## [2.0.0] - 2026-12-10
 
 > 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；以下新增小节汇总该批次的变更，此前引擎去特征批次的条目保持不变。提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
