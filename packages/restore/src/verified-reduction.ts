@@ -1,30 +1,51 @@
+import type { InputOptions, PluginItem } from "@babel/core";
+/* oxlint-disable anti-slop/no-chained-type-assertions -- Babel's InputOptions type models config targets, not already-resolved visitor plugin objects */
 import { parse } from "@babel/parser";
+import type { ParserPlugin } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { ROUND_BUDGETS } from "@cj/core/shared/budgets.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { dynamicScopeReason as globalDynamicScopeReason } from "@cj/core/utils/globals.js";
+import { sha256, stableStringify, verifyEquivalence } from "@cj/engine";
+import type { ClosedClockOptions } from "@cj/engine/closed.js";
+import type {
+  EquivalenceResult,
+  ReplayOptions,
+} from "@cj/engine/equivalence.js";
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
+import type { RuntimeLimits } from "@cj/engine/runtime/limits.js";
 
-import { sha256, stableStringify, verifyEquivalence } from "../engine/index.js";
-import { isDeadBinding, isDirectFunctionBody } from "../insights/references.js";
-import { ROUND_BUDGETS } from "../shared/budgets.js";
-import { transformSync } from "../utils/babel.js";
-import { dynamicScopeReason as globalDynamicScopeReason } from "../utils/globals.js";
 import {
   analyzeIife,
   buildHoistedBlock,
   buildIifeBlock,
   hoistableIifeAssignment,
   hoistableIifeInitializer,
-  iifeOverhead,
   inlineIifeExpression,
-  isPrimitiveLiteral,
 } from "./iife-reduction.js";
+import type { DecisionLog } from "./model/decision.js";
 import { recordDecision } from "./model/decision.js";
 import {
   collectUnobservableEffectStarts,
   rangeContainsUnobservableWrite,
 } from "./reduction-observability.js";
 import { inlineSimpleFunctions } from "./transformer/inline/index.js";
+import {
+  discoverCandidates,
+  evidenceHint,
+  unwrapIfAssignment,
+} from "./verified-reduction-candidates.js";
+import type {
+  ReductionCandidate,
+  ReductionEvidence,
+  ReductionSettings,
+} from "./verified-reduction-candidates.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+export type { ReductionEvidence } from "./verified-reduction-candidates.js";
+
+const traverse = traverseModule;
 
 const DEFAULT_REDUCTION = Object.freeze({
   maxCandidates: 48,
@@ -69,6 +90,60 @@ const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
 /** 裁决日志里标识本 pass 的稳定名字。 */
 const REDUCTION_PASS = "verifiedReduction";
 
+/** 封闭运行时验证使用的资源上限（含沙箱专用的 replay 预算）。 */
+export interface VerificationLimits extends Partial<RuntimeLimits> {
+  maxReplaySourceLength?: number;
+  maxReplayExecutions?: number;
+  maxReplayTotalBytes?: number;
+}
+
+/** 一条删除 / 桩化候选的裁决结果。 */
+interface ReductionOutcome {
+  verdict: "accept" | "reject" | "defer";
+  check: string;
+  code?: string | null;
+  kind?: string;
+  evidenceHash?: string;
+}
+
+/** 一次候选尝试的结果状态。 */
+type AttemptStatus = "accepted" | "rejected" | "no-change" | "error";
+
+interface ReductionAttempt {
+  kind: string;
+  nodeType: string;
+  label?: string;
+  start: number | null;
+  end: number | null;
+  estimate: number;
+  status: AttemptStatus;
+  reason?: string;
+  equivalence?: "equivalent";
+}
+
+interface ReductionStats {
+  staticRefused: number;
+  replayOnlyStub: boolean;
+  unresolvedHiddenEdge: boolean;
+}
+
+/** 验证驱动的归约选项。 */
+export interface ReduceVerifiedOptions {
+  original?: string;
+  sourceType?: "script" | "module" | "unambiguous";
+  parserPlugins?: readonly string[];
+  replays?: number;
+  profile?: string;
+  seed?: number | string;
+  clock?: ClosedClockOptions;
+  limits?: VerificationLimits;
+  reduction?: Partial<ReductionSettings>;
+  decisions?: DecisionLog | null;
+  evidence?: ReductionEvidence | null;
+  filename?: string;
+  compact?: boolean;
+}
+
 /**
  * 为一次候选尝试记录一条 A0 裁决。
  *
@@ -85,7 +160,11 @@ const REDUCTION_PASS = "verifiedReduction";
  *   evidenceHash?: string,
  * }} outcome
  */
-function recordReductionDecision(decisions, candidate, outcome) {
+function recordReductionDecision(
+  decisions: DecisionLog | null,
+  candidate: ReductionCandidate,
+  outcome: ReductionOutcome
+) {
   if (!decisions) {
     return;
   }
@@ -106,7 +185,7 @@ function recordReductionDecision(decisions, candidate, outcome) {
  * `evidenceHash` 是裸 hex，直接透传会与 fuzz / scalar 裁决的格式不一致。
  * 只规范化裁决字段，不改变 `audit.equivalence.evidenceHash` 的既有格式。
  */
-function normalizeEvidenceHash(value) {
+function normalizeEvidenceHash(value: string) {
   if (typeof value !== "string" || value.length === 0) {
     return value;
   }
@@ -125,12 +204,15 @@ function normalizeEvidenceHash(value) {
  * 与同一候选后续的 accept/reject 相同而被 A0 的 accept < defer < reject
  * 优先级收敛掉。
  */
-function reductionAnchor(candidate, kind = candidate.kind) {
+function reductionAnchor(candidate: ReductionCandidate, kind = candidate.kind) {
   const start =
-    Number.isInteger(candidate.start) && candidate.start >= 0
+    candidate.start != null &&
+    Number.isInteger(candidate.start) &&
+    candidate.start >= 0
       ? candidate.start
       : null;
   const end =
+    candidate.end != null &&
     Number.isInteger(candidate.end) &&
     candidate.end >= 0 &&
     start !== null &&
@@ -189,14 +271,20 @@ function reductionAnchor(candidate, kind = candidate.kind) {
  *   reduction?: Partial<typeof DEFAULT_REDUCTION>,
  * }} [options]
  */
-export async function reduceVerified(code, options = {}) {
+export async function reduceVerified(
+  code: string,
+  options: ReduceVerifiedOptions = {}
+) {
   if (typeof code !== "string") {
     throw new TypeError("reduceVerified() expects source code as a string");
   }
 
   const original = options.original ?? code;
   const decisions = options.decisions ?? null;
-  const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
+  const settings: ReductionSettings = {
+    ...DEFAULT_REDUCTION,
+    ...options.reduction,
+  };
   const dynamicReason =
     dynamicScopeReason(code, options) ??
     (original === code ? null : dynamicScopeReason(original, options));
@@ -209,8 +297,8 @@ export async function reduceVerified(code, options = {}) {
     };
   }
 
-  const attempts = [];
-  const stats = {
+  const attempts: ReductionAttempt[] = [];
+  const stats: ReductionStats = {
     staticRefused: 0,
     replayOnlyStub: false,
     unresolvedHiddenEdge: false,
@@ -220,7 +308,7 @@ export async function reduceVerified(code, options = {}) {
   let accepted = 0;
   let rounds = 0;
   let progressed = true;
-  let stopReason = null;
+  let stopReason: string | null = null;
 
   while (
     progressed &&
@@ -246,7 +334,7 @@ export async function reduceVerified(code, options = {}) {
 
       tried += 1;
 
-      let next;
+      let next: string | null;
 
       try {
         next = applyCandidate(current, candidate, options);
@@ -259,7 +347,7 @@ export async function reduceVerified(code, options = {}) {
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "error",
-          reason: error?.message ?? String(error),
+          reason: errorMessage(error),
         });
         continue;
       }
@@ -281,7 +369,7 @@ export async function reduceVerified(code, options = {}) {
         continue;
       }
 
-      let equivalence;
+      let equivalence: EquivalenceResult | null = null;
 
       try {
         equivalence = await verifyEquivalence(
@@ -298,8 +386,12 @@ export async function reduceVerified(code, options = {}) {
         attempts.push({
           ...summarizeCandidate(candidate),
           status: "error",
-          reason: error?.message ?? String(error),
+          reason: errorMessage(error),
         });
+        continue;
+      }
+
+      if (!equivalence) {
         continue;
       }
 
@@ -389,9 +481,9 @@ export async function reduceVerified(code, options = {}) {
 }
 
 /** 动态作用域会重定向标识符解析：与其它结构 pass 一样，整体 fail closed。 */
-function dynamicScopeReason(code, options) {
+function dynamicScopeReason(code: string, options: ReduceVerifiedOptions) {
   const ast = parse(code, parseOptions(options));
-  let reason = null;
+  let reason: string | null = null;
 
   traverse(ast, {
     Program(path) {
@@ -403,7 +495,12 @@ function dynamicScopeReason(code, options) {
   return reason;
 }
 
-function skippedAudit(code, original, settings, reason) {
+function skippedAudit(
+  code: string,
+  original: string,
+  settings: ReductionSettings,
+  reason: string
+) {
   return {
     schemaVersion: 1,
     engine: "cj-verified-reduction",
@@ -426,17 +523,23 @@ function skippedAudit(code, original, settings, reason) {
 }
 
 /** 收集确定性的删除 / 桩化候选，按预计收益降序、源码位置升序排列。 */
-export function collectCandidates(code, options = {}, stats = null) {
-  const settings = { ...DEFAULT_REDUCTION, ...options.reduction };
+export function collectCandidates(
+  code: string,
+  options: ReduceVerifiedOptions = {},
+  stats: ReductionStats | null = null
+) {
+  const settings: ReductionSettings = {
+    ...DEFAULT_REDUCTION,
+    ...options.reduction,
+  };
   const decisions = options.decisions ?? null;
   const ast = parse(code, parseOptions(options));
   const { starts: unobservableWrites, unresolvedStarts } =
     collectUnobservableEffectStarts(ast);
-  const candidates = new Map();
-  let callCount = 0;
+  const candidates = new Map<string, ReductionCandidate>();
   let staticRefused = 0;
 
-  const add = (candidate) => {
+  for (const candidate of discoverCandidates(ast, settings)) {
     if (
       UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
       rangeContainsUnobservableWrite(unobservableWrites, candidate)
@@ -448,7 +551,7 @@ export function collectCandidates(code, options = {}, stats = null) {
         code: "observable-write",
       });
 
-      return;
+      continue;
     }
 
     if (
@@ -463,228 +566,6 @@ export function collectCandidates(code, options = {}, stats = null) {
     if (!candidates.has(key)) {
       candidates.set(key, candidate);
     }
-  };
-
-  traverse(ast, {
-    Function(path) {
-      if (
-        !path.isFunctionDeclaration() &&
-        !path.isFunctionExpression() &&
-        !path.isArrowFunctionExpression()
-      ) {
-        return;
-      }
-
-      const { body, start, end } = path.node;
-
-      if (!body || start == null || end == null) {
-        return;
-      }
-
-      const bodyLength = body.end - body.start;
-
-      if (bodyLength < settings.minBodyBytes) {
-        return;
-      }
-
-      if (body.type === "BlockStatement" && body.body.length === 0) {
-        return;
-      }
-
-      add({
-        kind: "stub-function-body",
-        nodeType: path.node.type,
-        start,
-        end,
-        estimate: Math.max(0, bodyLength - 2),
-        label: path.node.id?.name ?? "<anonymous>",
-        staticallyDead: isStaticallyDeadFunction(path),
-      });
-    },
-    VariableDeclarator(path) {
-      const { init, id, start, end } = path.node;
-
-      if (!init || start == null || end == null || !t.isIdentifier(id)) {
-        return;
-      }
-
-      const binding = path.scope.getBinding(id.name);
-      const initLength = init.end - init.start;
-
-      if (isDeadBinding(binding)) {
-        add({
-          kind: "remove-declarator",
-          nodeType: path.node.type,
-          start,
-          end,
-          estimate: Math.max(0, end - start),
-          label: id.name,
-        });
-      }
-
-      if (
-        t.isArrayExpression(init) &&
-        init.elements.length >= settings.minLiteralEntries
-      ) {
-        add({
-          kind: "stub-initializer",
-          nodeType: path.node.type,
-          start,
-          end,
-          estimate: Math.max(0, initLength - 2),
-          label: id.name,
-          literalKind: "array",
-        });
-      }
-
-      if (
-        t.isObjectExpression(init) &&
-        init.properties.length >= settings.minLiteralEntries
-      ) {
-        add({
-          kind: "stub-initializer",
-          nodeType: path.node.type,
-          start,
-          end,
-          estimate: Math.max(0, initLength - 2),
-          label: id.name,
-          literalKind: "object",
-        });
-      }
-
-      if (isPrimitiveLiteral(init) && path.parentPath.node.kind !== "const") {
-        add({
-          kind: "strip-initializer",
-          nodeType: path.node.type,
-          start,
-          end,
-          estimate: Math.max(0, initLength + 3),
-          label: id.name,
-        });
-      }
-
-      if (hoistableIifeInitializer(path)) {
-        add({
-          kind: "hoist-iife-initializer",
-          nodeType: path.node.type,
-          start,
-          end,
-          estimate: Math.max(0, initLength),
-          label: id.name,
-        });
-      }
-    },
-    AssignmentExpression(path) {
-      const statementPath = path.parentPath;
-
-      if (!statementPath?.isExpressionStatement()) {
-        return;
-      }
-
-      if (!hoistableIifeAssignment(path.node)) {
-        return;
-      }
-
-      add({
-        kind: "hoist-iife-assignment",
-        nodeType: statementPath.node.type,
-        start: statementPath.node.start,
-        end: statementPath.node.end,
-        estimate: Math.max(0, path.node.right.end - path.node.right.start),
-        label: "iife-assign",
-      });
-    },
-    IfStatement(path) {
-      const statement = unwrapIfAssignment(path.node);
-
-      if (!statement) {
-        return;
-      }
-
-      add({
-        kind: "unwrap-if-assignment",
-        nodeType: path.node.type,
-        start: path.node.start,
-        end: path.node.end,
-        estimate: Math.max(
-          0,
-          path.node.end - path.node.start - (statement.end - statement.start)
-        ),
-        label: "if-assignment",
-      });
-    },
-    ExpressionStatement(path) {
-      const allowVar = !path.parentPath?.isProgram();
-      const analysis = analyzeIife(path.node, {
-        allowVar,
-        allowTopLevelVar: true,
-        allowTrailingReturn: true,
-      });
-
-      if (analysis) {
-        add({
-          kind: analysis.trailingReturn ? "unwrap-iife-return" : "unwrap-iife",
-          nodeType: "ExpressionStatement",
-          start: path.node.start,
-          end: path.node.end,
-          estimate: iifeOverhead(path.node, {
-            allowVar,
-            allowTopLevelVar: true,
-          }),
-          label: "iife",
-        });
-
-        return;
-      }
-
-      if (!path.parentPath?.isProgram()) {
-        return;
-      }
-
-      if (!isRemovableTopLevelStatement(path.node)) {
-        return;
-      }
-
-      add({
-        kind: "remove-statement",
-        nodeType: path.node.type,
-        start: path.node.start,
-        end: path.node.end,
-        estimate: Math.max(0, path.node.end - path.node.start - 1),
-        label: "top-level-statement",
-      });
-    },
-    CallExpression(path) {
-      callCount += 1;
-
-      const argument = inlineIifeExpression(path.node);
-
-      if (argument) {
-        add({
-          kind: "inline-iife-expression",
-          nodeType: "CallExpression",
-          start: path.node.start,
-          end: path.node.end,
-          estimate: Math.max(
-            0,
-            path.node.end - path.node.start - (argument.end - argument.start)
-          ),
-          label: "iife-call",
-        });
-      }
-    },
-  });
-
-  if (callCount > 0) {
-    add({
-      kind: "inline-simple-functions",
-      nodeType: "Program",
-      start: null,
-      end: null,
-      path: "inline-simple-functions",
-      estimate: 500,
-      label: "inline",
-    });
   }
 
   if (stats) {
@@ -697,136 +578,57 @@ export function collectCandidates(code, options = {}, stats = null) {
     (left, right) =>
       evidenceHint(right, evidence) - evidenceHint(left, evidence) ||
       right.estimate - left.estimate ||
-      left.start - right.start
+      (left.start ?? 0) - (right.start ?? 0)
   );
 }
 
-/**
- * 用洞察证据给 reduction 候选排序。证据只影响**尝试顺序**，不改变任何
- * 静态守卫或封闭运行时等价判定。
- *
- * @param {object} candidate
- * @param {object | null} evidence
- * @returns {number}
- */
-function evidenceHint(candidate, evidence) {
-  const label = candidate.label ?? null;
-
-  if (!label || !evidence?.candidates) {
-    return candidate.staticallyDead === true ? 1 : 0;
-  }
-
-  let score = candidate.staticallyDead === true ? 1 : 0;
-
-  if (
-    (evidence.candidates.unreachableFunctions ?? []).some(
-      (entry) => entry.name === label
-    )
-  ) {
-    score += 3;
-  }
-
-  if (
-    (evidence.candidates.deadBindings ?? []).some(
-      (entry) => entry.bindingKey === label || entry.accessPath === label
-    )
-  ) {
-    score += 2;
-  }
-
-  if (
-    (evidence.candidates.nonCallableCalls ?? []).some(
-      (entry) => entry.bindingKey === label || entry.name === label
-    )
-  ) {
-    score += 1;
-  }
-
-  return score;
-}
-
-function isRemovableTopLevelStatement(node) {
-  const expression = node.expression;
-
-  if (!expression) {
-    return false;
-  }
-
-  if (
-    expression.type === "CallExpression" &&
-    (expression.callee.type === "FunctionExpression" ||
-      expression.callee.type === "ArrowFunctionExpression")
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-function unwrapIfAssignment(node) {
-  if (node.alternate || !t.isIdentifier(node.test)) {
-    return null;
-  }
-
-  let statement = node.consequent;
-
-  if (t.isBlockStatement(statement)) {
-    if (statement.body.length !== 1) {
-      return null;
-    }
-
-    statement = statement.body[0];
-  }
-
-  if (
-    !t.isExpressionStatement(statement) ||
-    !t.isAssignmentExpression(statement.expression)
-  ) {
-    return null;
-  }
-
-  return statement;
-}
-
-function applyCandidate(code, candidate, options) {
+function applyCandidate(
+  code: string,
+  candidate: ReductionCandidate,
+  options: ReduceVerifiedOptions
+) {
   if (candidate.kind === "inline-simple-functions") {
-    const result = transformSync(code, {
+    const input: InputOptions = {
       ...baseTransformOptions(options),
-      plugins: [inlineSimpleFunctions()],
-    });
+      // SAFETY: Babel accepts resolved visitor plugins at runtime; InputOptions only models config targets.
+      plugins: [inlineSimpleFunctions()] as unknown as PluginItem[],
+    };
+    const result = transformSync(code, input);
 
     return result?.code ?? null;
   }
 
-  const result = transformSync(code, {
+  const input: InputOptions = {
     ...baseTransformOptions(options),
+    // SAFETY: Babel accepts resolved visitor plugins at runtime; InputOptions only models config targets.
     plugins: [
       {
         visitor: {
-          Function(path) {
+          Function(path: NodePath) {
             tryApply(path, candidate);
           },
-          CallExpression(path) {
+          CallExpression(path: NodePath) {
             tryApply(path, candidate);
           },
-          VariableDeclarator(path) {
+          VariableDeclarator(path: NodePath) {
             tryApply(path, candidate);
           },
-          IfStatement(path) {
+          IfStatement(path: NodePath) {
             tryApply(path, candidate);
           },
-          ExpressionStatement(path) {
+          ExpressionStatement(path: NodePath) {
             tryApply(path, candidate);
           },
         },
       },
-    ],
-  });
+    ] as unknown as PluginItem[],
+  };
+  const result = transformSync(code, input);
 
   return result?.code ?? null;
 }
 
-function tryApply(path, candidate) {
+function tryApply(path: NodePath, candidate: ReductionCandidate) {
   if (
     path.node.start !== candidate.start ||
     path.node.end !== candidate.end ||
@@ -840,14 +642,22 @@ function tryApply(path, candidate) {
   }
 }
 
-function applyTransform(path, candidate) {
+function applyTransform(path: NodePath, candidate: ReductionCandidate) {
   if (candidate.kind === "stub-function-body") {
+    if (!t.isFunction(path.node)) {
+      return false;
+    }
+
     path.node.body = t.blockStatement([]);
 
     return true;
   }
 
   if (candidate.kind === "stub-initializer") {
+    if (!t.isVariableDeclarator(path.node)) {
+      return false;
+    }
+
     path.node.init =
       candidate.literalKind === "array"
         ? t.arrayExpression([])
@@ -857,6 +667,10 @@ function applyTransform(path, candidate) {
   }
 
   if (candidate.kind === "remove-declarator") {
+    if (!path.isVariableDeclarator()) {
+      return false;
+    }
+
     const declaration = path.parentPath;
 
     path.remove();
@@ -909,20 +723,29 @@ function applyTransform(path, candidate) {
   }
 
   if (candidate.kind === "hoist-iife-initializer") {
+    if (!path.isVariableDeclarator()) {
+      return false;
+    }
+
     const hoisted = hoistableIifeInitializer(path);
     const declarationPath = path.parentPath;
+    const id = path.node.id;
 
-    if (!hoisted || !declarationPath?.isVariableDeclaration()) {
+    if (
+      !hoisted ||
+      !t.isIdentifier(id) ||
+      !declarationPath?.isVariableDeclaration()
+    ) {
       return false;
     }
 
     const declaration = t.variableDeclaration(declarationPath.node.kind, [
-      t.variableDeclarator(t.cloneNode(path.node.id, true)),
+      t.variableDeclarator(t.cloneNode(id, true)),
     ]);
 
     declarationPath.replaceWithMultiple([
       declaration,
-      buildHoistedBlock(hoisted.analysis, path.node.id, {
+      buildHoistedBlock(hoisted.analysis, id, {
         assignUndefined: false,
       }),
     ]);
@@ -931,6 +754,10 @@ function applyTransform(path, candidate) {
   }
 
   if (candidate.kind === "hoist-iife-assignment") {
+    if (!t.isExpressionStatement(path.node)) {
+      return false;
+    }
+
     const hoisted = hoistableIifeAssignment(path.node.expression);
 
     if (!hoisted) {
@@ -947,12 +774,20 @@ function applyTransform(path, candidate) {
   }
 
   if (candidate.kind === "strip-initializer") {
+    if (!t.isVariableDeclarator(path.node)) {
+      return false;
+    }
+
     path.node.init = null;
 
     return true;
   }
 
   if (candidate.kind === "unwrap-if-assignment") {
+    if (!t.isIfStatement(path.node)) {
+      return false;
+    }
+
     const statement = unwrapIfAssignment(path.node);
 
     if (!statement) {
@@ -967,23 +802,25 @@ function applyTransform(path, candidate) {
   return false;
 }
 
-function parseOptions(options) {
+function parseOptions(options: ReduceVerifiedOptions) {
   return {
-    sourceType: options.sourceType ?? "unambiguous",
-    plugins: options.parserPlugins ?? [],
+    sourceType: options.sourceType ?? ("unambiguous" as const),
+    // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+    plugins: [...(options.parserPlugins ?? [])] as ParserPlugin[],
     allowReturnOutsideFunction: true,
     attachComment: false,
   };
 }
 
-function baseTransformOptions(options) {
-  return {
+function baseTransformOptions(options: ReduceVerifiedOptions) {
+  const base: InputOptions = {
     filename: options.filename,
     configFile: false,
     babelrc: false,
     sourceType: options.sourceType ?? "unambiguous",
     parserOpts: {
-      plugins: options.parserPlugins ?? [],
+      // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+      plugins: [...(options.parserPlugins ?? [])] as ParserPlugin[],
       allowReturnOutsideFunction: true,
     },
     generatorOpts: {
@@ -992,40 +829,48 @@ function baseTransformOptions(options) {
       retainLines: false,
     },
   };
+
+  return base;
 }
 
-function verificationOptions(original, candidate, options) {
+function verificationOptions(
+  original: string,
+  candidate: string,
+  options: ReduceVerifiedOptions
+) {
   const maxSource = Math.max(original.length, candidate.length) + 8_192;
-
-  return {
+  const limits: VerificationLimits = {
+    ...options.limits,
+    timeoutMs: options.limits?.timeoutMs ?? 5_000,
+    maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
+    maxSourceLength: Math.max(
+      options.limits?.maxSourceLength ?? 0,
+      maxSource,
+      50_000
+    ),
+    maxReplaySourceLength: Math.max(
+      options.limits?.maxReplaySourceLength ?? 0,
+      maxSource,
+      262_144
+    ),
+    maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
+    maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
+  };
+  const verification: ReplayOptions = {
     replays: Math.max(options.replays ?? 2, 2),
     runtime: "quickjs",
     profile: options.profile,
     seed: options.seed,
     clock: options.clock,
-    limits: {
-      ...options.limits,
-      timeoutMs: options.limits?.timeoutMs ?? 5_000,
-      maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
-      maxSourceLength: Math.max(
-        options.limits?.maxSourceLength ?? 0,
-        maxSource,
-        50_000
-      ),
-      maxReplaySourceLength: Math.max(
-        options.limits?.maxReplaySourceLength ?? 0,
-        maxSource,
-        262_144
-      ),
-      maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
-      maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
-    },
+    limits,
   };
+
+  return verification;
 }
 
 /** 审计披露的、无法由静态证明消除的减缩不确定性。 */
-function reductionLimitations(stats) {
-  const limitations = [];
+function reductionLimitations(stats: ReductionStats) {
+  const limitations: string[] = [];
 
   if (stats.replayOnlyStub) {
     limitations.push("replay-only-stub-reachability");
@@ -1038,46 +883,7 @@ function reductionLimitations(stats) {
   return limitations;
 }
 
-/**
- * 与 dead-bindings 相同的静态死绑定证明：非 Program 作用域、零引用、零写入、
- * 直接函数体。Program 作用域函数可经全局名到达，不能据此证明不可达。
- */
-function isStaticallyDeadFunction(path) {
-  if (path.isFunctionDeclaration()) {
-    const { id } = path.node;
-
-    if (!id) {
-      return false;
-    }
-
-    const binding = path.scope.getBinding(id.name);
-
-    return (
-      isDeadBinding(binding) &&
-      !path.scope.path.isProgram() &&
-      isDirectFunctionBody(path)
-    );
-  }
-
-  if (path.isFunctionExpression() || path.isArrowFunctionExpression()) {
-    const declarator = path.parentPath;
-
-    if (
-      !declarator?.isVariableDeclarator() ||
-      !t.isIdentifier(declarator.node.id)
-    ) {
-      return false;
-    }
-
-    const binding = declarator.scope.getBinding(declarator.node.id.name);
-
-    return isDeadBinding(binding) && !declarator.scope.path.isProgram();
-  }
-
-  return false;
-}
-
-function summarizeCandidate(candidate) {
+function summarizeCandidate(candidate: ReductionCandidate) {
   return {
     kind: candidate.kind,
     nodeType: candidate.nodeType,
@@ -1102,8 +908,14 @@ const STRUCTURAL_SKIP_KEYS = new Set([
   "errors",
 ]);
 
+type StructuralInput = t.Node | JsonSerializable | null | undefined;
+
 /** 只比较结构，忽略位置 / 原始文本 / 注释；避免把纯格式化当成候选。 */
-function sameProgram(leftCode, rightCode, options) {
+function sameProgram(
+  leftCode: string,
+  rightCode: string,
+  options: ReduceVerifiedOptions
+) {
   try {
     const left = parse(leftCode, parseOptions(options)).program;
     const right = parse(rightCode, parseOptions(options)).program;
@@ -1117,19 +929,23 @@ function sameProgram(leftCode, rightCode, options) {
   }
 }
 
-function structuralKey(node) {
+const structuralKey: (node: StructuralInput) => JsonSerializable = (node) => {
   if (Array.isArray(node)) {
     return node.map((entry) => structuralKey(entry));
   }
 
-  if (!node || typeof node !== "object") {
+  if (node === undefined || node === null) {
+    return null;
+  }
+
+  if (typeof node !== "object") {
     return node;
   }
 
-  const output = {};
+  const output: JsonObject = {};
 
   for (const [key, value] of Object.entries(node)) {
-    if (STRUCTURAL_SKIP_KEYS.has(key)) {
+    if (STRUCTURAL_SKIP_KEYS.has(key) || value === undefined) {
       continue;
     }
 
@@ -1137,4 +953,16 @@ function structuralKey(node) {
   }
 
   return output;
+};
+
+function errorMessage(cause: unknown) {
+  if (
+    cause &&
+    typeof cause === "object" &&
+    Reflect.get(cause, "message") != null
+  ) {
+    return String(Reflect.get(cause, "message"));
+  }
+
+  return String(cause);
 }

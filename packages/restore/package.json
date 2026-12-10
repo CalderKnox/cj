@@ -1,0 +1,33 @@
+{
+  "name": "@cj/restore",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Guarded source-to-source transforms and fail-closed restoration for cj",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    },
+    "./*": "./dist/*"
+  },
+  "dependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/parser": "^8.1.5",
+    "@babel/traverse": "^8.1.5",
+    "@babel/types": "^8.1.5",
+    "@cj/analysis": "workspace:*",
+    "@cj/core": "workspace:*",
+    "@cj/engine": "workspace:*",
+    "oxlint": "^1.95.0"
+  }
+}

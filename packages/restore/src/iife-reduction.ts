@@ -1,7 +1,8 @@
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 const UNSAFE_IIFE_TYPES = new Set([
   "ReturnStatement",
@@ -17,6 +18,28 @@ const UNSAFE_IIFE_TYPES = new Set([
   "WithStatement",
 ]);
 
+/** 分析无参 IIFE 时的可选守卫。 */
+interface IifeOptions {
+  allowTrailingReturn?: boolean;
+  allowTopLevelVar?: boolean;
+  allowVar?: boolean;
+}
+
+/** `buildHoistedBlock` 的写入策略。 */
+interface HoistBlockOptions {
+  assignUndefined?: boolean;
+}
+
+/** 已验证可解包的无参 IIFE 结构。 */
+interface IifeAnalysis {
+  callee: t.FunctionExpression | t.ArrowFunctionExpression;
+  body: t.BlockStatement;
+  params: t.Identifier[];
+  args: t.Expression[];
+  trailingReturn: t.ReturnStatement | null;
+  convertVars: boolean;
+}
+
 /**
  * 无参 IIFE 的静态分析。
  *
@@ -25,15 +48,18 @@ const UNSAFE_IIFE_TYPES = new Set([
  *   ExpressionStatement（调用的返回值在语句位置被丢弃）；
  * - 顶层 `var`、命名函数表达式、directive 与危险节点都会让候选失效。
  */
-function analyzeIife(node, options = {}) {
-  if (node.type !== "ExpressionStatement") {
+function analyzeIife(node: t.Node, options: IifeOptions = {}) {
+  if (!t.isExpressionStatement(node)) {
     return null;
   }
 
   return analyzeIifeCall(node.expression, options);
 }
 
-function analyzeIifeCall(node, options = {}) {
+function analyzeIifeCall(
+  node: t.Node | null | undefined,
+  options: IifeOptions = {}
+) {
   if (!t.isCallExpression(node)) {
     return null;
   }
@@ -45,15 +71,21 @@ function analyzeIifeCall(node, options = {}) {
   }
 
   // 命名函数表达式的名字绑定只存在于函数内部；解包会丢失该绑定。
-  if (callee.id || callee.async || callee.generator) {
+  if (
+    (t.isFunctionExpression(callee) && callee.id) ||
+    callee.async ||
+    callee.generator
+  ) {
     return null;
   }
 
-  if (!t.isBlockStatement(callee.body)) {
+  const body = callee.body;
+
+  if (!t.isBlockStatement(body)) {
     return null;
   }
 
-  if ((callee.body.directives ?? []).length > 0) {
+  if ((body.directives ?? []).length > 0) {
     return null;
   }
 
@@ -61,27 +93,32 @@ function analyzeIifeCall(node, options = {}) {
   const args = node.arguments;
 
   if (
-    params.some((param) => !t.isIdentifier(param)) ||
+    !allIdentifiers(params) ||
     args.some((argument) => t.isSpreadElement(argument)) ||
-    params.length !== args.length
+    params.length !== args.length ||
+    !allExpressions(args)
   ) {
     return null;
   }
 
   // 块内 `let param` 不能与 body 里同名的 var / function 声明共存。
-  if (params.some((param) => bodyDeclaresName(callee.body, param.name))) {
+  if (params.some((param) => bodyDeclaresName(body, param.name))) {
     return null;
   }
 
-  let trailingReturn = null;
+  let trailingReturn: t.ReturnStatement | null = null;
   let convertVars = false;
-  const varNames = new Set();
+  const varNames = new Set<string>();
 
-  for (let index = 0; index < callee.body.body.length; index++) {
-    const statement = callee.body.body[index];
+  for (let index = 0; index < body.body.length; index++) {
+    const statement = body.body[index];
+
+    if (!statement) {
+      continue;
+    }
 
     if (t.isReturnStatement(statement)) {
-      const isLast = index === callee.body.body.length - 1;
+      const isLast = index === body.body.length - 1;
 
       if (!options.allowTrailingReturn || !isLast) {
         return null;
@@ -142,7 +179,7 @@ function analyzeIifeCall(node, options = {}) {
 
   return {
     callee,
-    body: callee.body,
+    body,
     params,
     args,
     trailingReturn,
@@ -150,8 +187,8 @@ function analyzeIifeCall(node, options = {}) {
   };
 }
 
-function buildIifeBlock(analysis) {
-  const statements = [];
+function buildIifeBlock(analysis: IifeAnalysis) {
+  const statements: t.Statement[] = [];
 
   if (analysis.params.length > 0) {
     statements.push(letParamsDeclaration(analysis));
@@ -168,7 +205,7 @@ function buildIifeBlock(analysis) {
   return t.blockStatement(statements);
 }
 
-function cloneBodyStatements(analysis) {
+function cloneBodyStatements(analysis: IifeAnalysis) {
   return analysis.body.body
     .filter((statement) => statement !== analysis.trailingReturn)
     .map((statement) => {
@@ -189,13 +226,13 @@ function cloneBodyStatements(analysis) {
     });
 }
 
-function letParamsDeclaration(analysis) {
+function letParamsDeclaration(analysis: IifeAnalysis) {
   return t.variableDeclaration(
     "let",
     analysis.params.map((param, index) =>
       t.variableDeclarator(
         t.cloneNode(param, true),
-        t.cloneNode(analysis.args[index], true)
+        t.cloneNode(analysis.args[index], true) ?? null
       )
     )
   );
@@ -206,8 +243,12 @@ function letParamsDeclaration(analysis) {
  * `assignUndefined` 为 true 时，没有 return 的 IIFE 也要显式写入
  * `target = void 0`（赋值表达式需要模拟 `y = undefined`）。
  */
-function buildHoistedBlock(analysis, target, options = {}) {
-  const statements = [];
+function buildHoistedBlock(
+  analysis: IifeAnalysis,
+  target: t.Identifier,
+  options: HoistBlockOptions = {}
+) {
+  const statements: t.Statement[] = [];
 
   if (analysis.params.length > 0) {
     statements.push(letParamsDeclaration(analysis));
@@ -236,7 +277,7 @@ function buildHoistedBlock(analysis, target, options = {}) {
   return t.blockStatement(statements);
 }
 
-function assignUndefined(target) {
+function assignUndefined(target: t.Identifier) {
   return t.expressionStatement(
     t.assignmentExpression(
       "=",
@@ -250,8 +291,8 @@ function assignUndefined(target) {
  * body 内（不进入嵌套函数体）是否存在与 `name` 同名的 var / function 声明。
  * 参数在解包后会变成块级 `let`，同名 var/function 会造成语法冲突。
  */
-function bodyDeclaresName(block, name) {
-  const stack = [...block.body];
+function bodyDeclaresName(block: t.BlockStatement, name: string) {
+  const stack: t.Node[] = [...block.body];
 
   while (stack.length > 0) {
     const current = stack.pop();
@@ -281,11 +322,15 @@ function bodyDeclaresName(block, name) {
     }
 
     for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const child = current[key];
+      const child = Reflect.get(current, key);
 
       if (Array.isArray(child)) {
-        stack.push(...child);
-      } else if (child) {
+        for (const item of child) {
+          if (isBabelNode(item)) {
+            stack.push(item);
+          }
+        }
+      } else if (isBabelNode(child)) {
         stack.push(child);
       }
     }
@@ -294,21 +339,23 @@ function bodyDeclaresName(block, name) {
   return false;
 }
 
-function iifeOverhead(node, options = {}) {
+function iifeOverhead(node: t.Node, options: IifeOptions = {}) {
   const analysis = analyzeIife(node, options);
 
   if (!analysis) {
     return 0;
   }
 
-  return Math.max(
-    0,
-    node.end - node.start - (analysis.body.end - analysis.body.start)
-  );
+  const start = node.start ?? 0;
+  const end = node.end ?? 0;
+  const bodyStart = analysis.body.start ?? 0;
+  const bodyEnd = analysis.body.end ?? 0;
+
+  return Math.max(0, end - start - (bodyEnd - bodyStart));
 }
 
-function containsUnsafeNode(node, options = {}) {
-  const stack = [node];
+function containsUnsafeNode(node: t.Node, options: IifeOptions = {}) {
+  const stack: t.Node[] = [node];
 
   while (stack.length > 0) {
     const current = stack.pop();
@@ -337,11 +384,15 @@ function containsUnsafeNode(node, options = {}) {
     }
 
     for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const child = current[key];
+      const child = Reflect.get(current, key);
 
       if (Array.isArray(child)) {
-        stack.push(...child);
-      } else if (child) {
+        for (const item of child) {
+          if (isBabelNode(item)) {
+            stack.push(item);
+          }
+        }
+      } else if (isBabelNode(child)) {
         stack.push(child);
       }
     }
@@ -354,7 +405,7 @@ function containsUnsafeNode(node, options = {}) {
  * 单 return 的无参 IIFE 调用：`(function(){ return E; })()` → `E`。
  * 只处理表达式位置；多语句 body 走 `analyzeIife` 的 block 解包。
  */
-function inlineIifeExpression(node) {
+function inlineIifeExpression(node: t.Node | null | undefined) {
   if (!t.isCallExpression(node)) {
     return null;
   }
@@ -365,7 +416,11 @@ function inlineIifeExpression(node) {
     return null;
   }
 
-  if (callee.id || callee.async || callee.generator) {
+  if (
+    (t.isFunctionExpression(callee) && callee.id) ||
+    callee.async ||
+    callee.generator
+  ) {
     return null;
   }
 
@@ -417,7 +472,11 @@ function inlineIifeExpression(node) {
   return substituteParameters(argument, analysis.params, analysis.args);
 }
 
-function substituteParameters(expression, params, args) {
+function substituteParameters(
+  expression: t.Expression,
+  params: t.Identifier[],
+  args: t.Expression[]
+) {
   const file = t.file(
     t.program([t.expressionStatement(t.cloneNode(expression, true))])
   );
@@ -439,21 +498,29 @@ function substituteParameters(expression, params, args) {
         path.parentPath.replaceWith(
           t.objectProperty(
             t.identifier(path.node.name),
-            t.cloneNode(args[index], true)
+            t.cloneNode(args[index], true) ?? t.identifier("undefined")
           )
         );
 
         return;
       }
 
-      path.replaceWith(t.cloneNode(args[index], true));
+      path.replaceWith(
+        t.cloneNode(args[index], true) ?? t.identifier("undefined")
+      );
     },
   });
 
-  return file.program.body[0].expression;
+  const [statement] = file.program.body;
+
+  if (statement && t.isExpressionStatement(statement)) {
+    return statement.expression;
+  }
+
+  return expression;
 }
 
-function hoistableIifeInitializer(path) {
+function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
   const declarationPath = path.parentPath;
 
   if (!declarationPath?.isVariableDeclaration()) {
@@ -514,7 +581,7 @@ function hoistableIifeInitializer(path) {
   return { analysis };
 }
 
-function hoistableIifeAssignment(node) {
+function hoistableIifeAssignment(node: t.Node | null | undefined) {
   if (
     !t.isAssignmentExpression(node) ||
     node.operator !== "=" ||
@@ -550,8 +617,8 @@ function hoistableIifeAssignment(node) {
   return { analysis, target: node.left };
 }
 
-function containsIdentifier(node, name) {
-  const stack = [node];
+function containsIdentifier(node: t.Node, name: string) {
+  const stack: t.Node[] = [node];
 
   while (stack.length > 0) {
     const current = stack.pop();
@@ -565,11 +632,15 @@ function containsIdentifier(node, name) {
     }
 
     for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const child = current[key];
+      const child = Reflect.get(current, key);
 
       if (Array.isArray(child)) {
-        stack.push(...child);
-      } else if (child) {
+        for (const item of child) {
+          if (isBabelNode(item)) {
+            stack.push(item);
+          }
+        }
+      } else if (isBabelNode(child)) {
         stack.push(child);
       }
     }
@@ -578,7 +649,7 @@ function containsIdentifier(node, name) {
   return false;
 }
 
-function isPrimitiveLiteral(node) {
+function isPrimitiveLiteral(node: t.Node) {
   if (
     t.isNumericLiteral(node) ||
     t.isStringLiteral(node) ||
@@ -592,6 +663,25 @@ function isPrimitiveLiteral(node) {
     t.isUnaryExpression(node) &&
     (node.operator === "-" || node.operator === "+") &&
     t.isNumericLiteral(node.argument)
+  );
+}
+
+function allIdentifiers(
+  params: readonly t.FunctionParameter[]
+): params is t.Identifier[] {
+  return params.every((param) => t.isIdentifier(param));
+}
+
+function allExpressions(args: readonly t.Node[]): args is t.Expression[] {
+  return args.every((argument) => t.isExpression(argument));
+}
+
+function isBabelNode(value: t.Node | null | undefined): value is t.Node {
+  return (
+    value !== null &&
+    value !== undefined &&
+    typeof value === "object" &&
+    typeof Reflect.get(value, "type") === "string"
   );
 }
 

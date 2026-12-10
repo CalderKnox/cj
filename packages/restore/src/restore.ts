@@ -1,14 +1,159 @@
-import { DEFAULT_LIMITS, sha256, verifyEquivalence } from "../engine/index.js";
-import { investigate } from "../insights/insight.js";
-import { assertTestHookAllowed } from "../utils/test-hooks.js";
+import type { RunAnalysisOptions } from "@cj/analysis/analysis-types.js";
+import { investigate } from "@cj/analysis/insight.js";
+import type { RestoreEvidenceOptions } from "@cj/analysis/restore-evidence.js";
+import { assertTestHookAllowed } from "@cj/core/utils/test-hooks.js";
+import { DEFAULT_LIMITS, sha256, verifyEquivalence } from "@cj/engine";
+import type { ClosedClockOptions } from "@cj/engine/closed.js";
+import type {
+  EquivalenceResult,
+  ReplayOptions,
+} from "@cj/engine/equivalence.js";
+
 import { fuzzDecision, fuzzRejection } from "./model/adjudication.js";
+import type { FuzzRejection } from "./model/adjudication.js";
 import { recordDecision, toAudit } from "./model/decision.js";
+import type { DecisionLog } from "./model/decision.js";
 import { rebuildBundle } from "./rebuild.js";
 import { runFuzzing } from "./runtime-fuzz.js";
+import type { FuzzCampaignInput } from "./runtime-fuzz.js";
 import { collectRuntimeTrace } from "./runtime-instrument.js";
 import { reduceVerified } from "./verified-reduction.js";
+import type {
+  ReductionEvidence,
+  ReduceVerifiedOptions,
+  VerificationLimits,
+} from "./verified-reduction.js";
 
 const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
+
+/** 调用方提供的 fuzz 计划。 */
+interface FuzzRequest extends FuzzCampaignInput {
+  maxCases?: number;
+}
+
+/** `restoreProgram()` 的公开选项。 */
+export interface RestoreOptions {
+  sourceType?: "script" | "module" | "unambiguous";
+  parserPlugins?: readonly string[];
+  filename?: string;
+  compact?: boolean;
+  comments?: boolean;
+  maxPasses?: number;
+  maxRounds?: number;
+  strict?: boolean;
+  adjudication?: "off" | "summary" | "full";
+  transforms?: Record<string, boolean>;
+  analysis?: boolean | RunAnalysisOptions;
+  insight?: boolean | RestoreEvidenceOptions;
+  trace?: RestoreEvidenceOptions["trace"] | null;
+  decodeStrings?: boolean;
+  sandbox?: boolean;
+  sandboxOptions?: unknown;
+  dynamicEval?: boolean;
+  dynamicConstants?: boolean;
+  runtimeTrace?: boolean;
+  fuzz?: boolean | FuzzRequest;
+  reduction?: Partial<ReduceVerifiedOptions["reduction"]> | null;
+  reduce?: boolean;
+  verify?: boolean;
+  replays?: number;
+  runtime?: "quickjs" | "vm";
+  profile?: string;
+  seed?: number | string;
+  clock?: ClosedClockOptions;
+  limits?: VerificationLimits;
+  __forceEquivalence?: "different" | "unstable";
+}
+
+type RebuildResult = ReturnType<typeof rebuildBundle> & {
+  readonly decisionLog?: DecisionLog;
+};
+
+type RuntimeTraceValue = Awaited<ReturnType<typeof collectRuntimeTrace>>;
+type FuzzValue = Awaited<ReturnType<typeof runFuzzing>>;
+
+/** 运行时验证失败时的结构化错误视图。 */
+export interface RuntimeFailure {
+  schemaVersion: 1;
+  engine: string;
+  complete: false;
+  error: { code: string; message: string };
+  limitations: string[];
+}
+
+interface DynamicEvidence {
+  runtimeTrace?: RuntimeTraceValue | RuntimeFailure;
+  fuzz?: FuzzValue | RuntimeFailure;
+}
+
+interface DynamicEvidenceContext {
+  code: string;
+  candidateCode?: string;
+  runtimeTraceRequested: boolean;
+  fuzzRequested: boolean | FuzzRequest;
+  seed?: number | string;
+  limits?: VerificationLimits;
+  profile?: string;
+}
+
+interface ErrorLike {
+  message?: string;
+}
+
+/** 公开的验证结果视图（状态、重放次数与运行时信息）。 */
+export interface VerificationView {
+  status: string;
+  replays: number;
+  runtime: EquivalenceResult["runtime"] | null;
+  reason?: string;
+  message?: string;
+  forced?: boolean;
+}
+
+/** 公开的归约结果视图。 */
+export interface ReductionView {
+  status: string;
+  reason?: string;
+  limitations?: string[];
+  accepted?: number;
+  error?: { name: string; message: string };
+}
+
+interface VerifiedReductionRun {
+  candidateCode: string;
+  reduction: ReductionView | null;
+}
+
+interface ReductionRunContext {
+  code: string;
+  rebuild: RebuildResult;
+  options: RestoreOptions;
+  reduceRequested: boolean;
+  reductionOptions: RestoreOptions["reduction"];
+  rebuildVerified: boolean;
+  callerSkipped: boolean;
+  moduleUnverifiable: boolean;
+  decisionLog: DecisionLog;
+}
+
+interface DecideStatusContext {
+  strict: boolean;
+  rebuildVerified: boolean;
+  callerSkipped: boolean;
+  behaviorVerified: boolean;
+  verificationError: ErrorLike | null;
+  equivalence: VerificationView;
+  rebuild: RebuildResult;
+  fuzzConflict?: FuzzRejection | null;
+}
+
+interface GuaranteeContext {
+  status: string;
+  rebuild: RebuildResult;
+  candidateDiffers: boolean;
+  equivalence: VerificationView;
+  reduction: ReductionView | null;
+}
 
 /**
  * 代码还原入口：无副作用重建 + 封闭运行时等价验证。
@@ -56,7 +201,10 @@ const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
  *   audit: object,
  * }>}
  */
-export async function restoreProgram(code, options = {}) {
+export async function restoreProgram(
+  code: string,
+  options: RestoreOptions = {}
+) {
   if (typeof code !== "string") {
     throw new TypeError("restoreProgram() expects source code as a string");
   }
@@ -78,13 +226,13 @@ export async function restoreProgram(code, options = {}) {
     ...rebuildOptions
   } = options;
 
-  let rebuild;
+  let rebuild: RebuildResult;
 
   try {
     rebuild = rebuildBundle(code, rebuildOptions);
   } catch (error) {
-    if (error instanceof SyntaxError || error?.name === "SyntaxError") {
-      return rejectedInput(code, error);
+    if (isSyntaxError(error)) {
+      return rejectedInput(code, { message: errorMessage(error) });
     }
 
     throw error;
@@ -112,8 +260,12 @@ export async function restoreProgram(code, options = {}) {
   const shouldVerify =
     !callerSkipped && !moduleUnverifiable && candidateDiffers;
 
-  let equivalence;
-  let verificationError = null;
+  let equivalence: VerificationView = {
+    status: "skipped",
+    replays: 0,
+    runtime: null,
+  };
+  let verificationError: ErrorLike | null = null;
 
   if (shouldVerify) {
     try {
@@ -123,12 +275,13 @@ export async function restoreProgram(code, options = {}) {
         equivalenceOptions(options, code, candidateCode, reduceRequested)
       );
     } catch (error) {
-      verificationError = error;
+      const message = errorMessage(error);
+      verificationError = { message };
       equivalence = {
         status: "error",
         replays: 0,
         runtime: null,
-        message: error?.message ?? String(error),
+        message,
       };
     }
   } else {
@@ -280,7 +433,7 @@ export async function restoreProgram(code, options = {}) {
  * @param {object} context
  * @returns {Promise<object>}
  */
-async function collectDynamicEvidence(context) {
+async function collectDynamicEvidence(context: DynamicEvidenceContext) {
   const {
     code,
     candidateCode,
@@ -290,7 +443,7 @@ async function collectDynamicEvidence(context) {
     limits,
     profile,
   } = context;
-  const result = {};
+  const result: DynamicEvidence = {};
 
   if (runtimeTraceRequested) {
     try {
@@ -310,16 +463,18 @@ async function collectDynamicEvidence(context) {
 
   if (fuzzRequested) {
     try {
-      const campaign =
+      const campaign: FuzzCampaignInput =
         typeof fuzzRequested === "object" && Array.isArray(fuzzRequested.cases)
           ? fuzzRequested
           : investigate(code, {
               cpg: false,
               insight: { includeReport: false },
             }).fuzz;
+      const maxCases =
+        typeof fuzzRequested === "object" ? fuzzRequested.maxCases : undefined;
 
       result.fuzz = await runFuzzing(code, campaign, {
-        maxCases: fuzzRequested?.maxCases,
+        maxCases,
         candidateCode,
         seed,
         limits,
@@ -343,14 +498,14 @@ async function collectDynamicEvidence(context) {
  * @param {unknown} error
  * @returns {object}
  */
-function runtimeFailure(engine, code, error) {
+function runtimeFailure(engine: string, code: string, cause: unknown) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 1 as const,
     engine,
-    complete: false,
+    complete: false as const,
     error: {
       code,
-      message: error?.message ?? String(error),
+      message: errorMessage(cause),
     },
     limitations: [code],
   };
@@ -363,7 +518,7 @@ function runtimeFailure(engine, code, error) {
  * @param {object} rebuild
  * @returns {ReturnType<import("./model/decision.js").createDecisionLog>}
  */
-function resolveDecisionLog(rebuild) {
+function resolveDecisionLog(rebuild: RebuildResult) {
   const log = rebuild?.decisionLog;
   const valid =
     log &&
@@ -375,7 +530,7 @@ function resolveDecisionLog(rebuild) {
     Number.isInteger(log.maxDecisions) &&
     log.maxDecisions >= 0;
 
-  if (!valid) {
+  if (!log || !valid) {
     throw new TypeError(
       "rebuildBundle() returned an invalid decision log; adjudication evidence cannot be reconstructed"
     );
@@ -394,59 +549,74 @@ async function runVerifiedReduction({
   callerSkipped,
   moduleUnverifiable,
   decisionLog,
-}) {
+}: ReductionRunContext) {
   if (!reduceRequested) {
-    return { candidateCode: rebuild.code, reduction: null };
+    const run: VerifiedReductionRun = {
+      candidateCode: rebuild.code,
+      reduction: null,
+    };
+
+    return run;
   }
 
   if (!rebuildVerified) {
-    return {
+    const run: VerifiedReductionRun = {
       candidateCode: rebuild.code,
       reduction: { status: "skipped", reason: "rebuild-not-verified" },
     };
+
+    return run;
   }
 
   if (moduleUnverifiable) {
-    return {
+    const run: VerifiedReductionRun = {
       candidateCode: rebuild.code,
       reduction: {
         status: "skipped",
         reason: "module-source-not-executable",
       },
     };
+
+    return run;
   }
 
   if (callerSkipped) {
-    return {
+    const run: VerifiedReductionRun = {
       candidateCode: rebuild.code,
       reduction: { status: "skipped", reason: "verification-disabled" },
     };
+
+    return run;
   }
 
   try {
     const reduced = await reduceVerified(rebuild.code, {
       ...options,
       original: code,
-      reduction: reductionOptions,
-      evidence: rebuild.audit.insight ?? null,
+      reduction: reductionOptions ?? undefined,
+      // SAFETY: rebuild.audit.insight is the JSON insight evidence produced by createRestoreEvidence; reduceVerified only reads its candidate summary.
+      evidence: (rebuild.audit.insight ?? null) as ReductionEvidence | null,
       decisions: decisionLog,
     });
-
-    return {
+    const run: VerifiedReductionRun = {
       candidateCode: reduced.changed ? reduced.code : rebuild.code,
       reduction: reduced.audit,
     };
+
+    return run;
   } catch (error) {
-    return {
+    const run: VerifiedReductionRun = {
       candidateCode: rebuild.code,
       reduction: {
         status: "failed",
         error: {
-          name: error?.name ?? "Error",
-          message: error?.message ?? String(error),
+          name: errorName(error),
+          message: errorMessage(error),
         },
       },
     };
+
+    return run;
   }
 }
 
@@ -459,7 +629,7 @@ function decideStatus({
   equivalence,
   rebuild,
   fuzzConflict = null,
-}) {
+}: DecideStatusContext) {
   if (!rebuildVerified) {
     return {
       status: strict ? "reverted" : "unverified",
@@ -497,7 +667,7 @@ function decideStatus({
       ? {
           code: "runtime-error",
           check: "equivalence",
-          message: verificationError?.message ?? String(verificationError),
+          message: errorMessage(verificationError),
         }
       : {
           code: "behavior-mismatch",
@@ -513,12 +683,12 @@ function buildGuarantees({
   candidateDiffers,
   equivalence,
   reduction,
-}) {
+}: GuaranteeContext) {
   if (status !== "verified") {
     return [];
   }
 
-  const guarantees = [...rebuild.audit.guarantees];
+  const guarantees: string[] = [...rebuild.audit.guarantees];
 
   if (candidateDiffers) {
     guarantees.push("closed-runtime-determinism", "behavioral-equivalence");
@@ -530,28 +700,32 @@ function buildGuarantees({
     guarantees.push("no-change-identity");
   }
 
-  if (reduction?.accepted > 0) {
+  if ((reduction?.accepted ?? 0) > 0) {
     guarantees.push("verified-reduction");
   }
 
   return guarantees;
 }
 
-function equivalenceOptions(options, original, candidate, adaptive) {
+function equivalenceOptions(
+  options: RestoreOptions,
+  original: string,
+  candidate: string,
+  adaptive: boolean
+) {
   const base = {
     replays: options.replays,
     runtime: options.runtime,
     profile: options.profile,
     seed: options.seed,
     clock: options.clock,
-    limits: options.limits,
   };
 
   // 源码上限必须覆盖实际比较的源文本：否则封闭运行时会在“source too
   // large”处拒绝执行，而一个从未执行的观测不能被当作等价证据。这里与
   // cleanSandboxBundle / verified-reduction 的放大策略保持一致。
   const maxSource = Math.max(original.length, candidate.length) + 8_192;
-  const limits = {
+  const limits: VerificationLimits = {
     ...options.limits,
     maxSourceLength: Math.max(
       options.limits?.maxSourceLength ?? DEFAULT_LIMITS.maxSourceLength,
@@ -559,13 +733,10 @@ function equivalenceOptions(options, original, candidate, adaptive) {
     ),
   };
 
-  if (!adaptive) {
-    return { ...base, limits };
-  }
+  let result: ReplayOptions;
 
-  return {
-    ...base,
-    limits: {
+  if (adaptive) {
+    const adaptiveLimits: VerificationLimits = {
       ...limits,
       timeoutMs: options.limits?.timeoutMs ?? 5_000,
       maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
@@ -576,11 +747,20 @@ function equivalenceOptions(options, original, candidate, adaptive) {
       ),
       maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
       maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
-    },
-  };
+    };
+
+    result = {
+      ...base,
+      limits: adaptiveLimits,
+    };
+  } else {
+    result = { ...base, limits };
+  }
+
+  return result;
 }
 
-function validateTestHooks(options) {
+function validateTestHooks(options: RestoreOptions) {
   if (options.__forceEquivalence === undefined) {
     return;
   }
@@ -592,7 +772,7 @@ function validateTestHooks(options) {
   }
 }
 
-function rejectedInput(code, error) {
+function rejectedInput(code: string, cause: ErrorLike) {
   const hash = sha256(code);
 
   return {
@@ -605,7 +785,7 @@ function rejectedInput(code, error) {
       rejection: {
         code: "input-error",
         check: "parse",
-        message: error?.message ?? String(error),
+        message: cause.message ?? "SyntaxError",
       },
       inputHash: hash,
       outputHash: hash,
@@ -615,4 +795,32 @@ function rejectedInput(code, error) {
       guarantees: [],
     },
   };
+}
+
+function isSyntaxError(cause: unknown) {
+  if (cause instanceof SyntaxError) {
+    return true;
+  }
+
+  return causelike(cause) && Reflect.get(cause, "name") === "SyntaxError";
+}
+
+function causelike(cause: unknown): cause is object {
+  return cause !== null && typeof cause === "object";
+}
+
+function errorMessage(cause: unknown) {
+  if (causelike(cause) && Reflect.get(cause, "message") != null) {
+    return String(Reflect.get(cause, "message"));
+  }
+
+  return String(cause);
+}
+
+function errorName(cause: unknown) {
+  if (causelike(cause) && Reflect.get(cause, "name") != null) {
+    return String(Reflect.get(cause, "name"));
+  }
+
+  return "Error";
 }

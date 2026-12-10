@@ -15,14 +15,22 @@
  */
 
 import { parse } from "@babel/parser";
+import type { ParserPlugin } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { sourceHash } from "@cj/analysis/dynamic.js";
+import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { generate } from "@cj/core/utils/babel.js";
+import { createSandbox } from "@cj/engine";
+import type {
+  EngineError,
+  EngineSandbox,
+} from "@cj/engine/runtime/contracts.js";
+import type { RuntimeLimits } from "@cj/engine/runtime/limits.js";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 
-import { createSandbox } from "../engine/index.js";
-import { sourceHash } from "../insights/dynamic.js";
-import { generate } from "../utils/babel.js";
-
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 const DEFAULT_MAX_EVENTS = 20_000;
 
@@ -82,6 +90,67 @@ globalThis.__cj_sink = function (id, name, value, line) {
 };
 `;
 
+/** 探针记录的标量值。 */
+type ScalarEventValue = string | number | boolean | null;
+
+/** 插桩后记录的一条运行时事件。 */
+interface InstrumentEvent {
+  kind: string;
+  id: string;
+  name: string | null;
+  value: ScalarEventValue;
+  type: string;
+  line: number | null;
+}
+
+interface ProbeEntry {
+  id: string;
+  kind: string;
+  line: number | null;
+  column: number | null;
+}
+
+interface ProbeMeta {
+  kind?: string;
+  line?: number | null;
+  column?: number | null;
+}
+
+type AddProbe = (meta?: ProbeMeta) => string | null;
+
+interface InstrumentState {
+  nextId: number;
+  probes: number;
+  truncated: boolean;
+  wrapped: WeakSet<t.Node>;
+  functions: WeakSet<t.Node>;
+  probeEntries: ProbeEntry[];
+}
+
+interface CallTarget {
+  name?: string;
+  args?: DynamicValue[];
+}
+
+/** 插桩选项（只影响内存副本）。 */
+export interface InstrumentProgramOptions {
+  sourceType?: "script" | "module" | "unambiguous";
+  parserPlugins?: readonly string[];
+  maxProbes?: number;
+}
+
+/** 插桩执行选项。 */
+export interface InstrumentRunOptions extends InstrumentProgramOptions {
+  globals?: Record<string, DynamicValue>;
+  seed?: number | string;
+  limits?: Partial<RuntimeLimits>;
+  profile?: string;
+  call?: CallTarget | null;
+  drain?: boolean;
+  timerHorizon?: number;
+  maxTimerCallbacks?: number;
+}
+
 /**
  * 在 AST 副本上插入探针，返回可执行源码与插桩元数据。
  *
@@ -89,14 +158,18 @@ globalThis.__cj_sink = function (id, name, value, line) {
  * @param {{ sourceType?: string, parserPlugins?: string[], maxProbes?: number }} [options]
  * @returns {{ code: string, probes: number, truncated: boolean, limitations: string[] }}
  */
-export function instrumentProgram(code, options = {}) {
+export function instrumentProgram(
+  code: string,
+  options: InstrumentProgramOptions = {}
+) {
   const ast = parse(code, {
     sourceType: options.sourceType ?? "unambiguous",
-    plugins: options.parserPlugins ?? [],
+    // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+    plugins: [...(options.parserPlugins ?? [])] as ParserPlugin[],
     allowReturnOutsideFunction: true,
   });
   const maxProbes = positiveInteger(options.maxProbes, DEFAULT_MAX_EVENTS);
-  const state = {
+  const state: InstrumentState = {
     nextId: 0,
     probes: 0,
     truncated: false,
@@ -105,7 +178,7 @@ export function instrumentProgram(code, options = {}) {
     probeEntries: [],
   };
 
-  const addProbe = (meta = {}) => {
+  const addProbe: AddProbe = (meta = {}) => {
     if (state.probes >= maxProbes) {
       state.truncated = true;
       return null;
@@ -206,7 +279,10 @@ export function instrumentProgram(code, options = {}) {
  * }} [options]
  * @returns {Promise<object>}
  */
-export async function runInstrumentedProgram(code, options = {}) {
+export async function runInstrumentedProgram(
+  code: string,
+  options: InstrumentRunOptions = {}
+) {
   const instrumented = instrumentProgram(code, options);
   const sandbox = await createSandbox({
     runtime: "quickjs",
@@ -300,7 +376,7 @@ export async function runInstrumentedProgram(code, options = {}) {
  * @param {Set<string>} limitations
  * @returns {{ events: object[], truncated: boolean }}
  */
-function readEvents(sandbox, limitations) {
+function readEvents(sandbox: EngineSandbox, limitations: Set<string>) {
   try {
     const lengthResult = sandbox.evaluate("globalThis.__cj_events.length");
     const total = Number(lengthResult.value);
@@ -309,7 +385,7 @@ function readEvents(sandbox, limitations) {
       return { events: [], truncated: lengthResult.truncated === true };
     }
 
-    const events = [];
+    const events: DecodedValue[] = [];
     let truncated = lengthResult.truncated === true;
     const chunkSize = 900;
 
@@ -329,7 +405,9 @@ function readEvents(sandbox, limitations) {
       }
     }
 
-    const normalized = events.map(normalizeEvent).filter(Boolean);
+    const normalized = events
+      .map(normalizeEvent)
+      .filter((event): event is InstrumentEvent => event !== null);
 
     if (total > DEFAULT_MAX_EVENTS) {
       truncated = true;
@@ -350,7 +428,7 @@ function readEvents(sandbox, limitations) {
  * @param {{ name?: string, args?: unknown[] } | null | undefined} call
  * @returns {string}
  */
-function callSuffix(call) {
+function callSuffix(call: CallTarget | null | undefined) {
   if (!call || typeof call.name !== "string" || call.name.length === 0) {
     return "";
   }
@@ -369,12 +447,35 @@ function callSuffix(call) {
  * @param {object} [options]
  * @returns {Promise<object>}
  */
-export async function collectRuntimeTrace(code, options = {}) {
+export async function collectRuntimeTrace(
+  code: string,
+  options: InstrumentRunOptions = {}
+) {
   const run = await runInstrumentedProgram(code, options);
-  const calls = [];
-  const branches = [];
-  const values = [];
-  const taint = [];
+  const calls: {
+    name: string;
+    line: number | null;
+    nodeId: null;
+  }[] = [];
+  const branches: { line: number | null; taken: boolean }[] = [];
+  const values: {
+    name: string | null;
+    type: string;
+    line: number | null;
+  }[] = [];
+  const taint: {
+    source: {
+      name: string | null;
+      line: number | null;
+      value: string | number;
+    };
+    sink: {
+      name: string | null;
+      line: number | null;
+      value: ScalarEventValue;
+    };
+    matchedBy: "value-flow";
+  }[] = [];
 
   for (const event of run.events) {
     if (event.kind === "call" || event.kind === "enter") {
@@ -394,7 +495,7 @@ export async function collectRuntimeTrace(code, options = {}) {
     }
   }
 
-  const taintSeen = new Set();
+  const taintSeen = new Set<string>();
 
   for (const [sourceIndex, source] of run.events.entries()) {
     if (source.kind !== "source") {
@@ -413,7 +514,11 @@ export async function collectRuntimeTrace(code, options = {}) {
     ) {
       const sink = run.events[sinkIndex];
 
-      if (sink.kind !== "sink" || !matchesTaint(source.value, sink.value)) {
+      if (
+        !sink ||
+        sink.kind !== "sink" ||
+        !matchesTaint(source.value, sink.value)
+      ) {
         continue;
       }
 
@@ -426,7 +531,11 @@ export async function collectRuntimeTrace(code, options = {}) {
       taintSeen.add(key);
       taint.push({
         source: { name: source.name, line: source.line, value: source.value },
-        sink: { name: sink.name, line: sink.line, value: sink.value },
+        sink: {
+          name: sink.name,
+          line: sink.line,
+          value: sink.value,
+        },
         matchedBy: "value-flow",
       });
     }
@@ -453,19 +562,6 @@ export async function collectRuntimeTrace(code, options = {}) {
 }
 
 /**
- * 对 fuzz campaign 的用例做真实执行，监控异常与分支覆盖。
- *
- * @param {string} code
- * @param {{ cases?: object[] }} campaign
- * @param {{
- *   maxCases?: number,
- *   seed?: number | string,
- *   limits?: object,
- *   profile?: string,
- * }} [options]
- * @returns {Promise<object>}
- */
-/**
  * 用未插桩执行作为 control run，区分“程序异常”和“插桩导致的失败”。
  *
  * @param {string} code
@@ -473,7 +569,11 @@ export async function collectRuntimeTrace(code, options = {}) {
  * @param {object} options
  * @returns {Promise<"program" | "instrumentation" | "timeout" | null>}
  */
-export async function classifyFailure(code, run, options) {
+export async function classifyFailure(
+  code: string,
+  run: { ok: boolean; error: EngineError | null; timedOut: boolean },
+  options: InstrumentRunOptions
+) {
   if (run.ok) {
     return null;
   }
@@ -496,7 +596,10 @@ export async function classifyFailure(code, run, options) {
  * @param {object} options
  * @returns {Promise<{ ok: boolean, error: object | null, timedOut: boolean }>}
  */
-async function runUninstrumentedProgram(code, options = {}) {
+async function runUninstrumentedProgram(
+  code: string,
+  options: InstrumentRunOptions = {}
+) {
   const outcome = await runUninstrumentedOutcome(code, options);
 
   return {
@@ -513,7 +616,10 @@ async function runUninstrumentedProgram(code, options = {}) {
  * @param {object} options
  * @returns {Promise<object>}
  */
-export async function runUninstrumentedOutcome(code, options = {}) {
+export async function runUninstrumentedOutcome(
+  code: string,
+  options: InstrumentRunOptions = {}
+) {
   const sandbox = await createSandbox({
     runtime: "quickjs",
     profile: options.profile,
@@ -545,7 +651,7 @@ export async function runUninstrumentedOutcome(code, options = {}) {
  * @param {object | null} right
  * @returns {boolean}
  */
-function sameError(left, right) {
+function sameError(left: EngineError | null, right: EngineError | null) {
   if (!left || !right) {
     return left === right;
   }
@@ -558,7 +664,11 @@ function sameError(left, right) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function instrumentFunction(path, state, addProbe) {
+function instrumentFunction(
+  path: NodePath<t.Function>,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   if (state.functions.has(path.node)) {
     return;
   }
@@ -575,11 +685,11 @@ function instrumentFunction(path, state, addProbe) {
     return;
   }
 
-  const name = path.node.id?.name ?? path.node.key?.name ?? "<anonymous>";
+  const name = functionName(path.node);
   const line = path.node.loc?.start?.line ?? null;
   const bodyPath = path.get("body");
   const entry = probeStatement("enter", id, name, null, line);
-  const paramProbes = [];
+  const paramProbes: t.ExpressionStatement[] = [];
 
   for (const parameter of path.node.params) {
     if (!t.isIdentifier(parameter)) {
@@ -603,16 +713,43 @@ function instrumentFunction(path, state, addProbe) {
   );
 }
 
+function functionName(node: t.Function) {
+  if (
+    (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) &&
+    node.id
+  ) {
+    return node.id.name;
+  }
+
+  if (
+    (t.isObjectMethod(node) || t.isClassMethod(node)) &&
+    t.isIdentifier(node.key)
+  ) {
+    return node.key.name;
+  }
+
+  return "<anonymous>";
+}
+
 /**
  * @param {object} path
  * @param {string} key
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function wrapTest(path, key, state, addProbe) {
+function wrapTest(
+  path: NodePath,
+  key: string,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   const testPath = path.get(key);
 
-  if (!testPath?.node || state.wrapped.has(testPath.node)) {
+  if (
+    Array.isArray(testPath) ||
+    !testPath?.node ||
+    state.wrapped.has(testPath.node)
+  ) {
     return;
   }
 
@@ -627,6 +764,11 @@ function wrapTest(path, key, state, addProbe) {
   }
 
   const original = testPath.node;
+
+  if (!t.isExpression(original)) {
+    return;
+  }
+
   state.wrapped.add(original);
   testPath.replaceWith(testCall(id, original, lineOf(path)));
 }
@@ -636,7 +778,11 @@ function wrapTest(path, key, state, addProbe) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function instrumentCall(path, state, addProbe) {
+function instrumentCall(
+  path: NodePath<t.CallExpression>,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   if (state.wrapped.has(path.node) || isProbeCall(path.node)) {
     return;
   }
@@ -655,7 +801,8 @@ function instrumentCall(path, state, addProbe) {
     return;
   }
 
-  const sink = SINK_PATHS.has(name) || SINK_PATHS.has(pathName);
+  const sink =
+    SINK_PATHS.has(name) || (pathName != null && SINK_PATHS.has(pathName));
 
   if (sink) {
     wrapSink(path, name, state, addProbe);
@@ -688,7 +835,12 @@ function instrumentCall(path, state, addProbe) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function wrapSink(path, name, state, addProbe) {
+function wrapSink(
+  path: NodePath<t.CallExpression | t.NewExpression>,
+  name: string,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   const id = addProbe({
     kind: "sink",
     line: lineOf(path),
@@ -704,20 +856,18 @@ function wrapSink(path, name, state, addProbe) {
   if (path.isCallExpression()) {
     const [first] = path.node.arguments;
 
-    if (first && !t.isSpreadElement(first)) {
+    if (first && t.isExpression(first)) {
       path.node.arguments[0] = sinkValueCall(id, name, first, lineOf(path));
     }
 
     return;
   }
 
-  if (path.isNewExpression()) {
-    path.node.arguments = path.node.arguments.map((argument) =>
-      t.isSpreadElement(argument)
-        ? argument
-        : sinkValueCall(id, name, argument, lineOf(path))
-    );
-  }
+  path.node.arguments = path.node.arguments.map((argument) =>
+    t.isExpression(argument)
+      ? sinkValueCall(id, name, argument, lineOf(path))
+      : argument
+  );
 }
 
 /**
@@ -725,7 +875,11 @@ function wrapSink(path, name, state, addProbe) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function instrumentSourceRead(path, state, addProbe) {
+function instrumentSourceRead(
+  path: NodePath<t.MemberExpression>,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   if (state.wrapped.has(path.node) || !isReadPosition(path)) {
     return;
   }
@@ -760,7 +914,12 @@ function instrumentSourceRead(path, state, addProbe) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function wrapSourceCall(path, name, state, addProbe) {
+function wrapSourceCall(
+  path: NodePath<t.CallExpression>,
+  name: string,
+  state: InstrumentState,
+  addProbe: AddProbe
+) {
   const id = addProbe({
     kind: "source",
     line: lineOf(path),
@@ -782,7 +941,10 @@ function wrapSourceCall(path, name, state, addProbe) {
  * @param {object} state
  * @param {() => string | null} addProbe
  */
-function instrumentSinkAssignment(path, addProbe) {
+function instrumentSinkAssignment(
+  path: NodePath<t.AssignmentExpression>,
+  addProbe: AddProbe
+) {
   const left = path.node.left;
 
   if (!t.isMemberExpression(left) || left.computed) {
@@ -791,7 +953,7 @@ function instrumentSinkAssignment(path, addProbe) {
 
   const key = t.isIdentifier(left.property) ? left.property.name : null;
 
-  if (!SINK_PROPERTIES.has(key)) {
+  if (key == null || !SINK_PROPERTIES.has(key)) {
     return;
   }
 
@@ -818,7 +980,7 @@ function instrumentSinkAssignment(path, addProbe) {
  * @param {object} node
  * @returns {boolean}
  */
-function isProbeCall(node) {
+function isProbeCall(node: t.CallExpression) {
   const path = calleePath(node.callee);
 
   return Boolean(path && path.startsWith("globalThis.__cj_"));
@@ -828,7 +990,7 @@ function isProbeCall(node) {
  * @param {object | null} node
  * @returns {string | null}
  */
-function calleeName(node) {
+function calleeName(node: t.Node | null | undefined) {
   if (node?.type === "Identifier") {
     return node.name;
   }
@@ -844,7 +1006,9 @@ function calleeName(node) {
  * @param {object | null} node
  * @returns {string | null}
  */
-function calleePath(node) {
+const calleePath: (node: t.Node | null | undefined) => string | null = (
+  node
+) => {
   if (!node) {
     return null;
   }
@@ -865,13 +1029,13 @@ function calleePath(node) {
   const property = t.isIdentifier(node.property) ? node.property.name : null;
 
   return base && property ? `${base}.${property}` : null;
-}
+};
 
 /**
  * @param {object} path
  * @returns {boolean}
  */
-function isReadPosition(path) {
+function isReadPosition(path: NodePath<t.MemberExpression>) {
   const parent = path.parentPath;
 
   if (!parent) {
@@ -902,7 +1066,10 @@ function isReadPosition(path) {
  * @param {unknown} sink
  * @returns {boolean}
  */
-function matchesTaint(source, sink) {
+function matchesTaint(
+  source: InstrumentEvent["value"],
+  sink: InstrumentEvent["value"]
+) {
   if (source == null || sink == null) {
     return false;
   }
@@ -921,7 +1088,7 @@ function matchesTaint(source, sink) {
  * @param {number | null} line
  * @returns {object}
  */
-function testCall(id, value, line) {
+function testCall(id: string, value: t.Expression, line: number | null) {
   return helperCall("__cj_test", [t.stringLiteral(id), value, lineArg(line)]);
 }
 
@@ -932,7 +1099,12 @@ function testCall(id, value, line) {
  * @param {number | null} line
  * @returns {object}
  */
-function sourceCall(id, name, value, line) {
+function sourceCall(
+  id: string,
+  name: string,
+  value: t.Expression,
+  line: number | null
+) {
   return helperCall("__cj_source", [
     t.stringLiteral(id),
     t.stringLiteral(name),
@@ -948,7 +1120,12 @@ function sourceCall(id, name, value, line) {
  * @param {number | null} line
  * @returns {object}
  */
-function sinkValueCall(id, name, value, line) {
+function sinkValueCall(
+  id: string,
+  name: string,
+  value: t.Expression,
+  line: number | null
+) {
   return helperCall("__cj_sink", [
     t.stringLiteral(id),
     t.stringLiteral(name),
@@ -962,7 +1139,7 @@ function sinkValueCall(id, name, value, line) {
  * @param {object[]} args
  * @returns {object}
  */
-function helperCall(helper, args) {
+function helperCall(helper: string, args: t.Expression[]) {
   return t.callExpression(
     t.memberExpression(t.identifier("globalThis"), t.identifier(helper)),
     args
@@ -973,7 +1150,7 @@ function helperCall(helper, args) {
  * @param {number | null} line
  * @returns {object}
  */
-function lineArg(line) {
+function lineArg(line: number | null) {
   return line == null ? t.nullLiteral() : t.numericLiteral(line);
 }
 
@@ -985,7 +1162,13 @@ function lineArg(line) {
  * @param {number | null} line
  * @returns {object}
  */
-function probeCall(kind, id, name, value, line) {
+function probeCall(
+  kind: string,
+  id: string,
+  name: string | null,
+  value: t.Expression | null,
+  line: number | null
+) {
   return t.callExpression(
     t.memberExpression(t.identifier("globalThis"), t.identifier("__cj_probe")),
     [
@@ -1006,7 +1189,13 @@ function probeCall(kind, id, name, value, line) {
  * @param {number | null} line
  * @returns {object}
  */
-function probeStatement(kind, id, name, value, line) {
+function probeStatement(
+  kind: string,
+  id: string,
+  name: string | null,
+  value: t.Expression | null,
+  line: number | null
+) {
   return t.expressionStatement(probeCall(kind, id, name, value, line));
 }
 
@@ -1014,7 +1203,7 @@ function probeStatement(kind, id, name, value, line) {
  * @param {object} path
  * @returns {number | null}
  */
-function lineOf(path) {
+function lineOf(path: NodePath) {
   return path.node?.loc?.start?.line ?? null;
 }
 
@@ -1022,18 +1211,33 @@ function lineOf(path) {
  * @param {unknown} value
  * @returns {object | null}
  */
-function normalizeEvent(value) {
-  if (!value || typeof value !== "object" || value.kind == null) {
+function normalizeEvent(value: DecodedValue | null | undefined) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
 
+  const kind = Reflect.get(value, "kind");
+
+  if (kind == null) {
+    return null;
+  }
+
+  const name = Reflect.get(value, "name");
+  const scalar = Reflect.get(value, "value");
+  const line = Reflect.get(value, "line");
+
   return {
-    kind: String(value.kind ?? ""),
-    id: String(value.id ?? ""),
-    name: value.name == null ? null : String(value.name),
-    value: value.value ?? null,
-    type: String(value.type ?? "unknown"),
-    line: Number.isInteger(value.line) ? value.line : null,
+    kind: String(kind),
+    id: String(Reflect.get(value, "id") ?? ""),
+    name: name == null ? null : String(name),
+    value:
+      typeof scalar === "string" ||
+      typeof scalar === "number" ||
+      typeof scalar === "boolean"
+        ? scalar
+        : null,
+    type: String(Reflect.get(value, "type") ?? "unknown"),
+    line: Number.isInteger(line) ? Number(line) : null,
   };
 }
 
@@ -1041,7 +1245,7 @@ function normalizeEvent(value) {
  * @param {Record<string, unknown> | undefined} globals
  * @returns {string}
  */
-function globalsPrelude(globals) {
+function globalsPrelude(globals: Record<string, DynamicValue> | undefined) {
   if (!globals || typeof globals !== "object") {
     return "";
   }
@@ -1059,7 +1263,7 @@ function globalsPrelude(globals) {
  * @param {unknown} value
  * @returns {string}
  */
-function literal(value) {
+function literal(value: DynamicValue) {
   try {
     const json = JSON.stringify(value);
 
@@ -1074,6 +1278,8 @@ function literal(value) {
  * @param {number} fallback
  * @returns {number}
  */
-function positiveInteger(value, fallback) {
-  return Number.isInteger(value) && value > 0 ? value : fallback;
+function positiveInteger(value: number | undefined, fallback: number) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : fallback;
 }

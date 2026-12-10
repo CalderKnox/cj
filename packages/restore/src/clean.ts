@@ -1,12 +1,96 @@
-import { verifyEquivalence } from "../engine/equivalence.js";
-import { sha256 } from "../engine/hash.js";
-import { deobfuscateAsyncWithEvidence } from "../utils/deobfuscate.js";
-import { lintCleanOutput, summarizeLint } from "../utils/output-lint.js";
+import { verifyEquivalence } from "@cj/engine/equivalence.js";
+import type { EquivalenceResult } from "@cj/engine/equivalence.js";
+import { sha256 } from "@cj/engine/hash.js";
+import type { QuickJSSandboxLimits } from "@cj/engine/quickjs-sandbox.js";
+
+import { deobfuscateAsyncWithEvidence } from "./deobfuscate.js";
+import type { SandboxSourceCandidate } from "./deobfuscate.js";
 import { toAudit } from "./model/decision.js";
+import type { DecisionAudit, DecisionLog } from "./model/decision.js";
+import { lintCleanOutput, summarizeLint } from "./output-lint.js";
 import { restoreProgram } from "./restore.js";
+import type { RestoreOptions } from "./restore.js";
+import type { VerificationLimits } from "./verified-reduction.js";
 
 /** 底线：封闭运行时验证至少要重放两次才能声明稳定性。 */
 const MIN_REPLAYS = 2;
+
+type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
+type RestoreEquivalence = RestoreResult["audit"]["equivalence"];
+type DeobfuscateEvidence = Awaited<
+  ReturnType<typeof deobfuscateAsyncWithEvidence>
+>;
+type LintSummary = ReturnType<typeof summarizeLint>;
+
+/** `cleanBundle()` 的公开选项。 */
+export interface CleanOptions extends RestoreOptions {
+  sandboxOptions?: Partial<QuickJSSandboxLimits>;
+  onSandboxSources?: (candidates: readonly SandboxSourceCandidate[]) => void;
+}
+
+interface CleanOverride {
+  option: string;
+  requested: boolean | number;
+  applied: boolean | number;
+}
+
+interface PrepareEvidence {
+  schemaVersion: 1;
+  tool: string;
+  mode: string;
+  inputHash: string;
+  outputHash: string;
+  changed: boolean;
+  rounds: number;
+  converged: boolean;
+  stopReason: string;
+  dynamicEval: DeobfuscateEvidence["expressionStats"];
+  sandbox: DeobfuscateEvidence["sandbox"];
+  status: string;
+  equivalence?: RestoreEquivalence;
+}
+
+interface CleanEvidence {
+  profile: string;
+  replays: number;
+  verification: "required";
+  strict: true;
+  overrides: CleanOverride[];
+  preprocessing?: "sandbox";
+  prepareEquivalence?: "required";
+  lint?: LintSummary;
+}
+
+interface CleanRejection {
+  code: string;
+  check: string;
+  message: string;
+  stage?: string;
+  equivalenceStatus?: string;
+  cause?: unknown;
+}
+
+interface RevertExtra {
+  restoreEquivalence?: RestoreEquivalence | null;
+}
+
+interface RevertAudit {
+  status: "reverted";
+  rejection: CleanRejection;
+  inputHash: string;
+  outputHash: string;
+  guarantees: string[];
+  mode: "clean";
+  clean: CleanEvidence;
+  prepare?: PrepareEvidence;
+  adjudication?: DecisionAudit;
+  restoreEquivalence?: RestoreEquivalence | null;
+}
+
+interface RebindBinding {
+  inputHash: string;
+  outputHash: string;
+}
 
 /**
  * 一站式的 fail-closed bundle 清理入口。
@@ -43,7 +127,7 @@ const MIN_REPLAYS = 2;
  *   audit: object,
  * }>}
  */
-export async function cleanBundle(code, options = {}) {
+export async function cleanBundle(code: string, options: CleanOptions = {}) {
   if (typeof code !== "string") {
     throw new TypeError("cleanBundle() expects source code as a string");
   }
@@ -58,7 +142,7 @@ export async function cleanBundle(code, options = {}) {
   return cleanWithoutSandbox(code, options);
 }
 
-async function cleanWithoutSandbox(code, options) {
+async function cleanWithoutSandbox(code: string, options: CleanOptions) {
   const { overrides, replays } = cleanSettings(options);
 
   // 非沙箱 clean 从不执行输入：decodeStrings / dynamicEval / sandboxOptions
@@ -71,7 +155,7 @@ async function cleanWithoutSandbox(code, options) {
     replays,
   });
 
-  const clean = {
+  const clean: CleanEvidence = {
     profile: "strict",
     replays,
     verification: "required",
@@ -135,8 +219,8 @@ async function cleanWithoutSandbox(code, options) {
 }
 
 /** 强制 clean 的底线选项，并记录被修正的请求。 */
-function cleanSettings(options) {
-  const overrides = [];
+function cleanSettings(options: CleanOptions) {
+  const overrides: CleanOverride[] = [];
 
   if (options.strict === false) {
     overrides.push({ option: "strict", requested: false, applied: true });
@@ -180,7 +264,7 @@ function cleanSettings(options) {
 }
 
 /** 去掉只属于沙箱预处理的选项，避免传给 rebuild / restore。 */
-function restoreOptions(options) {
+function restoreOptions(options: CleanOptions) {
   const {
     sandbox: _sandbox,
     sandboxOptions: _sandboxOptions,
@@ -206,9 +290,9 @@ function restoreOptions(options) {
  *
  * 任一步失败都回退原始输入，绝不输出未验证的中间产物。
  */
-async function cleanSandboxBundle(code, options) {
+async function cleanSandboxBundle(code: string, options: CleanOptions) {
   const { overrides, replays } = cleanSettings(options);
-  const clean = {
+  const clean: CleanEvidence = {
     profile: "strict",
     replays,
     verification: "required",
@@ -218,9 +302,7 @@ async function cleanSandboxBundle(code, options) {
     overrides,
   };
 
-  let preCode;
-  let prepare;
-  let prepareResult;
+  let prepareResult: DeobfuscateEvidence;
 
   try {
     prepareResult = await deobfuscateAsyncWithEvidence(code, {
@@ -236,22 +318,22 @@ async function cleanSandboxBundle(code, options) {
         doubleRunDirect: true,
       },
     });
-    preCode = prepareResult.code;
   } catch (error) {
     return revertClean(code, clean, {
       code: "prepass-error",
       check: "prepare",
       stage: "prepare",
-      message: error?.message ?? String(error),
+      message: errorMessage(error),
     });
   }
 
+  const preCode = prepareResult.code;
   const verifyLimits =
     options.reduce === true || code.length > 100_000 || preCode.length > 100_000
       ? adaptiveLimits(code, preCode, options)
       : options.limits;
 
-  prepare = {
+  let prepare: PrepareEvidence = {
     schemaVersion: 1,
     tool: "cj-prepare",
     mode: "sandbox",
@@ -281,7 +363,7 @@ async function cleanSandboxBundle(code, options) {
       );
     }
 
-    let stageA;
+    let stageA: EquivalenceResult;
 
     try {
       stageA = await verifyEquivalence(code, preCode, {
@@ -294,7 +376,7 @@ async function cleanSandboxBundle(code, options) {
         code: "runtime-error",
         check: "prepare-equivalence",
         stage: "prepare",
-        message: error?.message ?? String(error),
+        message: errorMessage(error),
       });
     }
 
@@ -379,7 +461,7 @@ async function cleanSandboxBundle(code, options) {
           code: "runtime-error",
           check: "equivalence",
           stage: "equivalence",
-          message: error?.message ?? String(error),
+          message: errorMessage(error),
         },
         prepare,
         {},
@@ -444,10 +526,13 @@ async function cleanSandboxBundle(code, options) {
 }
 
 /** 按输入尺寸放大封闭运行时限；环境 prelude 也受 maxSourceLength 约束。 */
-function adaptiveLimits(original, candidate, options) {
+function adaptiveLimits(
+  original: string,
+  candidate: string | null | undefined,
+  options: CleanOptions
+) {
   const maxSource = Math.max(original.length, candidate?.length ?? 0) + 8_192;
-
-  return {
+  const limits: VerificationLimits = {
     ...options.limits,
     maxStringLength: options.limits?.maxStringLength ?? 2_000_000,
     maxSourceLength: Math.max(
@@ -463,6 +548,8 @@ function adaptiveLimits(original, candidate, options) {
     maxReplayExecutions: options.limits?.maxReplayExecutions ?? 256,
     maxReplayTotalBytes: options.limits?.maxReplayTotalBytes ?? 64_000_000,
   };
+
+  return limits;
 }
 
 /**
@@ -471,9 +558,12 @@ function adaptiveLimits(original, candidate, options) {
  * 非枚举 `decisionLog`；若日志缺失则保留原 adjudication，事件计数仍可审计，
  * 但 binding 与最终输出不一致（降级情况，不应出现在正常路径）。
  */
-function rebindAdjudication(result, { inputHash, outputHash }) {
-  const adjudication = result?.audit?.adjudication;
-  const log = result?.decisionLog;
+function rebindAdjudication(result: RestoreResult, binding: RebindBinding) {
+  const adjudication: DecisionAudit | undefined = Reflect.get(
+    result.audit,
+    "adjudication"
+  );
+  const log = decisionLogOf(result);
 
   if (!adjudication || !log) {
     return adjudication;
@@ -482,25 +572,48 @@ function rebindAdjudication(result, { inputHash, outputHash }) {
   return toAudit(log, {
     full: Object.hasOwn(adjudication, "decisions"),
     binding: {
-      inputHash,
-      outputHash,
+      inputHash: binding.inputHash,
+      outputHash: binding.outputHash,
       configHash: result.audit.runtime?.configHash,
       environmentHash: result.audit.runtime?.environmentHash,
     },
   });
 }
 
+const decisionLogOf: (result: RestoreResult) => DecisionLog | null = (
+  result
+) => {
+  const log = Reflect.get(result, "decisionLog");
+
+  return isDecisionLog(log) ? log : null;
+};
+
+function isDecisionLog(
+  value: DecisionLog | null | undefined
+): value is DecisionLog {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    Array.isArray(value.entries) &&
+    value.byAnchor instanceof Map &&
+    value.counts &&
+    typeof value.counts === "object" &&
+    Number.isInteger(value.maxDecisions) &&
+    value.maxDecisions >= 0
+  );
+}
+
 /** 回退到原始输入，并保留已获得的审计证据。 */
 function revertClean(
-  original,
-  clean,
-  rejection,
-  prepare = null,
-  extra = {},
-  restoreResult = null
+  original: string,
+  clean: CleanEvidence,
+  rejection: CleanRejection,
+  prepare: PrepareEvidence | null = null,
+  extra: RevertExtra = {},
+  restoreResult: RestoreResult | null = null
 ) {
   const inputHash = sha256(original);
-  const audit = {
+  const audit: RevertAudit = {
     ...extra,
     ...(prepare ? { prepare } : {}),
     status: "reverted",
@@ -536,6 +649,21 @@ function revertClean(
  * @param {string} code
  * @param {object} [options]
  */
-export async function cleanBundleAsync(code, options = {}) {
+export async function cleanBundleAsync(
+  code: string,
+  options: CleanOptions = {}
+) {
   return cleanBundle(code, { ...options, sandbox: true });
+}
+
+function errorMessage(cause: unknown) {
+  if (
+    cause &&
+    typeof cause === "object" &&
+    Reflect.get(cause, "message") != null
+  ) {
+    return String(Reflect.get(cause, "message"));
+  }
+
+  return String(cause);
 }

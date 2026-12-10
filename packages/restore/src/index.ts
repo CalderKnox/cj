@@ -7,7 +7,7 @@
  * - 各 pass 目录：等价变换；
  * - `runtime/`：封闭运行时；
  * - `verify/`：闭环境差分与重放；
- * - `restore.js`：编排与 fail-closed 审计。
+ * - `restore.ts`：编排与 fail-closed 审计。
  */
 
 export {
@@ -16,7 +16,7 @@ export {
   classifyExpressionEffects,
   classifyStatement,
   isPureExpression,
-} from "../insights/effect-model.js";
+} from "@cj/analysis/effect-model.js";
 
 export {
   ANALYSIS_IDS,
@@ -24,7 +24,7 @@ export {
   DEFAULT_BUDGETS,
   analyzeProgram,
   validateAnalysisLayers,
-} from "../insights/index.js";
+} from "@cj/analysis";
 
 export { buildContract, checkContract } from "./model/contract.js";
 
@@ -40,4 +40,4 @@ export {
   fingerprintResult,
   replayProgram,
   verifyEquivalence,
-} from "../engine/index.js";
+} from "@cj/engine";

@@ -1,9 +1,25 @@
-import { restoreSwitchDispatchers } from "../restore/transformer/control-flow/index.js";
+import type { InputOptions, PluginItem } from "@babel/core";
+import type { ParserPlugin } from "@babel/parser";
+import { fixpointStopReason, ROUND_BUDGETS } from "@cj/core/shared/budgets.js";
+import {
+  iterateToFixpoint,
+  iterateToFixpointAsync,
+} from "@cj/core/shared/fixpoint.js";
+import { transformSync } from "@cj/core/utils/babel.js";
+import { beginGlobalAnalysisRound } from "@cj/core/utils/globals.js";
+import type {
+  QuickJSSandbox,
+  QuickJSSandboxLimits,
+  QuickJSSandboxStats,
+  SandboxOutcome,
+} from "@cj/engine/quickjs-sandbox.js";
+
+import { restoreSwitchDispatchers } from "./transformer/control-flow/index.js";
 import {
   mergeDeclarationAndAssignment,
   normalizeSingleBindings,
-} from "../restore/transformer/declaration/index.js";
-import { executeDecoderCalls } from "../restore/transformer/expression/execute-decoder.js";
+} from "./transformer/declaration/index.js";
+import { executeDecoderCalls } from "./transformer/expression/execute-decoder.js";
 import {
   decodeStringLiterals,
   desugarRegExp,
@@ -19,23 +35,106 @@ import {
   resolveObjectGlobals,
   resolveSplitProjections,
   resolveArrayProjections,
-} from "../restore/transformer/expression/index.js";
-import { inlineSimpleFunctions } from "../restore/transformer/inline/index.js";
-import { resolveLiteralTables } from "../restore/transformer/reference/index.js";
+} from "./transformer/expression/index.js";
+import { inlineSimpleFunctions } from "./transformer/inline/index.js";
+import { resolveLiteralTables } from "./transformer/reference/index.js";
 import {
   convertExpressionsToIf,
   dropUnusedCatchBinding,
   parenthesizeConditions,
   protectDirectives,
   splitSequences,
-} from "../restore/transformer/statement/index.js";
-import { fixpointStopReason, ROUND_BUDGETS } from "../shared/budgets.js";
-import {
-  iterateToFixpoint,
-  iterateToFixpointAsync,
-} from "../shared/fixpoint.js";
-import { transformSync } from "./babel.js";
-import { beginGlobalAnalysisRound } from "./globals.js";
+} from "./transformer/statement/index.js";
+
+interface BasePipelineOptions {
+  readonly sourceType?: "script" | "module" | "unambiguous";
+  readonly parserPlugins?: readonly string[];
+  readonly compact?: boolean;
+  readonly comments?: boolean;
+  readonly maxPasses?: number;
+  readonly maxRounds?: number;
+  readonly decodeStrings?: boolean;
+  readonly hybridFold?: boolean;
+  readonly localConstants?: boolean;
+  readonly dynamicEval?: boolean;
+  readonly dynamicConstants?: boolean;
+  readonly filename?: string;
+  readonly sourceMaps?: boolean;
+}
+
+/** Public synchronous / asynchronous deobfuscation options. */
+export interface DeobfuscateOptions extends BasePipelineOptions {
+  readonly sandbox?: boolean;
+  readonly sandboxOptions?: Partial<QuickJSSandboxLimits>;
+}
+
+/** Expression evidence accumulated across sandbox pipeline rounds. */
+export interface ExpressionStats {
+  rounds: number;
+  candidates: number;
+  replaced: number;
+  failed: number;
+  refused: number;
+  dynamicConstants: ExpressionCounter;
+}
+
+interface ExpressionCounter {
+  candidates: number;
+  replaced: number;
+  failed: number;
+  refused: number;
+}
+
+/** Candidate source forwarded to the sandbox preparation phase. */
+export interface SandboxSourceCandidate {
+  readonly kind: "direct" | "replay";
+  readonly source: string;
+  readonly category: string;
+}
+
+interface DecoderExecutor {
+  readonly limits?: Pick<
+    QuickJSSandboxLimits,
+    "maxSourceLength" | "maxReplaySourceLength"
+  >;
+  readonly evaluate: (source: string) => SandboxOutcome;
+}
+
+interface PipelineOptions extends BasePipelineOptions {
+  readonly sandbox?: DecoderExecutor | null;
+  readonly expressionStats?: ExpressionStats;
+  readonly onSandboxSources?: (
+    candidates: readonly SandboxSourceCandidate[]
+  ) => void;
+}
+
+interface SandboxPipelineResult {
+  readonly code: string;
+  readonly sandbox: QuickJSSandboxStats | null;
+  readonly rounds: number;
+  readonly converged: boolean;
+  readonly stopReason: ReturnType<typeof fixpointStopReason>;
+  readonly expressionStats: ExpressionStats | null;
+}
+
+interface DecoderPluginOptions {
+  readonly onSources?: (candidates: readonly SandboxSourceCandidate[]) => void;
+  readonly dynamicEval?: boolean;
+  readonly dynamicConstants?: boolean;
+  readonly expressionStats?: ExpressionStats;
+}
+
+interface BabelPlugin {
+  readonly name?: string;
+  readonly visitor?: unknown;
+}
+
+// SAFETY: executeDecoderCalls currently lives on the checked JavaScript boundary; this local facade
+// records the Babel plugin contract consumed here until that module is migrated in the same package.
+const executeDecoderCallsTyped = executeDecoderCalls as (
+  sandbox: DecoderExecutor,
+  options: DecoderPluginOptions
+) => BabelPlugin;
 
 /**
  * 构造默认的去混淆 pass 列表。
@@ -63,8 +162,8 @@ import { beginGlobalAnalysisRound } from "./globals.js";
  * 16. 条件位置赋值恢复显式括号（Program.exit，纯输出形态）；
  * 17. directive 保护（Program.exit，必须最后执行）。
  */
-export function buildPlugins(options = {}) {
-  const plugins = [
+export function buildPlugins(options: PipelineOptions = {}) {
+  const plugins: BabelPlugin[] = [
     normalizeLiterals(),
     foldConstants(),
     foldRightHandSides(),
@@ -92,7 +191,7 @@ export function buildPlugins(options = {}) {
     // 之后才能命中这些调用。预扫描复用同一插件顺序，缓存键保持一致。
     ...(options.sandbox
       ? [
-          executeDecoderCalls(options.sandbox, {
+          executeDecoderCallsTyped(options.sandbox, {
             onSources: options.onSandboxSources,
             dynamicEval: options.dynamicEval,
             dynamicConstants: options.dynamicConstants,
@@ -132,7 +231,15 @@ export function buildPlugins(options = {}) {
  * `sandbox` 是同步 `evaluate()` 的执行器：真实 QuickJS 沙箱在异步阶段
  * 预计算，Babel pass 只读取结果。
  */
-function transformOptions(options, sandbox) {
+function transformOptions(
+  options: BasePipelineOptions & {
+    readonly expressionStats?: ExpressionStats;
+    readonly onSandboxSources?: (
+      candidates: readonly SandboxSourceCandidate[]
+    ) => void;
+  },
+  sandbox: DecoderExecutor | null
+) {
   beginGlobalAnalysisRound();
 
   const {
@@ -151,14 +258,15 @@ function transformOptions(options, sandbox) {
     sourceMaps = false,
   } = options;
 
-  return {
+  const transformInput: InputOptions = {
     filename,
     configFile: false,
     babelrc: false,
     sourceType,
     sourceMaps,
     parserOpts: {
-      plugins: parserPlugins,
+      // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+      plugins: [...parserPlugins] as ParserPlugin[],
       allowReturnOutsideFunction: true,
     },
     generatorOpts: {
@@ -166,6 +274,9 @@ function transformOptions(options, sandbox) {
       compact,
       retainLines: false,
     },
+    // SAFETY: Babel accepts PluginObject values here at runtime; its InputOptions type only models
+    // config targets rather than already-resolved visitor objects.
+    // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- Babel's InputOptions type excludes resolved plugin objects.
     plugins: buildPlugins({
       maxPasses,
       decodeStrings,
@@ -175,11 +286,22 @@ function transformOptions(options, sandbox) {
       expressionStats,
       sandbox,
       onSandboxSources,
-    }),
+    }) as unknown as PluginItem[],
   };
+
+  return transformInput;
 }
 
-function transformOnce(code, options, sandbox) {
+function transformOnce(
+  code: string,
+  options: BasePipelineOptions & {
+    readonly expressionStats?: ExpressionStats;
+    readonly onSandboxSources?: (
+      candidates: readonly SandboxSourceCandidate[]
+    ) => void;
+  },
+  sandbox: DecoderExecutor | null
+) {
   const result = transformSync(code, transformOptions(options, sandbox));
 
   if (!result || typeof result.code !== "string") {
@@ -196,10 +318,10 @@ function transformOnce(code, options, sandbox) {
  * 终止条件由共享固定点驱动统一为“上一轮状态 === 本轮状态”；振荡会在
  * 重复状态再次出现时提前停止并返回上一轮结果。
  */
-export function runPipeline(code, options) {
+export function runPipeline(code: string, options: DeobfuscateOptions) {
   const result = iterateToFixpoint(
     code,
-    (current) => transformOnce(current, options, options.sandbox),
+    (current: string) => transformOnce(current, options, null),
     { maxRounds: options.maxRounds ?? ROUND_BUDGETS.default }
   );
 
@@ -217,8 +339,9 @@ export function runPipeline(code, options) {
  * 固定点状态只比较生成后的代码字符串；沙箱统计 / 表达式计数是证据，
  * 不参与相等判定，否则每轮都会被误判为变化。
  */
-async function runSandboxPipeline(code, options) {
-  const { createQuickJSSandbox } = await import("../engine/quickjs-sandbox.js");
+async function runSandboxPipeline(code: string, options: DeobfuscateOptions) {
+  const { createQuickJSSandbox } =
+    await import("@cj/engine/quickjs-sandbox.js");
   const sandbox = await createQuickJSSandbox(options.sandboxOptions ?? {});
   // 显式传入的 maxRounds 必须被尊重；只有缺省时才使用沙箱路径默认的 8 轮。
   const maxRounds = options.maxRounds ?? ROUND_BUDGETS.sandbox;
@@ -226,7 +349,7 @@ async function runSandboxPipeline(code, options) {
 
   const result = await iterateToFixpointAsync(
     code,
-    async (current) => {
+    async (current: string) => {
       const sources = collectSandboxSources(current, options, sandbox);
 
       if (sources.direct.length > 0) {
@@ -242,7 +365,7 @@ async function runSandboxPipeline(code, options) {
     { maxRounds }
   );
 
-  return {
+  const pipelineResult: SandboxPipelineResult = {
     code: result.value,
     sandbox: sandbox.stats?.() ?? null,
     rounds: result.rounds,
@@ -250,10 +373,12 @@ async function runSandboxPipeline(code, options) {
     stopReason: fixpointStopReason(result),
     expressionStats: { ...expressionStats },
   };
+
+  return pipelineResult;
 }
 
 function createExpressionStats() {
-  return {
+  const stats: ExpressionStats = {
     rounds: 0,
     candidates: 0,
     replaced: 0,
@@ -267,6 +392,8 @@ function createExpressionStats() {
       refused: 0,
     },
   };
+
+  return stats;
 }
 
 /**
@@ -278,15 +405,24 @@ function createExpressionStats() {
  * 把沙箱执行器换成不回填结果的 collector；`executeDecoderCalls` 在
  * 原位置收集候选并交给回调。预扫描的输出被丢弃。
  */
-function collectSandboxSources(code, options, sandbox) {
-  const sources = { direct: [], replay: [] };
-  const collector = {
+function collectSandboxSources(
+  code: string,
+  options: DeobfuscateOptions,
+  sandbox: QuickJSSandbox
+) {
+  const sources: Record<"direct" | "replay", string[]> = {
+    direct: [],
+    replay: [],
+  };
+  const collector: DecoderExecutor = {
     limits: sandbox.limits,
     evaluate() {
-      return {
+      const failure: SandboxOutcome = {
         ok: false,
         error: { name: "SandboxError", message: "sandbox result not prepared" },
       };
+
+      return failure;
     },
   };
 
@@ -294,7 +430,7 @@ function collectSandboxSources(code, options, sandbox) {
     code,
     {
       ...options,
-      onSandboxSources(candidates) {
+      onSandboxSources(candidates: readonly SandboxSourceCandidate[]) {
         for (const candidate of candidates) {
           sources[candidate.kind].push(candidate.source);
         }
@@ -325,7 +461,7 @@ function collectSandboxSources(code, options, sandbox) {
  * @param {string} [options.filename]
  * @returns {string}
  */
-export function deobfuscate(code, options = {}) {
+export function deobfuscate(code: string, options: DeobfuscateOptions = {}) {
   if (options.sandbox) {
     throw new Error(
       "Sandbox execution requires deobfuscateAsync(); the sync API cannot await QuickJS initialization"
@@ -350,7 +486,10 @@ export function deobfuscate(code, options = {}) {
  *   （timeoutMs / memoryLimitBytes / maxStackSizeBytes / maxStringLength）
  * @returns {Promise<string>}
  */
-export async function deobfuscateAsync(code, options = {}) {
+export async function deobfuscateAsync(
+  code: string,
+  options: DeobfuscateOptions = {}
+) {
   if (!options.sandbox) {
     return runPipeline(code, options);
   }
@@ -372,7 +511,10 @@ export async function deobfuscateAsync(code, options = {}) {
  * @param {string} code
  * @param {object} [options]
  */
-export async function deobfuscateAsyncWithEvidence(code, options = {}) {
+export async function deobfuscateAsyncWithEvidence(
+  code: string,
+  options: DeobfuscateOptions = {}
+) {
   if (!options.sandbox) {
     return {
       code: runPipeline(code, options),

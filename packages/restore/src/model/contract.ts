@@ -1,9 +1,40 @@
 import traverseModule from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
+import type { File } from "@babel/types";
+import { hashJson } from "@cj/engine/hash.js";
 
-import { hashJson } from "../../engine/hash.js";
+import type {
+  BuildContractOptions,
+  Contract,
+  ContractCheck,
+  InternalBindingCheck,
+  InternalBindingContext,
+  InternalBindingEvaluation,
+  InternalBindingPermission,
+  InternalBindingPlan,
+  InternalBindingSafety,
+  InternalBindings,
+  InternalBindingsPlanLike,
+  ModuleLinkageEntry,
+} from "./contract-types.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+export type {
+  BuildContractOptions,
+  Contract,
+  ContractCheck,
+  ContractFailure,
+  ContractInternalBindingFacts,
+  ImportSpecifierDescription,
+  InternalBindingCheck,
+  InternalBindingPermission,
+  InternalBindingPlan,
+  InternalBindingSafety,
+  InternalBindings,
+  ModuleLinkageEntry,
+} from "./contract-types.js";
+
+const traverse = traverseModule;
 
 /**
  * 结构契约：重建前后必须逐项保持的静态不变量。
@@ -19,20 +50,8 @@ const traverse = traverseModule.default ?? traverseModule;
  * 传入 `options.internalBindings` 时，额外附带 `internalBindingFacts`
  * （声明种类、静态观测面、调用方声明的权限），供扩展校验使用。这些字段
  * 只属于显式启用的新路径，不会改变默认 `inputContractHash`。
- *
- * @param {import("@babel/types").File} ast
- * @param {{
- *   internalBindings?:
- *     | string[]
- *     | {
- *         names?: string[],
- *         internal?: string[],
- *         added?: string[],
- *         removed?: string[],
- *       },
- * }} [options]
  */
-export function buildContract(ast, options = {}) {
+export function buildContract(ast: File, options: BuildContractOptions = {}) {
   return buildContractCore(
     ast,
     normalizeInternalBindingPlan(options?.internalBindings)
@@ -51,36 +70,12 @@ export function buildContract(ast, options = {}) {
  * - `programBindings` 只对“非内部绑定”要求名字集合完全相等；
  * - 每个声明的内部绑定必须通过 `internalBindings` 守卫（见
  *   {@link checkInternalBindings}）。
- *
- * @param {ReturnType<typeof buildContract>} input
- * @param {import("@babel/types").File | null} outputAst
- * @param {string | null} [forcedFailure] 仅用于故障注入测试
- * @param {{
- *   internalBindings?:
- *     | string[]
- *     | {
- *         names?: string[],
- *         internal?: string[],
- *         added?: string[],
- *         removed?: string[],
- *       },
- * }} [options]
- * @returns {{
- *   ok: boolean,
- *   checks: Record<string, "pass" | "fail">,
- *   failure: null | {
- *     check: string,
- *     code: string,
- *     reason?: string,
- *     message: string,
- *   },
- * }}
  */
 export function checkContract(
-  input,
-  outputAst,
-  forcedFailure = null,
-  options = {}
+  input: Contract,
+  outputAst: File | null,
+  forcedFailure: string | null = null,
+  options: BuildContractOptions = {}
 ) {
   if (forcedFailure) {
     return failure(forcedFailure, "forced failure for fault-injection test");
@@ -100,13 +95,17 @@ export function checkContract(
   const output = buildContractCore(outputAst, plan);
 
   if (!plan) {
-    for (const check of ["directives", "moduleLinkage", "programBindings"]) {
+    for (const check of [
+      "directives",
+      "moduleLinkage",
+      "programBindings",
+    ] as const) {
       if (hashJson(input[check]) !== hashJson(output[check])) {
         return failure(check, `重建改变了 ${check} 契约`);
       }
     }
 
-    return {
+    const result: ContractCheck = {
       ok: true,
       checks: {
         parse: "pass",
@@ -116,6 +115,8 @@ export function checkContract(
       },
       failure: null,
     };
+
+    return result;
   }
 
   if (hashJson(input.directives) !== hashJson(output.directives)) {
@@ -130,22 +131,24 @@ export function checkContract(
     });
   }
 
-  const result = evaluateInternalBindingPolicy(input, output, outputAst, plan);
+  const policy = evaluateInternalBindingPolicy(input, output, outputAst, plan);
 
-  if (!result.ok) {
+  if (!policy.ok) {
     return extendedFailure(
       "internalBindings",
-      result.message,
+      policy.message,
       { programBindings: "fail", internalBindings: "fail" },
-      result.reason
+      policy.reason
     );
   }
 
-  return {
+  const result: ContractCheck = {
     ok: true,
     checks: extendedChecks(),
     failure: null,
   };
+
+  return result;
 }
 
 /**
@@ -159,56 +162,28 @@ export function checkContract(
  *
  * 独立路径要求 `inputContract` 由 `buildContract(inputAst, { internalBindings })`
  * 生成，否则删除/种类变化会以 `internal-binding-metadata-missing` 拒绝。
- *
- * @param {ReturnType<typeof buildContract>} inputContract
- * @param {import("@babel/types").File | null} outputAst
- * @param {{
- *   internalBindings?:
- *     | string[]
- *     | {
- *         names?: string[],
- *         internal?: string[],
- *         added?: string[],
- *         removed?: string[],
- *       },
- * } | string[] | {
- *   names?: string[],
- *   internal?: string[],
- *   added?: string[],
- *   removed?: string[],
- * }} [plan]
- * @returns {{
- *   ok: boolean,
- *   checks: { internalBindings: "pass" | "fail" },
- *   failure: null | {
- *     check: string,
- *     code: string,
- *     reason: string,
- *     message: string,
- *   },
- * }}
  */
-export function checkInternalBindings(inputContract, outputAst, plan = {}) {
-  const rawPlan =
-    plan &&
-    typeof plan === "object" &&
-    !Array.isArray(plan) &&
-    Object.prototype.hasOwnProperty.call(plan, "internalBindings")
-      ? plan.internalBindings
-      : plan;
+export function checkInternalBindings(
+  inputContract: Contract,
+  outputAst: File | null,
+  plan: InternalBindings | BuildContractOptions = {}
+) {
+  const rawPlan = isBuildContractOptions(plan) ? plan.internalBindings : plan;
 
   const normalized = normalizeInternalBindingPlan(rawPlan);
 
   if (!normalized || normalized.size === 0) {
-    return {
+    const clean: InternalBindingCheck = {
       ok: true,
       checks: { internalBindings: "pass" },
       failure: null,
     };
+
+    return clean;
   }
 
   if (!outputAst) {
-    return {
+    const unparsable: InternalBindingCheck = {
       ok: false,
       checks: { internalBindings: "fail" },
       failure: {
@@ -218,38 +193,47 @@ export function checkInternalBindings(inputContract, outputAst, plan = {}) {
         message: "重建结果无法解析",
       },
     };
+
+    return unparsable;
   }
 
   const output = buildContractCore(outputAst, normalized);
-  const result = evaluateInternalBindingPolicy(
+  const policy = evaluateInternalBindingPolicy(
     inputContract,
     output,
     outputAst,
     normalized
   );
 
-  if (!result.ok) {
-    return {
+  if (!policy.ok) {
+    const rejected: InternalBindingCheck = {
       ok: false,
       checks: { internalBindings: "fail" },
       failure: {
         check: "internalBindings",
         code: "contract-violation",
-        reason: result.reason,
-        message: result.message,
+        reason: policy.reason,
+        message: policy.message,
       },
     };
+
+    return rejected;
   }
 
-  return {
+  const accepted: InternalBindingCheck = {
     ok: true,
     checks: { internalBindings: "pass" },
     failure: null,
   };
+
+  return accepted;
 }
 
-function buildContractCore(ast, plan) {
-  const contract = {
+function buildContractCore(
+  ast: File,
+  plan: Map<string, InternalBindingPermission> | null
+) {
+  const contract: Contract = {
     directives: ast.program.directives.map(
       (directive) => directive.value.value
     ),
@@ -271,8 +255,8 @@ function buildContractCore(ast, plan) {
   return contract;
 }
 
-function failure(check, message) {
-  return {
+function failure(check: string, message: string) {
+  const result: ContractCheck = {
     ok: false,
     checks: {
       parse: check === "parse" ? "fail" : "pass",
@@ -282,9 +266,11 @@ function failure(check, message) {
     },
     failure: { check, code: "contract-violation", message },
   };
+
+  return result;
 }
 
-function extendedChecks(overrides = {}) {
+function extendedChecks(overrides: Record<string, "pass" | "fail"> = {}) {
   return {
     parse: "pass",
     directives: "pass",
@@ -292,11 +278,16 @@ function extendedChecks(overrides = {}) {
     programBindings: "pass",
     internalBindings: "pass",
     ...overrides,
-  };
+  } satisfies Record<string, "pass" | "fail">;
 }
 
-function extendedFailure(check, message, overrides = {}, reason = null) {
-  return {
+function extendedFailure(
+  check: string,
+  message: string,
+  overrides: Record<string, "pass" | "fail"> = {},
+  reason: string | null = null
+) {
+  const result: ContractCheck = {
     ok: false,
     checks: extendedChecks(overrides),
     failure: {
@@ -306,6 +297,8 @@ function extendedFailure(check, message, overrides = {}, reason = null) {
       message,
     },
   };
+
+  return result;
 }
 
 const BLOCK_SCOPED_KINDS = new Set(["let", "const"]);
@@ -313,32 +306,23 @@ const GLOBAL_PROPERTY_KINDS = new Set(["var", "function"]);
 const GLOBAL_OBJECT_NAMES = new Set(["globalThis", "window", "self", "global"]);
 const PLAN_KEYS = new Set(["names", "internal", "added", "removed"]);
 
-/**
- * 归一化调用方声明的内部绑定计划。
- *
- * - 数组：每个名字都允许新增或删除（方向仍由实际差异决定）；
- * - 对象：`names` / `internal` 允许双向；`added` 只允许新增；`removed`
- *   只允许删除。显式 `removed` 是删除的必要条件，但不是充分条件——
- *   输入契约里若有声明种类与静态观测面，仍会继续校验。
- * - `undefined` / `null`：不启用扩展路径，返回 `null`。
- *
- * @param {unknown} value
- * @returns {Map<string, { added: boolean, removed: boolean }> | null}
- */
-function normalizeInternalBindingPlan(value) {
+/** 归一化调用方声明的内部绑定计划。 */
+function normalizeInternalBindingPlan(
+  value: InternalBindings | null | undefined
+) {
   if (value == null) {
     return null;
   }
 
   if (Array.isArray(value)) {
-    const permissions = new Map();
+    const permissions = new Map<string, InternalBindingPermission>();
 
     addPlanNames(permissions, value, true, true);
 
     return permissions;
   }
 
-  if (typeof value !== "object") {
+  if (typeof value !== "object" || !isInternalBindingPlan(value)) {
     throw new TypeError(
       "internalBindings must be an array of names or a plan object"
     );
@@ -354,7 +338,7 @@ function normalizeInternalBindingPlan(value) {
     }
   }
 
-  const permissions = new Map();
+  const permissions = new Map<string, InternalBindingPermission>();
 
   addPlanNames(permissions, value.names ?? value.internal ?? [], true, true);
   addPlanNames(permissions, value.added ?? [], true, false);
@@ -363,7 +347,18 @@ function normalizeInternalBindingPlan(value) {
   return permissions;
 }
 
-function addPlanNames(permissions, names, added, removed) {
+function isInternalBindingPlan(
+  value: InternalBindings
+): value is InternalBindingPlan {
+  return !Array.isArray(value);
+}
+
+function addPlanNames(
+  permissions: Map<string, InternalBindingPermission>,
+  names: readonly string[] | undefined,
+  added: boolean,
+  removed: boolean
+) {
   if (!Array.isArray(names)) {
     throw new TypeError("internalBindings name lists must be arrays");
   }
@@ -385,8 +380,8 @@ function addPlanNames(permissions, names, added, removed) {
   }
 }
 
-function planToPermissions(plan) {
-  const permissions = {};
+function planToPermissions(plan: Map<string, InternalBindingPermission>) {
+  const permissions: Record<string, InternalBindingPermission> = {};
 
   for (const [name, entry] of plan) {
     permissions[name] = { added: entry.added, removed: entry.removed };
@@ -395,12 +390,14 @@ function planToPermissions(plan) {
   return permissions;
 }
 
-function permissionsToPlan(permissions) {
+function permissionsToPlan(
+  permissions: Record<string, InternalBindingPermission> | null | undefined
+) {
   if (!permissions || typeof permissions !== "object") {
     return null;
   }
 
-  const plan = new Map();
+  const plan = new Map<string, InternalBindingPermission>();
 
   for (const [name, entry] of Object.entries(permissions)) {
     plan.set(name, {
@@ -428,23 +425,31 @@ function permissionsToPlan(permissions) {
  * 静态观测面规则：内部绑定不得被 export、不得被 `eval` / `with` /
  * 动态属性读取，也不得通过全局对象成员观察。删除后输出中不得残留
  * 未绑定引用。
- *
- * @param {object} input
- * @param {object} output
- * @param {import("@babel/types").File} outputAst
- * @param {Map<string, { added: boolean, removed: boolean }>} plan
- * @returns {{ ok: true } | { ok: false, reason: string, message: string }}
  */
-function evaluateInternalBindingPolicy(input, output, outputAst, plan) {
-  const context = {
+function evaluateInternalBindingPolicy(
+  input: Contract,
+  output: Contract,
+  outputAst: File,
+  plan: Map<string, InternalBindingPermission>
+) {
+  const inputFacts = input.internalBindingFacts ?? null;
+  const outputFacts = output.internalBindingFacts ?? null;
+  const inputKinds: Record<string, string[]> = inputFacts?.kinds ?? {};
+  const outputKinds: Record<string, string[]> = outputFacts?.kinds ?? {};
+  const inputSafety: Record<string, InternalBindingSafety> =
+    inputFacts?.safety ?? {};
+  const outputSafety: Record<string, InternalBindingSafety> =
+    outputFacts?.safety ?? {};
+
+  const context: InternalBindingContext = {
     inputNames: new Set(input.programBindings ?? []),
     outputNames: new Set(output.programBindings ?? []),
-    inputFacts: input.internalBindingFacts ?? null,
-    outputFacts: output.internalBindingFacts ?? null,
-    inputKinds: input.internalBindingFacts?.kinds ?? {},
-    outputKinds: output.internalBindingFacts?.kinds ?? {},
-    inputSafety: input.internalBindingFacts?.safety ?? {},
-    outputSafety: output.internalBindingFacts?.safety ?? {},
+    inputFacts,
+    outputFacts,
+    inputKinds,
+    outputKinds,
+    inputSafety,
+    outputSafety,
     outputAst,
   };
 
@@ -462,10 +467,15 @@ function evaluateInternalBindingPolicy(input, output, outputAst, plan) {
     }
   }
 
-  return { ok: true };
+  const accepted: InternalBindingEvaluation = { ok: true };
+
+  return accepted;
 }
 
-function firstUndeclaredDifference(context, plan) {
+function firstUndeclaredDifference(
+  context: InternalBindingContext,
+  plan: Map<string, InternalBindingPermission>
+) {
   for (const name of context.inputNames) {
     if (!context.outputNames.has(name) && !plan.has(name)) {
       return violation(
@@ -487,7 +497,11 @@ function firstUndeclaredDifference(context, plan) {
   return null;
 }
 
-function evaluateOneInternalBinding(context, name, permissions) {
+function evaluateOneInternalBinding(
+  context: InternalBindingContext,
+  name: string,
+  permissions: InternalBindingPermission
+) {
   const inInput = context.inputNames.has(name);
   const inOutput = context.outputNames.has(name);
 
@@ -504,19 +518,28 @@ function evaluateOneInternalBinding(context, name, permissions) {
   }
 
   // 声明但输入 / 输出都不存在：没有可校验的差异。
-  return { ok: true };
+  const accepted: InternalBindingEvaluation = { ok: true };
+
+  return accepted;
 }
 
-function evaluateBindingKindTransition(context, name) {
+function evaluateBindingKindTransition(
+  context: InternalBindingContext,
+  name: string
+) {
   if (!context.inputFacts || !context.outputFacts) {
-    return { ok: true };
+    const accepted: InternalBindingEvaluation = { ok: true };
+
+    return accepted;
   }
 
   const before = kindsHaveGlobalProperty(context.inputKinds[name]);
   const after = kindsHaveGlobalProperty(context.outputKinds[name]);
 
   if (before === after) {
-    return { ok: true };
+    const accepted: InternalBindingEvaluation = { ok: true };
+
+    return accepted;
   }
 
   return violation(
@@ -525,7 +548,11 @@ function evaluateBindingKindTransition(context, name) {
   );
 }
 
-function evaluateBindingRemoval(context, name, permissions) {
+function evaluateBindingRemoval(
+  context: InternalBindingContext,
+  name: string,
+  permissions: InternalBindingPermission
+) {
   if (!permissions.removed) {
     return violation(
       "internal-binding-removal-not-declared",
@@ -563,10 +590,16 @@ function evaluateBindingRemoval(context, name, permissions) {
     );
   }
 
-  return { ok: true };
+  const accepted: InternalBindingEvaluation = { ok: true };
+
+  return accepted;
 }
 
-function evaluateBindingAddition(context, name, permissions) {
+function evaluateBindingAddition(
+  context: InternalBindingContext,
+  name: string,
+  permissions: InternalBindingPermission
+) {
   if (!permissions.added) {
     return violation(
       "internal-binding-addition-not-declared",
@@ -597,53 +630,58 @@ function evaluateBindingAddition(context, name, permissions) {
     return violation(unsafe.reason, unsafe.message(name));
   }
 
-  return { ok: true };
+  const accepted: InternalBindingEvaluation = { ok: true };
+
+  return accepted;
 }
 
-function violation(reason, message) {
-  return { ok: false, reason, message };
+function violation(reason: string, message: string) {
+  const result: InternalBindingEvaluation = { ok: false, reason, message };
+
+  return result;
 }
 
-function metadataMissing(name) {
+function metadataMissing(name: string) {
   return violation(
     "internal-binding-metadata-missing",
     `内部绑定 ${name} 缺少输入/输出声明种类元数据；请用 buildContract(ast, { internalBindings }) 构建输入契约`
   );
 }
 
-function safetyViolation(safety) {
+function safetyViolation(safety: InternalBindingSafety | undefined) {
   if (!safety) {
     return {
       reason: "internal-binding-metadata-missing",
-      message: (name) => `内部绑定 ${name} 缺少静态观测面元数据`,
+      message: (name: string) => `内部绑定 ${name} 缺少静态观测面元数据`,
     };
   }
 
   if (safety.exported) {
     return {
       reason: "internal-binding-exported",
-      message: (name) => `内部绑定 ${name} 被 export，宿主可观察`,
+      message: (name: string) => `内部绑定 ${name} 被 export，宿主可观察`,
     };
   }
 
   if (safety.dynamicRead) {
     return {
       reason: "internal-binding-dynamic-read",
-      message: (name) => `内部绑定 ${name} 可能被 eval / with / 动态属性读取`,
+      message: (name: string) =>
+        `内部绑定 ${name} 可能被 eval / with / 动态属性读取`,
     };
   }
 
   if (safety.hostObserved) {
     return {
       reason: "internal-binding-host-observed",
-      message: (name) => `内部绑定 ${name} 被全局对象成员访问观察`,
+      message: (name: string) => `内部绑定 ${name} 被全局对象成员访问观察`,
     };
   }
 
   return null;
 }
 
-function kindsHaveGlobalProperty(kinds) {
+function kindsHaveGlobalProperty(kinds: readonly string[] | null | undefined) {
   return (kinds ?? []).some((kind) => GLOBAL_PROPERTY_KINDS.has(kind));
 }
 
@@ -651,10 +689,10 @@ function kindsHaveGlobalProperty(kinds) {
  * 收集顶层声明的名字 -> 声明种类。与 `collectProgramBindings` 扫描同一组
  * Program.body 直接声明，保证两个视图一致。
  */
-function collectBindingKinds(body) {
-  const kinds = {};
+function collectBindingKinds(body: t.Statement[]) {
+  const kinds: Record<string, string[]> = {};
 
-  const add = (name, kind) => {
+  const add = (name: string, kind: string) => {
     const list = kinds[name] ?? [];
 
     if (!list.includes(kind)) {
@@ -664,7 +702,7 @@ function collectBindingKinds(body) {
     kinds[name] = list;
   };
 
-  const addDeclaration = (declaration) => {
+  const addDeclaration = (declaration: t.Node) => {
     if (t.isVariableDeclaration(declaration)) {
       for (const name of Object.keys(t.getBindingIdentifiers(declaration))) {
         add(name, declaration.kind);
@@ -715,8 +753,8 @@ function collectBindingKinds(body) {
     }
   }
 
-  for (const name of Object.keys(kinds)) {
-    kinds[name].sort();
+  for (const list of Object.values(kinds)) {
+    list.sort();
   }
 
   return kinds;
@@ -726,9 +764,9 @@ function collectBindingKinds(body) {
  * 静态观测面扫描：记录每个声明的内部绑定是否被 export、动态读取或通过
  * 全局对象观察。全部为保守近似；命中即拒绝，不做「可能安全」的推断。
  */
-function collectInternalBindingSafety(ast, names) {
+function collectInternalBindingSafety(ast: File, names: readonly string[]) {
   const nameSet = new Set(names);
-  const safety = {};
+  const safety: Record<string, InternalBindingSafety> = {};
 
   for (const name of names) {
     safety[name] = { exported: false, dynamicRead: false, hostObserved: false };
@@ -738,9 +776,9 @@ function collectInternalBindingSafety(ast, names) {
     return safety;
   }
 
-  const programBindings = new Map();
+  const programBindings = new Map<string, Binding | null | undefined>();
 
-  const programBinding = (scope, name) => {
+  const programBinding = (scope: Scope, name: string) => {
     if (!programBindings.has(name)) {
       programBindings.set(name, scope.getProgramParent().getBinding(name));
     }
@@ -748,7 +786,7 @@ function collectInternalBindingSafety(ast, names) {
     return programBindings.get(name);
   };
 
-  const isInternalReference = (path, name) => {
+  const isInternalReference = (path: NodePath, name: string) => {
     const binding = path.scope.getBinding(name);
 
     if (!binding) {
@@ -758,19 +796,28 @@ function collectInternalBindingSafety(ast, names) {
     return binding === programBinding(path.scope, name);
   };
 
-  const mark = (name, flag) => {
-    if (safety[name]) {
-      safety[name][flag] = true;
+  const mark = (name: string, flag: keyof InternalBindingSafety) => {
+    const entry = safety[name];
+
+    if (entry) {
+      entry[flag] = true;
     }
   };
 
-  const markAll = (flag) => {
+  const markAll = (flag: keyof InternalBindingSafety) => {
     for (const name of names) {
-      safety[name][flag] = true;
+      const entry = safety[name];
+
+      if (entry) {
+        entry[flag] = true;
+      }
     }
   };
 
-  const markReferences = (nodePath, flag) => {
+  const markReferences = (
+    nodePath: NodePath | null | undefined,
+    flag: keyof InternalBindingSafety
+  ) => {
     if (!nodePath?.node) {
       return;
     }
@@ -797,7 +844,7 @@ function collectInternalBindingSafety(ast, names) {
     });
   };
 
-  const markReferencesExported = (nodePath) =>
+  const markReferencesExported = (nodePath: NodePath | null | undefined) =>
     markReferences(nodePath, "exported");
 
   traverse(ast, {
@@ -856,7 +903,10 @@ function collectInternalBindingSafety(ast, names) {
     },
     ExportNamedDeclaration(path) {
       for (const specifier of path.node.specifiers) {
-        const local = specifier.local?.name;
+        const local =
+          "local" in specifier && t.isIdentifier(specifier.local)
+            ? specifier.local.name
+            : undefined;
 
         if (local && nameSet.has(local)) {
           mark(local, "exported");
@@ -889,11 +939,15 @@ function collectInternalBindingSafety(ast, names) {
   return safety;
 }
 
-function isUnboundIdentifier(node, path, name) {
+function isUnboundIdentifier(
+  node: t.Node | null | undefined,
+  path: NodePath,
+  name: string
+) {
   return t.isIdentifier(node, { name }) && !path.scope.getBinding(name);
 }
 
-function isGlobalObject(node, path) {
+function isGlobalObject(node: t.Node, path: NodePath) {
   if (t.isIdentifier(node)) {
     return (
       GLOBAL_OBJECT_NAMES.has(node.name) && !path.scope.getBinding(node.name)
@@ -908,7 +962,7 @@ function isGlobalObject(node, path) {
 }
 
 /** `a.b.c` 的根对象是否为全局对象（`globalThis` / `window` / 顶层 `this`）。 */
-function isGlobalMemberTarget(node, path) {
+function isGlobalMemberTarget(node: t.Node, path: NodePath) {
   if (!t.isMemberExpression(node)) {
     return false;
   }
@@ -922,7 +976,7 @@ function isGlobalMemberTarget(node, path) {
   return isGlobalObject(root, path);
 }
 
-function staticMemberName(node) {
+function staticMemberName(node: t.Node | null | undefined) {
   if (!t.isMemberExpression(node)) {
     return null;
   }
@@ -946,7 +1000,7 @@ function staticMemberName(node) {
   return null;
 }
 
-function isModuleExports(node) {
+function isModuleExports(node: t.Node | null | undefined) {
   return (
     t.isMemberExpression(node) &&
     !node.computed &&
@@ -955,7 +1009,7 @@ function isModuleExports(node) {
   );
 }
 
-function isCjsExportTarget(node) {
+function isCjsExportTarget(node: t.Node | null | undefined) {
   if (!t.isMemberExpression(node)) {
     return false;
   }
@@ -971,7 +1025,7 @@ function isCjsExportTarget(node) {
   return false;
 }
 
-function isExportsDefineProperty(path) {
+function isExportsDefineProperty(path: NodePath<t.CallExpression>) {
   const { callee } = path.node;
 
   if (
@@ -997,7 +1051,7 @@ function isExportsDefineProperty(path) {
  * 删除内部绑定后，输出中不得再有无法解析的引用。嵌套作用域内的同名绑定
  * 是独立绑定，不视为悬挂引用。
  */
-function hasDanglingReference(ast, name) {
+function hasDanglingReference(ast: File, name: string) {
   let dangling = false;
 
   traverse(ast, {
@@ -1018,8 +1072,8 @@ function hasDanglingReference(ast, name) {
   return dangling;
 }
 
-function collectModuleLinkage(body) {
-  const entries = [];
+function collectModuleLinkage(body: t.Statement[]) {
+  const entries: ModuleLinkageEntry[] = [];
 
   for (const node of body) {
     if (t.isImportDeclaration(node)) {
@@ -1042,9 +1096,11 @@ function collectModuleLinkage(body) {
           : null,
         specifiers: node.specifiers.map((specifier) => ({
           kind: specifier.type,
-          local: specifier.local?.name ?? null,
-          exported:
-            specifier.exported?.name ?? specifier.exported?.value ?? null,
+          local:
+            "local" in specifier && t.isIdentifier(specifier.local)
+              ? specifier.local.name
+              : null,
+          exported: exportedName(specifier.exported),
         })),
       });
       continue;
@@ -1054,7 +1110,7 @@ function collectModuleLinkage(body) {
       entries.push({
         type: "export-default",
         declarationType: node.declaration.type,
-        name: node.declaration.id?.name ?? null,
+        name: declarationName(node.declaration),
       });
       continue;
     }
@@ -1063,7 +1119,7 @@ function collectModuleLinkage(body) {
       entries.push({
         type: "export-all",
         source: node.source.value,
-        exported: node.exported?.name ?? node.exported?.value ?? null,
+        exported: null,
       });
     }
   }
@@ -1071,7 +1127,25 @@ function collectModuleLinkage(body) {
   return entries;
 }
 
-function describeSpecifier(specifier) {
+/** export 说明符的规范名字（Identifier.name 或 StringLiteral.value）。 */
+function exportedName(node: t.Node | null) {
+  if (t.isIdentifier(node)) {
+    return node.name;
+  }
+
+  if (t.isStringLiteral(node)) {
+    return node.value;
+  }
+
+  return null;
+}
+
+function describeSpecifier(
+  specifier:
+    | t.ImportSpecifier
+    | t.ImportDefaultSpecifier
+    | t.ImportNamespaceSpecifier
+) {
   if (t.isImportDefaultSpecifier(specifier)) {
     return {
       kind: "default",
@@ -1087,13 +1161,15 @@ function describeSpecifier(specifier) {
   return {
     kind: "named",
     local: specifier.local.name,
-    imported: specifier.imported?.name ?? specifier.imported?.value ?? null,
+    imported: t.isIdentifier(specifier.imported)
+      ? specifier.imported.name
+      : (specifier.imported?.value ?? null),
     importKind: specifier.importKind ?? "value",
   };
 }
 
-function collectProgramBindings(body) {
-  const names = new Set();
+function collectProgramBindings(body: t.Statement[]) {
+  const names = new Set<string>();
 
   for (const node of body) {
     if (t.isVariableDeclaration(node)) {
@@ -1144,14 +1220,34 @@ function collectProgramBindings(body) {
   return [...names].sort();
 }
 
-function declarationNames(declaration) {
+function declarationNames(declaration: t.Declaration | t.Expression) {
   if (t.isVariableDeclaration(declaration)) {
     return Object.keys(t.getBindingIdentifiers(declaration)).sort();
   }
 
-  if (declaration.id) {
-    return [declaration.id.name];
+  const name = declarationName(declaration);
+
+  return name === null ? [] : [name];
+}
+
+/** 声明节点的稳定名字；无标识符时返回 null。 */
+function declarationName(declaration: t.Node) {
+  if (!("id" in declaration)) {
+    return null;
   }
 
-  return [];
+  const { id } = declaration;
+
+  return t.isIdentifier(id) ? id.name : null;
+}
+
+/** 判断 `checkInternalBindings()` 的第三参数是否是可分离的 options 对象。 */
+function isBuildContractOptions(
+  value: InternalBindingsPlanLike | undefined
+): value is BuildContractOptions {
+  return Boolean(
+    value != null &&
+    !Array.isArray(value) &&
+    Object.prototype.hasOwnProperty.call(value, "internalBindings")
+  );
 }

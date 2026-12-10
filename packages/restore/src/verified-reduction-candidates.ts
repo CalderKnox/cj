@@ -1,0 +1,450 @@
+import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import * as t from "@babel/types";
+import {
+  isDeadBinding,
+  isDirectFunctionBody,
+} from "@cj/analysis/references.js";
+
+import {
+  analyzeIife,
+  hoistableIifeAssignment,
+  hoistableIifeInitializer,
+  iifeOverhead,
+  inlineIifeExpression,
+  isPrimitiveLiteral,
+} from "./iife-reduction.js";
+
+const traverse = traverseModule;
+
+/** 归约预算。 */
+export interface ReductionSettings {
+  maxCandidates: number;
+  maxAccepted: number;
+  maxRounds: number;
+  minBodyBytes: number;
+  minLiteralEntries: number;
+  maxAttemptsInAudit: number;
+}
+
+/** 洞察证据里参与候选排序的条目。 */
+export interface EvidenceEntry {
+  name?: string;
+  bindingKey?: string;
+  accessPath?: string;
+}
+
+/** 仅用于候选排序的洞察证据子集。 */
+export interface ReductionEvidence {
+  candidates?: {
+    unreachableFunctions?: readonly EvidenceEntry[];
+    deadBindings?: readonly EvidenceEntry[];
+    nonCallableCalls?: readonly EvidenceEntry[];
+  };
+}
+
+/** 一条删除 / 桩化候选。 */
+export interface ReductionCandidate {
+  kind: string;
+  nodeType: string;
+  start: number | null;
+  end: number | null;
+  estimate: number;
+  label?: string;
+  path?: string;
+  staticallyDead?: boolean;
+  literalKind?: "array" | "object";
+  unresolvedHiddenCall?: boolean;
+}
+
+/**
+ * 候选发现阶段：只做确定性遍历并记录候选，不做静态守卫 / 去重。
+ * 输出顺序即 AST 遍历顺序，由调用方按同一顺序做验证与过滤。
+ */
+export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
+  const candidates: ReductionCandidate[] = [];
+  let callCount = 0;
+
+  traverse(ast, {
+    Function(path) {
+      if (
+        !path.isFunctionDeclaration() &&
+        !path.isFunctionExpression() &&
+        !path.isArrowFunctionExpression()
+      ) {
+        return;
+      }
+
+      const { body, start, end } = path.node;
+
+      if (!body || start == null || end == null) {
+        return;
+      }
+
+      const bodyLength = (body.end ?? 0) - (body.start ?? 0);
+
+      if (bodyLength < settings.minBodyBytes) {
+        return;
+      }
+
+      if (body.type === "BlockStatement" && body.body.length === 0) {
+        return;
+      }
+
+      candidates.push({
+        kind: "stub-function-body",
+        nodeType: path.node.type,
+        start,
+        end,
+        estimate: Math.max(0, bodyLength - 2),
+        label: functionLabel(path.node),
+        staticallyDead: isStaticallyDeadFunction(path),
+      });
+    },
+    VariableDeclarator(path) {
+      const { init, id, start, end } = path.node;
+
+      if (!init || start == null || end == null || !t.isIdentifier(id)) {
+        return;
+      }
+
+      const binding = path.scope.getBinding(id.name);
+      const initLength = (init.end ?? 0) - (init.start ?? 0);
+
+      if (isDeadBinding(binding)) {
+        candidates.push({
+          kind: "remove-declarator",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, end - start),
+          label: id.name,
+        });
+      }
+
+      if (
+        t.isArrayExpression(init) &&
+        init.elements.length >= settings.minLiteralEntries
+      ) {
+        candidates.push({
+          kind: "stub-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength - 2),
+          label: id.name,
+          literalKind: "array",
+        });
+      }
+
+      if (
+        t.isObjectExpression(init) &&
+        init.properties.length >= settings.minLiteralEntries
+      ) {
+        candidates.push({
+          kind: "stub-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength - 2),
+          label: id.name,
+          literalKind: "object",
+        });
+      }
+
+      if (isPrimitiveLiteral(init) && path.parentPath.node.kind !== "const") {
+        candidates.push({
+          kind: "strip-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength + 3),
+          label: id.name,
+        });
+      }
+
+      if (hoistableIifeInitializer(path)) {
+        candidates.push({
+          kind: "hoist-iife-initializer",
+          nodeType: path.node.type,
+          start,
+          end,
+          estimate: Math.max(0, initLength),
+          label: id.name,
+        });
+      }
+    },
+    AssignmentExpression(path) {
+      const statementPath = path.parentPath;
+
+      if (!statementPath?.isExpressionStatement()) {
+        return;
+      }
+
+      if (!hoistableIifeAssignment(path.node)) {
+        return;
+      }
+
+      const statement = statementPath.node;
+
+      if (statement.start == null || statement.end == null) {
+        return;
+      }
+
+      candidates.push({
+        kind: "hoist-iife-assignment",
+        nodeType: statement.type,
+        start: statement.start,
+        end: statement.end,
+        estimate: Math.max(
+          0,
+          (path.node.right.end ?? 0) - (path.node.right.start ?? 0)
+        ),
+        label: "iife-assign",
+      });
+    },
+    IfStatement(path) {
+      const statement = unwrapIfAssignment(path.node);
+
+      if (!statement) {
+        return;
+      }
+
+      const { start, end } = path.node;
+
+      if (start == null || end == null) {
+        return;
+      }
+
+      candidates.push({
+        kind: "unwrap-if-assignment",
+        nodeType: path.node.type,
+        start,
+        end,
+        estimate: Math.max(
+          0,
+          end - start - ((statement.end ?? 0) - (statement.start ?? 0))
+        ),
+        label: "if-assignment",
+      });
+    },
+    ExpressionStatement(path) {
+      const allowVar = !path.parentPath?.isProgram();
+      const analysis = analyzeIife(path.node, {
+        allowVar,
+        allowTopLevelVar: true,
+        allowTrailingReturn: true,
+      });
+
+      if (analysis) {
+        candidates.push({
+          kind: analysis.trailingReturn ? "unwrap-iife-return" : "unwrap-iife",
+          nodeType: "ExpressionStatement",
+          start: path.node.start ?? null,
+          end: path.node.end ?? null,
+          estimate: iifeOverhead(path.node, {
+            allowVar,
+            allowTopLevelVar: true,
+          }),
+          label: "iife",
+        });
+
+        return;
+      }
+
+      if (!path.parentPath?.isProgram()) {
+        return;
+      }
+
+      if (!isRemovableTopLevelStatement(path.node)) {
+        return;
+      }
+
+      if (path.node.start == null || path.node.end == null) {
+        return;
+      }
+
+      candidates.push({
+        kind: "remove-statement",
+        nodeType: path.node.type,
+        start: path.node.start,
+        end: path.node.end,
+        estimate: Math.max(0, path.node.end - path.node.start - 1),
+        label: "top-level-statement",
+      });
+    },
+    CallExpression(path) {
+      callCount += 1;
+
+      const argument = inlineIifeExpression(path.node);
+
+      if (argument) {
+        if (path.node.start == null || path.node.end == null) {
+          return;
+        }
+
+        candidates.push({
+          kind: "inline-iife-expression",
+          nodeType: "CallExpression",
+          start: path.node.start,
+          end: path.node.end,
+          estimate: Math.max(
+            0,
+            path.node.end -
+              path.node.start -
+              ((argument.end ?? 0) - (argument.start ?? 0))
+          ),
+          label: "iife-call",
+        });
+      }
+    },
+  });
+
+  if (callCount > 0) {
+    candidates.push({
+      kind: "inline-simple-functions",
+      nodeType: "Program",
+      start: null,
+      end: null,
+      path: "inline-simple-functions",
+      estimate: 500,
+      label: "inline",
+    });
+  }
+
+  return candidates;
+}
+
+/**
+ * 用洞察证据给 reduction 候选排序。证据只影响**尝试顺序**，不改变任何
+ * 静态守卫或封闭运行时等价判定。
+ */
+export function evidenceHint(
+  candidate: ReductionCandidate,
+  evidence: ReductionEvidence | null
+) {
+  const label = candidate.label ?? null;
+
+  if (!label || !evidence?.candidates) {
+    return candidate.staticallyDead === true ? 1 : 0;
+  }
+
+  let score = candidate.staticallyDead === true ? 1 : 0;
+
+  if (
+    (evidence.candidates.unreachableFunctions ?? []).some(
+      (entry) => entry.name === label
+    )
+  ) {
+    score += 3;
+  }
+
+  if (
+    (evidence.candidates.deadBindings ?? []).some(
+      (entry) => entry.bindingKey === label || entry.accessPath === label
+    )
+  ) {
+    score += 2;
+  }
+
+  if (
+    (evidence.candidates.nonCallableCalls ?? []).some(
+      (entry) => entry.bindingKey === label || entry.name === label
+    )
+  ) {
+    score += 1;
+  }
+
+  return score;
+}
+
+/** 顶层仅含 IIFE 调用的表达式语句可以安全删除。 */
+export function isRemovableTopLevelStatement(node: t.Statement) {
+  if (!t.isExpressionStatement(node)) {
+    return false;
+  }
+
+  const expression = node.expression;
+
+  return (
+    t.isCallExpression(expression) &&
+    (t.isFunctionExpression(expression.callee) ||
+      t.isArrowFunctionExpression(expression.callee))
+  );
+}
+
+/** 把 `if (id) assignment;` 归一化为其中的赋值语句；其它形态返回 null。 */
+export function unwrapIfAssignment(node: t.IfStatement) {
+  if (node.alternate || !t.isIdentifier(node.test)) {
+    return null;
+  }
+
+  let statement: t.Statement | undefined = node.consequent;
+
+  if (t.isBlockStatement(statement)) {
+    if (statement.body.length !== 1) {
+      return null;
+    }
+
+    statement = statement.body[0];
+  }
+
+  if (
+    !t.isExpressionStatement(statement) ||
+    !t.isAssignmentExpression(statement.expression)
+  ) {
+    return null;
+  }
+
+  return statement;
+}
+
+/**
+ * 与 dead-bindings 相同的静态死绑定证明：非 Program 作用域、零引用、零写入、
+ * 直接函数体。Program 作用域函数可经全局名到达，不能据此证明不可达。
+ */
+function isStaticallyDeadFunction(path: NodePath<t.Function>) {
+  if (path.isFunctionDeclaration()) {
+    const { id } = path.node;
+
+    if (!id) {
+      return false;
+    }
+
+    const binding = path.scope.getBinding(id.name);
+
+    return (
+      isDeadBinding(binding) &&
+      !path.scope.path.isProgram() &&
+      isDirectFunctionBody(path)
+    );
+  }
+
+  if (path.isFunctionExpression() || path.isArrowFunctionExpression()) {
+    const declarator = path.parentPath;
+
+    if (
+      !declarator?.isVariableDeclarator() ||
+      !t.isIdentifier(declarator.node.id)
+    ) {
+      return false;
+    }
+
+    const binding = declarator.scope.getBinding(declarator.node.id.name);
+
+    return isDeadBinding(binding) && !declarator.scope.path.isProgram();
+  }
+
+  return false;
+}
+
+function functionLabel(node: t.Function) {
+  if (
+    (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) &&
+    node.id
+  ) {
+    return node.id.name;
+  }
+
+  return "<anonymous>";
+}

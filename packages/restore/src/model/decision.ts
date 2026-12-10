@@ -1,54 +1,117 @@
-import { hashJson } from "../../engine/hash.js";
+import { hashJson } from "@cj/engine/hash.js";
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
-/**
- * 精细化裁决日志的稳定契约。
- *
- * 每个变换 pass 在做出「接受 / 拒绝 / 延后」判断时记录一条纯数据裁决。
- * 日志本身只做聚合，不参与放行：`toAudit()` 输出的是既有 status /
- * rejection 的镜像，任何 `reject` 都不会被静默丢弃。
- *
- * 确定性要求：
- * - `anchorId` 只由 anchor 字段的 canonical JSON 哈希得到；
- * - 冲突按 fail-closed 顺序收敛为 `reject > defer > accept`；
- * - 聚合始终基于内存中的完整日志，预算只截断序列化输出；
- * - 审计输出按 `anchorId` 字典序排序。
- */
+export type { JsonObject } from "@cj/engine/hash.js";
 
 export const DECISION_SCHEMA_VERSION = 1;
 
-/** 序列化输出的默认上限；`entries` 与计数始终保留完整内存日志。 */
+/** 序列化输出的默认上限；内存日志始终完整。 */
 export const MAX_DECISIONS = 10_000;
 
 const EVIDENCE_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
-
 const VERDICTS = new Set(["accept", "reject", "defer"]);
 
-const VERDICT_PRIORITY = {
+/** Final verdict priority; reject is fail-closed highest priority. */
+export type DecisionVerdict = "accept" | "reject" | "defer";
+
+const VERDICT_PRIORITY: Readonly<Record<DecisionVerdict, number>> = {
   accept: 0,
   defer: 1,
   reject: 2,
 };
 
-/**
- * 创建一份空的裁决日志。
- *
- * @param {{ maxDecisions?: number }} [options]
- * @returns {{
- *   schemaVersion: number,
- *   entries: object[],
- *   byAnchor: Map<string, object>,
- *   counts: { accept: number, reject: number, defer: number },
- *   suppressed: number,
- *   conflicts: number,
- *   maxDecisions: number,
- * }}
- */
-export function createDecisionLog({ maxDecisions = MAX_DECISIONS } = {}) {
+/** Input accepted by recordDecision before normalization. */
+export interface DecisionInput {
+  pass: string;
+  kind: string;
+  nodeType: string;
+  start?: number | null;
+  end?: number | null;
+  ordinal: number;
+  path?: string | null;
+  verdict: DecisionVerdict;
+  check: string;
+  code?: string | null;
+  evidenceHash?: string;
+  evidence?: JsonObject;
+  scope?: JsonObject;
+}
+
+/** Normalized in-memory decision entry. */
+export interface DecisionEntry {
+  anchorId: string;
+  pass: string;
+  kind: string;
+  nodeType: string;
+  start: number | null;
+  end: number | null;
+  ordinal: number;
+  path?: string;
+  verdict: DecisionVerdict;
+  check: string;
+  code: string | null;
+  evidenceHash?: string;
+  evidence?: JsonObject;
+  scope?: JsonObject;
+}
+
+/** Per-verdict counts kept alongside the in-memory log. */
+export interface DecisionCounts {
+  accept: number;
+  reject: number;
+  defer: number;
+}
+
+/** In-memory decision log shared by all passes. */
+export interface DecisionLog {
+  schemaVersion: number;
+  entries: DecisionEntry[];
+  byAnchor: Map<string, DecisionEntry>;
+  counts: DecisionCounts;
+  suppressed: number;
+  conflicts: number;
+  maxDecisions: number;
+}
+
+/** Serializable summary of a decision log. */
+export interface DecisionSummary {
+  total: number;
+  accept: number;
+  reject: number;
+  defer: number;
+  conflicts: number;
+  suppressed: number;
+  truncated: boolean;
+}
+
+/** Audit projection attached to rebuild / restore / clean results. */
+export interface DecisionAudit {
+  schemaVersion: number;
+  summary: DecisionSummary;
+  hash: string;
+  decisions?: JsonSerializable[];
+}
+
+/** Options controlling the decision log capacity. */
+export interface DecisionLogOptions {
+  maxDecisions?: number;
+}
+
+/** Options controlling the audit projection. */
+export interface DecisionAuditOptions {
+  full?: boolean;
+  binding?: JsonObject;
+}
+
+/** 创建一份空的裁决日志。 */
+export function createDecisionLog({
+  maxDecisions = MAX_DECISIONS,
+}: DecisionLogOptions = {}) {
   if (!Number.isInteger(maxDecisions) || maxDecisions < 0) {
     throw new Error("maxDecisions must be a non-negative integer");
   }
 
-  return {
+  const log: DecisionLog = {
     schemaVersion: DECISION_SCHEMA_VERSION,
     entries: [],
     byAnchor: new Map(),
@@ -57,20 +120,12 @@ export function createDecisionLog({ maxDecisions = MAX_DECISIONS } = {}) {
     conflicts: 0,
     maxDecisions,
   };
+
+  return log;
 }
 
-/**
- * 记录一条裁决。
- *
- * 同一 `anchorId` 重复记录时：
- * - verdict 相同则忽略；
- * - verdict 冲突时按 `reject > defer > accept` 收敛，并累加 `conflicts`。
- *
- * @param {ReturnType<typeof createDecisionLog>} log
- * @param {object} decision
- * @returns {void}
- */
-export function recordDecision(log, decision) {
+/** 记录一条裁决；同一 anchor 冲突时按 reject > defer > accept 收敛。 */
+export function recordDecision(log: DecisionLog, decision: DecisionInput) {
   assertDecisionLog(log);
 
   const entry = normalizeDecision(decision);
@@ -100,27 +155,13 @@ export function recordDecision(log, decision) {
   refreshSuppressed(log);
 }
 
-/**
- * 汇总完整内存日志。`suppressed` / `truncated` 只描述序列化预算。
- *
- * @param {ReturnType<typeof createDecisionLog>} log
- * @returns {{
- *   total: number,
- *   accept: number,
- *   reject: number,
- *   defer: number,
- *   conflicts: number,
- *   suppressed: number,
- *   truncated: boolean,
- * }}
- */
-export function summarizeDecisions(log) {
+/** 汇总完整内存日志；suppressed 只描述序列化预算。 */
+export function summarizeDecisions(log: DecisionLog) {
   assertDecisionLog(log);
 
   const { accept, reject, defer } = log.counts;
   const suppressed = Math.max(0, log.entries.length - log.maxDecisions);
-
-  return {
+  const summary: DecisionSummary = {
     total: accept + reject + defer,
     accept,
     reject,
@@ -129,43 +170,41 @@ export function summarizeDecisions(log) {
     suppressed,
     truncated: suppressed > 0,
   };
+
+  return summary;
 }
 
-/**
- * 计算绑定上下文的裁决哈希。
- *
- * `binding` 由调用方提供（rebuild 使用 inputHash / sourceType 等；
- * restore 再绑定 outputHash / configHash / environmentHash），因此同一份
- * 日志在不同输入或配置下不会得到相同哈希。
- *
- * @param {ReturnType<typeof createDecisionLog>} log
- * @param {object} [binding]
- * @returns {string} `sha256:<hex>`
- */
-export function decisionHash(log, binding = {}) {
+/** 计算绑定上下文的裁决哈希。 */
+export function decisionHash(log: DecisionLog, binding: JsonObject = {}) {
   assertDecisionLog(log);
 
-  const payload = {
+  const summary = summarizeDecisions(log);
+  const payload: JsonObject = {
     schemaVersion: DECISION_SCHEMA_VERSION,
-    summary: summarizeDecisions(log),
+    summary: {
+      total: summary.total,
+      accept: summary.accept,
+      reject: summary.reject,
+      defer: summary.defer,
+      conflicts: summary.conflicts,
+      suppressed: summary.suppressed,
+      truncated: summary.truncated,
+    },
     decisions: serializedDecisions(log),
-    binding: clonePureData(binding ?? {}, "binding"),
+    binding: clonePureData(binding, "binding"),
   };
 
   return `sha256:${hashJson(payload)}`;
 }
 
-/**
- * 生成审计输出。`full=false` 时只输出 summary 与 hash。
- *
- * @param {ReturnType<typeof createDecisionLog>} log
- * @param {{ full?: boolean, binding?: object }} [options]
- * @returns {{ schemaVersion: number, summary: object, hash: string, decisions?: object[] }}
- */
-export function toAudit(log, { full = false, binding } = {}) {
+/** 生成审计输出。 */
+export function toAudit(
+  log: DecisionLog,
+  { full = false, binding }: DecisionAuditOptions = {}
+) {
   assertDecisionLog(log);
 
-  const audit = {
+  const audit: DecisionAudit = {
     schemaVersion: DECISION_SCHEMA_VERSION,
     summary: summarizeDecisions(log),
     hash: decisionHash(log, binding ?? {}),
@@ -178,7 +217,7 @@ export function toAudit(log, { full = false, binding } = {}) {
   return audit;
 }
 
-function assertDecisionLog(log) {
+function assertDecisionLog(log: DecisionLog | null | undefined) {
   if (
     !log ||
     typeof log !== "object" ||
@@ -191,7 +230,7 @@ function assertDecisionLog(log) {
   }
 }
 
-function normalizeDecision(decision) {
+function normalizeDecision(decision: DecisionInput) {
   if (!decision || typeof decision !== "object" || Array.isArray(decision)) {
     throw new TypeError("decision must be a plain object");
   }
@@ -237,7 +276,7 @@ function normalizeDecision(decision) {
     ...(path === null ? {} : { path }),
   });
 
-  const entry = {
+  const entry: DecisionEntry = {
     anchorId,
     pass,
     kind,
@@ -266,7 +305,10 @@ function normalizeDecision(decision) {
   return entry;
 }
 
-function normalizeSpan(start, end) {
+function normalizeSpan(
+  start: number | null | undefined,
+  end: number | null | undefined
+) {
   const startMissing = start === null || start === undefined;
   const endMissing = end === null || end === undefined;
 
@@ -276,6 +318,10 @@ function normalizeSpan(start, end) {
 
   if (startMissing) {
     return { start: null, end: null };
+  }
+
+  if (typeof start !== "number" || typeof end !== "number") {
+    throw new Error("decision.start and decision.end must be numbers");
   }
 
   if (
@@ -293,17 +339,10 @@ function normalizeSpan(start, end) {
     throw new Error("decision.end must be greater than or equal to start");
   }
 
-  // `-0` 在 canonical JSON 中就是 `0`；显式归一化，避免 anchorId 受
-  // 调用方符号位影响。
   return { start: start === 0 ? 0 : start, end: end === 0 ? 0 : end };
 }
 
-/**
- * 证据摘要必须是 `sha256:<64 hex>`，与 `decisionHash` / fuzz / reduction /
- * scalar 裁决的格式一致；裸 hex 或任意字符串会被拒绝，避免证据链混入
- * 不可复现的摘要。
- */
-function requireEvidenceHash(value) {
+function requireEvidenceHash(value: string) {
   if (typeof value !== "string" || !EVIDENCE_HASH_PATTERN.test(value)) {
     throw new Error(
       "decision.evidenceHash must be a sha256:<64 lowercase hex> string"
@@ -313,7 +352,7 @@ function requireEvidenceHash(value) {
   return value;
 }
 
-function normalizePath(path) {
+function normalizePath(path: string | null | undefined) {
   if (typeof path === "string") {
     return requireNonEmptyString(path, "decision.path");
   }
@@ -325,7 +364,7 @@ function normalizePath(path) {
   throw new Error("decision.path must be a non-empty string");
 }
 
-function requireNonEmptyString(value, field) {
+function requireNonEmptyString(value: string, field: string) {
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`${field} must be a non-empty string`);
   }
@@ -333,7 +372,10 @@ function requireNonEmptyString(value, field) {
   return value;
 }
 
-function normalizeNullableString(value, field) {
+function normalizeNullableString(
+  value: string | null | undefined,
+  field: string
+) {
   if (value === undefined || value === null) {
     return null;
   }
@@ -345,15 +387,29 @@ function normalizeNullableString(value, field) {
   return value;
 }
 
-function requirePlainObject(value, field) {
+function requirePlainObject(
+  value: JsonObject | null | undefined,
+  field: string
+) {
   if (!isPlainObject(value)) {
     throw new Error(`${field} must be a plain JSON object`);
   }
 
-  return clonePureData(value, field);
+  const cloned = clonePureData(value, field);
+
+  if (!isPlainObject(cloned)) {
+    throw new Error(`${field} must be a plain JSON object`);
+  }
+
+  return cloned;
 }
 
-function isPlainObject(value) {
+type IsPlainObject = (
+  value: JsonSerializable | undefined
+) => value is JsonObject;
+
+// SAFETY: the predicate checks both runtime object shape and prototype origin.
+const isPlainObject = ((value: JsonSerializable | undefined) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
@@ -361,13 +417,18 @@ function isPlainObject(value) {
   const prototype = Object.getPrototypeOf(value);
 
   return prototype === Object.prototype || prototype === null;
-}
+}) as IsPlainObject;
 
-/**
- * 深拷贝并校验纯数据：拒绝函数、symbol、bigint、非有限数字和非普通对象，
- * 避免把 Babel AST / NodePath 等带原型或行为的对象写进裁决。
- */
-function clonePureData(value, field) {
+type ClonePureData = (
+  value: JsonSerializable | undefined,
+  field: string
+) => JsonSerializable;
+
+const clonePureData: ClonePureData = (value, field) => {
+  if (value === undefined) {
+    throw new Error(`${field} must contain only plain JSON data`);
+  }
+
   if (value === null) {
     return null;
   }
@@ -392,12 +453,8 @@ function clonePureData(value, field) {
     );
   }
 
-  if (type === "object") {
-    if (!isPlainObject(value)) {
-      throw new Error(`${field} must contain only plain JSON data`);
-    }
-
-    const result = {};
+  if (type === "object" && isPlainObject(value)) {
+    const result: JsonObject = {};
 
     for (const key of Object.keys(value)) {
       if (value[key] === undefined) {
@@ -411,21 +468,21 @@ function clonePureData(value, field) {
   }
 
   throw new Error(`${field} must contain only plain JSON data`);
-}
+};
 
-function refreshSuppressed(log) {
+function refreshSuppressed(log: DecisionLog) {
   log.suppressed = Math.max(0, log.entries.length - log.maxDecisions);
 }
 
-function replaceDecision(target, source) {
+function replaceDecision(target: DecisionEntry, source: DecisionEntry) {
   for (const key of Object.keys(target)) {
-    delete target[key];
+    Reflect.deleteProperty(target, key);
   }
 
   Object.assign(target, source);
 }
 
-function compareAnchorIds(left, right) {
+function compareAnchorIds(left: string, right: string) {
   if (left === right) {
     return 0;
   }
@@ -433,9 +490,9 @@ function compareAnchorIds(left, right) {
   return left < right ? -1 : 1;
 }
 
-function serializedDecisions(log) {
+function serializedDecisions(log: DecisionLog) {
   return [...log.entries]
     .sort((left, right) => compareAnchorIds(left.anchorId, right.anchorId))
     .slice(0, log.maxDecisions)
-    .map((entry) => clonePureData(entry, "decision"));
+    .map((entry) => clonePureData({ ...entry }, "decision"));
 }

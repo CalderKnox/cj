@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-import { hashJson } from "../engine/hash.js";
+import { hashJson } from "@cj/engine/hash.js";
+import type { JsonSerializable } from "@cj/engine/hash.js";
 
 /**
  * 输出 lint 门禁的共享配置。
@@ -47,6 +49,89 @@ export const OUTPUT_LINT_RESIDUE_LIMIT = null;
 
 const require = createRequire(import.meta.url);
 
+/** oxlint `-f json` 报告中的单条诊断（只建模审计读取的字段）。 */
+export interface OutputLintDiagnostic {
+  code?: string;
+  severity?: string;
+  message?: string;
+  labels?: {
+    span?: {
+      line?: number;
+    };
+  }[];
+}
+
+interface LintReport {
+  diagnostics: OutputLintDiagnostic[];
+}
+
+/** 绑定 lint profile / 工具版本 / 放行规则时读取的配置细节。 */
+export interface OutputLintConfigDetails {
+  version?: string | null;
+  profileArgs?: readonly string[];
+  allowedRules?: Set<string> | string[];
+  residueLimit?: number | null;
+}
+
+/** 差分 lint 的执行选项。 */
+export interface LintCleanOutputOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  residueLimit?: number | null;
+}
+
+/** 差分 lint 的审计结果。 */
+export interface CleanLintResult {
+  status: "pass" | "fail" | "unavailable";
+  tool: string;
+  version: string | null;
+  profile: string;
+  profileArgs: string[];
+  configHash: string;
+  diagnostics: OutputLintDiagnostic[];
+  inputDiagnostics: OutputLintDiagnostic[];
+  inherited: OutputLintDiagnostic[];
+  allowedResidue: OutputLintDiagnostic[];
+  introduced: OutputLintDiagnostic[];
+  residueOverLimit: OutputLintDiagnostic[];
+  residueLimit: number | null;
+  inputReportMissing: boolean;
+  error: { code: string; message: string } | null;
+}
+
+interface OxlintRunOptions {
+  cwd: string;
+  timeoutMs: number;
+}
+
+interface OxlintRun {
+  result: SpawnSyncReturns<string>;
+  report: JsonSerializable;
+  diagnostics: OutputLintDiagnostic[];
+}
+
+interface BaseLintResult {
+  tool: string;
+  version: string | null;
+  profile: string;
+  profileArgs: string[];
+  configHash: string;
+  diagnostics: OutputLintDiagnostic[];
+  inputDiagnostics: OutputLintDiagnostic[];
+  inherited: OutputLintDiagnostic[];
+  allowedResidue: OutputLintDiagnostic[];
+  introduced: OutputLintDiagnostic[];
+  residueOverLimit: OutputLintDiagnostic[];
+  residueLimit: number | null;
+  inputReportMissing: boolean;
+  error: { code: string; message: string } | null;
+}
+
+interface OxlintPackageManifest {
+  version?: string;
+  bin?: string | Record<string, string>;
+}
+
 /**
  * 断言 lint 参数不包含任何修复开关。
  *
@@ -56,9 +141,9 @@ const require = createRequire(import.meta.url);
  * @param {string[]} args
  * @returns {string[]} 原样返回，便于链式调用
  */
-export function assertReadOnlyArgs(args) {
+export function assertReadOnlyArgs(args: string[]) {
   for (const arg of args) {
-    const [flag] = String(arg).split("=", 1);
+    const flag = String(arg).split("=", 1)[0] ?? "";
 
     if (OUTPUT_LINT_FORBIDDEN_ARGS.includes(flag)) {
       throw new Error(
@@ -79,12 +164,14 @@ export function assertReadOnlyArgs(args) {
  * @param {unknown} report
  * @returns {boolean}
  */
-export function isValidLintReport(report) {
-  return (
-    Boolean(report) &&
-    typeof report === "object" &&
-    Array.isArray(report.diagnostics)
-  );
+export function isValidLintReport(
+  report: JsonSerializable
+): report is JsonSerializable & LintReport {
+  if (report === null || typeof report !== "object") {
+    return false;
+  }
+
+  return Array.isArray(Reflect.get(report, "diagnostics"));
 }
 
 /**
@@ -101,7 +188,7 @@ export function isValidLintReport(report) {
  * }} [details]
  * @returns {string}
  */
-export function outputLintConfigHash(details = {}) {
+export function outputLintConfigHash(details: OutputLintConfigDetails = {}) {
   const profileArgs = details.profileArgs ?? OUTPUT_LINT_ARGS;
   const allowedRules = details.allowedRules ?? OUTPUT_LINT_RESIDUE_RULES;
   const residueLimit = normalizeResidueLimit(details.residueLimit);
@@ -122,12 +209,14 @@ export function outputLintConfigHash(details = {}) {
  * @returns {{ bin: string, version: string | null } | null}
  */
 export function resolveOxlintInfo() {
-  let version = null;
-  let bin = null;
+  let version: string | null = null;
+  let bin: string | null = null;
 
   try {
     const packagePath = require.resolve("oxlint/package.json");
-    const packageJson = JSON.parse(fs.readFileSync(packagePath, "utf-8"));
+    const packageJson: OxlintPackageManifest = JSON.parse(
+      fs.readFileSync(packagePath, "utf-8")
+    );
     version = packageJson.version ?? null;
 
     const entry =
@@ -183,7 +272,11 @@ export function resolveOxlintInfo() {
  *   error: { code: string, message: string } | null,
  * }}
  */
-export function lintCleanOutput(input, output, options = {}) {
+export function lintCleanOutput(
+  input: string,
+  output: string,
+  options: LintCleanOutputOptions = {}
+) {
   const profileArgs = [...OUTPUT_LINT_ARGS];
   const profile = profileArgs.join(" ");
   const residueLimit = normalizeResidueLimit(options.residueLimit);
@@ -208,12 +301,12 @@ export function lintCleanOutput(input, output, options = {}) {
     residueLimit,
     inputReportMissing: false,
     error: null,
-  };
+  } satisfies BaseLintResult;
 
   if (!resolved) {
     return {
       ...base,
-      status: "unavailable",
+      status: "unavailable" as const,
       error: { code: "oxlint-not-found", message: "oxlint is not installed" },
     };
   }
@@ -242,7 +335,7 @@ export function lintCleanOutput(input, output, options = {}) {
     if (!isValidLintReport(outputRun.report)) {
       return {
         ...base,
-        status: "fail",
+        status: "fail" as const,
         inputReportMissing,
         error: {
           code: outputRun.result?.error
@@ -258,7 +351,7 @@ export function lintCleanOutput(input, output, options = {}) {
     if (inputReportMissing) {
       return {
         ...base,
-        status: "fail",
+        status: "fail" as const,
         inputReportMissing: true,
         error: {
           code: "output-lint-input-report-missing",
@@ -278,7 +371,10 @@ export function lintCleanOutput(input, output, options = {}) {
 
     return {
       ...base,
-      status: classification.introduced.length === 0 ? "pass" : "fail",
+      status:
+        classification.introduced.length === 0
+          ? ("pass" as const)
+          : ("fail" as const),
       diagnostics: outputRun.diagnostics,
       inputDiagnostics: inputRun.diagnostics,
       inherited: classification.inherited,
@@ -303,23 +399,23 @@ export function lintCleanOutput(input, output, options = {}) {
  * @param {number | null} [residueLimit] `null` / 非有限值表示不限
  */
 export function classifyDiagnostics(
-  outputDiagnostics,
-  inputDiagnostics,
-  allowedRules = OUTPUT_LINT_RESIDUE_RULES,
-  residueLimit = OUTPUT_LINT_RESIDUE_LIMIT
+  outputDiagnostics: OutputLintDiagnostic[],
+  inputDiagnostics: OutputLintDiagnostic[],
+  allowedRules: Set<string> = OUTPUT_LINT_RESIDUE_RULES,
+  residueLimit: number | null = OUTPUT_LINT_RESIDUE_LIMIT
 ) {
   const limit = normalizeResidueLimit(residueLimit) ?? Infinity;
-  const budget = new Map();
+  const budget = new Map<string, number>();
 
   for (const diagnostic of inputDiagnostics) {
     const rule = diagnosticKey(diagnostic);
     budget.set(rule, (budget.get(rule) ?? 0) + 1);
   }
 
-  const inherited = [];
-  const allowed = [];
-  const introduced = [];
-  const residueOverLimit = [];
+  const inherited: OutputLintDiagnostic[] = [];
+  const allowed: OutputLintDiagnostic[] = [];
+  const introduced: OutputLintDiagnostic[] = [];
+  const residueOverLimit: OutputLintDiagnostic[] = [];
 
   for (const diagnostic of outputDiagnostics) {
     const rule = diagnosticKey(diagnostic);
@@ -353,7 +449,7 @@ export function classifyDiagnostics(
  *
  * 保留 `profile` / `version` / `configHash` / `status`，满足 R7 的审计绑定。
  */
-export function summarizeLint(lint) {
+export function summarizeLint(lint: CleanLintResult) {
   return {
     status: lint.status,
     tool: lint.tool,
@@ -385,20 +481,24 @@ export function summarizeLint(lint) {
  * @param {number | null | undefined} limit
  * @returns {number | null}
  */
-export function normalizeResidueLimit(limit) {
-  if (!Number.isFinite(limit)) {
+export function normalizeResidueLimit(limit: number | null | undefined) {
+  if (limit == null || !Number.isFinite(limit)) {
     return null;
   }
 
   return Math.max(0, Math.floor(limit));
 }
 
-function diagnosticKey(diagnostic) {
+function diagnosticKey(diagnostic: OutputLintDiagnostic | null | undefined) {
   return diagnostic?.code ?? `parse:${diagnostic?.message ?? "unknown"}`;
 }
 
-function runOxlint(bin, directory, { cwd, timeoutMs }) {
-  assertReadOnlyArgs(OUTPUT_LINT_ARGS);
+function runOxlint(
+  bin: string,
+  directory: string,
+  { cwd, timeoutMs }: OxlintRunOptions
+) {
+  assertReadOnlyArgs([...OUTPUT_LINT_ARGS]);
 
   const result = spawnSync(
     process.execPath,
@@ -412,10 +512,11 @@ function runOxlint(bin, directory, { cwd, timeoutMs }) {
     }
   );
 
-  let report = null;
+  let report: JsonSerializable = null;
 
   try {
-    report = JSON.parse(result.stdout);
+    // SAFETY: JSON.parse yields a JSON value (or throws) for any text input.
+    report = JSON.parse(result.stdout) as JsonSerializable;
   } catch {
     report = null;
   }
@@ -427,7 +528,7 @@ function runOxlint(bin, directory, { cwd, timeoutMs }) {
   };
 }
 
-function summarizeToolOutput(run) {
+function summarizeToolOutput(run: OxlintRun) {
   const output =
     `${run.result.stdout ?? ""}\n${run.result.stderr ?? ""}`.trim();
 

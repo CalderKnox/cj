@@ -1,27 +1,36 @@
+import type { InputOptions, PluginItem } from "@babel/core";
+/* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-unsafe-dictionary-type, anti-slop/no-chained-type-assertions, anti-slop/no-unsafe-type-assertion -- Babel ASTs and serialized audit evidence intentionally cross the public boundary */
 import { parse } from "@babel/parser";
+import type { ParserPlugin } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-
-import { sha256, hashJson } from "../engine/hash.js";
-import { sourceHash } from "../insights/dynamic.js";
+import type { File } from "@babel/types";
+import { analyzeProgram, ANALYSIS_IDS } from "@cj/analysis";
+import type { RunAnalysisOptions } from "@cj/analysis/analysis-types.js";
+import { sourceHash } from "@cj/analysis/dynamic.js";
 import {
   classifyExpression,
   classifyStatement,
-} from "../insights/effect-model.js";
-import { analyzeProgram, ANALYSIS_IDS } from "../insights/index.js";
-import { createRestoreEvidence } from "../insights/restore-evidence.js";
-import { fixpointStopReason, ROUND_BUDGETS } from "../shared/budgets.js";
-import { iterateToFixpoint } from "../shared/fixpoint.js";
-import { transformSync } from "../utils/babel.js";
-import { buildPlugins } from "../utils/deobfuscate.js";
+} from "@cj/analysis/effect-model.js";
+import { createRestoreEvidence } from "@cj/analysis/restore-evidence.js";
+import type { RestoreEvidenceOptions } from "@cj/analysis/restore-evidence.js";
+import { fixpointStopReason, ROUND_BUDGETS } from "@cj/core/shared/budgets.js";
+import { iterateToFixpoint } from "@cj/core/shared/fixpoint.js";
+import { transformSync } from "@cj/core/utils/babel.js";
 import {
   beginGlobalAnalysisRound,
   dynamicScopeReason,
-} from "../utils/globals.js";
-import { assertTestHookAllowed } from "../utils/test-hooks.js";
+} from "@cj/core/utils/globals.js";
+import { assertTestHookAllowed } from "@cj/core/utils/test-hooks.js";
+import { sha256, hashJson } from "@cj/engine/hash.js";
+import type { JsonSerializable } from "@cj/engine/hash.js";
+
+import { buildPlugins } from "./deobfuscate.js";
 import { buildContract, checkContract } from "./model/contract.js";
 import { toAudit } from "./model/decision.js";
 import { createStats, snapshotStats } from "./model/stats.js";
+import type { TransformStats } from "./model/stats.js";
 import { asyncAwaitPass } from "./transformer/async/await.js";
 import { browserifyUnpackPass } from "./transformer/bundler/browserify.js";
 import { webpackPass } from "./transformer/bundler/webpack.js";
@@ -35,7 +44,7 @@ import { runPureStatements } from "./transformer/statement/pure-statements.js";
 import { es6SyntaxPass, shorthandPrePass } from "./transformer/syntax/es6.js";
 import { typeScriptHelpersPass } from "./transformer/typescript/helpers.js";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 const TRANSFORM_IDS = [
   "pureStatements",
@@ -50,7 +59,99 @@ const TRANSFORM_IDS = [
   "asyncAwait",
   "classReconstruction",
   "typescriptHelpers",
-];
+] as const;
+
+type TransformId = (typeof TRANSFORM_IDS)[number];
+
+type TransformFlags = Record<TransformId, boolean>;
+
+interface RebuildOptions {
+  readonly sourceType?: "script" | "module" | "unambiguous";
+  readonly parserPlugins?: readonly string[];
+  readonly filename?: string;
+  readonly compact?: boolean;
+  readonly comments?: boolean;
+  readonly maxPasses?: number;
+  readonly maxRounds?: number;
+  readonly strict?: boolean;
+  readonly adjudication?: "off" | "summary" | "full";
+  readonly transforms?: Partial<Record<TransformId, boolean>>;
+  readonly analysis?: boolean | RunAnalysisOptions;
+  readonly insight?: boolean | RestoreEvidenceOptions;
+  readonly trace?: RestoreEvidenceOptions["trace"] | null;
+  readonly __forceContractFailure?: string;
+  readonly decodeStrings?: boolean;
+  readonly reduce?: boolean;
+  readonly reduction?: unknown;
+  readonly sandbox?: boolean;
+  readonly sandboxOptions?: unknown;
+  readonly dynamicEval?: boolean;
+  readonly dynamicConstants?: boolean;
+  readonly runtimeTrace?: boolean;
+  readonly fuzz?: boolean;
+}
+
+interface RebuildSettings {
+  readonly sourceType: "script" | "module" | "unambiguous";
+  readonly parserPlugins: readonly string[];
+  readonly filename: string | undefined;
+  readonly compact: boolean;
+  readonly comments: boolean;
+  readonly maxPasses: number;
+  readonly maxRounds: number;
+  readonly strict: boolean;
+  readonly adjudication: "off" | "summary" | "full";
+  readonly transforms: TransformFlags;
+  readonly analysis: RunAnalysisOptions | null;
+  readonly insight: RestoreEvidenceOptions | null;
+  readonly trace: RestoreEvidenceOptions["trace"] | null;
+  readonly forceContractFailure: string | null;
+  readonly sourceHash?: string;
+}
+
+interface InternalBindingPlan {
+  readonly names?: readonly string[];
+  readonly internal?: readonly string[];
+  readonly added?: readonly string[];
+  readonly removed?: readonly string[];
+}
+
+interface ContractSnapshot {
+  readonly directives: JsonSerializable;
+  readonly moduleLinkage: JsonSerializable;
+  readonly programBindings: readonly string[];
+  readonly internalBindingFacts?: {
+    readonly permissions?: JsonSerializable;
+  };
+}
+
+interface ContractCheck {
+  readonly ok: boolean;
+  readonly checks: Record<string, "pass" | "fail">;
+  readonly failure: {
+    readonly check: string;
+    readonly code: string;
+    readonly reason?: string;
+    readonly message: string;
+  } | null;
+}
+
+/** 重建被拒绝时的原因（code / check / message）。 */
+export interface Rejection {
+  readonly code: string;
+  readonly check: string;
+  readonly message: string;
+  readonly detail?: { readonly stopReason: string };
+}
+
+// SAFETY: model/contract.js remains on the checked JavaScript boundary; this facade records the
+// frozen JSON-shaped contract consumed by rebuild until that module is migrated.
+const buildContractTyped = buildContract as (
+  ast: File,
+  options?: {
+    readonly internalBindings?: readonly string[] | InternalBindingPlan;
+  }
+) => ContractSnapshot;
 
 /**
  * bundler unpacking 新增的顶层内部绑定前缀。
@@ -123,7 +224,7 @@ const GUARANTEES = [
  *   audit: object,
  * }}
  */
-export function rebuildBundle(code, options = {}) {
+export function rebuildBundle(code: string, options: RebuildOptions = {}) {
   const settings = normalizeOptions(options);
 
   if (typeof code !== "string") {
@@ -247,7 +348,7 @@ export function rebuildBundle(code, options = {}) {
               },
             }),
           }),
-      proofs: buildProofs(snapshot),
+      proofs: buildProofs(stats),
       contract: contract.checks,
       effects: inputEffects,
       limitations,
@@ -278,13 +379,16 @@ export function rebuildBundle(code, options = {}) {
  * @param {import("@babel/types").File | null} outputAst
  * @returns {{ added: string[] } | null}
  */
-function collectBundlerInternalBindings(inputContract, outputAst) {
+function collectBundlerInternalBindings(
+  inputContract: ContractSnapshot,
+  outputAst: File | null
+) {
   if (!outputAst) {
     return null;
   }
 
   const inputNames = new Set(inputContract.programBindings ?? []);
-  const outputNames = buildContract(outputAst).programBindings;
+  const outputNames = buildContractTyped(outputAst).programBindings;
   const added = outputNames.filter(
     (name) =>
       !inputNames.has(name) &&
@@ -294,7 +398,7 @@ function collectBundlerInternalBindings(inputContract, outputAst) {
   return added.length > 0 ? { added } : null;
 }
 
-function normalizeOptions(options) {
+function normalizeOptions(options: RebuildOptions) {
   if (options.__forceContractFailure !== undefined) {
     assertTestHookAllowed("__forceContractFailure");
   }
@@ -335,10 +439,11 @@ function normalizeOptions(options) {
     );
   }
 
-  const transforms = {
+  const transforms: TransformFlags = {
     pureStatements: true,
     deadBranches: true,
     deadBindings: true,
+    scalarPropagation: false,
     indirectCall: true,
     indirectJump: true,
     webpack: true,
@@ -369,7 +474,9 @@ function normalizeOptions(options) {
     }
 
     for (const [key, value] of Object.entries(options.transforms)) {
-      if (!TRANSFORM_IDS.includes(key)) {
+      const transformId = TRANSFORM_IDS.find((id) => id === key);
+
+      if (!transformId) {
         throw new Error(
           `unknown transform: ${key} (expected ${TRANSFORM_IDS.join(", ")})`
         );
@@ -379,11 +486,11 @@ function normalizeOptions(options) {
         throw new Error(`transforms.${key} must be a boolean`);
       }
 
-      transforms[key] = value;
+      transforms[transformId] = value;
     }
   }
 
-  for (const key of ["maxPasses", "maxRounds"]) {
+  for (const key of ["maxPasses", "maxRounds"] as const) {
     if (
       options[key] != null &&
       (!Number.isInteger(options[key]) || options[key] <= 0)
@@ -419,7 +526,7 @@ function normalizeOptions(options) {
  * @param {unknown} value
  * @returns {object | null}
  */
-function normalizeAnalysisOption(value) {
+function normalizeAnalysisOption(value: unknown) {
   if (value == null || value === false) {
     return null;
   }
@@ -432,7 +539,9 @@ function normalizeAnalysisOption(value) {
     throw new Error("analysis must be a boolean or an options object");
   }
 
-  const { analyses } = value;
+  // SAFETY: the object guard above establishes an arbitrary analysis option dictionary.
+  const candidate = value as RunAnalysisOptions;
+  const { analyses } = candidate;
 
   if (analyses != null) {
     const ids = Array.isArray(analyses)
@@ -450,14 +559,14 @@ function normalizeAnalysisOption(value) {
     }
   }
 
-  return { ...value };
+  return { ...candidate };
 }
 
 /**
  * @param {unknown} value
  * @returns {object | null}
  */
-function normalizeTraceOption(value) {
+function normalizeTraceOption(value: unknown) {
   if (value == null) {
     return null;
   }
@@ -466,7 +575,8 @@ function normalizeTraceOption(value) {
     throw new Error("trace must be an object");
   }
 
-  return { ...value };
+  // SAFETY: trace normalization only accepts object-shaped runtime trace evidence.
+  return { ...(value as NonNullable<RestoreEvidenceOptions["trace"]>) };
 }
 
 /**
@@ -475,7 +585,7 @@ function normalizeTraceOption(value) {
  * @param {unknown} value
  * @returns {object | null}
  */
-function normalizeInsightOption(value) {
+function normalizeInsightOption(value: unknown) {
   if (value == null || value === false) {
     return null;
   }
@@ -488,7 +598,21 @@ function normalizeInsightOption(value) {
     throw new Error("insight must be a boolean or an options object");
   }
 
-  return { ...value };
+  // SAFETY: the object guard above establishes an arbitrary insight option dictionary.
+  return { ...(value as RestoreEvidenceOptions) };
+}
+
+function errorDetails(error: unknown) {
+  const code =
+    error && typeof error === "object"
+      ? String(Reflect.get(error, "code") ?? "analysis-error")
+      : "analysis-error";
+  const message =
+    error && typeof error === "object"
+      ? String(Reflect.get(error, "message") ?? error)
+      : String(error);
+
+  return { code, message };
 }
 
 /**
@@ -501,17 +625,18 @@ function normalizeInsightOption(value) {
  * @param {object} options
  * @returns {object}
  */
-function runAnalysis(ast, options) {
+function runAnalysis(ast: File, options: RunAnalysisOptions) {
   try {
     return analyzeProgram(ast, options).summary;
   } catch (error) {
+    const failure = errorDetails(error);
     return {
       schemaVersion: 1,
       engine: "cj-analysis",
       complete: false,
       error: {
-        code: error?.code ?? "analysis-error",
-        message: error?.message ?? String(error),
+        code: failure.code,
+        message: failure.message,
       },
       limitations: ["analysis-failed"],
     };
@@ -526,33 +651,35 @@ function runAnalysis(ast, options) {
  * @param {object} options
  * @returns {object}
  */
-function runInsightEvidence(ast, options) {
+function runInsightEvidence(ast: File, options: RestoreEvidenceOptions) {
   try {
     return createRestoreEvidence(ast, options);
   } catch (error) {
+    const failure = errorDetails(error);
     return {
       schemaVersion: 1,
       version: 1,
       engine: "cj-restore-evidence",
       complete: false,
       error: {
-        code: error?.code ?? "insight-error",
-        message: error?.message ?? String(error),
+        code: failure.code,
+        message: failure.message,
       },
       limitations: ["insight-failed"],
     };
   }
 }
 
-function parseSource(code, settings) {
+function parseSource(code: string, settings: RebuildSettings) {
   return parse(code, {
     sourceType: settings.sourceType,
     allowReturnOutsideFunction: true,
-    plugins: settings.parserPlugins,
+    // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+    plugins: [...settings.parserPlugins] as ParserPlugin[],
   });
 }
 
-function tryParse(code, settings) {
+function tryParse(code: string, settings: RebuildSettings) {
   try {
     return parseSource(code, settings);
   } catch {
@@ -560,7 +687,7 @@ function tryParse(code, settings) {
   }
 }
 
-function transformOptions(settings, stats) {
+function transformOptions(settings: RebuildSettings, stats: TransformStats) {
   beginGlobalAnalysisRound();
 
   const plugins = [...buildPlugins({ maxPasses: settings.maxPasses })];
@@ -664,7 +791,7 @@ function transformOptions(settings, stats) {
       name: "rebuild-structural-deletions",
       visitor: {
         Program: {
-          exit(programPath) {
+          exit(programPath: NodePath<t.Program>) {
             const dynamic = dynamicScopeReason(programPath);
 
             if (structural.pureStatements) {
@@ -686,13 +813,14 @@ function transformOptions(settings, stats) {
 
   plugins.push(protect);
 
-  return {
+  const transformInput: InputOptions = {
     filename: settings.filename,
     configFile: false,
     babelrc: false,
     sourceType: settings.sourceType,
     parserOpts: {
-      plugins: settings.parserPlugins,
+      // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+      plugins: [...settings.parserPlugins] as ParserPlugin[],
       allowReturnOutsideFunction: true,
     },
     generatorOpts: {
@@ -700,8 +828,11 @@ function transformOptions(settings, stats) {
       compact: settings.compact,
       retainLines: false,
     },
-    plugins,
+    // SAFETY: Babel accepts resolved visitor objects at runtime; InputOptions only models config targets.
+    plugins: plugins as unknown as PluginItem[],
   };
+
+  return transformInput;
 }
 
 /**
@@ -719,7 +850,12 @@ function transformOptions(settings, stats) {
  * @param {import("@babel/types").File} [inputAst]
  * @returns {string}
  */
-function runPreTransforms(code, settings, stats, inputAst) {
+function runPreTransforms(
+  code: string,
+  settings: RebuildSettings,
+  stats: TransformStats,
+  inputAst: File | null
+) {
   if (!settings.transforms.es6Syntax) {
     return code;
   }
@@ -731,7 +867,7 @@ function runPreTransforms(code, settings, stats, inputAst) {
     return code;
   }
 
-  const plugins = [];
+  const plugins: { name?: string; visitor?: unknown }[] = [];
 
   // TS helper 必须先于 ES6 预变换：ES6 会改写 helper 内部的 var / 属性简写，
   // 改变 emitter 结构指纹。零引用 helper 在这里先删除；仍被引用的 helper
@@ -753,7 +889,8 @@ function runPreTransforms(code, settings, stats, inputAst) {
     babelrc: false,
     sourceType: settings.sourceType,
     parserOpts: {
-      plugins: settings.parserPlugins,
+      // SAFETY: parser plugin names are validated by Babel at the parser boundary.
+      plugins: [...settings.parserPlugins] as ParserPlugin[],
       allowReturnOutsideFunction: true,
     },
     generatorOpts: {
@@ -761,7 +898,8 @@ function runPreTransforms(code, settings, stats, inputAst) {
       compact: settings.compact,
       retainLines: false,
     },
-    plugins,
+    // SAFETY: Babel accepts resolved visitor objects at runtime; InputOptions only models config targets.
+    plugins: plugins as unknown as PluginItem[],
   });
 
   return typeof output?.code === "string" ? output.code : code;
@@ -776,7 +914,7 @@ function runPreTransforms(code, settings, stats, inputAst) {
  * @param {import("@babel/types").File} ast
  * @returns {boolean}
  */
-function needsShorthandEarlyPass(ast) {
+function needsShorthandEarlyPass(ast: File) {
   let found = false;
 
   t.traverseFast(ast, (node) => {
@@ -806,7 +944,7 @@ function needsShorthandEarlyPass(ast) {
  * @param {import("@babel/types").File} ast
  * @returns {boolean}
  */
-function hasBundlerEnvelope(ast) {
+function hasBundlerEnvelope(ast: File) {
   let found = false;
 
   t.traverseFast(ast, (node) => {
@@ -822,7 +960,7 @@ function hasBundlerEnvelope(ast) {
   return ast.program.body.some(isBrowserifyEnvelope);
 }
 
-function isBrowserifyEnvelope(node) {
+function isBrowserifyEnvelope(node: t.Node) {
   if (!t.isExpressionStatement(node)) {
     return false;
   }
@@ -845,7 +983,11 @@ function isBrowserifyEnvelope(node) {
   );
 }
 
-function runToFixpoint(code, settings, stats) {
+function runToFixpoint(
+  code: string,
+  settings: RebuildSettings,
+  stats: TransformStats
+) {
   const sourceFingerprint = sourceHash(code);
   const result = iterateToFixpoint(
     code,
@@ -873,13 +1015,29 @@ function runToFixpoint(code, settings, stats) {
   };
 }
 
-function pickRejection({ contract, converged, stopReason }) {
+function pickRejection({
+  contract,
+  converged,
+  stopReason,
+}: {
+  readonly contract: ContractCheck;
+  readonly converged: boolean;
+  readonly stopReason: string;
+}) {
   if (!contract.ok) {
-    return {
-      code: "contract-violation",
-      check: contract.failure.check,
-      message: contract.failure.message,
-    };
+    const failure = contract.failure;
+
+    return failure
+      ? {
+          code: "contract-violation",
+          check: failure.check,
+          message: failure.message,
+        }
+      : {
+          code: "contract-violation",
+          check: "contract",
+          message: "contract check failed without a recorded reason",
+        };
   }
 
   if (!converged) {
@@ -894,7 +1052,7 @@ function pickRejection({ contract, converged, stopReason }) {
   return null;
 }
 
-function buildProofs(stats) {
+function buildProofs(stats: TransformStats) {
   return [
     {
       id: "pure-statement-removal",
@@ -923,14 +1081,14 @@ function buildProofs(stats) {
   ];
 }
 
-function summarizeEffects(ast) {
+function summarizeEffects(ast: File) {
   const program = ast.program.body.map((node, index) => ({
     index,
     type: node.type,
     category: classifyStatement(node),
   }));
 
-  const counts = {};
+  const counts: Record<string, number> = {};
 
   for (const unit of program) {
     counts[unit.category] = (counts[unit.category] ?? 0) + 1;
@@ -940,8 +1098,8 @@ function summarizeEffects(ast) {
 }
 
 /** 静态效果清单：遍历所有表达式，统计“可能发生的效果”种类。 */
-function countAtoms(ast) {
-  const counts = {};
+function countAtoms(ast: File) {
+  const counts: Record<string, number> = {};
 
   traverse(ast, {
     enter(path) {
@@ -1000,11 +1158,11 @@ function countAtoms(ast) {
   return counts;
 }
 
-function bump(counts, category) {
+function bump(counts: Record<string, number>, category: string) {
   counts[category] = (counts[category] ?? 0) + 1;
 }
 
-function collectLimitations(ast) {
+function collectLimitations(ast: File) {
   // 任何重建都会改变源码文本；这是不可消除的限制，必须显式记录。
   const limitations = new Set(["source-text-not-preserved"]);
 
