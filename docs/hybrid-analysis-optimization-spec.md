@@ -6,13 +6,7 @@
 
 让 cj 在相同的行为保证下恢复更多可读控制流和局部常量。首期生产目标是两种可单独验收的变换：跨基本块的标量常量替换，以及由该传播解锁的死分支清理。混合分析还要为每个被拒绝的候选提供可定位的证据，并用真实 QuickJS 有界运行找出静态模型漏掉的反例。
 
-| 已有能力 | 本规格的增量 |
-| --- | --- |
-| ProgramIR、CFG、到达定义、抽象解释、符号执行、CPG | 让 pass 按具体求值点查询可用于变换的 must 事实，明确快照有效期与覆盖范围 |
-| 抽象与符号交叉验证、解码专用混合分析 | 复用同一分析上下文，记录事实的来源、依赖与失效原因 |
-| 注入 trace、探针计划、真实 QuickJS 插桩与 fuzz | 将有界探索接入反例反馈，使用未插桩差分复核 |
-| 效果模型、局部折叠、固定点、严格 clean | 增加局部 SCCP 风格传播，复用现有安全守卫、固定点和事务回退 |
-| 配对语料、独立 oracle、六阶段 V&V | 为每条优化绑定正例、拒绝例、收益与成本证据 |
+本规格不新建分析器或运行时：现有 ProgramIR / CFG / 到达定义 / 抽象解释 / 符号执行 / CPG、交叉验证、QuickJS 插桩与 fuzz、效果模型与固定点、配对语料与六阶段 V&V 都是复用对象，增量只是让 pass 按求值点查询带有效期的 must 事实、记录事实来源与失效原因、把有界探索接入反例反馈，以及一条复用现有守卫的局部常量传播。
 
 现有契约见 [重建](bundle-rebuild.md)、[还原](restore-spec.md)、[清理](clean-spec.md)、[程序分析](program-analysis.md)、[CJIR](analysis-ir.md)、[CPG](cpg.md)、[洞察](insight-engine.md)、[引擎验证](engine-verification.md)、[配对基准](reconstruction-inverse-problem.md)与 [V&V](verification-validation.md)。
 

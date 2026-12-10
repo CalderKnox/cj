@@ -13,17 +13,15 @@ cj 不应进行“把技术栈换成更流行实现”的重写。当前技术�
 
 因此本轮选型的结论是：
 
-1. **采用** TypeScript（strict）作为主开发语言和 pnpm monorepo 的构建契约；新代码必须是 TypeScript。全部 Babel pass 已按领域边界迁为 strict TypeScript，构建关闭 `allowJs`；禁止用 `any` 或 `@ts-ignore` 伪造完成。
+1. **采用** TypeScript（strict）作为主开发语言和 pnpm monorepo 的构建契约；新代码必须是 TypeScript；构建关闭 `allowJs`，禁止用 `any` 或 `@ts-ignore` 伪造完成。
 2. **保留** Babel 8 作为规范前端和变换 AST；不把 SWC / Oxc 替换提前到未证明的收益之前。
 3. **保留** CJIR v2 作为只读分析 IR；不引入 MLIR 运行时，也不在 IR 上提前承载变换。
 4. **保留** `quickjs-wasi` 作为不可信样本的默认运行时；`vm` 只允许用于可信差分，不构成安全边界。
 5. **保留** z3 作为小范围形式定律检查器；不把有限求解当作完整程序等价证明。
 6. **保留** Vitest、fast-check、六阶段 V&V、SHACL / SPARQL 和本体事实；这些是项目的差异化能力，不是可被普通 CI 配置替代的附属品。
-7. **不选择**一次性重写运行时语义、浏览器默认 oracle、MLIR 运行时、微服务化或为了降低实现成本而放宽 fail-closed 的替代方案。包边界和构建链已完成；`packages/*/src` 已全部迁为 strict TypeScript（341 个 `.ts`、0 个 `.js`，约 117K 行）。测试与 V&V harness 作为私有 workspace 包 `@cj/verification` 同样迁移为 strict TypeScript，并由根 `tsc -b` 的 project references 检查；`scripts/` 与独立实验探针保留可直接由 Node 执行的 JavaScript。
+7. **不选择**一次性重写运行时语义、浏览器默认 oracle、MLIR 运行时、微服务化或为了降低实现成本而放宽 fail-closed 的替代方案。`packages/*/src` 全部是 strict TypeScript。测试与 V&V harness 作为私有 workspace 包 `@cj/verification` 同样是 strict TypeScript，并由根 `tsc -b` 的 project references 检查；`scripts/` 与独立实验探针保留可直接由 Node 执行的 JavaScript。
 
-上一轮把“没有 build 步骤”当成了语言结论，这是把**当前交付约束**误当成**长期开发语言选择**。重新评估后，TypeScript 现在是这些设施的主开发语言；JavaScript 只保留为 guest 代码、生成代码、独立实验探针（`packages/verification/src/agent-text/probes.mjs`）与构建工具层。
-
-本文中的文件数与行数是 2026-12-10 迁移时的快照，不是持续更新的计数。
+JavaScript 只保留为 guest 代码、生成代码、独立实验探针（`packages/verification/src/agent-text/probes.mjs`、`packages/verification/src/agent-text/probes-transform.mjs`）与构建工具层。
 
 ## 1. Reframe：先把“选型对象”换对
 
@@ -126,19 +124,18 @@ CJIR v2 的选择已经在 `docs/analysis-ir-design.md` 中被限定为：
 
 ### 3.4 语言：TypeScript strict 是已落地的主开发语言
 
-本次重构已经完成：
+当前结构：
 
-1. pnpm workspace 与五个包：`@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`cj`；
+1. pnpm workspace 与六个包：`@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`cj` 与私有的 `@cj/verification`；
 2. TypeScript project references、`tsc -b` 构建、`.d.ts` / source map 产物和包级 `exports`；
-3. 单向依赖边界：`cj → restore → {engine, analysis} → core`，并通过 oxlint 与本体/CV 门禁检查；
+3. 单向依赖边界：`core` 与 `engine` 不依赖任何 workspace 包，`analysis → core`，`restore → {analysis, core, engine}`，`cj` 直接依赖 core、engine、analysis 与 restore；该图由 `packages/verification/src/source-layout.test.ts` 的 `ALLOWED_DEPENDENCIES` 强制，oxlint 的 `no-restricted-imports` 另外限制方向（例如 engine 不得导入 analysis / restore）；
 4. `check/types` 同时执行 `tsc -b` 和公共运行时契约，不再只记录“TypeScript 是否安装”；
-5. `@cj/core` 的 Babel / 文件 / Scope / 固定点 / 预算边界，`@cj/engine` 的哈希 / 配置 / 环境 / sandbox / closed runtime / 等价 / 序列化 / 指纹链，`@cj/analysis` 的效果与调用解析边界，`@cj/restore` 的 decision / stats / adjudication，以及完整 `cj` CLI 均已迁为 strict TypeScript。
-6. 全部 `packages/*/src` 已没有 JavaScript 源文件（341 个 `.ts`）：restore transformer / model / runtime 编排、analysis 深水区、engine guest shim 与发布入口 `packages/cj` 均已完成 strict TypeScript 迁移；测试与 V&V harness 作为 `@cj/verification` 的 246 个 TypeScript 模块（157 个测试文件）一并进入同一构建图。
+5. `pnpm build` 关闭 `allowJs`，所有 workspace 包（包括 `packages/verification`）只接受 `.ts`。
 
-迁移规则：
+开发规则：
 
-- **新文件必须是 `.ts`**；禁止新增无类型 JavaScript 文件、裸 `any`、`@ts-ignore` 或 `@ts-nocheck`。
-- 构建关闭 `allowJs`；所有 workspace 包（包括 `packages/verification`）只接受 `.ts`。`scripts/` 是构建编排层，`packages/verification/src/agent-text/probes.mjs` 是独立实验探针，二者保留可直接执行的 JavaScript。
+- **新文件必须是 `.ts`**；禁止新增无类型 JavaScript 文件、裸 `any`、`@ts-ignore` 或 `@ts-nocheck`（lint 预设以 `typescript/no-explicit-any` 与 `typescript/ban-ts-comment` 强制）。
+- `scripts/` 是构建编排层，`packages/verification/src/agent-text/probes.mjs` 与 `packages/verification/src/agent-text/probes-transform.mjs` 是独立实验探针，它们保留可直接执行的 JavaScript。
 - QuickJS guest shim 与生成代码可以继续输出 JavaScript 字符串，但宿主侧构造、校验和证据逻辑必须是 TypeScript。
 - `object` 不能代替领域模型；跨包边界需要可判别的联合类型、品牌类型或 `satisfies` 约束。
 - 类型通过不能替代运行时差分、闭环境重放或语义证明。
@@ -148,12 +145,6 @@ CJIR v2 的选择已经在 `docs/analysis-ir-design.md` 中被限定为：
 - 测试验证的是跨包组合后的公共声明面：Vitest 运行时解析到 `src`，`tsc` 解析到各包 `dist` 的 `.d.ts`，因此测试与单个包的内部重构解耦。
 - V&V harness、baseline 与证据链是仓库级资产；集中在一个私有 workspace 包内可以保证它们不成为发布包的运行时依赖。
 - 该包只在根 workspace 中作为 devDependency 链接，不进入 `cj` 的发布产物。
-
-**为什么不做“纯改名”迁移：**
-
-- 迁移开始时仍有 53 个 legacy JS 源文件集中在 `packages/restore`；机械改名只会把 `any` 和错误断言藏进 TypeScript。
-- 高状态密度模块（transformer pass、CJIR、抽象值、裁决、审计、QuickJS bridge）需要先建立领域类型，再迁移实现。
-- 因此本轮按领域边界逐文件迁移，并在同一变更中保持构建、公共导出与运行时行为对等；迁移后 `packages/*/src` 为 341 个生产 TypeScript 模块（约 117K 行）、0 个 JavaScript 源文件，测试与 V&V 为 `packages/verification` 下 246 个 TypeScript 模块（157 个测试文件）；V&V 类型 lane 持续检查 `tsc -b` 与公共运行时契约。
 
 **为什么不是 Rust：**
 
@@ -181,7 +172,7 @@ Rust 是本项目唯一值得认真考虑的“局部替代语言”，但不是
 - Babel 的 AST、scope、trivia 和 generator 行为是当前正确性的一部分；
 - `quickjs-wasi` 宿主、shim 源码、Vitest 与 V&V 都在 JavaScript 中；
 - 跨语言边界需要额外序列化、资源生命周期和安全验证；
-- 当时约 103K 行源码的迁移成本远高于先解决类型和领域建模问题。
+- 整体重写的迁移成本远高于先解决类型和领域建模问题。
 
 ### 3.6 形式化与验证：z3 只证明它真正建模的东西
 
@@ -215,7 +206,7 @@ z3 适合当前的形式化 lane：固定点、整数边界、截断单调性和
 - 把分析结果、审计报告和 V&V 证据的 schema / JSDoc 固定下来；
 - 对 parser / generator / analysis 分别建立成本记录，避免把优化建立在主观判断上；
 - 为运行时补充可选的外部 oracle lane，但默认仍是 `quickjs-wasi`；
-- `packages/*/src` 的 strict TypeScript 迁移已完成；后续改动以领域边界为单位维护类型，而不是按目录机械改名。
+- 后续改动以领域边界为单位维护类型，而不是按目录机械改名。
 - 在 V&V 中增加类型检查证据；类型检查通过不能替代运行时差分、闭环境重放或语义证明。
 
 ### 4.3 P2：替代方案的进入条件
@@ -259,7 +250,7 @@ pnpm vv
 - `packages/restore/src/restore.ts`、`docs/engine-verification.md`：闭环境等价与运行时的证明义务。
 - `packages/verification/src/vv/config.ts`、`docs/verification-validation.md`：六阶段 V&V、lane、证据与阈值。
 - `.github/actions/setup-environment/action.yml`：Node、pnpm 与 open-ontologies 的 CI 固定方式。
-- `oxlint.config.ts`：CLI、engine、insights、transformer 的导入边界。
+- `oxlint.config.ts`：CLI、engine、`packages/analysis/src`、`packages/restore/src/restore.ts` 与 transformer 的导入边界。
 - `packages/verification/src/vv/checks/types.ts`：执行 `tsc -b` 并补充公共 API / 配置的运行时类型契约。
 - `README.md#架构与工程实践`：所有权边界和变更审查流程。
 
