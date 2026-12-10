@@ -32,33 +32,17 @@
 
 ## 4. 完成定义
 
-在提交审查前，本地至少完成：
+`pnpm vv` 是仓库级定义：CI 的 `vv` job 运行同一条命令，每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`）。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
 
-```bash
-pnpm install --frozen-lockfile
-pnpm vv
-```
+以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）。
 
-`pnpm vv` 是仓库级定义：检查、测试、验证、评估、确认与验收六个阶段；lane 与阈值全部由 `packages/verification/src/vv/config.json` 定义。证据写入 `.vv/reports/<run-id>/`。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
-
-基线 / 阈值变更的 PR 描述理由已由 CI 强制（`.github/scripts/assert-baseline-rationale.mjs`），不在本文重复。
-
-同时满足：
-
-- [ ] 没有放宽 fail-closed：`clean` / `restore` / `rebuild` 失败仍回退原始输入。
-- [ ] 没有跳过、合并或重排 V&V 阶段来“让门禁变绿”。
-- [ ] 变换改动带有 guard 与 effect 证据；结构删除只发生在 effect `none`。
-- [ ] 新增/删除模块、pass、guard、分析层、V&V lane、状态、不变量或公共导出时，已同步 `ontology/facts/cj-facts.ttl` 并复跑 SHACL / ASK。
-- [ ] 公共导出的变化已更新 `packages/verification/src/vv/baselines/api.json`，且是有意变化。
-- [ ] 文档改动遵守所有权：命令入口在 README，CLI 详解在 `docs/cli.md`，架构在 AGENTS，语义在 ontology。
+仍需作者自己确认：新增 / 删除 V&V 阶段或 lane、模块、guard、分析层或不变量时，已在同一个变更里同步 `ontology/facts/cj-facts.ttl` 并复跑 SHACL / ASK。文档所有权见 §6。
 
 ## 5. 代码与测试规范
 
-- 纯 ESM；所有 workspace 包（含 `@cj/verification`）使用 strict TypeScript，由 `tsc -b` 按 project references 构建；Vitest 直接转译运行测试。
-- 分层是单向的：`cj → restore → {engine, analysis} → core`；`@cj/verification` 只依赖这些包，不被发布包依赖。变换 pass 只能通过注入的 executor 使用引擎，绝不自己创建 VM。
 - 格式与 lint 使用 Ultracite（oxfmt + oxlint），见 [README → 开发命令](../README.md#开发命令)。
-- 测试放在 `packages/verification/src/` 并镜像源码模块；`packages/verification/src/engine/`、`packages/verification/src/rebuild/`、`packages/verification/src/restore/` 包含真实 quickjs-wasi 执行、z3 证明与 property tests。
 - 不要用 mock 替换真实运行时；不要把不稳定指纹写成期望值。
+- strict TypeScript、测试位置、包依赖单向与 Babel visitor / barrel 约束由 `packages/verification/src/source-layout.test.ts` 与 lint 预设（`typescript/no-explicit-any`、`typescript/ban-ts-comment`）强制；层内导入边界由 `oxlint.config.ts` 的 `no-restricted-imports` 覆盖项强制。
 
 ## 6. 文档所有权
 
@@ -74,7 +58,7 @@ pnpm vv
 ## 7. 审查与合并
 
 - `CODEOWNERS` 指定审查归属。
-- 必需检查：六个 V&V 阶段检查，以及 CodeQL / Dependency Review（按分支保护配置）。
+- 必需检查：`.github/workflows/reusable-ci.yml` 的各 job，以及 CodeQL / Dependency Review（按分支保护配置）。
 - PR 的 `packages/verification/src/vv/`（harness、`config.json`、baselines）不会作为门禁裁判：CI 从 base 提交覆盖该目录后再运行 V&V，PR 只能改变被测的 `packages/*/src` 与 `packages/verification/src/`。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
 - 审查关注：语义是否保持、证据是否可复现、是否引入未证明的泛化、是否破坏分层。
 - 维护者可以要求拆分 PR、补充反例或先更新规范，再继续审查。

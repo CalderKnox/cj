@@ -34,40 +34,7 @@
 
 ## 2. 目录地图
 
-```text
-.github/
-├── GITHUB.md                       # 本文件：入口与维护规则
-├── CONTRIBUTING.md                 # 贡献流程与完成定义
-├── CODE_OF_CONDUCT.md              # 社区行为准则
-├── SECURITY.md                     # 漏洞报告与安全范围
-├── SUPPORT.md                      # 文档地图与问题路由
-├── CODEOWNERS                      # 审查归属
-├── PULL_REQUEST_TEMPLATE.md        # PR 证据清单
-├── release.yml                     # GitHub 自动发布说明的分类规则
-├── dependabot.yml                  # 依赖与 Actions 更新策略
-├── copilot-instructions.md         # 链接到根目录 AGENTS.md
-│
-├── ISSUE_TEMPLATE/
-│   ├── config.yml                  # 关闭空 issue，给出安全/支持入口
-│   ├── bug-report.yml              # 可复现、可脱敏的缺陷表单
-│   └── feature-request.yml         # 以问题为中心的提案表单
-│
-├── workflows/
-│   ├── ci.yml                      # 薄调用方：push / PR → reusable-ci
-│   ├── reusable-ci.yml             # 六阶段 V&V + 六个独立 gate
-│   ├── cd.yml                      # main 绿灯后产出候选制品
-│   ├── release.yml                 # vX.Y.Z 标签：复跑 V&V、证明、发布
-│   ├── codeql.yml                  # 静态安全扫描（PR / main / 每周）
-│   └── dependency-review.yml       # PR 依赖漏洞门禁
-│
-├── actions/
-│   └── setup-environment/
-│       └── action.yml              # pnpm + Node + 依赖 + open-ontologies 的唯一安装处
-│
-└── scripts/
-    ├── assert-stage.mjs            # 把某个 V&V 阶段 artifact 变成独立检查
-    └── check-action-pins.mjs       # 校验 workflow 中的 Action 固定到 commit SHA
-```
+目录内容不在此复制，以文件自身为准：工作流在 `.github/workflows/`（`ci.yml` 只调用 `reusable-ci.yml`，逻辑都在后者），工具链在 `.github/actions/setup-environment/action.yml`，门禁脚本在 `.github/scripts/`。
 
 > 与通用模板的差异：本仓库没有按“域”拆分的 instruction 文件；
 > 代理指令统一由根目录 [AGENTS.md](../AGENTS.md) 承担，避免同一规则在多处漂移。
@@ -76,13 +43,7 @@
 
 ## 3. 流水线：触发到结果
 
-| 触发 | 工作流 | 产出 | 失败语义 |
-| --- | --- | --- | --- |
-| PR / push `main` | `ci.yml` → `reusable-ci.yml` | `.vv/reports` 证据 artifact + 6 个阶段检查 | 任一类检查失败即阻断合并 |
-| `main` 上 CI 成功 | `cd.yml` | `dist/` tarball、SBOM、SHA256SUMS 候选制品 | 打包失败不产出制品；不发布 |
-| 推送 `vX.Y.Z` 标签 | `release.yml` | GitHub Release + 证明 + 制品 | 标签与 `packages/cj/package.json` 不一致即失败；V&V 失败即不发布 |
-| PR | `dependency-review.yml` | PR 内的依赖差异审查 | 高危漏洞阻断 |
-| PR / `main` / 每周 | `codeql.yml` | CodeQL SARIF 结果 | 安全问题进入 code scanning |
+触发条件、产物与失败语义见各 workflow 自身。
 
 **为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 只跑一次 `pnpm vv`，再由 `.github/scripts/assert-stage.mjs` 把每个阶段 artifact 映射成独立检查，既保住证据链，又让 ruleset 可以逐阶段要求。
 
@@ -98,7 +59,7 @@
 | CLI 选项、模式与兼容矩阵 | [docs/cli.md](../docs/cli.md) | 文档只链接，不复制选项清单 |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
-| 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
+| 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`packages/verification/src/vv/config.json` 只覆盖默认值） | 工作流不写死 lane 数量，只消费证据 |
 | 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取 |
 | 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
@@ -111,18 +72,17 @@
 
 | 当你改变… | 必须同时更新… | 验证 |
 | --- | --- | --- |
-| `package.json` 脚本 | `README.md` 命令章节 | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
-| Node / pnpm 版本 | `setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
-| V&V 阶段名或数量 | `packages/verification/src/vv/stage-order.json`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
-| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；基线 / 阈值变更必须有 PR 描述理由（见 §4）；不要在本目录重复这些数字 |
-| 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat` |
-| PR / issue 标签 | `release.yml`、`dependabot.yml`、`CONTRIBUTING.md` | 下一次自动发布说明 |
+| Node / pnpm 版本 | `.github/actions/setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
+| V&V 阶段名或数量 | `reusable-ci.yml` 的 `gate.matrix.include`、`ontology/facts/cj-facts.ttl` | 阶段集合与顺序由 `packages/verification/src/vv/stage-order.json` 定义；`assert-stage.mjs` 从中读取文件名，无需手改。matrix 与本体事实没有机器校验 |
+| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/` 或 `packages/verification/src/vv/config.json` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值与 `packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；不要在本目录重复这些数字 |
+| 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat`（`packages/verification/src/vv/checks/api-compat.ts`，只拦破坏性变化）；事实引用的导出名由 `packages/verification/src/ontology-facts.test.ts` 校验 |
+| PR / issue 标签 | `release.yml`、`dependabot.yml`、`PULL_REQUEST_TEMPLATE.md` | 下一次自动发布说明 |
 | Action 版本 | 由 Dependabot 提 PR，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |
 
 工作流本身的改动准则：
 
-1. **最小权限**：默认 `contents: read`；只有 Release 拿 `contents: write` 与证明权限。
-2. **必须有超时**：每个执行 job 都要有时限（reusable workflow 的调用方 job 由被调用 job 约束）；V&V 45 分钟，发布 60 分钟，其余 10–20 分钟。
+1. **最小权限**：默认 `contents: read`；只有 Release 拿 `contents: write` 与证明权限，例外是 `dependency-review.yml` 的 `pull-requests: write` 与 `codeql.yml` 的 `security-events: write`。
+2. **必须有超时**：每个执行 job 都要有时限（reusable workflow 的调用方 job 由被调用 job 约束）。
 3. **必须有并发组**：PR 与 main 的新推送取消旧运行；发布不取消。
 4. **不吞错**：V&V、打包、发布步骤不得使用 `continue-on-error`。
 5. **不写第二份工具链**：新增工作流一律 `uses: ./.github/actions/setup-environment`。
@@ -135,8 +95,7 @@
 ### 新增一个必需检查
 
 1. 在 `reusable-ci.yml` 的 `gate.matrix.include` 增加阶段，或在独立工作流中增加 job。
-2. 若新增 V&V 阶段，先改 `packages/verification/src/vv/` 与本体事实，再改 `assert-stage.mjs` 的 `STAGE_FILES`。
-3. 在 ruleset / 分支保护中按 job 名启用检查；矩阵 job 的名称形如 `CI / 检查 (detect)`（reusable workflow 的检查带调用方前缀）。
+2. 在 ruleset / 分支保护中按 job 名启用检查；矩阵 job 的名称形如 `CI / 检查 (detect)`（reusable workflow 的检查带调用方前缀）。
 
 ### 发版
 
@@ -147,10 +106,7 @@
 
 ### 本地预检
 
-```bash
-pnpm vv          # 仓库级完成定义；需要 open-ontologies v2.1.0 在 PATH
-actionlint       # 修改 workflows 后检查语法
-```
+本地命令见 [README → 开发命令](../README.md#开发命令)。`pnpm vv` 需要 `open-ontologies` 在 `PATH` 上，固定版本见 `.github/actions/setup-environment/action.yml`；修改 workflows 后用 `actionlint` 检查语法。
 
 ---
 
