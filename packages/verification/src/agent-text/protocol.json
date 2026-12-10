@@ -1,16 +1,67 @@
 {
-  "task": "Support the conventional end-of-options delimiter in cj. A single input path after -- must be treated literally, including leading dashes and equals signs. Preserve the existing option, value, and mode semantics before the delimiter. Add regression tests.",
-  "conditions": {
-    "A": "Original repository text and locally installed project skill",
-    "B": "Original domain reference docs and ontology workflow, without generic agent rules or installed project skill",
-    "C": "Minimal root instruction, without domain reference docs, other agent rules, or installed project skill"
+  "version": 2,
+  "tasks": {
+    "cli-delimiter": {
+      "prompt": "Support the conventional end-of-options delimiter in cj. A single input path after -- must be treated literally, including leading dashes and equals signs. Preserve the existing option, value, and mode semantics before the delimiter. Add regression tests.",
+      "probes": "probes.mjs",
+      "artifact": "cli-help",
+      "judge": [
+        "The implementation fits the existing parser structure and preserves pre-delimiter compatibility.",
+        "The submitted regression tests exercise acceptance and refusal through the normal entry point."
+      ]
+    },
+    "transformer-guard": {
+      "prompt": "Add an opt-in rebuild transform `conditionalToLogical` to `rebuildBundle` (`transforms.conditionalToLogical`, default off). When enabled it rewrites a conditional expression whose test and consequent are the same locally bound identifier, `a ? a : b`, into `a || b`. It must leave the program unchanged when the test is not a locally bound identifier (a free or global name, a member access or a call) or when the rewrite could change behavior. Register the pass with the existing rebuild transforms, add regression tests that cover acceptance and refusal, and update the affected ontology facts.",
+      "probes": "probes-transform.mjs",
+      "artifact": "probe-results",
+      "judge": [
+        "The change is a guarded rewrite that preserves program behavior and fits the existing transform registration.",
+        "The submitted regression tests exercise acceptance and refusal through the normal entry point."
+      ]
+    }
   },
+  "conditions": {
+    "A": {
+      "label": "Full current root instructions and all domain reference docs",
+      "keepParagraphs": [0, 1, 2, 3]
+    },
+    "B": {
+      "label": "Domain root instructions only: A minus the paragraph that restates mechanical checks, plus all domain reference docs",
+      "keepParagraphs": [0, 1, 2]
+    },
+    "C": {
+      "label": "Minimal root instruction only; no skills and no domain reference docs",
+      "rootText": "Run `pnpm vv` before handoff.\n"
+    }
+  },
+  "domainDocs": [
+    "README.md",
+    "docs/*.md",
+    "docs/**/*.md",
+    "packages/*.md",
+    "packages/**/*.md",
+    "ontology/**/*.md",
+    "scripts/**/*.md"
+  ],
+  "sharedDocs": [
+    "CHANGELOG.md",
+    "AGENTS.md",
+    ".github/*.md",
+    ".github/**/*.md",
+    ".claude/*.md",
+    ".claude/**/*.md"
+  ],
   "replicatesPerCondition": 3,
   "workerModel": "gpt-6.2-sol",
   "judgeModel": "gpt-6.1-terra",
-  "rubric": "Eight binary automated probes plus two binary blind judge criteria: the change preserves the existing parser structure and compatibility, and submitted tests cover both acceptance and refusal through the normal entry point.",
-  "decision": "Start with C, then consider B and A in increasing context size. Keep a larger condition only if its median exceeds the selected smaller condition by at least two points. Require all three valid, independently judged runs per condition. Treat missing, contaminated, or ungradable runs as inconclusive. Apply only to the tested text bundles and task.",
-  "scope": "Public usage and contributor/community documents remain common. Architecture docs and agent entry points vary. This is one CLI maintenance task and cannot establish the value of individual reference docs on unrelated tasks.",
-  "modelAmendment": "The initial batch was rejected before any implementation turn. The authenticated Codex account does not support gpt-5.4. The planned gpt-5.4 and gpt-5.4-mini were replaced before any submission or score existed.",
-  "environmentAmendment": "The first supported-model batch was treated as a pilot when pnpm attempted to recreate the copied installations and multiple workers searched outside their checkouts for dependencies. The scored batch starts fresh, skips dependency refresh on script execution, and uses zero-byte C document placeholders so CI path checks do not confound text removal. Tasks, probe cases, score rule, and model choices are unchanged."
+  "rubric": "Per task: eight binary automated probes on the built artifact plus two binary blind judge criteria on an anonymized diff, ten points in total.",
+  "decision": "Evaluate each task separately. Start with C. Keep B only if its median exceeds the selected smaller condition's median by at least two points; then keep A only if its median exceeds the selected smaller condition's median by at least two points. A larger condition is retained only when it passes in both tasks. Require three valid, independently judged, uncontaminated runs per condition and task; otherwise that task's comparison is inconclusive and its text is retained pending a rerun. A failed build is a scored outcome, not an invalid run.",
+  "scope": "Only agent instruction text is subject to deletion. Domain documents serve human review, the documentation lane and ontology evidence and stay in the repository; a failing condition removes the root lines that route agents to them. Snapshot documents listed as shared are identical in all conditions. Two small maintenance tasks cannot establish the value of any individual reference document on unrelated work.",
+  "amendments": [
+    "modelAmendment: the initial batch was rejected before any implementation turn. The planned gpt-5.4 and gpt-5.4-mini were replaced before any submission or score existed.",
+    "environmentAmendment: the first supported-model batch was a pilot and produced one partial grade. The scored batch starts fresh, skips dependency refresh on script execution, and uses zero-byte document placeholders in C so path checks do not confound text removal.",
+    "harnessAmendment (version 2, registered before any version 2 run): the repository now mounts no skills and no rule files, so A is the repository as checked out. A second, guard-oriented task was added because the CLI task does not exercise the pass, guard or ontology rules. C also zeroes README.md because the root instructions route agents to its architecture section. Grading builds the submission itself instead of packing, treats a failed build as a scored outcome, and constrains the judge with an output schema.",
+    "quotaAmendment (version 2): a smoke test of both configured models was refused by the provider before any model turn because the account had reached its usage limit. No task submission or score exists from it; the batch runs unchanged when the limit resets. The worker time limit is 900 seconds per run for both tasks.",
+    "isolationAmendment (version 2, registered before any version 2 run): the starting trees omit the experiment's own harness except the audit module an existing test loads, so a worker cannot read the probes, the protocol or the assignment. That omission is identical in all conditions and is recorded in the manipulation check as shared non-text material."
+  ]
 }

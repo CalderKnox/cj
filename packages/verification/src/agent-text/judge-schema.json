@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "implementation": {
+      "enum": [0, 1],
+      "type": "integer"
+    },
+    "regressionTests": {
+      "enum": [0, 1],
+      "type": "integer"
+    }
+  },
+  "required": ["implementation", "regressionTests"],
+  "additionalProperties": false
+}

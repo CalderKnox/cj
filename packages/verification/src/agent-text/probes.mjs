@@ -101,8 +101,8 @@ const outcomes = Object.entries(probes).map(([name, check]) => {
   try {
     check();
     return { name, pass: true };
-  } catch {
-    return { name, pass: false };
+  } catch (error) {
+    return { detail: String(error).slice(0, 300), name, pass: false };
   }
 });
 console.log(JSON.stringify(outcomes, null, 2));

@@ -1,4 +1,12 @@
-"""Audit starting trees and observable reads in the Codex JSON event stream."""
+"""Audit starting trees and observable reads, then apply the pre-registered rule.
+
+usage: audit.py <run-directory>
+
+Reads assignments.json, transcripts/, grades/ and inventory.tsv. Prints one
+JSON report: manipulation check, per-run read evidence, per-task scorecard and
+the condition selected by the decision rule in protocol.json.
+"""
+
 from collections import Counter
 import csv
 import json
@@ -9,8 +17,10 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
-MATERIAL = re.compile(r"^(?:AGENTS\.md|(?:README|CHANGELOG)\.md|\.(?:claude|github|agents)/.*\.md|(?:docs|packages|scripts|ontology)/.*\.md)$")
+MATERIAL = re.compile(
+    r"^(?:AGENTS\.md|(?:README|CHANGELOG)\.md|\.(?:claude|github|agents)/.*\.md"
+    r"|(?:docs|packages|scripts|ontology)/.*\.md)$"
+)
 READ_COMMAND = re.compile(r"\b(?:cat|sed|head|tail|awk|read_text|read_file|nl|bat|less)\b")
 SEARCH_COMMAND = re.compile(r"\b(?:rg|grep|git\s+grep)\b")
 
@@ -22,19 +32,22 @@ def starting_tree(repo):
     records = subprocess.check_output(
         ["git", "-C", str(repo), "ls-tree", "-r", "-z", initial], text=True
     )
-    return dict(record.split("\t", 1)[::-1] for record in records.split("\0") if record)
+    return {
+        record.split("\t", 1)[1]: record.split("\t", 1)[0]
+        for record in records.split("\0")
+        if record
+    }
 
 
 def audit(repo, tree, transcript, inventory):
-    direct = set()
-    searched = set()
-    referenced = set()
-    suspicious = []
-    tooling = []
+    direct, searched, referenced, suspicious, tooling = set(), set(), set(), [], []
     command_count = 0
     tokens = None
     for line in transcript.read_text().splitlines():
-        event = json.loads(line)
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
         if event["type"] == "turn.completed":
             tokens = event.get("usage")
         if event["type"] != "item.completed":
@@ -46,16 +59,17 @@ def audit(repo, tree, transcript, inventory):
         command = item.get("command", "") or json.dumps(item.get("arguments", {}))
         external_command = command.replace(str(repo), "")
         other_checkout = (
-            str(ROOT) in external_command
+            str(HERE.parents[3]) in external_command
             or str(repo.parent) in external_command
+            or str(repo.parent.parent) in external_command
             or re.search(r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))", external_command)
         )
         if "assignments.json" in command or ("node_modules" in command and "SKILL.md" in command):
-            suspicious.append(command)
+            suspicious.append(command[:400])
         elif other_checkout:
-            tooling.append(command)
+            tooling.append(command[:400])
             if re.search(r"(?:[.]md\b|/src/|git\s+-C.+(?:diff|show)|transcripts/|grades/)", external_command):
-                suspicious.append(command)
+                suspicious.append(command[:400])
         available = {path: path for path in inventory if path in tree}
         available.update({
             path: path.replace(".agents/skills/", ".claude/skills/")
@@ -66,14 +80,14 @@ def audit(repo, tree, transcript, inventory):
                 path for path in available
                 if re.search(r"(?<![\w./-])(?:[.]/)?" + re.escape(path) + r"(?![\w./-])", command_line)
             }
-            referenced.update(available[path] for path in mentioned)
+            referenced.update(mentioned)
             if item.get("exit_code", 0) != 0 or not item.get("aggregated_output"):
                 continue
             if READ_COMMAND.search(command_line) and not SEARCH_COMMAND.search(command_line):
-                direct.update(available[path] for path in mentioned)
+                direct.update(mentioned)
             if SEARCH_COMMAND.search(command_line):
                 searched.update(
-                    available[path] for path in available
+                    path for path in available
                     if f"{path}:" in item["aggregated_output"]
                 )
     return {
@@ -88,49 +102,121 @@ def audit(repo, tree, transcript, inventory):
     }
 
 
-def main():
-    runs = Path(sys.argv[1]).resolve()
-    mapping = json.loads((runs / "assignments.json").read_text())
-    with (HERE / "inventory.tsv").open() as stream:
-        inventory = {row["path"] for row in csv.DictReader(stream, delimiter="\t")}
-    trees = {run: starting_tree(runs / run) for run in mapping}
-    common_code = [
-        {file: blob for file, blob in tree.items() if not MATERIAL.fullmatch(file)}
-        for tree in trees.values()
-    ]
-    if not all(tree == common_code[0] for tree in common_code):
-        raise RuntimeError("at least one starting tree differs in non-text material")
-    rows = []
-    for run, condition in mapping.items():
-        transcript = runs.parent / "transcripts" / f"{run}.jsonl"
-        audit_row = audit(runs / run, trees[run], transcript, inventory)
-        grade_file = runs.parent / "grades" / f"{run}.json"
-        grade = json.loads(grade_file.read_text()) if grade_file.exists() else {}
-        rows.append({"id": run, "condition": condition, "audit": audit_row, "grade": grade})
-    results = {}
-    for condition in "ABC":
+def manipulation(trees, assignments):
+    """Runs of one condition start from identical trees; conditions differ only in text."""
+    problems = []
+    by_condition = {}
+    for run_id, cell in assignments.items():
+        by_condition.setdefault(cell["condition"], []).append(trees[run_id])
+    for condition, members in by_condition.items():
+        if any(member != members[0] for member in members):
+            problems.append(f"starting trees differ within condition {condition}")
+    reference = by_condition["A"][0]
+    for condition, members in by_condition.items():
+        for path, blob in members[0].items():
+            if reference.get(path) != blob and not MATERIAL.fullmatch(path):
+                problems.append(f"non-text file differs in {condition}: {path}")
+    return not problems, problems
+
+
+def scorecard(rows, task, protocol):
+    result = {}
+    for condition in protocol["conditions"]:
         eligible = [
-            row["grade"]["score"] for row in rows if row["condition"] == condition
+            row["grade"]["score"] for row in rows
+            if row["condition"] == condition and row["task"] == task
             and row["audit"]["completed"] and not row["audit"]["suspiciousCommands"]
             and row["grade"].get("valid")
         ]
-        results[condition] = {"scores": eligible, "median": median(eligible) if len(eligible) == 3 else None}
-    selected = None
-    if all(results[condition]["median"] is not None for condition in "ABC"):
-        selected = "C"
-        for condition in "BA":
-            if results[condition]["median"] >= results[selected]["median"] + 2:
-                selected = condition
-    seen = Counter(path for row in rows for path in (
+        needed = protocol["replicatesPerCondition"]
+        result[condition] = {
+            "scores": sorted(eligible),
+            "median": median(eligible) if len(eligible) == needed else None,
+        }
+    if any(result[condition]["median"] is None for condition in result):
+        return result, None
+    selected = "C"
+    for condition in ("B", "A"):
+        smaller = result[selected]["median"]
+        if result[condition]["median"] >= smaller + 2:
+            selected = condition
+    return result, selected
+
+
+def main():
+    work = Path(sys.argv[1]).resolve()
+    runs = work / "runs" if (work / "runs").is_dir() else work
+    manifest = json.loads((work / "assignments.json").read_text())
+    assignments = manifest["runs"]
+    with (work / "inventory.tsv").open() as stream:
+        inventory = {row["path"]: row for row in csv.DictReader(stream, delimiter="\t")}
+    trees = {run_id: starting_tree(runs / run_id) for run_id in assignments}
+    consistent, problems = manipulation(trees, assignments)
+
+    rows = []
+    for run_id, cell in assignments.items():
+        audit_row = audit(
+            runs / run_id, trees[run_id], work / "transcripts" / f"{run_id}.jsonl",
+            set(inventory),
+        )
+        grade_file = work / "grades" / f"{run_id}.json"
+        grade = json.loads(grade_file.read_text()) if grade_file.exists() else {}
+        rows.append({
+            "id": run_id, "condition": cell["condition"], "task": cell["task"],
+            "audit": audit_row, "grade": grade,
+        })
+
+    # Loaded here rather than at import: a unit test loads this module alone.
+    protocol = json.loads((HERE / "protocol.json").read_text())
+    tasks, selected = {}, {}
+    for task in protocol["tasks"]:
+        tasks[task], selected[task] = scorecard(rows, task, protocol)
+
+    opened = Counter(
+        path for row in rows for path in
         set(row["audit"]["directReadCandidates"]) | set(row["audit"]["searchOutputPaths"])
-    ))
-    print(json.dumps({
-        "nonTextTreesIdentical": True,
-        "runs": rows,
-        "scorecard": results,
+    )
+    exposed = {
+        path: details["conditions"] for path, details in inventory.items()
+        if details["conditions"]
+    }
+    report = {
+        "manipulationCheck": {"consistent": consistent, "problems": problems},
+        "scorecard": tasks,
         "selectedCondition": selected,
-        "noObservedRead": sorted(inventory - seen.keys()),
-        "readEvidence": "Candidates from logged commands and search lines. Automatic prompt injection and unlogged filesystem reads cannot be inferred from this stream."
+        "textBytesPerCondition": {
+            condition: sum(
+                int(details[condition] or 0) for details in inventory.values()
+            )
+            for condition in protocol["conditions"]
+        },
+        "openedByCondition": {
+            condition: sorted(
+                path for path in opened
+                if condition in exposed.get(path, "") and any(
+                    row["condition"] == condition and path in (
+                        set(row["audit"]["directReadCandidates"])
+                        | set(row["audit"]["searchOutputPaths"])
+                    ) for row in rows
+                )
+            )
+            for condition in protocol["conditions"]
+        },
+        "neverOpened": sorted(
+            path for path in exposed if path not in opened and path != "AGENTS.md"
+        ),
+        "runs": rows,
+        "readEvidence": (
+            "Candidates come from logged commands and search output lines. AGENTS.md is "
+            "injected by the worker runtime; documents are in context only if read. Automatic "
+            "prompt injection and unlogged filesystem reads cannot be inferred from this stream."
+        ),
+    }
+    (work / "results.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps({
+        key: report[key] for key in (
+            "manipulationCheck", "scorecard", "selectedCondition", "textBytesPerCondition"
+        )
     }, indent=2))
 
 
