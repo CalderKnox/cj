@@ -1,0 +1,70 @@
+{
+  "name": "cj",
+  "version": "1.0.0",
+  "description": "Fail-closed JavaScript deobfuscator with rebuild, closed-runtime restore and verified clean",
+  "keywords": [
+    "ast",
+    "babel",
+    "deobfuscator",
+    "javascript",
+    "quickjs",
+    "reverse-engineering"
+  ],
+  "homepage": "https://github.com/CalderKnox/cj#readme",
+  "bugs": {
+    "url": "https://github.com/CalderKnox/cj/issues"
+  },
+  "license": "ISC",
+  "author": "CalderKnox",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CalderKnox/cj.git"
+  },
+  "bin": {
+    "cj": "./dist/cli.js"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.js.map",
+    "dist/cli.js",
+    "dist/cli.js.map",
+    "dist/chunks",
+    "dist/tsc/**/*.d.ts",
+    "dist/tsc/**/*.d.ts.map",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/tsc/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/tsc/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cli.js": {
+      "types": "./dist/tsc/cli.d.ts",
+      "import": "./dist/cli.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/generator": "^8.1.5",
+    "@babel/parser": "^8.1.5",
+    "@babel/traverse": "^8.1.5",
+    "@babel/types": "^8.1.5",
+    "oxlint": "^1.95.0",
+    "quickjs-wasi": "^3.7.1",
+    "z3-solver": "^5.5.0"
+  },
+  "devDependencies": {
+    "@cj/analysis": "workspace:*",
+    "@cj/core": "workspace:*",
+    "@cj/engine": "workspace:*",
+    "@cj/restore": "workspace:*"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  }
+}

@@ -1,4 +1,6 @@
-import { ANALYSIS_IDS } from "../insights/index.js";
+import { ANALYSIS_IDS } from "@cj/analysis";
+
+import type { CliMode, CliModel, ParsedCliArgs } from "./model.js";
 
 /**
  * CLI 参数的唯一事实源。
@@ -9,7 +11,7 @@ import { ANALYSIS_IDS } from "../insights/index.js";
  */
 
 /** 显式模式；未选择时由 `resolveMode()` 推断。 */
-export const MODES = Object.freeze([
+export const MODES: readonly CliMode[] = Object.freeze([
   "deobfuscate",
   "rebuild",
   "restore",
@@ -18,9 +20,9 @@ export const MODES = Object.freeze([
 ]);
 
 /** 默认入口：fail-closed 的一站式 clean。 */
-export const DEFAULT_MODE = "clean";
+export const DEFAULT_MODE: CliMode = "clean";
 
-/** 帮助文本的分组顺序。 */
+/** help 输出的稳定分组。 */
 export const CATEGORIES = Object.freeze([
   { id: "mode", title: "Modes" },
   { id: "io", title: "Input / Output" },
@@ -33,12 +35,40 @@ export const CATEGORIES = Object.freeze([
   { id: "reduction", title: "Verified Reduction" },
   { id: "transform", title: "Semantic Transforms" },
   { id: "meta", title: "Meta" },
-]);
+] as const);
+
+type OptionType =
+  | "mode"
+  | "boolean"
+  | "plugin"
+  | "positive-int"
+  | "path"
+  | "enum"
+  | "list"
+  | "help";
+
+/** Single source-of-truth option definition. */
+export interface OptionSpec {
+  id: string;
+  flags: readonly string[];
+  category: string;
+  type: OptionType;
+  target?: readonly string[];
+  modes?: readonly CliMode[] | null;
+  value?: string | boolean;
+  choices?: readonly string[];
+  valueName?: string;
+  valueHint?: string;
+  requires?: readonly string[];
+  requiresVerb?: string;
+  modeError?: (mode: CliMode) => string | null;
+  description: string;
+}
 
 const ANALYSIS_LIST = ANALYSIS_IDS.join(", ");
 
-function modeSpec(id, description) {
-  return {
+function modeSpec(id: CliMode, description: string) {
+  const spec: OptionSpec = {
     id,
     flags: [`--${id}`],
     category: "mode",
@@ -46,9 +76,10 @@ function modeSpec(id, description) {
     modes: null,
     description,
   };
-}
 
-const MODE_SPECS = Object.freeze([
+  return spec;
+}
+const MODE_SPECS: readonly OptionSpec[] = Object.freeze([
   modeSpec("deobfuscate", "Fast deobfuscation without rebuild/verification"),
   modeSpec(
     "rebuild",
@@ -71,7 +102,7 @@ const MODE_SPECS = Object.freeze([
  * - `requires`：依赖的选项 id
  * - `modeError`：模式不匹配时的专用错误文案（返回 `null` 则回退到通用文案）
  */
-export const OPTION_SPECS = Object.freeze([
+export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
   ...MODE_SPECS,
 
   // Input / Output
@@ -403,18 +434,20 @@ export const OPTION_SPECS = Object.freeze([
 ]);
 
 /** flag / alias -> spec。 */
-export const FLAG_INDEX = new Map(
-  OPTION_SPECS.flatMap((spec) => spec.flags.map((flag) => [flag, spec]))
+export const FLAG_INDEX: ReadonlyMap<string, OptionSpec> = new Map(
+  OPTION_SPECS.flatMap((spec) =>
+    spec.flags.map((flag) => [flag, spec] as const)
+  )
 );
 
 const HELP_FLAGS = new Set(["-h", "--help"]);
 
 /** 归一化模型的初始值；未出现的选项保留其“未设置”语义。 */
 function createDefaultState() {
-  return {
+  const state: CliModel = {
     input: null,
     output: null,
-    mode: null,
+    mode: DEFAULT_MODE,
     meta: { help: false, version: false },
     parser: { sourceType: "unambiguous", plugins: [] },
     format: { compact: false },
@@ -446,6 +479,8 @@ function createDefaultState() {
     },
     transform: { decodeStrings: false },
   };
+
+  return state;
 }
 
 /**
@@ -454,17 +489,21 @@ function createDefaultState() {
  * 返回值是归一化模型：`input` / `output` / `mode` 加按用途分组的选项。
  * `--help` 仍然返回 `{ help: true }`，方便入口直接打印帮助。
  */
-export function parseArgs(argv) {
+export function parseArgs(argv: readonly string[]) {
   const state = createDefaultState();
-  const seen = new Set();
-  const explicitModes = [];
+  const seen = new Set<string>();
+  const explicitModes: CliMode[] = [];
   const tokens = splitTokens(argv);
 
   for (let i = 0; i < tokens.length; i++) {
     const arg = tokens[i];
 
+    if (arg === undefined) {
+      continue;
+    }
+
     if (HELP_FLAGS.has(arg)) {
-      return { help: true };
+      return { help: true } satisfies ParsedCliArgs;
     }
 
     const spec = FLAG_INDEX.get(arg);
@@ -485,28 +524,33 @@ export function parseArgs(argv) {
     seen.add(spec.id);
 
     if (spec.type === "mode") {
-      explicitModes.push(spec.id);
+      // SAFETY: mode option ids are exactly CliMode literals by construction.
+      explicitModes.push(spec.id as CliMode);
       continue;
     }
 
     if (spec.type === "boolean") {
-      setTarget(state, spec.target, spec.value ?? true);
+      setTarget(state, requireTarget(spec), spec.value ?? true);
       continue;
     }
 
     if (spec.type === "plugin") {
-      state.parser.plugins.push(spec.value);
+      state.parser.plugins.push(String(spec.value));
       continue;
     }
 
     if (spec.type === "positive-int") {
-      setTarget(state, spec.target, parsePositiveInteger(tokens, ++i, arg));
+      setTarget(
+        state,
+        requireTarget(spec),
+        parsePositiveInteger(tokens, ++i, arg)
+      );
       continue;
     }
 
     const raw = readValue(tokens, ++i, arg, spec);
 
-    setTarget(state, spec.target, parseValue(spec, raw, arg));
+    setTarget(state, requireTarget(spec), parseValue(spec, raw, arg));
   }
 
   state.parser.plugins = [...new Set(state.parser.plugins)];
@@ -521,16 +565,19 @@ export function parseArgs(argv) {
   return state;
 }
 
-function splitTokens(argv) {
-  const tokens = [];
+function splitTokens(argv: readonly string[]) {
+  const tokens: string[] = [];
 
   // 支持 `--option=value`（与 `--option value` 等价）；只拆分长选项，
   // 值里可以继续包含 `=`。
   for (const token of argv) {
     const inline = /^(--[^=]+)=(.*)$/s.exec(token);
 
-    if (inline) {
-      tokens.push(inline[1], inline[2]);
+    const flag = inline?.[1];
+    const value = inline?.[2];
+
+    if (flag !== undefined && value !== undefined) {
+      tokens.push(flag, value);
     } else {
       tokens.push(token);
     }
@@ -539,17 +586,66 @@ function splitTokens(argv) {
   return tokens;
 }
 
-function setTarget(state, target, value) {
-  let cursor = state;
-
-  for (let index = 0; index < target.length - 1; index++) {
-    cursor = cursor[target[index]];
-  }
-
-  cursor[target.at(-1)] = value;
+type TargetValue = string | number | boolean | null | undefined | string[];
+interface TargetGroup {
+  [key: string]: TargetValue | TargetGroup;
 }
 
-function readValue(tokens, index, flag, spec) {
+function setTarget(
+  state: CliModel,
+  target: readonly string[],
+  value: TargetValue
+) {
+  // OptionSpec targets are validated by CLI tests and always name an existing
+  // nested group inside CliModel; navigate dynamically without widening the
+  // model itself to an index signature.
+  let cursor: object = state;
+
+  for (let index = 0; index < target.length - 1; index++) {
+    const key = target[index];
+
+    if (key === undefined) {
+      throw new Error("option target is empty");
+    }
+
+    const next = Reflect.get(cursor, key);
+
+    if (!isTargetGroup(next)) {
+      throw new Error(`option target does not exist: ${target.join(".")}`);
+    }
+
+    cursor = next;
+  }
+
+  const leaf = target.at(-1);
+
+  if (!leaf) {
+    throw new Error("option target is empty");
+  }
+
+  Reflect.set(cursor, leaf, value);
+}
+
+function isTargetGroup(
+  value: TargetValue | TargetGroup | undefined
+): value is TargetGroup {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function requireTarget(spec: OptionSpec) {
+  if (!spec.target) {
+    throw new Error(`option ${spec.id} has no target`);
+  }
+
+  return spec.target;
+}
+
+function readValue(
+  tokens: readonly string[],
+  index: number,
+  flag: string,
+  spec: OptionSpec
+) {
   const value = tokens[index];
 
   if (value === undefined || (value.startsWith("-") && value !== "-")) {
@@ -559,7 +655,11 @@ function readValue(tokens, index, flag, spec) {
   return value;
 }
 
-function parsePositiveInteger(tokens, index, flag) {
+function parsePositiveInteger(
+  tokens: readonly string[],
+  index: number,
+  flag: string
+) {
   const value = Number(tokens[index]);
 
   if (!Number.isInteger(value) || value <= 0) {
@@ -569,14 +669,16 @@ function parsePositiveInteger(tokens, index, flag) {
   return value;
 }
 
-function parseValue(spec, raw, flag) {
+function parseValue(spec: OptionSpec, raw: string, flag: string) {
   if (spec.type === "path") {
     return raw;
   }
 
   if (spec.type === "enum") {
-    if (!spec.choices.includes(raw)) {
-      throw new Error(`${flag} must be one of: ${spec.choices.join(", ")}`);
+    const choices = spec.choices ?? [];
+
+    if (!choices.includes(raw)) {
+      throw new Error(`${flag} must be one of: ${choices.join(", ")}`);
     }
 
     return raw;
@@ -589,7 +691,7 @@ function parseValue(spec, raw, flag) {
   throw new Error(`Unsupported option type: ${spec.type}`);
 }
 
-function parseList(spec, raw, flag) {
+function parseList(spec: OptionSpec, raw: string, flag: string) {
   const values = [
     ...new Set(
       raw
@@ -603,11 +705,12 @@ function parseList(spec, raw, flag) {
     throw new Error(`${flag} requires at least one analysis`);
   }
 
-  const unknown = values.filter((entry) => !spec.choices.includes(entry));
+  const choices = spec.choices ?? [];
+  const unknown = values.filter((entry) => !choices.includes(entry));
 
   if (unknown.length > 0) {
     throw new Error(
-      `${flag} has unknown analyses: ${unknown.join(", ")} (expected ${spec.choices.join(", ")})`
+      `${flag} has unknown analyses: ${unknown.join(", ")} (expected ${choices.join(", ")})`
     );
   }
 
@@ -621,7 +724,7 @@ function parseList(spec, raw, flag) {
  * 2. 无显式模式时，`--sandbox` / `--decode-strings` 隐含快速去混淆路径；
  * 3. 否则使用默认的 fail-closed clean。
  */
-function resolveMode(explicitModes, state) {
+function resolveMode(explicitModes: readonly CliMode[], state: CliModel) {
   const modes = [...new Set(explicitModes)];
 
   if (modes.length > 1) {
@@ -638,18 +741,20 @@ function resolveMode(explicitModes, state) {
     );
   }
 
-  if (modes.length === 1) {
-    return modes[0];
+  const mode = modes[0];
+
+  if (mode) {
+    return mode;
   }
 
   if (state.sandbox.enabled || state.transform.decodeStrings) {
-    return "deobfuscate";
+    return "deobfuscate" satisfies CliMode;
   }
 
-  return DEFAULT_MODE;
+  return DEFAULT_MODE satisfies CliMode;
 }
 
-function validateOptions(state, seen) {
+function validateOptions(state: CliModel, seen: ReadonlySet<string>) {
   for (const spec of OPTION_SPECS) {
     if (spec.type === "mode" || spec.type === "help") {
       continue;
@@ -673,7 +778,7 @@ function validateOptions(state, seen) {
   }
 }
 
-function modeError(spec, mode) {
+function modeError(spec: OptionSpec, mode: CliMode) {
   const custom = spec.modeError?.(mode);
 
   if (custom) {
@@ -684,24 +789,25 @@ function modeError(spec, mode) {
     return new Error(`--analyze cannot be combined with ${primaryFlag(spec)}`);
   }
 
+  const modes = spec.modes ?? [];
   return new Error(
-    `${primaryFlag(spec)} only applies to ${spec.modes
+    `${primaryFlag(spec)} only applies to ${modes
       .map((entry) => `--${entry}`)
       .join(", ")} (current mode: --${mode})`
   );
 }
 
-function primaryFlag(spec) {
+function primaryFlag(spec: OptionSpec) {
   return spec.flags.join(", ");
 }
 
-function formatLabel(spec) {
+function formatLabel(spec: OptionSpec) {
   const flags = spec.flags.join(", ");
 
   return spec.valueName ? `${flags} <${spec.valueName}>` : flags;
 }
 
-function wrapText(text, width) {
+function wrapText(text: string, width: number) {
   if (!text) {
     return [""];
   }
@@ -727,7 +833,7 @@ function wrapText(text, width) {
 
 const HELP_WIDTH = 30;
 
-function formatOption(spec) {
+function formatOption(spec: OptionSpec) {
   const label = `  ${formatLabel(spec)}`;
   const indent = " ".repeat(HELP_WIDTH);
   const wrapped = wrapText(spec.description ?? "", 80 - HELP_WIDTH);

@@ -1,3 +1,5 @@
+import type { CliModel } from "./model.js";
+
 /**
  * CLI 归一化模型 -> 各库入口的扁平选项。
  *
@@ -15,28 +17,28 @@
  */
 const DEFAULT_TIMER_HORIZON_MS = 600_000;
 
-function parsingOptions(options) {
+function parsingOptions(options: CliModel) {
   return {
     sourceType: options.parser.sourceType,
     parserPlugins: options.parser.plugins,
   };
 }
 
-function engineOptions(options) {
+function engineOptions(options: CliModel) {
   return {
     maxPasses: options.engine.maxPasses,
     maxRounds: options.engine.maxRounds,
   };
 }
 
-function insightOptions(options) {
+function insightOptions(options: CliModel) {
   return {
     insight: options.analysis.insight,
-    trace: options.analysis.trace ?? null,
+    trace: options.analysis.trace,
   };
 }
 
-function sandboxOptions(options) {
+function sandboxOptions(options: CliModel) {
   if (options.sandbox.timeoutMs === undefined) {
     return {};
   }
@@ -44,7 +46,7 @@ function sandboxOptions(options) {
   return { sandboxOptions: { timeoutMs: options.sandbox.timeoutMs } };
 }
 
-function reductionOptions(options) {
+function reductionOptions(options: CliModel) {
   const { maxCandidates, maxRounds } = options.reduction;
   // 只放已经设置的预算：显式 `undefined` 会覆盖库侧的 48 / 8 默认值，
   // 让 `{ ...DEFAULT_REDUCTION, ...reduction }` 得到 undefined 并跳过候选循环。
@@ -56,7 +58,7 @@ function reductionOptions(options) {
   return Object.keys(reduction).length === 0 ? {} : { reduction };
 }
 
-function verifiedLimits(options) {
+function verifiedLimits(options: CliModel) {
   return {
     maxTimerHorizonMs:
       options.engine.timerHorizonMs ?? DEFAULT_TIMER_HORIZON_MS,
@@ -68,8 +70,8 @@ function verifiedLimits(options) {
  * 每条裁决记录（`full`）。未传该选项时不注入 `adjudication`，保持各库
  * 入口自己的默认值。
  */
-function adjudicationOptions(options) {
-  return options.evidence.decisions ? { adjudication: "full" } : {};
+function adjudicationOptions(options: CliModel) {
+  return options.evidence.decisions ? { adjudication: "full" as const } : {};
 }
 
 /**
@@ -78,11 +80,11 @@ function adjudicationOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `deobfuscateAsync()` 的选项
  */
-export function toDeobfuscateOptions(options) {
+export function toDeobfuscateOptions(options: CliModel) {
   return {
     ...parsingOptions(options),
     ...engineOptions(options),
-    filename: options.input,
+    filename: options.input ?? undefined,
     compact: options.format.compact,
     decodeStrings: options.transform.decodeStrings,
     sandbox: options.sandbox.enabled,
@@ -96,12 +98,12 @@ export function toDeobfuscateOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `rebuildBundle()` 的选项
  */
-export function toRebuildOptions(options) {
+export function toRebuildOptions(options: CliModel) {
   return {
     ...parsingOptions(options),
     ...engineOptions(options),
     ...insightOptions(options),
-    filename: options.input,
+    filename: options.input ?? undefined,
     compact: options.format.compact,
     strict: options.verification.strict ?? true,
     ...adjudicationOptions(options),
@@ -114,7 +116,7 @@ export function toRebuildOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `restoreProgram()` 的选项
  */
-export function toRestoreOptions(options) {
+export function toRestoreOptions(options: CliModel) {
   return {
     ...toRebuildOptions(options),
     replays: options.verification.replays,
@@ -132,12 +134,12 @@ export function toRestoreOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `cleanBundle()` 的选项
  */
-export function toCleanOptions(options) {
+export function toCleanOptions(options: CliModel) {
   return {
     ...parsingOptions(options),
     ...engineOptions(options),
     ...insightOptions(options),
-    filename: options.input,
+    filename: options.input ?? undefined,
     compact: options.format.compact,
     sandbox: options.sandbox.enabled,
     ...sandboxOptions(options),
@@ -158,7 +160,7 @@ export function toCleanOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `analyzeProgram()` 的选项
  */
-export function toAnalyzeProgramOptions(options) {
+export function toAnalyzeProgramOptions(options: CliModel) {
   return {
     ...parsingOptions(options),
     analyses: options.analysis.layers,
@@ -173,12 +175,12 @@ export function toAnalyzeProgramOptions(options) {
  * @param {object} options 归一化 CLI 模型
  * @returns {object} `investigate()` 的选项
  */
-export function toInvestigateOptions(options) {
+export function toInvestigateOptions(options: CliModel) {
   return {
     ...parsingOptions(options),
     analyses: options.analysis.layers,
     dynamic: options.analysis.dynamic,
-    trace: options.analysis.trace ?? null,
+    trace: options.analysis.trace,
     insight: { includeReport: options.analysis.cpg },
   };
 }
