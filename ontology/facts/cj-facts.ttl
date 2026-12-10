@@ -1754,6 +1754,7 @@ cj:testStage a cj:VerificationStage ;
     rdfs:label "Testing"@en ;
     rdfs:comment "执行 Vitest，要求全绿且测试数达标。"@zh ;
     cj:sourceFile "packages/verification/src/vv/stages/test.ts" ;
+    cj:evidence "packages/verification/src/source-layout.test.ts checks package JavaScript and test-file placement" ;
     cj:stageOrder 2 ;
     cj:artifactName "02-test.json" ;
     cj:producesArtifact cj:testArtifact ;
