@@ -21,8 +21,8 @@
 
 | 层 | 代码位置 | 是否可信 | 边界说明 |
 | --- | --- | --- | --- |
-| 宿主编排 | `sandbox.js`、`runtime/` | 是 | 只通过序列化树接收 guest 数据 |
-| 注入的 shim 源码 | `shim/prelude.js`、`installers/` | 是（生成期） | 一旦注入即受 guest 篡改影响 |
+| 宿主编排 | `packages/engine/src/sandbox.ts`、`packages/engine/src/runtime/` | 是 | 只通过序列化树接收 guest 数据 |
+| 注入的 shim 源码 | `packages/engine/src/shim/prelude.ts`、`packages/engine/src/shim/installers/` | 是（生成期） | 一旦注入即受 guest 篡改影响 |
 | guest 代码 | 用户样本 | 否 | 只能看到 shim 暴露的表面 |
 | 隔离引擎 | QuickJS-NG（quickjs-wasi）/ Node vm | 取决于 | QuickJS 强隔离；vm 弱隔离 |
 

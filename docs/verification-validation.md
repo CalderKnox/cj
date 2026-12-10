@@ -541,14 +541,14 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 2. 在对应目录的 `index.ts` 注册，保持分类数量与顺序；
 3. 在 `packages/verification/src/vv/config.ts` 的默认 lane 列表中加入 id；需要仓库特定覆盖时使用 `config.json`，并在 `config.ts` 增加必要的默认值、校验与类型检查；
 4. lane 返回 `{ status, summary, findings?, checks? }`；失败用 error finding，不要直接 throw（throw 会被统一记为 `lane-crashed`）；
-5. 若它属于新的验收维度，更新 `stages/confirm.ts` 的需求矩阵与 `stages/accept.ts` 的 criterion；
+5. 若它属于新的验收维度，更新 `packages/verification/src/vv/stages/confirm.ts` 的需求矩阵与 `packages/verification/src/vv/stages/accept.ts` 的 criterion；
 6. 在 `packages/verification/src/vv.test.ts` 中同时构造“通过”和“应失败”的场景，证明 lane 真的会失败（而不是永远 pass）。
 
 新增阶段内检查项时：
 
 1. 在对应阶段产物中增加结构化字段（必须 JSON-safe）；
 2. 失败使用 `fail(name, detail)`，跳过使用 `skip(name, reason)`；
-3. 若该检查对应一条产品需求，加入 `stages/confirm.ts` 的 `REQUIREMENTS` 或安全 / 证据矩阵；
-4. 若它应阻止验收，在 `stages/accept.ts` 增加 criterion。
+3. 若该检查对应一条产品需求，加入 `packages/verification/src/vv/stages/confirm.ts` 的 `REQUIREMENTS` 或安全 / 证据矩阵；
+4. 若它应阻止验收，在 `packages/verification/src/vv/stages/accept.ts` 增加 criterion。
 
-证据格式变更时同步更新 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，通常应视为失效而不是兼容。
+证据格式变更时同步更新 `packages/verification/src/vv/evidence.ts` 的 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，通常应视为失效而不是兼容。
