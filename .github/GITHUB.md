@@ -98,8 +98,8 @@
 | CLI 选项、模式与兼容矩阵 | [docs/cli.md](../docs/cli.md) | 文档只链接，不复制选项清单 |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
-| 检查 / 测试 / 验证 lane 数量与阈值 | `tests/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
-| 阶段 artifact 文件名 | `tests/vv/stage-order.js`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
+| 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
+| 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
 | 变更日志 | [CHANGELOG.md](../CHANGELOG.md) | Release 不替代人工变更日志 |
@@ -112,9 +112,9 @@
 | --- | --- | --- |
 | `package.json` 脚本 | `README.md` 命令章节 | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
 | Node / pnpm 版本 | `setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
-| V&V 阶段名或数量 | `tests/vv/stage-order.js`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
-| lane 数量、测试下限或阈值 | `tests/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；不要在本目录重复这些数字 |
-| 公共导出 | README / AGENTS / 本体、`tests/vv/baselines/api.json` | `check/api-compat` |
+| V&V 阶段名或数量 | `packages/verification/src/vv/stage-order.json`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
+| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；不要在本目录重复这些数字 |
+| 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat` |
 | PR / issue 标签 | `release.yml`、`dependabot.yml`、`CONTRIBUTING.md` | 下一次自动发布说明 |
 | Action 版本 | 由 Dependabot 提 PR，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |
 
@@ -125,7 +125,7 @@
 3. **必须有并发组**：PR 与 main 的新推送取消旧运行；发布不取消。
 4. **不吞错**：V&V、打包、发布步骤不得使用 `continue-on-error`。
 5. **不写第二份工具链**：新增工作流一律 `uses: ./.github/actions/setup-environment`。
-6. **不在 YAML 里写业务规则**：证据链、lane、阈值都留在 `tests/vv/`。
+6. **不在 YAML 里写业务规则**：证据链、lane、阈值都留在 `packages/verification/src/vv/`。
 
 ---
 
@@ -134,7 +134,7 @@
 ### 新增一个必需检查
 
 1. 在 `reusable-ci.yml` 的 `gate.matrix.include` 增加阶段，或在独立工作流中增加 job。
-2. 若新增 V&V 阶段，先改 `tests/vv/` 与本体事实，再改 `assert-stage.mjs` 的 `STAGE_FILES`。
+2. 若新增 V&V 阶段，先改 `packages/verification/src/vv/` 与本体事实，再改 `assert-stage.mjs` 的 `STAGE_FILES`。
 3. 在 ruleset / 分支保护中按 job 名启用检查；矩阵 job 的名称形如 `CI / 检查 (detect)`（reusable workflow 的检查带调用方前缀）。
 
 ### 发版

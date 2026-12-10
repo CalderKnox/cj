@@ -11,10 +11,18 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { STAGE_META } from "../../tests/vv/stage-order.js";
-
-// 阶段 artifact 文件名的唯一来源是 tests/vv/stage-order.js；这里派生，
-// 避免断言脚本与证据写入方各维护一份映射。
+// 阶段 artifact 文件名的唯一来源是
+// packages/verification/src/vv/stage-order.json；这里直接读取 JSON，避免
+// 断言脚本在 Node 兼容版本上依赖 TypeScript 运行时剥离。
+const { meta: STAGE_META } = JSON.parse(
+  fs.readFileSync(
+    new URL(
+      "../../packages/verification/src/vv/stage-order.json",
+      import.meta.url
+    ),
+    "utf-8"
+  )
+);
 const STAGE_FILES = Object.fromEntries(
   Object.entries(STAGE_META).map(([stage, meta]) => [stage, meta.file])
 );

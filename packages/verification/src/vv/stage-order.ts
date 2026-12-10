@@ -1,54 +1,41 @@
+import stageOrder from "./stage-order.json" with { type: "json" };
+
 /**
  * 六个 V&V 阶段的唯一顺序与产物文件名。
  *
+ * 数据保存在 `stage-order.json`，以便 TypeScript 证据写入方与纯 Node 的
+ * `.github/scripts/assert-stage.mjs` 消费同一份事实，而不依赖运行时类型剥离。
  * 顺序本身是契约：后一阶段可以读取前一阶段的产物，accept 只能消费
  * detect → test → verify → evaluate → confirm 形成的完整证据链。
  */
-export const STAGE_ORDER = [
-  "detect",
-  "test",
-  "verify",
-  "evaluate",
-  "confirm",
-  "accept",
-];
+export type StageName = keyof typeof stageOrder.meta;
 
-export const STAGE_META = {
-  detect: {
-    label: "检测",
-    file: "01-detect.json",
-    description: "静态缺陷探测与回归漂移",
-  },
-  test: {
-    label: "测试",
-    file: "02-test.json",
-    description: "执行测试套件并核对通过率",
-  },
-  verify: {
-    label: "验证",
-    file: "03-verify.json",
-    description: "差分语义、幂等、确定性与结构不变量",
-  },
-  evaluate: {
-    label: "评估",
-    file: "04-evaluate.json",
-    description: "变换效果、体积、性能与质量评分",
-  },
-  confirm: {
-    label: "确认",
-    file: "05-confirm.json",
-    description: "证据完整性、可复现性与需求追溯",
-  },
-  accept: {
-    label: "验收",
-    file: "06-accept.json",
-    description: "按验收标准汇总最终裁决",
-  },
-};
+interface StageMeta {
+  label: string;
+  file: string;
+  description: string;
+}
+
+const META_BY_NAME: Record<string, StageMeta> = stageOrder.meta;
+
+/** 阶段执行顺序；`stage-order.json` 与 `STAGE_META` 的键集合由 V&V 测试约束。 */
+// SAFETY: stage-order.json is checked in with the stage meta it is compared
+// against; the order entries are keys of that same object.
+export const STAGE_ORDER = stageOrder.order as readonly StageName[];
+
+/** 阶段标签、产物文件名与说明。 */
+export const STAGE_META = stageOrder.meta satisfies Record<
+  StageName,
+  StageMeta
+>;
 
 /** 验收和确认所需的完整上游证据。 */
-export const REQUIRED_UPSTREAM = ["detect", "test", "verify", "evaluate"];
+// SAFETY: requiredUpstream is checked in next to the stage meta and validated
+// by the stage-order contract tests.
+export const REQUIRED_UPSTREAM =
+  stageOrder.requiredUpstream as readonly StageName[];
 
-export function stageFile(stage) {
-  return STAGE_META[stage]?.file ?? `${stage}.json`;
+/** 返回阶段的证据文件名；未知阶段回退为 `<stage>.json`。 */
+export function stageFile(stage: string) {
+  return META_BY_NAME[stage]?.file ?? `${stage}.json`;
 }
