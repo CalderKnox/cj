@@ -29,7 +29,7 @@ export function isTestProcess() {
  * @param {string} name 钩子选项名（如 `__forceContractFailure`）
  * @returns {void}
  */
-export function assertTestHookAllowed(name) {
+export function assertTestHookAllowed(name: string) {
   if (!isTestProcess()) {
     throw new Error(
       `${name} is a test-only hook; it is rejected outside a test process`

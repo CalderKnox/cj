@@ -1,3 +1,4 @@
+import type { NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 /**
@@ -8,8 +9,11 @@ import * as t from "@babel/types";
  */
 export const GLOBAL_MEMBER_WILDCARD = "*";
 
+/** 原型成员通配标记；与 GLOBAL_MEMBER_WILDCARD 共享文本但语义不同。 */
+export const PROTOTYPE_WILDCARD = "*";
+
 /** 全局对象（脚本顶层 `this` 与常见宿主 / 引擎别名）。 */
-const GLOBAL_OBJECT_NAMES = new Set([
+const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
   "globalThis",
   "window",
   "self",
@@ -32,10 +36,10 @@ const GLOBAL_OBJECT_NAMES = new Set([
  * @param {import("@babel/traverse").NodePath} programPath
  * @returns {Set<string>}
  */
-export function collectGlobalMemberWrites(programPath) {
-  const names = new Set();
+export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
+  const names = new Set<string>();
 
-  const addStatic = (value) => {
+  const addStatic = (value: string | null | undefined) => {
     if (typeof value === "string") {
       names.add(value);
     } else {
@@ -43,8 +47,12 @@ export function collectGlobalMemberWrites(programPath) {
     }
   };
 
-  const addMemberWrite = (path) => {
-    const node = path?.node;
+  const addMemberWrite = (path: NodePath<t.Node | null> | null | undefined) => {
+    if (!path) {
+      return;
+    }
+
+    const node = path.node;
 
     if (node?.type !== "MemberExpression") {
       return;
@@ -84,7 +92,9 @@ export function collectGlobalMemberWrites(programPath) {
     }
   };
 
-  const addSourceKeys = (argumentPath) => {
+  const addSourceKeys = (
+    argumentPath: NodePath<t.Node | null> | null | undefined
+  ) => {
     if (!argumentPath?.node) {
       names.add(GLOBAL_MEMBER_WILDCARD);
 
@@ -200,7 +210,10 @@ export function collectGlobalMemberWrites(programPath) {
 }
 
 /** callee 是否可能动态执行代码（eval / Function 及其间接形式）。 */
-export function isDynamicCallee(node, scope) {
+export function isDynamicCallee(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined
+) {
   if (!node) {
     return false;
   }
@@ -240,7 +253,10 @@ export function isDynamicCallee(node, scope) {
 }
 
 /** 表达式是否指向全局对象（脚本顶层 this 或未被遮蔽的全局别名）。 */
-export function isGlobalObjectExpression(node, scope) {
+export function isGlobalObjectExpression(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined
+) {
   if (!node) {
     return false;
   }
@@ -260,7 +276,7 @@ export function isGlobalObjectExpression(node, scope) {
   return !scope?.getBinding(node.name);
 }
 
-function staticObjectPropertyName(property) {
+function staticObjectPropertyName(property: t.Node | null | undefined) {
   if (!property || property.type !== "ObjectProperty") {
     return null;
   }
@@ -294,7 +310,7 @@ function staticObjectPropertyName(property) {
   return null;
 }
 
-function staticStringValue(node) {
+function staticStringValue(node: t.Node | null | undefined) {
   if (node?.type === "StringLiteral") {
     return node.value;
   }
@@ -307,11 +323,19 @@ function staticStringValue(node) {
 }
 
 /** 静态成员链的键序列；遇到计算键返回 wildcard。 */
-function staticMemberChain(node) {
-  const keys = [];
-  let current = node;
+interface StaticMemberChain {
+  readonly root: t.Expression | t.Super;
+  readonly keys: string[];
+  readonly wildcard: boolean;
+}
 
-  while (current?.type === "MemberExpression") {
+type StaticMemberChainOf = (node: t.MemberExpression) => StaticMemberChain;
+
+const staticMemberChain: StaticMemberChainOf = (node) => {
+  const keys: string[] = [];
+  let current: t.Expression | t.Super = node;
+
+  while (t.isMemberExpression(current)) {
     const key = staticMemberKey(current);
 
     if (key == null) {
@@ -323,9 +347,9 @@ function staticMemberChain(node) {
   }
 
   return { root: current, keys, wildcard: false };
-}
+};
 
-function staticMemberKey(node) {
+function staticMemberKey(node: t.MemberExpression) {
   if (!node.computed && node.property?.type === "Identifier") {
     return node.property.name;
   }
@@ -342,8 +366,8 @@ function staticMemberKey(node) {
 }
 
 /** 取 MemberExpression 的静态属性名；计算键非字符串字面量时返回 null。 */
-export function staticMemberName(node) {
-  if (!t.isMemberExpression(node)) {
+export function staticMemberName(node: t.Node | null | undefined) {
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return null;
   }
 
@@ -360,7 +384,10 @@ export function staticMemberName(node) {
  * @param {Set<string>} prototypeTainted
  * @param {object | null | undefined} keyNode
  */
-export function addPrototypeName(prototypeTainted, keyNode) {
+export function addPrototypeName(
+  prototypeTainted: Set<string>,
+  keyNode: t.Node | null | undefined
+) {
   if (
     t.isStringLiteral(keyNode) ||
     t.isNumericLiteral(keyNode) ||
@@ -386,7 +413,12 @@ export function addPrototypeName(prototypeTainted, keyNode) {
  * @param {(node: object) => boolean} isPrototype
  * @returns {boolean}
  */
-export function isReflectPrototypeWrite(callee, args, scope, isPrototype) {
+export function isReflectPrototypeWrite(
+  callee: t.Node,
+  args: readonly t.Node[],
+  scope: Scope,
+  isPrototype: (node: t.Node | null | undefined) => boolean
+) {
   if (!t.isMemberExpression(callee)) {
     return false;
   }
@@ -419,7 +451,10 @@ export function isReflectPrototypeWrite(callee, args, scope, isPrototype) {
  * @param {object} scope
  * @returns {boolean}
  */
-export function descriptorIsObservable(node, scope) {
+export function descriptorIsObservable(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
   const object = staticDescriptorObject(node, scope);
 
   if (!object) {
@@ -458,7 +493,10 @@ export function descriptorIsObservable(node, scope) {
  * @param {object} scope
  * @returns {boolean}
  */
-export function descriptorsHaveUnobservable(node, scope) {
+export function descriptorsHaveUnobservable(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
   const object = staticDescriptorObject(node, scope);
 
   if (!object) {
@@ -481,7 +519,10 @@ export function descriptorsHaveUnobservable(node, scope) {
  * @param {object} scope
  * @returns {object | null}
  */
-export function staticDescriptorObject(node, scope) {
+export function staticDescriptorObject(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
   if (t.isObjectExpression(node)) {
     return node;
   }
@@ -510,7 +551,7 @@ export function staticDescriptorObject(node, scope) {
  * @param {object} property
  * @returns {string | null}
  */
-export function staticObjectKey(property) {
+export function staticObjectKey(property: t.ObjectProperty) {
   if (!property.computed && t.isIdentifier(property.key)) {
     return property.key.name;
   }

@@ -13,7 +13,7 @@ let tempSequence = 0;
  * @param {string} filePath
  * @returns {string}
  */
-export function readTextFile(filePath) {
+export function readTextFile(filePath: string) {
   const bytes = fs.readFileSync(filePath);
 
   try {
@@ -33,7 +33,7 @@ export function readTextFile(filePath) {
  * @param {string} contents
  * @returns {void}
  */
-export function writeTextFile(filePath, contents) {
+export function writeTextFile(filePath: string, contents: string) {
   const resolved = path.resolve(filePath);
   const temp = path.join(
     path.dirname(resolved),
@@ -60,7 +60,7 @@ export function writeTextFile(filePath, contents) {
  * @param {string} filePath
  * @returns {string}
  */
-function canonicalPath(filePath) {
+function canonicalPath(filePath: string) {
   const resolved = path.resolve(filePath);
 
   try {
@@ -81,6 +81,8 @@ function canonicalPath(filePath) {
   }
 }
 
+type OptionalPath = string | null | undefined;
+
 /**
  * 拒绝任何会覆盖输入 / 证据文件或彼此覆盖的写入路径。
  *
@@ -92,12 +94,18 @@ function canonicalPath(filePath) {
  * @param {Array<string | undefined | null>} [reads] 会话读取的文件（trace / dynamic）
  * @returns {void}
  */
-export function assertNoPathCollision(input, writes, reads = []) {
+export function assertNoPathCollision(
+  input: string,
+  writes: readonly OptionalPath[],
+  reads: readonly OptionalPath[] = []
+) {
   const inputReal = canonicalPath(input);
   const protectedReads = reads
-    .filter((entry) => typeof entry === "string" && entry.length > 0)
+    .filter(
+      (entry): entry is string => typeof entry === "string" && entry.length > 0
+    )
     .map((entry) => ({ path: entry, real: canonicalPath(entry) }));
-  const seen = new Map();
+  const seen = new Map<string, string>();
 
   for (const write of writes) {
     if (typeof write !== "string" || write.length === 0) {

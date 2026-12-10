@@ -1,0 +1,109 @@
+import type { Binding, NodePath, Scope } from "@babel/traverse";
+import * as t from "@babel/types";
+
+/** 返回一个 Babel Scope 对应的变量作用域。 */
+export function getVarScope(scope: Scope) {
+  return scope.getFunctionParent() ?? scope.getProgramParent();
+}
+
+/** `name` 在 `scope` 中解析出的绑定是否就是 `binding`。 */
+export function isSameBinding(
+  scope: Scope,
+  name: string,
+  binding: Binding | null | undefined
+) {
+  return Boolean(binding) && scope.getBinding(name) === binding;
+}
+
+/** `scope` 是否位于 `ancestorScope` 之内（含自身）。 */
+export function isScopeInside(scope: Scope, ancestorScope: Scope) {
+  for (
+    let current: Scope | undefined = scope;
+    current;
+    current = current.parent
+  ) {
+    if (current === ancestorScope) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** 判断绑定是否是具名函数 / 类表达式自身的不可变名字绑定。 */
+export function isImmutableExpressionNameBinding(
+  binding: Binding | null | undefined
+) {
+  return Boolean(
+    binding?.kind === "local" &&
+    (binding.path.isFunctionExpression() || binding.path.isClassExpression())
+  );
+}
+
+/** 收集一个绑定模式中出现的所有绑定名。 */
+export function collectPatternNames(
+  pattern: t.Node,
+  out: Set<string> = new Set<string>()
+) {
+  for (const name of Object.keys(t.getBindingIdentifiers(pattern))) {
+    out.add(name);
+  }
+
+  return out;
+}
+
+/** 函数路径对应的绑定；匿名函数表达式返回 null。 */
+export function functionBindingOf(functionPath: NodePath) {
+  const { node } = functionPath;
+
+  if (t.isFunctionDeclaration(node) && node.id) {
+    return (
+      functionPath.scope.getBinding(node.id.name) ??
+      functionPath.parentPath?.scope.getBinding(node.id.name) ??
+      null
+    );
+  }
+
+  const parent = functionPath.parentPath;
+
+  if (parent?.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
+    return parent.scope.getBinding(parent.node.id.name) ?? null;
+  }
+
+  return null;
+}
+
+const NON_WRITABLE_GLOBAL_NAMES = new Set(["undefined", "NaN", "Infinity"]);
+
+/** 内建只读全局的程序作用域 var 声明不能提供常量证明。 */
+export function isNonWritableGlobalBinding(
+  binding: Binding | null | undefined
+) {
+  if (!binding || !NON_WRITABLE_GLOBAL_NAMES.has(binding.identifier.name)) {
+    return false;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return false;
+  }
+
+  return binding.scope.path.isProgram();
+}
+
+/** 程序作用域的可写绑定是否可能被间接动态代码改写。 */
+export function isGlobalBindingWritableByDynamicCode(
+  binding: Binding | null | undefined,
+  taint: { readonly hasDynamicCode?: boolean } | null | undefined
+) {
+  if (!binding || taint?.hasDynamicCode !== true) {
+    return false;
+  }
+
+  const scopePath = binding.scope.path;
+
+  if (!scopePath.isProgram() || scopePath.node.sourceType === "module") {
+    return false;
+  }
+
+  return binding.kind === "var" || binding.kind === "let";
+}

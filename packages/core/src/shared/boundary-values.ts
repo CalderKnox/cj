@@ -1,13 +1,21 @@
+/** Runtime value accepted by deterministic fuzz mutation. */
+export type DynamicValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | symbol
+  | DynamicValue[]
+  | { [key: string]: DynamicValue }
+  | null
+  | undefined;
+
 /**
  * fuzz 变异边界值。
  *
- * `src/insights/fuzz.js` 与 `src/restore/runtime-fuzz.js` 共用同一实现，
- * 避免两份结构相同的边界值表漂移。
- *
- * @param {unknown} value
- * @returns {unknown[]}
+ * `@cj/analysis` 与 `@cj/restore` 共用同一实现，避免两份结构相同的边界值表漂移。
  */
-export function boundaryValues(value) {
+export function boundaryValues(value: DynamicValue) {
   if (typeof value === "number" && Number.isFinite(value)) {
     return [...new Set([0, 1, -1, value - 1, value + 1])].filter(
       (candidate) => candidate !== value
