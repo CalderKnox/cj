@@ -11,7 +11,7 @@ cj:cjProject a cj:Project ;
     rdfs:label "cj"@en ;
     rdfs:comment "基于 Babel 的 TypeScript monorepo：发布包 cj 通过单向依赖组合 core、engine、analysis 与 restore；默认入口仍是 clean。"@zh ;
     cj:sourceFile "packages/cj/package.json" ;
-    cj:version "1.0.0" ;
+    cj:version "2.0.0" ;
     cj:packageType "module" ;
     cj:binName "cj" ;
     cj:hasEntryPoint cj:cliEntry , cj:libraryEntry , cj:vvEntry ;

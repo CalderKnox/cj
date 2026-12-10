@@ -1,10 +1,12 @@
 # Changelog
 
-本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **99** 次推送（`f7ec100`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–99** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2、CLI 与 TypeScript monorepo 批次，详见 [Unreleased] 与表中各行；第 **100** 次推送为本日志更新）。
+本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **100** 次推送（`2192203`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–101** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2、CLI、TypeScript monorepo 与 v2.0.0 发布批次，详见 [2.0.0] 与表中各行；第 **100** 次为本日志更新，第 **101** 次为 v2.0.0 发布提交）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 版本为 `1.0.0`；本版本对应仓库首个 Git Release Tag `v1.0.0`（2026-12-07）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 当前为 `2.0.0`；首个正式版本为 `v1.0.0`（2026-12-07），本版本为 `v2.0.0`（2026-12-10）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-10
 
 > 本批次（2026-12-07 工程审计）已按逻辑独立单元拆分为原子提交，起始于 `d8cb000`；以下新增小节汇总该批次的变更，此前引擎去特征批次的条目保持不变。提交顺序为：打包与契约 → 引擎运行时 / shim → restore → insights → CLI / utils → V&V → CI → 文档。
 >
@@ -16,7 +18,7 @@
 >
 > 2026-12-10 的能力增强批次按 Phase 1–3 验收结果拆分为 **34** 个逻辑独立的原子提交，提交顺序为：共享边界值与 AST 谓词 → 裁决日志契约与四个结构 pass 的裁决记录 → reduction / fuzz 裁决 → 引擎观测扩展 → 间接语料与 resolver / pass → 契约内部绑定 → ES6+ / async → bundler factory graph / Browserify / Webpack → class / TS helpers → rebuild / restore / clean 接线 → CLI `--decisions` → 重建 benchmark 与 V&V lanes → 规格 / 验收 / 架构文档 → 本体 → 本日志。每个提交只包含一个可独立审查的关注点；共享接线集中在能力源文件之后的接线提交，避免把多个能力混进同一个提交。
 >
-> **版本策略**：发布包 `packages/cj/package.json` 仍为已发布的 `1.0.0`；`[Unreleased]` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错），因此下一次发布按 SemVer 取 **2.0.0**，发布时再同步 `packages/cj/package.json`。engine 内部导出 `buildSnapshotInstaller` 的旧实参改为可选并被忽略，不属于包级公共 API，不单独改变 SemVer。
+> **版本策略**：本次发布为 **2.0.0**（`packages/cj/package.json` 已同步）；相对 `1.0.0` 含两条 **BREAKING**（`--trace` 必须搭配 `--insight`；CLI 选项校验改为表驱动后 `parseArgs()` 返回归一化模型，且此前被静默忽略的模式 × 选项组合改为报错）。engine 内部导出 `buildSnapshotInstaller` 的旧实参改为可选并被忽略，不属于包级公共 API，不单独改变 SemVer。
 
 ### 新增（Added）
 
@@ -566,10 +568,11 @@
 
 ## 推送时间线（`origin/main` Push Log）
 
-以下记录 `origin/main` 截至第 **99** 次推送/远端快进同步节点（至 `f7ec100`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
+以下记录 `origin/main` 截至第 **100** 次推送/远端快进同步节点（至 `2192203`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
 
 | # | 时间（`+0800`） | 目标 Commit | 范围与提交数 | 摘要 |
 | --- | --- | --- | --- | --- |
+| 100 | 2026-12-10 18:54:03 | `2192203` | `f7ec100..2192203`（1） | 记录 #98/#99、最终 V&V 与 workspace 链接修复 |
 | 99 | 2026-12-10 18:46:54 | `f7ec100` | `585cdb8..f7ec100`（1） | `fix(build)`：根 workspace 依赖显式链接 `cj` / `@cj/*`，修复 V&V CLI 在 frozen install 下的包解析；CI / CodeQL / CD 通过 |
 | 98 | 2026-12-10 18:31:35 | `585cdb8` | `807ea66..585cdb8`（13） | TypeScript monorepo 重构（13 个原子提交）；CI 首跑失败：frozen install 未链接 `cj`，由 #99 修复 |
 | 97 | 2026-12-09 23:49:31 | `ed7ed08` | `5be4f16..ed7ed08`（3） | CLI 选项注册表单一事实源、`docs/cli.md` 与文档所有权拆分 |
@@ -667,5 +670,6 @@
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
 
-[Unreleased]: https://github.com/CalderKnox/cj/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/CalderKnox/cj/releases/tag/v2.0.0
 [1.0.0]: https://github.com/CalderKnox/cj/releases/tag/v1.0.0

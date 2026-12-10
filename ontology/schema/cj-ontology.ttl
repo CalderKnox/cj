@@ -9,7 +9,7 @@
 <https://github.com/CalderKnox/cj/ontology> a owl:Ontology ;
     rdfs:label "cj project ontology"@en , "cj 项目语义本体"@zh ;
     rdfs:comment "cj JavaScript bundle cleaner / deobfuscator 的模块、接口、不变量与验证证据本体。只记录经代码与文档核对的事实，不放完整源码。"@zh ;
-    owl:versionInfo "1.0.0" ;
+    owl:versionInfo "2.0.0" ;
     dcterms:source <https://github.com/CalderKnox/cj> ;
     dcterms:created "2026-12-02"^^xsd:date ;
     rdfs:seeAlso <https://github.com/CalderKnox/cj/blob/main/AGENTS.md> .
