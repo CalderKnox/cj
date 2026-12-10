@@ -1,0 +1,26 @@
+{
+  "name": "@cj/engine",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated, deterministic runtime and equivalence engine for cj",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    },
+    "./*": "./dist/*"
+  },
+  "dependencies": {
+    "quickjs-wasi": "^3.7.1"
+  }
+}

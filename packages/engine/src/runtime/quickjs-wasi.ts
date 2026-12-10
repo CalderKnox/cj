@@ -1,0 +1,40 @@
+import { readFile } from "node:fs/promises";
+
+import { MAX_STACK_SIZE, QuickJS } from "quickjs-wasi";
+import type { QuickJSOptions } from "quickjs-wasi";
+
+interface CreateQuickJSVMOptions extends Omit<QuickJSOptions, "wasm"> {
+  maxStackSize?: number;
+}
+
+let wasmModulePromise: Promise<WebAssembly.Module> | null = null;
+
+/** 加载并编译一次 quickjs-wasi 的 WASM 模块。 */
+export function loadQuickJSWasm() {
+  wasmModulePromise ??= readFile(
+    new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))
+  ).then((bytes) => WebAssembly.compile(bytes));
+
+  return wasmModulePromise;
+}
+
+/** 创建一个新的 QuickJS VM 实例，并收敛栈上限。 */
+export async function createQuickJSVM(options: CreateQuickJSVMOptions = {}) {
+  const wasm = await loadQuickJSWasm();
+  const { maxStackSize, ...rest } = options;
+
+  return QuickJS.create({
+    ...rest,
+    wasm,
+    ...(maxStackSize == null
+      ? {}
+      : {
+          maxStackSize: Math.min(
+            Math.max(0, Math.floor(maxStackSize)),
+            MAX_STACK_SIZE
+          ),
+        }),
+  });
+}
+
+export { MAX_STACK_SIZE };

@@ -1,0 +1,154 @@
+import { hashJson, sha256 } from "../hash.js";
+import type { JsonObject, JsonSerializable } from "../hash.js";
+import type { RuntimeLimits } from "../runtime/limits.js";
+import { resolveConfig } from "./config.js";
+import { mulberry32 } from "./identity.js";
+import { INSTALLERS } from "./installers/index.js";
+import {
+  BOOTSTRAP_GLOBALS,
+  ENVIRONMENT_EPILOGUE,
+  HELPERS_SOURCE,
+} from "./prelude.js";
+
+/** 环境源码版本；影响观测语义时递增。 */
+export const ENVIRONMENT_VERSION = 4;
+
+const LINE_SEPARATOR = String.fromCharCode(0x20_28);
+const PARAGRAPH_SEPARATOR = String.fromCharCode(0x20_29);
+const SEPARATOR_PATTERN = new RegExp(
+  `[${LINE_SEPARATOR}${PARAGRAPH_SEPARATOR}]`,
+  "g"
+);
+
+type InstallerFunction = (...args: never[]) => void;
+
+interface InstallerSpec {
+  main: InstallerFunction;
+  helpers?: readonly InstallerFunction[];
+}
+
+type Installer = InstallerFunction | InstallerSpec;
+
+/** 构建环境源码时可选的 shim 过滤。 */
+export interface EnvironmentOptions {
+  shims?: readonly string[];
+}
+
+/** 环境源码的稳定指纹。 */
+export interface EnvironmentFingerprint {
+  version: number;
+  sourceHash: string;
+  configHash: string;
+}
+
+/** 构建完整的环境源码。 */
+export function buildEnvironmentSource(
+  config: JsonObject,
+  limits: RuntimeLimits,
+  options: EnvironmentOptions = {}
+) {
+  // SAFETY: resolveConfig() returns a cloned plain JSON configuration.
+  const resolved = resolveConfig(config) as JsonObject;
+  const shimNames = options.shims ?? requireStringArray(resolved.shims);
+  const selected = shimNames.map((name) => {
+    if (!Object.hasOwn(INSTALLERS, name)) {
+      throw new Error(`unknown shim: ${name}`);
+    }
+
+    // SAFETY: Object.hasOwn() established that the key exists.
+    const installer = INSTALLERS[name as keyof typeof INSTALLERS] as Installer;
+
+    return { name, installer };
+  });
+
+  const guestConfig: JsonObject = { ...resolved, limits: { ...limits } };
+  const helpers = HELPERS_SOURCE.replace(
+    "__MULBERRY_SOURCE__",
+    mulberry32.toString()
+  );
+  const installations = selected
+    .map(({ name, installer }) => {
+      const parts = installerParts(installer);
+      const definitions = parts
+        .map((part) => `var ${part.name} = (${part.toString()});`)
+        .join("\n");
+      const bag = parts.map((part) => `${part.name}: ${part.name}`).join(", ");
+      const main = parts[0];
+
+      if (!main) {
+        throw new Error(`invalid installer: ${name}`);
+      }
+
+      return `/* shim: ${name} */\n${definitions}\nvar __cj_helper_bag = { ${bag} };\n${main.name}(globalThis, __cj_config, __cj_helpers, __cj_helper_bag);`;
+    })
+    .join("\n");
+
+  return [
+    '(function () {\n"use strict";',
+    `var __cj_config = ${toJsLiteral(guestConfig)};`,
+    helpers,
+    installations,
+    ENVIRONMENT_EPILOGUE,
+    "})();",
+  ].join("\n");
+}
+
+/** 环境源码的稳定指纹。 */
+export function fingerprintEnvironment(
+  config: JsonObject,
+  limits: RuntimeLimits,
+  options: EnvironmentOptions = {}
+) {
+  // SAFETY: resolveConfig() returns a cloned plain JSON configuration.
+  const resolved = resolveConfig(config) as JsonObject;
+  const source = buildEnvironmentSource(resolved, limits, options);
+  const fingerprint: EnvironmentFingerprint = {
+    version: ENVIRONMENT_VERSION,
+    sourceHash: sha256(source),
+    configHash: hashJson(resolved),
+  };
+
+  return fingerprint;
+}
+
+/** 必须由 runtime 在 bootstrap 结束后删除的全局名。 */
+export function bootstrapGlobals() {
+  return [...BOOTSTRAP_GLOBALS];
+}
+
+function toJsLiteral(value: JsonObject) {
+  const json = JSON.stringify(value);
+
+  if (json === undefined) {
+    throw new TypeError("config is not JSON-serializable");
+  }
+
+  return json.replaceAll(SEPARATOR_PATTERN, (character) =>
+    character === LINE_SEPARATOR ? "\\u2028" : "\\u2029"
+  );
+}
+
+function installerParts(installer: Installer) {
+  if (typeof installer === "function") {
+    return [installer];
+  }
+
+  if (installer && typeof installer.main === "function") {
+    return [installer.main, ...(installer.helpers ?? [])];
+  }
+
+  throw new Error("invalid installer: expected function or { main, helpers }");
+}
+
+const requireStringArray: (value: JsonSerializable | undefined) => string[] = (
+  value
+) => {
+  if (
+    !Array.isArray(value) ||
+    !value.every((item) => typeof item === "string")
+  ) {
+    throw new Error("config.shims must be a string array");
+  }
+
+  return value;
+};
