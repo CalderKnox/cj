@@ -12,7 +12,7 @@
 
 固定点驱动位于 `packages/core/src/shared/fixpoint.ts`：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；`rebuild` 在振荡或 `maxRounds` 未收敛时回退输入。动态求值只接收 `packages/engine/src` 提供的沙箱执行器，`rebuildBundle()` 仍然从不执行输入。
 
-封闭运行时与等价验证（`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`）位于 `packages/engine/src`，`restore` 只通过 `packages/engine/src/index.ts` 使用它们。
+封闭运行时与等价验证（`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`）位于 `packages/engine/src`，`restore` 经 `@cj/engine` 的根入口及其子路径（`equivalence.js`、`closed.js`、`hash.js` 等）使用它们。
 
 ```js
 import { restoreProgram } from "@cj/restore";

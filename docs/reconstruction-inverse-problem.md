@@ -121,7 +121,7 @@
 ### 4.1 尚未完成的测量
 
 - **人工标注的残留 gold set**：当前 `residue` 是语义标记计数，尚未计算 precision / recall；在接入人工标注前，不得把残留数当作主指标。
-- **test262 / SpiderMonkey**：`EXTERNAL_CORPORA` 只声明它们为外部语料；
+- **test262**：`EXTERNAL_CORPORA`（`packages/verification/src/reconstruction/oracle.ts`）把它声明为可选外部语料，v8 与 quickjs-wasi 两个 oracle 始终必需；
   离线默认路径不伪造 conformance 结果。
 - **控制流程序的重建**：CFF 现有线性状态链与单出口自然循环两种独立真值
   样本，用 `programCanonicalExactRate` 计量；它是封闭运行时验证的规范形，
@@ -237,7 +237,7 @@ pnpm vitest run packages/verification/src/reconstruction/reconstruction.test.ts
 - split-string 只有程序级闭环境验证，没有 Z3 证书；原型改写、动态 / regex 实参与结果数组暴露不在声明内；
 - array-projection 只有程序级闭环境验证，没有 Z3 证书；原型改写、动态 / spread 实参与结果数组暴露不在声明内；
 - sequence-split 只有程序级闭环境验证，没有 Z3 证书；`throw` 位置、单语句体、不可达代码、directive 位置与非 lint 安全前导表达式不在声明内；
-- 外部混淆器适配器、test262、SpiderMonkey、人工 gold set 尚未接入；
+- 外部混淆器适配器、test262 与人工 gold set 尚未接入；
 - 观测面之外的行为（源码自省、未观测访问器、bounded timer 之外）不在等价
   声明内。
 

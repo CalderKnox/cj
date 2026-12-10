@@ -70,12 +70,12 @@ CLI / 库调用
             重建 → 等价 → fail-closed 审计
             ├─ rebuildBundle（packages/restore/src/rebuild.ts）
             │    固定点 + 结构变换 + 静态契约
-            │    ├─ analysis/effect-model.js      MECE 效果分类与纯度
-            │    ├─ model/contract.js             directives/module/binding 契约
+            │    ├─ packages/analysis/src/effect-model.ts   MECE 效果分类与纯度
+            │    ├─ packages/restore/src/model/contract.ts  directives/module/binding 契约
             │    └─ transformer/{expression,statement,declaration,control-flow,inline,reference}
-            └─ engine/index.js
-                 ├─ closed.js        固定 seed / 虚拟时钟 / 熵流
-                 └─ equivalence.js   重放、差分、inconclusive 判定
+            └─ packages/engine/src/index.ts
+                 ├─ closed.ts        固定 seed / 虚拟时钟 / 熵流
+                 └─ equivalence.ts   重放、差分、inconclusive 判定
        └─ output-lint（packages/restore/src/output-lint.ts）
             oxlint 正确性 profile + 输入差分预算，只读检查，不写回
 ```
@@ -114,7 +114,7 @@ CLI / 库调用
 
 **验收**：
 
-1. 对每个 proof，`guard` 属于已知守卫集合，`effect` 属于 MECE 分类，`status` 为 `pass`，且 `laws` 与 `packages/verification/src/rebuild/formal.test.ts` 的 L1a/L1b/L2a/L2b/L3 对应；
+1. 对每个 proof，`guard` 属于已知守卫集合，`effect` 属于 MECE 分类，`status` 为 `pass`，且 `laws` 属于 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 发出的 L1a/L1b/L2a/L2b/L3；
 2. 对抗样本（getter、Proxy、`throw`、带标签 `continue`、不可达 `var` 提升、 Annex B 块级函数、模块说明符）差分指纹不变；
 3. `eval` / `with` 样本的 `audit.transforms` 全为 0，且 `refusals` 含原因。
 
@@ -268,7 +268,7 @@ clean 审计至少绑定：
 - **跨调用解码器状态**：沙箱重放按“前导 + 单个调用点”在全新 VM 中执行；若解码器
   在多个调用点之间保留共享状态（例如函数对象上的计数器），重放本身无法证明
   调用顺序。`clean --sandbox` 通过 Stage A（原始输入 vs 预处理输出）检测并
-  回退；快速 `--sandbox` 路径不做此验证（`cross-call-decoder-state-unproven`）。
+  回退；快速 `--sandbox` 路径不做此验证，也不为此发出限制码。
 
 ## 8. 失败语义
 

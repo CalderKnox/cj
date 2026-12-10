@@ -29,7 +29,7 @@ restoreProgram(code, options) -> {
 | --- | --- | --- |
 | 分析 | `packages/analysis/src` | 效果分类、纯度、动态作用域（`packages/core/src/utils/globals.ts`） |
 | 建模 | `packages/restore/src/model` | 结构契约（directives/module/binding）、变换统计与拒绝 |
-| 等价变换 | `packages/restore/src/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.ts` 固定点结构变换 |
+| 等价变换 | `packages/restore/src/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `packages/restore/src/rebuild.ts` 固定点结构变换 |
 | 封闭运行时 | `packages/engine/src/closed.ts` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |
 | 等价验证 | `packages/engine/src/equivalence.ts` | 闭环境差分、重复重放、指纹比较 |
 | 编排 | `packages/restore/src/restore.ts` | 重建 → 验证 → fail-closed 审计 |
@@ -168,7 +168,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - 相同输入与配置重复运行必须得到相同 `anchorId` 与 `hash`；三次运行一致是验收条件。
 - `restoreProgram` 的结果以**非枚举** `decisionLog` 暴露同一份内存日志（不改变 `Object.keys` / JSON 形状），供 clean 的回退路径按最终输出重新绑定。
 
-**clean / revert 绑定策略**：`cleanBundle` 的正常路径沿用 restore 的 binding； lint 失败与沙箱 revert / failure 路径由 `clean.ts` 的 `rebindAdjudication()` 保留 `decisions`，并把 `adjudication.hash` 重新绑定到最终 `inputHash` / `outputHash`（以及可用的 runtime `configHash` / `environmentHash`）。因此
+**clean / revert 绑定策略**：`cleanBundle` 的正常路径沿用 restore 的 binding； lint 失败与沙箱 revert / failure 路径由 `packages/restore/src/clean.ts` 的 `rebindAdjudication()` 保留 `decisions`，并把 `adjudication.hash` 重新绑定到最终 `inputHash` / `outputHash`（以及可用的 runtime `configHash` / `environmentHash`）。因此
 裁决在 revert 后仍然存在，hash 可由最终审计字段重新计算；比较时不要继续
 使用被丢弃候选的 `outputHash`。沙箱前导尚未运行 restore 的失败路径没有
 裁决来源，不输出 `audit.adjudication`。
@@ -268,7 +268,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - 只有 `equivalent` 才接受；
 - `different` / `unstable` / `inconclusive` / 执行异常一律拒绝；
 - 预算按候选数 / 轮次计（不是墙钟），同样输入 + 选项得到确定输出；
-- 验证时限按输入尺寸放大，并保留引擎默认下限（`maxSourceLength` 不低于 100,000，`maxStringLength` 默认 2,000,000），避免环境 prelude 或大 bundle 被裁剪成假等价。
+- 验证的源码长度上限按输入尺寸放大，并保留下限（见 `packages/restore/src/verified-reduction.ts` 的 `verificationOptions()`），避免环境 prelude 或大 bundle 被裁剪成假等价。
 
 接受后重新收集候选（引用关系已变），直到预算耗尽或不再有收益。
 

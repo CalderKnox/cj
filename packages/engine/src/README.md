@@ -1,15 +1,18 @@
 # packages/engine/src — 运行时隔离 / 补环境
 
-`packages/engine/src` 是一个**独立于去混淆 pass** 的统一运行时封装，由四部分组成：
+`packages/engine/src` 是一个**独立于去混淆 pass** 的统一运行时封装，由以下目录 / 文件组成：
 
 | 目录 / 文件 | 职责 |
 | --- | --- |
+| `sandbox.ts` | 统一沙箱入口 `createSandbox()`：解析配置、构建环境源码、创建运行时并取走引导函数 |
 | `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动 |
 | `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等 |
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
 | `closed.ts` / `snapshot.ts` / `describe.ts` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
 | `equivalence.ts` | 重放、差分与行为等价判定 |
+| `hash.ts` | 确定性 JSON 序列化与 SHA-256 证据哈希（`stableStringify` / `sha256` / `hashJson`） |
 | `quickjs-sandbox.ts` | 受限 QuickJS 解码沙箱（异步预计算 + 同步读取；重放路径双 VM 确定性校验 + 资源预算；每次执行注入最小去特征引导） |
+| `quickjs-wasi.ts` | 兼容再导出：WASM 加载器与 VM 创建的实现在 `runtime/quickjs-wasi.ts` |
 
 设计目标不是“让任意样本永远无法识破”，而是把**可证明的属性**与**不可证明的
 猜测**分开：隔离、无痕引导、确定性、资源边界都有对应证据；浏览器等价性不作
