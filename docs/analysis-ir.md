@@ -1,7 +1,7 @@
 # CJ Analysis IR（CJIR）规格
 
 - 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2，始终附带 `ModuleIR`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
-- 基线：`src/insights/` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
+- 基线：`packages/analysis/src` 由 `tests/analysis/loc-budget.test.js` 的 **25,750** 行硬预算约束（2026-12-09 实测 25,633）。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）。
 - 原则：**采用 MLIR 的契约，不采用 MLIR 的运行时**。任何新增面必须由已证明的 split authority 或不可表达不变量驱动，并在同一 Cut 删除被替代的代码。
@@ -12,7 +12,7 @@
 2. v2 可逆：`generate(lift(lower(ast)))` 与 `generate(ast)` 在仓库生成器选项下逐字节一致，是每一刀都成立的不变量。
 3. 每个 op 分为结构、trivia、注解三个互不重叠的平面。
 4. 数据流分析在每个 op 前后设程序点，支持流敏感与条件分析，遵守现有事实合同。
-5. v2 原地替换 v1：位于 `src/insights/` 顶层；消费者经投影迁移；默认报告逐字节不变。
+5. v2 原地替换 v1：位于 `packages/analysis/src` 顶层；消费者经投影迁移；默认报告逐字节不变。
 6. 变换 pass 不在本规格内。
 
 ## 1. 范围与非目标
@@ -37,7 +37,7 @@
 | 新的分析层 | IR 是基础设施；`taxonomy.js` 的 MECE 层不变 |
 | 变量 SSA、phi、block arguments | 见设计 §5 |
 | 替换语句级 `cfg.js` | FRONTIER（设计 §9） |
-| IR 内置动态求值 | `src/insights/**` 不得导入 `engine/` |
+| IR 内置动态求值 | `packages/analysis/src**` 不得导入 `engine/` |
 | 公开 API 或 CLI 变化，包括 `--ir` | v1 决定延续：出现第二个消费者前不暴露 |
 | 跨轮稳定身份 | FRONTIER：op 身份只在一次快照内稳定 |
 
@@ -75,9 +75,9 @@
 | IR-42 | 汇合覆盖所有可行前驱。同一语句内先写后读且汇合不是单一常量时，保留原因码 `same-node-write`。 |
 | IR-43 | 分析只读：分析 pass 只写注解平面；运行前后 AST 的 JSON 与 IR 的结构摘要不变。 |
 | IR-44 | 数据流事实遵守 `docs/program-analysis.md` 的事实合同：`proven` / `unknown` / `contradicted` 与稳定原因码；`truncated`、`complete: false`、`unknown` 都不是证明。 |
-| IR-50 | 默认 `analyzeProgram` 报告逐字节一致；`src/index.js` 与 `src/cli.js` 的导出及 arity 不变；不暴露 `--ir`。`report.cpg` 中的 `opName` 词汇保持 `js.call` / `js.tagged_template`。 |
+| IR-50 | 默认 `analyzeProgram` 报告逐字节一致；`packages/cj/src/index.ts` 与 `packages/cj/src/cli.ts` 的导出及 arity 不变；不暴露 `--ir`。`report.cpg` 中的 `opName` 词汇保持 `js.call` / `js.tagged_template`。 |
 | IR-51 | 确定性：同一输入两次构建得到相同的打印文本、id 与事实 JSON；缓存命中只改变耗时。 |
-| IR-52 | 导入边界：`src/insights/**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`deobfuscate.js`、`cli.js`；不构造代码。 |
+| IR-52 | 导入边界：`packages/analysis/src**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`deobfuscate.js`、`cli.js`；不构造代码。 |
 | IR-60 | 预算：每个 Cut 的净 LOC 不超过已批准的上限；不得借助子目录或非 `.js` 文件绕过统计。 |
 | IR-61 | 成本：默认路径 p95 增幅 ≤ 10%，峰值 RSS 增幅 ≤ 15%（20 对冷 / 热测量）。 |
 | IR-62 | 本体：事实与源码或测试同批更新；代码落地之前不新增词汇。 |
@@ -358,11 +358,11 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 
 ### 9.1 边的派生
 
-边的派生规则见设计 §9。`ir-cfg.js` 输出 `{ points, edges: {from, to, kind} }`，边种类为 `next`、`true`、`false`、`back`、`break`、`continue`、`case`、`throw`、`return`、`short-circuit`、`finally`。
+边的派生规则见设计 §9。`ir-cfg.ts` 输出 `{ points, edges: {from, to, kind} }`，边种类为 `next`、`true`、`false`、`back`、`break`、`continue`、`case`、`throw`、`return`、`short-circuit`、`finally`。
 
 ### 9.2 状态与转移
 
-- 程序点状态：`Map<bindingKey, AbstractValue>`，复用 `abstract-state.js`。
+- 程序点状态：`Map<bindingKey, AbstractValue>`，复用 `abstract-state.ts`。
 - 值状态：复用 `lattice.js` 的 `AbstractValue`。
 - 转移函数按 op 名在表中登记。没有转移函数的 op 把它可能写入的绑定置为 `unknown` 并记 `unmodeled-op`。
 
@@ -373,7 +373,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 ## 10. 兼容性与公共面
 
 - `analyzeProgram` 的输入、输出字段、顺序、值不变；`analyze-golden.json` 逐字节一致。
-- `src/index.js` / `src/cli.js` 的导出不变；`tests/vv/baselines/api.json` 不变。
+- `packages/cj/src/index.ts` / `packages/cj/src/cli.ts` 的导出不变；`tests/vv/baselines/api.json` 不变。
 - `ANALYSIS_IDS` 与 `ANALYSIS_LAYERS` 不变；IR 仍是基础设施，不是第 11 个分析层。
 - `report.cpg` 中 `Call` 节点的 `opName` 保持 `js.call` / `js.tagged_template`，由投影产生。
 - v2 按消费者惰性构建；在 V2-4 之前默认路径不构建它。
@@ -400,7 +400,7 @@ jsir.unlowered {node_type, family, reason}                 # origin 保存 AST �
 | Cut | 增量 |
 | --- | --- |
 | V2-1 | INV-8 / INV-9 的数量从 27 调整为新文件数；`cj:analysisModule cj:hasComponent` 加入 4 个新组件；`taxonomy.test.js` 的 infrastructure 集合同步 |
-| V2-2、V2-3 | 同上，分别加入 `ir-print.js`、`ir-cfg.js`、`ir-dataflow.js` |
+| V2-2、V2-3 | 同上，分别加入 `ir-print.js`、`ir-cfg.ts`、`ir-dataflow.ts` |
 | V2-4b | `cj:OpDefinition` 重新定义为 v2 的 call-like op；INV-13 的数量、`sourceFile`、verifier 接线随之更新 |
 | V2-5 | INV-11 的 `effectMeta` 来源文件；INV-13 的码数量；删除被替代的 v1 个体 |
 
@@ -478,7 +478,7 @@ key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOption
 
 ### A.6 v1 CPG 与洞察投影（CPG-1、INSIGHT-1）
 
-`src/insights/cpg.js` 在 CJIR 与每函数 CFG 之上做只读投影：节点 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call`，边 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL`；`cpg-verify.js` 校验结构。`insight.js` 在 CJIR / CPG / 10 个分析层之上做洞察编排，不新增 MECE 层。两者边界与 IR 相同：只读、确定、有界、fail-closed；默认报告不变。这两节在 v2 下继续成立。
+`packages/analysis/src/cpg.ts` 在 CJIR 与每函数 CFG 之上做只读投影：节点 `Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call`，边 `CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL`；`cpg-verify.ts` 校验结构。`insight.js` 在 CJIR / CPG / 10 个分析层之上做洞察编排，不新增 MECE 层。两者边界与 IR 相同：只读、确定、有界、fail-closed；默认报告不变。这两节在 v2 下继续成立。
 
 ### A.7 v1→v2 决策映射
 

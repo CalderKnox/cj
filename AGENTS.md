@@ -2,4 +2,6 @@ Review architecture, pass, analysis, API, engine and V&V changes against the [on
 
 Use the [architecture and engineering guide](README.md#架构与工程实践) to identify the ownership boundary and verification workflow for each change.
 
-Put new passes and their helpers under `src/restore/transformer/`. Exercise both acceptance and refusal for a new guard. Review runtime changes against the [proof boundaries](docs/engine-verification.md). Explain intentional baseline or threshold changes.
+Put new passes and their helpers under `packages/restore/src/transformer`. Exercise both acceptance and refusal for a new guard. Review runtime changes against the [proof boundaries](docs/engine-verification.md). Explain intentional baseline or threshold changes.
+
+Sources under `packages/*/src` are strict TypeScript; do not add `.js` files, `any`, `@ts-ignore`, or `@ts-nocheck`. `tests/` and `scripts/` remain directly runnable Node.js tooling.

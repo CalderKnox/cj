@@ -11,10 +11,10 @@
 
 | 主题 | 路径 |
 | --- | --- |
-| 约束完整性 | `src/insights/constraints.js`、`src/insights/insight.js` |
-| 动态证据校验 | `src/insights/index.js`、`src/insights/type-system.js`、`src/insights/insight.js` |
-| 公开契约 | `src/index.js`、`src/insights/insight.js`、`src/insights/insight-taxonomy.js` |
-| 大输入 | `src/insights/cfa.js`、`tests/optimization/cfa-scale-benchmark.js`、`tests/optimization/investigate-bundle-benchmark.js`、`tests/optimization/cfa-scale.test.js` |
+| 约束完整性 | `packages/analysis/src/constraints.ts`、`packages/analysis/src/insight.ts` |
+| 动态证据校验 | `packages/analysis/src/index.ts`、`packages/analysis/src/type-system.ts`、`packages/analysis/src/insight.ts` |
+| 公开契约 | `packages/cj/src/index.ts`、`packages/analysis/src/insight.ts`、`packages/analysis/src/insight-taxonomy.ts` |
+| 大输入 | `packages/analysis/src/cfa.ts`、`tests/optimization/cfa-scale-benchmark.js`、`tests/optimization/investigate-bundle-benchmark.js`、`tests/optimization/cfa-scale.test.js` |
 | 验收 | `tests/analysis/*`、`tests/restore/runtime-instrument.test.js`、`tests/vv/baselines/api.json` |
 | 文档 / 本体 | `README.md`、`docs/insight-engine.md`、`docs/program-analysis.md`、`ontology/facts/cj-facts.ttl` |
 
@@ -82,7 +82,7 @@ investigate("function f() { return flag; }", {
 峰值 RSS 取 `process.resourceUsage().maxRSS`。配置 `default` = 全部分析层 + CPG， `no-cpg` = `{ cpg: false }`。
 
 基线方法：`git archive HEAD`（9e5489d）只读导出到 `/private/tmp` 临时目录，
-软链当前 `node_modules`；改前模块为临时目录的 `src/insights/insight.js`，改后模块
+软链当前 `node_modules`；改前模块为临时目录的 `packages/analysis/src/insight.ts`，改后模块
 为当前工作树的同路径。两侧使用相同的绝对 `import` 边界、同一文件、同一配置与 `repeat=3`。每子进程停机阈值：`timeout=300000 ms`、`--max-old-space-size=4096`；
 退出结果见下表。
 
@@ -111,7 +111,7 @@ mssdk 结构：1304 个函数、6921 个 CFG 节点、单函数最大 101 节点
 
 ### 4.2 CFA 新旧相同节点规模（本次同环境实测）
 
-`--legacy` 从 `HEAD:src/insights/cfa.js` 取旧实现到临时模块；同一输入、
+`--legacy` 从 `HEAD:packages/analysis/src/cfa.ts` 取旧实现到临时模块；同一输入、
 同一环境、`--repeat 3` 中位数，全部 `complete`：
 
 | 版本    | 节点 | 边   | 中位耗时   | 峰值 RSS  | 最大支配深度 |

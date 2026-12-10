@@ -1,6 +1,6 @@
 # 程序分析引擎
 
-`src/insights/` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
+`packages/analysis/src` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
 > **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。该文档已是 **v2 规格**（可逆的结构化 IR，参考 google/jsir）；v2 代码尚未落地，当前实现是 v1，其合同见该文档附录 A。设计理由见 [`analysis-ir-design.md`](analysis-ir-design.md)，交付顺序见 [`analysis-ir-development-plan.md`](analysis-ir-development-plan.md)。
@@ -15,11 +15,11 @@
 
 `js.call` + `eff` 的单一权威提取已完成。效果格与调用形状 / 解析分别收敛到：
 
-- `eff.js`：效果格与严重度排序；
-- `op-ast.js` / `op-symbol.js` / `call-shape.js`：函数判定、访问路径、被调身份与 call site；
-- `call-resolve.js` / `call-op.js` / `call-boundary.js`：调用解析、内在效果、调用边界。
+- `eff.ts`：效果格与严重度排序；
+- `op-ast.ts` / `op-symbol.ts` / `call-shape.ts`：函数判定、访问路径、被调身份与 call site；
+- `call-resolve.ts` / `call-op.ts` / `call-boundary.ts`：调用解析、内在效果、调用边界。
 
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.js`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `tests/analysis/loc-budget.test.js` 的 25,750 行硬预算约束（2026-12-08 实测 25,633；本次洞察完整性改动按既有增量流程 +300）。
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `tests/analysis/loc-budget.test.js` 的 25,750 行硬预算约束（2026-12-08 实测 25,633；本次洞察完整性改动按既有增量流程 +300）。
 
 ## 为什么需要它
 
@@ -42,16 +42,16 @@
 
 | 层 | 模块 | 唯一回答的问题 | 消费者 |
 | --- | --- | --- | --- |
-| 结构层 | `cfg.js` | 哪些点可达？控制流如何连接？ | 所有上层 |
-| 效果层 | `effect-model.js` | 求值会产生哪些可观测效果？ | 清理守卫、报告 |
-| 引用层 | `references.js` | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图 |
-| 数据流层 | `dataflow.js` | 哪些定义到达某点？哪些变量活跃？ | 清理守卫、污点 |
-| 抽象解释层 | `abstract-interpretation.js` | 每点变量的可能抽象值是什么？ | 分支可行性、清理守卫 |
-| 符号执行层 | `symbolic.js` | 哪些路径可行？路径约束是什么？ | 清理守卫、测试生成 |
-| 过程间层 | `callgraph.js` | 调用点解析到哪些函数？ | 污点摘要、内联守卫 |
-| 信息流层 | `taint.js` | source 能否到达 sink？ | 安全审计 |
-| 动态证据层 | `dynamic.js` | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计 |
-| 编排层 | `index.js` | 如何组合并输出稳定报告？ | CLI / rebuild / restore |
+| 结构层 | `cfg.ts` | 哪些点可达？控制流如何连接？ | 所有上层 |
+| 效果层 | `effect-model.ts` | 求值会产生哪些可观测效果？ | 清理守卫、报告 |
+| 引用层 | `references.ts` | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图 |
+| 数据流层 | `dataflow.ts` | 哪些定义到达某点？哪些变量活跃？ | 清理守卫、污点 |
+| 抽象解释层 | `abstract-interpretation.ts` | 每点变量的可能抽象值是什么？ | 分支可行性、清理守卫 |
+| 符号执行层 | `symbolic.ts` | 哪些路径可行？路径约束是什么？ | 清理守卫、测试生成 |
+| 过程间层 | `callgraph.ts` | 调用点解析到哪些函数？ | 污点摘要、内联守卫 |
+| 信息流层 | `taint.ts` | source 能否到达 sink？ | 安全审计 |
+| 动态证据层 | `dynamic.ts` | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计 |
+| 编排层 | `index.ts` | 如何组合并输出稳定报告？ | CLI / rebuild / restore |
 
 互斥性：效果层只判断可观测效果；数据流不判断值，抽象解释不做污点，符号
 执行不做全程序传播，污点不求解区间，调用图不做数据流。穷尽性：清理器需要
@@ -60,7 +60,7 @@
 ## 使用
 
 ```js
-import { analyzeProgram, sourceHash } from "./src/insights/index.js";
+import { analyzeProgram, sourceHash } from "@cj/analysis";
 
 const report = analyzeProgram(source, {
   analyses: ["callgraph", "dataflow", "abstract", "symbolic", "taint"],
@@ -89,10 +89,10 @@ console.log(report.dynamic?.contradictions);
 把报告作为 JSON 写到 stdout 或 `-o`：
 
 ```bash
-node src/cli.js target.js --analyze -o analysis.json
-node src/cli.js target.js --analyze --analyses dataflow,taint --compact
-node src/cli.js target.js --analyze --dynamic observations.json
-node src/cli.js target.js --analyze --cpg -o analysis.json
+node packages/cj/src/cli.ts target.js --analyze -o analysis.json
+node packages/cj/src/cli.ts target.js --analyze --analyses dataflow,taint --compact
+node packages/cj/src/cli.ts target.js --analyze --dynamic observations.json
+node packages/cj/src/cli.ts target.js --analyze --cpg -o analysis.json
 ```
 
 `--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、 `dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
@@ -103,12 +103,12 @@ node src/cli.js target.js --analyze --cpg -o analysis.json
 单个模块也可以直接使用：
 
 ```js
-import { buildProgramCFG } from "./src/insights/cfg.js";
-import { buildDataFlow } from "./src/insights/dataflow.js";
+import { buildProgramCFG } from "@cj/analysis/cfg.js";
+import { buildDataFlow } from "@cj/analysis/dataflow.js";
 import {
   extractReferences,
   createBindingTable,
-} from "./src/insights/references.js";
+} from "@cj/analysis/references.js";
 
 const { program, functions } = buildProgramCFG(programPath);
 const table = createBindingTable();
@@ -129,7 +129,7 @@ const dataflow = buildDataFlow(program, { references });
 - `disagreements`：两层证明相反方向不可行。这是模型不健全的信号，会写入 `findings`（`code: "layer-disagreement"`）并把整体 `complete` 置为 `false`，但不会据此删除或重写任何代码；
 - `complete` / `limitations`：任一上游层不完整时记录 `cross-validation-incomplete`，不冒充完整证明。
 
-交叉验证只合并证据，不新增值域、路径或污点语义；它和 `report.js` 一样是
+交叉验证只合并证据，不新增值域、路径或污点语义；它和 `report.ts` 一样是
 编排层基础设施，不构成新的分析层。
 
 ### 静态 × 动态（`dynamic` 层）
@@ -188,7 +188,7 @@ const dataflow = buildDataFlow(program, { references });
 
 ## 快照事实契约
 
-`src/restore/transformer/analysis/facts.js` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：
+`packages/restore/src/transformer/analysis/facts.ts` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：
 
 - 一次快照绑定同一份源码指纹与 AST 版本；读取点身份由 AST 节点身份、
   绑定 key 与 CFG 位置共同确定，同一行的两个读取点是两个目标；
@@ -198,7 +198,7 @@ const dataflow = buildDataFlow(program, { references });
 
 ## 试验性标量传播
 
-`src/restore/transformer/expression/scalar-propagation.js` 由 `rebuildBundle(code, { transforms: { scalarPropagation: true } })` 开启
+`packages/restore/src/transformer/expression/scalar-propagation.ts` 由 `rebuildBundle(code, { transforms: { scalarPropagation: true } })` 开启
 （默认关闭，保持既有输出与检测基线不变）。它在 dispatcher 还原与 `foldLocalConstants` 之后、结构删除之前运行：
 
 - 对每个读取位置查询事实，只有 `proven` 且 `toLiteralNode` 可安全表示
@@ -235,8 +235,8 @@ const dataflow = buildDataFlow(program, { references });
 压缩后的分析摘要（默认关闭，保持既有输出与检测基线不变）。摘要只增加
 证据，不改变 pass 的删除条件；pass 的 fail-closed 守卫仍然是最终裁决者。
 
-沙箱解码 pass 是另一个消费方：`hybrid-analysis.js` 只读取 CFG、数据流、
-抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据， `decoder-eligibility.js` 再把这些证据与原有的自包含 / 无副作用门禁组合。
+沙箱解码 pass 是另一个消费方：`hybrid-analysis.ts` 只读取 CFG、数据流、
+抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据， `decoder-eligibility.ts` 再把这些证据与原有的自包含 / 无副作用门禁组合。
 具体契约：
 
 - 变量实参必须有唯一到达定义，且该定义就是声明的初始化器或唯一一次 `=` 赋值；抽象解释在该点必须给出同一常量，符号执行必须存在经过该点
@@ -250,7 +250,7 @@ const dataflow = buildDataFlow(program, { references });
 分析器在这里仍然只读：它不执行输入、不改写 AST；真正的解码执行由
 注入的 QuickJS 沙箱完成。
 
-`fold-hybrid-constants.js` 复用同一份证据做同步折叠（去混淆路径默认开启，
+`fold-hybrid-constants.ts` 复用同一份证据做同步折叠（去混淆路径默认开启，
 可用 `hybridFold: false` 关闭；`rebuild` 固定点不启用，避免每轮承担 CFG / 符号执行成本）：把已证明为常量的**读取位置**替换成字面量，
 并把 `atob` / `decodeURI(Component)` / `unescape` / `String.fromCharCode` 的变量实参交给同一套证明。它只在 `foldLocalConstants` 之后运行，且：
 
@@ -260,7 +260,7 @@ const dataflow = buildDataFlow(program, { references });
 - 未绑定 `arguments`（sloppy 参数别名）、捕获绑定、直接 `eval` / `with` 或任一层分析不完整时跳过；
 - 每个 Program 默认最多替换 512 处。
 
-分析引擎不依赖 `src/engine/`，因此可以在不创建 VM 的情况下运行；这与 `rebuildBundle()` “从不执行输入”的不变量一致。
+分析引擎不依赖 `packages/engine/src`，因此可以在不创建 VM 的情况下运行；这与 `rebuildBundle()` “从不执行输入”的不变量一致。
 
 ## 预算
 

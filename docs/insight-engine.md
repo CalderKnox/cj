@@ -1,16 +1,16 @@
 # 洞察引擎（Insight Engine）
 
-- 状态：**已实现并接入 `src/insights/`**（2026-12-06，目录由 `src/analysis/` 重命名而来）。
-- 入口：`investigate(source, options)`，见 [`src/insights/insight.js`](../src/insights/insight.js)。
+- 状态：**已实现并接入 `packages/analysis/src`**（2026-12-06，目录由 `src/analysis` 重命名而来）。
+- 入口：`investigate(source, options)`，见 [`packages/analysis/src/insight.ts`](../packages/analysis/src/insight.ts)。
 - 关系：程序混合分析是洞察引擎的子集；`ANALYSIS_LAYERS` 的 10 个分析层仍是证据底座，洞察层是消费这些证据的编排与裁决层。
 - 原则：只读、确定、有界、失败关闭；**采用 MLIR 的契约，不引入 MLIR 的运行时**。
 
 ## 1. 结论摘要
 
-1. `src/insights/` 现在同时提供两套入口：
+1. `packages/analysis/src` 现在同时提供两套入口：
    - `analyzeProgram()` / `runAnalysis()`：稳定的程序分析报告（默认输出逐字节不变）；
    - `investigate()`：在**一次**分析运行之上生成洞察、探针计划与裁决。
-2. 洞察按八个动词划分：**investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。每个能力只属于一个主动词，依赖无环（`insight-taxonomy.js`）。
+2. 洞察按八个动词划分：**investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。每个能力只属于一个主动词，依赖无环（`insight-taxonomy.ts`）。
 3. 新增四个分析内核：控制流分析（CFA）、基于约束的分析、类型与作用系统、探针 / 模糊测试 / concolic 计划。它们复用既有 CFG、IR、抽象解释、符号执行、调用图与 CPG，不重建第二套语义。类型系统还会消费注入的运行时值作为**动态辅助静态**证据。
 4. CPG 仍是 CJIR 之上的只读投影：`CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL` 分别对应 AST 包含、CFG、控制依赖、语句内数据流、Reference Graph、may DUG/DFG 与 Call Graph。
 5. 动态侧仍然只消费**调用方注入的纯数据观察**。引擎不执行输入、不创建 VM、不插桩；probe / fuzz / concolic 输出的是计划与预言，不是执行结果。
@@ -19,9 +19,9 @@
 
 | 视角 | 问题 | 所有者 |
 | --- | --- | --- |
-| 程序分析层（10 层） | 证据从哪来、由哪个算法负责 | `taxonomy.js` + `ANALYSIS_LAYERS` |
-| 洞察能力（22 项） | 洞察链路的哪一问、由哪些模块支撑 | `insight-taxonomy.js` + `INSIGHT_CAPABILITIES` |
-| CPG / CJIR | 程序如何被统一表示与查询 | `ir.js` / `cpg.js` / `cpg-query.js` |
+| 程序分析层（10 层） | 证据从哪来、由哪个算法负责 | `taxonomy.ts` + `ANALYSIS_LAYERS` |
+| 洞察能力（22 项） | 洞察链路的哪一问、由哪些模块支撑 | `insight-taxonomy.ts` + `INSIGHT_CAPABILITIES` |
+| CPG / CJIR | 程序如何被统一表示与查询 | `ir.ts` / `cpg.ts` / `cpg-query.ts` |
 
 洞察能力**不新增** `ANALYSIS_IDS`、不改变默认报告、不改变 `analyzeProgram()` 的 golden。缺少某一层时，对应能力标记为 `available:false` 或 `complete:false`，而不是静默给出空结论。
 
@@ -52,7 +52,7 @@
 
 ## 5. 新增分析内核
 
-### 5.1 控制流分析（CFA，`cfa.js`）
+### 5.1 控制流分析（CFA，`cfa.ts`）
 
 回答“控制流结构允许什么”：
 
@@ -62,7 +62,7 @@
 - 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)。默认 `maxNodes=100000` 不再因“初始支配集平方级”而不可达；未收敛仍记 `cfa-dominator-budget`。
 - 规模证据：`node tests/optimization/cfa-scale-benchmark.js` 在确定性菱形链 CFG 上复现前后延迟 / 峰值 RSS；语义用 `tests/analysis/cfa.test.js` 的参考实现差分验证。
 
-### 5.2 基于约束的分析（`constraints.js`）
+### 5.2 基于约束的分析（`constraints.ts`）
 
 把事实写成约束并求解：
 
@@ -71,28 +71,28 @@
 - 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
 - 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
 
-### 5.3 类型与作用系统（`type-system.js`）
+### 5.3 类型与作用系统（`type-system.ts`）
 
 - 类型域：`unknown`、`null`、`undefined`、`boolean`、`number`、`bigint`、`string`、`symbol`、`function`、`object`、`array`、`class`、`regexp`、`promise` 的联合。
 - 证据：抽象值 + 定义种类；`unknown` 表示精度损失，不表示失败。置信度：单一确定类型 `high`，联合 / 含 unknown `medium`，只有 unknown `low`。
-- 作用：复用 `effect-model.js` 为每个函数生成效果摘要。
+- 作用：复用 `effect-model.ts` 为每个函数生成效果摘要。
 - 动态辅助静态：只有通过 `normalizeDynamicObservations()` 校验（`sourceHash` 绑定、`complete === true`、未截断）的 `dynamic.inputs` 才作为 `runtime:global` / `runtime:argument` 证据；过期指纹、缺失指纹与不完整数据一律拒绝，`stats.runtimeRejected=1`、类型层 `complete=false`，并披露 `types-dynamic-stale` / `types-dynamic-evidence-incomplete`。单次观察不冒充完整类型证明，置信度仍由静态证据与观察一致性共同决定。
 - 诊断：解析不到且绑定类型明确不可调用的裸标识符调用（`type/call-non-function`）。
 
-### 5.4 探针 / 模糊测试 / concolic 计划（`probe-plan.js`）
+### 5.4 探针 / 模糊测试 / concolic 计划（`probe-plan.ts`）
 
 - `probes`：分支、未解析调用、污点 sink、疑似死定义；每条带问题、静态预期、观察字段与优先级。
 - `seeds`：从符号路径的 `eq(symbol, constant)` 提取具体实参 / 全局值；参数按 name 回退匹配（符号执行的 binding key 是路径局部的）。
 - `prediction`：对每个 seed 调用 `executeConcolically()` 得到符号模型预测路径；仍然不执行输入。
 - `fuzz`：确定性边界语料（`null/false/true/0/1/-1/""/"a"/0.5`）与 oracle 列表；不是随机模糊测试执行器。
 
-动态执行器消费这些计划并回传观察；`dynamic.js` 负责绑定源码指纹、交叉验证与矛盾披露。
+动态执行器消费这些计划并回传观察；`dynamic.ts` 负责绑定源码指纹、交叉验证与矛盾披露。
 
-### 5.5 静态模式匹配（`patterns.js`）
+### 5.5 静态模式匹配（`patterns.ts`）
 
 `scanPatterns()` 直接在 AST 上匹配轻量规则：`eval` / `Function` / `with`、原型与 `__proto__` 写入、`Object.*` / `Reflect.set` 反射写入、`child_process` 危险调用、嵌套量词 ReDoS、`debugger` 与空 `catch`。它不建 CFG、不执行输入；命中位置会尽量绑定到 `cfgId + nodeId`，并进入洞察 `mine` 与 `audit.insight.candidates.patterns`。
 
-### 5.6 运行时 trace（`trace.js`）
+### 5.6 运行时 trace（`trace.ts`）
 
 `normalizeTrace()` 归一化调用方注入的 `calls` / `values` / `taint`，`crossValidateTrace()` 做三向交叉验证：
 
@@ -100,11 +100,11 @@
 - 运行时值类型 × 类型系统：`confirmed` / `refined` / `contradicted`；矛盾失败关闭；
 - 动态污点 × 静态 taint finding：`corroborated` / `dynamicOnly` / `unobservedStatic`。
 
-CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace`（同时启用 `--insight`）把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.js`。
+CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace`（同时启用 `--insight`）把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.ts`。
 
-### 5.7 Concolic 模糊测试战役（`fuzz.js`）
+### 5.7 Concolic 模糊测试战役（`fuzz.ts`）
 
-`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `runtime-instrument.js` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `runtime-instrument.ts` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
 
 ### 5.8 证据感知的 reduction 排序（restore）
 
@@ -166,17 +166,17 @@ Insight = {
 
 ## 7. restore 集成（高内聚、低耦合）
 
-`src/restore/` 只通过两个门面消费洞察，不直接依赖 CFA / CPG / 约束 / 类型 / probe 等内部模块：
+`packages/restore/src` 只通过两个门面消费洞察，不直接依赖 CFA / CPG / 约束 / 类型 / probe 等内部模块：
 
 | 门面 | 职责 |
 | --- | --- |
-| `insights/restore-evidence.js` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
-| `insights/program-analysis.js` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
+| `insights/restore-evidence.ts` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
+| `insights/program-analysis.ts` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
 
 接入点：
 
 - `rebuildBundle(code, { insight: true })` → `audit.insight`；`restoreProgram()` / `cleanBundle()` 透传后出现在 `audit.rebuild.insight`；
-- `hybrid-analysis.js` 只 import `createProgramAnalysis`，不再各自创建 binding table / CFG；`fold-hybrid-constants` 与解码器资格判定因此共享同一分析上下文；
+- `hybrid-analysis.ts` 只 import `createProgramAnalysis`，不再各自创建 binding table / CFG；`fold-hybrid-constants` 与解码器资格判定因此共享同一分析上下文；
 - CLI：`--rebuild/--restore/--clean --insight` 附加审计证据；`--analyze --insight` 仍输出洞察 JSON。
 
 边界：证据不改变删除 / 重建 / 等价判定；`audit.insight.complete=false` 与 limitations 必须由调用方降级消费。`rebuild` 仍从不执行输入。
@@ -184,10 +184,9 @@ Insight = {
 ## 8. 使用
 
 ```js
+import { investigate } from "@cj/analysis/insight.js";
 // 或者从包级入口使用：
 import { investigate, INSIGHT_SCHEMA_VERSION } from "cj";
-
-import { investigate } from "./src/insights/insight.js";
 
 const result = investigate(source, {
   // 默认运行全部静态层；显式子集会被补齐，避免缺失层静默变成“无发现”。
@@ -272,7 +271,7 @@ node tests/optimization/investigate-bundle-benchmark.js \
 约快 7.8%；峰值 RSS 受 4 GB 堆上限影响（未设上限的早期单版本运行约 1.49 GB，
 本表约 0.92 GB），不能与未设阈值的数据混用。完整原因与两次运行见 [insights 成熟度复评](insights-maturity-review-2026-12-08.md)。
 
-CFA 新旧相同节点规模（`--legacy` 从 `HEAD:src/insights/cfa.js` 取旧实现；
+CFA 新旧相同节点规模（`--legacy` 从 `HEAD:packages/analysis/src/cfa.ts` 取旧实现；
 确定性菱形链 CFG；全部 `complete`）：
 
 | 版本    | 节点 | 中位耗时   | 峰值 RSS  |

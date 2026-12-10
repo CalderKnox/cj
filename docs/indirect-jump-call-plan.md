@@ -1,14 +1,14 @@
 # inline 间接跳转 / 间接调用：落点、解析器接口与裁决接入
 
 > 状态：调研（A2），未实施
-> 范围：`src/restore/transformer/control-flow/`、`inline/`、`reference/`、`tests/reconstruction/` 约束：只读调研；fail-closed；不改现有输出/状态/rejection 依赖：Phase 1 A0 裁决契约（`docs/capability-enhancement-parallel-plan.md:136-186`）、Phase 2 P2-A/B/C 文件划分（同文件 `:454-471`）
+> 范围：`packages/restore/src/transformer/control-flow`、`inline/`、`reference/`、`tests/reconstruction/` 约束：只读调研；fail-closed；不改现有输出/状态/rejection 依赖：Phase 1 A0 裁决契约（`docs/capability-enhancement-parallel-plan.md:136-186`）、Phase 2 P2-A/B/C 文件划分（同文件 `:454-471`）
 
 ---
 
 ## 0. 结论
 
 1. **现有能力已经覆盖“直接 callee + 单一 return 体”和“标量/向量状态机”两类形态**，但没有一条统一路径回答“这个 callee / 这个跳转目标唯一吗、为什么拒绝”。
-2. **接口层面没有需要停工的冲突**：Phase 2 P2-A/B 指定新建 `src/restore/transformer/inline/indirect-callee.js` 与 `src/restore/transformer/control-flow/indirect-jump.js`，与现有目录一致（`docs/capability-enhancement-parallel-plan.md:456-457`）。调研期间 A0 契约已落地；本文 §5.1-§5.5 已按实际的 `src/restore/model/decision.js:44-163` 与 `src/restore/model/stats.js:24-53` 对齐，并修正了 `snapshotStats()` 不输出 `decisions` 的接线细节。需要处理的只是命名与职责切分，见 §2.1、§7。
+2. **接口层面没有需要停工的冲突**：Phase 2 P2-A/B 指定新建 `packages/restore/src/transformer/inline/indirect-callee.ts` 与 `packages/restore/src/transformer/control-flow/indirect-jump.ts`，与现有目录一致（`docs/capability-enhancement-parallel-plan.md:456-457`）。调研期间 A0 契约已落地；本文 §5.1-§5.5 已按实际的 `packages/restore/src/model/decision.ts:44-163` 与 `packages/restore/src/model/stats.ts:24-53` 对齐，并修正了 `snapshotStats()` 不输出 `decisions` 的接线细节。需要处理的只是命名与职责切分，见 §2.1、§7。
 3. **关键复用结论**：
    - 函数池（对象字面量）必须复用 `resolve-function.js:130` 的 `resolvePoolMethod` / `:249` 的 `isReadOnlyPool`；**不能**用 `table-analysis.js:75` 的 `analyzeSafeLiteralTable` 代替，因为 `isSafeTableReference`（`table-analysis.js:378`、判定在 `:409-415`）会把 `T.f(...)` 这类方法调用整体判为不安全。
    - 跳转表（值是原始状态键）可以复用 `analyzeSafeLiteralTable`（`table-analysis.js:75`）与 `safeLiteralTableForBinding`（`:356`），因为其引用都是读取，不是调用。
@@ -28,12 +28,12 @@
 
 | 环节 | 文件:行 | 说明 |
 | --- | --- | --- |
-| `buildPlugins` | `src/utils/deobfuscate.js:66` | 固定 pass 列表；顺序注释在 `:40-65` |
-| inline | `src/utils/deobfuscate.js:79` | `inlineSimpleFunctions()` |
-| literal tables | `src/utils/deobfuscate.js:87` | `resolveLiteralTables()`，在 inline 之后 |
-| dispatcher | `src/utils/deobfuscate.js:90` | `restoreSwitchDispatchers()`，在 table 之后 |
-| rebuild 复用 | `src/restore/rebuild.js:16` | `rebuildBundle` 用同一 `buildPlugins`，按固定点执行（`:109-110`、`:515-522`） |
-| reduction 复用 | `src/restore/verified-reduction.js:645` | `applyCandidate` 里单跑 `inlineSimpleFunctions()` |
+| `buildPlugins` | `packages/restore/src/deobfuscate.ts:66` | 固定 pass 列表；顺序注释在 `:40-65` |
+| inline | `packages/restore/src/deobfuscate.ts:79` | `inlineSimpleFunctions()` |
+| literal tables | `packages/restore/src/deobfuscate.ts:87` | `resolveLiteralTables()`，在 inline 之后 |
+| dispatcher | `packages/restore/src/deobfuscate.ts:90` | `restoreSwitchDispatchers()`，在 table 之后 |
+| rebuild 复用 | `packages/restore/src/rebuild.ts:16` | `rebuildBundle` 用同一 `buildPlugins`，按固定点执行（`:109-110`、`:515-522`） |
+| reduction 复用 | `packages/restore/src/verified-reduction.ts:645` | `applyCandidate` 里单跑 `inlineSimpleFunctions()` |
 | 顺序测试 | `tests/hybrid-fold.test.js:32-50` | 断言 dispatcher 之后 pass 顺序 |
 
 > Phase 2 新 resolver 必须插在上述既有位置，不新增第二个遍历入口；否则会破坏 `tests/hybrid-fold.test.js:38-49` 的顺序断言。
@@ -125,10 +125,10 @@
 
 ### 2.1 `IndirectFacts`：不可变事实包
 
-`facts` 这个名字已被 `src/restore/transformer/analysis/facts.js:69` 的 `createAnalysisFacts` 占用。为避免接口漂移，建议 Phase 2 使用独立类型 `IndirectFacts`，把现有事实引擎作为字段 `constants` 嵌入，而不是另起一套常量证明。
+`facts` 这个名字已被 `packages/restore/src/transformer/analysis/facts.ts:69` 的 `createAnalysisFacts` 占用。为避免接口漂移，建议 Phase 2 使用独立类型 `IndirectFacts`，把现有事实引擎作为字段 `constants` 嵌入，而不是另起一套常量证明。
 
 ```js
-// src/restore/transformer/inline/indirect-callee.js（新建）
+// packages/restore/src/transformer/inline/indirect-callee.ts（新建）
 createIndirectFacts(programPath, options = {}) -> {
   snapshotId: string,              // options.sourceHash + ":" + options.astVersion
   programPath,
@@ -165,7 +165,7 @@ createIndirectFacts(programPath, options = {}) -> {
 ### 2.2 `resolveIndirectCallee(path, facts)`
 
 ```js
-// src/restore/transformer/inline/indirect-callee.js（新建）
+// packages/restore/src/transformer/inline/indirect-callee.ts（新建）
 resolveIndirectCallee(path, facts) -> {
   ok: true,
   targetPath,          // FunctionDeclaration / FunctionExpression / ArrowFunctionExpression 的 NodePath
@@ -212,7 +212,7 @@ resolveIndirectCallee(path, facts) -> {
 `path` 取候选循环的 `loopPath`（即 `switch-dispatcher.js:59` 的 `loopPath`），而不是表引用路径；表是循环的一部分。
 
 ```js
-// src/restore/transformer/control-flow/indirect-jump.js（新建）
+// packages/restore/src/transformer/control-flow/indirect-jump.ts（新建）
 resolveIndirectJump(loopPath, facts) -> {
   ok: true,
   target: {
@@ -348,7 +348,7 @@ resolveIndirectJump(loopPath, facts) -> {
 
 ### 3.3 两个 resolver 都不负责的事
 
-- **闭环境等价 / fuzz / 回退**：由 `src/restore/restore.js:136-175`、`:387-420` 的 `decideStatus` 和 `src/engine/equivalence.js` 负责；resolver 只做静态裁决。
+- **闭环境等价 / fuzz / 回退**：由 `packages/restore/src/restore.ts:136-175`、`:387-420` 的 `decideStatus` 和 `packages/engine/src/equivalence.ts` 负责；resolver 只做静态裁决。
 - **AST 改写**：`resolveIndirectCallee` 只返回 `targetPath`；替换仍在 `function-inlining.js:174`。`resolveIndirectJump` 只返回 `target.statements`；替换仍在 `switch-dispatcher.js:75`。
 - **契约检查**：`programBindings` 由 `model/contract.js:17-24/50-53` 在 rebuild 后统一检查；resolver 不直接写契约。
 
@@ -423,7 +423,7 @@ resolveIndirectJump(loopPath, facts) -> {
 
 ### 5.1 A0 契约（已落地）
 
-`src/restore/model/decision.js` 已存在；Phase 2 直接使用其运行期接口，不要再自建日志：
+`packages/restore/src/model/decision.ts` 已存在；Phase 2 直接使用其运行期接口，不要再自建日志：
 
 ```js
 createDecisionLog({ maxDecisions }); // decision.js:44
@@ -517,7 +517,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
   - callee：`${pass}/${bindingKey}/${start}:${end}/${ordinal}`
   - jump：`${pass}/${tableBindingKey}/${loopStart}:${loopEnd}/${variant}/${ordinal}`
   - `bindingKey` 用 `${binding.kind}:${binding.identifier.name}:${binding.path.node.start}`（与 `analysis/facts.js` 的 `bindingKey` 语义一致，见 `:372-377`、`:485-497`）。
-- `evidenceHash`：对 `{ snapshotId, bindingKey, targetStart, targetEnd, calleeKind, tableKey, variant, entryKey }` 做 `sha256(stableStringify(...))`（`src/engine/hash.js` 的 `sha256`；`tests/reconstruction/generator.js:296-304` 的 `provenanceOf` 是同一模式）。
+- `evidenceHash`：对 `{ snapshotId, bindingKey, targetStart, targetEnd, calleeKind, tableKey, variant, entryKey }` 做 `sha256(stableStringify(...))`（`packages/engine/src/hash.ts` 的 `sha256`；`tests/reconstruction/generator.js:296-304` 的 `provenanceOf` 是同一模式）。
 - `evidence` 不得包含 AST 节点或 Babel Binding；只放可序列化的 `bindingKey`、span、键、原因码、引用位置列表。
 - `scope`：`{ functionStart, functionEnd }` 或 `{ program: true }`；用于 A0 的 anchor 稳定性和冲突聚合。
 
@@ -537,7 +537,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 
 | 能力 | 文件:行 |
 | --- | --- |
-| 全局 taint / 成员写 / 动态作用域 | `src/utils/globals.js:130`、`:456`、`src/utils/scope.js:125` |
+| 全局 taint / 成员写 / 动态作用域 | `packages/core/src/utils/globals.ts:130`、`:456`、`packages/core/src/utils/scope.ts:125` |
 | 直接函数解析 | `inline/resolve-function.js:36`、`:106` |
 | 对象池解析 | `inline/resolve-function.js:130`、`:249`、`:305`、`:332`、`:348` |
 | 返回表达式 / 纯度 | `inline/return-expression.js:12`、`inline/expression-purity.js:30` |
@@ -560,7 +560,7 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 | 向量求值 / 重写 / 写入检测 | `control-flow/array-state-values.js:26`、`:167`、`:270`、`:319` |
 | 语句替换 | `statement/statement.js:40` |
 | 常量事实 | `transformer/analysis/facts.js:69`、`:81`、`:307`；`op-facts.js:30`、`:45` |
-| 决策契约 | `src/restore/model/decision.js:44/71/115/143/163`；转发 `src/restore/model/stats.js:24-53` |
+| 决策契约 | `packages/restore/src/model/decision.ts:44/71/115/143/163`；转发 `packages/restore/src/model/stats.ts:24-53` |
 
 ### 6.2 必须新写
 
@@ -585,8 +585,8 @@ resolveIndirectJump(loopPath, facts) -> §2.3
 
 ## 7. 未决风险
 
-1. **`facts` 命名冲突**：`src/restore/transformer/analysis/facts.js:69` 已导出 `createAnalysisFacts`，其返回值常被简称为 `facts`。Phase 2 若直接把 resolver 参数命名为 `facts`，会和现有常量事实接口混淆。本文建议用 `IndirectFacts` 并在文档/测试中显式区分。
-2. **函数身份 / name / length 的观测面**：`src/engine/describe.js:57` 会在函数值被返回/打印时指纹 `[function name/length]`；`docs/capability-enhancement-parallel-plan.md:27` 又把 name/length 列为验证器不观测项。两者需要 A1 的 `docs/observation-gaps.md` 给出最终结论。在结论落地前，C7 必须 fail-closed：只要函数引用可能被观测（name/length/prototype/toString/identity 比较/作为值传递），一律 `identity-escape`。
+1. **`facts` 命名冲突**：`packages/restore/src/transformer/analysis/facts.ts:69` 已导出 `createAnalysisFacts`，其返回值常被简称为 `facts`。Phase 2 若直接把 resolver 参数命名为 `facts`，会和现有常量事实接口混淆。本文建议用 `IndirectFacts` 并在文档/测试中显式区分。
+2. **函数身份 / name / length 的观测面**：`packages/engine/src/describe.ts:57` 会在函数值被返回/打印时指纹 `[function name/length]`；`docs/capability-enhancement-parallel-plan.md:27` 又把 name/length 列为验证器不观测项。两者需要 A1 的 `docs/observation-gaps.md` 给出最终结论。在结论落地前，C7 必须 fail-closed：只要函数引用可能被观测（name/length/prototype/toString/identity 比较/作为值传递），一律 `identity-escape`。
 3. **`analyzeSafeLiteralTable` 不能用于函数表**：`isSafeTableReference` 在 `table-analysis.js:409-415` 会把 `T.f(...)` 判为不安全；如果 P2-A 误用它，所有对象池间接调用都会被拒绝。必须复用 `isReadOnlyPool`（`resolve-function.js:249-299`），并为数组/工厂表新写等价扫描。
 4. **工厂表 / 别名表的覆盖**：`resolvePoolMethod` 只支持 `ObjectExpression`（`resolve-function.js:172`）；`table-analysis.js:132-151`、`:157-187` 已支持工厂和别名。新 resolver 必须自己组合这两套逻辑，存在守卫漂移风险；建议为 `resolveTableHeldFunction` 写独立 accept/refuse 测试（§4.2）。
 5. **间接转移求值**：`readStateAssignment` 只接受常量（`state-assignment.js:7-27`）；`state = T[state]` / `state = T[state - 1]` 需要新的标量求值器。若实现不当，容易在求值顺序或副作用上引入偏差；J7 必须只允许“状态标识符 + 常量 + 常量算术”，其余 `side-effectful-key`。

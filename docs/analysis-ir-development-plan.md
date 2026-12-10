@@ -22,7 +22,7 @@
 ## 2. V2-0 · 门禁与语料
 
 1. 记录基线提交、锁文件、Node / QuickJS 版本、硬件、配置与严格 V&V 报告。
-2. **请用户批准 LOC 包络**（规格 §11）。未获批时不写任何 `src/insights` 代码。
+2. **请用户批准 LOC 包络**（规格 §11）。未获批时不写任何 `packages/analysis/src` 代码。
 3. 冻结往返语料：`sample/`、`tests/vv/corpus/`、各测试的 fixture，以及从 google/jsir 的 55 个 conversion 用例移植的对照夹具（保留 Apache-2.0 出处）。每个文件登记路径与 SHA-256。
 4. 新增 `analyzeProgram` 成本 lane，协议同 §8。参考输入为 `sample/mssdk.min.js`。
 5. 先写 B22（成本与 IR 预算耗尽）。
@@ -35,12 +35,12 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/insights/ir-core.js`（新） | `Op` / `Block` / `Region` / `Value` / `ModuleIR`、id 分配、结构摘要 |
-| `src/insights/ir-ops.js`（新） | op 表：布局、Region 种类、接口、字段所有权、覆盖集合 |
-| `src/insights/ir-lower.js`（新） | 单一通用 lowering 遍历器、绑定捕获、trivia 捕获、透传包装 |
-| `src/insights/ir-lift.js`（新） | 单一通用 lifting 遍历器、trivia 回挂、透传解包 |
-| `src/insights/ir-verify.js`（重写） | §8.1–8.3 的结构、覆盖、绑定诊断 |
-| `src/insights/ir.js`（修改） | v2 的惰性构建入口；`createBindingTable()` 仍只在此处调用一次 |
+| `packages/analysis/src/ir-core.ts`（新） | `Op` / `Block` / `Region` / `Value` / `ModuleIR`、id 分配、结构摘要 |
+| `packages/analysis/src/ir-ops.ts`（新） | op 表：布局、Region 种类、接口、字段所有权、覆盖集合 |
+| `packages/analysis/src/ir-lower.ts`（新） | 单一通用 lowering 遍历器、绑定捕获、trivia 捕获、透传包装 |
+| `packages/analysis/src/ir-lift.ts`（新） | 单一通用 lifting 遍历器、trivia 回挂、透传解包 |
+| `packages/analysis/src/ir-verify.ts`（重写） | §8.1–8.3 的结构、覆盖、绑定诊断 |
+| `packages/analysis/src/ir.ts`（修改） | v2 的惰性构建入口；`createBindingTable()` 仍只在此处调用一次 |
 
 F0 族：`Program`、directive、语句容器、叶表达式、call-like、标识符及其引用。其余核心类型透传，排除族透传。
 
@@ -72,7 +72,7 @@ ATDD 种子（先写红测试）：
 | 文件 | 内容 |
 | --- | --- |
 | `ir-ops.js`、`ir-lower.js`、`ir-lift.js`、`ir-verify.js`（扩展） | 仍是单表驱动；不新增按类型的函数 |
-| `src/insights/ir-print.js`（新） | 确定性文本打印，仅供测试与审计 |
+| `packages/analysis/src/ir-print.ts`（新） | 确定性文本打印，仅供测试与审计 |
 
 ATDD 种子：
 
@@ -87,12 +87,12 @@ ATDD 种子：
 
 ## 5. V2-3 · op 级 CFG 与数据流引擎
 
-| 文件                                | 内容                                   |
-| ----------------------------------- | -------------------------------------- |
-| `src/insights/ir-cfg.js`（新）      | Region → 程序点与控制流边              |
-| `src/insights/ir-dataflow.js`（新） | 工作列表、转移表、join、条件剪枝、预算 |
+| 文件 | 内容 |
+| --- | --- |
+| `packages/analysis/src/ir-cfg.ts`（新） | Region → 程序点与控制流边 |
+| `packages/analysis/src/ir-dataflow.ts`（新） | 工作列表、转移表、join、条件剪枝、预算 |
 
-复用：`abstract-state.js` 的 `joinStates` / `sameState` / `widenState`，`lattice.js` 的 `joinValues` / `valuesEqual`，`abstract-value.js#abstractBinary`，`src/shared/constant-eval.js`，`src/shared/budgets.js`。`cfg.js` 不动。
+复用：`abstract-state.ts` 的 `joinStates` / `sameState` / `widenState`，`lattice.js` 的 `joinValues` / `valuesEqual`，`abstract-value.ts#abstractBinary`，`packages/core/src/shared/constant-eval.ts`，`packages/core/src/shared/budgets.ts`。`cfg.js` 不动。
 
 ATDD 种子：
 
@@ -111,23 +111,23 @@ ATDD 种子：
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/restore/transformer/analysis/op-facts.js`（新） | 在 op 级数据流上回答 `constant-value` 查询 |
-| `src/restore/transformer/analysis/facts.js`（修改） | 内部开关下改走 `op-facts.js` |
-| `src/restore/transformer/expression/scalar-propagation.js`（修改） | 无接口变化 |
+| `packages/restore/src/transformer/analysis/op-facts.ts`（新） | 在 op 级数据流上回答 `constant-value` 查询 |
+| `packages/restore/src/transformer/analysis/facts.ts`（修改） | 内部开关下改走 `op-facts.js` |
+| `packages/restore/src/transformer/expression/scalar-propagation.ts`（修改） | 无接口变化 |
 
 - 默认关闭，先例是 `transforms.scalarPropagation`。**不刷新默认输出基线。**
 - **`same-node-write` 取舍（待确认）**：保留该原因码给「同一语句内先写后读且汇合不是单一常量」的读取点。`tests/optimization/known-counterexamples.test.js` 的三个反例、`corpus.json` 的三条拒绝与 `held-out.test.js` 保持不变；新增正例证明原先被拒、现在可证的读取点。
 
 ATDD：混合分析规格的 A06–A10 在 op 级路径上重跑；新增「同一语句先写后读且可证」的正例与三条既有反例的拒绝；`validate/optimization` 的 20 对冷 / 热成本测量。
 
-退出：A06–A10 通过；成本门限通过；否则保持关闭并归档首个失败用例。LOC：`src/insights` 内 ≤ +80。回滚：关闭单一开关。
+退出：A06–A10 通过；成本门限通过；否则保持关闭并归档首个失败用例。LOC：`packages/analysis/src` 内 ≤ +80。回滚：关闭单一开关。
 
 ## 7. V2-4b · 调用投影
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/insights/call-op.js`（修改） | 效果与四个投影改为读取 v2 call-like op 的注解；保留文件路径以维持 INV-11 |
-| `src/insights/cpg.js`、`src/insights/callgraph.js`（修改） | 消费投影；`opName` 标签不变 |
+| `packages/analysis/src/call-op.ts`（修改） | 效果与四个投影改为读取 v2 call-like op 的注解；保留模块身份以维持 INV-11 |
+| `packages/analysis/src/cpg.ts`、`packages/analysis/src/callgraph.ts`（修改） | 消费投影；`opName` 标签不变 |
 
 ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-effect golden、cpg 与 cpg-mlir 输出逐字节一致；`callSiteRecordOf` 等四个投影对同一节点返回与 v1 相同的字段。
 
@@ -154,7 +154,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 | LOC 基线与被删符号清单 | `tests/analysis/loc-budget.test.js` |
 | 测试文件下限 | `tests/vv/baselines/test-files.json`（删除 `ir-op` / `ir-verify` / `ir.test.js` 会使 `missing-test-file` 失败） |
 | 分析 lane 的必测清单 | `tests/vv/test-lanes/suite-groups.js` 的 `REQUIRED_ANALYSIS_TESTS` |
-| 文档指针 | `docs/program-analysis.md`、`docs/insight-engine.md`、`docs/cpg.md`、`src/insights/README.md`、`README.md` |
+| 文档指针 | `docs/program-analysis.md`、`docs/insight-engine.md`、`docs/cpg.md`、`packages/analysis/src/README.md`、`README.md` |
 | API 基线 | `tests/vv/baselines/api.json` 不受影响：`IR_VERSION` 不从包级入口导出 |
 
 ## 10. 实施状态（2026-12-09）
@@ -164,8 +164,8 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 | V2-0 | 已完成（单元级） | 冻结往返语料（`ir-corpus.test.js`，6 个文件逐字节一致）；`ir-cost.test.js` 对 `analyzeProgram` 做 3 次冷启动预算测试（5s 上限）。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V |
 | V2-1 | 已完成（2026-12-09） | `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`；`ir-verify.js` 增加 v2 verifier；`ir.js` 增加 `buildModuleIR`；`references.js` 绑定键按标识符节点硬化；`tests/analysis/ir-v2.test.js` 23 个用例 |
 | V2-2 | 已完成（2026-12-09） | op 表覆盖全部 86 个非辅助核心类型；`jsir.none` 表示数组空位；函数 / 类 / 模块 / 控制流 / 模式全部结构化；`ir-v2.test.js` 35 个用例 |
-| V2-3 | 已完成（2026-12-09） | `ir-cfg.js` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.js` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.js` 9 个用例覆盖 B14–B18、预算耗尽，以及“IR 可达 ⇒ cfg.js 可达”的差分（条件分析比 cfg.js 更精确，`if (false)` 的死分支被剪枝） |
-| V2-4a | 已完成（默认关闭） | `op-facts.js` 以 op 级数据流返回与 `facts.js` 同形的事实；`scalarPropagation({ opFacts: true })` 可选启用；同语句先写后读可证用例转 `proven`，拒绝例不变；成本门限尚未测量 | `src/insights` +0 |
+| V2-3 | 已完成（2026-12-09） | `ir-cfg.ts` 从 Region 派生程序点与 `next/true/false/back/case` 边；`ir-dataflow.ts` 工作列表、条件剪枝、状态汇合（不同常量退化为 unknown）、预算与 `converged`；`ir-dataflow.test.js` 9 个用例覆盖 B14–B18、预算耗尽，以及“IR 可达 ⇒ cfg.js 可达”的差分（条件分析比 cfg.js 更精确，`if (false)` 的死分支被剪枝） |
+| V2-4a | 已完成（默认关闭） | `op-facts.js` 以 op 级数据流返回与 `facts.js` 同形的事实；`scalarPropagation({ opFacts: true })` 可选启用；同语句先写后读可证用例转 `proven`，拒绝例不变；成本门限尚未测量 | `packages/analysis/src` +0 |
 | V2-4b | 已完成 | `buildProgramIR` 同时构建 `ModuleIR`；call op 记录带 `v2OpId` 并保持报告逐字节一致 | +177（含 ir-print） |
 | V2-5 | 已完成 | `IR_VERSION = 2`；`ProgramIR.module` 为 v2 权威；INV-13 的投影标签保持 `js.call` / `js.tagged_template`；本体与基线收敛 | ≤ 0（投影保留） |
 | `cfg.js` 替换 | FRONTIER | 触发条件：第二个需要 op 程序点进入公开报告的消费者 |

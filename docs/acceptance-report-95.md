@@ -25,7 +25,7 @@ function f(p) {
 | 闭包 / getter / IIFE 写 | 抽象解释不建模嵌套函数在调用或 getter 中改写外层绑定 | 被嵌套函数捕获的绑定即使当前证明为常量也不提交（`closure-write`） |
 | `arguments` 参数别名 | sloppy 模式下 `arguments[i]` 按索引别名简单参数列表 | 函数内出现 `arguments` 时，参数读取点拒绝（`arguments-alias`） |
 
-修复位于 `src/restore/transformer/analysis/facts.js`（读取点可靠性）与 `src/restore/transformer/expression/scalar-propagation.js`（替换策略），未改变默认入口；
+修复位于 `packages/restore/src/transformer/analysis/facts.ts`（读取点可靠性）与 `packages/restore/src/transformer/expression/scalar-propagation.ts`（替换策略），未改变默认入口；
 试验路径仍为 opt-in。
 
 ## 2. 会话模式

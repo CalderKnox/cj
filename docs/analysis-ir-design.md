@@ -22,13 +22,13 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 
 | 缺口 | 出处 | 后果 |
 | --- | --- | --- |
-| 250 个 Babel 节点类型中只有 2 个有 op | `src/insights/call-op.js#buildCallOps` | 分析层对调用以外的表达式没有统一表示，各层各自遍历 AST |
-| 数据流是语句粒度 | `src/insights/cfg.js` 的 `CFGNode` 是语句；`dataflow.js#DefUseRecord` 只有 `nodeId` | 语句内的求值顺序不可见 |
-| 同语句先写后读必须拒绝 | `src/restore/transformer/analysis/facts.js` 的 `same-node-write`；`hybrid-analysis.js#uniqueDefinition` | `(p ? x=9 : x=8)+x` 这类读取点整条放弃，可证与不可证的用例无法区分 |
+| 250 个 Babel 节点类型中只有 2 个有 op | `packages/analysis/src/call-op.ts#buildCallOps` | 分析层对调用以外的表达式没有统一表示，各层各自遍历 AST |
+| 数据流是语句粒度 | `packages/analysis/src/cfg.ts` 的 `CFGNode` 是语句；`dataflow.js#DefUseRecord` 只有 `nodeId` | 语句内的求值顺序不可见 |
+| 同语句先写后读必须拒绝 | `packages/restore/src/transformer/analysis/facts.ts` 的 `same-node-write`；`hybrid-analysis.js#uniqueDefinition` | `(p ? x=9 : x=8)+x` 这类读取点整条放弃，可证与不可证的用例无法区分 |
 | 没有表达式级 use-def、SSA、Region | 不存在 | 无法在读取点精度上回答「这个值从哪里来」 |
-| 三套支配者实现 | `src/insights/cfa.js`、`src/insights/cdg.js`、`src/restore/transformer/control-flow/dominator-tree.js` | 采用不同算法与预算，结论无法互证 |
+| 三套支配者实现 | `packages/analysis/src/cfa.ts`、`packages/analysis/src/cdg.ts`、`packages/restore/src/transformer/control-flow/dominator-tree.ts` | 采用不同算法与预算，结论无法互证 |
 | 跨轮不承诺身份 | `analysis-ir.md` 附录 A | 每轮固定点重新 parse，节点身份在轮次边界失效 |
-| 源码保真不保留 | `src/restore/rebuild.js` 始终记录 `source-text-not-preserved` | 没有「变换前后等价」的结构化证明载体 |
+| 源码保真不保留 | `packages/restore/src/rebuild.ts` 始终记录 `source-text-not-preserved` | 没有「变换前后等价」的结构化证明载体 |
 
 节点类型数字来自 `@babel/types` 8.1.5 的 `NODE_FIELDS`：共 250 个，其中核心 89 个、JSX 15 个、TS 79 个、Flow 57 个、实验性 10 个。
 
@@ -38,8 +38,8 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 
 1. **可逆。** AST → IR → AST 的往返在仓库生成器选项下逐字节一致，并且是每一刀都成立的不变量。
 2. **可分析。** 每个 op 前后有程序点；控制流由 Region 结构派生；分析结果满足现有事实合同（`proven` / `unknown` / `contradicted` 与稳定原因码）。
-3. **单一权威。** 绑定身份仍由 `references.js#createBindingTable` 与 `op-symbol.js` 拥有；效果仍由 `eff.js` 与 `effect-model.js` 拥有；求值仍用 `src/shared/constant-eval.js` 与 `abstract-value.js`。
-4. **原地替换。** v2 位于 `src/insights/` 顶层，最终取代 v1 的 `ir.js` / `ir-verify.js` / `call-op.js` 中的 op 构造。
+3. **单一权威。** 绑定身份仍由 `references.js#createBindingTable` 与 `op-symbol.js` 拥有；效果仍由 `eff.js` 与 `effect-model.js` 拥有；求值仍用 `packages/core/src/shared/constant-eval.ts` 与 `abstract-value.ts`。
+4. **原地替换。** v2 位于 `packages/analysis/src` 顶层，最终取代 v1 的 `ir.js` / `ir-verify.js` / `call-op.ts` 中的 op 构造。
 5. **确定、有界、fail-closed。** 与现有分析层相同的边界。
 
 ### 非目标
@@ -47,7 +47,7 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 - 变换 pass、Pattern Rewrite、PassManager：另立规格。
 - 嵌入 MLIR 运行时、TableGen 代码生成、Bazel。
 - 替换语句级 `cfg.js`：列为 FRONTIER（§9）。
-- IR 内置动态求值：`src/insights/**` 不得导入 `engine/`，动态证据仍由 trace / fuzz 层提供。
+- IR 内置动态求值：`packages/analysis/src**` 不得导入 `engine/`，动态证据仍由 trace / fuzz 层提供。
 - 公开 API 或 CLI 变化，包括 `--ir`。
 
 ## 3. 从 google/jsir 借鉴什么
@@ -202,12 +202,12 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 | 概念 | v2 的取法 | 复用 |
 | --- | --- | --- |
 | 程序点 | 每个 op 的入口与出口 | 新增 |
-| 状态 | `Map<bindingKey, AbstractValue>` | `abstract-state.js` 的 `joinStates` / `sameState` / `widenState` |
+| 状态 | `Map<bindingKey, AbstractValue>` | `abstract-state.ts` 的 `joinStates` / `sameState` / `widenState` |
 | 值格 | 现有 `AbstractValue`（`bottom` / `constant` / `interval` / `unknown` 等） | `lattice.js` 的 `joinValues` / `valuesEqual` |
-| 转移函数 | 按 op 名分派；没有转移函数的 op 把被写绑定置为 `unknown` 并记 `unmodeled-op` | `abstract-value.js#abstractBinary`、`src/shared/constant-eval.js` |
-| 驱动 | 工作列表；状态变化时把依赖的程序点重新入队 | 终止语义沿用 `src/shared/fixpoint.js`：状态相等即收敛，回环即停止 |
+| 转移函数 | 按 op 名分派；没有转移函数的 op 把被写绑定置为 `unknown` 并记 `unmodeled-op` | `abstract-value.ts#abstractBinary`、`packages/core/src/shared/constant-eval.ts` |
+| 驱动 | 工作列表；状态变化时把依赖的程序点重新入队 | 终止语义沿用 `packages/core/src/shared/fixpoint.ts`：状态相等即收敛，回环即停止 |
 | 条件 | 条件被证明为常量时只走可行边；不可达分支的状态保持 bottom | 与抽象解释层相同的 `REACHABLE` 约定 |
-| 预算 | 确定性上限（访问次数、状态键数）；超限记 `budget-exhausted` / `not-converged`，结果为 `unknown` | `src/shared/budgets.js` |
+| 预算 | 确定性上限（访问次数、状态键数）；超限记 `budget-exhausted` / `not-converged`，结果为 `unknown` | `packages/core/src/shared/budgets.ts` |
 
 设计约束来自 JSIR 数据流文档的单调性与有限高度要求：转移函数必须保序，格高有限，循环才能终止。
 
@@ -232,7 +232,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 | 方案 | 否决原因 |
 | --- | --- |
-| 新顶层目录 `src/cjir/` 或子目录 `src/insights/ir/` | 用户决定原地替换；此外子目录会躲开三道门禁——LOC 统计与 taxonomy 登记都是非递归的 `readdirSync`，INV-8 只检查前缀 |
+| 新顶层目录 `src/cjir` 或子目录 `packages/analysis/src/ir` | 用户决定原地替换；此外子目录会躲开三道门禁——LOC 统计与 taxonomy 登记都是非递归的 `readdirSync`，INV-8 只检查前缀 |
 | 把 op 表做成 JSON | 同上：LOC 门禁只统计 `.js` |
 | 双 dialect `jsir` / `jshir` | §5 |
 | 把原始 AST 节点整体放进 trivia | 这样往返永远通过，但分析会失去结构；只允许排除族与声明的原子类型进入 trivia |
@@ -244,7 +244,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 | # | 风险 | 应对 |
 | --- | --- | --- |
-| R1 | LOC 门禁：`src/insights` 当前 25,633 行，上限 25,750，只剩 117 行；v2 估算净增约 2,600 行 | 在现行基线下工作被阻断。V2-0 的第一项是批准预算包络，逐刀请批（见计划 §1） |
+| R1 | LOC 门禁：`packages/analysis/src` 当前 25,633 行，上限 25,750，只剩 117 行；v2 估算净增约 2,600 行 | 在现行基线下工作被阻断。V2-0 的第一项是批准预算包络，逐刀请批（见计划 §1） |
 | R2 | 通过子目录或非 `.js` 文件绕过门禁 | 规格明文禁止（规格 §11） |
 | R3 | `same-node-write` 的取舍改变已钉住的拒绝断言 | 保留原因码，只让可证用例转 `proven`；需用户确认（计划 V2-4a） |
 | R4 | 绑定键编号依赖首次调用顺序 | lowering 不先于 `extractReferences` 调用 `keyOf`；差分测试 B20 |
@@ -257,7 +257,7 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 | R11 | dead-code lane 把导出视为已使用，没有消费者的 v2 模块也能通过 | 规则：没有测试覆盖的 v2 模块不得合入；没有生产消费者不得声称能力 |
 | R12 | 每类型一对 `lowerX` / `liftX` 函数会触发重复代码门禁（60 节点、>2 组），百分支 `switch` 会超过圈复杂度 50 | 两个通用遍历器由同一张表驱动，不写按类型的函数 |
 | R13 | v1 规格承诺但未实现的 `ir/coverage-*` 与跨层诊断码 | 在 v2 中列为「计划中」延续，不静默丢弃 |
-| R14 | `src/insights/**` 不得导入 `engine/` | IR 不内置动态求值 |
+| R14 | `packages/analysis/src**` 不得导入 `engine/` | IR 不内置动态求值 |
 | R15 | 估算与门禁数字均为评审估计（约 ±40%），非实测 | 每刀开工时以实测替换 |
 
 开放问题（不阻塞文档）：
@@ -269,6 +269,6 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 ## 14. 已拍板（2026-12-09）
 
 1. 定位为「可逆设计，先分析后变换」。
-2. 代码原地替换 v1：`src/insights/` 顶层，`IR_VERSION` 最终升到 2。
+2. 代码原地替换 v1：`packages/analysis/src` 顶层，`IR_VERSION` 最终升到 2。
 3. Op 覆盖以全集为目标，分 Cut 交付，中间阶段用透传 op 保底。
 4. 变换 pass 另立规格；本设计只保证 IR 不妨碍它（可变结构、op 级 use-def、可提升）。

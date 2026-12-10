@@ -18,7 +18,7 @@
 
 ### 1.1 注册顺序
 
-`src/restore/rebuild.js` 的 `transformOptions()` 在 `buildPlugins()` 取出 `protectDirectives()` 之后追加：
+`packages/restore/src/rebuild.ts` 的 `transformOptions()` 在 `buildPlugins()` 取出 `protectDirectives()` 之后追加：
 
 ```text
 buildPlugins(): normalize → fold → inlineSimpleFunctions → literal tables
@@ -99,7 +99,7 @@ __browserify_*
 
 ### 1.4 接入期间发现并修复的行为回归（需 owner 知悉）
 
-**Webpack 5 完成值**：`(() => { ...; __webpack_require__(0); })()` 丢弃入口 require 返回值，IIFE 完成值是 `undefined`；原解包输出最后一条语句为 exports 赋值，完成值变成对象，closed-runtime 判 `different`。修复位于拆分子模块 `src/restore/transformer/bundler/webpack/`：
+**Webpack 5 完成值**：`(() => { ...; __webpack_require__(0); })()` 丢弃入口 require 返回值，IIFE 完成值是 `undefined`；原解包输出最后一条语句为 exports 赋值，完成值变成对象，closed-runtime 判 `different`。修复位于拆分子模块 `packages/restore/src/transformer/bundler/webpack`：
 
 - 若 wrapper 没有任何 `return __webpack_require__(...)` 入口，解包输出末尾补 `void 0;`；
 - webpack 4 的 `return __webpack_require__(0)` 完成值仍为 exports，不追加；
@@ -252,7 +252,7 @@ configHash: a3165ab8…（旧）→ d37b1672…（新）
 case outputHash / inputCompactBytes / outputCompactBytes：全部不变
 ```
 
-原因：`tests/vv/config.js` 新增六个 `include*` 能力开关与 12 个阈值，配置 hash 必然变化；fixture 输出 hash 未变，说明默认接入与后续拆分没有改变 V&V 固定语料的重建结果。`corpusHash` 未变。未调整 loc-budget 基线（本轮未改 `src/insights/`）。
+原因：`tests/vv/config.js` 新增六个 `include*` 能力开关与 12 个阈值，配置 hash 必然变化；fixture 输出 hash 未变，说明默认接入与后续拆分没有改变 V&V 固定语料的重建结果。`corpusHash` 未变。未调整 loc-budget 基线（本轮未改 `packages/analysis/src`）。
 
 P3-B 字节不变量（最终工作树实测）：
 
@@ -271,7 +271,7 @@ configHash:                            75bc4e65bca1b4e4cdef6ef8e75b76eeaba9320b7
 
 拆分完成后，原先 1 个 complexity violation 与 8 个 code-smell error 全部消除：
 
-- `src/restore/model/contract.js` 的 `evaluateInternalBindingPolicy` 拆分后，cognitive 从 86 降到阈值内（全局 `maxCognitive = 78`）。
+- `packages/restore/src/model/contract.ts` 的 `evaluateInternalBindingPolicy` 拆分后，cognitive 从 86 降到阈值内（全局 `maxCognitive = 78`）。
 - `prelude.js`（1394）、`async/await.js`（1395）、`bundler/browserify.js`（1669）、`bundler/webpack.js`（1644）、`class/class.js`（1377）、`syntax/es6.js`（1814）拆分为稳定子模块，全部低于 1300 行硬上限；`snapshot.js` 的 `buildSnapshotInstaller` 与 `factory-graph.js` 的 `analyzeFactory` 也不再超过 280 行。
 - 拆分产生的导出辅助函数补齐了 JSDoc，`check/documentation` 的 `missingJsdoc` 从 18 降到 0。
 

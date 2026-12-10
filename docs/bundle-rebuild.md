@@ -1,6 +1,6 @@
 # 无副作用 Bundle 彻底重建
 
-`src/restore/` 实现 `rebuildBundle()`：对整份 bundle 做**固定点重建**，
+`packages/restore/src` 实现 `rebuildBundle()`：对整份 bundle 做**固定点重建**，
 并在结构删除时用 MECE 效果分类、守卫谓词、形式化证明与差分执行四层证据保证 **不引入、不丢失、不重排、不重复**任何可观测效果。
 
 它回答的问题不是“输出看起来更像源码”，而是：
@@ -37,7 +37,7 @@
 
 严重度顺序（数组顺序）：`none < read < bind < module < call < env < write < async < control < meta`。
 
-## 3. 重建变换（全部位于 `src/restore/`）
+## 3. 重建变换（全部位于 `packages/restore/src`）
 
 | 变换 | 实现 | 守卫 | 证明 |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@
 | 死绑定删除 | `transformer/declaration/dead-bindings.js` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层；删除整条声明不得把后续字符串提升为 directive | L3 读环境不变 |
 | 固定点迭代 | `rebuild.js` | 振荡 / `maxRounds` 未收敛即回退 | 确定性 + 幂等性 |
 | 静态契约 | `model/contract.js` | directives / moduleLinkage / programBindings 哈希相等 | 结构不变量 |
-| 既有去混淆 pass | `src/restore/**` | 各 pass 自带安全边界 | 单元 + 差分 |
+| 既有去混淆 pass | `packages/restore/src**` | 各 pass 自带安全边界 | 单元 + 差分 |
 
 所有“没做”的决策都会进入 `audit.refusals`（如 `direct-eval`、`with-statement`、 `hoisted-binding-in-branch`、`effectful-initializer`），不会静默跳过。
 
@@ -88,10 +88,10 @@ parse(input)
 ```
 
 - **不执行输入**：没有任何 `vm` / QuickJS / `new Function` 调用路径；`sandbox` / `dynamicEval` 选项直接抛错，指向 `deobfuscate()` / `restoreProgram()`；
-- **共享固定点驱动**：`src/shared/fixpoint.js` 以生成后的代码字符串为状态，
+- **共享固定点驱动**：`packages/core/src/shared/fixpoint.ts` 以生成后的代码字符串为状态，
   先判 `previous === current`（收敛），再判非相邻重复（振荡）；振荡返回
   重复前的状态，`maxRounds` 返回最后一次输出。`rebuild` 把非收敛映射为 `not-converged` 并 fail-closed 回退；
-- **统一预算与停止原因**：轮次预算集中在 `src/shared/budgets.js`（同步去混淆 4；沙箱 / rebuild / reduction 8），`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
+- **统一预算与停止原因**：轮次预算集中在 `packages/core/src/shared/budgets.ts`（同步去混淆 4；沙箱 / rebuild / reduction 8），`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
 - **strict（默认）**：失败时原样返回输入；`strict: false` 才返回带 `status: "unverified"` 的输出，供人工审阅。
 
 ## 5. 形式化证明（z3）
@@ -225,7 +225,7 @@ parse(input)
 ## 10. 复现
 
 ```bash
-node src/cli.js input.js --rebuild --audit audit.json -o output.js
+node packages/cj/src/cli.ts input.js --rebuild --audit audit.json -o output.js
 pnpm rebuild input.js --audit audit.json -o output.js
 pnpm vitest run tests/rebuild
 pnpm vv                     # validate/rebuild 进入证据链

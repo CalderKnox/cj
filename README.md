@@ -18,62 +18,62 @@
 pnpm install
 
 # 默认：一站式 clean（重建 + 封闭运行时等价 + lint；失败即回退）
-node src/cli.js target.js
+pnpm cj -- target.js
 
 # 快速去混淆（不重建、不验证、不过 lint）
-node src/cli.js target.js --deobfuscate -o target.deobfuscated.js --compact
+pnpm cj -- target.js --deobfuscate -o target.deobfuscated.js --compact
 
 # 额外尝试 Base64 / URL / HTML 编码字符串解码（启发式）
-node src/cli.js target.js --decode-strings
+pnpm cj -- target.js --decode-strings
 
 # 在 QuickJS 沙箱中执行 XOR / RC4 / 自定义解码函数
-node src/cli.js target.js --sandbox
+pnpm cj -- target.js --sandbox
 
 # 无副作用彻底重建（固定点 + 静态契约 + 审计产物）
-node src/cli.js target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
-pnpm rebuild target.js --audit rebuild.audit.json -o target.rebuilt.js
+pnpm cj -- target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
+pnpm rebuild -- target.js --audit rebuild.audit.json -o target.rebuilt.js
 
 # 封闭运行时还原：重建 + quickjs 闭环境等价 + 重放（失败即回退）
-node src/cli.js target.js --restore --replays 2 -o target.restored.js --audit restore.audit.json
-pnpm restore target.js -o target.restored.js --audit restore.audit.json
+pnpm cj -- target.js --restore --replays 2 -o target.restored.js --audit restore.audit.json
+pnpm restore -- target.js -o target.restored.js --audit restore.audit.json
 
 # 一站式 fail-closed 清洁：强制 strict + 验证 + replays >= 2（失败即回退）
-node src/cli.js target.js --clean -o target.clean.js --audit clean.audit.json
-pnpm clean target.js -o target.clean.js --audit clean.audit.json
+pnpm cj -- target.js --clean -o target.clean.js --audit clean.audit.json
+pnpm clean -- target.js -o target.clean.js --audit clean.audit.json
 
 # 一站式 clean + 沙箱前导重放：预处理结果先与原始输入做封闭运行时等价，
 # 再重建 / 验证 / lint；任一步失败都回退原始输入
-node src/cli.js target.js --clean --sandbox -o target.clean.js --audit clean.audit.json
+pnpm cj -- target.js --clean --sandbox -o target.clean.js --audit clean.audit.json
 
 # 在封闭运行时重放等价门禁下做验证驱动重建：
 # 删除 / 桩化未被观测的代码，只有重放指纹相同的候选才会被接受
-node src/cli.js target.js --clean --sandbox --reduce --compact -o target.clean.js --audit clean.audit.json
+pnpm cj -- target.js --clean --sandbox --reduce --compact -o target.clean.js --audit clean.audit.json
 
 # 只读程序分析：输出 MECE 分析层 JSON 报告（不执行、不修改输入）
-node src/cli.js target.js --analyze -o analysis.json
-node src/cli.js target.js --analyze --analyses dataflow,taint
+pnpm cj -- target.js --analyze -o analysis.json
+pnpm cj -- target.js --analyze --analyses dataflow,taint
 # 注入运行时观察做静态 × 动态交叉验证（观察由外部收集；本命令仍不执行输入）
-node src/cli.js target.js --analyze --dynamic observations.json
-node src/cli.js target.js --analyze --insight --trace runtime-trace.json
-node src/cli.js target.js --analyze --cpg -o analysis.json
+pnpm cj -- target.js --analyze --dynamic observations.json
+pnpm cj -- target.js --analyze --insight --trace runtime-trace.json
+pnpm cj -- target.js --analyze --cpg -o analysis.json
 # 洞察引擎：八动词、能力、证据、解释、probe / concolic 计划与裁决
-node src/cli.js target.js --analyze --insight -o insight.json
+pnpm cj -- target.js --analyze --insight -o insight.json
 # 可选：把洞察压缩成只读审计证据（rebuild / restore / clean）
-node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
+pnpm cj -- target.js --rebuild --insight --audit rebuild.audit.json
 # 真实动态分析：在封闭运行时执行内存插桩副本，采集 trace / fuzz
-node src/cli.js target.js --restore --runtime-trace --fuzz --audit restore.audit.json
+pnpm cj -- target.js --restore --runtime-trace --fuzz --audit restore.audit.json
 
 # 查看所有选项
-node src/cli.js --help
+pnpm cj -- --help
 ```
 
-选项与默认值以 `node src/cli.js --help` 为准；按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
-运行时观测与洞察字段见 [洞察引擎](#洞察引擎srcinsights)。
+选项与默认值以 `pnpm cj -- --help` 为准；按用途分组的完整 CLI 说明、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)。分析报告字段见 [程序分析契约](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)，
+运行时观测与洞察字段见 [洞察引擎](#洞察引擎packagesanalysissrc)。
 
 作为库使用：
 
 ```js
-import { deobfuscate, deobfuscateAsync } from "./src/index.js";
+import { deobfuscate, deobfuscateAsync } from "cj";
 
 // 同步流水线（不包含沙箱）
 const output = deobfuscate("var a = 0x10 * 2; var b = !0;");
@@ -93,8 +93,7 @@ const output2 = await deobfuscateAsync(code, {
 
 ```js
 import { transformSync } from "@babel/core";
-
-import { mergeDeclarationAndAssignment } from "./src/restore/transformer/declaration/index.js";
+import { mergeDeclarationAndAssignment } from "cj";
 
 transformSync(code, {
   configFile: false,
@@ -186,7 +185,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 | 常量表与引用解析 | 未重赋值且所有引用均为成员读取的数组 / 对象常量表；写入、`delete`、逃逸、getter、函数值 / spread 保守跳过 | 默认开（`resolveLiteralTables`） |
 | 受限函数内联 | 单 `return` 纯函数 + 常量实参 → 字面量 / 查表结果；恒等与纯偏移 call-through、只读常量池方法调用 | 默认开（`inlineSimpleFunctions`） |
 
-这些证明由 `src/insights` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。程序作用域的 `var undefined / NaN / Infinity = ...` 不参与任何常量证明：这些名字是只读全局属性，初始化器不会改写读取值（sloppy 静默失败，strict / module 运行期抛错）；函数作用域的同名局部绑定不受影响，事实层以 `non-writable-global` 拒绝。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取同样拒绝（`dynamic-code-global-write`）：间接 eval / Function 可以在全局作用域写入。
+这些证明由 `packages/analysis/src` 的分层引擎提供：CFG、效果分类、引用、到达定义 / 活跃变量、抽象解释、符号执行、调用图与污点分析。分析只读、有界、可审计；`--analyze` 可单独输出同一套结论。程序作用域的 `var undefined / NaN / Infinity = ...` 不参与任何常量证明：这些名字是只读全局属性，初始化器不会改写读取值（sloppy 静默失败，strict / module 运行期抛错）；函数作用域的同名局部绑定不受影响，事实层以 `non-writable-global` 拒绝。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取同样拒绝（`dynamic-code-global-write`）：间接 eval / Function 可以在全局作用域写入。
 
 ### 5. 控制结构与控制流
 
@@ -204,7 +203,7 @@ cj 把去混淆实现成一条**分层编译 + 程序分析证明**的流水线�
 ### 跨层：只读分析与运行模式
 
 五类 pass 之上是**组合层**：同一组改写可以按不同验证强度运行，也可以只分析
-不改写。`--analyze` 与 `--rebuild` 从不执行输入；`--restore` / `--clean` 才使用 `src/engine` 的封闭运行时。
+不改写。`--analyze` 与 `--rebuild` 从不执行输入；`--restore` / `--clean` 才使用 `packages/engine/src` 的封闭运行时。
 
 | 能力 | 做什么 | 默认 |
 | --- | --- | --- |
@@ -743,7 +742,7 @@ while (sum(states) !== EXIT) {
 - 常量表被改写 / 逃逸，或 `Array.prototype.slice` 被污染；
 - 直接 eval / with / `arguments` 别名 / async / generator。
 
-## 无副作用 bundle 重建（src/restore）
+## 无副作用 bundle 重建（packages/restore/src）
 
 `rebuildBundle()` 把整份 bundle 迭代到固定点，并额外执行三类**可证明安全**的
 结构重建：
@@ -757,7 +756,7 @@ while (sum(states) !== EXIT) {
 改变语义的选项。
 
 ```js
-import { rebuildBundle } from "./src/index.js";
+import { rebuildBundle } from "cj";
 
 const { code, changed, audit } = rebuildBundle(source);
 if (audit.status !== "verified") {
@@ -770,7 +769,7 @@ if (audit.status !== "verified") {
 
 完整威胁模型、审计字段与不可证明边界见 [docs/bundle-rebuild.md](https://github.com/CalderKnox/cj/blob/main/docs/bundle-rebuild.md)。
 
-## 封闭运行时 + 等价还原（src/restore）
+## 封闭运行时 + 等价还原（packages/restore/src）
 
 `restoreProgram()` 在无副作用重建之上再加一层**行为等价验证**：
 
@@ -785,7 +784,7 @@ if (audit.status !== "verified") {
    输入并标记 `reverted`；ES module 与 `vm` 运行时不会被当作“已验证”。
 
 ```js
-import { restoreProgram } from "./src/index.js";
+import { restoreProgram } from "cj";
 
 const { code, audit } = await restoreProgram(source, { replays: 2 });
 if (audit.status !== "verified") {
@@ -818,9 +817,9 @@ if (audit.status !== "verified") {
 输出。`audit.clean.lint` 记录 profile、版本与诊断计数。
 失败语义与 `restoreProgram` 一致：验证不通过就返回原始输入。
 
-## 洞察引擎（src/insights）
+## 洞察引擎（packages/analysis/src）
 
-`src/insights/` 提供只读、有界、可审计的程序分析与洞察。程序混合分析是
+`packages/analysis/src` 提供只读、有界、可审计的程序分析与洞察。程序混合分析是
 洞察引擎的子集：`analyzeProgram()` 输出稳定的 MECE 分析报告； `investigate()` 在**一次**分析运行之上生成洞察、探针计划、解释与裁决。
 
 分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
@@ -839,17 +838,17 @@ if (audit.status !== "verified") {
   污点结论逐项比对，运行时走了静态声称不可行的分支记为 `dynamic-contradiction`；具体输入还会驱动 concolic 路径并与运行时
   分支比对。未观察到的分支 / sink 不构成反证；
 - 报告确定、可哈希，可直接写入审计；
-- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.js` / `call-shape.js` / `call-resolve.js` / `call-op.js`；报告不变；op registry 与 IR verifier 见 `ir.js` / `ir-verify.js`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；CJIR v2（可逆的结构化 IR）的设计、规格与计划见 [docs/analysis-ir-design.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-design.md)、[docs/analysis-ir.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir.md) 与 [docs/analysis-ir-development-plan.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-development-plan.md)，代码尚未落地；
+- Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.ts` / `call-shape.ts` / `call-resolve.ts` / `call-op.ts`；报告不变；op registry 与 IR verifier 见 `ir.ts` / `ir-verify.ts`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；CJIR v2（可逆的结构化 IR）的设计、规格与计划见 [docs/analysis-ir-design.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-design.md)、[docs/analysis-ir.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir.md) 与 [docs/analysis-ir-development-plan.md](https://github.com/CalderKnox/cj/blob/main/docs/analysis-ir-development-plan.md)，代码尚未落地；
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](https://github.com/CalderKnox/cj/blob/main/docs/cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](https://github.com/CalderKnox/cj/blob/main/docs/insight-engine.md)。
 - `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），只读、默认关闭，不改变删除 / 等价判定。
-- 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.js` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
-- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.js` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
+- 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.ts` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
+- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.ts` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
 
 ```js
 import { investigate, INSIGHT_SCHEMA_VERSION } from "cj";
-// 仓库内开发时也可从 ./src/insights/insight.js 导入
+// 仓库内开发时也可从 @cj/analysis/insight.js 导入
 
 const insight = investigate(source, {
   cpg: true,
@@ -863,8 +862,8 @@ insight.judgement; // assessment / risk / counts
 ```
 
 ```js
-import { analyzeProgram } from "./src/index.js";
-import { sourceHash } from "./src/insights/index.js";
+import { sourceHash } from "@cj/analysis";
+import { analyzeProgram } from "cj";
 
 const report = analyzeProgram(source, {
   analyses: ["dataflow", "abstract", "symbolic", "callgraph", "taint"],
@@ -891,13 +890,13 @@ console.log(cpgReport.cpg.stats);
 同一份报告也可以直接从 CLI 得到；`--analyses` 选择要运行的层， `--dynamic` 注入运行时观察 JSON，`--compact` 输出单行 JSON，`-o` 写文件：
 
 ```bash
-node src/cli.js target.js --analyze -o analysis.json
-node src/cli.js target.js --analyze --analyses dataflow,taint --compact
-node src/cli.js target.js --analyze --dynamic observations.json
-node src/cli.js target.js --analyze --insight --trace runtime-trace.json
-node src/cli.js target.js --analyze --cpg -o analysis.json
-node src/cli.js target.js --analyze --insight -o insight.json
-node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
+pnpm cj -- target.js --analyze -o analysis.json
+pnpm cj -- target.js --analyze --analyses dataflow,taint --compact
+pnpm cj -- target.js --analyze --dynamic observations.json
+pnpm cj -- target.js --analyze --insight --trace runtime-trace.json
+pnpm cj -- target.js --analyze --cpg -o analysis.json
+pnpm cj -- target.js --analyze --insight -o insight.json
+pnpm cj -- target.js --rebuild --insight --audit rebuild.audit.json
 ```
 
 `--analyze` 是纯只读模式：解析失败、未知分析层、观察文件不可读或写出失败
@@ -907,19 +906,19 @@ node src/cli.js target.js --rebuild --insight --audit rebuild.audit.json
 `rebuildBundle(code, { analysis: true })` 会把压缩摘要写入 `audit.analysis`；默认关闭，保证既有输出与检测基线不变。分析摘要只增加
 证据，不改变任何 pass 的删除条件。分层职责、报告契约与已知边界见 [docs/program-analysis.md](https://github.com/CalderKnox/cj/blob/main/docs/program-analysis.md)。
 
-## 运行时引擎（src/engine）
+## 运行时引擎（packages/engine/src）
 
-`src/engine/` 是独立于去混淆 pass 的**统一运行时封装**，由四部分组成：
+`packages/engine/src` 是独立于去混淆 pass 的**统一运行时封装**，由四部分组成：
 
 - **runtime**：`quickjs`（WASM，强宿主隔离）与 `vm`（Node V8 context，
   弱隔离）两个执行驱动；
 - **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network / intl / platform / webapi / stealth；
-- **closed runtime**：`closed.js` / `snapshot.js` / `describe.js` / `equivalence.js`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
+- **closed runtime**：`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
   重放与等价判定；
 - **verify**：64 条对抗性探针 + 确定性 / 差分检查 + z3 形式化证明。
 
 ```js
-import { createSandbox, runProbes } from "./src/engine/index.js";
+import { createSandbox, runProbes } from "@cj/engine";
 
 const sandbox = await createSandbox({
   runtime: "quickjs",
@@ -935,19 +934,21 @@ pnpm engine:verify          # 输出可复现的 JSON 证据
 pnpm vitest run tests/engine
 ```
 
-设计与威胁模型见 [src/engine/README.md](src/engine/README.md)，
+设计与威胁模型见 [packages/engine/src/README.md](packages/engine/src/README.md)，
 证明义务与不可证明边界见 [docs/engine-verification.md](https://github.com/CalderKnox/cj/blob/main/docs/engine-verification.md)。
 
 ## 架构与工程实践
 
 cj 是一个以保留程序行为为目标的源码到源码编译器。它把候选生成、候选验收和项目验收分开。审查任何改写时，先确认候选由谁生成、它依赖哪些假设，以及证据不足时调用方会收到什么。
 
+技术选型的稳定约束、替代方案和迁移门槛见[技术选型决策](docs/technology-selection.md)。
+
 | 原则与模式 | 代码中的落点 |
 | --- | --- |
-| 关注点分离 · 门面与适配器 | [库入口](src/index.js) 汇总公共 API；[CLI](src/cli.js) 负责 IO 和模式分派，[选项注册表](src/cli/options.js) 统一解析、校验与帮助，[适配器](src/cli/adapters.js) 将 CLI 模型映射为库参数。 |
-| 编译器流水线 · 守卫式重写 | [Babel pass](src/restore/transformer/) 用 AST 形状、绑定和效果证据判定某处能否改写；[共享固定点驱动](src/shared/fixpoint.js) 负责检测收敛、振荡与轮次耗尽，[rebuild](src/restore/rebuild.js) 负责结构契约和候选验收。 |
-| 职责隔离 · 分析与变换 | [分析门面](src/insights/index.js) 提供只读报告，可消费外部运行时观测；[还原编排](src/restore/restore.js) 负责可选的动态采集，并把证据交给对应的裁决逻辑。 |
-| 最小权限 · 隔离与有界观测 | [引擎门面](src/engine/index.js) 封装执行、资源限制、序列化与观测；[等价检查](src/engine/equivalence.js) 在封闭环境下比较重放。结论的适用范围由[运行时证明义务](docs/engine-verification.md)界定。 |
+| 关注点分离 · 门面与适配器 | [库入口](packages/cj/src/index.ts) 汇总公共 API；[CLI](packages/cj/src/cli.ts) 负责 IO 和模式分派，[选项注册表](packages/cj/src/cli/options.ts) 统一解析、校验与帮助，[适配器](packages/cj/src/cli/adapters.ts) 将 CLI 模型映射为库参数。 |
+| 编译器流水线 · 守卫式重写 | [Babel pass](packages/restore/src/transformer) 用 AST 形状、绑定和效果证据判定某处能否改写；[共享固定点驱动](packages/core/src/shared/fixpoint.ts) 负责检测收敛、振荡与轮次耗尽，[rebuild](packages/restore/src/rebuild.ts) 负责结构契约和候选验收。 |
+| 职责隔离 · 分析与变换 | [分析门面](packages/analysis/src/index.ts) 提供只读报告，可消费外部运行时观测；[还原编排](packages/restore/src/restore.ts) 负责可选的动态采集，并把证据交给对应的裁决逻辑。 |
+| 最小权限 · 隔离与有界观测 | [引擎门面](packages/engine/src/index.ts) 封装执行、资源限制、序列化与观测；[等价检查](packages/engine/src/equivalence.ts) 在封闭环境下比较重放。结论的适用范围由[运行时证明义务](docs/engine-verification.md)界定。 |
 | 默认拒绝 · 分阶段验收 | `rebuildBundle` 执行静态重建；严格 `restoreProgram` 对变更候选要求封闭运行时证据；`cleanBundle` 强制严格验证，并对通过验证的结果执行输出 lint。候选被拒绝时返回原始源码，审计记录拒绝原因。 |
 
 ### 变更与验证工作流
@@ -963,26 +964,37 @@ cj 是一个以保留程序行为为目标的源码到源码编译器。它把�
 
 ## 目录结构
 
-`index.js` 只做入口聚合（barrel），不包含业务逻辑；`src/utils/` 是统一的
-工具封装层（Babel API、文件读写、Scope、全局污染分析等）。
+仓库是 pnpm workspace 上的 TypeScript monorepo。包边界不是目录改名：每个包都在 `package.json` 中声明依赖，由 TypeScript project references 按拓扑顺序构建，并通过 `@cj/*` 导入形成单向依赖：
 
-| 路径                                    | 职责                         |
-| --------------------------------------- | ---------------------------- |
-| `src/cli.js` / `src/cli/`               | CLI 入口 / 选项表与适配      |
-| `src/index.js`                          | 库入口（barrel）             |
-| [src/insights/](src/insights/README.md) | 只读分析、IR、CPG、洞察      |
-| [src/restore/](src/restore/README.md)   | 重建、还原、清洁、AST passes |
-| [src/engine/](src/engine/README.md)     | 隔离运行、重放、指纹与等价   |
-| `src/shared/` / `src/utils/`            | 共享策略 / 工具              |
-| `tests/`                                | 单元、集成、性质与对抗测试   |
-| `tests/vv/`                             | V&V 阶段、门禁与证据         |
+```text
+cj ─┬→ @cj/restore ─┬→ @cj/engine
+    │               ├→ @cj/analysis ─→ @cj/core
+    │               └→ @cj/core
+    ├→ @cj/engine
+    ├→ @cj/analysis
+    └→ @cj/core
+```
+
+`packages/cj/src/index.ts` 只做公共 API 聚合（barrel），不包含业务逻辑。
+
+| 路径 | 职责 |
+| --- | --- |
+| `packages/core/` | Babel / 文件 / Scope / 全局污染 / 固定点等无业务依赖原语 |
+| `packages/engine/` | QuickJS、隔离、资源限制、快照、指纹与等价验证 |
+| `packages/analysis/` | 只读 CFG、数据流、CPG、CJIR 与洞察 |
+| `packages/restore/` | 守卫式变换、重建、还原、清洁与输出门禁 |
+| `packages/cj/` | CLI、公共 API 门面、发布产物 `dist/` |
+| `tests/` | 单元、集成、性质与对抗测试 |
+| `tests/vv/` | 六阶段 V&V 门禁与证据 |
+| `ontology/` | 机器可校验的模块、接口、守卫、分层与验证事实 |
 
 ### 扩展新 pass
 
-1. 在 `src/restore/` 对应子目录新建原子实现文件；
-2. 在该目录的 `index.js`（barrel）中追加 re-export；
-3. 在 `src/utils/deobfuscate.js` 的 `buildPlugins()` 中按需要加入；
-4. 在 `tests/` 中同时断言输出形态与运行时语义。
+1. 在 `packages/restore/src/transformer/` 对应子目录新建实现；新文件使用 TypeScript；
+2. 在该目录的 barrel 中追加 re-export；
+3. 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入；
+4. 在 `tests/` 中同时提供接受与拒绝样例，并断言输出形态、运行时语义和审计原因；
+5. 同步 `ontology/facts/cj-facts.ttl` 的 Pass / Guard / sourceFile 证据。
 
 `deobfuscate()` 会重复执行整组 pass（默认最多 4 轮），以处理 pass 之间
 互相创造机会的情况，例如：常量折叠先把下标变成字面量，字符串数组下一轮
@@ -990,10 +1002,12 @@ cj 是一个以保留程序行为为目标的源码到源码编译器。它把�
 
 ## 开发命令
 
-包管理器是 pnpm（`pnpm-lock.yaml`），没有 build 步骤，也没有 TypeScript。
+包管理器是 pnpm（`pnpm-lock.yaml`）。源码由 TypeScript 6 严格检查，`tsc -b` 按 project references 构建各包；发布包 `cj` 的入口来自 `packages/cj/dist/`。技术边界见[技术选型决策](docs/technology-selection.md)。
 
 ```bash
 pnpm install
+pnpm build                                            # 按包拓扑构建
+pnpm typecheck                                        # tsc project-reference 类型检查
 
 # 测试
 pnpm test                                             # 完整 Vitest 套件
@@ -1016,10 +1030,11 @@ pnpm engine:verify                                    # engine 探针 + 确定�
 pnpm exec lefthook install
 
 # 格式化与 lint
-pnpm oxfmt src tests README.md docs package.json      # 格式化（oxfmt 默认值）
-pnpm oxlint -f agent src tests                        # lint
+pnpm oxfmt packages tests README.md docs package.json    # 格式化（oxfmt 默认值）
+pnpm oxlint -f agent packages tests                     # lint
 pnpm check                                            # Ultracite 预设检查
 pnpm fix                                              # Ultracite 预设自动修复
+pnpm clean:build                                      # 删除 TypeScript 构建产物
 pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 ```
 
@@ -1027,7 +1042,7 @@ pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 
 提交时，钩子对匹配的暂存文件运行 Ultracite，并将修复加入暂存区。部分暂存文件的未暂存修改会在修复后恢复。如果修复与未暂存修改重叠，钩子会中止提交。可先暂存目标修改，再重试提交。
 
-CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`node src/cli.js --help` 是权威选项清单。
+CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`pnpm cj -- --help` 是权威选项清单。
 
 ## 测试
 
@@ -1068,7 +1083,7 @@ CLI 模式的完整列表、模式 × 选项兼容矩阵与示例见 [CLI 使用
 - `sum(states)` 数组成员状态机已支持常量入口向量、`slice` 常量池展开、
   符号分支与 fallthrough；入口不唯一、状态逃逸、非线性下标、循环状态图
   与未知写入仍保持原结构。
-- `src/insights/` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点 / CPG / CFA / 约束 / 类型 / probe 等只读分析；沙箱解码候选与 `hybrid-analysis` 通过 `program-analysis.js` 门面消费同一 CFG / binding table，`rebuild` / `restore` / `clean` 可选 `--insight` 写入 `audit.insight`。结构删除仍只使用各自的局部证明，不直接读取洞察报告。
+- `packages/analysis/src` 已提供有界数据流 / 抽象解释 / 符号执行 / 污点 / CPG / CFA / 约束 / 类型 / probe 等只读分析；沙箱解码候选与 `hybrid-analysis` 通过 `program-analysis.ts` 门面消费同一 CFG / binding table，`rebuild` / `restore` / `clean` 可选 `--insight` 写入 `audit.insight`。结构删除仍只使用各自的局部证明，不直接读取洞察报告。
 - 字符串数组 / 对象常量池还原只处理**直接成员读取**；沙箱解码会额外解析
   常量池里的解码函数，但不追踪运行时构造的索引（`table[decoder(i - 0x10)]` 这类形态保持原样）。
 - 数组 / 对象解构、扩展运算符展开尚未实现。

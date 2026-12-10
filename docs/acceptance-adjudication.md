@@ -127,7 +127,7 @@ restoreProgram("var x = (function(){ return 1; })(); x;", {
 - 对应裁决记录为 `kind:"no-change" / verdict:"defer" / start:null / end:null / path:"inline-simple-functions"`。`no-change` 使用独立 kind 是
   明确设计（避免被 `accept < defer < reject` 收敛吞掉），稳定身份仍由 path 提供。
 
-代码位置：`src/restore/verified-reduction.js:663-669`（candidate 改为 `start:null` / `end:null` / `path:"inline-simple-functions"`）， `reductionAnchor()` 在同一文件中把无 span 候选转为 null span + stable path。
+代码位置：`packages/restore/src/verified-reduction.ts:663-669`（candidate 改为 `start:null` / `end:null` / `path:"inline-simple-functions"`）， `reductionAnchor()` 在同一文件中把无 span 候选转为 null span + stable path。
 
 ### M1 · clean 证据丢失 / 错绑
 
@@ -153,7 +153,7 @@ cleanBundle("(function () { var unused; 0; return 7; })();", {
 **普通 lint 失败**：该路径无法在自然输入上稳定构造，仓库用确定性的 lint mock 覆盖（`tests/restore/adjudication-clean.test.js`）。本次独立运行该文件及其它
 裁决测试：**4 files / 42 tests 全通过**。断言要求 `status:"reverted"`、 `code` 原样返回、decisions 非空、且 adjudication 等于按最终 input/output 重算的 `toAudit(decisionLog, {full:true, binding:{...}})`，不是只检查字段存在。
 
-代码位置：`src/restore/clean.js:474-489`（`rebindAdjudication()`）、 `:115-120`（lint 失败路径）、`:516-523`（revert 路径）；日志来源是 `src/restore/restore.js:269-272` 的非枚举 `decisionLog`。
+代码位置：`packages/restore/src/clean.ts:474-489`（`rebindAdjudication()`）、 `:115-120`（lint 失败路径）、`:516-523`（revert 路径）；日志来源是 `packages/restore/src/restore.ts:269-272` 的非枚举 `decisionLog`。
 
 ### M2 · pass 级 anchor 漂移
 
@@ -172,7 +172,7 @@ x;
   （`sha256:69803913fa4a5901d1b446cf911f1107a422f8f731ae7e922dcf9b72c139da8c`， summary `total 3 / reject 3`）；
 - 审计中无负数 span。
 
-代码位置：`src/restore/transformer/statement/dead-branches.js:54-63` 与 `:215-220`；`src/restore/transformer/declaration/dead-bindings.js:428-440`； `src/restore/transformer/statement/pure-statements.js:238-249`； `src/restore/transformer/expression/scalar-propagation.js:357-364`。pass 级拒绝
+代码位置：`packages/restore/src/transformer/statement/dead-branches.ts:54-63` 与 `:215-220`；`packages/restore/src/transformer/declaration/dead-bindings.ts:428-440`； `packages/restore/src/transformer/statement/pure-statements.ts:238-249`； `packages/restore/src/transformer/expression/scalar-propagation.ts:357-364`。pass 级拒绝
 统一使用 `Program` + null span，避免把随中间源码变化的 `Program` span 当作
 跨固定点轮次的稳定身份。
 
@@ -210,7 +210,7 @@ x;
 | `check = 守卫族` / `code = 具体拒绝码` | R4.1 与实现一致；动态作用域记录 `check:"dynamic-scope"` / `code:"direct-eval"` |
 | `staticRefused` 与 decision 计数差异 | R4.1 §静态拒绝说明按每轮事件计数，不去重；文档已写明 |
 | `evidenceHash` 格式统一 | reduction / fuzz / scalar 的裁决字段均为 `sha256:<64 lowercase hex>`；`audit.equivalence.evidenceHash` 保持裸 hex |
-| `--decisions` 映射位置 | 位于 `src/cli/adapters.js`；未传时不注入 `adjudication` |
+| `--decisions` 映射位置 | 位于 `packages/cj/src/cli/adapters.ts`；未传时不注入 `adjudication` |
 | `off` 顶层语义 | 已按 R4.1 文档化为 restore/clean 例外，rebuild 完全不输出 |
 | V&V 测试文件入 lane | `suite-groups.js` 已列出全部裁决测试 |
 | 文档链接 | V&V documentation lane 0 断链 |
@@ -277,12 +277,12 @@ fixture：IIFE、内联 IIFE、标量传播、死分支、顶层局部拒绝、�
 
 - 文档：`CHANGELOG.md`、`docs/cli.md`、`docs/restore-spec.md`、`docs/verification-validation.md`
 - 本体：`ontology/facts/cj-facts.ttl`
-- 实现：`src/cli/adapters.js`、`src/cli/options.js`、`src/restore/clean.js`、 `src/restore/model/adjudication.js`、`src/restore/model/stats.js`、 `src/restore/rebuild.js`、`src/restore/restore.js`、 `src/restore/transformer/declaration/dead-bindings.js`、 `src/restore/transformer/expression/scalar-propagation.js`、 `src/restore/transformer/statement/dead-branches.js`、 `src/restore/transformer/statement/pure-statements.js`、 `src/restore/verified-reduction.js`
+- 实现：`packages/cj/src/cli/adapters.ts`、`packages/cj/src/cli/options.ts`、`packages/restore/src/clean.ts`、 `packages/restore/src/model/adjudication.ts`、`packages/restore/src/model/stats.ts`、 `packages/restore/src/rebuild.ts`、`packages/restore/src/restore.ts`、 `packages/restore/src/transformer/declaration/dead-bindings.ts`、 `packages/restore/src/transformer/expression/scalar-propagation.ts`、 `packages/restore/src/transformer/statement/dead-branches.ts`、 `packages/restore/src/transformer/statement/pure-statements.ts`、 `packages/restore/src/verified-reduction.ts`
 - 测试：`tests/cli/options.test.js`、`tests/vv/test-lanes/suite-groups.js`、 `tests/vv/validate/rebuild.js`、`tests/vv/validate/restore.js`
 
 新增（未跟踪）：
 
-- `src/restore/model/decision.js`
+- `packages/restore/src/model/decision.ts`
 - `tests/cli/cli.test.js`
 - `tests/restore/adjudication-{clean,dead-bindings,dead-branches,decisions,pure-statements,rebuild,reduction,restore,scalar-propagation}.test.js`
 - `tests/vv/validate/adjudication.js`

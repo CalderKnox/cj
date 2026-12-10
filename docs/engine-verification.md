@@ -1,6 +1,6 @@
 # 运行时引擎的验证与证明
 
-本文记录 `src/engine/` 的威胁模型、证明义务、证据结构，以及**明确不在证明
+本文记录 `packages/engine/src` 的威胁模型、证明义务、证据结构，以及**明确不在证明
 范围内**的性质。目标是把「可证明的工程不变量」与「不可判定的浏览器等价性」
 严格分开。
 
@@ -52,7 +52,7 @@
   - 用户代码的脚本 URL 来自配置页面 URL（默认 `https://example.com/`），不再使用 `bundle.js`；
   - QuickJS 的 `Error.prototype.stack` 是访问器，包装后把 `at <anonymous> (url:1:2)` 改写为 V8 的 `    at url:1:2` / `    at fn (url:1:2)`；
   - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
-  - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `src/engine/README.md` 的已知限制）；
+  - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；
   - 序列化 `Error` 时 `scrubStack` 再做一次过滤。
 - 证据：`isolation.stack-no-host`、`isolation.stack-v8-shape`、 `stealth.test.js` 的栈形状用例。
 
@@ -185,5 +185,5 @@ pnpm vitest run tests/engine           # 单元 + 对抗 + 性质 + 形式化
 pnpm vv                                # 全仓库 V&V（含 validate/engine）
 ```
 
-所有探针定义都在 `src/engine/verify/probes/`，可逐条阅读其 guest 代码与宿主
+所有探针定义都在 `packages/engine/src/verify/probes`，可逐条阅读其 guest 代码与宿主
 预言机；不存在“隐藏的通过条件”。

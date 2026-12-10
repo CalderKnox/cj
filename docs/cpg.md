@@ -1,13 +1,13 @@
 # 代码属性图（CPG）
 
-`src/insights/cpg.js` 把已有的结构层、引用层、数据流层与过程间层投影成 **一张**带类型的节点 / 边图，并提供 `cpg-query.js` 的只读邻接查询与 may 切片。它不执行输入、不修改 AST、不新增分析层，也不重复推导任何层已经给出
+`packages/analysis/src/cpg.ts` 把已有的结构层、引用层、数据流层与过程间层投影成 **一张**带类型的节点 / 边图，并提供 `cpg-query.ts` 的只读邻接查询与 may 切片。它不执行输入、不修改 AST、不新增分析层，也不重复推导任何层已经给出
 的事实；它是编排 / 基础设施，与 [`ProgramIR`](analysis-ir.md) 同级，而不是
 第 11 个 MECE 分析层。
 
 CPG 默认不进入 `analyzeProgram()` 的报告。只有显式请求时才构建：
 
 ```js
-import { analyzeProgram } from "./src/insights/index.js";
+import { analyzeProgram } from "@cj/analysis";
 
 const report = analyzeProgram(source, { cpg: true });
 
@@ -20,7 +20,7 @@ report.cpg.complete; // fail-closed 完整性
 命令行等价入口：
 
 ```bash
-node src/cli.js target.js --analyze --cpg -o analysis.json
+node packages/cj/src/cli.ts target.js --analyze --cpg -o analysis.json
 ```
 
 `--cpg` 只能与 `--analyze` 组合；`--analyses cpg` 仍然是非法的层名。
@@ -63,7 +63,7 @@ node src/cli.js target.js --analyze --cpg -o analysis.json
 
 ## 控制依赖（CDG）
 
-`cdg.js` 只在结构层上计算：
+`cdg.ts` 只在结构层上计算：
 
 1. 计算域 `D = 从入口可达 ∩ 能到达出口`；入口不可达的死代码不参与， `for (;;) {}` 一类“可达但无法到达出口”的节点记 `cdg-no-exit-path` 并令 CDG 不完整。
 2. 在反向 CFG（根为 `exit`）上按逆后序运行 Cooper–Harvey–Kennedy，
@@ -84,7 +84,7 @@ node src/cli.js target.js --analyze --cpg -o analysis.json
 
 ## 查询与切片
 
-`cpg-query.js` 提供：
+`cpg-query.ts` 提供：
 
 ```js
 import {
@@ -95,7 +95,7 @@ import {
   cpgCallersOf,
   cpgCalleesOf,
   cpgDataFlowEdges,
-} from "./src/insights/index.js";
+} from "@cj/analysis";
 
 const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 ```
@@ -119,7 +119,7 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 可通过 `analyzeProgram(source, { cpg: { maxNodes, maxEdges, ... } })` 覆盖。
 超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-edge-budget`、`cdg-node-budget` 等）；绝不静默丢证据。
 
-`cpg-verify.js` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
+`cpg-verify.ts` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
 （CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全；任何结构
 诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。
 
@@ -128,13 +128,13 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 
 ## MLIR 文本投影
 
-`renderCPG(cpg)`（`src/insights/cpg-mlir.js`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.function` / `cpg.cfg_node` / `cpg.binding` / `cpg.definition` / `cpg.use` / `cpg.call` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
+`renderCPG(cpg)`（`packages/analysis/src/cpg-mlir.ts`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.function` / `cpg.cfg_node` / `cpg.binding` / `cpg.definition` / `cpg.use` / `cpg.call` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
 节点 / 边顺序与 CPG 数组一致，属性键顺序固定，因此文本可直接 diff。
 渲染器有自己的节点 / 边预算，截断时输出 `renderer budget` 注释，端点缺失
 时以 `!cpg.unknown` 标注，不静默丢边。
 
 ```js
-import { renderCPG } from "./src/insights/cpg-mlir.js";
+import { renderCPG } from "@cj/analysis/cpg-mlir.js";
 
 const text = renderCPG(cpg); // deterministic MLIR-like module
 ```

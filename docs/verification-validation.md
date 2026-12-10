@@ -181,7 +181,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `check/types` | 运行时类型契约 | 公共 API、返回类型、错误契约、配置类型全部成立 |
 | `check/syntax` | Babel parser | 所有 JS / JSON 可解析 |
 | `check/static` | AST 扫描 | 无新增 eval / with / Function / debugger / 原型写入 |
-| `check/dead-code` | Babel scope | 无未使用 import / 顶层声明（可配预算） |
+| `check/dead-code` | Babel scope + TypeScript 类型引用 | 无未使用 import / 顶层声明（可配预算）；类型位置引用、导出 interface / type 计为存活，未使用的 type-only import 仍失败关闭 |
 | `check/duplicate` | AST 结构指纹 | 超过 `minNodes` 的重复函数组不超过 `maxGroups` |
 | `check/complexity` | cyclomatic / cognitive | 不超过配置阈值，violations 不超过预算 |
 | `check/code-smell` | 长度 / 参数 / 嵌套 / 文件规模 | 无硬性违规（软阈值只报告） |

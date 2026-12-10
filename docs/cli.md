@@ -1,14 +1,14 @@
 # CLI 使用文档
 
-`cj` 的命令行入口是 `src/cli.js`，也通过 `package.json` 的 `bin` 暴露为 `cj`。
+`cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `package.json` 的 `bin` 暴露为 `cj`。
 
 ```bash
-node src/cli.js <input.js> [options]
+pnpm cj -- <input.js> [options]
 # 或（安装后）
 cj <input.js> [options]
 ```
 
-所有选项的定义、默认值、适用模式与帮助文本都来自同一张表 [`src/cli/options.js`](../src/cli/options.js)；`node src/cli.js --help` 是权威列表，本文件按用途解释它们如何组合。
+所有选项的定义、默认值、适用模式与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts)；`pnpm cj -- --help` 是权威列表，本文件按用途解释它们如何组合。
 
 ## 1. 模式
 
@@ -155,7 +155,7 @@ CLI 有五个模式，**最多选择一个**：
 不在允许模式内的组合会 **fail loudly**，而不是被静默忽略。与旧版本相比，`--replays` / `--timer-horizon` / `--no-strict` 以及 `--sandbox` / `--decode-strings` 隐含的快速路径都按这张矩阵校验。例如：
 
 ```bash
-node src/cli.js target.js --sandbox --audit audit.json
+pnpm cj -- target.js --sandbox --audit audit.json
 # cj: --audit only applies to --rebuild, --restore, --clean (current mode: --deobfuscate)
 ```
 
@@ -165,43 +165,43 @@ node src/cli.js target.js --sandbox --audit audit.json
 
 ```bash
 # 默认：一站式 clean
-node src/cli.js target.js
+pnpm cj -- target.js
 
 # 快速去混淆
-node src/cli.js target.js --deobfuscate -o target.deobfuscated.js --compact
+pnpm cj -- target.js --deobfuscate -o target.deobfuscated.js --compact
 
 # 无副作用重建 + 审计
-node src/cli.js target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
+pnpm cj -- target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
 
 # 封闭运行时还原
-node src/cli.js target.js --restore --replays 2 -o target.restored.js \
+pnpm cj -- target.js --restore --replays 2 -o target.restored.js \
   --audit restore.audit.json
 
 # 一站式 clean + 审计
-node src/cli.js target.js --clean -o target.clean.js --audit clean.audit.json
+pnpm cj -- target.js --clean -o target.clean.js --audit clean.audit.json
 
 # clean + 沙箱前导 + 验证驱动缩减
-node src/cli.js target.js --clean --sandbox --reduce --compact \
+pnpm cj -- target.js --clean --sandbox --reduce --compact \
   -o target.clean.js --audit clean.audit.json
 
 # 只读分析
-node src/cli.js target.js --analyze -o analysis.json
-node src/cli.js target.js --analyze --analyses dataflow,taint
-node src/cli.js target.js --analyze --cpg -o analysis.json
-node src/cli.js target.js --analyze --insight -o insight.json
-node src/cli.js target.js --analyze --insight --cpg -o insight.json
+pnpm cj -- target.js --analyze -o analysis.json
+pnpm cj -- target.js --analyze --analyses dataflow,taint
+pnpm cj -- target.js --analyze --cpg -o analysis.json
+pnpm cj -- target.js --analyze --insight -o insight.json
+pnpm cj -- target.js --analyze --insight --cpg -o insight.json
 
 # 注入运行时观察 / trace 做交叉验证
-node src/cli.js target.js --analyze --dynamic observations.json
-node src/cli.js target.js --analyze --insight --trace runtime-trace.json
+pnpm cj -- target.js --analyze --dynamic observations.json
+pnpm cj -- target.js --analyze --insight --trace runtime-trace.json
 
 # 真实动态证据
-node src/cli.js target.js --restore --runtime-trace --fuzz \
+pnpm cj -- target.js --restore --runtime-trace --fuzz \
   --audit restore.audit.json
 
 # 输出每条精细化裁决（写入 audit.adjudication.decisions）
-node src/cli.js target.js --rebuild --decisions --audit rebuild.audit.json
-node src/cli.js target.js --clean --reduce --decisions --audit clean.audit.json
+pnpm cj -- target.js --rebuild --decisions --audit rebuild.audit.json
+pnpm cj -- target.js --clean --reduce --decisions --audit clean.audit.json
 ```
 
 ## 5. `--dynamic` 观察文件
@@ -229,7 +229,7 @@ node src/cli.js target.js --clean --reduce --decisions --audit clean.audit.json
 ```bash
 node --input-type=module -e "
 import { readFileSync } from 'node:fs';
-import { sourceHash } from './src/insights/index.js';
+import { sourceHash } from '@cj/analysis';
 console.log(sourceHash(readFileSync('target.js', 'utf8')));
 "
 ```
@@ -260,8 +260,8 @@ findings, limitations, complete, errors, budgets, summary
 ## 7. 帮助文本
 
 ```bash
-node src/cli.js --help
+pnpm cj -- --help
 ```
 
-帮助按类别输出：Modes / Input / Output / Parsing / Analysis / Engine Budgets / Sandbox / Verification / Runtime Evidence / Verified Reduction / Semantic Transforms / Meta。新的选项只需在 `src/cli/options.js` 登记一次，解析、
+帮助按类别输出：Modes / Input / Output / Parsing / Analysis / Engine Budgets / Sandbox / Verification / Runtime Evidence / Verified Reduction / Semantic Transforms / Meta。新的选项只需在 `packages/cj/src/cli/options.ts` 登记一次，解析、
 校验与帮助文本会同步生成。

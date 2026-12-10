@@ -1,11 +1,11 @@
-# SDD：封闭运行时 + 等价变换的代码还原工具（`src/restore`）
+# SDD：封闭运行时 + 等价变换的代码还原工具（`packages/restore/src`）
 
-本文件是 `src/restore/` 的规格（spec-first）。实现与测试必须逐条对应 §4 的验收标准；任何未满足项只能以 `unverified` / `reverted` 显式暴露，
+本文件是 `packages/restore/src` 的规格（spec-first）。实现与测试必须逐条对应 §4 的验收标准；任何未满足项只能以 `unverified` / `reverted` 显式暴露，
 不能静默通过。
 
 ## 1. 目标
 
-把 `src/transformer/` 升维为 `src/restore/`：它不只包含语法变换，还包含 **分析（analysis）**、**建模（model）**，并编排 `src/engine/` 的 **封闭运行时（runtime）** 与 **等价性验证（equivalence）**。
+把 `src/transformer` 升维为 `packages/restore/src`：它不只包含语法变换，还包含 **分析（analysis）**、**建模（model）**，并编排 `packages/engine/src` 的 **封闭运行时（runtime）** 与 **等价性验证（equivalence）**。
 
 对外能力：
 
@@ -27,14 +27,14 @@ restoreProgram(code, options) -> {
 
 | 层 | 目录 | 职责 |
 | --- | --- | --- |
-| 分析 | `src/insights/` | 效果分类、纯度、动态作用域（`src/utils/globals.js`） |
-| 建模 | `src/restore/model/` | 结构契约（directives/module/binding）、变换统计与拒绝 |
-| 等价变换 | `src/restore/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.js` 固定点结构变换 |
-| 封闭运行时 | `src/engine/closed.js` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |
-| 等价验证 | `src/engine/equivalence.js` | 闭环境差分、重复重放、指纹比较 |
-| 编排 | `src/restore/restore.js` | 重建 → 验证 → fail-closed 审计 |
+| 分析 | `packages/analysis/src` | 效果分类、纯度、动态作用域（`packages/core/src/utils/globals.ts`） |
+| 建模 | `packages/restore/src/model` | 结构契约（directives/module/binding）、变换统计与拒绝 |
+| 等价变换 | `packages/restore/src/transformer{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.ts` 固定点结构变换 |
+| 封闭运行时 | `packages/engine/src/closed.ts` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |
+| 等价验证 | `packages/engine/src/equivalence.ts` | 闭环境差分、重复重放、指纹比较 |
+| 编排 | `packages/restore/src/restore.ts` | 重建 → 验证 → fail-closed 审计 |
 
-`src/utils/` 保持为共享工具层；`src/engine/` 是运行时实现（含封闭运行时与
+`packages/core/src/utils` 保持为共享工具层；`packages/engine/src` 是运行时实现（含封闭运行时与
 等价验证），`restore` 只通过其公开 API 使用。
 
 沙箱路径（`--sandbox` / sample 预处理）还会把封闭纯表达式交给 QuickJS 求值
@@ -42,7 +42,7 @@ restoreProgram(code, options) -> {
 参与求值，前提是混合分析在当前快照证明其为可字面量化原始常量（唯一到达
 定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。常量以全新临时名声明后
 与表达式一起执行，避免保留字、遮蔽与 `__cj_*` 冲突；顶层 `var` / hoisted 读取额外拒绝全局对象成员写别名，非原始值 / `NaN` / `Infinity` / `-0` 拒绝。
-该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `src/shared/fixpoint.js` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
+该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `packages/core/src/shared/fixpoint.ts` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
 
 ## 3. 需求
 
@@ -96,7 +96,7 @@ restoreProgram(code, options) -> {
 #### R4.1 精细化裁决日志（`audit.adjudication`）
 
 每个变换 pass 在做出 `accept` / `reject` / `defer` 判断时，把一条**纯数据**裁决写入内存日志
-（`stats.decisions`，契约实现见 `src/restore/model/decision.js`）。日志是既有 `status` / `rejection` / refusal 账本的镜像，**不是新的放行条件**：它不能把失败候选变成通过，
+（`stats.decisions`，契约实现见 `packages/restore/src/model/decision.ts`）。日志是既有 `status` / `rejection` / refusal 账本的镜像，**不是新的放行条件**：它不能把失败候选变成通过，
 也不能把通过候选变成失败。
 
 审计输出：
@@ -168,7 +168,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - 相同输入与配置重复运行必须得到相同 `anchorId` 与 `hash`；三次运行一致是验收条件。
 - `restoreProgram` 的结果以**非枚举** `decisionLog` 暴露同一份内存日志（不改变 `Object.keys` / JSON 形状），供 clean 的回退路径按最终输出重新绑定。
 
-**clean / revert 绑定策略**：`cleanBundle` 的正常路径沿用 restore 的 binding； lint 失败与沙箱 revert / failure 路径由 `clean.js` 的 `rebindAdjudication()` 保留 `decisions`，并把 `adjudication.hash` 重新绑定到最终 `inputHash` / `outputHash`（以及可用的 runtime `configHash` / `environmentHash`）。因此
+**clean / revert 绑定策略**：`cleanBundle` 的正常路径沿用 restore 的 binding； lint 失败与沙箱 revert / failure 路径由 `clean.ts` 的 `rebindAdjudication()` 保留 `decisions`，并把 `adjudication.hash` 重新绑定到最终 `inputHash` / `outputHash`（以及可用的 runtime `configHash` / `environmentHash`）。因此
 裁决在 revert 后仍然存在，hash 可由最终审计字段重新计算；比较时不要继续
 使用被丢弃候选的 `outputHash`。沙箱前导尚未运行 restore 的失败路径没有
 裁决来源，不输出 `audit.adjudication`。

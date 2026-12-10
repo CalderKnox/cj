@@ -13,7 +13,7 @@
 
 ### 1.1 注册顺序
 
-`src/restore/rebuild.js` 的 `transformOptions()` 在 `buildPlugins()` 取出 `protectDirectives()` 之后、`scalarPropagation` 与结构删除之前依次追加：
+`packages/restore/src/rebuild.ts` 的 `transformOptions()` 在 `buildPlugins()` 取出 `protectDirectives()` 之后、`scalarPropagation` 与结构删除之前依次追加：
 
 ```text
 buildPlugins(): normalize → fold → inlineSimpleFunctions → literal tables
@@ -185,9 +185,9 @@ Tests       228 passed (228)
 
 R-A / R-B 完成 resolver 拆分后，P2-G 做了去重集成：
 
-- 新增 `src/shared/ast-predicates.js`：`isArithmeticBody`、`isWritePosition` 的单一实现；
-- 新增 `src/shared/boundary-values.js`：`boundaryValues` 的单一实现；
-- `src/restore/transformer/analysis/indirect-shared.js`：保留 `decisionPath`、`recordVerdict`、`isScriptGlobalAliasWritten`，并重导出上述 shared 辅助；
+- 新增 `packages/core/src/shared/ast-predicates.ts`：`isArithmeticBody`、`isWritePosition` 的单一实现；
+- 新增 `packages/core/src/shared/boundary-values.ts`：`boundaryValues` 的单一实现；
+- `packages/restore/src/transformer/analysis/indirect-shared.ts`：保留 `decisionPath`、`recordVerdict`、`isScriptGlobalAliasWritten`，并重导出上述 shared 辅助；
 - 消费者全部改为导入共享实现并删除本地副本：
   - `inline/function-inlining.js` → `isArithmeticBody`
   - `inline/indirect-call-pass.js` → `isArithmeticBody`、`recordVerdict`（`decisionPath` 由共享 `recordVerdict` 内部使用）
@@ -276,4 +276,4 @@ node tests/vv/cli.js detect --update-baseline
 - **拆分后的模块边界**：resolver 子模块通过入口文件保持公共导出面；
   后续修改应继续遵守 `analysis → shared`、`insights → shared` 的向下依赖，
   避免重新引入跨层导入或重复实现。
-- **loc-budget 基线**：本次未改 `src/insights` 的审计预算口径， `tests/analysis/loc-budget` 实测不变，基线保持 `28993`，未做调整。
+- **loc-budget 基线**：本次未改 `packages/analysis/src` 的审计预算口径， `tests/analysis/loc-budget` 实测不变，基线保持 `28993`，未做调整。

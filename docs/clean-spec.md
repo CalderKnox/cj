@@ -4,7 +4,7 @@
 
 **现状声明（2026-12-01）**：以下能力已落地，并作为本文的验收对象：
 
-- `cleanBundle` 已从 `src/restore/index.js` / `src/index.js` 导出，CLI 默认
+- `cleanBundle` 已从 `packages/restore/src/index.ts` / `packages/cj/src/index.ts` 导出，CLI 默认
   走 clean；快速未验证路径需显式 `--deobfuscate`；
 - `tests/restore/clean.test.js` 与 `tests/acceptance/clean.test.js` 已进入 Vitest / V&V 套件；
 - `check/output-lint` 已注册到 V&V 的 check lanes，采用“输入差分预算”的 correctness 门禁；
@@ -64,11 +64,11 @@ I2 的两相区分很重要：`rebuildBundle` 完全不执行输入；`restorePr
 
 ```text
 CLI / 库调用
-  └─ cleanBundle（src/restore/clean.js）
+  └─ cleanBundle（packages/restore/src/clean.ts）
        一站式：强制 strict / verify / replays >= 2，记录被覆盖的选项
-       └─ restoreProgram（src/restore/restore.js）
+       └─ restoreProgram（packages/restore/src/restore.ts）
             重建 → 等价 → fail-closed 审计
-            ├─ rebuildBundle（src/restore/rebuild.js）
+            ├─ rebuildBundle（packages/restore/src/rebuild.ts）
             │    固定点 + 结构变换 + 静态契约
             │    ├─ analysis/effect-model.js      MECE 效果分类与纯度
             │    ├─ model/contract.js             directives/module/binding 契约
@@ -76,7 +76,7 @@ CLI / 库调用
             └─ engine/index.js
                  ├─ closed.js        固定 seed / 虚拟时钟 / 熵流
                  └─ equivalence.js   重放、差分、inconclusive 判定
-       └─ output-lint（src/utils/output-lint.js）
+       └─ output-lint（packages/restore/src/output-lint.ts）
             oxlint 正确性 profile + 输入差分预算，只读检查，不写回
 ```
 
@@ -173,7 +173,7 @@ CLI / 库调用
 - 输入报告不可解析 / 缺少 `diagnostics` 数组时 fail-closed，不再退化为空预算；
   无 `code` 的诊断按消息分桶，避免不同解析错误被错误继承。
 - `no-unused-vars` 默认不设上限，但 `check.outputLint.residueLimit` 可显式收紧； `audit.clean.lint` 记录 `residueLimit` / `residueOverLimit`，并把 `tool + version + profileArgs + allowedRules + residueLimit` 绑成 `configHash`，进入 V&V 证据链。
-- `cleanBundle` 在返回 `verified` 前调用 `src/utils/output-lint.js#lintCleanOutput`，
+- `cleanBundle` 在返回 `verified` 前调用 `packages/restore/src/output-lint.ts#lintCleanOutput`，
   与 V&V lane 使用同一份 profile 和差分预算；lint 失败或 oxlint 不可用时结果
   改写为 `reverted`，不写输出文件，`audit.clean.lint` 记录诊断计数。
 - lint 失败不得通过改写输出来“修复”；只能让 clean 结果失败并回退输入（I4）。
