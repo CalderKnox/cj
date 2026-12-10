@@ -1,5 +1,7 @@
 # cj Phase 1「精细化裁决」最终验收报告
 
+> 本报告记录当时的验收结果、工具版本和基线；数字不是当前运行结果。当前验证步骤见 [V&V 规范](verification-validation.md)。
+
 - 日期：2026-12-10
 - 范围：`audit.adjudication` 裁决日志、`--decisions`、四个结构 pass / verified reduction / fuzz 接入、clean revert 重绑定、V&V 证据断言与文档 / 本体同步
 - 判定：**ACCEPTED**

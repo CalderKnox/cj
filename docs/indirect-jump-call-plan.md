@@ -1,6 +1,6 @@
 # inline 间接跳转 / 间接调用：落点、解析器接口与裁决接入
 
-> 状态：调研（A2），未实施
+> 状态：A2 历史调研快照；Phase 2 已实施并验收，现状与证据见 [Phase 2 验收报告](acceptance-phase2.md) 及 `packages/verification/src/restore/indirect-{callee,jump}.test.ts`。下文的“现有”“未实施”、行号与 `.js` 路径均指调研时状态，不作为当前实现契约。
 > 范围：`packages/restore/src/transformer/control-flow`、`inline/`、`reference/`、`packages/verification/src/reconstruction/` 约束：只读调研；fail-closed；不改现有输出/状态/rejection 依赖：Phase 1 A0 裁决契约（`docs/capability-enhancement-parallel-plan.md:136-186`）、Phase 2 P2-A/B/C 文件划分（同文件 `:454-471`）
 
 ---

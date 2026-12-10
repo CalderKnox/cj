@@ -58,6 +58,9 @@ flowchart LR
 ## 3. 运行
 
 ```bash
+# 先构建 dist；pnpm vv 也会先构建
+pnpm build
+
 # 完整六阶段（默认 strict）
 node packages/verification/dist/vv/cli.js all
 npm run vv
@@ -216,7 +219,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `test/module` | 随机语义测试与真实 bundle 集成测试 |
 | `test/interface` | CLI 与 V&V 自测的接口契约 |
 | `test/acceptance` | `packages/verification/src/acceptance/` 的 BDD/ATDD 验收场景 |
-| `test/analysis` | `packages/verification/src/analysis/` 的 46 个文件、至少 410 个测试（当前 527）；缺失或少于预算即失败 |
+| `test/analysis` | `packages/verification/src/analysis/` 至少 42 个文件、410 个测试；必需清单缺失或少于任一下限即失败 |
 | `test/differential` | 36 个可执行 case 的原程序 vs 输出差分执行 |
 | `test/metamorphic` | 注释 / CRLF / BOM / 尾注等语义中性变换下行为不变 |
 | `test/combinatorial` | `compact` / `comments` / `maxRounds` / `maxPasses` 的 pairwise 组合 |
@@ -251,7 +254,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 | `validate/statistical` | 概率统计 | 100 个 seeded 样本的差分通过率，Wilson 95% 下界 ≥ 0.95；重复 5 次输出 hash 稳定 |
 | `validate/engine` | 引擎对抗 | QuickJS / vm 两个运行时执行 64 条探针；确定性、跨运行时差分、环境源码一致 |
 | `validate/rebuild` | 无副作用重建 | 40 个对抗 / 差分样本 + 全语料执行 `rebuildBundle`；契约、幂等、确定性、差分四项复核 |
-| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open / gated 口径必须与 benchmark 一致：当前 lane 对 `status: "open"` 的指标也按 `capabilityMetricPassed` 门禁，P3-J 待统一为非门禁或显式转 gated |
+| `validate/reconstruction` | 逆向问题 | 成对 `(original, obfuscated, config)` 语料：证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open 指标只报告证据，不作为该能力指标的门禁；gated 指标必须通过。所有 case 仍须满足适用的 oracle 与证书检查 |
 | `validate/restore` | 封闭等价 | `restoreProgram`：quickjs 闭环境、固定 seed/时钟；完成值/异常/日志/微任务/delay-0 定时器/执行后状态重放指纹必须一致，截断判 inconclusive；`audit.adjudication` 的 summary/full 形状、hash 绑定、局部 reject 语义与三次运行确定性必须成立；`evidenceHash` 出现时必须为 `sha256:<hex>` |
 | `validate/clean` | 一站式清洁 | `cleanBundle`（含 sandbox）：`verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空 |
 | `validate/optimization` | 混合分析与优化 | A01–A10：快照事实与原因码、`--analyze` 只读零执行器、真实 QuickJS 有界反馈 / 未插桩差分、跨块常量与拒绝例、死分支、确定性；冻结语料比较默认 / 试验输出，`packages/verification/src/optimization/known-counterexamples.test.ts` 把同节点写 / getter / IIFE 反例固化到静态与 restore/clean 入口，`packages/verification/src/optimization/held-out.test.ts` 的留出语料另做手写预期与独立参考执行；记录 20 对冷 / 热成本（超门限时保持试验状态） |
@@ -424,8 +427,8 @@ capabilities: {
 - 检测阶段的 warning 会导致失败；
 - 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
-- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **2080**（当前实际值以最近一次 `pnpm vv` 报告为准；本地为 **2093**），删减测试必须同时下调该值，成为可评审的显式决定。
-- 逐文件下限：`packages/verification/src/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；减少测试必须同一次改动显式修改基线。
+- `test.minTests` 防止“删掉测试让门禁变绿”：当前固定在 **2080**（实际测试数以本次 `pnpm vv` 报告为准）。删减测试不一定要求调整此总下限；若确需下调，必须说明理由并审查。
+- 逐文件下限：`packages/verification/src/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；若测试数低于对应基线，必须在同一次改动中明确调整基线并说明理由。
 
 “strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings`（默认 100）预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
 的语义 warning（漂移、体积、特征增长）和 `check/lint` 的 0 warning 门禁
@@ -535,17 +538,17 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 新增 lane 时：
 
 1. 在 `packages/verification/src/vv/checks/`、`packages/verification/src/vv/test-lanes/` 或 `packages/verification/src/vv/validate/` 新建文件，导出 `{ id, label, category, run(ctx) }`；
-2. 在对应目录的 `index.js` 注册，保持分类数量与顺序；
-3. 在 `packages/verification/src/vv/config.json` 的 `check.lanes` / `test.lanes` / `validate.lanes` 加入 id；需要参数时在 `config.ts` 增加默认值、校验与类型检查；
+2. 在对应目录的 `index.ts` 注册，保持分类数量与顺序；
+3. 在 `packages/verification/src/vv/config.ts` 的默认 lane 列表中加入 id；需要仓库特定覆盖时使用 `config.json`，并在 `config.ts` 增加必要的默认值、校验与类型检查；
 4. lane 返回 `{ status, summary, findings?, checks? }`；失败用 error finding，不要直接 throw（throw 会被统一记为 `lane-crashed`）；
-5. 若它属于新的验收维度，更新 `stages/confirm.js` 的需求矩阵与 `stages/accept.js` 的 criterion；
+5. 若它属于新的验收维度，更新 `stages/confirm.ts` 的需求矩阵与 `stages/accept.ts` 的 criterion；
 6. 在 `packages/verification/src/vv.test.ts` 中同时构造“通过”和“应失败”的场景，证明 lane 真的会失败（而不是永远 pass）。
 
 新增阶段内检查项时：
 
 1. 在对应阶段产物中增加结构化字段（必须 JSON-safe）；
 2. 失败使用 `fail(name, detail)`，跳过使用 `skip(name, reason)`；
-3. 若该检查对应一条产品需求，加入 `stages/confirm.js` 的 `REQUIREMENTS` 或安全 / 证据矩阵；
-4. 若它应阻止验收，在 `stages/accept.js` 增加 criterion。
+3. 若该检查对应一条产品需求，加入 `stages/confirm.ts` 的 `REQUIREMENTS` 或安全 / 证据矩阵；
+4. 若它应阻止验收，在 `stages/accept.ts` 增加 criterion。
 
 证据格式变更时同步更新 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，通常应视为失效而不是兼容。

@@ -1,6 +1,6 @@
 # 重构能力的封闭可验证范围（Reconstruction Closed Scope）
 
-> 状态：调研结论（A3，只读产出）
+> 状态：A3 调研快照；Phase 3 已实施并验收，当前实现和验收证据见 [Phase 3 验收报告](acceptance-phase3.md)。下文计划步骤、行号及 `.js` 文件名保留调研时上下文，不代表当前实现状态。
 > 适用范围：`cj` 的 `restore` / `clean` / `rebuild` 重构能力与 `packages/verification/src/reconstruction/` 验收语料
 > 最后更新：2026-12-10
 >
@@ -35,7 +35,7 @@
 | `console` 日志顺序与内容（截断 → `inconclusive`） | 观测 | `packages/engine/src/closed.ts:181-209` |
 | 同步执行后的 Promise 微任务 | 观测（有界） | `packages/engine/src/closed.ts:136-152`；restore-spec:76,112 |
 | 有界虚拟时钟内到期的定时器 | 观测（有界，超界 → truncated） | `packages/engine/src/closed.ts:104-170` |
-| 新增全局自有**可枚举**属性 / 全局符号键 | 观测 | `packages/engine/src/snapshot.ts:113-132` |
+| 新增全局自有字符串属性（含非枚举）/ 全局符号键 | 观测 | `packages/engine/src/snapshot.ts:113-132` |
 | 受监控环境描述符（`console` / `Promise` / `Object.keys` 等） | 观测 | `packages/engine/src/snapshot.ts:51-67,134-150` |
 | storage / location / cookie / window.name / replaced 全局 | 观测 | `packages/engine/src/snapshot.ts:92-184` |
 | 函数体、闭包内容、同一函数身份 | **不观测**（跨边界只序列化 `name` / `length`） | `packages/engine/src/describe.ts:56-58`；`packages/engine/src/runtime/serialize.ts:56-61`；restore-spec:86-90 |
@@ -44,7 +44,7 @@
 | prototype / 构造器身份 | **不观测** | restore-spec:88-89；`packages/restore/src/restore.ts:214-218` |
 | 函数 `name` / `length` | 仅当函数值跨边界进入结果图时观测；否则不观测 | `packages/engine/src/runtime/serialize.ts:56-61`；`packages/engine/src/describe.ts:56-58` |
 | symbol 身份（只保留 description） | **不观测** | `packages/engine/src/describe.ts:52-54`；restore-spec:89 |
-| 数组空洞（真实 hole 与显式 `undefined` 可区分） | 观测（P2-D） | `packages/engine/src/shim/prelude.ts:936-946`；`packages/engine/src/runtime/serialize.ts:221-232`；`packages/engine/src/describe.ts:11-13,128` |
+| 数组空洞（真实 hole 与显式 `undefined` 可区分） | 观测（P2-D） | `packages/engine/src/shim/prelude-serializer.ts` 的 `arrayNode`；`packages/engine/src/runtime/serialize.ts:221-232`；`packages/engine/src/describe.ts:11-13,128` |
 | 环境对象内部状态、栈帧、非 Error 抛出对象深层内容 | **不观测** | restore-spec:86-90 |
 
 补充：`restoreProgram()` 在需要验证时把上述盲区写进 `audit.limitations`（`packages/restore/src/restore.ts:207-226`）；`verifyEquivalence()` 一旦任一侧截断、配置不一致或运行时不是 quickjs，就判 `inconclusive`（`packages/engine/src/equivalence.ts:100-119`），strict 下回退输入。

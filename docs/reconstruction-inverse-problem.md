@@ -190,6 +190,8 @@
 
 ## 7. 运行
 
+以下直接调用编译产物，先执行 `pnpm build`；CLI 默认 seed 为 1，示例显式使用 7。Phase 2 / 3 能力开关见 `--help`，V&V lane 的配置与 CLI 默认值可以不同。
+
 ```bash
 node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7
 node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff
@@ -209,8 +211,7 @@ node packages/verification/dist/reconstruction/cli.js --count 10 --seed 7 --cff 
 pnpm vitest run packages/verification/src/reconstruction/reconstruction.test.ts
 ```
 
-阈值（`benchmark.js#DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）、`sequenceSplitCanonicalExactRate = 1`（有 sequence-split 时）。`status: "open"` 表示未达标，
-不是“部分正确”。
+阈值（`packages/verification/src/reconstruction/benchmark.ts` 的 `DEFAULT_THRESHOLDS`）：`canonicalExactRate >= 0.95`、 `oraclePassRate = 1`、`certificatePassRate = 1`、`programCanonicalExactRate = 1`（有 CFF 时）、`nativeSourceCanonicalExactRate = 1`（有 native-source 时）、`aliasTableCanonicalExactRate = 1`（有 alias-table 时）、`factoryTableCanonicalExactRate = 1`（有 factory-table 时）、`nestedTableCanonicalExactRate = 1`（有 nested-table 时）、`sliceTableCanonicalExactRate = 1`（有 slice-table 时）、`arrayMethodTableCanonicalExactRate = 1`（有 array-method-table 时）、`jsonLiteralCanonicalExactRate = 1`（有 json-literal 时）、`numericBuiltinCanonicalExactRate = 1`（有 numeric-builtin 时）、`objectGlobalCanonicalExactRate = 1`（有 object-global 时）、`splitStringCanonicalExactRate = 1`（有 split-string 时）、`arrayProjectionCanonicalExactRate = 1`（有 array-projection 时）、`sequenceSplitCanonicalExactRate = 1`（有 sequence-split 时）。指标的 `status: "open"` 表示该能力仍开放评估，报告证据但不参与该指标的总状态门禁；不能据此声称该能力已达标。gated 指标按阈值判定，oracle 和证书检查仍适用。
 
 ## 8. 明确不保证
 

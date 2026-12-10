@@ -82,7 +82,7 @@ CLI / 库调用
 
 ### 3.1 验证职责
 
-`cleanBundle` 通过 `restoreProgram` 获得还原等价证据。沙箱前导还需分别比较原始输入与预处理及最终输出。重建只复用 `engine/hash.js` 的纯哈希原语。
+`cleanBundle` 通过 `restoreProgram` 获得还原等价证据。沙箱前导还需分别比较原始输入与预处理及最终输出。重建只复用 `packages/engine/src/hash.ts` 的纯哈希原语。
 
 ## 4. 需求
 

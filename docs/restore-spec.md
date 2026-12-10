@@ -29,7 +29,7 @@ restoreProgram(code, options) -> {
 | --- | --- | --- |
 | 分析 | `packages/analysis/src` | 效果分类、纯度、动态作用域（`packages/core/src/utils/globals.ts`） |
 | 建模 | `packages/restore/src/model` | 结构契约（directives/module/binding）、变换统计与拒绝 |
-| 等价变换 | `packages/restore/src/transformer{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.ts` 固定点结构变换 |
+| 等价变换 | `packages/restore/src/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `rebuild.ts` 固定点结构变换 |
 | 封闭运行时 | `packages/engine/src/closed.ts` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |
 | 等价验证 | `packages/engine/src/equivalence.ts` | 闭环境差分、重复重放、指纹比较 |
 | 编排 | `packages/restore/src/restore.ts` | 重建 → 验证 → fail-closed 审计 |
