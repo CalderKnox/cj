@@ -87,7 +87,7 @@ cj:cliModule a cj:CliModule ;
 
 cj:cliOptionsModule a cj:CliModule ;
     rdfs:label "packages/cj/src/cli/options.ts"@en ;
-    rdfs:comment "CLI 选项注册表：OPTION_SPECS 登记 flag / 类型 / 归一化落点 / 适用模式，parseArgs()、validateOptions() 与 HELP 由同一张表派生。"@zh ;
+    rdfs:comment "CLI 选项注册表：OPTION_SPECS 登记 flag / 类型 / 归一化落点 / 适用模式，parseArgs()、validateOptions() 与 HELP 由同一张表派生；无值选项拒绝内联值，正整数预算限定为安全整数。"@zh ;
     cj:sourceFile "packages/cj/src/cli/options.ts" ;
     cj:modulePath "packages/cj/src/cli/options.ts" ;
     cj:dependsOn cj:analysisModule , cj:cliModelComponent .

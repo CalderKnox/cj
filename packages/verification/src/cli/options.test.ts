@@ -180,6 +180,12 @@ describe("normalized value parsing", () => {
     expect(() => parseArgs(["in.js", "--output", "--compact"])).toThrow(
       /--output requires a file path/
     );
+    expect(() =>
+      parseArgs(["in.js", "--max-passes", "9007199254740992"])
+    ).toThrow("positive integer");
+    expect(
+      parseArgs(["in.js", "--max-passes", "9007199254740991"]).engine.maxPasses
+    ).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it("normalizes boolean modifiers", () => {
@@ -187,6 +193,11 @@ describe("normalized value parsing", () => {
 
     expect(parsed.verification.strict).toBe(false);
     expect(parsed.format.compact).toBe(true);
+    for (const flag of ["--compact", "--clean", "--jsx", "--help"]) {
+      expect(() => parseArgs([`${flag}=false`, "in.js"])).toThrow(
+        `${flag} does not accept a value`
+      );
+    }
   });
 
   it("records --decisions in evidence", () => {

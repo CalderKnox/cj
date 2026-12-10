@@ -577,6 +577,12 @@ function splitTokens(argv: readonly string[]) {
     const value = inline?.[2];
 
     if (flag !== undefined && value !== undefined) {
+      const spec = FLAG_INDEX.get(flag);
+
+      if (spec && ["mode", "boolean", "plugin", "help"].includes(spec.type)) {
+        throw new Error(`${flag} does not accept a value`);
+      }
+
       tokens.push(flag, value);
     } else {
       tokens.push(token);
@@ -662,7 +668,7 @@ function parsePositiveInteger(
 ) {
   const value = Number(tokens[index]);
 
-  if (!Number.isInteger(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${flag} requires a positive integer`);
   }
 
