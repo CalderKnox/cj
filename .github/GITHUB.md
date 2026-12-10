@@ -56,7 +56,7 @@
 | 事实 | 唯一 owner | 本目录如何引用 |
 | --- | --- | --- |
 | CLI、命令、目录结构、pass 安全边界 | [README.md](../README.md) | 文档只链接，不复制命令清单 |
-| CLI 选项、模式与兼容矩阵 | [docs/cli.md](../docs/cli.md) | 文档只链接，不复制选项清单 |
+| CLI 模式与选项组合；选项定义与适用模式 | [docs/cli.md](../docs/cli.md)；`packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` | 文档只链接，不复制选项清单 |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`packages/verification/src/vv/config.json` 只覆盖默认值） | 工作流不写死 lane 数量，只消费证据 |

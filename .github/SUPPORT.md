@@ -7,7 +7,7 @@
 | 你想知道… | 读这里 |
 | --- | --- |
 | 怎么安装、怎么运行 CLI | [README → 使用](../README.md#使用) |
-| 完整 CLI 选项、模式与兼容矩阵 | [docs/cli.md](../docs/cli.md) |
+| CLI 模式与选项组合；完整选项清单 | [docs/cli.md](../docs/cli.md)；`pnpm cj -- --help` |
 | 某个 pass 的安全边界与已知限制 | [README](../README.md) 对应章节 |
 | 开发命令、测试、V&V、格式化 | [README → 开发命令](../README.md#开发命令) |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) |

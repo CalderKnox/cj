@@ -4,7 +4,7 @@
 
 ## 1. 开始之前
 
-- 先读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 选项与模式细节见 [`docs/cli.md`](../docs/cli.md)。
+- 先读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 模式与选项组合规则见 [`docs/cli.md`](../docs/cli.md)，选项定义以 `packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` 为准。
 - 改架构、变换、分析层、引擎、rebuild/restore/clean 或 V&V 之前，读 [AGENTS.md](../AGENTS.md) 并查询 [ontology](../ontology/README.md)。
 - 安全问题不要开公开 issue，见 [SECURITY.md](SECURITY.md)。
 - 使用问题先看 [SUPPORT.md](SUPPORT.md) 的文档地图。
@@ -28,7 +28,7 @@
 5. **有意改变输出时**，单独说明并刷新 V&V 基线；不要为了让失败消失而改基线。
 6. **打开 PR 时填写模板**，特别是验证证据、不变量影响与回滚方式。
 
-命令与目录结构不在本文重复，见 [README → 开发命令](../README.md#开发命令)；CLI 选项详见 [`docs/cli.md`](../docs/cli.md)。
+命令与目录结构不在本文重复，见 [README → 开发命令](../README.md#开发命令)；CLI 模式与选项组合规则详见 [`docs/cli.md`](../docs/cli.md)。
 
 ## 4. 完成定义
 
@@ -49,7 +49,7 @@
 | 内容 | Owner | 不要写在哪里 |
 | --- | --- | --- |
 | 产品能力、命令入口、目录结构、pass 安全边界 | `README.md` | AGENTS / 本文件 |
-| CLI 选项、模式与兼容矩阵 | `docs/cli.md` | AGENTS / 本文件 |
+| CLI 模式与选项组合；选项定义与适用模式 | `docs/cli.md`；`packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` | AGENTS / 本文件 |
 | 代理与开发者工作流、任务入口 | `AGENTS.md` | README |
 | 代码验证过的语义事实 | `ontology/` | 任何散文文档 |
 | 规范、证明义务、威胁模型 | `docs/` | README |
