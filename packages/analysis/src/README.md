@@ -10,21 +10,7 @@
 `insight.ts` 是洞察入口；八个动词构成 MECE 能力链： **investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。能力分类、依赖与状态在 `insight-taxonomy.ts`，
 完整契约见 [`docs/insight-engine.md`](../../../docs/insight-engine.md)。
 
-新增内核：
-
-- `cfa.ts`：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性；
-- `constraints.ts`：符号 / 抽象 / 类型约束的收集与有界求解（路径内矛盾、
-  全局 may 推论、opaque 披露）；
-- `type-system.ts`：绑定级抽象类型、函数效果摘要与不可调用调用的诊断；
-- `probe-plan.ts`：探针、确定性模糊测试语料、concolic 种子与路径预言；
-- `cpg-mlir.ts`：CPG 的 MLIR 形状文本投影（`module @"cj.cpg"`，无原生 MLIR 依赖）；
-- `restore-evidence.ts`：restore 面向的洞察证据门面（`audit.insight`）；
-- `program-analysis.ts`：restore 混合分析的共享 CFG / binding table / 惰性分层缓存；
-- `patterns.ts`：轻量 AST 模式匹配（动态代码、原型 / 反射写入、危险调用、ReDoS 等）；
-- `trace.ts`：运行时调用 / 值 / 污点 trace 归一化与静态交叉验证；
-- `fuzz.ts`：有界 concolic 模糊测试战役（确定性语料、边界变异、预测覆盖）；
-- `insight-taxonomy.ts`：八动词能力分类与结构校验；
-- `insight.ts`：一次分析运行之上的洞察、证据、解释与总体裁决。
+洞察内核的清单与各自职责以本体和 `packages/verification/src/analysis/taxonomy.test.ts` 的 infrastructure 集合为准。
 
 洞察能力不新增 `ANALYSIS_IDS`、不改变默认 `analyzeProgram()` 报告；缺少某一
 层时对应能力标记 `available:false` / `complete:false`。动态侧仍然只消费注入的
@@ -32,52 +18,20 @@
 
 ## MECE 划分
 
-按“回答的问题”划分职责，而不是按算法名字划分。每个模块只回答一个问题，
-互不重复，合起来覆盖清理器需要的全部静态证据：
-
-| 层 | 模块 | 唯一回答的问题 | 不负责 |
-| --- | --- | --- | --- |
-| 结构层 | `cfg.ts` | 哪些点可达？控制流如何连接？ | 值、污点、可行性 |
-| 效果层 | `effect-model.ts` | 求值会产生哪些可观测效果？是否可安全删除？ | 数据流、路径、信息流 |
-| 引用层 | `references.ts` | 名字在何处被定义 / 读取 / 写入 / 调用？ | 定义是否到达、值是什么 |
-| 数据流层 | `dataflow.ts` | 哪些定义到达某点？哪些变量在该点活跃？ | 值的具体范围、路径可行性 |
-| 抽象解释层 | `abstract-interpretation.ts` | 每个点上变量的可能抽象值（常量 / 区间 / truthiness） | 路径约束、source→sink 信息流 |
-| 符号执行层 | `symbolic.ts` | 哪些路径可行？路径约束与符号返回值是什么？ | 全程序污点、过程间摘要 |
-| 过程间层 | `callgraph.ts` | 调用点解析到哪些函数？函数摘要是什么？ | 数据流 / 污点传播本身 |
-| 信息流层 | `taint.ts` | 敏感 source 能否到达 sink？经过哪些点？ | 数值范围、路径条件求解 |
-| 动态证据层 | `dynamic.ts` | 运行时实际执行了哪些分支 / 触达了哪些 sink？与静态证明是否一致？ | 执行输入、创建 VM、完整覆盖证明 |
-| 编排层 | `index.ts` | 如何按需组合以上分析并输出稳定报告？ | 任何具体分析算法 |
+按“回答的问题”划分职责，而不是按算法名称划分。每个模块只回答一个问题，
+互不重复，合起来覆盖清理器需要的全部静态证据。层、模块与每层唯一回答的问题以 `taxonomy.ts` 的 `ANALYSIS_LAYERS` 为准，模块归属由 `packages/verification/src/analysis/taxonomy.test.ts` 校验。
 
 `lattice.ts` 是共享的格运算与不动点原语，`report.ts` 负责报告稳定化， `cross-validate.ts` 负责集合内静态证据合并；`symbolic-concolic.ts` 是符号
 执行的具体输入桥（helper，不单独构成分析层）。它们都属于实现基础设施。
 
-Cut 0 之后，调用相关的共享基础设施进一步收敛到：
+Cut 0 之后，调用相关的共享基础设施（效果格、调用形状、调用解析、内在效果、调用边界与调用 op）同样由 `taxonomy.test.ts` 登记为基础设施。`js.call` 与 `js.tagged_template` op 记录由 `buildCallOps` 从 v2 call-like op 投影，callgraph 消费并在构建时运行 `verifyOps`；失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。按 op 名查询的 registry 仍延后到出现需要它的消费者时。
 
-- `eff.ts`：效果格与严重度排序；
-- `op-ast.ts` / `op-symbol.ts`：函数 / 类判定、`mayBeObject`、三模式 `staticKeyOf`、`accessPathOf` / `rootSymbolOf`；
-- `call-shape.ts`：`isCallNode`、`targetNameOf`、`calleeIdentityOf`、`callSiteOf`；
-- `call-resolve.ts`：`resolveCall`；
-- `call-op.ts`：调用内在效果（`intrinsicCallEffects`）；
-- `call-boundary.ts`：调用后绑定失效；
-- `ir.ts`：`ProgramIR` 一次构建 table / references / ops，callgraph 与 `analyzeProgram` 共用。
-
-这些模块都由 `taxonomy.test.ts` 登记为基础设施。`js.call` op 已由 `buildCallOps` 构造并由 callgraph 消费；`ir-verify.ts` 在 build 时校验 12 个结构码，诊断并入 `limitations` 并置 `complete=false`。registry 仍延后到第二个 op/interface。
-
-CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
-
-- `cpg.ts`：装配节点 / 边与报告（`Function`、`CfgNode`、`Binding`、 `Definition`、`Use`、`Call`；`CONTAINS`、`CFG`、`CDG`、`FLOWS_TO`、 `REF`、`REACHING_DEF`、`CALL`）；
-- `cpg-graph.ts`：节点 / 边分配、预算、稳定 id 与排序键；
-- `dug.ts`：定义 / 使用节点、Reference Graph、may Def-Use（`REACHING_DEF`）
-  与闭包边界披露；
-- `cdg.ts`：CHK 直接后支配者与 FOW 控制依赖；
-- `cpg-query.ts`：只读邻接查询、may 切片、def-use 链与 callers / callees；
-- `cpg-verify.ts`：CPG 结构校验，失败关闭但保留图。
-
-洞察内核同样属于基础设施，不是新的 MECE 分析层：`cfa.ts`、`constraints.ts`、 `type-system.ts`、`probe-plan.ts`、`cpg-mlir.ts`、`restore-evidence.ts`、 `program-analysis.ts`、`patterns.ts`、`trace.ts`、`fuzz.ts`、`insight-taxonomy.ts`、 `insight.ts`。
-它们由 `taxonomy.test.ts` 登记，并由 `docs/insight-engine.md` 给出契约。
+CPG 投影是另一组基础设施，不是第 11 个 MECE 层，模块清单同样由 `taxonomy.test.ts` 登记。
 
 只有显式 `cpg` 请求才构建；默认报告与 `ANALYSIS_IDS` 不变。Schema、
 算法与切片语义见 [`docs/cpg.md`](../../../docs/cpg.md)。
+
+洞察内核同样属于基础设施，不是新的 MECE 分析层，由 `taxonomy.test.ts` 登记，契约见 [`docs/insight-engine.md`](../../../docs/insight-engine.md)。
 
 “互斥”体现在：效果层只判断可观测效果；数据流只产出到达 / 活跃集合，
 不判断值；抽象解释只产出值域，不做 source→sink；符号执行只探索路径，
@@ -156,7 +110,7 @@ CPG 投影是另一组基础设施，不是第 11 个 MECE 层：
   调用方不得把截断结果当作完整证明。
 - **确定性**：节点 id、绑定 key、finding 顺序都由遍历顺序决定；输出可直接
   写入审计并被哈希。
-- **绑定身份**：局部绑定用 `name#bN`，全局用 `global:name`，字段用 `root.prop` / `root[*]`。不同作用域的同名变量不会混淆。
+- **绑定身份**：绑定 key 局部用 `bN`，全局用 `global:name`；访问路径用 `name#bN`，字段用 `root.prop` / `root[*]`。不同作用域的同名变量不会混淆。
 
 ## 消费方式
 
@@ -179,8 +133,7 @@ const hybrid = analyzeProgram(code, {
 });
 ```
 
-单个模块也可以直接使用；它们只依赖 `cfg.ts` / `references.ts` / `lattice.ts`，
-不依赖编排层。`rebuildBundle(..., { analysis: true })` 会把摘要写入 `audit.analysis`（默认关闭，保证既有输出与基线不变）。
+单个模块也可以直接使用；它们不依赖编排层，层间依赖方向由 `ANALYSIS_LAYERS` 的 `dependsOn` 约束。`rebuildBundle(..., { analysis: true })` 会把摘要写入 `audit.analysis`（默认关闭，保证既有输出与基线不变）。
 
 ## 不变量与已知边界
 

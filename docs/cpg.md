@@ -27,29 +27,14 @@ node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 
 ## 节点
 
-| 类型 | 含义 | 关键字段 |
-| --- | --- | --- |
-| `Function` | Program / 函数 CFG | `cfgId`、`name`、`kind`、`entry`、`exit`、`bindingKey` |
-| `CfgNode` | CFG 节点 | `cfgId`、`nodeId`、`cfgKind`、`astType`、`loc` |
-| `Binding` | 绑定身份 | `key`（`bN` / `global:name` / `this`）、`name`、`global` |
-| `Definition` | 定义点 | `cfgId`、`nodeId`、`defId`、`bindingKey`、`accessPath`、`defKind`、`field` |
-| `Use` | 读取点 | `cfgId`、`nodeId`、`bindingKey`、`accessPath`、`field` |
-| `Call` | `js.call` / `js.tagged_template` op | `cfgId`、`nodeId`、`opId`、`resolution`、`reason`、`effects` |
+节点类型（`Function` / `CfgNode` / `Binding` / `Definition` / `Use` / `Call`）以 `packages/analysis/src/cpg-graph.ts` 的 `CPG_NODE_TYPES` 为准；各类型的字段在 `cpg.ts`（`Function` / `CfgNode` / `Call`）与 `dug.ts`（`Binding` / `Definition` / `Use`）的 `addNode()` 调用处构造。`Call` 对应 `js.call` / `js.tagged_template` op；`Binding` 的 `key` 是 `bN` / `global:name` / `this`。
 
 节点 id 由构建顺序决定（`n0`、`n1`…），一次构建内稳定；不承诺跨 `analyzeProgram` 调用的持久身份（Babel 重新 parse 后节点会重建）。定义 id `dN` / `wN` 在每个函数内重新开始，因此 CPG 用节点 id 命名空间隔离，绝不把
 不同函数的 `d0` 混成一个节点。
 
 ## 边
 
-| 类型 | 方向 | 含义 |
-| --- | --- | --- |
-| `CONTAINS` | Function → CfgNode / Function；CfgNode → Definition / Use / Call | 结构包含（粗粒度 AST 替代） |
-| `CFG` | CfgNode → CfgNode | 控制流；`label` 保留 `next` / `true` / `false` / `back` / `break` / `continue` / `throw` / `throw-out` / `return` / `case` |
-| `CDG` | CfgNode → CfgNode | 控制依赖；`labels` 为诱导边类型的稳定并集 |
-| `FLOWS_TO` | Use → Definition | 同一 CFG 节点内“读取 → 定义”的保守语句级流 |
-| `REF` | Definition / Use / Call → Binding | Reference Graph；`role` 为 `def` / `use` / `call` |
-| `REACHING_DEF` | Definition → Use | may Def-Use Graph（DUG / DFG 边）；`may: true` |
-| `CALL` | Call → Function | Call Graph；`resolution` 为 `direct` / `method` / `iife` |
+边类型（`CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL`）及其端点与属性以 `packages/analysis/src/cpg-graph.ts` 的 `CPG_EDGE_KINDS` 与 `packages/analysis/src/cpg.ts`、`packages/analysis/src/dug.ts` 为准；控制依赖边由 `packages/analysis/src/cdg.ts` 计算。`REACHING_DEF` 是 **may** 关系，`FLOWS_TO` 是语句内部的保守补充，见下文定义-使用一节。
 
 派生视图（不重复存储边）：
 
@@ -107,17 +92,10 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 
 ## 预算与 fail-closed
 
-默认预算（`CPG_BUDGETS`，不在 `DEFAULT_BUDGETS` 中，避免改变默认报告）：
-
-| 选项          |   默认 | 说明                |
-| ------------- | -----: | ------------------- |
-| `maxNodes`    | 100000 | 节点上限            |
-| `maxEdges`    | 500000 | 边上限              |
-| `maxCdgEdges` | 100000 | 单函数 CDG 边上限   |
-| `maxCdgNodes` |   2000 | 单函数 CDG 节点上限 |
+默认预算不在 `DEFAULT_BUDGETS` 中，避免改变默认报告；节点 / 边上限与单函数 CDG 边 / 节点上限的数值以 `packages/analysis/src/cpg-graph.ts` 的 `CPG_BUDGETS` 与 `normalizeBudgets()` 为准。
 
 可通过 `analyzeProgram(source, { cpg: { maxNodes, maxEdges, ... } })` 覆盖。
-超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-edge-budget`、`cdg-node-budget` 等）；绝不静默丢证据。
+超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-node-budget`、`cdg-edge-budget`、`cpg-cdg-edge-budget` 等）；绝不静默丢证据。
 
 `cpg-verify.ts` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
 （CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全；任何结构
@@ -128,7 +106,7 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 
 ## MLIR 文本投影
 
-`renderCPG(cpg)`（`packages/analysis/src/cpg-mlir.ts`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.function` / `cpg.cfg_node` / `cpg.binding` / `cpg.definition` / `cpg.use` / `cpg.call` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
+`renderCPG(cpg)`（`packages/analysis/src/cpg-mlir.ts`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.*` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`（op 名对照表以该文件为准）。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
 节点 / 边顺序与 CPG 数组一致，属性键顺序固定，因此文本可直接 diff。
 渲染器有自己的节点 / 边预算，截断时输出 `renderer budget` 注释，端点缺失
 时以 `!cpg.unknown` 标注，不静默丢边。

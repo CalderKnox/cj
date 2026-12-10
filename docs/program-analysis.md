@@ -13,13 +13,9 @@
 
 ## Cut 0 实施状态
 
-`js.call` + `eff` 的单一权威提取已完成。效果格与调用形状 / 解析分别收敛到：
+`js.call` + `eff` 的单一权威提取已完成。效果格、调用形状 / 解析 / 调用边界各由哪个模块拥有，以及它们在 taxonomy 中的基础设施登记，以 `packages/analysis/src/taxonomy.ts`、`packages/verification/src/analysis/taxonomy.test.ts` 与本体为准。
 
-- `eff.ts`：效果格与严重度排序；
-- `op-ast.ts` / `op-symbol.ts` / `call-shape.ts`：函数判定、访问路径、被调身份与 call site；
-- `call-resolve.ts` / `call-op.ts` / `call-boundary.ts`：调用解析、内在效果、调用边界。
-
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它；12 个 `ir/*` 结构诊断在失败时并入 `limitations` 并置 `complete=false`。IR-1 的 `ProgramIR`（`ir.ts`）把 table / references / ops 收敛为一次构建，`analyzeProgram` 与 callgraph 共用同一上下文。IR-3 的 `js.tagged_template` 也已进入 callgraph。registry 仍延后（第二个 op 已存在，但没有按 op 名查询的消费者）。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的 35,144 行硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
+`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
 
 ## 为什么需要它
 
@@ -38,20 +34,7 @@
 
 ## MECE 分层
 
-按“回答的问题”而不是算法名称分层：
-
-| 层 | 模块 | 唯一回答的问题 | 消费者 |
-| --- | --- | --- | --- |
-| 结构层 | `cfg.ts` | 哪些点可达？控制流如何连接？ | 所有上层 |
-| 效果层 | `effect-model.ts` | 求值会产生哪些可观测效果？ | 清理守卫、报告 |
-| 引用层 | `references.ts` | 名字在哪里被定义 / 读取 / 写入 / 调用？ | 数据流、污点、调用图 |
-| 数据流层 | `dataflow.ts` | 哪些定义到达某点？哪些变量活跃？ | 清理守卫、污点 |
-| 抽象解释层 | `abstract-interpretation.ts` | 每点变量的可能抽象值是什么？ | 分支可行性、清理守卫 |
-| 符号执行层 | `symbolic.ts` | 哪些路径可行？路径约束是什么？ | 清理守卫、测试生成 |
-| 过程间层 | `callgraph.ts` | 调用点解析到哪些函数？ | 污点摘要、内联守卫 |
-| 信息流层 | `taint.ts` | source 能否到达 sink？ | 安全审计 |
-| 动态证据层 | `dynamic.ts` | 运行时实际走了哪些分支 / 触达哪些 sink？与静态证明是否一致？ | 混合验证、覆盖审计 |
-| 编排层 | `index.ts` | 如何组合并输出稳定报告？ | CLI / rebuild / restore |
+按“回答的问题”而不是算法名称分层。层、所属模块与每层唯一回答的问题以 `packages/analysis/src/taxonomy.ts` 的 `ANALYSIS_LAYERS` 为准，模块归属由 `packages/verification/src/analysis/taxonomy.test.ts` 校验。
 
 互斥性：效果层只判断可观测效果；数据流不判断值，抽象解释不做污点，符号
 执行不做全程序传播，污点不求解区间，调用图不做数据流。穷尽性：清理器需要
@@ -97,7 +80,7 @@ node packages/cj/dist/cli.js target.js --analyze --dynamic observations.json
 node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 ```
 
-`--analyses` 接受 `dataflow`、`abstract`、`symbolic`、`callgraph`、`taint`、 `dynamic` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
+`--analyses` 接受 `packages/analysis/src/index.ts` 的 `ANALYSIS_IDS` 的逗号分隔子集。静态层默认全部运行；`dynamic` 默认不运行，只有
 显式请求或通过 `--dynamic <observations.json>` 注入运行时观察时才出现。 `--dynamic` 只是读取 JSON 并用它做交叉验证，不会执行输入。未知层名、解析
 失败、观察文件不可读或写出失败返回退出码 1；报告中的 `complete: false` / `truncated: true` 只表示分析置信度，CLI 仍返回 0，并把完整报告交给调用方
 判断。`--analyze` 与任何变换 / 验证选项（`--deobfuscate`、`--rebuild`、 `--restore`、`--clean`、`--audit` 等）互斥。
@@ -153,19 +136,7 @@ const dataflow = buildDataFlow(program, { references });
 
 ## 报告契约
 
-`analyzeProgram()` 返回稳定、可 JSON 序列化的对象：
-
-- `schemaVersion` / `engine`：报告版本与引擎名；
-- `functions`：每张 CFG 的节点数、边数、可达与不可达节点；
-- `effects`：顶层语句的 MECE 效果分类与计数；
-- `callgraph`：函数、调用点、解析边、未解析调用与摘要；
-- `dataflow` / `abstract` / `symbolic` / `taint`：各层结果与 findings；
-- `hybrid`：抽象解释与符号执行的分支证据交叉验证（仅两层同时启用时存在）；
-- `dynamic`：运行时观察 × 静态证明的交叉验证、覆盖统计与 concolic 路径比对
-  （仅在请求 `dynamic` 或注入观察时存在；没有观察时 `complete=false` 并记录 `dynamic-no-observations`）；
-- `cpg`：仅在显式请求 `cpg` 时存在；包含节点、边、统计、CDG / DUG / Call Graph 完整性标志、诊断与限制（见 [`cpg.md`](cpg.md)）；
-- `findings`：合并后的发现，按 `nodeId`、`code` 排序；
-- `summary`：计数、`complete`、`limitations`、预算与截断标志。
+`analyzeProgram()` 返回稳定、可 JSON 序列化的对象，字段以 `packages/analysis/src/index.ts` 的 `analyzeProgram()` 与 `packages/analysis/src/analysis-types.ts` 为准。其中 `hybrid` 只在抽象解释与符号执行两层同时启用时存在；`dynamic` 仅在请求 `dynamic` 或注入观察时存在，没有观察时 `complete=false` 并记录 `dynamic-no-observations`；`cpg` 仅在显式请求 `cpg` 时存在，包含节点、边、统计、CDG / DUG / Call Graph 完整性标志、诊断与限制（见 [`cpg.md`](cpg.md)）。
 
 所有分析都可能返回 `complete: false`。**未知不等于安全**：调用方不得把 `complete: false`、`truncated: true` 或 `unknown` 当作删除 / 等价的证明。
 
@@ -201,29 +172,21 @@ const dataflow = buildDataFlow(program, { references });
 ## 试验性标量传播
 
 `packages/restore/src/transformer/expression/scalar-propagation.ts` 由 `rebuildBundle(code, { transforms: { scalarPropagation: true } })` 开启
-（默认关闭，保持既有输出与检测基线不变）。它在 dispatcher 还原与 `foldLocalConstants` 之后、结构删除之前运行：
-
-- 对每个读取位置查询事实，只有 `proven` 且 `toLiteralNode` 可安全表示
-  时才替换；`NaN` / `Infinity` / `-0` 拒绝；
-- 候选按源码位置稳定排序，重叠候选留给下一轮固定点重新分析；提交后
-  推进快照版本；
-- `switch` / 多层条件汇合等局部直线传播放弃的位置可以由 CFG 汇合证明，
-  随后既有 `dead-branches` 守卫清理被解锁的死分支；
-- `audit.transforms` 在试验开启时增加候选数、替换数、快照与事实原因码
-  统计；未开启时保持原有三字段形状。
+（默认关闭，保持既有输出与检测基线不变）。它在 dispatcher 还原与 `foldLocalConstants` 之后、结构删除之前运行，把读取点交给事实层：只有 `proven` 且 `toLiteralNode` 可安全表示
+的常量才替换，`NaN` / `Infinity` / `-0` 拒绝；候选按源码位置稳定排序提交，重叠候选留给下一轮固定点重新分析，提交后推进快照版本；`switch` / 多层条件汇合等局部直线传播放弃的位置可以由 CFG 汇合证明，
+随后既有 `dead-branches` 守卫清理被解锁的死分支。替换上限与 `audit.transforms` 在试验开启时新增的候选数、替换数、快照与事实原因码统计以该文件为准；未开启时保持原有三字段形状。
 
 读取点替换的对抗覆盖（`packages/verification/src/optimization/scalar-propagation.test.ts` 与 `packages/verification/src/optimization/corpus.json`）：同值三元 / 条件汇合会折叠；异值三元、
 未知左值的 `||` / `&&` 短路赋值、`try` / `catch` 中可能写入的绑定、别名成员写、 TDZ、闭包写与同节点写入后的读取都按保守语义保持原样（或只由既有局部传播处理），
 每条拒绝同时校验运行时行为与拒绝原因码。
 
-事实层对三类读取点显式拒绝：同一 CFG 节点内先于读取的赋值 / 更新（reason `same-node-write`），因为节点入口的 reaching definitions 与 before 状态看不到
-节点内写入；被嵌套函数（含 getter / IIFE）捕获的绑定（reason `closure-write`），
+事实层与标量传播 pass 对三类读取点显式拒绝（事实层原因码以 `packages/restore/src/transformer/analysis/facts.ts` 的 `FACT_REASONS` 为准，pass 拒绝码以 `packages/restore/src/transformer/expression/scalar-propagation.ts` 为准）：同一 CFG 节点内先于读取的赋值 / 更新（事实层 reason `same-node-write`），因为节点入口的 reaching definitions 与 before 状态看不到
+节点内写入；被嵌套函数（含 getter / IIFE）捕获的绑定（pass 拒绝码 `scalar-closure-write`），
 即使抽象解释当前证明为常量也不提交；函数内出现 `arguments` 时，简单参数列表的参数读取点
-（reason `arguments-alias`）同样拒绝。程序作用域的 `var undefined` / `var NaN` / `var Infinity` 初始化器不是读取点的值（reason `non-writable-global`）：这些是只读
+由标量传播 pass 以拒绝码 `scalar-arguments-alias` 同样拒绝。程序作用域的 `var undefined` / `var NaN` / `var Infinity` 初始化器不是读取点的值（reason `non-writable-global`）：这些是只读
 全局属性，sloppy 脚本中的赋值静默失败，strict / module 在运行期抛错；函数作用域的
 同名局部绑定不受影响。存在动态代码入口时，程序作用域的可写 `var` / `let` 读取另按 reason `dynamic-code-global-write` 拒绝：间接 eval / Function 在全局作用域执行，
-可以写入脚本的全局绑定；函数局部 / 模块绑定不可达。混合分析与动态常量求值共用
-同一套 `arguments` 别名判定（reason `arguments-alias`）。`packages/verification/src/optimization/known-counterexamples.test.ts` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
+可以写入脚本的全局绑定；函数局部 / 模块绑定不可达。混合分析与动态常量求值共用 `packages/restore/src/transformer/expression/arguments-alias.ts` 的同一套 `arguments` 别名判定。`packages/verification/src/optimization/known-counterexamples.test.ts` 把三元、短路、getter 与 IIFE 反例固化到 `rebuildBundle`、restore（有 / 无 fuzz）
 与 clean 入口；`packages/verification/src/optimization/held-out.test.ts` 另有一组不参与 A06–A10 的
 留出语料，用手写预期与独立 vm 参考执行复核逐调用行为、抛错类别与幂等性。
 
@@ -238,8 +201,8 @@ const dataflow = buildDataFlow(program, { references });
 证据，不改变 pass 的删除条件；pass 的 fail-closed 守卫仍然是最终裁决者。
 
 沙箱解码 pass 是另一个消费方：`hybrid-analysis.ts` 只读取 CFG、数据流、
-抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据， `decoder-eligibility.ts` 再把这些证据与原有的自包含 / 无副作用门禁组合。
-具体契约：
+抽象解释与符号执行结果，为“实参是常量”与“调用点可达”生成证据， `decoder-eligibility.ts` 再把这些证据与原有的自包含 / 无副作用门禁组合；
+具体判定以 `packages/restore/src/transformer/expression/` 下的这两个文件为准。保持原样的边界：
 
 - 变量实参必须有唯一到达定义，且该定义就是声明的初始化器或唯一一次 `=` 赋值；抽象解释在该点必须给出同一常量，符号执行必须存在经过该点
   的可行路径；
@@ -260,19 +223,12 @@ const dataflow = buildDataFlow(program, { references });
 - 同一 CFG 节点内存在对该绑定的写入时放弃（语句级 `before` state 看不到
   序列表达式或多声明符内部的先写后读）；
 - 未绑定 `arguments`（sloppy 参数别名）、捕获绑定、直接 `eval` / `with` 或任一层分析不完整时跳过；
-- 每个 Program 默认最多替换 512 处。
+- 每个 Program 的替换上限由该 pass 的 `maxReplacements` 默认值约定。
 
 分析引擎不依赖 `packages/engine/src`，因此可以在不创建 VM 的情况下运行；这与 `rebuildBundle()` “从不执行输入”的不变量一致。
 
 ## 预算
 
-| 选项                        | 默认  | 说明                      |
-| --------------------------- | ----- | ------------------------- |
-| `budgets.maxPaths`          | 64    | 符号执行最多路径数        |
-| `budgets.maxSteps`          | 5000  | 符号执行最多节点步数      |
-| `budgets.maxLoopIterations` | 3     | 单路径同节点访问上限      |
-| `budgets.maxCalls`          | 10000 | 程序级 `js.call` op 上限  |
-| `budgets.maxIterations`     | 自动  | 数据流 / 抽象解释迭代上限 |
-| `budgets.maxDynamicEvents`  | 20000 | 动态观察最多保留条数      |
+默认预算是 `packages/analysis/src/index.ts` 的 `DEFAULT_BUDGETS`（符号执行的路径 / 步数 / 循环上限、程序级 `js.call` op 上限与动态观察保留条数）；可选的 `budgets.maxIterations` 约束数据流 / 抽象解释迭代上限。
 
 预算耗尽时 `limitations` 增加 `max-paths` / `max-steps` / `loop-bound` / `call-budget`（抽象解释为 `budget-exhausted`），符号结果同时标记 `truncated: true`，报告置 `complete: false`；调用方必须降级。

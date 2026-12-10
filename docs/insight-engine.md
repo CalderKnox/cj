@@ -19,8 +19,8 @@
 
 | 视角 | 问题 | 所有者 |
 | --- | --- | --- |
-| 程序分析层（10 层） | 证据从哪来、由哪个算法负责 | `taxonomy.ts` + `ANALYSIS_LAYERS` |
-| 洞察能力（22 项） | 洞察链路的哪一问、由哪些模块支撑 | `insight-taxonomy.ts` + `INSIGHT_CAPABILITIES` |
+| 程序分析层 | 证据从哪来、由哪个算法负责 | `taxonomy.ts` + `ANALYSIS_LAYERS` |
+| 洞察能力 | 洞察链路的哪一问、由哪些模块支撑 | `insight-taxonomy.ts` + `INSIGHT_CAPABILITIES` |
 | CPG / CJIR | 程序如何被统一表示与查询 | `ir.ts` / `cpg.ts` / `cpg-query.ts` |
 
 洞察能力**不新增** `ANALYSIS_IDS`、不改变默认报告、不改变 `analyzeProgram()` 的 golden。缺少某一层时，对应能力标记为 `available:false` 或 `complete:false`，而不是静默给出空结论。
@@ -42,10 +42,10 @@
 
 ## 4. 程序表示：CJIR + CPG
 
-- **CJIR**：MLIR 形状的只读 IR。`Op` / `Dialect` / `Interface` / `Verifier` 按 MLIR 语义建模；v1 不实现 SSA、Region、lowering、planner。`js.call` 与 `js.tagged_template` 是两个生产 op。
-- **CPG**：在 CJIR 与每函数 CFG 之上投影节点与边。节点：`Function`、`CfgNode`、`Binding`、`Definition`、`Use`、`Call`；边：`CONTAINS`、`CFG`、`CDG`、`FLOWS_TO`、`REF`、`REACHING_DEF`、`CALL`。
+- **CJIR**：MLIR 形状的只读 IR，`Op` / `Dialect` / `Interface` / `Verifier` 按 MLIR 语义建模。v2（`IR_VERSION = 2`）已实现表达式的 SSA 结果、Region 与 lowering / lifting，规格与设计见 [`analysis-ir.md`](analysis-ir.md)；`js.call` 与 `js.tagged_template` 是 call op 记录的投影标签，变换 pass 与 planner 不在其内。
+- **CPG**：在 CJIR 与每函数 CFG 之上投影节点与边，节点 / 边种类以 `packages/analysis/src/cpg-graph.ts` 的 `CPG_NODE_TYPES` / `CPG_EDGE_KINDS` 为准，schema 与算法见 [`cpg.md`](cpg.md)。
 - 对应关系：CFG → `CFG`；PDG → `CDG ∪ REACHING_DEF`；DUG/DFG → `REACHING_DEF`；Reference Graph → `REF`；Call Graph → `CALL`；AST 包含 → `CONTAINS`。本仓库的 CFG 是语句级，因此没有单独的 AST 表达式边层。
-- 查询：`cpgReachable`、`cpgBackwardSlice`、`cpgForwardSlice`、`cpgCallersOf`、`cpgCalleesOf`、`cpgDefUseChain`、`cpgDataFlowEdges`、`cpgProgramDependenceEdges`。
+- 查询：邻接查询、可达性、may 切片、def-use 链与 callers / callees 由 `packages/analysis/src/cpg-query.ts` 提供。
 - MLIR 文本投影：`renderCPG(cpg)` 把节点 / 边渲染成确定性的 MLIR-like 文本（`module @"cj.cpg"`、`cpg.function`、`cpg.edge`、`!cpg.*`、属性）；`investigate(..., { insight: { mlir: true } })` 会在 `model.mlir` 中返回该文本。它是 surface 投影，不是原生 MLIR 运行时。
 
 详细 schema 与算法见 [`cpg.md`](cpg.md) 与 [`analysis-ir.md`](analysis-ir.md)。
@@ -59,7 +59,7 @@
 - 每个函数：支配集、直接支配者、支配深度；自然循环的 header / latch / body；SCC；可归约性；能到达出口的节点。
 - 程序级：沿**已解析调用边**的函数可达性、不可达函数、递归调用环、最大调用深度。
 - 边界：不可达函数只是“静态解析不可达”，动态派发仍可能触达（`cfa-unreachable-static-only`）；支配迭代有预算，超限 `complete=false`。
-- 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)。默认 `maxNodes=100000` 不再因“初始支配集平方级”而不可达；未收敛仍记 `cfa-dominator-budget`。
+- 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)，因此默认预算下不再因“初始支配集平方级”而不可达；未收敛仍记 `cfa-dominator-budget`。
 - 规模证据：`node packages/verification/dist/optimization/cfa-scale-benchmark.js` 在确定性菱形链 CFG 上复现前后延迟 / 峰值 RSS；语义用 `packages/verification/src/analysis/cfa.test.ts` 的参考实现差分验证。
 
 ### 5.2 基于约束的分析（`constraints.ts`）
@@ -100,11 +100,11 @@
 - 运行时值类型 × 类型系统：`confirmed` / `refined` / `contradicted`；矛盾失败关闭；
 - 动态污点 × 静态 taint finding：`corroborated` / `dynamicOnly` / `unobservedStatic`。
 
-CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace`（同时启用 `--insight`）把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.10 的 `runtime-instrument.ts`。
+CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `clean` 也可通过库选项 `trace`（同时启用 `--insight`）把 trace 摘要写入 `audit.insight.trace`。若需要**自动采集**而不是注入，见 §5.9 的 `runtime-instrument.ts`。
 
 ### 5.7 Concolic 模糊测试战役（`fuzz.ts`）
 
-`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `runtime-instrument.ts` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `packages/restore/src/runtime-fuzz.ts` 的 `runFuzzing()` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
 
 ### 5.8 证据感知的 reduction 排序（restore）
 
@@ -112,13 +112,12 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 ### 5.9 真实运行时执行（`packages/restore/src/runtime-instrument.ts`）
 
-`--restore/--clean` 可选 `--runtime-trace` / `--fuzz`：
+`--restore/--clean` 可选 `--runtime-trace` / `--fuzz`；插桩、trace 采集、fuzz 战役执行与未插桩差分的实现以 `packages/restore/src/runtime-instrument.ts` 与 `packages/restore/src/runtime-fuzz.ts` 为准。边界不变：
 
-- `instrumentProgram()` 只改写**内存副本**，插入 `__cj_test` / `__cj_probe` / `__cj_source` / `__cj_sink` 探针；探针预算耗尽时仍保留 helper 前导，避免生成调用未定义函数的代码；
-- `collectRuntimeTrace()` 在 quickjs 封闭 sandbox 执行，采集调用、分支、参数值、source/sink 与**值流污点**；方法式 source（`localStorage.getItem` 等）记录调用返回值且只求值一次；污点只接受 source 先于 sink 的事件（字符串为子串、非字符串为同值），事件按 900 条分块读取并排空定时器；
-- `runFuzzing()` 对 campaign 逐用例注入 globals 与显式 target 实参执行，记录异常（crash）、超时与真实分支覆盖；探针 id 绑定源码位置，未覆盖的分支方向按确定性边界变异生成反馈输入并复用同一用例预算，预算耗尽时记 `runtime-fuzz-feedback-budget` 且未覆盖边保持可能；失败用例用**未插桩 control run** 区分程序异常 / 插桩失败；target 实参无法应用时记 `runtime-fuzz-args-not-applied`；
-- 候选存在时（`candidateCode`），每个用例在相同输入、环境与观测面下分别未插桩执行原程序与候选；只有两侧完整且首个可观测差异才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段），超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
-- `complete` 只在无 probe / event / timer 截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true；trace 还必须通过 `sourceHash` 绑定输入；
+- 插桩只改写**内存副本**，在 quickjs 封闭 sandbox 执行；探针预算耗尽时仍保留 helper 前导，避免生成调用未定义函数的代码；
+- trace 污点只接受 source 先于 sink 的事件，避免执行顺序之外的同值误报；方法式 source（如 `localStorage.getItem`）记录调用返回值且只求值一次；
+- 预算是事件数 / 用例数，超限 fail-closed：`complete` 只在没有任何截断、插桩失败、超时、反馈预算耗尽、差分反例与未应用实参时为 true，trace 还必须通过 `sourceHash` 绑定输入；
+- 差分只在相同输入、环境与观测面下分别**未插桩**执行原程序与候选，且两侧完整、出现首个可观测差异时才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段）；超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
 动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。
@@ -133,19 +132,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 ## 6. 洞察与裁决模型
 
-```text
-Insight = {
-  id, code, verb,
-  severity: "info" | "warning" | "error",
-  confidence: "high" | "medium" | "low",
-  verdict: "confirmed" | "probable" | "inconclusive" | "refuted",
-  title, explanation,
-  location: { cfgId, nodeId, functionName, line },
-  subject: { bindingKey, accessPath },
-  evidence: [{ kind, ref, detail }],
-  contradictory: boolean,
-}
-```
+`Insight` 的字段以 `packages/analysis/src/insight-types.ts` 为准：每条洞察带 `severity`、`confidence`、`verdict`、位置与主体、证据链与 `contradictory` 标记。
 
 - **confirmed**：至少一条完整证据直接支持（如字面量常量分支、运行时矛盾、语法确定的动态代码）。
 - **probable**：单层证据或 may 分析支持，但缺少第二来源 / 完整性。
@@ -170,13 +157,13 @@ Insight = {
 
 | 门面 | 职责 |
 | --- | --- |
-| `insights/restore-evidence.ts` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
-| `insights/program-analysis.ts` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
+| `packages/analysis/src/restore-evidence.ts` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
+| `packages/analysis/src/program-analysis.ts` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
 
 接入点：
 
 - `rebuildBundle(code, { insight: true })` → `audit.insight`；`restoreProgram()` / `cleanBundle()` 透传后出现在 `audit.rebuild.insight`；
-- `hybrid-analysis.ts` 只 import `createProgramAnalysis`，不再各自创建 binding table / CFG；`fold-hybrid-constants` 与解码器资格判定因此共享同一分析上下文；
+- `packages/restore/src/transformer/expression/hybrid-analysis.ts` 只 import `createProgramAnalysis`，不再各自创建 binding table / CFG；`fold-hybrid-constants` 与解码器资格判定因此共享同一分析上下文；
 - CLI：`--rebuild/--restore/--clean --insight` 附加审计证据；`--analyze --insight` 仍输出洞察 JSON。
 
 边界：证据不改变删除 / 重建 / 等价判定；`audit.insight.complete=false` 与 limitations 必须由调用方降级消费。`rebuild` 仍从不执行输入。
@@ -222,15 +209,7 @@ result.judgement;
 
 ## 9. 预算与边界
 
-| 预算                | 默认   | 说明                        |
-| ------------------- | ------ | --------------------------- |
-| `maxConstraints`    | 5000   | 约束系统最多收集条数        |
-| `maxDeductions`     | 1000   | 推论最多输出条数            |
-| `maxProbes`         | 500    | 探针最多条数                |
-| `maxSeeds`          | 32     | concolic 种子最多条数       |
-| CFA `maxNodes`      | 100000 | 单函数 CFG 节点上限         |
-| CFA `maxIterations` | 100000 | 支配集不动点迭代上限        |
-| 切片 `maxNodes`     | 200    | 单条污点洞察的 may 切片上限 |
+默认预算以各自的所有者为准：约束 / 推论上限在 `packages/analysis/src/constraints.ts`（`DEFAULT_MAX_CONSTRAINTS` / `DEFAULT_MAX_DEDUCTIONS`），探针 / concolic 种子上限在 `packages/analysis/src/probe-plan.ts`（`DEFAULT_MAX_PROBES` / `DEFAULT_MAX_SEEDS`），CFA 的单函数 CFG 节点与支配迭代上限在 `packages/analysis/src/cfa.ts`，单条污点洞察的 may 切片上限在 `packages/analysis/src/insight.ts`。
 
 ### 9.1 CFA 与真实 bundle 规模基线（洞察专项，可重跑）
 
