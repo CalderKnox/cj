@@ -1,38 +1,72 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+interface CallOptions {
+  adjudication?: string;
+}
+
+interface CallRecord {
+  kind: string;
+  options?: CallOptions;
+}
+
+type RestoreModule = typeof import("@cj/restore");
+
 /**
  * 只替换 IO 与库入口，验证 CLI 的归一化 → 库选项传递；不执行真实流水线。
  */
 const state = vi.hoisted(() => ({
-  calls: [],
+  // SAFETY: the mutable test log starts empty; the assertion fixes its element type.
+  calls: [] as CallRecord[],
   stdout: "",
   stderr: "",
 }));
 
 vi.mock(import("@cj/core/utils/fs.js"), () => ({
-  assertNoPathCollision: vi.fn(),
-  readTextFile: vi.fn(() => "var a = 1;"),
-  writeTextFile: vi.fn(),
+  assertNoPathCollision: vi.fn<() => void>(),
+  readTextFile: vi.fn<() => string>(() => "var a = 1;"),
+  writeTextFile: vi.fn<() => void>(),
 }));
 
 vi.mock(import("@cj/restore"), () => {
-  const verified = (code) => ({
+  const verified = (code: string) => ({
     code,
     changed: false,
     audit: { status: "verified" },
   });
 
-  const record = (kind) => async (code, options) => {
-    state.calls.push({ kind, options });
-
-    return verified(code);
-  };
-
   return {
-    analyzeProgram: vi.fn(),
-    cleanBundle: record("clean"),
-    rebuildBundle: record("rebuild"),
-    restoreProgram: record("restore"),
+    analyzeProgram: vi.fn<RestoreModule["analyzeProgram"]>(),
+    cleanBundle: vi.fn<RestoreModule["cleanBundle"]>(
+      async (code: string, options?: CallOptions) => {
+        state.calls.push({ kind: "clean", options });
+
+        // SAFETY: the CLI only reads `code`, `changed` and `audit.status` from
+        // the mocked pipeline results; any real result shape is a supertype.
+        return verified(code) as Awaited<
+          ReturnType<RestoreModule["cleanBundle"]>
+        >;
+      }
+    ),
+    rebuildBundle: vi.fn<RestoreModule["rebuildBundle"]>(
+      (code: string, options?: CallOptions) => {
+        state.calls.push({ kind: "rebuild", options });
+
+        // SAFETY: the CLI only reads `code`, `changed` and `audit.status` from
+        // the mocked pipeline results; any real result shape is a supertype.
+        return verified(code) as ReturnType<RestoreModule["rebuildBundle"]>;
+      }
+    ),
+    restoreProgram: vi.fn<RestoreModule["restoreProgram"]>(
+      async (code: string, options?: CallOptions) => {
+        state.calls.push({ kind: "restore", options });
+
+        // SAFETY: the CLI only reads `code`, `changed` and `audit.status` from
+        // the mocked pipeline results; any real result shape is a supertype.
+        return verified(code) as Awaited<
+          ReturnType<RestoreModule["restoreProgram"]>
+        >;
+      }
+    ),
   };
 });
 
@@ -41,12 +75,12 @@ import { HELP, runCli } from "cj/cli.js";
 function capture() {
   return {
     stdout: {
-      write: (chunk) => {
+      write: (chunk: string) => {
         state.stdout += chunk;
       },
     },
     stderr: {
-      write: (chunk) => {
+      write: (chunk: string) => {
         state.stderr += chunk;
       },
     },
@@ -88,7 +122,7 @@ describe("--decisions CLI wiring", () => {
     const code = await runCli(["in.js", "--restore"], capture());
 
     expect(code).toBe(0);
-    expect(state.calls[0].options).not.toHaveProperty("adjudication");
+    expect(state.calls[0]?.options).not.toHaveProperty("adjudication");
   });
 
   it("rejects --decisions outside the audit modes", async () => {

@@ -1,5 +1,7 @@
 import { parse } from "@babel/parser";
+import type { Binding, NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
+import type * as t from "@babel/types";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { collectGlobalMemberWrites } from "@cj/core/utils/globals-dynamic-code.js";
 import {
@@ -10,7 +12,7 @@ import { isSandboxSafeFunction } from "@cj/restore/transformer/expression/decode
 import { collectSandboxCandidates } from "@cj/restore/transformer/expression/execute-decoder.js";
 import { describe, expect, it } from "vitest";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
 /**
  * 运行只读预扫描，返回可交给 QuickJS 沙箱执行的候选数量。
@@ -18,25 +20,33 @@ const traverse = _traverse.default ?? _traverse;
  * 候选判定与 `deobfuscateAsync({ sandbox: true })` 使用的是同一套
  * `analyzeSandboxCall`，因此不需要实际启动 WASM 运行时。
  */
-function countCandidates(code) {
-  let candidates = null;
+function countCandidates(code: string) {
+  let candidates: ReturnType<typeof collectSandboxCandidates> | null = null;
 
   transformSync(code, {
     configFile: false,
     babelrc: false,
     sourceType: "script",
     plugins: [
-      {
+      () => ({
         visitor: {
-          Program(path) {
+          Program(path: NodePath<t.Program>) {
             candidates = collectSandboxCandidates(path, 50_000);
           },
         },
-      },
+      }),
     ],
   });
 
-  return candidates.length;
+  if (candidates === null) {
+    throw new Error("transform did not visit the Program");
+  }
+
+  // SAFETY: the Program visitor runs before transformSync returns; TypeScript
+  // cannot observe assignments made inside the visitor callback.
+  const found = candidates as ReturnType<typeof collectSandboxCandidates>;
+
+  return found.length;
 }
 
 const DECODER = `
@@ -44,8 +54,8 @@ const DECODER = `
   var out = dec("h");
 `;
 
-function programPathOf(code) {
-  let programPath = null;
+function programPathOf(code: string) {
+  let programPath: NodePath<t.Program> | null = null;
 
   const ast = parse(code, {
     sourceType: "unambiguous",
@@ -53,11 +63,15 @@ function programPathOf(code) {
   });
 
   traverse(ast, {
-    Program(path) {
+    Program(path: NodePath<t.Program>) {
       programPath = path;
       path.stop();
     },
   });
+
+  if (programPath === null) {
+    throw new Error("fixture has no Program");
+  }
 
   return programPath;
 }
@@ -218,25 +232,61 @@ describe("prototype write evidence", () => {
   });
 });
 
-function gateResult(code, build) {
+interface SafetyOptions {
+  writableBindings?: ReadonlySet<Binding>;
+  readOnlyBindings?: ReadonlySet<Binding>;
+  allowArguments?: boolean;
+  maxNodes?: number;
+}
+
+interface GateBindings {
+  decBinding: Binding;
+  tableBinding: Binding;
+}
+
+function gateResult(
+  code: string,
+  build: (bindings: GateBindings) => {
+    allowed: ReadonlySet<Binding>;
+    options: SafetyOptions;
+  }
+) {
   const ast = parse(code, { sourceType: "script" });
-  let functionPath = null;
+  let functionPath: NodePath<t.FunctionDeclaration> | null = null;
 
   traverse(ast, {
-    FunctionDeclaration(path) {
+    FunctionDeclaration(path: NodePath<t.FunctionDeclaration>) {
       if (!functionPath) {
         functionPath = path;
       }
     },
   });
 
-  const program = functionPath.scope.getProgramParent().path;
+  if (functionPath === null) {
+    throw new Error("fixture has no function declaration");
+  }
+
+  // SAFETY: the FunctionDeclaration visitor runs before traverse returns;
+  // TypeScript cannot observe assignments made inside the visitor callback.
+  const resolved = functionPath as NodePath<t.FunctionDeclaration>;
+
+  // SAFETY: getProgramParent() always returns the root Program scope's path.
+  const program = resolved.scope.getProgramParent().path as NodePath<t.Program>;
   const taint = collectGlobalTaint(program);
-  const decBinding = functionPath.scope.getBinding(functionPath.node.id.name);
-  const tableBinding = program.scope.getBinding("TABLE");
+  const id = resolved.node.id;
+
+  if (id === null || id === undefined) {
+    throw new Error("fixture function declaration is anonymous");
+  }
+
+  // SAFETY: every fixture that reads a binding defines it; fixtures that ignore
+  // a missing binding never touch it.
+  const decBinding = resolved.scope.getBinding(id.name) as Binding;
+  // SAFETY: every fixture that ignores a missing TABLE binding never touches it.
+  const tableBinding = program.scope.getBinding("TABLE") as Binding;
   const { allowed, options } = build({ decBinding, tableBinding });
 
-  return isSandboxSafeFunction(functionPath, taint, allowed, options);
+  return isSandboxSafeFunction(resolved, taint, allowed, options);
 }
 
 const SELF_MEMOIZING = `

@@ -5,21 +5,30 @@ import { normalizeSingleBindings } from "@cj/restore/transformer/declaration/ind
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-function transform(code, options = {}) {
-  return transformSync(code, {
+function transform(
+  code: string,
+  options: { sourceType?: "script" | "module" | "unambiguous" } = {}
+) {
+  const result = transformSync(code, {
     configFile: false,
     babelrc: false,
     sourceType: options.sourceType ?? "script",
     parserOpts: { allowReturnOutsideFunction: true },
-    plugins: [normalizeSingleBindings()],
-  }).code;
+    plugins: [() => normalizeSingleBindings()],
+  });
+
+  if (result?.code == null) {
+    throw new Error("transform produced no code");
+  }
+
+  return result.code;
 }
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function execute(code) {
+function execute(code: string) {
   return vm.runInNewContext(code, {});
 }
 

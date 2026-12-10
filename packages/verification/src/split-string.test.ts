@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("String.prototype.split projections", () => {
   it("folds terminal index and length reads", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ['console.log("a,b,c".split(",")[1]);', 'console.log("b")'],
       ['console.log("a,b,c".split(",").length);', "console.log(3)"],
       ['console.log("abc".split("")[0]);', 'console.log("a")'],

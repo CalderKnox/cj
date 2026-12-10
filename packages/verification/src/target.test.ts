@@ -3,11 +3,10 @@ import vm from "node:vm";
 
 import { parse } from "@babel/parser";
 import * as t from "@babel/types";
+import { deobfuscate, deobfuscateAsync } from "cj";
 import { describe, expect, it } from "vitest";
 
-import { deobfuscate, deobfuscateAsync } from "cj";
-
-const targetPath = new URL("../sample/mssdk.min.js", import.meta.url);
+const targetPath = new URL("../../../sample/mssdk.min.js", import.meta.url);
 
 describe("integration: sample/mssdk.min.js", () => {
   it("normalizes the hoisted declaration block into single declarations and still parses", () => {
@@ -62,7 +61,7 @@ describe("integration: sample/mssdk.min.js", () => {
   }, 60_000);
 });
 
-const jsfuckPath = new URL("../sample/jsfuck.js", import.meta.url);
+const jsfuckPath = new URL("../../../sample/jsfuck.js", import.meta.url);
 
 describe("integration: sample/jsfuck.js", () => {
   it("folds bracket-notation literals without executing the payload", () => {
@@ -82,16 +81,25 @@ describe("integration: sample/jsfuck.js", () => {
   }, 30_000);
 });
 
-const jsconfuserPath = new URL("../sample/jsconfuser.js", import.meta.url);
+const jsconfuserPath = new URL(
+  "../../../sample/jsconfuser.js",
+  import.meta.url
+);
 const TARGET_CALL = /console(?:\["log"\]|\.log)\(target\(\s*3\s*,\s*4\s*\)\);?/;
 
-function runWithTargetArgs(code, a, b) {
+function runWithTargetArgs(code: string, a: number, b: number) {
   const source = code.replace(TARGET_CALL, `console.log(target(${a}, ${b}));`);
-  const logs = [];
+  const logs: string[] = [];
 
   vm.runInNewContext(
     source,
-    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    {
+      console: {
+        log: (...args: string[]) => {
+          logs.push(args.join(" "));
+        },
+      },
+    },
     { timeout: 2000 }
   );
 
@@ -111,7 +119,7 @@ describe("integration: sample/jsconfuser.js", () => {
     expect(output).not.toContain("switch (");
     expect(output.length).toBeLessThan(5000);
 
-    for (const [a, b] of [
+    const targetArgs: [number, number][] = [
       [3, 4],
       [0, 0],
       [1, 1],
@@ -120,7 +128,9 @@ describe("integration: sample/jsconfuser.js", () => {
       [100, -100],
       [7, 5],
       [20, 20],
-    ]) {
+    ];
+
+    for (const [a, b] of targetArgs) {
       expect(runWithTargetArgs(output, a, b)).toEqual(
         runWithTargetArgs(source, a, b)
       );
@@ -148,7 +158,7 @@ describe("integration: sample/jsconfuser.js (sandbox)", () => {
   }, 60_000);
 });
 
-const sojsonPath = new URL("../sample/sojson.v7.js", import.meta.url);
+const sojsonPath = new URL("../../../sample/sojson.v7.js", import.meta.url);
 
 describe("integration: sample/sojson.v7.js", () => {
   it("replays the rotating table prelude and preserves the completion value", async () => {
@@ -157,7 +167,7 @@ describe("integration: sample/sojson.v7.js", () => {
       sandbox: true,
       sandboxOptions: { timeoutMs: 3000 },
     });
-    const run = (code) =>
+    const run = (code: string) =>
       vm.runInNewContext(code, { console: { log() {} } }, { timeout: 5000 });
 
     expect(output).not.toContain("_0x1d6db6(4899");
@@ -167,13 +177,22 @@ describe("integration: sample/sojson.v7.js", () => {
   }, 120_000);
 });
 
-const obfuscatorPath = new URL("../sample/obfuscator-io.js", import.meta.url);
+const obfuscatorPath = new URL(
+  "../../../sample/obfuscator-io.js",
+  import.meta.url
+);
 
-function runLogging(code) {
-  const logs = [];
+function runLogging(code: string) {
+  const logs: string[] = [];
   const value = vm.runInNewContext(
     code,
-    { console: { log: (...args) => logs.push(args.join(" ")) } },
+    {
+      console: {
+        log: (...args: string[]) => {
+          logs.push(args.join(" "));
+        },
+      },
+    },
     { timeout: 10_000 }
   );
 

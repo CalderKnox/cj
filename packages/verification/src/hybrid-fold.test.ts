@@ -5,32 +5,41 @@ import { buildPlugins } from "@cj/restore/deobfuscate.js";
 import { foldHybridConstants } from "@cj/restore/transformer/expression/fold-hybrid-constants.js";
 import { describe, expect, it } from "vitest";
 
-function fold(code, options = {}) {
+function fold(code: string, options: { maxReplacements?: number } = {}) {
   const result = transformSync(code, {
     filename: "input.js",
     sourceType: "unambiguous",
-    plugins: [foldHybridConstants(options)],
+    plugins: [() => foldHybridConstants(options)],
   });
+
+  if (result?.code == null) {
+    throw new Error("transform produced no code");
+  }
 
   return result.code;
 }
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
 const BASE64_GLOBALS = {
-  atob: (value) => Buffer.from(value, "base64").toString("binary"),
+  atob: (value: string) => Buffer.from(value, "base64").toString("binary"),
 };
 
-function execute(code) {
+function execute(code: string) {
   return vm.runInNewContext(code, BASE64_GLOBALS);
 }
 
 describe("pipeline order", () => {
   it("keeps the dispatcher, decoder and cleanup passes in dependency order", () => {
     const names = buildPlugins({
-      sandbox: { evaluate: () => ({ ok: false }) },
+      sandbox: {
+        evaluate: () => ({
+          ok: false,
+          error: { name: "SandboxError", message: "unused" },
+        }),
+      },
       hybridFold: true,
     }).map((plugin) => plugin.name);
 

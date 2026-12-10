@@ -1,23 +1,26 @@
 import vm from "node:vm";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsync } from "cj";
 import { describe, expect, it } from "vitest";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function execute(code) {
+function execute(code: string) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
-async function transform(code, options = {}) {
+async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
 }
 

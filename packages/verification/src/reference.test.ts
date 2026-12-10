@@ -4,27 +4,31 @@ import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function transform(code) {
+function transform(code: string) {
   return normalize(deobfuscate(code));
 }
 
-function execute(code) {
+function execute(code: string) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
-function executeWith(code, context) {
+function executeWith(code: string, context: vm.Context) {
   try {
     return { ok: true, value: vm.runInNewContext(code, context) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
@@ -383,7 +387,13 @@ describe("literal-table resolution properties", () => {
     key: fc.constantFrom(...OBJECT_KEYS, "idx", "missing"),
   });
 
-  function renderObjectRead({ bracket, key }) {
+  function renderObjectRead({
+    bracket,
+    key,
+  }: {
+    bracket: boolean;
+    key: string;
+  }) {
     if (key === "idx") {
       return "pool[idx]";
     }

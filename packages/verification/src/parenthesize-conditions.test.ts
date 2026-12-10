@@ -4,7 +4,7 @@ import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-function run(code) {
+function run(code: string) {
   return vm.runInNewContext(code, {}, { timeout: 1000 });
 }
 

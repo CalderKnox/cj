@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("inline array flat/concat projections", () => {
   it("folds terminal index and length reads", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ["console.log([1,[2,[3]]].flat()[1]);", "console.log(2)"],
       ["console.log([1,[2,[3]]].flat().length);", "console.log(3)"],
       ["console.log([1,[2,[3]]].flat(2)[2]);", "console.log(3)"],

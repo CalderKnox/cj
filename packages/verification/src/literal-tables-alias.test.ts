@@ -99,7 +99,7 @@ describe("bound-literal alias tables", () => {
   });
 
   it("bounds alias chains at the depth limit", () => {
-    const chain = (depth) => {
+    const chain = (depth: number) => {
       let source = 'const T0={a:"x"};\n';
 
       for (let index = 1; index <= depth; index++) {

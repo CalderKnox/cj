@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 
 describe("quickjs-wasi runtime", () => {
   it("replaces quickjs-emscripten in package metadata", () => {
-    const readManifest = (path) =>
+    const readManifest = (path: string) =>
       JSON.parse(fs.readFileSync(new URL(path, import.meta.url), "utf-8"));
-    const engine = readManifest("../packages/engine/package.json");
-    const cli = readManifest("../packages/cj/package.json");
-    const root = readManifest("../package.json");
+    const engine = readManifest("../../../packages/engine/package.json");
+    const cli = readManifest("../../../packages/cj/package.json");
+    const root = readManifest("../../../package.json");
 
     expect(engine.dependencies["quickjs-wasi"]).toBeDefined();
     expect(cli.dependencies["quickjs-wasi"]).toBeDefined();

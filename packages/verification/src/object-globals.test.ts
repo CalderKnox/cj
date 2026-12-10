@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("Object literal global projections", () => {
   it("folds terminal primitive reads", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ["console.log(Object.keys({a:1,b:2}).length);", "console.log(2)"],
       ["console.log(Object.keys({a:1,b:2})[0]);", 'console.log("a")'],
       ["console.log(Object.values({a:1,b:2})[1]);", "console.log(2)"],

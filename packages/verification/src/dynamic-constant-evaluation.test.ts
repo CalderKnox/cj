@@ -1,36 +1,39 @@
 import vm from "node:vm";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsyncWithEvidence } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsync, rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
 const BASE64_GLOBALS = {
-  atob: (value) => Buffer.from(value, "base64").toString("binary"),
+  atob: (value: string) => Buffer.from(value, "base64").toString("binary"),
 };
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-async function transform(code, options = {}) {
+async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
 }
 
-async function evidence(code, options = {}) {
+async function evidence(code: string, options: DeobfuscateOptions = {}) {
   return deobfuscateAsyncWithEvidence(code, { ...SANDBOX, ...options });
 }
 
-function execute(code, globals = {}) {
+function execute(code: string, globals: vm.Context = {}) {
   try {
     return { ok: true, value: vm.runInNewContext(code, globals) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
 /** 比较脚本完成值时必须显式读取 `out`；`var out = ...` 本身没有完成值。 */
-function completionValue(code, globals = {}) {
+function completionValue(code: string, globals: vm.Context = {}) {
   return execute(`${code}\n;out;`, globals);
 }
 
@@ -122,13 +125,13 @@ describe("dynamic constant evaluation", () => {
 
     expect(result.stopReason).toBe("converged");
     expect(result.converged).toBe(true);
-    expect(result.expressionStats.dynamicConstants).toMatchObject({
+    expect(result.expressionStats?.dynamicConstants).toMatchObject({
       candidates: 1,
       replaced: 1,
       failed: 0,
       refused: 0,
     });
-    expect(result.expressionStats.replaced).toBe(0);
+    expect(result.expressionStats?.replaced).toBe(0);
   });
 
   it("does not run without the sandbox opt-in", async () => {

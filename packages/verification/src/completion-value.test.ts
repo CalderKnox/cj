@@ -1,27 +1,33 @@
 import vm from "node:vm";
 
 import { parse } from "@babel/parser";
+import type { NodePath } from "@babel/traverse";
 import traverseModule from "@babel/traverse";
+import type * as t from "@babel/types";
 import { cleanBundle } from "@cj/restore";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { isProgramCompletionPosition } from "@cj/restore/transformer/statement/completion-value.js";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule.default ?? traverseModule;
+const traverse = traverseModule;
 
 /**
  * 观察脚本的完成值。`vm.runInNewContext` 返回脚本的 completion value，
  * 与宿主（eval / REPL）观察到的值一致；抛错时记录错误信息。
  */
-function observe(code) {
+function observe(code: string) {
   try {
     return {
       status: "normal",
       value: vm.runInNewContext(code, {}, { timeout: 1000 }),
     };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { status: "throw", value: String(error?.message ?? error) };
+    return {
+      status: "throw",
+      value: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -280,22 +286,31 @@ describe("script completion value", () => {
     const result = await cleanBundle("var a; a = 1;");
 
     expect(result.audit.status).toBe("verified");
-    expect(result.audit.equivalence.status).toBe("equivalent");
+    // SAFETY: this clean input never reverts, so the merged audit keeps the
+    // restore equivalence evidence.
+    const audit = result.audit as Extract<
+      typeof result.audit,
+      { equivalence: unknown }
+    >;
+
+    expect(audit.equivalence.status).toBe("equivalent");
     expect(observe(result.code)).toEqual({ status: "normal", value: 1 });
   }, 30_000);
 });
 
 /** 直接对守卫做位置判定，避免依赖某个 pass 是否恰好触发。 */
-function guardFlags(code, options = {}) {
+function guardFlags(
+  code: string,
+  options: { sourceType?: "script" | "module" | "unambiguous" } = {}
+) {
   const ast = parse(code, {
     sourceType: options.sourceType ?? "unambiguous",
-    plugins: ["topLevelAwait"],
   });
 
-  const flags = [];
+  const flags: boolean[] = [];
 
   traverse(ast, {
-    ExpressionStatement(path) {
+    ExpressionStatement(path: NodePath<t.ExpressionStatement>) {
       if (path.node.expression.type === "AssignmentExpression") {
         flags.push(isProgramCompletionPosition(path));
       }

@@ -14,6 +14,7 @@ import {
 } from "@cj/restore";
 import { lintCleanOutput } from "@cj/restore/output-lint.js";
 import { describe, expect, it } from "vitest";
+import type { TestFunction } from "vitest";
 
 const require = createRequire(import.meta.url);
 
@@ -24,6 +25,178 @@ const OXLINT_BIN = join(
 
 const REPLAYS = 2;
 
+type CleanResult = Awaited<ReturnType<typeof cleanBundle>>;
+type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
+type AuditView = CleanResult["audit"] | RestoreResult["audit"];
+
+const isObject: <T>(value: T) => value is T & object = (value) =>
+  typeof value === "object" && value !== null;
+
+function replayOf<T>(value: T) {
+  if (!isObject(value)) {
+    return null;
+  }
+
+  const fingerprints = Reflect.get(value, "fingerprints");
+  const stable = Reflect.get(value, "stable");
+
+  if (!Array.isArray(fingerprints) || typeof stable !== "boolean") {
+    return null;
+  }
+
+  return { fingerprints: fingerprints.map(String), stable };
+}
+
+/** 读取等价状态（skipped 形态也可能只有 status/reason）。 */
+function equivalenceSummaryOf(audit: AuditView) {
+  const value = Reflect.get(audit, "equivalence");
+
+  if (!isObject(value)) {
+    throw new Error("missing equivalence evidence");
+  }
+
+  const status = Reflect.get(value, "status");
+  const reason = Reflect.get(value, "reason");
+
+  if (typeof status !== "string") {
+    throw new Error("malformed equivalence evidence");
+  }
+
+  return typeof reason === "string" ? { status, reason } : { status };
+}
+
+/** 读取 verified 分支的完整等价证据；缺失即测试前提失败。 */
+function equivalenceEvidenceOf(audit: AuditView) {
+  const value = Reflect.get(audit, "equivalence");
+
+  if (!isObject(value)) {
+    throw new Error("missing equivalence evidence");
+  }
+
+  const status = Reflect.get(value, "status");
+  const evidenceHash = Reflect.get(value, "evidenceHash");
+  const original = replayOf(Reflect.get(value, "original"));
+  const restored = replayOf(Reflect.get(value, "restored"));
+  const observable = Reflect.get(value, "observable");
+
+  if (
+    typeof status !== "string" ||
+    typeof evidenceHash !== "string" ||
+    !original ||
+    !restored ||
+    !isObject(observable)
+  ) {
+    throw new Error("malformed equivalence evidence");
+  }
+
+  const state = Reflect.get(observable, "state");
+  const logs = Reflect.get(observable, "logs");
+
+  if (typeof state !== "string" || typeof logs !== "string") {
+    throw new Error("malformed observable evidence");
+  }
+
+  return {
+    status,
+    evidenceHash,
+    original,
+    restored,
+    observable: { state, logs },
+  };
+}
+
+/** 读取 runtime 元数据。 */
+function runtimeOf(audit: AuditView) {
+  const value = Reflect.get(audit, "runtime");
+
+  if (!isObject(value)) {
+    throw new Error("missing runtime evidence");
+  }
+
+  const runtime = Reflect.get(value, "runtime");
+  const configHash = Reflect.get(value, "configHash");
+  const environmentHash = Reflect.get(value, "environmentHash");
+
+  if (
+    typeof runtime !== "string" ||
+    typeof configHash !== "string" ||
+    typeof environmentHash !== "string"
+  ) {
+    throw new Error("malformed runtime evidence");
+  }
+
+  return { runtime, configHash, environmentHash };
+}
+
+/** 读取 output lint 证据。 */
+function lintOf(audit: AuditView) {
+  const clean = Reflect.get(audit, "clean");
+  const lint = isObject(clean) ? Reflect.get(clean, "lint") : null;
+  const status = isObject(lint) ? Reflect.get(lint, "status") : null;
+
+  if (typeof status !== "string") {
+    throw new Error("missing lint evidence");
+  }
+
+  return { status };
+}
+
+/** 读取 sandbox pre-pass 证据。 */
+function prepareOf(audit: AuditView) {
+  const prepare = Reflect.get(audit, "prepare");
+
+  if (!isObject(prepare)) {
+    throw new Error("missing prepare evidence");
+  }
+
+  const status = Reflect.get(prepare, "status");
+  const equivalence = Reflect.get(prepare, "equivalence");
+  const equivalenceStatus = isObject(equivalence)
+    ? Reflect.get(equivalence, "status")
+    : null;
+
+  if (typeof status !== "string" || typeof equivalenceStatus !== "string") {
+    throw new Error("malformed prepare evidence");
+  }
+
+  return { status, equivalence: { status: equivalenceStatus } };
+}
+
+/** 读取 fail-closed reversal 的拒绝证据。 */
+function rejectionOf(audit: AuditView) {
+  const rejection = Reflect.get(audit, "rejection");
+
+  if (!isObject(rejection)) {
+    throw new Error("missing rejection evidence");
+  }
+
+  const code = Reflect.get(rejection, "code");
+  const check = Reflect.get(rejection, "check");
+  const message = Reflect.get(rejection, "message");
+
+  if (
+    typeof code !== "string" ||
+    typeof check !== "string" ||
+    typeof message !== "string"
+  ) {
+    throw new Error("malformed rejection evidence");
+  }
+
+  const stage = Reflect.get(rejection, "stage");
+
+  return typeof stage === "string"
+    ? { code, check, message, stage }
+    : { code, check, message };
+}
+
+interface Scenario {
+  id: string;
+  title: string;
+  requirements: string[];
+  lanes: string[];
+  tests: string[];
+}
+
 /**
  * §5 BDD 场景到 §4 需求与 §6 V&V lane 的机读映射（R8）。
  *
@@ -31,7 +204,7 @@ const REPLAYS = 2;
  * `tests` 会为空，traceability 测试随之失败。这样验收套件不会因为
  * 空循环而“假通过”。
  */
-export const scenarios = [
+export const scenarios: Scenario[] = [
   {
     id: "S1",
     title: "dead-code cleanup is verified and equivalent",
@@ -101,9 +274,14 @@ const scenarioById = new Map(
   scenarios.map((scenario) => [scenario.id, scenario])
 );
 
-const registered = [];
+const registered: string[] = [];
 
-function scenarioIt(id, title, fn, timeout) {
+function scenarioIt(
+  id: string,
+  title: string,
+  fn: TestFunction,
+  timeout?: number
+) {
   const scenario = scenarioById.get(id);
 
   if (!scenario) {
@@ -139,7 +317,7 @@ const RANDOM_CLOCK_BUNDLE = `(function () {
   return [Math.random(), Date.now(), performance.now()].join(",");
 })();`;
 
-const OBSERVED_READS = [
+const OBSERVED_READS: readonly (readonly [string, string])[] = [
   [
     "a getter",
     `(function () {
@@ -171,7 +349,10 @@ const WRITE_ORDER_BUNDLE = `(function () {
   return [s, o.a, "b" in o, log.join(",")].join("|");
 })();`;
 
-async function withTempFile(source, body) {
+async function withTempFile(
+  source: string,
+  body: (file: string) => void | Promise<void>
+) {
   const directory = await mkdtemp(join(tmpdir(), "cj-acceptance-lint-"));
   const file = join(directory, "output.js");
 
@@ -184,7 +365,11 @@ async function withTempFile(source, body) {
   }
 }
 
-function runOxlint(file) {
+interface OxlintReport {
+  diagnostics: unknown[];
+}
+
+function runOxlint(file: string) {
   const result = spawnSync(
     process.execPath,
     [OXLINT_BIN, "-D", "correctness", "--deny-warnings", "-f", "json", file],
@@ -195,7 +380,11 @@ function runOxlint(file) {
     throw result.error;
   }
 
-  return { exitCode: result.status, report: JSON.parse(result.stdout) };
+  // SAFETY: oxlint -f json emits a JSON report with a diagnostics array.
+  return {
+    exitCode: result.status,
+    report: JSON.parse(result.stdout) as OxlintReport,
+  };
 }
 
 describe("bundle cleaner acceptance: S1 dead-code cleanup", () => {
@@ -204,15 +393,15 @@ describe("bundle cleaner acceptance: S1 dead-code cleanup", () => {
     "Given a bundle with dead local code, When cleanBundle runs, Then it is verified, equivalent and changed",
     async () => {
       const result = await cleanBundle(DEAD_CODE_BUNDLE, { replays: REPLAYS });
-      const { original, restored } = result.audit.equivalence;
+      const { original, restored } = equivalenceEvidenceOf(result.audit);
 
       expect(result.audit.status).toBe("verified");
       expect(result.audit.mode).toBe("clean");
-      expect(result.audit.equivalence.status).toBe("equivalent");
+      expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
       expect(original.fingerprints[0]).toBe(restored.fingerprints[0]);
       expect(original.stable).toBe(true);
       expect(restored.stable).toBe(true);
-      expect(result.audit.runtime.runtime).toBe("quickjs");
+      expect(runtimeOf(result.audit).runtime).toBe("quickjs");
       expect(result.audit.guarantees).toContain("behavioral-equivalence");
       expect(result.changed).toBe(true);
       expect(result.code).not.toBe(DEAD_CODE_BUNDLE);
@@ -220,7 +409,7 @@ describe("bundle cleaner acceptance: S1 dead-code cleanup", () => {
       // Output stays parseable.
       expect(() => new Function(result.code)).not.toThrow();
       // The host never executed the input; only the closed runtime did.
-      expect(globalThis.__cj_acceptance_dead).toBeUndefined();
+      expect(Reflect.get(globalThis, "__cj_acceptance_dead")).toBeUndefined();
     },
     30_000
   );
@@ -238,12 +427,12 @@ describe("bundle cleaner acceptance: S2 getter / Proxy preservation", () => {
         expect(["verified", "reverted"]).toContain(status);
         expect(
           status === "verified" &&
-            result.audit.equivalence.status !== "equivalent"
+            equivalenceSummaryOf(result.audit).status !== "equivalent"
         ).toBe(false);
 
         if (status === "verified") {
-          const { original, restored } = result.audit.equivalence;
-          expect(result.audit.equivalence.status).toBe("equivalent");
+          const { original, restored } = equivalenceEvidenceOf(result.audit);
+          expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
           expect(original.fingerprints[0]).toBe(restored.fingerprints[0]);
         } else {
           expect(result.code).toBe(program);
@@ -258,7 +447,7 @@ describe("bundle cleaner acceptance: S2 getter / Proxy preservation", () => {
     "S2",
     "Given differing getter and Proxy reads, When the closed runtime compares them, Then it reports a behavioral difference",
     async () => {
-      const pairs = [
+      const pairs: readonly (readonly [string, string])[] = [
         ["({ get x() { return 1; } }).x", "({ get x() { return 2; } }).x"],
         [
           "new Proxy({}, { get: function () { return 1; } }).x",
@@ -302,7 +491,7 @@ describe("bundle cleaner acceptance: S3 random / clock preservation", () => {
 
       for (const result of [first, second, other]) {
         expect(result.audit.status).toBe("verified");
-        expect(result.audit.equivalence.status).toBe("equivalent");
+        expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
         // Random / clock calls are preserved, never folded away.
         expect(result.code).toContain("Math.random");
         expect(result.code).toContain("Date.now");
@@ -310,18 +499,18 @@ describe("bundle cleaner acceptance: S3 random / clock preservation", () => {
       }
 
       expect(second.audit.outputHash).toBe(first.audit.outputHash);
-      expect(second.audit.equivalence.evidenceHash).toBe(
-        first.audit.equivalence.evidenceHash
+      expect(equivalenceEvidenceOf(second.audit).evidenceHash).toBe(
+        equivalenceEvidenceOf(first.audit).evidenceHash
       );
-      expect(second.audit.equivalence.original.fingerprints[0]).toBe(
-        first.audit.equivalence.original.fingerprints[0]
+      expect(equivalenceEvidenceOf(second.audit).original.fingerprints[0]).toBe(
+        equivalenceEvidenceOf(first.audit).original.fingerprints[0]
       );
 
       // Math.random is seed-driven, so a different seed must change at least
       // one fingerprint that depends on it.
-      expect(other.audit.equivalence.original.fingerprints[0]).not.toBe(
-        first.audit.equivalence.original.fingerprints[0]
-      );
+      expect(
+        equivalenceEvidenceOf(other.audit).original.fingerprints[0]
+      ).not.toBe(equivalenceEvidenceOf(first.audit).original.fingerprints[0]);
     },
     30_000
   );
@@ -333,7 +522,7 @@ describe("bundle cleaner acceptance: S3 random / clock preservation", () => {
       for (const [left, right] of [
         ["Math.random()", "Math.random() + 1"],
         ["Date.now()", "Date.now() + 1"],
-      ]) {
+      ] as const) {
         const report = await verifyEquivalence(left, right, {
           replays: REPLAYS,
         });
@@ -359,19 +548,19 @@ describe("bundle cleaner acceptance: S4 state modification preservation", () => 
     "Given a program with global, storage and console effects, When clean runs, Then the post-execution state is observed and the result is verified-equivalent",
     async () => {
       const result = await cleanBundle(MUTATING_PROGRAM, { replays: REPLAYS });
-      const { observable } = result.audit.equivalence;
+      const { observable } = equivalenceEvidenceOf(result.audit);
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.equivalence.status).toBe("equivalent");
+      expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
       expect(result.changed).toBe(true);
       expect(observable.state).toMatch(/added-globals/);
       expect(observable.state).toMatch(/storage/);
       expect(observable.logs).toMatch(/preview/);
-      expect(result.audit.equivalence.original.fingerprints[0]).toBe(
-        result.audit.equivalence.restored.fingerprints[0]
+      expect(equivalenceEvidenceOf(result.audit).original.fingerprints[0]).toBe(
+        equivalenceEvidenceOf(result.audit).restored.fingerprints[0]
       );
       // Restore itself never mutates the host environment.
-      expect(globalThis.__cj_acceptance_state).toBeUndefined();
+      expect(Reflect.get(globalThis, "__cj_acceptance_state")).toBeUndefined();
     },
     30_000
   );
@@ -385,9 +574,9 @@ describe("bundle cleaner acceptance: S4 state modification preservation", () => 
       });
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.equivalence.status).toBe("equivalent");
-      expect(result.audit.equivalence.original.fingerprints[0]).toBe(
-        result.audit.equivalence.restored.fingerprints[0]
+      expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
+      expect(equivalenceEvidenceOf(result.audit).original.fingerprints[0]).toBe(
+        equivalenceEvidenceOf(result.audit).restored.fingerprints[0]
       );
     },
     30_000
@@ -417,7 +606,7 @@ describe("bundle cleaner acceptance: S4 state modification preservation", () => 
 });
 
 describe("bundle cleaner acceptance: S5 fail-closed revert", () => {
-  for (const verdict of ["different", "unstable"]) {
+  for (const verdict of ["different", "unstable"] as const) {
     scenarioIt(
       "S5",
       `Given a forced equivalence verdict "${verdict}", When cleanBundle runs, Then status is "reverted", code equals the input and guarantees are empty`,
@@ -431,12 +620,12 @@ describe("bundle cleaner acceptance: S5 fail-closed revert", () => {
         expect(result.code).toBe(DEAD_CODE_BUNDLE);
         expect(result.changed).toBe(false);
         expect(result.audit.inputHash).toBe(result.audit.outputHash);
-        expect(result.audit.equivalence.status).toBe(verdict);
-        expect(result.audit.rejection).toMatchObject({
+        expect(equivalenceSummaryOf(result.audit).status).toBe(verdict);
+        expect(rejectionOf(result.audit)).toMatchObject({
           code: "behavior-mismatch",
           check: "equivalence",
         });
-        expect(result.audit.rejection.message).toMatch(new RegExp(verdict));
+        expect(rejectionOf(result.audit).message).toMatch(new RegExp(verdict));
         expect(result.audit.guarantees).toEqual([]);
       },
       30_000
@@ -455,7 +644,7 @@ describe("bundle cleaner acceptance: S6 module / vm", () => {
       expect(result.audit.status).toBe("reverted");
       expect(result.code).toBe(source);
       expect(result.changed).toBe(false);
-      expect(result.audit.equivalence).toMatchObject({
+      expect(equivalenceSummaryOf(result.audit)).toMatchObject({
         status: "skipped",
         reason: "module-source-not-executable",
       });
@@ -473,7 +662,7 @@ describe("bundle cleaner acceptance: S6 module / vm", () => {
 
       expect(result.audit.status).toBe("verified");
       expect(result.changed).toBe(false);
-      expect(result.audit.equivalence).toMatchObject({
+      expect(equivalenceSummaryOf(result.audit)).toMatchObject({
         status: "skipped",
         reason: "no-candidate-changes",
       });
@@ -505,7 +694,7 @@ describe("bundle cleaner acceptance: S7 output lint gate", () => {
       });
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.clean.lint.status).toBe("pass");
+      expect(lintOf(result.audit).status).toBe("pass");
       expect(result.changed).toBe(true);
 
       await withTempFile(result.code, (file) => {
@@ -540,7 +729,8 @@ describe("bundle cleaner acceptance: S7 output lint gate", () => {
     "Given only style/restriction residue (var and no-unused-vars), When the shared differential lane runs, Then it passes and the bytes are unchanged",
     async () => {
       const source = "(function () { var unused = 1; return 7; })();\n";
-      const hash = (value) => createHash("sha256").update(value).digest("hex");
+      const hash = (value: string) =>
+        createHash("sha256").update(value).digest("hex");
       const before = hash(source);
 
       const lint = lintCleanOutput(source, source);
@@ -569,19 +759,19 @@ describe("bundle cleaner acceptance: S8 determinism", () => {
       expect(second.code).toBe(first.code);
       expect(second.changed).toBe(first.changed);
       expect(second.audit.status).toBe(first.audit.status);
-      expect(second.audit.equivalence.status).toBe(
-        first.audit.equivalence.status
+      expect(equivalenceSummaryOf(second.audit).status).toBe(
+        equivalenceSummaryOf(first.audit).status
       );
       expect(second.audit.inputHash).toBe(first.audit.inputHash);
       expect(second.audit.outputHash).toBe(first.audit.outputHash);
-      expect(second.audit.runtime.configHash).toBe(
-        first.audit.runtime.configHash
+      expect(runtimeOf(second.audit).configHash).toBe(
+        runtimeOf(first.audit).configHash
       );
-      expect(second.audit.runtime.environmentHash).toBe(
-        first.audit.runtime.environmentHash
+      expect(runtimeOf(second.audit).environmentHash).toBe(
+        runtimeOf(first.audit).environmentHash
       );
-      expect(second.audit.equivalence.evidenceHash).toBe(
-        first.audit.equivalence.evidenceHash
+      expect(equivalenceEvidenceOf(second.audit).evidenceHash).toBe(
+        equivalenceEvidenceOf(first.audit).evidenceHash
       );
     },
     30_000
@@ -608,8 +798,8 @@ describe("bundle cleaner acceptance: S8 determinism", () => {
 
       expect(first.audit.status).toBe("verified");
       expect(second.audit.outputHash).toBe(first.audit.outputHash);
-      expect(second.audit.equivalence.evidenceHash).toBe(
-        first.audit.equivalence.evidenceHash
+      expect(equivalenceEvidenceOf(second.audit).evidenceHash).toBe(
+        equivalenceEvidenceOf(first.audit).evidenceHash
       );
 
       expect(third.code).toBe(first.code);
@@ -702,10 +892,10 @@ describe("bundle cleaner acceptance: S9 sandbox pre-pass", () => {
       });
 
       expect(result.audit.status).toBe("verified");
-      expect(result.audit.prepare.status).toBe("verified");
-      expect(result.audit.prepare.equivalence.status).toBe("equivalent");
-      expect(result.audit.equivalence.status).toBe("equivalent");
-      expect(result.audit.clean.lint.status).toBe("pass");
+      expect(prepareOf(result.audit).status).toBe("verified");
+      expect(prepareOf(result.audit).equivalence.status).toBe("equivalent");
+      expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
+      expect(lintOf(result.audit).status).toBe("pass");
       expect(result.code).toContain('"hello"');
     },
     60_000
@@ -724,7 +914,7 @@ describe("bundle cleaner acceptance: S9 sandbox pre-pass", () => {
       expect(result.audit.status).toBe("reverted");
       expect(result.code).toBe(CROSS_CALL_STATE);
       expect(result.changed).toBe(false);
-      expect(result.audit.rejection).toMatchObject({
+      expect(rejectionOf(result.audit)).toMatchObject({
         code: "behavior-mismatch",
         check: "prepare-equivalence",
         stage: "prepare",
@@ -741,7 +931,7 @@ describe("bundle cleaner acceptance: S9 real samples", () => {
       `Given sample/${name}.js, When clean --sandbox runs, Then the pre-pass and final output are verified equivalent with clean lint`,
       async () => {
         const source = readFileSync(
-          new URL(`../../sample/${name}.js`, import.meta.url),
+          new URL(`../../../../sample/${name}.js`, import.meta.url),
           "utf-8"
         );
         const result = await cleanBundle(source, {
@@ -751,10 +941,10 @@ describe("bundle cleaner acceptance: S9 real samples", () => {
         });
 
         expect(result.audit.status).toBe("verified");
-        expect(result.audit.prepare.status).toBe("verified");
-        expect(result.audit.prepare.equivalence.status).toBe("equivalent");
-        expect(result.audit.equivalence.status).toBe("equivalent");
-        expect(result.audit.clean.lint.status).toBe("pass");
+        expect(prepareOf(result.audit).status).toBe("verified");
+        expect(prepareOf(result.audit).equivalence.status).toBe("equivalent");
+        expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
+        expect(lintOf(result.audit).status).toBe("pass");
         expect(result.code.length).toBeLessThan(source.length);
       },
       120_000

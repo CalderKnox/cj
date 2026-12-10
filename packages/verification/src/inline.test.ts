@@ -1,27 +1,31 @@
 import vm from "node:vm";
 
 import { parse } from "@babel/parser";
+import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
+import type * as t from "@babel/types";
 import { resolveInlineFunction } from "@cj/restore/transformer/inline/resolve-function.js";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-const traverse = _traverse.default ?? _traverse;
+const traverse = _traverse;
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function transform(code) {
+function transform(code: string) {
   return normalize(deobfuscate(code));
 }
 
-function execute(code) {
+function execute(code: string) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
@@ -215,12 +219,12 @@ describe("function inlining runtime equivalence", () => {
   });
 });
 
-function topLevelCall(code) {
+function topLevelCall(code: string) {
   const ast = parse(code, { sourceType: "script" });
-  let found = null;
+  let found: NodePath<t.CallExpression> | null = null;
 
   traverse(ast, {
-    CallExpression(path) {
+    CallExpression(path: NodePath<t.CallExpression>) {
       if (found || !path.get("callee").isIdentifier({ name: "dec" })) {
         return;
       }
@@ -233,7 +237,17 @@ function topLevelCall(code) {
     },
   });
 
+  if (found === null) {
+    throw new Error("fixture has no top-level dec call");
+  }
+
   return found;
+}
+
+/** 取已验证为 `dec` 标识符的 callee 路径。 */
+function calleePath(call: NodePath<t.CallExpression>) {
+  // SAFETY: topLevelCall only returns calls whose callee is the `dec` Identifier.
+  return call.get("callee") as NodePath<t.Identifier>;
 }
 
 describe("inline resolution: self-memoizing decoders", () => {
@@ -242,9 +256,9 @@ describe("inline resolution: self-memoizing decoders", () => {
       'function dec(i) { dec = function (j) { return "x"; }; return dec(i); } dec(1);';
     const call = topLevelCall(code);
 
-    expect(resolveInlineFunction(call.get("callee"))).toBeNull();
+    expect(resolveInlineFunction(calleePath(call))).toBeNull();
     expect(
-      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+      resolveInlineFunction(calleePath(call), { allowSelfMutation: true })
     ).not.toBeNull();
   });
 
@@ -254,7 +268,7 @@ describe("inline resolution: self-memoizing decoders", () => {
     const call = topLevelCall(code);
 
     expect(
-      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+      resolveInlineFunction(calleePath(call), { allowSelfMutation: true })
     ).not.toBeNull();
   });
 
@@ -264,7 +278,7 @@ describe("inline resolution: self-memoizing decoders", () => {
     const call = topLevelCall(code);
 
     expect(
-      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+      resolveInlineFunction(calleePath(call), { allowSelfMutation: true })
     ).toBeNull();
   });
 
@@ -273,7 +287,7 @@ describe("inline resolution: self-memoizing decoders", () => {
     const call = topLevelCall(code);
 
     expect(
-      resolveInlineFunction(call.get("callee"), { allowSelfMutation: true })
+      resolveInlineFunction(calleePath(call), { allowSelfMutation: true })
     ).toBeNull();
   });
 });
@@ -460,10 +474,13 @@ describe("constant pool method inlining properties", () => {
       { minLength: 1, maxLength: 4 }
     )
     .map((entries) => {
-      let expression = entries[0].term;
+      let expression = "";
 
-      for (let index = 1; index < entries.length; index++) {
-        expression = `(${expression} ${entries[index].op} ${entries[index].term})`;
+      for (const entry of entries) {
+        expression =
+          expression === ""
+            ? entry.term
+            : `(${expression} ${entry.op} ${entry.term})`;
       }
 
       return expression;

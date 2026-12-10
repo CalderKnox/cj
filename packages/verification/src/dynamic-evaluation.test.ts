@@ -1,29 +1,32 @@
 import vm from "node:vm";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsyncWithEvidence } from "@cj/restore/deobfuscate.js";
 import { deobfuscate, deobfuscateAsync, rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-async function transform(code, options = {}) {
+async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
 }
 
-function execute(code, globals = {}) {
+function execute(code: string, globals: vm.Context = {}) {
   try {
     return { ok: true, value: vm.runInNewContext(code, globals) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
 const BASE64_GLOBALS = {
-  atob: (value) => Buffer.from(value, "base64").toString("binary"),
+  atob: (value: string) => Buffer.from(value, "base64").toString("binary"),
 };
 
 describe("sandbox closed-expression evaluation", () => {
@@ -74,8 +77,8 @@ describe("sandbox closed-expression evaluation", () => {
       failed: 0,
       refused: 0,
     });
-    expect(result.expressionStats.candidates).toBeGreaterThanOrEqual(1);
-    expect(result.expressionStats.rounds).toBeGreaterThan(0);
+    expect(result.expressionStats?.candidates).toBeGreaterThanOrEqual(1);
+    expect(result.expressionStats?.rounds).toBeGreaterThan(0);
   });
 
   it("can be disabled without disabling decoder execution", async () => {

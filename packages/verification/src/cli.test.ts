@@ -6,15 +6,34 @@ import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
 function makeIo() {
-  const stdout = [];
-  const stderr = [];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
 
   return {
-    stdout: { write: (chunk) => stdout.push(chunk) },
-    stderr: { write: (chunk) => stderr.push(chunk) },
+    stdout: {
+      write: (chunk: string) => {
+        stdout.push(chunk);
+      },
+    },
+    stderr: {
+      write: (chunk: string) => {
+        stderr.push(chunk);
+      },
+    },
     stdoutText: () => stdout.join(""),
     stderrText: () => stderr.join(""),
   };
+}
+
+/** Parse arguments that are known to produce a normalized CLI model. */
+function parseModel(argv: string[]) {
+  const parsed = parseArgs(argv);
+
+  if ("help" in parsed) {
+    throw new Error("expected a parsed CLI model, got a help request");
+  }
+
+  return parsed;
 }
 
 describe(parseArgs, () => {
@@ -69,7 +88,7 @@ describe(parseArgs, () => {
   });
 
   it("parses the explicit fast path and rejects mixing it with verified modes", () => {
-    expect(parseArgs(["in.js", "--deobfuscate"]).mode).toBe("deobfuscate");
+    expect(parseModel(["in.js", "--deobfuscate"]).mode).toBe("deobfuscate");
     expect(() => parseArgs(["in.js", "--deobfuscate", "--clean"])).toThrow(
       /mutually exclusive/
     );
@@ -279,8 +298,8 @@ describe("verified reduction option compatibility", () => {
   });
 
   it("accepts --option=value and rejects a flag as a value", () => {
-    const parsed = parseArgs(["in.js", "--output=out.js", "--max-passes=3"]);
-    const analyzed = parseArgs([
+    const parsed = parseModel(["in.js", "--output=out.js", "--max-passes=3"]);
+    const analyzed = parseModel([
       "in.js",
       "--analyze",
       "--analyses=dataflow,taint",

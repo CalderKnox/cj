@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("literal table slice projection", () => {
   it("folds slice index and length reads to primitives", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       [
         'const T=["a","b","c"]; console.log(T.slice(0,2)[1]);',
         'console.log("b")',

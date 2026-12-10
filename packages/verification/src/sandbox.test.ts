@@ -3,25 +3,28 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscate, deobfuscateAsync } from "cj";
 import { runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 500 } };
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function execute(code) {
+function execute(code: string) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 
-async function transform(code, options = {}) {
+async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
 }
 
@@ -312,12 +315,20 @@ describe("CLI sandbox integration", () => {
   it("runs with --sandbox", async () => {
     fs.writeFileSync(inputPath, XOR_DECODER, "utf-8");
 
-    const stdout = [];
-    const stderr = [];
+    const stdout: string[] = [];
+    const stderr: string[] = [];
 
     const io = {
-      stdout: { write: (chunk) => stdout.push(chunk) },
-      stderr: { write: (chunk) => stderr.push(chunk) },
+      stdout: {
+        write: (chunk: string) => {
+          stdout.push(chunk);
+        },
+      },
+      stderr: {
+        write: (chunk: string) => {
+          stderr.push(chunk);
+        },
+      },
     };
 
     await expect(runCli([inputPath, "--sandbox"], io)).resolves.toBe(0);

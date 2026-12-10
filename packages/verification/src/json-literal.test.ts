@@ -99,7 +99,7 @@ describe("JSON.stringify on literal data", () => {
 
 describe("JSON.parse literal projections", () => {
   it("folds primitive roots and terminal reads", () => {
-    const cases = [
+    const cases: [string, string][] = [
       ['console.log(JSON.parse("{\\"a\\":1}").a);', "console.log(1)"],
       ['console.log(JSON.parse("[1,2]").length);', "console.log(2)"],
       ['console.log(JSON.parse("[1,2]")[1]);', "console.log(2)"],
@@ -115,7 +115,7 @@ describe("JSON.parse literal projections", () => {
   });
 
   it("folds JSON.parse projections consumed by JSON.stringify", () => {
-    const cases = [
+    const cases: [string, string][] = [
       [
         'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
         'console.log("1")',

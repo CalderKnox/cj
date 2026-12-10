@@ -18,7 +18,7 @@ describe(iterateToFixpoint, () => {
   });
 
   it("counts rounds until the state stops changing", () => {
-    const result = iterateToFixpoint("0", (state) =>
+    const result = iterateToFixpoint<string>("0", (state) =>
       Number(state) < 3 ? String(Number(state) + 1) : state
     );
 
@@ -28,7 +28,7 @@ describe(iterateToFixpoint, () => {
   });
 
   it("detects an oscillation instead of exhausting the budget", () => {
-    const result = iterateToFixpoint("a", (state) =>
+    const result = iterateToFixpoint<string>("a", (state) =>
       state === "a" ? "b" : "a"
     );
 
@@ -40,7 +40,7 @@ describe(iterateToFixpoint, () => {
   });
 
   it("returns the last state when maxRounds is exhausted", () => {
-    const result = iterateToFixpoint("", (state) => `${state}x`, {
+    const result = iterateToFixpoint<string>("", (state) => `${state}x`, {
       maxRounds: 3,
     });
 
@@ -75,9 +75,9 @@ describe(iterateToFixpoint, () => {
 
 describe(iterateToFixpointAsync, () => {
   it("awaits each round and stops on state equality", async () => {
-    const seen = [];
+    const seen: string[] = [];
 
-    const result = await iterateToFixpointAsync("0", async (state) => {
+    const result = await iterateToFixpointAsync<string>("0", async (state) => {
       seen.push(state);
 
       return Number(state) < 2 ? String(Number(state) + 1) : state;
@@ -90,7 +90,7 @@ describe(iterateToFixpointAsync, () => {
   });
 
   it("detects an asynchronous oscillation", async () => {
-    const result = await iterateToFixpointAsync("a", async (state) =>
+    const result = await iterateToFixpointAsync<string>("a", async (state) =>
       state === "a" ? "b" : "a"
     );
 

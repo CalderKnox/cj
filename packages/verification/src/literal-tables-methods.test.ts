@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("literal table read-only array methods", () => {
   it("folds join/at/indexOf/lastIndexOf/includes to primitives", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       [
         'const T=["a","b","c"]; console.log(T.join("-"));',
         'console.log("a-b-c")',

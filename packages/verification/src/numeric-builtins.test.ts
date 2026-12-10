@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("pure numeric builtin calls", () => {
   it("folds deterministic Math methods", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ["console.log(Math.max(1,2));", "console.log(2)"],
       ["console.log(Math.min(3,1));", "console.log(1)"],
       ["console.log(Math.floor(1.9));", "console.log(1)"],
@@ -33,7 +33,7 @@ describe("pure numeric builtin calls", () => {
   });
 
   it("folds parseInt/parseFloat/Number/isNaN/isFinite", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ['console.log(parseInt("10",10));', "console.log(10)"],
       ['console.log(parseFloat("1.5"));', "console.log(1.5)"],
       ['console.log(Number("5"));', "console.log(5)"],
@@ -58,7 +58,7 @@ describe("pure numeric builtin calls", () => {
   });
 
   it("refuses shadowed or rewritten globals", () => {
-    const cases = [
+    const cases: [string, string][] = [
       ["function f(Math){ return Math.max(1,2); }", "Math.max"],
       ['function f(parseInt){ return parseInt("10",10); }', "parseInt"],
       [
@@ -78,7 +78,7 @@ describe("pure numeric builtin calls", () => {
   });
 
   it("refuses nondeterminism, non-constant args and unrepresentable results", () => {
-    const cases = [
+    const cases: [string, string][] = [
       ["console.log(Math.random());", "Math.random"],
       ["function f(a){ return Math.max(a,2); }", "Math.max"],
       ["console.log(Math.max(f(),2));", "Math.max"],

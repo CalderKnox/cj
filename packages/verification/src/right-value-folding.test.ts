@@ -3,23 +3,27 @@ import vm from "node:vm";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-function normalize(code) {
+function normalize(code: string) {
   return code.replaceAll(/\s+/g, " ").trim();
 }
 
-function transform(code) {
+function transform(code: string) {
   return normalize(deobfuscate(code));
 }
 
-function run(code) {
+function run(code: string) {
   return vm.runInNewContext(code, {}, { timeout: 1000 });
 }
 
-function runOutcome(code) {
+function runOutcome(code: string) {
   try {
     return { ok: true, value: run(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: `${error.name}:${error.message}` };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    const failure = error as Error;
+
+    return { ok: false, error: `${failure.name}:${failure.message}` };
   }
 }
 

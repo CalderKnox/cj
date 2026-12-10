@@ -1,3 +1,4 @@
+import type { OptionSpec } from "cj/cli/options.js";
 import {
   CATEGORIES,
   DEFAULT_MODE,
@@ -11,14 +12,16 @@ import { describe, expect, it } from "vitest";
 
 describe("option spec integrity", () => {
   it("registers every flag exactly once", () => {
-    const flags = OPTION_SPECS.flatMap((spec) => spec.flags);
+    const flags = OPTION_SPECS.flatMap((spec: OptionSpec) => spec.flags);
 
     expect(new Set(flags).size).toBe(flags.length);
     expect(FLAG_INDEX.size).toBe(flags.length);
   });
 
   it("gives every option a category, type and description", () => {
-    const categoryIds = CATEGORIES.map((category) => category.id);
+    const categoryIds = CATEGORIES.map(
+      (category: { id: string }) => category.id
+    );
 
     for (const spec of OPTION_SPECS) {
       expect(spec.id).toBeTruthy();

@@ -11,7 +11,9 @@ import { describe, expect, it } from "vitest";
  * “声明/赋值/读/分支/循环/嵌套函数”排列，而不仅仅是手写的固定用例。
  */
 
-function mulberry32(seed) {
+type Random = () => number;
+
+function mulberry32(seed: number) {
   let state = seed >>> 0;
 
   return function next() {
@@ -24,11 +26,12 @@ function mulberry32(seed) {
   };
 }
 
-function pick(random, values) {
-  return values[Math.floor(random() * values.length)];
+function pick<T>(random: Random, values: readonly T[]) {
+  // SAFETY: mulberry32 returns a value in [0, 1), so the index stays in bounds.
+  return values[Math.floor(random() * values.length)] as T;
 }
 
-function makeExpression(random, variables) {
+function makeExpression(random: Random, variables: string[]) {
   const kind = pick(random, ["literal", "literal", "read", "binary", "call"]);
   const literal = pick(random, ["0", "1", "2", '"x"', "true", "null"]);
   const variable = pick(random, variables);
@@ -52,11 +55,15 @@ function makeExpression(random, variables) {
   }
 }
 
-function makeAssignmentStatement(random, variables, functionCounter) {
+function makeAssignmentStatement(
+  random: Random,
+  variables: string[],
+  functionCounter: number
+) {
   const variable = pick(random, variables);
   const expression = makeExpression(random, variables);
 
-  const templates = [
+  const templates: ((v: string, e: string) => string)[] = [
     (v, e) => `${v} = ${e};`,
     (v, e) => `${v} = ${e}, log.push(String(${v}));`,
     (v, e) => `log.push("s"), ${v} = ${e};`,
@@ -75,7 +82,7 @@ function makeAssignmentStatement(random, variables, functionCounter) {
   return pick(random, templates)(variable, expression);
 }
 
-function makeVarDeclaration(random, variables) {
+function makeVarDeclaration(random: Random, variables: string[]) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
@@ -88,7 +95,7 @@ function makeVarDeclaration(random, variables) {
   return `var ${declarators.join(", ")};`;
 }
 
-function makeLetDeclaration(random, variables) {
+function makeLetDeclaration(random: Random, variables: string[]) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
 
@@ -101,7 +108,7 @@ function makeLetDeclaration(random, variables) {
   return `let ${declarators.join(", ")};`;
 }
 
-function makeProgram(random, { useLet }) {
+function makeProgram(random: Random, { useLet }: { useLet: boolean }) {
   const variables = ["a", "b", "c"];
   const body = [];
 
@@ -135,11 +142,13 @@ function makeProgram(random, { useLet }) {
   })()`;
 }
 
-function execute(code) {
+function execute(code: string) {
   try {
     return { ok: true, value: vm.runInNewContext(code) };
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
-    return { ok: false, error: error.name };
+    // SAFETY: vm.runInNewContext throws Error instances.
+    return { ok: false, error: (error as Error).name };
   }
 }
 

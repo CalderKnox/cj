@@ -4,7 +4,7 @@ import {
 } from "@cj/restore/transformer/control-flow/dominator-tree.js";
 import { describe, expect, it } from "vitest";
 
-function graph(entries) {
+function graph(entries: readonly (readonly [string, string[]])[]) {
   return new Map(entries);
 }
 

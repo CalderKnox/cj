@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("nested literal table chains", () => {
   it("folds nested object and array chains to a primitive", () => {
-    const pairs = [
+    const pairs: [string, string][] = [
       ['const T={a:{b:"x"}}; console.log(T.a.b);', 'console.log("x")'],
       [
         'const T=[["a","b"],["c","d"]]; console.log(T[0][1]);',
