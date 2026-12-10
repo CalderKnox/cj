@@ -72,6 +72,7 @@
 
 | 当你改变… | 必须同时更新… | 验证 |
 | --- | --- | --- |
+| `package.json` 脚本 | `README.md` 命令章节 | `packages/verification/src/docs-sync.test.ts`：文档只提到存在的 `pnpm` 脚本、`cj` 命令示例可解析、反引号仓库路径存在。`check/documentation` 的扫描根由 `packages/verification/src/vv/config.ts` 的 `docs.roots` 给出，包含 `.github` |
 | Node / pnpm 版本 | `.github/actions/setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
 | V&V 阶段名或数量 | `reusable-ci.yml` 的 `gate.matrix.include`、`ontology/facts/cj-facts.ttl` | 阶段集合与顺序由 `packages/verification/src/vv/stage-order.json` 定义；`assert-stage.mjs` 从中读取文件名，无需手改。matrix 与本体事实没有机器校验 |
 | lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/` 或 `packages/verification/src/vv/config.json` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值与 `packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；不要在本目录重复这些数字 |

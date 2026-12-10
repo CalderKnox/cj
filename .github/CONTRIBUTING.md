@@ -34,7 +34,7 @@
 
 `pnpm vv` 是仓库级定义：CI 的 `vv` job 运行同一条命令，每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`）。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
 
-以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）。
+以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）、文档引用的脚本 / 命令 / 路径（`packages/verification/src/docs-sync.test.ts`）。
 
 仍需作者自己确认：新增 / 删除 V&V 阶段或 lane、模块、guard、分析层或不变量时，已在同一个变更里同步 `ontology/facts/cj-facts.ttl` 并复跑 SHACL / ASK。文档所有权见 §6。
 
