@@ -99,6 +99,7 @@
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.json` | 工作流不写死 lane 数量，只消费证据 |
+| 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取 |
 | 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
@@ -113,7 +114,7 @@
 | `package.json` 脚本 | `README.md` 命令章节 | 人工同步；`check/documentation` 只覆盖 README/docs，不扫描 `.github` |
 | Node / pnpm 版本 | `setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
 | V&V 阶段名或数量 | `packages/verification/src/vv/stage-order.json`、`.github/scripts/assert-stage.mjs`、`reusable-ci.yml` 的 matrix、`ontology/facts/cj-facts.ttl` | `pnpm vv` + 本体检查 |
-| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；不要在本目录重复这些数字 |
+| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `pnpm vv`；基线 / 阈值变更必须有 PR 描述理由（见 §4）；不要在本目录重复这些数字 |
 | 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat` |
 | PR / issue 标签 | `release.yml`、`dependabot.yml`、`CONTRIBUTING.md` | 下一次自动发布说明 |
 | Action 版本 | 由 Dependabot 提 PR，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |

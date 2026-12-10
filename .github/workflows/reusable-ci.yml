@@ -144,6 +144,38 @@ jobs:
       - name: Assert ${{ matrix.stage }} stage
         run: node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}
 
+  # 基线与阈值只能因有意的变化而移动。改动 baselines 或 config.json 的 PR
+  # 必须在描述里写明原因；脚本从 base 提交读取，PR 不能改写它来自证通过。
+  baseline-rationale:
+    name: Baseline / threshold rationale
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout pull request with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout trusted rationale script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trusted
+          persist-credentials: false
+
+      - name: Assert rationale for baseline or threshold changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt"
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          node .trusted/.github/scripts/assert-baseline-rationale.mjs \
+            "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
+
   # The public cj package declares `^22.18.0 || >=24.11.0`; the main V&V job runs the
   # CI default (currently 26). Exercise the declared floor so the engines
   # range is a tested promise instead of a claim.

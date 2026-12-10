@@ -26,6 +26,12 @@
 - [ ] 若涉及 engine：测试执行了真实 quickjs-wasi，未使用 mock。
 - [ ] 若涉及 ontology：`onto_validate` / `onto_lint` / SHACL 与 `ontology/shapes/cj-invariants.sparql` 中的全部 ASK 通过。
 
+### 基线 / 阈值变更原因
+
+<!-- 仅当本 PR 修改 `packages/verification/src/vv/baselines/` 或 `config.json` 时填写：
+      哪些值有意变化、为什么不是为了消除失败、对应的输出或证据变化。留空会使 CI 的
+      `Baseline / threshold rationale` 检查失败。 -->
+
 ## 4. 不变量与安全边界
 
 - [ ] 没有放宽 fail-closed：验证失败仍回退原始输入。

@@ -41,6 +41,8 @@ pnpm vv
 
 `pnpm vv` 是仓库级定义：检查、测试、验证、评估、确认与验收六个阶段；lane 与阈值全部由 `packages/verification/src/vv/config.json` 定义。证据写入 `.vv/reports/<run-id>/`。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
 
+基线 / 阈值变更的 PR 描述理由已由 CI 强制（`.github/scripts/assert-baseline-rationale.mjs`），不在本文重复。
+
 同时满足：
 
 - [ ] 没有放宽 fail-closed：`clean` / `restore` / `rebuild` 失败仍回退原始输入。
