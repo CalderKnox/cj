@@ -89,30 +89,14 @@ createSandbox(options)
 
 ## 配置模型
 
-```js
-{
-  profile: "chrome-120-macos" | "chrome-120-windows" |
-           "firefox-121-windows" | "safari-17-macos",
-  seed: 0x9e3779b9,          // 同时驱动 Math.random 与 crypto 熵流
-  shims: ["core", "events", "navigator", ...],
-  overrides: { navigator: { userAgent: "..." } },
-  limits: { timeoutMs, memoryLimitBytes, maxStackSizeBytes,
-            maxSourceLength, maxResultDepth, maxResultEntries,
-            maxLogEntries, maxStringLength },
-  policy: { cloakNative, scrubStack, captureStack, freezeIntrinsics,
-            codeGeneration },
-}
-```
-
-可用 installer：`core`、`events`、`navigator`、`location`、`screen`、 `document`、`storage`、`timers`、`performance`、`crypto`、`console`、 `network`、`intl`、`platform`、`webapi`、`stealth`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
+沙箱配置由 `profile`、`seed`、`shims`、`overrides`、`limits`、`policy` 与 `clock` 组成，选项形状见 `packages/engine/src/sandbox.ts` 的 `SandboxOptions`：补环境字段以 `packages/engine/src/shim/config.ts` 为准，可用 profile 见其 `PROFILES`；`limits` 字段见 `packages/engine/src/runtime/limits.ts` 的 `RuntimeLimits`；`seed` 同时驱动 `Math.random` 与 `crypto` 熵流；可用 installer 见 `packages/engine/src/shim/installers/index.ts` 的 `INSTALLER_NAMES`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
 同一注入块内按序声明，仍然不携带宿主闭包。
 
 ### 去特征层（stealth / platform / intl / webapi）
 
-`stealth` 在最后运行，删除 quickjs-wasi 自带但目标浏览器没有的全局
-（`InternalError`（非 Firefox）、`SuppressedError`、`DisposableStack`、`Float16Array`、 `Iterator`、非隔离上下文的 `SharedArrayBuffer` / `Atomics`），并按 profile 补齐 `window.chrome`、`window.safari`、Firefox 的 `moz*` 表面。
+`stealth` 在最后运行，删除 quickjs-wasi 自带但目标浏览器没有的全局，并按 profile 补齐 `window.chrome`、`window.safari`、Firefox 的 `moz*` 表面。
 
-`platform` 与 `webapi` 补齐 QuickJS 缺失的现代 API：`Intl`、 `structuredClone`、`AbortController`、`Blob`/`File`/`FormData`/`FileReader`、 `WebAssembly`（形状与空模块校验）、`Notification`、`RTCPeerConnection`、 `AudioContext`、`MediaStream`、`MessageChannel`/`BroadcastChannel`、 `customElements`、`CSS`、`visualViewport` 以及 HTML 元素 / Canvas 2D / WebGL 形状。`intl` 与 `Date` 的本地时间方法共享同一份配置时区，避免 `getTimezoneOffset()` 与 `toString()` 相互矛盾。
+`platform` 与 `webapi` 补齐 QuickJS 缺失的现代 API；`intl` 与 `Date` 的本地时间方法共享同一份配置时区，避免 `getTimezoneOffset()` 与 `toString()` 相互矛盾。具体删除的全局与补齐的 API 清单以 `packages/engine/src/shim/installers/` 下各 installer 为准。
 
 `Function.prototype.toString` 会把 QuickJS 的多行 native 源码统一为 V8 的
 单行 `function f() { [native code] }`；QuickJS 的 `Error.stack` 由原型 getter 改写为浏览器格式（含 header、页面 URL 与缩进），并删除 `Error.captureStackTrace` / `Error.prepareStackTrace`。用户代码的脚本 URL 直接使用配置页面 URL，不再出现 `bundle.js`。
@@ -135,7 +119,7 @@ pnpm vitest run packages/verification/src/engine
 pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证据链
 ```
 
-- **对抗性探针**：`packages/engine/src/verify/probes`，当前 64 条，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源。
+- **对抗性探针**：`packages/engine/src/verify/probes`，id 列表以 `packages/engine/src/verify/probes/index.ts` 的 `PROBE_IDS` 为准，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源。
 - **性质测试**：`packages/verification/src/engine/property.test.ts`（fast-check）。
 - **形式化证明**：`packages/verification/src/engine/formal.test.ts`（z3），证明时钟单调、加法
   结合、长度/条目边界等数学不变量。

@@ -1,14 +1,6 @@
 # packages/restore/src — 代码还原层
 
-`restore` 由原变换层升维而来：除了语法变换与分析、建模，还负责编排 `packages/engine/src` 提供的封闭运行时与等价性验证。
-
-| 目录 | 职责 |
-| --- | --- |
-| `model/` | directives / module / binding 结构契约、变换统计 |
-| `transformer/` | 守卫式变换 pass 及其 helper，按表达式、语句、声明、控制流、语法等分类；`expression/` 另含沙箱封闭表达式与动态常量求值（仅 `--sandbox` 路径） |
-| `rebuild.ts` | 无副作用固定点重建 |
-| `clean.ts` | `cleanBundle()`：一站式 fail-closed 清洁（强制验证） |
-| `restore.ts` | `restoreProgram()`：重建 + 闭环境等价 + fail-closed 审计 |
+`restore` 由原变换层升维而来：除了语法变换与分析、建模，还负责编排 `packages/engine/src` 提供的封闭运行时与等价性验证。各文件的职责不在本文件重复：分层职责见[还原规格 §2](../../../docs/restore-spec.md#2-分层架构)，包级定位见根 [README → 目录结构](../../../README.md#目录结构)。
 
 固定点驱动位于 `packages/core/src/shared/fixpoint.ts`：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；`rebuild` 在振荡或 `maxRounds` 未收敛时回退输入。动态求值只接收 `packages/engine/src` 提供的沙箱执行器，`rebuildBundle()` 仍然从不执行输入。
 
