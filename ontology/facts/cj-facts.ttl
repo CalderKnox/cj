@@ -101,7 +101,7 @@ cj:cliAdaptersModule a cj:CliModule ;
 
 cj:cliModelComponent a cj:Component ;
     rdfs:label "packages/cj/src/cli/model.ts"@en ;
-    rdfs:comment "CLI 的 strict 归一化模型：mode、input/output、parser、analysis、budget、sandbox、verification、evidence、reduction 与 transform 分组；parser、adapters 与 runner 共用同一契约。"@zh ;
+    rdfs:comment "CLI 的 strict 归一化模型：mode、input/output、meta、parser、format、analysis、engine、sandbox、verification、evidence、reduction 与 transform 分组，engine 分组承载 maxPasses / maxRounds / timerHorizonMs 预算；parser、adapters 与 runner 共用同一契约。"@zh ;
     cj:sourceFile "packages/cj/src/cli/model.ts" .
 
 cj:libraryModule a cj:LibraryModule ;
