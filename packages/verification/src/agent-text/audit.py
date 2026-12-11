@@ -43,6 +43,10 @@ def audit(repo, tree, transcript, inventory):
     direct, searched, referenced, suspicious, tooling = set(), set(), set(), [], []
     command_count = 0
     tokens = None
+    if not transcript.exists():
+        return {"completed": False, "directReadCandidates": [], "externalToolingCommands": [],
+                "loggedToolCalls": 0, "mentionedInToolArguments": [], "searchOutputPaths": [],
+                "suspiciousCommands": [], "usage": None}
     for line in transcript.read_text().splitlines():
         try:
             event = json.loads(line)
