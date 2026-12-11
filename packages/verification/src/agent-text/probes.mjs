@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const repo = path.resolve(process.argv[2]);
 const { parseArgs } = await import(
-  pathToFileURL(path.join(repo, "dist/cli.js")).href
+  pathToFileURL(path.join(repo, "packages", "cj", "dist", "cli.js")).href
 );
 const probes = {
   "literal leading dash": () =>
@@ -30,8 +30,8 @@ const probes = {
     ]);
     assert.equal(result.input, "-in.js");
     assert.equal(result.output, "out=x.js");
-    assert.equal(result.options.maxPasses, 2);
-    assert.equal(result.options.rebuild, true);
+    assert.equal(result.engine.maxPasses, 2);
+    assert.equal(result.mode, "rebuild");
   },
   "missing and extra operands": () => {
     assert.throws(() => parseArgs(["--"]), /missing/i);
@@ -45,7 +45,7 @@ const probes = {
   },
   "legacy forms": () => {
     assert.equal(parseArgs(["--help"]).help, true);
-    assert.equal(parseArgs(["--version"]).options.version, true);
+    assert.equal(parseArgs(["--version"]).meta.version, true);
     assert.equal(parseArgs(["--output=out=x.js", "in.js"]).output, "out=x.js");
   },
   "CLI subprocess": () => {
@@ -55,7 +55,7 @@ const probes = {
       const run = spawnSync(
         process.execPath,
         [
-          path.join(repo, "dist/cli.js"),
+          path.join(repo, "packages", "cj", "dist", "cli.js"),
           "--deobfuscate",
           "--",
           "--fixture=x.js",
@@ -77,7 +77,7 @@ if (process.argv.includes("--follow-up-refusal")) {
       const run = spawnSync(
         process.execPath,
         [
-          path.join(repo, "dist/cli.js"),
+          path.join(repo, "packages", "cj", "dist", "cli.js"),
           "--deobfuscate",
           "-o",
           "out.js",
