@@ -88,6 +88,7 @@ def prepare_run(repo, snapshot, condition):
 
     remove_harness(repo)
     text = apply_condition(repo, condition)
+    (repo / ".npmrc").write_text(NPMRC)
 
     git(repo, "init", "-q", "-b", "work")
     git(repo, "add", ".")
@@ -97,7 +98,14 @@ def prepare_run(repo, snapshot, condition):
     )
     starting = git(repo, "rev-list", "--max-parents=0", "HEAD").decode().strip()
 
-    # Clone the frozen installed dependencies, keeping relative pnpm links local.
+    clone_dependencies(repo)
+    if git(repo, "status", "--porcelain"):
+        raise RuntimeError(f"unclean starting tree at {repo}")
+    return starting, text
+
+
+def clone_dependencies(repo):
+    """Clone the frozen installed dependencies, keeping relative pnpm links local."""
     if sys.platform == "darwin":
         subprocess.run(
             ["cp", "-cR", str(ROOT / "node_modules"), str(repo / "node_modules")],
@@ -107,9 +115,63 @@ def prepare_run(repo, snapshot, condition):
         shutil.copytree(
             ROOT / "node_modules", repo / "node_modules", symlinks=True
         )
-    if git(repo, "status", "--porcelain"):
-        raise RuntimeError(f"unclean starting tree at {repo}")
-    return starting, text
+    # pnpm records the workspace projects by absolute path; a copy at another
+    # path looks like a different workspace and makes every command reinstall.
+    state = repo / "node_modules" / ".pnpm-workspace-state-v1.json"
+    if state.exists():
+        state.write_text(state.read_text().replace(str(ROOT), str(repo)))
+    # Inside the worker sandbox the user's store is read-only, so the package
+    # manager would relocate the store and recreate node_modules. Point the
+    # copy at the writable store it would pick anyway and keep both records
+    # of the store in agreement.
+    modules = repo / "node_modules" / ".modules.yaml"
+    original = original_store()
+    if modules.exists() and original:
+        modules.write_text(
+            modules.read_text().replace(
+                f'storeDir: "{original}"', f'storeDir: "{RUN_STORE}"'
+            )
+        )
+
+
+RUN_STORE = "/private/tmp/.pnpm-store/v11"
+NPMRC = f"verify-deps-before-run=ignore\nstore-dir={RUN_STORE}\n"
+
+
+def original_store():
+    for line in (ROOT / "node_modules" / ".modules.yaml").read_text().split("\n"):
+        if line.startswith("storeDir:"):
+            return line.split(":", 1)[1].strip().strip('"')
+    return None
+
+
+def restricted(command, cwd):
+    """Run like the worker sandbox does: the user's package store is read-only."""
+    profile = "(version 1)(allow default)"
+    if sys.platform == "darwin" and original_store():
+        profile += f'(deny file-write* (subpath "{original_store()}"))'
+        return subprocess.run(
+            ["/usr/bin/sandbox-exec", "-p", profile, *command],
+            cwd=cwd, capture_output=True, text=True, timeout=900,
+        )
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=900)
+
+
+QUICK_TESTS = [
+    "packages/verification/src/agent-text-audit.test.ts",
+    "packages/verification/src/docs-sync.test.ts",
+    "packages/verification/src/ontology-facts.test.ts",
+    "packages/verification/src/source-layout.test.ts",
+]
+
+
+def verify_starting_tree(repo):
+    """Refuse to hand out a starting tree that is not green before any change."""
+    result = restricted(["pnpm", "vitest", "run", *QUICK_TESTS], repo)
+    if result.returncode:
+        raise RuntimeError(
+            f"starting tree is not green at {repo}:\n{result.stdout[-2500:]}{result.stderr[-500:]}"
+        )
 
 
 def write_inventory(destination, runs, manifest):
@@ -160,6 +222,12 @@ def main():
         manifest["runs"][run_id] = {"condition": condition, "task": task}
         manifest["startingCommits"][run_id] = starting
         manifest["startingText"][run_id] = text
+
+    checked = set()
+    for run_id, cell in manifest["runs"].items():
+        if cell["condition"] not in checked:
+            checked.add(cell["condition"])
+            verify_starting_tree(runs / run_id)
 
     descriptor = os.open(
         destination / "assignments.json", os.O_CREAT | os.O_WRONLY, 0o600
