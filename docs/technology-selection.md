@@ -21,7 +21,7 @@ cj 不应进行“把技术栈换成更流行实现”的重写。当前技术�
 6. **保留** Vitest、fast-check、六阶段 V&V、SHACL / SPARQL 和本体事实；这些是项目的差异化能力，不是可被普通 CI 配置替代的附属品。
 7. **不选择**一次性重写运行时语义、浏览器默认 oracle、MLIR 运行时、微服务化或为了降低实现成本而放宽 fail-closed 的替代方案。`packages/*/src` 全部是 strict TypeScript。测试与 V&V harness 作为私有 workspace 包 `@cj/verification` 同样是 strict TypeScript，并由根 `tsc -b` 的 project references 检查；`scripts/` 与独立实验探针保留可直接由 Node 执行的 JavaScript。
 
-JavaScript 只保留为 guest 代码、生成代码、独立实验探针（`packages/verification/src/agent-text/probes.mjs`、`packages/verification/src/agent-text/probes-transform.mjs`）与构建工具层。
+JavaScript 只保留为 guest 代码、生成代码、`packages/verification/src/agent-text/` 下的独立实验探针与构建工具层。
 
 ## 1. Reframe：先把“选型对象”换对
 
@@ -135,7 +135,7 @@ CJIR v2 的选择已经在 `docs/analysis-ir-design.md` 中被限定为：
 开发规则：
 
 - **新文件必须是 `.ts`**；禁止新增无类型 JavaScript 文件、裸 `any`、`@ts-ignore` 或 `@ts-nocheck`（lint 预设以 `typescript/no-explicit-any` 与 `typescript/ban-ts-comment` 强制）。
-- `scripts/` 是构建编排层，`packages/verification/src/agent-text/probes.mjs` 与 `packages/verification/src/agent-text/probes-transform.mjs` 是独立实验探针，它们保留可直接执行的 JavaScript。
+- `scripts/` 是构建编排层，`packages/verification/src/agent-text/` 是独立实验探针，它们保留可直接执行的 JavaScript。
 - QuickJS guest shim 与生成代码可以继续输出 JavaScript 字符串，但宿主侧构造、校验和证据逻辑必须是 TypeScript。
 - `object` 不能代替领域模型；跨包边界需要可判别的联合类型、品牌类型或 `satisfies` 约束。
 - 类型通过不能替代运行时差分、闭环境重放或语义证明。
