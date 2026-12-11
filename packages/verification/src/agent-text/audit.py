@@ -123,7 +123,7 @@ def manipulation(trees, assignments):
     for condition, members in by_condition.items():
         if any(member != members[0] for member in members):
             problems.append(f"starting trees differ within condition {condition}")
-    reference = by_condition["A"][0]
+    reference = next(iter(by_condition.values()))[0]
     for condition, members in by_condition.items():
         for path, blob in members[0].items():
             if reference.get(path) != blob and not MATERIAL.fullmatch(path):
@@ -180,6 +180,13 @@ def main():
 
     # Loaded here rather than at import: a unit test loads this module alone.
     protocol = json.loads((HERE / "protocol.json").read_text())
+    # Conditions declared identical to another expose the same runs.
+    for condition, spec in protocol["conditions"].items():
+        twin = spec.get("identicalTo")
+        if twin:
+            for row in rows:
+                if row["condition"] == twin:
+                    rows.append({**row, "condition": condition})
     tasks, selected = {}, {}
     for task in protocol["tasks"]:
         tasks[task], selected[task] = scorecard(rows, task, protocol)
@@ -188,6 +195,10 @@ def main():
         path for row in rows for path in
         set(row["audit"]["directReadCandidates"]) | set(row["audit"]["searchOutputPaths"])
     )
+    measured = [
+        key for key in next(iter(inventory.values())).keys()
+        if key not in ("path", "conditions")
+    ]
     exposed = {
         path: details["conditions"] for path, details in inventory.items()
         if details["conditions"]
@@ -200,7 +211,7 @@ def main():
             condition: sum(
                 int(details[condition] or 0) for details in inventory.values()
             )
-            for condition in protocol["conditions"]
+            for condition in measured
         },
         "openedByCondition": {
             condition: sorted(

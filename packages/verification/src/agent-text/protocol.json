@@ -22,8 +22,9 @@
   },
   "conditions": {
     "A": {
-      "label": "Full current root instructions and all domain reference docs",
-      "keepParagraphs": [0, 1, 2, 3]
+      "label": "Same text as B: the prune removed the only paragraph that differed; not run separately",
+      "keepParagraphs": [0, 1, 2, 3],
+      "identicalTo": "B"
     },
     "B": {
       "label": "Domain root instructions only: A minus the paragraph that restates mechanical checks, plus all domain reference docs",

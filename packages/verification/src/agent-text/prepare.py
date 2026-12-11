@@ -207,10 +207,15 @@ def main():
     runs = destination / "runs"
     runs.mkdir()
 
+    # A condition that exposes the same text as another is not run twice.
+    active = [
+        condition for condition, spec in PROTOCOL["conditions"].items()
+        if "identicalTo" not in spec
+    ]
     cells = [
         (condition, task)
         for task in PROTOCOL["tasks"]
-        for condition in PROTOCOL["conditions"]
+        for condition in active
         for _ in range(PROTOCOL["replicatesPerCondition"])
     ]
     secrets.SystemRandom().shuffle(cells)
