@@ -31,6 +31,20 @@
 
 > 本批次按逻辑独立的原子提交拆分，顺序为：源码布局守卫 → 本体事实测试 → V&V config 修复 / 基线刷新 → VV-VALIDATE-1 文案 → 代理文本协议 v2 → 提示注入检验 → CI baseline-rationale → .github 协作文档 → docs/cli.md 选项参考 → .github 指针修正 → README → analysis 文档 → restore 文档 → engine / V&V / verification / ontology 文档 → AGENTS.md → 代理文本分类表 → 本体证据 → docs-sync 测试 → 本日志。
 
+#### 代理文本消融：试运行缺陷修复与条件去重（2026-12-11）
+
+- 协议 v2 的首批运行作为试运行，不计分；本批次修复其中暴露的三个缺陷，均与被测文本无关。CLI 探针 `packages/verification/src/agent-text/probes.mjs` 改为从 `packages/cj/dist/cli.js` 导入，并按 `parseArgs()` 现行的归一化模型断言 `engine.maxPasses`、`mode` 与 `meta.version`；此前指向的打包路径与返回形状都已不存在。
+- `prepare.py` 把依赖复制提取为 `clone_dependencies()`：复制已安装的 `node_modules` 之后，改写 pnpm 工作区状态中按绝对路径记录的仓库位置，并把 `.modules.yaml` 里 `storeDir:` 一行记录的 store 换成运行使用的可写 store；仓库原本没有 `.npmrc`，现在每个运行写入一份，因此进入起始提交。新增 `verify_starting_tree()`：发出任务之前，每个实际运行的条件取一个运行，执行四个快速测试（`agent-text-audit`、`docs-sync`、`ontology-facts`、`source-layout`）；在 macOS 上，只要 `.modules.yaml` 里有这样一行，就用 `sandbox-exec` 把该 store 设为只读，与 worker 沙箱一致。不通过的起始树不发放。
+- `grade.py` 在构建提交之前删除 worker 留下的 `node_modules`，用 `clone_dependencies()` 重新复制冻结依赖，使每个提交都在未被动过的依赖上构建；只重置根 `node_modules`，各包目录下的 `node_modules` 不重建。
+- 污染审计（`audit.py`）改为逐个命令段判断：只有既指向本次运行之外、又涉及文本或 harness 文件（`TEXT_OR_HARNESS`）的命令段才计入 `suspiciousCommands`；命令段里的 `node_modules` 先被剔除，涉及其他 checkout 的命令另行计入 `externalToolingCommands`。点名 `assignments.json`、或同时出现 `node_modules` 与 `SKILL.md` 的命令仍整条计入 `suspiciousCommands`。缺失 transcript 的运行返回 `completed: false` 的结果并保持不可计分，不再让整批审计因 `FileNotFoundError` 中断。
+- 条件去重：`protocol.json` 把 A 声明为与 B 文本相同（`identicalTo`），不再单独运行，裁决化为 B 对 C。`prepare.py` 只准备未声明 `identicalTo` 的条件；`audit.py` 把 B 的运行复制进 A 的记分卡，操作检验不再固定以 A 为基准、改以任务清单中最先出现的条件为基准，清单合计按实际测得的条件列计算。B、C 在每个任务下各运行 3 次。
+- `protocol.json` 登记三条修正：`pilotAmendment`、`conditionAmendment` 与第二次 `quotaAmendment`，说明前两次尝试为何没有得分以及计分批次改动了什么。
+- `docs/technology-selection.md` 改为用 `packages/verification/src/agent-text/` 目录指代独立实验探针，不再逐个列出文件名；起始树不包含 harness，逐个列出文件名会使运行内的文档路径检查失败。
+- `ontology/facts/cj-facts.ttl` 修正 `cj:cliModelComponent` 的注释：`CliModel` 的分组是 meta、parser、format、analysis、engine 等，没有 `budget` 分组，预算字段（`maxPasses`、`maxRounds`、`timerHorizonMs`）位于 engine 分组。只改注释字符串，个体、形状与不变量不变。
+- 完整六阶段 V&V `2026-12-11T10-28-03-183Z` **ACCEPTED**：检测 **13/13**、测试 **2993/2993**（lanes **12/12**）、验证 **39/39**、评估 lanes **36/36**（score **97.2**、p95 **24.511ms**）、确认 **11/11**（需求 **31/31**）、验收 **16/16**。本批次没有新增或修改测试，未调整 `minTests`、基线或其他 V&V 阈值。
+
+> 本批次按逻辑独立的原子提交拆分，顺序为：CLI 探针 → 依赖迁移与起始树检查 → 评分前重建依赖 → 缺失 transcript → 污染审计 → 条件去重 → 协议修正登记 → technology-selection 文档 → 本体注释 → 本日志。
+
 ### 变更（Changed）
 
 #### `@cj/verification`：测试与 V&V 迁入 TypeScript workspace 包（2026-12-10）
