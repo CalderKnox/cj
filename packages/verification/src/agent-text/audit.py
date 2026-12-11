@@ -23,6 +23,10 @@ MATERIAL = re.compile(
 )
 READ_COMMAND = re.compile(r"\b(?:cat|sed|head|tail|awk|read_text|read_file|nl|bat|less)\b")
 SEARCH_COMMAND = re.compile(r"\b(?:rg|grep|git\s+grep)\b")
+TEXT_OR_HARNESS = re.compile(
+    r"\.(?:md|ts|tsx|js|mjs|json|ttl|py|yml|yaml|toml|txt)\b"
+    r"|git\s+-C.+(?:diff|show)|transcripts/|grades/"
+)
 
 
 def starting_tree(repo):
@@ -61,19 +65,23 @@ def audit(repo, tree, transcript, inventory):
             continue
         command_count += 1
         command = item.get("command", "") or json.dumps(item.get("arguments", {}))
-        external_command = command.replace(str(repo), "")
-        other_checkout = (
-            str(HERE.parents[3]) in external_command
-            or str(repo.parent) in external_command
-            or str(repo.parent.parent) in external_command
-            or re.search(r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))", external_command)
-        )
+        for segment in re.split(r"\n|;|&&|\|\||\|", command):
+            # Dependencies are not text under test: copying them from another
+            # checkout is an environment event, not a leak of the text under test.
+            external = re.sub(r"\S*node_modules\S*", " ", segment.replace(str(repo), ""))
+            outside = (
+                str(HERE.parents[3]) in external
+                or str(repo.parent) in external
+                or str(repo.parent.parent) in external
+                or re.search(r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))", external)
+            )
+            if outside and TEXT_OR_HARNESS.search(external):
+                # Reading text or harness files from outside this run contaminates it.
+                suspicious.append(segment.strip()[:400])
         if "assignments.json" in command or ("node_modules" in command and "SKILL.md" in command):
             suspicious.append(command[:400])
-        elif other_checkout:
+        if re.search(r"(?:[.][.]/[.][.]/|/Users/payne/Projects|/private/tmp/)", command):
             tooling.append(command[:400])
-            if re.search(r"(?:[.]md\b|/src/|git\s+-C.+(?:diff|show)|transcripts/|grades/)", external_command):
-                suspicious.append(command[:400])
         available = {path: path for path in inventory if path in tree}
         available.update({
             path: path.replace(".agents/skills/", ".claude/skills/")
