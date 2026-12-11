@@ -11,9 +11,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+
+from prepare import clone_dependencies
 
 HERE = Path(__file__).resolve().parent
 PROTOCOL = json.loads((HERE / "protocol.json").read_text())
@@ -35,7 +38,10 @@ def run(repo, *command, **kwargs):
 
 
 def build(repo):
-    """Build the submission from its own sources; return success and the log."""
+    """Build the submission from its own sources on pristine dependencies."""
+    shutil.rmtree(repo / "node_modules", ignore_errors=True)
+    clone_dependencies(repo)
+
     commands = [
         ["node", "scripts/clean-cj-dist.mjs"],
         ["node", "node_modules/typescript/bin/tsc", "-b", "--force", "--pretty", "false"],
