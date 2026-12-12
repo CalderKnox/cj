@@ -7,7 +7,9 @@
         "serve",
         "--mcp"
       ],
-      "alwaysLoad": true
+      "env": {
+        "CODEGRAPH_MCP_TOOLS": "explore,node,search,callers,callees,impact,files,status"
+      }
     },
     "context7": {
       "type": "stdio",
@@ -37,8 +39,7 @@
         "./.open-ontologies/config.toml",
         "--data-dir",
         "./.open-ontologies"
-      ],
-      "env": { }
+      ]
     }
   }
 }
