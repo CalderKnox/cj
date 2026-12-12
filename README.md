@@ -1023,6 +1023,7 @@ pnpm vv:detect                                        # 单阶段；也有 vv:te
 pnpm vv:baseline                                      # 重建检测基线（仅用于有意的输出变化）
 pnpm vv:score                                         # 重建深度 / 覆盖率记分板（混淆残留倍数）
 pnpm reconstruct:bench                                # 成对语料逆问题基准（证明规范形 + 独立 oracle）
+pnpm reconstruct:real                                 # 真实 npm dist 语料的还原率与深度度量（静态；--execute 加封闭运行时验证）
 pnpm engine:verify                                    # engine 探针 + 确定性报告
 
 # Git 钩子（已有依赖的工作区可手动安装）
@@ -1048,7 +1049,7 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 
 测试命令见[开发命令](#开发命令)。
 
-测试全部位于 `packages/verification/src/`，覆盖各 pass 的接受 / 拒绝样例与安全边界、`rebuild` / `restore` / `clean` 的 fail-closed 语义与性质测试，以及随机生成程序和真实 bundle 上**原代码 vs 去混淆代码的运行时行为对比**。分析与洞察的只读契约（CPG、洞察、`audit.insight`）同样在那里测试。
+测试全部位于 `packages/verification/src/`，覆盖各 pass 的接受 / 拒绝样例与安全边界、`rebuild` / `restore` / `clean` 的 fail-closed 语义与性质测试，以及随机生成程序和真实 bundle 上**原代码 vs 去混淆代码的运行时行为对比**。分析与洞察的只读契约（CPG、洞察、`audit.insight`）同样在那里测试。除配对语料外，`corpus/real/` 还收录了公开发布的真实 bundle；其来源、许可、sha256、测量算法与基线见[真实 bundle 度量](docs/real-bundle-metrics.md)。
 
 ## Verification & Validation（严格 V&V）
 

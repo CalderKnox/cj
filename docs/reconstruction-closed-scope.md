@@ -64,6 +64,8 @@
 
 程序级差分默认只使用 `node` + `quickjs` 两个 oracle；`reference` 在 `kind: "program"` 时显式 `skipped`（`packages/verification/src/reconstruction/oracle.ts:105-159`）。表达式带预置环境，避免两侧同报 `ReferenceError` 的假通过（`packages/verification/src/reconstruction/oracle.ts:161-172`）。
 
+真实 bundle 语料（未配对、无 canonical 真值）的 verified / reconstruction / accept 指标是**新增证据**，不替代也不放宽上述 oracle；定义与基线见 [real-bundle-metrics](real-bundle-metrics.md)。
+
 ---
 
 ## 2. 契约与观测的结构性约束
@@ -108,7 +110,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 | **Webpack unpacking** | **受限**（纳入默认路径） | 仅自包含 IIFE/UMD/浏览器 CJS；静态 factory 图；`require` 为字面量且唯一到达定义；无动态 `require` / `require.context` / 异步 chunk / `import()`；输出仍是 script；不得新增/删除可观测全局属性；不得提升 directive | O1 + O2 + O3 + O4 | `packages/restore/src/transformer/bundler/webpack.ts`（+ 共享 `factory-graph.js`） | P3-A（允许内部绑定）；若解包产生全局属性差异，还需内部绑定观测豁免；P3-C 语料 |
 | **Browserify unpacking** | **受限**（纳入默认路径） | 同上；只解释静态 `require('id')` 与可解释 shim；拒绝 `require` 别名/重绑定、非字面量实参、外部映射；`module.exports` 逃逸需静态可证 | O1 + O2 + O3 + O4 | `packages/restore/src/transformer/bundler/browserify.ts` | P3-A；P3-C |
 | **Modern bundler recovery** | **受限（仅 CJS/IIFE 子集）**；ESM 输出 **排除** | ESM 在 quickjs script 路径不可执行（`module-source-not-executable`）；`moduleLinkage` 禁止改写 import/export；只接受 `format=cjs` / `iife` 产物；动态 `import()` / 顶层 `await` / 外部 import 一律拒绝 | O1 + O2 + O3 + O4 | 复用 `bundler/` 的 front-end 适配器（可新增 `bundler/modern.ts`），不新增 ESM emitter | P3-A；P3-C；文档显式声明 ESM lane 排除 |
-| **ES6+ syntax recovery** | **受限**（逐类守卫） | `var→let/const` 仅函数局部，禁止 Program 顶层与循环闭包；箭头函数禁止 `this` / `arguments` / `new` / `prototype` / `name` / `length` / `yield` / 具名自引用；模板串禁止 tag / `String.raw` / 换行归一化差异 / 非字符串操作数；解构禁止 getter / 自定义 iterator / 符号 / `__proto__` / 副作用默认值；简写禁止可构造性与描述符差异；可选链/空值合并禁止 falsy 非 nullish、getter 与 `this` 改变 | O1 + O2 + O3 + O4 | `packages/restore/src/transformer/syntax/es6.ts` | P3-C；无需契约改动（仅局部变换；Program 顶层显式拒绝） |
+| **ES6+ syntax recovery** | **受限**（逐类守卫） | `var→let/const` 仅函数局部，禁止 Program 顶层与循环闭包；**循环头 `var→let` 仅在无闭包捕获、无循环外引用、无 TDZ 读取、无重复声明且无动态作用域时接受**；箭头函数禁止 `this` / `arguments` / `new` / `prototype` / `name` / `length` / `yield` / 具名自引用；模板串禁止 tag / `String.raw` / 换行归一化差异 / 非字符串操作数；解构禁止 getter / 自定义 iterator / 符号 / `__proto__` / 副作用默认值；简写禁止可构造性与描述符差异，**`{ a: function (...) {} } → { a(...) {} }` 仅在对象是局部不可重绑定绑定、函数身份只用于直接调用或成员赋值时接受**；可选链/空值合并禁止 falsy 非 nullish、getter 与 `this` 改变 | O1 + O2 + O3 + O4 | `packages/restore/src/transformer/syntax/es6.ts` | P3-C；无需契约改动（仅局部变换；Program 顶层显式拒绝） |
 | **Async/await reconstruction** | **受限**（仅原生 Promise） | `Promise` / `Promise.prototype.then` 必须未被遮蔽或改写；无自定义 thenable；无 monkey-patch；`await` 与 `.then` 的微任务 tick 差异必须由 O1 接受或静态拒绝；async 函数不可构造、无 `prototype`、`name` / `length` 变化需守卫 | O1（含微任务结算与日志顺序）+ O2 + O3 + O4 | `packages/restore/src/transformer/async/await.ts` | P3-C；若函数值暴露，依赖 P3-B 或静态 name/length 守卫；与 TS `__awaiter/__generator` 协同 |
 | **Class reconstruction** | **受限（窄子集）** | 只处理「构造函数 + 原型方法」的窄形态；必须守卫 prototype 身份/逃逸、属性描述符（可枚举性差异）、`name` / `length`、`new` 调用、sloppy `this`、class 严格模式、继承/getter/static/私有字段一律排除；禁止 Program 顶层（全局属性与 TDZ 差异） | O1 + O2 + O3 + O4 + 静态描述符/身份守卫证明 | `packages/restore/src/transformer/class/class.ts` | P3-B（描述符 / name / length 观测扩展）或等价的强制静态守卫；P3-C |
 | **TS helper recovery** | **受限**（允许清单内） | 只允许 `__awaiter` / `__generator` / `__assign` / `__rest` / `__spreadArray` / `__read` / `__extends`；helper 必须精确匹配已知 emitter 形态、未改写、未别名/重绑定、未暴露；排除 `__decorate` / `__param` / `__metadata`；顶层 helper 删除与 `programBindings` / 全局属性观测冲突，需决策 | O1 + O2 + O3 + O4 + helper 形态哈希校验 | `packages/restore/src/transformer/typescript/helpers.ts` | P3-A（内部绑定）+ P3-C；顶层 helper 还需内部绑定观测豁免（或收窄为函数作用域 helper）；`__awaiter/__generator` 依赖 async；`__extends` 依赖 class |
@@ -219,6 +221,11 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 
 - 禁止 Program 顶层：顶层 `var` 创建全局自有属性，顶层 `let` / `const` 不创建；快照会观察到 `added` 差异（`packages/engine/src/snapshot.ts:113-120`），O1 判 `different`。
 - 禁止循环闭包：`for (var i...)` 中捕获 `i` 的闭包在 `let` 下变为每迭代绑定，语义改变。
+- 禁止循环外引用：循环结束后仍读取 `var` 绑定的位置在 `let` 下不再可见。
+- 禁止 TDZ：`for (var i = i + 1;;)` 在 `let` 下读取未初始化绑定；`for (var x of x)` 的右侧同理。
+- 禁止重复声明：同一名字的多个 `var` 声明合并成一个绑定；改成 `let` 会变成重复声明。
+- 禁止动态作用域：存在直接 `eval` / `with` 时，循环外代码可能通过动态名称读取绑定。
+- 满足上述条件的循环头 `var→let` 接受，并记录 `function-local-binding` / `let` 裁决。
 - 禁止可观测 TDZ：声明前读取、声明前调用、`typeof` 之外的早读。
 - 禁止重声明 / Annex B / 与函数声明同名等提升差异；禁止 `eval` / `with` 动态作用域。
 - `const` 仅在初始化后无写入时允许；有写入用 `let`。
@@ -235,7 +242,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 **(c) 字符串拼接 → 模板串**
 
 - 只接受无 tag、无 `String.raw` 的模板；
-- 每个操作数必须已被证明为 string（或字面量 string），否则 `+` 可能是数值加法；
+- 每个操作数必须已被证明为 string（或字面量 string），否则 `+` 可能是数值加法；字符串字面量、无表达式模板，以及**不可重绑定且已初始化到字符串字面量的局部绑定**可证明为 string；
 - 拒绝 `ToString` 可能触发 `valueOf` / `Symbol.toPrimitive` / getter 的操作数（accessor 值不可观测：restore-spec:86-88）；
 - 拒绝操作数含换行转义等会被模板 cooked 值归一化的形态（CRLF / CR → LF 差异）；
 - 求值顺序必须与 `+` 链一致。
@@ -252,6 +259,7 @@ Webpack / Browserify 的模块体位于 factory 函数作用域内；「unpackin
 
 - `{ x: x }` → `{ x }` 安全（键顺序不变）；
 - 方法简写会改变可构造性、`name` / `length`、`prototype`（对象方法不可构造；函数表达式属性可构造），必须守卫；
+- 允许的窄子集：`{ a: function (x) { ... } } → { a(x) { ... } }`。前提是对象字面量绑定在函数局部的不可重绑定标识符上，且该绑定的每个引用都是 `obj.a(...)` 直接调用或 `obj.a = ...` 成员赋值；任何身份读取（传参、返回、`new`、`.prototype` / `.name` / `.length`、解构、展开、反射）都拒绝。方法保留 `this` / `arguments` / `length` / 推断 `name`，只移除可构造性与 `prototype`；身份守卫保证这些差异不可观察；
 - getter / setter 简写改变属性描述符，默认排除。
 
 **(f) 可选链 / 空值合并**
