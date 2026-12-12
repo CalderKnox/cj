@@ -12,7 +12,20 @@
 - 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
 - 代理文本消融工具适配 verification workspace 布局：准备脚本定位仓库根、打包探针使用被测工作区依赖，审计识别 `packages/` 与 `scripts/` 下的 Markdown。
 
-> 本批次按逻辑独立的原子提交拆分，顺序为：workspace 包与构建接线 → analysis → restore → reconstruction → engine / optimization / rebuild → root / CLI / acceptance → V&V checks / harness → stages / validate → stage-order JSON → V&V CLI / config → baselines → CI → 文档 → 本体 → 本日志。
+#### 真实 bundle 语料与 ES6 还原深度（2026-12-12）
+
+- 新增真实 bundle 语料 `corpus/real/`：106 个 npm 发布 dist 文件（7.48 MiB），逐条记录 registry / CDN URL、抓取时间、SPDX 许可（选定宽松分支）与 sha256；抓取失败（过大 7、占位 stub 10、registry 元数据 6、许可未入选 5）写入 `manifest.json.failures`，ESM 入口不丢弃，保留后按 `excludedModule` 计入 eligible 排除（5 个）。抓取脚本 `scripts/fetch-real-corpus.mjs` 只下载与解析，不执行语料；执行仍只发生在 quickjs-wasi 封闭运行时。语料字节是证据，`.gitattributes` 对 `corpus/real/bundles/**` 关闭换行归一化（`-text`）与文本 diff（`-diff`）；否则带 CRLF 的发布文件在 checkout 后 sha256 不再匹配。
+- 新增真实 bundle 度量入口 `packages/verification/src/reconstruction/real-corpus.ts` 与 `real-cli.ts`：定义 eligible / verifiedRate / reconstructionRate / accepts 深度 / family 覆盖 / 拒绝码直方图；新增 `real-corpus.test.ts` 锁定 provenance、分类、指标算法与排除口径。指标只新增基线，不修改既有 O1/O2/O3/O4 判定。
+- 新增 `docs/real-bundle-metrics.md` 记录语料来源、三项指标与深度指标的精确算法、基线（106 bundles / 101 eligible / 100 verified / 24,061 accepts / 181,218 rejects；已知 family 5 个、已知 packaging 2 个 recovered）与限制。报告同时按 generator family 与 packaging 形态（cjs / esm / umd / iife / unknown）聚合；`unknown` 不计入覆盖数。
+- ES6 语法恢复加深（`packages/restore/src/transformer/syntax/es6/var-bindings.ts`）：循环头 `var→let` 不再一律拒绝；仅当绑定是函数局部、所有引用在循环内、未被嵌套函数捕获、无 TDZ 读取、无重复声明且无直接 `eval` / `with` 时接受。新增接受用例（for / for-in / for-of）与拒绝用例（闭包捕获、循环外引用、自引用初始化器、for-of 右侧读取、Program 顶层）。
+- ES6 语法恢复加深（`shorthand-properties.ts`）：新增 `{ a: function (x) { ... } } → { a(x) { ... } }`。守卫要求对象字面量绑定在函数局部的不可重绑定标识符上，且该绑定的每个引用都是直接成员调用或成员赋值；`new`、身份读取、解构、展开、反射、`arguments.callee` 一律拒绝；方法体不得通过 `this.a` / `this[动态键]` 读取自身，也不得把 `this` 作为值传出。方法保留 `this` / `arguments` / `length` / 推断 `name`，只移除可构造性与 `prototype`。新增接受用例与拒绝用例（对象逃逸、成员读取、`new`、命名函数、可变绑定、`this` 自引用 / 泄漏 / 动态键）。
+- ES6 语法恢复加深（`template-literals.ts`）：`+` 链的操作数除字符串字面量 / 无表达式模板外，还接受不可重绑定、已在读取前初始化到字符串字面量的局部绑定；模板保留 `${name}`，不折叠。非字符串绑定、可重绑定绑定与参数仍然拒绝。
+- `ontology/facts/cj-facts.ttl` 新增 `cj:es6SyntaxPass`、`cj:es6ForHeadBindingGuard`、`cj:es6LocalMethodIdentityGuard` 与 `cj:reconstructionClosedScopeDoc` / `cj:realBundleMetricsDoc`，附源码证据。
+- 在上述改动后的真实语料静态测量中，accept 事件从 22,702 增至 24,061（+5.99%），reject 事件从 184,502 降至 181,218；完整 `restoreProgram` 基线仍以 `replays = 2` 复测。两份基线用同一测量代码产出：`baseline-before.json` 为三个 ES6 提交之前的状态，`baseline.json` 为当前状态。运行时套件从 162 files / 2,993 tests 增至 163 files / 3,034 tests，全部通过；未修改既有测试、基线、阈值或 oracle。
+- 本批未完成：VM 去虚拟化、ESM 执行与 Node 差分引擎、Rollup/esbuild/Vite 的专门 unpacking、JSX/source map；`vm-bytecode` family 暂无可靠公开样本。这些能力保持关闭，不进入默认路径。
+- 完整六阶段 V&V `2026-12-11T22-17-08-695Z` **ACCEPTED**：检测 **13/13**（drift 0）、测试 **3034/3034**（lanes **12/12**）、验证 **39/39**（differential **36/36**、validations **11/11**）、评估 lanes **36/36**（score **97.2**、p95 **23.888ms**）、确认 **11/11**（需求 **31/31**）、验收 **16/16**。`tsc -b` 与 lint 同时通过；推送前在最终工作树上复跑 `pnpm vv`（`2026-12-12T05-27-25-635Z`），六阶段同样 **ACCEPTED**，各阶段通过与 lane 计数一致（p95 随机器为 24.708ms）。
+
+> 本批次（真实 bundle 语料与 ES6 还原深度）按逻辑独立的原子提交拆分，顺序为：忽略 Vitest 缓存目录 → 真实语料抓取与清单（含 `.gitattributes`）→ ES6 循环头 `var→let` → ES6 模板串证明字符串操作数 → ES6 本地方法简写 → 度量、测试与两份基线 → 文档 → 本体 → 本日志。
 
 #### 代理文本审计：散文规则转为可执行检查（2026-12-11）
 
@@ -57,6 +70,8 @@
 - 检测基线只更新 `generatedAt`（`2026-12-10T13:39:31.542Z`）与 `configHash`（`9ed26bb0…`），原因是扫描根与 V&V 配置路径迁移到 `packages/verification`；`corpusHash`（`4c1357a0…`）与用例输出、阈值均未改变。`test-files.json` 仅把 98 个条目的 `tests/*.test.js` 路径重映射为 `packages/verification/src/*.test.ts`，各文件用例数不变。
 - 类型化过程中仅对 malformed 输入路径补充 fail-closed 检查（例如 V&V 参数缺值、缺失/非对象证据字段），有效输入与既有证据形状保持不变。
 - `check/lint` 的扫描根改为显式源码目录：`oxlint` 实际扫描 **590** 个文件（迁移前 spawn 无法展开 `packages/*/src` 字面量，只报告 2 个文件，lint 覆盖实际失效）；检测基线的 `configHash` 因此再次更新，阈值与用例结果不变。
+
+> 2026-12-10 的 `@cj/verification` workspace 迁入批次按逻辑独立的原子提交拆分，顺序为：workspace 包与构建接线 → analysis → restore → reconstruction → engine / optimization / rebuild → root / CLI / acceptance → V&V checks / harness → stages / validate → stage-order JSON → V&V CLI / config → baselines → CI → 文档 → 本体 → 本日志。
 
 ## [2.0.0] - 2026-12-10
 
