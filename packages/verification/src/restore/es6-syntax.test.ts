@@ -275,6 +275,16 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     },
   },
   {
+    name: "proven string binding → template expression",
+    input: '(function () { const s = "x"; return "a" + s + "b"; })();',
+    kind: "template-literal",
+    check: "proven-string-operand",
+    code: "string-binding",
+    expect(code) {
+      expect(code).toContain("`a${s}b`");
+    },
+  },
+  {
     name: "array extraction → array destructuring",
     input:
       "(function () { const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
@@ -509,6 +519,22 @@ const REFUSE_CASES = [
     check: "string-operand",
     code: "non-string-operand",
     retain: '"a" + n',
+  },
+  {
+    name: "template operand binding is not a string",
+    input: '(function () { const n = 1; return "a" + n; })();',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "non-string-operand",
+    retain: '"a" + n',
+  },
+  {
+    name: "template operand binding is reassigned",
+    input: '(function () { let s = "x"; s = "y"; return "a" + s; })();',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "non-string-operand",
+    retain: '"a" + s',
   },
   {
     name: "object source has a getter",

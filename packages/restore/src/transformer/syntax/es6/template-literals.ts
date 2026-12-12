@@ -3,6 +3,7 @@ import * as t from "@babel/types";
 import { dynamicScopeReason } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
+import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
 import { isInDirectivePrologue } from "../../statement/directive.js";
 import {
   CODE_ANALYSIS_THREW,
@@ -64,7 +65,11 @@ export function runTemplates(context: Es6Context) {
       const leaves: t.Node[] = [];
       collectPlusLeaves(path.node, leaves);
 
-      if (!leaves.some(isStringLikeLeaf)) {
+      if (
+        !leaves.some(
+          (leaf) => isStringLikeLeaf(leaf) || isStringProvenLeaf(leaf, path)
+        )
+      ) {
         return;
       }
 
@@ -81,7 +86,7 @@ export function runTemplates(context: Es6Context) {
     let result: ReturnType<typeof analyzeTemplateChain>;
 
     try {
-      result = analyzeTemplateChain(leaves);
+      result = analyzeTemplateChain(leaves, path);
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
     }
@@ -96,15 +101,7 @@ export function runTemplates(context: Es6Context) {
       continue;
     }
 
-    const template = t.templateLiteral(
-      [
-        t.templateElement(
-          { raw: escapeTemplateRaw(result.cooked), cooked: result.cooked },
-          true
-        ),
-      ],
-      []
-    );
+    const template = templateFromSegments(result.segments);
 
     if (
       !applySafely(() => {
@@ -123,8 +120,8 @@ export function runTemplates(context: Es6Context) {
     recordVerdict(context, candidate, {
       kind: KIND_TEMPLATE,
       verdict: "accept",
-      check: "all-operands-string",
-      code: null,
+      check: result.proven ? "proven-string-operand" : "all-operands-string",
+      code: result.proven ? "string-binding" : null,
     });
   }
 }
@@ -163,11 +160,11 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
       const leaves: t.Node[] = [];
       collectPlusLeaves(path.node, leaves);
 
-      if (!leaves.some(isStringLikeLeaf)) {
+      if (!leaves.every(isStringLikeLeaf)) {
         return;
       }
 
-      const result = analyzeTemplateChain(leaves);
+      const result = analyzeTemplateChain(leaves, path);
 
       if (!result.ok) {
         // 拒绝的链交给 Program.exit 的正式类别记录 reject。
@@ -180,7 +177,7 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
         return;
       }
 
-      chains.push({ path, cooked: result.cooked, recovered: true });
+      chains.push({ path, cooked: cookedOf(result.segments), recovered: true });
     },
   });
 
@@ -420,8 +417,72 @@ function isStringLikeLeaf(node: t.Node) {
   return t.isStringLiteral(node) || t.isTemplateLiteral(node);
 }
 
-function analyzeTemplateChain(leaves: t.Node[]) {
-  let cooked = "";
+/**
+ * 叶子是否为可静态证明为字符串的局部绑定。
+ *
+ * 只接受不可重绑定、已在读取前初始化、初始化器是字符串字面量或无表达式
+ * 模板的 `const` / `let` / `var` 绑定。参数、import、函数声明与未知初始化器
+ * 一律不证明。
+ */
+function isStringProvenLeaf(leaf: t.Node, usePath: NodePath) {
+  if (!t.isIdentifier(leaf)) {
+    return false;
+  }
+
+  const binding = usePath.scope.getBinding(leaf.name);
+
+  if (!binding?.constant) {
+    return false;
+  }
+
+  if (
+    binding.kind === "param" ||
+    binding.kind === "hoisted" ||
+    binding.kind === "module"
+  ) {
+    return false;
+  }
+
+  const declarator = binding.path;
+
+  if (!declarator?.isVariableDeclarator()) {
+    return false;
+  }
+
+  if (!isInitializedBeforeRead(binding, usePath)) {
+    return false;
+  }
+
+  const init = declarator.node.init;
+
+  if (!init) {
+    return false;
+  }
+
+  return (
+    t.isStringLiteral(init) ||
+    (t.isTemplateLiteral(init) && init.expressions.length === 0)
+  );
+}
+
+type TemplateSegment =
+  | { kind: "literal"; value: string }
+  | { kind: "expression"; node: t.Expression };
+
+function appendLiteral(segments: TemplateSegment[], value: string) {
+  const last = segments.at(-1);
+
+  if (last?.kind === "literal") {
+    last.value += value;
+    return;
+  }
+
+  segments.push({ kind: "literal", value });
+}
+
+function analyzeTemplateChain(leaves: t.Node[], usePath: NodePath) {
+  const segments: TemplateSegment[] = [];
+  let proven = false;
 
   for (const leaf of leaves) {
     if (t.isTaggedTemplateExpression(leaf)) {
@@ -429,7 +490,7 @@ function analyzeTemplateChain(leaves: t.Node[]) {
     }
 
     if (t.isStringLiteral(leaf)) {
-      cooked += leaf.value;
+      appendLiteral(segments, leaf.value);
       continue;
     }
 
@@ -444,14 +505,55 @@ function analyzeTemplateChain(leaves: t.Node[]) {
         return fail("string-operand", "template-expression");
       }
 
-      cooked += quasi.value.cooked ?? quasi.value.raw;
+      appendLiteral(segments, quasi.value.cooked ?? quasi.value.raw);
+      continue;
+    }
+
+    if (isStringProvenLeaf(leaf, usePath) && t.isIdentifier(leaf)) {
+      segments.push({ kind: "expression", node: t.cloneNode(leaf) });
+      proven = true;
       continue;
     }
 
     return fail("string-operand", "non-string-operand");
   }
 
-  return { ok: true as const, cooked };
+  return { ok: true as const, segments, proven };
+}
+
+/** 把有序字面量 / 表达式段转换为 TemplateLiteral。 */
+function templateFromSegments(segments: readonly TemplateSegment[]) {
+  const quasis: t.TemplateElement[] = [];
+  const expressions: t.Expression[] = [];
+  let current = "";
+
+  for (const segment of segments) {
+    if (segment.kind === "literal") {
+      current += segment.value;
+      continue;
+    }
+
+    quasis.push(templateElement(current, false));
+    expressions.push(segment.node);
+    current = "";
+  }
+
+  quasis.push(templateElement(current, true));
+
+  return t.templateLiteral(quasis, expressions);
+}
+
+function templateElement(value: string, tail: boolean) {
+  return t.templateElement(
+    { raw: escapeTemplateRaw(value), cooked: value },
+    tail
+  );
+}
+
+function cookedOf(segments: readonly TemplateSegment[]) {
+  return segments
+    .map((segment) => (segment.kind === "literal" ? segment.value : ""))
+    .join("");
 }
 
 /**
