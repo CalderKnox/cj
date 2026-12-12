@@ -1,0 +1,2242 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T21:56:40.371Z",
+  "maxBytes": 409600,
+  "minBytes": 512,
+  "entries": [
+    {
+      "id": "abortcontroller-polyfill@1.7.8",
+      "package": "abortcontroller-polyfill",
+      "version": "1.7.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/abortcontroller-polyfill/1.7.8",
+      "resolvedPath": "dist/umd-polyfill.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/abortcontroller-polyfill@1.7.8/dist/umd-polyfill.js",
+        "registryUrl": "https://registry.npmjs.org/abortcontroller-polyfill/1.7.8",
+        "fetchedAt": "2026-12-11T21:40:34.984Z"
+      },
+      "file": "bundles/abortcontroller-polyfill@1.7.8.js",
+      "sha256": "b5ac47cb86a398e12349dfa06623279e4992456a4908e410ee34006162e94a0b",
+      "bytes": 22744,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "acorn@8.14.0",
+      "package": "acorn",
+      "version": "8.14.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/acorn/8.14.0",
+      "resolvedPath": "dist/acorn.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/acorn@8.14.0/dist/acorn.js",
+        "registryUrl": "https://registry.npmjs.org/acorn/8.14.0",
+        "fetchedAt": "2026-12-11T21:40:36.304Z"
+      },
+      "file": "bundles/acorn@8.14.0.js",
+      "sha256": "bec194b9abb10147d3bb77e544d95cf1c7b4f9f42dad00dfc83791909ebf49c7",
+      "bytes": 238238,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "alpinejs@3.14.8",
+      "package": "alpinejs",
+      "version": "3.14.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/alpinejs/3.14.8",
+      "resolvedPath": "dist/cdn.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js",
+        "registryUrl": "https://registry.npmjs.org/alpinejs/3.14.8",
+        "fetchedAt": "2026-12-11T21:40:26.353Z"
+      },
+      "file": "bundles/alpinejs@3.14.8.js",
+      "sha256": "b600e363d99d95444db54acbfb2deffec9ae792aa99a09229bcda078e5b55643",
+      "bytes": 44758,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "animejs@3.2.2",
+      "package": "animejs",
+      "version": "3.2.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/animejs/3.2.2",
+      "resolvedPath": "lib/anime.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.js",
+        "registryUrl": "https://registry.npmjs.org/animejs/3.2.2",
+        "fetchedAt": "2026-12-11T21:40:24.768Z"
+      },
+      "file": "bundles/animejs@3.2.2.js",
+      "sha256": "70b4ba88c4981f830754ab69ef08904437df54282d93b78245ac70e16fa59c07",
+      "bytes": 42141,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "aos@2.3.4",
+      "package": "aos",
+      "version": "2.3.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/aos/2.3.4",
+      "resolvedPath": "dist/aos.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/aos@2.3.4/dist/aos.js",
+        "registryUrl": "https://registry.npmjs.org/aos/2.3.4",
+        "fetchedAt": "2026-12-11T21:40:40.015Z"
+      },
+      "file": "bundles/aos@2.3.4.js",
+      "sha256": "a5005b2e414770fd5ccb40bc221a12771966d02b5c1f9c89da48bd8e3811d377",
+      "bytes": 14690,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "axios@1.7.9",
+      "package": "axios",
+      "version": "1.7.9",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/axios/1.7.9",
+      "resolvedPath": "dist/axios.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/axios@1.7.9/dist/axios.min.js",
+        "registryUrl": "https://registry.npmjs.org/axios/1.7.9",
+        "fetchedAt": "2026-12-11T21:40:23.127Z"
+      },
+      "file": "bundles/axios@1.7.9.js",
+      "sha256": "9cf48244581d6cb6486d6702f7372292284faef2489a3be419ac1bc70606be72",
+      "bytes": 54050,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "backbone@1.6.0",
+      "package": "backbone",
+      "version": "1.6.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/backbone/1.6.0",
+      "resolvedPath": "backbone.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/backbone@1.6.0/backbone.js",
+        "registryUrl": "https://registry.npmjs.org/backbone/1.6.0",
+        "fetchedAt": "2026-12-11T21:40:25.919Z"
+      },
+      "file": "bundles/backbone@1.6.0.js",
+      "sha256": "a1c5c50040a7da48e0af1327f67831e3abb1cf9051f38af564fe6e912cf6f72e",
+      "bytes": 80390,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "big.js@6.2.2",
+      "package": "big.js",
+      "version": "6.2.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/big.js/6.2.2",
+      "resolvedPath": "big.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/big.js@6.2.2/big.js",
+        "registryUrl": "https://registry.npmjs.org/big.js/6.2.2",
+        "fetchedAt": "2026-12-11T21:40:35.256Z"
+      },
+      "file": "bundles/big.js@6.2.2.js",
+      "sha256": "ab26627cd4cb266a350217a86fe5e9b99ae6d1d3e2e5aafd0c31d0a3174ada39",
+      "bytes": 26056,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "bignumber.js@9.1.2",
+      "package": "bignumber.js",
+      "version": "9.1.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/bignumber.js/9.1.2",
+      "resolvedPath": "bignumber.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/bignumber.js@9.1.2/bignumber.js",
+        "registryUrl": "https://registry.npmjs.org/bignumber.js/9.1.2",
+        "fetchedAt": "2026-12-11T21:40:35.430Z"
+      },
+      "file": "bundles/bignumber.js@9.1.2.js",
+      "sha256": "20db2d8d32fd388a927588beb9c1cdbb2c91ddf0273a180161334b28cb00902e",
+      "bytes": 89661,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "bluebird@3.7.2",
+      "package": "bluebird",
+      "version": "3.7.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/bluebird/3.7.2",
+      "resolvedPath": "js/browser/bluebird.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/bluebird@3.7.2/js/browser/bluebird.js",
+        "registryUrl": "https://registry.npmjs.org/bluebird/3.7.2",
+        "fetchedAt": "2026-12-11T21:40:28.103Z"
+      },
+      "file": "bundles/bluebird@3.7.2.js",
+      "sha256": "2584e7871b3d869fcba965cf8f1f30e962d60019931a0b88cc474fd99f80822f",
+      "bytes": 183390,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "bootstrap@5.3.3",
+      "package": "bootstrap",
+      "version": "5.3.3",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/bootstrap/5.3.3",
+      "resolvedPath": "dist/js/bootstrap.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.js",
+        "registryUrl": "https://registry.npmjs.org/bootstrap/5.3.3",
+        "fetchedAt": "2026-12-11T21:40:25.471Z"
+      },
+      "file": "bundles/bootstrap@5.3.3.js",
+      "sha256": "f945bcd36c2055f9e36926ddc321cb954ec056995bd164e83a5bcdd429f321a7",
+      "bytes": 145401,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "bowser@2.11.0",
+      "package": "bowser",
+      "version": "2.11.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/bowser/2.11.0",
+      "resolvedPath": "es5.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/bowser@2.11.0/es5.js",
+        "registryUrl": "https://registry.npmjs.org/bowser/2.11.0",
+        "fetchedAt": "2026-12-11T21:40:38.013Z"
+      },
+      "file": "bundles/bowser@2.11.0.js",
+      "sha256": "1be5ea9bb591a419d35215e734bc9aa5ca1b0fe447009a221c9f960ed28332a6",
+      "bytes": 25996,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "cannon-es@0.20.0",
+      "package": "cannon-es",
+      "version": "0.20.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/cannon-es/0.20.0",
+      "resolvedPath": "dist/cannon-es.cjs.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.cjs.js",
+        "registryUrl": "https://registry.npmjs.org/cannon-es/0.20.0",
+        "fetchedAt": "2026-12-11T21:40:41.246Z"
+      },
+      "file": "bundles/cannon-es@0.20.0.js",
+      "sha256": "58255a3214dfcddd41e4d5dbc47e3fb39e5679da67c1f47ca5ce0c788c9eef3f",
+      "bytes": 347570,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "chart.js@4.4.7",
+      "package": "chart.js",
+      "version": "4.4.7",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/chart.js/4.4.7",
+      "resolvedPath": "dist/chart.umd.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.js",
+        "registryUrl": "https://registry.npmjs.org/chart.js/4.4.7",
+        "fetchedAt": "2026-12-11T21:40:23.336Z"
+      },
+      "file": "bundles/chart.js@4.4.7.js",
+      "sha256": "2812cb8825fdc57469eb2f7bb055e9429244e599920511ee477e828499b632cb",
+      "bytes": 205615,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "chartist@0.11.4",
+      "package": "chartist",
+      "version": "0.11.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/chartist/0.11.4",
+      "resolvedPath": "dist/chartist.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/chartist@0.11.4/dist/chartist.js",
+        "registryUrl": "https://registry.npmjs.org/chartist/0.11.4",
+        "fetchedAt": "2026-12-11T21:40:40.937Z"
+      },
+      "file": "bundles/chartist@0.11.4.js",
+      "sha256": "3729fc702400af74c396dc1010d0bbbdb1d068b2b2f71baaf31a27d8135980f9",
+      "bytes": 178767,
+      "notes": null,
+      "licenseExpression": "MIT OR WTFPL"
+    },
+    {
+      "id": "clipboard@2.0.11",
+      "package": "clipboard",
+      "version": "2.0.11",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/clipboard/2.0.11",
+      "resolvedPath": "dist/clipboard.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/clipboard@2.0.11/dist/clipboard.js",
+        "registryUrl": "https://registry.npmjs.org/clipboard/2.0.11",
+        "fetchedAt": "2026-12-11T21:40:38.442Z"
+      },
+      "file": "bundles/clipboard@2.0.11.js",
+      "sha256": "ba5f78267d0c04e8a31aebd7860c7fd7fc236891cddd477a4c7fdc19a0eb176e",
+      "bytes": 26807,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "codemirror@5.65.18",
+      "package": "codemirror",
+      "version": "5.65.18",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/codemirror/5.65.18",
+      "resolvedPath": "lib/codemirror.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/codemirror@5.65.18/lib/codemirror.js",
+        "registryUrl": "https://registry.npmjs.org/codemirror/5.65.18",
+        "fetchedAt": "2026-12-11T21:40:29.994Z"
+      },
+      "file": "bundles/codemirror@5.65.18.js",
+      "sha256": "edc03cf5294adb8f68eed55f8845888aa0c403a6445b15f80a8666a1f540d78b",
+      "bytes": 402008,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "complex.js@2.4.2",
+      "package": "complex.js",
+      "version": "2.4.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/complex.js/2.4.2",
+      "resolvedPath": "dist/complex.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/complex.js@2.4.2/dist/complex.min.js",
+        "registryUrl": "https://registry.npmjs.org/complex.js/2.4.2",
+        "fetchedAt": "2026-12-11T21:40:36.095Z"
+      },
+      "file": "bundles/complex.js@2.4.2.js",
+      "sha256": "8e7e7b4af7459d2b33c8d912b7dfd78a1bb253780d8988b2c814ff84528f6ebd",
+      "bytes": 9514,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "cropperjs@1.6.2",
+      "package": "cropperjs",
+      "version": "1.6.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/cropperjs/1.6.2",
+      "resolvedPath": "dist/cropper.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.js",
+        "registryUrl": "https://registry.npmjs.org/cropperjs/1.6.2",
+        "fetchedAt": "2026-12-11T21:40:29.153Z"
+      },
+      "file": "bundles/cropperjs@1.6.2.js",
+      "sha256": "62974724fe7ed174e095fe2a0d5d69b83661c4c80c569cb420d674fed9a870b3",
+      "bytes": 113899,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "crypto-js@4.2.0",
+      "package": "crypto-js",
+      "version": "4.2.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/crypto-js/4.2.0",
+      "resolvedPath": "index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/crypto-js@4.2.0/index.js",
+        "registryUrl": "https://registry.npmjs.org/crypto-js/4.2.0",
+        "fetchedAt": "2026-12-11T21:40:24.204Z"
+      },
+      "file": "bundles/crypto-js@4.2.0.js",
+      "sha256": "7de6a6041ebd1a43ecd79b59708795ac273930bb36265b41fff832d781e7bb27",
+      "bytes": 1668,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "d3@7.9.0",
+      "package": "d3",
+      "version": "7.9.0",
+      "license": "ISC",
+      "licenseSource": "https://registry.npmjs.org/d3/7.9.0",
+      "resolvedPath": "dist/d3.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js",
+        "registryUrl": "https://registry.npmjs.org/d3/7.9.0",
+        "fetchedAt": "2026-12-11T21:40:23.385Z"
+      },
+      "file": "bundles/d3@7.9.0.js",
+      "sha256": "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539",
+      "bytes": 279706,
+      "notes": null,
+      "licenseExpression": "ISC"
+    },
+    {
+      "id": "datatables.net@2.1.8",
+      "package": "datatables.net",
+      "version": "2.1.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/datatables.net/2.1.8",
+      "resolvedPath": "js/dataTables.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/datatables.net@2.1.8/js/dataTables.js",
+        "registryUrl": "https://registry.npmjs.org/datatables.net/2.1.8",
+        "fetchedAt": "2026-12-11T21:40:29.522Z"
+      },
+      "file": "bundles/datatables.net@2.1.8.js",
+      "sha256": "3d299e784147c7f5ecd896f6dd2e97c1b8600a1ee7d471aff0d9cbb598528830",
+      "bytes": 377740,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "date-fns@3.6.0",
+      "package": "date-fns",
+      "version": "3.6.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/date-fns/3.6.0",
+      "resolvedPath": "cdn.min.js",
+      "resolvedVia": "jsdelivr",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/date-fns@3.6.0/cdn.min.js",
+        "registryUrl": "https://registry.npmjs.org/date-fns/3.6.0",
+        "fetchedAt": "2026-12-11T21:40:31.447Z"
+      },
+      "file": "bundles/date-fns@3.6.0.js",
+      "sha256": "ddb162ac5f467bc138b5a2f205cc0e1909488dbb1e3a36f3eb748e7d04b400b3",
+      "bytes": 98562,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "dayjs@1.11.13",
+      "package": "dayjs",
+      "version": "1.11.13",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/dayjs/1.11.13",
+      "resolvedPath": "dayjs.min.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/dayjs@1.11.13/dayjs.min.js",
+        "registryUrl": "https://registry.npmjs.org/dayjs/1.11.13",
+        "fetchedAt": "2026-12-11T21:40:23.093Z"
+      },
+      "file": "bundles/dayjs@1.11.13.js",
+      "sha256": "9cfdb93f38afcf2d076abecd66d32bfd3383cdf1967654ebc26a26605daf4173",
+      "bytes": 7160,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "decimal.js@10.4.3",
+      "package": "decimal.js",
+      "version": "10.4.3",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/decimal.js/10.4.3",
+      "resolvedPath": "decimal.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/decimal.js@10.4.3/decimal.js",
+        "registryUrl": "https://registry.npmjs.org/decimal.js/10.4.3",
+        "fetchedAt": "2026-12-11T21:40:35.420Z"
+      },
+      "file": "bundles/decimal.js@10.4.3.js",
+      "sha256": "73f95ebe8467fade4a42c2655f88555a59135d977f40b114774dce803411d2bd",
+      "bytes": 135914,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "diff@7.0.0",
+      "package": "diff",
+      "version": "7.0.0",
+      "license": "BSD-3-Clause",
+      "licenseSource": "https://registry.npmjs.org/diff/7.0.0",
+      "resolvedPath": "dist/diff.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/diff@7.0.0/dist/diff.js",
+        "registryUrl": "https://registry.npmjs.org/diff/7.0.0",
+        "fetchedAt": "2026-12-11T21:40:36.760Z"
+      },
+      "file": "bundles/diff@7.0.0.js",
+      "sha256": "b6152a87b73797a3a9a18e94226be618bd06193e29eb57a9aecae5d0a7f3805d",
+      "bytes": 78593,
+      "notes": null,
+      "licenseExpression": "BSD-3-Clause"
+    },
+    {
+      "id": "embla-carousel@8.5.1",
+      "package": "embla-carousel",
+      "version": "8.5.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/embla-carousel/8.5.1",
+      "resolvedPath": "embla-carousel.umd.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/embla-carousel@8.5.1/embla-carousel.umd.js",
+        "registryUrl": "https://registry.npmjs.org/embla-carousel/8.5.1",
+        "fetchedAt": "2026-12-11T21:40:39.601Z"
+      },
+      "file": "bundles/embla-carousel@8.5.1.js",
+      "sha256": "6ceca8343d7452e2aeb344a7eefb6600d9b60511c482bb13d07b2cc805a0b04b",
+      "bytes": 17926,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "es5-shim@4.6.7",
+      "package": "es5-shim",
+      "version": "4.6.7",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/es5-shim/4.6.7",
+      "resolvedPath": "es5-shim.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/es5-shim@4.6.7/es5-shim.js",
+        "registryUrl": "https://registry.npmjs.org/es5-shim/4.6.7",
+        "fetchedAt": "2026-12-11T21:40:34.579Z"
+      },
+      "file": "bundles/es5-shim@4.6.7.js",
+      "sha256": "0379d9c6757e3ba78a29305ccc12bcd9462d3ed577697b334b69c863d83f67fa",
+      "bytes": 95358,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "esprima@4.0.1",
+      "package": "esprima",
+      "version": "4.0.1",
+      "license": "BSD-2-Clause",
+      "licenseSource": "https://registry.npmjs.org/esprima/4.0.1",
+      "resolvedPath": "dist/esprima.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/esprima@4.0.1/dist/esprima.js",
+        "registryUrl": "https://registry.npmjs.org/esprima/4.0.1",
+        "fetchedAt": "2026-12-11T21:40:36.499Z"
+      },
+      "file": "bundles/esprima@4.0.1.js",
+      "sha256": "6c36c0e60387f5398f98f68ac76ae832688b32fa9162eae4cc9b6b2cad5f554e",
+      "bytes": 283567,
+      "notes": null,
+      "licenseExpression": "BSD-2-Clause"
+    },
+    {
+      "id": "expr-eval@2.0.2",
+      "package": "expr-eval",
+      "version": "2.0.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/expr-eval/2.0.2",
+      "resolvedPath": "dist/bundle.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/expr-eval@2.0.2/dist/bundle.js",
+        "registryUrl": "https://registry.npmjs.org/expr-eval/2.0.2",
+        "fetchedAt": "2026-12-11T21:40:35.844Z"
+      },
+      "file": "bundles/expr-eval@2.0.2.js",
+      "sha256": "439a417d6e6d66d1dd67ce7bdf4ce18581c925364a58f2500e4084b2c47d90af",
+      "bytes": 51492,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "flatpickr@4.6.13",
+      "package": "flatpickr",
+      "version": "4.6.13",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/flatpickr/4.6.13",
+      "resolvedPath": "dist/flatpickr.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.js",
+        "registryUrl": "https://registry.npmjs.org/flatpickr/4.6.13",
+        "fetchedAt": "2026-12-11T21:40:29.551Z"
+      },
+      "file": "bundles/flatpickr@4.6.13.js",
+      "sha256": "015b26d2d42cf85c3b4efc8d800e3c346695deba0ca9933c63bf3261bdf785f8",
+      "bytes": 124214,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "flatted@3.3.2",
+      "package": "flatted",
+      "version": "3.3.2",
+      "license": "ISC",
+      "licenseSource": "https://registry.npmjs.org/flatted/3.3.2",
+      "resolvedPath": "min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/flatted@3.3.2/min.js",
+        "registryUrl": "https://registry.npmjs.org/flatted/3.3.2",
+        "fetchedAt": "2026-12-11T21:40:37.611Z"
+      },
+      "file": "bundles/flatted@3.3.2.js",
+      "sha256": "4163a194910c23873aba6d62099ec03aa9c74b6b423b1c4b55a1d7a3e6a3e63f",
+      "bytes": 1440,
+      "notes": null,
+      "licenseExpression": "ISC"
+    },
+    {
+      "id": "focus-trap@7.6.2",
+      "package": "focus-trap",
+      "version": "7.6.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/focus-trap/7.6.2",
+      "resolvedPath": "dist/focus-trap.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/focus-trap@7.6.2/dist/focus-trap.js",
+        "registryUrl": "https://registry.npmjs.org/focus-trap/7.6.2",
+        "fetchedAt": "2026-12-11T21:40:38.826Z"
+      },
+      "file": "bundles/focus-trap@7.6.2.js",
+      "sha256": "14377ea501758c9f058e838f8ca4f59bdb0c2a167659635fe31ea1f07c1e851b",
+      "bytes": 43747,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "formdata-polyfill@4.0.10",
+      "package": "formdata-polyfill",
+      "version": "4.0.10",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/formdata-polyfill/4.0.10",
+      "resolvedPath": "formdata.min.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/formdata-polyfill@4.0.10/formdata.min.js",
+        "registryUrl": "https://registry.npmjs.org/formdata-polyfill/4.0.10",
+        "fetchedAt": "2026-12-11T21:40:34.381Z"
+      },
+      "file": "bundles/formdata-polyfill@4.0.10.js",
+      "sha256": "697a9732b7e7c2ea771298fe0020dd80797b280a3ce528a5d3044c89f891f1d4",
+      "bytes": 8890,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "fraction.js@4.3.7",
+      "package": "fraction.js",
+      "version": "4.3.7",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/fraction.js/4.3.7",
+      "resolvedPath": "fraction.min.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/fraction.js@4.3.7/fraction.min.js",
+        "registryUrl": "https://registry.npmjs.org/fraction.js/4.3.7",
+        "fetchedAt": "2026-12-11T21:40:36.864Z"
+      },
+      "file": "bundles/fraction.js@4.3.7.js",
+      "sha256": "4d17e839ec372c133376598141e30dcbf4a8593e2827f9c85e881c76c3e411e0",
+      "bytes": 5735,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "fuse.js@7.0.0",
+      "package": "fuse.js",
+      "version": "7.0.0",
+      "license": "Apache-2.0",
+      "licenseSource": "https://registry.npmjs.org/fuse.js/7.0.0",
+      "resolvedPath": "dist/fuse.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/fuse.js@7.0.0/dist/fuse.js",
+        "registryUrl": "https://registry.npmjs.org/fuse.js/7.0.0",
+        "fetchedAt": "2026-12-11T21:40:31.545Z"
+      },
+      "file": "bundles/fuse.js@7.0.0.js",
+      "sha256": "7313eea2b0a30dbeff22e56fc8009acc3cd9744edf2a5a5806258aa416a3aa55",
+      "bytes": 67919,
+      "notes": null,
+      "licenseExpression": "Apache-2.0"
+    },
+    {
+      "id": "handlebars@4.7.8",
+      "package": "handlebars",
+      "version": "4.7.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/handlebars/4.7.8",
+      "resolvedPath": "dist/cjs/handlebars.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/handlebars@4.7.8/dist/cjs/handlebars.js",
+        "registryUrl": "https://registry.npmjs.org/handlebars/4.7.8",
+        "fetchedAt": "2026-12-11T21:40:25.656Z"
+      },
+      "file": "bundles/handlebars@4.7.8.js",
+      "sha256": "b4918a0c545733377f9164603b673f0a4f3a30afecffe2e49b97ed2575f4ef45",
+      "bytes": 4900,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "highlight.js@11.10.0",
+      "package": "highlight.js",
+      "version": "11.10.0",
+      "license": "BSD-3-Clause",
+      "licenseSource": "https://registry.npmjs.org/highlight.js/11.10.0",
+      "resolvedPath": "lib/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/index.js",
+        "registryUrl": "https://registry.npmjs.org/highlight.js/11.10.0",
+        "fetchedAt": "2026-12-11T21:40:24.415Z"
+      },
+      "file": "bundles/highlight.js@11.10.0.js",
+      "sha256": "a00bb045c0ca0cec739886cc05a06a0fa0335d0b8d0bf156dbb7d23d130d081d",
+      "bytes": 12296,
+      "notes": null,
+      "licenseExpression": "BSD-3-Clause"
+    },
+    {
+      "id": "howler@2.2.4",
+      "package": "howler",
+      "version": "2.2.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/howler/2.2.4",
+      "resolvedPath": "dist/howler.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.js",
+        "registryUrl": "https://registry.npmjs.org/howler/2.2.4",
+        "fetchedAt": "2026-12-11T21:40:28.569Z"
+      },
+      "file": "bundles/howler@2.2.4.js",
+      "sha256": "81343a465947066ec1cd91a1ab88fe83591234159f4f55bcdf44073822c0bd9e",
+      "bytes": 107970,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "htmx.org@2.0.4",
+      "package": "htmx.org",
+      "version": "2.0.4",
+      "license": "0BSD",
+      "licenseSource": "https://registry.npmjs.org/htmx.org/2.0.4",
+      "resolvedPath": "dist/htmx.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js",
+        "registryUrl": "https://registry.npmjs.org/htmx.org/2.0.4",
+        "fetchedAt": "2026-12-11T21:40:26.564Z"
+      },
+      "file": "bundles/htmx.org@2.0.4.js",
+      "sha256": "e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447",
+      "bytes": 50917,
+      "notes": null,
+      "licenseExpression": "0BSD"
+    },
+    {
+      "id": "imagesloaded@5.0.0",
+      "package": "imagesloaded",
+      "version": "5.0.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/imagesloaded/5.0.0",
+      "resolvedPath": "imagesloaded.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/imagesloaded@5.0.0/imagesloaded.js",
+        "registryUrl": "https://registry.npmjs.org/imagesloaded/5.0.0",
+        "fetchedAt": "2026-12-11T21:40:39.190Z"
+      },
+      "file": "bundles/imagesloaded@5.0.0.js",
+      "sha256": "ff12ff4eb080ba7e9716294209c4bc04b51903a8b93053aa008333818f7b5625",
+      "bytes": 9537,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "immutable@4.3.7",
+      "package": "immutable",
+      "version": "4.3.7",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/immutable/4.3.7",
+      "resolvedPath": "dist/immutable.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/immutable@4.3.7/dist/immutable.js",
+        "registryUrl": "https://registry.npmjs.org/immutable/4.3.7",
+        "fetchedAt": "2026-12-11T21:40:27.540Z"
+      },
+      "file": "bundles/immutable@4.3.7.js",
+      "sha256": "4e8d83e7592a9e990b778f59c54628af261b9475323e56db0a6634e910d7756a",
+      "bytes": 172888,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "interactjs@1.10.27",
+      "package": "interactjs",
+      "version": "1.10.27",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/interactjs/1.10.27",
+      "resolvedPath": "dist/interact.min.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/interactjs@1.10.27/dist/interact.min.js",
+        "registryUrl": "https://registry.npmjs.org/interactjs/1.10.27",
+        "fetchedAt": "2026-12-11T21:40:29.024Z"
+      },
+      "file": "bundles/interactjs@1.10.27.js",
+      "sha256": "99b2bd3bd05261b0fdffdb811e6035a28d80b8b81e67cf9a228e77828f46c326",
+      "bytes": 98204,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "intersection-observer@0.12.2",
+      "package": "intersection-observer",
+      "version": "0.12.2",
+      "license": "Apache-2.0",
+      "licenseSource": "https://registry.npmjs.org/intersection-observer/0.12.2",
+      "resolvedPath": "intersection-observer.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/intersection-observer@0.12.2/intersection-observer.js",
+        "registryUrl": "https://registry.npmjs.org/intersection-observer/0.12.2",
+        "fetchedAt": "2026-12-11T21:40:33.655Z"
+      },
+      "file": "bundles/intersection-observer@0.12.2.js",
+      "sha256": "bf73170c8637bae8c328ed21dfb368825343a7abb0abee0498cd04907f7d52ea",
+      "bytes": 30559,
+      "notes": null,
+      "licenseExpression": "Apache-2.0"
+    },
+    {
+      "id": "jquery@3.7.1",
+      "package": "jquery",
+      "version": "3.7.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/jquery/3.7.1",
+      "resolvedPath": "dist/jquery.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.js",
+        "registryUrl": "https://registry.npmjs.org/jquery/3.7.1",
+        "fetchedAt": "2026-12-11T21:40:22.799Z"
+      },
+      "file": "bundles/jquery@3.7.1.js",
+      "sha256": "78a85aca2f0b110c29e0d2b137e09f0a1fb7a8e554b499f740d6744dc8962cfe",
+      "bytes": 285314,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "js-cookie@3.0.5",
+      "package": "js-cookie",
+      "version": "3.0.5",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/js-cookie/3.0.5",
+      "resolvedPath": "dist/js.cookie.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/js-cookie@3.0.5/dist/js.cookie.min.js",
+        "registryUrl": "https://registry.npmjs.org/js-cookie/3.0.5",
+        "fetchedAt": "2026-12-11T21:40:37.366Z"
+      },
+      "file": "bundles/js-cookie@3.0.5.js",
+      "sha256": "582cc085dd8fea044917d1efde838e77e845262fd025bbfe0339f808607c81f6",
+      "bytes": 1731,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "jsep@1.4.0",
+      "package": "jsep",
+      "version": "1.4.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/jsep/1.4.0",
+      "resolvedPath": "dist/cjs/jsep.cjs.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/jsep@1.4.0/dist/cjs/jsep.cjs.js",
+        "registryUrl": "https://registry.npmjs.org/jsep/1.4.0",
+        "fetchedAt": "2026-12-11T21:40:36.557Z"
+      },
+      "file": "bundles/jsep@1.4.0.js",
+      "sha256": "42dbc93ca99571996f4d582ad30f26cf5389d5c1a5bd487761867e774df9b81d",
+      "bytes": 28229,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "json5@2.2.3",
+      "package": "json5",
+      "version": "2.2.3",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/json5/2.2.3",
+      "resolvedPath": "dist/index.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/json5@2.2.3/dist/index.js",
+        "registryUrl": "https://registry.npmjs.org/json5/2.2.3",
+        "fetchedAt": "2026-12-11T21:40:36.962Z"
+      },
+      "file": "bundles/json5@2.2.3.js",
+      "sha256": "c3f094c550436757e955bc1e2619fa5624ae8f22f41a7587b95af1d14175800a",
+      "bytes": 58620,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "jszip@3.10.1",
+      "package": "jszip",
+      "version": "3.10.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/jszip/3.10.1",
+      "resolvedPath": "dist/jszip.min.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
+        "registryUrl": "https://registry.npmjs.org/jszip/3.10.1",
+        "fetchedAt": "2026-12-11T21:40:28.015Z"
+      },
+      "file": "bundles/jszip@3.10.1.js",
+      "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e",
+      "bytes": 97630,
+      "notes": null,
+      "licenseExpression": "(MIT OR GPL-3.0-or-later)"
+    },
+    {
+      "id": "keen-slider@6.8.6",
+      "package": "keen-slider",
+      "version": "6.8.6",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/keen-slider/6.8.6",
+      "resolvedPath": "keen-slider.cjs.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/keen-slider@6.8.6/keen-slider.cjs.js",
+        "registryUrl": "https://registry.npmjs.org/keen-slider/6.8.6",
+        "fetchedAt": "2026-12-11T21:40:39.825Z"
+      },
+      "file": "bundles/keen-slider@6.8.6.js",
+      "sha256": "4b94dcc26ae090c9a55bd2946d579e45f763393091fcc2082f0a3006719273df",
+      "bytes": 14471,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "knockout@3.5.1",
+      "package": "knockout",
+      "version": "3.5.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/knockout/3.5.1",
+      "resolvedPath": "build/output/knockout-latest.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/knockout@3.5.1/build/output/knockout-latest.js",
+        "registryUrl": "https://registry.npmjs.org/knockout/3.5.1",
+        "fetchedAt": "2026-12-11T21:40:26.129Z"
+      },
+      "file": "bundles/knockout@3.5.1.js",
+      "sha256": "e8957bb182a5047b07bea0a49fd22b11614b1ab9ac5b8286fcb2259f48658e73",
+      "bytes": 68249,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "lazysizes@5.3.2",
+      "package": "lazysizes",
+      "version": "5.3.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/lazysizes/5.3.2",
+      "resolvedPath": "lazysizes.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/lazysizes@5.3.2/lazysizes.js",
+        "registryUrl": "https://registry.npmjs.org/lazysizes/5.3.2",
+        "fetchedAt": "2026-12-11T21:40:39.114Z"
+      },
+      "file": "bundles/lazysizes@5.3.2.js",
+      "sha256": "73319c90d1fd185a00ad91b3d0d8fe225689dd94edb6c088d3dd53a8687ed487",
+      "bytes": 19987,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "long@5.2.3",
+      "package": "long",
+      "version": "5.2.3",
+      "license": "Apache-2.0",
+      "licenseSource": "https://registry.npmjs.org/long/5.2.3",
+      "resolvedPath": "umd/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/long@5.2.3/umd/index.js",
+        "registryUrl": "https://registry.npmjs.org/long/5.2.3",
+        "fetchedAt": "2026-12-11T21:40:35.391Z"
+      },
+      "file": "bundles/long@5.2.3.js",
+      "sha256": "4a4ceb4129d27741b6c1d50ad49f677ed3ce1e292bef1f991755224786b426fa",
+      "bytes": 44122,
+      "notes": null,
+      "licenseExpression": "Apache-2.0"
+    },
+    {
+      "id": "lozad@1.16.0",
+      "package": "lozad",
+      "version": "1.16.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/lozad/1.16.0",
+      "resolvedPath": "dist/lozad.min.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/lozad@1.16.0/dist/lozad.min.js",
+        "registryUrl": "https://registry.npmjs.org/lozad/1.16.0",
+        "fetchedAt": "2026-12-11T21:40:38.781Z"
+      },
+      "file": "bundles/lozad@1.16.0.js",
+      "sha256": "98e15110586a9877906d7a4ada5a789c0deaa285600027e1f3c7e925fb4b05b7",
+      "bytes": 3095,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "lunr@2.3.9",
+      "package": "lunr",
+      "version": "2.3.9",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/lunr/2.3.9",
+      "resolvedPath": "lunr.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/lunr@2.3.9/lunr.js",
+        "registryUrl": "https://registry.npmjs.org/lunr/2.3.9",
+        "fetchedAt": "2026-12-11T21:40:31.728Z"
+      },
+      "file": "bundles/lunr@2.3.9.js",
+      "sha256": "9431726f05c0eae2a6e54dc197709422869f25cad44f2430d2fb7ddae80cc717",
+      "bytes": 99804,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "markdown-it@14.1.0",
+      "package": "markdown-it",
+      "version": "14.1.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/markdown-it/14.1.0",
+      "resolvedPath": "dist/index.cjs.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/index.cjs.js",
+        "registryUrl": "https://registry.npmjs.org/markdown-it/14.1.0",
+        "fetchedAt": "2026-12-11T21:40:24.512Z"
+      },
+      "file": "bundles/markdown-it@14.1.0.js",
+      "sha256": "6ec97c579540c3d89aeab1db25e032d30b0b68aa95dbc093a72f7ec6fc32a3ac",
+      "bytes": 163051,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "marked@12.0.2",
+      "package": "marked",
+      "version": "12.0.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/marked/12.0.2",
+      "resolvedPath": "lib/marked.umd.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.umd.js",
+        "registryUrl": "https://registry.npmjs.org/marked/12.0.2",
+        "fetchedAt": "2026-12-11T21:40:30.014Z"
+      },
+      "file": "bundles/marked@12.0.2.js",
+      "sha256": "27ade2eccd4d58ab5edeb4f046eae71f204979547c4575fa11e294332d30a291",
+      "bytes": 100510,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "masonry-layout@4.2.2",
+      "package": "masonry-layout",
+      "version": "4.2.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/masonry-layout/4.2.2",
+      "resolvedPath": "masonry.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/masonry-layout@4.2.2/masonry.js",
+        "registryUrl": "https://registry.npmjs.org/masonry-layout/4.2.2",
+        "fetchedAt": "2026-12-11T21:40:39.224Z"
+      },
+      "file": "bundles/masonry-layout@4.2.2.js",
+      "sha256": "df4ae4c823f14723cdede4d72b2d0e74e9a9eb92cd6c84d9bcfbc936e66aebac",
+      "bytes": 7473,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "matter-js@0.20.0",
+      "package": "matter-js",
+      "version": "0.20.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/matter-js/0.20.0",
+      "resolvedPath": "build/matter.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/matter-js@0.20.0/build/matter.js",
+        "registryUrl": "https://registry.npmjs.org/matter-js/0.20.0",
+        "fetchedAt": "2026-12-11T21:40:28.500Z"
+      },
+      "file": "bundles/matter-js@0.20.0.js",
+      "sha256": "016f108075a42e8bb8f75c43cf5b6d9f07b1d88857975ed9d96b0ede921416ce",
+      "bytes": 374389,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "mithril@2.2.9",
+      "package": "mithril",
+      "version": "2.2.9",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/mithril/2.2.9",
+      "resolvedPath": "mithril.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/mithril@2.2.9/mithril.min.js",
+        "registryUrl": "https://registry.npmjs.org/mithril/2.2.9",
+        "fetchedAt": "2026-12-11T21:40:27.557Z"
+      },
+      "file": "bundles/mithril@2.2.9.js",
+      "sha256": "5e4a10501d04933937c72747deb15adcd5de1e879fc346eb2b331a073a3a48eb",
+      "bytes": 24615,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "mobx@6.13.5",
+      "package": "mobx",
+      "version": "6.13.5",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/mobx/6.13.5",
+      "resolvedPath": "dist/mobx.umd.production.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/mobx@6.13.5/dist/mobx.umd.production.min.js",
+        "registryUrl": "https://registry.npmjs.org/mobx/6.13.5",
+        "fetchedAt": "2026-12-11T21:40:32.315Z"
+      },
+      "file": "bundles/mobx@6.13.5.js",
+      "sha256": "40da20d3ca8be6d72362c24f814faf069a2f0cd030780b7af4539c709c07527d",
+      "bytes": 55388,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "moment@2.30.1",
+      "package": "moment",
+      "version": "2.30.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/moment/2.30.1",
+      "resolvedPath": "moment.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/moment@2.30.1/moment.js",
+        "registryUrl": "https://registry.npmjs.org/moment/2.30.1",
+        "fetchedAt": "2026-12-11T21:40:22.660Z"
+      },
+      "file": "bundles/moment@2.30.1.js",
+      "sha256": "7dc0a51c32dae143f2eade235145dfd6a7756388c0f0bf409fa373dd6c233629",
+      "bytes": 176435,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "mustache@4.2.0",
+      "package": "mustache",
+      "version": "4.2.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/mustache/4.2.0",
+      "resolvedPath": "mustache.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/mustache@4.2.0/mustache.js",
+        "registryUrl": "https://registry.npmjs.org/mustache/4.2.0",
+        "fetchedAt": "2026-12-11T21:40:25.783Z"
+      },
+      "file": "bundles/mustache@4.2.0.js",
+      "sha256": "a80aca795ca45cded108335257ad6493e9dc54fc4d9f0ebfe0d43185af590b90",
+      "bytes": 25124,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "nanoid@3.3.8",
+      "package": "nanoid",
+      "version": "3.3.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/nanoid/3.3.8",
+      "resolvedPath": "index.browser.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/nanoid@3.3.8/index.browser.js",
+        "registryUrl": "https://registry.npmjs.org/nanoid/3.3.8",
+        "fetchedAt": "2026-12-11T21:40:31.100Z"
+      },
+      "file": "bundles/nanoid@3.3.8.js",
+      "sha256": "fa2a873b1080469f3dba6d01f61b755dfe9955e6254c706f4316c4e645b75cbc",
+      "bytes": 2820,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "numeral@2.0.6",
+      "package": "numeral",
+      "version": "2.0.6",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/numeral/2.0.6",
+      "resolvedPath": "numeral.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/numeral@2.0.6/numeral.js",
+        "registryUrl": "https://registry.npmjs.org/numeral/2.0.6",
+        "fetchedAt": "2026-12-11T21:40:31.288Z"
+      },
+      "file": "bundles/numeral@2.0.6.js",
+      "sha256": "0c1f83a646db375f90369bafe327f537905dd893a6c91c022765f1260963f81d",
+      "bytes": 33602,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "papaparse@5.4.1",
+      "package": "papaparse",
+      "version": "5.4.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/papaparse/5.4.1",
+      "resolvedPath": "papaparse.min.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js",
+        "registryUrl": "https://registry.npmjs.org/papaparse/5.4.1",
+        "fetchedAt": "2026-12-11T21:40:28.283Z"
+      },
+      "file": "bundles/papaparse@5.4.1.js",
+      "sha256": "b8e870c5d2b29772f10c9fa9a693c8b896aac8540ed6701e3cc6304c683febdb",
+      "bytes": 19469,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "petite-vue@0.4.1",
+      "package": "petite-vue",
+      "version": "0.4.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/petite-vue/0.4.1",
+      "resolvedPath": "dist/petite-vue.iife.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/petite-vue@0.4.1/dist/petite-vue.iife.js",
+        "registryUrl": "https://registry.npmjs.org/petite-vue/0.4.1",
+        "fetchedAt": "2026-12-11T21:40:26.652Z"
+      },
+      "file": "bundles/petite-vue@0.4.1.js",
+      "sha256": "774bb8e88b09936246a57f0dfed88a375258a8235b893561c96880411dabc4d5",
+      "bytes": 16901,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "photoswipe@5.4.4",
+      "package": "photoswipe",
+      "version": "5.4.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/photoswipe/5.4.4",
+      "resolvedPath": "dist/photoswipe.esm.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/photoswipe@5.4.4/dist/photoswipe.esm.js",
+        "registryUrl": "https://registry.npmjs.org/photoswipe/5.4.4",
+        "fetchedAt": "2026-12-11T21:40:25.004Z"
+      },
+      "file": "bundles/photoswipe@5.4.4.js",
+      "sha256": "8fb6d883c58b0df716d6cb15268058c273e4e6d0b8d17f6ea85b3ce78e417748",
+      "bytes": 189114,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "pixi.js@7.4.2",
+      "package": "pixi.js",
+      "version": "7.4.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/pixi.js/7.4.2",
+      "resolvedPath": "lib/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/lib/index.js",
+        "registryUrl": "https://registry.npmjs.org/pixi.js/7.4.2",
+        "fetchedAt": "2026-12-11T21:40:41.369Z"
+      },
+      "file": "bundles/pixi.js@7.4.2.js",
+      "sha256": "a9c727b0252f62960fc181103a3c93e265cb5f565cfc3df0a78dd2f374387580",
+      "bytes": 7614,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "platform@1.3.6",
+      "package": "platform",
+      "version": "1.3.6",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/platform/1.3.6",
+      "resolvedPath": "platform.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/platform@1.3.6/platform.js",
+        "registryUrl": "https://registry.npmjs.org/platform/1.3.6",
+        "fetchedAt": "2026-12-11T21:40:38.028Z"
+      },
+      "file": "bundles/platform@1.3.6.js",
+      "sha256": "8274836f95ba740ec770172df97b621e0f846ac8cc2f422ebdf96def8fd021d5",
+      "bytes": 42695,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "pluralize@8.0.0",
+      "package": "pluralize",
+      "version": "8.0.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/pluralize/8.0.0",
+      "resolvedPath": "pluralize.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/pluralize@8.0.0/pluralize.js",
+        "registryUrl": "https://registry.npmjs.org/pluralize/8.0.0",
+        "fetchedAt": "2026-12-11T21:40:30.870Z"
+      },
+      "file": "bundles/pluralize@8.0.0.js",
+      "sha256": "9bf6ffd9399792e846298560533c359f9225117ef3f670891a9610f1d293635c",
+      "bytes": 12618,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "plyr@3.7.8",
+      "package": "plyr",
+      "version": "3.7.8",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/plyr/3.7.8",
+      "resolvedPath": "dist/plyr.min.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.min.js",
+        "registryUrl": "https://registry.npmjs.org/plyr/3.7.8",
+        "fetchedAt": "2026-12-11T21:40:28.745Z"
+      },
+      "file": "bundles/plyr@3.7.8.js",
+      "sha256": "ae7266d9eb50c1614c4f425edba8b3aa805b8b22c97cbbd360ae9a0ea47c02ad",
+      "bytes": 113187,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "popper.js@1.16.1",
+      "package": "popper.js",
+      "version": "1.16.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/popper.js/1.16.1",
+      "resolvedPath": "dist/umd/popper.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/popper.js@1.16.1/dist/umd/popper.min.js",
+        "registryUrl": "https://registry.npmjs.org/popper.js/1.16.1",
+        "fetchedAt": "2026-12-11T21:40:25.358Z"
+      },
+      "file": "bundles/popper.js@1.16.1.js",
+      "sha256": "fe28dc38bc057f6eb11180235bbe458b3295a39b674d889075d3d9a0b5071d9f",
+      "bytes": 21233,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "preact@10.25.4",
+      "package": "preact",
+      "version": "10.25.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/preact/10.25.4",
+      "resolvedPath": "dist/preact.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/preact@10.25.4/dist/preact.min.js",
+        "registryUrl": "https://registry.npmjs.org/preact/10.25.4",
+        "fetchedAt": "2026-12-11T21:40:26.779Z"
+      },
+      "file": "bundles/preact@10.25.4.js",
+      "sha256": "b9b2a8d35df64066d6e23b814786edd1cb6f1fab1d237715d017ff0ee59433bd",
+      "bytes": 11365,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "prismjs@1.29.0",
+      "package": "prismjs",
+      "version": "1.29.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/prismjs/1.29.0",
+      "resolvedPath": "prism.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.js",
+        "registryUrl": "https://registry.npmjs.org/prismjs/1.29.0",
+        "fetchedAt": "2026-12-11T21:40:29.937Z"
+      },
+      "file": "bundles/prismjs@1.29.0.js",
+      "sha256": "4b9994fc5f441d4c4fff23dee2535c09010bf93b1d90c2c72b0430c3d3f1008e",
+      "bytes": 58198,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "promise-polyfill@8.3.0",
+      "package": "promise-polyfill",
+      "version": "8.3.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/promise-polyfill/8.3.0",
+      "resolvedPath": "dist/polyfill.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/promise-polyfill@8.3.0/dist/polyfill.min.js",
+        "registryUrl": "https://registry.npmjs.org/promise-polyfill/8.3.0",
+        "fetchedAt": "2026-12-11T21:40:34.210Z"
+      },
+      "file": "bundles/promise-polyfill@8.3.0.js",
+      "sha256": "e555151e63c492ea4f05ecedbcaf488acecfdf147d814e1920bcef9b028968ab",
+      "bytes": 4402,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "query-string@9.1.1",
+      "package": "query-string",
+      "version": "9.1.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/query-string/9.1.1",
+      "resolvedPath": "base.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/query-string@9.1.1/base.js",
+        "registryUrl": "https://registry.npmjs.org/query-string/9.1.1",
+        "fetchedAt": "2026-12-11T21:40:38.420Z"
+      },
+      "file": "bundles/query-string@9.1.1.js",
+      "sha256": "3d775b01a3d5c8efd408254c8f442b3bfe4cce53fe1b34521119a399d2091eab",
+      "bytes": 12661,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "quill@2.0.3",
+      "package": "quill",
+      "version": "2.0.3",
+      "license": "BSD-3-Clause",
+      "licenseSource": "https://registry.npmjs.org/quill/2.0.3",
+      "resolvedPath": "quill.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/quill@2.0.3/quill.js",
+        "registryUrl": "https://registry.npmjs.org/quill/2.0.3",
+        "fetchedAt": "2026-12-11T21:40:29.811Z"
+      },
+      "file": "bundles/quill@2.0.3.js",
+      "sha256": "339148fb662d0a404286230538e42e86b84032ec7a1dbbc8b9ecc32c20c6ccb1",
+      "bytes": 3153,
+      "notes": null,
+      "licenseExpression": "BSD-3-Clause"
+    },
+    {
+      "id": "ramda@0.30.1",
+      "package": "ramda",
+      "version": "0.30.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/ramda/0.30.1",
+      "resolvedPath": "dist/ramda.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/ramda@0.30.1/dist/ramda.min.js",
+        "registryUrl": "https://registry.npmjs.org/ramda/0.30.1",
+        "fetchedAt": "2026-12-11T21:40:27.039Z"
+      },
+      "file": "bundles/ramda@0.30.1.js",
+      "sha256": "b34396bb1b4b88c419b7c09527eab6dc361ad48439dde7ead75eae83ad8e7279",
+      "bytes": 53206,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "raphael@2.3.0",
+      "package": "raphael",
+      "version": "2.3.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/raphael/2.3.0",
+      "resolvedPath": "raphael.min.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/raphael@2.3.0/raphael.min.js",
+        "registryUrl": "https://registry.npmjs.org/raphael/2.3.0",
+        "fetchedAt": "2026-12-11T21:40:40.491Z"
+      },
+      "file": "bundles/raphael@2.3.0.js",
+      "sha256": "4da6e9aca75e3576d27ac0962ccadc6d6483cd486901d70d3dee50e77ae7f588",
+      "bytes": 93167,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "react-dom@18.3.1",
+      "package": "react-dom",
+      "version": "18.3.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/react-dom/18.3.1",
+      "resolvedPath": "index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/react-dom@18.3.1/index.js",
+        "registryUrl": "https://registry.npmjs.org/react-dom/18.3.1",
+        "fetchedAt": "2026-12-11T21:40:23.758Z"
+      },
+      "file": "bundles/react-dom@18.3.1.js",
+      "sha256": "f26fcb81b5d1dc32c6edea34645c75b60d259916293d3208c8be48ac33e882e4",
+      "bytes": 1363,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "redux@4.2.1",
+      "package": "redux",
+      "version": "4.2.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/redux/4.2.1",
+      "resolvedPath": "dist/redux.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/redux@4.2.1/dist/redux.js",
+        "registryUrl": "https://registry.npmjs.org/redux/4.2.1",
+        "fetchedAt": "2026-12-11T21:40:23.839Z"
+      },
+      "file": "bundles/redux@4.2.1.js",
+      "sha256": "258a84c0e31732585bd11fc21c637c61de33645016581c9d06b414391528a15b",
+      "bytes": 27160,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "regenerator-runtime@0.14.1",
+      "package": "regenerator-runtime",
+      "version": "0.14.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/regenerator-runtime/0.14.1",
+      "resolvedPath": "runtime.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/regenerator-runtime@0.14.1/runtime.js",
+        "registryUrl": "https://registry.npmjs.org/regenerator-runtime/0.14.1",
+        "fetchedAt": "2026-12-11T21:40:33.796Z"
+      },
+      "file": "bundles/regenerator-runtime@0.14.1.js",
+      "sha256": "7beda998b3fd277f3548e12b277bafc3037d243421f007032d38dffee412224c",
+      "bytes": 25307,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "resize-observer-polyfill@1.5.1",
+      "package": "resize-observer-polyfill",
+      "version": "1.5.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/resize-observer-polyfill/1.5.1",
+      "resolvedPath": "dist/ResizeObserver.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/resize-observer-polyfill@1.5.1/dist/ResizeObserver.js",
+        "registryUrl": "https://registry.npmjs.org/resize-observer-polyfill/1.5.1",
+        "fetchedAt": "2026-12-11T21:40:33.231Z"
+      },
+      "file": "bundles/resize-observer-polyfill@1.5.1.js",
+      "sha256": "2290b5c60e0cdc62851fb687800237273ac53797595b1b133860c4f1386de378",
+      "bytes": 37581,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "rxjs@7.8.1",
+      "package": "rxjs",
+      "version": "7.8.1",
+      "license": "Apache-2.0",
+      "licenseSource": "https://registry.npmjs.org/rxjs/7.8.1",
+      "resolvedPath": "dist/cjs/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/rxjs@7.8.1/dist/cjs/index.js",
+        "registryUrl": "https://registry.npmjs.org/rxjs/7.8.1",
+        "fetchedAt": "2026-12-11T21:40:24.015Z"
+      },
+      "file": "bundles/rxjs@7.8.1.js",
+      "sha256": "bde56ab43879fcb76c9be9176daeb7abf1a775deed1606d0e88d0ac3012f4886",
+      "bytes": 35131,
+      "notes": null,
+      "licenseExpression": "Apache-2.0"
+    },
+    {
+      "id": "screenfull@6.0.2",
+      "package": "screenfull",
+      "version": "6.0.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/screenfull/6.0.2",
+      "resolvedPath": "index.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/screenfull@6.0.2/index.js",
+        "registryUrl": "https://registry.npmjs.org/screenfull/6.0.2",
+        "fetchedAt": "2026-12-11T21:40:34.024Z"
+      },
+      "file": "bundles/screenfull@6.0.2.js",
+      "sha256": "4246711b342018b0f257f8fa6047f240a21af6218c7e79cab5c662e810bb3e01",
+      "bytes": 3515,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "select2@4.1.0-rc.0",
+      "package": "select2",
+      "version": "4.1.0-rc.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/select2/4.1.0-rc.0",
+      "resolvedPath": "dist/js/select2.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.js",
+        "registryUrl": "https://registry.npmjs.org/select2/4.1.0-rc.0",
+        "fetchedAt": "2026-12-11T21:40:29.420Z"
+      },
+      "file": "bundles/select2@4.1.0-rc.0.js",
+      "sha256": "b85b264f8b2a46ebeeb123201767e786fa428ea4a849719a523ca0d779813425",
+      "bytes": 156955,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "socket.io-client@4.8.1",
+      "package": "socket.io-client",
+      "version": "4.8.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/socket.io-client/4.8.1",
+      "resolvedPath": "build/cjs/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/socket.io-client@4.8.1/build/cjs/index.js",
+        "registryUrl": "https://registry.npmjs.org/socket.io-client/4.8.1",
+        "fetchedAt": "2026-12-11T21:40:24.309Z"
+      },
+      "file": "bundles/socket.io-client@4.8.1.js",
+      "sha256": "6b39eee0bb9bfe63c29d350d20176648f2e8cc30bb60783bad8841840925f8fa",
+      "bytes": 3296,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "sortablejs@1.15.6",
+      "package": "sortablejs",
+      "version": "1.15.6",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/sortablejs/1.15.6",
+      "resolvedPath": "Sortable.min.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js",
+        "registryUrl": "https://registry.npmjs.org/sortablejs/1.15.6",
+        "fetchedAt": "2026-12-11T21:40:28.965Z"
+      },
+      "file": "bundles/sortablejs@1.15.6.js",
+      "sha256": "6d0a831fc19b4bae851797ad3393157e861afb7862459c11226359b27e2c4337",
+      "bytes": 45092,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "sql.js@1.12.0",
+      "package": "sql.js",
+      "version": "1.12.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/sql.js/1.12.0",
+      "resolvedPath": "dist/sql-wasm.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/sql-wasm.js",
+        "registryUrl": "https://registry.npmjs.org/sql.js/1.12.0",
+        "fetchedAt": "2026-12-11T21:40:31.880Z"
+      },
+      "file": "bundles/sql.js@1.12.0.js",
+      "sha256": "43a1f4a4e43a3869ae290c55e67ffe166652bdc5aba5561e0e04eed7bf9651ee",
+      "bytes": 48863,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "stimulus@3.2.2",
+      "package": "stimulus",
+      "version": "3.2.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/stimulus/3.2.2",
+      "resolvedPath": "dist/stimulus.umd.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/stimulus@3.2.2/dist/stimulus.umd.js",
+        "registryUrl": "https://registry.npmjs.org/stimulus/3.2.2",
+        "fetchedAt": "2026-12-11T21:40:32.793Z"
+      },
+      "file": "bundles/stimulus@3.2.2.js",
+      "sha256": "ea55cdd0a92d3cdb3eb0f8bcdae6341864b0d8f0dae2fc50e8dcc0b4e5c4f86b",
+      "bytes": 99599,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "swiper@11.2.0",
+      "package": "swiper",
+      "version": "11.2.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/swiper/11.2.0",
+      "resolvedPath": "swiper.min.js",
+      "resolvedVia": "jsdelivr-listing",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/swiper@11.2.0/swiper.min.js",
+        "registryUrl": "https://registry.npmjs.org/swiper/11.2.0",
+        "fetchedAt": "2026-12-11T21:40:26.498Z"
+      },
+      "file": "bundles/swiper@11.2.0.js",
+      "sha256": "eba7f13a31d38ca580e90ec975557dc399aacd7383c9c750b36f707a9b6bcd86",
+      "bytes": 67948,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "tiny-slider@2.9.4",
+      "package": "tiny-slider",
+      "version": "2.9.4",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/tiny-slider/2.9.4",
+      "resolvedPath": "dist/tiny-slider.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/tiny-slider@2.9.4/dist/tiny-slider.js",
+        "registryUrl": "https://registry.npmjs.org/tiny-slider/2.9.4",
+        "fetchedAt": "2026-12-11T21:40:39.801Z"
+      },
+      "file": "bundles/tiny-slider@2.9.4.js",
+      "sha256": "22ed8ff0497b2e75bf3ee7fcb17aa646a05f30112b60d66cad6b037049a15980",
+      "bytes": 102220,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "tslib@2.8.1",
+      "package": "tslib",
+      "version": "2.8.1",
+      "license": "0BSD",
+      "licenseSource": "https://registry.npmjs.org/tslib/2.8.1",
+      "resolvedPath": "tslib.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/tslib@2.8.1/tslib.js",
+        "registryUrl": "https://registry.npmjs.org/tslib/2.8.1",
+        "fetchedAt": "2026-12-11T21:40:33.781Z"
+      },
+      "file": "bundles/tslib@2.8.1.js",
+      "sha256": "8855865a058bc0a6df8f5db45347be041a2d6bbe1654216c51a805648c1b6e8a",
+      "bytes": 23382,
+      "notes": null,
+      "licenseExpression": "0BSD"
+    },
+    {
+      "id": "tsparticles@3.7.1",
+      "package": "tsparticles",
+      "version": "3.7.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/tsparticles/3.7.1",
+      "resolvedPath": "tsparticles.bundle.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/tsparticles@3.7.1/tsparticles.bundle.min.js",
+        "registryUrl": "https://registry.npmjs.org/tsparticles/3.7.1",
+        "fetchedAt": "2026-12-11T21:40:40.467Z"
+      },
+      "file": "bundles/tsparticles@3.7.1.js",
+      "sha256": "07859aa605f8820268e7430258f0e100eda1d02662a4efe239b370c494a01a50",
+      "bytes": 179550,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "turbolinks@5.2.0",
+      "package": "turbolinks",
+      "version": "5.2.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/turbolinks/5.2.0",
+      "resolvedPath": "dist/turbolinks.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/turbolinks@5.2.0/dist/turbolinks.js",
+        "registryUrl": "https://registry.npmjs.org/turbolinks/5.2.0",
+        "fetchedAt": "2026-12-11T21:40:32.570Z"
+      },
+      "file": "bundles/turbolinks@5.2.0.js",
+      "sha256": "88ce18ce2ff32e3fc8b213d6302d4896e4714ed46332a8cf19df7b4d9f726295",
+      "bytes": 38519,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "typed.js@2.1.0",
+      "package": "typed.js",
+      "version": "2.1.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/typed.js/2.1.0",
+      "resolvedPath": "dist/typed.umd.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/typed.js@2.1.0/dist/typed.umd.js",
+        "registryUrl": "https://registry.npmjs.org/typed.js/2.1.0",
+        "fetchedAt": "2026-12-11T21:40:40.222Z"
+      },
+      "file": "bundles/typed.js@2.1.0.js",
+      "sha256": "58424467abb3fa4b302a80c7108fe20ca8328e4ecb4275cf1a04db3fa5f83f27",
+      "bytes": 9843,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "underscore@1.13.7",
+      "package": "underscore",
+      "version": "1.13.7",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/underscore/1.13.7",
+      "resolvedPath": "underscore-umd.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/underscore@1.13.7/underscore-umd.js",
+        "registryUrl": "https://registry.npmjs.org/underscore/1.13.7",
+        "fetchedAt": "2026-12-11T21:40:22.671Z"
+      },
+      "file": "bundles/underscore@1.13.7.js",
+      "sha256": "24f3a110916c46a4d7fb762a7b8994a6c2daad7efd62604b1ba2a9e8c2bf4e03",
+      "bytes": 68778,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "uuid@9.0.1",
+      "package": "uuid",
+      "version": "9.0.1",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/uuid/9.0.1",
+      "resolvedPath": "dist/index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/uuid@9.0.1/dist/index.js",
+        "registryUrl": "https://registry.npmjs.org/uuid/9.0.1",
+        "fetchedAt": "2026-12-11T21:40:30.481Z"
+      },
+      "file": "bundles/uuid@9.0.1.js",
+      "sha256": "21f90a4f2f933cdbe9e3afe9274b299a4ceb09fe1d47d513d1a3b7a93d76b1d0",
+      "bytes": 1765,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "validator@13.12.0",
+      "package": "validator",
+      "version": "13.12.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/validator/13.12.0",
+      "resolvedPath": "index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/validator@13.12.0/index.js",
+        "registryUrl": "https://registry.npmjs.org/validator/13.12.0",
+        "fetchedAt": "2026-12-11T21:40:28.083Z"
+      },
+      "file": "bundles/validator@13.12.0.js",
+      "sha256": "1ac89fd67436a19974786ded6407be7cdc6e26c5d9ff02c2d2fff27da51ab9ec",
+      "bytes": 11807,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "valtio@2.1.0",
+      "package": "valtio",
+      "version": "2.1.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/valtio/2.1.0",
+      "resolvedPath": "index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/valtio@2.1.0/index.js",
+        "registryUrl": "https://registry.npmjs.org/valtio/2.1.0",
+        "fetchedAt": "2026-12-11T21:40:33.429Z"
+      },
+      "file": "bundles/valtio@2.1.0.js",
+      "sha256": "7ff49fe629ff332d3de6db6c4b53d832f7f043d39e9713e4de29fdc8f32340a1",
+      "bytes": 544,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "vanilla-lazyload@19.1.3",
+      "package": "vanilla-lazyload",
+      "version": "19.1.3",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/vanilla-lazyload/19.1.3",
+      "resolvedPath": "dist/lazyload.min.js",
+      "resolvedVia": "browser",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/vanilla-lazyload@19.1.3/dist/lazyload.min.js",
+        "registryUrl": "https://registry.npmjs.org/vanilla-lazyload/19.1.3",
+        "fetchedAt": "2026-12-11T21:40:38.868Z"
+      },
+      "file": "bundles/vanilla-lazyload@19.1.3.js",
+      "sha256": "d1afac40ee59ba93ec431e89d141eef94c98e66b8f196f637a0f84110a072a2d",
+      "bytes": 7463,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "whatwg-fetch@3.6.20",
+      "package": "whatwg-fetch",
+      "version": "3.6.20",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/whatwg-fetch/3.6.20",
+      "resolvedPath": "dist/fetch.umd.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/whatwg-fetch@3.6.20/dist/fetch.umd.js",
+        "registryUrl": "https://registry.npmjs.org/whatwg-fetch/3.6.20",
+        "fetchedAt": "2026-12-11T21:40:34.203Z"
+      },
+      "file": "bundles/whatwg-fetch@3.6.20.js",
+      "sha256": "8c006dece7b95b63787c3ae297593c6bad9386cb8054697d18104177a5f52c87",
+      "bytes": 19815,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "wretch@2.11.0",
+      "package": "wretch",
+      "version": "2.11.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/wretch/2.11.0",
+      "resolvedPath": "dist/bundle/wretch.min.js",
+      "resolvedVia": "unpkg",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/wretch@2.11.0/dist/bundle/wretch.min.js",
+        "registryUrl": "https://registry.npmjs.org/wretch/2.11.0",
+        "fetchedAt": "2026-12-11T21:40:32.142Z"
+      },
+      "file": "bundles/wretch@2.11.0.js",
+      "sha256": "0852415c1a530ef36bce6d4c59630090e42c2f5c463f74f27c4668796285bde8",
+      "bytes": 5078,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "zepto@1.2.0",
+      "package": "zepto",
+      "version": "1.2.0",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/zepto/1.2.0",
+      "resolvedPath": "dist/zepto.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/zepto@1.2.0/dist/zepto.js",
+        "registryUrl": "https://registry.npmjs.org/zepto/1.2.0",
+        "fetchedAt": "2026-12-11T21:40:27.018Z"
+      },
+      "file": "bundles/zepto@1.2.0.js",
+      "sha256": "53ebcf6b0eb0191363b414739c80561e0a7336f348f2946cf1f402df5ddcc5fb",
+      "bytes": 58707,
+      "notes": null,
+      "licenseExpression": "MIT"
+    },
+    {
+      "id": "zustand@5.0.2",
+      "package": "zustand",
+      "version": "5.0.2",
+      "license": "MIT",
+      "licenseSource": "https://registry.npmjs.org/zustand/5.0.2",
+      "resolvedPath": "index.js",
+      "resolvedVia": "main",
+      "source": {
+        "kind": "npm-dist",
+        "url": "https://cdn.jsdelivr.net/npm/zustand@5.0.2/index.js",
+        "registryUrl": "https://registry.npmjs.org/zustand/5.0.2",
+        "fetchedAt": "2026-12-11T21:40:32.106Z"
+      },
+      "file": "bundles/zustand@5.0.2.js",
+      "sha256": "544c29c7aa257a566dbc6f3e94dd4a9f11c9ae8ac4b3c39b235a9900810934d8",
+      "bytes": 546,
+      "notes": null,
+      "licenseExpression": "MIT"
+    }
+  ],
+  "failures": [
+    {
+      "id": "lodash@4.17.21",
+      "error": "too-large:544098"
+    },
+    {
+      "id": "vue@2.7.16",
+      "error": "too-large:434871"
+    },
+    {
+      "id": "react@18.3.1",
+      "error": "too-small:190"
+    },
+    {
+      "id": "qs@6.13.0",
+      "error": "too-small:211"
+    },
+    {
+      "id": "leaflet@1.9.4",
+      "error": "too-large:450229"
+    },
+    {
+      "id": "angular@1.8.3",
+      "error": "too-small:48"
+    },
+    {
+      "id": "mathjs@13.2.2",
+      "error": "too-large:676922"
+    },
+    {
+      "id": "pako@2.1.0",
+      "error": "license-not-admitted:(MIT AND Zlib)"
+    },
+    {
+      "id": "konva@9.3.16",
+      "error": "too-small:172"
+    },
+    {
+      "id": "lottie-web@5.12.2",
+      "error": "too-large:627794"
+    },
+    {
+      "id": "apexcharts@4.3.0",
+      "error": "too-large:1323406"
+    },
+    {
+      "id": "tween.js@23.1.2",
+      "error": "registry:not-found"
+    },
+    {
+      "id": "moment-timezone@0.5.46",
+      "error": "too-small:114"
+    },
+    {
+      "id": "hotkeys-js@3.13.7",
+      "error": "too-small:262"
+    },
+    {
+      "id": "msgpack-lite@0.1.26",
+      "error": "too-small:297"
+    },
+    {
+      "id": "protobufjs@7.4.0",
+      "error": "too-small:85"
+    },
+    {
+      "id": "fast-json-patch@3.1.1",
+      "error": "too-small:407"
+    },
+    {
+      "id": "devalue@5.1.1",
+      "error": "too-small:141"
+    },
+    {
+      "id": "ua-parser-js@2.0.0",
+      "error": "license-not-admitted:AGPL-3.0-or-later"
+    },
+    {
+      "id": "isotope-layout@3.0.6",
+      "error": "license-not-admitted:GPL-3.0"
+    },
+    {
+      "id": "flickity@3.0.0",
+      "error": "license-not-admitted:GPL-3.0"
+    },
+    {
+      "id": "splidejs@4.1.4",
+      "error": "registry:not-found"
+    },
+    {
+      "id": "glidejs@3.7.1",
+      "error": "registry:not-found"
+    },
+    {
+      "id": "scrollreveal@4.0.9",
+      "error": "license-not-admitted:GPL-3.0"
+    },
+    {
+      "id": "snap.svg@0.5.1",
+      "error": "registry:not-found"
+    },
+    {
+      "id": "two.js@2.0.0",
+      "error": "registry:not-found"
+    },
+    {
+      "id": "fabric@4.6.0",
+      "error": "too-large:998470"
+    },
+    {
+      "id": "planck-js@0.3.40",
+      "error": "registry:not-found"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# Real-bundle corpus files are evidence: `corpus/real/manifest.json` records the
+# sha256 and byte count of each published dist file, so checkout must not rewrite
+# line endings. `-diff` keeps several hundred thousand minified lines out of
+# ordinary diffs and patches.
+corpus/real/bundles/** -text -diff
