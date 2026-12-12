@@ -37,6 +37,7 @@
     "vv:json": "pnpm build && node packages/verification/dist/vv/cli.js all --json",
     "vv:score": "pnpm build && node packages/verification/dist/vv/scoreboard.js",
     "reconstruct:bench": "pnpm build && node packages/verification/dist/reconstruction/cli.js",
+    "reconstruct:real": "pnpm build && node packages/verification/dist/reconstruction/real-cli.js",
     "check": "ultracite check",
     "fix": "ultracite fix",
     "lint": "oxlint -f agent --ignore-pattern 'node_modules' --ignore-pattern 'packages/*/dist/**' packages/*/src scripts",
