@@ -340,6 +340,30 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     },
   },
   {
+    name: "function property → local method",
+    input:
+      "(function () { const o = { a: function (x) { return x + 1; } }; return o.a(2); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a(x)");
+      expect(code).not.toContain("a: function");
+    },
+  },
+  {
+    name: "method keeps other this properties",
+    input:
+      "(function () { const o = { x: 1, a: function () { return this.x + 1; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a()");
+      expect(code).toContain("this.x");
+    },
+  },
+  {
     name: "guard expression → optional chain",
     input: "(function () { const a = { b: 1 }; return a && a.b; })();",
     kind: "optional-chain",
@@ -580,6 +604,78 @@ const REFUSE_CASES = [
     check: "descriptor-difference",
     code: "method-shorthand",
     retain: "x()",
+  },
+  {
+    name: "method conversion would drop constructibility",
+    input:
+      "(function () { const o = { a: function () { this.x = 1; } }; new o.a(); })();",
+    kind: "shorthand-property",
+    check: "constructibility",
+    code: "new-call",
+    retain: "a: function",
+  },
+  {
+    name: "function identity is read from the object",
+    input:
+      "(function () { const o = { a: function () { return 1; } }; const f = o.a; return f(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "a: function",
+  },
+  {
+    name: "named function expression keeps its self-binding",
+    input:
+      "(function () { const o = { a: function named() { return named; } }; return typeof o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "named-function",
+    retain: "function named",
+  },
+  {
+    name: "object binding is reassigned",
+    input:
+      "(function () { let o = { a: function () { return 1; } }; o = {}; return typeof o.a; })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "mutable-binding",
+    retain: "a: function",
+  },
+  {
+    name: "object escapes the local scope",
+    input:
+      "(function () { const o = { a: function () { return 1; } }; return o; })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "a: function",
+  },
+  {
+    name: "method body reads its own identity through this",
+    input:
+      "(function () { const o = { a: function () { return this.a; } }; return typeof o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "method-self-reference",
+    retain: "a: function",
+  },
+  {
+    name: "method body leaks this",
+    input:
+      "(function () { const o = { a: function () { return this; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "this-escape",
+    retain: "a: function",
+  },
+  {
+    name: "method body uses a dynamic this key",
+    input:
+      "(function () { const o = { a: function (k) { return this[k]; } }; return o.a('x'); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "dynamic-this-key",
+    retain: "a: function",
   },
   {
     name: "falsy non-nullish receiver",
