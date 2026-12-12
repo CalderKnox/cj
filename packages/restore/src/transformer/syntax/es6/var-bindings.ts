@@ -1,8 +1,12 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
-import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
+import {
+  isInitializedBeforeRead,
+  isBindingInitializedBeforeUse,
+} from "../../inline/binding-initialization.js";
 import { isStatementListParent } from "../../statement/statement.js";
 import {
   CODE_ANALYSIS_THREW,
@@ -30,6 +34,8 @@ const RESTRICTED_BINDING_NAMES = new Set(["arguments", "eval"]);
 /** 对函数局部 `var` 声明执行 var → let/const 恢复并记录裁决。 */
 export function runVarDeclarations(context: Es6Context) {
   const candidates: NodePath<t.VariableDeclaration>[] = [];
+  const taint = collectGlobalTaint(context.programPath);
+  const dynamicScope = taint.hasDirectEval || taint.hasWith;
 
   context.programPath.traverse({
     VariableDeclaration(path) {
@@ -48,7 +54,7 @@ export function runVarDeclarations(context: Es6Context) {
     let result: ReturnType<typeof analyzeVarDeclaration>;
 
     try {
-      result = analyzeVarDeclaration(path);
+      result = analyzeVarDeclaration(path, dynamicScope);
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
     }
@@ -87,7 +93,10 @@ export function runVarDeclarations(context: Es6Context) {
   }
 }
 
-function analyzeVarDeclaration(path: NodePath<t.VariableDeclaration>) {
+function analyzeVarDeclaration(
+  path: NodePath<t.VariableDeclaration>,
+  dynamicScope: boolean
+) {
   const declaration = path.node;
 
   if (!declaration.declarations || declaration.declarations.length === 0) {
@@ -100,13 +109,14 @@ function analyzeVarDeclaration(path: NodePath<t.VariableDeclaration>) {
     return fail("supported-shape", "unsupported-position");
   }
 
-  // 循环头里的 `var` 变成 `let` 会引入每迭代绑定；直接拒绝。
+  // 循环头里的 `var` 变成 `let` 会引入每迭代绑定。只有静态证明
+  // 「没有闭包捕获、没有循环外引用、没有 TDZ 读取」时才允许。
   if (
     (parent.isForStatement() && parent.node.init === declaration) ||
     ((parent.isForInStatement() || parent.isForOfStatement()) &&
       parent.node.left === declaration)
   ) {
-    return fail("loop-binding", "for-head-binding");
+    return analyzeForHeadDeclaration(path, parent, dynamicScope);
   }
 
   if (
@@ -257,4 +267,153 @@ function isCapturedInsideLoop(reference: NodePath, loopPath: NodePath) {
   }
 
   return false;
+}
+
+type LoopHeadPath = NodePath<
+  t.ForStatement | t.ForInStatement | t.ForOfStatement
+>;
+
+/**
+ * 循环头 `var` → `let` 的安全证明。
+ *
+ * `var` 是函数作用域，`let` 是循环块作用域且每迭代重新绑定。因此只有同时
+ * 满足以下条件才接受：
+ *
+ * - 绑定不是 Program 顶层（顶层 `var` 创建全局属性，`let` 不创建）；
+ * - 没有循环外引用（循环外仍能读到 `var` 的最后一个值）；
+ * - 没有被循环体内的嵌套函数捕获（每迭代绑定会改变闭包观察值）；
+ * - 没有 TDZ 读取（`for (var i = i;;)` 在 `let` 下抛 ReferenceError）；
+ * - 没有重复 `var` / 同名函数声明（`let` 重复声明是语法错误）；
+ * - 循环不在 `with` 内，且同一函数内没有直接 `eval`（动态名称解析）。
+ */
+function analyzeForHeadDeclaration(
+  path: NodePath<t.VariableDeclaration>,
+  loop: LoopHeadPath,
+  dynamicScope: boolean
+) {
+  const declaration = path.node;
+  const bindings: { readonly name: string; readonly binding: Binding }[] = [];
+
+  for (const declarator of declaration.declarations) {
+    const identifiers = t.getBindingIdentifiers(declarator.id);
+
+    for (const name of Object.keys(identifiers)) {
+      const binding = path.scope.getBinding(name);
+
+      if (!binding) {
+        return fail("supported-shape", "missing-binding");
+      }
+
+      if (binding.scope.path.isProgram()) {
+        return fail("top-level-scope", "program-scope");
+      }
+
+      if (!binding.scope.path.isFunction()) {
+        return fail("hoisting", "unsupported-scope");
+      }
+
+      if (binding.kind !== "var") {
+        return fail("hoisting", "redeclaration");
+      }
+
+      if (binding.path?.node !== declarator) {
+        return fail("hoisting", "redeclaration");
+      }
+
+      if (RESTRICTED_BINDING_NAMES.has(name)) {
+        return fail("hoisting", "restricted-name");
+      }
+
+      bindings.push({ name, binding });
+    }
+  }
+
+  if (bindings.length === 0) {
+    return fail("supported-shape", "empty-declaration");
+  }
+
+  if (dynamicScope) {
+    return fail("dynamic-scope", "dynamic-scope-clean");
+  }
+
+  for (const { binding } of bindings) {
+    for (const reference of binding.referencePaths) {
+      if (!isAlive(reference)) {
+        continue;
+      }
+
+      if (!isPathInside(reference, loop.node)) {
+        return fail("block-scope", "block-reference");
+      }
+
+      if (isCapturedInsideLoop(reference, loop)) {
+        return fail("loop-binding", "loop-closure");
+      }
+
+      if (!isForHeadReferenceInitialized(binding, reference, loop)) {
+        return fail("tdz", "use-before-declaration");
+      }
+    }
+
+    for (const violation of binding.constantViolations) {
+      if (!isAlive(violation)) {
+        continue;
+      }
+
+      // Babel 会把 for-in / for-of 的声明自身记成 constantViolation；
+      // 它不是重复声明。
+      if (violation.node === binding.path?.node) {
+        continue;
+      }
+
+      if (
+        violation.isVariableDeclarator() ||
+        violation.isFunctionDeclaration()
+      ) {
+        return fail("hoisting", "redeclaration");
+      }
+
+      if (!isPathInside(violation, loop.node)) {
+        return fail("block-scope", "block-reference");
+      }
+
+      if (isCapturedInsideLoop(violation, loop)) {
+        return fail("loop-binding", "loop-closure");
+      }
+
+      if (!isForHeadReferenceInitialized(binding, violation, loop)) {
+        return fail("tdz", "write-before-declaration");
+      }
+    }
+  }
+
+  return {
+    ok: true as const,
+    kind: "let" as const,
+    bindings: bindings.map(({ name }) => name),
+  };
+}
+
+/**
+ * 循环头中的引用是否一定发生在绑定初始化之后。
+ *
+ * - `for (var i = 0; ...)`：test / update / body 在初始化器之后求值；
+ *   初始化器自身（`for (var i = i + 1;;)`）先读到未初始化绑定，拒绝。
+ * - `for (var k in expr)` / `for (var v of expr)`：右侧表达式先于每迭代
+ *   绑定求值；右侧读取同名绑定会从 `undefined` 变成 TDZ，拒绝。
+ */
+function isForHeadReferenceInitialized(
+  binding: Binding,
+  reference: NodePath,
+  loop: LoopHeadPath
+) {
+  if (loop.isForStatement()) {
+    return isBindingInitializedBeforeUse(binding, reference);
+  }
+
+  // 右侧先于每迭代绑定求值；左侧计算键 / 默认值仍可能读到未初始化绑定。
+  return !(
+    isPathInside(reference, loop.node.right) ||
+    isPathInside(reference, loop.node.left)
+  );
 }

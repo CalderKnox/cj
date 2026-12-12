@@ -222,6 +222,37 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     },
   },
   {
+    name: "for-head var → let without closure capture",
+    input:
+      "(function () { for (var i = 0; i < 3; i++) { console.log(i); } })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "let",
+    expect(code) {
+      expect(code).toContain("for (let i = 0");
+    },
+  },
+  {
+    name: "for-in head var → let without closure capture",
+    input: "(function () { for (var k in { a: 1 }) { console.log(k); } })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "let",
+    expect(code) {
+      expect(code).toContain("for (let k in");
+    },
+  },
+  {
+    name: "for-of head var → let without closure capture",
+    input: "(function () { for (var v of [1, 2]) { console.log(v); } })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "let",
+    expect(code) {
+      expect(code).toContain("for (let v of");
+    },
+  },
+  {
     name: "function expression → arrow",
     input:
       "(function () { const f = function (a) { return a + 1; }; return f(2); })();",
@@ -402,6 +433,48 @@ const REFUSE_CASES = [
     check: "loop-binding",
     code: "loop-closure",
     retain: "var x = i",
+  },
+  {
+    name: "for-head closure observes per-iteration binding",
+    input:
+      "(function () { const fns = []; for (var i = 0; i < 2; i++) { fns.push(function () { return i; }); } return fns[0](); })();",
+    kind: "modernize-binding",
+    check: "loop-binding",
+    code: "loop-closure",
+    retain: "var i = 0",
+  },
+  {
+    name: "for-head binding is read after the loop",
+    input: "(function () { for (var i = 0; i < 2; i++) {} return i; })();",
+    kind: "modernize-binding",
+    check: "block-scope",
+    code: "block-reference",
+    retain: "var i = 0",
+  },
+  {
+    name: "for-head initializer reads its own binding",
+    input: "(function () { for (var i = i + 1; i < 2; i++) {} return 0; })();",
+    kind: "modernize-binding",
+    check: "tdz",
+    code: "use-before-declaration",
+    retain: "var i = i + 1",
+  },
+  {
+    name: "for-of right side reads the declared binding",
+    input:
+      "(function () { var xs = [1]; for (var x of x) { console.log(x); } })();",
+    kind: "modernize-binding",
+    check: "tdz",
+    code: "use-before-declaration",
+    retain: "for (var x of x)",
+  },
+  {
+    name: "top-level for-head var creates a global property",
+    input: "for (var i = 0; i < 2; i++) { console.log(i); }",
+    kind: "modernize-binding",
+    check: "top-level-scope",
+    code: "program-scope",
+    retain: "var i = 0",
   },
   {
     name: "read before var declaration would become TDZ",
