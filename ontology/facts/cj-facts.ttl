@@ -1124,6 +1124,32 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
     cj:refusesOn "program-scope, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
     cj:documentedIn cj:bundleRebuildDoc .
 
+cj:es6SyntaxPass a cj:TransformPass ;
+    rdfs:label "es6Syntax"@en ;
+    rdfs:comment "ES6+ 语法恢复（受限子集）：var→let/const、解构、箭头、模板串、属性简写、可选链/空值合并。循环头 var→let 需要无闭包捕获、无循环外引用、无 TDZ、无重复声明且无动态作用域；模板串允许将不可重绑定且初始化到字符串字面量的局部绑定作为已证明的字符串操作数；{ a: function (...) {} } 仅在对象是局部不可重绑定绑定且函数身份只用于直接调用 / 成员赋值时恢复为方法简写。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/syntax/es6/index.ts" ;
+    cj:hasGuard cj:es6ForHeadBindingGuard ;
+    cj:hasGuard cj:es6LocalMethodIdentityGuard ;
+    cj:hasEffectCategory cj:effectBind ;
+    cj:refusesOn "program-scope, loop-closure, block-reference, use-before-declaration, write-before-declaration, redeclaration, restricted-name, dynamic-scope-clean, identity-escape, named-function, arguments-callee, method-self-reference, this-escape, dynamic-this-key, mutable-binding, new-call, computed-key, proto-key, non-identifier-key, non-identifier-value, key-value-differ, non-string-operand, unproven-operand" ;
+    cj:documentedIn cj:restoreSpecDoc , cj:reconstructionClosedScopeDoc , cj:realBundleMetricsDoc .
+
+cj:es6ForHeadBindingGuard a cj:Guard ;
+    rdfs:label "for-head-var-to-let"@en ;
+    rdfs:comment "循环头 var→let 的静态证明：绑定必须是函数局部、非 Program 顶层；所有引用都在循环内、未被嵌套函数捕获、在初始化之后读取；没有重复 var / 同名函数声明；程序无直接 eval / with。任一条件不满足即记录 reject 并保持 var。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/syntax/es6/var-bindings.ts" ;
+    cj:guardCode "function-local-binding" ;
+    cj:documentedIn cj:reconstructionClosedScopeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
+cj:es6LocalMethodIdentityGuard a cj:Guard ;
+    rdfs:label "es6-local-method-identity"@en ;
+    rdfs:comment "{ a: function (...) {} } → { a(...) {} } 的静态证明：对象字面量必须绑定在函数局部的不可重绑定标识符上；函数必须是匿名函数表达式；对象的每个引用只能是直接成员调用 obj.a(...) 或成员赋值 obj.a = ...；任何身份读取（传参、返回、new、prototype / name / length、解构、展开、反射、arguments.callee）都拒绝；方法体不得通过 this.a / this[动态键] 读取自身，也不得把 this 作为值传出。方法保留 this / arguments / length / 推断 name，只移除可构造性与 prototype。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/syntax/es6/shorthand-properties.ts" ;
+    cj:guardCode "local-method-identity" ;
+    cj:documentedIn cj:reconstructionClosedScopeDoc ;
+    cj:verifiedBy cj:testUnitLane .
+
 cj:scalarPropagationGuard a cj:Guard ;
     rdfs:label "scalar-fact-proven"@en ;
     rdfs:comment "读取点必须由当前快照的事实证明为单一常量：绑定可解析、读取点在引用索引中、抽象解释收敛且未命中 eval / with / try / class 效果、读取已初始化、汇合值不是丢失符号的区间；同一节点的写入取写入后的新值，但短路赋值、同值 / 异值三元与条件汇合、try/catch 可能写入、别名成员写、TDZ、闭包写、未知调用、堆访问、有符号零 / NaN 不可表示值与矛盾证据全部按保守语义拒绝。同一 CFG 节点内先于读取的赋值 / 更新不会出现在节点入口的 reaching definitions 或 before 状态中，事实层以 same-node-write 拒绝；被嵌套函数（含 getter / IIFE）捕获的绑定即使当前证明为常量也不提交；函数内出现 arguments 时，简单参数列表的读取点按 arguments-alias 拒绝。提交按源码位置稳定排序，重叠候选留给下一轮固定点重新分析。"@zh ;
@@ -2413,6 +2439,16 @@ cj:restoreSpecDoc a cj:Document ;
     rdfs:label "docs/restore-spec.md"@en ;
     rdfs:comment "封闭运行时等价还原的 SDD 规格与验收标准。"@zh ;
     cj:sourceFile "docs/restore-spec.md" .
+
+cj:reconstructionClosedScopeDoc a cj:Document ;
+    rdfs:label "docs/reconstruction-closed-scope.md"@en ;
+    rdfs:comment "重构能力的封闭可验证范围、逐能力守卫、oracle 与未决风险。"@zh ;
+    cj:sourceFile "docs/reconstruction-closed-scope.md" .
+
+cj:realBundleMetricsDoc a cj:Document ;
+    rdfs:label "docs/real-bundle-metrics.md"@en ;
+    rdfs:comment "真实 bundle 语料的来源、许可、sha256、三项指标算法、深度指标与基线。"@zh ;
+    cj:sourceFile "docs/real-bundle-metrics.md" .
 
 cj:cleanSpecDoc a cj:Document ;
     rdfs:label "docs/clean-spec.md"@en ;
