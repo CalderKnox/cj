@@ -22,9 +22,9 @@
   },
   "dependencies": {
     "@babel/core": "^8.1.5",
-    "@babel/parser": "^8.1.5",
-    "@babel/traverse": "^8.1.5",
-    "@babel/types": "^8.1.5",
+    "@babel/parser": "^8.1.6",
+    "@babel/traverse": "^8.1.6",
+    "@babel/types": "^8.1.6",
     "@cj/analysis": "workspace:*",
     "@cj/core": "workspace:*",
     "@cj/engine": "workspace:*",

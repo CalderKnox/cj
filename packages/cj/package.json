@@ -51,9 +51,9 @@
   "dependencies": {
     "@babel/core": "^8.1.5",
     "@babel/generator": "^8.1.5",
-    "@babel/parser": "^8.1.5",
-    "@babel/traverse": "^8.1.5",
-    "@babel/types": "^8.1.5",
+    "@babel/parser": "^8.1.6",
+    "@babel/traverse": "^8.1.6",
+    "@babel/types": "^8.1.6",
     "oxlint": "^1.97.0",
     "quickjs-wasi": "^3.7.1",
     "z3-solver": "^5.5.0"
