@@ -158,14 +158,36 @@ export const CLEANUP_SOURCE = bootstrapGlobals()
   .map((name) => `delete globalThis.${name};`)
   .join("\n");
 
+const FALLBACK_SCRIPT_URL = "https://example.com/";
+
+function isHttpUrl(value: string) {
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
 export function browserScriptUrl(config: JsonObject) {
-  const location = config.location;
+  try {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      return FALLBACK_SCRIPT_URL;
+    }
 
-  if (location && typeof location === "object" && !Array.isArray(location)) {
-    const href = Reflect.get(location, "href");
-    return typeof href === "string" ? href : "https://example.com/";
+    const location = Reflect.get(config, "location");
+
+    if (location && typeof location === "object" && !Array.isArray(location)) {
+      const href = Reflect.get(location, "href");
+
+      if (typeof href === "string" && isHttpUrl(href)) {
+        return href;
+      }
+    }
+  } catch {
+    return FALLBACK_SCRIPT_URL;
   }
 
-  return "https://example.com/";
+  return FALLBACK_SCRIPT_URL;
 }

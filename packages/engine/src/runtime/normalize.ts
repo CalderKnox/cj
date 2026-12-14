@@ -85,15 +85,41 @@ export function normalizeLogs(payload: unknown) {
   return normalized;
 }
 
+const INVALID_RESULT = Object.freeze({
+  value: undefined,
+  truncated: true,
+});
+
+function isSerializedNode(value: unknown): value is object {
+  return (
+    isObject(value) &&
+    !Array.isArray(value) &&
+    typeof Reflect.get(value, "type") === "string"
+  );
+}
+
 /** 在两个运行时中按相同顺序解码序列化树与截断标记。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest bridge data is parsed here
 export function normalizeResultPayload(payload: unknown) {
-  if (!isObject(payload)) {
-    return { value: undefined, truncated: false };
-  }
+  try {
+    if (!isObject(payload) || Array.isArray(payload)) {
+      return INVALID_RESULT;
+    }
 
-  return {
-    value: decodeValue(Reflect.get(payload, "node")),
-    truncated: Boolean(Reflect.get(payload, "truncated")),
-  };
+    const truncated = Reflect.get(payload, "truncated");
+
+    if (typeof truncated !== "boolean") {
+      return INVALID_RESULT;
+    }
+
+    const node = Reflect.get(payload, "node");
+
+    if (!isSerializedNode(node)) {
+      return INVALID_RESULT;
+    }
+
+    return { value: decodeValue(node), truncated };
+  } catch {
+    return INVALID_RESULT;
+  }
 }
