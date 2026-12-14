@@ -144,11 +144,7 @@ function classifyDefineCall(path: NodePath<t.CallExpression>) {
 /** Promise 命名空间内的目标类别。 */
 type PromiseTargetKind = "promise" | "prototype" | "member";
 
-/**
- * 目标表达式是否落在 Promise 命名空间内。
- *
- * @returns {"promise" | "prototype" | "member" | null}
- */
+/** 目标表达式是否落在 Promise 命名空间内。 */
 function promiseTargetKind(
   node: t.Node | null | undefined,
   scope: Scope

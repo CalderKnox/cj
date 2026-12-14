@@ -149,11 +149,7 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
 
   context.programPath.traverse({
     BinaryExpression(path) {
-      if (path.node.operator !== "+") {
-        return;
-      }
-
-      if (hasPlusAncestor(path)) {
+      if (path.node.operator !== "+" || hasPlusAncestor(path)) {
         return;
       }
 
@@ -197,11 +193,7 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
         return;
       }
 
-      if (hasAnyPlusAncestor(path)) {
-        return;
-      }
-
-      if (isInDirectivePrologue(path)) {
+      if (hasAnyPlusAncestor(path) || isInDirectivePrologue(path)) {
         return;
       }
 
@@ -445,11 +437,10 @@ function isStringProvenLeaf(leaf: t.Node, usePath: NodePath) {
 
   const declarator = binding.path;
 
-  if (!declarator?.isVariableDeclarator()) {
-    return false;
-  }
-
-  if (!isInitializedBeforeRead(binding, usePath)) {
+  if (
+    !declarator?.isVariableDeclarator() ||
+    !isInitializedBeforeRead(binding, usePath)
+  ) {
     return false;
   }
 
