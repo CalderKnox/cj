@@ -417,7 +417,7 @@ cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisTaxonomyComponent a cj:Component ;
     rdfs:label "analysis/taxonomy.ts"@en ;
-    rdfs:comment "分析层的 MECE 十层注册表与结构校验：id / module 唯一、依赖存在、依赖无环；后两项共享 graph-traversal.ts 的邻接检查。"@zh ;
+    rdfs:comment "程序分析的 MECE 十层清单与结构校验，不新增分析层；检查 id / module 唯一、依赖存在与依赖无环，其中环检测复用 graph-traversal.ts 的 dependencyCycles。"@zh ;
     cj:sourceFile "packages/analysis/src/taxonomy.ts" ;
     cj:dependsOn cj:graphTraversalComponent ;
     cj:evidence "validateAnalysisLayers builds the layer dependency map and reports dependencyCycles paths" ;
@@ -1005,13 +1005,14 @@ cj:controlFlowCategory a cj:Component ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/index.ts" ;
     cj:hasComponent cj:restoreSwitchDispatchersPass , cj:dominatorTreeComponent ,
         cj:caseBranchComponent , cj:arrayDispatcherComponent ,
-        cj:stateExpressionComponent , cj:arrayStateValuesComponent .
+        cj:stateExpressionComponent , cj:arrayStateValuesComponent ,
+        cj:indirectJumpStateAnalysisComponent .
 
 cj:caseBranchComponent a cj:Component ;
     rdfs:label "control-flow/case-branch.ts"@en ;
     rdfs:comment "直接 switch 与间接跳转共用的 case 形状和分支读取守卫：isConditionSafe 拒绝 await / yield / import()，readBranchExpression 只接受赋值表达式或“赋值 + 无标签 continue / break”块。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/case-branch.ts" ;
-    cj:evidence "case-parser.ts and indirect-jump/state-analysis.ts consume isConditionSafe / readBranchExpression from case-branch.ts; labeled jumps and unsupported branch shapes return refusal codes" ;
+    cj:evidence "case-parser.ts imports isConditionSafe and readBranchExpression; indirect-jump/state-analysis.ts re-exports isConditionSafe; indirect-jump/branch-parsing.ts imports BranchTarget and ParsedSwitchCase types; labeled jumps and unsupported branch shapes return refusal codes" ;
     cj:documentedIn cj:bundleRebuildDoc , cj:readmeDoc .
 
 cj:dominatorTreeComponent a cj:Component ;
@@ -1035,6 +1036,13 @@ cj:stateExpressionComponent a cj:Component ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/state-expression.ts" ;
     cj:evidence "evaluateStateNode evaluates literals, parentheses, unary / binary operators, logical short-circuiting and conditional expressions, then delegates unknown nodes to the caller" ;
     cj:documentedIn cj:readmeDoc .
+
+cj:indirectJumpStateAnalysisComponent a cj:Component ;
+    rdfs:label "control-flow/indirect-jump/state-analysis.ts"@en ;
+    rdfs:comment "间接跳转状态分析：索引表达式求值、状态标识符收集与状态读写包含性检查；共享表达式语义委托 state-expression.ts，并原样转出 case-branch.ts 的 isConditionSafe。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/indirect-jump/state-analysis.ts" ;
+    cj:dependsOn cj:stateExpressionComponent , cj:caseBranchComponent ;
+    cj:evidence "indirect-jump/state-analysis.ts imports evaluateStateNode from ../state-expression.ts and re-exports isConditionSafe from ../case-branch.ts; checkStateContainment verifies state reads and writes stay inside the dispatcher" .
 
 cj:arrayStateValuesComponent a cj:Component ;
     cj:dependsOn cj:stateExpressionComponent ;
