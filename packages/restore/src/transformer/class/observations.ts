@@ -21,8 +21,7 @@ import {
   GUARD_PROTOTYPE_IDENTITY,
   NAME_LENGTH,
   PRIVATE_BINDINGS,
-  REFLECT_MEMBERS,
-  REFLECT_OBJECT,
+  mappedRefusal,
 } from "./constants.js";
 import { reject } from "./decisions.js";
 
@@ -147,28 +146,4 @@ export function findScopeObservations(
   });
 
   return issue;
-}
-
-function mappedRefusal({
-  object,
-  property,
-}: {
-  object: string;
-  property: string;
-}) {
-  if (object !== "Object" && object !== "Reflect") {
-    return null;
-  }
-
-  const table = object === "Object" ? REFLECT_OBJECT : REFLECT_MEMBERS;
-  const value: unknown = Reflect.get(table, property);
-
-  const mapped: readonly [string, string] | null =
-    Array.isArray(value) &&
-    typeof value[0] === "string" &&
-    typeof value[1] === "string"
-      ? [value[0], value[1]]
-      : null;
-
-  return mapped;
 }

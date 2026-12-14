@@ -25,8 +25,7 @@ import {
   GUARD_PROPERTY_DESCRIPTOR,
   GUARD_SLOPPY_THIS,
   NAME_LENGTH,
-  REFLECT_MEMBERS,
-  REFLECT_OBJECT,
+  mappedRefusal,
 } from "./constants.js";
 import { reject } from "./decisions.js";
 
@@ -191,28 +190,4 @@ export function classifyConstructorReference(refPath: NodePath) {
   }
 
   return reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
-}
-
-function mappedRefusal({
-  object,
-  property,
-}: {
-  object: string;
-  property: string;
-}) {
-  if (object !== "Object" && object !== "Reflect") {
-    return null;
-  }
-
-  const table = object === "Object" ? REFLECT_OBJECT : REFLECT_MEMBERS;
-  const value: unknown = Reflect.get(table, property);
-
-  const mapped: readonly [string, string] | null =
-    Array.isArray(value) &&
-    typeof value[0] === "string" &&
-    typeof value[1] === "string"
-      ? [value[0], value[1]]
-      : null;
-
-  return mapped;
 }

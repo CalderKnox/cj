@@ -142,11 +142,11 @@ export function normalizeSingleBindings() {
 function isSplittableReturnSequence(returnPath: NodePath<t.ReturnStatement>) {
   const { node } = returnPath;
 
-  if (!node.argument || !t.isSequenceExpression(node.argument)) {
-    return false;
-  }
-
-  if (!returnPath.parentPath?.isBlockStatement()) {
+  if (
+    !node.argument ||
+    !t.isSequenceExpression(node.argument) ||
+    !returnPath.parentPath?.isBlockStatement()
+  ) {
     return false;
   }
 
@@ -396,19 +396,17 @@ function collapseRedeclaration(declPath: NodePath<t.VariableDeclaration>) {
 function canSplitDeclaration(declPath: NodePath<t.VariableDeclaration>) {
   const { node } = declPath;
 
-  if (node.declarations.length <= 1) {
+  if (
+    node.declarations.length <= 1 ||
+    isAfterUnconditionalTerminator(declPath)
+  ) {
     return false;
   }
 
-  if (isAfterUnconditionalTerminator(declPath)) {
-    return false;
-  }
-
-  if (node.kind !== "var" && node.kind !== "let" && node.kind !== "const") {
-    return false;
-  }
-
-  if (node.declare) {
+  if (
+    (node.kind !== "var" && node.kind !== "let" && node.kind !== "const") ||
+    node.declare
+  ) {
     return false;
   }
 
@@ -429,11 +427,11 @@ function canSplitDeclaration(declPath: NodePath<t.VariableDeclaration>) {
     return false;
   }
 
-  if (parent.isForInStatement() || parent.isForOfStatement()) {
-    return false;
-  }
-
-  if (parent.isLabeledStatement()) {
+  if (
+    parent.isForInStatement() ||
+    parent.isForOfStatement() ||
+    parent.isLabeledStatement()
+  ) {
     return false;
   }
 
@@ -468,11 +466,7 @@ function splitDeclaration(declPath: NodePath<t.VariableDeclaration>) {
 function buildStatements(stmtPath: NodePath<t.ExpressionStatement>) {
   const { expression } = stmtPath.node;
 
-  if (expression == null) {
-    return null;
-  }
-
-  if (isAfterUnconditionalTerminator(stmtPath)) {
+  if (expression == null || isAfterUnconditionalTerminator(stmtPath)) {
     return null;
   }
 
@@ -563,11 +557,7 @@ function buildChainStatements(expression: t.Expression, scope: Scope) {
   let right: t.Expression = expression;
 
   while (t.isAssignmentExpression(right) && right.operator === "=") {
-    if (!t.isIdentifier(right.left)) {
-      return null;
-    }
-
-    if (!isLocalWriteTarget(right.left, scope)) {
+    if (!t.isIdentifier(right.left) || !isLocalWriteTarget(right.left, scope)) {
       return null;
     }
 

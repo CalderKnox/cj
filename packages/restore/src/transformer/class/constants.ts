@@ -125,3 +125,28 @@ export const REFLECT_MEMBERS = Object.freeze({
   ownKeys: [GUARD_PROPERTY_DESCRIPTOR, CODE_DESCRIPTOR_OBSERVATION],
   defineProperty: [GUARD_PROPERTY_DESCRIPTOR, CODE_DESCRIPTOR_WRITE],
 });
+
+/** 查找反射调用对应的拒绝原因。 */
+export function mappedRefusal({
+  object,
+  property,
+}: {
+  object: string;
+  property: string;
+}) {
+  if (object !== "Object" && object !== "Reflect") {
+    return null;
+  }
+
+  const table = object === "Object" ? REFLECT_OBJECT : REFLECT_MEMBERS;
+  const value: unknown = Reflect.get(table, property);
+
+  const mapped: readonly [string, string] | null =
+    Array.isArray(value) &&
+    typeof value[0] === "string" &&
+    typeof value[1] === "string"
+      ? [value[0], value[1]]
+      : null;
+
+  return mapped;
+}

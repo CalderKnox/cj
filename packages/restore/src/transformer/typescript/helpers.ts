@@ -634,47 +634,30 @@ function resolveCandidateBinding(candidate: HelperCandidate) {
   return resolved;
 }
 
-function classifyReferences(referencePaths: NodePath[]) {
-  for (const reference of referencePaths) {
-    if (isCjsExportReference(reference)) {
-      const exported: ReferenceClassification = {
-        check: HELPER_CHECKS.notExported,
-        code: HELPER_CODES.exported,
-      };
-
-      return exported;
-    }
+// 优先级跨所有引用生效，不能按遇到的第一个引用决定拒绝原因。
+const classifyReferences: (paths: NodePath[]) => ReferenceClassification = (
+  paths
+) => {
+  if (paths.some(isCjsExportReference)) {
+    return { check: HELPER_CHECKS.notExported, code: HELPER_CODES.exported };
   }
 
-  for (const reference of referencePaths) {
-    if (isCallCallee(reference)) {
-      const called: ReferenceClassification = {
-        check: HELPER_CHECKS.unreferenced,
-        code: HELPER_CODES.helperCalled,
-      };
-
-      return called;
-    }
+  if (paths.some(isCallCallee)) {
+    return {
+      check: HELPER_CHECKS.unreferenced,
+      code: HELPER_CODES.helperCalled,
+    };
   }
 
-  for (const reference of referencePaths) {
-    if (isWriteTarget(reference)) {
-      const rebound: ReferenceClassification = {
-        check: HELPER_CHECKS.immutableBinding,
-        code: HELPER_CODES.rebound,
-      };
-
-      return rebound;
-    }
+  if (paths.some(isWriteTarget)) {
+    return {
+      check: HELPER_CHECKS.immutableBinding,
+      code: HELPER_CODES.rebound,
+    };
   }
 
-  const aliased: ReferenceClassification = {
-    check: HELPER_CHECKS.noAlias,
-    code: HELPER_CODES.aliased,
-  };
-
-  return aliased;
-}
+  return { check: HELPER_CHECKS.noAlias, code: HELPER_CODES.aliased };
+};
 
 function isCallCallee(reference: NodePath) {
   const parent = reference.parentPath;

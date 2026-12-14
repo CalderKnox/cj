@@ -246,6 +246,18 @@ export function extractCandidateFunction(
   return extractFromAst(candidate, name);
 }
 
+function extractionFailure(reason: string) {
+  const failed: Extraction = { ok: false, reason };
+
+  return failed;
+}
+
+function extracted(fnNode: t.Function, wrapped = false) {
+  const accepted: Extraction = { ok: true, fnNode, wrapped };
+
+  return accepted;
+}
+
 function extractCandidateFromSource(
   candidate: ExtractionCandidate,
   name: string
@@ -286,21 +298,10 @@ function extractCandidateFromSource(
         !t.isFunctionDeclaration(declaration) ||
         declaration.id?.name !== name
       ) {
-        const mismatch: Extraction = {
-          ok: false,
-          reason: "source-shape-mismatch",
-        };
-
-        return mismatch;
+        return extractionFailure("source-shape-mismatch");
       }
 
-      const accepted: Extraction = {
-        ok: true,
-        fnNode: declaration,
-        wrapped: false,
-      };
-
-      return accepted;
+      return extracted(declaration);
     }
 
     const ast = parse(`var ${slice};`, { sourceType: "script" });
@@ -310,33 +311,18 @@ function extractCandidateFromSource(
       !t.isVariableDeclaration(declaration) ||
       declaration.declarations.length !== 1
     ) {
-      const mismatch: Extraction = {
-        ok: false,
-        reason: "source-shape-mismatch",
-      };
-
-      return mismatch;
+      return extractionFailure("source-shape-mismatch");
     }
 
     const declarator = declaration.declarations[0];
 
     if (!declarator || !t.isIdentifier(declarator.id, { name })) {
-      const mismatch: Extraction = {
-        ok: false,
-        reason: "source-shape-mismatch",
-      };
-
-      return mismatch;
+      return extractionFailure("source-shape-mismatch");
     }
 
     return extractFromInit(declarator.init, name);
   } catch {
-    const parseError: Extraction = {
-      ok: false,
-      reason: "source-parse-error",
-    };
-
-    return parseError;
+    return extractionFailure("source-parse-error");
   }
 }
 
@@ -345,26 +331,14 @@ function extractFromAst(candidate: ExtractionCandidate, name: string) {
 
   if (declarationKind === "function") {
     if (!t.isFunctionDeclaration(node)) {
-      const mismatch: Extraction = {
-        ok: false,
-        reason: "source-shape-mismatch",
-      };
-
-      return mismatch;
+      return extractionFailure("source-shape-mismatch");
     }
 
-    const accepted: Extraction = { ok: true, fnNode: node, wrapped: false };
-
-    return accepted;
+    return extracted(node);
   }
 
   if (!t.isVariableDeclarator(node)) {
-    const mismatch: Extraction = {
-      ok: false,
-      reason: "source-shape-mismatch",
-    };
-
-    return mismatch;
+    return extractionFailure("source-shape-mismatch");
   }
 
   return extractFromInit(node.init, name);
@@ -372,52 +346,28 @@ function extractFromAst(candidate: ExtractionCandidate, name: string) {
 
 function extractFromInit(init: t.Node | null | undefined, name: string) {
   if (!init) {
-    const missing: Extraction = {
-      ok: false,
-      reason: "missing-initializer",
-    };
-
-    return missing;
+    return extractionFailure("missing-initializer");
   }
 
   if (t.isFunctionExpression(init)) {
-    const accepted: Extraction = { ok: true, fnNode: init, wrapped: false };
-
-    return accepted;
+    return extracted(init);
   }
 
   if (!t.isLogicalExpression(init) || init.operator !== "||") {
-    const unsupported: Extraction = {
-      ok: false,
-      reason: "unsupported-initializer",
-    };
-
-    return unsupported;
+    return extractionFailure("unsupported-initializer");
   }
 
   if (!isSelfReadGuard(init.left, name)) {
-    const unsupported: Extraction = {
-      ok: false,
-      reason: "unsupported-self-guard",
-    };
-
-    return unsupported;
+    return extractionFailure("unsupported-self-guard");
   }
 
   const fnNode = unwrapHelperValue(init.right);
 
   if (!fnNode) {
-    const unsupported: Extraction = {
-      ok: false,
-      reason: "unsupported-wrapper",
-    };
-
-    return unsupported;
+    return extractionFailure("unsupported-wrapper");
   }
 
-  const wrapped: Extraction = { ok: true, fnNode, wrapped: true };
-
-  return wrapped;
+  return extracted(fnNode, true);
 }
 
 function isSelfReadGuard(node: t.Node | null | undefined, name: string) {
