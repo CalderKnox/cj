@@ -12,6 +12,8 @@ import {
 import type { RestoreOptions } from "@cj/restore/restore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { counterexampleResult } from "./adjudication-fixtures.js";
+
 type FuzzResult = Awaited<
   ReturnType<typeof import("@cj/restore/runtime-fuzz.js").runFuzzing>
 >;
@@ -266,35 +268,6 @@ function rebuildResult(
   });
 
   return result;
-}
-
-function counterexampleResult(input: JsonObject | null = null) {
-  const replay = input ?? { targetName: "f", args: [1] };
-
-  return {
-    engine: "cj-runtime-fuzz",
-    status: "counterexample",
-    differential: {
-      planned: 1,
-      executed: 1,
-      skipped: 0,
-      empty: 0,
-      runs: 1,
-      counterexamples: [
-        {
-          status: "different",
-          input: replay,
-          firstDifference: {
-            field: "value",
-            original: "one",
-            candidate: "two",
-          },
-        },
-      ],
-      incomplete: 0,
-      complete: true,
-    },
-  };
 }
 
 describe("fuzzDecision", () => {

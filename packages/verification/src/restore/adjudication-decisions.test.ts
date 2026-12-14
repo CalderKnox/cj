@@ -16,6 +16,8 @@ import {
 } from "@cj/restore/model/stats.js";
 import { describe, expect, it } from "vitest";
 
+import { firstOf } from "./pass-fixtures.js";
+
 const DEFAULT_DECISION: DecisionInput = {
   pass: "pureStatements",
   kind: "statement",
@@ -62,16 +64,6 @@ function firstEntry(log: DecisionLog) {
   }
 
   return entry;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
 }
 
 function serializedAnchorId(entry: JsonSerializable) {

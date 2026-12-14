@@ -1,4 +1,3 @@
-import type { PluginObject } from "@babel/core";
 import babelGenerate from "@babel/generator";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
@@ -29,28 +28,9 @@ import es6SyntaxCaseModule, {
   ES6_SYNTAX_VARIANTS,
   generateEs6SyntaxCase,
 } from "../reconstruction/cases/es6.js";
+import { nthOf, asPluginItem } from "./pass-fixtures.js";
 
 const PASS = "es6Syntax";
-
-/**
- * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
- * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
- */
-function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
-  // SAFETY: Babel accepts plugin objects at runtime; the published
-  // `PluginItem` union simply omits `PluginObject` in Babel 8.
-  return () => plugin as PluginObject;
-}
-
-function nthOf<T>(items: readonly T[], index: number) {
-  const value = items[index];
-
-  if (value === undefined) {
-    throw new Error(`expected item at index ${index}`);
-  }
-
-  return value;
-}
 
 /** 读取 `rebuildBundle` 结果中的顶层裁决审计。 */
 function adjudicationOf(audit: ReturnType<typeof rebuildBundle>["audit"]) {

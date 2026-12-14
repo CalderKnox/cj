@@ -186,13 +186,7 @@ describe("indirect jump resolver: accept", () => {
       function run() {
         const J = { 0: 1, 1: 2, 2: 3 };
         var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
       }
     `);
 
@@ -219,9 +213,29 @@ describe("indirect jump resolver: accept", () => {
   });
 });
 
+const linearLoop = `while (true) {
+          switch (J[s]) {
+            case 1: s = 1; continue;
+            case 2: s = 2; continue;
+            case 3: return "done";
+          }
+        }`;
+
+function tableDispatcher(setup: string) {
+  return `
+      function run() {
+        ${setup}
+        var s = 0;
+        ${linearLoop}
+      }
+    `;
+}
+
 describe("indirect jump resolver: loop and state guards", () => {
-  it("refuses a loop that is not a truthy infinite loop", () => {
-    const result = resolve(`
+  for (const { title, source, reason, code } of [
+    {
+      title: "refuses a loop that is not a truthy infinite loop",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
@@ -232,17 +246,13 @@ describe("indirect jump resolver: loop and state guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.UNSUPPORTED_LOOP
-    );
-  });
-
-  it("refuses a plain direct dispatcher (not indirect)", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.UNSUPPORTED_LOOP,
+    },
+    {
+      title: "refuses a plain direct dispatcher (not indirect)",
+      source: `
       function run() {
         var s = 0;
         while (true) {
@@ -252,123 +262,74 @@ describe("indirect jump resolver: loop and state guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.NOT_INDIRECT
-    );
-  });
-
-  it("refuses a state variable read outside the dispatcher", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.NOT_INDIRECT,
+    },
+    {
+      title: "refuses a state variable read outside the dispatcher",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
         log.push(s);
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.DYNAMIC_WRITE,
-      JUMP_CODES.STATE_EXTERNAL_READ
-    );
-  });
-
-  it("refuses a state variable written after the dispatcher", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.DYNAMIC_WRITE,
+      code: JUMP_CODES.STATE_EXTERNAL_READ,
+    },
+    {
+      title: "refuses a state variable written after the dispatcher",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
         s = 5;
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.DYNAMIC_WRITE,
-      JUMP_CODES.STATE_EXTERNAL_WRITE
-    );
-  });
-
-  it("refuses multiple state definitions before the loop", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.DYNAMIC_WRITE,
+      code: JUMP_CODES.STATE_EXTERNAL_WRITE,
+    },
+    {
+      title: "refuses multiple state definitions before the loop",
+      source: `
       function run(flag) {
         const J = [1, 2, 3];
         var s = 0;
         if (flag) s = 1;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
-      JUMP_CODES.STATE_MULTIPLE_DEFINITIONS
-    );
-  });
-
-  it("refuses an entry state that cannot be proven", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
+      code: JUMP_CODES.STATE_MULTIPLE_DEFINITIONS,
+    },
+    {
+      title: "refuses an entry state that cannot be proven",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNINITIALIZED,
-      JUMP_CODES.ENTRY_NOT_PROVABLE
-    );
-  });
+    `,
+      reason: JUMP_REASONS.UNINITIALIZED,
+      code: JUMP_CODES.ENTRY_NOT_PROVABLE,
+    },
+  ]) {
+    it(title, () => {
+      expectReject(resolve(source), reason, code);
+    });
+  }
 });
 
 describe("indirect jump resolver: table guards", () => {
   it("refuses a reassigned table binding", () => {
-    const result = resolve(`
-      function run() {
-        let J = [1, 2, 3];
-        J = [1, 2, 3];
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
+    const result = resolve(
+      tableDispatcher(`let J = [1, 2, 3];
+        J = [1, 2, 3];`)
+    );
 
     expectReject(
       result,
@@ -401,130 +362,50 @@ describe("indirect jump resolver: table guards", () => {
     expectReject(result, JUMP_REASONS.MUTABLE_BINDING, JUMP_CODES.ALIAS_DEPTH);
   });
 
-  it("refuses a table mutated by a method call", () => {
-    const result = resolve(`
-      function run() {
-        const J = [1, 2, 3];
-        J.push(4);
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(result, JUMP_REASONS.DYNAMIC_WRITE, JUMP_CODES.TABLE_MUTATED);
-  });
-
-  it("refuses a table that escapes through a call argument", () => {
-    const result = resolve(`
-      function run() {
-        const J = [1, 2, 3];
-        consume(J);
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.IDENTITY_ESCAPE,
-      JUMP_CODES.TABLE_ESCAPED
-    );
-  });
-
-  it("refuses an object table with an accessor", () => {
-    const result = resolve(`
-      function run() {
-        const J = { 0: 1, get 1() { return 2; }, 2: 3 };
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(result, JUMP_REASONS.GETTER_OR_PROXY, JUMP_CODES.ACCESSOR);
-  });
-
-  it("refuses a Proxy table", () => {
-    const result = resolve(`
-      function run() {
-        const J = new Proxy([1, 2, 3], {});
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(result, JUMP_REASONS.GETTER_OR_PROXY, JUMP_CODES.PROXY);
-  });
-
-  it("refuses a sparse array table without hole observations", () => {
-    const result = resolve(`
-      function run() {
-        const J = [1, , 3];
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.SPARSE_TABLE
-    );
-  });
-
-  it("refuses a table with a non-primitive value", () => {
-    const result = resolve(`
-      function run() {
-        const J = [1, { x: 2 }, 3];
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.NON_PRIMITIVE_TABLE_VALUE
-    );
-  });
-
-  it("refuses an unbound table reference", () => {
-    const result = resolve(`
+  for (const { title, source, reason, code } of [
+    {
+      title: "refuses a table mutated by a method call",
+      source: tableDispatcher(`const J = [1, 2, 3];
+        J.push(4);`),
+      reason: JUMP_REASONS.DYNAMIC_WRITE,
+      code: JUMP_CODES.TABLE_MUTATED,
+    },
+    {
+      title: "refuses a table that escapes through a call argument",
+      source: tableDispatcher(`const J = [1, 2, 3];
+        consume(J);`),
+      reason: JUMP_REASONS.IDENTITY_ESCAPE,
+      code: JUMP_CODES.TABLE_ESCAPED,
+    },
+    {
+      title: "refuses an object table with an accessor",
+      source: tableDispatcher(
+        `const J = { 0: 1, get 1() { return 2; }, 2: 3 };`
+      ),
+      reason: JUMP_REASONS.GETTER_OR_PROXY,
+      code: JUMP_CODES.ACCESSOR,
+    },
+    {
+      title: "refuses a Proxy table",
+      source: tableDispatcher(`const J = new Proxy([1, 2, 3], {});`),
+      reason: JUMP_REASONS.GETTER_OR_PROXY,
+      code: JUMP_CODES.PROXY,
+    },
+    {
+      title: "refuses a sparse array table without hole observations",
+      source: tableDispatcher(`const J = [1, , 3];`),
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.SPARSE_TABLE,
+    },
+    {
+      title: "refuses a table with a non-primitive value",
+      source: tableDispatcher(`const J = [1, { x: 2 }, 3];`),
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.NON_PRIMITIVE_TABLE_VALUE,
+    },
+    {
+      title: "refuses an unbound table reference",
+      source: `
       function run() {
         var s = 0;
         while (true) {
@@ -534,17 +415,13 @@ describe("indirect jump resolver: table guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.UNBOUND_TABLE
-    );
-  });
-
-  it("refuses two different tables in one dispatcher", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.UNBOUND_TABLE,
+    },
+    {
+      title: "refuses two different tables in one dispatcher",
+      source: `
       function run() {
         const J = [1, 2, 3];
         const K = [1, 2, 3];
@@ -557,19 +434,22 @@ describe("indirect jump resolver: table guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
-      JUMP_CODES.MULTIPLE_TABLES
-    );
-  });
+    `,
+      reason: JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
+      code: JUMP_CODES.MULTIPLE_TABLES,
+    },
+  ]) {
+    it(title, () => {
+      expectReject(resolve(source), reason, code);
+    });
+  }
 });
 
 describe("indirect jump resolver: index, case, graph and budget guards", () => {
-  it("refuses a dynamic call index", () => {
-    const result = resolve(`
+  for (const { title, source, reason, code } of [
+    {
+      title: "refuses a dynamic call index",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
@@ -580,17 +460,13 @@ describe("indirect jump resolver: index, case, graph and budget guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.SIDE_EFFECTFUL_KEY,
-      JUMP_CODES.CALL_INDEX
-    );
-  });
-
-  it("refuses an update expression index", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.SIDE_EFFECTFUL_KEY,
+      code: JUMP_CODES.CALL_INDEX,
+    },
+    {
+      title: "refuses an update expression index",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
@@ -601,17 +477,13 @@ describe("indirect jump resolver: index, case, graph and budget guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.SIDE_EFFECTFUL_KEY,
-      JUMP_CODES.ASSIGNMENT_INDEX
-    );
-  });
-
-  it("refuses an unsafe case body", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.SIDE_EFFECTFUL_KEY,
+      code: JUMP_CODES.ASSIGNMENT_INDEX,
+    },
+    {
+      title: "refuses an unsafe case body",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
@@ -623,17 +495,13 @@ describe("indirect jump resolver: index, case, graph and budget guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.UNSAFE_CASE_BODY
-    );
-  });
-
-  it("refuses a falling-through case", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.UNSAFE_CASE_BODY,
+    },
+    {
+      title: "refuses a falling-through case",
+      source: `
       function run() {
         const J = [1, 2, 3];
         var s = 0;
@@ -645,14 +513,15 @@ describe("indirect jump resolver: index, case, graph and budget guards", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
-      JUMP_CODES.FALLTHROUGH
-    );
-  });
+    `,
+      reason: JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      code: JUMP_CODES.FALLTHROUGH,
+    },
+  ]) {
+    it(title, () => {
+      expectReject(resolve(source), reason, code);
+    });
+  }
 
   it("refuses a table larger than the configured budget", () => {
     const result = resolve(
@@ -677,27 +546,17 @@ describe("indirect jump resolver: index, case, graph and budget guards", () => {
 });
 
 describe("indirect jump resolver: dynamic scope", () => {
-  it("refuses direct eval", () => {
-    const result = resolve(`
-      function run() {
-        eval("var x = 1");
-        const J = [1, 2, 3];
-        var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
-      }
-    `);
-
-    expectReject(result, JUMP_REASONS.DYNAMIC_SCOPE, JUMP_CODES.DIRECT_EVAL);
-  });
-
-  it("refuses a dispatcher inside with", () => {
-    const result = resolve(`
+  for (const { title, source, reason, code } of [
+    {
+      title: "refuses direct eval",
+      source: tableDispatcher(`eval("var x = 1");
+        const J = [1, 2, 3];`),
+      reason: JUMP_REASONS.DYNAMIC_SCOPE,
+      code: JUMP_CODES.DIRECT_EVAL,
+    },
+    {
+      title: "refuses a dispatcher inside with",
+      source: `
       function run(scope) {
         const J = [1, 2, 3];
         var s = 0;
@@ -711,13 +570,13 @@ describe("indirect jump resolver: dynamic scope", () => {
           }
         }
       }
-    `);
-
-    expectReject(result, JUMP_REASONS.DYNAMIC_SCOPE, JUMP_CODES.WITH_STATEMENT);
-  });
-
-  it("refuses the Function constructor", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.DYNAMIC_SCOPE,
+      code: JUMP_CODES.WITH_STATEMENT,
+    },
+    {
+      title: "refuses the Function constructor",
+      source: `
       var J = [1, 2];
       Function("J[0] = 2")();
       function run() {
@@ -729,17 +588,13 @@ describe("indirect jump resolver: dynamic scope", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.DYNAMIC_SCOPE,
-      JUMP_CODES.FUNCTION_CONSTRUCTOR
-    );
-  });
-
-  it("refuses indirect eval", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.DYNAMIC_SCOPE,
+      code: JUMP_CODES.FUNCTION_CONSTRUCTOR,
+    },
+    {
+      title: "refuses indirect eval",
+      source: `
       var J = [1, 2];
       (0, eval)("J[0] = 2");
       function run() {
@@ -751,19 +606,22 @@ describe("indirect jump resolver: dynamic scope", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.DYNAMIC_SCOPE,
-      JUMP_CODES.FUNCTION_CONSTRUCTOR
-    );
-  });
+    `,
+      reason: JUMP_REASONS.DYNAMIC_SCOPE,
+      code: JUMP_CODES.FUNCTION_CONSTRUCTOR,
+    },
+  ]) {
+    it(title, () => {
+      expectReject(resolve(source), reason, code);
+    });
+  }
 });
 
 describe("indirect jump resolver: script global alias writes", () => {
-  it("refuses a table binding written through globalThis", () => {
-    const result = resolve(`
+  for (const { title, source, reason, code } of [
+    {
+      title: "refuses a table binding written through globalThis",
+      source: `
       var J = [1, 2];
       globalThis.J = [2, 1];
       function run() {
@@ -775,17 +633,13 @@ describe("indirect jump resolver: script global alias writes", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.MUTABLE_BINDING,
-      JUMP_CODES.GLOBAL_ALIAS_WRITE
-    );
-  });
-
-  it("refuses a state binding written through globalThis", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.MUTABLE_BINDING,
+      code: JUMP_CODES.GLOBAL_ALIAS_WRITE,
+    },
+    {
+      title: "refuses a state binding written through globalThis",
+      source: `
       var s = 0;
       globalThis.s = 1;
       var J = [1, 2];
@@ -797,17 +651,13 @@ describe("indirect jump resolver: script global alias writes", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.MUTABLE_BINDING,
-      JUMP_CODES.GLOBAL_ALIAS_WRITE
-    );
-  });
-
-  it("refuses a table alias whose root is written through globalThis", () => {
-    const result = resolve(`
+    `,
+      reason: JUMP_REASONS.MUTABLE_BINDING,
+      code: JUMP_CODES.GLOBAL_ALIAS_WRITE,
+    },
+    {
+      title: "refuses a table alias whose root is written through globalThis",
+      source: `
       var J = [1, 2];
       globalThis.J = [2, 1];
       function run() {
@@ -820,14 +670,15 @@ describe("indirect jump resolver: script global alias writes", () => {
           }
         }
       }
-    `);
-
-    expectReject(
-      result,
-      JUMP_REASONS.MUTABLE_BINDING,
-      JUMP_CODES.GLOBAL_ALIAS_WRITE
-    );
-  });
+    `,
+      reason: JUMP_REASONS.MUTABLE_BINDING,
+      code: JUMP_CODES.GLOBAL_ALIAS_WRITE,
+    },
+  ]) {
+    it(title, () => {
+      expectReject(resolve(source), reason, code);
+    });
+  }
 });
 
 describe("indirect jump resolver: P2-C corpus alignment", () => {
@@ -935,13 +786,7 @@ describe("indirect jump resolver: determinism and shape", () => {
       function run() {
         const J = [1, 2, 3];
         var s = 0;
-        while (true) {
-          switch (J[s]) {
-            case 1: s = 1; continue;
-            case 2: s = 2; continue;
-            case 3: return "done";
-          }
-        }
+        ${linearLoop}
       }
     `);
 

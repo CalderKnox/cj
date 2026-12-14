@@ -1,51 +1,24 @@
-import vm from "node:vm";
-
-import type { InputOptions, PluginObject } from "@babel/core";
+import type { InputOptions } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
-import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { indirectCallPass } from "@cj/restore/transformer/inline/indirect-call-pass.js";
 import { describe, expect, it } from "vitest";
 
+import { captureLogs as execute } from "../fixture-execution.js";
 import {
   generateIndirectCallCase,
   INDIRECT_CALL_VARIANTS,
 } from "../reconstruction/generator.js";
-
-/**
- * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
- * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
- */
-function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
-  // SAFETY: Babel accepts plugin objects at runtime; the published
-  // `PluginItem` union simply omits `PluginObject` in Babel 8.
-  return () => plugin as PluginObject;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
-}
-
-/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
-function spanOf(entry: DecisionEntry) {
-  const { start, end } = entry;
-
-  if (start === null || end === null) {
-    throw new Error("expected a numeric decision span");
-  }
-
-  const span: readonly [number, number] = [start, end];
-
-  return span;
-}
+import {
+  assertPureDecision,
+  firstOf,
+  asPluginItem,
+  spanOf,
+  decisions,
+  describeDecision,
+} from "./pass-fixtures.js";
 
 /** 读取夹具中的数值配置字段。 */
 function numericConfig(value: number | undefined) {
@@ -95,71 +68,6 @@ function runPass(
   });
 
   return { output: result?.code ?? "", stats };
-}
-
-function decisions(stats: TransformStats) {
-  return stats.decisions.entries;
-}
-
-function describeDecision(entry: DecisionEntry) {
-  return {
-    anchorId: entry.anchorId,
-    verdict: entry.verdict,
-    check: entry.check,
-    code: entry.code,
-  };
-}
-
-/** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code: string) {
-  const lines: string[] = [];
-  const sandbox = {
-    console: {
-      log(...args: unknown[]) {
-        lines.push(args.map(String).join(" "));
-      },
-    },
-  };
-
-  vm.runInNewContext(code, sandbox);
-
-  return lines;
-}
-
-/** 递归遍历裁决值的 JSON 形状。 */
-type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
-
-/** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 resolver 的路径字段。 */
-function assertPureDecision(value: DecisionTreeValue, path = "decision") {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) =>
-      assertPureDecision(item, `${path}[${index}]`)
-    );
-
-    return;
-  }
-
-  if (!value || typeof value !== "object") {
-    return;
-  }
-
-  for (const forbidden of [
-    "type",
-    "node",
-    "parentPath",
-    "targetPath",
-    "targetNode",
-    "statements",
-  ]) {
-    expect(
-      Object.hasOwn(value, forbidden),
-      `${path} must not contain AST/NodePath field ${forbidden}`
-    ).toBe(false);
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    assertPureDecision(child, `${path}.${key}`);
-  }
 }
 
 /**
@@ -410,7 +318,7 @@ describe("indirect call pass: deterministic, pure decisions", () => {
       for (const entry of decisions(stats)) {
         expect(() => JSON.stringify(entry)).not.toThrow();
         expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
-        assertPureDecision(entry);
+        assertPureDecision(entry, ["targetPath", "targetNode"]);
       }
     }
   });

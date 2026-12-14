@@ -10,6 +10,8 @@ import type { TransformStats } from "@cj/restore/model/stats.js";
 import { runDeadBranches } from "@cj/restore/transformer/statement/dead-branches.js";
 import { describe, expect, it } from "vitest";
 
+import { firstDecision as firstOf } from "./pass-fixtures.js";
+
 const traverse = traverseModule;
 
 const PARSER_OPTIONS = {
@@ -72,16 +74,6 @@ function originalIfSpans(code: string) {
 
 function decisionsOf(stats: TransformStats, verdict: DecisionVerdict) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one decision");
-  }
-
-  return first;
 }
 
 describe("deadBranches adjudication · accept", () => {

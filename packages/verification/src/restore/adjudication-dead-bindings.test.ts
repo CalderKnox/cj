@@ -12,6 +12,8 @@ import { createStats, snapshotStats } from "@cj/restore/model/stats.js";
 import { runDeadBindings } from "@cj/restore/transformer/declaration/dead-bindings.js";
 import { describe, expect, it } from "vitest";
 
+import { firstOf } from "./pass-fixtures.js";
+
 const traverse = traverseModule;
 const generate = generateModule;
 
@@ -106,16 +108,6 @@ function entriesWith(
   return entries.filter(
     (entry) => entry.verdict === verdict && entry.check === check
   );
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
 }
 
 function findByCode(entries: DecisionEntry[], code: string) {

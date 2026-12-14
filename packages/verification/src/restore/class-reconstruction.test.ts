@@ -1,52 +1,25 @@
-import vm from "node:vm";
-
-import type { InputOptions, PluginObject } from "@babel/core";
+import type { InputOptions } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
-import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { classReconstructionPass } from "@cj/restore/transformer/class/class.js";
 import { describe, expect, it } from "vitest";
 
+import { captureLogs as execute } from "../fixture-execution.js";
 import classCases, {
   CLASS_BENCHMARK,
   CLASS_VARIANTS,
 } from "../reconstruction/cases/class.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
-
-/**
- * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
- * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
- */
-function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
-  // SAFETY: Babel accepts plugin objects at runtime; the published
-  // `PluginItem` union simply omits `PluginObject` in Babel 8.
-  return () => plugin as PluginObject;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
-}
-
-/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
-function spanOf(entry: DecisionEntry) {
-  const { start, end } = entry;
-
-  if (start === null || end === null) {
-    throw new Error("expected a numeric decision span");
-  }
-
-  const span: readonly [number, number] = [start, end];
-
-  return span;
-}
+import {
+  assertPureDecision,
+  firstOf,
+  asPluginItem,
+  spanOf,
+  decisions,
+  describeDecision,
+} from "./pass-fixtures.js";
 
 const PARSER_OPTIONS: InputOptions = {
   filename: "input.js",
@@ -89,72 +62,6 @@ function runPass(code: string, { stats = createStats() }: RunPassOptions = {}) {
   });
 
   return { output: result?.code ?? "", stats };
-}
-
-function decisions(stats: TransformStats) {
-  return stats.decisions.entries;
-}
-
-function describeDecision(entry: DecisionEntry) {
-  return {
-    anchorId: entry.anchorId,
-    verdict: entry.verdict,
-    check: entry.check,
-    code: entry.code,
-  };
-}
-
-/** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code: string) {
-  const lines: string[] = [];
-  const sandbox = {
-    console: {
-      log(...args: unknown[]) {
-        lines.push(args.map(String).join(" "));
-      },
-    },
-  };
-
-  vm.runInNewContext(code, sandbox);
-
-  return lines;
-}
-
-/** 递归遍历裁决值的 JSON 形状。 */
-type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
-
-/** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或函数。 */
-function assertPureDecision(value: DecisionTreeValue, path = "decision") {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) =>
-      assertPureDecision(item, `${path}[${index}]`)
-    );
-
-    return;
-  }
-
-  if (!value || typeof value !== "object") {
-    return;
-  }
-
-  for (const forbidden of [
-    "type",
-    "node",
-    "parentPath",
-    "targetPath",
-    "targetNode",
-    "statements",
-    "fnPath",
-  ]) {
-    expect(
-      Object.hasOwn(value, forbidden),
-      `${path} must not contain AST/NodePath field ${forbidden}`
-    ).toBe(false);
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    assertPureDecision(child, `${path}.${key}`);
-  }
 }
 
 describe("class reconstruction case module (P3-C contract)", () => {
@@ -308,116 +215,55 @@ describe("class reconstruction pass: refuse (static guards)", () => {
     }
   );
 
-  it("rejects method function extraction (identity / name observation)", () => {
-    const code = `(function () {
+  function withPrototypeMethod(statement: string) {
+    return `(function () {
   function P(x) {
     this.x = x;
   }
   P.prototype.get = function () {
     return this.x;
   };
-  var f = new P(1).get;
-  console.log(f);
+  ${statement}
 })();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
-
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "function-shape",
-      code: "method-escape",
-    });
-  });
-
-  it("rejects prototype reflection through Object.getPrototypeOf", () => {
-    const code = `(function () {
-  function P(x) {
-    this.x = x;
   }
-  P.prototype.get = function () {
-    return this.x;
-  };
-  console.log(Object.getPrototypeOf(new P(1)));
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
 
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "prototype-identity",
-      code: "prototype-reflection",
-    });
-  });
-
-  it("rejects prototype access through instance.constructor", () => {
-    const code = `(function () {
-  function P(x) {
-    this.x = x;
-  }
-  P.prototype.get = function () {
-    return this.x;
-  };
-  console.log(new P(1).constructor.prototype);
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
-
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "prototype-identity",
-      code: "prototype-escaped",
-    });
-  });
-
-  it("rejects dynamic member access that could extract a method", () => {
-    const code = `(function () {
-  function P(x) {
-    this.x = x;
-  }
-  P.prototype.get = function () {
-    return this.x;
-  };
-  var key = "get";
-  console.log(new P(1)[key]);
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
-
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "function-shape",
-      code: "dynamic-member",
-    });
-  });
-
-  it("rejects conflicting same-name declarations or reassignments", () => {
-    const code = `(function () {
-  function P(x) {
-    this.x = x;
-  }
-  P.prototype.get = function () {
-    return this.x;
-  };
-  var P;
-  console.log(new P(1).get());
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
-
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "immutable-binding",
-      code: "binding-reassigned",
-    });
-  });
-
-  it("rejects legacy octal literals that are invalid in class bodies", () => {
-    const code = `(function () {
+  for (const [title, code, check, reason] of [
+    [
+      "rejects method function extraction (identity / name observation)",
+      withPrototypeMethod(`var f = new P(1).get;
+  console.log(f);`),
+      "function-shape",
+      "method-escape",
+    ],
+    [
+      "rejects prototype reflection through Object.getPrototypeOf",
+      withPrototypeMethod(`console.log(Object.getPrototypeOf(new P(1)));`),
+      "prototype-identity",
+      "prototype-reflection",
+    ],
+    [
+      "rejects prototype access through instance.constructor",
+      withPrototypeMethod(`console.log(new P(1).constructor.prototype);`),
+      "prototype-identity",
+      "prototype-escaped",
+    ],
+    [
+      "rejects dynamic member access that could extract a method",
+      withPrototypeMethod(`var key = "get";
+  console.log(new P(1)[key]);`),
+      "function-shape",
+      "dynamic-member",
+    ],
+    [
+      "rejects conflicting same-name declarations or reassignments",
+      withPrototypeMethod(`var P;
+  console.log(new P(1).get());`),
+      "immutable-binding",
+      "binding-reassigned",
+    ],
+    [
+      "rejects legacy octal literals that are invalid in class bodies",
+      `(function () {
   function P() {
     this.x = 010;
   }
@@ -425,20 +271,13 @@ describe("class reconstruction pass: refuse (static guards)", () => {
     return this.x;
   };
   console.log(new P().get());
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
-
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "strict-mode",
-      code: "legacy-octal",
-    });
-  });
-
-  it("rejects non-contiguous prototype methods", () => {
-    const code = `(function () {
+})();`,
+      "strict-mode",
+      "legacy-octal",
+    ],
+    [
+      "rejects non-contiguous prototype methods",
+      `(function () {
   function P(x) {
     this.x = x;
   }
@@ -447,17 +286,19 @@ describe("class reconstruction pass: refuse (static guards)", () => {
     return this.x + marker;
   };
   console.log(new P(1).get());
-})();`;
-    const { output, stats } = runPass(code);
-    const [entry] = decisions(stats);
+})();`,
+      "hoisting",
+      "non-contiguous-methods",
+    ],
+  ] as const) {
+    it(title, () => {
+      const { output, stats } = runPass(code);
+      const [entry] = decisions(stats);
 
-    expect(output).toBe(baseline(code));
-    expect(entry).toMatchObject({
-      verdict: "reject",
-      check: "hoisting",
-      code: "non-contiguous-methods",
+      expect(output).toBe(baseline(code));
+      expect(entry).toMatchObject({ verdict: "reject", check, code: reason });
     });
-  });
+  }
 
   it("rejects named method functions and computed keys", () => {
     const named = `(function () {
@@ -528,7 +369,7 @@ describe("class reconstruction pass: determinism and pure decisions", () => {
       for (const entry of decisions(stats)) {
         expect(() => JSON.stringify(entry)).not.toThrow();
         expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
-        assertPureDecision(entry);
+        assertPureDecision(entry, ["targetPath", "targetNode", "fnPath"]);
       }
     }
   });

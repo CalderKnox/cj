@@ -1,43 +1,27 @@
-import vm from "node:vm";
-
 import type { InputOptions } from "@babel/core";
-import { transformSync } from "@cj/core/utils/babel.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
-import type { TransformStats } from "@cj/restore/model/stats.js";
 import { indirectJumpPass } from "@cj/restore/transformer/control-flow/indirect-jump-pass.js";
 import { describe, expect, it } from "vitest";
 
+import { captureLogs as execute } from "../fixture-execution.js";
 import {
   generateIndirectJumpCase,
   INDIRECT_JUMP_VARIANTS,
 } from "../reconstruction/generator.js";
+import {
+  assertPureDecision,
+  transformCode,
+  firstDecision as firstOf,
+  decisions,
+  describeDecision,
+} from "./pass-fixtures.js";
 
 const PARSER_OPTIONS = {
   filename: "input.js",
   sourceType: "script",
 } satisfies InputOptions;
-
-type DecisionValue =
-  | DecisionEntry
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | readonly DecisionValue[]
-  | { readonly [key: string]: DecisionValue };
-
-function transformCode(code: string, options: InputOptions) {
-  const result = transformSync(code, options);
-
-  if (result === null || typeof result.code !== "string") {
-    throw new Error("babel transform produced no code");
-  }
-
-  return result.code;
-}
 
 /** 用 P2-C 语料生成一个指定变体的 case（generator 按 index 选变体）。 */
 function caseFor(name: string, seed = 7) {
@@ -70,20 +54,6 @@ function runPass(
   return { output, stats };
 }
 
-function decisions(stats: TransformStats) {
-  return stats.decisions.entries;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one decision");
-  }
-
-  return first;
-}
-
 function requireNumber(value: number | null) {
   if (value === null) {
     throw new Error("expected a numeric span");
@@ -94,57 +64,6 @@ function requireNumber(value: number | null) {
 
 function spanText(code: string, entry: DecisionEntry) {
   return code.slice(entry.start ?? 0, entry.end ?? 0);
-}
-
-function describeDecision(entry: DecisionEntry) {
-  return {
-    anchorId: entry.anchorId,
-    verdict: entry.verdict,
-    check: entry.check,
-    code: entry.code,
-  };
-}
-
-/** 执行脚本并返回 console.log 的输出序列。 */
-function execute(code: string) {
-  const lines: string[] = [];
-  const sandbox = {
-    console: {
-      log(...args: unknown[]) {
-        lines.push(args.map(String).join(" "));
-      },
-    },
-  };
-
-  vm.runInNewContext(code, sandbox);
-
-  return lines;
-}
-
-/** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 statements 数组。 */
-function assertPureDecision(value: DecisionValue, path = "decision") {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) =>
-      assertPureDecision(item, `${path}[${index}]`)
-    );
-
-    return;
-  }
-
-  if (!value || typeof value !== "object") {
-    return;
-  }
-
-  for (const forbidden of ["type", "node", "parentPath", "statements"]) {
-    expect(
-      Object.hasOwn(value, forbidden),
-      `${path} must not contain AST/NodePath field ${forbidden}`
-    ).toBe(false);
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    assertPureDecision(child, `${path}.${key}`);
-  }
 }
 
 describe("indirect jump pass: accept", () => {

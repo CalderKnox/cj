@@ -23,29 +23,10 @@ import {
   generateBrowserifyCase,
 } from "../reconstruction/cases/browserify.js";
 import { validateCaseModule } from "../reconstruction/cases/contract.js";
+import { firstOf, nthOf } from "./pass-fixtures.js";
 
 type SourceType = "script" | "module" | "unambiguous";
 type BrowserifyVariant = (typeof BROWSERIFY_VARIANTS)[number];
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
-}
-
-function nthOf<T>(items: readonly T[], index: number) {
-  const value = items[index];
-
-  if (value === undefined) {
-    throw new Error(`expected item at index ${index}`);
-  }
-
-  return value;
-}
 
 const PARSER_OPTIONS: ParserOptions = {
   sourceType: "script",

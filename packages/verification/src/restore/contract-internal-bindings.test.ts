@@ -209,31 +209,31 @@ describe("contract: accept internal bindings", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("accepts a removed top-level let when removal is declared", () => {
-    const result = check("var x = 1; let helper = 2;", "var x = 1;", {
-      removed: ["helper"],
-    });
-
-    expect(result.ok).toBe(true);
-  });
-
-  it("accepts a removed top-level const when removal is declared", () => {
-    const result = check("var x = 1; const helper = 2;", "var x = 1;", {
-      removed: ["helper"],
-    });
-
-    expect(result.ok).toBe(true);
-  });
-
-  it("accepts removal when a global assignment does not reference it", () => {
-    const result = check(
+  for (const [title, before, after] of [
+    [
+      "accepts a removed top-level let when removal is declared",
+      "var x = 1; let helper = 2;",
+      "var x = 1;",
+    ],
+    [
+      "accepts a removed top-level const when removal is declared",
+      "var x = 1; const helper = 2;",
+      "var x = 1;",
+    ],
+    [
+      "accepts removal when a global assignment does not reference it",
       "let helper = 1; globalThis.answer = 42;",
       "globalThis.answer = 42;",
-      { removed: ["helper"] }
-    );
+    ],
+  ] as const) {
+    it(title, () => {
+      const result = check(before, after, {
+        removed: ["helper"],
+      });
 
-    expect(result.ok).toBe(true);
-  });
+      expect(result.ok).toBe(true);
+    });
+  }
 
   it("leaves bindings inside a retained wrapper untouched", () => {
     const code = "(function () { var helper = 1; return helper; })();";
@@ -316,29 +316,29 @@ describe("contract: accept internal bindings", () => {
 });
 
 describe("contract: refuse unsafe internal bindings", () => {
-  it("refuses an added top-level var (global own enumerable property)", () => {
-    const result = check("var x = 1;", "var x = 1; var helper = 2;", [
+  for (const [title, after, binding] of [
+    [
+      "refuses an added top-level var (global own enumerable property)",
+      "var x = 1; var helper = 2;",
       "helper",
-    ]);
-
-    expectRefusal(result, "internal-binding-global-property");
-  });
-
-  it("refuses an added top-level function", () => {
-    const result = check("var x = 1;", "var x = 1; function helper() {}", [
+    ],
+    [
+      "refuses an added top-level function",
+      "var x = 1; function helper() {}",
       "helper",
-    ]);
-
-    expectRefusal(result, "internal-binding-global-property");
-  });
-
-  it("refuses an added top-level class (only let/const are allowed)", () => {
-    const result = check("var x = 1;", "var x = 1; class Helper {}", [
+    ],
+    [
+      "refuses an added top-level class (only let/const are allowed)",
+      "var x = 1; class Helper {}",
       "Helper",
-    ]);
+    ],
+  ] as const) {
+    it(title, () => {
+      const result = check("var x = 1;", after, [binding]);
 
-    expectRefusal(result, "internal-binding-global-property");
-  });
+      expectRefusal(result, "internal-binding-global-property");
+    });
+  }
 
   it("refuses a removed top-level var", () => {
     const result = check("var x = 1; var helper = 2;", "var x = 1;", {
@@ -412,69 +412,58 @@ describe("contract: refuse unsafe internal bindings", () => {
     expectRefusal(result, "internal-binding-removal-not-declared");
   });
 
-  it("refuses an addition that was not declared as added", () => {
-    const result = check("var x = 1;", "var x = 1; let helper = 2;", {
-      removed: ["helper"],
-    });
-
-    expectRefusal(result, "internal-binding-addition-not-declared");
-  });
-
-  it("refuses removing a CJS-exported internal binding", () => {
-    const result = check(
+  for (const [title, before, after, reason] of [
+    [
+      "refuses an addition that was not declared as added",
+      "var x = 1;",
+      "var x = 1; let helper = 2;",
+      "internal-binding-addition-not-declared",
+    ],
+    [
+      "refuses removing a CJS-exported internal binding",
       "let helper = 1; module.exports = { helper };",
       "module.exports = {};",
-      { removed: ["helper"] }
-    );
-
-    expectRefusal(result, "internal-binding-exported");
-  });
-
-  it("refuses removing a binding read by direct eval", () => {
-    const result = check('let helper = 1; eval("helper");', 'eval("helper");', {
-      removed: ["helper"],
-    });
-
-    expectRefusal(result, "internal-binding-dynamic-read");
-  });
-
-  it("refuses removing a binding when with-scope exists", () => {
-    const result = check("let helper = 1; with ({}) {}", "with ({}) {}", {
-      removed: ["helper"],
-    });
-
-    expectRefusal(result, "internal-binding-dynamic-read");
-  });
-
-  it("refuses removing a binding read through a dynamic global property", () => {
-    const result = check(
+      "internal-binding-exported",
+    ],
+    [
+      "refuses removing a binding read by direct eval",
+      'let helper = 1; eval("helper");',
+      'eval("helper");',
+      "internal-binding-dynamic-read",
+    ],
+    [
+      "refuses removing a binding when with-scope exists",
+      "let helper = 1; with ({}) {}",
+      "with ({}) {}",
+      "internal-binding-dynamic-read",
+    ],
+    [
+      "refuses removing a binding read through a dynamic global property",
       "let helper = 1; globalThis[key];",
       "globalThis[key];",
-      { removed: ["helper"] }
-    );
-
-    expectRefusal(result, "internal-binding-dynamic-read");
-  });
-
-  it("refuses removing a binding observed as a global property", () => {
-    const result = check(
+      "internal-binding-dynamic-read",
+    ],
+    [
+      "refuses removing a binding observed as a global property",
       "let helper = 1; globalThis.helper;",
       "globalThis.helper;",
-      { removed: ["helper"] }
-    );
-
-    expectRefusal(result, "internal-binding-host-observed");
-  });
-
-  it("refuses removing a binding exposed through a global closure", () => {
-    const result = check(
+      "internal-binding-host-observed",
+    ],
+    [
+      "refuses removing a binding exposed through a global closure",
       "let helper = 1; globalThis.expose = () => helper;",
       "globalThis.expose = () => 1;",
-      { removed: ["helper"] }
-    );
+      "internal-binding-host-observed",
+    ],
+  ] as const) {
+    it(title, () => {
+      const result = check(before, after, {
+        removed: ["helper"],
+      });
 
-    expectRefusal(result, "internal-binding-host-observed");
-  });
+      expectRefusal(result, reason);
+    });
+  }
 
   it("refuses adding a binding exposed through a global closure", () => {
     const result = check(
@@ -665,4 +654,20 @@ describe("contract: plan validation", () => {
     expect(result.checks.programBindings).toBe("fail");
     expect(result.checks.internalBindings).toBe("fail");
   });
+});
+
+describe("contract: inherited property names", () => {
+  for (const name of ["constructor", "__proto__", "toString"]) {
+    it(`tracks permissions and declarations for ${name}`, () => {
+      const input = buildContract(script(`const ${name} = 1;`), {
+        internalBindings: { removed: [name] },
+      });
+      expect(input.internalBindingFacts?.kinds[name]).toEqual(["const"]);
+      expect(checkContract(input, script("")).ok).toBe(true);
+      expectRefusal(
+        checkContract(input, script(`${name};`)),
+        "internal-binding-removed-still-referenced"
+      );
+    });
+  }
 });

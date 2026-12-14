@@ -10,6 +10,8 @@ import type { TransformStats } from "@cj/restore/model/stats.js";
 import { runScalarPropagation } from "@cj/restore/transformer/expression/scalar-propagation.js";
 import { describe, expect, it } from "vitest";
 
+import { firstOf } from "./pass-fixtures.js";
+
 const traverse = traverseModule;
 
 const PARSER_OPTIONS = {
@@ -70,16 +72,6 @@ function decisionWith(stats: TransformStats, code: string) {
   }
 
   return entry;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
 }
 
 function requireNumber(value: number | null) {

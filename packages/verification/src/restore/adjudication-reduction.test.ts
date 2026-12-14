@@ -8,6 +8,8 @@ import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { reduceVerified } from "@cj/restore/verified-reduction.js";
 import { describe, expect, it } from "vitest";
 
+import { firstDecision as firstOf } from "./pass-fixtures.js";
+
 const UNUSED_FUNCTION = `
 var keep = 1;
 function unused() {
@@ -51,16 +53,6 @@ function acceptedEntries(log: DecisionLog) {
 
 function entriesWithCheck(log: DecisionLog, check: string) {
   return log.entries.filter((entry) => entry.check === check);
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one decision");
-  }
-
-  return first;
 }
 
 describe("verified reduction adjudication · accept", () => {

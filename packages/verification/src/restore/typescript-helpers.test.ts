@@ -1,7 +1,6 @@
-import type { PluginObject } from "@babel/core";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
-import type { DecisionEntry, DecisionLog } from "@cj/restore/model/decision.js";
+import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { toAudit, summarizeDecisions } from "@cj/restore/model/decision.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
@@ -28,30 +27,17 @@ import {
   generateTypeScriptHelperCase,
   typescriptHelpersCaseModule,
 } from "../reconstruction/cases/typescript.js";
+import {
+  assertPureDecision,
+  asPluginItem,
+  decisionLogOf,
+} from "./pass-fixtures.js";
 
 const PARSER = Object.freeze({
   filename: "input.js",
 });
 
 type SourceType = "script" | "module" | "unambiguous";
-
-/**
- * Babel 8 的类型声明把插件对象排除在 `PluginItem` 之外，但运行时会接受
- * `{ name, visitor }` 对象；这里把测试插件适配回公开类型。
- */
-function asPluginItem(plugin: { name?: string; visitor?: unknown }) {
-  // SAFETY: Babel accepts plugin objects at runtime; the published
-  // `PluginItem` union simply omits `PluginObject` in Babel 8.
-  return () => plugin as PluginObject;
-}
-
-/** `rebuildBundle` 在运行时挂载非枚举的 decisionLog（B5 约定）。 */
-function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
-  // SAFETY: rebuildBundle attaches a non-enumerable `decisionLog` at runtime.
-  return (
-    result as ReturnType<typeof rebuildBundle> & { decisionLog: DecisionLog }
-  ).decisionLog;
-}
 
 /** 按名字读取稳定的 TypeScript helper 源文本。 */
 function helperSource(name: string) {
@@ -126,38 +112,6 @@ type DecisionTreeValue = DecisionEntry | readonly DecisionEntry[];
 
 function assertPureJson(value: DecisionTreeValue) {
   expect(JSON.parse(JSON.stringify(value))).toEqual(value);
-}
-
-function assertNoAstFields(value: DecisionTreeValue, path = "decision") {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) =>
-      assertNoAstFields(item, `${path}[${index}]`)
-    );
-
-    return;
-  }
-
-  if (!value || typeof value !== "object") {
-    return;
-  }
-
-  for (const forbidden of [
-    "type",
-    "node",
-    "parentPath",
-    "targetPath",
-    "targetNode",
-    "statements",
-  ]) {
-    expect(
-      Object.hasOwn(value, forbidden),
-      `${path} must not contain AST/NodePath field ${forbidden}`
-    ).toBe(false);
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    assertNoAstFields(child, `${path}.${key}`);
-  }
 }
 
 const EVIL_WRAPPER = `(evil() && this.__assign) || function () {
@@ -485,7 +439,7 @@ describe("TypeScript helper recovery: determinism", () => {
     const entries = entriesOf(stats);
 
     assertPureJson(entries);
-    assertNoAstFields(entries);
+    assertPureDecision(entries, ["targetPath", "targetNode"]);
   });
 });
 

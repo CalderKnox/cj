@@ -5,6 +5,8 @@ import path from "node:path";
 import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { makeIo } from "../cli/fixture-io.js";
+
 /** 参数解析成功路径：测试只会用合法参数调用，help 分支不在此列。 */
 function parsedModel(argv: readonly string[]) {
   const parsed = parseArgs(argv);
@@ -14,18 +16,6 @@ function parsedModel(argv: readonly string[]) {
   }
 
   return parsed;
-}
-
-function makeIo() {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-
-  return {
-    stdout: { write: (chunk: string) => stdout.push(chunk) },
-    stderr: { write: (chunk: string) => stderr.push(chunk) },
-    stdoutText: () => stdout.join(""),
-    stderrText: () => stderr.join(""),
-  };
 }
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-restore-cli-"));

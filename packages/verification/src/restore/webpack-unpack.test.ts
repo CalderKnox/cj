@@ -1,11 +1,7 @@
-import vm from "node:vm";
-
 import type { InputOptions, PluginObject } from "@babel/core";
 import { parse } from "@babel/parser";
-import { transformSync } from "@cj/core/utils/babel.js";
 import { buildContract, checkContract } from "@cj/restore/model/contract.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
-import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
 import {
@@ -15,37 +11,24 @@ import {
 } from "@cj/restore/transformer/bundler/webpack.js";
 import { describe, expect, it } from "vitest";
 
+import { captureLogs as execute } from "../fixture-execution.js";
 import {
   generateWebpackCase,
   WEBPACK_VARIANTS,
 } from "../reconstruction/cases/webpack.js";
+import {
+  assertPureDecision,
+  transformCode,
+  firstDecision as firstOf,
+  decisions,
+} from "./pass-fixtures.js";
 
 type SourceType = "script" | "module" | "commonjs" | "unambiguous";
-
-type DecisionValue =
-  | DecisionEntry
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | readonly DecisionValue[]
-  | { readonly [key: string]: DecisionValue };
 
 const PARSER_OPTIONS = {
   filename: "input.js",
   sourceType: "script",
 } satisfies InputOptions;
-
-function transformCode(code: string, options: InputOptions) {
-  const result = transformSync(code, options);
-
-  if (result === null || typeof result.code !== "string") {
-    throw new Error("babel transform produced no code");
-  }
-
-  return result.code;
-}
 
 function caseFor(name: string, seed = 7) {
   const index = WEBPACK_VARIANTS.findIndex((variant) => variant.name === name);
@@ -80,35 +63,6 @@ function runPass(
   return { output, stats };
 }
 
-function decisions(stats: TransformStats) {
-  return stats.decisions.entries;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one decision");
-  }
-
-  return first;
-}
-
-function execute(code: string) {
-  const lines: string[] = [];
-  const sandbox = {
-    console: {
-      log(...args: unknown[]) {
-        lines.push(args.map(String).join(" "));
-      },
-    },
-  };
-
-  vm.runInNewContext(code, sandbox);
-
-  return lines;
-}
-
 function parseScript(code: string, sourceType: SourceType = "script") {
   return parse(code, { sourceType });
 }
@@ -126,32 +80,6 @@ function programExit(visitor: PluginObject["visitor"]) {
   }
 
   return "exit" in program ? program.exit : null;
-}
-
-/** 裁决必须是纯数据：不得包含 AST 节点、NodePath 或 statements 数组。 */
-function assertPureDecision(value: DecisionValue, path = "decision") {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) =>
-      assertPureDecision(item, `${path}[${index}]`)
-    );
-
-    return;
-  }
-
-  if (!value || typeof value !== "object") {
-    return;
-  }
-
-  for (const forbidden of ["type", "node", "parentPath", "statements"]) {
-    expect(
-      Object.hasOwn(value, forbidden),
-      `${path} must not contain AST/NodePath field ${forbidden}`
-    ).toBe(false);
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    assertPureDecision(child, `${path}.${key}`);
-  }
 }
 
 describe("webpack unpack pass: accept", () => {

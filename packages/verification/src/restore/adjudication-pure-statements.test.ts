@@ -3,11 +3,12 @@ import type { ParserOptions } from "@babel/parser";
 import traverse from "@babel/traverse";
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import type { DecisionEntry } from "@cj/restore/model/decision.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import { runPureStatements } from "@cj/restore/transformer/statement/pure-statements.js";
 import { describe, expect, it } from "vitest";
+
+import { spanOf } from "./pass-fixtures.js";
 
 const PARSER_OPTIONS: ParserOptions = {
   sourceType: "unambiguous",
@@ -56,19 +57,6 @@ function run(
 
 function entriesWithVerdict(stats: TransformStats, verdict: string) {
   return stats.decisions.entries.filter((entry) => entry.verdict === verdict);
-}
-
-/** 读取裁决条目的数值 span；所有被断言的条目都有原始位置。 */
-function spanOf(entry: DecisionEntry) {
-  const { start, end } = entry;
-
-  if (start === null || end === null) {
-    throw new Error("expected a numeric decision span");
-  }
-
-  const span: readonly [number, number] = [start, end];
-
-  return span;
 }
 
 describe("runPureStatements adjudication: accept", () => {

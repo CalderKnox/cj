@@ -548,41 +548,32 @@ describe("indirect callee resolution: C11 parameters and arity", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("refuses arity mismatch", () => {
-    expectRefuse(
+  for (const [title, source, expected] of [
+    [
+      "refuses arity mismatch",
       "function f(a) { return a + 1; } f(1, 2);",
-      byName("f"),
-      "unsupported-shape",
-      "arity-mismatch"
-    );
-  });
-
-  it("refuses spread arguments", () => {
-    expectRefuse(
+      "arity-mismatch",
+    ],
+    [
+      "refuses spread arguments",
       "function f(a) { return a + 1; } const xs = [1]; f(...xs);",
-      byName("f"),
-      "unsupported-shape",
-      "spread"
-    );
-  });
-
-  it("refuses a default parameter", () => {
-    expectRefuse(
+      "spread",
+    ],
+    [
+      "refuses a default parameter",
       "function f(a = 1) { return a + 1; } f(1);",
-      byName("f"),
-      "unsupported-shape",
-      "default-parameter"
-    );
-  });
-
-  it("refuses a rest parameter", () => {
-    expectRefuse(
+      "default-parameter",
+    ],
+    [
+      "refuses a rest parameter",
       "function f(...a) { return a[0]; } f(1);",
-      byName("f"),
-      "unsupported-shape",
-      "rest-parameter"
-    );
-  });
+      "rest-parameter",
+    ],
+  ] as const) {
+    it(title, () => {
+      expectRefuse(source, byName("f"), "unsupported-shape", expected);
+    });
+  }
 });
 
 describe("indirect callee resolution: C12 initialization order", () => {

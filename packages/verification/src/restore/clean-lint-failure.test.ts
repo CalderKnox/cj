@@ -95,73 +95,88 @@ import { cleanBundle } from "@cj/restore/clean.js";
 
 const INPUT = "(function () { var unused; return 7; })();";
 
-describe("cleanBundle output lint failures", () => {
-  it("reverts to the input when the output introduces a lint diagnostic", async () => {
-    state.mode = "fail";
+describe.each([false, true])(
+  "cleanBundle output lint (sandbox=%s)",
+  (sandbox) => {
+    const options = { sandbox, strict: false, verify: false, replays: 1 };
 
-    const result = await cleanBundle(INPUT, { replays: 2 });
+    it("reverts to the input when the output introduces a lint diagnostic", async () => {
+      state.mode = "fail";
 
-    expect(result.audit.status).toBe("reverted");
-    expect(result.code).toBe(INPUT);
-    expect(result.changed).toBe(false);
-    expect(result.audit.rejection).toMatchObject({
-      code: "output-lint",
-      check: "lint",
+      const result = await cleanBundle(INPUT, options);
+
+      expect(result.audit.status).toBe("reverted");
+      expect(result.code).toBe(INPUT);
+      expect(result.changed).toBe(false);
+      expect(result.audit.rejection).toMatchObject({
+        code: "output-lint",
+        check: "lint",
+      });
+      expect(result.audit.clean.lint).toMatchObject({
+        status: "fail",
+        introduced: [{ rule: "eslint(no-func-assign)" }],
+      });
+      expect(result.audit.guarantees).toEqual([]);
     });
-    expect(result.audit.clean.lint).toMatchObject({
-      status: "fail",
-      introduced: [{ rule: "eslint(no-func-assign)" }],
+
+    it("reverts when oxlint is unavailable instead of claiming verified", async () => {
+      state.mode = "unavailable";
+
+      const result = await cleanBundle(INPUT, options);
+
+      expect(result.audit.status).toBe("reverted");
+      expect(result.code).toBe(INPUT);
+      expect(result.audit.rejection).toMatchObject({
+        code: "output-lint-unavailable",
+        check: "lint",
+      });
+      expect(result.audit.clean.lint?.status).toBe("unavailable");
     });
-    expect(result.audit.guarantees).toEqual([]);
-  });
 
-  it("reverts when oxlint is unavailable instead of claiming verified", async () => {
-    state.mode = "unavailable";
+    it("reverts when no-unused-vars residue exceeds an explicit limit", async () => {
+      state.mode = "residue-limit";
 
-    const result = await cleanBundle(INPUT, { replays: 2 });
+      const result = await cleanBundle(INPUT, options);
 
-    expect(result.audit.status).toBe("reverted");
-    expect(result.code).toBe(INPUT);
-    expect(result.audit.rejection).toMatchObject({
-      code: "output-lint-unavailable",
-      check: "lint",
+      expect(result.audit.status).toBe("reverted");
+      expect(result.audit.rejection).toMatchObject({
+        code: "output-lint",
+        check: "lint",
+      });
+      expect(result.audit.clean.lint).toMatchObject({
+        status: "fail",
+        residueLimit: 1,
+        residueOverLimit: 1,
+        allowedResidue: 1,
+        introduced: [{ rule: "eslint(no-unused-vars)" }],
+      });
     });
-    expect(result.audit.clean.lint?.status).toBe("unavailable");
-  });
 
-  it("reverts when no-unused-vars residue exceeds an explicit limit", async () => {
-    state.mode = "residue-limit";
+    it("binds profile, version and configHash when lint passes", async () => {
+      state.mode = "pass";
 
-    const result = await cleanBundle(INPUT, { replays: 2 });
+      const result = await cleanBundle(INPUT, options);
 
-    expect(result.audit.status).toBe("reverted");
-    expect(result.audit.rejection).toMatchObject({
-      code: "output-lint",
-      check: "lint",
+      expect(result.audit.status).toBe("verified");
+      expect(result.audit.clean).toMatchObject({
+        strict: true,
+        verification: "required",
+        replays: 2,
+        overrides: [
+          { option: "strict", requested: false, applied: true },
+          { option: "verify", requested: false, applied: true },
+          { option: "replays", requested: 1, applied: 2 },
+        ],
+      });
+      expect(result.audit.clean.lint).toMatchObject({
+        status: "pass",
+        tool: "oxlint",
+        version: "1.95.0",
+        profile: PROFILE,
+        configHash: CONFIG_HASH,
+        residueLimit: null,
+        inputReportMissing: false,
+      });
     });
-    expect(result.audit.clean.lint).toMatchObject({
-      status: "fail",
-      residueLimit: 1,
-      residueOverLimit: 1,
-      allowedResidue: 1,
-      introduced: [{ rule: "eslint(no-unused-vars)" }],
-    });
-  });
-
-  it("binds profile, version and configHash when lint passes", async () => {
-    state.mode = "pass";
-
-    const result = await cleanBundle(INPUT, { replays: 2 });
-
-    expect(result.audit.status).toBe("verified");
-    expect(result.audit.clean.lint).toMatchObject({
-      status: "pass",
-      tool: "oxlint",
-      version: "1.95.0",
-      profile: PROFILE,
-      configHash: CONFIG_HASH,
-      residueLimit: null,
-      inputReportMissing: false,
-    });
-  });
-});
+  }
+);

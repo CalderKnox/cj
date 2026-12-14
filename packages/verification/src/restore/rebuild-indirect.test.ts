@@ -1,4 +1,3 @@
-import type { DecisionLog } from "@cj/restore/model/decision.js";
 import { summarizeDecisions } from "@cj/restore/model/decision.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { describe, expect, it } from "vitest";
@@ -9,6 +8,7 @@ import {
   INDIRECT_CALL_VARIANTS,
   INDIRECT_JUMP_VARIANTS,
 } from "../reconstruction/generator.js";
+import { firstOf, decisionLogOf } from "./pass-fixtures.js";
 
 /**
  * P2-G：间接调用 / 间接跳转在 `rebuildBundle()` 流水线中的接入证据。
@@ -22,24 +22,6 @@ import {
 const DISABLED = Object.freeze({
   transforms: { indirectCall: false, indirectJump: false },
 });
-
-/** `rebuildBundle` 在运行时挂载非枚举的 decisionLog（B5 约定）。 */
-function decisionLogOf(result: ReturnType<typeof rebuildBundle>) {
-  // SAFETY: rebuildBundle attaches a non-enumerable `decisionLog` at runtime.
-  return (
-    result as ReturnType<typeof rebuildBundle> & { decisionLog: DecisionLog }
-  ).decisionLog;
-}
-
-function firstOf<T>(items: readonly T[]) {
-  const [first] = items;
-
-  if (first === undefined) {
-    throw new Error("expected at least one item");
-  }
-
-  return first;
-}
 
 function adjudicationOf(result: ReturnType<typeof rebuildBundle>) {
   const { adjudication } = result.audit;
