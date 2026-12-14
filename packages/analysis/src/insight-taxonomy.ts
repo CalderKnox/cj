@@ -1,3 +1,5 @@
+import { dependencyCycles } from "@cj/core/shared/graph-traversal.js";
+
 /**
  * 洞察引擎的能力分类：按“回答什么问题”而不是“用了什么算法”划分。
  *
@@ -349,19 +351,17 @@ export const INSIGHT_CAPABILITIES: readonly InsightCapability[] = Object.freeze(
  */
 export function validateInsightTaxonomy() {
   const errors: TaxonomyIssue[] = [];
-  const ids = new Set<string>();
-  const byId = new Map<string, InsightCapability>();
+  const dependencies = new Map<string, readonly string[]>();
 
   for (const capability of INSIGHT_CAPABILITIES) {
-    if (ids.has(capability.id)) {
+    if (dependencies.has(capability.id)) {
       errors.push({
         code: "duplicate-capability",
         id: capability.id,
       });
     }
 
-    ids.add(capability.id);
-    byId.set(capability.id, capability);
+    dependencies.set(capability.id, capability.dependsOn);
 
     if (!VERB_IDS.has(capability.verb)) {
       errors.push({
@@ -389,7 +389,7 @@ export function validateInsightTaxonomy() {
 
   for (const capability of INSIGHT_CAPABILITIES) {
     for (const dependency of capability.dependsOn) {
-      if (!byId.has(dependency)) {
+      if (!dependencies.has(dependency)) {
         errors.push({
           code: "unknown-dependency",
           id: capability.id,
@@ -399,31 +399,8 @@ export function validateInsightTaxonomy() {
     }
   }
 
-  const visiting = new Set();
-  const visited = new Set();
-
-  const visit = (id: string) => {
-    if (visited.has(id)) {
-      return;
-    }
-
-    if (visiting.has(id)) {
-      errors.push({ code: "dependency-cycle", id });
-      return;
-    }
-
-    visiting.add(id);
-
-    for (const dependency of byId.get(id)?.dependsOn ?? []) {
-      visit(dependency);
-    }
-
-    visiting.delete(id);
-    visited.add(id);
-  };
-
-  for (const capability of INSIGHT_CAPABILITIES) {
-    visit(capability.id);
+  for (const { target } of dependencyCycles(dependencies)) {
+    errors.push({ code: "dependency-cycle", id: target });
   }
 
   return { ok: errors.length === 0, errors };
@@ -441,31 +418,13 @@ export function validateInsightTaxonomy() {
 export function summarizeCapabilities(context: CapabilityContext) {
   const states = new Map<string, CapabilityState>([
     ["model/program-ir", { available: true, complete: true }],
-    [
-      "model/cpg",
-      context.cpg
-        ? { available: true, complete: context.cpg.complete === true }
-        : { available: false, complete: null },
-    ],
+    ["model/cpg", stateOf(context.cpg)],
     [
       "explore/control-flow",
       { available: true, complete: context.cfa.complete },
     ],
-    [
-      "explore/call-graph",
-      context.report.callgraph
-        ? {
-            available: true,
-            complete: context.report.callgraph.complete === true,
-          }
-        : { available: false, complete: null },
-    ],
-    [
-      "explore/slicing",
-      context.cpg
-        ? { available: true, complete: context.cpg.complete === true }
-        : { available: false, complete: null },
-    ],
+    ["explore/call-graph", stateOf(context.report.callgraph)],
+    ["explore/slicing", stateOf(context.cpg)],
     ["analyze/data-flow", stateOf(context.report.dataflow)],
     ["analyze/abstract-interpretation", stateOf(context.report.abstract)],
     ["analyze/symbolic-execution", stateOf(context.report.symbolic)],
@@ -490,9 +449,7 @@ export function summarizeCapabilities(context: CapabilityContext) {
     ],
     [
       "investigate/dynamic-trace",
-      context.trace
-        ? { available: true, complete: context.trace.complete === true }
-        : stateOf(context.report.dynamic),
+      stateOf(context.trace ?? context.report.dynamic),
     ],
     [
       "investigate/dynamic-taint",
@@ -514,9 +471,7 @@ export function summarizeCapabilities(context: CapabilityContext) {
     ],
     [
       "verify/runtime-evidence",
-      context.trace
-        ? { available: true, complete: context.trace.complete === true }
-        : stateOf(context.report.dynamic),
+      stateOf(context.trace ?? context.report.dynamic),
     ],
     [
       "deduce/constraints",
@@ -543,10 +498,6 @@ export function summarizeCapabilities(context: CapabilityContext) {
   });
 }
 
-/**
- * @param {object | null | undefined} layer
- * @returns {{ available: boolean, complete: boolean | null }}
- */
 function stateOf(layer: LayerStateView | null | undefined) {
   if (!layer) {
     return { available: false, complete: null };

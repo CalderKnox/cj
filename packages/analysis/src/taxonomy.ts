@@ -1,3 +1,5 @@
+import { dependencyCycles } from "@cj/core/shared/graph-traversal.js";
+
 /**
  * 程序分析引擎的 MECE 分层清单。
  *
@@ -109,57 +111,33 @@ export function validateAnalysisLayers(
   layers: readonly AnalysisLayer[] = ANALYSIS_LAYERS
 ) {
   const errors: string[] = [];
-  const ids = new Set<string>();
+  const dependencies = new Map<string, readonly string[]>();
   const modules = new Set<string>();
 
   for (const layer of layers) {
-    if (ids.has(layer.id)) {
+    if (dependencies.has(layer.id)) {
       errors.push(`duplicate layer id: ${layer.id}`);
+    } else {
+      dependencies.set(layer.id, layer.dependsOn);
     }
 
     if (modules.has(layer.module)) {
       errors.push(`duplicate module: ${layer.module}`);
     }
 
-    ids.add(layer.id);
     modules.add(layer.module);
   }
 
   for (const layer of layers) {
     for (const dependency of layer.dependsOn) {
-      if (!ids.has(dependency)) {
+      if (!dependencies.has(dependency)) {
         errors.push(`unknown dependency: ${layer.id} -> ${dependency}`);
       }
     }
   }
 
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-
-  const visit = (id: string, stack: readonly string[]): void => {
-    if (visited.has(id)) {
-      return;
-    }
-
-    if (visiting.has(id)) {
-      errors.push(`dependency cycle: ${[...stack, id].join(" -> ")}`);
-
-      return;
-    }
-
-    visiting.add(id);
-    const layer = layers.find((entry) => entry.id === id);
-
-    for (const dependency of layer?.dependsOn ?? []) {
-      visit(dependency, [...stack, id]);
-    }
-
-    visiting.delete(id);
-    visited.add(id);
-  };
-
-  for (const layer of layers) {
-    visit(layer.id, []);
+  for (const { path } of dependencyCycles(dependencies)) {
+    errors.push(`dependency cycle: ${path.join(" -> ")}`);
   }
 
   return { ok: errors.length === 0, errors };

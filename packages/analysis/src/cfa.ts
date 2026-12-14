@@ -16,6 +16,13 @@
  * 的裸图事实（支配 / 循环 / SCC / 调用可达），不重复 CFG 或调用图解析。
  */
 
+import { solveImmediateDominators } from "@cj/core/shared/dominators.js";
+import {
+  postorderFrom,
+  reachableFrom,
+  reversePostorderOf,
+} from "@cj/core/shared/graph-traversal.js";
+
 import type { CallGraph } from "./callgraph.js";
 import type { FunctionCFG, ProgramCFGResult, CFGEdge } from "./cfg.js";
 
@@ -133,12 +140,6 @@ interface DominanceIndex {
   readonly tout: Map<number, number>;
 }
 
-interface TraversalFrame<Id extends number | string> {
-  readonly node: Id;
-  edges: Id[];
-  cursor: number;
-}
-
 interface DominanceTraversalFrame {
   readonly node: number;
   cursor: number;
@@ -229,39 +230,16 @@ function orderedFunctions(programCFG: ProgramCFGResult) {
 function normalizeBudgets(value: CFAAnalysisOptions) {
   const budgets = { ...DEFAULT_BUDGETS };
 
-  budgets.maxNodes = positiveBudget(
-    value.maxNodes,
-    budgets.maxNodes,
-    "maxNodes"
-  );
-  budgets.maxIterations = positiveBudget(
-    value.maxIterations,
-    budgets.maxIterations,
-    "maxIterations"
-  );
-  budgets.maxLoopNodes = positiveBudget(
-    value.maxLoopNodes,
-    budgets.maxLoopNodes,
-    "maxLoopNodes"
-  );
+  for (const key of ["maxNodes", "maxIterations", "maxLoopNodes"] as const) {
+    const candidate = value[key];
+    if (candidate === undefined) continue;
+    if (!Number.isInteger(candidate) || candidate <= 0) {
+      throw new Error(`cfa.${key} must be a positive integer`);
+    }
+    budgets[key] = candidate;
+  }
 
   return budgets;
-}
-
-function positiveBudget(
-  candidate: number | undefined,
-  fallback: number,
-  key: string
-) {
-  if (candidate === undefined) {
-    return fallback;
-  }
-
-  if (!Number.isInteger(candidate) || candidate <= 0) {
-    throw new Error(`cfa.${key} must be a positive integer`);
-  }
-
-  return candidate;
 }
 
 function analyzeFunction(cfg: FunctionCFG, budgets: CFABudgets) {
@@ -294,19 +272,13 @@ function analyzeFunction(cfg: FunctionCFG, budgets: CFABudgets) {
     budgets.maxLoopNodes,
     limitations
   );
-  const components = stronglyConnectedComponents(reachable, successors);
-  const cyclic = components.filter((component) => {
-    const first = component[0];
-
-    return (
-      component.length > 1 ||
-      (first != null && successors.get(first)?.includes(first) === true)
-    );
-  });
+  const cyclic = cyclicComponents(reachable, successors, ascending);
   const irreducible = cyclic.filter(
     (component) => !hasDominatingHeader(component, dominance, dominanceIndex)
   );
-  const canReachExit = computeCanReachExit(cfg.exit, predecessors);
+  const canReachExit = [
+    ...reachableFrom(cfg.exit, (id) => predecessors.get(id) ?? []),
+  ].sort(ascending);
   const result: CFAFunctionResult = {
     cfgId: cfg.id,
     kind: cfg.kind,
@@ -396,41 +368,22 @@ function computeDominators(
   maxIterations: number,
   limitations: Set<string>
 ) {
-  const order = reversePostorder(nodes, successors, entry);
-  const rpoIndex = new Map(order.map((nodeId, index) => [nodeId, index]));
-  const idom = new Map<number, number | null>([[entry, entry]]);
-  let converged = false;
-
-  for (let iteration = 0; iteration < maxIterations; iteration++) {
-    let changed = false;
-
-    for (const nodeId of order) {
-      if (nodeId === entry) {
-        continue;
-      }
-
-      let next: number | null = null;
-
-      for (const pred of predecessors.get(nodeId) ?? []) {
-        if (!idom.has(pred)) {
-          continue;
-        }
-
-        next =
-          next == null ? pred : intersectDominators(pred, next, rpoIndex, idom);
-      }
-
-      if (next != null && idom.get(nodeId) !== next) {
-        idom.set(nodeId, next);
-        changed = true;
-      }
-    }
-
-    if (!changed) {
-      converged = true;
-      break;
-    }
-  }
+  // edgeAdjacency 已按当前域过滤并排序。域中孤立节点仍按旧逆序排在前面。
+  const reachableOrder = reversePostorderOf(
+    entry,
+    (id) => successors.get(id) ?? []
+  );
+  const visited = new Set(reachableOrder);
+  const order = nodes
+    .filter((id) => !visited.has(id))
+    .reverse()
+    .concat(reachableOrder);
+  const { idom, rpoIndex, converged } = solveImmediateDominators(
+    entry,
+    order,
+    (id) => predecessors.get(id) ?? [],
+    maxIterations
+  );
 
   for (const nodeId of order) {
     if (!idom.has(nodeId)) {
@@ -446,90 +399,6 @@ function computeDominators(
   const result: DominanceInfo = { idom, rpoIndex, converged };
 
   return result;
-}
-
-function reversePostorder(
-  nodes: readonly number[],
-  successors: ReadonlyMap<number, readonly number[]>,
-  entry: number
-) {
-  const allowed = new Set(nodes);
-  const postorder: number[] = [];
-  const visited = new Set([entry]);
-  const work: TraversalFrame<number>[] = [
-    { node: entry, edges: [...(successors.get(entry) ?? [])], cursor: 0 },
-  ];
-
-  while (work.length > 0) {
-    const frame = work.at(-1);
-
-    if (!frame) {
-      break;
-    }
-
-    if (frame.cursor < frame.edges.length) {
-      const next = frame.edges[frame.cursor];
-
-      frame.cursor++;
-
-      if (next != null && allowed.has(next) && !visited.has(next)) {
-        visited.add(next);
-        work.push({
-          node: next,
-          edges: [...(successors.get(next) ?? [])],
-          cursor: 0,
-        });
-      }
-
-      continue;
-    }
-
-    work.pop();
-    postorder.push(frame.node);
-  }
-
-  // 可达集合之外的节点（理论上不会出现）按输入顺序补上，避免静默丢弃。
-  for (const nodeId of nodes) {
-    if (!visited.has(nodeId)) {
-      postorder.push(nodeId);
-    }
-  }
-
-  return postorder.reverse();
-}
-
-function intersectDominators(
-  left: number,
-  right: number,
-  rpoIndex: ReadonlyMap<number, number>,
-  idom: ReadonlyMap<number, number | null>
-) {
-  let first = left;
-  let second = right;
-
-  while (first !== second) {
-    while ((rpoIndex.get(first) ?? -1) > (rpoIndex.get(second) ?? -1)) {
-      const next = idom.get(first);
-
-      if (next == null || next === first) {
-        return second;
-      }
-
-      first = next;
-    }
-
-    while ((rpoIndex.get(second) ?? -1) > (rpoIndex.get(first) ?? -1)) {
-      const next = idom.get(second);
-
-      if (next == null || next === second) {
-        return first;
-      }
-
-      second = next;
-    }
-  }
-
-  return first;
 }
 
 function buildDominanceIndex(idom: ReadonlyMap<number, number | null>) {
@@ -831,103 +700,44 @@ function hasDominatingHeader(
   );
 }
 
-function stronglyConnectedComponents<Id extends number | string>(
+function cyclicComponents<Id extends number | string>(
   nodes: readonly Id[],
   successors: ReadonlyMap<Id, readonly Id[]>,
-  compare: (left: Id, right: Id) => number = ascendingIds
+  compare: (left: Id, right: Id) => number
 ) {
-  const indices = new Map<Id, number>();
-  const low = new Map<Id, number>();
-  const onStack = new Set<Id>();
-  const stack: Id[] = [];
-  const components: Id[][] = [];
-  let counter = 0;
-
-  for (const root of nodes) {
-    if (indices.has(root)) {
-      continue;
+  // Kosaraju: each tree on the transpose, in decreasing finish order,
+  // is one strongly connected component.
+  const reverse = new Map<Id, Id[]>();
+  const outgoing = (id: Id) => {
+    const edges = successors.get(id) ?? [];
+    for (const next of edges) {
+      const incoming = reverse.get(next);
+      if (incoming) {
+        incoming.push(id);
+      } else {
+        reverse.set(next, [id]);
+      }
     }
+    return edges;
+  };
 
-    indices.set(root, counter);
-    low.set(root, counter);
-    counter++;
-    stack.push(root);
-    onStack.add(root);
-    const work: TraversalFrame<Id>[] = [
-      { node: root, edges: [...(successors.get(root) ?? [])], cursor: 0 },
-    ];
+  const visited = new Set<Id>();
+  const finished: Id[] = [];
+  for (const root of nodes) {
+    for (const id of postorderFrom(root, outgoing, visited)) {
+      finished.push(id);
+    }
+  }
 
-    while (work.length > 0) {
-      const frame = work.at(-1);
-
-      if (!frame) {
-        break;
-      }
-
-      if (frame.cursor < frame.edges.length) {
-        const next = frame.edges[frame.cursor];
-
-        frame.cursor++;
-
-        if (next == null) {
-          continue;
-        }
-
-        if (!indices.has(next)) {
-          indices.set(next, counter);
-          low.set(next, counter);
-          counter++;
-          stack.push(next);
-          onStack.add(next);
-          work.push({
-            node: next,
-            edges: [...(successors.get(next) ?? [])],
-            cursor: 0,
-          });
-        } else if (onStack.has(next)) {
-          low.set(
-            frame.node,
-            Math.min(low.get(frame.node) ?? 0, indices.get(next) ?? 0)
-          );
-        }
-
-        continue;
-      }
-
-      work.pop();
-
-      if (work.length > 0) {
-        const parent = work.at(-1)?.node;
-
-        if (parent != null) {
-          low.set(
-            parent,
-            Math.min(low.get(parent) ?? 0, low.get(frame.node) ?? 0)
-          );
-        }
-      }
-
-      if (low.get(frame.node) !== indices.get(frame.node)) {
-        continue;
-      }
-
-      const component: Id[] = [];
-
-      while (stack.length > 0) {
-        const popped = stack.pop();
-
-        if (popped == null) {
-          break;
-        }
-
-        onStack.delete(popped);
-        component.push(popped);
-
-        if (popped === frame.node) {
-          break;
-        }
-      }
-
+  visited.clear();
+  const components: Id[][] = [];
+  const incoming = (id: Id) => reverse.get(id) ?? [];
+  for (const root of finished.reverse()) {
+    const component = postorderFrom(root, incoming, visited);
+    if (
+      component.length > 1 ||
+      (component.length === 1 && successors.get(root)?.includes(root))
+    ) {
       components.push(component.sort(compare));
     }
   }
@@ -940,33 +750,6 @@ function stronglyConnectedComponents<Id extends number | string>(
       ? 0
       : compare(leftFirst, rightFirst);
   });
-}
-
-function computeCanReachExit(
-  exit: number,
-  predecessors: ReadonlyMap<number, readonly number[]>
-) {
-  const seen = new Set([exit]);
-  const queue = [exit];
-
-  for (let index = 0; index < queue.length; index++) {
-    const current = queue[index];
-
-    if (current == null) {
-      continue;
-    }
-
-    for (const pred of predecessors.get(current) ?? []) {
-      if (seen.has(pred)) {
-        continue;
-      }
-
-      seen.add(pred);
-      queue.push(pred);
-    }
-  }
-
-  return [...seen].sort(ascending);
 }
 
 function analyzeCallReachability(
@@ -1044,26 +827,16 @@ function analyzeCallReachability(
       kind: entry.kind,
     }))
     .sort(compareFunctionEntries);
-  const components = stronglyConnectedComponents(
+  const recursive: CFARecursiveCycle[] = cyclicComponents(
     [...known.keys()].sort(compareText),
     adjacency,
     compareText
-  );
-  const recursive: CFARecursiveCycle[] = components
-    .filter((component) => {
-      const first = component[0];
-
-      return (
-        component.length > 1 ||
-        (first != null && adjacency.get(first)?.includes(first) === true)
-      );
-    })
-    .map((component) => ({
-      functions: component,
-      cfgIds: component
-        .map((id) => known.get(id)?.cfgId ?? null)
-        .filter((cfgId): cfgId is number => Number.isInteger(cfgId)),
-    }));
+  ).map((component) => ({
+    functions: component,
+    cfgIds: component
+      .map((id) => known.get(id)?.cfgId ?? null)
+      .filter((cfgId): cfgId is number => Number.isInteger(cfgId)),
+  }));
   const limitationsSet = new Set(callgraph.limitations);
 
   if (callgraph.complete === false) {
@@ -1133,10 +906,8 @@ function toSortedRecord<Key extends number | string, Value>(
   map: ReadonlyMap<Key, Value>
 ) {
   const result: { [key: string]: Value } = {};
-  const entries = [...map.entries()].sort((left, right) =>
-    typeof left[0] === "number" && typeof right[0] === "number"
-      ? Number(left[0]) - Number(right[0])
-      : compareText(String(left[0]), String(right[0]))
+  const entries = [...map.entries()].sort(([left], [right]) =>
+    ascendingIds(left, right)
   );
 
   for (const [key, value] of entries) {

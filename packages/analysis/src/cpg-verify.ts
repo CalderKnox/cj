@@ -1,3 +1,5 @@
+import { dependencyCycles } from "@cj/core/shared/graph-traversal.js";
+
 import { CPG_EDGE_KINDS, CPG_NODE_TYPES, compareText } from "./cpg-graph.js";
 import type { CpgEdge, CpgNode, CpgValue } from "./cpg-graph.js";
 
@@ -241,39 +243,7 @@ function hasContainsCycle(
     }
   }
 
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-
-  const visit = (id: string): boolean => {
-    if (visiting.has(id)) {
-      return true;
-    }
-
-    if (visited.has(id)) {
-      return false;
-    }
-
-    visiting.add(id);
-
-    for (const next of adjacency.get(id) ?? []) {
-      if (visit(next)) {
-        return true;
-      }
-    }
-
-    visiting.delete(id);
-    visited.add(id);
-
-    return false;
-  };
-
-  for (const id of adjacency.keys()) {
-    if (visit(id)) {
-      return true;
-    }
-  }
-
-  return false;
+  return !dependencyCycles(adjacency).next().done;
 }
 
 /** 待 JSON 安全检查的 CPG 节点、边或可递归包含的值。 */

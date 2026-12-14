@@ -18,10 +18,6 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * @param {string} code
- * @param {object} [options]
- */
 function analyze(code: string, options: CFAAnalysisOptions = {}) {
   const fixture = buildFixture(code);
   const callgraph = buildCallGraph(fixture);
@@ -32,10 +28,6 @@ function analyze(code: string, options: CFAAnalysisOptions = {}) {
   };
 }
 
-/**
- * @param {object} cfa
- * @param {string} name
- */
 function functionEntry(cfa: CFAAnalysisResult, name: string) {
   const entry = cfa.functions.find((candidate) => candidate.name === name);
 
@@ -46,14 +38,7 @@ function functionEntry(cfa: CFAAnalysisResult, name: string) {
   return entry;
 }
 
-/**
- * 沿 immediate-dominator 链判断 `ancestor` 是否支配 `nodeId`。
- *
- * @param {object} entry
- * @param {number} ancestor
- * @param {number} nodeId
- * @returns {boolean}
- */
+/** 沿 immediate-dominator 链判断 `ancestor` 是否支配 `nodeId`。 */
 function dominates(entry: CFAFunctionResult, ancestor: number, nodeId: number) {
   let current: number | null | undefined = nodeId;
   const seen = new Set();
@@ -207,6 +192,22 @@ describe(analyzeControlFlow, () => {
     expect(cfa.limitations).toContain("cfa-node-budget");
   });
 
+  it("accepts positive CFA budgets and refuses invalid budgets", () => {
+    expect(() =>
+      analyze("function f() { return 1; }", { maxNodes: 1 })
+    ).not.toThrow();
+
+    for (const options of [
+      { maxNodes: 0 },
+      { maxIterations: 1.5 },
+      { maxLoopNodes: -1 },
+    ]) {
+      expect(() => analyze("function f() { return 1; }", options)).toThrow(
+        /positive integer/
+      );
+    }
+  });
+
   it("reports missing call-graph evidence instead of guessing", () => {
     const fixture = buildFixture("function f() { return 1; } f();");
     const cfa = analyzeControlFlow(fixture);
@@ -221,9 +222,6 @@ describe(analyzeControlFlow, () => {
 /**
  * 小图参考实现：经典完整支配集数据流。新实现改成 idom + 区间编号后，
  * 用它做差分验证，确认语义没有随复杂度优化漂移。
- *
- * @param {object} cfg
- * @returns {Map<number, number | null>}
  */
 function referenceImmediateDominators(cfg: FunctionCFG) {
   const nodes = [...cfg.reachable].sort((left, right) => left - right);
@@ -315,11 +313,6 @@ function referenceImmediateDominators(cfg: FunctionCFG) {
   return idom;
 }
 
-/**
- * @param {Set<number>} left
- * @param {Set<number>} right
- * @returns {boolean}
- */
 function sameReferenceSet(
   left: ReadonlySet<number>,
   right: ReadonlySet<number>

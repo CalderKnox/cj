@@ -1,3 +1,9 @@
+import { solveImmediateDominators } from "@cj/core/shared/dominators.js";
+import {
+  reachableFrom,
+  reversePostorderOf,
+} from "@cj/core/shared/graph-traversal.js";
+
 import type { FunctionCFG } from "./cfg.js";
 
 /** 带控制谓词标签的控制依赖边。 */
@@ -63,7 +69,9 @@ export function computePostDominators(
   }
 
   const limitations = [];
-  const canReachExit = reverseReachableFromExit(cfg);
+  const canReachExit = reachableFrom(cfg.exit, (id) =>
+    (cfg.predecessors.get(id) ?? []).map((edge) => edge.from)
+  );
   const domain = new Set(
     [...(cfg.reachable ?? [])].filter((id) => canReachExit.has(id))
   );
@@ -89,76 +97,29 @@ export function computePostDominators(
     };
   }
 
-  const rpo = reversePostOrder(cfg, domain);
-  const rpoIndex = new Map(rpo.map((id, index) => [id, index]));
-  const immediatePostDominator = new Map([[cfg.exit, cfg.exit]]);
-  const maxIterations = options.maxIterations ?? domain.size + 1;
-  const maxWork = options.maxWork ?? 2_000_000;
-  let work = 0;
-  let iterations = 0;
-  let converged = false;
-
-  while (iterations < maxIterations) {
-    iterations++;
-    let changed = false;
-
-    for (const id of rpo) {
-      if (id === cfg.exit) {
-        continue;
-      }
-
-      const predecessors = [...(cfg.successors.get(id) ?? [])]
-        .map((edge) => edge.to)
-        .filter((candidate) => domain.has(candidate))
-        .sort(compareIds);
-      let next = null;
-
-      for (const predecessor of predecessors) {
-        if (!immediatePostDominator.has(predecessor)) {
-          continue;
-        }
-
-        if (next == null) {
-          next = predecessor;
-          continue;
-        }
-
-        work += 1;
-
-        if (work > maxWork) {
-          limitations.push("cdg-work-budget");
-
-          return failedPostDominators(
-            domain,
-            canReachExit,
-            rpoIndex,
-            limitations
-          );
-        }
-
-        next = intersect(
-          predecessor,
-          next,
-          immediatePostDominator,
-          rpoIndex,
-          cfg.exit
-        );
-      }
-
-      if (next != null && immediatePostDominator.get(id) !== next) {
-        immediatePostDominator.set(id, next);
-        changed = true;
-      }
-    }
-
-    if (!changed) {
-      converged = true;
-      break;
-    }
-  }
+  const rpo = domain.has(cfg.exit)
+    ? reversePostorderOf(cfg.exit, (id) =>
+        (cfg.predecessors.get(id) ?? [])
+          .map((edge) => edge.from)
+          .filter((next) => domain.has(next))
+          .sort((left, right) => right - left)
+      )
+    : [];
+  const { idom, rpoIndex, converged, iterations, workExceeded } =
+    solveImmediateDominators(
+      cfg.exit,
+      rpo,
+      (id) =>
+        (cfg.successors.get(id) ?? [])
+          .map((edge) => edge.to)
+          .filter((candidate) => domain.has(candidate))
+          .sort(compareIds),
+      options.maxIterations ?? domain.size + 1,
+      options.maxWork ?? 2_000_000
+    );
 
   if (!converged) {
-    limitations.push("cdg-not-converged");
+    limitations.push(workExceeded ? "cdg-work-budget" : "cdg-not-converged");
 
     return failedPostDominators(domain, canReachExit, rpoIndex, limitations);
   }
@@ -167,7 +128,7 @@ export function computePostDominators(
     immediatePostDominator: new Map(
       [...domain].map((id) => [
         id,
-        id === cfg.exit ? null : (immediatePostDominator.get(id) ?? null),
+        id === cfg.exit ? null : (idom.get(id) ?? null),
       ])
     ),
     domain,
@@ -321,134 +282,7 @@ export function postDominates(
   return false;
 }
 
-/**
- * 反向 BFS：哪些节点存在到达 `exit` 的路径。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @returns {Set<number>}
- */
-function reverseReachableFromExit(cfg: FunctionCFG) {
-  const seen = new Set<number>([cfg.exit]);
-  const queue = [cfg.exit];
-
-  for (let index = 0; index < queue.length; index++) {
-    const current = queue[index];
-
-    if (current === undefined) {
-      continue;
-    }
-
-    for (const edge of cfg.predecessors.get(current) ?? []) {
-      if (!seen.has(edge.from)) {
-        seen.add(edge.from);
-        queue.push(edge.from);
-      }
-    }
-  }
-
-  return seen;
-}
-
-/**
- * 反向 CFG（根为 exit）的迭代逆后序；只访问 `domain` 内节点。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {Set<number>} domain
- * @returns {number[]}
- */
-function reversePostOrder(cfg: FunctionCFG, domain: Set<number>) {
-  const visited = new Set<number>();
-  const postorder: number[] = [];
-  const stack: [number, boolean][] = [[cfg.exit, false]];
-
-  while (stack.length > 0) {
-    const entry = stack.pop();
-
-    if (!entry) {
-      break;
-    }
-
-    const [current, expanded] = entry;
-
-    if (expanded) {
-      postorder.push(current);
-      continue;
-    }
-
-    if (visited.has(current) || !domain.has(current)) {
-      continue;
-    }
-
-    visited.add(current);
-    stack.push([current, true]);
-
-    // 反向图的出边 = 原 CFG 的入边；按 id 升序压栈，保证确定。
-    const outgoing = [...(cfg.predecessors.get(current) ?? [])]
-      .map((edge) => edge.from)
-      .filter((candidate) => domain.has(candidate))
-      .sort(compareIds);
-
-    for (const next of outgoing) {
-      if (!visited.has(next)) {
-        stack.push([next, false]);
-      }
-    }
-  }
-
-  return postorder.reverse();
-}
-
-/**
- * @param {number} left
- * @param {number} right
- * @param {Map<number, number | null>} immediate
- * @param {Map<number, number>} rpoIndex
- * @param {number} exit
- * @returns {number}
- */
-function intersect(
-  left: number,
-  right: number,
-  immediate: Map<number, number | null>,
-  rpoIndex: Map<number, number>,
-  exit: number
-) {
-  let first = left;
-  let second = right;
-
-  while (first !== second) {
-    while (
-      first !== exit &&
-      (rpoIndex.get(first) ?? 0) > (rpoIndex.get(second) ?? 0)
-    ) {
-      first = immediate.get(first) ?? exit;
-    }
-
-    while (
-      second !== exit &&
-      (rpoIndex.get(second) ?? 0) > (rpoIndex.get(first) ?? 0)
-    ) {
-      second = immediate.get(second) ?? exit;
-    }
-
-    if (first === exit && second === exit) {
-      return exit;
-    }
-  }
-
-  return first;
-}
-
-/**
- * 失败关闭：不返回部分 / 可能错误的 CDG。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {Set<number>} domain
- * @param {Set<number>} canReachExit
- * @param {Map<number, number>} rpoIndex
- * @param {string[]} limitations
- * @returns {object}
- */
+/** 失败关闭：不返回部分 / 可能错误的 CDG。 */
 function failedPostDominators(
   domain: Set<number>,
   canReachExit: Set<number>,
@@ -466,20 +300,10 @@ function failedPostDominators(
   };
 }
 
-/**
- * @param {number} left
- * @param {number} right
- * @returns {number}
- */
 function compareIds(left: number, right: number) {
   return left - right;
 }
 
-/**
- * @param {string} left
- * @param {string} right
- * @returns {number}
- */
 function compareText(left: string, right: string) {
   if (left === right) {
     return 0;
