@@ -4,14 +4,18 @@ import vm from "node:vm";
 import type { Context } from "node:vm";
 
 import { sha256 } from "../hash.js";
-import type { JsonObject } from "../hash.js";
 import {
   buildEnvironmentSource,
-  bootstrapGlobals,
+  browserScriptUrl,
+  CLEANUP_SOURCE,
 } from "../shim/environment.js";
 import type { EngineHandle, RuntimeDescriptor } from "./contracts.js";
 import { normalizeLimits } from "./limits.js";
-import { normalizeDrainPayload, normalizeLogs } from "./normalize.js";
+import {
+  normalizeDrainPayload,
+  normalizeLogs,
+  normalizeResultPayload,
+} from "./normalize.js";
 import {
   buildFailure,
   describeThrown,
@@ -19,11 +23,6 @@ import {
   sanitizeMessage,
 } from "./result.js";
 import type { ThrownDescription } from "./result.js";
-import { decodeValue } from "./serialize.js";
-
-const CLEANUP_SOURCE = bootstrapGlobals()
-  .map((name) => `delete globalThis.${name};`)
-  .join("\n");
 
 let callSequence = 0;
 
@@ -341,10 +340,12 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
       // 计入结果并标记 truncated，使闭环境观测显式“不完整”。
       const asyncError = takeAsyncErrors().at(-1) ?? null;
 
+      const { value: decoded, truncated } = normalizeResultPayload(payload);
+
       return {
         ok: true,
-        value: payload ? decodeValue(payloadNodeOf(payload)) : undefined,
-        truncated: payloadTruncatedOf(payload) || Boolean(asyncError),
+        value: decoded,
+        truncated: truncated || Boolean(asyncError),
         asyncError,
         logs: logResult.entries,
         droppedLogs: logResult.dropped,
@@ -477,13 +478,7 @@ interface VmCallSession {
   readonly isDisposed: () => boolean;
 }
 
-/**
- * 取走 vm context 中的一个 guest 全局函数并删除该全局。
- *
- * @param {object} context
- * @param {string} name
- * @returns {Function}
- */
+/** 取走 vm context 中的一个 guest 全局函数并删除该全局。 */
 function captureGlobalVm(context: Context, name: string) {
   const fn = vm.runInContext(`globalThis.${name}`, context, {
     displayErrors: false,
@@ -501,13 +496,7 @@ function captureGlobalVm(context: Context, name: string) {
   return fn as GuestFunction;
 }
 
-/**
- * 调用被捕获的 guest 函数，并用 capture 阶段的序列化器编码返回值。
- *
- * @param {{ context: object, captured: object, limits: object, isDisposed: () => boolean }} session
- * @param {Function} fn
- * @returns {object}
- */
+/** 调用被捕获的 guest 函数，并用 capture 阶段的序列化器编码返回值。 */
 function invokeCapturedVm(session: VmCallSession, handle: EngineHandle) {
   if (session.isDisposed()) {
     return buildFailure("SandboxError", "sandbox disposed", {
@@ -533,10 +522,12 @@ function invokeCapturedVm(session: VmCallSession, handle: EngineHandle) {
     );
     const asyncError = takeAsyncErrors().at(-1) ?? null;
 
+    const { value: decoded, truncated } = normalizeResultPayload(payload);
+
     return {
       ok: true,
-      value: payload ? decodeValue(payloadNodeOf(payload)) : undefined,
-      truncated: payloadTruncatedOf(payload) || Boolean(asyncError),
+      value: decoded,
+      truncated: truncated || Boolean(asyncError),
       asyncError,
       logs: [],
       droppedLogs: 0,
@@ -649,29 +640,4 @@ function guestFunctionOf(handle: EngineHandle) {
   return handle as GuestFunction;
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- guest serialization bridge
-function payloadNodeOf(payload: unknown) {
-  return payload && typeof payload === "object"
-    ? Reflect.get(payload, "node")
-    : undefined;
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, landmines/no-explicit-return-types -- guest serialization bridge
-function payloadTruncatedOf(payload: unknown) {
-  return Boolean(
-    payload && typeof payload === "object" && Reflect.get(payload, "truncated")
-  );
-}
-
-/** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
-function browserScriptUrl(config: JsonObject) {
-  const location = config.location;
-
-  if (location && typeof location === "object" && !Array.isArray(location)) {
-    const href = Reflect.get(location, "href");
-    return typeof href === "string" ? href : "https://example.com/";
-  }
-
-  return "https://example.com/";
-}
 /* oxlint-enable sonarjs/code-eval */

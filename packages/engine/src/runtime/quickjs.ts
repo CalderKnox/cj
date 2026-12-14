@@ -1,10 +1,10 @@
 import type { JSValueHandle, QuickJS } from "quickjs-wasi";
 
 import { sha256 } from "../hash.js";
-import type { JsonObject } from "../hash.js";
 import {
   buildEnvironmentSource,
-  bootstrapGlobals,
+  browserScriptUrl,
+  CLEANUP_SOURCE,
 } from "../shim/environment.js";
 import type {
   EngineEvalOptions,
@@ -17,15 +17,15 @@ import {
   createInterruptBudget,
 } from "./limits.js";
 import type { InterruptBudget, RuntimeLimits } from "./limits.js";
-import { normalizeDrainPayload, normalizeLogs } from "./normalize.js";
+import {
+  normalizeDrainPayload,
+  normalizeLogs,
+  normalizeResultPayload,
+} from "./normalize.js";
 import { createQuickJSVM } from "./quickjs-wasi.js";
 import { buildFailure, sanitizeMessage } from "./result.js";
 import type { ThrownDescription } from "./result.js";
-import { decodeValue } from "./serialize.js";
 
-const CLEANUP_SOURCE = bootstrapGlobals()
-  .map((name) => `delete globalThis.${name};`)
-  .join("\n");
 const BOOTSTRAP_TIMEOUT_MS = 5_000;
 
 interface QuickJSRuntimeState {
@@ -342,12 +342,6 @@ function evaluateQuickJS(
 /**
  * 执行一次 guest 调用（evalCode 或捕获函数），并完成微任务结算、序列化、
  * 日志排空与资源上限记账。
- *
- * @param {object} session
- * @param {number} started
- * @param {string | null} sourceHash
- * @param {() => object} produce
- * @returns {object}
  */
 function runQuickJSOutcome(
   session: QuickJSSession,
@@ -433,10 +427,12 @@ function runQuickJSOutcome(
     };
   }
 
+  const { value: decoded, truncated } = normalizeResultPayload(payload);
+
   return {
     ok: true,
-    value: payload ? decodeValue(payloadNodeOf(payload)) : undefined,
-    truncated: payloadTruncatedOf(payload) || state.settleTruncated,
+    value: decoded,
+    truncated: truncated || state.settleTruncated,
     asyncError: state.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
@@ -880,32 +876,6 @@ function isInterrupt(message: unknown) {
   return /interrupted|interrupt/i.test(String(message));
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- guest serialization bridge
-function payloadNodeOf(payload: unknown) {
-  return payload && typeof payload === "object"
-    ? Reflect.get(payload, "node")
-    : undefined;
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, landmines/no-explicit-return-types -- guest serialization bridge
-function payloadTruncatedOf(payload: unknown) {
-  return Boolean(
-    payload && typeof payload === "object" && Reflect.get(payload, "truncated")
-  );
-}
-
 function isQuickJSError(value: unknown): value is QuickJSErrorLike {
   return typeof value === "object" && value !== null;
-}
-
-/** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
-function browserScriptUrl(config: JsonObject) {
-  const location = config.location;
-
-  if (location && typeof location === "object" && !Array.isArray(location)) {
-    const href = Reflect.get(location, "href");
-    return typeof href === "string" ? href : "https://example.com/";
-  }
-
-  return "https://example.com/";
 }

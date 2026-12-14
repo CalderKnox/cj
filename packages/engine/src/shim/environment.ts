@@ -152,3 +152,20 @@ const requireStringArray: (value: JsonSerializable | undefined) => string[] = (
 
   return value;
 };
+
+/** 两个运行时在启动后删除同一组临时全局变量。 */
+export const CLEANUP_SOURCE = bootstrapGlobals()
+  .map((name) => `delete globalThis.${name};`)
+  .join("\n");
+
+/** 用户代码的脚本 URL：与配置页面一致，而不是宿主文件名。 */
+export function browserScriptUrl(config: JsonObject) {
+  const location = config.location;
+
+  if (location && typeof location === "object" && !Array.isArray(location)) {
+    const href = Reflect.get(location, "href");
+    return typeof href === "string" ? href : "https://example.com/";
+  }
+
+  return "https://example.com/";
+}

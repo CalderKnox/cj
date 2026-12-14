@@ -1,3 +1,5 @@
+import { decodeValue } from "./serialize.js";
+
 /** Normalized timer-drain result. */
 export interface DrainPayload {
   fired: number;
@@ -81,4 +83,17 @@ export function normalizeLogs(payload: unknown) {
   };
 
   return normalized;
+}
+
+/** 在两个运行时中按相同顺序解码序列化树与截断标记。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest bridge data is parsed here
+export function normalizeResultPayload(payload: unknown) {
+  if (!isObject(payload)) {
+    return { value: undefined, truncated: false };
+  }
+
+  return {
+    value: decodeValue(Reflect.get(payload, "node")),
+    truncated: Boolean(Reflect.get(payload, "truncated")),
+  };
 }
