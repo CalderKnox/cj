@@ -162,11 +162,7 @@ function analyzeNaturalLoop(
   const header = graph.states.get(to);
   const body = graph.states.get(from);
 
-  if (!header || !body) {
-    return null;
-  }
-
-  if (header.kind !== "branch" || body.kind !== "jump") {
+  if (!header || !body || header.kind !== "branch" || body.kind !== "jump") {
     return null;
   }
 
@@ -481,11 +477,7 @@ function emitRegion(
       loops
     );
 
-    if (!alternate) {
-      return null;
-    }
-
-    if (!state.test) {
+    if (!alternate || !state.test) {
       return null;
     }
 

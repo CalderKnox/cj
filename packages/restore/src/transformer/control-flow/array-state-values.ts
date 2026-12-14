@@ -1,11 +1,9 @@
 import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
-import {
-  applyBinaryOperator,
-  applyUnaryOperator,
-} from "../expression/evaluator.js";
 import { toLiteralNode } from "../expression/literal-node.js";
+import { evaluateStateNode } from "./state-expression.js";
+import type { EvaluateStateNode } from "./state-expression.js";
 
 /**
  * 状态向量表达式的求值与重写。
@@ -36,111 +34,53 @@ export function evalStateExpression(
   }
 }
 
-const evalNode: (
+function evalNode(
   node: t.Node | null | undefined,
   vector: number[],
   statesName: string
-) => PrimitiveConstant = (node, vector, statesName) => {
-  if (!node) {
-    throw new Error("not evaluable");
-  }
+) {
+  return evaluateStateNode(node, (node, evaluate) => {
+    if (t.isSequenceExpression(node)) {
+      let value: PrimitiveConstant;
 
-  if (
-    t.isStringLiteral(node) ||
-    t.isNumericLiteral(node) ||
-    t.isBooleanLiteral(node)
-  ) {
-    return node.value;
-  }
+      for (const expression of node.expressions) {
+        value = evaluate(expression);
+      }
 
-  if (t.isNullLiteral(node)) {
-    return null;
-  }
-
-  if (t.isBigIntLiteral(node)) {
-    throw new Error("bigint state");
-  }
-
-  if (t.isParenthesizedExpression(node)) {
-    return evalNode(node.expression, vector, statesName);
-  }
-
-  if (t.isUnaryExpression(node)) {
-    return applyUnaryOperator(
-      node.operator,
-      evalNode(node.argument, vector, statesName)
-    );
-  }
-
-  if (t.isBinaryExpression(node)) {
-    return applyBinaryOperator(
-      node.operator,
-      evalNode(node.left, vector, statesName),
-      evalNode(node.right, vector, statesName)
-    );
-  }
-
-  if (t.isLogicalExpression(node)) {
-    const left = evalNode(node.left, vector, statesName);
-
-    if (node.operator === "&&") {
-      return left ? evalNode(node.right, vector, statesName) : left;
+      return value;
     }
 
-    if (node.operator === "||") {
-      return left ? left : evalNode(node.right, vector, statesName);
-    }
+    if (t.isTemplateLiteral(node)) {
+      let result = "";
 
-    return left !== null && left !== undefined
-      ? left
-      : evalNode(node.right, vector, statesName);
-  }
+      for (let i = 0; i < node.quasis.length; i++) {
+        result += node.quasis[i]?.value.cooked ?? "";
 
-  if (t.isConditionalExpression(node)) {
-    return evalNode(node.test, vector, statesName)
-      ? evalNode(node.consequent, vector, statesName)
-      : evalNode(node.alternate, vector, statesName);
-  }
+        if (i < node.expressions.length) {
+          const expression = node.expressions[i];
 
-  if (t.isSequenceExpression(node)) {
-    let value: PrimitiveConstant;
-
-    for (const expression of node.expressions) {
-      value = evalNode(expression, vector, statesName);
-    }
-
-    return value;
-  }
-
-  if (t.isTemplateLiteral(node)) {
-    let result = "";
-
-    for (let i = 0; i < node.quasis.length; i++) {
-      result += node.quasis[i]?.value.cooked ?? "";
-
-      if (i < node.expressions.length) {
-        const expression = node.expressions[i];
-
-        if (expression) {
-          result += String(evalNode(expression, vector, statesName));
+          if (expression) {
+            result += String(evaluate(expression));
+          }
         }
       }
+
+      return result;
     }
 
-    return result;
-  }
+    if (t.isMemberExpression(node)) {
+      return readStateMember(node, vector, statesName, evaluate);
+    }
 
-  if (t.isMemberExpression(node)) {
-    return readStateMember(node, vector, statesName);
-  }
-
-  throw new Error("not evaluable");
-};
+    throw new Error("not evaluable");
+  });
+}
 
 function readStateMember(
   node: t.MemberExpression,
   vector: number[],
-  statesName: string
+  statesName: string,
+  evaluate: EvaluateStateNode
 ) {
   if (!t.isIdentifier(node.object, { name: statesName })) {
     throw new Error("not a state read");
@@ -154,7 +94,7 @@ function readStateMember(
     throw new Error("not a state read");
   }
 
-  const index = evalNode(node.property, vector, statesName);
+  const index = evaluate(node.property);
 
   if (
     typeof index !== "number" ||

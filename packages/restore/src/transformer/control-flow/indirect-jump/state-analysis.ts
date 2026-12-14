@@ -2,10 +2,7 @@ import type { Binding, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
-import {
-  applyBinaryOperator,
-  applyUnaryOperator,
-} from "../../expression/evaluator.js";
+import { evaluateStateNode } from "../state-expression.js";
 import { JUMP_CODES, JUMP_REASONS, UNKNOWN_STATE } from "./constants.js";
 
 /* ------------------------------ 索引求值 ------------------------------ */
@@ -42,7 +39,26 @@ export const evalIndexExpression: (
   stateValue: IndexValue
 ) => IndexEvaluation = (node, stateName, stateValue) => {
   try {
-    return { ok: true, value: evalIndexNode(node, stateName, stateValue) };
+    const value = evaluateStateNode(node, (part) => {
+      if (t.isBigIntLiteral(part)) {
+        return part.value;
+      }
+      if (
+        t.isIdentifier(part) &&
+        part.name === stateName &&
+        stateValue !== UNKNOWN_STATE
+      ) {
+        return stateValue;
+      }
+      if (t.isCallExpression(part) || t.isNewExpression(part)) {
+        throw indexFailure(JUMP_CODES.CALL_INDEX);
+      }
+      if (t.isAssignmentExpression(part) || t.isUpdateExpression(part)) {
+        throw indexFailure(JUMP_CODES.ASSIGNMENT_INDEX);
+      }
+      throw indexFailure(JUMP_CODES.NON_STATIC_INDEX);
+    });
+    return { ok: true, value };
   } catch (error) {
     if (error instanceof IndexFailureError) {
       return {
@@ -58,91 +74,6 @@ export const evalIndexExpression: (
       code: JUMP_CODES.NON_STATIC_INDEX,
     };
   }
-};
-
-const evalIndexNode: (
-  node: t.Node | null | undefined,
-  stateName: string | null,
-  stateValue: IndexValue
-) => PrimitiveConstant = (node, stateName, stateValue) => {
-  if (!node) {
-    throw indexFailure(JUMP_CODES.NON_STATIC_INDEX);
-  }
-
-  if (
-    t.isStringLiteral(node) ||
-    t.isNumericLiteral(node) ||
-    t.isBooleanLiteral(node)
-  ) {
-    return node.value;
-  }
-
-  if (t.isNullLiteral(node)) {
-    return null;
-  }
-
-  if (t.isBigIntLiteral(node)) {
-    return node.value;
-  }
-
-  if (t.isParenthesizedExpression(node)) {
-    return evalIndexNode(node.expression, stateName, stateValue);
-  }
-
-  if (t.isIdentifier(node)) {
-    if (node.name !== stateName || stateValue === UNKNOWN_STATE) {
-      throw indexFailure(JUMP_CODES.NON_STATIC_INDEX);
-    }
-
-    return stateValue;
-  }
-
-  if (t.isUnaryExpression(node)) {
-    return applyUnaryOperator(
-      node.operator,
-      evalIndexNode(node.argument, stateName, stateValue)
-    );
-  }
-
-  if (t.isBinaryExpression(node)) {
-    return applyBinaryOperator(
-      node.operator,
-      evalIndexNode(node.left, stateName, stateValue),
-      evalIndexNode(node.right, stateName, stateValue)
-    );
-  }
-
-  if (t.isLogicalExpression(node)) {
-    const left = evalIndexNode(node.left, stateName, stateValue);
-
-    if (node.operator === "&&") {
-      return left ? evalIndexNode(node.right, stateName, stateValue) : left;
-    }
-
-    if (node.operator === "||") {
-      return left ? left : evalIndexNode(node.right, stateName, stateValue);
-    }
-
-    return left !== null && left !== undefined
-      ? left
-      : evalIndexNode(node.right, stateName, stateValue);
-  }
-
-  if (t.isConditionalExpression(node)) {
-    return evalIndexNode(node.test, stateName, stateValue)
-      ? evalIndexNode(node.consequent, stateName, stateValue)
-      : evalIndexNode(node.alternate, stateName, stateValue);
-  }
-
-  if (t.isCallExpression(node) || t.isNewExpression(node)) {
-    throw indexFailure(JUMP_CODES.CALL_INDEX);
-  }
-
-  if (t.isAssignmentExpression(node) || t.isUpdateExpression(node)) {
-    throw indexFailure(JUMP_CODES.ASSIGNMENT_INDEX);
-  }
-
-  throw indexFailure(JUMP_CODES.NON_STATIC_INDEX);
 };
 
 /* ------------------------------ 状态包含性 ------------------------------ */
@@ -311,22 +242,7 @@ export function collectStateIdentifiers(
   });
 }
 
-/** 拒绝包含 await / yield / import() 的条件。 */
-export function isConditionSafe(test: t.Node) {
-  let unsafe = false;
-
-  t.traverseFast(test, (node) => {
-    if (
-      t.isAwaitExpression(node) ||
-      t.isYieldExpression(node) ||
-      t.isImportExpression(node)
-    ) {
-      unsafe = true;
-    }
-  });
-
-  return !unsafe;
-}
+export { isConditionSafe } from "../case-branch.js";
 
 /** 把 case 键解码为 parseCases 兼容的稳定键。 */
 export function decodeSwitchKey(key: string | null | undefined) {

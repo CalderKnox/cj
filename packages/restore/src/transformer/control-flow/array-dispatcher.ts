@@ -2,6 +2,7 @@ import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 import { isPrototypeTainted } from "@cj/core/utils/globals.js";
+import { functionPathOfBinding } from "@cj/core/utils/scope.js";
 
 import { resolveConstantArray } from "../expression/constant-array.js";
 import {
@@ -246,25 +247,6 @@ function readChecksumSide(node: t.Node) {
     calleeName: node.callee.name,
     statesName: argument.name,
   };
-}
-
-function functionPathOfBinding(binding: Binding) {
-  if (binding.path.isFunctionDeclaration()) {
-    return binding.path;
-  }
-
-  if (binding.path.isVariableDeclarator()) {
-    const initPath = binding.path.get("init");
-
-    if (
-      initPath.isFunctionExpression() ||
-      initPath.isArrowFunctionExpression()
-    ) {
-      return initPath;
-    }
-  }
-
-  return null;
 }
 
 function readSwitch(body: t.Statement) {
@@ -1057,10 +1039,6 @@ function applyAssignment(operator: string, current: number, value: number) {
   }
 
   const binary = operator.slice(0, -1);
-
-  if (binary === "**" || binary === ">>>") {
-    return safeNumeric(() => applyBinaryOperator(binary, current, value));
-  }
 
   return safeNumeric(() => applyBinaryOperator(binary, current, value));
 }

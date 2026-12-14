@@ -1,357 +1,153 @@
 import type { NodePath } from "@babel/traverse";
-import * as t from "@babel/types";
+import type * as t from "@babel/types";
 
 import { evaluateConstant } from "../expression/evaluator.js";
 import { isCaseBodySafe } from "./case-body-safety.js";
+import { isConditionSafe, readBranchExpression } from "./case-branch.js";
+import type { BranchTarget, ParsedSwitchCase } from "./case-branch.js";
 import { readStateAssignment } from "./state-assignment.js";
 import { switchKey } from "./state-key.js";
 
-interface ParsedTerminalCase {
-  kind: "terminal";
-  body: t.Statement[];
-  terminal: t.Statement;
-  node?: t.SwitchCase;
+/** 解析失败时供间接跳转裁决使用的诊断。 */
+export interface CaseFailure {
+  ok: false;
+  stage: string;
+  reason: string;
+  code: string;
 }
 
-interface ParsedJumpCase {
-  kind: "jump";
-  body: t.Statement[];
-  target: string;
-  transitionNode: t.Expression;
-  node?: t.SwitchCase;
+type Result<T> = { ok: true; value: T } | CaseFailure;
+type TransitionReader = (
+  expression: t.Expression,
+  caseKey: string
+) => Result<BranchTarget>;
+
+/** 保留失败的阶段、守卫与原因码。 */
+export const failCase: (reason: string, code: string) => CaseFailure = (
+  reason,
+  code
+) => ({
+  ok: false,
+  stage: "case",
+  reason,
+  code,
+});
+
+function unsupported(code: string) {
+  return failCase("unsupported-shape", code);
 }
 
-interface BranchTarget {
-  target: string;
-  transitionNode: t.Expression;
-}
-
-interface ParsedBranchCase {
-  kind: "branch";
-  body: t.Statement[];
-  test: t.Expression;
-  consequent: BranchTarget;
-  alternate: BranchTarget;
-  node?: t.SwitchCase;
-}
-
-type ParsedSwitchCase = ParsedTerminalCase | ParsedJumpCase | ParsedBranchCase;
-
-type BranchReader = (
-  branchPath: NodePath<t.Statement>,
-  stateName: string
-) => BranchTarget | null;
-
-/**
- * 解析 switch 的所有 case：
- * - case test 必须可静态求值且无重复；
- * - 每个 case 必须以确定的终止符结束（return / throw / `state=const; continue|break`
- *   / 条件状态转移）；
- * - default 最多一个。
- */
+/** 解析直接 switch 转移；任一分支未被证明时放弃整个结果。 */
 export function parseCases(
   switchPath: NodePath<t.SwitchStatement>,
   stateName: string
 ) {
-  const list = new Map<string, ParsedSwitchCase>();
-  let hasDefault = false;
-
-  for (const casePath of switchPath.get("cases")) {
-    let key: string | null = "default";
-
-    if (casePath.node.test == null) {
-      if (hasDefault) {
-        return null;
-      }
-      hasDefault = true;
-    } else {
-      const value = evaluateConstant(casePath.node.test);
-
-      if (!value.ok) {
-        return null;
-      }
-      key = switchKey(value.value);
-
-      if (key == null || list.has(key)) {
-        return null;
-      }
-    }
-
-    const parsed = parseCase(casePath, stateName);
-
-    if (!parsed) {
-      return null;
-    }
-
-    parsed.node = casePath.node;
-
-    list.set(key, parsed);
-  }
-
-  return { list, hasDefault };
+  const parsed = parseSwitchCases(switchPath, (expression) => {
+    const assignment = readStateAssignment(expression, stateName);
+    const target = assignment && switchKey(assignment.value);
+    return target == null
+      ? unsupported("unsupported-transition")
+      : { ok: true, value: { target, transitionNode: expression } };
+  });
+  return parsed.ok ? parsed.value : null;
 }
+
+/** 校验 case 标签和终止结构，按源码顺序解析目标；保留首个拒绝原因。 */
+export function parseSwitchCases(
+  switchPath: NodePath<t.SwitchStatement>,
+  read: TransitionReader
+) {
+  const list = new Map<string, ParsedSwitchCase>();
+  for (const casePath of switchPath.get("cases")) {
+    let key = "default";
+    if (casePath.node.test != null) {
+      const value = evaluateConstant(casePath.node.test);
+      if (!value.ok) {
+        return unsupported("non-constant-case-test");
+      }
+      const label = switchKey(value.value);
+      if (label == null) {
+        return unsupported("non-primitive-case-test");
+      }
+      key = label;
+    }
+    if (list.has(key)) {
+      return unsupported("duplicate-case");
+    }
+    const parsed = parseCase(casePath, (expression) => read(expression, key));
+    if (!parsed.ok) {
+      return parsed;
+    }
+    parsed.value.node = casePath.node;
+    list.set(key, parsed.value);
+  }
+  return {
+    ok: true as const,
+    value: { list, hasDefault: list.has("default") },
+  };
+}
+
+type ReadTarget = (expression: t.Expression) => Result<BranchTarget>;
 
 const parseCase: (
-  casePath: NodePath<t.SwitchCase>,
-  stateName: string
-) => ParsedSwitchCase | null = (casePath, stateName) => {
-  const statementPaths = casePath.get("consequent");
-
-  if (statementPaths.length === 0) {
-    return null;
-  }
-
-  const last = statementPaths.at(-1);
-
+  path: NodePath<t.SwitchCase>,
+  read: ReadTarget
+) => Result<ParsedSwitchCase> = (path, read) => {
+  const statements = path.get("consequent");
+  const last = statements.at(-1);
   if (!last) {
-    return null;
+    return unsupported("fallthrough");
+  }
+  const sharedJump = last.isBreakStatement() || last.isContinueStatement();
+  if (sharedJump && last.node.label) {
+    return unsupported("labeled-jump");
+  }
+  const tail = sharedJump ? statements.at(-2) : last;
+  if (!tail) {
+    return unsupported("fallthrough");
   }
 
-  if (last.isReturnStatement() || last.isThrowStatement()) {
-    const bodyPaths = statementPaths.slice(0, -1);
-
-    if (!isCaseBodySafe(bodyPaths)) {
-      return null;
+  const bodyPaths = statements.slice(0, sharedJump ? -2 : -1);
+  const body = bodyPaths.map((statement) => statement.node);
+  let value: ParsedSwitchCase;
+  if (!sharedJump && (tail.isReturnStatement() || tail.isThrowStatement())) {
+    value = { kind: "terminal", body, terminal: tail.node };
+  } else if (sharedJump && tail.isExpressionStatement()) {
+    const transition = read(tail.node.expression);
+    if (!transition.ok) {
+      return transition;
     }
-
-    return {
-      kind: "terminal",
-      body: bodyPaths.map((path) => path.node),
-      terminal: last.node,
-    };
-  }
-
-  if (last.isContinueStatement() || last.isBreakStatement()) {
-    if (last.node.label) {
-      return null;
+    value = { kind: "jump", body, ...transition.value };
+  } else if (tail.isIfStatement()) {
+    const alternatePath = tail.get("alternate");
+    if (!alternatePath?.node || !isConditionSafe(tail.node.test)) {
+      return unsupported("unsupported-branch");
     }
-
-    const beforeJump = statementPaths.slice(0, -1);
-    const previous = beforeJump.at(-1);
-
-    if (!previous) {
-      return null;
+    const mode = sharedJump ? "assignment" : "jump";
+    function readArm(arm: NodePath<t.Statement>) {
+      const branch = readBranchExpression(arm, mode);
+      return branch.ok ? read(branch.expression) : unsupported(branch.code);
     }
-
-    const bodyPaths = beforeJump.slice(0, -1);
-
-    if (previous.isExpressionStatement()) {
-      const assignment = readStateAssignment(
-        previous.node.expression,
-        stateName
-      );
-
-      if (!assignment) {
-        return null;
-      }
-
-      const target = switchKey(assignment.value);
-
-      if (target == null) {
-        return null;
-      }
-
-      if (!isCaseBodySafe(bodyPaths)) {
-        return null;
-      }
-
-      return {
-        kind: "jump",
-        body: bodyPaths.map((path) => path.node),
-        target,
-        transitionNode: previous.node.expression,
-      };
+    const consequent = readArm(tail.get("consequent"));
+    if (!consequent.ok) {
+      return consequent;
     }
-
-    if (previous.isIfStatement()) {
-      const branch = parseBranch(previous, stateName, readBranchAssignment);
-
-      if (!branch) {
-        return null;
-      }
-
-      if (!isCaseBodySafe(bodyPaths)) {
-        return null;
-      }
-
-      return {
-        kind: "branch",
-        body: bodyPaths.map((path) => path.node),
-        ...branch,
-      };
+    const alternate = readArm(alternatePath);
+    if (!alternate.ok) {
+      return alternate;
     }
-
-    return null;
-  }
-
-  // `if (test) { state = A; continue; } else { state = B; continue; }`
-  if (last.isIfStatement()) {
-    const branch = parseBranch(last, stateName, readBranchJump);
-
-    if (!branch) {
-      return null;
-    }
-
-    const bodyPaths = statementPaths.slice(0, -1);
-
-    if (!isCaseBodySafe(bodyPaths)) {
-      return null;
-    }
-
-    return {
+    value = {
       kind: "branch",
-      body: bodyPaths.map((path) => path.node),
-      ...branch,
+      body,
+      test: tail.node.test,
+      consequent: consequent.value,
+      alternate: alternate.value,
     };
+  } else {
+    return unsupported(sharedJump ? "unsupported-transition" : "fallthrough");
   }
 
-  return null;
+  return isCaseBodySafe(bodyPaths)
+    ? { ok: true, value }
+    : unsupported("unsafe-case-body");
 };
-
-/**
- * 解析条件状态转移。`reader` 决定分支的合法形态：
- * `readBranchAssignment` 用于末尾共享 continue / break 的写法，
- * `readBranchJump` 用于每个分支自带 continue / break 的写法。
- */
-function parseBranch(
-  ifPath: NodePath<t.IfStatement>,
-  stateName: string,
-  reader: BranchReader
-) {
-  const alternatePath = ifPath.get("alternate");
-
-  if (!alternatePath?.node) {
-    return null;
-  }
-
-  if (!isConditionSafe(ifPath.node.test)) {
-    return null;
-  }
-
-  const consequent = reader(ifPath.get("consequent"), stateName);
-  const alternate = reader(alternatePath, stateName);
-
-  if (!consequent || !alternate) {
-    return null;
-  }
-
-  return { test: ifPath.node.test, consequent, alternate };
-}
-
-function readBranchAssignment(
-  branchPath: NodePath<t.Statement>,
-  stateName: string
-) {
-  const expressionPath = unwrapSingleExpression(branchPath);
-
-  if (!expressionPath) {
-    return null;
-  }
-
-  const assignment = readStateAssignment(
-    expressionPath.node.expression,
-    stateName
-  );
-
-  if (!assignment) {
-    return null;
-  }
-
-  const target = switchKey(assignment.value);
-
-  if (target == null) {
-    return null;
-  }
-
-  return { target, transitionNode: expressionPath.node.expression };
-}
-
-function readBranchJump(branchPath: NodePath<t.Statement>, stateName: string) {
-  if (!branchPath.isBlockStatement()) {
-    return null;
-  }
-
-  const statements = branchPath.get("body");
-
-  if (statements.length !== 2) {
-    return null;
-  }
-
-  const [assignmentPath, jumpPath] = statements;
-
-  if (!assignmentPath || !jumpPath) {
-    return null;
-  }
-
-  if (!assignmentPath.isExpressionStatement()) {
-    return null;
-  }
-
-  if (!jumpPath.isContinueStatement() && !jumpPath.isBreakStatement()) {
-    return null;
-  }
-
-  if (jumpPath.node.label) {
-    return null;
-  }
-
-  const assignment = readStateAssignment(
-    assignmentPath.node.expression,
-    stateName
-  );
-
-  if (!assignment) {
-    return null;
-  }
-
-  const target = switchKey(assignment.value);
-
-  if (target == null) {
-    return null;
-  }
-
-  return { target, transitionNode: assignmentPath.node.expression };
-}
-
-function unwrapSingleExpression(branchPath: NodePath<t.Statement>) {
-  if (branchPath.isExpressionStatement()) {
-    return branchPath;
-  }
-
-  if (!branchPath.isBlockStatement()) {
-    return null;
-  }
-
-  const statements = branchPath.get("body");
-
-  if (statements.length !== 1) {
-    return null;
-  }
-
-  const first = statements[0];
-
-  return first?.isExpressionStatement() ? first : null;
-}
-
-/**
- * 条件表达式会被移到 dispatcher 之外，因此拒绝会改变挂起 / 恢复语义的
- * `await` / `yield` 以及动态 `import()`。
- */
-function isConditionSafe(test: t.Expression) {
-  let unsafe =
-    t.isAwaitExpression(test) ||
-    t.isYieldExpression(test) ||
-    t.isImportExpression(test);
-
-  t.traverseFast(test, (node) => {
-    if (
-      t.isAwaitExpression(node) ||
-      t.isYieldExpression(node) ||
-      t.isImportExpression(node)
-    ) {
-      unsafe = true;
-    }
-  });
-
-  return !unsafe;
-}
