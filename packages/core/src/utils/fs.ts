@@ -54,12 +54,7 @@ export function writeTextFile(filePath: string, contents: string) {
   }
 }
 
-/**
- * 解析路径的真实身份（存在则 realpath；不存在则解析父目录）。
- *
- * @param {string} filePath
- * @returns {string}
- */
+/** 解析路径的真实身份（存在则 realpath；不存在则解析父目录）。 */
 function canonicalPath(filePath: string) {
   const resolved = path.resolve(filePath);
 

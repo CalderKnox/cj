@@ -107,3 +107,49 @@ export function isGlobalBindingWritableByDynamicCode(
 
   return binding.kind === "var" || binding.kind === "let";
 }
+
+type BoundFunction =
+  | t.FunctionDeclaration
+  | t.FunctionExpression
+  | t.ArrowFunctionExpression;
+
+/** 解析声明或变量初始化器中的函数路径。 */
+export const functionPathOfBinding: (
+  binding: Binding
+) => NodePath<BoundFunction> | null = (binding) => {
+  if (binding.path.isFunctionDeclaration()) {
+    return binding.path;
+  }
+
+  if (binding.path.isVariableDeclarator()) {
+    const initPath = binding.path.get("init");
+
+    if (
+      initPath.isFunctionExpression() ||
+      initPath.isArrowFunctionExpression()
+    ) {
+      return initPath;
+    }
+  }
+
+  return null;
+};
+
+/** 查找绑定对应的变量声明路径。 */
+export const findDeclarator: (
+  binding: Binding
+) => NodePath<t.VariableDeclarator> | null = (binding) => {
+  if (binding.path.isVariableDeclarator()) {
+    return binding.path;
+  }
+
+  if (binding.path.isVariableDeclaration()) {
+    return (
+      binding.path
+        .get("declarations")
+        .find((candidate) => candidate.node.id === binding.identifier) ?? null
+    );
+  }
+
+  return null;
+};
