@@ -81,11 +81,7 @@ function analyzeIifeCall(
 
   const body = callee.body;
 
-  if (!t.isBlockStatement(body)) {
-    return null;
-  }
-
-  if ((body.directives ?? []).length > 0) {
+  if (!t.isBlockStatement(body) || (body.directives ?? []).length > 0) {
     return null;
   }
 
@@ -148,11 +144,10 @@ function analyzeIifeCall(
       convertVars = true;
 
       for (const declarator of statement.declarations) {
-        if (!t.isIdentifier(declarator.id)) {
-          return null;
-        }
-
-        if (varNames.has(declarator.id.name)) {
+        if (
+          !t.isIdentifier(declarator.id) ||
+          varNames.has(declarator.id.name)
+        ) {
           return null;
         }
 
@@ -446,11 +441,11 @@ function inlineIifeExpression(node: t.Node | null | undefined) {
     allowTrailingReturn: true,
   });
 
-  if (!analysis || !analysis.trailingReturn) {
-    return null;
-  }
-
-  if (analysis.body.body.length !== 1) {
+  if (
+    !analysis ||
+    !analysis.trailingReturn ||
+    analysis.body.body.length !== 1
+  ) {
     return null;
   }
 
@@ -523,19 +518,17 @@ function substituteParameters(
 function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
   const declarationPath = path.parentPath;
 
-  if (!declarationPath?.isVariableDeclaration()) {
+  if (
+    !declarationPath?.isVariableDeclaration() ||
+    declarationPath.node.declarations.length !== 1
+  ) {
     return null;
   }
 
-  if (declarationPath.node.declarations.length !== 1) {
-    return null;
-  }
-
-  if (!["var", "let"].includes(declarationPath.node.kind)) {
-    return null;
-  }
-
-  if (!t.isIdentifier(path.node.id)) {
+  if (
+    !["var", "let"].includes(declarationPath.node.kind) ||
+    !t.isIdentifier(path.node.id)
+  ) {
     return null;
   }
 
@@ -562,11 +555,10 @@ function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
 
   const target = path.node.id.name;
 
-  if (analysis.params.some((param) => param.name === target)) {
-    return null;
-  }
-
-  if (bodyDeclaresName(analysis.body, target)) {
+  if (
+    analysis.params.some((param) => param.name === target) ||
+    bodyDeclaresName(analysis.body, target)
+  ) {
     return null;
   }
 
@@ -596,21 +588,16 @@ function hoistableIifeAssignment(node: t.Node | null | undefined) {
     allowTrailingReturn: true,
   });
 
-  if (!analysis) {
-    return null;
-  }
-
-  if (inlineIifeExpression(node.right)) {
+  if (!analysis || inlineIifeExpression(node.right)) {
     return null;
   }
 
   const target = node.left.name;
 
-  if (analysis.params.some((param) => param.name === target)) {
-    return null;
-  }
-
-  if (bodyDeclaresName(analysis.body, target)) {
+  if (
+    analysis.params.some((param) => param.name === target) ||
+    bodyDeclaresName(analysis.body, target)
+  ) {
     return null;
   }
 

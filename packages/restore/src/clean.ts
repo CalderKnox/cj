@@ -132,62 +132,63 @@ export async function cleanBundle(code: string, options: CleanOptions = {}) {
     throw new TypeError("cleanBundle() expects source code as a string");
   }
 
-  // 显式 opt-in：先用受限 QuickJS 沙箱执行解码器与前导重放，再对结果做
-  // 与原始输入的封闭运行时等价验证 + 重建 + lint。默认 clean 不执行任何
-  // 解码器片段。
-  if (options.sandbox === true) {
-    return cleanSandboxBundle(code, options);
-  }
+  const clean = cleanSettings(options);
 
-  return cleanWithoutSandbox(code, options);
+  return options.sandbox === true
+    ? cleanSandboxBundle(code, options, clean)
+    : cleanWithoutSandbox(code, options, clean);
 }
 
-async function cleanWithoutSandbox(code: string, options: CleanOptions) {
-  const { overrides, replays } = cleanSettings(options);
-
-  // 非沙箱 clean 从不执行输入：decodeStrings / dynamicEval / sandboxOptions
-  // 等语义变换选项必须被剥离（并已在 overrides 中记录），而不是传给
-  // rebuildBundle 触发异常。
-  const result = await restoreProgram(code, {
+function restoreForClean(
+  code: string,
+  options: CleanOptions,
+  clean: CleanEvidence
+) {
+  return restoreProgram(code, {
     ...restoreOptions(options),
     strict: true,
     verify: true,
-    replays,
+    replays: clean.replays,
   });
+}
 
-  const clean: CleanEvidence = {
-    profile: "strict",
-    replays,
-    verification: "required",
-    strict: true,
-    overrides,
-  };
-
-  if (result.audit.status !== "verified") {
-    return {
-      code: result.code,
-      changed: result.changed,
-      audit: { ...result.audit, mode: "clean", clean },
-    };
-  }
-
-  const lint = lintCleanOutput(code, result.code);
+function checkCleanOutput(
+  original: string,
+  candidate: string,
+  clean: CleanEvidence
+) {
+  const lint = lintCleanOutput(original, candidate);
   clean.lint = summarizeLint(lint);
 
-  if (lint.status !== "pass") {
-    const rejection =
-      lint.status === "unavailable"
-        ? {
-            code: "output-lint-unavailable",
-            check: "lint",
-            message: lint.error?.message ?? "oxlint is unavailable",
-          }
-        : {
-            code: "output-lint",
-            check: "lint",
-            message: `output has ${lint.introduced.length} introduced lint diagnostic(s)`,
-          };
+  if (lint.status === "pass") {
+    return null;
+  }
 
+  return lint.status === "unavailable"
+    ? {
+        code: "output-lint-unavailable",
+        check: "lint",
+        message: lint.error?.message ?? "oxlint is unavailable",
+      }
+    : {
+        code: "output-lint",
+        check: "lint",
+        message: `output has ${lint.introduced.length} introduced lint diagnostic(s)`,
+      };
+}
+
+async function cleanWithoutSandbox(
+  code: string,
+  options: CleanOptions,
+  clean: CleanEvidence
+) {
+  const result = await restoreForClean(code, options, clean);
+  const rejection =
+    result.audit.status === "verified"
+      ? checkCleanOutput(code, result.code, clean)
+      : null;
+
+  if (rejection) {
     return {
       code,
       changed: false,
@@ -260,7 +261,13 @@ function cleanSettings(options: CleanOptions) {
     }
   }
 
-  return { overrides, replays };
+  return {
+    profile: "strict",
+    replays,
+    verification: "required",
+    strict: true,
+    overrides,
+  } satisfies CleanEvidence;
 }
 
 /** 去掉只属于沙箱预处理的选项，避免传给 rebuild / restore。 */
@@ -290,17 +297,14 @@ function restoreOptions(options: CleanOptions) {
  *
  * 任一步失败都回退原始输入，绝不输出未验证的中间产物。
  */
-async function cleanSandboxBundle(code: string, options: CleanOptions) {
-  const { overrides, replays } = cleanSettings(options);
-  const clean: CleanEvidence = {
-    profile: "strict",
-    replays,
-    verification: "required",
-    strict: true,
-    preprocessing: "sandbox",
-    prepareEquivalence: "required",
-    overrides,
-  };
+async function cleanSandboxBundle(
+  code: string,
+  options: CleanOptions,
+  clean: CleanEvidence
+) {
+  const { replays } = clean;
+  clean.preprocessing = "sandbox";
+  clean.prepareEquivalence = "required";
 
   let prepareResult: DeobfuscateEvidence;
 
@@ -398,13 +402,11 @@ async function cleanSandboxBundle(code: string, options: CleanOptions) {
     prepare = { ...prepare, status: "verified", equivalence: stageA };
   }
 
-  const result = await restoreProgram(preCode, {
-    ...restoreOptions(options),
-    strict: true,
-    verify: true,
-    replays,
-    limits: verifyLimits,
-  });
+  const result = await restoreForClean(
+    preCode,
+    { ...options, limits: verifyLimits },
+    clean
+  );
 
   if (result.audit.status !== "verified") {
     return revertClean(
@@ -487,28 +489,10 @@ async function cleanSandboxBundle(code: string, options: CleanOptions) {
     }
   }
 
-  const lint = lintCleanOutput(code, finalCode);
-  clean.lint = summarizeLint(lint);
+  const rejection = checkCleanOutput(code, finalCode, clean);
 
-  if (lint.status !== "pass") {
-    return revertClean(
-      code,
-      clean,
-      lint.status === "unavailable"
-        ? {
-            code: "output-lint-unavailable",
-            check: "lint",
-            message: lint.error?.message ?? "oxlint is unavailable",
-          }
-        : {
-            code: "output-lint",
-            check: "lint",
-            message: `output has ${lint.introduced.length} introduced lint diagnostic(s)`,
-          },
-      prepare,
-      {},
-      result
-    );
+  if (rejection) {
+    return revertClean(code, clean, rejection, prepare, {}, result);
   }
 
   return {

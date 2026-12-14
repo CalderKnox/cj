@@ -1,6 +1,7 @@
 import { sourceHash } from "@cj/analysis/dynamic.js";
 import { boundaryValues } from "@cj/core/shared/boundary-values.js";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 import { sha256 } from "@cj/engine/hash.js";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import type { EngineError } from "@cj/engine/runtime/contracts.js";
@@ -227,7 +228,7 @@ function createState(
   const source = Array.isArray(campaign.cases) ? campaign.cases : [];
   const queue = source.map((entry) => ({ entry, feedback: false }));
 
-  const state: FuzzState = {
+  return {
     code,
     maxCases,
     maxFeedbackCases: positiveInteger(options.maxFeedbackCases, maxCases),
@@ -255,9 +256,7 @@ function createState(
     feedbackAttempts: 0,
     feedbackBudgetExhausted: false,
     index: 0,
-  };
-
-  return state;
+  } satisfies FuzzState;
 }
 
 async function executeCase(
@@ -369,9 +368,6 @@ async function maybeDifferential(
 /**
  * 空样本：没有目标函数、也没有 globals 的差分用例。它仍会执行并比较全局
  * 观测面，但没有定向输入，记录在报告里便于区分“覆盖不足”和“用例为空”。
- *
- * @param {object} entry
- * @returns {boolean}
  */
 function isEmptySample(entry: FuzzCase) {
   return !callOf(entry) && Object.keys(entry.globals ?? {}).length === 0;
@@ -523,12 +519,6 @@ function buildLimitations(state: FuzzState, uncoveredBranches: boolean) {
 /**
  * 未插桩差分：在相同输入、环境和观测面下分别执行原程序与候选。
  * 只有两侧都完整时才比较可观测结果；超时 / 截断归为 incomplete。
- *
- * @param {string} original
- * @param {string} candidate
- * @param {object} entry
- * @param {object} options
- * @returns {Promise<object>}
  */
 async function runDifferentialCase(
   original: string,
@@ -589,16 +579,14 @@ async function runDifferentialCase(
 }
 
 function observableOf(run: UninstrumentedOutcome) {
-  const observable: ObservableFingerprint = {
+  return {
     ok: run.ok,
     value: encodeForHash(run.value),
     error: run.error
       ? { name: run.error.name ?? "Error", message: run.error.message ?? "" }
       : null,
     logs: encodeForHash(run.logs ?? []),
-  };
-
-  return observable;
+  } satisfies ObservableFingerprint;
 }
 
 function firstDifference(
@@ -609,13 +597,11 @@ function firstDifference(
 
   for (const field of fields) {
     if (!Object.is(JSON.stringify(left[field]), JSON.stringify(right[field]))) {
-      const difference: JsonObject = {
+      return {
         field,
         original: left[field],
         candidate: right[field],
-      };
-
-      return difference;
+      } satisfies JsonObject;
     }
   }
 
@@ -623,13 +609,11 @@ function firstDifference(
 }
 
 function replayInput(entry: FuzzCase) {
-  const input: DifferentialInput = {
+  return {
     targetName: entry.targetName ?? null,
     args: encodeForHash(entry.args ?? []),
     globals: encodeForHash(entry.globals ?? {}),
-  };
-
-  return input;
+  } satisfies DifferentialInput;
 }
 
 function callOf(entry: FuzzCase) {
@@ -834,10 +818,4 @@ const encodeForHash: (
 
 function stableJson(value: FuzzHashInput) {
   return JSON.stringify(encodeForHash(value)) ?? "";
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }

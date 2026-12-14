@@ -429,9 +429,6 @@ export async function restoreProgram(
 /**
  * 可选的运行时证据：只在 restore / clean 的封闭运行时路径上执行。
  * 失败只写入 `complete=false` 与 limitations，不改变等价结论。
- *
- * @param {object} context
- * @returns {Promise<object>}
  */
 async function collectDynamicEvidence(context: DynamicEvidenceContext) {
   const {
@@ -492,12 +489,6 @@ async function collectDynamicEvidence(context: DynamicEvidenceContext) {
   return result;
 }
 
-/**
- * @param {string} engine
- * @param {string} code
- * @param {unknown} error
- * @returns {object}
- */
 function runtimeFailure(engine: string, code: string, cause: unknown) {
   return {
     schemaVersion: 1 as const,
@@ -514,9 +505,6 @@ function runtimeFailure(engine: string, code: string, cause: unknown) {
 /**
  * 复用 rebuild 暴露的裁决日志。缺失或形状不合法都视为内部契约违约并
  * 立即抛错，避免静默丢弃 rebuild 的裁决证据。
- *
- * @param {object} rebuild
- * @returns {ReturnType<import("./model/decision.js").createDecisionLog>}
  */
 function resolveDecisionLog(rebuild: RebuildResult) {
   const log = rebuild?.decisionLog;

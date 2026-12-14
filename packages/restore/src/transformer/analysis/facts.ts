@@ -2,6 +2,7 @@ import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { runAbstractInterpretation } from "@cj/analysis/abstract-interpretation.js";
 import { createProgramAnalysis } from "@cj/analysis/program-analysis.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 import type { GlobalTaint } from "@cj/core/utils/globals.js";
@@ -233,7 +234,7 @@ function createFactState(
       ? options.astVersion
       : 0;
 
-  const state: FactState = {
+  return {
     programPath,
     options,
     sourceHash: options.sourceHash ?? null,
@@ -254,9 +255,7 @@ function createFactState(
     queries: 0,
     cacheHits: 0,
     reasons: new Map(),
-  };
-
-  return state;
+  } satisfies FactState;
 }
 
 function snapshotId(state: FactState) {
@@ -465,14 +464,12 @@ function applyContradictions(state: FactState, fact: AnalysisFact) {
     return fact;
   }
 
-  const contradicted: AnalysisFact = {
+  return {
     ...fact,
     result: FACT_RESULTS.CONTRADICTED,
     reasonCode: FACT_REASONS.CONTRADICTED,
     reason: reasonText(FACT_REASONS.CONTRADICTED),
-  };
-
-  return contradicted;
+  } satisfies AnalysisFact;
 }
 
 function queryConstant(state: FactState, path: NodePath | null | undefined) {
@@ -761,7 +758,7 @@ function queryLocation(state: FactState, location: LocationQuery) {
   if (matches.length > 1) {
     recordReason(state, FACT_REASONS.AMBIGUOUS_LOCATION);
 
-    const ambiguous: AnalysisFact = {
+    return {
       schemaVersion: 1,
       engine: "cj-analysis-fact",
       version: state.version,
@@ -785,9 +782,7 @@ function queryLocation(state: FactState, location: LocationQuery) {
           (left, right) =>
             (left.loc?.start?.column ?? 0) - (right.loc?.start?.column ?? 0)
         ),
-    };
-
-    return ambiguous;
+    } satisfies AnalysisFact;
   }
 
   const [match] = matches;
@@ -870,14 +865,12 @@ function consumeFact(state: FactState, fact: AnalysisFact | null | undefined) {
   }
 
   if (fact.snapshotId !== snapshotId(state) || fact.version !== state.version) {
-    const stale: AnalysisFact = {
+    return {
       ...fact,
       result: FACT_RESULTS.UNKNOWN,
       reasonCode: FACT_REASONS.STALE_SNAPSHOT,
       reason: reasonText(FACT_REASONS.STALE_SNAPSHOT),
-    };
-
-    return stale;
+    } satisfies AnalysisFact;
   }
 
   return applyContradictions(state, fact);
@@ -1093,12 +1086,6 @@ function reasonText(reasonCode: string) {
       return "当前快照无法证明该读取点是常量";
     }
   }
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }
 
 function compareText(left: string, right: string) {

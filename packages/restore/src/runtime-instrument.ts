@@ -21,6 +21,7 @@ import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { sourceHash } from "@cj/analysis/dynamic.js";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 import { generate } from "@cj/core/utils/babel.js";
 import { createSandbox } from "@cj/engine";
 import type {
@@ -369,13 +370,7 @@ export async function runInstrumentedProgram(
   }
 }
 
-/**
- * 读取 `__cj_events`，按 900 条分块，避免触发引擎 1,000 条序列化截断。
- *
- * @param {object} sandbox
- * @param {Set<string>} limitations
- * @returns {{ events: object[], truncated: boolean }}
- */
+/** 读取 `__cj_events`，按 900 条分块，避免触发引擎 1,000 条序列化截断。 */
 function readEvents(sandbox: EngineSandbox, limitations: Set<string>) {
   try {
     const lengthResult = sandbox.evaluate("globalThis.__cj_events.length");
@@ -422,12 +417,7 @@ function readEvents(sandbox: EngineSandbox, limitations: Set<string>) {
   }
 }
 
-/**
- * 在入口函数上执行 fuzz 的具体实参。
- *
- * @param {{ name?: string, args?: unknown[] } | null | undefined} call
- * @returns {string}
- */
+/** 在入口函数上执行 fuzz 的具体实参。 */
 function callSuffix(call: CallTarget | null | undefined) {
   if (!call || typeof call.name !== "string" || call.name.length === 0) {
     return "";
@@ -591,11 +581,6 @@ export async function classifyFailure(
   return sameError(control.error, run.error) ? "program" : "instrumentation";
 }
 
-/**
- * @param {string} code
- * @param {object} options
- * @returns {Promise<{ ok: boolean, error: object | null, timedOut: boolean }>}
- */
 async function runUninstrumentedProgram(
   code: string,
   options: InstrumentRunOptions = {}
@@ -646,11 +631,6 @@ export async function runUninstrumentedOutcome(
   }
 }
 
-/**
- * @param {object | null} left
- * @param {object | null} right
- * @returns {boolean}
- */
 function sameError(left: EngineError | null, right: EngineError | null) {
   if (!left || !right) {
     return left === right;
@@ -659,11 +639,6 @@ function sameError(left: EngineError | null, right: EngineError | null) {
   return left.name === right.name && left.message === right.message;
 }
 
-/**
- * @param {object} path
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function instrumentFunction(
   path: NodePath<t.Function>,
   state: InstrumentState,
@@ -731,12 +706,6 @@ function functionName(node: t.Function) {
   return "<anonymous>";
 }
 
-/**
- * @param {object} path
- * @param {string} key
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function wrapTest(
   path: NodePath,
   key: string,
@@ -773,11 +742,6 @@ function wrapTest(
   testPath.replaceWith(testCall(id, original, lineOf(path)));
 }
 
-/**
- * @param {object} path
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function instrumentCall(
   path: NodePath<t.CallExpression>,
   state: InstrumentState,
@@ -829,12 +793,6 @@ function instrumentCall(
   );
 }
 
-/**
- * @param {object} path
- * @param {string} name
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function wrapSink(
   path: NodePath<t.CallExpression | t.NewExpression>,
   name: string,
@@ -870,11 +828,6 @@ function wrapSink(
   );
 }
 
-/**
- * @param {object} path
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function instrumentSourceRead(
   path: NodePath<t.MemberExpression>,
   state: InstrumentState,
@@ -908,12 +861,6 @@ function instrumentSourceRead(
   path.skip();
 }
 
-/**
- * @param {object} path
- * @param {string} name
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function wrapSourceCall(
   path: NodePath<t.CallExpression>,
   name: string,
@@ -936,11 +883,6 @@ function wrapSourceCall(
   path.replaceWith(sourceCall(id, name, original, lineOf(path)));
 }
 
-/**
- * @param {object} path
- * @param {object} state
- * @param {() => string | null} addProbe
- */
 function instrumentSinkAssignment(
   path: NodePath<t.AssignmentExpression>,
   addProbe: AddProbe
@@ -976,20 +918,12 @@ function instrumentSinkAssignment(
   rightPath.replaceWith(sinkValueCall(id, key, rightPath.node, lineOf(path)));
 }
 
-/**
- * @param {object} node
- * @returns {boolean}
- */
 function isProbeCall(node: t.CallExpression) {
   const path = calleePath(node.callee);
 
   return Boolean(path && path.startsWith("globalThis.__cj_"));
 }
 
-/**
- * @param {object | null} node
- * @returns {string | null}
- */
 function calleeName(node: t.Node | null | undefined) {
   if (node?.type === "Identifier") {
     return node.name;
@@ -1031,10 +965,6 @@ const calleePath: (node: t.Node | null | undefined) => string | null = (
   return base && property ? `${base}.${property}` : null;
 };
 
-/**
- * @param {object} path
- * @returns {boolean}
- */
 function isReadPosition(path: NodePath<t.MemberExpression>) {
   const parent = path.parentPath;
 
@@ -1061,11 +991,6 @@ function isReadPosition(path: NodePath<t.MemberExpression>) {
   return true;
 }
 
-/**
- * @param {unknown} source
- * @param {unknown} sink
- * @returns {boolean}
- */
 function matchesTaint(
   source: InstrumentEvent["value"],
   sink: InstrumentEvent["value"]
@@ -1082,23 +1007,10 @@ function matchesTaint(
   return Object.is(source, sink);
 }
 
-/**
- * @param {string} id
- * @param {object} value
- * @param {number | null} line
- * @returns {object}
- */
 function testCall(id: string, value: t.Expression, line: number | null) {
   return helperCall("__cj_test", [t.stringLiteral(id), value, lineArg(line)]);
 }
 
-/**
- * @param {string} id
- * @param {string} name
- * @param {object} value
- * @param {number | null} line
- * @returns {object}
- */
 function sourceCall(
   id: string,
   name: string,
@@ -1113,13 +1025,6 @@ function sourceCall(
   ]);
 }
 
-/**
- * @param {string} id
- * @param {string} name
- * @param {object} value
- * @param {number | null} line
- * @returns {object}
- */
 function sinkValueCall(
   id: string,
   name: string,
@@ -1134,11 +1039,6 @@ function sinkValueCall(
   ]);
 }
 
-/**
- * @param {string} helper
- * @param {object[]} args
- * @returns {object}
- */
 function helperCall(helper: string, args: t.Expression[]) {
   return t.callExpression(
     t.memberExpression(t.identifier("globalThis"), t.identifier(helper)),
@@ -1146,22 +1046,10 @@ function helperCall(helper: string, args: t.Expression[]) {
   );
 }
 
-/**
- * @param {number | null} line
- * @returns {object}
- */
 function lineArg(line: number | null) {
   return line == null ? t.nullLiteral() : t.numericLiteral(line);
 }
 
-/**
- * @param {string} kind
- * @param {string} id
- * @param {string | null} name
- * @param {object | null} value
- * @param {number | null} line
- * @returns {object}
- */
 function probeCall(
   kind: string,
   id: string,
@@ -1181,14 +1069,6 @@ function probeCall(
   );
 }
 
-/**
- * @param {string} kind
- * @param {string} id
- * @param {string | null} name
- * @param {object | null} value
- * @param {number | null} line
- * @returns {object}
- */
 function probeStatement(
   kind: string,
   id: string,
@@ -1199,18 +1079,10 @@ function probeStatement(
   return t.expressionStatement(probeCall(kind, id, name, value, line));
 }
 
-/**
- * @param {object} path
- * @returns {number | null}
- */
 function lineOf(path: NodePath) {
   return path.node?.loc?.start?.line ?? null;
 }
 
-/**
- * @param {unknown} value
- * @returns {object | null}
- */
 function normalizeEvent(value: DecodedValue | null | undefined) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -1241,10 +1113,6 @@ function normalizeEvent(value: DecodedValue | null | undefined) {
   };
 }
 
-/**
- * @param {Record<string, unknown> | undefined} globals
- * @returns {string}
- */
 function globalsPrelude(globals: Record<string, DynamicValue> | undefined) {
   if (!globals || typeof globals !== "object") {
     return "";
@@ -1259,10 +1127,6 @@ function globalsPrelude(globals: Record<string, DynamicValue> | undefined) {
     .join("\n");
 }
 
-/**
- * @param {unknown} value
- * @returns {string}
- */
 function literal(value: DynamicValue) {
   try {
     const json = JSON.stringify(value);
@@ -1271,15 +1135,4 @@ function literal(value: DynamicValue) {
   } catch {
     return "undefined";
   }
-}
-
-/**
- * @param {unknown} value
- * @param {number} fallback
- * @returns {number}
- */
-function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }

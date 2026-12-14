@@ -46,22 +46,24 @@ import { typeScriptHelpersPass } from "./transformer/typescript/helpers.js";
 
 const traverse = traverseModule;
 
-const TRANSFORM_IDS = [
-  "pureStatements",
-  "deadBranches",
-  "deadBindings",
-  "scalarPropagation",
-  "indirectCall",
-  "indirectJump",
-  "webpack",
-  "browserify",
-  "es6Syntax",
-  "asyncAwait",
-  "classReconstruction",
-  "typescriptHelpers",
-] as const;
+const DEFAULT_TRANSFORMS = Object.freeze({
+  pureStatements: true,
+  deadBranches: true,
+  deadBindings: true,
+  scalarPropagation: false,
+  indirectCall: true,
+  indirectJump: true,
+  webpack: true,
+  browserify: true,
+  es6Syntax: true,
+  asyncAwait: true,
+  classReconstruction: true,
+  typescriptHelpers: true,
+});
 
-type TransformId = (typeof TRANSFORM_IDS)[number];
+type TransformId = keyof typeof DEFAULT_TRANSFORMS;
+// SAFETY: the frozen object literal has exactly the declared transform keys.
+const TRANSFORM_IDS = Object.keys(DEFAULT_TRANSFORMS) as TransformId[];
 
 type TransformFlags = Record<TransformId, boolean>;
 
@@ -374,10 +376,6 @@ export function rebuildBundle(code: string, options: RebuildOptions = {}) {
  * 只返回带稳定前缀、且在输入契约中不存在的名字；其余顶层绑定差异仍由
  * `checkContract` 按声明种类 / 静态观测面拒绝。没有新增时返回 `null`，
  * 走默认契约路径，保持既有 `inputContractHash` 与行为不变。
- *
- * @param {ReturnType<typeof buildContract>} inputContract
- * @param {import("@babel/types").File | null} outputAst
- * @returns {{ added: string[] } | null}
  */
 function collectBundlerInternalBindings(
   inputContract: ContractSnapshot,
@@ -439,20 +437,7 @@ function normalizeOptions(options: RebuildOptions) {
     );
   }
 
-  const transforms: TransformFlags = {
-    pureStatements: true,
-    deadBranches: true,
-    deadBindings: true,
-    scalarPropagation: false,
-    indirectCall: true,
-    indirectJump: true,
-    webpack: true,
-    browserify: true,
-    es6Syntax: true,
-    asyncAwait: true,
-    classReconstruction: true,
-    typescriptHelpers: true,
-  };
+  const transforms: TransformFlags = { ...DEFAULT_TRANSFORMS };
 
   if (
     options.adjudication !== undefined &&
@@ -522,9 +507,6 @@ function normalizeOptions(options: RebuildOptions) {
  *
  * 布尔值 / 对象之外一律拒绝；分析层 id 在进入编排层之前就校验，
  * 避免拼写错误被静默忽略。
- *
- * @param {unknown} value
- * @returns {object | null}
  */
 function normalizeAnalysisOption(value: unknown) {
   if (value == null || value === false) {
@@ -562,10 +544,6 @@ function normalizeAnalysisOption(value: unknown) {
   return { ...candidate };
 }
 
-/**
- * @param {unknown} value
- * @returns {object | null}
- */
 function normalizeTraceOption(value: unknown) {
   if (value == null) {
     return null;
@@ -579,12 +557,7 @@ function normalizeTraceOption(value: unknown) {
   return { ...(value as NonNullable<RestoreEvidenceOptions["trace"]>) };
 }
 
-/**
- * 校验并归一化 `insight` 选项。
- *
- * @param {unknown} value
- * @returns {object | null}
- */
+/** 校验并归一化 `insight` 选项。 */
 function normalizeInsightOption(value: unknown) {
   if (value == null || value === false) {
     return null;
@@ -620,10 +593,6 @@ function errorDetails(error: unknown) {
  *
  * 分析是**辅助证据**：即使分析内部失败，也不改变重建结论；失败信息进入
  * `audit.analysis.error`，并令摘要 `complete=false`。
- *
- * @param {import("@babel/types").File} ast
- * @param {object} options
- * @returns {object}
  */
 function runAnalysis(ast: File, options: RunAnalysisOptions) {
   try {
@@ -646,10 +615,6 @@ function runAnalysis(ast: File, options: RunAnalysisOptions) {
 /**
  * 在输入 AST 上生成洞察证据。与 `analysis` 一样，证据是辅助信息：失败只会
  * 让 `audit.insight.complete=false`，不会改变重建结论。
- *
- * @param {import("@babel/types").File} ast
- * @param {object} options
- * @returns {object}
  */
 function runInsightEvidence(ast: File, options: RestoreEvidenceOptions) {
   try {
@@ -687,6 +652,34 @@ function tryParse(code: string, settings: RebuildSettings) {
   }
 }
 
+interface PassContext {
+  stats: TransformStats;
+  sourceHash?: string;
+}
+
+function typeScriptPrePass(context: PassContext) {
+  return {
+    ...typeScriptHelpersPass(context),
+    name: "remove-typescript-helpers-prepass",
+  };
+}
+
+// Bundlers expose straight-line code to the indirect resolvers. Remove unused
+// TS helpers before ES6 can alter their fingerprints, then revisit surviving
+// helpers after async, syntax and class recovery. Scalar propagation feeds deletions.
+const REBUILD_PASSES = [
+  ["webpack", webpackPass],
+  ["browserify", ({ stats }: PassContext) => browserifyUnpackPass(stats)],
+  ["indirectCall", indirectCallPass],
+  ["indirectJump", indirectJumpPass],
+  ["typescriptHelpers", typeScriptPrePass],
+  ["asyncAwait", asyncAwaitPass],
+  ["es6Syntax", es6SyntaxPass],
+  ["classReconstruction", classReconstructionPass],
+  ["typescriptHelpers", typeScriptHelpersPass],
+  ["scalarPropagation", scalarPropagation],
+] as const;
+
 function transformOptions(settings: RebuildSettings, stats: TransformStats) {
   beginGlobalAnalysisRound();
 
@@ -706,78 +699,9 @@ function transformOptions(settings: RebuildSettings, stats: TransformStats) {
 
   const structural = settings.transforms;
 
-  // Phase 3：bundler unpacking → 间接调用/跳转 → async/await → ES6+ →
-  // class → TS helpers → scalarPropagation → 结构删除。
-  //
-  // 顺序约束（docs/reconstruction-closed-scope.md §6、P3-J / P3-K）：
-  // - bundler 先展开静态模块图，后续 pass 才有直线代码可处理；
-  // - 间接调用/跳转沿用 Phase 2 的位置（scalar / 结构删除之前）；
-  // - async 必须在 ES6+ 之前：ES6 会把 IIFE 函数表达式改成箭头，而 async
-  //   只扫描函数声明 / 函数表达式，否则 IIFE 候选会被跳过；
-  // - class 在 async / ES6 之后；TS helper 正式位置最后：只有调用点先被
-  //   async / class / ES6 还原后，带调用点的 helper 才会变成零引用并被删除；
-  //   仍被引用的 helper 由 TS pass fail-closed 拒绝，而不是内联猜测；
-  // - 全部是 Program.exit visitor，未修改 `buildPlugins()`，快速路径不受影响；
-  // - 未命中候选时不写输出，固定点仍按代码字符串相等收敛。
-  if (structural.webpack) {
-    plugins.push(webpackPass({ stats, sourceHash: settings.sourceHash }));
-  }
-
-  if (structural.browserify) {
-    plugins.push(browserifyUnpackPass(stats));
-  }
-
-  if (structural.indirectCall) {
-    plugins.push(indirectCallPass({ stats, sourceHash: settings.sourceHash }));
-  }
-
-  if (structural.indirectJump) {
-    plugins.push(indirectJumpPass({ stats, sourceHash: settings.sourceHash }));
-  }
-
-  // TS helper pre-pass：ES6+ pass 会把 helper 内部的 `var` / 函数表达式
-  // 现代化，改变 helper 的结构指纹，导致后续 TS helper 无法再精确匹配。
-  // 先做一次“零引用 helper 清理”，把未被调用的 helper 在 ES6 改写前移除；
-  // 仍被引用的 helper 会被拒绝（不删除），随后仍由末尾的正式 pass 处理。
-  // 这样既保留“TS helper 位于 async/class/ES6 之后”的正式顺序，又避免
-  // 无调用 helper 被无关语法恢复污染。
-  if (structural.typescriptHelpers) {
-    const prePass = typeScriptHelpersPass({
-      stats,
-      sourceHash: settings.sourceHash,
-    });
-
-    plugins.push({ ...prePass, name: "remove-typescript-helpers-prepass" });
-  }
-
-  if (structural.asyncAwait) {
-    plugins.push(asyncAwaitPass({ stats }));
-  }
-
-  if (structural.es6Syntax) {
-    plugins.push(es6SyntaxPass({ stats }));
-  }
-
-  if (structural.classReconstruction) {
-    plugins.push(classReconstructionPass({ stats }));
-  }
-
-  if (structural.typescriptHelpers) {
-    plugins.push(
-      typeScriptHelpersPass({ stats, sourceHash: settings.sourceHash })
-    );
-  }
-
-  // 试验性标量传播：在 dispatcher 还原与局部直线传播之后、结构删除之前
-  // 运行，因此能利用 CFG 汇合证明 `switch` 等局部传播放弃的位置，同时
-  // 不改变解混淆快速路径的成本。
-  if (structural.scalarPropagation) {
-    plugins.push(
-      scalarPropagation({
-        stats,
-        sourceHash: settings.sourceHash,
-      })
-    );
+  const context = { stats, sourceHash: settings.sourceHash };
+  for (const [flag, createPass] of REBUILD_PASSES) {
+    if (structural[flag]) plugins.push(createPass(context));
   }
 
   if (
@@ -813,6 +737,13 @@ function transformOptions(settings: RebuildSettings, stats: TransformStats) {
 
   plugins.push(protect);
 
+  return babelOptions(settings, plugins);
+}
+
+function babelOptions(
+  settings: RebuildSettings,
+  plugins: { name?: string; visitor?: unknown }[]
+) {
   const transformInput: InputOptions = {
     filename: settings.filename,
     configFile: false,
@@ -843,12 +774,6 @@ function transformOptions(settings: RebuildSettings, stats: TransformStats) {
  * 因此混合 async + shorthand 输入仍能把 async IIFE 留给主流水线识别。
  * 模板串候选由 `es6SyntaxPass` 的 Program.enter 保护。bundler wrapper 输入
  * 一律跳过。
- *
- * @param {string} code
- * @param {object} settings
- * @param {ReturnType<typeof createStats>} stats
- * @param {import("@babel/types").File} [inputAst]
- * @returns {string}
  */
 function runPreTransforms(
   code: string,
@@ -873,34 +798,12 @@ function runPreTransforms(
   // 改变 emitter 结构指纹。零引用 helper 在这里先删除；仍被引用的 helper
   // 会被拒绝，随后由主流水线的正式 pass 处理。
   if (settings.transforms.typescriptHelpers) {
-    const prePass = typeScriptHelpersPass({
-      stats,
-      sourceHash: settings.sourceHash,
-    });
-
-    plugins.push({ ...prePass, name: "remove-typescript-helpers-prepass" });
+    plugins.push(typeScriptPrePass({ stats, sourceHash: settings.sourceHash }));
   }
 
   plugins.push(shorthandPrePass({ stats }));
 
-  const output = transformSync(code, {
-    filename: settings.filename,
-    configFile: false,
-    babelrc: false,
-    sourceType: settings.sourceType,
-    parserOpts: {
-      // SAFETY: parser plugin names are validated by Babel at the parser boundary.
-      plugins: [...settings.parserPlugins] as ParserPlugin[],
-      allowReturnOutsideFunction: true,
-    },
-    generatorOpts: {
-      comments: settings.comments,
-      compact: settings.compact,
-      retainLines: false,
-    },
-    // SAFETY: Babel accepts resolved visitor objects at runtime; InputOptions only models config targets.
-    plugins: plugins as unknown as PluginItem[],
-  });
+  const output = transformSync(code, babelOptions(settings, plugins));
 
   return typeof output?.code === "string" ? output.code : code;
 }
@@ -910,9 +813,6 @@ function runPreTransforms(
  *
  * 模板串候选由 P3-F 在 `es6SyntaxPass` 的 Program.enter 内保护，不再需要
  * 这里的预变换；本函数只处理 `{ x: x }`。
- *
- * @param {import("@babel/types").File} ast
- * @returns {boolean}
  */
 function needsShorthandEarlyPass(ast: File) {
   let found = false;
@@ -940,9 +840,6 @@ function needsShorthandEarlyPass(ast: File) {
 /**
  * 输入是否是 bundler wrapper。webpack 用稳定 marker 识别；browserify 用
  * 「顶层 IIFE + 两个参数 + 对象字面量模块表 + 字面量 entry」形态识别。
- *
- * @param {import("@babel/types").File} ast
- * @returns {boolean}
  */
 function hasBundlerEnvelope(ast: File) {
   let found = false;
