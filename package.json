@@ -58,7 +58,7 @@
     "@cj/engine": "workspace:*",
     "@cj/restore": "workspace:*",
     "@cj/verification": "workspace:*",
-    "@fast-check/vitest": "^0.6.1",
+    "@fast-check/vitest": "^0.6.2",
     "@interfere/landmines": "^0.4.0",
     "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
