@@ -2,6 +2,7 @@ import { cleanBundle } from "@cj/restore";
 import type { CleanOptions } from "@cj/restore/clean.js";
 
 import { truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
 
@@ -129,18 +130,6 @@ function lintOf(audit: CleanAudit) {
     status: typeof status === "string" ? status : undefined,
     introduced: Reflect.get(lint, "introduced"),
   };
-}
-
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
 }
 
 /** clean lane 的逐检查结果。 */

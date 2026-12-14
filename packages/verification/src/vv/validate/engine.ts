@@ -1,6 +1,7 @@
 import { createSandbox, hashJson, runProbes } from "@cj/engine";
 
 import { truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
 
@@ -34,17 +35,6 @@ function sharedCategory(probe: ProbeResult) {
  * - 跨运行时在「与隔离能力无关」的类别上必须完全一致；
  * - 两个运行时必须使用同一份环境源码。
  */
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
-}
 
 export const engineLane = {
   id: "validate/engine",

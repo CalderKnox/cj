@@ -1,4 +1,5 @@
 import { hashJson, truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { VvContext } from "../run.js";
 import type { StageContext } from "../stages/helpers.js";
@@ -107,18 +108,6 @@ function snapshotBuiltins() {
     name,
     hash: hashJson(describeObject(object)),
   }));
-}
-
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
 }
 
 function describeObject<T extends object>(object: T) {

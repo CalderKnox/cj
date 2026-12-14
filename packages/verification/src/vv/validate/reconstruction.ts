@@ -1,6 +1,7 @@
 import { runBenchmark } from "../../reconstruction/benchmark.js";
 import { createProofContext } from "../../reconstruction/certificate.js";
 import { truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
 
@@ -17,17 +18,6 @@ import type { StageContext } from "../stages/helpers.js";
  * evidence 绑定 generated corpusHash 与 configHash；改变 seed / 阈值会改变
  * configHash，不能复用旧证据。
  */
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
-}
 
 /** reconstruction lane 的逐检查结果。 */
 export interface ReconstructionCheck {
