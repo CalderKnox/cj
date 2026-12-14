@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { runBenchmarkCli, writeReport } from "./cli-output.js";
 import { runRealBenchmark } from "./real-corpus.js";
 import type { RealBenchmarkReport } from "./real-corpus.js";
 
@@ -24,45 +24,25 @@ Options:
   -h, --help           Show this help
 `;
 
-interface CliOptions {
-  execute: boolean;
-  limit: number | null;
-  root: string | null;
-  replays: number;
-  maxTimerHorizonMs: number;
-  timeoutMs: number;
-  json: boolean;
-  progress: boolean;
-  out: string | null;
-  help: boolean;
-}
-
-function optionValue(argv: readonly string[], name: string, fallback: string) {
-  const index = argv.indexOf(name);
-
-  return index === -1 ? fallback : (argv[index + 1] ?? fallback);
-}
-
 function parseArgs(argv: readonly string[]) {
-  const limit = optionValue(argv, "--limit", "");
-  const replays = Number(optionValue(argv, "--replays", "2"));
-  const maxTimerHorizonMs = Number(
-    optionValue(argv, "--timer-horizon", "600000")
-  );
-  const timeoutMs = Number(optionValue(argv, "--timeout-ms", "5000"));
+  const value = (flag: string, fallback = "") => {
+    const index = argv.indexOf(flag);
+    return index === -1 ? fallback : (argv[index + 1] ?? fallback);
+  };
+  const limit = value("--limit");
 
   return {
     execute: argv.includes("--execute"),
     limit: limit === "" ? null : Number(limit),
-    root: optionValue(argv, "--root", "") || null,
-    replays,
-    maxTimerHorizonMs,
-    timeoutMs,
+    root: value("--root") || null,
+    replays: Number(value("--replays", "2")),
+    maxTimerHorizonMs: Number(value("--timer-horizon", "600000")),
+    timeoutMs: Number(value("--timeout-ms", "5000")),
     json: argv.includes("--json"),
     progress: argv.includes("--progress"),
-    out: optionValue(argv, "--out", "") || null,
+    out: value("--out") || null,
     help: argv.includes("--help") || argv.includes("-h"),
-  } satisfies CliOptions;
+  };
 }
 
 function percent(value: number) {
@@ -157,36 +137,9 @@ async function main() {
         }
       : undefined,
   });
-  const serialized = JSON.stringify(report, null, 2);
-
-  if (options.out) {
-    fs.writeFileSync(path.resolve(options.out), `${serialized}\n`);
-  }
-
-  process.stdout.write(
-    options.json ? `${serialized}\n` : `${renderReport(report)}\n`
-  );
+  writeReport(report, options, renderReport, "\n");
 
   return 0;
 }
 
-main()
-  .then((code) => {
-    process.exitCode = code;
-  })
-  .catch((error) => {
-    process.stderr.write(`${thrownText(error)}\n`);
-    process.exitCode = 1;
-  });
-
-function thrownText<T>(error: T) {
-  if (typeof error === "object" && error !== null && "stack" in error) {
-    const stack = error.stack;
-
-    if (stack !== undefined && stack !== null) {
-      return String(stack);
-    }
-  }
-
-  return String(error);
-}
+runBenchmarkCli(main(), 1);

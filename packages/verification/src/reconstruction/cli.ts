@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -8,6 +7,8 @@ import { pathToFileURL } from "node:url";
 import { runBenchmark } from "./benchmark.js";
 import type { BenchmarkReport } from "./benchmark.js";
 import { createProofContext } from "./certificate.js";
+import { runBenchmarkCli, writeReport } from "./cli-output.js";
+import { RESTORE_FAMILIES } from "./restore-families.js";
 
 const HELP = `Usage: node packages/verification/dist/reconstruction/cli.js [options]
 
@@ -45,32 +46,35 @@ Options:
   -h, --help      Show this help
 `;
 
+const FAMILY_FLAGS = {
+  "--cff": "includeCff",
+  "--native-source": "includeNativeSource",
+  "--indirect-call": "includeIndirectCall",
+  "--indirect-jump": "includeIndirectJump",
+  "--webpack": "includeWebpack",
+  "--browserify": "includeBrowserify",
+  "--es6-syntax": "includeEs6Syntax",
+  "--async-await": "includeAsyncAwait",
+  "--class": "includeClass",
+  "--typescript-helpers": "includeTypeScriptHelpers",
+} as const;
+
+type FamilyOption =
+  | (typeof FAMILY_FLAGS)[keyof typeof FAMILY_FLAGS]
+  | (typeof RESTORE_FAMILIES)[keyof typeof RESTORE_FAMILIES]["enabled"];
+
+const familyOptions = new Map<string, FamilyOption>(
+  Object.entries(FAMILY_FLAGS)
+);
+for (const family of Object.values(RESTORE_FAMILIES)) {
+  familyOptions.set(`--${family.kind}`, family.enabled);
+}
+
 /** CLI 解析后的选项。 */
-interface CliOptions {
+interface CliOptions extends Partial<Record<FamilyOption, boolean>> {
   count: number;
   seed: number;
   tier: "proven" | "tested";
-  includeCff: boolean;
-  includeNativeSource: boolean;
-  includeAliasTable: boolean;
-  includeFactoryTable: boolean;
-  includeNestedTable: boolean;
-  includeSliceTable: boolean;
-  includeArrayMethodTable: boolean;
-  includeJsonLiteral: boolean;
-  includeNumericBuiltin: boolean;
-  includeObjectGlobal: boolean;
-  includeSplitString: boolean;
-  includeArrayProjection: boolean;
-  includeSequenceSplit: boolean;
-  includeIndirectCall: boolean;
-  includeIndirectJump: boolean;
-  includeWebpack: boolean;
-  includeBrowserify: boolean;
-  includeEs6Syntax: boolean;
-  includeAsyncAwait: boolean;
-  includeClass: boolean;
-  includeTypeScriptHelpers: boolean;
   bound: number;
   json: boolean;
   out: string | null;
@@ -94,17 +98,7 @@ export async function main(argv: readonly string[]) {
       ...options,
       context: proof.context,
     });
-    const serialized = JSON.stringify(report, null, 2);
-
-    if (options.out) {
-      fs.writeFileSync(path.resolve(options.out), serialized);
-    }
-
-    if (options.json) {
-      process.stdout.write(`${serialized}\n`);
-    } else {
-      process.stdout.write(`${renderTable(report)}\n`);
-    }
+    writeReport(report, options, renderTable);
 
     return report.summary.status === "pass" ? 0 : 1;
   } finally {
@@ -118,35 +112,24 @@ function parseArgs(argv: readonly string[]) {
     count: 10,
     seed: 1,
     tier: "proven",
-    includeCff: false,
-    includeNativeSource: false,
-    includeAliasTable: false,
-    includeFactoryTable: false,
-    includeNestedTable: false,
-    includeSliceTable: false,
-    includeArrayMethodTable: false,
-    includeJsonLiteral: false,
-    includeNumericBuiltin: false,
-    includeObjectGlobal: false,
-    includeSplitString: false,
-    includeArrayProjection: false,
-    includeSequenceSplit: false,
-    includeIndirectCall: false,
-    includeIndirectJump: false,
-    includeWebpack: false,
-    includeBrowserify: false,
-    includeEs6Syntax: false,
-    includeAsyncAwait: false,
-    includeClass: false,
-    includeTypeScriptHelpers: false,
     bound: 1_048_576,
     json: false,
     out: null,
     help: false,
   };
 
+  for (const option of familyOptions.values()) {
+    options[option] = false;
+  }
+
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index];
+
+    const option = argument && familyOptions.get(argument);
+    if (option) {
+      options[option] = true;
+      continue;
+    }
 
     switch (argument) {
       case "--count": {
@@ -162,111 +145,6 @@ function parseArgs(argv: readonly string[]) {
       case "--tier": {
         // SAFETY: validated to be "proven" | "tested" after the argument loop.
         options.tier = argv[++index] as "proven" | "tested";
-        break;
-      }
-
-      case "--cff": {
-        options.includeCff = true;
-        break;
-      }
-
-      case "--native-source": {
-        options.includeNativeSource = true;
-        break;
-      }
-
-      case "--alias-table": {
-        options.includeAliasTable = true;
-        break;
-      }
-
-      case "--factory-table": {
-        options.includeFactoryTable = true;
-        break;
-      }
-
-      case "--nested-table": {
-        options.includeNestedTable = true;
-        break;
-      }
-
-      case "--slice-table": {
-        options.includeSliceTable = true;
-        break;
-      }
-
-      case "--array-method-table": {
-        options.includeArrayMethodTable = true;
-        break;
-      }
-
-      case "--json-literal": {
-        options.includeJsonLiteral = true;
-        break;
-      }
-
-      case "--numeric-builtin": {
-        options.includeNumericBuiltin = true;
-        break;
-      }
-
-      case "--object-global": {
-        options.includeObjectGlobal = true;
-        break;
-      }
-
-      case "--split-string": {
-        options.includeSplitString = true;
-        break;
-      }
-
-      case "--array-projection": {
-        options.includeArrayProjection = true;
-        break;
-      }
-
-      case "--sequence-split": {
-        options.includeSequenceSplit = true;
-        break;
-      }
-
-      case "--indirect-call": {
-        options.includeIndirectCall = true;
-        break;
-      }
-
-      case "--indirect-jump": {
-        options.includeIndirectJump = true;
-        break;
-      }
-
-      case "--webpack": {
-        options.includeWebpack = true;
-        break;
-      }
-
-      case "--browserify": {
-        options.includeBrowserify = true;
-        break;
-      }
-
-      case "--es6-syntax": {
-        options.includeEs6Syntax = true;
-        break;
-      }
-
-      case "--async-await": {
-        options.includeAsyncAwait = true;
-        break;
-      }
-
-      case "--class": {
-        options.includeClass = true;
-        break;
-      }
-
-      case "--typescript-helpers": {
-        options.includeTypeScriptHelpers = true;
         break;
       }
 
@@ -357,22 +235,24 @@ function renderTable(report: BenchmarkReport) {
   });
 
   const { summary } = report;
+  // SAFETY: keys come directly from the static restore family registry.
+  const families = (
+    Object.keys(RESTORE_FAMILIES) as (keyof typeof RESTORE_FAMILIES)[]
+  ).map((key) => ({
+    name: RESTORE_FAMILIES[key].kind,
+    cases: summary[`${key}Cases`],
+    exact: summary[`${key}CanonicalExact`],
+    rate: summary[`${key}CanonicalExactRate`],
+  }));
   const footer = [
-    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, alias-table ${summary.aliasTableCases}, factory-table ${summary.factoryTableCases}, nested-table ${summary.nestedTableCases}, slice-table ${summary.sliceTableCases}, array-method-table ${summary.arrayMethodTableCases}, json-literal ${summary.jsonLiteralCases}, numeric-builtin ${summary.numericBuiltinCases}, object-global ${summary.objectGlobalCases}, split-string ${summary.splitStringCases}, array-projection ${summary.arrayProjectionCases}, sequence-split ${summary.sequenceSplitCases}, indirect-call ${summary.indirectCallCases}, indirect-jump ${summary.indirectJumpCases})`,
+    `cases ${summary.cases} (expressions ${summary.expressionCases}, cff ${summary.cffCases}, native-source ${summary.nativeSourceCases}, ${families.map((family) => `${family.name} ${family.cases}`).join(", ")}, indirect-call ${summary.indirectCallCases}, indirect-jump ${summary.indirectJumpCases})`,
     `canonical exact ${(summary.canonicalExactRate * 100).toFixed(1)}% (${summary.canonicalExact}/${summary.expressionCases})`,
     `program canonical ${(summary.programCanonicalExactRate * 100).toFixed(1)}% (${summary.programCanonicalExact}/${summary.cffCases})`,
     `native-source canonical ${(summary.nativeSourceCanonicalExactRate * 100).toFixed(1)}% (${summary.nativeSourceCanonicalExact}/${summary.nativeSourceCases})`,
-    `alias-table canonical ${(summary.aliasTableCanonicalExactRate * 100).toFixed(1)}% (${summary.aliasTableCanonicalExact}/${summary.aliasTableCases})`,
-    `factory-table canonical ${(summary.factoryTableCanonicalExactRate * 100).toFixed(1)}% (${summary.factoryTableCanonicalExact}/${summary.factoryTableCases})`,
-    `nested-table canonical ${(summary.nestedTableCanonicalExactRate * 100).toFixed(1)}% (${summary.nestedTableCanonicalExact}/${summary.nestedTableCases})`,
-    `slice-table canonical ${(summary.sliceTableCanonicalExactRate * 100).toFixed(1)}% (${summary.sliceTableCanonicalExact}/${summary.sliceTableCases})`,
-    `array-method-table canonical ${(summary.arrayMethodTableCanonicalExactRate * 100).toFixed(1)}% (${summary.arrayMethodTableCanonicalExact}/${summary.arrayMethodTableCases})`,
-    `json-literal canonical ${(summary.jsonLiteralCanonicalExactRate * 100).toFixed(1)}% (${summary.jsonLiteralCanonicalExact}/${summary.jsonLiteralCases})`,
-    `numeric-builtin canonical ${(summary.numericBuiltinCanonicalExactRate * 100).toFixed(1)}% (${summary.numericBuiltinCanonicalExact}/${summary.numericBuiltinCases})`,
-    `object-global canonical ${(summary.objectGlobalCanonicalExactRate * 100).toFixed(1)}% (${summary.objectGlobalCanonicalExact}/${summary.objectGlobalCases})`,
-    `split-string canonical ${(summary.splitStringCanonicalExactRate * 100).toFixed(1)}% (${summary.splitStringCanonicalExact}/${summary.splitStringCases})`,
-    `array-projection canonical ${(summary.arrayProjectionCanonicalExactRate * 100).toFixed(1)}% (${summary.arrayProjectionCanonicalExact}/${summary.arrayProjectionCases})`,
-    `sequence-split canonical ${(summary.sequenceSplitCanonicalExactRate * 100).toFixed(1)}% (${summary.sequenceSplitCanonicalExact}/${summary.sequenceSplitCases})`,
+    ...families.map(
+      (family) =>
+        `${family.name} canonical ${(family.rate * 100).toFixed(1)}% (${family.exact}/${family.cases})`
+    ),
     `indirect-call canonical ${(summary.indirectCallCanonicalExactRate * 100).toFixed(1)}% (${summary.indirectCallCanonicalExact}/${summary.indirectCallAcceptCases})`,
     `indirect-call refuse decisions ${(summary.indirectCallRefuseDecisionRate * 100).toFixed(1)}% (${summary.indirectCallRefuseDecision}/${summary.indirectCallRefuseCases})`,
     `indirect-jump canonical ${(summary.indirectJumpCanonicalExactRate * 100).toFixed(1)}% (${summary.indirectJumpCanonicalExact}/${summary.indirectJumpAcceptCases})`,
@@ -389,28 +269,8 @@ function renderTable(report: BenchmarkReport) {
   return [header, ...rows, "", footer].join("\n");
 }
 
-/** 取错误的 stack（若存在），否则退回字符串形式。 */
-function thrownText<T>(error: T) {
-  if (typeof error === "object" && error !== null && "stack" in error) {
-    const stack = error.stack;
-
-    if (stack !== undefined && stack !== null) {
-      return String(stack);
-    }
-  }
-
-  return String(error);
-}
-
 const entry = process.argv[1];
 
 if (entry && import.meta.url === pathToFileURL(path.resolve(entry)).href) {
-  main(process.argv.slice(2))
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((error) => {
-      process.stderr.write(`${thrownText(error)}\n`);
-      process.exitCode = 2;
-    });
+  runBenchmarkCli(main(process.argv.slice(2)), 2);
 }

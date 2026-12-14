@@ -123,24 +123,23 @@ export interface RealBundleResult {
   error: string | null;
 }
 
-/** Per-family aggregate. */
-export interface FamilyMetrics {
-  family: BundleFamily;
+interface BundleCounts {
   bundles: number;
   eligible: number;
   verified: number;
   recovered: number;
+}
+
+/** Per-family aggregate. */
+export interface FamilyMetrics extends BundleCounts {
+  family: BundleFamily;
   verifiedRate: number;
   reconstructionRate: number;
 }
 
 /** Per-packaging aggregate. */
-export interface PackagingMetrics {
+export interface PackagingMetrics extends BundleCounts {
   packaging: BundlePackaging;
-  bundles: number;
-  eligible: number;
-  verified: number;
-  recovered: number;
 }
 
 /** Three owner-facing metrics plus the prioritization histogram. */
@@ -640,80 +639,28 @@ function rate(numerator: number, denominator: number) {
   return denominator === 0 ? 0 : numerator / denominator;
 }
 
-function aggregateFamilies(results: readonly RealBundleResult[]) {
-  const byFamily = new Map<BundleFamily, FamilyMetrics>();
-
+function groupedCounts<Key extends BundleFamily | BundlePackaging>(
+  results: readonly RealBundleResult[],
+  keyOf: (result: RealBundleResult) => Key
+) {
+  const groups = new Map<Key, BundleCounts>();
   for (const result of results) {
-    const family = result.classification.family;
-    const bucket = byFamily.get(family) ?? {
-      family,
-      bundles: 0,
-      eligible: 0,
-      verified: 0,
-      recovered: 0,
-      verifiedRate: 0,
-      reconstructionRate: 0,
-    };
-
-    bucket.bundles += 1;
-
-    if (result.classification.scriptEligible) {
-      bucket.eligible += 1;
-    }
-
-    if (result.runtime?.status === "verified") {
-      bucket.verified += 1;
-
-      if (result.runtime.changed) {
-        bucket.recovered += 1;
-      }
-    }
-
-    byFamily.set(family, bucket);
-  }
-
-  return [...byFamily.values()]
-    .map((bucket) => ({
-      ...bucket,
-      verifiedRate: rate(bucket.verified, bucket.eligible),
-      reconstructionRate: rate(bucket.recovered, bucket.eligible),
-    }))
-    .sort((left, right) => left.family.localeCompare(right.family));
-}
-
-function aggregatePackaging(results: readonly RealBundleResult[]) {
-  const byFormat = new Map<BundlePackaging, PackagingMetrics>();
-
-  for (const result of results) {
-    const format = result.classification.packaging;
-    const bucket = byFormat.get(format) ?? {
-      packaging: format,
+    const key = keyOf(result);
+    const counts = groups.get(key) ?? {
       bundles: 0,
       eligible: 0,
       verified: 0,
       recovered: 0,
     };
-
-    bucket.bundles += 1;
-
-    if (result.classification.scriptEligible) {
-      bucket.eligible += 1;
-    }
-
+    counts.bundles++;
+    if (result.classification.scriptEligible) counts.eligible++;
     if (result.runtime?.status === "verified") {
-      bucket.verified += 1;
-
-      if (result.runtime.changed) {
-        bucket.recovered += 1;
-      }
+      counts.verified++;
+      if (result.runtime.changed) counts.recovered++;
     }
-
-    byFormat.set(format, bucket);
+    groups.set(key, counts);
   }
-
-  return [...byFormat.values()].sort((left, right) =>
-    left.packaging.localeCompare(right.packaging)
-  );
+  return [...groups].sort(([left], [right]) => left.localeCompare(right));
 }
 
 /** Aggregate per-bundle results into the three owner-facing metrics. */
@@ -732,8 +679,19 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
     (result) => result.runtime?.status === "verified"
   );
   const recovered = verified.filter((result) => result.runtime?.changed);
-  const families = aggregateFamilies(results);
-  const packaging = aggregatePackaging(results);
+  const families = groupedCounts(
+    results,
+    (entry) => entry.classification.family
+  ).map(([family, counts]) => ({
+    family,
+    ...counts,
+    verifiedRate: rate(counts.verified, counts.eligible),
+    reconstructionRate: rate(counts.recovered, counts.eligible),
+  }));
+  const packaging = groupedCounts(
+    results,
+    (entry) => entry.classification.packaging
+  ).map(([format, counts]) => ({ packaging: format, ...counts }));
   const supportedFamilyCount = families.filter(
     (family) => family.family !== "unknown" && family.recovered > 0
   ).length;
