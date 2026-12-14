@@ -77,7 +77,7 @@ cj:verificationLayer a cj:Layer ;
 
 cj:cliModule a cj:CliModule ;
     rdfs:label "packages/cj/src/cli.ts"@en ;
-    rdfs:comment "cj 包 CLI 编排：读文件、按 mode 分派、写文件 / stdout；选项表、模式判定与帮助由 cj:cliOptionsModule 派生，库选项投影由 cj:cliAdaptersModule 负责。"@zh ;
+    rdfs:comment "cj 包 CLI 编排：读文件、按 mode 分派、写文件 / stdout；rebuild、restore 和 clean 共用审计与输出处理路径；选项表、模式判定与帮助由 cj:cliOptionsModule 派生，库选项投影由 cj:cliAdaptersModule 负责。"@zh ;
     cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:modulePath "packages/cj/src/cli.ts" ;
     cj:dependsOn cj:coreModule , cj:restoreModule , cj:analysisModule ,
@@ -94,7 +94,7 @@ cj:cliOptionsModule a cj:CliModule ;
 
 cj:cliAdaptersModule a cj:CliModule ;
     rdfs:label "packages/cj/src/cli/adapters.ts"@en ;
-    rdfs:comment "把归一化 CLI 模型投影为各库入口的扁平选项；库入口选项契约保持不变。"@zh ;
+    rdfs:comment "把归一化 CLI 模型投影为各库入口的扁平选项；clean 与 restore 共享重放、虚拟定时器、缩减预算和运行时证据选项的映射。"@zh ;
     cj:sourceFile "packages/cj/src/cli/adapters.ts" ;
     cj:modulePath "packages/cj/src/cli/adapters.ts" ;
     cj:dependsOn cj:cliModelComponent .
@@ -124,7 +124,9 @@ cj:coreModule a cj:UtilsModule ;
     cj:modulePath "packages/core" ;
     cj:hasComponent cj:globalsComponent , cj:globalsPrototypesComponent ,
         cj:globalsDynamicCodeComponent , cj:constantEvalComponent ,
-        cj:fixpointComponent , cj:budgetsComponent ;
+        cj:fixpointComponent , cj:budgetsComponent ,
+        cj:graphTraversalComponent , cj:dominatorsComponent ,
+        cj:bindingPathsComponent ;
     cj:documentedIn cj:readmeDoc .
 
 cj:engineModule a cj:EngineModule ;
@@ -167,7 +169,7 @@ cj:fixpointComponent a cj:Component ;
 
 cj:budgetsComponent a cj:Component ;
     rdfs:label "core/shared/budgets.ts"@en ;
-    rdfs:comment "固定点轮次预算的单一策略：同步去混淆 4 轮；沙箱去混淆、重建 / 还原 / clean、验证驱动 reduction 各 8 轮；显式 maxRounds 优先。stopReason 统一为 converged / cycle / max-rounds。"@zh ;
+    rdfs:comment "固定点轮次预算的单一策略：同步去混淆 4 轮；沙箱去混淆、重建 / 还原 / clean、验证驱动 reduction 各 8 轮；显式 maxRounds 优先。stopReason 统一为 converged / cycle / max-rounds。positiveInteger 为分析、插桩和模糊测试共用的正整数预算检查，非法值回退到调用方指定的默认值。"@zh ;
     cj:sourceFile "packages/core/src/shared/budgets.ts" .
 
 cj:analysisModule a cj:AnalysisModule ;
@@ -190,7 +192,8 @@ cj:analysisModule a cj:AnalysisModule ;
         cj:analysisCpgComponent , cj:analysisCpgGraphComponent ,
         cj:analysisCpgDugComponent , cj:analysisCpgCdgComponent ,
         cj:analysisCpgQueryComponent , cj:analysisCpgVerifyComponent ,
-        cj:insightCfaComponent , cj:insightConstraintsComponent ,
+        cj:analysisTaxonomyComponent , cj:insightCfaComponent ,
+        cj:insightConstraintsComponent ,
         cj:insightTypesComponent , cj:insightProbePlanComponent ,
         cj:insightTaxonomyComponent , cj:insightEngineComponent ,
         cj:insightCpgMlirComponent , cj:restoreEvidenceComponent ,
@@ -338,10 +341,27 @@ cj:analysisCpgDugComponent a cj:AnalysisInfrastructure ;
     cj:sourceFile "packages/analysis/src/dug.ts" ;
     cj:isInfrastructure true .
 
+cj:graphTraversalComponent a cj:Component ;
+    rdfs:label "core/shared/graph-traversal.ts"@en ;
+    rdfs:comment "按调用方给定的邻接顺序提供显式栈逆后序 / 后序和广度优先可达集合；dependencyCycles 用迭代 DFS 枚举回边及从根出发的诊断路径。CFA、CDG、两个 taxonomy 校验、cpg-verify 与还原支配树直接复用这份遍历逻辑，算法只读取传入邻接。"@zh ;
+    cj:sourceFile "packages/core/src/shared/graph-traversal.ts" ;
+    cj:evidence "reversePostorderOf / postorderFrom / reachableFrom / dependencyCycles are exported from packages/core/src/shared/graph-traversal.ts; callers control adjacency order and traversal budgets" ;
+    cj:documentedIn cj:insightDoc , cj:cpgDoc .
+
+cj:dominatorsComponent a cj:Component ;
+    rdfs:label "core/shared/dominators.ts"@en ;
+    rdfs:comment "对调用方给定的根、逆后序与前驱函数迭代求立即支配者；返回 idom / rpoIndex / iterations / converged / workExceeded，工作预算超限时失败关闭。CFA、CDG 与还原支配树共用该求解器，不再各自复制 CHK 固定点。"@zh ;
+    cj:sourceFile "packages/core/src/shared/dominators.ts" ;
+    cj:evidence "solveImmediateDominators accepts a root, caller-ordered domain, predecessor lookup, maxIterations and maxWork, and returns idom / rpoIndex / iterations / converged / workExceeded" ;
+    cj:documentedIn cj:insightDoc , cj:bundleRebuildDoc .
+
 cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cdg.ts"@en ;
-    rdfs:comment "CHK 直接后支配者与 FOW 控制依赖边；结构层投影，不是路径可行性证明。"@zh ;
+    rdfs:comment "反向 CFG 复用 packages/core/src/shared/dominators.ts 的立即支配者固定点与 graph-traversal.ts 的可达 / 逆后序遍历；构造直接后支配者和 FOW 控制依赖边，属于结构层投影，不是路径可行性证明。"@zh ;
     cj:sourceFile "packages/analysis/src/cdg.ts" ;
+    cj:dependsOn cj:graphTraversalComponent , cj:dominatorsComponent ;
+    cj:evidence "analysis/cdg.ts imports solveImmediateDominators plus reachableFrom / reversePostorderOf; failed domination returns no partial CDG" ;
+    cj:documentedIn cj:cpgDoc ;
     cj:isInfrastructure true .
 
 cj:analysisCpgQueryComponent a cj:AnalysisInfrastructure ;
@@ -352,14 +372,20 @@ cj:analysisCpgQueryComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cpg-verify.ts"@en ;
-    rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性与 JSON 安全；只报告，不修复。"@zh ;
+    rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性、CONTAINS 环与 JSON 安全；环检测复用 dependencyCycles，只报告，不修复。"@zh ;
     cj:sourceFile "packages/analysis/src/cpg-verify.ts" ;
+    cj:dependsOn cj:graphTraversalComponent ;
+    cj:evidence "analysis/cpg-verify.ts implements hasContainsCycle as !dependencyCycles(adjacency).next().done" ;
+    cj:documentedIn cj:cpgDoc ;
     cj:isInfrastructure true .
 
 cj:insightCfaComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cfa.ts"@en ;
-    rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。支配关系保存 O(V) idom 并用支配树区间做 O(1) 查询，默认 maxNodes=100000 不再平方级。"@zh ;
+    rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。CFG 与调用图 SCC 通过两次迭代 DFS（Kosaraju）求出并稳定排序。正向 CFG 用 packages/core/src/shared/dominators.ts 迭代求解。支配关系保存 O(V) idom 并用支配树区间做 O(1) 查询，默认 maxNodes=100000 不再平方级。"@zh ;
     cj:sourceFile "packages/analysis/src/cfa.ts" ;
+    cj:dependsOn cj:graphTraversalComponent , cj:dominatorsComponent ;
+    cj:evidence "analysis/cfa.ts uses postorderFrom for Kosaraju SCC traversal, reversePostorderOf / reachableFrom for CFG domains and solveImmediateDominators for reverse-postorder dominance" ;
+    cj:documentedIn cj:insightDoc ;
     cj:isInfrastructure true .
 
 cj:insightConstraintsComponent a cj:AnalysisInfrastructure ;
@@ -382,9 +408,20 @@ cj:insightProbePlanComponent a cj:AnalysisInfrastructure ;
 
 cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/insight-taxonomy.ts"@en ;
-    rdfs:comment "洞察能力分类：八个动词与 MECE 能力条目，不是新的程序分析层。"@zh ;
+    rdfs:comment "洞察能力分类：八个动词与 MECE 能力条目，不是新的程序分析层；结构校验复用 dependencyCycles 报出能力依赖环。"@zh ;
     cj:sourceFile "packages/analysis/src/insight-taxonomy.ts" ;
+    cj:dependsOn cj:graphTraversalComponent ;
+    cj:evidence "validateInsightTaxonomy builds a dependency map and emits dependency-cycle issues from dependencyCycles targets" ;
+    cj:documentedIn cj:insightDoc ;
     cj:isInfrastructure true .
+
+cj:analysisTaxonomyComponent a cj:Component ;
+    rdfs:label "analysis/taxonomy.ts"@en ;
+    rdfs:comment "分析层的 MECE 十层注册表与结构校验：id / module 唯一、依赖存在、依赖无环；后两项共享 graph-traversal.ts 的邻接检查。"@zh ;
+    cj:sourceFile "packages/analysis/src/taxonomy.ts" ;
+    cj:dependsOn cj:graphTraversalComponent ;
+    cj:evidence "validateAnalysisLayers builds the layer dependency map and reports dependencyCycles paths" ;
+    cj:documentedIn cj:programAnalysisDoc .
 
 cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/insight.ts"@en ;
@@ -586,10 +623,11 @@ cj:transformerModule a cj:TransformerModule ;
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
     rdfs:label "packages/verification/src/vv"@en ;
-    rdfs:comment "仓库级 V&V 框架；不是发布库 API。"@zh ;
+    rdfs:comment "仓库级 V&V 框架；不是发布库 API。packages/verification/src/vv/config.ts 的 CONFIG_RULES 同时声明允许的配置键与校验顺序；validateSection 先拒绝未知键，再逐项校验。vv/cli.ts 用 STAGE_ORDER 校验阶段命令；vv/report.ts 按同一顺序呈现已有阶段并标注缺失的验收结果。"@zh ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:modulePath "packages/verification/src/vv" ;
     cj:dependsOn cj:libraryModule , cj:cliModule ;
+    cj:evidence "packages/verification/src/vv/config.ts validates the declared config keys; vv/cli.ts selects stages through STAGE_ORDER; vv/report.ts renders the same six-stage contract and marks missing artifacts" ;
     cj:documentedIn cj:verificationValidationDoc .
 
 # ---------------------------------------------------------------------------
@@ -602,11 +640,23 @@ cj:typescriptBuildComponent a cj:Component ;
     cj:sourceFile "scripts/bundle-cj.mjs" ;
     cj:dependsOn cj:libraryModule .
 
+cj:browserifyFactoryGuards a cj:Component ;
+    rdfs:label "browserify/guards.ts"@en ;
+    rdfs:comment "一次遍历收集模块作用域、动态成员、函数内省、require 重声明的事实；按固定顺序报告拒绝，再从绑定引用收集静态边。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/bundler/browserify/guards.ts" .
+
 cj:deobfuscateComponent a cj:Component ;
     rdfs:label "restore/deobfuscate.ts"@en ;
     rdfs:comment "buildPlugins() 固定 pass 顺序；runPipeline() / runSandboxPipeline() 通过共享固定点驱动迭代到上一轮输出 === 本轮输出或 maxRounds；沙箱路径记录封闭表达式候选证据与 dynamicConstants 常量环境子桶；dynamicEval / dynamicConstants 分别控制表达式类求值与常量环境求值。"@zh ;
     cj:sourceFile "packages/restore/src/deobfuscate.ts" ;
     cj:dependsOn cj:fixpointComponent .
+
+cj:bindingPathsComponent a cj:Component ;
+    rdfs:label "core/utils/scope.ts"@en ;
+    rdfs:comment "绑定路径共享原语：functionPathOfBinding 解析函数声明、函数表达式或箭头函数初始化器；findDeclarator 按绑定定位 VariableDeclarator。两者只读 scope / AST，供 decoder-anchor、constant-array、array-dispatcher 等调用方复用。"@zh ;
+    cj:sourceFile "packages/core/src/utils/scope.ts" ;
+    cj:evidence "functionPathOfBinding and findDeclarator are exported from packages/core/src/utils/scope.ts and return null when the binding has no matching declarator shape" ;
+    cj:documentedIn cj:readmeDoc .
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "core/utils/globals.ts"@en ;
@@ -647,6 +697,7 @@ cj:engineHashComponent a cj:EngineHashComponent ;
 cj:rebuildComponent a cj:RebuildComponent ;
     rdfs:label "restore/rebuild.ts"@en ;
     rdfs:comment "固定点重建 + 结构删除 + 契约 / 收敛复核；三类结构删除在 rebuild 中合并为一个 Program.exit（动态作用域只扫描一次）；从不执行输入。"@zh ;
+    cj:evidence "packages/restore/src/rebuild.ts derives transform IDs from DEFAULT_TRANSFORMS, orders optional factories in REBUILD_PASSES, and uses babelOptions for both the shorthand prepass and the fixpoint pipeline" ;
     cj:sourceFile "packages/restore/src/rebuild.ts" ;
     cj:dependsOn cj:analysisModule , cj:modelModule , cj:transformerModule ,
         cj:engineHashComponent , cj:coreModule , cj:fixpointComponent ,
@@ -713,14 +764,14 @@ cj:adjudicationComponent a cj:Component ;
 
 cj:cleanComponent a cj:CleanComponent ;
     rdfs:label "restore/clean.ts"@en ;
-    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，并追加输出 lint 门禁；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash。"@zh ;
+    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，两条路径共用 checkCleanOutput()，以原始输入为 lint 基线；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash。"@zh ;
     cj:sourceFile "packages/restore/src/clean.ts" ;
     cj:dependsOn cj:restoreComponent , cj:outputLintComponent ;
     cj:documentedIn cj:cleanSpecDoc .
 
 cj:contractComponent a cj:Component ;
     rdfs:label "model/contract.ts"@en ;
-    rdfs:comment "directives / moduleLinkage / programBindings 的哈希契约。"@zh ;
+    rdfs:comment "directives / moduleLinkage / programBindings 的哈希契约。collectProgramBindings 同次扫描顶层名字与可选声明种类；buildContractCore 通过 Object.fromEntries 保留与原型属性同名的绑定和权限。evaluateOneInternalBinding 在删除时校验输入事实，新增时校验输出事实。"@zh ;
     cj:sourceFile "packages/restore/src/model/contract.ts" ;
     cj:dependsOn cj:engineHashComponent .
 
@@ -750,14 +801,18 @@ cj:vmRuntimeComponent a cj:RuntimeComponent ;
 
 cj:runtimeNormalizeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/normalize.ts"@en ;
-    rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空结果规范化；同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
-    cj:sourceFile "packages/engine/src/runtime/normalize.ts" .
+    rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空 / 序列化结果规范化（normalizeResultPayload 解码 node 与 truncated）；同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/normalize.ts" ;
+    cj:evidence "packages/engine/src/runtime/quickjs.ts and packages/engine/src/runtime/vm.ts both call normalizeResultPayload before returning decoded value / truncated" ;
+    cj:documentedIn cj:engineVerificationDoc .
 
 cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
-    rdfs:comment "以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
+    rdfs:comment "CLEANUP_SOURCE 与 browserScriptUrl 由两个运行时共用。以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
     cj:sourceFile "packages/engine/src/shim/environment.ts" ;
-    cj:evidence "engine report digest 908855ff5a4c8e57ce9653a39e6f0c528cd6905f6ce4482f5215536d32e4e788: quickjs 64/64, vm 64/64, determinism/differential/environment pass" .
+    cj:evidence "engine report digest 908855ff5a4c8e57ce9653a39e6f0c528cd6905f6ce4482f5215536d32e4e788: quickjs 64/64, vm 64/64, determinism/differential/environment pass" ;
+    cj:evidence "CLEANUP_SOURCE and browserScriptUrl are defined in packages/engine/src/shim/environment.ts and imported by both runtime/quickjs.ts and runtime/vm.ts" ;
+    cj:documentedIn cj:engineVerificationDoc .
 
 cj:intlShimComponent a cj:RuntimeComponent ;
     rdfs:label "shim/installers/intl.ts"@en ;
@@ -863,7 +918,8 @@ cj:expressionCategory a cj:Component ;
         cj:foldHybridConstantsPass , cj:executeDecoderCallsPass ,
         cj:resolveJsonLiteralsPass , cj:resolveNumericBuiltinsPass ,
         cj:resolveObjectGlobalsPass , cj:resolveSplitProjectionsPass ,
-        cj:resolveArrayProjectionsPass , cj:closedExpressionAllowlistComponent ,
+        cj:resolveArrayProjectionsPass , cj:globalReferencesComponent ,
+        cj:closedExpressionAllowlistComponent ,
         cj:closedExpressionSafetyComponent , cj:closedExpressionComponent ,
         cj:dynamicConstantSourceComponent , cj:argumentsAliasComponent .
 
@@ -915,12 +971,14 @@ cj:decoderPreludeComponent a cj:Component ;
 cj:decoderAnchorComponent a cj:Component ;
     rdfs:label "expression/decoder-anchor.ts"@en ;
     rdfs:comment "重放锚点证明：直接调用链、回调 helper（参数直接调用一次）、IIFE 实参与本地未逃逸对象的静态键函数；每条边至多执行一次。"@zh ;
-    cj:sourceFile "packages/restore/src/transformer/expression/decoder-anchor.ts" .
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-anchor.ts" ;
+    cj:dependsOn cj:bindingPathsComponent .
 
 cj:constantArrayComponent a cj:Component ;
     rdfs:label "expression/constant-array.ts"@en ;
     rdfs:comment "静态解析字面量 / 只读常量表 slice 拼出的常量数组；作为状态机入口向量，无法证明即放弃。"@zh ;
-    cj:sourceFile "packages/restore/src/transformer/expression/constant-array.ts" .
+    cj:sourceFile "packages/restore/src/transformer/expression/constant-array.ts" ;
+    cj:dependsOn cj:bindingPathsComponent .
 
 cj:nativeSourceReadComponent a cj:Component ;
     rdfs:label "expression/native-source-read.ts"@en ;
@@ -943,25 +1001,52 @@ cj:declarationCategory a cj:Component ;
 
 cj:controlFlowCategory a cj:Component ;
     rdfs:label "transformer/control-flow"@en ;
-    rdfs:comment "switch 状态机 dispatcher 与 sum(states) 数组成员状态机还原。"@zh ;
+    rdfs:comment "switch 状态机 dispatcher、sum(states) 数组成员状态机与共享的 case / state-expression / dominator-tree 结构原语。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/index.ts" ;
-    cj:hasComponent cj:restoreSwitchDispatchersPass .
+    cj:hasComponent cj:restoreSwitchDispatchersPass , cj:dominatorTreeComponent ,
+        cj:caseBranchComponent , cj:arrayDispatcherComponent ,
+        cj:stateExpressionComponent , cj:arrayStateValuesComponent .
+
+cj:caseBranchComponent a cj:Component ;
+    rdfs:label "control-flow/case-branch.ts"@en ;
+    rdfs:comment "直接 switch 与间接跳转共用的 case 形状和分支读取守卫：isConditionSafe 拒绝 await / yield / import()，readBranchExpression 只接受赋值表达式或“赋值 + 无标签 continue / break”块。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/case-branch.ts" ;
+    cj:evidence "case-parser.ts and indirect-jump/state-analysis.ts consume isConditionSafe / readBranchExpression from case-branch.ts; labeled jumps and unsupported branch shapes return refusal codes" ;
+    cj:documentedIn cj:bundleRebuildDoc , cj:readmeDoc .
+
+cj:dominatorTreeComponent a cj:Component ;
+    rdfs:label "control-flow/dominator-tree.ts"@en ;
+    rdfs:comment "有界图上的支配 / 后支配树：buildDominatorTree 与 buildPostDominatorTree 复用 graph-traversal.ts 的逆后序和 dominators.ts 的立即支配者求解器，再沿父链展开支配集并识别回边；MAX_NODES=2048。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/dominator-tree.ts" ;
+    cj:dependsOn cj:graphTraversalComponent , cj:dominatorsComponent ;
+    cj:evidence "buildDominatorTree computes reverse postorder and back edges from caller-provided successors; buildPostDominatorTree applies the same bounded analysis to the reversed graph" ;
+    cj:documentedIn cj:bundleRebuildDoc , cj:readmeDoc .
 
 cj:arrayDispatcherComponent a cj:Component ;
     rdfs:label "control-flow/array-dispatcher.ts"@en ;
     rdfs:comment "checksum 数组成员状态机展开：具体向量 + 符号分支，有界、fail-closed。"@zh ;
-    cj:sourceFile "packages/restore/src/transformer/control-flow/array-dispatcher.ts" .
+    cj:sourceFile "packages/restore/src/transformer/control-flow/array-dispatcher.ts" ;
+    cj:dependsOn cj:bindingPathsComponent , cj:arrayStateValuesComponent ;
+    cj:documentedIn cj:readmeDoc .
+
+cj:stateExpressionComponent a cj:Component ;
+    rdfs:label "control-flow/state-expression.ts"@en ;
+    rdfs:comment "状态向量与间接跳转共用的字面量、一元 / 二元、逻辑与条件表达式求值；特殊节点与拒绝原因仍由各 dispatcher 的读取回调决定。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/state-expression.ts" ;
+    cj:evidence "evaluateStateNode evaluates literals, parentheses, unary / binary operators, logical short-circuiting and conditional expressions, then delegates unknown nodes to the caller" ;
+    cj:documentedIn cj:readmeDoc .
 
 cj:arrayStateValuesComponent a cj:Component ;
+    cj:dependsOn cj:stateExpressionComponent ;
     rdfs:label "control-flow/array-state-values.ts"@en ;
     rdfs:comment "状态向量表达式求值、状态读取替换与写入识别；只读、不修改输入 AST。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/array-state-values.ts" .
 
 cj:inlineCategory a cj:Component ;
     rdfs:label "transformer/inline"@en ;
-    rdfs:comment "受限函数内联：单 return 纯函数 + 常量实参。"@zh ;
+    rdfs:comment "受限函数内联：单 return 纯函数 + 常量实参，并共享直接 / 间接调用的应用守卫。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/inline/index.ts" ;
-    cj:hasComponent cj:inlineSimpleFunctionsPass .
+    cj:hasComponent cj:inlineSimpleFunctionsPass , cj:inlineApplicationComponent .
 
 cj:referenceCategory a cj:Component ;
     rdfs:label "transformer/reference"@en ;
@@ -1209,6 +1294,13 @@ cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后；嵌套成员链只在整表每个引用都是静态链且终点为原始值时折叠（中间对象不暴露）；字面量数组的只读方法投影只在原始常量元素、常量实参、原始终点且对应原型方法未被改写时折叠（slice 另要求结果数组继续索引 / 读 length）。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/reference/literal-tables.ts" .
 
+cj:globalReferencesComponent a cj:Component ;
+    rdfs:label "expression/global-references.ts"@en ;
+    rdfs:comment "遍历指定全局名的未遮蔽引用，并由调用 pass 检查允许的使用方式；isReadPosition 排除 delete、update 与 for-in / for-of 写入位置。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/expression/global-references.ts" ;
+    cj:evidence "allGlobalReferencesMatch stops at the first disallowed unshadowed reference; isReadPosition rejects delete, update and loop-assignment positions" ;
+    cj:documentedIn cj:readmeDoc .
+
 cj:jsonLiteralGuard a cj:Guard ;
     rdfs:label "json-literal-data"@en ;
     rdfs:comment "JSON stringify / parse 投影：全局 JSON 未被遮蔽，JSON / stringify / parse 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量或 JSON.parse 静态投影>) 或 JSON.parse(<常量字符串>) 调用（别名 / 间接 .call 都整体禁用）；原型链无 toJSON 改写（含任意 getPrototypeOf 派生原型与 __defineGetter__ / __defineSetter__ 定义的键）；stringify 接受纯字面量数据（对象 / 数组 / 原始值 / 一元常量，对象只用非计算键，无 getter / method / spread / 函数 / 调用），也接受 JSON.parse(常量) 本身及其静态成员链（.a / .length / [i]），静态链终点允许对象 / 数组因为值只被 stringify 消费、不暴露身份；parse 只接受常量字符串，对象 / 数组结果必须继续静态索引 / 读 length 到原始值；结果长度有界。"@zh ;
@@ -1221,6 +1313,7 @@ cj:resolveJsonLiteralsPass a cj:TransformPass ;
     rdfs:label "resolveJsonLiterals"@en ;
     rdfs:comment "JSON.stringify(<纯字面量数据>) → 字符串字面量；JSON.stringify(JSON.parse(<常量字符串>) 及其静态成员链) → 字符串字面量；JSON.parse(<常量字符串>) 的原始值直接折叠，对象 / 数组结果只在端点原始值读取时折叠；不处理 replacer / space 与 reviver；全局 JSON 被遮蔽 / 改写、原型 toJSON 被改写、存在非直接调用或实参非常量时整体保持原样。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/json-literal.ts" ;
+    cj:dependsOn cj:globalReferencesComponent ;
     cj:hasGuard cj:jsonLiteralGuard .
 
 cj:numericBuiltinGuard a cj:Guard ;
@@ -1235,6 +1328,7 @@ cj:resolveNumericBuiltinsPass a cj:TransformPass ;
     rdfs:label "resolveNumericBuiltins"@en ;
     rdfs:comment "纯数值内建调用 → 字面量；Math.random、非直接白名单调用的 Math 引用、任何 Math 成员写、非 number 的 Math 实参、非恒定实参与不可表示结果保持原样。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/numeric-builtins.ts" ;
+    cj:dependsOn cj:globalReferencesComponent ;
     cj:hasGuard cj:numericBuiltinGuard .
 
 cj:objectGlobalGuard a cj:Guard ;
@@ -1249,16 +1343,18 @@ cj:resolveObjectGlobalsPass a cj:TransformPass ;
     rdfs:label "resolveObjectGlobals"@en ;
     rdfs:comment "Object.keys/values/entries(<纯字面量对象>) 的终点原始值投影；结果数组整体暴露、别名 / Object 成员写、动态键、非字面量实参与非原始终点保持原样。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/object-globals.ts" ;
+    cj:dependsOn cj:globalReferencesComponent ;
     cj:hasGuard cj:objectGlobalGuard .
 
 cj:literalDataComponent a cj:Component ;
     rdfs:label "expression/literal-data.ts"@en ;
     rdfs:comment "纯字面量 AST → 宿主值的共享转换：原始值、数组、数据属性对象与一元常量；数组空洞可按 JSON（null）或 own-property 枚举（保留空洞）语义转换；拒绝 spread / getter / method / 动态键 / 调用 / 标识符；供 JSON 与 Object 投影 Pass 复用。"@zh ;
-    cj:sourceFile "packages/restore/src/transformer/expression/literal-data.ts" .
+    cj:sourceFile "packages/restore/src/transformer/expression/literal-data.ts" ;
+    cj:dependsOn cj:constantEvalComponent .
 
 cj:projectionReadComponent a cj:Component ;
     rdfs:label "expression/projection-read.ts"@en ;
-    rdfs:comment "沿宿主值读取静态成员链，只返回原始终点；数组支持 length / 规范数字下标，对象要求自有属性；对象 / 数组 / 函数终点拒绝（身份可观测）。"@zh ;
+    rdfs:comment "replaceStaticProjection 统一检查只读用途、原始值终点和指令序言；readStaticPath 仅在显式 allowObject 时允许对象终点；数组支持 length / 规范数字下标，对象要求自有属性。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/projection-read.ts" .
 
 cj:splitProjectionGuard a cj:Guard ;
@@ -1289,7 +1385,15 @@ cj:resolveArrayProjectionsPass a cj:TransformPass ;
     cj:sourceFile "packages/restore/src/transformer/expression/array-projection.ts" ;
     cj:hasGuard cj:arrayProjectionGuard .
 
+cj:inlineApplicationComponent a cj:Component ;
+    rdfs:label "inline/apply-inline.ts"@en ;
+    rdfs:comment "直接 inline 与 indirect-call pass 共用候选目标校验、初始化顺序、自由引用、实参纯度、替换与 directive 位置检查；拒绝时返回 check / code，间接调用 pass 将其记录到裁决日志。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/inline/apply-inline.ts" ;
+    cj:evidence "applyInline rejects missing targets, with-scope, uninitialized bindings, impure bodies, captures, non-pure arguments, failed substitution and directive positions before returning a replacement" ;
+    cj:documentedIn cj:readmeDoc .
+
 cj:inlineSimpleFunctionsPass a cj:TransformPass ;
+    cj:dependsOn cj:inlineApplicationComponent ;
     rdfs:label "inlineSimpleFunctions"@en ;
     rdfs:comment "单 return 纯函数 + 常量实参的受限内联；也支持只读常量池上的纯方法（算术体可接受已初始化标识符实参）。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/inline/function-inlining.ts" .
@@ -1298,6 +1402,8 @@ cj:restoreSwitchDispatchersPass a cj:TransformPass ;
     rdfs:label "restoreSwitchDispatchers"@en ;
     rdfs:comment "用支配 / 后支配树把 switch 状态机 dispatcher 还原为顺序、条件与单入口自然循环（while）语句；同一 pass 也尝试 sum(states) 数组成员状态机展开。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/switch-dispatcher.ts" ;
+    cj:dependsOn cj:dominatorTreeComponent , cj:caseBranchComponent ;
+    cj:evidence "packages/restore/src/transformer/control-flow/case-parser.ts checks case labels, terminators and body safety and delegates shared branch checks to case-branch.ts; each resolver supplies its own transition reader" ;
     cj:hasGuard cj:checksumArrayDispatchGuard ;
     cj:refusesOn "non-unique-entry-vector, escaping-state-array, non-linear-state-index, repeated-state-vector, case-declaration, nested-control-flow, prototype-tainted-slice, direct-eval, with-statement, arguments-alias" .
 
@@ -1937,6 +2043,7 @@ cj:checkDuplicateLane a cj:CheckLane ;
     rdfs:comment "重复代码检查。"@zh ;
     cj:sourceFile "packages/verification/src/vv/checks/duplicate.ts" ;
     cj:laneId "check/duplicate" ;
+    cj:evidence "packages/verification/src/vv/checks/shared.ts#functionName supplies the function name reported by this lane" ;
     cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkComplexityLane a cj:CheckLane ;
@@ -1944,6 +2051,7 @@ cj:checkComplexityLane a cj:CheckLane ;
     rdfs:comment "圈复杂度与认知复杂度检查。"@zh ;
     cj:sourceFile "packages/verification/src/vv/checks/complexity.ts" ;
     cj:laneId "check/complexity" ;
+    cj:evidence "packages/verification/src/vv/checks/shared.ts#functionName supplies the function name reported by this lane" ;
     cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkCodeSmellLane a cj:CheckLane ;
@@ -1951,6 +2059,7 @@ cj:checkCodeSmellLane a cj:CheckLane ;
     rdfs:comment "函数 / 参数 / 嵌套 / 文件规模阈值检查。"@zh ;
     cj:sourceFile "packages/verification/src/vv/checks/code-smell.ts" ;
     cj:laneId "check/code-smell" ;
+    cj:evidence "packages/verification/src/vv/checks/shared.ts#functionName supplies the function name reported by this lane" ;
     cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
 cj:checkApiCompatLane a cj:CheckLane ;
@@ -1979,6 +2088,7 @@ cj:testUnitLane a cj:TestLane ;
     rdfs:comment "单元测试分类。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/unit" ;
+    cj:evidence "packages/verification/src/fixture-execution.ts centralizes normalize / execute / observe helpers; transform-assertions.ts checks output fragments, retained markers and two-replay runtime equivalence in the projection suites; cli/fixture-io.ts supplies shared CLI IO fixtures" ;
     cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testModuleLane a cj:TestLane ;
@@ -2007,6 +2117,7 @@ cj:testAnalysisLane a cj:TestLane ;
     rdfs:comment "程序分析测试分类；要求 42 个文件且至少 410 个测试存在。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/suite-groups.ts" ;
     cj:laneId "test/analysis" ;
+    cj:evidence "packages/verification/src/analysis/fixtures.ts provides requireValue and programOf for the analysis test suite" ;
     cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testDifferentialLane a cj:TestLane ;
@@ -2034,6 +2145,7 @@ cj:testFuzzLane a cj:TestLane ;
     rdfs:label "test/fuzz"@en ;
     rdfs:comment "模糊测试分类。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/fuzz.ts" ;
+    cj:evidence "packages/verification/src/vv/test-lanes/generators.ts supplies seeded programs for the fuzz lane and packages/verification/src/semantics-random.test.ts; reconstruction/generator.ts uses the same seeded random sequence" ;
     cj:laneId "test/fuzz" ;
     cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
@@ -2042,6 +2154,7 @@ cj:testPropertyLane a cj:TestLane ;
     rdfs:comment "性质测试分类（fast-check）。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/property.ts" ;
     cj:laneId "test/property" ;
+    cj:evidence "packages/verification/src/rebuild/property-expressions.ts supplies the shared unary, binary and logical fast-check expressions used by the rebuild property suites" ;
     cj:registeredIn "packages/verification/src/vv/test-lanes/index.ts" .
 
 cj:testBoundaryLane a cj:TestLane ;
@@ -2102,21 +2215,22 @@ cj:engineLane a cj:ValidateLane ;
 
 cj:rebuildLane a cj:ValidateLane ;
     rdfs:label "validate/rebuild"@en ;
-    rdfs:comment "无副作用重建验证 lane。"@zh ;
+    rdfs:comment "无副作用重建验证 lane。通过 validate/adjudication.ts 的 createAdjudicationChecks 与 restore 共用裁决检查，独立验证 off 模式和 sourceType 绑定。"@zh ;
     cj:sourceFile "packages/verification/src/vv/validate/rebuild.ts" ;
     cj:laneId "validate/rebuild" ;
     cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:reconstructionLane a cj:ValidateLane ;
     rdfs:label "validate/reconstruction"@en ;
-    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string、array-projection 与 sequence-split（restoreProgram）十三个独立阈值。"@zh ;
+    rdfs:comment "成对语料逆问题验证 lane：证明规范形精确恢复、V8/QuickJS/reference 独立 oracle 一致、Z3 证书可重证明；程序级另计 CFF（restoreProgram）、native-source（cleanBundle sandbox）、alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string、array-projection 与 sequence-split（restoreProgram）十三个独立阈值。packages/verification/src/reconstruction/benchmark.ts 与 CLI 共用 restore-families.ts 注册表；measureProgramPair 为程序族与间接调用/跳转接受样本记录规范形、独立 oracle 和输出哈希；indirectMetrics 分别按接受 / 拒绝分母统计间接调用与间接跳转，programMetric 统一计算各组恢复率与置信区间，generator.ts 的 testedProgram 与注册语料模块共用 packages/verification/src/reconstruction/cases/contract.ts 的 provenanceOf 计算配对源码与配置哈希；其中间接调用、间接跳转、async-await 与 Browserify 的用例配置共用 testedVariantCase。"@zh ;
     cj:sourceFile "packages/verification/src/vv/validate/reconstruction.ts" ;
+    cj:evidence "packages/verification/src/reconstruction/restore-families.ts is the shared family registry; cli-output.ts centralizes benchmark JSON writes and failure exit handling for cli.ts / real-cli.ts" ;
     cj:laneId "validate/reconstruction" ;
     cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
 cj:restoreLane a cj:ValidateLane ;
     rdfs:label "validate/restore"@en ;
-    rdfs:comment "封闭运行时等价与重放稳定性验证 lane。"@zh ;
+    rdfs:comment "封闭运行时等价与重放稳定性验证 lane。通过 validate/adjudication.ts 的 createAdjudicationChecks 与 rebuild 共用裁决检查，独立验证运行时配置绑定。"@zh ;
     cj:sourceFile "packages/verification/src/vv/validate/restore.ts" ;
     cj:laneId "validate/restore" ;
     cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
@@ -2314,7 +2428,7 @@ cj:cleanCannotDisableVerificationInvariant a cj:Invariant ;
     rdfs:label "clean cannot disable verification"@en ;
     rdfs:comment "cleanBundle() 强制 strict:true、verify:true，replays 至少为 2；被修正的选项写入 audit.clean.overrides。"@zh ;
     cj:sourceFile "packages/restore/src/clean.ts" ;
-    cj:evidence "MIN_REPLAYS = 2; strict / verify forced true" ;
+    cj:evidence "cleanSettings: MIN_REPLAYS = 2; restoreForClean: strict / verify forced true on both paths" ;
     cj:verifiedBy cj:restoreLane , cj:testAcceptanceLane ;
     cj:documentedIn cj:cleanSpecDoc .
 
@@ -2448,6 +2562,7 @@ cj:reconstructionClosedScopeDoc a cj:Document ;
 cj:realBundleMetricsDoc a cj:Document ;
     rdfs:label "docs/real-bundle-metrics.md"@en ;
     rdfs:comment "真实 bundle 语料的来源、许可、sha256、三项指标算法、深度指标与基线。"@zh ;
+    cj:evidence "packages/verification/src/reconstruction/real-corpus.ts groupedCounts aggregates both family and packaging counts, and summarizeRealResults computes per-family rates over eligible bundles" ;
     cj:sourceFile "docs/real-bundle-metrics.md" .
 
 cj:cleanSpecDoc a cj:Document ;
@@ -2509,23 +2624,28 @@ cj:engineTests a cj:TestSuite ;
     rdfs:label "packages/verification/src/engine"@en ;
     rdfs:comment "真实 quickjs-wasi 运行时、对抗矩阵、z3 证明与性质测试。"@zh ;
     cj:sourceFile "packages/verification/src/engine/engine.test.ts" ;
+    cj:evidence "packages/verification/src/engine/sandbox-fixture.ts creates a fresh sandbox per fixture and awaits disposal in finally; engine.test.ts exercises explicit disposal separately" ;
     cj:coveredBy cj:vvSuite .
 
 cj:rebuildTests a cj:TestSuite ;
     rdfs:label "packages/verification/src/rebuild"@en ;
     rdfs:comment "重建对抗矩阵、效果模型、形式化证明与性质测试。"@zh ;
     cj:sourceFile "packages/verification/src/rebuild/rebuild.test.ts" ;
+    cj:evidence "packages/verification/src/rebuild/property-expressions.ts supplies the shared fast-check expression generators for property-completion and property-grammar tests" ;
     cj:coveredBy cj:vvSuite .
 
 cj:restoreTests a cj:TestSuite ;
     rdfs:label "packages/verification/src/restore"@en ;
     rdfs:comment "封闭运行时等价、指纹、clean 与 CLI 测试。"@zh ;
     cj:sourceFile "packages/verification/src/restore/restore.test.ts" ;
+    cj:evidence "packages/verification/src/restore/pass-fixtures.ts provides shared decision, span, transform and pure-decision assertions; fixture-execution.ts supplies the shared runtime execution helpers" ;
     cj:coveredBy cj:vvSuite .
 
 cj:adjudicationTests a cj:TestSuite ;
     rdfs:label "packages/verification/src/restore/adjudication-*"@en ;
     rdfs:comment "精细化裁决测试矩阵：decision schema / anchor / dedupe / budget / hash 与逐 binding 字段敏感性（adjudication-decisions.test.ts）、rebuild 的 off / summary / full 三态与 binding（adjudication-rebuild.test.ts）、restore 的 rebuild / fuzz / reduction 合并（adjudication-restore.test.ts）、clean 的 lint 失败与 sandbox revert 重绑定（adjudication-clean.test.ts）、四个结构 pass 的 accept / reject（adjudication-{pure-statements,dead-branches,dead-bindings,scalar-propagation}.test.ts）以及 verified reduction 的 accept / reject / defer / observable-write 与无日志兼容（adjudication-reduction.test.ts）。"@zh ;
+    cj:evidence "packages/verification/src/restore/adjudication-fixtures.ts supplies the reproducible fuzz counterexample used by adjudication.test.ts and adjudication-restore.test.ts" ;
+    cj:evidence "packages/verification/src/restore/pass-fixtures.ts centralizes decision / span / transform assertions used across the adjudication and restore pass matrices" ;
     cj:sourceFile "packages/verification/src/restore/adjudication-decisions.test.ts" ;
     cj:coveredBy cj:vvSuite .
 
