@@ -185,17 +185,13 @@ function check(name: string, fn: () => void | Promise<void>) {
     try {
       await fn();
 
-      const passed: CheckRecord = { name, status: "pass" };
-
-      return passed;
+      return { name, status: "pass" } satisfies CheckRecord;
     } catch (error) {
-      const failed: CheckRecord = {
+      return {
         name,
         status: "fail",
         detail: thrownMessage(error),
-      };
-
-      return failed;
+      } satisfies CheckRecord;
     }
   })();
 }

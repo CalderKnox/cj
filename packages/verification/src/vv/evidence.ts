@@ -5,7 +5,7 @@ import type { JsonSerializable } from "@cj/engine/hash.js";
 
 import type { VvEnvironment } from "./harness/environment.js";
 import { hashJson, sha256 } from "./harness/stable.js";
-import { STAGE_META, STAGE_ORDER, stageFile } from "./stage-order.js";
+import { STAGE_ORDER, stageFile } from "./stage-order.js";
 import type { StageName } from "./stage-order.js";
 import type {
   ArtifactEvidence as BaseArtifactEvidence,
@@ -420,7 +420,7 @@ export function createRunId(date: Date = new Date()) {
 
 /** 阶段产物只使用 STAGE_META 中登记的文件名。 */
 export function artifactFileName(stage: StageName) {
-  return STAGE_META[stage]?.file ?? stageFile(stage);
+  return stageFile(stage);
 }
 
 function writeJsonFile(file: string, value: StageArtifact | EvidenceManifest) {

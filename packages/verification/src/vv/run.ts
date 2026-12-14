@@ -4,6 +4,7 @@ import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 
 import type { VvConfig } from "./config.js";
 import type { CorpusCase } from "./corpus/index.js";
+import { createRunId } from "./evidence.js";
 import type {
   ArtifactMap,
   EvidenceManifest,
@@ -242,10 +243,6 @@ export function buildManifest({
   };
 
   return manifest;
-}
-
-function createRunId(date: Date) {
-  return date.toISOString().replaceAll(/[:.]/g, "-");
 }
 
 async function runStageBody(stageFn: StageFunction, ctx: VvContext) {

@@ -534,12 +534,10 @@ function describeTable(node: t.Node | null | undefined) {
     );
 
     if (literal && values.length >= 2) {
-      const description: TableDescription = {
+      return {
         kind: "array",
         entries: values.length,
-      };
-
-      return description;
+      } satisfies TableDescription;
     }
 
     return null;
@@ -556,12 +554,10 @@ function describeTable(node: t.Node | null | undefined) {
     );
 
     if (literal && properties.length >= 2) {
-      const description: TableDescription = {
+      return {
         kind: "object",
         entries: properties.length,
-      };
-
-      return description;
+      } satisfies TableDescription;
     }
   }
 

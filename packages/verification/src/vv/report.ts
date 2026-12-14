@@ -74,11 +74,11 @@ export function renderMarkdown({
 
   lines.push("");
 
-  renderDetect(lines, artifacts.detect);
-  renderTest(lines, artifacts.test);
-  renderVerify(lines, artifacts.verify);
-  renderEvaluate(lines, artifacts.evaluate);
-  renderConfirm(lines, artifacts.confirm);
+  for (const stage of STAGE_ORDER) {
+    if (stage === "accept") continue;
+    const artifact = artifacts[stage];
+    if (artifact) sectionRenderers[stage](lines, artifact);
+  }
   renderAccept(lines, artifacts.accept);
   renderEvidenceChain(lines, artifacts);
 
@@ -114,7 +114,7 @@ export function renderConsoleSummary({
     }
 
     lines.push(
-      `${pad(label(stage), 12)} ${pad(status(artifact.status), 4)}  ${pad(`${artifact.durationMs ?? "-"} ms`, 10)} ${keyMetrics(stage, artifact)}`
+      `${label(stage).padEnd(12)} ${status(artifact.status).padEnd(4)}  ${`${artifact.durationMs ?? "-"} ms`.padEnd(10)} ${keyMetrics(stage, artifact)}`
     );
   }
 
@@ -133,11 +133,15 @@ export function renderConsoleSummary({
   return lines.join("\n");
 }
 
-function renderDetect(lines: string[], artifact: StageArtifact | undefined) {
-  if (!artifact) {
-    return;
-  }
+const sectionRenderers = {
+  detect: renderDetect,
+  test: renderTest,
+  verify: renderVerify,
+  evaluate: renderEvaluate,
+  confirm: renderConfirm,
+};
 
+function renderDetect(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
   const findings = artifact.findings ?? [];
 
@@ -172,11 +176,7 @@ function renderDetect(lines: string[], artifact: StageArtifact | undefined) {
   lines.push("");
 }
 
-function renderTest(lines: string[], artifact: StageArtifact | undefined) {
-  if (!artifact) {
-    return;
-  }
-
+function renderTest(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
@@ -205,11 +205,7 @@ function renderTest(lines: string[], artifact: StageArtifact | undefined) {
   lines.push("");
 }
 
-function renderVerify(lines: string[], artifact: StageArtifact | undefined) {
-  if (!artifact) {
-    return;
-  }
-
+function renderVerify(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
@@ -247,11 +243,7 @@ function renderVerify(lines: string[], artifact: StageArtifact | undefined) {
   lines.push("");
 }
 
-function renderEvaluate(lines: string[], artifact: StageArtifact | undefined) {
-  if (!artifact) {
-    return;
-  }
-
+function renderEvaluate(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
@@ -293,12 +285,6 @@ function renderEvaluate(lines: string[], artifact: StageArtifact | undefined) {
   const lanes = summary.lanes;
 
   if (lanes) {
-    const categories: readonly ("check" | "test" | "validate")[] = [
-      "check",
-      "test",
-      "validate",
-    ];
-
     lines.push(
       "### Lane coverage",
       "",
@@ -306,7 +292,7 @@ function renderEvaluate(lines: string[], artifact: StageArtifact | undefined) {
       "| --- | ---: | ---: | ---: | ---: |"
     );
 
-    for (const category of categories) {
+    for (const category of ["check", "test", "validate"] as const) {
       const entry = lanes[category];
 
       if (!entry) {
@@ -322,11 +308,7 @@ function renderEvaluate(lines: string[], artifact: StageArtifact | undefined) {
   }
 }
 
-function renderConfirm(lines: string[], artifact: StageArtifact | undefined) {
-  if (!artifact) {
-    return;
-  }
-
+function renderConfirm(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
 
   lines.push(
@@ -539,29 +521,7 @@ function label(stage: StageName) {
 }
 
 function status(value: string | null | undefined) {
-  const normalized = String(value ?? "unknown").toUpperCase();
-
-  if (normalized === "PASS") {
-    return "PASS";
-  }
-
-  if (normalized === "FAIL") {
-    return "FAIL";
-  }
-
-  if (normalized === "SKIP") {
-    return "SKIP";
-  }
-
-  if (normalized === "WAIVED") {
-    return "WAIVED";
-  }
-
-  if (normalized === "NOT-COVERED") {
-    return "NOT-COVERED";
-  }
-
-  return normalized;
+  return String(value ?? "unknown").toUpperCase();
 }
 
 function short(hash: string | null | undefined) {
@@ -587,8 +547,4 @@ function truncateJson(value: JsonSerializable | undefined) {
       : (JSON.stringify(value) ?? String(value));
 
   return text.length <= 500 ? text : `${text.slice(0, 500)}…`;
-}
-
-function pad(text: string, width: number) {
-  return text.length >= width ? text : text + " ".repeat(width - text.length);
 }

@@ -1,4 +1,4 @@
-import { VISITOR_KEYS } from "@babel/types";
+import * as t from "@babel/types";
 import type { Node } from "@babel/types";
 
 import type { ParseOptions, ParseResult } from "../harness/static-analysis.js";
@@ -185,7 +185,7 @@ export function isAstNode(value: unknown): value is Node {
 export function astChildNodes(node: Node) {
   const children: Node[] = [];
 
-  for (const key of VISITOR_KEYS[node.type] ?? []) {
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
     const value: unknown = Reflect.get(node, key);
 
     if (Array.isArray(value)) {
@@ -211,4 +211,21 @@ export function errorMessage(cause: unknown) {
   }
 
   return String(cause);
+}
+
+/** 生成检查报告使用的函数或方法名。 */
+export function functionName(node: t.Node) {
+  if (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) {
+    return node.id?.name ?? "<anonymous>";
+  }
+
+  if (
+    t.isObjectMethod(node) ||
+    t.isClassMethod(node) ||
+    t.isClassPrivateMethod(node)
+  ) {
+    return t.isIdentifier(node.key) ? node.key.name : "<anonymous>";
+  }
+
+  return "<anonymous>";
 }

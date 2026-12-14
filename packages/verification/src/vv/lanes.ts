@@ -213,3 +213,16 @@ function normalizeStatus(status: string) {
 
   return normalized;
 }
+
+/** 读取验证异常的消息，兼容非 Error 抛出值。 */
+export function messageOf<T>(error: T) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+
+    if (message !== undefined && message !== null) {
+      return String(message);
+    }
+  }
+
+  return String(error);
+}

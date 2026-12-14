@@ -4,7 +4,12 @@ import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { listSourceFiles, rel } from "../harness/files.js";
-import { astChildNodes, isAstNode, parseSource } from "./shared.js";
+import {
+  astChildNodes,
+  isAstNode,
+  parseSource,
+  functionName,
+} from "./shared.js";
 import type { AstValue, CheckContext, CheckLane, Finding } from "./shared.js";
 
 const traverse = traverseModule;
@@ -134,22 +139,6 @@ export const codeSmellLane = {
     };
   },
 } satisfies CheckLane;
-
-function functionName(node: t.Node) {
-  if (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) {
-    return node.id?.name ?? "<anonymous>";
-  }
-
-  if (
-    t.isObjectMethod(node) ||
-    t.isClassMethod(node) ||
-    t.isClassPrivateMethod(node)
-  ) {
-    return t.isIdentifier(node.key) ? node.key.name : "<anonymous>";
-  }
-
-  return "<anonymous>";
-}
 
 function maxNesting(body: AstValue) {
   if (!body) {

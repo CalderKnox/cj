@@ -69,17 +69,15 @@ export function createTransformCache({
     try {
       const output = await deobfuscateAsync(code, options);
 
-      const success: TransformSuccess = {
+      return {
         ok: true,
         output,
         outputHash: sha256(output),
         inputHash: sha256(code),
         durationMs: roundMs(performance.now() - started),
-      };
-
-      return success;
+      } satisfies TransformSuccess;
     } catch (error) {
-      const failure: TransformFailure = {
+      return {
         ok: false,
         error: {
           name: errorField(error, "name") ?? "Error",
@@ -88,9 +86,7 @@ export function createTransformCache({
         inputHash: sha256(code),
         durationMs: roundMs(performance.now() - started),
         caseId: testCase?.id ?? null,
-      };
-
-      return failure;
+      } satisfies TransformFailure;
     }
   }
 
