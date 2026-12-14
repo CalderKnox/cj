@@ -69,6 +69,7 @@ const BUDGET_KEYS = [
   "maxLoopIterations",
   "maxCalls",
   "maxDynamicEvents",
+  "maxIterations",
 ] as const;
 
 const parserPluginConfigs: (
@@ -380,12 +381,7 @@ export function analyzeProgram(
   return runAnalysis(input, options).report;
 }
 
-/**
- * 把本次运行的原始结果组装成稳定报告。
- *
- * @param {object} context
- * @returns {object}
- */
+/** 把本次运行的原始结果组装成稳定报告。 */
 function assembleReport(context: AssembleReportContext) {
   const {
     resolved,
@@ -500,12 +496,7 @@ function assembleReport(context: AssembleReportContext) {
   return { ...report, summary: createAnalysisSummary(report) };
 }
 
-/**
- * 构建可选的 CPG 报告；失败时返回失败关闭的空图 stub。
- *
- * @param {object} context
- * @returns {{ report: object | null, limitations: string[] }}
- */
+/** 构建可选的 CPG 报告；失败时返回失败关闭的空图 stub。 */
 function buildCpgReport(context: CpgReportContext) {
   const {
     cpgRequested,
@@ -537,12 +528,7 @@ function buildCpgReport(context: CpgReportContext) {
   return { report: emptyCpgReport(), limitations: ["cpg-failed"] };
 }
 
-/**
- * 动态证据层：只消费注入的观察，不执行输入。
- *
- * @param {object} context
- * @returns {{ report: object | null, findings: object[], limitations: string[] }}
- */
+/** 动态证据层：只消费注入的观察，不执行输入。 */
 function analyzeDynamicLayer(context: DynamicLayerContext) {
   const {
     dynamicProvided,
@@ -834,45 +820,27 @@ function normalizeAnalyses(value: RunAnalysisOptions["analyses"]) {
     } satisfies NormalizedAnalysisSelection;
   }
 
-  if (Array.isArray(value)) {
-    const requested = new Set(value);
-
-    for (const id of requested) {
-      if (!defaults.includes(id)) {
-        throw new Error(
-          `unknown analysis: ${id} (expected ${defaults.join(", ")})`
-        );
-      }
-    }
-
-    return {
-      ids: defaults.filter((id) => requested.has(id)),
-      dynamicRequested: requested.has("dynamic"),
-    } satisfies NormalizedAnalysisSelection;
+  if (typeof value !== "object") {
+    throw new Error("analyses must be an array or an object of booleans");
   }
 
-  if (typeof value === "object") {
-    const requested = new Set();
-
-    for (const [id, enabled] of Object.entries(value)) {
-      if (!defaults.includes(id)) {
-        throw new Error(
-          `unknown analysis: ${id} (expected ${defaults.join(", ")})`
-        );
-      }
-
-      if (enabled) {
-        requested.add(id);
-      }
+  const entries = Array.isArray(value)
+    ? [...new Set<string>(value)].map((id) => [id, true] as const)
+    : Object.entries(value);
+  const requested = new Set<string>();
+  for (const [id, enabled] of entries) {
+    if (!defaults.includes(id)) {
+      throw new Error(
+        `unknown analysis: ${id} (expected ${defaults.join(", ")})`
+      );
     }
-
-    return {
-      ids: defaults.filter((id) => requested.has(id)),
-      dynamicRequested: requested.has("dynamic"),
-    } satisfies NormalizedAnalysisSelection;
+    if (enabled) requested.add(id);
   }
 
-  throw new Error("analyses must be an array or an object of booleans");
+  return {
+    ids: defaults.filter((id) => requested.has(id)),
+    dynamicRequested: requested.has("dynamic"),
+  } satisfies NormalizedAnalysisSelection;
 }
 
 function normalizeBudgets(value: AnalysisBudgetOverrides = {}) {
@@ -890,14 +858,6 @@ function normalizeBudgets(value: AnalysisBudgetOverrides = {}) {
     }
 
     budgets[key] = number;
-  }
-
-  if (value.maxIterations !== undefined) {
-    if (!Number.isInteger(value.maxIterations) || value.maxIterations <= 0) {
-      throw new Error("budgets.maxIterations must be a positive integer");
-    }
-
-    budgets.maxIterations = value.maxIterations;
   }
 
   return budgets;

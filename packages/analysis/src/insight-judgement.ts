@@ -49,11 +49,6 @@ export function mergeInsights(insights: readonly Insight[]) {
     .map((insight, index) => ({ id: `insight/${index + 1}`, ...insight }));
 }
 
-/**
- * @param {object} left
- * @param {object} right
- * @returns {object}
- */
 function mergePair(left: Insight, right: Insight) {
   const winner =
     (SEVERITY_RANK[right.severity] ?? 0) > (SEVERITY_RANK[left.severity] ?? 0)
@@ -76,10 +71,6 @@ function mergePair(left: Insight, right: Insight) {
   };
 }
 
-/**
- * @param {object[]} evidence
- * @returns {object[]}
- */
 function dedupeEvidence(evidence: readonly InsightEvidence[]) {
   const seen = new Set<string>();
   const result: InsightEvidence[] = [];
@@ -401,11 +392,6 @@ export function describeValue(value: unknown) {
   return String(value);
 }
 
-/**
- * @param {object} left
- * @param {object} right
- * @returns {number}
- */
 function compareInsights(left: Insight, right: Insight) {
   return (
     (SEVERITY_RANK[right.severity] ?? 0) -

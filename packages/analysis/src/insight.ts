@@ -398,11 +398,6 @@ function findingsForProbes(findings: readonly AnalysisFinding[]) {
 /* 洞察构造                                                            */
 /* ------------------------------------------------------------------ */
 
-/**
- * @param {object} report
- * @param {object | null} cpg
- * @returns {object[]}
- */
 function insightsFromFindings(
   report: InvestigationReport,
   cpg: CpgReportView | null
@@ -474,10 +469,6 @@ function insightsFromFindings(
   return insights;
 }
 
-/**
- * @param {object} cfa
- * @returns {object[]}
- */
 function insightsFromControlFlow(cfa: CFAResult) {
   const insights: Insight[] = [];
 
@@ -563,10 +554,6 @@ function insightsFromControlFlow(cfa: CFAResult) {
   return insights;
 }
 
-/**
- * @param {object} types
- * @returns {object[]}
- */
 function insightsFromTypes(types: TypeSystemResult) {
   const insights: Insight[] = (types.diagnostics ?? []).map((diagnostic) => ({
     code: diagnostic.code,
@@ -599,10 +586,6 @@ function insightsFromTypes(types: TypeSystemResult) {
   return insights;
 }
 
-/**
- * @param {object} patterns
- * @returns {object[]}
- */
 function insightsFromPatterns(patterns: PatternResult) {
   const insights: Insight[] = (patterns.findings ?? []).map((finding) => ({
     code: finding.code,
@@ -632,10 +615,6 @@ function insightsFromPatterns(patterns: PatternResult) {
   return insights;
 }
 
-/**
- * @param {object} trace
- * @returns {object[]}
- */
 function insightsFromTrace(trace: TraceReport) {
   const insights: Insight[] = (trace.findings ?? []).map((finding) => ({
     code: finding.code,
@@ -665,10 +644,6 @@ function insightsFromTrace(trace: TraceReport) {
   return insights;
 }
 
-/**
- * @param {string} code
- * @returns {string}
- */
 function patternTitle(code: string) {
   const titles = {
     "pattern/dynamic-code": "Dynamic code construct",
@@ -684,10 +659,6 @@ function patternTitle(code: string) {
   return typeof title === "string" ? title : "Static pattern";
 }
 
-/**
- * @param {string} code
- * @returns {string}
- */
 function traceTitle(code: string) {
   const titles = {
     "trace/call-unmatched": "Runtime call has no static site",
@@ -700,11 +671,6 @@ function traceTitle(code: string) {
   return typeof title === "string" ? title : "Trace finding";
 }
 
-/**
- * @param {object} collected
- * @param {object} solved
- * @returns {object[]}
- */
 function insightsFromConstraints(
   collected: ConstraintCollection,
   solved: ConstraintSolution
@@ -795,10 +761,6 @@ function insightsFromConstraints(
   return insights;
 }
 
-/**
- * @param {object | null} ir
- * @returns {object[]}
- */
 function insightsFromDynamicCode(ir: AnalysisInternals["programIR"] | null) {
   const insights: Insight[] = [];
 
@@ -839,10 +801,6 @@ function insightsFromDynamicCode(ir: AnalysisInternals["programIR"] | null) {
   return insights;
 }
 
-/**
- * @param {object} report
- * @returns {object[]}
- */
 function insightsFromCpg(report: InvestigationReport) {
   const cpg = report.cpg ?? null;
 
@@ -901,10 +859,6 @@ function insightsFromCpg(report: InvestigationReport) {
 /* 切片、去重与裁决                                                    */
 /* ------------------------------------------------------------------ */
 
-/**
- * @param {object | null} cpg
- * @returns {Map<string, string>}
- */
 function cpgNodeIndex(cpg: CpgReportView | null) {
   const index: CpgNodeIndex = new Map();
 
@@ -917,13 +871,6 @@ function cpgNodeIndex(cpg: CpgReportView | null) {
   return index;
 }
 
-/**
- * @param {object | null} cpg
- * @param {Map<string, string>} index
- * @param {number | null} cfgId
- * @param {number | null} nodeId
- * @returns {object | null}
- */
 function sliceOf(
   cpg: CpgReportView | null,
   index: CpgNodeIndex,
