@@ -96,7 +96,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
 
     evaluate(code: string, evalOptions: EngineEvalOptions = {}) {
       if (disposed) {
-        const failure: EngineEvaluation = {
+        return {
           ok: false,
           value: undefined,
           truncated: false,
@@ -109,9 +109,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
           runtime: runtimeId,
           configHash,
           environmentHash,
-        };
-
-        return failure;
+        } satisfies EngineEvaluation;
       }
 
       const result = instance.evaluate(code, evalOptions);
@@ -129,7 +127,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
 
     invokeCaptured(handle: EngineHandle) {
       if (disposed) {
-        const failure: EngineEvaluation = {
+        return {
           ok: false,
           value: undefined,
           truncated: true,
@@ -142,9 +140,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
           runtime: runtimeId,
           configHash,
           environmentHash,
-        };
-
-        return failure;
+        } satisfies EngineEvaluation;
       }
 
       if (typeof instance.invokeCaptured !== "function") {

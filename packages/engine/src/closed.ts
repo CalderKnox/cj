@@ -212,7 +212,7 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
     const logTruncated =
       droppedLogs > 0 || logs.some((entry) => String(entry.text).endsWith("…"));
 
-    const measurement: ClosedMeasurement = {
+    return {
       fingerprint: fingerprintResult(
         { ...result, logs, droppedLogs, asyncError },
         state
@@ -230,9 +230,7 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
         logTruncated,
       result: { ...result, logs, droppedLogs, asyncError },
       state,
-    };
-
-    return measurement;
+    } satisfies ClosedMeasurement;
   }
 
   const runtime: ClosedRuntime = {
@@ -340,7 +338,7 @@ function normalizeSeal(options: ClosedRuntimeOptions) {
     throw new Error("closed runtime requires clock.mode = 'virtual'");
   }
 
-  const seal: ClosedSeal = {
+  return {
     runtime: options.runtime ?? DEFAULT_SEAL.runtime,
     profile: options.profile ?? DEFAULT_SEAL.profile,
     seed: options.seed ?? DEFAULT_SEAL.seed,
@@ -351,9 +349,7 @@ function normalizeSeal(options: ClosedRuntimeOptions) {
       ? {}
       : { overrides: options.overrides }),
     ...(options.locale === undefined ? {} : { locale: options.locale }),
-  };
-
-  return seal;
+  } satisfies ClosedSeal;
 }
 
 function asDecodedRecord(value: DecodedValue | undefined) {
