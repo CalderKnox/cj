@@ -1,3 +1,5 @@
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 import type { CpgEdge, CpgNode } from "./cpg-graph.js";
 import { compareNodeIds, compareText } from "./cpg-graph.js";
 
@@ -636,8 +638,4 @@ function normalizeStarts(starts: readonly string[] | string) {
 
 function uniqueSortedIds(ids: readonly string[]) {
   return [...new Set(ids)].sort(compareNodeIds);
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return Number.isInteger(value) && (value ?? 0) > 0 ? Number(value) : fallback;
 }

@@ -10,6 +10,8 @@
  * 端点被预算截断时仍保留边引用，并以 `!cpg.unknown` 标注，不静默丢边。
  */
 
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 const DEFAULT_MAX_NODES = 10_000;
 const DEFAULT_MAX_EDGES = 20_000;
 
@@ -229,11 +231,4 @@ function typeName(type: string | undefined) {
 /** 把节点 id 规范化为 SSA 值名。 */
 function ssa(id: string) {
   return `%${String(id).replaceAll(/[^A-Za-z0-9_]/g, "_")}`;
-}
-
-/** 读取正整数字段，非法时回退到默认值。 */
-function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }

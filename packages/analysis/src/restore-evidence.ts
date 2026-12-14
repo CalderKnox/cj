@@ -15,6 +15,7 @@
  */
 
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { AnalysisInput } from "./analysis-types.js";
 import type {
@@ -240,10 +241,6 @@ export function createRestoreEvidence(
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function compactInsight(insight: InsightView) {
   return {
     id: insight.id,
@@ -265,12 +262,6 @@ function compactInsight(insight: InsightView) {
   };
 }
 
-/**
- * @param {object[]} insights
- * @param {string} code
- * @param {(insight: object) => object | null} project
- * @returns {object[]}
- */
 function pick<T>(
   insights: readonly InsightView[],
   code: string,
@@ -282,10 +273,6 @@ function pick<T>(
     .filter((value): value is T => value !== null);
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function deadBinding(insight: InsightView) {
   return {
     bindingKey: insight.subject?.bindingKey ?? null,
@@ -298,10 +285,6 @@ function deadBinding(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function unreachableFunction(insight: InsightView) {
   return {
     cfgId: insight.location?.cfgId ?? null,
@@ -311,10 +294,6 @@ function unreachableFunction(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function recursiveCycle(insight: InsightView) {
   return {
     cfgId: insight.location?.cfgId ?? null,
@@ -324,10 +303,6 @@ function recursiveCycle(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function nonCallableCall(insight: InsightView) {
   return {
     bindingKey: insight.subject?.bindingKey ?? null,
@@ -339,10 +314,6 @@ function nonCallableCall(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function patternCandidate(insight: InsightView) {
   return {
     code: insight.code,
@@ -353,10 +324,6 @@ function patternCandidate(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} insight
- * @returns {object}
- */
 function contradiction(insight: InsightView) {
   return {
     code: insight.code,
@@ -367,10 +334,6 @@ function contradiction(insight: InsightView) {
   };
 }
 
-/**
- * @param {object} probe
- * @returns {object}
- */
 function compactProbe(probe: ProbeView) {
   return {
     id: probe.id,
@@ -384,10 +347,6 @@ function compactProbe(probe: ProbeView) {
   };
 }
 
-/**
- * @param {object} seed
- * @returns {object}
- */
 function compactSeed(seed: SeedView) {
   return {
     cfgId: seed.cfgId,
@@ -401,15 +360,4 @@ function compactSeed(seed: SeedView) {
       complete: seed.prediction?.complete === true,
     },
   };
-}
-
-/**
- * @param {unknown} value
- * @param {number} fallback
- * @returns {number}
- */
-function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }

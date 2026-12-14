@@ -14,6 +14,7 @@
  */
 
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { CallGraph } from "./callgraph.js";
 import type { buildProgramCFG, FunctionCFG } from "./cfg.js";
@@ -683,10 +684,6 @@ function createFuzzPlan(
 
 function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {
   return value instanceof Map ? value : new Map<number, Entry>();
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return Number.isInteger(value) && (value ?? 0) > 0 ? Number(value) : fallback;
 }
 
 function compareProbes(left: Probe, right: Probe) {

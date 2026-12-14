@@ -9,6 +9,8 @@
  * - 未观察到的静态调用 / sink 只记为 unobserved，不构成反证。
  */
 
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 const DEFAULT_MAX_EVENTS = 20_000;
 
 /** Untrusted runtime trace input; every nested collection is normalized separately. */
@@ -647,10 +649,6 @@ function compareFindings(left: TraceFinding, right: TraceFinding) {
   return (
     (left.line ?? 0) - (right.line ?? 0) || left.code.localeCompare(right.code)
   );
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return Number.isInteger(value) && (value ?? 0) > 0 ? Number(value) : fallback;
 }
 
 function isTraceRecord(

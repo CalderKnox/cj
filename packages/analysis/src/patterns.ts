@@ -10,6 +10,7 @@
 
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { buildProgramCFG } from "./cfg.js";
 
@@ -479,13 +480,4 @@ function countByCode(findings: readonly PatternFinding[]) {
   }
 
   return counts;
-}
-
-function positiveInteger(
-  value: PatternScanOptions["maxFindings"],
-  fallback: number
-) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
 }

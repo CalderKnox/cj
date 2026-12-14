@@ -9,6 +9,7 @@
 
 import { boundaryValues } from "@cj/core/shared/boundary-values.js";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import { createProbePlan } from "./probe-plan.js";
 
@@ -188,15 +189,3 @@ function mutateSeed(seed: FuzzSeed) {
 
   return mutations;
 }
-
-type PositiveInteger = (
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- budget guards accept unknown configuration values
-  value: unknown,
-  fallback: number
-) => number;
-
-const positiveInteger: PositiveInteger = (value, fallback) => {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : fallback;
-};

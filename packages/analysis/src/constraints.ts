@@ -18,6 +18,8 @@
  * 不重新实现数据流、抽象解释或符号执行。
  */
 
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG } from "./cfg.js";
 import type {
@@ -1268,10 +1270,6 @@ function sortedValueEntries(
 
 function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {
   return value instanceof Map ? value : new Map<number, Entry>();
-}
-
-function positiveInteger(value: number | undefined, fallback: number) {
-  return Number.isInteger(value) && (value ?? 0) > 0 ? Number(value) : fallback;
 }
 
 function compareContradictions(
