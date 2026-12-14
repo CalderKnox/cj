@@ -236,7 +236,7 @@ function looksLikeBrowserifyCall(path: NodePath<t.CallExpression>) {
     return false;
   }
 
-  if (!entry || !isLiteralModuleId(entry)) {
+  if (!isLiteralModuleId(entry)) {
     return false;
   }
 
@@ -335,11 +335,7 @@ function analyzeBundleCall(
     );
   }
 
-  if (
-    !entryNode ||
-    !isLiteralModuleId(entryNode) ||
-    (!t.isStringLiteral(entryNode) && !t.isNumericLiteral(entryNode))
-  ) {
+  if (!isLiteralModuleId(entryNode)) {
     return rejectResult(
       candidate,
       "browserify-envelope",

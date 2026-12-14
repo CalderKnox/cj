@@ -51,19 +51,17 @@ function analyzeFactory({
     return rejectFactory("factory-signature", "path", `无法解析模块 ${id}`);
   }
 
-  const scopeIssue = findScopeIssue(factoryPath);
+  const facts = inspectFactory(factoryPath);
 
-  if (scopeIssue) {
+  if (facts.scopeIssue) {
     return rejectFactory(
       "module-scope",
-      scopeIssue,
+      facts.scopeIssue,
       "模块体使用了不支持的动态作用域 / this 形态"
     );
   }
 
-  const dynamicProperty = findDynamicProperty(factoryPath);
-
-  if (dynamicProperty) {
+  if (facts.dynamicProperty) {
     return rejectFactory(
       "static-property",
       "dynamic-property",
@@ -71,9 +69,7 @@ function analyzeFactory({
     );
   }
 
-  const introspection = findFunctionIntrospection(factoryPath);
-
-  if (introspection) {
+  if (facts.introspection) {
     return rejectFactory(
       "function-identity",
       "function-introspection",
@@ -99,7 +95,7 @@ function analyzeFactory({
     );
   }
 
-  if (findRequireRebinding(factoryPath)) {
+  if (facts.rebinding) {
     return rejectFactory(
       "require-binding",
       "rebinding",
@@ -108,59 +104,46 @@ function analyzeFactory({
   }
 
   const edges: BrowserifyRequireEdge[] = [];
-  let edgeIssue: FactoryReject | null = null;
 
   for (const reference of binding.referencePaths) {
-    if (edgeIssue) {
-      break;
-    }
-
     const parent = reference.parentPath;
 
     if (!parent?.isCallExpression() || parent.node.callee !== reference.node) {
-      edgeIssue = rejectFactory(
+      return rejectFactory(
         "require-binding",
         "alias",
         `模块 ${id} 把 require 用作别名 / 值`
       );
-      continue;
     }
 
     const call = parent.node;
 
     if (call.arguments.length !== 1) {
-      edgeIssue = rejectFactory(
+      return rejectFactory(
         "static-require",
         "arity",
         `模块 ${id} 的 require 调用参数数量不为 1`
       );
-      continue;
     }
 
     const argument = call.arguments[0];
 
-    if (
-      !argument ||
-      !isLiteralModuleId(argument) ||
-      (!t.isStringLiteral(argument) && !t.isNumericLiteral(argument))
-    ) {
-      edgeIssue = rejectFactory(
+    if (!isLiteralModuleId(argument)) {
+      return rejectFactory(
         "static-require",
         "non-literal",
         `模块 ${id} 的 require 实参不是字面量`
       );
-      continue;
     }
 
     const target = String(argument.value);
 
     if (!moduleIds.has(target)) {
-      edgeIssue = rejectFactory(
+      return rejectFactory(
         "module-graph",
         HOST_MODULES.has(target) ? "host-module" : "external-module",
         `模块 ${id} require 了外部模块 "${target}"`
       );
-      continue;
     }
 
     edges.push({
@@ -176,10 +159,6 @@ function analyzeFactory({
     });
   }
 
-  if (edgeIssue) {
-    return edgeIssue;
-  }
-
   const accepted: FactoryAccepted = { ok: true, edges };
 
   return accepted;
@@ -191,171 +170,100 @@ function rejectFactory(check: string, code: string, reason: string) {
   return failure;
 }
 
-function findScopeIssue(
+interface FactoryFacts {
+  scopeIssue: string | null;
+  dynamicProperty: boolean;
+  introspection: boolean;
+  rebinding: boolean;
+}
+
+/** 一次遍历收集工厂守卫事实；调用方按固定优先级选取拒绝原因。 */
+function inspectFactory(
   factoryPath: NodePath<t.FunctionExpression | t.ArrowFunctionExpression>
 ) {
-  let issue: string | null = null;
+  const facts: FactoryFacts = {
+    scopeIssue: null,
+    dynamicProperty: false,
+    introspection: false,
+    rebinding: false,
+  };
+
+  function checkMember(
+    path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+  ) {
+    const { computed, object, property } = path.node;
+    const dynamic = computed && !isStaticProperty(property);
+    const introspection =
+      !computed &&
+      t.isIdentifier(property) &&
+      ["toString", "name", "length", "caller", "arguments"].includes(
+        property.name
+      );
+    if (!dynamic && !introspection) {
+      return;
+    }
+    const base = rootIdentifier(object);
+    if (!base || !["module", "exports", "require"].includes(base.name)) {
+      return;
+    }
+    const param = factoryPath.scope.getBinding(base.name);
+    if (param && path.scope.getBinding(base.name) === param) {
+      facts.dynamicProperty ||= dynamic;
+      facts.introspection ||= introspection && base.name === "require";
+    }
+  }
 
   factoryPath.traverse({
+    MemberExpression: checkMember,
+    OptionalMemberExpression: checkMember,
     ThisExpression() {
-      issue = "this";
+      facts.scopeIssue = "this";
+    },
+    WithStatement() {
+      facts.scopeIssue = "with";
     },
     Identifier(path) {
-      if (issue) {
+      if (facts.scopeIssue) {
         return;
       }
-
-      if (path.node.name === "arguments") {
-        issue = "arguments";
-        return;
-      }
-
-      if (
-        DYNAMIC_SCOPE_NAMES.has(path.node.name) &&
-        !path.scope.getBinding(path.node.name)
+      const { name } = path.node;
+      if (name === "arguments") {
+        facts.scopeIssue = "arguments";
+      } else if (
+        DYNAMIC_SCOPE_NAMES.has(name) &&
+        !path.scope.getBinding(name)
       ) {
-        issue = path.node.name === "eval" ? "eval" : "function-constructor";
+        facts.scopeIssue = name === "eval" ? "eval" : "function-constructor";
       }
     },
     NewExpression(path) {
       if (
-        !issue &&
+        !facts.scopeIssue &&
         t.isIdentifier(path.node.callee, { name: "Function" }) &&
         !path.scope.getBinding("Function")
       ) {
-        issue = "function-constructor";
+        facts.scopeIssue = "function-constructor";
       }
     },
-    WithStatement() {
-      issue = "with";
-    },
-  });
-
-  return issue;
-}
-
-function findDynamicProperty(
-  factoryPath: NodePath<t.FunctionExpression | t.ArrowFunctionExpression>
-) {
-  let found = false;
-
-  const checkMember = (
-    path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
-  ) => {
-    if (found || !path.node.computed) {
-      return;
-    }
-
-    if (isStaticProperty(path.node.property)) {
-      return;
-    }
-
-    const base = rootIdentifier(path.node.object);
-
-    if (!base) {
-      return;
-    }
-
-    if (!["module", "exports", "require"].includes(base.name)) {
-      return;
-    }
-
-    const binding = path.scope.getBinding(base.name);
-    const param = factoryPath.scope.getBinding(base.name);
-
-    if (binding && param && binding === param) {
-      found = true;
-    }
-  };
-
-  factoryPath.traverse({
-    MemberExpression: checkMember,
-    OptionalMemberExpression: checkMember,
-  });
-
-  return found;
-}
-
-function findFunctionIntrospection(
-  factoryPath: NodePath<t.FunctionExpression | t.ArrowFunctionExpression>
-) {
-  let found = false;
-
-  const checkMember = (
-    path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
-  ) => {
-    if (found || path.node.computed) {
-      return;
-    }
-
-    if (
-      !t.isIdentifier(path.node.property) ||
-      !["toString", "name", "length", "caller", "arguments"].includes(
-        path.node.property.name
-      )
-    ) {
-      return;
-    }
-
-    const base = rootIdentifier(path.node.object);
-
-    if (base?.name !== "require") {
-      return;
-    }
-
-    const binding = path.scope.getBinding("require");
-    const param = factoryPath.scope.getBinding("require");
-
-    if (binding && param && binding === param) {
-      found = true;
-    }
-  };
-
-  factoryPath.traverse({
-    MemberExpression: checkMember,
-    OptionalMemberExpression: checkMember,
-  });
-
-  return found;
-}
-
-function findRequireRebinding(
-  factoryPath: NodePath<t.FunctionExpression | t.ArrowFunctionExpression>
-) {
-  let found = false;
-
-  const declaresRequire = (params: readonly t.Node[]) =>
-    params.some((param) => t.isIdentifier(param, { name: "require" }));
-
-  factoryPath.traverse({
     Function(path) {
-      if (!found && declaresRequire(path.node.params)) {
-        found = true;
-      }
+      facts.rebinding ||=
+        path.node.params.some((param) =>
+          t.isIdentifier(param, { name: "require" })
+        ) ||
+        (t.isFunctionDeclaration(path.node) &&
+          t.isIdentifier(path.node.id, { name: "require" }));
     },
     CatchClause(path) {
-      if (!found && t.isIdentifier(path.node.param, { name: "require" })) {
-        found = true;
-      }
+      facts.rebinding ||= t.isIdentifier(path.node.param, { name: "require" });
     },
     VariableDeclarator(path) {
-      if (t.isIdentifier(path.node.id, { name: "require" })) {
-        found = true;
-      }
-    },
-    FunctionDeclaration(path) {
-      if (t.isIdentifier(path.node.id, { name: "require" })) {
-        found = true;
-      }
+      facts.rebinding ||= t.isIdentifier(path.node.id, { name: "require" });
     },
     ClassDeclaration(path) {
-      if (t.isIdentifier(path.node.id, { name: "require" })) {
-        found = true;
-      }
+      facts.rebinding ||= t.isIdentifier(path.node.id, { name: "require" });
     },
   });
-
-  return found;
+  return facts;
 }
 
 export { hasBrowserifyParams, analyzeFactory };

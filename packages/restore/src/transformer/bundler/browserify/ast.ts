@@ -53,31 +53,14 @@ function scanReferences(
  * -------------------------------------------------------------------------- */
 
 function isLiteralModuleId(node: t.Node | null | undefined) {
-  return Boolean(node) && (t.isStringLiteral(node) || t.isNumericLiteral(node));
+  return t.isStringLiteral(node) || t.isNumericLiteral(node);
 }
 
 function staticModuleKey(property: t.ObjectProperty) {
-  if (property.computed) {
-    if (t.isStringLiteral(property.key) || t.isNumericLiteral(property.key)) {
-      return String(property.key.value);
-    }
-
-    return null;
-  }
-
-  if (t.isIdentifier(property.key)) {
+  if (!property.computed && t.isIdentifier(property.key)) {
     return property.key.name;
   }
-
-  if (t.isStringLiteral(property.key) || t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-
-  return null;
-}
-
-function isStaticProperty(node: t.Node) {
-  return t.isStringLiteral(node) || t.isNumericLiteral(node);
+  return isLiteralModuleId(property.key) ? String(property.key.value) : null;
 }
 
 function rootIdentifier(node: t.Node | null | undefined) {
@@ -132,26 +115,8 @@ function isModuleExports(node: t.Node | null | undefined, moduleName: string) {
 function walk(
   node: t.Node | null | undefined,
   visitor: (node: t.Node) => void
-): void {
-  if (!node || typeof node !== "object") {
-    return;
-  }
-
-  visitor(node);
-
-  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
-    const child: unknown = Reflect.get(node, key);
-
-    if (Array.isArray(child)) {
-      for (const item of child) {
-        if (t.isNode(item)) {
-          walk(item, visitor);
-        }
-      }
-    } else if (t.isNode(child)) {
-      walk(child, visitor);
-    }
-  }
+) {
+  scanReferences(node, null, null, (current) => visitor(current));
 }
 
 function countNodes(node: t.Node | null | undefined) {
@@ -182,7 +147,7 @@ export {
   scanReferences,
   isLiteralModuleId,
   staticModuleKey,
-  isStaticProperty,
+  isLiteralModuleId as isStaticProperty,
   rootIdentifier,
   isEmptyObject,
   isModuleObject,

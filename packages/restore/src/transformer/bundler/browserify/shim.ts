@@ -141,9 +141,7 @@ function shimFailure(fn: t.FunctionExpression, code: string, reason: string) {
     return escapeResult;
   }
 
-  const failure: ShimFailure = { ok: false, code, reason };
-
-  return failure;
+  return { ok: false, code, reason } satisfies ShimFailure;
 }
 
 function classifyShimEscape(fn: t.FunctionExpression, modulesName: string) {
@@ -151,11 +149,7 @@ function classifyShimEscape(fn: t.FunctionExpression, modulesName: string) {
   let escaped = false;
 
   scanReferences(fn.body, fn, null, (node, parent, grandparent) => {
-    if (rewrite || escaped) {
-      return;
-    }
-
-    if (!t.isIdentifier(node, { name: modulesName })) {
+    if (rewrite || escaped || !t.isIdentifier(node, { name: modulesName })) {
       return;
     }
 
@@ -184,23 +178,19 @@ function classifyShimEscape(fn: t.FunctionExpression, modulesName: string) {
   });
 
   if (rewrite) {
-    const failure: ShimFailure = {
+    return {
       ok: false,
       code: "module-table-rewrite",
       reason: "模块表被改写，静态模块图不再稳定",
-    };
-
-    return failure;
+    } satisfies ShimFailure;
   }
 
   if (escaped) {
-    const failure: ShimFailure = {
+    return {
       ok: false,
       code: "module-table-escape",
       reason: "模块表逃逸到未声明位置，静态模块图不再封闭",
-    };
-
-    return failure;
+    } satisfies ShimFailure;
   }
 
   return null;
@@ -269,11 +259,7 @@ function matchRequireFunction(statement: t.Statement, cacheName: string) {
     cacheName
   );
 
-  if (!moduleName) {
-    return null;
-  }
-
-  if (!t.isExpressionStatement(callStatement)) {
+  if (!moduleName || !t.isExpressionStatement(callStatement)) {
     return null;
   }
 
@@ -302,16 +288,14 @@ function matchRequireFunction(statement: t.Statement, cacheName: string) {
     return null;
   }
 
-  const match: RequireFunctionMatch = {
+  return {
     requireName,
     idName,
     moduleName,
     callUses(modulesName: string) {
       return calleeName === modulesName;
     },
-  };
-
-  return match;
+  } satisfies RequireFunctionMatch;
 }
 
 function matchCacheHit(

@@ -140,6 +140,12 @@ interface FactoryAccepted {
   readonly ok: true;
 }
 
+function acceptedFactory() {
+  const accepted: FactoryAccepted = { ok: true };
+
+  return accepted;
+}
+
 type FailFactory = (reason: string, code: string, message: string) => void;
 
 /**
@@ -787,9 +793,7 @@ function validateRequireReferenceSet(
   edges: readonly FactoryEdge[]
 ) {
   if (!requireBinding) {
-    const accepted: FactoryAccepted = { ok: true };
-
-    return accepted;
+    return acceptedFactory();
   }
 
   const callCallees = new Set<t.Node>(
@@ -816,9 +820,7 @@ function validateRequireReferenceSet(
     );
   }
 
-  const accepted: FactoryAccepted = { ok: true };
-
-  return accepted;
+  return acceptedFactory();
 }
 
 /** require.e / require.context / require.d … 的专项拒绝。 */
@@ -827,9 +829,7 @@ function checkRequireMemberReferences(
   requireBinding: Binding | null
 ) {
   if (!requireBinding) {
-    const accepted: FactoryAccepted = { ok: true };
-
-    return accepted;
+    return acceptedFactory();
   }
 
   let refusal: FactoryRefusal | null = null;
@@ -875,9 +875,7 @@ function checkRequireMemberReferences(
     },
   });
 
-  const accepted: FactoryAccepted = { ok: true };
-
-  return refusal ?? accepted;
+  return refusal ?? acceptedFactory();
 }
 
 /**
@@ -900,9 +898,7 @@ function validateLeadingRequires(
   paramNames: readonly string[]
 ) {
   if (edges.length === 0) {
-    const accepted: FactoryAccepted = { ok: true };
-
-    return accepted;
+    return acceptedFactory();
   }
 
   const statements = body.body;
@@ -933,9 +929,7 @@ function validateLeadingRequires(
     }
   }
 
-  const accepted: FactoryAccepted = { ok: true };
-
-  return accepted;
+  return acceptedFactory();
 }
 
 function containsEdgeCall(node: t.Node, edgeCalls: ReadonlySet<t.Node>) {
@@ -1063,9 +1057,7 @@ export function orderFactoryGraph({ modules, roots }: FactoryGraphInput) {
     }
 
     if (current === 2) {
-      const done: GraphVisitResult = { ok: true };
-
-      return done;
+      return acceptedFactory();
     }
 
     state.set(key, 1);
@@ -1081,9 +1073,7 @@ export function orderFactoryGraph({ modules, roots }: FactoryGraphInput) {
     state.set(key, 2);
     order.push(key);
 
-    const done: GraphVisitResult = { ok: true };
-
-    return done;
+    return acceptedFactory();
   };
 
   for (const root of roots) {
@@ -1176,22 +1166,24 @@ function validateRequireCall(
 }
 
 /**
- * 调用是否位于 owner 函数的**立即执行**路径上。
+ * 调用是否位于 owner 函数的立即执行路径上。
  *
- * 允许：顶层语句里的普通表达式（变量初始化、赋值、参数、成员读取链）。
- * 拒绝：嵌套函数、if / 循环 / switch / try / 逻辑短路 / 三元、以及任何
- * 非 owner body 直接子语句的调用。条件执行会让“静态展开 = 只执行一次”
- * 不再成立。
+ * 允许：owner body 直接语句中的普通表达式。拒绝：嵌套函数、条件 / 循环 /
+ * switch / try / 逻辑短路，以及任何非 owner body 直接语句的调用。
  */
-function eagerCallRefusal(
+export function eagerCallRefusal(
   callPath: NodePath,
-  ownerFunctionPath: NodePath<t.Function>
+  ownerFunctionPath: NodePath<t.Function> | null | undefined
 ) {
-  let current = callPath;
+  if (!ownerFunctionPath?.node) {
+    return "call-deferred";
+  }
+
+  let current: NodePath | null = callPath;
   const ownerBody = ownerFunctionPath?.node?.body;
 
   while (current && current.node !== ownerFunctionPath.node) {
-    const parent = current.parentPath;
+    const parent: NodePath | null = current.parentPath;
 
     if (!parent) {
       return "call-deferred";
