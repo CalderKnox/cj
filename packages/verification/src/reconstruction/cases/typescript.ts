@@ -4,8 +4,7 @@ import {
   HELPER_SOURCES,
 } from "@cj/restore/transformer/typescript/helpers.js";
 
-import { sha256, stableStringify } from "../../vv/harness/stable.js";
-import { variantAt } from "./contract.js";
+import { expectedDecision, pairedCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
 /**
@@ -268,32 +267,13 @@ export function generateTypeScriptHelperCase({
     variant: variant.name,
     verdict: variant.verdict,
     sourceType: built.sourceType,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
+    expected: expectedDecision(variant),
     resolver: PASS_RESOLVER,
     obfuscations: [variant.name],
     subset: SUBSET,
   };
 
-  return {
-    id: `typescript-helpers-${variant.name}-${seed}-${index}`,
-    kind: "typescript-helpers",
-    variant: variant.name,
-    tier: "tested",
-    verdict: variant.verdict,
-    env: {},
-    original: built.original,
-    obfuscated: built.obfuscated,
-    config,
-    provenance: {
-      originalHash: sha256(built.original),
-      obfuscatedHash: sha256(built.obfuscated),
-      configHash: sha256(stableStringify(config)),
-    },
-  };
+  return pairedCase(built, config);
 }
 
 /** P3-C 模块对象；由后续 P3-J 显式注册。 */

@@ -1,5 +1,4 @@
-import { sha256, stableStringify } from "../../vv/harness/stable.js";
-import { variantAt } from "./contract.js";
+import { unchangedCases, testedVariantCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
 /**
@@ -43,6 +42,12 @@ interface BuiltAsyncCase {
 interface AsyncVariant extends CaseVariant {
   readonly build: () => BuiltAsyncCase;
 }
+
+const refusal = unchangedCases((source) => ({
+  original: source,
+  obfuscated: source,
+  details: {},
+}));
 
 export const ASYNC_AWAIT_VARIANTS: readonly AsyncVariant[] = Object.freeze([
   {
@@ -167,15 +172,13 @@ f();`,
       };
     },
   },
-  {
-    name: "refuse-custom-thenable",
-    verdict: "refuse",
-    reason: "custom-thenable",
-    check: "native-promise",
-    code: "custom-thenable",
-    build() {
-      return {
-        original: `function makeThenable() {
+  refusal(
+    {
+      name: "refuse-custom-thenable",
+      reason: "custom-thenable",
+      check: "native-promise",
+    },
+    `function makeThenable() {
   return { then: function (resolve) { resolve(1); } };
 }
 function f() {
@@ -183,315 +186,169 @@ function f() {
     return makeThenable();
   });
 }
-f();`,
-        obfuscated: `function makeThenable() {
-  return { then: function (resolve) { resolve(1); } };
-}
-function f() {
-  return Promise.resolve(1).then(function (v) {
-    return makeThenable();
-  });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-promise-shadowed",
+      reason: "promise-shadowed",
+      check: "native-promise",
     },
-  },
-  {
-    name: "refuse-promise-shadowed",
-    verdict: "refuse",
-    reason: "promise-shadowed",
-    check: "native-promise",
-    code: "promise-shadowed",
-    build() {
-      return {
-        original: `function f(Promise) {
+    `function f(Promise) {
   return Promise.resolve(1).then(function (v) { return v + 1; });
 }
-f(globalThis.Promise);`,
-        obfuscated: `function f(Promise) {
-  return Promise.resolve(1).then(function (v) { return v + 1; });
-}
-f(globalThis.Promise);`,
-        details: {},
-      };
+f(globalThis.Promise);`
+  ),
+  refusal(
+    {
+      name: "refuse-promise-prototype-rewritten",
+      reason: "promise-prototype-rewritten",
+      check: "native-promise",
     },
-  },
-  {
-    name: "refuse-promise-prototype-rewritten",
-    verdict: "refuse",
-    reason: "promise-prototype-rewritten",
-    check: "native-promise",
-    code: "promise-prototype-rewritten",
-    build() {
-      return {
-        original: `Promise.prototype.then = Promise.prototype.then;
+    `Promise.prototype.then = Promise.prototype.then;
 function f() {
   return Promise.resolve(1).then(function (v) { return v + 1; });
 }
-f();`,
-        obfuscated: `Promise.prototype.then = Promise.prototype.then;
-function f() {
-  return Promise.resolve(1).then(function (v) { return v + 1; });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-this-sensitive",
+      reason: "this-sensitive",
+      check: "this-stable",
     },
-  },
-  {
-    name: "refuse-this-sensitive",
-    verdict: "refuse",
-    reason: "this-sensitive",
-    check: "this-stable",
-    code: "this-sensitive",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) {
     return this.value + v;
   });
 }
-f();`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) {
-    return this.value + v;
-  });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-tick-sensitive",
+      reason: "tick-sensitive",
+      check: "microtask-order",
     },
-  },
-  {
-    name: "refuse-tick-sensitive",
-    verdict: "refuse",
-    reason: "tick-sensitive",
-    check: "microtask-order",
-    code: "tick-sensitive",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) { console.log(v); return v; });
 }
 f();
-Promise.resolve(2).then(function (v) { console.log(v); });`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) { console.log(v); return v; });
-}
-f();
-Promise.resolve(2).then(function (v) { console.log(v); });`,
-        details: {},
-      };
+Promise.resolve(2).then(function (v) { console.log(v); });`
+  ),
+  refusal(
+    {
+      name: "refuse-function-name",
+      reason: "function-name-observed",
+      check: "function-shape",
+      code: "name",
     },
-  },
-  {
-    name: "refuse-function-name",
-    verdict: "refuse",
-    reason: "function-name-observed",
-    check: "function-shape",
-    code: "name",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) { return v; });
 }
-console.log(f.name);`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) { return v; });
-}
-console.log(f.name);`,
-        details: {},
-      };
+console.log(f.name);`
+  ),
+  refusal(
+    {
+      name: "refuse-function-length",
+      reason: "function-length-observed",
+      check: "function-shape",
+      code: "length",
     },
-  },
-  {
-    name: "refuse-function-length",
-    verdict: "refuse",
-    reason: "function-length-observed",
-    check: "function-shape",
-    code: "length",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) { return v; });
 }
-console.log(f.length);`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) { return v; });
-}
-console.log(f.length);`,
-        details: {},
-      };
+console.log(f.length);`
+  ),
+  refusal(
+    {
+      name: "refuse-exception-arity",
+      reason: "unsupported-arity",
+      check: "exception-semantics",
     },
-  },
-  {
-    name: "refuse-exception-arity",
-    verdict: "refuse",
-    reason: "unsupported-arity",
-    check: "exception-semantics",
-    code: "unsupported-arity",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(
     function (v) { return v + 1; },
     function (e) { return e; }
   );
 }
-f();`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(
-    function (v) { return v + 1; },
-    function (e) { return e; }
-  );
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-computed-link",
+      reason: "computed-link",
+      check: "exception-semantics",
     },
-  },
-  {
-    name: "refuse-computed-link",
-    verdict: "refuse",
-    reason: "computed-link",
-    check: "exception-semantics",
-    code: "computed-link",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1)["then"](function (v) { return v; });
 }
-f();`,
-        obfuscated: `function f() {
-  return Promise.resolve(1)["then"](function (v) { return v; });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-unsupported-body",
+      reason: "unsupported-body",
+      check: "supported-body",
     },
-  },
-  {
-    name: "refuse-unsupported-body",
-    verdict: "refuse",
-    reason: "unsupported-body",
-    check: "supported-body",
-    code: "unsupported-body",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   console.log("before");
   return Promise.resolve(1).then(function (v) { return v; });
 }
-f();`,
-        obfuscated: `function f() {
-  console.log("before");
-  return Promise.resolve(1).then(function (v) { return v; });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-generator",
+      reason: "generator",
+      check: "generator-interop",
     },
-  },
-  {
-    name: "refuse-generator",
-    verdict: "refuse",
-    reason: "generator",
-    check: "generator-interop",
-    code: "generator",
-    build() {
-      return {
-        original: `function* f() {
+    `function* f() {
   return Promise.resolve(1).then(function (v) { return v; });
 }
-f();`,
-        obfuscated: `function* f() {
-  return Promise.resolve(1).then(function (v) { return v; });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-awaiter-interop",
+      reason: "ts-helper-interop",
+      check: "generator-interop",
     },
-  },
-  {
-    name: "refuse-awaiter-interop",
-    verdict: "refuse",
-    reason: "ts-helper-interop",
-    check: "generator-interop",
-    code: "ts-helper-interop",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return __awaiter(this, void 0, void 0, function* () { return 1; });
 }
 function __awaiter() {
   return 1;
 }
-f();`,
-        obfuscated: `function f() {
-  return __awaiter(this, void 0, void 0, function* () { return 1; });
-}
-function __awaiter() {
-  return 1;
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-arguments",
+      reason: "arguments",
+      check: "lexical-bindings",
     },
-  },
-  {
-    name: "refuse-arguments",
-    verdict: "refuse",
-    reason: "arguments",
-    check: "lexical-bindings",
-    code: "arguments",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) {
     return arguments.length + v;
   });
 }
-f();`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) {
-    return arguments.length + v;
-  });
-}
-f();`,
-        details: {},
-      };
+f();`
+  ),
+  refusal(
+    {
+      name: "refuse-new-target",
+      reason: "new-target",
+      check: "lexical-bindings",
     },
-  },
-  {
-    name: "refuse-new-target",
-    verdict: "refuse",
-    reason: "new-target",
-    check: "lexical-bindings",
-    code: "new-target",
-    build() {
-      return {
-        original: `function f() {
+    `function f() {
   return Promise.resolve(1).then(function (v) {
     return new.target ? 0 : v;
   });
 }
-f();`,
-        obfuscated: `function f() {
-  return Promise.resolve(1).then(function (v) {
-    return new.target ? 0 : v;
-  });
-}
-f();`,
-        details: {},
-      };
-    },
-  },
+f();`
+  ),
 ]);
-
-function hashOf<T>(value: T) {
-  return sha256(stableStringify(value));
-}
 
 /**
  * 生成一个语料 case（共享 case 形状）。
@@ -508,42 +365,13 @@ export function generateAsyncAwaitCase({
 } = {}) {
   const variant = variantAt(ASYNC_AWAIT_VARIANTS, index);
   const built = variant.build();
-  const original = built.original;
-  const obfuscated = built.obfuscated;
-  const config = {
-    ...built.details,
-    kind: ASYNC_AWAIT_KIND,
-    tier: "tested",
-    seed,
-    index,
-    variant: variant.name,
-    verdict: variant.verdict,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
-    resolver: ASYNC_AWAIT_RESOLVER,
-    obfuscations: [variant.name],
-    subset: ASYNC_AWAIT_SUBSET,
-  };
-
-  return {
-    id: `${ASYNC_AWAIT_CASE_ID}-${variant.name}-${seed}-${index}`,
-    kind: ASYNC_AWAIT_KIND,
-    variant: variant.name,
-    tier: "tested",
-    verdict: variant.verdict,
-    env: {},
-    original,
-    obfuscated,
-    config,
-    provenance: {
-      originalHash: sha256(original),
-      obfuscatedHash: sha256(obfuscated),
-      configHash: hashOf(config),
-    },
-  };
+  return testedVariantCase(
+    built,
+    variant,
+    { seed, index },
+    ASYNC_AWAIT_KIND,
+    ASYNC_AWAIT_RESOLVER
+  );
 }
 
 /** P3-C 语料模块；注册由 P3-C / P3-J 负责。 */

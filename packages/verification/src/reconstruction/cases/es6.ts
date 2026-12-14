@@ -1,5 +1,4 @@
-import { sha256, stableStringify } from "../../vv/harness/stable.js";
-import { variantAt } from "./contract.js";
+import { expectedDecision, provenanceOf, variantAt } from "./contract.js";
 import type { CaseVariant, Verdict } from "./contract.js";
 
 /**
@@ -333,18 +332,6 @@ export const ES6_SYNTAX_BENCHMARK = Object.freeze({
   refuseThreshold: 1,
 });
 
-function provenanceOf<T extends object>(
-  original: string,
-  obfuscated: string,
-  config: T
-) {
-  return {
-    originalHash: sha256(original),
-    obfuscatedHash: sha256(obfuscated),
-    configHash: sha256(stableStringify(config)),
-  };
-}
-
 /**
  * 生成单个 ES6 语法恢复 case。`index` 选择变体，`seed` 写入 config。
  *
@@ -368,11 +355,7 @@ export function generateEs6SyntaxCase({
     variant: variant.name,
     category: variant.category,
     verdict: variant.verdict,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
+    expected: expectedDecision(variant),
     resolver: RESOLVER,
     obfuscations: [variant.name],
     subset: SUBSET,

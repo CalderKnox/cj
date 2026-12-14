@@ -1,7 +1,6 @@
 import { MAX_WEBPACK_MODULES } from "@cj/restore/transformer/bundler/webpack.js";
 
-import { sha256, stableStringify } from "../../vv/harness/stable.js";
-import { variantAt } from "./contract.js";
+import { expectedDecision, pairedCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
 /**
@@ -246,18 +245,6 @@ export const WEBPACK_VARIANTS: readonly WebpackVariant[] = Object.freeze([
   },
 ]);
 
-function provenanceOf<T extends object>(
-  original: string,
-  obfuscated: string,
-  config: T
-) {
-  return {
-    originalHash: sha256(original),
-    obfuscatedHash: sha256(obfuscated),
-    configHash: sha256(stableStringify(config)),
-  };
-}
-
 /**
  * 生成一个 webpack 语料 case。`index` 选择变体（与 P3-C 其他模块一致）。
  *
@@ -279,28 +266,16 @@ export function generateWebpackCase({
     index,
     variant: variant.name,
     verdict: variant.verdict,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
+    expected: expectedDecision(variant),
     resolver,
     sourceType: variant.sourceType ?? "script",
     obfuscations: ["webpack-runtime"],
   };
 
-  return {
-    id: `webpack-${variant.name}-${seed}-${index}`,
-    kind,
-    variant: variant.name,
-    tier: "tested",
-    verdict: variant.verdict,
-    env: {},
-    original: variant.original,
-    obfuscated: variant.source,
-    config,
-    provenance: provenanceOf(variant.original, variant.source, config),
-  };
+  return pairedCase(
+    { original: variant.original, obfuscated: variant.source },
+    config
+  );
 }
 
 export const id = "webpack";

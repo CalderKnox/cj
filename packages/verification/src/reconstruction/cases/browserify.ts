@@ -1,5 +1,4 @@
-import { sha256, stableStringify } from "../../vv/harness/stable.js";
-import { variantAt } from "./contract.js";
+import { testedVariantCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
 /**
@@ -19,7 +18,6 @@ import type { CaseVariant } from "./contract.js";
  * 动态属性 / 模块表改写 / ESM / 全局属性差异 / 预算。
  */
 
-const SUBSET = "cj-core-stmt-tested-v0";
 const RESOLVER = "runBrowserifyUnpack";
 
 /** 超过 `BROWSERIFY_LIMITS.maxModules = 128`。 */
@@ -133,131 +131,51 @@ module.exports = a + 1;`,
   };
 }
 
-function refuseRequireAlias(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value + 1};`,
-    obfuscated: bundle({
-      entries: [
-        ["./a", `module.exports = ${value};`],
-        [
-          "./b",
-          `var r = require;
-module.exports = r("./a") + 1;`,
+function requireEdge(body: string) {
+  return (seed: number, index: number) => {
+    const value = valueFor(seed, index);
+    return {
+      original: `${value + 1};`,
+      obfuscated: bundle({
+        entries: [
+          ["./a", `module.exports = ${value};`],
+          ["./b", body],
         ],
-      ],
-      entry: "./b",
-    }),
-    details: { value },
+        entry: "./b",
+      }),
+      details: { value },
+    };
   };
 }
 
-function refuseRequireNonLiteral(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value + 1};`,
-    obfuscated: bundle({
-      entries: [
-        ["./a", `module.exports = ${value};`],
-        [
-          "./b",
-          // 不要用可被常量传播折叠的局部别名：否则生产流水线会把
-          // `require(id)` 变成字面量并合法解包，refuse 语料就失去意义。
-          `module.exports = require(globalThis.__cj_missing_module_id) + 1;`,
-        ],
-      ],
-      entry: "./b",
-    }),
-    details: { value },
+function singleFactory(prefix: string, detail: BrowserifyDetails = {}) {
+  return (seed: number, index: number) => {
+    const value = valueFor(seed, index);
+    const body = `${prefix}\nmodule.exports = ${value};`;
+    return {
+      original: `${value};`,
+      obfuscated: bundle({ entries: [["./b", body]], entry: "./b" }),
+      details: { value, ...detail },
+    };
   };
 }
 
-function refuseRequireRebinding(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value};`,
-    obfuscated: bundle({
-      entries: [
-        [
-          "./b",
-          `require = function () { return 0; };
-module.exports = ${value};`,
-        ],
-      ],
-      entry: "./b",
-    }),
-    details: { value },
-  };
+function valueBundle(value: number, shimExtra = "") {
+  return bundle({
+    entries: [["./a", `module.exports = ${value};`]],
+    entry: "./a",
+    shimExtra,
+  });
 }
 
-function refuseHostModule(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value};`,
-    obfuscated: bundle({
-      entries: [
-        [
-          "./b",
-          `if (false) { require("fs"); }
-module.exports = ${value};`,
-        ],
-      ],
-      entry: "./b",
-    }),
-    details: { value, hostModule: "fs" },
-  };
-}
-
-function refuseDynamicProperty(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value};`,
-    obfuscated: bundle({
-      entries: [
-        [
-          "./b",
-          `var key = "x";
-exports[key] = 1;
-module.exports = ${value};`,
-        ],
-      ],
-      entry: "./b",
-    }),
-    details: { value, key: "x" },
-  };
-}
-
-function refuseModuleTableRewrite(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value};`,
-    obfuscated: bundle({
-      entries: [["./a", `module.exports = ${value};`]],
-      entry: "./a",
-      shimExtra: "modules.extra = true;",
-    }),
-    details: { value },
-  };
-}
-
-function refuseModuleTableEscape(seed: number, index: number) {
-  const value = valueFor(seed, index);
-
-  return {
-    original: `${value};`,
-    obfuscated: bundle({
-      entries: [["./a", `module.exports = ${value};`]],
-      entry: "./a",
-      shimExtra: `function sink(value) { return value; }
-  sink(modules);`,
-    }),
-    details: { value },
+function shimMutation(shimExtra: string) {
+  return (seed: number, index: number) => {
+    const value = valueFor(seed, index);
+    return {
+      original: `${value};`,
+      obfuscated: valueBundle(value, shimExtra),
+      details: { value },
+    };
   };
 }
 
@@ -268,10 +186,7 @@ function refuseEsm(seed: number, index: number) {
     original: `${value};
 export const value = ${value};`,
     obfuscated: `import cue from "./cue";
-${bundle({
-  entries: [["./a", `module.exports = ${value};`]],
-  entry: "./a",
-})}`,
+${valueBundle(value)}`,
     details: { value },
   };
 }
@@ -281,10 +196,7 @@ function refuseGlobalProperty(seed: number, index: number) {
 
   return {
     original: `var bundle = ${value};`,
-    obfuscated: `var bundle = ${bundle({
-      entries: [["./a", `module.exports = ${value};`]],
-      entry: "./a",
-    })}`,
+    obfuscated: `var bundle = ${valueBundle(value)}`,
     details: { value },
   };
 }
@@ -314,6 +226,22 @@ interface BrowserifyVariant extends CaseVariant {
   readonly build: (seed: number, index: number) => BuiltBrowserifyCase;
 }
 
+function refusal(
+  name: string,
+  check: string,
+  code: string,
+  build: BrowserifyVariant["build"]
+) {
+  return {
+    name,
+    verdict: "refuse" as const,
+    reason: check,
+    check,
+    code,
+    build,
+  };
+}
+
 export const BROWSERIFY_VARIANTS: readonly BrowserifyVariant[] = Object.freeze([
   {
     name: "accept-minimal-single-module",
@@ -331,99 +259,60 @@ export const BROWSERIFY_VARIANTS: readonly BrowserifyVariant[] = Object.freeze([
     code: null,
     build: acceptRequireEdge,
   },
-  {
-    name: "refuse-require-alias",
-    verdict: "refuse",
-    reason: "require-binding",
-    check: "require-binding",
-    code: "alias",
-    build: refuseRequireAlias,
-  },
-  {
-    name: "refuse-require-non-literal",
-    verdict: "refuse",
-    reason: "static-require",
-    check: "static-require",
-    code: "non-literal",
-    build: refuseRequireNonLiteral,
-  },
-  {
-    name: "refuse-require-rebinding",
-    verdict: "refuse",
-    reason: "require-binding",
-    check: "require-binding",
-    code: "rebinding",
-    build: refuseRequireRebinding,
-  },
-  {
-    name: "refuse-host-module",
-    verdict: "refuse",
-    reason: "module-graph",
-    check: "module-graph",
-    code: "host-module",
-    build: refuseHostModule,
-  },
-  {
-    name: "refuse-dynamic-property",
-    verdict: "refuse",
-    reason: "static-property",
-    check: "static-property",
-    code: "dynamic-property",
-    build: refuseDynamicProperty,
-  },
-  {
-    name: "refuse-module-table-rewrite",
-    verdict: "refuse",
-    reason: "browserify-shim",
-    check: "browserify-shim",
-    code: "module-table-rewrite",
-    build: refuseModuleTableRewrite,
-  },
-  {
-    name: "refuse-module-table-escape",
-    verdict: "refuse",
-    reason: "browserify-shim",
-    check: "browserify-shim",
-    code: "module-table-escape",
-    build: refuseModuleTableEscape,
-  },
-  {
-    name: "refuse-esm",
-    verdict: "refuse",
-    reason: "script-only",
-    check: "script-only",
-    code: "esm-source",
-    build: refuseEsm,
-  },
-  {
-    name: "refuse-global-property",
-    verdict: "refuse",
-    reason: "global-property",
-    check: "global-property",
-    code: "top-level-var",
-    build: refuseGlobalProperty,
-  },
-  {
-    name: "refuse-budget",
-    verdict: "refuse",
-    reason: "within-budget",
-    check: "within-budget",
-    code: "module-budget",
-    build: refuseBudget,
-  },
+  refusal(
+    "refuse-require-alias",
+    "require-binding",
+    "alias",
+    requireEdge('var r = require;\nmodule.exports = r("./a") + 1;')
+  ),
+  refusal(
+    "refuse-require-non-literal",
+    "static-require",
+    "non-literal",
+    // Keep the ID dynamic through constant propagation.
+    requireEdge(
+      "module.exports = require(globalThis.__cj_missing_module_id) + 1;"
+    )
+  ),
+  refusal(
+    "refuse-require-rebinding",
+    "require-binding",
+    "rebinding",
+    singleFactory("require = function () { return 0; };")
+  ),
+  refusal(
+    "refuse-host-module",
+    "module-graph",
+    "host-module",
+    singleFactory('if (false) { require("fs"); }', { hostModule: "fs" })
+  ),
+  refusal(
+    "refuse-dynamic-property",
+    "static-property",
+    "dynamic-property",
+    singleFactory('var key = "x";\nexports[key] = 1;', { key: "x" })
+  ),
+  refusal(
+    "refuse-module-table-rewrite",
+    "browserify-shim",
+    "module-table-rewrite",
+    shimMutation("modules.extra = true;")
+  ),
+  refusal(
+    "refuse-module-table-escape",
+    "browserify-shim",
+    "module-table-escape",
+    shimMutation("function sink(value) { return value; }\n  sink(modules);")
+  ),
+  refusal("refuse-esm", "script-only", "esm-source", refuseEsm),
+  refusal(
+    "refuse-global-property",
+    "global-property",
+    "top-level-var",
+    refuseGlobalProperty
+  ),
+  refusal("refuse-budget", "within-budget", "module-budget", refuseBudget),
 ]);
-
-function provenanceOf<T extends object>(
-  original: string,
-  obfuscated: string,
-  config: T
-) {
-  return {
-    originalHash: sha256(original),
-    obfuscatedHash: sha256(obfuscated),
-    configHash: sha256(stableStringify(config)),
-  };
-}
 
 /**
  * 生成一个 Browserify 语料 case。
@@ -440,36 +329,13 @@ export function generateBrowserifyCase({
 } = {}) {
   const variant = variantAt(BROWSERIFY_VARIANTS, index);
   const built = variant.build(seed, index);
-  const config = {
-    ...built.details,
-    kind: "browserify",
-    tier: "tested",
-    seed,
-    index,
-    variant: variant.name,
-    verdict: variant.verdict,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
-    resolver: RESOLVER,
-    obfuscations: [variant.name],
-    subset: SUBSET,
-  };
-
-  return {
-    id: `browserify-${variant.name}-${seed}-${index}`,
-    kind: "browserify",
-    variant: variant.name,
-    tier: "tested",
-    verdict: variant.verdict,
-    env: {},
-    original: built.original,
-    obfuscated: built.obfuscated,
-    config,
-    provenance: provenanceOf(built.original, built.obfuscated, config),
-  };
+  return testedVariantCase(
+    built,
+    variant,
+    { seed, index },
+    "browserify",
+    RESOLVER
+  );
 }
 
 const browserifyCaseModule = Object.freeze({

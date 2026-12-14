@@ -19,6 +19,7 @@
  * 本身（模块 id、索引、字段名），因此测试可以精确断言错误信息。
  */
 
+import { sha256, stableStringify } from "../../vv/harness/stable.js";
 import type { CoreEnvironment } from "../expression-core.js";
 
 /** 语料变体允许的裁决。 */
@@ -130,6 +131,101 @@ export interface CaseVariant {
   readonly reason: string | null;
   readonly check: string;
   readonly code: string | null;
+}
+
+/** 拒绝转换时以同一份源码生成输入与预期结果，每次构建独立对象。 */
+export function unchangedCases<
+  T extends { original: string; obfuscated: string },
+>(buildPair: (source: string) => T) {
+  return function refusal(
+    {
+      name,
+      reason,
+      check,
+      code = reason,
+    }: { name: string; reason: string; check: string; code?: string },
+    source: string
+  ) {
+    return {
+      name,
+      verdict: "refuse" as const,
+      reason,
+      check,
+      code,
+      build() {
+        return buildPair(source);
+      },
+    };
+  };
+}
+
+/** 对实际参与验证的两份源码与配置分别取哈希。 */
+export function provenanceOf(
+  original: string,
+  obfuscated: string,
+  config: GenerateOptions & { kind: string; tier: string }
+) {
+  return {
+    originalHash: sha256(original),
+    obfuscatedHash: sha256(obfuscated),
+    configHash: sha256(stableStringify(config)),
+  };
+}
+
+/** 只保留裁决字段，避免把变体生成器写入配置。 */
+export function expectedDecision({ reason, check, code }: ExpectedDecision) {
+  return { reason, check, code };
+}
+
+/** 从最终配置派生 case 元数据，保证哈希和被测源码一致。 */
+export function pairedCase<
+  T extends GenerateOptions & {
+    kind: string;
+    variant: string;
+    verdict: Verdict;
+    tier: string;
+  },
+>(
+  { original, obfuscated }: { original: string; obfuscated: string },
+  config: T,
+  idPrefix = config.kind
+) {
+  const { kind, variant, tier, verdict, seed, index } = config;
+  return {
+    id: `${idPrefix}-${variant}-${seed}-${index}`,
+    kind,
+    variant,
+    tier,
+    verdict,
+    env: {},
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
+  };
+}
+
+/** Construct a tested statement pair and hash its complete variant configuration. */
+export function testedVariantCase<Details extends object>(
+  built: { original: string; obfuscated: string; details: Details },
+  variant: CaseVariant,
+  { seed, index }: GenerateOptions,
+  kind: string,
+  resolver: string
+) {
+  return pairedCase(built, {
+    ...built.details,
+    kind,
+    tier: "tested",
+    seed,
+    index,
+    variant: variant.name,
+    verdict: variant.verdict,
+    expected: expectedDecision(variant),
+    resolver,
+    obfuscations: [variant.name],
+    subset: "cj-core-stmt-tested-v0",
+  });
 }
 
 /** 模块必须提供的字段。 */
