@@ -1,6 +1,5 @@
 import {
   buildEnvironmentSource,
-  createSandbox,
   hashJson,
   mulberry32,
   normalizeLimits,
@@ -9,6 +8,8 @@ import {
 import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+
+import { withSandbox } from "./sandbox-fixture.js";
 
 const LIMITS = { timeoutMs: 1000 };
 
@@ -110,9 +111,7 @@ describe("property-based engine invariants", () => {
   });
 
   it("virtual clock is monotonic for arbitrary advance sequences", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const random = mulberry32(0xc0_ff_ee);
       let elapsed = 0;
       let previousWall = sandbox.now();
@@ -147,8 +146,6 @@ describe("property-based engine invariants", () => {
       const startEpochMs = (clock as { startEpochMs: number }).startEpochMs;
 
       expect(sandbox.now()).toBe(startEpochMs + elapsed);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 });

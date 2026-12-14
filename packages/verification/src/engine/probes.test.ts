@@ -6,14 +6,14 @@ import {
 } from "@cj/engine";
 import { describe, expect, it } from "vitest";
 
+import { withSandbox } from "./sandbox-fixture.js";
+
 const RUNTIMES = ["quickjs", "vm"] as const;
 
 for (const runtime of RUNTIMES) {
   describe(`adversarial probes (${runtime})`, () => {
     it("passes the full probe set", async () => {
-      const sandbox = await createSandbox({ runtime });
-
-      try {
+      await withSandbox({ runtime }, (sandbox) => {
         const report = runProbes(sandbox);
 
         const failures = report.results.filter(
@@ -24,9 +24,7 @@ for (const runtime of RUNTIMES) {
         expect(report.total).toBe(PROBE_IDS.length);
         expect(report.probeSetHash).toBe(PROBE_SET_HASH);
         expect(report.status).toBe("pass");
-      } finally {
-        await sandbox.dispose();
-      }
+      });
     }, 30_000);
 
     it("produces an identical digest on an identical sandbox", async () => {

@@ -1,11 +1,9 @@
 import { createSandbox, runProbes } from "@cj/engine";
 import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
 import type { SandboxOutcome } from "@cj/engine/quickjs-sandbox.js";
-import type {
-  DecodedRecord,
-  DecodedValue,
-} from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
+
+import { recordOf, withSandbox } from "./sandbox-fixture.js";
 
 const at: <T>(items: readonly T[], index: number) => T = (items, index) => {
   const item = items.at(index);
@@ -15,24 +13,6 @@ const at: <T>(items: readonly T[], index: number) => T = (items, index) => {
   }
 
   return item;
-};
-
-const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  !(value instanceof Date) &&
-  !(value instanceof RegExp) &&
-  !(value instanceof Map) &&
-  !(value instanceof Set) &&
-  !ArrayBuffer.isView(value);
-
-const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
-  if (!isDecodedRecord(value)) {
-    throw new TypeError("expected a decoded record");
-  }
-
-  return value;
 };
 
 function successValue(outcome: SandboxOutcome) {
@@ -80,9 +60,7 @@ describe("traceless browser surface", () => {
   });
 
   it("normalizes native function source to the V8 single-line form", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(
         "[Function.prototype.toString.call(Object), Function.prototype.toString.call(Array.prototype.push), (function f() {}).bind(null).toString()]"
       );
@@ -92,15 +70,11 @@ describe("traceless browser surface", () => {
         "function push() { [native code] }",
         "function () { [native code] }",
       ]);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("emits V8-shaped stacks without host or interpreter traces", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(
         '(function probeStack() { try { throw new Error("probe"); } catch (error) { return error.stack; } })()'
       );
@@ -112,15 +86,11 @@ describe("traceless browser surface", () => {
       expect(result.value).not.toMatch(
         /bundle\.js|quickjs|cj-engine|node:|file:|\/Users\/|\/home\/|internal\//i
       );
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("exposes deterministic Intl output aligned with the configured timezone", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(
         "({ tag: Object.prototype.toString.call(Intl), number: new Intl.NumberFormat().format(1234.5), date: new Intl.DateTimeFormat().format(new Date(0)), zone: new Intl.DateTimeFormat().resolvedOptions().timeZone, local: new Date(0).toString() })"
       );
@@ -131,9 +101,7 @@ describe("traceless browser surface", () => {
       expect(recordOf(result.value).zone).toBe("America/Los_Angeles");
       expect(recordOf(result.value).local).toContain("GMT-0800");
       expect(recordOf(result.value).local).toContain("Pacific Standard Time");
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("keeps navigator property presence profile-specific", async () => {
@@ -193,9 +161,7 @@ describe("traceless browser surface", () => {
   });
 
   it("implements the DOM / canvas / platform API surface", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(`
         (function () {
           var div = document.createElement("div");
@@ -253,15 +219,11 @@ describe("traceless browser surface", () => {
         "[object CSS]",
         "[object VisualViewport]",
       ]);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("passes the probe set including the new stealth probes", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const report = runProbes(sandbox);
       expect(report.total).toBeGreaterThanOrEqual(64);
       // SAFETY: `failures` is a legacy field removed from the probe report; the
@@ -272,9 +234,7 @@ describe("traceless browser surface", () => {
       expect(report.results.filter((entry) => entry.status !== "pass")).toEqual(
         []
       );
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("applies the same stealth surface to the decoder sandbox", async () => {
