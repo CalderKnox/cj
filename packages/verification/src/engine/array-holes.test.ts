@@ -1,11 +1,8 @@
-import {
-  createSandbox,
-  decodeValue,
-  describeObservable,
-  fingerprintResult,
-} from "@cj/engine";
+import { decodeValue, describeObservable, fingerprintResult } from "@cj/engine";
 import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
+
+import { withSandbox } from "./sandbox-fixture.js";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 8, maxResultEntries: 50 };
 const RUNTIMES = ["quickjs", "vm"] as const;
@@ -96,9 +93,7 @@ describe("array hole observation", () => {
   for (const runtime of RUNTIMES) {
     describe(runtime, () => {
       it("distinguishes [, 1] from [undefined, 1]", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const hole = sandbox.evaluate("[, 1]");
           const explicit = sandbox.evaluate("[undefined, 1]");
 
@@ -119,15 +114,11 @@ describe("array hole observation", () => {
           expect(describeObservable(holeValue)).toBe("[[hole],1]");
           expect(describeObservable(explicitValue)).toBe("[undefined,1]");
           expect(fingerprintResult(hole)).not.toBe(fingerprintResult(explicit));
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("preserves all holes in new Array(3)", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const result = sandbox.evaluate("new Array(3)");
 
           expect(result.ok).toBe(true);
@@ -141,15 +132,11 @@ describe("array hole observation", () => {
           expect(describeObservable(resultValue)).toBe(
             "[[hole],[hole],[hole]]"
           );
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("preserves holes in a sparse dispatch table", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const result = sandbox.evaluate(
             "var table = []; table[0] = function () { return 0; }; table[2] = function () { return 2; }; table;"
           );
@@ -164,15 +151,11 @@ describe("array hole observation", () => {
           expect(resultValue[1]).toBeUndefined();
           expect(taggedType(resultValue[2])).toBe("function");
           expect(describeObservable(resultValue)).toContain("[hole]");
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("preserves holes created by deleting an element", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const result = sandbox.evaluate("var a = [1, 2, 3]; delete a[1]; a;");
 
           expect(result.ok).toBe(true);
@@ -180,36 +163,33 @@ describe("array hole observation", () => {
 
           expect(1 in resultValue).toBe(false);
           expect(describeObservable(resultValue)).toBe("[1,[hole],3]");
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("preserves a hole when the array is truncated", async () => {
-        const sandbox = await createSandbox({
-          runtime,
-          limits: { ...LIMITS, maxResultEntries: 2 },
-        });
+        await withSandbox(
+          {
+            runtime,
+            limits: { ...LIMITS, maxResultEntries: 2 },
+          },
+          (sandbox) => {
+            const result = sandbox.evaluate("[, 1, 2]");
 
-        try {
-          const result = sandbox.evaluate("[, 1, 2]");
+            expect(result.ok).toBe(true);
+            expect(result.truncated).toBe(true);
+            const resultValue = asArray(result.value);
 
-          expect(result.ok).toBe(true);
-          expect(result.truncated).toBe(true);
-          const resultValue = asArray(result.value);
-
-          expect(0 in resultValue).toBe(false);
-          expect(resultValue[1]).toBe(1);
-          expect(resultValue[2]).toEqual({
-            $type: "truncated",
-            reason: "entries",
-          });
-          expect(describeObservable(resultValue)).toBe(
-            '[[hole],1,{"$type":"truncated","reason":"entries"}]'
-          );
-        } finally {
-          await sandbox.dispose();
-        }
+            expect(0 in resultValue).toBe(false);
+            expect(resultValue[1]).toBe(1);
+            expect(resultValue[2]).toEqual({
+              $type: "truncated",
+              reason: "entries",
+            });
+            expect(describeObservable(resultValue)).toBe(
+              '[[hole],1,{"$type":"truncated","reason":"entries"}]'
+            );
+          }
+        );
       });
     });
   }

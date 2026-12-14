@@ -8,11 +8,9 @@ import {
   resolveConfig,
 } from "@cj/engine";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
-import type {
-  DecodedRecord,
-  DecodedValue,
-} from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
+
+import { recordOf, withSandbox } from "./sandbox-fixture.js";
 
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 4, maxResultEntries: 20 };
 
@@ -39,24 +37,6 @@ function objectOf(value: JsonSerializable | undefined) {
 
   return value;
 }
-
-const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  !(value instanceof Date) &&
-  !(value instanceof RegExp) &&
-  !(value instanceof Map) &&
-  !(value instanceof Set) &&
-  !ArrayBuffer.isView(value);
-
-const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
-  if (!isDecodedRecord(value)) {
-    throw new TypeError("expected a decoded record");
-  }
-
-  return value;
-};
 
 describe("engine config and environment", () => {
   it("resolves profiles and applies overrides without mutating input", () => {
@@ -119,38 +99,28 @@ describe("engine config and environment", () => {
 
 describe("engine evaluation contract", () => {
   it("returns primitives, arrays, objects and undefined members", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       expect(sandbox.evaluate("1 + 2").value).toBe(3);
       expect(sandbox.evaluate("'a' + 'b'").value).toBe("ab");
       expect(sandbox.evaluate("null").value).toBeNull();
 
       const { value } = sandbox.evaluate("({ a: 1, b: [2, 3], c: undefined })");
       expect(value).toEqual({ a: 1, b: [2, 3], c: undefined });
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("reports guest errors without host paths", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const result = sandbox.evaluate("throw new TypeError('boom')");
       expect(result.ok).toBe(false);
       expect(errorOf(result).name).toBe("TypeError");
       expect(errorOf(result).message).toContain("boom");
       expect(errorOf(result).message).not.toMatch(/\/Users\//);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("does not invoke result getters", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const result = sandbox.evaluate(
         "({ get trap() { throw new Error('must not run'); } })"
       );
@@ -161,72 +131,60 @@ describe("engine evaluation contract", () => {
         get: true,
         set: false,
       });
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("survives a Proxy whose ownKeys trap throws", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const result = sandbox.evaluate(
         "new Proxy({}, { ownKeys: function () { throw new Error('trap'); } })"
       );
 
       expect(result.ok).toBe(true);
       expect(result.value).toEqual({ $type: "opaque", tag: "Unreadable" });
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("truncates deep and wide results", async () => {
-    const sandbox = await createSandbox({
-      runtime: "quickjs",
-      limits: { timeoutMs: 1000, maxResultDepth: 2, maxResultEntries: 3 },
-    });
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, maxResultDepth: 2, maxResultEntries: 3 },
+      },
+      (sandbox) => {
+        const deep = sandbox.evaluate("({ a: { b: { c: { d: 1 } } } })");
+        expect(deep.truncated).toBe(true);
 
-    try {
-      const deep = sandbox.evaluate("({ a: { b: { c: { d: 1 } } } })");
-      expect(deep.truncated).toBe(true);
-
-      const wide = sandbox.evaluate("[1, 2, 3, 4, 5, 6]");
-      expect(wide.truncated).toBe(true);
-      expect(wide.value).toHaveLength(4);
-    } finally {
-      await sandbox.dispose();
-    }
+        const wide = sandbox.evaluate("[1, 2, 3, 4, 5, 6]");
+        expect(wide.truncated).toBe(true);
+        expect(wide.value).toHaveLength(4);
+      }
+    );
   });
 
   it("enforces the source length limit", async () => {
-    const sandbox = await createSandbox({
-      runtime: "quickjs",
-      limits: { ...LIMITS, maxSourceLength: 8 },
-    });
-
-    try {
-      const result = sandbox.evaluate("var a = 1; a");
-      expect(result.ok).toBe(false);
-      expect(errorOf(result).message).toMatch(/too large/);
-    } finally {
-      await sandbox.dispose();
-    }
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { ...LIMITS, maxSourceLength: 8 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate("var a = 1; a");
+        expect(result.ok).toBe(false);
+        expect(errorOf(result).message).toMatch(/too large/);
+      }
+    );
   });
 
   it("keeps working after guest code overwrites a bootstrap-style global", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       expect(
         sandbox.evaluate(
           "globalThis.__cj_serialize = function () { return 1; }"
         ).ok
       ).toBe(true);
       expect(sandbox.evaluate("({ a: 1 })").value).toEqual({ a: 1 });
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("refuses to evaluate after disposal", async () => {
@@ -240,9 +198,7 @@ describe("engine evaluation contract", () => {
 
 describe("engine virtual clock", () => {
   it("advances deterministically and fires timers", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const clock = sandbox.config.clock;
 
       if (!clock) {
@@ -265,8 +221,6 @@ describe("engine virtual clock", () => {
       expect(sandbox.advance(1)).toBe(1);
       expect(sandbox.evaluate("tick").value).toBe(1);
       expect(sandbox.evaluate("performance.now()").value).toBe(10);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 });

@@ -2,6 +2,8 @@ import { createSandbox } from "@cj/engine";
 import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
+import { withSandbox } from "./sandbox-fixture.js";
+
 const RUNTIMES = ["quickjs", "vm"] as const;
 
 const asArray: (value: DecodedValue) => DecodedValue[] = (value) => {
@@ -15,24 +17,21 @@ const asArray: (value: DecodedValue) => DecodedValue[] = (value) => {
 describe("adversarial execution bounds", () => {
   for (const runtime of RUNTIMES) {
     it(`${runtime}: interrupts an infinite loop`, async () => {
-      const sandbox = await createSandbox({
-        runtime,
-        limits: { timeoutMs: 80 },
-      });
-
-      try {
-        const result = sandbox.evaluate("while (true) {}");
-        expect(result.ok).toBe(false);
-        expect(result.timedOut).toBe(true);
-      } finally {
-        await sandbox.dispose();
-      }
+      await withSandbox(
+        {
+          runtime,
+          limits: { timeoutMs: 80 },
+        },
+        (sandbox) => {
+          const result = sandbox.evaluate("while (true) {}");
+          expect(result.ok).toBe(false);
+          expect(result.timedOut).toBe(true);
+        }
+      );
     });
 
     it(`${runtime}: closes constructor-chain host escapes`, async () => {
-      const sandbox = await createSandbox({ runtime });
-
-      try {
+      await withSandbox({ runtime }, (sandbox) => {
         const result = sandbox.evaluate(`
           (function () {
             var attempts = [];
@@ -71,61 +70,53 @@ describe("adversarial execution bounds", () => {
             String(label)
           ).toContain(value);
         }
-      } finally {
-        await sandbox.dispose();
-      }
+      });
     });
   }
 
   it("quickjs: enforces the memory limit", async () => {
-    const sandbox = await createSandbox({
-      runtime: "quickjs",
-      limits: { timeoutMs: 1000, memoryLimitBytes: 4 * 1024 * 1024 },
-    });
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, memoryLimitBytes: 4 * 1024 * 1024 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate('"x".repeat(20000000)');
+        expect(result.ok).toBe(false);
 
-    try {
-      const result = sandbox.evaluate('"x".repeat(20000000)');
-      expect(result.ok).toBe(false);
+        if (!result.error) {
+          throw new Error("expected a memory-limit error");
+        }
 
-      if (!result.error) {
-        throw new Error("expected a memory-limit error");
+        expect(result.error.message).toMatch(/memory|interrupt/i);
       }
-
-      expect(result.error.message).toMatch(/memory|interrupt/i);
-    } finally {
-      await sandbox.dispose();
-    }
+    );
   });
 
   it("quickjs: enforces the result string limit", async () => {
-    const sandbox = await createSandbox({
-      runtime: "quickjs",
-      limits: { timeoutMs: 1000, maxStringLength: 10 },
-    });
-
-    try {
-      const result = sandbox.evaluate('"x".repeat(100)');
-      expect(result.ok).toBe(true);
-      expect(result.truncated).toBe(true);
-      expect(result.value).toHaveLength(10);
-    } finally {
-      await sandbox.dispose();
-    }
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, maxStringLength: 10 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate('"x".repeat(100)');
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(true);
+        expect(result.value).toHaveLength(10);
+      }
+    );
   });
 
   it("does not re-read bootstrap state through guest globals", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       sandbox.evaluate(
         "globalThis.__cj_serialize = function () { return { hacked: true }; }; globalThis.__cj_drain_logs = function () { return { entries: [{ level: 'x', text: 'hacked' }], dropped: 0 }; };"
       );
       const result = sandbox.evaluate("({ clean: true })");
       expect(result.value).toEqual({ clean: true });
       expect(result.logs).toEqual([]);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("has the same environment source under both runtimes", async () => {
@@ -144,9 +135,7 @@ describe("adversarial execution bounds", () => {
 
 describe("guest -> host serialization allowlist", () => {
   it("does not instantiate a host global from a guest-controlled typed-array name", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs" });
-
-    try {
+    await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(`
         (function () {
           class X extends Uint8Array {}
@@ -162,8 +151,6 @@ describe("guest -> host serialization allowlist", () => {
         items: [1],
       });
       expect(result.value).not.toBeInstanceOf(Uint8Array);
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 });

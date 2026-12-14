@@ -1,6 +1,5 @@
 import {
   createClosedRuntime,
-  createSandbox,
   describeObservable,
   fingerprintResult,
   verifyEquivalence,
@@ -11,26 +10,10 @@ import type {
 } from "@cj/engine/runtime/serialize.js";
 import { describe, expect, it } from "vitest";
 
+import { recordOf, withSandbox } from "./sandbox-fixture.js";
+
 const LIMITS = { timeoutMs: 1000, maxResultDepth: 8, maxResultEntries: 50 };
 const RUNTIMES = ["quickjs", "vm"] as const;
-
-const isDecodedRecord = (value: DecodedValue): value is DecodedRecord =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  !(value instanceof Date) &&
-  !(value instanceof RegExp) &&
-  !(value instanceof Map) &&
-  !(value instanceof Set) &&
-  !ArrayBuffer.isView(value);
-
-const recordOf: (value: DecodedValue) => DecodedRecord = (value) => {
-  if (!isDecodedRecord(value)) {
-    throw new TypeError("expected a decoded record");
-  }
-
-  return value;
-};
 
 const addedOf: (value: DecodedValue) => DecodedRecord = (value) =>
   recordOf(recordOf(value).added);
@@ -45,9 +28,7 @@ describe("own property descriptor observation", () => {
   for (const runtime of RUNTIMES) {
     describe(runtime, () => {
       it("distinguishes a non-enumerable defineProperty from a plain assignment", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const plain = sandbox.evaluate(
             "(function () { var o = {}; o.x = 1; return o; })()"
           );
@@ -64,15 +45,11 @@ describe("own property descriptor observation", () => {
             configurable: false,
           });
           expect(fingerprintResult(plain)).not.toBe(fingerprintResult(hidden));
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("records enumerable / writable / configurable for non-default data properties", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const writableOnly = sandbox.evaluate(
             "(function () { var o = {}; Object.defineProperty(o, 'x', { value: 1, enumerable: true, writable: true }); return o; })()"
           );
@@ -90,15 +67,11 @@ describe("own property descriptor observation", () => {
           expect(fingerprintResult(writableOnly)).not.toBe(
             fingerprintResult(fullyDefault)
           );
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("distinguishes an accessor from a data property", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const data = sandbox.evaluate(
             "(function () { var o = {}; Object.defineProperty(o, 'x', { value: 1 }); return o; })()"
           );
@@ -113,15 +86,11 @@ describe("own property descriptor observation", () => {
           expect(recordOf(recordOf(accessor.value).x).enumerable).toBe(false);
           expect(recordOf(recordOf(accessor.value).x).configurable).toBe(false);
           expect(fingerprintResult(data)).not.toBe(fingerprintResult(accessor));
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("distinguishes getter-only from setter-only accessors", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const getter = sandbox.evaluate(
             "(function () { var o = {}; Object.defineProperty(o, 'x', { get: function () { return 1; } }); return o; })()"
           );
@@ -134,15 +103,11 @@ describe("own property descriptor observation", () => {
           expect(recordOf(recordOf(setter.value).x).get).toBe(false);
           expect(recordOf(recordOf(setter.value).x).set).toBe(true);
           expect(fingerprintResult(getter)).not.toBe(fingerprintResult(setter));
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
 
       it("observes symbol-keyed own properties and separates same-description symbols", async () => {
-        const sandbox = await createSandbox({ runtime, limits: LIMITS });
-
-        try {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const one = sandbox.evaluate(
             "(function () { var s = Symbol('x'); var o = {}; o[s] = 1; return o; })()"
           );
@@ -161,17 +126,13 @@ describe("own property descriptor observation", () => {
             "@symbol:Symbol.iterator"
           );
           expect(fingerprintResult(one)).not.toBe(fingerprintResult(two));
-        } finally {
-          await sandbox.dispose();
-        }
+        });
       });
     });
   }
 
   it("distinguishes functions by name and length", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const alpha = sandbox.evaluate("(function alpha(a) { return a; })");
       const beta = sandbox.evaluate("(function beta(a) { return a; })");
       const alphaTwoArgs = sandbox.evaluate(
@@ -187,30 +148,22 @@ describe("own property descriptor observation", () => {
       expect(fingerprintResult(alpha)).not.toBe(
         fingerprintResult(alphaTwoArgs)
       );
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("includes function length in log previews without changing zero-arity text", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const zero = sandbox.evaluate("console.log(function () {}); 0");
       const one = sandbox.evaluate("console.log(function (a) {}); 0");
 
       expect(zero.logs).toEqual([{ level: "log", text: "[Function ]" }]);
       expect(one.logs).toEqual([{ level: "log", text: "[Function /1]" }]);
       expect(fingerprintResult(zero)).not.toBe(fingerprintResult(one));
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 
   it("regression: ordinary object / function / accessor fingerprints are unchanged", async () => {
-    const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
-
-    try {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       // 这些常量是 P3-B 改动前的 fingerprintResult 值；默认描述符必须
       // 继续走原有形状，否则普通程序的指纹会整体漂移。
       expect(
@@ -230,9 +183,7 @@ describe("own property descriptor observation", () => {
       ).toBe(
         "b081aa1a5d12e9e60223467b064206b6c45ca9130c93a70131d88619160b4edf"
       );
-    } finally {
-      await sandbox.dispose();
-    }
+    });
   });
 });
 
