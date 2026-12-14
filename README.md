@@ -947,6 +947,7 @@ cj 是一个以保留程序行为为目标的源码到源码编译器。它把�
 | --- | --- |
 | 关注点分离 · 门面与适配器 | [库入口](packages/cj/src/index.ts) 汇总公共 API；[CLI](packages/cj/src/cli.ts) 负责 IO 和模式分派，[选项注册表](packages/cj/src/cli/options.ts) 统一解析、校验与帮助，[适配器](packages/cj/src/cli/adapters.ts) 将 CLI 模型映射为库参数。 |
 | 编译器流水线 · 守卫式重写 | [Babel pass](packages/restore/src/transformer) 用 AST 形状、绑定和效果证据判定某处能否改写；[共享固定点驱动](packages/core/src/shared/fixpoint.ts) 负责检测收敛、振荡与轮次耗尽，[rebuild](packages/restore/src/rebuild.ts) 负责结构契约和候选验收。 |
+| 共享算法 · 单一实现 | [图遍历](packages/core/src/shared/graph-traversal.ts) 与[立即支配者](packages/core/src/shared/dominators.ts) 为 CFG / CDG / CFA / 支配树提供同一逆后序、可达性、环与 CHK 求解；[预算](packages/core/src/shared/budgets.ts) 统一轮次策略和正整数校验，[作用域工具](packages/core/src/utils/scope.ts) 统一函数绑定与 declarator 解析。 |
 | 职责隔离 · 分析与变换 | [分析门面](packages/analysis/src/index.ts) 提供只读报告，可消费外部运行时观测；[还原编排](packages/restore/src/restore.ts) 负责可选的动态采集，并把证据交给对应的裁决逻辑。 |
 | 最小权限 · 隔离与有界观测 | [引擎门面](packages/engine/src/index.ts) 封装执行、资源限制、序列化与观测；[等价检查](packages/engine/src/equivalence.ts) 在封闭环境下比较重放。结论的适用范围由[运行时证明义务](docs/engine-verification.md)界定。 |
 | 默认拒绝 · 分阶段验收 | `rebuildBundle` 执行静态重建；严格 `restoreProgram` 对变更候选要求封闭运行时证据；`cleanBundle` 强制严格验证，并对通过验证的结果执行输出 lint。候选被拒绝时返回原始源码，审计记录拒绝原因。 |
@@ -981,7 +982,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/core/` | Babel / 文件 / Scope / 全局污染 / 固定点等无业务依赖原语 |
+| `packages/core/` | Babel / 文件 / Scope / 图遍历 / 支配者 / 全局污染 / 固定点 / 预算等无业务依赖原语 |
 | `packages/engine/` | QuickJS、隔离、资源限制、快照、指纹与等价验证 |
 | `packages/analysis/` | 只读 CFG、数据流、CPG、CJIR 与洞察 |
 | `packages/restore/` | 守卫式变换、重建、还原、清洁与输出门禁 |
@@ -993,7 +994,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 
 1. 在 `packages/restore/src/transformer/` 对应子目录新建实现（TypeScript）；Babel visitor 只能定义在该目录，例外是 `packages/restore/src/rebuild.ts` 与 `packages/restore/src/verified-reduction.ts` 里内联的 pass；
 2. 导出方式随子目录而定：有 `index.ts` barrel 的子目录从 barrel re-export；没有 barrel 的子目录（以及 barrel 目录中不经 barrel 导出的 pass）由调用方直接从实现文件导入；
-3. 快速路径的 pass 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入（`protectDirectives()` 必须保持最后）；只在 rebuild 生效的 pass 在 `packages/restore/src/rebuild.ts` 的 `transformOptions()` 中、`protectDirectives` 之前注册；
+3. 快速路径的 pass 在 `packages/restore/src/deobfuscate.ts` 的 `buildPlugins()` 中按需要加入（`protectDirectives()` 必须保持最后）；只在 rebuild 生效的 pass 在 `packages/restore/src/rebuild.ts` 的 `REBUILD_PASSES` 注册，并在 `DEFAULT_TRANSFORMS` 增加同名 flag；`transformOptions()` 会在保护 pass 之前插入它们，并校验基础 pass 列表仍以保护 pass 结束；
 4. 在 `packages/verification/src/` 中同时提供接受与拒绝样例，并断言输出形态、运行时语义和审计原因；
 5. `buildPlugins()` 使用的每个 pass 工厂都必须在 `ontology/facts/cj-facts.ttl` 登记为 `cj:TransformPass`（仅测试白名单内的既有 pass 例外），并由 `packages/verification/src/ontology-facts.test.ts` 强制；Guard / sourceFile 证据同步更新。
 
@@ -1049,13 +1050,13 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 
 测试命令见[开发命令](#开发命令)。
 
-测试全部位于 `packages/verification/src/`，覆盖各 pass 的接受 / 拒绝样例与安全边界、`rebuild` / `restore` / `clean` 的 fail-closed 语义与性质测试，以及随机生成程序和真实 bundle 上**原代码 vs 去混淆代码的运行时行为对比**。分析与洞察的只读契约（CPG、洞察、`audit.insight`）同样在那里测试。除配对语料外，`corpus/real/` 还收录了公开发布的真实 bundle；其来源、许可、sha256、测量算法与基线见[真实 bundle 度量](docs/real-bundle-metrics.md)。
+测试全部位于 `packages/verification/src/`，覆盖各 pass 的接受 / 拒绝样例与安全边界、`rebuild` / `restore` / `clean` 的 fail-closed 语义与性质测试，以及随机生成程序和真实 bundle 上**原代码 vs 去混淆代码的运行时行为对比**。共享 fixture 由 `packages/verification/src/fixture-execution.ts`、`packages/verification/src/transform-assertions.ts`、`packages/verification/src/engine/sandbox-fixture.ts` 与 `packages/verification/src/cli/fixture-io.ts` 统一执行、断言、sandbox 清理和 CLI I/O，pass / adjudication 夹具则分别集中在 `packages/verification/src/restore/pass-fixtures.ts` 与 `packages/verification/src/restore/adjudication-fixtures.ts`。分析与洞察的只读契约（CPG、洞察、`audit.insight`）同样在那里测试。除配对语料外，`corpus/real/` 还收录了公开发布的真实 bundle；其来源、许可、sha256、测量算法与基线见[真实 bundle 度量](docs/real-bundle-metrics.md)。
 
 ## Verification & Validation（严格 V&V）
 
 `pnpm vv` 执行完整验收，`pnpm vv:json` 输出机器可读结果。
 证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规格](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
-门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。
+门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。 `validate/rebuild` 与 `validate/restore` 共用 `packages/verification/src/vv/validate/adjudication.ts` 的裁决证据断言，避免两个 lane 对同一审计契约产生漂移。
 
 ## 已知限制
 

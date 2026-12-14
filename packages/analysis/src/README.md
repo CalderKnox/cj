@@ -24,6 +24,8 @@
 `lattice.ts` 是共享的格运算与不动点原语，`report.ts` 负责报告稳定化， `cross-validate.ts` 负责集合内静态证据合并；`symbolic-concolic.ts` 是符号
 执行的具体输入桥（helper，不单独构成分析层）。它们都属于实现基础设施。
 
+`@cj/core/shared/graph-traversal.ts` 与 `@cj/core/shared/dominators.ts` 拥有通用可达性、逆后序、环和立即支配者求解；分析层只提供 CFG / 调用图的节点与边语义、域约束和预算，不复制图算法。公共文档中的 CDG、CFA、支配树与依赖环结果都是这些共享原语的领域实例。
+
 Cut 0 之后，调用相关的共享基础设施（效果格、调用形状、调用解析、内在效果、调用边界与调用 op）同样由 `taxonomy.test.ts` 登记为基础设施。`js.call` 与 `js.tagged_template` op 记录由 `buildCallOps` 从 v2 call-like op 投影，callgraph 消费并在构建时运行 `verifyOps`；失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。按 op 名查询的 registry 仍延后到出现需要它的消费者时。
 
 CPG 投影是另一组基础设施，不是第 11 个 MECE 层，模块清单同样由 `taxonomy.test.ts` 登记。

@@ -59,7 +59,7 @@
 - 每个函数：支配集、直接支配者、支配深度；自然循环的 header / latch / body；SCC；可归约性；能到达出口的节点。
 - 程序级：沿**已解析调用边**的函数可达性、不可达函数、递归调用环、最大调用深度。
 - 边界：不可达函数只是“静态解析不可达”，动态派发仍可能触达（`cfa-unreachable-static-only`）；支配迭代有预算，超限 `complete=false`。
-- 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)，因此默认预算下不再因“初始支配集平方级”而不可达；未收敛仍记 `cfa-dominator-budget`。
+- 复杂度：只保存 O(V) 的 immediate dominator（Cooper–Harvey–Kennedy），支配查询用支配树区间编号做到 O(1)，支配深度用记忆化做到 O(V)，因此默认预算下不再因“初始支配集平方级”而不可达；CHK 固定点由 `packages/core/src/shared/dominators.ts` 提供，CFA 只拥有 CFG 域与预算，未收敛仍记 `cfa-dominator-budget`。
 - 规模证据：`node packages/verification/dist/optimization/cfa-scale-benchmark.js` 在确定性菱形链 CFG 上复现前后延迟 / 峰值 RSS；语义用 `packages/verification/src/analysis/cfa.test.ts` 的参考实现差分验证。
 
 ### 5.2 基于约束的分析（`constraints.ts`）

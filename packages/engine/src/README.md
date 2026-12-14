@@ -5,8 +5,8 @@
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `sandbox.ts` | 统一沙箱入口 `createSandbox()`：解析配置、构建环境源码、创建运行时并取走引导函数 |
-| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动 |
-| `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等 |
+| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
+| `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等；`environment.ts` 统一清理源码与页面 URL 派生 |
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
 | `closed.ts` / `snapshot.ts` / `describe.ts` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
 | `equivalence.ts` | 重放、差分与行为等价判定 |
@@ -89,7 +89,7 @@ createSandbox(options)
 
 ## 配置模型
 
-沙箱配置由 `profile`、`seed`、`shims`、`overrides`、`limits`、`policy` 与 `clock` 组成，选项形状见 `packages/engine/src/sandbox.ts` 的 `SandboxOptions`：补环境字段以 `packages/engine/src/shim/config.ts` 为准，可用 profile 见其 `PROFILES`；`limits` 字段见 `packages/engine/src/runtime/limits.ts` 的 `RuntimeLimits`；`seed` 同时驱动 `Math.random` 与 `crypto` 熵流；可用 installer 见 `packages/engine/src/shim/installers/index.ts` 的 `INSTALLER_NAMES`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
+沙箱配置由 `profile`、`seed`、`shims`、`overrides`、`limits`、`policy` 与 `clock` 组成，选项形状见 `packages/engine/src/sandbox.ts` 的 `SandboxOptions`：补环境字段以 `packages/engine/src/shim/config.ts` 为准，可用 profile 见其 `PROFILES`；profile 由 `profileDefaults()`、屏幕 / 时钟工厂与 `chromeNavigator()` 组合只读身份基线，解析优先级仍为 profile 默认值 < `overrides` < 顶层 section < 显式字段。`limits` 字段见 `packages/engine/src/runtime/limits.ts` 的 `RuntimeLimits`；`seed` 同时驱动 `Math.random` 与 `crypto` 熵流；可用 installer 见 `packages/engine/src/shim/installers/index.ts` 的 `INSTALLER_NAMES`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
 同一注入块内按序声明，仍然不携带宿主闭包。
 
 ### 去特征层（stealth / platform / intl / webapi）
@@ -104,6 +104,7 @@ createSandbox(options)
 ## 确定性
 
 - `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由 `identity.ts` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
+- QuickJS 与 `vm` 都经 `runtime/normalize.ts` 解码同一棵序列化树与截断标记，清理源码与用户脚本 URL 也由 `shim/environment.ts` 的共享 helper 生成；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
 - 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）。
 

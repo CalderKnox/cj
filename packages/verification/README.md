@@ -4,7 +4,7 @@
 
 ## 布局
 
-源码都在 `packages/verification/src/`，V&V harness 在 `packages/verification/src/vv/`；各目录职责以源码为准。
+源码都在 `packages/verification/src/`，V&V harness 在 `packages/verification/src/vv/`；各目录职责以源码为准。共享测试设施集中在 `packages/verification/src/fixture-execution.ts`、`packages/verification/src/transform-assertions.ts`、`packages/verification/src/engine/sandbox-fixture.ts`、`packages/verification/src/cli/fixture-io.ts`、`packages/verification/src/restore/pass-fixtures.ts` 与 `packages/verification/src/restore/adjudication-fixtures.ts`；V&V 的配置校验和 rebuild / restore 裁决断言分别由 `packages/verification/src/vv/config.ts` 与 `packages/verification/src/vv/validate/adjudication.ts` 拥有。
 
 ## 命令
 
@@ -14,4 +14,5 @@
 
 - 只依赖 `cj`、`@cj/restore`、`@cj/engine`、`@cj/analysis`、`@cj/core`，不被它们依赖：由 `src/source-layout.test.ts` 强制。
 - strict TypeScript，不引入 `.js`、`any`、`@ts-ignore` 或 `@ts-nocheck`：由 `tsc`、`src/source-layout.test.ts` 与 lint 预设强制。
+- 新 guard / pass 证据必须同时覆盖接受与拒绝；reconstruction 能力模块通过 `packages/verification/src/reconstruction/cases/contract.ts` 的 `verdict`、期望 `check` / `code` 与 provenance 契约登记两类结果。
 - 证据、阈值与 lane 定义是 fail-closed 契约：改动 `packages/verification/src/vv/baselines/` 或 `packages/verification/src/vv/config.json` 的 PR 必须在描述里写原因，由 `.github/workflows/reusable-ci.yml` 的 `baseline-rationale` job 用 `.github/scripts/assert-baseline-rationale.mjs` 强制，测试是 `src/baseline-rationale.test.ts`。

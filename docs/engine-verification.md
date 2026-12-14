@@ -59,6 +59,7 @@
   探针摘要。
 - 依据：配置只含 JSON 数据；`mulberry32` 源码由同一实现注入；对象 key 顺序在
   构建期固定。
+- 两个运行时的序列化树与截断标记统一经 `packages/engine/src/runtime/normalize.ts` 解码；无痕清理源码与用户脚本 URL 由 `packages/engine/src/shim/environment.ts` 从同一份配置生成，避免 QuickJS / `vm` 在证据归一化上漂移。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
 

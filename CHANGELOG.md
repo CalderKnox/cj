@@ -12,6 +12,13 @@
 - 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
 - 代理文本消融工具适配 verification workspace 布局：准备脚本定位仓库根、打包探针使用被测工作区依赖，审计识别 `packages/` 与 `scripts/` 下的 Markdown。
 
+#### 仓库级内部重构与证据刷新（2026-12-14）
+
+- 完成仓库级内部重构：分析与还原共享图遍历 / 立即支配者、正整数预算和 Scope helper；测试侧统一 fixture 执行、变换断言、CLI I/O、sandbox 生命周期及 pass / adjudication 夹具。
+- 引擎统一 QuickJS / `vm` 的结果树与截断标记归一化、无痕清理源码和页面 URL 派生，并以只读 profile 工厂组合浏览器身份基线；还原流水线合并 rebuild / restore / clean 的选项投影与审计输出，`clean` 的沙箱与非沙箱路径共用 restore 和输出 lint 门禁。
+- V&V 复用裁决检查与配置校验；reconstruction harness 以显式 restore-family 注册表及共享 program-pair / provenance 测量统一接受与拒绝证据；ontology facts 同步源码、模块依赖和证据指针。
+- 本地验收：**3042 tests** 通过，完整六阶段 V&V **ACCEPTED**。除上述内部边界与证据结构外，公开 CLI 语义以及 `rebuild` / `restore` / `clean` 的 fail-closed 回退保持不变。
+
 #### 真实 bundle 语料与 ES6 还原深度（2026-12-12）
 
 - 新增真实 bundle 语料 `corpus/real/`：106 个 npm 发布 dist 文件（7.48 MiB），逐条记录 registry / CDN URL、抓取时间、SPDX 许可（选定宽松分支）与 sha256；抓取失败（过大 7、占位 stub 10、registry 元数据 6、许可未入选 5）写入 `manifest.json.failures`，ESM 入口不丢弃，保留后按 `excludedModule` 计入 eligible 排除（5 个）。抓取脚本 `scripts/fetch-real-corpus.mjs` 只下载与解析，不执行语料；执行仍只发生在 quickjs-wasi 封闭运行时。语料字节是证据，`.gitattributes` 对 `corpus/real/bundles/**` 关闭换行归一化（`-text`）与文本 diff（`-diff`）；否则带 CRLF 的发布文件在 checkout 后 sha256 不再匹配。

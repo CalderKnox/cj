@@ -53,6 +53,8 @@
 - 外部混淆器（javascript-obfuscator / obfuscator.io / jsjiami v7 / jsconfuser / sojson / jsfuck）以 `EXTERNAL_OBFUSCATORS` 清单固定版本与配置；适配器
   接入后必须把 config hash 写入 evidence。
 
+共享 `restoreProgram` 验证的 alias-table、factory-table、nested-table、slice-table、array-method-table、json-literal、numeric-builtin、object-global、split-string、array-projection 与 sequence-split 族由 `packages/verification/src/reconstruction/restore-families.ts` 的 `RESTORE_FAMILIES` 注册；benchmark 与 CLI 共用该注册表和 `measureProgramPair()`，能力模块的接受 / 拒绝 verdict、期望 `check` / `code` 与 provenance 形状由 `packages/verification/src/reconstruction/cases/contract.ts` 约束。
+
 `corpusHash` 绑定每个 case 的 `id + originalHash + obfuscatedHash + configHash`；
 改变语料会改变 hash，不能静默复用旧证据。
 

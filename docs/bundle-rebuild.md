@@ -35,6 +35,8 @@
 
 所有“没做”的决策都会进入 `audit.refusals`（具体 code 见各结构 pass 的 `refuse(...)` 调用），不会静默跳过。`audit.proofs` 的条目与定律标签由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 生成。
 
+rebuild 的开关与默认值以 `packages/restore/src/rebuild.ts` 的 `DEFAULT_TRANSFORMS` 为准，可选 pass 的顺序以同文件 `REBUILD_PASSES` 为准。`transformOptions()` 把注册 pass 插到 `buildPlugins()` 的 directive 保护 pass 之前，并校验基础 pass 列表仍以保护 pass 结束。
+
 两条跨 pass 约束决定了守卫的形状：声明合并 pass 会把 `var` 声明**下移**到赋值点，被删分支的提升绑定仍可能作为分支根节点存在，所以死分支折叠必须先检查分支根节点本身、再遍历后代（`hoisted-binding-in-branch`）；`var { x } = { get x() { ... } }` 的对象字面量本身是纯创建，但解构会触发 getter，守卫必须显式拒绝非 `Identifier` 的声明目标（`destructuring-declaration`）。
 
 ## 4. 算法

@@ -51,8 +51,7 @@ node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 `cdg.ts` 只在结构层上计算：
 
 1. 计算域 `D = 从入口可达 ∩ 能到达出口`；入口不可达的死代码不参与， `for (;;) {}` 一类“可达但无法到达出口”的节点记 `cdg-no-exit-path` 并令 CDG 不完整。
-2. 在反向 CFG（根为 `exit`）上按逆后序运行 Cooper–Harvey–Kennedy，
-   得到直接后支配者 `ipdom`。
+2. 在反向 CFG（根为 `exit`）上复用 `packages/core/src/shared/dominators.ts` 的 immediate-dominator 求解器，按逆后序运行 Cooper–Harvey–Kennedy，得到直接后支配者 `ipdom`；反向可达与逆后序由 `packages/core/src/shared/graph-traversal.ts` 的共享图原语构造。
 3. 对每条 CFG 边 `(Y, Z)`，若 `Z` 不后支配 `Y`，从 `Z` 沿 `ipdom` 上溯到 `ipdom(Y)`（不含）之间的节点控制依赖于 `Y`。
 
 `try/catch/finally` 的异常地点在本仓库的 CFG 中本就是保守过近似（只有显式 `throw` 建异常边）；CPG 继承该过近似并记 `cpg-cdg-exception-approximate`，但不因此宣称 CDG 不完整。CDG 不是路径

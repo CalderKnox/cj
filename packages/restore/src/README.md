@@ -2,7 +2,9 @@
 
 `restore` 由原变换层升维而来：除了语法变换与分析、建模，还负责编排 `packages/engine/src` 提供的封闭运行时与等价性验证。各文件的职责不在本文件重复：分层职责见[还原规格 §2](../../../docs/restore-spec.md#2-分层架构)，包级定位见根 [README → 目录结构](../../../README.md#目录结构)。
 
-固定点驱动位于 `packages/core/src/shared/fixpoint.ts`：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；`rebuild` 在振荡或 `maxRounds` 未收敛时回退输入。动态求值只接收 `packages/engine/src` 提供的沙箱执行器，`rebuildBundle()` 仍然从不执行输入。
+固定点驱动位于 `packages/core/src/shared/fixpoint.ts`：所有流水线共用“上一轮输出 === 本轮输出”的终止语义；`rebuild` 在振荡或 `maxRounds` 未收敛时回退输入。`packages/restore/src/rebuild.ts` 的 `DEFAULT_TRANSFORMS` 与 `REBUILD_PASSES` 分别是 rebuild 开关和可选 pass 顺序的单一事实源；case 分支 / 状态表达式、全局引用、inline 应用与 Scope 解析等共享逻辑由 transformer 内的 helper 拥有，不改变各 pass 的接受 / 拒绝契约。动态求值只接收 `packages/engine/src` 提供的沙箱执行器，`rebuildBundle()` 仍然从不执行输入。
+
+`cleanBundle()` 的沙箱与非沙箱路径共用 `restoreForClean()` 强制 strict / verify / replays 下限，并在 `checkCleanOutput()` 汇合到同一输出 lint 门禁；这是 clean 审计、revert 与最终输出语义的唯一编排路径。
 
 封闭运行时与等价验证（`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`）位于 `packages/engine/src`，`restore` 经 `@cj/engine` 的根入口及其子路径（`equivalence.js`、`closed.js`、`hash.js` 等）使用它们。
 

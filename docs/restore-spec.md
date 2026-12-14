@@ -23,6 +23,8 @@
 `packages/core/src/utils` 保持为共享工具层；`packages/engine/src` 是运行时实现（含封闭运行时与
 等价验证），`restore` 只通过其公开 API 使用。
 
+通用图遍历与立即支配者求解位于 `packages/core/src/shared/`，分析 / restore 只提供 CFG、调用图或支配树所需的节点、边与预算语义。`packages/restore/src/clean.ts` 的沙箱与非沙箱路径共用同一 restore 选项投影和输出 lint 门禁，差异只保留在可选的沙箱预处理与 Stage A 证据上；任一阶段失败仍统一回退原始输入。
+
 沙箱路径（`--sandbox` / sample 预处理）还会把封闭纯表达式交给 QuickJS 求值
 并回填原始值；`dynamicConstants`（默认开）进一步允许表达式里的自由标识符
 参与求值，前提是混合分析在当前快照证明其为可字面量化原始常量（唯一到达
