@@ -346,14 +346,16 @@ cj:graphTraversalComponent a cj:Component ;
     rdfs:comment "按调用方给定的邻接顺序提供显式栈逆后序 / 后序和广度优先可达集合；dependencyCycles 用迭代 DFS 枚举回边及从根出发的诊断路径。CFA、CDG、两个 taxonomy 校验、cpg-verify 与还原支配树直接复用这份遍历逻辑，算法只读取传入邻接。"@zh ;
     cj:sourceFile "packages/core/src/shared/graph-traversal.ts" ;
     cj:evidence "reversePostorderOf / postorderFrom / reachableFrom / dependencyCycles are exported from packages/core/src/shared/graph-traversal.ts; callers control adjacency order and traversal budgets" ;
-    cj:documentedIn cj:insightDoc , cj:cpgDoc .
+    cj:documentedIn cj:insightDoc , cj:cpgDoc , cj:analysisReadmeDoc ,
+        cj:restoreSpecDoc , cj:readmeDoc .
 
 cj:dominatorsComponent a cj:Component ;
     rdfs:label "core/shared/dominators.ts"@en ;
     rdfs:comment "对调用方给定的根、逆后序与前驱函数迭代求立即支配者；返回 idom / rpoIndex / iterations / converged / workExceeded，工作预算超限时失败关闭。CFA、CDG 与还原支配树共用该求解器，不再各自复制 CHK 固定点。"@zh ;
     cj:sourceFile "packages/core/src/shared/dominators.ts" ;
     cj:evidence "solveImmediateDominators accepts a root, caller-ordered domain, predecessor lookup, maxIterations and maxWork, and returns idom / rpoIndex / iterations / converged / workExceeded" ;
-    cj:documentedIn cj:insightDoc , cj:bundleRebuildDoc .
+    cj:documentedIn cj:insightDoc , cj:cpgDoc , cj:analysisReadmeDoc ,
+        cj:restoreSpecDoc , cj:readmeDoc .
 
 cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cdg.ts"@en ;
