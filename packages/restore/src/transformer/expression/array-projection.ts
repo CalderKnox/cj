@@ -8,14 +8,11 @@ import {
   PROTOTYPE_WILDCARD,
 } from "@cj/core/utils/globals.js";
 
-import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
 import { literalDataToValue } from "./literal-data.js";
 import type { LiteralData } from "./literal-data.js";
-import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
-import { toLiteralNode } from "./literal-node.js";
-import type { LiteralValue } from "./literal-node.js";
-import { collectResultChain, readStaticPath } from "./projection-read.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
+import { replaceStaticProjection } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写后影响折叠结果。 */
 const ARRAY_FLAT = Array.prototype.flat;
@@ -85,33 +82,7 @@ export function resolveArrayProjections() {
             return;
           }
 
-          const chain = collectResultChain(callPath);
-
-          if (!chain || !isReadUse(chain.outermost)) {
-            return;
-          }
-
-          const resolved = readStaticPath(result, chain.keys);
-
-          if (!resolved.ok) {
-            return;
-          }
-
-          if (!isLiteralValue(resolved.value)) {
-            return;
-          }
-
-          const replacement = toLiteralNode(resolved.value);
-
-          if (!replacement) {
-            return;
-          }
-
-          if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
-            return;
-          }
-
-          chain.outermost.replaceWith(replacement);
+          replaceStaticProjection(callPath, result);
         },
       },
     },
@@ -232,15 +203,4 @@ function callConcat(receiver: LiteralData, args: readonly t.Node[]) {
 
   // SAFETY: every argument was converted to literal data before the call.
   return CONCAT.apply(receiver, values) as LiteralData;
-}
-
-function isLiteralValue(value: unknown): value is LiteralValue {
-  return (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
 }

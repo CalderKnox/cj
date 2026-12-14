@@ -1,7 +1,10 @@
 import type { NodePath } from "@babel/traverse";
 
+import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import type { LiteralData } from "./literal-data.js";
-import { getStaticPropertyKey } from "./literal-lookup.js";
+import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
+import { toLiteralNode } from "./literal-node.js";
+import type { LiteralValue } from "./literal-node.js";
 
 const HAS_OWN = Object.hasOwn;
 
@@ -116,4 +119,45 @@ function arrayIndex(key: string) {
   const index = Number(key);
 
   return Number.isSafeInteger(index) ? index : null;
+}
+
+/** 只替换只读、原始值终点，避免引入指令序言。 */
+export function replaceStaticProjection(
+  callPath: NodePath,
+  value: LiteralData
+) {
+  const chain = collectResultChain(callPath);
+
+  if (!chain || !isReadUse(chain.outermost)) {
+    return;
+  }
+
+  const resolved = readStaticPath(value, chain.keys);
+
+  if (!resolved.ok || !isLiteralValue(resolved.value)) {
+    return;
+  }
+
+  const replacement = toLiteralNode(resolved.value);
+
+  if (!replacement) {
+    return;
+  }
+
+  if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
+    return;
+  }
+
+  chain.outermost.replaceWith(replacement);
+}
+
+function isLiteralValue(value: unknown): value is LiteralValue {
+  return (
+    value === null ||
+    value === undefined ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  );
 }

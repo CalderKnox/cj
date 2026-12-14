@@ -682,23 +682,15 @@ function capturedIdentifierSet(programPath: NodePath<t.Program>) {
 }
 
 function isReplaceableIdentifier(path: NodePath) {
-  if (!path.isIdentifier()) {
+  if (
+    !path.isIdentifier() ||
+    !path.isReferencedIdentifier() ||
+    isWritePosition(path)
+  ) {
     return false;
   }
 
-  if (!path.isReferencedIdentifier()) {
-    return false;
-  }
-
-  if (isWritePosition(path)) {
-    return false;
-  }
-
-  if (isShorthandValue(path)) {
-    return false;
-  }
-
-  if (isModuleSpecifier(path)) {
+  if (isShorthandValue(path) || isModuleSpecifier(path)) {
     return false;
   }
 

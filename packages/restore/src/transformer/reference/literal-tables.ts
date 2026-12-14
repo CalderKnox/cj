@@ -195,11 +195,7 @@ function analyze(
     // 字面量化（整表保持原样）；动态键、缺失键、未初始化读取只跳过当前引用。
     const replacement = table.resolve(key);
 
-    if (!replacement) {
-      continue;
-    }
-
-    if (!canReplaceWithStringLiteral(memberPath, replacement)) {
+    if (!replacement || !canReplaceWithStringLiteral(memberPath, replacement)) {
       continue;
     }
 
@@ -333,11 +329,10 @@ function resolveMethodReference(
     return null;
   }
 
-  if (!isInitializedBeforeRead(binding, callPath)) {
-    return null;
-  }
-
-  if (!canReplaceWithStringLiteral(callPath, replacement)) {
+  if (
+    !isInitializedBeforeRead(binding, callPath) ||
+    !canReplaceWithStringLiteral(callPath, replacement)
+  ) {
     return null;
   }
 
@@ -391,25 +386,17 @@ function resolveSlice(
   }
 
   // 结果数组整体暴露：数组身份可观测，不折。
-  if (keys.length === 0) {
-    return null;
-  }
-
-  if (!isReadUse(outermost)) {
-    return null;
-  }
-
-  if (!isInitializedBeforeRead(binding, outermost)) {
+  if (
+    keys.length === 0 ||
+    !isReadUse(outermost) ||
+    !isInitializedBeforeRead(binding, outermost)
+  ) {
     return null;
   }
 
   const replacement = resolveChain(t.arrayExpression(sliced), keys);
 
-  if (!replacement) {
-    return null;
-  }
-
-  if (!canReplaceWithStringLiteral(outermost, replacement)) {
+  if (!replacement || !canReplaceWithStringLiteral(outermost, replacement)) {
     return null;
   }
 
@@ -437,11 +424,11 @@ function evaluatePrimitiveArrayMethod(
     }
 
     case "at": {
-      if (typeof ARRAY_AT !== "function") {
-        return null;
-      }
-
-      if (args.length !== 1 || typeof args[0] !== "number") {
+      if (
+        typeof ARRAY_AT !== "function" ||
+        args.length !== 1 ||
+        typeof args[0] !== "number"
+      ) {
         return null;
       }
 

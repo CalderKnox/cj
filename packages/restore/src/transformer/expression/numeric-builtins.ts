@@ -12,6 +12,10 @@ import {
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
+import {
+  allGlobalReferencesMatch,
+  isReadPosition,
+} from "./global-references.js";
 import { toLiteralNode } from "./literal-node.js";
 
 /**
@@ -107,7 +111,11 @@ export function resolveNumericBuiltins() {
               taint.hasDirectEval ||
               taint.hasDynamicCode ||
               taint.hasWith ||
-              !hasOnlyDirectMathReferences(programPath),
+              !allGlobalReferencesMatch(
+                programPath,
+                "Math",
+                isSafeMathReference
+              ),
           };
         },
       },
@@ -147,11 +155,10 @@ export function resolveNumericBuiltins() {
 
           const replacement = toReplacement(outcome.value);
 
-          if (!replacement) {
-            return;
-          }
-
-          if (!canReplaceWithStringLiteral(callPath, replacement)) {
+          if (
+            !replacement ||
+            !canReplaceWithStringLiteral(callPath, replacement)
+          ) {
             return;
           }
 
@@ -177,11 +184,10 @@ function resolveTarget(
 
     const objectPath = calleePath.get("object");
 
-    if (!objectPath.isIdentifier({ name: "Math" })) {
-      return null;
-    }
-
-    if (!isUnshadowedGlobal(objectPath, "Math", guard.taint)) {
+    if (
+      !objectPath.isIdentifier({ name: "Math" }) ||
+      !isUnshadowedGlobal(objectPath, "Math", guard.taint)
+    ) {
       return null;
     }
 
@@ -207,11 +213,10 @@ function resolveTarget(
 
   const { name } = calleePath.node;
 
-  if (!isGlobalFunctionName(name)) {
-    return null;
-  }
-
-  if (!isUnshadowedGlobal(calleePath, name, guard.taint)) {
+  if (
+    !isGlobalFunctionName(name) ||
+    !isUnshadowedGlobal(calleePath, name, guard.taint)
+  ) {
     return null;
   }
 
@@ -237,41 +242,15 @@ function isGlobalFunctionName(name: string): name is GlobalFunctionName {
  * 每个未遮蔽的全局 `Math` 引用都必须是白名单方法的直接调用，或只读常量读取。
  * 别名、`Math.random`、间接 `.call` 或任何写入都整体禁用本 pass。
  */
-function hasOnlyDirectMathReferences(programPath: NodePath<t.Program>) {
-  let safe = true;
-
-  programPath.traverse({
-    ReferencedIdentifier(
-      referencePath: NodePath<t.Identifier | t.JSXIdentifier>
-    ) {
-      if (!safe || referencePath.node.name !== "Math") {
-        return;
-      }
-
-      // 局部遮蔽的 Math 由调用点的 `isUnshadowedGlobal` 负责拒绝。
-      if (referencePath.scope.getBinding("Math")) {
-        return;
-      }
-
-      if (!isSafeMathReference(referencePath)) {
-        safe = false;
-      }
-    },
-  });
-
-  return safe;
-}
-
 function isSafeMathReference(
   referencePath: NodePath<t.Identifier | t.JSXIdentifier>
 ) {
   const memberPath = referencePath.parentPath;
 
-  if (!memberPath?.isMemberExpression()) {
-    return false;
-  }
-
-  if (memberPath.node.object !== referencePath.node) {
+  if (
+    !memberPath?.isMemberExpression() ||
+    memberPath.node.object !== referencePath.node
+  ) {
     return false;
   }
 
@@ -291,11 +270,10 @@ function isSafeMathReference(
 
   const callPath = memberPath.parentPath;
 
-  if (!callPath?.isCallExpression()) {
-    return false;
-  }
-
-  if (callPath.node.callee !== memberPath.node) {
+  if (
+    !callPath?.isCallExpression() ||
+    callPath.node.callee !== memberPath.node
+  ) {
     return false;
   }
 
@@ -306,27 +284,6 @@ function isSafeMathReference(
   }
 
   return true;
-}
-
-function isReadPosition(memberPath: NodePath<t.MemberExpression>) {
-  if (!memberPath.isReferenced()) {
-    return false;
-  }
-
-  const parent = memberPath.parentPath;
-
-  if (parent?.isUnaryExpression({ operator: "delete" })) {
-    return false;
-  }
-
-  if (parent?.isUpdateExpression()) {
-    return false;
-  }
-
-  return !(
-    (parent?.isForInStatement() || parent?.isForOfStatement()) &&
-    parent.node.left === memberPath.node
-  );
 }
 
 function evaluate(target: BuiltinTarget, values: PrimitiveConstant[]) {

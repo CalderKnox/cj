@@ -445,11 +445,7 @@ function classifyIdentifier(
 
   const resolved = context.resolveBinding(path);
 
-  if (!resolved) {
-    return null;
-  }
-
-  if (!toLiteralNode(resolved.value)) {
+  if (!resolved || !toLiteralNode(resolved.value)) {
     return null;
   }
 
@@ -474,11 +470,10 @@ function classifyMember(
 ) {
   const { node } = path;
 
-  if (isOptionalNode(node)) {
-    return null;
-  }
-
-  if (!isSafeMember(path, context.programScope, context.taint)) {
+  if (
+    isOptionalNode(node) ||
+    !isSafeMember(path, context.programScope, context.taint)
+  ) {
     return null;
   }
 
@@ -561,11 +556,7 @@ function classifyCall(
   const receiverKind = classify(objectPath, context, depth + 1);
   const resultKind = methodResultKind(receiverKind, method);
 
-  if (resultKind == null) {
-    return null;
-  }
-
-  if (!classifyArguments(path, context, depth)) {
+  if (resultKind == null || !classifyArguments(path, context, depth)) {
     return null;
   }
 
@@ -581,15 +572,11 @@ function classifyGlobalCall(
   const { name } = callee.node;
   const kind = CLOSED_GLOBAL_CALLS.get(name);
 
-  if (!kind) {
-    return null;
-  }
-
-  if (!isClosedGlobal(callee, name, context)) {
-    return null;
-  }
-
-  if (!classifyArguments(path, context, depth)) {
+  if (
+    !kind ||
+    !isClosedGlobal(callee, name, context) ||
+    !classifyArguments(path, context, depth)
+  ) {
     return null;
   }
 
@@ -612,23 +599,15 @@ function classifyStaticCall(
 
   const spec = methods.get(method);
 
-  if (!spec) {
+  if (
+    !spec ||
+    !isClosedGlobal(objectPath, name, context) ||
+    isGlobalMemberWriteRisk(method, context.memberWrites)
+  ) {
     return null;
   }
 
-  if (!isClosedGlobal(objectPath, name, context)) {
-    return null;
-  }
-
-  if (isGlobalMemberWriteRisk(method, context.memberWrites)) {
-    return null;
-  }
-
-  if (!arityMatches(path, spec)) {
-    return null;
-  }
-
-  if (!classifyArguments(path, context, depth)) {
+  if (!arityMatches(path, spec) || !classifyArguments(path, context, depth)) {
     return null;
   }
 
@@ -695,11 +674,11 @@ function classifyObject(
 
     const property = propertyPath.node;
 
-    if (property.computed || property.shorthand) {
-      return null;
-    }
-
-    if (staticKey(property.key) === "__proto__") {
+    if (
+      property.computed ||
+      property.shorthand ||
+      staticKey(property.key) === "__proto__"
+    ) {
       return null;
     }
 

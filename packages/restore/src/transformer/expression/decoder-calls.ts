@@ -64,11 +64,7 @@ export function foldDecoderCalls() {
             memberWrites ?? undefined
           );
 
-          if (!replacement) {
-            return;
-          }
-
-          if (!canReplaceWithStringLiteral(path, replacement)) {
+          if (!replacement || !canReplaceWithStringLiteral(path, replacement)) {
             return;
           }
 
@@ -100,11 +96,10 @@ export function decodeCall(
   }
 
   if (t.isIdentifier(callee)) {
-    if (!STRING_DECODERS.has(callee.name)) {
-      return null;
-    }
-
-    if (!isUnshadowedGlobal(path, callee.name, taint)) {
+    if (
+      !STRING_DECODERS.has(callee.name) ||
+      !isUnshadowedGlobal(path, callee.name, taint)
+    ) {
       return null;
     }
 
@@ -141,11 +136,10 @@ export function decodeCall(
   ) {
     const method = callee.property.name;
 
-    if (method !== "fromCharCode" && method !== "fromCodePoint") {
-      return null;
-    }
-
-    if (!isUnshadowedGlobal(path, "String", taint)) {
+    if (
+      (method !== "fromCharCode" && method !== "fromCodePoint") ||
+      !isUnshadowedGlobal(path, "String", taint)
+    ) {
       return null;
     }
 

@@ -348,11 +348,11 @@ function cfgNodeFor(bundle: AnalysisBundle, path: NodePath) {
  * 读取点的唯一到达定义。返回 `{ definition, reference }` 或 null。
  */
 function uniqueDefinition(bundle: AnalysisBundle, readPath: NodePath) {
-  if (bundle.unavailable || !bundle.dataflow) {
-    return null;
-  }
-
-  if (bundle.dataflow.reachingDefinitions.converged === false) {
+  if (
+    bundle.unavailable ||
+    !bundle.dataflow ||
+    bundle.dataflow.reachingDefinitions.converged === false
+  ) {
     return null;
   }
 
@@ -463,11 +463,10 @@ function provesDeclaration(
     return null;
   }
 
-  if (proof.definition.kind !== "declaration") {
-    return null;
-  }
-
-  if (!definitionMatchesPath(bundle, proof.definition, bindingPath)) {
+  if (
+    proof.definition.kind !== "declaration" ||
+    !definitionMatchesPath(bundle, proof.definition, bindingPath)
+  ) {
     return null;
   }
 
@@ -499,21 +498,20 @@ function provesAssignment(
 
   const violation = violations[0];
 
-  if (!violation) {
-    return null;
-  }
-
-  if (!violation.isAssignmentExpression() || violation.node.operator !== "=") {
+  if (
+    !violation ||
+    !violation.isAssignmentExpression() ||
+    violation.node.operator !== "="
+  ) {
     return null;
   }
 
   const left = violation.get("left");
 
-  if (!left.isIdentifier()) {
-    return null;
-  }
-
-  if (left.scope.getBinding(left.node.name) !== binding) {
+  if (
+    !left.isIdentifier() ||
+    left.scope.getBinding(left.node.name) !== binding
+  ) {
     return null;
   }
 
@@ -535,11 +533,10 @@ function provesAssignment(
     return null;
   }
 
-  if (proof.definition.kind !== "assignment") {
-    return null;
-  }
-
-  if (!definitionMatchesPath(bundle, proof.definition, violation)) {
+  if (
+    proof.definition.kind !== "assignment" ||
+    !definitionMatchesPath(bundle, proof.definition, violation)
+  ) {
     return null;
   }
 
@@ -555,15 +552,12 @@ function resolveKeyFor(path: NodePath, table: ProgramAnalysis["table"]) {
 }
 
 function abstractStateAt(bundle: AnalysisBundle, path: NodePath) {
-  if (bundle.unavailable || !bundle.abstract) {
-    return null;
-  }
-
-  if (bundle.abstract.converged === false) {
-    return null;
-  }
-
-  if (hasHazard(bundle.abstract)) {
+  if (
+    bundle.unavailable ||
+    !bundle.abstract ||
+    bundle.abstract.converged === false ||
+    hasHazard(bundle.abstract)
+  ) {
     return null;
   }
 
@@ -780,11 +774,11 @@ function resolveTableMember(
 
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
-  if (!binding || !isBindingInitializedBeforeUse(binding, path)) {
-    return null;
-  }
-
-  if (isNonWritableGlobalBinding(binding)) {
+  if (
+    !binding ||
+    !isBindingInitializedBeforeUse(binding, path) ||
+    isNonWritableGlobalBinding(binding)
+  ) {
     return null;
   }
 
@@ -1001,11 +995,10 @@ function resolveIdentifier(
       next
     );
 
-    if (!resolved) {
-      return null;
-    }
-
-    if (!abstractAgrees(context, declaration.bundle, path, resolved.value)) {
+    if (
+      !resolved ||
+      !abstractAgrees(context, declaration.bundle, path, resolved.value)
+    ) {
       return null;
     }
 
@@ -1029,11 +1022,10 @@ function resolveIdentifier(
     next
   );
 
-  if (!resolved) {
-    return null;
-  }
-
-  if (!abstractAgrees(context, assignment.bundle, path, resolved.value)) {
+  if (
+    !resolved ||
+    !abstractAgrees(context, assignment.bundle, path, resolved.value)
+  ) {
     return null;
   }
 

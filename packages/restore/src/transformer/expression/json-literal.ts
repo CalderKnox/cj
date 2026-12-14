@@ -11,11 +11,11 @@ import {
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
+import { allGlobalReferencesMatch } from "./global-references.js";
 import { literalDataToValue } from "./literal-data.js";
-import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
 import { toLiteralNode } from "./literal-node.js";
-import type { LiteralValue } from "./literal-node.js";
-import { collectResultChain, readStaticPath } from "./projection-read.js";
+import { readStaticPath, replaceStaticProjection } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写 JSON 后影响折叠结果。 */
 const JSON_STRINGIFY = JSON.stringify;
@@ -276,40 +276,7 @@ function handleParse(callPath: NodePath<t.CallExpression>) {
 
   // 解析出的对象 / 数组身份可观测：只有继续静态索引 / 读 length 到原始值
   // 才折叠。
-  const chain = collectResultChain(callPath);
-
-  if (!chain || !isReadUse(chain.outermost)) {
-    return;
-  }
-
-  const resolved = readStaticPath(value, chain.keys);
-
-  if (!resolved.ok || !isLiteralValue(resolved.value)) {
-    return;
-  }
-
-  const replacement = toLiteralNode(resolved.value);
-
-  if (!replacement) {
-    return;
-  }
-
-  if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
-    return;
-  }
-
-  chain.outermost.replaceWith(replacement);
-}
-
-function isLiteralValue(value: unknown): value is LiteralValue {
-  return (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
+  replaceStaticProjection(callPath, value);
 }
 
 /**
@@ -339,46 +306,20 @@ function isDisabled(
     memberWrites.has(GLOBAL_MEMBER_WILDCARD) ||
     taint.prototypeTainted.has("toJSON") ||
     taint.prototypeTainted.has(GLOBAL_MEMBER_WILDCARD) ||
-    !hasOnlyDirectJsonLiteralReferences(programPath)
+    !allGlobalReferencesMatch(programPath, "JSON", isDirectJsonLiteralCall)
   );
 }
 
 /** 每个未遮蔽的全局 `JSON` 引用都必须是直接 stringify / parse 常量调用。 */
-function hasOnlyDirectJsonLiteralReferences(programPath: NodePath<t.Program>) {
-  let safe = true;
-
-  programPath.traverse({
-    ReferencedIdentifier(
-      referencePath: NodePath<t.Identifier | t.JSXIdentifier>
-    ) {
-      if (!safe || referencePath.node.name !== "JSON") {
-        return;
-      }
-
-      // 局部遮蔽的 JSON 由调用点的 `isUnshadowedGlobal` 负责拒绝。
-      if (referencePath.scope.getBinding("JSON")) {
-        return;
-      }
-
-      if (!isDirectJsonLiteralCall(referencePath)) {
-        safe = false;
-      }
-    },
-  });
-
-  return safe;
-}
-
 function isDirectJsonLiteralCall(
   referencePath: NodePath<t.Identifier | t.JSXIdentifier>
 ) {
   const memberPath = referencePath.parentPath;
 
-  if (!memberPath?.isMemberExpression()) {
-    return false;
-  }
-
-  if (memberPath.node.object !== referencePath.node) {
+  if (
+    !memberPath?.isMemberExpression() ||
+    memberPath.node.object !== referencePath.node
+  ) {
     return false;
   }
 
@@ -390,11 +331,10 @@ function isDirectJsonLiteralCall(
 
   const callPath = memberPath.parentPath;
 
-  if (!callPath?.isCallExpression()) {
-    return false;
-  }
-
-  if (callPath.node.callee !== memberPath.node) {
+  if (
+    !callPath?.isCallExpression() ||
+    callPath.node.callee !== memberPath.node
+  ) {
     return false;
   }
 
@@ -431,11 +371,7 @@ function isJsonParseProjectionNode(node: t.Node) {
   let depth = 0;
 
   while (t.isMemberExpression(current)) {
-    if (depth >= MAX_CHAIN_DEPTH) {
-      return false;
-    }
-
-    if (getStaticPropertyKey(current) == null) {
+    if (depth >= MAX_CHAIN_DEPTH || getStaticPropertyKey(current) == null) {
       return false;
     }
 

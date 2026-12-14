@@ -8,12 +8,10 @@ import {
   PROTOTYPE_WILDCARD,
 } from "@cj/core/utils/globals.js";
 
-import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { evaluateConstant } from "./evaluator.js";
-import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
-import { toLiteralNode } from "./literal-node.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
 import type { LiteralValue } from "./literal-node.js";
-import { readStaticPath, collectResultChain } from "./projection-read.js";
+import { replaceStaticProjection } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写后影响折叠结果。 */
 const STRING_SPLIT = String.prototype.split;
@@ -122,33 +120,7 @@ export function resolveSplitProjections() {
             return;
           }
 
-          const chain = collectResultChain(callPath);
-
-          if (!chain || !isReadUse(chain.outermost)) {
-            return;
-          }
-
-          const resolved = readStaticPath(result, chain.keys);
-
-          if (!resolved.ok) {
-            return;
-          }
-
-          if (!isLiteralValue(resolved.value)) {
-            return;
-          }
-
-          const replacement = toLiteralNode(resolved.value);
-
-          if (!replacement) {
-            return;
-          }
-
-          if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
-            return;
-          }
-
-          chain.outermost.replaceWith(replacement);
+          replaceStaticProjection(callPath, result);
         },
       },
     },
@@ -163,11 +135,10 @@ function resolveSplitReceiver(
 ) {
   const calleePath = callPath.get("callee");
 
-  if (!calleePath.isMemberExpression()) {
-    return null;
-  }
-
-  if (getStaticPropertyKey(calleePath.node) !== "split") {
+  if (
+    !calleePath.isMemberExpression() ||
+    getStaticPropertyKey(calleePath.node) !== "split"
+  ) {
     return null;
   }
 
@@ -193,11 +164,7 @@ function resolveSplitReceiver(
 }
 
 function validSplitArgs(values: readonly LiteralValue[]) {
-  if (values.length > 2) {
-    return false;
-  }
-
-  if (values.length >= 1 && !isSeparator(values[0])) {
+  if (values.length > 2 || (values.length >= 1 && !isSeparator(values[0]))) {
     return false;
   }
 
@@ -206,15 +173,4 @@ function validSplitArgs(values: readonly LiteralValue[]) {
 
 function isSeparator(value: LiteralValue | undefined) {
   return value === undefined || typeof value === "string";
-}
-
-function isLiteralValue(value: unknown): value is LiteralValue {
-  return (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
 }

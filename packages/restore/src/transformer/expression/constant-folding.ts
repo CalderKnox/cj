@@ -76,11 +76,10 @@ function fold(path: NodePath, state: FoldState) {
   const { node } = path;
 
   // `void 0` 本身已经是安全表示；继续折叠会导致无限替换
-  if (t.isUnaryExpression(node) && node.operator === "void") {
-    return;
-  }
-
-  if (coalesceStringRun(path)) {
+  if (
+    (t.isUnaryExpression(node) && node.operator === "void") ||
+    coalesceStringRun(path)
+  ) {
     return;
   }
 
@@ -112,11 +111,7 @@ function fold(path: NodePath, state: FoldState) {
 
   const replacement = toLiteralNode(result.value);
 
-  if (!replacement) {
-    return;
-  }
-
-  if (isCanonicalLiteralOf(node, result.value)) {
+  if (!replacement || isCanonicalLiteralOf(node, result.value)) {
     return;
   }
 
@@ -136,11 +131,10 @@ function fold(path: NodePath, state: FoldState) {
 function coalesceStringRun(path: NodePath) {
   const { node } = path;
 
-  if (!t.isBinaryExpression(node, { operator: "+" })) {
-    return false;
-  }
-
-  if (!t.isStringLiteral(node.right)) {
+  if (
+    !t.isBinaryExpression(node, { operator: "+" }) ||
+    !t.isStringLiteral(node.right)
+  ) {
     return false;
   }
 
@@ -304,11 +298,10 @@ export function isWriteTarget(path: NodePath) {
     return parent.node.left === current.node;
   }
 
-  if (parent.isUpdateExpression()) {
-    return true;
-  }
-
-  if (parent.isUnaryExpression() && parent.node.operator === "delete") {
+  if (
+    parent.isUpdateExpression() ||
+    (parent.isUnaryExpression() && parent.node.operator === "delete")
+  ) {
     return true;
   }
 

@@ -9,13 +9,14 @@ import {
   isUnshadowedGlobal,
 } from "@cj/core/utils/globals.js";
 
-import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import {
+  allGlobalReferencesMatch,
+  isReadPosition,
+} from "./global-references.js";
 import { literalDataToValue } from "./literal-data.js";
 import type { LiteralData } from "./literal-data.js";
-import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
-import { toLiteralNode } from "./literal-node.js";
-import type { LiteralValue } from "./literal-node.js";
-import { readStaticPath, collectResultChain } from "./projection-read.js";
+import { getStaticPropertyKey } from "./literal-lookup.js";
+import { replaceStaticProjection } from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写后影响折叠结果。 */
 type ObjectProjection = (value: LiteralData) => LiteralData;
@@ -68,7 +69,11 @@ export function resolveObjectGlobals() {
               taint.hasDirectEval ||
               taint.hasDynamicCode ||
               taint.hasWith ||
-              !hasOnlySafeObjectReferences(programPath),
+              !allGlobalReferencesMatch(
+                programPath,
+                "Object",
+                isSafeObjectReference
+              ),
           };
         },
       },
@@ -106,33 +111,7 @@ export function resolveObjectGlobals() {
             return;
           }
 
-          const chain = collectResultChain(callPath);
-
-          if (!chain || !isReadUse(chain.outermost)) {
-            return;
-          }
-
-          const resolved = readStaticPath(result, chain.keys);
-
-          if (!resolved.ok) {
-            return;
-          }
-
-          if (!isLiteralValue(resolved.value)) {
-            return;
-          }
-
-          const replacement = toLiteralNode(resolved.value);
-
-          if (!replacement) {
-            return;
-          }
-
-          if (!canReplaceWithStringLiteral(chain.outermost, replacement)) {
-            return;
-          }
-
-          chain.outermost.replaceWith(replacement);
+          replaceStaticProjection(callPath, result);
         },
       },
     },
@@ -189,34 +168,13 @@ function resolveMethod(
  * 每个未遮蔽的全局 `Object` 引用都必须是静态成员的读取 / 调用。
  * 别名（`const O = Object`）、动态键、写入 / delete 与作为实参传递都整体禁用。
  */
-function hasOnlySafeObjectReferences(programPath: NodePath<t.Program>) {
-  let safe = true;
+function isSafeObjectReference(
+  referencePath: NodePath<t.Identifier | t.JSXIdentifier>
+) {
+  if (!referencePath.isIdentifier()) {
+    return true;
+  }
 
-  programPath.traverse({
-    ReferencedIdentifier(referencePath) {
-      if (!referencePath.isIdentifier()) {
-        return;
-      }
-
-      if (!safe || referencePath.node.name !== "Object") {
-        return;
-      }
-
-      // 局部遮蔽的 Object 由调用点的 `isUnshadowedGlobal` 负责拒绝。
-      if (referencePath.scope.getBinding("Object")) {
-        return;
-      }
-
-      if (!isSafeObjectReference(referencePath)) {
-        safe = false;
-      }
-    },
-  });
-
-  return safe;
-}
-
-function isSafeObjectReference(referencePath: NodePath<t.Identifier>) {
   const memberPath = referencePath.parentPath;
 
   if (
@@ -232,36 +190,4 @@ function isSafeObjectReference(referencePath: NodePath<t.Identifier>) {
   }
 
   return isReadPosition(memberPath);
-}
-
-function isReadPosition(memberPath: NodePath<t.MemberExpression>) {
-  if (!memberPath.isReferenced()) {
-    return false;
-  }
-
-  const parent = memberPath.parentPath;
-
-  if (parent?.isUnaryExpression({ operator: "delete" })) {
-    return false;
-  }
-
-  if (parent?.isUpdateExpression()) {
-    return false;
-  }
-
-  return !(
-    (parent?.isForInStatement() || parent?.isForOfStatement()) &&
-    parent.node.left === memberPath.node
-  );
-}
-
-function isLiteralValue(value: unknown): value is LiteralValue {
-  return (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
 }

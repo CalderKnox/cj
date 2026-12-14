@@ -54,11 +54,11 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
         exit(programPath) {
           const taint = collectGlobalTaint(programPath);
 
-          if (taint.hasDirectEval || taint.hasWith) {
-            return;
-          }
-
-          if (usesUnboundArguments(programPath)) {
+          if (
+            taint.hasDirectEval ||
+            taint.hasWith ||
+            usesUnboundArguments(programPath)
+          ) {
             return;
           }
 
@@ -81,11 +81,7 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
 
           programPath.traverse({
             ReferencedIdentifier(path) {
-              if (!path.isIdentifier()) {
-                return;
-              }
-
-              if (replacements >= maxReplacements) {
+              if (!path.isIdentifier() || replacements >= maxReplacements) {
                 return;
               }
 
@@ -93,11 +89,10 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
                 return;
               }
 
-              if (!isReplaceableIdentifier(path)) {
-                return;
-              }
-
-              if (!isConstantCandidate(path)) {
+              if (
+                !isReplaceableIdentifier(path) ||
+                !isConstantCandidate(path)
+              ) {
                 return;
               }
 
@@ -109,11 +104,7 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
 
               const literal = toLiteralNode(resolved.value);
 
-              if (!literal) {
-                return;
-              }
-
-              if (!canReplaceWithStringLiteral(path, literal)) {
+              if (!literal || !canReplaceWithStringLiteral(path, literal)) {
                 return;
               }
 
@@ -142,11 +133,7 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
                 memberWrites
               );
 
-              if (!literal) {
-                return;
-              }
-
-              if (!canReplaceWithStringLiteral(path, literal)) {
+              if (!literal || !canReplaceWithStringLiteral(path, literal)) {
                 return;
               }
 
@@ -164,23 +151,15 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
 
 /** 只替换读取位置；写入位置、shorthand 属性和模块说明符保持原样。 */
 function isReplaceableIdentifier(path: NodePath) {
-  if (!path.isIdentifier()) {
+  if (
+    !path.isIdentifier() ||
+    !path.isReferencedIdentifier() ||
+    isWritePosition(path)
+  ) {
     return false;
   }
 
-  if (!path.isReferencedIdentifier()) {
-    return false;
-  }
-
-  if (isWritePosition(path)) {
-    return false;
-  }
-
-  if (isShorthandValue(path)) {
-    return false;
-  }
-
-  if (isModuleSpecifier(path)) {
+  if (isShorthandValue(path) || isModuleSpecifier(path)) {
     return false;
   }
 
@@ -233,11 +212,7 @@ function usesUnboundArguments(programPath: NodePath<t.Program>) {
 
   programPath.traverse({
     ReferencedIdentifier(path) {
-      if (!path.isIdentifier()) {
-        return;
-      }
-
-      if (path.node.name !== "arguments") {
+      if (!path.isIdentifier() || path.node.name !== "arguments") {
         return;
       }
 

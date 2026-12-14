@@ -1,6 +1,10 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { functionBindingOf } from "@cj/core/utils/scope.js";
+import {
+  functionBindingOf,
+  functionPathOfBinding,
+  findDeclarator,
+} from "@cj/core/utils/scope.js";
 
 import { isAtMostOnceWithin } from "./decoder-dependencies.js";
 import { getStaticPropertyKey, isReadUse } from "./literal-lookup.js";
@@ -363,41 +367,6 @@ function staticKeyOf(key: t.Node) {
 
   if (t.isNumericLiteral(key)) {
     return String(key.value);
-  }
-
-  return null;
-}
-
-function functionPathOfBinding(binding: Binding) {
-  if (binding.path.isFunctionDeclaration()) {
-    return binding.path;
-  }
-
-  if (binding.path.isVariableDeclarator()) {
-    const initPath = binding.path.get("init");
-
-    if (
-      initPath.isFunctionExpression() ||
-      initPath.isArrowFunctionExpression()
-    ) {
-      return initPath;
-    }
-  }
-
-  return null;
-}
-
-function findDeclarator(binding: Binding) {
-  if (binding.path.isVariableDeclarator()) {
-    return binding.path;
-  }
-
-  if (binding.path.isVariableDeclaration()) {
-    for (const candidate of binding.path.get("declarations")) {
-      if (candidate.node.id === binding.identifier) {
-        return candidate;
-      }
-    }
   }
 
   return null;

@@ -1,5 +1,6 @@
-import type { Binding, NodePath } from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { functionPathOfBinding, findDeclarator } from "@cj/core/utils/scope.js";
 
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 import { evaluateConstant } from "./evaluator.js";
@@ -189,7 +190,7 @@ function resolveSliceCall(callPath: NodePath<t.CallExpression>, depth: number) {
     return null;
   }
 
-  const functionPath = functionPathOf(binding);
+  const functionPath = functionPathOfBinding(binding);
 
   if (!functionPath) {
     return null;
@@ -307,25 +308,6 @@ function isSliceMember(memberPath: NodePath<t.MemberExpression>) {
   return t.isIdentifier(property, { name: "slice" });
 }
 
-function functionPathOf(binding: Binding) {
-  if (binding.path.isFunctionDeclaration()) {
-    return binding.path;
-  }
-
-  if (binding.path.isVariableDeclarator()) {
-    const initPath = binding.path.get("init");
-
-    if (
-      initPath.isFunctionExpression() ||
-      initPath.isArrowFunctionExpression()
-    ) {
-      return initPath;
-    }
-  }
-
-  return null;
-}
-
 function singleReturnExpression(node: t.Function) {
   const body = node.body;
 
@@ -340,20 +322,4 @@ function singleReturnExpression(node: t.Function) {
   const statement = body.body[0];
 
   return t.isReturnStatement(statement) ? statement.argument : null;
-}
-
-function findDeclarator(binding: Binding) {
-  if (binding.path.isVariableDeclarator()) {
-    return binding.path;
-  }
-
-  if (binding.path.isVariableDeclaration()) {
-    for (const candidate of binding.path.get("declarations")) {
-      if (candidate.node.id === binding.identifier) {
-        return candidate;
-      }
-    }
-  }
-
-  return null;
 }

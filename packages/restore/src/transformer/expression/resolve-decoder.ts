@@ -79,31 +79,22 @@ function resolveAlias(
 ) {
   const binding = calleePath.scope.getBinding(calleePath.node.name);
 
-  if (!binding || !binding.constant) {
-    return null;
-  }
-
-  if (!binding.path?.isVariableDeclarator()) {
+  if (!binding || !binding.constant || !binding.path?.isVariableDeclarator()) {
     return null;
   }
 
   const initPath = binding.path.get("init");
 
-  if (!initPath?.node) {
-    return null;
-  }
-
-  if (!initPath.isIdentifier() && !initPath.isMemberExpression()) {
+  if (
+    !initPath?.node ||
+    (!initPath.isIdentifier() && !initPath.isMemberExpression())
+  ) {
     return null;
   }
 
   const analysis = getAnalysis?.() ?? null;
 
-  if (!analysis) {
-    return null;
-  }
-
-  if (!analysis.provesBindingValue(calleePath)) {
+  if (!analysis || !analysis.provesBindingValue(calleePath)) {
     return null;
   }
 
@@ -137,21 +128,16 @@ function resolveTable(
 
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
-  if (!binding || !binding.constant) {
-    return null;
-  }
-
-  if (!binding.path?.isVariableDeclarator()) {
+  if (!binding || !binding.constant || !binding.path?.isVariableDeclarator()) {
     return null;
   }
 
   const initPath = binding.path.get("init");
 
-  if (!initPath?.node) {
-    return null;
-  }
-
-  if (!initPath.isObjectExpression() && !initPath.isArrayExpression()) {
+  if (
+    !initPath?.node ||
+    (!initPath.isObjectExpression() && !initPath.isArrayExpression())
+  ) {
     return null;
   }
 
@@ -168,11 +154,10 @@ function resolveTable(
     return null;
   }
 
-  if (!analysis.provesBindingValue(objectPath)) {
-    return null;
-  }
-
-  if (!analysis.abstractIsReference(objectPath)) {
+  if (
+    !analysis.provesBindingValue(objectPath) ||
+    !analysis.abstractIsReference(objectPath)
+  ) {
     return null;
   }
 

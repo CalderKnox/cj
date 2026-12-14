@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
-
-type PrimitiveValue = string | number | boolean | bigint | null | undefined;
+import { applyUnaryOperator } from "@cj/core/shared/constant-eval.js";
+import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
 /** 纯字面量对象：字符串键映射到递归字面量值。 */
 export interface LiteralDataObject {
@@ -8,7 +8,7 @@ export interface LiteralDataObject {
 }
 
 /** 可被静态求值的纯字面量值。 */
-export type LiteralData = PrimitiveValue | LiteralData[] | LiteralDataObject;
+export type LiteralData = PrimitiveConstant | LiteralData[] | LiteralDataObject;
 
 /** 字面量转换选项。 */
 export interface LiteralDataOptions {
@@ -54,20 +54,10 @@ export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
       return { ok: false };
     }
 
-    if (node.operator === "void") {
-      return { ok: true, value: undefined };
-    }
-
-    if (
-      node.operator !== "-" &&
-      node.operator !== "+" &&
-      node.operator !== "!" &&
-      node.operator !== "~"
-    ) {
-      return { ok: false };
-    }
-
-    return { ok: true, value: applyUnary(node.operator, argument.value) };
+    return {
+      ok: true,
+      value: applyUnaryOperator(node.operator, argument.value),
+    };
   }
 
   if (t.isArrayExpression(node)) {
@@ -142,32 +132,6 @@ function isObjectValue(
   value: LiteralData
 ): value is LiteralData[] | LiteralDataObject {
   return value !== null && typeof value === "object";
-}
-
-type NumericUnaryOperator = "-" | "+" | "!" | "~";
-
-function applyUnary(operator: NumericUnaryOperator, value: PrimitiveValue) {
-  switch (operator) {
-    case "-": {
-      return typeof value === "bigint" ? -value : -Number(value);
-    }
-
-    case "+": {
-      if (typeof value === "bigint") {
-        throw new TypeError("cannot convert BigInt to number");
-      }
-
-      return Number(value);
-    }
-
-    case "!": {
-      return !value;
-    }
-
-    default: {
-      return typeof value === "bigint" ? ~value : ~Number(value);
-    }
-  }
 }
 
 /** 对象字面量的非计算键。 */
