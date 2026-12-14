@@ -141,22 +141,6 @@ interface BigIntOperands {
 
 type NumericOperands = NumberOperands | BigIntOperands;
 
-type ApplyNumericOperation = (
-  operands: NumericOperands,
-  numberOperation: (left: number, right: number) => number,
-  bigintOperation: (left: bigint, right: bigint) => bigint
-) => number | bigint;
-
-const applyNumericOperation: ApplyNumericOperation = (
-  operands,
-  numberOperation,
-  bigintOperation
-) => {
-  return operands.kind === "bigint"
-    ? bigintOperation(operands.left, operands.right)
-    : numberOperation(operands.left, operands.right);
-};
-
 type NumericOperandsOf = (
   left: PrimitiveConstant,
   right: PrimitiveConstant
@@ -173,23 +157,6 @@ const numericOperands: NumericOperandsOf = (left, right) => {
 
   return { kind: "number", left: Number(left), right: Number(right) };
 };
-
-function addPrimitive(left: PrimitiveConstant, right: PrimitiveConstant) {
-  if (typeof left === "bigint" || typeof right === "bigint") {
-    const operands = numericOperands(left, right);
-    return applyNumericOperation(
-      operands,
-      (numberLeft, numberRight) => numberLeft + numberRight,
-      (bigintLeft, bigintRight) => bigintLeft + bigintRight
-    );
-  }
-
-  if (typeof left === "string" || typeof right === "string") {
-    return String(left) + String(right);
-  }
-
-  return Number(left) + Number(right);
-}
 
 function numericForBigIntComparison(value: PrimitiveConstant) {
   if (typeof value === "bigint" || typeof value === "number") {
@@ -281,8 +248,13 @@ export function applyBinaryOperator(
   left: PrimitiveConstant,
   right: PrimitiveConstant
 ) {
-  if (operator === "+") {
-    return addPrimitive(left, right);
+  if (
+    operator === "+" &&
+    typeof left !== "bigint" &&
+    typeof right !== "bigint" &&
+    (typeof left === "string" || typeof right === "string")
+  ) {
+    return String(left) + String(right);
   }
 
   if (
@@ -312,97 +284,88 @@ export function applyBinaryOperator(
 
   const operands = numericOperands(left, right);
 
+  function calculate(
+    numberOp: (a: number, b: number) => number,
+    bigintOp: (a: bigint, b: bigint) => bigint
+  ) {
+    return operands.kind === "bigint"
+      ? bigintOp(operands.left, operands.right)
+      : numberOp(operands.left, operands.right);
+  }
+
   switch (operator) {
+    case "+": {
+      return calculate(
+        (a, b) => a + b,
+        (a, b) => a + b
+      );
+    }
     case "-": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft - numberRight,
-        (bigintLeft, bigintRight) => bigintLeft - bigintRight
+      return calculate(
+        (a, b) => a - b,
+        (a, b) => a - b
       );
     }
-
     case "*": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft * numberRight,
-        (bigintLeft, bigintRight) => bigintLeft * bigintRight
+      return calculate(
+        (a, b) => a * b,
+        (a, b) => a * b
       );
     }
-
     case "/": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft / numberRight,
-        (bigintLeft, bigintRight) => bigintLeft / bigintRight
+      return calculate(
+        (a, b) => a / b,
+        (a, b) => a / b
       );
     }
-
     case "%": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft % numberRight,
-        (bigintLeft, bigintRight) => bigintLeft % bigintRight
+      return calculate(
+        (a, b) => a % b,
+        (a, b) => a % b
       );
     }
-
     case "**": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft ** numberRight,
-        (bigintLeft, bigintRight) => bigintLeft ** bigintRight
+      return calculate(
+        (a, b) => a ** b,
+        (a, b) => a ** b
       );
     }
-
     case "<<": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft << numberRight,
-        (bigintLeft, bigintRight) => bigintLeft << bigintRight
+      return calculate(
+        (a, b) => a << b,
+        (a, b) => a << b
       );
     }
-
     case ">>": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft >> numberRight,
-        (bigintLeft, bigintRight) => bigintLeft >> bigintRight
+      return calculate(
+        (a, b) => a >> b,
+        (a, b) => a >> b
       );
     }
-
     case ">>>": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft >>> numberRight,
-        () => {
-          throw new TypeError("BigInt values do not support unsigned shift");
-        }
-      );
+      if (operands.kind === "bigint") {
+        throw new TypeError("BigInt values do not support unsigned shift");
+      }
+      return operands.left >>> operands.right;
     }
-
     case "&": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft & numberRight,
-        (bigintLeft, bigintRight) => bigintLeft & bigintRight
+      return calculate(
+        (a, b) => a & b,
+        (a, b) => a & b
       );
     }
-
     case "|": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft | numberRight,
-        (bigintLeft, bigintRight) => bigintLeft | bigintRight
+      return calculate(
+        (a, b) => a | b,
+        (a, b) => a | b
       );
     }
-
     case "^": {
-      return applyNumericOperation(
-        operands,
-        (numberLeft, numberRight) => numberLeft ^ numberRight,
-        (bigintLeft, bigintRight) => bigintLeft ^ bigintRight
+      return calculate(
+        (a, b) => a ^ b,
+        (a, b) => a ^ b
       );
     }
-
     default: {
       throw new Error(`unsupported binary operator: ${operator}`);
     }
