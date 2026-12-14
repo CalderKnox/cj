@@ -229,100 +229,25 @@ describe("paired corpus generator", () => {
     expect(first.obfuscated).toContain("console.log(T.");
   });
 
-  it("generates deterministic nested-table cases", () => {
-    const first = generateNestedTableCase({ seed: 7, index: 0 });
-    const second = generateNestedTableCase({ seed: 7, index: 0 });
+  it.each([
+    ["nested-table", generateNestedTableCase, "console.log(T."],
+    ["slice-table", generateSliceTableCase, "T.slice("],
+    ["array-method", generateArrayMethodCase, "T.join("],
+    ["JSON literal", generateJsonLiteralCase, "JSON.stringify("],
+    ["numeric-builtin", generateNumericBuiltinCase, "Math."],
+    ["object-global", generateObjectGlobalCase, "Object.keys("],
+    ["split-string", generateSplitStringCase, ".split("],
+    ["array-projection", generateArrayProjectionCase, ".flat("],
+  ] as const)("generates deterministic %s cases", (_, generate, marker) => {
+    const first = generate({ seed: 7, index: 0 });
+    const second = generate({ seed: 7, index: 0 });
 
     expect(first.original).toBe(second.original);
     expect(first.obfuscated).toBe(second.obfuscated);
     expect(first.provenance.obfuscatedHash).toBe(
       second.provenance.obfuscatedHash
     );
-    expect(first.obfuscated).toContain("console.log(T.");
-  });
-
-  it("generates deterministic slice-table cases", () => {
-    const first = generateSliceTableCase({ seed: 7, index: 0 });
-    const second = generateSliceTableCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain("T.slice(");
-  });
-
-  it("generates deterministic array-method cases", () => {
-    const first = generateArrayMethodCase({ seed: 7, index: 0 });
-    const second = generateArrayMethodCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain("T.join(");
-  });
-
-  it("generates deterministic JSON literal cases", () => {
-    const first = generateJsonLiteralCase({ seed: 7, index: 0 });
-    const second = generateJsonLiteralCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain("JSON.stringify(");
-  });
-
-  it("generates deterministic numeric-builtin cases", () => {
-    const first = generateNumericBuiltinCase({ seed: 7, index: 0 });
-    const second = generateNumericBuiltinCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain("Math.");
-  });
-
-  it("generates deterministic object-global cases", () => {
-    const first = generateObjectGlobalCase({ seed: 7, index: 0 });
-    const second = generateObjectGlobalCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain("Object.keys(");
-  });
-
-  it("generates deterministic split-string cases", () => {
-    const first = generateSplitStringCase({ seed: 7, index: 0 });
-    const second = generateSplitStringCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain(".split(");
-  });
-
-  it("generates deterministic array-projection cases", () => {
-    const first = generateArrayProjectionCase({ seed: 7, index: 0 });
-    const second = generateArrayProjectionCase({ seed: 7, index: 0 });
-
-    expect(first.original).toBe(second.original);
-    expect(first.obfuscated).toBe(second.obfuscated);
-    expect(first.provenance.obfuscatedHash).toBe(
-      second.provenance.obfuscatedHash
-    );
-    expect(first.obfuscated).toContain(".flat(");
+    expect(first.obfuscated).toContain(marker);
   });
 
   it("generates deterministic sequence-split cases", () => {
@@ -593,6 +518,22 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
   });
 });
 
+async function expectValidCertificates(
+  certificates: Awaited<
+    ReturnType<typeof reconstructExpression>
+  >["certificates"]
+) {
+  expect(certificates.length).toBeGreaterThan(0);
+
+  for (const certificate of certificates) {
+    const check = await checkCertificate(certificate, {
+      context: proof.context,
+    });
+
+    expect(check.ok).toBe(true);
+  }
+}
+
 describe("proof-carrying reconstruction", () => {
   it("recovers the proof normal form exactly", async () => {
     const corpus = generateCorpus({ count: 10, seed: 7 });
@@ -619,15 +560,7 @@ describe("proof-carrying reconstruction", () => {
       context: proof.context,
     });
 
-    expect(result.certificates.length).toBeGreaterThan(0);
-
-    for (const certificate of result.certificates) {
-      const check = await checkCertificate(certificate, {
-        context: proof.context,
-      });
-
-      expect(check.ok).toBe(true);
-    }
+    await expectValidCertificates(result.certificates);
   });
 
   it("normalizes nested comma expressions to one canonical sequence", () => {
@@ -651,15 +584,7 @@ describe("proof-carrying reconstruction", () => {
     });
 
     expect(result.code).toBe("-819,953,-58");
-    expect(result.certificates.length).toBeGreaterThan(0);
-
-    for (const certificate of result.certificates) {
-      const check = await checkCertificate(certificate, {
-        context: proof.context,
-      });
-
-      expect(check.ok).toBe(true);
-    }
+    await expectValidCertificates(result.certificates);
   });
 
   it("proves unary numeric coercion of boolean expressions", async () => {
@@ -670,15 +595,7 @@ describe("proof-carrying reconstruction", () => {
     });
 
     expect(result.code).toBeTypeOf("string");
-    expect(result.certificates.length).toBeGreaterThan(0);
-
-    for (const certificate of result.certificates) {
-      const check = await checkCertificate(certificate, {
-        context: proof.context,
-      });
-
-      expect(check.ok).toBe(true);
-    }
+    await expectValidCertificates(result.certificates);
   });
 
   it("proves unary plus and minus over boolean operands", async () => {
@@ -820,287 +737,136 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     expect(report.summary.status).toBe("pass");
   });
 
-  it("recovers the sandbox canonical form for native-source programs", async () => {
-    const report = await runBenchmark({
+  it.each([
+    {
+      formName: "sandbox canonical",
+      subject: "native-source programs",
       count: 10,
-      seed: 20_261_219,
-      includeNativeSource: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "native-source"
-    );
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("[].fill");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-sandbox");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.nativeSourceCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for constant-alias table reads", async () => {
-    const report = await runBenchmark({
+      option: "includeNativeSource",
+      kind: "native-source",
+      marker: "[].fill",
+      rate: "nativeSourceCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "constant-alias table reads",
       count: 10,
-      seed: 20_261_219,
-      includeAliasTable: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter((entry) => entry.kind === "alias-table");
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("const U = T");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.aliasTableCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for factory-table reads", async () => {
-    const report = await runBenchmark({
+      option: "includeAliasTable",
+      kind: "alias-table",
+      marker: "const U = T",
+      rate: "aliasTableCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "factory-table reads",
       count: 10,
-      seed: 20_261_219,
-      includeFactoryTable: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "factory-table"
-    );
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("const T = make()");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.factoryTableCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for nested-table chains", async () => {
-    const report = await runBenchmark({
+      option: "includeFactoryTable",
+      kind: "factory-table",
+      marker: "const T = make()",
+      rate: "factoryTableCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "nested-table chains",
       count: 10,
-      seed: 20_261_219,
-      includeNestedTable: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter((entry) => entry.kind === "nested-table");
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("console.log(T.");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.nestedTableCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for slice-table projections", async () => {
-    const report = await runBenchmark({
+      option: "includeNestedTable",
+      kind: "nested-table",
+      marker: "console.log(T.",
+      rate: "nestedTableCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "slice-table projections",
       count: 10,
-      seed: 20_261_219,
-      includeSliceTable: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter((entry) => entry.kind === "slice-table");
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("T.slice(");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.sliceTableCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for array-method projections", async () => {
-    const report = await runBenchmark({
+      option: "includeSliceTable",
+      kind: "slice-table",
+      marker: "T.slice(",
+      rate: "sliceTableCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "array-method projections",
       count: 10,
-      seed: 20_261_219,
-      includeArrayMethodTable: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "array-method-table"
-    );
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toMatch(
-        /T\.(join|at|indexOf|lastIndexOf|includes)\(/
-      );
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.arrayMethodTableCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for JSON literal projections", async () => {
-    // 35 个 expression case 会生成 7 个 JSON 变体，覆盖
-    // `JSON.stringify(JSON.parse(constant).path)` 与对象 / 数组结果。
-    const report = await runBenchmark({
+      option: "includeArrayMethodTable",
+      kind: "array-method-table",
+      marker: /T\.(join|at|indexOf|lastIndexOf|includes)\(/,
+      rate: "arrayMethodTableCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "JSON literal projections",
       count: 35,
-      seed: 20_261_219,
-      includeJsonLiteral: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter((entry) => entry.kind === "json-literal");
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("JSON.stringify(");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.jsonLiteralCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for numeric builtin calls", async () => {
-    const report = await runBenchmark({
+      option: "includeJsonLiteral",
+      kind: "json-literal",
+      marker: "JSON.stringify(",
+      rate: "jsonLiteralCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "numeric builtin calls",
       count: 10,
-      seed: 20_261_219,
-      includeNumericBuiltin: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "numeric-builtin"
-    );
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toMatch(
-        /Math\.|parseInt|Number\(|isNaN|isFinite/
-      );
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.numericBuiltinCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for Object global projections", async () => {
-    const report = await runBenchmark({
+      option: "includeNumericBuiltin",
+      kind: "numeric-builtin",
+      marker: /Math\.|parseInt|Number\(|isNaN|isFinite/,
+      rate: "numericBuiltinCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "Object global projections",
       count: 10,
-      seed: 20_261_219,
-      includeObjectGlobal: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "object-global"
-    );
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain("Object.");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.objectGlobalCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for split-string projections", async () => {
-    const report = await runBenchmark({
+      option: "includeObjectGlobal",
+      kind: "object-global",
+      marker: "Object.",
+      rate: "objectGlobalCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "split-string projections",
       count: 10,
-      seed: 20_261_219,
-      includeSplitString: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter((entry) => entry.kind === "split-string");
-
-    expect(cases.length).toBeGreaterThan(0);
-
-    for (const entry of cases) {
-      expect(entry.obfuscated).toContain(".split(");
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
-    }
-
-    expect(report.summary.splitStringCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers the canonical form for inline array projections", async () => {
-    const report = await runBenchmark({
+      option: "includeSplitString",
+      kind: "split-string",
+      marker: ".split(",
+      rate: "splitStringCanonicalExactRate",
+    },
+    {
+      formName: "canonical",
+      subject: "inline array projections",
       count: 10,
-      seed: 20_261_219,
-      includeArrayProjection: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "array-projection"
-    );
+      option: "includeArrayProjection",
+      kind: "array-projection",
+      marker: /\.(flat|concat)\(/,
+      rate: "arrayProjectionCanonicalExactRate",
+    },
+  ] as const)(
+    "recovers the $formName form for $subject",
+    async ({ count, option, kind, marker, rate }) => {
+      const report = await runBenchmark({
+        count,
+        seed: 20_261_219,
+        [option]: true,
+        context: proof.context,
+      });
+      const cases = report.cases.filter((entry) => entry.kind === kind);
+      const form =
+        kind === "native-source"
+          ? "closed-runtime-sandbox"
+          : "closed-runtime-verified";
 
-    expect(cases.length).toBeGreaterThan(0);
+      expect(cases.length).toBeGreaterThan(0);
 
-    for (const entry of cases) {
-      expect(entry.obfuscated).toMatch(/\.(flat|concat)\(/);
-      expect(entry.programCanonicalForm).toBe("closed-runtime-verified");
-      expect(entry.programEvidence?.canonicalStatus).toBe("verified");
-      expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
-      expect(entry.programCanonicalExact).toBe(true);
-      expect(entry.reconstructionOracle).toBe(true);
+      for (const entry of cases) {
+        expect(entry.obfuscated).toMatch(marker);
+        expect(entry.programCanonicalForm).toBe(form);
+        expect(entry.programEvidence?.canonicalStatus).toBe("verified");
+        expect(entry.programEvidence?.reconstructedStatus).toBe("verified");
+        expect(entry.programCanonicalExact).toBe(true);
+        expect(entry.reconstructionOracle).toBe(true);
+      }
+
+      expect(report.summary[rate]).toBe(1);
+      expect(report.summary.status).toBe("pass");
     }
-
-    expect(report.summary.arrayProjectionCanonicalExactRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
+  );
 
   it("recovers the canonical form for comma-sequence splits", async () => {
     const report = await runBenchmark({
@@ -1131,89 +897,61 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
     expect(report.summary.status).toBe("pass");
   });
 
-  it("recovers indirect-call canonical forms and refuse decisions", async () => {
-    const report = await runBenchmark({
-      count: 5,
-      seed: 20_261_210,
-      includeIndirectCall: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "indirect-call"
-    );
-    const accepts = cases.filter((entry) => entry.verdict === "accept");
-    const refuses = cases.filter((entry) => entry.verdict === "refuse");
+  it.each([
+    {
+      kind: "indirect-call",
+      option: "includeIndirectCall",
+      variants: INDIRECT_CALL_VARIANTS,
+      exact: "indirectCallCanonicalExactRate",
+      refused: "indirectCallRefuseDecisionRate",
+    },
+    {
+      kind: "indirect-jump",
+      option: "includeIndirectJump",
+      variants: INDIRECT_JUMP_VARIANTS,
+      exact: "indirectJumpCanonicalExactRate",
+      refused: "indirectJumpRefuseDecisionRate",
+    },
+  ] as const)(
+    "recovers $kind canonical forms and refuse decisions",
+    async ({ kind, option, variants, exact, refused }) => {
+      const report = await runBenchmark({
+        count: 5,
+        seed: 20_261_210,
+        [option]: true,
+        context: proof.context,
+      });
+      const cases = report.cases.filter((entry) => entry.kind === kind);
+      const accepts = cases.filter((entry) => entry.verdict === "accept");
+      const refuses = cases.filter((entry) => entry.verdict === "refuse");
 
-    expect(accepts).toHaveLength(
-      INDIRECT_CALL_VARIANTS.filter((variant) => variant.verdict === "accept")
-        .length
-    );
-    expect(refuses).toHaveLength(
-      INDIRECT_CALL_VARIANTS.filter((variant) => variant.verdict === "refuse")
-        .length
-    );
-
-    for (const entry of accepts) {
-      expect(entry.programCanonicalForm, entry.id).toBe(
-        "closed-runtime-verified"
+      expect(accepts).toHaveLength(
+        variants.filter((variant) => variant.verdict === "accept").length
       );
-      expect(entry.programCanonicalExact, entry.id).toBe(true);
-      expect(entry.reconstructionOracle, entry.id).toBe(true);
-    }
-
-    for (const entry of refuses) {
-      expect(entry.refuseDecisionMatched, entry.id).toBe(true);
-      expect(entry.passOutputUnchanged, entry.id).toBe(true);
-      expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
-      expect(entry.oracle.obfuscation?.ok, entry.id).toBe(true);
-    }
-
-    expect(report.summary.indirectCallCanonicalExactRate).toBe(1);
-    expect(report.summary.indirectCallRefuseDecisionRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
-
-  it("recovers indirect-jump canonical forms and refuse decisions", async () => {
-    const report = await runBenchmark({
-      count: 5,
-      seed: 20_261_210,
-      includeIndirectJump: true,
-      context: proof.context,
-    });
-    const cases = report.cases.filter(
-      (entry) => entry.kind === "indirect-jump"
-    );
-    const accepts = cases.filter((entry) => entry.verdict === "accept");
-    const refuses = cases.filter((entry) => entry.verdict === "refuse");
-
-    expect(accepts).toHaveLength(
-      INDIRECT_JUMP_VARIANTS.filter((variant) => variant.verdict === "accept")
-        .length
-    );
-    expect(refuses).toHaveLength(
-      INDIRECT_JUMP_VARIANTS.filter((variant) => variant.verdict === "refuse")
-        .length
-    );
-
-    for (const entry of accepts) {
-      expect(entry.programCanonicalForm, entry.id).toBe(
-        "closed-runtime-verified"
+      expect(refuses).toHaveLength(
+        variants.filter((variant) => variant.verdict === "refuse").length
       );
-      expect(entry.programCanonicalExact, entry.id).toBe(true);
-      expect(entry.reconstructionOracle, entry.id).toBe(true);
-    }
 
-    for (const entry of refuses) {
-      expect(entry.refuseDecisionMatched, entry.id).toBe(true);
-      expect(entry.passOutputUnchanged, entry.id).toBe(true);
-      expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
-      expect(entry.oracle.obfuscation?.ok, entry.id).toBe(true);
-    }
+      for (const entry of accepts) {
+        expect(entry.programCanonicalForm, entry.id).toBe(
+          "closed-runtime-verified"
+        );
+        expect(entry.programCanonicalExact, entry.id).toBe(true);
+        expect(entry.reconstructionOracle, entry.id).toBe(true);
+      }
 
-    expect(report.summary.indirectJumpCanonicalExactRate).toBe(1);
-    expect(report.summary.indirectJumpRefuseDecisionRate).toBe(1);
-    expect(report.summary.status).toBe("pass");
-  });
+      for (const entry of refuses) {
+        expect(entry.refuseDecisionMatched, entry.id).toBe(true);
+        expect(entry.passOutputUnchanged, entry.id).toBe(true);
+        expect(entry.passDecisions, entry.id).toBeGreaterThan(0);
+        expect(entry.oracle.obfuscation?.ok, entry.id).toBe(true);
+      }
+
+      expect(report.summary[exact]).toBe(1);
+      expect(report.summary[refused]).toBe(1);
+      expect(report.summary.status).toBe("pass");
+    }
+  );
 
   it("computes a bounded Wilson interval", () => {
     const interval = wilsonInterval(10, 10);

@@ -32,27 +32,17 @@ import {
 } from "./expression-core.js";
 import { measureReconstruction } from "./fidelity.js";
 import {
-  generateArrayMethodCase,
-  generateArrayProjectionCase,
-  generateSequenceSplitCase,
   generateCorpus,
   generateCffCase,
   generateCffLoopCase,
-  generateAliasTableCase,
-  generateFactoryTableCase,
   generateIndirectCallCase,
   generateIndirectJumpCase,
-  generateJsonLiteralCase,
   generateNativeSourceCase,
-  generateNestedTableCase,
-  generateNumericBuiltinCase,
-  generateObjectGlobalCase,
-  generateSliceTableCase,
-  generateSplitStringCase,
   INDIRECT_CALL_VARIANTS,
   INDIRECT_JUMP_VARIANTS,
 } from "./generator.js";
 import { compareOracles } from "./oracle.js";
+import { RESTORE_FAMILIES } from "./restore-families.js";
 
 type OracleComparison = Awaited<ReturnType<typeof compareOracles>>;
 type MeasureResult = ReturnType<typeof measureReconstruction>;
@@ -335,17 +325,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   const tier = options.tier ?? "proven";
   const includeCff = options.includeCff ?? false;
   const includeNativeSource = options.includeNativeSource ?? false;
-  const includeAliasTable = options.includeAliasTable ?? false;
-  const includeFactoryTable = options.includeFactoryTable ?? false;
-  const includeNestedTable = options.includeNestedTable ?? false;
-  const includeSliceTable = options.includeSliceTable ?? false;
-  const includeArrayMethodTable = options.includeArrayMethodTable ?? false;
-  const includeJsonLiteral = options.includeJsonLiteral ?? false;
-  const includeNumericBuiltin = options.includeNumericBuiltin ?? false;
-  const includeObjectGlobal = options.includeObjectGlobal ?? false;
-  const includeSplitString = options.includeSplitString ?? false;
-  const includeArrayProjection = options.includeArrayProjection ?? false;
-  const includeSequenceSplit = options.includeSequenceSplit ?? false;
+
   const includeIndirectCall = options.includeIndirectCall ?? false;
   const includeIndirectJump = options.includeIndirectJump ?? false;
   const capabilityIncludes: CapabilityIncludes = {
@@ -369,145 +349,49 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
     );
   }
 
-  if (includeCff) {
-    const cffCount = Math.max(1, Math.floor(count / 5));
+  const programCount = Math.max(1, Math.floor(count / 5));
 
-    for (let index = 0; index < cffCount; index++) {
-      cases.push(await evaluateCffCase(generateCffCase({ seed, index })));
-      cases.push(await evaluateCffCase(generateCffLoopCase({ seed, index })));
+  if (includeCff) {
+    for (let index = 0; index < programCount; index++) {
+      for (const generate of [generateCffCase, generateCffLoopCase]) {
+        const testCase: ProgramLikeCase = generate({ seed, index });
+        cases.push(
+          await evaluateProgramCase(
+            testCase,
+            "cff",
+            testCase.variant ?? "linear"
+          )
+        );
+      }
     }
   }
 
   if (includeNativeSource) {
-    const nativeSourceCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < nativeSourceCount; index++) {
+    for (let index = 0; index < programCount; index++) {
       cases.push(
-        await evaluateNativeSourceCase(
-          generateNativeSourceCase({ seed, index })
+        await evaluateProgramCase(
+          generateNativeSourceCase({ seed, index }),
+          "native-source",
+          "native-source-char"
         )
       );
     }
   }
 
-  if (includeAliasTable) {
-    const aliasTableCount = Math.max(1, Math.floor(count / 5));
+  const restoreIncludes: Record<string, boolean> = {};
 
-    for (let index = 0; index < aliasTableCount; index++) {
-      cases.push(
-        await evaluateAliasTableCase(generateAliasTableCase({ seed, index }))
-      );
+  for (const family of Object.values(RESTORE_FAMILIES)) {
+    const enabled = options[family.enabled] ?? false;
+    restoreIncludes[family.enabled] = enabled;
+
+    if (!enabled) {
+      continue;
     }
-  }
 
-  if (includeFactoryTable) {
-    const factoryTableCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < factoryTableCount; index++) {
+    for (let index = 0; index < programCount; index++) {
+      const testCase = family.generate({ seed, index });
       cases.push(
-        await evaluateFactoryTableCase(
-          generateFactoryTableCase({ seed, index })
-        )
-      );
-    }
-  }
-
-  if (includeNestedTable) {
-    const nestedTableCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < nestedTableCount; index++) {
-      cases.push(
-        await evaluateNestedTableCase(generateNestedTableCase({ seed, index }))
-      );
-    }
-  }
-
-  if (includeSliceTable) {
-    const sliceTableCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < sliceTableCount; index++) {
-      cases.push(
-        await evaluateSliceTableCase(generateSliceTableCase({ seed, index }))
-      );
-    }
-  }
-
-  if (includeArrayMethodTable) {
-    const arrayMethodCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < arrayMethodCount; index++) {
-      cases.push(
-        await evaluateArrayMethodTableCase(
-          generateArrayMethodCase({ seed, index })
-        )
-      );
-    }
-  }
-
-  if (includeJsonLiteral) {
-    const jsonLiteralCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < jsonLiteralCount; index++) {
-      cases.push(
-        await evaluateJsonLiteralCase(generateJsonLiteralCase({ seed, index }))
-      );
-    }
-  }
-
-  if (includeNumericBuiltin) {
-    const numericBuiltinCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < numericBuiltinCount; index++) {
-      cases.push(
-        await evaluateNumericBuiltinCase(
-          generateNumericBuiltinCase({ seed, index })
-        )
-      );
-    }
-  }
-
-  if (includeObjectGlobal) {
-    const objectGlobalCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < objectGlobalCount; index++) {
-      cases.push(
-        await evaluateObjectGlobalCase(
-          generateObjectGlobalCase({ seed, index })
-        )
-      );
-    }
-  }
-
-  if (includeSplitString) {
-    const splitStringCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < splitStringCount; index++) {
-      cases.push(
-        await evaluateSplitStringCase(generateSplitStringCase({ seed, index }))
-      );
-    }
-  }
-
-  if (includeArrayProjection) {
-    const arrayProjectionCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < arrayProjectionCount; index++) {
-      cases.push(
-        await evaluateArrayProjectionCase(
-          generateArrayProjectionCase({ seed, index })
-        )
-      );
-    }
-  }
-
-  if (includeSequenceSplit) {
-    const sequenceSplitCount = Math.max(1, Math.floor(count / 5));
-
-    for (let index = 0; index < sequenceSplitCount; index++) {
-      cases.push(
-        await evaluateSequenceSplitCase(
-          generateSequenceSplitCase({ seed, index })
-        )
+        await evaluateProgramCase(testCase, family.kind, family.variant)
       );
     }
   }
@@ -560,17 +444,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
         tier,
         includeCff,
         includeNativeSource,
-        includeAliasTable,
-        includeFactoryTable,
-        includeNestedTable,
-        includeSliceTable,
-        includeArrayMethodTable,
-        includeJsonLiteral,
-        includeNumericBuiltin,
-        includeObjectGlobal,
-        includeSplitString,
-        includeArrayProjection,
-        includeSequenceSplit,
+        ...restoreIncludes,
         includeIndirectCall,
         includeIndirectJump,
         ...capabilityIncludes,
@@ -663,82 +537,7 @@ async function evaluateExpressionCase(
   return result;
 }
 
-async function evaluateCffCase(testCase: ProgramLikeCase) {
-  const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
-    kind: "program",
-  });
-  const fidelity = measureReconstruction(
-    testCase.original,
-    testCase.obfuscated,
-    {
-      kind: "program",
-    }
-  );
-
-  // 程序级规范形由 `restoreProgram` 给出：strict rebuild + 封闭运行时
-  // 等价验证（>= 2 replays）。两侧必须都 verified，且达到同一字节输出，
-  // 才算 canonical exact。CFF 仍不进入表达式主指标（`canonicalExact`
-  // 保持 false），而是作为独立的程序级类别单独计量。
-  const canonicalForm = await restoreProgram(testCase.original, {
-    replays: 2,
-  });
-  const reconstructedForm = await restoreProgram(testCase.obfuscated, {
-    replays: 2,
-  });
-  const bothVerified =
-    canonicalForm.audit.status === "verified" &&
-    reconstructedForm.audit.status === "verified";
-  const programCanonicalExact =
-    bothVerified && canonicalForm.code === reconstructedForm.code;
-  const programOracle = programCanonicalExact
-    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
-        kind: "program",
-      })
-    : null;
-
-  const result: BenchmarkCase = {
-    id: testCase.id,
-    kind: "cff",
-    variant: testCase.variant ?? "linear",
-    tier: "tested",
-    original: testCase.original,
-    obfuscated: testCase.obfuscated,
-    canonical: null,
-    reconstructed: null,
-    canonicalExact: false,
-    rawExact: fidelity.exact,
-    obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
-    oracle: { obfuscation: oracle, reconstruction: programOracle },
-    programCanonicalForm: "closed-runtime-verified",
-    programCanonical: canonicalForm.code,
-    programReconstructed: reconstructedForm.code,
-    programCanonicalExact,
-    programEvidence: {
-      canonicalStatus: canonicalForm.audit.status,
-      reconstructedStatus: reconstructedForm.audit.status,
-      canonicalHash: canonicalForm.audit.outputHash,
-      reconstructedHash: reconstructedForm.audit.outputHash,
-      replays: 2,
-    },
-    certificates: 0,
-    certificatesVerified: 0,
-    fidelity: { canonical: null, raw: fidelity },
-    provenance: testCase.provenance,
-  };
-
-  return result;
-}
-
-/**
- * 原生函数源码字符 case 的程序级规范形。
- *
- * 该类别必须执行沙箱才能折叠 `([].fill + [])[i]`，因此规范形由
- * `cleanBundle({ sandbox: true, replays: 2 })` 给出：两侧都必须
- * `verified`，且最终输出逐字节相同。它与 CFF 的 `restoreProgram` 规范形
- * 是**不同证据类别**，单独阈值计量，不并入 `canonicalExactRate`。
- */
-async function evaluateNativeSourceCase(testCase: ProgramLikeCase) {
+async function measureProgramPair(testCase: ProgramLikeCase, kind: string) {
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -747,9 +546,13 @@ async function evaluateNativeSourceCase(testCase: ProgramLikeCase) {
     testCase.obfuscated,
     { kind: "program" }
   );
-  const options = { sandbox: true, replays: 2 };
-  const canonicalForm = await cleanBundle(testCase.original, options);
-  const reconstructedForm = await cleanBundle(testCase.obfuscated, options);
+  // 原生源码字符依赖沙箱，其他程序族使用严格还原。
+  const canonicalize =
+    kind === "native-source"
+      ? (source: string) => cleanBundle(source, { sandbox: true, replays: 2 })
+      : (source: string) => restoreProgram(source, { replays: 2 });
+  const canonicalForm = await canonicalize(testCase.original);
+  const reconstructedForm = await canonicalize(testCase.obfuscated);
   const bothVerified =
     canonicalForm.audit.status === "verified" &&
     reconstructedForm.audit.status === "verified";
@@ -761,21 +564,15 @@ async function evaluateNativeSourceCase(testCase: ProgramLikeCase) {
       })
     : null;
 
-  const result: BenchmarkCase = {
-    id: testCase.id,
-    kind: "native-source",
-    variant: "native-source-char",
-    tier: "tested",
-    original: testCase.original,
-    obfuscated: testCase.obfuscated,
-    canonical: null,
-    reconstructed: null,
-    canonicalExact: false,
+  return {
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
     reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
     oracle: { obfuscation: oracle, reconstruction: programOracle },
-    programCanonicalForm: "closed-runtime-sandbox",
+    programCanonicalForm:
+      kind === "native-source"
+        ? ("closed-runtime-sandbox" as const)
+        : ("closed-runtime-verified" as const),
     programCanonical: canonicalForm.code,
     programReconstructed: reconstructedForm.code,
     programCanonicalExact,
@@ -786,127 +583,16 @@ async function evaluateNativeSourceCase(testCase: ProgramLikeCase) {
       reconstructedHash: reconstructedForm.audit.outputHash,
       replays: 2,
     },
-    certificates: 0,
-    certificatesVerified: 0,
     fidelity: { canonical: null, raw: fidelity },
-    provenance: testCase.provenance,
   };
-
-  return result;
 }
 
-/**
- * 常量别名查表 case 的程序级规范形。
- *
- * 默认 `restoreProgram`（strict rebuild + 闭环境等价）即可：original 读
- * `T.<key>`，obfuscated 读 `U.<key>`（`const U = T`）。两侧都必须
- * `verified` 且最终输出逐字节相同。它是独立于 CFF / native-source 的
- * 程序级类别，单独阈值计量。
- */
-async function evaluateAliasTableCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(testCase, "alias-table", "alias-chain");
-}
-
-async function evaluateFactoryTableCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "factory-table",
-    "factory-return"
-  );
-}
-
-async function evaluateNestedTableCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(testCase, "nested-table", "nested-chain");
-}
-
-async function evaluateSliceTableCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "slice-table",
-    "slice-projection"
-  );
-}
-
-async function evaluateArrayMethodTableCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "array-method-table",
-    "array-method-projection"
-  );
-}
-
-async function evaluateJsonLiteralCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(testCase, "json-literal", "json-stringify");
-}
-
-async function evaluateNumericBuiltinCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "numeric-builtin",
-    "numeric-builtin-call"
-  );
-}
-
-async function evaluateObjectGlobalCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "object-global",
-    "object-global-projection"
-  );
-}
-
-async function evaluateSplitStringCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "split-string",
-    "split-projection"
-  );
-}
-
-async function evaluateArrayProjectionCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "array-projection",
-    "array-projection"
-  );
-}
-
-async function evaluateSequenceSplitCase(testCase: ProgramLikeCase) {
-  return evaluateRestoreProgramCase(
-    testCase,
-    "sequence-split",
-    "sequence-split"
-  );
-}
-
-async function evaluateRestoreProgramCase(
+async function evaluateProgramCase(
   testCase: ProgramLikeCase,
   kind: string,
   variant: string
 ) {
-  const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
-    kind: "program",
-  });
-  const fidelity = measureReconstruction(
-    testCase.original,
-    testCase.obfuscated,
-    { kind: "program" }
-  );
-  const canonicalForm = await restoreProgram(testCase.original, { replays: 2 });
-  const reconstructedForm = await restoreProgram(testCase.obfuscated, {
-    replays: 2,
-  });
-  const bothVerified =
-    canonicalForm.audit.status === "verified" &&
-    reconstructedForm.audit.status === "verified";
-  const programCanonicalExact =
-    bothVerified && canonicalForm.code === reconstructedForm.code;
-  const programOracle = programCanonicalExact
-    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
-        kind: "program",
-      })
-    : null;
-
+  const { fidelity, ...measurement } = await measureProgramPair(testCase, kind);
   const result: BenchmarkCase = {
     id: testCase.id,
     kind,
@@ -917,24 +603,10 @@ async function evaluateRestoreProgramCase(
     canonical: null,
     reconstructed: null,
     canonicalExact: false,
-    rawExact: fidelity.exact,
-    obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
-    oracle: { obfuscation: oracle, reconstruction: programOracle },
-    programCanonicalForm: "closed-runtime-verified",
-    programCanonical: canonicalForm.code,
-    programReconstructed: reconstructedForm.code,
-    programCanonicalExact,
-    programEvidence: {
-      canonicalStatus: canonicalForm.audit.status,
-      reconstructedStatus: reconstructedForm.audit.status,
-      canonicalHash: canonicalForm.audit.outputHash,
-      reconstructedHash: reconstructedForm.audit.outputHash,
-      replays: 2,
-    },
+    ...measurement,
     certificates: 0,
     certificatesVerified: 0,
-    fidelity: { canonical: null, raw: fidelity },
+    fidelity,
     provenance: testCase.provenance,
   };
 
@@ -973,24 +645,17 @@ async function evaluateIndirectCase(
  * 单独证明间接 pass 生效。
  */
 function indirectPassEvidence(code: string, kind: IndirectKind) {
-  const binding =
-    kind === "indirect-call"
-      ? { pass: "indirectCall", transform: "indirectCall" }
-      : { pass: "indirectJump", transform: "indirectJump" };
+  const pass = kind === "indirect-call" ? "indirectCall" : "indirectJump";
   const enabled = rebuildBundle(code, { adjudication: "full" });
   const disabled = rebuildBundle(code, {
     adjudication: "full",
-    transforms: { [binding.transform]: false },
+    transforms: { [pass]: false },
   });
-  const countAccepts = (result: RebuildOutcome) =>
-    decisionEntries(result).filter(
-      (entry) => entry.pass === binding.pass && entry.verdict === "accept"
-    ).length;
-  const enabledAccepts = countAccepts(enabled);
-  const disabledAccepts = countAccepts(disabled);
+  const enabledAccepts = countPassDecisions(enabled, pass, "accept");
+  const disabledAccepts = countPassDecisions(disabled, pass, "accept");
 
   return {
-    pass: binding.pass,
+    pass,
     enabledAccepts,
     disabledAccepts,
     applied: enabledAccepts > 0 && disabledAccepts === 0,
@@ -1002,28 +667,8 @@ async function evaluateIndirectAcceptCase(
   testCase: ReturnType<typeof generateIndirectCallCase>,
   kind: IndirectKind
 ) {
-  const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
-    kind: "program",
-  });
-  const fidelity = measureReconstruction(
-    testCase.original,
-    testCase.obfuscated,
-    { kind: "program" }
-  );
-  const canonicalForm = await restoreProgram(testCase.original, { replays: 2 });
-  const reconstructedForm = await restoreProgram(testCase.obfuscated, {
-    replays: 2,
-  });
-  const bothVerified =
-    canonicalForm.audit.status === "verified" &&
-    reconstructedForm.audit.status === "verified";
-  const programCanonicalExact =
-    bothVerified && canonicalForm.code === reconstructedForm.code;
-  const programOracle = programCanonicalExact
-    ? await compareOracles(canonicalForm.code, reconstructedForm.code, {
-        kind: "program",
-      })
-    : null;
+  const { fidelity, programEvidence, ...measurement } =
+    await measureProgramPair(testCase, kind);
 
   // H1：canonical 相等本身可能是空洞的——现有 literal-table / inline /
   // scalar pass 也可能把间接调用形态收敛成同一输出。这里额外要求生产
@@ -1042,32 +687,19 @@ async function evaluateIndirectAcceptCase(
     canonical: null,
     reconstructed: null,
     canonicalExact: false,
-    rawExact: fidelity.exact,
-    obfuscationOracle: oracle.ok,
-    reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
-    oracle: { obfuscation: oracle, reconstruction: programOracle },
-    programCanonicalForm: "closed-runtime-verified",
-    programCanonical: canonicalForm.code,
-    programReconstructed: reconstructedForm.code,
-    programCanonicalExact,
+    ...measurement,
     indirectPassEvidence: passEvidence.applied,
     passAcceptDecisions: passEvidence.enabledAccepts,
     passDisabledAcceptDecisions: passEvidence.disabledAccepts,
     passEvidence: passEvidence.applied,
-    programEvidence: {
-      canonicalStatus: canonicalForm.audit.status,
-      reconstructedStatus: reconstructedForm.audit.status,
-      canonicalHash: canonicalForm.audit.outputHash,
-      reconstructedHash: reconstructedForm.audit.outputHash,
-      replays: 2,
-    },
+    programEvidence,
     refuseDecisionMatched: null,
     passDecisions: null,
     passOutputUnchanged: null,
     expected: testCase.config.expected,
     certificates: 0,
     certificatesVerified: 0,
-    fidelity: { canonical: null, raw: fidelity },
+    fidelity,
     provenance: testCase.provenance,
   };
 
@@ -1503,122 +1135,80 @@ function thresholdOf(
   return thresholds[key] ?? DEFAULT_THRESHOLDS[key];
 }
 
+function programMetric(cases: readonly BenchmarkCase[], kind: string) {
+  const group = cases.filter((entry) => entry.kind === kind);
+  const total = group.length;
+  const exact = group.filter((entry) => entry.programCanonicalExact).length;
+
+  return {
+    total,
+    exact,
+    rate: rate(exact, total),
+    confidence: wilsonInterval(exact, total),
+  };
+}
+
+function indirectMetrics(cases: readonly BenchmarkCase[], kind: IndirectKind) {
+  const group = cases.filter((entry) => entry.kind === kind);
+  const accepts = group.filter((entry) => entry.verdict === "accept");
+  const refusals = group.filter((entry) => entry.verdict === "refuse");
+  const exact = accepts.filter(
+    (entry) => entry.programCanonicalExact && entry.indirectPassEvidence
+  ).length;
+  const evidence = accepts.filter((entry) => entry.indirectPassEvidence).length;
+  const refused = refusals.filter(
+    (entry) => entry.refuseDecisionMatched && entry.passOutputUnchanged
+  ).length;
+  return {
+    total: group.length,
+    accepted: accepts.length,
+    refused: refusals.length,
+    exact,
+    evidence,
+    matched: refused,
+    exactRate: rate(exact, accepts.length),
+    evidenceRate: rate(evidence, accepts.length),
+    refusalRate: rate(refused, refusals.length),
+    exactConfidence: wilsonInterval(exact, accepts.length),
+    refusalConfidence: wilsonInterval(refused, refusals.length),
+  };
+}
+
 function summarize(
   cases: readonly BenchmarkCase[],
   thresholds: Record<string, number>,
   capabilityIncludes: Record<string, boolean> = {}
 ) {
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
-  const cffCases = cases.filter((entry) => entry.kind === "cff");
-  const nativeSourceCases = cases.filter(
-    (entry) => entry.kind === "native-source"
+  const program = programMetric(cases, "cff");
+  const nativeSource = programMetric(cases, "native-source");
+  const aliasTable = programMetric(cases, RESTORE_FAMILIES.aliasTable.kind);
+  const factoryTable = programMetric(cases, RESTORE_FAMILIES.factoryTable.kind);
+  const nestedTable = programMetric(cases, RESTORE_FAMILIES.nestedTable.kind);
+  const sliceTable = programMetric(cases, RESTORE_FAMILIES.sliceTable.kind);
+  const arrayMethodTable = programMetric(
+    cases,
+    RESTORE_FAMILIES.arrayMethodTable.kind
   );
-  const aliasTableCases = cases.filter((entry) => entry.kind === "alias-table");
-  const factoryTableCases = cases.filter(
-    (entry) => entry.kind === "factory-table"
+  const jsonLiteral = programMetric(cases, RESTORE_FAMILIES.jsonLiteral.kind);
+  const numericBuiltin = programMetric(
+    cases,
+    RESTORE_FAMILIES.numericBuiltin.kind
   );
-  const nestedTableCases = cases.filter(
-    (entry) => entry.kind === "nested-table"
+  const objectGlobal = programMetric(cases, RESTORE_FAMILIES.objectGlobal.kind);
+  const splitString = programMetric(cases, RESTORE_FAMILIES.splitString.kind);
+  const arrayProjection = programMetric(
+    cases,
+    RESTORE_FAMILIES.arrayProjection.kind
   );
-  const sliceTableCases = cases.filter((entry) => entry.kind === "slice-table");
-  const arrayMethodTableCases = cases.filter(
-    (entry) => entry.kind === "array-method-table"
+  const sequenceSplit = programMetric(
+    cases,
+    RESTORE_FAMILIES.sequenceSplit.kind
   );
-  const jsonLiteralCases = cases.filter(
-    (entry) => entry.kind === "json-literal"
-  );
-  const numericBuiltinCases = cases.filter(
-    (entry) => entry.kind === "numeric-builtin"
-  );
-  const objectGlobalCases = cases.filter(
-    (entry) => entry.kind === "object-global"
-  );
-  const splitStringCases = cases.filter(
-    (entry) => entry.kind === "split-string"
-  );
-  const arrayProjectionCases = cases.filter(
-    (entry) => entry.kind === "array-projection"
-  );
-  const sequenceSplitCases = cases.filter(
-    (entry) => entry.kind === "sequence-split"
-  );
-  const indirectCallCases = cases.filter(
-    (entry) => entry.kind === "indirect-call"
-  );
-  const indirectJumpCases = cases.filter(
-    (entry) => entry.kind === "indirect-jump"
-  );
-  const indirectCallAcceptCases = indirectCallCases.filter(
-    (entry) => entry.verdict === "accept"
-  );
-  const indirectCallRefuseCases = indirectCallCases.filter(
-    (entry) => entry.verdict === "refuse"
-  );
-  const indirectJumpAcceptCases = indirectJumpCases.filter(
-    (entry) => entry.verdict === "accept"
-  );
-  const indirectJumpRefuseCases = indirectJumpCases.filter(
-    (entry) => entry.verdict === "refuse"
-  );
+  const call = indirectMetrics(cases, "indirect-call");
+  const jump = indirectMetrics(cases, "indirect-jump");
   const canonicalExact = expressionCases.filter(
     (entry) => entry.canonicalExact
-  ).length;
-  const programCanonicalExact = cffCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const nativeSourceCanonicalExact = nativeSourceCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const aliasTableCanonicalExact = aliasTableCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const factoryTableCanonicalExact = factoryTableCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const nestedTableCanonicalExact = nestedTableCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const sliceTableCanonicalExact = sliceTableCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const arrayMethodTableCanonicalExact = arrayMethodTableCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const jsonLiteralCanonicalExact = jsonLiteralCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const numericBuiltinCanonicalExact = numericBuiltinCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const objectGlobalCanonicalExact = objectGlobalCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const splitStringCanonicalExact = splitStringCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const arrayProjectionCanonicalExact = arrayProjectionCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const sequenceSplitCanonicalExact = sequenceSplitCases.filter(
-    (entry) => entry.programCanonicalExact
-  ).length;
-  const indirectCallCanonicalExact = indirectCallAcceptCases.filter(
-    (entry) => entry.programCanonicalExact && entry.indirectPassEvidence
-  ).length;
-  const indirectJumpCanonicalExact = indirectJumpAcceptCases.filter(
-    (entry) => entry.programCanonicalExact && entry.indirectPassEvidence
-  ).length;
-  const indirectCallPassEvidence = indirectCallAcceptCases.filter(
-    (entry) => entry.indirectPassEvidence
-  ).length;
-  const indirectJumpPassEvidence = indirectJumpAcceptCases.filter(
-    (entry) => entry.indirectPassEvidence
-  ).length;
-  const indirectCallRefuseDecision = indirectCallRefuseCases.filter(
-    (entry) => entry.refuseDecisionMatched && entry.passOutputUnchanged
-  ).length;
-  const indirectJumpRefuseDecision = indirectJumpRefuseCases.filter(
-    (entry) => entry.refuseDecisionMatched && entry.passOutputUnchanged
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
   const oraclePass = cases.filter(
@@ -1634,73 +1224,6 @@ function summarize(
   );
 
   const canonicalRate = rate(canonicalExact, expressionCases.length);
-  const programCanonicalRate = rate(programCanonicalExact, cffCases.length);
-  const nativeSourceRate = rate(
-    nativeSourceCanonicalExact,
-    nativeSourceCases.length
-  );
-  const aliasTableRate = rate(aliasTableCanonicalExact, aliasTableCases.length);
-  const factoryTableRate = rate(
-    factoryTableCanonicalExact,
-    factoryTableCases.length
-  );
-  const nestedTableRate = rate(
-    nestedTableCanonicalExact,
-    nestedTableCases.length
-  );
-  const sliceTableRate = rate(sliceTableCanonicalExact, sliceTableCases.length);
-  const arrayMethodTableRate = rate(
-    arrayMethodTableCanonicalExact,
-    arrayMethodTableCases.length
-  );
-  const jsonLiteralRate = rate(
-    jsonLiteralCanonicalExact,
-    jsonLiteralCases.length
-  );
-  const numericBuiltinRate = rate(
-    numericBuiltinCanonicalExact,
-    numericBuiltinCases.length
-  );
-  const objectGlobalRate = rate(
-    objectGlobalCanonicalExact,
-    objectGlobalCases.length
-  );
-  const splitStringRate = rate(
-    splitStringCanonicalExact,
-    splitStringCases.length
-  );
-  const arrayProjectionRate = rate(
-    arrayProjectionCanonicalExact,
-    arrayProjectionCases.length
-  );
-  const sequenceSplitRate = rate(
-    sequenceSplitCanonicalExact,
-    sequenceSplitCases.length
-  );
-  const indirectCallRate = rate(
-    indirectCallCanonicalExact,
-    indirectCallAcceptCases.length
-  );
-  const indirectJumpRate = rate(
-    indirectJumpCanonicalExact,
-    indirectJumpAcceptCases.length
-  );
-  const indirectCallRefuseRate = rate(
-    indirectCallRefuseDecision,
-    indirectCallRefuseCases.length
-  );
-  const indirectJumpRefuseRate = rate(
-    indirectJumpRefuseDecision,
-    indirectJumpRefuseCases.length
-  );
-  const indirectCallPassEvidenceRate = rate(
-    indirectCallPassEvidence,
-    indirectCallAcceptCases.length
-  );
-  const indirectJumpPassEvidenceRate = rate(
-    indirectJumpPassEvidence,
-    indirectJumpAcceptCases.length
-  );
   const oracleRate = rate(oraclePass, cases.length);
   const certificateRate = rate(certificateVerified, certificateTotal);
 
@@ -1718,6 +1241,22 @@ function summarize(
     capabilityFlat[metric] = entry.rate;
   }
 
+  const programMetrics = [
+    [program, "programCanonicalExactRate"],
+    [nativeSource, "nativeSourceCanonicalExactRate"],
+    [aliasTable, "aliasTableCanonicalExactRate"],
+    [factoryTable, "factoryTableCanonicalExactRate"],
+    [nestedTable, "nestedTableCanonicalExactRate"],
+    [sliceTable, "sliceTableCanonicalExactRate"],
+    [arrayMethodTable, "arrayMethodTableCanonicalExactRate"],
+    [jsonLiteral, "jsonLiteralCanonicalExactRate"],
+    [numericBuiltin, "numericBuiltinCanonicalExactRate"],
+    [objectGlobal, "objectGlobalCanonicalExactRate"],
+    [splitString, "splitStringCanonicalExactRate"],
+    [arrayProjection, "arrayProjectionCanonicalExactRate"],
+    [sequenceSplit, "sequenceSplitCanonicalExactRate"],
+  ] as const;
+
   const capabilityStatusOk = Object.values(capabilityMetrics).every(
     (entry) => entry.open || entry.total === 0 || entry.rate >= entry.threshold
   );
@@ -1725,65 +1264,65 @@ function summarize(
   return {
     cases: cases.length,
     expressionCases: expressionCases.length,
-    cffCases: cffCases.length,
-    nativeSourceCases: nativeSourceCases.length,
-    aliasTableCases: aliasTableCases.length,
-    factoryTableCases: factoryTableCases.length,
-    nestedTableCases: nestedTableCases.length,
-    sliceTableCases: sliceTableCases.length,
-    arrayMethodTableCases: arrayMethodTableCases.length,
-    jsonLiteralCases: jsonLiteralCases.length,
-    numericBuiltinCases: numericBuiltinCases.length,
-    objectGlobalCases: objectGlobalCases.length,
-    splitStringCases: splitStringCases.length,
-    arrayProjectionCases: arrayProjectionCases.length,
-    sequenceSplitCases: sequenceSplitCases.length,
-    indirectCallCases: indirectCallCases.length,
-    indirectCallAcceptCases: indirectCallAcceptCases.length,
-    indirectCallRefuseCases: indirectCallRefuseCases.length,
-    indirectJumpCases: indirectJumpCases.length,
-    indirectJumpAcceptCases: indirectJumpAcceptCases.length,
-    indirectJumpRefuseCases: indirectJumpRefuseCases.length,
+    cffCases: program.total,
+    nativeSourceCases: nativeSource.total,
+    aliasTableCases: aliasTable.total,
+    factoryTableCases: factoryTable.total,
+    nestedTableCases: nestedTable.total,
+    sliceTableCases: sliceTable.total,
+    arrayMethodTableCases: arrayMethodTable.total,
+    jsonLiteralCases: jsonLiteral.total,
+    numericBuiltinCases: numericBuiltin.total,
+    objectGlobalCases: objectGlobal.total,
+    splitStringCases: splitString.total,
+    arrayProjectionCases: arrayProjection.total,
+    sequenceSplitCases: sequenceSplit.total,
+    indirectCallCases: call.total,
+    indirectCallAcceptCases: call.accepted,
+    indirectCallRefuseCases: call.refused,
+    indirectJumpCases: jump.total,
+    indirectJumpAcceptCases: jump.accepted,
+    indirectJumpRefuseCases: jump.refused,
     canonicalExact,
     canonicalExactRate: canonicalRate,
-    programCanonicalExact,
-    programCanonicalExactRate: programCanonicalRate,
-    nativeSourceCanonicalExact,
-    nativeSourceCanonicalExactRate: nativeSourceRate,
-    aliasTableCanonicalExact,
-    aliasTableCanonicalExactRate: aliasTableRate,
-    factoryTableCanonicalExact,
-    factoryTableCanonicalExactRate: factoryTableRate,
-    nestedTableCanonicalExact,
-    nestedTableCanonicalExactRate: nestedTableRate,
-    sliceTableCanonicalExact,
-    sliceTableCanonicalExactRate: sliceTableRate,
-    arrayMethodTableCanonicalExact,
-    arrayMethodTableCanonicalExactRate: arrayMethodTableRate,
-    jsonLiteralCanonicalExact,
-    jsonLiteralCanonicalExactRate: jsonLiteralRate,
-    numericBuiltinCanonicalExact,
-    numericBuiltinCanonicalExactRate: numericBuiltinRate,
-    objectGlobalCanonicalExact,
-    objectGlobalCanonicalExactRate: objectGlobalRate,
-    splitStringCanonicalExact,
-    splitStringCanonicalExactRate: splitStringRate,
-    arrayProjectionCanonicalExact,
-    arrayProjectionCanonicalExactRate: arrayProjectionRate,
-    sequenceSplitCanonicalExact,
-    sequenceSplitCanonicalExactRate: sequenceSplitRate,
-    indirectCallCanonicalExact,
-    indirectCallCanonicalExactRate: indirectCallRate,
-    indirectJumpCanonicalExact,
-    indirectJumpCanonicalExactRate: indirectJumpRate,
-    indirectCallRefuseDecision,
-    indirectCallRefuseDecisionRate: indirectCallRefuseRate,
-    indirectJumpRefuseDecision,
-    indirectJumpRefuseDecisionRate: indirectJumpRefuseRate,
-    indirectCallPassEvidence,
-    indirectCallPassEvidenceRate,
-    indirectJumpPassEvidence,
-    indirectJumpPassEvidenceRate,
+    programCanonicalExact: program.exact,
+    programCanonicalExactRate: program.rate,
+    nativeSourceCanonicalExact: nativeSource.exact,
+    nativeSourceCanonicalExactRate: nativeSource.rate,
+    aliasTableCanonicalExact: aliasTable.exact,
+    aliasTableCanonicalExactRate: aliasTable.rate,
+    factoryTableCanonicalExact: factoryTable.exact,
+    factoryTableCanonicalExactRate: factoryTable.rate,
+    nestedTableCanonicalExact: nestedTable.exact,
+    nestedTableCanonicalExactRate: nestedTable.rate,
+    sliceTableCanonicalExact: sliceTable.exact,
+    sliceTableCanonicalExactRate: sliceTable.rate,
+    arrayMethodTableCanonicalExact: arrayMethodTable.exact,
+    arrayMethodTableCanonicalExactRate: arrayMethodTable.rate,
+    jsonLiteralCanonicalExact: jsonLiteral.exact,
+    jsonLiteralCanonicalExactRate: jsonLiteral.rate,
+    numericBuiltinCanonicalExact: numericBuiltin.exact,
+    numericBuiltinCanonicalExactRate: numericBuiltin.rate,
+    objectGlobalCanonicalExact: objectGlobal.exact,
+    objectGlobalCanonicalExactRate: objectGlobal.rate,
+    splitStringCanonicalExact: splitString.exact,
+    splitStringCanonicalExactRate: splitString.rate,
+    arrayProjectionCanonicalExact: arrayProjection.exact,
+    arrayProjectionCanonicalExactRate: arrayProjection.rate,
+    sequenceSplitCanonicalExact: sequenceSplit.exact,
+    sequenceSplitCanonicalExactRate: sequenceSplit.rate,
+    indirectCallCanonicalExact: call.exact,
+    indirectCallCanonicalExactRate: call.exactRate,
+    indirectJumpCanonicalExact: jump.exact,
+    indirectJumpCanonicalExactRate: jump.exactRate,
+    indirectCallRefuseDecision: call.matched,
+    indirectCallRefuseDecisionRate: call.refusalRate,
+    indirectJumpRefuseDecision: jump.matched,
+    indirectJumpRefuseDecisionRate: jump.refusalRate,
+    indirectCallPassEvidence: call.evidence,
+    indirectCallPassEvidenceRate: call.evidenceRate,
+    indirectJumpPassEvidence: jump.evidence,
+    indirectJumpPassEvidenceRate: jump.evidenceRate,
     capabilities: capabilityMetrics,
     ...capabilityFlat,
     rawExact,
@@ -1795,74 +1334,23 @@ function summarize(
     certificatePassRate: certificateRate,
     confidence: {
       canonicalExact: wilsonInterval(canonicalExact, expressionCases.length),
-      programCanonicalExact: wilsonInterval(
-        programCanonicalExact,
-        cffCases.length
-      ),
-      nativeSourceCanonicalExact: wilsonInterval(
-        nativeSourceCanonicalExact,
-        nativeSourceCases.length
-      ),
-      aliasTableCanonicalExact: wilsonInterval(
-        aliasTableCanonicalExact,
-        aliasTableCases.length
-      ),
-      factoryTableCanonicalExact: wilsonInterval(
-        factoryTableCanonicalExact,
-        factoryTableCases.length
-      ),
-      nestedTableCanonicalExact: wilsonInterval(
-        nestedTableCanonicalExact,
-        nestedTableCases.length
-      ),
-      sliceTableCanonicalExact: wilsonInterval(
-        sliceTableCanonicalExact,
-        sliceTableCases.length
-      ),
-      arrayMethodTableCanonicalExact: wilsonInterval(
-        arrayMethodTableCanonicalExact,
-        arrayMethodTableCases.length
-      ),
-      jsonLiteralCanonicalExact: wilsonInterval(
-        jsonLiteralCanonicalExact,
-        jsonLiteralCases.length
-      ),
-      numericBuiltinCanonicalExact: wilsonInterval(
-        numericBuiltinCanonicalExact,
-        numericBuiltinCases.length
-      ),
-      objectGlobalCanonicalExact: wilsonInterval(
-        objectGlobalCanonicalExact,
-        objectGlobalCases.length
-      ),
-      splitStringCanonicalExact: wilsonInterval(
-        splitStringCanonicalExact,
-        splitStringCases.length
-      ),
-      arrayProjectionCanonicalExact: wilsonInterval(
-        arrayProjectionCanonicalExact,
-        arrayProjectionCases.length
-      ),
-      sequenceSplitCanonicalExact: wilsonInterval(
-        sequenceSplitCanonicalExact,
-        sequenceSplitCases.length
-      ),
-      indirectCallCanonicalExact: wilsonInterval(
-        indirectCallCanonicalExact,
-        indirectCallAcceptCases.length
-      ),
-      indirectJumpCanonicalExact: wilsonInterval(
-        indirectJumpCanonicalExact,
-        indirectJumpAcceptCases.length
-      ),
-      indirectCallRefuseDecision: wilsonInterval(
-        indirectCallRefuseDecision,
-        indirectCallRefuseCases.length
-      ),
-      indirectJumpRefuseDecision: wilsonInterval(
-        indirectJumpRefuseDecision,
-        indirectJumpRefuseCases.length
-      ),
+      programCanonicalExact: program.confidence,
+      nativeSourceCanonicalExact: nativeSource.confidence,
+      aliasTableCanonicalExact: aliasTable.confidence,
+      factoryTableCanonicalExact: factoryTable.confidence,
+      nestedTableCanonicalExact: nestedTable.confidence,
+      sliceTableCanonicalExact: sliceTable.confidence,
+      arrayMethodTableCanonicalExact: arrayMethodTable.confidence,
+      jsonLiteralCanonicalExact: jsonLiteral.confidence,
+      numericBuiltinCanonicalExact: numericBuiltin.confidence,
+      objectGlobalCanonicalExact: objectGlobal.confidence,
+      splitStringCanonicalExact: splitString.confidence,
+      arrayProjectionCanonicalExact: arrayProjection.confidence,
+      sequenceSplitCanonicalExact: sequenceSplit.confidence,
+      indirectCallCanonicalExact: call.exactConfidence,
+      indirectJumpCanonicalExact: jump.exactConfidence,
+      indirectCallRefuseDecision: call.refusalConfidence,
+      indirectJumpRefuseDecision: jump.refusalConfidence,
       oraclePass: wilsonInterval(oraclePass, cases.length),
     },
     thresholds,
@@ -1870,56 +1358,22 @@ function summarize(
       canonicalRate >= thresholdOf(thresholds, "canonicalExactRate") &&
       oracleRate >= thresholdOf(thresholds, "oraclePassRate") &&
       certificateRate >= thresholdOf(thresholds, "certificatePassRate") &&
-      (cffCases.length === 0 ||
-        programCanonicalRate >=
-          thresholdOf(thresholds, "programCanonicalExactRate")) &&
-      (nativeSourceCases.length === 0 ||
-        nativeSourceRate >=
-          thresholdOf(thresholds, "nativeSourceCanonicalExactRate")) &&
-      (aliasTableCases.length === 0 ||
-        aliasTableRate >=
-          thresholdOf(thresholds, "aliasTableCanonicalExactRate")) &&
-      (factoryTableCases.length === 0 ||
-        factoryTableRate >=
-          thresholdOf(thresholds, "factoryTableCanonicalExactRate")) &&
-      (nestedTableCases.length === 0 ||
-        nestedTableRate >=
-          thresholdOf(thresholds, "nestedTableCanonicalExactRate")) &&
-      (sliceTableCases.length === 0 ||
-        sliceTableRate >=
-          thresholdOf(thresholds, "sliceTableCanonicalExactRate")) &&
-      (arrayMethodTableCases.length === 0 ||
-        arrayMethodTableRate >=
-          thresholdOf(thresholds, "arrayMethodTableCanonicalExactRate")) &&
-      (jsonLiteralCases.length === 0 ||
-        jsonLiteralRate >=
-          thresholdOf(thresholds, "jsonLiteralCanonicalExactRate")) &&
-      (numericBuiltinCases.length === 0 ||
-        numericBuiltinRate >=
-          thresholdOf(thresholds, "numericBuiltinCanonicalExactRate")) &&
-      (objectGlobalCases.length === 0 ||
-        objectGlobalRate >=
-          thresholdOf(thresholds, "objectGlobalCanonicalExactRate")) &&
-      (splitStringCases.length === 0 ||
-        splitStringRate >=
-          thresholdOf(thresholds, "splitStringCanonicalExactRate")) &&
-      (arrayProjectionCases.length === 0 ||
-        arrayProjectionRate >=
-          thresholdOf(thresholds, "arrayProjectionCanonicalExactRate")) &&
-      (sequenceSplitCases.length === 0 ||
-        sequenceSplitRate >=
-          thresholdOf(thresholds, "sequenceSplitCanonicalExactRate")) &&
-      (indirectCallAcceptCases.length === 0 ||
-        indirectCallRate >=
+      programMetrics.every(
+        ([metric, threshold]) =>
+          metric.total === 0 ||
+          metric.rate >= thresholdOf(thresholds, threshold)
+      ) &&
+      (call.accepted === 0 ||
+        call.exactRate >=
           thresholdOf(thresholds, "indirectCallCanonicalExactRate")) &&
-      (indirectJumpAcceptCases.length === 0 ||
-        indirectJumpRate >=
+      (jump.accepted === 0 ||
+        jump.exactRate >=
           thresholdOf(thresholds, "indirectJumpCanonicalExactRate")) &&
-      (indirectCallRefuseCases.length === 0 ||
-        indirectCallRefuseRate >=
+      (call.refused === 0 ||
+        call.refusalRate >=
           thresholdOf(thresholds, "indirectCallRefuseDecisionRate")) &&
-      (indirectJumpRefuseCases.length === 0 ||
-        indirectJumpRefuseRate >=
+      (jump.refused === 0 ||
+        jump.refusalRate >=
           thresholdOf(thresholds, "indirectJumpRefuseDecisionRate")) &&
       capabilityStatusOk
         ? "pass"

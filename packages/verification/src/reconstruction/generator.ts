@@ -6,6 +6,8 @@ import type {
 } from "@babel/types";
 
 import { sha256, stableStringify } from "../vv/harness/stable.js";
+import { mulberry32 } from "../vv/test-lanes/generators.js";
+import { testedVariantCase, provenanceOf } from "./cases/contract.js";
 import {
   CORE_SUBSET,
   normalizeExpression,
@@ -340,17 +342,32 @@ export function generateCffLoopCase({
   };
 }
 
-function provenanceOf<T extends object>(
-  original: string,
-  obfuscated: string,
-  config: T
-) {
-  const configHash = sha256(stableStringify(config));
+interface CaseSeed {
+  seed: number;
+  index: number;
+}
+
+function testedProgram<
+  T extends CaseSeed & { kind: string; obfuscations: string[] },
+>(original: string, obfuscated: string, details: T) {
+  const { kind, ...parameters } = details;
+  const { seed, index } = parameters;
+  const tier = "tested";
+  const config = {
+    kind,
+    tier,
+    ...parameters,
+    subset: "cj-core-stmt-tested-v0",
+  };
 
   return {
-    originalHash: sha256(original),
-    obfuscatedHash: sha256(obfuscated),
-    configHash,
+    id: `${kind}-${seed}-${index}`,
+    kind,
+    tier,
+    original,
+    obfuscated,
+    config,
+    provenance: provenanceOf(original, obfuscated, config),
   };
 }
 
@@ -388,13 +405,7 @@ const NATIVE_SOURCE_INDICES: Readonly<Record<string, number>> = Object.freeze({
 });
 
 /** 生成 generateNativeSourceCase 的确定性语料。 */
-export function generateNativeSourceCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateNativeSourceCase({ seed, index }: CaseSeed) {
   const word = elementAt(NATIVE_SOURCE_WORDS, index);
   const indices = [...word].map((character) => {
     const at = NATIVE_SOURCE_INDICES[character];
@@ -408,26 +419,14 @@ export function generateNativeSourceCase({
   const reads = indices.map((at) => `([].fill + [])[${at}]`).join(" + ");
   const original = `console.log(${JSON.stringify(word)});`;
   const obfuscated = `console.log(${reads});`;
-  const config = {
+  return testedProgram(original, obfuscated, {
     kind: "native-source",
-    tier: "tested",
     seed,
     index,
     word,
     indices,
     obfuscations: ["native-source-char"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `native-source-${seed}-${index}`,
-    kind: "native-source",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -438,56 +437,44 @@ export function generateNativeSourceCase({
  * `restoreProgram` 的规范形逐字节相同。别名链的安全条件由生产 pass
  * `resolveLiteralTables` 负责。
  */
-const ALIAS_TABLE_KEYS = Object.freeze(["a", "b", "c", "d"]);
-const ALIAS_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
+const TABLE_KEYS = Object.freeze(["a", "b", "c", "d"]);
+const TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
 
-/** 生成 generateAliasTableCase 的确定性语料。 */
-export function generateAliasTableCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+function seededTable(seed: number, index: number) {
   const random = mulberry32(mixSeed(seed, index));
-  const key = pick(random, ALIAS_TABLE_KEYS);
+  const key = pick(random, TABLE_KEYS);
   const otherKey = pick(
     random,
-    ALIAS_TABLE_KEYS.filter((candidate) => candidate !== key)
+    TABLE_KEYS.filter((candidate) => candidate !== key)
   );
-  const value = pick(random, ALIAS_TABLE_VALUES);
+  const value = pick(random, TABLE_VALUES);
   const table = `{ ${key}: ${JSON.stringify(value)}, ${otherKey}: ${JSON.stringify(`v${index}`)} }`;
-  const original = `(function () {
-  const T = ${table};
-  const U = T;
-  console.log(T.${key});
+  return { key, otherKey, value, table };
+}
+
+function tableProgram(setup: string, expression: string) {
+  return `(function () {
+  ${setup}
+  console.log(${expression});
 })()`;
-  const obfuscated = `(function () {
-  const T = ${table};
-  const U = T;
-  console.log(U.${key});
-})()`;
-  const config = {
+}
+
+/** 生成 generateAliasTableCase 的确定性语料。 */
+export function generateAliasTableCase({ seed, index }: CaseSeed) {
+  const { key, otherKey, value, table } = seededTable(seed, index);
+  const setup = `const T = ${table};
+  const U = T;`;
+  const original = tableProgram(setup, `T.${key}`);
+  const obfuscated = tableProgram(setup, `U.${key}`);
+  return testedProgram(original, obfuscated, {
     kind: "alias-table",
-    tier: "tested",
     seed,
     index,
     key,
     otherKey,
     value,
     obfuscations: ["alias-table-read"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `alias-table-${seed}-${index}`,
-    kind: "alias-table",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -497,58 +484,26 @@ export function generateAliasTableCase({
  * obfuscated 读取工厂表。默认 `restoreProgram` 折叠后两侧规范形逐字节
  * 相同。工厂安全条件由生产 pass 的只读表证明负责。
  */
-const FACTORY_TABLE_KEYS = Object.freeze(["a", "b", "c", "d"]);
-const FACTORY_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
 
 /** 生成 generateFactoryTableCase 的确定性语料。 */
-export function generateFactoryTableCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  const random = mulberry32(mixSeed(seed, index));
-  const key = pick(random, FACTORY_TABLE_KEYS);
-  const otherKey = pick(
-    random,
-    FACTORY_TABLE_KEYS.filter((candidate) => candidate !== key)
-  );
-  const value = pick(random, FACTORY_TABLE_VALUES);
+export function generateFactoryTableCase({ seed, index }: CaseSeed) {
+  const { key, otherKey, value, table } = seededTable(seed, index);
   const factory = `function make() {
-    return { ${key}: ${JSON.stringify(value)}, ${otherKey}: ${JSON.stringify(`v${index}`)} };
+    return ${table};
   }`;
-  const original = `(function () {
-  ${factory}
-  const T = make();
-  console.log(${JSON.stringify(value)});
-})()`;
-  const obfuscated = `(function () {
-  ${factory}
-  const T = make();
-  console.log(T.${key});
-})()`;
-  const config = {
+  const setup = `${factory}
+  const T = make();`;
+  const original = tableProgram(setup, JSON.stringify(value));
+  const obfuscated = tableProgram(setup, `T.${key}`);
+  return testedProgram(original, obfuscated, {
     kind: "factory-table",
-    tier: "tested",
     seed,
     index,
     key,
     otherKey,
     value,
     obfuscations: ["factory-table-read"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `factory-table-${seed}-${index}`,
-    kind: "factory-table",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -559,50 +514,26 @@ export function generateFactoryTableCase({
  */
 const NESTED_TABLE_KEYS = Object.freeze(["a", "b", "c"]);
 const NESTED_TABLE_SUBKEYS = Object.freeze(["x", "y", "z"]);
-const NESTED_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
 
 /** 生成 generateNestedTableCase 的确定性语料。 */
-export function generateNestedTableCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateNestedTableCase({ seed, index }: CaseSeed) {
   const random = mulberry32(mixSeed(seed, index));
   const key = pick(random, NESTED_TABLE_KEYS);
   const subkey = pick(random, NESTED_TABLE_SUBKEYS);
-  const value = pick(random, NESTED_TABLE_VALUES);
+  const value = pick(random, TABLE_VALUES);
   const table = `{ ${key}: { ${subkey}: ${JSON.stringify(value)} } }`;
-  const original = `(function () {
-  const T = ${table};
-  console.log(${JSON.stringify(value)});
-})()`;
-  const obfuscated = `(function () {
-  const T = ${table};
-  console.log(T.${key}.${subkey});
-})()`;
-  const config = {
+  const setup = `const T = ${table};`;
+  const original = tableProgram(setup, JSON.stringify(value));
+  const obfuscated = tableProgram(setup, `T.${key}.${subkey}`);
+  return testedProgram(original, obfuscated, {
     kind: "nested-table",
-    tier: "tested",
     seed,
     index,
     key,
     subkey,
     value,
     obfuscations: ["nested-table-chain"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `nested-table-${seed}-${index}`,
-    kind: "nested-table",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -612,33 +543,20 @@ export function generateNestedTableCase({
  * `T.slice(start, end)[i]`。默认 `restoreProgram` 折叠后两侧规范形逐字节
  * 相同。投影安全条件由生产 pass 负责（原始元素、常量实参、无原型改写）。
  */
-const SLICE_TABLE_VALUES = Object.freeze(["alpha", "beta", "gamma", "delta"]);
 
 /** 生成 generateSliceTableCase 的确定性语料。 */
-export function generateSliceTableCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateSliceTableCase({ seed, index }: CaseSeed) {
   const random = mulberry32(mixSeed(seed, index));
   const start = intBetween(random, 0, 2);
-  const end = intBetween(random, start + 1, SLICE_TABLE_VALUES.length);
+  const end = intBetween(random, start + 1, TABLE_VALUES.length);
   const key = intBetween(random, 0, end - start - 1);
-  const expected = SLICE_TABLE_VALUES.slice(start, end)[key];
-  const table = `[${SLICE_TABLE_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
-  const original = `(function () {
-  const T = ${table};
-  console.log(${JSON.stringify(expected)});
-})()`;
-  const obfuscated = `(function () {
-  const T = ${table};
-  console.log(T.slice(${start}, ${end})[${key}]);
-})()`;
-  const config = {
+  const expected = TABLE_VALUES.slice(start, end)[key];
+  const table = `[${TABLE_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
+  const setup = `const T = ${table};`;
+  const original = tableProgram(setup, JSON.stringify(expected));
+  const obfuscated = tableProgram(setup, `T.slice(${start}, ${end})[${key}]`);
+  return testedProgram(original, obfuscated, {
     kind: "slice-table",
-    tier: "tested",
     seed,
     index,
     start,
@@ -646,18 +564,7 @@ export function generateSliceTableCase({
     key,
     value: expected,
     obfuscations: ["slice-projection"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `slice-table-${seed}-${index}`,
-    kind: "slice-table",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -705,45 +612,25 @@ const ARRAY_METHOD_VARIANTS: readonly ArrayMethodVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateArrayMethodCase 的确定性语料。 */
-export function generateArrayMethodCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateArrayMethodCase({ seed, index }: CaseSeed) {
   const variant = elementAt(ARRAY_METHOD_VARIANTS, index);
   const expected = variant.compute([...ARRAY_METHOD_VALUES]);
   const table = `[${ARRAY_METHOD_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
-  const original = `(function () {
-  const T = ${table};
-  console.log(${JSON.stringify(expected)});
-})()`;
-  const obfuscated = `(function () {
-  const T = ${table};
-  console.log(T.${variant.method}(${variant.args}));
-})()`;
-  const config = {
+  const setup = `const T = ${table};`;
+  const original = tableProgram(setup, JSON.stringify(expected));
+  const obfuscated = tableProgram(
+    setup,
+    `T.${variant.method}(${variant.args})`
+  );
+  return testedProgram(original, obfuscated, {
     kind: "array-method-table",
-    tier: "tested",
     seed,
     index,
     method: variant.method,
     args: variant.args,
     expected,
     obfuscations: ["array-method-projection"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `array-method-table-${seed}-${index}`,
-    kind: "array-method-table",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -771,36 +658,18 @@ const JSON_LITERAL_VARIANTS: readonly JsonLiteralVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateJsonLiteralCase 的确定性语料。 */
-export function generateJsonLiteralCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateJsonLiteralCase({ seed, index }: CaseSeed) {
   const variant = elementAt(JSON_LITERAL_VARIANTS, index);
   const jsonText = JSON.stringify(variant.value);
   const original = `console.log(${JSON.stringify(jsonText)});`;
   const obfuscated = `console.log(JSON.stringify(${variant.code}));`;
-  const config = {
+  return testedProgram(original, obfuscated, {
     kind: "json-literal",
-    tier: "tested",
     seed,
     index,
     jsonText,
     obfuscations: ["json-stringify"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `json-literal-${seed}-${index}`,
-    kind: "json-literal",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+  });
 }
 
 /**
@@ -810,12 +679,33 @@ export function generateJsonLiteralCase({
  * `parseInt` / `parseFloat` / `Number` / `isNaN` / `isFinite`。默认
  * `restoreProgram` 折叠后两侧规范形逐字节相同。
  */
-interface NumericBuiltinVariant {
+interface ProjectionVariant<Value> {
   code: string;
-  value: number | boolean;
+  value: Value;
 }
 
-const NUMERIC_BUILTIN_VARIANTS: readonly NumericBuiltinVariant[] =
+function projectionCase<Value>(
+  options: CaseSeed,
+  variants: readonly ProjectionVariant<Value>[],
+  kind: string,
+  obfuscation: string
+) {
+  const { code, value } = elementAt(variants, options.index);
+  return testedProgram(
+    `console.log(${JSON.stringify(value)});`,
+    `console.log(${code});`,
+    {
+      kind,
+      seed: options.seed,
+      index: options.index,
+      call: code,
+      value,
+      obfuscations: [obfuscation],
+    }
+  );
+}
+
+const NUMERIC_BUILTIN_VARIANTS: readonly ProjectionVariant<number | boolean>[] =
   Object.freeze([
     { code: "Math.max(1,2)", value: 2 },
     { code: "Math.pow(2,10)", value: 1024 },
@@ -827,36 +717,13 @@ const NUMERIC_BUILTIN_VARIANTS: readonly NumericBuiltinVariant[] =
   ]);
 
 /** 生成 generateNumericBuiltinCase 的确定性语料。 */
-export function generateNumericBuiltinCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  const variant = elementAt(NUMERIC_BUILTIN_VARIANTS, index);
-  const original = `console.log(${JSON.stringify(variant.value)});`;
-  const obfuscated = `console.log(${variant.code});`;
-  const config = {
-    kind: "numeric-builtin",
-    tier: "tested",
-    seed,
-    index,
-    call: variant.code,
-    value: variant.value,
-    obfuscations: ["numeric-builtin-call"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `numeric-builtin-${seed}-${index}`,
-    kind: "numeric-builtin",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+export function generateNumericBuiltinCase(options: CaseSeed) {
+  return projectionCase(
+    options,
+    NUMERIC_BUILTIN_VARIANTS,
+    "numeric-builtin",
+    "numeric-builtin-call"
+  );
 }
 
 /**
@@ -865,51 +732,24 @@ export function generateNumericBuiltinCase({
  * original 直接输出已知结果；obfuscated 对内联纯字面量对象做键/值/条目
  * 投影。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
  */
-interface ObjectGlobalVariant {
-  code: string;
-  value: number | string;
-}
-
-const OBJECT_GLOBAL_VARIANTS: readonly ObjectGlobalVariant[] = Object.freeze([
-  { code: "Object.keys({a:1,b:2}).length", value: 2 },
-  { code: "Object.keys({a:1,b:2})[0]", value: "a" },
-  { code: "Object.values({a:1,b:2})[1]", value: 2 },
-  { code: "Object.entries({a:1})[0][0]", value: "a" },
-  { code: "Object.entries({a:1})[0][1]", value: 1 },
-  { code: 'Object.keys({2:"x",1:"y"})[0]', value: "1" },
-]);
+const OBJECT_GLOBAL_VARIANTS: readonly ProjectionVariant<number | string>[] =
+  Object.freeze([
+    { code: "Object.keys({a:1,b:2}).length", value: 2 },
+    { code: "Object.keys({a:1,b:2})[0]", value: "a" },
+    { code: "Object.values({a:1,b:2})[1]", value: 2 },
+    { code: "Object.entries({a:1})[0][0]", value: "a" },
+    { code: "Object.entries({a:1})[0][1]", value: 1 },
+    { code: 'Object.keys({2:"x",1:"y"})[0]', value: "1" },
+  ]);
 
 /** 生成 generateObjectGlobalCase 的确定性语料。 */
-export function generateObjectGlobalCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  const variant = elementAt(OBJECT_GLOBAL_VARIANTS, index);
-  const original = `console.log(${JSON.stringify(variant.value)});`;
-  const obfuscated = `console.log(${variant.code});`;
-  const config = {
-    kind: "object-global",
-    tier: "tested",
-    seed,
-    index,
-    call: variant.code,
-    value: variant.value,
-    obfuscations: ["object-global-projection"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `object-global-${seed}-${index}`,
-    kind: "object-global",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+export function generateObjectGlobalCase(options: CaseSeed) {
+  return projectionCase(
+    options,
+    OBJECT_GLOBAL_VARIANTS,
+    "object-global",
+    "object-global-projection"
+  );
 }
 
 /**
@@ -918,50 +758,23 @@ export function generateObjectGlobalCase({
  * original 直接输出已知结果；obfuscated 对字符串字面量 split 后读取索引 /
  * length。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
  */
-interface SplitStringVariant {
-  code: string;
-  value: string | number;
-}
-
-const SPLIT_STRING_VARIANTS: readonly SplitStringVariant[] = Object.freeze([
-  { code: '"a,b,c".split(",")[1]', value: "b" },
-  { code: '"a,b,c".split(",").length', value: 3 },
-  { code: '"abc".split("")[0]', value: "a" },
-  { code: '"a,b".split(",",1)[0]', value: "a" },
-  { code: '"abc".split()[0]', value: "abc" },
-]);
+const SPLIT_STRING_VARIANTS: readonly ProjectionVariant<string | number>[] =
+  Object.freeze([
+    { code: '"a,b,c".split(",")[1]', value: "b" },
+    { code: '"a,b,c".split(",").length', value: 3 },
+    { code: '"abc".split("")[0]', value: "a" },
+    { code: '"a,b".split(",",1)[0]', value: "a" },
+    { code: '"abc".split()[0]', value: "abc" },
+  ]);
 
 /** 生成 generateSplitStringCase 的确定性语料。 */
-export function generateSplitStringCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  const variant = elementAt(SPLIT_STRING_VARIANTS, index);
-  const original = `console.log(${JSON.stringify(variant.value)});`;
-  const obfuscated = `console.log(${variant.code});`;
-  const config = {
-    kind: "split-string",
-    tier: "tested",
-    seed,
-    index,
-    call: variant.code,
-    value: variant.value,
-    obfuscations: ["split-projection"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `split-string-${seed}-${index}`,
-    kind: "split-string",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+export function generateSplitStringCase(options: CaseSeed) {
+  return projectionCase(
+    options,
+    SPLIT_STRING_VARIANTS,
+    "split-string",
+    "split-projection"
+  );
 }
 
 /**
@@ -970,12 +783,7 @@ export function generateSplitStringCase({
  * original 直接输出已知结果；obfuscated 对内联数组字面量做 flat / concat
  * 后读取索引 / length。默认 `restoreProgram` 折叠后两侧规范形逐字节相同。
  */
-interface ArrayProjectionVariant {
-  code: string;
-  value: number;
-}
-
-const ARRAY_PROJECTION_VARIANTS: readonly ArrayProjectionVariant[] =
+const ARRAY_PROJECTION_VARIANTS: readonly ProjectionVariant<number>[] =
   Object.freeze([
     { code: "[1,[2,[3]]].flat()[1]", value: 2 },
     { code: "[1,[2,[3]]].flat().length", value: 3 },
@@ -985,36 +793,13 @@ const ARRAY_PROJECTION_VARIANTS: readonly ArrayProjectionVariant[] =
   ]);
 
 /** 生成 generateArrayProjectionCase 的确定性语料。 */
-export function generateArrayProjectionCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  const variant = elementAt(ARRAY_PROJECTION_VARIANTS, index);
-  const original = `console.log(${JSON.stringify(variant.value)});`;
-  const obfuscated = `console.log(${variant.code});`;
-  const config = {
-    kind: "array-projection",
-    tier: "tested",
-    seed,
-    index,
-    call: variant.code,
-    value: variant.value,
-    obfuscations: ["array-projection"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `array-projection-${seed}-${index}`,
-    kind: "array-projection",
-    tier: "tested",
-    original,
-    obfuscated,
-    config,
-    provenance: provenanceOf(original, obfuscated, config),
-  };
+export function generateArrayProjectionCase(options: CaseSeed) {
+  return projectionCase(
+    options,
+    ARRAY_PROJECTION_VARIANTS,
+    "array-projection",
+    "array-projection"
+  );
 }
 
 /**
@@ -1056,32 +841,14 @@ const SEQUENCE_SPLIT_VARIANTS: readonly SequenceSplitVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateSequenceSplitCase 的确定性语料。 */
-export function generateSequenceSplitCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
+export function generateSequenceSplitCase({ seed, index }: CaseSeed) {
   const variant = elementAt(SEQUENCE_SPLIT_VARIANTS, index);
-  const config = {
+  return testedProgram(variant.original, variant.obfuscated, {
     kind: "sequence-split",
-    tier: "tested",
     seed,
     index,
     obfuscations: ["sequence-split"],
-    subset: "cj-core-stmt-tested-v0",
-  };
-
-  return {
-    id: `sequence-split-${seed}-${index}`,
-    kind: "sequence-split",
-    tier: "tested",
-    original: variant.original,
-    obfuscated: variant.obfuscated,
-    config,
-    provenance: provenanceOf(variant.original, variant.obfuscated, config),
-  };
+  });
 }
 
 /* -------------------------------------------------------------------------- *
@@ -1097,8 +864,6 @@ export function generateSequenceSplitCase({
  * `docs/indirect-jump-call-plan.md` §4.2 / §4.3 and §5.2. They are metadata
  * only: P2-C does not implement or assert a resolver.
  * -------------------------------------------------------------------------- */
-
-const INDIRECT_SUBSET = "cj-core-stmt-tested-v0";
 
 /** 目标函数体超过 `MAX_EXPRESSION_NODES = 100` 时用于拒绝。 */
 const INDIRECT_BUDGET_ARRAY_LENGTH = 120;
@@ -1187,6 +952,43 @@ interface IndirectVariant {
   readonly build: (random: Random) => IndirectBuildResult;
 }
 
+function additiveCall(
+  sources: (addend: number) => { original?: string; obfuscated: string }
+) {
+  return function build(random: Random) {
+    const addend = indirectNumber(random);
+    const {
+      original = `const T = { a: x => x + ${addend} };
+console.log(T.a(3));`,
+      obfuscated,
+    } = sources(addend);
+    return { original, obfuscated, details: { addend } };
+  };
+}
+
+function tableCall(
+  name: string,
+  setup: (addend: number) => string,
+  direct: string,
+  indirect: string,
+  code: string | null = null
+) {
+  return {
+    name,
+    verdict: "accept",
+    reason: null,
+    check: "read-only-table",
+    code,
+    build: additiveCall((addend) => {
+      const prefix = setup(addend);
+      return {
+        original: `${prefix}\nconsole.log(${direct}(3));`,
+        obfuscated: `${prefix}\nconsole.log(${indirect}(3));`,
+      };
+    }),
+  } satisfies IndirectVariant;
+}
+
 /**
  * 间接调用语料：形状与 `generateCffCase` 一致。
  *
@@ -1195,114 +997,47 @@ interface IndirectVariant {
  */
 export const INDIRECT_CALL_VARIANTS: readonly IndirectVariant[] = Object.freeze(
   [
-    {
-      name: "object-pool-static-key",
-      verdict: "accept",
-      reason: null,
-      check: "read-only-table",
-      code: null,
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-const k = "a";
-console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
-const k = "a";
-console.log(T[k](3));`,
-          details: { addend },
-        };
-      },
-    },
-    {
-      name: "object-pool-numeric-key",
-      verdict: "accept",
-      reason: null,
-      check: "read-only-table",
-      code: "constant-key",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { 0: x => x + ${addend} };
-const i = 0;
-console.log(T[0](3));`,
-          obfuscated: `const T = { 0: x => x + ${addend} };
-const i = 0;
-console.log(T[i](3));`,
-          details: { addend },
-        };
-      },
-    },
-    {
-      name: "array-table-index",
-      verdict: "accept",
-      reason: null,
-      check: "read-only-table",
-      code: null,
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = [x => x + ${addend}];
-const i = 0;
-console.log(T[0](3));`,
-          obfuscated: `const T = [x => x + ${addend}];
-const i = 0;
-console.log(T[i](3));`,
-          details: { addend },
-        };
-      },
-    },
-    {
-      name: "factory-table",
-      verdict: "accept",
-      reason: null,
-      check: "read-only-table",
-      code: "factory-table",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `function make() {
+    tableCall(
+      "object-pool-static-key",
+      (addend) => `const T = { a: x => x + ${addend} };
+const k = "a";`,
+      "T.a",
+      "T[k]"
+    ),
+    tableCall(
+      "object-pool-numeric-key",
+      (addend) => `const T = { 0: x => x + ${addend} };
+const i = 0;`,
+      "T[0]",
+      "T[i]",
+      "constant-key"
+    ),
+    tableCall(
+      "array-table-index",
+      (addend) => `const T = [x => x + ${addend}];
+const i = 0;`,
+      "T[0]",
+      "T[i]"
+    ),
+    tableCall(
+      "factory-table",
+      (addend) => `function make() {
   return { a: x => x + ${addend} };
 }
 const T = make();
-const k = "a";
-console.log(T.a(3));`,
-          obfuscated: `function make() {
-  return { a: x => x + ${addend} };
-}
-const T = make();
-const k = "a";
-console.log(T[k](3));`,
-          details: { addend },
-        };
-      },
-    },
-    {
-      name: "alias-table",
-      verdict: "accept",
-      reason: null,
-      check: "read-only-table",
-      code: null,
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
+const k = "a";`,
+      "T.a",
+      "T[k]",
+      "factory-table"
+    ),
+    tableCall(
+      "alias-table",
+      (addend) => `const T = { a: x => x + ${addend} };
 const U = T;
-const k = "a";
-console.log(U.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
-const U = T;
-const k = "a";
-console.log(U[k](3));`,
-          details: { addend },
-        };
-      },
-    },
+const k = "a";`,
+      "U.a",
+      "U[k]"
+    ),
     {
       name: "pure-offset-call-through",
       verdict: "accept",
@@ -1312,23 +1047,16 @@ console.log(U[k](3));`,
       build(random) {
         const offset = indirectNumber(random) + 96;
 
+        const setup = `function add(a, b) {
+  return b + a;
+}
+function w(a, b) {
+  return add(b, a);
+}
+const k = w;`;
         return {
-          original: `function add(a, b) {
-  return b + a;
-}
-function w(a, b) {
-  return add(b, a);
-}
-const k = w;
-console.log(w(3, ${offset}));`,
-          obfuscated: `function add(a, b) {
-  return b + a;
-}
-function w(a, b) {
-  return add(b, a);
-}
-const k = w;
-console.log(k(3, ${offset}));`,
+          original: `${setup}\nconsole.log(w(3, ${offset}));`,
+          obfuscated: `${setup}\nconsole.log(k(3, ${offset}));`,
           details: { offset },
         };
       },
@@ -1339,19 +1067,12 @@ console.log(k(3, ${offset}));`,
       reason: "mutable-binding",
       check: "immutable-binding",
       code: "table-reassigned",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `let T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        obfuscated: `let T = { a: x => x + ${addend} };
 if (0) { T = { a: x => x + ${addend + 1} }; }
 const k = "a";
 console.log(T[k](3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-multiple-key-defs",
@@ -1359,22 +1080,17 @@ console.log(T[k](3));`,
       reason: "multiple-reaching-definitions",
       check: "unique-reaching-definition",
       code: "non-static-key",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
+      build: additiveCall((addend) => ({
+        original: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
 console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
+        obfuscated: `const T = { a: x => x + ${addend}, b: x => x + ${addend + 1} };
 function run(flag) {
   let k = "a";
   if (flag) { k = "b"; }
   console.log(T[k](3));
 }
 run(false);`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-getter",
@@ -1382,18 +1098,11 @@ run(false);`,
       reason: "getter-or-proxy",
       check: "no-accessor-or-proxy",
       code: "accessor",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = { get a() { return x => x + ${addend}; } };
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = { get a() { return x => x + ${addend}; } };
 const k = "a";
 console.log(T[k](3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-proxy",
@@ -1401,18 +1110,11 @@ console.log(T[k](3));`,
       reason: "getter-or-proxy",
       check: "no-accessor-or-proxy",
       code: "proxy",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = new Proxy({ a: x => x + ${addend} }, {});
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = new Proxy({ a: x => x + ${addend} }, {});
 const k = "a";
 console.log(T[k](3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-call-apply-bind",
@@ -1420,17 +1122,10 @@ console.log(T[k](3));`,
       reason: "call-apply-bind",
       check: "call-only-references",
       code: "call",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = { a: x => x + ${addend} };
 console.log(T.a.call(null, 3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-this-sensitive",
@@ -1438,17 +1133,12 @@ console.log(T.a.call(null, 3));`,
       reason: "this-sensitive",
       check: "this-insensitive",
       code: "this",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
+      build: additiveCall((addend) => ({
+        original: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
 console.log(T.a(3));`,
-          obfuscated: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
+        obfuscated: `const T = { y: ${addend}, a: function (x) { return this.y + x; } };
 console.log(T["a"](3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-identity-escape",
@@ -1456,18 +1146,11 @@ console.log(T["a"](3));`,
       reason: "identity-escape",
       check: "no-identity-escape",
       code: "argument-as-value",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = { a: x => x + ${addend} };
 const seen = T.a;
 console.log(T.a(3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-identity-name",
@@ -1475,19 +1158,14 @@ console.log(T.a(3));`,
       reason: "identity-escape",
       check: "no-identity-escape",
       code: "name",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: function named(x) { return x + ${addend}; } };
+      build: additiveCall((addend) => ({
+        original: `const T = { a: function named(x) { return x + ${addend}; } };
 console.log(T.a.name);
 console.log(T.a(3));`,
-          obfuscated: `const T = { a: function named(x) { return x + ${addend}; } };
+        obfuscated: `const T = { a: function named(x) { return x + ${addend}; } };
 console.log(T["a"].name);
 console.log(T["a"](3));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-arity",
@@ -1495,17 +1173,10 @@ console.log(T["a"](3));`,
       reason: "unsupported-shape",
       check: "argument-purity",
       code: "arity-mismatch",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = { a: x => x + ${addend} };
 console.log(T["a"](3, 99));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-spread",
@@ -1513,18 +1184,11 @@ console.log(T["a"](3, 99));`,
       reason: "unsupported-shape",
       check: "argument-purity",
       code: "spread",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        obfuscated: `const T = { a: x => x + ${addend} };
 const xs = [3];
 console.log(T["a"](...xs));`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-uninitialized",
@@ -1532,19 +1196,14 @@ console.log(T["a"](...xs));`,
       reason: "uninitialized",
       check: "initialization-order",
       code: "tdz",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
+      build: additiveCall((addend) => ({
+        original: `const T = { a: x => x + ${addend} };
 var x;
 console.log(T.a(x));`,
-          obfuscated: `const T = { a: x => x + ${addend} };
+        obfuscated: `const T = { a: x => x + ${addend} };
 console.log(T["a"](x));
 var x = 1;`,
-          details: { addend },
-        };
-      },
+      })),
     },
     {
       name: "refuse-budget",
@@ -1574,24 +1233,45 @@ console.log(T[k](3));`,
       reason: "dynamic-scope",
       check: "dynamic-scope-clean",
       code: "with-statement",
-      build(random) {
-        const addend = indirectNumber(random);
-
-        return {
-          original: `const T = { a: x => x + ${addend} };
-console.log(T.a(3));`,
-          obfuscated: `var o = {};
+      build: additiveCall((addend) => ({
+        obfuscated: `var o = {};
 with (o) {
   const T = { a: x => x + ${addend} };
   const k = "a";
   console.log(T[k](3));
 }`,
-          details: { addend },
-        };
-      },
+      })),
     },
   ]
 );
+
+function linearJump(
+  setup: string,
+  {
+    wrap = jumpProgram,
+    details = {},
+  }: {
+    wrap?: typeof jumpProgram;
+    details?: IndirectDetails;
+  } = {}
+) {
+  const obfuscated = wrap(`${setup}
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: log.push("b"); s = 2; continue;
+      case 3: return "done";
+    }
+  }`);
+
+  return function build() {
+    return {
+      original: INDIRECT_JUMP_LINEAR_ORIGINAL,
+      obfuscated,
+      details: { ...details },
+    };
+  };
+}
 
 /**
  * 间接跳转语料：selector-table / transition-table 两种归一化形态。
@@ -1607,21 +1287,11 @@ export const INDIRECT_JUMP_VARIANTS: readonly IndirectVariant[] = Object.freeze(
       reason: null,
       check: "unique-table-and-state",
       code: null,
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [1, 2, 3];
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: { variant: "selector-table" },
-        };
-      },
+      build: linearJump(
+        `  const J = [1, 2, 3];
+  var s = 0;`,
+        { details: { variant: "selector-table" } }
+      ),
     },
     {
       name: "transition-table-linear",
@@ -1703,22 +1373,12 @@ console.log(log.join(","));`,
       reason: "mutable-binding",
       check: "immutable-binding",
       code: "table-reassigned",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgramWithFlag(`  let J = [1, 2, 3];
+      build: linearJump(
+        `  let J = [1, 2, 3];
   if (flag) { J = [9, 9, 9]; }
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  var s = 0;`,
+        { wrap: jumpProgramWithFlag }
+      ),
     },
     {
       name: "refuse-table-mutated",
@@ -1726,22 +1386,9 @@ console.log(log.join(","));`,
       reason: "dynamic-write",
       check: "no-dynamic-write",
       code: "table-mutated",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [1, 2, 3];
+      build: linearJump(`  const J = [1, 2, 3];
   J.push(4);
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  var s = 0;`),
     },
     {
       name: "refuse-table-escaped",
@@ -1749,23 +1396,10 @@ console.log(log.join(","));`,
       reason: "identity-escape",
       check: "no-identity-escape",
       code: "table-escaped",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [1, 2, 3];
+      build: linearJump(`  const J = [1, 2, 3];
   function consume(value) { return value.length; }
   consume(J);
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  var s = 0;`),
     },
     {
       name: "refuse-multiple-state-defs",
@@ -1773,22 +1407,12 @@ console.log(log.join(","));`,
       reason: "multiple-reaching-definitions",
       check: "unique-reaching-definition",
       code: "state-multiple-definitions",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgramWithFlag(`  const J = [1, 2, 3];
+      build: linearJump(
+        `  const J = [1, 2, 3];
   var s = 0;
-  if (flag) { s = 1; }
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  if (flag) { s = 1; }`,
+        { wrap: jumpProgramWithFlag }
+      ),
     },
     {
       name: "refuse-getter",
@@ -1796,25 +1420,12 @@ console.log(log.join(","));`,
       reason: "getter-or-proxy",
       check: "no-accessor-or-proxy",
       code: "accessor",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = {
+      build: linearJump(`  const J = {
     get 0() { return 1; },
     get 1() { return 2; },
     get 2() { return 3; }
   };
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  var s = 0;`),
     },
     {
       name: "refuse-proxy",
@@ -1822,21 +1433,8 @@ console.log(log.join(","));`,
       reason: "getter-or-proxy",
       check: "no-accessor-or-proxy",
       code: "proxy",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = new Proxy([1, 2, 3], {});
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+      build: linearJump(`  const J = new Proxy([1, 2, 3], {});
+  var s = 0;`),
     },
     {
       name: "refuse-dynamic-index",
@@ -1867,21 +1465,8 @@ console.log(log.join(","));`,
       reason: "unsupported-shape",
       check: "supported-shape",
       code: "non-primitive-table-value",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [1, 2, 3, { x: 4 }];
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+      build: linearJump(`  const J = [1, 2, 3, { x: 4 }];
+  var s = 0;`),
     },
     {
       name: "refuse-uninitialized-entry",
@@ -1889,22 +1474,9 @@ console.log(log.join(","));`,
       reason: "uninitialized",
       check: "entry-provable",
       code: "entry-not-provable",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [1, 2, 3];
+      build: linearJump(`  const J = [1, 2, 3];
   var s;
-  if (1) { s = 0; }
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: {},
-        };
-      },
+  if (1) { s = 0; }`),
     },
     {
       name: "refuse-budget",
@@ -1912,21 +1484,11 @@ console.log(log.join(","));`,
       reason: "budget",
       check: "within-budget",
       code: "budget-exhausted",
-      build() {
-        return {
-          original: INDIRECT_JUMP_LINEAR_ORIGINAL,
-          obfuscated: jumpProgram(`  const J = [${INDIRECT_BUDGET_TABLE}];
-  var s = 0;
-  while (true) {
-    switch (J[s]) {
-      case 1: log.push("a"); s = 1; continue;
-      case 2: log.push("b"); s = 2; continue;
-      case 3: return "done";
-    }
-  }`),
-          details: { tableEntries: INDIRECT_BUDGET_TABLE_LENGTH },
-        };
-      },
+      build: linearJump(
+        `  const J = [${INDIRECT_BUDGET_TABLE}];
+  var s = 0;`,
+        { details: { tableEntries: INDIRECT_BUDGET_TABLE_LENGTH } }
+      ),
     },
     {
       name: "refuse-dynamic-scope",
@@ -1978,90 +1540,35 @@ console.log(log.join(","));`,
   ]
 );
 
-function buildIndirectCase({
-  kind,
-  idPrefix,
-  variants,
-  resolver,
-  seed,
-  index,
-}: {
-  kind: string;
-  idPrefix: string;
-  variants: readonly IndirectVariant[];
-  resolver: string;
-  seed: number;
-  index: number;
-}) {
+function buildIndirectCase(
+  { seed, index }: CaseSeed,
+  kind: string,
+  variants: readonly IndirectVariant[],
+  resolver: string
+) {
   const variant = elementAt(variants, index);
-  const random = mulberry32(mixSeed(seed, index));
-  const built = variant.build(random);
-  const config = {
-    ...built.details,
-    kind,
-    tier: "tested",
-    seed,
-    index,
-    variant: variant.name,
-    verdict: variant.verdict,
-    expected: {
-      reason: variant.reason,
-      check: variant.check,
-      code: variant.code,
-    },
-    resolver,
-    obfuscations: [variant.name],
-    subset: INDIRECT_SUBSET,
-  };
-
-  return {
-    id: `${idPrefix}-${variant.name}-${seed}-${index}`,
-    kind,
-    variant: variant.name,
-    tier: "tested",
-    verdict: variant.verdict,
-    env: {},
-    original: built.original,
-    obfuscated: built.obfuscated,
-    config,
-    provenance: provenanceOf(built.original, built.obfuscated, config),
-  };
+  const built = variant.build(mulberry32(mixSeed(seed, index)));
+  return testedVariantCase(built, variant, { seed, index }, kind, resolver);
 }
 
 /** 生成一个间接调用语料 case。 */
-export function generateIndirectCallCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  return buildIndirectCase({
-    kind: "indirect-call",
-    idPrefix: "indirect-call",
-    variants: INDIRECT_CALL_VARIANTS,
-    resolver: "resolveIndirectCallee",
-    seed,
-    index,
-  });
+export function generateIndirectCallCase(options: CaseSeed) {
+  return buildIndirectCase(
+    options,
+    "indirect-call",
+    INDIRECT_CALL_VARIANTS,
+    "resolveIndirectCallee"
+  );
 }
 
 /** 生成一个间接跳转语料 case。 */
-export function generateIndirectJumpCase({
-  seed,
-  index,
-}: {
-  seed: number;
-  index: number;
-}) {
-  return buildIndirectCase({
-    kind: "indirect-jump",
-    idPrefix: "indirect-jump",
-    variants: INDIRECT_JUMP_VARIANTS,
-    resolver: "resolveIndirectJump",
-    seed,
-    index,
-  });
+export function generateIndirectJumpCase(options: CaseSeed) {
+  return buildIndirectCase(
+    options,
+    "indirect-jump",
+    INDIRECT_JUMP_VARIANTS,
+    "resolveIndirectJump"
+  );
 }
 
 function caseTier(
@@ -2105,36 +1612,12 @@ const containsTestedOperator: (
     return true;
   }
 
-  return childrenOf(node).some((child) => containsTestedOperator(child));
+  // Tier classification only inspects unparenthesized operators.
+  return (
+    node.type !== "ParenthesizedExpression" &&
+    childEntries(node).some((child) => containsTestedOperator(child.node))
+  );
 };
-
-function childrenOf(node: Expression) {
-  switch (node.type) {
-    case "UnaryExpression": {
-      return [node.argument];
-    }
-
-    case "BinaryExpression": {
-      return [binaryLeft(node), node.right];
-    }
-
-    case "LogicalExpression": {
-      return [node.left, node.right];
-    }
-
-    case "ConditionalExpression": {
-      return [node.test, node.consequent, node.alternate];
-    }
-
-    case "SequenceExpression": {
-      return node.expressions;
-    }
-
-    default: {
-      return [];
-    }
-  }
-}
 
 function makeEnvironment(random: Random) {
   return {
@@ -2604,17 +2087,4 @@ function intBetween(random: Random, min: number, max: number) {
 
 function mixSeed(seed: number, index: number) {
   return (seed + Math.imul(index + 1, 0x9e_37_79_b9)) >>> 0;
-}
-
-function mulberry32(seed: number) {
-  let state = seed >>> 0;
-
-  return function next() {
-    state = (state + 0x6d_2b_79_f5) >>> 0;
-    let value = state;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-
-    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
-  };
 }
