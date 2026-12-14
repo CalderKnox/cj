@@ -1,6 +1,11 @@
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
 
+import {
+  expectOutputFragments,
+  expectRetained,
+} from "./transform-assertions.js";
+
 /**
  * 字面量数组上的其他只读、原语返回方法：
  *
@@ -15,7 +20,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("literal table read-only array methods", () => {
   it("folds join/at/indexOf/lastIndexOf/includes to primitives", () => {
-    const pairs: [string, string][] = [
+    expectOutputFragments([
       [
         'const T=["a","b","c"]; console.log(T.join("-"));',
         'console.log("a-b-c")',
@@ -32,39 +37,29 @@ describe("literal table read-only array methods", () => {
         'const T=["a","b","c"]; console.log(T.includes("b"));',
         "console.log(true)",
       ],
-    ];
-
-    for (const [source, expected] of pairs) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("refuses rewritten prototype methods", () => {
-    for (const source of [
+    expectRetained("T.", [
       'Array.prototype.join=function(){return "x";}; const T=["a","b"]; console.log(T.join("-"));',
       'Array.prototype.indexOf=function(){return 99;}; const T=["a"]; console.log(T.indexOf("a"));',
-    ]) {
-      expect(deobfuscate(source)).toContain("T.");
-    }
+    ]);
   });
 
   it("refuses dynamic arguments, object elements and non-array tables", () => {
-    for (const source of [
+    expectRetained("T.", [
       'function f(s){ const T=["a","b"]; console.log(T.join(s)); }',
       'const T=[{a:1}]; console.log(T.join("-"));',
       'const T={a:"x"}; console.log(T.join("-"));',
-    ]) {
-      expect(deobfuscate(source)).toContain("T.");
-    }
+    ]);
   });
 
   it("refuses non-whitelisted methods and indirect calls", () => {
-    for (const source of [
+    expectRetained("T.", [
       'const T=["a","b"]; console.log(T.map((x)=>x).length);',
       'const T=["a","b"]; console.log(T.join.call(T,"-"));',
-    ]) {
-      expect(deobfuscate(source)).toContain("T.");
-    }
+    ]);
   });
 
   it("refuses a mutated table", () => {

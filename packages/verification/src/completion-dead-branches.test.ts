@@ -1,24 +1,9 @@
-import vm from "node:vm";
-
 import { cleanBundle } from "@cj/restore";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-function observe(code: string) {
-  try {
-    return {
-      status: "normal",
-      value: vm.runInNewContext(code, {}, { timeout: 1000 }),
-    };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    return {
-      status: "throw",
-      value: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
+import { observe } from "./fixture-execution.js";
 
 describe("dead branch folding and script completion values", () => {
   const cases = [

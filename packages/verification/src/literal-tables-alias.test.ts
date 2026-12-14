@@ -2,6 +2,8 @@ import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { restoreProgram } from "@cj/restore/restore.js";
 import { describe, expect, it } from "vitest";
 
+import { expectRetained } from "./transform-assertions.js";
+
 /**
  * 只读字面量表的**常量别名**：
  *
@@ -45,12 +47,10 @@ describe("bound-literal alias tables", () => {
   });
 
   it("refuses when the alias or table is written", () => {
-    for (const source of [
+    expectRetained("U.", [
       'const T={a:"x"}; const U=T; U.a="y"; console.log(U.a);',
       'const T={a:"x"}; const U=T; console.log(U.a); U.b=1;',
-    ]) {
-      expect(deobfuscate(source)).toContain("U.");
-    }
+    ]);
   });
 
   it("refuses when the alias escapes as an argument", () => {
@@ -72,12 +72,10 @@ describe("bound-literal alias tables", () => {
   });
 
   it("refuses missing keys and __proto__", () => {
-    for (const source of [
+    expectRetained("U.", [
       'const T={a:"x"}; const U=T; console.log(U.missing);',
       'const T={a:"x"}; const U=T; console.log(U.__proto__);',
-    ]) {
-      expect(deobfuscate(source)).toContain("U.");
-    }
+    ]);
   });
 
   it("refuses a getter table", () => {
@@ -89,13 +87,11 @@ describe("bound-literal alias tables", () => {
   });
 
   it("refuses a root table initialized after the alias read", () => {
-    for (const source of [
+    expectRetained("U.a", [
       'var U=T; var T={a:"x"}; console.log(U.a);',
       'if (false) { var T={a:"x"}; } var U=T; console.log(U.a);',
       'var U=T; var T=make(); function make(){ return {a:"x"}; } console.log(U.a);',
-    ]) {
-      expect(deobfuscate(source)).toContain("U.a");
-    }
+    ]);
   });
 
   it("bounds alias chains at the depth limit", () => {
@@ -114,12 +110,10 @@ describe("bound-literal alias tables", () => {
   });
 
   it("refuses a chain written through globalThis", () => {
-    for (const source of [
+    expectRetained("U.a", [
       'var T={a:"x"}; var U=T; globalThis.T={a:"y"}; console.log(U.a);',
       'var T={a:"x"}; var U=T; globalThis.U={a:"y"}; console.log(U.a);',
-    ]) {
-      expect(deobfuscate(source)).toContain("U.a");
-    }
+    ]);
   });
 
   it("keeps root reads when the alias escapes", () => {

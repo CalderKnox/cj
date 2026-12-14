@@ -1,5 +1,3 @@
-import vm from "node:vm";
-
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
@@ -9,24 +7,12 @@ import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-const traverse = _traverse;
+import { normalize, execute } from "./fixture-execution.js";
 
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
+const traverse = _traverse;
 
 function transform(code: string) {
   return normalize(deobfuscate(code));
-}
-
-function execute(code: string) {
-  try {
-    return { ok: true, value: vm.runInNewContext(code) };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    // SAFETY: vm.runInNewContext throws Error instances.
-    return { ok: false, error: (error as Error).name };
-  }
 }
 
 describe("simple function inlining", () => {
@@ -54,31 +40,27 @@ describe("simple function inlining", () => {
     ).toBe("function f(s) { return s.length; } var n = 3;");
   });
 
-  it("applies offset tables through parameter substitution", () => {
-    expect(
-      transform(
-        'function d(i) { return table[i - 0x10]; } var table = ["a", "b", "c"]; var x = d(0x12);'
-      )
-    ).toBe(
-      'function d(i) { return table[i - 16]; } var table = ["a", "b", "c"]; var x = "c";'
-    );
-  });
-
-  it("chains inner inlining with outer folding", () => {
-    expect(
-      transform(
-        'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = add(d(2), "!");'
-      )
-    ).toBe(
-      'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = "y!";'
-    );
-  });
-
-  it("inlines hoisted functions called before their declaration", () => {
-    expect(transform("var y = h(); function h() { return 1; }")).toBe(
-      "var y = 1; function h() { return 1; }"
-    );
-  });
+  for (const [title, source, expected] of [
+    [
+      "applies offset tables through parameter substitution",
+      'function d(i) { return table[i - 0x10]; } var table = ["a", "b", "c"]; var x = d(0x12);',
+      'function d(i) { return table[i - 16]; } var table = ["a", "b", "c"]; var x = "c";',
+    ],
+    [
+      "chains inner inlining with outer folding",
+      'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = add(d(2), "!");',
+      'function add(a, b) { return a + b; } function d(i) { return table[i - 1]; } var table = ["x", "y"]; var z = "y!";',
+    ],
+    [
+      "inlines hoisted functions called before their declaration",
+      "var y = h(); function h() { return 1; }",
+      "var y = 1; function h() { return 1; }",
+    ],
+  ] as const) {
+    it(title, () => {
+      expect(transform(source)).toBe(expected);
+    });
+  }
 
   it("does not inline non-constant arguments", () => {
     const code = "function f(x) { return x; } var y = f(z);";
@@ -293,40 +275,36 @@ describe("inline resolution: self-memoizing decoders", () => {
 });
 
 describe("inline resolution: constant pool methods", () => {
-  it("inlines pure methods called with constant arguments", () => {
-    const output = normalize(
-      transform(
-        'const pool = { add: (a, b) => a + b, pick: (t, i) => t[i] }; var out = pool.add(1, 2) + pool.pick("xy", 1);'
-      )
-    );
+  for (const [title, source, expected] of [
+    [
+      "inlines pure methods called with constant arguments",
+      'const pool = { add: (a, b) => a + b, pick: (t, i) => t[i] }; var out = pool.add(1, 2) + pool.pick("xy", 1);',
+      'var out = "3y"',
+    ],
+    [
+      "uses the last duplicate property like JavaScript",
+      "const pool = { add: (a) => a + 1, add: (a) => a + 2 }; var out = pool.add(1);",
+      "var out = 3;",
+    ],
+    [
+      "resolves pools declared in the same multi-declarator",
+      "const pool = { f: (a) => a + 1 }, out = pool.f(1);",
+      "out = 2",
+    ],
+  ] as const) {
+    it(title, () => {
+      const output = transform(source);
 
-    expect(output).toContain('var out = "3y"');
-  });
-
-  it("uses the last duplicate property like JavaScript", () => {
-    const output = normalize(
-      transform(
-        "const pool = { add: (a) => a + 1, add: (a) => a + 2 }; var out = pool.add(1);"
-      )
-    );
-
-    expect(output).toContain("var out = 3;");
-  });
-
-  it("resolves pools declared in the same multi-declarator", () => {
-    const output = normalize(
-      transform("const pool = { f: (a) => a + 1 }, out = pool.f(1);")
-    );
-
-    expect(output).toContain("out = 2");
-  });
+      expect(output).toContain(expected);
+    });
+  }
 
   it("does not inline methods that use this or getters", () => {
     for (const code of [
       "const pool = { f: function () { return this.x; } }; var out = pool.f();",
       "const pool = { get f() { return 1; } }; var out = pool.f();",
     ]) {
-      expect(normalize(transform(code))).toContain("pool.f()");
+      expect(transform(code)).toContain("pool.f()");
     }
   });
 
@@ -335,14 +313,14 @@ describe("inline resolution: constant pool methods", () => {
       "const pool = { f: (a) => a + 1 }; pool.f = other; var out = pool.f(1);",
       "const pool = { f: (a) => a + 1 }; use(pool); var out = pool.f(1);",
     ]) {
-      expect(normalize(transform(code))).toContain("pool.f(1)");
+      expect(transform(code)).toContain("pool.f(1)");
     }
   });
 
   it("does not inline pools mutated through a method call", () => {
     const code =
       "const pool = { f: (a) => a + 1, m: function (x) { this.f = x; } }; pool.m((a) => a + 10); var out = pool.f(1);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("pool.f(1)");
     expect(execute(deobfuscate(code))).toEqual(execute(code));
@@ -351,7 +329,7 @@ describe("inline resolution: constant pool methods", () => {
   it("does not inline destructured pool bindings", () => {
     const code =
       "const { a } = { a: [10, 20], at: function (i) { return i * 100; } }; var out = a.at(1);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("a.at(1)");
     expect(execute(deobfuscate(code))).toEqual(execute(code));
@@ -362,14 +340,14 @@ describe("inline resolution: constant pool methods", () => {
       "const P = { m: function () { return 2; } }; eval('P.m = function () { return 999; }'); var out = P.m();",
       "const P = { m: function () { return 2; } }; P.__defineGetter__('m', function () { return 999; }); var out = P.m();",
     ]) {
-      expect(normalize(transform(code))).toContain("P.m(");
+      expect(transform(code)).toContain("P.m(");
     }
   });
 
   it("does not inline delete expressions from arithmetic bodies", () => {
     const code =
       "const pool = { f: function (a) { return delete a; } }; var out = pool.f(1);";
-    expect(normalize(transform(code))).toContain("pool.f(1)");
+    expect(transform(code)).toContain("pool.f(1)");
   });
 
   it("does not inline pools when dynamic code or global aliases can mutate them", () => {
@@ -411,7 +389,7 @@ describe("inline resolution: constant pool methods", () => {
   it("does not let inlining capture a shadowed free reference", () => {
     const code =
       "const x = 1; const pool = { f: () => x }; function g() { const x = 2; return pool.f(); }";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("pool.f()");
   });
@@ -434,15 +412,15 @@ describe("inline resolution: pool methods with identifier arguments", () => {
       "const pool = { read: (a) => a.x }; var out = pool.read(obj);",
       "const pool = { call: (a) => f(a) }; var out = pool.call(obj);",
     ]) {
-      expect(normalize(transform(code))).toContain("pool.");
-      expect(normalize(transform(code))).toContain("obj");
+      expect(transform(code)).toContain("pool.");
+      expect(transform(code)).toContain("obj");
     }
   });
 
   it("does not inline uninitialized identifier arguments", () => {
     const code =
       "const pool = { f: (a) => a + 1 }; function g() { return pool.f(x); } let x = 1; g();";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("pool.f(x)");
   });
@@ -513,7 +491,7 @@ describe("constant pool method inlining properties", () => {
 describe("inline resolution: identity call-through", () => {
   it("inlines an identity call-through function declaration", () => {
     const code = "function call(f, v) { return f(v); } var out = call(fn, 3);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("var out = fn(3);");
     expect(output).not.toContain("out = call(");
@@ -521,7 +499,7 @@ describe("inline resolution: identity call-through", () => {
 
   it("inlines a zero-argument call-through", () => {
     const code = "function call(f) { return f(); } var out = call(fn);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("var out = fn();");
     expect(output).not.toContain("out = call(");
@@ -545,7 +523,7 @@ describe("inline resolution: identity call-through", () => {
   it("does not widen pool purity through identity call-through methods", () => {
     const code =
       "const pool = { call: function (f, v) { return f(v); } }; var out = pool.call(fn, 3);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("pool.call(");
   });
@@ -556,7 +534,7 @@ describe("inline resolution: identity call-through", () => {
       "function call(f, v) { return f(v); } var out = call(obj.fn, 3);",
       "function call(f) { return f(); } var out = call(fn, 3);",
     ]) {
-      expect(normalize(transform(code))).toContain("out = call(");
+      expect(transform(code)).toContain("out = call(");
     }
   });
 
@@ -575,7 +553,7 @@ describe("inline resolution: identity call-through", () => {
   it("inlines a pure offset call-through wrapper with literal arguments", () => {
     const code =
       "function dec(a, b) { return a; } function w(a, b, c) { return dec(b - 96, a); } var out = w('x', 336, 0);";
-    const output = normalize(transform(code));
+    const output = transform(code);
 
     expect(output).toContain("var out = 240;");
     expect(output).not.toContain("out = w(");
@@ -587,7 +565,7 @@ describe("inline resolution: identity call-through", () => {
       "function dec(a, b) { return a; } function w(a, b) { return dec(b.a - 96, a); } var out = w('x', 336);",
       "function dec(a, b) { return a; } function w(a, b) { return dec(f(b), a); } var out = w('x', 336);",
     ]) {
-      expect(normalize(transform(code))).toContain("out = w(");
+      expect(transform(code)).toContain("out = w(");
     }
   });
 });

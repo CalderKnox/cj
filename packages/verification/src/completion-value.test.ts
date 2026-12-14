@@ -1,5 +1,3 @@
-import vm from "node:vm";
-
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
 import traverseModule from "@babel/traverse";
@@ -10,26 +8,9 @@ import { isProgramCompletionPosition } from "@cj/restore/transformer/statement/c
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-const traverse = traverseModule;
+import { observe } from "./fixture-execution.js";
 
-/**
- * 观察脚本的完成值。`vm.runInNewContext` 返回脚本的 completion value，
- * 与宿主（eval / REPL）观察到的值一致；抛错时记录错误信息。
- */
-function observe(code: string) {
-  try {
-    return {
-      status: "normal",
-      value: vm.runInNewContext(code, {}, { timeout: 1000 }),
-    };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    return {
-      status: "throw",
-      value: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
+const traverse = traverseModule;
 
 /**
  * 每个条目都包含一段“声明 + 赋值”的 var 合并候选。`naive` 是把候选直接

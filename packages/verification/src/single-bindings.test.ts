@@ -5,6 +5,8 @@ import { normalizeSingleBindings } from "@cj/restore/transformer/declaration/ind
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
+import { normalize } from "./fixture-execution.js";
+
 function transform(
   code: string,
   options: { sourceType?: "script" | "module" | "unambiguous" } = {}
@@ -22,10 +24,6 @@ function transform(
   }
 
   return result.code;
-}
-
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 function execute(code: string) {

@@ -5,6 +5,8 @@ import { buildPlugins } from "@cj/restore/deobfuscate.js";
 import { foldHybridConstants } from "@cj/restore/transformer/expression/fold-hybrid-constants.js";
 import { describe, expect, it } from "vitest";
 
+import { normalize } from "./fixture-execution.js";
+
 function fold(code: string, options: { maxReplacements?: number } = {}) {
   const result = transformSync(code, {
     filename: "input.js",
@@ -17,10 +19,6 @@ function fold(code: string, options: { maxReplacements?: number } = {}) {
   }
 
   return result.code;
-}
-
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 const BASE64_GLOBALS = {

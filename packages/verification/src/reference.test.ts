@@ -4,22 +4,10 @@ import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
+import { normalize, execute } from "./fixture-execution.js";
 
 function transform(code: string) {
   return normalize(deobfuscate(code));
-}
-
-function execute(code: string) {
-  try {
-    return { ok: true, value: vm.runInNewContext(code) };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    // SAFETY: vm.runInNewContext throws Error instances.
-    return { ok: false, error: (error as Error).name };
-  }
 }
 
 function executeWith(code: string, context: vm.Context) {
@@ -33,33 +21,32 @@ function executeWith(code: string, context: vm.Context) {
 }
 
 describe("string/constant array resolution", () => {
-  it("replaces indexed reads and length", () => {
-    expect(
-      transform(
-        'var table = ["alpha", "beta"]; console.log(table[0], table[1], table.length);'
-      )
-    ).toBe('var table = ["alpha", "beta"]; console.log("alpha", "beta", 2);');
-  });
-
-  it("resolves constant-expression elements", () => {
-    expect(
-      transform("var table = [1 + 1, 2 * 3]; use(table[0], table[1]);")
-    ).toBe("var table = [2, 6]; use(2, 6);");
-  });
-
-  it("resolves reads inside nested functions", () => {
-    expect(
-      transform(
-        'var table = ["a", "b"]; function get() { return table[1]; } use(get());'
-      )
-    ).toBe('var table = ["a", "b"]; function get() { return "b"; } use("b");');
-  });
-
-  it("resolves const tables in function scope", () => {
-    expect(
-      transform("function f() { const t = [10, 20]; return t[0] + t[1]; }")
-    ).toBe("function f() { const t = [10, 20]; return 30; }");
-  });
+  for (const [title, source, expected] of [
+    [
+      "replaces indexed reads and length",
+      'var table = ["alpha", "beta"]; console.log(table[0], table[1], table.length);',
+      'var table = ["alpha", "beta"]; console.log("alpha", "beta", 2);',
+    ],
+    [
+      "resolves constant-expression elements",
+      "var table = [1 + 1, 2 * 3]; use(table[0], table[1]);",
+      "var table = [2, 6]; use(2, 6);",
+    ],
+    [
+      "resolves reads inside nested functions",
+      'var table = ["a", "b"]; function get() { return table[1]; } use(get());',
+      'var table = ["a", "b"]; function get() { return "b"; } use("b");',
+    ],
+    [
+      "resolves const tables in function scope",
+      "function f() { const t = [10, 20]; return t[0] + t[1]; }",
+      "function f() { const t = [10, 20]; return 30; }",
+    ],
+  ] as const) {
+    it(title, () => {
+      expect(transform(source)).toBe(expected);
+    });
+  }
 
   it("does not resolve dynamic index reads", () => {
     // 索引来自未知调用，无法静态确定
@@ -68,40 +55,41 @@ describe("string/constant array resolution", () => {
     ).toBe('var table = ["a", "b"]; var i = pick(); use(table[i]);');
   });
 
-  it("does not resolve when the array is mutated", () => {
-    const code = 'var table = ["a"]; table.push("b"); use(table[0]);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve when an element is written", () => {
-    const code = 'var table = ["a"]; table[0] = "b"; use(table[0]);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve when the array is passed elsewhere", () => {
-    const code = 'var table = ["a"]; consume(table); use(table[0]);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve reassigned bindings", () => {
-    const code = 'var table = ["a"]; table = ["b"]; use(table[0]);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve destructuring write targets", () => {
-    const code = 'var table = ["a"]; [table[0]] = ["b"]; use(table[0]);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve arrays with spread", () => {
-    const code = 'var table = ["a", ...rest]; use(table[0], table.length);';
-    expect(transform(code)).toBe(code);
-  });
-
-  it("does not resolve out-of-bounds or hole reads", () => {
-    const code = 'var table = [, "b"]; use(table[0], table[2]);';
-    expect(transform(code)).toBe(code);
-  });
+  for (const [title, source] of [
+    [
+      "does not resolve when the array is mutated",
+      'var table = ["a"]; table.push("b"); use(table[0]);',
+    ],
+    [
+      "does not resolve when an element is written",
+      'var table = ["a"]; table[0] = "b"; use(table[0]);',
+    ],
+    [
+      "does not resolve when the array is passed elsewhere",
+      'var table = ["a"]; consume(table); use(table[0]);',
+    ],
+    [
+      "does not resolve reassigned bindings",
+      'var table = ["a"]; table = ["b"]; use(table[0]);',
+    ],
+    [
+      "does not resolve destructuring write targets",
+      'var table = ["a"]; [table[0]] = ["b"]; use(table[0]);',
+    ],
+    [
+      "does not resolve arrays with spread",
+      'var table = ["a", ...rest]; use(table[0], table.length);',
+    ],
+    [
+      "does not resolve out-of-bounds or hole reads",
+      'var table = [, "b"]; use(table[0], table[2]);',
+    ],
+  ] as const) {
+    it(title, () => {
+      const code = source;
+      expect(transform(code)).toBe(code);
+    });
+  }
 
   it("preserves runtime behavior for resolved and unresolved reads", () => {
     const code = `(function () {
@@ -269,58 +257,50 @@ describe("literal tables: per-reference resolution", () => {
 });
 
 describe("literal tables: mutation and prototype hazards", () => {
-  it("keeps reads when a sibling getter can mutate the table", () => {
-    const code = `(function () {
+  for (const [title, source] of [
+    [
+      "keeps reads when a sibling getter can mutate the table",
+      `(function () {
       const pool = { a: 1, get b() { this.a = 2; return 2; } };
       const x = pool.b;
       return [x, pool.a].join(",");
-    })()`;
-
-    const output = deobfuscate(code);
-
-    expect(normalize(output)).toContain("pool.a");
-    expect(execute(output)).toEqual(execute(code));
-  });
-
-  it("keeps reads when a non-null prototype can supply accessors", () => {
-    const code = `(function () {
+    })()`,
+    ],
+    [
+      "keeps reads when a non-null prototype can supply accessors",
+      `(function () {
       const src = { get b() { this.a = 2; return 2; } };
       const pool = { __proto__: src, a: 1 };
       const x = pool.b;
       return [x, pool.a].join(",");
-    })()`;
-
-    const output = deobfuscate(code);
-
-    expect(normalize(output)).toContain("pool.a");
-    expect(execute(output)).toEqual(execute(code));
-  });
-
-  it("does not treat object methods as array read-only methods", () => {
-    const code = `(function () {
+    })()`,
+    ],
+    [
+      "does not treat object methods as array read-only methods",
+      `(function () {
       const pool = { a: 1, slice() { this.a = 2; return 0; } };
       pool.slice();
       return pool.a;
-    })()`;
-
-    const output = deobfuscate(code);
-
-    expect(normalize(output)).toContain("pool.a");
-    expect(execute(output)).toEqual(execute(code));
-  });
-
-  it("does not fold through optional calls", () => {
-    const code = `(function () {
+    })()`,
+    ],
+    [
+      "does not fold through optional calls",
+      `(function () {
       const pool = { a: 1, m() { this.a = 2; } };
       pool.m?.();
       return pool.a;
-    })()`;
+    })()`,
+    ],
+  ] as const) {
+    it(title, () => {
+      const code = source;
 
-    const output = deobfuscate(code);
+      const output = deobfuscate(code);
 
-    expect(normalize(output)).toContain("pool.a");
-    expect(execute(output)).toEqual(execute(code));
-  });
+      expect(normalize(output)).toContain("pool.a");
+      expect(execute(output)).toEqual(execute(code));
+    });
+  }
 });
 
 describe("literal tables: global-scope mutation hazards", () => {

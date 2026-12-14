@@ -1,6 +1,11 @@
-import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
+
+import {
+  expectOutputFragments,
+  expectRetained,
+  expectEquivalentOutput,
+} from "./transform-assertions.js";
 
 /**
  * `Object.keys/values/entries(<纯字面量对象>)` 的终点原始值投影：
@@ -14,51 +19,38 @@ import { describe, expect, it } from "vitest";
  */
 describe("Object literal global projections", () => {
   it("folds terminal primitive reads", () => {
-    const pairs: [string, string][] = [
+    expectOutputFragments([
       ["console.log(Object.keys({a:1,b:2}).length);", "console.log(2)"],
       ["console.log(Object.keys({a:1,b:2})[0]);", 'console.log("a")'],
       ["console.log(Object.values({a:1,b:2})[1]);", "console.log(2)"],
       ["console.log(Object.entries({a:1})[0][0]);", 'console.log("a")'],
       ["console.log(Object.entries({a:1})[0][1]);", "console.log(1)"],
       ['console.log(Object.keys({2:"x",1:"y"})[0]);', 'console.log("1")'],
-    ];
-
-    for (const [source, expected] of pairs) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("never folds an exposed result array", () => {
-    for (const source of [
+    expectRetained("Object.", [
       "console.log(Object.keys({a:1}));",
       "console.log(Object.entries({a:1}));",
       "const K=Object.keys({a:1}); console.log(K.length);",
-    ]) {
-      expect(deobfuscate(source)).toContain("Object.");
-    }
+    ]);
   });
 
   it("refuses shadowed or rewritten Object and non-literal arguments", () => {
-    for (const source of [
+    expectRetained("Object.", [
       "function f(Object){ return Object.keys({a:1}).length; }",
       "Object.keys=function(){return []}; console.log(Object.keys({a:1}).length);",
       "globalThis.Object={keys(){return []}}; console.log(Object.keys({a:1}).length);",
       "const T={a:1}; console.log(Object.keys(T).length);",
       "console.log(Object.keys({get a(){return 1;}}).length);",
       "console.log(Object.keys({...x}).length);",
-    ]) {
-      expect(deobfuscate(source)).toContain("Object.");
-    }
+    ]);
   });
 
   it("keeps the program behavior equivalent", async () => {
     const source = "console.log(Object.entries({a:1,b:2})[1][1]);";
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 
   it("preserves array holes during own-property enumeration", () => {
@@ -78,24 +70,20 @@ describe("Object literal global projections", () => {
   });
 
   it("refuses aliased, defined, deleted or reflected Object method writes", () => {
-    for (const source of [
+    expectRetained("Object.", [
       "const O=Object; O.keys=function(){return []}; console.log(Object.keys({a:1}).length);",
       "const O=globalThis.Object; O.keys=function(){return []}; console.log(Object.keys({a:1}).length);",
       'Object.defineProperty(Object,"keys",{value:function(){return []}}); console.log(Object.keys({a:1}).length);',
       "delete Object.keys; console.log(Object.keys({a:1}).length);",
       'Reflect.set(Object,"keys",function(){return []}); console.log(Object.keys({a:1}).length);',
       'Object["ke"+"ys"]=function(){return []}; console.log(Object.keys({a:1}).length);',
-    ]) {
-      expect(deobfuscate(source)).toContain("Object.");
-    }
+    ]);
   });
 
   it("never folds for-in or update targets", () => {
-    for (const source of [
+    expectRetained("Object.keys", [
       "for (Object.keys({a:1})[0] in obj) {}",
       "Object.keys({a:1})[0]++;",
-    ]) {
-      expect(deobfuscate(source)).toContain("Object.keys");
-    }
+    ]);
   });
 });

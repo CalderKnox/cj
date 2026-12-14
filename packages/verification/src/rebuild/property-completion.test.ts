@@ -7,6 +7,10 @@ import type { Arbitrary } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { describeValueDetailed } from "../vv/harness/stable.js";
+import {
+  unaryAndBinaryExpressions,
+  logicalExpressions,
+} from "./property-expressions.js";
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- pipeline output is untyped at this boundary
 const sourceText: (value: unknown) => string = (value) => {
@@ -42,31 +46,6 @@ const sourceText: (value: unknown) => string = (value) => {
 const VM_TIMEOUT_MS = 250;
 const VM_FILENAME = "cj-completion-case.js";
 
-const BINARY_OPS = [
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "**",
-  "|",
-  "&",
-  "^",
-  "<<",
-  ">>",
-  ">>>",
-  "<",
-  ">",
-  "<=",
-  ">=",
-  "==",
-  "!=",
-  "===",
-  "!==",
-];
-
-const UNARY_OPS = ["+", "-", "!", "~", "typeof ", "void "];
-
 const PRIMITIVES = [
   "null",
   "undefined",
@@ -93,12 +72,7 @@ function expressionArbitrary() {
       fc.constantFrom(...PRIMITIVES),
       fc.integer({ min: -50, max: 50 }).map(String),
       fc.string({ maxLength: 6 }).map((value) => JSON.stringify(value)),
-      fc
-        .tuple(tie("expr"), fc.constantFrom(...BINARY_OPS), tie("expr"))
-        .map(([left, op, right]) => `((${left}) ${op} (${right}))`),
-      fc
-        .tuple(fc.constantFrom(...UNARY_OPS), tie("expr"))
-        .map(([op, operand]) => `(${op}(${operand}))`),
+      ...unaryAndBinaryExpressions(tie("expr")),
       fc
         .tuple(tie("expr"), tie("expr"), tie("expr"))
         .map(
@@ -108,15 +82,7 @@ function expressionArbitrary() {
       fc
         .tuple(tie("expr"), tie("expr"))
         .map(([left, right]) => `((${left}), (${right}))`),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) && (${right}))`),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) || (${right}))`),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) ?? (${right}))`),
+      ...logicalExpressions(tie("expr")),
       fc.tuple(tie("expr")).map(([value]) => `String(${value})`),
       fc.tuple(tie("expr")).map(([value]) => `(+(${value}))`),
       fc.tuple(tie("expr")).map(([value]) => `[(${value})]`),

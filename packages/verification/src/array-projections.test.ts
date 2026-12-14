@@ -1,6 +1,10 @@
-import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
+
+import {
+  expectOutputFragments,
+  expectEquivalentOutput,
+} from "./transform-assertions.js";
 
 /**
  * 内联数组字面量的 `flat` / `concat` 端点投影：
@@ -13,18 +17,14 @@ import { describe, expect, it } from "vitest";
  */
 describe("inline array flat/concat projections", () => {
   it("folds terminal index and length reads", () => {
-    const pairs: [string, string][] = [
+    expectOutputFragments([
       ["console.log([1,[2,[3]]].flat()[1]);", "console.log(2)"],
       ["console.log([1,[2,[3]]].flat().length);", "console.log(3)"],
       ["console.log([1,[2,[3]]].flat(2)[2]);", "console.log(3)"],
       ["console.log([1].concat([2,3],4)[2]);", "console.log(3)"],
       ["console.log([1].concat([2,3]).length);", "console.log(3)"],
       ["console.log([1,,3].flat()[1]);", "console.log(3)"],
-    ];
-
-    for (const [source, expected] of pairs) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("never folds an exposed result array", () => {
@@ -69,11 +69,6 @@ describe("inline array flat/concat projections", () => {
 
   it("keeps the program behavior equivalent", async () => {
     const source = "console.log([1,[2,[3]]].flat(2)[2]);";
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 });

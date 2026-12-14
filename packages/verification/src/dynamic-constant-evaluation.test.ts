@@ -1,18 +1,19 @@
-import vm from "node:vm";
+import type vm from "node:vm";
 
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsyncWithEvidence } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsync, rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
+import {
+  normalize,
+  executeWithGlobals as execute,
+} from "./fixture-execution.js";
+
 const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
 const BASE64_GLOBALS = {
   atob: (value: string) => Buffer.from(value, "base64").toString("binary"),
 };
-
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
 
 async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
@@ -20,16 +21,6 @@ async function transform(code: string, options: DeobfuscateOptions = {}) {
 
 async function evidence(code: string, options: DeobfuscateOptions = {}) {
   return deobfuscateAsyncWithEvidence(code, { ...SANDBOX, ...options });
-}
-
-function execute(code: string, globals: vm.Context = {}) {
-  try {
-    return { ok: true, value: vm.runInNewContext(code, globals) };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    // SAFETY: vm.runInNewContext throws Error instances.
-    return { ok: false, error: (error as Error).name };
-  }
 }
 
 /** 比较脚本完成值时必须显式读取 `out`；`var out = ...` 本身没有完成值。 */

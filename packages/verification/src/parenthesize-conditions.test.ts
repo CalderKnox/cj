@@ -1,12 +1,8 @@
-import vm from "node:vm";
-
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
-function run(code: string) {
-  return vm.runInNewContext(code, {}, { timeout: 1000 });
-}
+import { run } from "./fixture-execution.js";
 
 describe("parenthesize conditions", () => {
   it("restores explicit parens around an assignment used as an if test", () => {

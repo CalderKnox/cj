@@ -1,28 +1,17 @@
-import vm from "node:vm";
-
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscateAsyncWithEvidence } from "@cj/restore/deobfuscate.js";
 import { deobfuscate, deobfuscateAsync, rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
-const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
+import {
+  normalize,
+  executeWithGlobals as execute,
+} from "./fixture-execution.js";
 
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
+const SANDBOX = { sandbox: true, sandboxOptions: { timeoutMs: 1000 } };
 
 async function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(await deobfuscateAsync(code, { ...SANDBOX, ...options }));
-}
-
-function execute(code: string, globals: vm.Context = {}) {
-  try {
-    return { ok: true, value: vm.runInNewContext(code, globals) };
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-  } catch (error) {
-    // SAFETY: vm.runInNewContext throws Error instances.
-    return { ok: false, error: (error as Error).name };
-  }
 }
 
 const BASE64_GLOBALS = {

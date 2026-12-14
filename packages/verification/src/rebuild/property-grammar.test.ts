@@ -4,6 +4,10 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { execute } from "../vv/harness/execute.js";
+import {
+  unaryAndBinaryExpressions,
+  logicalExpressions,
+} from "./property-expressions.js";
 
 /**
  * Grammar-based unsoundness search.
@@ -61,31 +65,6 @@ const ATOMS = [
   '"\\u0000a"',
 ];
 
-const BINARY_OPS = [
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "**",
-  "|",
-  "&",
-  "^",
-  "<<",
-  ">>",
-  ">>>",
-  "<",
-  ">",
-  "<=",
-  ">=",
-  "==",
-  "!=",
-  "===",
-  "!==",
-];
-
-const UNARY_OPS = ["+", "-", "!", "~", "typeof ", "void "];
-
 const STRING_RECEIVERS = ['""', '"a"', '"ab"', '"Hello"', "s"];
 
 const MAYBE_NULL = ["null", "undefined", "o", "arr"];
@@ -95,12 +74,7 @@ function expressionArbitrary({ includeSequences = true } = {}) {
     expr: fc.oneof(
       { maxDepth: 3, depthSize: "small" },
       fc.constantFrom(...ATOMS),
-      fc
-        .tuple(tie("expr"), fc.constantFrom(...BINARY_OPS), tie("expr"))
-        .map(([left, op, right]) => `((${left}) ${op} (${right}))`),
-      fc
-        .tuple(fc.constantFrom(...UNARY_OPS), tie("expr"))
-        .map(([op, operand]) => `(${op}(${operand}))`),
+      ...unaryAndBinaryExpressions(tie("expr")),
       ...(includeSequences
         ? [
             fc
@@ -111,15 +85,7 @@ function expressionArbitrary({ includeSequences = true } = {}) {
               ),
           ]
         : []),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) && (${right}))`),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) || (${right}))`),
-      fc
-        .tuple(tie("expr"), tie("expr"))
-        .map(([left, right]) => `((${left}) ?? (${right}))`),
+      ...logicalExpressions(tie("expr")),
       fc
         .tuple(tie("expr"), tie("expr"), tie("expr"))
         .map(

@@ -3,6 +3,8 @@ import vm from "node:vm";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
+import { normalize } from "../fixture-execution.js";
+
 const TRIAL = { transforms: { scalarPropagation: true } };
 
 type CallArg = string | number | boolean | null | undefined;
@@ -137,10 +139,6 @@ function observe(code: string, call: HeldOutCall) {
       error: name,
     };
   }
-}
-
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
 }
 
 describe("scalar propagation · held-out adversarial corpus", () => {

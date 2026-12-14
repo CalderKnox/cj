@@ -1,8 +1,9 @@
 import fs from "node:fs";
-import vm from "node:vm";
 
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
+
+import { normalize, evaluateExpression as run } from "../fixture-execution.js";
 
 interface CorpusBehavior {
   expression: string;
@@ -35,24 +36,10 @@ const required: <T>(value: T | undefined, label: string) => T = (
   return value;
 };
 
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
-
 function rebuild(entry: CorpusEntry) {
   return rebuildBundle(
     entry.code,
     entry.trial ? { transforms: { scalarPropagation: true } } : {}
-  );
-}
-
-function run(code: string, expression: string) {
-  return vm.runInNewContext(
-    `(() => { ${code}; return (${expression}); })()`,
-    {},
-    {
-      timeout: 1000,
-    }
   );
 }
 

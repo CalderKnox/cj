@@ -1,6 +1,11 @@
-import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
+
+import {
+  expectOutputFragments,
+  expectRetained,
+  expectEquivalentOutput,
+} from "./transform-assertions.js";
 
 /**
  * `JSON.stringify(<纯字面量数据>)`：
@@ -27,50 +32,39 @@ describe("JSON.stringify on literal data", () => {
 
   it("keeps the program behavior equivalent", async () => {
     const source = 'console.log(JSON.stringify({a:[1,{b:"x"}],c:null}));';
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 
   it("refuses shadowed, reassigned or aliased JSON", () => {
-    for (const source of [
+    expectRetained("stringify", [
       "function f(JSON){ return JSON.stringify({a:1}); }",
       'const JSON={stringify(){return "x";}}; console.log(JSON.stringify({a:1}));',
       'JSON.stringify=function(){return "x";}; console.log(JSON.stringify({a:1}));',
       'globalThis.JSON={stringify(){return "x";}}; console.log(JSON.stringify({a:1}));',
-    ]) {
-      expect(deobfuscate(source)).toContain("stringify");
-    }
+    ]);
   });
 
   it("refuses replacer/space, non-literal arguments, getters and spread", () => {
-    for (const source of [
+    expectRetained("JSON.stringify", [
       "console.log(JSON.stringify({a:1}, null, 2));",
       "console.log(JSON.stringify(f()));",
       "console.log(JSON.stringify({get a(){return 1;}}));",
       "console.log(JSON.stringify({...x}));",
       "console.log(JSON.stringify({a: x}));",
-    ]) {
-      expect(deobfuscate(source)).toContain("JSON.stringify");
-    }
+    ]);
   });
 
   it("refuses inherited toJSON on objects and arrays", () => {
-    for (const source of [
+    expectRetained("JSON.stringify", [
       'Object.prototype.toJSON=function(){return "x"}; console.log(JSON.stringify({a:1}));',
       'Array.prototype.toJSON=function(){return "x"}; console.log(JSON.stringify([1,2]));',
       'Object.defineProperty(Object.prototype,"toJSON",{value:function(){return "x"}}); console.log(JSON.stringify({a:1}));',
       'Reflect.set(Array.prototype,"toJSON",function(){return "x"}); console.log(JSON.stringify([1,2]));',
-    ]) {
-      expect(deobfuscate(source)).toContain("JSON.stringify");
-    }
+    ]);
   });
 
   it("refuses any write, alias, delete or indirect use of JSON", () => {
-    for (const source of [
+    expectRetained("stringify", [
       'JSON.stringify=function(){return "x"}; console.log(JSON.stringify({a:1}));',
       'const J=JSON; J.stringify=function(){return "x"}; console.log(JSON.stringify({a:1}));',
       "delete JSON.stringify; console.log(JSON.stringify({a:1}));",
@@ -78,18 +72,14 @@ describe("JSON.stringify on literal data", () => {
       'Reflect.set(JSON,"stringify",function(){return "x"}); console.log(JSON.stringify({a:1}));',
       "console.log(JSON.stringify.call(JSON,{a:1}));",
       'const J=JSON; J.parse("{}"); console.log(JSON.stringify({a:1}));',
-    ]) {
-      expect(deobfuscate(source)).toContain("stringify");
-    }
+    ]);
   });
 
   it("refuses computed keys and unary expressions over identifiers", () => {
-    for (const source of [
+    expectRetained("JSON.stringify", [
       'function f(){console.log("side");return "a"} console.log(JSON.stringify({[f()]:1}));',
       "function g(x){ return JSON.stringify(-x); } console.log(g(5));",
-    ]) {
-      expect(deobfuscate(source)).toContain("JSON.stringify");
-    }
+    ]);
 
     expect(deobfuscate("console.log(JSON.stringify(-1));")).toContain(
       'console.log("-1")'
@@ -99,7 +89,7 @@ describe("JSON.stringify on literal data", () => {
 
 describe("JSON.parse literal projections", () => {
   it("folds primitive roots and terminal reads", () => {
-    const cases: [string, string][] = [
+    expectOutputFragments([
       ['console.log(JSON.parse("{\\"a\\":1}").a);', "console.log(1)"],
       ['console.log(JSON.parse("[1,2]").length);', "console.log(2)"],
       ['console.log(JSON.parse("[1,2]")[1]);', "console.log(2)"],
@@ -107,15 +97,11 @@ describe("JSON.parse literal projections", () => {
       ['console.log(JSON.parse("\\"x\\""));', 'console.log("x")'],
       ['console.log(JSON.parse("true"));', "console.log(true)"],
       ['console.log(JSON.parse("null"));', "console.log(null)"],
-    ];
-
-    for (const [source, expected] of cases) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("folds JSON.parse projections consumed by JSON.stringify", () => {
-    const cases: [string, string][] = [
+    expectOutputFragments([
       [
         'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
         'console.log("1")',
@@ -133,36 +119,22 @@ describe("JSON.parse literal projections", () => {
         'console.log(JSON.stringify(JSON.parse("{\\"a\\":1}")));',
         'console.log("{\\"a\\":1}")',
       ],
-    ];
-
-    for (const [source, expected] of cases) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("keeps stringify(parse) behavior equivalent", async () => {
     const source =
       'console.log(JSON.stringify(JSON.parse("{\\"a\\":[1,2]}").a[1]));';
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 
   it("keeps root object stringify(parse) behavior equivalent", async () => {
     const source = `console.log(JSON.stringify(JSON.parse('{"a":[1,2]}')));`;
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 
   it("refuses stringify(parse) with non-constant input or rewritten JSON", () => {
-    for (const source of [
+    expectRetained("JSON.stringify", [
       "console.log(JSON.stringify(JSON.parse(x).a));",
       'JSON.parse=function(){return {a:1}}; console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
       'Object.prototype.toJSON=function(){return "x"}; console.log(JSON.stringify(JSON.parse("{\\"a\\":1}").a));',
@@ -174,23 +146,16 @@ describe("JSON.parse literal projections", () => {
       `var k="toJSON"; Object.getPrototypeOf([])[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('[1,2]')));`,
       `var k="toJSON"; var p=Object.getPrototypeOf({}); p[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
       `var k="toJSON"; Reflect.getPrototypeOf({})[k]=function(){return "x";}; console.log(JSON.stringify(JSON.parse('{"a":1}')));`,
-    ]) {
-      expect(deobfuscate(source)).toContain("JSON.stringify");
-    }
+    ]);
   });
 
   it("keeps the program behavior equivalent", async () => {
     const source = 'console.log(JSON.parse("{\\"a\\":[1,2]}").a[1]);';
-    const output = deobfuscate(source);
-    const equivalence = await verifyEquivalence(source, output, {
-      replays: 2,
-    });
-
-    expect(equivalence.status).toBe("equivalent");
+    await expectEquivalentOutput(source);
   });
 
   it("refuses exposed objects/arrays, malformed JSON and dynamic input", () => {
-    for (const source of [
+    expectRetained("JSON.parse", [
       'console.log(JSON.parse("{\\"a\\":1}"));',
       'console.log(JSON.parse("[1,2]"));',
       'console.log(JSON.parse("{"));',
@@ -198,8 +163,6 @@ describe("JSON.parse literal projections", () => {
       'JSON.parse=function(){return {}}; console.log(JSON.parse("{}").a);',
       'globalThis.JSON={parse(){return {}}}; console.log(JSON.parse("{}").a);',
       'const J=JSON; J.parse=function(){return {}}; console.log(JSON.parse("{}").a);',
-    ]) {
-      expect(deobfuscate(source)).toContain("JSON.parse");
-    }
+    ]);
   });
 });

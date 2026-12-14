@@ -2,6 +2,8 @@ import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { restoreProgram } from "@cj/restore/restore.js";
 import { describe, expect, it } from "vitest";
 
+import { expectRetained } from "./transform-assertions.js";
+
 /**
  * 工厂返回的字面量表：
  *
@@ -48,31 +50,25 @@ describe("factory-returned literal tables", () => {
   });
 
   it("refuses factories with parameters, calls, or local variables", () => {
-    for (const source of [
+    expectRetained("T[1]", [
       'function make(x){ return ["a","b"]; } const T=make(); console.log(T[1]);',
       "function make(){ return other(); } const T=make(); console.log(T[1]);",
       'function make(){ const x=["a","b"]; return x; } const T=make(); console.log(T[1]);',
-    ]) {
-      expect(deobfuscate(source)).toContain("T[1]");
-    }
+    ]);
   });
 
   it("refuses a reassigned factory or a mutated table", () => {
-    for (const source of [
+    expectRetained("T[1]", [
       'function make(){ return ["a","b"]; } make = other; const T=make(); console.log(T[1]);',
       'function make(){ return ["a","b"]; } const T=make(); T[1]="z"; console.log(T[1]);',
-    ]) {
-      expect(deobfuscate(source)).toContain("T[1]");
-    }
+    ]);
   });
 
   it("refuses factory calls with arguments or a non-identifier callee", () => {
-    for (const source of [
+    expectRetained("T[1]", [
       'function make(){ return ["a","b"]; } const T=make(1); console.log(T[1]);',
       'function make(){ return ["a","b"]; } const T=make.call(); console.log(T[1]);',
-    ]) {
-      expect(deobfuscate(source)).toContain("T[1]");
-    }
+    ]);
   });
 
   it("requires the factory to be initialized before the call", () => {
@@ -88,11 +84,9 @@ describe("factory-returned literal tables", () => {
   });
 
   it("refuses async and generator factories", () => {
-    for (const source of [
+    expectRetained("T[1]", [
       'async function make(){ return ["a","b"]; } const T=make(); console.log(T[1]);',
       'function* make(){ return ["a","b"]; } const T=make(); console.log(T[1]);',
-    ]) {
-      expect(deobfuscate(source)).toContain("T[1]");
-    }
+    ]);
   });
 });

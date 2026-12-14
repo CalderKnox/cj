@@ -3,6 +3,8 @@ import vm from "node:vm";
 import { rebuildBundle, restoreProgram } from "cj";
 import { describe, expect, it } from "vitest";
 
+import { normalize, evaluateExpression as run } from "../fixture-execution.js";
+
 const TRIAL = { transforms: { scalarPropagation: true } };
 
 type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
@@ -10,20 +12,6 @@ type RebuildResult = ReturnType<typeof rebuildBundle>;
 
 function trial(code: string, options: RebuildOptions = {}) {
   return rebuildBundle(code, { ...TRIAL, ...options });
-}
-
-function normalize(code: string) {
-  return code.replaceAll(/\s+/g, " ").trim();
-}
-
-function run(code: string, expression: string) {
-  return vm.runInNewContext(
-    `(() => { ${code}; return (${expression}); })()`,
-    {},
-    {
-      timeout: 1000,
-    }
-  );
 }
 
 function refusalCodes(audit: RebuildResult["audit"]) {

@@ -1,6 +1,11 @@
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { describe, expect, it } from "vitest";
 
+import {
+  expectOutputFragments,
+  expectRetained,
+} from "./transform-assertions.js";
+
 /**
  * 字面量数组上的只读 `slice` 投影：
  *
@@ -14,7 +19,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("literal table slice projection", () => {
   it("folds slice index and length reads to primitives", () => {
-    const pairs: [string, string][] = [
+    expectOutputFragments([
       [
         'const T=["a","b","c"]; console.log(T.slice(0,2)[1]);',
         'console.log("b")',
@@ -29,39 +34,29 @@ describe("literal table slice projection", () => {
         'console.log("b")',
       ],
       ['const T=["a","b","c"]; console.log(T.slice()[0]);', 'console.log("a")'],
-    ];
-
-    for (const [source, expected] of pairs) {
-      expect(deobfuscate(source)).toContain(expected);
-    }
+    ]);
   });
 
   it("never folds an exposed slice array (identity is observable)", () => {
-    for (const source of [
+    expectRetained("T.slice", [
       'const T=["a","b","c"]; console.log(T.slice(0,2));',
       'const T=["a","b","c"]; consume(T.slice(0,2));',
-    ]) {
-      expect(deobfuscate(source)).toContain("T.slice");
-    }
+    ]);
   });
 
   it("refuses dynamic arguments and non-primitive elements", () => {
-    for (const source of [
+    expectRetained("T.slice", [
       'function f(s){ const T=["a","b","c"]; console.log(T.slice(s)[0]); }',
       "const T=[{a:1}]; console.log(T.slice(0)[0].a);",
       "const T=[[1]]; console.log(T.slice(0)[0][0]);",
-    ]) {
-      expect(deobfuscate(source)).toContain("T.slice");
-    }
+    ]);
   });
 
   it("refuses a rewritten Array.prototype.slice", () => {
-    for (const source of [
+    expectRetained("T.slice", [
       'Array.prototype.slice=function(){ return []; }; const T=["a","b"]; console.log(T.slice(0,1)[0]);',
       'Object.defineProperty(Array.prototype,"slice",{value:function(){ return []; }}); const T=["a","b"]; console.log(T.slice(0,1)[0]);',
-    ]) {
-      expect(deobfuscate(source)).toContain("T.slice");
-    }
+    ]);
   });
 
   it("refuses a mutated table", () => {
