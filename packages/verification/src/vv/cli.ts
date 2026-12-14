@@ -27,6 +27,7 @@ import { hashJson } from "./harness/stable.js";
 import type { TestRunner } from "./harness/test-runner.js";
 import { runVitest } from "./harness/test-runner.js";
 import { renderConsoleSummary, renderMarkdown } from "./report.js";
+import type { CreateContextOptions } from "./run.js";
 import { buildManifest, createContext, runStage, runStages } from "./run.js";
 import type { StageName } from "./stage-order.js";
 import { STAGE_ORDER } from "./stage-order.js";
@@ -70,14 +71,7 @@ Exit codes:
 `;
 
 /** V&V CLI 命令。 */
-export type VvCommand =
-  | "detect"
-  | "test"
-  | "verify"
-  | "evaluate"
-  | "confirm"
-  | "accept"
-  | "all";
+export type VvCommand = StageName | "all";
 
 /** `--help` 的返回值。 */
 export interface VvHelpArgs {
@@ -139,31 +133,6 @@ interface WriteOutputOptions {
   corpus: LoadedCorpus;
   configHash: string;
 }
-
-/** 对既有证据目录运行 confirm / accept 所需的上下文。 */
-interface ExistingEvidenceOptions {
-  command: "confirm" | "accept";
-  parsed: VvArgs;
-  config: ReturnType<typeof loadConfig>["config"];
-  configHash: string;
-  corpus: LoadedCorpus;
-  cwd: string;
-  now: () => Date;
-  deobfuscate: typeof deobfuscateAsync;
-  deps: VvCliDependencies;
-  stdout: VvTextWriter;
-  stderr: VvTextWriter;
-}
-
-const COMMANDS = new Set<string>([
-  "detect",
-  "test",
-  "verify",
-  "evaluate",
-  "confirm",
-  "accept",
-  "all",
-]);
 
 const VALUE_FLAGS = new Set([
   "--corpus",
@@ -266,23 +235,19 @@ export function parseVvArgs(argv: readonly string[]) {
 }
 
 function applyValueFlag(parsed: VvArgs, flag: string, value: string) {
-  switch (flag) {
-    case "--corpus": {
-      parsed.corpus = value;
+  const key = flag.slice(2);
+  switch (key) {
+    case "corpus":
+    case "config":
+    case "out":
+    case "baseline":
+    case "approver":
+    case "note": {
+      parsed[key] = value;
       break;
     }
 
-    case "--config": {
-      parsed.config = value;
-      break;
-    }
-
-    case "--out": {
-      parsed.out = value;
-      break;
-    }
-
-    case "--only": {
+    case "only": {
       parsed.only = value
         .split(",")
         .map((id) => id.trim())
@@ -294,7 +259,7 @@ function applyValueFlag(parsed: VvArgs, flag: string, value: string) {
       break;
     }
 
-    case "--skip": {
+    case "skip": {
       const stages: StageName[] = [];
 
       for (const raw of value.split(",")) {
@@ -315,7 +280,7 @@ function applyValueFlag(parsed: VvArgs, flag: string, value: string) {
       break;
     }
 
-    case "--timeout": {
+    case "timeout": {
       const timeout = Number(value);
 
       if (!Number.isInteger(timeout) || timeout <= 0) {
@@ -326,25 +291,17 @@ function applyValueFlag(parsed: VvArgs, flag: string, value: string) {
       break;
     }
 
-    case "--baseline": {
-      parsed.baseline = value;
-      break;
-    }
-
-    case "--approver": {
-      parsed.approver = value;
-      break;
-    }
-
-    case "--note": {
-      parsed.note = value;
-      break;
-    }
-
     default: {
       break;
     }
   }
+}
+
+function reportError<T>(stderr: VvTextWriter, error: T) {
+  stderr.write(
+    `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
+  );
+  return 2;
 }
 
 /**
@@ -387,11 +344,7 @@ export async function runVvCli(
   try {
     loaded = loadConfig({ file: parsed.config, cwd });
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
   const { config } = loaded;
@@ -441,27 +394,33 @@ export async function runVvCli(
       only: parsed.only,
     });
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
+  const contextOptions: CreateContextOptions = {
+    cases: corpus.cases,
+    config,
+    configHash,
+    corpusHash: corpus.corpusHash,
+    cwd,
+    deobfuscateAsync: deobfuscate,
+    testRunner: deps.testRunner ?? (async (options) => runVitest(options)),
+    options: {
+      updateBaseline: parsed.updateBaseline,
+      approver: parsed.approver,
+      note: parsed.note,
+      now,
+    },
+  };
+
   if (command === "confirm" || command === "accept") {
-    return runAgainstExistingEvidence({
+    return runAgainstExistingEvidence(
       command,
       parsed,
-      config,
-      configHash,
-      corpus,
-      cwd,
-      now,
-      deobfuscate,
-      deps,
+      contextOptions,
       stdout,
-      stderr,
-    });
+      stderr
+    );
   }
 
   const stages =
@@ -477,30 +436,17 @@ export async function runVvCli(
       : path.join(cwd, ".vv", "reports", createRunId(now()));
     assertWritableOut(outDir, parsed.force);
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
   const environment = deps.environment ?? collectEnvironment({ cwd });
 
   const manifest = buildManifest({
+    ...contextOptions,
     command,
     stages,
-    cases: corpus.cases,
-    config,
-    configHash,
-    corpusHash: corpus.corpusHash,
-    cwd,
     environment,
     now,
-    options: {
-      updateBaseline: parsed.updateBaseline,
-      approver: parsed.approver,
-      note: parsed.note,
-    },
   });
 
   const writer = createEvidenceWriter({
@@ -512,22 +458,10 @@ export async function runVvCli(
   writer.writeManifest(manifest);
 
   const ctx = createContext({
-    cases: corpus.cases,
-    config,
-    configHash,
-    corpusHash: corpus.corpusHash,
-    cwd,
-    deobfuscateAsync: deobfuscate,
-    testRunner: deps.testRunner ?? (async (options) => runVitest(options)),
+    ...contextOptions,
     environment,
     manifest,
     writer,
-    options: {
-      updateBaseline: parsed.updateBaseline,
-      approver: parsed.approver,
-      note: parsed.note,
-      now,
-    },
   });
 
   let results: Record<string, StageArtifact>;
@@ -537,11 +471,7 @@ export async function runVvCli(
     // result map; the local type captures exactly those entries.
     results = (await runStages(ctx, stages)) as Record<string, StageArtifact>;
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
   const markdown = renderMarkdown({
@@ -578,19 +508,14 @@ export async function runVvCli(
 }
 
 /** 对既有证据目录运行 confirm / accept。 */
-async function runAgainstExistingEvidence({
-  command,
-  parsed,
-  config,
-  configHash,
-  corpus,
-  cwd,
-  now,
-  deobfuscate,
-  deps,
-  stdout,
-  stderr,
-}: ExistingEvidenceOptions) {
+async function runAgainstExistingEvidence(
+  command: "confirm" | "accept",
+  parsed: VvArgs,
+  contextOptions: CreateContextOptions,
+  stdout: VvTextWriter,
+  stderr: VvTextWriter
+) {
+  const { cwd } = contextOptions;
   const evidenceDir = parsed.out
     ? path.resolve(cwd, parsed.out)
     : findLatestReportDir(cwd);
@@ -616,11 +541,7 @@ async function runAgainstExistingEvidence({
     artifacts = loadArtifacts(evidenceDir);
     manifest = loadManifest(evidenceDir);
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
   if (!manifest) {
@@ -630,23 +551,11 @@ async function runAgainstExistingEvidence({
   }
 
   const ctx = createContext({
-    cases: corpus.cases,
-    config,
-    configHash,
-    corpusHash: corpus.corpusHash,
-    cwd,
-    deobfuscateAsync: deobfuscate,
-    testRunner: deps.testRunner ?? (async (options) => runVitest(options)),
-    environment: manifest.environment ?? collectEnvironment({ cwd }),
+    ...contextOptions,
+    environment: manifest.environment,
     manifest,
     artifacts,
-    writer: null,
-    options: {
-      updateBaseline: false,
-      approver: parsed.approver,
-      note: parsed.note,
-      now,
-    },
+    options: { ...contextOptions.options, updateBaseline: false },
   });
 
   let result: StageArtifact;
@@ -654,11 +563,7 @@ async function runAgainstExistingEvidence({
   try {
     result = await runStage(command, ctx);
   } catch (error) {
-    stderr.write(
-      `cj-vv: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 2;
+    return reportError(stderr, error);
   }
 
   const exitCode = result.status === "pass" ? 0 : 1;
@@ -807,7 +712,7 @@ function isEntryPoint() {
 
 // oxlint-disable-next-line landmines/no-explicit-return-types -- type predicate requires an explicit signature
 function isVvCommand(value: string): value is VvCommand {
-  return COMMANDS.has(value);
+  return value === "all" || isStageName(value);
 }
 
 // oxlint-disable-next-line landmines/no-explicit-return-types -- type predicate requires an explicit signature

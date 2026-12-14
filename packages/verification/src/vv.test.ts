@@ -51,6 +51,7 @@ import {
   runLaneSet,
   runStage,
   runStages,
+  validateConfig,
 } from "./vv/index.js";
 import type { VvContext } from "./vv/run.js";
 import type { StageName } from "./vv/stage-order.js";
@@ -503,6 +504,29 @@ describe("corpus loading", () => {
 });
 
 describe("config loading", () => {
+  it("validates sections before fields and reports errors in schema order", () => {
+    const config = mergeConfig(DEFAULT_CONFIG, {
+      reconstruction: { count: 0, typo: true },
+    });
+
+    expect(() => validateConfig(config)).toThrow(
+      "Unknown config key: config.reconstruction.typo"
+    );
+
+    const invalid = mergeConfig(DEFAULT_CONFIG, {
+      schemaVersion: 0,
+      strict: "yes",
+    });
+
+    expect(() => validateConfig(invalid)).toThrow("strict must be a boolean");
+    invalid.strict = true;
+    expect(() => validateConfig(invalid)).toThrow(
+      "schemaVersion must be an integer >= 1"
+    );
+    invalid.schemaVersion = 1;
+    expect(validateConfig(invalid)).toBe(invalid);
+  });
+
   it("merges defaults and rejects unknown keys", () => {
     const dir = makeTempDir();
     const file = path.join(dir, "config.json");

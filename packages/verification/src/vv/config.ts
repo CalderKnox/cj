@@ -308,174 +308,12 @@ export const DEFAULT_CONFIG = {
   },
 };
 
-const ALLOWED = {
-  root: new Set([
-    "schemaVersion",
-    "strict",
-    "corpus",
-    "execute",
-    "detect",
-    "verify",
-    "test",
-    "check",
-    "validate",
-    "reconstruction",
-    "evaluate",
-    "confirm",
-    "acceptance",
-  ]),
-  corpus: new Set(["includeTargetBundle"]),
-  execute: new Set(["timeoutMs", "maxDepth", "maxEntries"]),
-  detect: new Set(["failOnWarnings", "maxGrowthPercent", "baseline"]),
-  "detect.baseline": new Set(["enabled", "path", "failOnDrift"]),
-  verify: new Set([
-    "differential",
-    "idempotent",
-    "deterministic",
-    "directives",
-    "parseOutput",
-    "minDifferentialCases",
-  ]),
-  test: new Set([
-    "timeoutMs",
-    "minTests",
-    "extraArgs",
-    "lanes",
-    "fuzz",
-    "metamorphic",
-    "combinatorial",
-    "property",
-  ]),
-  "test.fuzz": new Set(["cases", "seed"]),
-  "test.metamorphic": new Set(["maxCases"]),
-  "test.combinatorial": new Set(["maxCases"]),
-  "test.property": new Set(["runs"]),
-  check: new Set([
-    "enabled",
-    "lanes",
-    "format",
-    "lint",
-    "types",
-    "syntax",
-    "static",
-    "deadCode",
-    "duplicate",
-    "complexity",
-    "smell",
-    "apiBaseline",
-    "docs",
-    "ontology",
-    "outputLint",
-  ]),
-  "check.format": new Set(["roots", "timeoutMs"]),
-  "check.lint": new Set(["roots", "maxErrors", "maxWarnings", "timeoutMs"]),
-  "check.types": new Set([]),
-  "check.syntax": new Set(["roots", "jsonFiles"]),
-  "check.static": new Set(["includeTests", "maxErrors", "maxWarnings"]),
-  "check.deadCode": new Set(["includeTests", "maxErrors", "maxWarnings"]),
-  "check.duplicate": new Set(["roots", "minNodes", "maxGroups"]),
-  "check.complexity": new Set([
-    "roots",
-    "cyclomatic",
-    "cognitive",
-    "maxViolations",
-  ]),
-  "check.smell": new Set([
-    "roots",
-    "softFunctionLines",
-    "hardFunctionLines",
-    "softParams",
-    "hardParams",
-    "softNesting",
-    "hardNesting",
-    "softFileLines",
-    "hardFileLines",
-  ]),
-  "check.docs": new Set(["required", "roots", "codeRoots"]),
-  "check.ontology": new Set(["binary", "timeoutMs"]),
-  "check.outputLint": new Set(["residueLimit"]),
-  validate: new Set(["enabled", "lanes", "simulation", "statistical"]),
-  "validate.simulation": new Set(["minExpectedCases"]),
-  "validate.statistical": new Set(["samples", "minPassRate", "repetitions"]),
-  reconstruction: new Set([
-    "count",
-    "seed",
-    "tier",
-    "includeCff",
-    "includeNativeSource",
-    "includeAliasTable",
-    "includeFactoryTable",
-    "includeNestedTable",
-    "includeSliceTable",
-    "includeArrayMethodTable",
-    "includeJsonLiteral",
-    "includeNumericBuiltin",
-    "includeObjectGlobal",
-    "includeSplitString",
-    "includeArrayProjection",
-    "includeSequenceSplit",
-    "includeIndirectCall",
-    "includeIndirectJump",
-    "includeWebpack",
-    "includeBrowserify",
-    "includeEs6Syntax",
-    "includeAsyncAwait",
-    "includeClass",
-    "includeTypeScriptHelpers",
-    "bound",
-    "canonicalExactRate",
-    "oraclePassRate",
-    "certificatePassRate",
-    "nativeSourceCanonicalExactRate",
-    "aliasTableCanonicalExactRate",
-    "factoryTableCanonicalExactRate",
-    "nestedTableCanonicalExactRate",
-    "sliceTableCanonicalExactRate",
-    "arrayMethodTableCanonicalExactRate",
-    "jsonLiteralCanonicalExactRate",
-    "numericBuiltinCanonicalExactRate",
-    "objectGlobalCanonicalExactRate",
-    "splitStringCanonicalExactRate",
-    "arrayProjectionCanonicalExactRate",
-    "sequenceSplitCanonicalExactRate",
-    "indirectCallCanonicalExactRate",
-    "indirectJumpCanonicalExactRate",
-    "indirectCallRefuseDecisionRate",
-    "indirectJumpRefuseDecisionRate",
-    "webpackUnpackCanonicalExactRate",
-    "webpackUnpackRefuseDecisionRate",
-    "browserifyUnpackCanonicalExactRate",
-    "browserifyUnpackRefuseDecisionRate",
-    "es6SyntaxCanonicalExactRate",
-    "es6SyntaxRefuseDecisionRate",
-    "asyncAwaitCanonicalExactRate",
-    "asyncAwaitRefuseDecisionRate",
-    "classCanonicalExactRate",
-    "classRefuseDecisionRate",
-    "typescriptHelpersCanonicalExactRate",
-    "typescriptHelpersRefuseDecisionRate",
-  ]),
-  evaluate: new Set(["thresholds"]),
-  "evaluate.thresholds": new Set([
-    "minCases",
-    "minSemanticPassRate",
-    "minIdempotencyRate",
-    "minDeterminismRate",
-    "minChangedRate",
-    "maxSizeDeltaPercent",
-    "maxP95TransformMs",
-    "minResidueReductionRate",
-  ]),
-  confirm: new Set(["replaySamples", "requireUpstream"]),
-  acceptance: new Set(["allowWaivers", "waivers"]),
-};
-
-/** 配置值的 JSON 形态。 */
 /** 配置覆盖项的 JSON 对象形态。 */
 interface ConfigSection {
   [key: string]: ConfigValue;
 }
 
+/** 配置值的 JSON 形态。 */
 type ConfigValue =
   | string
   | number
@@ -554,448 +392,284 @@ export function mergeConfig(base: VvConfig, override: ConfigValue): VvConfig {
   return result;
 }
 
-/** 严格校验类型、范围与未知字段。 */
-export function validateConfig(config: VvConfig) {
-  assertKnownKeys(config, ALLOWED.root, "config");
+type Validator = (value: ConfigValue | undefined, location: string) => void;
 
-  assertBoolean(config.strict, "strict");
-  assertInteger(config.schemaVersion, "schemaVersion", 1);
+type SectionRules<T> = {
+  [Key in keyof T]: T[Key] extends ConfigSection
+    ? SectionRules<T[Key]> | Validator
+    : Validator;
+};
 
-  assertKnownKeys(config.corpus, ALLOWED.corpus, "config.corpus");
-  assertBoolean(
-    config.corpus.includeTargetBundle,
-    "corpus.includeTargetBundle"
-  );
+interface Rules {
+  [key: string]: Validator | Rules;
+}
 
-  assertKnownKeys(config.execute, ALLOWED.execute, "config.execute");
-  assertPositiveInteger(config.execute.timeoutMs, "execute.timeoutMs");
-  assertPositiveInteger(config.execute.maxDepth, "execute.maxDepth");
-  assertPositiveInteger(config.execute.maxEntries, "execute.maxEntries");
+// 字段声明同时决定允许的键与校验次序，保证多处配置错误时首个诊断稳定。
+const CONFIG_RULES = {
+  strict: assertBoolean,
+  schemaVersion: assertPositiveInteger,
+  corpus: {
+    includeTargetBundle: assertBoolean,
+  },
+  execute: {
+    timeoutMs: assertPositiveInteger,
+    maxDepth: assertPositiveInteger,
+    maxEntries: assertPositiveInteger,
+  },
+  detect: {
+    failOnWarnings: assertBoolean,
+    maxGrowthPercent: assertNonNegativeNumber,
+    baseline: {
+      enabled: assertBoolean,
+      path: assertString,
+      failOnDrift: assertBoolean,
+    },
+  },
+  verify: {
+    differential: assertBoolean,
+    idempotent: assertBoolean,
+    deterministic: assertBoolean,
+    directives: assertBoolean,
+    parseOutput: assertBoolean,
+    minDifferentialCases: assertNonNegativeInteger,
+  },
+  test: {
+    timeoutMs: assertPositiveInteger,
+    minTests: assertNonNegativeInteger,
+    extraArgs: assertStringArray,
+    lanes: assertStringArray,
+    fuzz: {
+      cases: assertPositiveInteger,
+      seed: assertNonNegativeInteger,
+    },
+    metamorphic: {
+      maxCases: assertNonNegativeInteger,
+    },
+    combinatorial: {
+      maxCases: assertNonNegativeInteger,
+    },
+    property: {
+      runs: assertPositiveInteger,
+    },
+  },
+  check: {
+    enabled: assertBoolean,
+    lanes: assertStringArray,
+    format: {
+      roots: assertStringArray,
+      timeoutMs: assertPositiveInteger,
+    },
+    lint: {
+      roots: assertStringArray,
+      maxErrors: assertNonNegativeInteger,
+      maxWarnings: assertNonNegativeInteger,
+      timeoutMs: assertPositiveInteger,
+    },
+    types: {},
+    syntax: {
+      roots: assertStringArray,
+      jsonFiles: assertStringArray,
+    },
+    static: {
+      includeTests: assertBoolean,
+      maxErrors: assertNonNegativeInteger,
+      maxWarnings: assertNonNegativeInteger,
+    },
+    deadCode: {
+      includeTests: assertBoolean,
+      maxErrors: assertNonNegativeInteger,
+      maxWarnings: assertNonNegativeInteger,
+    },
+    duplicate: {
+      roots: assertStringArray,
+      minNodes: assertPositiveInteger,
+      maxGroups: assertNonNegativeInteger,
+    },
+    complexity: {
+      roots: assertStringArray,
+      cyclomatic: assertPositiveInteger,
+      cognitive: assertPositiveInteger,
+      maxViolations: assertNonNegativeInteger,
+    },
+    smell: {
+      roots: assertStringArray,
+      softFunctionLines: assertPositiveInteger,
+      hardFunctionLines: assertPositiveInteger,
+      softParams: assertPositiveInteger,
+      hardParams: assertPositiveInteger,
+      softNesting: assertPositiveInteger,
+      hardNesting: assertPositiveInteger,
+      softFileLines: assertPositiveInteger,
+      hardFileLines: assertPositiveInteger,
+    },
+    apiBaseline: assertString,
+    docs: {
+      required: assertStringArray,
+      roots: assertStringArray,
+      codeRoots: assertStringArray,
+    },
+    ontology: {
+      binary: assertString,
+      timeoutMs: assertPositiveInteger,
+    },
+    outputLint: assertOutputLint,
+  },
+  validate: {
+    enabled: assertBoolean,
+    lanes: assertStringArray,
+    simulation: {
+      minExpectedCases: assertNonNegativeInteger,
+    },
+    statistical: {
+      samples: assertPositiveInteger,
+      minPassRate: assertRate,
+      repetitions: assertPositiveInteger,
+    },
+  },
+  reconstruction: {
+    count: assertPositiveInteger,
+    seed: assertPositiveInteger,
+    tier: assertTier,
+    includeCff: assertBoolean,
+    includeNativeSource: assertBoolean,
+    includeAliasTable: assertBoolean,
+    includeFactoryTable: assertBoolean,
+    includeNestedTable: assertBoolean,
+    includeSliceTable: assertBoolean,
+    includeArrayMethodTable: assertBoolean,
+    includeJsonLiteral: assertBoolean,
+    includeNumericBuiltin: assertBoolean,
+    includeObjectGlobal: assertBoolean,
+    includeSplitString: assertBoolean,
+    includeArrayProjection: assertBoolean,
+    includeSequenceSplit: assertBoolean,
+    includeIndirectCall: assertBoolean,
+    includeIndirectJump: assertBoolean,
+    includeWebpack: assertBoolean,
+    includeBrowserify: assertBoolean,
+    includeEs6Syntax: assertBoolean,
+    includeAsyncAwait: assertBoolean,
+    includeClass: assertBoolean,
+    includeTypeScriptHelpers: assertBoolean,
+    bound: assertPositiveInteger,
+    canonicalExactRate: assertRate,
+    oraclePassRate: assertRate,
+    certificatePassRate: assertRate,
+    nativeSourceCanonicalExactRate: assertRate,
+    aliasTableCanonicalExactRate: assertRate,
+    factoryTableCanonicalExactRate: assertRate,
+    nestedTableCanonicalExactRate: assertRate,
+    sliceTableCanonicalExactRate: assertRate,
+    arrayMethodTableCanonicalExactRate: assertRate,
+    jsonLiteralCanonicalExactRate: assertRate,
+    numericBuiltinCanonicalExactRate: assertRate,
+    objectGlobalCanonicalExactRate: assertRate,
+    splitStringCanonicalExactRate: assertRate,
+    arrayProjectionCanonicalExactRate: assertRate,
+    sequenceSplitCanonicalExactRate: assertRate,
+    indirectCallCanonicalExactRate: assertRate,
+    indirectJumpCanonicalExactRate: assertRate,
+    indirectCallRefuseDecisionRate: assertRate,
+    indirectJumpRefuseDecisionRate: assertRate,
+    webpackUnpackCanonicalExactRate: assertRate,
+    webpackUnpackRefuseDecisionRate: assertRate,
+    browserifyUnpackCanonicalExactRate: assertRate,
+    browserifyUnpackRefuseDecisionRate: assertRate,
+    es6SyntaxCanonicalExactRate: assertRate,
+    es6SyntaxRefuseDecisionRate: assertRate,
+    asyncAwaitCanonicalExactRate: assertRate,
+    asyncAwaitRefuseDecisionRate: assertRate,
+    classCanonicalExactRate: assertRate,
+    classRefuseDecisionRate: assertRate,
+    typescriptHelpersCanonicalExactRate: assertRate,
+    typescriptHelpersRefuseDecisionRate: assertRate,
+  },
+  evaluate: {
+    thresholds: {
+      minCases: assertNonNegativeInteger,
+      minSemanticPassRate: assertRate,
+      minIdempotencyRate: assertRate,
+      minDeterminismRate: assertRate,
+      minChangedRate: assertRate,
+      minResidueReductionRate: assertRate,
+      maxSizeDeltaPercent: assertNonNegativeNumber,
+      maxP95TransformMs: assertPositiveInteger,
+    },
+  },
+  confirm: {
+    replaySamples: assertNonNegativeInteger,
+    requireUpstream: assertArray,
+  },
+  acceptance: {
+    allowWaivers: assertBoolean,
+    waivers: assertArray,
+  },
+} satisfies SectionRules<VvConfig>;
 
-  assertKnownKeys(config.detect, ALLOWED.detect, "config.detect");
-  assertBoolean(config.detect.failOnWarnings, "detect.failOnWarnings");
-  assertNonNegativeNumber(
-    config.detect.maxGrowthPercent,
-    "detect.maxGrowthPercent"
-  );
-  assertKnownKeys(
-    config.detect.baseline,
-    ALLOWED["detect.baseline"],
-    "config.detect.baseline"
-  );
-  assertBoolean(config.detect.baseline.enabled, "detect.baseline.enabled");
-  assertString(config.detect.baseline.path, "detect.baseline.path");
-  assertBoolean(
-    config.detect.baseline.failOnDrift,
-    "detect.baseline.failOnDrift"
-  );
+function validateSection(
+  value: ConfigValue | undefined,
+  rules: Rules,
+  path = ""
+) {
+  const location = path ? `config.${path}` : "config";
 
-  assertKnownKeys(config.verify, ALLOWED.verify, "config.verify");
-
-  for (const key of [
-    "differential",
-    "idempotent",
-    "deterministic",
-    "directives",
-    "parseOutput",
-  ] as const) {
-    assertBoolean(config.verify[key], `verify.${key}`);
+  if (!isPlainObject(value)) {
+    throw new Error(`${location} must be an object`);
   }
 
-  assertNonNegativeInteger(
-    config.verify.minDifferentialCases,
-    "verify.minDifferentialCases"
-  );
-
-  assertKnownKeys(config.test, ALLOWED.test, "config.test");
-  assertPositiveInteger(config.test.timeoutMs, "test.timeoutMs");
-  assertNonNegativeInteger(config.test.minTests, "test.minTests");
-
-  if (
-    !Array.isArray(config.test.extraArgs) ||
-    !config.test.extraArgs.every((arg) => typeof arg === "string")
-  ) {
-    throw new Error("test.extraArgs must be an array of strings");
-  }
-
-  assertStringArray(config.test.lanes, "test.lanes");
-  assertKnownKeys(config.test.fuzz, ALLOWED["test.fuzz"], "config.test.fuzz");
-  assertPositiveInteger(config.test.fuzz.cases, "test.fuzz.cases");
-  assertNonNegativeInteger(config.test.fuzz.seed, "test.fuzz.seed");
-  assertKnownKeys(
-    config.test.metamorphic,
-    ALLOWED["test.metamorphic"],
-    "config.test.metamorphic"
-  );
-  assertNonNegativeInteger(
-    config.test.metamorphic.maxCases,
-    "test.metamorphic.maxCases"
-  );
-  assertKnownKeys(
-    config.test.combinatorial,
-    ALLOWED["test.combinatorial"],
-    "config.test.combinatorial"
-  );
-  assertNonNegativeInteger(
-    config.test.combinatorial.maxCases,
-    "test.combinatorial.maxCases"
-  );
-  assertKnownKeys(
-    config.test.property,
-    ALLOWED["test.property"],
-    "config.test.property"
-  );
-  assertPositiveInteger(config.test.property.runs, "test.property.runs");
-
-  assertKnownKeys(config.check, ALLOWED.check, "config.check");
-  assertBoolean(config.check.enabled, "check.enabled");
-  assertStringArray(config.check.lanes, "check.lanes");
-  assertKnownKeys(
-    config.check.format,
-    ALLOWED["check.format"],
-    "config.check.format"
-  );
-  assertStringArray(config.check.format.roots, "check.format.roots");
-  assertPositiveInteger(
-    config.check.format.timeoutMs,
-    "check.format.timeoutMs"
-  );
-  assertKnownKeys(
-    config.check.lint,
-    ALLOWED["check.lint"],
-    "config.check.lint"
-  );
-  assertStringArray(config.check.lint.roots, "check.lint.roots");
-  assertNonNegativeInteger(config.check.lint.maxErrors, "check.lint.maxErrors");
-  assertNonNegativeInteger(
-    config.check.lint.maxWarnings,
-    "check.lint.maxWarnings"
-  );
-  assertPositiveInteger(config.check.lint.timeoutMs, "check.lint.timeoutMs");
-  assertKnownKeys(
-    config.check.types,
-    ALLOWED["check.types"],
-    "config.check.types"
-  );
-  assertKnownKeys(
-    config.check.syntax,
-    ALLOWED["check.syntax"],
-    "config.check.syntax"
-  );
-  assertStringArray(config.check.syntax.roots, "check.syntax.roots");
-  assertStringArray(config.check.syntax.jsonFiles, "check.syntax.jsonFiles");
-  assertKnownKeys(
-    config.check.static,
-    ALLOWED["check.static"],
-    "config.check.static"
-  );
-  assertBoolean(config.check.static.includeTests, "check.static.includeTests");
-  assertNonNegativeInteger(
-    config.check.static.maxErrors,
-    "check.static.maxErrors"
-  );
-  assertNonNegativeInteger(
-    config.check.static.maxWarnings,
-    "check.static.maxWarnings"
-  );
-  assertKnownKeys(
-    config.check.deadCode,
-    ALLOWED["check.deadCode"],
-    "config.check.deadCode"
-  );
-  assertBoolean(
-    config.check.deadCode.includeTests,
-    "check.deadCode.includeTests"
-  );
-  assertNonNegativeInteger(
-    config.check.deadCode.maxErrors,
-    "check.deadCode.maxErrors"
-  );
-  assertNonNegativeInteger(
-    config.check.deadCode.maxWarnings,
-    "check.deadCode.maxWarnings"
-  );
-  assertKnownKeys(
-    config.check.duplicate,
-    ALLOWED["check.duplicate"],
-    "config.check.duplicate"
-  );
-  assertStringArray(config.check.duplicate.roots, "check.duplicate.roots");
-  assertPositiveInteger(
-    config.check.duplicate.minNodes,
-    "check.duplicate.minNodes"
-  );
-  assertNonNegativeInteger(
-    config.check.duplicate.maxGroups,
-    "check.duplicate.maxGroups"
-  );
-  assertKnownKeys(
-    config.check.complexity,
-    ALLOWED["check.complexity"],
-    "config.check.complexity"
-  );
-  assertStringArray(config.check.complexity.roots, "check.complexity.roots");
-  assertPositiveInteger(
-    config.check.complexity.cyclomatic,
-    "check.complexity.cyclomatic"
-  );
-  assertPositiveInteger(
-    config.check.complexity.cognitive,
-    "check.complexity.cognitive"
-  );
-  assertNonNegativeInteger(
-    config.check.complexity.maxViolations,
-    "check.complexity.maxViolations"
-  );
-  assertKnownKeys(
-    config.check.smell,
-    ALLOWED["check.smell"],
-    "config.check.smell"
-  );
-  assertStringArray(config.check.smell.roots, "check.smell.roots");
-
-  for (const key of [
-    "softFunctionLines",
-    "hardFunctionLines",
-    "softParams",
-    "hardParams",
-    "softNesting",
-    "hardNesting",
-    "softFileLines",
-    "hardFileLines",
-  ] as const) {
-    assertPositiveInteger(config.check.smell[key], `check.smell.${key}`);
-  }
-
-  assertString(config.check.apiBaseline, "check.apiBaseline");
-  assertKnownKeys(
-    config.check.docs,
-    ALLOWED["check.docs"],
-    "config.check.docs"
-  );
-  assertStringArray(config.check.docs.required, "check.docs.required");
-  assertStringArray(config.check.docs.roots, "check.docs.roots");
-  assertStringArray(config.check.docs.codeRoots, "check.docs.codeRoots");
-  assertKnownKeys(
-    config.check.ontology,
-    ALLOWED["check.ontology"],
-    "config.check.ontology"
-  );
-  assertString(config.check.ontology.binary, "check.ontology.binary");
-  assertPositiveInteger(
-    config.check.ontology.timeoutMs,
-    "check.ontology.timeoutMs"
-  );
-  if (config.check.outputLint !== undefined) {
-    assertKnownKeys(
-      config.check.outputLint,
-      ALLOWED["check.outputLint"],
-      "config.check.outputLint"
-    );
-    const { residueLimit } = config.check.outputLint;
-
-    if (residueLimit !== undefined && residueLimit !== null) {
-      assertNonNegativeInteger(
-        residueLimit,
-        "config.check.outputLint.residueLimit"
-      );
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(rules, key)) {
+      throw new Error(`Unknown config key: ${location}.${key}`);
     }
   }
 
-  assertKnownKeys(config.validate, ALLOWED.validate, "config.validate");
-  assertBoolean(config.validate.enabled, "validate.enabled");
-  assertStringArray(config.validate.lanes, "validate.lanes");
-  assertKnownKeys(
-    config.validate.simulation,
-    ALLOWED["validate.simulation"],
-    "config.validate.simulation"
-  );
-  assertNonNegativeInteger(
-    config.validate.simulation.minExpectedCases,
-    "validate.simulation.minExpectedCases"
-  );
-  assertKnownKeys(
-    config.validate.statistical,
-    ALLOWED["validate.statistical"],
-    "config.validate.statistical"
-  );
-  assertPositiveInteger(
-    config.validate.statistical.samples,
-    "validate.statistical.samples"
-  );
-  assertRate(
-    config.validate.statistical.minPassRate,
-    "validate.statistical.minPassRate"
-  );
-  assertPositiveInteger(
-    config.validate.statistical.repetitions,
-    "validate.statistical.repetitions"
-  );
+  for (const [key, rule] of Object.entries(rules)) {
+    const field = path ? `${path}.${key}` : key;
+    const entry = value[key];
 
-  assertKnownKeys(
-    config.reconstruction,
-    ALLOWED.reconstruction,
-    "config.reconstruction"
-  );
-  assertPositiveInteger(config.reconstruction.count, "reconstruction.count");
-  assertPositiveInteger(config.reconstruction.seed, "reconstruction.seed");
-  assertString(config.reconstruction.tier, "reconstruction.tier");
+    if (typeof rule === "function") {
+      rule(entry, field);
+    } else {
+      validateSection(entry, rule, field);
+    }
+  }
+}
 
-  if (!["proven", "tested"].includes(config.reconstruction.tier)) {
-    throw new Error("reconstruction.tier must be proven or tested");
+function assertTier(value: ConfigValue | undefined, location: string) {
+  assertString(value, location);
+
+  if (value !== "proven" && value !== "tested") {
+    throw new Error(`${location} must be proven or tested`);
+  }
+}
+
+function assertArray(value: ConfigValue | undefined, location: string) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${location} must be an array`);
+  }
+}
+
+function assertOutputLint(value: ConfigValue | undefined, location: string) {
+  if (value === undefined) {
+    return;
   }
 
-  assertBoolean(config.reconstruction.includeCff, "reconstruction.includeCff");
-  assertBoolean(
-    config.reconstruction.includeNativeSource,
-    "reconstruction.includeNativeSource"
+  validateSection(
+    value,
+    {
+      residueLimit(limit, field) {
+        if (limit != null) {
+          assertNonNegativeInteger(limit, `config.${field}`);
+        }
+      },
+    } satisfies SectionRules<VvConfig["check"]["outputLint"]>,
+    location
   );
-  assertBoolean(
-    config.reconstruction.includeAliasTable,
-    "reconstruction.includeAliasTable"
-  );
-  assertBoolean(
-    config.reconstruction.includeFactoryTable,
-    "reconstruction.includeFactoryTable"
-  );
-  assertBoolean(
-    config.reconstruction.includeNestedTable,
-    "reconstruction.includeNestedTable"
-  );
-  assertBoolean(
-    config.reconstruction.includeSliceTable,
-    "reconstruction.includeSliceTable"
-  );
-  assertBoolean(
-    config.reconstruction.includeArrayMethodTable,
-    "reconstruction.includeArrayMethodTable"
-  );
-  assertBoolean(
-    config.reconstruction.includeJsonLiteral,
-    "reconstruction.includeJsonLiteral"
-  );
-  assertBoolean(
-    config.reconstruction.includeNumericBuiltin,
-    "reconstruction.includeNumericBuiltin"
-  );
-  assertBoolean(
-    config.reconstruction.includeObjectGlobal,
-    "reconstruction.includeObjectGlobal"
-  );
-  assertBoolean(
-    config.reconstruction.includeSplitString,
-    "reconstruction.includeSplitString"
-  );
-  assertBoolean(
-    config.reconstruction.includeArrayProjection,
-    "reconstruction.includeArrayProjection"
-  );
-  assertBoolean(
-    config.reconstruction.includeSequenceSplit,
-    "reconstruction.includeSequenceSplit"
-  );
-  assertBoolean(
-    config.reconstruction.includeIndirectCall,
-    "reconstruction.includeIndirectCall"
-  );
-  assertBoolean(
-    config.reconstruction.includeIndirectJump,
-    "reconstruction.includeIndirectJump"
-  );
+}
 
-  for (const key of [
-    "includeWebpack",
-    "includeBrowserify",
-    "includeEs6Syntax",
-    "includeAsyncAwait",
-    "includeClass",
-    "includeTypeScriptHelpers",
-  ] as const) {
-    assertBoolean(config.reconstruction[key], `reconstruction.${key}`);
-  }
-
-  assertPositiveInteger(config.reconstruction.bound, "reconstruction.bound");
-
-  for (const key of [
-    "canonicalExactRate",
-    "oraclePassRate",
-    "certificatePassRate",
-    "nativeSourceCanonicalExactRate",
-    "aliasTableCanonicalExactRate",
-    "factoryTableCanonicalExactRate",
-    "nestedTableCanonicalExactRate",
-    "sliceTableCanonicalExactRate",
-    "arrayMethodTableCanonicalExactRate",
-    "jsonLiteralCanonicalExactRate",
-    "numericBuiltinCanonicalExactRate",
-    "objectGlobalCanonicalExactRate",
-    "splitStringCanonicalExactRate",
-    "arrayProjectionCanonicalExactRate",
-    "sequenceSplitCanonicalExactRate",
-    "indirectCallCanonicalExactRate",
-    "indirectJumpCanonicalExactRate",
-    "indirectCallRefuseDecisionRate",
-    "indirectJumpRefuseDecisionRate",
-    "webpackUnpackCanonicalExactRate",
-    "webpackUnpackRefuseDecisionRate",
-    "browserifyUnpackCanonicalExactRate",
-    "browserifyUnpackRefuseDecisionRate",
-    "es6SyntaxCanonicalExactRate",
-    "es6SyntaxRefuseDecisionRate",
-    "asyncAwaitCanonicalExactRate",
-    "asyncAwaitRefuseDecisionRate",
-    "classCanonicalExactRate",
-    "classRefuseDecisionRate",
-    "typescriptHelpersCanonicalExactRate",
-    "typescriptHelpersRefuseDecisionRate",
-  ] as const) {
-    assertRate(config.reconstruction[key], `reconstruction.${key}`);
-  }
-
-  assertKnownKeys(config.evaluate, ALLOWED.evaluate, "config.evaluate");
-  assertKnownKeys(
-    config.evaluate.thresholds,
-    ALLOWED["evaluate.thresholds"],
-    "config.evaluate.thresholds"
-  );
-  const { thresholds } = config.evaluate;
-  assertNonNegativeInteger(thresholds.minCases, "evaluate.thresholds.minCases");
-
-  for (const key of [
-    "minSemanticPassRate",
-    "minIdempotencyRate",
-    "minDeterminismRate",
-    "minChangedRate",
-    "minResidueReductionRate",
-  ] as const) {
-    assertRate(thresholds[key], `evaluate.thresholds.${key}`);
-  }
-
-  assertNonNegativeNumber(
-    thresholds.maxSizeDeltaPercent,
-    "evaluate.thresholds.maxSizeDeltaPercent"
-  );
-  assertPositiveInteger(
-    thresholds.maxP95TransformMs,
-    "evaluate.thresholds.maxP95TransformMs"
-  );
-
-  assertKnownKeys(config.confirm, ALLOWED.confirm, "config.confirm");
-  assertNonNegativeInteger(
-    config.confirm.replaySamples,
-    "confirm.replaySamples"
-  );
-
-  if (!Array.isArray(config.confirm.requireUpstream)) {
-    throw new Error("confirm.requireUpstream must be an array");
-  }
-
-  assertKnownKeys(config.acceptance, ALLOWED.acceptance, "config.acceptance");
-  assertBoolean(config.acceptance.allowWaivers, "acceptance.allowWaivers");
-
-  if (!Array.isArray(config.acceptance.waivers)) {
-    throw new Error("acceptance.waivers must be an array");
-  }
+/** 严格校验类型、范围与未知字段。 */
+export function validateConfig(config: VvConfig) {
+  validateSection(config, CONFIG_RULES);
 
   for (const [index, waiver] of config.acceptance.waivers.entries()) {
     if (!waiver || typeof waiver !== "object" || Array.isArray(waiver)) {
@@ -1032,41 +706,29 @@ function readJson(file: string) {
   }
 }
 
-function assertKnownKeys(
-  value: ConfigValue,
-  allowed: Set<string>,
-  location: string
-) {
-  if (!isPlainObject(value)) {
-    throw new Error(`${location} must be an object`);
-  }
-
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) {
-      throw new Error(`Unknown config key: ${location}.${key}`);
-    }
-  }
-}
-
-function assertBoolean(value: ConfigValue, location: string) {
+function assertBoolean(value: ConfigValue | undefined, location: string) {
   if (typeof value !== "boolean") {
     throw new Error(`${location} must be a boolean`);
   }
 }
 
-function assertString(value: ConfigValue, location: string) {
+function assertString(value: ConfigValue | undefined, location: string) {
   if (typeof value !== "string") {
     throw new Error(`${location} must be a string`);
   }
 }
 
-function assertInteger(value: ConfigValue, location: string, min: number) {
+function assertInteger(
+  value: ConfigValue | undefined,
+  location: string,
+  min: number
+) {
   if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
     throw new Error(`${location} must be an integer >= ${min}`);
   }
 }
 
-function assertStringArray(value: ConfigValue, location: string) {
+function assertStringArray(value: ConfigValue | undefined, location: string) {
   if (
     !Array.isArray(value) ||
     !value.every((entry) => typeof entry === "string")
@@ -1075,21 +737,30 @@ function assertStringArray(value: ConfigValue, location: string) {
   }
 }
 
-function assertPositiveInteger(value: ConfigValue, location: string) {
+function assertPositiveInteger(
+  value: ConfigValue | undefined,
+  location: string
+) {
   assertInteger(value, location, 1);
 }
 
-function assertNonNegativeInteger(value: ConfigValue, location: string) {
+function assertNonNegativeInteger(
+  value: ConfigValue | undefined,
+  location: string
+) {
   assertInteger(value, location, 0);
 }
 
-function assertNonNegativeNumber(value: ConfigValue, location: string) {
+function assertNonNegativeNumber(
+  value: ConfigValue | undefined,
+  location: string
+) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     throw new Error(`${location} must be a finite number >= 0`);
   }
 }
 
-function assertRate(value: ConfigValue, location: string) {
+function assertRate(value: ConfigValue | undefined, location: string) {
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
@@ -1101,7 +772,7 @@ function assertRate(value: ConfigValue, location: string) {
 }
 
 // oxlint-disable-next-line landmines/no-explicit-return-types -- type predicate requires an explicit signature
-function isPlainObject(value: ConfigValue): value is ConfigSection {
+function isPlainObject(value: ConfigValue | undefined): value is ConfigSection {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
