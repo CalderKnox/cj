@@ -801,17 +801,21 @@ cj:vmRuntimeComponent a cj:RuntimeComponent ;
 
 cj:runtimeNormalizeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/normalize.ts"@en ;
-    rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空 / 序列化结果规范化（normalizeResultPayload 解码 node 与 truncated）；同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
+    rdfs:comment "quickjs 与 vm 共享的定时器排空 / 日志排空 / 序列化结果规范化。normalizeResultPayload 仅接受非数组对象载荷、boolean truncated 标记和带 string type 的对象 node，只解码通过形状检查的序列化节点；畸形形状或恶意 / 抛错读取统一失败关闭为 { value: undefined, truncated: true }，使同一 guest 协议在两个运行时下得到同一宿主形状。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/normalize.ts" ;
     cj:evidence "packages/engine/src/runtime/quickjs.ts and packages/engine/src/runtime/vm.ts both call normalizeResultPayload before returning decoded value / truncated" ;
+    cj:evidence "packages/engine/src/runtime/normalize.ts requires a non-array object payload, a boolean truncated marker, and a non-array object node with a string type before decodeValue(); malformed payloads and hostile or throwing bridge reads return { value: undefined, truncated: true }" ;
+    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts accepts well-formed serialized number and undefined nodes, then refuses null, array, missing or malformed node, non-string node type, non-boolean truncated marker and throwing Proxy payload reads" ;
     cj:documentedIn cj:engineVerificationDoc .
 
 cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
-    rdfs:comment "CLEANUP_SOURCE 与 browserScriptUrl 由两个运行时共用。以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
+    rdfs:comment "CLEANUP_SOURCE 与 browserScriptUrl 由两个运行时共用；browserScriptUrl 仅接受可解析的 http(s) href，畸形 config / location / href 或恶意 / 抛错读取回退到 https://example.com/。以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
     cj:sourceFile "packages/engine/src/shim/environment.ts" ;
     cj:evidence "engine report digest 908855ff5a4c8e57ce9653a39e6f0c528cd6905f6ce4482f5215536d32e4e788: quickjs 64/64, vm 64/64, determinism/differential/environment pass" ;
     cj:evidence "CLEANUP_SOURCE and browserScriptUrl are defined in packages/engine/src/shim/environment.ts and imported by both runtime/quickjs.ts and runtime/vm.ts" ;
+    cj:evidence "packages/engine/src/shim/environment.ts returns browserScriptUrl only for non-array object config and location values with a parseable http(s) string href; malformed config/location/href and hostile or throwing reads fall back to https://example.com/" ;
+    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts accepts a resolved profile URL and refuses null config, array location, non-string href, unparseable URL, non-http URL and throwing Proxy location reads" ;
     cj:documentedIn cj:engineVerificationDoc .
 
 cj:intlShimComponent a cj:RuntimeComponent ;
@@ -2633,6 +2637,7 @@ cj:engineTests a cj:TestSuite ;
     rdfs:comment "真实 quickjs-wasi 运行时、对抗矩阵、z3 证明与性质测试。"@zh ;
     cj:sourceFile "packages/verification/src/engine/engine.test.ts" ;
     cj:evidence "packages/verification/src/engine/sandbox-fixture.ts creates a fresh sandbox per fixture and awaits disposal in finally; engine.test.ts exercises explicit disposal separately" ;
+    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts covers acceptance and refusal for normalizeResultPayload and browserScriptUrl, including throwing Proxy reads" ;
     cj:coveredBy cj:vvSuite .
 
 cj:rebuildTests a cj:TestSuite ;
