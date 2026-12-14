@@ -212,8 +212,6 @@ ${snapshotFunctionSource()}
  * 从 `buildSnapshotInstaller` 的模板中提取，只为控制函数行数；它按字节
  * 插回原位置，依赖安装器 IIFE 中已捕获的 `g` / `gopd` / `skip` /
  * `baselineSymbols` / `watchNames` 等局部变量，不能单独执行。
- *
- * @returns {string}
  */
 function snapshotFunctionSource() {
   return String.raw`  function snapshot() {
@@ -341,8 +339,6 @@ function snapshotFunctionSource() {
  * 它们分别调度在 +16ms / +1ms，closed runtime 的 `advance(0)` 不会结算，
  * 因此回调行为同样未被观测。`setImmediate` 由 shim 以 delay=0 调度，
  * `advance(0)` 会结算，无需计数。
- *
- * @returns {string}
  */
 function timerTrackingSource() {
   return `
