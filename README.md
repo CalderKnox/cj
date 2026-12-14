@@ -947,7 +947,7 @@ cj 是一个以保留程序行为为目标的源码到源码编译器。它把�
 | --- | --- |
 | 关注点分离 · 门面与适配器 | [库入口](packages/cj/src/index.ts) 汇总公共 API；[CLI](packages/cj/src/cli.ts) 负责 IO 和模式分派，[选项注册表](packages/cj/src/cli/options.ts) 统一解析、校验与帮助，[适配器](packages/cj/src/cli/adapters.ts) 将 CLI 模型映射为库参数。 |
 | 编译器流水线 · 守卫式重写 | [Babel pass](packages/restore/src/transformer) 用 AST 形状、绑定和效果证据判定某处能否改写；[共享固定点驱动](packages/core/src/shared/fixpoint.ts) 负责检测收敛、振荡与轮次耗尽，[rebuild](packages/restore/src/rebuild.ts) 负责结构契约和候选验收。 |
-| 共享算法 · 单一实现 | [图遍历](packages/core/src/shared/graph-traversal.ts) 与[立即支配者](packages/core/src/shared/dominators.ts) 为 CFG / CDG / CFA / 支配树提供同一逆后序、可达性、环与 CHK 求解；[预算](packages/core/src/shared/budgets.ts) 统一轮次策略和正整数校验，[作用域工具](packages/core/src/utils/scope.ts) 统一函数绑定与 declarator 解析。 |
+| 共享算法 · 单一实现 | [图遍历](packages/core/src/shared/graph-traversal.ts) 与[立即支配者](packages/core/src/shared/dominators.ts) 为 CFA / CDG 提供共享逆后序、可达性与立即支配者求解，并为 restore 支配树提供共享逆后序与立即支配者求解；restore 支配树在本地计算回边，`dependencyCycles()` 仅用于分析 taxonomy 与 CPG 校验。[预算](packages/core/src/shared/budgets.ts) 统一轮次策略和正整数校验，[作用域工具](packages/core/src/utils/scope.ts) 统一函数绑定与 declarator 解析。 |
 | 职责隔离 · 分析与变换 | [分析门面](packages/analysis/src/index.ts) 提供只读报告，可消费外部运行时观测；[还原编排](packages/restore/src/restore.ts) 负责可选的动态采集，并把证据交给对应的裁决逻辑。 |
 | 最小权限 · 隔离与有界观测 | [引擎门面](packages/engine/src/index.ts) 封装执行、资源限制、序列化与观测；[等价检查](packages/engine/src/equivalence.ts) 在封闭环境下比较重放。结论的适用范围由[运行时证明义务](docs/engine-verification.md)界定。 |
 | 默认拒绝 · 分阶段验收 | `rebuildBundle` 执行静态重建；严格 `restoreProgram` 对变更候选要求封闭运行时证据；`cleanBundle` 强制严格验证，并对通过验证的结果执行输出 lint。候选被拒绝时返回原始源码，审计记录拒绝原因。 |

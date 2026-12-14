@@ -26,7 +26,7 @@ CJIR v1 是只读投影式 IR：只有 `js.call` 与 `js.tagged_template` 两个
 | 数据流是语句粒度 | `packages/analysis/src/cfg.ts` 的 `CFGNode` 是语句；`packages/analysis/src/dataflow-types.ts` 的 `DefUseRecord` 只有 `nodeId` | 语句内的求值顺序不可见 |
 | 同语句先写后读必须拒绝 | `packages/restore/src/transformer/analysis/facts.ts` 的 `same-node-write`；`packages/restore/src/transformer/expression/hybrid-analysis.ts` 的 `uniqueDefinition` | `(p ? x=9 : x=8)+x` 这类读取点整条放弃，可证与不可证的用例无法区分 |
 | 没有表达式级 use-def、SSA、Region | 不存在 | 无法在读取点精度上回答「这个值从哪里来」 |
-| 支配者基础设施已统一 | `packages/analysis/src/cfa.ts`、`packages/analysis/src/cdg.ts`、`packages/restore/src/transformer/control-flow/dominator-tree.ts`、`packages/core/src/shared/dominators.ts` 与 `packages/core/src/shared/graph-traversal.ts` | CFA、CDG 与 restore 支配树共享 CHK 立即支配者求解器，以及逆后序、可达性与环遍历原语；各领域只保留自己的图域、预算取值和结果投影 |
+| 支配者基础设施已统一 | `packages/analysis/src/cfa.ts`、`packages/analysis/src/cdg.ts`、`packages/restore/src/transformer/control-flow/dominator-tree.ts`、`packages/core/src/shared/dominators.ts` 与 `packages/core/src/shared/graph-traversal.ts` | CFA、CDG 共享逆后序、可达性与立即支配者求解；restore 支配树共享逆后序与立即支配者求解并在本地计算回边；`dependencyCycles()` 由分析 taxonomy 与 CPG 校验使用，不进入 CFA / CDG / restore 支配树 |
 | 跨轮不承诺身份 | `analysis-ir.md` 附录 A | 每轮固定点重新 parse，节点身份在轮次边界失效 |
 | 源码保真不保留 | `packages/restore/src/rebuild.ts` 始终记录 `source-text-not-preserved` | 没有「变换前后等价」的结构化证明载体 |
 

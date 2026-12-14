@@ -89,7 +89,7 @@ createSandbox(options)
 
 ## 配置模型
 
-沙箱配置由 `profile`、`seed`、`shims`、`overrides`、`limits`、`policy` 与 `clock` 组成，选项形状见 `packages/engine/src/sandbox.ts` 的 `SandboxOptions`：补环境字段以 `packages/engine/src/shim/config.ts` 为准，可用 profile 见其 `PROFILES`；profile 由 `profileDefaults()`、屏幕 / 时钟工厂与 `chromeNavigator()` 组合只读身份基线，解析优先级仍为 profile 默认值 < `overrides` < 顶层 section < 显式字段。`limits` 字段见 `packages/engine/src/runtime/limits.ts` 的 `RuntimeLimits`；`seed` 同时驱动 `Math.random` 与 `crypto` 熵流；可用 installer 见 `packages/engine/src/shim/installers/index.ts` 的 `INSTALLER_NAMES`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
+沙箱配置由 `profile`、`seed`、`shims`、`overrides`、`limits`、`policy` 与 `clock` 组成，选项形状见 `packages/engine/src/sandbox.ts` 的 `SandboxOptions`：补环境字段以 `packages/engine/src/shim/config.ts` 为准，可用 profile 见其 `PROFILES`；所有内置 profile 均由 `profileDefaults()`、屏幕 / 时钟工厂与 profile 专属的 navigator 身份组合成只读基线（仅 Chrome profile 使用 `chromeNavigator()`，Firefox / Safari 使用各自的 inline 形状），解析优先级仍为 profile 默认值 < `overrides` < 顶层 section < 显式字段。`limits` 字段见 `packages/engine/src/runtime/limits.ts` 的 `RuntimeLimits`；`seed` 同时驱动 `Math.random` 与 `crypto` 熵流；可用 installer 见 `packages/engine/src/shim/installers/index.ts` 的 `INSTALLER_NAMES`。每个 installer 都是先取 `toString()` 再注入 guest 的独立函数；较大的接口拆成 `{ main, helpers }`，在
 同一注入块内按序声明，仍然不携带宿主闭包。
 
 ### 去特征层（stealth / platform / intl / webapi）
@@ -99,12 +99,12 @@ createSandbox(options)
 `platform` 与 `webapi` 补齐 QuickJS 缺失的现代 API；`intl` 与 `Date` 的本地时间方法共享同一份配置时区，避免 `getTimezoneOffset()` 与 `toString()` 相互矛盾。具体删除的全局与补齐的 API 清单以 `packages/engine/src/shim/installers/` 下各 installer 为准。
 
 `Function.prototype.toString` 会把 QuickJS 的多行 native 源码统一为 V8 的
-单行 `function f() { [native code] }`；QuickJS 的 `Error.stack` 由原型 getter 改写为浏览器格式（含 header、页面 URL 与缩进），并删除 `Error.captureStackTrace` / `Error.prepareStackTrace`。用户代码的脚本 URL 直接使用配置页面 URL，不再出现 `bundle.js`。
+单行 `function f() { [native code] }`；QuickJS 的 `Error.stack` 由原型 getter 改写为浏览器格式（含 header、页面 URL 与缩进），并删除 `Error.captureStackTrace` / `Error.prepareStackTrace`。用户代码的脚本 URL 由 `browserScriptUrl()` 从 `config.location.href` 派生，只接受可解析的 `http(s)` URL，否则回退到 `https://example.com/`，不再出现 `bundle.js`。
 
 ## 确定性
 
 - `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由 `identity.ts` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
-- QuickJS 与 `vm` 都经 `runtime/normalize.ts` 解码同一棵序列化树与截断标记，清理源码与用户脚本 URL 也由 `shim/environment.ts` 的共享 helper 生成；
+- QuickJS 与 `vm` 都经 `runtime/normalize.ts` 的 `normalizeResultPayload()` 解码序列化树与截断标记；合法树被还原，格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`；无痕清理源码由 `shim/environment.ts` 的 `bootstrapGlobals()` 生成；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
 - 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）。
 
