@@ -414,3 +414,123 @@ export function adjudicationFingerprint<T>(adjudication: T) {
       : [],
   };
 }
+
+interface AuditRun {
+  audit: { status: string; rejection?: unknown; adjudication?: unknown };
+}
+
+interface AdjudicationCheck {
+  id: string;
+  kind: string;
+  status: string;
+}
+
+/** 两条验证路径共用裁决证据检查，保留各自的 fixture 与 binding 诊断。 */
+export function createAdjudicationChecks(
+  lane: "restore" | "rebuild",
+  checks: AdjudicationCheck[],
+  findings: LaneFinding[]
+) {
+  function record(id: string, issues: LaneFinding[]) {
+    checks.push({
+      id,
+      kind: "adjudication",
+      status: issues.length ? "fail" : "pass",
+    });
+    findings.push(...issues);
+  }
+
+  function requireEvidence(
+    id: string,
+    check: string,
+    passed: boolean,
+    message: string
+  ) {
+    const code = check === "deterministic" ? "nondeterministic" : check;
+    record(
+      `${id}/${check}`,
+      passed ? [] : [finding(id, `${lane}-adjudication-${code}`, message)]
+    );
+  }
+
+  function checkCase(id: string, run: AuditRun, mode?: string) {
+    const key = `${id}/adjudication`;
+    record(
+      key,
+      adjudicationFindings(run.audit.adjudication, {
+        id: key,
+        mode: mode === "full" ? "full" : "summary",
+      })
+    );
+  }
+
+  function checkRuns(
+    id: string,
+    runs: readonly AuditRun[],
+    summaryRun: AuditRun
+  ) {
+    const first = runs[0];
+
+    if (!first) {
+      throw new Error("adjudication fixture produced no runs");
+    }
+
+    const full = first.audit.adjudication;
+    record(`${id}/full`, adjudicationFindings(full, { id, mode: "full" }));
+    const [base, second, third] = runs.map(({ audit }) =>
+      adjudicationFingerprint(audit.adjudication)
+    );
+    const deterministic =
+      base &&
+      second &&
+      third &&
+      second.hash === base.hash &&
+      third.hash === base.hash &&
+      JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
+      JSON.stringify(second.summary) === JSON.stringify(base.summary);
+
+    requireEvidence(
+      id,
+      "deterministic",
+      Boolean(deterministic),
+      `三次 ${lane} 的 adjudication hash / summary / anchors 不一致`
+    );
+
+    const summary = summaryRun.audit.adjudication;
+    record(`${id}/mode`, [
+      ...adjudicationFindings(summary, {
+        id: `${id}/summary`,
+        mode: "summary",
+      }),
+      ...adjudicationModeFindings(summary, full, `${id}/mode`),
+    ]);
+  }
+
+  // pass 级 reject 不等于全局失败。
+  function checkLocalReject(id: string, { audit }: AuditRun) {
+    const { adjudication } = audit;
+    const summary =
+      adjudication && typeof adjudication === "object"
+        ? Reflect.get(adjudication, "summary")
+        : undefined;
+    const ok =
+      audit.status === "verified" &&
+      audit.rejection === null &&
+      summary !== null &&
+      typeof summary === "object" &&
+      asNumber(Reflect.get(summary, "reject")) > 0;
+    requireEvidence(
+      id,
+      "local-reject",
+      ok,
+      "verified 结果的 pass 级 reject 被当成全局失败"
+    );
+  }
+
+  return { checkCase, checkRuns, checkLocalReject };
+}
+
+/** 取裁决摘要绑定哈希。 */
+export function adjudicationHashOf({ audit }: AuditRun) {
+  return adjudicationFingerprint(audit.adjudication).hash;
+}

@@ -6,12 +6,12 @@ import {
   SEMANTIC_CASES,
 } from "../../rebuild/fixtures.js";
 import { truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
 import {
-  adjudicationFindings,
-  adjudicationFingerprint,
-  adjudicationModeFindings,
+  createAdjudicationChecks,
+  adjudicationHashOf,
 } from "./adjudication.js";
 
 /**
@@ -30,10 +30,6 @@ type RestoreAudit = RestoreOutcome["audit"];
 
 const isObject: <T>(value: T) => value is T & object = (value) =>
   value !== null && typeof value === "object";
-
-function adjudicationOf(audit: RestoreAudit) {
-  return Reflect.get(audit, "adjudication");
-}
 
 function equivalenceReasonOf(audit: RestoreAudit) {
   const equivalence = Reflect.get(audit, "equivalence");
@@ -54,28 +50,6 @@ function fingerprintsOf(audit: RestoreAudit, side: "original" | "restored") {
     : undefined;
 
   return Array.isArray(fingerprints) ? fingerprints : null;
-}
-
-function summaryRejectOf(audit: RestoreAudit) {
-  const adjudication = adjudicationOf(audit);
-  const summary = isObject(adjudication)
-    ? Reflect.get(adjudication, "summary")
-    : undefined;
-  const reject = isObject(summary) ? Reflect.get(summary, "reject") : undefined;
-
-  return typeof reject === "number" ? reject : 0;
-}
-
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
 }
 
 /** restore lane 的逐检查结果。 */
@@ -101,6 +75,7 @@ export const restoreLane = {
     const findings: LaneFinding[] = [];
     const checks: RestoreCheck[] = [];
     let quickjsExecutions = 0;
+    const evidence = createAdjudicationChecks("restore", checks, findings);
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
     // 与 CLI 默认一致：真实 bundle 会调度长延迟定时器；1s 虚拟窗口之外的
     // pending 会让等价性正确地 fail closed 为 inconclusive。
@@ -197,19 +172,7 @@ export const restoreLane = {
         transforms: result.audit.rebuild?.transforms ?? null,
       });
 
-      const adjudicationMode =
-        options.adjudication === "full" ? "full" : "summary";
-      const adjudicationIssues = adjudicationFindings(
-        adjudicationOf(result.audit),
-        { id: `${id}/adjudication`, mode: adjudicationMode }
-      );
-
-      checks.push({
-        id: `${id}/adjudication`,
-        kind: "adjudication",
-        status: adjudicationIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...adjudicationIssues);
+      evidence.checkCase(id, result, options.adjudication);
 
       if (!verified) {
         findings.push({
@@ -261,73 +224,11 @@ export const restoreLane = {
         );
       }
 
-      const firstRun = runs[0];
-
-      if (!firstRun) {
-        throw new Error("adjudication fixture produced no runs");
-      }
-
-      const full = adjudicationOf(firstRun.audit);
-      const fullIssues = adjudicationFindings(full, { id, mode: "full" });
-      const fingerprints = runs.map((run) =>
-        adjudicationFingerprint(adjudicationOf(run.audit))
-      );
-      const base = fingerprints[0];
-      const second = fingerprints[1];
-      const third = fingerprints[2];
-      const deterministic =
-        base !== undefined &&
-        second !== undefined &&
-        third !== undefined &&
-        second.hash === base.hash &&
-        third.hash === base.hash &&
-        JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
-        JSON.stringify(second.summary) === JSON.stringify(base.summary);
-
-      checks.push({
-        id: `${id}/full`,
-        kind: "adjudication",
-        status: fullIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...fullIssues);
-
-      checks.push({
-        id: `${id}/deterministic`,
-        kind: "adjudication",
-        status: deterministic ? "pass" : "fail",
-      });
-
-      if (!deterministic) {
-        findings.push({
-          severity: "error",
-          code: "restore-adjudication-nondeterministic",
-          file: id,
-          message:
-            "三次 restore 的 adjudication hash / summary / anchors 不一致",
-        });
-      }
-
       const summaryRun = await restoreProgram(code, {
         ...options,
         adjudication: "summary",
       });
-      const summaryIssues = adjudicationFindings(
-        adjudicationOf(summaryRun.audit),
-        { id: `${id}/summary`, mode: "summary" }
-      );
-      const modeIssues = adjudicationModeFindings(
-        adjudicationOf(summaryRun.audit),
-        full,
-        `${id}/mode`
-      );
-
-      checks.push({
-        id: `${id}/mode`,
-        kind: "adjudication",
-        status:
-          summaryIssues.length + modeIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...summaryIssues, ...modeIssues);
+      evidence.checkRuns(id, runs, summaryRun);
 
       const otherRun = await restoreProgram(other, {
         ...options,
@@ -339,11 +240,9 @@ export const restoreLane = {
         adjudication: "summary",
       });
       const bound =
-        adjudicationFingerprint(adjudicationOf(otherRun.audit)).hash !==
-        adjudicationFingerprint(adjudicationOf(summaryRun.audit)).hash;
+        adjudicationHashOf(otherRun) !== adjudicationHashOf(summaryRun);
       const configBound =
-        adjudicationFingerprint(adjudicationOf(configRun.audit)).hash !==
-        adjudicationFingerprint(adjudicationOf(summaryRun.audit)).hash;
+        adjudicationHashOf(configRun) !== adjudicationHashOf(summaryRun);
 
       checks.push({
         id: `${id}/binding`,
@@ -374,25 +273,7 @@ export const restoreLane = {
         ...options,
         adjudication: "summary",
       });
-      const localOk =
-        local.audit.status === "verified" &&
-        local.audit.rejection === null &&
-        summaryRejectOf(local.audit) > 0;
-
-      checks.push({
-        id: `${id}/local-reject`,
-        kind: "adjudication",
-        status: localOk ? "pass" : "fail",
-      });
-
-      if (!localOk) {
-        findings.push({
-          severity: "error",
-          code: "restore-adjudication-local-reject",
-          file: id,
-          message: "verified 结果的 pass 级 reject 被当成全局失败",
-        });
-      }
+      evidence.checkLocalReject(id, local);
     }
 
     await validateAdjudicationEvidence();

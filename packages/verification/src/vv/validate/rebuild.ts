@@ -6,12 +6,12 @@ import {
 } from "../../rebuild/fixtures.js";
 import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
+import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
 import {
-  adjudicationFindings,
-  adjudicationFingerprint,
-  adjudicationModeFindings,
+  createAdjudicationChecks,
+  adjudicationHashOf,
 } from "./adjudication.js";
 
 /**
@@ -28,41 +28,6 @@ import {
  */
 type RebuildOutcome = ReturnType<typeof rebuildBundle>;
 type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
-type RebuildAudit = RebuildOutcome["audit"];
-
-const isObject: <T>(value: T) => value is T & object = (value) =>
-  value !== null && typeof value === "object";
-
-function adjudicationOf(audit: RebuildAudit) {
-  return Reflect.get(audit, "adjudication");
-}
-
-function adjudicationHashOf(audit: RebuildAudit) {
-  return adjudicationFingerprint(adjudicationOf(audit)).hash;
-}
-
-function summaryRejectOf(audit: RebuildAudit) {
-  const adjudication = adjudicationOf(audit);
-  const summary = isObject(adjudication)
-    ? Reflect.get(adjudication, "summary")
-    : undefined;
-  const reject = isObject(summary) ? Reflect.get(summary, "reject") : undefined;
-
-  return typeof reject === "number" ? reject : 0;
-}
-
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
-}
-
 /** rebuild lane 的逐检查结果。 */
 export interface RebuildCheck {
   id: string;
@@ -85,6 +50,7 @@ export const rebuildLane = {
   async run(ctx: StageContext) {
     const findings: LaneFinding[] = [];
     const checks: RebuildCheck[] = [];
+    const evidence = createAdjudicationChecks("rebuild", checks, findings);
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
 
     const fixtures = [...SEMANTIC_CASES, ...DIFFERENTIAL_ONLY_CASES];
@@ -157,19 +123,7 @@ export const rebuildLane = {
         (value) => value === "pass"
       );
 
-      const adjudicationMode =
-        options.adjudication === "full" ? "full" : "summary";
-      const adjudicationIssues = adjudicationFindings(
-        result.audit.adjudication,
-        { id: `${id}/adjudication`, mode: adjudicationMode }
-      );
-
-      checks.push({
-        id: `${id}/adjudication`,
-        kind: "adjudication",
-        status: adjudicationIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...adjudicationIssues);
+      evidence.checkCase(id, result, options.adjudication);
 
       checks.push({
         id,
@@ -305,73 +259,8 @@ export const rebuildLane = {
       const runs = Array.from({ length: 3 }, () =>
         rebuildBundle(code, { adjudication: "full" })
       );
-      const firstRun = runs[0];
-
-      if (!firstRun) {
-        throw new Error("adjudication fixture produced no runs");
-      }
-
-      const full = adjudicationOf(firstRun.audit);
-      const fullIssues = adjudicationFindings(full, { id, mode: "full" });
-      const fingerprints = runs.map((run) =>
-        adjudicationFingerprint(adjudicationOf(run.audit))
-      );
-      const base = fingerprints[0];
-      const second = fingerprints[1];
-      const third = fingerprints[2];
-      const deterministic =
-        base !== undefined &&
-        second !== undefined &&
-        third !== undefined &&
-        second.hash === base.hash &&
-        third.hash === base.hash &&
-        JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
-        JSON.stringify(second.summary) === JSON.stringify(base.summary);
-
-      checks.push({
-        id: `${id}/full`,
-        kind: "adjudication",
-        status: fullIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...fullIssues);
-
-      checks.push({
-        id: `${id}/deterministic`,
-        kind: "adjudication",
-        status: deterministic ? "pass" : "fail",
-      });
-
-      if (!deterministic) {
-        findings.push({
-          severity: "error",
-          code: "rebuild-adjudication-nondeterministic",
-          file: id,
-          message:
-            "三次 rebuild 的 adjudication hash / summary / anchors 不一致",
-        });
-      }
-
       const summary = rebuildBundle(code, { adjudication: "summary" });
-      const summaryIssues = adjudicationFindings(
-        adjudicationOf(summary.audit),
-        {
-          id: `${id}/summary`,
-          mode: "summary",
-        }
-      );
-      const modeIssues = adjudicationModeFindings(
-        adjudicationOf(summary.audit),
-        full,
-        `${id}/mode`
-      );
-
-      checks.push({
-        id: `${id}/mode`,
-        kind: "adjudication",
-        status:
-          summaryIssues.length + modeIssues.length === 0 ? "pass" : "fail",
-      });
-      findings.push(...summaryIssues, ...modeIssues);
+      evidence.checkRuns(id, runs, summary);
 
       const off = rebuildBundle(code, { adjudication: "off" });
       const offOk = !("adjudication" in off.audit);
@@ -397,10 +286,8 @@ export const rebuildLane = {
         sourceType: "script",
       });
       const bindingOk =
-        adjudicationHashOf(otherRun.audit) !==
-          adjudicationHashOf(summary.audit) &&
-        adjudicationHashOf(scriptRun.audit) !==
-          adjudicationHashOf(summary.audit);
+        adjudicationHashOf(otherRun) !== adjudicationHashOf(summary) &&
+        adjudicationHashOf(scriptRun) !== adjudicationHashOf(summary);
 
       checks.push({
         id: `${id}/binding`,
@@ -419,25 +306,7 @@ export const rebuildLane = {
 
       // pass 级 reject 不等于全局失败：verified 结果可以携带局部拒绝。
       const local = rebuildBundle("var top = 1; top;");
-      const localOk =
-        local.audit.status === "verified" &&
-        local.audit.rejection === null &&
-        summaryRejectOf(local.audit) > 0;
-
-      checks.push({
-        id: `${id}/local-reject`,
-        kind: "adjudication",
-        status: localOk ? "pass" : "fail",
-      });
-
-      if (!localOk) {
-        findings.push({
-          severity: "error",
-          code: "rebuild-adjudication-local-reject",
-          file: id,
-          message: "verified 结果的 pass 级 reject 被当成全局失败",
-        });
-      }
+      evidence.checkLocalReject(id, local);
     }
 
     const allRebuildChecks = checks.filter((check) => check.kind === "rebuild");
