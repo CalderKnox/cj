@@ -1,36 +1,15 @@
 import type { Binding, NodePath } from "@babel/traverse";
-import * as t from "@babel/types";
+import type * as t from "@babel/types";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { createStats } from "../../model/stats.js";
 import type { TransformStats } from "../../model/stats.js";
-import {
-  isArithmeticBody,
-  recordVerdict,
-} from "../analysis/indirect-shared.js";
-import { evaluateConstant } from "../expression/evaluator.js";
-import { toLiteralNode } from "../expression/literal-node.js";
-import { canReplaceWithStringLiteral } from "../statement/directive.js";
-import {
-  isBindingInitializedBefore,
-  isBindingInitializedBeforeUse,
-} from "./binding-initialization.js";
-import { getConstantArgumentNodes } from "./constant-arguments.js";
-import { isPureSmallExpression } from "./expression-purity.js";
-import { validateFreeReferences } from "./free-references.js";
-import {
-  isIdentityCallThrough,
-  isPureCallThrough,
-} from "./identity-call-through.js";
+import { recordVerdict } from "../analysis/indirect-shared.js";
+import { applyInline } from "./apply-inline.js";
 import {
   createIndirectFacts,
   resolveIndirectCallee,
 } from "./indirect-callee.js";
-import { getReturnExpressionPath } from "./return-expression.js";
-import { simplifyInlinedExpression } from "./simplify-inlined-expression.js";
-import { substituteExpression } from "./substitute-expression.js";
-import { isInsideWith } from "./with-scope.js";
-
 /**
  * 间接调用接入 pass（Phase 2 / P2-E；P2-G 起由 `rebuildBundle()` 注册）。
  *
@@ -65,8 +44,6 @@ const PASS = "indirectCall";
 const KIND = "inline-indirect-call";
 const PLUGIN_NAME = "inline-indirect-calls";
 
-const MAX_ARGUMENTS = 8;
-
 /** A2 §5.2：成员表方法解析成功的守卫族。 */
 const ACCEPT_CHECK_MEMBER = "read-only-table";
 
@@ -87,9 +64,6 @@ const CODE_FACTORY_TABLE = "factory-table";
 
 const GUARD_RESOLVER = "resolver";
 const CODE_RESOLVER_THREW = "resolver-threw";
-
-const GUARD_CAPTURE = "capture-free";
-const CODE_CAPTURE = "capture";
 
 const GUARD_DIRECTIVE = "directive-position";
 const CODE_DIRECTIVE = "directive-position";
@@ -145,14 +119,6 @@ interface CalleeEvidence {
   readonly keyType?: string | null;
   readonly code?: string | null;
   readonly stage?: string;
-}
-
-interface ResolvedCalleeTarget {
-  readonly targetPath: NodePath<t.Function> | null;
-  readonly targetNode: t.Function | null;
-  readonly params: t.Identifier[] | null;
-  readonly binding: Binding | null;
-  readonly containerBinding: Binding | null;
 }
 
 /** 构造间接调用 pass。 */
@@ -351,302 +317,6 @@ function isAliasBinding(binding: Binding | null | undefined) {
   }
 
   return Boolean(binding.path.get("init")?.isIdentifier?.());
-}
-
-/**
- * 用现有 inline 机制应用一次解析结果。
- *
- * 返回 `{ ok: true, replacement }` 或 `{ ok: false, check, code }`。
- * 所有守卫与 `function-inlining.js#inlineCall` 同序；resolver 已做身份
- * 解析，这里只补应用层守卫（自由引用、可化简性、directive 位置、作用域
- * 与初始化）。
- */
-function applyInline(
-  callPath: NodePath<t.CallExpression>,
-  resolved: ResolvedCalleeTarget
-) {
-  const { targetPath, targetNode, params, binding, containerBinding } =
-    resolved;
-
-  if (!targetPath?.node || !targetNode || !Array.isArray(params)) {
-    return failApplication("supported-shape", "missing-target");
-  }
-
-  if (isInsideWith(callPath) || isInsideWith(targetPath)) {
-    return failApplication("dynamic-scope-clean", "with-statement");
-  }
-
-  const initBinding = binding ?? containerBinding;
-
-  if (
-    !initBinding ||
-    (!isBindingInitializedBefore(initBinding, callPath) &&
-      !isBindingInitializedBeforeUse(initBinding, callPath))
-  ) {
-    return failApplication("initialization-order", "tdz");
-  }
-
-  const returnExpressionPath = getReturnExpressionPath(targetPath, targetNode);
-
-  if (!returnExpressionPath) {
-    return failApplication("supported-shape", "multi-statement-body");
-  }
-
-  const identityCallThrough = isIdentityCallThrough(
-    returnExpressionPath,
-    params
-  );
-  const pureCallThrough =
-    !identityCallThrough && isPureCallThrough(returnExpressionPath, params);
-
-  if (
-    !identityCallThrough &&
-    !pureCallThrough &&
-    !isPureSmallExpression(returnExpressionPath)
-  ) {
-    return failApplication("impure-body", "impure-return-expression");
-  }
-
-  const paramBindings = new Set<Binding>();
-
-  for (const param of params) {
-    const paramBinding = returnExpressionPath.scope.getBinding(param.name);
-
-    if (paramBinding) {
-      paramBindings.add(paramBinding);
-    }
-  }
-
-  if (
-    !validateFreeReferences(
-      returnExpressionPath,
-      paramBindings,
-      binding,
-      callPath,
-      { allowNonConstantReferences: pureCallThrough }
-    )
-  ) {
-    return failApplication(GUARD_CAPTURE, CODE_CAPTURE);
-  }
-
-  const argumentNodes = identityCallThrough
-    ? getCallThroughArgumentNodes(callPath, params)
-    : pureCallThrough
-      ? getLiteralOnlyArgumentNodes(callPath, params)
-      : getInlineArgumentNodes(callPath, params, returnExpressionPath);
-
-  if (!argumentNodes) {
-    return failApplication("argument-purity", "non-constant");
-  }
-
-  const substitutions = buildSubstitutions(params, argumentNodes);
-
-  const inlined = substituteExpression(
-    returnExpressionPath.node,
-    substitutions
-  );
-
-  if (!inlined) {
-    return failApplication("supported-shape", "substitution-failed");
-  }
-
-  // SAFETY: simplifyInlinedExpression() returns an AST expression or null; its
-  // literal-table branch is typed as `object` only because that helper is still
-  // on the checked JavaScript boundary.
-  const simplified = simplifyInlinedExpression(
-    inlined,
-    returnExpressionPath.scope,
-    callPath
-  ) as t.Expression | null;
-
-  // 常量实参通常应化简成字面量 / 查表结果；纯 call-through 或纯算术体
-  // 即使无法进一步化简，替换后的表达式也已被证明安全。
-  const replacement: t.Expression | null =
-    simplified ??
-    (identityCallThrough ||
-    pureCallThrough ||
-    isArithmeticBody(returnExpressionPath, params)
-      ? inlined
-      : null);
-
-  if (!replacement) {
-    return failApplication("supported-shape", "not-simplifiable");
-  }
-
-  if (!canReplaceWithStringLiteral(callPath, replacement)) {
-    return failApplication(GUARD_DIRECTIVE, CODE_DIRECTIVE);
-  }
-
-  return { ok: true as const, replacement };
-}
-
-function failApplication(check: string, code: string) {
-  return { ok: false as const, check, code };
-}
-
-function buildSubstitutions(
-  params: readonly t.Identifier[],
-  argumentNodes: readonly t.Expression[]
-) {
-  const substitutions = new Map<string, t.Expression>();
-
-  for (let index = 0; index < params.length; index += 1) {
-    const param = params[index];
-    const argument = argumentNodes[index];
-
-    if (param && argument) {
-      substitutions.set(param.name, argument);
-    }
-  }
-
-  return substitutions;
-}
-
-/**
- * 恒等 call-through 的实参：只接受字面量与普通标识符。
- * 与 `function-inlining.js#getCallThroughArgumentNodes` 保持一致。
- */
-function getCallThroughArgumentNodes(
-  callPath: NodePath<t.CallExpression>,
-  params: readonly t.Identifier[]
-) {
-  const args = callPath.get("arguments");
-
-  if (args.length !== params.length || args.length > MAX_ARGUMENTS) {
-    return null;
-  }
-
-  const nodes: t.Expression[] = [];
-
-  for (const argumentPath of args) {
-    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
-      return null;
-    }
-
-    if (argumentPath.isIdentifier()) {
-      // 实参可能被替换到“被调”位置；`eval` 在调用语法位置会被引擎当作
-      // 直接 eval，必须拒绝。
-      if (argumentPath.node.name === "eval") {
-        return null;
-      }
-
-      nodes.push(t.cloneNode(argumentPath.node, true));
-      continue;
-    }
-
-    const value = evaluateConstant(argumentPath.node);
-
-    if (!value.ok) {
-      return null;
-    }
-
-    const node = toLiteralNode(value.value);
-
-    if (!node) {
-      return null;
-    }
-
-    nodes.push(node);
-  }
-
-  return nodes;
-}
-
-/** 纯偏移 call-through 的实参：必须是字面量。 */
-function getLiteralOnlyArgumentNodes(
-  callPath: NodePath<t.CallExpression>,
-  params: readonly t.Identifier[]
-) {
-  const args = callPath.get("arguments");
-
-  if (args.length !== params.length || args.length > MAX_ARGUMENTS) {
-    return null;
-  }
-
-  const nodes: t.Expression[] = [];
-
-  for (const argumentPath of args) {
-    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
-      return null;
-    }
-
-    const value = evaluateConstant(argumentPath.node);
-
-    if (!value.ok) {
-      return null;
-    }
-
-    const node = toLiteralNode(value.value);
-
-    if (!node) {
-      return null;
-    }
-
-    nodes.push(node);
-  }
-
-  return nodes;
-}
-
-/**
- * 普通内联实参：优先完全常量；否则只允许“纯算术体 + 已初始化标识符 /
- * 字面量”这一与现有 inline 相同的保守退路。
- */
-function getInlineArgumentNodes(
-  callPath: NodePath<t.CallExpression>,
-  params: readonly t.Identifier[],
-  returnExpressionPath: NodePath<t.Expression>
-) {
-  const constant = getConstantArgumentNodes(callPath, params);
-
-  if (constant) {
-    return constant;
-  }
-
-  if (!isArithmeticBody(returnExpressionPath, params)) {
-    return null;
-  }
-
-  const args = callPath.get("arguments");
-
-  if (args.length !== params.length || args.length > MAX_ARGUMENTS) {
-    return null;
-  }
-
-  const nodes: t.Expression[] = [];
-
-  for (const argumentPath of args) {
-    if (!argumentPath?.node || argumentPath.isSpreadElement()) {
-      return null;
-    }
-
-    if (argumentPath.isIdentifier()) {
-      const binding = argumentPath.scope.getBinding(argumentPath.node.name);
-
-      if (!binding || !isBindingInitializedBeforeUse(binding, callPath)) {
-        return null;
-      }
-
-      nodes.push(t.cloneNode(argumentPath.node, true));
-      continue;
-    }
-
-    const value = evaluateConstant(argumentPath.node);
-
-    if (!value.ok) {
-      return null;
-    }
-
-    const node = toLiteralNode(value.value);
-
-    if (!node) {
-      return null;
-    }
-
-    nodes.push(node);
-  }
-
-  return nodes;
 }
 
 /**
