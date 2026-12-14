@@ -600,23 +600,13 @@ function collectIteration(
   walk(childPath(path, "right"), bucket, context);
 }
 
-/**
- * 遍历一个表达式 / 简单语句，收集读取与调用。
- *
- * @param {import("@babel/traverse").NodePath} rootPath
- * @param {{ reads: ReferenceAccess[], writes: ReferenceAccess[], calls: ReferenceCall[] }} bucket
- * @param {object} context
- */
+/** 遍历一个表达式 / 简单语句，收集读取与调用。 */
 function walk(
   rootPath: PathInput | null | undefined,
   bucket: ReferenceBucket,
   context: ReferenceContext
 ) {
-  if (!rootPath?.node) {
-    return;
-  }
-
-  if (isFunctionNode(rootPath.node)) {
+  if (!rootPath?.node || isFunctionNode(rootPath.node)) {
     return;
   }
 
@@ -717,10 +707,6 @@ function walk(
  * 收集 class 声明 / 表达式在**定义时**会执行的表达式：
  * superClass、decorators、计算键、字段初始化器与 static block。
  * 方法体在调用时才执行，仍由各自的函数分析负责。
- *
- * @param {import("@babel/traverse").NodePath} classPath
- * @param {object} bucket
- * @param {object} context
  */
 function walkClass(
   classPath: PathInput,
@@ -1210,11 +1196,10 @@ function isWriteTarget(path: PathInput) {
     return true;
   }
 
-  if (parent.isAssignmentPattern() && path.key === "left") {
-    return true;
-  }
-
-  if (parent.isRestElement() && path.key === "argument") {
+  if (
+    (parent.isAssignmentPattern() && path.key === "left") ||
+    (parent.isRestElement() && path.key === "argument")
+  ) {
     return true;
   }
 

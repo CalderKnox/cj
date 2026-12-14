@@ -117,11 +117,7 @@ function resolveIdentifierCallee(
 function functionNodeOfBinding(binding: Binding) {
   const bindingPath = binding.path;
 
-  if (!bindingPath?.node) {
-    return null;
-  }
-
-  if (binding.constant === false) {
+  if (!bindingPath?.node || binding.constant === false) {
     return null;
   }
 
@@ -306,11 +302,7 @@ function objectExpressionOf(objectPath: NodePath | null) {
     binding = null;
   }
 
-  if (!binding || binding.constant === false) {
-    return null;
-  }
-
-  if (hasMemberMutation(binding)) {
+  if (!binding || binding.constant === false || hasMemberMutation(binding)) {
     return null;
   }
 

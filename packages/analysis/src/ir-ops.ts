@@ -102,7 +102,7 @@ function layout(
   role: LayoutRole,
   spec: OpLayoutSpec = {}
 ) {
-  const result: OpLayout = {
+  return {
     name,
     type,
     role,
@@ -110,21 +110,15 @@ function layout(
     fields: spec.fields ?? [],
     produces: spec.produces ?? (role === "value" || role === "ref"),
     special: spec.special ?? null,
-  };
-
-  return result;
+  } satisfies OpLayout;
 }
 
 const value = (field: string, options: LayoutFieldOptions = {}) => {
-  const result: LayoutField = { field, kind: "value", ...options };
-
-  return result;
+  return { field, kind: "value", ...options } satisfies LayoutField;
 };
 
 const ref = (field: string, options: LayoutFieldOptions = {}) => {
-  const result: LayoutField = { field, kind: "ref", ...options };
-
-  return result;
+  return { field, kind: "ref", ...options } satisfies LayoutField;
 };
 
 const region = (
@@ -132,9 +126,7 @@ const region = (
   kind: LayoutFieldKind,
   options: LayoutFieldOptions = {}
 ) => {
-  const result: LayoutField = { field, kind, ...options };
-
-  return result;
+  return { field, kind, ...options } satisfies LayoutField;
 };
 
 /** 全部布局；顺序仅影响可读性，查表按名称。 */

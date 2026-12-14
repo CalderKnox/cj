@@ -181,13 +181,7 @@ function joinInto(
   return changed;
 }
 
-/**
- * 汇合两个抽象值；不同常量直接退化为 unknown，避免循环里的区间无限增长。
- *
- * @param {object | undefined} left
- * @param {object | undefined} right
- * @returns {object}
- */
+/** 汇合两个抽象值；不同常量直接退化为 unknown，避免循环里的区间无限增长。 */
 function joinStateValues(
   left: AbstractValue | undefined,
   right: AbstractValue | undefined
@@ -199,15 +193,7 @@ function joinStateValues(
   return joinValues(left ?? UNKNOWN, right ?? UNKNOWN);
 }
 
-/**
- * 单个 op 的转移函数。
- *
- * @param {object} op
- * @param {Map} state
- * @param {object} module
- * @param {Map<number, object>} values
- * @returns {{ value: object, state: Map, truthiness: string }}
- */
+/** 单个 op 的转移函数。 */
 function transfer(
   op: IROp,
   state: AbstractState,
@@ -305,12 +291,7 @@ function handlerFor(name: string) {
   return Reflect.get(TRANSFERS, name) as TransferHandler | undefined;
 }
 
-/**
- * 字面量转移。
- *
- * @param {(op: object) => unknown} read
- * @returns {(op: object, state: Map) => object}
- */
+/** 字面量转移。 */
 function literal(read: (op: IROp) => PrimitiveConstant) {
   const handler: TransferHandler = (op, state) => {
     const value = constantValue(read(op));
@@ -325,15 +306,7 @@ function literal(read: (op: IROp) => PrimitiveConstant) {
   return handler;
 }
 
-/**
- * 二元表达式的常量折叠。
- *
- * @param {object} op
- * @param {Map} state
- * @param {object} module
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** 二元表达式的常量折叠。 */
 function binaryTransfer(
   op: IROp,
   state: AbstractState,
@@ -353,15 +326,7 @@ function binaryTransfer(
   } satisfies TransferResult;
 }
 
-/**
- * 一元表达式：只处理可安全计算的常量。
- *
- * @param {object} op
- * @param {Map} state
- * @param {object} module
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** 一元表达式：只处理可安全计算的常量。 */
 function unaryTransfer(
   op: IROp,
   state: AbstractState,
@@ -394,13 +359,7 @@ function unaryTransfer(
  * @param {unknown} value
  * @returns {unknown}
  */
-/**
- * 自增 / 自减：写入未知。
- *
- * @param {object} op
- * @param {Map} state
- * @returns {object}
- */
+/** 自增 / 自减：写入未知。 */
 function updateTransfer(
   op: IROp,
   state: AbstractState,
@@ -421,15 +380,7 @@ function updateTransfer(
   } satisfies TransferResult;
 }
 
-/**
- * 赋值：把右值写入目标绑定。
- *
- * @param {object} op
- * @param {Map} state
- * @param {object} module
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** 赋值：把右值写入目标绑定。 */
 function assignmentTransfer(
   op: IROp,
   state: AbstractState,
@@ -466,15 +417,7 @@ function assignmentTransfer(
   } satisfies TransferResult;
 }
 
-/**
- * `let x = init` 的声明：写入初值。
- *
- * @param {object} op
- * @param {Map} state
- * @param {object} module
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** `let x = init` 的声明：写入初值。 */
 function declaratorTransfer(
   op: IROp,
   state: AbstractState,
@@ -498,12 +441,7 @@ function declaratorTransfer(
   } satisfies TransferResult;
 }
 
-/**
- * 循环条件 Region 的真值。
- *
- * @param {string} field
- * @returns {(op: object, state: Map, module: object, values: Map) => object}
- */
+/** 循环条件 Region 的真值。 */
 function loopTransfer(field: string) {
   const handler: TransferHandler = (op, state, _module, values) => {
     const value = regionValue(op.regions[field], values);
@@ -518,13 +456,7 @@ function loopTransfer(field: string) {
   return handler;
 }
 
-/**
- * 读取 Region 终结符的值状态。
- *
- * @param {object | undefined} region
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** 读取 Region 终结符的值状态。 */
 function regionValue(region: IRRegion | undefined, values: AbstractValues) {
   const terminator = region?.block?.ops.at(-1);
 
@@ -535,13 +467,7 @@ function regionValue(region: IRRegion | undefined, values: AbstractValues) {
   return operandValue(terminator.segments.value, values);
 }
 
-/**
- * 读取操作数的值状态。
- *
- * @param {object | null | undefined} value
- * @param {Map<number, object>} values
- * @returns {object}
- */
+/** 读取操作数的值状态。 */
 function operandValue(value: IRSegment | undefined, values: AbstractValues) {
   if (!value || typeof value !== "object") {
     return UNKNOWN;
@@ -558,12 +484,7 @@ function operandValue(value: IRSegment | undefined, values: AbstractValues) {
   return typeof id === "number" ? (values.get(id) ?? UNKNOWN) : UNKNOWN;
 }
 
-/**
- * 读取引用 op 的绑定键。
- *
- * @param {object | null | undefined} value
- * @returns {string | null}
- */
+/** 读取引用 op 的绑定键。 */
 function bindingOf(value: IRSegment | undefined) {
   if (!value || typeof value !== "object") {
     return null;

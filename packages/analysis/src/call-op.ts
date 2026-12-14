@@ -195,11 +195,10 @@ function intrinsicEffectsFor(callee: t.Node | null | undefined) {
 }
 
 function isMetaCallee(callee: t.Node | null | undefined) {
-  if (t.isIdentifier(callee, { name: "eval" })) {
-    return true;
-  }
-
-  if (t.isIdentifier(callee, { name: "Function" })) {
+  if (
+    t.isIdentifier(callee, { name: "eval" }) ||
+    t.isIdentifier(callee, { name: "Function" })
+  ) {
     return true;
   }
 
@@ -228,11 +227,7 @@ function isEnvCallee(callee: t.Node | null | undefined) {
 
   const members = ENV_MEMBERS.get(callee.object.name);
 
-  if (members === undefined) {
-    return false;
-  }
-
-  if (!t.isIdentifier(callee.property)) {
+  if (members === undefined || !t.isIdentifier(callee.property)) {
     return false;
   }
 
@@ -250,12 +245,7 @@ const CALL_LIKE = new Set<string>([
   "jsir.tagged_template_expression",
 ]);
 
-/**
- * 建立 AST 节点到 v2 call-like op 的索引。
- *
- * @param {object | null} module
- * @returns {WeakMap<object, object>}
- */
+/** 建立 AST 节点到 v2 call-like op 的索引。 */
 function buildV2Index(module: V2Module | null | undefined) {
   const index = new WeakMap<t.Node, V2Op>();
 

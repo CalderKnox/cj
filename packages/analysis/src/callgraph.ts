@@ -277,13 +277,7 @@ export function buildCallGraph(
   };
 }
 
-/**
- * 计算函数名在共享绑定表中的 key；无法确定时返回 null。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {{ keyOf: (binding: object | null, name: string) => string }} table
- * @returns {string | null}
- */
+/** 计算函数名在共享绑定表中的 key；无法确定时返回 null。 */
 function bindingKeyOfFunction(cfg: FunctionCFG, table: BindingTable) {
   if (cfg.kind !== "function" || !cfg.path) {
     return null;
@@ -327,14 +321,7 @@ function bindingKeyOfFunction(cfg: FunctionCFG, table: BindingTable) {
   return binding ? table.keyOf(binding, name) : null;
 }
 
-/**
- * 取函数在父图（最近的函数 / Program CFG）中对应的节点 id；没有直接节点时为 null。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {import("./cfg.js").FunctionCFG} program
- * @param {WeakMap<object, import("./cfg.js").FunctionCFG>} functionByNode
- * @returns {number | null}
- */
+/** 取函数在父图（最近的函数 / Program CFG）中对应的节点 id；没有直接节点时为 null。 */
 function parentNodeIdOf(
   cfg: FunctionCFG,
   program: FunctionCFG,
@@ -355,12 +342,6 @@ function parentNodeIdOf(
   return node ? node.id : null;
 }
 
-/**
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {import("./cfg.js").FunctionCFG} program
- * @param {WeakMap<object, import("./cfg.js").FunctionCFG>} functionByNode
- * @returns {import("./cfg.js").FunctionCFG | null}
- */
 function parentCFGOf(
   cfg: FunctionCFG,
   program: FunctionCFG,
@@ -383,13 +364,6 @@ function parentCFGOf(
   return null;
 }
 
-/**
- * @param {object[]} cfgs
- * @param {Map<number, object>} referencesById
- * @param {Map<number, string>} functionIdByCfgId
- * @param {Map<string, object[]>} callsByCaller
- * @returns {Map<string, CallGraphSummary>}
- */
 function buildSummaries(
   cfgs: readonly FunctionCFG[],
   referencesById: ReferencesById,
@@ -427,10 +401,6 @@ function buildSummaries(
   return summaries;
 }
 
-/**
- * @param {Array<string | null>} values
- * @returns {string[]}
- */
 function uniqueStrings(values: readonly (string | null)[]) {
   const result: string[] = [];
 
