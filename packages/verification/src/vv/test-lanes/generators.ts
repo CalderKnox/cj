@@ -48,10 +48,10 @@ export function makeProgram(random: Random, { useLet }: { useLet: boolean }) {
   const body: string[] = [];
 
   if (useLet) {
-    body.push(makeLetDeclaration(random, variables));
+    body.push(makeDeclaration(random, variables, "let"));
   } else {
     for (let index = 0; index < 3; index++) {
-      body.push(makeVarDeclaration(random, variables));
+      body.push(makeDeclaration(random, variables, "var"));
     }
   }
 
@@ -61,7 +61,7 @@ export function makeProgram(random: Random, { useLet }: { useLet: boolean }) {
     body.push(makeAssignmentStatement(random, variables, index));
 
     if (!useLet && random() < 0.25) {
-      body.push(makeVarDeclaration(random, variables));
+      body.push(makeDeclaration(random, variables, "var"));
     }
   }
 
@@ -140,28 +140,25 @@ function makeAssignmentStatement(
   return pick(random, templates)(variable, expression);
 }
 
-function makeVarDeclaration(random: Random, variables: readonly string[]) {
+function makeDeclaration(
+  random: Random,
+  variables: readonly string[],
+  kind: "var" | "let"
+) {
   const count = random() < 0.35 ? 2 : 1;
   const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
+  const declarators = chosen.map((variable) => {
+    if (random() < 0.5) {
+      return variable;
+    }
 
-  const declarators = chosen.map((variable) =>
-    random() < 0.5
-      ? variable
-      : `${variable} = ${makeExpression(random, variables)}`
-  );
+    const initializer =
+      kind === "var"
+        ? makeExpression(random, variables)
+        : pick(random, ["0", "1", '"x"']);
 
-  return `var ${declarators.join(", ")};`;
-}
+    return `${variable} = ${initializer}`;
+  });
 
-function makeLetDeclaration(random: Random, variables: readonly string[]) {
-  const count = random() < 0.35 ? 2 : 1;
-  const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
-
-  const declarators = chosen.map((variable) =>
-    random() < 0.5
-      ? variable
-      : `${variable} = ${pick(random, ["0", "1", '"x"'])}`
-  );
-
-  return `let ${declarators.join(", ")};`;
+  return `${kind} ${declarators.join(", ")};`;
 }
