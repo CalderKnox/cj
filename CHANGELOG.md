@@ -17,7 +17,7 @@
 - 完成仓库级内部重构：分析与还原共享图遍历 / 立即支配者、正整数预算和 Scope helper；测试侧统一 fixture 执行、变换断言、CLI I/O、sandbox 生命周期及 pass / adjudication 夹具。
 - 引擎统一 QuickJS / `vm` 的结果树与截断标记归一化、无痕清理源码和页面 URL 派生，并以只读 profile 工厂组合浏览器身份基线；还原流水线合并 rebuild / restore / clean 的选项投影与审计输出，`clean` 的沙箱与非沙箱路径共用 restore 和输出 lint 门禁。
 - V&V 复用裁决检查与配置校验；reconstruction harness 以显式 restore-family 注册表及共享 program-pair / provenance 测量统一接受与拒绝证据；ontology facts 同步源码、模块依赖和证据指针。
-- 本地验收：**3042 tests** 通过，完整六阶段 V&V **ACCEPTED**。除上述内部边界与证据结构外，公开 CLI 语义以及 `rebuild` / `restore` / `clean` 的 fail-closed 回退保持不变。
+- 本地验收：**3048 tests** 通过，完整六阶段 V&V **ACCEPTED**。除上述内部边界与证据结构外，公开 CLI 语义以及 `rebuild` / `restore` / `clean` 的 fail-closed 回退保持不变。
 
 #### 真实 bundle 语料与 ES6 还原深度（2026-12-12）
 
