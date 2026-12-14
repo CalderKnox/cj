@@ -16,9 +16,6 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * @param {string} code
- */
 function analyze(code: string) {
   const fixture = buildFixture(code);
   const ir = buildProgramIR(fixture);
@@ -55,10 +52,6 @@ function analyze(code: string) {
   };
 }
 
-/**
- * @param {object} types
- * @param {string} name
- */
 function bindingOf(types: TypeSystemResult, name: string) {
   for (const fn of types.functions) {
     for (const binding of fn.bindings) {

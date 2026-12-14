@@ -31,12 +31,7 @@ function requireNode<T>(value: T | null | undefined, label: string) {
   return value;
 }
 
-/**
- * 统一的分析入口：解析源码、建 CFG、用同一张绑定表做引用索引与抽象解释。
- *
- * @param {string} code
- * @param {{ name?: string, options?: object, table?: object }} [settings]
- */
+/** 统一的分析入口：解析源码、建 CFG、用同一张绑定表做引用索引与抽象解释。 */
 function analyze(code: string, settings: AnalyzeSettings = {}) {
   const fixture = buildFixture(code);
 

@@ -186,9 +186,6 @@ describe("analysis taxonomy (MECE)", () => {
   });
 });
 
-/**
- * @param {string} dir
- */
 function walkFiles(dir: string) {
   const result: string[] = [];
 

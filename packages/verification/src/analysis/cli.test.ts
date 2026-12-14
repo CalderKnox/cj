@@ -6,6 +6,8 @@ import { sourceHash } from "@cj/analysis/dynamic.js";
 import { parseArgs, runCli } from "cj/cli.js";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { makeIo } from "../cli/fixture-io.js";
+
 /** 断言解析结果不是 --help，并返回归一化模型。 */
 function parsedModel(parsed: ReturnType<typeof parseArgs>) {
   if ("help" in parsed) {
@@ -13,18 +15,6 @@ function parsedModel(parsed: ReturnType<typeof parseArgs>) {
   }
 
   return parsed;
-}
-
-function makeIo() {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-
-  return {
-    stdout: { write: (chunk: string) => stdout.push(chunk) },
-    stderr: { write: (chunk: string) => stderr.push(chunk) },
-    stdoutText: () => stdout.join(""),
-    stderrText: () => stderr.join(""),
-  };
 }
 
 const FIXTURE = `

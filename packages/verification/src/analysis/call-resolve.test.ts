@@ -11,16 +11,9 @@ import {
 } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
+
 const traverse = _traverse;
-
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
 
 function resolveAll(code: string) {
   const ast = parse(code, {

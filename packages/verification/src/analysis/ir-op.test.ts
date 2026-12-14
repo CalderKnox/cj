@@ -6,23 +6,10 @@ import {
 } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture } from "./helpers.js";
 
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
-
-/**
- * 构造与 `analyzeProgram` / `buildCallGraph` 相同的共享上下文。
- *
- * @param {string} code
- * @param {{ maxOps?: number }} [options]
- */
+/** 构造与 `analyzeProgram` / `buildCallGraph` 相同的共享上下文。 */
 function buildOps(code: string, options: { maxOps?: number } = {}) {
   const fixture = buildFixture(code);
   const table = createBindingTable();

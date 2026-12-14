@@ -12,12 +12,7 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * 取图中某个函数（按语法名）。
- *
- * @param {ReturnType<typeof buildCallGraph>} graph
- * @param {string} name
- */
+/** 取图中某个函数（按语法名）。 */
 function functionNamed(graph: CallGraph, name: string) {
   const found = graph.functions.find((entry) => entry.name === name);
 
@@ -28,11 +23,6 @@ function functionNamed(graph: CallGraph, name: string) {
   return found;
 }
 
-/**
- * @param {ReturnType<typeof buildCallGraph>} graph
- * @param {string} callerId
- * @param {string | null} name
- */
 function callFrom(graph: CallGraph, callerId: string, name: string | null) {
   const found = graph.calls.find(
     (call) => call.caller === callerId && call.name === name
@@ -45,11 +35,7 @@ function callFrom(graph: CallGraph, callerId: string, name: string | null) {
   return found;
 }
 
-/**
- * 把 Map 序列化为数组，便于 deep-equal 与快照比较。
- *
- * @param {ReturnType<typeof buildCallGraph>} graph
- */
+/** 把 Map 序列化为数组，便于 deep-equal 与快照比较。 */
 function serializeGraph(graph: CallGraph) {
   return JSON.stringify(graph, (_key, value) =>
     value instanceof Map ? [...value.entries()] : value

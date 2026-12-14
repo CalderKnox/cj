@@ -6,23 +6,10 @@ import {
 } from "@cj/analysis/taint.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture } from "./helpers.js";
 
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
-
-/**
- * 在 fixture 的 Program CFG 上运行污点分析。
- *
- * @param {string} code
- * @param {object} [options]
- */
+/** 在 fixture 的 Program CFG 上运行污点分析。 */
 function run(
   code: string,
   options: NonNullable<Parameters<typeof analyzeTaint>[1]> = {}

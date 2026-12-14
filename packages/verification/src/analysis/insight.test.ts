@@ -2,12 +2,7 @@ import { sourceHash } from "@cj/analysis/dynamic.js";
 import { investigate } from "@cj/analysis/insight.js";
 import { describe, expect, it } from "vitest";
 
-/**
- * 在 investigate 结果中按 code 查找 insight。
- *
- * @param {object} result
- * @param {string} code
- */
+/** 在 investigate 结果中按 code 查找 insight。 */
 function insightByCode(result: ReturnType<typeof investigate>, code: string) {
   return result.insights.find((insight) => insight.code === code) ?? null;
 }

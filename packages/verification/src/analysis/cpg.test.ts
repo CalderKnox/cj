@@ -4,16 +4,8 @@ import type { CPGResult } from "@cj/analysis/cpg.js";
 import { CPG_EDGE_KINDS, CPG_NODE_TYPES, buildCPG } from "@cj/analysis/cpg.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture } from "./helpers.js";
-
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
 
 const CODE = `
   function f(a) {
@@ -24,21 +16,12 @@ const CODE = `
   function g(x) { return x; }
 `;
 
-/**
- * @param {string} code
- * @param {object} [options]
- */
 function build(code: string, options: Parameters<typeof buildCPG>[1] = {}) {
   const fixture = buildFixture(code);
 
   return { fixture, cpg: buildCPG(fixture, options) };
 }
 
-/**
- * @param {object} cpg
- * @param {string} type
- * @param {(node: object) => boolean} [predicate]
- */
 function nodesOfType(
   cpg: CPGResult,
   type: string,
@@ -47,10 +30,6 @@ function nodesOfType(
   return cpg.nodes.filter((node) => node.type === type && predicate(node));
 }
 
-/**
- * @param {object} cpg
- * @param {string} kind
- */
 function edgesOfKind(cpg: CPGResult, kind: string) {
   return cpg.edges.filter((edge) => edge.kind === kind);
 }

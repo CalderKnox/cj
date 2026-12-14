@@ -8,30 +8,38 @@ import {
 import type { ReferenceIndex } from "@cj/analysis/references.js";
 import { describe, it, expect } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 type Reaching = ReturnType<typeof analyzeReachingDefinitions>;
 
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
-
-/**
- * @param {string} code
- * @param {string | null} [name]
- */
-function analyze(code: string, name: string | null = "f") {
+function referenceFixture(code: string, name: string | null = "f") {
   const fixture = buildFixture(code);
   const cfg = requireValue(
     findFunction(fixture.functions, name),
     `${name} CFG`
   );
   const references = fixture.referencesFor(cfg);
+  return { fixture, cfg, references };
+}
+
+function reportFor(code: string) {
+  const { cfg, references } = referenceFixture(code);
+
+  return buildDataFlow(cfg, { references });
+}
+
+function expectLimitation(code: string, limitation: string) {
+  const report = reportFor(code);
+
+  expect(report.complete).toBe(false);
+  expect(report.limitations.some((entry) => entry.includes(limitation))).toBe(
+    true
+  );
+}
+
+function analyze(code: string, name: string | null = "f") {
+  const { fixture, cfg, references } = referenceFixture(code, name);
   const definitions = collectDefinitions(references);
   const reaching = analyzeReachingDefinitions(cfg, { references, definitions });
   const liveness = analyzeLiveness(cfg, { references, definitions });
@@ -39,18 +47,10 @@ function analyze(code: string, name: string | null = "f") {
   return { fixture, cfg, references, definitions, reaching, liveness };
 }
 
-/**
- * @param {{ definitions: object[] }} result
- * @param {string} id
- */
 function defById(result: Pick<Reaching, "definitions">, id: string) {
   return result.definitions.find((definition) => definition.id === id) ?? null;
 }
 
-/**
- * @param {{ inStates: Map<number, Set<string>>, definitions: object[] }} result
- * @param {number} nodeId
- */
 function reachingAt(
   result: Pick<Reaching, "inStates" | "definitions">,
   nodeId: number
@@ -64,10 +64,6 @@ function reachingAt(
   });
 }
 
-/**
- * @param {object[]} references
- * @param {string} name
- */
 function readNodeId(references: ReferenceIndex, name: string) {
   const read = references.reads.find((record) => record.name === name);
 
@@ -78,10 +74,6 @@ function readNodeId(references: ReferenceIndex, name: string) {
   return read.nodeId;
 }
 
-/**
- * @param {object} cfg
- * @param {string} kind
- */
 function nodeOfKind(cfg: FunctionCFG, kind: string) {
   const node = cfg.nodes.find((entry) => entry.kind === kind);
 
@@ -304,7 +296,7 @@ describe(analyzeReachingDefinitions, () => {
   });
 
   it("marks writes that reach no read as advisory possibly-dead definitions", () => {
-    const fixture = buildFixture(`
+    const report = reportFor(`
       function f() {
         let x = 0;
         x = 1;
@@ -312,12 +304,6 @@ describe(analyzeReachingDefinitions, () => {
         return x;
       }
     `);
-
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-
-    const report = buildDataFlow(cfg, {
-      references: fixture.referencesFor(cfg),
-    });
 
     const dead = report.findings.filter(
       (finding) => finding.code === "possibly-dead-definition"
@@ -458,19 +444,14 @@ describe("writes and compound assignments", () => {
 
 describe(buildDataFlow, () => {
   it("reports unreachable nodes after an unconditional return", () => {
-    const fixture = buildFixture(`
+    const report = reportFor(`
       function f() {
         return 1;
         let x = 2;
       }
     `);
 
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-
-    const report = buildDataFlow(cfg, {
-      references: fixture.referencesFor(cfg),
-    });
-
+    const { cfg } = report;
     expect(cfg.unreachable.length).toBeGreaterThan(0);
 
     const finding = report.findings.find(
@@ -484,15 +465,12 @@ describe(buildDataFlow, () => {
   });
 
   it("returns a stable aggregate that reuses a provided reference index", () => {
-    const fixture = buildFixture(`
+    const { cfg, references } = referenceFixture(`
       function f(o) {
         o.x = 1;
         return o;
       }
     `);
-
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-    const references = fixture.referencesFor(cfg);
     const report = buildDataFlow(cfg, { references });
 
     expect(report.cfg).toBe(cfg);
@@ -541,79 +519,31 @@ describe(buildDataFlow, () => {
   });
 
   it("fails closed when closures or dynamic members are invisible", () => {
-    const closure = buildFixture(
-      "function f() { let x = 0; x = 1; const g = () => x; return g; }"
+    expectLimitation(
+      "function f() { let x = 0; x = 1; const g = () => x; return g; }",
+      "闭包"
     );
 
-    const closureCfg = requireValue(
-      findFunction(closure.functions, "f"),
-      "f CFG"
-    );
-
-    const closureReport = buildDataFlow(closureCfg, {
-      references: closure.referencesFor(closureCfg),
-    });
-
-    expect(closureReport.complete).toBe(false);
-    expect(
-      closureReport.limitations.some((entry) => entry.includes("闭包"))
-    ).toBe(true);
-
-    const dynamic = buildFixture("function f(o, k) { return o[k]; }");
-    const dynamicCfg = requireValue(
-      findFunction(dynamic.functions, "f"),
-      "f CFG"
-    );
-
-    const dynamicReport = buildDataFlow(dynamicCfg, {
-      references: dynamic.referencesFor(dynamicCfg),
-    });
-
-    expect(dynamicReport.complete).toBe(false);
-    expect(
-      dynamicReport.limitations.some((entry) => entry.includes("[*]"))
-    ).toBe(true);
+    expectLimitation("function f(o, k) { return o[k]; }", "[*]");
   });
 
   it("marks dynamic constructs as incomplete and records limitations", () => {
-    const withFixture = buildFixture(`
+    expectLimitation(
+      `
       function f(s) {
         with (s) { return x; }
       }
-    `);
-
-    const withCfg = requireValue(
-      findFunction(withFixture.functions, "f"),
-      "f CFG"
+    `,
+      "with"
     );
 
-    const withReport = buildDataFlow(withCfg, {
-      references: withFixture.referencesFor(withCfg),
-    });
-
-    expect(withReport.complete).toBe(false);
-    expect(withReport.limitations.some((entry) => entry.includes("with"))).toBe(
-      true
-    );
-
-    const evalFixture = buildFixture(`
+    expectLimitation(
+      `
       function f(code) {
         return eval(code);
       }
-    `);
-
-    const evalCfg = requireValue(
-      findFunction(evalFixture.functions, "f"),
-      "f CFG"
-    );
-
-    const evalReport = buildDataFlow(evalCfg, {
-      references: evalFixture.referencesFor(evalCfg),
-    });
-
-    expect(evalReport.complete).toBe(false);
-    expect(evalReport.limitations.some((entry) => entry.includes("eval"))).toBe(
-      true
+    `,
+      "eval"
     );
   });
 
@@ -632,12 +562,7 @@ describe(buildDataFlow, () => {
     `;
 
     const snapshot = () => {
-      const fixture = buildFixture(code);
-      const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-
-      const report = buildDataFlow(cfg, {
-        references: fixture.referencesFor(cfg),
-      });
+      const report = reportFor(code);
 
       return JSON.stringify({
         definitions: report.definitions,
@@ -667,7 +592,7 @@ describe(buildDataFlow, () => {
   });
 
   it("sorts findings by node id and then code", () => {
-    const fixture = buildFixture(`
+    const report = reportFor(`
       function f() {
         let x = 0;
         x = 1;
@@ -675,12 +600,6 @@ describe(buildDataFlow, () => {
         x = 3;
       }
     `);
-
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-
-    const report = buildDataFlow(cfg, {
-      references: fixture.referencesFor(cfg),
-    });
 
     const ordered = [...report.findings].sort(
       (left, right) =>

@@ -12,6 +12,7 @@ import type { CallNode } from "@cj/analysis/call-shape.js";
 import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture } from "./helpers.js";
 
 const traverse = _traverse;
@@ -21,15 +22,6 @@ function nodeOfType(type: t.Node["type"]) {
   // SAFETY: isCallNode inspects only `node.type`; every real node type is
   // assignable to this shape and vice versa.
   return { type } as t.Node;
-}
-
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
 }
 
 function firstCallPath(code: string) {

@@ -5,16 +5,8 @@ import {
 import { executeSymbolically } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
+import { requireValue } from "./fixtures.js";
 import { buildFixture, findFunction, firstNodeOfKind } from "./helpers.js";
-
-/** 断言夹具值存在并返回它。 */
-function requireValue<T>(value: T | null | undefined, label: string) {
-  if (value === null || value === undefined) {
-    throw new Error(`missing ${label}`);
-  }
-
-  return value;
-}
 
 /** 运行时输入域包含 null（null 归一化为“无输入”）。 */
 type NullableConcolicInput =
@@ -183,27 +175,21 @@ describe("symbolic precision and call boundaries", () => {
     );
   });
 
-  it("does not fold object properties after a member write", () => {
-    const fixture = buildFixture(`
+  for (const [title, source] of [
+    [
+      "does not fold object properties after a member write",
+      `
       function f() {
         var table = { a: 1 };
         table.a = 2;
         if (table.a === 1) { return "one"; }
         return "other";
       }
-    `);
-
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-    const result = executeSymbolically(cfg);
-    const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
-
-    expect(
-      result.prunedBranches.some((entry) => entry.nodeId === test.id)
-    ).toBe(false);
-  });
-
-  it("does not fold object properties across aliases", () => {
-    const fixture = buildFixture(`
+    `,
+    ],
+    [
+      "does not fold object properties across aliases",
+      `
       function f() {
         var a = { x: 1 };
         var b = a;
@@ -211,32 +197,29 @@ describe("symbolic precision and call boundaries", () => {
         if (a.x === 1) { return "one"; }
         return "other";
       }
-    `);
-
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-    const result = executeSymbolically(cfg);
-    const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
-
-    expect(
-      result.prunedBranches.some((entry) => entry.nodeId === test.id)
-    ).toBe(false);
-  });
-
-  it("treats getters as opaque rather than constant properties", () => {
-    const fixture = buildFixture(`
+    `,
+    ],
+    [
+      "treats getters as opaque rather than constant properties",
+      `
       function f() {
         var o = { get a() { return 0; } };
         if (o.a) { return "truthy"; }
         return "falsy";
       }
-    `);
+    `,
+    ],
+  ] as const) {
+    it(title, () => {
+      const fixture = buildFixture(source);
 
-    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
-    const result = executeSymbolically(cfg);
-    const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
+      const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
+      const result = executeSymbolically(cfg);
+      const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
 
-    expect(
-      result.prunedBranches.some((entry) => entry.nodeId === test.id)
-    ).toBe(false);
-  });
+      expect(
+        result.prunedBranches.some((entry) => entry.nodeId === test.id)
+      ).toBe(false);
+    });
+  }
 });

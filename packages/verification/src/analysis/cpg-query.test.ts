@@ -46,9 +46,6 @@ const CODE = `
   function g(x) { return x; }
 `;
 
-/**
- * @param {string} code
- */
 function build(code: string = CODE) {
   const cpg = buildCPG(buildFixture(code));
   const cfgNodeOf = (node: CpgQueryNode) =>

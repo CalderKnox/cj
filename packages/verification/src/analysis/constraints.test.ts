@@ -21,9 +21,6 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * @param {string} code
- */
 function analyze(code: string) {
   const fixture = buildFixture(code);
   const abstractResults = new Map<
@@ -51,16 +48,10 @@ function analyze(code: string) {
   return { fixture, abstractResults, symbolicResults };
 }
 
-/**
- * @param {number} value
- */
 function constant(value: SymbolicConstant["value"]) {
   return { kind: "constant", value } satisfies SymbolicConstant;
 }
 
-/**
- * @param {string} name
- */
 function symbol(name: string) {
   return {
     kind: "symbol",
@@ -70,9 +61,6 @@ function symbol(name: string) {
   } satisfies SymbolicSymbol;
 }
 
-/**
- * @param {object} overrides
- */
 function symbolicConstraint(
   overrides: Pick<CollectedConstraint, "id" | "kind" | "left"> &
     Partial<CollectedConstraint>

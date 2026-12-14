@@ -26,12 +26,7 @@ const CORPUS = [
 
 const ROOT = path.resolve(import.meta.dirname, "../../../..");
 
-/**
- * 往返一个源文件并返回生成文本。
- *
- * @param {string} code
- * @returns {{ before: string, after: string }}
- */
+/** 往返一个源文件并返回生成文本。 */
 function roundtrip(code: string) {
   const ast = parse(code, {
     sourceType: "unambiguous",

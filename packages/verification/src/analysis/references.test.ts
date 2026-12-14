@@ -12,6 +12,7 @@ import {
 } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
+import { programOf } from "./fixtures.js";
 import { buildFixture, findFunction } from "./helpers.js";
 
 const traverse = _traverse;
@@ -23,31 +24,6 @@ const defined = <T>(value: T | null | undefined) => {
 
   return value;
 };
-
-function programOf(code: string) {
-  const ast = parse(code, {
-    sourceType: "unambiguous",
-    allowReturnOutsideFunction: true,
-  });
-  let programPath: NodePath<t.Program> | null = null;
-
-  traverse(ast, {
-    Program(path: NodePath<t.Program>) {
-      programPath = path;
-      path.stop();
-    },
-  });
-
-  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
-  // not observe assignments performed inside the visitor callback.
-  const result = programPath as NodePath<t.Program> | null;
-
-  if (result === null) {
-    throw new Error("fixture has no Program");
-  }
-
-  return result;
-}
 
 function functionOf(functions: FunctionCFG[], name: string | null) {
   return defined(findFunction(functions, name));

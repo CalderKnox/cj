@@ -18,10 +18,6 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * @param {string} code
- * @param {string} [name]
- */
 function analyze(code: string, name = "f") {
   const fixture = buildFixture(code);
   const cfg = findFunction(fixture.functions, name);
@@ -33,10 +29,6 @@ function analyze(code: string, name = "f") {
   return { cfg, result: buildControlDependence(cfg) };
 }
 
-/**
- * @param {object} cfg
- * @param {string} [name]
- */
 function testNode(cfg: FunctionCFG, name?: string) {
   const node = cfg.nodes.find((entry) => {
     if (entry.kind !== "test") {
@@ -63,10 +55,6 @@ function testNode(cfg: FunctionCFG, name?: string) {
   return node;
 }
 
-/**
- * @param {object} cfg
- * @param {string} type
- */
 function nodeOfType(cfg: FunctionCFG, type: string) {
   const node = cfg.nodes.find((entry) => entry.node?.type === type);
 
@@ -77,10 +65,6 @@ function nodeOfType(cfg: FunctionCFG, type: string) {
   return node;
 }
 
-/**
- * @param {object} cfg
- * @param {string} name
- */
 function callStatement(cfg: FunctionCFG, name: string) {
   const node = cfg.nodes.find((entry) => {
     const ast = entry.node;
@@ -105,11 +89,6 @@ function callStatement(cfg: FunctionCFG, name: string) {
   return node;
 }
 
-/**
- * @param {object[]} edges
- * @param {number} from
- * @param {number} to
- */
 function hasEdge(
   edges: readonly ControlDependenceEdge[],
   from: number,
@@ -135,8 +114,6 @@ describe(computePostDominators, () => {
 /**
  * 独立参考实现：集合式后支配不动点 + FOW 直接遍历。
  * 只用于小夹具对照，不进入生产代码。
- *
- * @param {object} cfg
  */
 function setBasedOracle(cfg: FunctionCFG) {
   const ids = cfg.nodes.map((node) => node.id);

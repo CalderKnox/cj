@@ -15,10 +15,6 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * @param {string} code
- * @param {object} [extra]
- */
 function plan(code: string, extra: Partial<ProbePlanContext> = {}) {
   const fixture = buildFixture(code);
   const ir = buildProgramIR(fixture);

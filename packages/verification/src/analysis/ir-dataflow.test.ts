@@ -13,13 +13,7 @@ import { describe, expect, it } from "vitest";
 
 const traverse = traverseModule;
 
-/**
- * 解析并运行数据流。
- *
- * @param {string} code
- * @param {object} [parserOptions]
- * @returns {{ module: object, flow: object }}
- */
+/** 解析并运行数据流。 */
 function analyze(
   code: string,
   parserOptions: Parameters<typeof parse>[1] = {}
@@ -43,13 +37,7 @@ function analyze(
   return { module, flow: runDataflow(module) };
 }
 
-/**
- * 找出最后一个指定名字的标识符读取。
- *
- * @param {object} module
- * @param {string} name
- * @returns {object}
- */
+/** 找出最后一个指定名字的标识符读取。 */
 function lastRead(module: ReturnType<typeof buildModuleIR>, name: string) {
   return module.ops
     .filter(
@@ -58,13 +46,7 @@ function lastRead(module: ReturnType<typeof buildModuleIR>, name: string) {
     .at(-1);
 }
 
-/**
- * 读取一个 op 的常量值。
- *
- * @param {object} flow
- * @param {object} op
- * @returns {{ ok: boolean, value?: unknown }}
- */
+/** 读取一个 op 的常量值。 */
 function constantAt(
   flow: ReturnType<typeof runDataflow>,
   op: Pick<IROp, "id"> | undefined

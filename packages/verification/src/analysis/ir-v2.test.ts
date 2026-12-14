@@ -25,13 +25,7 @@ const defined = <T>(value: T | null | undefined) => {
   return value;
 };
 
-/**
- * 解析并取得 Program NodePath。
- *
- * @param {string} code
- * @param {object} [parserOptions]
- * @returns {{ ast: object, programPath: object, table: object }}
- */
+/** 解析并取得 Program NodePath。 */
 function prepare(code: string, parserOptions: ParserOptions = {}) {
   const ast = parse(code, { sourceType: "unambiguous", ...parserOptions });
   let programPath: NodePath<t.Program> | null = null;
@@ -71,12 +65,7 @@ function roundtrip(code: string, parserOptions: ParserOptions = {}) {
   return { ...context, module, before, after };
 }
 
-/**
- * 取出诊断码集合。
- *
- * @param {object[]} diagnostics
- * @returns {string[]}
- */
+/** 取出诊断码集合。 */
 function codesOf(diagnostics: ReturnType<typeof verifyModule>) {
   return diagnostics.map((entry) => entry.code);
 }
