@@ -29,7 +29,6 @@ import {
 import type {
   CliIO,
   CliModel,
-  CliMode,
   CliOutput,
   JsonObject,
   JsonSerializable,
@@ -62,10 +61,6 @@ export interface VerificationResult {
   code: string;
   audit: AuditResult;
 }
-
-type ProduceVerificationResult = () =>
-  | VerificationResult
-  | Promise<VerificationResult>;
 
 /** 读取 package.json 的版本号（`--version`）。 */
 function readPackageVersion() {
@@ -175,16 +170,10 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
       return runDeobfuscateCli(code, parsed, { stdout, stderr });
     }
 
-    case "rebuild": {
-      return runRebuildCli(code, parsed, { stdout, stderr });
-    }
-
-    case "restore": {
-      return runRestoreCli(code, parsed, { stdout, stderr });
-    }
-
+    case "rebuild":
+    case "restore":
     case "clean": {
-      return runCleanCli(code, parsed, { stdout, stderr });
+      return runVerifiedCli(mode, code, parsed, { stdout, stderr });
     }
 
     default: {
@@ -314,63 +303,14 @@ async function runDeobfuscateCli(
   return 0;
 }
 
-/**
- * 还原路径：无副作用重建 + 封闭运行时等价验证，fail-closed。
- *
- * - `status === "verified"`：写输出 / stdout；
- * - `status === "unverified"`（显式 `--no-strict`）：写输出并在 stderr 提示；
- * - `status === "reverted"`：不写输出，返回退出码 1。
- */
-async function runRestoreCli(
-  code: string,
-  options: CliModel,
-  io: ResolvedCliIO
-) {
-  return runVerifiedCli({
-    kind: "restore",
-    output: options.output,
-    io,
-    auditPath: options.verification.auditPath,
-    produce: async () =>
-      asVerificationResult(
-        await restoreProgram(code, toRestoreOptions(options))
-      ),
-  });
-}
-
-/**
- * 一站式清洁入口：强制 strict + verify + replays >= 2。
- *
- * `--no-strict` / `--replays 1` 等请求不会被采纳，但会作为
- * `audit.clean.overrides` 出现在审计里，而不是被静默忽略。
- */
-async function runCleanCli(code: string, options: CliModel, io: ResolvedCliIO) {
-  return runVerifiedCli({
-    kind: "clean",
-    output: options.output,
-    io,
-    auditPath: options.verification.auditPath,
-    produce: async () =>
-      asVerificationResult(await cleanBundle(code, toCleanOptions(options))),
-  });
-}
-
-async function runRebuildCli(
-  code: string,
-  options: CliModel,
-  io: ResolvedCliIO
-) {
-  return runVerifiedCli({
-    kind: "rebuild",
-    output: options.output,
-    io,
-    auditPath: options.verification.auditPath,
-    produce: async () =>
-      asVerificationResult(
-        await rebuildBundle(code, toRebuildOptions(options))
-      ),
-  });
-}
+const verifiedModes = {
+  rebuild: (code: string, options: CliModel) =>
+    rebuildBundle(code, toRebuildOptions(options)),
+  restore: (code: string, options: CliModel) =>
+    restoreProgram(code, toRestoreOptions(options)),
+  clean: (code: string, options: CliModel) =>
+    cleanBundle(code, toCleanOptions(options)),
+};
 
 /**
  * 重建 / 还原共用的 fail-closed 输出路径。
@@ -379,23 +319,20 @@ async function runRebuildCli(
  * - `status === "unverified"`（显式 `--no-strict`）：写输出并在 stderr 提示；
  * - `status === "reverted"`：不写输出，返回退出码 1。
  */
-async function runVerifiedCli({
-  kind,
-  output,
-  io,
-  auditPath,
-  produce,
-}: {
-  kind: CliMode;
-  output: string | null;
-  io: ResolvedCliIO;
-  auditPath: string | null;
-  produce: ProduceVerificationResult;
-}) {
+async function runVerifiedCli(
+  kind: keyof typeof verifiedModes,
+  code: string,
+  options: CliModel,
+  io: ResolvedCliIO
+) {
+  const {
+    output,
+    verification: { auditPath },
+  } = options;
   let result;
 
   try {
-    result = await produce();
+    result = asVerificationResult(await verifiedModes[kind](code, options));
   } catch (error) {
     io.stderr.write(`cj: ${errorMessage(error)}\n`);
 

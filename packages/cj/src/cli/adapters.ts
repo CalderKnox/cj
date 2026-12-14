@@ -26,15 +26,19 @@ function parsingOptions(options: CliModel) {
 
 function engineOptions(options: CliModel) {
   return {
+    ...parsingOptions(options),
     maxPasses: options.engine.maxPasses,
     maxRounds: options.engine.maxRounds,
   };
 }
 
-function insightOptions(options: CliModel) {
+function rebuildOptions(options: CliModel) {
   return {
+    ...engineOptions(options),
     insight: options.analysis.insight,
     trace: options.analysis.trace,
+    filename: options.input ?? undefined,
+    compact: options.format.compact,
   };
 }
 
@@ -58,10 +62,17 @@ function reductionOptions(options: CliModel) {
   return Object.keys(reduction).length === 0 ? {} : { reduction };
 }
 
-function verifiedLimits(options: CliModel) {
+function verifiedOptions(options: CliModel) {
   return {
-    maxTimerHorizonMs:
-      options.engine.timerHorizonMs ?? DEFAULT_TIMER_HORIZON_MS,
+    replays: options.verification.replays,
+    limits: {
+      maxTimerHorizonMs:
+        options.engine.timerHorizonMs ?? DEFAULT_TIMER_HORIZON_MS,
+    },
+    reduce: options.reduction.enabled,
+    ...reductionOptions(options),
+    runtimeTrace: options.evidence.runtimeTrace,
+    fuzz: options.evidence.fuzz,
   };
 }
 
@@ -82,7 +93,6 @@ function adjudicationOptions(options: CliModel) {
  */
 export function toDeobfuscateOptions(options: CliModel) {
   return {
-    ...parsingOptions(options),
     ...engineOptions(options),
     filename: options.input ?? undefined,
     compact: options.format.compact,
@@ -100,11 +110,7 @@ export function toDeobfuscateOptions(options: CliModel) {
  */
 export function toRebuildOptions(options: CliModel) {
   return {
-    ...parsingOptions(options),
-    ...engineOptions(options),
-    ...insightOptions(options),
-    filename: options.input ?? undefined,
-    compact: options.format.compact,
+    ...rebuildOptions(options),
     strict: options.verification.strict ?? true,
     ...adjudicationOptions(options),
   };
@@ -119,12 +125,7 @@ export function toRebuildOptions(options: CliModel) {
 export function toRestoreOptions(options: CliModel) {
   return {
     ...toRebuildOptions(options),
-    replays: options.verification.replays,
-    limits: verifiedLimits(options),
-    reduce: options.reduction.enabled,
-    ...reductionOptions(options),
-    runtimeTrace: options.evidence.runtimeTrace,
-    fuzz: options.evidence.fuzz,
+    ...verifiedOptions(options),
   };
 }
 
@@ -136,20 +137,11 @@ export function toRestoreOptions(options: CliModel) {
  */
 export function toCleanOptions(options: CliModel) {
   return {
-    ...parsingOptions(options),
-    ...engineOptions(options),
-    ...insightOptions(options),
-    filename: options.input ?? undefined,
-    compact: options.format.compact,
+    ...rebuildOptions(options),
     sandbox: options.sandbox.enabled,
     ...sandboxOptions(options),
     strict: options.verification.strict,
-    replays: options.verification.replays,
-    limits: verifiedLimits(options),
-    reduce: options.reduction.enabled,
-    ...reductionOptions(options),
-    runtimeTrace: options.evidence.runtimeTrace,
-    fuzz: options.evidence.fuzz,
+    ...verifiedOptions(options),
     ...adjudicationOptions(options),
   };
 }
