@@ -19,14 +19,20 @@
  */
 
 import { positiveInteger } from "@cj/core/shared/budgets.js";
+import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG } from "./cfg.js";
 import {
+  applyConstantLeft,
+  applyNullish,
+  applyTruthiness,
   asMap,
   bindingTerm,
   compareContradictions,
   compareDeductions,
+  constantMatchesType,
+  constantMatchesTypeof,
   constantString,
   contradiction,
   DEFAULT_BOUND_STRICTNESS,
@@ -40,6 +46,7 @@ import {
   sortedPaths,
   sortedStateEntries,
   sortedValueEntries,
+  tagTruthiness,
   withinBounds,
 } from "./constraint-helpers.js";
 import type {
@@ -637,11 +644,46 @@ function applyConstraint(
     return "opaque";
   }
 
+  if (RELATIONAL_KINDS.has(constraint.kind)) {
+    return applyRelational(
+      constraint,
+      facts,
+      contradictions,
+      scope,
+      boundStrictness
+    );
+  }
+
+  if (EQUALITY_KINDS.has(constraint.kind)) {
+    return applyEquality(
+      constraint,
+      facts,
+      contradictions,
+      scope,
+      boundStrictness
+    );
+  }
+
   const left = constraint.left;
   const key = termKey(left);
 
   if (key === "?") {
     return "opaque";
+  }
+
+  const constantLeft = constantOf(left);
+
+  if (constantLeft.ok) {
+    const verdict = applyConstantLeft(
+      constraint,
+      constantLeft.value,
+      contradictions,
+      scope
+    );
+
+    if (verdict !== null) {
+      return verdict;
+    }
   }
 
   const fact = ensureFact(facts, key, left);
@@ -682,30 +724,7 @@ function applyConstraint(
   }
 
   if (constraint.kind === "nullish") {
-    fact.nullish = true;
-    fact.evidence.add(constraint.id);
-
-    return "ok";
-  }
-
-  if (EQUALITY_KINDS.has(constraint.kind)) {
-    return applyEquality(
-      constraint,
-      fact,
-      contradictions,
-      scope,
-      boundStrictness
-    );
-  }
-
-  if (RELATIONAL_KINDS.has(constraint.kind)) {
-    return applyRelational(
-      constraint,
-      facts,
-      contradictions,
-      scope,
-      boundStrictness
-    );
+    return applyNullish(constraint, fact, contradictions, scope);
   }
 
   if (LOOSE_KINDS.has(constraint.kind)) {
@@ -713,55 +732,6 @@ function applyConstraint(
   }
 
   return "opaque";
-}
-
-function applyTruthiness(
-  constraint: CollectedConstraint,
-  fact: ConstraintFact,
-  contradictions: ConstraintContradiction[],
-  scope: string | null
-) {
-  const kind = constraint.kind === "truthy" ? "truthy" : "falsy";
-  const bucket = constraint.definite ? fact.truthiness : fact.mayTruthiness;
-
-  if (constraint.definite && bucket.size > 0 && !bucket.has(kind)) {
-    contradictions.push(
-      contradiction(
-        "constraint-truthiness-conflict",
-        constraint.left,
-        "truthiness",
-        [kind],
-        [...fact.evidence, constraint.id],
-        scope
-      )
-    );
-
-    return "contradiction";
-  }
-
-  if (constraint.definite) {
-    for (const entry of fact.constants.values()) {
-      if ((entry.value ? "truthy" : "falsy") !== kind) {
-        contradictions.push(
-          contradiction(
-            "constraint-truthiness-conflict",
-            constraint.left,
-            "truthiness",
-            [kind],
-            [...entry.evidence, constraint.id],
-            scope
-          )
-        );
-
-        return "contradiction";
-      }
-    }
-  }
-
-  bucket.add(kind);
-  fact.evidence.add(constraint.id);
-
-  return "ok";
 }
 
 function addType(
@@ -780,6 +750,27 @@ function addType(
           "typeof",
           [type, ...fact.typeofs],
           [...fact.typeEvidence, constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+
+    const implied = tagTruthiness(type);
+
+    if (
+      implied != null &&
+      fact.truthiness.size > 0 &&
+      !fact.truthiness.has(implied)
+    ) {
+      contradictions.push(
+        contradiction(
+          "constraint-truthiness-conflict",
+          constraint.left,
+          "truthiness",
+          [implied, ...fact.truthiness],
+          [...fact.evidence, constraint.id],
           scope
         )
       );
@@ -817,21 +808,91 @@ function addType(
 
 function applyEquality(
   constraint: CollectedConstraint,
-  fact: ConstraintFact,
+  facts: FactMap,
   contradictions: ConstraintContradiction[],
   scope: string | null,
   boundStrictness: BoundStrictnessMap
 ) {
-  const right = constantOf(constraint.right);
+  const leftConstant = constantOf(constraint.left);
+  const rightConstant = constantOf(constraint.right);
 
-  if (!right.ok) {
+  if (leftConstant.ok && rightConstant.ok) {
+    const equal = leftConstant.value === rightConstant.value;
+    const conflict = constraint.kind === "neq" ? equal : !equal;
+
+    if (conflict) {
+      contradictions.push(
+        contradiction(
+          constraint.kind === "neq"
+            ? "constraint-equality-conflict"
+            : "constraint-value-conflict",
+          constraint.left,
+          "value",
+          [leftConstant.value, rightConstant.value],
+          [constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+
+    return "ok";
+  }
+
+  if (rightConstant.ok) {
+    return applyTermEquality(
+      constraint,
+      facts,
+      constraint.left,
+      rightConstant.value,
+      contradictions,
+      scope,
+      boundStrictness
+    );
+  }
+
+  if (leftConstant.ok && constraint.right) {
+    return applyTermEquality(
+      constraint,
+      facts,
+      constraint.right,
+      leftConstant.value,
+      contradictions,
+      scope,
+      boundStrictness
+    );
+  }
+
+  return "opaque";
+}
+
+function applyTermEquality(
+  constraint: CollectedConstraint,
+  facts: FactMap,
+  term: SymbolicValue,
+  value: PrimitiveConstant,
+  contradictions: ConstraintContradiction[],
+  scope: string | null,
+  boundStrictness: BoundStrictnessMap
+) {
+  const key = termKey(term);
+
+  if (key === "?") {
     return "opaque";
   }
 
-  const stable = equalityKey(right.value);
+  const fact = ensureFact(facts, key, term);
+  const stable = equalityKey(value);
 
   if (constraint.kind === "neq") {
     if (constraint.definite) {
+      if (typeof value === "number" && Number.isNaN(value)) {
+        fact.evidence.add(constraint.id);
+
+        return "ok";
+      }
+
       fact.impossible.set(stable, constraint.id);
       const constant = fact.constants.get(stable);
 
@@ -839,9 +900,9 @@ function applyEquality(
         contradictions.push(
           contradiction(
             "constraint-equality-conflict",
-            constraint.left,
+            term,
             "value",
-            [right.value],
+            [value],
             [...constant.evidence, constraint.id],
             scope
           )
@@ -859,11 +920,26 @@ function applyEquality(
   const bucket = constraint.definite ? fact.constants : fact.mayConstants;
 
   if (constraint.definite) {
+    if (typeof value === "number" && Number.isNaN(value)) {
+      contradictions.push(
+        contradiction(
+          "constraint-value-conflict",
+          term,
+          "value",
+          [value],
+          [constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+
     if (bucket.size > 0 && !bucket.has(stable)) {
       contradictions.push(
         contradiction(
           "constraint-value-conflict",
-          constraint.left,
+          term,
           "value",
           [...bucket.values()].map((entry) => entry.value),
           [
@@ -883,9 +959,9 @@ function applyEquality(
       contradictions.push(
         contradiction(
           "constraint-equality-conflict",
-          constraint.left,
+          term,
           "value",
-          [right.value],
+          [value],
           [impossible, constraint.id],
           scope
         )
@@ -894,15 +970,64 @@ function applyEquality(
       return "contradiction";
     }
 
-    const truthiness = right.value ? "truthy" : "falsy";
+    for (const tag of fact.typeofs) {
+      if (!constantMatchesTypeof(value, tag)) {
+        contradictions.push(
+          contradiction(
+            "constraint-type-value-conflict",
+            term,
+            "type",
+            [value, tag],
+            [...fact.typeEvidence, constraint.id],
+            scope
+          )
+        );
+
+        return "contradiction";
+      }
+    }
+
+    for (const type of fact.types) {
+      if (!constantMatchesType(value, type)) {
+        contradictions.push(
+          contradiction(
+            "constraint-type-value-conflict",
+            term,
+            "type",
+            [value, type],
+            [...fact.evidence, constraint.id],
+            scope
+          )
+        );
+
+        return "contradiction";
+      }
+    }
+
+    if (fact.nullish && value !== null && value !== undefined) {
+      contradictions.push(
+        contradiction(
+          "constraint-nullish-conflict",
+          term,
+          "nullish",
+          [value],
+          [...fact.evidence, constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+
+    const truthiness = value ? "truthy" : "falsy";
 
     if (fact.truthiness.size > 0 && !fact.truthiness.has(truthiness)) {
       contradictions.push(
         contradiction(
           "constraint-value-conflict",
-          constraint.left,
+          term,
           "value",
-          [right.value],
+          [value],
           [...fact.evidence, constraint.id],
           scope
         )
@@ -914,9 +1039,9 @@ function applyEquality(
     const strictness = boundStrictness.get(fact) ?? DEFAULT_BOUND_STRICTNESS;
 
     if (
-      typeof right.value === "number" &&
+      typeof value === "number" &&
       !withinBounds(
-        right.value,
+        value,
         fact.lower,
         fact.upper,
         strictness.lower,
@@ -926,9 +1051,9 @@ function applyEquality(
       contradictions.push(
         contradiction(
           "constraint-range-value-conflict",
-          constraint.left,
+          term,
           "range",
-          [right.value],
+          [value],
           [
             ...(fact.lower ? [fact.lower.constraintId] : []),
             ...(fact.upper ? [fact.upper.constraintId] : []),
@@ -947,7 +1072,7 @@ function applyEquality(
   if (existing) {
     existing.evidence.push(constraint.id);
   } else {
-    bucket.set(stable, { value: right.value, evidence: [constraint.id] });
+    bucket.set(stable, { value, evidence: [constraint.id] });
   }
 
   fact.evidence.add(constraint.id);

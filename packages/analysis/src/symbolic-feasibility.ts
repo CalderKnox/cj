@@ -111,6 +111,46 @@ const RELATIONS: Readonly<Record<RelationKind, RelationalOperator>> =
     gte: (left, right) => (left as number) >= (right as number),
   });
 
+const TYPEOF_STRINGS: ReadonlySet<string> = new Set([
+  "undefined",
+  "boolean",
+  "number",
+  "bigint",
+  "string",
+  "symbol",
+  "function",
+  "object",
+]);
+
+function tagConflictsTruth(tag: string, expected: boolean) {
+  if (expected) {
+    return tag === "undefined";
+  }
+
+  return tag === "function" || tag === "symbol";
+}
+
+function rangeTruthiness(range: NumericRange) {
+  const zeroAllowed = withinRange(range, 0);
+
+  if (!zeroAllowed) {
+    return "truthy";
+  }
+
+  if (
+    range.lo &&
+    range.hi &&
+    range.lo.value === 0 &&
+    range.hi.value === 0 &&
+    !range.lo.strict &&
+    !range.hi.strict
+  ) {
+    return "falsy";
+  }
+
+  return "unknown";
+}
+
 function checkConstraint(constraint: PathConstraint, facts: FeasibilityFacts) {
   if (!constraint || !constraint.left) {
     return "unknown";
@@ -199,6 +239,22 @@ function checkTruthiness(
   }
 
   const key = termKey(value);
+  const range = facts.intervals.get(key);
+
+  if (range) {
+    const implied = rangeTruthiness(range);
+
+    if (implied !== "unknown" && (implied === "truthy") !== expected) {
+      return "unsat";
+    }
+  }
+
+  for (const tag of facts.types.get(key) ?? []) {
+    if (tagConflictsTruth(tag, expected)) {
+      return "unsat";
+    }
+  }
+
   const previous = facts.truth.get(key);
 
   if (previous !== undefined && previous !== expected) {
@@ -392,6 +448,10 @@ function checkTypeof(
     return "unknown";
   }
 
+  if (!TYPEOF_STRINGS.has(expected.value)) {
+    return negate ? "sat" : "unsat";
+  }
+
   const base =
     isTypeofOperator(left) && left.kind === "operator" ? left.args[0] : left;
 
@@ -433,6 +493,12 @@ function checkTypeof(
   }
 
   if (facts.eq.has(key) && typeof facts.eq.get(key) !== expected.value) {
+    return "unsat";
+  }
+
+  const truth = facts.truth.get(key);
+
+  if (truth !== undefined && tagConflictsTruth(expected.value, truth)) {
     return "unsat";
   }
 
@@ -535,6 +601,13 @@ function applyBound(
     strict: bound.strict,
   };
 
+  if (
+    (next.side === "lo" && next.strict && next.value === Infinity) ||
+    (next.side === "hi" && next.strict && next.value === -Infinity)
+  ) {
+    return "unsat";
+  }
+
   if (bound.side === "lo") {
     if (!range.lo || next.value > range.lo.value) {
       range.lo = next;
@@ -558,6 +631,22 @@ function applyBound(
       range.lo.value === range.hi.value &&
       (range.lo.strict || range.hi.strict)
     ) {
+      return "unsat";
+    }
+  }
+
+  const truth = facts.truth.get(key);
+
+  if (truth !== undefined) {
+    const implied = rangeTruthiness(range);
+
+    if (implied !== "unknown" && (implied === "truthy") !== truth) {
+      return "unsat";
+    }
+  }
+
+  for (const tag of facts.types.get(key) ?? []) {
+    if (truth !== undefined && tagConflictsTruth(tag, truth)) {
       return "unsat";
     }
   }

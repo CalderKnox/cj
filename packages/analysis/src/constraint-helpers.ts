@@ -2,6 +2,8 @@
  * 约束求解的共享辅助与推论一致性检查（从 constraints.ts 拆出以保持单文件上限）。
  */
 
+import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
+
 import type {
   CollectedConstraint,
   ConstraintContradiction,
@@ -699,6 +701,196 @@ export function bindingTerm(bindingKey: string) {
   };
 
   return result;
+}
+
+/** 常量作为左项的 truthy/falsy/typeof/type/nullish 校验。 */
+export function applyConstantLeft(
+  constraint: CollectedConstraint,
+  value: PrimitiveConstant,
+  contradictions: ConstraintContradiction[],
+  scope: string | null
+) {
+  if (constraint.kind === "truthy" || constraint.kind === "falsy") {
+    const expected = constraint.kind === "truthy";
+
+    if (Boolean(value) === expected) {
+      return "ok";
+    }
+
+    contradictions.push(
+      contradiction(
+        "constraint-truthiness-conflict",
+        constraint.left,
+        "truthiness",
+        [constraint.kind],
+        [constraint.id],
+        scope
+      )
+    );
+
+    return "contradiction";
+  }
+
+  if (constraint.kind === "nullish") {
+    if (value === null || value === undefined) {
+      return "ok";
+    }
+
+    contradictions.push(
+      contradiction(
+        "constraint-nullish-conflict",
+        constraint.left,
+        "nullish",
+        [value],
+        [constraint.id],
+        scope
+      )
+    );
+
+    return "contradiction";
+  }
+
+  if (constraint.kind !== "typeof" && constraint.kind !== "type") {
+    return null;
+  }
+
+  const type = constantString(constraint.right);
+
+  if (type == null) {
+    return "opaque";
+  }
+
+  const matches =
+    constraint.kind === "typeof"
+      ? typeof value === type
+      : constantMatchesType(value, type);
+
+  if (matches) {
+    return "ok";
+  }
+
+  contradictions.push(
+    contradiction(
+      constraint.kind === "typeof"
+        ? "constraint-type-conflict"
+        : "constraint-type-value-conflict",
+      constraint.left,
+      constraint.kind === "typeof" ? "typeof" : "type",
+      [type, typeof value],
+      [constraint.id],
+      scope
+    )
+  );
+
+  return "contradiction";
+}
+
+/** 应用 nullish 约束并与已有确定常量检查冲突。 */
+export function applyNullish(
+  constraint: CollectedConstraint,
+  fact: ConstraintFact,
+  contradictions: ConstraintContradiction[],
+  scope: string | null
+) {
+  for (const entry of fact.constants.values()) {
+    if (entry.value !== null && entry.value !== undefined) {
+      contradictions.push(
+        contradiction(
+          "constraint-nullish-conflict",
+          constraint.left,
+          "nullish",
+          [entry.value],
+          [...entry.evidence, constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+  }
+
+  fact.nullish = true;
+  fact.evidence.add(constraint.id);
+
+  return "ok";
+}
+
+/** typeof 标签可确定的 truthiness；object 因 null 而保守返回 null。 */
+export function tagTruthiness(tag: string) {
+  if (tag === "undefined") {
+    return "falsy";
+  }
+
+  return tag === "function" || tag === "symbol" ? "truthy" : null;
+}
+
+/** 应用 truthiness 约束并检查已有常量/truthy 冲突。 */
+export function applyTruthiness(
+  constraint: CollectedConstraint,
+  fact: ConstraintFact,
+  contradictions: ConstraintContradiction[],
+  scope: string | null
+) {
+  const kind = constraint.kind === "truthy" ? "truthy" : "falsy";
+  const bucket = constraint.definite ? fact.truthiness : fact.mayTruthiness;
+
+  if (constraint.definite && bucket.size > 0 && !bucket.has(kind)) {
+    contradictions.push(
+      contradiction(
+        "constraint-truthiness-conflict",
+        constraint.left,
+        "truthiness",
+        [kind],
+        [...fact.evidence, constraint.id],
+        scope
+      )
+    );
+
+    return "contradiction";
+  }
+
+  if (constraint.definite) {
+    for (const entry of fact.constants.values()) {
+      if ((entry.value ? "truthy" : "falsy") !== kind) {
+        contradictions.push(
+          contradiction(
+            "constraint-truthiness-conflict",
+            constraint.left,
+            "truthiness",
+            [kind],
+            [...entry.evidence, constraint.id],
+            scope
+          )
+        );
+
+        return "contradiction";
+      }
+    }
+
+    for (const tag of fact.typeofs) {
+      const implied = tagTruthiness(tag);
+
+      if (implied != null && implied !== kind) {
+        contradictions.push(
+          contradiction(
+            "constraint-truthiness-conflict",
+            constraint.left,
+            "truthiness",
+            [kind, tag],
+            [...fact.typeEvidence, constraint.id],
+            scope
+          )
+        );
+
+        return "contradiction";
+      }
+    }
+  }
+
+  bucket.add(kind);
+  fact.evidence.add(constraint.id);
+
+  return "ok";
 }
 
 /** 按路径编号（或字典序）稳定排序符号路径。 */
