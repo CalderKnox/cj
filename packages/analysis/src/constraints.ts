@@ -22,15 +22,37 @@ import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG } from "./cfg.js";
+import {
+  asMap,
+  bindingTerm,
+  compareContradictions,
+  compareDeductions,
+  constantString,
+  contradiction,
+  DEFAULT_BOUND_STRICTNESS,
+  describeConstraint,
+  ensureStrictness,
+  equalityKey,
+  isSupportedConstraint,
+  JS_TYPEOF,
+  proposeDeductions,
+  relationalPair,
+  sortedPaths,
+  sortedStateEntries,
+  sortedValueEntries,
+  withinBounds,
+} from "./constraint-helpers.js";
+import type {
+  BoundStrictness,
+  BoundStrictnessMap,
+} from "./constraint-helpers.js";
 import type {
   CollectedConstraint,
-  ConstraintKind,
   ConstraintCollectionContext,
   ConstraintCollectionResult,
   ConstraintContradiction,
   ConstraintDeduction,
   ConstraintFact,
-  ConstraintLike,
   ConstraintSolveOptions,
   ConstraintSolveResult,
   ConstraintWithoutId,
@@ -40,15 +62,8 @@ import type {
 } from "./constraint-types.js";
 import { compareText, orderedCfgs } from "./cpg-graph.js";
 import type { AbstractValue } from "./lattice.js";
-import {
-  constantOf,
-  describeSymbolic,
-  isConstraintTerm,
-  stableScalar,
-  termKey,
-} from "./symbolic-shared.js";
-import type { SymbolicSymbol, SymbolicValue } from "./symbolic-shared.js";
-import type { SymbolicResult } from "./symbolic.js";
+import { constantOf, stableScalar, termKey } from "./symbolic-shared.js";
+import type { SymbolicValue } from "./symbolic-shared.js";
 import type { TypeSystemResult } from "./type-system.js";
 
 export type {
@@ -73,16 +88,6 @@ const RELATIONAL_KINDS: ReadonlySet<string> = new Set([
 ]);
 const EQUALITY_KINDS: ReadonlySet<string> = new Set(["eq", "neq"]);
 const LOOSE_KINDS: ReadonlySet<string> = new Set(["looseEq", "looseNeq"]);
-const JS_TYPEOF: ReadonlySet<string> = new Set([
-  "undefined",
-  "boolean",
-  "number",
-  "bigint",
-  "string",
-  "symbol",
-  "function",
-  "object",
-]);
 
 /** 从符号路径、抽象状态与类型结果收集约束。 */
 export function collectConstraints(context: ConstraintCollectionContext = {}) {
@@ -144,22 +149,40 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
     }
   }
 
-  if (!truncated) {
-    collectAbstractFacts(cfgs, asMap(context.abstractResults), push);
-  }
+  let inputIncomplete = false;
 
   if (!truncated) {
-    collectTypeFacts(context.typeResults ?? null, push);
+    inputIncomplete = collectAbstractFacts(
+      cfgs,
+      asMap(context.abstractResults),
+      push
+    );
+  }
+
+  if (!truncated && !inputIncomplete) {
+    const typeResults = context.typeResults ?? null;
+
+    if (typeResults?.complete === false) {
+      // An incomplete type layer can carry facts derived from partial upstream
+      // evidence; do not turn them into global may-facts.
+      inputIncomplete = true;
+    } else {
+      collectTypeFacts(typeResults, push);
+    }
   }
 
   if (truncated) {
     limitations.add("constraints-budget");
   }
 
+  if (inputIncomplete) {
+    limitations.add("constraints-input-incomplete");
+  }
+
   const result: ConstraintCollectionResult = {
     constraints,
     truncated,
-    complete: !truncated,
+    complete: !truncated && !inputIncomplete,
     limitations: [...limitations].sort(compareText),
     stats: {
       total: constraints.length,
@@ -187,6 +210,10 @@ export function solveConstraints(
   const globalFacts: FactMap = new Map();
   const pathFacts = new Map<string, FactMap>();
   const contradictions: ConstraintContradiction[] = [];
+  const boundStrictness: BoundStrictnessMap = new WeakMap<
+    ConstraintFact,
+    BoundStrictness
+  >();
   let opaque = 0;
 
   for (const constraint of constraints) {
@@ -200,7 +227,8 @@ export function solveConstraints(
       contradictions,
       constraint.source === "symbolic"
         ? `${constraint.cfgId}:${constraint.pathId ?? ""}`
-        : null
+        : null,
+      boundStrictness
     );
 
     if (verdict === "opaque") {
@@ -218,7 +246,7 @@ export function solveConstraints(
       continue;
     }
 
-    for (const deduction of proposeDeductions(fact)) {
+    for (const deduction of proposeDeductions(fact, boundStrictness)) {
       if (deductions.length >= maxDeductions) {
         truncated = true;
         break;
@@ -296,9 +324,28 @@ function collectAbstractFacts(
   abstractResults: ReadonlyMap<number, AbstractInterpretationResult>,
   push: PushConstraint
 ) {
+  let incomplete = false;
+
   for (const cfg of cfgs) {
     const result = abstractResults.get(cfg.id);
     const seen = new Set<string>();
+
+    if (result && (result.complete !== true || result.converged !== true)) {
+      // Partial / unconverged abstract states are not may-facts. Keep an
+      // explicit unknown observation for every observed binding so the solver
+      // cannot mistake an earlier complete observation for "all agree".
+      incomplete = true;
+
+      for (const bindingKey of observedBindingKeys(result.states)) {
+        const constraint = unknownAbstractConstraint(cfg.id, bindingKey, seen);
+
+        if (constraint && !push(constraint)) {
+          return incomplete;
+        }
+      }
+
+      continue;
+    }
 
     for (const [nodeId, states] of sortedStateEntries(result?.states)) {
       for (const phase of ["before", "after"] as const) {
@@ -314,12 +361,67 @@ function collectAbstractFacts(
           );
 
           if (constraint && !push(constraint)) {
-            return;
+            return incomplete;
           }
         }
       }
     }
   }
+
+  return incomplete;
+}
+
+function observedBindingKeys(
+  states:
+    | ReadonlyMap<
+        number,
+        {
+          before: import("./abstract-state.js").AbstractState;
+          after: import("./abstract-state.js").AbstractState;
+        }
+      >
+    | null
+    | undefined
+) {
+  const keys = new Set<string>();
+
+  for (const [, entries] of sortedStateEntries(states)) {
+    for (const phase of ["before", "after"] as const) {
+      for (const [key] of sortedValueEntries(entries[phase])) {
+        keys.add(key);
+      }
+    }
+  }
+
+  return [...keys].sort(compareText);
+}
+
+function unknownAbstractConstraint(
+  cfgId: number,
+  bindingKey: string,
+  seen: Set<string>
+) {
+  const key = `${cfgId}|${bindingKey}|unknown`;
+
+  if (seen.has(key)) {
+    return null;
+  }
+
+  seen.add(key);
+
+  const term = bindingTerm(bindingKey);
+  const result: ConstraintWithoutId = {
+    source: "abstract",
+    definite: false,
+    cfgId,
+    pathId: null,
+    nodeId: null,
+    kind: "unknown",
+    left: term,
+    text: `${bindingKey} is unknown`,
+  };
+
+  return result;
 }
 
 function abstractConstraint(
@@ -506,7 +608,8 @@ function applyConstraint(
   constraint: CollectedConstraint,
   facts: FactMap,
   contradictions: ConstraintContradiction[],
-  scope: string | null
+  scope: string | null,
+  boundStrictness: BoundStrictnessMap
 ) {
   if (!isSupportedConstraint(constraint)) {
     return "opaque";
@@ -572,11 +675,23 @@ function applyConstraint(
   }
 
   if (EQUALITY_KINDS.has(constraint.kind)) {
-    return applyEquality(constraint, fact, contradictions, scope);
+    return applyEquality(
+      constraint,
+      fact,
+      contradictions,
+      scope,
+      boundStrictness
+    );
   }
 
   if (RELATIONAL_KINDS.has(constraint.kind)) {
-    return applyRelational(constraint, facts, contradictions, scope);
+    return applyRelational(
+      constraint,
+      facts,
+      contradictions,
+      scope,
+      boundStrictness
+    );
   }
 
   if (LOOSE_KINDS.has(constraint.kind)) {
@@ -608,6 +723,25 @@ function applyTruthiness(
     );
 
     return "contradiction";
+  }
+
+  if (constraint.definite) {
+    for (const entry of fact.constants.values()) {
+      if ((entry.value ? "truthy" : "falsy") !== kind) {
+        contradictions.push(
+          contradiction(
+            "constraint-truthiness-conflict",
+            constraint.left,
+            "truthiness",
+            [kind],
+            [...entry.evidence, constraint.id],
+            scope
+          )
+        );
+
+        return "contradiction";
+      }
+    }
   }
 
   bucket.add(kind);
@@ -671,7 +805,8 @@ function applyEquality(
   constraint: CollectedConstraint,
   fact: ConstraintFact,
   contradictions: ConstraintContradiction[],
-  scope: string | null
+  scope: string | null,
+  boundStrictness: BoundStrictnessMap
 ) {
   const right = constantOf(constraint.right);
 
@@ -679,7 +814,7 @@ function applyEquality(
     return "opaque";
   }
 
-  const stable = stableScalar(right.value);
+  const stable = equalityKey(right.value);
 
   if (constraint.kind === "neq") {
     if (constraint.definite) {
@@ -744,6 +879,53 @@ function applyEquality(
 
       return "contradiction";
     }
+
+    const truthiness = right.value ? "truthy" : "falsy";
+
+    if (fact.truthiness.size > 0 && !fact.truthiness.has(truthiness)) {
+      contradictions.push(
+        contradiction(
+          "constraint-value-conflict",
+          constraint.left,
+          "value",
+          [right.value],
+          [...fact.evidence, constraint.id],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
+
+    const strictness = boundStrictness.get(fact) ?? DEFAULT_BOUND_STRICTNESS;
+
+    if (
+      typeof right.value === "number" &&
+      !withinBounds(
+        right.value,
+        fact.lower,
+        fact.upper,
+        strictness.lower,
+        strictness.upper
+      )
+    ) {
+      contradictions.push(
+        contradiction(
+          "constraint-range-value-conflict",
+          constraint.left,
+          "range",
+          [right.value],
+          [
+            ...(fact.lower ? [fact.lower.constraintId] : []),
+            ...(fact.upper ? [fact.upper.constraintId] : []),
+            constraint.id,
+          ],
+          scope
+        )
+      );
+
+      return "contradiction";
+    }
   }
 
   const existing = bucket.get(stable);
@@ -763,7 +945,8 @@ function applyRelational(
   constraint: CollectedConstraint,
   facts: FactMap,
   contradictions: ConstraintContradiction[],
-  scope: string | null
+  scope: string | null,
+  boundStrictness: BoundStrictnessMap
 ) {
   const pair = relationalPair(constraint);
 
@@ -782,40 +965,65 @@ function applyRelational(
     value: pair.value,
     constraintId: constraint.id,
   };
+  const strictness = ensureStrictness(boundStrictness, fact);
 
   if (pair.operator === "lt" || pair.operator === "lte") {
-    fact.upper =
-      fact.upper == null
-        ? bound
-        : tighterUpper(fact.upper, bound, pair.operator === "lt");
+    const strict = pair.operator === "lt";
+
+    if (
+      fact.upper == null ||
+      pair.value < fact.upper.value ||
+      (pair.value === fact.upper.value && strict && !strictness.upper)
+    ) {
+      fact.upper = bound;
+      strictness.upper = strict;
+    }
   } else {
-    fact.lower =
-      fact.lower == null
-        ? bound
-        : tighterLower(fact.lower, bound, pair.operator === "gt");
+    const strict = pair.operator === "gt";
+
+    if (
+      fact.lower == null ||
+      pair.value > fact.lower.value ||
+      (pair.value === fact.lower.value && strict && !strictness.lower)
+    ) {
+      fact.lower = bound;
+      strictness.lower = strict;
+    }
   }
 
   fact.evidence.add(constraint.id);
 
-  if (fact.lower && fact.upper && fact.lower.value > fact.upper.value) {
-    contradictions.push(
-      contradiction(
-        "constraint-range-conflict",
-        pair.term,
-        "range",
-        [fact.lower.value, fact.upper.value],
-        [fact.lower.constraintId, fact.upper.constraintId],
-        scope
-      )
-    );
+  if (fact.lower && fact.upper) {
+    if (
+      fact.lower.value > fact.upper.value ||
+      (fact.lower.value === fact.upper.value &&
+        (strictness.lower || strictness.upper))
+    ) {
+      contradictions.push(
+        contradiction(
+          "constraint-range-conflict",
+          pair.term,
+          "range",
+          [fact.lower.value, fact.upper.value],
+          [fact.lower.constraintId, fact.upper.constraintId],
+          scope
+        )
+      );
 
-    return "contradiction";
+      return "contradiction";
+    }
   }
 
   for (const entry of fact.constants.values()) {
     if (
       typeof entry.value === "number" &&
-      !withinBounds(entry.value, fact.lower, fact.upper)
+      !withinBounds(
+        entry.value,
+        fact.lower,
+        fact.upper,
+        strictness.lower,
+        strictness.upper
+      )
     ) {
       contradictions.push(
         contradiction(
@@ -920,377 +1128,4 @@ function ensureFact(facts: FactMap, key: string, term: SymbolicValue) {
   }
 
   return fact;
-}
-
-function proposeDeductions(fact: ConstraintFact) {
-  const deductions: ConstraintDeduction[] = [];
-
-  // 至少一个程序点上值是 unknown：不能把“唯一记录到的常量”当成
-  // “所有观察一致”。
-  if (fact.unknownObservations > 0) {
-    return deductions;
-  }
-
-  const term = describeSymbolic(fact.term);
-  const bindingKey = fact.bindingKey;
-  const range = fact.ranges.length === 1 ? fact.ranges[0] : null;
-
-  if (fact.mayConstants.size === 1 && range == null) {
-    const entry = fact.mayConstants.values().next().value;
-
-    if (!entry) {
-      return deductions;
-    }
-
-    deductions.push({
-      term,
-      bindingKey,
-      kind: "value",
-      value: entry.value,
-      evidence: [...new Set([...entry.evidence, ...fact.evidence])].sort(
-        compareText
-      ),
-      confidence: "medium",
-    });
-
-    // 唯一常量同时给出精确类型；已有 may 类型集合时不再重复推导。
-    if (fact.types.size === 0) {
-      const type = typeOfConstant(entry.value);
-
-      if (type) {
-        deductions.push({
-          term,
-          bindingKey,
-          kind: "type",
-          value: type,
-          evidence: [...entry.evidence].sort(compareText),
-          confidence: "medium",
-        });
-      }
-    }
-  }
-
-  if (fact.types.size === 1) {
-    const type = fact.types.values().next().value;
-
-    if (type) {
-      deductions.push({
-        term,
-        bindingKey,
-        kind: "type",
-        value: type,
-        evidence: [...fact.evidence].sort(compareText),
-        confidence: "medium",
-      });
-    }
-  }
-
-  if (fact.ranges.length === 1) {
-    const entry = fact.ranges[0];
-
-    if (entry) {
-      deductions.push({
-        term,
-        bindingKey,
-        kind: "range",
-        value: { min: entry.min, max: entry.max },
-        evidence: [entry.constraintId],
-        confidence: "medium",
-      });
-    }
-  }
-
-  const truthiness =
-    fact.truthiness.size === 1
-      ? fact.truthiness.values().next().value
-      : fact.mayTruthiness.size === 1
-        ? fact.mayTruthiness.values().next().value
-        : null;
-
-  if (truthiness) {
-    deductions.push({
-      term,
-      bindingKey,
-      kind: "truthiness",
-      value: truthiness,
-      evidence: [...fact.evidence].sort(compareText),
-      confidence: "medium",
-    });
-  }
-
-  return deductions;
-}
-
-function typeOfConstant<Value>(value: Value) {
-  if (value === null) {
-    return "null";
-  }
-
-  if (value === undefined) {
-    return "undefined";
-  }
-
-  const type = typeof value;
-
-  return JS_TYPEOF.has(type) ? type : null;
-}
-
-function contradiction<Value>(
-  code: string,
-  term: SymbolicValue,
-  kind: string,
-  values: readonly Value[],
-  evidence: readonly string[],
-  scope: string | null
-) {
-  const result: ConstraintContradiction = {
-    code,
-    term: describeSymbolic(term),
-    bindingKey: term.kind === "symbol" ? term.bindingKey : null,
-    kind,
-    values,
-    scope,
-    evidence: [...new Set(evidence)].sort(compareText),
-    message: `constraint contradiction (${code}) on ${describeSymbolic(term)}`,
-  };
-
-  return result;
-}
-
-function relationalPair(constraint: CollectedConstraint) {
-  const left = constantOf(constraint.left);
-  const right = constantOf(constraint.right);
-
-  if (
-    left.ok &&
-    !right.ok &&
-    typeof left.value === "number" &&
-    constraint.right
-  ) {
-    return {
-      term: constraint.right,
-      operator: flipOperator(constraint.kind),
-      value: left.value,
-    };
-  }
-
-  if (
-    right.ok &&
-    !left.ok &&
-    typeof right.value === "number" &&
-    constraint.left
-  ) {
-    return {
-      term: constraint.left,
-      operator: constraint.kind,
-      value: right.value,
-    };
-  }
-
-  return null;
-}
-
-function flipOperator(operator: ConstraintKind) {
-  const flipped: Readonly<Partial<Record<ConstraintKind, ConstraintKind>>> = {
-    lt: "gt",
-    lte: "gte",
-    gt: "lt",
-    gte: "lte",
-  };
-
-  return flipped[operator] ?? operator;
-}
-
-function tighterUpper(
-  current: NumericBound,
-  candidate: NumericBound,
-  strict: boolean
-) {
-  if (candidate.value < current.value) {
-    return candidate;
-  }
-
-  if (candidate.value === current.value && strict) {
-    return candidate;
-  }
-
-  return current;
-}
-
-function tighterLower(
-  current: NumericBound,
-  candidate: NumericBound,
-  strict: boolean
-) {
-  if (candidate.value > current.value) {
-    return candidate;
-  }
-
-  if (candidate.value === current.value && strict) {
-    return candidate;
-  }
-
-  return current;
-}
-
-function withinBounds(
-  value: number,
-  lower: NumericBound | null,
-  upper: NumericBound | null
-) {
-  if (lower && value < lower.value) {
-    return false;
-  }
-
-  if (upper && value > upper.value) {
-    return false;
-  }
-
-  return true;
-}
-
-// oxlint-disable-next-line landmines/no-explicit-return-types -- TypeScript requires a predicate signature
-function isSupportedConstraint(
-  constraint: ConstraintLike | null | undefined
-): constraint is ConstraintLike & {
-  readonly kind: ConstraintKind;
-  readonly left: SymbolicValue;
-} {
-  if (!constraint || typeof constraint.kind !== "string") {
-    return false;
-  }
-
-  if (constraint.kind === "range") {
-    return (
-      Number.isFinite(constraint.min) &&
-      Number.isFinite(constraint.max) &&
-      Boolean(constraint.left && isConstraintTerm(constraint.left))
-    );
-  }
-
-  return Boolean(
-    constraint.kind in CONSTRAINT_KIND_SET &&
-    constraint.left &&
-    isConstraintTerm(constraint.left)
-  );
-}
-
-const CONSTRAINT_KIND_SET: Readonly<Record<ConstraintKind, true>> = {
-  range: true,
-  unknown: true,
-  type: true,
-  truthy: true,
-  falsy: true,
-  nullish: true,
-  eq: true,
-  neq: true,
-  looseEq: true,
-  looseNeq: true,
-  lt: true,
-  lte: true,
-  gt: true,
-  gte: true,
-  typeof: true,
-};
-
-function constantString(value: SymbolicValue | null | undefined) {
-  const constant = constantOf(value);
-
-  return constant.ok && typeof constant.value === "string"
-    ? constant.value
-    : null;
-}
-
-function describeConstraint(constraint: ConstraintLike) {
-  const left = describeSymbolic(constraint.left ?? null);
-
-  if (constraint.kind === "truthy" || constraint.kind === "falsy") {
-    return `${left} is ${constraint.kind}`;
-  }
-
-  return `${left} ${constraint.kind ?? "?"} ${describeSymbolic(constraint.right ?? null)}`;
-}
-
-function bindingTerm(bindingKey: string) {
-  const result: SymbolicSymbol = {
-    kind: "symbol",
-    id: `b:${bindingKey}`,
-    name: bindingKey,
-    bindingKey,
-  };
-
-  return result;
-}
-
-function sortedPaths(paths: SymbolicResult["paths"]) {
-  return [...paths].sort((left, right) => {
-    const leftIndex = Number(String(left.id).replace(/^p/, ""));
-    const rightIndex = Number(String(right.id).replace(/^p/, ""));
-
-    if (Number.isFinite(leftIndex) && Number.isFinite(rightIndex)) {
-      return leftIndex - rightIndex;
-    }
-
-    return compareText(String(left.id), String(right.id));
-  });
-}
-
-function sortedStateEntries(
-  states:
-    | ReadonlyMap<
-        number,
-        {
-          before: import("./abstract-state.js").AbstractState;
-          after: import("./abstract-state.js").AbstractState;
-        }
-      >
-    | null
-    | undefined
-) {
-  if (!(states instanceof Map)) {
-    return [];
-  }
-
-  return [...states.entries()].sort((left, right) => left[0] - right[0]);
-}
-
-function sortedValueEntries(
-  state: ReadonlyMap<string | symbol, AbstractValue>
-) {
-  const result: [string, AbstractValue][] = [];
-
-  for (const [key, value] of state) {
-    if (typeof key === "string") {
-      result.push([key, value]);
-    }
-  }
-
-  return result.sort((left, right) => compareText(left[0], right[0]));
-}
-
-function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {
-  return value instanceof Map ? value : new Map<number, Entry>();
-}
-
-function compareContradictions(
-  left: ConstraintContradiction,
-  right: ConstraintContradiction
-) {
-  return (
-    compareText(left.scope ?? "", right.scope ?? "") ||
-    compareText(left.term, right.term) ||
-    compareText(left.code, right.code) ||
-    compareText(String(left.values), String(right.values))
-  );
-}
-
-function compareDeductions(
-  left: ConstraintDeduction,
-  right: ConstraintDeduction
-) {
-  return (
-    compareText(left.term, right.term) ||
-    compareText(left.kind, right.kind) ||
-    compareText(String(left.value), String(right.value))
-  );
 }

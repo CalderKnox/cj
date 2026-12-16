@@ -1,9 +1,13 @@
 import { runAbstractInterpretation } from "@cj/analysis/abstract-interpretation.js";
+import type { AbstractInterpretationResult } from "@cj/analysis/abstract-interpretation.js";
+import type { AbstractState } from "@cj/analysis/abstract-state.js";
 import {
   collectConstraints,
   solveConstraints,
 } from "@cj/analysis/constraints.js";
 import type { CollectedConstraint } from "@cj/analysis/constraints.js";
+import { constantValue } from "@cj/analysis/lattice.js";
+import type { AbstractValue } from "@cj/analysis/lattice.js";
 import type {
   SymbolicConstant,
   SymbolicSymbol,
@@ -372,5 +376,252 @@ describe(solveConstraints, () => {
     expect(JSON.stringify(solveConstraints(collected.constraints))).toBe(
       JSON.stringify(solveConstraints(collected.constraints))
     );
+  });
+
+  it("does not derive deductions from incomplete or unconverged abstract results", () => {
+    const fixture = buildFixture(`
+      function f() { const answer = 42; return answer; }
+    `);
+    const cfg = fixture.program;
+    const state: AbstractState = new Map<string | symbol, AbstractValue>();
+    state.set("answer", constantValue(42));
+    const states = new Map([
+      [
+        cfg.entry,
+        {
+          before: new Map<string | symbol, AbstractValue>(),
+          after: state,
+        },
+      ],
+    ]);
+    const base = {
+      cfg,
+      states,
+      branchFeasibility: new Map(),
+      findings: [],
+      limitations: [],
+      iterations: 1,
+    };
+    const complete = {
+      ...base,
+      complete: true,
+      converged: true,
+    } satisfies AbstractInterpretationResult;
+
+    const completeCollected = collectConstraints({
+      programCFG: fixture,
+      abstractResults: new Map([[cfg.id, complete]]),
+    });
+    const completeSolved = solveConstraints(completeCollected.constraints);
+
+    expect(completeCollected.complete).toBe(true);
+    expect(
+      completeSolved.deductions.some(
+        (entry) => entry.kind === "value" && entry.value === 42
+      )
+    ).toBe(true);
+
+    const partialResults = [
+      { ...base, complete: false, converged: true },
+      { ...base, complete: true, converged: false },
+    ] satisfies AbstractInterpretationResult[];
+
+    for (const result of partialResults) {
+      const collected = collectConstraints({
+        programCFG: fixture,
+        abstractResults: new Map([[cfg.id, result]]),
+      });
+      const solved = solveConstraints(collected.constraints);
+
+      expect(collected.complete).toBe(false);
+      expect(collected.limitations).toContain("constraints-input-incomplete");
+      expect(
+        collected.constraints.some((entry) => entry.kind === "unknown")
+      ).toBe(true);
+      expect(
+        solved.deductions.some(
+          (entry) => entry.kind === "value" && entry.value === 42
+        )
+      ).toBe(false);
+    }
+  });
+
+  it("only derives deductions when all cross-category observations agree", () => {
+    const { fixture, abstractResults, symbolicResults } = analyze(`
+      function f(y) {
+        let x = 1;
+        x = "pre" + y;
+        return x;
+      }
+    `);
+    const solved = solveConstraints(
+      collectConstraints({
+        programCFG: fixture,
+        abstractResults,
+        symbolicResults,
+      }).constraints
+    );
+
+    expect(
+      solved.deductions.some(
+        (entry) => entry.kind === "value" && entry.value === 1
+      )
+    ).toBe(false);
+    expect(
+      solved.deductions.some(
+        (entry) => entry.kind === "type" && entry.value === "string"
+      )
+    ).toBe(false);
+
+    const ranged = analyze(`
+      function f() {
+        let x = 0;
+        x++;
+        return x;
+      }
+    `);
+    const rangedSolved = solveConstraints(
+      collectConstraints({
+        programCFG: ranged.fixture,
+        abstractResults: ranged.abstractResults,
+      }).constraints
+    );
+
+    expect(
+      rangedSolved.deductions.some(
+        (entry) => entry.kind === "value" && entry.value === 0
+      )
+    ).toBe(false);
+    expect(
+      rangedSolved.deductions.some((entry) => entry.kind === "range")
+    ).toBe(false);
+  });
+
+  it("tracks strict relational bounds and checks equalities against them", () => {
+    const strictConflict = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "lt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "gt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(defined(strictConflict.contradictions[0]).code).toBe(
+      "constraint-range-conflict"
+    );
+
+    const inclusive = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "lte",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "gte",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(inclusive.contradictions).toEqual([]);
+
+    const boundThenValue = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "gt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(defined(boundThenValue.contradictions[0]).code).toBe(
+      "constraint-range-value-conflict"
+    );
+
+    const valueThenBound = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "lt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(defined(valueThenBound.contradictions[0]).code).toBe(
+      "constraint-range-value-conflict"
+    );
+
+    const negativeZero = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(0),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(-0),
+      }),
+    ]);
+
+    expect(negativeZero.contradictions).toEqual([]);
+
+    const signedConflict = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(0),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "neq",
+        left: symbol("n"),
+        right: constant(-0),
+      }),
+    ]);
+
+    expect(defined(signedConflict.contradictions[0]).code).toBe(
+      "constraint-equality-conflict"
+    );
+
+    const truthinessValue = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        kind: "truthy",
+        left: symbol("n"),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        kind: "eq",
+        left: symbol("n"),
+        right: constant(0),
+      }),
+    ]);
+
+    expect(truthinessValue.contradictions).toHaveLength(1);
   });
 });
