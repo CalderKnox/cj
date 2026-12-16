@@ -168,6 +168,25 @@ describe("class reconstruction pass: accept (narrow subset)", () => {
     expect(decisions(stats)).toHaveLength(0);
   });
 
+  it("accepts the base used by the one-premise refusal checks", () => {
+    // 下面每个拒绝样例都只在这份可接受基线上增加一条语句；基线必须
+    // accept，才能证明拒绝来自新增的身份 / 描述符用法。
+    const code = `(function () {
+  function P(x) {
+    this.x = x;
+  }
+  P.prototype.get = function () {
+    return this.x;
+  };
+})();`;
+    const { output, stats } = runPass(code);
+
+    expect(output).not.toBe(baseline(code));
+    expect(output).toContain("class ");
+    expect(decisions(stats)).toHaveLength(1);
+    expect(firstOf(decisions(stats))).toMatchObject({ verdict: "accept" });
+  });
+
   it("does not touch unrelated prototype assignments on other bindings", () => {
     // 候选必须同时具有本地函数声明与 `Foo.prototype` 引用；普通对象原型
     // 赋值与本 pass 无关。
@@ -336,6 +355,60 @@ describe("class reconstruction pass: refuse (static guards)", () => {
       code: "computed-key",
     });
   });
+
+  // 每个样例都只在上面的可接受基线上增加一条身份 / 描述符用法。
+  for (const [title, statement, check, code] of [
+    [
+      "rejects instanceof against the constructor binding",
+      `console.log(new P(1) instanceof P);`,
+      "prototype-identity",
+      "instanceof",
+    ],
+    [
+      "rejects Object.getOwnPropertyDescriptor on the prototype",
+      `console.log(Object.getOwnPropertyDescriptor(P.prototype, "get"));`,
+      "property-descriptor",
+      "descriptor-observation",
+    ],
+    [
+      "rejects Object.getOwnPropertyNames on the prototype",
+      `console.log(Object.getOwnPropertyNames(P.prototype));`,
+      "property-descriptor",
+      "descriptor-observation",
+    ],
+    [
+      "rejects Reflect.ownKeys on the prototype",
+      `console.log(Reflect.ownKeys(P.prototype));`,
+      "property-descriptor",
+      "descriptor-observation",
+    ],
+    [
+      "rejects Object.setPrototypeOf on the prototype",
+      `Object.setPrototypeOf(P.prototype, {});`,
+      "prototype-identity",
+      "prototype-reflection",
+    ],
+    [
+      "rejects Object.defineProperty data-property writes on the prototype",
+      `Object.defineProperty(P.prototype, "get", { value: function () {} });`,
+      "property-descriptor",
+      "descriptor-write",
+    ],
+  ] as const) {
+    it(title, () => {
+      const source = withPrototypeMethod(statement);
+      const { output, stats } = runPass(source);
+      const entries = decisions(stats);
+      const [entry] = entries;
+
+      // 拒绝时不能有部分改写：输出与仅 parse + generate 的基线逐字节一致。
+      expect(output).toBe(baseline(source));
+      expect(entries).toHaveLength(1);
+      expect(entry).toMatchObject({ verdict: "reject", check, code });
+      // 不能落入与样例无关的通用兜底错误。
+      expect(entry?.check).not.toBe("guard");
+    });
+  }
 });
 
 describe("class reconstruction pass: determinism and pure decisions", () => {
