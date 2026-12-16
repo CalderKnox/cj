@@ -1013,6 +1013,20 @@ function crossValidateConcolic(
       continue;
     }
 
+    // 符号执行自身未完成（如调用边界 / 预算限制）时，单条路径的决策不能
+    // 当作可靠的具体证据；必须计入 incomplete 而不是参与比对。
+    if (result.complete !== true) {
+      incomplete += 1;
+      limitations.push("concolic-incomplete");
+      functionsReport.push({
+        cfgId,
+        name: cfg?.name ?? null,
+        matched: 0,
+        disagreements: 0,
+      });
+      continue;
+    }
+
     const localObserved = new Map<number, ReadonlySet<BranchDirection>>();
 
     for (const entry of observed.values()) {

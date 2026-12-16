@@ -264,6 +264,30 @@ describe("dynamic cross-validation", () => {
     expect(dynamicOf(report).concolic.disagreements).toBe(0);
   });
 
+  it("does not accept incomplete concolic paths as concrete evidence", () => {
+    const source = [
+      "function f(x) {",
+      "  const y = helper();",
+      "  if (x) { return y; }",
+      "  return 0;",
+      "}",
+    ].join("\n");
+    const testLine = lineOf(source, "if (x)");
+
+    const report = analyzeProgram(source, {
+      dynamic: observe(source, {
+        branches: [{ line: testLine, taken: true }],
+        inputs: { functions: { f: [true] } },
+      }),
+    });
+    const dynamic = dynamicOf(report);
+
+    expect(dynamic.concolic.incomplete).toBeGreaterThanOrEqual(1);
+    expect(dynamic.concolic.matched).toBe(0);
+    expect(dynamic.limitations).toContain("concolic-incomplete");
+    expect(dynamic.complete).toBe(false);
+  });
+
   it("rejects stale evidence and evidence with no events", () => {
     const stale = analyzeProgram(BRANCH_FIXTURE, {
       dynamic: {
