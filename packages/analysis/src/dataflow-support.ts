@@ -330,18 +330,14 @@ export function keyBudget(cfg: FunctionCFG, keyCount: number) {
   return (cfg.nodes.length + 1) * (keyCount + 1) * 2 + 100;
 }
 
-/** 只增集合 join；相等或一方为空时复用输入。 */
+/** 只增集合 join；不修改任何输入集合。 */
 export function joinSets(left: Set<string>, right: ReadonlySet<string>) {
   if (right.size === 0) {
     return left;
   }
 
   if (left.size === 0) {
-    for (const value of right) {
-      left.add(value);
-    }
-
-    return left;
+    return new Set(right);
   }
 
   let merged: Set<string> | null = null;

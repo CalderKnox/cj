@@ -1,4 +1,5 @@
 import type { FunctionCFG } from "@cj/analysis/cfg.js";
+import { joinSets } from "@cj/analysis/dataflow-support.js";
 import {
   analyzeLiveness,
   analyzeReachingDefinitions,
@@ -6,6 +7,7 @@ import {
   collectDefinitions,
 } from "@cj/analysis/dataflow.js";
 import type { ReferenceIndex } from "@cj/analysis/references.js";
+import fc from "fast-check";
 import { describe, it, expect } from "vitest";
 
 import { requireValue } from "./fixtures.js";
@@ -608,5 +610,35 @@ describe(buildDataFlow, () => {
     );
 
     expect(report.findings).toEqual(ordered);
+  });
+});
+
+describe(joinSets, () => {
+  it("does not mutate an empty left set shared as solver entry state", () => {
+    const shared = new Set<string>();
+    const joined = joinSets(shared, new Set(["d0"]));
+
+    expect(joined).toEqual(new Set(["d0"]));
+    expect(shared.size).toBe(0);
+  });
+
+  it("returns the union without mutating either input for any pair of sets", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.string({ maxLength: 4 })),
+        fc.uniqueArray(fc.string({ maxLength: 4 })),
+        (leftItems, rightItems) => {
+          const left = new Set(leftItems);
+          const right = new Set(rightItems);
+          const joined = joinSets(left, right);
+
+          expect(new Set(joined)).toEqual(
+            new Set([...leftItems, ...rightItems])
+          );
+          expect(new Set(left)).toEqual(new Set(leftItems));
+          expect(new Set(right)).toEqual(new Set(rightItems));
+        }
+      )
+    );
   });
 });
