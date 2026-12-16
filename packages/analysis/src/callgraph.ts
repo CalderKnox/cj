@@ -155,8 +155,11 @@ export function buildCallGraph(
     loc: cfg.node?.loc ?? null,
   }));
 
-  const truncated = ir.opsTruncated;
-  const selected = ir.ops;
+  const selected =
+    maxOps !== undefined && ir.ops.length > maxOps
+      ? ir.ops.slice(0, maxOps)
+      : ir.ops;
+  const truncated = ir.opsTruncated || selected.length < ir.ops.length;
   const diagnostics = verifyOps(selected, {
     requireResolution: true,
     partial: truncated,
@@ -313,10 +316,12 @@ function bindingKeyOfFunction(cfg: FunctionCFG, table: BindingTable) {
     return null;
   }
 
+  const own = cfg.path.isFunctionExpression?.()
+    ? cfg.path.scope?.getBinding?.(name)
+    : null;
+  const outer = cfg.path.parentPath?.scope?.getBinding?.(name);
   const binding =
-    cfg.path.parentPath?.scope?.getBinding?.(name) ??
-    cfg.path.scope?.getBinding?.(name) ??
-    null;
+    (own ?? outer ?? cfg.path.scope?.getBinding?.(name) ?? null) || null;
 
   return binding ? table.keyOf(binding, name) : null;
 }
@@ -403,9 +408,11 @@ function buildSummaries(
 
 function uniqueStrings(values: readonly (string | null)[]) {
   const result: string[] = [];
+  const seen = new Set<string>();
 
   for (const value of values) {
-    if (value != null && !result.includes(value)) {
+    if (value != null && !seen.has(value)) {
+      seen.add(value);
       result.push(value);
     }
   }

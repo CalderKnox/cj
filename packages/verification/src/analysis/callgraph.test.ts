@@ -1,5 +1,10 @@
 import { buildCallGraph } from "@cj/analysis/callgraph.js";
 import type { CallGraph } from "@cj/analysis/callgraph.js";
+import { buildProgramIR } from "@cj/analysis/ir.js";
+import {
+  createBindingTable,
+  extractReferences,
+} from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
@@ -324,6 +329,43 @@ describe(buildCallGraph, () => {
     const methodCall = defined(mutated.calls.find((call) => call.name === "m"));
     expect(methodCall).toBeTruthy();
     expect(methodCall.resolution).not.toBe("method");
+  });
+
+  it("keeps a named function expression on its own binding key", () => {
+    const fixture = buildFixture("const g = 1; foo(function g() {});");
+    const table = createBindingTable();
+
+    for (const cfg of fixture.functions) {
+      extractReferences(cfg, table);
+    }
+
+    const outerKey = table.keyOf(
+      fixture.program.path.scope.getBinding("g"),
+      "g"
+    );
+    const named = defined(
+      fixture.functions.find(
+        (cfg) => cfg.kind === "function" && cfg.name === "g"
+      )
+    );
+    const ownKey = table.keyOf(named.path.scope.getBinding("g"), "g");
+    const graph = buildCallGraph(fixture);
+    const fn = functionNamed(graph, "g");
+
+    expect(fn.bindingKey).toBe(ownKey);
+    expect(fn.bindingKey).not.toBe(outerKey);
+  });
+
+  it("applies maxCalls to a caller-supplied IR and reports truncation", () => {
+    const fixture = buildFixture("f(); g(); h();");
+    const graph = buildCallGraph(fixture, {
+      ir: buildProgramIR(fixture),
+      maxCalls: 1,
+    });
+
+    expect(graph.calls).toHaveLength(1);
+    expect(graph.limitations).toContain("call-budget");
+    expect(graph.complete).toBe(false);
   });
 
   it("is deterministic for identical input", () => {
