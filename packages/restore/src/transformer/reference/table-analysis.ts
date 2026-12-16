@@ -445,9 +445,11 @@ function isSafeTableReference(reference: NodePath) {
     return true;
   }
 
-  // table.push(...) / table[0](...) / new table[0]()
+  // table.push(...) / table[0](...) / new table[0]() / table[0]?.()
   if (
-    (parent.isCallExpression() || parent.isNewExpression()) &&
+    (parent.isCallExpression() ||
+      parent.isNewExpression() ||
+      parent.isOptionalCallExpression()) &&
     parent.node.callee === memberPath.node
   ) {
     return key != null && READ_ONLY_METHODS.has(key);
