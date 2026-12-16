@@ -240,6 +240,7 @@ export function buildAllowedWrapperStatements({
   readonly roots: readonly WebpackRoot[];
 }) {
   const allowed = new Set<t.Node>();
+  const rootNodes = new Set<t.Node>();
 
   allowed.add(requireDefinition.statementNode);
 
@@ -256,23 +257,47 @@ export function buildAllowedWrapperStatements({
 
     if (statement) {
       allowed.add(statement.node);
+      rootNodes.add(statement.node);
     }
   }
 
-  return allowed;
+  return { allowed, rootNodes };
 }
 
 /** wrapper body 只允许 runtime 定义、模块表 / 缓存声明与入口调用语句。 */
 export function validateWrapperStatements(
   bodyPaths: readonly NodePath[],
-  allowed: ReadonlySet<t.Node>
+  {
+    allowed,
+    rootNodes,
+  }: {
+    readonly allowed: ReadonlySet<t.Node>;
+    readonly rootNodes: ReadonlySet<t.Node>;
+  }
 ) {
+  let seenRoot = false;
+
   for (const statementPath of bodyPaths) {
     if (!allowed.has(statementPath.node)) {
       return refusal(
         "unsupported-runtime",
         "wrapper-statement",
         "wrapper body 含 runtime 之外的语句"
+      );
+    }
+
+    if (rootNodes.has(statementPath.node)) {
+      seenRoot = true;
+      continue;
+    }
+
+    // 入口调用之前的声明语句必须全部先执行；否则入口可能读取尚未初始化
+    // 的 cache / 模块表 / require 绑定，而静态展开会直接成功。
+    if (seenRoot) {
+      return refusal(
+        "unsupported-runtime",
+        "wrapper-statement-order",
+        "wrapper 入口调用之后仍含 runtime 声明语句"
       );
     }
   }

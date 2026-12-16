@@ -402,6 +402,11 @@ function findRequireDefinition(bodyPaths: readonly NodePath[]) {
       continue;
     }
 
+    // 多声明符会夹带未证明的初始化副作用，解包会随 wrapper 一起丢弃。
+    if (statementPath.node.declarations.length !== 1) {
+      continue;
+    }
+
     for (const declaratorPath of statementPath.get("declarations")) {
       if (
         t.isIdentifier(declaratorPath.node.id, { name: REQUIRE_NAME }) &&

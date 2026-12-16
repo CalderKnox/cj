@@ -445,6 +445,140 @@ describe("webpack unpack pass: refuse", () => {
       maxFactories: MAX_WEBPACK_MODULES,
     });
   });
+
+  it("refuses multi-declarator runtime declarations", () => {
+    const testCase = caseFor("webpack4-static-graph");
+    const source = testCase.obfuscated.replace(
+      "var installedModules = {};",
+      'var installedModules = {}, sideEffect = (console.log("setup"), 1);'
+    );
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "runtime-cache",
+    });
+  });
+
+  it("refuses multi-declarator static module maps", () => {
+    const testCase = caseFor("webpack5-static-graph");
+    const source = testCase.obfuscated.replace(
+      "var __webpack_modules__ = {",
+      'var sideEffect = (console.log("setup"), 1), __webpack_modules__ = {'
+    );
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "module-map-missing",
+    });
+  });
+
+  it("refuses root requires that precede runtime definitions", () => {
+    const source = `(function (modules) {
+  return __webpack_require__(0);
+  var installedModules = {};
+  function __webpack_require__(moduleId) {
+    if (installedModules[moduleId]) return installedModules[moduleId].exports;
+    var module = (installedModules[moduleId] = { exports: {} });
+    modules[moduleId](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+})({
+  0: function (module, exports) {
+    module.exports = "ok";
+  }
+});`;
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "wrapper-statement-order",
+    });
+  });
+
+  it("refuses runtime factory invocations that are not eagerly executed once", () => {
+    const source = `(function (modules) {
+  var installedModules = {};
+  function __webpack_require__(moduleId) {
+    if (installedModules[moduleId]) return installedModules[moduleId].exports;
+    var module = (installedModules[moduleId] = { exports: {} });
+    for (var i = 0; i < 2; i++) {
+      modules[moduleId](module, module.exports, __webpack_require__);
+    }
+    return module.exports;
+  }
+  return __webpack_require__(0);
+})({
+  0: function (module, exports) {
+    module.exports = "ok";
+  }
+});`;
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "runtime-invocation-deferred",
+    });
+  });
+
+  it("refuses runtimes whose module is not stored in the cache slot", () => {
+    const source = `(function (modules) {
+  var installedModules = {};
+  function __webpack_require__(moduleId) {
+    if (installedModules[moduleId]) return installedModules[moduleId].exports;
+    var module = { exports: {} };
+    modules[moduleId](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  return __webpack_require__(0);
+})({
+  0: function (module, exports) {
+    module.exports = "ok";
+  }
+});`;
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "runtime-cache",
+    });
+  });
+
+  it("refuses runtimes that check the cache after populating the slot", () => {
+    const source = `(function (modules) {
+  var installedModules = {};
+  function __webpack_require__(moduleId) {
+    var module = (installedModules[moduleId] = { exports: {} });
+    if (installedModules[moduleId]) return installedModules[moduleId].exports;
+    modules[moduleId](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  return __webpack_require__(0);
+})({
+  0: function (module, exports) {
+    module.exports = "ok";
+  }
+});`;
+    const { output, stats } = runPass(source);
+
+    expect(output).toBe(baseline(source));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "supported-runtime",
+      code: "runtime-cache",
+    });
+  });
 });
 
 describe("webpack unpack pass: no candidate / fail-closed", () => {

@@ -1,7 +1,11 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { factoryRefusal, staticMemberName } from "../factory-graph.js";
+import {
+  eagerCallRefusal,
+  factoryRefusal,
+  staticMemberName,
+} from "../factory-graph.js";
 import { REQUIRE_NAME, RUNTIME_GLOBALS } from "./constants.js";
 
 /** A statically identified standard factory invocation. */
@@ -204,6 +208,18 @@ export function validateRuntime({
     );
   }
 
+  const cacheIssue = validateCacheStructure({
+    requirePath,
+    invocation,
+    moduleBinding,
+    cacheBinding: cacheInfo.cacheBinding,
+    moduleIdParam,
+  });
+
+  if (cacheIssue) {
+    return cacheIssue;
+  }
+
   if (!hostState.cacheKeyed) {
     return refusal(
       "unsupported-runtime",
@@ -326,6 +342,473 @@ function matchFactoryInvocation(
     moduleIdentifier: moduleArgument.name,
     requireSelf: requireArgument,
   };
+}
+
+interface CacheStructureInput {
+  readonly requirePath: NodePath<t.Function>;
+  readonly invocation: FactoryInvocation;
+  readonly moduleBinding: Binding;
+  readonly cacheBinding: Binding;
+  readonly moduleIdParam: string;
+}
+
+/**
+ * 证明 runtime 的缓存与调用形态足以支撑静态展开：
+ * - factory 调用位于 require 体的立即执行路径上；
+ * - cache 初始化为空对象，且 module 先被写入 cache[moduleId]；
+ * - 调用前存在按 moduleId 返回缓存 exports 的分支；
+ * - 调用后直接返回 module.exports。
+ */
+function validateCacheStructure({
+  requirePath,
+  invocation,
+  moduleBinding,
+  cacheBinding,
+  moduleIdParam,
+}: CacheStructureInput) {
+  if (eagerCallRefusal(invocation.path, requirePath)) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-invocation-deferred",
+      "factory 调用不在 require 的立即执行路径上"
+    );
+  }
+
+  const bodyPath = requirePath.get("body");
+
+  if (!bodyPath.isBlockStatement()) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-body",
+      "__webpack_require__ 必须使用块体"
+    );
+  }
+
+  const statements = bodyPath.get("body");
+  const invocationStatement = invocation.path.getStatementParent();
+  const invocationIndex = statements.findIndex(
+    (statement) => statement.node === invocationStatement?.node
+  );
+
+  if (
+    !invocationStatement ||
+    invocationStatement.parentPath?.node !== bodyPath.node ||
+    invocationIndex < 0
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-invocation-deferred",
+      "factory 调用必须是 require 体的直接语句"
+    );
+  }
+
+  const cacheName = cacheBinding.identifier?.name;
+
+  if (!cacheName || !cacheBinding.constant) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module cache 绑定必须不可变"
+    );
+  }
+
+  if (!isCacheDeclaration(cacheBinding)) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module cache 必须初始化为空对象字面量"
+    );
+  }
+
+  const moduleInit = validateModuleInitialization({
+    moduleBinding,
+    cacheBinding,
+    cacheName,
+    moduleIdParam,
+    bodyNode: bodyPath.node,
+    statements,
+    invocationIndex,
+  });
+
+  if (!moduleInit.ok) {
+    return moduleInit;
+  }
+
+  if (
+    !hasCacheHitBranch(
+      statements,
+      moduleInit.index,
+      cacheBinding,
+      cacheName,
+      moduleIdParam
+    )
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "runtime 缺少按模块 id 返回缓存 exports 的入口"
+    );
+  }
+
+  if (
+    !returnsModuleExportsAfterInvocation(
+      statements,
+      invocationIndex,
+      invocation.moduleIdentifier,
+      moduleBinding
+    )
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-return",
+      "runtime 未在调用后直接返回 module.exports"
+    );
+  }
+
+  return null;
+}
+
+function isCacheDeclaration(cacheBinding: Binding) {
+  const path = cacheBinding.path;
+
+  if (!path.isVariableDeclarator()) {
+    return false;
+  }
+
+  const init = path.node.init;
+
+  return Boolean(
+    init &&
+    t.isObjectExpression(init) &&
+    init.properties.length === 0 &&
+    path.parentPath?.isVariableDeclaration() &&
+    path.parentPath.node.declarations.length === 1
+  );
+}
+
+function validateModuleInitialization({
+  moduleBinding,
+  cacheBinding,
+  cacheName,
+  moduleIdParam,
+  bodyNode,
+  statements,
+  invocationIndex,
+}: {
+  readonly moduleBinding: Binding;
+  readonly cacheBinding: Binding;
+  readonly cacheName: string;
+  readonly moduleIdParam: string;
+  readonly bodyNode: t.BlockStatement;
+  readonly statements: readonly NodePath[];
+  readonly invocationIndex: number;
+}) {
+  const declarator = moduleBinding.path;
+
+  if (!declarator.isVariableDeclarator()) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module 必须在变量声明中初始化为 cache 槽位"
+    );
+  }
+
+  const declaration = declarator.parentPath;
+
+  if (
+    !declaration?.isVariableDeclaration() ||
+    declaration.parentPath?.node !== bodyNode ||
+    declaration.node.declarations.length !== 1
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module 声明必须是 require 体的单一 declarator 语句"
+    );
+  }
+
+  const statementIndex = statements.findIndex(
+    (statement) => statement.node === declaration.node
+  );
+
+  if (statementIndex < 0 || statementIndex >= invocationIndex) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module 必须在 factory 调用之前写入 cache"
+    );
+  }
+
+  if (declarator.scope.getBinding(cacheName) !== cacheBinding) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module 初始化必须写入当前 runtime cache"
+    );
+  }
+
+  const init = unwrapParenthesized(declarator.node.init);
+
+  if (
+    !t.isAssignmentExpression(init) ||
+    init.operator !== "=" ||
+    !isCacheMemberNode(init.left, cacheName, moduleIdParam) ||
+    !isModuleExportsObject(init.right)
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-cache",
+      "module 初始化必须写入 cache[moduleId] = { exports: {} }"
+    );
+  }
+
+  return { ok: true as const, index: statementIndex };
+}
+
+function hasCacheHitBranch(
+  statements: readonly NodePath[],
+  hitLimit: number,
+  cacheBinding: Binding,
+  cacheName: string,
+  moduleIdParam: string
+) {
+  const aliases = new Set<Binding>();
+
+  for (let index = 0; index < hitLimit; index += 1) {
+    const statement = statements[index];
+
+    if (!statement) {
+      continue;
+    }
+
+    if (
+      statement.isIfStatement() &&
+      returnsCachedExports(
+        statement,
+        cacheBinding,
+        cacheName,
+        moduleIdParam,
+        aliases
+      )
+    ) {
+      return true;
+    }
+
+    collectCacheAliases(
+      statement,
+      cacheBinding,
+      cacheName,
+      moduleIdParam,
+      aliases
+    );
+  }
+
+  return false;
+}
+
+function returnsCachedExports(
+  path: NodePath<t.IfStatement>,
+  cacheBinding: Binding,
+  cacheName: string,
+  moduleIdParam: string,
+  aliases: ReadonlySet<Binding>
+) {
+  if (!pathReferencesCache(path.get("test"), cacheBinding, aliases)) {
+    return false;
+  }
+
+  const returned = singleReturnStatement(path.get("consequent"));
+
+  if (!returned) {
+    return false;
+  }
+
+  const argument = returned.node.argument;
+
+  if (
+    !t.isMemberExpression(argument) ||
+    staticMemberName(argument) !== "exports"
+  ) {
+    return false;
+  }
+
+  const { object } = argument;
+
+  if (isCacheMemberNode(object, cacheName, moduleIdParam)) {
+    return returned.scope.getBinding(cacheName) === cacheBinding;
+  }
+
+  if (t.isIdentifier(object)) {
+    const binding = returned.scope.getBinding(object.name);
+
+    return Boolean(binding && aliases.has(binding));
+  }
+
+  return false;
+}
+
+function singleReturnStatement(path: NodePath) {
+  if (path.isReturnStatement()) {
+    return path;
+  }
+
+  if (!path.isBlockStatement()) {
+    return null;
+  }
+
+  const [only] = path.get("body");
+
+  return only?.isReturnStatement() ? only : null;
+}
+
+function pathReferencesCache(
+  path: NodePath,
+  cacheBinding: Binding,
+  aliases: ReadonlySet<Binding>
+) {
+  const matches = (candidate: NodePath) => {
+    if (!candidate.isIdentifier()) {
+      return false;
+    }
+
+    const binding = candidate.scope.getBinding(candidate.node.name);
+
+    return binding === cacheBinding || Boolean(binding && aliases.has(binding));
+  };
+
+  if (matches(path)) {
+    return true;
+  }
+
+  let found = false;
+
+  path.traverse({
+    ReferencedIdentifier(candidate) {
+      if (!found && matches(candidate)) {
+        found = true;
+      }
+    },
+  });
+
+  return found;
+}
+
+function collectCacheAliases(
+  statementPath: NodePath,
+  cacheBinding: Binding,
+  cacheName: string,
+  moduleIdParam: string,
+  aliases: Set<Binding>
+) {
+  if (
+    !statementPath.isVariableDeclaration() ||
+    statementPath.node.declarations.length !== 1
+  ) {
+    return;
+  }
+
+  const [declarator] = statementPath.get("declarations");
+
+  if (!declarator?.isVariableDeclarator()) {
+    return;
+  }
+
+  const { id } = declarator.node;
+  const init = unwrapParenthesized(declarator.node.init);
+
+  if (
+    !t.isIdentifier(id) ||
+    !init ||
+    !isCacheMemberNode(init, cacheName, moduleIdParam) ||
+    declarator.scope.getBinding(cacheName) !== cacheBinding
+  ) {
+    return;
+  }
+
+  const binding = declarator.scope.getBinding(id.name);
+
+  if (binding?.identifier === id) {
+    aliases.add(binding);
+  }
+}
+
+function returnsModuleExportsAfterInvocation(
+  statements: readonly NodePath[],
+  invocationIndex: number,
+  moduleName: string,
+  moduleBinding: Binding
+) {
+  return statements.slice(invocationIndex + 1).some((statement) => {
+    if (!statement.isReturnStatement()) {
+      return false;
+    }
+
+    const argumentPath = statement.get("argument");
+
+    if (
+      !argumentPath?.isMemberExpression() ||
+      staticMemberName(argumentPath.node) !== "exports"
+    ) {
+      return false;
+    }
+
+    const objectPath = argumentPath.get("object");
+
+    return Boolean(
+      objectPath.isIdentifier() &&
+      objectPath.node.name === moduleName &&
+      objectPath.scope.getBinding(moduleName) === moduleBinding
+    );
+  });
+}
+
+function isCacheMemberNode(
+  node: t.Node | null | undefined,
+  cacheName: string,
+  moduleIdParam: string
+) {
+  return Boolean(
+    t.isMemberExpression(node) &&
+    node.computed &&
+    t.isIdentifier(node.object, { name: cacheName }) &&
+    t.isIdentifier(node.property, { name: moduleIdParam })
+  );
+}
+
+function isModuleExportsObject(node: t.Node | null | undefined) {
+  const value = unwrapParenthesized(node);
+
+  if (!t.isObjectExpression(value) || value.properties.length !== 1) {
+    return false;
+  }
+
+  const [property] = value.properties;
+
+  if (
+    !property ||
+    !t.isObjectProperty(property) ||
+    property.computed ||
+    !(
+      t.isIdentifier(property.key, { name: "exports" }) ||
+      t.isStringLiteral(property.key, { value: "exports" })
+    )
+  ) {
+    return false;
+  }
+
+  const exportsValue = unwrapParenthesized(property.value);
+
+  return Boolean(
+    t.isObjectExpression(exportsValue) && exportsValue.properties.length === 0
+  );
+}
+
+function unwrapParenthesized(node: t.Node | null | undefined) {
+  if (t.isParenthesizedExpression(node)) {
+    return unwrapParenthesized(node.expression);
+  }
+
+  return node ?? null;
 }
 
 function isMapMemberBase(

@@ -201,6 +201,12 @@ function collectObjectRecords(
       continue;
     }
 
+    // 多声明符可能夹带未证明的副作用 declarator；整条语句会被解包丢弃，
+    // 因此只接受单一 declarator 的对象声明。
+    if (statementPath.node.declarations.length !== 1) {
+      continue;
+    }
+
     for (const declaratorPath of statementPath.get("declarations")) {
       const initPath = declaratorPath.get("init");
 
