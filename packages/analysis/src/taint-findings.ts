@@ -12,6 +12,7 @@ import {
   MAX_PROVENANCE,
   compareProvenance,
   compareText,
+  joinInfo,
 } from "./taint-state.js";
 import type {
   TaintCFG,
@@ -118,13 +119,9 @@ export function collectFindings(
     }
 
     const leftPath = write.path;
-    const parent = leftPath?.parentPath;
+    const assignment = enclosingAssignment(leftPath);
 
-    if (
-      !leftPath ||
-      !parent?.isAssignmentExpression?.() ||
-      leftPath.key !== "left"
-    ) {
+    if (!leftPath || !assignment) {
       continue;
     }
 
@@ -132,9 +129,70 @@ export function collectFindings(
     ctx.currentLoc = write.loc;
     const state = new Map(solved.inStates.get(write.nodeId) ?? []);
     // SAFETY: evalExpr() returns the converged TaintInfo value algebra.
-    const info = evalExpr(parent.get("right"), state, ctx) as TaintInfo;
+    let info = evalExpr(assignment.get("right"), state, ctx) as TaintInfo;
+
+    for (const fallback of targetDefaults(leftPath, assignment)) {
+      // SAFETY: evalExpr() returns the converged TaintInfo value algebra.
+      const fallbackInfo = evalExpr(fallback, state, ctx) as TaintInfo;
+      info = joinInfo(info, fallbackInfo);
+    }
+
     emitFindings(info, pattern, write.nodeId, write.loc, 0, ctx, out);
   }
+}
+
+/** 找到包含该写入目标的最近赋值表达式（含解构模式内的成员目标）。 */
+function enclosingAssignment(path: NodePath<t.Node> | null | undefined) {
+  let current: NodePath<t.Node> | null | undefined = path;
+
+  while (current?.parentPath) {
+    // SAFETY: parentPath traverses the same Babel NodePath tree.
+    const parent = current.parentPath as NodePath<t.Node>;
+
+    if (parent.isAssignmentExpression?.()) {
+      if (current.key !== "left") {
+        return null;
+      }
+
+      // SAFETY: the guarded isAssignmentExpression() check establishes the path type.
+      return parent as NodePath<t.AssignmentExpression>;
+    }
+
+    if (parent.isFunction?.() || parent.isClass?.() || parent.isStatement?.()) {
+      return null;
+    }
+
+    current = parent;
+  }
+
+  return null;
+}
+
+/** 解构目标自身的默认值表达式（`{ x = source }`）可能在值为 undefined 时执行。 */
+function targetDefaults(
+  target: NodePath<t.Node>,
+  assignment: NodePath<t.AssignmentExpression>
+) {
+  const defaults: NodePath<t.Node>[] = [];
+  let current: NodePath<t.Node> | null | undefined = target;
+
+  while (current && current !== assignment) {
+    // SAFETY: parentPath traverses the same Babel NodePath tree.
+    const parent = current.parentPath as NodePath<t.Node> | null;
+
+    if (parent?.isAssignmentPattern?.() && current.key === "left") {
+      const right = parent.get("right");
+
+      if (!Array.isArray(right) && right?.node) {
+        // SAFETY: a non-array child path with a node is a single evaluable NodePath.
+        defaults.push(right as NodePath<t.Node>);
+      }
+    }
+
+    current = parent;
+  }
+
+  return defaults;
 }
 
 function emitFindings(

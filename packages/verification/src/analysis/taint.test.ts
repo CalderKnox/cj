@@ -575,4 +575,116 @@ describe("taint side-effect and fail-closed coverage", () => {
     expect(argumentsReport.limitations).toContain("arguments-not-modeled");
     expect(plainReport.limitations).not.toContain("arguments-not-modeled");
   });
+
+  it("reports destructured writes to write-only sinks and ignores clean ones", () => {
+    const object = run(
+      "const el = {}; const obj = { h: document.cookie }; ({ h: el.innerHTML } = obj);"
+    ).report;
+    const array = run(
+      "const el = {}; const obj = [document.cookie]; [el.innerHTML] = obj;"
+    ).report;
+    const fallback = run(
+      "const el = {}; ({ h: el.innerHTML = document.cookie } = {});"
+    ).report;
+    const clean = run(
+      "const el = {}; ({ h: el.innerHTML } = { h: encodeURIComponent(document.cookie) });"
+    ).report;
+
+    expect(object.findings).toHaveLength(1);
+    expect(requireValue(object.findings[0], "object finding").sink.name).toBe(
+      "innerHTML"
+    );
+    expect(array.findings).toHaveLength(1);
+    expect(fallback.findings).toHaveLength(1);
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("merges branch state for conditional and logical expression writes", () => {
+    const conditional = run(
+      "let x; const c = flag; c ? (x = document.cookie) : (x = 'safe'); eval(x);"
+    ).report;
+    const reversed = run(
+      "let x; const c = flag; c ? (x = 'safe') : (x = document.cookie); eval(x);"
+    ).report;
+    const logical = run(
+      "let x; const c = flag; (x = document.cookie) && (x = 'safe'); eval(x);"
+    ).report;
+    const clean = run(
+      [
+        "let x;",
+        "const c = flag;",
+        "c ? (x = 'safe') : (x = encodeURIComponent(document.cookie));",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    expect(conditional.findings).toHaveLength(1);
+    expect(reversed.findings).toHaveLength(1);
+    expect(logical.findings).toHaveLength(1);
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("fails closed on interprocedural budgets and falls back on invalid ones", () => {
+    const fixture = buildFixture(
+      [
+        "function sinkIt(v) { document.write(v); }",
+        "function mid(v) { sinkIt(v); }",
+        "mid(document.cookie);",
+      ].join("\n")
+    );
+    const { program } = fixture;
+    const mid = requireValue(
+      fixture.functions.find((cfg) => cfg.name === "mid"),
+      "mid CFG"
+    );
+    const sinkIt = requireValue(
+      fixture.functions.find((cfg) => cfg.name === "sinkIt"),
+      "sinkIt CFG"
+    );
+    const callMid = requireValue(
+      fixture.referencesFor(program).calls.find((call) => call.name === "mid"),
+      "mid call"
+    );
+    const callSink = requireValue(
+      fixture.referencesFor(mid).calls.find((call) => call.name === "sinkIt"),
+      "sink call"
+    );
+    const callGraph = {
+      functions: [
+        { id: program.id, cfg: program },
+        { id: mid.id, cfg: mid },
+        { id: sinkIt.id, cfg: sinkIt },
+      ],
+      calls: [
+        { id: "c1", nodeId: callMid.nodeId, name: "mid" },
+        { id: "c2", nodeId: callSink.nodeId, name: "sinkIt" },
+      ],
+      edges: [
+        { caller: program.id, callee: mid.id, callId: "c1" },
+        { caller: mid.id, callee: sinkIt.id, callId: "c2" },
+      ],
+    };
+
+    const exhausted = analyzeTaint(program, {
+      callGraph,
+      maxInterproceduralRounds: 1,
+    });
+
+    expect(exhausted.complete).toBe(false);
+    expect(exhausted.converged).toBe(false);
+    expect(exhausted.limitations).toContain("interprocedural-budget-exceeded");
+
+    const fallback = analyzeTaint(program, {
+      callGraph,
+      maxInterproceduralRounds: Number.NaN,
+      maxIterations: Number.NaN,
+    });
+
+    expect(fallback.converged).toBe(true);
+    expect(fallback.limitations).not.toContain(
+      "interprocedural-budget-exceeded"
+    );
+    expect(fallback.limitations).not.toContain("iteration-budget-exceeded");
+    expect(fallback.findings).toHaveLength(1);
+  });
 });

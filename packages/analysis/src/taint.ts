@@ -1,3 +1,5 @@
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 import {
   collectFindings,
   dedupFindings,
@@ -119,7 +121,7 @@ export function analyzeTaint(
     findings,
     stateAtExit: mainRecord.outStates.get(cfg.exit) ?? new Map(),
     iterations: final.iterations,
-    converged: final.converged,
+    converged: final.converged && interprocedural.converged,
     complete: final.complete,
     limitations: [...new Set(interprocedural.limitations)].sort(),
   };
@@ -145,6 +147,7 @@ function analyzeInterprocedural(
       records,
       mainRecord,
       complete: false,
+      converged: true,
       limitations: ["interprocedural-disabled"],
     };
   }
@@ -181,12 +184,12 @@ function analyzeInterprocedural(
     complete = false;
     limitations.push("interprocedural-incomplete");
 
-    return { records, mainRecord, complete, limitations };
+    return { records, mainRecord, complete, converged: true, limitations };
   }
 
   // 迭代到过程间摘要稳定：调用链 / 递归可能让“实参 → 形参”或
   // “return 摘要 → 调用结果”多轮才传播到位。轮数有界，超限即失败关闭。
-  const maxRounds = options.maxInterproceduralRounds ?? 3;
+  const maxRounds = positiveInteger(options.maxInterproceduralRounds, 3);
   let signature: string | null = null;
   let stable = false;
 
@@ -239,7 +242,7 @@ function analyzeInterprocedural(
     limitations.push("interprocedural-budget-exceeded");
   }
 
-  return { records, mainRecord, complete, limitations };
+  return { records, mainRecord, complete, converged: stable, limitations };
 }
 
 function advanceInterproceduralRecords(

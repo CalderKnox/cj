@@ -1,5 +1,6 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { CallNode } from "./call-shape.js";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
@@ -111,7 +112,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
       return evalUpdate(path as NodePath<t.UpdateExpression>, state, ctx);
     }
 
-    case "LogicalExpression":
     case "BinaryExpression": {
       return joinInfo(
         evalExpr(path.get("left"), state, ctx),
@@ -119,16 +119,17 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
       );
     }
 
+    case "LogicalExpression": {
+      // SAFETY: the switch discriminant establishes a logical expression.
+      return evalLogical(path as NodePath<t.LogicalExpression>, state, ctx);
+    }
+
     case "ConditionalExpression": {
       // SAFETY: the switch discriminant establishes a conditional expression.
-      const conditionalPath = path as NodePath<t.ConditionalExpression>;
-
-      return joinInfo(
-        joinInfo(
-          evalExpr(conditionalPath.get("test"), state, ctx),
-          evalExpr(conditionalPath.get("consequent"), state, ctx)
-        ),
-        evalExpr(conditionalPath.get("alternate"), state, ctx)
+      return evalConditional(
+        path as NodePath<t.ConditionalExpression>,
+        state,
+        ctx
       );
     }
 
@@ -242,6 +243,53 @@ function unionPaths(
   }
 
   return info;
+}
+
+function replaceState(
+  target: Map<string, TaintInfo>,
+  source: ReadonlyMap<string, TaintInfo>
+) {
+  target.clear();
+
+  for (const [accessPath, info] of source) {
+    target.set(accessPath, info);
+  }
+}
+
+/**
+ * 条件表达式只有一支会执行：两支必须在各自的状态副本上求值后 join，
+ * 否则后求值一支的干净写入会覆盖另一支的污点。
+ */
+function evalConditional(
+  path: NodePath<t.ConditionalExpression>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const testInfo = evalExpr(path.get("test"), state, ctx);
+  const consequentState = cloneState(state);
+  const consequentInfo = evalExpr(path.get("consequent"), consequentState, ctx);
+  const alternateState = cloneState(state);
+  const alternateInfo = evalExpr(path.get("alternate"), alternateState, ctx);
+
+  replaceState(state, joinState(consequentState, alternateState));
+
+  return joinInfo(testInfo, joinInfo(consequentInfo, alternateInfo));
+}
+
+/** 逻辑表达式右侧短路时可能不执行：按“可能执行”合并两侧状态。 */
+function evalLogical(
+  path: NodePath<t.LogicalExpression>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const leftInfo = evalExpr(path.get("left"), state, ctx);
+  const skippedState = cloneState(state);
+  const evaluatedState = cloneState(state);
+  const rightInfo = evalExpr(path.get("right"), evaluatedState, ctx);
+
+  replaceState(state, joinState(skippedState, evaluatedState));
+
+  return joinInfo(leftInfo, rightInfo);
 }
 
 function evalObject(
@@ -774,7 +822,7 @@ function solveCfg(
 
   const worklist = [...nodeIds].sort((left, right) => left - right);
   const queued = new Set<number>(worklist);
-  const limit = maxIterations ?? nodeIds.length * 20 + 100;
+  const limit = positiveInteger(maxIterations, nodeIds.length * 20 + 100);
   // 读指针代替 `shift()`，避免大 CFG 上的 O(n²) 队列搬移。
   let head = 0;
   let iterations = 0;
