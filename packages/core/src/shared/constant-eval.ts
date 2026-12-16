@@ -181,7 +181,14 @@ function numericForBigIntComparison(value: PrimitiveConstant) {
     return 0n;
   }
 
-  return /^[-+]?\d+$/.test(text) ? BigInt(text) : Number.NaN;
+  // Mirror StringToBigInt: decimal integers with an optional sign, or
+  // unsigned 0x / 0o / 0b prefixed integers.
+  const decimalInteger = /^[+-]?\d+$/;
+  const radixInteger = /^0(?:[xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$/;
+
+  return decimalInteger.test(text) || radixInteger.test(text)
+    ? BigInt(text)
+    : Number.NaN;
 }
 
 function comparePrimitives(left: PrimitiveConstant, right: PrimitiveConstant) {
@@ -250,8 +257,6 @@ export function applyBinaryOperator(
 ) {
   if (
     operator === "+" &&
-    typeof left !== "bigint" &&
-    typeof right !== "bigint" &&
     (typeof left === "string" || typeof right === "string")
   ) {
     return String(left) + String(right);
@@ -458,6 +463,10 @@ const evaluate: Evaluate = (node, options) => {
   }
 
   if (t.isSequenceExpression(node)) {
+    if (node.expressions.length === 0) {
+      throw new Error("not a constant");
+    }
+
     let value;
 
     for (const expression of node.expressions) {
@@ -565,25 +574,66 @@ function evaluateMember(
     throw new Error("not a constant");
   }
 
-  // 计算键按 JS ToPropertyKey 强转（`[][[]]` 的键是 `String([])` === ""）。
-  // 对象键会走原型上的 toString / join，只有在原型未被改写时才可靠。
-  if (key !== null && typeof key === "object") {
-    if (!options.assumeCleanPrototypes) {
-      throw new Error("not a constant key");
-    }
-  }
-
-  return readMember(object, String(toPrimitive(key)), options);
+  return readMember(object, String(primitiveOf(key, options)), options);
 }
 
-/** Convert a literal array / object to the primitive used by JS operators. */
+/**
+ * JavaScript primitive coercion for literal arrays / objects.
+ *
+ * Literal objects only contain non-callable data properties, so an own
+ * `toString` shadows the intrinsic method and makes OrdinaryToPrimitive throw
+ * with a TypeError. Standard Array.prototype.toString joins elements in order.
+ */
 function toPrimitive(value: EvaluatedConstant) {
   if (Array.isArray(value)) {
-    return value.join(",");
+    return arrayToString(value);
   }
 
   if (value !== null && typeof value === "object") {
+    if (Object.hasOwn(value, "toString")) {
+      throw new TypeError("non-callable toString");
+    }
+
     return "[object Object]";
+  }
+
+  return value;
+}
+
+const arrayToString: (value: readonly EvaluatedConstant[]) => string = (
+  value
+) => value.map(joinedElement).join(",");
+
+const joinedElement: (value: EvaluatedConstant) => string = (value) => {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (Array.isArray(value)) {
+    return arrayToString(value);
+  }
+
+  if (typeof value === "object") {
+    return String(toPrimitive(value));
+  }
+
+  return String(value);
+};
+
+/**
+ * Coerce object / array intermediates only when the caller proved that no
+ * prototype mutation can change ToPrimitive / ToString behavior.
+ */
+function primitiveOf(
+  value: EvaluatedConstant,
+  options: ConstantEvaluationOptions
+) {
+  if (value !== null && typeof value === "object") {
+    if (!options.assumeCleanPrototypes) {
+      throw new Error("prototype-dependent coercion");
+    }
+
+    return toPrimitive(value);
   }
 
   return value;
@@ -688,7 +738,7 @@ function evaluateTemplate(
         throw new Error("invalid template");
       }
 
-      result += String(evaluate(expression, options));
+      result += String(primitiveOf(evaluate(expression, options), options));
     }
   }
 
@@ -713,7 +763,12 @@ function evaluateUnary(
     return !value;
   }
 
-  return applyUnaryOperator(node.operator, toPrimitive(value));
+  // `void` evaluates its operand for effects but never coerces it.
+  if (node.operator === "void") {
+    return applyUnaryOperator(node.operator, null);
+  }
+
+  return applyUnaryOperator(node.operator, primitiveOf(value, options));
 }
 
 function evaluateBinary(
@@ -733,21 +788,54 @@ function evaluateBinary(
     node.operator === "===" ||
     node.operator === "!=="
   ) {
-    // oxlint-disable-next-line eqeqeq -- loose equality is the modeled JavaScript semantics
-    return node.operator === "=="
-      ? left == right
-      : node.operator === "!="
-        ? left != right
-        : node.operator === "==="
-          ? left === right
-          : left !== right;
+    switch (node.operator) {
+      case "==": {
+        return looseEqual(left, right, options);
+      }
+
+      case "!=": {
+        return !looseEqual(left, right, options);
+      }
+
+      case "===": {
+        return left === right;
+      }
+
+      default: {
+        return left !== right;
+      }
+    }
   }
 
   return applyBinaryOperator(
     node.operator,
-    toPrimitive(left),
-    toPrimitive(right)
+    primitiveOf(left, options),
+    primitiveOf(right, options)
   );
+}
+
+function isReferenceObject(value: EvaluatedConstant) {
+  return value !== null && typeof value === "object";
+}
+
+function looseEqual(
+  left: EvaluatedConstant,
+  right: EvaluatedConstant,
+  options: ConstantEvaluationOptions
+) {
+  const leftObject = isReferenceObject(left);
+  const rightObject = isReferenceObject(right);
+
+  // Distinct literal references compare by identity under `==`; no coercion.
+  if (leftObject && rightObject) {
+    return left === right;
+  }
+
+  const leftValue = leftObject ? primitiveOf(left, options) : left;
+  const rightValue = rightObject ? primitiveOf(right, options) : right;
+
+  // oxlint-disable-next-line eqeqeq -- loose equality is the modeled JavaScript semantics
+  return leftValue == rightValue;
 }
 
 function evaluateLogical(
