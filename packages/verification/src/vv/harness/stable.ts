@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { types } from "node:util";
 
 interface DetailOptions {
   maxDepth?: number;
@@ -67,35 +68,69 @@ export function compareText(left: string, right: string) {
   return left < right ? -1 : 1;
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive normalization of arbitrary evidence values
-function sortDeep(value: unknown, key = ""): Normalized {
+function sortDeep(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive normalization of arbitrary evidence values
+  value: unknown,
+  key = "",
+  stack = new Set<object>()
+): Normalized {
   const resolved = resolveJsonValue(value, key);
 
   if (Array.isArray(resolved)) {
-    return resolved.map((entry, index) => sortDeep(entry, String(index)));
+    if (stack.has(resolved)) {
+      throw circularError();
+    }
+
+    stack.add(resolved);
+
+    try {
+      return resolved.map((entry, index) =>
+        sortDeep(entry, String(index), stack)
+      );
+    } finally {
+      stack.delete(resolved);
+    }
   }
 
   if (typeof resolved === "object" && resolved !== null) {
-    const entries: [string, Normalized][] = [];
-
-    for (const property of Object.keys(resolved).sort()) {
-      const normalized = sortDeep(Reflect.get(resolved, property), property);
-
-      if (normalized === undefined) {
-        continue;
-      }
-
-      entries.push([property, normalized]);
+    if (stack.has(resolved)) {
+      throw circularError();
     }
 
-    // Object.fromEntries 用 [[DefineOwnProperty]] 写入自有属性；直接赋值
-    // `result["__proto__"] = ...` 会改写原型并丢掉该字段。
-    return Object.fromEntries(entries);
+    stack.add(resolved);
+
+    try {
+      const entries: [string, Normalized][] = [];
+
+      for (const property of Object.keys(resolved).sort()) {
+        const normalized = sortDeep(
+          Reflect.get(resolved, property),
+          property,
+          stack
+        );
+
+        if (normalized === undefined) {
+          continue;
+        }
+
+        entries.push([property, normalized]);
+      }
+
+      // Object.fromEntries 用 [[DefineOwnProperty]] 写入自有属性；直接赋值
+      // `result["__proto__"] = ...` 会改写原型并丢掉该字段。
+      return Object.fromEntries(entries);
+    } finally {
+      stack.delete(resolved);
+    }
   }
 
   // SAFETY: every remaining value is a primitive or a function/symbol that
   // JSON.stringify drops; the recursive normalization only adds structure.
   return resolved as Normalized;
+}
+
+function circularError() {
+  return new TypeError("Converting circular structure to JSON");
 }
 
 /**
@@ -191,7 +226,7 @@ export function describeValueDetailed(
   return { text: walk(value, 0, state), truncated: state.truncated };
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime observation values are intentionally open
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, landmines/no-explicit-return-types -- runtime observation values are intentionally open; recursive walk pins its return contract
 function walk(current: unknown, depth: number, state: WalkState): string {
   if (current === null) {
     return "null";
@@ -250,107 +285,27 @@ function walk(current: unknown, depth: number, state: WalkState): string {
 
   try {
     if (Array.isArray(current)) {
-      const items = current
-        .slice(0, state.maxEntries)
-        .map((item) => walk(item, depth + 1, state));
-
-      if (current.length > state.maxEntries) {
-        state.truncated = true;
-        items.push(`[+${current.length - state.maxEntries}]`);
-      }
-
-      return `[${items.join(",")}]`;
+      return describeArray(current, depth, state);
     }
 
-    if (current instanceof Date) {
-      return `Date(${current.toISOString()})`;
+    if (types.isDate(current)) {
+      return describeDate(current);
     }
 
-    if (current instanceof RegExp) {
-      return `RegExp(${current.source}/${current.flags})`;
+    if (types.isRegExp(current)) {
+      return describeRegExp(current);
     }
 
-    if (current instanceof Error) {
-      return `Error(${current.name}:${current.message})`;
+    if (types.isNativeError(current)) {
+      return describeErrorValue(current, state);
     }
 
-    // node:vm 返回的是 cross-realm 对象，instanceof 会失败；用 tag 判断。
-    const tag = Object.prototype.toString.call(current);
-
-    if (tag === "[object Date]") {
-      // SAFETY: Object.prototype.toString reports Date for cross-realm Dates.
-      const date = current as Date;
-      return `Date(${date.toISOString()})`;
+    if (types.isMap(current)) {
+      return describeMap(current, depth, state);
     }
 
-    if (tag === "[object RegExp]") {
-      // SAFETY: Object.prototype.toString reports RegExp for cross-realm RegExps.
-      const pattern = current as RegExp;
-      return `RegExp(${pattern.source}/${pattern.flags})`;
-    }
-
-    if (tag === "[object Error]") {
-      // SAFETY: Object.prototype.toString reports Error for cross-realm Errors.
-      const error = current as Error;
-      return `Error(${error.name}:${error.message})`;
-    }
-
-    if (tag === "[object Map]") {
-      // SAFETY: Object.prototype.toString reports Map for cross-realm Maps.
-      const map = current as Map<unknown, unknown>;
-      const entries = [...map.entries()]
-        .map(
-          ([key, entryValue]) =>
-            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
-        )
-        .sort();
-
-      if (entries.length > state.maxEntries) {
-        state.truncated = true;
-      }
-
-      return `Map{${entries.slice(0, state.maxEntries).join(",")}}`;
-    }
-
-    if (tag === "[object Set]") {
-      // SAFETY: Object.prototype.toString reports Set for cross-realm Sets.
-      const set = current as Set<unknown>;
-      const entries = [...set.values()]
-        .map((entry) => walk(entry, depth + 1, state))
-        .sort();
-
-      if (entries.length > state.maxEntries) {
-        state.truncated = true;
-      }
-
-      return `Set{${entries.slice(0, state.maxEntries).join(",")}}`;
-    }
-
-    if (current instanceof Map) {
-      const entries = [...current.entries()]
-        .map(
-          ([key, entryValue]) =>
-            `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
-        )
-        .sort();
-
-      if (entries.length > state.maxEntries) {
-        state.truncated = true;
-      }
-
-      return `Map{${entries.slice(0, state.maxEntries).join(",")}}`;
-    }
-
-    if (current instanceof Set) {
-      const entries = [...current.values()]
-        .map((entry) => walk(entry, depth + 1, state))
-        .sort();
-
-      if (entries.length > state.maxEntries) {
-        state.truncated = true;
-      }
-
-      return `Set{${entries.slice(0, state.maxEntries).join(",")}}`;
+    if (types.isSet(current)) {
+      return describeSet(current, depth, state);
     }
 
     const allKeys = Object.keys(current).sort();
@@ -370,9 +325,150 @@ function walk(current: unknown, depth: number, state: WalkState): string {
     );
 
     return `{${entries.join(",")}}`;
+  } catch (error) {
+    state.truncated = true;
+
+    return `[Throws ${errorName(error)}]`;
   } finally {
     state.seen.delete(current);
   }
+}
+
+function describeArray(value: unknown[], depth: number, state: WalkState) {
+  const lengthValue = Reflect.get(value, "length");
+  const length =
+    typeof lengthValue === "number" && Number.isFinite(lengthValue)
+      ? Math.max(0, Math.trunc(lengthValue))
+      : 0;
+  const count = Math.min(length, state.maxEntries);
+  const items: string[] = [];
+
+  for (let index = 0; index < count; index++) {
+    if (Reflect.has(value, index)) {
+      items[index] = walk(Reflect.get(value, index), depth + 1, state);
+    } else {
+      items.length = index + 1;
+    }
+  }
+
+  if (length > state.maxEntries) {
+    state.truncated = true;
+    items.push(`[+${length - state.maxEntries}]`);
+  }
+
+  return `[${items.join(",")}]`;
+}
+
+function describeDate(value: Date) {
+  const time = Date.prototype.getTime.call(value);
+
+  return Number.isNaN(time)
+    ? "Date(Invalid Date)"
+    : `Date(${new Date(time).toISOString()})`;
+}
+
+const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  "source"
+)?.get;
+
+const REGEXP_FLAG_GETTERS = (
+  [
+    ["hasIndices", "d"],
+    ["global", "g"],
+    ["ignoreCase", "i"],
+    ["multiline", "m"],
+    ["dotAll", "s"],
+    ["unicode", "u"],
+    ["unicodeSets", "v"],
+    ["sticky", "y"],
+  ] as const
+).flatMap(([property, flag]) => {
+  const getter = Object.getOwnPropertyDescriptor(
+    RegExp.prototype,
+    property
+  )?.get;
+
+  return getter ? [[flag, getter] as const] : [];
+});
+
+function describeRegExp(value: RegExp) {
+  const source = REGEXP_SOURCE_GETTER
+    ? String(REGEXP_SOURCE_GETTER.call(value))
+    : "?";
+  let flags = "";
+
+  for (const [flag, getter] of REGEXP_FLAG_GETTERS) {
+    if (getter.call(value)) {
+      flags += flag;
+    }
+  }
+
+  return `RegExp(${source}/${flags})`;
+}
+
+function describeErrorValue(error: Error, state: WalkState) {
+  const name = safeStringField(error, "name", "Error", state);
+  const message = safeStringField(error, "message", "", state);
+
+  return `Error(${name}:${message})`;
+}
+
+function safeStringField(
+  target: Error,
+  key: string,
+  fallback: string,
+  state: WalkState
+) {
+  try {
+    const value: unknown = Reflect.get(target, key);
+
+    if (value === undefined) {
+      return fallback;
+    }
+
+    return typeof value === "string" ? value : String(value);
+  } catch (error) {
+    state.truncated = true;
+
+    return `[Throws ${errorName(error)}]`;
+  }
+}
+
+function describeMap(
+  value: Map<unknown, unknown>,
+  depth: number,
+  state: WalkState
+) {
+  const entries: string[] = [];
+
+  for (const [key, entryValue] of Map.prototype.entries.call(value)) {
+    if (entries.length >= state.maxEntries) {
+      state.truncated = true;
+      break;
+    }
+
+    entries.push(
+      `${walk(key, depth + 1, state)}=>${walk(entryValue, depth + 1, state)}`
+    );
+  }
+
+  return `Map{${entries.sort().join(",")}}`;
+}
+
+function describeSet(value: Set<unknown>, depth: number, state: WalkState) {
+  const entries: string[] = [];
+
+  for (const entry of Set.prototype.values.call(value)) {
+    if (entries.length >= state.maxEntries) {
+      state.truncated = true;
+      break;
+    }
+
+    entries.push(walk(entry, depth + 1, state));
+  }
+
+  return `Set{${entries.sort().join(",")}}`;
 }
 
 function readProperty(
@@ -392,12 +488,21 @@ function readProperty(
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
 function errorName(error: unknown) {
-  return typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    typeof error.name === "string"
-    ? error.name
-    : "Error";
+  if (typeof error === "object" && error !== null) {
+    try {
+      if ("name" in error) {
+        const name: unknown = Reflect.get(error, "name");
+
+        if (typeof name === "string") {
+          return name;
+        }
+      }
+    } catch {
+      return "Error";
+    }
+  }
+
+  return "Error";
 }
 
 /** 截断过长的字符串，避免把完整 bundle 写进证据 / 终端。 */

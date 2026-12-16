@@ -11,6 +11,8 @@ import type { CorpusCase } from "./corpus/index.js";
 import { computePayloadHash } from "./evidence.js";
 import {
   compareText,
+  describeValue,
+  describeValueDetailed,
   hashJson,
   sha256,
   stableStringify,
@@ -53,6 +55,10 @@ afterEach(() => {
     fs.rmSync(directory, { force: true, recursive: true });
   }
 });
+
+interface CycleNode {
+  self?: CycleNode;
+}
 
 describe("stable serialization and evidence binding", () => {
   it("keeps an own __proto__ key instead of mutating the prototype", () => {
@@ -107,6 +113,49 @@ describe("stable serialization and evidence binding", () => {
     const spoofed = { [Symbol.toStringTag]: "Number", a: 1 };
 
     expect(stableStringify(spoofed)).toBe('{"a":1}');
+  });
+
+  it("rejects circular values with a controlled TypeError instead of overflowing", () => {
+    const objectCycle: CycleNode = {};
+    objectCycle.self = objectCycle;
+
+    expect(() => stableStringify(objectCycle)).toThrow(TypeError);
+    expect(() => stableStringify(objectCycle)).toThrow(/circular/i);
+
+    const arrayCycle: unknown[] = [];
+    arrayCycle.push(arrayCycle);
+
+    expect(() => stableStringify(arrayCycle)).toThrow(TypeError);
+    expect(() => stableStringify(arrayCycle)).toThrow(/circular/i);
+
+    const shared = { a: 1 };
+
+    expect(stableStringify([shared, shared])).toBe('[{"a":1},{"a":1}]');
+  });
+
+  it("describes invalid dates and spoofed built-in tags without throwing", () => {
+    expect(describeValue(new Date(Number.NaN))).toBe("Date(Invalid Date)");
+
+    const detailed = describeValueDetailed({
+      when: new Date(Number.NaN),
+      ok: true,
+    });
+
+    expect(detailed.text).toBe("{ok:true,when:Date(Invalid Date)}");
+    expect(detailed.truncated).toBe(false);
+
+    const spoofed = {
+      date: { [Symbol.toStringTag]: "Date" },
+      error: { [Symbol.toStringTag]: "Error" },
+      map: { [Symbol.toStringTag]: "Map" },
+      regexp: { [Symbol.toStringTag]: "RegExp" },
+      set: { [Symbol.toStringTag]: "Set" },
+    };
+
+    expect(describeValue(spoofed)).toBe(
+      "{date:{},error:{},map:{},regexp:{},set:{}}"
+    );
+    expect(describeValue(Object.create(Date.prototype))).toBe("{}");
   });
 });
 
