@@ -579,7 +579,14 @@ describe("shared graph traversal and immediate dominators", () => {
     expect(fractional.converged).toBe(false);
     expect(fractional.iterations).toBe(1);
 
-    for (const maxIterations of [0, -1, Number.NaN, Number.NEGATIVE_INFINITY]) {
+    for (const maxIterations of [
+      0,
+      -1,
+      Number.NaN,
+      Number.NEGATIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      Number.MAX_VALUE,
+    ]) {
       const refused = solveImmediateDominators(
         "entry",
         order,
@@ -646,5 +653,19 @@ describe("shared graph traversal and immediate dominators", () => {
 
     expect(invalidWork.converged).toBe(false);
     expect(invalidWork.workExceeded).toBe(true);
+
+    for (const maxWork of [Number.MAX_SAFE_INTEGER + 1, Number.MAX_VALUE]) {
+      const unsafeWork = solveImmediateDominators(
+        "entry",
+        order,
+        predecessorsOf,
+        Number.POSITIVE_INFINITY,
+        maxWork
+      );
+
+      expect(unsafeWork.converged).toBe(false);
+      expect(unsafeWork.workExceeded).toBe(true);
+      expect(unsafeWork.iterations).toBe(1);
+    }
   });
 });

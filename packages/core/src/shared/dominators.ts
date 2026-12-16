@@ -77,7 +77,9 @@ function normalizeBudget(value: number) {
     return 0;
   }
 
-  return Math.max(0, Math.floor(value));
+  const budget = Math.max(0, Math.floor(value));
+
+  return Number.isSafeInteger(budget) ? budget : 0;
 }
 
 function intersectDominators<Id extends string | number>(
