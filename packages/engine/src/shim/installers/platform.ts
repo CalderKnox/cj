@@ -143,9 +143,10 @@ export const platformInstaller: GuestInstallerSpec = Object.freeze({
 function installPlatform(g: GuestGlobal, config: JsonObject, h: HelperBag) {
   void config;
   platformDefineDomException(g, h);
+  // Blob must exist before structuredClone captures its constructor.
+  platformDefineBlob(g, h);
   platformDefineStructuredClone(g, h);
   platformDefineAbort(g, h);
-  platformDefineBlob(g, h);
   platformDefineFormData(g, h);
   platformDefineFileReader(g, h);
   platformDefineWebAssembly(g, h);
@@ -661,7 +662,8 @@ function platformDefineBlob(g: GuestGlobal, h: HelperBag) {
     const lastModified = optionValue(options, "lastModified");
     fileState.set(this, {
       name: String(name),
-      lastModified: lastModified ? Number(lastModified) : Date.now(),
+      lastModified:
+        lastModified === undefined ? Date.now() : Number(lastModified),
     });
   }
 
@@ -693,6 +695,20 @@ function platformDefineFormData(g: GuestGlobal, h: HelperBag) {
   }
 
   const formState = new WeakMap<object, FormDataEntry[]>();
+  // SAFETY: Blob is installed by the platform shim before FormData is exposed.
+  const GuestBlob = g.Blob as GuestClass | undefined;
+
+  function formValue(value: unknown) {
+    if (
+      GuestBlob &&
+      typeof GuestBlob === "function" &&
+      value instanceof GuestBlob
+    ) {
+      return value;
+    }
+
+    return String(value);
+  }
 
   function FormData(this: FormDataValue) {
     if (!new.target) {
@@ -709,7 +725,7 @@ function platformDefineFormData(g: GuestGlobal, h: HelperBag) {
 
   const methodSource: Record<string, unknown> & ThisType<FormDataValue> = {
     append(name: unknown, value: unknown) {
-      entriesOf(this).push([String(name), value]);
+      entriesOf(this).push([String(name), formValue(value)]);
     },
     delete(name: unknown) {
       const target = String(name);
@@ -728,14 +744,15 @@ function platformDefineFormData(g: GuestGlobal, h: HelperBag) {
         .map((entry) => entry[1]);
     },
     has(name: unknown) {
-      return this.get(name) !== null;
+      const target = String(name);
+      return entriesOf(this).some((item) => item[0] === target);
     },
     set(name: unknown, value: unknown) {
       const target = String(name);
       const entries = entriesOf(this);
       const index = entries.findIndex((entry) => entry[0] === target);
       if (index >= 0) {
-        entries[index] = [target, value];
+        entries[index] = [target, formValue(value)];
         formState.set(
           this,
           entries.filter(
@@ -743,7 +760,7 @@ function platformDefineFormData(g: GuestGlobal, h: HelperBag) {
           )
         );
       } else {
-        entries.push([target, value]);
+        entries.push([target, formValue(value)]);
       }
     },
     forEach(callback: unknown, thisArg: unknown) {
@@ -1075,9 +1092,10 @@ function platformDefineWebAssembly(g: GuestGlobal, h: HelperBag) {
 
   const memoryMethods: Record<string, unknown> & ThisType<WasmMemoryValue> = {
     grow(delta: unknown) {
+      const previous = this.buffer.byteLength / 65_536;
       const next = this.buffer.byteLength + Number(delta) * 65_536;
       this.buffer = new ArrayBuffer(next);
-      return next / 65_536;
+      return previous;
     },
   };
   h.methods(Memory.prototype, memoryMethods);

@@ -369,18 +369,26 @@ function networkDefineFetchTypes(g: GuestGlobal, h: HelperBag) {
     const map: Record<string, string> = Object.create(null);
 
     if (init && typeof init === "object") {
-      const forEach = Reflect.get(init, "forEach");
-
-      if (typeof forEach === "function" && !Array.isArray(init)) {
-        forEach.call(init, (value: unknown, key: unknown) => {
-          map[String(key).toLowerCase()] = String(value);
-        });
+      if (Array.isArray(init)) {
+        for (const pair of init) {
+          if (Array.isArray(pair) && pair.length >= 2) {
+            map[String(pair[0]).toLowerCase()] = String(pair[1]);
+          }
+        }
       } else {
-        // SAFETY: the object guard above accepts a string-keyed init record.
-        const record = init as Record<string, unknown>;
-        // SAFETY: Object.keys(record) returns only string keys.
-        for (const key of Object.keys(record) as string[]) {
-          map[key.toLowerCase()] = String(record[key]);
+        const forEach = Reflect.get(init, "forEach");
+
+        if (typeof forEach === "function") {
+          forEach.call(init, (value: unknown, key: unknown) => {
+            map[String(key).toLowerCase()] = String(value);
+          });
+        } else {
+          // SAFETY: the object guard above accepts a string-keyed init record.
+          const record = init as Record<string, unknown>;
+          // SAFETY: Object.keys(record) returns only string keys.
+          for (const key of Object.keys(record) as string[]) {
+            map[key.toLowerCase()] = String(record[key]);
+          }
         }
       }
     }
@@ -465,6 +473,7 @@ function networkDefineFetchTypes(g: GuestGlobal, h: HelperBag) {
     this.body = init.body || null;
   }
 
+  h.tag(Request.prototype, "Request");
   h.mark(Request, "Request");
 
   const responseStore = new WeakMap<object, ResponseState>();
@@ -620,6 +629,7 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
     configurable: false,
   });
   h.mark(WebSocket, "WebSocket");
+  h.tag(WebSocket.prototype, "WebSocket");
 
   function Worker(this: WorkerValue, url: unknown) {
     if (!new.target) {
@@ -640,6 +650,7 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
     removeEventListener() {},
   });
   h.mark(Worker, "Worker");
+  h.tag(Worker.prototype, "Worker");
 
   function EventSource(this: EventSourceValue, url: unknown) {
     if (!new.target) {
@@ -676,6 +687,7 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
     configurable: false,
   });
   h.mark(EventSource, "EventSource");
+  h.tag(EventSource.prototype, "EventSource");
 
   function Image(width: unknown, height: unknown) {
     // SAFETY: the document shim, when present, implements createElement.

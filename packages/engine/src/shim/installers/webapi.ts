@@ -624,6 +624,53 @@ function webapiDefineCustomElements(g: GuestGlobal, h: HelperBag) {
 }
 
 function webapiDefineMisc(g: GuestGlobal, h: HelperBag, isChrome: boolean) {
+  function cssEscape(value: unknown) {
+    const text = String(value);
+    let output = "";
+
+    for (let index = 0; index < text.length; index++) {
+      output += cssEscapeChar(
+        text.charCodeAt(index),
+        text.charAt(index),
+        index,
+        text
+      );
+    }
+
+    return output;
+  }
+
+  function cssEscapeChar(
+    code: number,
+    character: string,
+    index: number,
+    text: string
+  ) {
+    const isDigit = code >= 48 && code <= 57;
+    const isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    const isControl = (code >= 0x01 && code <= 0x1f) || code === 0x7f;
+
+    if (code === 0) return "\uFFFD";
+    if (index === 0 && character === "-" && text.length === 1) return "\\-";
+    if (
+      isControl ||
+      (index === 0 && isDigit) ||
+      (index === 1 && isDigit && text.charAt(0) === "-")
+    ) {
+      return "\\" + code.toString(16) + " ";
+    }
+    if (
+      code >= 0x80 ||
+      character === "-" ||
+      character === "_" ||
+      isDigit ||
+      isLetter
+    ) {
+      return character;
+    }
+    return "\\" + character;
+  }
+
   if (typeof g.CSS !== "object" || !g.CSS) {
     const CSS = {
       supports(property: unknown, value: unknown) {
@@ -634,26 +681,7 @@ function webapiDefineMisc(g: GuestGlobal, h: HelperBag, isChrome: boolean) {
         return /^[-a-z]+$/.test(name) && String(value).length > 0;
       },
       escape(value: unknown) {
-        const text = String(value);
-        let output = "";
-        for (let index = 0; index < text.length; index++) {
-          const code = text.charCodeAt(index);
-          const character = text.charAt(index);
-          if (
-            (code >= 48 && code <= 57) ||
-            (code >= 65 && code <= 90) ||
-            (code >= 97 && code <= 122) ||
-            character === "-" ||
-            character === "_"
-          ) {
-            output += character;
-          } else if (code < 32 || code > 126) {
-            output += "\\" + code.toString(16) + " ";
-          } else {
-            output += "\\" + character;
-          }
-        }
-        return output;
+        return cssEscape(value);
       },
       px(value: unknown) {
         return String(Number(value)) + "px";
@@ -778,10 +806,18 @@ function webapiDefineMisc(g: GuestGlobal, h: HelperBag, isChrome: boolean) {
     const scheduler: SchedulerValue = {
       postTask(callback: unknown) {
         if (typeof callback !== "function") {
-          return Promise.resolve(undefined);
+          return Promise.reject(
+            new TypeError(
+              "Failed to execute 'postTask': callback must be a function."
+            )
+          );
         }
 
-        return Promise.resolve(callback());
+        try {
+          return Promise.resolve(callback());
+        } catch (error) {
+          return Promise.reject(error);
+        }
       },
       yield() {
         return Promise.resolve();

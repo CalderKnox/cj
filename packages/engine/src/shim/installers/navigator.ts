@@ -541,26 +541,28 @@ function navigatorDefinePermissions(_g: GuestGlobal, h: HelperBag) {
 
 function navigatorDefineMediaDevices(g: GuestGlobal, h: HelperBag) {
   const MediaDevices = h.defineClass("MediaDevices");
-  // SAFETY: DOMException, when installed, is constructable.
-  const DOMException = g.DOMException as GuestClass | undefined;
+
+  function rejectedPermission() {
+    // SAFETY: DOMException is installed by the platform shim after navigator;
+    // resolve it at call time and fall back only when it is unavailable.
+    const DOMException = g.DOMException as GuestClass | undefined;
+
+    return Promise.reject(
+      DOMException
+        ? new DOMException("Permission denied", "NotAllowedError")
+        : new Error("NotAllowedError: Permission denied")
+    );
+  }
 
   h.methods(MediaDevices.prototype, {
     enumerateDevices() {
       return Promise.resolve([]);
     },
     getUserMedia() {
-      return Promise.reject(
-        DOMException
-          ? new DOMException("Permission denied", "NotAllowedError")
-          : new Error("NotAllowedError: Permission denied")
-      );
+      return rejectedPermission();
     },
     getDisplayMedia() {
-      return Promise.reject(
-        DOMException
-          ? new DOMException("Permission denied", "NotAllowedError")
-          : new Error("NotAllowedError: Permission denied")
-      );
+      return rejectedPermission();
     },
     getSupportedConstraints() {
       return {
@@ -614,8 +616,6 @@ function navigatorDefineServiceWorkerContainer(
 ) {
   const withoutHash = config.location.href.split("#")[0] ?? "";
   const scope = withoutHash.split("?")[0] ?? "";
-  // SAFETY: DOMException, when installed, is constructable.
-  const DOMException = g.DOMException as GuestClass | undefined;
   const registration: RegistrationValue = {
     scope,
     updateViaCache: "imports",
@@ -626,6 +626,9 @@ function navigatorDefineServiceWorkerContainer(
       return Promise.resolve(false);
     },
     update() {
+      // SAFETY: DOMException is installed by the platform shim after navigator.
+      const DOMException = g.DOMException as GuestClass | undefined;
+
       return Promise.reject(
         DOMException
           ? new DOMException("Service worker update failed", "NetworkError")
