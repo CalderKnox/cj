@@ -172,27 +172,69 @@ function globalPromiseWriteKey(
   }
 
   if (method === "assign" || method === "defineProperties") {
-    return descriptorDefinesPromise(args[1]) ? "promise-reassigned" : null;
+    return writeBagDefinesPromise(args.slice(1)) ? "promise-reassigned" : null;
   }
 
-  const key = unwrapNode(args[1] ?? null);
-  const name = t.isStringLiteral(key) ? key.value : null;
+  const name = staticKeyName(args[1]);
+
+  // 动态键在运行时可能是 "Promise"，无法静态排除，按潜在写入拒绝。
+  if (name === null) {
+    return "promise-reassigned";
+  }
 
   return name === "Promise" ? "promise-reassigned" : null;
 }
 
-function descriptorDefinesPromise(node: t.Node | null | undefined) {
-  const source = unwrapNode(node);
+function staticKeyName(node: t.Node | null | undefined) {
+  const key = unwrapNode(node);
 
-  if (!t.isObjectExpression(source)) {
-    return false;
+  if (t.isStringLiteral(key)) {
+    return key.value;
   }
 
-  return source.properties.some(
-    (property) =>
-      (t.isObjectProperty(property) || t.isObjectMethod(property)) &&
-      propertyKeyName(property) === "Promise"
-  );
+  if (t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+
+  if (t.isTemplateLiteral(key) && key.expressions.length === 0) {
+    const quasi = key.quasis[0];
+
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+
+  return null;
+}
+
+/**
+ * 对象字面量形式的源（`Object.assign` 实参 / `defineProperties` 描述符表）
+ * 是否可能写入 `Promise`。未知形态或动态键 fail-closed。
+ */
+function writeBagDefinesPromise(sources: readonly (t.Node | null)[]) {
+  for (const source of sources) {
+    const value = unwrapNode(source);
+
+    if (!t.isObjectExpression(value)) {
+      return true;
+    }
+
+    for (const property of value.properties) {
+      if (t.isSpreadElement(property)) {
+        return true;
+      }
+
+      if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) {
+        return true;
+      }
+
+      const key = propertyKeyName(property);
+
+      if (key === null || key === "Promise") {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /** Promise 命名空间内的目标类别。 */

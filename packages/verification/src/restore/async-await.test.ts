@@ -287,6 +287,45 @@ ${statement}`);
     }
   });
 
+  it("rejects dynamic-key Promise writes through define APIs", () => {
+    for (const statement of [
+      'var key = "Promise"; Object.defineProperty(globalThis, key, { value: function () {} });',
+      'var key = "Promise"; Reflect.set(globalThis, key, function () {});',
+      'var key = "Promise"; Reflect.defineProperty(globalThis, key, { value: function () {} });',
+      "var key = `Promise`; Object.defineProperty(globalThis, `${key}`, { value: function () {} });",
+      'var key = "Promise"; Object.assign(globalThis, { [key]: function () {} });',
+      'var key = "Promise"; Object.defineProperties(globalThis, { [key]: { value: function () {} } });',
+      'var key = "Promise"; Object.defineProperty(window, key, { value: function () {} });',
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "native-promise",
+        code: "promise-reassigned",
+      });
+    }
+  });
+
+  it("still accepts static non-Promise define APIs on global objects", () => {
+    for (const statement of [
+      'Object.defineProperty(globalThis, "helper", { value: 1 });',
+      "Object.assign(globalThis, { helper: 1 });",
+      "Object.defineProperties(globalThis, { helper: { value: 1 } });",
+    ]) {
+      const { stats } = transformWithPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+
+      expect(decisionsOf(stats, "accept")).toHaveLength(1);
+    }
+  });
+
   it("rejects queueMicrotask aliases", () => {
     for (const statement of [
       "var q = globalThis.queueMicrotask; q(function () {});",
@@ -305,6 +344,45 @@ ${statement}`);
         code: "tick-sensitive",
       });
     }
+  });
+
+  it("rejects queueMicrotask aliases formed via assignment or complex expressions", () => {
+    for (const statement of [
+      "var q; q = globalThis.queueMicrotask; q(function () {});",
+      "q = globalThis.queueMicrotask; q(function () {});",
+      "var q = globalThis.queueMicrotask ?? fallback; q(function () {});",
+      "var fallback = function () {}; var q = fallback || queueMicrotask; q(function () {});",
+      "var q = Math.random() ? globalThis.queueMicrotask : fallback; q(function () {});",
+      "var q = (0, globalThis.queueMicrotask); q(function () {});",
+      "var a = globalThis.queueMicrotask; var q = a; q(function () {});",
+      "globalThis.q = globalThis.queueMicrotask; q(function () {});",
+      "var q = queueMicrotask.bind(globalThis); q(function () {});",
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+var fallback = function () {};
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "microtask-order",
+        code: "tick-sensitive",
+      });
+    }
+  });
+
+  it("still accepts assignments and complex expressions unrelated to queueMicrotask", () => {
+    const { stats } = transformWithPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+var q;
+q = 1;
+var k = globalThis.queueMicrotaskName ?? 2;
+console.log(q, k);`);
+
+    expect(decisionsOf(stats, "accept")).toHaveLength(1);
   });
 
   it("rejects prototype rewrites via Object.defineProperty", () => {
