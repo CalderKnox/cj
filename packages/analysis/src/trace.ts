@@ -11,7 +11,7 @@
 
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
-const DEFAULT_MAX_EVENTS = 20_000;
+const MAX_EVENTS = 20_000;
 
 /** Untrusted runtime trace input; every nested collection is normalized separately. */
 export interface TraceRecord {
@@ -221,7 +221,7 @@ export function normalizeTrace(
   options: TraceNormalizeOptions = {}
 ) {
   const input: TraceRecord = isTraceRecord(value) ? value : {};
-  const maxEvents = positiveInteger(options.maxEvents, DEFAULT_MAX_EVENTS);
+  const budget = { remaining: positiveInteger(options.maxEvents, MAX_EVENTS) };
   const expected = options.sourceHash ?? null;
   const provided = stringField(input, "sourceHash");
   const limitations = new Set<string>();
@@ -235,21 +235,21 @@ export function normalizeTrace(
     arrayField(input, "calls"),
     parseCall,
     callKey,
-    maxEvents,
+    budget,
     limitations
   );
   const values = normalizeEntries(
     arrayField(input, "values"),
     parseValue,
     valueKey,
-    maxEvents,
+    budget,
     limitations
   );
   const taint = normalizeEntries(
     arrayField(input, "taint"),
     parseTaint,
     taintKey,
-    maxEvents,
+    budget,
     limitations
   );
   const truncated = limitations.has("trace-budget");
@@ -532,7 +532,7 @@ function normalizeEntries<Entry extends TraceComparable>(
   entries: readonly unknown[],
   parse: TraceParser<Entry>,
   keyOf: (entry: Entry) => string,
-  maxEvents: number,
+  budget: { remaining: number },
   limitations: Set<string>
 ) {
   const seen = new Set<string>();
@@ -556,11 +556,12 @@ function normalizeEntries<Entry extends TraceComparable>(
       continue;
     }
 
-    if (result.length >= maxEvents) {
+    if (budget.remaining <= 0) {
       limitations.add("trace-budget");
       break;
     }
 
+    budget.remaining -= 1;
     seen.add(key);
     result.push(entry);
   }

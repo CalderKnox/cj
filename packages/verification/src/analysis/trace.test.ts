@@ -35,6 +35,52 @@ describe(normalizeTrace, () => {
     expect(trace.complete).toBe(false);
     expect(trace.limitations).toContain("trace-unbound");
   });
+
+  it("applies one shared event budget across calls, values and taint", () => {
+    const trace = normalizeTrace(
+      {
+        complete: true,
+        calls: [
+          { name: "a", line: 1 },
+          { name: "b", line: 2 },
+        ],
+        values: [{ name: "x", type: "number", line: 3 }],
+        taint: [{ sink: { name: "eval", line: 4 } }],
+      },
+      { maxEvents: 2 }
+    );
+
+    expect(trace.calls).toHaveLength(2);
+    expect(trace.values).toHaveLength(0);
+    expect(trace.taint).toHaveLength(0);
+    expect(trace.stats).toEqual({
+      calls: 2,
+      values: 0,
+      taint: 0,
+      truncated: true,
+    });
+    expect(trace.truncated).toBe(true);
+    expect(trace.complete).toBe(false);
+    expect(trace.limitations).toContain("trace-budget");
+  });
+
+  it("does not truncate when the shared budget is exactly exhausted", () => {
+    const trace = normalizeTrace(
+      {
+        complete: true,
+        calls: [{ name: "a", line: 1 }],
+        values: [{ name: "x", type: "number", line: 2 }],
+        taint: [{ sink: { name: "eval", line: 3 } }],
+      },
+      { maxEvents: 3 }
+    );
+
+    expect(trace.calls).toHaveLength(1);
+    expect(trace.values).toHaveLength(1);
+    expect(trace.taint).toHaveLength(1);
+    expect(trace.truncated).toBe(false);
+    expect(trace.complete).toBe(true);
+  });
 });
 
 describe(crossValidateTrace, () => {
