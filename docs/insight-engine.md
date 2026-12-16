@@ -121,7 +121,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 - 差分只在相同输入、环境与观测面下分别**未插桩**执行原程序与候选，且两侧完整、出现首个可观测差异时才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段）；超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
-动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，可行性不可判定记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；trace 未绑定源码记 `trace-unbound`，畸形 trace 字段记 `trace-malformed`（失败关闭）；动态事件预算在类别间共享并去重。
+动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，可行性不可判定记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；trace 未绑定源码记 `trace-unbound`，畸形 trace 字段记 `trace-malformed`，输入截断传播为 `trace-truncated`（失败关闭）；动态事件预算在类别间共享并去重且截断与输入顺序无关，畸形结果记 `dynamic-malformed`。实时插桩 / fuzz 差分纳入错误 code、async rejection 与 droppedLogs；差分预算跳过时置 `runtime-fuzz-differential-budget` 且 complete=false。
 
 ### 5.10 静态 / 动态 / 混合覆盖矩阵
 

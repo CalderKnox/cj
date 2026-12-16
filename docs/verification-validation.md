@@ -147,6 +147,8 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 检测阶段同时执行代码质量 lane（`CHECK_LANES`，通过条件见 `packages/verification/src/vv/checks/` 下各 lane 的实现）。任一 lane 缺失、崩溃或失败都会让检测阶段失败。lane 的结果写入 `01-detect.json` 的顶层 `checks`。
 
+第六轮加固补充：配置合并 / 校验拒绝 `__proto__` / `constructor` / `prototype` 键、非对象 override、未知 `confirm.requireUpstream` 与空白 waiver；证据路径拒绝绝对路径 / 逃逸与未知 stage，畸形 JSON 不视为存在；`packages/verification/src/vv/harness/execute.ts` 使用 null-prototype 沙箱与 context-realm 包装阻断 `constructor.constructor` 逃逸；`stable.ts` 区分稀疏数组空洞与 `[]` / `[undefined]`；detect 的不可解析输入不再崩溃且 baseline 更新使用注入时钟并校验 schemaVersion；corpus 校验 `expected.value` 字符串、capabilities 布尔与已知 options 字段；verify 缺 expected value 失败；test / accept 最低测试数使用 `executed`；confirm 要求当前语料全部有 verify 记录、仅 COST 的 skip 按成本证据接受且其余优化 skip 不算通过、manifest 有 git 信息但当前不可用或 commit 不同失败；accept 校验各必需 artifact 的 presence / payloadHash、content/git 绑定、`verify.semantic` 的 matched/executed/validation 计数与 waiver 到期边界 `expires <= now`；standalone confirm/accept 绑定当前环境，空或全量 `--skip` 拒绝；lint lane 拒绝畸形报告 / spawn 错误 / 非零无诊断，syntax 配置 JSON 缺失失败；worktree hash 拒绝越界路径并哈希 symlink target；transform 缓存键包含源码 SHA-256；scoreboard 拒绝空集合并正确处理箭头 / 函数表达式 decoder；runtime-monitor 对每个用例克隆深冻结选项并按身份/值快照识别内建变更。
+
 `check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制（不强制该版本，低于 v2.1.0 时以实际命令支持为准）。工具缺失是 **fail-closed**：不会跳过。
 
 `packages/verification/src/vv/baselines/api.json` 记录公共 API 的 type / arity；有意变更后需更新
@@ -186,7 +188,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 - `validate/static-analysis`：输出不得新增自由变量或顶层绑定；一个用例都没有检查（`no-cases-checked`）同样按失败处理。
 - `validate/restore`：`restoreProgram` 的完成值 / 异常 / 日志 / 微任务 / delay-0 定时器 / 执行后状态重放指纹必须一致，截断判 inconclusive；`evidenceHash` 出现时必须为 `sha256:<hex>`。
 - `validate/clean`：`cleanBundle`（含 sandbox）的 `verified` 必须最终等价且 `audit.prepare` 可审计、lint 通过；`reverted` 必须原样返回输入且 `guarantees` 为空。
-- `validate/reconstruction`：成对 `(original, obfuscated, config)` 语料上证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open 指标只报告证据，不作为该能力指标的门禁；gated 指标必须通过。
+- `validate/reconstruction`：成对 `(original, obfuscated, config)` 语料上证明规范形精确恢复、V8 / QuickJS / reference 三 oracle 一致、Z3 证书可独立重证明；绑定 `corpusHash` / `configHash`。Phase 3 capability 的 open 指标只报告证据，不作为该能力指标的门禁；gated 指标必须通过。第六轮加固：oracle 基础设施错误 / 截断 / 超时不再按相同 `{ok:false}` 匹配成功，证书校验假设与 caller bound（需正数整数），provenance 哈希绑定实际内容，benchmark `corpusHash` 覆盖全部用例，real-corpus 读取时校验 manifest 字节数与 SHA-256 并拒绝越界路径；statistical / static-analysis / engine / clean / restore / rebuild / optimization / reconstruction lane 的静默跳过均改为失败关闭，runtime-monitor 逐用例检测选项与内建摘要 mutation。
 
 `audit.adjudication` 的证据契约见 §5.3.1；A01–A10 的断言见 [混合分析与优化规格](hybrid-analysis-optimization-spec.md)。
 

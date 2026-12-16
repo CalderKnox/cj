@@ -95,11 +95,11 @@
 4. `checkCertificate()` 独立重解析、重规范化、重证明；不信任重写器的内部树；
 5. `reconstructExpression()` 维护 `seen` 集合，禁止循环；每一步都重新证明。
 
-证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。
+证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。第六轮起证书校验拒绝缺失假设、非正 / 非整数边界，并使用 `max(certBound, callerBound)` 重新验证。
 
 ## 6. 独立 oracle 与观测面
 
-`packages/verification/src/reconstruction/oracle.ts`：
+`packages/verification/src/reconstruction/oracle.ts`（第六轮加固：sandbox / evaluate 基础设施失败返回 oracleError / error 状态并失败关闭；缺失 / 非法环境标识符拒绝，截断或超时观测不再按相同结果匹配；benchmark 的 `corpusHash` 覆盖全部用例、provenance 哈希绑定实际内容、阈值与计数严格校验；证书要求正数整数边界并独立验证假设）：
 
 | oracle      | 引擎                      | 观测面                        |
 | ----------- | ------------------------- | ----------------------------- |

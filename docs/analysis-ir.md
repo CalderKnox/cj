@@ -216,8 +216,8 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 
 事实原因码以 `packages/restore/src/transformer/analysis/facts.ts` 的 `FACT_REASONS` 为准；op 级事实由 `packages/restore/src/transformer/analysis/op-facts.ts` 返回同一形状的 `{ result, value, reasonCode }`。
 
-- 事实层消费抽象解释的 `implicit-throw`（视同异常控制不精确）与 `with-statement` 限制；`dataflow.reachingDefinitions` 未收敛、依赖定义缺失或为空时返回 `unknown`（`not-converged` / `missing-dependency`）。
-- op 级事实对重复标识符来源按 `ambiguous-location` 拒绝，并把闭包写入、类静态块、只读全局、动态代码可写全局、脚本顶层变量被全局对象成员写（`global-alias-write`）、未建模的循环 / 解构写控制、解构模式 / 默认值 / 计算键 / 声明模式与可选链短路跳过区域中的写入保守降级为 `unknown`；成员读被视为可能触发 getter，accessor 闭包写入（getter / setter 赋值或更新）在抽象值查找前返回 `closure-write`。静态守卫（含 `hasControl`）先于数据流常量检查执行，保证控制结构返回稳定原因码。`snapshotId` 绑定 `sourceHash + astVersion + version`，`advance()` 返回推进后的快照标识。
+- 事实层消费抽象解释的 `implicit-throw`（视同异常控制不精确）与 `with-statement` 限制；`dataflow.reachingDefinitions` 未收敛、依赖定义缺失或为空时返回 `unknown`（`not-converged` / `missing-dependency`）。第六轮起 issued / remembered facts 深度冻结，`checkSource()` 一旦失配保持粘性失败，`maxIterations` 经正整数归一化，contradicted / refused 原因计入统计；循环 / 解构赋值目标由 unmodeled-writes 收集。
+- op 级事实对重复标识符来源按 `ambiguous-location` 拒绝，并把闭包写入、类静态块、只读全局、动态代码可写全局、脚本顶层变量被全局对象成员写（`global-alias-write`）、未建模的循环 / 解构写控制、解构模式 / 默认值 / 计算键 / 声明模式与可选链短路跳过区域中的写入保守降级为 `unknown`；成员读被视为可能触发 getter，accessor 闭包写入（getter / setter 赋值或更新）在抽象值查找前返回 `closure-write`。数据流隔离未绑定 `undefined` / `NaN` / `Infinity` 并校验 Program 输入；查询基于私有冻结副本，外部 mutation module / flow 不再伪造 proven。静态守卫（含 `hasControl`）先于数据流常量检查执行，保证控制结构返回稳定原因码。`snapshotId` 绑定 `sourceHash + astVersion + version`，`advance()` 返回推进后的快照标识。
 
 ## 10. 兼容性与公共面
 

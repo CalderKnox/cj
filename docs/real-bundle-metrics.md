@@ -33,7 +33,7 @@
 ## 3. 指标算法
 
 以下定义由 `packages/verification/src/reconstruction/real-corpus.ts` 实现，
-并由 `real-corpus.test.ts` 锁定。
+并由 `real-corpus.test.ts` 锁定。第六轮加固：manifest 路径限制在 `corpus/real` 内，条目 bytes / sha256 与去重 / failures 严格校验，读取源文件前重新核对大小与 SHA-256；输出排序使用 UTF-16 码元而非 locale，非 eligible bundle 不计入族级 verified / recovered，execute 需要 `replays >= 2`，CLI 未知参数与非法数值失败关闭。
 
 ### 3.1 eligible
 

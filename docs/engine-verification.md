@@ -69,6 +69,7 @@
 - 解码沙箱 `prepareReplays` 独立记录已重放源码，不复用单次 `prepare()` 的缓存结果；重放请求在预算内始终执行两个全新 VM 的 `Object.is` 一致性检查并计入重放预算，预算不足时失败关闭而不执行。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。QuickJS 沙箱对并发执行数与字节预算预占并在超限时失败关闭；重放缓存以重放请求为权威，不复用单次执行缓存；失败消息统一按 `maxStringLength` 清洗。已释放沙箱后续失败统一标记 `truncated: true` 且 `code: null`，`takeAsyncError` 返回 null。
+- 第六轮加固：`packages/engine/src/runtime/vm.ts` 的调用桥改用顶层 `this[...]` 与带超时 / 删除校验的 descriptor-safe 捕获，异步错误按 sandbox realm / sink 隔离；`packages/engine/src/runtime/quickjs.ts` 的 `captureGlobal` 使用 descriptor-safe `getFunction`、中断预算与删除验证，并在调用捕获句柄前校验 VM 身份 / 释放状态，symbol throw 读取引擎符号描述；`snapshot.ts` 对定时器延迟只归一化一次、使用 descriptor-chain 与 baseline getter / 身份检查读取快照；`serialize.ts` 校验协议数组 / typed array / 对象必需字段、用非枚举 host symbol 区分解码 Error 与普通对象并清洗宿主栈；`describe.ts` / `result.ts` 修正解码错误与 Proxy 函数分类；`equivalence.ts` 比较两侧 config/runtime，`hash.ts` 遵循 JSON `toJSON` / 装箱原始值 / 受控循环 TypeError 与自有 `__proto__` 语义。`packages/engine/src/shim/config.ts` 丢弃 unsafe key 并由 href 派生 location 字段；shim prelude / serializer 使用捕获品牌检查、descriptor-safe stack 与严格 atob 填充；Date 原型链、`setFullYear`、Intl 小数 / 紧凑 / 货币 / UTC / Collator、事件 capture 身份、网络标签、WebAPI / Storage 删除与 probe 配置感知修正；probe digest 加入 `valuesHash`，`packages/engine/src/runtime/quickjs-wasi.ts` 拒绝非法 `maxStackSize`。
 - QuickJS `packages/engine/src/runtime/dump.ts` 的节点上限随显式 limits 缩放，且协议深度 / 条目预算覆盖 descriptor 包装层，避免预算外绕过。
 
 ### PO-5 资源边界
