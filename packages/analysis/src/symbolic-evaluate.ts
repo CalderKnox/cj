@@ -12,13 +12,23 @@ import {
   bindingKeyOf,
   constantOf,
   constantValue,
+  definitelyNonNullish,
+  definitelyNullish,
   ensureContext,
+  evaluateClassEffects,
   freshSymbol,
+  invalidateCallState,
+  invalidateObjectRoot,
+  isSafeSymbolicObject,
+  knownTruthiness as sharedKnownTruthiness,
+  noteCoercionEffect,
+  recordImplicitEffect,
   recordObservation,
   splitNode,
   stableSymbol,
   symbolicPathValue,
   symbolicPathValues,
+  typeofOfSymbolic,
   unknownValue,
 } from "./symbolic-shared.js";
 import type {
@@ -28,6 +38,8 @@ import type {
   SymbolicPathLike,
   SymbolicValue,
 } from "./symbolic-shared.js";
+
+export { knownTruthiness } from "./symbolic-shared.js";
 
 /** 符号 truthiness 三态。 */
 export type SymbolicTruthiness = "true" | "false" | "unknown";
@@ -100,7 +112,7 @@ const evaluateNode: EvaluateNode = (ast, path, state, ctx) => {
   }
 
   if (t.isThisExpression(ast)) {
-    return objectSymbol("this");
+    return unknownValue("this");
   }
 
   if (t.isSuper(ast)) {
@@ -123,8 +135,24 @@ const evaluateNode: EvaluateNode = (ast, path, state, ctx) => {
     return objectSymbol("function");
   }
 
-  if (t.isClassExpression(ast)) {
+  if (t.isClassExpression(ast) || t.isClassDeclaration(ast)) {
+    evaluateClassEffects(ast, path, state, ctx, evaluateNode);
+
     return objectSymbol("class");
+  }
+
+  if (t.isSpreadElement(ast)) {
+    evaluateNode(ast.argument, symbolicPathValue(path, "argument"), state, ctx);
+    recordImplicitEffect(state, ctx);
+
+    return unknownValue("spread");
+  }
+
+  if (t.isImportExpression(ast)) {
+    evaluateNode(ast.source, symbolicPathValue(path, "source"), state, ctx);
+    recordImplicitEffect(state, ctx);
+
+    return unknownValue("import");
   }
 
   if (t.isUnaryExpression(ast)) {
@@ -168,10 +196,24 @@ const evaluateNode: EvaluateNode = (ast, path, state, ctx) => {
   }
 
   if (t.isAwaitExpression(ast)) {
+    evaluateNode(ast.argument, symbolicPathValue(path, "argument"), state, ctx);
+    recordImplicitEffect(state, ctx);
+
     return unknownValue("await");
   }
 
   if (t.isYieldExpression(ast)) {
+    if (ast.argument) {
+      evaluateNode(
+        ast.argument,
+        symbolicPathValue(path, "argument"),
+        state,
+        ctx
+      );
+    }
+
+    recordImplicitEffect(state, ctx);
+
     return unknownValue("yield");
   }
 
@@ -193,6 +235,14 @@ function evaluateIdentifier(
 
   if (ast.name === "undefined" && key.startsWith("global:")) {
     return constantValue(undefined);
+  }
+
+  if (ast.name === "NaN" && key.startsWith("global:")) {
+    return constantValue(Number.NaN);
+  }
+
+  if (ast.name === "Infinity" && key.startsWith("global:")) {
+    return constantValue(Number.POSITIVE_INFINITY);
   }
 
   if (ast.name === "arguments" && key.startsWith("global:")) {
@@ -225,12 +275,40 @@ function evaluateUnary(
       state,
       ctx
     );
+    recordImplicitEffect(state, ctx);
   }
 
-  return (
-    foldUnary(ast.operator, argument) ??
-    operatorSymbol(ast.operator, [argument])
-  );
+  if (ast.operator === "void") {
+    return constantValue(undefined);
+  }
+
+  const folded = foldUnary(ast.operator, argument);
+
+  if (folded) {
+    return folded;
+  }
+
+  if (ast.operator === "!") {
+    const truth = sharedKnownTruthiness(argument);
+
+    return truth === "unknown"
+      ? operatorSymbol("!", [argument])
+      : constantValue(truth === "false");
+  }
+
+  if (ast.operator === "typeof") {
+    const typeName = typeofOfSymbolic(argument);
+
+    if (typeName) {
+      return constantValue(typeName);
+    }
+  }
+
+  if (ast.operator === "+" || ast.operator === "-" || ast.operator === "~") {
+    noteCoercionEffect(argument, state, ctx);
+  }
+
+  return operatorSymbol(ast.operator, [argument]);
 }
 
 function evaluateBinary(
@@ -251,11 +329,20 @@ function evaluateBinary(
     state,
     ctx
   );
+  const folded = foldBinary(ast.operator, left, right);
 
-  return (
-    foldBinary(ast.operator, left, right) ??
-    operatorSymbol(ast.operator, [left, right])
-  );
+  if (folded) {
+    return folded;
+  }
+
+  if (ast.operator === "in" || ast.operator === "instanceof") {
+    recordImplicitEffect(state, ctx);
+  } else if (ast.operator !== "===" && ast.operator !== "!==") {
+    noteCoercionEffect(left, state, ctx);
+    noteCoercionEffect(right, state, ctx);
+  }
+
+  return operatorSymbol(ast.operator, [left, right]);
 }
 
 function evaluateLogical(
@@ -293,6 +380,26 @@ function evaluateLogical(
     }
   }
 
+  const truth = sharedKnownTruthiness(left);
+
+  if (ast.operator === "&&") {
+    if (truth === "false") return left;
+    if (truth === "true") return evaluateNode(ast.right, rightPath, state, ctx);
+  }
+
+  if (ast.operator === "||") {
+    if (truth === "true") return left;
+    if (truth === "false")
+      return evaluateNode(ast.right, rightPath, state, ctx);
+  }
+
+  if (ast.operator === "??") {
+    if (definitelyNullish(left)) {
+      return evaluateNode(ast.right, rightPath, state, ctx);
+    }
+    if (definitelyNonNullish(left)) return left;
+  }
+
   const right = evaluateNode(ast.right, rightPath, state, ctx);
 
   return operatorSymbol(ast.operator, [left, right]);
@@ -310,7 +417,7 @@ function evaluateConditional(
     state,
     ctx
   );
-  const truth = knownTruthiness(test);
+  const truth = sharedKnownTruthiness(test);
 
   if (truth === "true") {
     return evaluateNode(
@@ -353,11 +460,22 @@ function evaluateTemplate(
   ctx: SymbolicContext
 ) {
   const expressionPaths = symbolicPathValues(path, "expressions");
-  const args = ast.expressions.map((expression, index) =>
-    evaluateNode(expression, expressionPaths[index] ?? null, state, ctx)
+  const args = ast.expressions.map((expression, index) => {
+    const value = evaluateNode(
+      expression,
+      expressionPaths[index] ?? null,
+      state,
+      ctx
+    );
+    noteCoercionEffect(value, state, ctx);
+
+    return value;
+  });
+  const quasis = ast.quasis.map(
+    (quasi) => quasi.value.cooked ?? quasi.value.raw
   );
 
-  return operatorSymbol("template", args);
+  return operatorSymbol("template", args, quasis);
 }
 
 function evaluateSequence(
@@ -389,6 +507,7 @@ function evaluateArray(
 ) {
   const elementPaths = symbolicPathValues(path, "elements");
   const properties: SymbolicProperties = {};
+  let hasSpread = false;
 
   ast.elements.forEach((element, index) => {
     if (!element) {
@@ -402,6 +521,8 @@ function evaluateArray(
         state,
         ctx
       );
+      recordImplicitEffect(state, ctx);
+      hasSpread = true;
 
       return;
     }
@@ -414,7 +535,7 @@ function evaluateArray(
     );
   });
 
-  return objectSymbol("array", properties);
+  return hasSpread ? objectSymbol("array") : objectSymbol("array", properties);
 }
 
 function evaluateObject(
@@ -425,6 +546,8 @@ function evaluateObject(
 ) {
   const propertyPaths = symbolicPathValues(path, "properties");
   const properties: SymbolicProperties = {};
+  let unsafe = false;
+  let hasSpread = false;
 
   ast.properties.forEach((property, index) => {
     const propertyPath = propertyPaths[index] ?? null;
@@ -436,45 +559,73 @@ function evaluateObject(
         state,
         ctx
       );
+      recordImplicitEffect(state, ctx);
+      hasSpread = true;
+      unsafe = true;
 
       return;
     }
 
     if (property.computed) {
-      evaluateNode(
+      const keyValue = evaluateNode(
         property.key,
         symbolicPathValue(propertyPath, "key"),
         state,
         ctx
       );
+      noteCoercionEffect(keyValue, state, ctx);
     }
 
     const name = staticKeyOf(property.key, property.computed, "object-key");
 
     if (name == null) {
-      return;
+      unsafe = true;
     }
 
     if (t.isObjectMethod(property)) {
-      // getter / setter 不是普通属性值：读取会执行用户代码，不能当作常量。
       if (property.kind === "get" || property.kind === "set") {
+        if (name != null) {
+          Reflect.deleteProperty(properties, name);
+        }
+        unsafe = true;
+
         return;
       }
 
-      properties[name] = objectSymbol("function");
+      if (name != null) {
+        properties[name] = objectSymbol("function");
+      }
 
       return;
     }
 
-    properties[name] = evaluateNode(
+    const value = evaluateNode(
       property.value,
       symbolicPathValue(propertyPath, "value"),
       state,
       ctx
     );
+
+    if (name == null || hasSpread) {
+      return;
+    }
+
+    if (name === "__proto__" && !property.computed && !property.shorthand) {
+      unsafe = true;
+
+      return;
+    }
+
+    properties[name] = value;
   });
 
-  return objectSymbol("object", properties);
+  if (hasSpread) {
+    return objectSymbol("object", undefined, unsafe);
+  }
+
+  return unsafe
+    ? objectSymbol("object", properties, true)
+    : objectSymbol("object", properties);
 }
 
 function evaluateMember(
@@ -483,29 +634,76 @@ function evaluateMember(
   state: Map<string, SymbolicValue>,
   ctx: SymbolicContext
 ) {
-  const object = evaluateNode(
-    ast.object,
-    symbolicPathValue(path, "object"),
-    state,
-    ctx
-  );
+  return evaluateMemberDetailed(ast, path, state, ctx).value;
+}
+
+interface MemberEvaluation {
+  value: SymbolicValue;
+  shortCircuited: boolean;
+}
+type EvaluateMemberDetailed = (
+  ast: t.MemberExpression | t.OptionalMemberExpression,
+  path: SymbolicPathLike | null,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicContext
+) => MemberEvaluation;
+
+const evaluateMemberDetailed: EvaluateMemberDetailed = (
+  ast,
+  path,
+  state,
+  ctx
+) => {
+  const objectPath = symbolicPathValue(path, "object");
+  const objectResult =
+    t.isMemberExpression(ast.object) || t.isOptionalMemberExpression(ast.object)
+      ? evaluateMemberDetailed(ast.object, objectPath, state, ctx)
+      : {
+          value: evaluateNode(ast.object, objectPath, state, ctx),
+          shortCircuited: false,
+        };
+
+  if (objectResult.shortCircuited) {
+    return { value: constantValue(undefined), shortCircuited: true };
+  }
+
+  const object = objectResult.value;
+
+  if (
+    ast.type === "OptionalMemberExpression" &&
+    ast.optional &&
+    definitelyNullish(object)
+  ) {
+    return { value: constantValue(undefined), shortCircuited: true };
+  }
 
   if (ast.computed) {
-    evaluateNode(ast.property, symbolicPathValue(path, "property"), state, ctx);
+    const keyValue = evaluateNode(
+      ast.property,
+      symbolicPathValue(path, "property"),
+      state,
+      ctx
+    );
+    noteCoercionEffect(keyValue, state, ctx);
   }
 
   const name = staticKeyOf(ast.property, ast.computed, "reference");
 
-  if (object.kind === "object" && name != null && object.properties) {
-    const value = object.properties[name];
-
-    if (value) {
-      return value;
-    }
+  if (
+    isSafeSymbolicObject(object) &&
+    name != null &&
+    Object.hasOwn(object.properties, name)
+  ) {
+    return {
+      value: object.properties[name] ?? unknownValue("member-access"),
+      shortCircuited: false,
+    };
   }
 
-  return unknownValue("member-access");
-}
+  recordImplicitEffect(state, ctx);
+
+  return { value: unknownValue("member-access"), shortCircuited: false };
+};
 
 function evaluateCall(
   ast: CallNode,
@@ -513,11 +711,42 @@ function evaluateCall(
   state: Map<string, SymbolicValue>,
   ctx: SymbolicContext
 ) {
-  evaluateNode(ast.callee, symbolicPathValue(path, "callee"), state, ctx);
+  const calleePath = symbolicPathValue(path, "callee");
+  const calleeResult =
+    t.isMemberExpression(ast.callee) || t.isOptionalMemberExpression(ast.callee)
+      ? evaluateMemberDetailed(ast.callee, calleePath, state, ctx)
+      : {
+          value: evaluateNode(ast.callee, calleePath, state, ctx),
+          shortCircuited: false,
+        };
+  const calleeValue = calleeResult.value;
+
+  if (
+    calleeResult.shortCircuited ||
+    (ast.type === "OptionalCallExpression" &&
+      ast.optional === true &&
+      definitelyNullish(calleeValue))
+  ) {
+    return constantValue(undefined);
+  }
+
   const argumentPaths = symbolicPathValues(path, "arguments");
 
   ast.arguments.forEach((argument, index) => {
-    evaluateNode(argument, argumentPaths[index] ?? null, state, ctx);
+    const argumentPath = argumentPaths[index] ?? null;
+
+    if (t.isSpreadElement(argument)) {
+      evaluateNode(
+        argument.argument,
+        symbolicPathValue(argumentPath, "argument"),
+        state,
+        ctx
+      );
+      recordImplicitEffect(state, ctx);
+      return;
+    }
+
+    evaluateNode(argument, argumentPath, state, ctx);
   });
   recordObservation(ctx, {
     kind: "call",
@@ -529,7 +758,33 @@ function evaluateCall(
   // 防止调用前证明的常量继续影响调用后的分支。
   invalidateCallState(state, ctx);
 
+  if (isDynamicCodeCallee(ast.callee)) {
+    recordImplicitEffect(state, ctx, true);
+  }
+
   return unknownValue("call");
+}
+
+function isDynamicCodeCallee(callee: t.Node | null | undefined) {
+  if (!callee) return false;
+
+  if (t.isIdentifier(callee)) {
+    return callee.name === "eval" || callee.name === "Function";
+  }
+
+  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
+    return isDynamicCodeCallee(callee.property);
+  }
+
+  if (t.isSequenceExpression(callee)) {
+    return isDynamicCodeCallee(callee.expressions.at(-1));
+  }
+
+  if (t.isParenthesizedExpression(callee)) {
+    return isDynamicCodeCallee(callee.expression);
+  }
+
+  return false;
 }
 
 function evaluateTagged(
@@ -558,83 +813,6 @@ function evaluateTagged(
   return unknownValue("call");
 }
 
-/** 调用边界之后刷新可能被闭包 / 未知代码改写的绑定。 */
-function invalidateCallState(
-  state: Map<string, SymbolicValue>,
-  ctx: SymbolicContext
-) {
-  // 对象 / 数组字面量可能通过实参或闭包逃逸，调用后不再保留其属性常量。
-  const keys = [...state.keys()]
-    .filter(
-      (key) =>
-        ctx.capturedKeys.has(key) ||
-        key.startsWith("global:") ||
-        isMutableObjectValue(state.get(key))
-    )
-    .sort();
-
-  for (const key of keys) {
-    state.set(key, freshSymbol(nameOfBindingKey(key), key, ctx));
-  }
-}
-
-/** 字段写入 / 删除之后作废根绑定（以及共享同一对象值的所有别名）。 */
-function invalidateObjectRoot(
-  objectPath: SymbolicPathLike | null,
-  state: Map<string, SymbolicValue>,
-  ctx: SymbolicContext
-) {
-  if (!objectPath?.node) {
-    return;
-  }
-
-  let current: SymbolicPathLike | null = objectPath;
-
-  while (current?.node) {
-    if (
-      !t.isMemberExpression(current.node) &&
-      !t.isOptionalMemberExpression(current.node)
-    ) {
-      break;
-    }
-
-    current = symbolicPathValue(current, "object");
-  }
-
-  if (!current?.node || !t.isIdentifier(current.node)) {
-    return;
-  }
-
-  const key = bindingKeyOf(current, current.node.name, ctx);
-  const value = state.get(key);
-  const targets =
-    value?.kind === "object" && value.properties != null
-      ? [...state.keys()].filter((candidate) => state.get(candidate) === value)
-      : [key];
-
-  for (const target of targets.sort()) {
-    state.set(target, freshSymbol(nameOfBindingKey(target), target, ctx));
-  }
-}
-
-function isMutableObjectValue(value: SymbolicValue | undefined) {
-  if (!value || value.kind !== "object") {
-    return false;
-  }
-
-  return value.properties != null;
-}
-
-function nameOfBindingKey(key: string) {
-  if (key.startsWith("global:")) {
-    return key.slice("global:".length);
-  }
-
-  const hash = key.indexOf("#");
-
-  return hash === -1 ? key : key.slice(0, hash);
-}
-
 function evaluateAssignment(
   ast: t.AssignmentExpression,
   path: SymbolicPathLike | null,
@@ -642,10 +820,39 @@ function evaluateAssignment(
   ctx: SymbolicContext
 ) {
   const leftPath = symbolicPathValue(path, "left");
+  const rightPath = symbolicPathValue(path, "right");
 
   if (t.isIdentifier(ast.left)) {
-    evaluateNode(ast.right, symbolicPathValue(path, "right"), state, ctx);
     const key = bindingKeyOf(leftPath, ast.left.name, ctx);
+    const previous = evaluateIdentifier(ast.left, leftPath, state, ctx);
+
+    if (isLogicalAssignment(ast.operator)) {
+      const decision = logicalDecision(ast.operator, previous);
+
+      if (decision === "skip") {
+        return previous;
+      }
+
+      const right = evaluateNode(ast.right, rightPath, state, ctx);
+      const symbol = freshSymbol(ast.left.name, key, ctx);
+
+      state.set(key, symbol);
+      recordObservation(ctx, {
+        kind: "write",
+        nodeId: ctx.nodeId,
+        target: key,
+      });
+
+      return decision === "maybe" ? symbol : right;
+    }
+
+    const right = evaluateNode(ast.right, rightPath, state, ctx);
+
+    if (ast.operator !== "=") {
+      noteCoercionEffect(previous, state, ctx);
+      noteCoercionEffect(right, state, ctx);
+    }
+
     const symbol = freshSymbol(ast.left.name, key, ctx);
 
     state.set(key, symbol);
@@ -661,23 +868,80 @@ function evaluateAssignment(
     const objectPath = symbolicPathValue(leftPath, "object");
 
     // JS 先求值赋值目标的引用（对象与计算键），再求值 RHS。
-    evaluateNode(ast.left.object, objectPath, state, ctx);
+    const objectValue = evaluateNode(ast.left.object, objectPath, state, ctx);
 
     if (ast.left.computed) {
-      evaluateNode(
+      const keyValue = evaluateNode(
         ast.left.property,
         symbolicPathValue(leftPath, "property"),
         state,
         ctx
       );
+      noteCoercionEffect(keyValue, state, ctx);
     }
 
-    const right = evaluateNode(
-      ast.right,
-      symbolicPathValue(path, "right"),
-      state,
-      ctx
+    const keyName = staticKeyOf(
+      ast.left.property,
+      ast.left.computed,
+      "reference"
     );
+    const safeMember =
+      isSafeSymbolicObject(objectValue) &&
+      keyName != null &&
+      Object.hasOwn(objectValue.properties, keyName);
+    const previous = safeMember
+      ? (objectValue.properties[keyName] ?? unknownValue("member-access"))
+      : unknownValue("member-read");
+    const isLogical = isLogicalAssignment(ast.operator);
+
+    if (isLogical) {
+      const decision = safeMember
+        ? logicalDecision(ast.operator, previous)
+        : "maybe";
+
+      if (decision === "skip") {
+        return previous;
+      }
+
+      if (!safeMember) {
+        recordImplicitEffect(state, ctx);
+      }
+
+      const right = evaluateNode(ast.right, rightPath, state, ctx);
+
+      invalidateObjectRoot(objectPath, state, ctx);
+      recordObservation(ctx, {
+        kind: "write",
+        nodeId: ctx.nodeId,
+        target: targetNameOf(ast.left),
+      });
+
+      return decision === "take" ? right : unknownValue("assignment");
+    }
+
+    if (ast.operator !== "=") {
+      if (!safeMember) {
+        recordImplicitEffect(state, ctx);
+      }
+
+      const right = evaluateNode(ast.right, rightPath, state, ctx);
+      noteCoercionEffect(previous, state, ctx);
+      noteCoercionEffect(right, state, ctx);
+      invalidateObjectRoot(objectPath, state, ctx);
+      recordObservation(ctx, {
+        kind: "write",
+        nodeId: ctx.nodeId,
+        target: targetNameOf(ast.left),
+      });
+
+      return unknownValue("assignment");
+    }
+
+    const right = evaluateNode(ast.right, rightPath, state, ctx);
+
+    if (!safeMember) {
+      recordImplicitEffect(state, ctx);
+    }
 
     // 字段写入可能改写任何别名指向的同一对象；保留字面量属性会变成错误常量。
     invalidateObjectRoot(objectPath, state, ctx);
@@ -691,16 +955,33 @@ function evaluateAssignment(
   }
 
   // 解构赋值：先求值 RHS，再按模式从左到右写入 / 作废目标绑定。
-  const right = evaluateNode(
-    ast.right,
-    symbolicPathValue(path, "right"),
-    state,
-    ctx
-  );
+  const right = evaluateNode(ast.right, rightPath, state, ctx);
 
+  recordImplicitEffect(state, ctx);
   bindAssignmentTarget(ast.left, leftPath, state, ctx);
 
   return right;
+}
+
+function isLogicalAssignment(operator: string) {
+  return operator === "&&=" || operator === "||=" || operator === "??=";
+}
+
+function logicalDecision(operator: string, value: SymbolicValue) {
+  if (operator === "??=") {
+    if (definitelyNullish(value)) return "take";
+    if (definitelyNonNullish(value)) return "skip";
+
+    return "maybe";
+  }
+
+  const truth = sharedKnownTruthiness(value);
+
+  if (operator === "&&=") {
+    return truth === "false" ? "skip" : truth === "true" ? "take" : "maybe";
+  }
+
+  return truth === "true" ? "skip" : truth === "false" ? "take" : "maybe";
 }
 
 /** 解构赋值目标：每个标识符换成新 SSA 符号，成员目标作废根对象。 */
@@ -845,23 +1126,29 @@ function evaluateUpdate(
   ctx: SymbolicContext
 ) {
   const argumentPath = symbolicPathValue(path, "argument");
-
-  evaluateNode(ast.argument, argumentPath, state, ctx);
+  const previous = evaluateNode(ast.argument, argumentPath, state, ctx);
 
   if (t.isIdentifier(ast.argument)) {
     const key = bindingKeyOf(argumentPath, ast.argument.name, ctx);
+    noteCoercionEffect(previous, state, ctx);
     const symbol = freshSymbol(ast.argument.name, key, ctx);
 
     state.set(key, symbol);
     recordObservation(ctx, { kind: "write", nodeId: ctx.nodeId, target: key });
 
-    return symbol;
+    if (ast.prefix) {
+      return symbol;
+    }
+
+    return postfixResult(previous);
   }
 
   if (
     t.isMemberExpression(ast.argument) ||
     t.isOptionalMemberExpression(ast.argument)
   ) {
+    noteCoercionEffect(previous, state, ctx);
+    recordImplicitEffect(state, ctx);
     invalidateObjectRoot(symbolicPathValue(argumentPath, "object"), state, ctx);
   }
 
@@ -874,32 +1161,24 @@ function evaluateUpdate(
   return unknownValue("update");
 }
 
-type KnownTruthiness = (
-  value: SymbolicValue | null | undefined
-) => SymbolicTruthiness;
-
-/** 抽象 truthiness：`"true"` / `"false"` / `"unknown"`。 */
-export const knownTruthiness: KnownTruthiness = (value) => {
-  if (!value) {
-    return "unknown";
+function postfixResult(previous: SymbolicValue) {
+  if (previous.kind !== "constant") {
+    return unknownValue("update");
   }
 
-  const constant = constantOf(value);
-
-  if (constant.ok) {
-    return constant.value ? "true" : "false";
+  if (
+    typeof previous.value === "number" ||
+    typeof previous.value === "bigint"
+  ) {
+    return previous;
   }
 
-  if (value.kind === "object") {
-    return "true";
+  try {
+    return constantValue(applyUnaryOperator("+", previous.value));
+  } catch {
+    return unknownValue("update");
   }
-
-  if (value.kind === "operator" && value.operator === "typeof") {
-    return "true";
-  }
-
-  return "unknown";
-};
+}
 
 function foldUnary(operator: string, argument: SymbolicValue) {
   const constant = constantOf(argument);
@@ -938,24 +1217,32 @@ function foldBinary(
 
 type ObjectSymbol = (
   objectKind: string,
-  properties?: SymbolicProperties
+  properties?: SymbolicProperties,
+  unsafe?: boolean
 ) => SymbolicObject;
 
-const objectSymbol: ObjectSymbol = (objectKind, properties) => {
-  if (properties === undefined) {
+const objectSymbol: ObjectSymbol = (objectKind, properties, unsafe) => {
+  if (properties === undefined && !unsafe) {
     return { kind: "object", objectKind };
   }
 
-  return { kind: "object", objectKind, properties };
+  return {
+    kind: "object",
+    objectKind,
+    ...(properties === undefined ? {} : { properties }),
+    ...(unsafe ? { unsafe: true } : {}),
+  };
 };
 
 type OperatorSymbol = (
   operator: string,
-  args: SymbolicValue[]
+  args: SymbolicValue[],
+  quasis?: readonly string[]
 ) => SymbolicOperator;
 
-const operatorSymbol: OperatorSymbol = (operator, args) => ({
+const operatorSymbol: OperatorSymbol = (operator, args, quasis) => ({
   kind: "operator",
   operator,
   args,
+  ...(quasis ? { quasis } : {}),
 });

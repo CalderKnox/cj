@@ -135,8 +135,18 @@ export function executeConcolically(
 export function normalizeConcolicInputs(
   value: ConcolicInputPayload | readonly DynamicValue[]
 ) {
+  try {
+    return normalizeConcolicInputsInner(value);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeConcolicInputsInner(
+  value: ConcolicInputPayload | readonly DynamicValue[]
+) {
   if (Array.isArray(value)) {
-    if (!value.every(isDynamicValue)) {
+    if (!arrayIsDynamic(value)) {
       return null;
     }
 
@@ -171,11 +181,11 @@ export function normalizeConcolicInputs(
     globalsRecord = rawGlobals;
   }
 
-  if (!args.every(isDynamicValue)) {
+  if (!arrayIsDynamic(args)) {
     return null;
   }
 
-  const globals: { [key: string]: DynamicValue } = {};
+  const entries: [string, DynamicValue][] = [];
 
   if (globalsRecord) {
     for (const [key, raw] of Object.entries(globalsRecord)) {
@@ -183,20 +193,38 @@ export function normalizeConcolicInputs(
         return null;
       }
 
-      globals[key] = raw;
+      entries.push([key, raw]);
     }
   }
 
-  if (args.length === 0 && Object.keys(globals).length === 0) {
+  if (args.length === 0 && entries.length === 0) {
     return null;
   }
 
-  const result: ConcolicInputs = { args: [...args], globals: { ...globals } };
+  const globals: { [key: string]: DynamicValue } = Object.fromEntries(entries);
+  // SAFETY: arrayIsDynamic verified every element of args above.
+  const result: ConcolicInputs = {
+    args: [...(args as readonly DynamicValue[])],
+    globals,
+  };
 
   return result;
 }
 
-function isDynamicValue(value: unknown): value is DynamicValue {
+function arrayIsDynamic(value: readonly unknown[], seen?: Set<object>) {
+  for (let index = 0; index < value.length; index++) {
+    if (!isDynamicValue(value[index], seen)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isDynamicValue(
+  value: unknown,
+  seen = new Set<object>()
+): value is DynamicValue {
   if (
     value === null ||
     value === undefined ||
@@ -209,19 +237,33 @@ function isDynamicValue(value: unknown): value is DynamicValue {
     return true;
   }
 
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  if (seen.has(value)) {
+    return false;
+  }
+
   if (Array.isArray(value)) {
-    return value.every(isDynamicValue);
+    seen.add(value);
+
+    const valid = arrayIsDynamic(value, seen);
+    seen.delete(value);
+
+    return valid;
   }
 
-  if (value && typeof value === "object") {
-    const prototype = Object.getPrototypeOf(value);
+  const prototype = Object.getPrototypeOf(value);
 
-    if (prototype !== Object.prototype && prototype !== null) {
-      return false;
-    }
-
-    return Object.values(value).every(isDynamicValue);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
   }
 
-  return false;
+  seen.add(value);
+
+  const valid = arrayIsDynamic(Object.values(value), seen);
+  seen.delete(value);
+
+  return valid;
 }

@@ -1,11 +1,9 @@
 import * as t from "@babel/types";
-import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
-import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
 import type { FunctionCFG, CFGNode } from "./cfg.js";
 import { collectClosureWriteKeys } from "./references.js";
-import { evaluateSymbolic, knownTruthiness } from "./symbolic-evaluate.js";
+import { evaluateSymbolic } from "./symbolic-evaluate.js";
 import { isFeasible } from "./symbolic-feasibility.js";
 import type { PathConstraint } from "./symbolic-feasibility.js";
 import {
@@ -14,18 +12,27 @@ import {
   describeSymbolic,
   ensureContext,
   freshSymbol,
+  invalidateAllState,
+  isSafeSymbolicObject,
+  knownTruthiness,
+  noteCoercionEffect,
+  recordImplicitEffect,
   recordObservation,
-  stableSymbol,
+  seedSymbolicState,
   symbolicFingerprint,
   symbolicPathValue,
   symbolicPathValues,
+  unknownValue,
 } from "./symbolic-shared.js";
 import type {
   SymbolicContext,
   SymbolicObservation,
   SymbolicPathLike,
+  SymbolicSeed,
   SymbolicValue,
 } from "./symbolic-shared.js";
+
+export type { SymbolicSeed } from "./symbolic-shared.js";
 
 /**
  * 有界符号执行（公共入口）。
@@ -48,12 +55,6 @@ export interface SymbolicBudgets {
   readonly maxPaths?: number;
   readonly maxSteps?: number;
   readonly maxLoopIterations?: number;
-}
-
-/** 运行时观察注入的 seed。 */
-export interface SymbolicSeed {
-  readonly args?: readonly DynamicValue[];
-  readonly globals?: Readonly<{ [key: string]: DynamicValue }>;
 }
 
 /** 符号执行选项。 */
@@ -136,6 +137,10 @@ interface RunState {
   constraints: PathConstraint[];
   visits: Map<number, number>;
   returnValue: SymbolicValue | null;
+  pending: {
+    readonly kind: "return" | "throw";
+    readonly returnValue: SymbolicValue | null;
+  } | null;
   observations: SymbolicObservation[];
   branches: SymbolicBranch[];
   nodes: number[];
@@ -396,11 +401,29 @@ export function executeSymbolically(
     limitations.add("unresolved-call");
   }
 
+  if (ctx.sawImplicitEffect) {
+    limitations.add("implicit-effect");
+  }
+
+  const hasTry = cfg.nodes.some(
+    (node) =>
+      node.kind === "try" || node.kind === "catch" || node.kind === "finally"
+  );
+
+  if (hasTry) {
+    limitations.add("implicit-throw");
+  }
+
   if (ctx.sawCall && ctx.capturedKeys.size > 0) {
     limitations.add("call-may-mutate-captured");
   }
 
   paths.sort((a, b) => pathOrdinal(a.id) - pathOrdinal(b.id));
+  const indeterminate = paths.some((path) => path.feasibility === "unknown");
+
+  if (indeterminate) {
+    limitations.add("indeterminate-path");
+  }
 
   const result: SymbolicResult = {
     cfg,
@@ -410,7 +433,12 @@ export function executeSymbolically(
     truncated,
     explorations: steps,
     limitations: [...limitations].sort(),
-    complete: !truncated && !ctx.sawCall,
+    complete:
+      !truncated &&
+      !ctx.sawCall &&
+      !ctx.sawImplicitEffect &&
+      !hasTry &&
+      !indeterminate,
   };
 
   return result;
@@ -437,10 +465,17 @@ function expandNode(
     case "merge":
     case "case":
     case "try":
-    case "catch":
     case "finally":
     case "break":
     case "continue": {
+      outcome.continuations = all();
+
+      return outcome;
+    }
+
+    case "catch": {
+      invalidateAllState(current.state, ctx);
+      current.pending = null;
       outcome.continuations = all();
 
       return outcome;
@@ -486,21 +521,57 @@ function expandNode(
     }
 
     case "return": {
+      const returnValue = evaluateReturn(node, current.state, ctx);
+      const nonExit = edges.filter(
+        (edge) => cfg.nodeById.get(edge.to)?.kind !== "exit"
+      );
+
+      if (nonExit.length > 0) {
+        current.pending = { kind: "return", returnValue };
+        outcome.continuations = nonExit.map((edge) => ({ nodeId: edge.to }));
+
+        return outcome;
+      }
+
       outcome.termination = "return";
-      outcome.returnValue = evaluateReturn(node, current.state, ctx);
+      outcome.returnValue = returnValue;
 
       return outcome;
     }
 
     case "throw": {
       evaluateThrow(node, current.state, ctx);
+      const nonExit = edges.filter(
+        (edge) => cfg.nodeById.get(edge.to)?.kind !== "exit"
+      );
+
+      if (nonExit.length > 0) {
+        const targets = nonExit.map((edge) => cfg.nodeById.get(edge.to)?.kind);
+
+        current.pending = targets.includes("catch")
+          ? null
+          : { kind: "throw", returnValue: null };
+        outcome.continuations = nonExit.map((edge) => ({
+          nodeId: edge.to,
+        }));
+
+        return outcome;
+      }
+
       outcome.termination = "throw";
 
       return outcome;
     }
 
     case "exit": {
-      outcome.termination = "exit";
+      if (current.pending?.kind === "return") {
+        outcome.termination = "return";
+        outcome.returnValue = current.pending.returnValue;
+      } else if (current.pending?.kind === "throw") {
+        outcome.termination = "throw";
+      } else {
+        outcome.termination = "exit";
+      }
 
       return outcome;
     }
@@ -610,8 +681,16 @@ function bindDeclaration(
     const target = pathValue(declarator, "id");
 
     if (!init?.node) {
-      // `var x;` 保留已有值（提升）；`let x;` / `const` 初始化为 undefined。
-      if (node.node.kind !== "var") {
+      // `var x;` 保留已有值；尚未绑定的 var 输入 undefined。
+      if (node.node.kind === "var") {
+        if (target?.node && t.isIdentifier(target.node)) {
+          const key = bindingKeyOf(target, target.node.name, ctx);
+
+          if (!state.has(key)) {
+            state.set(key, constantValue(undefined));
+          }
+        }
+      } else {
         bindPattern(target, state, ctx, constantValue(undefined));
       }
 
@@ -649,26 +728,7 @@ function bindPattern(
   }
 
   if (t.isAssignmentPattern(pattern)) {
-    const current = value;
-    const definitelyUndefined =
-      current?.kind === "constant" && current.value === undefined;
-    const definitelyDefined =
-      current?.kind === "constant" && current.value !== undefined;
-    // 默认值只在值为 undefined 时执行；当值不是确定的非 undefined 常量时，
-    // 默认表达式可能执行（may-run），必须求值以记录调用 / 写入副作用。
-    const right = pathValue(patternPath, "right");
-    const fallback =
-      !definitelyDefined && right?.node
-        ? evaluateSymbolic(right, state, ctx)
-        : null;
-
-    if (!definitelyUndefined) {
-      bindPattern(pathValue(patternPath, "left"), state, ctx, current);
-
-      return;
-    }
-
-    bindPattern(pathValue(patternPath, "left"), state, ctx, fallback);
+    bindAssignmentPattern(patternPath, state, ctx, value);
 
     return;
   }
@@ -680,52 +740,118 @@ function bindPattern(
   }
 
   if (t.isArrayPattern(pattern)) {
-    const properties = value?.kind === "object" ? value.properties : null;
-    const elements = pathValues(patternPath, "elements");
-
-    elements.forEach((element, index) => {
-      if (!element?.node) {
-        return;
-      }
-
-      const elementValue = properties?.[String(index)] ?? null;
-      bindPattern(element, state, ctx, elementValue);
-    });
+    bindArrayPattern(patternPath, state, ctx, value);
 
     return;
   }
 
   if (t.isObjectPattern(pattern)) {
-    const properties = value?.kind === "object" ? value.properties : null;
+    bindObjectPattern(patternPath, state, ctx, value);
+  }
+}
 
-    for (const propertyPath of pathValues(patternPath, "properties")) {
-      const property = propertyPath.node;
+function bindAssignmentPattern(
+  patternPath: TracePath,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicRunContext,
+  current: SymbolicValue | null
+) {
+  const definitelyUndefined =
+    current?.kind === "constant" && current.value === undefined;
+  const definitelyDefined =
+    current?.kind === "constant" && current.value !== undefined;
+  // 默认值只在值为 undefined 时执行；当值不是确定的非 undefined 常量时，
+  // 默认表达式可能执行（may-run），必须求值以记录调用 / 写入副作用。
+  const right = pathValue(patternPath, "right");
+  const fallback =
+    !definitelyDefined && right?.node
+      ? evaluateSymbolic(right, state, ctx)
+      : null;
 
-      if (!property) {
-        continue;
-      }
+  if (!definitelyUndefined) {
+    bindPattern(pathValue(patternPath, "left"), state, ctx, current);
 
-      if (t.isRestElement(property)) {
-        bindPattern(pathValue(propertyPath, "argument"), state, ctx, null);
-      } else if (t.isObjectProperty(property)) {
-        if (property.computed) {
-          evaluateSymbolic(
-            pathValue(propertyPath, "key") ?? property.key,
-            state,
-            ctx
-          );
-        }
+    return;
+  }
 
-        const name = staticPropertyKey(property);
-        bindPattern(
-          pathValue(propertyPath, "value"),
-          state,
-          ctx,
-          name == null ? null : (properties?.[name] ?? null)
-        );
-      }
+  bindPattern(pathValue(patternPath, "left"), state, ctx, fallback);
+}
+
+function bindArrayPattern(
+  patternPath: TracePath,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicRunContext,
+  value: SymbolicValue | null
+) {
+  recordImplicitEffect(state, ctx);
+  const properties = isSafeSymbolicObject(value) ? value.properties : null;
+  const elements = pathValues(patternPath, "elements");
+
+  elements.forEach((element, index) => {
+    if (!element?.node) {
+      return;
+    }
+
+    const elementValue = properties?.[String(index)] ?? null;
+    bindPattern(element, state, ctx, elementValue);
+  });
+}
+
+function bindObjectPattern(
+  patternPath: TracePath,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicRunContext,
+  value: SymbolicValue | null
+) {
+  const properties = isSafeSymbolicObject(value) ? value.properties : null;
+
+  if (!properties) {
+    recordImplicitEffect(state, ctx);
+  }
+
+  for (const propertyPath of pathValues(patternPath, "properties")) {
+    const property = propertyPath.node;
+
+    if (!property) {
+      continue;
+    }
+
+    if (t.isRestElement(property)) {
+      bindPattern(pathValue(propertyPath, "argument"), state, ctx, null);
+    } else if (t.isObjectProperty(property)) {
+      bindObjectProperty(propertyPath, property, state, ctx, properties);
     }
   }
+}
+
+function bindObjectProperty(
+  propertyPath: TracePath,
+  property: t.ObjectProperty,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicRunContext,
+  properties: Readonly<Record<string, SymbolicValue>> | null
+) {
+  if (property.computed) {
+    const keyValue = evaluateSymbolic(
+      pathValue(propertyPath, "key") ?? property.key,
+      state,
+      ctx
+    );
+    noteCoercionEffect(keyValue, state, ctx);
+  }
+
+  const name = staticPropertyKey(property);
+
+  if (properties && (name == null || !Object.hasOwn(properties, name))) {
+    recordImplicitEffect(state, ctx);
+  }
+
+  bindPattern(
+    pathValue(propertyPath, "value"),
+    state,
+    ctx,
+    name == null || !properties ? null : (properties[name] ?? null)
+  );
 }
 
 function staticPropertyKey(property: t.ObjectProperty | null) {
@@ -771,6 +897,18 @@ function executeStatement(
   state: Map<string, SymbolicValue>,
   ctx: SymbolicRunContext
 ) {
+  if (t.isWithStatement(node.node)) {
+    const objectPath = pathValue(toTracePath(node.path), "object");
+
+    if (objectPath?.node) {
+      evaluateSymbolic(objectPath, state, ctx);
+    }
+
+    recordImplicitEffect(state, ctx, true);
+
+    return unknownValue("with");
+  }
+
   if (t.isExpressionStatement(node.node)) {
     const expression = pathValue(toTracePath(node.path), "expression");
 
@@ -804,6 +942,7 @@ function bindIteration(
       evaluateSymbolic(right, state, ctx);
     }
 
+    recordImplicitEffect(state, ctx);
     bindPattern(pathValue(path, "left"), state, ctx);
   }
 }
@@ -856,10 +995,11 @@ function createRunState(cfg: FunctionCFG, ctx: SymbolicRunContext, id: string) {
   const result: RunState = {
     id,
     nodeId: cfg.entry,
-    state: seedState(cfg, ctx),
+    state: seedSymbolicState(cfg, ctx, evaluateSymbolic),
     constraints: [],
     visits: new Map(),
     returnValue: null,
+    pending: null,
     observations: [],
     branches: [],
     nodes: [],
@@ -876,7 +1016,6 @@ function cloneRunState(state: RunState) {
     observations: [...state.observations],
     branches: [...state.branches],
   };
-
   return result;
 }
 
@@ -905,161 +1044,6 @@ function toPath(
   };
 
   return result;
-}
-
-function seedState(cfg: FunctionCFG, ctx: SymbolicRunContext) {
-  const state = new Map<string, SymbolicValue>();
-  const path = toTracePath(cfg.path);
-
-  if (cfg.kind !== "function" || !path) {
-    seedGlobals(cfg, state, ctx);
-
-    return state;
-  }
-
-  const parameters = pathValues(path, "params");
-  const args = ctx.seed?.args ?? [];
-
-  parameters.forEach((parameter, index) => {
-    if (index >= args.length) {
-      return;
-    }
-
-    const seed = seedConstantOf(args[index]);
-
-    if (seed.ok) {
-      seedPattern(parameter, state, ctx, constantValue(seed.value));
-    }
-  });
-  seedGlobals(cfg, state, ctx);
-
-  return state;
-}
-
-/** concolic：把运行时观察到的全局值写入入口状态（按名字解析绑定）。 */
-function seedGlobals(
-  cfg: FunctionCFG,
-  state: Map<string, SymbolicValue>,
-  ctx: SymbolicRunContext
-) {
-  const globals = ctx.seed?.globals;
-
-  if (!globals) {
-    return;
-  }
-
-  for (const name of Object.keys(globals).sort()) {
-    const binding = cfg.path?.scope.getBinding(name) ?? null;
-    // 只有程序级绑定或未绑定名字才代表“全局”。函数内同名局部 / 形参不能被
-    // 全局输入覆盖，否则会把错误的常量灌进局部绑定。
-    const isGlobal = binding
-      ? cfg.kind === "program" || binding.scope.path?.isProgram?.() === true
-      : true;
-
-    if (!isGlobal) {
-      continue;
-    }
-
-    const key = binding
-      ? bindingKeyOf(toTracePath(binding.path ?? cfg.path), name, ctx)
-      : `global:${name}`;
-
-    const seed = seedConstantOf(globals[name]);
-
-    if (seed.ok && !state.has(key)) {
-      state.set(key, constantValue(seed.value));
-    }
-  }
-}
-
-type SeedConstant =
-  | { readonly ok: true; readonly value: PrimitiveConstant }
-  | { readonly ok: false };
-
-/** Object / symbol seed values have no exact symbolic constant representation. */
-function seedConstantOf(value: DynamicValue | undefined) {
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "bigint" ||
-    typeof value === "boolean" ||
-    value === null ||
-    value === undefined
-  ) {
-    return { ok: true, value } satisfies SeedConstant;
-  }
-
-  return { ok: false } satisfies SeedConstant;
-}
-
-function seedPattern(
-  patternPath: TracePath | null,
-  state: Map<string, SymbolicValue>,
-  ctx: SymbolicRunContext,
-  value: SymbolicValue | null = null
-) {
-  if (!patternPath?.node) {
-    return;
-  }
-
-  const pattern = patternPath.node;
-
-  if (t.isIdentifier(pattern)) {
-    const key = bindingKeyOf(patternPath, pattern.name, ctx);
-    state.set(key, value ?? stableSymbol(pattern.name, key, ctx));
-
-    return;
-  }
-
-  if (t.isAssignmentPattern(pattern)) {
-    let next = value;
-
-    // 默认值在实参为 undefined（或未提供）时生效。
-    if (
-      next == null ||
-      (next.kind === "constant" && next.value === undefined)
-    ) {
-      const right = pathValue(patternPath, "right");
-
-      if (right?.node) {
-        next = evaluateSymbolic(right, state, ctx);
-      }
-    }
-
-    seedPattern(pathValue(patternPath, "left"), state, ctx, next);
-
-    return;
-  }
-
-  if (t.isRestElement(pattern)) {
-    seedPattern(pathValue(patternPath, "argument"), state, ctx, null);
-
-    return;
-  }
-
-  if (t.isArrayPattern(pattern)) {
-    for (const element of pathValues(patternPath, "elements")) {
-      seedPattern(element, state, ctx, null);
-    }
-
-    return;
-  }
-
-  if (t.isObjectPattern(pattern)) {
-    for (const propertyPath of pathValues(patternPath, "properties")) {
-      const property = propertyPath.node;
-
-      if (!property) {
-        continue;
-      }
-
-      if (t.isRestElement(property)) {
-        seedPattern(pathValue(propertyPath, "argument"), state, ctx, null);
-      } else if (t.isObjectProperty(property)) {
-        seedPattern(pathValue(propertyPath, "value"), state, ctx, null);
-      }
-    }
-  }
 }
 
 function branchConstraint(
