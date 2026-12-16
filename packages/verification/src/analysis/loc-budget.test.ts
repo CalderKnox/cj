@@ -125,7 +125,12 @@ const ANALYSIS = path.resolve(
 // bound consistency, CPG/CDG/MLIR truncation and circular-payload verification, locale-independent
 // report sorting; measured +410 lines (37,575 before round, 37,985 after) with acceptance/refusal
 // tests and all files under 1,300 lines.
-const BASELINE = 37985;
+// Hardening round 4 (2026-12-17): dynamic/trace/dataflow budget & aliasing fixes, symbolic cache
+// option keying, restore-evidence slicing completeness, CPG forward slice statement promotion,
+// abstract coercion invalidation, op-dataflow missing-key joins + for-in/of invalidation, catch
+// parameter default nested function registration, declaration/statement/reference guards; measured
+// +321 lines (37,985 before round, 38,306 after) with acceptance/refusal tests.
+const BASELINE = 38306;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
