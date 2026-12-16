@@ -238,6 +238,10 @@ export function instrumentProgram(
       instrumentCall(path, state, addProbe);
     },
 
+    OptionalCallExpression(path) {
+      instrumentCall(path, state, addProbe);
+    },
+
     NewExpression(path) {
       if (calleeName(path.node.callee) === "Function") {
         wrapSink(path, "Function", state, addProbe);
@@ -245,6 +249,10 @@ export function instrumentProgram(
     },
 
     MemberExpression(path) {
+      instrumentSourceRead(path, state, addProbe);
+    },
+
+    OptionalMemberExpression(path) {
       instrumentSourceRead(path, state, addProbe);
     },
 
@@ -743,7 +751,7 @@ function wrapTest(
 }
 
 function instrumentCall(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   state: InstrumentState,
   addProbe: AddProbe
 ) {
@@ -761,6 +769,10 @@ function instrumentCall(
   // 方法式 source（localStorage.getItem 等）必须记录**返回值**，不能把
   // callee 成员表达式包成 sequence，否则会丢失 receiver 并破坏调用。
   if (pathName && SOURCE_PATHS.has(pathName) && name === "getItem") {
+    if (isOptionalChainContinuation(path)) {
+      return;
+    }
+
     wrapSourceCall(path, pathName, state, addProbe);
     return;
   }
@@ -770,6 +782,10 @@ function instrumentCall(
 
   if (sink) {
     wrapSink(path, name, state, addProbe);
+    return;
+  }
+
+  if (isOptionalChainContinuation(path)) {
     return;
   }
 
@@ -794,7 +810,7 @@ function instrumentCall(
 }
 
 function wrapSink(
-  path: NodePath<t.CallExpression | t.NewExpression>,
+  path: NodePath<t.CallExpression | t.NewExpression | t.OptionalCallExpression>,
   name: string,
   state: InstrumentState,
   addProbe: AddProbe
@@ -811,7 +827,7 @@ function wrapSink(
 
   state.wrapped.add(path.node);
 
-  if (path.isCallExpression()) {
+  if (path.isCallExpression() || path.isOptionalCallExpression()) {
     const [first] = path.node.arguments;
 
     if (first && t.isExpression(first)) {
@@ -829,11 +845,15 @@ function wrapSink(
 }
 
 function instrumentSourceRead(
-  path: NodePath<t.MemberExpression>,
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>,
   state: InstrumentState,
   addProbe: AddProbe
 ) {
-  if (state.wrapped.has(path.node) || !isReadPosition(path)) {
+  if (
+    state.wrapped.has(path.node) ||
+    !isReadPosition(path) ||
+    isOptionalChainContinuation(path)
+  ) {
     return;
   }
 
@@ -862,7 +882,7 @@ function instrumentSourceRead(
 }
 
 function wrapSourceCall(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   name: string,
   state: InstrumentState,
   addProbe: AddProbe
@@ -918,7 +938,7 @@ function instrumentSinkAssignment(
   rightPath.replaceWith(sinkValueCall(id, key, rightPath.node, lineOf(path)));
 }
 
-function isProbeCall(node: t.CallExpression) {
+function isProbeCall(node: t.CallExpression | t.OptionalCallExpression) {
   const path = calleePath(node.callee);
 
   return Boolean(path && path.startsWith("globalThis.__cj_"));
@@ -929,7 +949,11 @@ function calleeName(node: t.Node | null | undefined) {
     return node.name;
   }
 
-  if (node?.type === "MemberExpression" && !node.computed) {
+  if (
+    (node?.type === "MemberExpression" ||
+      node?.type === "OptionalMemberExpression") &&
+    !node.computed
+  ) {
     return t.isIdentifier(node.property) ? node.property.name : null;
   }
 
@@ -955,7 +979,11 @@ const calleePath: (node: t.Node | null | undefined) => string | null = (
     return "this";
   }
 
-  if (node.type !== "MemberExpression" || node.computed) {
+  if (
+    (node.type !== "MemberExpression" &&
+      node.type !== "OptionalMemberExpression") ||
+    node.computed
+  ) {
     return null;
   }
 
@@ -965,14 +993,47 @@ const calleePath: (node: t.Node | null | undefined) => string | null = (
   return base && property ? `${base}.${property}` : null;
 };
 
-function isReadPosition(path: NodePath<t.MemberExpression>) {
+/** 可选链中间的链接不能被普通包装替换，否则会改变短路范围。 */
+function isOptionalChainContinuation(path: NodePath) {
+  if (
+    path.node.type !== "OptionalCallExpression" &&
+    path.node.type !== "OptionalMemberExpression"
+  ) {
+    return false;
+  }
+
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (
+    (parent.isMemberExpression() || parent.isOptionalMemberExpression()) &&
+    parent.node.object === path.node
+  ) {
+    return true;
+  }
+
+  return Boolean(
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === path.node
+  );
+}
+
+function isReadPosition(
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+) {
   const parent = path.parentPath;
 
   if (!parent) {
     return true;
   }
 
-  if (parent.isCallExpression() && parent.node.callee === path.node) {
+  if (
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === path.node
+  ) {
     return false;
   }
 

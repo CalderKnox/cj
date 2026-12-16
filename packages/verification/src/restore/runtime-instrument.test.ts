@@ -88,6 +88,55 @@ describe(collectRuntimeTrace, () => {
     ).toBe(true);
   });
 
+  it("instruments optional-chain storage reads and sink calls", async () => {
+    const trace = await collectRuntimeTrace(`
+      localStorage.setItem("token", "secret");
+      var value = localStorage?.getItem("token");
+      document?.write(value);
+    `);
+
+    expect(trace.complete).toBe(true);
+    expect(
+      trace.taint.some(
+        (entry) =>
+          entry.source.name === "localStorage.getItem" &&
+          entry.sink.name === "write"
+      )
+    ).toBe(true);
+  });
+
+  it("instruments optional-chain member source reads", async () => {
+    const trace = await collectRuntimeTrace(
+      `
+        var value = window?.name;
+        document?.write(value);
+      `,
+      { seed: 1, globals: { name: "secret" } }
+    );
+
+    expect(trace.complete).toBe(true);
+    expect(
+      trace.taint.some(
+        (entry) =>
+          entry.source.name === "window.name" && entry.sink.name === "write"
+      )
+    ).toBe(true);
+  });
+
+  it("preserves optional-chain short-circuit semantics when wrapping", async () => {
+    const trace = await collectRuntimeTrace(`
+      (function (localStorage) {
+        var value = localStorage?.getItem("token").length;
+        document.write(String(value));
+      })(null);
+    `);
+
+    expect(trace.complete).toBe(true);
+    expect(
+      trace.taint.some((entry) => entry.source.name === "localStorage.getItem")
+    ).toBe(false);
+  });
+
   it("only matches sources that execute before the sink", async () => {
     const trace = await collectRuntimeTrace(`
       document.write("secret");
