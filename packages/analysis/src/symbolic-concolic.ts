@@ -96,11 +96,20 @@ export function executeConcolically(
     includeObservations: false,
   });
   const feasible = execution.paths.filter(
-    (path) => path.feasibility !== "infeasible"
+    (path) => path.feasibility === "feasible"
+  );
+  const indeterminate = execution.paths.some(
+    (path) => path.feasibility === "unknown"
   );
   // 只有单条可行路径时，“具体执行轨迹”才有确定含义；否则说明仍有未建模的
   // 未知量（调用、动态成员、预算截断），此时不把它当作逐节点证据。
-  const single = feasible.length === 1 ? feasible[0] : null;
+  const single = !indeterminate && feasible.length === 1 ? feasible[0] : null;
+  const limitations = new Set(execution.limitations);
+
+  if (indeterminate) {
+    limitations.add("concolic-indeterminate");
+  }
+
   const result: ConcolicResult = {
     available: true,
     inputs,
@@ -116,7 +125,7 @@ export function executeConcolically(
     nodes: single ? [...single.nodes] : null,
     complete: execution.complete && single != null,
     truncated: execution.truncated,
-    limitations: [...execution.limitations],
+    limitations: [...limitations].sort(),
   };
 
   return result;
@@ -127,29 +136,54 @@ export function normalizeConcolicInputs(
   value: ConcolicInputPayload | readonly DynamicValue[]
 ) {
   if (Array.isArray(value)) {
+    if (!value.every(isDynamicValue)) {
+      return null;
+    }
+
     const result: ConcolicInputs = { args: [...value], globals: {} };
 
     return result;
   }
 
-  if (!value) {
+  if (!value || typeof value !== "object") {
     return null;
   }
 
   const rawArgs: unknown = Reflect.get(value, "args");
   const rawGlobals: unknown = Reflect.get(value, "globals");
-  const args = Array.isArray(rawArgs) ? rawArgs.filter(isDynamicValue) : [];
+  let args: readonly unknown[] = [];
+
+  if (rawArgs != null) {
+    if (!Array.isArray(rawArgs)) {
+      return null;
+    }
+
+    args = rawArgs;
+  }
+
+  let globalsRecord: object | null = null;
+
+  if (rawGlobals != null) {
+    if (typeof rawGlobals !== "object" || Array.isArray(rawGlobals)) {
+      return null;
+    }
+
+    globalsRecord = rawGlobals;
+  }
+
+  if (!args.every(isDynamicValue)) {
+    return null;
+  }
+
   const globals: { [key: string]: DynamicValue } = {};
 
-  if (
-    rawGlobals &&
-    typeof rawGlobals === "object" &&
-    !Array.isArray(rawGlobals)
-  ) {
-    for (const [key, raw] of Object.entries(rawGlobals)) {
-      if (isDynamicValue(raw)) {
-        globals[key] = raw;
+  if (globalsRecord) {
+    for (const [key, raw] of Object.entries(globalsRecord)) {
+      if (!isDynamicValue(raw)) {
+        return null;
       }
+
+      globals[key] = raw;
     }
   }
 
@@ -157,7 +191,7 @@ export function normalizeConcolicInputs(
     return null;
   }
 
-  const result: ConcolicInputs = { args, globals: { ...globals } };
+  const result: ConcolicInputs = { args: [...args], globals: { ...globals } };
 
   return result;
 }
@@ -180,6 +214,12 @@ function isDynamicValue(value: unknown): value is DynamicValue {
   }
 
   if (value && typeof value === "object") {
+    const prototype = Object.getPrototypeOf(value);
+
+    if (prototype !== Object.prototype && prototype !== null) {
+      return false;
+    }
+
     return Object.values(value).every(isDynamicValue);
   }
 

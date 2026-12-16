@@ -34,6 +34,28 @@ describe(normalizeConcolicInputs, () => {
     expect(normalizeConcolicInputs({})).toBeNull();
     expect(normalizeInputs(null)).toBeNull();
   });
+
+  it("rejects malformed inputs instead of compacting argument positions", () => {
+    const invalidArgs = { args: [1, 2, 3] };
+    Reflect.set(invalidArgs.args, 1, () => 1);
+    const invalidGlobals = { args: [1], globals: { flag: true } };
+    Reflect.set(invalidGlobals.globals, "flag", () => true);
+    const invalidDate = [1, 2];
+    Reflect.set(invalidDate, 1, new Date());
+    const stringArgs: unknown = JSON.parse(
+      '{"args":"not-an-array","globals":{"flag":true}}'
+    );
+
+    expect(normalizeConcolicInputs(invalidArgs)).toBeNull();
+    expect(normalizeConcolicInputs(invalidGlobals)).toBeNull();
+    expect(normalizeConcolicInputs(invalidDate)).toBeNull();
+    // SAFETY: JSON payload intentionally supplies a malformed `args` field.
+    expect(
+      normalizeConcolicInputs(
+        stringArgs as Parameters<typeof normalizeConcolicInputs>[0]
+      )
+    ).toBeNull();
+  });
 });
 
 describe(executeConcolically, () => {
@@ -91,6 +113,21 @@ describe(executeConcolically, () => {
     expect(result.available).toBe(false);
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("concolic-no-inputs");
+  });
+
+  it("does not count undecidable paths as concrete feasible evidence", () => {
+    const fixture = buildFixture(
+      "function f(x) { if (x.flag) { return 1; } return 2; }"
+    );
+    const cfg = requireValue(findFunction(fixture.functions, "f"), "f CFG");
+    const result = executeConcolically(cfg, { inputs: { args: [{}] } });
+
+    expect(result.available).toBe(true);
+    expect(result.feasiblePaths).toBe(0);
+    expect(result.branches).toBeNull();
+    expect(result.nodes).toBeNull();
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("concolic-indeterminate");
   });
 
   it("is deterministic across runs", () => {
