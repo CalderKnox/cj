@@ -163,24 +163,37 @@ export function createRestoreEvidence(
   };
   const truncatedAny =
     truncated.insights || truncated.probes || truncated.seeds;
+  const underlyingAssessment = result.judgement?.assessment ?? "degraded";
+  const assessment =
+    truncatedAny && underlyingAssessment === "sound-within-bounds"
+      ? "degraded"
+      : underlyingAssessment;
+  const judgementComplete =
+    result.judgement?.complete === true && !truncatedAny;
+  const judgementReasons = [
+    ...new Set([
+      ...(result.judgement?.reasons ?? []),
+      ...(truncatedAny ? ["restore-evidence-truncated"] : []),
+    ]),
+  ].sort();
 
   return {
     schemaVersion: 1,
     version: RESTORE_EVIDENCE_VERSION,
     engine: "cj-restore-evidence",
     sourceHash: result.sourceHash ?? null,
-    assessment: result.judgement?.assessment ?? "degraded",
+    assessment,
     risk: result.judgement?.risk ?? "low",
     // 截断的只读证据不能声明 complete：下游 audit 依赖该标志判断
     // “是否已经看完证据”，静默截断会把它提升成完整证明。
     complete: result.complete === true && !truncatedAny,
     truncated,
     judgement: {
-      assessment: result.judgement?.assessment ?? "degraded",
+      assessment,
       risk: result.judgement?.risk ?? "low",
-      complete: result.judgement?.complete === true,
+      complete: judgementComplete,
       counts: { ...result.judgement?.counts },
-      reasons: [...(result.judgement?.reasons ?? [])],
+      reasons: judgementReasons,
     },
     counts: {
       insights: result.insights?.length ?? 0,

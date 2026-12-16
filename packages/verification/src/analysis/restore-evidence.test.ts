@@ -54,6 +54,43 @@ describe(createRestoreEvidence, () => {
     expect(evidence.seeds.length).toBeLessThanOrEqual(1);
   });
 
+  it("fails closed the nested judgement when restore slicing truncates", () => {
+    const code = "function f() { const a = 1; return a; }";
+    const full = createRestoreEvidence(code, { cpg: false });
+    const sliced = createRestoreEvidence(code, {
+      cpg: false,
+      maxInsights: 1,
+    });
+
+    expect(full.complete).toBe(true);
+    expect(full.judgement.complete).toBe(true);
+    expect(sliced.counts.insights).toBeGreaterThan(1);
+    expect(sliced.complete).toBe(false);
+    expect(sliced.judgement.complete).toBe(false);
+    expect(sliced.judgement.assessment).toBe("degraded");
+    expect(sliced.judgement.reasons).toContain("restore-evidence-truncated");
+    expect(sliced.truncated.insights).toBe(true);
+    expect(sliced.limitations).toContain("restore-evidence-truncated");
+  });
+
+  it("does not mark evidence truncated when the slice budget is exact", () => {
+    const code = "function f() { const a = 1; return a; }";
+    const full = createRestoreEvidence(code, { cpg: false });
+    const exact = createRestoreEvidence(code, {
+      cpg: false,
+      maxInsights: full.counts.insights,
+    });
+
+    expect(exact.truncated).toEqual({
+      insights: false,
+      probes: false,
+      seeds: false,
+    });
+    expect(exact.complete).toBe(true);
+    expect(exact.judgement.complete).toBe(true);
+    expect(exact.judgement.reasons).not.toContain("restore-evidence-truncated");
+  });
+
   it("surfaces constraint collection truncation to the audit", () => {
     const evidence = createRestoreEvidence(
       "function f(x){if(x===1)return 2;return 3;}",
