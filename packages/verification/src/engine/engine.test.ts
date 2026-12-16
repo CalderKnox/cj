@@ -6,6 +6,7 @@ import {
   hashJson,
   normalizeLimits,
   resolveConfig,
+  stableStringify,
 } from "@cj/engine";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import { describe, expect, it } from "vitest";
@@ -82,6 +83,28 @@ describe("engine config and environment", () => {
       fingerprintEnvironment(config, normalizeLimits(LIMITS)).sourceHash
     ).toHaveLength(64);
     expect(hashJson({ b: 2, a: 1 })).toBe(hashJson({ a: 1, b: 2 }));
+  });
+
+  it("hashes keys in deterministic code-unit order and preserves __proto__", () => {
+    const parsed: JsonObject = {};
+
+    Object.defineProperty(parsed, "__proto__", {
+      value: { polluted: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    parsed.a = 1;
+
+    expect(stableStringify(parsed)).toBe(
+      '{"__proto__":{"polluted":true},"a":1}'
+    );
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false);
+    expect(Reflect.get(Object.prototype, "polluted")).toBeUndefined();
+    expect(stableStringify({ a: 1, B: 2, _: 3, "[": 4 })).toBe(
+      '{"B":2,"[":4,"_":3,"a":1}'
+    );
   });
 
   it("changes the environment fingerprint with the seed", () => {

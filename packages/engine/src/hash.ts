@@ -23,15 +23,21 @@ const sortDeep: SortDeep = (value) => {
 
   if (value && typeof value === "object") {
     const result: Record<string, JsonSerializable> = {};
+    const entries = Object.entries(value).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0
+    );
 
-    for (const [key, entry] of Object.entries(value).sort(([a], [b]) =>
-      a.localeCompare(b)
-    )) {
+    for (const [key, entry] of entries) {
       if (entry === undefined) {
         continue;
       }
 
-      result[key] = sortDeep(entry);
+      Object.defineProperty(result, key, {
+        value: sortDeep(entry),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
 
     return result;
