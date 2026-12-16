@@ -245,10 +245,15 @@ export function createProbePlan(context: ProbePlanContext = {}) {
   // buildProgramCFG(), whose elements implement FunctionCFG.
   const cfgs = orderedCfgs(context.programCFG) as FunctionCFG[];
   const symbolicResults = asMap(context.symbolicResults);
+  const abstractResults = asMap(context.abstractResults);
+
+  if (cfgs.length === 0) {
+    limitations.add("probe-program-missing");
+  }
 
   for (const cfg of cfgs) {
     const symbolic = symbolicResults.get(cfg.id) ?? null;
-    const abstract = context.abstractResults?.get(cfg.id) ?? null;
+    const abstract = abstractResults.get(cfg.id) ?? null;
 
     if (symbolic) {
       noteSymbolicLimitations(symbolic, limitations);
@@ -311,7 +316,10 @@ function addBranchProbes(
   symbolic: SymbolicProbeResult | null,
   addProbe: AddProbe
 ) {
-  const feasibility = abstract?.branchFeasibility ?? null;
+  const feasibility =
+    abstract?.branchFeasibility instanceof Map
+      ? abstract.branchFeasibility
+      : null;
   const pruned = prunedDirections(symbolic);
 
   for (const node of cfg.nodes) {
@@ -348,7 +356,11 @@ function addBranchProbes(
 function prunedDirections(symbolic: SymbolicProbeResult | null) {
   const result = new Map<number, Set<BranchDirection>>();
 
-  for (const entry of symbolic?.prunedBranches ?? []) {
+  for (const entry of asList(symbolic?.prunedBranches)) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+
     if (entry.taken !== "true" && entry.taken !== "false") {
       continue;
     }
@@ -406,7 +418,11 @@ function oneWayExpectation(value: AbstractFeasibility | null | undefined) {
 }
 
 function addCallProbes(callgraph: CallGraph | null, addProbe: AddProbe) {
-  for (const call of callgraph?.unresolvedCalls ?? []) {
+  for (const call of asList(callgraph?.unresolvedCalls)) {
+    if (!call || typeof call !== "object") {
+      continue;
+    }
+
     if (
       !addProbe({
         id: `probe/call/${call.caller ?? "unknown"}/${call.nodeId}`,
@@ -434,7 +450,11 @@ function addFindingProbes(
 ) {
   const seen = new Set<string>();
 
-  for (const finding of findings) {
+  for (const finding of asList(findings)) {
+    if (!finding || typeof finding !== "object") {
+      continue;
+    }
+
     const kind = probeKindOf(finding);
     const cfgId = Number.isInteger(finding.cfgId)
       ? (finding.cfgId ?? null)
@@ -449,7 +469,7 @@ function addFindingProbes(
       continue;
     }
 
-    const key = `${kind}|${cfgId}|${nodeId}|${finding.code}`;
+    const key = JSON.stringify([kind, cfgId, nodeId, finding.code]);
 
     if (seen.has(key)) {
       continue;
@@ -505,7 +525,11 @@ function collectSeeds(
   const parameters = parameterIndex(cfg, ir);
   const seen = new Set<string>();
 
-  for (const path of symbolic?.paths ?? []) {
+  for (const path of asList(symbolic?.paths)) {
+    if (!path || typeof path !== "object") {
+      continue;
+    }
+
     if (path.feasibility === "infeasible") {
       continue;
     }
@@ -516,7 +540,11 @@ function collectSeeds(
       continue;
     }
 
-    const key = `${candidate.cfgId}|${JSON.stringify(candidate.args)}|${JSON.stringify(candidate.globals)}`;
+    const key = JSON.stringify([
+      candidate.cfgId,
+      seedValueKey(candidate.args),
+      seedValueKey(candidate.globals),
+    ]);
 
     if (seen.has(key)) {
       continue;
@@ -555,8 +583,15 @@ function seedCandidate(
   let maxIndex = -1;
   let partial = false;
 
-  for (const constraint of path.constraints ?? []) {
-    if (constraint.kind !== "eq" || constraint.left.kind !== "symbol") {
+  for (const constraint of asList(path.constraints)) {
+    if (
+      !constraint ||
+      typeof constraint !== "object" ||
+      constraint.kind !== "eq" ||
+      !constraint.left ||
+      typeof constraint.left !== "object" ||
+      constraint.left.kind !== "symbol"
+    ) {
       continue;
     }
 
@@ -575,8 +610,12 @@ function seedCandidate(
     const key = constraint.left.bindingKey;
     const name = constraint.left.name;
 
+    if (typeof key !== "string" || typeof name !== "string") {
+      continue;
+    }
+
     if (key.startsWith("global:")) {
-      globals[key.slice("global:".length)] = parsed.value;
+      defineSeedValue(globals, key.slice("global:".length), parsed.value);
       facts.push({ key, value: parsed.value });
       continue;
     }
@@ -587,7 +626,7 @@ function seedCandidate(
 
     if (index == null) {
       if (cfg.kind === "program") {
-        globals[name] = parsed.value;
+        defineSeedValue(globals, name, parsed.value);
         facts.push({ key, value: parsed.value });
       }
 
@@ -643,7 +682,7 @@ function noteSymbolicLimitations(
     limitations.add("probe-symbolic-truncated");
   }
 
-  for (const limitation of symbolic.limitations ?? []) {
+  for (const limitation of asList(symbolic.limitations)) {
     if (typeof limitation === "string") {
       limitations.add(limitation);
     }
@@ -666,7 +705,7 @@ function notePredictionLimitations(
     limitations.add("probe-prediction-truncated");
   }
 
-  for (const limitation of prediction.limitations) {
+  for (const limitation of asList(prediction.limitations)) {
     if (typeof limitation === "string") {
       limitations.add(limitation);
     }
@@ -690,12 +729,19 @@ function predictPath(cfg: FunctionCFG, seed: SeedCandidate) {
 }
 
 function parameterIndex(cfg: FunctionCFG, ir: ProgramIR | null) {
-  const references = ir?.referencesById.get(cfg.id) ?? null;
+  const references =
+    ir?.referencesById instanceof Map
+      ? (ir.referencesById.get(cfg.id) ?? null)
+      : null;
   const byKey = new Map<string, number>();
   const byName = new Map<string, number>();
   let index = 0;
 
-  for (const definition of references?.entryDefs ?? []) {
+  for (const definition of asList(references?.entryDefs)) {
+    if (!definition || typeof definition !== "object") {
+      continue;
+    }
+
     if (definition.defKind !== "param") {
       continue;
     }
@@ -748,20 +794,113 @@ function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {
 function compareProbes(left: Probe, right: Probe) {
   return (
     compareText(left.kind, right.kind) ||
-    compareText(String(left.cfgId), String(right.cfgId)) ||
+    compareConfigId(left.cfgId, right.cfgId) ||
     left.nodeId - right.nodeId ||
     compareText(left.id, right.id)
   );
+}
+
+function compareConfigId(left: number | null, right: number | null) {
+  if (left === right) {
+    return 0;
+  }
+
+  if (left == null) {
+    return 1;
+  }
+
+  if (right == null) {
+    return -1;
+  }
+
+  return left - right;
 }
 
 function compareSeeds(left: ProbeSeed, right: ProbeSeed) {
   return (
     left.cfgId - right.cfgId ||
     compareText(left.pathId, right.pathId) ||
-    compareText(JSON.stringify(left.args), JSON.stringify(right.args))
+    compareText(seedValueKey(left.args), seedValueKey(right.args)) ||
+    compareText(seedValueKey(left.globals), seedValueKey(right.globals)) ||
+    compareText(left.functionName ?? "", right.functionName ?? "")
   );
 }
 
 function dynamicValueOf(value: SymbolicConstant["value"]) {
   return { ok: true as const, value };
 }
+
+function asList<Entry>(value: readonly Entry[] | null | undefined) {
+  return Array.isArray(value) ? value : [];
+}
+
+function defineSeedValue(
+  record: { [key: string]: DynamicValue },
+  key: string,
+  value: DynamicValue
+) {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- seed values are arbitrary runtime values
+type SeedValueKey = (value: unknown, seen?: Set<object>) => string;
+
+const seedValueKey: SeedValueKey = (value, seen = new Set<object>()) => {
+  if (value === null) {
+    return "null";
+  }
+
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  switch (typeof value) {
+    case "string": {
+      return `string:${JSON.stringify(value)}`;
+    }
+    case "number": {
+      return `number:${Number.isNaN(value) ? "NaN" : Object.is(value, -0) ? "-0" : String(value)}`;
+    }
+    case "bigint": {
+      return `bigint:${String(value)}`;
+    }
+    case "boolean": {
+      return `boolean:${String(value)}`;
+    }
+    case "symbol": {
+      return `symbol:${String(value)}`;
+    }
+    case "function": {
+      return `function:${String(value)}`;
+    }
+    default:
+  }
+
+  if (seen.has(value)) {
+    return "cycle";
+  }
+
+  seen.add(value);
+  let encoded: string;
+
+  if (Array.isArray(value)) {
+    encoded = `[${value.map((entry) => seedValueKey(entry, seen)).join(",")}]`;
+  } else {
+    const keys = Object.keys(value).sort(compareText);
+    encoded = `{${keys
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${seedValueKey(Reflect.get(value, key), seen)}`
+      )
+      .join(",")}}`;
+  }
+
+  seen.delete(value);
+
+  return encoded;
+};
