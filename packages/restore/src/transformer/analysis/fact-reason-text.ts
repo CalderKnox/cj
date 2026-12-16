@@ -57,6 +57,18 @@ export function reasonText(reasonCode: string) {
       return "闭包写入使绑定值不可证明";
     }
 
+    case FACT_REASONS.NON_WRITABLE_GLOBAL: {
+      return "程序作用域的内建只读全局绑定不会被初始化器改写";
+    }
+
+    case FACT_REASONS.DYNAMIC_CODE_GLOBAL_WRITE: {
+      return "动态代码入口可能改写程序作用域绑定";
+    }
+
+    case FACT_REASONS.GLOBAL_ALIAS_WRITE: {
+      return "脚本顶层绑定可能被全局对象成员写入改写";
+    }
+
     case FACT_REASONS.UNINITIALIZED: {
       return "读取可能处于 TDZ / 未初始化";
     }
@@ -67,6 +79,14 @@ export function reasonText(reasonCode: string) {
 
     case FACT_REASONS.SIGNED_ZERO_AMBIGUITY: {
       return "汇合丢失了正零 / 负零符号";
+    }
+
+    case FACT_REASONS.SAME_NODE_WRITE: {
+      return "同一 CFG 节点内先于读取存在绑定写入";
+    }
+
+    case FACT_REASONS.NOT_PROVEN: {
+      return "分析未能在当前快照上证明该读取点是常量";
     }
 
     case FACT_REASONS.CONTRADICTED: {

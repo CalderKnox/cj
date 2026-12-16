@@ -100,14 +100,20 @@ export function buildVerdictDecision({
 }: VerdictInput & { candidate: VerdictCandidate }) {
   const { nodeType, start, end, ordinal } = candidate;
   const locationPath = candidate.callPath ?? candidate.loopPath;
-  const hasSpan = start !== null && end !== null;
+  const hasSpan =
+    typeof start === "number" &&
+    typeof end === "number" &&
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    start >= 0 &&
+    end >= start;
 
   const decision: DecisionInput = {
     pass,
     kind,
     nodeType,
-    start,
-    end,
+    start: hasSpan ? start : null,
+    end: hasSpan ? end : null,
     ...(hasSpan ? {} : { path: decisionPath(locationPath) }),
     ordinal,
     verdict,

@@ -219,13 +219,14 @@ function createFactState(
     Number.isInteger(options.astVersion)
       ? options.astVersion
       : 0;
+  const maxIterations = positiveInteger(options.maxIterations, 0);
 
   return {
     programPath,
     sourceHash: options.sourceHash ?? null,
     astVersion,
     maxFacts: positiveInteger(options.maxFacts, 10_000),
-    maxIterations: options.maxIterations,
+    maxIterations: maxIterations > 0 ? maxIterations : undefined,
     version: 0,
     sourceMismatch: false,
     analysis: null,
@@ -391,6 +392,14 @@ function recordReason(state: FactState, reasonCode: string) {
   state.reasons.set(reasonCode, (state.reasons.get(reasonCode) ?? 0) + 1);
 }
 
+function markContradiction(state: FactState, key: string) {
+  if (state.contradictions.has(key)) {
+    return;
+  }
+  state.contradictions.add(key);
+  recordReason(state, FACT_REASONS.CONTRADICTED);
+}
+
 function factKey(fact: AnalysisFact) {
   return `${fact.version}|${fact.target.node}|${fact.target.nodeId}|${fact.target.bindingKey}|${fact.question}`;
 }
@@ -413,6 +422,25 @@ function remember(state: FactState, fact: AnalysisFact) {
   state.facts.set(key, fact);
 
   return fact;
+}
+
+/** 冻结事实载荷，避免调用方篡改已签发 / 缓存对象伪造证据。 */
+function sealFact(fact: AnalysisFact) {
+  for (const dependency of fact.dependencies) {
+    Object.freeze(dependency);
+  }
+  Object.freeze(fact.dependencies);
+  if (fact.coverage) {
+    Object.freeze(fact.coverage);
+  }
+  if (fact.candidates) {
+    for (const candidate of fact.candidates) {
+      Object.freeze(candidate);
+    }
+    Object.freeze(fact.candidates);
+  }
+  Object.freeze(fact.target);
+  return Object.freeze(fact);
 }
 
 function unknownFact(
@@ -439,16 +467,17 @@ function unknownFact(
     reason: reasonText(reasonCode),
   };
 
+  sealFact(fact);
   state.issued.add(fact);
   const remembered = remember(state, fact);
   if (remembered) {
     return remembered;
   }
-  const limited: AnalysisFact = {
+  const limited: AnalysisFact = sealFact({
     ...fact,
     reasonCode: FACT_REASONS.BUDGET_EXHAUSTED,
     reason: reasonText(FACT_REASONS.BUDGET_EXHAUSTED),
-  };
+  });
   state.issued.add(limited);
   return limited;
 }
@@ -475,16 +504,17 @@ function provenFact(
     reasonCode: null,
     reason: null,
   };
+  sealFact(fact);
 
   if (!remember(state, fact)) {
-    const budget: AnalysisFact = {
+    const budget: AnalysisFact = sealFact({
       ...fact,
       result: FACT_RESULTS.UNKNOWN,
       value: undefined,
       dependencies: [],
       reasonCode: FACT_REASONS.BUDGET_EXHAUSTED,
       reason: reasonText(FACT_REASONS.BUDGET_EXHAUSTED),
-    };
+    });
 
     state.issued.add(budget);
 
@@ -501,14 +531,14 @@ function applyContradictions(state: FactState, fact: AnalysisFact) {
     return fact;
   }
 
-  const contradicted: AnalysisFact = {
+  const contradicted: AnalysisFact = sealFact({
     ...fact,
     result: FACT_RESULTS.CONTRADICTED,
     value: undefined,
     dependencies: [],
     reasonCode: FACT_REASONS.CONTRADICTED,
     reason: reasonText(FACT_REASONS.CONTRADICTED),
-  };
+  });
 
   state.issued.add(contradicted);
 
@@ -903,7 +933,7 @@ function queryLocation(state: FactState, location: LocationQuery) {
   }
   if (matches.length > 1) {
     recordReason(state, FACT_REASONS.AMBIGUOUS_LOCATION);
-    const ambiguous: AnalysisFact = {
+    const ambiguous: AnalysisFact = sealFact({
       schemaVersion: 1,
       engine: "cj-analysis-fact",
       version: state.version,
@@ -931,7 +961,7 @@ function queryLocation(state: FactState, location: LocationQuery) {
             compareText(left.bindingKey, right.bindingKey) ||
             compareText(left.name, right.name)
         ),
-    };
+    });
 
     state.issued.add(ambiguous);
 
@@ -974,7 +1004,7 @@ function recordEvidence(
     values.length > 1 && values.some((value) => !Object.is(value, values[0]));
 
   if (conflicting) {
-    state.contradictions.add(targetKeyForNode(state, path.node));
+    markContradiction(state, targetKeyForNode(state, path.node));
   }
 
   const fact = queryConstant(state, path);
@@ -983,7 +1013,7 @@ function recordEvidence(
     fact.result === FACT_RESULTS.PROVEN &&
     values.some((value) => !Object.is(value, fact.value))
   ) {
-    state.contradictions.add(targetKey(state, fact.target));
+    markContradiction(state, targetKey(state, fact.target));
   }
 
   return applyContradictions(state, fact);
@@ -1012,7 +1042,7 @@ function recordObservation(
   if (!conflict) {
     return fact;
   }
-  state.contradictions.add(targetKey(state, fact.target));
+  markContradiction(state, targetKey(state, fact.target));
   return applyContradictions(state, fact);
 }
 
@@ -1040,7 +1070,8 @@ function consumeFact(state: FactState, fact: AnalysisFact | null | undefined) {
 }
 
 function refusedFact(state: FactState, fact: AnalysisFact, reasonCode: string) {
-  const refused: AnalysisFact = {
+  recordReason(state, reasonCode);
+  const refused: AnalysisFact = sealFact({
     ...fact,
     result: FACT_RESULTS.UNKNOWN,
     value: undefined,
@@ -1048,7 +1079,7 @@ function refusedFact(state: FactState, fact: AnalysisFact, reasonCode: string) {
     coverage: null,
     reasonCode,
     reason: reasonText(reasonCode),
-  };
+  });
   state.issued.add(refused);
   return refused;
 }
@@ -1073,6 +1104,10 @@ function advanceState(state: FactState) {
 }
 
 function checkSource(state: FactState, actualHash: string | null | undefined) {
+  if (state.sourceMismatch) {
+    return false;
+  }
+
   if (state.sourceHash != null && actualHash !== state.sourceHash) {
     state.sourceMismatch = true;
 
@@ -1088,10 +1123,10 @@ function factStats(state: FactState) {
   let contradictedCount = 0;
 
   for (const fact of state.facts.values()) {
-    if (fact.result === FACT_RESULTS.PROVEN) {
-      provenCount += 1;
-    } else if (fact.result === FACT_RESULTS.CONTRADICTED) {
+    if (state.contradictions.has(targetKey(state, fact.target))) {
       contradictedCount += 1;
+    } else if (fact.result === FACT_RESULTS.PROVEN) {
+      provenCount += 1;
     } else {
       unknownCount += 1;
     }

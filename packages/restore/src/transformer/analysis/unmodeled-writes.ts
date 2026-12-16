@@ -51,6 +51,7 @@ export function collectUnmodeledWriteKeys(
       const left = path.get("left");
 
       if (isPatternNode(left.node)) {
+        addWriteTargetKeys(left, table, patternWrites);
         collectExpressionWrites(left, table, patternWrites);
       }
     },
@@ -117,15 +118,23 @@ function collectLoopLeft(
     return;
   }
 
-  // 声明式 for-in / for-of 左侧由 VariableDeclarator 访问器处理；
-  // 这里只补赋值式解构左侧。
+  // 声明式 for-in / for-of 左侧的绑定目标与默认值 / 计算键由声明访问器
+  // 与这里共同处理；赋值式左侧的标识符 / 解构目标同样可能绕过 CFG 建模。
   if (left.isVariableDeclaration()) {
+    for (const declarator of left.get("declarations")) {
+      const id = declarator?.node ? declarator.get("id") : null;
+
+      if (id?.node) {
+        addWriteTargetKeys(id, table, out);
+        collectExpressionWrites(id, table, out);
+      }
+    }
+
     return;
   }
 
-  if (isPatternNode(left.node)) {
-    collectExpressionWrites(left, table, out);
-  }
+  addWriteTargetKeys(left, table, out);
+  collectExpressionWrites(left, table, out);
 }
 
 function addBindingIdentifierKeys(
