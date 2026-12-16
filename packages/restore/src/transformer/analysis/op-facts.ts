@@ -57,6 +57,7 @@ interface OpFact {
 
 interface FactGuards {
   readonly closureWrites: ReadonlySet<string>;
+  readonly accessorClosureWrites: ReadonlySet<string>;
   readonly globalAliasWrites: ReadonlySet<string>;
   readonly nonWritableGlobals: ReadonlySet<string>;
   readonly dynamicWritableGlobals: ReadonlySet<string>;
@@ -170,6 +171,13 @@ function collectGuards(
       closureWrites.add(key);
     }
   }
+  // getter / setter 的闭包写入可能在成员读取时隐式触发；抽象层会把成员
+  // 读取后的绑定值降级为 unknown，这里保留 accessor 证据以稳定拒绝码。
+  const accessorClosureWrites = collectAccessorClosureWriteKeys(
+    programPath,
+    table,
+    capturedKeys
+  );
   const taint = collectGlobalTaint(programPath);
   const memberWrites = collectGlobalMemberWrites(programPath);
   const script = programPath.node.sourceType !== "module";
@@ -251,6 +259,7 @@ function collectGuards(
 
   return {
     closureWrites,
+    accessorClosureWrites,
     globalAliasWrites,
     nonWritableGlobals,
     dynamicWritableGlobals,
@@ -259,6 +268,69 @@ function collectGuards(
     hasControl,
     ambiguousNodes,
   };
+}
+
+function collectAccessorClosureWriteKeys(
+  programPath: NodePath<t.Program>,
+  table: BindingTable,
+  capturedKeys: ReadonlySet<string>
+) {
+  const keys = new Set<string>();
+  const record = (
+    target: t.Node | null | undefined,
+    scope: NodePath["scope"]
+  ) => {
+    if (!target) {
+      return;
+    }
+
+    for (const name of Object.keys(t.getBindingIdentifiers(target))) {
+      const key = table.keyOf(scope.getBinding(name) ?? null, name);
+
+      if (capturedKeys.has(key)) {
+        keys.add(key);
+      }
+    }
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      if (isWithinAccessor(path)) {
+        record(path.node.left, path.scope);
+      }
+    },
+    UpdateExpression(path) {
+      if (isWithinAccessor(path)) {
+        record(path.node.argument, path.scope);
+      }
+    },
+  });
+
+  return keys;
+}
+
+function isWithinAccessor(path: NodePath) {
+  let current = path.parentPath;
+
+  while (current) {
+    if (
+      current.isObjectMethod() ||
+      current.isClassMethod() ||
+      current.isClassPrivateMethod()
+    ) {
+      const { kind } = current.node;
+
+      return kind === "get" || kind === "set";
+    }
+
+    if (current.isFunction()) {
+      return false;
+    }
+
+    current = current.parentPath;
+  }
+
+  return false;
 }
 
 function addBindingKeys(
@@ -345,6 +417,10 @@ function buildFact(
     (typeof node.start !== "number" || node.start >= guards.classStart)
   ) {
     return unknown("class-effect");
+  }
+
+  if (binding && guards.accessorClosureWrites.has(binding)) {
+    return unknown("closure-write");
   }
 
   const opValue = flow.values.get(op.id);
