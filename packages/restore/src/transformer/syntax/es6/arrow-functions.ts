@@ -10,6 +10,7 @@ import {
   applySafely,
   candidateFromPath,
   fail,
+  hasDuplicateParameterNames,
   recordVerdict,
   staticMemberName,
 } from "./shared.js";
@@ -100,7 +101,17 @@ function analyzeArrow(path: NodePath<t.FunctionExpression>) {
     return fail("identity", "named-function");
   }
 
-  const lexical = lexicalSensitivity(node.body);
+  if (hasDuplicateParameterNames(node.params)) {
+    return fail("supported-shape", "duplicate-parameter");
+  }
+
+  const contextual = contextualParameterReason(path);
+
+  if (contextual) {
+    return fail("lexical-this", contextual);
+  }
+
+  const lexical = lexicalSensitivity(node);
 
   if (lexical) {
     return fail("lexical-this", lexical);
@@ -201,7 +212,46 @@ function analyzeArrowBinding(declaratorPath: NodePath<t.VariableDeclarator>) {
   return { ok: true as const, code: "local-call" };
 }
 
-/** 函数体是否依赖箭头函数不具备的绑定。 */
+/** 外层生成器 / async 上下文是否会把参数中的 yield / await 解析为关键字。 */
+function contextualParameterReason(path: NodePath<t.FunctionExpression>) {
+  const enclosing = path.findParent((parent) => parent.isFunction());
+  const enclosingNode = enclosing?.node;
+
+  if (!enclosingNode) {
+    return null;
+  }
+
+  const hasYield = Reflect.get(enclosingNode, "generator") === true;
+  const hasAwait = Reflect.get(enclosingNode, "async") === true;
+
+  if (!hasYield && !hasAwait) {
+    return null;
+  }
+
+  let reason: string | null = null;
+
+  for (const param of path.node.params) {
+    t.traverseFast(param, (child) => {
+      if (reason || child.type !== "Identifier") {
+        return;
+      }
+
+      if (hasYield && child.name === "yield") {
+        reason = "yield";
+      } else if (hasAwait && child.name === "await") {
+        reason = "await";
+      }
+    });
+
+    if (reason) {
+      break;
+    }
+  }
+
+  return reason;
+}
+
+/** 函数体与参数默认值是否依赖箭头函数不具备的绑定。 */
 function lexicalSensitivity(node: t.Node | null) {
   let reason: string | null = null;
 

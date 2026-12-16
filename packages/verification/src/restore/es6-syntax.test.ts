@@ -363,6 +363,118 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
       expect(code).toContain("??");
     },
   },
+  {
+    name: "arrow with safe default parameter",
+    input:
+      "(function () { const f = function (a = 1) { return a + 1; }; return f(2); })();",
+    kind: "arrow-function",
+    check: "lexical-this-safe",
+    code: "local-call",
+    expect(code) {
+      expect(code).toContain("=>");
+      expect(code).toContain("a = 1");
+    },
+  },
+  {
+    name: "template binding is a top-level const with unrelated global write",
+    input: 'const s = "x"; globalThis.s = "y"; console.log("a" + s);',
+    kind: "template-literal",
+    check: "proven-string-operand",
+    code: "string-binding",
+    expect(code) {
+      expect(code).toContain("`a${s}`");
+    },
+  },
+  {
+    name: "nullish receiver is a top-level const with unrelated global write",
+    input: "const a = null; globalThis.a = 0; console.log(a || 5);",
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "null",
+    expect(code) {
+      expect(code).toContain("a ?? 5");
+    },
+  },
+  {
+    name: "string-keyed function property becomes local method",
+    input:
+      '(function () { const o = { "a": function (x) { return x + 1; } }; return o.a(2); })();',
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).not.toContain("a: function");
+    },
+  },
+  {
+    name: "method safely reads arguments elements",
+    input:
+      "(function () { const o = { x: 1, a: function (value) { return arguments[0] + this.x; } }; return o.a(2); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a(value)");
+      expect(code).toContain("arguments[0]");
+    },
+  },
+  {
+    name: "array destructuring source is a top-level const with unrelated global write",
+    input:
+      "const arr = [1, 2]; globalThis.arr = { 0: 9, 1: 8, length: 2 }; function read() { const a = arr[0], b = arr[1]; return a + b; } console.log(read());",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "array",
+    expect(code) {
+      expect(code).toContain("const [a, b] = arr");
+    },
+  },
+  {
+    name: "var write inside the same block becomes let",
+    input: "(function () { { var x = 1; x = 2; return x; } })();",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "let",
+    expect(code) {
+      expect(code).toContain("let x = 1");
+    },
+  },
+  {
+    name: "var conversion ignores block function with a different name",
+    input:
+      "function outer() { var x = 1; { function y() {} } return x + (typeof y); } console.log(outer());",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "const",
+    expect(code) {
+      expect(code).toContain("const x = 1");
+      expect(code).toContain("function y()");
+    },
+  },
+  {
+    name: "method conversion allows parameter binding to shadow arguments",
+    input:
+      "(function () { const o = { a: function (arguments) { return arguments + 1; } }; return o.a(1); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a(arguments)");
+      expect(code).not.toContain("a: function");
+    },
+  },
+  {
+    name: "var conversion ignores block function in a nested function scope",
+    input:
+      "function outer() { var x = 1; function inner() { let y = 0; { function x() {} } return typeof x + y; } return x + inner(); } console.log(outer());",
+    kind: "modernize-binding",
+    check: "function-local-binding",
+    code: "const",
+    expect(code) {
+      expect(code).toContain("const x = 1");
+      expect(code).toContain("let y = 0");
+    },
+  },
 ];
 
 describe("es6Syntax · accept", () => {
@@ -689,6 +801,298 @@ const REFUSE_CASES = [
     check: "static-receiver",
     code: "non-nullish-primitive",
     retain: "a || 5",
+  },
+  {
+    name: "arrow default parameter reads this",
+    input:
+      "(function () { const f = function (x = this.v) { return x; }; return f(); })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "this",
+    retain: "x = this.v",
+  },
+  {
+    name: "arrow default parameter reads arguments",
+    input:
+      "(function () { const f = function (x = arguments[0]) { return x; }; return f(5); })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "arguments",
+    retain: "x = arguments[0]",
+  },
+  {
+    name: "arrow default parameter reads new.target",
+    input:
+      "(function () { const f = function (x = new.target) { return x; }; return f(); })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "new-target",
+    retain: "x = new.target",
+  },
+  {
+    name: "string-literal proto key is not a data property",
+    input:
+      '(function () { const o = { "__proto__": function () { return 1; } }; o.__proto__ = { m: function () { return 2; } }; return o.m(); })();',
+    kind: "shorthand-property",
+    check: "descriptor-difference",
+    code: "proto-key",
+    retain: '"__proto__": function',
+  },
+  {
+    name: "method body reads arguments.callee through a template key",
+    input:
+      "(function () { const o = { a: function () { return arguments[`callee`]; } }; const F = o.a(); return new F(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "arguments-callee",
+    retain: "a: function",
+  },
+  {
+    name: "method body aliases and escapes arguments",
+    input:
+      "(function () { const o = { a: function () { const args = arguments; return args.callee; } }; const F = o.a(); return new F(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "arguments-escape",
+    retain: "a: function",
+  },
+  {
+    name: "template operand is a top-level var rewritten through global object",
+    input:
+      'var s = "x"; globalThis.s = { valueOf() { return "V"; }, toString() { return "T"; } }; console.log("a" + s);',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "global-alias",
+    retain: '"a" + s',
+  },
+  {
+    name: "nullish receiver is a top-level var rewritten through global object",
+    input: "var a = null; globalThis.a = 0; console.log(a || 5);",
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "global-alias",
+    retain: "a || 5",
+  },
+  {
+    name: "optional receiver is a top-level var rewritten through global object",
+    input: "var a = { b: 1 }; globalThis.a = 0; console.log(a && a.b);",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "global-alias",
+    retain: "a && a.b",
+  },
+  {
+    name: "array destructuring source is a top-level var rewritten through global object",
+    input:
+      "var arr = [1, 2]; globalThis.arr = { 0: 9, 1: 8, length: 2 }; function f() { const a = arr[0], b = arr[1]; return a + b; } console.log(f());",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "global-alias",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "object destructuring source is a top-level var rewritten through global object",
+    input:
+      "var o = { x: 1, y: 2 }; globalThis.o = null; function f() { const a = o.x, b = o.y; return a + b; } console.log(f());",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "global-alias",
+    retain: "const a = o.x",
+  },
+  {
+    name: "array destructuring source escapes and mutates the array",
+    input:
+      "(function () { const arr = [1, 2]; Object.setPrototypeOf(arr, { 1: 5 }); arr.length = 1; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "source-escapes",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "array destructuring source gets a custom iterator through a symbol alias",
+    input:
+      "(function () { const it = Symbol.iterator; const arr = [1, 2]; arr[it] = function* () { yield 9; yield 8; }; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "source-escapes",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "array prototype index and iterator are mutated through an alias",
+    input:
+      "(function () { const p = Array.prototype; p[1] = 5; const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "iterator-tampered",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "array iterator is deleted from Array.prototype",
+    input:
+      "delete Array.prototype[Symbol.iterator]; (function () { const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "iterator-tampered",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "array iterator prototype return method is rewritten",
+    input:
+      "(function () { const it = [][Symbol.iterator](); const proto = Object.getPrototypeOf(it); proto.return = function () { return {}; }; const arr = [1, 2]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "iterator-protocol",
+    code: "iterator-tampered",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "array destructuring source is shorter than the target pattern",
+    input:
+      "(function () { const arr = [1]; const a = arr[0], b = arr[1]; return b === undefined; })();",
+    kind: "destructure",
+    check: "array-shape",
+    code: "array-short",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "var binding named let cannot become a lexical binding",
+    input: "(function () { var let = 1; return let; })();",
+    kind: "modernize-binding",
+    check: "hoisting",
+    code: "restricted-name",
+    retain: "var let = 1",
+  },
+  {
+    name: "var write outside its block would leave the block scope",
+    input:
+      'function f() { { var x = 1; } x = 2; } globalThis.f(); console.log(Object.prototype.hasOwnProperty.call(globalThis, "x"));',
+    kind: "modernize-binding",
+    check: "block-scope",
+    code: "block-reference",
+    retain: "var x = 1",
+  },
+  {
+    name: "for-head var is captured by a delayed class instance field",
+    input:
+      "(function () { const classes = []; for (var i = 0; i < 2; i++) { classes.push(class { x = i; }); } return new classes[0]().x; })();",
+    kind: "modernize-binding",
+    check: "loop-binding",
+    code: "loop-closure",
+    retain: "var i = 0",
+  },
+  {
+    name: "optional receiver binding comes from a destructuring pattern",
+    input: "const [a] = [null]; console.log(a && a.b);",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "unproven-operand",
+    retain: "a && a.b",
+  },
+  {
+    name: "nullish receiver binding comes from a destructuring pattern",
+    input: "const [a] = [0]; console.log(a || 5);",
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "unproven-operand",
+    retain: "a || 5",
+  },
+  {
+    name: "template operand binding comes from a destructuring pattern",
+    input:
+      'String.prototype.valueOf = function () { return "V"; }; String.prototype.toString = function () { return "T"; }; const { __proto__: s } = "x"; console.log("a" + s);',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "non-string-operand",
+    retain: '"a" + s',
+  },
+  {
+    name: "destructuring source binding comes from a destructuring pattern",
+    input:
+      "(function () { const [arr] = [{ 0: 9, 1: 8, length: 2 }, 0]; const a = arr[0], b = arr[1]; return a + b; })();",
+    kind: "destructure",
+    check: "static-data-source",
+    code: "non-static-source",
+    retain: "const a = arr[0]",
+  },
+  {
+    name: "arrow conversion would produce duplicate parameters",
+    input:
+      "(function () { const f = function (a, a) { return a; }; return f(1, 2); })();",
+    kind: "arrow-function",
+    check: "supported-shape",
+    code: "duplicate-parameter",
+    retain: "function (a, a)",
+  },
+  {
+    name: "arrow parameter would parse yield as a keyword inside a generator",
+    input:
+      "(function* () { const f = function (x = yield) { return x; }; return f; })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "yield",
+    retain: "function (x = yield)",
+  },
+  {
+    name: "arrow parameter would parse await as a keyword inside an async function",
+    input:
+      "(async function () { const f = function (x = await) { return x; }; return f; })();",
+    kind: "arrow-function",
+    check: "lexical-this",
+    code: "await",
+    retain: "function (x = await)",
+  },
+  {
+    name: "var binding shares an Annex B block function declaration",
+    input:
+      "function outer() { var x = 1; { function x() {} } return typeof x; } console.log(outer());",
+    kind: "modernize-binding",
+    check: "hoisting",
+    code: "annex-b-function",
+    retain: "var x = 1",
+  },
+  {
+    name: "var binding shares an Annex B switch-case function declaration",
+    input:
+      "function outer() { var x = 1; switch (1) { case 1: function x() {} } return typeof x; } console.log(outer());",
+    kind: "modernize-binding",
+    check: "hoisting",
+    code: "annex-b-function",
+    retain: "var x = 1",
+  },
+  {
+    name: "for-head var binding shares an Annex B block function declaration",
+    input:
+      'function outer() { var out = ""; for (var k in { a: 1 }) { { function k() {} } out += typeof k; } return out; } console.log(outer());',
+    kind: "modernize-binding",
+    check: "hoisting",
+    code: "annex-b-function",
+    retain: "for (var k in",
+  },
+  {
+    name: "method shorthand would produce duplicate parameters",
+    input:
+      "(function () { const o = { a: function (x, x) { return x; } }; return o.a(1, 2); })();",
+    kind: "shorthand-property",
+    check: "supported-shape",
+    code: "duplicate-parameter",
+    retain: "a: function (x, x)",
+  },
+  {
+    name: "method body leaks arguments.callee through var arguments declaration",
+    input:
+      "(function () { const o = { a: function () { var arguments; return arguments.callee; } }; const F = o.a(); return new F(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "arguments-callee",
+    retain: "a: function",
+  },
+  {
+    name: "method body aliases arguments through var arguments initializer",
+    input:
+      "(function () { const o = { a: function () { var arguments = arguments; return arguments.callee; } }; const F = o.a(); return new F(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "arguments-escape",
+    retain: "a: function",
   },
 ];
 

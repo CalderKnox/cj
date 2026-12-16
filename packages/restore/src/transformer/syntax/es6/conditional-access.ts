@@ -1,5 +1,6 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
@@ -12,6 +13,7 @@ import {
   applySafely,
   candidateFromPath,
   fail,
+  isProgramBindingGlobalAliasRisk,
   recordVerdict,
 } from "./shared.js";
 import type { Es6Context } from "./shared.js";
@@ -30,6 +32,7 @@ interface ReceiverFact {
  * 写目标 / 可选链延续）全部拒绝。
  */
 export function runConditionalAccess(context: Es6Context) {
+  const memberWrites = collectGlobalMemberWrites(context.programPath);
   const candidates: {
     path: NodePath<t.LogicalExpression>;
     mode: string;
@@ -59,7 +62,12 @@ export function runConditionalAccess(context: Es6Context) {
     let result: ReturnType<typeof analyzeConditionalAccess>;
 
     try {
-      result = analyzeConditionalAccess(path, mode);
+      result = analyzeConditionalAccess(
+        path,
+        mode,
+        context.programPath,
+        memberWrites
+      );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
     }
@@ -137,7 +145,9 @@ function isWritePositionTarget(
 
 function analyzeConditionalAccess(
   path: NodePath<t.LogicalExpression>,
-  mode: string
+  mode: string,
+  programPath: NodePath<t.Program>,
+  memberWrites: ReadonlySet<string>
 ) {
   const node = path.node;
   const positionFailure = checkReadPosition(path, mode);
@@ -146,7 +156,17 @@ function analyzeConditionalAccess(
     return positionFailure;
   }
 
-  const receiver = staticReceiverKind(path.get("left"), path);
+  const leftPath = path.get("left");
+
+  if (leftPath.isIdentifier()) {
+    const binding = leftPath.scope.getBinding(leftPath.node.name);
+
+    if (isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)) {
+      return fail("static-receiver", "global-alias");
+    }
+  }
+
+  const receiver = staticReceiverKind(leftPath, path);
 
   if (!receiver) {
     return fail("static-receiver", "unproven-operand");
@@ -315,6 +335,14 @@ const staticReceiverKind: (
   const declarator = binding.path;
 
   if (!declarator?.isVariableDeclarator()) {
+    return null;
+  }
+
+  // 解构模式绑定的值来自模式提取结果，不能把声明初始化器当作该绑定的值。
+  if (
+    !t.isIdentifier(declarator.node.id) ||
+    declarator.node.id.name !== identifierPath.node.name
+  ) {
     return null;
   }
 

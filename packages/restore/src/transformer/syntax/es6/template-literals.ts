@@ -1,6 +1,9 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { dynamicScopeReason } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  dynamicScopeReason,
+} from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
@@ -13,6 +16,7 @@ import {
   applySafely,
   candidateFromPath,
   fail,
+  isProgramBindingGlobalAliasRisk,
   recordVerdict,
 } from "./shared.js";
 import type { Es6Context } from "./shared.js";
@@ -27,6 +31,9 @@ import type { Es6Context } from "./shared.js";
  * 不会进入输出。
  */
 const TEMPLATE_LITERAL_MARKER = "__es6TemplateLiteral";
+
+/** pre-pass 只处理纯字符串字面量 / 模板，不存在全局别名绑定候选。 */
+const EMPTY_MEMBER_WRITES: ReadonlySet<string> = new Set<string>();
 
 interface TemplateLiteralMarker {
   value: string;
@@ -46,6 +53,7 @@ type MarkedStringLiteral = t.StringLiteral & {
  * 逐字符保持。
  */
 export function runTemplates(context: Es6Context) {
+  const memberWrites = collectGlobalMemberWrites(context.programPath);
   const candidates: {
     path: NodePath<t.BinaryExpression>;
     leaves: t.Node[];
@@ -86,7 +94,12 @@ export function runTemplates(context: Es6Context) {
     let result: ReturnType<typeof analyzeTemplateChain>;
 
     try {
-      result = analyzeTemplateChain(leaves, path);
+      result = analyzeTemplateChain(
+        leaves,
+        path,
+        context.programPath,
+        memberWrites
+      );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
     }
@@ -160,7 +173,12 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
         return;
       }
 
-      const result = analyzeTemplateChain(leaves, path);
+      const result = analyzeTemplateChain(
+        leaves,
+        path,
+        context.programPath,
+        EMPTY_MEMBER_WRITES
+      );
 
       if (!result.ok) {
         // 拒绝的链交给 Program.exit 的正式类别记录 reject。
@@ -417,14 +435,18 @@ function isStringLikeLeaf(node: t.Node) {
  * 一律不证明。
  */
 function isStringProvenLeaf(leaf: t.Node, usePath: NodePath) {
+  return proveStringLeaf(leaf, usePath) !== null;
+}
+
+function proveStringLeaf(leaf: t.Node, usePath: NodePath) {
   if (!t.isIdentifier(leaf)) {
-    return false;
+    return null;
   }
 
   const binding = usePath.scope.getBinding(leaf.name);
 
   if (!binding?.constant) {
-    return false;
+    return null;
   }
 
   if (
@@ -432,28 +454,30 @@ function isStringProvenLeaf(leaf: t.Node, usePath: NodePath) {
     binding.kind === "hoisted" ||
     binding.kind === "module"
   ) {
-    return false;
+    return null;
   }
 
   const declarator = binding.path;
 
   if (
     !declarator?.isVariableDeclarator() ||
+    !t.isIdentifier(declarator.node.id) ||
+    declarator.node.id.name !== leaf.name ||
     !isInitializedBeforeRead(binding, usePath)
   ) {
-    return false;
+    return null;
   }
 
   const init = declarator.node.init;
 
   if (!init) {
-    return false;
+    return null;
   }
 
-  return (
-    t.isStringLiteral(init) ||
+  return t.isStringLiteral(init) ||
     (t.isTemplateLiteral(init) && init.expressions.length === 0)
-  );
+    ? binding
+    : null;
 }
 
 type TemplateSegment =
@@ -471,7 +495,12 @@ function appendLiteral(segments: TemplateSegment[], value: string) {
   segments.push({ kind: "literal", value });
 }
 
-function analyzeTemplateChain(leaves: t.Node[], usePath: NodePath) {
+function analyzeTemplateChain(
+  leaves: t.Node[],
+  usePath: NodePath,
+  programPath: NodePath<t.Program>,
+  memberWrites: ReadonlySet<string>
+) {
   const segments: TemplateSegment[] = [];
   let proven = false;
 
@@ -500,10 +529,20 @@ function analyzeTemplateChain(leaves: t.Node[], usePath: NodePath) {
       continue;
     }
 
-    if (isStringProvenLeaf(leaf, usePath) && t.isIdentifier(leaf)) {
-      segments.push({ kind: "expression", node: t.cloneNode(leaf) });
-      proven = true;
-      continue;
+    if (t.isIdentifier(leaf)) {
+      const binding = proveStringLeaf(leaf, usePath);
+
+      if (binding) {
+        if (
+          isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)
+        ) {
+          return fail("string-operand", "global-alias");
+        }
+
+        segments.push({ kind: "expression", node: t.cloneNode(leaf) });
+        proven = true;
+        continue;
+      }
     }
 
     return fail("string-operand", "non-string-operand");

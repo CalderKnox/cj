@@ -1,6 +1,10 @@
-import type { NodePath } from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { collectGlobalTaint } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  PROTOTYPE_WILDCARD,
+} from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
@@ -12,6 +16,7 @@ import {
   applySafely,
   candidateFromPath,
   fail,
+  isProgramBindingGlobalAliasRisk,
   recordVerdict,
   staticMemberName,
 } from "./shared.js";
@@ -33,6 +38,7 @@ interface DestructureInfo {
  */
 export function runDestructuring(context: Es6Context) {
   const candidates: NodePath<t.VariableDeclaration>[] = [];
+  const memberWrites = collectGlobalMemberWrites(context.programPath);
   // 动态代码（eval / Function）可以间接改写 iterator；数组解构依赖该协议，
   // 因此与直接写入一样保守拒绝。
   const taint = collectGlobalTaint(context.programPath);
@@ -40,6 +46,7 @@ export function runDestructuring(context: Es6Context) {
     taint.hasDynamicCode ||
     taint.hasDirectEval ||
     taint.hasWith ||
+    hasPrototypeIteratorTamper(taint.prototypeTainted) ||
     hasIteratorTamper(context.programPath);
 
   context.programPath.traverse({
@@ -59,7 +66,12 @@ export function runDestructuring(context: Es6Context) {
     let result: ReturnType<typeof analyzeDestructuring>;
 
     try {
-      result = analyzeDestructuring(path, iteratorTampered);
+      result = analyzeDestructuring(
+        path,
+        iteratorTampered,
+        context.programPath,
+        memberWrites
+      );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
     }
@@ -120,7 +132,9 @@ function isDestructuringCandidate(path: NodePath<t.VariableDeclaration>) {
 
 function analyzeDestructuring(
   path: NodePath<t.VariableDeclaration>,
-  iteratorTampered: boolean
+  iteratorTampered: boolean,
+  programPath: NodePath<t.Program>,
+  memberWrites: ReadonlySet<string>
 ) {
   const declarations = path.node.declarations;
   const infos: DestructureInfo[] = [];
@@ -184,13 +198,21 @@ function analyzeDestructuring(
     return fail("static-data-source", "mutable-source");
   }
 
+  if (isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)) {
+    return fail("static-data-source", "global-alias");
+  }
+
   if (!isInitializedBeforeRead(binding, path)) {
     return fail("initialization-order", "source-not-initialized");
   }
 
   const declarator = binding.path;
 
-  if (!declarator?.isVariableDeclarator()) {
+  if (
+    !declarator?.isVariableDeclarator() ||
+    !t.isIdentifier(declarator.node.id) ||
+    declarator.node.id.name !== sourceName
+  ) {
     return fail("static-data-source", "non-static-source");
   }
 
@@ -204,6 +226,7 @@ function analyzeDestructuring(
     return analyzeArrayDestructuring(
       infos,
       sourceName,
+      binding,
       initPath,
       iteratorTampered
     );
@@ -219,6 +242,7 @@ function analyzeDestructuring(
 function analyzeArrayDestructuring(
   infos: DestructureInfo[],
   sourceName: string,
+  sourceBinding: Binding,
   initPath: NodePath<t.ArrayExpression>,
   iteratorTampered: boolean
 ) {
@@ -236,10 +260,20 @@ function analyzeArrayDestructuring(
     return fail("array-shape", "array-spread");
   }
 
+  if (elements.length < infos.length) {
+    return fail("array-shape", "array-short");
+  }
+
   for (let index = 0; index < infos.length; index++) {
     if (infos[index]?.index !== index) {
       return fail("array-shape", "non-contiguous-index");
     }
+  }
+
+  // 源数组一旦被其它引用暴露，就可能被改写 `length` / 原型 / iterator；
+  // 只允许候选读取本身引用源绑定。
+  if (!sourceBindingConfinedToCandidate(sourceBinding, infos)) {
+    return fail("iterator-protocol", "source-escapes");
   }
 
   return {
@@ -249,6 +283,29 @@ function analyzeArrayDestructuring(
     count: infos.length,
     pattern: t.arrayPattern(infos.map((info) => t.identifier(info.id.name))),
   };
+}
+
+function sourceBindingConfinedToCandidate(
+  binding: Binding,
+  infos: readonly DestructureInfo[]
+) {
+  const allowed = new Set<t.Node>();
+
+  for (const info of infos) {
+    allowed.add(info.init.object);
+  }
+
+  for (const reference of binding.referencePaths) {
+    if (!isAlive(reference)) {
+      continue;
+    }
+
+    if (!allowed.has(reference.node)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function analyzeObjectDestructuring(
@@ -411,6 +468,14 @@ function hasIteratorTamper(programPath: NodePath<t.Program>) {
         tampered = true;
       }
     },
+    UnaryExpression(path) {
+      if (
+        path.node.operator === "delete" &&
+        isIteratorWriteTarget(path.node.argument)
+      ) {
+        tampered = true;
+      }
+    },
     CallExpression(path) {
       if (isIteratorDefinitionCall(path.node)) {
         tampered = true;
@@ -420,6 +485,32 @@ function hasIteratorTamper(programPath: NodePath<t.Program>) {
 
   return tampered;
 }
+
+/** 原型通配写入、数组索引键或迭代器协议方法被改写时，数组解构的协议不再可信。 */
+function hasPrototypeIteratorTamper(prototypeTainted: ReadonlySet<string>) {
+  if (prototypeTainted.has(PROTOTYPE_WILDCARD)) {
+    return true;
+  }
+
+  for (const name of prototypeTainted) {
+    if (
+      ITERATOR_PROTOCOL_METHOD_NAMES.has(name) ||
+      ARRAY_INDEX_KEY.test(name)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const ITERATOR_PROTOCOL_METHOD_NAMES: ReadonlySet<string> = new Set([
+  "next",
+  "return",
+  "throw",
+]);
+
+const ARRAY_INDEX_KEY = /^(?:0|[1-9]\d*)$/;
 
 function isIteratorWriteTarget(node: t.Node | null | undefined) {
   if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {

@@ -1,5 +1,6 @@
-import type { NodePath } from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
 
 import type {
   DecisionInput,
@@ -189,4 +190,60 @@ export function staticMemberName(
   }
 
   return null;
+}
+
+/**
+ * 参数列表是否包含重复的绑定名。
+ *
+ * 非严格模式下的普通函数表达式允许 `function (a, a) {}`，但箭头函数与对象
+ * 方法简写都要求唯一形参名；直接改写会产生语法错误。
+ */
+export function hasDuplicateParameterNames(params: readonly t.Node[]) {
+  const seen = new Set<string>();
+
+  for (const param of params) {
+    for (const name of Object.keys(t.getBindingIdentifiers(param))) {
+      if (seen.has(name)) {
+        return true;
+      }
+
+      seen.add(name);
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 脚本顶层 `var` / 函数声明绑定同时是全局对象属性；通过全局对象的成员写入
+ * 可能绕过局部数据流改写绑定值。与 `isGlobalObjectAliasRisk` 使用同一判定
+ * 口径，供没有读取点 `NodePath` 的绑定级分析复用。
+ */
+export function isProgramBindingGlobalAliasRisk(
+  programPath: NodePath<t.Program>,
+  binding: Binding | null | undefined,
+  memberWrites: ReadonlySet<string>
+) {
+  if (!binding || !memberWrites?.size) {
+    return false;
+  }
+
+  if (programPath.node.sourceType === "module") {
+    return false;
+  }
+
+  if (!binding.scope?.path?.isProgram?.()) {
+    return false;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return false;
+  }
+
+  const name = binding.identifier?.name;
+
+  return (
+    typeof name === "string" &&
+    (memberWrites.has(name) || memberWrites.has(GLOBAL_MEMBER_WILDCARD))
+  );
 }

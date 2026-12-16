@@ -12,6 +12,7 @@ import {
   candidateFromPath,
   createContext,
   fail,
+  hasDuplicateParameterNames,
   recordVerdict,
   staticMemberName,
 } from "./shared.js";
@@ -241,7 +242,17 @@ function analyzeMethodShorthand(path: NodePath<t.ObjectProperty>) {
     return fail("descriptor-difference", "proto-key");
   }
 
+  if (t.isStringLiteral(property.key) && property.key.value === "__proto__") {
+    return fail("descriptor-difference", "proto-key");
+  }
+
   if (!t.isFunctionExpression(value)) {
+    return fail("supported-shape", "not-function");
+  }
+
+  const valuePath = path.get("value");
+
+  if (Array.isArray(valuePath) || !valuePath.isFunctionExpression()) {
     return fail("supported-shape", "not-function");
   }
 
@@ -249,8 +260,14 @@ function analyzeMethodShorthand(path: NodePath<t.ObjectProperty>) {
     return fail("identity", "named-function");
   }
 
-  if (readsArgumentsCallee(value.body)) {
-    return fail("identity", "arguments-callee");
+  if (hasDuplicateParameterNames(value.params)) {
+    return fail("supported-shape", "duplicate-parameter");
+  }
+
+  const argumentsUnsafe = argumentsExposureReason(valuePath);
+
+  if (argumentsUnsafe) {
+    return fail("identity", argumentsUnsafe);
   }
 
   const objectPath = path.parentPath;
@@ -283,7 +300,7 @@ function analyzeMethodShorthand(path: NodePath<t.ObjectProperty>) {
     return fail("supported-shape", "unsupported-body");
   }
 
-  return methodBodySafe(bodyPath, keyName);
+  return methodBodySafe(valuePath, keyName);
 }
 
 function methodKeyName(key: t.ObjectProperty["key"]) {
@@ -313,10 +330,13 @@ function methodKeyName(key: t.ObjectProperty["key"]) {
  *
  * 普通嵌套函数的 `this` 是独立绑定，跳过；箭头函数继承外层 `this`，继续检查。
  */
-function methodBodySafe(bodyPath: NodePath, keyName: string) {
+function methodBodySafe(
+  valuePath: NodePath<t.FunctionExpression>,
+  keyName: string
+) {
   let unsafe: string | null = null;
 
-  bodyPath.traverse({
+  valuePath.traverse({
     Function(inner) {
       if (!inner.isArrowFunctionExpression()) {
         inner.skip();
@@ -477,26 +497,122 @@ function analyzeObjectUsage(binding: Binding) {
   return { ok: true as const };
 }
 
-/** 函数体是否读取 `arguments.callee`（会暴露函数身份）。 */
-function readsArgumentsCallee(node: t.Node) {
-  let found = false;
+/** 能够真正遮蔽隐式 `arguments` 对象的绑定种类（`var` / `hoisted` 不算）。 */
+const ARGUMENTS_SHADOWING_BINDING_KINDS: ReadonlySet<string> = new Set([
+  "param",
+  "let",
+  "const",
+  "module",
+]);
 
-  t.traverseFast(node, (child) => {
-    if (found) {
-      return;
-    }
+/**
+ * 方法的作用域（参数默认值 + 函数体）是否通过 `arguments` 暴露函数身份。
+ *
+ * 方法简写与函数表达式的 `arguments` 不同点只在 `arguments.callee`（以及把
+ * `arguments` 传出后间接读取 `callee`）：它返回函数对象本身，而方法不可构造、
+ * 没有 `prototype`。因此只允许静态无法成为 `callee` 的属性读取；动态键、
+ * 模板键、别名逃逸与非 `callee` 标识符读取以外的用法全部拒绝。嵌套普通函数
+ * 拥有自己的 `arguments`，跳过；箭头函数继承外层 `arguments`，继续检查。
+ */
+function argumentsExposureReason(valuePath: NodePath<t.FunctionExpression>) {
+  let unsafe: string | null = null;
 
-    if (
-      child.type === "MemberExpression" &&
-      t.isIdentifier(child.object) &&
-      child.object.name === "arguments" &&
-      ((t.isIdentifier(child.property) && child.property.name === "callee") ||
-        (t.isStringLiteral(child.property) &&
-          child.property.value === "callee"))
-    ) {
-      found = true;
-    }
+  valuePath.traverse({
+    Function(inner) {
+      if (!inner.isArrowFunctionExpression()) {
+        inner.skip();
+      }
+    },
+    Identifier(identifierPath) {
+      if (identifierPath.node.name !== "arguments") {
+        return;
+      }
+
+      if (!identifierPath.isReferencedIdentifier?.()) {
+        return;
+      }
+
+      if (identifierPath.isBindingIdentifier?.()) {
+        return;
+      }
+
+      // 局部 / 参数词法绑定遮蔽隐式 arguments 对象时，读取的不是函数身份。
+      // `var arguments` 不创建独立遮蔽绑定：无初始化器或 `var arguments =
+      // arguments` 时仍指向 arguments 对象，`arguments.callee` 仍会暴露函数
+      // 身份，因此只有确定遮蔽的声明种类才可以放行。
+      const argumentsBinding = identifierPath.scope.getBinding("arguments");
+
+      if (
+        argumentsBinding &&
+        ARGUMENTS_SHADOWING_BINDING_KINDS.has(argumentsBinding.kind)
+      ) {
+        return;
+      }
+
+      const reason = argumentsReferenceReason(identifierPath);
+
+      if (reason) {
+        unsafe = reason;
+        identifierPath.stop();
+      }
+    },
   });
 
-  return found;
+  return unsafe;
+}
+
+function argumentsReferenceReason(identifierPath: NodePath<t.Identifier>) {
+  const parent = identifierPath.parentPath;
+
+  if (!parent?.node) {
+    return "arguments-escape";
+  }
+
+  const isMember = parent.isMemberExpression();
+  const isOptionalMember = parent.isOptionalMemberExpression?.() === true;
+
+  if (!isMember && !isOptionalMember) {
+    return "arguments-escape";
+  }
+
+  // SAFETY: the runtime branch above narrowed the parent to a member expression.
+  const member = parent.node as t.MemberExpression | t.OptionalMemberExpression;
+
+  if (member.object !== identifierPath.node) {
+    return "arguments-escape";
+  }
+
+  if (!member.computed) {
+    if (!t.isIdentifier(member.property)) {
+      return "arguments-callee";
+    }
+
+    return member.property.name === "callee" ? "arguments-callee" : null;
+  }
+
+  switch (member.property.type) {
+    case "StringLiteral": {
+      return member.property.value === "callee" ? "arguments-callee" : null;
+    }
+
+    case "NumericLiteral": {
+      return null;
+    }
+
+    case "TemplateLiteral": {
+      if (member.property.expressions.length !== 0) {
+        return "arguments-callee";
+      }
+
+      const quasi = member.property.quasis[0];
+      const name = quasi?.value.cooked ?? quasi?.value.raw;
+
+      return name === "callee" ? "arguments-callee" : null;
+    }
+
+    default: {
+      // 计算键无法静态排除 "callee"。
+      return "arguments-callee";
+    }
+  }
 }
