@@ -69,4 +69,23 @@ describe("literal table read-only array methods", () => {
 
     expect(output).toContain("T.join");
   });
+
+  it("refuses tagged-template and indirect member invocations", () => {
+    expectRetained("T.a", [
+      'Object.prototype.x=function(){this.a=2;return "";}; const T={a:1}; T.x`tag`; console.log(T.a);',
+      'Object.prototype.x=function(){return "";}; const T={a:1}; T.x.call(null); console.log(T.a);',
+    ]);
+    expectRetained("T.c", [
+      'const T={a:{b:1},c:"v"}; T.a.x(); console.log(T.c);',
+      'const T={a:{b:1},c:"v"}; T.a.hasOwnProperty.call(null); console.log(T.c);',
+      'const T={a:{b:1},c:"v"}; T.a.toString`tag`; console.log(T.c);',
+    ]);
+  });
+
+  it("refuses prototype accessor reads that can rewrite the table", () => {
+    expectRetained("T.a", [
+      'Object.defineProperty(Object.prototype,"x",{get(){this.a=2;return 0;},configurable:true}); const T={a:1}; T.x; console.log(T.a);',
+      'Object.defineProperty(Object.prototype,"x",{get(){this.a=2;return 0;},configurable:true}); const T={a:1}; const U=T; U.x; console.log(T.a);',
+    ]);
+  });
 });

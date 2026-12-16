@@ -455,41 +455,83 @@ function isSafeTableReference(
 
   const memberPath = reference.parentPath;
 
-  if (!memberPath || !memberPath.isMemberExpression()) {
+  if (
+    !memberPath ||
+    !memberPath.isMemberExpression() ||
+    memberPath.node.object !== reference.node
+  ) {
     return false;
   }
 
-  if (memberPath.node.object !== reference.node) {
-    return false;
-  }
+  let current: NodePath = memberPath;
+  let depth = 0;
 
-  if (!isReadUse(memberPath)) {
-    return false;
-  }
+  while (true) {
+    const node = current.node;
 
-  const key = getStaticPropertyKey(memberPath.node);
+    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+      return false;
+    }
 
-  if (key != null && MUTATING_METHODS.has(key)) {
-    return false;
-  }
+    if (!isReadUse(current)) {
+      return false;
+    }
 
-  const parent = memberPath.parentPath;
+    const key = getStaticPropertyKey(node);
 
-  if (!parent) {
+    if (key != null && MUTATING_METHODS.has(key)) {
+      return false;
+    }
+
+    const parent: NodePath | null = current.parentPath;
+
+    if (!parent) {
+      return true;
+    }
+
+    // table.push(...) / table[0](...) / new table[0]() / table[0]?.()
+    if (
+      (parent.isCallExpression() ||
+        parent.isNewExpression() ||
+        parent.isOptionalCallExpression()) &&
+      parent.node.callee === node
+    ) {
+      // 只有表自身的直接只读数组方法调用是安全的；更深的成员调用
+      // （`T.a.mutate()` / `T.foo.call(...)`）可能经 this 或闭包改写表。
+      if (depth !== 0) {
+        return false;
+      }
+
+      return Boolean(
+        allowReadOnlyMethods && key != null && READ_ONLY_METHODS.has(key)
+      );
+    }
+
+    // `T.x\`...\`` 以表本身作为 this 调用方法，可能改写表。
+    if (parent.isTaggedTemplateExpression() && parent.node.tag === node) {
+      return false;
+    }
+
+    if (parent.isMemberExpression()) {
+      if (parent.node.object !== node) {
+        return true;
+      }
+
+      current = parent;
+      depth++;
+      continue;
+    }
+
+    if (parent.isOptionalMemberExpression()) {
+      if (parent.node.object !== node) {
+        return true;
+      }
+
+      current = parent;
+      depth++;
+      continue;
+    }
+
     return true;
   }
-
-  // table.push(...) / table[0](...) / new table[0]() / table[0]?.()
-  if (
-    (parent.isCallExpression() ||
-      parent.isNewExpression() ||
-      parent.isOptionalCallExpression()) &&
-    parent.node.callee === memberPath.node
-  ) {
-    return Boolean(
-      allowReadOnlyMethods && key != null && READ_ONLY_METHODS.has(key)
-    );
-  }
-
-  return true;
 }

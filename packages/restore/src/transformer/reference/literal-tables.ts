@@ -138,6 +138,12 @@ function analyze(
     return null;
   }
 
+  // 读取原型上可能被改写为 accessor 的成员名会执行用户代码，可能经 this /
+  // 闭包改写表内容；此时整张表（含别名链）保持原样。
+  if (hasPrototypeTaintReference(table.bindings ?? new Set([binding]), guard)) {
+    return null;
+  }
+
   const replacements: Replacement[] = [];
   const sliceHandled = new Set<NodePath>();
 
@@ -213,6 +219,75 @@ function apply(replacements: Replacement[]) {
 
     memberPath.replaceWith(replacement);
   }
+}
+
+function hasPrototypeTaintReference(
+  bindings: ReadonlySet<Binding>,
+  guard: LiteralTableGuard
+) {
+  if (guard.prototypeTainted.size === 0) {
+    return false;
+  }
+
+  for (const chainBinding of bindings) {
+    if (bindingHasPrototypeTaintReference(chainBinding, guard)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function bindingHasPrototypeTaintReference(
+  binding: Binding,
+  guard: LiteralTableGuard
+) {
+  for (const reference of binding.referencePaths) {
+    let current = reference.parentPath;
+    const first = current?.node;
+
+    if (
+      !reference.node ||
+      !current ||
+      (!t.isMemberExpression(first) && !t.isOptionalMemberExpression(first)) ||
+      first.object !== reference.node
+    ) {
+      continue;
+    }
+
+    while (current) {
+      const node = current.node;
+
+      if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+        break;
+      }
+
+      const key = getStaticPropertyKey(node);
+
+      if (
+        key == null ||
+        guard.prototypeTainted.has(key) ||
+        guard.prototypeTainted.has(GLOBAL_MEMBER_WILDCARD)
+      ) {
+        return true;
+      }
+
+      const parent = current.parentPath;
+
+      if (
+        parent &&
+        (parent.isMemberExpression() || parent.isOptionalMemberExpression()) &&
+        parent.node.object === node
+      ) {
+        current = parent;
+        continue;
+      }
+
+      break;
+    }
+  }
+
+  return false;
 }
 
 /**
