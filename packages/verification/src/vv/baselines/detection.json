@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-10T16:38:34.330Z",
+  "generatedAt": "2026-12-16T17:46:25.941Z",
   "configHash": "6e3957b0d756a438c2710e91c53d7396f70ca9f9d33b8582a081da7f3c41fc53",
   "corpusHash": "4c1357a0ac5862dbf0ef6f055102c748f31ce285583f7d4f4ef71f100cbbffd8",
   "cases": {
@@ -234,9 +234,9 @@
     },
     "integration/target-bundle": {
       "inputHash": "6a0be4598a990e8e097f711c147cbcd02bc22b27035d4eac988ab5f4da387cbe",
-      "outputHash": "71bff2256baa33fff3d7debb9abde26c6fea807584d60bd6f3f71fc34260a40c",
+      "outputHash": "881e4d2cbfc9e1a813240fc5668bc05b78d6d749c3182db8d78bc599a9a93128",
       "inputCompactBytes": 244646,
-      "outputCompactBytes": 255416
+      "outputCompactBytes": 255619
     }
   }
 }
