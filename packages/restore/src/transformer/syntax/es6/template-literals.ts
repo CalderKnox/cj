@@ -159,6 +159,7 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
     cooked: string;
     recovered: boolean;
   }[] = [];
+  const chainedLeaves = new Set<t.Node>();
 
   context.programPath.traverse({
     BinaryExpression(path) {
@@ -191,6 +192,10 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
         return;
       }
 
+      for (const leaf of leaves) {
+        chainedLeaves.add(leaf);
+      }
+
       chains.push({ path, cooked: cookedOf(result.segments), recovered: true });
     },
   });
@@ -211,7 +216,7 @@ export function runTemplateLiteralPrePass(context: Es6Context) {
         return;
       }
 
-      if (hasAnyPlusAncestor(path) || isInDirectivePrologue(path)) {
+      if (chainedLeaves.has(path.node) || isInDirectivePrologue(path)) {
         return;
       }
 
@@ -379,26 +384,6 @@ function hasPlusAncestor(path: NodePath) {
   return Boolean(
     current?.isBinaryExpression?.() && current.node.operator === "+"
   );
-}
-
-/**
- * 模板是否位于任意 `+` 链内部。
- *
- * 这样的模板会被链的候选处理（接受时整体替换，拒绝时交给正式 pass），
- * pre-pass 不再单独标记，避免常量折叠合并字符串时丢标记。
- */
-function hasAnyPlusAncestor(path: NodePath) {
-  let current = path.parentPath;
-
-  while (current?.node && !current.isStatement()) {
-    if (current.isBinaryExpression() && current.node.operator === "+") {
-      return true;
-    }
-
-    current = current.parentPath;
-  }
-
-  return false;
 }
 
 function collectPlusLeaves(node: t.Node, leaves: t.Node[]) {

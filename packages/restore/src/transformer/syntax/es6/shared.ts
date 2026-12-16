@@ -1,6 +1,10 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
+} from "@cj/core/utils/globals.js";
+import { isGlobalBindingWritableByDynamicCode } from "@cj/core/utils/scope.js";
 
 import type {
   DecisionInput,
@@ -224,7 +228,7 @@ export function isProgramBindingGlobalAliasRisk(
   binding: Binding | null | undefined,
   memberWrites: ReadonlySet<string>
 ) {
-  if (!binding || !memberWrites?.size) {
+  if (!binding) {
     return false;
   }
 
@@ -233,6 +237,21 @@ export function isProgramBindingGlobalAliasRisk(
   }
 
   if (!binding.scope?.path?.isProgram?.()) {
+    return false;
+  }
+
+  // 间接 eval / Function 构造器可改写脚本作用域的 var / let / hoisted 绑定，
+  // 不经过任何语法级成员写入，静态成员写集合看不到这类别名改写。
+  if (
+    isGlobalBindingWritableByDynamicCode(
+      binding,
+      collectGlobalTaint(programPath)
+    )
+  ) {
+    return true;
+  }
+
+  if (!memberWrites?.size) {
     return false;
   }
 

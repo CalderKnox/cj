@@ -486,6 +486,17 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
       expect(code).toContain("a ?? 5");
     },
   },
+  {
+    name: "top-level const receiver ignores indirect dynamic code writes",
+    input:
+      'const a = null; (0, eval)("try { a = 0; } catch (error) {}"); console.log(a || 5);',
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "null",
+    expect(code) {
+      expect(code).toContain("a ?? 5");
+    },
+  },
 ];
 
 describe("es6Syntax · accept", () => {
@@ -911,6 +922,31 @@ const REFUSE_CASES = [
     retain: "a && a.b",
   },
   {
+    name: "template operand is a top-level let rewritten through indirect eval",
+    input:
+      'let s = "x"; (0, eval)("s = { valueOf() { return \'V\'; }, toString() { return \'T\'; } }"); console.log("a" + s);',
+    kind: "template-literal",
+    check: "string-operand",
+    code: "global-alias",
+    retain: '"a" + s',
+  },
+  {
+    name: "nullish receiver is a top-level var rewritten through indirect eval",
+    input: 'var a = null; (0, eval)("a = 0"); console.log(a || 5);',
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "global-alias",
+    retain: "a || 5",
+  },
+  {
+    name: "optional receiver is a top-level let rewritten through Function constructor",
+    input: 'let a = { b: 1 }; Function("a = null")(); console.log(a && a.b);',
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "global-alias",
+    retain: "a && a.b",
+  },
+  {
     name: "array destructuring source is a top-level var rewritten through global object",
     input:
       "var arr = [1, 2]; globalThis.arr = { 0: 9, 1: 8, length: 2 }; function f() { const a = arr[0], b = arr[1]; return a + b; } console.log(f());",
@@ -1282,6 +1318,27 @@ describe("es6Syntax · decision contract", () => {
         code: null,
       })
     ).toHaveLength(1);
+  });
+
+  it("keeps a template nested under a non-string plus chain", () => {
+    const stats = createStats();
+    const result = transformSync("console.log(1 + foo(`cd`));", {
+      configFile: false,
+      babelrc: false,
+      parserOpts: { sourceType: "script" },
+      plugins: [
+        ...buildPlugins({ maxPasses: 10 }).map((plugin) =>
+          asPluginItem(plugin)
+        ),
+        asPluginItem(templateLiteralPrePass({ stats })),
+      ],
+    });
+    const output = result?.code ?? "";
+
+    expect(output).toContain("`cd`");
+    expect(findNode(output, "TemplateLiteral")?.quasis[0]?.value.cooked).toBe(
+      "cd"
+    );
   });
 
   it("is deterministic across repeated runs", () => {
