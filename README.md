@@ -1002,7 +1002,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 
 ## 开发命令
 
-包管理器是 pnpm（`pnpm-lock.yaml`）。源码由 TypeScript 6 严格检查，`tsc -b` 按 project references 构建各包；发布包 `cj` 的入口来自 `packages/cj/dist/`。技术边界见[技术选型决策](docs/technology-selection.md)。
+包管理器是 pnpm（`pnpm-lock.yaml`）。源码由 TypeScript 7 严格检查，`tsc -b` 按 project references 构建各包；发布包 `cj` 的入口来自 `packages/cj/dist/`。技术边界见[技术选型决策](docs/technology-selection.md)。
 
 ```bash
 pnpm install
