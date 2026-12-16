@@ -58,6 +58,20 @@
 
 > 本批次按逻辑独立的原子提交拆分，顺序为：核心原语（dominators → globals 别名 / callable 源）→ 引擎运行时 → V&V 框架 → 分析 LOC 基线 → 分析层（引用 / 调用图 → 符号执行 → 污点 → 约束 → CPG / CDG / insight / 报告）→ 恢复 / 表达式（webpack → dispatcher → 常量传播 / decoder → 字面量表 → inline）→ 恢复语法（async → class → ES6 → TS helper）→ CLI → 文档同步 → 本体同步 → CHANGELOG。
 
+#### 并行加固批次（第四轮，2026-12-17）
+
+本批继续不改变公开 API、CLI 默认值、报告字段或变换默认开关；所有改动均带接受 / 拒绝回归。
+
+- 引擎运行时（`runtime/vm.ts` / `runtime/dump.ts` / `runtime/serialize.ts` / `quickjs-sandbox.ts`）：vm `unhandledRejection` 按 guest realm 拒绝原因 / rejected Promise 归属过滤，宿主 rejection 不再被存活沙箱吸收（guest 原始值 rejection 通过 Promise realm 标记保留）；descriptor dump / 解码的协议深度与条目预算计入 descriptor 包装层（嵌套 property 包装失败关闭）；`prepareReplays` 不复用单次 `prepare()` 缓存并在预算内始终执行双 VM 重放检查（预算不足时失败关闭）；残留 timeout 伪造在真实耗尽预算后仍可能保守报告为超时（已披露）。
+- 验证框架与重建基准（`vv/harness/stable.ts` / `vv/stages/detect.ts` / `vv/stages/helpers.ts` / `reconstruction/benchmark.ts`）：规范化 JSON 遵循 `toJSON` 与装箱原始值拆箱语义；基线 case 查找、检查聚合改为自有属性 / Map 安全键；refuse 用例输出比较要求两侧字符串输出且未抛出（`sameOutputCode`）。
+- 分析层（`dynamic.ts` / `trace.ts` / `dataflow-support.ts` / `ir-dataflow.ts` / `cfg.ts` / `abstract-refine.ts` / `program-analysis.ts` / `restore-evidence.ts` / `cpg-query.ts` / `constraints.ts`）：动态观察预算正整数归一化、非数组集合失败关闭；trace `maxEvents` 三类别共享总预算；`joinSets` 不修改输入集合；op 数据流缺失键按 unknown 汇合、for-in/of 绑定与迭代边界失效；CFG 注册 catch 参数默认值中的嵌套函数；抽象解释将强制转换视为调用边界；符号缓存按 CFG id + 有效选项建键；restore 证据切片截断同步顶层 / 嵌套 judgement 与 assessment、`restore-evidence-truncated`；CPG 前向切片提升语句内 Definition/Use/Call 站点；约束外部调用方契约文档化。
+- 核心原语（`utils/fs.ts` / `globals-alias-sources.ts` / 新 `globals-alias-values.ts` / `globals-prototypes.ts` / `globals-callables.ts`）：路径冲突检测覆盖非存在路径 symlink 祖先、大小写不敏感文件系统与硬链接；原子写使用随机后缀 `wx` 临时文件 + fsync + mode 保留 + 失败清理；全局别名覆盖双向本地别名链、call/apply/new/可选调用/spread 实参与 getter 返回；原型 holder 成员写与数组 / 调用返回 / 后置成员赋值工厂纳入解析。
+- 恢复 / 表达式 / 控制流（`facts.ts` / `constant-propagation*.ts` / `table-analysis.ts` / `array-dispatcher.ts` / `control-flow` 守卫 / `syntax/es6/*` / `typescript/helpers.ts` / `declaration/*` / `statement/*` / `class/*` / `async/*` / `runtime-instrument.ts` / `reduction-observability.ts`）：facts 同步 optionalSkippedWrites，嵌套解构默认值与 loop/catch 模式按源码顺序求值，循环 RHS 写入从循环体环境剪除；间接跳转表拒绝脚本全局 / 别名与未初始化顺序，checksum 拒绝可被全局成员改写的 helper / 未初始化入口数组（未写顶层函数 helper 仍可展开）；ES6 条件访问 / 方法简写新增 `super-reference` 与 shorthand pre-pass 动态作用域拒绝；TS helper 覆盖间接原型链替换；let 折叠拒绝全局/with 读取；死绑定与纯语句拒绝可观察全局 `typeof`；字面量表只读方法仅数组根允许；类严格模式拒绝 `delete` 成员（新 `delete-member`）与 `eval` 绑定；async 覆盖可选链 / 全局对象 Promise 改写与 `queueMicrotask` 别名；运行时插桩与可观测性覆盖可选链与解构写目标。
+- CLI（`packages/cj/src/cli.ts` / `options.ts` / `docs/cli.md`）：独立 `-` 作为字面路径；verified 输出与审计先暂存再按审计优先发布，失败时回滚并恢复既有审计。
+- 文档、本体与测试：同步更新 `docs/engine-verification.md`、`docs/program-analysis.md`、`docs/insight-engine.md`、`docs/cpg.md`、`docs/verification-validation.md`、`docs/cli.md`、`docs/analysis-ir-development-plan.md`、`packages/engine/src/README.md` 与 `ontology/facts/cj-facts.ttl`（含新组件 `globalsAliasValuesComponent` / `fileSafetyComponent`）；新增 `core-fs.test.ts`、`restore-transform-hardening.test.ts` 等接受 / 拒绝回归；`tsc -b`、oxlint、oxfmt 与完整六阶段 V&V **ACCEPTED**（检测 13/13、测试 3553/3553（176 files，lanes 12/12；上批 174 files / 3,455 tests）、验证 39/39、评估 36/36 score 97.14、确认 11/11 需求 31/31、验收 16/16；证据 `.vv/reports/2026-12-16T20-05-39-160Z/`，不纳入版本控制）。`loc-budget.test.ts` 基线由 37,985 更新为 38,306（预算 +321 行）。文档同步同时修正 `docs/analysis-ir-development-plan.md` 的 LOC 上限（38,306）、`docs/engine-verification.md` 的超时伪造与重放预算限定、`docs/insight-engine.md` 的 restore 证据降级字段与直接调用方契约，以及 `ontology/facts/cj-facts.ttl` 的 `restoreEvidenceComponent` 说明。
+
+> 本批次按逻辑独立的原子提交拆分，顺序为：核心原语（fs 文件安全 → globals 别名 / callable / 原型源）→ 引擎运行时 → 验证框架（证据序列化 / 基准查找 → 重建 refuse 比较）→ 分析 LOC 基线 → 分析层（dynamic → trace → dataflow → op 数据流 → CFG → 抽象强制转换 → 符号缓存 → restore 证据 → CPG 切片 → constraints 契约）→ 恢复 / 表达式 / 控制流（可观测性 → 运行时插桩 → facts → 常量传播 → checksum dispatcher → 间接跳转 → fold / 死绑定 / 纯语句 / 字面量表）→ 恢复语法（async → class → ES6 → TS helper）→ CLI → 文档同步 → 本体同步 → CHANGELOG。
+
 ## [2.0.1] - 2026-12-16
 
 ### 修正与维护
