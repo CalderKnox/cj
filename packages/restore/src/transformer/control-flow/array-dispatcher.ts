@@ -718,7 +718,14 @@ function findGroupStart(
 
       const value = evalStateExpression(label, vector, context.statesName);
 
-      if (value.ok && value.value === sum) {
+      if (!value.ok) {
+        // Switch compares case tests in source order. Skipping a test whose
+        // value cannot be proven would drop its evaluation (and side effects)
+        // or pick a later case that the original program never reaches.
+        return null;
+      }
+
+      if (value.value === sum) {
         return group.start;
       }
     }
@@ -835,6 +842,12 @@ const runIf: (
     return result ? { ...result, action: result.action } : null;
   }
 
+  // A symbolic condition is emitted as-is; writing to the state vector there
+  // would be both unmodeled and rewritten into an invalid read replacement.
+  if (containsStatesWrite(node.test, context.statesName)) {
+    return null;
+  }
+
   const condition = rewriteExpression(node.test, vector, context.statesName);
 
   if (!condition) {
@@ -864,7 +877,7 @@ const runIf: (
     }
 
     const tail =
-      result.action === "return"
+      result.action === "return" || result.action === "terminal"
         ? { statements: [] }
         : runPath(context, result.vector, depth + 1);
 

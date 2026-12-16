@@ -598,4 +598,82 @@ describe("checksum array dispatcher restoration", () => {
       expect(normalize(deobfuscate(code))).toContain("while");
     }
   });
+
+  it("unrolls nested symbolic branches without duplicating the continuation", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      function run(states, a, b) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1:
+              if (a) { states[0] = 2; } else { states[0] = 2; }
+              if (b) { log.push("inner"); }
+              break;
+            case 2:
+              log.push("tail");
+              states[0] = 9;
+              break;
+          }
+        }
+      }
+      run([1, 0], true, true);
+      return log.join(",");
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "inner,tail" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).not.toContain("while");
+  });
+
+  it("keeps a dispatcher whose symbolic test writes the state vector untouched", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      function run(states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1:
+              if (states[0] = 2) { states[0] = 3; }
+              break;
+            case 2: return "two";
+            case 3: return "three";
+          }
+        }
+      }
+      return run([1, 0]);
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+    expect(normalize(output)).toContain("switch");
+  });
+
+  it("keeps a dispatcher with a non-evaluable case label untouched", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var seen = 0;
+      function pick() { seen += 1; return 1; }
+      function run(states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case pick(): states[0] = 2; break;
+            case 1: return "one";
+            case 2: return "two";
+          }
+        }
+      }
+      run([1, 0]);
+      return seen;
+    })()`;
+
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+    expect(normalize(output)).toContain("case pick()");
+  });
 });
