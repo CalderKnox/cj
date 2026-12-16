@@ -7,8 +7,10 @@ import {
   CODE_BLOCK_FUNCTION,
   CODE_DELETE_IDENTIFIER,
   CODE_DELETE_MEMBER,
+  CODE_DUPLICATE_PARAMETERS,
   CODE_EVAL,
   CODE_LEGACY_OCTAL,
+  CODE_NESTED_THIS,
   CODE_NEW_TARGET,
   CODE_RESERVED_IDENTIFIER,
   CODE_UNDECLARED_ASSIGNMENT,
@@ -16,6 +18,7 @@ import {
   CODE_WITH_STATEMENT,
   GUARD_CLASS_SYNTAX,
   GUARD_DYNAMIC_SCOPE,
+  GUARD_SLOPPY_THIS,
   GUARD_STRICT_MODE,
   STRICT_RESERVED,
 } from "./constants.js";
@@ -219,9 +222,73 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
     YieldExpression() {
       issue ??= reject(GUARD_CLASS_SYNTAX, CODE_UNSUPPORTED_BODY);
     },
+    Function(path) {
+      if (issue) {
+        return;
+      }
+
+      if (hasDuplicateParameterNames(path.node.params)) {
+        issue = reject(GUARD_STRICT_MODE, CODE_DUPLICATE_PARAMETERS);
+      }
+    },
+    ThisExpression(path) {
+      if (issue) {
+        return;
+      }
+
+      if (isNestedFunctionThis(path, functionPath)) {
+        issue = reject(GUARD_SLOPPY_THIS, CODE_NESTED_THIS);
+      }
+    },
   });
 
   return issue;
+}
+
+/**
+ * class body 的 strict 模式会沿词法嵌套传递给内部普通函数：原本 sloppy
+ * 的嵌套函数在改写后变成 strict，未绑定接收者调用时 `this` 由 global
+ * 变为 undefined。箭头函数继承外层 this，嵌套 class 原本就已是 strict，
+ * 两者不构成差异。
+ */
+function isNestedFunctionThis(
+  path: NodePath,
+  outerFunction: NodePath<t.Function>
+) {
+  let current = path.parentPath;
+  let crossedFunction = false;
+  let insideClass = false;
+
+  while (current && current.node !== outerFunction.node) {
+    if (current.isClassDeclaration?.() || current.isClassExpression?.()) {
+      insideClass = true;
+    }
+
+    if (current.isFunction?.() && !current.isArrowFunctionExpression?.()) {
+      crossedFunction = true;
+    }
+
+    current = current.parentPath;
+  }
+
+  return crossedFunction && !insideClass;
+}
+
+/** strict 模式禁止重复形参名（sloppy 简单形参列表允许）。 */
+function hasDuplicateParameterNames(params: readonly t.Node[]) {
+  const names = new Set<string>();
+
+  for (const param of params) {
+    for (const name of Object.keys(t.getBindingIdentifiers(param))) {
+      if (names.has(name)) {
+        return true;
+      }
+
+      names.add(name);
+    }
+  }
+
+  return false;
 }
 
 /**

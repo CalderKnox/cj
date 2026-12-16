@@ -487,6 +487,72 @@ describe("class reconstruction pass: refuse (static guards)", () => {
     }
   });
 
+  it("rejects nested functions whose this or parameter shape changes under strict mode", () => {
+    for (const [body, check, code] of [
+      [
+        `function h() {
+      return this;
+    }
+    console.log(h());`,
+        "sloppy-this",
+        "nested-this",
+      ],
+      [
+        `function h(a, a) {
+      return a;
+    }
+    console.log(h(1, 2));`,
+        "strict-mode",
+        "duplicate-parameters",
+      ],
+    ] as const) {
+      const source = `(function () {
+  function P(x) {
+    this.x = x;
+    ${body}
+  }
+  P.prototype.get = function () {
+    return this.x;
+  };
+  console.log(new P(1).get());
+})();`;
+      const { output, stats } = runPass(source);
+      const [entry] = decisions(stats);
+
+      expect(output).toBe(baseline(source));
+      expect(entry).toMatchObject({ verdict: "reject", check, code });
+    }
+  });
+
+  it("accepts nested arrows using this and nested functions without this", () => {
+    const source = `(function () {
+  function P(x) {
+    this.x = x;
+    var self = this;
+    function read() {
+      return self.x;
+    }
+    this.y = read();
+  }
+  P.prototype.get = function () {
+    var read = () => this.x;
+    function add(v) {
+      return v + 1;
+    }
+    return add(read());
+  };
+  console.log(new P(1).get());
+})();`;
+    const { output, stats } = runPass(source);
+
+    expect(output).toContain("class ");
+    expect(decisions(stats)).toHaveLength(1);
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "accept",
+      check: "constructor-and-prototype-methods",
+    });
+  });
+
   it("rejects sloppy undeclared writes reached through destructuring or for-of", () => {
     for (const [body, call] of [
       [
