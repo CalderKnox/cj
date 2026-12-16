@@ -1,7 +1,10 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
-import { isPrototypeTainted } from "@cj/core/utils/globals.js";
+import {
+  GLOBAL_MEMBER_WILDCARD,
+  isPrototypeTainted,
+} from "@cj/core/utils/globals.js";
 import { functionPathOfBinding } from "@cj/core/utils/scope.js";
 
 import { resolveConstantArray } from "../expression/constant-array.js";
@@ -10,6 +13,7 @@ import {
   applyBinaryOperator,
 } from "../expression/evaluator.js";
 import { flattenSequenceExpression } from "../expression/sequence.js";
+import { isInitializedBeforeRead } from "../inline/binding-initialization.js";
 import {
   containsStatesWrite,
   evalStateExpression,
@@ -17,7 +21,10 @@ import {
   rewriteStatement,
   usesArguments,
 } from "./array-state-values.js";
-import { isScriptGlobalVarBinding } from "./state-usage.js";
+import {
+  isReassignedConstBinding,
+  isScriptGlobalVarBinding,
+} from "./state-usage.js";
 
 /**
  * 数组成员状态机（checksum dispatcher）还原。
@@ -55,6 +62,7 @@ interface ArrayDispatcherTaint {
   hasDirectEval?: boolean;
   hasDynamicCode?: boolean;
   hasWith?: boolean;
+  memberWrites?: ReadonlySet<string> | null;
 }
 
 interface CaseGroup {
@@ -151,7 +159,25 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
 
   const sumBinding = loopPath.scope.getBinding(checksum.calleeName);
 
-  if (!sumBinding || !sumBinding.constant) {
+  // 校验和函数必须已初始化且未被改写；脚本全局 var 绑定可被
+  // `globalThis.sum = ...` 绕过 binding 常量性，丢弃调用会改变语义。
+  // 顶层函数声明（hoisted）在同脚本中不可重绑定，仅在存在全局成员写时拒绝。
+  const scriptGlobalSum = isScriptGlobalVarBinding(sumBinding);
+  const scriptGlobalSumWritten =
+    scriptGlobalSum &&
+    Boolean(
+      taint.memberWrites?.has(checksum.calleeName) ||
+      taint.memberWrites?.has(GLOBAL_MEMBER_WILDCARD)
+    );
+
+  if (
+    !sumBinding ||
+    !sumBinding.constant ||
+    (scriptGlobalSum &&
+      (sumBinding.kind !== "hoisted" || scriptGlobalSumWritten)) ||
+    isReassignedConstBinding(sumBinding) ||
+    !isInitializedBeforeRead(sumBinding, loopPath)
+  ) {
     return null;
   }
 
@@ -182,6 +208,11 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
   }
 
   if (isScriptGlobalVarBinding(statesBinding)) {
+    return null;
+  }
+
+  // 非参数入口数组来自外层绑定，必须在循环执行前完成初始化。
+  if (!isInitializedBeforeRead(statesBinding, loopPath)) {
     return null;
   }
 

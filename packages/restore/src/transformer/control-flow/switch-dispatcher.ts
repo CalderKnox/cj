@@ -1,7 +1,10 @@
 import type { PluginObject } from "@babel/core";
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { collectGlobalTaint } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+} from "@cj/core/utils/globals.js";
 
 import { replaceStatementWithStatements } from "../statement/statement.js";
 import { analyzeDispatcher } from "./analyze-dispatcher.js";
@@ -54,6 +57,7 @@ export function restoreSwitchDispatchers() {
           programPath.scope.crawl();
 
           const taint = collectGlobalTaint(programPath);
+          const memberWrites = collectGlobalMemberWrites(programPath);
 
           if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
             return;
@@ -68,7 +72,7 @@ export function restoreSwitchDispatchers() {
             "WhileStatement|ForStatement"(loopPath: NodePath<LoopNode>) {
               const statements =
                 analyzeDispatcher(loopPath) ??
-                analyzeArrayDispatcher(loopPath, taint);
+                analyzeArrayDispatcher(loopPath, { ...taint, memberWrites });
 
               if (statements) {
                 targets.push({ loopPath, statements });

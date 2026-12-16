@@ -828,4 +828,95 @@ describe("checksum array dispatcher restoration", () => {
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain("while");
   });
+
+  it("keeps checksum dispatchers when the sum helper is reassigned through the global object", () => {
+    const code = `${SUM_HELPER}
+      var log = [];
+      function run(states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 2; break;
+            case 2: log.push("two"); states[0] = 9; break;
+          }
+        }
+      }
+      globalThis.sum = function () { return 9; };
+      run([1, 0]);
+      log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("unrolls checksum dispatchers with an unwritten script-global function helper", () => {
+    const code = `${SUM_HELPER}
+      var log = [];
+      function run(states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 2; break;
+            case 2: log.push("two"); states[0] = 9; break;
+          }
+        }
+      }
+      run([1, 0]);
+      log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("keeps checksum dispatchers whose helper or entry array initializes after use", () => {
+    const lateHelper = `(function () {
+      var log = [];
+      function run(states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 2; break;
+            case 2: log.push("two"); states[0] = 9; break;
+          }
+        }
+      }
+      try {
+        run([1, 0]);
+        return "ok";
+      } catch (error) {
+        return error.name;
+      }
+      var sum = function (array) {
+        for (var total = 0, i = 0; i < array.length; i++) total += array[i];
+        return total;
+      };
+    })()`;
+    const lateStates = `(function () {
+      function sum(array) {
+        for (var total = 0, i = 0; i < array.length; i++) total += array[i];
+        return total;
+      }
+      var log = [];
+      function run() {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 2; break;
+            case 2: log.push("two"); states[0] = 9; break;
+          }
+        }
+      }
+      try {
+        run();
+        return "ok";
+      } catch (error) {
+        return error.name;
+      }
+      var states = [1, 0];
+    })()`;
+
+    for (const code of [lateHelper, lateStates]) {
+      const output = deobfuscate(code);
+
+      expect(execute(output)).toEqual(execute(code));
+      expect(normalize(output)).toContain("while");
+    }
+  });
 });
