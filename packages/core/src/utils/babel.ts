@@ -12,9 +12,9 @@ import type { Node } from "@babel/types";
  */
 export function transformSync(code: string, options: InputOptions = {}) {
   const result: FileResult | null = babelTransformSync(code, {
+    ...options,
     configFile: false,
     babelrc: false,
-    ...options,
   });
 
   return result;

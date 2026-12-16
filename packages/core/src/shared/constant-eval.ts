@@ -823,6 +823,14 @@ function looseEqual(
   right: EvaluatedConstant,
   options: ConstantEvaluationOptions
 ) {
+  const leftNullish = left === null || left === undefined;
+  const rightNullish = right === null || right === undefined;
+
+  // null == undefined only; neither side is coerced or invokes user code.
+  if (leftNullish || rightNullish) {
+    return leftNullish && rightNullish;
+  }
+
   const leftObject = isReferenceObject(left);
   const rightObject = isReferenceObject(right);
 

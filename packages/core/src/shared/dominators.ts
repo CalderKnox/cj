@@ -40,7 +40,7 @@ export function solveImmediateDominators<Id extends string | number>(
               workExceeded: true,
             };
           }
-          next = intersectDominators(pred, next, rpoIndex, idom);
+          next = intersectDominators(pred, next, root, rpoIndex, idom);
         }
       }
 
@@ -82,17 +82,34 @@ function normalizeBudget(value: number) {
   return Number.isSafeInteger(budget) ? budget : 0;
 }
 
+function rpoRank<Id extends string | number>(
+  id: Id,
+  root: Id,
+  rpoIndex: ReadonlyMap<Id, number>
+) {
+  return id === root ? -1 : (rpoIndex.get(id) ?? -1);
+}
+
 function intersectDominators<Id extends string | number>(
   left: Id,
   right: Id,
+  root: Id,
   rpoIndex: ReadonlyMap<Id, number>,
   idom: ReadonlyMap<Id, Id | null>
 ) {
   let first = left;
   let second = right;
+  const visited = new Set<Id>();
 
   while (first !== second) {
-    while ((rpoIndex.get(first) ?? -1) > (rpoIndex.get(second) ?? -1)) {
+    if (visited.has(first) && visited.has(second)) {
+      return first;
+    }
+
+    visited.add(first);
+    visited.add(second);
+
+    while (rpoRank(first, root, rpoIndex) > rpoRank(second, root, rpoIndex)) {
       const next = idom.get(first);
 
       if (next == null || next === first) {
@@ -102,7 +119,7 @@ function intersectDominators<Id extends string | number>(
       first = next;
     }
 
-    while ((rpoIndex.get(second) ?? -1) > (rpoIndex.get(first) ?? -1)) {
+    while (rpoRank(second, root, rpoIndex) > rpoRank(first, root, rpoIndex)) {
       const next = idom.get(second);
 
       if (next == null || next === second) {

@@ -16,10 +16,19 @@ export type DynamicValue =
  * `@cj/analysis` 与 `@cj/restore` 共用同一实现，避免两份结构相同的边界值表漂移。
  */
 export function boundaryValues(value: DynamicValue) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return [...new Set([0, 1, -1, value - 1, value + 1])].filter(
-      (candidate) => candidate !== value
+  if (typeof value === "number") {
+    const integer = Number.isSafeInteger(value);
+    const candidates = [0, 1, -1, value - 1, value + 1].filter(
+      (candidate) =>
+        Number.isFinite(candidate) &&
+        (!integer || Number.isSafeInteger(candidate))
     );
+
+    return uniqueBoundaries(candidates, value);
+  }
+
+  if (typeof value === "bigint") {
+    return uniqueBoundaries([0n, 1n, -1n, value - 1n, value + 1n], value);
   }
 
   if (typeof value === "boolean") {
@@ -37,4 +46,21 @@ export function boundaryValues(value: DynamicValue) {
   }
 
   return [];
+}
+
+function uniqueBoundaries<Value>(candidates: readonly Value[], value: Value) {
+  const result: Value[] = [];
+
+  for (const candidate of candidates) {
+    if (
+      Object.is(candidate, value) ||
+      result.some((existing) => Object.is(existing, candidate))
+    ) {
+      continue;
+    }
+
+    result.push(candidate);
+  }
+
+  return result;
 }

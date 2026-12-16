@@ -89,7 +89,10 @@ export function isNonWritableGlobalBinding(
     return false;
   }
 
-  return binding.scope.path.isProgram();
+  return (
+    binding.scope.path.isProgram() &&
+    binding.scope.path.node.sourceType !== "module"
+  );
 }
 
 /** 程序作用域的可写绑定是否可能被间接动态代码改写。 */
@@ -121,13 +124,23 @@ type BoundFunction =
 
 /** 解析声明或变量初始化器中的函数路径。 */
 export const functionPathOfBinding: (
-  binding: Binding
+  binding: Binding | null | undefined
 ) => NodePath<BoundFunction> | null = (binding) => {
+  if (!binding) {
+    return null;
+  }
+
   if (binding.path.isFunctionDeclaration()) {
     return binding.path;
   }
 
   if (binding.path.isVariableDeclarator()) {
+    const { id } = binding.path.node;
+
+    if (!t.isIdentifier(id) || id.name !== binding.identifier.name) {
+      return null;
+    }
+
     const initPath = binding.path.get("init");
 
     if (
@@ -143,17 +156,27 @@ export const functionPathOfBinding: (
 
 /** 查找绑定对应的变量声明路径。 */
 export const findDeclarator: (
-  binding: Binding
+  binding: Binding | null | undefined
 ) => NodePath<t.VariableDeclarator> | null = (binding) => {
+  if (!binding) {
+    return null;
+  }
+
+  const name = binding.identifier.name;
+
   if (binding.path.isVariableDeclarator()) {
-    return binding.path;
+    const { id } = binding.path.node;
+
+    return t.isIdentifier(id) && id.name === name ? binding.path : null;
   }
 
   if (binding.path.isVariableDeclaration()) {
     return (
-      binding.path
-        .get("declarations")
-        .find((candidate) => candidate.node.id === binding.identifier) ?? null
+      binding.path.get("declarations").find((candidate) => {
+        const { id } = candidate.node;
+
+        return t.isIdentifier(id) && id.name === name;
+      }) ?? null
     );
   }
 

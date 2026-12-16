@@ -28,6 +28,8 @@ export const PURE_STRING_METHOD_NAMES = Object.freeze([
   "trim",
   "trimStart",
   "trimEnd",
+  "trimLeft",
+  "trimRight",
   "repeat",
   "padStart",
   "padEnd",

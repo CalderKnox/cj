@@ -36,16 +36,24 @@ export function readTextFile(filePath: string) {
  * @returns {void}
  */
 export function writeTextFile(filePath: string, contents: string) {
-  const resolved = path.resolve(filePath);
+  const resolved = resolveWriteTarget(filePath);
+  const tempPrefix = path.basename(resolved).slice(0, 32);
   const temp = path.join(
     path.dirname(resolved),
-    `.${path.basename(resolved)}.${process.pid}.${(tempSequence++).toString(36)}.${randomBytes(6).toString("hex")}.tmp`
+    `.${tempPrefix}.${process.pid}.${(tempSequence++).toString(36)}.${randomBytes(6).toString("hex")}.tmp`
   );
   const mode = existingFileMode(resolved);
   let handle: number | null = null;
+  let created = false;
 
   try {
-    handle = fs.openSync(temp, "wx", mode);
+    handle = fs.openSync(temp, "wx", mode ?? 0o666);
+    created = true;
+
+    if (mode !== null) {
+      fs.fchmodSync(handle, mode);
+    }
+
     fs.writeFileSync(handle, contents, "utf8");
     fs.fsyncSync(handle);
     fs.closeSync(handle);
@@ -60,10 +68,12 @@ export function writeTextFile(filePath: string, contents: string) {
       }
     }
 
-    try {
-      fs.unlinkSync(temp);
-    } catch (cleanupError) {
-      void cleanupError;
+    if (created) {
+      try {
+        fs.unlinkSync(temp);
+      } catch (cleanupError) {
+        void cleanupError;
+      }
     }
 
     throw error;
@@ -76,22 +86,46 @@ function existingFileMode(filePath: string) {
   } catch (error) {
     void error;
 
-    return 0o666;
+    return null;
   }
+}
+
+function isPathSeparator(character: string | undefined) {
+  return character === path.sep || (path.sep === "\\" && character === "/");
+}
+
+function stripTrailingSeparators(filePath: string) {
+  let end = filePath.length;
+
+  while (end > 1 && isPathSeparator(filePath[end - 1])) {
+    end -= 1;
+  }
+
+  return filePath.slice(0, end);
+}
+
+function absolutePath(filePath: string) {
+  if (path.isAbsolute(filePath)) {
+    return filePath;
+  }
+
+  return `${process.cwd()}${path.sep}${filePath}`;
 }
 
 /**
  * 解析路径的真实身份（存在则 realpath；不存在则解析最近的现存祖先目录，
  * 再拼回缺失的路径段，保证中间目录尚不存在时也能穿透上游符号链接）。
+ * 使用 native realpath 并保留 `..`，避免 lexical 归一化把 `symlink/..`
+ * 解析到错误目录。
  */
 function canonicalPath(filePath: string) {
-  const resolved = path.resolve(filePath);
+  const absolute = stripTrailingSeparators(absolutePath(filePath));
   const trailing: string[] = [];
-  let current = resolved;
+  let current = absolute;
 
   while (true) {
     try {
-      const real = fs.realpathSync(current);
+      const real = fs.realpathSync.native(current);
 
       return trailing.length > 0 ? path.join(real, ...trailing) : real;
     } catch (error) {
@@ -100,12 +134,36 @@ function canonicalPath(filePath: string) {
       const parent = path.dirname(current);
 
       if (parent === current) {
-        return resolved;
+        return path.resolve(filePath);
       }
 
       trailing.unshift(path.basename(current));
       current = parent;
     }
+  }
+}
+
+/**
+ * 写入目标路径：解析父目录的真实路径后再接上文件名，使 `symlink/..`
+ * 与操作系统 rename 的目标目录一致，同时不跟随最终组件的符号链接。
+ */
+function resolveWriteTarget(filePath: string) {
+  const absolute = stripTrailingSeparators(absolutePath(filePath));
+  const base = path.basename(absolute);
+  const parent = path.dirname(absolute);
+
+  if (base === "" || base === "." || base === "..") {
+    return path.resolve(filePath);
+  }
+
+  try {
+    const realParent = fs.realpathSync.native(parent);
+
+    return path.join(realParent, base);
+  } catch (error) {
+    void error;
+
+    return path.resolve(filePath);
   }
 }
 
@@ -128,7 +186,7 @@ function pathIdentity(filePath: string) {
     void error;
   }
 
-  return { real, statKey, folded: real.toLowerCase() };
+  return { real, statKey, folded: real.normalize("NFC").toLowerCase() };
 }
 
 function toggleCaseSegment(segment: string) {
@@ -190,19 +248,26 @@ function isCaseInsensitiveFileSystem(filePath: string) {
 
       try {
         const originalStat = fs.statSync(current);
-        const alternateStat = fs.statSync(alternate);
 
-        return (
-          originalStat.dev === alternateStat.dev &&
-          originalStat.ino === alternateStat.ino
-        );
+        try {
+          const alternateStat = fs.statSync(alternate);
+
+          return (
+            originalStat.dev === alternateStat.dev &&
+            originalStat.ino === alternateStat.ino
+          );
+        } catch (error) {
+          const code =
+            typeof error === "object" && error !== null && "code" in error
+              ? error.code
+              : null;
+
+          return code !== "ENOENT" && code !== "ENOTDIR";
+        }
       } catch (error) {
-        const code =
-          typeof error === "object" && error !== null && "code" in error
-            ? error.code
-            : null;
+        void error;
 
-        return code !== "ENOENT" && code !== "ENOTDIR";
+        return true;
       }
     }
 

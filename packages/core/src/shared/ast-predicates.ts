@@ -31,6 +31,14 @@ export function isArithmeticBody(
       return;
     }
 
+    if (t.isBinaryExpression(node)) {
+      if (node.operator === "in" || node.operator === "instanceof") {
+        ok = false;
+      }
+
+      return;
+    }
+
     if (
       t.isStringLiteral(node) ||
       t.isNumericLiteral(node) ||
@@ -40,7 +48,6 @@ export function isArithmeticBody(
       t.isTemplateLiteral(node) ||
       t.isTemplateElement(node) ||
       t.isParenthesizedExpression(node) ||
-      t.isBinaryExpression(node) ||
       t.isLogicalExpression(node) ||
       t.isConditionalExpression(node) ||
       t.isSequenceExpression(node)
@@ -60,6 +67,12 @@ export function isWritePosition(path: NodePath) {
   let parent = path.parentPath;
 
   while (parent?.node) {
+    if (parent.isParenthesizedExpression()) {
+      current = parent;
+      parent = parent.parentPath;
+      continue;
+    }
+
     if (parent.isObjectProperty()) {
       if (parent.node.value !== current.node) {
         return false;

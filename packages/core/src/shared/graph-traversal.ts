@@ -52,7 +52,9 @@ export function reachableFrom<Id extends string | number>(
 
   for (const id of seen) {
     for (const next of successors(id)) {
-      seen.add(next);
+      if (next !== undefined) {
+        seen.add(next);
+      }
     }
   }
 
@@ -87,11 +89,13 @@ export function* dependencyCycles(
         active.delete(current.id);
         finished.add(current.id);
         stack.pop();
-      } else if (active.has(child.value)) {
-        yield { target: child.value, path: [...active, child.value] };
-      } else if (!finished.has(child.value)) {
-        active.add(child.value);
-        stack.push(frame(child.value));
+      } else if (child.value !== undefined) {
+        if (active.has(child.value)) {
+          yield { target: child.value, path: [...active, child.value] };
+        } else if (!finished.has(child.value)) {
+          active.add(child.value);
+          stack.push(frame(child.value));
+        }
       }
       current = stack.at(-1);
     }
