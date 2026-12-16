@@ -136,6 +136,10 @@ interface ReductionRunContext {
   decisionLog: DecisionLog;
 }
 
+interface ReductionFailure {
+  message?: string;
+}
+
 interface DecideStatusContext {
   strict: boolean;
   rebuildVerified: boolean;
@@ -144,6 +148,7 @@ interface DecideStatusContext {
   verificationError: ErrorLike | null;
   equivalence: VerificationView;
   rebuild: RebuildResult;
+  reductionFailure?: ReductionFailure | null;
   fuzzConflict?: FuzzRejection | null;
 }
 
@@ -333,6 +338,10 @@ export async function restoreProgram(
     recordDecision(decisionLog, fuzzVerdict);
   }
 
+  const reductionFailure =
+    reduceRequested && reduction?.status === "failed"
+      ? { message: reduction?.error?.message }
+      : null;
   const { status, rejection } = decideStatus({
     strict,
     rebuildVerified,
@@ -341,6 +350,7 @@ export async function restoreProgram(
     verificationError,
     equivalence,
     rebuild,
+    reductionFailure,
     fuzzConflict: fuzzRejection(dynamicEvidence.fuzz),
   });
 
@@ -616,6 +626,7 @@ function decideStatus({
   verificationError,
   equivalence,
   rebuild,
+  reductionFailure = null,
   fuzzConflict = null,
 }: DecideStatusContext) {
   if (!rebuildVerified) {
@@ -632,6 +643,17 @@ function decideStatus({
         code: "verification-skipped",
         check: "equivalence",
         message: "closed-runtime verification was disabled",
+      },
+    };
+  }
+
+  if (reductionFailure) {
+    return {
+      status: strict ? "reverted" : "unverified",
+      rejection: {
+        code: "reduction-failed",
+        check: "reduction",
+        message: reductionFailure.message ?? "verified reduction failed",
       },
     };
   }

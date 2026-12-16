@@ -494,6 +494,27 @@ describe("restore adjudication · accept and reduction merge", () => {
     });
   });
 
+  it("fails closed when the reduction phase throws", async () => {
+    const code = "(function () { var unused; return 7; })();";
+    reduceOverride.current = () => {
+      throw new Error("reduction blew up");
+    };
+
+    const result = await restoreProgram(code, { reduce: true, replays: 2 });
+
+    expect(result.audit.status).toBe("reverted");
+    expect(result.code).toBe(code);
+    expect(result.audit.rejection).toMatchObject({
+      code: "reduction-failed",
+      check: "reduction",
+      message: "reduction blew up",
+    });
+    expect(reductionOf(result.audit)).toMatchObject({
+      status: "failed",
+      error: { name: "Error", message: "reduction blew up" },
+    });
+  });
+
   it("recomputes a final adjudication instead of trusting an earlier rebuild one", async () => {
     const code = "var a = 1;";
     rebuildOverride.current = () =>
