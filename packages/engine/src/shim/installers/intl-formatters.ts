@@ -378,7 +378,9 @@ export function intlBuildPluralRules(ctx: IntlContext) {
       const options = entryFor(this).options;
       const category =
         options.type === "ordinal" ? intlOrdinal(end) : intlPlural(end);
-      return intlPlural(start) === category ? category : "other";
+      const startCategory =
+        options.type === "ordinal" ? intlOrdinal(start) : intlPlural(start);
+      return startCategory === category ? category : "other";
     },
     resolvedOptions() {
       const entry = entryFor(this);
@@ -424,12 +426,11 @@ export function intlBuildRelativeTimeFormat(ctx: IntlContext) {
     const index = Math.abs(number) === 1 ? 0 : 1;
     const numeric = options.numeric || "always";
 
-    if (numeric === "auto" && Math.abs(number) === 1) {
+    if (numeric === "auto") {
       if (String(unit) === "day") {
         if (number === 0) return [{ type: "literal", value: "today" }];
-        return [
-          { type: "literal", value: number > 0 ? "tomorrow" : "yesterday" },
-        ];
+        if (number === 1) return [{ type: "literal", value: "tomorrow" }];
+        if (number === -1) return [{ type: "literal", value: "yesterday" }];
       }
       if (String(unit) === "second" && number === 0) {
         return [{ type: "literal", value: "now" }];

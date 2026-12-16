@@ -547,10 +547,18 @@ function intlDateTimeParts(
     return parts;
   }
 
-  const local = ctx.localParts(time);
   const opts = options;
   const dateStyle = opts.dateStyle;
   const timeStyle = opts.timeStyle;
+  const zoneOffset =
+    typeof ctx.zoneOffset === "function" ? ctx.zoneOffset(opts) : ctx.offset;
+  const local =
+    zoneOffset === ctx.offset
+      ? ctx.localParts(time)
+      : ctx.localParts(time + ctx.offset * 60_000);
+  const zoneName =
+    zoneOffset === 0 ? "Coordinated Universal Time" : ctx.zoneName;
+  const zoneShort = zoneOffset === 0 ? "UTC" : ctx.zoneShort;
   const use12 =
     opts.hour12 === undefined
       ? !(opts.hourCycle === "h23" || opts.hourCycle === "h24")
@@ -727,18 +735,18 @@ function intlDateTimeParts(
       push(
         "timeZoneName",
         zoneStyle === "long"
-          ? ctx.zoneName
+          ? zoneName
           : zoneStyle === "shortOffset"
             ? "GMT" +
-              (ctx.offset <= 0 ? "+" : "-") +
-              Math.floor(Math.abs(ctx.offset) / 60)
+              (zoneOffset <= 0 ? "+" : "-") +
+              Math.floor(Math.abs(zoneOffset) / 60)
             : zoneStyle === "longOffset"
               ? "GMT" +
-                (ctx.offset <= 0 ? "+" : "-") +
-                ctx.pad2(Math.floor(Math.abs(ctx.offset) / 60)) +
+                (zoneOffset <= 0 ? "+" : "-") +
+                ctx.pad2(Math.floor(Math.abs(zoneOffset) / 60)) +
                 ":" +
-                ctx.pad2(Math.abs(ctx.offset) % 60)
-              : ctx.zoneShort
+                ctx.pad2(Math.abs(zoneOffset) % 60)
+              : zoneShort
       );
     }
   }
@@ -748,11 +756,15 @@ function intlDateTimeParts(
   emitTime();
 
   if (parts.length === 0) {
-    return intlDateTimeParts(
-      ctx,
-      { year: "numeric", month: "numeric", day: "numeric" },
-      time
-    );
+    const fallback: IntlOptions = {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    };
+    if (opts.timeZone !== undefined) {
+      fallback.timeZone = opts.timeZone;
+    }
+    return intlDateTimeParts(ctx, fallback, time);
   }
 
   return parts;
@@ -806,17 +818,16 @@ function intlNumberString(options: IntlNumberOptions, magnitude: number) {
   }
   let text = display.toFixed(fraction);
   if (fraction > 0) {
-    while (text.endsWith("0")) {
-      text = text.slice(0, -1);
+    const [intPart = "", rawFraction = ""] = text.split(".");
+    let fractionPart = rawFraction;
+    while (fractionPart.endsWith("0")) {
+      fractionPart = fractionPart.slice(0, -1);
     }
-    if (text.endsWith(".")) {
-      text = text.slice(0, -1);
-    }
-    const fractionPart = text.split(".")[1] || "";
     const minimumFractionDigits = options.minimumFractionDigits ?? 0;
     if (fractionPart.length < minimumFractionDigits) {
-      text += "0".repeat(minimumFractionDigits - fractionPart.length);
+      fractionPart += "0".repeat(minimumFractionDigits - fractionPart.length);
     }
+    text = fractionPart.length > 0 ? intPart + "." + fractionPart : intPart;
   }
   return { text, compactSuffix };
 }
@@ -887,21 +898,32 @@ function intlNumberParts(options: IntlNumberOptions, value: unknown) {
   const signed = options.style === "percent" ? number * 100 : number;
   const negative = signed < 0 || Object.is(signed, -0);
   const zero = signed === 0;
+  const signParts: IntlFormatPart[] = [];
 
   if (negative) {
-    push("minusSign", "-");
+    if (
+      options.signDisplay !== "never" &&
+      !(options.signDisplay === "exceptZero" && zero)
+    ) {
+      signParts.push({ type: "minusSign", value: "-" });
+    }
   } else if (
     options.signDisplay === "always" ||
     (options.signDisplay === "exceptZero" && !zero)
   ) {
-    push("plusSign", "+");
+    signParts.push({ type: "plusSign", value: "+" });
   }
 
   const magnitude = Math.abs(signed);
+  const { prefix, suffix } = intlNumberAffix(options, magnitude);
 
   if (!Number.isFinite(magnitude)) {
-    push("infinity", "∞");
-    return parts;
+    return [
+      ...signParts,
+      ...prefix.map((entry) => ({ type: "literal", value: entry })),
+      { type: "infinity", value: "∞" },
+      ...suffix.map((entry) => ({ type: "literal", value: entry })),
+    ];
   }
 
   const { text, compactSuffix } = intlNumberString(options, magnitude);
@@ -919,15 +941,13 @@ function intlNumberParts(options: IntlNumberOptions, value: unknown) {
     push("fraction", fractionPart);
   }
 
-  const { prefix, suffix } = intlNumberAffix(options, magnitude);
-  if (compactSuffix) {
-    prefix.push(compactSuffix);
-  }
+  const trailing = compactSuffix ? [compactSuffix, ...suffix] : suffix;
 
   return [
+    ...signParts,
     ...prefix.map((entry) => ({ type: "literal", value: entry })),
     ...parts,
-    ...suffix.map((entry) => ({ type: "literal", value: entry })),
+    ...trailing.map((entry) => ({ type: "literal", value: entry })),
   ];
 }
 
@@ -946,10 +966,10 @@ function intlCompare(
     if (ignorePunctuation) {
       text = text.replaceAll(/[!"#$%&'()*+,./:;<=>?@[\\\]^_`{|}~-]/g, "");
     }
-    if (sensitivity !== "variant") {
+    if (sensitivity === "base" || sensitivity === "accent") {
       text = text.toLowerCase();
     }
-    if (sensitivity === "base" || sensitivity === "accent") {
+    if (sensitivity === "base" || sensitivity === "case") {
       try {
         text = text.normalize("NFD").replaceAll(/[̀-ͯ]/g, "");
       } catch (error) {
