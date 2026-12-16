@@ -126,6 +126,8 @@ chainHash   = sha256(previousChain + ":" + payloadHash)
 - `genesis` 把整条证据链钉在配置与语料上；
 - `chainHash` 防阶段替换、乱序、拼接。
 
+规范化 JSON 使用 UTF-16 码元排序（不依赖宿主 locale），并以自有数据属性保留 `__proto__` 键；证据 payload hash 同样按自有属性计算，避免原型污染与字段遗漏。
+
 `confirm` 会独立重算 payload / chain，并检查每份产物的 `meta.configHash`、`meta.corpusHash` 与 manifest 一致。 `accept` 再用 `confirm.evidence.chainHash` 独立校验一次。确认阶段自己的
 详细链信息（genesis、逐步 payload / chain、参与阶段）保存在 `05-confirm.json` 的 `chain` 字段；`evidence` 字段统一由证据写入器维护。
 
@@ -149,7 +151,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 `packages/verification/src/vv/baselines/api.json` 记录公共 API 的 type / arity；有意变更后需更新
 基线（`captureApi()` 会生成当前快照），否则 `check/api-compat` 会按
-破坏性变更拒绝。
+破坏性变更拒绝。基线文档必须满足 `schemaVersion === 1` 与完整 entry 形状，畸形 / 陈旧基线以 `api-baseline-invalid` 失败关闭；导出比较只使用自有属性（`__proto__` 导出不会借原型链误判）。
 
 ### 5.2 测试 Testing
 

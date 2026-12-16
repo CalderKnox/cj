@@ -24,6 +24,8 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
 `--clean` 的验证底线无法通过选项放宽：`--no-strict` 与小于 2 的 `--replays` 不会被采纳，修正结果记录在 `audit.clean.overrides`。
 
+只有显式 `--no-strict` 的 `--rebuild` / `--restore` 才会写出 `status: "unverified"` 的结果（stderr 给出 warning）；`--clean` 永不接受 unverified。审计状态缺失、未知、畸形（result / audit 形状无效）或未经 `--no-strict` 的 unverified 一律按 fail-closed 处理：退出码 1，不写结果输出（stdout / `--output`）。
+
 ### 模式推断规则
 
 推断由 `packages/cj/src/cli/options.ts` 的 `resolveMode()` 决定：显式模式互斥；没有显式模式但给了 `--sandbox` 或 `--decode-strings` 时走快速去混淆；否则使用默认的 clean。
@@ -35,7 +37,7 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
 ## 2. 选项如何组合
 
-带值的长选项支持 `--option=value` 和 `--option value`，值里可以继续包含 `=`；内联形式 `--option=value` 的值显式属于该选项，因此可以以 `-` 开头（分开写时以 `-` 开头的 token 会被当成选项或缺失值而拒绝）。路径值不能为空，正整数选项只接受正的十进制安全整数（不接受十六进制、指数、小数、正号或空白）。模式、布尔、解析插件和帮助选项不接受 `=value`。`--` 结束选项解析，其后的参数全部作为位置参数（用于传入以 `-` 开头的输入路径）；带值选项只能指定一次，重复指定（包括 `-o` / `--output` 混用）会报错。
+带值的长选项支持 `--option=value` 和 `--option value`，值里可以继续包含 `=`；内联形式 `--option=value` 的值显式属于该选项，因此可以以 `-` 开头（分开写时以 `-` 开头的 token 会被当成选项或缺失值而拒绝，单独的 `-` 作为字面文件路径保留）。路径值不能为空，正整数选项只接受正的十进制安全整数（不接受十六进制、指数、小数、正号或空白）。模式、布尔、解析插件和帮助选项不接受 `=value`。`--` 结束选项解析，其后的参数全部作为位置参数（用于传入以 `-` 开头的输入路径）；带值选项只能指定一次，重复指定（包括 `-o` / `--output` 混用）会报错。
 
 `--decisions` 属于证据类别，只改变审计证据的**序列化粒度**，不改变 `status` / `rejection` / 输出代码：
 
@@ -136,7 +138,7 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 - **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示
   分析置信度，不是 CLI 失败。
 - **1**：参数错误、未知分析层、输入不可读 / 非 UTF-8、观察或 trace 文件
-  不可读、写出失败、分析器抛错，或 verified 模式回退。
+  不可读、写出失败、分析器抛错、读取 `package.json` 版本失败（含版本非字符串），或 verified 模式回退 / 拒绝未授权、未知或畸形的审计状态。
 
 `--analyze` 的输出是一个稳定、可序列化的 JSON 报告，主要字段：
 

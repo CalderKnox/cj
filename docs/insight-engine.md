@@ -69,8 +69,8 @@
 - 来源：符号路径约束（按 `cfgId + pathId` 隔离）、抽象解释的 may 事实、类型系统的确定性类型。
 - 求解：等式 / 不等式 / truthiness / typeof / 区间；路径内的矛盾进入 `contradictions`，全局 may 事实只有在全部观察一致时才产生 `deductions`。
 - 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
-- 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
-- 输入不完整：抽象解释未收敛 / 含 `eval`/`with` 等不精确作用域，或类型结果 `complete=false` 时，不把部分状态当作普通 may 事实：相关绑定只输出 `unknown` 观察、跳过不完整类型结果，并记 `constraints-input-incomplete` 与 `complete=false`。推论要求同绑定的常量、区间、类型、truthiness 等跨类别观察彼此一致才输出；严格关系界（`<` / `>`）参与冲突检测，`=== 0` 与 `=== -0` 归一为同一等式键，NaN 不进入数值区间。
+- 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）或输入不完整（`constraints-input-incomplete`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶或输入不完整时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
+- 输入不完整：抽象解释未收敛 / 含 `eval`/`with` 等不精确作用域、符号结果不完整或截断、或类型结果 `complete !== true` 时，不把部分状态当作普通 may 事实：相关绑定只输出 `unknown` 观察、跳过不完整类型结果，并记 `constraints-input-incomplete` 与 `complete=false`（`investigate()` 以 `collectionTruncated: !collected.complete` 贯通）。不受支持的符号约束不再静默丢弃，而是计入 `opaque` 并令 `complete=false`。推论要求同绑定的常量、区间、类型、truthiness 等跨类别观察彼此一致才输出；数值边界参与类型 / truthiness 一致性检查，严格关系界（`<` / `>`）与 `typeof` 参与冲突检测，`=== 0` 与 `=== -0` 归一为同一等式键，NaN / 反向区间关系约束降级为 opaque 而不进入数值区间。
 
 ### 5.3 类型与作用系统（`type-system.ts`）
 

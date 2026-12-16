@@ -94,10 +94,10 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 默认预算不在 `DEFAULT_BUDGETS` 中，避免改变默认报告；节点 / 边上限与单函数 CDG 边 / 节点上限的数值以 `packages/analysis/src/cpg-graph.ts` 的 `CPG_BUDGETS` 与 `normalizeBudgets()` 为准。
 
 可通过 `analyzeProgram(source, { cpg: { maxNodes, maxEdges, ... } })` 覆盖。
-超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-node-budget`、`cdg-edge-budget`、`cpg-cdg-edge-budget` 等）；绝不静默丢证据。
+超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-node-budget`、`cdg-edge-budget`、`cpg-cdg-edge-budget` 等）；绝不静默丢证据。`cpgReachable` 把起点计入 `maxNodes`，起点超预算时截断并置 `truncated=true`；CDG 工作/迭代预算未收敛同样置 `truncated=true`。
 
 `cpg-verify.ts` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
-（CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全；任何结构
+（CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全（祖先环被拒绝，非环共享引用允许）；任何结构
 诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。
 
 报告里的 `cpg` 对象包含 `structureComplete`、`callComplete`、`dugComplete`、 `cdgComplete`、`complete`、`truncated`、`limitations` 与 `diagnostics`。这些
@@ -107,7 +107,7 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 
 `renderCPG(cpg)`（`packages/analysis/src/cpg-mlir.ts`）把同一张图渲染成确定性的 MLIR-like 文本：`module @"cj.cpg"` 下每个节点是一个 `cpg.*` op，每条边是带 `kind` 属性的 `cpg.edge`，类型为 `!cpg.*`（op 名对照表以该文件为准）。它只采用 MLIR 的表面契约，不依赖 LLVM/MLIR 运行时、不实现 SSA / Region / lowering；
 节点 / 边顺序与 CPG 数组一致，属性键顺序固定，因此文本可直接 diff。
-渲染器有自己的节点 / 边预算，截断时输出 `renderer budget` 注释，端点缺失
+渲染器有自己的节点 / 边预算，截断时输出 `renderer budget` 注释并在模块头声明 `complete: false`，端点缺失
 时以 `!cpg.unknown` 标注，不静默丢边。
 
 ```js

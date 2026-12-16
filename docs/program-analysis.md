@@ -142,15 +142,15 @@ const dataflow = buildDataFlow(program, { references });
 
 ## Fail-closed 与边界
 
-- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`；存在直接 / 间接 / 成员 / 可选 `eval`、`Function` 构造器或 `with` 时，调用解析程序级拒绝静态目标（`direct-eval` / `function-constructor` / `with-statement`），不再在可改写作用域中猜测调用目标。效果归纳覆盖声明 / `catch` 解构模式与计算写键（含 `ToPropertyKey` 调用）。
+- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`；存在直接 / 间接 / 成员 / 可选 `eval`、`Function` 构造器或 `with` 时，调用解析程序级拒绝静态目标（`direct-eval` / `function-constructor` / `with-statement`），调用图同样记录 `function-constructor` 限制并置 `complete=false`，不再在可改写作用域中猜测调用目标。效果归纳覆盖声明 / `catch` 解构模式与计算写键（含 `ToPropertyKey` 调用）。
 - 反射 / 别名 mutation（`Object.assign` / `Object.defineProperty` / `Reflect.set`、`const p = o; p.m = g`）以及对象逃逸（`mutate(o)`、`p = o`、`return o`、放数组 / 对象容器）都会使方法解析降级为 `unresolved`（`non-literal-object`），不再错误地解析为 `method`。逃逸判定同时覆盖解构 / `for-in` / `for-of` 的成员写目标、可选调用 / 标签模板实参、箭头与函数返回、括号 / 逗号表达式包装、嵌套成员链写、`delete o?.m`、别名链、解构默认别名、类字段初始化器别名、计算键、强转 / 更新表达式与 `with` 对象，以及对象字面量方法 / getter 中对 `this` 的写入或逃逸；动态键或 spread 造成的未知形状以 `dynamic-object-shape` 报告，解构 / 默认参数与 `catch` 绑定以 `parameter-or-local-binding` 报告。
-- 引用集合覆盖解构声明 / 赋值模式的静态键与默认值（按求值顺序只收集一次）、`catch` 模式、`delete` 写入以及 `for-in` / `for-of` 目标读取；类静态块与 `with` 体内的变量声明定义同样入册且不重复。
+- 引用集合覆盖解构声明 / 赋值模式的静态键与默认值（按求值顺序只收集一次）、`catch` 模式、`delete` 写入以及 `for-in` / `for-of` 目标读取；类静态块与 `with` 体内的变量 / 函数 / 类声明定义同样入册且不重复，函数 / 方法体内部局部绑定不泄漏到外层图。
 - 索引 / 抽象解释：NaN 与空区间不会制造可证明常量或错误相等；关系比较只对已证明数值的 `constant` / `interval` 精化，未知或可强转值（`valueOf` 副作用）不缩窄为区间；`-0` / `0` 关系比较保持区间或保留 `-0`；含嵌套副作用（赋值、更新、调用）的表达式按保守 `unknown` 求值并按规定求值顺序应用状态效果；类计算键 / 静态块、对象方法计算键、解构模式与默认值、`for-in/of` 迭代钩子、`await` / `yield` / spread 均保守应用副作用并失效捕获 / 全局；属性读取 / 写入 / `delete` 会使捕获绑定与全局失效；可选调用 / 可选成员按弱更新汇合；`budget-exhausted` 或 `eval`/`with`/`try` 不精确作用域下，非字面量分支可行性退化为 `both` 且抑制 findings；含 `try` 的函数保留 `implicit-throw` 限制并抑制非字面量分支 findings。
 - `Function(...)`、间接 / 成员 / 可选 `eval` 会标记 `dynamic-code`，抑制非字面量的 `infeasible-branch` 并令 `complete=false`；字面量 `constant-branch` 仍可保留。
-- 静态污点覆盖解构默认值、对象 / 成员计算键、调用 callee 与标签模板 tag 表达式；对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`。
+- 静态污点覆盖解构默认值、对象 / 成员计算键、调用 callee 与标签模板 tag 表达式，以及条件 / 逻辑表达式的分支状态汇合与解构目标中的 write sink；对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`。过程间轮次与迭代预算只接受正整数；轮次耗尽时 `converged=false` 并保留 `interprocedural-budget-exceeded`。
 - tagged template 目前不作为 sink 建模；出现时 taint 标记 `tagged-template-not-modeled` 并令 `complete=false`（不会静默当作安全）。
 - 运行时观察出现静态未解释的 taint flow（`dynamicOnly > 0`）会令 `dynamic.complete=false` 与顶层 `complete=false`；请求的分析层抛错/无结果时，该层 `complete` 不再默认为 true。
-- 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。
+- 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。路径已见集合使用含 SSA id / bindingKey / 对象属性 / unknown 原因的结构指纹，不会因同名或描述相同而误删可行路径；无效预算值回退默认正整数上限。解构赋值目标在 RHS 求值后失效相关绑定，成员赋值按“先对象 / 计算键，后 RHS”的求值顺序处理。
 - CFG 对 `try/catch` 与 `switch` 采用保守过近似；`return` / `throw` / `break` / `continue` 的中止完成经内层 `finally` 路由，`finally` 的正常完成恢复待完成目标，`finally` 内的中止完成覆盖待完成目标，入口到 `finally` 的保守边仍保留以覆盖隐式异常；数据流结论必须与 pass 自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
   数值转换才会清除。
@@ -161,6 +161,7 @@ const dataflow = buildDataFlow(program, { references });
 - 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效； getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾；关系比较的假分支保留为不透明 `falsy` 约束而不是反向不等式，从而保留 `NaN` 可达路径（不再误判 `unsat`），直接与 `NaN` 的关系约束为 `unsat`，`===`/`!==` 正确处理 `NaN`、`-0` 与 `undefined`。
 - 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。不完整 concolic 结果（`complete !== true`）不参与匹配并记 `concolic-incomplete`；交叉验证要求 trace 已绑定源码（缺失记 `trace-unbound`）。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
+- 分析报告排序使用 UTF-16 码元而非 locale；summary 的 byLayer / byCode 键按确定性顺序输出。
 
 ## 快照事实契约
 
@@ -212,7 +213,7 @@ const dataflow = buildDataFlow(program, { references });
   的可行路径；
 - 别名链（`var d = dec`）与常量池分派（`T.a` / `A[0]`）同样
   需要唯一到达定义；常量池对象一旦存在属性写入或 `Object.assign` / `Reflect.set` 等反射改写就整体放弃；
-- 捕获绑定、直接 `eval` / `with`、存在动态代码时纯字符串方法 / 聚合常量折叠、派生类构造器 `super()` 前的 `this` 读取（可能抛出）、未收敛、符号预算截断、或抽象解释与
+- 捕获绑定、直接 `eval` / `with`、存在动态代码时纯字符串方法 / 聚合常量折叠 / decoder 调用折叠、复合或全局赋值产生的副作用清空捕获环境、解构声明默认值与计算键按源码顺序求值、派生类构造器 `super()` 前的 `this` 读取（可能抛出）、未收敛、符号预算截断、或抽象解释与
   符号执行出现 `layer-disagreement` 时一律保持原样；
 - 直接字面量实参与直接函数绑定不构建 CFG，避免给常见路径增加成本。
 
