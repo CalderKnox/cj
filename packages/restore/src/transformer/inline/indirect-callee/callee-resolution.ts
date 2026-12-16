@@ -128,6 +128,14 @@ function callSiteOf(path: NodePath<t.CallExpression["callee"]>) {
   }
 
   if (parent.isOptionalCallExpression()) {
+    if (parent.node.callee !== path.node) {
+      return {
+        ok: false as const,
+        reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+        code: "not-a-callee",
+      };
+    }
+
     return {
       ok: false as const,
       reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
@@ -137,6 +145,14 @@ function callSiteOf(path: NodePath<t.CallExpression["callee"]>) {
   }
 
   if (parent.isNewExpression()) {
+    if (parent.node.callee !== path.node) {
+      return {
+        ok: false as const,
+        reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+        code: "not-a-callee",
+      };
+    }
+
     return {
       ok: false as const,
       reason: INDIRECT_REASONS.CALL_APPLY_BIND,
@@ -146,6 +162,14 @@ function callSiteOf(path: NodePath<t.CallExpression["callee"]>) {
   }
 
   if (parent.isTaggedTemplateExpression()) {
+    if (parent.node.tag !== path.node) {
+      return {
+        ok: false as const,
+        reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+        code: "not-a-callee",
+      };
+    }
+
     return {
       ok: false as const,
       reason: INDIRECT_REASONS.CALL_APPLY_BIND,
@@ -354,6 +378,20 @@ function initializerPath(declaratorPath: NodePath<t.VariableDeclarator>) {
   return declaratorPath.get("init");
 }
 
+/** VariableDeclarator 必须是简单 Identifier 绑定（解构绑定不是函数别名）。 */
+function declaratorBindsBinding(binding: Binding) {
+  const bindingPath = binding.path;
+
+  if (!bindingPath.isVariableDeclarator()) {
+    return false;
+  }
+
+  const { id } = bindingPath.node;
+  const name = binding.identifier?.name;
+
+  return Boolean(name && t.isIdentifier(id) && id.name === name);
+}
+
 /**
  * 沿 `const alias = fn` 链解析到函数声明 / 函数表达式。
  * 每一跳都要求绑定常量、未被全局对象写改写、别名先于读取初始化。
@@ -416,6 +454,16 @@ function resolveDirectChain(startBinding: Binding, facts: IndirectFacts) {
     }
 
     if (!binding.path?.isVariableDeclarator()) {
+      return {
+        ok: false as const,
+        reason: INDIRECT_REASONS.NON_FUNCTION,
+        stage: "binding",
+        code: "not-a-function",
+        evidence: { bindingKey: bindingKeyOf(binding) },
+      };
+    }
+
+    if (!declaratorBindsBinding(binding)) {
       return {
         ok: false as const,
         reason: INDIRECT_REASONS.NON_FUNCTION,

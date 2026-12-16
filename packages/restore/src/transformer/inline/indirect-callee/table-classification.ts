@@ -5,7 +5,10 @@ import {
   getObjectPropertyKey,
   isReadUse,
 } from "../../expression/literal-lookup.js";
-import { isPureSmallExpression } from "../expression-purity.js";
+import {
+  isPureSmallExpression,
+  isPureSmallFunction,
+} from "../expression-purity.js";
 import {
   isIdentityCallThrough,
   isPureCallThrough,
@@ -268,6 +271,13 @@ function classifyCallMember(
   }
 
   // 当前正在解析的调用本身允许；其它调用必须是纯表方法。
+  if (callResultEscapes(memberParent)) {
+    return tableReject(
+      INDIRECT_REASONS.IDENTITY_ESCAPE,
+      "method-result-escape"
+    );
+  }
+
   if (memberParent === context.callPath) {
     return null;
   }
@@ -281,6 +291,38 @@ function classifyCallMember(
   }
 
   return null;
+}
+
+/** 表方法调用结果继续作为被调 / 成员对象 / tag 使用时的逃逸判定。 */
+function callResultEscapes(callPath: NodePath<t.CallExpression>) {
+  const parent = callPath.parentPath;
+
+  if (!parent?.node || !callPath.node) {
+    return false;
+  }
+
+  const parentNode = parent.node;
+
+  if (
+    t.isMemberExpression(parentNode) ||
+    t.isOptionalMemberExpression(parentNode)
+  ) {
+    return parentNode.object === callPath.node;
+  }
+
+  if (
+    t.isCallExpression(parentNode) ||
+    t.isOptionalCallExpression(parentNode) ||
+    t.isNewExpression(parentNode)
+  ) {
+    return parentNode.callee === callPath.node;
+  }
+
+  if (t.isTaggedTemplateExpression(parentNode)) {
+    return parentNode.tag === callPath.node;
+  }
+
+  return false;
 }
 
 function classifyOptionalCallMember(
@@ -313,9 +355,7 @@ function isPureTableCall(key: string | null, initPath: NodePath) {
     return false;
   }
 
-  const returnPath = getReturnExpressionPath(valuePath, valuePath.node);
-
-  return Boolean(returnPath && isPureSmallExpression(returnPath));
+  return isPureSmallFunction(valuePath, valuePath.node);
 }
 
 /** 对象静态键池解析失败时的诊断；只用于生成稳定 reason / code。 */
@@ -398,6 +438,28 @@ function diagnoseTargetBody(
     };
   }
 
+  const paramNames = new Set<string>();
+
+  for (const param of node.params) {
+    if (!t.isIdentifier(param)) {
+      return {
+        reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+        stage: "target",
+        code: "default-parameter",
+      };
+    }
+
+    if (paramNames.has(param.name)) {
+      return {
+        reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+        stage: "target",
+        code: "duplicate-parameter",
+      };
+    }
+
+    paramNames.add(param.name);
+  }
+
   if (node.params.length > facts.budgets.maxArguments) {
     return {
       reason: INDIRECT_REASONS.BUDGET,
@@ -475,6 +537,14 @@ function diagnoseTargetBody(
 function diagnoseMissingValue(initPath: NodePath, key: string) {
   if (initPath.isObjectExpression()) {
     for (const propertyPath of initPath.get("properties")) {
+      if (propertyPath.isSpreadElement()) {
+        return {
+          reason: INDIRECT_REASONS.UNSUPPORTED_CALLEE,
+          stage: "target",
+          code: "spread-table-entry",
+        };
+      }
+
       if (!propertyPath.isObjectProperty()) {
         return {
           reason: INDIRECT_REASONS.GETTER_OR_PROXY,
@@ -555,7 +625,7 @@ function diagnoseTableReference(reference: NodePath, chain: Binding[]) {
   const memberParent = parent.parentPath;
 
   if (!memberParent?.node) {
-    return null;
+    return diagnoseEscape("table-escaped");
   }
 
   if (
@@ -581,11 +651,13 @@ function diagnoseTableReference(reference: NodePath, chain: Binding[]) {
   }
 
   if (memberParent.isCallExpression()) {
-    if (memberParent.node.callee === parent.node) {
-      return null;
+    if (memberParent.node.callee !== parent.node) {
+      return diagnoseEscape("argument-as-value");
     }
 
-    return diagnoseEscape("argument-as-value");
+    return callResultEscapes(memberParent)
+      ? diagnoseEscape("method-result-escape")
+      : null;
   }
 
   if (memberParent.isOptionalCallExpression()) {
@@ -607,6 +679,10 @@ function diagnoseTableReference(reference: NodePath, chain: Binding[]) {
       stage: "references",
       code: "new-callee",
     };
+  }
+
+  if (memberParent.isNewExpression()) {
+    return diagnoseEscape("argument-as-value");
   }
 
   if (
@@ -642,7 +718,7 @@ function diagnoseTableReference(reference: NodePath, chain: Binding[]) {
     return diagnoseEscape("identity-comparison");
   }
 
-  return null;
+  return diagnoseEscape("escape");
 }
 
 function diagnoseEscape(code: string) {

@@ -43,6 +43,14 @@ export function applyInline(
     return failApplication("supported-shape", "missing-target");
   }
 
+  if (targetNode.async || targetNode.generator) {
+    return failApplication("supported-shape", "async-or-generator");
+  }
+
+  if (!hasUniqueIdentifierParams(params)) {
+    return failApplication("supported-shape", "duplicate-parameter");
+  }
+
   if (isInsideWith(callPath) || isInsideWith(targetPath)) {
     return failApplication("dynamic-scope-clean", "with-statement");
   }
@@ -155,6 +163,20 @@ function failApplication(check: string, code: string) {
   return { ok: false as const, check, code };
 }
 
+function hasUniqueIdentifierParams(params: readonly t.Node[]) {
+  const names = new Set<string>();
+
+  for (const param of params) {
+    if (!t.isIdentifier(param) || names.has(param.name)) {
+      return false;
+    }
+
+    names.add(param.name);
+  }
+
+  return true;
+}
+
 function buildSubstitutions(
   params: readonly t.Identifier[],
   argumentNodes: readonly t.Expression[]
@@ -213,9 +235,58 @@ function getInlineArgumentNodes(
     return Boolean(
       binding &&
       !isScriptGlobalObjectBinding(binding) &&
-      isBindingInitializedBeforeUse(binding, callPath)
+      isBindingInitializedBeforeUse(binding, callPath) &&
+      isPrimitiveIdentifierBinding(binding)
     );
   });
+}
+
+/**
+ * 标识符实参必须静态证明为原始值绑定：对象实参的 ToPrimitive / valueOf
+ * 可能带副作用并改写其它实参绑定；内联会把实参读取移动到返回表达式中的
+ * 求值位置，改变读取时机。初始化器与全部赋值为原始常量时读取无副作用。
+ */
+function isPrimitiveIdentifierBinding(binding: Binding) {
+  const bindingPath = binding.path;
+
+  if (!bindingPath.isVariableDeclarator()) {
+    return false;
+  }
+
+  const { id, init } = bindingPath.node;
+  const name = binding.identifier?.name;
+
+  if (!name || !t.isIdentifier(id) || id.name !== name) {
+    return false;
+  }
+
+  if (init && !evaluateConstant(init).ok) {
+    return false;
+  }
+
+  for (const violation of binding.constantViolations ?? []) {
+    if (!isPrimitivePreservingViolation(violation, id.name)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isPrimitivePreservingViolation(violation: NodePath, name: string) {
+  const { node } = violation;
+
+  if (t.isUpdateExpression(node)) {
+    return t.isIdentifier(node.argument, { name });
+  }
+
+  if (t.isAssignmentExpression(node)) {
+    return (
+      t.isIdentifier(node.left, { name }) && evaluateConstant(node.right).ok
+    );
+  }
+
+  return false;
 }
 
 /**

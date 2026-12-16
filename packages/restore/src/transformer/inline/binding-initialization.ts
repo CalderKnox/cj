@@ -1,5 +1,5 @@
 import type { Binding, NodePath } from "@babel/traverse";
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import { functionBindingOf } from "@cj/core/utils/scope.js";
 
 type FunctionSeen = Set<Binding | t.Function>;
@@ -42,11 +42,11 @@ export function isBindingInitializedBefore(
     return false;
   }
 
-  if (
-    binding.kind === "param" ||
-    binding.kind === "hoisted" ||
-    binding.kind === "module"
-  ) {
+  if (binding.kind === "param") {
+    return !isParamInOwnInitializer(binding, callPath);
+  }
+
+  if (binding.kind === "hoisted" || binding.kind === "module") {
     return true;
   }
 
@@ -109,6 +109,85 @@ function findStatementChildOfBlock(path: NodePath, blockPath: NodePath) {
   }
 
   return null;
+}
+
+/**
+ * 形参在其所属函数的参数初始化列表里可能仍处于 TDZ：
+ * - 计算第 j 个参数的默认值时，只有更早的参数已初始化；
+ * - 同一参数内部/更晚参数（含嵌套函数）的读取都视为未初始化。
+ */
+function isParamInOwnInitializer(binding: Binding, usePath: NodePath) {
+  const functionPath = binding.scope.path;
+
+  if (!functionPath.isFunction()) {
+    return false;
+  }
+
+  const params = functionPath.node.params;
+  const hasNonSimpleParams = params.some((param) => !t.isIdentifier(param));
+
+  if (hasNonSimpleParams) {
+    // 默认值 / 解构形参求值期间可能调用嵌套函数；嵌套函数里对参数的读取
+    // 无法静态证明已经初始化，保守按未初始化处理。
+    const useFunction = usePath.getFunctionParent();
+
+    if (useFunction?.node !== functionPath.node) {
+      return true;
+    }
+  }
+
+  const useParamIndex = parameterIndexContainingPath(usePath, functionPath);
+
+  if (useParamIndex < 0) {
+    return false;
+  }
+
+  const bindingParamIndex = parameterIndexContainingNode(
+    binding.identifier,
+    params
+  );
+
+  return bindingParamIndex < 0 || bindingParamIndex >= useParamIndex;
+}
+
+function parameterIndexContainingPath(
+  usePath: NodePath,
+  functionPath: NodePath<t.Function>
+) {
+  let current: NodePath | null = usePath;
+
+  while (current?.parentPath) {
+    if (current.parentPath === functionPath) {
+      if (current.listKey !== "params") {
+        return -1;
+      }
+
+      return typeof current.key === "number" ? current.key : -1;
+    }
+
+    current = current.parentPath;
+  }
+
+  return -1;
+}
+
+function parameterIndexContainingNode(
+  identifier: t.Identifier | null | undefined,
+  params: readonly t.Node[]
+) {
+  if (!identifier) {
+    return -1;
+  }
+
+  for (let index = 0; index < params.length; index += 1) {
+    const param = params[index];
+
+    if (param && isNodeInside(identifier, param)) {
+      return index;
+    }
+  }
+
+  return -1;
 }
 
 /** Statement path owning a binding path, or null when it has detached. */

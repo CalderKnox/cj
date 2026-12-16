@@ -61,6 +61,15 @@ export function checkFunctionTarget({
     };
   }
 
+  if (!hasUniqueParamNames(params)) {
+    return {
+      ok: false as const,
+      reason: "unsupported-shape",
+      stage: "target",
+      code: "duplicate-parameter",
+    };
+  }
+
   if (params.length > facts.budgets.maxArguments) {
     return {
       ok: false as const,
@@ -153,6 +162,21 @@ export function checkFunctionTarget({
     pureCallThrough,
     kind,
   };
+}
+
+/** 判断标识符是否全部是互不重复的参数名。 */
+function hasUniqueParamNames(params: readonly t.Node[]) {
+  const names = new Set<string>();
+
+  for (const param of params) {
+    if (!t.isIdentifier(param) || names.has(param.name)) {
+      return false;
+    }
+
+    names.add(param.name);
+  }
+
+  return true;
 }
 
 /** 扫描函数体是否使用 this / super / new.target / arguments。 */
@@ -372,6 +396,12 @@ export function mayProduceStringLiteral(
   node: t.Node,
   argsByParam: ReadonlyMap<string, NodePath | null>
 ) {
+  const direct = evaluateConstant(node);
+
+  if (direct.ok && typeof direct.value === "string") {
+    return true;
+  }
+
   let may = false;
 
   t.traverseFast(node, (child) => {

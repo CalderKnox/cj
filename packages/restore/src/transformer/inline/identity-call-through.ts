@@ -27,7 +27,7 @@ export function isIdentityCallThrough(
     !t.isCallExpression(node) ||
     !calleeParam ||
     !t.isIdentifier(calleeParam) ||
-    !params.every((param) => t.isIdentifier(param))
+    !hasUniqueIdentifierParams(params)
   ) {
     return false;
   }
@@ -44,7 +44,12 @@ export function isIdentityCallThrough(
     const argument = node.arguments[index];
     const param = params[index + 1];
 
-    if (!param || !t.isIdentifier(argument) || argument.name !== param.name) {
+    if (
+      !param ||
+      !t.isIdentifier(param) ||
+      !t.isIdentifier(argument) ||
+      argument.name !== param.name
+    ) {
       return false;
     }
   }
@@ -80,7 +85,7 @@ export function isPureCallThrough(
   if (
     !t.isCallExpression(node) ||
     params.length === 0 ||
-    !params.every((param) => t.isIdentifier(param))
+    !hasUniqueIdentifierParams(params)
   ) {
     return false;
   }
@@ -137,6 +142,21 @@ export function isPureCallThrough(
   });
 
   return valid;
+}
+
+/** 形参必须全是 Identifier 且名字互不重复（重复形参会让替换按名字覆盖）。 */
+function hasUniqueIdentifierParams(params: readonly t.Node[]) {
+  const names = new Set<string>();
+
+  for (const param of params) {
+    if (!t.isIdentifier(param) || names.has(param.name)) {
+      return false;
+    }
+
+    names.add(param.name);
+  }
+
+  return true;
 }
 
 /** 只由形参、原始字面量与算术 / 一元运算组成的表达式。 */

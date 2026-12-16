@@ -1,7 +1,24 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 
+import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import { isBindingInitializedBefore } from "./binding-initialization.js";
+
+const memberWritesCache = new WeakMap<t.Node, Set<string>>();
+
+function programMemberWrites(callPath: NodePath) {
+  const programPath = callPath.scope.getProgramParent().path;
+  let writes = memberWritesCache.get(programPath.node);
+
+  if (!writes) {
+    // SAFETY: Scope#getProgramParent().path always resolves to the Program path.
+    writes = collectGlobalMemberWrites(programPath as NodePath<t.Program>);
+    memberWritesCache.set(programPath.node, writes);
+  }
+
+  return writes;
+}
 
 /**
  * 校验返回表达式中所有自由引用：
@@ -25,6 +42,7 @@ export function validateFreeReferences(
 ) {
   let valid = true;
   const allowNonConstant = options.allowNonConstantReferences === true;
+  const memberWrites = programMemberWrites(callPath);
 
   const checkIdentifier = (path: NodePath) => {
     if (!valid) {
@@ -59,6 +77,14 @@ export function validateFreeReferences(
 
     if (binding) {
       if (!allowNonConstant && !binding.constant) {
+        valid = false;
+
+        return;
+      }
+
+      // 脚本顶层 var / 函数声明是全局对象属性，可能被 `globalThis.x = ...`
+      // 改写；内联折叠会绕过该写入并读到旧值。
+      if (isScriptGlobalAliasWritten(binding, memberWrites)) {
         valid = false;
 
         return;

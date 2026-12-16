@@ -7,12 +7,12 @@ import {
 import type { GlobalTaint } from "@cj/core/utils/globals.js";
 
 import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
+import { evaluateConstant } from "../expression/evaluator.js";
 import {
   getStaticPropertyKey,
   isReadUse,
 } from "../expression/literal-lookup.js";
-import { isPureSmallExpression } from "./expression-purity.js";
-import { getReturnExpressionPath } from "./return-expression.js";
+import { isPureSmallFunction } from "./expression-purity.js";
 
 /** `resolveInlineFunction` / `resolvePoolMethod` 的统一解析结果。 */
 export interface ResolvedFunction {
@@ -93,6 +93,10 @@ export function resolveInlineFunction(
   }
 
   if (binding.path.isVariableDeclarator()) {
+    if (!declaratorBindsIdentifier(binding)) {
+      return null;
+    }
+
     const initPath = binding.path.get("init");
 
     if (!initPath.node) {
@@ -125,19 +129,21 @@ export function resolveInlineFunction(
   return null;
 }
 
-/** 非 async / generator 且参数全部是简单 Identifier 时返回参数列表。 */
+/** 非 async / generator 且参数全部是互不重复的简单 Identifier 时返回参数列表。 */
 function identifierParams(node: t.Function) {
   if (node.async || node.generator) {
     return null;
   }
 
   const params: t.Identifier[] = [];
+  const names = new Set<string>();
 
   for (const param of node.params) {
-    if (!t.isIdentifier(param)) {
+    if (!t.isIdentifier(param) || names.has(param.name)) {
       return null;
     }
 
+    names.add(param.name);
     params.push(param);
   }
 
@@ -290,26 +296,42 @@ function isReadOnlyPool(
       return false;
     }
 
-    // 当前正在解析的调用本身是允许的；其它调用必须是纯方法。
-    if (
+    // 方法值（返回 / 存储 / 比较 / 作为实参等）会逃逸，可能被外部以池
+    // 作为 this 调用并改写池；只有原始常量数据属性的只读引用保持允许。
+    const key = getStaticPropertyKey(memberPath.node);
+    const valuePath = key == null ? null : lastPropertyValue(initPath, key);
+    const directCall =
       parent &&
-      isCallLike(parent) &&
       (parent.isCallExpression() ||
         parent.isNewExpression() ||
         parent.isOptionalCallExpression()) &&
-      parent.node.callee === memberPath.node
-    ) {
-      const key = getStaticPropertyKey(memberPath.node);
-      const valuePath = key == null ? null : lastPropertyValue(initPath, key);
+      parent.node.callee === memberPath.node;
 
-      if (!isPurePoolMethodValue(valuePath)) {
+    if (!directCall) {
+      if (
+        parent &&
+        (parent.isCallExpression() ||
+          parent.isNewExpression() ||
+          parent.isOptionalCallExpression() ||
+          parent.isTaggedTemplateExpression())
+      ) {
+        return false;
+      }
+
+      if (!isPrimitivePoolDataValue(valuePath)) {
         return false;
       }
 
       continue;
     }
 
-    if (escapesOrInvokes(memberPath)) {
+    if (!isPurePoolMethodValue(valuePath)) {
+      return false;
+    }
+
+    // 纯方法调用的返回值继续被调用 / 访问成员（例如 `.call(globalThis.P)`）
+    // 可能把返回的函数以池为 this 调用，从而改写池。
+    if (callResultEscapes(parent)) {
       return false;
     }
   }
@@ -317,10 +339,59 @@ function isReadOnlyPool(
   return true;
 }
 
+/** 非调用的池成员读取只允许原始常量数据属性（无 getter / 方法逃逸）。 */
+function isPrimitivePoolDataValue(
+  valuePath: NodePath<t.Expression | t.PatternLike> | null
+) {
+  if (
+    !valuePath ||
+    valuePath.isFunctionExpression() ||
+    valuePath.isArrowFunctionExpression()
+  ) {
+    return false;
+  }
+
+  return evaluateConstant(valuePath.node).ok;
+}
+
+/** 被调调用的结果是否立即作为被调 / 成员对象 / tag 继续使用。 */
+function callResultEscapes(callPath: NodePath) {
+  const parent = callPath.parentPath;
+
+  if (!parent?.node || !callPath.node) {
+    return false;
+  }
+
+  const callNode = callPath.node;
+  const parentNode = parent.node;
+
+  if (
+    t.isMemberExpression(parentNode) ||
+    t.isOptionalMemberExpression(parentNode)
+  ) {
+    return parentNode.object === callNode;
+  }
+
+  if (
+    t.isCallExpression(parentNode) ||
+    t.isOptionalCallExpression(parentNode) ||
+    t.isNewExpression(parentNode)
+  ) {
+    return parentNode.callee === callNode;
+  }
+
+  if (t.isTaggedTemplateExpression(parentNode)) {
+    return parentNode.tag === callNode;
+  }
+
+  return false;
+}
+
 /** 被调用的池方法必须只有一条纯表达式 return；`this` / 调用 / 写入都拒绝。
  *  恒等 call-through 方法（`return f(v);`）**不**在此放宽：它会把调用点
  *  实参重新发射成被调，回调可通过闭包/别名改写池，因此池整体只能按
- *  普通非纯方法处理（即拒绝该池）。 */
+ *  普通非纯方法处理（即拒绝该池）。默认参数 / rest / 解构形参也可能在
+ *  调用时执行副作用，因此要求只有互不重复的简单 Identifier 形参。 */
 function isPurePoolMethodValue(
   valuePath: NodePath<t.Expression | t.PatternLike> | null
 ) {
@@ -332,37 +403,7 @@ function isPurePoolMethodValue(
     return false;
   }
 
-  const returnPath = getReturnExpressionPath(valuePath, valuePath.node);
-
-  return Boolean(returnPath && isPureSmallExpression(returnPath));
-}
-
-function isCallLike(path: NodePath) {
-  return (
-    path.isCallExpression() ||
-    path.isNewExpression() ||
-    path.isTaggedTemplateExpression() ||
-    path.isOptionalCallExpression()
-  );
-}
-
-/**
- * 成员链最终被调用 / new / 作为实参时，该方法可能通过 `this` 或回调改写池。
- * 即使是 `pool.m.call(...)` / `pool.m.bind(...)`，也从最外层成员判断。
- */
-function escapesOrInvokes(memberPath: NodePath<t.MemberExpression>) {
-  let current = memberPath;
-
-  while (
-    current.parentPath?.isMemberExpression() &&
-    current.parentPath.node.object === current.node
-  ) {
-    current = current.parentPath;
-  }
-
-  const parent = current.parentPath;
-
-  return Boolean(parent && isCallLike(parent));
+  return isPureSmallFunction(valuePath, valuePath.node);
 }
 
 /** 取对象字面量中最后一个静态键的数据属性值；getter/setter/spread 直接拒绝。 */
@@ -484,7 +525,10 @@ function functionNodeOf(binding: Binding) {
     return binding.path.node;
   }
 
-  if (binding.path.isVariableDeclarator()) {
+  if (
+    binding.path.isVariableDeclarator() &&
+    declaratorBindsIdentifier(binding)
+  ) {
     const { init } = binding.path.node;
 
     if (t.isFunctionExpression(init) || t.isArrowFunctionExpression(init)) {
@@ -493,6 +537,20 @@ function functionNodeOf(binding: Binding) {
   }
 
   return null;
+}
+
+/** VariableDeclarator 必须用简单 Identifier 绑定当前 binding（非解构）。 */
+function declaratorBindsIdentifier(binding: Binding) {
+  const bindingPath = binding.path;
+
+  if (!bindingPath.isVariableDeclarator()) {
+    return false;
+  }
+
+  const { id } = bindingPath.node;
+  const name = binding.identifier?.name;
+
+  return Boolean(name && t.isIdentifier(id) && id.name === name);
 }
 
 function isInsideNode(node: t.Node, ancestor: t.Node) {

@@ -2,10 +2,12 @@ import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 
 import { applyInline } from "./apply-inline.js";
+import { isWithinExpressionNodeBudget } from "./expression-purity.js";
 import {
   resolveInlineFunction,
   resolvePoolMethod,
 } from "./resolve-function.js";
+import { getReturnExpressionPath } from "./return-expression.js";
 import { isInsideWith } from "./with-scope.js";
 
 /**
@@ -50,6 +52,15 @@ function inlineCall(callPath: NodePath<t.CallExpression>) {
     : resolvePoolMethod(calleePath);
 
   if (!resolved) {
+    return;
+  }
+
+  const returnPath = getReturnExpressionPath(
+    resolved.functionPath,
+    resolved.functionNode
+  );
+
+  if (!returnPath || !isWithinExpressionNodeBudget(returnPath.node)) {
     return;
   }
 

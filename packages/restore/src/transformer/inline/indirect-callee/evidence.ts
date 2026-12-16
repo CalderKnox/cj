@@ -147,6 +147,13 @@ export const functionOfBinding: (
   }
 
   if (path.isVariableDeclarator()) {
+    const { id } = path.node;
+    const name = binding.identifier?.name;
+
+    if (!name || !t.isIdentifier(id) || id.name !== name) {
+      return null;
+    }
+
     const initPath = path.get("init");
 
     if (
@@ -172,6 +179,20 @@ export function unsupportedFunctionCode(node: t.Function) {
 
   if (!node.params.every((param) => t.isIdentifier(param))) {
     return "default-parameter";
+  }
+
+  const names = new Set<string>();
+
+  for (const param of node.params) {
+    if (!t.isIdentifier(param)) {
+      return "default-parameter";
+    }
+
+    if (names.has(param.name)) {
+      return "duplicate-parameter";
+    }
+
+    names.add(param.name);
   }
 
   return null;
@@ -206,8 +227,10 @@ export const findDeclarator: (
   return null;
 };
 
-/** 判断节点是否是 new Proxy(...) / Proxy.revocable(...)。 */
-export function isProxyExpression(node: t.Node | null | undefined) {
+type IsProxyExpression = (node: t.Node | null | undefined) => boolean;
+
+/** 判断节点是否是 new Proxy(...) / Proxy.revocable(...) 及其 `.proxy` 结果。 */
+export const isProxyExpression: IsProxyExpression = (node) => {
   if (!node) {
     return false;
   }
@@ -221,18 +244,31 @@ export function isProxyExpression(node: t.Node | null | undefined) {
 
     return (
       t.isMemberExpression(callee) &&
-      !callee.computed &&
-      t.isIdentifier(callee.property, { name: "revocable" }) &&
+      staticKeyOfMember(callee) === "revocable" &&
       isProxyIdentifier(callee.object)
     );
   }
 
-  return false;
-}
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    return (
+      staticKeyOfMember(node) === "proxy" && isProxyExpression(node.object)
+    );
+  }
 
-/** 判断标识符是否绑定到 Proxy 构造器 / revocable。 */
+  return false;
+};
+
+/** 判断标识符 / 全局对象成员是否指向 Proxy 构造器。 */
 export function isProxyIdentifier(node: t.Node | null | undefined) {
-  return t.isIdentifier(node, { name: "Proxy" });
+  if (t.isIdentifier(node, { name: "Proxy" })) {
+    return true;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    return staticKeyOfMember(node) === "Proxy";
+  }
+
+  return false;
 }
 
 /** 全程序扫描 `new Proxy` / `Proxy.revocable`；用于 hazards 与 fail-closed。 */

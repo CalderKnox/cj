@@ -316,6 +316,13 @@ function isAliasBinding(binding: Binding | null | undefined) {
     return false;
   }
 
+  const { id } = binding.path.node;
+  const name = binding.identifier?.name;
+
+  if (!name || id.type !== "Identifier" || id.name !== name) {
+    return false;
+  }
+
   return Boolean(binding.path.get("init")?.isIdentifier?.());
 }
 
