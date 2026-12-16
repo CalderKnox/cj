@@ -387,7 +387,13 @@ function slice(
     }
 
     if (node.type === "CfgNode" || node.type === "Call") {
-      addContainedUses(id);
+      if (direction === "backward") {
+        addContainedUses(id);
+      } else {
+        // 前向切片从语句开始时要带上语句产生的定义 / 调用站点，
+        // 否则 `let b = 1` 一类无输入读取的语句无法流向后续使用点。
+        addContainedSites(index, id, enqueueData);
+      }
     }
 
     for (const edge of edgeSet(index, id, direction, DATA_KINDS)) {

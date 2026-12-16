@@ -202,6 +202,45 @@ describe("CPG slices", () => {
     expect(uses.length).toBeGreaterThan(0);
     expect(slice.direction).toBe("forward");
   });
+
+  it("includes statement effects when slicing forward from a CFG node", () => {
+    const { cpg } = build("function f() { let b = 1; return b; }");
+    const defB = findNode(
+      cpg,
+      (node) => node.type === "Definition" && node.name === "b"
+    );
+    const useB = findNode(
+      cpg,
+      (node) => node.type === "Use" && node.name === "b"
+    );
+    const statement = defined(
+      cpg.edges.find((edge) => edge.kind === "CONTAINS" && edge.to === defB.id)
+    );
+    const slice = cpgForwardSlice(cpg, statement.from);
+
+    expect(slice.nodes).toContain(statement.from);
+    expect(slice.nodes).toContain(defB.id);
+    expect(slice.nodes).toContain(useB.id);
+    expect(slice.direction).toBe("forward");
+    expect(slice.truncated).toBe(false);
+  });
+
+  it("slices forward through a call statement without crossing CALL edges", () => {
+    const { cpg, functionOf } = build(
+      "function f() { g(); } function g() { return 1; }"
+    );
+    const call = findNode(
+      cpg,
+      (node) => node.type === "Call" && node.name === "g"
+    );
+    const statement = defined(
+      cpg.edges.find((edge) => edge.kind === "CONTAINS" && edge.to === call.id)
+    );
+    const slice = cpgForwardSlice(cpg, statement.from);
+
+    expect(slice.nodes).toContain(call.id);
+    expect(slice.nodes).not.toContain(functionOf("g").id);
+  });
 });
 
 describe("CPG traversal", () => {
