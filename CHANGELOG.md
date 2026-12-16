@@ -12,6 +12,14 @@
 - 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
 - 代理文本消融工具适配 verification workspace 布局：准备脚本定位仓库根、打包探针使用被测工作区依赖，审计识别 `packages/` 与 `scripts/` 下的 Markdown。
 
+#### 维护：依赖更新、工具配置与忽略规则（2026-12-16）
+
+- Dependabot 依赖与 CI 固定版本更新：`eslint-plugin-jsdoc` `65.7.3→65.7.4→65.7.5→65.8.0`（#34、#40、#43）、`lefthook` `2.3.1→2.3.2`、`oxfmt` `0.81.0→0.82.0`、`oxlint` `1.95.0→1.97.0`（#34）、`rolldown` `1.3.4→1.4.0→1.5.0`（#35、#41）、`typescript` `6.0.3→7.0.2`（#36）、`@types/node` `26.6.11→26.6.12`（#41）、`@fast-check/vitest` `0.6.1→0.6.2`（#39）、Babel 组 `@babel/{parser,traverse,types}` `8.1.5→8.1.6`（#38）与 `@babel/{cli,core,generator}` `8.1.5→8.1.7`、`@babel/{parser,traverse}` `8.1.6→8.1.7`（#42）、CodeQL Action `v4.39.5→v4.39.6`（#37）。这些提交只改 `package.json`、`packages/*/package.json`、`pnpm-lock.yaml` 与 `.github/workflows/codeql.yml`，未触及源码、测试、V&V 配置、基线或阈值。
+- 仓库工具配置：`.claude/settings.json` 移除整组 `mcp__codegraph__*` 权限（`e268ddb`）；`.mcp.json` 为 codegraph server 增加 `CODEGRAPH_MCP_TOOLS` 环境变量并移除 open-ontologies 的空 `env`（`350384c`）。
+- 文档复核：修正 README、`docs/analysis-ir-design.md`、`docs/engine-verification.md`、`docs/restore-spec.md` 与 `packages/engine/src/README.md` 中与最终审计不符的主张（`981dd66`）；README 的 TypeScript 版本声明由 6 更正为 7，与 `typescript@7.0.2` 一致。
+- `.gitignore` 去重：删除 `.DS_Store` 与 `.claude/settings.local.json` 两行；两者已由维护者的用户级 `~/.gitignore_global` 覆盖。仓库本地仍保留项目相关规则（构建产物、V&V / 审计工件、本地 open-ontologies store、时间戳 Claude 设置、scratch 写入与 worktrees）；没有等效全局忽略的贡献者会看到这两个路径成为未跟踪文件。
+- 本批不改变源码与运行时行为，六阶段 V&V 的门禁定义与判定口径不受影响；本地 `pnpm build`、`pnpm lint` 与定向 `docs-sync` / `source-layout` / `ontology-facts` 测试通过。
+
 #### 仓库级内部重构与证据刷新（2026-12-14）
 
 - 完成仓库级内部重构：分析与还原共享图遍历 / 立即支配者、正整数预算和 Scope helper；测试侧统一 fixture 执行、变换断言、CLI I/O、sandbox 生命周期及 pass / adjudication 夹具。
