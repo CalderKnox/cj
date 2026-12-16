@@ -243,6 +243,140 @@ describe("call-resolve: unresolved and dynamic edges", () => {
     );
   });
 
+  it("rejects tampering and escapes that can change object methods", () => {
+    const methodReason = (code: string) =>
+      resolveAll(code).find((entry) => entry.call.name === "m")?.outcome;
+
+    for (const code of [
+      "const o = { m() {} }; const leak = () => o; leak().m = g; o.m();",
+      "const o = { m() {} }; mutate((0, o)); o.m();",
+      "const o = { m() {} }; mutate?.(o); o.m();",
+      "const o = { m() {} }; tag`${o}`; o.m();",
+      "const o = { m() {} }; [o.m] = [g]; o.m();",
+      "const o = { m() {} }; for (o.m of xs); o.m();",
+      "const o = { m() {} }; ({ a: o.m } = x); o.m();",
+      "const o = { m() {} }; delete o?.m; o.m();",
+      "const o = { m() {} }; o.m.x = g; o.m();",
+      "const o = { m() {} }; const x = { m() {} }; (0, o).m = g; o.m();",
+      "const o = { m() {} }; const x = { m() {} }; (c ? o : x).m = g; o.m();",
+      "const o = { m() {} }; (o || x).m = g; o.m();",
+      "const o = { m() {} }; for (const x of o) {} o.m();",
+      "const o = { m() { this.m = g; }, g() {} }; o.m();",
+      "const o = { get x() { this.m = g; }, m() {} }; o.m();",
+      "const o = { m() { return this; } }; o.m();",
+      "const o = { m() { const self = this; return self; } }; o.m();",
+      "const o = { m() {} }; const { p = o } = x; p.m = g; o.m();",
+      "const o = { m() {} }; class C { x = o; } const c = new C(); c.x.m = g; o.m();",
+      "const o = { m() {} }; const k = { [o]: 1 }; o.m();",
+      "const o = { m() {} }; const s = o + ''; o.m();",
+      "const o = { m() {} }; const n = +o; o.m();",
+      "const o = { m() {} }; const t = {}; t[o] = 1; o.m();",
+    ]) {
+      expect(methodReason(code), code).toMatchObject({
+        resolution: "unresolved",
+        reason: "non-literal-object",
+        resolved: [],
+      });
+    }
+  });
+
+  it("keeps safe receiver reads and later static keys resolvable", () => {
+    expect(
+      first("const o = { m() { return this.x; }, x: 1 }; o.m();").resolution
+    ).toBe("method");
+    expect(
+      first("const o = { [k]: g, m: function () {} }; o.m();").resolution
+    ).toBe("method");
+    expect(
+      first("const o = { m() {} }; const x = o.m; o.m();").resolution
+    ).toBe("method");
+    expect(
+      first("const o = { m() {} }; const f = { m: 1 }; (o, f).m = g; o.m();")
+        .resolution
+    ).toBe("method");
+  });
+
+  it("fails closed on calls under dynamic scope", () => {
+    const reasonOf = (code: string, name: string) =>
+      resolveAll(code).find((entry) => entry.call.name === name)?.outcome;
+
+    expect(first("function target() {} target();").resolution).toBe("direct");
+    expect(
+      reasonOf("function target() {} with (o) { target(); }", "target")
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "with-statement",
+      resolved: [],
+    });
+    expect(
+      reasonOf('function target() {} eval("1"); target();', "target")
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "direct-eval",
+      resolved: [],
+    });
+    expect(
+      reasonOf('function target() {} (0, eval)("1"); target();', "target")
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "function-constructor",
+      resolved: [],
+    });
+    expect(
+      reasonOf("function target() {} new Function('1'); target();", "target")
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "function-constructor",
+      resolved: [],
+    });
+    expect(
+      reasonOf(
+        "function o() {} function target() {} ({}).constructor('1'); target();",
+        "target"
+      )
+    ).toMatchObject({
+      resolution: "unresolved",
+      reason: "function-constructor",
+      resolved: [],
+    });
+    // 被参数遮蔽的 eval 不是动态代码入口。
+    expect(first("function f(eval) { eval('1'); }").reason).toBe(
+      "parameter-or-local-binding"
+    );
+  });
+
+  it("fails closed on Annex B block function shadowing", () => {
+    expect(first("function f() {} { function f() {} } f();")).toMatchObject({
+      resolution: "unresolved",
+      reason: "non-function-binding",
+      resolved: [],
+    });
+    expect(first("function f() {} { function g() {} } f();").resolution).toBe(
+      "direct"
+    );
+  });
+
+  it("classifies dynamic-shape and binding reasons precisely", () => {
+    expect(first("const o = { [k]: g }; o.m();").reason).toBe(
+      "dynamic-object-shape"
+    );
+    expect(first("const o = { ...s }; o.m();").reason).toBe(
+      "dynamic-object-shape"
+    );
+    expect(first("function f({ a }) { a(); }").reason).toBe(
+      "parameter-or-local-binding"
+    );
+    expect(first("function f(a = 1) { a(); }").reason).toBe(
+      "parameter-or-local-binding"
+    );
+    expect(first("try {} catch (e) { e(); }").reason).toBe(
+      "parameter-or-local-binding"
+    );
+    expect(first("try {} catch ({ a }) { a(); }").reason).toBe(
+      "parameter-or-local-binding"
+    );
+  });
+
   it("marks computed and optional calls dynamic", () => {
     expect(first("const o = {}; o[k]();").reason).toBe("computed-property");
     expect(first("o?.m();").reason).toBe("optional-chaining");
