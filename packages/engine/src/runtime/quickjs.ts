@@ -23,7 +23,11 @@ import {
   normalizeResultPayload,
 } from "./normalize.js";
 import { createQuickJSVM } from "./quickjs-wasi.js";
-import { buildFailure, sanitizeMessage } from "./result.js";
+import {
+  boundThrownDescription,
+  buildFailure,
+  sanitizeMessage,
+} from "./result.js";
 import type { ThrownDescription } from "./result.js";
 
 const BOOTSTRAP_TIMEOUT_MS = 5_000;
@@ -110,7 +114,20 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         return;
       }
 
-      state.asyncError = describeHandle(reason);
+      const described = describeHandle(reason);
+
+      if (described) {
+        const bounded = boundThrownDescription(
+          described,
+          limits.maxStringLength
+        );
+
+        if (bounded.truncated) {
+          state.settleTruncated = true;
+        }
+
+        state.asyncError = bounded.description;
+      }
     },
   });
 
@@ -162,14 +179,33 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
      * @returns {object}
      */
     captureGlobal(name) {
-      const handle = getFunction(vm, name);
-      session.capturedHandles.push(handle);
+      if (state.disposed) {
+        throw new Error("sandbox disposed");
+      }
 
-      const cleanup = vm.evalCode(
-        `delete globalThis.${name};`,
-        "cj-engine-capture.js"
-      );
-      cleanup.dispose();
+      if (typeof name !== "string" || name.length === 0) {
+        throw new TypeError("global name must be a non-empty string");
+      }
+
+      const handle = getFunction(vm, name);
+
+      try {
+        const cleanup = vm.evalCode(
+          `delete globalThis[${JSON.stringify(name)}];`,
+          "cj-engine-capture.js"
+        );
+        cleanup.dispose();
+      } catch (error) {
+        try {
+          handle.dispose();
+        } catch (disposeError) {
+          void disposeError;
+        }
+
+        throw error;
+      }
+
+      session.capturedHandles.push(handle);
 
       // SAFETY: JSValueHandle is the QuickJS-specific engine handle; the
       // facade returns it unchanged to this same runtime.
@@ -290,7 +326,14 @@ function settleQuickJS(session: QuickJSSession) {
       executed = vm.executePendingJobs();
     } catch (error) {
       if (!state.asyncError) {
-        state.asyncError = errorInfo(error);
+        const info = errorInfo(error);
+        const bounded = boundThrownDescription(info, limits.maxStringLength);
+
+        if (bounded.truncated) {
+          state.settleTruncated = true;
+        }
+
+        state.asyncError = bounded.description;
       }
 
       return;
@@ -331,6 +374,7 @@ function evaluateQuickJS(
       truncated: true,
       durationMs: Date.now() - started,
       sourceHash,
+      maxStringLength: limits.maxStringLength,
     });
   }
 
@@ -369,15 +413,17 @@ function runQuickJSOutcome(
 
     state.budget = createDisarmedBudget();
     const logResult = drainQuickJS(session);
+    const failure = buildFailure(info.name, info.message, {
+      code: info.code ?? undefined,
+      timedOut: state.interrupted,
+      durationMs: Date.now() - started,
+      sourceHash,
+      maxStringLength: limits.maxStringLength,
+    });
 
     return {
-      ...buildFailure(info.name, info.message, {
-        code: info.code ?? undefined,
-        timedOut: state.interrupted,
-        durationMs: Date.now() - started,
-        sourceHash,
-      }),
-      truncated: state.settleTruncated,
+      ...failure,
+      truncated: failure.truncated || state.settleTruncated,
       asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
@@ -413,21 +459,28 @@ function runQuickJSOutcome(
   const logResult = drainQuickJS(session);
 
   if (serializationError) {
-    return {
-      ...buildFailure(serializationError.name, serializationError.message, {
+    const failure = buildFailure(
+      serializationError.name,
+      serializationError.message,
+      {
         code: serializationError.code ?? undefined,
-        timedOut: state.interrupted || isInterrupt(serializationError.message),
+        timedOut: state.interrupted,
         durationMs: Date.now() - started,
         sourceHash,
-      }),
-      truncated: state.settleTruncated,
+        maxStringLength: limits.maxStringLength,
+      }
+    );
+
+    return {
+      ...failure,
+      truncated: failure.truncated || state.settleTruncated,
       asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
   }
 
-  const { value: decoded, truncated } = normalizeResultPayload(payload);
+  const { value: decoded, truncated } = normalizeResultPayload(payload, limits);
 
   return {
     ok: true,
@@ -457,14 +510,14 @@ function drainQuickJS(session: QuickJSSession) {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
 
     try {
-      return normalizeLogs(safeDump(vm, result));
+      return normalizeLogs(safeDump(vm, result), limits);
     } finally {
       result.dispose();
     }
   } catch (error) {
     void error;
 
-    return { entries: [], dropped: 0 };
+    return { entries: [], dropped: 1 };
   } finally {
     state.budget = previous;
   }
@@ -497,7 +550,14 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
     }
   } catch (error) {
     if (!state.asyncError) {
-      state.asyncError = errorInfo(error);
+      const info = errorInfo(error);
+      const bounded = boundThrownDescription(info, limits.maxStringLength);
+
+      if (bounded.truncated) {
+        state.settleTruncated = true;
+      }
+
+      state.asyncError = bounded.description;
     }
 
     return 0;
@@ -550,7 +610,14 @@ function drainTimersQuickJS(
     }
   } catch (error) {
     if (!state.asyncError) {
-      state.asyncError = errorInfo(error);
+      const info = errorInfo(error);
+      const bounded = boundThrownDescription(info, limits.maxStringLength);
+
+      if (bounded.truncated) {
+        state.settleTruncated = true;
+      }
+
+      state.asyncError = bounded.description;
     }
 
     return { fired: 0, truncated: true, pending: 0 };
@@ -663,6 +730,200 @@ function errorInfo(error: unknown) {
   return info;
 }
 
+const MAX_PROTOTYPE_WALK = 32;
+
+type DataPropertyRead =
+  | { readonly found: false }
+  | { readonly found: true; readonly kind: "string"; readonly text: string }
+  | { readonly found: true; readonly kind: "number"; readonly value: number }
+  | { readonly found: true; readonly kind: "other" };
+
+/**
+ * Read a data property from a guest handle without invoking getters or Proxy
+ * traps. Accessor properties (own or inherited) are treated as missing;
+ * descriptor handles are always released.
+ */
+const readDataProperty: (
+  handle: JSValueHandle,
+  key: string,
+  includePrototype: boolean
+) => DataPropertyRead = (handle, key, includePrototype) => {
+  if (handle.disposed) {
+    return { found: false };
+  }
+
+  let current: JSValueHandle | null = handle;
+  let ownedCurrent = false;
+
+  try {
+    for (
+      let depth = 0;
+      current !== null && depth < MAX_PROTOTYPE_WALK;
+      depth++
+    ) {
+      const active = current;
+
+      if (active.disposed || isProxyHandle(active)) {
+        return { found: false };
+      }
+
+      const descriptor = readOwnDescriptor(active, key);
+
+      if (descriptor) {
+        return readDescriptorValue(descriptor);
+      }
+
+      if (!includePrototype) {
+        return { found: false };
+      }
+
+      const prototype = readPrototypeHandle(active);
+
+      if (!prototype) {
+        return { found: false };
+      }
+
+      if (ownedCurrent) {
+        disposeHandle(active);
+      }
+
+      current = null;
+      ownedCurrent = false;
+
+      if (prototype.disposed || isNullHandle(prototype)) {
+        disposeHandle(prototype);
+
+        return { found: false };
+      }
+
+      current = prototype;
+      ownedCurrent = true;
+    }
+
+    return { found: false };
+  } finally {
+    if (ownedCurrent && current !== null) {
+      disposeHandle(current);
+    }
+  }
+};
+
+type OwnDescriptor = NonNullable<
+  ReturnType<JSValueHandle["getOwnPropertyDescriptor"]>
+>;
+
+function readOwnDescriptor(handle: JSValueHandle, key: string) {
+  try {
+    return handle.getOwnPropertyDescriptor(key);
+  } catch (error) {
+    void error;
+
+    return null;
+  }
+}
+
+function readPrototypeHandle(handle: JSValueHandle) {
+  try {
+    return handle.getPrototypeOf();
+  } catch (error) {
+    void error;
+
+    return null;
+  }
+}
+
+const readDescriptorValue: (descriptor: OwnDescriptor) => DataPropertyRead = (
+  descriptor
+) => {
+  try {
+    if (!descriptor.value) {
+      return { found: false };
+    }
+
+    return readGuestPrimitive(descriptor.value);
+  } finally {
+    disposeHandle(descriptor.value);
+    disposeHandle(descriptor.get);
+    disposeHandle(descriptor.set);
+  }
+};
+
+const readGuestPrimitive: (value: JSValueHandle) => DataPropertyRead = (
+  value
+) => {
+  if (value.isString) {
+    try {
+      return { found: true, kind: "string", text: value.toString() };
+    } catch (error) {
+      void error;
+
+      return { found: false };
+    }
+  }
+
+  if (value.isNumber) {
+    try {
+      return { found: true, kind: "number", value: value.toNumber() };
+    } catch (error) {
+      void error;
+
+      return { found: false };
+    }
+  }
+
+  return { found: true, kind: "other" };
+};
+
+function disposeHandle(handle: JSValueHandle | undefined) {
+  if (!handle || handle.disposed) {
+    return;
+  }
+
+  try {
+    handle.dispose();
+  } catch (error) {
+    void error;
+  }
+}
+
+function isNullHandle(handle: JSValueHandle) {
+  try {
+    return handle.isNull;
+  } catch (error) {
+    void error;
+
+    return true;
+  }
+}
+
+function readPropertyString(
+  handle: JSValueHandle,
+  key: string,
+  includePrototype: boolean
+) {
+  const property = readDataProperty(handle, key, includePrototype);
+
+  return property.found && property.kind === "string" ? property.text : null;
+}
+
+function readPropertyCode(handle: JSValueHandle) {
+  const property = readDataProperty(handle, "code", true);
+
+  if (!property.found) {
+    return null;
+  }
+
+  if (property.kind === "string") {
+    return property.text;
+  }
+
+  if (property.kind === "number") {
+    return String(property.value);
+  }
+
+  return null;
+}
+
 /**
  * 描述任意 guest 值（异常 / Promise rejection reason）。
  * Error 使用 name/message/code；原始值与其他对象保留类型与可安全读取的字段。
@@ -672,10 +933,14 @@ function describeHandle(handle: JSValueHandle | null | undefined) {
     return null;
   }
 
+  if (isProxyHandle(handle)) {
+    return { name: "Throw:object", message: "", code: null };
+  }
+
   if (handle.isError) {
     return {
-      name: readStringProp(handle, "name") || "Error",
-      message: readStringProp(handle, "message") || "",
+      name: readPropertyString(handle, "name", true) || "Error",
+      message: readPropertyString(handle, "message", true) || "",
       code: readErrorCode(handle),
     };
   }
@@ -683,49 +948,23 @@ function describeHandle(handle: JSValueHandle | null | undefined) {
   return thrownFromHandle(handle);
 }
 
-function readStringProp(handle: JSValueHandle, key: string) {
-  let value = null;
-
+function isProxyHandle(handle: JSValueHandle) {
   try {
-    value = handle.getProp(key);
-
-    return value.isString ? value.toString() : null;
+    return handle.isProxy;
   } catch (error) {
     void error;
 
-    return null;
-  } finally {
-    if (value) {
-      value.dispose();
-    }
+    return true;
   }
 }
 
 /** 读取 guest 异常对象上的字符串 / 数字 code；失败时返回 null。 */
 function readErrorCode(handle: JSValueHandle | null | undefined) {
-  if (!handle || handle.disposed || !handle.isError) {
+  if (!handle || handle.disposed || isProxyHandle(handle) || !handle.isError) {
     return null;
   }
 
-  let code = null;
-
-  try {
-    code = handle.getProp("code");
-
-    if (code.isString || code.isNumber) {
-      return code.toString();
-    }
-
-    return null;
-  } catch (error) {
-    void error;
-
-    return null;
-  } finally {
-    if (code) {
-      code.dispose();
-    }
-  }
+  return readPropertyCode(handle);
 }
 
 /**
@@ -737,6 +976,10 @@ function readErrorCode(handle: JSValueHandle | null | undefined) {
 function thrownFromHandle(handle: JSValueHandle | null | undefined) {
   if (!handle || handle.disposed) {
     return null;
+  }
+
+  if (isProxyHandle(handle)) {
+    return { name: "Throw:object", message: "", code: null };
   }
 
   if (handle.isError) {
@@ -822,8 +1065,8 @@ function describeThrownNumber(value: number) {
  */
 function describeThrownObject(handle: JSValueHandle) {
   const parts = [];
-  const name = readDataString(handle, "name");
-  const message = readDataString(handle, "message");
+  const name = readPropertyString(handle, "name", false);
+  const message = readPropertyString(handle, "message", false);
 
   if (name != null) {
     parts.push(`name=${name}`);
@@ -836,31 +1079,6 @@ function describeThrownObject(handle: JSValueHandle) {
   return parts.join(";");
 }
 
-function readDataString(handle: JSValueHandle, key: string) {
-  let descriptor = null;
-  let value = null;
-
-  try {
-    descriptor = handle.getOwnPropertyDescriptor(key);
-
-    if (!descriptor || !descriptor.value) {
-      return null;
-    }
-
-    value = descriptor.value;
-
-    return value.isString ? value.toString() : null;
-  } catch (error) {
-    void error;
-
-    return null;
-  } finally {
-    if (value) {
-      value.dispose();
-    }
-  }
-}
-
 function safeDump(vm: QuickJS, handle: JSValueHandle) {
   try {
     return vm.dump(handle);
@@ -869,11 +1087,6 @@ function safeDump(vm: QuickJS, handle: JSValueHandle) {
 
     return null;
   }
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime error messages are parsed here
-function isInterrupt(message: unknown) {
-  return /interrupted|interrupt/i.test(String(message));
 }
 
 function isQuickJSError(value: unknown): value is QuickJSErrorLike {

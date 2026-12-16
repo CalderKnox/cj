@@ -89,6 +89,55 @@ describe("traceless browser surface", () => {
     });
   });
 
+  it("vm: resists guest attempts to disable or replace stack scrubbing", async () => {
+    await withSandbox({ runtime: "vm" }, (sandbox) => {
+      const result = sandbox.evaluate(`
+        (function () {
+          "use strict";
+          var RealError = Error;
+          var steps = [];
+          try { delete Error.prepareStackTrace; steps.push("deleted"); } catch (error) { steps.push("blocked:" + error.name); }
+          try {
+            Error.prepareStackTrace = function (value, frames) {
+              return "LEAK:" + frames.map(function (frame) { return frame.getFileName(); }).join(",");
+            };
+            steps.push("overwritten");
+          } catch (error) { steps.push("blocked:" + error.name); }
+          try {
+            Object.defineProperty(Error, "prepareStackTrace", {
+              value: function () { return "LEAK2"; },
+              configurable: true
+            });
+            steps.push("redefined");
+          } catch (error) { steps.push("blocked:" + error.name); }
+          try { globalThis.Error = function Fake() {}; steps.push("replaced"); } catch (error) { steps.push("blocked:" + error.name); }
+          return {
+            steps: steps,
+            stack: new RealError("probe").stack,
+            capture: typeof Error.captureStackTrace,
+            prepare: typeof Error.prepareStackTrace
+          };
+        })()
+      `);
+
+      expect(result.ok).toBe(true);
+      const value = recordOf(result.value);
+
+      expect(value.steps).toEqual([
+        "blocked:TypeError",
+        "blocked:TypeError",
+        "blocked:TypeError",
+        "blocked:TypeError",
+      ]);
+      expect(value.capture).toBe("undefined");
+      expect(value.prepare).toBe("function");
+      expect(value.stack).toMatch(/^Error: probe\n/);
+      expect(value.stack).not.toMatch(
+        /LEAK|\/Users\/|\/home\/|node:|file:|cj-engine|internal\//i
+      );
+    });
+  });
+
   it("exposes deterministic Intl output aligned with the configured timezone", async () => {
     await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const result = sandbox.evaluate(

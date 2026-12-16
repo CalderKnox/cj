@@ -298,3 +298,31 @@ describe("equivalence observable disclosure", () => {
     expect(report.observable.descriptors).toMatch(/symbol-keyed/);
   });
 });
+
+describe("vm bridge determinism", () => {
+  it("keeps temporary bridge handles out of snapshots and fingerprints", async () => {
+    const first = await createClosedRuntime({ runtime: "vm" });
+    const second = await createClosedRuntime({ runtime: "vm" });
+
+    try {
+      const measured = first.measure("0");
+      const state = measured.state;
+
+      if (!state) {
+        throw new Error("expected a state snapshot");
+      }
+
+      const added = recordOf(recordOf(state).added);
+      const leaked = Object.keys(added).filter((name) =>
+        name.startsWith("__cj")
+      );
+
+      expect(leaked).toEqual([]);
+      expect(measured.fingerprint).toBe(second.fingerprint("0"));
+      expect(measured.fingerprint).toBe(first.fingerprint("0"));
+    } finally {
+      await first.dispose();
+      await second.dispose();
+    }
+  });
+});
