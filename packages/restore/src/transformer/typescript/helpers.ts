@@ -94,6 +94,7 @@ export const EXCLUDED_HELPERS = Object.freeze([
 ]);
 
 const EXCLUDED_SET = new Set(EXCLUDED_HELPERS);
+const ALLOWED_SET = new Set(ALLOWED_HELPERS);
 const KNOWN_SET = new Set([...ALLOWED_HELPERS, ...EXCLUDED_HELPERS]);
 
 /** 变体识别用的基名；后缀必须是数字或 `_` 分隔，避免误伤 `__readline`。 */
@@ -269,7 +270,11 @@ export function runTypeScriptHelpersPass(
   const memberWrites = collectGlobalMemberWrites(programPath);
   const exportedNames = collectExportedNames(programPath);
   const memberAccesses = collectMemberAccesses(programPath, KNOWN_SET);
-  const globalProtoReplaced = hasGlobalPrototypeReplacement(programPath);
+  const canonicalHelperBodies = collectCanonicalHelperBodies(candidates);
+  const globalProtoReplaced = hasGlobalPrototypeReplacement(
+    programPath,
+    canonicalHelperBodies
+  );
 
   let accepted = 0;
   let rejected = 0;
@@ -828,50 +833,243 @@ function memberAccessName(node: t.Node | null | undefined) {
   return t.isStringLiteral(node.property) ? node.property.value : null;
 }
 
-/** 是否存在会改变全局对象 `this` 原型链的写入（可能为 `this.__x` 注入 getter）。 */
-function hasGlobalPrototypeReplacement(programPath: NodePath<t.Program>) {
-  let replaced = false;
+/** 收集规范化 emitter 指纹匹配的 helper 函数体（其内部良性 `__proto__` 写不算外部污染）。 */
+function collectCanonicalHelperBodies(candidates: readonly HelperCandidate[]) {
+  const bodies = new Set<t.Node>();
 
-  const isDangerousProtoMember = (
-    node: t.Node | null | undefined,
-    scope: Scope
-  ) => {
-    if (!node) {
-      return false;
+  for (const candidate of candidates) {
+    if (!ALLOWED_SET.has(candidate.name)) {
+      continue;
     }
 
-    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
-      return false;
+    const extraction = extractCandidateFunction(candidate, candidate.name);
+
+    if (!extraction.ok) {
+      continue;
     }
 
-    if (staticMemberName(node) !== "__proto__") {
-      return false;
+    const known = HELPER_FINGERPRINTS.get(candidate.name);
+
+    if (known?.has(fingerprintFunction(extraction.fnNode))) {
+      // 记录当前 AST 中的候选声明节点（提取结果可能来自源码切片的重新解析，
+      // 节点身份与 traverse 路径不同）。
+      bodies.add(candidate.node);
     }
+  }
 
-    const object = node.object;
+  return bodies;
+}
 
-    if (isGlobalObjectExpression(object, scope)) {
+function isInsideIgnoredBody(path: NodePath, bodies: ReadonlySet<t.Node>) {
+  if (bodies.size === 0) {
+    return false;
+  }
+
+  let current: NodePath | null = path;
+
+  while (current?.node) {
+    if (bodies.has(current.node)) {
       return true;
     }
 
-    return (
-      (t.isMemberExpression(object) || t.isOptionalMemberExpression(object)) &&
-      staticMemberName(object) === "prototype"
-    );
+    current = current.parentPath;
+  }
+
+  return false;
+}
+
+/** 上下文无关的地址 / 局部字面量：不可能是全局对象或内建原型。 */
+function isPlainLocalLiteral(node: t.Node) {
+  return (
+    t.isObjectExpression(node) ||
+    t.isArrayExpression(node) ||
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node) ||
+    t.isRegExpLiteral(node) ||
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    t.isTemplateLiteral(node)
+  );
+}
+
+/**
+ * 判断对象表达式是否可能指向全局对象、内建原型或其未知别名。
+ *
+ * 对无法静态证明为局部字面量的标识符 / 调用结果 / 成员表达式一律保守视为
+ * 危险（helper 函数参数、helper 返回值、`Object.prototype` 别名等）。
+ */
+function isDangerousProtoObject(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined,
+  seen = new Set<Binding>()
+): boolean {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return isDangerousProtoObject(node.expression, scope, seen);
+  }
+
+  if (t.isSequenceExpression(node)) {
+    return isDangerousProtoObject(node.expressions.at(-1), scope, seen);
+  }
+
+  if (isGlobalObjectExpression(node, scope)) {
+    return true;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    return true;
+  }
+
+  if (t.isIdentifier(node)) {
+    const binding = scope?.getBinding(node.name);
+
+    if (!binding || seen.has(binding) || !binding.constant) {
+      return true;
+    }
+
+    const bindingPath = binding.path;
+
+    if (!bindingPath?.isVariableDeclarator()) {
+      return true;
+    }
+
+    const id = bindingPath.node.id;
+
+    if (!t.isIdentifier(id) || id.name !== node.name) {
+      return true;
+    }
+
+    const init = bindingPath.node.init;
+
+    if (!init) {
+      return false;
+    }
+
+    seen.add(binding);
+
+    try {
+      return isDangerousProtoObject(init, bindingPath.scope, seen);
+    } finally {
+      seen.delete(binding);
+    }
+  }
+
+  return !isPlainLocalLiteral(node);
+}
+
+function isDangerousProtoWrite(node: t.Node | null | undefined, scope: Scope) {
+  if (
+    !node ||
+    (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node))
+  ) {
+    return false;
+  }
+
+  if (staticMemberName(node) !== "__proto__") {
+    return false;
+  }
+
+  return isDangerousProtoObject(node.object, scope);
+}
+
+/** 展开赋值目标中的解构模式，收集实际写入的成员 / 标识符节点。 */
+function assignmentTargetNodes(node: t.Node | null | undefined) {
+  const targets: t.Node[] = [];
+  const stack = node ? [node] : [];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (!current) {
+      continue;
+    }
+
+    if (t.isAssignmentPattern(current)) {
+      stack.push(current.left);
+      continue;
+    }
+
+    if (t.isRestElement(current)) {
+      stack.push(current.argument);
+      continue;
+    }
+
+    if (t.isArrayPattern(current)) {
+      for (const element of current.elements) {
+        if (element) {
+          stack.push(element);
+        }
+      }
+
+      continue;
+    }
+
+    if (t.isObjectPattern(current)) {
+      for (const property of current.properties) {
+        if (t.isRestElement(property)) {
+          stack.push(property.argument);
+        } else if (t.isObjectProperty(property)) {
+          stack.push(property.value);
+        }
+      }
+
+      continue;
+    }
+
+    targets.push(current);
+  }
+
+  return targets;
+}
+
+function hasStaticProtoKeyCall(node: t.Node | null | undefined) {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isStringLiteral(node)) {
+    return node.value === "__proto__";
+  }
+
+  if (t.isTemplateLiteral(node) && node.expressions.length === 0) {
+    const quasi = node.quasis[0];
+
+    return (quasi?.value.cooked ?? quasi?.value.raw) === "__proto__";
+  }
+
+  return false;
+}
+
+/** 是否存在会改变全局对象 `this` 原型链的写入（可能为 `this.__x` 注入 getter）。 */
+function hasGlobalPrototypeReplacement(
+  programPath: NodePath<t.Program>,
+  ignoredBodies: ReadonlySet<t.Node> = new Set()
+) {
+  let replaced = false;
+
+  const visitAssignment = (path: NodePath<t.AssignmentExpression>) => {
+    if (replaced || isInsideIgnoredBody(path, ignoredBodies)) {
+      return;
+    }
+
+    for (const target of assignmentTargetNodes(path.node.left)) {
+      if (isDangerousProtoWrite(target, path.scope)) {
+        replaced = true;
+        return;
+      }
+    }
   };
 
   programPath.traverse({
-    AssignmentExpression(path) {
-      if (replaced) {
-        return;
-      }
-
-      if (isDangerousProtoMember(path.node.left, path.scope)) {
-        replaced = true;
-      }
-    },
+    AssignmentExpression: visitAssignment,
     CallExpression(path) {
-      if (replaced) {
+      if (replaced || isInsideIgnoredBody(path, ignoredBodies)) {
         return;
       }
 
@@ -886,7 +1084,11 @@ function hasGlobalPrototypeReplacement(programPath: NodePath<t.Program>) {
 
       const method = staticMemberName(callee);
 
-      if (method !== "set" && method !== "assign") {
+      if (
+        method !== "set" &&
+        method !== "assign" &&
+        method !== "setPrototypeOf"
+      ) {
         return;
       }
 
@@ -896,17 +1098,20 @@ function hasGlobalPrototypeReplacement(programPath: NodePath<t.Program>) {
         return;
       }
 
-      if (!isGlobalObjectExpression(target, path.scope)) {
+      if (!isDangerousProtoObject(target, path.scope)) {
         return;
       }
 
       if (method === "set") {
-        const key = args[1];
-
-        if (t.isStringLiteral(key) && key.value === "__proto__") {
+        if (hasStaticProtoKeyCall(args[1])) {
           replaced = true;
         }
 
+        return;
+      }
+
+      if (method === "setPrototypeOf") {
+        replaced = true;
         return;
       }
 

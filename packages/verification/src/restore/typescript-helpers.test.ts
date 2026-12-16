@@ -284,6 +284,55 @@ outer();`,
     check: HELPER_CHECKS.noDynamicAccess,
     codeName: HELPER_CODES.dynamicGlobalWrite,
   },
+  {
+    name: "global-proto-alias-wrapper",
+    code: `(function () {
+  var proto = Object.prototype;
+  proto.__proto__ = {
+    get __assign() {
+      globalThis.hit = 1;
+      return 1;
+    },
+  };
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
+  {
+    name: "global-proto-helper-wrapper",
+    code: `(function () {
+  function install(target) {
+    target.__proto__ = {
+      get __assign() {
+        globalThis.hit = 1;
+        return 1;
+      },
+    };
+  }
+  install(globalThis);
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
+  {
+    name: "global-proto-reflect-set-wrapper",
+    code: `(function () {
+  Reflect.set(Object.prototype, "__proto__", {
+    get __assign() {
+      globalThis.hit = 1;
+      return 1;
+    },
+  });
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
 ]);
 
 describe("TypeScript helper recovery: accept", () => {
@@ -359,6 +408,25 @@ describe("TypeScript helper recovery: accept", () => {
     var __assign = ${HELPER_SOURCES.__assign};
   }
   console.log(7);
+})();`;
+    const { output, stats } = runPass(input);
+
+    expect(summarizeDecisions(stats.decisions).accept).toBe(1);
+    expect(output).not.toContain("var __assign =");
+
+    const equivalence = await verifyEquivalence(input, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
+  });
+
+  it("removes a wrapper beside a provably local __proto__ assignment", async () => {
+    const input = `(function () {
+  var local = {};
+  local.__proto__ = { x: 1 };
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(local.x);
 })();`;
     const { output, stats } = runPass(input);
 
