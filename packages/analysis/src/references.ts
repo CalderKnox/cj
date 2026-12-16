@@ -476,25 +476,6 @@ function collectFromNode(
       return;
     }
 
-    case "statement": {
-      if (t.isClassDeclaration(node.node) && node.node.id) {
-        addDef(context, bucket.defs, {
-          nodeId: node.id,
-          defKind: "class",
-          identifierPath: node.path.isClassDeclaration()
-            ? presentPath(childPath(node.path, "id"))
-            : null,
-          identifier: node.node.id,
-          path: node.path,
-          accessPath: null,
-        });
-      }
-
-      walk(node.path, bucket, context);
-
-      return;
-    }
-
     case "iteration": {
       collectIteration(node.node, node.path, bucket, context);
 
@@ -618,6 +599,10 @@ function walk(
   bucket: ReferenceBucket,
   context: ReferenceContext
 ) {
+  if (rootPath?.isFunctionDeclaration()) {
+    visitFunctionHeader(rootPath, bucket, context);
+    return;
+  }
   if (!rootPath?.node || isFunctionNode(rootPath.node)) {
     return;
   }
@@ -668,18 +653,15 @@ function walk(
       // `with` 体与 class static block 内的语句不在独立 CFG 声明节点里，
       // 由 walk 直接遍历；这里登记其绑定定义，避免读取点缺少定义。
       for (const declarator of childPaths(path, "declarations")) {
-        if (!declarator.isVariableDeclarator()) {
-          continue;
+        if (declarator.isVariableDeclarator()) {
+          collectDeclarationDefinitions(
+            path,
+            childPath(declarator, "id"),
+            bucket,
+            context
+          );
         }
-
-        collectDeclarationDefinitions(
-          path,
-          childPath(declarator, "id"),
-          bucket,
-          context
-        );
       }
-
       return;
     }
 
@@ -764,7 +746,16 @@ function walkClass(
   if (!isClassNode(node)) {
     return;
   }
-
+  if (node.type === "ClassDeclaration" && node.id) {
+    addDef(context, bucket.defs, {
+      nodeId: bucket.nodeId,
+      defKind: "class",
+      identifierPath: presentPath(childPath(classPath, "id")),
+      identifier: node.id,
+      path: presentPath(classPath),
+      accessPath: null,
+    });
+  }
   if (node.superClass) {
     walk(childPath(classPath, "superClass"), bucket, context);
   }
@@ -828,6 +819,16 @@ function visitFunctionHeader(
     return;
   }
 
+  if (node.type === "FunctionDeclaration" && node.id) {
+    addDef(context, bucket.defs, {
+      nodeId: bucket.nodeId,
+      defKind: "function",
+      identifierPath: presentPath(childPath(functionPath, "id")),
+      identifier: node.id,
+      path: presentPath(functionPath),
+      accessPath: null,
+    });
+  }
   if ("computed" in node && node.computed && "key" in node && node.key) {
     walk(childPath(functionPath, "key"), bucket, context);
   }

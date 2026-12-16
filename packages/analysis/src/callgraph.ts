@@ -249,9 +249,8 @@ export function buildCallGraph(
 
   const taint = collectGlobalTaint(program.path);
 
-  if (taint.hasDirectEval) {
-    limitations.push("direct-eval");
-  }
+  if (taint.hasDirectEval) limitations.push("direct-eval");
+  else if (taint.hasDynamicCode) limitations.push("function-constructor");
 
   if (taint.hasWith) {
     limitations.push("with-statement");

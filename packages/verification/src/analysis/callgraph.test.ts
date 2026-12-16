@@ -259,6 +259,46 @@ describe(buildCallGraph, () => {
     expect(withGraph.limitations).toEqual(["with-statement"]);
   });
 
+  it("marks indirect eval and Function constructor programs incomplete", () => {
+    const indirect = buildCallGraph(
+      buildFixture(`
+        function target() {}
+        function caller() { (0, eval)("target()"); target(); }
+      `)
+    );
+
+    expect(indirect.complete).toBe(false);
+    expect(indirect.limitations).toEqual(["function-constructor"]);
+    expect(
+      indirect.calls.some((call) => call.reason === "function-constructor")
+    ).toBe(true);
+    expect(
+      indirect.unresolvedCalls.some((call) => call.name === "target")
+    ).toBe(true);
+
+    const constructed = buildCallGraph(
+      buildFixture(`
+        function target() {}
+        function caller(source) { new Function(source); target(); }
+      `)
+    );
+
+    expect(constructed.complete).toBe(false);
+    expect(constructed.limitations).toEqual(["function-constructor"]);
+    expect(
+      constructed.unresolvedCalls.some((call) => call.name === "target")
+    ).toBe(true);
+
+    const shadowed = buildCallGraph(
+      buildFixture(`
+        function f(eval, Function) { eval("1"); return new Function("2"); }
+      `)
+    );
+
+    expect(shadowed.complete).toBe(true);
+    expect(shadowed.limitations).toEqual([]);
+  });
+
   it("builds syntactic summaries without evaluating values", () => {
     const graph = buildCallGraph(
       buildFixture(`

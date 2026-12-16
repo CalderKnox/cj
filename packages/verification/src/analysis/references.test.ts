@@ -333,4 +333,81 @@ describe("references", () => {
     );
     expect(ordinary.defs.filter((def) => def.name === "x")).toHaveLength(1);
   });
+
+  it("registers function and class declarations inside static blocks and with bodies", () => {
+    const staticBlock = extractReferences(
+      functionOf(
+        buildFixture(`
+          function f() {
+            class C {
+              static {
+                function inner() { let hidden = 1; return hidden; }
+                class D { method() { let nested = 1; return nested; } }
+                inner();
+                new D();
+              }
+            }
+          }
+        `).functions,
+        "f"
+      )
+    );
+    const innerDef = defined(
+      staticBlock.defs.find((def) => def.name === "inner")
+    );
+    const nestedClassDef = defined(
+      staticBlock.defs.find((def) => def.name === "D")
+    );
+
+    expect(innerDef.defKind).toBe("function");
+    expect(nestedClassDef.defKind).toBe("class");
+    expect(staticBlock.calls.some((call) => call.name === "inner")).toBe(true);
+    expect(staticBlock.calls.some((call) => call.name === "D")).toBe(true);
+    expect(staticBlock.defs.filter((def) => def.name === "C")).toHaveLength(1);
+    expect(staticBlock.defs.filter((def) => def.name === "inner")).toHaveLength(
+      1
+    );
+    expect(staticBlock.defs.filter((def) => def.name === "D")).toHaveLength(1);
+    // 函数 / 方法体不由外层 static block 提前展开。
+    expect(staticBlock.defs.some((def) => def.name === "hidden")).toBe(false);
+    expect(staticBlock.defs.some((def) => def.name === "nested")).toBe(false);
+
+    const withBody = extractReferences(
+      functionOf(
+        buildFixture(`
+          function f(o) {
+            with (o) {
+              function inherited() {}
+              class Local {}
+              inherited();
+              new Local();
+            }
+          }
+        `).functions,
+        "f"
+      )
+    );
+    expect(
+      withBody.defs.some(
+        (def) => def.name === "inherited" && def.defKind === "function"
+      )
+    ).toBe(true);
+    expect(
+      withBody.defs.some(
+        (def) => def.name === "Local" && def.defKind === "class"
+      )
+    ).toBe(true);
+    expect(
+      withBody.defs.filter((def) => def.name === "inherited")
+    ).toHaveLength(1);
+    expect(withBody.defs.filter((def) => def.name === "Local")).toHaveLength(1);
+
+    const ordinary = extractReferences(
+      functionOf(
+        buildFixture(`function f() { class K {} return new K(); }`).functions,
+        "f"
+      )
+    );
+    expect(ordinary.defs.filter((def) => def.name === "K")).toHaveLength(1);
+  });
 });
