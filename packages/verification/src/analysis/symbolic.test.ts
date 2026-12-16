@@ -184,6 +184,45 @@ describe(isFeasible, () => {
       ])
     ).toBe("unknown");
   });
+
+  it("respects NaN and -0 equality / relational semantics", () => {
+    expect(
+      isFeasible([{ kind: "eq", left: symbol(), right: constant(Number.NaN) }])
+    ).toBe("unsat");
+    expect(
+      isFeasible([{ kind: "neq", left: symbol(), right: constant(Number.NaN) }])
+    ).toBe("sat");
+    expect(
+      isFeasible([{ kind: "lt", left: symbol(), right: constant(Number.NaN) }])
+    ).toBe("unsat");
+    expect(
+      isFeasible([{ kind: "gte", left: constant(Number.NaN), right: symbol() }])
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "neq", left: symbol(), right: constant(0) },
+        { kind: "eq", left: symbol(), right: constant(-0) },
+      ])
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(-0) },
+        { kind: "neq", left: symbol(), right: constant(0) },
+      ])
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(undefined) },
+        { kind: "neq", left: symbol(), right: constant(undefined) },
+      ])
+    ).toBe("unsat");
+    expect(
+      isFeasible([
+        { kind: "eq", left: symbol(), right: constant(undefined) },
+        { kind: "neq", left: symbol(), right: constant(1) },
+      ])
+    ).toBe("sat");
+  });
 });
 
 describe("executeSymbolically: pruning and forking", () => {
@@ -258,6 +297,43 @@ describe("executeSymbolically: pruning and forking", () => {
       result.paths.every(
         (path) => !path.observations.some((o) => o.target === "sink")
       )
+    ).toBe(true);
+  });
+
+  it("keeps the all-false relational path that NaN can take", () => {
+    const fixture = buildFixture(
+      [
+        "function f(x) {",
+        "  if (x < 0) { return 1; }",
+        "  if (x > 0) { return 2; }",
+        "  if (x <= 0) { return 3; }",
+        "  return 4;",
+        "}",
+      ].join("\n")
+    );
+
+    const fn = findFunction(fixture.functions, "f");
+    const result = executeSymbolically(fn);
+    const nanPath = result.paths.find(
+      (path) =>
+        path.returnValue?.kind === "constant" && path.returnValue.value === 4
+    );
+
+    expect(nanPath).toBeDefined();
+    expect(result.infeasiblePaths).toBe(0);
+  });
+
+  it("still prunes genuinely contradictory relational intervals", () => {
+    const fixture = buildFixture(
+      "function f(x) { if (x > 5) { if (x < 3) { return 1; } } return 2; }"
+    );
+
+    const fn = findFunction(fixture.functions, "f");
+    const result = executeSymbolically(fn);
+
+    expect(result.infeasiblePaths).toBeGreaterThanOrEqual(1);
+    expect(
+      result.prunedBranches.some((p) => p.reason === "infeasible-constraint")
     ).toBe(true);
   });
 });

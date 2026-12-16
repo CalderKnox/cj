@@ -1092,6 +1092,13 @@ function branchConstraint(
         return makeConstraint(nodeId, "typeof", right.args[0], left, ctx);
       }
 
+      if (!positive && isRelationalKind(mapping.true)) {
+        // 关系比较的否定不能改写为反向关系：JS 中任何与 NaN 的关系比较都
+        // 为 false，`!(x < 5)` 在 x 为 NaN 时成立，但 `x >= 5` 不成立。
+        // 保留为“比较项为 falsy”的不透明约束，避免误剪 NaN 路径。
+        return makeConstraint(nodeId, "falsy", value, undefined, ctx);
+      }
+
       return makeConstraint(
         nodeId,
         positive ? mapping.true : mapping.false,
@@ -1207,6 +1214,10 @@ function isStringConstant(value: SymbolicValue | undefined) {
   return Boolean(
     value && value.kind === "constant" && typeof value.value === "string"
   );
+}
+
+function isRelationalKind(kind: ConstraintKind) {
+  return kind === "lt" || kind === "lte" || kind === "gt" || kind === "gte";
 }
 
 function constraintKey(constraint: PathConstraint) {

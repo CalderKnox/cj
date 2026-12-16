@@ -47,7 +47,7 @@ interface NumericRange {
 }
 
 interface FeasibilityFacts {
-  readonly eq: Map<string, unknown>;
+  readonly eq: Map<string, PrimitiveConstant>;
   readonly neq: Map<string, Set<string>>;
   readonly intervals: Map<string, NumericRange>;
   readonly truth: Map<string, boolean>;
@@ -69,7 +69,7 @@ export function isFeasible(constraints: readonly PathConstraint[]) {
   }
 
   const facts: FeasibilityFacts = {
-    eq: new Map<string, unknown>(),
+    eq: new Map<string, PrimitiveConstant>(),
     neq: new Map<string, Set<string>>(),
     intervals: new Map<string, NumericRange>(),
     truth: new Map<string, boolean>(),
@@ -282,6 +282,22 @@ function checkLooseEquality(
   return equal === negate ? "unsat" : "sat";
 }
 
+function equalityScalar(value: PrimitiveConstant) {
+  if (typeof value === "number" && Object.is(value, -0)) {
+    return "0";
+  }
+
+  return stableScalar(value);
+}
+
+function isNaNConstant(constant: ReturnType<typeof constantOf>) {
+  return (
+    constant.ok &&
+    typeof constant.value === "number" &&
+    Number.isNaN(constant.value)
+  );
+}
+
 function checkTermEquality(
   term: SymbolicValue,
   value: PrimitiveConstant,
@@ -292,25 +308,35 @@ function checkTermEquality(
     return "unknown";
   }
 
+  // NaN 严格不等于自身：`x === NaN` 恒假，`x !== NaN` 恒真。
+  if (typeof value === "number" && Number.isNaN(value)) {
+    return negate ? "sat" : "unsat";
+  }
+
   const key = termKey(term);
+  const scalar = equalityScalar(value);
 
   if (negate) {
-    if (facts.eq.has(key) && facts.eq.get(key) === value) {
+    const equal = facts.eq.get(key);
+
+    if (facts.eq.has(key) && equalityScalar(equal) === scalar) {
       return "unsat";
     }
 
     const set = facts.neq.get(key) ?? new Set();
-    set.add(stableScalar(value));
+    set.add(scalar);
     facts.neq.set(key, set);
 
     return "sat";
   }
 
-  if (facts.eq.has(key) && facts.eq.get(key) !== value) {
+  const stored = facts.eq.get(key);
+
+  if (facts.eq.has(key) && equalityScalar(stored) !== scalar) {
     return "unsat";
   }
 
-  if ((facts.neq.get(key) ?? new Set()).has(stableScalar(value))) {
+  if ((facts.neq.get(key) ?? new Set()).has(scalar)) {
     return "unsat";
   }
 
@@ -435,6 +461,11 @@ function checkRelational(
   const leftConstant = constantOf(left);
   const rightConstant = constantOf(right);
 
+  // 与 NaN 的任何关系比较都为 false（`x < NaN` 等恒假），因此不可能成立。
+  if (isNaNConstant(leftConstant) || isNaNConstant(rightConstant)) {
+    return "unsat";
+  }
+
   if (leftConstant.ok && rightConstant.ok) {
     return RELATIONS[kind](leftConstant.value, rightConstant.value)
       ? "sat"
@@ -442,8 +473,8 @@ function checkRelational(
   }
 
   if (!leftConstant.ok && !rightConstant.ok) {
-    // 同一项的关系比较也不能判定：分支的“else”是用反向比较建模的，而
-    // NaN 让 `!(x < y)` 与 `x >= y` 不再等价。保守返回 unknown。
+    // 同一项的关系比较也不能判定：分支的“else”并不等价于反向比较
+    // （NaN 让 `!(x < y)` 与 `x >= y` 不再等价）。保守返回 unknown。
     return "unknown";
   }
 
