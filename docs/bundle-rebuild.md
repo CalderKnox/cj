@@ -45,7 +45,7 @@ rebuild 的开关与默认值以 `packages/restore/src/rebuild.ts` 的 `DEFAULT_
 parse(input)
   ├─ buildContract / summarizeEffects / collectLimitations
   ├─ repeat → full deobfuscation passes + structural passes
-  │    until output === input (fixed point) or cycle / maxRounds
+  │    until Object.is(output, input) (fixed point) or cycle / maxRounds
   ├─ parse(output); checkContract(input, output)
   ├─ idempotent := converged  (确定性 pass 组下，固定点 ⇒ 幂等；不再重复跑一整轮)
   └─ verified ⇔ contract.ok ∧ converged
@@ -55,7 +55,7 @@ parse(input)
 
 - **不执行输入**：没有任何 `vm` / QuickJS / `new Function` 调用路径；`sandbox` / `dynamicEval` 选项直接抛错，指向 `deobfuscate()` / `restoreProgram()`；
 - **共享固定点驱动**：`packages/core/src/shared/fixpoint.ts` 以生成后的代码字符串为状态，
-  先判 `previous === current`（收敛），再判非相邻重复（振荡）；振荡返回
+  先判 `Object.is(previous, current)`（收敛，区分 `+0` / `-0` 且 `NaN` 自反），再判非相邻重复（振荡）；振荡返回
   重复前的状态，`maxRounds` 返回最后一次输出。`rebuild` 把非收敛映射为 `not-converged` 并 fail-closed 回退；
 - **统一预算与停止原因**：轮次预算集中在 `packages/core/src/shared/budgets.ts`，`stopReason` 统一为 `converged | cycle | max-rounds`。`deobfuscate()` 是 best-effort，返回最后状态并报告 `stopReason`；`rebuild` 是 fail-closed，看到 `not-converged` 就回退——差异是调用策略，终止语义本身只有一套；
 - **strict（默认）**：失败时原样返回输入；`strict: false` 才返回带 `status: "unverified"` 的输出，供人工审阅。

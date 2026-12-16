@@ -148,7 +148,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 
 | 项 | 位置 |
 | --- | --- |
-| INV-8 / INV-9（27 个基础设施组件） | `ontology/shapes/cj-invariants.sparql`、`ontology/facts/cj-facts.ttl` 的 `hasComponent` 列表 |
+| INV-8 / INV-9（34 个基础设施组件） | `ontology/shapes/cj-invariants.sparql`、`ontology/facts/cj-facts.ttl` 的 `hasComponent` 列表 |
 | INV-11（`effectMeta` 来源）、INV-13（2 个 op、12 个码） | 同上，V2-4b 与 V2-5 |
 | taxonomy 的 infrastructure 集合 | `packages/verification/src/analysis/taxonomy.test.ts` |
 | LOC 基线与被删符号清单 | `packages/verification/src/analysis/loc-budget.test.ts` |
@@ -159,7 +159,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 
 ## 10. 实施状态（2026-12-09）
 
-下表为当时的交付记录；后续 TypeScript 迁移及当前 35,144 行上限见 `packages/verification/src/analysis/loc-budget.test.ts`。上文预算和文件扩展名保留计划时的历史语境。
+下表为当时的交付记录；后续 TypeScript 迁移及当前 37,575 行上限见 `packages/verification/src/analysis/loc-budget.test.ts`。上文预算和文件扩展名保留计划时的历史语境。
 
 | Cut | 状态 | 说明 |
 | --- | --- | --- |

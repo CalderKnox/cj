@@ -50,8 +50,8 @@
   - 用户代码的脚本 URL 来自配置页面 URL（默认 `https://example.com/`），不再使用 `bundle.js`；
   - QuickJS 的 `Error.prototype.stack` 是访问器，包装后把 `at <anonymous> (url:1:2)` 改写为 V8 的 `    at url:1:2` / `    at fn (url:1:2)`；
   - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
-  - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；
-  - 序列化 `Error` 时 `scrubStack` 再做一次过滤。
+  - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；引导后把 `Error.prepareStackTrace` 与 `Error` 全局绑定锁定为不可写 / 不可配置，guest 无法删除或覆盖过滤函数（`packages/verification/src/engine/stealth.test.ts` 覆盖篡改拒绝）；
+  - 序列化 `Error` 时 `scrubStack` 再做一次过滤；宿主侧 `describeThrown` / `sanitizeMessage` / QuickJS `describeHandle` / `describeThrownObject` 只沿自有 / 原型数据描述符读取 `name` / `message` / `code`，不触发 guest getter / Proxy（`Proxy` 拒绝为 `Throw:object`、限定 32 跳并释放句柄），并按 `maxStringLength` 有界化抛出描述；残余风险：quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`（第三方库内部行为，见 `packages/engine/src/README.md` 已知限制）。
 
 ### PO-4 确定性
 
@@ -59,9 +59,12 @@
   探针摘要。
 - 依据：配置只含 JSON 数据；`mulberry32` 源码由同一实现注入；对象 key 顺序在
   构建期固定。
-- `packages/engine/src/runtime/normalize.ts` 的 `normalizeResultPayload()` 解码合法的序列化树与截断标记；格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`。
+- `packages/engine/src/runtime/normalize.ts` 的 `normalizeResultPayload()` 只经自有数据描述符解码合法的序列化树与严格 boolean 截断标记；嵌套 / 类型截断传播到结果，格式错误、accessor / Proxy 或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`；定时器排空 / 日志排空同样严格，日志畸形失败关闭并记 `dropped`。
+- `packages/engine/src/runtime/serialize.ts` 的宿主解码不使用 guest 数组方法或 `Symbol.iterator`，避免宿主解码触发被 guest 改写的原型方法；宿主解码同样执行深度 / 条目 / 字符串上限，typed array 的字符串项也受 `maxStringLength` 约束（`packages/verification/src/engine/runtime-boundary-guards.test.ts`）。
+- `packages/engine/src/hash.ts` 的 `stableStringify` 按 UTF-16 码元比较键顺序（不依赖宿主 locale），并用自有可枚举数据属性写入 `__proto__` 键，避免宿主原型污染与键丢失（`packages/verification/src/engine/engine.test.ts`）。
 - `packages/engine/src/shim/environment.ts` 的 `CLEANUP_SOURCE` 由 `bootstrapGlobals()` 生成，两个运行时启动后删除同一组临时全局变量。
 - `browserScriptUrl()` 从 `config.location.href` 派生用户代码的脚本 URL，只接受可解析的 `http(s)` URL，否则回退到 `https://example.com/`。
+- `vm` 调用桥的临时参数不再写为 `globalThis` 自有属性，而由继承载体隐藏，封闭运行时快照不暴露临时名且保持确定性（`packages/verification/src/engine/descriptors.test.ts`）。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
 
@@ -69,8 +72,9 @@
 
 - 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。解码沙箱把 `timeoutMs` 换算为固定的 QuickJS 中断 tick 预算（`INTERRUPT_TICKS_PER_MS`），中断判定不读取墙钟，因此同一源码在不同机器 / 负载下得到同一结果。
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
+- 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
-  深度/条目/字符串上限；序列化调用本身也在超时保护内。
+  深度/条目/字符串上限；序列化调用本身也在超时保护内；宿主 `normalize` / `result` / `serialize` 边界只读数据描述符并执行同一 limits。
 
 ### PO-6 结构和 native 伪装
 
@@ -80,7 +84,7 @@
 ### PO-7 跨运行时一致性
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
-- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace`）。
+- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；错误归一化（`name` / `message` / `code`、数组 / 函数 / 普通对象抛出描述、数值 code 字符串化）与有界错误 / 日志行为在两个运行时对齐（`packages/verification/src/engine/adversarial.test.ts`）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace` 的可观察性，以及 `vm` 将 `Error` 全局绑定与 `Error.prepareStackTrace` 锁定为不可写 / 不可配置）。
 
 ### PO-8 去特征面
 

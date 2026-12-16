@@ -104,7 +104,7 @@ createSandbox(options)
 ## 确定性
 
 - `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由 `identity.ts` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
-- QuickJS 与 `vm` 都经 `runtime/normalize.ts` 的 `normalizeResultPayload()` 解码序列化树与截断标记；合法树被还原，格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`；无痕清理源码由 `shim/environment.ts` 的 `bootstrapGlobals()` 生成；
+- QuickJS 与 `vm` 都经 `runtime/normalize.ts` 的 `normalizeResultPayload()` 解码序列化树与截断标记：只经自有数据描述符读取字段，拒绝 accessor / Proxy，嵌套与类型截断传播到结果，宿主侧执行深度 / 条目 / 字符串上限；格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`，定时器排空与日志同样严格；无痕清理源码由 `shim/environment.ts` 的 `bootstrapGlobals()` 生成；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
 - 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）。
 
@@ -140,7 +140,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
    形状（shim）实现，没有真实渲染、媒体管线、WebRTC 或网络，也没有真实的
    事件循环与 Worker 线程；相关探测会暴露缺口。
 5. **不保证 `Error.prepareStackTrace` 的隐蔽性。** `vm` 运行时为了清理宿主栈
-   帧会安装该属性（不可枚举、已 native 伪装），高级检测仍可通过 `typeof Error.prepareStackTrace` 观察；`quickjs` 不安装它。
+   帧会安装该属性（不可枚举、已 native 伪装），并在引导后把该属性与 `Error` 全局绑定锁定为不可写 / 不可配置以防 guest 关闭或覆盖过滤；高级检测仍可通过 `typeof Error.prepareStackTrace` 观察，且 `globalThis.Error` 的描述符因此与浏览器不同；`quickjs` 不安装它。
 
 ## 已知检测缺口
 
@@ -153,6 +153,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 - `Intl` 是 en-US 基线实现，不包含完整 CLDR 数据；非 en-US 的复杂格式可能
   与真实浏览器不同；
 - `vm` 为了过滤宿主栈帧仍安装 `Error.prepareStackTrace`（不可枚举、已 native 伪装）；`quickjs` 已不安装它，但 `Error.prototype` 仍保留 QuickJS 的 `stack` 访问器；
+- 宿主侧错误描述现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter），但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`；被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。`vm` 的未捕获异常栈提取与 `isVmTimeout` 也仍可被 guest 自有 `stack` getter / 伪造 `code` 触发（后者保守失败关闭为超时）；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
   （可切换到 `clock.mode = "real"`，但会失去确定性）；
 - WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是 WebIDL 原型访问器；

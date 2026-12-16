@@ -70,6 +70,7 @@
 - 求解：等式 / 不等式 / truthiness / typeof / 区间；路径内的矛盾进入 `contradictions`，全局 may 事实只有在全部观察一致时才产生 `deductions`。
 - 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
 - 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
+- 输入不完整：抽象解释未收敛 / 含 `eval`/`with` 等不精确作用域，或类型结果 `complete=false` 时，不把部分状态当作普通 may 事实：相关绑定只输出 `unknown` 观察、跳过不完整类型结果，并记 `constraints-input-incomplete` 与 `complete=false`。推论要求同绑定的常量、区间、类型、truthiness 等跨类别观察彼此一致才输出；严格关系界（`<` / `>`）参与冲突检测，`=== 0` 与 `=== -0` 归一为同一等式键，NaN 不进入数值区间。
 
 ### 5.3 类型与作用系统（`type-system.ts`）
 
@@ -120,7 +121,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 - 差分只在相同输入、环境与观测面下分别**未插桩**执行原程序与候选，且两侧完整、出现首个可观测差异时才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段）；超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
-动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。
+动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，未绑定 trace 记 `trace-unbound`。
 
 ### 5.10 静态 / 动态 / 混合覆盖矩阵
 

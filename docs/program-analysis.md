@@ -142,21 +142,24 @@ const dataflow = buildDataFlow(program, { references });
 
 ## Fail-closed 与边界
 
-- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`。
-- 反射 / 别名 mutation（`Object.assign` / `Object.defineProperty` / `Reflect.set`、`const p = o; p.m = g`）以及对象逃逸（`mutate(o)`、`p = o`、`return o`、放数组 / 对象容器）都会使方法解析降级为 `unresolved`（`non-literal-object`），不再错误地解析为 `method`。
+- 直接 `eval` / `with`、动态成员、未解析调用会降低置信度并写入 `limitations`；存在直接 / 间接 / 成员 / 可选 `eval`、`Function` 构造器或 `with` 时，调用解析程序级拒绝静态目标（`direct-eval` / `function-constructor` / `with-statement`），不再在可改写作用域中猜测调用目标。效果归纳覆盖声明 / `catch` 解构模式与计算写键（含 `ToPropertyKey` 调用）。
+- 反射 / 别名 mutation（`Object.assign` / `Object.defineProperty` / `Reflect.set`、`const p = o; p.m = g`）以及对象逃逸（`mutate(o)`、`p = o`、`return o`、放数组 / 对象容器）都会使方法解析降级为 `unresolved`（`non-literal-object`），不再错误地解析为 `method`。逃逸判定同时覆盖解构 / `for-in` / `for-of` 的成员写目标、可选调用 / 标签模板实参、箭头与函数返回、括号 / 逗号表达式包装、嵌套成员链写、`delete o?.m`、别名链、解构默认别名、类字段初始化器别名、计算键、强转 / 更新表达式与 `with` 对象，以及对象字面量方法 / getter 中对 `this` 的写入或逃逸；动态键或 spread 造成的未知形状以 `dynamic-object-shape` 报告，解构 / 默认参数与 `catch` 绑定以 `parameter-or-local-binding` 报告。
+- 引用集合覆盖解构声明 / 赋值模式的静态键与默认值（按求值顺序只收集一次）、`catch` 模式、`delete` 写入以及 `for-in` / `for-of` 目标读取；类静态块与 `with` 体内的变量声明定义同样入册且不重复。
+- 索引 / 抽象解释：NaN 与空区间不会制造可证明常量或错误相等；关系比较只对已证明数值的 `constant` / `interval` 精化，未知或可强转值（`valueOf` 副作用）不缩窄为区间；`-0` / `0` 关系比较保持区间或保留 `-0`；含嵌套副作用（赋值、更新、调用）的表达式按保守 `unknown` 求值并按规定求值顺序应用状态效果；类计算键 / 静态块、对象方法计算键、解构模式与默认值、`for-in/of` 迭代钩子、`await` / `yield` / spread 均保守应用副作用并失效捕获 / 全局；属性读取 / 写入 / `delete` 会使捕获绑定与全局失效；可选调用 / 可选成员按弱更新汇合；`budget-exhausted` 或 `eval`/`with`/`try` 不精确作用域下，非字面量分支可行性退化为 `both` 且抑制 findings；含 `try` 的函数保留 `implicit-throw` 限制并抑制非字面量分支 findings。
 - `Function(...)`、间接 / 成员 / 可选 `eval` 会标记 `dynamic-code`，抑制非字面量的 `infeasible-branch` 并令 `complete=false`；字面量 `constant-branch` 仍可保留。
+- 静态污点覆盖解构默认值、对象 / 成员计算键、调用 callee 与标签模板 tag 表达式；对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`。
 - tagged template 目前不作为 sink 建模；出现时 taint 标记 `tagged-template-not-modeled` 并令 `complete=false`（不会静默当作安全）。
 - 运行时观察出现静态未解释的 taint flow（`dynamicOnly > 0`）会令 `dynamic.complete=false` 与顶层 `complete=false`；请求的分析层抛错/无结果时，该层 `complete` 不再默认为 true。
 - 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。
-- CFG 对 `try/catch` 与 `switch` 采用保守过近似；数据流结论必须与 pass 自身的守卫共同使用。
+- CFG 对 `try/catch` 与 `switch` 采用保守过近似；`return` / `throw` / `break` / `continue` 的中止完成经内层 `finally` 路由，`finally` 的正常完成恢复待完成目标，`finally` 内的中止完成覆盖待完成目标，入口到 `finally` 的保守边仍保留以覆盖隐式异常；数据流结论必须与 pass 自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
   数值转换才会清除。
 - 调用后，被闭包写入的外层绑定与未绑定全局会降级为 unknown / 新符号；
   调用前证明的常量不能无条件沿用到调用后。
 - 字段写入不作为根绑定重定义；闭包访问、动态成员（`[*]`）等不可见结构会
   令数据流 `complete=false`。
-- 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效； getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾。
-- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。
+- 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效； getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾；关系比较的假分支保留为不透明 `falsy` 约束而不是反向不等式，从而保留 `NaN` 可达路径（不再误判 `unsat`），直接与 `NaN` 的关系约束为 `unsat`，`===`/`!==` 正确处理 `NaN`、`-0` 与 `undefined`。
+- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。不完整 concolic 结果（`complete !== true`）不参与匹配并记 `concolic-incomplete`；交叉验证要求 trace 已绑定源码（缺失记 `trace-unbound`）。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 
 ## 快照事实契约
@@ -164,9 +167,10 @@ const dataflow = buildDataFlow(program, { references });
 `packages/restore/src/transformer/analysis/facts.ts` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：
 
 - 一次快照绑定同一份源码指纹与 AST 版本；读取点身份由 AST 节点身份、
-  绑定 key 与 CFG 位置共同确定，同一行的两个读取点是两个目标；
+  绑定 key 与 CFG 位置共同确定，同一行的两个读取点是两个目标；`op-facts.ts` 的 op 级快照标识绑定 `sourceHash + astVersion + version`；
 - 查询返回 `proven` / `unknown` / `contradicted`，并携带 `version`、 `snapshotId`、依赖定义、覆盖范围和稳定原因码；只有当前快照上的 `proven` 事实可被守卫采用；
-- 源码指纹不符、位置歧义、依赖缺失、未收敛、预算耗尽与未初始化一律 `unknown`；同一有效前提下独立证据冲突为 `contradicted`；
+- 源码指纹不符、位置歧义（含重复标识符来源）、依赖缺失、未收敛、预算耗尽、TDZ 与缺失位置、未建模控制（`try` / `switch` / 循环写目标 / 解构赋值、解构模式 / 默认值 / 计算键 / 声明模式中的写入、可选链短路跳过区域的写入）、闭包写入、类效果、只读 / 动态代码可写全局、脚本顶层 `var` / hoisted 被全局对象成员写（含计算键通配与 `defineProperty`，原因码 `global-alias-write`）与预算耗尽一律 `unknown`；同一有效前提下独立证据或观察冲突为 `contradicted` 并清空值 / 依赖；
+- 证据与观察按快照版本隔离，跨快照证据不参与当前结论；消费外部事实时未签发、来源不符或版本过期的事实以 `stale-snapshot` / 来源不符拒绝并清空载荷；
 - 提交改写后调用 `advance()` 推进版本，旧事实只能以 `stale-snapshot` 被拒绝，下一次查询从当前 AST 重新构建分析。
 
 ## 试验性标量传播
@@ -208,7 +212,7 @@ const dataflow = buildDataFlow(program, { references });
   的可行路径；
 - 别名链（`var d = dec`）与常量池分派（`T.a` / `A[0]`）同样
   需要唯一到达定义；常量池对象一旦存在属性写入或 `Object.assign` / `Reflect.set` 等反射改写就整体放弃；
-- 捕获绑定、直接 `eval` / `with`、未收敛、符号预算截断、或抽象解释与
+- 捕获绑定、直接 `eval` / `with`、存在动态代码时纯字符串方法 / 聚合常量折叠、派生类构造器 `super()` 前的 `this` 读取（可能抛出）、未收敛、符号预算截断、或抽象解释与
   符号执行出现 `layer-disagreement` 时一律保持原样；
 - 直接字面量实参与直接函数绑定不构建 CFG，避免给常见路径增加成本。
 
