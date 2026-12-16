@@ -8,7 +8,7 @@ import {
   extractReferences,
 } from "./references.js";
 import { reachableIds } from "./taint-findings.js";
-import { evalExpr } from "./taint-flow.js";
+import { evalExpr, observeEvaluation } from "./taint-flow.js";
 import { emptyInfo, joinInfo, joinState, overrideKey } from "./taint-state.js";
 import type {
   TaintAnalysisRecord,
@@ -18,6 +18,8 @@ import type {
   TaintCallGraphEntry,
   TaintCallGraphInput,
   TaintCallGraphResolution,
+  TaintCallReference,
+  TaintEvaluationContext,
   TaintFunctionCFG,
   TaintInfo,
   TaintReferenceIndex,
@@ -124,6 +126,26 @@ function toArray<T>(value: TaintCallGraphCollection<T> | undefined) {
  * `overrides: Map<callNodeId, TaintInfo>` 供第二轮分析使用。
  *
  */
+type CallArgumentInfos = readonly TaintInfo[] | null;
+
+type ArgumentInfosReader = (
+  callerCfg: TaintFunctionCFG,
+  caller: TaintAnalysisRecord,
+  call: TaintCallReference | null
+) => CallArgumentInfos;
+
+interface EdgeProcessingInput {
+  readonly edge: TaintCallEdge;
+  readonly graph: TaintCallGraphResolution;
+  readonly records: ReadonlyMap<TaintFunctionCFG, TaintAnalysisRecord>;
+  readonly mainCfg: TaintFunctionCFG;
+  readonly callsById: ReadonlyMap<unknown, TaintCallDescriptor>;
+  readonly seeds: Map<TaintFunctionCFG, Map<string, TaintInfo>>;
+  readonly overrides: Map<string, TaintInfo>;
+  readonly argumentInfosAt: ArgumentInfosReader;
+}
+
+/** 过程间传播：把调用点实参与 return 摘要桥接到 callee 形参种子。 */
 export function computeInterprocedural(
   callGraph: TaintCallGraphInput | undefined,
   graph: TaintCallGraphResolution,
@@ -145,6 +167,38 @@ export function computeInterprocedural(
     }
   }
 
+  const callArguments = new Map<object, Map<object, readonly TaintInfo[]>>();
+
+  const argumentInfosAt: ArgumentInfosReader = (callerCfg, caller, call) => {
+    const callNode = call?.path?.node;
+
+    if (!callNode || typeof callNode !== "object") {
+      return null;
+    }
+
+    let cached = callArguments.get(callerCfg);
+
+    if (!cached) {
+      cached = new Map<object, readonly TaintInfo[]>();
+      observeEvaluation(
+        callerCfg,
+        caller.ctx,
+        caller.inStates,
+        reachableIds(callerCfg),
+        {
+          onCall: (site) => {
+            if (site.path.node) {
+              cached?.set(site.path.node, site.arguments);
+            }
+          },
+        }
+      );
+      callArguments.set(callerCfg, cached);
+    }
+
+    return cached.get(callNode) ?? null;
+  };
+
   for (const record of records.values()) {
     record.returnTaint = computeReturnTaint(record);
   }
@@ -154,84 +208,135 @@ export function computeInterprocedural(
       continue;
     }
 
-    const callerCfg =
-      graph.byKey.get(edge.caller ?? edge.callerId ?? edge.from) ?? mainCfg;
-
-    const calleeCfg = graph.byKey.get(edge.callee ?? edge.calleeId ?? edge.to);
-
-    if (!callerCfg || !calleeCfg) {
-      continue;
-    }
-
-    const caller = records.get(callerCfg);
-    const callee = records.get(calleeCfg);
-
-    if (!caller || !callee) {
-      continue;
-    }
-
-    const callNodeId = resolveCallNodeId(edge, callsById, caller.refs);
-
-    if (callNodeId == null) {
-      continue;
-    }
-
-    const call = findCallReference(
-      caller.refs,
-      callNodeId,
-      callsById.get(edge.callId)?.name
-    );
-
-    const params = (callee.refs.entryDefs ?? []).filter(
-      (definition) => definition.defKind === "param"
-    );
-
-    // return 摘要与形参无关：零形参 callee 仍可能返回 source。必须在 params
-    // 早退之前记录 override，否则 `function g(){return document.cookie}` 永不传播。
-    if (callee.returnTaint && callee.returnTaint.sources.size > 0) {
-      const key = overrideKey(callerCfg, callNodeId);
-      overrides.set(key, joinInfo(overrides.get(key), callee.returnTaint));
-    }
-
-    if (params.length === 0) {
-      continue;
-    }
-
-    caller.ctx.currentNodeId = callNodeId;
-    caller.ctx.currentLoc = call?.loc ?? null;
-
-    const state = new Map(
-      caller.outStates.get(callNodeId) ?? caller.inStates.get(callNodeId) ?? []
-    );
-
-    const paramState = new Map<string, TaintInfo>();
-
-    for (const [index, parameter] of params.entries()) {
-      const argument = call?.path?.get("arguments")[index];
-
-      let info = emptyInfo();
-
-      if (argument?.node) {
-        // SAFETY: a call argument path with a node resolves to an evaluable AST node.
-        const target = (
-          argument.node.type === "SpreadElement"
-            ? argument.get("argument")
-            : argument
-        ) as typeof argument;
-        info = evalExpr(target, state, caller.ctx);
-      }
-
-      if (info.sources.size > 0 || info.unknown) {
-        paramState.set(parameter.accessPath, info);
-      }
-    }
-
-    if (paramState.size > 0) {
-      seeds.set(calleeCfg, mergeStates(seeds.get(calleeCfg), paramState));
-    }
+    processCallEdge({
+      edge,
+      graph,
+      records,
+      mainCfg,
+      callsById,
+      seeds,
+      overrides,
+      argumentInfosAt,
+    });
   }
 
   return { seeds, overrides };
+}
+
+/** 处理单条调用边并合并 callee 种子 / override。 */
+function processCallEdge(input: EdgeProcessingInput) {
+  const {
+    edge,
+    graph,
+    records,
+    mainCfg,
+    callsById,
+    seeds,
+    overrides,
+    argumentInfosAt,
+  } = input;
+  const callerCfg =
+    graph.byKey.get(edge.caller ?? edge.callerId ?? edge.from) ?? mainCfg;
+  const calleeCfg = graph.byKey.get(edge.callee ?? edge.calleeId ?? edge.to);
+
+  if (!callerCfg || !calleeCfg) {
+    return;
+  }
+
+  const caller = records.get(callerCfg);
+  const callee = records.get(calleeCfg);
+
+  if (!caller || !callee) {
+    return;
+  }
+
+  const callNodeId = resolveCallNodeId(edge, callsById, caller.refs);
+
+  if (callNodeId == null) {
+    return;
+  }
+
+  const call = findCallReference(
+    caller.refs,
+    callNodeId,
+    callsById.get(edge.callId)?.name
+  );
+  const params = (callee.refs.entryDefs ?? []).filter(
+    (definition) => definition.defKind === "param"
+  );
+
+  // return 摘要与形参无关：零形参 callee 仍可能返回 source。必须在 params
+  // 早退之前记录 override，否则 `function g(){return document.cookie}` 永不传播。
+  if (
+    callee.returnTaint &&
+    (callee.returnTaint.sources.size > 0 || callee.returnTaint.unknown)
+  ) {
+    const key = overrideKey(callerCfg, callNodeId);
+    overrides.set(key, joinInfo(overrides.get(key), callee.returnTaint));
+  }
+
+  if (params.length === 0) {
+    return;
+  }
+
+  const captured = argumentInfosAt(callerCfg, caller, call);
+  let state: Map<string, TaintInfo> | null = null;
+
+  if (!captured) {
+    caller.ctx.currentNodeId = callNodeId;
+    caller.ctx.currentLoc = call?.loc ?? null;
+    state = new Map(caller.inStates.get(callNodeId) ?? []);
+  }
+
+  const paramState = new Map<string, TaintInfo>();
+
+  for (const [index, parameter] of params.entries()) {
+    const info = parameterArgumentInfo(
+      captured,
+      state,
+      caller.ctx,
+      call,
+      index
+    );
+
+    if (info.sources.size > 0 || info.unknown) {
+      paramState.set(parameter.accessPath, info);
+    }
+  }
+
+  if (paramState.size > 0) {
+    seeds.set(calleeCfg, mergeStates(seeds.get(calleeCfg), paramState));
+  }
+}
+
+/** 解析某个形参对应的实参污点信息。 */
+function parameterArgumentInfo(
+  captured: CallArgumentInfos,
+  state: Map<string, TaintInfo> | null,
+  ctx: TaintEvaluationContext,
+  call: TaintCallReference | null,
+  index: number
+) {
+  if (captured) {
+    return captured[index] ?? emptyInfo();
+  }
+
+  if (!state) {
+    return emptyInfo();
+  }
+
+  const argument = call?.path?.get("arguments")?.[index];
+
+  if (!argument?.node) {
+    return emptyInfo();
+  }
+
+  // SAFETY: a call argument path with a node resolves to an evaluable AST node.
+  const target = (
+    argument.node.type === "SpreadElement" ? argument.get("argument") : argument
+  ) as typeof argument;
+
+  return evalExpr(target, state, ctx);
 }
 
 function mergeStates(
@@ -480,13 +585,50 @@ function dynamicCalleeName(callee: t.Node | null | undefined): string | null {
     if (property === "constructor") {
       const receiver = dynamicCalleeName(callee.object);
 
-      if (receiver === "Function") {
+      if (
+        receiver === "eval" ||
+        receiver === "Function" ||
+        isFunctionConstructorRef(callee.object)
+      ) {
         return "Function";
       }
     }
   }
 
   return null;
+}
+
+/** Function、Function.prototype(.constructor) 与函数字面量的 constructor。 */
+function isFunctionConstructorRef(node: t.Node | null | undefined): boolean {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isIdentifier(node)) {
+    return node.name === "Function";
+  }
+
+  if (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node)
+  ) {
+    return true;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const property = staticKeyOf(node.property, node.computed, "reference");
+
+    if (property === "Function") {
+      return true;
+    }
+
+    if (property === "prototype" || property === "constructor") {
+      return isFunctionConstructorRef(node.object);
+    }
+  }
+
+  return false;
 }
 
 /**

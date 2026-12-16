@@ -7,7 +7,7 @@ import type {
   DefinitionSite,
   DefUseRecord,
 } from "./dataflow-types.js";
-import { isClassNode, isFunctionNode } from "./op-ast.js";
+import { staticKeyOf } from "./op-ast.js";
 import type { ReferenceAccess, ReferenceDef } from "./references.js";
 
 /**
@@ -470,30 +470,20 @@ function scanDynamic(root: t.Node, found: Set<string>) {
       continue;
     }
 
-    if (isFunctionNode(node) || isClassNode(node)) {
-      continue;
-    }
-
     if (t.isWithStatement(node)) {
       found.add("with");
     }
 
-    if (t.isCallExpression(node) && isIdentifierNamed(node.callee, "eval")) {
-      found.add("eval");
-    }
-
     if (
-      (t.isCallExpression(node) || t.isNewExpression(node)) &&
-      isIdentifierNamed(node.callee, "Function")
+      t.isCallExpression(node) ||
+      t.isOptionalCallExpression(node) ||
+      t.isNewExpression(node)
     ) {
-      found.add("function-constructor");
-    }
+      const target = dynamicCalleeTarget(node.callee);
 
-    if (
-      t.isOptionalCallExpression(node) &&
-      isIdentifierNamed(node.callee, "eval")
-    ) {
-      found.add("eval");
+      if (target) {
+        found.add(target);
+      }
     }
 
     for (const key of t.VISITOR_KEYS[node.type] ?? []) {
@@ -512,8 +502,66 @@ function scanDynamic(root: t.Node, found: Set<string>) {
   }
 }
 
-function isIdentifierNamed(node: t.Node | null | undefined, name: string) {
-  return t.isIdentifier(node, { name });
+function dynamicCalleeTarget(callee: t.Node | null | undefined) {
+  if (!callee) {
+    return null;
+  }
+
+  if (t.isIdentifier(callee)) {
+    if (callee.name === "eval") {
+      return "eval";
+    }
+
+    return callee.name === "Function" ? "function-constructor" : null;
+  }
+
+  if (t.isSequenceExpression(callee)) {
+    return dynamicCalleeTarget(callee.expressions.at(-1));
+  }
+
+  if (t.isParenthesizedExpression(callee)) {
+    return dynamicCalleeTarget(callee.expression);
+  }
+
+  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
+    const property = staticKeyOf(callee.property, callee.computed, "reference");
+
+    if (property === "eval") {
+      return "eval";
+    }
+
+    if (property === "Function") {
+      return "function-constructor";
+    }
+
+    if (
+      property === "call" ||
+      property === "apply" ||
+      property === "prototype"
+    ) {
+      return dynamicCalleeTarget(callee.object);
+    }
+
+    if (property === "constructor") {
+      const receiver = dynamicCalleeTarget(callee.object);
+
+      if (receiver) {
+        return "function-constructor";
+      }
+
+      return isFunctionLikeValue(callee.object) ? "function-constructor" : null;
+    }
+  }
+
+  return null;
+}
+
+function isFunctionLikeValue(node: t.Node | null | undefined) {
+  return (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node)
+  );
 }
 
 function isDirectDefinitionKind(kind: string): kind is DefinitionKind {
@@ -536,7 +584,7 @@ export function collectLimitations({
   const limitations: string[] = [];
 
   if (dynamic.includes("eval")) {
-    limitations.push("直接 eval 可创建或改写静态分析看不到的绑定");
+    limitations.push("直接或间接 eval 可创建或改写静态分析看不到的绑定");
   }
 
   if (dynamic.includes("with")) {

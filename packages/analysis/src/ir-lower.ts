@@ -27,6 +27,7 @@ import type {
 } from "./ir-core.js";
 import { UNLOWERED, coverageRecords, familyOf, layoutFor } from "./ir-ops.js";
 import type { LayoutField, LayoutLookupRole, OpLayout } from "./ir-ops.js";
+import { staticKeyOf } from "./op-ast.js";
 import type { BindingTable } from "./op-symbol.js";
 
 interface LowerPath {
@@ -641,7 +642,7 @@ function isIRValue(value: unknown): value is IRValue {
   return typeof id === "number" && Boolean(def && typeof def === "object");
 }
 
-/** 判断程序是否包含 `with` 或直接 `eval`（保守地标记全部标识符）。 */
+/** 判断程序是否包含 `with` 或 eval / Function 构造（保守地标记全部标识符）。 */
 export function containsDynamicScope(program: t.Node) {
   const stack = [program];
 
@@ -652,14 +653,7 @@ export function containsDynamicScope(program: t.Node) {
       continue;
     }
 
-    if (t.isWithStatement(node)) {
-      return true;
-    }
-
-    if (
-      t.isCallExpression(node) &&
-      t.isIdentifier(node.callee, { name: "eval" })
-    ) {
+    if (t.isWithStatement(node) || isDynamicInvocation(node)) {
       return true;
     }
 
@@ -679,4 +673,65 @@ export function containsDynamicScope(program: t.Node) {
   }
 
   return false;
+}
+
+/** 判断调用 / new 是否可能执行动态代码（直接、可选、间接 eval 与 Function 构造）。 */
+function isDynamicInvocation(node: t.Node) {
+  if (
+    !t.isCallExpression(node) &&
+    !t.isOptionalCallExpression(node) &&
+    !t.isNewExpression(node)
+  ) {
+    return false;
+  }
+
+  return isDynamicCallee(node.callee);
+}
+
+function isDynamicCallee(callee: t.Node | null | undefined): boolean {
+  if (!callee) {
+    return false;
+  }
+
+  if (t.isIdentifier(callee)) {
+    return callee.name === "eval" || callee.name === "Function";
+  }
+
+  if (t.isSequenceExpression(callee)) {
+    return isDynamicCallee(callee.expressions.at(-1));
+  }
+
+  if (t.isParenthesizedExpression(callee)) {
+    return isDynamicCallee(callee.expression);
+  }
+
+  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
+    const property = staticKeyOf(callee.property, callee.computed, "reference");
+
+    if (property === "eval" || property === "Function") {
+      return true;
+    }
+
+    if (
+      property === "call" ||
+      property === "apply" ||
+      property === "prototype"
+    ) {
+      return isDynamicCallee(callee.object);
+    }
+
+    if (property === "constructor") {
+      return isDynamicCallee(callee.object) || isFunctionLike(callee.object);
+    }
+  }
+
+  return false;
+}
+
+function isFunctionLike(node: t.Node | null | undefined) {
+  return (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node)
+  );
 }

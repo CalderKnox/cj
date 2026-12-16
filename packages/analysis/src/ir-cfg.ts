@@ -92,6 +92,7 @@ const MAY_THROW = new Set([
   "jsir.new_expression",
   "jsir.tagged_template_expression",
   "jsir.await_expression",
+  "jsir.yield_expression",
   "jsir.import_expression",
   "jsir.member_expression",
   "jsir.member_expression_ref",
@@ -137,6 +138,17 @@ const mayThrowOp = (op: IROp) => {
 
   if (op.name === "jsir.variable_declarator") {
     return op.segments.id != null && !simpleRef(op.segments.id);
+  }
+
+  if (
+    op.name === "jsir.object_property" ||
+    op.name === "jsir.object_property_ref" ||
+    op.name === "jsir.object_method" ||
+    op.name === "jsir.class_method" ||
+    op.name === "jsir.class_private_method" ||
+    op.name === "jsir.class_property"
+  ) {
+    return op.attributes.computed === true;
   }
 
   return false;
@@ -747,6 +759,16 @@ class OpCFGBuilder {
     }
   };
 
+  private readonly finalizerSignature = () => {
+    const entries: string[] = [];
+
+    for (const [id, targets] of this.finalizerPostTargets) {
+      entries.push(`${id}:${[...targets].sort((a, b) => a - b).join(",")}`);
+    }
+
+    return entries.sort().join(";");
+  };
+
   private readonly buildClassPlans = () => {
     for (const bodyOp of this.module.ops) {
       if (bodyOp.name !== "jsir.class_body") {
@@ -754,8 +776,9 @@ class OpCFGBuilder {
       }
 
       const ops = bodyOp.regions.body?.block?.ops ?? [];
-      const keys: { entry: number; exit: IROp }[] = [];
-      const statics: { entry: number; exit: IROp }[] = [];
+      const keys: { entry: number; exit: number }[] = [];
+      const statics: { entry: number; exit: number }[] = [];
+      const keyPhase = new Set<number>();
       let keyOps: IROp[] = [];
 
       const setNoNext = (op: IROp) => {
@@ -772,10 +795,12 @@ class OpCFGBuilder {
         const computed = op.attributes.computed === true;
 
         if (computed && keyOps.length > 0) {
-          const last = keyOps.at(-1);
+          const first = keyOps[0];
 
-          if (last) {
-            keys.push({ entry: runtimeEntryId(keyOps[0] ?? last), exit: last });
+          if (first) {
+            // 计算键表达式求值后再执行元素 op 完成 ToPropertyKey 边界。
+            keys.push({ entry: runtimeEntryId(first), exit: op.id });
+            keyPhase.add(op.id);
           }
         } else {
           for (const keyOp of keyOps) {
@@ -789,9 +814,11 @@ class OpCFGBuilder {
           const entry = regionEntry(op.regions.body);
 
           if (entry == null) {
-            setNoNext(op);
+            if (!keyPhase.has(op.id)) {
+              setNoNext(op);
+            }
           } else {
-            statics.push({ entry, exit: op });
+            statics.push({ entry, exit: op.id });
           }
 
           continue;
@@ -805,15 +832,23 @@ class OpCFGBuilder {
           const entry = regionEntry(op.regions.value);
 
           if (entry == null) {
-            setNoNext(op);
+            if (!keyPhase.has(op.id)) {
+              setNoNext(op);
+            }
           } else {
-            statics.push({ entry, exit: op });
+            // 值与键的阶段解耦：静态值出口独立于计算键强制转换 op。
+            statics.push({
+              entry,
+              exit: regionExit(op.regions.value) ?? op.id,
+            });
           }
 
           continue;
         }
 
-        setNoNext(op);
+        if (!keyPhase.has(op.id)) {
+          setNoNext(op);
+        }
       }
 
       for (const keyOp of keyOps) {
@@ -835,7 +870,7 @@ class OpCFGBuilder {
 
         const next = units[index + 1]?.entry ?? null;
 
-        this.classOverrides.set(unit.exit.id, {
+        this.classOverrides.set(unit.exit, {
           next,
           body: bodyOp,
         });
@@ -858,9 +893,19 @@ class OpCFGBuilder {
 
   run() {
     // 先求最终块的完成去向，再生成边；固定点处理 finally 内嵌套跳转。
-    for (let round = 0; round < 4; round++) {
+    const maxRounds = Math.max(2, this.module.ops.length + 1);
+    let previous = "";
+
+    for (let round = 0; round < maxRounds; round++) {
       this.continuationCache.clear();
       this.scanCompletions();
+      const signature = this.finalizerSignature();
+
+      if (signature === previous) {
+        break;
+      }
+
+      previous = signature;
     }
 
     this.continuationCache.clear();

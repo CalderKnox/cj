@@ -1,3 +1,5 @@
+import { positiveInteger } from "@cj/core/shared/budgets.js";
+
 import type { FunctionCFG } from "./cfg.js";
 import {
   buildDefUse,
@@ -177,8 +179,10 @@ export function analyzeReachingDefinitions(
     transfer: (nodeId, state) => transferReaching(nodeId, state, groups),
     join: joinSets,
     equal: setsEqual,
-    maxIterations:
-      options.maxIterations ?? definitionBudget(cfg, definitions.length),
+    maxIterations: positiveInteger(
+      options.maxIterations,
+      definitionBudget(cfg, definitions.length)
+    ),
   });
 
   sortDefinitionStates(solved.inStates, groups.rank);
@@ -238,7 +242,10 @@ export function analyzeLiveness(
       transferLiveness(cfg, nodeId, state, useByNode, defByNode),
     join: joinSets,
     equal: setsEqual,
-    maxIterations: options.maxIterations ?? keyBudget(cfg, keyCount),
+    maxIterations: positiveInteger(
+      options.maxIterations,
+      keyBudget(cfg, keyCount)
+    ),
   });
 
   sortKeyStates(solved.inStates);

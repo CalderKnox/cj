@@ -1,3 +1,4 @@
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 import {
   applyUnaryOperator,
   isPrimitiveConstant,
@@ -78,7 +79,7 @@ export function runDataflow(
   // 一次这些 key，任何调用 op 之后把它们（以及未绑定全局）降级为
   // unknown，与抽象解释的调用边界保持一致。
   const capturedKeys = capturedWriteKeys(module);
-  const maxVisits = options.maxVisits ?? DEFAULT_MAX_VISITS;
+  const maxVisits = positiveInteger(options.maxVisits, DEFAULT_MAX_VISITS);
   const states = new Map<string, AbstractState>();
   const values = new Map<number, AbstractValue>();
   const queue: string[] = [];
@@ -598,15 +599,27 @@ function declaratorTransfer(
   capturedKeys?: ReadonlySet<string>
 ) {
   const target = assignmentTargetOf(op.segments.id);
+  const declaration = declarationOfDeclarator(op);
+  const isVar = declaration?.attributes.kind === "var";
+  const keepsExisting =
+    op.segments.init == null &&
+    isVar &&
+    target.kind === "identifier" &&
+    state.has(target.key);
   const value = op.segments.init
     ? operandValue(op.segments.init, values)
     : isLoopBindingDeclarator(op)
       ? UNKNOWN
-      : constantValue(undefined);
+      : keepsExisting && target.kind === "identifier"
+        ? (state.get(target.key) ?? UNKNOWN)
+        : constantValue(undefined);
 
   if (target.kind === "identifier") {
     const next = new Map(state);
-    next.set(target.key, value);
+
+    if (!keepsExisting) {
+      next.set(target.key, value);
+    }
 
     return {
       value,
@@ -630,8 +643,8 @@ function declaratorTransfer(
   } satisfies TransferResult;
 }
 
-/** `for-in` / `for-of` 左值声明每次迭代由迭代器赋值，不能当作 undefined。 */
-function isLoopBindingDeclarator(op: IROp) {
+/** 读取 declarator 所在的 VariableDeclaration（若存在）。 */
+function declarationOfDeclarator(op: IROp) {
   const declarations = op.block?.region;
   const declaration = declarations?.parent;
 
@@ -639,6 +652,17 @@ function isLoopBindingDeclarator(op: IROp) {
     declarations?.field !== "declarations" ||
     declaration?.name !== "jsir.variable_declaration"
   ) {
+    return null;
+  }
+
+  return declaration;
+}
+
+/** `for-in` / `for-of` 左值声明每次迭代由迭代器赋值，不能当作 undefined。 */
+function isLoopBindingDeclarator(op: IROp) {
+  const declaration = declarationOfDeclarator(op);
+
+  if (!declaration) {
     return false;
   }
 

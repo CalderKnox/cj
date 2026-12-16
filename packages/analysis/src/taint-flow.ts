@@ -59,7 +59,13 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 
   const { node } = path;
 
-  if (isFunctionNode(node) || isClassNode(node)) {
+  if (isFunctionNode(node)) {
+    return emptyInfo();
+  }
+
+  if (isClassNode(node)) {
+    evalClass(path, state, ctx);
+
     return emptyInfo();
   }
 
@@ -70,6 +76,16 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 
     case "ThisExpression": {
       return lookupPath("this", state);
+    }
+
+    case "ParenthesizedExpression":
+    case "TypeCastExpression":
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+    case "TSTypeAssertion":
+    case "TSNonNullExpression":
+    case "TSInstantiationExpression": {
+      return evalExpr(path.get("expression"), state, ctx);
     }
 
     case "MemberExpression":
@@ -149,13 +165,13 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
     }
 
     case "TaggedTemplateExpression": {
+      const tagInfo = evalExpr(path.get("tag"), state, ctx);
       const quasi = path.get("quasi");
       const quasiInfo = unionPaths(
         quasi?.node?.expressions ? pathArray(quasi.get("expressions")) : [],
         state,
         ctx
       );
-      const tagInfo = evalExpr(path.get("tag"), state, ctx);
 
       return joinInfo(tagInfo, quasiInfo);
     }
@@ -343,6 +359,13 @@ function evalCall(
   });
 
   const policy = taintPolicyOf(callee, ctx.spec);
+  ctx.observer?.onCall?.({
+    path,
+    policy,
+    arguments: argumentInfos,
+    nodeId: ctx.currentNodeId,
+    loc: path.node.loc ?? ctx.currentLoc ?? null,
+  });
 
   if (policy.sanitized) {
     const sanitized: TaintInfo = {
@@ -453,6 +476,24 @@ function evaluateMemberChainSideEffects(
   }
 }
 
+function targetName(path: NodePath<t.Node | null> | null | undefined) {
+  const node = path?.node;
+
+  if (!node) {
+    return null;
+  }
+
+  if (t.isIdentifier(node)) {
+    return node.name;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    return staticName(node);
+  }
+
+  return null;
+}
+
 function evalAssignment(
   path: NodePath<t.AssignmentExpression>,
   state: Map<string, TaintInfo>,
@@ -460,24 +501,25 @@ function evalAssignment(
 ) {
   const { node } = path;
   const leftPath = path.get("left");
+  const directMember =
+    leftPath.node?.type === "MemberExpression" ||
+    leftPath.node?.type === "OptionalMemberExpression";
+  const accessPath = accessPathOf(leftPath, ctx.table);
 
   // 简单成员赋值先求值 LHS 引用（对象 / 计算键），再求值 RHS。
-  if (
-    leftPath.node?.type === "MemberExpression" ||
-    leftPath.node?.type === "OptionalMemberExpression"
-  ) {
+  if (directMember) {
     evaluateTargetEffects(leftPath, state, ctx);
   }
 
+  // 复合赋值在 RHS 求值前读取左值旧值。
+  const previous =
+    node.operator === "="
+      ? null
+      : lookupRead(accessPath, targetName(leftPath), state, ctx);
   const rightInfo = evalExpr(path.get("right"), state, ctx);
-  let info = rightInfo;
+  const info = previous ? joinInfo(previous, rightInfo) : rightInfo;
 
-  if (node.operator !== "=") {
-    const accessPath = accessPathOf(leftPath, ctx.table);
-    info = joinInfo(lookupPath(accessPath, state), rightInfo);
-  }
-
-  writeTarget(leftPath, cloneInfo(info), state, ctx);
+  writeTarget(leftPath, cloneInfo(info), state, ctx, !directMember);
 
   return info;
 }
@@ -540,7 +582,8 @@ function writeTarget(
   path: NodePath<t.Node | null> | null | undefined,
   info: TaintInfo,
   state: Map<string, TaintInfo>,
-  ctx: TaintEvaluationContext
+  ctx: TaintEvaluationContext,
+  evaluateMemberEffects = true
 ) {
   const node = path?.node;
 
@@ -556,10 +599,38 @@ function writeTarget(
         node.type === "MemberExpression" ||
         node.type === "OptionalMemberExpression"
       ) {
-        evaluateTargetEffects(path, state, ctx);
+        if (evaluateMemberEffects) {
+          evaluateTargetEffects(path, state, ctx);
+        }
+
+        const accessPath = accessPathOf(path, ctx.table);
+
+        writePath(state, accessPath, info);
+        ctx.observer?.onWrite?.({
+          path: node,
+          accessPath,
+          name: staticName(node),
+          info,
+          nodeId: ctx.currentNodeId,
+          loc: node.loc ?? ctx.currentLoc ?? null,
+        });
+
+        return;
       }
 
       writePath(state, accessPathOf(path, ctx.table), info);
+
+      return;
+    }
+
+    case "ParenthesizedExpression": {
+      writeTarget(
+        path.get("expression"),
+        info,
+        state,
+        ctx,
+        evaluateMemberEffects
+      );
 
       return;
     }
@@ -651,7 +722,7 @@ function writeTarget(
 function transferNode(
   node: TaintCFGNode,
   state: Map<string, TaintInfo>,
-  ctx: TaintAnalysisContext
+  ctx: TaintEvaluationContext
 ) {
   const { path } = node;
 
@@ -705,22 +776,45 @@ function transferNode(
 
     case "return":
     case "throw": {
-      const argument = path.get("argument");
+      const statement =
+        path.node.type === "ReturnStatement" ||
+        path.node.type === "ThrowStatement";
+      const target = statement ? path.get("argument") : path;
 
-      if (argument?.node) {
-        evalExpr(argument, state, ctx);
+      if (target?.node) {
+        evalExpr(target, state, ctx);
       }
 
       return state;
     }
 
     case "statement": {
-      if (isFunctionNode(ast) || isClassNode(ast)) {
+      if (isFunctionNode(ast)) {
+        return state;
+      }
+
+      if (isClassNode(ast)) {
+        evalClass(path, state, ctx);
+
         return state;
       }
 
       if (ast?.type === "ExpressionStatement") {
         evalExpr(path.get("expression"), state, ctx);
+      } else if (
+        ast?.type === "ExportNamedDeclaration" ||
+        ast?.type === "ExportDefaultDeclaration"
+      ) {
+        const declaration = path.get("declaration");
+
+        if (declaration?.node?.type === "VariableDeclaration") {
+          evalDeclaration(declaration, state, ctx);
+        } else if (
+          declaration?.node &&
+          isExpressionType(declaration.node.type)
+        ) {
+          evalExpr(declaration, state, ctx);
+        }
       } else if (isExpressionType(ast?.type)) {
         evalExpr(path, state, ctx);
       }
@@ -734,12 +828,292 @@ function transferNode(
   }
 }
 
-function evalDeclaration(
-  path: NodePath<t.Node>,
+function evalClass(
+  path: NodePath<t.Node | null>,
   state: Map<string, TaintInfo>,
-  ctx: TaintAnalysisContext
+  ctx: TaintEvaluationContext
 ) {
-  if (path.node.type !== "VariableDeclaration") {
+  const node = path.node;
+
+  if (!node || !isClassNode(node)) {
+    return;
+  }
+
+  const superPath = path.get("superClass");
+
+  if (!Array.isArray(superPath) && superPath?.node) {
+    evalExpr(superPath, state, ctx);
+  }
+
+  const bodyPath = path.get("body");
+  const body =
+    bodyPath && !Array.isArray(bodyPath) && bodyPath.node
+      ? bodyPath.get("body")
+      : [];
+
+  if (!Array.isArray(body)) {
+    return;
+  }
+
+  const elements = pathArray(body);
+  const keyPaths: NodePath<t.Node>[] = [];
+
+  for (const elementPath of elements) {
+    const element = elementPath?.node;
+
+    if (element && Reflect.get(element, "computed") === true) {
+      const keyPath = elementPath.get("key");
+
+      if (!Array.isArray(keyPath) && keyPath?.node) {
+        keyPaths.push(keyPath);
+      }
+    }
+  }
+
+  for (const keyPath of keyPaths) {
+    evalExpr(keyPath, state, ctx);
+  }
+
+  for (const elementPath of elements) {
+    const element = elementPath?.node;
+
+    if (!element) {
+      continue;
+    }
+
+    if (t.isStaticBlock(element)) {
+      for (const statement of pathArray(elementPath.get("body"))) {
+        evalStatementSideEffects(statement, state, ctx);
+      }
+
+      continue;
+    }
+
+    if (Reflect.get(element, "static") === true) {
+      const valuePath = elementPath.get("value");
+
+      if (
+        !Array.isArray(valuePath) &&
+        valuePath?.node &&
+        t.isNode(valuePath.node)
+      ) {
+        evalExpr(valuePath, state, ctx);
+      }
+    }
+  }
+}
+
+/** 静态块 / 类静态字段中的语句副作用（不执行方法体与实例初始化器）。 */
+/** Narrow a single-valued Babel child path lookup. */
+function asStatementPath(
+  // oxlint-disable-next-line sonarjs/max-union-size -- Babel child lookups return path-or-array unions.
+  value: NodePath<t.Node | null> | NodePath[] | null | undefined
+) {
+  if (!value || Array.isArray(value)) {
+    return null;
+  }
+
+  return value;
+}
+
+function evalStatementSideEffects(
+  path: NodePath<t.Node | null> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const node = path?.node;
+
+  if (!path || !node) {
+    return;
+  }
+
+  if (t.isClassDeclaration(node)) {
+    evalClass(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isExpressionStatement(node)) {
+    evalExpr(path.get("expression"), state, ctx);
+
+    return;
+  }
+
+  if (t.isVariableDeclaration(node)) {
+    evalDeclaration(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isBlockStatement(node) || t.isStaticBlock(node)) {
+    evalBlockStatements(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isIfStatement(node)) {
+    evalIfStatement(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isLabeledStatement(node)) {
+    evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+
+    return;
+  }
+
+  if (t.isTryStatement(node)) {
+    evalTryStatement(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isReturnStatement(node) || t.isThrowStatement(node)) {
+    evalOptionalArgument(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isForStatement(node)) {
+    evalForStatement(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isWhileStatement(node) || t.isDoWhileStatement(node)) {
+    evalExpr(path.get("test"), state, ctx);
+    evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+
+    return;
+  }
+
+  if (t.isForInStatement(node) || t.isForOfStatement(node)) {
+    evalExpr(path.get("right"), state, ctx);
+    evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+
+    return;
+  }
+
+  if (t.isSwitchStatement(node)) {
+    evalSwitchStatement(path, state, ctx);
+
+    return;
+  }
+
+  if (t.isWithStatement(node)) {
+    evalExpr(path.get("object"), state, ctx);
+    evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+  }
+}
+
+function evalBlockStatements(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  for (const statement of pathArray(path.get("body"))) {
+    evalStatementSideEffects(statement, state, ctx);
+  }
+}
+
+function evalIfStatement(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  evalExpr(path.get("test"), state, ctx);
+  evalStatementSideEffects(asStatementPath(path.get("consequent")), state, ctx);
+  evalStatementSideEffects(asStatementPath(path.get("alternate")), state, ctx);
+}
+
+function evalTryStatement(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  evalStatementSideEffects(asStatementPath(path.get("block")), state, ctx);
+  const handler = path.get("handler");
+
+  if (handler && !Array.isArray(handler) && handler.node) {
+    evalStatementSideEffects(handler.get("body"), state, ctx);
+  }
+
+  evalStatementSideEffects(asStatementPath(path.get("finalizer")), state, ctx);
+}
+
+function evalOptionalArgument(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const argument = path.get("argument");
+
+  if (argument && !Array.isArray(argument) && argument.node) {
+    evalExpr(argument, state, ctx);
+  }
+}
+
+function evalForStatement(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const init = path.get("init");
+
+  if (init && !Array.isArray(init) && init.node) {
+    if (t.isVariableDeclaration(init.node)) {
+      evalDeclaration(init, state, ctx);
+    } else {
+      evalExpr(init, state, ctx);
+    }
+  }
+
+  const test = path.get("test");
+
+  if (test && !Array.isArray(test) && test.node) {
+    evalExpr(test, state, ctx);
+  }
+
+  evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+
+  const update = path.get("update");
+
+  if (update && !Array.isArray(update) && update.node) {
+    evalExpr(update, state, ctx);
+  }
+}
+
+function evalSwitchStatement(
+  path: NodePath,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  evalExpr(path.get("discriminant"), state, ctx);
+
+  for (const branch of pathArray(path.get("cases"))) {
+    if (!branch?.node || !t.isSwitchCase(branch.node)) {
+      continue;
+    }
+
+    const test = branch.get("test");
+
+    if (test && !Array.isArray(test) && test.node) {
+      evalExpr(test, state, ctx);
+    }
+
+    for (const statement of pathArray(branch.get("consequent"))) {
+      evalStatementSideEffects(statement, state, ctx);
+    }
+  }
+}
+
+function evalDeclaration(
+  path: NodePath<t.Node | null>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  if (!path.node || path.node.type !== "VariableDeclaration") {
     return;
   }
 
@@ -759,7 +1133,7 @@ function evalDeclaration(
 function evalIteration(
   path: NodePath<t.Node>,
   state: Map<string, TaintInfo>,
-  ctx: TaintAnalysisContext
+  ctx: TaintEvaluationContext
 ) {
   const right = path.get("right");
   const info = right?.node ? evalExpr(right, state, ctx) : emptyInfo();
@@ -767,6 +1141,39 @@ function evalIteration(
 
   if (left?.node) {
     writeTarget(left, info, state, ctx);
+  }
+}
+
+/**
+ * 按 CFG 实际求值顺序重放每个可达节点，供 finding 收集与过程间实参读取。
+ *
+ */
+export function observeEvaluation(
+  cfg: TaintFunctionCFG,
+  ctx: TaintEvaluationContext,
+  inStates: ReadonlyMap<number, ReadonlyMap<string, TaintInfo>>,
+  reachable: ReadonlySet<number>,
+  observer: NonNullable<TaintEvaluationContext["observer"]>
+) {
+  for (const node of cfg.nodes) {
+    if (!reachable.has(node.id)) {
+      continue;
+    }
+
+    const inState = inStates.get(node.id);
+
+    if (!inState) {
+      continue;
+    }
+
+    const simCtx: TaintEvaluationContext = {
+      ...ctx,
+      currentNodeId: node.id,
+      currentLoc: node.loc,
+      observer,
+    };
+
+    transferNode(node, cloneState(inState), simCtx);
   }
 }
 

@@ -112,10 +112,36 @@ export interface TaintCFGEdge {
   readonly kind: string;
 }
 
+/** 观测到的调用站点（用于按求值顺序生成 finding）。 */
+export interface TaintObservedCall {
+  readonly path: NodePath<CallNode>;
+  readonly policy: TaintPolicy;
+  readonly arguments: readonly TaintInfo[];
+  readonly nodeId: number;
+  readonly loc: t.SourceLocation | null;
+}
+
+/** 观测到的写入站点（用于按求值顺序生成 finding）。 */
+export interface TaintObservedWrite {
+  readonly path: t.Node | null;
+  readonly accessPath: string | null;
+  readonly name: string | null;
+  readonly info: TaintInfo;
+  readonly nodeId: number;
+  readonly loc: t.SourceLocation | null;
+}
+
+/** 按实际求值顺序接收调用 / 写入站点的观察者。 */
+export interface TaintObserver {
+  readonly onCall?: (site: TaintObservedCall) => void;
+  readonly onWrite?: (site: TaintObservedWrite) => void;
+}
+
 /** 污点传播所需的可变上下文投影。 */
 export interface TaintEvaluationContext extends TaintFindingContext {
   readonly cfg?: TaintFunctionCFG;
   readonly callOverrides?: ReadonlyMap<string, TaintInfo>;
+  readonly observer?: TaintObserver;
 }
 
 /** 污点传播所需的可变上下文投影。 */

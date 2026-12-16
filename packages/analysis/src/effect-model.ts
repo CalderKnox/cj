@@ -352,6 +352,10 @@ const walkExpression: WalkNode = (node, found) => {
     add(found, "module");
     walkExpression(node.source, found);
 
+    if (node.options) {
+      walkExpression(node.options, found);
+    }
+
     return;
   }
 
@@ -438,7 +442,7 @@ function walkUnary(node: t.UnaryExpression, found: EffectSet) {
   walkExpression(node.argument, found);
 }
 
-/** 计算属性键会执行 ToPropertyKey：对象键可能调用 toString / valueOf。 */
+/** 计算属性键会执行 ToPropertyKey：无法证明为原始值的键可能调用 toString / valueOf。 */
 function walkComputedKey(node: t.Node | null | undefined, found: EffectSet) {
   if (!node) {
     return;
@@ -477,6 +481,14 @@ function walkAsync(
   found: EffectSet
 ) {
   add(found, "async");
+
+  if (
+    t.isAwaitExpression(node) ||
+    (t.isYieldExpression(node) && node.delegate)
+  ) {
+    // await 读取 thenable.then；yield* 调用迭代器钩子，均可执行用户代码。
+    add(found, "call");
+  }
 
   if (node.argument) {
     walkExpression(node.argument, found);

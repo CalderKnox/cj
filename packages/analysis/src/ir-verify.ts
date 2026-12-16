@@ -4,6 +4,7 @@ import type { CallOp } from "./call-op.js";
 import { EFFECT_CATEGORIES } from "./eff.js";
 import type { EffectCategory } from "./eff.js";
 import type {
+  IRAttributeValue,
   IRDiagnostic,
   IRReadonlyAttributes,
   IROp,
@@ -273,12 +274,36 @@ function verifySourceOrder(ops: readonly CallOp[]) {
 }
 
 function hasAstNode(attributes: IRReadonlyAttributes) {
-  return Object.values(attributes).some(
-    (value) =>
-      value &&
-      typeof value === "object" &&
-      typeof Reflect.get(value, "type") === "string"
-  );
+  return Object.values(attributes).some((value) => containsAstNode(value));
+}
+
+function containsAstNode(
+  value: IRAttributeValue | null | undefined,
+  seen = new Set<object>()
+) {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return false;
+  }
+
+  if (seen.has(value)) {
+    return false;
+  }
+
+  seen.add(value);
+
+  if (typeof Reflect.get(value, "type") === "string") {
+    return true;
+  }
+
+  for (const key of Object.keys(value)) {
+    const child: IRAttributeValue = Reflect.get(value, key);
+
+    if (containsAstNode(child, seen)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /** v2 诊断码；稳定字符串，测试锁定集合与排序。 */
@@ -341,13 +366,22 @@ export function verifyModule(module: ModuleIR | null | undefined) {
   const opIds = new Set(ops.map((op) => op.id));
   const coverages = coverageIndex(module, diagnostics);
   const valueIds = new Set<number>();
+  const validValues = new Map<number, IRValue>();
+
+  for (const op of ops) {
+    for (const value of op.results) {
+      if (!validValues.has(value.id)) {
+        validValues.set(value.id, value);
+      }
+    }
+  }
 
   for (const op of ops) {
     if (!module) {
       continue;
     }
 
-    verifyOpV2(op, module, opIds, diagnostics);
+    verifyOpV2(op, module, opIds, validValues, diagnostics);
     verifyCoverageOfOp(op, coverages, diagnostics);
     verifyValueIds(op, valueIds, diagnostics);
   }
@@ -431,6 +465,7 @@ function verifyOpV2(
   op: IROp,
   module: ModuleIR,
   opIds: ReadonlySet<number>,
+  validValues: ReadonlyMap<number, IRValue>,
   diagnostics: ModuleDiagnostic[]
 ) {
   const layout = LAYOUT_BY_NAME.get(op.name);
@@ -463,12 +498,20 @@ function verifyOpV2(
   checkTrivia(op, layout, diagnostics);
   checkBinding(op, module, layout, diagnostics);
   checkOperands(op, layout, diagnostics);
+  checkOperandList(op, layout, diagnostics);
   checkRegions(op, layout, diagnostics);
   checkRegionExclusive(op, layout, diagnostics);
   checkKeyComputed(op, layout, diagnostics);
 
   for (const value of op.operands) {
-    if (!value.def || !opIds.has(value.def.id)) {
+    const valid = validValues.get(value.id);
+
+    if (
+      !value.def ||
+      !opIds.has(value.def.id) ||
+      !valid ||
+      valid.def !== value.def
+    ) {
       diagnostics.push(
         diagnostic(
           op.id,
@@ -648,6 +691,55 @@ function checkOperands(
   }
 }
 
+/** 操作数列表必须与布局字段段展开顺序一致。 */
+function checkOperandList(
+  op: IROp,
+  layout: OpLayout,
+  diagnostics: ModuleDiagnostic[]
+) {
+  const expected: IRValue[] = [];
+
+  for (const field of layout.fields) {
+    if (REGION_KINDS.has(field.kind)) {
+      continue;
+    }
+
+    const segment = op.segments[field.field];
+
+    if (field.variadic) {
+      if (Array.isArray(segment)) {
+        expected.push(...segment.filter(isIRValue));
+      }
+
+      continue;
+    }
+
+    if (isIRValue(segment)) {
+      expected.push(segment);
+    }
+  }
+
+  const matches =
+    expected.length === op.operands.length &&
+    expected.every((value, index) => {
+      const actual = op.operands[index];
+
+      return (
+        actual != null && actual.id === value.id && actual.def === value.def
+      );
+    });
+
+  if (!matches) {
+    diagnostics.push(
+      diagnostic(
+        op.id,
+        "ir/operand-count",
+        "operand list does not match segments"
+      )
+    );
+  }
+}
+
 /** 引用位置只接受引用 op 或透传 op。 */
 function checkRefSegments(
   op: IROp,
@@ -655,7 +747,7 @@ function checkRefSegments(
   values: readonly (IRValue | null)[],
   diagnostics: ModuleDiagnostic[]
 ) {
-  if (field.kind !== "ref") {
+  if (field.kind !== "ref" && field.kind !== "stmt_or_ref") {
     return;
   }
 
@@ -685,6 +777,24 @@ function checkRegions(
   layout: OpLayout,
   diagnostics: ModuleDiagnostic[]
 ) {
+  const declared = new Set(
+    layout.fields
+      .filter((field) => REGION_KINDS.has(field.kind))
+      .map((field) => field.field)
+  );
+
+  for (const key of Object.keys(op.regions)) {
+    if (op.regions[key] && !declared.has(key)) {
+      diagnostics.push(
+        diagnostic(
+          op.id,
+          "ir/region-kind",
+          `${key} is not a declared region field`
+        )
+      );
+    }
+  }
+
   for (const field of layout.fields) {
     if (!REGION_KINDS.has(field.kind)) {
       continue;
@@ -710,7 +820,11 @@ function checkRegions(
       continue;
     }
 
-    if (!regionKindAllowed(field.kind, region.kind)) {
+    if (
+      !regionKindAllowed(field.kind, region.kind) ||
+      region.parent !== op ||
+      region.field !== field.field
+    ) {
       diagnostics.push(
         diagnostic(
           op.id,
@@ -732,7 +846,58 @@ function checkRegions(
       continue;
     }
 
+    if (
+      region.block.region !== region ||
+      region.block.ops.some((entry) => entry.block !== region.block)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          op.id,
+          "ir/region-blocks",
+          `${field.field} region block has foreign ops`
+        )
+      );
+    }
+
+    if (field.role === "ref" && region.kind === "exprs") {
+      checkRegionRefValues(op, field, region, diagnostics);
+    }
+
     checkTerminator(op, region, region.kind, diagnostics);
+  }
+}
+
+/** Role=ref 的 exprs Region 终结符只接受引用 op。 */
+function checkRegionRefValues(
+  op: IROp,
+  field: LayoutField,
+  region: NonNullable<IROp["regions"][string]>,
+  diagnostics: ModuleDiagnostic[]
+) {
+  const terminator = region.block?.ops.at(-1);
+  const values = terminator?.segments.values;
+
+  if (terminator?.name !== "jsir.exprs_region_end" || !Array.isArray(values)) {
+    return;
+  }
+
+  for (const value of values) {
+    const name = isIRValue(value) ? value.def.name : null;
+
+    if (
+      name &&
+      !REF_OPS.has(name) &&
+      name !== UNLOWERED &&
+      name !== "jsir.none"
+    ) {
+      diagnostics.push(
+        diagnostic(
+          op.id,
+          "ir/ref-context",
+          `${field.field} needs reference ops`
+        )
+      );
+    }
   }
 }
 

@@ -1,7 +1,7 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 
-import { evalExpr } from "./taint-flow.js";
+import { evalExpr, observeEvaluation } from "./taint-flow.js";
 import {
   SINK_ARGUMENTS,
   WRITE_ONLY_SINKS,
@@ -17,6 +17,7 @@ import {
 import type {
   TaintCFG,
   TaintFinding,
+  TaintFunctionCFG,
   TaintFindingContext,
   TaintInfo,
   TaintPolicy,
@@ -48,16 +49,81 @@ export function reachableIds(cfg: TaintCFG) {
  *
  */
 export function collectFindings(
-  cfg: TaintCFG,
+  cfg: TaintFunctionCFG,
   refs: TaintReferences,
   ctx: TaintFindingContext,
   solved: TaintSolvedStates,
   out: Map<string, TaintFinding>
 ) {
   const reachable = reachableIds(cfg);
+  const observedCalls = new WeakSet<object>();
+  const observedWrites = new WeakSet<object>();
+
+  // 按节点内真实求值顺序重放，避免同语句中先写后读 / 先读后写错序。
+  observeEvaluation(cfg, ctx, solved.inStates, reachable, {
+    onCall: (site) => {
+      if (site.path.node) {
+        observedCalls.add(site.path.node);
+      }
+
+      if (site.policy.sanitized) {
+        return;
+      }
+
+      const sinkPattern = site.policy.sink;
+
+      if (!sinkPattern || WRITE_ONLY_SINKS.has(sinkPattern)) {
+        return;
+      }
+
+      const indices: readonly number[] =
+        SINK_ARGUMENTS.get(sinkPattern) ??
+        site.arguments.map((_, index) => index);
+
+      for (const index of indices) {
+        const info = site.arguments[index];
+
+        if (info) {
+          emitFindings(
+            info,
+            sinkPattern,
+            site.nodeId,
+            site.loc,
+            index,
+            ctx,
+            out
+          );
+        }
+      }
+    },
+    onWrite: (site) => {
+      if (site.path) {
+        observedWrites.add(site.path);
+      }
+
+      if (!site.accessPath?.includes(".")) {
+        return;
+      }
+
+      const policy = taintPolicyOf(
+        { accessPath: site.accessPath, name: site.name },
+        ctx.spec
+      );
+
+      if (policy.sanitized || !policy.sink) {
+        return;
+      }
+
+      emitFindings(site.info, policy.sink, site.nodeId, site.loc, 0, ctx, out);
+    },
+  });
 
   for (const call of refs.calls) {
     if (!reachable.has(call.nodeId) || !call.path?.node) {
+      continue;
+    }
+
+    if (observedCalls.has(call.path.node)) {
       continue;
     }
 
@@ -106,6 +172,10 @@ export function collectFindings(
 
   for (const write of refs.writes) {
     if (!reachable.has(write.nodeId) || !write.accessPath?.includes(".")) {
+      continue;
+    }
+
+    if (write.path?.node && observedWrites.has(write.path.node)) {
       continue;
     }
 

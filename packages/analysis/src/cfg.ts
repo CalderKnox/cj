@@ -4,20 +4,9 @@ import * as t from "@babel/types";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
 
 /**
- * 函数级控制流图（CFG）。
- *
- * 只做“结构建模”，不做任何语义判定：
- * - 每个 `Program` / 函数体得到一张 CFG，嵌套函数各自独立成图，并通过
- *   `functionByNode` 与父图建立映射；
- * - 语句被拆成语句 / 测试 / 分支合并 / 循环 / catch / finally 节点；
- * - 边带语义种类（`next` / `true` / `false` / `back` / `break` / `continue`
- *   / `throw` / `return` / `case`），供数据流与符号执行选择后继。
- *
- * 建模是**保守过近似**：`catch` 被视为可从 try 入口到达（异常地点不精确），
- * 循环回边只连一条，`var` 的多次声明不在这里区分。分析模块必须把
- * “不精确”当作“未知”，不能当作“不可达”。
+ * 函数级控制流图（CFG）。保守过近似：catch 从 try 入口可达，循环回边一条，
+ * var 多次声明不区分；分析模块必须把“不精确”当作“未知”。
  */
-
 /** CFG 节点类别的稳定集合。 */
 export const CFG_NODE_KINDS = Object.freeze([
   "entry",
@@ -255,8 +244,7 @@ class CFGBuilder {
       );
     } else {
       if (path.isFunction()) {
-        // 参数默认值也可能包含函数（`function f(cb = () => 1)`），必须建立 CFG，
-        // 否则该函数对符号执行 / 污点 / 调用图是不可见的。
+        // 参数默认值的嵌套函数也必须建立独立 CFG，否则分析不可见。
         for (const parameter of path.get("params")) {
           this.registerNestedFunctions(parameter.node, parameter);
         }
@@ -288,8 +276,7 @@ class CFGBuilder {
     }
 
     if (t.isBlockStatement(bodyPath.node)) {
-      // SAFETY: a BlockStatement body is always a heterogeneous statement
-      // array; buildStatements consumes each path by its actual node.
+      // SAFETY: a BlockStatement body always yields heterogeneous statement paths.
       const paths = bodyPath.get("body") as NodePath<t.Node>[];
 
       return this.buildStatements(
@@ -460,6 +447,7 @@ class CFGBuilder {
         const entry = this.addNode(ctx.cfg, "declaration", node, path);
         this.connect(ctx.cfg, incoming, entry.id, "next");
         this.registerNestedFunctions(node, path);
+        this.emitImplicitThrow(entry.id, ctx);
 
         return [edge(entry.id, "next")];
       }
@@ -480,6 +468,7 @@ class CFGBuilder {
     const entry = this.addNode(ctx.cfg, "statement", node, path);
     this.connect(ctx.cfg, incoming, entry.id, "next");
     this.registerNestedFunctions(node, path);
+    this.emitImplicitThrow(entry.id, ctx);
 
     return [edge(entry.id, "next")];
   }
@@ -506,6 +495,7 @@ class CFGBuilder {
     const entry = this.addNode(ctx.cfg, "return", node, path);
     this.connect(ctx.cfg, incoming, entry.id, "next");
     this.registerNestedFunctions(node, path);
+    this.emitImplicitThrow(entry.id, ctx);
     this.emitAbrupt(
       entry.id,
       "return",
@@ -537,9 +527,6 @@ class CFGBuilder {
     return [];
   }
 
-  /**
-   * 统一的 `break` / `continue` 建模：两者只在目标栈与边种类上不同。
-   */
   buildJump(
     node: t.BreakStatement | t.ContinueStatement,
     incoming: EdgeInput[],
@@ -573,11 +560,7 @@ class CFGBuilder {
     return [];
   }
 
-  /**
-   * 把中止完成（return / throw / break / continue）接到它必须经过的
-   * 内层 finally 入口；正常完成的 finally 再恢复待完成目标。遇到
-   * throw 时，catch 屏障先于其外层 finally 截获异常。
-   */
+  /** 把中止完成接到内层 finally；catch 屏障先于外层 finally 截获异常。 */
   emitAbrupt(
     nodeId: number,
     completion: AbruptKind,
@@ -668,6 +651,7 @@ class CFGBuilder {
     const test = this.addNode(ctx.cfg, "test", node.test, path.get("test"));
     this.connect(ctx.cfg, incoming, test.id, "next");
     this.registerNestedFunctions(node.test, path.get("test"));
+    this.emitImplicitThrow(test.id, ctx);
     const consequentOut = this.buildStatement(
       node.consequent,
       path.get("consequent"),
@@ -698,6 +682,7 @@ class CFGBuilder {
     const test = this.addNode(ctx.cfg, "test", node.test, path.get("test"));
     this.connect(ctx.cfg, incoming, test.id, "next");
     this.registerNestedFunctions(node.test, path.get("test"));
+    this.emitImplicitThrow(test.id, ctx);
     const exit = this.addNode(ctx.cfg, "merge", null, null);
     this.connect(ctx.cfg, [edge(test.id, "false")], exit.id, "false");
     this.pushTargets(ctx, exit.id, test.id, path);
@@ -733,6 +718,7 @@ class CFGBuilder {
     this.popTargets(ctx, path);
     this.connect(ctx.cfg, bodyOut, test.id, "next");
     this.registerNestedFunctions(node.test, path.get("test"));
+    this.emitImplicitThrow(test.id, ctx);
     this.connect(ctx.cfg, [edge(test.id, "true")], bodyEntry.id, "back");
     this.connect(ctx.cfg, [edge(test.id, "false")], exit.id, "false");
 
@@ -756,11 +742,16 @@ class CFGBuilder {
 
     if (node.test) {
       this.registerNestedFunctions(node.test, path.get("test"));
+      this.emitImplicitThrow(test.id, ctx);
     }
 
     const update = node.update
       ? this.addNode(ctx.cfg, "update", node.update, path.get("update"))
       : null;
+
+    if (node.update && update) {
+      this.emitImplicitThrow(update.id, ctx);
+    }
 
     if (node.update) {
       this.registerNestedFunctions(node.update, path.get("update"));
@@ -775,8 +766,7 @@ class CFGBuilder {
     const continueTarget = update ? update.id : test.id;
     this.pushTargets(ctx, exit.id, continueTarget, path);
 
-    // 标准形状：test --true--> body --> update --> test。body 第一次执行必须
-    // 直接从 test 进入，而不是先经过 update（否则 init 定义在 body 读取点缺失）。
+    // 标准形状：test --true--> body --> update --> test，body 不先经过 update。
     const bodyOut = this.buildStatement(
       node.body,
       path.get("body"),
@@ -805,6 +795,7 @@ class CFGBuilder {
     this.registerNestedFunctions(node.right, path.get("right"));
     const iteration = this.addNode(ctx.cfg, "iteration", node, path);
     this.connect(ctx.cfg, incoming, iteration.id, "next");
+    this.emitImplicitThrow(iteration.id, ctx);
     const exit = this.addNode(ctx.cfg, "merge", null, null);
     this.connect(ctx.cfg, [edge(iteration.id, "false")], exit.id, "false");
     this.pushTargets(ctx, exit.id, iteration.id, path);
@@ -834,6 +825,7 @@ class CFGBuilder {
     );
     this.connect(ctx.cfg, incoming, discriminant.id, "next");
     this.registerNestedFunctions(node.discriminant, path.get("discriminant"));
+    this.emitImplicitThrow(discriminant.id, ctx);
     const exit = this.addNode(ctx.cfg, "merge", null, null);
     const casePaths = path.get("cases");
     const entries: CFGNode[] = [];
@@ -850,7 +842,7 @@ class CFGBuilder {
     }
 
     let previousFalse: EdgeInput[] = [edge(discriminant.id, "case")];
-    let defaultSeen = false;
+    let defaultEntry: CFGNode | null = null;
 
     for (let index = 0; index < node.cases.length; index++) {
       const switchCase = node.cases[index];
@@ -872,19 +864,17 @@ class CFGBuilder {
         // 匹配边必须是 `case`，不能被误读成 boolean true 精化。
         this.connect(ctx.cfg, [test.id], entry.id, "case");
         this.registerNestedFunctions(switchCase.test, casePath.get("test"));
+        this.emitImplicitThrow(test.id, ctx);
         previousFalse = [edge(test.id, "false")];
       } else {
-        defaultSeen = true;
-        this.connect(
-          ctx.cfg,
-          previousFalse.map((edge) => edge.id),
-          entry.id,
-          "case"
-        );
+        defaultEntry = entry;
       }
     }
 
-    if (!defaultSeen) {
+    // default 在所有 case 测试都为 false 后才进入，位置可在 case 之间。
+    if (defaultEntry) {
+      this.connect(ctx.cfg, previousFalse, defaultEntry.id, "case");
+    } else {
       this.connect(ctx.cfg, previousFalse, exit.id, "false");
     }
 
@@ -984,8 +974,7 @@ class CFGBuilder {
     const beforeFinally = [...tryOut, ...catchOut];
 
     if (finallyEntry && node.finalizer && finallyBarrier) {
-      // finally 也可能由表达式隐式抛出触发。中止完成已精确接入 finally
-      // 入口；入口边用于兜住未建模的隐式异常，避免把 finally 误判为不可达。
+      // finally 也可能由表达式隐式抛出触发；入口边兜住未建模的隐式异常。
       this.connect(
         ctx.cfg,
         [edge(tryStart.id, "next")],
@@ -1012,8 +1001,7 @@ class CFGBuilder {
       const join = this.addNode(ctx.cfg, "merge", null, null);
       this.connect(ctx.cfg, finallyOut, join.id, "next");
 
-      // 只有正常完成的 finally 才恢复待完成的中止目标；finally 内部的
-      // return / throw / break / continue 已经直接接入自己的目标。
+      // 只有正常完成的 finally 才恢复待完成的中止目标。
       for (const pending of finallyBarrier.pending) {
         this.connect(
           ctx.cfg,
@@ -1053,8 +1041,7 @@ class CFGBuilder {
         ? [...previousPending, node.label.name]
         : [];
     let out = this.buildStatement(body, bodyPath, incoming, ctx);
-    // 循环 / 普通语句正常完成后都汇入 label join；否则 `break label` 唯一
-    // 可达的 join 没有后继，循环之后的语句只能从 false 出口到达，形成死端。
+    // 循环 / 普通语句正常完成后都汇入 label join，避免 join 成为死端。
     this.connect(ctx.cfg, out, join.id, "next");
     out = [edge(join.id, "next")];
     ctx.pendingLabels = previousPending;
@@ -1174,6 +1161,20 @@ class CFGBuilder {
     return entry;
   }
 
+  emitImplicitThrow(nodeId: number, ctx: CFGBuildContext) {
+    if (ctx.barriers.length === 0) {
+      return;
+    }
+
+    this.emitAbrupt(
+      nodeId,
+      "throw",
+      { target: ctx.cfg.exit, kind: "throw-out" },
+      null,
+      ctx
+    );
+  }
+
   connect(
     cfg: FunctionCFG,
     from: readonly (number | EdgeInput)[],
@@ -1209,8 +1210,7 @@ function asNodePath(path: BabelPathLike | null | undefined) {
     return null;
   }
 
-  // SAFETY: every BabelPathLike value is produced by @babel/traverse; the
-  // structural boundary accepts heterogeneous concrete NodePath generics.
+  // SAFETY: every BabelPathLike value comes from @babel/traverse.
   return path as NodePath<t.Node>;
 }
 
