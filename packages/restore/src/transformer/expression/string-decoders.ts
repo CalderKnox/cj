@@ -49,15 +49,26 @@ function decodeUrl(value: string) {
 }
 
 function decodeHtmlEntities(value: string) {
-  if (!/&#(?:x[0-9A-Fa-f]+|\d+);|&[A-Za-z][A-Za-z0-9]+;/.test(value)) {
+  if (!/&#(?:[xX][0-9A-Fa-f]+|\d+);|&[A-Za-z][A-Za-z0-9]+;/.test(value)) {
     return null;
+  }
+
+  for (const match of value.matchAll(/&#([^;]*);/g)) {
+    if (!/^(?:\d+|[xX][0-9A-Fa-f]+)$/.test(match[1] ?? "")) {
+      return null;
+    }
   }
 
   let failed = false;
 
   const decoded = value.replaceAll(
-    /&(?:#(x?)([0-9A-Fa-f]+|\d+)|([A-Za-z][A-Za-z0-9]+));/g,
-    (match: string, isHex: string, numeric: string, name: string) => {
+    /&(?:#(?:[xX]([0-9A-Fa-f]+)|(\d+))|([A-Za-z][A-Za-z0-9]+));/g,
+    (
+      match: string,
+      hexDigits: string | undefined,
+      decimalDigits: string | undefined,
+      name: string | undefined
+    ) => {
       if (name) {
         const entity = NAMED_ENTITIES.get(name);
 
@@ -70,7 +81,16 @@ function decodeHtmlEntities(value: string) {
         return entity;
       }
 
-      const codePoint = Number.parseInt(numeric, isHex ? 16 : 10);
+      const codePoint = Number.parseInt(
+        hexDigits ?? decimalDigits ?? "",
+        hexDigits ? 16 : 10
+      );
+
+      if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
+        failed = true;
+
+        return match;
+      }
 
       try {
         return String.fromCodePoint(codePoint);

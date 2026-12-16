@@ -68,7 +68,7 @@ function resolveArrayElements(
     if (elementPath.isSpreadElement()) {
       elements = resolveSpreadElement(elementPath.get("argument"), depth);
     } else {
-      const element = resolveArrayElement(elementPath);
+      const element = resolveArrayElement(elementPath, depth);
 
       elements = element === null ? null : [element];
     }
@@ -87,10 +87,10 @@ function resolveArrayElements(
   return values;
 }
 
-function resolveArrayElement(path: NodePath) {
+function resolveArrayElement(path: NodePath, depth: number) {
   if (path.isArrayExpression()) {
     // 嵌套数组作为元素：作为整体值保留，不做展开。
-    return resolveConstantArray(path, 1);
+    return resolveConstantArray(path, depth + 1);
   }
 
   if (path.isSpreadElement()) {
@@ -135,7 +135,11 @@ function resolveIdentifierArray(path: NodePath<t.Identifier>, depth: number) {
 
   const declarator = findDeclarator(binding);
 
-  if (!declarator) {
+  if (!declarator || !t.isIdentifier(declarator.node.id)) {
+    return null;
+  }
+
+  if (declarator.node.id.name !== path.node.name) {
     return null;
   }
 
@@ -192,19 +196,13 @@ function resolveSliceCall(callPath: NodePath<t.CallExpression>, depth: number) {
 
   const functionPath = functionPathOfBinding(binding);
 
-  if (!functionPath) {
+  if (!functionPath || functionPath.node.async || functionPath.node.generator) {
     return null;
   }
 
-  const returnExpression = singleReturnExpression(functionPath.node);
+  const returnPath = singleReturnCallPath(functionPath);
 
-  if (!returnExpression) {
-    return null;
-  }
-
-  const returnPath = functionPath.get("body.body.0.argument");
-
-  if (!returnPath?.isCallExpression()) {
+  if (!returnPath) {
     return null;
   }
 
@@ -279,7 +277,11 @@ function sliceValues(
     values.push(value);
   }
 
-  return sliceArray(array, ...values);
+  try {
+    return sliceArray(array, ...values);
+  } catch {
+    return null;
+  }
 }
 
 function evaluateBound(path: NodePath, bindings: Map<string, ConstantValue>) {
@@ -308,11 +310,13 @@ function isSliceMember(memberPath: NodePath<t.MemberExpression>) {
   return t.isIdentifier(property, { name: "slice" });
 }
 
-function singleReturnExpression(node: t.Function) {
-  const body = node.body;
+function singleReturnCallPath(functionPath: NodePath<t.Function>) {
+  const { body } = functionPath.node;
 
   if (t.isExpression(body)) {
-    return body;
+    const bodyPath = functionPath.get("body");
+
+    return bodyPath.isCallExpression() ? bodyPath : null;
   }
 
   if (!t.isBlockStatement(body) || body.body.length !== 1) {
@@ -321,5 +325,11 @@ function singleReturnExpression(node: t.Function) {
 
   const statement = body.body[0];
 
-  return t.isReturnStatement(statement) ? statement.argument : null;
+  if (!t.isReturnStatement(statement)) {
+    return null;
+  }
+
+  const returnPath = functionPath.get("body.body.0.argument");
+
+  return returnPath?.isCallExpression() ? returnPath : null;
 }

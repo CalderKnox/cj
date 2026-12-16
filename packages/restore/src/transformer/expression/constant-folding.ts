@@ -281,7 +281,8 @@ export function isWriteTarget(path: NodePath) {
 
   while (
     parent &&
-    (parent.isObjectProperty?.() ||
+    (parent.isParenthesizedExpression?.() ||
+      parent.isObjectProperty?.() ||
       parent.isObjectPattern?.() ||
       parent.isArrayPattern?.() ||
       parent.isAssignmentPattern?.() ||
@@ -330,8 +331,7 @@ function isCanonicalLiteralOf(node: t.Node, value: PrimitiveConstant) {
   }
 
   if (t.isBigIntLiteral(node)) {
-    // BigIntLiteral.value 是字符串，与 bigint 求值结果永不相等（保持原行为）。
-    return false;
+    return typeof value === "bigint" && node.value === value;
   }
 
   if (

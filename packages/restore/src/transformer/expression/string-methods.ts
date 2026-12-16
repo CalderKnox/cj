@@ -2,7 +2,13 @@ import { PURE_STRING_METHOD_NAMES } from "@cj/core/utils/string-method-names.js"
 
 const MAX_RESULT_LENGTH = 1 << 20;
 
-type StringMethodArgument = string | number | boolean | null | undefined;
+type StringMethodArgument =
+  | string
+  | number
+  | boolean
+  | bigint
+  | null
+  | undefined;
 /** 可交给纯字符串方法的接收者值。 */
 type StringMethodReceiver =
   | string
@@ -37,6 +43,47 @@ export function isPureStringMethod(name: string) {
   return STRING_METHODS.has(name);
 }
 
+/** 原生方法调用前拦截会分配超大结果的实参，避免常量折叠触发 OOM。 */
+const exceedsResultLimit: (
+  name: string,
+  receiver: string,
+  args: StringMethodArgument[]
+) => boolean = (name, receiver, args) => {
+  if (name === "repeat") {
+    const countValue = args[0];
+
+    if (typeof countValue === "bigint") {
+      return true;
+    }
+
+    const count = Number(countValue);
+
+    if (!Number.isFinite(count)) {
+      return count === Number.POSITIVE_INFINITY && receiver.length > 0;
+    }
+
+    return (
+      receiver.length > 0 &&
+      count > 0 &&
+      count > Math.floor(MAX_RESULT_LENGTH / receiver.length)
+    );
+  }
+
+  if (name === "padStart" || name === "padEnd") {
+    const targetValue = args[0];
+
+    if (typeof targetValue === "bigint") {
+      return true;
+    }
+
+    const target = Number(targetValue);
+
+    return Math.max(receiver.length, target) > MAX_RESULT_LENGTH;
+  }
+
+  return false;
+};
+
 /** 在原始字符串上调用白名单方法。 */
 export const callPureStringMethod: (
   name: string,
@@ -46,6 +93,10 @@ export const callPureStringMethod: (
   const method = STRING_METHODS.get(name);
 
   if (!method || typeof receiver !== "string") {
+    return { ok: false };
+  }
+
+  if (exceedsResultLimit(name, receiver, args)) {
     return { ok: false };
   }
 

@@ -53,6 +53,12 @@ export function processDeclaratorPattern(
     return;
   }
 
+  // 解构本身会调用 getter / 迭代器，可能改写被闭包捕获的绑定；在求值
+  // 计算键与默认值前清空这些绑定，避免用解构前的旧值折叠。
+  ctx.externalEffects = true;
+  for (const binding of ctx.captured) {
+    ctx.env.delete(binding);
+  }
   // 计算键与默认值必须按模式内的源码顺序求值（前面的默认值可能改写
   // 后面计算键读取的绑定）；调用方不再重复遍历默认值。
   invalidatePattern(id, ctx);

@@ -793,10 +793,14 @@ function evaluateAssignment(
       // 计算键 / 默认值 / 成员目标，避免从解构前的旧值折叠。
       processExpression(right, ctx);
       invalidatePatternBindings(left, ctx);
+      // 解构本身会调用 getter / 迭代器，可能改写被闭包捕获的绑定。
+      markEffect(ctx);
       processPatternExpressions(left, ctx, processConditionalValue);
     } else {
       processAssignmentTarget(left, ctx);
-      processExpression(right, ctx);
+      (LOGICAL_ASSIGNMENT.has(node.operator)
+        ? processConditionalValue
+        : processExpression)(right, ctx);
     }
     // 解构赋值会写入模式中的绑定；目标不是 Identifier 时也必须让这些
     // 绑定退出环境，否则后续读取会折成旧值。
@@ -808,7 +812,9 @@ function evaluateAssignment(
   // 具名函数 / 类表达式的名字绑定不可变：非严格模式下写入被静默忽略，
   // 严格模式下抛 TypeError。两种情况都不能把写入值当作后续读取的常量。
   if (isImmutableExpressionNameBinding(binding)) {
-    processExpression(right, ctx);
+    (LOGICAL_ASSIGNMENT.has(node.operator)
+      ? processConditionalValue
+      : processExpression)(right, ctx);
     if (binding) {
       ctx.env.delete(binding);
     }
@@ -818,7 +824,10 @@ function evaluateAssignment(
   }
   // let / const 初始化器内读写自身会抛 TDZ，不能删除该副作用
   if (binding && ctx.tdz?.has(binding)) {
-    processExpression(right, ctx);
+    (node.operator === "=" ? processExpression : processConditionalValue)(
+      right,
+      ctx
+    );
     markEffect(ctx);
     return UNKNOWN;
   }

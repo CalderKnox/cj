@@ -51,22 +51,61 @@ function isValueLiteral(path: NodePath<t.StringLiteral>) {
   if (
     parent.isImportDeclaration() ||
     parent.isExportNamedDeclaration() ||
-    parent.isExportAllDeclaration() ||
-    parent.isImportExpression()
+    parent.isExportAllDeclaration()
   ) {
     return false;
   }
 
-  if (parent.isCallExpression()) {
-    const { callee } = parent.node;
-
-    if (
-      t.isIdentifier(callee, { name: "require" }) &&
-      parent.node.arguments[0] === path.node
-    ) {
-      return false;
-    }
+  if (parent.isImportExpression()) {
+    return parent.node.source !== path.node;
   }
 
-  return true;
+  if (!parent.isCallExpression() && !parent.isOptionalCallExpression()) {
+    return true;
+  }
+
+  if (parent.node.arguments[0] !== path.node) {
+    return true;
+  }
+
+  return !isModuleResolutionCallee(parent.node.callee);
+}
+
+function isImportMeta(node: t.Node) {
+  return (
+    t.isMetaProperty(node) &&
+    t.isIdentifier(node.meta, { name: "import" }) &&
+    t.isIdentifier(node.property, { name: "meta" })
+  );
+}
+
+function isModuleResolutionCallee(node: t.Node) {
+  if (t.isIdentifier(node, { name: "require" })) {
+    return true;
+  }
+
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+    return false;
+  }
+
+  const propertyName = node.computed
+    ? t.isStringLiteral(node.property)
+      ? node.property.value
+      : null
+    : t.isIdentifier(node.property)
+      ? node.property.name
+      : null;
+
+  if (propertyName === "require") {
+    return t.isIdentifier(node.object, { name: "module" });
+  }
+
+  if (propertyName !== "resolve") {
+    return false;
+  }
+
+  return (
+    t.isIdentifier(node.object, { name: "require" }) ||
+    isImportMeta(node.object)
+  );
 }

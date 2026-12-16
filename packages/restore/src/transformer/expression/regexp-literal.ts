@@ -57,6 +57,10 @@ export function desugarRegExp() {
             return;
           }
 
+          if (globalTaint.hasDynamicCode || globalTaint.hasWith) {
+            return;
+          }
+
           const { node } = path;
 
           if (!t.isIdentifier(node.callee, { name: "RegExp" })) {
