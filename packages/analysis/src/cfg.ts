@@ -122,19 +122,44 @@ type BuildStatement = (
   ctx: CFGBuildContext
 ) => EdgeInput[];
 
-interface LabelTarget {
-  breakTarget: number;
-  continueTarget: number | null;
+interface TargetRef {
+  readonly target: number;
+  readonly depth: number;
 }
+
+interface LabelTarget {
+  breakTarget: TargetRef;
+  continueTarget: TargetRef | null;
+}
+
+interface PendingCompletion {
+  readonly target: number;
+  readonly kind: CFGEdgeKind;
+}
+
+interface CatchBarrier {
+  readonly type: "catch";
+  readonly target: number;
+}
+
+interface FinallyBarrier {
+  readonly type: "finally";
+  readonly entry: number;
+  readonly pending: PendingCompletion[];
+}
+
+type AbruptBarrier = CatchBarrier | FinallyBarrier;
+
+type AbruptKind = "break" | "continue" | "return" | "throw";
 
 interface CFGBuildContext {
   readonly cfg: FunctionCFG;
   readonly exitId: number;
-  readonly breakTargets: number[];
-  readonly continueTargets: number[];
+  readonly breakTargets: TargetRef[];
+  readonly continueTargets: TargetRef[];
   readonly labels: Map<string, LabelTarget>;
-  readonly handlers: number[];
-  activeLabel: string | null;
+  readonly barriers: AbruptBarrier[];
+  pendingLabels: string[];
 }
 
 /**
@@ -159,6 +184,7 @@ class CFGBuilder {
   readonly functions: FunctionCFG[] = [];
   readonly byId = new Map<number, FunctionCFG>();
   readonly functionByNode = new WeakMap<t.Node, FunctionCFG>();
+  readonly edgeKeys = new Map<number, Set<string>>();
 
   build(programPath: BabelPathLike) {
     const program = this.buildFunction(programPath, "program");
@@ -480,7 +506,13 @@ class CFGBuilder {
     const entry = this.addNode(ctx.cfg, "return", node, path);
     this.connect(ctx.cfg, incoming, entry.id, "next");
     this.registerNestedFunctions(node, path);
-    this.connect(ctx.cfg, [edge(entry.id, "return")], ctx.cfg.exit, "return");
+    this.emitAbrupt(
+      entry.id,
+      "return",
+      { target: ctx.cfg.exit, kind: "return" },
+      null,
+      ctx
+    );
 
     return [];
   }
@@ -494,9 +526,13 @@ class CFGBuilder {
     const entry = this.addNode(ctx.cfg, "throw", node, path);
     this.connect(ctx.cfg, incoming, entry.id, "next");
     this.registerNestedFunctions(node, path);
-    const target = ctx.handlers.at(-1) ?? ctx.cfg.exit;
-    const kind = ctx.handlers.length > 0 ? "throw" : "throw-out";
-    this.connect(ctx.cfg, [{ id: entry.id, kind }], target, kind);
+    this.emitAbrupt(
+      entry.id,
+      "throw",
+      { target: ctx.cfg.exit, kind: "throw-out" },
+      null,
+      ctx
+    );
 
     return [];
   }
@@ -526,9 +562,101 @@ class CFGBuilder {
 
     const entry = this.addNode(ctx.cfg, kind, node, null);
     this.connect(ctx.cfg, incoming, entry.id, "next");
-    this.connect(ctx.cfg, [{ id: entry.id, kind }], target, kind);
+    this.emitAbrupt(
+      entry.id,
+      kind,
+      { target: target.target, kind },
+      target.depth,
+      ctx
+    );
 
     return [];
+  }
+
+  /**
+   * 把中止完成（return / throw / break / continue）接到它必须经过的
+   * 内层 finally 入口；正常完成的 finally 再恢复待完成目标。遇到
+   * throw 时，catch 屏障先于其外层 finally 截获异常。
+   */
+  emitAbrupt(
+    nodeId: number,
+    completion: AbruptKind,
+    ultimate: PendingCompletion,
+    targetDepth: number | null,
+    ctx: CFGBuildContext
+  ) {
+    const crossed: FinallyBarrier[] = [];
+    let target = ultimate.target;
+    let kind = ultimate.kind;
+
+    for (let index = ctx.barriers.length - 1; index >= 0; index--) {
+      const barrier = ctx.barriers[index];
+
+      if (!barrier) {
+        continue;
+      }
+
+      if (barrier.type === "catch") {
+        if (completion === "throw") {
+          target = barrier.target;
+          kind = "throw";
+          break;
+        }
+
+        continue;
+      }
+
+      if (targetDepth !== null && index < targetDepth) {
+        continue;
+      }
+
+      crossed.push(barrier);
+    }
+
+    if (crossed.length === 0) {
+      this.connect(ctx.cfg, [{ id: nodeId, kind }], target, kind);
+
+      return;
+    }
+
+    const first = crossed[0];
+
+    if (!first) {
+      return;
+    }
+
+    this.connect(
+      ctx.cfg,
+      [{ id: nodeId, kind: completion }],
+      first.entry,
+      completion
+    );
+
+    for (let index = 0; index < crossed.length; index++) {
+      const barrier = crossed[index];
+      const next = crossed[index + 1];
+
+      if (!barrier) {
+        continue;
+      }
+
+      const pendingTarget = next ? next.entry : target;
+      const pendingKind = next ? completion : kind;
+      this.addPending(barrier, { target: pendingTarget, kind: pendingKind });
+    }
+  }
+
+  addPending(barrier: FinallyBarrier, pending: PendingCompletion) {
+    if (
+      barrier.pending.some(
+        (existing) =>
+          existing.target === pending.target && existing.kind === pending.kind
+      )
+    ) {
+      return;
+    }
+
+    barrier.pending.push(pending);
   }
 
   buildIf(
@@ -805,6 +933,13 @@ class CFGBuilder {
     const finallyEntry = node.finalizer
       ? this.addNode(ctx.cfg, "finally", node.finalizer, path.get("finalizer"))
       : null;
+    const finallyBarrier: FinallyBarrier | null = finallyEntry
+      ? { type: "finally", entry: finallyEntry.id, pending: [] }
+      : null;
+
+    if (finallyBarrier) {
+      ctx.barriers.push(finallyBarrier);
+    }
 
     if (catchEntry) {
       this.connect(
@@ -813,7 +948,7 @@ class CFGBuilder {
         catchEntry.id,
         "throw"
       );
-      ctx.handlers.push(catchEntry.id);
+      ctx.barriers.push({ type: "catch", target: catchEntry.id });
     }
 
     const tryOut = this.buildStatement(
@@ -824,7 +959,7 @@ class CFGBuilder {
     );
 
     if (catchEntry) {
-      ctx.handlers.pop();
+      ctx.barriers.pop();
     }
 
     let catchOut: EdgeInput[] = [];
@@ -838,11 +973,15 @@ class CFGBuilder {
       );
     }
 
+    if (finallyBarrier) {
+      ctx.barriers.pop();
+    }
+
     const beforeFinally = [...tryOut, ...catchOut];
 
-    if (finallyEntry && node.finalizer) {
-      // finally 可能在 return / throw / break 时执行；CFG 不精确追踪中止点，
-      // 因此从 try 与 catch 入口保守地连一条边，避免把 finally 误判为不可达。
+    if (finallyEntry && node.finalizer && finallyBarrier) {
+      // finally 也可能由表达式隐式抛出触发。中止完成已精确接入 finally
+      // 入口；入口边用于兜住未建模的隐式异常，避免把 finally 误判为不可达。
       this.connect(
         ctx.cfg,
         [edge(tryStart.id, "next")],
@@ -869,6 +1008,17 @@ class CFGBuilder {
       const join = this.addNode(ctx.cfg, "merge", null, null);
       this.connect(ctx.cfg, finallyOut, join.id, "next");
 
+      // 只有正常完成的 finally 才恢复待完成的中止目标；finally 内部的
+      // return / throw / break / continue 已经直接接入自己的目标。
+      for (const pending of finallyBarrier.pending) {
+        this.connect(
+          ctx.cfg,
+          finallyOut.map((entry) => entry.id),
+          pending.target,
+          pending.kind
+        );
+      }
+
       return [edge(join.id, "next")];
     }
 
@@ -886,21 +1036,24 @@ class CFGBuilder {
   ) {
     const join = this.addNode(ctx.cfg, "merge", null, null);
     const label: LabelTarget = {
-      breakTarget: join.id,
+      breakTarget: { target: join.id, depth: ctx.barriers.length },
       continueTarget: null,
     };
     const previous = ctx.labels.get(node.label.name);
     ctx.labels.set(node.label.name, label);
-    const previousActive = ctx.activeLabel;
-    ctx.activeLabel = node.label.name;
-    const bodyPath = path.get("body");
     const { body } = node;
+    const bodyPath = path.get("body");
+    const previousPending = ctx.pendingLabels;
+    ctx.pendingLabels =
+      t.isLoop(body) || t.isLabeledStatement(body)
+        ? [...previousPending, node.label.name]
+        : [];
     let out = this.buildStatement(body, bodyPath, incoming, ctx);
     // 循环 / 普通语句正常完成后都汇入 label join；否则 `break label` 唯一
     // 可达的 join 没有后继，循环之后的语句只能从 false 出口到达，形成死端。
     this.connect(ctx.cfg, out, join.id, "next");
     out = [edge(join.id, "next")];
-    ctx.activeLabel = previousActive;
+    ctx.pendingLabels = previousPending;
 
     if (previous) {
       ctx.labels.set(node.label.name, previous);
@@ -918,16 +1071,21 @@ class CFGBuilder {
     rawPath: BabelPathLike
   ) {
     const path = asNodePath(rawPath);
-    ctx.breakTargets.push(breakTarget);
-    ctx.continueTargets.push(continueTarget);
+    const depth = ctx.barriers.length;
+    const breakRef: TargetRef = { target: breakTarget, depth };
+    const continueRef: TargetRef = { target: continueTarget, depth };
+    ctx.breakTargets.push(breakRef);
+    ctx.continueTargets.push(continueRef);
 
-    if (ctx.activeLabel) {
-      const label = ctx.labels.get(ctx.activeLabel);
+    for (const name of ctx.pendingLabels) {
+      const label = ctx.labels.get(name);
 
       if (label) {
-        label.continueTarget = continueTarget;
+        label.continueTarget = continueRef;
       }
     }
+
+    ctx.pendingLabels = [];
 
     return path;
   }
@@ -940,7 +1098,7 @@ class CFGBuilder {
   }
 
   pushBreakTarget(ctx: CFGBuildContext, target: number) {
-    ctx.breakTargets.push(target);
+    ctx.breakTargets.push({ target, depth: ctx.barriers.length });
   }
 
   popBreakTarget(ctx: CFGBuildContext) {
@@ -1021,6 +1179,19 @@ class CFGBuilder {
     for (const source of from) {
       const fromId = typeof source === "number" ? source : source.id;
       const edgeKind = typeof source === "number" ? kind : source.kind;
+      const key = `${fromId}|${to}|${edgeKind}`;
+      let seenKeys = this.edgeKeys.get(cfg.id);
+
+      if (!seenKeys) {
+        seenKeys = new Set();
+        this.edgeKeys.set(cfg.id, seenKeys);
+      }
+
+      if (seenKeys.has(key)) {
+        continue;
+      }
+
+      seenKeys.add(key);
       const edge: CFGEdge = { from: fromId, to, kind: edgeKind };
       cfg.edges.push(edge);
       cfg.successors.get(fromId)?.push(edge);
@@ -1046,8 +1217,8 @@ function createContext(cfg: FunctionCFG, exitId: number) {
     breakTargets: [],
     continueTargets: [],
     labels: new Map(),
-    handlers: [],
-    activeLabel: null,
+    barriers: [],
+    pendingLabels: [],
   };
 }
 
