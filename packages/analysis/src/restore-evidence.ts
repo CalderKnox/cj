@@ -124,31 +124,39 @@ export function createRestoreEvidence(
   input: AnalysisInput,
   options: RestoreEvidenceOptions = {}
 ) {
+  if (
+    options != null &&
+    (typeof options !== "object" || Array.isArray(options))
+  ) {
+    throw new TypeError("createRestoreEvidence() expects an options object");
+  }
+
+  const settings: RestoreEvidenceOptions = options ?? {};
   const maxInsights = positiveInteger(
-    options.maxInsights,
+    settings.maxInsights,
     DEFAULT_MAX_INSIGHTS
   );
-  const maxProbes = positiveInteger(options.maxProbes, DEFAULT_MAX_PROBES);
-  const maxSeeds = positiveInteger(options.maxSeeds, DEFAULT_MAX_SEEDS);
+  const maxProbes = positiveInteger(settings.maxProbes, DEFAULT_MAX_PROBES);
+  const maxSeeds = positiveInteger(settings.maxSeeds, DEFAULT_MAX_SEEDS);
   let analyses: string[] | Record<string, boolean> | undefined;
 
-  if (options.analyses === undefined) {
+  if (settings.analyses === undefined) {
     analyses = undefined;
-  } else if (Array.isArray(options.analyses)) {
-    analyses = [...options.analyses];
+  } else if (Array.isArray(settings.analyses)) {
+    analyses = [...settings.analyses];
   } else {
     // SAFETY: Array.isArray above excludes array input; the remaining union arm is the analysis map.
-    analyses = { ...(options.analyses as Readonly<Record<string, boolean>>) };
+    analyses = { ...(settings.analyses as Readonly<Record<string, boolean>>) };
   }
   const result = investigate(input, {
     analyses,
-    budgets: options.budgets,
-    dynamic: options.dynamic,
-    trace: options.trace,
-    sourceHash: options.sourceHash,
-    cpg: options.cpg ?? true,
+    budgets: settings.budgets,
+    dynamic: settings.dynamic,
+    trace: settings.trace,
+    sourceHash: settings.sourceHash,
+    cpg: settings.cpg ?? true,
     insight: {
-      ...options.insight,
+      ...settings.insight,
       includeReport: false,
       mlir: false,
     },
@@ -250,7 +258,7 @@ export function createRestoreEvidence(
         ...(result.limitations ?? []),
         ...(truncatedAny ? ["restore-evidence-truncated"] : []),
       ]),
-    ],
+    ].sort(),
   };
 }
 

@@ -110,7 +110,11 @@ export const toSerializable: ToSerializable = (
   const loc = Reflect.get(value, "loc");
   const start = Reflect.get(value, "start");
 
-  if (type && (loc !== undefined || start !== undefined)) {
+  if (
+    typeof type === "string" &&
+    (loc !== undefined || start !== undefined) &&
+    !isNonAstNode(value, loc)
+  ) {
     // Babel AST 节点：只保留类型与位置，避免把源码或作用域写进审计。
     const startLoc =
       loc && typeof loc === "object" ? Reflect.get(loc, "start") : null;
@@ -149,13 +153,36 @@ export const toSerializable: ToSerializable = (
       continue;
     }
 
-    output[key] = toSerializable(Reflect.get(value, key), seen, depth + 1);
+    Object.defineProperty(output, key, {
+      value: toSerializable(Reflect.get(value, key), seen, depth + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   seen.delete(value);
 
   return output;
 };
+
+/** CPG 节点 / 普通数据对象即使带 `type` + `loc` 也不是 Babel AST。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- generic runtime guard inspects arbitrary values
+function isNonAstNode(value: unknown, loc: unknown) {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  if (typeof Reflect.get(value, "id") === "string") {
+    return true;
+  }
+
+  if (!loc || typeof loc !== "object") {
+    return false;
+  }
+
+  return Object.hasOwn(loc, "filename") || Object.hasOwn(loc, "identifierName");
+}
 
 /**
  * 稳定排序 findings：先按 nodeId（未知在后），再按 layer / code。
@@ -377,8 +404,8 @@ export function createAnalysisSummary(report: AnalysisSummaryInput) {
   for (const finding of report.findings) {
     const layer = finding.layer ?? "unknown";
     const code = finding.code ?? "unknown";
-    byLayer[layer] = (byLayer[layer] ?? 0) + 1;
-    byCode[code] = (byCode[code] ?? 0) + 1;
+    incrementCount(byLayer, layer);
+    incrementCount(byCode, code);
   }
 
   return {
@@ -496,11 +523,28 @@ export function createAnalysisSummary(report: AnalysisSummaryInput) {
   };
 }
 
+/** 原型安全地累加统计计数（`__proto__` / `constructor` 等键按普通自有属性处理）。 */
+function incrementCount(record: Record<string, number>, key: string) {
+  const current = Object.hasOwn(record, key) ? (record[key] ?? 0) : 0;
+
+  Object.defineProperty(record, key, {
+    value: current + 1,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function sortCounts(counts: Readonly<Record<string, number>>) {
   const output: Record<string, number> = {};
 
   for (const key of Object.keys(counts).sort(compareText)) {
-    output[key] = counts[key] ?? 0;
+    Object.defineProperty(output, key, {
+      value: counts[key] ?? 0,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   return output;

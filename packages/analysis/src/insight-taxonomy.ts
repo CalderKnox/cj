@@ -438,15 +438,7 @@ export function summarizeCapabilities(context: CapabilityContext) {
     ],
     ["analyze/taint", stateOf(context.report.taint)],
     ["mine/patterns", { available: true, complete: context.patterns.complete }],
-    [
-      "verify/cross-layer",
-      context.report.hybrid
-        ? {
-            available: true,
-            complete: context.report.hybrid.complete === true,
-          }
-        : { available: true, complete: true },
-    ],
+    ["verify/cross-layer", stateOf(context.report.hybrid)],
     [
       "investigate/dynamic-trace",
       stateOf(context.trace ?? context.report.dynamic),

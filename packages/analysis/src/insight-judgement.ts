@@ -24,6 +24,22 @@ const VERDICT_RANK: Readonly<Record<InsightVerdict, number>> = {
   probable: 3,
   confirmed: 4,
 };
+const CONFIDENCE_RANK: Readonly<Record<InsightConfidence, number>> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+};
+const KNOWN_VERDICTS: ReadonlySet<string> = new Set(Object.keys(VERDICT_RANK));
+const KNOWN_SEVERITIES: ReadonlySet<string> = new Set(
+  Object.keys(SEVERITY_RANK)
+);
+
+function rankOf(
+  ranks: Readonly<Record<string, number>>,
+  key: string | null | undefined
+) {
+  return key != null && Object.hasOwn(ranks, key) ? (ranks[key] ?? 0) : 0;
+}
 
 /**
  * @param {object[]} insights
@@ -33,12 +49,16 @@ export function mergeInsights(insights: readonly Insight[]) {
   const merged = new Map<string, Insight>();
 
   for (const insight of insights) {
-    const key = [
+    if (!insight || typeof insight !== "object") {
+      continue;
+    }
+
+    const key = JSON.stringify([
       insight.code,
-      insight.location.cfgId ?? "",
-      insight.location.nodeId ?? "",
-      insight.subject?.bindingKey ?? "",
-    ].join("|");
+      insight.location?.cfgId ?? null,
+      insight.location?.nodeId ?? null,
+      insight.subject?.bindingKey ?? null,
+    ]);
     const existing = merged.get(key);
 
     merged.set(key, existing ? mergePair(existing, insight) : insight);
@@ -50,25 +70,44 @@ export function mergeInsights(insights: readonly Insight[]) {
 }
 
 function mergePair(left: Insight, right: Insight) {
+  const leftSeverity = rankOf(SEVERITY_RANK, left.severity);
+  const rightSeverity = rankOf(SEVERITY_RANK, right.severity);
   const winner =
-    (SEVERITY_RANK[right.severity] ?? 0) > (SEVERITY_RANK[left.severity] ?? 0)
-      ? right
-      : left;
+    rightSeverity === leftSeverity
+      ? compareMergeIdentity(left, right) <= 0
+        ? left
+        : right
+      : rightSeverity > leftSeverity
+        ? right
+        : left;
+  const leftVerdictRank = rankOf(VERDICT_RANK, left.verdict);
+  const rightVerdictRank = rankOf(VERDICT_RANK, right.verdict);
+  const confidence =
+    rankOf(CONFIDENCE_RANK, left.confidence) <=
+    rankOf(CONFIDENCE_RANK, right.confidence)
+      ? left.confidence
+      : right.confidence;
+
+  const leftEvidence = Array.isArray(left.evidence) ? left.evidence : [];
+  const rightEvidence = Array.isArray(right.evidence) ? right.evidence : [];
 
   return {
     ...winner,
-    severity:
-      (SEVERITY_RANK[left.severity] ?? 0) >=
-      (SEVERITY_RANK[right.severity] ?? 0)
-        ? left.severity
-        : right.severity,
-    verdict:
-      (VERDICT_RANK[left.verdict] ?? 0) <= (VERDICT_RANK[right.verdict] ?? 0)
-        ? left.verdict
-        : right.verdict,
-    contradictory: left.contradictory || right.contradictory,
-    evidence: dedupeEvidence([...left.evidence, ...right.evidence]),
+    severity: leftSeverity >= rightSeverity ? left.severity : right.severity,
+    verdict: leftVerdictRank <= rightVerdictRank ? left.verdict : right.verdict,
+    confidence,
+    contradictory: left.contradictory === true || right.contradictory === true,
+    evidence: dedupeEvidence([...leftEvidence, ...rightEvidence]),
   };
+}
+
+function compareMergeIdentity(left: Insight, right: Insight) {
+  return (
+    compareText(left.title ?? "", right.title ?? "") ||
+    compareText(left.explanation ?? "", right.explanation ?? "") ||
+    compareText(left.verdict ?? "", right.verdict ?? "") ||
+    compareText(left.confidence ?? "", right.confidence ?? "")
+  );
 }
 
 function dedupeEvidence(evidence: readonly InsightEvidence[]) {
@@ -76,7 +115,15 @@ function dedupeEvidence(evidence: readonly InsightEvidence[]) {
   const result: InsightEvidence[] = [];
 
   for (const entry of evidence) {
-    const key = `${entry.kind}|${String(entry.ref)}|${String(entry.detail ?? "")}`;
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+
+    const key = JSON.stringify([
+      entry.kind,
+      String(entry.ref),
+      entry.detail ?? null,
+    ]);
 
     if (seen.has(key)) {
       continue;
@@ -89,7 +136,8 @@ function dedupeEvidence(evidence: readonly InsightEvidence[]) {
   return result.sort(
     (left, right) =>
       compareText(left.kind, right.kind) ||
-      compareText(String(left.ref), String(right.ref))
+      compareText(String(left.ref), String(right.ref)) ||
+      compareText(left.detail ?? "", right.detail ?? "")
   );
 }
 
@@ -114,44 +162,61 @@ export function judgeInsights(
   };
 
   for (const insight of insights) {
-    counts[insight.verdict] = (counts[insight.verdict] ?? 0) + 1;
-    counts[insight.severity] = (counts[insight.severity] ?? 0) + 1;
+    if (!insight || typeof insight !== "object") {
+      continue;
+    }
+
+    if (KNOWN_VERDICTS.has(insight.verdict)) {
+      counts[insight.verdict] = (counts[insight.verdict] ?? 0) + 1;
+    }
+
+    if (KNOWN_SEVERITIES.has(insight.severity)) {
+      counts[insight.severity] = (counts[insight.severity] ?? 0) + 1;
+    }
   }
 
-  const contradictory = insights.some((insight) => insight.contradictory);
+  const contradictory = insights.some(
+    (insight) => insight?.contradictory === true
+  );
   const reasons = [];
-  const { report, cfa, types, solved, probePlan, patterns, fuzz, trace } =
-    context;
+  const report = context?.report;
+  const cfa = context?.cfa;
+  const types = context?.types;
+  const solved = context?.solved;
+  const probePlan = context?.probePlan;
+  const patterns = context?.patterns;
+  const fuzz = context?.fuzz;
+  const trace = context?.trace;
 
-  if (!report.complete) {
+  if (report?.complete !== true) {
     reasons.push("analysis-report-incomplete");
   }
 
-  if (!cfa.complete) {
+  if (cfa?.complete !== true) {
     reasons.push("control-flow-analysis-incomplete");
   }
 
-  if (!types.complete) {
+  if (types?.complete !== true) {
     reasons.push("type-system-incomplete");
   }
 
-  if (!solved.complete) {
+  if (solved?.complete !== true) {
     reasons.push("constraint-solving-incomplete");
   }
 
-  if (!probePlan.complete) {
+  if (probePlan?.complete !== true) {
     reasons.push("probe-plan-incomplete");
   }
 
-  if (!patterns.complete) {
+  if (patterns?.complete !== true) {
     reasons.push("pattern-scan-incomplete");
   }
 
-  if (!fuzz.complete) {
+  if (fuzz?.complete !== true) {
     reasons.push("fuzz-campaign-incomplete");
   }
 
-  if (trace && !trace.complete) {
+  if (trace != null && trace.complete !== true) {
     reasons.push("runtime-trace-incomplete");
   }
 
@@ -196,7 +261,8 @@ export function explainFinding(
 ) {
   switch (code) {
     case "tainted-flow": {
-      const complete = report.taint?.complete === true ? "complete" : "partial";
+      const complete =
+        report?.taint?.complete === true ? "complete" : "partial";
 
       return `Tainted value from ${finding.source?.accessPath ?? "a source"} reaches sink ${finding.sink?.name ?? "a sink"}; the static taint result is ${complete}.${slice ? ` The may backward slice contains ${slice.nodes.length} node(s).` : ""}`;
     }
@@ -288,7 +354,7 @@ type VerdictClassifier = (
 /** Classify a finding code into a stable insight verdict. */
 export const verdictOfFinding: VerdictClassifier = (code, report) => {
   if (code === "tainted-flow") {
-    return report.taint?.complete === true ? "confirmed" : "probable";
+    return report?.taint?.complete === true ? "confirmed" : "probable";
   }
 
   if (code === "constant-branch" || code === "dynamic-contradiction") {
@@ -314,7 +380,7 @@ type ConfidenceClassifier = (
 
 /** Classify a finding code into a stable insight confidence. */
 export const confidenceOfVerdict: ConfidenceClassifier = (code, report) => {
-  if (code === "tainted-flow" && report.taint?.complete === true) {
+  if (code === "tainted-flow" && report?.taint?.complete === true) {
     return "high";
   }
 
@@ -386,7 +452,11 @@ export function locationOf(
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- deduction values are intentionally open
 export function describeValue(value: unknown) {
   if (typeof value === "object" && value !== null) {
-    return JSON.stringify(value);
+    try {
+      return JSON.stringify(value) ?? String(value);
+    } catch {
+      return "[unserializable]";
+    }
   }
 
   return String(value);
@@ -394,11 +464,26 @@ export function describeValue(value: unknown) {
 
 function compareInsights(left: Insight, right: Insight) {
   return (
-    (SEVERITY_RANK[right.severity] ?? 0) -
-      (SEVERITY_RANK[left.severity] ?? 0) ||
-    (VERDICT_RANK[right.verdict] ?? 0) - (VERDICT_RANK[left.verdict] ?? 0) ||
-    (left.location.cfgId ?? -1) - (right.location.cfgId ?? -1) ||
-    (left.location.nodeId ?? -1) - (right.location.nodeId ?? -1) ||
-    compareText(left.code, right.code)
+    rankOf(SEVERITY_RANK, right.severity) -
+      rankOf(SEVERITY_RANK, left.severity) ||
+    rankOf(VERDICT_RANK, right.verdict) - rankOf(VERDICT_RANK, left.verdict) ||
+    (left.location?.cfgId ?? -1) - (right.location?.cfgId ?? -1) ||
+    (left.location?.nodeId ?? -1) - (right.location?.nodeId ?? -1) ||
+    compareText(left.code ?? "", right.code ?? "") ||
+    compareText(
+      left.subject?.bindingKey ?? "",
+      right.subject?.bindingKey ?? ""
+    ) ||
+    compareText(
+      left.subject?.accessPath ?? "",
+      right.subject?.accessPath ?? ""
+    ) ||
+    compareText(
+      left.location?.functionName ?? "",
+      right.location?.functionName ?? ""
+    ) ||
+    (left.location?.line ?? -1) - (right.location?.line ?? -1) ||
+    compareText(left.title ?? "", right.title ?? "") ||
+    compareText(left.explanation ?? "", right.explanation ?? "")
   );
 }

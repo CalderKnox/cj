@@ -84,6 +84,14 @@ const INSIGHT_BUDGET_KEYS: readonly InsightBudgetKey[] = Object.freeze([
   "maxFuzzCases",
 ]);
 
+const INSIGHT_BOOLEAN_KEYS = Object.freeze([
+  "cpg",
+  "includeReport",
+  "mlir",
+] as const);
+
+const MAX_CPG_DIAGNOSTIC_INSIGHTS = 20;
+
 /**
  * 运行洞察引擎。
  *
@@ -212,7 +220,12 @@ export const investigate: Investigate = (input, options = {}) => {
     fuzz,
     trace: traceReport,
   });
+  const diagnosticsTruncated =
+    cpg != null &&
+    Array.isArray(cpg.diagnostics) &&
+    cpg.diagnostics.length > MAX_CPG_DIAGNOSTIC_INSIGHTS;
   const limitations = uniqueSorted([
+    ...(diagnosticsTruncated ? ["cpg-diagnostics-truncated"] : []),
     ...report.limitations,
     ...cfa.limitations,
     ...types.limitations,
@@ -326,6 +339,18 @@ const validateInvestigateOptions: ValidateInvestigateOptions = (options) => {
     }
   }
 
+  if (insight != null) {
+    for (const key of INSIGHT_BOOLEAN_KEYS) {
+      const value = Reflect.get(insight, key);
+
+      if (value !== undefined && typeof value !== "boolean") {
+        throw new TypeError(
+          `investigate() option insight.${key} must be a boolean`
+        );
+      }
+    }
+  }
+
   // SAFETY: the checks above establish the public option object; nested layer
   // payloads remain intentionally typed at their respective parser boundaries.
   return options as InvestigateOptions;
@@ -388,6 +413,7 @@ function findingsForProbes(findings: readonly AnalysisFinding[]) {
             cfgId: finding.cfgId,
             nodeId: finding.nodeId,
             functionName: finding.functionName,
+            loc: finding.loc ?? null,
             sink: finding.sink,
           },
         ]
@@ -706,30 +732,10 @@ function insightsFromConstraints(
     });
   }
 
-  // 收集阶段触顶时，“所有已收集观察一致”可能建立在缺失观察之上：
-  // 这不是置信度问题，而是推论可能为假。失败关闭：不输出 proven-*，
-  // 只保留 constraint-budget 说明证据不完整。
-  if (collected.truncated) {
-    insights.push({
-      code: "constraint-budget",
-      verb: "verify",
-      severity: "info",
-      confidence: "low",
-      verdict: "inconclusive",
-      title: "Constraint budget exhausted",
-      explanation:
-        "The constraint system was truncated; deductions and contradictions are partial.",
-      location: {
-        cfgId: null,
-        nodeId: null,
-        functionName: null,
-        line: null,
-      },
-      subject: { bindingKey: null, accessPath: null },
-      evidence: [{ kind: "constraint", ref: "budget", detail: null }],
-      contradictory: false,
-    });
-  } else {
+  // 收集阶段不完整（触顶或上游输入不完整）时，“所有已收集观察一致”可能建立
+  // 在缺失观察之上：这不是置信度问题，而是推论可能为假。失败关闭：不输出
+  // proven-*，只保留 constraint-budget 说明证据不完整。
+  if (collected.complete) {
     for (const deduction of solved.deductions) {
       insights.push({
         code: `proven-${deduction.kind}`,
@@ -757,6 +763,26 @@ function insightsFromConstraints(
         contradictory: false,
       });
     }
+  } else {
+    insights.push({
+      code: "constraint-budget",
+      verb: "verify",
+      severity: "info",
+      confidence: "low",
+      verdict: "inconclusive",
+      title: "Constraint budget exhausted",
+      explanation:
+        "The constraint system was incomplete or truncated; deductions and contradictions are partial.",
+      location: {
+        cfgId: null,
+        nodeId: null,
+        functionName: null,
+        line: null,
+      },
+      subject: { bindingKey: null, accessPath: null },
+      evidence: [{ kind: "constraint", ref: "budget", detail: null }],
+      contradictory: false,
+    });
   }
 
   return insights;
@@ -810,7 +836,7 @@ function insightsFromCpg(report: InvestigationReport) {
   }
 
   const insights: Insight[] = (cpg.diagnostics ?? [])
-    .slice(0, 20)
+    .slice(0, MAX_CPG_DIAGNOSTIC_INSIGHTS)
     .map((diagnostic) => ({
       code: "cpg-structure",
       verb: "verify",
