@@ -533,9 +533,17 @@ export function cpgCalleesOf(cpg: CpgQueryGraph, functionNodeId: string) {
   const functionNode = index.byId.get(functionNodeId);
   const calls: string[] = [];
 
-  for (const node of cpg.nodes ?? []) {
-    if (node.type === "Call" && node.cfgId === functionNode?.cfgId) {
-      calls.push(node.id);
+  // 缺失函数节点或缺失 cfgId 的畸形图不能被当作“同一 undefined 作用域”，
+  // 否则孤儿 Call 节点会被错误归属到未知函数。
+  if (functionNode && typeof functionNode.cfgId !== "number") {
+    return { calls: [], callees: [] };
+  }
+
+  if (functionNode) {
+    for (const node of index.byId.values()) {
+      if (node.type === "Call" && node.cfgId === functionNode.cfgId) {
+        calls.push(node.id);
+      }
     }
   }
 
@@ -628,7 +636,13 @@ export function cpgProgramDependenceEdges(cpg: CpgQueryGraph) {
       from: edge.from,
       to: edge.to,
       labels: [...(edge.labels ?? [])],
-    }));
+    }))
+    .sort(
+      (left, right) =>
+        compareNodeIds(left.from, right.from) ||
+        compareNodeIds(left.to, right.to) ||
+        compareText(left.labels.join(","), right.labels.join(","))
+    );
   const result: CPGProgramDependence = {
     control,
     data: cpgDataFlowEdges(cpg),

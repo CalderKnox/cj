@@ -378,7 +378,17 @@ export function compareText(left: string, right: string) {
   return left < right ? -1 : 1;
 }
 
-/** 比较 `n<number>` 形式的稳定节点 id。 */
+/** 比较 `n<number>` 形式的稳定节点 id；非数值 id 回退到确定性的文本序。 */
 export function compareNodeIds(left: string, right: string) {
-  return Number(left.slice(1)) - Number(right.slice(1));
+  if (left === right) {
+    return 0;
+  }
+
+  const difference = Number(left.slice(1)) - Number(right.slice(1));
+
+  if (Number.isFinite(difference) && difference !== 0) {
+    return difference;
+  }
+
+  return compareText(left, right);
 }

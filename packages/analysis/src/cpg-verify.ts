@@ -249,9 +249,16 @@ function hasContainsCycle(
 /** 待 JSON 安全检查的 CPG 节点、边或可递归包含的值。 */
 type JsonSafeCandidate = VerifierNode | VerifierEdge | CpgValue;
 
+/**
+ * 纯 JSON 结构的最大嵌套深度。超过上限按失败关闭处理，避免病态深层
+ * 手工载荷触发栈溢出或不可控的遍历开销。
+ */
+const MAX_JSON_DEPTH = 128;
+
 function isJsonSafe(
   value: JsonSafeCandidate,
-  seen: Set<object> = new Set<object>()
+  seen: Set<object> = new Set<object>(),
+  depth = 0
 ): boolean {
   if (value == null) {
     return true;
@@ -259,6 +266,10 @@ function isJsonSafe(
 
   if (typeof value !== "object") {
     return true;
+  }
+
+  if (depth > MAX_JSON_DEPTH) {
+    return false;
   }
 
   if (value instanceof Map || value instanceof Set) {
@@ -311,7 +322,7 @@ function isJsonSafe(
       return false;
     }
 
-    if (childType === "object" && !isJsonSafe(child, seen)) {
+    if (childType === "object" && !isJsonSafe(child, seen, depth + 1)) {
       return false;
     }
   }

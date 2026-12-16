@@ -371,4 +371,37 @@ describe(verifyCPG, () => {
       verdict.diagnostics.some((entry) => entry.code === "cpg/serializable")
     ).toBe(true);
   });
+
+  it("fails closed on pathologically deep payloads instead of overflowing", () => {
+    const { cpg } = build(CODE);
+    const base = requireValue(cpg.nodes[0], "first CPG node");
+    let bounded: CpgValue = "leaf";
+
+    for (let depth = 0; depth < 100; depth++) {
+      bounded = { next: bounded };
+    }
+
+    const boundedVerdict = verifyCPG({
+      nodes: [{ ...base, meta: bounded }],
+      edges: [],
+    });
+
+    expect(boundedVerdict.complete).toBe(true);
+
+    let deep: CpgValue = "leaf";
+
+    for (let depth = 0; depth < 20_000; depth++) {
+      deep = { next: deep };
+    }
+
+    const deepVerdict = verifyCPG({
+      nodes: [{ ...base, meta: deep }],
+      edges: [],
+    });
+
+    expect(deepVerdict.complete).toBe(false);
+    expect(
+      deepVerdict.diagnostics.some((entry) => entry.code === "cpg/serializable")
+    ).toBe(true);
+  });
 });

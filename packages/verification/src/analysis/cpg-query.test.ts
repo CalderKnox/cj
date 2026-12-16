@@ -90,6 +90,40 @@ describe("CPG reference and def-use queries", () => {
     expect(cpgCalleesOf(cpg, f.id).callees).toContain(g.id);
   });
 
+  it("does not attribute malformed Call nodes without cfgId to a function", () => {
+    const graph = {
+      nodes: [
+        { id: "fn-f", type: "Function", name: "f", cfgId: 1 },
+        { id: "fn-g", type: "Function", name: "g", cfgId: 2 },
+        { id: "call-ok", type: "Call", name: "g", cfgId: 1 },
+        { id: "call-orphan", type: "Call", name: "g" },
+        { id: "fn-no-cfg", type: "Function", name: "h" },
+      ],
+      edges: [
+        { id: "call-edge-ok", kind: "CALL", from: "call-ok", to: "fn-g" },
+        {
+          id: "call-edge-orphan",
+          kind: "CALL",
+          from: "call-orphan",
+          to: "fn-g",
+        },
+      ],
+    };
+
+    expect(cpgCalleesOf(graph, "fn-f")).toEqual({
+      calls: ["call-ok"],
+      callees: ["fn-g"],
+    });
+    expect(cpgCalleesOf(graph, "missing")).toEqual({
+      calls: [],
+      callees: [],
+    });
+    expect(cpgCalleesOf(graph, "fn-no-cfg")).toEqual({
+      calls: [],
+      callees: [],
+    });
+  });
+
   it("projects statement-level data-flow edges", () => {
     const { cpg } = build();
     const edges = cpgDataFlowEdges(cpg);
@@ -263,6 +297,24 @@ describe("CPG traversal", () => {
     expect(pdg.control.length).toBeGreaterThan(0);
     expect(pdg.data).toEqual(cpgDataFlowEdges(cpg));
     expect(reachable.truncated).toBe(false);
+  });
+
+  it("sorts the PDG control projection canonically", () => {
+    const pdg = cpgProgramDependenceEdges({
+      nodes: [],
+      edges: [
+        { id: "cdg-3", kind: "CDG", from: "cfg-3", to: "cfg-4" },
+        { id: "cdg-2", kind: "CDG", from: "cfg-2", to: "cfg-3" },
+        { id: "cdg-1", kind: "CDG", from: "cfg-2", to: "cfg-1" },
+        { id: "cfg-only", kind: "CFG", from: "cfg-1", to: "cfg-2" },
+      ],
+    });
+
+    expect(pdg.control.map((edge) => `${edge.from}->${edge.to}`)).toEqual([
+      "cfg-2->cfg-1",
+      "cfg-2->cfg-3",
+      "cfg-3->cfg-4",
+    ]);
   });
 
   it("bounds multi-start reachability and reports truncation", () => {
