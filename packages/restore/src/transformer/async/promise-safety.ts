@@ -78,7 +78,10 @@ function detectPromiseTampering(
       }
     },
     CallExpression(path) {
-      found ??= classifyDefineCall(path);
+      found ??= classifyDefineCall(path.node, path.scope);
+    },
+    OptionalCallExpression(path) {
+      found ??= classifyDefineCall(path.node, path.scope);
     },
   });
 
@@ -102,10 +105,13 @@ function classifyPromiseWrite(target: t.Node | null | undefined, scope: Scope) {
  * `Object.defineProperty(Promise, ...)` / `Reflect.set(Promise.prototype, ...)`
  * 等 API 形式的改写。
  */
-function classifyDefineCall(path: NodePath<t.CallExpression>) {
-  const callee = unwrapNode(path.node.callee);
+function classifyDefineCall(
+  node: t.CallExpression | t.OptionalCallExpression,
+  scope: Scope
+) {
+  const callee = unwrapNode(node.callee);
 
-  if (!t.isMemberExpression(callee)) {
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
     return null;
   }
 
@@ -125,20 +131,68 @@ function classifyDefineCall(path: NodePath<t.CallExpression>) {
     return null;
   }
 
-  if (path.scope.getBinding(object.name)) {
+  if (scope.getBinding(object.name)) {
     return null;
   }
 
-  const target = path.node.arguments[0];
-  const kind = promiseTargetKind(target, path.scope);
+  const target = node.arguments[0];
+  const kind = promiseTargetKind(target, scope);
 
-  if (kind === null) {
+  if (kind !== null) {
+    return kind === "prototype"
+      ? "promise-prototype-rewritten"
+      : "promise-static-rewritten";
+  }
+
+  return globalPromiseWriteKey(method, node, scope);
+}
+
+/**
+ * `Object.defineProperty(globalThis, "Promise", ...)` / `Reflect.set(window,
+ * "Promise", ...)` 等以全局对象为目标、键为 `Promise` 的写入。
+ */
+function globalPromiseWriteKey(
+  method: string,
+  node: t.CallExpression | t.OptionalCallExpression,
+  scope: Scope
+) {
+  if (
+    method !== "defineProperty" &&
+    method !== "defineProperties" &&
+    method !== "set" &&
+    method !== "assign"
+  ) {
     return null;
   }
 
-  return kind === "prototype"
-    ? "promise-prototype-rewritten"
-    : "promise-static-rewritten";
+  const args = node.arguments;
+
+  if (!isGlobalObject(args[0], scope)) {
+    return null;
+  }
+
+  if (method === "assign" || method === "defineProperties") {
+    return descriptorDefinesPromise(args[1]) ? "promise-reassigned" : null;
+  }
+
+  const key = unwrapNode(args[1] ?? null);
+  const name = t.isStringLiteral(key) ? key.value : null;
+
+  return name === "Promise" ? "promise-reassigned" : null;
+}
+
+function descriptorDefinesPromise(node: t.Node | null | undefined) {
+  const source = unwrapNode(node);
+
+  if (!t.isObjectExpression(source)) {
+    return false;
+  }
+
+  return source.properties.some(
+    (property) =>
+      (t.isObjectProperty(property) || t.isObjectMethod(property)) &&
+      propertyKeyName(property) === "Promise"
+  );
 }
 
 /** Promise 命名空间内的目标类别。 */
@@ -159,7 +213,7 @@ function promiseTargetKind(
     return null;
   }
 
-  if (!t.isMemberExpression(target)) {
+  if (!t.isMemberExpression(target) && !t.isOptionalMemberExpression(target)) {
     return null;
   }
 
@@ -186,6 +240,25 @@ function isGlobalObject(node: t.Node | null | undefined, scope: Scope) {
     GLOBAL_OBJECT_NAMES.has(object.name) &&
     !scope.getBinding(object.name)
   );
+}
+
+/** `Object?.defineProperty(target, "then", ...)` 一类的定义调用。 */
+function isThenDefineCall(node: t.CallExpression | t.OptionalCallExpression) {
+  const callee = unwrapNode(node.callee);
+
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
+    return false;
+  }
+
+  const method = memberName(callee);
+
+  if (method === null || !DEFINE_METHODS.has(method)) {
+    return false;
+  }
+
+  const key = node.arguments[1];
+
+  return t.isStringLiteral(key) && key.value === "then";
 }
 
 /** 检测自定义 thenable 定义（对象 / class / 写 `then` / defineProperty）。 */
@@ -221,21 +294,12 @@ function detectCustomThenable(programPath: NodePath<t.Program>) {
       }
     },
     CallExpression(path) {
-      const callee = unwrapNode(path.node.callee);
-
-      if (!t.isMemberExpression(callee)) {
-        return;
+      if (isThenDefineCall(path.node)) {
+        found = true;
       }
-
-      const method = memberName(callee);
-
-      if (method === null || !DEFINE_METHODS.has(method)) {
-        return;
-      }
-
-      const key = path.node.arguments[1];
-
-      if (t.isStringLiteral(key) && key.value === "then") {
+    },
+    OptionalCallExpression(path) {
+      if (isThenDefineCall(path.node)) {
         found = true;
       }
     },

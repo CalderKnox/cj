@@ -164,7 +164,9 @@ f();`;
   return Promise.resolve(1).then(function (v) { return v; });
 }
 var helpers = { inspect: function () { return 1; } };
-helpers?.inspect();`;
+helpers?.inspect();
+var q = 1;
+console.log(q);`;
     const { code: output, stats } = transformWithPass(code);
 
     expect(decisionsOf(stats, "accept")).toHaveLength(1);
@@ -242,6 +244,67 @@ describe("asyncAwait pass · refuse", () => {
       check: "supported-body",
       code: "unsupported-body",
     });
+  });
+
+  it("rejects prototype rewrites via optional-chain defineProperty", () => {
+    for (const statement of [
+      'Object?.defineProperty(Promise.prototype, "then", { value: function () {} });',
+      'Object.defineProperty(Promise?.prototype, "then", { value: function () {} });',
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "native-promise",
+        code: "promise-prototype-rewritten",
+      });
+    }
+  });
+
+  it("rejects global-object Promise writes through define APIs", () => {
+    for (const statement of [
+      'Reflect.set(globalThis, "Promise", function () {});',
+      'Reflect.defineProperty(globalThis, "Promise", { value: function () {} });',
+      "Object.assign(globalThis, { Promise: function () {} });",
+      "Object.defineProperties(globalThis, { Promise: { value: function () {} } });",
+      'Object?.defineProperty(globalThis, "Promise", { value: function () {} });',
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "native-promise",
+        code: "promise-reassigned",
+      });
+    }
+  });
+
+  it("rejects queueMicrotask aliases", () => {
+    for (const statement of [
+      "var q = globalThis.queueMicrotask; q(function () {});",
+      "const { queueMicrotask: q } = globalThis; q(function () {});",
+      "var q = queueMicrotask; q(function () {});",
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "microtask-order",
+        code: "tick-sensitive",
+      });
+    }
   });
 
   it("rejects prototype rewrites via Object.defineProperty", () => {

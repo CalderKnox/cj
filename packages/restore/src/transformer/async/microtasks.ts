@@ -1,7 +1,7 @@
-import type { NodePath, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { markSubtree, memberName, unwrapNode } from "./ast.js";
+import { markSubtree, memberName, propertyKeyName, unwrapNode } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
 import { GLOBAL_OBJECT_NAMES, LINK_NAMES } from "./constants.js";
 
@@ -31,54 +31,61 @@ export function validateMicrotask(
 
   markSubtree(allowed, chain.rootPath.node);
 
+  const programPath = functionPath.findParent((path) => path.isProgram());
+  const aliases = collectQueueMicrotaskAliases(programPath);
   let foreign: string | null = null;
 
-  functionPath
-    .findParent((path) => path.isProgram())
-    ?.traverse({
-      AwaitExpression(_path) {
+  programPath?.traverse({
+    AwaitExpression(_path) {
+      foreign ??= "tick-sensitive";
+    },
+    Function(path) {
+      if (path.node.async && path.node !== functionPath.node) {
         foreign ??= "tick-sensitive";
-      },
-      Function(path) {
-        if (path.node.async && path.node !== functionPath.node) {
-          foreign ??= "tick-sensitive";
-        }
-      },
-      NewExpression(path) {
-        if (isUnshadowedPromiseExpression(path.node.callee, path.scope)) {
-          foreign ??= "tick-sensitive";
-        }
-      },
-      Identifier(path) {
-        if (!path.isReferencedIdentifier()) {
-          return;
-        }
+      }
+    },
+    NewExpression(path) {
+      if (isUnshadowedPromiseExpression(path.node.callee, path.scope)) {
+        foreign ??= "tick-sensitive";
+      }
+    },
+    Identifier(path) {
+      if (!path.isReferencedIdentifier()) {
+        return;
+      }
 
-        if (path.node.name === "Promise" && !allowed.has(path.node)) {
-          foreign ??= "tick-sensitive";
-        }
-      },
-      MemberExpression(path) {
-        if (!foreign) {
-          foreign = checkLinkMember(path.node, allowed);
-        }
-      },
-      OptionalMemberExpression(path) {
-        if (!foreign) {
-          foreign = checkLinkMember(path.node, allowed);
-        }
-      },
-      CallExpression(path) {
-        if (!foreign) {
-          foreign = checkForeignCall(path.node, path.scope, allowed);
-        }
-      },
-      OptionalCallExpression(path) {
-        if (!foreign) {
-          foreign = checkForeignCall(path.node, path.scope, allowed);
-        }
-      },
-    });
+      if (path.node.name === "Promise" && !allowed.has(path.node)) {
+        foreign ??= "tick-sensitive";
+        return;
+      }
+
+      const binding = path.scope.getBinding(path.node.name);
+
+      if (binding && aliases.has(binding)) {
+        foreign ??= "tick-sensitive";
+      }
+    },
+    MemberExpression(path) {
+      if (!foreign) {
+        foreign = checkLinkMember(path.node, allowed);
+      }
+    },
+    OptionalMemberExpression(path) {
+      if (!foreign) {
+        foreign = checkLinkMember(path.node, allowed);
+      }
+    },
+    CallExpression(path) {
+      if (!foreign) {
+        foreign = checkForeignCall(path.node, path.scope, allowed);
+      }
+    },
+    OptionalCallExpression(path) {
+      if (!foreign) {
+        foreign = checkForeignCall(path.node, path.scope, allowed);
+      }
+    },
+  });
 
   return foreign;
 }
@@ -94,6 +101,84 @@ function checkLinkMember(
   }
 
   return allowed.has(node) ? null : "tick-sensitive";
+}
+
+/** 收集绑定到 `queueMicrotask`（含全局对象限定形式）的局部别名。 */
+function collectQueueMicrotaskAliases(
+  programPath: NodePath | null | undefined
+) {
+  const aliases = new Set<Binding>();
+
+  programPath?.traverse({
+    VariableDeclarator(path) {
+      const init = path.node.init;
+
+      if (!init) {
+        return;
+      }
+
+      if (t.isIdentifier(path.node.id)) {
+        if (!isQueueMicrotaskExpression(init, path.scope)) {
+          return;
+        }
+
+        const binding = path.scope.getBinding(path.node.id.name);
+
+        if (binding) {
+          aliases.add(binding);
+        }
+
+        return;
+      }
+
+      if (
+        !t.isObjectPattern(path.node.id) ||
+        !isUnshadowedGlobalObject(init, path.scope)
+      ) {
+        return;
+      }
+
+      for (const property of path.node.id.properties) {
+        if (!t.isObjectProperty(property) || !t.isIdentifier(property.value)) {
+          continue;
+        }
+
+        const key = propertyKeyName(property);
+
+        if (key !== "queueMicrotask") {
+          continue;
+        }
+
+        const binding = path.scope.getBinding(property.value.name);
+
+        if (binding) {
+          aliases.add(binding);
+        }
+      }
+    },
+  });
+
+  return aliases;
+}
+
+function isQueueMicrotaskExpression(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
+  const value = unwrapNode(node);
+
+  if (t.isIdentifier(value)) {
+    return value.name === "queueMicrotask" && !scope.getBinding(value.name);
+  }
+
+  if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
+    return (
+      memberName(value) === "queueMicrotask" &&
+      isUnshadowedGlobalObject(value.object, scope)
+    );
+  }
+
+  return false;
 }
 
 function checkForeignCall(
