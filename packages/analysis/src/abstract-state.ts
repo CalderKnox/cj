@@ -179,6 +179,19 @@ export function lookupRaw(
   return state.get(key) ?? UNKNOWN;
 }
 
+/** 并行作废全部绑定（用于 eval / with / 装饰器等失败关闭边界）。 */
+export function degradeAllBindings(state: AbstractState) {
+  const next = cloneState(state);
+
+  for (const key of next.keys()) {
+    if (typeof key === "string") {
+      next.set(key, UNKNOWN);
+    }
+  }
+
+  return next;
+}
+
 /** 循环节点多次访问后把非常量区间 / 字符串前缀退化为 unknown。 */
 export function widenState(state: AbstractState) {
   const next = cloneState(state);

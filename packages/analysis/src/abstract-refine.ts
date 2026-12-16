@@ -5,6 +5,7 @@ import {
   cloneState,
   collectPatternIdentifiers,
   createBottomState,
+  degradeAllBindings,
   isBottomState,
   joinStates,
   lookupRaw,
@@ -17,14 +18,14 @@ import {
   isDefinitelyNonNullish,
   isDefinitelyNullish,
   numberRange,
+  refineIdentifier,
 } from "./abstract-value.js";
+import type { RefineContext } from "./abstract-value.js";
 import { invalidateCapturedAndGlobals } from "./call-boundary.js";
-import { isCallNode } from "./call-shape.js";
+import { isCallNode, targetNameOf } from "./call-shape.js";
 import type { CFGEdge, CFGNode, FunctionCFG } from "./cfg.js";
 import {
   UNKNOWN,
-  TRUTHY,
-  FALSY,
   constantValue,
   intervalValue,
   abstractTruthiness,
@@ -61,7 +62,18 @@ function normalizeStored(value: AbstractValue) {
 function capture(options?: AbstractEvalOptions) {
   return { capturedKeys: options?.capturedKeys ?? undefined };
 }
-
+function dynamicCalleeOf(node: t.Node | null | undefined) {
+  if (!node) return null;
+  if (t.isSequenceExpression(node))
+    return dynamicCalleeOf(node.expressions.at(-1));
+  if (t.isParenthesizedExpression(node))
+    return dynamicCalleeOf(node.expression);
+  const name = targetNameOf(node);
+  if (!name) return null;
+  if (name.endsWith(".eval")) return "eval";
+  if (name.endsWith(".Function")) return "Function";
+  return name;
+}
 function writeKey(
   target: t.Identifier | string,
   state: AbstractState,
@@ -81,8 +93,7 @@ function writeKey(
 
 /**
  * 按求值顺序应用表达式里的状态副作用：赋值 / 更新 / 调用边界失效。
- * 与 `evalNode` 共享同一套绑定解析；遇到条件执行时对两分支状态做 join，
- * 对可证明的分支只保留实际执行的一侧。
+ * 遇到条件执行时对两分支状态做 join。
  */
 export const applyExpressionEffects: StateTransfer = (node, state, options) => {
   if (!node) {
@@ -93,9 +104,14 @@ export const applyExpressionEffects: StateTransfer = (node, state, options) => {
   }
   if (isFunctionNode(node)) {
     // 对象方法字面量在创建时会求值计算键；方法体本身不执行。
-    return node.type === "ObjectMethod" && node.computed
-      ? applyExpressionEffects(node.key, state, options)
-      : state;
+    if (node.type === "ObjectMethod" && node.computed) {
+      const prior = state;
+      const next = applyExpressionEffects(node.key, state, options);
+
+      return afterCoercion(node.key, prior, next, options);
+    }
+
+    return state;
   }
   if (isCallNode(node)) {
     let next = applyExpressionEffects(node.callee, state, options);
@@ -104,11 +120,20 @@ export const applyExpressionEffects: StateTransfer = (node, state, options) => {
       next = applyExpressionEffects(argument, next, options);
     }
     const after = invalidateCapturedAndGlobals(next, capture(options));
-    return node.type === "OptionalCallExpression"
-      ? joinStates(calleeState, after)
-      : after;
+    const dynamic = dynamicCalleeOf(node.callee);
+    const result =
+      node.type === "OptionalCallExpression"
+        ? joinStates(calleeState, after)
+        : after;
+
+    return dynamic === "eval" || dynamic === "Function"
+      ? degradeAllBindings(result)
+      : result;
   }
   switch (node.type) {
+    case "WithStatement": {
+      return degradeAllBindings(state);
+    }
     case "AssignmentExpression": {
       return applyAssignmentEffects(node, state, options);
     }
@@ -201,10 +226,7 @@ function applyBinaryEffects(
   state: AbstractState,
   options?: AbstractEvalOptions
 ) {
-  const leftMayCoerce =
-    node.operator === "instanceof"
-      ? false
-      : mayRunCoercion(node.left, state, options);
+  const leftMayCoerce = mayRunCoercion(node.left, state, options);
   let next = applyExpressionEffects(node.left, state, options);
   const rightMayCoerce = mayRunCoercion(node.right, next, options);
   next = applyExpressionEffects(node.right, next, options);
@@ -364,7 +386,7 @@ function applyClassEffects(
   for (const element of node.body.body) {
     if (element.type === "StaticBlock") {
       for (const statement of element.body) {
-        next = applyExpressionEffects(statement, next, options);
+        next = applyStaticStatement(statement, next, options);
       }
 
       continue;
@@ -379,6 +401,69 @@ function applyClassEffects(
 
   return next;
 }
+
+type ApplyStaticStatement = (
+  statement: t.Statement,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) => AbstractState;
+
+const applyStaticStatement: ApplyStaticStatement = (
+  statement,
+  state,
+  options
+) => {
+  if (t.isBlockStatement(statement)) {
+    let next = state;
+    for (const child of statement.body) {
+      next = applyStaticStatement(child, next, options);
+    }
+    return next;
+  }
+  if (t.isExpressionStatement(statement)) {
+    return applyExpressionEffects(statement.expression, state, options);
+  }
+  if (t.isFunctionDeclaration(statement) || t.isEmptyStatement(statement)) {
+    return state;
+  }
+  if (t.isClassDeclaration(statement)) {
+    return applyExpressionEffects(statement, state, options);
+  }
+  if (t.isVariableDeclaration(statement)) {
+    let next = state;
+    for (const declaration of statement.declarations) {
+      if (declaration.init) {
+        next = applyExpressionEffects(declaration.init, next, options);
+      }
+      if (!t.isIdentifier(declaration.id)) {
+        next = applyPatternEffects(declaration.id, next, options);
+      }
+    }
+    return next;
+  }
+  if (!t.isIfStatement(statement)) {
+    return degradeAllBindings(state);
+  }
+  const testState = applyExpressionEffects(statement.test, state, options);
+  const truth = abstractTruthiness(evalNode(statement.test, state, options));
+  if (truth === "true") {
+    return applyStaticStatement(statement.consequent, testState, options);
+  }
+  if (truth === "false") {
+    return statement.alternate
+      ? applyStaticStatement(statement.alternate, testState, options)
+      : testState;
+  }
+  const consequent = applyStaticStatement(
+    statement.consequent,
+    cloneState(testState),
+    options
+  );
+  const alternate = statement.alternate
+    ? applyStaticStatement(statement.alternate, cloneState(testState), options)
+    : testState;
+  return joinStates(consequent, alternate);
+};
 
 function classDecorators(node: t.ClassDeclaration | t.ClassExpression) {
   const decorators = Reflect.get(node, "decorators");
@@ -402,18 +487,6 @@ function classHasDecorators(node: t.ClassDeclaration | t.ClassExpression) {
 
     return Array.isArray(decorators) && decorators.length > 0;
   });
-}
-
-function degradeAllBindings(state: AbstractState) {
-  const next = cloneState(state);
-
-  for (const key of next.keys()) {
-    if (typeof key === "string") {
-      next.set(key, UNKNOWN);
-    }
-  }
-
-  return next;
 }
 
 function classElementKey(element: t.ClassBody["body"][number]) {
@@ -440,7 +513,7 @@ function classStaticInitializer(element: t.ClassBody["body"][number]) {
   return null;
 }
 
-/** 应用解构模式中计算键与默认值表达式的副作用（默认值按可能执行处理）。 */
+/** 应用解构模式中计算键与默认值表达式的副作用。 */
 export function applyPatternEffects(
   pattern: t.Node | null | undefined,
   state: AbstractState,
@@ -485,7 +558,9 @@ export function applyPatternEffects(
         }
 
         if (property.computed) {
+          const prior = next;
           next = applyExpressionEffects(property.key, next, options);
+          next = afterCoercion(property.key, prior, next, options);
         }
 
         next = applyPatternEffects(property.value, next, options);
@@ -727,15 +802,7 @@ interface AugmentedGraph {
   readonly nodeIds: number[];
 }
 
-type RefinementContext = ReturnType<typeof nodeContext>;
-
-/**
- * 分支层：把测试的真假精化为后继状态，并记录可行性。
- *
- * 可行性裁剪通过 CFG 增广图实现：每条可精化边插入一个合成节点，合成节点
- * 在不可行时输出 bottom 状态，从而让该分支仍被分析（可达性可报告），
- * 但不会污染其它路径。
- */
+/** 分支层：测试真假精化为后继状态，并记录可行性。 */
 
 const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "===", "!=="]);
 
@@ -885,12 +952,13 @@ export function transferRefinement(
   );
 }
 
-function refineState(
+/** 将测试表达式按极性精化为后继状态；矛盾返回 bottom。 */
+export function refineState(
   expression: t.Node | null | undefined,
   polarity: boolean,
   state: AbstractState,
   value: AbstractValue,
-  context: RefinementContext
+  context: RefineContext
 ): AbstractState {
   if (!expression) {
     return state;
@@ -921,86 +989,11 @@ function refineState(
   return state;
 }
 
-function refineIdentifier(
-  identifier: t.Identifier,
-  polarity: boolean,
-  state: AbstractState,
-  value: AbstractValue,
-  context: RefinementContext
-) {
-  const key = context.resolveKey(identifier);
-
-  if (key == null || key.startsWith("global:")) {
-    return state;
-  }
-
-  const refined = polarity ? truthyValue(value) : falsyValue(value);
-
-  if (refined === value) {
-    return state;
-  }
-
-  const out = cloneState(state);
-  out.set(key, refined);
-
-  return out;
-}
-
-function truthyValue(value: AbstractValue) {
-  switch (value?.kind) {
-    case "constant":
-    case "truthy":
-    case "object": {
-      return value;
-    }
-
-    case "interval": {
-      if (value.min > 0 || value.max < 0) {
-        return value;
-      }
-      return TRUTHY;
-    }
-
-    case "string": {
-      return value.prefix.length > 0 ? value : TRUTHY;
-    }
-
-    default: {
-      return TRUTHY;
-    }
-  }
-}
-
-function falsyValue(value: AbstractValue) {
-  switch (value?.kind) {
-    case "constant":
-    case "falsy":
-    case "nullish": {
-      return value;
-    }
-
-    case "interval": {
-      if (value.min > 0 || value.max < 0) {
-        return value;
-      }
-      return FALSY;
-    }
-
-    case "string": {
-      return value.prefix.length > 0 ? value : FALSY;
-    }
-
-    default: {
-      return FALSY;
-    }
-  }
-}
-
 function refineLogical(
   expression: t.LogicalExpression,
   polarity: boolean,
   state: AbstractState,
-  context: RefinementContext
+  context: RefineContext
 ) {
   if (expression.operator === "&&" && polarity) {
     const leftValue = evalNode(expression.left, state, context);
@@ -1049,7 +1042,7 @@ function refineComparison(
   expression: t.BinaryExpression,
   polarity: boolean,
   state: AbstractState,
-  context: RefinementContext
+  context: RefineContext
 ) {
   const { operator } = expression;
 
@@ -1162,6 +1155,17 @@ function refineEquality(
   const positive = operator === "===" ? polarity : !polarity;
 
   if (!positive) {
+    if (current.kind === "constant" && current.value === constant) {
+      return createBottomState();
+    }
+    if (
+      typeof constant === "number" &&
+      current.kind === "interval" &&
+      current.min === current.max &&
+      current.min === constant
+    ) {
+      return createBottomState();
+    }
     return state;
   }
 

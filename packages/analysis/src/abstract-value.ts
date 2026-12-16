@@ -5,7 +5,12 @@ import {
   evaluateConstant,
 } from "@cj/core/shared/constant-eval.js";
 
-import { isBottomState, lookupIdentifier } from "./abstract-state.js";
+import {
+  cloneState,
+  createBottomState,
+  isBottomState,
+  lookupIdentifier,
+} from "./abstract-state.js";
 import type { AbstractState } from "./abstract-state.js";
 import {
   BOTTOM,
@@ -868,6 +873,110 @@ function intervalOrUnknown(min: number, max: number) {
   }
 
   return intervalValue(min, max);
+}
+
+/** 精化上下文：仅需解析标识符绑定 key。 */
+export interface RefineContext {
+  readonly resolveKey: (identifier: t.Identifier) => string | null;
+}
+
+/** 按测试极性精化单个标识符（矛盾时返回 bottom）。 */
+export function refineIdentifier(
+  identifier: t.Identifier,
+  polarity: boolean,
+  state: AbstractState,
+  value: AbstractValue,
+  context: RefineContext
+) {
+  const key = context.resolveKey(identifier);
+
+  if (key == null || key.startsWith("global:")) {
+    return state;
+  }
+
+  const refined = polarity ? truthyValue(value) : falsyValue(value);
+
+  if (refined === null) {
+    return createBottomState();
+  }
+
+  if (refined === value) {
+    return state;
+  }
+
+  const out = cloneState(state);
+  out.set(key, refined);
+
+  return out;
+}
+
+function truthyValue(value: AbstractValue) {
+  switch (value?.kind) {
+    case "constant": {
+      return value.value ? value : null;
+    }
+
+    case "truthy":
+    case "object": {
+      return value;
+    }
+
+    case "nullish":
+    case "falsy": {
+      return null;
+    }
+
+    case "interval": {
+      if (value.min > 0 || value.max < 0) {
+        return value;
+      }
+      if (value.min === 0 && value.max === 0) {
+        return null;
+      }
+      return TRUTHY;
+    }
+
+    case "string": {
+      return value.prefix.length > 0 ? value : TRUTHY;
+    }
+
+    default: {
+      return TRUTHY;
+    }
+  }
+}
+
+function falsyValue(value: AbstractValue) {
+  switch (value?.kind) {
+    case "constant": {
+      return value.value ? null : value;
+    }
+
+    case "falsy":
+    case "nullish": {
+      return value;
+    }
+
+    case "truthy":
+    case "object": {
+      return null;
+    }
+
+    case "interval": {
+      if (value.min > 0 || value.max < 0) {
+        return null;
+      }
+      return FALSY;
+    }
+
+    case "string": {
+      return value.prefix.length > 0 ? null : FALSY;
+    }
+
+    default: {
+      return FALSY;
+    }
+  }
 }
 
 function containsEvaluatedEffects(node: t.Node | null | undefined) {

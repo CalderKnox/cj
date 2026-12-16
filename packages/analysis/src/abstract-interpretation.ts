@@ -30,7 +30,6 @@ import { abstractUnresolvedOf } from "./call-op.js";
 import type { CFGNode, FunctionCFG } from "./cfg.js";
 import { UNKNOWN, solveMonotone } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
-import { isClassNode, isFunctionNode } from "./op-ast.js";
 import type { BindingTable } from "./op-symbol.js";
 import { createBindingTable, collectClosureWriteKeys } from "./references.js";
 import type {
@@ -399,6 +398,21 @@ function transferNode(
       return transferCatch(node, state, table, options);
     }
 
+    case "return":
+    case "throw": {
+      const statement = node.node;
+
+      if (t.isReturnStatement(statement) || t.isThrowStatement(statement)) {
+        return applyExpressionEffects(
+          statement.argument,
+          cloneState(state),
+          options
+        );
+      }
+
+      return state;
+    }
+
     default: {
       return state;
     }
@@ -514,7 +528,9 @@ function transferIteration(
       }
     }
   } else {
-    if (!t.isIdentifier(statement.left)) {
+    if (t.isPattern(statement.left)) {
+      out = applyPatternEffects(statement.left, out, context);
+    } else if (!t.isIdentifier(statement.left)) {
       out = applyExpressionEffects(statement.left, out, context);
     }
 
@@ -584,7 +600,12 @@ function detectHazards(cfg: FunctionCFG) {
       return;
     }
 
-    if (!isRoot && (isFunctionNode(node) || isClassNode(node))) {
+    if (
+      !isRoot &&
+      (node.type === "FunctionDeclaration" ||
+        node.type === "FunctionExpression" ||
+        node.type === "ArrowFunctionExpression")
+    ) {
       return;
     }
 
@@ -613,6 +634,18 @@ function detectHazards(cfg: FunctionCFG) {
 
     if (node.type === "WithStatement") {
       withStatements++;
+    }
+
+    if (
+      node.type === "ObjectMethod" ||
+      node.type === "ClassMethod" ||
+      node.type === "ClassPrivateMethod"
+    ) {
+      if (node.computed && node.key) {
+        walk(node.key, false);
+      }
+
+      return;
     }
 
     if (node.type === "TryStatement") {
