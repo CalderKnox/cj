@@ -222,6 +222,83 @@ describe(inferTypes, () => {
     expect(types.limitations).toContain("types-dynamic-evidence-incomplete");
   });
 
+  it("does not attach whole-object runtime arguments to destructured bindings", () => {
+    const { fixture, ir, abstractResults, dataflowResults } = analyze(`
+      function f({ a, b }) { return a + b; }
+    `);
+    const dynamic = normalizeDynamicObservations(
+      {
+        sourceHash: "source-v1",
+        complete: true,
+        inputs: { functions: { f: [{ a: 1, b: "s" }] } },
+      },
+      {},
+      { sourceHash: "source-v1" }
+    );
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic,
+    });
+
+    expect(bindingOf(types, "a")?.types ?? []).not.toContain("object");
+    expect(bindingOf(types, "b")?.types ?? []).not.toContain("object");
+    expect(types.stats.runtime).toBe(0);
+  });
+
+  it("keeps positional argument slots aligned after a destructured parameter", () => {
+    const { fixture, ir, abstractResults, dataflowResults } = analyze(`
+      function f({ a, b }, c) { return c + a + b; }
+    `);
+    const dynamic = normalizeDynamicObservations(
+      {
+        sourceHash: "source-v1",
+        complete: true,
+        inputs: { functions: { f: [{ a: 1, b: 2 }, 42] } },
+      },
+      {},
+      { sourceHash: "source-v1" }
+    );
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic,
+    });
+
+    expect(bindingOf(types, "c")?.types).toContain("number");
+    expect(bindingOf(types, "a")?.types ?? []).not.toContain("object");
+    expect(types.stats.runtime).toBe(1);
+  });
+
+  it("binds a direct default parameter to its runtime slot", () => {
+    const { fixture, ir, abstractResults, dataflowResults } = analyze(`
+      function f(x = 1) { return x; }
+    `);
+    const dynamic = normalizeDynamicObservations(
+      {
+        sourceHash: "source-v1",
+        complete: true,
+        inputs: { functions: { f: [42] } },
+      },
+      {},
+      { sourceHash: "source-v1" }
+    );
+    const types = inferTypes({
+      programCFG: fixture,
+      ir,
+      abstractResults,
+      dataflowResults,
+      dynamic,
+    });
+
+    expect(bindingOf(types, "x")?.types).toContain("number");
+    expect(types.stats.runtime).toBe(1);
+  });
+
   it("fails closed when abstract results are missing", () => {
     const fixture = buildFixture("function f() { return 1; }");
     const types = inferTypes({ programCFG: fixture });

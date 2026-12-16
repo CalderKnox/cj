@@ -18,6 +18,7 @@
  * 本模块是洞察基础设施，不是新的 MECE 分析层。
  */
 
+import * as t from "@babel/types";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
@@ -159,6 +160,7 @@ export interface TypeSystemResult {
 interface ParameterBinding {
   readonly key: string;
   readonly name: string;
+  readonly slot: number;
 }
 
 const TYPE_ORDER: ReadonlyMap<string, number> = new Map(
@@ -415,15 +417,10 @@ function applyRuntimeInputs(
 
     const parameters = parameterBindings(cfg, ir);
 
-    for (
-      let index = 0;
-      index < parameters.length && index < args.length;
-      index++
-    ) {
-      const parameter = parameters[index];
-      const value = args[index];
+    for (const parameter of parameters) {
+      const value = args[parameter.slot];
 
-      if (!parameter || value === undefined) {
+      if (value === undefined) {
         continue;
       }
 
@@ -489,6 +486,7 @@ function runtimeArguments(
 
 function parameterBindings(cfg: FunctionCFG, ir: ProgramIR | null) {
   const definitions = ir?.referencesById.get(cfg.id)?.entryDefs ?? [];
+  const slots = parameterSlots(cfg);
   const result: ParameterBinding[] = [];
   const seen = new Set<string>();
 
@@ -501,14 +499,53 @@ function parameterBindings(cfg: FunctionCFG, ir: ProgramIR | null) {
       continue;
     }
 
+    // 解构参数里的每个标识符都共享同一个运行时实参（整个对象 / 数组），
+    // 不能按 entryDefs 的相对顺序扁平化成独立的位置槽位。
+    const slot = slots.get(definition.node);
+
+    if (slot == null) {
+      continue;
+    }
+
     seen.add(definition.bindingKey);
     result.push({
       key: definition.bindingKey,
       name: definition.name ?? definition.bindingKey,
+      slot,
     });
   }
 
   return result;
+}
+
+function parameterSlots(cfg: FunctionCFG) {
+  const slots = new Map<t.Node, number>();
+
+  if (!t.isFunction(cfg.node)) {
+    return slots;
+  }
+
+  cfg.node.params.forEach((param, index) => {
+    const identifier = directParameterIdentifier(param);
+
+    if (identifier) {
+      slots.set(identifier, index);
+    }
+  });
+
+  return slots;
+}
+
+function directParameterIdentifier(param: t.Node | null | undefined) {
+  if (t.isIdentifier(param)) {
+    return param;
+  }
+
+  if (t.isAssignmentPattern(param) && t.isIdentifier(param.left)) {
+    return param.left;
+  }
+
+  return null;
 }
 
 function runtimeTypeOf(value: DynamicValue) {
