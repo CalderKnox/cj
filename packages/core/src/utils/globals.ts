@@ -166,12 +166,12 @@ function computeGlobalTaint(programPath: NodePath<t.Program>) {
         hasDynamicCode = true;
       }
     },
-    NewExpression(path) {
-      if (isDynamicCallee(path.node.callee, path.scope)) {
+    OptionalMemberExpression(path) {
+      if (isGlobalDynamicMember(path)) {
         hasDynamicCode = true;
       }
     },
-    OptionalCallExpression(path) {
+    NewExpression(path) {
       if (isDynamicCallee(path.node.callee, path.scope)) {
         hasDynamicCode = true;
       }
@@ -234,10 +234,11 @@ function computeGlobalTaint(programPath: NodePath<t.Program>) {
         unobservableWrites.push(path.node.start);
       }
     },
-    CallExpression(path) {
+    "CallExpression|OptionalCallExpression"(path) {
       const { callee, arguments: args } = path.node;
 
       if (
+        path.isCallExpression() &&
         t.isIdentifier(callee, { name: "eval" }) &&
         !path.scope.getBinding("eval")
       ) {
@@ -424,7 +425,9 @@ function hasProtoKey(node: t.ObjectExpression) {
 }
 
 /** `eval` / `Function` 是否经由全局对象的成员访问出现。 */
-function isGlobalDynamicMember(path: NodePath<t.MemberExpression>) {
+function isGlobalDynamicMember(
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+) {
   const name = staticMemberName(path.node);
 
   return (
@@ -540,13 +543,71 @@ function addAssignmentTarget(
   scope: Scope,
   aliases: PrototypeAliasContext
 ) {
+  if (t.isAssignmentPattern(node)) {
+    addAssignmentTarget(
+      node.left,
+      tainted,
+      prototypeTainted,
+      unobservableWrites,
+      scope,
+      aliases
+    );
+
+    return;
+  }
+
+  if (t.isRestElement(node)) {
+    addAssignmentTarget(
+      node.argument,
+      tainted,
+      prototypeTainted,
+      unobservableWrites,
+      scope,
+      aliases
+    );
+
+    return;
+  }
+
+  if (t.isObjectPattern(node)) {
+    for (const property of node.properties) {
+      addAssignmentTarget(
+        t.isRestElement(property) ? property.argument : property.value,
+        tainted,
+        prototypeTainted,
+        unobservableWrites,
+        scope,
+        aliases
+      );
+    }
+
+    return;
+  }
+
+  if (t.isArrayPattern(node)) {
+    for (const element of node.elements) {
+      if (element) {
+        addAssignmentTarget(
+          element,
+          tainted,
+          prototypeTainted,
+          unobservableWrites,
+          scope,
+          aliases
+        );
+      }
+    }
+
+    return;
+  }
+
   if (t.isIdentifier(node)) {
     tainted.add(node.name);
 
     return;
   }
 
-  if (!t.isMemberExpression(node)) {
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return;
   }
 

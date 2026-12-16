@@ -1,7 +1,10 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { staticMemberName } from "./globals-dynamic-code.js";
+import {
+  isGlobalObjectExpression,
+  staticMemberName,
+} from "./globals-dynamic-code.js";
 
 /** Static aliases that may denote an intrinsic constructor or prototype. */
 export interface PrototypeAliasContext {
@@ -121,25 +124,30 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
           isIntrinsicConstructor(init, path.scope, context)
         ) {
           collectDestructuredAliases(id, path.scope, context, onChange);
-
-          return;
-        }
-
-        // `var { p } = { p: String.prototype }` / `var [p] = [String.prototype]`：
-        // 从含有原型的字面量 / 持有者解构时，无法确认哪个绑定拿到原型，保守地
-        // 把该模式中的全部绑定都视为原型别名。
-        if (
+        } else if (
           isPrototypeValue(init, path.scope, context) ||
           isPrototypeHolder(init, path.scope, context)
         ) {
+          // `var { p } = { p: String.prototype }` / `var [p] = [String.prototype]`：
+          // 从含有原型的字面量 / 持有者解构时，无法确认哪个绑定拿到原型，保守地
+          // 把该模式中的全部绑定都视为原型别名。
           collectPatternPrototypeBindings(id, path.scope, context, onChange);
         }
+
+        collectPatternDefaultAliases(id, path.scope, context, onChange);
       },
 
       AssignmentExpression(path) {
         const { left, right, operator } = path.node;
 
         if (operator !== "=") {
+          if (
+            t.isIdentifier(left) &&
+            (operator === "||=" || operator === "&&=" || operator === "??=")
+          ) {
+            addAliasBinding(path.scope, left.name, right, context, onChange);
+          }
+
           return;
         }
 
@@ -158,16 +166,14 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
           isIntrinsicConstructor(right, path.scope, context)
         ) {
           collectDestructuredAliases(left, path.scope, context, onChange);
-
-          return;
-        }
-
-        if (
+        } else if (
           isPrototypeValue(right, path.scope, context) ||
           isPrototypeHolder(right, path.scope, context)
         ) {
           collectPatternPrototypeBindings(left, path.scope, context, onChange);
         }
+
+        collectPatternDefaultAliases(left, path.scope, context, onChange);
       },
     });
 
@@ -237,11 +243,15 @@ function collectDestructuredAliases(
       continue;
     }
 
-    if (!t.isIdentifier(property.value)) {
+    const value = t.isAssignmentPattern(property.value)
+      ? property.value.left
+      : property.value;
+
+    if (!t.isIdentifier(value)) {
       continue;
     }
 
-    const binding = scope.getBinding(property.value.name);
+    const binding = scope.getBinding(value.name);
 
     if (binding && !context.prototypeAliases.has(binding)) {
       context.prototypeAliases.add(binding);
@@ -303,13 +313,89 @@ function patternBindingNames(pattern: t.Node): string[] {
   return [];
 }
 
+/**
+ * 解构模式中的默认值是潜在的运行时值：
+ * `var [p = String.prototype] = []` 与 `var { x: p = S } = {}` 中的绑定可能
+ * 拿到原型或构造器，因此按普通初始化器收集别名。
+ */
+function collectPatternDefaultAliases(
+  pattern: t.Node | null | undefined,
+  scope: Scope,
+  context: PrototypeAliasContext,
+  onChange: () => void
+) {
+  if (!pattern) {
+    return;
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    if (t.isIdentifier(pattern.left)) {
+      addAliasBinding(
+        scope,
+        pattern.left.name,
+        pattern.right,
+        context,
+        onChange
+      );
+    } else if (
+      t.isObjectPattern(pattern.left) ||
+      t.isArrayPattern(pattern.left)
+    ) {
+      if (
+        t.isObjectPattern(pattern.left) &&
+        isIntrinsicConstructor(pattern.right, scope, context)
+      ) {
+        collectDestructuredAliases(pattern.left, scope, context, onChange);
+      } else if (
+        isPrototypeValue(pattern.right, scope, context) ||
+        isPrototypeHolder(pattern.right, scope, context)
+      ) {
+        collectPatternPrototypeBindings(pattern.left, scope, context, onChange);
+      }
+
+      collectPatternDefaultAliases(pattern.left, scope, context, onChange);
+    }
+
+    return;
+  }
+
+  if (t.isObjectPattern(pattern)) {
+    for (const property of pattern.properties) {
+      if (t.isObjectProperty(property)) {
+        collectPatternDefaultAliases(property.value, scope, context, onChange);
+      } else if (t.isRestElement(property)) {
+        collectPatternDefaultAliases(
+          property.argument,
+          scope,
+          context,
+          onChange
+        );
+      }
+    }
+
+    return;
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    for (const element of pattern.elements) {
+      collectPatternDefaultAliases(element, scope, context, onChange);
+    }
+
+    return;
+  }
+
+  if (t.isRestElement(pattern)) {
+    collectPatternDefaultAliases(pattern.argument, scope, context, onChange);
+  }
+}
+
 /** 初始化 / 赋值表达式是否静态指向某个原型对象（直接、别名或 `__proto__` 链）。 */
 export function isPrototypeValue(
   node: t.Node | null | undefined,
   scope: Scope | null | undefined,
   context: PrototypeAliasContext,
   seen: Set<t.Node> = new Set<t.Node>()
-) {
+): boolean {
   if (!node) {
     return false;
   }
@@ -330,6 +416,20 @@ export function isPrototypeValue(
 
   if (t.isSequenceExpression(node) && node.expressions.length > 0) {
     return isPrototypeValue(node.expressions.at(-1), scope, context, seen);
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return (
+      isPrototypeValue(node.consequent, scope, context, seen) ||
+      isPrototypeValue(node.alternate, scope, context, seen)
+    );
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return (
+      isPrototypeValue(node.left, scope, context, seen) ||
+      isPrototypeValue(node.right, scope, context, seen)
+    );
   }
 
   // Object.getPrototypeOf / Reflect.getPrototypeOf(...) 总是返回某个原型对象：
@@ -376,6 +476,20 @@ const isPrototypeHolder: IsPrototypeHolder = (node, scope, context) => {
     return isPrototypeHolder(node.expressions.at(-1), scope, context);
   }
 
+  if (t.isConditionalExpression(node)) {
+    return (
+      isPrototypeHolder(node.consequent, scope, context) ||
+      isPrototypeHolder(node.alternate, scope, context)
+    );
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return (
+      isPrototypeHolder(node.left, scope, context) ||
+      isPrototypeHolder(node.right, scope, context)
+    );
+  }
+
   if (t.isIdentifier(node)) {
     const binding = scope?.getBinding(node.name);
 
@@ -410,7 +524,7 @@ function isHolderMember(
   scope: Scope | null | undefined,
   context: PrototypeAliasContext
 ) {
-  if (!t.isMemberExpression(node)) {
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return false;
   }
 
@@ -428,13 +542,35 @@ function isHolderMember(
 function holderRootIdentifier(node: t.Node) {
   let current = node;
 
-  while (
-    t.isMemberExpression(current) ||
-    t.isParenthesizedExpression(current)
-  ) {
-    current = t.isParenthesizedExpression(current)
-      ? current.expression
-      : current.object;
+  while (true) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+
+      continue;
+    }
+
+    if (t.isSequenceExpression(current)) {
+      const last = current.expressions.at(-1);
+
+      if (!last) {
+        return null;
+      }
+
+      current = last;
+
+      continue;
+    }
+
+    if (
+      t.isMemberExpression(current) ||
+      t.isOptionalMemberExpression(current)
+    ) {
+      current = current.object;
+
+      continue;
+    }
+
+    break;
   }
 
   return t.isIdentifier(current) ? current : null;
@@ -502,9 +638,9 @@ function isLocalFactoryReturnPrototype(
     return false;
   }
 
-  const returned = singleReturnExpression(target.node);
+  const returned = functionReturnArguments(target.node);
 
-  if (!returned) {
+  if (returned.length === 0) {
     return false;
   }
 
@@ -512,40 +648,63 @@ function isLocalFactoryReturnPrototype(
 
   // 优先在被调函数自身作用域内解析返回值，这样 `function get() { var p =
   // String.prototype; return p; }` 也能识别；IIFE 的节点没有作用域路径时退回调用点作用域。
-  return isPrototypeValue(returned, target.scope ?? scope, context, seen);
+  // 任一可达 return 可能返回原型时保守地视为原型值。
+  return returned.some(
+    (expression) =>
+      expression !== null &&
+      isPrototypeValue(expression, target.scope ?? scope, context, seen)
+  );
 }
 
-function singleReturnExpression(functionNode: t.Function) {
+function functionReturnArguments(functionNode: t.Function) {
   const { body } = functionNode;
 
-  if (t.isExpression(body)) {
-    return body;
+  if (!t.isBlockStatement(body)) {
+    return [body];
   }
 
-  if (!t.isBlockStatement(body) || body.body.length === 0) {
-    return null;
+  const returned: (t.Expression | null)[] = [];
+  collectReturnArguments(body, returned);
+
+  return returned;
+}
+
+function collectReturnArguments(
+  node: t.Node | null | undefined,
+  returned: (t.Expression | null)[]
+) {
+  if (!node || t.isFunction(node) || t.isClass(node)) {
+    return;
   }
 
-  const last = body.body.at(-1);
+  if (t.isReturnStatement(node)) {
+    returned.push(node.argument ?? null);
 
-  if (!t.isReturnStatement(last)) {
-    return null;
+    return;
   }
 
-  // 允许 `var inner = String.prototype; return inner;` 这类直线语句体；
-  // 顶层还有其它 return / throw 时无法确定实际返回哪一条，放弃解析。
-  const earlier = body.body.slice(0, -1);
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+    const child = Reflect.get(node, key);
 
-  if (
-    earlier.some(
-      (statement) =>
-        t.isReturnStatement(statement) || t.isThrowStatement(statement)
-    )
-  ) {
-    return null;
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        if (isAstNode(item)) {
+          collectReturnArguments(item, returned);
+        }
+      }
+    } else if (isAstNode(child)) {
+      collectReturnArguments(child, returned);
+    }
   }
+}
 
-  return last.argument;
+function isAstNode(value: unknown): value is t.Node {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    typeof value.type === "string"
+  );
 }
 
 /** 写入目标是否指向某个原型对象（直接 `X.prototype`、别名或 `__proto__` 链）。 */
@@ -604,8 +763,8 @@ export function isIntrinsicPrototypeTarget(
 
 function isPrototypeMember(
   node: t.Node | null | undefined
-): node is t.MemberExpression {
-  if (!t.isMemberExpression(node)) {
+): node is t.MemberExpression | t.OptionalMemberExpression {
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return false;
   }
 
@@ -672,8 +831,21 @@ function resolveConstructorName(
     return binding ? (context.constructorAliases.get(binding) ?? null) : null;
   }
 
-  if (t.isMemberExpression(node) && staticMemberName(node) === "constructor") {
-    return resolveConstructorOfValue(node.object, scope, context);
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const member = staticMemberName(node);
+
+    if (member === "constructor") {
+      return resolveConstructorOfValue(node.object, scope, context);
+    }
+
+    // `window.String` / `globalThis.Object` / 全局对象别名成员。
+    if (
+      member != null &&
+      INTRINSIC_CONSTRUCTORS.has(member) &&
+      isGlobalObjectExpression(node.object, scope)
+    ) {
+      return member;
+    }
   }
 
   return null;
@@ -818,7 +990,10 @@ function isPrototypeKey(property: t.ObjectProperty) {
 function hasProtoTail(node: t.Node) {
   let current = node;
 
-  while (t.isMemberExpression(current)) {
+  while (
+    t.isMemberExpression(current) ||
+    t.isOptionalMemberExpression(current)
+  ) {
     if (!current.computed) {
       if (t.isIdentifier(current.property, { name: "__proto__" })) {
         return true;

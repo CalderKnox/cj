@@ -1,4 +1,4 @@
-import type { NodePath, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 /**
@@ -47,14 +47,43 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
     }
   };
 
-  const addMemberWrite = (path: NodePath<t.Node | null> | null | undefined) => {
-    if (!path) {
+  function addMemberWriteNode(node: t.Node | null | undefined, scope: Scope) {
+    if (!node) {
       return;
     }
 
-    const node = path.node;
+    if (t.isAssignmentPattern(node)) {
+      addMemberWriteNode(node.left, scope);
 
-    if (node?.type !== "MemberExpression") {
+      return;
+    }
+
+    if (t.isRestElement(node)) {
+      addMemberWriteNode(node.argument, scope);
+
+      return;
+    }
+
+    if (t.isObjectPattern(node)) {
+      for (const property of node.properties) {
+        addMemberWriteNode(
+          t.isRestElement(property) ? property.argument : property.value,
+          scope
+        );
+      }
+
+      return;
+    }
+
+    if (t.isArrayPattern(node)) {
+      for (const element of node.elements) {
+        addMemberWriteNode(element, scope);
+      }
+
+      return;
+    }
+
+    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
       return;
     }
 
@@ -62,7 +91,7 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
 
     // 全局对象上的写链（`globalThis.P.m = ...`）必须记录链上所有名字，
     // 否则只记录叶子 `m` 会漏掉顶层绑定 `P` 被改写。
-    if (isGlobalObjectExpression(chain.root, path.scope)) {
+    if (isGlobalObjectExpression(chain.root, scope)) {
       if (chain.wildcard) {
         names.add(GLOBAL_MEMBER_WILDCARD);
       }
@@ -87,9 +116,17 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
     }
 
     // 计算键无法静态确定：只有接收者是全局对象时才会命中顶层绑定。
-    if (node.computed && isGlobalObjectExpression(node.object, path.scope)) {
+    if (node.computed && isGlobalObjectExpression(node.object, scope)) {
       names.add(GLOBAL_MEMBER_WILDCARD);
     }
+  }
+
+  const addMemberWrite = (path: NodePath<t.Node | null> | null | undefined) => {
+    if (!path?.node) {
+      return;
+    }
+
+    addMemberWriteNode(path.node, path.scope);
   };
 
   const addSourceKeys = (
@@ -138,10 +175,13 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
     ForOfStatement(path) {
       addMemberWrite(path.get("left"));
     },
-    CallExpression(path) {
+    "CallExpression|OptionalCallExpression"(path) {
       const { callee } = path.node;
 
-      if (callee?.type !== "MemberExpression") {
+      if (
+        callee?.type !== "MemberExpression" &&
+        callee?.type !== "OptionalMemberExpression"
+      ) {
         return;
       }
 
@@ -156,7 +196,7 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
       // Object.prototype.__defineGetter__ / __defineSetter__(key, fn):
       // 第一个实参是被定义 / 改写的成员键，动态键保守地记为通配。
       if (method === "__defineGetter__" || method === "__defineSetter__") {
-        addMemberWrite(path.get("callee.object"));
+        addMemberWriteNode(callee.object, path.scope);
         addStatic(staticStringValue(args[0]?.node));
 
         return;
@@ -225,6 +265,10 @@ export function isDynamicCallee(
     );
   }
 
+  if (node.type === "ParenthesizedExpression") {
+    return isDynamicCallee(node.expression, scope);
+  }
+
   if (node.type === "SequenceExpression") {
     return isDynamicCallee(node.expressions.at(-1), scope);
   }
@@ -252,28 +296,89 @@ export function isDynamicCallee(
   return false;
 }
 
-/** 表达式是否指向全局对象（脚本顶层 this 或未被遮蔽的全局别名）。 */
+/** 表达式是否指向全局对象（脚本顶层 this、未遮蔽的全局别名或局部稳定别名）。 */
 export function isGlobalObjectExpression(
   node: t.Node | null | undefined,
   scope: Scope | null | undefined
 ) {
-  if (!node) {
+  return isGlobalObjectExpressionNode(node, scope, new Set<Binding>());
+}
+
+function isGlobalObjectExpressionNode(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined,
+  seen: Set<Binding>
+) {
+  let current = node;
+
+  while (current) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+
+      continue;
+    }
+
+    if (t.isSequenceExpression(current)) {
+      current = current.expressions.at(-1);
+
+      continue;
+    }
+
+    break;
+  }
+
+  if (!current) {
     return false;
   }
 
-  if (node.type === "ThisExpression") {
+  if (t.isThisExpression(current)) {
     return true;
   }
 
-  if (node.type !== "Identifier") {
+  if (!t.isIdentifier(current)) {
     return false;
   }
 
-  if (!GLOBAL_OBJECT_NAMES.has(node.name)) {
+  const binding = scope?.getBinding(current.name);
+
+  if (GLOBAL_OBJECT_NAMES.has(current.name) && !binding) {
+    return true;
+  }
+
+  if (!binding || seen.has(binding)) {
     return false;
   }
 
-  return !scope?.getBinding(node.name);
+  return bindingHoldsGlobalObject(binding, seen);
+}
+
+/**
+ * `const g = globalThis` / `var g; g = globalThis` 这类稳定别名同样指向全局对象；
+ * 任何一次赋值可能写入全局对象时即保守认定为全局别名。
+ */
+function bindingHoldsGlobalObject(binding: Binding, seen: Set<Binding>) {
+  seen.add(binding);
+
+  if (binding.path.isVariableDeclarator()) {
+    const { init } = binding.path.node;
+
+    if (init && isGlobalObjectExpressionNode(init, binding.path.scope, seen)) {
+      return true;
+    }
+  }
+
+  for (const violation of binding.constantViolations) {
+    if (
+      violation.isAssignmentExpression() &&
+      violation.node.operator === "=" &&
+      t.isIdentifier(violation.node.left, { name: binding.identifier.name }) &&
+      isGlobalObjectExpressionNode(violation.node.right, violation.scope, seen)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function staticObjectPropertyName(property: t.Node | null | undefined) {
@@ -324,32 +429,63 @@ function staticStringValue(node: t.Node | null | undefined) {
 
 /** 静态成员链的键序列；遇到计算键返回 wildcard。 */
 interface StaticMemberChain {
-  readonly root: t.Expression | t.Super;
+  readonly root: t.Node;
   readonly keys: string[];
   readonly wildcard: boolean;
 }
 
-type StaticMemberChainOf = (node: t.MemberExpression) => StaticMemberChain;
+type StaticMemberChainOf = (node: t.Node) => StaticMemberChain;
 
 const staticMemberChain: StaticMemberChainOf = (node) => {
   const keys: string[] = [];
-  let current: t.Expression | t.Super = node;
+  let wildcard = false;
+  let current = node;
 
-  while (t.isMemberExpression(current)) {
+  while (true) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+
+      continue;
+    }
+
+    if (t.isSequenceExpression(current)) {
+      const last = current.expressions.at(-1);
+
+      if (!last) {
+        break;
+      }
+
+      current = last;
+
+      continue;
+    }
+
+    if (
+      !t.isMemberExpression(current) &&
+      !t.isOptionalMemberExpression(current)
+    ) {
+      break;
+    }
+
     const key = staticMemberKey(current);
 
     if (key == null) {
-      return { root: current.object, keys, wildcard: true };
+      wildcard = true;
+      current = current.object;
+
+      continue;
     }
 
     keys.unshift(key);
     current = current.object;
   }
 
-  return { root: current, keys, wildcard: false };
+  return { root: current, keys, wildcard };
 };
 
-function staticMemberKey(node: t.MemberExpression) {
+function staticMemberKey(
+  node: t.MemberExpression | t.OptionalMemberExpression
+) {
   if (!node.computed && node.property?.type === "Identifier") {
     return node.property.name;
   }
@@ -419,7 +555,7 @@ export function isReflectPrototypeWrite(
   scope: Scope,
   isPrototype: (node: t.Node | null | undefined) => boolean
 ) {
-  if (!t.isMemberExpression(callee)) {
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
     return false;
   }
 
