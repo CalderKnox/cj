@@ -20,7 +20,10 @@ import {
   rewriteStatement,
   usesArguments,
 } from "./array-state-values.js";
-import { resolveGuardedConstantArray } from "./entry-vector.js";
+import {
+  hasGlobalObjectMemberReference,
+  resolveGuardedConstantArray,
+} from "./entry-vector.js";
 import {
   isReassignedConstBinding,
   isScriptGlobalVarBinding,
@@ -200,6 +203,10 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
     return null;
   }
 
+  if (hasCaseDeclarations(switchNode)) {
+    return null;
+  }
+
   const statesName = checksum.statesName;
   const statesBinding = loopPath.scope.getBinding(statesName);
 
@@ -307,6 +314,73 @@ function readSwitch(body: t.Statement) {
   return null;
 }
 
+/**
+ * case 内的任何声明（包括未执行分支/不可达分支中的 var、函数、类、let/const）
+ * 都会因 hoisting、TDZ 或函数作用域绑定存在性影响整个函数；仅扫描模拟路径
+ * 会漏掉被丢弃分支里的声明，因此必须对全部 case 语句做语法级拒绝。
+ */
+function hasCaseDeclarations(switchNode: t.SwitchStatement) {
+  let found = false;
+
+  const visit: (node: t.Node | null | undefined) => void = (node) => {
+    if (found || !node || typeof node.type !== "string") {
+      return;
+    }
+
+    if (
+      t.isVariableDeclaration(node) ||
+      t.isFunctionDeclaration(node) ||
+      t.isClassDeclaration(node)
+    ) {
+      found = true;
+
+      return;
+    }
+
+    if (t.isFunction(node) || t.isClass(node)) {
+      return;
+    }
+
+    for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+      const child = Reflect.get(node, key);
+
+      if (Array.isArray(child)) {
+        for (const item of child) {
+          if (isNode(item)) {
+            visit(item);
+          }
+        }
+
+        continue;
+      }
+
+      if (isNode(child)) {
+        visit(child);
+      }
+    }
+  };
+
+  for (const caseNode of switchNode.cases) {
+    for (const statement of caseNode.consequent) {
+      visit(statement);
+
+      if (found) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function isNode(value: unknown): value is t.Node {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof Reflect.get(value, "type") === "string"
+  );
+}
+
 function isSameChecksum(node: t.Expression, checksum: ChecksumSide) {
   if (
     !t.isCallExpression(node) ||
@@ -394,7 +468,7 @@ function resolveEntryVector(
     return null;
   }
 
-  const callPath = findUniqueCall(functionPath);
+  const callPath = findUniqueCall(functionPath, taint.memberWrites);
 
   if (!callPath) {
     return null;
@@ -414,7 +488,10 @@ function resolveEntryVector(
   );
 }
 
-function findUniqueCall(functionPath: NodePath<t.Function>) {
+function findUniqueCall(
+  functionPath: NodePath<t.Function>,
+  memberWrites: ReadonlySet<string> | null | undefined
+) {
   const name = functionName(functionPath);
 
   if (!name) {
@@ -427,6 +504,30 @@ function findUniqueCall(functionPath: NodePath<t.Function>) {
 
   if (!binding || !binding.constant) {
     return null;
+  }
+
+  if (isScriptGlobalVarBinding(binding)) {
+    // 脚本全局函数同时是全局对象属性：`globalThis.run(...)` 等别名调用
+    // 不会出现在 binding.referencePaths 中，单调用点假设因此失效。
+    const written = Boolean(
+      memberWrites &&
+      (memberWrites.has(name) || memberWrites.has(GLOBAL_MEMBER_WILDCARD))
+    );
+
+    if (binding.kind !== "hoisted" || written) {
+      return null;
+    }
+
+    const programPath = functionPath.findParent((candidate) =>
+      candidate.isProgram()
+    );
+
+    if (
+      !programPath?.isProgram() ||
+      hasGlobalObjectMemberReference(programPath, name)
+    ) {
+      return null;
+    }
   }
 
   const references = binding.referencePaths;
@@ -538,6 +639,10 @@ function isArraySumFunction(sumPath: NodePath | null) {
           return false;
         }
 
+        if (declarator.id.name === param.name) {
+          return false;
+        }
+
         zeroNames.add(declarator.id.name);
       }
 
@@ -600,7 +705,11 @@ function isSumLoop(
   const names = new Set(zeroNames);
 
   for (const declarator of init.declarations) {
-    if (!isZeroDeclarator(declarator) || !t.isIdentifier(declarator.id)) {
+    if (
+      !isZeroDeclarator(declarator) ||
+      !t.isIdentifier(declarator.id) ||
+      declarator.id.name === arrayName
+    ) {
       return null;
     }
 

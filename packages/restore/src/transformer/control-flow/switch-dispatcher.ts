@@ -1,11 +1,12 @@
 import type { PluginObject } from "@babel/core";
 import type { NodePath } from "@babel/traverse";
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
 } from "@cj/core/utils/globals.js";
 
+import { isStringLiteralExpression } from "../statement/directive.js";
 import { replaceStatementWithStatements } from "../statement/statement.js";
 import { analyzeDispatcher } from "./analyze-dispatcher.js";
 import { analyzeArrayDispatcher } from "./array-dispatcher.js";
@@ -70,9 +71,16 @@ export function restoreSwitchDispatchers() {
 
           programPath.traverse({
             "WhileStatement|ForStatement"(loopPath: NodePath<LoopNode>) {
-              const statements =
-                analyzeDispatcher(loopPath) ??
-                analyzeArrayDispatcher(loopPath, { ...taint, memberWrites });
+              let statements: t.Statement[] | null = null;
+
+              try {
+                statements =
+                  analyzeDispatcher(loopPath) ??
+                  analyzeArrayDispatcher(loopPath, { ...taint, memberWrites });
+              } catch {
+                // fail-closed：分析异常时保持原循环，不中断整趟变换。
+                statements = null;
+              }
 
               if (statements) {
                 targets.push({ loopPath, statements });
@@ -85,6 +93,10 @@ export function restoreSwitchDispatchers() {
               continue;
             }
 
+            if (wouldIntroduceDirective(loopPath, statements)) {
+              continue;
+            }
+
             replaceStatementWithStatements(loopPath, statements);
           }
         },
@@ -93,4 +105,71 @@ export function restoreSwitchDispatchers() {
   };
 
   return plugin;
+}
+
+/**
+ * 替换结果首条语句是字符串表达式且循环位于 Program / 函数体的 directive
+ * prologue 时，替换会把字符串提升为真正 directive（例如 `"use strict"`），
+ * 改变整个脚本 / 函数的严格模式。此时保持原结构。
+ */
+function wouldIntroduceDirective(
+  loopPath: NodePath<LoopNode>,
+  statements: t.Statement[]
+) {
+  const first = statements[0];
+
+  if (
+    !first ||
+    !t.isExpressionStatement(first) ||
+    !isStringLiteralExpression(first.expression)
+  ) {
+    return false;
+  }
+
+  const parentPath = loopPath.parentPath;
+
+  if (!parentPath?.node) {
+    return false;
+  }
+
+  const body = directiveHostBody(parentPath);
+
+  if (!body) {
+    return false;
+  }
+
+  const index = body.indexOf(loopPath.node);
+
+  if (index === -1) {
+    return false;
+  }
+
+  for (let i = 0; i < index; i++) {
+    const statement = body[i];
+
+    if (
+      !t.isExpressionStatement(statement) ||
+      !isStringLiteralExpression(statement.expression)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function directiveHostBody(parentPath: NodePath) {
+  if (parentPath.isProgram()) {
+    return parentPath.node.body;
+  }
+
+  if (!parentPath.isBlockStatement()) {
+    return null;
+  }
+
+  const host = parentPath.parentPath;
+
+  return host?.isFunction() && host.node.body === parentPath.node
+    ? parentPath.node.body
+    : null;
 }

@@ -38,18 +38,24 @@ export function resolveGuardedConstantArray(
     return null;
   }
 
-  const programPath = guard.readPath.findParent((candidate) =>
-    candidate.isProgram()
-  );
+  try {
+    const programPath = guard.readPath.findParent((candidate) =>
+      candidate.isProgram()
+    );
 
-  if (!programPath?.isProgram()) {
+    if (!programPath?.isProgram()) {
+      return null;
+    }
+
+    const stack = new Set<Binding>();
+    const valid = validateConstantArray(path, guard, programPath, stack, 0);
+
+    return valid ? resolveConstantArray(path) : null;
+  } catch {
+    // `resolveConstantArray` 可基于静态字面量调用宿主 `slice`；参数有副作用
+    // 或类型非法（如 BigInt）时可能抛错，必须 fail-closed 返回 null。
     return null;
   }
-
-  const stack = new Set<Binding>();
-  const valid = validateConstantArray(path, guard, programPath, stack, 0);
-
-  return valid ? resolveConstantArray(path) : null;
 }
 
 type ValidateConstantArray = (
@@ -385,7 +391,7 @@ function isGloballyWritten(
  * 脚本全局 `var` / 函数声明同时是全局对象属性；任何经全局对象别名（含
  * `window` / `self` / 局部别名）对该名字的属性访问或未知键访问都视为风险。
  */
-function hasGlobalObjectMemberReference(
+export function hasGlobalObjectMemberReference(
   programPath: NodePath<t.Program>,
   name: string
 ) {
