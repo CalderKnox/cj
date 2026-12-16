@@ -136,7 +136,13 @@ const ANALYSIS = path.resolve(
 // IR user-code boundary handling, class extends getter/Proxy invalidation, shared coercion
 // may-run-user-code lattice helper, cross-validate/effect-model updates; measured +846 lines
 // (38,306 before round, 39,152 after) with acceptance/refusal tests.
-const BASELINE = 39152;
+// Hardening round 6 (2026-12-17): V&V config/evidence/sandbox/accept integrity, engine runtime
+// and shim/probe hardening, core shared/fs/scope fixes, restore facts/model/bundler/expression/
+// inline/control-flow/class/async hardening, analysis call/reference/CFG/IR/dataflow/taint/effect/
+// abstract/symbolic/constraints/CPG/insight/evidence fail-closed guards; measured +3,948 lines
+// (39,152 before round, 43,100 after) plus +284 lines extracted helpers to satisfy the
+// complexity hard gates, measured 43,384, with acceptance/refusal tests.
+const BASELINE = 43384;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
