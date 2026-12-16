@@ -76,10 +76,16 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
       const accessPath = accessPathOf(path, ctx.table);
 
       if (accessPath) {
+        evaluateMemberChainSideEffects(path, state, ctx);
+
         return lookupRead(accessPath, staticName(node), state, ctx);
       }
 
       const objectInfo = evalExpr(path.get("object"), state, ctx);
+
+      if (node.computed) {
+        evalExpr(path.get("property"), state, ctx);
+      }
 
       return joinInfo(objectInfo, { ...emptyInfo(), unknown: true });
     }
@@ -143,12 +149,14 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 
     case "TaggedTemplateExpression": {
       const quasi = path.get("quasi");
-
-      return unionPaths(
+      const quasiInfo = unionPaths(
         quasi?.node?.expressions ? pathArray(quasi.get("expressions")) : [],
         state,
         ctx
       );
+      const tagInfo = evalExpr(path.get("tag"), state, ctx);
+
+      return joinInfo(tagInfo, quasiInfo);
     }
 
     case "ArrayExpression": {
@@ -250,8 +258,14 @@ function evalObject(
 
     if (t.isSpreadElement(property.node)) {
       info = joinInfo(info, evalExpr(property.get("argument"), state, ctx));
-    } else if (t.isObjectProperty(property.node)) {
-      info = joinInfo(info, evalExpr(property.get("value"), state, ctx));
+    } else {
+      if (property.node.computed) {
+        evalExpr(property.get("key"), state, ctx);
+      }
+
+      if (t.isObjectProperty(property.node)) {
+        info = joinInfo(info, evalExpr(property.get("value"), state, ctx));
+      }
     }
   }
 
@@ -264,6 +278,9 @@ function evalCall(
   ctx: TaintEvaluationContext
 ) {
   const callee = calleeIdentity(path, ctx.table);
+  // JS 先求值 callee（含成员 receiver 与计算键），再求值实参；callee 中的
+  // 赋值等副作用必须写回状态，否则后续读取会漏掉污点。
+  const receiver = evaluateCallee(path.get("callee"), state, ctx);
   const argumentPaths = path.get("arguments");
 
   const argumentInfos = argumentPaths.map((argument) => {
@@ -310,8 +327,6 @@ function evalCall(
   result = joinInfo(result, argumentTaint);
 
   // 方法调用可能把 receiver 上的污点带到返回值：`cookie.trim()`、`arr.join()`。
-  const receiver = evalReceiver(path.get("callee"), state, ctx);
-
   if (receiver.sources.size > 0 || receiver.unknown) {
     result = joinInfo(
       result,
@@ -337,14 +352,14 @@ function evalCall(
   return result;
 }
 
-function evalReceiver(
-  calleePath: NodePath<t.Node> | null | undefined,
+function evaluateCallee(
+  calleePath: NodePath<t.Node | null> | null | undefined,
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext
 ) {
   const node = calleePath?.node;
 
-  if (!node) {
+  if (!calleePath || !node) {
     return emptyInfo();
   }
 
@@ -352,10 +367,42 @@ function evalReceiver(
     node.type === "MemberExpression" ||
     node.type === "OptionalMemberExpression"
   ) {
-    return evalExpr(calleePath.get("object"), state, ctx);
+    const receiver = evalExpr(calleePath.get("object"), state, ctx);
+
+    if (node.computed) {
+      evalExpr(calleePath.get("property"), state, ctx);
+    }
+
+    return receiver;
   }
 
+  // 非成员 callee（序列表达式 / 嵌套调用等）可能带赋值等副作用。
+  evalExpr(calleePath, state, ctx);
+
   return emptyInfo();
+}
+
+/**
+ * 静态访问路径只读取绑定表，但仍需执行对象链中计算键的副作用。
+ */
+function evaluateMemberChainSideEffects(
+  path: NodePath<t.Node | null> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  let current: NodePath<t.Node | null> | null | undefined = path;
+
+  while (
+    current?.node &&
+    (current.node.type === "MemberExpression" ||
+      current.node.type === "OptionalMemberExpression")
+  ) {
+    if (current.node.computed) {
+      evalExpr(current.get("property"), state, ctx);
+    }
+
+    current = current.get("object");
+  }
 }
 
 function evalAssignment(
@@ -365,6 +412,15 @@ function evalAssignment(
 ) {
   const { node } = path;
   const leftPath = path.get("left");
+
+  // 简单成员赋值先求值 LHS 引用（对象 / 计算键），再求值 RHS。
+  if (
+    leftPath.node?.type === "MemberExpression" ||
+    leftPath.node?.type === "OptionalMemberExpression"
+  ) {
+    evaluateTargetEffects(leftPath, state, ctx);
+  }
+
   const rightInfo = evalExpr(path.get("right"), state, ctx);
   let info = rightInfo;
 
@@ -386,6 +442,8 @@ function evalUpdate(
   const argumentPath = path.get("argument");
   const accessPath = accessPathOf(argumentPath, ctx.table);
 
+  evaluateTargetEffects(argumentPath, state, ctx);
+
   const name = t.isIdentifier(argumentPath.node)
     ? argumentPath.node.name
     : null;
@@ -394,6 +452,40 @@ function evalUpdate(
   writePath(state, accessPath, info);
 
   return info;
+}
+
+/**
+ * 求值赋值目标成员表达式的对象 / 计算键（副作用写回状态）。
+ */
+function evaluateTargetEffects(
+  path: NodePath<t.Node | null> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  const node = path?.node;
+
+  if (
+    !path ||
+    !node ||
+    (node.type !== "MemberExpression" &&
+      node.type !== "OptionalMemberExpression")
+  ) {
+    return;
+  }
+
+  if (node.computed) {
+    evalExpr(path.get("property"), state, ctx);
+  }
+
+  const objectPath = path.get("object");
+
+  if (
+    objectPath?.node &&
+    objectPath.node.type !== "Identifier" &&
+    objectPath.node.type !== "ThisExpression"
+  ) {
+    evalExpr(objectPath, state, ctx);
+  }
 }
 
 function writeTarget(
@@ -412,6 +504,13 @@ function writeTarget(
     case "Identifier":
     case "MemberExpression":
     case "OptionalMemberExpression": {
+      if (
+        node.type === "MemberExpression" ||
+        node.type === "OptionalMemberExpression"
+      ) {
+        evaluateTargetEffects(path, state, ctx);
+      }
+
       writePath(state, accessPathOf(path, ctx.table), info);
 
       return;
@@ -420,7 +519,15 @@ function writeTarget(
     case "AssignmentPattern": {
       // SAFETY: the switch discriminant establishes an assignment pattern.
       const patternPath = path as NodePath<t.AssignmentPattern>;
-      writeTarget(patternPath.get("left"), info, state, ctx);
+      const rightPath = patternPath.get("right");
+      let boundInfo = info;
+
+      if (rightPath?.node) {
+        // 默认值在解构值为 undefined 时生效；保守地与已有污点合并。
+        boundInfo = joinInfo(info, evalExpr(rightPath, state, ctx));
+      }
+
+      writeTarget(patternPath.get("left"), boundInfo, state, ctx);
 
       return;
     }
@@ -457,6 +564,12 @@ function writeTarget(
         if (property.node.type === "RestElement") {
           writeTarget(property.get("argument"), info, state, ctx);
         } else {
+          if (
+            property.node.type === "ObjectProperty" &&
+            property.node.computed
+          ) {
+            evalExpr(property.get("key"), state, ctx);
+          }
           writeTarget(property.get("value"), info, state, ctx);
         }
       }

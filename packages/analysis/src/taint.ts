@@ -6,7 +6,9 @@ import {
 import { runAnalysis } from "./taint-flow.js";
 import {
   computeInterprocedural,
+  detectDynamicCode,
   detectDynamicScope,
+  detectUnmodeledTaintCaptures,
   resolveCallGraph,
   resolveReferences,
 } from "./taint-interprocedural.js";
@@ -68,14 +70,12 @@ export function analyzeTaint(
   }
 
   const spec = options.spec ?? createTaintSpec(options);
-
   const shared: MutableTaintSharedContext = {
     spec,
     sources: new Map(),
     callOverrides: new Map(),
     interprocedural: false,
   };
-
   const limits = { maxIterations: options.maxIterations };
   const entryState = normalizeEntryState(options.entryState);
 
@@ -93,101 +93,181 @@ export function analyzeTaint(
     options.callGraph,
     cfg
   ) as TaintCallGraphResolution;
+  const interprocedural = analyzeInterprocedural(
+    cfg,
+    options,
+    graph,
+    shared,
+    entryState,
+    limits,
+    records,
+    mainRecord
+  );
+  records = interprocedural.records;
+  mainRecord = interprocedural.mainRecord;
+
+  const final = finalizeTaintCompleteness(
+    records,
+    interprocedural.complete,
+    interprocedural.limitations
+  );
+  const findings = sortFindings(dedupFindings(records));
+
+  return {
+    cfg,
+    spec,
+    findings,
+    stateAtExit: mainRecord.outStates.get(cfg.exit) ?? new Map(),
+    iterations: final.iterations,
+    converged: final.converged,
+    complete: final.complete,
+    limitations: [...new Set(interprocedural.limitations)].sort(),
+  };
+}
+
+function analyzeInterprocedural(
+  cfg: TaintFunctionCFG,
+  options: TaintAnalysisOptions,
+  graph: TaintCallGraphResolution,
+  shared: MutableTaintSharedContext,
+  entryState: ReadonlyMap<string, TaintInfo>,
+  limits: { readonly maxIterations?: number },
+  initialRecords: Map<TaintFunctionCFG, TaintAnalysisRecord>,
+  initialMain: TaintAnalysisRecord
+) {
+  const records = initialRecords;
+  let mainRecord = initialMain;
   const limitations: string[] = [];
   let complete = true;
 
-  if (options.callGraph) {
-    shared.interprocedural = true;
-
-    // 调用图不完整时污点结论不能声称完整；未解析调用可能携带敏感值。
-    if (options.callGraph.complete === false) {
-      complete = false;
-      limitations.push("callgraph-incomplete");
-    }
-
-    for (const limitation of options.callGraph.limitations ?? []) {
-      if (typeof limitation === "string") {
-        limitations.push(limitation);
-      }
-    }
-
-    if ((options.callGraph.unresolvedCalls ?? []).length > 0) {
-      complete = false;
-      limitations.push("unresolved-calls");
-    }
-
-    for (const extra of graph.cfgs) {
-      if (records.has(extra)) {
-        continue;
-      }
-      // SAFETY: resolveReferences() returns the extractReferences() index contract.
-      const refs = resolveReferences(extra, null) as TaintReferenceIndex;
-      records.set(extra, analyzeOne(extra, refs, shared, new Map(), limits));
-    }
-
-    if (graph.cfgs.length === 0) {
-      complete = false;
-      limitations.push("interprocedural-incomplete");
-    } else {
-      // 迭代到过程间摘要稳定：调用链 / 递归可能让“实参 → 形参”或
-      // “return 摘要 → 调用结果”多轮才传播到位。轮数有界，超限即失败关闭。
-      const maxRounds = options.maxInterproceduralRounds ?? 3;
-      let signature = null;
-      let stable = false;
-
-      for (let round = 0; round < maxRounds; round++) {
-        // SAFETY: computeInterprocedural() returns the documented seeds/overrides contract.
-        const flow = computeInterprocedural(
-          options.callGraph,
-          graph,
-          records,
-          cfg
-        ) as TaintInterproceduralFlow;
-
-        if (flow.seeds.size === 0 && flow.overrides.size === 0) {
-          stable = true;
-          break;
-        }
-
-        const nextSignature = interproceduralSignature(flow);
-
-        if (nextSignature === signature) {
-          stable = true;
-          break;
-        }
-
-        signature = nextSignature;
-
-        shared.callOverrides = flow.overrides;
-        const next = new Map<TaintFunctionCFG, TaintAnalysisRecord>();
-
-        for (const [target, record] of records) {
-          const seed: ReadonlyMap<string, TaintInfo> =
-            target === cfg ? entryState : (flow.seeds.get(target) ?? new Map());
-
-          next.set(
-            target,
-            analyzeOne(target, record.refs, shared, seed, limits)
-          );
-        }
-
-        records = next;
-        const nextMain = records.get(cfg);
-
-        if (nextMain) {
-          mainRecord = nextMain;
-        }
-      }
-
-      if (!stable) {
-        complete = false;
-        limitations.push("interprocedural-budget-exceeded");
-      }
-    }
-  } else {
-    complete = false;
-    limitations.push("interprocedural-disabled");
+  if (!options.callGraph) {
+    return {
+      records,
+      mainRecord,
+      complete: false,
+      limitations: ["interprocedural-disabled"],
+    };
   }
+
+  shared.interprocedural = true;
+
+  // 调用图不完整时污点结论不能声称完整；未解析调用可能携带敏感值。
+  if (options.callGraph.complete === false) {
+    complete = false;
+    limitations.push("callgraph-incomplete");
+  }
+
+  for (const limitation of options.callGraph.limitations ?? []) {
+    if (typeof limitation === "string") {
+      limitations.push(limitation);
+    }
+  }
+
+  if ((options.callGraph.unresolvedCalls ?? []).length > 0) {
+    complete = false;
+    limitations.push("unresolved-calls");
+  }
+
+  for (const extra of graph.cfgs) {
+    if (records.has(extra)) {
+      continue;
+    }
+    // SAFETY: resolveReferences() returns the extractReferences() index contract.
+    const refs = resolveReferences(extra, null) as TaintReferenceIndex;
+    records.set(extra, analyzeOne(extra, refs, shared, new Map(), limits));
+  }
+
+  if (graph.cfgs.length === 0) {
+    complete = false;
+    limitations.push("interprocedural-incomplete");
+
+    return { records, mainRecord, complete, limitations };
+  }
+
+  // 迭代到过程间摘要稳定：调用链 / 递归可能让“实参 → 形参”或
+  // “return 摘要 → 调用结果”多轮才传播到位。轮数有界，超限即失败关闭。
+  const maxRounds = options.maxInterproceduralRounds ?? 3;
+  let signature: string | null = null;
+  let stable = false;
+
+  for (let round = 0; round < maxRounds; round++) {
+    // SAFETY: computeInterprocedural() returns the documented seeds/overrides contract.
+    const flow = computeInterprocedural(
+      options.callGraph,
+      graph,
+      records,
+      cfg
+    ) as TaintInterproceduralFlow;
+
+    if (flow.seeds.size === 0 && flow.overrides.size === 0) {
+      stable = true;
+      break;
+    }
+
+    const nextSignature = interproceduralSignature(flow);
+
+    if (nextSignature === signature) {
+      stable = true;
+      break;
+    }
+
+    signature = nextSignature;
+    shared.callOverrides = flow.overrides;
+    const next = advanceInterproceduralRecords(
+      records,
+      flow,
+      cfg,
+      entryState,
+      shared,
+      limits
+    );
+    records.clear();
+
+    for (const [target, record] of next) {
+      records.set(target, record);
+    }
+
+    const nextMain = records.get(cfg);
+
+    if (nextMain) {
+      mainRecord = nextMain;
+    }
+  }
+
+  if (!stable) {
+    complete = false;
+    limitations.push("interprocedural-budget-exceeded");
+  }
+
+  return { records, mainRecord, complete, limitations };
+}
+
+function advanceInterproceduralRecords(
+  records: Map<TaintFunctionCFG, TaintAnalysisRecord>,
+  flow: TaintInterproceduralFlow,
+  cfg: TaintFunctionCFG,
+  entryState: ReadonlyMap<string, TaintInfo>,
+  shared: MutableTaintSharedContext,
+  limits: { readonly maxIterations?: number }
+) {
+  const next = new Map<TaintFunctionCFG, TaintAnalysisRecord>();
+
+  for (const [target, record] of records) {
+    const seed: ReadonlyMap<string, TaintInfo> =
+      target === cfg ? entryState : (flow.seeds.get(target) ?? new Map());
+
+    next.set(target, analyzeOne(target, record.refs, shared, seed, limits));
+  }
+
+  return next;
+}
+
+function finalizeTaintCompleteness(
+  records: Map<TaintFunctionCFG, TaintAnalysisRecord>,
+  initialComplete: boolean,
+  limitations: string[]
+) {
+  let complete = initialComplete;
 
   if (
     [...records.values()].some((record) => record.refs?.taggedTemplates?.length)
@@ -196,20 +276,41 @@ export function analyzeTaint(
     limitations.push("tagged-template-not-modeled");
   }
 
-  // SAFETY: detectDynamicScope() returns the two documented boolean signals.
-  const dynamic = detectDynamicScope(records) as {
-    readonly directEval: boolean;
-    readonly withStatement: boolean;
-  };
+  const dynamic = detectDynamicScope(records);
 
   if (dynamic.directEval) {
     complete = false;
     limitations.push("direct-eval");
   }
 
+  const dynamicCode = detectDynamicCode(records);
+
+  if (dynamicCode.indirectEval) {
+    complete = false;
+    limitations.push("indirect-eval");
+  }
+
+  if (dynamicCode.functionConstructor) {
+    complete = false;
+    limitations.push("function-constructor");
+  }
+
   if (dynamic.withStatement) {
     complete = false;
     limitations.push("with-statement");
+  }
+
+  // 闭包捕获与 arguments 的跨过程读写不在当前传播模型内；无法证明时失败关闭。
+  const captures = detectUnmodeledTaintCaptures(records);
+
+  if (captures.closureCapture) {
+    complete = false;
+    limitations.push("closure-capture-not-modeled");
+  }
+
+  if (captures.argumentsReference) {
+    complete = false;
+    limitations.push("arguments-not-modeled");
   }
 
   let converged = true;
@@ -225,20 +326,8 @@ export function analyzeTaint(
     limitations.push("iteration-budget-exceeded");
   }
 
-  const findings = sortFindings(dedupFindings(records));
-
-  return {
-    cfg,
-    spec,
-    findings,
-    stateAtExit: mainRecord.outStates.get(cfg.exit) ?? new Map(),
-    iterations,
-    converged,
-    complete,
-    limitations: [...new Set(limitations)].sort(),
-  };
+  return { complete, converged, iterations };
 }
-
 /**
  * 把污点报告压缩成可写入 JSON 审计的纯对象（无 Map / Set）。
  *

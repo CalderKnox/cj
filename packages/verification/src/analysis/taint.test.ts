@@ -441,3 +441,138 @@ describe(summarizeTaint, () => {
     expect(entry.sanitized).toBe(false);
   });
 });
+
+describe("taint side-effect and fail-closed coverage", () => {
+  it("propagates taint through destructuring defaults", () => {
+    const object = run(
+      "const { value = document.cookie } = {}; eval(value);"
+    ).report;
+    const array = run(
+      "const [ value = document.cookie ] = []; eval(value);"
+    ).report;
+
+    expect(object.findings).toHaveLength(1);
+    expect(
+      requireValue(object.findings[0], "object default finding").source
+        .accessPath
+    ).toContain("document.cookie");
+    expect(array.findings).toHaveLength(1);
+  });
+
+  it("captures sources in computed member / object keys and callee keys", () => {
+    const assignment = run(
+      [
+        "let slot;",
+        "const box = {};",
+        "box[(slot = document.cookie, 'value')] = 1;",
+        "eval(slot);",
+      ].join("\n")
+    ).report;
+    const objectKey = run(
+      [
+        "let slot;",
+        "const box = { [(slot = document.cookie, 'a')]: 1 };",
+        "eval(slot);",
+      ].join("\n")
+    ).report;
+    const calleeKey = run(
+      [
+        "let slot;",
+        "const fn = () => {};",
+        "fn[(slot = document.cookie, 'call')]();",
+        "eval(slot);",
+      ].join("\n")
+    ).report;
+
+    expect(assignment.findings).toHaveLength(1);
+    expect(objectKey.findings).toHaveLength(1);
+    expect(calleeKey.findings).toHaveLength(1);
+  });
+
+  it("does not taint clean defaults or clean computed keys", () => {
+    const { report } = run(
+      [
+        "let slot;",
+        "const { value = 'safe' } = {};",
+        "const box = { [(slot = 'safe', 'k')]: value };",
+        "const { clean = encodeURIComponent(document.cookie) } = {};",
+        "eval(value);",
+        "eval(slot);",
+        "eval(clean);",
+        "eval(box);",
+      ].join("\n")
+    );
+
+    expect(report.findings).toEqual([]);
+  });
+
+  it("fails closed for indirect eval and Function constructors", () => {
+    const indirect = run(
+      "const value = document.cookie; window.eval(value);"
+    ).report;
+    const constructorReport = run(
+      "const value = document.cookie; const build = Function(value); build();"
+    ).report;
+    const shadowed = run(
+      [
+        "function Function(input) { return input; }",
+        "const value = document.cookie;",
+        "const passthrough = Function(value);",
+        "eval(passthrough);",
+      ].join("\n")
+    ).report;
+
+    expect(indirect.findings).toHaveLength(1);
+    expect(indirect.complete).toBe(false);
+    expect(indirect.limitations).toContain("indirect-eval");
+    expect(constructorReport.complete).toBe(false);
+    expect(constructorReport.limitations).toContain("function-constructor");
+    expect(shadowed.limitations).not.toContain("function-constructor");
+  });
+
+  it("fails closed when closures capture bindings or functions use arguments", () => {
+    const closure = run(
+      [
+        "function outer() {",
+        "  const captured = document.cookie;",
+        "  function inner() { eval(captured); }",
+        "  return inner;",
+        "}",
+      ].join("\n")
+    ).report;
+    const globalRead = run(
+      "function read() { return document.cookie; } eval(document.cookie);"
+    ).report;
+
+    expect(closure.complete).toBe(false);
+    expect(closure.limitations).toContain("closure-capture-not-modeled");
+    expect(globalRead.limitations).not.toContain("closure-capture-not-modeled");
+
+    const fixture = buildFixture(
+      [
+        "function readsArguments() { eval(arguments[0]); }",
+        "function plain(input) { eval(input); }",
+      ].join("\n")
+    );
+    const withArguments = requireValue(
+      fixture.functions.find((cfg) => cfg.name === "readsArguments"),
+      "readsArguments CFG"
+    );
+    const withoutArguments = requireValue(
+      fixture.functions.find((cfg) => cfg.name === "plain"),
+      "plain CFG"
+    );
+    const argumentsReport = analyzeTaint(withArguments, {
+      sources: ["userInput"],
+      sinks: ["eval"],
+    });
+    const plainReport = analyzeTaint(withoutArguments, {
+      sources: ["userInput"],
+      sinks: ["eval"],
+    });
+
+    expect(argumentsReport.complete).toBe(false);
+    expect(argumentsReport.limitations).toContain("arguments-not-modeled");
+    expect(plainReport.limitations).not.toContain("arguments-not-modeled");
+  });
+});

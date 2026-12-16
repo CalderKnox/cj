@@ -1,6 +1,12 @@
 import * as t from "@babel/types";
 
-import { createBindingTable, extractReferences } from "./references.js";
+import { staticKeyOf } from "./op-ast.js";
+import {
+  accessPathOf,
+  collectClosureAccessKeys,
+  createBindingTable,
+  extractReferences,
+} from "./references.js";
 import { reachableIds } from "./taint-findings.js";
 import { evalExpr } from "./taint-flow.js";
 import { emptyInfo, joinInfo, joinState, overrideKey } from "./taint-state.js";
@@ -375,6 +381,174 @@ export function detectDynamicScope(
       });
     } catch {
       // 遍历失败时保持现状；调用方仍按“不可判定”处理。
+    }
+  }
+
+  return signal;
+}
+
+/**
+ * 检测间接 eval、Function 构造器与可选 eval，用于把 `complete` 置为 false。
+ *
+ */
+export function detectDynamicCode(
+  records: ReadonlyMap<TaintFunctionCFG, TaintAnalysisRecord>
+) {
+  const signal = { indirectEval: false, functionConstructor: false };
+
+  for (const cfg of records.keys()) {
+    const { path } = cfg;
+
+    if (!path?.traverse) {
+      continue;
+    }
+
+    try {
+      path.traverse({
+        "CallExpression|OptionalCallExpression|NewExpression"(callPath) {
+          const { node } = callPath;
+          const callee = node.callee;
+          const target = dynamicCalleeName(callee);
+
+          if (target === "eval") {
+            const direct =
+              node.type === "CallExpression" &&
+              t.isIdentifier(callee, { name: "eval" }) &&
+              !callPath.scope.getBinding("eval");
+
+            if (!direct) {
+              signal.indirectEval = true;
+            }
+
+            return;
+          }
+
+          if (target === "Function") {
+            const shadowed =
+              t.isIdentifier(callee, { name: "Function" }) &&
+              Boolean(callPath.scope.getBinding("Function"));
+
+            if (!shadowed) {
+              signal.functionConstructor = true;
+            }
+          }
+        },
+      });
+    } catch {
+      // 遍历失败时保持现状；调用方仍按“不可判定”处理。
+    }
+  }
+
+  return signal;
+}
+
+/** 提取被调表达式末尾的 eval / Function 目标（支持成员、序列与间接调用）。 */
+function dynamicCalleeName(callee: t.Node | null | undefined): string | null {
+  if (!callee) {
+    return null;
+  }
+
+  if (t.isIdentifier(callee)) {
+    return callee.name;
+  }
+
+  if (t.isSequenceExpression(callee)) {
+    const last = callee.expressions.at(-1);
+
+    return dynamicCalleeName(last);
+  }
+
+  if (t.isParenthesizedExpression(callee)) {
+    return dynamicCalleeName(callee.expression);
+  }
+
+  if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
+    const property = staticKeyOf(callee.property, callee.computed, "reference");
+
+    if (property === "eval" || property === "Function") {
+      return property;
+    }
+
+    if (property === "call" || property === "apply") {
+      const receiver = dynamicCalleeName(callee.object);
+
+      if (receiver === "eval" || receiver === "Function") {
+        return receiver;
+      }
+    }
+
+    if (property === "constructor") {
+      const receiver = dynamicCalleeName(callee.object);
+
+      if (receiver === "Function") {
+        return "Function";
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 检测 taint 传播不可见的闭包捕获与 `arguments` 使用。
+ *
+ */
+export function detectUnmodeledTaintCaptures(
+  records: ReadonlyMap<TaintFunctionCFG, TaintAnalysisRecord>
+) {
+  const signal = { closureCapture: false, argumentsReference: false };
+
+  for (const record of records.values()) {
+    const { cfg, refs } = record;
+    const root = cfg.path;
+
+    if (!root?.traverse) {
+      continue;
+    }
+
+    try {
+      const closure = collectClosureAccessKeys(cfg, (path, name) => {
+        const table = refs.table;
+        return accessPathOf(path, table) ?? `global:${name}`;
+      });
+      const capturedRead = [...closure.reads].some(
+        (key) => !key.startsWith("global:")
+      );
+
+      if (closure.writes.size > 0 || capturedRead) {
+        signal.closureCapture = true;
+      }
+    } catch {
+      // 无法遍历闭包引用时同样视为不可判定。
+      signal.closureCapture = true;
+    }
+
+    if (cfg.kind !== "function") {
+      continue;
+    }
+
+    try {
+      root.traverse({
+        Function(innerPath) {
+          // 嵌套普通函数有自己的 arguments；箭头函数继承外层 arguments。
+          if (!innerPath.isArrowFunctionExpression()) {
+            innerPath.skip();
+          }
+        },
+        ReferencedIdentifier(identifierPath) {
+          if (identifierPath.node.name !== "arguments") {
+            return;
+          }
+
+          if (identifierPath.scope.getBinding("arguments")) {
+            return;
+          }
+
+          signal.argumentsReference = true;
+        },
+      });
+    } catch {
+      signal.argumentsReference = true;
     }
   }
 
