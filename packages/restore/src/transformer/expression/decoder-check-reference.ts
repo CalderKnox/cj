@@ -22,6 +22,16 @@ export function isSafeReference(
     return allowArguments;
   }
 
+  // 全局 Math 只允许作为静态成员的直接接收者；别名（`var m = Math;
+  // m.random()`）会绕过 Math.random 的非确定性检查。
+  if (name === "Math" && !path.scope.getBinding(name)) {
+    const parent = path.parentPath;
+
+    if (!parent?.isMemberExpression() || parent.node.object !== path.node) {
+      return false;
+    }
+  }
+
   const binding = path.scope.getBinding(name);
 
   if (binding) {

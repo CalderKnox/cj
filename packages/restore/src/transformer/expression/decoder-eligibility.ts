@@ -61,6 +61,10 @@ export const analyzeSandboxCall: (
   getAnalysis,
   memberWrites
 ) => {
+  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+    return null;
+  }
+
   if (isInsideWith(callPath)) {
     return null;
   }

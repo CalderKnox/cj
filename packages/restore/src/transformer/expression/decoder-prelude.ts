@@ -71,7 +71,12 @@ export function analyzeReplayCall(
   getAnalysis: ReplayAnalysisGetter,
   maxSourceLength: number
 ) {
-  if (!callPath?.node || taint.hasDirectEval || taint.hasWith) {
+  if (
+    !callPath?.node ||
+    taint.hasDirectEval ||
+    taint.hasDynamicCode ||
+    taint.hasWith
+  ) {
     return null;
   }
 

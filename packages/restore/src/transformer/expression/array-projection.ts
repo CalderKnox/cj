@@ -12,7 +12,10 @@ import { evaluateConstant } from "./evaluator.js";
 import { literalDataToValue } from "./literal-data.js";
 import type { LiteralData } from "./literal-data.js";
 import { getStaticPropertyKey } from "./literal-lookup.js";
-import { replaceStaticProjection } from "./projection-read.js";
+import {
+  hasArrayIndexPrototypeTaint,
+  replaceStaticProjection,
+} from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写后影响折叠结果。 */
 const ARRAY_FLAT = Array.prototype.flat;
@@ -60,7 +63,13 @@ export function resolveArrayProjections() {
             taint,
             memberWrites: collectGlobalMemberWrites(programPath),
             disabled:
-              taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith,
+              taint.hasDirectEval ||
+              taint.hasDynamicCode ||
+              taint.hasWith ||
+              // concat / flat 通过 ArraySpeciesCreate 读取 constructor /
+              // @@species；空洞读取会查询原型上的数字下标属性。
+              taint.prototypeTainted.has("constructor") ||
+              hasArrayIndexPrototypeTaint(taint),
           };
         },
       },

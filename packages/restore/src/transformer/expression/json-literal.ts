@@ -15,7 +15,11 @@ import { allGlobalReferencesMatch } from "./global-references.js";
 import { literalDataToValue } from "./literal-data.js";
 import { getStaticPropertyKey } from "./literal-lookup.js";
 import { toLiteralNode } from "./literal-node.js";
-import { readStaticPath, replaceStaticProjection } from "./projection-read.js";
+import {
+  readStaticPath,
+  replaceStaticProjection,
+  hasArrayIndexPrototypeTaint,
+} from "./projection-read.js";
 
 /** 捕获宿主内置，避免工具进程内其它模块改写 JSON 后影响折叠结果。 */
 const JSON_STRINGIFY = JSON.stringify;
@@ -306,6 +310,8 @@ function isDisabled(
     memberWrites.has(GLOBAL_MEMBER_WILDCARD) ||
     taint.prototypeTainted.has("toJSON") ||
     taint.prototypeTainted.has(GLOBAL_MEMBER_WILDCARD) ||
+    // 稀疏数组序列化会经原型链读取空洞下标。
+    hasArrayIndexPrototypeTaint(taint) ||
     !allGlobalReferencesMatch(programPath, "JSON", isDirectJsonLiteralCall)
   );
 }

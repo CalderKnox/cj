@@ -8,6 +8,7 @@ import type {
   ReplayResolvedFunction,
 } from "./decoder-prelude-types.js";
 import type { ResolvedSandboxFunction } from "./decoder-source.js";
+import { SANDBOX_HARDENING_SOURCE } from "./decoder-source.js";
 
 /**
  * 确定性前导重放规划使用的纯辅助函数（`decoder-prelude.ts` 的伴生模块）。
@@ -80,7 +81,7 @@ export function buildReplaySource(
   prelude: ReplayPrelude,
   repeatCalls: boolean
 ) {
-  const parts = ['"use strict";'];
+  const parts = ['"use strict";', SANDBOX_HARDENING_SOURCE];
   const seen = new Set<string>();
 
   for (const declaration of dependencies.declarations) {

@@ -7,6 +7,20 @@ import { toLiteralNode } from "./literal-node.js";
 import type { LiteralValue } from "./literal-node.js";
 
 const HAS_OWN = Object.hasOwn;
+const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/;
+
+/** 原型上是否存在可被数组空洞读取继承的数字下标属性。 */
+export function hasArrayIndexPrototypeTaint(
+  taint: { readonly prototypeTainted?: ReadonlySet<string> } | null | undefined
+) {
+  for (const key of taint?.prototypeTainted ?? []) {
+    if (ARRAY_INDEX.test(key)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /** 结果数组之后的静态成员链。 */
 export interface ResultChain {
@@ -80,7 +94,11 @@ export function readStaticPath(
 
       const index = arrayIndex(key);
 
-      if (index == null || index >= current.length) {
+      if (
+        index == null ||
+        index >= current.length ||
+        !HAS_OWN(current, String(index))
+      ) {
         return { ok: false };
       }
 
@@ -112,7 +130,7 @@ export function readStaticPath(
 }
 
 function arrayIndex(key: string) {
-  if (!/^(0|[1-9]\d*)$/.test(key)) {
+  if (!ARRAY_INDEX.test(key)) {
     return null;
   }
 

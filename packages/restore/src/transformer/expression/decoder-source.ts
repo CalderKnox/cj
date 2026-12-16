@@ -2,6 +2,86 @@ import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
 
+/**
+ * 沙箱运行时防线：候选函数的静态门禁允许在局部值上做动态键访问，无法
+ * 静态排除运行期借 `x[key]` 取得内置构造器（如 `[].constructor.constructor`）
+ * 或经原型链改写宿主可见状态。这里在候选源码之前禁用 Function 构造器
+ * 的入口并冻结标准构造器 / 原型 / 全局对象；任何尝试改写都会抛错并使
+ * 候选整体失败（fail-closed），不会替换原程序。
+ */
+export const SANDBOX_HARDENING_SOURCE = String.raw`(function () {
+  "use strict";
+  var freeze = Object.freeze;
+  var defineProperty = Object.defineProperty;
+  defineProperty(Function.prototype, "constructor", {
+    value: void 0,
+    writable: false,
+    enumerable: false,
+    configurable: false
+  });
+  var names = [
+    "Object",
+    "Function",
+    "Array",
+    "String",
+    "Number",
+    "Boolean",
+    "BigInt",
+    "Symbol",
+    "Date",
+    "RegExp",
+    "Error",
+    "EvalError",
+    "RangeError",
+    "ReferenceError",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "Map",
+    "Set",
+    "WeakMap",
+    "WeakSet",
+    "WeakRef",
+    "FinalizationRegistry",
+    "Promise",
+    "ArrayBuffer",
+    "DataView",
+    "Int8Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "Int16Array",
+    "Uint16Array",
+    "Int32Array",
+    "Uint32Array",
+    "Float32Array",
+    "Float64Array",
+    "BigInt64Array",
+    "BigUint64Array",
+    "Math",
+    "JSON",
+    "Reflect",
+    "Intl"
+  ];
+  for (var i = 0; i < names.length; i++) {
+    var value = globalThis[names[i]];
+    if (
+      value === null ||
+      value === undefined ||
+      (typeof value !== "object" && typeof value !== "function")
+    ) {
+      continue;
+    }
+    freeze(value);
+    if (
+      typeof value === "function" &&
+      value.prototype &&
+      typeof value.prototype === "object"
+    ) {
+      freeze(value.prototype);
+    }
+  }
+})();`;
+
 /** 已解析、可在沙箱中重放的候选函数。 */
 export interface ResolvedSandboxFunction {
   binding: Binding | null;
@@ -48,12 +128,13 @@ function assembleSource(
   const { binding, functionNode } = resolved;
   const args = argumentNodes.map((node) => generate(node)).join(", ");
   const prelude = declarations.length > 0 ? `${declarations.join("\n")}\n` : "";
+  const header = `"use strict";\n${SANDBOX_HARDENING_SOURCE}\n`;
   const bindingPath = binding?.path;
 
   if (binding && bindingPath?.isFunctionDeclaration()) {
     const { name } = binding.identifier;
 
-    return `"use strict";\n${prelude}${generate(functionNode)}\n${name}(${args});`;
+    return `${header}${prelude}${generate(functionNode)}\n${name}(${args});`;
   }
 
   if (
@@ -61,12 +142,12 @@ function assembleSource(
     bindingPath.node.init &&
     bindingPath.node.init === functionNode
   ) {
-    return `"use strict";\n${prelude}const __cj_fn = (${generate(bindingPath.node.init)});\n__cj_fn(${args});`;
+    return `${header}${prelude}const __cj_fn = (${generate(bindingPath.node.init)});\n__cj_fn(${args});`;
   }
 
   if (t.isFunctionDeclaration(functionNode) && functionNode.id) {
-    return `"use strict";\n${prelude}${generate(functionNode)}\n${functionNode.id.name}(${args});`;
+    return `${header}${prelude}${generate(functionNode)}\n${functionNode.id.name}(${args});`;
   }
 
-  return `"use strict";\n${prelude}const __cj_fn = (${generate(functionNode)});\n__cj_fn(${args});`;
+  return `${header}${prelude}const __cj_fn = (${generate(functionNode)});\n__cj_fn(${args});`;
 }

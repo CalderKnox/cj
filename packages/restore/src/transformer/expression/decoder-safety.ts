@@ -89,7 +89,14 @@ export function isSandboxSafeFunction(
   allowedBindings: AllowedDecodeBindings = EMPTY_BINDINGS,
   options: SandboxSafetyOptions = {}
 ) {
-  if (taint.hasDirectEval) {
+  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+    return false;
+  }
+
+  // 沙箱是干净 realm：宿主任何原型改写（包括用户原型上的同名方法）都
+  // 无法被候选函数观察到；整体拒绝而不是逐名猜测，避免 JSON.stringify /
+  // 数组空洞等间接原型读取与宿主行为分叉。
+  if ((taint.prototypeTainted?.size ?? 0) > 0) {
     return false;
   }
 
