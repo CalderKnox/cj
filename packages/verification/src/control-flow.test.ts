@@ -919,4 +919,175 @@ describe("checksum array dispatcher restoration", () => {
       expect(normalize(output)).toContain("while");
     }
   });
+
+  it("keeps checksum dispatchers when a slice table is mutated through the global object", () => {
+    const code = `${SUM_HELPER}
+      var log = [];
+      var TABLE = [1, 2, 3, 4];
+      function slice(min, max) { return TABLE.slice(min, max); }
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: log.push("static"); states[0] += 93; break;
+            case 11: log.push("mutated"); states[0] += 88; break;
+          }
+        }
+      }
+      globalThis.TABLE.fill(4);
+      run([...slice(0, 2), 3]);
+      log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "mutated" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers when a slice helper is reassigned through the global object", () => {
+    const code = `${SUM_HELPER}
+      var log = [];
+      var TABLE = [1, 2, 3, 4];
+      function slice(min, max) { return TABLE.slice(min, max); }
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: log.push("static"); states[0] += 93; break;
+            case 11: log.push("mutated"); states[0] += 88; break;
+          }
+        }
+      }
+      globalThis.slice = function () { return [4, 4]; };
+      run([...slice(0, 2), 3]);
+      log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "mutated" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers whose slice table initializes after the call", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      function slice(min, max) { return TABLE.slice(min, max); }
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: log.push("a"); states[0] += 1; break;
+            case 7: log.push("b"); return "done";
+          }
+        }
+      }
+      try {
+        run([...slice(0, 2), 3]);
+      } catch (error) {
+        log.push(error.name);
+      }
+      const TABLE = [1, 2, 3, 4];
+      return log.join(",");
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "ReferenceError" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers whose slice helper initializes after the call", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      var TABLE = [1, 2, 3, 4];
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 6: log.push("a"); states[0] += 1; break;
+            case 7: log.push("b"); return "done";
+          }
+        }
+      }
+      try {
+        run([...slice(0, 2), 3]);
+      } catch (error) {
+        log.push(error.name);
+      }
+      var slice = function (min, max) { return TABLE.slice(min, max); };
+      return log.join(",");
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "TypeError" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers with a generator slice helper", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      var TABLE = [1, 2, 3, 4];
+      function* slice() { return TABLE.slice(0, 2); }
+      function run(states) {
+        while (sum(states) !== 99) {
+          switch (sum(states)) {
+            case 3: log.push("empty"); states[0] += 96; break;
+            case 6: log.push("slice"); states[0] += 93; break;
+          }
+        }
+      }
+      run([...slice(), 3]);
+      return log.join(",");
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "empty" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps non-parameter state arrays that can be shared across calls", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      var states = [1, 0];
+      function run() {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 9; break;
+          }
+        }
+      }
+      run();
+      run();
+      return log.join(",");
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "one" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers whose state parameter name is duplicated", () => {
+    const code = `(function () {
+      ${SUM_HELPER}
+      var log = [];
+      function run(states, states) {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("first"); states[0] = 9; break;
+            case 3: log.push("second"); states[0] = 9; break;
+          }
+        }
+      }
+      run([1, 0], [3, 0]);
+      return log.join(",");
+    })()`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "second" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
 });

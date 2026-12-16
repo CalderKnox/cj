@@ -7,7 +7,6 @@ import {
 } from "@cj/core/utils/globals.js";
 import { functionPathOfBinding } from "@cj/core/utils/scope.js";
 
-import { resolveConstantArray } from "../expression/constant-array.js";
 import {
   evaluateConstant,
   applyBinaryOperator,
@@ -21,6 +20,7 @@ import {
   rewriteStatement,
   usesArguments,
 } from "./array-state-values.js";
+import { resolveGuardedConstantArray } from "./entry-vector.js";
 import {
   isReassignedConstBinding,
   isScriptGlobalVarBinding,
@@ -243,7 +243,9 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
   const entryVector = resolveEntryVector(
     functionPath,
     statesName,
-    statesBinding
+    statesBinding,
+    loopPath,
+    taint
   );
 
   if (!entryVector) {
@@ -348,26 +350,47 @@ function isOnlyStatement(body: t.Node, loop: t.WhileStatement) {
 }
 
 /**
- * 入口向量：参数由唯一调用点传入，或局部变量以常量数组初始化。
+ * 入口向量：参数由唯一调用点传入，且实参解析出常量数组。
+ *
+ * 非参数状态数组在多次调用 / 共享向量实例时会被复用；单次模拟假设每次进入
+ * 循环都从同一初始向量开始，因此这里只接受由唯一调用点构造的新数组参数。
  */
 function resolveEntryVector(
   functionPath: NodePath<t.Function>,
   statesName: string,
-  binding: Binding
+  binding: Binding,
+  loopPath: NodePath,
+  taint: ArrayDispatcherTaint
 ) {
   if (binding.kind !== "param") {
-    if (!binding.path.isVariableDeclarator()) {
-      return null;
-    }
-
-    return numberVector(resolveConstantArray(binding.path.get("init")));
+    return null;
   }
 
-  const index = functionPath.node.params.findIndex((param) =>
-    t.isIdentifier(param, { name: statesName })
-  );
+  const indexes: number[] = [];
 
-  if (index < 0) {
+  functionPath.node.params.forEach((param, index) => {
+    if (t.isIdentifier(param, { name: statesName })) {
+      indexes.push(index);
+    }
+  });
+
+  // 重复参数名时绑定名与运行时实参位置不一致（最后一项生效）。
+  if (indexes.length !== 1) {
+    return null;
+  }
+
+  const index = indexes[0];
+
+  if (index === undefined) {
+    return null;
+  }
+
+  const parameter = functionPath.node.params[index];
+
+  if (
+    !t.isIdentifier(parameter, { name: statesName }) ||
+    binding.identifier !== parameter
+  ) {
     return null;
   }
 
@@ -383,7 +406,12 @@ function resolveEntryVector(
     return null;
   }
 
-  return numberVector(resolveConstantArray(argumentPath));
+  return numberVector(
+    resolveGuardedConstantArray(argumentPath, {
+      memberWrites: taint.memberWrites,
+      readPath: loopPath,
+    })
+  );
 }
 
 function findUniqueCall(functionPath: NodePath<t.Function>) {
@@ -444,7 +472,7 @@ function functionName(functionPath: NodePath<t.Function>) {
   return null;
 }
 
-function numberVector(values: ReturnType<typeof resolveConstantArray>) {
+function numberVector(values: ReturnType<typeof resolveGuardedConstantArray>) {
   if (!values || values.length === 0) {
     return null;
   }
