@@ -931,4 +931,87 @@ describe("local constant propagation", () => {
     expect(runOutcome(output)).toEqual(runOutcome(code));
     expect(runOutcome(output).value).toEqual(["b", "b", 2]);
   });
+
+  it("evaluates nested destructuring defaults after the outer default", () => {
+    const cases = [
+      `function f() {
+        var x = "old";
+        var { a: [b = x] = (x = "new", []) } = { a: undefined };
+        return [x, b];
+      } f();`,
+      `function f() {
+        var x = "old";
+        var out;
+        ({ a: [out = x] = (x = "new", []) } = { a: undefined });
+        return [x, out];
+      } f();`,
+      `function f() {
+        var x = "old";
+        var out;
+        for ({ a: [out = x] = (x = "new", []) } of [{ a: undefined }]) {}
+        return [x, out];
+      } f();`,
+      `function f() {
+        var x = "old";
+        try { throw { a: undefined }; }
+        catch ({ a: [out = x] = (x = "new", []) }) { return [x, out]; }
+      } f();`,
+    ];
+
+    for (const code of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("= x");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toEqual(["new", "new"]);
+    }
+  });
+
+  it("does not fold skipped loop or catch destructuring defaults", () => {
+    const cases = [
+      `function f() {
+        var x = 0;
+        for ({ a: y = (x = 1) } of [{ a: 5 }]) {}
+        return x;
+      } f();`,
+      `function f() {
+        var x = 0;
+        try { throw { a: 5 }; } catch ({ a: y = (x = 1) }) {}
+        return x;
+      } f();`,
+    ];
+
+    for (const code of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("return x;");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toBe(0);
+    }
+  });
+
+  it("does not reuse bindings written by for-in/of right expressions inside the loop", () => {
+    const cases = [
+      `function f() {
+        var z = 0;
+        var out = [];
+        for (var x of (z = 1, [0, 1])) { out.push(z); z = 2; }
+        return out;
+      } f();`,
+      `function f() {
+        var z = 0;
+        var out = [];
+        for (var k in (z = 1, { a: 1, b: 2 })) { out.push(z); z = 2; }
+        return out;
+      } f();`,
+    ];
+
+    for (const code of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("out.push(z)");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toEqual([1, 2]);
+    }
+  });
 });

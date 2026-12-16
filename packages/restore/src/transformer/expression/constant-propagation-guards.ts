@@ -145,6 +145,13 @@ export function processPatternExpressions(
   }
 
   if (patternPath.isAssignmentPattern()) {
+    if (includeDefaults) {
+      // 值缺失时先求值右侧默认值，再对结果执行左侧嵌套解构（其中可能
+      // 还有计算键 / 默认值）；顺序颠倒会用解构前的旧值折叠嵌套默认值。
+      // SAFETY: AssignmentPattern.right holds a single expression NodePath.
+      processConditional(patternPath.get("right") as NodePath, ctx);
+    }
+
     // SAFETY: AssignmentPattern.left holds a single pattern NodePath.
     processPatternExpressions(
       patternPath.get("left") as NodePath,
@@ -152,11 +159,6 @@ export function processPatternExpressions(
       processConditional,
       includeDefaults
     );
-
-    if (includeDefaults) {
-      // SAFETY: AssignmentPattern.right holds a single expression NodePath.
-      processConditional(patternPath.get("right") as NodePath, ctx);
-    }
 
     return;
   }

@@ -1060,7 +1060,7 @@ function processArguments(
  * 内部仍会折叠，但它对环境的写入只能算“可能发生”：与求值前的环境取
  * 交集，只有两条路径都保持相同的绑定才会保留。
  */
-function processConditionalValue(
+export function processConditionalValue(
   path: NodePath,
   ctx: EvaluationContext,
   fold = true

@@ -13,10 +13,12 @@ import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
   processAssignmentTarget,
+  processConditionalValue,
   processExpression,
   processWithoutFold,
 } from "./constant-propagation-evaluator.js";
 import type { EvaluationContext } from "./constant-propagation-evaluator.js";
+import { processPatternExpressions } from "./constant-propagation-guards.js";
 import { toLiteralNode } from "./literal-node.js";
 import type { LiteralValue } from "./literal-node.js";
 
@@ -324,7 +326,7 @@ function processDeclarator(
     // 并清空捕获绑定，否则后续会把陈旧常量折进去。
     processExpression(init, ctx);
     // 解构模式的计算键 / 默认值已由 processDeclaratorPattern 按源码顺序处理。
-    invalidatePatternBindings(id, ctx, false);
+    invalidatePatternBindings(id, ctx);
     clearCaptured(ctx);
     ctx.externalEffects = true;
     ctx.unsafeWrite = true;
@@ -413,8 +415,7 @@ function declaratorBinding(declaratorPath: NodePath<t.VariableDeclarator>) {
 
 function invalidatePatternBindings(
   patternPath: NodePath,
-  ctx: EvaluationContext,
-  includeDefaults = true
+  ctx: EvaluationContext
 ) {
   for (const name of Object.keys(t.getBindingIdentifiers(patternPath.node))) {
     const binding = patternPath.scope.getBinding(name);
@@ -423,16 +424,6 @@ function invalidatePatternBindings(
       ctx.env.delete(binding);
     }
   }
-
-  if (!includeDefaults) {
-    return;
-  }
-
-  patternPath.traverse({
-    AssignmentPattern(assignmentPath) {
-      processExpression(assignmentPath.get("right"), ctx);
-    },
-  });
 }
 
 function processIf(path: NodePath<t.IfStatement>, ctx: EvaluationContext) {
@@ -501,6 +492,9 @@ function processLoop(path: NodePath, ctx: EvaluationContext) {
   } else if (path.isForInStatement() || path.isForOfStatement()) {
     processExpression(path.get("right"), ctx);
     const loopCtx = cloneContext(ctx);
+    // right 只求值一次，但其中的写入可能命中循环体也会改写的绑定；
+    // 这些绑定在后续迭代中的值不再等于 right 刚写入的值。
+    pruneBindings(loopCtx, written);
     processLoopLeft(path.get("left"), loopCtx);
     processStatement(path.get("body"), loopCtx);
   }
@@ -561,7 +555,10 @@ function processLoopLeft(path: NodePath, ctx: EvaluationContext) {
   }
 
   if (path.isObjectPattern() || path.isArrayPattern()) {
+    // 与声明解构一致：先让模式绑定退出环境，再按源码顺序处理计算键与
+    // 有条件默认值，避免默认值里的写入被当成必然发生。
     invalidatePatternBindings(path, ctx);
+    processPatternExpressions(path, ctx, processConditionalValue);
 
     return;
   }
@@ -625,7 +622,10 @@ function processTry(path: NodePath<t.TryStatement>, ctx: EvaluationContext) {
 
     if (handler.node.param) {
       // SAFETY: a catch clause param slot is a binding pattern path.
-      invalidatePatternBindings(handler.get("param") as NodePath, catchCtx);
+      const param = handler.get("param") as NodePath;
+
+      invalidatePatternBindings(param, catchCtx);
+      processPatternExpressions(param, catchCtx, processConditionalValue);
     }
 
     processStatement(handler.get("body"), catchCtx);
