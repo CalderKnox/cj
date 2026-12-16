@@ -54,31 +54,72 @@ export function isArithmeticBody(
   return ok;
 }
 
-/** 标识符是否处在写位置（赋值 / 更新 / delete / for-in-of 左侧）。 */
+/** 标识符是否处在写位置（赋值 / 更新 / delete / for-in-of 左侧，含解构目标内部）。 */
 export function isWritePosition(path: NodePath) {
-  const parent = path.parentPath;
+  let current = path;
+  let parent = path.parentPath;
+
+  while (parent?.node) {
+    if (parent.isObjectProperty()) {
+      if (parent.node.value !== current.node) {
+        return false;
+      }
+
+      current = parent;
+      parent = parent.parentPath;
+      continue;
+    }
+
+    if (parent.isObjectPattern() || parent.isArrayPattern()) {
+      current = parent;
+      parent = parent.parentPath;
+      continue;
+    }
+
+    if (parent.isAssignmentPattern()) {
+      if (parent.node.left !== current.node) {
+        return false;
+      }
+
+      current = parent;
+      parent = parent.parentPath;
+      continue;
+    }
+
+    if (parent.isRestElement()) {
+      if (parent.node.argument !== current.node) {
+        return false;
+      }
+
+      current = parent;
+      parent = parent.parentPath;
+      continue;
+    }
+
+    break;
+  }
 
   if (!parent?.node) {
     return false;
   }
 
-  if (parent.isAssignmentExpression() && parent.node.left === path.node) {
+  if (parent.isAssignmentExpression() && parent.node.left === current.node) {
     return true;
   }
 
-  if (parent.isUpdateExpression() && parent.node.argument === path.node) {
+  if (parent.isUpdateExpression() && parent.node.argument === current.node) {
     return true;
   }
 
   if (
     parent.isUnaryExpression({ operator: "delete" }) &&
-    parent.node.argument === path.node
+    parent.node.argument === current.node
   ) {
     return true;
   }
 
   return (
     (parent.isForInStatement() || parent.isForOfStatement()) &&
-    parent.node.left === path.node
+    parent.node.left === current.node
   );
 }
