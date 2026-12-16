@@ -2,11 +2,13 @@
 
 本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **100** 次推送（`2192203`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–101** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2、CLI、TypeScript monorepo 与 v2.0.0 发布批次，详见 [2.0.0] 与表中各行；第 **100** 次为本日志更新，第 **101** 次为 v2.0.0 发布提交）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 当前为 `2.0.0`；首个正式版本为 `v1.0.0`（2026-12-07），本版本为 `v2.0.0`（2026-12-10）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 当前为 `2.0.1`；首个正式版本为 `v1.0.0`（2026-12-07），上一正式版本为 `v2.0.0`（2026-12-10），本版本为 `v2.0.1`（2026-12-16）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
 ## [Unreleased]
 
-### 未发布的后续修正
+## [2.0.1] - 2026-12-16
+
+### 修正与维护
 
 - CLI 对无值选项的内联赋值（例如 `--compact=false`）报错，正整数预算仅接受安全整数；对应回归测试覆盖拒绝与安全整数上界。
 - 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
@@ -766,6 +768,7 @@
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
 
-[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/CalderKnox/cj/releases/tag/v2.0.1
 [2.0.0]: https://github.com/CalderKnox/cj/releases/tag/v2.0.0
 [1.0.0]: https://github.com/CalderKnox/cj/releases/tag/v1.0.0
