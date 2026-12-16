@@ -64,6 +64,23 @@ describe(normalizeTrace, () => {
     expect(trace.limitations).toContain("trace-budget");
   });
 
+  it("fails closed for malformed collections and invalid fields", () => {
+    const malformedInput: unknown = JSON.parse(
+      '{"sourceHash":"abc","complete":true,"calls":"nope","values":[{"name":"x","line":"not-a-number","type":"number"}],"taint":[null,{"sink":{"name":42}}]}'
+    );
+    // SAFETY: the JSON payload intentionally violates the trace schema.
+    const malformed = normalizeTrace(
+      malformedInput as Parameters<typeof normalizeTrace>[0],
+      { sourceHash: "abc" }
+    );
+
+    expect(malformed.calls).toHaveLength(0);
+    expect(malformed.values).toHaveLength(0);
+    expect(malformed.taint).toHaveLength(0);
+    expect(malformed.complete).toBe(false);
+    expect(malformed.limitations).toContain("trace-malformed");
+  });
+
   it("does not truncate when the shared budget is exactly exhausted", () => {
     const trace = normalizeTrace(
       {
@@ -168,6 +185,27 @@ describe(crossValidateTrace, () => {
     expect(report.bound).toBe(false);
     expect(report.complete).toBe(false);
     expect(report.limitations).toContain("trace-unbound");
+  });
+
+  it("fails closed for malformed pre-normalized traces", () => {
+    const bound = normalizeTrace(
+      { sourceHash: "abc", complete: true },
+      { sourceHash: "abc" }
+    );
+    const malformedTrace = { ...bound, complete: true, limitations: [] };
+    Reflect.set(malformedTrace, "calls", "nope");
+    Reflect.set(malformedTrace, "values", [{ name: "x", line: "bad" }]);
+    Reflect.set(malformedTrace, "taint", [null]);
+    const malformed = crossValidateTrace({ trace: malformedTrace });
+    const missingTrace = { ...bound, complete: true };
+    Reflect.deleteProperty(missingTrace, "calls");
+    const missing = crossValidateTrace({ trace: missingTrace });
+
+    expect(malformed.complete).toBe(false);
+    expect(malformed.limitations).toContain("trace-malformed");
+    expect(malformed.calls.matched).toBe(0);
+    expect(missing.complete).toBe(false);
+    expect(missing.limitations).toContain("trace-malformed");
   });
 
   it("counts unobserved static sinks by finding, not by event", () => {

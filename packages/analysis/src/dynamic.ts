@@ -300,14 +300,14 @@ export function normalizeDynamicObservations(
 
   // 先归一化 → 去重 → 排序 → 截断，保证截断结果与输入顺序无关。
   const rawBranches = observeArray(input.branches, errors, "invalid-branch");
+  const maxScan = limit * 16;
+  const normalizedBranches: BranchObservation[] = [];
 
-  if (rawBranches.length > limit) {
+  if (rawBranches.length > maxScan) {
     truncated = true;
   }
 
-  const normalizedBranches: BranchObservation[] = [];
-
-  for (const raw of rawBranches.slice(0, limit * 4)) {
+  for (const raw of rawBranches.slice(0, maxScan)) {
     const normalized = normalizeBranch(raw, errors);
 
     if (normalized) {
@@ -323,14 +323,13 @@ export function normalizeDynamicObservations(
   }
 
   const rawTaint = observeArray(input.taint, errors, "invalid-taint");
+  const normalizedTaint: TaintObservation[] = [];
 
-  if (rawTaint.length > limit) {
+  if (rawTaint.length > maxScan) {
     truncated = true;
   }
 
-  const normalizedTaint: TaintObservation[] = [];
-
-  for (const raw of rawTaint.slice(0, limit * 4)) {
+  for (const raw of rawTaint.slice(0, maxScan)) {
     const normalized = normalizeTaint(raw, errors);
 
     if (normalized) {

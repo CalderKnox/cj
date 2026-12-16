@@ -17,6 +17,7 @@ const MAX_EVENTS = 20_000;
 export interface TraceRecord {
   readonly sourceHash?: string | null;
   readonly complete?: boolean;
+  readonly truncated?: boolean;
   readonly calls?: readonly unknown[];
   readonly values?: readonly unknown[];
   readonly taint?: readonly unknown[];
@@ -204,11 +205,14 @@ interface NormalizedEntries<Entry> {
   readonly entries: Entry[];
 }
 
-type TraceParser<Entry> = (entry: TraceRecord) => Entry;
+type TraceParser<Entry> = (entry: TraceRecord) => Entry | null;
 
-const parseCall: TraceParser<NormalizedTraceCall> = (entry) => ({ ...entry });
-const parseValue: TraceParser<NormalizedTraceValue> = (entry) => ({ ...entry });
-const parseTaint: TraceParser<NormalizedTaintEvent> = (entry) => ({ ...entry });
+const parseCall: TraceParser<NormalizedTraceCall> = (entry) =>
+  hasValidTraceFields(entry) ? { ...entry } : null;
+const parseValue: TraceParser<NormalizedTraceValue> = (entry) =>
+  hasValidTraceFields(entry) ? { ...entry } : null;
+const parseTaint: TraceParser<NormalizedTaintEvent> = (entry) =>
+  hasValidTraceFields(entry) ? { ...entry } : null;
 
 /**
  * 归一化 trace 输入。
@@ -220,33 +224,55 @@ export function normalizeTrace(
   value: TraceRecord | null | undefined,
   options: TraceNormalizeOptions = {}
 ) {
-  const input: TraceRecord = isTraceRecord(value) ? value : {};
+  const validInput = isTraceRecord(value);
+  const input: TraceRecord = validInput ? value : {};
   const budget = { remaining: positiveInteger(options.maxEvents, MAX_EVENTS) };
   const expected = options.sourceHash ?? null;
-  const provided = stringField(input, "sourceHash");
+  const rawSourceHash: unknown = Reflect.get(input, "sourceHash");
+  const provided = typeof rawSourceHash === "string" ? rawSourceHash : null;
   const limitations = new Set<string>();
   const bound = expected == null || provided === expected;
+
+  if (value != null && !validInput) {
+    limitations.add("trace-malformed");
+  }
+
+  if (
+    rawSourceHash !== undefined &&
+    rawSourceHash !== null &&
+    typeof rawSourceHash !== "string"
+  ) {
+    limitations.add("trace-malformed");
+  }
+
+  if (input.complete !== undefined && typeof input.complete !== "boolean") {
+    limitations.add("trace-malformed");
+  }
+
+  if (input.truncated !== undefined && typeof input.truncated !== "boolean") {
+    limitations.add("trace-malformed");
+  }
 
   if (!bound) {
     limitations.add("trace-unbound");
   }
 
   const calls = normalizeEntries(
-    arrayField(input, "calls"),
+    arrayField(input, "calls", limitations),
     parseCall,
     callKey,
     budget,
     limitations
   );
   const values = normalizeEntries(
-    arrayField(input, "values"),
+    arrayField(input, "values", limitations),
     parseValue,
     valueKey,
     budget,
     limitations
   );
   const taint = normalizeEntries(
-    arrayField(input, "taint"),
+    arrayField(input, "taint", limitations),
     parseTaint,
     taintKey,
     budget,
@@ -261,7 +287,11 @@ export function normalizeTrace(
     calls: calls.entries,
     values: values.entries,
     taint: taint.entries,
-    complete: bound && input.complete === true && !truncated,
+    complete:
+      bound &&
+      input.complete === true &&
+      !truncated &&
+      !limitations.has("trace-malformed"),
     truncated,
     limitations: [...limitations].sort(),
     stats: {
@@ -282,7 +312,7 @@ export function normalizeTrace(
  * 和 warning finding 显式披露，保持失败关闭。
  */
 export function crossValidateTrace(context: TraceValidationContext = {}) {
-  const trace = context.trace ?? normalizeTrace(null);
+  const trace = validatePreNormalizedTrace(context.trace ?? null);
   const calls = crossValidateCalls(trace.calls, context.callgraph ?? null);
   const values = crossValidateValues(trace.values, context.types ?? null);
   const taint = crossValidateTaint(trace.taint, context.taintFindings ?? []);
@@ -292,6 +322,10 @@ export function crossValidateTrace(context: TraceValidationContext = {}) {
     ...taint.findings,
   ].sort(compareFindings);
   const limitations = new Set<string>(trace.limitations);
+
+  if (trace.limitations.includes("trace-malformed")) {
+    limitations.add("trace-malformed");
+  }
 
   if (trace.bound !== true) {
     limitations.add("trace-unbound");
@@ -324,6 +358,7 @@ export function crossValidateTrace(context: TraceValidationContext = {}) {
     complete:
       trace.bound === true &&
       trace.complete === true &&
+      !limitations.has("trace-malformed") &&
       calls.unmatched === 0 &&
       calls.ambiguous === 0 &&
       values.contradicted === 0 &&
@@ -544,12 +579,19 @@ function normalizeEntries<Entry extends TraceComparable>(
       typeof candidate !== "object" ||
       Array.isArray(candidate)
     ) {
+      limitations.add("trace-malformed");
       continue;
     }
 
     // SAFETY: the guard above proves a non-array object; only consumed fields
     // are interpreted, while the clone preserves the original trace payload.
     const entry = parse(candidate as TraceRecord);
+
+    if (!entry) {
+      limitations.add("trace-malformed");
+      continue;
+    }
+
     const key = keyOf(entry);
 
     if (seen.has(key)) {
@@ -663,9 +705,187 @@ function isTraceRecord(
   return value != null && typeof value === "object" && !Array.isArray(value);
 }
 
-function arrayField(record: TraceRecord, key: string) {
+function hasValidTraceFields(entry: TraceRecord) {
+  for (const key of [
+    "sourceHash",
+    "name",
+    "bindingKey",
+    "type",
+    "accessPath",
+  ]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      return false;
+    }
+  }
+
+  for (const key of ["line", "column", "nodeId"]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value !== undefined && value !== null && !Number.isInteger(value)) {
+      return false;
+    }
+  }
+
+  for (const key of ["sink", "source", "loc", "start"]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value === undefined || value === null) {
+      continue;
+    }
+
+    if (!isTraceRecord(value) || !hasValidSinkFields(value)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function hasValidSinkFields(entry: TraceRecord) {
+  for (const key of ["name", "accessPath"]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      return false;
+    }
+  }
+
+  for (const key of ["line", "column", "nodeId"]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value !== undefined && value !== null && !Number.isInteger(value)) {
+      return false;
+    }
+  }
+
+  for (const key of ["loc", "start"]) {
+    const value: unknown = Reflect.get(entry, key);
+
+    if (value !== undefined && value !== null && !isTraceRecord(value)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function arrayField(
+  record: TraceRecord,
+  key: string,
+  limitations: Set<string>
+) {
   const value: unknown = Reflect.get(record, key);
-  const result: readonly unknown[] = Array.isArray(value) ? value : [];
+
+  if (value == null) {
+    return [];
+  }
+
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  limitations.add("trace-malformed");
+
+  return [];
+}
+
+function validatePreNormalizedTrace(value: NormalizedTrace | null | undefined) {
+  if (value == null) {
+    return normalizeTrace(null);
+  }
+
+  if (!isTraceRecord(value)) {
+    const fallback = normalizeTrace(null);
+    const malformed: NormalizedTrace = {
+      ...fallback,
+      complete: false,
+      limitations: [
+        ...new Set([...fallback.limitations, "trace-malformed"]),
+      ].sort(),
+    };
+
+    return malformed;
+  }
+
+  const input: TraceRecord = value;
+  const limitations = new Set<string>();
+  const rawLimitations: unknown = Reflect.get(input, "limitations");
+
+  if (Array.isArray(rawLimitations)) {
+    for (const entry of rawLimitations) {
+      if (typeof entry === "string") {
+        limitations.add(entry);
+      } else {
+        limitations.add("trace-malformed");
+      }
+    }
+  } else {
+    limitations.add("trace-malformed");
+  }
+
+  for (const key of ["calls", "values", "taint"]) {
+    if (!Array.isArray(Reflect.get(input, key))) {
+      limitations.add("trace-malformed");
+    }
+  }
+
+  for (const key of ["bound", "complete", "truncated"]) {
+    const field: unknown = Reflect.get(input, key);
+
+    if (field !== undefined && typeof field !== "boolean") {
+      limitations.add("trace-malformed");
+    }
+  }
+
+  const budget = { remaining: Number.POSITIVE_INFINITY };
+  const calls = normalizeEntries(
+    arrayField(input, "calls", limitations),
+    parseCall,
+    callKey,
+    budget,
+    limitations
+  );
+  const values = normalizeEntries(
+    arrayField(input, "values", limitations),
+    parseValue,
+    valueKey,
+    budget,
+    limitations
+  );
+  const taint = normalizeEntries(
+    arrayField(input, "taint", limitations),
+    parseTaint,
+    taintKey,
+    budget,
+    limitations
+  );
+  const truncated =
+    Reflect.get(input, "truncated") === true || limitations.has("trace-budget");
+
+  const result: NormalizedTrace = {
+    schemaVersion: 1,
+    engine: "cj-trace",
+    sourceHash: stringField(input, "sourceHash"),
+    bound: Reflect.get(input, "bound") === true,
+    calls: calls.entries,
+    values: values.entries,
+    taint: taint.entries,
+    complete:
+      Reflect.get(input, "complete") === true &&
+      Reflect.get(input, "bound") === true &&
+      !truncated &&
+      !limitations.has("trace-malformed"),
+    truncated,
+    limitations: [...limitations].sort(),
+    stats: {
+      calls: calls.entries.length,
+      values: values.entries.length,
+      taint: taint.entries.length,
+      truncated,
+    },
+  };
 
   return result;
 }

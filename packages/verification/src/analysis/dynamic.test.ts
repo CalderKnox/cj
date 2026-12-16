@@ -104,6 +104,26 @@ describe(normalizeDynamicObservations, () => {
     expect(truncated.limitations).toContain("max-dynamic-events");
   });
 
+  it("does not count duplicate observations against the event budget", () => {
+    const normalized = normalizeDynamicObservations(
+      {
+        sourceHash: "abc",
+        complete: true,
+        branches: [
+          { line: 1, taken: true },
+          { line: 1, taken: true },
+          { line: 1, taken: true },
+        ],
+      },
+      { maxDynamicEvents: 1 },
+      { sourceHash: "abc" }
+    );
+
+    expect(normalized.branches).toHaveLength(1);
+    expect(normalized.truncated).toBe(false);
+    expect(normalized.complete).toBe(true);
+  });
+
   it("ignores invalid event budgets and falls back to the default", () => {
     for (const maxDynamicEvents of [
       0,
