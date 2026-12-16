@@ -160,6 +160,7 @@ export const createContext: (
     budgets,
     observations: facts?.observations ?? {},
     memberWrites,
+    readPath: loopPath,
   };
 
   const context: JumpContext = {

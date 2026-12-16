@@ -1,16 +1,17 @@
-import type { Binding } from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
-import { isScriptGlobalAliasWritten } from "../../analysis/indirect-shared.js";
 import { evaluateConstant } from "../../expression/evaluator.js";
 import {
   getObjectPropertyKey,
   getStaticPropertyKey,
   isReadUse,
 } from "../../expression/literal-lookup.js";
+import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../../reference/table-analysis.js";
 import { switchKey } from "../state-key.js";
+import { isScriptGlobalVarBinding } from "../state-usage.js";
 import {
   JUMP_CODES,
   JUMP_REASONS,
@@ -24,6 +25,7 @@ export interface TableAnalysisOptions {
   budgets: { maxTableEntries: number };
   observations: { arrayHoles?: boolean };
   memberWrites: ReadonlySet<string> | null | undefined;
+  readPath?: NodePath | null;
 }
 
 /** 跳转表读取结果：命中原始值或返回稳定拒绝码。 */
@@ -140,9 +142,10 @@ const analyzeTableBinding: (
     );
   }
 
-  // 顶层 `var` / 函数声明同时是全局对象属性；`globalThis.J = ...` 不会
-  // 出现在 binding.constantViolations 里，必须单独检查。
-  if (isScriptGlobalAliasWritten(binding, analysisOptions.memberWrites)) {
+  // 顶层 `var` / 函数声明同时是全局对象属性；`globalThis.J = ...` / 全局成员
+  // 调用（如 `globalThis.J.fill(...)`）都会绕过 Babel binding 的常量性，必须
+  // 与状态变量一样无条件拒绝脚本全局表绑定。
+  if (isScriptGlobalVarBinding(binding)) {
     return tableFailure(
       JUMP_REASONS.MUTABLE_BINDING,
       JUMP_CODES.GLOBAL_ALIAS_WRITE
@@ -170,13 +173,22 @@ const analyzeTableBinding: (
 
   // 别名链上的任一绑定（`const U = J` 的根 J）也可能是顶层 `var`；
   // `safeLiteralTableForBinding` 会跟随别名，但只看外层 binding 会漏掉根。
+  const readPath = analysisOptions.readPath;
+
   for (const chainBinding of safe.bindings) {
-    if (
-      isScriptGlobalAliasWritten(chainBinding, analysisOptions.memberWrites)
-    ) {
+    if (isScriptGlobalVarBinding(chainBinding)) {
       return tableFailure(
         JUMP_REASONS.MUTABLE_BINDING,
         JUMP_CODES.GLOBAL_ALIAS_WRITE
+      );
+    }
+
+    if (readPath && !isInitializedBeforeRead(chainBinding, readPath)) {
+      // 表必须在循环执行前完成初始化，否则原程序会读取未初始化值或触发
+      // TDZ，而还原会把该读取折叠成静态表项。
+      return tableFailure(
+        JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+        JUMP_CODES.UNSAFE_TABLE
       );
     }
   }

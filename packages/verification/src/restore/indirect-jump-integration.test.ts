@@ -291,6 +291,61 @@ function run() {
     });
   });
 
+  it("rejects a script-global var table mutated through globalThis", () => {
+    const code = `
+var J = [1, 2, 3];
+function run() {
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: globalThis.J.fill(2); s = 2; continue;
+      case 2: return "two";
+      case 3: return "three";
+    }
+  }
+}
+console.log(run());
+`;
+    const { output, stats } = runPass(code);
+    const entries = decisions(stats);
+
+    expect(execute(output)).toEqual(execute(code));
+    expect(execute(code)).toEqual(["two"]);
+    expect(output).toBe(baseline(code));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      verdict: "reject",
+      check: "immutable-binding",
+      code: "global-alias-write",
+    });
+  });
+
+  it("rejects a table binding declared after the dispatcher may run", () => {
+    const code = `
+function run() {
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: return "done";
+    }
+  }
+}
+run();
+const J = [1, 2];
+`;
+    const { output, stats } = runPass(code);
+    const entries = decisions(stats);
+
+    expect(output).toBe(baseline(code));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      verdict: "reject",
+      check: "supported-shape",
+      code: "unsafe-table",
+    });
+  });
+
   it.each([
     ["Function constructor", 'Function("J[0] = 2")();'],
     ["indirect eval", '(0, eval)("J[0] = 2");'],

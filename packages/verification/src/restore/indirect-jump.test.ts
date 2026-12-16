@@ -519,6 +519,89 @@ describe("indirect jump resolver: table guards", () => {
       expectReject(resolve(source), reason, code);
     });
   }
+
+  it("refuses a script-global var table binding without alias writes", () => {
+    const result = resolve(`
+      var J = [1, 2];
+      function run() {
+        var s = 0;
+        while (true) {
+          switch (J[s]) {
+            case 1: s = 1; continue;
+            case 2: return "done";
+          }
+        }
+      }
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.MUTABLE_BINDING,
+      JUMP_CODES.GLOBAL_ALIAS_WRITE
+    );
+  });
+
+  it("refuses a table alias whose script-global root has no alias writes", () => {
+    const result = resolve(`
+      var J = [1, 2];
+      function run() {
+        const U = J;
+        var s = 0;
+        while (true) {
+          switch (U[s]) {
+            case 1: s = 1; continue;
+            case 2: return "done";
+          }
+        }
+      }
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.MUTABLE_BINDING,
+      JUMP_CODES.GLOBAL_ALIAS_WRITE
+    );
+  });
+
+  it("refuses a table declared after the dispatcher may run", () => {
+    const result = resolve(`
+      function run() {
+        var s = 0;
+        while (true) {
+          switch (J[s]) {
+            case 1: s = 1; continue;
+            case 2: return "done";
+          }
+        }
+      }
+      run();
+      const J = [1, 2];
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.UNSUPPORTED_STRUCTURE,
+      JUMP_CODES.UNSAFE_TABLE
+    );
+  });
+
+  it("accepts a script-global const table initialized before the call", () => {
+    const result = resolve(`
+      const J = [1, 2];
+      function run() {
+        var s = 0;
+        while (true) {
+          switch (J[s]) {
+            case 1: s = 1; continue;
+            case 2: return "done";
+          }
+        }
+      }
+      run();
+    `);
+
+    expectAccept(result, "selector-table");
+  });
 });
 
 describe("indirect jump resolver: index, case, graph and budget guards", () => {

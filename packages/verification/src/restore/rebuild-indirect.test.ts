@@ -334,6 +334,37 @@ function run() {
     }
   );
 
+  it("does not fold a dispatcher over a script-global var table", () => {
+    const code = `
+var J = [1, 2, 3];
+function run() {
+  var s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: globalThis.J.fill(2); s = 2; continue;
+      case 2: return "two";
+      case 3: return "three";
+    }
+  }
+}
+console.log(run());
+`;
+    const result = rebuildBundle(code, { adjudication: "full" });
+    const entries = passEntries(result, "indirectJump");
+
+    expect(result.code).toBe(baseline(code));
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.filter((entry) => entry.verdict === "accept")).toHaveLength(
+      0
+    );
+    expect(
+      entries.some(
+        (entry) =>
+          entry.verdict === "reject" && entry.code === "global-alias-write"
+      )
+    ).toBe(true);
+  });
+
   it.each([
     ["Function constructor", 'Function("J[0] = 2")();'],
     ["indirect eval", '(0, eval)("J[0] = 2");'],
