@@ -929,4 +929,75 @@ describe("fail-closed side-effect and scope boundaries", () => {
 
     expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
+
+  it("invalidates captured bindings when coercion may call user code", () => {
+    for (const code of [
+      `function f() {
+        let x = 1;
+        const o = { valueOf() { x = 2; return 1; } };
+        if (o < 2) { let a = 1; }
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        const o = { valueOf() { x = 2; return 0; } };
+        +o;
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        const o = { toString() { x = 2; return "a"; } };
+        const s = \`\${o}\`;
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        const k = { toString() { x = 2; return "k"; } };
+        const o = { [k]: 1 };
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        const k = { toString() { x = 2; return "k"; } };
+        class C { [k]() {} }
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        let o = { valueOf() { x = 2; return 0; } };
+        o++;
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        let y = 0;
+        const o = { valueOf() { x = 2; return 1; } };
+        y += o;
+        if (x === 1) { let y2 = 1; }
+      }`,
+    ]) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const tests = cfg.nodes.filter((node) => node.kind === "test");
+      const last = requireNode(tests.at(-1), "last test node");
+
+      expect(result.branchFeasibility.get(last.id), code).toBe("both");
+    }
+
+    const primitive = analyze(
+      `function f() {
+        let x = 1;
+        function g() { x = 2; }
+        const a = 2;
+        if (a < 5) { let b = 1; }
+        if (x === 1) { let y = 1; }
+      }`,
+      { name: "f" }
+    );
+    const primitiveTests = primitive.cfg.nodes.filter(
+      (node) => node.kind === "test"
+    );
+    const second = requireNode(primitiveTests[1], "second test node");
+
+    expect(primitive.result.branchFeasibility.get(second.id)).toBe("true");
+  });
 });

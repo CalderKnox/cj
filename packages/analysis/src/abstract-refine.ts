@@ -114,6 +114,15 @@ export const applyExpressionEffects: StateTransfer = (node, state, options) => {
     case "UpdateExpression": {
       return applyUpdateEffects(node, state, options);
     }
+    case "BinaryExpression": {
+      return applyBinaryEffects(node, state, options);
+    }
+    case "TemplateLiteral": {
+      return applyTemplateEffects(node, state, options);
+    }
+    case "ObjectExpression": {
+      return applyObjectEffects(node, state, options);
+    }
     case "LogicalExpression": {
       return applyLogicalEffects(node, state, options);
     }
@@ -138,8 +147,15 @@ export const applyExpressionEffects: StateTransfer = (node, state, options) => {
         : after;
     }
     case "UnaryExpression": {
+      const prior = state;
       const next = applyExpressionEffects(node.argument, state, options);
-      return node.operator === "delete"
+      if (node.operator === "delete") {
+        return invalidateCapturedAndGlobals(next, capture(options));
+      }
+      return (node.operator === "+" ||
+        node.operator === "-" ||
+        node.operator === "~") &&
+        mayRunCoercion(node.argument, prior, options)
         ? invalidateCapturedAndGlobals(next, capture(options))
         : next;
     }
@@ -179,6 +195,139 @@ export const applyExpressionEffects: StateTransfer = (node, state, options) => {
   }
 };
 
+function applyBinaryEffects(
+  node: t.BinaryExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  const leftMayCoerce =
+    node.operator === "instanceof"
+      ? false
+      : mayRunCoercion(node.left, state, options);
+  let next = applyExpressionEffects(node.left, state, options);
+  const rightMayCoerce = mayRunCoercion(node.right, next, options);
+  next = applyExpressionEffects(node.right, next, options);
+  if (node.operator === "===" || node.operator === "!==") {
+    return next;
+  }
+  return leftMayCoerce || rightMayCoerce
+    ? invalidateCapturedAndGlobals(next, capture(options))
+    : next;
+}
+
+function afterCoercion(
+  node: t.Node | null | undefined,
+  prior: AbstractState,
+  next: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  return mayRunCoercion(node, prior, options)
+    ? invalidateCapturedAndGlobals(next, capture(options))
+    : next;
+}
+
+function applyTemplateEffects(
+  node: t.TemplateLiteral,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  let next = state;
+  for (const expression of node.expressions) {
+    const prior = next;
+    next = afterCoercion(
+      expression,
+      prior,
+      applyExpressionEffects(expression, next, options),
+      options
+    );
+  }
+  return next;
+}
+
+function applyObjectEffects(
+  node: t.ObjectExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  let next = state;
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property)) {
+      next = applyExpressionEffects(property, next, options);
+      continue;
+    }
+    if (property.computed) {
+      const prior = next;
+      next = afterCoercion(
+        property.key,
+        prior,
+        applyExpressionEffects(property.key, next, options),
+        options
+      );
+    }
+    if (t.isObjectProperty(property)) {
+      next = applyExpressionEffects(property.value, next, options);
+    }
+  }
+  return next;
+}
+
+const PRIMITIVE_AST_TYPES =
+  /^(?:String|Numeric|Boolean|Null|BigInt)Literal$|^(?:TemplateLiteral|UnaryExpression|UpdateExpression|BinaryExpression)$/;
+
+function isDefinitelyPrimitive(
+  node: t.Node | null | undefined,
+  state: AbstractState,
+  options?: AbstractEvalOptions,
+  allowState = true
+): boolean {
+  if (!node) return false;
+  if (PRIMITIVE_AST_TYPES.test(node.type)) return true;
+  if (node.type === "ParenthesizedExpression") {
+    return isDefinitelyPrimitive(node.expression, state, options, allowState);
+  }
+  if (node.type === "ConditionalExpression") {
+    return (
+      isDefinitelyPrimitive(node.consequent, state, options, false) &&
+      isDefinitelyPrimitive(node.alternate, state, options, false)
+    );
+  }
+  if (node.type === "LogicalExpression") {
+    return (
+      isDefinitelyPrimitive(node.left, state, options, false) &&
+      isDefinitelyPrimitive(node.right, state, options, false)
+    );
+  }
+  if (node.type === "SequenceExpression") {
+    return isDefinitelyPrimitive(
+      node.expressions.at(-1),
+      state,
+      options,
+      false
+    );
+  }
+  if (node.type !== "Identifier" || !allowState) return false;
+  const value = evalNode(node, state, options);
+  return (
+    value.kind === "constant" ||
+    value.kind === "interval" ||
+    value.kind === "string" ||
+    value.kind === "nullish" ||
+    value.kind === "falsy"
+  );
+}
+
+function mayRunCoercion(
+  node: t.Node | null | undefined,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  return !isDefinitelyPrimitive(node, state, options);
+}
+
+function mightCoerceValue(value: AbstractValue | null | undefined) {
+  return !value || ["unknown", "truthy", "object"].includes(value.kind);
+}
+
 function applyClassEffects(
   node: t.ClassDeclaration | t.ClassExpression,
   state: AbstractState,
@@ -200,7 +349,12 @@ function applyClassEffects(
     const key = classElementKey(element);
 
     if (key) {
+      const prior = next;
       next = applyExpressionEffects(key, next, options);
+
+      if (mayRunCoercion(key, prior, options)) {
+        next = invalidateCapturedAndGlobals(next, capture(options));
+      }
     }
   }
 
@@ -390,6 +544,13 @@ function applyAssignmentEffects(
         ? UNKNOWN
         : abstractBinary(operator.slice(0, -1), previous, value);
     out.set(key, normalizeStored(computed));
+
+    if (mightCoerceValue(previous) || mightCoerceValue(value)) {
+      const invalidated = invalidateCapturedAndGlobals(out, capture(options));
+      invalidated.set(key, normalizeStored(computed));
+      return invalidated;
+    }
+
     return out;
   }
   if (t.isPattern(left)) {
@@ -448,8 +609,17 @@ function applyUpdateEffects(
 ) {
   if (t.isIdentifier(node.argument)) {
     const key = writeKey(node.argument, state, options);
+    const previous = state.get(key) ?? UNKNOWN;
     const out = cloneState(state);
-    out.set(key, updateBindingValue(state.get(key) ?? UNKNOWN, node.operator));
+    const updated = updateBindingValue(previous, node.operator);
+    out.set(key, updated);
+
+    if (mightCoerceValue(previous)) {
+      const invalidated = invalidateCapturedAndGlobals(out, capture(options));
+      invalidated.set(key, updated);
+      return invalidated;
+    }
+
     return out;
   }
   const next = applyExpressionEffects(node.argument, state, options);
