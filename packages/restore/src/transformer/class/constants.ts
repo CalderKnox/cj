@@ -58,6 +58,7 @@ export const CODE_ARGUMENTS = "arguments";
 export const CODE_RESERVED_IDENTIFIER = "reserved-identifier";
 export const CODE_UNDECLARED_ASSIGNMENT = "undeclared-assignment";
 export const CODE_DELETE_IDENTIFIER = "delete-identifier";
+export const CODE_DELETE_MEMBER = "delete-member";
 export const CODE_NEW_TARGET = "new-target";
 export const CODE_LEGACY_OCTAL = "legacy-octal";
 export const CODE_BLOCK_FUNCTION = "block-function";

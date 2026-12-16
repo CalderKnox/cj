@@ -6,6 +6,7 @@ import {
   CODE_ARGUMENTS,
   CODE_BLOCK_FUNCTION,
   CODE_DELETE_IDENTIFIER,
+  CODE_DELETE_MEMBER,
   CODE_EVAL,
   CODE_LEGACY_OCTAL,
   CODE_NEW_TARGET,
@@ -80,7 +81,11 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
       const bindingIdentifier = Boolean(path.isBindingIdentifier());
 
       if (bindingIdentifier) {
-        if (name === "arguments" || STRICT_RESERVED.has(name)) {
+        if (
+          name === "arguments" ||
+          name === "eval" ||
+          STRICT_RESERVED.has(name)
+        ) {
           issue = reject(GUARD_STRICT_MODE, CODE_RESERVED_IDENTIFIER);
         }
 
@@ -155,8 +160,19 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
         return;
       }
 
-      if (path.get("argument").isIdentifier()) {
+      const argument = path.get("argument");
+
+      if (argument.isIdentifier()) {
         issue = reject(GUARD_STRICT_MODE, CODE_DELETE_IDENTIFIER);
+        return;
+      }
+
+      // strict 模式下删除不可配置属性会抛 TypeError，sloppy 只返回 false。
+      if (
+        argument.isMemberExpression() ||
+        argument.isOptionalMemberExpression()
+      ) {
+        issue = reject(GUARD_STRICT_MODE, CODE_DELETE_MEMBER);
       }
     },
     MetaProperty() {

@@ -459,6 +459,34 @@ describe("class reconstruction pass: refuse (static guards)", () => {
     }
   });
 
+  it("rejects strict-only delete and eval binding differences", () => {
+    for (const [body, code] of [
+      ["delete this.x;", "delete-member"],
+      ["delete this?.x;", "delete-member"],
+      ["var eval = 1;", "reserved-identifier"],
+    ] as const) {
+      const source = `(function () {
+  function P(x) {
+    this.x = x;
+    ${body}
+  }
+  P.prototype.get = function () {
+    return this.x;
+  };
+  console.log(new P(1).get());
+})();`;
+      const { output, stats } = runPass(source);
+      const [entry] = decisions(stats);
+
+      expect(output).toBe(baseline(source));
+      expect(entry).toMatchObject({
+        verdict: "reject",
+        check: "strict-mode",
+        code,
+      });
+    }
+  });
+
   it("rejects sloppy undeclared writes reached through destructuring or for-of", () => {
     for (const [body, call] of [
       [
