@@ -27,7 +27,7 @@ export type { FixpointStopReason, RoundBudget };
 
 /** 分析与运行时预算仅接受正整数，非法配置沿用各调用方的默认值。 */
 export function positiveInteger(value: number | undefined, fallback: number) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
     ? value
     : fallback;
 }
