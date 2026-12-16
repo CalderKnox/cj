@@ -42,6 +42,24 @@ export function validateRuntime({
   const functionNode = requirePath.node;
   const params = functionNode.params;
 
+  if (functionNode.async || functionNode.generator) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-function-shape",
+      "__webpack_require__ 不能是 async / generator"
+    );
+  }
+
+  const requireBinding = requirePath.scope.getBinding(REQUIRE_NAME);
+
+  if (!requireBinding) {
+    return refusal(
+      "unsupported-runtime",
+      "require-binding",
+      "__webpack_require__ 绑定无法解析"
+    );
+  }
+
   const parameter = params[0];
 
   if (params.length !== 1 || !parameter || !t.isIdentifier(parameter)) {
@@ -69,6 +87,14 @@ export function validateRuntime({
   }
 
   const moduleIdParam = parameter.name;
+
+  if (moduleIdParam === REQUIRE_NAME) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-params",
+      "__webpack_require__ 参数不能与函数名同名"
+    );
+  }
   const invocations: FactoryInvocation[] = [];
   const hostState: RuntimeHostState = {
     name: null,
@@ -83,6 +109,7 @@ export function validateRuntime({
         mapName: mapInfo.mapName,
         mapBinding: mapInfo.mapBinding,
         requireName: REQUIRE_NAME,
+        requireBinding,
         moduleIdParam,
       });
 
@@ -244,11 +271,13 @@ function matchFactoryInvocation(
     mapName,
     mapBinding,
     requireName,
+    requireBinding,
     moduleIdParam,
   }: {
     readonly mapName: string;
     readonly mapBinding: Binding;
     readonly requireName: string;
+    readonly requireBinding: Binding;
     readonly moduleIdParam: string;
   }
 ) {
@@ -302,7 +331,13 @@ function matchFactoryInvocation(
       !exportsArgument ||
       !requireArgument ||
       !t.isIdentifier(moduleArgument) ||
-      !t.isIdentifier(requireArgument, { name: requireName }) ||
+      !t.isIdentifier(requireArgument) ||
+      !isRequireBindingReference(
+        requireArgument,
+        path,
+        requireName,
+        requireBinding
+      ) ||
       !isExportsMember(exportsArgument, moduleArgument.name)
     ) {
       return null;
@@ -330,7 +365,13 @@ function matchFactoryInvocation(
     !moduleExportsArgument ||
     !requireArgument ||
     !t.isIdentifier(moduleArgument) ||
-    !t.isIdentifier(requireArgument, { name: requireName }) ||
+    !t.isIdentifier(requireArgument) ||
+    !isRequireBindingReference(
+      requireArgument,
+      path,
+      requireName,
+      requireBinding
+    ) ||
     !isExportsMember(exportsArgument, moduleArgument.name) ||
     !isExportsMember(moduleExportsArgument, moduleArgument.name)
   ) {
@@ -402,6 +443,17 @@ function validateCacheStructure({
     );
   }
 
+  if (
+    !invocationStatement.isExpressionStatement() ||
+    invocationStatement.node.expression !== invocation.path.node
+  ) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-invocation-deferred",
+      "factory 调用必须是独立表达式语句"
+    );
+  }
+
   const cacheName = cacheBinding.identifier?.name;
 
   if (!cacheName || !cacheBinding.constant) {
@@ -435,18 +487,26 @@ function validateCacheStructure({
   }
 
   if (
-    !hasCacheHitBranch(
+    findCacheHitBranch(
       statements,
       moduleInit.index,
       cacheBinding,
       cacheName,
       moduleIdParam
-    )
+    ) === null
   ) {
     return refusal(
       "unsupported-runtime",
       "runtime-cache",
       "runtime 缺少按模块 id 返回缓存 exports 的入口"
+    );
+  }
+
+  if (invocationIndex !== moduleInit.index + 1) {
+    return refusal(
+      "unsupported-runtime",
+      "runtime-body",
+      "module 初始化后必须立即调用 factory"
     );
   }
 
@@ -565,7 +625,7 @@ function validateModuleInitialization({
   return { ok: true as const, index: statementIndex };
 }
 
-function hasCacheHitBranch(
+function findCacheHitBranch(
   statements: readonly NodePath[],
   hitLimit: number,
   cacheBinding: Binding,
@@ -573,17 +633,34 @@ function hasCacheHitBranch(
   moduleIdParam: string
 ) {
   const aliases = new Set<Binding>();
+  let hitIndex: number | null = null;
 
   for (let index = 0; index < hitLimit; index += 1) {
     const statement = statements[index];
 
-    if (!statement) {
+    if (!statement || hitIndex !== null) {
+      return null;
+    }
+
+    if (statement.isIfStatement()) {
+      if (
+        !returnsCachedExports(
+          statement,
+          cacheBinding,
+          cacheName,
+          moduleIdParam,
+          aliases
+        )
+      ) {
+        return null;
+      }
+
+      hitIndex = index;
       continue;
     }
 
     if (
-      statement.isIfStatement() &&
-      returnsCachedExports(
+      !collectCacheAliases(
         statement,
         cacheBinding,
         cacheName,
@@ -591,19 +668,11 @@ function hasCacheHitBranch(
         aliases
       )
     ) {
-      return true;
+      return null;
     }
-
-    collectCacheAliases(
-      statement,
-      cacheBinding,
-      cacheName,
-      moduleIdParam,
-      aliases
-    );
   }
 
-  return false;
+  return hitIndex;
 }
 
 function returnsCachedExports(
@@ -613,7 +682,16 @@ function returnsCachedExports(
   moduleIdParam: string,
   aliases: ReadonlySet<Binding>
 ) {
-  if (!pathReferencesCache(path.get("test"), cacheBinding, aliases)) {
+  if (
+    path.node.alternate ||
+    !isCacheHitTest(
+      path.get("test"),
+      cacheBinding,
+      cacheName,
+      moduleIdParam,
+      aliases
+    )
+  ) {
     return false;
   }
 
@@ -661,36 +739,98 @@ function singleReturnStatement(path: NodePath) {
   return only?.isReturnStatement() ? only : null;
 }
 
-function pathReferencesCache(
+function isCacheHitTest(
   path: NodePath,
   cacheBinding: Binding,
+  cacheName: string,
+  moduleIdParam: string,
   aliases: ReadonlySet<Binding>
 ) {
-  const matches = (candidate: NodePath) => {
-    if (!candidate.isIdentifier()) {
-      return false;
-    }
+  const node = unwrapParenthesized(path.node);
 
-    const binding = candidate.scope.getBinding(candidate.node.name);
+  if (!node) {
+    return false;
+  }
 
-    return binding === cacheBinding || Boolean(binding && aliases.has(binding));
-  };
+  if (t.isMemberExpression(node)) {
+    return (
+      isCacheMemberNode(node, cacheName, moduleIdParam) &&
+      path.scope.getBinding(cacheName) === cacheBinding
+    );
+  }
 
-  if (matches(path)) {
+  if (t.isIdentifier(node)) {
+    return isAliasBinding(path, node, aliases);
+  }
+
+  if (
+    t.isBinaryExpression(node) &&
+    (node.operator === "!==" || node.operator === "!=")
+  ) {
+    const leftHit = isCacheHitOperand(
+      path,
+      node.left,
+      cacheBinding,
+      cacheName,
+      moduleIdParam,
+      aliases
+    );
+    const rightHit = isCacheHitOperand(
+      path,
+      node.right,
+      cacheBinding,
+      cacheName,
+      moduleIdParam,
+      aliases
+    );
+
+    return (
+      (leftHit && isUndefinedReference(path, node.right)) ||
+      (rightHit && isUndefinedReference(path, node.left))
+    );
+  }
+
+  return false;
+}
+
+function isCacheHitOperand(
+  path: NodePath,
+  node: t.Node,
+  cacheBinding: Binding,
+  cacheName: string,
+  moduleIdParam: string,
+  aliases: ReadonlySet<Binding>
+) {
+  if (isAliasBinding(path, node, aliases)) {
     return true;
   }
 
-  let found = false;
+  return Boolean(
+    t.isMemberExpression(node) &&
+    isCacheMemberNode(node, cacheName, moduleIdParam) &&
+    path.scope.getBinding(cacheName) === cacheBinding
+  );
+}
 
-  path.traverse({
-    ReferencedIdentifier(candidate) {
-      if (!found && matches(candidate)) {
-        found = true;
-      }
-    },
-  });
+function isAliasBinding(
+  path: NodePath,
+  node: t.Node,
+  aliases: ReadonlySet<Binding>
+) {
+  if (!t.isIdentifier(node)) {
+    return false;
+  }
 
-  return found;
+  const binding = path.scope.getBinding(node.name);
+
+  return Boolean(binding && aliases.has(binding));
+}
+
+function isUndefinedReference(path: NodePath, node: t.Node) {
+  return Boolean(
+    t.isIdentifier(node, { name: "undefined" }) &&
+    !path.scope.getBinding("undefined")
+  );
 }
 
 function collectCacheAliases(
@@ -704,13 +844,13 @@ function collectCacheAliases(
     !statementPath.isVariableDeclaration() ||
     statementPath.node.declarations.length !== 1
   ) {
-    return;
+    return false;
   }
 
   const [declarator] = statementPath.get("declarations");
 
   if (!declarator?.isVariableDeclarator()) {
-    return;
+    return false;
   }
 
   const { id } = declarator.node;
@@ -722,14 +862,17 @@ function collectCacheAliases(
     !isCacheMemberNode(init, cacheName, moduleIdParam) ||
     declarator.scope.getBinding(cacheName) !== cacheBinding
   ) {
-    return;
+    return false;
   }
 
   const binding = declarator.scope.getBinding(id.name);
 
-  if (binding?.identifier === id) {
-    aliases.add(binding);
+  if (binding?.identifier !== id) {
+    return false;
   }
+
+  aliases.add(binding);
+  return true;
 }
 
 function returnsModuleExportsAfterInvocation(
@@ -738,28 +881,34 @@ function returnsModuleExportsAfterInvocation(
   moduleName: string,
   moduleBinding: Binding
 ) {
-  return statements.slice(invocationIndex + 1).some((statement) => {
-    if (!statement.isReturnStatement()) {
-      return false;
-    }
+  const tail = statements.slice(invocationIndex + 1);
 
-    const argumentPath = statement.get("argument");
+  if (tail.length !== 1) {
+    return false;
+  }
 
-    if (
-      !argumentPath?.isMemberExpression() ||
-      staticMemberName(argumentPath.node) !== "exports"
-    ) {
-      return false;
-    }
+  const statement = tail[0];
 
-    const objectPath = argumentPath.get("object");
+  if (!statement?.isReturnStatement()) {
+    return false;
+  }
 
-    return Boolean(
-      objectPath.isIdentifier() &&
-      objectPath.node.name === moduleName &&
-      objectPath.scope.getBinding(moduleName) === moduleBinding
-    );
-  });
+  const argumentPath = statement.get("argument");
+
+  if (
+    !argumentPath?.isMemberExpression() ||
+    staticMemberName(argumentPath.node) !== "exports"
+  ) {
+    return false;
+  }
+
+  const objectPath = argumentPath.get("object");
+
+  return Boolean(
+    objectPath.isIdentifier() &&
+    objectPath.node.name === moduleName &&
+    objectPath.scope.getBinding(moduleName) === moduleBinding
+  );
 }
 
 function isCacheMemberNode(
@@ -832,6 +981,18 @@ function isExportsMember(
     t.isMemberExpression(node) &&
     staticMemberName(node) === "exports" &&
     t.isIdentifier(node.object, { name: identifierName })
+  );
+}
+
+function isRequireBindingReference(
+  node: t.Node | null | undefined,
+  path: NodePath,
+  requireName: string,
+  requireBinding: Binding
+) {
+  return Boolean(
+    t.isIdentifier(node, { name: requireName }) &&
+    path.scope.getBinding(requireName) === requireBinding
   );
 }
 

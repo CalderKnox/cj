@@ -94,7 +94,10 @@ function applyBrowserifyUnpack(
 
   const [bundleStatement] = programPath.get("body");
 
-  if (!bundleStatement) {
+  if (
+    !bundleStatement?.isExpressionStatement() ||
+    !matchesBundleCall(bundleStatement, analysis)
+  ) {
     return false;
   }
 
@@ -102,6 +105,22 @@ function applyBrowserifyUnpack(
   programPath.scope.crawl();
 
   return true;
+}
+
+function matchesBundleCall(statement: NodePath, analysis: BrowserifyAnalysis) {
+  const expression = statement.get("expression");
+
+  if (Array.isArray(expression) || !expression.isCallExpression()) {
+    return false;
+  }
+
+  const { callee, arguments: args } = expression.node;
+
+  return (
+    callee === analysis.shimNode &&
+    args[0] === analysis.modulesNode &&
+    args[1] === analysis.entryNode
+  );
 }
 
 function buildRequireFunction(names: BrowserifyNames) {

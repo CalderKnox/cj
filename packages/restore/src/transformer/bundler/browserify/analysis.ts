@@ -346,6 +346,7 @@ function analyzeBundleCall(
 
   const modules: AnalyzedBrowserifyModule[] = [];
   const moduleIds = new Set<string>();
+  const seenIds = new Set<string>();
   const mapPathCandidate = callPath.get("arguments.0");
 
   if (
@@ -372,6 +373,18 @@ function analyzeBundleCall(
   }
 
   programPath.scope.crawl();
+
+  for (const property of mapNode.properties) {
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const id = staticModuleKey(property);
+
+    if (id !== null) {
+      moduleIds.add(id);
+    }
+  }
 
   for (let index = 0; index < mapNode.properties.length; index++) {
     const property = mapNode.properties[index];
@@ -405,16 +418,16 @@ function analyzeBundleCall(
       );
     }
 
-    if (id === "__proto__") {
+    if (Object.hasOwn(Object.prototype, id)) {
       return rejectResult(
         candidate,
         "static-module-map",
         "proto-key",
-        "模块表不允许 __proto__ 键"
+        "模块表不允许原型链键"
       );
     }
 
-    if (moduleIds.has(id)) {
+    if (seenIds.has(id)) {
       return rejectResult(
         candidate,
         "static-module-map",
@@ -423,7 +436,7 @@ function analyzeBundleCall(
       );
     }
 
-    moduleIds.add(id);
+    seenIds.add(id);
 
     const factoryNode = property.value;
 

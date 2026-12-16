@@ -248,11 +248,11 @@ export function analyzeFactoryMap(
       );
     }
 
-    if (key === "__proto__") {
+    if (Object.hasOwn(Object.prototype, key)) {
       return factoryRefusal(
         "unsupported-table",
         "table-proto-key",
-        "模块表包含 __proto__ 键"
+        `模块表包含原型链键 ${key}`
       );
     }
 
@@ -1238,13 +1238,17 @@ function checkVarHoisting(
     return;
   }
 
-  const tooEarly = (node: t.Node | null | undefined) =>
-    Boolean(
-      node &&
-      typeof node.start === "number" &&
-      Number.isInteger(node.start) &&
-      node.start < declarationEnd
-    );
+  const tooEarly = (node: t.Node | null | undefined) => {
+    if (!node) {
+      return false;
+    }
+
+    if (typeof node.start !== "number" || !Number.isInteger(node.start)) {
+      return true;
+    }
+
+    return node.start < declarationEnd;
+  };
 
   for (const reference of binding.referencePaths) {
     if (tooEarly(reference.node)) {

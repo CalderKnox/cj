@@ -67,6 +67,7 @@ export type ModuleLinkageEntry =
         kind: string;
         local: string | null;
         exported: string | null;
+        exportKind?: string;
       }[];
     }
   | {
@@ -78,6 +79,7 @@ export type ModuleLinkageEntry =
       type: "export-all";
       source: string;
       exported: string | null;
+      exportKind?: string;
     };
 
 /**

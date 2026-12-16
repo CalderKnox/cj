@@ -85,7 +85,7 @@ export function refuse(
   category: string,
   reason: string
 ) {
-  const key = `${code}:${category}`;
+  const key = JSON.stringify([code, category]);
 
   if (stats.refused.has(key)) {
     return;
@@ -107,11 +107,19 @@ export function snapshotStats(stats: TransformStats) {
           scalarReplacement: stats.scalarReplacement,
           scalarAstVersion: stats.scalarAstVersion,
           scalarSnapshot: stats.scalarSnapshot,
-          scalarFactStats: stats.scalarFactStats,
+          scalarFactStats: cloneFactStats(stats.scalarFactStats),
         }
       : {}),
     refusals: stats.refusals.map((entry) => ({ ...entry })),
   };
 
   return snapshot;
+}
+
+function cloneFactStats(facts: FactStats | null) {
+  if (!facts) {
+    return null;
+  }
+
+  return { ...facts, reasons: { ...facts.reasons } };
 }

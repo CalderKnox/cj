@@ -78,6 +78,7 @@ export function fuzzDecision(fuzz: RuntimeFuzzResult | null | undefined) {
   }
 
   const summary: JsonObject = {
+    counterexamples: counterexamples.length,
     input: first.input ?? null,
     firstDifference: first.firstDifference ?? null,
   };
@@ -94,10 +95,7 @@ export function fuzzDecision(fuzz: RuntimeFuzzResult | null | undefined) {
     check: "fuzz-differential",
     code: "behavior-mismatch",
     evidenceHash: `sha256:${hashJson(summary)}`,
-    evidence: {
-      counterexamples: counterexamples.length,
-      ...summary,
-    },
+    evidence: summary,
   };
 
   return decision;

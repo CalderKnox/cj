@@ -163,6 +163,14 @@ function analyzeWrapper(
     );
   }
 
+  if (calleePath.scope.getBinding("arguments")) {
+    return refusal(
+      "unsupported-wrapper",
+      "wrapper-arguments",
+      "wrapper 作用域不能声明名为 arguments 的绑定"
+    );
+  }
+
   const params = functionNode.params;
   const args = call.arguments;
 

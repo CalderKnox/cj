@@ -448,20 +448,39 @@ const clonePureData: ClonePureData = (value, field) => {
   }
 
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      clonePureData(item, `${field}[${index}]`)
-    );
+    const result: JsonSerializable[] = [];
+
+    for (let index = 0; index < value.length; index++) {
+      if (!(index in value)) {
+        throw new Error(`${field}[${index}] must contain only plain JSON data`);
+      }
+
+      result.push(clonePureData(value[index], `${field}[${index}]`));
+    }
+
+    return result;
   }
 
   if (type === "object" && isPlainObject(value)) {
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new Error(`${field} must contain only plain JSON data`);
+    }
+
     const result: JsonObject = {};
 
     for (const key of Object.keys(value)) {
-      if (value[key] === undefined) {
+      const entry = value[key];
+
+      if (entry === undefined) {
         continue;
       }
 
-      result[key] = clonePureData(value[key], `${field}.${key}`);
+      Object.defineProperty(result, key, {
+        value: clonePureData(entry, `${field}.${key}`),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
 
     return result;

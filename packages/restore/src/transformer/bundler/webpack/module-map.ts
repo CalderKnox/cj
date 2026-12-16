@@ -268,7 +268,7 @@ function validateMapReferences(
       memberPath?.isMemberExpression() &&
       memberPath.node.object === reference.node
     ) {
-      if (isWritePosition(memberPath)) {
+      if (isWritePosition(outermostMember(memberPath))) {
         return refusal(
           "module-table-mutation",
           "table-write",
@@ -305,6 +305,19 @@ function validateMapReferences(
   const result: ValidationSuccess = { ok: true };
 
   return result;
+}
+
+function outermostMember(path: NodePath<t.MemberExpression>) {
+  let current = path;
+
+  while (
+    current.parentPath?.isMemberExpression() &&
+    current.parentPath.node.object === current.node
+  ) {
+    current = current.parentPath;
+  }
+
+  return current;
 }
 
 function isDefinePropertyTarget(reference: NodePath) {

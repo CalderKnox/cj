@@ -8,6 +8,7 @@ import type {
   BuildContractOptions,
   Contract,
   ContractCheck,
+  ContractInternalBindingFacts,
   InternalBindingCheck,
   InternalBindingContext,
   InternalBindingEvaluation,
@@ -77,16 +78,20 @@ export function checkContract(
   forcedFailure: string | null = null,
   options: BuildContractOptions = {}
 ) {
-  if (forcedFailure) {
-    return failure(forcedFailure, "forced failure for fault-injection test");
-  }
-
   const providedPlan = normalizeInternalBindingPlan(options?.internalBindings);
   const candidatePlan =
     providedPlan ?? permissionsToPlan(input?.internalBindingFacts?.permissions);
   const plan = candidatePlan && candidatePlan.size > 0 ? candidatePlan : null;
-
   const extended = plan !== null;
+
+  if (forcedFailure) {
+    return failure(
+      forcedFailure,
+      "forced failure for fault-injection test",
+      extended
+    );
+  }
+
   if (!outputAst) {
     return failure("parse", "重建结果无法解析", extended);
   }
@@ -258,6 +263,14 @@ function normalizeInternalBindingPlan(
     );
   }
 
+  const prototype = Object.getPrototypeOf(value);
+
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(
+      "internalBindings must be an array of names or a plain plan object"
+    );
+  }
+
   for (const key of Object.keys(value)) {
     if (!PLAN_KEYS.has(key)) {
       throw new TypeError(
@@ -269,10 +282,12 @@ function normalizeInternalBindingPlan(
   }
 
   const permissions = new Map<string, InternalBindingPermission>();
+  const own = (key: keyof InternalBindingPlan) =>
+    Object.hasOwn(value, key) ? value[key] : undefined;
 
-  addPlanNames(permissions, value.names ?? value.internal ?? [], true, true);
-  addPlanNames(permissions, value.added ?? [], true, false);
-  addPlanNames(permissions, value.removed ?? [], false, true);
+  addPlanNames(permissions, own("names") ?? own("internal") ?? [], true, true);
+  addPlanNames(permissions, own("added") ?? [], true, false);
+  addPlanNames(permissions, own("removed") ?? [], false, true);
 
   return permissions;
 }
@@ -438,8 +453,8 @@ function evaluateOneInternalBinding(
 
   // 删除检查输入侧，新增检查输出侧。
   const facts = inInput ? context.inputFacts : context.outputFacts;
-  const kinds = facts?.kinds?.[name] ?? [];
-  if (!facts || kinds.length === 0) return metadataMissing(name);
+  const kinds = bindingKinds(facts, name);
+  if (!facts || !kinds || kinds.length === 0) return metadataMissing(name);
 
   if (inInput && kindsHaveGlobalProperty(kinds)) {
     return violation(
@@ -454,7 +469,7 @@ function evaluateOneInternalBinding(
     );
   }
 
-  const unsafe = safetyViolation(facts.safety?.[name]);
+  const unsafe = safetyViolation(bindingSafety(facts, name) ?? undefined);
   if (unsafe) return violation(unsafe.reason, unsafe.message(name));
 
   if (inInput && hasDanglingReference(context.outputAst, name)) {
@@ -470,18 +485,90 @@ function evaluateBindingKindTransition(
   context: BindingPolicyContext,
   name: string
 ) {
+  const inputKinds = bindingKinds(context.inputFacts, name);
+  const outputKinds = bindingKinds(context.outputFacts, name);
+
   if (
-    context.inputFacts &&
-    context.outputFacts &&
-    kindsHaveGlobalProperty(context.inputFacts.kinds?.[name]) !==
-      kindsHaveGlobalProperty(context.outputFacts.kinds?.[name])
+    !context.inputFacts ||
+    !context.outputFacts ||
+    !inputKinds ||
+    inputKinds.length === 0 ||
+    !outputKinds ||
+    outputKinds.length === 0
+  ) {
+    return metadataMissing(name);
+  }
+
+  if (
+    kindsHaveGlobalProperty(inputKinds) !== kindsHaveGlobalProperty(outputKinds)
   ) {
     return violation(
       "internal-binding-global-property",
       `内部绑定 ${name} 的声明种类变化会新增/删除全局自有可枚举属性`
     );
   }
+
+  const inputSafety = safetyViolation(
+    bindingSafety(context.inputFacts, name) ?? undefined
+  );
+  if (inputSafety) {
+    return violation(inputSafety.reason, inputSafety.message(name));
+  }
+
+  const outputSafety = safetyViolation(
+    bindingSafety(context.outputFacts, name) ?? undefined
+  );
+  if (outputSafety) {
+    return violation(outputSafety.reason, outputSafety.message(name));
+  }
+
   return { ok: true } as const;
+}
+
+function bindingKinds(
+  facts: ContractInternalBindingFacts | null,
+  name: string
+) {
+  const entry = ownMetadata(facts?.kinds, name);
+
+  if (
+    !Array.isArray(entry) ||
+    !entry.every((kind) => typeof kind === "string")
+  ) {
+    return null;
+  }
+
+  return entry;
+}
+
+function bindingSafety(
+  facts: ContractInternalBindingFacts | null,
+  name: string
+) {
+  const entry = ownMetadata(facts?.safety, name);
+
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return null;
+  }
+
+  if (
+    typeof entry.exported !== "boolean" ||
+    typeof entry.dynamicRead !== "boolean" ||
+    typeof entry.hostObserved !== "boolean"
+  ) {
+    return null;
+  }
+
+  return entry;
+}
+
+function ownMetadata<T>(
+  record: Record<string, T> | null | undefined,
+  name: string
+) {
+  return record && typeof record === "object" && Object.hasOwn(record, name)
+    ? record[name]
+    : undefined;
 }
 
 function violation(reason: string, message: string) {
@@ -614,6 +701,30 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
   const markReferencesExported = (nodePath: NodePath | null | undefined) =>
     markReferences(nodePath, "exported");
 
+  const checkGlobalMember = (
+    path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+  ) => {
+    if (!isGlobalObject(path.node.object, path)) {
+      return;
+    }
+
+    const property = staticMemberName(path.node);
+
+    if (property === null) {
+      markAll("dynamicRead");
+      return;
+    }
+
+    if (property === "eval" || property === "Function") {
+      markAll("dynamicRead");
+      return;
+    }
+
+    if (nameSet.has(property)) {
+      mark(property, "hostObserved");
+    }
+  };
+
   traverse(ast, {
     WithStatement() {
       markAll("dynamicRead");
@@ -647,27 +758,8 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
         markAll("dynamicRead");
       }
     },
-    MemberExpression(path) {
-      if (!isGlobalObject(path.node.object, path)) {
-        return;
-      }
-
-      const property = staticMemberName(path.node);
-
-      if (property === null) {
-        markAll("dynamicRead");
-        return;
-      }
-
-      if (property === "eval" || property === "Function") {
-        markAll("dynamicRead");
-        return;
-      }
-
-      if (nameSet.has(property)) {
-        mark(property, "hostObserved");
-      }
-    },
+    MemberExpression: checkGlobalMember,
+    OptionalMemberExpression: checkGlobalMember,
     ExportNamedDeclaration(path) {
       for (const specifier of path.node.specifiers) {
         const local =
@@ -689,6 +781,19 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       }
     },
     ExportDefaultDeclaration(path) {
+      const declaration = path.node.declaration;
+
+      if (
+        t.isFunctionDeclaration(declaration) ||
+        t.isClassDeclaration(declaration)
+      ) {
+        for (const name of declarationNames(declaration)) {
+          if (nameSet.has(name)) {
+            mark(name, "exported");
+          }
+        }
+      }
+
       markReferencesExported(path.get("declaration"));
     },
     AssignmentExpression(path) {
@@ -722,7 +827,13 @@ function isGlobalObject(node: t.Node, path: NodePath) {
   }
 
   if (t.isThisExpression(node)) {
-    return path.getFunctionParent() == null;
+    let current = path.getFunctionParent();
+
+    while (current?.isArrowFunctionExpression()) {
+      current = current.parentPath?.getFunctionParent() ?? null;
+    }
+
+    return current == null;
   }
 
   return false;
@@ -744,7 +855,7 @@ function isGlobalMemberTarget(node: t.Node, path: NodePath) {
 }
 
 function staticMemberName(node: t.Node | null | undefined) {
-  if (!t.isMemberExpression(node)) {
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return null;
   }
 
@@ -769,10 +880,9 @@ function staticMemberName(node: t.Node | null | undefined) {
 
 function isModuleExports(node: t.Node | null | undefined) {
   return (
-    t.isMemberExpression(node) &&
-    !node.computed &&
-    t.isIdentifier(node.object, { name: "module" }) &&
-    t.isIdentifier(node.property, { name: "exports" })
+    (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) &&
+    staticMemberName(node) === "exports" &&
+    t.isIdentifier(node.object, { name: "module" })
   );
 }
 
@@ -821,22 +931,81 @@ function isExportsDefineProperty(path: NodePath<t.CallExpression>) {
 function hasDanglingReference(ast: File, name: string) {
   let dangling = false;
 
+  const markIfDangling = (path: NodePath) => {
+    if (dangling || path.scope.getBinding(name)) {
+      return;
+    }
+
+    dangling = true;
+    path.stop();
+  };
+
+  const checkTarget = (path: NodePath, target: t.Node | null | undefined) => {
+    if (!target || t.isVariableDeclaration(target)) {
+      return;
+    }
+
+    for (const identifier of targetIdentifiers(target)) {
+      if (identifier.name === name) {
+        markIfDangling(path);
+        return;
+      }
+    }
+  };
+
   traverse(ast, {
     ReferencedIdentifier(path) {
-      if (dangling || path.node.name !== name) {
-        return;
+      if (path.node.name === name) {
+        markIfDangling(path);
       }
-
-      if (path.scope.getBinding(name)) {
-        return;
-      }
-
-      dangling = true;
-      path.stop();
+    },
+    AssignmentExpression(path) {
+      checkTarget(path, path.node.left);
+    },
+    ForInStatement(path) {
+      checkTarget(path, path.node.left);
+    },
+    ForOfStatement(path) {
+      checkTarget(path, path.node.left);
     },
   });
 
   return dangling;
+}
+
+function targetIdentifiers(node: t.Node, out: t.Identifier[] = []) {
+  if (t.isIdentifier(node)) {
+    out.push(node);
+    return out;
+  }
+
+  if (t.isAssignmentPattern(node)) {
+    return targetIdentifiers(node.left, out);
+  }
+
+  if (t.isRestElement(node)) {
+    return targetIdentifiers(node.argument, out);
+  }
+
+  if (t.isArrayPattern(node)) {
+    for (const element of node.elements) {
+      if (element) targetIdentifiers(element, out);
+    }
+
+    return out;
+  }
+
+  if (t.isObjectPattern(node)) {
+    for (const property of node.properties) {
+      if (t.isRestElement(property)) {
+        targetIdentifiers(property.argument, out);
+      } else if (t.isObjectProperty(property)) {
+        targetIdentifiers(property.value, out);
+      }
+    }
+  }
+
+  return out;
 }
 
 function collectModuleLinkage(body: t.Statement[]) {
@@ -861,14 +1030,20 @@ function collectModuleLinkage(body: t.Statement[]) {
         declaration: node.declaration
           ? declarationNames(node.declaration)
           : null,
-        specifiers: node.specifiers.map((specifier) => ({
-          kind: specifier.type,
-          local:
-            "local" in specifier && t.isIdentifier(specifier.local)
-              ? specifier.local.name
-              : null,
-          exported: exportedName(specifier.exported),
-        })),
+        specifiers: node.specifiers.map((specifier) => {
+          const exportKind =
+            "exportKind" in specifier ? specifier.exportKind : null;
+
+          return {
+            kind: specifier.type,
+            local:
+              "local" in specifier
+                ? exportedName(specifier.local ?? null)
+                : null,
+            exported: exportedName(specifier.exported),
+            ...(exportKind && exportKind !== "value" ? { exportKind } : {}),
+          };
+        }),
       });
       continue;
     }
@@ -883,10 +1058,13 @@ function collectModuleLinkage(body: t.Statement[]) {
     }
 
     if (t.isExportAllDeclaration(node)) {
+      const exportKind = "exportKind" in node ? node.exportKind : null;
+
       entries.push({
         type: "export-all",
         source: node.source.value,
         exported: null,
+        ...(exportKind && exportKind !== "value" ? { exportKind } : {}),
       });
     }
   }

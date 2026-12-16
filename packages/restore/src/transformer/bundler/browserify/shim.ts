@@ -122,6 +122,14 @@ const matchShim: (
     return shimFailure(fn, "shape", "shim 内部名字发生冲突");
   }
 
+  if (shimNames.includes("arguments")) {
+    return {
+      ok: false,
+      code: "shape",
+      reason: "shim 内部名字不能使用 arguments",
+    } satisfies ShimFailure;
+  }
+
   return {
     ok: true,
     modulesName,
