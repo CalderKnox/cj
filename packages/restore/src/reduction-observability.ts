@@ -83,6 +83,9 @@ function collectHiddenEffectStarts(
     CallExpression(path) {
       recordCallAccessor(path, accessors);
     },
+    OptionalCallExpression(path) {
+      recordCallAccessor(path, accessors);
+    },
   });
 
   const writes = new Set(writeStarts);
@@ -170,6 +173,11 @@ function collectHiddenEffectStarts(
         recordMemberAccess(path, accesses, stack);
       }
     },
+    OptionalMemberExpression(path) {
+      if (accessors.size > 0) {
+        recordMemberAccess(path, accesses, stack);
+      }
+    },
     SpreadElement(path) {
       if (accessors.size > 0) {
         recordSpreadAccess(path, accessors, accesses, stack);
@@ -187,6 +195,10 @@ function collectHiddenEffectStarts(
     },
     OptionalCallExpression(path) {
       recordCallEdge(path, path.node.callee, path.node);
+
+      if (accessors.size > 0) {
+        recordBuiltinAccessorCall(path, accessors, accesses, stack);
+      }
     },
     TaggedTemplateExpression(path) {
       recordCallEdge(path, path.node.tag, path.node);
@@ -274,7 +286,7 @@ function recordObjectAccessor(
 
 /** 记录 `Object.defineProperty` / `defineProperties` / `__defineSetter__` 形式的 accessor。 */
 function recordCallAccessor(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   accessors: AccessorMap
 ) {
   const { callee, arguments: args } = path.node;
@@ -328,7 +340,10 @@ function recordCallAccessor(
     return;
   }
 
-  if (!t.isMemberExpression(callee) || !t.isIdentifier(callee.object)) {
+  if (
+    (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) ||
+    !t.isIdentifier(callee.object)
+  ) {
     return;
   }
 
@@ -381,7 +396,7 @@ function addDescriptorAccessors(
 
 /** 记录对绑定对象属性的读写：写入触发 setter，读取触发 getter。 */
 function recordMemberAccess(
-  path: NodePath<t.MemberExpression>,
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>,
   accesses: AccessRecord[],
   stack: t.Node[]
 ) {
@@ -414,7 +429,9 @@ function recordMemberAccess(
 }
 
 /** 成员表达式在父节点中的访问方式：读取、写入或读写。 */
-function memberAccessKind(path: NodePath<t.MemberExpression>) {
+function memberAccessKind(
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+) {
   let current: NodePath = path;
   let parent: NodePath | null = current.parentPath;
 
@@ -423,7 +440,8 @@ function memberAccessKind(path: NodePath<t.MemberExpression>) {
     (parent.isArrayPattern() ||
       parent.isObjectPattern() ||
       parent.isRestElement() ||
-      parent.isAssignmentPattern())
+      parent.isAssignmentPattern() ||
+      (parent.isObjectProperty() && parent.node.value === current.node))
   ) {
     current = parent;
     parent = parent.parentPath;
@@ -530,7 +548,7 @@ function recordSpreadAccess(
 
 /** `Object.assign` / `Reflect.set` / `Object.values` / `JSON.stringify` 的隐式 accessor 调用。 */
 function recordBuiltinAccessorCall(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   accessors: AccessorMap,
   accesses: AccessRecord[],
   stack: t.Node[]
@@ -688,7 +706,10 @@ function addAccessor(
 }
 
 function staticCalleeName(callee: t.Node | null | undefined) {
-  if (!t.isMemberExpression(callee) || callee.computed) {
+  if (
+    (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) ||
+    callee.computed
+  ) {
     return null;
   }
 

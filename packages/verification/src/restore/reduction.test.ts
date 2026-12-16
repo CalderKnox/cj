@@ -47,6 +47,13 @@ async function expectStaticRefusal(code: string, preserved: string) {
   expect(result.audit.staticRefused).toBeGreaterThan(0);
 }
 
+function stubCandidate(code: string, label: string) {
+  return collectCandidates(code).find(
+    (candidate) =>
+      candidate.kind === "stub-function-body" && candidate.label === label
+  );
+}
+
 const UNUSED_FUNCTION = `
 var keep = 1;
 function unused() {
@@ -731,6 +738,100 @@ sink.visible = 1;
     expect(result.code).toContain("function wrapper() {}");
     expect(result.audit.staticRefused).toBe(0);
   });
+
+  it("refuses a caller that reads an optional member with a hidden getter", async () => {
+    const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = sink?.trap;
+  return value + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    await expectStaticRefusal(code, "const value = sink?.trap;");
+    expect(stubCandidate(code, "wrapper")).toBeUndefined();
+  });
+
+  it("registers an accessor installed through an optional defineProperty call", async () => {
+    const code = `
+var sink = {};
+Object?.defineProperty(sink, "trap", {
+  get: function () {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  },
+  configurable: true,
+});
+function wrapper() {
+  const value = sink.trap;
+  return value + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    await expectStaticRefusal(code, "const value = sink.trap;");
+    expect(stubCandidate(code, "wrapper")).toBeUndefined();
+  });
+
+  it.each([
+    ["optional callee", `Object?.assign(sink, { trap: 1 });`],
+    ["optional call", `Object.assign?.(sink, { trap: 1 });`],
+    ["optional reflect", `Reflect?.set(sink, "trap", 1);`],
+  ])(
+    "refuses an optional builtin write (%s) that invokes a hidden setter",
+    async (_label, write) => {
+      const code = `
+var sink = {};
+Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});
+function wrapper() {
+  ${write}
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+      await expectStaticRefusal(code, write);
+      expect(stubCandidate(code, "wrapper")).toBeUndefined();
+    }
+  );
+
+  it("registers __defineGetter__ installed through an optional member call", async () => {
+    const code = `
+var sink = {};
+sink?.__defineGetter__("trap", function () {
+  Object.defineProperty(sink, "secret", { value: 1 });
+  return 2;
+});
+function wrapper() {
+  const value = sink.trap;
+  return value + 1;
+}
+wrapper();
+sink.visible = 1;
+"done";
+`;
+    await expectStaticRefusal(code, "const value = sink.trap;");
+    expect(stubCandidate(code, "wrapper")).toBeUndefined();
+  });
 });
 
 describe("verified reduction static aliases", () => {
@@ -1038,6 +1139,43 @@ ${writeResult}`
   const b = a + 2;
   const c = b + 3;
   return c;`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a destructuring write that invokes a hidden setter", async () => {
+    const code = wrapperProgram(
+      `Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});`,
+      `  var source = { x: 1 };
+  ({ x: sink.trap } = source);
+  const a = 1;
+  const b = 2;
+  const c = 3;
+  return a + b + c;`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("refuses a for-in destructuring write that invokes a hidden setter", async () => {
+    const code = wrapperProgram(
+      `Object.defineProperty(sink, "trap", {
+  set: function (value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  },
+  configurable: true,
+});`,
+      `  for ({ y: sink.trap } in { a: 1 }) {
+    const a = 1;
+    const b = 2;
+    const c = 3;
+    return a + b + c;
+  }
+  return 0;`
     );
     expect(wrapperCandidate(code)).toBeUndefined();
   });
