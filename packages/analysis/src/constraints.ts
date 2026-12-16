@@ -205,7 +205,13 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
   return result;
 }
 
-/** 求解约束系统。 */
+/**
+ * 求解约束系统。
+ *
+ * 外部调用方若同时拿到 `collectConstraints()` 的结果，必须传入
+ * `collectionTruncated: !collected.complete`；否则求解器无法得知约束收集
+ * 曾触顶或上游输入不完整，会错误地报告 `complete: true`。
+ */
 export function solveConstraints(
   constraints: readonly CollectedConstraint[],
   options: ConstraintSolveOptions = {}
