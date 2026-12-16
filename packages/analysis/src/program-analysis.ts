@@ -74,7 +74,7 @@ export function createProgramAnalysis(
   const references = new Map<number, ReferencesResult | null>();
   const dataflow = new Map<number, DataflowResult | null>();
   const abstract = new Map<number, AbstractResult | null>();
-  const symbolic = new Map<number, SymbolicResult | null>();
+  const symbolic = new Map<string, SymbolicResult | null>();
 
   const referencesFor = (cfg: FunctionCFG | null | undefined) => {
     if (!cfg) {
@@ -132,22 +132,24 @@ export function createProgramAnalysis(
       "budgets" | "includeObservations"
     > = {}
   ) => {
-    if (!symbolic.has(cfg.id)) {
+    const effectiveOptions = {
+      budgets: options.symbolicBudgets,
+      includeObservations: false,
+      ...symbolicOptions,
+    };
+    // 缓存键必须包含生效选项：不同 seed / capturedKeys / budgets 会产生
+    // 不同符号路径，只按 cfg.id 缓存会返回陈旧结果。
+    const cacheKey = `${cfg.id}|${stableOptionKey(effectiveOptions)}`;
+
+    if (!symbolic.has(cacheKey)) {
       try {
-        symbolic.set(
-          cfg.id,
-          executeSymbolically(cfg, {
-            budgets: options.symbolicBudgets,
-            includeObservations: false,
-            ...symbolicOptions,
-          })
-        );
+        symbolic.set(cacheKey, executeSymbolically(cfg, effectiveOptions));
       } catch {
-        symbolic.set(cfg.id, null);
+        symbolic.set(cacheKey, null);
       }
     }
 
-    return symbolic.get(cfg.id) ?? null;
+    return symbolic.get(cacheKey) ?? null;
   };
 
   const facade: ProgramAnalysisFacade = {
@@ -162,6 +164,64 @@ export function createProgramAnalysis(
   };
 
   return facade;
+}
+
+/** 生成与对象键顺序、值和类别无关的缓存键片段。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- option payloads are arbitrary runtime values
+function stableOptionKey(value: unknown, seen = new Set<object>()): string {
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  if (value === null) {
+    return "null";
+  }
+
+  const type = typeof value;
+
+  if (type === "number") {
+    return `number:${Object.is(value, -0) ? "-0" : String(value)}`;
+  }
+
+  if (type === "string") {
+    return `string:${JSON.stringify(value)}`;
+  }
+
+  if (type === "boolean" || type === "bigint" || type === "symbol") {
+    return `${type}:${String(value)}`;
+  }
+
+  if (type !== "object") {
+    return type;
+  }
+
+  // SAFETY: typeof value === "object" and value !== null were checked above.
+  const object = value as object;
+
+  if (seen.has(object)) {
+    return "cycle";
+  }
+
+  seen.add(object);
+
+  let encoded: string;
+
+  if (Array.isArray(value)) {
+    encoded = `[${value.map((entry) => stableOptionKey(entry, seen)).join(",")}]`;
+  } else {
+    const keys = Object.keys(object).sort();
+
+    encoded = `{${keys
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${stableOptionKey(Reflect.get(object, key), seen)}`
+      )
+      .join(",")}}`;
+  }
+
+  seen.delete(object);
+
+  return encoded;
 }
 
 export { evaluateAbstract };

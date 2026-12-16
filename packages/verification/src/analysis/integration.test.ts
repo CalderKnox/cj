@@ -7,8 +7,11 @@ import {
   sortFindings,
   validateAnalysisLayers,
 } from "@cj/analysis";
+import { createProgramAnalysis } from "@cj/analysis/program-analysis.js";
 import type { TaintSpec } from "@cj/analysis/taint-types.js";
 import { describe, expect, it } from "vitest";
+
+import { programOf } from "./fixtures.js";
 
 const generate = generateModule;
 
@@ -256,5 +259,42 @@ describe(analyzeProgram, () => {
     expect(defined(report.taint).limitations).toContain("call-budget");
     expect(defined(report.taint).complete).toBe(false);
     expect(report.complete).toBe(false);
+  });
+});
+
+describe(createProgramAnalysis, () => {
+  it("keys the symbolic cache by effective options instead of only cfg id", () => {
+    const analysis = createProgramAnalysis(
+      programOf("function f(a) { if (a === 1) { return 1; } return 2; }")
+    );
+    const cfg = defined(
+      analysis.program.functions.find((entry) => entry.name === "f")
+    );
+    const zero = defined(analysis.symbolicFor(cfg, { seed: { args: [0] } }));
+    const one = defined(analysis.symbolicFor(cfg, { seed: { args: [1] } }));
+
+    expect(zero).not.toBe(one);
+    expect(zero.paths.map((path) => path.returnValue)).toEqual([
+      { kind: "constant", value: 2 },
+    ]);
+    expect(one.paths.map((path) => path.returnValue)).toEqual([
+      { kind: "constant", value: 1 },
+    ]);
+  });
+
+  it("reuses cached symbolic results for equivalent options", () => {
+    const analysis = createProgramAnalysis(
+      programOf("function f(a) { if (a === 1) { return 1; } return 2; }")
+    );
+    const cfg = defined(
+      analysis.program.functions.find((entry) => entry.name === "f")
+    );
+    const first = analysis.symbolicFor(cfg);
+    const second = analysis.symbolicFor(cfg);
+
+    expect(second).toBe(first);
+    expect(analysis.symbolicFor(cfg, { seed: { args: [0] } })).toBe(
+      analysis.symbolicFor(cfg, { seed: { args: [0] } })
+    );
   });
 });
