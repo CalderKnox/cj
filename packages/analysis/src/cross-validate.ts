@@ -90,6 +90,86 @@ function infeasibleForVerdict(verdict: BranchVerdict | undefined) {
 }
 
 /** Compare branch feasibility across abstract and symbolic execution. */
+interface BranchComparison {
+  readonly compared: boolean;
+  readonly symbolicOnly?: boolean;
+  readonly abstractOnly?: boolean;
+  readonly corroborated?: boolean;
+  readonly finding?: CrossValidateDisagreement;
+  readonly limitation?: string;
+}
+
+type CompareBranchNode = (
+  cfg: CrossValidateFunction,
+  nodeId: number,
+  verdict: BranchVerdict | undefined,
+  groups: readonly ReadonlySet<BranchDirection>[]
+) => BranchComparison;
+
+/** 比较单个分支节点在抽象解释与符号执行下的可行性结论。 */
+const compareBranchNode: CompareBranchNode = (cfg, nodeId, verdict, groups) => {
+  const directions = new Set<BranchDirection>(
+    groups.flatMap((group) => [...group])
+  );
+  const samePathContradiction = groups.some((group) => group.size === 2);
+  const abstractInfeasible = infeasibleForVerdict(verdict);
+
+  if (abstractInfeasible == null && directions.size === 0) {
+    return { compared: false };
+  }
+
+  if (samePathContradiction) {
+    return {
+      compared: true,
+      finding: {
+        code: "symbolic-inconsistent",
+        layer: "hybrid",
+        severity: "warning",
+        cfgId: cfg.id,
+        functionName: cfg.name ?? null,
+        nodeId,
+        abstract: verdict ?? null,
+        symbolic: [...directions].sort(),
+        message: "符号执行同时证明 true / false 分支不可行，模型自相矛盾",
+      },
+      limitation: "symbolic-inconsistent",
+    };
+  }
+
+  if (abstractInfeasible == null) {
+    return { compared: true, symbolicOnly: true };
+  }
+
+  if (directions.size === 0) {
+    return { compared: true, abstractOnly: true };
+  }
+
+  const shared = [...abstractInfeasible].filter((direction) =>
+    directions.has(direction)
+  );
+
+  if (shared.length === 0) {
+    return {
+      compared: true,
+      finding: {
+        code: "layer-disagreement",
+        layer: "hybrid",
+        severity: "warning",
+        cfgId: cfg.id,
+        functionName: cfg.name ?? null,
+        nodeId,
+        abstract: verdict,
+        symbolic: verdict,
+        message: `抽象解释认为只有 ${verdict} 分支可行，符号执行却证明该分支不可行`,
+      },
+      limitation: "layer-disagreement",
+    };
+  }
+
+  return { compared: true, corroborated: true };
+};
+
+/** Compare branch feasibility across abstract and symbolic execution. */
 export function crossValidateBranches(
   functions: readonly CrossValidateFunction[],
   abstractResults: ReadonlyMap<number, AbstractResult>,
@@ -102,18 +182,51 @@ export function crossValidateBranches(
   let corroborated = 0;
   let abstractOnly = 0;
   let symbolicOnly = 0;
+  let malformed = false;
+  const cfgs = Array.isArray(functions) ? functions : [];
+  const abstractMap = abstractResults instanceof Map ? abstractResults : null;
+  const symbolicMap = symbolicResults instanceof Map ? symbolicResults : null;
 
-  for (const cfg of functions) {
-    const abstract = abstractResults.get(cfg.id);
-    const symbolic = symbolicResults.get(cfg.id);
+  if (!Array.isArray(functions) || !abstractMap || !symbolicMap) {
+    malformed = true;
+  }
+
+  for (const cfg of cfgs) {
+    if (!cfg || typeof cfg !== "object") {
+      malformed = true;
+      continue;
+    }
+
+    const abstract = abstractMap?.get(cfg.id);
+    const symbolic = symbolicMap?.get(cfg.id);
 
     if (!abstract || !symbolic) {
       continue;
     }
 
-    const feasibility =
-      abstract.branchFeasibility ?? new Map<number, BranchVerdict>();
-    const pruned = prunedByNode(symbolic.prunedBranches ?? []);
+    let feasibility = new Map<number, BranchVerdict>();
+
+    if (abstract.branchFeasibility instanceof Map) {
+      feasibility = abstract.branchFeasibility;
+    } else if (abstract.branchFeasibility !== undefined) {
+      malformed = true;
+    }
+
+    const parsedPruned = prunedByNode(
+      Array.isArray(symbolic.prunedBranches) ? symbolic.prunedBranches : []
+    );
+    const pruned = parsedPruned.byNode;
+
+    if (
+      symbolic.prunedBranches !== undefined &&
+      !Array.isArray(symbolic.prunedBranches)
+    ) {
+      malformed = true;
+    }
+
+    if (parsedPruned.malformed) {
+      malformed = true;
+    }
 
     const nodeIds = [
       ...new Set([...feasibility.keys(), ...pruned.keys()]),
@@ -122,70 +235,24 @@ export function crossValidateBranches(
     let functionCompared = 0;
 
     for (const nodeId of nodeIds) {
-      const verdict = feasibility.get(nodeId);
-      const groups = [...(pruned.get(nodeId)?.values() ?? [])];
-      const directions = new Set<BranchDirection>(
-        groups.flatMap((group) => [...group])
-      );
-      const samePathContradiction = groups.some((group) => group.size === 2);
-      const abstractInfeasible = infeasibleForVerdict(verdict);
-
-      if (abstractInfeasible == null && directions.size === 0) {
-        continue;
-      }
-
-      compared += 1;
-      functionCompared += 1;
-
-      // 同一路径同时证明两个方向不可行才是模型矛盾。不同路径各剪掉一个
-      // 方向是正常的路径敏感结果，不能归并成 `{true, false}` 后误报。
-      if (samePathContradiction) {
-        disagreements.push({
-          code: "symbolic-inconsistent",
-          layer: "hybrid",
-          severity: "warning",
-          cfgId: cfg.id,
-          functionName: cfg.name ?? null,
-          nodeId,
-          abstract: verdict ?? null,
-          symbolic: [...directions].sort(),
-          message: "符号执行同时证明 true / false 分支不可行，模型自相矛盾",
-        });
-        limitations.push("symbolic-inconsistent");
-        continue;
-      }
-
-      if (abstractInfeasible == null) {
-        symbolicOnly += 1;
-        continue;
-      }
-
-      if (directions.size === 0) {
-        abstractOnly += 1;
-        continue;
-      }
-
-      const shared = [...abstractInfeasible].filter((direction) =>
-        directions.has(direction)
+      const comparison = compareBranchNode(
+        cfg,
+        nodeId,
+        feasibility.get(nodeId),
+        [...(pruned.get(nodeId)?.values() ?? [])]
       );
 
-      if (shared.length === 0) {
-        disagreements.push({
-          code: "layer-disagreement",
-          layer: "hybrid",
-          severity: "warning",
-          cfgId: cfg.id,
-          functionName: cfg.name ?? null,
-          nodeId,
-          abstract: verdict,
-          symbolic: verdict,
-          message: `抽象解释认为只有 ${verdict} 分支可行，符号执行却证明该分支不可行`,
-        });
-        limitations.push("layer-disagreement");
-        continue;
+      if (comparison.compared) {
+        compared += 1;
+        functionCompared += 1;
       }
 
-      corroborated += 1;
+      if (comparison.finding) disagreements.push(comparison.finding);
+      if (comparison.limitation) limitations.push(comparison.limitation);
+
+      if (comparison.symbolicOnly) symbolicOnly += 1;
+      else if (comparison.abstractOnly) abstractOnly += 1;
+      else if (comparison.corroborated) corroborated += 1;
     }
 
     if (functionCompared > 0) {
@@ -197,6 +264,10 @@ export function crossValidateBranches(
         complete: abstract.complete !== false && symbolic.complete !== false,
       });
     }
+  }
+
+  if (malformed) {
+    limitations.push("cross-validation-malformed");
   }
 
   if (entries.some((entry) => entry.complete === false)) {
@@ -212,6 +283,7 @@ export function crossValidateBranches(
     disagreements,
     complete:
       disagreements.length === 0 &&
+      !malformed &&
       !limitations.includes("cross-validation-incomplete"),
     limitations: [...new Set(limitations)].sort(),
   };
@@ -223,12 +295,20 @@ export function crossValidateBranches(
  */
 function prunedByNode(prunedBranches: readonly SymbolicPrunedBranch[]) {
   const byNode = new Map<number, Map<string, Set<BranchDirection>>>();
+  let malformed = false;
 
   for (const entry of prunedBranches) {
+    if (!entry || typeof entry !== "object") {
+      malformed = true;
+      continue;
+    }
+
     if (!Number.isInteger(entry.nodeId)) {
+      malformed = true;
       continue;
     }
     if (entry.taken !== "true" && entry.taken !== "false") {
+      malformed = true;
       continue;
     }
     let groups = byNode.get(entry.nodeId);
@@ -243,5 +323,5 @@ function prunedByNode(prunedBranches: readonly SymbolicPrunedBranch[]) {
     groups.set(key, directions);
   }
 
-  return byNode;
+  return { byNode, malformed };
 }
