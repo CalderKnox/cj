@@ -1,5 +1,14 @@
-import type { Binding, NodePath, Scope } from "@babel/traverse";
+import type { NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
+
+import {
+  isGlobalObjectExpression,
+  staticMemberKey,
+  staticObjectPropertyName,
+  unwrapValueNode,
+} from "./globals-alias-sources.js";
+
+export { isGlobalObjectExpression };
 
 /**
  * 未绑定全局对象属性写入的通配标记。只要出现无法静态确定键的全局对象写入
@@ -11,16 +20,6 @@ export const GLOBAL_MEMBER_WILDCARD = "*";
 
 /** 原型成员通配标记；与 GLOBAL_MEMBER_WILDCARD 共享文本但语义不同。 */
 export const PROTOTYPE_WILDCARD = "*";
-
-/** 全局对象（脚本顶层 `this` 与常见宿主 / 引擎别名）。 */
-const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
-  "globalThis",
-  "window",
-  "self",
-  "global",
-  "frames",
-  "top",
-]);
 
 /**
  * 收集可能通过全局对象改写顶层 `var` / 函数声明的成员名。
@@ -87,11 +86,11 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
       return;
     }
 
-    const chain = staticMemberChain(node);
+    const chain = globalMemberChainOf(node, scope);
 
     // 全局对象上的写链（`globalThis.P.m = ...`）必须记录链上所有名字，
     // 否则只记录叶子 `m` 会漏掉顶层绑定 `P` 被改写。
-    if (isGlobalObjectExpression(chain.root, scope)) {
+    if (chain) {
       if (chain.wildcard) {
         names.add(GLOBAL_MEMBER_WILDCARD);
       }
@@ -296,125 +295,6 @@ export function isDynamicCallee(
   return false;
 }
 
-/** 表达式是否指向全局对象（脚本顶层 this、未遮蔽的全局别名或局部稳定别名）。 */
-export function isGlobalObjectExpression(
-  node: t.Node | null | undefined,
-  scope: Scope | null | undefined
-) {
-  return isGlobalObjectExpressionNode(node, scope, new Set<Binding>());
-}
-
-function isGlobalObjectExpressionNode(
-  node: t.Node | null | undefined,
-  scope: Scope | null | undefined,
-  seen: Set<Binding>
-) {
-  let current = node;
-
-  while (current) {
-    if (t.isParenthesizedExpression(current)) {
-      current = current.expression;
-
-      continue;
-    }
-
-    if (t.isSequenceExpression(current)) {
-      current = current.expressions.at(-1);
-
-      continue;
-    }
-
-    break;
-  }
-
-  if (!current) {
-    return false;
-  }
-
-  if (t.isThisExpression(current)) {
-    return true;
-  }
-
-  if (!t.isIdentifier(current)) {
-    return false;
-  }
-
-  const binding = scope?.getBinding(current.name);
-
-  if (GLOBAL_OBJECT_NAMES.has(current.name) && !binding) {
-    return true;
-  }
-
-  if (!binding || seen.has(binding)) {
-    return false;
-  }
-
-  return bindingHoldsGlobalObject(binding, seen);
-}
-
-/**
- * `const g = globalThis` / `var g; g = globalThis` 这类稳定别名同样指向全局对象；
- * 任何一次赋值可能写入全局对象时即保守认定为全局别名。
- */
-function bindingHoldsGlobalObject(binding: Binding, seen: Set<Binding>) {
-  seen.add(binding);
-
-  if (binding.path.isVariableDeclarator()) {
-    const { init } = binding.path.node;
-
-    if (init && isGlobalObjectExpressionNode(init, binding.path.scope, seen)) {
-      return true;
-    }
-  }
-
-  for (const violation of binding.constantViolations) {
-    if (
-      violation.isAssignmentExpression() &&
-      violation.node.operator === "=" &&
-      t.isIdentifier(violation.node.left, { name: binding.identifier.name }) &&
-      isGlobalObjectExpressionNode(violation.node.right, violation.scope, seen)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function staticObjectPropertyName(property: t.Node | null | undefined) {
-  if (!property || property.type !== "ObjectProperty") {
-    return null;
-  }
-
-  const { key, computed } = property;
-
-  if (!computed) {
-    if (key.type === "Identifier") {
-      return key.name;
-    }
-
-    if (key.type === "StringLiteral") {
-      return key.value;
-    }
-
-    if (key.type === "NumericLiteral" || key.type === "BigIntLiteral") {
-      return String(key.value);
-    }
-
-    return null;
-  }
-
-  if (key.type === "StringLiteral") {
-    return key.value;
-  }
-
-  if (key.type === "NumericLiteral") {
-    return String(key.value);
-  }
-
-  return null;
-}
-
 function staticStringValue(node: t.Node | null | undefined) {
   if (node?.type === "StringLiteral") {
     return node.value;
@@ -427,75 +307,43 @@ function staticStringValue(node: t.Node | null | undefined) {
   return null;
 }
 
-/** 静态成员链的键序列；遇到计算键返回 wildcard。 */
-interface StaticMemberChain {
-  readonly root: t.Node;
+/** 以某个全局对象表达式为根的写链；遇到计算键返回 wildcard。 */
+interface GlobalMemberChain {
   readonly keys: string[];
   readonly wildcard: boolean;
 }
 
-type StaticMemberChainOf = (node: t.Node) => StaticMemberChain;
-
-const staticMemberChain: StaticMemberChainOf = (node) => {
+function globalMemberChainOf(node: t.Node, scope: Scope) {
   const keys: string[] = [];
   let wildcard = false;
-  let current = node;
+  let current: t.Node | null | undefined = node;
 
-  while (true) {
-    if (t.isParenthesizedExpression(current)) {
-      current = current.expression;
-
-      continue;
-    }
-
-    if (t.isSequenceExpression(current)) {
-      const last = current.expressions.at(-1);
-
-      if (!last) {
-        break;
-      }
-
-      current = last;
-
-      continue;
-    }
+  while (current) {
+    const unwrapped = unwrapValueNode(current);
 
     if (
-      !t.isMemberExpression(current) &&
-      !t.isOptionalMemberExpression(current)
+      !unwrapped ||
+      (!t.isMemberExpression(unwrapped) &&
+        !t.isOptionalMemberExpression(unwrapped))
     ) {
-      break;
+      return null;
     }
 
-    const key = staticMemberKey(current);
+    const key = staticMemberKey(unwrapped);
 
     if (key == null) {
       wildcard = true;
-      current = current.object;
-
-      continue;
+    } else {
+      keys.unshift(key);
     }
 
-    keys.unshift(key);
-    current = current.object;
-  }
+    if (isGlobalObjectExpression(unwrapped.object, scope)) {
+      const chain: GlobalMemberChain = { keys, wildcard };
 
-  return { root: current, keys, wildcard };
-};
+      return chain;
+    }
 
-function staticMemberKey(
-  node: t.MemberExpression | t.OptionalMemberExpression
-) {
-  if (!node.computed && node.property?.type === "Identifier") {
-    return node.property.name;
-  }
-
-  if (node.computed && node.property?.type === "StringLiteral") {
-    return node.property.value;
-  }
-
-  if (node.computed && node.property?.type === "NumericLiteral") {
-    return String(node.property.value);
+    current = unwrapped.object;
   }
 
   return null;

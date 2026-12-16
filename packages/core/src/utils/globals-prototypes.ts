@@ -2,6 +2,10 @@ import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
+  callableInfosOfExpression,
+  functionReturnArguments,
+} from "./globals-callables.js";
+import {
   isGlobalObjectExpression,
   staticMemberName,
 } from "./globals-dynamic-code.js";
@@ -11,11 +15,6 @@ export interface PrototypeAliasContext {
   readonly prototypeAliases: Set<Binding>;
   readonly constructorAliases: Map<Binding, string>;
   readonly holderAliases: Set<Binding>;
-}
-
-interface CallableInfo {
-  readonly node: t.Function;
-  readonly scope: Scope | null;
 }
 
 /** 原型被整体改写时，可能影响本 pass 折叠判定的内建构造器。 */
@@ -174,6 +173,12 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
         }
 
         collectPatternDefaultAliases(left, path.scope, context, onChange);
+      },
+
+      Function(path: NodePath<t.Function>) {
+        for (const param of path.node.params) {
+          collectPatternDefaultAliases(param, path.scope, context, onChange);
+        }
       },
     });
 
@@ -628,83 +633,44 @@ function isLocalFactoryReturnPrototype(
     return false;
   }
 
-  const target = resolveCallableInfo(node, scope);
+  const targets = callableInfosOfExpression(
+    node.callee,
+    scope,
+    new Set<Binding | t.Function>()
+  );
 
-  if (!target || target.node.params.length !== 0) {
+  if (targets.length === 0) {
     return false;
   }
-
-  if (seen.has(target.node)) {
-    return false;
-  }
-
-  const returned = functionReturnArguments(target.node);
-
-  if (returned.length === 0) {
-    return false;
-  }
-
-  seen.add(target.node);
 
   // 优先在被调函数自身作用域内解析返回值，这样 `function get() { var p =
   // String.prototype; return p; }` 也能识别；IIFE 的节点没有作用域路径时退回调用点作用域。
-  // 任一可达 return 可能返回原型时保守地视为原型值。
-  return returned.some(
-    (expression) =>
-      expression !== null &&
-      isPrototypeValue(expression, target.scope ?? scope, context, seen)
-  );
-}
+  // 任一候选函数的任一可达 return 可能返回原型时保守地视为原型值。
+  for (const target of targets) {
+    if (seen.has(target.node)) {
+      continue;
+    }
 
-function functionReturnArguments(functionNode: t.Function) {
-  const { body } = functionNode;
+    const returned = functionReturnArguments(target.node);
 
-  if (!t.isBlockStatement(body)) {
-    return [body];
-  }
+    if (returned.length === 0) {
+      continue;
+    }
 
-  const returned: (t.Expression | null)[] = [];
-  collectReturnArguments(body, returned);
+    seen.add(target.node);
 
-  return returned;
-}
-
-function collectReturnArguments(
-  node: t.Node | null | undefined,
-  returned: (t.Expression | null)[]
-) {
-  if (!node || t.isFunction(node) || t.isClass(node)) {
-    return;
-  }
-
-  if (t.isReturnStatement(node)) {
-    returned.push(node.argument ?? null);
-
-    return;
-  }
-
-  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
-    const child = Reflect.get(node, key);
-
-    if (Array.isArray(child)) {
-      for (const item of child) {
-        if (isAstNode(item)) {
-          collectReturnArguments(item, returned);
-        }
-      }
-    } else if (isAstNode(child)) {
-      collectReturnArguments(child, returned);
+    if (
+      returned.some(
+        (expression) =>
+          expression !== null &&
+          isPrototypeValue(expression, target.scope ?? scope, context, seen)
+      )
+    ) {
+      return true;
     }
   }
-}
 
-function isAstNode(value: unknown): value is t.Node {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    typeof value.type === "string"
-  );
+  return false;
 }
 
 /** 写入目标是否指向某个原型对象（直接 `X.prototype`、别名或 `__proto__` 链）。 */
@@ -902,81 +868,6 @@ const resolveConstructorOfValue: ResolveConstructorOfValue = (
 
   return null;
 };
-
-/**
- * 调用目标解析为本地函数声明 / 函数表达式 / 箭头函数（含 IIFE，以及
- * `var f; f = function () {}` 这类由赋值引入的实现），并尽量带回函数自身作用域。
- */
-type ResolveCallableInfo = (
-  callNode: t.CallExpression,
-  scope: Scope | null | undefined
-) => CallableInfo | null;
-
-const resolveCallableInfo: ResolveCallableInfo = (callNode, scope) => {
-  const { callee } = callNode;
-
-  if (isFunctionNode(callee)) {
-    return { node: callee, scope: null };
-  }
-
-  if (!t.isIdentifier(callee)) {
-    return null;
-  }
-
-  const binding = scope?.getBinding(callee.name);
-
-  if (!binding) {
-    return null;
-  }
-
-  return resolveFunctionBindingInfo(binding);
-};
-
-type ResolveFunctionBindingInfo = (binding: Binding) => CallableInfo | null;
-
-const resolveFunctionBindingInfo: ResolveFunctionBindingInfo = (binding) => {
-  const bindingPath = binding.path;
-
-  if (bindingPath.isFunctionDeclaration()) {
-    return { node: bindingPath.node, scope: bindingPath.scope };
-  }
-
-  if (bindingPath.isVariableDeclarator()) {
-    const { init } = bindingPath.node;
-
-    if (isFunctionNode(init)) {
-      return { node: init, scope: bindingPath.get("init").scope };
-    }
-
-    // `var f; f = function () {}`：沿常量违规赋值解析最终实现。
-    for (const violation of binding.constantViolations) {
-      if (!violation.isAssignmentExpression()) {
-        continue;
-      }
-
-      const { left, right, operator } = violation.node;
-
-      if (
-        operator !== "=" ||
-        !t.isIdentifier(left, { name: binding.identifier.name })
-      ) {
-        continue;
-      }
-
-      if (isFunctionNode(right)) {
-        return { node: right, scope: violation.get("right").scope };
-      }
-    }
-  }
-
-  return null;
-};
-
-function isFunctionNode(
-  node: t.Node | null | undefined
-): node is t.FunctionExpression | t.ArrowFunctionExpression {
-  return t.isFunctionExpression(node) || t.isArrowFunctionExpression(node);
-}
 
 function isPrototypeKey(property: t.ObjectProperty) {
   if (!property.computed && t.isIdentifier(property.key)) {

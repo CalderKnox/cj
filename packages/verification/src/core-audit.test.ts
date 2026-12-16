@@ -98,6 +98,87 @@ describe("global object aliases", () => {
     expect(shadowed.hasDynamicCode).toBe(false);
   });
 
+  it("tracks destructuring writes, object-property aliases and parameter aliases", () => {
+    for (const code of [
+      'var g; ({ x: g } = { x: globalThis }); var k = "a"; g[k] = 1;',
+      'var g; ({ a: { b: g } } = { a: { b: window } }); var k = "a"; g[k] = 1;',
+      'var g; ({ x: g = globalThis } = {}); var k = "a"; g[k] = 1;',
+      'var g; [g] = [globalThis]; var k = "a"; g[k] = 1;',
+      'const holder = { g: globalThis }; const k = "a"; holder.g[k] = 1;',
+      'const holder = {}; holder.g = globalThis; const k = "a"; holder.g[k] = 1;',
+      'const holder = []; holder[0] = window; const g = holder[0]; const k = "a"; g[k] = 1;',
+      'const holder = { inner: { g: window } }; const g = holder.inner.g; const k = "a"; g[k] = 1;',
+      'const holder = { g: globalThis }; const { g } = holder; const k = "a"; g[k] = 1;',
+      'function f(g = globalThis) { var k = "a"; g[k] = 1; }',
+      'function f({ x: g } = { x: globalThis }) { var k = "a"; g[k] = 1; }',
+      'function f(g) { var k = "a"; g[k] = 1; } f(globalThis);',
+      '(function (g) { var k = "a"; g[k] = 1; })(window);',
+      'function f({ x: g }) { var k = "a"; g[k] = 1; } f({ x: globalThis });',
+    ]) {
+      expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+        true
+      );
+    }
+  });
+
+  it("detects dynamic code through destructured and parameter global aliases", () => {
+    for (const code of [
+      'var g; ({ x: g } = { x: globalThis }); const e = g.eval; e("1");',
+      'function f(g = globalThis) { const e = g.eval; e("1"); }',
+      'function f(g) { const e = g.eval; e("1"); } f(globalThis);',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+      expect(taint.hasDynamicCode, code).toBe(true);
+    }
+  });
+
+  it("does not promote non-global object properties, writes or parameters", () => {
+    for (const code of [
+      'const holder = { g: {} }; const k = "a"; holder.g[k] = 1;',
+      'const holder = {}; holder.g = {}; const k = "a"; holder.g[k] = 1;',
+      'const holder = {}; holder.g = globalThis; holder.other = {}; const k = "a"; holder.other[k] = 1;',
+      'const holder = { g: globalThis, other: {} }; const k = "a"; holder.other[k] = 1;',
+      'var g; ({ x: g } = { x: {} }); var k = "a"; g[k] = 1;',
+      'function f(g = {}) { var k = "a"; g[k] = 1; }',
+      'function f(g) { var k = "a"; g[k] = 1; } f({});',
+    ]) {
+      expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+        false
+      );
+    }
+
+    const nonGlobalCall = collectGlobalTaint(
+      programPathOf('function f(g) { const e = g.eval; e("1"); } f({});')
+    );
+
+    expect(nonGlobalCall.hasDynamicCode).toBe(false);
+  });
+
+  it("tracks object-property alias chains as generated", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 3 }),
+        fc.boolean(),
+        (depth, global) => {
+          const declarations: string[] = [];
+          let expression = global ? "globalThis" : "({})";
+
+          for (let index = 0; index < depth; index += 1) {
+            declarations.push(`var o${index} = { g: ${expression} };`);
+            expression = `o${index}.g`;
+          }
+
+          const code = `${declarations.join("")} var k = "x"; ${expression}[k] = 2;`;
+
+          expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+            global
+          );
+        }
+      ),
+      { numRuns: 50, seed: 0xa1_01 }
+    );
+  });
+
   it("resolves alias chains to a global or non-global target as generated", () => {
     fc.assert(
       fc.property(
@@ -185,6 +266,41 @@ describe("prototype aliases from defaults and value-producing expressions", () =
 
       expect(taint.prototypeTainted.has("*")).toBe(true);
       expect(taint.unobservableWrites.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("collects aliases from parameter defaults and factory chains", () => {
+    for (const code of [
+      'var k = "x"; function f(p = String.prototype) { p[k] = function () {}; }',
+      'var k = "x"; const f = (p = String.prototype) => { p[k] = function () {}; };',
+      'var k = "x"; function f({ prototype: p } = String) { p[k] = function () {}; }',
+      'var k = "x"; function f({ x: p = String.prototype } = {}) { p[k] = function () {}; }',
+      'var k = "x"; function get(p = String.prototype) { return p; } var p = get(); p[k] = function () {};',
+      'var flag = true; var k = "x"; var get = flag ? () => String.prototype : () => null; var p = get(); p[k] = function () {};',
+      'var flag = true; var k = "x"; var get; get = flag ? function () { return String.prototype; } : function () { return null; }; var p = get(); p[k] = function () {};',
+      'var flag = true; var k = "x"; var p = (flag ? function () { return String.prototype; } : function () { return null; })(); p[k] = function () {};',
+      'function make() { return function () { return String.prototype; }; } var k = "x"; var p = make()(); p[k] = function () {};',
+      'var flag = true; function make() { if (flag) return function () { return String.prototype; }; return function () { return null; }; } var k = "x"; var p = make()(); p[k] = function () {};',
+      'const holder = { get() { return String.prototype; } }; var k = "x"; var p = holder.get(); p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*")).toBe(true);
+      expect(taint.unobservableWrites.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("leaves non-prototype parameter defaults and factories untainted", () => {
+    for (const code of [
+      'var k = "x"; function f(p = {}) { p[k] = function () {}; }',
+      'var flag = true; var k = "x"; var get = flag ? () => ({}) : () => null; var p = get(); p[k] = function () {};',
+      'var k = "x"; function make() { return function () { return {}; }; } var p = make()(); p[k] = function () {};',
+      'const holder = { get() { return {}; } }; var k = "x"; var p = holder.get(); p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*")).toBe(false);
+      expect(taint.prototypeTainted.has("x")).toBe(false);
     }
   });
 
