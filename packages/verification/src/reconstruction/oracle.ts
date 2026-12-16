@@ -33,6 +33,12 @@ interface QuickJSOracleResult {
   truncated: boolean;
 }
 
+interface ReferenceErrorInfo {
+  name: string;
+  message: string;
+  code: string | null;
+}
+
 /**
  * 独立 oracle 组。
  *
@@ -274,7 +280,7 @@ function compareReference(
 
   if (!before.ok || !after.ok) {
     const matches =
-      !before.ok && !after.ok && before.error?.name === after.error?.name;
+      !before.ok && !after.ok && sameReferenceError(before.error, after.error);
 
     return {
       status: matches ? "match" : "mismatch",
@@ -288,6 +294,57 @@ function compareReference(
     before,
     after,
   };
+}
+
+function sameReferenceError(
+  left: ReferenceErrorInfo | null,
+  right: ReferenceErrorInfo | null
+) {
+  if (!left || !right) {
+    return false;
+  }
+
+  if (left.name !== right.name) {
+    return false;
+  }
+
+  if ((left.code ?? null) !== (right.code ?? null)) {
+    return false;
+  }
+
+  return (
+    referenceErrorMessage(left.message) === referenceErrorMessage(right.message)
+  );
+}
+
+/**
+ * 剥离解析器错误里的行列后缀，保留稳定原因。
+ *
+ * Babel 的语法错误消息形如 `Unexpected token (1:4)`，行号随排版变化；
+ * 同一错误原因在不同候选源码上可能位置不同，因此只比较首行原因。
+ */
+function referenceErrorMessage(message: string) {
+  const newline = message.indexOf("\n");
+  const head = newline === -1 ? message : message.slice(0, newline);
+  const trimmed = head.trimEnd();
+
+  if (!trimmed.endsWith(")")) {
+    return trimmed;
+  }
+
+  const open = trimmed.lastIndexOf("(");
+
+  if (open <= 0) {
+    return trimmed;
+  }
+
+  const tail = trimmed.slice(open + 1, -1);
+
+  if (!/^\d+:\d+$/.test(tail)) {
+    return trimmed;
+  }
+
+  return trimmed.slice(0, open).trimEnd();
 }
 
 function fingerprintOf(result: ReturnType<typeof execute>) {
