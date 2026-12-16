@@ -168,11 +168,13 @@ export const isolationProbes = [
     category: "isolation",
     description: "Error.stack 采用浏览器格式且不含引擎 / 宿主痕迹",
     code: '(function probeStack() { try { throw new Error("probe"); } catch (error) { return error.stack; } })()',
-    check(value) {
+    check(value, context) {
+      const frame = `    at probeStack (${context.config.location.href}:1:`;
+
       return (
         typeof value === "string" &&
         value.indexOf("Error: probe\n") === 0 &&
-        / {4}at probeStack \(https:\/\/example\.com\/:1:\d+\)/.test(value) &&
+        value.includes(frame) &&
         !/bundle\.js|quickjs|cj-engine|node:|file:|\/Users\/|\/home\/|internal\//i.test(
           value
         )

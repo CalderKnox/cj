@@ -130,22 +130,31 @@ export const identityProbes = [
     description: "location 字段、字符串化与 URL 解析",
     code: '({ href: location.href, origin: location.origin, text: String(location), resolved: new URL("/a?b=1#c", location.href).href })',
     check(value, context) {
+      const resolved = new URL("/a?b=1#c", context.config.location.href).href;
+
       return (
         isRecord(value) &&
         value.href === context.config.location.href &&
         value.origin === context.config.location.origin &&
         value.text === value.href &&
-        value.resolved === "https://example.com/a?b=1#c"
+        value.resolved === resolved
       );
     },
   },
   {
     id: "identity.location-mutation",
     category: "identity",
-    description: "location.hash 可写回读",
-    code: '(location.hash = "#probe", location.hash)',
-    check(value) {
-      return value === "#probe";
+    description: "location.hash 可写回读并同步 href",
+    code: '(function () { var before = location.href; location.hash = "#probe"; var value = { hash: location.hash, href: location.href }; location.href = before; value.restored = location.href === before; return value; })()',
+    check(value, context) {
+      const base = context.config.location.href.split("#")[0] ?? "";
+
+      return (
+        isRecord(value) &&
+        value.hash === "#probe" &&
+        value.href === base + "#probe" &&
+        value.restored === true
+      );
     },
   },
   {
@@ -226,7 +235,7 @@ export const identityProbes = [
     code: '({ offset: new Date(0).getTimezoneOffset(), hours: new Date(0).getHours(), utcHours: new Date(0).getUTCHours(), text: new Date(0).toString(), parsed: Date.parse("2020-01-01T00:00:00"), utcBase: Date.UTC(2020, 0, 1) })',
     check(value, context) {
       const offset = context.config.clock.timezoneOffsetMinutes;
-      const expectedHour = (((24 - offset / 60) % 24) + 24) % 24;
+      const expectedHour = Math.floor((((24 - offset / 60) % 24) + 24) % 24);
       const sign = offset <= 0 ? "+" : "-";
       const total = Math.abs(offset);
       const label =

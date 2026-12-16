@@ -20,8 +20,19 @@ export function loadQuickJSWasm() {
 
 /** 创建一个新的 QuickJS VM 实例，并收敛栈上限。 */
 export async function createQuickJSVM(options: CreateQuickJSVMOptions = {}) {
-  const wasm = await loadQuickJSWasm();
   const { maxStackSize, ...rest } = options;
+
+  if (maxStackSize != null) {
+    if (
+      typeof maxStackSize !== "number" ||
+      !Number.isFinite(maxStackSize) ||
+      maxStackSize < 0
+    ) {
+      throw new TypeError("maxStackSize must be a non-negative finite number");
+    }
+  }
+
+  const wasm = await loadQuickJSWasm();
 
   return QuickJS.create({
     ...rest,
@@ -29,10 +40,7 @@ export async function createQuickJSVM(options: CreateQuickJSVMOptions = {}) {
     ...(maxStackSize == null
       ? {}
       : {
-          maxStackSize: Math.min(
-            Math.max(0, Math.floor(maxStackSize)),
-            MAX_STACK_SIZE
-          ),
+          maxStackSize: Math.min(Math.floor(maxStackSize), MAX_STACK_SIZE),
         }),
   });
 }

@@ -90,11 +90,12 @@ export function runProbes(
     groups,
     results,
     digest: hashJson(
-      results.map(({ id, status, actual, reason }) => ({
+      results.map(({ id, status, actual, reason, valuesHash }) => ({
         id,
         status,
         actual,
         reason,
+        valuesHash,
       }))
     ),
   };
