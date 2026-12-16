@@ -9,6 +9,11 @@ interface CallRecord {
   options?: CallOptions;
 }
 
+interface MockAudit {
+  status: string;
+  rejection?: { code: string; message: string } | null;
+}
+
 type RestoreModule = typeof import("@cj/restore");
 
 /**
@@ -17,6 +22,8 @@ type RestoreModule = typeof import("@cj/restore");
 const state = vi.hoisted(() => ({
   // SAFETY: the mutable test log starts empty; the assertion fixes its element type.
   calls: [] as CallRecord[],
+  // SAFETY: tests only replace this with audit shapes the CLI boundary checks.
+  audit: { status: "verified", rejection: null } as MockAudit,
   stdout: "",
   stderr: "",
 }));
@@ -31,7 +38,7 @@ vi.mock(import("@cj/restore"), () => {
   const verified = (code: string) => ({
     code,
     changed: false,
-    audit: { status: "verified" },
+    audit: state.audit,
   });
 
   return {
@@ -89,6 +96,7 @@ function capture() {
 
 beforeEach(() => {
   state.calls = [];
+  state.audit = { status: "verified", rejection: null };
   state.stdout = "";
   state.stderr = "";
 });
@@ -135,4 +143,60 @@ describe("--decisions CLI wiring", () => {
     expect(state.calls).toHaveLength(0);
     expect(state.stderr).toContain("--decisions only applies to");
   });
+});
+
+describe("verified audit status handling", () => {
+  it("refuses an unverified clean result even with --no-strict", async () => {
+    state.audit = {
+      status: "unverified",
+      rejection: { code: "behavior-mismatch", message: "mismatch" },
+    };
+
+    const code = await runCli(["in.js", "--clean", "--no-strict"], capture());
+
+    expect(code).toBe(1);
+    expect(state.stdout).toBe("");
+    expect(state.stderr).toContain("refused an unverified result");
+    expect(state.stderr).toContain("--clean is always strict");
+  });
+
+  it("refuses an unverified result without explicit --no-strict", async () => {
+    state.audit = {
+      status: "unverified",
+      rejection: { code: "behavior-mismatch", message: "mismatch" },
+    };
+
+    const code = await runCli(["in.js", "--restore"], capture());
+
+    expect(code).toBe(1);
+    expect(state.stdout).toBe("");
+    expect(state.stderr).toContain("refused an unverified result");
+    expect(state.stderr).toContain("without --no-strict");
+  });
+
+  it("keeps an unverified result only for explicit --no-strict", async () => {
+    state.audit = {
+      status: "unverified",
+      rejection: { code: "behavior-mismatch", message: "mismatch" },
+    };
+
+    const code = await runCli(["in.js", "--restore", "--no-strict"], capture());
+
+    expect(code).toBe(0);
+    expect(state.stdout).toBe("var a = 1;");
+    expect(state.stderr).toContain("warning: restore kept an unverified");
+  });
+
+  it.each(["pending", "failed"])(
+    "fails closed on unexpected audit status %s",
+    async (status) => {
+      state.audit = { status, rejection: null };
+
+      const code = await runCli(["in.js", "--rebuild"], capture());
+
+      expect(code).toBe(1);
+      expect(state.stdout).toBe("");
+      expect(state.stderr).toContain("unexpected audit status");
+    }
+  );
 });

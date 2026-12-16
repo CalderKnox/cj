@@ -106,7 +106,13 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
   }
 
   if (parsed.meta.version) {
-    stdout.write(`${readPackageVersion()}\n`);
+    try {
+      stdout.write(`${readPackageVersion()}\n`);
+    } catch (error) {
+      stderr.write(`cj: cannot read version: ${errorMessage(error)}\n`);
+
+      return 1;
+    }
 
     return 0;
   }
@@ -339,12 +345,23 @@ async function runVerifiedCli(
     return 1;
   }
 
+  if (!result || typeof result.code !== "string") {
+    io.stderr.write(`cj: ${kind} returned a malformed result\n`);
+
+    return 1;
+  }
+
+  const audit: AuditResult | undefined = result.audit;
+
+  if (!audit || typeof audit.status !== "string") {
+    io.stderr.write(`cj: ${kind} returned a malformed audit result\n`);
+
+    return 1;
+  }
+
   if (auditPath) {
     try {
-      writeTextFile(
-        auditPath,
-        `${JSON.stringify(result.audit, jsonReplacer, 2)}\n`
-      );
+      writeTextFile(auditPath, `${JSON.stringify(audit, jsonReplacer, 2)}\n`);
     } catch (error) {
       io.stderr.write(
         `cj: cannot write ${auditPath}: ${errorMessage(error)}\n`
@@ -354,9 +371,9 @@ async function runVerifiedCli(
     }
   }
 
-  if (result.audit.status === "reverted") {
-    const rejection = result.audit.rejection;
+  const { rejection, status } = audit;
 
+  if (status === "reverted") {
     if (!rejection) {
       io.stderr.write(`cj: ${kind} reverted without rejection evidence\n`);
 
@@ -370,10 +387,28 @@ async function runVerifiedCli(
     return 1;
   }
 
-  if (result.audit.status === "unverified") {
+  if (status === "unverified") {
+    if (kind === "clean" || options.verification.strict !== false) {
+      io.stderr.write(
+        kind === "clean"
+          ? `cj: ${kind} refused an unverified result (--clean is always strict)\n`
+          : `cj: ${kind} refused an unverified result without --no-strict\n`
+      );
+
+      return 1;
+    }
+
     io.stderr.write(
-      `cj: warning: ${kind} kept an unverified result (${result.audit.rejection?.code ?? "unknown"})\n`
+      `cj: warning: ${kind} kept an unverified result (${rejection?.code ?? "unknown"})\n`
     );
+  }
+
+  if (status !== "verified" && status !== "unverified") {
+    io.stderr.write(
+      `cj: ${kind} returned unexpected audit status: ${JSON.stringify(status)}\n`
+    );
+
+    return 1;
   }
 
   if (!output) {
