@@ -1,9 +1,10 @@
 import process from "node:process";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 
-import { createSandbox, resolveConfig } from "@cj/engine";
+import { DEFAULT_LIMITS, createSandbox, resolveConfig } from "@cj/engine";
 import type { JsonObject } from "@cj/engine/hash.js";
 import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
+import { safeDump } from "@cj/engine/runtime/dump.js";
 import {
   normalizeDrainPayload,
   normalizeLogs,
@@ -971,6 +972,186 @@ describe("vm timeout and async guard provenance", () => {
     }
 
     expect(hostErrors).toEqual([]);
+  });
+});
+
+describe("quickjs decoder sandbox: concurrent preparation budgets", () => {
+  it("reserves replay execution budgets across concurrent prepareReplays calls", async () => {
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      maxReplayExecutions: 2,
+    });
+
+    await Promise.all([
+      sandbox.prepareReplays(["1 + 1"]),
+      sandbox.prepareReplays(["2 + 2"]),
+    ]);
+
+    const stats = sandbox.stats();
+
+    expect(stats.replay.executions).toBeLessThanOrEqual(2);
+    expect(stats.replay.refused).toBe(1);
+
+    const outcomes = [sandbox.evaluate("1 + 1"), sandbox.evaluate("2 + 2")];
+
+    expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1);
+    expect(outcomes.find((outcome) => !outcome.ok)).toMatchObject({
+      ok: false,
+      error: {
+        name: "SandboxError",
+        message: "replay execution budget exceeded",
+      },
+    });
+  });
+
+  it("reserves double-run direct budgets across concurrent prepare calls", async () => {
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      maxDirectExecutions: 3,
+      doubleRunDirect: true,
+    });
+
+    await Promise.all([sandbox.prepare(["1 + 1"]), sandbox.prepare(["2 + 2"])]);
+
+    expect(sandbox.stats().direct.executions).toBeLessThanOrEqual(3);
+
+    const outcomes = [sandbox.evaluate("1 + 1"), sandbox.evaluate("2 + 2")];
+
+    expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1);
+    expect(outcomes.find((outcome) => !outcome.ok)).toMatchObject({
+      ok: false,
+      error: {
+        name: "SandboxError",
+        message: "direct decoder budget exceeded",
+      },
+    });
+  });
+
+  it("keeps a replay refusal authoritative over a concurrent direct prepare", async () => {
+    const source = "1 + 1";
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      maxReplaySourceLength: 1,
+    });
+
+    await Promise.all([
+      sandbox.prepare([source]),
+      sandbox.prepareReplays([source]),
+    ]);
+
+    expect(sandbox.evaluate(source)).toMatchObject({
+      ok: false,
+      error: {
+        name: "SandboxError",
+        message: "replay source too large",
+      },
+    });
+  });
+
+  it("scrubs host paths from decoder failure messages", async () => {
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
+    const sources = [
+      'throw new Error("leak /Users/secret/app.js")',
+      'throw new Error("leak /home/secret/app.js")',
+    ];
+
+    await sandbox.prepare(sources);
+
+    for (const source of sources) {
+      const outcome = sandbox.evaluate(source);
+
+      expect(outcome.ok).toBe(false);
+
+      const message = outcome.ok ? "" : outcome.error.message;
+
+      expect(message).not.toMatch(/\/Users\/|\/home\//);
+      expect(message).toContain("<path>");
+    }
+  });
+});
+
+interface FakeDumpHandle {
+  readonly disposed: boolean;
+  readonly isUndefined: boolean;
+  readonly isNull: boolean;
+  readonly isBool: boolean;
+  readonly isNumber: boolean;
+  readonly isString: boolean;
+  readonly isBigInt: boolean;
+  readonly isProxy: boolean;
+  readonly isFunction: boolean;
+  readonly isSymbol: boolean;
+  readonly isObject: boolean;
+  readonly isArray: boolean;
+  readonly identity: number;
+  readonly className: string;
+  dispose: () => void;
+  getOwnPropertyNames: () => string[];
+  getOwnPropertyDescriptor: (
+    key: string
+  ) => { value: FakeDumpHandle } | undefined;
+}
+
+function makeDumpTree(levels: number) {
+  const handles: FakeDumpHandle[] = [];
+
+  for (let depth = 0; depth <= levels; depth++) {
+    handles.push({
+      disposed: false,
+      isUndefined: false,
+      isNull: false,
+      isBool: false,
+      isNumber: false,
+      isString: false,
+      isBigInt: false,
+      isProxy: false,
+      isFunction: false,
+      isSymbol: false,
+      isObject: true,
+      isArray: false,
+      identity: depth + 1,
+      className: "Object",
+      dispose() {},
+      getOwnPropertyNames: () => (depth === levels ? [] : ["a", "b"]),
+      getOwnPropertyDescriptor: (key) => {
+        const child =
+          depth === levels || (key !== "a" && key !== "b")
+            ? undefined
+            : handles[depth + 1];
+
+        return child ? { value: child } : undefined;
+      },
+    });
+  }
+
+  const root = handles[0];
+
+  if (!root) {
+    throw new Error("expected a dump handle");
+  }
+
+  return root;
+}
+
+describe("quickjs dump traversal budget", () => {
+  it("scales the node budget with relaxed explicit limits", () => {
+    const tree = makeDumpTree(19);
+    const relaxed = {
+      ...DEFAULT_LIMITS,
+      memoryLimitBytes: 256 * 1024 * 1024,
+    };
+
+    // SAFETY: the fake handle exposes only the descriptor-safe surface read by safeDump.
+    const handle = tree as never;
+    expect(safeDump(handle, relaxed)).not.toBeNull();
+  });
+
+  it("still fails closed beyond the default node budget", () => {
+    const tree = makeDumpTree(19);
+
+    // SAFETY: the fake handle exposes only the descriptor-safe surface read by safeDump.
+    const handle = tree as never;
+    expect(safeDump(handle, DEFAULT_LIMITS)).toBeNull();
   });
 });
 

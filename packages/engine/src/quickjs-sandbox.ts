@@ -2,7 +2,7 @@ import type { JSValueHandle, QuickJS } from "quickjs-wasi";
 
 import { INTERRUPT_TICKS_PER_MS } from "./runtime/limits.js";
 import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
-import { boundText } from "./runtime/result.js";
+import { sanitizeMessage } from "./runtime/result.js";
 
 const DEFAULT_LIMITS: Readonly<QuickJSSandboxLimits> = Object.freeze({
   timeoutMs: 1000,
@@ -352,6 +352,16 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
   const replayHandled = new Set<string>();
   let replayExecutions = 0;
   let replayBytes = 0;
+  let reservedDirectExecutions = 0;
+  let reservedDirectBytes = 0;
+  let reservedReplayExecutions = 0;
+  let reservedReplayBytes = 0;
+  const cacheDirect = (source: string, outcome: SandboxOutcome) => {
+    // A concurrent replay request owns the cache entry and its verdict.
+    if (!replayHandled.has(source)) {
+      cache.set(source, outcome);
+    }
+  };
   const stats: MutableSandboxStats = {
     direct: {
       sources: 0,
@@ -391,7 +401,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
     async prepare(sources: Iterable<string>) {
       for (const source of new Set(sources)) {
-        if (cache.has(source)) {
+        if (cache.has(source) || replayHandled.has(source)) {
           continue;
         }
 
@@ -399,52 +409,69 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
         const runsPerSource = limits.doubleRunDirect === true ? 2 : 1;
 
         if (
-          stats.direct.executions + runsPerSource >
+          stats.direct.executions + reservedDirectExecutions + runsPerSource >
             limits.maxDirectExecutions ||
-          stats.direct.bytes + sourceLength * runsPerSource >
+          stats.direct.bytes +
+            reservedDirectBytes +
+            sourceLength * runsPerSource >
             limits.maxDirectTotalBytes
         ) {
           stats.direct.refused += 1;
-          cache.set(source, failure("direct decoder budget exceeded"));
+          cacheDirect(source, failure("direct decoder budget exceeded"));
           continue;
         }
 
-        stats.direct.sources += 1;
-        stats.direct.executions += 1;
-        stats.direct.bytes += sourceLength;
+        reservedDirectExecutions += runsPerSource;
+        reservedDirectBytes += sourceLength * runsPerSource;
+        let pendingReserved = runsPerSource;
 
-        const outcome = await evaluate(limits, source);
+        try {
+          pendingReserved -= 1;
+          reservedDirectExecutions -= 1;
+          reservedDirectBytes -= sourceLength;
+          stats.direct.sources += 1;
+          stats.direct.executions += 1;
+          stats.direct.bytes += sourceLength;
 
-        if (!outcome.ok) {
-          stats.direct.failed += 1;
-          cache.set(source, outcome);
-          continue;
-        }
+          const outcome = await evaluate(limits, source);
 
-        if (limits.doubleRunDirect !== true) {
-          cache.set(source, outcome);
-          continue;
-        }
-
-        // verified clean：普通解码器也要在两个全新 VM 中各执行一次。
-        stats.direct.executions += 1;
-        stats.direct.bytes += sourceLength;
-
-        const second = await evaluate(limits, source);
-
-        stats.doubleRun.checked += 1;
-
-        if (second.ok && Object.is(second.value, outcome.value)) {
-          stats.doubleRun.agreed += 1;
-          cache.set(source, outcome);
-        } else {
-          if (second.ok) {
-            stats.doubleRun.mismatched += 1;
-          } else {
-            stats.doubleRun.failed += 1;
+          if (!outcome.ok) {
+            stats.direct.failed += 1;
+            cacheDirect(source, outcome);
+            continue;
           }
 
-          cache.set(source, failure("nondeterministic direct decoder"));
+          if (limits.doubleRunDirect !== true) {
+            cacheDirect(source, outcome);
+            continue;
+          }
+
+          // verified clean：普通解码器也要在两个全新 VM 中各执行一次。
+          pendingReserved -= 1;
+          reservedDirectExecutions -= 1;
+          reservedDirectBytes -= sourceLength;
+          stats.direct.executions += 1;
+          stats.direct.bytes += sourceLength;
+
+          const second = await evaluate(limits, source);
+
+          stats.doubleRun.checked += 1;
+
+          if (second.ok && Object.is(second.value, outcome.value)) {
+            stats.doubleRun.agreed += 1;
+            cacheDirect(source, outcome);
+          } else {
+            if (second.ok) {
+              stats.doubleRun.mismatched += 1;
+            } else {
+              stats.doubleRun.failed += 1;
+            }
+
+            cacheDirect(source, failure("nondeterministic direct decoder"));
+          }
+        } finally {
+          reservedDirectExecutions -= pendingReserved;
+          reservedDirectBytes -= sourceLength * pendingReserved;
         }
       }
     },
@@ -464,8 +491,8 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
         const budget = replayBudget(
           limits,
           source,
-          replayExecutions,
-          replayBytes
+          replayExecutions + reservedReplayExecutions,
+          replayBytes + reservedReplayBytes
         );
 
         if (!budget.ok) {
@@ -474,46 +501,63 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
           continue;
         }
 
-        const first = await evaluate(
-          limits,
-          source,
-          limits.maxReplaySourceLength
-        );
+        const sourceLength = source.length;
+        reservedReplayExecutions += 2;
+        reservedReplayBytes += sourceLength * 2;
+        let pendingReserved = 2;
 
-        replayExecutions += 1;
-        replayBytes += source.length;
-        stats.replay.executions += 1;
-        stats.replay.bytes += source.length;
+        try {
+          pendingReserved -= 1;
+          reservedReplayExecutions -= 1;
+          reservedReplayBytes -= sourceLength;
+          replayExecutions += 1;
+          replayBytes += sourceLength;
+          stats.replay.executions += 1;
+          stats.replay.bytes += sourceLength;
 
-        if (!first.ok) {
-          stats.replay.failed += 1;
-          cache.set(source, first);
-          continue;
-        }
+          const first = await evaluate(
+            limits,
+            source,
+            limits.maxReplaySourceLength
+          );
 
-        const second = await evaluate(
-          limits,
-          source,
-          limits.maxReplaySourceLength
-        );
-
-        replayExecutions += 1;
-        replayBytes += source.length;
-        stats.replay.executions += 1;
-        stats.replay.bytes += source.length;
-        stats.doubleRun.checked += 1;
-
-        if (second.ok && Object.is(second.value, first.value)) {
-          stats.doubleRun.agreed += 1;
-          cache.set(source, first);
-        } else {
-          if (second.ok) {
-            stats.doubleRun.mismatched += 1;
-          } else {
-            stats.doubleRun.failed += 1;
+          if (!first.ok) {
+            stats.replay.failed += 1;
+            cache.set(source, first);
+            continue;
           }
 
-          cache.set(source, failure("nondeterministic replay"));
+          pendingReserved -= 1;
+          reservedReplayExecutions -= 1;
+          reservedReplayBytes -= sourceLength;
+          replayExecutions += 1;
+          replayBytes += sourceLength;
+          stats.replay.executions += 1;
+          stats.replay.bytes += sourceLength;
+
+          const second = await evaluate(
+            limits,
+            source,
+            limits.maxReplaySourceLength
+          );
+
+          stats.doubleRun.checked += 1;
+
+          if (second.ok && Object.is(second.value, first.value)) {
+            stats.doubleRun.agreed += 1;
+            cache.set(source, first);
+          } else {
+            if (second.ok) {
+              stats.doubleRun.mismatched += 1;
+            } else {
+              stats.doubleRun.failed += 1;
+            }
+
+            cache.set(source, failure("nondeterministic replay"));
+          }
+        } finally {
+          reservedReplayExecutions -= pendingReserved;
+          reservedReplayBytes -= sourceLength * pendingReserved;
         }
       }
     },
@@ -614,7 +658,9 @@ const evaluate: Evaluate = async (
   } catch (error) {
     disposeThrown(error);
 
-    return failure(boundText(errorMessage(error), limits.maxStringLength).text);
+    return failure(
+      sanitizeMessage(errorMessage(error), limits.maxStringLength)
+    );
   } finally {
     vm?.dispose();
   }

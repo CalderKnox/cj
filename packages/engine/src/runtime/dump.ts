@@ -5,6 +5,7 @@ import type { RuntimeLimits } from "./limits.js";
 interface DumpLimits {
   readonly maxDepth: number;
   readonly maxEntries: number;
+  readonly maxNodes: number;
 }
 
 interface DumpState {
@@ -41,17 +42,32 @@ const MAX_DUMP_NODES = 1_000_000;
 const MIN_PROTOCOL_RECORD_KEYS = 16;
 
 function dumpLimitsOf(limits: RuntimeLimits) {
+  const maxEntries = Math.max(
+    limits.maxResultEntries,
+    limits.maxLogEntries,
+    MIN_PROTOCOL_RECORD_KEYS
+  );
+  // Scale the traversal budget with the caller's explicit host budgets so
+  // relaxed limits do not false-truncate a valid large payload, while keeping
+  // the fixed floor for default limits.
+  const memoryBound = Math.ceil(limits.memoryLimitBytes / 32);
+  const entryBound = maxEntries * (limits.maxResultDepth + 1);
+  const derivedNodes = Math.max(memoryBound, entryBound);
+  const maxNodes = Number.isFinite(derivedNodes)
+    ? Math.max(
+        MAX_DUMP_NODES,
+        Math.min(Math.floor(derivedNodes), Number.MAX_SAFE_INTEGER)
+      )
+    : MAX_DUMP_NODES;
+
   return {
     // Object entries add an entry tuple and may wrap each value in a property
     // descriptor node, so one guest depth level can add four protocol levels.
     maxDepth: limits.maxResultDepth * 4 + 8,
     // Protocol records (e.g. non-default accessor descriptors) carry up to
     // nine fields even when the caller's entry limit is smaller.
-    maxEntries: Math.max(
-      limits.maxResultEntries,
-      limits.maxLogEntries,
-      MIN_PROTOCOL_RECORD_KEYS
-    ),
+    maxEntries,
+    maxNodes,
   };
 }
 
@@ -157,7 +173,7 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
 
   state.nodes += 1;
 
-  if (state.nodes > MAX_DUMP_NODES) {
+  if (state.nodes > limits.maxNodes) {
     throw new Error("guest dump too large");
   }
 

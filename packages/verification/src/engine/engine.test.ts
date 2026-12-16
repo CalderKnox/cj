@@ -217,6 +217,33 @@ describe("engine evaluation contract", () => {
     expect(result.ok).toBe(false);
     expect(errorOf(result).message).toMatch(/disposed/);
   });
+
+  it("fails closed with truncated results after disposal on every runtime", async () => {
+    for (const runtime of ["quickjs", "vm"] as const) {
+      const sandbox = await createSandbox({ runtime, limits: LIMITS });
+      await sandbox.dispose();
+
+      expect(sandbox.evaluate("1")).toMatchObject({
+        ok: false,
+        truncated: true,
+        logs: [],
+        droppedLogs: 0,
+        timedOut: false,
+        sourceHash: null,
+        error: {
+          name: "SandboxError",
+          message: "sandbox disposed",
+          code: null,
+        },
+      });
+      expect(sandbox.drain(10, 10)).toEqual({
+        fired: 0,
+        truncated: true,
+        pending: 0,
+      });
+      expect(sandbox.takeAsyncError()).toBeNull();
+    }
+  });
 });
 
 describe("engine virtual clock", () => {

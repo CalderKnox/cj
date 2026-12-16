@@ -12,6 +12,7 @@ import { getRuntime, DEFAULT_RUNTIME } from "./runtime/index.js";
 import type { RuntimeId } from "./runtime/index.js";
 import { normalizeLimits } from "./runtime/limits.js";
 import type { RuntimeLimits } from "./runtime/limits.js";
+import { buildFailure } from "./runtime/result.js";
 import { resolveConfig } from "./shim/config.js";
 import type { ShimConfigInput } from "./shim/config.js";
 import { buildEnvironmentSource } from "./shim/environment.js";
@@ -78,6 +79,17 @@ export async function createSandbox(options: SandboxOptions = {}) {
   })) as RuntimeInstance;
 
   let disposed = false;
+
+  // Disposed invocations are incomplete observations: both runtime adapters
+  // fail closed with `truncated: true` and an explicit `code` field.
+  const disposedFailure = () =>
+    ({
+      ...buildFailure("SandboxError", "sandbox disposed", { truncated: true }),
+      runtime: runtimeId,
+      configHash,
+      environmentHash,
+    }) satisfies EngineEvaluation;
+
   const sandbox: EngineSandbox = {
     runtime: runtimeId,
     isolation: runtime.isolation,
@@ -96,20 +108,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
 
     evaluate(code: string, evalOptions: EngineEvalOptions = {}) {
       if (disposed) {
-        return {
-          ok: false,
-          value: undefined,
-          truncated: false,
-          logs: [],
-          droppedLogs: 0,
-          error: { name: "SandboxError", message: "sandbox disposed" },
-          timedOut: false,
-          durationMs: 0,
-          sourceHash: null,
-          runtime: runtimeId,
-          configHash,
-          environmentHash,
-        } satisfies EngineEvaluation;
+        return disposedFailure();
       }
 
       const result = instance.evaluate(code, evalOptions);
@@ -127,20 +126,7 @@ export async function createSandbox(options: SandboxOptions = {}) {
 
     invokeCaptured(handle: EngineHandle) {
       if (disposed) {
-        return {
-          ok: false,
-          value: undefined,
-          truncated: true,
-          logs: [],
-          droppedLogs: 0,
-          error: { name: "SandboxError", message: "sandbox disposed" },
-          timedOut: false,
-          durationMs: 0,
-          sourceHash: null,
-          runtime: runtimeId,
-          configHash,
-          environmentHash,
-        } satisfies EngineEvaluation;
+        return disposedFailure();
       }
 
       if (typeof instance.invokeCaptured !== "function") {
@@ -169,6 +155,10 @@ export async function createSandbox(options: SandboxOptions = {}) {
     },
 
     takeAsyncError() {
+      if (disposed) {
+        return null;
+      }
+
       return typeof instance.takeAsyncError === "function"
         ? instance.takeAsyncError()
         : null;
