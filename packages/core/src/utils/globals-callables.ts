@@ -127,6 +127,303 @@ export const callableInfosOfExpression: CallableInfosOfExpression = (
   return [];
 };
 
+interface CallableValueSource {
+  readonly node: t.Node;
+  readonly scope: Scope | null | undefined;
+}
+
+type ExpressionValueSources = (
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+) => CallableValueSource[];
+
+/** Resolve an expression to the literal/callable container values it may produce. */
+const expressionValueSources: ExpressionValueSources = (node, scope, seen) => {
+  if (!node) {
+    return [];
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return expressionValueSources(node.expression, scope, seen);
+  }
+
+  if (t.isSequenceExpression(node)) {
+    const last = node.expressions.at(-1);
+
+    return last ? expressionValueSources(last, scope, seen) : [];
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return [
+      ...expressionValueSources(node.consequent, scope, seen),
+      ...expressionValueSources(node.alternate, scope, seen),
+    ];
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return [
+      ...expressionValueSources(node.left, scope, seen),
+      ...expressionValueSources(node.right, scope, seen),
+    ];
+  }
+
+  if (t.isAssignmentExpression(node) && node.operator === "=") {
+    return expressionValueSources(node.right, scope, seen);
+  }
+
+  if (
+    t.isObjectExpression(node) ||
+    t.isArrayExpression(node) ||
+    isFunctionNode(node)
+  ) {
+    return [{ node, scope }];
+  }
+
+  if (t.isIdentifier(node)) {
+    const binding = scope?.getBinding(node.name);
+
+    if (!binding || seen.has(binding)) {
+      return [];
+    }
+
+    seen.add(binding);
+
+    try {
+      return bindingContainerValueSources(binding, seen);
+    } finally {
+      seen.delete(binding);
+    }
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const key = staticCallableMemberKey(node);
+
+    return key == null
+      ? []
+      : memberValueSourcesOf(node.object, key, scope, seen);
+  }
+
+  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+    return callReturnValueSources(node, scope, seen);
+  }
+
+  return [];
+};
+
+function bindingContainerValueSources(binding: Binding, seen: CallableSeen) {
+  const results: CallableValueSource[] = [];
+  const bindingPath = binding.path;
+
+  if (bindingPath.isFunctionDeclaration()) {
+    results.push({ node: bindingPath.node, scope: bindingPath.scope });
+  } else if (bindingPath.isVariableDeclarator()) {
+    const { id, init } = bindingPath.node;
+
+    if (init && t.isIdentifier(id)) {
+      results.push(...expressionValueSources(init, binding.scope, seen));
+    }
+  }
+
+  for (const violation of binding.constantViolations) {
+    if (
+      violation.isAssignmentExpression() &&
+      violation.node.operator === "=" &&
+      t.isIdentifier(violation.node.left, {
+        name: binding.identifier.name,
+      })
+    ) {
+      results.push(
+        ...expressionValueSources(violation.node.right, violation.scope, seen)
+      );
+    }
+  }
+
+  return results;
+}
+
+type CallReturnValueSources = (
+  callNode: t.CallExpression | t.OptionalCallExpression,
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+) => CallableValueSource[];
+const callReturnValueSources: CallReturnValueSources = (
+  callNode,
+  scope,
+  seen
+) => {
+  const results: CallableValueSource[] = [];
+
+  for (const callee of callableInfosOfExpression(
+    callNode.callee,
+    scope,
+    seen
+  )) {
+    if (seen.has(callee.node)) {
+      continue;
+    }
+
+    seen.add(callee.node);
+
+    try {
+      const returnScope = callee.scope ?? scope;
+
+      for (const expression of functionReturnArguments(callee.node)) {
+        if (expression) {
+          results.push(
+            ...expressionValueSources(expression, returnScope, seen)
+          );
+        }
+      }
+    } finally {
+      seen.delete(callee.node);
+    }
+  }
+
+  return results;
+};
+
+type MemberValueSourcesOf = (
+  objectNode: t.Node | null | undefined,
+  key: string,
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+) => CallableValueSource[];
+const memberValueSourcesOf: MemberValueSourcesOf = (
+  objectNode,
+  key,
+  scope,
+  seen
+) => {
+  const results: CallableValueSource[] = [];
+
+  for (const candidate of expressionValueSources(objectNode, scope, seen)) {
+    const node = unwrapExpressionNode(candidate.node);
+
+    if (!node) {
+      continue;
+    }
+
+    if (t.isObjectExpression(node)) {
+      results.push(
+        ...objectMemberValueSources(node, key, candidate.scope, seen)
+      );
+    } else if (t.isArrayExpression(node)) {
+      results.push(
+        ...arrayMemberValueSources(node, key, candidate.scope, seen)
+      );
+    }
+  }
+
+  return results;
+};
+
+function objectMemberValueSources(
+  node: t.ObjectExpression,
+  key: string,
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+) {
+  const results: CallableValueSource[] = [];
+
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property)) {
+      results.push(
+        ...memberValueSourcesOf(property.argument, key, scope, seen)
+      );
+      continue;
+    }
+
+    if (t.isObjectMethod(property)) {
+      if (staticObjectMemberKey(property) !== key) {
+        continue;
+      }
+
+      if (property.kind === "get") {
+        for (const expression of functionReturnArguments(property)) {
+          if (expression) {
+            results.push({ node: expression, scope });
+          }
+        }
+      }
+
+      continue;
+    }
+
+    if (t.isObjectProperty(property)) {
+      const staticKey = staticObjectMemberKey(property);
+
+      if (staticKey == null ? property.computed : staticKey === key) {
+        results.push({ node: property.value, scope });
+      }
+    }
+  }
+
+  return results;
+}
+
+function arrayMemberValueSources(
+  node: t.ArrayExpression,
+  key: string,
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+) {
+  const index = arrayIndexFromKey(key);
+
+  if (index == null) {
+    return [];
+  }
+
+  const hasEarlierSpread = node.elements
+    .slice(0, index + 1)
+    .some((element) => element !== null && t.isSpreadElement(element));
+
+  if (!hasEarlierSpread) {
+    const target = node.elements[index];
+
+    return target && !t.isSpreadElement(target)
+      ? [{ node: target, scope }]
+      : [];
+  }
+
+  return allArrayValueSources(node.elements, scope, seen);
+}
+
+function allArrayValueSources(
+  elements: readonly (t.Expression | t.SpreadElement | null)[],
+  scope: Scope | null | undefined,
+  seen: CallableSeen
+): CallableValueSource[] {
+  const results: CallableValueSource[] = [];
+
+  for (const element of elements) {
+    if (!element) {
+      continue;
+    }
+
+    if (!t.isSpreadElement(element)) {
+      results.push({ node: element, scope });
+      continue;
+    }
+
+    for (const source of expressionValueSources(
+      element.argument,
+      scope,
+      seen
+    )) {
+      const candidate = unwrapExpressionNode(source.node);
+
+      if (candidate && t.isArrayExpression(candidate)) {
+        results.push(
+          ...allArrayValueSources(candidate.elements, source.scope, seen)
+        );
+      }
+    }
+  }
+
+  return results;
+}
+
 type CallableInfosOfPath = (
   path: NodePath<t.Node | null> | null | undefined,
   seen: CallableSeen
@@ -180,7 +477,7 @@ const callableInfosOfPath: CallableInfosOfPath = (path, seen) => {
       : callableInfosFromObjectPath(path.get("object"), key, seen);
   }
 
-  if (path.isCallExpression()) {
+  if (path.isCallExpression() || path.isOptionalCallExpression()) {
     return callableInfosReturnedByCall(path.node, path.scope, seen);
   }
 
@@ -339,6 +636,18 @@ const callableInfosFromObjectPath: CallableInfosFromObjectPath = (
     return callableInfosFromArrayPath(objectPath, key, seen);
   }
 
+  if (
+    objectPath.isMemberExpression() ||
+    objectPath.isOptionalMemberExpression()
+  ) {
+    return callableInfosOfMemberObject(
+      objectPath.node,
+      key,
+      objectPath.scope,
+      seen
+    );
+  }
+
   if (objectPath.isCallExpression() || objectPath.isOptionalCallExpression()) {
     return callableInfosOfMemberOnCall(
       objectPath.node,
@@ -420,6 +729,29 @@ const callableInfosOfMemberObject: CallableInfosOfMemberObject = (
 
   if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
     return callableInfosOfMemberOnCall(node, key, scope, seen);
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const innerKey = staticCallableMemberKey(node);
+
+    if (innerKey == null) {
+      return [];
+    }
+
+    const results: CallableInfo[] = [];
+
+    for (const source of memberValueSourcesOf(
+      node.object,
+      innerKey,
+      scope,
+      seen
+    )) {
+      results.push(
+        ...callableInfosOfMemberObject(source.node, key, source.scope, seen)
+      );
+    }
+
+    return results;
   }
 
   if (!t.isIdentifier(node)) {
@@ -520,14 +852,22 @@ const callableInfosOfAllArrayElements: CallableInfosOfAllArrayElements = (
     if (elementPath.isSpreadElement()) {
       const argumentPath = elementPath.get("argument");
 
-      if (argumentPath.isArrayExpression()) {
-        // SAFETY: Babel child path arrays may include nullable path slots; callableInfosOfPath skips paths without nodes.
-        const argumentElements = argumentPath.get(
-          "elements"
-        ) as readonly NodePath[];
-        results.push(
-          ...callableInfosOfAllArrayElements(argumentElements, seen)
-        );
+      for (const source of expressionValueSources(
+        argumentPath.node,
+        argumentPath.scope,
+        seen
+      )) {
+        const candidate = unwrapExpressionNode(source.node);
+
+        if (candidate && t.isArrayExpression(candidate)) {
+          results.push(
+            ...callableInfosOfAllRawArrayElements(
+              candidate.elements,
+              source.scope,
+              seen
+            )
+          );
+        }
       }
 
       continue;
@@ -592,14 +932,22 @@ const callableInfosOfAllRawArrayElements: CallableInfosOfAllRawArrayElements = (
     }
 
     if (t.isSpreadElement(element)) {
-      if (t.isArrayExpression(element.argument)) {
-        results.push(
-          ...callableInfosOfAllRawArrayElements(
-            element.argument.elements,
-            scope,
-            seen
-          )
-        );
+      for (const source of expressionValueSources(
+        element.argument,
+        scope,
+        seen
+      )) {
+        const candidate = unwrapExpressionNode(source.node);
+
+        if (candidate && t.isArrayExpression(candidate)) {
+          results.push(
+            ...callableInfosOfAllRawArrayElements(
+              candidate.elements,
+              source.scope,
+              seen
+            )
+          );
+        }
       }
 
       continue;
@@ -745,11 +1093,9 @@ const callableInfosFromRawObject: CallableInfosFromRawObject = (
 
   for (const property of node.properties) {
     if (t.isSpreadElement(property)) {
-      if (t.isObjectExpression(property.argument)) {
-        results.push(
-          ...callableInfosFromRawObject(property.argument, key, scope, seen)
-        );
-      }
+      results.push(
+        ...callableInfosOfMemberObject(property.argument, key, scope, seen)
+      );
 
       continue;
     }
@@ -773,7 +1119,7 @@ const callableInfosFromRawObject: CallableInfosFromRawObject = (
 };
 
 type CallableInfosReturnedByCall = (
-  callNode: t.CallExpression,
+  callNode: t.CallExpression | t.OptionalCallExpression,
   scope: Scope | null | undefined,
   seen: CallableSeen
 ) => CallableInfo[];

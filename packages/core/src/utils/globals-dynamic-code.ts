@@ -201,10 +201,15 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
         return;
       }
 
-      // Object.defineProperty / Reflect.defineProperty / Reflect.set:
-      // 第二个实参是成员键；target 本身若是全局对象上的成员链，链上名字也
-      // 可能指向顶层绑定（`Object.defineProperty(globalThis.P, "m", ...)`）。
-      if (method === "defineProperty" || method === "set") {
+      // Object.defineProperty / Reflect.defineProperty / Reflect.set /
+      // Reflect.deleteProperty: 第二个实参是成员键；target 本身若是全局对象
+      // 上的成员链，链上名字也可能指向顶层绑定
+      // （`Object.defineProperty(globalThis.P, "m", ...)`）。
+      if (
+        method === "defineProperty" ||
+        method === "set" ||
+        method === "deleteProperty"
+      ) {
         addMemberWrite(args[0]);
         addStatic(staticStringValue(args[1]?.node));
 
@@ -409,7 +414,11 @@ export function isReflectPrototypeWrite(
 
   const method = staticMemberName(callee);
 
-  if (method !== "defineProperty" && method !== "set") {
+  if (
+    method !== "defineProperty" &&
+    method !== "set" &&
+    method !== "deleteProperty"
+  ) {
     return false;
   }
 

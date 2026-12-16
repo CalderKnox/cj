@@ -1,6 +1,7 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { getterReturnSources } from "./globals-alias-sources.js";
 import {
   callableInfosOfExpression,
   functionReturnArguments,
@@ -15,6 +16,7 @@ export interface PrototypeAliasContext {
   readonly prototypeAliases: Set<Binding>;
   readonly constructorAliases: Map<Binding, string>;
   readonly holderAliases: Set<Binding>;
+  readonly unboundAliases: Set<string>;
 }
 
 /** 原型被整体改写时，可能影响本 pass 折叠判定的内建构造器。 */
@@ -90,6 +92,7 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
     prototypeAliases: new Set(),
     constructorAliases: new Map(),
     holderAliases: new Set(),
+    unboundAliases: new Set(),
   };
 
   // 传递别名需要多轮；别名链深度在实践中很小，设置上限避免病态输入。
@@ -208,6 +211,15 @@ function addAliasBinding(
   const binding = scope.getBinding(name);
 
   if (!binding) {
+    if (
+      !context.unboundAliases.has(name) &&
+      (isPrototypeValue(init, scope, context) ||
+        isPrototypeHolder(init, scope, context))
+    ) {
+      context.unboundAliases.add(name);
+      onChange();
+    }
+
     return;
   }
 
@@ -414,8 +426,13 @@ function collectDestructuredAliases(
 
     const binding = scope.getBinding(value.name);
 
-    if (binding && !context.prototypeAliases.has(binding)) {
-      context.prototypeAliases.add(binding);
+    if (binding) {
+      if (!context.prototypeAliases.has(binding)) {
+        context.prototypeAliases.add(binding);
+        onChange();
+      }
+    } else if (!context.unboundAliases.has(value.name)) {
+      context.unboundAliases.add(value.name);
       onChange();
     }
   }
@@ -431,8 +448,13 @@ function collectPatternPrototypeBindings(
   for (const name of patternBindingNames(pattern)) {
     const binding = scope.getBinding(name);
 
-    if (binding && !context.prototypeAliases.has(binding)) {
-      context.prototypeAliases.add(binding);
+    if (binding) {
+      if (!context.prototypeAliases.has(binding)) {
+        context.prototypeAliases.add(binding);
+        onChange();
+      }
+    } else if (!context.unboundAliases.has(name)) {
+      context.unboundAliases.add(name);
       onChange();
     }
   }
@@ -568,7 +590,11 @@ export function isPrototypeValue(
   if (t.isIdentifier(node)) {
     const binding = scope?.getBinding(node.name);
 
-    return Boolean(binding && context.prototypeAliases.has(binding));
+    if (binding) {
+      return context.prototypeAliases.has(binding);
+    }
+
+    return context.unboundAliases.has(node.name);
   }
 
   if (t.isParenthesizedExpression(node)) {
@@ -654,26 +680,63 @@ const isPrototypeHolder: IsPrototypeHolder = (node, scope, context) => {
   if (t.isIdentifier(node)) {
     const binding = scope?.getBinding(node.name);
 
-    return Boolean(binding && context.holderAliases.has(binding));
+    if (binding) {
+      return context.holderAliases.has(binding);
+    }
+
+    return context.unboundAliases.has(node.name);
   }
 
   if (t.isObjectExpression(node)) {
-    return node.properties.some(
-      (property) =>
+    return node.properties.some((property) => {
+      if (t.isSpreadElement(property)) {
+        return (
+          isPrototypeValue(property.argument, scope, context) ||
+          isPrototypeHolder(property.argument, scope, context)
+        );
+      }
+
+      if (t.isObjectMethod(property)) {
+        if (property.kind !== "get") {
+          return false;
+        }
+
+        return (
+          scope != null &&
+          getterReturnSources(property, scope).some(
+            (source) =>
+              isPrototypeValue(source.node, source.scope, context) ||
+              isPrototypeHolder(source.node, source.scope, context)
+          )
+        );
+      }
+
+      return (
         t.isObjectProperty(property) &&
         (isPrototypeValue(property.value, scope, context) ||
           isPrototypeHolder(property.value, scope, context))
-    );
+      );
+    });
   }
 
   if (t.isArrayExpression(node)) {
-    return node.elements.some(
-      (element) =>
-        element != null &&
-        !t.isSpreadElement(element) &&
-        (isPrototypeValue(element, scope, context) ||
-          isPrototypeHolder(element, scope, context))
-    );
+    return node.elements.some((element) => {
+      if (element == null) {
+        return false;
+      }
+
+      if (t.isSpreadElement(element)) {
+        return (
+          isPrototypeValue(element.argument, scope, context) ||
+          isPrototypeHolder(element.argument, scope, context)
+        );
+      }
+
+      return (
+        isPrototypeValue(element, scope, context) ||
+        isPrototypeHolder(element, scope, context)
+      );
+    });
   }
 
   return false;
@@ -697,7 +760,11 @@ function isHolderMember(
 
   const binding = scope?.getBinding(root.name);
 
-  return Boolean(binding && context.holderAliases.has(binding));
+  if (binding) {
+    return context.holderAliases.has(binding);
+  }
+
+  return context.unboundAliases.has(root.name);
 }
 
 function holderRootIdentifier(node: t.Node) {
@@ -846,7 +913,11 @@ function isPrototypeWriteTarget(
   if (t.isIdentifier(node)) {
     const binding = scope?.getBinding(node.name);
 
-    return Boolean(binding && context.prototypeAliases.has(binding));
+    if (binding) {
+      return context.prototypeAliases.has(binding);
+    }
+
+    return context.unboundAliases.has(node.name);
   }
 
   if (isHolderMember(node, scope, context)) {
@@ -873,7 +944,11 @@ export function isIntrinsicPrototypeTarget(
   if (t.isIdentifier(node)) {
     const binding = scope?.getBinding(node.name);
 
-    return Boolean(binding && context.prototypeAliases.has(binding));
+    if (binding) {
+      return context.prototypeAliases.has(binding);
+    }
+
+    return context.unboundAliases.has(node.name);
   }
 
   if (isHolderMember(node, scope, context)) {

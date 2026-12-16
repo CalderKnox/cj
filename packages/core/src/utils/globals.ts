@@ -2,6 +2,10 @@ import type { NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
+  resetGlobalAliasSourceCache,
+  staticObjectPropertyName,
+} from "./globals-alias-sources.js";
+import {
   addPrototypeName,
   collectGlobalMemberWrites,
   descriptorIsObservable,
@@ -95,6 +99,7 @@ const globalTaintMemo = new WeakMap<t.Program, GlobalTaintMemoEntry>();
 /** 开始新一轮变换；使上一轮的全程序分析缓存失效。 */
 export function beginGlobalAnalysisRound() {
   globalAnalysisGeneration += 1;
+  resetGlobalAliasSourceCache();
 }
 
 /**
@@ -135,18 +140,46 @@ export function collectGlobalTaint(programPath: NodePath<t.Program>) {
   return value;
 }
 
+interface TaintScanState {
+  readonly tainted: Set<string>;
+  readonly prototypeTainted: Set<string>;
+  readonly unobservableWrites: (number | null | undefined)[];
+  readonly aliases: PrototypeAliasContext;
+  hasDirectEval: boolean;
+  hasDynamicCode: boolean;
+  hasWith: boolean;
+}
+
+type CallPath = NodePath<t.CallExpression | t.OptionalCallExpression>;
+type CallArguments = readonly (
+  | t.Expression
+  | t.SpreadElement
+  | t.ArgumentPlaceholder
+)[];
+
 function computeGlobalTaint(programPath: NodePath<t.Program>) {
-  const tainted = new Set<string>();
-  const prototypeTainted = new Set<string>();
-  const unobservableWrites: (number | null | undefined)[] = [];
-  const aliases = collectPrototypeAliases(programPath);
-  let hasDirectEval = false;
-  let hasDynamicCode = false;
-  let hasWith = false;
+  const state: TaintScanState = {
+    tainted: new Set<string>(),
+    prototypeTainted: new Set<string>(),
+    unobservableWrites: [],
+    aliases: collectPrototypeAliases(programPath),
+    hasDirectEval: false,
+    hasDynamicCode: false,
+    hasWith: false,
+  };
+  const markTarget = (node: t.Node | null | undefined, scope: Scope) =>
+    addAssignmentTarget(
+      node,
+      state.tainted,
+      state.prototypeTainted,
+      state.unobservableWrites,
+      scope,
+      state.aliases
+    );
 
   programPath.traverse({
     WithStatement() {
-      hasWith = true;
+      state.hasWith = true;
     },
     ReferencedIdentifier(path) {
       const { name } = path.node;
@@ -158,258 +191,331 @@ function computeGlobalTaint(programPath: NodePath<t.Program>) {
         (name === "eval" || name === "Function") &&
         !path.scope.getBinding(name)
       ) {
-        hasDynamicCode = true;
+        state.hasDynamicCode = true;
       }
     },
     MemberExpression(path) {
       if (isGlobalDynamicMember(path)) {
-        hasDynamicCode = true;
+        state.hasDynamicCode = true;
       }
     },
     OptionalMemberExpression(path) {
       if (isGlobalDynamicMember(path)) {
-        hasDynamicCode = true;
+        state.hasDynamicCode = true;
       }
     },
     NewExpression(path) {
       if (isDynamicCallee(path.node.callee, path.scope)) {
-        hasDynamicCode = true;
+        state.hasDynamicCode = true;
       }
     },
     AssignmentExpression(path) {
-      addAssignmentTarget(
-        path.node.left,
-        tainted,
-        prototypeTainted,
-        unobservableWrites,
-        path.scope,
-        aliases
-      );
+      markTarget(path.node.left, path.scope);
     },
     UpdateExpression(path) {
-      addAssignmentTarget(
-        path.node.argument,
-        tainted,
-        prototypeTainted,
-        unobservableWrites,
-        path.scope,
-        aliases
-      );
+      markTarget(path.node.argument, path.scope);
     },
     ForInStatement(path) {
-      addAssignmentTarget(
-        path.node.left,
-        tainted,
-        prototypeTainted,
-        unobservableWrites,
-        path.scope,
-        aliases
-      );
+      markTarget(path.node.left, path.scope);
     },
     ForOfStatement(path) {
-      addAssignmentTarget(
-        path.node.left,
-        tainted,
-        prototypeTainted,
-        unobservableWrites,
-        path.scope,
-        aliases
-      );
+      markTarget(path.node.left, path.scope);
     },
     UnaryExpression(path) {
-      // 原型成员删除也是写入，但不进入命名的 `tainted` 集合。
+      // 删除全局 / 原型成员同样是可观察写入。
       if (path.node.operator === "delete") {
-        addAssignmentTarget(
-          path.node.argument,
-          new Set(),
-          prototypeTainted,
-          unobservableWrites,
-          path.scope,
-          aliases
-        );
+        markTarget(path.node.argument, path.scope);
       }
     },
     ObjectExpression(path) {
       if (hasProtoKey(path.node)) {
-        unobservableWrites.push(path.node.start);
+        state.unobservableWrites.push(path.node.start);
       }
     },
     "CallExpression|OptionalCallExpression"(path) {
-      const { callee, arguments: args } = path.node;
-
-      if (
-        path.isCallExpression() &&
-        t.isIdentifier(callee, { name: "eval" }) &&
-        !path.scope.getBinding("eval")
-      ) {
-        hasDirectEval = true;
-      }
-
-      if (isDynamicCallee(callee, path.scope)) {
-        hasDynamicCode = true;
-      }
-
-      // 把原型对象作为实参传递在真实 bundle 中很罕见；无法追踪被调函数如何
-      // 使用它时，保守地把整个原型命名空间标记为不确定。这条规则覆盖了
-      // 参数写入、成员调用、多级包装以及先声明后赋值的被调函数。
-      if (
-        args.some(
-          (argument) =>
-            !t.isSpreadElement(argument) &&
-            isPrototypeValue(argument, path.scope, aliases)
-        )
-      ) {
-        prototypeTainted.add(PROTOTYPE_WILDCARD);
-        unobservableWrites.push(path.node.start);
-      }
-
-      if (
-        !t.isMemberExpression(callee) &&
-        !t.isOptionalMemberExpression(callee)
-      ) {
-        return;
-      }
-
-      const calleeMember = callee;
-      const method = staticMemberName(calleeMember);
-
-      if (method == null) {
-        return;
-      }
-
-      // Reflect.set / Reflect.defineProperty 直接写原型成员时，封闭运行时
-      // 指纹同样看不到；`isPrototypeValue` 覆盖 Object.getPrototypeOf 派生原型。
-      if (
-        isReflectPrototypeWrite(callee, args, path.scope, (node) =>
-          isPrototypeValue(node, path.scope, aliases)
-        )
-      ) {
-        addPrototypeName(prototypeTainted, args[1]);
-        unobservableWrites.push(path.node.start);
-
-        return;
-      }
-
-      if (method === "defineProperty") {
-        if (
-          !isBuiltinReceiver(
-            calleeMember.object,
-            path.scope,
-            OBJECT_RECEIVER_NAMES
-          )
-        ) {
-          return;
-        }
-
-        // Object.defineProperty(target, "atob", ...)
-        const target = args[0];
-        const keyNode = args[1];
-
-        const targetIsPrototype = isPrototypeTarget(
-          target,
-          path.scope,
-          aliases
-        );
-
-        if (t.isStringLiteral(keyNode)) {
-          tainted.add(keyNode.value);
-
-          // 只有目标可解析为原型对象时才污染方法名。目标无关时写入只影响
-          // 该对象本身；原型实参经由调用边界传入的情况由上面的实参规则覆盖。
-          if (targetIsPrototype) {
-            prototypeTainted.add(keyNode.value);
-          }
-        } else if (targetIsPrototype) {
-          // 计算键无法确定改写了哪个成员：保守地污染整个原型命名空间。
-          prototypeTainted.add(PROTOTYPE_WILDCARD);
-        }
-
-        // 非枚举 / accessor / 符号键描述符写入指纹看不到的通道。
-        const staticKey =
-          t.isStringLiteral(keyNode) || t.isNumericLiteral(keyNode);
-
-        if (
-          targetIsPrototype ||
-          !staticKey ||
-          !descriptorIsObservable(args[2], path.scope)
-        ) {
-          unobservableWrites.push(path.node.start);
-        }
-
-        return;
-      }
-
-      // String.prototype.__defineGetter__("slice", fn) / __defineSetter__
-      if (method === "__defineGetter__" || method === "__defineSetter__") {
-        const target = calleeMember.object;
-        const keyNode = args[0];
-
-        const targetIsPrototype = isPrototypeTarget(
-          target,
-          path.scope,
-          aliases
-        );
-
-        if (t.isStringLiteral(keyNode)) {
-          if (
-            targetIsPrototype ||
-            PURE_STRING_METHOD_NAME_SET.has(keyNode.value)
-          ) {
-            prototypeTainted.add(keyNode.value);
-          }
-        } else if (targetIsPrototype) {
-          prototypeTainted.add(PROTOTYPE_WILDCARD);
-        }
-
-        // accessor 定义对指纹不透明：任何目标上的 getter / setter 都不可观测。
-        unobservableWrites.push(path.node.start);
-
-        return;
-      }
-
-      // Object.defineProperties / Object.assign / Object.setPrototypeOf 可以把
-      // 任意方法整体挂到内建原型上（含访问器与原型链替换）。
-      if (
-        method === "defineProperties" ||
-        method === "assign" ||
-        method === "setPrototypeOf"
-      ) {
-        const receiverNames =
-          method === "setPrototypeOf"
-            ? OBJECT_OR_REFLECT_RECEIVER_NAMES
-            : OBJECT_RECEIVER_NAMES;
-
-        if (
-          !isBuiltinReceiver(calleeMember.object, path.scope, receiverNames)
-        ) {
-          return;
-        }
-
-        if (isPrototypeTarget(args[0], path.scope, aliases)) {
-          prototypeTainted.add(PROTOTYPE_WILDCARD);
-          unobservableWrites.push(path.node.start);
-        }
-
-        // 原型链替换对指纹不透明；描述符表里的非枚举 / accessor 同理。
-        if (
-          method === "setPrototypeOf" ||
-          (method === "defineProperties" &&
-            descriptorsHaveUnobservable(args[1], path.scope))
-        ) {
-          unobservableWrites.push(path.node.start);
-        }
-      }
+      // SAFETY: the combined visitor only matches CallExpression or OptionalCallExpression nodes.
+      collectCallTaint(path as CallPath, state);
     },
   });
 
   return {
-    tainted,
-    prototypeTainted,
-    unobservableWrites,
-    hasDirectEval,
-    hasDynamicCode,
-    hasWith,
+    tainted: state.tainted,
+    prototypeTainted: state.prototypeTainted,
+    unobservableWrites: state.unobservableWrites,
+    hasDirectEval: state.hasDirectEval,
+    hasDynamicCode: state.hasDynamicCode,
+    hasWith: state.hasWith,
   };
+}
+
+function collectCallTaint(path: CallPath, state: TaintScanState) {
+  const { callee, arguments: args } = path.node;
+
+  if (
+    path.isCallExpression() &&
+    t.isIdentifier(callee, { name: "eval" }) &&
+    !path.scope.getBinding("eval")
+  ) {
+    state.hasDirectEval = true;
+  }
+
+  if (isDynamicCallee(callee, path.scope)) {
+    state.hasDynamicCode = true;
+  }
+
+  markPrototypeArgumentCall(path, args, state);
+
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
+    return;
+  }
+
+  const method = staticMemberName(callee);
+
+  if (method == null) {
+    return;
+  }
+
+  if (handleReflectPrototypeWrite(path, callee, args, state)) {
+    return;
+  }
+
+  if (handleReflectMutation(path, callee, method, args, state)) {
+    return;
+  }
+
+  if (method === "defineProperty") {
+    handleObjectDefineProperty(path, callee, args, state);
+
+    return;
+  }
+
+  if (method === "__defineGetter__" || method === "__defineSetter__") {
+    handleDefineAccessor(path, callee, args, state);
+
+    return;
+  }
+
+  if (
+    method === "defineProperties" ||
+    method === "assign" ||
+    method === "setPrototypeOf"
+  ) {
+    handleObjectAggregate(path, callee, method, args, state);
+  }
+}
+
+/**
+ * 把原型对象作为实参传递在真实 bundle 中很罕见；无法追踪被调函数如何
+ * 使用它时，保守地把整个原型命名空间标记为不确定。这条规则覆盖了
+ * 参数写入、成员调用、多级包装以及先声明后赋值的被调函数。
+ */
+function markPrototypeArgumentCall(
+  path: CallPath,
+  args: CallArguments,
+  state: TaintScanState
+) {
+  const passesPrototype = args.some(
+    (argument) =>
+      !t.isSpreadElement(argument) &&
+      isPrototypeValue(argument, path.scope, state.aliases)
+  );
+
+  if (!passesPrototype) {
+    return;
+  }
+
+  state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+  state.unobservableWrites.push(path.node.start);
+}
+
+type MemberCallee = t.MemberExpression | t.OptionalMemberExpression;
+
+function handleReflectPrototypeWrite(
+  path: CallPath,
+  callee: MemberCallee,
+  args: CallArguments,
+  state: TaintScanState
+) {
+  // Reflect.set / Reflect.defineProperty 直接写原型成员时，封闭运行时
+  // 指纹同样看不到；`isPrototypeValue` 覆盖 Object.getPrototypeOf 派生原型。
+  if (
+    !isReflectPrototypeWrite(callee, args, path.scope, (node) =>
+      isPrototypeValue(node, path.scope, state.aliases)
+    )
+  ) {
+    return false;
+  }
+
+  addPrototypeName(state.prototypeTainted, args[1]);
+  state.unobservableWrites.push(path.node.start);
+
+  return true;
+}
+
+function handleReflectMutation(
+  path: CallPath,
+  calleeMember: MemberCallee,
+  method: string,
+  args: CallArguments,
+  state: TaintScanState
+) {
+  if (
+    (method !== "set" &&
+      method !== "defineProperty" &&
+      method !== "deleteProperty") ||
+    !t.isIdentifier(calleeMember.object, { name: "Reflect" }) ||
+    path.scope.getBinding("Reflect")
+  ) {
+    return false;
+  }
+
+  const target = args[0];
+  const keyName = staticKeyName(args[1]);
+
+  if (keyName != null) {
+    state.tainted.add(keyName);
+  } else if (isGlobalObjectExpression(target, path.scope)) {
+    state.tainted.add(GLOBAL_MEMBER_WILDCARD);
+  }
+
+  if (
+    method === "defineProperty" &&
+    (isGlobalObjectExpression(target, path.scope) ||
+      !descriptorIsObservable(args[2], path.scope))
+  ) {
+    state.unobservableWrites.push(path.node.start);
+  }
+
+  return true;
+}
+
+function handleObjectDefineProperty(
+  path: CallPath,
+  calleeMember: MemberCallee,
+  args: CallArguments,
+  state: TaintScanState
+) {
+  if (
+    !isBuiltinReceiver(calleeMember.object, path.scope, OBJECT_RECEIVER_NAMES)
+  ) {
+    return;
+  }
+
+  // Object.defineProperty(target, "atob", ...)
+  const target = args[0];
+  const keyName = staticKeyName(args[1]);
+  const targetIsPrototype = isPrototypeTarget(
+    target,
+    path.scope,
+    state.aliases
+  );
+
+  if (keyName != null) {
+    state.tainted.add(keyName);
+
+    // 只有目标可解析为原型对象时才污染方法名。目标无关时写入只影响
+    // 该对象本身；原型实参经由调用边界传入的情况由上面的实参规则覆盖。
+    if (targetIsPrototype) {
+      state.prototypeTainted.add(keyName);
+    }
+  } else if (
+    targetIsPrototype ||
+    isGlobalObjectExpression(target, path.scope)
+  ) {
+    // 计算键无法确定改写了哪个成员：保守地污染整个原型命名空间。
+    if (targetIsPrototype) {
+      state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+    } else {
+      state.tainted.add(GLOBAL_MEMBER_WILDCARD);
+    }
+  }
+
+  // 非枚举 / accessor / 符号键描述符写入指纹看不到的通道。
+  if (
+    targetIsPrototype ||
+    keyName == null ||
+    !descriptorIsObservable(args[2], path.scope)
+  ) {
+    state.unobservableWrites.push(path.node.start);
+  }
+}
+
+function handleDefineAccessor(
+  path: CallPath,
+  calleeMember: MemberCallee,
+  args: CallArguments,
+  state: TaintScanState
+) {
+  // String.prototype.__defineGetter__("slice", fn) / __defineSetter__
+  const target = calleeMember.object;
+  const keyNode = args[0];
+  const targetIsPrototype = isPrototypeTarget(
+    target,
+    path.scope,
+    state.aliases
+  );
+
+  if (t.isStringLiteral(keyNode)) {
+    if (targetIsPrototype || PURE_STRING_METHOD_NAME_SET.has(keyNode.value)) {
+      state.prototypeTainted.add(keyNode.value);
+    }
+  } else if (targetIsPrototype) {
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+  }
+
+  // accessor 定义对指纹不透明：任何目标上的 getter / setter 都不可观测。
+  state.unobservableWrites.push(path.node.start);
+}
+
+function handleObjectAggregate(
+  path: CallPath,
+  calleeMember: MemberCallee,
+  method: "defineProperties" | "assign" | "setPrototypeOf",
+  args: CallArguments,
+  state: TaintScanState
+) {
+  // Object.defineProperties / Object.assign / Object.setPrototypeOf 可以把
+  // 任意方法整体挂到内建原型上（含访问器与原型链替换）。
+  const receiverNames =
+    method === "setPrototypeOf"
+      ? OBJECT_OR_REFLECT_RECEIVER_NAMES
+      : OBJECT_RECEIVER_NAMES;
+
+  if (!isBuiltinReceiver(calleeMember.object, path.scope, receiverNames)) {
+    return;
+  }
+
+  const targetIsPrototype = isPrototypeTarget(
+    args[0],
+    path.scope,
+    state.aliases
+  );
+  const targetIsGlobal = isGlobalObjectExpression(args[0], path.scope);
+  const uncertainTarget = targetIsGlobal || targetIsPrototype;
+
+  if (targetIsPrototype) {
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+    state.unobservableWrites.push(path.node.start);
+  }
+
+  if (method === "defineProperties") {
+    addSourcePropertyNames(args[1], state.tainted, uncertainTarget);
+  } else if (method === "assign") {
+    for (const source of args.slice(1)) {
+      addSourcePropertyNames(source, state.tainted, uncertainTarget);
+    }
+  } else if (method === "setPrototypeOf" && args[1]?.type !== "NullLiteral") {
+    addSourcePropertyNames(args[1], state.tainted, uncertainTarget);
+  }
+
+  // 原型链替换对指纹不透明；描述符表里的非枚举 / accessor 同理。
+  if (
+    method === "setPrototypeOf" ||
+    (method === "defineProperties" &&
+      descriptorsHaveUnobservable(args[1], path.scope))
+  ) {
+    state.unobservableWrites.push(path.node.start);
+  }
 }
 
 /**
@@ -520,7 +626,7 @@ export function isUnshadowedGlobal(
     return false;
   }
 
-  if (taint.tainted.has(name)) {
+  if (taint.tainted.has(name) || taint.tainted.has(GLOBAL_MEMBER_WILDCARD)) {
     return false;
   }
 
@@ -533,6 +639,66 @@ export function isUnshadowedGlobal(
   }
 
   return true;
+}
+
+function staticKeyName(node: t.Node | null | undefined) {
+  if (
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBigIntLiteral(node)
+  ) {
+    return String(node.value);
+  }
+
+  return null;
+}
+
+function sourcePropertyName(property: t.ObjectProperty | t.ObjectMethod) {
+  if (t.isObjectProperty(property)) {
+    return staticObjectPropertyName(property);
+  }
+
+  if (!property.computed && t.isIdentifier(property.key)) {
+    return property.key.name;
+  }
+
+  return staticKeyName(property.key);
+}
+
+function addSourcePropertyNames(
+  node: t.Node | null | undefined,
+  tainted: Set<string>,
+  uncertainTarget: boolean
+) {
+  if (!node) {
+    return;
+  }
+
+  if (!t.isObjectExpression(node)) {
+    if (uncertainTarget) {
+      tainted.add(GLOBAL_MEMBER_WILDCARD);
+    }
+
+    return;
+  }
+
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property)) {
+      if (uncertainTarget) {
+        tainted.add(GLOBAL_MEMBER_WILDCARD);
+      }
+
+      continue;
+    }
+
+    const name = sourcePropertyName(property);
+
+    if (name != null) {
+      tainted.add(name);
+    } else if (uncertainTarget) {
+      tainted.add(GLOBAL_MEMBER_WILDCARD);
+    }
+  }
 }
 
 function addAssignmentTarget(
@@ -627,6 +793,10 @@ function addAssignmentTarget(
     if (targetIsPrototype) {
       prototypeTainted.add(PROTOTYPE_WILDCARD);
       unobservableWrites.push(node.start);
+    }
+
+    if (isGlobalObjectExpression(node.object, scope)) {
+      tainted.add(GLOBAL_MEMBER_WILDCARD);
     }
 
     return;

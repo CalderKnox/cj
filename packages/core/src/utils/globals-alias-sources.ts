@@ -1,4 +1,4 @@
-import type { Binding, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
@@ -10,6 +10,9 @@ import {
   unwrapValueNode,
 } from "./globals-alias-values.js";
 import type { ExpressionSource } from "./globals-alias-values.js";
+import { getterReturnSources } from "./globals-getter-sources.js";
+
+export { getterReturnSources };
 
 export { staticMemberKey, staticObjectPropertyName, unwrapValueNode };
 
@@ -22,6 +25,18 @@ const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
   "frames",
   "top",
 ]);
+
+let unboundAssignmentCache = new WeakMap<
+  t.Program,
+  Map<string, ExpressionSource[]>
+>();
+const activeUnboundNames = new Set<string>();
+
+/** 使未绑定别名缓存失效（每轮变换开始时调用）。 */
+export function resetGlobalAliasSourceCache() {
+  unboundAssignmentCache = new WeakMap();
+  activeUnboundNames.clear();
+}
 
 /** 表达式是否指向全局对象（脚本顶层 this、未遮蔽的全局别名或局部别名）。 */
 export function isGlobalObjectExpression(
@@ -36,6 +51,140 @@ type IsGlobalObjectExpressionNode = (
   scope: Scope | null | undefined,
   seen: Set<Binding>
 ) => boolean;
+
+type UnboundNameHoldsGlobal = (
+  name: string,
+  scope: Scope | null | undefined,
+  seen: Set<Binding>
+) => boolean;
+
+const unboundNameHoldsGlobal: UnboundNameHoldsGlobal = (name, scope, seen) => {
+  if (!scope || activeUnboundNames.has(name)) {
+    return false;
+  }
+
+  const programPath = scope.getProgramParent().path;
+
+  if (!programPath?.isProgram()) {
+    return false;
+  }
+
+  const sources = unboundAssignmentSources(programPath).get(name) ?? [];
+
+  if (sources.length === 0) {
+    return false;
+  }
+
+  activeUnboundNames.add(name);
+
+  try {
+    return sources.some((source) =>
+      isGlobalObjectExpressionNode(source.node, source.scope, seen)
+    );
+  } finally {
+    activeUnboundNames.delete(name);
+  }
+};
+
+function unboundAssignmentSources(programPath: NodePath<t.Program>) {
+  const cached = unboundAssignmentCache.get(programPath.node);
+
+  if (cached) {
+    return cached;
+  }
+
+  const map = new Map<string, ExpressionSource[]>();
+  const add = (name: string, source: ExpressionSource) => {
+    const sources = map.get(name) ?? [];
+
+    sources.push(source);
+    map.set(name, sources);
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      if (path.node.operator !== "=") {
+        return;
+      }
+
+      const { left, right } = path.node;
+
+      if (t.isIdentifier(left)) {
+        if (!path.scope.getBinding(left.name)) {
+          add(left.name, { node: right, scope: path.scope });
+        }
+
+        return;
+      }
+
+      if (!t.isObjectPattern(left) && !t.isArrayPattern(left)) {
+        return;
+      }
+
+      const identifiers: t.Identifier[] = [];
+
+      collectPatternIdentifiers(left, identifiers);
+
+      for (const identifier of identifiers) {
+        if (path.scope.getBinding(identifier.name)) {
+          continue;
+        }
+
+        const sources = patternValueSources(
+          left,
+          identifier,
+          { node: right, scope: path.scope },
+          path.scope,
+          new Set<Binding>()
+        );
+
+        for (const source of sources) {
+          add(identifier.name, source);
+        }
+      }
+    },
+  });
+
+  unboundAssignmentCache.set(programPath.node, map);
+
+  return map;
+}
+
+function collectPatternIdentifiers(pattern: t.Node, results: t.Identifier[]) {
+  if (t.isIdentifier(pattern)) {
+    results.push(pattern);
+    return;
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    collectPatternIdentifiers(pattern.left, results);
+    return;
+  }
+
+  if (t.isRestElement(pattern)) {
+    collectPatternIdentifiers(pattern.argument, results);
+    return;
+  }
+
+  if (t.isObjectPattern(pattern)) {
+    for (const property of pattern.properties) {
+      collectPatternIdentifiers(
+        t.isRestElement(property) ? property.argument : property.value,
+        results
+      );
+    }
+
+    return;
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    for (const element of pattern.elements) {
+      if (element) {
+        collectPatternIdentifiers(element, results);
+      }
+    }
+  }
+}
 
 const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
   node,
@@ -59,7 +208,11 @@ const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
       return true;
     }
 
-    if (!binding || seen.has(binding)) {
+    if (!binding) {
+      return unboundNameHoldsGlobal(current.name, scope, seen);
+    }
+
+    if (seen.has(binding)) {
       return false;
     }
 
@@ -665,66 +818,6 @@ function objectMethodMayMatchKey(method: t.ObjectMethod, key: string | null) {
   }
 
   return true;
-}
-
-type GetterReturnSources = (
-  method: t.ObjectMethod,
-  scope: Scope
-) => ExpressionSource[];
-
-const getterReturnSources: GetterReturnSources = (method, scope) => {
-  const results: ExpressionSource[] = [];
-
-  collectGetterReturnSources(method.body, scope, results);
-
-  return results;
-};
-
-type CollectGetterReturnSources = (
-  node: t.Node | null | undefined,
-  scope: Scope,
-  results: ExpressionSource[]
-) => void;
-
-const collectGetterReturnSources: CollectGetterReturnSources = (
-  node,
-  scope,
-  results
-) => {
-  if (!node || t.isFunction(node) || t.isClass(node)) {
-    return;
-  }
-
-  if (t.isReturnStatement(node)) {
-    if (node.argument) {
-      results.push({ node: node.argument, scope });
-    }
-
-    return;
-  }
-
-  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
-    const child = Reflect.get(node, key);
-
-    if (Array.isArray(child)) {
-      for (const item of child) {
-        if (isAstNode(item)) {
-          collectGetterReturnSources(item, scope, results);
-        }
-      }
-    } else if (isAstNode(child)) {
-      collectGetterReturnSources(child, scope, results);
-    }
-  }
-};
-
-function isAstNode(value: unknown): value is t.Node {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    typeof value.type === "string"
-  );
 }
 
 function arrayIndexFromKey(key: string) {
