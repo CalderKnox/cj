@@ -1,5 +1,6 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { dynamicScopeReason } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { createStats } from "../../../model/stats.js";
@@ -7,12 +8,14 @@ import type { TransformStats } from "../../../model/stats.js";
 import {
   CODE_APPLY_THREW,
   GUARD_ANALYSIS,
+  KIND_PASS,
   KIND_SHORTHAND,
   applySafely,
   candidateFromPath,
   createContext,
   fail,
   hasDuplicateParameterNames,
+  programCandidate,
   recordVerdict,
   staticMemberName,
 } from "./shared.js";
@@ -51,6 +54,20 @@ export function shorthandPrePass({ stats }: { stats?: TransformStats } = {}) {
 
 /** 对 `{ x: x }` 候选执行属性简写恢复并记录裁决。 */
 export function runShorthand(context: Es6Context) {
+  // 动态作用域下绑定 / 成员可达性不可判定：直接 eval 与 with 可使转换后的
+  // 方法身份或对象绑定被字符串动态访问，与完整 pass 使用同一 fail-closed 契约。
+  const dynamic = dynamicScopeReason(context.programPath);
+
+  if (dynamic) {
+    recordVerdict(context, programCandidate(), {
+      kind: KIND_PASS,
+      verdict: "reject",
+      check: "dynamic-scope",
+      code: dynamic,
+    });
+    return;
+  }
+
   const candidates: NodePath<t.ObjectProperty | t.ObjectMethod>[] = [];
 
   context.programPath.traverse({
@@ -350,6 +367,13 @@ function methodBodySafe(
       if (!inner.isArrowFunctionExpression()) {
         inner.skip();
       }
+    },
+    Super(superPath) {
+      // 对象方法（getter / setter / 普通方法）的 `super` 沿对象原型查找：
+      // 原型方法可能以 `this.a` 观察被转换函数，或 `super` 调用本身把
+      // 函数身份带回调用方；函数属性不能静态证明无影响，保守拒绝。
+      unsafe = "super-reference";
+      superPath.stop();
     },
     ThisExpression(thisPath) {
       const parent = thisPath.parentPath;

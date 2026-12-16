@@ -1184,6 +1184,15 @@ const REFUSE_CASES = [
     code: "identity-escape",
     retain: "a: function",
   },
+  {
+    name: "sibling accessor uses super to observe a converted method",
+    input:
+      "(function () { Object.prototype.m = function () { return new this.a(); }; const o = { a: function () { return 1; }, get b() { return super.m(); } }; return o.b(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "super-reference",
+    retain: "a: function",
+  },
 ];
 
 describe("es6Syntax · refuse", () => {
@@ -1516,6 +1525,53 @@ describe("es6Syntax · shorthand pre-pass", () => {
     expect(output).not.toContain("=>");
     expect(output).not.toContain("?.");
     expect(output).not.toContain("??");
+  });
+
+  it("fails closed on dynamic scope without converting shorthand or methods", () => {
+    const fixtures = [
+      {
+        input:
+          '(function () { const o = { a: function () { return eval("arguments.callee"); } }; return o.a(); })();',
+        code: "direct-eval",
+      },
+      {
+        input:
+          "(function (o) { const v = { a: function () { return 1; } }; with (o) { return v.a(); } })({});",
+        code: "with-statement",
+      },
+    ];
+
+    for (const fixture of fixtures) {
+      const stats = createStats();
+      const result = transformSync(fixture.input, {
+        configFile: false,
+        babelrc: false,
+        parserOpts: { sourceType: "script" },
+        plugins: [asPluginItem(shorthandPrePass({ stats }))],
+      });
+      const entries = stats.decisions.entries;
+      const output = result?.code ?? "";
+
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        pass: PASS,
+        kind: "es6-syntax",
+        nodeType: "Program",
+        start: null,
+        end: null,
+        path: "Program",
+        verdict: "reject",
+        check: "dynamic-scope",
+        code: fixture.code,
+      });
+      expect(output).toContain("a: function");
+      expect(output).not.toContain("a() {");
+      expectSameBehavior(
+        fixture.input,
+        output,
+        `shorthand prepass ${fixture.code}`
+      );
+    }
   });
 
   it("combines with the async-await production pipeline", async () => {
