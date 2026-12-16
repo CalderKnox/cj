@@ -457,6 +457,117 @@ describe("switch dispatcher restoration", () => {
       'log.push("a"); log.push("b"); log.push("c"); return'
     );
   });
+
+  it("refuses const state bindings whose dropped assignments throw", () => {
+    for (const runSource of [
+      `function run() {
+        const state = 0;
+        while (true) {
+          switch (state) {
+            case 0: log.push("a"); state = 1; continue;
+            case 1: return "done";
+          }
+        }
+      }`,
+      `function run() {
+        for (const state = 0;;) {
+          switch (state) {
+            case 0: log.push("a"); state = 1; continue;
+            case 1: return "done";
+          }
+        }
+      }`,
+    ]) {
+      const code = `(function () {
+        var log = [];
+        ${runSource}
+        try {
+          run();
+          return "ok";
+        } catch (error) {
+          return error.name;
+        }
+      })()`;
+
+      expect(execute(code)).toEqual({ ok: true, value: "TypeError" });
+
+      const output = deobfuscate(code);
+
+      expect(execute(output)).toEqual(execute(code));
+      expect(normalize(output)).toContain("switch (state)");
+    }
+  });
+
+  it("refuses script-global var state bindings observable through globalThis", () => {
+    for (const code of [
+      `var state = 0;
+      try {
+        while (true) {
+          switch (state) {
+            case 0: state = 1; continue;
+            case 1: throw new Error("stop");
+          }
+        }
+      } catch (error) {}
+      [globalThis.state, "state" in globalThis].join(":");`,
+      `try {
+        for (var state = 0;;) {
+          switch (state) {
+            case 0: state = 1; continue;
+            case 1: throw new Error("stop");
+          }
+        }
+      } catch (error) {}
+      "state" in globalThis;`,
+    ]) {
+      const output = deobfuscate(code);
+
+      expect(execute(output)).toEqual(execute(code));
+      expect(normalize(output)).toContain("switch (state)");
+    }
+  });
+
+  it("skips dispatchers alongside dynamic code or with", () => {
+    for (const prelude of [
+      'Function("return 1")();',
+      '(0, eval)("1");',
+      "with ({}) {}",
+    ]) {
+      const code = `${prelude}
+        function run() {
+          var state = 0;
+          while (true) {
+            switch (state) {
+              case 0: state = 1; continue;
+              case 1: return "done";
+            }
+          }
+        }`;
+
+      expect(normalize(deobfuscate(code))).toContain("switch (state)");
+    }
+  });
+
+  it("skips dispatchers when dynamic code can mutate top-level lexical state", () => {
+    const code = `let state = 0;
+      var log = [];
+      (0, eval)("state = 1");
+      function run() {
+        while (true) {
+          switch (state) {
+            case 0: log.push("zero"); state = 1; continue;
+            case 1: return "done";
+          }
+        }
+      }
+      run();
+      log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("switch (state)");
+  });
 });
 
 const SUM_HELPER = `
@@ -675,5 +786,46 @@ describe("checksum array dispatcher restoration", () => {
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain("while");
     expect(normalize(output)).toContain("case pick()");
+  });
+
+  it("keeps checksum dispatchers alongside dynamic code", () => {
+    const code = `${SUM_HELPER}
+      const states = [1, 0];
+      (0, eval)("states[0] = 2");
+      function run() {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: return "one";
+            case 2: return "two";
+          }
+        }
+      }
+      run();`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "two" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
+  });
+
+  it("keeps checksum dispatchers bound to a script-global var state array", () => {
+    const code = `${SUM_HELPER}
+      var log = [];
+      var states = [1, 0];
+      function run() {
+        while (sum(states) !== 9) {
+          switch (sum(states)) {
+            case 1: log.push("one"); states[0] = 2; break;
+            case 2: log.push("two"); states[0] = 9; break;
+          }
+        }
+      }
+      run();
+      globalThis.states.join(",") + "|" + log.join(",");`;
+    const output = deobfuscate(code);
+
+    expect(execute(code)).toEqual({ ok: true, value: "9,0|one,two" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(normalize(output)).toContain("while");
   });
 });

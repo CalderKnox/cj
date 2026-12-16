@@ -17,6 +17,7 @@ import {
   rewriteStatement,
   usesArguments,
 } from "./array-state-values.js";
+import { isScriptGlobalVarBinding } from "./state-usage.js";
 
 /**
  * 数组成员状态机（checksum dispatcher）还原。
@@ -52,6 +53,8 @@ const MAX_DEPTH = 64;
 interface ArrayDispatcherTaint {
   prototypeTainted?: ReadonlySet<string>;
   hasDirectEval?: boolean;
+  hasDynamicCode?: boolean;
+  hasWith?: boolean;
 }
 
 interface CaseGroup {
@@ -112,6 +115,8 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
 
   if (
     taint.hasDirectEval ||
+    taint.hasDynamicCode ||
+    taint.hasWith ||
     (taint.prototypeTainted
       ? isPrototypeTainted(
           { prototypeTainted: taint.prototypeTainted },
@@ -173,6 +178,10 @@ function createContext(loopPath: NodePath, taint: ArrayDispatcherTaint) {
   const statesBinding = loopPath.scope.getBinding(statesName);
 
   if (!statesBinding || !statesBinding.constant) {
+    return null;
+  }
+
+  if (isScriptGlobalVarBinding(statesBinding)) {
     return null;
   }
 

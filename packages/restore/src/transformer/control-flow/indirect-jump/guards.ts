@@ -5,10 +5,13 @@ import {
   collectGlobalTaint,
 } from "@cj/core/utils/globals.js";
 
-import { isScriptGlobalAliasWritten } from "../../analysis/indirect-shared.js";
 import { readEntry } from "../entry-state.js";
 import { getLoopSwitch, isTruthyInfiniteLoop } from "../loop-pattern.js";
 import { switchKey } from "../state-key.js";
+import {
+  isReassignedConstBinding,
+  isScriptGlobalVarBinding,
+} from "../state-usage.js";
 import {
   DEFAULT_BUDGETS,
   JUMP_CODES,
@@ -402,16 +405,26 @@ export const resolveStateBinding: (
   }
 
   // 顶层 `var` / 函数声明是全局对象属性：`globalThis.state = ...` 会绕过
-  // Babel binding 的常量性，必须在包含性分析前拒绝。
-  if (
-    isScriptGlobalAliasWritten(stateBinding, ctx.analysisOptions.memberWrites)
-  ) {
+  // Babel binding 的常量性；同时被丢弃的转移赋值/声明也会暴露到全局对象。
+  if (isScriptGlobalVarBinding(stateBinding)) {
     return phaseFailure(
       fail(
         ctx,
         "state",
         JUMP_REASONS.MUTABLE_BINDING,
         JUMP_CODES.GLOBAL_ALIAS_WRITE
+      )
+    );
+  }
+
+  // `const` 状态绑定的转移赋值在原程序会抛 TypeError；还原会丢弃这些赋值。
+  if (isReassignedConstBinding(stateBinding)) {
+    return phaseFailure(
+      fail(
+        ctx,
+        "state",
+        JUMP_REASONS.MUTABLE_BINDING,
+        JUMP_CODES.STATE_BINDING_REASSIGNED
       )
     );
   }

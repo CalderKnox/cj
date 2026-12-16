@@ -711,7 +711,8 @@ return "done";
 - case body 内出现 break / continue / return / throw（终止符除外）；
 - 存在环、转移目标无法解析、状态无法到达出口、无法静态确定入口状态、
   未展开 case 带 `var` 声明；
-- 程序存在直接 eval，或 loop 位于 with 中。
+- 程序存在直接 / 间接 eval、`Function` 构造器或 `with`；
+- 状态绑定是重赋值 `const`，或脚本顶层 `var` / hoisted（含 `for` 头声明移除与全局对象可观察性）。
 
 ### checksum 数组成员状态机（`sum(states)` dispatcher）
 
@@ -740,7 +741,8 @@ while (sum(states) !== EXIT) {
 - case 内出现声明、嵌套循环 / switch / try / label / continue；
 - 存在重复向量（可能不终止）、超出调度 / 语句预算；
 - 常量表被改写 / 逃逸，或 `Array.prototype.slice` 被污染；
-- 直接 eval / with / `arguments` 别名 / async / generator。
+- 直接 / 间接 eval / `Function` 构造器 / with / `arguments` 别名 / async / generator；
+- 状态绑定是重赋值 `const`，或脚本顶层 `var` / hoisted（含 `for` 头声明移除与全局对象可观察性）。
 
 ## 无副作用 bundle 重建（packages/restore/src）
 

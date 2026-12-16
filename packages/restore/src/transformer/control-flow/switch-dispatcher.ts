@@ -55,7 +55,7 @@ export function restoreSwitchDispatchers() {
 
           const taint = collectGlobalTaint(programPath);
 
-          if (taint.hasDirectEval) {
+          if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
             return;
           }
 

@@ -320,6 +320,31 @@ function run() {
     });
   });
 
+  it("records a state-binding refusal for a reassigned const state", () => {
+    const code = `const J = [1, 2];
+function run() {
+  const s = 0;
+  while (true) {
+    switch (J[s]) {
+      case 1: log.push("a"); s = 1; continue;
+      case 2: return "done";
+    }
+  }
+}
+`;
+    const { output, stats } = runPass(code);
+    const [entry] = decisions(stats);
+
+    expect(output).toBe(baseline(code));
+    expect(output).toMatch(/\bwhile\s*\(/);
+    expect(entry).toMatchObject({
+      nodeType: "WhileStatement",
+      verdict: "reject",
+      check: "immutable-binding",
+      code: "state-binding-reassigned",
+    });
+  });
+
   it("records a stable reject for a non-dispatcher loop", () => {
     const code = "for (let i = 0; i < 3; i++) { work(i); }";
     const { output, stats } = runPass(code);

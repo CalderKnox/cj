@@ -324,6 +324,82 @@ describe("indirect jump resolver: loop and state guards", () => {
   }
 });
 
+describe("indirect jump resolver: state binding guards", () => {
+  it("refuses a reassigned const state binding", () => {
+    const result = resolve(`
+      function run() {
+        const J = [1, 2, 3];
+        const s = 0;
+        while (true) {
+          switch (J[s]) {
+            case 1: log.push("a"); s = 1; continue;
+            case 2: return "done";
+          }
+        }
+      }
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.MUTABLE_BINDING,
+      JUMP_CODES.STATE_BINDING_REASSIGNED
+    );
+  });
+
+  it("accepts a const state binding with no assignments", () => {
+    const result = resolve(`
+      function run() {
+        const J = [1];
+        const s = 0;
+        while (true) {
+          switch (J[s]) {
+            case 1: return "done";
+          }
+        }
+      }
+    `);
+
+    expectAccept(result, "selector-table");
+  });
+
+  it("refuses a script-global var state binding without alias writes", () => {
+    const result = resolve(`
+      var s = 0;
+      const J = [1, 2];
+      while (true) {
+        switch (J[s]) {
+          case 1: s = 1; continue;
+          case 2: throw new Error("done");
+        }
+      }
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.MUTABLE_BINDING,
+      JUMP_CODES.GLOBAL_ALIAS_WRITE
+    );
+  });
+
+  it("refuses a script-global for-init var state binding", () => {
+    const result = resolve(`
+      var J = [1, 2];
+      for (var s = 0;;) {
+        switch (J[s]) {
+          case 1: throw new Error("a");
+          case 2: throw new Error("b");
+        }
+      }
+    `);
+
+    expectReject(
+      result,
+      JUMP_REASONS.MUTABLE_BINDING,
+      JUMP_CODES.GLOBAL_ALIAS_WRITE
+    );
+  });
+});
+
 describe("indirect jump resolver: table guards", () => {
   it("refuses a reassigned table binding", () => {
     const result = resolve(

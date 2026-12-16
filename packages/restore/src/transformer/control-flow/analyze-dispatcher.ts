@@ -5,7 +5,11 @@ import { parseCases } from "./case-parser.js";
 import { readEntry } from "./entry-state.js";
 import { getLoopSwitch, isTruthyInfiniteLoop } from "./loop-pattern.js";
 import { reconstructControlFlow } from "./reconstruct.js";
-import { stateUsesAreContained } from "./state-usage.js";
+import {
+  stateUsesAreContained,
+  isReassignedConstBinding,
+  isScriptGlobalVarBinding,
+} from "./state-usage.js";
 
 type LoopNode = t.WhileStatement | t.ForStatement;
 
@@ -37,7 +41,11 @@ export function analyzeDispatcher(loopPath: NodePath<LoopNode>) {
 
   const binding = switchPath.scope.getBinding(discriminant.name);
 
-  if (!binding) {
+  if (
+    !binding ||
+    isScriptGlobalVarBinding(binding) ||
+    isReassignedConstBinding(binding)
+  ) {
     return null;
   }
 
