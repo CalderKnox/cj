@@ -1,7 +1,8 @@
-import { hashJson, truncate } from "../harness/stable.js";
-import { messageOf } from "../lanes.js";
+import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
+
+import { hashJson, stableStringify, truncate } from "../harness/stable.js";
 import type { LaneFinding } from "../lanes.js";
-import type { VvContext } from "../run.js";
+import type { DeobfuscateAsync, VvContext } from "../run.js";
 import type { StageContext } from "../stages/helpers.js";
 
 type Target = readonly [name: string, object: object];
@@ -50,7 +51,10 @@ export const runtimeMonitorLane = {
     let mutations = 0;
 
     for (const testCase of sample) {
-      await ctx.transforms.fresh(testCase);
+      await ctx.transforms.fresh({
+        ...testCase,
+        options: cloneOptions(testCase.options),
+      });
       const after = snapshotBuiltins();
 
       for (const [index, entry] of before.entries()) {
@@ -70,23 +74,58 @@ export const runtimeMonitorLane = {
       }
     }
 
-    let optionsMutation = false;
     const frozenCase = sample[0];
 
     if (!frozenCase) {
       throw new Error("runtime-monitor requires a sample case");
     }
 
+    const baseOptions = frozenCase.options ?? {};
+    const observed = cloneOptions(baseOptions);
+    const observedBefore = stableStringify(observed);
+    const control = await attemptRun(
+      ctx.deobfuscateAsync,
+      frozenCase.code,
+      observed
+    );
+    let observedMutated = false;
+
     try {
-      const options = deepFreeze({ ...frozenCase.options });
-      await ctx.deobfuscateAsync(frozenCase.code, options);
-    } catch (error) {
-      optionsMutation = true;
+      observedMutated = stableStringify(observed) !== observedBefore;
+    } catch {
+      observedMutated = true;
+    }
+
+    const frozen = deepFreeze(cloneOptions(baseOptions));
+    const frozenAttempt = await attemptRun(
+      ctx.deobfuscateAsync,
+      frozenCase.code,
+      frozen
+    );
+    const freezeChangedBehavior =
+      frozenAttempt.threw &&
+      !(
+        control.threw &&
+        errorSignature(control.error) === errorSignature(frozenAttempt.error)
+      );
+    const optionsMutation = observedMutated || freezeChangedBehavior;
+
+    if (optionsMutation) {
+      const reasons: string[] = [];
+
+      if (observedMutated) {
+        reasons.push("deobfuscateAsync 原地修改了传入的 options");
+      }
+
+      if (freezeChangedBehavior) {
+        reasons.push(thrownText(frozenAttempt.error));
+      }
+
       findings.push({
         severity: "error",
         code: "options-mutated",
         file: frozenCase.id,
-        message: truncate(messageOf(error), 1000),
+        message: truncate(reasons.join("; "), 1000),
       });
     }
 
@@ -132,6 +171,108 @@ function describeObject<T extends object>(object: T) {
     });
 }
 
+// oxlint-disable-next-line landmines/no-explicit-return-types -- recursive generic clone requires an explicit contract
+function cloneOptions<T>(value: T, seen = new Map<object, unknown>()): T {
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+
+  const cached = seen.get(value);
+
+  if (cached !== undefined) {
+    // SAFETY: seen maps each visited source object to the clone built from it.
+    return cached as T;
+  }
+
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+
+    for (const entry of value) {
+      copy.push(cloneOptions(entry, seen));
+    }
+
+    // SAFETY: an array of cloned entries preserves the input array's element shape.
+    return copy as T;
+  }
+
+  const copy = {};
+  seen.set(value, copy);
+
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      value: cloneOptions(Reflect.get(value, key), seen),
+      writable: true,
+    });
+  }
+
+  // SAFETY: own enumerable properties are copied verbatim, so the record clone
+  // retains the input object's structural shape.
+  return copy as T;
+}
+
+async function attemptRun(
+  deobfuscate: DeobfuscateAsync,
+  code: string,
+  options: DeobfuscateOptions
+) {
+  try {
+    return {
+      threw: false as const,
+      error: null,
+      output: await deobfuscate(code, options),
+    };
+  } catch (error) {
+    return { threw: true as const, error, output: null };
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorSignature(error: unknown) {
+  if (typeof error === "object" && error !== null) {
+    const fields = ["name", "message", "code"].map((key) => {
+      try {
+        const value: unknown = Reflect.get(error, key);
+
+        return typeof value === "string" ? value : String(value ?? "");
+      } catch {
+        return "";
+      }
+    });
+
+    return fields.join("\u0000");
+  }
+
+  try {
+    return `value\u0000${String(error)}`;
+  } catch {
+    return "value\u0000";
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function thrownText(error: unknown) {
+  if (typeof error === "object" && error !== null) {
+    try {
+      const message: unknown = Reflect.get(error, "message");
+
+      if (message !== undefined && message !== null) {
+        return String(message);
+      }
+    } catch {
+      return "Error";
+    }
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return "Error";
+  }
+}
+
 const deepFreeze: <T>(value: T, seen?: Set<object>) => T = (
   value,
   seen = new Set()
@@ -142,8 +283,12 @@ const deepFreeze: <T>(value: T, seen?: Set<object>) => T = (
 
   seen.add(value);
 
-  for (const entry of Object.values(value)) {
-    deepFreeze(entry, seen);
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+    if (descriptor && "value" in descriptor) {
+      deepFreeze(descriptor.value, seen);
+    }
   }
 
   return Object.freeze(value);
