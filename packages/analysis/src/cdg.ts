@@ -64,7 +64,14 @@ export function computePostDominators(
   cfg: FunctionCFG,
   options: PostDominatorOptions = {}
 ) {
-  if (!cfg || !Array.isArray(cfg.nodes)) {
+  if (
+    !cfg ||
+    !Array.isArray(cfg.nodes) ||
+    typeof cfg.exit !== "number" ||
+    !(cfg.predecessors instanceof Map) ||
+    !(cfg.successors instanceof Map) ||
+    (cfg.reachable !== undefined && !(cfg.reachable instanceof Set))
+  ) {
     throw new TypeError("computePostDominators() expects a CFG");
   }
 
@@ -148,7 +155,15 @@ export function buildControlDependence(
   cfg: FunctionCFG,
   options: ControlDependenceOptions = {}
 ) {
-  if (!cfg || !Array.isArray(cfg.edges)) {
+  if (
+    !cfg ||
+    !Array.isArray(cfg.nodes) ||
+    !Array.isArray(cfg.edges) ||
+    typeof cfg.exit !== "number" ||
+    !(cfg.predecessors instanceof Map) ||
+    !(cfg.successors instanceof Map) ||
+    (cfg.reachable !== undefined && !(cfg.reachable instanceof Set))
+  ) {
     throw new TypeError("buildControlDependence() expects a CFG");
   }
 

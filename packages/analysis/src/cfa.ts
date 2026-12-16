@@ -224,7 +224,7 @@ function orderedFunctions(programCFG: ProgramCFGResult) {
     result.push(cfg);
   }
 
-  return result;
+  return result.sort((left, right) => left.id - right.id);
 }
 
 function normalizeBudgets(value: CFAAnalysisOptions) {
@@ -617,11 +617,26 @@ function collectLoopBody(
 ) {
   const body = new Set([header]);
   const work: number[] = [];
+  const addNode = (node: number) => {
+    if (body.has(node)) {
+      return true;
+    }
+
+    if (body.size >= maxLoopNodes) {
+      limitations.add("cfa-loop-budget");
+
+      return false;
+    }
+
+    body.add(node);
+    work.push(node);
+
+    return true;
+  };
 
   for (const latch of latches) {
-    if (!body.has(latch)) {
-      body.add(latch);
-      work.push(latch);
+    if (!addNode(latch)) {
+      return body;
     }
   }
 
@@ -637,13 +652,9 @@ function collectLoopBody(
         continue;
       }
 
-      if (body.size >= maxLoopNodes) {
-        limitations.add("cfa-loop-budget");
+      if (!addNode(pred)) {
         return body;
       }
-
-      body.add(pred);
-      work.push(pred);
     }
   }
 
@@ -756,7 +767,11 @@ function analyzeCallReachability(
   callgraph: CallGraph | null,
   limitations: Set<string>
 ) {
-  if (!callgraph || !Array.isArray(callgraph.functions)) {
+  if (
+    !callgraph ||
+    !Array.isArray(callgraph.functions) ||
+    !Array.isArray(callgraph.edges)
+  ) {
     limitations.add("cfa-callgraph-missing");
     const result: CFACallResult = {
       available: false,
@@ -772,12 +787,33 @@ function analyzeCallReachability(
     return result;
   }
 
-  const known = new Map(callgraph.functions.map((entry) => [entry.id, entry]));
+  const known = new Map<string, CallGraph["functions"][number]>();
+  let malformed = false;
+
+  for (const entry of callgraph.functions) {
+    if (!entry || typeof entry !== "object" || typeof entry.id !== "string") {
+      malformed = true;
+      continue;
+    }
+
+    known.set(entry.id, entry);
+  }
+
   const adjacency = new Map<string, string[]>(
     [...known.keys()].map((id) => [id, []])
   );
 
   for (const edge of callgraph.edges) {
+    if (
+      !edge ||
+      typeof edge !== "object" ||
+      typeof edge.caller !== "string" ||
+      typeof edge.callee !== "string"
+    ) {
+      malformed = true;
+      continue;
+    }
+
     if (!edge.callee || !known.has(edge.caller) || !known.has(edge.callee)) {
       continue;
     }
@@ -790,9 +826,10 @@ function analyzeCallReachability(
     }
   }
 
+  const knownFunctions = [...known.values()];
   const root =
-    callgraph.functions.find((entry) => entry.kind === "program")?.id ??
-    callgraph.functions[0]?.id ??
+    knownFunctions.find((entry) => entry.kind === "program")?.id ??
+    knownFunctions[0]?.id ??
     null;
   const depths = new Map<string, number>();
   const queue = root ? [root] : [];
@@ -837,18 +874,22 @@ function analyzeCallReachability(
       .map((id) => known.get(id)?.cfgId ?? null)
       .filter((cfgId): cfgId is number => Number.isInteger(cfgId)),
   }));
-  const limitationsSet = new Set(callgraph.limitations);
+  const limitationsSet = new Set(
+    Array.isArray(callgraph.limitations)
+      ? callgraph.limitations.filter((entry) => typeof entry === "string")
+      : []
+  );
 
-  if (callgraph.complete === false) {
+  if (callgraph.complete === false || malformed) {
     limitationsSet.add("cfa-callgraph-incomplete");
+  }
+
+  if (unreachable.length > 0) {
+    limitationsSet.add("cfa-unreachable-static-only");
   }
 
   for (const limitation of limitationsSet) {
     limitations.add(limitation);
-  }
-
-  if (unreachable.length > 0) {
-    limitations.add("cfa-unreachable-static-only");
   }
 
   const result: CFACallResult = {
@@ -859,7 +900,7 @@ function analyzeCallReachability(
     unreachable,
     recursive,
     maxDepth: Math.max(0, ...depths.values()),
-    complete: callgraph.complete !== false,
+    complete: callgraph.complete !== false && !malformed,
     limitations: [...limitationsSet].sort(compareText),
   };
 
@@ -911,7 +952,12 @@ function toSortedRecord<Key extends number | string, Value>(
   );
 
   for (const [key, value] of entries) {
-    result[String(key)] = value;
+    Object.defineProperty(result, String(key), {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   return result;
