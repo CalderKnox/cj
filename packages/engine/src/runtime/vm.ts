@@ -49,10 +49,16 @@ interface AsyncGuardState {
   count: number;
   installed: boolean;
   removal: NodeJS.Immediate | null;
-  rejections: ThrownDescription[];
-  exceptions: ThrownDescription[];
+  sinks: VmAsyncSink[];
   filenames: Map<string, number>;
   markers: Map<GuestMarker, number>;
+}
+
+interface VmAsyncSink {
+  readonly markers: readonly GuestMarker[];
+  readonly filenames: Set<string>;
+  readonly rejections: ThrownDescription[];
+  readonly exceptions: ThrownDescription[];
 }
 
 const MAX_PROTOTYPE_WALK = 32;
@@ -61,8 +67,7 @@ const asyncGuard: AsyncGuardState = {
   count: 0,
   installed: false,
   removal: null,
-  rejections: [],
-  exceptions: [],
+  sinks: [],
   filenames: new Map(),
   markers: new Map(),
 };
@@ -85,7 +90,11 @@ function retainMarker(marker: GuestMarker) {
   asyncGuard.markers.set(marker, (asyncGuard.markers.get(marker) ?? 0) + 1);
 }
 
-function acquireAsyncGuard(filename: string, markers: readonly GuestMarker[]) {
+function acquireAsyncGuard(
+  filename: string,
+  markers: readonly GuestMarker[],
+  sink: VmAsyncSink
+) {
   const wasIdle = asyncGuard.count === 0;
   asyncGuard.count += 1;
   retainFilename(filename);
@@ -94,10 +103,11 @@ function acquireAsyncGuard(filename: string, markers: readonly GuestMarker[]) {
     retainMarker(marker);
   }
 
-  if (wasIdle) {
-    asyncGuard.rejections.length = 0;
-    asyncGuard.exceptions.length = 0;
+  if (!asyncGuard.sinks.includes(sink)) {
+    asyncGuard.sinks.push(sink);
+  }
 
+  if (wasIdle) {
     for (const [name, count] of asyncGuard.filenames) {
       if (count <= 0 && name !== filename) {
         asyncGuard.filenames.delete(name);
@@ -135,8 +145,15 @@ function retainAsyncFilename(filename: string) {
 
 function releaseAsyncGuard(
   filenames: Iterable<string>,
-  markers: readonly GuestMarker[]
+  markers: readonly GuestMarker[],
+  sink: VmAsyncSink
 ) {
+  const sinkIndex = asyncGuard.sinks.indexOf(sink);
+
+  if (sinkIndex >= 0) {
+    asyncGuard.sinks.splice(sinkIndex, 1);
+  }
+
   asyncGuard.count = Math.max(0, asyncGuard.count - 1);
 
   if (asyncGuard.count > 0) {
@@ -195,8 +212,7 @@ function releaseAsyncGuard(
     process.off("uncaughtException", handleUncaughtException);
     asyncGuard.filenames.clear();
     asyncGuard.markers.clear();
-    asyncGuard.rejections.length = 0;
-    asyncGuard.exceptions.length = 0;
+    asyncGuard.sinks.length = 0;
   });
   asyncGuard.removal.unref?.();
 }
@@ -234,7 +250,13 @@ function handleUnhandledRejection(reason: unknown, promise: unknown) {
     return;
   }
 
-  pushAsyncError(asyncGuard.rejections, describeThrown(reason));
+  const sink = findAsyncSink(reason, promise);
+
+  if (!sink) {
+    return;
+  }
+
+  pushAsyncError(sink.rejections, describeThrown(reason));
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons and promises as unknown
@@ -274,7 +296,13 @@ function handleUncaughtException(error: Error) {
     return;
   }
 
-  pushAsyncError(asyncGuard.exceptions, describeThrown(error));
+  const sink = findAsyncSink(error, null);
+
+  if (!sink) {
+    return;
+  }
+
+  pushAsyncError(sink.exceptions, describeThrown(error));
 }
 
 type GuestMarker = object;
@@ -384,6 +412,83 @@ function isGuestError(error: unknown) {
   return hasGuestPrototype(target);
 }
 
+// oxlint-disable-next-line anti-slop/no-object-parameters -- guest realm markers are opaque identity objects
+function hasSinkPrototype(target: GuestMarker, sink: VmAsyncSink) {
+  let current: GuestMarker | null = target;
+
+  for (let depth = 0; current !== null && depth < MAX_PROTOTYPE_WALK; depth++) {
+    if (sink.markers.includes(current)) {
+      return true;
+    }
+
+    if (types.isProxy(current)) {
+      return false;
+    }
+
+    try {
+      // SAFETY: Object.getPrototypeOf returns an object or null.
+      current = Object.getPrototypeOf(current) as GuestMarker | null;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest realm values are inspected by identity only
+function sinkMatchesValue(value: unknown, sink: VmAsyncSink) {
+  if (
+    value === null ||
+    (typeof value !== "object" && typeof value !== "function") ||
+    types.isProxy(value)
+  ) {
+    return false;
+  }
+
+  // SAFETY: the guard above excludes primitives; all remaining object-like
+  // values are valid identity keys for the sink marker array.
+  return hasSinkPrototype(value as GuestMarker, sink);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest realm values are inspected by identity only
+function sinkMatchesStack(error: unknown, sink: VmAsyncSink) {
+  if (
+    error === null ||
+    (typeof error !== "object" && typeof error !== "function") ||
+    types.isProxy(error)
+  ) {
+    return false;
+  }
+
+  const stack = ownStackInfo(error);
+
+  if (stack.text) {
+    for (const filename of sink.filenames) {
+      if (filename && stack.text.includes(filename)) {
+        return true;
+      }
+    }
+  }
+
+  return Boolean(stack.getter && hasSinkPrototype(stack.getter, sink));
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons and promises as unknown
+function findAsyncSink(reason: unknown, promise: unknown) {
+  for (const sink of asyncGuard.sinks) {
+    if (
+      sinkMatchesValue(promise, sink) ||
+      sinkMatchesValue(reason, sink) ||
+      sinkMatchesStack(reason, sink)
+    ) {
+      return sink;
+    }
+  }
+
+  return asyncGuard.sinks.at(-1) ?? null;
+}
+
 function pushAsyncError(
   queue: ThrownDescription[],
   described: ThrownDescription
@@ -395,11 +500,11 @@ function pushAsyncError(
   queue.push(described);
 }
 
-/** 取走并清空已捕获的 guest 异步错误（宿主从不 rethrow）。 */
-function takeAsyncErrors() {
-  const errors = [...asyncGuard.rejections, ...asyncGuard.exceptions];
-  asyncGuard.rejections.length = 0;
-  asyncGuard.exceptions.length = 0;
+/** 取走并清空某个沙箱已捕获的 guest 异步错误（宿主从不 rethrow）。 */
+function takeAsyncErrors(sink: VmAsyncSink) {
+  const errors = [...sink.rejections, ...sink.exceptions];
+  sink.rejections.length = 0;
+  sink.exceptions.length = 0;
 
   return errors;
 }
@@ -421,10 +526,11 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
   const limits = normalizeLimits(options.limits);
   const defaultFilename = browserScriptUrl(options.config);
   const context = createVmContext(options);
+  const bridge = createBridgeHelpers(context, limits.timeoutMs);
   const source = buildEnvironmentSource(options.config, limits, options);
 
   runVmScript(context, source, "cj-engine-bootstrap.js", limits.timeoutMs);
-  const captured = capture(context);
+  const captured = capture(context, bridge, limits.timeoutMs);
   runVmScript(
     context,
     CLEANUP_SOURCE,
@@ -433,10 +539,16 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
   );
   hardenVmErrorStack(context, limits.timeoutMs);
   const guestMarkers = captureGuestMarkers(context, limits.timeoutMs);
-  acquireAsyncGuard(defaultFilename, guestMarkers);
+  const registeredFilenames = new Set<string>([defaultFilename]);
+  const asyncSink: VmAsyncSink = {
+    markers: guestMarkers,
+    filenames: registeredFilenames,
+    rejections: [],
+    exceptions: [],
+  };
+  acquireAsyncGuard(defaultFilename, guestMarkers, asyncSink);
 
   let disposed = false;
-  const registeredFilenames = new Set<string>([defaultFilename]);
   const session: VmSession = {
     context,
     captured,
@@ -444,6 +556,9 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     defaultFilename,
     registeredFilenames,
     guestMarkers,
+    asyncSink,
+    readGlobalFunction: bridge.readGlobalFunction,
+    removeGlobalProperty: bridge.removeGlobalProperty,
     isDisposed: () => disposed,
   };
 
@@ -491,7 +606,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
 
       // SAFETY: the VM capture helper returns the callable handle branded by
       // the runtime contract; the facade only passes it back to this runtime.
-      return captureGlobalVm(context, name) as EngineHandle;
+      return captureGlobalVm(session, name) as EngineHandle;
     },
 
     /**
@@ -505,7 +620,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     },
 
     takeAsyncError() {
-      const error = takeAsyncErrors().at(-1) ?? null;
+      const error = takeAsyncErrors(asyncSink).at(-1) ?? null;
 
       if (!error) {
         return null;
@@ -520,7 +635,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
       }
 
       disposed = true;
-      releaseAsyncGuard(registeredFilenames, guestMarkers);
+      releaseAsyncGuard(registeredFilenames, guestMarkers, asyncSink);
       registeredFilenames.clear();
     },
   };
@@ -626,7 +741,7 @@ function drainVmLogs(session: VmSession) {
 }
 
 function takeBoundedAsyncError(session: VmSession) {
-  const error = takeAsyncErrors().at(-1) ?? null;
+  const error = takeAsyncErrors(session.asyncSink).at(-1) ?? null;
 
   if (!error) {
     return { asyncError: null, truncated: false };
@@ -868,30 +983,42 @@ interface VmSession {
   readonly defaultFilename: string;
   readonly registeredFilenames: Set<string>;
   readonly guestMarkers: readonly GuestMarker[];
+  readonly asyncSink: VmAsyncSink;
+  readonly readGlobalFunction: GuestFunction;
+  readonly removeGlobalProperty: GuestFunction;
   readonly isDisposed: () => boolean;
 }
 
 /** 取走 vm context 中的一个 guest 全局函数并删除该全局。 */
-function captureGlobalVm(context: Context, name: string) {
+function captureGlobalVm(session: VmSession, name: string) {
   if (typeof name !== "string" || name.length === 0) {
     throw new TypeError("global name must be a non-empty string");
   }
 
-  const key = JSON.stringify(name);
-  const fn = vm.runInContext(`globalThis[${key}]`, context, {
-    displayErrors: false,
-  });
+  const value = callGuarded(
+    session.context,
+    session.readGlobalFunction,
+    [name],
+    session.limits.timeoutMs
+  );
 
-  if (typeof fn !== "function") {
+  if (typeof value !== "function") {
     throw new Error(`missing bootstrap function ${name}`);
   }
 
-  vm.runInContext(`delete globalThis[${key}];`, context, {
-    displayErrors: false,
-  });
+  const removed = callGuarded(
+    session.context,
+    session.removeGlobalProperty,
+    [name],
+    session.limits.timeoutMs
+  );
+
+  if (removed !== true) {
+    throw new Error(`failed to remove bootstrap function ${name}`);
+  }
 
   // SAFETY: the typeof check above establishes a callable guest function.
-  return fn as GuestFunction;
+  return value as GuestFunction;
 }
 
 /** 调用被捕获的 guest 函数，并用 capture 阶段的序列化器编码返回值。 */
@@ -923,7 +1050,7 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
       [value],
       session.limits.timeoutMs
     );
-    const rawAsyncError = takeAsyncErrors().at(-1) ?? null;
+    const rawAsyncError = takeAsyncErrors(session.asyncSink).at(-1) ?? null;
     const asyncState = rawAsyncError
       ? boundThrownDescription(rawAsyncError, session.limits.maxStringLength)
       : null;
@@ -948,7 +1075,7 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
     };
   } catch (error) {
     const info = describeThrown(error);
-    const rawAsyncError = takeAsyncErrors().at(-1) ?? null;
+    const rawAsyncError = takeAsyncErrors(session.asyncSink).at(-1) ?? null;
     const asyncState = rawAsyncError
       ? boundThrownDescription(rawAsyncError, session.limits.maxStringLength)
       : null;
@@ -968,11 +1095,70 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
   }
 }
 
-function capture(context: Context) {
+interface BridgeHelpers {
+  readonly readGlobalFunction: GuestFunction;
+  readonly removeGlobalProperty: GuestFunction;
+}
+
+const READ_GLOBAL_HELPER_SOURCE = `(function () {
+  "use strict";
+  var gopd = Object.getOwnPropertyDescriptor;
+  return function (key) {
+    var descriptor = gopd(this, key);
+    if (!descriptor || !("value" in descriptor)) {
+      return null;
+    }
+    return descriptor.value;
+  };
+})();`;
+
+const REMOVE_GLOBAL_HELPER_SOURCE = `(function () {
+  "use strict";
+  var gopd = Object.getOwnPropertyDescriptor;
+  return function (key) {
+    var descriptor = gopd(this, key);
+    if (!descriptor) return true;
+    if (descriptor.configurable !== true) return false;
+    return delete this[key];
+  };
+})();`;
+
+function createBridgeHelpers(context: Context, timeoutMs: number) {
+  const readScript = new vm.Script(READ_GLOBAL_HELPER_SOURCE, {
+    filename: "cj-engine-bridge.js",
+  });
+  const removeScript = new vm.Script(REMOVE_GLOBAL_HELPER_SOURCE, {
+    filename: "cj-engine-bridge.js",
+  });
+  const readValue: unknown = readScript.runInContext(context, {
+    timeout: timeoutMs,
+    displayErrors: false,
+  });
+  const removeValue: unknown = removeScript.runInContext(context, {
+    timeout: timeoutMs,
+    displayErrors: false,
+  });
+
+  if (typeof readValue !== "function" || typeof removeValue !== "function") {
+    throw new Error("failed to install vm bridge helpers");
+  }
+
+  return {
+    // SAFETY: the typeof guards above establish callable guest functions.
+    readGlobalFunction: readValue as GuestFunction,
+    // SAFETY: the typeof guards above establish callable guest functions.
+    removeGlobalProperty: removeValue as GuestFunction,
+  } satisfies BridgeHelpers;
+}
+
+function capture(context: Context, bridge: BridgeHelpers, timeoutMs: number) {
   const read: (name: string) => GuestFunction = (name) => {
-    const value: unknown = vm.runInContext(`globalThis.${name}`, context, {
-      displayErrors: false,
-    });
+    const value = callGuarded(
+      context,
+      bridge.readGlobalFunction,
+      [name],
+      timeoutMs
+    );
 
     if (typeof value !== "function") {
       throw new Error(`failed to capture bootstrap function ${name}`);
@@ -1067,7 +1253,9 @@ const callGuarded: CallGuarded = (context, fn, args, timeoutMs) => {
     });
   }
 
-  const expression = `globalThis.${fnKey}(${argKeys.map((key) => `globalThis.${key}`).join(", ")})`;
+  const expression = `this[${JSON.stringify(fnKey)}](${argKeys
+    .map((key) => `this[${JSON.stringify(key)}]`)
+    .join(", ")})`;
 
   try {
     return vm.runInContext(expression, context, {

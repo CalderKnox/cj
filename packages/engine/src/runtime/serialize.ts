@@ -97,6 +97,27 @@ interface DecodeState {
   truncated: boolean;
 }
 
+const DECODED_ERROR_MARKER = Symbol("cj.decodedError");
+
+/** 判断对象是否为解码器构造的错误记录（而非同名形状的 guest 普通对象）。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- decoded error records are host-side values
+export function isDecodedErrorRecord(value: unknown) {
+  if (typeof value !== "object" || value === null || types.isProxy(value)) {
+    return false;
+  }
+
+  const descriptor = Object.getOwnPropertyDescriptor(
+    value,
+    DECODED_ERROR_MARKER
+  );
+
+  return (
+    descriptor !== undefined &&
+    descriptor.enumerable === false &&
+    descriptor.value === true
+  );
+}
+
 type ReadableContainer = SerializedNode | readonly unknown[];
 
 const ERROR_DESCRIPTOR = "malformed serialized payload";
@@ -115,8 +136,13 @@ const TYPED_ARRAY_FACTORIES = new Map<string, TypedArrayFactory>([
   ["BigUint64Array", (items) => new BigUint64Array(items.map(BigInt))],
 ]);
 
-const STACK_FORBIDDEN_PATTERN =
-  /(?:__cj_|cj-engine|node:|internal\/|\/Users\/|\/home\/|\/root\/|quickjs|file:|(?:^|\s)[A-Z]:[\\/])/i;
+const STACK_FORBIDDEN_PATTERNS = [
+  /__cj_|cj-engine|quickjs/i,
+  /node:|internal\//i,
+  /\/(?:Users|home|root|private|tmp|var|opt|workspace|srv|mnt|Volumes)\//i,
+  /file:/i,
+  /(?:^|\s)[A-Z]:[\\/]/i,
+];
 
 /** 解码 `__cj_serialize` 产生的标签树。 */
 export const decodeValue: DecodeValue = (node) => {
@@ -274,18 +300,25 @@ function readBooleanField(
 function readNumberField(
   target: SerializedNode,
   key: string,
-  fallback: number,
+  fallback: number | null,
   requireFinite: boolean
 ) {
   const field = readField(target, key);
 
   if (!field.found) {
+    if (fallback === null) {
+      throw malformed();
+    }
+
     return fallback;
   }
 
   if (
     typeof field.value !== "number" ||
-    (requireFinite && !Number.isFinite(field.value))
+    (requireFinite &&
+      (!Number.isFinite(field.value) ||
+        !Number.isInteger(field.value) ||
+        field.value < 0))
   ) {
     throw malformed();
   }
@@ -342,7 +375,7 @@ function optionalArray(
   const field = readField(target, key);
 
   if (!field.found) {
-    return [];
+    throw malformed();
   }
 
   arrayLength(field.value, limits);
@@ -398,11 +431,7 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
     case "boolean": {
       const field = readField(node, "value");
 
-      if (!field.found) {
-        return false;
-      }
-
-      if (typeof field.value !== "boolean") {
+      if (!field.found || typeof field.value !== "boolean") {
         throw malformed();
       }
 
@@ -418,14 +447,14 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
     }
 
     case "string": {
-      return readStringField(node, "value", "", state, limits);
+      return readStringField(node, "value", null, state, limits);
     }
 
     case "symbol": {
       const description = readStringField(
         node,
         "description",
-        "",
+        null,
         state,
         limits
       );
@@ -434,8 +463,8 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
     }
 
     case "function": {
-      const name = readStringField(node, "name", "", state, limits);
-      const length = readNumberField(node, "length", 0, true);
+      const name = readStringField(node, "name", null, state, limits);
+      const length = readNumberField(node, "length", null, true);
 
       return {
         $type: "function",
@@ -503,14 +532,14 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
     }
 
     case "opaque": {
-      const tag = readStringField(node, "tag", "Object", state, limits);
+      const tag = readStringField(node, "tag", null, state, limits);
 
       return { $type: "opaque", tag };
     }
 
     case "truncated": {
       state.truncated = true;
-      const reason = readStringField(node, "reason", "unknown", state, limits);
+      const reason = readStringField(node, "reason", null, state, limits);
 
       return { $type: "truncated", reason };
     }
@@ -529,7 +558,7 @@ function decodeNumber(node: SerializedNode, limits: DecodeLimits) {
   const field = readField(node, "value");
 
   if (!field.found) {
-    return Number.NaN;
+    throw malformed();
   }
 
   if (typeof field.value === "number") {
@@ -552,7 +581,7 @@ function decodeBigInt(
   state: DecodeState,
   limits: DecodeLimits
 ) {
-  const raw = readStringField(node, "value", "", state, limits);
+  const raw = readStringField(node, "value", null, state, limits);
 
   try {
     return BigInt(raw);
@@ -565,7 +594,7 @@ function decodeDate(node: SerializedNode, limits: DecodeLimits) {
   const field = readField(node, "value");
 
   if (!field.found) {
-    return new Date(Number.NaN);
+    throw malformed();
   }
 
   if (typeof field.value === "number") {
@@ -588,8 +617,8 @@ function decodeRegExp(
   state: DecodeState,
   limits: DecodeLimits
 ) {
-  const source = readStringField(node, "source", "", state, limits);
-  const flags = readStringField(node, "flags", "", state, limits);
+  const source = readStringField(node, "source", null, state, limits);
+  const flags = readStringField(node, "flags", null, state, limits);
 
   try {
     return new RegExp(source, flags);
@@ -601,7 +630,9 @@ function decodeRegExp(
 function scrubStackText(stack: string) {
   return stack
     .split(/\r?\n/)
-    .filter((line) => !STACK_FORBIDDEN_PATTERN.test(line))
+    .filter(
+      (line) => !STACK_FORBIDDEN_PATTERNS.some((pattern) => pattern.test(line))
+    )
     .join("\n");
 }
 
@@ -612,8 +643,8 @@ function decodeError(
 ) {
   const error: DecodedRecord = {
     $type: "error",
-    name: readStringField(node, "name", "Error", state, limits),
-    message: readStringField(node, "message", "", state, limits),
+    name: readStringField(node, "name", null, state, limits),
+    message: readStringField(node, "message", null, state, limits),
   };
   const stackField = readField(node, "stack");
 
@@ -624,6 +655,13 @@ function decodeError(
 
     error.stack = scrubStackText(boundString(stackField.value, state, limits));
   }
+
+  Object.defineProperty(error, DECODED_ERROR_MARKER, {
+    value: true,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
 
   return error;
 }
@@ -642,8 +680,7 @@ function decodeArray(
     const field = readField(items, index);
 
     if (!field.found) {
-      result.length = index + 1;
-      continue;
+      throw malformed();
     }
 
     if (isHoleNode(field.value)) {
@@ -669,7 +706,7 @@ function objectEntry(entry: unknown, limits: DecodeLimits, state: DecodeState) {
 
   const length = arrayLength(entry, limits);
 
-  if (length < 2) {
+  if (length !== 2 && length !== 3) {
     throw malformed();
   }
 
@@ -743,7 +780,7 @@ function decodeMapEntry(entry: unknown, limits: DecodeLimits) {
 
   const length = arrayLength(entry, limits);
 
-  if (length < 2) {
+  if (length !== 2) {
     throw malformed();
   }
 
@@ -830,7 +867,7 @@ function decodeTyped(
   state: DecodeState,
   limits: DecodeLimits
 ) {
-  const ctor = readStringField(node, "ctor", "Uint8Array", state, limits);
+  const ctor = readStringField(node, "ctor", null, state, limits);
   const items = optionalArray(node, "items", limits);
   const values: number[] = [];
   const length = arrayLength(items, limits);
@@ -839,8 +876,7 @@ function decodeTyped(
     const field = readField(items, index);
 
     if (!field.found) {
-      values.push(0);
-      continue;
+      throw malformed();
     }
 
     values.push(typedNumber(field.value, limits));
@@ -897,7 +933,7 @@ function decodeAccessor(
     }
 
     accessor.getterName = boundString(getterName.value, state, limits);
-    accessor.getterLength = readNumberField(node, "getterLength", 0, true);
+    accessor.getterLength = readNumberField(node, "getterLength", null, true);
   }
 
   const setterName = readField(node, "setterName");
@@ -908,7 +944,7 @@ function decodeAccessor(
     }
 
     accessor.setterName = boundString(setterName.value, state, limits);
-    accessor.setterLength = readNumberField(node, "setterLength", 0, true);
+    accessor.setterLength = readNumberField(node, "setterLength", null, true);
   }
 
   return accessor;

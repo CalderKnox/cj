@@ -284,12 +284,12 @@ export const describeThrown: DescribeThrown = (error) => {
     return { name: "Throw:object", message: "", code: null };
   }
 
-  if (typeof error === "function") {
-    return { name: "Throw:function", message: "", code: null };
-  }
-
   if (types.isProxy(error)) {
     return { name: "Throw:object", message: "", code: null };
+  }
+
+  if (typeof error === "function") {
+    return { name: "Throw:function", message: "", code: null };
   }
 
   if (Array.isArray(error)) {

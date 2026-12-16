@@ -30,12 +30,14 @@ export function buildSnapshotInstaller(_baselineNames?: readonly string[]) {
   var apply = Reflect.apply;
   var string = String;
   var defineProperty = Object.defineProperty;
+  var getPrototypeOf = Object.getPrototypeOf;
+  var objectCreate = Object.create;
 
   // 安装期（用户代码执行前）的全局自有名字基线。包含非枚举内建，
   // 因此快照可以用 getOwnPropertyNames 只报告真正新增的全局（含
   // defineProperty 写入的非枚举全局）。
   var baseline = gopn(g);
-  var skip = Object.create(null);
+  var skip = objectCreate(null);
   for (var baselineIndex = 0; baselineIndex < baseline.length; baselineIndex++) {
     skip[baseline[baselineIndex]] = true;
   }
@@ -52,13 +54,50 @@ export function buildSnapshotInstaller(_baselineNames?: readonly string[]) {
   function captureStorage(name) {
     var storage = captured[name];
     if (!storage) return;
+    var keyMethod = null;
+    var getItemMethod = null;
+    var lengthGetter = null;
+    try {
+      var proto = getPrototypeOf(storage);
+      if (proto) {
+        var keyDescriptor = gopd(proto, "key");
+        if (
+          keyDescriptor &&
+          "value" in keyDescriptor &&
+          typeof keyDescriptor.value === "function"
+        ) {
+          keyMethod = keyDescriptor.value;
+        }
+        var getItemDescriptor = gopd(proto, "getItem");
+        if (
+          getItemDescriptor &&
+          "value" in getItemDescriptor &&
+          typeof getItemDescriptor.value === "function"
+        ) {
+          getItemMethod = getItemDescriptor.value;
+        }
+        var lengthDescriptor = gopd(proto, "length");
+        if (
+          lengthDescriptor &&
+          !("value" in lengthDescriptor) &&
+          typeof lengthDescriptor.get === "function"
+        ) {
+          lengthGetter = lengthDescriptor.get;
+        }
+      }
+    } catch (error) {
+      void error;
+    }
     storageMethods[name] = {
-      key: storage.key,
-      getItem: storage.getItem
+      key: keyMethod,
+      getItem: getItemMethod,
+      lengthGetter: lengthGetter
     };
   }
   captureStorage("localStorage");
   captureStorage("sessionStorage");
+
+${snapshotHelperSource()}
 
 ${timerTrackingSource()}
 
@@ -70,13 +109,53 @@ ${timerTrackingSource()}
     "sessionStorage"
   ];
 
-  function member(object, name) {
-    if (!object) return "[missing]";
-    var descriptor = gopd(object, name);
+  var baselineWatchValues = objectCreate(null);
+  var baselineWatchMethods = objectCreate(null);
+  for (var baselineWatchIndex = 0; baselineWatchIndex < watchNames.length; baselineWatchIndex++) {
+    var baselineWatchName = watchNames[baselineWatchIndex];
+    var baselineWatchDescriptor = gopd(g, baselineWatchName);
+    if (baselineWatchDescriptor && "value" in baselineWatchDescriptor) {
+      baselineWatchValues[baselineWatchName] = baselineWatchDescriptor.value;
+    }
+  }
+
+  function rememberBaselineMethod(globalName, methodName) {
+    var target = baselineWatchValues[globalName];
+    if (!target) return;
+    var descriptor = gopd(target, methodName);
+    if (descriptor && "value" in descriptor) {
+      baselineWatchMethods[globalName + "." + methodName] = descriptor.value;
+    }
+  }
+
+  rememberBaselineMethod("Object", "keys");
+  rememberBaselineMethod("Object", "getOwnPropertyDescriptor");
+  rememberBaselineMethod("JSON", "stringify");
+  rememberBaselineMethod("Math", "random");
+  rememberBaselineMethod("Math", "min");
+  rememberBaselineMethod("console", "log");
+
+  function observedMember(values, globalName, methodName) {
+    var currentGlobal = values[globalName];
+    var baselineGlobal = baselineWatchValues[globalName];
+    if (!currentGlobal) return "[missing]";
+    if (currentGlobal !== baselineGlobal) return "[replaced]";
+    var descriptor;
+    try {
+      descriptor = gopd(currentGlobal, methodName);
+    } catch (error) {
+      void error;
+      return "[missing]";
+    }
     if (!descriptor) return "[missing]";
     if (!("value" in descriptor)) return "[accessor]";
     var value = descriptor.value;
-    if (typeof value === "function") return "function:" + value.name + "/" + value.length;
+    if (typeof value === "function") {
+      var expected = baselineWatchMethods[globalName + "." + methodName];
+      return expected === value
+        ? "function:" + safeName(value) + "/" + safeLength(value)
+        : "function:replaced";
+    }
     return typeof value;
   }
 
@@ -84,9 +163,21 @@ ${timerTrackingSource()}
     var storage = captured[name];
     var methods = storageMethods[name];
     if (!storage || !methods) return "[missing]";
+    if (typeof methods.key !== "function" || typeof methods.getItem !== "function") {
+      return "[unreadable]";
+    }
     try {
       var entries = {};
-      var length = storage.length;
+      var length = null;
+      if (typeof methods.lengthGetter === "function") {
+        length = apply(methods.lengthGetter, storage, []);
+      } else {
+        var lengthField = dataProperty(storage, "length");
+        if (lengthField.found) length = lengthField.value;
+      }
+      if (typeof length !== "number" || !isFiniteNumber(length) || length < 0) {
+        return "[unreadable]";
+      }
       for (var index = 0; index < length; index++) {
         var key = apply(methods.key, storage, [index]);
         var value = apply(methods.getItem, storage, [key]);
@@ -99,25 +190,21 @@ ${timerTrackingSource()}
       }
       return entries;
     } catch (error) {
+      void error;
       return "[unreadable]";
     }
   }
 
   function safeName(fn) {
-    try {
-      return typeof fn.name === "string" ? fn.name : "";
-    } catch (error) {
-      return "";
-    }
+    var field = dataProperty(fn, "name");
+    return field.found && typeof field.value === "string" ? field.value : "";
   }
 
   function safeLength(fn) {
-    try {
-      var length = fn.length;
-      return typeof length === "number" && length === length ? length : 0;
-    } catch (error) {
-      return 0;
-    }
+    var field = dataProperty(fn, "length");
+    return field.found && typeof field.value === "number" && field.value === field.value
+      ? field.value
+      : 0;
   }
 
   // 默认数据属性（全 true）沿用原有“直接记录值”的形状，只有非默认
@@ -207,6 +294,144 @@ ${snapshotFunctionSource()}
 }
 
 /**
+ * 生成快照辅助函数（guest 源码片段）。
+ *
+ * 只读描述符链，不触发 guest getter / Proxy 访问器；基线访问器在安装期
+ * 捕获，用于读取 storage.length / location.href / document.cookie /
+ * window.name 而不调用用户替换的访问器。
+ */
+function snapshotHelperSource() {
+  return String.raw`
+  function dataProperty(target, key) {
+    if (!target || (typeof target !== "object" && typeof target !== "function")) {
+      return { found: false, value: undefined };
+    }
+    var current = target;
+    for (var depth = 0; current && depth < 32; depth++) {
+      var descriptor;
+      try {
+        descriptor = gopd(current, key);
+      } catch (error) {
+        void error;
+        return { found: false, value: undefined };
+      }
+      if (descriptor) {
+        if (!("value" in descriptor)) {
+          return { found: false, value: undefined };
+        }
+        return { found: true, value: descriptor.value };
+      }
+      try {
+        current = getPrototypeOf(current);
+      } catch (error) {
+        void error;
+        return { found: false, value: undefined };
+      }
+    }
+    return { found: false, value: undefined };
+  }
+
+  function getterOn(object, key, includeOwn) {
+    if (!object) return null;
+    var current = object;
+    if (!includeOwn) {
+      try {
+        current = getPrototypeOf(object);
+      } catch (error) {
+        void error;
+        return null;
+      }
+    }
+    for (var depth = 0; current && depth < 32; depth++) {
+      var descriptor;
+      try {
+        descriptor = gopd(current, key);
+      } catch (error) {
+        void error;
+        return null;
+      }
+      if (descriptor) {
+        return !("value" in descriptor) && typeof descriptor.get === "function"
+          ? descriptor.get
+          : null;
+      }
+      try {
+        current = getPrototypeOf(current);
+      } catch (error) {
+        void error;
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function globalSnapshot(name) {
+    var descriptor = gopd(g, name);
+    if (!descriptor) {
+      return { present: false, kind: "missing", value: undefined, getter: null };
+    }
+    if ("value" in descriptor) {
+      return { present: true, kind: "data", value: descriptor.value, getter: null };
+    }
+    return {
+      present: true,
+      kind: "accessor",
+      value: undefined,
+      getter: typeof descriptor.get === "function" ? descriptor.get : null
+    };
+  }
+
+  function isReplaced(name, baseline, capturedValue) {
+    if (!baseline.present || capturedValue == null) return false;
+    var current = gopd(g, name);
+    if (!current) return true;
+    if ("value" in current) {
+      return baseline.kind !== "data" || current.value !== baseline.value;
+    }
+    if (baseline.kind !== "accessor" || current.get !== baseline.getter) {
+      return true;
+    }
+    if (typeof baseline.getter !== "function") return false;
+    try {
+      return apply(baseline.getter, g, []) !== capturedValue;
+    } catch (error) {
+      void error;
+      return true;
+    }
+  }
+
+  function readBaseline(getter, receiver, key, fallback) {
+    if (typeof getter === "function") {
+      try {
+        return string(apply(getter, receiver, []));
+      } catch (error) {
+        void error;
+        return fallback;
+      }
+    }
+    var field = dataProperty(receiver, key);
+    return field.found ? string(field.value) : fallback;
+  }
+
+  var capturedGlobals = {
+    window: globalSnapshot("window"),
+    document: globalSnapshot("document"),
+    location: globalSnapshot("location"),
+    localStorage: globalSnapshot("localStorage"),
+    sessionStorage: globalSnapshot("sessionStorage")
+  };
+
+  var capturedGetters = {
+    locationHref: getterOn(captured.location, "href", false),
+    documentCookie: getterOn(captured.document, "cookie", false),
+    windowName:
+      getterOn(captured.window, "name", false) ||
+      getterOn(captured.window, "name", true)
+  };
+`;
+}
+
+/**
  * 生成执行后状态快照函数（guest 源码片段）。
  *
  * 从 `buildSnapshotInstaller` 的模板中提取，只为控制函数行数；它按字节
@@ -252,7 +477,7 @@ function snapshotFunctionSource() {
 
     if (gops) {
       var symbols = gops(g);
-      var usedSymbolLabels = Object.create(null);
+      var usedSymbolLabels = objectCreate(null);
       for (var s = 0; s < symbols.length; s++) {
         var symbol = symbols[s];
         if (isBaselineSymbol(symbol)) continue;
@@ -267,6 +492,7 @@ function snapshotFunctionSource() {
       }
     }
 
+    var watchedValues = objectCreate(null);
     for (var w = 0; w < watchNames.length; w++) {
       var watched = watchNames[w];
       var watchedDescriptor = gopd(g, watched);
@@ -279,42 +505,38 @@ function snapshotFunctionSource() {
         continue;
       }
       var value = watchedDescriptor.value;
+      watchedValues[watched] = value;
       if (value === null) out.env[watched] = "null";
       else if (typeof value === "function") {
-        out.env[watched] = "function:" + value.name + "/" + value.length;
+        out.env[watched] =
+          baselineWatchValues[watched] === value
+            ? "function:" + safeName(value) + "/" + safeLength(value)
+            : "function:replaced";
       } else out.env[watched] = typeof value;
     }
 
-    out.env["Object.keys"] = member(g.Object, "keys");
-    out.env["Object.getOwnPropertyDescriptor"] = member(g.Object, "getOwnPropertyDescriptor");
-    out.env["JSON.stringify"] = member(g.JSON, "stringify");
-    out.env["Math.random"] = member(g.Math, "random");
-    out.env["Math.min"] = member(g.Math, "min");
-    out.env["console.log"] = member(g.console, "log");
+    out.env["Object.keys"] = observedMember(watchedValues, "Object", "keys");
+    out.env["Object.getOwnPropertyDescriptor"] = observedMember(watchedValues, "Object", "getOwnPropertyDescriptor");
+    out.env["JSON.stringify"] = observedMember(watchedValues, "JSON", "stringify");
+    out.env["Math.random"] = observedMember(watchedValues, "Math", "random");
+    out.env["Math.min"] = observedMember(watchedValues, "Math", "min");
+    out.env["console.log"] = observedMember(watchedValues, "console", "log");
 
-    out.replaced.window = captured.window != null && g.window !== captured.window;
-    out.replaced.document = captured.document != null && g.document !== captured.document;
-    out.replaced.location = captured.location != null && g.location !== captured.location;
-    out.replaced.localStorage =
-      captured.localStorage != null && g.localStorage !== captured.localStorage;
-    out.replaced.sessionStorage =
-      captured.sessionStorage != null && g.sessionStorage !== captured.sessionStorage;
+    out.replaced.window = isReplaced("window", capturedGlobals.window, captured.window);
+    out.replaced.document = isReplaced("document", capturedGlobals.document, captured.document);
+    out.replaced.location = isReplaced("location", capturedGlobals.location, captured.location);
+    out.replaced.localStorage = isReplaced("localStorage", capturedGlobals.localStorage, captured.localStorage);
+    out.replaced.sessionStorage = isReplaced("sessionStorage", capturedGlobals.sessionStorage, captured.sessionStorage);
 
-    try {
-      out.location = captured.location ? string(captured.location.href) : null;
-    } catch (error) {
-      out.location = "[unreadable]";
-    }
-    try {
-      out.cookie = captured.document ? string(captured.document.cookie) : null;
-    } catch (error) {
-      out.cookie = "[unreadable]";
-    }
-    try {
-      out.name = captured.window ? string(captured.window.name) : null;
-    } catch (error) {
-      out.name = "[unreadable]";
-    }
+    out.location = captured.location
+      ? readBaseline(capturedGetters.locationHref, captured.location, "href", "[unreadable]")
+      : null;
+    out.cookie = captured.document
+      ? readBaseline(capturedGetters.documentCookie, captured.document, "cookie", "[unreadable]")
+      : null;
+    out.name = captured.window
+      ? readBaseline(capturedGetters.windowName, captured.window, "name", "[unreadable]")
+      : null;
 
     return out;
   }
@@ -353,17 +575,11 @@ function timerTrackingSource() {
   var toNumber = Number;
   var isFiniteNumber = Number.isFinite;
   var slice = Array.prototype.slice;
-  var timerRecords = Object.create(null);
+  var timerRecords = objectCreate(null);
   var pendingDelayedTimers = 0;
   var pendingIntervals = 0;
   var pendingFrameCallbacks = 0;
   var pendingIdleCallbacks = 0;
-
-  function buildTimerArguments(callback, delay, rest) {
-    var args = [callback, delay];
-    for (var index = 0; index < rest.length; index++) args[args.length] = rest[index];
-    return args;
-  }
 
   function prependArgument(first, rest) {
     var args = [first];
@@ -386,8 +602,9 @@ function timerTrackingSource() {
     if (typeof fn !== "function") return apply(realSetTimeout, g, arguments);
     var rawDelay = arguments.length > 1 ? arguments[1] : undefined;
     var delay = toNumber(rawDelay);
+    var normalizedDelay = isFiniteNumber(delay) && delay > 0 ? delay : 0;
     var rest = apply(slice, arguments, [2]);
-    var state = { id: null, active: true, repeating: false, delayed: isFiniteNumber(delay) && delay > 0 };
+    var state = { id: null, active: true, repeating: false, delayed: normalizedDelay > 0 };
     if (state.delayed) pendingDelayedTimers++;
     var callback = function () {
       if (state.active) {
@@ -397,7 +614,13 @@ function timerTrackingSource() {
       if (state.id !== null) delete timerRecords[state.id];
       return apply(fn, undefined, rest);
     };
-    var id = apply(realSetTimeout, g, buildTimerArguments(callback, rawDelay, rest));
+    var id;
+    try {
+      id = apply(realSetTimeout, g, [callback, normalizedDelay]);
+    } catch (error) {
+      if (state.delayed) pendingDelayedTimers--;
+      throw error;
+    }
     state.id = id;
     timerRecords[id] = state;
     return id;
@@ -406,13 +629,21 @@ function timerTrackingSource() {
   function setIntervalTracked(fn) {
     if (typeof fn !== "function") return apply(realSetInterval, g, arguments);
     var rawDelay = arguments.length > 1 ? arguments[1] : undefined;
+    var delay = toNumber(rawDelay);
+    var normalizedDelay = isFiniteNumber(delay) && delay > 0 ? delay : 0;
     var rest = apply(slice, arguments, [2]);
     var state = { id: null, active: true, repeating: true, delayed: true };
     pendingIntervals++;
     var callback = function () {
       return apply(fn, undefined, rest);
     };
-    var id = apply(realSetInterval, g, buildTimerArguments(callback, rawDelay, rest));
+    var id;
+    try {
+      id = apply(realSetInterval, g, [callback, normalizedDelay]);
+    } catch (error) {
+      pendingIntervals--;
+      throw error;
+    }
     state.id = id;
     timerRecords[id] = state;
     return id;
@@ -450,7 +681,14 @@ function timerTrackingSource() {
       if (state.id !== null) delete timerRecords[state.id];
       return apply(fn, undefined, arguments);
     };
-    var id = apply(realSchedule, g, prependArgument(callback, rest));
+    var id;
+    try {
+      id = apply(realSchedule, g, prependArgument(callback, rest));
+    } catch (error) {
+      if (state.frame) pendingFrameCallbacks--;
+      else pendingIdleCallbacks--;
+      throw error;
+    }
     state.id = id;
     timerRecords[id] = state;
     return id;

@@ -1,3 +1,4 @@
+import { isDecodedErrorRecord } from "./runtime/serialize.js";
 import type { TypedArrayValue } from "./runtime/serialize.js";
 
 type ObservablePrimitive =
@@ -147,7 +148,7 @@ const walk: Walk = (value, seen) => {
       return `[${items.join(",")}]`;
     }
 
-    if (value.$type === "error") {
+    if (isDecodedErrorRecord(value)) {
       return `Error(${String(value.name ?? "Error")}:${String(value.message ?? "")})`;
     }
 

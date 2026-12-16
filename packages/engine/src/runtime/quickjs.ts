@@ -1,4 +1,5 @@
-import type { JSValueHandle, QuickJS } from "quickjs-wasi";
+import { JSValueHandle } from "quickjs-wasi";
+import type { QuickJS } from "quickjs-wasi";
 
 import { sha256 } from "../hash.js";
 import {
@@ -188,22 +189,41 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         throw new TypeError("global name must be a non-empty string");
       }
 
-      const handle = getFunction(vm, name);
+      const previous = state.budget;
+      state.budget = createInterruptBudget(limits.timeoutMs);
+      let handle: JSValueHandle | null = null;
 
       try {
+        handle = getFunction(vm, name);
+
         const cleanup = vm.evalCode(
-          `delete globalThis[${JSON.stringify(name)}];`,
+          `"use strict"; delete this[${JSON.stringify(name)}];`,
           "cj-engine-capture.js"
         );
-        cleanup.dispose();
-      } catch (error) {
+
+        let removed = false;
+
         try {
-          handle.dispose();
-        } catch (disposeError) {
-          void disposeError;
+          removed = safeDump(cleanup, limits) === true;
+        } finally {
+          cleanup.dispose();
+        }
+
+        if (!removed) {
+          throw new Error(`failed to remove bootstrap function ${name}`);
+        }
+      } catch (error) {
+        if (handle) {
+          disposeHandle(handle);
         }
 
         throw error;
+      } finally {
+        state.budget = previous;
+      }
+
+      if (!handle) {
+        throw new Error(`missing bootstrap function ${name}`);
       }
 
       session.capturedHandles.push(handle);
@@ -229,7 +249,7 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
       // 直接 callFunction，不注入临时全局：快照会枚举 globalThis，
       // 临时键会让同一程序的指纹在不同重放间漂移。
       return runQuickJSOutcome(session, Date.now(), null, () =>
-        vm.callFunction(quickjsHandleOf(handle), vm.undefined)
+        vm.callFunction(quickjsHandleOf(vm, handle), vm.undefined)
       );
     },
     advance(ms) {
@@ -686,16 +706,36 @@ async function disposeQuickJS(session: QuickJSSession) {
   }
 }
 
-function quickjsHandleOf(handle: EngineHandle) {
-  // SAFETY: the facade only returns handles produced by this runtime.
-  return handle as JSValueHandle;
+function quickjsHandleOf(vm: QuickJS, handle: EngineHandle) {
+  if (typeof handle !== "object" || handle === null) {
+    throw new TypeError("captured guest handle is not callable");
+  }
+
+  // SAFETY: EngineHandle is opaque; runtime-created handles are JSValueHandles
+  // owned by this same VM, validated by the identity and disposal checks below.
+  const candidate = handle as JSValueHandle;
+
+  if (candidate.vm !== vm || candidate.disposed) {
+    throw new TypeError("captured guest handle is invalid");
+  }
+
+  return candidate;
 }
 
 function getFunction(vm: QuickJS, name: string) {
-  const handle = vm.global.getProp(name);
+  const descriptor = vm.global.getOwnPropertyDescriptor(name);
 
-  if (!handle.isFunction) {
-    handle.dispose();
+  if (!descriptor) {
+    throw new Error(`missing bootstrap function ${name}`);
+  }
+
+  const handle = descriptor.value;
+  disposeHandle(descriptor.get);
+  disposeHandle(descriptor.set);
+
+  if (!handle || !handle.isFunction) {
+    disposeHandle(handle);
+
     throw new Error(`missing bootstrap function ${name}`);
   }
 
@@ -1039,12 +1079,49 @@ function thrownFromHandle(handle: JSValueHandle | null | undefined) {
     }
 
     case "symbol": {
-      return { name: "Throw:symbol", message: handle.toString(), code: null };
+      return {
+        name: "Throw:symbol",
+        message: `Symbol(${readSymbolDescription(handle)})`,
+        code: null,
+      };
     }
 
     default: {
       return { name: `Throw:${handle.typeof}`, message: "", code: null };
     }
+  }
+}
+
+function readSymbolDescription(handle: JSValueHandle) {
+  const exports = handle.vm._getExports();
+  const outPtr = exports.wasm_malloc(4);
+
+  if (outPtr === 0) {
+    return "";
+  }
+
+  try {
+    const kind = exports.qjs_get_symbol_description(handle.ptr, outPtr);
+
+    if (kind !== 1 && kind !== 2) {
+      return "";
+    }
+
+    const descPtr = new DataView(exports.memory.buffer).getUint32(outPtr, true);
+
+    if (descPtr === 0) {
+      return "";
+    }
+
+    const descHandle = new JSValueHandle(handle.vm, descPtr);
+
+    try {
+      return descHandle.isString ? descHandle.toString() : "";
+    } finally {
+      disposeHandle(descHandle);
+    }
+  } finally {
+    exports.wasm_free(outPtr);
   }
 }
 

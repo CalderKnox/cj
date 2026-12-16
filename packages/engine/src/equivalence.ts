@@ -127,9 +127,14 @@ export async function verifyEquivalence(
   ]);
 
   const configMatch =
+    left.runtime.runtime === right.runtime.runtime &&
+    left.runtime.isolation === right.runtime.isolation &&
+    left.runtime.profile === right.runtime.profile &&
+    left.runtime.seed === right.runtime.seed &&
     left.runtime.configHash === right.runtime.configHash &&
     left.runtime.environmentHash === right.runtime.environmentHash;
-  const runtimeAccepted = left.runtime.runtime === "quickjs";
+  const runtimeAccepted =
+    left.runtime.runtime === "quickjs" && right.runtime.runtime === "quickjs";
   const stable = left.stable && right.stable;
   const same = left.fingerprints[0] === right.fingerprints[0];
 
