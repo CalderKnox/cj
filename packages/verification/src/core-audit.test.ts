@@ -1,0 +1,266 @@
+import { parse } from "@babel/parser";
+import type { NodePath } from "@babel/traverse";
+import _traverse from "@babel/traverse";
+import * as t from "@babel/types";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals-dynamic-code.js";
+import { collectGlobalTaint } from "@cj/core/utils/globals.js";
+import { functionBindingOf } from "@cj/core/utils/scope.js";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+
+const traverse = _traverse;
+
+function programPathOf(code: string) {
+  const ast = parse(code, { sourceType: "script" });
+  let programPath: NodePath<t.Program> | null = null;
+
+  traverse(ast, {
+    Program(path: NodePath<t.Program>) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  // SAFETY: the Program visitor runs before traverse returns; TypeScript does
+  // not observe assignments performed inside the visitor callback.
+  const result = programPath as NodePath<t.Program> | null;
+
+  if (result === null) {
+    throw new Error("fixture has no Program");
+  }
+
+  return result;
+}
+
+function functionDeclarationPaths(programPath: NodePath<t.Program>) {
+  const paths: NodePath<t.FunctionDeclaration>[] = [];
+
+  programPath.traverse({
+    FunctionDeclaration(path: NodePath<t.FunctionDeclaration>) {
+      paths.push(path);
+    },
+  });
+
+  return paths;
+}
+
+describe("global object aliases", () => {
+  it("recognises stable aliases of the global object as global receivers", () => {
+    for (const code of [
+      'const g = globalThis; const k = "x"; g[k] = 2;',
+      'var g; g = globalThis; var k = "x"; g[k] = 2;',
+      'var root = window; var g = root; var k = "x"; g[k] = 2;',
+      'var g = (0, globalThis); var k = "x"; g[k] = 2;',
+    ]) {
+      expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+        true
+      );
+    }
+
+    const nested = collectGlobalMemberWrites(
+      programPathOf("var g = globalThis; g.P.m = 1;")
+    );
+
+    expect(nested.has("P")).toBe(true);
+    expect(nested.has("m")).toBe(true);
+  });
+
+  it("detects dynamic code through aliased global eval and Function", () => {
+    const alias = collectGlobalTaint(
+      programPathOf('const g = globalThis; const e = g.eval; e("1");')
+    );
+
+    expect(alias.hasDynamicCode).toBe(true);
+
+    const constructorAlias = collectGlobalTaint(
+      programPathOf('const g = globalThis; new g.Function("return 1")();')
+    );
+
+    expect(constructorAlias.hasDynamicCode).toBe(true);
+  });
+
+  it("does not treat shadowed or non-global aliases as the global object", () => {
+    for (const code of [
+      'const g = {}; const k = "x"; g[k] = 2;',
+      'const g = location; var k = "x"; g[k] = 2;',
+      'function f(globalThis) { var k = "x"; globalThis[k] = 2; }',
+      "const g = (globalThis, {}); var k = 'x'; g[k] = 2;",
+    ]) {
+      expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+        false
+      );
+    }
+
+    const shadowed = collectGlobalTaint(
+      programPathOf('function f(g) { const e = g.eval; e("1"); }')
+    );
+
+    expect(shadowed.hasDynamicCode).toBe(false);
+  });
+
+  it("resolves alias chains to a global or non-global target as generated", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 4 }),
+        fc.boolean(),
+        (depth, targetIsGlobal) => {
+          const names = Array.from(
+            { length: depth },
+            (_, index) => `g${index}`
+          );
+          const declarations = names.map(
+            (name, index) =>
+              `var ${name} = ${
+                index === 0
+                  ? targetIsGlobal
+                    ? "globalThis"
+                    : "({})"
+                  : names[index - 1]
+              };`
+          );
+          const code = `${declarations.join("")} var k = "x"; ${names.at(
+            -1
+          )}[k] = 2;`;
+
+          expect(collectGlobalMemberWrites(programPathOf(code)).has("*")).toBe(
+            targetIsGlobal
+          );
+        }
+      ),
+      { numRuns: 50, seed: 0xa1_00 }
+    );
+  });
+});
+
+describe("global-qualified and aliased intrinsic prototypes", () => {
+  it("taints prototypes obtained through global object members", () => {
+    for (const code of [
+      'var p = window.String.prototype; var k = "x"; p[k] = function () {};',
+      'const g = globalThis; var p = g.Array.prototype; var k = "x"; p[k] = function () {};',
+      'var { prototype: p } = globalThis.String; var k = "x"; p[k] = function () {};',
+      'var p = window.Object.getPrototypeOf({}); var k = "x"; p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*")).toBe(true);
+      expect(taint.unobservableWrites.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("does not confuse a global-qualified constructor with its prototype", () => {
+    const taint = collectGlobalTaint(
+      programPathOf(
+        'var C = window.String; var k = "x"; C[k] = function () {};'
+      )
+    );
+
+    expect(taint.prototypeTainted.has("*")).toBe(false);
+    expect(taint.prototypeTainted.has("x")).toBe(false);
+  });
+
+  it("does not taint a lexical constructor masked by a local binding", () => {
+    const taint = collectGlobalTaint(
+      programPathOf(
+        'function f(window) { var p = window.String.prototype; var k = "x"; p[k] = function () {}; }'
+      )
+    );
+
+    expect(taint.prototypeTainted.has("*")).toBe(false);
+  });
+});
+
+describe("prototype aliases from defaults and value-producing expressions", () => {
+  it("collects aliases introduced by destructuring defaults and logical assignments", () => {
+    for (const code of [
+      'var k = "x"; var [p = String.prototype] = []; p[k] = function () {};',
+      'var k = "x"; var { a: p = String.prototype } = {}; p[k] = function () {};',
+      'var k = "x"; var p; [p = String.prototype] = []; p[k] = function () {};',
+      'var k = "x"; var p; p ||= String.prototype; p[k] = function () {};',
+      'var k = "x"; var p; p ??= String.prototype; p[k] = function () {};',
+      'var flag = true; var k = "x"; var p = flag ? String.prototype : null; p[k] = function () {};',
+      'var flag = true; var k = "x"; var p = flag && String.prototype; p[k] = function () {};',
+      'var { S = globalThis.String } = {}; var p = S.prototype; var k = "x"; p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*")).toBe(true);
+      expect(taint.unobservableWrites.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("leaves non-prototype defaults and branches untainted", () => {
+    for (const code of [
+      'var k = "x"; var [p = {}] = []; p[k] = function () {};',
+      'var k = "x"; var p; p = {}; p[k] = function () {};',
+      'var flag = true; var k = "x"; var p = flag ? {} : null; p[k] = function () {};',
+      'var flag = false; var k = "x"; var p = flag && {}; p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*")).toBe(false);
+      expect(taint.prototypeTainted.has("x")).toBe(false);
+    }
+  });
+});
+
+describe(functionBindingOf, () => {
+  it("returns the declaration binding even when the body shadows its name", () => {
+    const program = programPathOf("function f() { var f = 1; return f; }");
+    const functionPath = functionDeclarationPaths(program)[0];
+    const outer = program.scope.getBinding("f");
+
+    expect(functionPath).toBeTruthy();
+    expect(outer?.kind).toBe("hoisted");
+    expect(functionPath && functionBindingOf(functionPath)).toBe(outer);
+  });
+
+  it("handles nested function declarations and expression bindings", () => {
+    const program = programPathOf(`
+      function outer() {
+        function target() { var target = 1; return target; }
+        return target;
+      }
+      var expression = function named() { return named; };
+    `);
+    const [outerPath, targetPath] = functionDeclarationPaths(program);
+    const outerBinding = program.scope.getBinding("outer");
+    const targetBinding = outerPath?.scope.getBinding("target");
+
+    expect(outerPath && functionBindingOf(outerPath)).toBe(outerBinding);
+    expect(targetPath && functionBindingOf(targetPath)).toBe(targetBinding);
+
+    const expressionPath = program.scope.getBinding("expression")?.path;
+
+    expect(expressionPath?.node.type).toBe("VariableDeclarator");
+
+    let functionExpressionPath: NodePath<t.FunctionExpression> | null = null;
+
+    program.traverse({
+      FunctionExpression(path: NodePath<t.FunctionExpression>) {
+        if (
+          path.parentPath?.isVariableDeclarator() &&
+          t.isIdentifier(path.parentPath.node.id, { name: "expression" })
+        ) {
+          functionExpressionPath = path;
+        }
+      },
+    });
+
+    expect(
+      functionExpressionPath && functionBindingOf(functionExpressionPath)
+    ).toBe(program.scope.getBinding("expression"));
+  });
+
+  it("returns null for function expressions without a declaration binding", () => {
+    const program = programPathOf("use(function () { return 1; });");
+    let functionPath: NodePath<t.FunctionExpression> | null = null;
+
+    program.traverse({
+      FunctionExpression(path: NodePath<t.FunctionExpression>) {
+        functionPath = path;
+      },
+    });
+
+    expect(functionPath && functionBindingOf(functionPath)).toBeNull();
+  });
+});
