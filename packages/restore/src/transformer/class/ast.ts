@@ -167,25 +167,69 @@ export function hasSiblingDeclaration(
     return false;
   }
 
-  return bodyNode.body.some((statement) => {
-    if (statement === functionNode) {
-      return false;
+  let found = false;
+
+  const visit = (node: t.Node | null | undefined, direct: boolean): void => {
+    if (found || !node || node === functionNode) {
+      return;
     }
 
-    if (
-      (t.isFunctionDeclaration(statement) || t.isClassDeclaration(statement)) &&
-      statement.id?.name === name
-    ) {
-      return true;
+    if (t.isFunctionDeclaration(node)) {
+      // Direct declarations are same-scope duplicates; nested block function
+      // declarations hoist through Annex B in sloppy functions. Both conflict
+      // with the lexical class binding the candidate would become.
+      if (node.id?.name === name) {
+        found = true;
+      }
+
+      return;
     }
 
-    if (!t.isVariableDeclaration(statement)) {
-      return false;
+    if (t.isFunction(node)) {
+      // Function expressions / arrows / methods open their own scope.
+      return;
     }
 
-    return statement.declarations.some(
-      (declarator) =>
-        t.isIdentifier(declarator.id) && declarator.id.name === name
-    );
-  });
+    if (t.isClass(node)) {
+      if (direct && t.isClassDeclaration(node) && node.id?.name === name) {
+        found = true;
+      }
+
+      // Class bodies (methods / static blocks) have their own scope.
+      return;
+    }
+
+    if (t.isVariableDeclaration(node)) {
+      // Direct lexical declarations conflict in the same body; nested `var`
+      // declarations hoist to the enclosing function scope.
+      if (
+        (direct || node.kind === "var") &&
+        Object.hasOwn(t.getBindingIdentifiers(node), name)
+      ) {
+        found = true;
+      }
+
+      return;
+    }
+
+    for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+      const value: unknown = Reflect.get(node, key);
+
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (t.isNode(child)) {
+            visit(child, false);
+          }
+        }
+      } else if (t.isNode(value)) {
+        visit(value, false);
+      }
+    }
+  };
+
+  for (const statement of bodyNode.body) {
+    visit(statement, true);
+  }
+
+  return found;
 }

@@ -62,6 +62,16 @@ function collectFunctionReferences(functionPath: NodePath<AsyncFunctionNode>) {
   };
 
   if (functionPath.isFunctionDeclaration()) {
+    // Block-level function declarations participate in Annex B hoisting in
+    // sloppy code (creating an outer var binding), while async function
+    // declarations in blocks do not. Rewriting drops that observable outer
+    // binding, so only Program / direct function-body declarations qualify.
+    if (!isDirectDeclaration(functionPath)) {
+      return {
+        error: { check: CHECK.identityEscape, code: "identity-escape" },
+      };
+    }
+
     const id = functionPath.node.id;
 
     if (!id) {
@@ -98,6 +108,31 @@ function collectFunctionReferences(functionPath: NodePath<AsyncFunctionNode>) {
   }
 
   return { error: { check: CHECK.identityEscape, code: "identity-escape" } };
+}
+
+/** Function declarations whose binding/hoisting shape survives `async`. */
+function isDirectDeclaration(functionPath: NodePath<AsyncFunctionNode>) {
+  const parent = functionPath.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (parent.isProgram()) {
+    return true;
+  }
+
+  if (!parent.isBlockStatement()) {
+    return false;
+  }
+
+  const host = parent.parentPath;
+
+  if (!host || !host.isFunction()) {
+    return false;
+  }
+
+  return host.node.body === parent.node;
 }
 
 /** 函数表达式是否是 IIFE（自身直接作为 callee）。 */

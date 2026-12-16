@@ -1,5 +1,5 @@
 import type { NodePath } from "@babel/traverse";
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 
 import {
   memberCalleeName,
@@ -65,6 +65,27 @@ export function findScopeObservations(
 
       if (mapped) {
         issue = reject(...mapped);
+      }
+    },
+    ObjectPattern(path) {
+      if (issue) {
+        return;
+      }
+
+      // `const { method } = new Foo()` reads the inherited method through a
+      // destructuring GetValue and extracts the function value without any
+      // `instance.method` member expression for the member guard to see.
+      for (const property of path.node.properties) {
+        if (!t.isObjectProperty(property)) {
+          continue;
+        }
+
+        const key = objectPropertyKey(property);
+
+        if (key !== null && methodNames.has(key)) {
+          issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+          return;
+        }
       }
     },
     MemberExpression(path) {
@@ -146,4 +167,17 @@ export function findScopeObservations(
   });
 
   return issue;
+}
+
+/** Static property key of an ObjectPattern property (non-computed or string). */
+function objectPropertyKey(property: t.ObjectProperty) {
+  if (!property.computed && t.isIdentifier(property.key)) {
+    return property.key.name;
+  }
+
+  if (t.isStringLiteral(property.key)) {
+    return property.key.value;
+  }
+
+  return null;
 }
