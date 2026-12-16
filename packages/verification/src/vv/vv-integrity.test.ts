@@ -15,6 +15,7 @@ import {
   sha256,
   stableStringify,
 } from "./harness/stable.js";
+import { check, countBy, summarizeChecks } from "./stages/helpers.js";
 
 const directories: string[] = [];
 
@@ -76,6 +77,84 @@ describe("stable serialization and evidence binding", () => {
 
     expect(computePayloadHash(baseline)).not.toBe(computePayloadHash(plain));
     expect(computePayloadHash(tampered)).not.toBe(computePayloadHash(baseline));
+  });
+
+  it("mirrors JSON toJSON and boxed primitive semantics", () => {
+    const inner = {
+      toJSON(key: string) {
+        return { key, sawThis: this === inner };
+      },
+    };
+    const value = {
+      z: new Date(0),
+      a: new Object(3),
+      b: new Object("x"),
+      c: new Object(false),
+      d: inner,
+      e: [{ toJSON: () => {} }, undefined],
+      f: { toJSON: () => {} },
+    };
+
+    expect(stableStringify(value)).toBe(
+      '{"a":3,"b":"x","c":false,"d":{"key":"d","sawThis":true},"e":[null,null],"z":"1970-01-01T00:00:00.000Z"}'
+    );
+    expect(stableStringify(new Date(0))).toBe('"1970-01-01T00:00:00.000Z"');
+    expect(stableStringify([inner])).toBe('[{"key":"0","sawThis":true}]');
+    expect(hashJson(new Date(0))).not.toBe(hashJson({}));
+  });
+
+  it("serializes objects with a spoofed Symbol.toStringTag as plain objects", () => {
+    const spoofed = { [Symbol.toStringTag]: "Number", a: 1 };
+
+    expect(stableStringify(spoofed)).toBe('{"a":1}');
+  });
+});
+
+describe("prototype-safe check aggregation", () => {
+  it("counts prototype-named values without mutating Object.prototype", () => {
+    const counts = countBy(
+      [
+        { name: "__proto__" },
+        { name: "constructor" },
+        { name: "toString" },
+        { name: "__proto__" },
+      ],
+      "name"
+    );
+
+    expect(Object.getPrototypeOf(counts)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(counts, "__proto__")?.value).toBe(2);
+    expect(Reflect.get(counts, "constructor")).toBe(1);
+    expect(Reflect.get(counts, "toString")).toBe(1);
+    expect("polluted" in counts).toBe(false);
+  });
+
+  it("summarizes prototype-named checks without prototype pollution", () => {
+    const passBefore = Reflect.get(Object.prototype, "pass");
+    const summary = summarizeChecks([
+      {
+        checks: [
+          check("__proto__", "pass"),
+          check("constructor", "fail"),
+          check("__proto__", "skip"),
+        ],
+      },
+    ]);
+
+    expect(summary.totals).toEqual({ pass: 1, fail: 1, skip: 1 });
+    expect(Object.getPrototypeOf(summary.byName)).toBe(Object.prototype);
+    expect(Object.hasOwn(summary.byName, "__proto__")).toBe(true);
+    expect(Reflect.get(summary.byName, "__proto__")).toEqual({
+      pass: 1,
+      fail: 0,
+      skip: 1,
+    });
+    expect(Reflect.get(summary.byName, "constructor")).toEqual({
+      pass: 0,
+      fail: 1,
+      skip: 0,
+    });
+    expect(Reflect.get(Object.prototype, "pass")).toBe(passBefore);
   });
 });
 

@@ -68,22 +68,24 @@ export function compareText(left: string, right: string) {
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive normalization of arbitrary evidence values
-function sortDeep(value: unknown): Normalized {
-  if (Array.isArray(value)) {
-    return value.map(sortDeep);
+function sortDeep(value: unknown, key = ""): Normalized {
+  const resolved = resolveJsonValue(value, key);
+
+  if (Array.isArray(resolved)) {
+    return resolved.map((entry, index) => sortDeep(entry, String(index)));
   }
 
-  if (typeof value === "object" && value !== null) {
+  if (typeof resolved === "object" && resolved !== null) {
     const entries: [string, Normalized][] = [];
 
-    for (const key of Object.keys(value).sort()) {
-      const entry = Reflect.get(value, key);
+    for (const property of Object.keys(resolved).sort()) {
+      const normalized = sortDeep(Reflect.get(resolved, property), property);
 
-      if (entry === undefined) {
+      if (normalized === undefined) {
         continue;
       }
 
-      entries.push([key, sortDeep(entry)]);
+      entries.push([property, normalized]);
     }
 
     // Object.fromEntries 用 [[DefineOwnProperty]] 写入自有属性；直接赋值
@@ -93,7 +95,67 @@ function sortDeep(value: unknown): Normalized {
 
   // SAFETY: every remaining value is a primitive or a function/symbol that
   // JSON.stringify drops; the recursive normalization only adds structure.
-  return value as Normalized;
+  return resolved as Normalized;
+}
+
+/**
+ * 应用 JSON.stringify 的 `toJSON` 与装箱原始值拆箱语义。
+ *
+ * Date 与自定义 `toJSON` 对象必须产出与 JSON 往返一致的值，而不是被
+ * 当作无自有键的普通对象序列化成 `{}`；否则不同证据值会得到相同指纹。
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON-normalizes arbitrary evidence values
+function resolveJsonValue(value: unknown, key: string) {
+  let current = value;
+  const canCarryToJSON =
+    typeof current === "bigint" ||
+    typeof current === "function" ||
+    (typeof current === "object" && current !== null);
+
+  if (canCarryToJSON) {
+    const holder: object =
+      typeof current === "object" && current !== null
+        ? current
+        : new Object(current);
+    const toJSON = Reflect.get(holder, "toJSON");
+
+    if (typeof toJSON === "function") {
+      current = toJSON.call(current, key);
+    }
+  }
+
+  if (typeof current === "object" && current !== null) {
+    try {
+      switch (Object.prototype.toString.call(current)) {
+        case "[object Number]": {
+          return Number.prototype.valueOf.call(current);
+        }
+
+        case "[object String]": {
+          return String.prototype.valueOf.call(current);
+        }
+
+        case "[object Boolean]": {
+          return Boolean.prototype.valueOf.call(current);
+        }
+
+        case "[object BigInt]": {
+          return BigInt.prototype.valueOf.call(current);
+        }
+
+        default: {
+          break;
+        }
+      }
+    } catch {
+      // 伪造 Symbol.toStringTag 的普通对象会在这里抛错，按普通对象继续序列化。
+    }
+  }
+
+  // SAFETY: every remaining value is a primitive or a function/symbol that
+  // JSON.stringify drops or stringifies; the recursive normalization only
+  // adds structure.
+  return current as Normalized;
 }
 
 /**

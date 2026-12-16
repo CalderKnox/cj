@@ -118,31 +118,40 @@ export function countBy(
   list: readonly { [key: string]: string }[],
   key: string
 ) {
-  const counts: { [key: string]: number } = {};
+  const counts = new Map<string, number>();
 
   for (const entry of list) {
-    const value = entry[key];
-
-    if (value === undefined) {
+    if (!Object.hasOwn(entry, key)) {
       continue;
     }
 
-    counts[value] = (counts[value] ?? 0) + 1;
+    const value = Reflect.get(entry, key);
+
+    if (typeof value !== "string") {
+      continue;
+    }
+
+    counts.set(value, (counts.get(value) ?? 0) + 1);
   }
 
-  return counts;
+  return Object.fromEntries(counts);
 }
 
 /** 按 check.name 聚合 pass / fail / skip。 */
 export function summarizeChecks(
   cases: readonly { checks?: readonly CheckRecord[] }[]
 ) {
-  const byName: { [key: string]: CheckTotals } = {};
+  const byNameMap = new Map<string, CheckTotals>();
   const statuses: CheckStatus[] = ["pass", "fail", "skip"];
 
   for (const testCase of cases) {
     for (const record of testCase.checks ?? []) {
-      const bucket = (byName[record.name] ??= { pass: 0, fail: 0, skip: 0 });
+      let bucket = byNameMap.get(record.name);
+
+      if (!bucket) {
+        bucket = { pass: 0, fail: 0, skip: 0 };
+        byNameMap.set(record.name, bucket);
+      }
 
       bucket[record.status]++;
     }
@@ -150,13 +159,13 @@ export function summarizeChecks(
 
   const totals: CheckTotals = { pass: 0, fail: 0, skip: 0 };
 
-  for (const bucket of Object.values(byName)) {
+  for (const bucket of byNameMap.values()) {
     for (const status of statuses) {
       totals[status] += bucket[status];
     }
   }
 
-  return { totals, byName };
+  return { totals, byName: Object.fromEntries(byNameMap) };
 }
 
 /** 计算通过率；总数为 0 时返回 null。 */

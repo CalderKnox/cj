@@ -687,6 +687,53 @@ describe("detection stage", () => {
     expect(missing[0]?.severity).toBe("info");
   });
 
+  it("treats prototype-named case ids as missing baseline cases", async () => {
+    const dir = makeTempDir();
+    const baselinePath = path.join(dir, "baseline.json");
+    const protoCase: CorpusCase = {
+      id: "__proto__",
+      kind: "semantic",
+      code: "var protoCase = 1;",
+      options: {},
+      capabilities: {},
+    };
+    const config = makeConfig({
+      detect: {
+        failOnWarnings: true,
+        maxGrowthPercent: 100,
+        baseline: { enabled: true, path: baselinePath, failOnDrift: false },
+      },
+    });
+
+    fs.writeFileSync(
+      baselinePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        configHash: hashJson(config),
+        corpusHash: "unused",
+        cases: {},
+      })
+    );
+
+    const { results } = await runWorkflow({
+      config,
+      cases: [protoCase],
+      stages: ["detect"],
+    });
+
+    expect(
+      results.detect.findings.some(
+        (entry) =>
+          entry.caseId === "__proto__" && entry.code === "baseline-new-case"
+      )
+    ).toBe(true);
+    expect(
+      results.detect.findings.some(
+        (entry) => entry.code === "baseline-input-drift"
+      )
+    ).toBe(false);
+  });
+
   it("fails on a corrupt baseline document", async () => {
     const dir = makeTempDir();
     const baselinePath = path.join(dir, "baseline.json");

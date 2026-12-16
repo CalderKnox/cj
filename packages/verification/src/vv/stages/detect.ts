@@ -449,7 +449,7 @@ function checkBaseline(
   add: AddFinding,
   { baseline, testCase, input, outcome, failOnDrift }: BaselineCheckInput
 ) {
-  const entry = baseline.cases?.[testCase.id];
+  const entry = baselineCaseEntry(baseline, testCase.id);
 
   if (!entry) {
     add("baseline-new-case", "info", "Case is not present in the baseline");
@@ -478,6 +478,13 @@ function checkBaseline(
       }
     );
   }
+}
+
+/** 只读取基线文档的自有 case 字段，避免 `__proto__` 等原型链名字命中。 */
+function baselineCaseEntry(baseline: BaselineDocument, id: string) {
+  const cases = baseline.cases;
+
+  return cases && Object.hasOwn(cases, id) ? cases[id] : undefined;
 }
 
 /** 断言解析派生字段存在；解析失败时保持原有的访问错误。 */
