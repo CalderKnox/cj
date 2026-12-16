@@ -105,6 +105,25 @@ describe(crossValidateTrace, () => {
     expect(report.complete).toBe(true);
   });
 
+  it("fails closed when a pre-normalized trace is not source-bound", () => {
+    const bound = normalizeTrace(
+      { sourceHash: "abc", complete: true },
+      { sourceHash: "abc" }
+    );
+    const report = crossValidateTrace({
+      trace: {
+        ...bound,
+        bound: false,
+        complete: true,
+        limitations: [],
+      },
+    });
+
+    expect(report.bound).toBe(false);
+    expect(report.complete).toBe(false);
+    expect(report.limitations).toContain("trace-unbound");
+  });
+
   it("counts unobserved static sinks by finding, not by event", () => {
     const trace = normalizeTrace({
       complete: true,

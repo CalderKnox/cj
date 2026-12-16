@@ -293,6 +293,10 @@ export function crossValidateTrace(context: TraceValidationContext = {}) {
   ].sort(compareFindings);
   const limitations = new Set<string>(trace.limitations);
 
+  if (trace.bound !== true) {
+    limitations.add("trace-unbound");
+  }
+
   if (calls.unmatched > 0) {
     limitations.add("trace-call-unmatched");
   }
@@ -318,6 +322,7 @@ export function crossValidateTrace(context: TraceValidationContext = {}) {
     taint,
     findings,
     complete:
+      trace.bound === true &&
       trace.complete === true &&
       calls.unmatched === 0 &&
       calls.ambiguous === 0 &&
