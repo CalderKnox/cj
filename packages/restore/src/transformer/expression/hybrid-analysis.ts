@@ -8,6 +8,7 @@ import type { ReferenceAccess } from "@cj/analysis/references.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
   isGlobalObjectAliasRisk,
 } from "@cj/core/utils/globals.js";
 import {
@@ -23,6 +24,7 @@ import {
   collectArgumentsFunctions,
 } from "./arguments-alias.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import {
   applyBinaryOperator,
   applyUnaryOperator,
@@ -103,6 +105,14 @@ function createAnalyzer(
   options: HybridAnalysisOptions
 ) {
   const analysis = createProgramAnalysis(programPath);
+  const memberWrites =
+    options.memberWrites ?? collectGlobalMemberWrites(programPath);
+
+  // 计算键全局 / 内建全局对象写入无法被静态成员集合覆盖；视为通配。
+  if (hasUnsafeGlobalComputedWrite(programPath)) {
+    memberWrites.add(GLOBAL_MEMBER_WILDCARD);
+  }
+
   const context: HybridContext = {
     analysis,
     table: analysis.table,
@@ -111,8 +121,7 @@ function createAnalyzer(
     taint: collectGlobalTaint(programPath),
     // 顶层 var / hoisted 绑定可能被全局对象成员写改写；解析器在每条
     // 递归跟随的标识符上复用同一份证据，调用方可选地传入已收集结果。
-    memberWrites:
-      options.memberWrites ?? collectGlobalMemberWrites(programPath),
+    memberWrites,
     // sloppy 参数别名：函数内出现未绑定 arguments 时，参数读取点不可证明。
     argumentsFunctions: collectArgumentsFunctions(programPath),
     bundles: new Map(),
@@ -442,6 +451,13 @@ function provesDeclaration(
     return null;
   }
 
+  if (
+    !t.isIdentifier(bindingPath.node.id) ||
+    bindingPath.node.id !== binding.identifier
+  ) {
+    return null;
+  }
+
   const initPath = bindingPath.get("init");
 
   if (!initPath.node) {
@@ -642,10 +658,41 @@ function provesBindingValue(context: HybridContext, readPath: NodePath) {
     return false;
   }
 
-  return (
-    provesDeclaration(context, readPath) != null &&
-    symbolicReachable(context, readPath)
-  );
+  const declaration = provesDeclaration(context, readPath);
+
+  if (!declaration) {
+    return false;
+  }
+
+  if (
+    isGlobalObjectAliasRisk(readPath, context.memberWrites) ||
+    isDynamicCodeWritableBinding(declaration.binding, context.taint)
+  ) {
+    return false;
+  }
+
+  return symbolicReachable(context, readPath);
+}
+
+function isDynamicCodeWritableBinding(
+  binding: Binding,
+  taint: HybridContext["taint"]
+) {
+  if (isGlobalBindingWritableByDynamicCode(binding, taint)) {
+    return true;
+  }
+
+  if (taint?.hasDynamicCode !== true) {
+    return false;
+  }
+
+  const scopePath = binding.scope?.path;
+
+  if (!scopePath?.isProgram?.() || scopePath.node.sourceType === "module") {
+    return false;
+  }
+
+  return binding.kind === "hoisted";
 }
 
 // ---------------------------------------------------------------------------
@@ -662,9 +709,11 @@ const resolveConstant: (
     return null;
   }
 
-  const folded = evaluateConstant(path.node);
+  const folded = syntaxConstantAllowed(context, path.node)
+    ? evaluateConstant(path.node)
+    : null;
 
-  if (folded.ok) {
+  if (folded?.ok) {
     return { value: folded.value, layers: ["syntax"] };
   }
 
@@ -968,7 +1017,7 @@ function resolveIdentifier(
   }
 
   // 间接 eval / Function 在全局作用域执行，可以写脚本的全局 var / let。
-  if (isGlobalBindingWritableByDynamicCode(binding, context.taint)) {
+  if (isDynamicCodeWritableBinding(binding, context.taint)) {
     return null;
   }
 
@@ -1038,6 +1087,57 @@ function resolveIdentifier(
 
 function toResult(resolved: ResolvedConstant, layers: string[]) {
   return { value: resolved.value, layers: [...resolved.layers, ...layers] };
+}
+
+/**
+ * 原型被改写（含间接 eval / Function 动态代码）时，数组 / 对象字面量参与
+ * ToPrimitive 的结果依赖被改写的方法。
+ */
+function syntaxConstantAllowed(context: HybridContext, node: t.Node) {
+  if (
+    context.taint?.hasDynamicCode !== true &&
+    (context.taint?.prototypeTainted?.size ?? 0) === 0
+  ) {
+    return true;
+  }
+
+  return !containsAggregateLiteral(node);
+}
+
+function containsAggregateLiteral(node: t.Node) {
+  const stack: t.Node[] = [node];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (!current) {
+      continue;
+    }
+
+    if (t.isArrayExpression(current) || t.isObjectExpression(current)) {
+      return true;
+    }
+
+    for (const key of t.VISITOR_KEYS[current.type] ?? []) {
+      const value: unknown = Reflect.get(current, key);
+
+      if (Array.isArray(value)) {
+        for (const entry of value) {
+          if (isAstNode(entry)) {
+            stack.push(entry);
+          }
+        }
+      } else if (isAstNode(value)) {
+        stack.push(value);
+      }
+    }
+  }
+
+  return false;
+}
+
+function isAstNode(value: unknown): value is t.Node {
+  return Boolean(value && typeof value === "object" && "type" in value);
 }
 
 function hasHazard(abstract: Abstract | null) {

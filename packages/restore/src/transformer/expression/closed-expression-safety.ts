@@ -1,4 +1,4 @@
-import type { NodePath } from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import {
   GLOBAL_MEMBER_WILDCARD,
@@ -814,6 +814,282 @@ function kindOfValue(value: LiteralValue) {
       return "unknown";
     }
   }
+}
+
+const BUILTIN_GLOBAL_ROOTS = new Set([
+  "Array",
+  "BigInt",
+  "Boolean",
+  "JSON",
+  "Math",
+  "Number",
+  "Object",
+  "String",
+  "globalThis",
+  "window",
+  "self",
+  "global",
+  "frames",
+  "top",
+]);
+
+/**
+ * 检测可能通过计算键改写内建全局对象 / 全局对象的成员写入。
+ *
+ * `collectGlobalTaint` / `collectGlobalMemberWrites` 覆盖静态键与直接
+ * 全局对象写入；这里补齐 `Object[k] = ...`、`window.String[k] = ...`
+ * 及简单局部别名（`var O = Object; O[k] = ...`）。无法静态确定键时，
+ * 任何沙箱求值都可能与宿主实际行为分叉，调用方应整体保守拒绝。
+ */
+export function hasUnsafeGlobalComputedWrite(programPath: NodePath<t.Program>) {
+  let found = false;
+
+  const checkTarget = (target: NodePath | null | undefined) => {
+    if (found || !target?.node) {
+      return;
+    }
+
+    if (target.isParenthesizedExpression()) {
+      // SAFETY: ParenthesizedExpression.expression holds a single NodePath.
+      checkTarget(target.get("expression") as NodePath);
+
+      return;
+    }
+
+    if (target.isObjectPattern()) {
+      for (const propertyPath of target.get("properties")) {
+        if (propertyPath?.isObjectProperty()) {
+          // SAFETY: ObjectProperty.value holds a single NodePath.
+          checkTarget(propertyPath.get("value") as NodePath);
+        } else if (propertyPath?.isRestElement()) {
+          // SAFETY: RestElement.argument holds a single NodePath.
+          checkTarget(propertyPath.get("argument") as NodePath);
+        }
+      }
+
+      return;
+    }
+
+    if (target.isArrayPattern()) {
+      for (const elementPath of target.get("elements")) {
+        if (elementPath?.node) {
+          checkTarget(elementPath);
+        }
+      }
+
+      return;
+    }
+
+    if (target.isAssignmentPattern()) {
+      // SAFETY: AssignmentPattern.left holds a single NodePath.
+      checkTarget(target.get("left") as NodePath);
+
+      return;
+    }
+
+    if (target.isRestElement()) {
+      // SAFETY: RestElement.argument holds a single NodePath.
+      checkTarget(target.get("argument") as NodePath);
+
+      return;
+    }
+
+    if (!target.isMemberExpression() && !target.isOptionalMemberExpression()) {
+      return;
+    }
+
+    if (!target.node.computed) {
+      return;
+    }
+
+    const { property } = target.node;
+
+    if (t.isStringLiteral(property) || t.isNumericLiteral(property)) {
+      return;
+    }
+
+    if (isBuiltinGlobalPath(rootOfMember(target), new Set(), 0)) {
+      found = true;
+    }
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      checkTarget(path.get("left"));
+    },
+    UpdateExpression(path) {
+      checkTarget(path.get("argument"));
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete") {
+        checkTarget(path.get("argument"));
+      }
+    },
+    ForInStatement(path) {
+      checkTarget(path.get("left"));
+    },
+    ForOfStatement(path) {
+      checkTarget(path.get("left"));
+    },
+  });
+
+  return found;
+}
+
+function rootOfMember(path: NodePath) {
+  let current: NodePath = path;
+
+  while (
+    current.isMemberExpression() ||
+    current.isOptionalMemberExpression() ||
+    current.isParenthesizedExpression()
+  ) {
+    if (current.isParenthesizedExpression()) {
+      // SAFETY: ParenthesizedExpression.expression holds a single NodePath.
+      const inner = current.get("expression") as NodePath;
+      if (!inner?.node) {
+        break;
+      }
+      current = inner;
+    } else {
+      // SAFETY: MemberExpression.object holds a single NodePath.
+      const object = current.get("object") as NodePath;
+      if (!object?.node) {
+        break;
+      }
+      current = object;
+    }
+  }
+
+  return current;
+}
+
+function isBuiltinGlobalPath(
+  path: NodePath | null | undefined,
+  seen: Set<Binding>,
+  depth: number
+) {
+  if (!path?.node || depth > 4) {
+    return false;
+  }
+
+  if (path.isParenthesizedExpression()) {
+    // SAFETY: ParenthesizedExpression.expression holds a single NodePath.
+    return isBuiltinGlobalPath(
+      path.get("expression") as NodePath,
+      seen,
+      depth + 1
+    );
+  }
+
+  if (path.isSequenceExpression()) {
+    const expressions = path.get("expressions");
+    return isBuiltinGlobalPath(expressions.at(-1) ?? null, seen, depth + 1);
+  }
+
+  if (path.isThisExpression()) {
+    return isTopLevelLexicalThis(path);
+  }
+
+  if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
+    // SAFETY: MemberExpression.object holds a single NodePath.
+    return isBuiltinGlobalPath(path.get("object") as NodePath, seen, depth + 1);
+  }
+
+  if (!path.isIdentifier()) {
+    return false;
+  }
+
+  const binding = path.scope.getBinding(path.node.name);
+
+  if (!binding) {
+    return BUILTIN_GLOBAL_ROOTS.has(path.node.name);
+  }
+
+  if (seen.has(binding)) {
+    return false;
+  }
+
+  return bindingMatchesBuiltinGlobal(binding, seen, depth);
+}
+
+/** `this` 在顶层箭头函数中仍是脚本全局对象（词法 this）。 */
+function isTopLevelLexicalThis(path: NodePath) {
+  let current: NodePath | null = path.parentPath;
+
+  while (current) {
+    if (current.isArrowFunctionExpression()) {
+      current = current.parentPath;
+      continue;
+    }
+
+    if (
+      current.isFunction() ||
+      current.isObjectMethod() ||
+      current.isClassMethod() ||
+      current.isClassPrivateMethod() ||
+      current.isClassProperty() ||
+      current.isClassPrivateProperty() ||
+      current.isClassAccessorProperty() ||
+      current.isStaticBlock()
+    ) {
+      return false;
+    }
+
+    current = current.parentPath;
+  }
+
+  return true;
+}
+
+function bindingMatchesBuiltinGlobal(
+  binding: Binding,
+  seen: Set<Binding>,
+  depth: number
+) {
+  const nextSeen = new Set(seen);
+  nextSeen.add(binding);
+  const bindingPath = binding.path;
+
+  if (
+    bindingPath?.isVariableDeclarator() &&
+    t.isIdentifier(bindingPath.node.id)
+  ) {
+    // SAFETY: VariableDeclarator.init holds a single NodePath (or null).
+    const init = bindingPath.get("init") as NodePath | null;
+
+    if (isBuiltinGlobalPath(init, new Set(nextSeen), depth + 1)) {
+      return true;
+    }
+  }
+
+  for (const violation of binding.constantViolations ?? []) {
+    if (
+      !violation?.node ||
+      !violation.isAssignmentExpression() ||
+      violation.node.operator !== "="
+    ) {
+      continue;
+    }
+
+    const left = violation.get("left");
+
+    if (
+      !left.isIdentifier() ||
+      left.scope.getBinding(left.node.name) !== binding
+    ) {
+      continue;
+    }
+
+    // SAFETY: AssignmentExpression.right holds a single expression NodePath.
+    const right = violation.get("right") as NodePath;
+
+    if (isBuiltinGlobalPath(right, new Set(nextSeen), depth + 1)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function staticKey(key: t.Node) {

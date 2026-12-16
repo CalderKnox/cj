@@ -8,6 +8,7 @@ import {
 
 import {
   classifyClosedExpression,
+  hasUnsafeGlobalComputedWrite,
   isClosedReplacementPosition,
   isReplaceableKind,
 } from "./closed-expression-safety.js";
@@ -118,6 +119,11 @@ function collectExpressionCandidates(
 
   // 沙箱是干净 realm：宿主任何原型改写都不可见，整体拒绝而不是逐名猜测。
   if ((taint.prototypeTainted?.size ?? 0) > 0) {
+    return [];
+  }
+
+  // 计算键改写内建全局对象无法由静态 taint 命名，整体拒绝。
+  if (hasUnsafeGlobalComputedWrite(programPath)) {
     return [];
   }
 

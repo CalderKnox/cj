@@ -56,6 +56,7 @@ export function foldConstants() {
           state.foldOptions = {
             assumeCleanPrototypes:
               !taint.hasDirectEval &&
+              !taint.hasDynamicCode &&
               !taint.hasWith &&
               taint.prototypeTainted.size === 0,
           };

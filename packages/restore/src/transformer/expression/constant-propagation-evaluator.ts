@@ -8,6 +8,18 @@ import type { GlobalTaint } from "@cj/core/utils/globals.js";
 import { isImmutableExpressionNameBinding } from "@cj/core/utils/scope.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import {
+  canTrackBindingValue,
+  canTrustBindingValue,
+  isConditionalDefaultPath,
+  isDecimalLiteralNode,
+  isValueWritableBinding,
+  processDeclaratorPattern,
+  propertyKey,
+  resolveStringProperty,
+  processPatternExpressions,
+  thisMayThrowBeforeSuper,
+} from "./constant-propagation-guards.js";
 import { applyBinaryOperator, applyUnaryOperator } from "./evaluator.js";
 import { toLiteralNode } from "./literal-node.js";
 import type { LiteralValue } from "./literal-node.js";
@@ -72,8 +84,6 @@ const COERCING_BINARY = new Set([
 const UNSUPPORTED_BINARY = new Set(["in", "instanceof"]);
 const LOGICAL_ASSIGNMENT = new Set(["&&=", "||=", "??="]);
 
-const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/;
-
 /**
  * 在局部环境上求值表达式，并就地折叠安全可知的子表达式。
  *
@@ -93,15 +103,28 @@ export const processExpression: (
   if (!path || !path.node) {
     return UNKNOWN;
   }
+  // 解构默认值只在值缺失时求值；必须按条件路径处理环境写入。
+  if (isConditionalDefaultPath(path)) {
+    return processConditionalValue(path, ctx);
+  }
+  const info = processExpressionCore(path, ctx);
+  // 声明解构的初始化器先求值，随后才执行模式里的计算键 / 默认值。
+  processDeclaratorPattern(
+    path,
+    ctx,
+    processConditionalValue,
+    invalidatePatternBindings
+  );
+  return info;
+};
 
+function processExpressionCore(path: NodePath, ctx: EvaluationContext) {
   const info = evaluateNode(path, ctx);
-
   if (info.known && info.pure && ctx.fold !== false) {
     replaceWithLiteral(path, info.value);
   }
-
   return info;
-};
+}
 
 /** 只处理副作用、不替换节点（例如写目标的成员键）。 */
 export function processWithoutFold(path: NodePath, ctx: EvaluationContext) {
@@ -196,10 +219,21 @@ function evaluateNode(path: NodePath, ctx: EvaluationContext) {
     return evaluateObject(path, ctx);
   }
 
+  if (path.isThisExpression()) {
+    // 派生类构造函数在 super() 之前访问 this 会抛 ReferenceError，
+    // 不能被当作可删除的纯读取（例如 `(this, 1)`）。
+    if (thisMayThrowBeforeSuper(path)) {
+      markEffect(ctx);
+
+      return UNKNOWN;
+    }
+
+    return UNKNOWN_PURE;
+  }
+
   if (
     path.isFunctionExpression() ||
     path.isArrowFunctionExpression() ||
-    path.isThisExpression() ||
     path.isSuper() ||
     path.isMetaProperty()
   ) {
@@ -261,10 +295,6 @@ function evaluateNode(path: NodePath, ctx: EvaluationContext) {
   return UNKNOWN;
 }
 
-function isDecimalLiteralNode(node: t.Node) {
-  return String(node.type) === "DecimalLiteral";
-}
-
 function evaluateIdentifier(
   path: NodePath<t.Identifier>,
   ctx: EvaluationContext
@@ -282,7 +312,12 @@ function evaluateIdentifier(
 
   const binding = path.scope.getBinding(path.node.name);
 
-  if (binding && !ctx.tdz?.has(binding) && ctx.env.has(binding)) {
+  if (
+    binding &&
+    canTrustBindingValue(binding, path, ctx) &&
+    !ctx.tdz?.has(binding) &&
+    ctx.env.has(binding)
+  ) {
     return { known: true, value: ctx.env.get(binding), pure: true };
   }
 
@@ -328,6 +363,8 @@ function evaluateUnary(
     // ToNumber / ToPrimitive 可能调用用户 valueOf / toString
     if (COERCING_UNARY.has(operator)) {
       markEffect(ctx);
+
+      return { known: false, value: undefined, pure: false };
     }
 
     return { known: false, value: undefined, pure: argument.pure };
@@ -366,6 +403,8 @@ function evaluateBinary(
   if (!left.known || !right.known) {
     if (COERCING_BINARY.has(operator)) {
       markEffect(ctx);
+
+      return { known: false, value: undefined, pure: false };
     }
 
     return { known: false, value: undefined, pure };
@@ -515,7 +554,7 @@ function evaluateTemplate(
     // 模板字符串会对未知值做 ToString，可能触发用户代码
     markEffect(ctx);
 
-    return { known: false, value: undefined, pure };
+    return { known: false, value: undefined, pure: false };
   }
 
   return { known: true, value: text, pure };
@@ -535,7 +574,12 @@ function evaluateMember(
       return { known: true, value: undefined, pure: object.pure };
     }
 
-    // 非可选成员读取会抛错；必须记录效果，否则 `(null.x, 2)` 会把抛错删掉。
+    // 非可选成员读取会抛错；计算键在抛错前仍会求值。
+    if (node.computed) {
+      processExpression(path.get("property"), ctx);
+    }
+
+    // 必须记录效果，否则 `(null.x, 2)` 会把抛错删掉。
     markEffect(ctx);
 
     return UNKNOWN;
@@ -564,7 +608,7 @@ function evaluateMember(
       return { known: true, value: resolved, pure };
     }
 
-    const tainted = isPrototypeTainted(ctx.taint, key);
+    const tainted = isTaintedProperty(ctx.taint, key);
 
     if (tainted) {
       markEffect(ctx);
@@ -574,7 +618,7 @@ function evaluateMember(
   }
 
   if (object.known && key != null) {
-    const tainted = isPrototypeTainted(ctx.taint, key);
+    const tainted = isTaintedProperty(ctx.taint, key);
 
     if (tainted) {
       markEffect(ctx);
@@ -640,7 +684,11 @@ function evaluateMethodCall(
       return { known: true, value: undefined, pure: object.pure };
     }
 
-    // 非可选调用会在读取成员时抛错；记录效果，避免被父级折叠删除。
+    // 非可选调用会在读取成员时抛错（计算键先求值，实参不会求值）。
+    if (callee.node.computed) {
+      processExpression(callee.get("property"), ctx);
+    }
+
     markEffect(ctx);
 
     return UNKNOWN;
@@ -667,7 +715,7 @@ function evaluateMethodCall(
   const eligible =
     key != null &&
     isPureStringMethod(key) &&
-    !isPrototypeTainted(ctx.taint, key);
+    !isTaintedProperty(ctx.taint, key);
 
   const receiver = object.known && typeof object.value === "string";
 
@@ -738,94 +786,102 @@ function evaluateAssignment(
   const { node } = path;
   const left = path.get("left");
   const right = path.get("right");
-
   if (!left.isIdentifier()) {
     ctx.unsafeWrite = true;
-    processAssignmentTarget(left, ctx);
-    processExpression(right, ctx);
+    if (left.isObjectPattern() || left.isArrayPattern()) {
+      // 解构赋值先求值右值，再让目标绑定退出环境，随后处理模式里的
+      // 计算键 / 默认值 / 成员目标，避免从解构前的旧值折叠。
+      processExpression(right, ctx);
+      invalidatePatternBindings(left, ctx);
+      processPatternExpressions(left, ctx, processConditionalValue);
+    } else {
+      processAssignmentTarget(left, ctx);
+      processExpression(right, ctx);
+    }
     // 解构赋值会写入模式中的绑定；目标不是 Identifier 时也必须让这些
     // 绑定退出环境，否则后续读取会折成旧值。
     invalidatePatternBindings(left, ctx);
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
   const binding = path.scope.getBinding(left.node.name);
-
   // 具名函数 / 类表达式的名字绑定不可变：非严格模式下写入被静默忽略，
   // 严格模式下抛 TypeError。两种情况都不能把写入值当作后续读取的常量。
   if (isImmutableExpressionNameBinding(binding)) {
     processExpression(right, ctx);
-
     if (binding) {
       ctx.env.delete(binding);
     }
-
     ctx.unsafeWrite = true;
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
   // let / const 初始化器内读写自身会抛 TDZ，不能删除该副作用
   if (binding && ctx.tdz?.has(binding)) {
     processExpression(right, ctx);
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
+  const writable = binding == null || isValueWritableBinding(binding);
   if (node.operator === "=") {
     const info = processExpression(right, ctx);
-    updateBinding(ctx, binding, info);
-
+    if (!writable) {
+      if (binding) {
+        ctx.env.delete(binding);
+      }
+      ctx.unsafeWrite = true;
+      noteWrite(ctx, binding);
+      markEffect(ctx);
+      return UNKNOWN;
+    }
+    if (binding) {
+      if (canTrackBindingValue(binding, left, ctx) && info.known) {
+        ctx.env.set(binding, info.value);
+      } else {
+        ctx.env.delete(binding);
+      }
+    }
+    noteWrite(ctx, binding);
     return { known: info.known, value: info.value, pure: false };
   }
-
   // 复合 / 逻辑赋值可能因类型转换或 TDZ 抛异常，不能视为可删除的自赋值
   ctx.unsafeWrite = true;
-
   if (LOGICAL_ASSIGNMENT.has(node.operator)) {
     const before = new Map(ctx.env);
     const rightCtx = cloneContext(ctx);
     processExpression(right, rightCtx);
     ctx.env = intersectEnvs(before, rightCtx.env);
-
     if (binding) {
       ctx.env.delete(binding);
     }
-
+    noteWrite(ctx, binding);
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
-  const previous = binding ? readBinding(ctx, binding) : UNKNOWN;
+  const trackable = binding != null && canTrackBindingValue(binding, left, ctx);
+  const previous = trackable && binding ? readBinding(ctx, binding) : UNKNOWN;
   const info = processExpression(right, ctx);
-
-  if (binding && previous.known && info.known) {
+  if (binding && trackable && previous.known && info.known) {
     try {
       const value = applyBinaryOperator(
         node.operator.slice(0, -1),
         previous.value,
         info.value
       );
-
-      updateBinding(ctx, binding, { known: true, value });
-
+      ctx.env.set(binding, value);
+      noteWrite(ctx, binding);
       return { known: true, value, pure: false };
     } catch {
       // 落到下面的失效路径
     }
   }
-
   if (binding) {
     ctx.env.delete(binding);
   }
-
   noteWrite(ctx, binding);
-
+  if (!writable) {
+    markEffect(ctx);
+  }
   return UNKNOWN;
 }
 
@@ -836,37 +892,32 @@ function evaluateUpdate(
   const argument = path.get("argument");
   // 自增 / 自减可能因 Symbol、BigInt 混合等类型错误抛异常
   ctx.unsafeWrite = true;
-
   if (!argument.isIdentifier()) {
     processAssignmentTarget(argument, ctx);
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
   const binding = path.scope.getBinding(argument.node.name);
-
   if (!binding || ctx.tdz?.has(binding)) {
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
-  // 不可变名字绑定的自增 / 自减同样不能当作有效写入。
-  if (isImmutableExpressionNameBinding(binding)) {
+  // 不可变名字绑定 / const / 模块绑定 / 不可写全局的写入不可信。
+  if (!isValueWritableBinding(binding)) {
     ctx.env.delete(binding);
     ctx.unsafeWrite = true;
     markEffect(ctx);
-
     return UNKNOWN;
   }
-
+  if (!canTrackBindingValue(binding, argument, ctx)) {
+    ctx.env.delete(binding);
+    markEffect(ctx);
+    return UNKNOWN;
+  }
   const previous = readBinding(ctx, binding);
-
   if (!previous.known) {
     ctx.env.delete(binding);
     markEffect(ctx);
-
     return UNKNOWN;
   }
 
@@ -908,7 +959,7 @@ function evaluateArray(
   let pure = true;
 
   for (const elementPath of path.get("elements")) {
-    if (!elementPath.node) {
+    if (!elementPath?.node) {
       continue;
     }
 
@@ -948,6 +999,7 @@ function evaluateObject(
 
       // ToPropertyKey 会对未知值调用 toString / Symbol.toPrimitive
       if (!key.known) {
+        pure = false;
         markEffect(ctx);
       }
     }
@@ -1004,10 +1056,19 @@ function processArguments(
  * 内部仍会折叠，但它对环境的写入只能算“可能发生”：与求值前的环境取
  * 交集，只有两条路径都保持相同的绑定才会保留。
  */
-function processConditionalValue(path: NodePath, ctx: EvaluationContext) {
+function processConditionalValue(
+  path: NodePath,
+  ctx: EvaluationContext,
+  fold = true
+) {
   const before = new Map(ctx.env);
   const branchCtx = cloneContext(ctx);
-  const info = processExpression(path, branchCtx);
+
+  if (!fold) {
+    branchCtx.fold = false;
+  }
+
+  const info = processExpressionCore(path, branchCtx);
 
   ctx.env = intersectEnvs(before, branchCtx.env);
   ctx.externalEffects = ctx.externalEffects || branchCtx.externalEffects;
@@ -1030,6 +1091,16 @@ function processConditionalArguments(
   ctx.externalEffects = ctx.externalEffects || branchCtx.externalEffects;
   ctx.hasWrite = ctx.hasWrite || branchCtx.hasWrite;
   ctx.unsafeWrite = ctx.unsafeWrite || branchCtx.unsafeWrite;
+}
+
+/**
+ * 成员读取 / 纯字符串方法折叠是否可能经过被改写的原型。
+ *
+ * 静态原型写入记录在 `prototypeTainted`；间接 eval / Function 可以在运行时
+ * 改写任意原型方法，无法静态列出，因此把 `hasDynamicCode` 也按通配处理。
+ */
+function isTaintedProperty(taint: GlobalTaint, key: string) {
+  return taint.hasDynamicCode === true || isPrototypeTainted(taint, key);
 }
 
 function isNullish(value: LiteralValue) {
@@ -1089,16 +1160,7 @@ export function processAssignmentTarget(
     path.isAssignmentPattern() ||
     path.isRestElement()
   ) {
-    path.traverse({
-      AssignmentPattern(assignmentPath) {
-        processExpression(assignmentPath.get("right"), ctx);
-      },
-      MemberExpression(memberPath) {
-        if (memberPath.node.computed) {
-          processWithoutFold(memberPath.get("property"), ctx);
-        }
-      },
-    });
+    processPatternExpressions(path, ctx, processConditionalValue);
   }
 }
 
@@ -1106,22 +1168,6 @@ function readBinding(ctx: EvaluationContext, binding: Binding) {
   return ctx.env.has(binding)
     ? { known: true, value: ctx.env.get(binding) }
     : UNKNOWN;
-}
-
-function updateBinding(
-  ctx: EvaluationContext,
-  binding: Binding | null | undefined,
-  info: { known: boolean; value: LiteralValue }
-) {
-  if (binding) {
-    if (info.known) {
-      ctx.env.set(binding, info.value);
-    } else {
-      ctx.env.delete(binding);
-    }
-  }
-
-  noteWrite(ctx, binding);
 }
 
 function noteWrite(
@@ -1175,32 +1221,6 @@ function intersectEnvs(
   }
 
   return result;
-}
-
-function propertyKey(value: LiteralValue) {
-  if (typeof value === "symbol") {
-    return null;
-  }
-
-  return String(value);
-}
-
-function resolveStringProperty(value: string, key: string) {
-  if (key === "length") {
-    return value.length;
-  }
-
-  if (!ARRAY_INDEX.test(key)) {
-    return null;
-  }
-
-  const index = Number(key);
-
-  if (!Number.isSafeInteger(index) || index >= value.length) {
-    return null;
-  }
-
-  return value[index];
 }
 
 function replaceWithLiteral(path: NodePath, value: LiteralValue) {

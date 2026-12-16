@@ -1,8 +1,13 @@
 import vm from "node:vm";
 
+import { parse } from "@babel/parser";
+import traverse from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { buildPlugins } from "@cj/restore/deobfuscate.js";
 import { foldHybridConstants } from "@cj/restore/transformer/expression/fold-hybrid-constants.js";
+import { createHybridAnalysis } from "@cj/restore/transformer/expression/hybrid-analysis.js";
 import { describe, expect, it } from "vitest";
 
 import { normalize } from "./fixture-execution.js";
@@ -122,6 +127,51 @@ describe("hybrid constant folding", () => {
     );
 
     expect(output).toContain("atob(x)");
+  });
+
+  it("refuses aggregate syntax constants under dynamic code", () => {
+    const resolveLength = (code: string) => {
+      const ast = parse(code, { sourceType: "script" });
+      const programs: NodePath<t.Program>[] = [];
+
+      traverse(ast, {
+        Program(path) {
+          programs.push(path);
+          path.stop();
+        },
+      });
+
+      const program = programs[0];
+
+      if (!program) {
+        throw new Error("fixture did not produce a Program path");
+      }
+
+      const analysis = createHybridAnalysis(program);
+      const members: NodePath<t.MemberExpression>[] = [];
+
+      program.traverse({
+        MemberExpression(path) {
+          if (path.node.property.type === "Identifier") {
+            members.push(path);
+          }
+        },
+      });
+
+      const member = members[0];
+
+      if (!analysis || !member) {
+        throw new Error("fixture did not produce a hybrid analysis member");
+      }
+
+      return analysis.resolveConstant(member);
+    };
+
+    const dynamic = `Function("Array.prototype.toString = function(){return 'X'}")(); var value = [1].length; use(value);`;
+    expect(resolveLength(dynamic)).toBeNull();
+
+    const plain = "var value = [1].length; use(value);";
+    expect(resolveLength(plain)?.value).toBe(1);
   });
 
   it("skips programs with unbound arguments aliasing", () => {
@@ -259,5 +309,47 @@ describe("hybrid constant folding", () => {
 
     expect(output).toContain('return ["x"].join("");');
     expect(execute(output)).toBe("x");
+  });
+
+  it("does not fold array/object coercion when prototypes are tainted", () => {
+    const code =
+      'Array.prototype.join = function () { return "X"; }; var s = [] + ""; s;';
+    const output = normalize(fold(code));
+
+    expect(output).toContain("s;");
+    expect(execute(output)).toBe(execute(code));
+  });
+
+  it("still folds primitive syntax constants when prototypes are tainted", () => {
+    const code =
+      'Array.prototype.join = function () { return "X"; }; var s = "ab" + "c"; s;';
+    const output = normalize(fold(code));
+
+    expect(output).toContain('"abc";');
+  });
+
+  it("does not fold through a computed global-object alias write", () => {
+    const code =
+      'var s = "abc"; var w = globalThis; var k = "s"; w[k] = "xyz"; s;';
+    const output = normalize(fold(code));
+
+    expect(output).toContain("s;");
+    expect(execute(output)).toBe(execute(code));
+  });
+
+  it("does not fold a hoisted global rewritten by dynamic code", () => {
+    const code =
+      'function f() {} f = 1; globalThis[String.fromCharCode(101, 118, 97, 108)]("f = 2"); f;';
+    const output = normalize(fold(code));
+
+    expect(output).toContain("f;");
+    expect(execute(output)).toBe(2);
+  });
+
+  it("does not prove destructured declaration bindings from their initializer", () => {
+    const code = 'const [a] = "xy"; use(a);';
+    const output = normalize(fold(code));
+
+    expect(output).toContain("use(a)");
   });
 });

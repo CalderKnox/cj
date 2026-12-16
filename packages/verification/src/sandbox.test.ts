@@ -291,6 +291,49 @@ describe("QuickJS sandbox decoder execution", () => {
   });
 });
 
+describe("sandbox closed-expression boundary", () => {
+  it("refuses closed-expression folding after computed builtin global writes", async () => {
+    for (const { setup, expected } of [
+      {
+        setup: 'var k = "keys"; Object[k] = function () { return ["z"]; };',
+        expected: "z",
+      },
+      {
+        setup:
+          'var O = Object; var k = "keys"; O[k] = function () { return ["z"]; };',
+        expected: "z",
+      },
+      {
+        setup:
+          'var O; O = Object; var k = "keys"; O[k] = function () { return ["pwned"]; };',
+        expected: "pwned",
+      },
+      {
+        setup:
+          '(() => { var k = "keys"; this.Object[k] = function () { return ["pwned"]; }; })();',
+        expected: "pwned",
+      },
+    ]) {
+      const code = `${setup}\nvar out = Object.keys({ a: 1 }).join("");\nout;`;
+      const output = await transform(code);
+
+      expect(output).toContain("Object.keys");
+      expect(execute(output)).toEqual(execute(code));
+      expect(execute(output)).toEqual({ ok: true, value: expected });
+    }
+  });
+
+  it("refuses dynamic constant folding after computed builtin global writes", async () => {
+    const code =
+      'var s = "a"; var k = "keys"; Object[k] = function () { return ["z"]; }; var out = Object.keys({ a: s }).join(""); out;';
+    const output = await transform(code);
+
+    expect(output).toContain("Object.keys");
+    expect(execute(output)).toEqual(execute(code));
+    expect(execute(output)).toEqual({ ok: true, value: "z" });
+  });
+});
+
 describe("CLI sandbox integration", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-sandbox-"));
   const inputPath = path.join(directory, "input.js");

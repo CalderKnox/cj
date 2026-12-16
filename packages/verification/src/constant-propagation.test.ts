@@ -712,4 +712,167 @@ describe("local constant propagation", () => {
     expect(output).toContain("x.split(");
     expect(runOutcome(deobfuscate(code))).toEqual(runOutcome(code));
   });
+
+  it("does not delete coercing expressions on unknown values in comma expressions", () => {
+    const cases = [
+      {
+        marker: "x + 1",
+        code: "function f(x) { return (x + 1, 2); } var hits = 0; var obj = { valueOf: function () { hits++; return 1; } }; var out = f(obj); [out, hits];",
+      },
+      {
+        marker: "${x}",
+        code: "function f(x) { return (`${x}`, 3); } var hits = 0; var obj = { toString: function () { hits++; return 'z'; } }; var out = f(obj); [out, hits];",
+      },
+      {
+        marker: "[x]",
+        code: "function f(x) { return ({ [x]: 1 }, 4); } var hits = 0; var obj = { toString: function () { hits++; return 'k'; } }; var out = f(obj); [out, hits];",
+      },
+      {
+        marker: "+x",
+        code: "function f(x) { return (+x, 5); } var hits = 0; var obj = { valueOf: function () { hits++; return 2; } }; var out = f(obj); [out, hits];",
+      },
+    ];
+
+    for (const { marker, code } of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain(marker);
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+    }
+  });
+
+  it("handles array literal holes during evaluation", () => {
+    const code = "var a = [,,1]; var b = a.length; [b, a[2]];";
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([3, 1]);
+  });
+
+  it("does not propagate destructuring defaults that are not evaluated", () => {
+    const cases = [
+      "function f() { var x = 0; var [a = (x = 1)] = [5]; return x; } f();",
+      "function f() { var x = 0; var o = {}; ({ a: o.y = (x = 1) } = { a: 5 }); return x; } f();",
+    ];
+
+    for (const code of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("return x;");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toBe(0);
+    }
+  });
+
+  it("tracks destructuring computed-key side effects conservatively", () => {
+    const declaration =
+      'function f() { var x = 0; var { [x = 1]: a } = { "1": 5 }; return [x, a]; } f();';
+    const assignment =
+      'function f() { var x = 0; var o = {}; ({ [x = 1]: o.y } = { "1": 5 }); return [x, o.y]; } f();';
+
+    for (const [code, expected] of [
+      [declaration, [1, 5]],
+      [assignment, [1, 5]],
+    ] as const) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toEqual(expected);
+    }
+
+    const computedOutput = normalize(
+      deobfuscate(declaration, { hybridFold: false })
+    );
+
+    expect(computedOutput).toContain("[x, a]");
+  });
+
+  it("does not propagate assignments to program-scope undefined / NaN / Infinity", () => {
+    for (const name of ["undefined", "NaN", "Infinity"]) {
+      const code = `var ${name} = "x"; ${name} = "y"; [${name}].join("");`;
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain(`[${name}].join("")`);
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+    }
+  });
+
+  it("does not fold destructuring defaults from pre-destructuring values", () => {
+    const cases = [
+      'var a = "old"; var arr = ["new"]; var b; [a, b = a] = arr; b;',
+      'var a = "old"; var arr = ["new"]; var [a, b = a] = arr; b;',
+    ];
+
+    for (const code of cases) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("b = a");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toBe("new");
+    }
+  });
+
+  it("does not fold destructuring computed keys from pre-destructuring values", () => {
+    const code =
+      'var k = "a"; var o = {}; var src = { x: "b", b: 1 }; ({ x: k, [k]: o.v } = src); [k, o.v];';
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("[k]");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual(["b", 1]);
+  });
+
+  it("does not propagate program-scope assignments after dynamic code may write them", () => {
+    const code =
+      'let x = "abc"; x = "def"; globalThis[String.fromCharCode(101, 118, 97, 108)]("x=\'z\'"); x.split("").reverse().join("");';
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain(".split(");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+  });
+
+  it("does not fold local string methods when dynamic code may rewrite prototypes", () => {
+    const dynamic = `function f() {
+      var a = "abcd";
+      Function("String.prototype.slice = function(){return 'X'}")();
+      return a.slice(0, 2);
+    } f();`;
+    const output = normalize(deobfuscate(dynamic, { hybridFold: false }));
+
+    expect(output).toContain(".slice");
+    expect(output).not.toContain('return "ab";');
+    expect(runOutcome(output)).toEqual(runOutcome(dynamic));
+
+    const plain = `function f() { var a = "abcd"; return a.slice(0, 2); } f();`;
+    expect(normalize(deobfuscate(plain, { hybridFold: false }))).toContain(
+      'return "ab";'
+    );
+  });
+
+  it("does not fold aggregate coercions when dynamic code may rewrite prototypes", () => {
+    const dynamic = `Function("Array.prototype.toString = function(){return 'X'}")(); var value = [1] + ""; value;`;
+    const output = normalize(deobfuscate(dynamic));
+
+    expect(output).toContain('[1] + ""');
+    expect(output).not.toContain('var value = "1";');
+    expect(runOutcome(output)).toEqual(runOutcome(dynamic));
+
+    const plain = `var value = [1] + ""; value;`;
+    expect(normalize(deobfuscate(plain))).toContain('var value = "1";');
+  });
+
+  it("does not fold this reads before super() in derived constructors", () => {
+    const code =
+      "class B {} class C extends B { constructor() { (this, 1); super(); return 2; } } new C();";
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("this");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).ok).toBe(false);
+
+    const plain = "function f() { return (this, 1); } f();";
+    expect(normalize(deobfuscate(plain, { hybridFold: false }))).toContain(
+      "return 1;"
+    );
+  });
 });
