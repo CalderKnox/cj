@@ -28,8 +28,12 @@ interface FuzzSeed {
   readonly globals?: Readonly<Record<string, DynamicValue>>;
   readonly partial?: boolean;
   readonly prediction?: {
+    readonly available?: boolean;
     readonly branches?: readonly FuzzPredictionBranch[] | null;
     readonly feasiblePaths?: number;
+    readonly complete?: boolean;
+    readonly truncated?: boolean;
+    readonly limitations?: readonly string[];
   };
 }
 
@@ -88,10 +92,51 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
   }[] = [];
   const directions = new Set<string>();
   const paths = new Set<string>();
+  const predictionLimitations = new Set<string>();
+  let predictionsComplete = true;
   let truncated = false;
 
   for (const seed of plan.seeds ?? []) {
     const mutations = mutateSeed(seed);
+    const prediction = seed.prediction ?? null;
+    const predictionPartial =
+      prediction != null &&
+      (prediction.available === false ||
+        prediction.complete === false ||
+        prediction.truncated === true);
+    const observedLimitations = new Set<string>();
+
+    if (predictionPartial) {
+      predictionsComplete = false;
+    }
+
+    if (prediction) {
+      if (prediction.available === false) {
+        observedLimitations.add("fuzz-prediction-unavailable");
+      }
+
+      if (prediction.complete === false) {
+        observedLimitations.add("fuzz-prediction-incomplete");
+      }
+
+      if (prediction.truncated === true) {
+        observedLimitations.add("fuzz-prediction-truncated");
+      }
+
+      for (const limitation of prediction.limitations ?? []) {
+        if (typeof limitation === "string") {
+          observedLimitations.add(limitation);
+        }
+      }
+    }
+
+    for (const limitation of observedLimitations) {
+      predictionLimitations.add(limitation);
+    }
+
+    if (observedLimitations.size > 0) {
+      predictionsComplete = false;
+    }
 
     for (const mutation of mutations) {
       if (cases.length >= maxCases) {
@@ -119,7 +164,10 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
           taken: branch.taken,
         })),
         predictedFeasiblePaths: seed.prediction?.feasiblePaths ?? 0,
-        partial: seed.partial === true || mutation.partial === true,
+        partial:
+          seed.partial === true ||
+          mutation.partial === true ||
+          predictionPartial,
       });
     }
 
@@ -128,7 +176,7 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
     }
   }
 
-  const limitations = [...(plan.limitations ?? [])];
+  const limitations = [...(plan.limitations ?? []), ...predictionLimitations];
 
   if (truncated) {
     limitations.push("fuzz-case-budget");
@@ -147,7 +195,7 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
     },
     budgets: { maxCases, maxSeeds: plan.seeds?.length ?? 0 },
     truncated,
-    complete: !truncated && plan.complete === true,
+    complete: !truncated && plan.complete === true && predictionsComplete,
     limitations: [...new Set(limitations)].sort(),
   };
 }

@@ -79,6 +79,89 @@ describe(createFuzzCampaign, () => {
     expect(result.limitations).toContain("fuzz-case-budget");
   });
 
+  it("downgrades complete and partial when supplied predictions are incomplete", () => {
+    const incomplete = createFuzzCampaign({
+      probePlan: {
+        complete: true,
+        seeds: [
+          {
+            cfgId: 0,
+            pathId: "p0",
+            args: [1],
+            prediction: {
+              available: true,
+              branches: [],
+              feasiblePaths: 1,
+              complete: false,
+            },
+          },
+        ],
+      },
+    });
+    const truncated = createFuzzCampaign({
+      probePlan: {
+        complete: true,
+        seeds: [
+          {
+            cfgId: 0,
+            pathId: "p0",
+            args: [1],
+            prediction: {
+              available: true,
+              branches: [],
+              feasiblePaths: 1,
+              complete: true,
+              truncated: true,
+            },
+          },
+        ],
+      },
+    });
+    const complete = createFuzzCampaign({
+      probePlan: {
+        complete: true,
+        seeds: [
+          {
+            cfgId: 0,
+            pathId: "p0",
+            args: [1],
+            prediction: {
+              available: true,
+              branches: [],
+              feasiblePaths: 1,
+              complete: true,
+              truncated: false,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(incomplete.complete).toBe(false);
+    expect(incomplete.limitations).toContain("fuzz-prediction-incomplete");
+    expect(incomplete.cases.every((entry) => entry.partial)).toBe(true);
+    expect(truncated.complete).toBe(false);
+    expect(truncated.limitations).toContain("fuzz-prediction-truncated");
+    expect(truncated.cases.every((entry) => entry.partial)).toBe(true);
+    expect(complete.complete).toBe(true);
+    expect(complete.cases.every((entry) => !entry.partial)).toBe(true);
+  });
+
+  it("downgrades when symbolic results behind the plan are incomplete", () => {
+    const result = campaign(`
+      function f(x) {
+        const y = helper();
+        if (x === 5) { return y; }
+        return 0;
+      }
+    `);
+
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("probe-symbolic-incomplete");
+    expect(result.limitations).toContain("fuzz-prediction-incomplete");
+    expect(result.cases.some((entry) => entry.partial)).toBe(true);
+  });
+
   it("is deterministic", () => {
     const code = "function f(x) { if (x === 5) { return 1; } return 2; }";
 

@@ -93,6 +93,9 @@ interface SymbolicPath {
 export interface SymbolicProbeResult {
   readonly prunedBranches?: readonly SymbolicPrunedBranch[];
   readonly paths?: readonly SymbolicPath[];
+  readonly complete?: boolean;
+  readonly truncated?: boolean;
+  readonly limitations?: readonly string[];
 }
 
 /** probe plan 消费的抽象解释投影。 */
@@ -243,13 +246,15 @@ export function createProbePlan(context: ProbePlanContext = {}) {
   const cfgs = orderedCfgs(context.programCFG) as FunctionCFG[];
   const symbolicResults = asMap(context.symbolicResults);
 
-  if (cfgs.length > 0 && symbolicResults.size === 0) {
-    limitations.add("probe-symbolic-missing");
-  }
-
   for (const cfg of cfgs) {
     const symbolic = symbolicResults.get(cfg.id) ?? null;
     const abstract = context.abstractResults?.get(cfg.id) ?? null;
+
+    if (symbolic) {
+      noteSymbolicLimitations(symbolic, limitations);
+    } else {
+      limitations.add("probe-symbolic-missing");
+    }
 
     if (!addBranchProbes(cfg, abstract, symbolic, addProbe)) {
       break;
@@ -267,6 +272,10 @@ export function createProbePlan(context: ProbePlanContext = {}) {
       limitations.add("probe-seed-budget");
       break;
     }
+  }
+
+  for (const seed of seeds) {
+    notePredictionLimitations(seed.prediction, limitations);
   }
 
   probes.sort(compareProbes);
@@ -519,9 +528,17 @@ function collectSeeds(
       return false;
     }
 
+    const prediction = predictPath(cfg, candidate);
+    const partial =
+      candidate.partial ||
+      prediction.available === false ||
+      prediction.complete === false ||
+      prediction.truncated === true;
+
     seeds.push({
       ...candidate,
-      prediction: predictPath(cfg, candidate),
+      partial,
+      prediction,
     });
   }
 
@@ -612,6 +629,48 @@ function seedCandidate(
   };
 
   return result;
+}
+
+function noteSymbolicLimitations(
+  symbolic: SymbolicProbeResult,
+  limitations: Set<string>
+) {
+  if (symbolic.complete === false) {
+    limitations.add("probe-symbolic-incomplete");
+  }
+
+  if (symbolic.truncated === true) {
+    limitations.add("probe-symbolic-truncated");
+  }
+
+  for (const limitation of symbolic.limitations ?? []) {
+    if (typeof limitation === "string") {
+      limitations.add(limitation);
+    }
+  }
+}
+
+function notePredictionLimitations(
+  prediction: ProbeSeed["prediction"],
+  limitations: Set<string>
+) {
+  if (prediction.available === false) {
+    limitations.add("probe-prediction-unavailable");
+  }
+
+  if (prediction.complete === false) {
+    limitations.add("probe-prediction-incomplete");
+  }
+
+  if (prediction.truncated === true) {
+    limitations.add("probe-prediction-truncated");
+  }
+
+  for (const limitation of prediction.limitations) {
+    if (typeof limitation === "string") {
+      limitations.add(limitation);
+    }
+  }
 }
 
 function predictPath(cfg: FunctionCFG, seed: SeedCandidate) {

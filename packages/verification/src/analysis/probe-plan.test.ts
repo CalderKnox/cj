@@ -159,6 +159,89 @@ describe(createProbePlan, () => {
     expect(probePlan.complete).toBe(false);
   });
 
+  it("fails closed when supplied symbolic results are incomplete or truncated", () => {
+    const fixture = buildFixture("function f(a) { return a ? 1 : 2; }");
+    const ir = buildProgramIR(fixture);
+    const incomplete = new Map<
+      number,
+      ReturnType<typeof executeSymbolically>
+    >();
+    const truncated = new Map<number, ReturnType<typeof executeSymbolically>>();
+
+    for (const cfg of fixture.functions) {
+      const result = executeSymbolically(cfg);
+
+      incomplete.set(cfg.id, {
+        ...result,
+        complete: false,
+        limitations: ["max-paths"],
+      });
+      truncated.set(cfg.id, {
+        ...result,
+        complete: false,
+        truncated: true,
+        limitations: ["max-paths"],
+      });
+    }
+
+    const incompletePlan = createProbePlan({
+      programCFG: fixture,
+      ir,
+      symbolicResults: incomplete,
+    });
+    const truncatedPlan = createProbePlan({
+      programCFG: fixture,
+      ir,
+      symbolicResults: truncated,
+    });
+
+    expect(incompletePlan.complete).toBe(false);
+    expect(incompletePlan.limitations).toContain("probe-symbolic-incomplete");
+    expect(incompletePlan.limitations).toContain("max-paths");
+    expect(truncatedPlan.complete).toBe(false);
+    expect(truncatedPlan.limitations).toContain("probe-symbolic-truncated");
+  });
+
+  it("marks seeds partial when the concolic prediction is incomplete", () => {
+    const fixture = buildFixture(`
+      function f(x) {
+        const y = helper();
+        if (x === 5) { return y; }
+        return 0;
+      }
+    `);
+    const ir = buildProgramIR(fixture);
+    const symbolicResults = new Map<
+      number,
+      ReturnType<typeof executeSymbolically>
+    >();
+
+    for (const cfg of fixture.functions) {
+      const result = executeSymbolically(cfg);
+      // Keep the symbolic layer complete so only the seed prediction is incomplete.
+      symbolicResults.set(cfg.id, {
+        ...result,
+        complete: true,
+        truncated: false,
+        limitations: [],
+      });
+    }
+
+    const probePlan = createProbePlan({
+      programCFG: fixture,
+      ir,
+      symbolicResults,
+    });
+    const seed = defined(
+      probePlan.seeds.find((entry) => entry.args?.[0] === 5)
+    );
+
+    expect(seed.prediction.complete).toBe(false);
+    expect(seed.partial).toBe(true);
+    expect(probePlan.complete).toBe(false);
+    expect(probePlan.limitations).toContain("probe-prediction-incomplete");
+  });
+
   it("is deterministic", () => {
     const { fixture, ir, probePlan } = plan(`
       function f(x) { if (x === 5) { return 1; } return 2; }
