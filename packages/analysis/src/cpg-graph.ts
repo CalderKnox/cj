@@ -162,10 +162,17 @@ export function toCpgSourceLocation(loc: CpgLocationInput | null | undefined) {
   const line = loc?.start?.line;
   const column = loc?.start?.column;
 
-  if (typeof line !== "number" || typeof column !== "number") {
+  if (
+    typeof line !== "number" ||
+    typeof column !== "number" ||
+    !Number.isFinite(line) ||
+    !Number.isFinite(column)
+  ) {
     return null;
   }
 
+  const endLine = loc?.end?.line;
+  const endColumn = loc?.end?.column;
   const result: CpgSourceLocation = {
     start: {
       line,
@@ -173,8 +180,14 @@ export function toCpgSourceLocation(loc: CpgLocationInput | null | undefined) {
       index: loc?.start?.index ?? null,
     },
     end: {
-      line: loc?.end?.line ?? line,
-      column: loc?.end?.column ?? column,
+      line:
+        typeof endLine === "number" && Number.isFinite(endLine)
+          ? endLine
+          : line,
+      column:
+        typeof endColumn === "number" && Number.isFinite(endColumn)
+          ? endColumn
+          : column,
       index: loc?.end?.index ?? loc?.start?.index ?? null,
     },
     filename: loc?.filename ?? null,
@@ -228,7 +241,8 @@ export function addNode(
     return null;
   }
 
-  const node: CpgNode = { id: `n${state.nextNodeId++}`, type, ...fields };
+  const node: CpgNode = { id: `n${state.nextNodeId++}`, type };
+  assignFields(node, fields, ["id", "type"]);
 
   state.nodes.push(node);
   state.nodeById.set(node.id, node);
@@ -244,7 +258,17 @@ export function addEdge(
   to: CpgNode,
   fields: CpgFields = {}
 ) {
-  const key = `${kind}|${from.id}|${to.id}|${fields.label ?? ""}|${fields.role ?? ""}|${fields.resolution ?? ""}|${fields.bindingKey ?? ""}`;
+  const key = JSON.stringify([
+    kind,
+    from.id,
+    to.id,
+    fields.label ?? null,
+    fields.labels ?? null,
+    fields.role ?? null,
+    fields.resolution ?? null,
+    fields.bindingKey ?? null,
+    fields.may ?? null,
+  ]);
 
   if (state.edgeKeys.has(key)) {
     return true;
@@ -258,9 +282,31 @@ export function addEdge(
   }
 
   state.edgeKeys.add(key);
-  state.edges.push({ kind, from: from.id, to: to.id, ...fields });
+  const edge: CpgEdge = { kind, from: from.id, to: to.id };
+  assignFields(edge, fields, ["id", "kind", "from", "to"]);
+  state.edges.push(edge);
 
   return true;
+}
+
+/** 原型安全地复制附加字段，并保护节点 / 边的保留身份字段不被覆盖。 */
+function assignFields<T extends object>(
+  target: T,
+  fields: CpgFields,
+  reserved: readonly string[]
+) {
+  for (const key of Object.keys(fields)) {
+    if (reserved.includes(key)) {
+      continue;
+    }
+
+    Object.defineProperty(target, key, {
+      value: fields[key],
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
 }
 
 /** 向以稳定 key 分组的桶追加记录。 */

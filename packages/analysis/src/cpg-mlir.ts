@@ -147,7 +147,8 @@ export function renderCPG(
 
 /** 渲染节点属性块；属性按 `ATTR_KEYS` 顺序输出。 */
 function nodeAttributes(node: CpgNode) {
-  const keys = ATTR_KEYS[node.type] ?? [];
+  const keys =
+    typeof node.type === "string" ? (ownEntry(ATTR_KEYS, node.type) ?? []) : [];
   const entries: string[] = [];
 
   for (const key of keys) {
@@ -216,14 +217,21 @@ const formatAttribute: (value: AttributeValue) => string = (value) => {
   return JSON.stringify(value) ?? String(value);
 };
 
+/** 原型安全的自有属性读取。 */
+function ownEntry<Value>(record: Readonly<Record<string, Value>>, key: string) {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 /** 把 CPG 节点类型映射为 op 名。 */
 function opName(type: string) {
-  return OP_NAMES[type] ?? "cpg.unknown";
+  const name = ownEntry(OP_NAMES, type);
+
+  return typeof name === "string" ? name : "cpg.unknown";
 }
 
 /** 把 CPG 节点类型映射为 MLIR-like 类型名。 */
 function typeName(type: string | undefined) {
-  if (!type) {
+  if (typeof type !== "string" || type.length === 0) {
     return "!cpg.unknown";
   }
 

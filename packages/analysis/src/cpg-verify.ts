@@ -61,29 +61,66 @@ const SITE_TYPES = new Set(["Definition", "Use", "Call"]);
 /** 校验 CPG 节点、边与结构不变量。 */
 export function verifyCPG(graph: VerifierGraph | null | undefined) {
   const diagnostics: CpgDiagnostic[] = [];
-  const nodes = graph?.nodes ?? [];
-  const edges = graph?.edges ?? [];
-  const byId = new Map<string, VerifierNode>();
   const add = (
     code: string,
     message: string,
     extra: Pick<CpgDiagnostic, "nodeId" | "edgeId"> = {}
   ) => diagnostics.push({ code, message, ...extra });
 
+  const rawNodes: unknown =
+    graph && typeof graph === "object" && !Array.isArray(graph)
+      ? Reflect.get(graph, "nodes")
+      : undefined;
+  const rawEdges: unknown =
+    graph && typeof graph === "object" && !Array.isArray(graph)
+      ? Reflect.get(graph, "edges")
+      : undefined;
+
+  if (!Array.isArray(rawNodes)) {
+    add("cpg/node-id", "CPG 节点集合缺失或不是数组");
+  }
+
+  if (!Array.isArray(rawEdges)) {
+    add("cpg/edge-id", "CPG 边集合缺失或不是数组");
+  }
+
+  // SAFETY: Array.isArray() above proves the collection shape; each entry is
+  // re-validated at runtime before it is exposed or indexed.
+  const nodes: readonly VerifierNode[] = Array.isArray(rawNodes)
+    ? (rawNodes as readonly VerifierNode[])
+    : [];
+  // SAFETY: Array.isArray() above proves the collection shape; each edge entry
+  // is re-validated at runtime before it is used.
+  const edges: readonly VerifierEdge[] = Array.isArray(rawEdges)
+    ? (rawEdges as readonly VerifierEdge[])
+    : [];
+  const byId = new Map<string, VerifierNode>();
+
   for (const node of nodes) {
-    if (typeof node.id !== "string" || byId.has(node.id)) {
-      add("cpg/node-id", "节点 id 缺失或重复", { nodeId: node.id ?? null });
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+      add("cpg/node-id", "节点不是对象");
       continue;
     }
 
-    byId.set(node.id, node);
+    const nodeId: unknown = Reflect.get(node, "id");
+
+    if (typeof nodeId !== "string" || byId.has(nodeId)) {
+      add("cpg/node-id", "节点 id 缺失或重复", {
+        nodeId: typeof nodeId === "string" ? nodeId : null,
+      });
+      continue;
+    }
+
+    byId.set(nodeId, node);
 
     if (!NODE_TYPES.has(node.type)) {
-      add("cpg/node-type", `未知节点类型: ${node.type}`, { nodeId: node.id });
+      add("cpg/node-type", `未知节点类型: ${String(node.type)}`, {
+        nodeId,
+      });
     }
 
     if (!isJsonSafe(node)) {
-      add("cpg/serializable", "节点不是纯 JSON 结构", { nodeId: node.id });
+      add("cpg/serializable", "节点不是纯 JSON 结构", { nodeId });
     }
   }
 
@@ -91,35 +128,57 @@ export function verifyCPG(graph: VerifierGraph | null | undefined) {
   const edgeKeys = new Set();
 
   for (const edge of edges) {
-    if (typeof edge.id !== "string" || edgeIds.has(edge.id)) {
-      add("cpg/edge-id", "边 id 缺失或重复", { edgeId: edge.id ?? null });
+    if (!edge || typeof edge !== "object" || Array.isArray(edge)) {
+      add("cpg/edge-id", "边不是对象");
       continue;
     }
 
-    edgeIds.add(edge.id);
+    const edgeId: unknown = Reflect.get(edge, "id");
+
+    if (typeof edgeId !== "string" || edgeIds.has(edgeId)) {
+      add("cpg/edge-id", "边 id 缺失或重复", {
+        edgeId: typeof edgeId === "string" ? edgeId : null,
+      });
+      continue;
+    }
+
+    edgeIds.add(edgeId);
 
     if (!EDGE_KINDS.has(edge.kind)) {
-      add("cpg/edge-kind", `未知边类型: ${edge.kind}`, { edgeId: edge.id });
+      add("cpg/edge-kind", `未知边类型: ${String(edge.kind)}`, {
+        edgeId,
+      });
     }
 
     const from = byId.get(edge.from) ?? null;
     const to = byId.get(edge.to) ?? null;
 
     if (!from || !to) {
-      add("cpg/edge-endpoint", "边端点不存在", { edgeId: edge.id });
+      add("cpg/edge-endpoint", "边端点不存在", { edgeId });
       continue;
     }
 
-    const key = `${edge.kind}|${edge.from}|${edge.to}|${edge.label ?? ""}`;
+    const key = [
+      edge.kind,
+      edge.from,
+      edge.to,
+      edge.label,
+      Reflect.get(edge, "labels"),
+      Reflect.get(edge, "role"),
+      Reflect.get(edge, "resolution"),
+      edge.bindingKey,
+    ]
+      .map(keyPart)
+      .join("\u0000");
 
     if (edgeKeys.has(key)) {
-      add("cpg/edge-duplicate", "重复边", { edgeId: edge.id });
+      add("cpg/edge-duplicate", "重复边", { edgeId });
     }
 
     edgeKeys.add(key);
 
     if (!isJsonSafe(edge)) {
-      add("cpg/serializable", "边不是纯 JSON 结构", { edgeId: edge.id });
+      add("cpg/serializable", "边不是纯 JSON 结构", { edgeId });
     }
 
     checkScope(edge, from, to, add);
@@ -137,6 +196,27 @@ export function verifyCPG(graph: VerifierGraph | null | undefined) {
   );
 
   return { diagnostics: sorted, complete: sorted.length === 0 };
+}
+
+/** 安全生成去重键片段：病态 / 循环字段不得让校验器抛异常。 */
+function keyPart(value: CpgValue) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return `${typeof value}:${String(value)}`;
+  }
+
+  try {
+    return `json:${JSON.stringify(value)}`;
+  } catch {
+    return `unprintable:${String(value)}`;
+  }
 }
 
 /** 校验一条边端点与语义类别的作用域约束。 */
@@ -233,13 +313,35 @@ function hasContainsCycle(
   nodes: readonly VerifierNode[],
   edges: readonly VerifierEdge[]
 ) {
-  const adjacency = new Map<string, string[]>(
-    nodes.map((node) => [node.id, []])
-  );
+  const adjacency = new Map<string, string[]>();
+
+  for (const node of nodes) {
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+      continue;
+    }
+
+    const id: unknown = Reflect.get(node, "id");
+
+    if (typeof id === "string" && !adjacency.has(id)) {
+      adjacency.set(id, []);
+    }
+  }
 
   for (const edge of edges) {
-    if (edge.kind === "CONTAINS") {
-      adjacency.get(edge.from)?.push(edge.to);
+    if (
+      !edge ||
+      typeof edge !== "object" ||
+      Array.isArray(edge) ||
+      edge.kind !== "CONTAINS"
+    ) {
+      continue;
+    }
+
+    const from: unknown = Reflect.get(edge, "from");
+    const to: unknown = Reflect.get(edge, "to");
+
+    if (typeof from === "string" && typeof to === "string") {
+      adjacency.get(from)?.push(to);
     }
   }
 
@@ -265,7 +367,7 @@ function isJsonSafe(
   }
 
   if (typeof value !== "object") {
-    return true;
+    return typeof value !== "number" || Number.isFinite(value);
   }
 
   if (depth > MAX_JSON_DEPTH) {
@@ -312,6 +414,10 @@ function isJsonSafe(
       childType === "symbol" ||
       childType === "bigint"
     ) {
+      return false;
+    }
+
+    if (childType === "number" && !Number.isFinite(child)) {
       return false;
     }
 

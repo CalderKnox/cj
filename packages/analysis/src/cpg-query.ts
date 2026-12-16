@@ -134,15 +134,19 @@ export function createCPGIndex(cpg: CpgQueryGraph) {
   const containerOf = new Map<string, string>();
   const functionByCfgId = new Map<number, string>();
 
-  for (const node of cpg.nodes ?? []) {
+  for (const node of asList(cpg.nodes)) {
     byId.set(node.id, node);
 
-    if (node.type === "Function" && typeof node.cfgId === "number") {
+    if (
+      node.type === "Function" &&
+      typeof node.cfgId === "number" &&
+      Number.isInteger(node.cfgId)
+    ) {
       functionByCfgId.set(node.cfgId, node.id);
     }
   }
 
-  for (const edge of cpg.edges ?? []) {
+  for (const edge of asList(cpg.edges)) {
     pushEdge(outgoing, edge.from, edge);
     pushEdge(incoming, edge.to, edge);
 
@@ -209,8 +213,16 @@ export function cpgNeighbors(
     }
   }
 
-  return result.sort((left, right) =>
-    compareNodeIds(left.node.id, right.node.id)
+  return result.sort(
+    (left, right) =>
+      compareNodeIds(left.node.id, right.node.id) ||
+      compareText(left.edge.kind, right.edge.kind) ||
+      compareNodeIds(left.edge.from, right.edge.from) ||
+      compareNodeIds(left.edge.to, right.edge.to) ||
+      compareText(
+        JSON.stringify(left.edge.labels ?? []),
+        JSON.stringify(right.edge.labels ?? [])
+      )
   );
 }
 
@@ -440,12 +452,17 @@ function slice(
   }
 
   const limitations = ["cpg-slice-may"];
+  const wellFormed = Array.isArray(cpg.nodes) && Array.isArray(cpg.edges);
+
+  if (!wellFormed) {
+    limitations.push("cpg-slice-malformed");
+  }
 
   if (truncated) {
     limitations.push("cpg-slice-truncated");
   }
 
-  for (const limitation of cpg.limitations ?? []) {
+  for (const limitation of asList(cpg.limitations)) {
     if (typeof limitation === "string") {
       limitations.push(limitation);
     }
@@ -455,7 +472,7 @@ function slice(
     schemaVersion: 1,
     direction,
     nodes: [...selected].sort(compareNodeIds),
-    complete: !truncated && cpg.complete === true,
+    complete: !truncated && wellFormed && cpg.complete === true,
     truncated,
     limitations: [...new Set(limitations)].sort(compareText),
   };
@@ -533,17 +550,20 @@ export function cpgCalleesOf(cpg: CpgQueryGraph, functionNodeId: string) {
   const functionNode = index.byId.get(functionNodeId);
   const calls: string[] = [];
 
-  // 缺失函数节点或缺失 cfgId 的畸形图不能被当作“同一 undefined 作用域”，
-  // 否则孤儿 Call 节点会被错误归属到未知函数。
-  if (functionNode && typeof functionNode.cfgId !== "number") {
+  // 缺失函数节点、非 Function 节点或缺失 cfgId 的畸形图不能被当作
+  // “同一 undefined 作用域”，否则孤儿 Call 节点会被错误归属到未知函数。
+  if (
+    !functionNode ||
+    functionNode.type !== "Function" ||
+    typeof functionNode.cfgId !== "number" ||
+    !Number.isInteger(functionNode.cfgId)
+  ) {
     return { calls: [], callees: [] };
   }
 
-  if (functionNode) {
-    for (const node of index.byId.values()) {
-      if (node.type === "Call" && node.cfgId === functionNode.cfgId) {
-        calls.push(node.id);
-      }
+  for (const node of index.byId.values()) {
+    if (node.type === "Call" && node.cfgId === functionNode.cfgId) {
+      calls.push(node.id);
     }
   }
 
@@ -596,7 +616,7 @@ export function cpgDataFlowEdges(cpg: CpgQueryGraph) {
   const seen = new Set<string>();
   const edges: CPGDataFlowEdge[] = [];
 
-  for (const edge of cpg.edges ?? []) {
+  for (const edge of asList(cpg.edges)) {
     if (edge.kind !== "REACHING_DEF") {
       continue;
     }
@@ -608,7 +628,7 @@ export function cpgDataFlowEdges(cpg: CpgQueryGraph) {
       continue;
     }
 
-    const key = `${from}|${to}|${edge.bindingKey ?? ""}`;
+    const key = JSON.stringify([from, to, edge.bindingKey ?? null]);
 
     if (seen.has(key)) {
       continue;
@@ -630,12 +650,12 @@ export function cpgDataFlowEdges(cpg: CpgQueryGraph) {
  * PDG 视图：`CDG` 边 + 语句级 DFG 边（派生）。
  */
 export function cpgProgramDependenceEdges(cpg: CpgQueryGraph) {
-  const control = (cpg.edges ?? [])
+  const control = asList(cpg.edges)
     .filter((edge) => edge.kind === "CDG")
     .map((edge) => ({
       from: edge.from,
       to: edge.to,
-      labels: [...(edge.labels ?? [])],
+      labels: asList(edge.labels).filter((label) => typeof label === "string"),
     }))
     .sort(
       (left, right) =>
@@ -657,6 +677,10 @@ function normalizeStarts(starts: readonly string[] | string) {
   return [...new Set(values.filter((value) => typeof value === "string"))].sort(
     compareNodeIds
   );
+}
+
+function asList<Entry>(value: readonly Entry[] | null | undefined) {
+  return Array.isArray(value) ? value : [];
 }
 
 function uniqueSortedIds(ids: readonly string[]) {

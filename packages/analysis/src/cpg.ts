@@ -276,16 +276,28 @@ function hasExceptionKinds(cfgs: readonly FunctionCFG[]) {
   );
 }
 
+/** 统计计数（原型安全）。 */
+function incrementCount(record: Record<string, number>, key: string) {
+  const current = Object.hasOwn(record, key) ? (record[key] ?? 0) : 0;
+
+  Object.defineProperty(record, key, {
+    value: current + 1,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function buildStats(state: GraphState) {
   const byType: Record<string, number> = {};
   const byKind: Record<string, number> = {};
 
   for (const node of state.nodes) {
-    byType[node.type] = (byType[node.type] ?? 0) + 1;
+    incrementCount(byType, node.type);
   }
 
   for (const edge of state.edges) {
-    byKind[edge.kind] = (byKind[edge.kind] ?? 0) + 1;
+    incrementCount(byKind, edge.kind);
   }
 
   const result: CPGStats = {
@@ -308,7 +320,12 @@ function sortObject(value: Readonly<Record<string, number>>) {
   const output: Record<string, number> = {};
 
   for (const objectKey of Object.keys(value).sort(compareText)) {
-    output[objectKey] = value[objectKey] ?? 0;
+    Object.defineProperty(output, objectKey, {
+      value: value[objectKey] ?? 0,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   return output;
@@ -433,7 +450,8 @@ function createCallNodes(
     (left, right) =>
       left.cfgId - right.cfgId ||
       left.nodeId - right.nodeId ||
-      left.sourceOrder - right.sourceOrder
+      left.sourceOrder - right.sourceOrder ||
+      left.id - right.id
   );
 
   for (const op of ordered) {
@@ -513,14 +531,24 @@ function createCallEdges(
   ir: ProgramIR,
   callNodeByOpId: ReadonlyMap<number, CpgNode>
 ) {
-  for (const op of ir.ops) {
+  const ordered = [...ir.ops].sort(
+    (left, right) =>
+      left.cfgId - right.cfgId ||
+      left.nodeId - right.nodeId ||
+      left.sourceOrder - right.sourceOrder ||
+      left.id - right.id
+  );
+
+  for (const op of ordered) {
     const callNode = callNodeByOpId.get(op.id);
 
     if (!callNode) {
       continue;
     }
 
-    for (const target of op.targets) {
+    const targets = [...new Set(op.targets)].sort(compareText);
+
+    for (const target of targets) {
       const targetNode = state.functionNodeByFunctionId.get(target) ?? null;
 
       if (targetNode) {
@@ -627,7 +655,20 @@ function finalizeEdges(edges: readonly CpgEdge[]) {
         compareNodeIds(left.from, right.from) ||
         compareNodeIds(left.to, right.to) ||
         compareText(String(left.label ?? ""), String(right.label ?? "")) ||
-        compareText(String(left.role ?? ""), String(right.role ?? ""))
+        compareText(String(left.role ?? ""), String(right.role ?? "")) ||
+        compareText(
+          String(left.bindingKey ?? ""),
+          String(right.bindingKey ?? "")
+        ) ||
+        compareText(
+          String(left.resolution ?? ""),
+          String(right.resolution ?? "")
+        ) ||
+        compareText(
+          JSON.stringify(left.labels ?? []),
+          JSON.stringify(right.labels ?? [])
+        ) ||
+        compareText(String(left.may ?? ""), String(right.may ?? ""))
     )
     .map((edge, index) => ({ id: `e${index}`, ...edge }));
 }
