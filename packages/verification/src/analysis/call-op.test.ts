@@ -1,12 +1,19 @@
 import fs from "node:fs";
 
-import { parseExpression } from "@babel/parser";
+import { parse, parseExpression } from "@babel/parser";
 import * as t from "@babel/types";
+import { analyzeProgram } from "@cj/analysis";
 import { intrinsicCallEffects } from "@cj/analysis/call-op.js";
 import { isCallNode } from "@cj/analysis/call-shape.js";
 import type { EffectCategory } from "@cj/analysis/eff.js";
-import { classifyExpressionEffects } from "@cj/analysis/effect-model.js";
+import {
+  classifyExpressionEffects,
+  classifyStatement,
+} from "@cj/analysis/effect-model.js";
+import { buildProgramIR } from "@cj/analysis/ir.js";
 import { describe, expect, it } from "vitest";
+
+import { buildFixture } from "./helpers.js";
 
 const golden: Record<string, readonly EffectCategory[]> = JSON.parse(
   fs.readFileSync(
@@ -72,6 +79,27 @@ describe("call-op: intrinsic call effects", () => {
     ]);
   });
 
+  it("attributes tagged template ops to their caller function", () => {
+    const fixture = buildFixture(
+      "function tag() {} function caller() { tag`x`; }"
+    );
+    const ir = buildProgramIR(fixture);
+    const tagged = ir.ops.find((op) => op.opName === "js.tagged_template");
+    const caller = fixture.functions.find((cfg) => cfg.name === "caller");
+
+    expect(tagged).toBeDefined();
+    expect(caller).toBeDefined();
+    expect(tagged?.caller).toBe(
+      ir.context.functionIdByCfgId.get(caller?.id ?? -1)
+    );
+    expect(tagged?.caller).not.toBeNull();
+    expect(
+      analyzeProgram("function tag() {} function caller() { tag`x`; }", {
+        analyses: ["callgraph"],
+      }).callgraph?.complete
+    ).toBe(true);
+  });
+
   it.each(Object.entries(golden))(
     "preserves the frozen effect set for %s",
     (code, expected) => {
@@ -80,4 +108,33 @@ describe("call-op: intrinsic call effects", () => {
       );
     }
   );
+
+  it("models destructuring evaluation and computed write keys", () => {
+    const effects = (code: string) =>
+      classifyExpressionEffects(parseExpression(code));
+    const statement = (code: string) => {
+      const parsed = parse(code, { sourceType: "script" });
+      const first = parsed.program.body[0];
+
+      if (!first) {
+        throw new Error(`missing statement: ${code}`);
+      }
+
+      return classifyStatement(first);
+    };
+
+    // 写入目标的动态计算键同样触发 ToPropertyKey。
+    expect(effects('o[{ toString() { return "k"; } }] = 1')).toContain("call");
+    expect(effects('o["k"] = 1')).not.toContain("call");
+
+    // 解构声明中的计算键与默认值在声明时求值。
+    expect(statement("const { [key()]: x = fallback() } = init();")).toBe(
+      "call"
+    );
+    expect(statement("const { a: x = 1 } = source;")).toBe("bind");
+
+    // catch 绑定模式中的求值（含 meta 调用）不能被 try 的 control 掩盖。
+    expect(statement('try {} catch ({ [eval("k")]: e }) {}')).toBe("meta");
+    expect(statement("try {} catch ({ [key]: e }) {}")).toBe("control");
+  });
 });

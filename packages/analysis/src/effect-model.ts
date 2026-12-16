@@ -511,7 +511,7 @@ const walkWriteTarget: WalkNode = (node, found) => {
     walkExpression(node.object, found);
 
     if (node.computed) {
-      walkExpression(node.property, found);
+      walkComputedKey(node.property, found);
     }
 
     return;
@@ -614,39 +614,33 @@ const walkClass = (
   }
 };
 
-const walkStatement: WalkNode = (node, found) => {
-  if (!node) {
-    return;
-  }
-
-  if (t.isExpressionStatement(node)) {
-    walkExpression(node.expression, found);
-
-    return;
-  }
-
+function walkDeclarationStatement(node: t.Node, found: EffectSet) {
   if (t.isVariableDeclaration(node)) {
     add(found, "bind");
 
     for (const declaration of node.declarations) {
+      // 解构模式的计算键与默认值在声明时求值，可能包含用户调用。
+      if (declaration.id) {
+        walkWriteTarget(declaration.id, found);
+      }
       if (declaration.init) {
         walkExpression(declaration.init, found);
       }
     }
 
-    return;
+    return true;
   }
 
   if (t.isFunctionDeclaration(node)) {
     add(found, "bind");
 
-    return;
+    return true;
   }
 
   if (t.isClassDeclaration(node)) {
     walkClass(node, found);
 
-    return;
+    return true;
   }
 
   if (t.isImportDeclaration(node)) {
@@ -656,7 +650,7 @@ const walkStatement: WalkNode = (node, found) => {
       walkExpression(node.source, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isExportNamedDeclaration(node)) {
@@ -669,7 +663,7 @@ const walkStatement: WalkNode = (node, found) => {
       walkExpression(node.source, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isExportAllDeclaration(node)) {
@@ -679,7 +673,7 @@ const walkStatement: WalkNode = (node, found) => {
       walkExpression(node.source, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isExportDefaultDeclaration(node)) {
@@ -694,9 +688,13 @@ const walkStatement: WalkNode = (node, found) => {
       }
     }
 
-    return;
+    return true;
   }
 
+  return false;
+}
+
+function walkBranchStatement(node: t.Node, found: EffectSet) {
   if (t.isIfStatement(node)) {
     add(found, "control");
     walkExpression(node.test, found);
@@ -706,7 +704,7 @@ const walkStatement: WalkNode = (node, found) => {
       walkStatement(node.alternate, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isWhileStatement(node) || t.isDoWhileStatement(node)) {
@@ -714,7 +712,7 @@ const walkStatement: WalkNode = (node, found) => {
     walkExpression(node.test, found);
     walkStatement(node.body, found);
 
-    return;
+    return true;
   }
 
   if (t.isForStatement(node)) {
@@ -736,7 +734,7 @@ const walkStatement: WalkNode = (node, found) => {
     }
     walkStatement(node.body, found);
 
-    return;
+    return true;
   }
 
   if (t.isForInStatement(node) || t.isForOfStatement(node)) {
@@ -750,7 +748,7 @@ const walkStatement: WalkNode = (node, found) => {
     walkExpression(node.right, found);
     walkStatement(node.body, found);
 
-    return;
+    return true;
   }
 
   if (t.isSwitchStatement(node)) {
@@ -766,7 +764,7 @@ const walkStatement: WalkNode = (node, found) => {
       }
     }
 
-    return;
+    return true;
   }
 
   if (t.isTryStatement(node)) {
@@ -774,6 +772,10 @@ const walkStatement: WalkNode = (node, found) => {
     walkStatement(node.block, found);
 
     if (node.handler) {
+      if (node.handler.param) {
+        walkWriteTarget(node.handler.param, found);
+      }
+
       for (const statement of node.handler.body.body) {
         walkStatement(statement, found);
       }
@@ -783,9 +785,13 @@ const walkStatement: WalkNode = (node, found) => {
       walkStatement(node.finalizer, found);
     }
 
-    return;
+    return true;
   }
 
+  return false;
+}
+
+function walkAbruptStatement(node: t.Node, found: EffectSet) {
   if (t.isThrowStatement(node) || t.isReturnStatement(node)) {
     add(found, "control");
 
@@ -793,19 +799,19 @@ const walkStatement: WalkNode = (node, found) => {
       walkExpression(node.argument, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isBreakStatement(node) || t.isContinueStatement(node)) {
     add(found, "control");
 
-    return;
+    return true;
   }
 
   if (t.isLabeledStatement(node)) {
     walkStatement(node.body, found);
 
-    return;
+    return true;
   }
 
   if (t.isBlockStatement(node)) {
@@ -813,7 +819,7 @@ const walkStatement: WalkNode = (node, found) => {
       walkStatement(statement, found);
     }
 
-    return;
+    return true;
   }
 
   if (t.isWithStatement(node)) {
@@ -821,12 +827,28 @@ const walkStatement: WalkNode = (node, found) => {
     walkExpression(node.object, found);
     walkStatement(node.body, found);
 
+    return true;
+  }
+
+  return false;
+}
+
+const walkStatement: WalkNode = (node, found) => {
+  if (!node) {
     return;
   }
 
-  if (t.isDebuggerStatement(node)) {
-    add(found, "meta");
+  if (t.isExpressionStatement(node)) {
+    walkExpression(node.expression, found);
 
+    return;
+  }
+
+  if (
+    walkDeclarationStatement(node, found) ||
+    walkBranchStatement(node, found) ||
+    walkAbruptStatement(node, found)
+  ) {
     return;
   }
 

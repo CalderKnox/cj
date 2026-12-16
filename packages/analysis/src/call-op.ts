@@ -349,7 +349,7 @@ export function buildCallOps(
     const op =
       entry.kind === "call"
         ? buildCallOp(entry, id, bindingTable, context, v2ByNode)
-        : buildTaggedTemplateOp(entry, id, bindingTable, v2ByNode);
+        : buildTaggedTemplateOp(entry, id, bindingTable, context, v2ByNode);
     const { node } = op;
 
     byId.set(op.id, op);
@@ -432,6 +432,7 @@ function buildTaggedTemplateOp(
   { cfg, tagged, sourceOrder }: RawTaggedEntry,
   id: number,
   table: BindingTable,
+  context: ResolutionContext | null,
   v2ByNode: WeakMap<t.Node, V2Op>
 ) {
   const node = tagged.path.node;
@@ -450,7 +451,7 @@ function buildTaggedTemplateOp(
     dialect: "js",
     cfgId: cfg.id,
     nodeId: tagged.nodeId,
-    caller: null,
+    caller: context?.functionIdByCfgId?.get(cfg.id) ?? null,
     sourceOrder,
     span: tagged.loc ?? null,
     attributes: {
