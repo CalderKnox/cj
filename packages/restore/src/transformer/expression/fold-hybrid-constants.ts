@@ -5,10 +5,12 @@ import { isWritePosition } from "@cj/core/shared/ast-predicates.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
   isGlobalObjectAliasRisk,
 } from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { decodeCall } from "./decoder-calls.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
 import { toLiteralNode } from "./literal-node.js";
@@ -52,6 +54,8 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
     visitor: {
       Program: {
         exit(programPath) {
+          programPath.scope.crawl();
+
           const taint = collectGlobalTaint(programPath);
 
           if (
@@ -63,6 +67,10 @@ export function foldHybridConstants(options: HybridFoldOptions = {}) {
           }
 
           const memberWrites = collectGlobalMemberWrites(programPath);
+
+          if (hasUnsafeGlobalComputedWrite(programPath)) {
+            memberWrites.add(GLOBAL_MEMBER_WILDCARD);
+          }
 
           let analysis: HybridAnalysis | null | undefined;
 

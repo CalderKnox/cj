@@ -9,6 +9,7 @@ import {
 } from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { evaluateConstant } from "./evaluator.js";
 
 const STRING_DECODERS = new Set([
@@ -48,6 +49,10 @@ export function foldDecoderCalls() {
         enter(programPath: NodePath<t.Program>) {
           globalTaint = collectGlobalTaint(programPath);
           memberWrites = collectGlobalMemberWrites(programPath);
+
+          if (hasUnsafeGlobalComputedWrite(programPath)) {
+            memberWrites.add(GLOBAL_MEMBER_WILDCARD);
+          }
         },
       },
 

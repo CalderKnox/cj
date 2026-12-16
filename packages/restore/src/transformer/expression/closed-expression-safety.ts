@@ -964,11 +964,13 @@ function rootOfMember(path: NodePath) {
   return current;
 }
 
-function isBuiltinGlobalPath(
+type IsBuiltinGlobalPath = (
   path: NodePath | null | undefined,
   seen: Set<Binding>,
   depth: number
-) {
+) => boolean;
+
+const isBuiltinGlobalPath: IsBuiltinGlobalPath = (path, seen, depth) => {
   if (!path?.node || depth > 4) {
     return false;
   }
@@ -985,6 +987,24 @@ function isBuiltinGlobalPath(
   if (path.isSequenceExpression()) {
     const expressions = path.get("expressions");
     return isBuiltinGlobalPath(expressions.at(-1) ?? null, seen, depth + 1);
+  }
+
+  if (path.isConditionalExpression()) {
+    return (
+      isBuiltinGlobalPath(path.get("consequent"), seen, depth + 1) ||
+      isBuiltinGlobalPath(path.get("alternate"), seen, depth + 1)
+    );
+  }
+
+  if (path.isLogicalExpression()) {
+    return (
+      isBuiltinGlobalPath(path.get("left"), seen, depth + 1) ||
+      isBuiltinGlobalPath(path.get("right"), seen, depth + 1)
+    );
+  }
+
+  if (path.isAssignmentExpression({ operator: "=" })) {
+    return isBuiltinGlobalPath(path.get("right"), seen, depth + 1);
   }
 
   if (path.isThisExpression()) {
@@ -1011,7 +1031,7 @@ function isBuiltinGlobalPath(
   }
 
   return bindingMatchesBuiltinGlobal(binding, seen, depth);
-}
+};
 
 /** `this` 在顶层箭头函数中仍是脚本全局对象（词法 this）。 */
 function isTopLevelLexicalThis(path: NodePath) {
@@ -1059,6 +1079,37 @@ function bindingMatchesBuiltinGlobal(
     const init = bindingPath.get("init") as NodePath | null;
 
     if (isBuiltinGlobalPath(init, new Set(nextSeen), depth + 1)) {
+      return true;
+    }
+
+    if (
+      init?.isObjectExpression() &&
+      init
+        .get("properties")
+        .some(
+          (property) =>
+            property.isObjectProperty() &&
+            isBuiltinGlobalPath(
+              property.get("value"),
+              new Set(nextSeen),
+              depth + 1
+            )
+        )
+    ) {
+      return true;
+    }
+
+    if (
+      init?.isArrayExpression() &&
+      init
+        .get("elements")
+        .some(
+          (element) =>
+            element?.node &&
+            !element.isSpreadElement() &&
+            isBuiltinGlobalPath(element, new Set(nextSeen), depth + 1)
+        )
+    ) {
       return true;
     }
   }

@@ -8,6 +8,7 @@ import {
   PROTOTYPE_WILDCARD,
 } from "@cj/core/utils/globals.js";
 
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { evaluateConstant } from "./evaluator.js";
 import { getStaticPropertyKey } from "./literal-lookup.js";
 import type { LiteralValue } from "./literal-node.js";
@@ -56,7 +57,10 @@ export function resolveSplitProjections() {
             taint,
             memberWrites: collectGlobalMemberWrites(programPath),
             disabled:
-              taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith,
+              taint.hasDirectEval ||
+              taint.hasDynamicCode ||
+              taint.hasWith ||
+              hasUnsafeGlobalComputedWrite(programPath),
           };
         },
       },

@@ -4,6 +4,7 @@ import { generate } from "@cj/core/utils/babel.js";
 import {
   collectGlobalMemberWrites,
   collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
 } from "@cj/core/utils/globals.js";
 
 import {
@@ -129,6 +130,11 @@ function collectExpressionCandidates(
 
   const memberWrites =
     options.memberWrites ?? collectGlobalMemberWrites(programPath);
+
+  if (memberWrites.has(GLOBAL_MEMBER_WILDCARD)) {
+    return [];
+  }
+
   const reservedNodes = options.reservedNodes ?? new Set<t.Node>();
   const maxCandidates = options.maxCandidates ?? DEFAULT_MAX_CANDIDATES;
   const maxSourceLength = options.maxSourceLength ?? DEFAULT_MAX_SOURCE_LENGTH;

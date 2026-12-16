@@ -489,6 +489,53 @@ function provesDeclaration(
   return { binding, bundle, proof, initPath };
 }
 
+const LOGICAL_ASSIGNMENT_OPERATORS = new Set(["&&=", "||=", "??="]);
+
+/** 赋值是否位于可能被短路 / 条件跳过的表达式分支中。 */
+function isShortCircuitSkipped(assignmentPath: NodePath) {
+  let child: NodePath = assignmentPath;
+  let parent = assignmentPath.parentPath;
+
+  while (parent && !parent.isFunction() && !parent.isProgram()) {
+    const { node } = parent;
+
+    if (t.isLogicalExpression(node) && node.right === child.node) {
+      return true;
+    }
+
+    if (
+      t.isAssignmentExpression(node) &&
+      LOGICAL_ASSIGNMENT_OPERATORS.has(node.operator) &&
+      node.right === child.node
+    ) {
+      return true;
+    }
+
+    if (
+      t.isConditionalExpression(node) &&
+      (node.consequent === child.node || node.alternate === child.node)
+    ) {
+      return true;
+    }
+
+    if (t.isAssignmentPattern(node) && node.right === child.node) {
+      return true;
+    }
+
+    if (
+      t.isOptionalCallExpression(node) ||
+      t.isOptionalMemberExpression(node)
+    ) {
+      return true;
+    }
+
+    child = parent;
+    parent = parent.parentPath;
+  }
+
+  return false;
+}
+
 /** 读取点的绑定值只能来自唯一一次 `=` 赋值。 */
 function provesAssignment(
   context: HybridContext,
@@ -528,6 +575,13 @@ function provesAssignment(
     !left.isIdentifier() ||
     left.scope.getBinding(left.node.name) !== binding
   ) {
+    return null;
+  }
+
+  // `obj.x ||= (a = 2)` / 条件 / 可选链中的赋值可能在运行时被短路跳过，
+  // CFG 节点级数据流无法表达该赋值是否真的执行；读取点不能据此证明
+  // “唯一到达定义”一定来自这条赋值。
+  if (isShortCircuitSkipped(violation)) {
     return null;
   }
 
@@ -658,6 +712,10 @@ function provesBindingValue(context: HybridContext, readPath: NodePath) {
     return false;
   }
 
+  if (context.taint?.hasDirectEval || context.taint?.hasWith) {
+    return false;
+  }
+
   const declaration = provesDeclaration(context, readPath);
 
   if (!declaration) {
@@ -665,6 +723,7 @@ function provesBindingValue(context: HybridContext, readPath: NodePath) {
   }
 
   if (
+    isNonWritableGlobalBinding(declaration.binding) ||
     isGlobalObjectAliasRisk(readPath, context.memberWrites) ||
     isDynamicCodeWritableBinding(declaration.binding, context.taint)
   ) {
@@ -706,6 +765,10 @@ const resolveConstant: (
   seen?: Set<Binding>
 ) => ResolvedConstant | null = (context, path, depth = 0, seen = new Set()) => {
   if (!path?.node || depth > MAX_EXPRESSION_DEPTH) {
+    return null;
+  }
+
+  if (context.taint?.hasDirectEval || context.taint?.hasWith) {
     return null;
   }
 

@@ -1,6 +1,9 @@
 import type { NodePath, Scope } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { isPrototypeTainted } from "@cj/core/utils/globals.js";
+import {
+  GLOBAL_MEMBER_WILDCARD,
+  isPrototypeTainted,
+} from "@cj/core/utils/globals.js";
 import { isScopeInside } from "@cj/core/utils/scope.js";
 
 import { getMemberChain } from "./decoder-member-chain.js";
@@ -49,7 +52,11 @@ export function isSafeMember(
       return !chain.names.some((member) => isPrototypeTainted(taint, member));
     }
 
-    if (!SAFE_GLOBAL_OBJECTS.has(name) || taint.tainted.has(name)) {
+    if (
+      !SAFE_GLOBAL_OBJECTS.has(name) ||
+      taint.tainted.has(name) ||
+      taint.tainted.has(GLOBAL_MEMBER_WILDCARD)
+    ) {
       return false;
     }
 
@@ -57,7 +64,12 @@ export function isSafeMember(
       return false;
     }
 
-    if (chain.names.some((member) => taint.tainted.has(member))) {
+    if (
+      chain.names.some(
+        (member) =>
+          taint.tainted.has(member) || taint.tainted.has(GLOBAL_MEMBER_WILDCARD)
+      )
+    ) {
       return false;
     }
 

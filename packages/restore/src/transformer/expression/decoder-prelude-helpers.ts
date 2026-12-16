@@ -1,6 +1,7 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
+import { functionBindingOf } from "@cj/core/utils/scope.js";
 
 import type {
   ReplayDependencies,
@@ -27,15 +28,56 @@ export function containerBindingOf(resolved: ResolvedSandboxFunction) {
   return (resolved as ReplayResolvedFunction).containerBinding ?? null;
 }
 
-/** 判断成员链根部是否命中受保护的绑定集合。 */
-export function isProtectedMemberTarget(
+type IsProtectedMemberTarget = (
   targetPath: NodePath,
   protectedBindings: Set<Binding>
-) {
+) => boolean;
+
+/** 判断成员链根部是否命中受保护的绑定集合。 */
+export const isProtectedMemberTarget: IsProtectedMemberTarget = (
+  targetPath,
+  protectedBindings
+) => {
+  if (!targetPath?.node) {
+    return false;
+  }
+
+  if (targetPath.isObjectPattern()) {
+    return targetPath
+      .get("properties")
+      .some((property) =>
+        isProtectedMemberTarget(
+          property.isRestElement()
+            ? property.get("argument")
+            : property.get("value"),
+          protectedBindings
+        )
+      );
+  }
+
+  if (targetPath.isArrayPattern()) {
+    return targetPath
+      .get("elements")
+      .some(
+        (element) =>
+          element?.node && isProtectedMemberTarget(element, protectedBindings)
+      );
+  }
+
+  if (targetPath.isAssignmentPattern()) {
+    return isProtectedMemberTarget(targetPath.get("left"), protectedBindings);
+  }
+
+  if (targetPath.isRestElement()) {
+    return isProtectedMemberTarget(
+      targetPath.get("argument"),
+      protectedBindings
+    );
+  }
+
   if (
-    !targetPath?.node ||
-    (!targetPath.isMemberExpression() &&
-      !targetPath.isOptionalMemberExpression())
+    !targetPath.isMemberExpression() &&
+    !targetPath.isOptionalMemberExpression()
   ) {
     return false;
   }
@@ -56,6 +98,198 @@ export function isProtectedMemberTarget(
   const binding = current.scope.getBinding(current.node.name);
 
   return Boolean(binding && protectedBindings.has(binding));
+};
+
+/** 依赖函数或受保护绑定存在跨调用持久化写入 / 成员状态。 */
+export function hasPersistentBindingState(
+  resolved: ResolvedSandboxFunction,
+  dependencies: ReplayDependencies,
+  prelude: ReplayPrelude
+) {
+  const protectedBindings = new Set(dependencies.bindings);
+
+  if (resolved.binding) {
+    protectedBindings.add(resolved.binding);
+  }
+
+  const containerBinding = containerBindingOf(resolved);
+
+  if (containerBinding) {
+    protectedBindings.add(containerBinding);
+  }
+
+  const preludeNodes = new Set<t.Node>();
+
+  for (const entry of prelude.entries) {
+    if (entry.kind === "function") {
+      preludeNodes.add(entry.functionPath.node);
+    }
+  }
+
+  const seen = new Set<t.Node>();
+
+  type PatternWritesProtected = (
+    targetPath: NodePath | null | undefined,
+    selfBinding: Binding | null,
+    allowSelfMemoization: boolean
+  ) => boolean;
+
+  const patternWritesProtected: PatternWritesProtected = (
+    targetPath,
+    selfBinding,
+    allowSelfMemoization
+  ) => {
+    if (!targetPath?.node) {
+      return false;
+    }
+
+    if (targetPath.isIdentifier()) {
+      const binding = targetPath.scope.getBinding(targetPath.node.name);
+
+      if (!binding || !protectedBindings.has(binding)) {
+        return false;
+      }
+
+      return !(allowSelfMemoization && binding === selfBinding);
+    }
+
+    if (targetPath.isObjectPattern()) {
+      return targetPath
+        .get("properties")
+        .some((property) =>
+          patternWritesProtected(
+            property.isRestElement()
+              ? property.get("argument")
+              : property.get("value"),
+            selfBinding,
+            false
+          )
+        );
+    }
+
+    if (targetPath.isArrayPattern()) {
+      return targetPath
+        .get("elements")
+        .some(
+          (element) =>
+            element?.node && patternWritesProtected(element, selfBinding, false)
+        );
+    }
+
+    if (targetPath.isAssignmentPattern()) {
+      return patternWritesProtected(targetPath.get("left"), selfBinding, false);
+    }
+
+    if (targetPath.isRestElement()) {
+      return patternWritesProtected(
+        targetPath.get("argument"),
+        selfBinding,
+        false
+      );
+    }
+
+    return false;
+  };
+
+  const check = (functionPath: NodePath<t.Function>) => {
+    if (preludeNodes.has(functionPath.node) || seen.has(functionPath.node)) {
+      return false;
+    }
+
+    seen.add(functionPath.node);
+    const selfBinding = functionBindingOf(functionPath);
+    let found = false;
+
+    functionPath.traverse({
+      AssignmentExpression(path) {
+        if (found) {
+          return;
+        }
+
+        const left = path.get("left");
+        const right = path.get("right");
+        const selfMemoization =
+          path.node.operator === "=" &&
+          (right.isFunctionExpression() || right.isArrowFunctionExpression());
+
+        if (patternWritesProtected(left, selfBinding, selfMemoization)) {
+          found = true;
+        }
+      },
+      UpdateExpression(path) {
+        if (
+          !found &&
+          patternWritesProtected(path.get("argument"), selfBinding, false)
+        ) {
+          found = true;
+        }
+      },
+      UnaryExpression(path) {
+        if (
+          !found &&
+          path.node.operator === "delete" &&
+          patternWritesProtected(path.get("argument"), selfBinding, false)
+        ) {
+          found = true;
+        }
+      },
+      ForInStatement(path) {
+        if (
+          !found &&
+          !t.isVariableDeclaration(path.node.left) &&
+          patternWritesProtected(path.get("left"), selfBinding, false)
+        ) {
+          found = true;
+        }
+      },
+      ForOfStatement(path) {
+        if (
+          !found &&
+          !t.isVariableDeclaration(path.node.left) &&
+          patternWritesProtected(path.get("left"), selfBinding, false)
+        ) {
+          found = true;
+        }
+      },
+    });
+
+    return found;
+  };
+
+  if (check(resolved.functionPath)) {
+    return true;
+  }
+
+  return dependencies.functionPaths.some((functionPath) => check(functionPath));
+}
+
+/** 目标函数绑定是否在其自身函数体之外被读取 / 改写成员（外部可观察持久状态）。 */
+export function hasObservableMemberReference(
+  resolved: ResolvedSandboxFunction,
+  programPath: NodePath<t.Program>
+) {
+  const binding = resolved.binding ?? functionBindingOf(resolved.functionPath);
+
+  if (!binding) {
+    return false;
+  }
+
+  const protectedBindings = new Set([binding]);
+  let found = false;
+
+  programPath.traverse({
+    "MemberExpression|OptionalMemberExpression"(path) {
+      if (
+        !found &&
+        !isInsidePath(path, resolved.functionPath) &&
+        isProtectedMemberTarget(path, protectedBindings)
+      ) {
+        found = true;
+      }
+    },
+  });
+
+  return found;
 }
 
 /** 判断节点的路径是否位于给定祖先路径之内。 */

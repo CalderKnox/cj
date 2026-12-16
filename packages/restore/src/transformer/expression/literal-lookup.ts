@@ -42,30 +42,39 @@ export function isReadUse(memberPath: NodePath) {
     ancestor = ancestor.parentPath;
   }
 
-  const parent = memberPath.parentPath;
+  let current: NodePath = memberPath;
+  let parent = memberPath.parentPath;
+
+  while (
+    parent?.isParenthesizedExpression() &&
+    parent.node.expression === current.node
+  ) {
+    current = parent;
+    parent = parent.parentPath;
+  }
 
   if (!parent || !parent.node) {
     return false;
   }
 
-  if (parent.isAssignmentExpression() && parent.node.left === memberPath.node) {
+  if (parent.isAssignmentExpression() && parent.node.left === current.node) {
     return false;
   }
 
-  if (parent.isUpdateExpression() && parent.node.argument === memberPath.node) {
+  if (parent.isUpdateExpression() && parent.node.argument === current.node) {
     return false;
   }
 
   if (
     parent.isUnaryExpression({ operator: "delete" }) &&
-    parent.node.argument === memberPath.node
+    parent.node.argument === current.node
   ) {
     return false;
   }
 
   if (
     (parent.isForInStatement() || parent.isForOfStatement()) &&
-    parent.node.left === memberPath.node
+    parent.node.left === current.node
   ) {
     return false;
   }

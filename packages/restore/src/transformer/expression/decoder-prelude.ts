@@ -1,6 +1,7 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 import { isGlobalObjectAliasRisk } from "@cj/core/utils/globals.js";
+import { isNonWritableGlobalBinding } from "@cj/core/utils/scope.js";
 
 import {
   isBindingInitializedBeforeUse,
@@ -8,11 +9,14 @@ import {
 } from "../inline/binding-initialization.js";
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { findReplayAnchor } from "./decoder-anchor.js";
 import {
   buildReplaySource,
   containerBindingOf,
   hasMethodFlag,
+  hasObservableMemberReference,
+  hasPersistentBindingState,
   isInsidePath,
   isOptionalCallNode,
   isProtectedMemberTarget,
@@ -98,6 +102,10 @@ export function analyzeReplayCall(
   const programPath = programScopePath;
 
   if (programPath.node.sourceType === "module") {
+    return null;
+  }
+
+  if (hasUnsafeGlobalComputedWrite(programPath)) {
     return null;
   }
 
@@ -210,11 +218,16 @@ export function analyzeReplayCall(
     return null;
   }
 
-  // 循环重放会连续调用解码器多次；成员写（如 `dec.n = ...`）会让值随
-  // 调用次数漂移，而 REPEAT_CHECKS 只是采样，不能证明稳定。
+  // 成员写（如 `dec.n = ...`）不仅让重复调用随次数漂移，也会在单次
+  // 折叠后丢失对函数 / 依赖对象的可观察状态；REPEAT_CHECKS 只是采样，
+  // 无法证明稳定，因此单次与循环重放都整体拒绝。
+  const persistentMember = hasPersistentMemberState(resolved, dependencies);
+
   if (
-    repeat.kind === "loop" &&
-    hasPersistentMemberState(resolved, dependencies)
+    hasPersistentBindingState(resolved, dependencies, prelude) ||
+    (persistentMember &&
+      (repeat.kind === "loop" ||
+        hasObservableMemberReference(resolved, programPath)))
   ) {
     return null;
   }
@@ -532,6 +545,9 @@ function simpleAssignment(statementPath: NodePath) {
   return { targetPath, valuePath };
 }
 
+const MAX_REPLAY_DEPENDENCIES = 64;
+const MAX_REPLAY_FUNCTIONS = 64;
+
 function collectDependencies(
   candidatePath: NodePath<t.Function>,
   prelude: ReplayPrelude,
@@ -557,6 +573,11 @@ function collectDependencies(
 
   const addFunction = (path: NodePath<t.Function>) => {
     if (failed || seen.has(path.node)) {
+      return;
+    }
+
+    if (functions.length >= MAX_REPLAY_FUNCTIONS) {
+      fail();
       return;
     }
 
@@ -598,6 +619,11 @@ function collectDependencies(
       return;
     }
 
+    if (bindings.size >= MAX_REPLAY_DEPENDENCIES) {
+      fail();
+      return;
+    }
+
     if (!rootScopes.has(binding.scope)) {
       fail();
       return;
@@ -605,7 +631,7 @@ function collectDependencies(
 
     const name = binding.identifier?.name;
 
-    if (!name) {
+    if (!name || isNonWritableGlobalBinding(binding)) {
       fail();
       return;
     }
@@ -636,10 +662,17 @@ function collectDependencies(
     }
 
     // 非函数依赖必须在调用点（同一函数）或最早前导使用点之前初始化。
-    const sameFunction = isBindingInitializedBeforeUse(binding, callPath);
+    // 程序作用域依赖只要存在前导语句，就必须声明在首条前导之前：重放源码
+    // 会把所有依赖声明提到前导之前，若原程序在前导之后才初始化，前导中的
+    // 赋值会在重放里覆盖初始化值（或反过来）。同一声明内的前置 declarator
+    // （前导为空）仍由 isBindingInitializedBeforeUse 允许。
+    const programScoped = binding.scope === programPath.scope;
     const programDeadline =
-      binding.scope === programPath.scope &&
+      programScoped &&
       isInitializedBeforeDeadline(binding, programPath, deadlineIndex);
+    const sameFunction =
+      isBindingInitializedBeforeUse(binding, callPath) &&
+      (!programScoped || prelude.entries.length === 0 || programDeadline);
 
     if (!sameFunction && !programDeadline) {
       fail();
@@ -670,7 +703,7 @@ function collectDependencies(
       declarations.push({
         kind: "data",
         name,
-        declarationKind: declaredKind(bindingPath.node),
+        declarationKind: declaredKind(bindingPath),
         initPath,
       });
       addFunction(initPath);
@@ -687,13 +720,13 @@ function collectDependencies(
       }
 
       bindings.add(binding);
+      addBinding(target);
       declarations.push({
         kind: "alias",
         name,
-        declarationKind: declaredKind(bindingPath.node),
+        declarationKind: declaredKind(bindingPath),
         initPath,
       });
-      addBinding(target);
 
       return;
     }
@@ -714,7 +747,7 @@ function collectDependencies(
       declarations.push({
         kind: "data",
         name,
-        declarationKind: declaredKind(bindingPath.node),
+        declarationKind: declaredKind(bindingPath),
         initPath,
       });
 
@@ -741,7 +774,7 @@ function collectDependencies(
     declarations.push({
       kind: "data",
       name,
-      declarationKind: declaredKind(bindingPath.node),
+      declarationKind: declaredKind(bindingPath),
       initPath,
     });
   };
@@ -797,10 +830,14 @@ function collectDependencies(
  * `VariableDeclarator` 没有 `kind`；保留原有 `node.kind ?? "var"` 的运行时行为，
  * 即对声明符节点恒回退到 `"var"`。
  */
-function declaredKind(node: t.Node) {
-  const kind = Reflect.get(node, "kind");
+function declaredKind(path: NodePath<t.VariableDeclarator>) {
+  const parent = path.parentPath?.node;
 
-  return typeof kind === "string" ? kind : "var";
+  if (parent && t.isVariableDeclaration(parent)) {
+    return parent.kind;
+  }
+
+  return "var";
 }
 
 function candidateName(functionPath: NodePath<t.Function>) {
@@ -1216,6 +1253,16 @@ function hasPersistentMemberState(
           path.node.operator === "delete" &&
           isProtectedMemberTarget(path.get("argument"), protectedBindings)
         ) {
+          found = true;
+        }
+      },
+      ForInStatement(path) {
+        if (isProtectedMemberTarget(path.get("left"), protectedBindings)) {
+          found = true;
+        }
+      },
+      ForOfStatement(path) {
+        if (isProtectedMemberTarget(path.get("left"), protectedBindings)) {
           found = true;
         }
       },

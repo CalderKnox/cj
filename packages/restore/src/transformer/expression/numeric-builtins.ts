@@ -11,6 +11,7 @@ import {
 } from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { evaluateConstant } from "./evaluator.js";
 import {
   allGlobalReferencesMatch,
@@ -111,6 +112,7 @@ export function resolveNumericBuiltins() {
               taint.hasDirectEval ||
               taint.hasDynamicCode ||
               taint.hasWith ||
+              hasUnsafeGlobalComputedWrite(programPath) ||
               !allGlobalReferencesMatch(
                 programPath,
                 "Math",

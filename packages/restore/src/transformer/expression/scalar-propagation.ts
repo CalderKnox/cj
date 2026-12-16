@@ -185,9 +185,14 @@ export function runScalarPropagation(
   options: ScalarRunOptions = {}
 ) {
   const maxReplacements = options.maxReplacements ?? DEFAULT_MAX_REPLACEMENTS;
-  const taint = collectGlobalTaint(programPath);
 
   markRun(stats);
+
+  // Program.exit 可能跟在其它结构 pass 之后；先刷新绑定信息，避免用陈旧
+  // 作用域收集全局 taint / 成员写证据。
+  programPath.scope.crawl();
+
+  const taint = collectGlobalTaint(programPath);
 
   if (taint.hasDirectEval || taint.hasWith) {
     record(
@@ -200,8 +205,6 @@ export function runScalarPropagation(
 
     return result(stats, 0, 0);
   }
-
-  programPath.scope.crawl();
 
   const astVersion = stats?.scalarAstVersion ?? 0;
   const facts: FactStore = options.opFacts

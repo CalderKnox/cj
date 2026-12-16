@@ -9,6 +9,7 @@ import { isBindingInitializedBefore } from "../inline/binding-initialization.js"
 import { getConstantArgumentNodes } from "../inline/constant-arguments.js";
 import type { ConstantAnalysis } from "../inline/constant-arguments.js";
 import { isInsideWith } from "../inline/with-scope.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { collectDecoderDependencies } from "./decoder-dependencies.js";
 import type { DecoderTaint } from "./decoder-safety-constants.js";
 import { isSandboxSafeFunction } from "./decoder-safety.js";
@@ -74,6 +75,10 @@ export const analyzeSandboxCall: (
   const programPath = callPath.scope.getProgramParent().path;
 
   if (!programPath.isProgram()) {
+    return null;
+  }
+
+  if (hasUnsafeGlobalComputedWrite(programPath)) {
     return null;
   }
 

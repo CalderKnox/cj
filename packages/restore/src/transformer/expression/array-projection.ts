@@ -8,6 +8,7 @@ import {
   PROTOTYPE_WILDCARD,
 } from "@cj/core/utils/globals.js";
 
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { evaluateConstant } from "./evaluator.js";
 import { literalDataToValue } from "./literal-data.js";
 import type { LiteralData } from "./literal-data.js";
@@ -66,6 +67,7 @@ export function resolveArrayProjections() {
               taint.hasDirectEval ||
               taint.hasDynamicCode ||
               taint.hasWith ||
+              hasUnsafeGlobalComputedWrite(programPath) ||
               // concat / flat 通过 ArraySpeciesCreate 读取 constructor /
               // @@species；空洞读取会查询原型上的数字下标属性。
               taint.prototypeTainted.has("constructor") ||

@@ -2,7 +2,10 @@ import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
 import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
-import { isScopeInside } from "@cj/core/utils/scope.js";
+import {
+  isNonWritableGlobalBinding,
+  isScopeInside,
+} from "@cj/core/utils/scope.js";
 
 import { isBindingInitializedBeforeUse } from "../inline/binding-initialization.js";
 import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
@@ -127,7 +130,13 @@ export function collectDecoderDependencies(
     }
 
     // 依赖必须是 Program 顶层绑定：嵌套函数的闭包无法在独立源码里重建。
-    if (binding.scope !== programPath.scope || !binding.constant) {
+    // `var NaN = ...` / `var undefined = ...` 不会覆盖不可写全局属性，复制成
+    // const 依赖会改变解码器的实际读取值。
+    if (
+      binding.scope !== programPath.scope ||
+      !binding.constant ||
+      isNonWritableGlobalBinding(binding)
+    ) {
       fail();
       return;
     }

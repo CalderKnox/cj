@@ -1,5 +1,6 @@
 import type { NodePath, Scope } from "@babel/traverse";
 import type * as t from "@babel/types";
+import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
 import { isScopeInside } from "@cj/core/utils/scope.js";
 
 import { SAFE_CALL_GLOBALS } from "./decoder-safety-constants.js";
@@ -31,5 +32,9 @@ export function isSafeCallee(
     );
   }
 
-  return SAFE_CALL_GLOBALS.has(name) && !taint.tainted.has(name);
+  return (
+    SAFE_CALL_GLOBALS.has(name) &&
+    !taint.tainted.has(name) &&
+    !taint.tainted.has(GLOBAL_MEMBER_WILDCARD)
+  );
 }

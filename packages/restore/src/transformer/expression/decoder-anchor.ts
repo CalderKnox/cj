@@ -68,6 +68,10 @@ export function findReplayAnchor(
         return null;
       }
 
+      if (!isEffectFreeAround(statement, current)) {
+        return null;
+      }
+
       const anchor: ReplayAnchor = { statement, rootCall: current };
 
       return anchor;
@@ -78,6 +82,13 @@ export function findReplayAnchor(
     }
 
     seen.add(functionPath.node);
+
+    if (
+      !functionBindingOf(functionPath) &&
+      !isEffectFreeAround(functionPath, current)
+    ) {
+      return null;
+    }
 
     const edge = resolveInvocationEdge(functionPath, context);
 
@@ -156,8 +167,11 @@ function callbackEdge(
   }
 
   const helperPath = resolveHelperFunction(callPath.get("callee"), context);
+  const paramCall = helperPath
+    ? provesHelperInvokesParamOnce(helperPath, index)
+    : null;
 
-  if (!helperPath || !provesHelperInvokesParamOnce(helperPath, index)) {
+  if (!helperPath || !paramCall || !isEffectFreeAround(helperPath, paramCall)) {
     return null;
   }
 
@@ -246,39 +260,43 @@ function provesHelperInvokesParamOnce(
   const { node } = helperPath;
 
   if (node.async || node.generator || index >= node.params.length) {
-    return false;
+    return null;
   }
 
   const param = node.params[index];
 
   if (!param || !t.isIdentifier(param)) {
-    return false;
+    return null;
   }
 
   const binding = helperPath.scope.getBinding(param.name);
 
   if (!binding || !binding.constant || binding.referencePaths.length !== 1) {
-    return false;
+    return null;
   }
 
   if (usesArguments(helperPath.node)) {
-    return false;
+    return null;
   }
 
   const [reference] = binding.referencePaths;
 
   if (!reference) {
-    return false;
+    return null;
   }
 
   const parent = reference.parentPath;
 
-  return Boolean(
-    parent?.isCallExpression() &&
-    parent.node.callee === reference.node &&
-    !parent.node.arguments.some((argument) => t.isSpreadElement(argument)) &&
-    isAtMostOnceWithin(reference)
-  );
+  if (
+    !parent?.isCallExpression() ||
+    parent.node.callee !== reference.node ||
+    parent.node.arguments.some((argument) => t.isSpreadElement(argument)) ||
+    !isAtMostOnceWithin(reference)
+  ) {
+    return null;
+  }
+
+  return parent;
 }
 
 /**
@@ -386,6 +404,221 @@ function isGloballyRewritten(binding: Binding, context: ReplayAnchorContext) {
   const writes = context.memberWrites;
 
   return Boolean(writes?.has(name) || writes?.has("*"));
+}
+
+function functionOwnerOf(path: NodePath | null | undefined) {
+  let current: NodePath | null | undefined = path;
+
+  while (current) {
+    if (current.isFunction()) {
+      return current;
+    }
+
+    current = current.parentPath;
+  }
+
+  return null;
+}
+
+type IsSafeLocalTarget = (
+  path: NodePath | null | undefined,
+  containerPath: NodePath
+) => boolean;
+
+const isSafeLocalTarget: IsSafeLocalTarget = (path, containerPath) => {
+  if (!path?.node) {
+    return false;
+  }
+
+  if (path.isIdentifier()) {
+    const binding = path.scope.getBinding(path.node.name);
+
+    if (!binding) {
+      return false;
+    }
+
+    const containerFunction = containerPath.isFunction() ? containerPath : null;
+    const owner = functionOwnerOf(binding.scope.path);
+
+    if (containerFunction) {
+      if (owner?.node !== containerFunction.node) {
+        return false;
+      }
+    } else if (owner) {
+      return false;
+    }
+
+    return binding.referencePaths.every((reference) => {
+      const referenceOwner = reference.getFunctionParent();
+
+      return containerFunction
+        ? referenceOwner?.node === containerFunction.node
+        : referenceOwner == null;
+    });
+  }
+
+  if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
+    return false;
+  }
+
+  if (path.isObjectPattern()) {
+    return path.get("properties").every((property) => {
+      if (property.isRestElement()) {
+        return isSafeLocalTarget(property.get("argument"), containerPath);
+      }
+
+      if (property.isObjectProperty()) {
+        return isSafeLocalTarget(property.get("value"), containerPath);
+      }
+
+      return false;
+    });
+  }
+
+  if (path.isArrayPattern()) {
+    return path
+      .get("elements")
+      .every(
+        (element) => !element?.node || isSafeLocalTarget(element, containerPath)
+      );
+  }
+
+  if (path.isAssignmentPattern()) {
+    return isSafeLocalTarget(path.get("left"), containerPath);
+  }
+
+  if (path.isRestElement()) {
+    return isSafeLocalTarget(path.get("argument"), containerPath);
+  }
+
+  return false;
+};
+
+/** `obj.prop = <current>` 的左侧目标只做引用求值，不会在右侧求值前触发属性读取。 */
+function isSimpleAssignmentTarget(path: NodePath) {
+  const parent = path.parentPath;
+
+  if (
+    !parent?.isAssignmentExpression() ||
+    parent.node.operator !== "=" ||
+    parent.node.left !== path.node ||
+    !path.isMemberExpression()
+  ) {
+    return false;
+  }
+
+  const { node } = path;
+
+  if (!t.isIdentifier(node.object)) {
+    return false;
+  }
+
+  if (!node.computed) {
+    return t.isIdentifier(node.property);
+  }
+
+  return t.isStringLiteral(node.property) || t.isNumericLiteral(node.property);
+}
+
+function isEffectFreeAround(containerPath: NodePath, currentPath: NodePath) {
+  const ancestors = new Set<t.Node>();
+  let ancestor = currentPath.parentPath;
+
+  while (ancestor?.node && ancestor.node !== containerPath.node) {
+    ancestors.add(ancestor.node);
+    ancestor = ancestor.parentPath;
+  }
+
+  let unsafe = false;
+
+  containerPath.traverse({
+    enter(path) {
+      if (unsafe || !path.node) {
+        return;
+      }
+
+      if (path.node === currentPath.node) {
+        path.skip();
+
+        return;
+      }
+
+      if (ancestors.has(path.node)) {
+        return;
+      }
+
+      if (path.isFunction()) {
+        path.skip();
+
+        return;
+      }
+
+      if (path.isClass()) {
+        unsafe = true;
+        path.skip();
+
+        return;
+      }
+
+      if (
+        path.isCallExpression() ||
+        path.isOptionalCallExpression() ||
+        path.isNewExpression() ||
+        path.isTaggedTemplateExpression() ||
+        path.isImportExpression() ||
+        path.isAwaitExpression() ||
+        path.isYieldExpression() ||
+        path.isWithStatement()
+      ) {
+        unsafe = true;
+
+        return;
+      }
+
+      if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
+        if (!isSimpleAssignmentTarget(path)) {
+          unsafe = true;
+        }
+
+        return;
+      }
+
+      if (path.isAssignmentExpression()) {
+        if (!isSafeLocalTarget(path.get("left"), containerPath)) {
+          unsafe = true;
+        }
+
+        return;
+      }
+
+      if (path.isUpdateExpression()) {
+        if (!isSafeLocalTarget(path.get("argument"), containerPath)) {
+          unsafe = true;
+        }
+
+        return;
+      }
+
+      if (path.isUnaryExpression({ operator: "delete" })) {
+        unsafe = true;
+
+        return;
+      }
+
+      if (path.isForInStatement() || path.isForOfStatement()) {
+        const { left } = path.node;
+
+        if (
+          !t.isVariableDeclaration(left) &&
+          !isSafeLocalTarget(path.get("left"), containerPath)
+        ) {
+          unsafe = true;
+        }
+      }
+    },
+  });
+
+  return !unsafe;
 }
 
 function usesArguments(node: t.Node) {

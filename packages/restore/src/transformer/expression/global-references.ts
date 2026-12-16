@@ -1,6 +1,8 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 
+import { isReadUse } from "./literal-lookup.js";
+
 /** 检查指定全局的所有未遮蔽引用；由各 pass 自行判定允许的用途。 */
 export function allGlobalReferencesMatch(
   programPath: NodePath<t.Program>,
@@ -18,24 +20,7 @@ export function allGlobalReferencesMatch(
   return safe;
 }
 
-/** 检查成员是否作为值读取，并排除 delete、更新与循环赋值位置。 */
+/** 检查成员是否作为值读取，并排除赋值、更新、delete 与解构模式位置。 */
 export function isReadPosition(memberPath: NodePath<t.MemberExpression>) {
-  if (!memberPath.isReferenced()) {
-    return false;
-  }
-
-  const parent = memberPath.parentPath;
-
-  if (parent?.isUnaryExpression({ operator: "delete" })) {
-    return false;
-  }
-
-  if (parent?.isUpdateExpression()) {
-    return false;
-  }
-
-  return !(
-    (parent?.isForInStatement() || parent?.isForOfStatement()) &&
-    parent.node.left === memberPath.node
-  );
+  return isReadUse(memberPath);
 }

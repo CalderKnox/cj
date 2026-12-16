@@ -9,6 +9,7 @@ import {
   isUnshadowedGlobal,
 } from "@cj/core/utils/globals.js";
 
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import {
   allGlobalReferencesMatch,
   isReadPosition,
@@ -69,6 +70,7 @@ export function resolveObjectGlobals() {
               taint.hasDirectEval ||
               taint.hasDynamicCode ||
               taint.hasWith ||
+              hasUnsafeGlobalComputedWrite(programPath) ||
               !allGlobalReferencesMatch(
                 programPath,
                 "Object",
@@ -131,7 +133,10 @@ function resolveMethod(
   }
 
   const name = getStaticPropertyKey(calleePath.node);
-  const method = name ? OBJECT_METHODS[name] : null;
+  const method =
+    name != null && Object.hasOwn(OBJECT_METHODS, name)
+      ? OBJECT_METHODS[name]
+      : null;
 
   if (!method) {
     return null;

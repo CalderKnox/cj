@@ -1,5 +1,6 @@
 import type { NodePath, Scope } from "@babel/traverse";
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
+import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
 import { isScopeInside } from "@cj/core/utils/scope.js";
 
 import { SAFE_GLOBALS } from "./decoder-safety-constants.js";
@@ -19,7 +20,7 @@ export function isSafeReference(
   const { name } = path.node;
 
   if (name === "arguments") {
-    return allowArguments;
+    return allowArguments && isSafeArgumentsUsage(path);
   }
 
   // 全局 Math 只允许作为静态成员的直接接收者；别名（`var m = Math;
@@ -41,5 +42,40 @@ export function isSafeReference(
     );
   }
 
-  return SAFE_GLOBALS.has(name) && !taint.tainted.has(name);
+  return (
+    SAFE_GLOBALS.has(name) &&
+    !taint.tainted.has(name) &&
+    !taint.tainted.has(GLOBAL_MEMBER_WILDCARD)
+  );
+}
+
+/** arguments 仅允许本地读取/成员访问或保存到同函数局部变量；禁止作为调用实参、返回值等逃逸。 */
+function isSafeArgumentsUsage(path: NodePath<t.Identifier>) {
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    return parent.node.object === path.node;
+  }
+
+  if (parent.isVariableDeclarator()) {
+    return (
+      parent.node.init === path.node &&
+      t.isIdentifier(parent.node.id) &&
+      parent.node.id.name !== "arguments"
+    );
+  }
+
+  if (parent.isAssignmentExpression()) {
+    return (
+      parent.node.right === path.node &&
+      t.isIdentifier(parent.node.left) &&
+      parent.node.left.name !== "arguments"
+    );
+  }
+
+  return false;
 }

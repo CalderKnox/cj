@@ -57,8 +57,15 @@ export function isSafeWriteTarget(
       );
     }
 
-    // 字面量 / new 表达式等本地值
-    return true;
+    // 只允许字面量 / 函数表达式这类每次求值都产生全新本地对象的值。
+    // 调用 / new / 条件 / 序列等表达式可能返回依赖表或全局对象的别名，
+    // 对其成员写入会泄漏到宿主状态（或在重放副本里丢失可观察副作用）。
+    return (
+      root.isObjectExpression() ||
+      root.isArrayExpression() ||
+      root.isFunctionExpression() ||
+      root.isArrowFunctionExpression()
+    );
   }
 
   if (path.isObjectPattern()) {

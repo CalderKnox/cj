@@ -10,6 +10,7 @@ import {
 } from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { evaluateConstant } from "./evaluator.js";
 import { allGlobalReferencesMatch } from "./global-references.js";
 import { literalDataToValue } from "./literal-data.js";
@@ -301,6 +302,7 @@ function isDisabled(
     taint.hasDirectEval ||
     taint.hasDynamicCode ||
     taint.hasWith ||
+    hasUnsafeGlobalComputedWrite(programPath) ||
     taint.tainted.has("JSON") ||
     taint.tainted.has("stringify") ||
     memberWrites.has("JSON") ||

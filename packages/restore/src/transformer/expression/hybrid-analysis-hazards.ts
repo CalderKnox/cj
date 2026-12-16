@@ -126,13 +126,19 @@ export function scanObjectHazards(programPath: NodePath<t.Program>) {
       // SAFETY: a return argument slot is an expression path (or null).
       markValueAlias(path.get("argument") as NodePath | null);
     },
-    CallExpression(path) {
-      for (const argument of path.get("arguments")) {
-        markValueAlias(argument);
+    "CallExpression|OptionalCallExpression"(path) {
+      // SAFETY: the combined visitor only matches CallExpression or OptionalCallExpression nodes.
+      const callPath = path as NodePath<
+        t.CallExpression | t.OptionalCallExpression
+      >;
+
+      for (const argument of callPath.get("arguments")) {
+        // SAFETY: CallExpression / OptionalCallExpression arguments are expression paths.
+        markValueAlias(argument as NodePath | null);
       }
 
-      markMutatingReceiver(path, written);
-      scanReflectiveMutator(path, written);
+      markMutatingReceiver(callPath, written);
+      scanReflectiveMutator(callPath, written);
     },
     NewExpression(path) {
       for (const argument of path.get("arguments")) {
@@ -164,18 +170,32 @@ const MUTATING_RECEIVER_METHODS = new Set([
 ]);
 
 function markMutatingReceiver(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   written: Set<HazardKey>
 ) {
   const { callee } = path.node;
 
-  if (callee?.type !== "MemberExpression") {
+  if (
+    callee?.type !== "MemberExpression" &&
+    callee?.type !== "OptionalMemberExpression"
+  ) {
     return;
   }
 
   const method = staticMemberName(callee);
+  const dynamicKey =
+    method == null &&
+    !(
+      callee.computed &&
+      callee.property !== undefined &&
+      callee.property?.type === "NumericLiteral"
+    );
 
-  if (method == null || !MUTATING_RECEIVER_METHODS.has(method)) {
+  if (method != null && !MUTATING_RECEIVER_METHODS.has(method)) {
+    return;
+  }
+
+  if (!dynamicKey && method == null) {
     return;
   }
 
@@ -191,6 +211,7 @@ function bindingOfMemberRoot(node: t.Node, scope: Scope) {
 
   while (
     current?.type === "MemberExpression" ||
+    current?.type === "OptionalMemberExpression" ||
     current?.type === "ParenthesizedExpression"
   ) {
     current =
@@ -250,7 +271,7 @@ function staticMemberName(node: t.Node | null | undefined) {
 }
 
 function scanReflectiveMutator(
-  path: NodePath<t.CallExpression>,
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
   written: Set<HazardKey>
 ) {
   const { callee } = path.node;

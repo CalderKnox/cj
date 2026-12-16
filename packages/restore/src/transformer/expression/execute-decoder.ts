@@ -7,6 +7,7 @@ import {
 
 import type { ConstantAnalysis } from "../inline/constant-arguments.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { collectDynamicConstantCandidates } from "./closed-expression.js";
 import { analyzeSandboxCall } from "./decoder-eligibility.js";
 import { analyzeReplayCall } from "./decoder-prelude.js";
@@ -302,9 +303,19 @@ export function collectSandboxCandidates(
   replayMaxSourceLength = maxSourceLength,
   options: CollectSandboxCandidatesOptions = {}
 ) {
+  // Program.exit 可能跟在结构还原 pass 之后；先刷新绑定信息，避免用陈旧
+  // 作用域收集 taint / 成员写 / 解码器依赖证据。
+  programPath.scope.crawl();
+
   const taint = collectGlobalTaint(programPath);
 
   if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+    return [];
+  }
+
+  // 计算键改写内建全局对象无法由静态 taint / 成员名集合命名，沙箱干净
+  // realm 会与宿主分叉；这里与封闭表达式一致地整体拒绝候选。
+  if (hasUnsafeGlobalComputedWrite(programPath)) {
     return [];
   }
 

@@ -1,5 +1,6 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { isNonWritableGlobalBinding } from "@cj/core/utils/scope.js";
 
 import { resolveInlineFunction } from "../inline/resolve-function.js";
 import type { ResolvedSandboxFunction } from "./decoder-source.js";
@@ -46,6 +47,17 @@ export const resolveDecoderFunction: (
 ) => {
   if (!calleePath?.node || depth > MAX_ALIAS_DEPTH) {
     return null;
+  }
+
+  if (calleePath.isIdentifier()) {
+    const binding = calleePath.scope.getBinding(calleePath.node.name);
+
+    // `var NaN = fn` / `var undefined = ...` do not overwrite the non-writable
+    // global property; resolving them as local functions / tables would fold
+    // calls that throw at runtime.
+    if (isNonWritableGlobalBinding(binding)) {
+      return null;
+    }
   }
 
   // SAFETY: resolveInlineFunction() returns the resolved-function contract below.
@@ -128,7 +140,12 @@ function resolveTable(
 
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
-  if (!binding || !binding.constant || !binding.path?.isVariableDeclarator()) {
+  if (
+    !binding ||
+    isNonWritableGlobalBinding(binding) ||
+    !binding.constant ||
+    !binding.path?.isVariableDeclarator()
+  ) {
     return null;
   }
 
