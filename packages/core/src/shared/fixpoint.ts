@@ -30,6 +30,8 @@ interface Loop<T extends FixpointKey> {
   readonly maxRounds: number;
   readonly key: (state: T) => FixpointKey;
   readonly seen: Set<FixpointKey>;
+  seenPositiveZero: boolean;
+  seenNegativeZero: boolean;
   current: T;
   currentKey: FixpointKey;
   rounds: number;
@@ -85,7 +87,7 @@ function createLoop<T extends FixpointKey>(
 ) {
   const maxRounds = options.maxRounds ?? ROUND_BUDGETS.default;
 
-  if (!Number.isInteger(maxRounds) || maxRounds <= 0) {
+  if (!Number.isSafeInteger(maxRounds) || maxRounds <= 0) {
     throw new Error("maxRounds must be a positive integer");
   }
 
@@ -97,9 +99,21 @@ function createLoop<T extends FixpointKey>(
     key,
     current: initial,
     currentKey: initialKey,
-    seen: new Set([initialKey]),
+    seen: new Set(),
+    seenPositiveZero: false,
+    seenNegativeZero: false,
     rounds: 0,
   };
+
+  if (typeof initialKey === "number" && initialKey === 0) {
+    if (Object.is(initialKey, -0)) {
+      loop.seenNegativeZero = true;
+    } else {
+      loop.seenPositiveZero = true;
+    }
+  } else {
+    loop.seen.add(initialKey);
+  }
 
   return loop;
 }
@@ -119,7 +133,14 @@ function observe<T extends FixpointKey>(loop: Loop<T>, next: T) {
     };
   }
 
-  if (loop.seen.has(nextKey)) {
+  const alreadySeen =
+    typeof nextKey === "number" && nextKey === 0
+      ? Object.is(nextKey, -0)
+        ? loop.seenNegativeZero
+        : loop.seenPositiveZero
+      : loop.seen.has(nextKey);
+
+  if (alreadySeen) {
     return {
       value: loop.current,
       rounds: loop.rounds,
@@ -129,7 +150,16 @@ function observe<T extends FixpointKey>(loop: Loop<T>, next: T) {
     };
   }
 
-  loop.seen.add(nextKey);
+  if (typeof nextKey === "number" && nextKey === 0) {
+    if (Object.is(nextKey, -0)) {
+      loop.seenNegativeZero = true;
+    } else {
+      loop.seenPositiveZero = true;
+    }
+  } else {
+    loop.seen.add(nextKey);
+  }
+
   loop.current = next;
   loop.currentKey = nextKey;
 
