@@ -130,7 +130,13 @@ const ANALYSIS = path.resolve(
 // abstract coercion invalidation, op-dataflow missing-key joins + for-in/of invalidation, catch
 // parameter default nested function registration, declaration/statement/reference guards; measured
 // +321 lines (37,985 before round, 38,306 after) with acceptance/refusal tests.
-const BASELINE = 38306;
+// Hardening round 5 (2026-12-17): probe/fuzz completeness limitations, AST-based type
+// parameter mapping, symbolic unknown-feasibility/malformed input, trace malformed fail-closed
+// and deduped event budget, CPG/query/verifier canonical ordering + bounded JSON safety, full
+// IR user-code boundary handling, class extends getter/Proxy invalidation, shared coercion
+// may-run-user-code lattice helper, cross-validate/effect-model updates; measured +846 lines
+// (38,306 before round, 39,152 after) with acceptance/refusal tests.
+const BASELINE = 39152;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
