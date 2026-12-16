@@ -418,7 +418,7 @@ describe("branch refinement", () => {
     expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
 
-  it("proves a comparison over an interval and narrows an unknown parameter", () => {
+  it("proves a comparison over an interval and refuses to narrow unknown coercion", () => {
     const interval = analyze(
       "let x;\nif (globalFlag) x = 1; else x = 5;\nif (x > 0) { x = x; }"
     );
@@ -438,11 +438,20 @@ describe("branch refinement", () => {
 
     const value = bindingKey(refined.references, "value");
     const yDeclaration = declarationNamed(refined.cfg, "y");
-    expect(valueBefore(refined.result, yDeclaration, value)).toEqual({
-      kind: "interval",
-      min: 0,
-      max: Infinity,
-    });
+    expect(valueBefore(refined.result, yDeclaration, value)).toBeUndefined();
+
+    const numeric = analyze(
+      "function f(c) { let v; if (c) v = 1; else v = 5; if (v > 0) { let y = 1; } }",
+      { name: "f" }
+    );
+    const numericKey = bindingKey(numeric.references, "v");
+    expect(
+      valueBefore(
+        numeric.result,
+        declarationNamed(numeric.cfg, "y"),
+        numericKey
+      )
+    ).toEqual({ kind: "interval", min: 1, max: 5 });
   });
 });
 
@@ -511,6 +520,11 @@ describe("loops and budgets", () => {
     expect(result.limitations.map((entry) => entry.code)).toContain(
       "budget-exhausted"
     );
+    expect(result.branchFeasibility.size).toBeGreaterThan(0);
+    expect(
+      [...result.branchFeasibility.values()].every((v) => v === "both")
+    ).toBe(true);
+    expect(result.findings).toEqual([]);
   });
 });
 
@@ -588,6 +602,185 @@ describe("binding identity and determinism", () => {
   });
 });
 
+describe("numeric soundness and expression ordering", () => {
+  it("does not narrow a negated comparison across NaN or non-numbers", () => {
+    const { cfg, result } = analyze(
+      "function f(x) { if (x < 0) { let a = 1; } else { if (x >= 0) { let b = 1; } } }",
+      { name: "f" }
+    );
+    const tests = cfg.nodes.filter((node) => node.kind === "test");
+    const inner = requireNode(tests[1], "inner test node");
+
+    expect(result.branchFeasibility.get(inner.id)).toBe("both");
+    expect(result.findings.some((entry) => entry.nodeId === inner.id)).toBe(
+      false
+    );
+  });
+
+  it("does not narrow a positive comparison of unknown coercible values", () => {
+    const { cfg, result } = analyze(
+      "function f(x) { if (x < 5) { if (x * 2 > 100) { return 1; } } return 0; }",
+      { name: "f" }
+    );
+    const tests = cfg.nodes.filter((node) => node.kind === "test");
+    const inner = requireNode(tests[1], "inner test node");
+
+    expect(result.branchFeasibility.get(inner.id)).toBe("both");
+    expect(result.findings.some((entry) => entry.nodeId === inner.id)).toBe(
+      false
+    );
+  });
+
+  it("keeps zero refinement signed-zero ambiguous and preserves known -0", () => {
+    const ambiguous = analyze(
+      "function f(x) { if (x === 0) { let y = 1 / x; } }",
+      { name: "f" }
+    );
+    const yKey = bindingKey(ambiguous.references, "y");
+    expect(
+      valueAfter(ambiguous.result, declarationNamed(ambiguous.cfg, "y"), yKey)
+    ).toEqual({ kind: "unknown" });
+
+    const known = analyze("let x = -0;\nif (x === 0) { let y = x; }");
+    const xKey = bindingKey(known.references, "x");
+    expect(
+      valueAfter(known.result, declarationNamed(known.cfg, "y"), xKey)
+    ).toEqual({ kind: "constant", value: -0 });
+  });
+
+  it("degrades NaN interval arithmetic to unknown", () => {
+    const { cfg, references, result } = analyze(
+      "let x;\nif (flag) x = 1; else x = 1 / 0;\nlet y = x - (1 / 0);"
+    );
+    const yKey = bindingKey(references, "y");
+
+    expect(valueAfter(result, declarationNamed(cfg, "y"), yKey)).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("refuses read/write subexpressions evaluated out of order", () => {
+    const arithmetic = analyze("let x = 1;\nlet y = x + (x = 2);");
+    const yKey = bindingKey(arithmetic.references, "y");
+    expect(
+      valueAfter(arithmetic.result, declarationNamed(arithmetic.cfg, "y"), yKey)
+    ).toEqual({ kind: "unknown" });
+
+    const template = analyze("let x = 1;\nlet s = `${x}${x = 2}`;");
+    const sKey = bindingKey(template.references, "s");
+    expect(
+      valueAfter(template.result, declarationNamed(template.cfg, "s"), sKey)
+    ).toEqual({ kind: "unknown" });
+
+    const branch = analyze("let x = 1;\nif ((x = 2, x === 1)) { let a = 1; }");
+    const test = requireNode(
+      branch.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+    expect(branch.result.branchFeasibility.get(test.id)).toBe("both");
+    expect(branch.result.findings).toEqual([]);
+  });
+
+  it("updates compound assignments from the pre-RHS value", () => {
+    const simple = analyze("let x = 1;\nx += 2;");
+    const statement = requireNode(
+      simple.cfg.nodes.filter((node) => node.kind === "statement").at(-1),
+      "statement node"
+    );
+    expect(
+      valueAfter(simple.result, statement, bindingKey(simple.references, "x"))
+    ).toEqual({ kind: "constant", value: 3 });
+
+    const sideEffect = analyze("let x = 1;\nx += (x = 100, -100);");
+    const sideEffectStatement = requireNode(
+      sideEffect.cfg.nodes.filter((node) => node.kind === "statement").at(-1),
+      "statement node"
+    );
+    expect(
+      valueAfter(
+        sideEffect.result,
+        sideEffectStatement,
+        bindingKey(sideEffect.references, "x")
+      )
+    ).toEqual({ kind: "unknown" });
+  });
+
+  it("keeps optional-call side effects weak for a nullish callee", () => {
+    const { cfg, references, result } = analyze(
+      "let f = null;\nlet x = 1;\nf?.(x = 2);"
+    );
+    const statement = requireNode(
+      cfg.nodes.filter((node) => node.kind === "statement").at(-1),
+      "statement node"
+    );
+
+    expect(valueAfter(result, statement, bindingKey(references, "x"))).toEqual({
+      kind: "interval",
+      min: 1,
+      max: 2,
+    });
+  });
+});
+
+describe("mutation boundaries and fail-closed scopes", () => {
+  it("invalidates captured bindings when a member access may run a getter", () => {
+    const { cfg, result } = analyze(
+      "function f() { let x = 1; const o = { get p() { x = 2; return 0; } }; o.p; if (x === 1) { let y = 1; } }",
+      { name: "f" }
+    );
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+  });
+
+  it("invalidates unbound globals on member writes and calls", () => {
+    const memberWrite = analyze(
+      "globalFlag = 1;\nglobalThis.globalFlag = 2;\nif (globalFlag === 1) { let y = 1; }"
+    );
+    const memberTest = requireNode(
+      memberWrite.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+    expect(memberWrite.result.branchFeasibility.get(memberTest.id)).toBe(
+      "both"
+    );
+
+    const call = analyze(
+      "globalFlag = 1;\nhelper();\nif (globalFlag === 1) { let y = 1; }"
+    );
+    const callTest = requireNode(
+      call.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+    expect(call.result.branchFeasibility.get(callTest.id)).toBe("both");
+  });
+
+  it("suppresses non-literal findings in try scopes but keeps literal branches", () => {
+    const { result } = analyze(
+      "function f(o) { let x = 1; try { if (x === 1) { let y = o.p; } } catch (e) { let z = 1; } }",
+      { name: "f" }
+    );
+    expect(result.complete).toBe(false);
+    expect(result.limitations.map((entry) => entry.code)).toContain(
+      "implicit-throw"
+    );
+    expect(
+      result.findings.some((entry) => entry.code === "infeasible-branch")
+    ).toBe(false);
+
+    const literal = analyze(
+      "function f() { try { if (false) { let y = 1; } } catch (e) { let z = 1; } }",
+      { name: "f" }
+    );
+    expect(
+      literal.result.findings.some((entry) => entry.code === "constant-branch")
+    ).toBe(true);
+  });
+});
+
 describe("dynamic code fail-closed", () => {
   it.each([
     `let x = 1; Function("x = 2")(); if (x === 1) { 0; } else { 1; }`,
@@ -605,5 +798,135 @@ describe("dynamic code fail-closed", () => {
     expect(
       result.findings.some((entry) => entry.code === "infeasible-branch")
     ).toBe(false);
+  });
+});
+
+describe("fail-closed side-effect and scope boundaries", () => {
+  it("degrades non-literal branch feasibility under imprecise scopes but keeps literal tests", () => {
+    const dynamic = analyze(
+      `let x = 1; (0, eval)("x = 2"); if (x === 1) { let y = 1; }`
+    );
+    const dynamicTest = requireNode(
+      dynamic.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(dynamic.result.branchFeasibility.get(dynamicTest.id)).toBe("both");
+    expect(dynamic.result.findings).toEqual([]);
+
+    const scoped = analyze(
+      `function f(o) { let x = 1; try { if (x === 1) { let y = o.p; } } catch (e) { let z = 1; } }`,
+      { name: "f" }
+    );
+    const scopedTest = requireNode(
+      scoped.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(scoped.result.branchFeasibility.get(scopedTest.id)).toBe("both");
+
+    const literal = analyze(
+      `function f() { try { if (false) { let y = 1; } } catch (e) { let z = 2; } }`,
+      { name: "f" }
+    );
+    const literalTest = requireNode(
+      literal.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(literal.result.branchFeasibility.get(literalTest.id)).toBe("false");
+    expect(literal.result.findings[0]).toMatchObject({
+      code: "constant-branch",
+      truthiness: "false",
+    });
+  });
+
+  it("invalidates captured bindings when destructuring may invoke getters", () => {
+    for (const code of [
+      `function f() { let x = 1; const o = { get p() { x = 2; return 0; } }; const { p } = o; if (x === 1) { let y = 1; } }`,
+      `function f() { let x = 1; const o = { get p() { x = 2; return 0; } }; let p; ({ p } = o); if (x === 1) { let y = 1; } }`,
+    ]) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const test = requireNode(
+        cfg.nodes.find((node) => node.kind === "test"),
+        "test node"
+      );
+
+      expect(result.branchFeasibility.get(test.id)).toBe("both");
+    }
+
+    const pure = analyze(
+      `function f() { let x = 1; const { a } = { a: 2 }; if (x === 1) { let y = 1; } }`,
+      { name: "f" }
+    );
+    const pureTest = requireNode(
+      pure.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(pure.result.branchFeasibility.get(pureTest.id)).toBe("true");
+  });
+
+  it("invalidates captured bindings when for-of may run an iterator", () => {
+    const { cfg, result } = analyze(
+      `function f() {
+        let x = 1;
+        const iterable = { [Symbol.iterator]() { x = 2; return { next() { return { done: true }; } }; } };
+        for (const value of iterable) {}
+        if (x === 1) { let y = 1; }
+      }`,
+      { name: "f" }
+    );
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
+  });
+
+  it("applies class computed keys, static blocks and object-method computed keys", () => {
+    for (const code of [
+      `function f() { let x = 1; const C = class { [(x = 2)]() {} }; if (x === 1) { let y = 1; } }`,
+      `function f() { let x = 1; class C { static { x = 2; } } if (x === 1) { let y = 1; } }`,
+      `function f() { let x = 1; const o = { [(x = 2)]() {} }; if (x === 1) { let y = 1; } }`,
+    ]) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const test = requireNode(
+        cfg.nodes.find((node) => node.kind === "test"),
+        "test node"
+      );
+
+      expect(result.branchFeasibility.get(test.id)).toBe("false");
+    }
+
+    const pure = analyze(
+      `function f() { let x = 1; class C { static { x; } } if (x === 1) { let y = 1; } }`,
+      { name: "f" }
+    );
+    const pureTest = requireNode(
+      pure.cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(pure.result.branchFeasibility.get(pureTest.id)).toBe("true");
+  });
+
+  it("invalidates captured bindings when await may resume a thenable", () => {
+    const { cfg, result } = analyze(
+      `async function f() {
+        let x = 1;
+        const thenable = { then(resolve) { x = 2; resolve(); } };
+        await thenable;
+        if (x === 1) { let y = 1; }
+      }`,
+      { name: "f" }
+    );
+    const test = requireNode(
+      cfg.nodes.find((node) => node.kind === "test"),
+      "test node"
+    );
+
+    expect(result.branchFeasibility.get(test.id)).toBe("both");
   });
 });

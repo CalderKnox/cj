@@ -3,6 +3,8 @@ import * as t from "@babel/types";
 import { evaluateConstant } from "@cj/core/shared/constant-eval.js";
 
 import {
+  applyExpressionEffects,
+  applyPatternEffects,
   augmentGraph,
   feasibilityOf,
   hasRefinementEdges,
@@ -22,17 +24,11 @@ import {
   widenState,
 } from "./abstract-state.js";
 import type { AbstractState } from "./abstract-state.js";
-import { abstractBinary, evalNode, numberRange } from "./abstract-value.js";
+import { evalNode } from "./abstract-value.js";
 import { invalidateCapturedAndGlobals } from "./call-boundary.js";
 import { abstractUnresolvedOf } from "./call-op.js";
-import { isCallNode } from "./call-shape.js";
 import type { CFGNode, FunctionCFG } from "./cfg.js";
-import {
-  UNKNOWN,
-  intervalValue,
-  joinValues,
-  solveMonotone,
-} from "./lattice.js";
+import { UNKNOWN, solveMonotone } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
 import type { BindingTable } from "./op-symbol.js";
@@ -201,6 +197,12 @@ export function runAbstractInterpretation(
 
     const widened = count > widenAfter ? widenState(state) : state;
 
+    if (node.kind === "test" && hasRefinementEdges(node, cfg)) {
+      // 测试表达式自身的副作用在可精化边的合成节点里按求值顺序应用，
+      // 这样合成节点看到的是测试前状态，不会重复读取 / 更新。
+      return widened;
+    }
+
     return transferNode(node, widened, bindingTable, runOptions);
   };
 
@@ -215,52 +217,74 @@ export function runAbstractInterpretation(
     maxIterations,
   });
 
-  const branchFeasibility = new Map<number, Feasibility>();
-
-  for (const node of cfg.nodes) {
-    if (!hasRefinementEdges(node, cfg)) {
-      continue;
-    }
-
-    const before = solved.inStates.get(node.id) ?? createBottomState();
-    branchFeasibility.set(
-      node.id,
-      feasibilityOf(node, before, bindingTable, runOptions)
-    );
-  }
-
   const hazards = detectHazards(cfg);
   const impreciseScope =
-    hazards.dynamicCode || hazards.evalCalls > 0 || hazards.withStatements > 0;
+    hazards.dynamicCode ||
+    hazards.evalCalls > 0 ||
+    hazards.withStatements > 0 ||
+    hazards.tryStatements > 0;
+  const branchFeasibility = new Map<number, Feasibility>();
+
+  if (solved.converged) {
+    for (const node of cfg.nodes) {
+      if (!hasRefinementEdges(node, cfg)) {
+        continue;
+      }
+
+      // 动态代码 / with / try 可能隐式改写未被建模的状态；除字面量测试外，
+      // 不对外暴露确定性可行性，避免探针 / 交叉验证把被污染的结论当证明。
+      if (impreciseScope && !evaluateConstant(node.node).ok) {
+        branchFeasibility.set(node.id, "both");
+        continue;
+      }
+
+      const before = solved.inStates.get(node.id) ?? createBottomState();
+      branchFeasibility.set(
+        node.id,
+        feasibilityOf(node, before, bindingTable, runOptions)
+      );
+    }
+  } else {
+    // 预算耗尽时状态可能尚未到达不动点：可精化测试一律降级为两侧可行，
+    // 不输出任何确定性分支结论。
+    for (const node of cfg.nodes) {
+      if (node.kind === "test" && hasRefinementEdges(node, cfg)) {
+        branchFeasibility.set(node.id, "both");
+      }
+    }
+  }
+
   const findings: AbstractFinding[] = [];
 
-  for (const node of cfg.nodes) {
-    if (node.kind !== "test") {
-      continue;
+  if (solved.converged) {
+    for (const node of cfg.nodes) {
+      if (node.kind !== "test") {
+        continue;
+      }
+
+      const truthiness = branchFeasibility.get(node.id);
+
+      if (truthiness !== "true" && truthiness !== "false") {
+        continue;
+      }
+
+      const literal = evaluateConstant(node.node).ok;
+
+      if (!literal && impreciseScope) {
+        continue;
+      }
+
+      findings.push({
+        code: literal ? "constant-branch" : "infeasible-branch",
+        nodeId: node.id,
+        line: node.loc?.start?.line ?? null,
+        truthiness,
+        confidence: literal ? "high" : "medium",
+        message: literal
+          ? `literal test is always ${truthiness}; the other branch is unreachable`
+          : `test is always ${truthiness} under the abstract state; the other branch is unreachable`,
+      });
     }
-
-    const truthiness = branchFeasibility.get(node.id);
-
-    if (truthiness !== "true" && truthiness !== "false") {
-      continue;
-    }
-
-    const literal = evaluateConstant(node.node).ok;
-
-    if (!literal && impreciseScope) {
-      continue;
-    }
-
-    findings.push({
-      code: literal ? "constant-branch" : "infeasible-branch",
-      nodeId: node.id,
-      line: node.loc?.start?.line ?? null,
-      truthiness,
-      confidence: literal ? "high" : "medium",
-      message: literal
-        ? `literal test is always ${truthiness}; the other branch is unreachable`
-        : `test is always ${truthiness} under the abstract state; the other branch is unreachable`,
-    });
   }
 
   const limitations: AbstractLimitation[] = [];
@@ -350,8 +374,6 @@ export function runAbstractInterpretation(
 // CFG 节点传输函数
 // ---------------------------------------------------------------------------
 
-type RefinementContext = ReturnType<typeof nodeContext>;
-
 function transferNode(
   node: CFGNode,
   state: AbstractState,
@@ -420,9 +442,10 @@ function transferDeclaration(
       continue;
     }
 
-    // 初始化器可能含赋值 / 调用副作用，必须先应用再求值。
-    out = applyExpressionEffects(declarator.init, out, context);
+    // 先按测试 / 声明前的状态求值，再应用初始化器副作用；含内部写入的
+    // 表达式由求值层保守降级为 unknown。
     const value = evalNode(declarator.init, out, context);
+    out = applyExpressionEffects(declarator.init, out, context);
 
     if (t.isIdentifier(declarator.id)) {
       out.set(
@@ -430,6 +453,11 @@ function transferDeclaration(
         normalizeValue(value)
       );
     } else {
+      out = applyPatternEffects(declarator.id, out, context);
+      // 解构声明会读取属性 / 调用迭代器，可能触发 getter / proxy 副作用。
+      out = invalidateCapturedAndGlobals(out, {
+        capturedKeys: context.capturedKeys ?? undefined,
+      });
       for (const name of collectPatternIdentifiers(declarator.id)) {
         out.set(bindingKeyFor(path, name, table), UNKNOWN);
       }
@@ -456,7 +484,7 @@ function transferIteration(
   table: BindingTable,
   options: AbstractRunOptions
 ) {
-  const out = cloneState(state);
+  let out = cloneState(state);
   const statement = node.node;
 
   if (!statement) {
@@ -469,19 +497,33 @@ function transferIteration(
 
   const context = nodeContext(node, table, options);
 
+  out = applyExpressionEffects(statement.right, out, context);
+  // for-in / for-of 会调用迭代器或 proxy 的枚举钩子，可能触发闭包 / 全局写入。
+  out = invalidateCapturedAndGlobals(out, {
+    capturedKeys: context.capturedKeys ?? undefined,
+  });
+
   if (t.isVariableDeclaration(statement.left)) {
     for (const declarator of statement.left.declarations) {
+      if (!t.isIdentifier(declarator.id)) {
+        out = applyPatternEffects(declarator.id, out, context);
+      }
+
       for (const name of collectPatternIdentifiers(declarator.id)) {
         out.set(context.keyFor(name), UNKNOWN);
       }
     }
   } else {
+    if (!t.isIdentifier(statement.left)) {
+      out = applyExpressionEffects(statement.left, out, context);
+    }
+
     for (const name of collectPatternIdentifiers(statement.left)) {
       out.set(context.keyFor(name), UNKNOWN);
     }
   }
 
-  return applyExpressionEffects(statement.right, out, context);
+  return out;
 }
 
 function transferCatch(
@@ -516,193 +558,6 @@ function transferCatch(
 
 function normalizeValue(value: AbstractValue) {
   return value?.kind === "bottom" ? UNKNOWN : value;
-}
-
-// ---------------------------------------------------------------------------
-// 表达式副作用（赋值 / 更新 / 调用）
-// ---------------------------------------------------------------------------
-
-function applyExpressionEffects(
-  node: t.Node | null | undefined,
-  state: AbstractState,
-  context: RefinementContext
-): AbstractState {
-  if (!node) {
-    return state;
-  }
-
-  if (isFunctionNode(node) || isClassNode(node)) {
-    return state;
-  }
-
-  if (isCallNode(node)) {
-    let next = applyExpressionEffects(node.callee, state, context);
-
-    for (const argument of node.arguments ?? []) {
-      next = applyExpressionEffects(argument, next, context);
-    }
-
-    return invalidateCapturedAndGlobals(next, {
-      capturedKeys: context.capturedKeys ?? undefined,
-    });
-  }
-
-  switch (node.type) {
-    case "AssignmentExpression": {
-      return applyAssignmentEffects(node, state, context);
-    }
-
-    case "UpdateExpression": {
-      return applyUpdateEffects(node, state, context);
-    }
-
-    case "LogicalExpression": {
-      // 右侧可能不执行：对左右两种状态取 join（弱更新），不能把右侧的强
-      // 赋值无条件写入 `c && (x = 5)`。
-      const leftState = applyExpressionEffects(
-        node.left,
-        cloneState(state),
-        context
-      );
-
-      const rightState = applyExpressionEffects(
-        node.right,
-        cloneState(leftState),
-        context
-      );
-
-      return joinStates(leftState, rightState);
-    }
-
-    case "ConditionalExpression": {
-      const testState = applyExpressionEffects(
-        node.test,
-        cloneState(state),
-        context
-      );
-
-      const consequent = applyExpressionEffects(
-        node.consequent,
-        cloneState(testState),
-        context
-      );
-
-      const alternate = applyExpressionEffects(
-        node.alternate,
-        cloneState(testState),
-        context
-      );
-
-      return joinStates(consequent, alternate);
-    }
-
-    case "TaggedTemplateExpression": {
-      let next = applyExpressionEffects(node.tag, state, context);
-      next = applyExpressionEffects(node.quasi, next, context);
-
-      return invalidateCapturedAndGlobals(next, {
-        capturedKeys: context.capturedKeys ?? undefined,
-      });
-    }
-
-    default: {
-      let next = state;
-
-      for (const key of t.VISITOR_KEYS[node.type] ?? []) {
-        const child = Reflect.get(node, key);
-
-        if (Array.isArray(child)) {
-          for (const item of child) {
-            if (t.isNode(item)) {
-              next = applyExpressionEffects(item, next, context);
-            }
-          }
-        } else if (t.isNode(child)) {
-          next = applyExpressionEffects(child, next, context);
-        }
-      }
-
-      return next;
-    }
-  }
-}
-
-function applyAssignmentEffects(
-  node: t.AssignmentExpression,
-  state: AbstractState,
-  context: RefinementContext
-) {
-  const next = applyExpressionEffects(node.right, state, context);
-  const value = evalNode(node.right, next, context);
-  const { left } = node;
-
-  if (t.isIdentifier(left)) {
-    const key = context.keyFor(left.name);
-    const out = cloneState(next);
-
-    if (node.operator === "=") {
-      out.set(key, normalizeValue(value));
-
-      return out;
-    }
-
-    const previous = lookupPrevious(next, key);
-
-    const computed = abstractBinary(
-      node.operator.slice(0, -1),
-      previous,
-      value
-    );
-
-    out.set(key, joinValues(previous, computed));
-
-    return out;
-  }
-
-  if (t.isPattern(left)) {
-    const out = cloneState(next);
-
-    for (const name of collectPatternIdentifiers(left)) {
-      out.set(context.keyFor(name), UNKNOWN);
-    }
-
-    return out;
-  }
-
-  return applyExpressionEffects(left, next, context);
-}
-
-function lookupPrevious(state: AbstractState, key: string) {
-  return state.get(key) ?? UNKNOWN;
-}
-
-function applyUpdateEffects(
-  node: t.UpdateExpression,
-  state: AbstractState,
-  context: RefinementContext
-) {
-  if (t.isIdentifier(node.argument)) {
-    const key = context.keyFor(node.argument.name);
-    const out = cloneState(state);
-    out.set(key, updateBindingValue(lookupPrevious(state, key), node.operator));
-
-    return out;
-  }
-
-  return applyExpressionEffects(node.argument, state, context);
-}
-
-function updateBindingValue(value: AbstractValue, operator: string) {
-  const range = numberRange(value);
-
-  if (!range) {
-    return UNKNOWN;
-  }
-
-  const delta = operator === "++" ? 1 : -1;
-
-  // 保守：更新后的值与更新前的值一起 join，避免声称过窄的常量。
-  return joinValues(intervalValue(range.min + delta, range.max + delta), value);
 }
 
 // ---------------------------------------------------------------------------

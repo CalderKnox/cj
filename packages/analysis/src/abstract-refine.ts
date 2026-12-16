@@ -1,26 +1,541 @@
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
 import {
   cloneState,
+  collectPatternIdentifiers,
   createBottomState,
   isBottomState,
+  joinStates,
   lookupRaw,
   nodeContext,
 } from "./abstract-state.js";
 import type { AbstractState } from "./abstract-state.js";
-import { evalNode } from "./abstract-value.js";
+import {
+  abstractBinary,
+  evalNode,
+  isDefinitelyNonNullish,
+  isDefinitelyNullish,
+  numberRange,
+} from "./abstract-value.js";
+import { invalidateCapturedAndGlobals } from "./call-boundary.js";
+import { isCallNode } from "./call-shape.js";
 import type { CFGEdge, CFGNode, FunctionCFG } from "./cfg.js";
 import {
+  UNKNOWN,
   TRUTHY,
   FALSY,
   constantValue,
+  intervalValue,
   abstractTruthiness,
   constantOf,
   intersectRange,
 } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
+import { isClassNode, isFunctionNode } from "./op-ast.js";
 import type { BindingTable } from "./op-symbol.js";
+
+interface AbstractEvalOptions {
+  readonly resolveKey?: (identifier: t.Identifier) => string | null;
+  readonly capturedKeys?: ReadonlySet<string> | null;
+  readonly keyFor?: (name: string) => string;
+}
+
+type StateTransfer = (
+  node: t.Node | null | undefined,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) => AbstractState;
+
+function safeInterval(min: number, max: number) {
+  return Number.isNaN(min) || Number.isNaN(max)
+    ? UNKNOWN
+    : intervalValue(min, max);
+}
+
+function normalizeStored(value: AbstractValue) {
+  return value.kind === "bottom" ? UNKNOWN : value;
+}
+
+function capture(options?: AbstractEvalOptions) {
+  return { capturedKeys: options?.capturedKeys ?? undefined };
+}
+
+function writeKey(
+  target: t.Identifier | string,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  const name = typeof target === "string" ? target : target.name;
+  const resolved =
+    typeof target === "string"
+      ? options?.keyFor?.(name)
+      : options?.resolveKey?.(target);
+  if (resolved != null) {
+    return resolved;
+  }
+  const globalKey = `global:${name}`;
+  return state.has(globalKey) ? globalKey : name;
+}
+
+/**
+ * 按求值顺序应用表达式里的状态副作用：赋值 / 更新 / 调用边界失效。
+ * 与 `evalNode` 共享同一套绑定解析；遇到条件执行时对两分支状态做 join，
+ * 对可证明的分支只保留实际执行的一侧。
+ */
+export const applyExpressionEffects: StateTransfer = (node, state, options) => {
+  if (!node) {
+    return state;
+  }
+  if (isClassNode(node)) {
+    return applyClassEffects(node, state, options);
+  }
+  if (isFunctionNode(node)) {
+    // 对象方法字面量在创建时会求值计算键；方法体本身不执行。
+    return node.type === "ObjectMethod" && node.computed
+      ? applyExpressionEffects(node.key, state, options)
+      : state;
+  }
+  if (isCallNode(node)) {
+    let next = applyExpressionEffects(node.callee, state, options);
+    const calleeState = next;
+    for (const argument of node.arguments ?? []) {
+      next = applyExpressionEffects(argument, next, options);
+    }
+    const after = invalidateCapturedAndGlobals(next, capture(options));
+    return node.type === "OptionalCallExpression"
+      ? joinStates(calleeState, after)
+      : after;
+  }
+  switch (node.type) {
+    case "AssignmentExpression": {
+      return applyAssignmentEffects(node, state, options);
+    }
+    case "UpdateExpression": {
+      return applyUpdateEffects(node, state, options);
+    }
+    case "LogicalExpression": {
+      return applyLogicalEffects(node, state, options);
+    }
+    case "ConditionalExpression": {
+      return applyConditionalEffects(node, state, options);
+    }
+    case "TaggedTemplateExpression": {
+      let next = applyExpressionEffects(node.tag, state, options);
+      next = applyExpressionEffects(node.quasi, next, options);
+      return invalidateCapturedAndGlobals(next, capture(options));
+    }
+    case "MemberExpression":
+    case "OptionalMemberExpression": {
+      let next = applyExpressionEffects(node.object, state, options);
+      const objectState = next;
+      if (node.computed) {
+        next = applyExpressionEffects(node.property, next, options);
+      }
+      const after = invalidateCapturedAndGlobals(next, capture(options));
+      return node.type === "OptionalMemberExpression"
+        ? joinStates(objectState, after)
+        : after;
+    }
+    case "UnaryExpression": {
+      const next = applyExpressionEffects(node.argument, state, options);
+      return node.operator === "delete"
+        ? invalidateCapturedAndGlobals(next, capture(options))
+        : next;
+    }
+    case "AwaitExpression":
+    case "YieldExpression": {
+      // await / yield 会让出执行权：thenable getter、生成器消费者或异步
+      // 回调都可能改写被闭包捕获的绑定或全局。
+      const next = applyExpressionEffects(node.argument, state, options);
+      return invalidateCapturedAndGlobals(next, capture(options));
+    }
+    case "SpreadElement": {
+      // 展开数组/对象会调用迭代器或属性 getter。
+      const next = applyExpressionEffects(node.argument, state, options);
+      return invalidateCapturedAndGlobals(next, capture(options));
+    }
+    case "Identifier":
+    case "ThisExpression":
+    case "MetaProperty": {
+      return state;
+    }
+    default: {
+      let next = state;
+      for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+        const child = Reflect.get(node, key);
+        if (Array.isArray(child)) {
+          for (const item of child) {
+            if (t.isNode(item)) {
+              next = applyExpressionEffects(item, next, options);
+            }
+          }
+        } else if (t.isNode(child)) {
+          next = applyExpressionEffects(child, next, options);
+        }
+      }
+      return next;
+    }
+  }
+};
+
+function applyClassEffects(
+  node: t.ClassDeclaration | t.ClassExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  if (classHasDecorators(node)) {
+    // 装饰器求值顺序随提案 / 浏览器而异；失败关闭，所有已有绑定降级。
+    return degradeAllBindings(state);
+  }
+
+  let next = state;
+
+  if (node.superClass) {
+    next = applyExpressionEffects(node.superClass, next, options);
+  }
+
+  // 类定义先求值所有计算属性键（静态与实例成员都包括在内）。
+  for (const element of node.body.body) {
+    const key = classElementKey(element);
+
+    if (key) {
+      next = applyExpressionEffects(key, next, options);
+    }
+  }
+
+  // 再按声明顺序执行静态字段初始化器与静态块；实例字段初始化器只在
+  // 构造实例时运行，方法体也只在调用时运行，均不能在这里执行。
+  for (const element of node.body.body) {
+    if (element.type === "StaticBlock") {
+      for (const statement of element.body) {
+        next = applyExpressionEffects(statement, next, options);
+      }
+
+      continue;
+    }
+
+    const initializer = classStaticInitializer(element);
+
+    if (initializer) {
+      next = applyExpressionEffects(initializer, next, options);
+    }
+  }
+
+  return next;
+}
+
+function classDecorators(node: t.ClassDeclaration | t.ClassExpression) {
+  const decorators = Reflect.get(node, "decorators");
+
+  if (!Array.isArray(decorators)) {
+    return [];
+  }
+
+  return decorators.filter(
+    (entry): entry is t.Decorator => t.isNode(entry) && t.isDecorator(entry)
+  );
+}
+
+function classHasDecorators(node: t.ClassDeclaration | t.ClassExpression) {
+  if (classDecorators(node).length > 0) {
+    return true;
+  }
+
+  return node.body.body.some((element) => {
+    const decorators = Reflect.get(element, "decorators");
+
+    return Array.isArray(decorators) && decorators.length > 0;
+  });
+}
+
+function degradeAllBindings(state: AbstractState) {
+  const next = cloneState(state);
+
+  for (const key of next.keys()) {
+    if (typeof key === "string") {
+      next.set(key, UNKNOWN);
+    }
+  }
+
+  return next;
+}
+
+function classElementKey(element: t.ClassBody["body"][number]) {
+  if (
+    t.isClassMethod(element) ||
+    t.isClassProperty(element) ||
+    t.isClassAccessorProperty(element)
+  ) {
+    return element.computed ? element.key : null;
+  }
+
+  return null;
+}
+
+function classStaticInitializer(element: t.ClassBody["body"][number]) {
+  if (
+    t.isClassProperty(element) ||
+    t.isClassPrivateProperty(element) ||
+    t.isClassAccessorProperty(element)
+  ) {
+    return element.static ? (element.value ?? null) : null;
+  }
+
+  return null;
+}
+
+/** 应用解构模式中计算键与默认值表达式的副作用（默认值按可能执行处理）。 */
+export function applyPatternEffects(
+  pattern: t.Node | null | undefined,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+): AbstractState {
+  if (!pattern) {
+    return state;
+  }
+
+  switch (pattern.type) {
+    case "Identifier": {
+      return state;
+    }
+
+    case "AssignmentPattern": {
+      const next = applyMaybeEffects(pattern.right, state, options);
+
+      return applyPatternEffects(pattern.left, next, options);
+    }
+
+    case "RestElement": {
+      return applyPatternEffects(pattern.argument, state, options);
+    }
+
+    case "ArrayPattern": {
+      let next = state;
+
+      for (const element of pattern.elements) {
+        next = applyPatternEffects(element, next, options);
+      }
+
+      return next;
+    }
+
+    case "ObjectPattern": {
+      let next = state;
+
+      for (const property of pattern.properties) {
+        if (property.type === "RestElement") {
+          next = applyPatternEffects(property.argument, next, options);
+          continue;
+        }
+
+        if (property.computed) {
+          next = applyExpressionEffects(property.key, next, options);
+        }
+
+        next = applyPatternEffects(property.value, next, options);
+      }
+
+      return next;
+    }
+
+    default: {
+      return state;
+    }
+  }
+}
+
+function applyMaybeEffects(
+  node: t.Node | null | undefined,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  if (!node) {
+    return state;
+  }
+
+  const next = applyExpressionEffects(node, state, options);
+
+  return next === state ? state : joinStates(state, next);
+}
+
+function applyAssignmentEffects(
+  node: t.AssignmentExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  const { left, operator } = node;
+  if (t.isIdentifier(left)) {
+    const key = writeKey(left, state, options);
+    const previous = state.get(key) ?? UNKNOWN;
+    const next = applyExpressionEffects(node.right, state, options);
+    const out = cloneState(next);
+    const value = evalNode(node.right, state, options);
+    if (operator === "=") {
+      out.set(key, normalizeStored(value));
+      return out;
+    }
+    if (isLogicalAssignment(operator)) {
+      return applyLogicalAssignmentEffects(
+        operator,
+        key,
+        previous,
+        value,
+        state,
+        next
+      );
+    }
+    const computed =
+      previous.kind === "bottom" || value.kind === "bottom"
+        ? UNKNOWN
+        : abstractBinary(operator.slice(0, -1), previous, value);
+    out.set(key, normalizeStored(computed));
+    return out;
+  }
+  if (t.isPattern(left)) {
+    const next = applyExpressionEffects(node.right, state, options);
+    const withPattern = applyPatternEffects(left, next, options);
+    // 解构会读取属性 / 调用迭代器，可能触发 getter / proxy 副作用。
+    const out = cloneState(
+      invalidateCapturedAndGlobals(withPattern, capture(options))
+    );
+    for (const name of collectPatternIdentifiers(left)) {
+      out.set(writeKey(name, out, options), UNKNOWN);
+    }
+    return out;
+  }
+  let next = applyExpressionEffects(left, state, options);
+  next = applyExpressionEffects(node.right, next, options);
+  return invalidateCapturedAndGlobals(next, capture(options));
+}
+function isLogicalAssignment(operator: string) {
+  return operator === "&&=" || operator === "||=" || operator === "??=";
+}
+
+function applyLogicalAssignmentEffects(
+  operator: string,
+  key: string,
+  previous: AbstractValue,
+  value: AbstractValue,
+  state: AbstractState,
+  next: AbstractState
+) {
+  let executesRight: "yes" | "no" | "maybe";
+  if (operator === "&&=" || operator === "||=") {
+    const truth = abstractTruthiness(previous);
+    const skip = operator === "&&=" ? "false" : "true";
+    const take = operator === "&&=" ? "true" : "false";
+    executesRight = truth === skip ? "no" : truth === take ? "yes" : "maybe";
+  } else {
+    executesRight = isDefinitelyNullish(previous)
+      ? "yes"
+      : isDefinitelyNonNullish(previous)
+        ? "no"
+        : "maybe";
+  }
+  if (executesRight === "no") {
+    return state;
+  }
+  const assigned = cloneState(next);
+  assigned.set(key, normalizeStored(value));
+  return executesRight === "yes" ? assigned : joinStates(state, assigned);
+}
+
+function applyUpdateEffects(
+  node: t.UpdateExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  if (t.isIdentifier(node.argument)) {
+    const key = writeKey(node.argument, state, options);
+    const out = cloneState(state);
+    out.set(key, updateBindingValue(state.get(key) ?? UNKNOWN, node.operator));
+    return out;
+  }
+  const next = applyExpressionEffects(node.argument, state, options);
+  return invalidateCapturedAndGlobals(next, capture(options));
+}
+function updateBindingValue(value: AbstractValue, operator: string) {
+  const range = numberRange(value);
+  if (!range || Number.isNaN(range.min) || Number.isNaN(range.max)) {
+    return UNKNOWN;
+  }
+  const delta = operator === "++" ? 1 : -1;
+  return safeInterval(range.min + delta, range.max + delta);
+}
+
+function applyLogicalEffects(
+  node: t.LogicalExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  const leftState = applyExpressionEffects(
+    node.left,
+    cloneState(state),
+    options
+  );
+  const left = evalNode(node.left, state, options);
+  const truth = abstractTruthiness(left);
+  if (
+    (node.operator === "&&" && truth === "false") ||
+    (node.operator === "||" && truth === "true") ||
+    (node.operator === "??" && isDefinitelyNonNullish(left))
+  ) {
+    return leftState;
+  }
+  const rightState = applyExpressionEffects(
+    node.right,
+    cloneState(leftState),
+    options
+  );
+  if (node.operator === "&&") {
+    return truth === "true" ? rightState : joinStates(leftState, rightState);
+  }
+  if (node.operator === "||") {
+    return truth === "false" ? rightState : joinStates(leftState, rightState);
+  }
+  return isDefinitelyNullish(left)
+    ? rightState
+    : joinStates(leftState, rightState);
+}
+
+function applyConditionalEffects(
+  node: t.ConditionalExpression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  const testState = applyExpressionEffects(
+    node.test,
+    cloneState(state),
+    options
+  );
+  const truth = abstractTruthiness(evalNode(node.test, state, options));
+  if (truth === "true") {
+    return applyExpressionEffects(
+      node.consequent,
+      cloneState(testState),
+      options
+    );
+  }
+  if (truth === "false") {
+    return applyExpressionEffects(
+      node.alternate,
+      cloneState(testState),
+      options
+    );
+  }
+  const consequent = applyExpressionEffects(
+    node.consequent,
+    cloneState(testState),
+    options
+  );
+  const alternate = applyExpressionEffects(
+    node.alternate,
+    cloneState(testState),
+    options
+  );
+  return joinStates(consequent, alternate);
+}
 
 interface Refinement {
   readonly testId: number;
@@ -188,7 +703,15 @@ export function transferRefinement(
     return createBottomState();
   }
 
-  return refineState(testNode.node, refinement.polarity, state, value, context);
+  const afterState = applyExpressionEffects(testNode.node, state, context);
+
+  return refineState(
+    testNode.node,
+    refinement.polarity,
+    afterState,
+    value,
+    context
+  );
 }
 
 function refineState(
@@ -402,6 +925,10 @@ function refineComparison(
     return state;
   }
 
+  if (current.kind === "constant" && Number.isNaN(current.value)) {
+    return polarity ? createBottomState() : state;
+  }
+
   const bounds = numericBounds(effective, polarity, constant);
 
   if (!bounds) {
@@ -423,7 +950,6 @@ function refineComparison(
 function isNumericAbstract(value: AbstractValue | null | undefined) {
   return (
     value?.kind === "interval" ||
-    value?.kind === "unknown" ||
     (value?.kind === "constant" && typeof value.value === "number")
   );
 }
@@ -488,6 +1014,20 @@ function refineEquality(
 
   if (current.kind === "constant" && !(current.value === constant)) {
     return createBottomState();
+  }
+
+  if (current.kind === "constant") {
+    // 已经等于常量（包括 -0 / 0 的符号歧义），保留原有符号信息。
+    return state;
+  }
+
+  if (typeof constant === "number" && constant === 0) {
+    // `x === 0` 同时匹配 +0 与 -0；用区间保留符号歧义，避免后续
+    // `1 / x` 被错误折叠为 +Infinity。
+    const nz = cloneState(state);
+    nz.set(key, intervalValue(-0, 0));
+
+    return nz;
   }
 
   const out = cloneState(state);

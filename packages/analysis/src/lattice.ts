@@ -199,7 +199,7 @@ export function joinValues(left: AbstractValue, right: AbstractValue) {
   }
 
   if (left.kind === "interval" && right.kind === "interval") {
-    return intervalValue(
+    return intervalRange(
       Math.min(left.min, right.min),
       Math.max(left.max, right.max)
     );
@@ -207,7 +207,7 @@ export function joinValues(left: AbstractValue, right: AbstractValue) {
 
   if (left.kind === "constant" && typeof left.value === "number") {
     if (right.kind === "interval") {
-      return intervalValue(
+      return intervalRange(
         Math.min(left.value, right.min),
         Math.max(left.value, right.max)
       );
@@ -216,7 +216,7 @@ export function joinValues(left: AbstractValue, right: AbstractValue) {
 
   if (right.kind === "constant" && typeof right.value === "number") {
     if (left.kind === "interval") {
-      return intervalValue(
+      return intervalRange(
         Math.min(right.value, left.min),
         Math.max(right.value, left.max)
       );
@@ -282,8 +282,8 @@ export function valuesEqual(left: AbstractValue, right: AbstractValue) {
     case "interval": {
       return (
         right.kind === "interval" &&
-        left.min === right.min &&
-        left.max === right.max
+        sameNumber(left.min, right.min) &&
+        sameNumber(left.max, right.max)
       );
     }
 
@@ -373,6 +373,10 @@ export function intersectRange(value: AbstractValue, min: number, max: number) {
 
   if (isBottom(value)) {
     return BOTTOM;
+  }
+
+  if (min > max) {
+    return null;
   }
 
   if (isUnknown(value)) {
@@ -543,7 +547,7 @@ function widenConstants(
   right: ConstantValue["value"]
 ) {
   if (typeof left === "number" && typeof right === "number") {
-    return intervalValue(Math.min(left, right), Math.max(left, right));
+    return intervalRange(Math.min(left, right), Math.max(left, right));
   }
 
   if (typeof left === "string" && typeof right === "string") {
@@ -551,6 +555,18 @@ function widenConstants(
   }
 
   return UNKNOWN;
+}
+
+function intervalRange(min: number, max: number) {
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    return UNKNOWN;
+  }
+
+  return intervalValue(min, max);
+}
+
+function sameNumber(left: number, right: number) {
+  return left === right || (Number.isNaN(left) && Number.isNaN(right));
 }
 
 function commonPrefix(left: string, right: string) {

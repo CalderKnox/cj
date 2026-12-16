@@ -1,4 +1,4 @@
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import {
   applyUnaryOperator,
   applyBinaryOperator,
@@ -6,6 +6,7 @@ import {
 } from "@cj/core/shared/constant-eval.js";
 
 import { isBottomState, lookupIdentifier } from "./abstract-state.js";
+import type { AbstractState } from "./abstract-state.js";
 import {
   BOTTOM,
   UNKNOWN,
@@ -20,12 +21,12 @@ import {
   constantOf,
 } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
-
-type AbstractState = Map<string | symbol, AbstractValue>;
+import { isClassNode, isFunctionNode } from "./op-ast.js";
 
 interface AbstractEvalOptions {
   readonly resolveKey?: (identifier: t.Identifier) => string | null;
   readonly capturedKeys?: ReadonlySet<string> | null;
+  readonly keyFor?: (name: string) => string;
 }
 
 interface NumericRange {
@@ -34,7 +35,9 @@ interface NumericRange {
 }
 
 /**
- * 抽象解释的表达式求值层：只把表达式映射为 `AbstractValue`，不读写状态。
+ * 抽象解释的表达式求值层：把表达式映射为 `AbstractValue`。求值本身不写状态；
+ * 表达式内部含写入 / 调用时保守返回 unknown，状态副作用由
+ * `applyExpressionEffects` 按求值顺序单独应用。
  * 常量折叠复用 `evaluator.js`，运算符语义不再重复实现。
  */
 
@@ -150,6 +153,10 @@ function evalUnary(
     return constantValue(undefined);
   }
 
+  if (containsEvaluatedEffects(node.argument)) {
+    return UNKNOWN;
+  }
+
   const argument = evalNode(node.argument, state, options);
 
   if (argument.kind === "bottom") {
@@ -185,7 +192,7 @@ function evalUnary(
   }
 
   if (node.operator === "-" && argument.kind === "interval") {
-    return intervalValue(-argument.max, -argument.min);
+    return intervalOrUnknown(-argument.max, -argument.min);
   }
 
   return UNKNOWN;
@@ -200,6 +207,13 @@ function evalBinary(
 
   if (folded.ok) {
     return constantValue(folded.value);
+  }
+
+  if (
+    containsEvaluatedEffects(node.left) ||
+    containsEvaluatedEffects(node.right)
+  ) {
+    return UNKNOWN;
   }
 
   const left = evalNode(node.left, state, options);
@@ -241,7 +255,7 @@ export function abstractBinary(
   if (leftRange && rightRange) {
     switch (operator) {
       case "-": {
-        return intervalValue(
+        return intervalOrUnknown(
           leftRange.min - rightRange.max,
           leftRange.max - rightRange.min
         );
@@ -316,7 +330,7 @@ function addValues(left: AbstractValue, right: AbstractValue) {
   const rightRange = numberRange(right);
 
   if (leftRange && rightRange) {
-    return intervalValue(
+    return intervalOrUnknown(
       leftRange.min + rightRange.min,
       leftRange.max + rightRange.max
     );
@@ -526,6 +540,13 @@ function evalLogical(
     return constantValue(folded.value);
   }
 
+  if (
+    containsEvaluatedEffects(node.left) ||
+    containsEvaluatedEffects(node.right)
+  ) {
+    return UNKNOWN;
+  }
+
   const left = evalNode(node.left, state, options);
 
   if (left.kind === "bottom") {
@@ -573,7 +594,8 @@ function evalLogical(
   return UNKNOWN;
 }
 
-function isDefinitelyNullish(value: AbstractValue) {
+/** 判断抽象值是否一定为 null / undefined。 */
+export function isDefinitelyNullish(value: AbstractValue) {
   if (value.kind === "nullish") {
     return true;
   }
@@ -585,7 +607,8 @@ function isDefinitelyNullish(value: AbstractValue) {
   return value.value === null || value.value === undefined;
 }
 
-function isDefinitelyNonNullish(value: AbstractValue) {
+/** 判断抽象值是否一定非 nullish。 */
+export function isDefinitelyNonNullish(value: AbstractValue) {
   if (value.kind === "constant") {
     return value.value !== null && value.value !== undefined;
   }
@@ -608,6 +631,14 @@ function evalConditional(
 
   if (folded.ok) {
     return constantValue(folded.value);
+  }
+
+  if (
+    containsEvaluatedEffects(node.test) ||
+    containsEvaluatedEffects(node.consequent) ||
+    containsEvaluatedEffects(node.alternate)
+  ) {
+    return UNKNOWN;
   }
 
   const test = evalNode(node.test, state, options);
@@ -641,6 +672,12 @@ function evalTemplate(
 
   if (folded.ok) {
     return constantValue(folded.value);
+  }
+
+  if (
+    node.expressions.some((expression) => containsEvaluatedEffects(expression))
+  ) {
+    return UNKNOWN;
   }
 
   let prefix = "";
@@ -692,6 +729,12 @@ function evalSequence(
   state: AbstractState,
   options?: AbstractEvalOptions
 ) {
+  if (
+    node.expressions.some((expression) => containsEvaluatedEffects(expression))
+  ) {
+    return UNKNOWN;
+  }
+
   let value = UNKNOWN;
 
   for (const expression of node.expressions) {
@@ -710,19 +753,87 @@ function evalAssignmentValue(
   state: AbstractState,
   options?: AbstractEvalOptions
 ) {
+  if (t.isIdentifier(node.left)) {
+    const previous = lookupIdentifier(node.left, state, options);
+
+    if (node.operator === "=") {
+      return evalNode(node.right, state, options);
+    }
+
+    if (isLogicalAssignment(node.operator)) {
+      return logicalAssignmentValue(
+        node.operator,
+        previous,
+        node.right,
+        state,
+        options
+      );
+    }
+
+    const right = evalNode(node.right, state, options);
+
+    if (previous.kind === "bottom" || right.kind === "bottom") {
+      return BOTTOM;
+    }
+
+    return abstractBinary(node.operator.slice(0, -1), previous, right);
+  }
+
   const right = evalNode(node.right, state, options);
 
   if (node.operator === "=") {
     return right;
   }
 
+  if (right.kind === "bottom" || isLogicalAssignment(node.operator)) {
+    return UNKNOWN;
+  }
+
   const left = evalNode(node.left, state, options);
 
-  if (right.kind === "bottom" || left.kind === "bottom") {
+  if (left.kind === "bottom") {
     return BOTTOM;
   }
 
   return abstractBinary(node.operator.slice(0, -1), left, right);
+}
+
+function isLogicalAssignment(operator: string) {
+  return operator === "&&=" || operator === "||=" || operator === "??=";
+}
+
+function logicalAssignmentValue(
+  operator: string,
+  previous: AbstractValue,
+  rightNode: t.Expression,
+  state: AbstractState,
+  options?: AbstractEvalOptions
+) {
+  if (operator === "&&=" || operator === "||=") {
+    const truth = abstractTruthiness(previous);
+    const skip = operator === "&&=" ? "false" : "true";
+    const take = operator === "&&=" ? "true" : "false";
+
+    if (truth === skip) {
+      return previous;
+    }
+
+    if (truth === take) {
+      return evalNode(rightNode, state, options);
+    }
+
+    return UNKNOWN;
+  }
+
+  if (isDefinitelyNullish(previous)) {
+    return evalNode(rightNode, state, options);
+  }
+
+  if (isDefinitelyNonNullish(previous)) {
+    return previous;
+  }
+
+  return UNKNOWN;
 }
 
 function evalUpdateValue(
@@ -738,14 +849,60 @@ function evalUpdateValue(
 
   const range = numberRange(argument);
 
-  if (!range) {
+  if (!range || Number.isNaN(range.min) || Number.isNaN(range.max)) {
     return UNKNOWN;
+  }
+
+  if (!node.prefix) {
+    return intervalValue(range.min, range.max);
   }
 
   const delta = node.operator === "++" ? 1 : -1;
 
-  return intervalValue(
-    Math.min(range.min, range.min + delta),
-    Math.max(range.max, range.max + delta)
-  );
+  return intervalOrUnknown(range.min + delta, range.max + delta);
+}
+
+function intervalOrUnknown(min: number, max: number) {
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    return UNKNOWN;
+  }
+
+  return intervalValue(min, max);
+}
+
+function containsEvaluatedEffects(node: t.Node | null | undefined) {
+  if (!node || isFunctionNode(node) || isClassNode(node)) {
+    return false;
+  }
+
+  switch (node.type) {
+    case "AssignmentExpression":
+    case "UpdateExpression":
+    case "CallExpression":
+    case "NewExpression":
+    case "OptionalCallExpression":
+    case "TaggedTemplateExpression":
+    case "AwaitExpression":
+    case "YieldExpression": {
+      return true;
+    }
+
+    default: {
+      for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+        const child = Reflect.get(node, key);
+
+        if (Array.isArray(child)) {
+          for (const item of child) {
+            if (t.isNode(item) && containsEvaluatedEffects(item)) {
+              return true;
+            }
+          }
+        } else if (t.isNode(child) && containsEvaluatedEffects(child)) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+  }
 }

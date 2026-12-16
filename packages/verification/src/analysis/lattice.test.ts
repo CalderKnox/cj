@@ -53,11 +53,47 @@ describe("lattice", () => {
 
   it("computes abstract truthiness", () => {
     expect(abstractTruthiness(constantValue(0))).toBe("false");
+    expect(abstractTruthiness(constantValue(-0))).toBe("false");
+    expect(abstractTruthiness(constantValue(Number.NaN))).toBe("false");
+    expect(abstractTruthiness(constantValue(0n))).toBe("false");
+    expect(abstractTruthiness(constantValue(1n))).toBe("true");
     expect(abstractTruthiness(constantValue("x"))).toBe("true");
+    expect(abstractTruthiness(constantValue(""))).toBe("false");
     expect(abstractTruthiness(intervalValue(1, 3))).toBe("true");
     expect(abstractTruthiness(intervalValue(-1, 1))).toBe("unknown");
+    expect(abstractTruthiness(intervalValue(-Infinity, -1))).toBe("true");
+    expect(abstractTruthiness(intervalValue(Infinity, Infinity))).toBe("true");
+    expect(abstractTruthiness(intervalValue(0, 0))).toBe("false");
     expect(abstractTruthiness(stringPrefixValue(""))).toBe("unknown");
     expect(abstractTruthiness(UNKNOWN)).toBe("unknown");
+  });
+
+  it("degrades NaN joins to unknown instead of producing NaN intervals", () => {
+    expect(joinValues(constantValue(Number.NaN), constantValue(1))).toEqual(
+      UNKNOWN
+    );
+    expect(joinValues(constantValue(Number.NaN), intervalValue(0, 1))).toEqual(
+      UNKNOWN
+    );
+    expect(
+      joinValues(intervalValue(Number.NaN, Number.NaN), intervalValue(0, 1))
+    ).toEqual(UNKNOWN);
+    expect(joinValues(constantValue(Infinity), constantValue(1))).toEqual(
+      intervalValue(1, Infinity)
+    );
+    expect(joinValues(constantValue(-Infinity), constantValue(1))).toEqual(
+      intervalValue(-Infinity, 1)
+    );
+  });
+
+  it("compares NaN intervals reflexively so fixed points converge", () => {
+    expect(
+      valuesEqual(
+        intervalValue(Number.NaN, Number.NaN),
+        intervalValue(Number.NaN, Number.NaN)
+      )
+    ).toBe(true);
+    expect(valuesEqual(constantValue(-0), constantValue(0))).toBe(false);
   });
 
   it("compares abstract values structurally", () => {
@@ -74,6 +110,12 @@ describe("lattice", () => {
       intervalValue(2, 3)
     );
     expect(intersectRange(intervalValue(0, 4), Number.NaN, 3)).toEqual(UNKNOWN);
+    expect(intersectRange(UNKNOWN, 5, 4)).toBeNull();
+    expect(intersectRange(constantValue(-0), 0, 0)).toEqual(constantValue(-0));
+    expect(intersectRange(constantValue(Infinity), 0, Infinity)).toEqual(
+      constantValue(Infinity)
+    );
+    expect(intersectRange(constantValue(Infinity), 0, 1)).toBeNull();
   });
 
   it("formats BigInt and non-finite constants without throwing", () => {
@@ -150,6 +192,31 @@ describe("lattice", () => {
 
     expect(result.converged).toBe(true);
     expect([...stateAt(result.outStates, 2)].sort()).toEqual([0, 1, 2]);
+  });
+
+  it("reports non-convergence when the iteration budget is exhausted", () => {
+    const result = solveMonotone({
+      nodeIds: [0, 1],
+      successors: new Map([
+        [0, [{ to: 1 }]],
+        [1, [{ to: 0 }]],
+      ]),
+      predecessors: new Map([
+        [0, [{ from: 1 }]],
+        [1, [{ from: 0 }]],
+      ]),
+      entryState: 0,
+      transfer(nodeId, state) {
+        return state + (nodeId === 0 ? 1 : 0);
+      },
+      join(left, right) {
+        return left + right;
+      },
+      maxIterations: 2,
+    });
+
+    expect(result.converged).toBe(false);
+    expect(result.iterations).toBe(2);
   });
 
   it("solves a backward analysis", () => {
