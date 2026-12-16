@@ -1,5 +1,5 @@
 import type { WaiverConfig } from "../config.js";
-import { computeChain, genesisHash } from "../evidence.js";
+import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
 import type { StageName } from "../stage-order.js";
 import type {
   AcceptanceCriterion,
@@ -116,10 +116,15 @@ export async function runAccept(ctx: StageContext) {
 
   const { test } = ctx.artifacts;
 
+  const testExecuted =
+    typeof test?.summary?.executed === "number"
+      ? test.summary.executed
+      : test?.summary?.total;
+
   const testGreen =
     test?.status === "pass" &&
     test.summary?.failed === 0 &&
-    (test.summary?.total ?? 0) >= ctx.config.test.minTests;
+    (testExecuted ?? 0) >= ctx.config.test.minTests;
 
   add(
     "test.green",
@@ -144,9 +149,11 @@ export async function runAccept(ctx: StageContext) {
     verify?.status === "pass" &&
     verify.summary?.failed === 0 &&
     (semantic.executed ?? 0) > 0 &&
+    semantic.matched === semantic.executed &&
     semantic.mismatched === 0 &&
-    (semantic.inconclusive ?? 0) === 0 &&
-    (validation.failed ?? 0) === 0;
+    semantic.inconclusive === 0 &&
+    validation.failed === 0 &&
+    validation.passed === validation.checked;
 
   add(
     "verify.semantic",
@@ -441,6 +448,21 @@ function bindingIssues(ctx: StageContext) {
     if (artifact.meta?.corpusHash !== ctx.corpusHash) {
       failures.push({ stage, field: "corpusHash", expected: ctx.corpusHash });
     }
+
+    if (artifact.evidence) {
+      const actualPayload = computePayloadHash(artifact);
+
+      if (artifact.evidence.payloadHash !== actualPayload) {
+        failures.push({
+          stage,
+          field: "payloadHash",
+          expected: actualPayload,
+          actual: artifact.evidence.payloadHash,
+        });
+      }
+    } else {
+      failures.push({ stage, field: "evidence", expected: true });
+    }
   }
 
   if (ctx.manifest) {
@@ -462,19 +484,53 @@ function bindingIssues(ctx: StageContext) {
 
     // 证据必须绑定到同一份工作树内容：独立运行 `vv accept` 时，旧证据
     // 不能因为 hash 链自洽就被接受。
+    const recordedContentHash =
+      ctx.manifest.contentHash ??
+      ctx.manifest.environment?.worktree?.hash ??
+      null;
     const currentContentHash = ctx.environment?.worktree?.hash ?? null;
 
-    if (
-      ctx.manifest.contentHash &&
-      currentContentHash &&
-      ctx.manifest.contentHash !== currentContentHash
-    ) {
-      failures.push({
-        stage: "manifest",
-        field: "contentHash",
-        expected: currentContentHash,
-        actual: ctx.manifest.contentHash,
-      });
+    if (recordedContentHash) {
+      if (currentContentHash) {
+        if (recordedContentHash !== currentContentHash) {
+          failures.push({
+            stage: "manifest",
+            field: "contentHash",
+            expected: recordedContentHash,
+            actual: currentContentHash,
+          });
+        }
+      } else {
+        failures.push({
+          stage: "manifest",
+          field: "contentHash",
+          expected: recordedContentHash,
+          actual: null,
+        });
+      }
+    }
+
+    const recordedGit = ctx.manifest.environment?.git;
+    const currentGit = ctx.environment?.git;
+
+    if (recordedGit?.available) {
+      if (currentGit?.available) {
+        if ((recordedGit.commit ?? null) !== (currentGit.commit ?? null)) {
+          failures.push({
+            stage: "manifest",
+            field: "gitCommit",
+            expected: recordedGit.commit ?? null,
+            actual: currentGit.commit ?? null,
+          });
+        }
+      } else {
+        failures.push({
+          stage: "manifest",
+          field: "gitCommit",
+          expected: recordedGit.commit ?? null,
+          actual: null,
+        });
+      }
     }
   } else {
     failures.push({ stage: "manifest", field: "present", expected: true });
@@ -519,7 +575,7 @@ function applyWaivers(criteria: AcceptanceCriterion[], ctx: StageContext) {
       continue;
     }
 
-    if (expires != null && expires < now) {
+    if (expires != null && expires <= now) {
       criterion.waiverExpired = true;
       criterion.waiver = waiver;
       continue;

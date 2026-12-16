@@ -219,15 +219,76 @@ function normalizeOptions(value: unknown, id: string) {
     return empty;
   }
 
-  if (typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`Corpus case "${id}" has invalid options`);
   }
+
+  assertOptionFields(value, id);
 
   // The object shape was validated above; corpus options are an opaque JSON bag
   // forwarded verbatim to the deobfuscation API (which ignores unknown keys) and
   // hashed verbatim for corpus binding. Every field of DeobfuscateOptions is
   // optional, so the spread is a valid options value.
   return { ...value };
+}
+
+function assertOptionFields(
+  value: Record<string, CorpusJsonValue | undefined>,
+  id: string
+) {
+  const sourceType = Object.hasOwn(value, "sourceType")
+    ? Reflect.get(value, "sourceType")
+    : undefined;
+
+  if (
+    sourceType !== undefined &&
+    sourceType !== "script" &&
+    sourceType !== "module" &&
+    sourceType !== "unambiguous"
+  ) {
+    throw new Error(`Corpus case "${id}" has invalid options.sourceType`);
+  }
+
+  const filename = Object.hasOwn(value, "filename")
+    ? Reflect.get(value, "filename")
+    : undefined;
+
+  if (filename !== undefined && typeof filename !== "string") {
+    throw new Error(`Corpus case "${id}" has invalid options.filename`);
+  }
+
+  const parserPlugins = Object.hasOwn(value, "parserPlugins")
+    ? Reflect.get(value, "parserPlugins")
+    : undefined;
+
+  if (
+    parserPlugins !== undefined &&
+    (!Array.isArray(parserPlugins) ||
+      !parserPlugins.every((plugin) => typeof plugin === "string"))
+  ) {
+    throw new Error(`Corpus case "${id}" has invalid options.parserPlugins`);
+  }
+
+  const sandbox = Object.hasOwn(value, "sandbox")
+    ? Reflect.get(value, "sandbox")
+    : undefined;
+
+  if (sandbox !== undefined && typeof sandbox !== "boolean") {
+    throw new Error(`Corpus case "${id}" has invalid options.sandbox`);
+  }
+
+  const sandboxOptions = Object.hasOwn(value, "sandboxOptions")
+    ? Reflect.get(value, "sandboxOptions")
+    : undefined;
+
+  if (
+    sandboxOptions !== undefined &&
+    (typeof sandboxOptions !== "object" ||
+      sandboxOptions === null ||
+      Array.isArray(sandboxOptions))
+  ) {
+    throw new Error(`Corpus case "${id}" has invalid options.sandboxOptions`);
+  }
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- corpus files are unparsed JSON / ESM values by definition
@@ -242,6 +303,26 @@ function normalizeCapabilities(value: unknown, id: string) {
     throw new Error(`Corpus case "${id}" has invalid capabilities`);
   }
 
+  if (Object.hasOwn(value, "differential")) {
+    const differential: unknown = Reflect.get(value, "differential");
+
+    if (differential !== undefined && typeof differential !== "boolean") {
+      throw new Error(
+        `Corpus case "${id}" capabilities.differential must be a boolean`
+      );
+    }
+  }
+
+  if (Object.hasOwn(value, "differentialReason")) {
+    const reason: unknown = Reflect.get(value, "differentialReason");
+
+    if (reason !== undefined && typeof reason !== "string") {
+      throw new Error(
+        `Corpus case "${id}" capabilities.differentialReason must be a string`
+      );
+    }
+  }
+
   return { ...value };
 }
 
@@ -251,9 +332,11 @@ function normalizeExpected(value: unknown, id: string) {
     throw new Error(`Corpus case "${id}" has invalid expected block`);
   }
 
-  const expectedValue: unknown = Reflect.get(value, "value");
+  const expectedValue: unknown = Object.hasOwn(value, "value")
+    ? Reflect.get(value, "value")
+    : undefined;
 
-  if (expectedValue != null && typeof expectedValue !== "string") {
+  if (typeof expectedValue !== "string") {
     throw new Error(`Corpus case "${id}" expected.value must be a string`);
   }
 

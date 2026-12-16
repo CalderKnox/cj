@@ -177,8 +177,11 @@ export async function runConfirm(ctx: StageContext) {
   );
 
   const corpusFailures: JsonValue[] = [];
+  const verifiedIds = new Set<string>();
 
   for (const verifiedCase of verify?.cases ?? []) {
+    verifiedIds.add(verifiedCase.id);
+
     const testCase = currentCases.get(verifiedCase.id);
 
     if (!testCase) {
@@ -195,6 +198,12 @@ export async function runConfirm(ctx: StageContext) {
         expected: verifiedCase.inputHash,
         actual,
       });
+    }
+  }
+
+  for (const testCase of ctx.cases) {
+    if (!verifiedIds.has(testCase.id)) {
+      corpusFailures.push({ id: testCase.id, code: "case-not-verified" });
     }
   }
 
@@ -403,9 +412,13 @@ const SAFETY_CODES = new Set([
 function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
   const requirements: RequirementRow[] = [];
 
+  const verifyChecksByName = ctx.artifacts.verify?.summary?.checksByName;
+
   for (const requirement of REQUIREMENTS) {
     const bucket =
-      ctx.artifacts.verify?.summary?.checksByName?.[requirement.check];
+      verifyChecksByName && Object.hasOwn(verifyChecksByName, requirement.check)
+        ? verifyChecksByName[requirement.check]
+        : undefined;
 
     if (!bucket) {
       requirements.push({
@@ -611,10 +624,11 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
     const check = optimizationChecks.get(checkName);
     const status = validateEnabled
       ? optimizationLane
-        ? check?.status === "fail"
-          ? "fail"
-          : check
-            ? "pass"
+        ? check?.status === "pass" ||
+          (checkName === "COST" && check?.status === "skip")
+          ? "pass"
+          : check?.status === "fail"
+            ? "fail"
             : "not-covered"
         : "not-covered"
       : "pass";
@@ -701,14 +715,18 @@ function checkGit(ctx: StageContext) {
     });
   }
 
-  if (
-    manifestGit.commit &&
-    currentGit?.commit &&
-    manifestGit.commit !== currentGit.commit
-  ) {
+  if (!currentGit?.available) {
     return fail("git-binding", {
-      expected: manifestGit.commit,
-      actual: currentGit.commit,
+      reason: currentGit?.reason ?? "git metadata unavailable now",
+      expected: manifestGit.commit ?? null,
+      actual: null,
+    });
+  }
+
+  if ((manifestGit.commit ?? null) !== (currentGit.commit ?? null)) {
+    return fail("git-binding", {
+      expected: manifestGit.commit ?? null,
+      actual: currentGit.commit ?? null,
     });
   }
 

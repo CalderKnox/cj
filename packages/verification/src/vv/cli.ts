@@ -276,6 +276,10 @@ function applyValueFlag(parsed: VvArgs, flag: string, value: string) {
         stages.push(stage);
       }
 
+      if (stages.length === 0) {
+        throw new Error("--skip requires at least one stage");
+      }
+
       parsed.skip = stages;
       break;
     }
@@ -413,11 +417,14 @@ export async function runVvCli(
     },
   };
 
+  const environment = deps.environment ?? collectEnvironment({ cwd });
+
   if (command === "confirm" || command === "accept") {
     return runAgainstExistingEvidence(
       command,
       parsed,
       contextOptions,
+      environment,
       stdout,
       stderr
     );
@@ -427,6 +434,12 @@ export async function runVvCli(
     command === "all"
       ? STAGE_ORDER.filter((stage) => !parsed.skip.includes(stage))
       : [command];
+
+  if (stages.length === 0) {
+    stderr.write("cj-vv: no stages selected\n");
+
+    return 2;
+  }
 
   let outDir: string;
 
@@ -438,8 +451,6 @@ export async function runVvCli(
   } catch (error) {
     return reportError(stderr, error);
   }
-
-  const environment = deps.environment ?? collectEnvironment({ cwd });
 
   const manifest = buildManifest({
     ...contextOptions,
@@ -512,6 +523,7 @@ async function runAgainstExistingEvidence(
   command: "confirm" | "accept",
   parsed: VvArgs,
   contextOptions: CreateContextOptions,
+  environment: VvEnvironment,
   stdout: VvTextWriter,
   stderr: VvTextWriter
 ) {
@@ -552,7 +564,7 @@ async function runAgainstExistingEvidence(
 
   const ctx = createContext({
     ...contextOptions,
-    environment: manifest.environment,
+    environment,
     manifest,
     artifacts,
     options: { ...contextOptions.options, updateBaseline: false },

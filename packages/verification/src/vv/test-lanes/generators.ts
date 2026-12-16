@@ -140,13 +140,30 @@ function makeAssignmentStatement(
   return pick(random, templates)(variable, expression);
 }
 
+function shuffle<T>(random: Random, values: readonly T[]) {
+  const copy = [...values];
+
+  for (let index = copy.length - 1; index > 0; index--) {
+    const swap = Math.floor(random() * (index + 1));
+    const current = copy[index];
+    const other = copy[swap];
+
+    if (current !== undefined && other !== undefined) {
+      copy[index] = other;
+      copy[swap] = current;
+    }
+  }
+
+  return copy;
+}
+
 function makeDeclaration(
   random: Random,
   variables: readonly string[],
   kind: "var" | "let"
 ) {
   const count = random() < 0.35 ? 2 : 1;
-  const chosen = [...variables].sort(() => random() - 0.5).slice(0, count);
+  const chosen = shuffle(random, variables).slice(0, count);
   const declarators = chosen.map((variable) => {
     if (random() < 0.5) {
       return variable;

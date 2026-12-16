@@ -44,17 +44,23 @@ export function loadCorpusFloor(cwd: string) {
     return { available: false, files: {}, reason: "test-baseline-invalid" };
   }
 
-  const entries: Record<string, number> = {};
+  const entries: [string, number][] = [];
 
   for (const [name, count] of Object.entries(files)) {
     if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
       return { available: false, files: {}, reason: "test-baseline-invalid" };
     }
 
-    entries[name] = count;
+    entries.push([name, count]);
   }
 
-  return { available: true, files: entries, reason: null };
+  // Object.fromEntries preserves own "__proto__" keys instead of silently
+  // dropping them from the per-file floor.
+  return {
+    available: true,
+    files: Object.fromEntries(entries),
+    reason: null,
+  };
 }
 
 /**

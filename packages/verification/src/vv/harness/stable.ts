@@ -345,9 +345,10 @@ function describeArray(value: unknown[], depth: number, state: WalkState) {
 
   for (let index = 0; index < count; index++) {
     if (Reflect.has(value, index)) {
-      items[index] = walk(Reflect.get(value, index), depth + 1, state);
+      items.push(walk(Reflect.get(value, index), depth + 1, state));
     } else {
-      items.length = index + 1;
+      // Distinguish sparse holes from explicit undefined and from empty arrays.
+      items.push("[Hole]");
     }
   }
 
@@ -508,7 +509,17 @@ function errorName(error: unknown) {
 /** 截断过长的字符串，避免把完整 bundle 写进证据 / 终端。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- truncation accepts any evidence value
 export function truncate(value: unknown, limit = 4000) {
-  const text = typeof value === "string" ? value : String(value);
+  let text: string;
+
+  if (typeof value === "string") {
+    text = value;
+  } else {
+    try {
+      text = String(value);
+    } catch {
+      text = "[unprintable]";
+    }
+  }
 
   if (text.length <= limit) {
     return text;

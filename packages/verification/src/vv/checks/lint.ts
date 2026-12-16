@@ -21,7 +21,7 @@ interface LintDiagnostic {
 interface LintReport {
   number_of_files?: number;
   number_of_rules?: number;
-  diagnostics?: LintDiagnostic[];
+  diagnostics: LintDiagnostic[];
 }
 
 /** Lint 检查：oxlint JSON reporter，统计 error / warning 并保留规则与位置。 */
@@ -38,8 +38,11 @@ export const lintLane = {
 
     const report = parseReport(result.stdout);
 
-    if (!report) {
+    if (!report || result.error) {
       const output = `${result.stdout}\n${result.stderr}`.trim();
+      const reason = result.error?.message
+        ? `${result.error.message}${output ? `\n${output}` : ""}`
+        : output;
 
       return {
         status: "fail",
@@ -53,13 +56,13 @@ export const lintLane = {
           {
             severity: "error",
             code: "lint-report-missing",
-            message: truncate(output || "oxlint produced no JSON report"),
+            message: truncate(reason || "oxlint produced no JSON report"),
           },
         ],
       };
     }
 
-    const diagnostics = report.diagnostics ?? [];
+    const diagnostics = report.diagnostics;
 
     const errors = diagnostics.filter(
       (entry) => entry.severity === "error"
@@ -69,7 +72,11 @@ export const lintLane = {
       (entry) => entry.severity === "warning"
     ).length;
 
-    const ok = errors <= config.maxErrors && warnings <= config.maxWarnings;
+    const ok =
+      result.status !== null &&
+      (result.status === 0 || diagnostics.length > 0) &&
+      errors <= config.maxErrors &&
+      warnings <= config.maxWarnings;
 
     return {
       status: ok ? "pass" : "fail",
@@ -104,9 +111,18 @@ function parseReport(stdout: string) {
     return null;
   }
 
-  return isLintReport(parsed) ? parsed : null;
+  // SAFETY: hasValidLintReport() verified a non-null object with a diagnostics
+  // array; the remaining fields are read defensively below.
+  return hasValidLintReport(parsed) ? (parsed as LintReport) : null;
 }
 
-function isLintReport(value: unknown): value is LintReport {
-  return typeof value === "object" && value !== null;
+/** A usable oxlint JSON report must be an object with a diagnostics array. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON.parse output is unvalidated input by definition
+export function hasValidLintReport(value: unknown) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Array.isArray(Reflect.get(value, "diagnostics"))
+  );
 }

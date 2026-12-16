@@ -42,7 +42,12 @@ function createSuiteLane(
       const missing = patterns.filter(
         (pattern) => !files.some((file) => file.name.endsWith(pattern))
       );
-      const empty = matched.filter((file) => file.tests === 0);
+      const empty = matched.filter(
+        (file) =>
+          typeof file.tests !== "number" ||
+          !Number.isInteger(file.tests) ||
+          file.tests <= 0
+      );
 
       if (matched.length === 0) {
         return {
@@ -60,7 +65,10 @@ function createSuiteLane(
       }
 
       const failed = matched.filter((file) => file.status === "fail");
-      const tests = matched.reduce((sum, file) => sum + file.tests, 0);
+      const tests = matched.reduce(
+        (sum, file) => sum + validTestCount(file.tests),
+        0
+      );
 
       const findings: LaneFinding[] = [
         ...failed.map((file) => ({
@@ -99,6 +107,12 @@ function createSuiteLane(
       };
     },
   } satisfies TestLane;
+}
+
+function validTestCount(value: number | undefined) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : 0;
 }
 
 /** 单元测试 lane。 */
@@ -248,8 +262,18 @@ export const analysisLane = {
       (name) => !matched.some((file) => file.name.endsWith(name))
     );
     const failed = matched.filter((file) => file.status === "fail");
-    const tests = matched.reduce((sum, file) => sum + file.tests, 0);
-    const underBudget = matched.length < 42 || tests < 410;
+    const tests = matched.reduce(
+      (sum, file) => sum + validTestCount(file.tests),
+      0
+    );
+    const invalidCounts = matched.filter(
+      (file) =>
+        typeof file.tests !== "number" ||
+        !Number.isInteger(file.tests) ||
+        file.tests <= 0
+    );
+    const underBudget =
+      matched.length < 42 || tests < 410 || invalidCounts.length > 0;
 
     const findings: LaneFinding[] = [
       ...failed.map((file) => ({
@@ -263,6 +287,15 @@ export const analysisLane = {
         code: "missing-analysis-test",
         message: `缺少 packages/verification/src/analysis/${name}`,
       })),
+      ...(invalidCounts.length > 0
+        ? [
+            {
+              severity: "error" as const,
+              code: "invalid-test-count",
+              message: `analysis lane received ${invalidCounts.length} file(s) without a valid test count`,
+            },
+          ]
+        : []),
       ...(underBudget
         ? [
             {

@@ -93,7 +93,7 @@ export function createTransformCache({
   const provider: TransformProvider = {
     /** 取缓存结果；同一个 case 的 options 视为不可变。 */
     get(testCase) {
-      const key = `${testCase.id}\u0000${stableStringify(testCase.options ?? {})}`;
+      const key = `${testCase.id}\u0000${sha256(testCase.code)}\u0000${stableStringify(testCase.options ?? {})}`;
       const cached = cache.get(key);
 
       if (cached) {

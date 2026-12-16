@@ -192,8 +192,9 @@ export async function runVerify(ctx: StageContext) {
       const expectedValue = testCase.expected.value;
 
       const matched =
-        expectedValue === undefined ||
-        (!transformed.truncated && transformed.value === expectedValue);
+        !transformed.truncated &&
+        expectedValue !== undefined &&
+        transformed.value === expectedValue;
 
       validation.checked++;
 

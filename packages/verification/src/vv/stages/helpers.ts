@@ -390,6 +390,7 @@ export type ReplayResult = {
 /** 阶段产物 summary 的结构（各阶段只填充自己的字段）。 */
 export interface StageSummary {
   total?: number;
+  executed?: number;
   passed?: number;
   failed?: number;
   skipped?: number;

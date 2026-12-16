@@ -59,8 +59,12 @@ export async function runTest(ctx: TestStageContext) {
 
   const durationMs = roundNumber(performance.now() - started, 3);
   const total = result.summary?.total ?? 0;
+  const executed =
+    typeof result.summary?.executed === "number"
+      ? result.summary.executed
+      : total;
   const failed = result.summary?.failed ?? 0;
-  const enoughTests = total >= config.minTests;
+  const enoughTests = executed >= config.minTests;
 
   // 逐文件下限只在真实语料门禁（minTests > 0）上启用；自测用 0 表示
   // “合成语料”，不承担仓库基线。
@@ -74,6 +78,8 @@ export async function runTest(ctx: TestStageContext) {
 
   const suiteStatus =
     result.status === "pass" &&
+    result.error == null &&
+    !result.timedOut &&
     failed === 0 &&
     enoughTests &&
     floorFindings.length === 0

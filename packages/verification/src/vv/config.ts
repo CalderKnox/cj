@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { hashJson } from "./harness/stable.js";
+import { STAGE_ORDER } from "./stage-order.js";
 
 /** 验收豁免条目；`criterion` / `reason` 必须非空，`expires` 为可选日期。 */
 // oxlint-disable-next-line typescript/consistent-type-definitions -- an interface would not be assignable to ConfigSection's index signature
@@ -369,6 +370,12 @@ export function loadConfig(
   return { config, source, hash: hashJson(config) };
 }
 
+const FORBIDDEN_CONFIG_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 /** 深合并配置覆盖项；对象逐层合并，其余值整体替换。 */
 export function mergeConfig(base: VvConfig, override: ConfigValue): VvConfig {
   if (!isPlainObject(override)) {
@@ -378,7 +385,13 @@ export function mergeConfig(base: VvConfig, override: ConfigValue): VvConfig {
   const result = deepClone(base);
 
   for (const [key, value] of Object.entries(override)) {
-    const current: ConfigValue = Reflect.get(result, key);
+    if (FORBIDDEN_CONFIG_KEYS.has(key)) {
+      throw new Error(`Forbidden config key: config.${key}`);
+    }
+
+    const current: ConfigValue | undefined = Object.hasOwn(result, key)
+      ? Reflect.get(result, key)
+      : undefined;
 
     if (isPlainObject(value) && isPlainObject(current)) {
       // SAFETY: isPlainObject() checked both branches; nested config sections
@@ -598,7 +611,7 @@ const CONFIG_RULES = {
   },
   confirm: {
     replaySamples: assertNonNegativeInteger,
-    requireUpstream: assertArray,
+    requireUpstream: assertUpstreamStages,
   },
   acceptance: {
     allowWaivers: assertBoolean,
@@ -625,7 +638,7 @@ function validateSection(
 
   for (const [key, rule] of Object.entries(rules)) {
     const field = path ? `${path}.${key}` : key;
-    const entry = value[key];
+    const entry = Object.hasOwn(value, key) ? value[key] : undefined;
 
     if (typeof rule === "function") {
       rule(entry, field);
@@ -646,6 +659,31 @@ function assertTier(value: ConfigValue | undefined, location: string) {
 function assertArray(value: ConfigValue | undefined, location: string) {
   if (!Array.isArray(value)) {
     throw new Error(`${location} must be an array`);
+  }
+}
+
+function assertUpstreamStages(
+  value: ConfigValue | undefined,
+  location: string
+) {
+  assertStringArray(value, location);
+
+  if (!Array.isArray(value)) {
+    return;
+  }
+
+  const seen = new Set<string>();
+
+  for (const stage of value) {
+    if (!STAGE_ORDER.some((entry) => entry === stage)) {
+      throw new Error(`${location} contains unknown stage: ${String(stage)}`);
+    }
+
+    if (seen.has(String(stage))) {
+      throw new Error(`${location} contains duplicate stage: ${String(stage)}`);
+    }
+
+    seen.add(String(stage));
   }
 }
 
@@ -678,6 +716,12 @@ export function validateConfig(config: VvConfig) {
 
     assertString(waiver.criterion, `acceptance.waivers[${index}].criterion`);
     assertString(waiver.reason, `acceptance.waivers[${index}].reason`);
+
+    if (waiver.criterion.trim() === "") {
+      throw new Error(
+        `acceptance.waivers[${index}].criterion must not be empty`
+      );
+    }
 
     if (waiver.reason.trim() === "") {
       throw new Error(`acceptance.waivers[${index}].reason must not be empty`);
@@ -785,14 +829,14 @@ function deepClone<T extends ConfigValue>(value: T): T {
   }
 
   if (isPlainObject(value)) {
-    const result: ConfigSection = {};
+    const entries = Object.entries(value).map(
+      ([key, entry]) => [key, deepClone(entry)] as const
+    );
 
-    for (const [key, entry] of Object.entries(value)) {
-      result[key] = deepClone(entry);
-    }
-
+    // Object.fromEntries preserves own "__proto__" keys instead of mutating
+    // the clone's prototype; validateConfig rejects unknown keys afterwards.
     // SAFETY: cloning a plain dictionary preserves its structural type.
-    return result as T;
+    return Object.fromEntries(entries) as T;
   }
 
   return value;

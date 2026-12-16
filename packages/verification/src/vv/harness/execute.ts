@@ -18,6 +18,73 @@ interface ExecuteBody {
   truncated: boolean;
 }
 
+const BOOTSTRAP_SCRIPT = new vm.Script(
+  `(function (host) {
+  "use strict";
+  const record = host.record;
+  const atobImpl = host.atob;
+  const btoaImpl = host.btoa;
+  const messageOf = function (error) {
+    try {
+      if (error && typeof error === "object" && "message" in error) {
+        return String(error.message);
+      }
+    } catch {
+      // Fall through to a fixed message below.
+    }
+    return "host operation failed";
+  };
+  const logger = function (level) {
+    return function (...args) {
+      try {
+        record(level, args);
+      } catch (error) {
+        throw new Error(messageOf(error));
+      }
+    };
+  };
+  const consoleObject = {
+    log: logger("log"),
+    info: logger("info"),
+    warn: logger("warn"),
+    error: logger("error"),
+    debug: logger("debug"),
+  };
+  Object.defineProperty(globalThis, "console", {
+    value: consoleObject,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+  Object.defineProperty(globalThis, "atob", {
+    value: function (value) {
+      try {
+        return atobImpl(String(value));
+      } catch (error) {
+        throw new Error(messageOf(error));
+      }
+    },
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+  Object.defineProperty(globalThis, "btoa", {
+    value: function (value) {
+      try {
+        return btoaImpl(String(value));
+      } catch (error) {
+        throw new Error(messageOf(error));
+      }
+    },
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+  delete globalThis.__cjVvHost;
+})(globalThis.__cjVvHost);`,
+  { filename: "cj-vv-bootstrap.js" }
+);
+
 /**
  * 在隔离的 vm context 中执行一段脚本，并返回可比较的执行指纹。
  *
@@ -39,38 +106,41 @@ export function execute(code: string, options: ExecuteOptions = {}) {
   const logs: string[] = [];
   let truncated = false;
 
-  const record =
-    (level: string) =>
-    (...args: unknown[]) => {
-      const rendered = args.map((arg) => {
-        const described = describeValueDetailed(arg, { maxDepth, maxEntries });
+  const record = (level: string, args: readonly unknown[]) => {
+    const rendered: string[] = [];
 
-        if (described.truncated) {
-          truncated = true;
-        }
-        return described.text;
+    for (let index = 0; index < args.length; index++) {
+      const described = describeValueDetailed(Reflect.get(args, index), {
+        maxDepth,
+        maxEntries,
       });
 
-      logs.push(`${level}: ${rendered.join(" ")}`);
-    };
+      if (described.truncated) {
+        truncated = true;
+      }
 
-  const context = vm.createContext(
+      rendered.push(described.text);
+    }
+
+    logs.push(`${level}: ${rendered.join(" ")}`);
+  };
+
+  // Use a null-prototype sandbox: a plain host object lets scripts escape via
+  // `this.constructor.constructor("return process")()` (host Function realm).
+  const context = vm.createContext(Object.create(null), {
+    name: `cj-vv:${filename}`,
+  });
+
+  installSandboxGlobals(
+    context,
     {
-      console: {
-        log: record("log"),
-        info: record("info"),
-        warn: record("warn"),
-        error: record("error"),
-        debug: record("debug"),
-      },
-      atob(value: string) {
-        return Buffer.from(String(value), "base64").toString("binary");
-      },
-      btoa(value: string) {
-        return Buffer.from(String(value), "binary").toString("base64");
-      },
+      record,
+      atob: (value: string) =>
+        Buffer.from(String(value), "base64").toString("binary"),
+      btoa: (value: string) =>
+        Buffer.from(String(value), "binary").toString("base64"),
     },
-    { name: `cj-vv:${filename}` }
+    timeoutMs
   );
 
   let result: ExecuteBody;
@@ -113,6 +183,27 @@ export function execute(code: string, options: ExecuteOptions = {}) {
     ...result,
     fingerprint: sha256(stableStringify(result)),
   };
+}
+
+function installSandboxGlobals(
+  context: ReturnType<typeof vm.createContext>,
+  hooks: {
+    record: (level: string, args: readonly unknown[]) => void;
+    atob: (value: string) => string;
+    btoa: (value: string) => string;
+  },
+  timeoutMs: number
+) {
+  context.__cjVvHost = hooks;
+
+  try {
+    BOOTSTRAP_SCRIPT.runInContext(context, {
+      timeout: timeoutMs,
+      displayErrors: false,
+    });
+  } finally {
+    delete context.__cjVvHost;
+  }
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design

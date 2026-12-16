@@ -171,7 +171,7 @@ export async function runDetect(ctx: StageContext) {
       );
     }
 
-    if (outcome.ok && input.parse.ok && output && !output.parse.ok) {
+    if (outcome.ok && output && !output.parse.ok) {
       add(
         "parse-error",
         "error",
@@ -181,11 +181,14 @@ export async function runDetect(ctx: StageContext) {
     }
 
     if (outcome.ok && output?.parse.ok) {
-      checkDirectives(add, input, output);
-      checkRisks(add, input, output);
-      checkTaint(add, input, output);
+      if (input.parse.ok) {
+        checkDirectives(add, input, output);
+        checkRisks(add, input, output);
+        checkTaint(add, input, output);
+        checkResidue(add, input, output);
+      }
+
       checkGrowth(add, input, output, config.maxGrowthPercent);
-      checkResidue(add, input, output);
     }
 
     if (config.baseline.enabled && baseline && baselineCompatible) {
@@ -226,10 +229,10 @@ export async function runDetect(ctx: StageContext) {
       ? emptyLaneRun()
       : await runLaneSet(CHECK_LANES, ctx, { enabled: ctx.config.check.lanes });
 
-  if (ctx.updateBaseline && severity.error === 0) {
+  if (ctx.updateBaseline && config.baseline.enabled && severity.error === 0) {
     writeBaseline(baselinePath, {
       schemaVersion: 1,
-      generatedAt: new Date().toISOString(),
+      generatedAt: ctx.now().toISOString(),
       configHash: ctx.configHash,
       corpusHash: ctx.corpusHash,
       cases: Object.fromEntries(
@@ -535,9 +538,13 @@ function readBaseline(file: string) {
     if (
       !parsed ||
       typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      !("schemaVersion" in parsed) ||
+      parsed.schemaVersion !== 1 ||
       !("cases" in parsed) ||
       typeof parsed.cases !== "object" ||
-      parsed.cases === null
+      parsed.cases === null ||
+      Array.isArray(parsed.cases)
     ) {
       return { status: "invalid", value: null };
     }

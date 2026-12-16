@@ -163,7 +163,8 @@ export function collectObfuscationMarkers(
       if (
         t.isIdentifier(path.node.id) &&
         path.node.init != null &&
-        isDecoderFunction(path)
+        // SAFETY: VariableDeclarator.init is a single expression path here.
+        isDecoderFunction(path.get("init") as NodePath | null)
       ) {
         const binding = path.scope.getBinding(path.node.id.name);
 
@@ -344,6 +345,10 @@ export async function runScoreboard(
     );
   }
 
+  if (!Number.isFinite(threshold) || threshold < 0) {
+    throw new Error("threshold must be a non-negative finite number");
+  }
+
   const results: ScoreboardCaseResult[] = [];
 
   for (const testCase of cases) {
@@ -474,6 +479,7 @@ function summarize(
     residueZero: residueAfter === 0,
     threshold,
     meetsThreshold:
+      results.length > 0 &&
       failed === 0 &&
       (residueAfter === 0 || (ratio != null && ratio >= threshold)),
     depth: {
@@ -790,7 +796,13 @@ function parseArgs(argv: readonly string[]) {
     }
 
     if (argument === "--threshold") {
-      options.threshold = Number(readValue(argv, ++index, argument));
+      const threshold = Number(readValue(argv, ++index, argument));
+
+      if (!Number.isFinite(threshold) || threshold < 0) {
+        throw new Error("--threshold requires a non-negative number");
+      }
+
+      options.threshold = threshold;
       continue;
     }
 

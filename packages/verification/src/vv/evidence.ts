@@ -324,6 +324,10 @@ export function createEvidenceWriter({
     },
 
     writeStage(stage, result) {
+      if (!STAGE_ORDER.includes(stage)) {
+        throw new Error(`Unknown V&V stage: ${String(stage)}`);
+      }
+
       const payloadHash = computePayloadHash(result);
       chain = sha256(`${chain}:${payloadHash}`);
       artifacts.push(stage);
@@ -352,9 +356,11 @@ export function createEvidenceWriter({
     },
 
     writeText(name, contents) {
-      fs.writeFileSync(path.join(outDir, name), contents, "utf-8");
+      const target = resolveEvidenceFile(outDir, name);
 
-      return path.join(outDir, name);
+      fs.writeFileSync(target, contents, "utf-8");
+
+      return target;
     },
   };
 
@@ -372,7 +378,19 @@ export function loadArtifacts(outDir: string) {
       continue;
     }
 
-    artifacts[stage] = readJsonFile<StageArtifact>(file);
+    const parsed = readJsonFile<unknown>(file);
+
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
+    }
+
+    // SAFETY: artifacts in the evidence directory are written by
+    // writeStage()/writeJsonFile(); malformed JSON still throws above.
+    artifacts[stage] = parsed as StageArtifact;
   }
 
   return artifacts;
@@ -386,7 +404,15 @@ export function loadManifest(outDir: string) {
     return null;
   }
 
-  return readJsonFile<EvidenceManifest>(file);
+  const parsed = readJsonFile<unknown>(file);
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
+  }
+
+  // SAFETY: run-manifest.json is written by writeManifest() in this module;
+  // malformed JSON still throws in readJsonFile().
+  return parsed as EvidenceManifest;
 }
 
 /** 在 .vv/reports 下寻找最近一次完整运行目录。 */
@@ -423,6 +449,23 @@ export function createRunId(date: Date = new Date()) {
 /** 阶段产物只使用 STAGE_META 中登记的文件名。 */
 export function artifactFileName(stage: StageName) {
   return stageFile(stage);
+}
+
+function resolveEvidenceFile(outDir: string, name: string) {
+  const root = path.resolve(outDir);
+  const target = path.resolve(root, name);
+
+  if (
+    !name ||
+    name.includes("\0") ||
+    path.isAbsolute(name) ||
+    target === root ||
+    !target.startsWith(`${root}${path.sep}`)
+  ) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  return target;
 }
 
 function writeJsonFile(file: string, value: StageArtifact | EvidenceManifest) {

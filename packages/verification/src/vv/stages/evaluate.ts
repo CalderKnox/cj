@@ -430,7 +430,11 @@ function aggregateResidue(features: Record<string, FeatureAggregate>) {
 }
 
 function rateOfCheck(verify: StageArtifact | null, name: string) {
-  const bucket = verify?.summary?.checksByName?.[name];
+  const checksByName = verify?.summary?.checksByName;
+  const bucket =
+    checksByName && Object.hasOwn(checksByName, name)
+      ? checksByName[name]
+      : undefined;
 
   if (!bucket) {
     return null;

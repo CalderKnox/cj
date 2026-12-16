@@ -366,7 +366,7 @@ function renderAccept(lines: string[], artifact: StageArtifact | undefined) {
 
   for (const criterion of artifact.criteria ?? []) {
     const suffix = criterion.waiver
-      ? ` (waiver: ${criterion.waiver.reason}${criterion.waiver.expires ? `, expires ${criterion.waiver.expires}` : ""})`
+      ? ` (waiver: ${cell(criterion.waiver.reason)}${criterion.waiver.expires ? `, expires ${cell(criterion.waiver.expires)}` : ""})`
       : "";
 
     lines.push(
@@ -401,7 +401,7 @@ function renderEvidenceChain(lines: string[], artifacts: ArtifactMap) {
 
   for (const step of chain.steps) {
     lines.push(
-      `| ${step.stage} | \`${short(step.payloadHash)}\` | \`${short(step.chainHash)}\` |`
+      `| ${cell(step.stage)} | \`${short(step.payloadHash)}\` | \`${short(step.chainHash)}\` |`
     );
   }
 

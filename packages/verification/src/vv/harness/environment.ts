@@ -106,9 +106,31 @@ export function collectWorktree(cwd: string = process.cwd()) {
     .filter((entry) => entry && !isExcluded(entry))
     .sort();
 
+  const root = path.resolve(cwd);
   const entries = paths.map((relative) => {
     try {
-      const content = fs.readFileSync(path.join(cwd, relative));
+      const target = path.resolve(root, relative);
+
+      if (target === root || !target.startsWith(`${root}${path.sep}`)) {
+        return { path: relative, hash: "invalid" };
+      }
+
+      const stat = fs.lstatSync(target);
+
+      if (stat.isSymbolicLink()) {
+        const link = fs.readlinkSync(target);
+
+        return {
+          path: relative,
+          hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
+        };
+      }
+
+      if (!stat.isFile()) {
+        return { path: relative, hash: "missing" };
+      }
+
+      const content = fs.readFileSync(target);
 
       return { path: relative, hash: sha256Bytes(content) };
     } catch {

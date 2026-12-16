@@ -148,10 +148,10 @@ export function createContext({
  * “这里失败了”，而不是整个运行崩溃。
  */
 export async function runStage(name: StageName, ctx: VvContext) {
-  const stageFn = STAGE_FNS[name];
+  const stageFn = Object.hasOwn(STAGE_FNS, name) ? STAGE_FNS[name] : undefined;
 
-  if (!stageFn) {
-    throw new Error(`Unknown V&V stage: ${name}`);
+  if (typeof stageFn !== "function") {
+    throw new Error(`Unknown V&V stage: ${String(name)}`);
   }
 
   const startedAt = ctx.now().toISOString();

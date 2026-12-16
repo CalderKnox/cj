@@ -43,6 +43,12 @@ export const syntaxLane = {
       const file = path.resolve(ctx.cwd, relative);
 
       if (!fs.existsSync(file)) {
+        findings.push({
+          severity: "error",
+          code: "json-file-missing",
+          file: relative,
+          message: `缺少配置要求的 JSON 文件: ${relative}`,
+        });
         continue;
       }
 
