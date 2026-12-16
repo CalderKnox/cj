@@ -2573,6 +2573,21 @@ cj:reconstructionClosedScopeDoc a cj:Document ;
     rdfs:comment "重构能力的封闭可验证范围、逐能力守卫、oracle 与未决风险。"@zh ;
     cj:sourceFile "docs/reconstruction-closed-scope.md" .
 
+cj:analysisReconstructionPlanDoc a cj:Document ;
+    rdfs:label "docs/analysis-reconstruction-maximization-plan.md"@en ;
+    rdfs:comment "只读分析与可证重建的分阶段规划及放行条件。"@zh ;
+    cj:sourceFile "docs/analysis-reconstruction-maximization-plan.md" .
+
+cj:analysisReconstructionTasksDoc a cj:Document ;
+    rdfs:label "docs/analysis-reconstruction-agent-tasks.md"@en ;
+    rdfs:comment "按能力方向拆分的正例、反例、真实样本和独立判定任务及复核约定。"@zh ;
+    cj:sourceFile "docs/analysis-reconstruction-agent-tasks.md" .
+
+cj:analysisReconstructionEvidenceDoc a cj:Document ;
+    rdfs:label "docs/analysis-reconstruction-evidence.md"@en ;
+    rdfs:comment "规划基点的观测、最小反例、复现实验与分项审查方法。"@zh ;
+    cj:sourceFile "docs/analysis-reconstruction-evidence.md" .
+
 cj:realBundleMetricsDoc a cj:Document ;
     rdfs:label "docs/real-bundle-metrics.md"@en ;
     rdfs:comment "真实 bundle 语料的来源、许可、sha256、三项指标算法、深度指标与基线。"@zh ;
