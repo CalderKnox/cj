@@ -71,12 +71,6 @@ export function applyCandidate(
   candidate: ClassEmitCandidate,
   evaluation: ClassEvaluation
 ) {
-  for (const statementPath of evaluation.assignmentPaths) {
-    if (isAlive(statementPath)) {
-      statementPath.remove();
-    }
-  }
-
   const parentPath = candidate.fnPath.parentPath;
 
   if (
@@ -84,6 +78,16 @@ export function applyCandidate(
     !parentPath?.node ||
     !parentPath.isBlockStatement()
   ) {
+    return;
+  }
+
+  for (const statementPath of evaluation.assignmentPaths) {
+    if (isAlive(statementPath)) {
+      statementPath.remove();
+    }
+  }
+
+  if (!isAlive(candidate.fnPath)) {
     return;
   }
 

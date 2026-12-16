@@ -1,11 +1,7 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 
-import {
-  isAccessorDescriptor,
-  memberCalleeName,
-  memberPropertyName,
-} from "./ast.js";
+import { isAccessorDescriptor, memberPropertyName } from "./ast.js";
 import {
   CALL_APPLY_BIND,
   CODE_ACCESSOR,
@@ -28,6 +24,8 @@ import {
   mappedRefusal,
 } from "./constants.js";
 import { reject } from "./decisions.js";
+import { reflectionCallTargets } from "./reflection-aliases.js";
+import type { ReflectionAliases } from "./reflection-aliases.js";
 
 /** 原型用法分类结果：拒绝原因或可吸收的方法赋值。 */
 export type PrototypeUseClassification =
@@ -54,7 +52,10 @@ export type PrototypeUseClassification =
  *
  * @param {import("@babel/traverse").NodePath} protoPath
  */
-export function classifyPrototypeUse(protoPath: NodePath<t.MemberExpression>) {
+export function classifyPrototypeUse(
+  protoPath: NodePath<t.MemberExpression>,
+  aliases?: ReflectionAliases
+) {
   const parentPath = protoPath.parentPath;
 
   if (!parentPath?.node) {
@@ -116,20 +117,39 @@ export function classifyPrototypeUse(protoPath: NodePath<t.MemberExpression>) {
     parentPath.isCallExpression() &&
     parentPath.node.arguments.includes(protoPath.node)
   ) {
-    const callee = memberCalleeName(parentPath.get("callee"));
-    const mapped = callee ? mappedRefusal(callee) : null;
+    const reflectionAliases: ReflectionAliases = aliases ?? {
+      bindings: new Map(),
+      names: new Map(),
+    };
+    const options = reflectionCallTargets(
+      parentPath.get("callee"),
+      reflectionAliases
+    );
 
     // getter / setter 描述符比普通数据属性定义更明确地改变观测面。
     if (
-      callee?.object === "Object" &&
-      callee.property === "defineProperty" &&
+      options.some(
+        (option) =>
+          option.object === "Object" && option.property === "defineProperty"
+      ) &&
       isAccessorDescriptor(parentPath.get("arguments")[2])
     ) {
       return reject(GUARD_PROPERTY_DESCRIPTOR, CODE_ACCESSOR);
     }
 
-    if (mapped) {
-      return reject(...mapped);
+    for (const option of options) {
+      if (option.property === null) {
+        continue;
+      }
+
+      const mapped = mappedRefusal({
+        object: option.object,
+        property: option.property,
+      });
+
+      if (mapped) {
+        return reject(mapped[0], mapped[1]);
+      }
     }
 
     return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);

@@ -3,7 +3,15 @@ import * as t from "@babel/types";
 
 import { markSubtree, memberName, propertyKeyName, unwrapNode } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
-import { GLOBAL_OBJECT_NAMES, LINK_NAMES } from "./constants.js";
+import { LINK_NAMES } from "./constants.js";
+import {
+  collectGlobalObjectAliases,
+  createAliasSet,
+  isAliasingOperator,
+  isGlobalObjectExpression,
+} from "./global-aliases.js";
+import type { AliasSet } from "./global-aliases.js";
+import { objectPatternSource } from "./usage.js";
 
 /**
  * 拒绝程序中的任何其它 Promise / microtask 使用。
@@ -45,12 +53,23 @@ export function validateMicrotask(
       }
     },
     NewExpression(path) {
-      if (isUnshadowedPromiseExpression(path.node.callee, path.scope)) {
+      if (
+        isUnshadowedPromiseExpression(path.node.callee, path.scope, aliases)
+      ) {
         foreign ??= "tick-sensitive";
       }
     },
     Identifier(path) {
       if (!path.isReferencedIdentifier()) {
+        return;
+      }
+
+      if (
+        path.node.name === "queueMicrotask" &&
+        !path.scope.getBinding("queueMicrotask") &&
+        !allowed.has(path.node)
+      ) {
+        foreign ??= "tick-sensitive";
         return;
       }
 
@@ -74,10 +93,18 @@ export function validateMicrotask(
       if (!foreign) {
         foreign = checkLinkMember(path.node, allowed);
       }
+
+      if (!foreign) {
+        foreign = checkGlobalMember(path.node, path.scope, aliases);
+      }
     },
     OptionalMemberExpression(path) {
       if (!foreign) {
         foreign = checkLinkMember(path.node, allowed);
+      }
+
+      if (!foreign) {
+        foreign = checkGlobalMember(path.node, path.scope, aliases);
       }
     },
     CallExpression(path) {
@@ -88,6 +115,24 @@ export function validateMicrotask(
     OptionalCallExpression(path) {
       if (!foreign) {
         foreign = checkForeignCall(path.node, path.scope, allowed, aliases);
+      }
+    },
+    ObjectPattern(path) {
+      if (foreign) {
+        return;
+      }
+
+      const source = objectPatternSource(path);
+
+      if (
+        !source ||
+        !isGlobalObjectExpression(source, path.scope, aliases.globals)
+      ) {
+        return;
+      }
+
+      if (objectPatternTouchesMicrotask(path.node)) {
+        foreign = "tick-sensitive";
       }
     },
   });
@@ -108,16 +153,92 @@ function checkLinkMember(
   return allowed.has(node) ? null : "tick-sensitive";
 }
 
+function checkGlobalMember(
+  node: t.MemberExpression | t.OptionalMemberExpression,
+  scope: Scope,
+  aliases: QueueMicrotaskAliases
+) {
+  if (!isGlobalObjectExpression(node.object, scope, aliases.globals)) {
+    return null;
+  }
+
+  const name = memberName(node);
+
+  if (name === null) {
+    return node.computed ? "tick-sensitive" : null;
+  }
+
+  return name === "Promise" || name === "queueMicrotask"
+    ? "tick-sensitive"
+    : null;
+}
+function objectPatternTouchesMicrotask(pattern: t.ObjectPattern) {
+  for (const property of pattern.properties) {
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const key = propertyKeyName(property);
+
+    if (key === "Promise" || key === "queueMicrotask") {
+      return true;
+    }
+
+    if (key === null && property.computed) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 interface QueueMicrotaskAliases {
   bindings: Set<Binding>;
   globalNames: Set<string>;
+  globals: AliasSet;
 }
 
-interface AliasDefinition {
+interface QueueAliasDefinition {
   binding: Binding | null;
   name: string | null;
   init: t.Node;
   scope: Scope;
+  pattern?: t.ObjectPattern;
+}
+
+interface MemberAliasDefinition {
+  object: t.Node;
+  name: string;
+  init: t.Node;
+  scope: Scope;
+}
+
+function collectQueueAliasDefinition(
+  target: t.Node,
+  init: t.Node,
+  scope: Scope,
+  definitions: QueueAliasDefinition[]
+) {
+  if (t.isObjectPattern(target)) {
+    definitions.push({
+      binding: null,
+      name: null,
+      init,
+      scope,
+      pattern: target,
+    });
+
+    return;
+  }
+
+  if (t.isIdentifier(target)) {
+    definitions.push({
+      binding: scope.getBinding(target.name) ?? null,
+      name: target.name,
+      init,
+      scope,
+    });
+  }
 }
 
 /** 收集绑定到 `queueMicrotask`（含赋值、解构与复合表达式）的别名。 */
@@ -127,53 +248,59 @@ function collectQueueMicrotaskAliases(
   const aliases: QueueMicrotaskAliases = {
     bindings: new Set(),
     globalNames: new Set(),
+    globals: createAliasSet(),
   };
 
-  if (!programPath) {
+  if (!programPath?.isProgram()) {
     return aliases;
   }
 
-  const definitions: AliasDefinition[] = [];
+  aliases.globals = collectGlobalObjectAliases(programPath);
+
+  const definitions: QueueAliasDefinition[] = [];
+  const memberDefinitions: MemberAliasDefinition[] = [];
 
   programPath.traverse({
     VariableDeclarator(path) {
-      const init = path.node.init;
-
-      if (!init) {
-        return;
+      if (path.node.init) {
+        collectQueueAliasDefinition(
+          path.node.id,
+          path.node.init,
+          path.scope,
+          definitions
+        );
       }
-
-      if (t.isIdentifier(path.node.id)) {
-        definitions.push({
-          binding: path.scope.getBinding(path.node.id.name) ?? null,
-          name: path.node.id.name,
-          init,
-          scope: path.scope,
-        });
-
-        return;
-      }
-
-      if (
-        !t.isObjectPattern(path.node.id) ||
-        !isUnshadowedGlobalObject(init, path.scope)
-      ) {
-        return;
-      }
-
-      collectGlobalObjectDestructuring(path.node.id, path.scope, aliases);
     },
     AssignmentExpression(path) {
-      const right = path.node.right;
+      const { left, operator, right } = path.node;
 
-      if (isAliasAssignmentOperator(path.node.operator)) {
-        collectAssignmentAliases(
-          path.node.left,
-          right,
-          path.scope,
-          definitions,
-          aliases
-        );
+      if (!isAliasingOperator(operator)) {
+        return;
+      }
+
+      if (t.isIdentifier(left) || t.isObjectPattern(left)) {
+        collectQueueAliasDefinition(left, right, path.scope, definitions);
+
+        return;
+      }
+
+      const target = unwrapNode(left);
+
+      if (
+        (t.isMemberExpression(target) ||
+          t.isOptionalMemberExpression(target)) &&
+        memberName(target) !== null
+      ) {
+        const name = memberName(target);
+
+        if (name) {
+          memberDefinitions.push({
+            object: target.object,
+            name,
+            init: right,
+            scope: path.scope,
+          });
+        }
       }
     },
   });
@@ -184,7 +311,27 @@ function collectQueueMicrotaskAliases(
     changed = false;
 
     for (const definition of definitions) {
+      if (definition.pattern) {
+        if (
+          isGlobalObjectExpression(
+            definition.init,
+            definition.scope,
+            aliases.globals
+          ) &&
+          collectGlobalObjectDestructuring(
+            definition.pattern,
+            definition.scope,
+            aliases
+          )
+        ) {
+          changed = true;
+        }
+
+        continue;
+      }
+
       if (
+        definition.name === null ||
         !isQueueMicrotaskExpression(definition.init, definition.scope, aliases)
       ) {
         continue;
@@ -199,7 +346,25 @@ function collectQueueMicrotaskAliases(
         continue;
       }
 
-      if (definition.name && !aliases.globalNames.has(definition.name)) {
+      if (!aliases.globalNames.has(definition.name)) {
+        aliases.globalNames.add(definition.name);
+        changed = true;
+      }
+    }
+
+    for (const definition of memberDefinitions) {
+      if (
+        !isGlobalObjectExpression(
+          definition.object,
+          definition.scope,
+          aliases.globals
+        ) ||
+        !isQueueMicrotaskExpression(definition.init, definition.scope, aliases)
+      ) {
+        continue;
+      }
+
+      if (!aliases.globalNames.has(definition.name)) {
         aliases.globalNames.add(definition.name);
         changed = true;
       }
@@ -209,80 +374,44 @@ function collectQueueMicrotaskAliases(
   return aliases;
 }
 
-function isAliasAssignmentOperator(operator: string) {
-  return (
-    operator === "=" ||
-    operator === "??=" ||
-    operator === "||=" ||
-    operator === "&&="
-  );
-}
-
-function collectAssignmentAliases(
-  left: t.Node,
-  right: t.Node,
-  scope: Scope,
-  definitions: AliasDefinition[],
-  aliases: QueueMicrotaskAliases
-) {
-  if (t.isIdentifier(left)) {
-    definitions.push({
-      binding: scope.getBinding(left.name) ?? null,
-      name: left.name,
-      init: right,
-      scope,
-    });
-    return;
-  }
-
-  if (t.isObjectPattern(left) && isUnshadowedGlobalObject(right, scope)) {
-    collectGlobalObjectDestructuring(left, scope, aliases);
-    return;
-  }
-
-  const target = unwrapNode(left);
-
-  if (
-    (t.isMemberExpression(target) || t.isOptionalMemberExpression(target)) &&
-    isUnshadowedGlobalObject(target.object, scope)
-  ) {
-    const name = memberName(target);
-
-    if (name) {
-      definitions.push({
-        binding: null,
-        name,
-        init: right,
-        scope,
-      });
-    }
-  }
-}
-
 function collectGlobalObjectDestructuring(
   pattern: t.ObjectPattern,
   scope: Scope,
   aliases: QueueMicrotaskAliases
 ) {
+  let changed = false;
+
   for (const property of pattern.properties) {
-    if (!t.isObjectProperty(property) || !t.isIdentifier(property.value)) {
+    if (!t.isObjectProperty(property)) {
       continue;
     }
 
-    const key = propertyKeyName(property);
+    const value = t.isAssignmentPattern(property.value)
+      ? property.value.left
+      : property.value;
 
-    if (key !== "queueMicrotask") {
+    if (!t.isIdentifier(value)) {
       continue;
     }
 
-    const binding = scope.getBinding(property.value.name);
+    if (propertyKeyName(property) !== "queueMicrotask") {
+      continue;
+    }
+
+    const binding = scope.getBinding(value.name);
 
     if (binding) {
-      aliases.bindings.add(binding);
-    } else {
-      aliases.globalNames.add(property.value.name);
+      if (!aliases.bindings.has(binding)) {
+        aliases.bindings.add(binding);
+        changed = true;
+      }
+    } else if (!aliases.globalNames.has(value.name)) {
+      aliases.globalNames.add(value.name);
+      changed = true;
     }
   }
+
+  return changed;
 }
 
 function isQueueMicrotaskExpression(
@@ -303,7 +432,7 @@ function isQueueMicrotaskExpression(
   if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
     return (
       memberName(value) === "queueMicrotask" &&
-      isUnshadowedGlobalObject(value.object, scope)
+      isGlobalObjectExpression(value.object, scope, aliases.globals)
     );
   }
 
@@ -398,12 +527,12 @@ function checkForeignCall(
 
   if (
     name === "queueMicrotask" &&
-    isUnshadowedGlobalObject(callee.object, scope)
+    isGlobalObjectExpression(callee.object, scope, aliases.globals)
   ) {
     return "tick-sensitive";
   }
 
-  if (isUnshadowedPromiseMember(callee, scope)) {
+  if (isUnshadowedPromiseMember(callee, scope, aliases)) {
     return "tick-sensitive";
   }
 
@@ -412,7 +541,8 @@ function checkForeignCall(
 
 function isUnshadowedPromiseExpression(
   node: t.Node | null | undefined,
-  scope: Scope
+  scope: Scope,
+  aliases: QueueMicrotaskAliases
 ) {
   const value = unwrapNode(node);
 
@@ -423,29 +553,17 @@ function isUnshadowedPromiseExpression(
   if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
     return (
       memberName(value) === "Promise" &&
-      isUnshadowedGlobalObject(value.object, scope)
+      isGlobalObjectExpression(value.object, scope, aliases.globals)
     );
   }
 
   return false;
 }
 
-function isUnshadowedGlobalObject(
-  node: t.Node | null | undefined,
-  scope: Scope
-) {
-  const object = unwrapNode(node);
-
-  return (
-    t.isIdentifier(object) &&
-    GLOBAL_OBJECT_NAMES.has(object.name) &&
-    !scope.getBinding(object.name)
-  );
-}
-
 function isUnshadowedPromiseMember(
   node: t.MemberExpression | t.OptionalMemberExpression,
-  scope: Scope
+  scope: Scope,
+  aliases: QueueMicrotaskAliases
 ) {
-  return isUnshadowedPromiseExpression(node.object, scope);
+  return isUnshadowedPromiseExpression(node.object, scope, aliases);
 }

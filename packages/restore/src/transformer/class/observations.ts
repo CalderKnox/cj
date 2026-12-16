@@ -1,29 +1,34 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { dynamicScopeReason } from "@cj/core/utils/globals.js";
 
+import { memberPropertyName, objectChainHasMethod } from "./ast.js";
 import {
-  memberCalleeName,
-  memberPropertyName,
-  objectChainHasMethod,
-} from "./ast.js";
-import {
+  CODE_CONSTRUCTOR_ESCAPE,
   CODE_DYNAMIC_MEMBER,
   CODE_ENUMERABLE_OBSERVATION,
+  CODE_EVAL,
   CODE_METHOD_ESCAPE,
   CODE_NAME_LENGTH,
   CODE_PRIVATE_FIELD,
   CODE_PROTOTYPE_ESCAPED,
   CODE_PROTOTYPE_REFLECTION,
+  CODE_WITH_STATEMENT,
   FUNCTION_IDENTITY_MEMBERS,
   GUARD_CLASS_SYNTAX,
+  GUARD_CONSTRUCTOR_IDENTITY,
+  GUARD_DYNAMIC_SCOPE,
   GUARD_FUNCTION_SIGNATURE,
   GUARD_PROPERTY_DESCRIPTOR,
   GUARD_PROTOTYPE_IDENTITY,
   NAME_LENGTH,
   PRIVATE_BINDINGS,
-  mappedRefusal,
 } from "./constants.js";
 import { reject } from "./decisions.js";
+import {
+  collectReflectionAliases,
+  reflectionCallRefusal,
+} from "./reflection-aliases.js";
 
 /**
  * 全范围观测盲区守卫：原型 / 描述符 / 枚举 / 私有字段 / 方法函数逃逸。
@@ -46,21 +51,27 @@ export function findScopeObservations(
 ) {
   let issue: ReturnType<typeof reject> | null = null;
 
+  const dynamicReason = dynamicScopeReason(programPath);
+
+  if (dynamicReason === "direct-eval") {
+    return reject(GUARD_DYNAMIC_SCOPE, CODE_EVAL);
+  }
+
+  if (dynamicReason === "with-statement") {
+    return reject(GUARD_DYNAMIC_SCOPE, CODE_WITH_STATEMENT);
+  }
+
+  const reflectionAliases = collectReflectionAliases(programPath);
+
   const observeCall = (calleePath: NodePath) => {
     if (issue) {
       return;
     }
 
-    const callee = memberCalleeName(calleePath);
-
-    if (!callee) {
-      return;
-    }
-
-    const mapped = mappedRefusal(callee);
+    const mapped = reflectionCallRefusal(calleePath, reflectionAliases);
 
     if (mapped) {
-      issue = reject(...mapped);
+      issue = reject(mapped[0], mapped[1]);
     }
   };
 
@@ -116,6 +127,15 @@ export function findScopeObservations(
       return;
     }
 
+    // `instance.constructor` / `this.constructor` exposes the constructor
+    // function itself (class vs function observably differs for calls,
+    // prototype descriptors and toString).
+    if (property === "constructor") {
+      issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+
+      return;
+    }
+
     if (!property || !methodNames.has(property)) {
       return;
     }
@@ -163,6 +183,21 @@ export function findScopeObservations(
         }
 
         const key = objectPropertyKey(property);
+
+        if (key === null && property.computed) {
+          issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+          return;
+        }
+
+        if (key === "constructor") {
+          issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+          return;
+        }
+
+        if (key === "__proto__") {
+          issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
+          return;
+        }
 
         if (key !== null && methodNames.has(key)) {
           issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);

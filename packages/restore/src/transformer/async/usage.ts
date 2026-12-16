@@ -1,9 +1,14 @@
-import type { Binding, NodePath } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { memberName } from "./ast.js";
+import { memberName, propertyKeyName } from "./ast.js";
 import type { AsyncFunctionNode } from "./chain.js";
 import { ASYNC_AWAIT_CHECKS } from "./constants.js";
+import {
+  collectGlobalObjectAliases,
+  isGlobalObjectExpression,
+} from "./global-aliases.js";
+import type { AliasSet } from "./global-aliases.js";
 
 const CHECK = ASYNC_AWAIT_CHECKS;
 
@@ -32,6 +37,191 @@ export function validateUsage(functionPath: NodePath<AsyncFunctionNode>) {
     if (error) {
       return error;
     }
+  }
+
+  return validateGlobalExposure(functionPath);
+}
+
+/** Top-level script declarations also exist as observable global properties. */
+function exposedGlobalBinding(functionPath: NodePath<AsyncFunctionNode>) {
+  const program = functionPath.findParent((path) => path.isProgram());
+
+  if (!program?.isProgram() || program.node.sourceType !== "script") {
+    return null;
+  }
+
+  let binding: Binding | null | undefined = null;
+
+  if (functionPath.isFunctionDeclaration()) {
+    const id = functionPath.node.id;
+
+    if (id) {
+      binding = functionPath.scope.getBinding(id.name);
+    }
+  } else {
+    const parent = functionPath.parentPath;
+
+    if (
+      parent?.isVariableDeclarator() &&
+      parent.node.init === functionPath.node &&
+      t.isIdentifier(parent.node.id)
+    ) {
+      binding = parent.scope.getBinding(parent.node.id.name);
+    }
+  }
+
+  if (!binding || !binding.scope?.path?.isProgram?.()) {
+    return null;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return null;
+  }
+
+  return { name: binding.identifier.name };
+}
+
+function memberExposesGlobal(
+  node: t.MemberExpression | t.OptionalMemberExpression,
+  scope: Scope,
+  globals: AliasSet,
+  targetName: string,
+  path: NodePath
+) {
+  const globalObject = isGlobalObjectExpression(node.object, scope, globals);
+  const topLevelThis = t.isThisExpression(node.object) && isTopLevelThis(path);
+
+  if (!globalObject && !topLevelThis) {
+    return false;
+  }
+
+  const name = memberName(node);
+
+  if (name === null) {
+    return node.computed;
+  }
+
+  return name === targetName;
+}
+
+function isTopLevelThis(path: NodePath) {
+  let current = path.parentPath;
+
+  while (current) {
+    if (current.isProgram()) {
+      return true;
+    }
+
+    if (current.isFunction() && !current.isArrowFunctionExpression()) {
+      return false;
+    }
+
+    current = current.parentPath;
+  }
+
+  return false;
+}
+
+function objectPatternExposesGlobal(
+  pattern: t.ObjectPattern,
+  targetName: string
+) {
+  for (const property of pattern.properties) {
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const key = propertyKeyName(property);
+
+    if (key === targetName || (key === null && property.computed)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function validateGlobalExposure(functionPath: NodePath<AsyncFunctionNode>) {
+  const exposure = exposedGlobalBinding(functionPath);
+
+  if (!exposure) {
+    return null;
+  }
+
+  const program = functionPath.findParent((path) => path.isProgram());
+
+  if (!program?.isProgram()) {
+    return null;
+  }
+
+  const globals = collectGlobalObjectAliases(program);
+  let exposed = false;
+
+  program.traverse({
+    MemberExpression(path) {
+      if (
+        !exposed &&
+        memberExposesGlobal(path.node, path.scope, globals, exposure.name, path)
+      ) {
+        exposed = true;
+      }
+    },
+    OptionalMemberExpression(path) {
+      if (
+        !exposed &&
+        memberExposesGlobal(path.node, path.scope, globals, exposure.name, path)
+      ) {
+        exposed = true;
+      }
+    },
+    ObjectPattern(path) {
+      if (exposed) {
+        return;
+      }
+
+      const source = objectPatternSource(path);
+
+      if (
+        source &&
+        isGlobalObjectExpression(source, path.scope, globals) &&
+        objectPatternExposesGlobal(path.node, exposure.name)
+      ) {
+        exposed = true;
+      }
+    },
+  });
+
+  return exposed
+    ? { check: CHECK.identityEscape, code: "identity-escape" }
+    : null;
+}
+
+/** 取对象模式绑定的源表达式。 */
+export function objectPatternSource(path: NodePath<t.ObjectPattern>) {
+  let current: NodePath = path;
+
+  while (current.parentPath) {
+    const parent: NodePath | null = current.parentPath;
+
+    if (parent.isVariableDeclarator() && parent.node.id === current.node) {
+      return parent.node.init;
+    }
+
+    if (parent.isAssignmentExpression() && parent.node.left === current.node) {
+      return parent.node.right;
+    }
+
+    if (
+      !parent.isObjectPattern() &&
+      !parent.isObjectProperty() &&
+      !parent.isArrayPattern() &&
+      !parent.isRestElement() &&
+      !parent.isAssignmentPattern()
+    ) {
+      return null;
+    }
+
+    current = parent;
   }
 
   return null;

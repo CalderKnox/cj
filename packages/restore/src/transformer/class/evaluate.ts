@@ -22,12 +22,14 @@ import {
   CODE_NOT_FIRST_STATEMENT,
   CODE_PARAMETERS,
   CODE_PROGRAM_SCOPE,
+  CODE_RESERVED_IDENTIFIER,
   CODE_UNSUPPORTED_CONSTRUCTOR,
   CODE_UNSUPPORTED_METHOD,
   GUARD_CLASS_SYNTAX,
   GUARD_FUNCTION_SIGNATURE,
   GUARD_HOISTING,
   GUARD_IMMUTABLE_BINDING,
+  GUARD_STRICT_MODE,
   GUARD_TOP_LEVEL,
 } from "./constants.js";
 import { reject } from "./decisions.js";
@@ -37,7 +39,12 @@ import {
   classifyConstructorReference,
   classifyPrototypeUse,
 } from "./prototype-guards.js";
-import { analyzeFunctionBody, hasSimpleParameters } from "./strict-guards.js";
+import { collectReflectionAliases } from "./reflection-aliases.js";
+import {
+  analyzeFunctionBody,
+  hasSimpleParameters,
+  hasStrictBindingName,
+} from "./strict-guards.js";
 
 /** class 候选的评估结果：拒绝原因或成功构造。 */
 export type ClassEvaluationResult =
@@ -91,6 +98,10 @@ export function evaluateCandidate(
   }
 
   const fnNode = fnPath.node;
+
+  if (!hasStrictBindingName(candidate.name)) {
+    return reject(GUARD_STRICT_MODE, CODE_RESERVED_IDENTIFIER);
+  }
 
   if (fnNode.async || fnNode.generator) {
     return reject(GUARD_CLASS_SYNTAX, CODE_UNSUPPORTED_CONSTRUCTOR);
@@ -157,6 +168,8 @@ export function evaluateCandidate(
   );
 
   // 原型引用：只允许出现在连续方法赋值块的 LHS。
+  const reflectionAliases = collectReflectionAliases(programPath);
+
   for (const refPath of candidate.protoRefs) {
     const protoPath = getPrototypeMemberPath(refPath);
 
@@ -164,7 +177,7 @@ export function evaluateCandidate(
       continue;
     }
 
-    const classification = classifyPrototypeUse(protoPath);
+    const classification = classifyPrototypeUse(protoPath, reflectionAliases);
 
     if (!isMethodAssignmentClassification(classification)) {
       return classification;

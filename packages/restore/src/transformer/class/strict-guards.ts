@@ -62,6 +62,14 @@ export function hasSimpleParameters(params: readonly t.Node[]) {
 }
 
 /**
+ * class 声明的绑定名在 strict mode 下是否合法（`eval` / `arguments` /
+ * 严格保留字在 class 声明中都是早期语法错误）。
+ */
+export function hasStrictBindingName(name: string) {
+  return name !== "eval" && name !== "arguments" && !STRICT_RESERVED.has(name);
+}
+
+/**
  * 分析构造器 / 方法体中的严格模式差异与不支持语法。
  *
  */
