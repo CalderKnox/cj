@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 
 import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  fsyncSync,
   lstatSync,
+  openSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -95,6 +101,7 @@ function readPackageVersion() {
 export async function runCli(argv: readonly string[], io: CliIO = {}) {
   const stdout: CliOutput = io.stdout ?? process.stdout;
   const stderr: CliOutput = io.stderr ?? process.stderr;
+  const streams: ResolvedCliIO = { stdout, stderr };
 
   let parsed;
 
@@ -107,21 +114,21 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
   }
 
   if ("help" in parsed) {
-    stdout.write(HELP);
-
-    return 0;
+    return writeStdout(streams, HELP);
   }
 
   if (parsed.meta.version) {
+    let version: string;
+
     try {
-      stdout.write(`${readPackageVersion()}\n`);
+      version = readPackageVersion();
     } catch (error) {
       stderr.write(`cj: cannot read version: ${errorMessage(error)}\n`);
 
       return 1;
     }
 
-    return 0;
+    return writeStdout(streams, `${version}\n`);
   }
 
   const { input, output, mode } = parsed;
@@ -176,17 +183,17 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 
   switch (mode) {
     case "analyze": {
-      return runAnalyzeCli(code, output, parsed, { stdout, stderr });
+      return runAnalyzeCli(code, output, parsed, streams);
     }
 
     case "deobfuscate": {
-      return runDeobfuscateCli(code, parsed, { stdout, stderr });
+      return runDeobfuscateCli(code, parsed, streams);
     }
 
     case "rebuild":
     case "restore":
     case "clean": {
-      return runVerifiedCli(mode, code, parsed, { stdout, stderr });
+      return runVerifiedCli(mode, code, parsed, streams);
     }
 
     default: {
@@ -200,6 +207,23 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 /** JSON 序列化 BigInt 时输出带 `n` 后缀的字符串，而不是抛 TypeError。 */
 function jsonReplacer(_key: string, value: JsonSerializable | bigint) {
   return typeof value === "bigint" ? `${value}n` : value;
+}
+
+/** 写入 stdout；失败时报告到 stderr 并以 exit code 1 失败关闭。 */
+function writeStdout(io: ResolvedCliIO, text: string) {
+  try {
+    io.stdout.write(text);
+
+    return 0;
+  } catch (error) {
+    try {
+      io.stderr.write(`cj: cannot write stdout: ${errorMessage(error)}\n`);
+    } catch (stderrError) {
+      void stderrError;
+    }
+
+    return 1;
+  }
 }
 
 /**
@@ -266,9 +290,7 @@ function runAnalyzeCli(
   }
 
   if (!output) {
-    io.stdout.write(text);
-
-    return 0;
+    return writeStdout(io, text);
   }
 
   try {
@@ -298,9 +320,7 @@ async function runDeobfuscateCli(
   }
 
   if (!options.output) {
-    io.stdout.write(result);
-
-    return 0;
+    return writeStdout(io, result);
   }
 
   try {
@@ -440,9 +460,7 @@ async function runVerifiedCli(
   }
 
   if (!output) {
-    io.stdout.write(result.code);
-
-    return 0;
+    return writeStdout(io, result.code);
   }
 
   if (stagedWrite && auditPath !== null && auditText !== null) {
@@ -457,6 +475,12 @@ async function runVerifiedCli(
       io.stderr.write(
         `cj: cannot write ${failure.path}: ${errorMessage(failure.error)}\n`
       );
+
+      if (failure.rollback) {
+        io.stderr.write(
+          `cj: rollback failed: ${errorMessage(failure.rollback.error)}; previous audit preserved at ${failure.rollback.backupPath}\n`
+        );
+      }
 
       return 1;
     }
@@ -478,6 +502,12 @@ async function runVerifiedCli(
 interface ArtifactFailure {
   path: string;
   error: unknown;
+  rollback?: RollbackFailure;
+}
+
+interface RollbackFailure {
+  backupPath: string;
+  error: Error;
 }
 
 type StageResult =
@@ -513,7 +543,7 @@ function stageArtifact(targetPath: string, contents: string) {
   let result: StageResult;
 
   try {
-    writeFileSync(stagePath, contents);
+    writeStageFile(stagePath, contents, existingTargetMode(targetPath));
     result = { ok: true, path: stagePath };
   } catch (error) {
     removeFileQuietly(stagePath);
@@ -521,6 +551,50 @@ function stageArtifact(targetPath: string, contents: string) {
   }
 
   return result;
+}
+
+function existingTargetMode(targetPath: string) {
+  try {
+    return statSync(targetPath).mode & 0o777;
+  } catch (statError) {
+    void statError;
+
+    return null;
+  }
+}
+
+/**
+ * 独占创建并刷新暂存文件；已有目标文件的权限位在发布前保留，
+ * 与 `writeTextFile()` 的原子替换语义一致。
+ */
+function writeStageFile(
+  stagePath: string,
+  contents: string,
+  mode: number | null
+) {
+  let handle: number | null = null;
+
+  try {
+    handle = openSync(stagePath, "wx", mode ?? 0o666);
+    writeFileSync(handle, contents, "utf8");
+    fsyncSync(handle);
+    closeSync(handle);
+    handle = null;
+
+    if (mode !== null) {
+      chmodSync(stagePath, mode);
+    }
+  } catch (error) {
+    if (handle !== null) {
+      try {
+        closeSync(handle);
+      } catch (closeError) {
+        void closeError;
+      }
+    }
+
+    throw error;
+  }
 }
 
 function backupExistingAudit(auditPath: string) {
@@ -547,13 +621,39 @@ function backupExistingAudit(auditPath: string) {
 
 function restoreBackup(backupPath: string | null, auditPath: string) {
   if (!backupPath) {
-    return;
+    return null;
   }
 
   try {
     renameSync(backupPath, auditPath);
-  } catch (rollbackError) {
-    void rollbackError;
+
+    return null;
+  } catch (renameError) {
+    const backupMode = existingTargetMode(backupPath);
+
+    try {
+      copyFileSync(backupPath, auditPath);
+
+      if (backupMode !== null) {
+        try {
+          chmodSync(auditPath, backupMode);
+        } catch (chmodError) {
+          void chmodError;
+        }
+      }
+
+      removeFileQuietly(backupPath);
+
+      return null;
+    } catch (copyError) {
+      return {
+        backupPath,
+        error: new Error(
+          `rename failed (${errorMessage(renameError)}); copy failed (${errorMessage(copyError)})`,
+          { cause: copyError }
+        ),
+      };
+    }
   }
 }
 
@@ -577,21 +677,28 @@ function publishStagedArtifacts(
   try {
     renameSync(auditStage, auditPath);
   } catch (error) {
-    restoreBackup(backup, auditPath);
+    const rollback = restoreBackup(backup, auditPath);
+
     removeFileQuietly(auditStage);
     removeFileQuietly(outputStage);
 
-    return { path: auditPath, error };
+    return rollback
+      ? { path: auditPath, error, rollback }
+      : { path: auditPath, error };
   }
 
   try {
     renameSync(outputStage, outputPath);
   } catch (error) {
     removeFileQuietly(auditPath);
-    restoreBackup(backup, auditPath);
+
+    const rollback = restoreBackup(backup, auditPath);
+
     removeFileQuietly(outputStage);
 
-    return { path: outputPath, error };
+    return rollback
+      ? { path: outputPath, error, rollback }
+      : { path: outputPath, error };
   }
 
   removeFileQuietly(backup);

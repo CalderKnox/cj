@@ -26,7 +26,7 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
 只有显式 `--no-strict` 的 `--rebuild` / `--restore` 才会写出 `status: "unverified"` 的结果（stderr 给出 warning）；`--clean` 永不接受 unverified。审计状态缺失、未知、畸形（result / audit 形状无效）或未经 `--no-strict` 的 unverified 一律按 fail-closed 处理：退出码 1，不写结果输出（stdout / `--output`）。
 
-verified 模式同时给出 `--output` 与 `--audit` 时，两份结果先写入暂存文件再发布：审计写失败不会产出输出，输出写失败不会留下本次运行的审计文件（已有审计文件恢复原内容）。
+verified 模式同时给出 `--output` 与 `--audit` 时，两份结果先以独占方式写入并刷新暂存文件（保留已有目标文件的权限位）再发布：审计写失败不会产出输出，输出写失败不会留下本次运行的审计文件（已有审计文件恢复原内容；回滚重命名失败时改用复制恢复并清理备份，仍失败则在 stderr 报告保留的备份路径）。stdout 写入失败同样按失败关闭处理：向 stderr 报告诊断并返回退出码 1。
 
 ### 模式推断规则
 
@@ -140,7 +140,7 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 - **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示
   分析置信度，不是 CLI 失败。
 - **1**：参数错误、未知分析层、输入不可读 / 非 UTF-8、观察或 trace 文件
-  不可读、写出失败、分析器抛错、读取 `package.json` 版本失败（含版本非字符串），或 verified 模式回退 / 拒绝未授权、未知或畸形的审计状态。
+  不可读、写出失败（含 stdout 写入失败或回滚失败）、分析器抛错、读取 `package.json` 版本失败（含版本非字符串），或 verified 模式回退 / 拒绝未授权、未知或畸形的审计状态。
 
 `--analyze` 的输出是一个稳定、可序列化的 JSON 报告，主要字段：
 

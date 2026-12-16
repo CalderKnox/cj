@@ -450,6 +450,134 @@ describe("runCli output-path safety", () => {
 
     expect(io.stderrText()).toMatch(/not valid UTF-8/);
   });
+
+  it("refuses symlink and hardlink aliases of the input for outputs", async () => {
+    const inputPath = path.join(directory, "alias-input.js");
+    const symlinkOutput = path.join(directory, "alias-symlink.js");
+    const hardlinkOutput = path.join(directory, "alias-hardlink.js");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
+
+    try {
+      fs.symlinkSync(inputPath, symlinkOutput);
+    } catch {
+      return;
+    }
+
+    const symlinkIo = makeIo();
+    await expect(
+      runCli([inputPath, "--deobfuscate", "-o", symlinkOutput], symlinkIo)
+    ).resolves.toBe(1);
+    expect(symlinkIo.stderrText()).toMatch(/input file/);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe("var a; a = 1;");
+
+    try {
+      fs.linkSync(inputPath, hardlinkOutput);
+    } catch {
+      return;
+    }
+
+    const hardlinkIo = makeIo();
+    await expect(
+      runCli([inputPath, "--rebuild", "-o", hardlinkOutput], hardlinkIo)
+    ).resolves.toBe(1);
+    expect(hardlinkIo.stderrText()).toMatch(/input file/);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe("var a; a = 1;");
+  });
+
+  it("refuses case-only collisions across non-existent output and audit paths", async () => {
+    const inputPath = path.join(directory, "case-input.js");
+    const variantInput = path.join(directory, "CASE-INPUT.JS");
+    fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
+
+    const inputStat = fs.statSync(inputPath);
+    let caseInsensitive = false;
+
+    try {
+      const variantStat = fs.statSync(variantInput);
+
+      caseInsensitive =
+        variantStat.dev === inputStat.dev && variantStat.ino === inputStat.ino;
+    } catch {
+      caseInsensitive = false;
+    }
+
+    if (!caseInsensitive) {
+      return;
+    }
+
+    const inputIo = makeIo();
+    await expect(
+      runCli([inputPath, "--deobfuscate", "-o", variantInput], inputIo)
+    ).resolves.toBe(1);
+    expect(inputIo.stderrText()).toMatch(/input file/);
+    expect(fs.readFileSync(inputPath, "utf-8")).toBe("var a; a = 1;");
+
+    const output = path.join(directory, "missing-case-out.js");
+    const audit = path.join(directory, "MISSING-CASE-OUT.JS");
+    const pairIo = makeIo();
+    await expect(
+      runCli([inputPath, "--rebuild", "-o", output, "--audit", audit], pairIo)
+    ).resolves.toBe(1);
+    expect(pairIo.stderrText()).toMatch(/same file/);
+    expect(fs.existsSync(output)).toBe(false);
+    expect(fs.existsSync(audit)).toBe(false);
+  });
+});
+
+describe("runCli stdout write failures", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-cli-stdout-"));
+  const inputPath = path.join(directory, "input.js");
+
+  afterAll(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  it.each(["--help", "--version", "--analyze", "--deobfuscate", "--rebuild"])(
+    "fails closed when writing stdout for %s",
+    async (flag) => {
+      fs.writeFileSync(
+        inputPath,
+        "(function () { var unused; return 12; })();",
+        "utf-8"
+      );
+      const stderr: string[] = [];
+      const argv =
+        flag === "--help" || flag === "--version" ? [flag] : [inputPath, flag];
+      const io = {
+        stdout: {
+          write: () => {
+            throw new Error("EPIPE: broken pipe");
+          },
+        },
+        stderr: {
+          write: (chunk: string) => {
+            stderr.push(chunk);
+          },
+        },
+      };
+
+      await expect(runCli(argv, io)).resolves.toBe(1);
+      expect(stderr.join("")).toContain("cannot write stdout");
+      expect(stderr.join("")).toContain("EPIPE: broken pipe");
+    }
+  );
+
+  it("returns exit code 1 when reporting the stdout failure also throws", async () => {
+    const io = {
+      stdout: {
+        write: () => {
+          throw new Error("EPIPE");
+        },
+      },
+      stderr: {
+        write: () => {
+          throw new Error("stderr closed");
+        },
+      },
+    };
+
+    await expect(runCli(["--help"], io)).resolves.toBe(1);
+  });
 });
 
 describe("runCli verified output/audit transaction", () => {
@@ -526,5 +654,50 @@ describe("runCli verified output/audit transaction", () => {
 
     expect(io.stderrText()).toContain("cannot write");
     expect(fs.existsSync(auditPath)).toBe(false);
+  });
+
+  it("preserves existing output and audit permissions without temp leftovers", async () => {
+    const permDirectory = path.join(directory, "permissions");
+    const permInput = path.join(permDirectory, "input.js");
+    const permOutput = path.join(permDirectory, "output.js");
+    const permAudit = path.join(permDirectory, "audit.json");
+    fs.mkdirSync(permDirectory, { recursive: true });
+    fs.writeFileSync(
+      permInput,
+      "(function () { var unused; return 11; })();",
+      "utf-8"
+    );
+    fs.writeFileSync(permOutput, "previous-output", "utf-8");
+    fs.writeFileSync(permAudit, "previous-audit", "utf-8");
+
+    if (process.platform !== "win32") {
+      fs.chmodSync(permOutput, 0o600);
+      fs.chmodSync(permAudit, 0o640);
+    }
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [permInput, "--rebuild", "-o", permOutput, "--audit", permAudit],
+        io
+      )
+    ).resolves.toBe(0);
+
+    expect(io.stderrText()).toBe("");
+    expect(fs.readFileSync(permOutput, "utf-8")).not.toContain("unused");
+    expect(JSON.parse(fs.readFileSync(permAudit, "utf-8")).status).toBe(
+      "verified"
+    );
+
+    if (process.platform !== "win32") {
+      expect(fs.statSync(permOutput).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(permAudit).mode & 0o777).toBe(0o640);
+    }
+
+    expect(fs.readdirSync(permDirectory).sort()).toEqual([
+      "audit.json",
+      "input.js",
+      "output.js",
+    ]);
   });
 });
