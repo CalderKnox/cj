@@ -138,21 +138,29 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
 
       AssignmentExpression(path) {
         const { left, right, operator } = path.node;
+        const aliasingOperator =
+          operator === "=" ||
+          operator === "||=" ||
+          operator === "&&=" ||
+          operator === "??=";
 
-        if (operator !== "=") {
-          if (
-            t.isIdentifier(left) &&
-            (operator === "||=" || operator === "&&=" || operator === "??=")
-          ) {
-            addAliasBinding(path.scope, left.name, right, context, onChange);
-          }
-
+        if (!aliasingOperator) {
           return;
         }
 
         if (t.isIdentifier(left)) {
           addAliasBinding(path.scope, left.name, right, context, onChange);
 
+          return;
+        }
+
+        if (t.isMemberExpression(left) || t.isOptionalMemberExpression(left)) {
+          collectHolderMemberWrite(left, right, path.scope, context, onChange);
+
+          return;
+        }
+
+        if (operator !== "=") {
           return;
         }
 
@@ -234,6 +242,154 @@ function addAliasBinding(
   if (changed) {
     onChange();
   }
+}
+
+/**
+ * 成员赋值 `holder.p = String.prototype` 让 holder 成为原型持有者：
+ * 后续对 `holder.p` / `holder[k]` 的读取或写入都可能是原型操作。
+ */
+function collectHolderMemberWrite(
+  left: t.MemberExpression | t.OptionalMemberExpression,
+  right: t.Node,
+  scope: Scope,
+  context: PrototypeAliasContext,
+  onChange: () => void
+) {
+  if (
+    !isPrototypeValue(right, scope, context) &&
+    !isPrototypeHolder(right, scope, context)
+  ) {
+    return;
+  }
+
+  const root = holderRootIdentifier(left);
+
+  if (!root) {
+    return;
+  }
+
+  const binding = scope.getBinding(root.name);
+
+  if (binding) {
+    markHolderBinding(binding, context, onChange);
+  }
+}
+
+function markHolderBinding(
+  binding: Binding,
+  context: PrototypeAliasContext,
+  onChange: () => void
+) {
+  const pending: Binding[] = [binding];
+  const visited = new Set<Binding>();
+
+  while (pending.length > 0) {
+    const current = pending.pop();
+
+    if (!current || visited.has(current)) {
+      continue;
+    }
+
+    visited.add(current);
+
+    if (!context.holderAliases.has(current)) {
+      context.holderAliases.add(current);
+      onChange();
+    }
+
+    for (const source of holderSourceBindings(current)) {
+      pending.push(source);
+    }
+  }
+}
+
+function holderSourceBindings(binding: Binding) {
+  const results = new Set<Binding>();
+
+  const collect = (node: t.Node | null | undefined, scope: Scope) => {
+    let current = node;
+
+    while (current) {
+      if (t.isParenthesizedExpression(current)) {
+        current = current.expression;
+
+        continue;
+      }
+
+      if (t.isSequenceExpression(current)) {
+        const last = current.expressions.at(-1);
+
+        if (!last) {
+          return;
+        }
+
+        current = last;
+
+        continue;
+      }
+
+      break;
+    }
+
+    if (!current) {
+      return;
+    }
+
+    if (t.isConditionalExpression(current)) {
+      collect(current.consequent, scope);
+      collect(current.alternate, scope);
+
+      return;
+    }
+
+    if (t.isLogicalExpression(current)) {
+      collect(current.left, scope);
+      collect(current.right, scope);
+
+      return;
+    }
+
+    if (t.isAssignmentExpression(current) && current.operator === "=") {
+      collect(current.right, scope);
+
+      return;
+    }
+
+    if (!t.isIdentifier(current)) {
+      return;
+    }
+
+    const source = scope.getBinding(current.name);
+
+    if (source) {
+      results.add(source);
+    }
+  };
+
+  const bindingPath = binding.path;
+
+  if (bindingPath.isVariableDeclarator()) {
+    const { id, init } = bindingPath.node;
+
+    if (init && t.isIdentifier(id)) {
+      collect(init, binding.scope);
+    }
+  }
+
+  for (const violation of binding.constantViolations) {
+    if (
+      violation.isAssignmentExpression() &&
+      t.isIdentifier(violation.node.left, { name: binding.identifier.name }) &&
+      (violation.node.operator === "=" ||
+        violation.node.operator === "||=" ||
+        violation.node.operator === "&&=" ||
+        violation.node.operator === "??=")
+    ) {
+      collect(violation.node.right, violation.scope);
+    }
+  }
+
+  return results;
 }
 
 /** `{ prototype: p } = String` 形式的解构别名。 */

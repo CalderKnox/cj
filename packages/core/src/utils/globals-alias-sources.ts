@@ -1,5 +1,17 @@
-import type { Binding, NodePath, Scope } from "@babel/traverse";
+import type { Binding, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
+
+import {
+  elementSourcesAt,
+  functionCallSitesOf,
+  receiverPropertyWriteSources,
+  staticMemberKey,
+  staticObjectPropertyName,
+  unwrapValueNode,
+} from "./globals-alias-values.js";
+import type { ExpressionSource } from "./globals-alias-values.js";
+
+export { staticMemberKey, staticObjectPropertyName, unwrapValueNode };
 
 /** 全局对象（脚本顶层 `this` 与常见宿主 / 引擎别名）。 */
 const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
@@ -17,11 +29,6 @@ export function isGlobalObjectExpression(
   scope: Scope | null | undefined
 ) {
   return isGlobalObjectExpressionNode(node, scope, new Set<Binding>());
-}
-
-interface ExpressionSource {
-  readonly node: t.Node;
-  readonly scope: Scope;
 }
 
 type IsGlobalObjectExpressionNode = (
@@ -103,35 +110,6 @@ const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
 
   return false;
 };
-
-/** Unwrap parentheses and take the last expression of a sequence. */
-export function unwrapValueNode(node: t.Node | null | undefined) {
-  let current = node;
-
-  while (current) {
-    if (t.isParenthesizedExpression(current)) {
-      current = current.expression;
-
-      continue;
-    }
-
-    if (t.isSequenceExpression(current)) {
-      const last = current.expressions.at(-1);
-
-      if (!last) {
-        return null;
-      }
-
-      current = last;
-
-      continue;
-    }
-
-    return current;
-  }
-
-  return null;
-}
 
 /**
  * `const g = globalThis` / `var g; g = globalThis` 这类稳定别名同样指向全局对象；
@@ -335,79 +313,37 @@ const paramCallArgumentSources: ParamCallArgumentSources = (binding, seen) => {
     return [];
   }
 
-  const callPaths: NodePath<t.CallExpression>[] = [];
-  const parent = functionPath.parentPath;
-
-  if (parent?.isCallExpression() && parent.node.callee === functionNode) {
-    callPaths.push(parent);
-  } else {
-    const functionBinding = functionBindingOfPath(functionNode, functionPath);
-
-    if (functionBinding) {
-      for (const reference of functionBinding.referencePaths) {
-        const referenceParent = reference.parentPath;
-
-        if (
-          referenceParent?.isCallExpression() &&
-          referenceParent.node.callee === reference.node
-        ) {
-          callPaths.push(referenceParent);
-        }
-      }
-    }
-  }
-
+  const callSites = functionCallSitesOf(functionNode, functionPath);
   const sources: ExpressionSource[] = [];
 
-  for (const callPath of callPaths) {
-    const argument = callPath.node.arguments[paramIndex];
+  for (const callSite of callSites) {
+    const argumentSources = callSite.applyArray
+      ? elementSourcesAt(
+          callSite.applyArray.elements,
+          paramIndex,
+          callSite.scope
+        ).sources
+      : elementSourcesAt(
+          callSite.arguments.slice(callSite.argumentStart),
+          paramIndex,
+          callSite.scope
+        ).sources;
 
-    if (!argument || t.isSpreadElement(argument)) {
-      continue;
+    for (const argumentSource of argumentSources) {
+      sources.push(
+        ...patternValueSources(
+          param,
+          binding.identifier,
+          argumentSource,
+          functionScope,
+          seen
+        )
+      );
     }
-
-    sources.push(
-      ...patternValueSources(
-        param,
-        binding.identifier,
-        { node: argument, scope: callPath.scope },
-        functionScope,
-        seen
-      )
-    );
   }
 
   return sources;
 };
-
-function functionBindingOfPath(
-  functionNode: t.Function,
-  functionPath: NodePath<t.Node>
-) {
-  if (t.isFunctionDeclaration(functionNode) && functionNode.id) {
-    return (
-      functionPath.parentPath?.scope.getBinding(functionNode.id.name) ??
-      functionPath.scope.getBinding(functionNode.id.name) ??
-      null
-    );
-  }
-
-  const parent = functionPath.parentPath;
-
-  if (parent?.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
-    return parent.scope.getBinding(parent.node.id.name) ?? null;
-  }
-
-  if (
-    parent?.isAssignmentExpression() &&
-    parent.node.right === functionNode &&
-    t.isIdentifier(parent.node.left)
-  ) {
-    return parent.scope.getBinding(parent.node.left.name) ?? null;
-  }
-
-  return null;
-}
 
 type PatternValueSources = (
   pattern: t.Node,
@@ -559,104 +495,6 @@ const patternValueSources: PatternValueSources = (
   return results;
 };
 
-type ReceiverPropertyWriteSources = (
-  receiver: ExpressionSource,
-  key: string | null
-) => ExpressionSource[];
-
-const receiverPropertyWriteSources: ReceiverPropertyWriteSources = (
-  receiver,
-  key
-) => {
-  const node = unwrapValueNode(receiver.node);
-
-  if (!node) {
-    return [];
-  }
-
-  if (t.isConditionalExpression(node)) {
-    return [
-      ...receiverPropertyWriteSources(
-        { node: node.consequent, scope: receiver.scope },
-        key
-      ),
-      ...receiverPropertyWriteSources(
-        { node: node.alternate, scope: receiver.scope },
-        key
-      ),
-    ];
-  }
-
-  if (t.isLogicalExpression(node)) {
-    return [
-      ...receiverPropertyWriteSources(
-        { node: node.left, scope: receiver.scope },
-        key
-      ),
-      ...receiverPropertyWriteSources(
-        { node: node.right, scope: receiver.scope },
-        key
-      ),
-    ];
-  }
-
-  if (!t.isIdentifier(node)) {
-    return [];
-  }
-
-  const binding = receiver.scope.getBinding(node.name);
-
-  if (!binding) {
-    return [];
-  }
-
-  const results: ExpressionSource[] = [];
-
-  for (const reference of binding.referencePaths) {
-    const memberPath = reference.parentPath;
-
-    if (!memberPath?.node) {
-      continue;
-    }
-
-    if (
-      (!t.isMemberExpression(memberPath.node) &&
-        !t.isOptionalMemberExpression(memberPath.node)) ||
-      memberPath.node.object !== reference.node
-    ) {
-      continue;
-    }
-
-    const memberKey = staticMemberKey(memberPath.node);
-
-    if (key != null && memberKey != null && memberKey !== key) {
-      continue;
-    }
-
-    const assignmentPath = memberPath.parentPath;
-
-    if (
-      !assignmentPath?.isAssignmentExpression() ||
-      assignmentPath.node.left !== memberPath.node ||
-      !(
-        assignmentPath.node.operator === "=" ||
-        assignmentPath.node.operator === "||=" ||
-        assignmentPath.node.operator === "&&=" ||
-        assignmentPath.node.operator === "??="
-      )
-    ) {
-      continue;
-    }
-
-    results.push({
-      node: assignmentPath.node.right,
-      scope: assignmentPath.scope,
-    });
-  }
-
-  return results;
-};
-
 type MemberPropertySourcesFromValue = (
   source: ExpressionSource,
   key: string | null,
@@ -680,80 +518,105 @@ const memberPropertySourcesFromValue: MemberPropertySourcesFromValue = (
     }
 
     if (t.isObjectExpression(node)) {
-      for (const property of node.properties) {
-        if (t.isSpreadElement(property)) {
-          results.push(
-            ...memberPropertySourcesFromValue(
-              { node: property.argument, scope: candidate.scope },
-              key,
-              seen
-            )
-          );
-
-          continue;
-        }
-
-        if (
-          !t.isObjectProperty(property) ||
-          !objectPropertyMayMatchKey(property, key)
-        ) {
-          continue;
-        }
-
-        results.push({ node: property.value, scope: candidate.scope });
-      }
-
+      results.push(...objectMemberSources(node, key, candidate.scope, seen));
       continue;
     }
 
     if (t.isArrayExpression(node)) {
-      if (key == null) {
-        for (const element of node.elements) {
-          if (element && !t.isSpreadElement(element)) {
-            results.push({ node: element, scope: candidate.scope });
-          }
-        }
-
-        continue;
-      }
-
-      const index = arrayIndexFromKey(key);
-
-      if (index == null) {
-        continue;
-      }
-
-      let spreadBefore = false;
-      let element: t.Expression | t.SpreadElement | null = null;
-
-      for (let cursor = 0; cursor <= index; cursor += 1) {
-        const current = node.elements[cursor];
-
-        if (current == null) {
-          continue;
-        }
-
-        if (t.isSpreadElement(current)) {
-          if (cursor <= index) {
-            spreadBefore = true;
-          }
-
-          break;
-        }
-
-        if (cursor === index) {
-          element = current;
-        }
-      }
-
-      if (!spreadBefore && element && !t.isSpreadElement(element)) {
-        results.push({ node: element, scope: candidate.scope });
-      }
+      results.push(...arrayMemberSources(node, key, candidate.scope));
     }
   }
 
   return results;
 };
+
+function objectMemberSources(
+  node: t.ObjectExpression,
+  key: string | null,
+  scope: Scope,
+  seen: Set<Binding>
+) {
+  const results: ExpressionSource[] = [];
+
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property)) {
+      results.push(
+        ...memberPropertySourcesFromValue(
+          { node: property.argument, scope },
+          key,
+          seen
+        )
+      );
+      continue;
+    }
+
+    if (t.isObjectMethod(property)) {
+      if (property.kind === "get" && objectMethodMayMatchKey(property, key)) {
+        results.push(...getterReturnSources(property, scope));
+      }
+      continue;
+    }
+
+    if (
+      t.isObjectProperty(property) &&
+      objectPropertyMayMatchKey(property, key)
+    ) {
+      results.push({ node: property.value, scope });
+    }
+  }
+
+  return results;
+}
+
+function arrayMemberSources(
+  node: t.ArrayExpression,
+  key: string | null,
+  scope: Scope
+) {
+  const results: ExpressionSource[] = [];
+
+  if (key == null) {
+    for (const element of node.elements) {
+      if (element && !t.isSpreadElement(element)) {
+        results.push({ node: element, scope });
+      }
+    }
+
+    return results;
+  }
+
+  const index = arrayIndexFromKey(key);
+
+  if (index == null) {
+    return results;
+  }
+
+  let spreadBefore = false;
+  let element: t.Expression | t.SpreadElement | null = null;
+
+  for (let cursor = 0; cursor <= index; cursor += 1) {
+    const current = node.elements[cursor];
+
+    if (current == null) {
+      continue;
+    }
+
+    if (t.isSpreadElement(current)) {
+      spreadBefore = true;
+      break;
+    }
+
+    if (cursor === index) {
+      element = current;
+    }
+  }
+
+  if (!spreadBefore && element && !t.isSpreadElement(element)) {
+    results.push({ node: element, scope });
+  }
+
+  return results;
+}
 
 function objectPropertyMayMatchKey(
   property: t.ObjectProperty,
@@ -770,6 +633,98 @@ function objectPropertyMayMatchKey(
   }
 
   return property.computed;
+}
+
+function objectMethodMayMatchKey(method: t.ObjectMethod, key: string | null) {
+  if (key == null) {
+    return true;
+  }
+
+  if (!method.computed) {
+    if (t.isIdentifier(method.key)) {
+      return method.key.name === key;
+    }
+
+    if (t.isStringLiteral(method.key)) {
+      return method.key.value === key;
+    }
+
+    if (t.isNumericLiteral(method.key) || t.isBigIntLiteral(method.key)) {
+      return String(method.key.value) === key;
+    }
+
+    return false;
+  }
+
+  if (t.isStringLiteral(method.key)) {
+    return method.key.value === key;
+  }
+
+  if (t.isNumericLiteral(method.key)) {
+    return String(method.key.value) === key;
+  }
+
+  return true;
+}
+
+type GetterReturnSources = (
+  method: t.ObjectMethod,
+  scope: Scope
+) => ExpressionSource[];
+
+const getterReturnSources: GetterReturnSources = (method, scope) => {
+  const results: ExpressionSource[] = [];
+
+  collectGetterReturnSources(method.body, scope, results);
+
+  return results;
+};
+
+type CollectGetterReturnSources = (
+  node: t.Node | null | undefined,
+  scope: Scope,
+  results: ExpressionSource[]
+) => void;
+
+const collectGetterReturnSources: CollectGetterReturnSources = (
+  node,
+  scope,
+  results
+) => {
+  if (!node || t.isFunction(node) || t.isClass(node)) {
+    return;
+  }
+
+  if (t.isReturnStatement(node)) {
+    if (node.argument) {
+      results.push({ node: node.argument, scope });
+    }
+
+    return;
+  }
+
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+    const child = Reflect.get(node, key);
+
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        if (isAstNode(item)) {
+          collectGetterReturnSources(item, scope, results);
+        }
+      }
+    } else if (isAstNode(child)) {
+      collectGetterReturnSources(child, scope, results);
+    }
+  }
+};
+
+function isAstNode(value: unknown): value is t.Node {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    typeof value.type === "string"
+  );
 }
 
 function arrayIndexFromKey(key: string) {
@@ -816,57 +771,3 @@ const patternContainsIdentifier: PatternContainsIdentifier = (
 
   return false;
 };
-
-/** 对象属性键的静态字符串形式；无法静态确定时返回 null。 */
-export function staticObjectPropertyName(property: t.Node | null | undefined) {
-  if (!property || property.type !== "ObjectProperty") {
-    return null;
-  }
-
-  const { key, computed } = property;
-
-  if (!computed) {
-    if (key.type === "Identifier") {
-      return key.name;
-    }
-
-    if (key.type === "StringLiteral") {
-      return key.value;
-    }
-
-    if (key.type === "NumericLiteral" || key.type === "BigIntLiteral") {
-      return String(key.value);
-    }
-
-    return null;
-  }
-
-  if (key.type === "StringLiteral") {
-    return key.value;
-  }
-
-  if (key.type === "NumericLiteral") {
-    return String(key.value);
-  }
-
-  return null;
-}
-
-/** 成员访问的静态键；计算键非字符串 / 数字字面量时返回 null。 */
-export function staticMemberKey(
-  node: t.MemberExpression | t.OptionalMemberExpression
-) {
-  if (!node.computed && node.property?.type === "Identifier") {
-    return node.property.name;
-  }
-
-  if (node.computed && node.property?.type === "StringLiteral") {
-    return node.property.value;
-  }
-
-  if (node.computed && node.property?.type === "NumericLiteral") {
-    return String(node.property.value);
-  }
-
-  return null;
-}
