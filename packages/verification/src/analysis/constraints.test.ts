@@ -308,6 +308,131 @@ describe(solveConstraints, () => {
     ).toBe(false);
   });
 
+  it("rejects contradictory cross-category deductions against strict bounds", () => {
+    const valueVsBound = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "type",
+        definite: false,
+        kind: "eq",
+        left: symbol("n"),
+        right: constant("text"),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        source: "type",
+        kind: "gt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(
+      valueVsBound.deductions.some((entry) => entry.kind === "value")
+    ).toBe(false);
+
+    const typeVsBound = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "type",
+        definite: false,
+        kind: "type",
+        left: symbol("n"),
+        right: constant("string"),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        source: "type",
+        kind: "gt",
+        left: symbol("n"),
+        right: constant(5),
+      }),
+    ]);
+
+    expect(
+      typeVsBound.deductions.some(
+        (entry) => entry.kind === "type" && entry.value === "string"
+      )
+    ).toBe(false);
+
+    const truthinessVsBound = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "type",
+        definite: false,
+        kind: "falsy",
+        left: symbol("n"),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        source: "type",
+        kind: "lt",
+        left: symbol("n"),
+        right: constant(0),
+      }),
+    ]);
+
+    expect(
+      truthinessVsBound.deductions.some((entry) => entry.kind === "truthiness")
+    ).toBe(false);
+
+    const agreeingTruthy = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "type",
+        definite: false,
+        kind: "truthy",
+        left: symbol("n"),
+      }),
+      symbolicConstraint({
+        id: "c1",
+        source: "type",
+        kind: "gt",
+        left: symbol("n"),
+        right: constant(0),
+      }),
+    ]);
+
+    expect(
+      agreeingTruthy.deductions.some(
+        (entry) => entry.kind === "truthiness" && entry.value === "truthy"
+      )
+    ).toBe(true);
+  });
+
+  it("treats NaN relational bounds and inverted ranges as opaque", () => {
+    const nanBound = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "type",
+        kind: "lt",
+        left: symbol("n"),
+        right: constant(Number.NaN),
+      }),
+    ]);
+
+    expect(nanBound.stats.opaque).toBe(1);
+    expect(nanBound.complete).toBe(false);
+
+    const invertedRange = solveConstraints([
+      symbolicConstraint({
+        id: "c0",
+        source: "abstract",
+        definite: false,
+        kind: "range",
+        left: symbol("r"),
+        min: 5,
+        max: 1,
+      }),
+    ]);
+
+    expect(invertedRange.stats.opaque).toBe(1);
+    expect(invertedRange.complete).toBe(false);
+    expect(
+      invertedRange.deductions.some((entry) => entry.kind === "range")
+    ).toBe(false);
+  });
+
   it("marks unsupported constraints opaque instead of dropping them", () => {
     const solved = solveConstraints([
       {
@@ -376,6 +501,51 @@ describe(solveConstraints, () => {
     expect(JSON.stringify(solveConstraints(collected.constraints))).toBe(
       JSON.stringify(solveConstraints(collected.constraints))
     );
+  });
+
+  it("records unsupported symbolic constraints as opaque instead of dropping them", () => {
+    const { fixture, symbolicResults } = analyze(`
+      function f(a) { if (a.x) { return 1; } return 2; }
+    `);
+    const collected = collectConstraints({
+      programCFG: fixture,
+      symbolicResults,
+    });
+    const solved = solveConstraints(collected.constraints);
+
+    expect(collected.constraints.some((entry) => entry.kind === "truthy")).toBe(
+      true
+    );
+    expect(solved.stats.opaque).toBeGreaterThan(0);
+    expect(solved.complete).toBe(false);
+    expect(solved.limitations).toContain("constraints-opaque");
+  });
+
+  it("fails closed when the symbolic result is incomplete or truncated", () => {
+    const fixture = buildFixture(`
+      function f(a) { if (a) { return 1; } return 2; }
+    `);
+    const cfg = defined(fixture.functions.find((entry) => entry.name === "f"));
+    const partial = {
+      ...executeSymbolically(cfg),
+      complete: false,
+      truncated: true,
+    };
+    const collected = collectConstraints({
+      programCFG: fixture,
+      symbolicResults: new Map([[cfg.id, partial]]),
+    });
+
+    expect(collected.truncated).toBe(false);
+    expect(collected.complete).toBe(false);
+    expect(collected.limitations).toContain("constraints-input-incomplete");
+
+    const solved = solveConstraints(collected.constraints, {
+      collectionTruncated: !collected.complete,
+    });
+
+    expect(solved.complete).toBe(false);
+    expect(solved.stats.collectionComplete).toBe(false);
   });
 
   it("does not derive deductions from incomplete or unconverged abstract results", () => {

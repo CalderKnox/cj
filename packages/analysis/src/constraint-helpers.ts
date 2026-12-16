@@ -164,7 +164,10 @@ export function proposeDeductions(
 
   const truthiness = combinedTruthiness(fact);
 
-  if (truthiness && truthinessConsistentWithFact(fact, truthiness)) {
+  if (
+    truthiness &&
+    truthinessConsistentWithFact(fact, truthiness, strictness)
+  ) {
     deductions.push({
       term,
       bindingKey,
@@ -197,6 +200,12 @@ export function valueConsistentWithFact(
 ) {
   if (fact.nullish) {
     return false;
+  }
+
+  if (fact.lower != null || fact.upper != null) {
+    if (typeof value !== "number") {
+      return false;
+    }
   }
 
   for (const type of fact.types) {
@@ -257,6 +266,10 @@ export function typeConsistentWithFact(fact: ConstraintFact, type: string) {
     return false;
   }
 
+  if ((fact.lower != null || fact.upper != null) && type !== "number") {
+    return false;
+  }
+
   for (const entry of [
     ...fact.constants.values(),
     ...fact.mayConstants.values(),
@@ -291,6 +304,14 @@ export function rangeConsistentWithFact(
   entry: { readonly min: number; readonly max: number }
 ) {
   if (fact.nullish) {
+    return false;
+  }
+
+  if (entry.min > entry.max) {
+    return false;
+  }
+
+  if (entry.min === entry.max && fact.impossible.has(equalityKey(entry.min))) {
     return false;
   }
 
@@ -335,10 +356,34 @@ export function rangeConsistentWithFact(
 /** truthiness 是否与事实的常量 / 区间 / 类型观察一致。 */
 export function truthinessConsistentWithFact(
   fact: ConstraintFact,
-  truthiness: string
+  truthiness: string,
+  strictness: BoundStrictness = DEFAULT_BOUND_STRICTNESS
 ) {
   if (fact.nullish && truthiness === "truthy") {
     return false;
+  }
+
+  if (fact.lower != null || fact.upper != null) {
+    const impliesTruthy =
+      (fact.lower != null &&
+        (fact.lower.value > 0 ||
+          (fact.lower.value === 0 && strictness.lower))) ||
+      (fact.upper != null &&
+        (fact.upper.value < 0 || (fact.upper.value === 0 && strictness.upper)));
+    const impliesFalsy =
+      fact.lower != null &&
+      fact.upper != null &&
+      fact.lower.value === 0 &&
+      fact.upper.value === 0 &&
+      !strictness.lower &&
+      !strictness.upper;
+
+    if (
+      (truthiness === "truthy" && !impliesTruthy) ||
+      (truthiness === "falsy" && !impliesFalsy)
+    ) {
+      return false;
+    }
   }
 
   for (const entry of [
@@ -362,6 +407,14 @@ export function truthinessConsistentWithFact(
 
   for (const type of fact.types) {
     const classification = TYPE_TRUTHINESS[type] ?? "ambiguous";
+
+    if (classification !== "ambiguous" && classification !== truthiness) {
+      return false;
+    }
+  }
+
+  for (const tag of fact.typeofs) {
+    const classification = TYPE_TRUTHINESS[tag] ?? "ambiguous";
 
     if (classification !== "ambiguous" && classification !== truthiness) {
       return false;
@@ -473,6 +526,7 @@ export function relationalPair(constraint: CollectedConstraint) {
     left.ok &&
     !right.ok &&
     typeof left.value === "number" &&
+    !Number.isNaN(left.value) &&
     constraint.right
   ) {
     return {
@@ -486,6 +540,7 @@ export function relationalPair(constraint: CollectedConstraint) {
     right.ok &&
     !left.ok &&
     typeof right.value === "number" &&
+    !Number.isNaN(right.value) &&
     constraint.left
   ) {
     return {
@@ -575,9 +630,15 @@ export function isSupportedConstraint(
   }
 
   if (constraint.kind === "range") {
+    const min = constraint.min;
+    const max = constraint.max;
+
     return (
-      Number.isFinite(constraint.min) &&
-      Number.isFinite(constraint.max) &&
+      typeof min === "number" &&
+      typeof max === "number" &&
+      Number.isFinite(min) &&
+      Number.isFinite(max) &&
+      min <= max &&
       Boolean(constraint.left && isConstraintTerm(constraint.left))
     );
   }

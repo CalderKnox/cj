@@ -112,16 +112,22 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
     return true;
   };
   const symbolicResults = asMap(context.symbolicResults);
+  let inputIncomplete = false;
+  let symbolicIncomplete = false;
 
   for (const cfg of cfgs) {
     const result = symbolicResults.get(cfg.id);
 
+    if (result && (result.complete !== true || result.truncated === true)) {
+      // 不完整的符号执行只给出部分路径；其约束仍可用于路径内矛盾检测，
+      // 但收集结果不能声明 complete。
+      symbolicIncomplete = true;
+    }
+
     for (const path of sortedPaths(result?.paths ?? [])) {
       for (const raw of path.constraints) {
-        if (!isSupportedConstraint(raw)) {
-          continue;
-        }
-
+        // 未支持的约束也必须保留下来交给求解器计为 opaque，
+        // 静默丢弃会让 complete 误报为 true。
         const added = push({
           source: "symbolic",
           definite: true,
@@ -149,8 +155,6 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
     }
   }
 
-  let inputIncomplete = false;
-
   if (!truncated) {
     inputIncomplete = collectAbstractFacts(
       cfgs,
@@ -162,13 +166,17 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
   if (!truncated && !inputIncomplete) {
     const typeResults = context.typeResults ?? null;
 
-    if (typeResults?.complete === false) {
+    if (typeResults != null && typeResults.complete !== true) {
       // An incomplete type layer can carry facts derived from partial upstream
       // evidence; do not turn them into global may-facts.
       inputIncomplete = true;
     } else {
       collectTypeFacts(typeResults, push);
     }
+  }
+
+  if (symbolicIncomplete) {
+    inputIncomplete = true;
   }
 
   if (truncated) {
