@@ -1,3 +1,5 @@
+import * as t from "@babel/types";
+
 import type { FunctionCFG } from "./cfg.js";
 import { isFunctionNode } from "./op-ast.js";
 import {
@@ -11,6 +13,47 @@ import type { ClosureAccessKeys, ReferencePath } from "./reference-types.js";
 
 type ClosureKeyFor = (path: ReferencePath, name: string) => string;
 type PathInput = ReferencePathInput;
+
+/** 最近的真实函数 / Program 边界；class static block 与字段初始化器内联在外层函数中。 */
+function enclosingFunctionNode(path: PathInput | null | undefined = null) {
+  let current: PathInput | null = path;
+  let childNode: t.Node | null = null;
+
+  while (current?.node) {
+    const node = current.node;
+
+    if (node.type === "Program") {
+      return node;
+    }
+
+    if (isFunctionNode(node) && !isOuterEvaluatedPart(node, childNode)) {
+      return node;
+    }
+
+    childNode = node;
+    current = current.parentPath ?? null;
+  }
+
+  return null;
+}
+
+/** 方法的计算键 / 装饰器在外层作用域求值，不属于方法自身的函数边界。 */
+function isOuterEvaluatedPart(node: t.Node, child: t.Node | null) {
+  if (!child) {
+    return false;
+  }
+
+  if (
+    Reflect.get(node, "computed") === true &&
+    Reflect.get(node, "key") === child
+  ) {
+    return true;
+  }
+
+  const decorators = Reflect.get(node, "decorators");
+
+  return Array.isArray(decorators) && decorators.includes(child);
+}
 
 /**
  * 收集嵌套函数对**外层绑定**的读取与写入 key，以及未绑定全局名。
@@ -58,16 +101,19 @@ export function collectClosureAccessKeys(
       }
 
       if (!rootIsFunction) {
-        return targetPath.getFunctionParent?.() ? `global:${node.name}` : null;
+        const enclosing = enclosingFunctionNode(targetPath);
+        return enclosing && enclosing.type !== "Program"
+          ? `global:${node.name}`
+          : null;
       }
 
-      return targetPath.getFunctionParent?.()?.node === cfg.path.node
+      return enclosingFunctionNode(targetPath) === cfg.path.node
         ? null
         : `global:${node.name}`;
     }
 
-    const useFunction = targetPath.scope?.getFunctionParent?.() ?? null;
-    const defFunction = binding.scope?.getFunctionParent?.() ?? null;
+    const useFunction = enclosingFunctionNode(targetPath);
+    const defFunction = enclosingFunctionNode(binding.scope?.path ?? null);
 
     return useFunction === defFunction ? null : keyFor(target, node.name);
   };
@@ -125,6 +171,19 @@ export function collectClosureAccessKeys(
         return;
       }
 
+      case "MemberExpression":
+      case "OptionalMemberExpression": {
+        // 字段写入会改变根绑定所持对象的可观察状态；保守地按根绑定写入失效。
+        const root = memberRootIdentifier(targetPath);
+        const key = root ? resolve(root, "write") : null;
+
+        if (key != null) {
+          writes.add(key);
+        }
+
+        return;
+      }
+
       default: {
         return;
       }
@@ -159,6 +218,20 @@ export function collectClosureAccessKeys(
   });
 
   return { reads, writes } satisfies ClosureAccessKeys;
+}
+
+function memberRootIdentifier(path: PathInput) {
+  let current: PathInput | null = path;
+
+  while (
+    current?.node &&
+    (t.isMemberExpression(current.node) ||
+      t.isOptionalMemberExpression(current.node))
+  ) {
+    current = childPath(current, "object");
+  }
+
+  return current?.node && t.isIdentifier(current.node) ? current : null;
 }
 
 /** 只收集“可能被嵌套函数写入”的外层绑定 key。 */

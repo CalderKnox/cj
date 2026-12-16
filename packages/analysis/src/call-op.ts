@@ -274,6 +274,10 @@ export function buildCallOps(
     throw new TypeError("buildCallOps() requires table and referencesById");
   }
 
+  if (!Array.isArray(cfgs)) {
+    throw new TypeError("buildCallOps() cfgs must be an array of CFGs");
+  }
+
   // SAFETY: buildCallOps() is invoked with the BindingTable produced by the references layer.
   const bindingTable = table as BindingTable;
 
@@ -284,7 +288,14 @@ export function buildCallOps(
 
   for (const cfg of cfgs) {
     const references = referencesById.get(cfg.id);
-    const calls = references?.calls ?? [];
+
+    if (!references) {
+      throw new TypeError(
+        `buildCallOps() missing references for cfg ${cfg.id}`
+      );
+    }
+
+    const calls = references.calls ?? [];
     // SAFETY: extractReferences() stores tagged template records in this documented shape.
     const taggedTemplates = (references?.taggedTemplates ??
       []) as readonly TaggedTemplateReference[];

@@ -3,7 +3,14 @@ import * as t from "@babel/types";
 import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
 import type { CalleeIdentity } from "./call-shape.js";
-import { isExpressionFunction, isFunctionNode, staticKeyOf } from "./op-ast.js";
+import {
+  isClassNode,
+  isExpressionFunction,
+  isFunctionNode,
+  staticKeyOf,
+} from "./op-ast.js";
+import { childPath, childPaths, presentPath } from "./reference-path.js";
+import type { ReferencePathInput } from "./reference-path.js";
 
 type CallNode = t.CallExpression | t.NewExpression | t.OptionalCallExpression;
 
@@ -165,7 +172,7 @@ function functionNodeOfBinding(binding: Binding) {
     const init = declarator.get("init");
 
     if (init?.node && isExpressionFunction(init.node)) {
-      return init.node;
+      return bindingNodeOfBinding(binding, init.node);
     }
 
     return null;
@@ -188,33 +195,39 @@ function functionNodeOfBinding(binding: Binding) {
 }
 
 function bindingNodeOfBinding(binding: Binding, node: t.Node) {
-  if (node.type === "FunctionDeclaration" && hasBlockFunctionShadow(binding)) {
+  if (isAnnexBShadowCandidate(binding) && hasBlockFunctionShadow(binding)) {
     return null;
   }
 
   return node;
 }
 
+function isAnnexBShadowCandidate(binding: Binding) {
+  const { kind } = binding;
+
+  return kind === "var" || kind === "hoisted" || kind === "local";
+}
+
 const blockShadowCache = new WeakMap<Binding, boolean>();
 
-/** Annex B 块级同名函数声明可能重写外层函数绑定。 */
+/** Annex B 块级同名函数声明可能重写外层函数 / var 绑定。 */
 function hasBlockFunctionShadow(binding: Binding) {
   const cached = blockShadowCache.get(binding);
   if (cached !== undefined) return cached;
   let shadowed = false;
-  const node = binding.path?.node;
+  const declared = binding.path?.node;
+  const name =
+    binding.identifier?.name ??
+    (declared && t.isFunctionDeclaration(declared) ? declared.id?.name : null);
   const root = binding.scope?.path;
 
-  if (
-    node?.type === "FunctionDeclaration" &&
-    node.id &&
-    root?.traverse &&
-    root.node
-  ) {
-    const name = node.id.name;
+  if (name && root?.traverse && root.node) {
     root.traverse({
+      Class(path) {
+        path.skip();
+      },
       FunctionDeclaration(path) {
-        if (path.node === node || path.node.id?.name !== name) return;
+        if (path.node === declared || path.node.id?.name !== name) return;
         let ancestor: NodePath<t.Node> | null = path.parentPath;
         while (ancestor && ancestor !== root) {
           if (isFunctionNode(ancestor.node)) return;
@@ -412,7 +425,12 @@ function objectExpressionOf(objectPath: NodePath | null) {
     binding = null;
   }
 
-  if (!binding || binding.constant === false || hasMemberMutation(binding)) {
+  if (
+    !binding ||
+    binding.constant === false ||
+    hasMemberMutation(binding) ||
+    (isAnnexBShadowCandidate(binding) && hasBlockFunctionShadow(binding))
+  ) {
     return null;
   }
 
@@ -455,6 +473,11 @@ function hasMemberMutation(binding: Binding | null) {
     if (known === false) continue;
     seen.add(current);
 
+    if (isExportedBinding(current)) {
+      mutated = true;
+      break;
+    }
+
     for (const reference of current.referencePaths ?? []) {
       const parent = reference.parentPath;
 
@@ -476,6 +499,25 @@ function hasMemberMutation(binding: Binding | null) {
 
   mutationCache.set(binding, mutated);
   return mutated;
+}
+
+function isExportedBinding(binding: Binding) {
+  let declaration: NodePath | null = binding.path ?? null;
+
+  if (declaration?.isIdentifier()) {
+    declaration = declaration.parentPath;
+  }
+
+  if (declaration?.isVariableDeclarator()) {
+    declaration = declaration.parentPath;
+  }
+
+  const parent = declaration?.parentPath ?? null;
+
+  return Boolean(
+    parent &&
+    (parent.isExportNamedDeclaration() || parent.isExportDefaultDeclaration())
+  );
 }
 
 function aliasBindingOf(
@@ -612,32 +654,51 @@ function escapesReference(
   if (!parentPath?.node || !node) return false;
   const parentNode = parentPath.node;
 
-  if (
-    Reflect.get(parentNode, "computed") === true &&
-    Reflect.get(parentNode, "key") === node
-  ) {
-    // 计算键执行 ToPropertyKey：对象可能触发用户 valueOf / toString / Symbol.toPrimitive。
+  if (isComputedKeyReference(node, parentNode)) {
     return true;
   }
 
-  switch (parentNode.type) {
-    case "CallExpression":
-    case "OptionalCallExpression":
-    case "NewExpression": {
-      const args = Reflect.get(parentNode, "arguments");
+  if (
+    parentNode.type === "CallExpression" ||
+    parentNode.type === "OptionalCallExpression" ||
+    parentNode.type === "NewExpression"
+  ) {
+    return isCallArgumentReference(node, parentNode);
+  }
 
-      if (!Array.isArray(args)) {
-        return false;
-      }
+  return escapesByParentType(node, parentNode, wrapped, parentPath);
+}
 
-      for (const arg of args) {
-        if (arg === node) {
-          return true;
-        }
-      }
+function isComputedKeyReference(node: t.Node, parentNode: t.Node) {
+  return (
+    Reflect.get(parentNode, "computed") === true &&
+    Reflect.get(parentNode, "key") === node
+  );
+}
 
-      return false;
+function isCallArgumentReference(node: t.Node, parentNode: t.Node) {
+  const args = Reflect.get(parentNode, "arguments");
+
+  if (!Array.isArray(args)) {
+    return false;
+  }
+
+  for (const arg of args) {
+    if (arg === node) {
+      return true;
     }
+  }
+
+  return false;
+}
+
+function escapesByParentType(
+  node: t.Node,
+  parentNode: t.Node,
+  wrapped: boolean,
+  parentPath: NodePath
+) {
+  switch (parentNode.type) {
     case "AssignmentExpression": {
       return parentNode.right === node;
     }
@@ -647,8 +708,14 @@ function escapesReference(
     case "VariableDeclarator": {
       return wrapped && parentNode.init === node;
     }
-    case "ReturnStatement": {
+    case "ReturnStatement":
+    case "ThrowStatement": {
       return parentNode.argument === node;
+    }
+    case "JSXExpressionContainer":
+    case "JSXSpreadAttribute":
+    case "JSXSpreadChild": {
+      return true;
     }
     case "ArrowFunctionExpression": {
       return parentNode.body === node;
@@ -682,6 +749,10 @@ function escapesReference(
     }
     case "MemberExpression":
     case "OptionalMemberExpression": {
+      if (parentNode.object === node && isMutatingMemberCall(parentPath)) {
+        return true;
+      }
+
       return parentNode.computed && parentNode.property === node;
     }
     case "ClassProperty":
@@ -689,8 +760,23 @@ function escapesReference(
     case "ClassAccessorProperty": {
       return Reflect.get(parentNode, "value") === node;
     }
+    case "ForInStatement": {
+      return parentNode.right === node;
+    }
     case "ForOfStatement": {
       return parentNode.right === node;
+    }
+    case "ImportExpression": {
+      return parentNode.source === node;
+    }
+    case "ExportSpecifier": {
+      return parentNode.local === node;
+    }
+    case "ExportDefaultDeclaration": {
+      return parentNode.declaration === node;
+    }
+    case "ExportNamedDeclaration": {
+      return parentNode.declaration === node;
     }
     case "ObjectProperty": {
       return parentNode.value === node;
@@ -699,6 +785,41 @@ function escapesReference(
       return false;
     }
   }
+}
+
+const MUTATING_RECEIVER_METHODS = new Set([
+  "__defineGetter__",
+  "__defineSetter__",
+  "watch",
+  "unwatch",
+]);
+
+/** `o.__defineGetter__('m', ...)` 等旧式内建方法会直接改写接收者自身属性。 */
+function isMutatingMemberCall(memberPath: NodePath) {
+  const call = memberPath.parentPath?.node;
+
+  if (
+    !call ||
+    (call.type !== "CallExpression" &&
+      call.type !== "OptionalCallExpression") ||
+    Reflect.get(call, "callee") !== memberPath.node
+  ) {
+    return false;
+  }
+
+  const member = memberPath.node;
+
+  if (
+    !member ||
+    (member.type !== "MemberExpression" &&
+      member.type !== "OptionalMemberExpression")
+  ) {
+    return false;
+  }
+
+  const property = staticKeyOf(member.property, member.computed, "reference");
+
+  return property != null && MUTATING_RECEIVER_METHODS.has(property);
 }
 
 function objectLiteralMutatesReceiver(
@@ -731,27 +852,114 @@ function objectLiteralMutatesReceiver(
   return mutates;
 }
 
-function functionBodyMutatesReceiver(functionPath: NodePath) {
-  let mutates = false;
-
-  functionPath.traverse({
-    Class(path) {
-      path.skip();
-    },
-    Function(path) {
-      if (path.node.type !== "ArrowFunctionExpression") {
-        path.skip();
+function functionBodyMutatesReceiver(functionPath: ReferencePathInput) {
+  for (const key of ["params", "body"]) {
+    for (const child of childPaths(functionPath, key)) {
+      if (scanReceiverMutation(child)) {
+        return true;
       }
-    },
-    ThisExpression(path) {
-      if (thisReferenceMutates(path)) {
-        mutates = true;
-        path.stop();
-      }
-    },
-  });
+    }
+  }
 
-  return mutates;
+  return false;
+}
+
+function scanReceiverMutation(path: ReferencePathInput | null | undefined) {
+  const node = path?.node;
+
+  if (!node) {
+    return false;
+  }
+
+  if (t.isThisExpression(node) || t.isSuper(node)) {
+    const present = presentPath(path);
+
+    return present ? thisReferenceMutates(present) : false;
+  }
+
+  if (isFunctionNode(node)) {
+    if (t.isArrowFunctionExpression(node)) {
+      return scanChildrenForReceiverMutation(path);
+    }
+
+    return scanComputedKeyAndDecorators(path);
+  }
+
+  if (isClassNode(node)) {
+    return scanClassHeritageAndKeys(path);
+  }
+
+  return scanChildrenForReceiverMutation(path);
+}
+
+function scanChildrenForReceiverMutation(path: ReferencePathInput) {
+  for (const key of t.VISITOR_KEYS[path.node?.type ?? ""] ?? []) {
+    for (const child of childPaths(path, key)) {
+      if (scanReceiverMutation(child)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** 嵌套方法的计算键 / 装饰器在外层 this 中求值；参数与函数体拥有自己的 this。 */
+function scanComputedKeyAndDecorators(path: ReferencePathInput) {
+  const node = path.node;
+
+  if (Reflect.get(node ?? {}, "computed") === true) {
+    if (scanReceiverMutation(childPath(path, "key"))) {
+      return true;
+    }
+  }
+
+  for (const decorator of childPaths(path, "decorators")) {
+    if (scanReceiverMutation(decorator)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** 类继承表达式、装饰器与计算键在外层 this 中求值；方法体 / 字段值 / static block 不是。 */
+function scanClassHeritageAndKeys(path: ReferencePathInput) {
+  if (scanReceiverMutation(childPath(path, "superClass"))) {
+    return true;
+  }
+
+  for (const decorator of childPaths(path, "decorators")) {
+    if (scanReceiverMutation(decorator)) {
+      return true;
+    }
+  }
+
+  const body = childPath(path, "body");
+
+  if (!body?.node) {
+    return false;
+  }
+
+  for (const element of childPaths(body, "body")) {
+    if (!element?.node) {
+      continue;
+    }
+
+    for (const decorator of childPaths(element, "decorators")) {
+      if (scanReceiverMutation(decorator)) {
+        return true;
+      }
+    }
+
+    if (Reflect.get(element.node, "computed") === true) {
+      if (scanReceiverMutation(childPath(element, "key"))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function thisReferenceMutates(path: NodePath) {

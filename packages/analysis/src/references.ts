@@ -46,20 +46,7 @@ export type {
 type PathInput = ReferencePathInput;
 type CallPath = NodePath<CallNode>;
 
-/**
- * 绑定 / 引用索引：把 CFG 节点上的标识符出现分类为“定义、读取、写入、调用”。
- *
- * 这是数据流、污点、抽象解释和符号执行共享的前端。设计约束：
- * - **绑定身份**用表内稳定 key 表示（`b0`、`b1`…），不用名字，避免遮蔽混淆；
- * - 未声明的自由标识符用 `global:name`，成员访问用 `root.prop` 访问路径，
- *   动态下标记为 `[*]`，因此字段级污点与别名可以共用同一套 key；
- * - 函数 / 类字面量的**函数体不在这里展开**：嵌套函数各自有 CFG，
- *   跨过程信息由调用图与摘要负责；
- * - `var` / 函数声明会额外产生入口定义（提升语义），`let` / `const`
- *   不提升，使用点没有 reaching definition 时应视为未知而不是“未定义”。
- *
- * 提取结果是**读-only**视图，不修改 AST。
- */
+/** 把 CFG 节点上的标识符分类为定义、读取、写入与调用；只读视图，不修改 AST。 */
 const SKIP_KINDS = new Set([
   "entry",
   "exit",
@@ -69,15 +56,7 @@ const SKIP_KINDS = new Set([
   "finally",
 ]);
 
-/**
- * 创建绑定表；同一个表内同一个 Babel Binding 始终得到同一个 key。
- *
- * @returns {{
- *   keyOf: (binding: import("@babel/traverse").Binding | null | undefined, name: string) => string,
- *   describe: (key: string) => { key: string, name: string, kind: string | null } | null,
- *   entries: Map<string, { key: string, name: string, kind: string | null, binding: object }>,
- * }}
- */
+/** 创建绑定表；同一个 Babel Binding 始终得到同一个稳定 key。 */
 export function createBindingTable() {
   const keys = new WeakMap<Binding, string>();
   const byIdentifier = new WeakMap<t.Identifier, string>();
@@ -123,26 +102,7 @@ export function createBindingTable() {
   } satisfies ReferenceBindingTable;
 }
 
-/**
- * 从一张函数 CFG 提取引用索引。
- *
- * @param {import("./cfg.js").FunctionCFG} cfg
- * @param {ReturnType<typeof createBindingTable>} [table]
- * @returns {{
- *   cfg: object,
- *   table: ReturnType<typeof createBindingTable>,
- *   defs: ReferenceDef[],
- *   reads: ReferenceAccess[],
- *   writes: ReferenceAccess[],
- *   calls: ReferenceCall[],
- *   taggedTemplates: object[],
- *   entryDefs: ReferenceDef[],
- *   byNode: Map<number, { defs: ReferenceDef[], reads: ReferenceAccess[], writes: ReferenceAccess[], calls: ReferenceCall[], taggedTemplates: object[] }>,
- *   boundKeys: Set<string>,
- *   externalReads: ReferenceAccess[],
- *   externalWrites: ReferenceAccess[],
- * }}
- */
+/** 从一张函数 CFG 提取引用索引（定义、读写、调用与闭包外部键）。 */
 export function extractReferences(
   cfg: FunctionCFG,
   table: ReferenceBindingTable = createBindingTable()
@@ -261,6 +221,17 @@ function collectEntryDefinitions(context: ReferenceContext) {
 
   if (!path.isFunction()) {
     return;
+  }
+
+  if (path.isFunctionExpression() && path.node.id) {
+    addDef(context, index.entryDefs, {
+      nodeId: cfg.entry,
+      defKind: "function",
+      identifierPath: presentPath(childPath(path, "id")),
+      identifier: path.node.id,
+      path: presentPath(path),
+      accessPath: null,
+    });
   }
 
   const params = childPaths(path, "params");
@@ -484,19 +455,10 @@ function collectFromNode(
 
     case "catch": {
       if (t.isCatchClause(node.node) && node.node.param) {
-        const paramPath = node.path.isCatchClause()
+        collectCatchDefinitions(node.path, bucket, context);
+        const paramPath = node.path?.isCatchClause()
           ? childPath(node.path, "param")
           : null;
-        collectPatternDefinitions(paramPath, (identifierPath, identifier) => {
-          addDef(context, bucket.defs, {
-            nodeId: node.id,
-            defKind: "catch",
-            identifierPath,
-            identifier,
-            path: identifierPath,
-            accessPath: null,
-          });
-        });
         collectDefaultsFromPattern(paramPath, bucket, context);
       }
 
@@ -505,11 +467,13 @@ function collectFromNode(
 
     case "return":
     case "throw": {
-      if (
-        (node.path.isReturnStatement() || node.path.isThrowStatement()) &&
-        node.path.node.argument
-      ) {
-        walk(childPath(node.path, "argument"), bucket, context);
+      if (node.path.isReturnStatement() || node.path.isThrowStatement()) {
+        if (node.path.node.argument) {
+          walk(childPath(node.path, "argument"), bucket, context);
+        }
+      } else {
+        // 箭头函数表达式体在 CFG 中表示为隐式 return 节点。
+        walk(node.path, bucket, context);
       }
       return;
     }
@@ -568,6 +532,30 @@ function collectDeclarationDefinitions(
   });
 }
 
+function collectCatchDefinitions(
+  catchPath: PathInput | null | undefined,
+  bucket: ReferenceBucket,
+  context: ReferenceContext
+) {
+  const node = catchPath?.node;
+  if (!catchPath || !node || !t.isCatchClause(node) || !node.param) {
+    return;
+  }
+  collectPatternDefinitions(
+    childPath(catchPath, "param"),
+    (identifierPath, identifier) => {
+      addDef(context, bucket.defs, {
+        nodeId: bucket.nodeId,
+        defKind: "catch",
+        identifierPath,
+        identifier,
+        path: identifierPath,
+        accessPath: null,
+      });
+    }
+  );
+}
+
 function collectIteration(
   node: t.Node,
   path: PathInput,
@@ -577,20 +565,54 @@ function collectIteration(
   if (!t.isForInStatement(node) && !t.isForOfStatement(node)) {
     return;
   }
+  collectIterationParts(path, bucket, context, false);
+}
 
+/** 处理 `walk`（with 体 / class static block）中的语句级控制流节点。 */
+function handleWalkedNode(
+  path: PathInput,
+  bucket: ReferenceBucket,
+  context: ReferenceContext
+) {
+  if (path.isForInStatement() || path.isForOfStatement()) {
+    collectIterationParts(path, bucket, context, true);
+    return true;
+  }
+  if (!path.isAssignmentExpression()) {
+    if (path.isCatchClause()) {
+      collectCatchDefinitions(path, bucket, context);
+    }
+    return false;
+  }
   const left = childPath(path, "left");
-
-  if (!left?.node) {
-    return;
+  if (!left || (!left.isArrayPattern() && !left.isObjectPattern())) {
+    return false;
   }
-
-  if (left.isVariableDeclaration()) {
-    collectDeclaration(left.node, left, bucket, context);
-  } else {
-    collectPatternWrites(left, null, bucket, context);
-  }
-
+  // 解构赋值先求值 RHS，再按模式求值键 / 默认值并写入目标。
   walk(childPath(path, "right"), bucket, context);
+  collectPatternWrites(left, path.node.operator, bucket, context);
+  return true;
+}
+
+/** for-in / for-of：RHS 先求值，再处理左侧目标与（walk 场景的）循环体。 */
+function collectIterationParts(
+  path: PathInput,
+  bucket: ReferenceBucket,
+  context: ReferenceContext,
+  includeBody: boolean
+) {
+  walk(childPath(path, "right"), bucket, context);
+  const left = childPath(path, "left");
+  if (left?.node) {
+    if (left.isVariableDeclaration()) {
+      collectDeclaration(left.node, left, bucket, context);
+    } else {
+      collectPatternWrites(left, null, bucket, context);
+    }
+  }
+  if (includeBody) {
+    walk(childPath(path, "body"), bucket, context);
+  }
 }
 
 /** 遍历一个表达式 / 简单语句，收集读取与调用。 */
@@ -610,6 +632,10 @@ function walk(
   if (isClassNode(rootPath.node)) {
     walkClass(rootPath, bucket, context);
 
+    return;
+  }
+
+  if (handleWalkedNode(rootPath, bucket, context)) {
     return;
   }
 
@@ -634,6 +660,12 @@ function walk(
         return;
       }
 
+      if (handleWalkedNode(path, bucket, context)) {
+        path.skip();
+
+        return;
+      }
+
       visitPath(path);
     },
   });
@@ -644,7 +676,9 @@ function walk(
     }
 
     if (path.isReferencedIdentifier()) {
-      addRead(path, path.node.name, bucket, context);
+      if (!isUpdateTargetIdentifier(path)) {
+        addRead(path, path.node.name, bucket, context);
+      }
 
       return;
     }
@@ -665,27 +699,11 @@ function walk(
       return;
     }
 
-    if (path.isAssignmentExpression()) {
-      collectPatternWrites(
-        childPath(path, "left"),
-        path.node.operator,
-        bucket,
-        context,
-        false
-      );
-
-      return;
-    }
-
-    if (path.isUpdateExpression()) {
-      collectPatternWrites(
-        childPath(path, "argument"),
-        path.node.operator,
-        bucket,
-        context,
-        false
-      );
-
+    if (path.isAssignmentExpression() || path.isUpdateExpression()) {
+      const left = path.isAssignmentExpression()
+        ? childPath(path, "left")
+        : childPath(path, "argument");
+      collectPatternWrites(left, path.node.operator, bucket, context, false);
       return;
     }
 
@@ -731,6 +749,18 @@ function walk(
   }
 }
 
+/** UpdateExpression 的标识符操作数已由合成读取覆盖，避免重复读取。 */
+function isUpdateTargetIdentifier(path: PathInput) {
+  const parent = path.parentPath?.node;
+  return Boolean(
+    parent &&
+    path.node &&
+    t.isIdentifier(path.node) &&
+    parent.type === "UpdateExpression" &&
+    Reflect.get(parent, "argument") === path.node
+  );
+}
+
 /**
  * 收集 class 声明 / 表达式在**定义时**会执行的表达式：
  * superClass、decorators、计算键、字段初始化器与 static block。
@@ -746,7 +776,10 @@ function walkClass(
   if (!isClassNode(node)) {
     return;
   }
-  if (node.type === "ClassDeclaration" && node.id) {
+  if (
+    (node.type === "ClassDeclaration" || node.type === "ClassExpression") &&
+    node.id
+  ) {
     addDef(context, bucket.defs, {
       nodeId: bucket.nodeId,
       defKind: "class",
@@ -790,7 +823,11 @@ function walkClass(
       walk(childPath(element, "key"), bucket, context);
     }
 
-    if (element.isClassProperty() || element.isClassPrivateProperty()) {
+    if (
+      element.isClassProperty() ||
+      element.isClassPrivateProperty() ||
+      element.isClassAccessorProperty()
+    ) {
       if (element.node.value) {
         walk(childPath(element, "value"), bucket, context);
       }
@@ -975,6 +1012,10 @@ function collectPatternWrites(
 
       bucket.writes.push(record);
       context.index.writes.push(record);
+
+      if (root.bindingKey && !root.bindingKey.startsWith("global:")) {
+        context.index.boundKeys.add(root.bindingKey);
+      }
 
       if (isReadModifyWrite(operator)) {
         addSyntheticRead(
@@ -1231,14 +1272,7 @@ function addTaggedTemplate(
 
 const rootBindingOf = rootSymbolOf;
 
-/**
- * 绑定是否在静态意义上死亡：零引用、零写入 / 重绑定。
- *
- * `dead-bindings` 与验证驱动删除共用这一判定，避免可达性标准漂移。
- *
- * @param {import("@babel/traverse").Binding | undefined} binding
- * @returns {boolean}
- */
+/** 绑定是否在静态意义上死亡：零引用、零写入 / 重绑定。 */
 export function isDeadBinding(binding: Binding | null | undefined) {
   return Boolean(
     binding &&
@@ -1247,12 +1281,7 @@ export function isDeadBinding(binding: Binding | null | undefined) {
   );
 }
 
-/**
- * 函数声明是否直接位于函数体中；块级 / 单语句位置受 Annex B 语义影响。
- *
- * @param {import("@babel/traverse").NodePath} functionPath 函数声明路径
- * @returns {boolean}
- */
+/** 函数声明是否直接位于函数体中；块级 / 单语句位置受 Annex B 语义影响。 */
 export function isDirectFunctionBody(
   functionPath: PathInput | null | undefined
 ) {
