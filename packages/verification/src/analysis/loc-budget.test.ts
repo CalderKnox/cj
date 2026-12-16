@@ -118,7 +118,14 @@ const ANALYSIS = path.resolve(
 // reference write-target guard to reference-patterns.ts to keep every analysis source file under
 // the 1,300-line hard limit; measured +168 lines (37,407 before split, 37,575 after) from module
 // headers, imports and JSDoc on exported helpers.
-const BASELINE = 37575;
+// Hardening round 3 (2026-12-17): static-block/with function+class reference definitions, callgraph
+// function-constructor limitation, structural symbolic fingerprints + budget fallbacks +
+// destructuring assignment order, taint branch-state join + destructured sink writes +
+// interprocedural convergence flags, constraint collection/solver completeness + cross-category
+// bound consistency, CPG/CDG/MLIR truncation and circular-payload verification, locale-independent
+// report sorting; measured +410 lines (37,575 before round, 37,985 after) with acceptance/refusal
+// tests and all files under 1,300 lines.
+const BASELINE = 37985;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
