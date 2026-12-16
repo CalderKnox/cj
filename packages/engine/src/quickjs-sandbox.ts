@@ -349,6 +349,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 ) => {
   const limits: QuickJSSandboxLimits = { ...DEFAULT_LIMITS, ...options };
   const cache = new Map<string, SandboxOutcome>();
+  const replayHandled = new Set<string>();
   let replayExecutions = 0;
   let replayBytes = 0;
   const stats: MutableSandboxStats = {
@@ -450,10 +451,14 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
     async prepareReplays(sources: Iterable<string>) {
       for (const source of new Set(sources)) {
-        if (cache.has(source)) {
+        if (replayHandled.has(source)) {
           continue;
         }
 
+        // Direct preparation only executes once by default; a replay request
+        // must still run the double-VM determinism check instead of reusing
+        // the cached direct outcome.
+        replayHandled.add(source);
         stats.replay.sources += 1;
 
         const budget = replayBudget(

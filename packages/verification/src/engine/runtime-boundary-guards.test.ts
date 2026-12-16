@@ -14,7 +14,7 @@ import { decodeValue, describeValue } from "@cj/engine/runtime/serialize.js";
 import { browserScriptUrl } from "@cj/engine/shim/environment.js";
 import { describe, expect, it } from "vitest";
 
-import { withSandbox } from "./sandbox-fixture.js";
+import { recordOf, withSandbox } from "./sandbox-fixture.js";
 
 const FALLBACK_URL = "https://example.com/";
 
@@ -113,6 +113,21 @@ describe("shared runtime boundary: normalized result payload", () => {
 
     expect(result.truncated).toBe(true);
     expect(Array.isArray(result.value)).toBe(true);
+  });
+
+  it("fails closed for nested property descriptor wrappers", () => {
+    expect(
+      normalizeResultPayload({
+        node: {
+          type: "property",
+          value: {
+            type: "property",
+            value: { type: "number", value: 1 },
+          },
+        },
+        truncated: false,
+      })
+    ).toEqual({ value: undefined, truncated: true });
   });
 
   it("never invokes guest accessors, prototype getters, or Proxy traps", () => {
@@ -718,6 +733,87 @@ describe("quickjs result dump safety", () => {
       }
     );
   });
+
+  it("accepts deep non-default descriptor payloads up to the depth limit", async () => {
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, maxResultDepth: 8 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          function make(depth) {
+            if (depth >= 8) return {};
+            var node = {};
+            Object.defineProperty(node, "next", {
+              value: make(depth + 1),
+              enumerable: true,
+              writable: false,
+              configurable: true
+            });
+            return node;
+          }
+          return make(0);
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(true);
+        expect(result.value).not.toBeUndefined();
+
+        let node = result.value;
+
+        for (let depth = 0; depth < 8; depth++) {
+          const property = recordOf(recordOf(node).next);
+
+          expect(property.$type).toBe("property");
+
+          if (depth === 7) {
+            expect(property.value).toEqual({
+              $type: "truncated",
+              reason: "depth",
+            });
+          } else {
+            node = property.value;
+          }
+        }
+      }
+    );
+  });
+
+  it("accepts wide accessor protocol records under small entry limits", async () => {
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, maxResultEntries: 2, maxLogEntries: 1 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          var value = {};
+          Object.defineProperty(value, "x", {
+            get: function getter() { return 1; },
+            set: function setter(next) { void next; },
+            enumerable: false,
+            configurable: false
+          });
+          return value;
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(false);
+        expect(recordOf(result.value).x).toEqual({
+          $type: "accessor",
+          get: true,
+          set: true,
+          enumerable: false,
+          configurable: false,
+          getterName: "getter",
+          getterLength: 0,
+          setterName: "setter",
+          setterLength: 1,
+        });
+      }
+    );
+  });
 });
 
 describe("vm timeout and async guard provenance", () => {
@@ -783,6 +879,61 @@ describe("vm timeout and async guard provenance", () => {
         });
       }
     );
+  });
+
+  it("captures guest primitive rejections through the guest promise realm", async () => {
+    await withSandbox(
+      { runtime: "vm", limits: { timeoutMs: 500 } },
+      async (sandbox) => {
+        const first = sandbox.evaluate(
+          'Promise.reject("guest-primitive-rejection"); 0'
+        );
+
+        expect(first.ok).toBe(true);
+        await yieldImmediate();
+
+        const observed = sandbox.evaluate("0");
+
+        expect(observed.asyncError).toEqual({
+          name: "Throw:string",
+          message: "guest-primitive-rejection",
+          code: null,
+        });
+      }
+    );
+  });
+
+  it("does not absorb host rejections while a vm sandbox is active", async () => {
+    const hostErrors: string[] = [];
+    const listener = (error: Error) => {
+      hostErrors.push(error.message);
+    };
+
+    process.on("uncaughtException", listener);
+
+    try {
+      const sandbox = await createSandbox({
+        runtime: "vm",
+        limits: { timeoutMs: 500 },
+      });
+
+      try {
+        void Promise.reject(new Error("host-rejection-marker"));
+        await yieldImmediate();
+        await yieldImmediate();
+
+        const observed = sandbox.evaluate("0");
+
+        expect(observed.ok).toBe(true);
+        expect(observed.asyncError ?? null).toBeNull();
+      } finally {
+        await sandbox.dispose();
+      }
+    } finally {
+      process.off("uncaughtException", listener);
+    }
+
+    expect(hostErrors).toContain("host-rejection-marker");
   });
 
   it("drops a delayed guest rejection with a custom stack getter", async () => {
@@ -869,5 +1020,31 @@ describe("quickjs decoder sandbox fail-closed boundaries", () => {
       expect(message.length).toBeGreaterThan(0);
       expect(message.length).toBeLessThanOrEqual(24);
     }
+  });
+
+  it("replays direct-prepared sources through the double-VM check", async () => {
+    const source =
+      "var t = Date.now(); while (Date.now() - t < 10) {} Date.now()";
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 500 });
+
+    await sandbox.prepare([source]);
+
+    expect(sandbox.evaluate(source).ok).toBe(true);
+
+    await sandbox.prepareReplays([source]);
+
+    expect(sandbox.evaluate(source)).toMatchObject({
+      ok: false,
+      error: { name: "SandboxError", message: "nondeterministic replay" },
+    });
+    expect(sandbox.stats().replay).toMatchObject({
+      sources: 1,
+      executions: 2,
+    });
+    expect(sandbox.stats().doubleRun).toMatchObject({
+      checked: 1,
+      mismatched: 1,
+      agreed: 0,
+    });
   });
 });

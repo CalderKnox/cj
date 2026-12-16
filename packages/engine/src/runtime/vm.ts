@@ -216,14 +216,11 @@ function detachAsyncGuard() {
   process.off("uncaughtException", handleUncaughtException);
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons as unknown
-function handleUnhandledRejection(reason: unknown) {
-  if (asyncGuard.count === 0) {
-    if (isGuestError(reason)) {
-      return;
-    }
-
-    // 护栏正在延迟卸载：恢复宿主的默认未处理 rejection 语义。
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons and promises as unknown
+function handleUnhandledRejection(reason: unknown, promise: unknown) {
+  if (!isGuestRejection(reason, promise)) {
+    // 不是 guest 发起的 rejection（或护栏正在延迟卸载）：拆掉护栏并恢复
+    // 宿主的默认未处理 rejection 语义。
     detachAsyncGuard();
     process.nextTick(() => {
       throw toHostRejectionError(reason);
@@ -232,7 +229,17 @@ function handleUnhandledRejection(reason: unknown) {
     return;
   }
 
+  if (asyncGuard.count === 0) {
+    // 延迟卸载窗口中的 guest rejection 已无沙箱接收，丢弃即可。
+    return;
+  }
+
   pushAsyncError(asyncGuard.rejections, describeThrown(reason));
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons and promises as unknown
+function isGuestRejection(reason: unknown, promise: unknown) {
+  return isGuestError(reason) || isGuestRealmObject(promise);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons as unknown
@@ -310,6 +317,45 @@ function isGuestPrototype(marker: GuestMarker) {
   return asyncGuard.markers.has(marker);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest realm values are inspected by identity only
+function isGuestRealmObject(value: unknown) {
+  if (
+    value === null ||
+    (typeof value !== "object" && typeof value !== "function") ||
+    types.isProxy(value)
+  ) {
+    return false;
+  }
+
+  // SAFETY: the guard above excludes primitives; all remaining object-like
+  // values are valid identity keys for the host-side marker map.
+  return hasGuestPrototype(value as GuestMarker);
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- guest realm markers are opaque identity objects
+function hasGuestPrototype(target: GuestMarker) {
+  let current: GuestMarker | null = target;
+
+  for (let depth = 0; current !== null && depth < MAX_PROTOTYPE_WALK; depth++) {
+    if (isGuestPrototype(current)) {
+      return true;
+    }
+
+    if (types.isProxy(current)) {
+      return false;
+    }
+
+    try {
+      // SAFETY: Object.getPrototypeOf returns an object or null.
+      current = Object.getPrototypeOf(current) as GuestMarker | null;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons as unknown
 function isGuestError(error: unknown) {
   if (
@@ -335,26 +381,7 @@ function isGuestError(error: unknown) {
     return true;
   }
 
-  let current: GuestMarker | null = target;
-
-  for (let depth = 0; current !== null && depth < MAX_PROTOTYPE_WALK; depth++) {
-    if (isGuestPrototype(current)) {
-      return true;
-    }
-
-    if (types.isProxy(current)) {
-      return false;
-    }
-
-    try {
-      // SAFETY: Object.getPrototypeOf returns an object or null.
-      current = Object.getPrototypeOf(current) as GuestMarker | null;
-    } catch {
-      return false;
-    }
-  }
-
-  return false;
+  return hasGuestPrototype(target);
 }
 
 function pushAsyncError(
@@ -521,6 +548,7 @@ function captureGuestMarkers(context: Context, timeoutMs: number) {
   const expressions = [
     "Object.getPrototypeOf(new Error())",
     "Object.prototype",
+    "Promise.prototype",
     "(function () { var d = Object.getOwnPropertyDescriptor(new Error(), 'stack'); return d && typeof d.get === 'function' ? d.get : null; })()",
   ];
 

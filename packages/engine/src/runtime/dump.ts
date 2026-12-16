@@ -38,11 +38,20 @@ type OwnDescriptor = NonNullable<
 >;
 
 const MAX_DUMP_NODES = 1_000_000;
+const MIN_PROTOCOL_RECORD_KEYS = 16;
 
 function dumpLimitsOf(limits: RuntimeLimits) {
   return {
-    maxDepth: limits.maxResultDepth * 3 + 8,
-    maxEntries: Math.max(limits.maxResultEntries, limits.maxLogEntries, 8),
+    // Object entries add an entry tuple and may wrap each value in a property
+    // descriptor node, so one guest depth level can add four protocol levels.
+    maxDepth: limits.maxResultDepth * 4 + 8,
+    // Protocol records (e.g. non-default accessor descriptors) carry up to
+    // nine fields even when the caller's entry limit is smaller.
+    maxEntries: Math.max(
+      limits.maxResultEntries,
+      limits.maxLogEntries,
+      MIN_PROTOCOL_RECORD_KEYS
+    ),
   };
 }
 

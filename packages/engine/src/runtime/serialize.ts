@@ -362,6 +362,17 @@ function isHoleNode(node: unknown) {
   return field.found && field.value === "hole";
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function isPropertyNode(node: unknown) {
+  if (!isSerializedRecord(node)) {
+    return false;
+  }
+
+  const field = readField(node, "type");
+
+  return field.found && field.value === "property";
+}
+
 const decodeNode: DecodeNode = (node, state, depth, limits) => {
   if (!isSerializedRecord(node) || depth > limits.maxResultDepth) {
     throw malformed();
@@ -472,10 +483,18 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
     case "property": {
       const valueField = readField(node, "value");
 
+      if (valueField.found && isPropertyNode(valueField.value)) {
+        // The serializer never nests descriptor wrappers; rejecting them
+        // keeps the same-depth unwrap from bypassing the depth bound.
+        throw malformed();
+      }
+
       return {
         $type: "property",
+        // The wrapper describes the entry value at this same depth; only the
+        // value's own children are one level deeper.
         value: valueField.found
-          ? decodeNode(valueField.value, state, depth + 1, limits)
+          ? decodeNode(valueField.value, state, depth, limits)
           : undefined,
         enumerable: readBooleanField(node, "enumerable", false),
         writable: readBooleanField(node, "writable", false),
