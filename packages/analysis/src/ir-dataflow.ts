@@ -24,6 +24,7 @@ import {
   constantOf,
   constantValue,
   joinValues,
+  mayRunUserCodeOnCoercion,
   valuesEqual,
 } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
@@ -259,23 +260,8 @@ const TRANSFERS = {
     state: new Map(state),
     truthiness: "unknown",
   }),
-  "jsir.identifier": (op, state, module) => {
-    const value = module.dynamicScope
-      ? UNKNOWN
-      : (state.get(bindingAttributeOf(op) ?? "") ?? UNKNOWN);
-    const next = new Map(state);
-
-    return {
-      value,
-      state: next,
-      truthiness: abstractTruthiness(value),
-    } satisfies TransferResult;
-  },
-  "jsir.identifier_ref": (_op, state) => ({
-    value: UNKNOWN,
-    state: new Map(state),
-    truthiness: "unknown",
-  }),
+  "jsir.identifier": identifierTransfer,
+  "jsir.identifier_ref": identifierTransfer,
   "jsir.binary_expression": binaryTransfer,
   "jsir.unary_expression": unaryTransfer,
   "jsir.update_expression": updateTransfer,
@@ -285,6 +271,23 @@ const TRANSFERS = {
   "jsir.optional_call_expression": callBoundaryTransfer,
   "jsir.new_expression": callBoundaryTransfer,
   "jsir.tagged_template_expression": callBoundaryTransfer,
+  "jsir.member_expression": callBoundaryTransfer,
+  "jsir.optional_member_expression": callBoundaryTransfer,
+  "jsir.spread_element": callBoundaryTransfer,
+  "jsir.await_expression": callBoundaryTransfer,
+  "jsir.yield_expression": callBoundaryTransfer,
+  "jsir.import_expression": callBoundaryTransfer,
+  "jsir.template_literal": templateTransfer,
+  "jsir.object_pattern_ref": callBoundaryTransfer,
+  "jsir.array_pattern_ref": callBoundaryTransfer,
+  "jsir.assignment_pattern_ref": callBoundaryTransfer,
+  "jsir.rest_element_ref": callBoundaryTransfer,
+  "jsir.object_property": computedKeyTransfer,
+  "jsir.object_property_ref": computedKeyTransfer,
+  "jsir.object_method": computedKeyTransfer,
+  "jsir.class_method": computedKeyTransfer,
+  "jsir.class_property": computedKeyTransfer,
+  "jsir.class_body": classBodyTransfer,
   "jsir.for_in_statement": iterationBoundaryTransfer,
   "jsir.for_of_statement": iterationBoundaryTransfer,
   "jsir.expr_region_end": (op, state, _module, values) => {
@@ -315,6 +318,34 @@ const TRANSFERS = {
 function handlerFor(name: string) {
   // SAFETY: TRANSFERS is a string-keyed table of uniformly typed handlers.
   return Reflect.get(TRANSFERS, name) as TransferHandler | undefined;
+}
+
+/** 读取标识符 / 引用目标绑定值；赋值引用的旧值在 RHS 求值前已记录。 */
+function identifierTransfer(op: IROp, state: AbstractState, module: ModuleIR) {
+  const value = module.dynamicScope
+    ? UNKNOWN
+    : (state.get(bindingAttributeOf(op) ?? "") ?? UNKNOWN);
+
+  return {
+    value,
+    state: new Map(state),
+    truthiness: abstractTruthiness(value),
+  } satisfies TransferResult;
+}
+
+function boundaryState(
+  state: AbstractState,
+  capturedKeys?: ReadonlySet<string>
+) {
+  return invalidateCallBoundary(state, capturedKeys ?? NO_CAPTURED_KEYS);
+}
+
+function conditionalBoundary(
+  state: AbstractState,
+  mayInvoke: boolean,
+  capturedKeys?: ReadonlySet<string>
+) {
+  return mayInvoke ? boundaryState(state, capturedKeys) : new Map(state);
 }
 
 /** 逻辑短路：按运算符把左值真值或空值映射到边剪枝与绕过时的结果值。 */
@@ -419,103 +450,136 @@ function binaryTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) {
-  const value = abstractBinary(
-    operatorOf(op),
-    operandValue(op.segments.left, values),
-    operandValue(op.segments.right, values)
-  );
+  const left = operandValue(op.segments.left, values);
+  const right = operandValue(op.segments.right, values);
+  const operator = operatorOf(op);
+  const value = abstractBinary(operator, left, right);
+  const mayInvoke =
+    operator === "instanceof"
+      ? mayRunUserCodeOnCoercion(right)
+      : operator !== "===" &&
+        operator !== "!==" &&
+        (mayRunUserCodeOnCoercion(left) || mayRunUserCodeOnCoercion(right));
 
   return {
     value,
-    state: new Map(state),
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
     truthiness: abstractTruthiness(value),
   } satisfies TransferResult;
 }
 
-/** 一元表达式：只处理可安全计算的常量。 */
+/** 一元表达式：只处理可安全计算的常量，并覆盖 delete / ToNumber 边界。 */
 function unaryTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) {
+  const operator = operatorOf(op);
   const argument = operandValue(op.segments.argument, values);
   const constant = constantOf(argument);
   let value = UNKNOWN;
 
   if (constant.ok) {
     try {
-      value = constantValue(applyUnaryOperator(operatorOf(op), constant.value));
+      value = constantValue(applyUnaryOperator(operator, constant.value));
     } catch {
       value = UNKNOWN;
     }
   }
 
+  const mayInvoke =
+    operator === "delete" ||
+    ((operator === "+" || operator === "-" || operator === "~") &&
+      mayRunUserCodeOnCoercion(argument));
+
   return {
     value,
-    state: new Map(state),
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
     truthiness: abstractTruthiness(value),
   } satisfies TransferResult;
 }
 
-/**
- * 应用一元运算符。
- *
- * @param {string} operator
- * @param {unknown} value
- * @returns {unknown}
- */
-/** 自增 / 自减：写入未知。 */
+/** 自增 / 自减：写入未知，并覆盖旧值强制转换与非标识符目标写入。 */
 function updateTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  _values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) {
-  const key = bindingOf(op.segments.argument);
+  const target = assignmentTargetOf(op.segments.argument);
+  const previous = operandValue(op.segments.argument, values);
   const next = new Map(state);
 
-  if (key) {
-    next.set(key, UNKNOWN);
+  if (target.kind === "identifier") {
+    next.set(target.key, UNKNOWN);
+  } else if (target.kind === "pattern") {
+    for (const key of target.keys) {
+      next.set(key, UNKNOWN);
+    }
   }
+
+  const mayInvoke =
+    target.kind !== "identifier" || mayRunUserCodeOnCoercion(previous);
 
   return {
     value: UNKNOWN,
-    state: next,
+    state: mayInvoke ? boundaryState(next, capturedKeys) : next,
     truthiness: "unknown",
   } satisfies TransferResult;
 }
 
-/** 赋值：把右值写入目标绑定。 */
+function isLogicalAssignment(operator: string) {
+  return operator === "&&=" || operator === "||=" || operator === "??=";
+}
+
+/** 赋值：写入绑定；解构 / 成员写入与复合赋值执行用户代码边界。 */
 function assignmentTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) {
   const right = operandValue(op.segments.right, values);
-  const key = bindingOf(op.segments.left);
-  const next = new Map(state);
+  const operator = operatorOf(op);
+  const target = assignmentTargetOf(op.segments.left);
 
-  if (key) {
-    const value =
-      operatorOf(op) === "="
-        ? right
-        : abstractBinary(
-            operatorOf(op).slice(0, -1),
-            state.get(key) ?? UNKNOWN,
-            right
-          );
+  if (target.kind === "identifier") {
+    let value = right;
+    let mayInvoke = false;
 
-    next.set(key, value);
+    if (operator !== "=") {
+      const previous = operandValue(op.segments.left, values);
+      value = isLogicalAssignment(operator)
+        ? UNKNOWN
+        : abstractBinary(operator.slice(0, -1), previous, right);
+      mayInvoke =
+        !isLogicalAssignment(operator) &&
+        (mayRunUserCodeOnCoercion(previous) || mayRunUserCodeOnCoercion(right));
+    }
+
+    const next = new Map(conditionalBoundary(state, mayInvoke, capturedKeys));
+    next.set(target.key, value);
 
     return {
       value,
       state: next,
       truthiness: abstractTruthiness(value),
     } satisfies TransferResult;
+  }
+
+  const next = new Map(conditionalBoundary(state, true, capturedKeys));
+
+  if (target.kind === "pattern") {
+    for (const key of target.keys) {
+      next.set(key, UNKNOWN);
+    }
   }
 
   return {
@@ -525,29 +589,44 @@ function assignmentTransfer(
   } satisfies TransferResult;
 }
 
-/** `let x = init` 的声明：写入初值。 */
+/** `let x = init` 的声明：写入初值；解构声明读取 getter / 迭代器并写入未知。 */
 function declaratorTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) {
-  const key = bindingOf(op.segments.id);
+  const target = assignmentTargetOf(op.segments.id);
   const value = op.segments.init
     ? operandValue(op.segments.init, values)
     : isLoopBindingDeclarator(op)
       ? UNKNOWN
       : constantValue(undefined);
-  const next = new Map(state);
 
-  if (key) {
-    next.set(key, value);
+  if (target.kind === "identifier") {
+    const next = new Map(state);
+    next.set(target.key, value);
+
+    return {
+      value,
+      state: next,
+      truthiness: abstractTruthiness(value),
+    } satisfies TransferResult;
+  }
+
+  const next = new Map(conditionalBoundary(state, true, capturedKeys));
+
+  if (target.kind === "pattern") {
+    for (const key of target.keys) {
+      next.set(key, UNKNOWN);
+    }
   }
 
   return {
-    value,
+    value: target.kind === "pattern" ? UNKNOWN : value,
     state: next,
-    truthiness: abstractTruthiness(value),
+    truthiness: "unknown",
   } satisfies TransferResult;
 }
 
@@ -573,7 +652,7 @@ function isLoopBindingDeclarator(op: IROp) {
   );
 }
 
-/** for-in / for-of 迭代可能运行迭代器或 Proxy 钩子，并使左值绑定未知。 */
+/** for-in / for-of 迭代可能运行迭代器或 Proxy 钩子，并使左值目标未知。 */
 function iterationBoundaryTransfer(
   op: IROp,
   state: AbstractState,
@@ -581,10 +660,16 @@ function iterationBoundaryTransfer(
   _values: AbstractValues,
   capturedKeys?: ReadonlySet<string>
 ) {
-  let next = invalidateCallBoundary(state, capturedKeys ?? NO_CAPTURED_KEYS);
-  const key = bindingOf(op.segments.left);
+  let next = boundaryState(state, capturedKeys);
+  const target = assignmentTargetOf(op.segments.left);
+  const keys =
+    target.kind === "identifier"
+      ? [target.key]
+      : target.kind === "pattern"
+        ? [...target.keys]
+        : [];
 
-  if (key) {
+  for (const key of keys) {
     if (next === state) {
       next = new Map(state);
     }
@@ -597,6 +682,327 @@ function iterationBoundaryTransfer(
     state: next,
     truthiness: "unknown",
   } satisfies TransferResult;
+}
+
+/** 模板插值的 ToString 可能调用对象用户代码。 */
+function templateTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  const expressions = Array.isArray(op.segments.expressions)
+    ? op.segments.expressions
+    : [];
+  const mayInvoke = expressions.some((entry) =>
+    mayRunUserCodeOnCoercion(operandValue(entry, values))
+  );
+
+  return {
+    value: UNKNOWN,
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+/** 计算键的 ToPropertyKey 可能调用对象用户代码。 */
+function computedKeyTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  const mayInvoke =
+    op.attributes.computed === true &&
+    !segmentIsDefinitelyPrimitive(op.segments.key, state, values);
+
+  return {
+    value: UNKNOWN,
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+const CLASS_BODY_ELEMENTS: ReadonlySet<string> = new Set([
+  "jsir.class_method",
+  "jsir.class_private_method",
+  "jsir.class_property",
+  "jsir.class_private_property",
+  "jsir.static_block",
+]);
+
+const PRIMITIVE_LITERAL_OPS: ReadonlySet<string> = new Set([
+  "jsir.string_literal",
+  "jsir.numeric_literal",
+  "jsir.boolean_literal",
+  "jsir.null_literal",
+  "jsir.big_int_literal",
+  "jsir.directive_literal",
+]);
+
+/** 类定义在进入体前可能读取父类 prototype，并执行计算键强制转换。 */
+function classBodyTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  const superClass = op.block?.region?.parent?.segments.superClass;
+  const superValue = superClass ? operandValue(superClass, values) : null;
+  let mayInvoke =
+    superClass != null &&
+    !(
+      superValue?.kind === "nullish" ||
+      (superValue?.kind === "constant" &&
+        (superValue.value === null || superValue.value === undefined))
+    );
+
+  if (!mayInvoke) {
+    for (const element of op.regions.body?.block?.ops ?? []) {
+      if (
+        CLASS_BODY_ELEMENTS.has(element.name) &&
+        element.attributes.computed === true &&
+        !segmentIsDefinitelyPrimitive(element.segments.key, state, values)
+      ) {
+        mayInvoke = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    value: UNKNOWN,
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+/** 类元素 op 自身被访问时的兜底（计算键强制转换）。 */
+function segmentIsDefinitelyPrimitive(
+  segment: IRSegment | undefined,
+  state: AbstractState,
+  values: AbstractValues
+) {
+  const def = definitionOf(segment);
+
+  if (!def) {
+    return false;
+  }
+
+  const id = Reflect.get(def, "id");
+
+  if (typeof id === "number" && values.has(id)) {
+    return !mayRunUserCodeOnCoercion(values.get(id));
+  }
+
+  const name = Reflect.get(def, "name");
+
+  if (typeof name === "string" && PRIMITIVE_LITERAL_OPS.has(name)) {
+    return true;
+  }
+
+  if (name === "jsir.identifier" || name === "jsir.identifier_ref") {
+    const binding = bindingKeyOfDefinition(def);
+
+    return binding != null && !mayRunUserCodeOnCoercion(state.get(binding));
+  }
+
+  if (name === "jsir.template_literal") {
+    const segments = Reflect.get(def, "segments");
+    const expressions =
+      segments && typeof segments === "object"
+        ? Reflect.get(segments, "expressions")
+        : null;
+
+    return Array.isArray(expressions) && expressions.length === 0;
+  }
+
+  if (name === "jsir.parenthesized_expression") {
+    const segments = Reflect.get(def, "segments");
+    const inner =
+      segments && typeof segments === "object"
+        ? Reflect.get(segments, "expression")
+        : undefined;
+
+    return segmentIsDefinitelyPrimitive(inner, state, values);
+  }
+
+  return false;
+}
+
+type AssignmentTarget =
+  | { readonly kind: "identifier"; readonly key: string }
+  | { readonly kind: "pattern"; readonly keys: ReadonlySet<string> }
+  | { readonly kind: "member" }
+  | { readonly kind: "unknown" };
+
+const PATTERN_REF_OPS: ReadonlySet<string> = new Set([
+  "jsir.object_pattern_ref",
+  "jsir.array_pattern_ref",
+  "jsir.assignment_pattern_ref",
+  "jsir.rest_element_ref",
+]);
+
+function assignmentTargetOf(segment: IRSegment | undefined): AssignmentTarget {
+  const def = definitionOf(segment);
+
+  if (!def) {
+    return { kind: "unknown" };
+  }
+
+  const name = Reflect.get(def, "name");
+
+  if (name === "jsir.parenthesized_expression_ref") {
+    const segments = Reflect.get(def, "segments");
+    const inner =
+      segments && typeof segments === "object"
+        ? Reflect.get(segments, "expression")
+        : undefined;
+
+    return assignmentTargetOf(inner);
+  }
+
+  if (name === "jsir.identifier_ref") {
+    const key = bindingKeyOfDefinition(def);
+
+    return key == null ? { kind: "unknown" } : { kind: "identifier", key };
+  }
+
+  if (name === "jsir.member_expression_ref") {
+    return { kind: "member" };
+  }
+
+  if (typeof name === "string" && PATTERN_REF_OPS.has(name)) {
+    return { kind: "pattern", keys: collectPatternKeys(def) };
+  }
+
+  return { kind: "unknown" };
+}
+
+function collectPatternKeys(def: IROp) {
+  const keys = new Set<string>();
+
+  collectPatternKeysFromOp(def, keys, new Set());
+
+  return keys;
+}
+
+function collectPatternKeysFromSegment(
+  segment: IRSegment | undefined,
+  keys: Set<string>,
+  seen: Set<object | number>
+) {
+  if (Array.isArray(segment)) {
+    for (const entry of segment) {
+      collectPatternKeysFromSegment(entry, keys, seen);
+    }
+
+    return;
+  }
+
+  collectPatternKeysFromOp(definitionOf(segment), keys, seen);
+}
+
+function collectPatternKeysFromOp(
+  def: IROp | null,
+  keys: Set<string>,
+  seen: Set<object | number>
+) {
+  if (!def) {
+    return;
+  }
+
+  if (seen.has(def)) {
+    return;
+  }
+
+  seen.add(def);
+  const name = def.name;
+
+  if (name === "jsir.identifier_ref") {
+    const key = bindingKeyOfDefinition(def);
+
+    if (key != null) {
+      keys.add(key);
+    }
+
+    return;
+  }
+
+  const segments: unknown = def.segments;
+
+  if (segments && typeof segments === "object") {
+    const field = patternChildField(name);
+
+    if (field) {
+      const child: IRSegment | undefined = Reflect.get(segments, field);
+
+      collectPatternKeysFromSegment(child, keys, seen);
+    }
+  }
+
+  if (name === "jsir.object_pattern_ref") {
+    const properties = def.regions.properties;
+    const ops = properties?.block?.ops ?? [];
+
+    for (const op of ops) {
+      collectPatternKeysFromOp(op, keys, seen);
+    }
+  }
+}
+
+function patternChildField(name: string) {
+  switch (name) {
+    case "jsir.parenthesized_expression_ref": {
+      return "expression";
+    }
+
+    case "jsir.rest_element_ref": {
+      return "argument";
+    }
+
+    case "jsir.assignment_pattern_ref": {
+      return "left";
+    }
+
+    case "jsir.object_property_ref": {
+      return "value";
+    }
+
+    case "jsir.array_pattern_ref": {
+      return "elements";
+    }
+
+    default: {
+      return null;
+    }
+  }
+}
+
+function definitionOf(segment: IRSegment | undefined) {
+  if (!segment || typeof segment !== "object" || Array.isArray(segment)) {
+    return null;
+  }
+
+  const def: unknown = Reflect.get(segment, "def");
+
+  // SAFETY: IRValue.def is always an IROp by ModuleIR construction.
+  return def && typeof def === "object" ? (def as IROp) : null;
+}
+
+function bindingKeyOfDefinition(def: IROp) {
+  const attributes: unknown = def.attributes;
+
+  if (!attributes || typeof attributes !== "object") {
+    return null;
+  }
+
+  const binding = Reflect.get(attributes, "binding");
+
+  return typeof binding === "string" ? binding : null;
 }
 
 /**
@@ -726,29 +1132,6 @@ function operandValue(value: IRSegment | undefined, values: AbstractValues) {
   const id = Reflect.get(definition, "id");
 
   return typeof id === "number" ? (values.get(id) ?? UNKNOWN) : UNKNOWN;
-}
-
-/** 读取引用 op 的绑定键。 */
-function bindingOf(value: IRSegment | undefined) {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const definition = Reflect.get(value, "def");
-
-  if (!definition || typeof definition !== "object") {
-    return null;
-  }
-
-  const attributes = Reflect.get(definition, "attributes");
-
-  if (!attributes || typeof attributes !== "object") {
-    return null;
-  }
-
-  const binding = Reflect.get(attributes, "binding");
-
-  return typeof binding === "string" ? binding : null;
 }
 
 function operatorOf(op: IROp) {

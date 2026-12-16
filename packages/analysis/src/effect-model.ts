@@ -586,6 +586,15 @@ const walkClass = (
 
   if (node.superClass) {
     walkExpression(node.superClass, found);
+    // `extends` 读取父类 prototype，可能命中 Proxy / getter。
+    const superValue = evaluateConstant(node.superClass);
+
+    if (!(
+      superValue.ok &&
+      (superValue.value === null || superValue.value === undefined)
+    )) {
+      add(found, "call");
+    }
   }
 
   for (const element of node.body.body) {

@@ -30,6 +30,7 @@ import {
   abstractTruthiness,
   constantOf,
   intersectRange,
+  mayRunUserCodeOnCoercion,
 } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
@@ -324,10 +325,6 @@ function mayRunCoercion(
   return !isDefinitelyPrimitive(node, state, options);
 }
 
-function mightCoerceValue(value: AbstractValue | null | undefined) {
-  return !value || ["unknown", "truthy", "object"].includes(value.kind);
-}
-
 function applyClassEffects(
   node: t.ClassDeclaration | t.ClassExpression,
   state: AbstractState,
@@ -342,6 +339,10 @@ function applyClassEffects(
 
   if (node.superClass) {
     next = applyExpressionEffects(node.superClass, next, options);
+    // `extends` 会读取父类的 prototype（Proxy / getter 可运行用户代码）。
+    if (!isDefinitelyNullish(evalNode(node.superClass, state, options))) {
+      next = invalidateCapturedAndGlobals(next, capture(options));
+    }
   }
 
   // 类定义先求值所有计算属性键（静态与实例成员都包括在内）。
@@ -545,7 +546,7 @@ function applyAssignmentEffects(
         : abstractBinary(operator.slice(0, -1), previous, value);
     out.set(key, normalizeStored(computed));
 
-    if (mightCoerceValue(previous) || mightCoerceValue(value)) {
+    if (mayRunUserCodeOnCoercion(previous) || mayRunUserCodeOnCoercion(value)) {
       const invalidated = invalidateCapturedAndGlobals(out, capture(options));
       invalidated.set(key, normalizeStored(computed));
       return invalidated;
@@ -614,7 +615,7 @@ function applyUpdateEffects(
     const updated = updateBindingValue(previous, node.operator);
     out.set(key, updated);
 
-    if (mightCoerceValue(previous)) {
+    if (mayRunUserCodeOnCoercion(previous)) {
       const invalidated = invalidateCapturedAndGlobals(out, capture(options));
       invalidated.set(key, updated);
       return invalidated;

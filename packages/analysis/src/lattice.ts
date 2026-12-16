@@ -176,6 +176,21 @@ export function isUnknown(
   return value?.kind === "unknown";
 }
 
+/** 抽象值参与强制转换时是否可能调用用户代码（仅可证明原始值才安全）。 */
+export function mayRunUserCodeOnCoercion(
+  value: AbstractValue | null | undefined
+) {
+  const kind = value?.kind;
+
+  return !(
+    kind === "constant" ||
+    kind === "interval" ||
+    kind === "string" ||
+    kind === "nullish" ||
+    kind === "falsy"
+  );
+}
+
 /**
  * 合并两个抽象值。满足交换律、结合律、幂等律，`bottom` 为单位元。
  */

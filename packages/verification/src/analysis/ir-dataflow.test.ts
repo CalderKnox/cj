@@ -504,3 +504,149 @@ describe("CJIR v2 conditional dataflow", () => {
     expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
   });
 });
+
+describe("CJIR v2 may-invoke-user-code boundaries", () => {
+  it("invalidates closure-written bindings across user-code boundaries", () => {
+    const cases = [
+      "let x=1; const o={get p(){x=2;return 0}}; o.p; x;",
+      "let x=1; const o={get p(){x=2;return 0}}; o?.p; x;",
+      "let x=1; const it={[Symbol.iterator](){x=2;return {next(){return {done:true}}}}}; [...it]; x;",
+      "let x=1; const o={valueOf(){x=2;return 0}}; o<2; x;",
+      "let x=1; const o={valueOf(){x=2;return 0}}; +o; x;",
+      "let x=1; const o={toString(){x=2;return 'a'}}; const s = `${o}`; s; x;",
+      "let x=1; const k={toString(){x=2;return 'k'}}; const o={[k]:1}; o; x;",
+      "let x=1; const k={toString(){x=2;return 'k'}}; class C { [k]() {} } x;",
+      "let x=1; const o={set p(v){x=2}}; o.p=1; x;",
+      "let x=1; const o={valueOf(){x=2;return 0}}; let y=0; y+=o; x;",
+      "let x=1; const o={valueOf(){x=2;return 0}}; o++; x;",
+      "let x=1; const base={get prototype(){x=2;return null}}; class C extends base {} x;",
+      "let x=1; try { throw { get p(){x=2;return 0} }; } catch ({p}) {} x;",
+    ] as const;
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(flow.converged, code).toBe(true);
+      expect(constantAt(flow, lastRead(module, "x")).ok, code).toBe(false);
+    }
+  });
+
+  it("invalidates closure-written bindings when await may resume a thenable", () => {
+    const { module, flow } = analyze(
+      `let x = 1;
+      const thenable = { then(resolve) { x = 2; resolve(); } };
+      await thenable;
+      x;`,
+      { sourceType: "module" }
+    );
+
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+  });
+
+  it("does not invalidate on provably primitive coercions and empty extends", () => {
+    const cases = [
+      ["let x=1; function g(){x=2}; const a=2; a<5; x;", "x", 1],
+      ["let x=1; function g(){x=2}; const a=2; +a; x;", "x", 1],
+      ["let x=1; function g(){x=2}; const a=2; `${a}`; x;", "x", 1],
+      ['let x=1; function g(){x=2}; const o={["k"]:1}; o; x;', "x", 1],
+      ['let x=1; function g(){x=2}; class C { ["m"]() {} } x;', "x", 1],
+      ["let x=1; function g(){x=2}; class C extends null {} x;", "x", 1],
+      ["let x=1; function g(){x=2}; let y=2; x++; y;", "y", 2],
+      [
+        "let x=1; function g(){x=2}; let y=1; const o={get p(){return 0}}; o.p; y;",
+        "y",
+        1,
+      ],
+    ] as const;
+
+    for (const [code, name, value] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, name)), code).toEqual({
+        ok: true,
+        value,
+      });
+    }
+  });
+
+  it("updates a compound assignment from the pre-RHS binding value", () => {
+    for (let value = 2; value <= 5; value++) {
+      for (const [operator, expected] of [
+        ["+=", 1 + value],
+        ["-=", 1 - value],
+        ["*=", 1 * value],
+      ] as const) {
+        const { module, flow } = analyze(
+          `let x = 1; x ${operator} (x = ${value}); x;`
+        );
+
+        expect(constantAt(flow, lastRead(module, "x")), operator).toEqual({
+          ok: true,
+          value: expected,
+        });
+      }
+    }
+  });
+
+  it("invalidates destructuring assignment and loop left targets", () => {
+    const cases = [
+      ["let a=1; ({a} = obj); a;", ["a"]],
+      ["let a=1; let b=1; ({a, b: b} = obj); a; b;", ["a", "b"]],
+      ["let a=1; let b=1; [a, b = 1] = arr; a; b;", ["a", "b"]],
+      ["let a=1; ({x: {y: a}} = obj); a;", ["a"]],
+      ["let a=1; let rest=1; ({a, ...rest} = obj); a; rest;", ["a", "rest"]],
+      ["let a=1; for ({a} of xs) {} a;", ["a"]],
+      ["let a=1; let b=1; for ([a, b] of xs) {} a; b;", ["a", "b"]],
+      ["var a=1; for (var {a} of xs) {} a;", ["a"]],
+      ["let a=1; for ({x: {y: a}} in obj) {} a;", ["a"]],
+    ] as const;
+
+    for (const [code, names] of cases) {
+      const { module, flow } = analyze(code);
+
+      for (const name of names) {
+        expect(
+          constantAt(flow, lastRead(module, name)).ok,
+          `${code} ${name}`
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("treats for-await with a destructuring target as an iteration boundary", () => {
+    const { module, flow } = analyze(
+      `let x = 1;
+      let a = 1;
+      const it = {
+        async [Symbol.asyncIterator]() {
+          x = 2;
+          return { async next() { return { done: true, value: { a: 3 } }; } };
+        },
+      };
+      for await ({ a } of it) {}
+      x; a;`,
+      { sourceType: "module" }
+    );
+
+    expect(flow.converged).toBe(true);
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+    expect(constantAt(flow, lastRead(module, "a")).ok).toBe(false);
+  });
+
+  it("keeps independent locals across destructuring and member reads", () => {
+    const destructuring = analyze("let y=1; let a=1; ({a} = obj); y;");
+    const member = analyze(
+      "let y=1; function g(){y=2}; const o={get p(){return 0}}; o.p; y;"
+    );
+
+    expect(
+      constantAt(destructuring.flow, lastRead(destructuring.module, "y"))
+    ).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(constantAt(member.flow, lastRead(member.module, "y")).ok).toBe(
+      false
+    );
+  });
+});

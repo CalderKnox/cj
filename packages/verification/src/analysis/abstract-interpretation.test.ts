@@ -1000,4 +1000,44 @@ describe("fail-closed side-effect and scope boundaries", () => {
 
     expect(primitive.result.branchFeasibility.get(second.id)).toBe("true");
   });
+
+  it("invalidates captured bindings when extends may read a prototype accessor", () => {
+    const cases = [
+      `function f() {
+        let x = 1;
+        const base = { get prototype() { x = 2; return null; } };
+        class C extends base {}
+        if (x === 1) { let y = 1; }
+      }`,
+      `function f() {
+        let x = 1;
+        const base = new Proxy({}, { get() { x = 2; return null; } });
+        class C extends base {}
+        if (x === 1) { let y = 1; }
+      }`,
+    ];
+
+    for (const code of cases) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const test = requireNode(
+        cfg.nodes.find((node) => node.kind === "test"),
+        "test node"
+      );
+
+      expect(result.branchFeasibility.get(test.id), code).toBe("both");
+    }
+
+    for (const code of [
+      `function f() { let x = 1; class C {} if (x === 1) { let y = 1; } }`,
+      `function f() { let x = 1; class C extends null {} if (x === 1) { let y = 1; } }`,
+    ]) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const test = requireNode(
+        cfg.nodes.find((node) => node.kind === "test"),
+        "test node"
+      );
+
+      expect(result.branchFeasibility.get(test.id), code).toBe("true");
+    }
+  });
 });
