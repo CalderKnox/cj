@@ -1,3 +1,7 @@
+import { types } from "node:util";
+
+import { DEFAULT_LIMITS } from "./limits.js";
+
 type SerializedScalar =
   | string
   | number
@@ -40,6 +44,13 @@ interface SerializedNode {
   readonly ctor?: SerializedTree;
 }
 
+/** Limits enforced while decoding a serialized result tree on the host. */
+export interface DecodeLimits {
+  readonly maxResultDepth: number;
+  readonly maxResultEntries: number;
+  readonly maxStringLength: number;
+}
+
 /** Typed arrays reconstructed by the host serializer. */
 export type TypedArrayValue =
   | Int8Array
@@ -73,7 +84,22 @@ export type DecodedValue =
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
 type DecodeValue = (node: unknown) => DecodedValue;
 
+type DecodeNode = (
+  node: Parameters<DecodeValue>[0],
+  state: DecodeState,
+  depth: number,
+  limits: DecodeLimits
+) => DecodedValue;
+
 type TypedArrayFactory = (items: number[]) => TypedArrayValue;
+
+interface DecodeState {
+  truncated: boolean;
+}
+
+type ReadableContainer = SerializedNode | readonly unknown[];
+
+const ERROR_DESCRIPTOR = "malformed serialized payload";
 
 const TYPED_ARRAY_FACTORIES = new Map<string, TypedArrayFactory>([
   ["Int8Array", (items) => new Int8Array(items)],
@@ -89,13 +115,263 @@ const TYPED_ARRAY_FACTORIES = new Map<string, TypedArrayFactory>([
   ["BigUint64Array", (items) => new BigUint64Array(items.map(BigInt))],
 ]);
 
+const STACK_FORBIDDEN_PATTERN =
+  /(?:__cj_|cj-engine|node:|internal\/|\/Users\/|\/home\/|\/root\/|quickjs|file:|(?:^|\s)[A-Z]:[\\/])/i;
+
 /** 解码 `__cj_serialize` 产生的标签树。 */
 export const decodeValue: DecodeValue = (node) => {
-  if (!isRecord(node) || typeof node.type !== "string") {
+  try {
+    const state: DecodeState = { truncated: false };
+
+    return decodeNode(node, state, 0, resolveLimits());
+  } catch {
     return;
   }
+};
 
-  switch (node.type) {
+/**
+ * Decode a root serialized node with host-side resource limits.
+ *
+ * Throws on structurally malformed nodes or accessors so the shared result
+ * boundary can fail closed; truncation is reported via the returned flag.
+ */
+export function decodeSerializedNode(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+  node: unknown,
+  limits: Partial<DecodeLimits> = {}
+) {
+  const state: DecodeState = { truncated: false };
+  const value = decodeNode(node, state, 0, resolveLimits(limits));
+
+  return { value, truncated: state.truncated };
+}
+
+function resolveLimits(limits: Partial<DecodeLimits> = {}) {
+  return {
+    maxResultDepth: toLimit(
+      limits.maxResultDepth,
+      DEFAULT_LIMITS.maxResultDepth
+    ),
+    maxResultEntries: toLimit(
+      limits.maxResultEntries,
+      DEFAULT_LIMITS.maxResultEntries
+    ),
+    maxStringLength: toLimit(
+      limits.maxStringLength,
+      DEFAULT_LIMITS.maxStringLength
+    ),
+  };
+}
+
+function toLimit(value: number | undefined, fallback: number) {
+  if (value === undefined || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.max(0, Math.floor(value));
+}
+
+function malformed() {
+  return new Error(ERROR_DESCRIPTOR);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function isSerializedRecord(value: unknown): value is SerializedNode {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !types.isProxy(value)
+  );
+}
+
+function readField(target: ReadableContainer, key: string | number) {
+  if (types.isProxy(target)) {
+    throw malformed();
+  }
+
+  let descriptor: PropertyDescriptor | undefined;
+
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, key);
+  } catch {
+    throw malformed();
+  }
+
+  if (!descriptor) {
+    return { found: false, value: undefined };
+  }
+
+  if (!("value" in descriptor)) {
+    throw malformed();
+  }
+
+  return { found: true, value: descriptor.value };
+}
+
+function boundString(value: string, state: DecodeState, limits: DecodeLimits) {
+  if (value.length <= limits.maxStringLength) {
+    return value;
+  }
+
+  state.truncated = true;
+
+  return value.slice(0, limits.maxStringLength);
+}
+
+function readStringField(
+  target: SerializedNode,
+  key: string,
+  fallback: string | null,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const field = readField(target, key);
+
+  if (!field.found) {
+    if (fallback === null) {
+      throw malformed();
+    }
+
+    return fallback;
+  }
+
+  if (typeof field.value !== "string") {
+    throw malformed();
+  }
+
+  return boundString(field.value, state, limits);
+}
+
+function readStructuralString(target: SerializedNode, key: string) {
+  const field = readField(target, key);
+
+  if (!field.found || typeof field.value !== "string") {
+    throw malformed();
+  }
+
+  return field.value;
+}
+
+function readBooleanField(
+  target: SerializedNode,
+  key: string,
+  fallback: boolean
+) {
+  const field = readField(target, key);
+
+  if (!field.found) {
+    return fallback;
+  }
+
+  if (typeof field.value !== "boolean") {
+    throw malformed();
+  }
+
+  return field.value;
+}
+
+function readNumberField(
+  target: SerializedNode,
+  key: string,
+  fallback: number,
+  requireFinite: boolean
+) {
+  const field = readField(target, key);
+
+  if (!field.found) {
+    return fallback;
+  }
+
+  if (
+    typeof field.value !== "number" ||
+    (requireFinite && !Number.isFinite(field.value))
+  ) {
+    throw malformed();
+  }
+
+  return field.value;
+}
+
+function readTruncationFlag(target: SerializedNode, state: DecodeState) {
+  const field = readField(target, "truncated");
+
+  if (!field.found) {
+    return false;
+  }
+
+  if (typeof field.value !== "boolean") {
+    throw malformed();
+  }
+
+  if (field.value) {
+    state.truncated = true;
+  }
+
+  return field.value;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function arrayLength(value: unknown, limits: DecodeLimits) {
+  if (!Array.isArray(value) || types.isProxy(value)) {
+    throw malformed();
+  }
+
+  const lengthField = readField(value, "length");
+
+  if (
+    typeof lengthField.value !== "number" ||
+    !Number.isInteger(lengthField.value) ||
+    lengthField.value < 0
+  ) {
+    throw malformed();
+  }
+
+  if (lengthField.value > limits.maxResultEntries) {
+    throw malformed();
+  }
+
+  return lengthField.value;
+}
+
+function optionalArray(
+  target: SerializedNode,
+  key: string,
+  limits: DecodeLimits
+) {
+  const field = readField(target, key);
+
+  if (!field.found) {
+    return [];
+  }
+
+  arrayLength(field.value, limits);
+
+  // SAFETY: arrayLength() established a non-proxy array with a valid length.
+  return field.value as readonly unknown[];
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function isHoleNode(node: unknown) {
+  if (!isSerializedRecord(node)) {
+    return false;
+  }
+
+  const field = readField(node, "type");
+
+  return field.found && field.value === "hole";
+}
+
+const decodeNode: DecodeNode = (node, state, depth, limits) => {
+  if (!isSerializedRecord(node) || depth > limits.maxResultDepth) {
+    throw malformed();
+  }
+
+  const type = readStructuralString(node, "type");
+
+  readTruncationFlag(node, state);
+
+  switch (type) {
     case "undefined": {
       return;
     }
@@ -109,92 +385,528 @@ export const decodeValue: DecodeValue = (node) => {
     }
 
     case "boolean": {
-      return Boolean(node.value);
+      const field = readField(node, "value");
+
+      if (!field.found) {
+        return false;
+      }
+
+      if (typeof field.value !== "boolean") {
+        throw malformed();
+      }
+
+      return field.value;
     }
 
     case "number": {
-      return decodeNumber(node.value);
+      return decodeNumber(node, limits);
     }
 
     case "bigint": {
-      return decodeBigInt(node.value);
+      return decodeBigInt(node, state, limits);
     }
 
     case "string": {
-      return String(node.value ?? "");
+      return readStringField(node, "value", "", state, limits);
     }
 
     case "symbol": {
-      return Symbol(String(node.description ?? ""));
+      const description = readStringField(
+        node,
+        "description",
+        "",
+        state,
+        limits
+      );
+
+      return Symbol(description);
     }
 
     case "function": {
+      const name = readStringField(node, "name", "", state, limits);
+      const length = readNumberField(node, "length", 0, true);
+
       return {
         $type: "function",
-        name: String(node.name ?? ""),
-        length: Number(node.length ?? 0),
+        name,
+        length,
       };
     }
 
     case "array": {
-      return decodeArray(node);
+      return decodeArray(node, state, depth, limits);
     }
 
     case "object": {
-      return decodeObject(node);
+      return decodeObject(node, state, depth, limits);
     }
 
     case "date": {
-      return new Date(Number(node.value));
+      return decodeDate(node, limits);
     }
 
     case "regexp": {
-      return decodeRegExp(node);
+      return decodeRegExp(node, state, limits);
     }
 
     case "error": {
-      return decodeError(node);
+      return decodeError(node, state, limits);
     }
 
     case "map": {
-      return decodeMap(node);
+      return decodeMap(node, state, depth, limits);
     }
 
     case "set": {
-      return decodeSet(node);
+      return decodeSet(node, state, depth, limits);
     }
 
     case "typed": {
-      return decodeTyped(node);
+      return decodeTyped(node, state, limits);
     }
 
     case "accessor": {
-      return decodeAccessor(node);
+      return decodeAccessor(node, state, limits);
     }
 
     case "property": {
+      const valueField = readField(node, "value");
+
       return {
         $type: "property",
-        value: decodeValue(node.value),
-        enumerable: Boolean(node.enumerable),
-        writable: Boolean(node.writable),
-        configurable: Boolean(node.configurable),
+        value: valueField.found
+          ? decodeNode(valueField.value, state, depth + 1, limits)
+          : undefined,
+        enumerable: readBooleanField(node, "enumerable", false),
+        writable: readBooleanField(node, "writable", false),
+        configurable: readBooleanField(node, "configurable", false),
       };
     }
 
     case "opaque": {
-      return { $type: "opaque", tag: String(node.tag ?? "Object") };
+      const tag = readStringField(node, "tag", "Object", state, limits);
+
+      return { $type: "opaque", tag };
     }
 
     case "truncated": {
-      return { $type: "truncated", reason: String(node.reason ?? "unknown") };
+      state.truncated = true;
+      const reason = readStringField(node, "reason", "unknown", state, limits);
+
+      return { $type: "truncated", reason };
     }
 
     default: {
-      return { $type: "unknown", tag: node.type };
+      if (type.length > limits.maxStringLength) {
+        throw malformed();
+      }
+
+      return { $type: "unknown", tag: type };
     }
   }
 };
+
+function decodeNumber(node: SerializedNode, limits: DecodeLimits) {
+  const field = readField(node, "value");
+
+  if (!field.found) {
+    return Number.NaN;
+  }
+
+  if (typeof field.value === "number") {
+    return field.value;
+  }
+
+  if (typeof field.value === "string") {
+    if (field.value.length > limits.maxStringLength) {
+      throw malformed();
+    }
+
+    return Number(field.value);
+  }
+
+  throw malformed();
+}
+
+function decodeBigInt(
+  node: SerializedNode,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const raw = readStringField(node, "value", "", state, limits);
+
+  try {
+    return BigInt(raw);
+  } catch {
+    return { $type: "bigint", value: raw };
+  }
+}
+
+function decodeDate(node: SerializedNode, limits: DecodeLimits) {
+  const field = readField(node, "value");
+
+  if (!field.found) {
+    return new Date(Number.NaN);
+  }
+
+  if (typeof field.value === "number") {
+    return new Date(field.value);
+  }
+
+  if (typeof field.value === "string") {
+    if (field.value.length > limits.maxStringLength) {
+      throw malformed();
+    }
+
+    return new Date(Number(field.value));
+  }
+
+  throw malformed();
+}
+
+function decodeRegExp(
+  node: SerializedNode,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const source = readStringField(node, "source", "", state, limits);
+  const flags = readStringField(node, "flags", "", state, limits);
+
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return { $type: "regexp", source, flags };
+  }
+}
+
+function scrubStackText(stack: string) {
+  return stack
+    .split(/\r?\n/)
+    .filter((line) => !STACK_FORBIDDEN_PATTERN.test(line))
+    .join("\n");
+}
+
+function decodeError(
+  node: SerializedNode,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const error: DecodedRecord = {
+    $type: "error",
+    name: readStringField(node, "name", "Error", state, limits),
+    message: readStringField(node, "message", "", state, limits),
+  };
+  const stackField = readField(node, "stack");
+
+  if (stackField.found) {
+    if (typeof stackField.value !== "string") {
+      throw malformed();
+    }
+
+    error.stack = scrubStackText(boundString(stackField.value, state, limits));
+  }
+
+  return error;
+}
+
+function decodeArray(
+  node: SerializedNode,
+  state: DecodeState,
+  depth: number,
+  limits: DecodeLimits
+) {
+  const items = optionalArray(node, "items", limits);
+  const result: DecodedValue[] = [];
+  const length = arrayLength(items, limits);
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(items, index);
+
+    if (!field.found) {
+      result.length = index + 1;
+      continue;
+    }
+
+    if (isHoleNode(field.value)) {
+      result.length = index + 1;
+      continue;
+    }
+
+    result[index] = decodeNode(field.value, state, depth + 1, limits);
+  }
+
+  if (readTruncationFlag(node, state)) {
+    result.push({ $type: "truncated", reason: "entries" });
+  }
+
+  return result;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function objectEntry(entry: unknown, limits: DecodeLimits, state: DecodeState) {
+  if (!Array.isArray(entry) || types.isProxy(entry)) {
+    throw malformed();
+  }
+
+  const length = arrayLength(entry, limits);
+
+  if (length < 2) {
+    throw malformed();
+  }
+
+  const rawKey = readField(entry, 0);
+
+  if (!rawKey.found || typeof rawKey.value !== "string") {
+    throw malformed();
+  }
+
+  let isSymbolKey = false;
+
+  if (length > 2) {
+    const tag = readField(entry, 2);
+
+    if (!tag.found || tag.value !== "symbol") {
+      throw malformed();
+    }
+
+    isSymbolKey = true;
+  }
+
+  const label = boundString(rawKey.value, state, limits);
+  const key = isSymbolKey ? `@symbol:${label}` : label;
+  const value = readField(entry, 1);
+
+  if (!value.found) {
+    throw malformed();
+  }
+
+  return { key, value: value.value };
+}
+
+function decodeObject(
+  node: SerializedNode,
+  state: DecodeState,
+  depth: number,
+  limits: DecodeLimits
+) {
+  const entries = optionalArray(node, "entries", limits);
+  const result: DecodedRecord = {};
+  const length = arrayLength(entries, limits);
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(entries, index);
+
+    if (!field.found) {
+      throw malformed();
+    }
+
+    const entry = objectEntry(field.value, limits, state);
+
+    defineDataProperty(
+      result,
+      entry.key,
+      decodeNode(entry.value, state, depth + 1, limits)
+    );
+  }
+
+  if (readTruncationFlag(node, state)) {
+    defineDataProperty(result, "$truncated", true);
+  }
+
+  return result;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function decodeMapEntry(entry: unknown, limits: DecodeLimits) {
+  if (!Array.isArray(entry) || types.isProxy(entry)) {
+    throw malformed();
+  }
+
+  const length = arrayLength(entry, limits);
+
+  if (length < 2) {
+    throw malformed();
+  }
+
+  const key = readField(entry, 0);
+  const value = readField(entry, 1);
+
+  if (!key.found || !value.found) {
+    throw malformed();
+  }
+
+  return { key: key.value, value: value.value };
+}
+
+function decodeMap(
+  node: SerializedNode,
+  state: DecodeState,
+  depth: number,
+  limits: DecodeLimits
+) {
+  const entries = optionalArray(node, "entries", limits);
+  const result = new Map<DecodedValue, DecodedValue>();
+  const length = arrayLength(entries, limits);
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(entries, index);
+
+    if (!field.found) {
+      throw malformed();
+    }
+
+    const entry = decodeMapEntry(field.value, limits);
+
+    result.set(
+      decodeNode(entry.key, state, depth + 1, limits),
+      decodeNode(entry.value, state, depth + 1, limits)
+    );
+  }
+
+  return result;
+}
+
+function decodeSet(
+  node: SerializedNode,
+  state: DecodeState,
+  depth: number,
+  limits: DecodeLimits
+) {
+  const items = optionalArray(node, "items", limits);
+  const values: DecodedValue[] = [];
+  const length = arrayLength(items, limits);
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(items, index);
+
+    if (!field.found) {
+      throw malformed();
+    }
+
+    values.push(decodeNode(field.value, state, depth + 1, limits));
+  }
+
+  return new Set(values);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+function typedNumber(value: unknown, limits: DecodeLimits) {
+  if (typeof value === "number") {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    if (value.length > limits.maxStringLength) {
+      throw malformed();
+    }
+
+    return Number(value);
+  }
+
+  throw malformed();
+}
+
+function decodeTyped(
+  node: SerializedNode,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const ctor = readStringField(node, "ctor", "Uint8Array", state, limits);
+  const items = optionalArray(node, "items", limits);
+  const values: number[] = [];
+  const length = arrayLength(items, limits);
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(items, index);
+
+    if (!field.found) {
+      values.push(0);
+      continue;
+    }
+
+    values.push(typedNumber(field.value, limits));
+  }
+
+  const factory = TYPED_ARRAY_FACTORIES.get(ctor);
+
+  if (!factory) {
+    return { $type: "typed", ctor, items: values };
+  }
+
+  try {
+    return factory(values);
+  } catch {
+    return { $type: "typed", ctor, items: values };
+  }
+}
+
+function decodeAccessor(
+  node: SerializedNode,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const accessor: DecodedRecord = {
+    $type: "accessor",
+    get: readBooleanField(node, "get", false),
+    set: readBooleanField(node, "set", false),
+  };
+  const enumerable = readField(node, "enumerable");
+
+  if (enumerable.found) {
+    if (typeof enumerable.value !== "boolean") {
+      throw malformed();
+    }
+
+    accessor.enumerable = enumerable.value;
+  }
+
+  const configurable = readField(node, "configurable");
+
+  if (configurable.found) {
+    if (typeof configurable.value !== "boolean") {
+      throw malformed();
+    }
+
+    accessor.configurable = configurable.value;
+  }
+
+  const getterName = readField(node, "getterName");
+
+  if (getterName.found) {
+    if (typeof getterName.value !== "string") {
+      throw malformed();
+    }
+
+    accessor.getterName = boundString(getterName.value, state, limits);
+    accessor.getterLength = readNumberField(node, "getterLength", 0, true);
+  }
+
+  const setterName = readField(node, "setterName");
+
+  if (setterName.found) {
+    if (typeof setterName.value !== "string") {
+      throw malformed();
+    }
+
+    accessor.setterName = boundString(setterName.value, state, limits);
+    accessor.setterLength = readNumberField(node, "setterLength", 0, true);
+  }
+
+  return accessor;
+}
+
+function defineDataProperty(
+  target: DecodedRecord,
+  key: string,
+  value: DecodedValue
+) {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
 
 /** 把序列化结果转成稳定的可比较 JSON。 */
 export function describeValue(value: DecodedValue) {
@@ -223,7 +935,9 @@ export function describeValue(value: DecodedValue) {
   }
 
   if (value instanceof Date) {
-    return `Date(${value.toISOString()})`;
+    return Number.isNaN(value.getTime())
+      ? "Date(Invalid)"
+      : `Date(${value.toISOString()})`;
   }
 
   if (value instanceof RegExp) {
@@ -238,192 +952,32 @@ export function describeValue(value: DecodedValue) {
     return `Set(${value.size})`;
   }
 
-  const serialized = JSON.stringify(value);
-
-  return serialized ?? String(value);
-}
-
-function decodeNumber(value: SerializedTree | undefined) {
-  if (value === "NaN") {
-    return Number.NaN;
-  }
-
-  if (value === "Infinity") {
-    return Number.POSITIVE_INFINITY;
-  }
-
-  if (value === "-Infinity") {
-    return Number.NEGATIVE_INFINITY;
-  }
-
-  if (value === "-0") {
-    return -0;
-  }
-
-  return Number(value);
-}
-
-function decodeBigInt(value: SerializedTree | undefined) {
   try {
-    return BigInt(String(value));
+    const serialized = JSON.stringify(value, jsonReplacer);
+
+    return serialized ?? safeFallback(value);
   } catch {
-    return { $type: "bigint", value: String(value) };
+    return safeFallback(value);
   }
 }
 
-function decodeRegExp(node: SerializedNode) {
-  try {
-    return new RegExp(String(node.source ?? ""), String(node.flags ?? ""));
-  } catch {
-    return {
-      $type: "regexp",
-      source: String(node.source ?? ""),
-      flags: String(node.flags ?? ""),
-    };
-  }
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON replacer receives arbitrary decoded values
+function jsonReplacer(_key: string, item: unknown) {
+  return typeof item === "bigint" ? `${item}n` : item;
 }
 
-function decodeArray(node: SerializedNode) {
-  const items = node.items ?? [];
-  const result: DecodedValue[] = [];
-
-  for (let index = 0; index < items.length; index++) {
-    if (!(index in items)) {
-      result.length = index + 1;
-      continue;
-    }
-
-    const item = items[index];
-
-    if (isRecord(item) && item.type === "hole") {
-      result.length = index + 1;
-      continue;
-    }
-
-    result[index] = decodeValue(item);
+function safeFallback(value: DecodedValue) {
+  if (Array.isArray(value)) {
+    return `Array(${value.length})`;
   }
 
-  if (node.truncated) {
-    result.push({ $type: "truncated", reason: "entries" });
+  if (value !== null && typeof value === "object") {
+    const descriptor = Object.getOwnPropertyDescriptor(value, "$type");
+    const tag =
+      descriptor && "value" in descriptor ? descriptor.value : undefined;
+
+    return typeof tag === "string" ? `{ $type: "${tag}" }` : "[object Object]";
   }
 
-  return result;
-}
-
-function decodeObject(node: SerializedNode) {
-  const entries = node.entries ?? [];
-  const result: DecodedRecord = {};
-
-  for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length < 2) {
-      continue;
-    }
-
-    const isSymbolKey = entry.length > 2 && entry[2] === "symbol";
-    const key = isSymbolKey ? `@symbol:${String(entry[0])}` : String(entry[0]);
-    defineDataProperty(result, key, decodeValue(entry[1]));
-  }
-
-  if (node.truncated) {
-    defineDataProperty(result, "$truncated", true);
-  }
-
-  return result;
-}
-
-function decodeError(node: SerializedNode) {
-  const error: DecodedRecord = {
-    $type: "error",
-    name: String(node.name ?? "Error"),
-    message: String(node.message ?? ""),
-  };
-
-  if (typeof node.stack === "string") {
-    error.stack = node.stack;
-  }
-
-  return error;
-}
-
-function decodeMap(node: SerializedNode) {
-  const entries = node.entries ?? [];
-  const result = new Map<DecodedValue, DecodedValue>();
-
-  for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length < 2) {
-      continue;
-    }
-
-    result.set(decodeValue(entry[0]), decodeValue(entry[1]));
-  }
-
-  return result;
-}
-
-function decodeSet(node: SerializedNode) {
-  const items = node.items ?? [];
-
-  return new Set(items.map(decodeValue));
-}
-
-function decodeTyped(node: SerializedNode) {
-  const ctor = String(node.ctor ?? "Uint8Array");
-  const items = node.items?.map(Number) ?? [];
-  const factory = TYPED_ARRAY_FACTORIES.get(ctor);
-
-  if (!factory) {
-    return { $type: "typed", ctor, items };
-  }
-
-  try {
-    return factory(items);
-  } catch {
-    return { $type: "typed", ctor, items };
-  }
-}
-
-function decodeAccessor(node: SerializedNode) {
-  const accessor: DecodedRecord = {
-    $type: "accessor",
-    get: Boolean(node.get),
-    set: Boolean(node.set),
-  };
-
-  if (node.enumerable !== undefined) {
-    accessor.enumerable = Boolean(node.enumerable);
-  }
-
-  if (node.configurable !== undefined) {
-    accessor.configurable = Boolean(node.configurable);
-  }
-
-  if (typeof node.getterName === "string") {
-    accessor.getterName = node.getterName;
-    accessor.getterLength = Number(node.getterLength ?? 0);
-  }
-
-  if (typeof node.setterName === "string") {
-    accessor.setterName = node.setterName;
-    accessor.setterLength = Number(node.setterLength ?? 0);
-  }
-
-  return accessor;
-}
-
-function defineDataProperty(
-  target: DecodedRecord,
-  key: string,
-  value: DecodedValue
-) {
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
-function isRecord(value: unknown): value is SerializedNode {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  return String(value);
 }
