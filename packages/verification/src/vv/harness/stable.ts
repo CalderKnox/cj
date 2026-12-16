@@ -53,6 +53,20 @@ export function hashJson(value: unknown) {
   return sha256(stableStringify(value));
 }
 
+/**
+ * 与宿主 locale 无关的字符串排序（UTF-16 code unit 顺序）。
+ *
+ * 证据排序、语料哈希与抽样顺序都必须跨平台 / 跨 locale 一致，不能使用
+ * `String.prototype.localeCompare`（结果取决于 ICU 默认 collation）。
+ */
+export function compareText(left: string, right: string) {
+  if (left === right) {
+    return 0;
+  }
+
+  return left < right ? -1 : 1;
+}
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive normalization of arbitrary evidence values
 function sortDeep(value: unknown): Normalized {
   if (Array.isArray(value)) {
@@ -60,7 +74,7 @@ function sortDeep(value: unknown): Normalized {
   }
 
   if (typeof value === "object" && value !== null) {
-    const result: { [key: string]: Normalized } = {};
+    const entries: [string, Normalized][] = [];
 
     for (const key of Object.keys(value).sort()) {
       const entry = Reflect.get(value, key);
@@ -69,10 +83,12 @@ function sortDeep(value: unknown): Normalized {
         continue;
       }
 
-      result[key] = sortDeep(entry);
+      entries.push([key, sortDeep(entry)]);
     }
 
-    return result;
+    // Object.fromEntries 用 [[DefineOwnProperty]] 写入自有属性；直接赋值
+    // `result["__proto__"] = ...` 会改写原型并丢掉该字段。
+    return Object.fromEntries(entries);
   }
 
   // SAFETY: every remaining value is a primitive or a function/symbol that

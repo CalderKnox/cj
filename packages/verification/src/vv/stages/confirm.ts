@@ -1,5 +1,6 @@
 import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
 import { collectWorktree } from "../harness/environment.js";
+import { compareText } from "../harness/stable.js";
 import { STAGE_ORDER } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
 import { fail, pass, analyzeSource } from "./helpers.js";
@@ -318,7 +319,7 @@ async function replaySamples(
 
   const candidates = (verify?.cases ?? [])
     .filter((testCase) => testCase.outputHash && currentCases.has(testCase.id))
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) => compareText(left.id, right.id));
 
   const sampled = pickEvenly(candidates, sampleCount);
   const samples: ReplaySample[] = [];

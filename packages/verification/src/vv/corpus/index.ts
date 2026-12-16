@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 
-import { sha256, stableStringify } from "../harness/stable.js";
+import { compareText, sha256, stableStringify } from "../harness/stable.js";
 import { BUILTIN_CASES } from "./builtin.js";
 
 /** 语料文件中的 JSON 值；与证据 / 阶段模型使用同一 JSON 形态。 */
@@ -138,7 +138,7 @@ export function hashCorpus(cases: readonly CorpusCase[]) {
       capabilities: testCase.capabilities ?? {},
       expected: testCase.expected ?? null,
     }))
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) => compareText(left.id, right.id));
 
   return sha256(stableStringify(entries));
 }

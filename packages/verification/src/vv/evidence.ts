@@ -248,17 +248,19 @@ export function computePayloadHash(result: unknown) {
     return hashJson(result ?? null);
   }
 
-  const payload: Record<string, JsonSerializable | undefined> = {};
+  const entries: [string, JsonSerializable | undefined][] = [];
 
   for (const key of Object.keys(result)) {
     if (key === "evidence") {
       continue;
     }
 
-    payload[key] = Reflect.get(result, key);
+    entries.push([key, Reflect.get(result, key)]);
   }
 
-  return hashJson(payload);
+  // 用 Object.fromEntries 保留 "__proto__" 等自有键，避免赋值语法改写原型
+  // 导致该字段不进入 payload hash。
+  return hashJson(Object.fromEntries(entries));
 }
 
 /**

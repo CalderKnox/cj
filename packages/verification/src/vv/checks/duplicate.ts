@@ -5,6 +5,7 @@ import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { listSourceFiles, rel } from "../harness/files.js";
+import { compareText } from "../harness/stable.js";
 import { isAstNode, isAstValue, parseSource, functionName } from "./shared.js";
 import type { AstValue, CheckContext, CheckLane } from "./shared.js";
 
@@ -83,7 +84,7 @@ export const duplicateLane = {
     const duplicates = [...groups.values()]
       .filter((group) => group.length > 1)
       .map((group) =>
-        group.sort((left, right) => left.file.localeCompare(right.file))
+        group.sort((left, right) => compareText(left.file, right.file))
       )
       .sort((left, right) => (right[0]?.size ?? 0) - (left[0]?.size ?? 0));
 

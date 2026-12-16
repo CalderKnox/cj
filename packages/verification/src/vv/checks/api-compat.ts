@@ -1,8 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { JsonSerializable } from "@cj/engine/hash.js";
+
 import { readJson } from "../harness/files.js";
+import { truncate } from "../harness/stable.js";
+import { errorMessage } from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
+
+type JsonRecord = Record<string, JsonSerializable>;
 
 interface ApiEntry {
   type: string;
@@ -14,8 +20,11 @@ type ApiSurface = Record<string, ApiEntry>;
 type ApiSurfaces = Record<string, ApiSurface>;
 
 interface ApiBaseline {
-  surfaces?: ApiSurfaces;
+  schemaVersion: number;
+  surfaces: ApiSurfaces;
 }
+
+const API_BASELINE_SCHEMA_VERSION = 1;
 
 /**
  * API 兼容性检查：把 `packages/cj/src/index.ts`（库）与 `packages/cj/src/cli.ts`（CLI）的导出、
@@ -27,7 +36,6 @@ export const apiCompatLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const baselinePath = path.resolve(ctx.cwd, ctx.config.check.apiBaseline);
-    const current = await captureApi();
 
     if (!fs.existsSync(baselinePath)) {
       return {
@@ -44,9 +52,28 @@ export const apiCompatLane = {
       };
     }
 
-    const rawBaseline: unknown = readJson(baselinePath);
-    const baseline = isApiBaseline(rawBaseline) ? rawBaseline : {};
-    const findings = compareSurfaces(baseline.surfaces ?? {}, current.surfaces);
+    let rawBaseline: unknown;
+
+    try {
+      rawBaseline = readJson(baselinePath);
+    } catch (error) {
+      return invalidBaseline(
+        ctx,
+        `cannot parse baseline: ${errorMessage(error)}`
+      );
+    }
+
+    const baseline = parseApiBaseline(rawBaseline);
+
+    if (!baseline) {
+      return invalidBaseline(
+        ctx,
+        "expected schemaVersion 1 with a valid library / cli surface"
+      );
+    }
+
+    const current = await captureApi();
+    const findings = compareSurfaces(baseline.surfaces, current.surfaces);
 
     const errors = findings.filter(
       (entry) => entry.severity === "error"
@@ -70,6 +97,82 @@ export const apiCompatLane = {
     };
   },
 } satisfies CheckLane;
+
+function invalidBaseline(ctx: CheckContext, detail: string) {
+  return {
+    status: "fail" as const,
+    summary: {
+      baseline: ctx.config.check.apiBaseline,
+      exists: true,
+      valid: false,
+    },
+    findings: [
+      {
+        severity: "error" as const,
+        code: "api-baseline-invalid",
+        file: ctx.config.check.apiBaseline,
+        message: `API 基线 ${ctx.config.check.apiBaseline} 无效`,
+        detail: truncate(detail, 500),
+      },
+    ],
+  };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON baseline is parsed and validated before use
+function parseApiBaseline(value: unknown) {
+  if (!isRecord(value) || value.schemaVersion !== API_BASELINE_SCHEMA_VERSION) {
+    return null;
+  }
+
+  if (!isRecord(value.surfaces)) {
+    return null;
+  }
+
+  const surfaceEntries: [string, ApiSurface][] = [];
+
+  for (const [surfaceName, rawSurface] of Object.entries(value.surfaces)) {
+    if (!isRecord(rawSurface)) {
+      return null;
+    }
+
+    const entries: [string, ApiEntry][] = [];
+
+    for (const [entryName, rawEntry] of Object.entries(rawSurface)) {
+      if (!isRecord(rawEntry)) {
+        return null;
+      }
+
+      const { type, arity } = rawEntry;
+
+      if (typeof type !== "string") {
+        return null;
+      }
+
+      let arityValue: number | null;
+
+      if (arity === null) {
+        arityValue = null;
+      } else if (typeof arity === "number") {
+        arityValue = arity;
+      } else {
+        return null;
+      }
+
+      entries.push([entryName, { type, arity: arityValue }]);
+    }
+
+    surfaceEntries.push([surfaceName, Object.fromEntries(entries)]);
+  }
+
+  return {
+    schemaVersion: API_BASELINE_SCHEMA_VERSION,
+    surfaces: Object.fromEntries(surfaceEntries),
+  } satisfies ApiBaseline;
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /**
  * 生成当前 API 快照；供基线生成与兼容性检查共用。
@@ -104,15 +207,13 @@ function describeModule<Module extends object>(module: Module) {
   return surface;
 }
 
-function isApiBaseline(value: unknown): value is ApiBaseline {
-  return typeof value === "object" && value !== null;
-}
-
 function compareSurfaces(baseline: ApiSurfaces, current: ApiSurfaces) {
   const findings: Finding[] = [];
 
   for (const [surfaceName, baselineSurface] of Object.entries(baseline)) {
-    const currentSurface = current[surfaceName];
+    const currentSurface = Object.hasOwn(current, surfaceName)
+      ? current[surfaceName]
+      : undefined;
 
     if (!currentSurface) {
       findings.push({
@@ -124,7 +225,9 @@ function compareSurfaces(baseline: ApiSurfaces, current: ApiSurfaces) {
     }
 
     for (const [name, expected] of Object.entries(baselineSurface)) {
-      const actual = currentSurface[name];
+      const actual = Object.hasOwn(currentSurface, name)
+        ? currentSurface[name]
+        : undefined;
 
       if (!actual) {
         findings.push({
@@ -157,7 +260,7 @@ function compareSurfaces(baseline: ApiSurfaces, current: ApiSurfaces) {
     }
 
     for (const name of Object.keys(currentSurface)) {
-      if (baselineSurface[name]) {
+      if (Object.hasOwn(baselineSurface, name)) {
         continue;
       }
 
@@ -171,13 +274,15 @@ function compareSurfaces(baseline: ApiSurfaces, current: ApiSurfaces) {
   }
 
   for (const name of Object.keys(current)) {
-    if (!baseline[name]) {
-      findings.push({
-        severity: "info",
-        code: "api-surface-added",
-        message: `新增 API surface: ${name}`,
-      });
+    if (Object.hasOwn(baseline, name)) {
+      continue;
     }
+
+    findings.push({
+      severity: "info",
+      code: "api-surface-added",
+      message: `新增 API surface: ${name}`,
+    });
   }
 
   return findings;

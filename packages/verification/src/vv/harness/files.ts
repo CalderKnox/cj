@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { compareText } from "./stable.js";
+
 const DEFAULT_IGNORE_DIRS = new Set([
   "node_modules",
   ".git",
@@ -56,7 +58,7 @@ export function listFiles(
 
     const entries = fs
       .readdirSync(current, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name));
+      .sort((left, right) => compareText(left.name, right.name));
 
     for (const entry of entries) {
       if (entry.isSymbolicLink()) {
