@@ -8,10 +8,12 @@ export function solveImmediateDominators<Id extends string | number>(
 ) {
   const rpoIndex = new Map(order.map((id, index) => [id, index]));
   const idom = new Map<Id, Id | null>([[root, root]]);
+  const iterationBudget = normalizeBudget(maxIterations);
+  const workBudget = normalizeBudget(maxWork);
   let iterations = 0;
   let work = 0;
 
-  while (iterations < maxIterations) {
+  while (iterations < iterationBudget) {
     iterations++;
     let changed = false;
 
@@ -29,7 +31,7 @@ export function solveImmediateDominators<Id extends string | number>(
         if (next === null) {
           next = pred;
         } else {
-          if (++work > maxWork) {
+          if (++work > workBudget) {
             return {
               idom,
               rpoIndex,
@@ -60,6 +62,22 @@ export function solveImmediateDominators<Id extends string | number>(
   }
 
   return { idom, rpoIndex, iterations, converged: false, workExceeded: false };
+}
+
+/**
+ * Keep finite budgets as non-negative integers; invalid / non-finite budgets
+ * must fail closed rather than silently allowing unbounded work.
+ */
+function normalizeBudget(value: number) {
+  if (value === Infinity) {
+    return Infinity;
+  }
+
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+
+  return Math.max(0, Math.floor(value));
 }
 
 function intersectDominators<Id extends string | number>(
