@@ -335,6 +335,76 @@ describe("CJIR v2 coverage and verifier", () => {
     );
   });
 
+  it("accepts computed, static and private keys with hybrid regions", () => {
+    const result = roundtrip(`
+      obj.x;
+      obj[key];
+      obj["x"];
+      obj[call()];
+      ({ a: 1, "b": 2, 3: 4, [key]: 5, [call()]: 6, ["m"]() {} });
+      class A {
+        x() {}
+        ["y"]() {}
+        get z() { return 1; }
+        static #p() {}
+        #q = 2;
+        m() { return this.#q; }
+      }
+      for (let i = 0; i < n; i++) {}
+      for (const k of xs) {}
+      const f = (x) => x + 1;
+    `);
+
+    expect(result.after).toBe(result.before);
+    expect(verifyModule(result.module)).toEqual([]);
+  });
+
+  it("rejects both forms on a hybrid region field", () => {
+    const loopResult = roundtrip("for (let i = 0; i < n; i++) {}");
+    const loop = defined(
+      loopResult.module.ops.find((op) => op.name === "jsir.for_statement")
+    );
+    const arrowResult = roundtrip("const f = (x) => x + 1;");
+    const arrow = defined(
+      arrowResult.module.ops.find(
+        (op) => op.name === "jsir.arrow_function_expression"
+      )
+    );
+
+    loop.segments.init = defined(loopResult.module.values[0]);
+    arrow.segments.body = defined(arrowResult.module.values[0]);
+
+    expect(codesOf(verifyModule(loopResult.module))).toEqual([
+      "ir/region-exclusive",
+    ]);
+    expect(codesOf(verifyModule(arrowResult.module))).toEqual([
+      "ir/region-exclusive",
+    ]);
+  });
+
+  it("rejects a computed flag inconsistent with the key op kind", () => {
+    const memberResult = roundtrip("obj[call()];");
+    const member = defined(
+      memberResult.module.ops.find((op) => op.name === "jsir.member_expression")
+    );
+    const privateResult = roundtrip("class A { #m() {} }");
+    const privateMethod = defined(
+      privateResult.module.ops.find(
+        (op) => op.name === "jsir.class_private_method"
+      )
+    );
+
+    member.attributes.computed = false;
+    privateMethod.attributes.computed = true;
+
+    expect(codesOf(verifyModule(memberResult.module))).toEqual([
+      "ir/key-computed",
+    ]);
+    expect(codesOf(verifyModule(privateResult.module))).toEqual([
+      "ir/key-computed",
+    ]);
+  });
+
   it("matches binding keys to the shared binding table", () => {
     const context = prepare("let x = 1; x;");
     const paths = new Map<t.Node, NodePath<t.Identifier>>();

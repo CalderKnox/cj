@@ -174,6 +174,11 @@ function attributesOf(node: t.Node, layout: OpLayout) {
   return attributes;
 }
 
+/** 判断节点是否声明了计算属性键。 */
+function isComputed(path: LowerPath) {
+  return Boolean(path.node && Reflect.get(path.node, "computed") === true);
+}
+
 /** 填充一个字段，返回 Value、Value[] 或 null。 */
 function fillField(
   context: LowerContext,
@@ -182,7 +187,10 @@ function fillField(
   field: LayoutField
 ) {
   if (field.kind === "value" || field.kind === "ref") {
-    const role = field.role ?? field.kind;
+    const role =
+      field.role === "property" && isComputed(path)
+        ? "value"
+        : (field.role ?? field.kind);
 
     if (field.variadic) {
       return childrenOf(path, field.field).map((child) =>

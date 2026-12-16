@@ -1,4 +1,4 @@
-import type { IROp, IRRegion, ModuleIR } from "./ir-core.js";
+import type { IROp, IRRegion, IRSegment, ModuleIR } from "./ir-core.js";
 
 /** op 级 CFG 边类别。 */
 export type OpCFGEdgeKind = "next" | "true" | "false" | "back" | "case";
@@ -25,7 +25,11 @@ type AddEdge = (
   kind: OpCFGEdgeKind
 ) => void;
 
-type ControlHandler = (op: IROp, next: number | null, add: AddEdge) => void;
+type ControlHandler = (
+  op: IROp,
+  targets: readonly number[],
+  add: AddEdge
+) => void;
 
 /**
  * 从 CJIR v2 的 Region 结构派生 op 级控制流图。
@@ -56,6 +60,88 @@ const STOP = new Set([
   "jsir.continue_statement",
 ]);
 
+const LOOP = new Set([
+  "jsir.while_statement",
+  "jsir.do_while_statement",
+  "jsir.for_statement",
+  "jsir.for_in_statement",
+  "jsir.for_of_statement",
+]);
+
+const FUNCTION_LIKE = new Set([
+  "jsir.function_declaration",
+  "jsir.function_expression",
+  "jsir.arrow_function_expression",
+  "jsir.object_method",
+  "jsir.class_method",
+  "jsir.class_private_method",
+]);
+
+const CLASS_ELEMENTS = new Set([
+  "jsir.class_method",
+  "jsir.class_private_method",
+  "jsir.class_property",
+  "jsir.class_private_property",
+  "jsir.static_block",
+]);
+
+// 可在 try 块中隐式抛出的 op；简单赋值/声明另行判断以保留已知非抛出路径。
+const MAY_THROW = new Set([
+  "jsir.call_expression",
+  "jsir.optional_call_expression",
+  "jsir.new_expression",
+  "jsir.tagged_template_expression",
+  "jsir.await_expression",
+  "jsir.import_expression",
+  "jsir.member_expression",
+  "jsir.member_expression_ref",
+  "jsir.optional_member_expression",
+  "jsir.identifier",
+  "jsir.update_expression",
+  "jsir.unary_expression",
+  "jsir.binary_expression",
+  "jsir.template_literal",
+  "jsir.spread_element",
+  "jsir.object_pattern_ref",
+  "jsir.array_pattern_ref",
+  "jsir.rest_element_ref",
+  "jsir.assignment_pattern_ref",
+  "jsir.class_declaration",
+  "jsir.class_expression",
+  "jsir.for_in_statement",
+  "jsir.for_of_statement",
+]);
+
+const simpleRef = (segment: IRSegment | undefined) => {
+  if (!segment || typeof segment !== "object" || !("def" in segment)) {
+    return false;
+  }
+
+  const def = Reflect.get(segment, "def");
+
+  return (
+    typeof def === "object" &&
+    def !== null &&
+    Reflect.get(def, "name") === "jsir.identifier_ref"
+  );
+};
+
+const mayThrowOp = (op: IROp) => {
+  if (MAY_THROW.has(op.name)) {
+    return true;
+  }
+
+  if (op.name === "jsir.assignment_expression") {
+    return !simpleRef(op.segments.left);
+  }
+
+  if (op.name === "jsir.variable_declarator") {
+    return op.segments.id != null && !simpleRef(op.segments.id);
+  }
+
+  return false;
+};
+
 // 定义时求值的 Region：声明符、对象属性、解构默认值。
 const RUNTIME_REGIONS = {
   "jsir.block_statement": ["directives", "body"],
@@ -64,149 +150,807 @@ const RUNTIME_REGIONS = {
   "jsir.variable_declaration": ["declarations"],
   "jsir.object_expression": ["properties"],
   "jsir.object_pattern_ref": ["properties"],
+  "jsir.catch_clause": ["body"],
+  "jsir.with_statement": ["body"],
+  "jsir.labeled_statement": ["body"],
+  "jsir.class_declaration": ["body"],
+  "jsir.class_expression": ["body"],
 } satisfies Readonly<Record<string, readonly string[]>>;
+
+interface Ancestor {
+  readonly op: IROp;
+  readonly field: string;
+}
+
+type CompletionKind = "return" | "throw" | "break" | "continue";
+
+interface CompletionPlan {
+  readonly first: number[];
+  readonly through: { readonly tryOp: IROp; readonly targets: number[] }[];
+}
+
+interface ClassOverride {
+  readonly next: number | null;
+  readonly body: IROp;
+}
+
+interface ClassBodyPlan {
+  readonly firstEntry: number | null;
+}
+
+class OpCFGBuilder {
+  private readonly module: ModuleIR;
+  readonly edges: OpCFGEdge[] = [];
+  readonly opByPoint = new Map<string, IROp>();
+  private readonly edgeKeys = new Set<string>();
+  readonly add: AddEdge = (from, to, kind) => {
+    if (from == null || to == null) {
+      return;
+    }
+
+    const key = `${from}:${to}:${kind}`;
+
+    if (!this.edgeKeys.has(key)) {
+      this.edgeKeys.add(key);
+      this.edges.push({
+        from: pointOf({ id: from }),
+        to: pointOf({ id: to }),
+        kind,
+      });
+    }
+  };
+
+  private readonly continuationCache = new Map<number, number[]>();
+  private readonly completionCache = new Map<number, boolean>();
+  private readonly ancestorCache = new Map<number, Ancestor[]>();
+  private readonly finalizerPostTargets = new Map<number, Set<number>>();
+  private readonly plans = new Map<number, CompletionPlan>();
+  private readonly breakTargetIds = new Set<number>();
+  private readonly continueTargetIds = new Set<number>();
+  private readonly classPlans = new Map<number, ClassBodyPlan>();
+  private readonly classOverrides = new Map<number, ClassOverride>();
+
+  private readonly ancestorsOf: (op: IROp) => Ancestor[] = (op) => {
+    const cached = this.ancestorCache.get(op.id);
+
+    if (cached) {
+      return cached;
+    }
+
+    const result: Ancestor[] = [];
+    const seen = new Set<number>([op.id]);
+    let block = op.block;
+
+    while (block) {
+      const region = block.region;
+      const parent = region?.parent;
+
+      if (
+        !region ||
+        !parent ||
+        seen.has(parent.id) ||
+        FUNCTION_LIKE.has(parent.name)
+      ) {
+        break;
+      }
+
+      seen.add(parent.id);
+      result.push({ op: parent, field: region.field });
+      block = parent.block;
+    }
+
+    this.ancestorCache.set(op.id, result);
+
+    return result;
+  };
+
+  private readonly loopContinueTargets: (op: IROp) => number[] = (op) => [
+    op.name === "jsir.for_statement"
+      ? (regionEntry(op.regions.update ?? op.regions.test) ?? op.id)
+      : (regionEntry(op.regions.test) ?? op.id),
+  ];
+
+  private readonly continuationTargets: (op: IROp) => number[] = (op) => {
+    const cached = this.continuationCache.get(op.id);
+
+    if (cached) {
+      return cached;
+    }
+
+    this.continuationCache.set(op.id, []);
+    const override = this.classOverrides.get(op.id);
+
+    if (override) {
+      const overridden =
+        override.next == null
+          ? this.continuationTargets(override.body)
+          : [override.next];
+
+      this.continuationCache.set(op.id, overridden);
+
+      return overridden;
+    }
+
+    const block = op.block;
+    const next = block?.ops[op.index + 1];
+    let result: number[] = [];
+
+    if (next) {
+      result = [runtimeEntryId(next)];
+    } else {
+      const region = block?.region;
+      const parent = region?.parent;
+
+      if (region && parent && !FUNCTION_LIKE.has(parent.name)) {
+        result = this.fieldContinuationTargets(parent, region.field);
+      }
+    }
+
+    this.continuationCache.set(op.id, result);
+
+    return result;
+  };
+
+  private readonly fieldContinuationTargets: (
+    parent: IROp,
+    field: string
+  ) => number[] = (parent, field) => {
+    switch (parent.name) {
+      case "jsir.try_statement": {
+        if (field === "finalizer") {
+          return this.finalizerContinuation(parent);
+        }
+
+        if (field !== "block" && field !== "handler") {
+          return [];
+        }
+
+        const finalizer = parent.regions.finalizer;
+        const entry = finalizer ? regionEntry(finalizer) : null;
+
+        return entry == null ? this.continuationTargets(parent) : [entry];
+      }
+
+      case "jsir.if_statement":
+      case "jsir.conditional_expression":
+      case "jsir.logical_expression": {
+        return this.continuationTargets(parent);
+      }
+
+      case "jsir.while_statement":
+      case "jsir.do_while_statement": {
+        return field === "body" ? this.loopContinueTargets(parent) : [];
+      }
+
+      case "jsir.for_statement": {
+        if (field === "test") return [];
+        if (field === "init") {
+          return [
+            regionEntry(parent.regions.test) ??
+              regionEntry(parent.regions.body) ??
+              parent.id,
+          ];
+        }
+        if (field === "body") {
+          return [
+            regionEntry(parent.regions.update) ??
+              regionEntry(parent.regions.test) ??
+              parent.id,
+          ];
+        }
+        return field === "update"
+          ? [regionEntry(parent.regions.test) ?? parent.id]
+          : [];
+      }
+
+      case "jsir.for_in_statement":
+      case "jsir.for_of_statement": {
+        if (field === "left") {
+          return [regionEntry(parent.regions.body) ?? parent.id];
+        }
+        return field === "body" ? [parent.id] : [];
+      }
+
+      case "jsir.switch_statement": {
+        return field === "cases" ? this.continuationTargets(parent) : [];
+      }
+
+      default: {
+        const runtime = runtimeFields(parent.name);
+        const index = runtime.indexOf(field);
+
+        if (index < 0) {
+          return this.continuationTargets(parent);
+        }
+
+        for (const nextField of runtime.slice(index + 1)) {
+          const entry = regionEntry(parent.regions[nextField]);
+
+          if (entry != null) {
+            return [entry];
+          }
+        }
+
+        return [parent.id];
+      }
+    }
+  };
+
+  private readonly regionMayCompleteNormally: (
+    region: IRRegion | undefined
+  ) => boolean = (region) =>
+    (region?.block?.ops ?? []).every(this.opMayCompleteNormally);
+
+  private readonly controlMayCompleteNormally = (op: IROp) => {
+    switch (op.name) {
+      case "jsir.if_statement": {
+        return (
+          this.regionMayCompleteNormally(op.regions.consequent) ||
+          (op.regions.alternate
+            ? this.regionMayCompleteNormally(op.regions.alternate)
+            : true)
+        );
+      }
+
+      case "jsir.do_while_statement": {
+        return (
+          this.regionMayCompleteNormally(op.regions.body) ||
+          this.breakTargetIds.has(op.id) ||
+          this.continueTargetIds.has(op.id)
+        );
+      }
+
+      case "jsir.try_statement": {
+        const normal =
+          this.regionMayCompleteNormally(op.regions.block) ||
+          (op.regions.handler
+            ? this.regionMayCompleteNormally(op.regions.handler)
+            : false);
+
+        return (
+          normal &&
+          (op.regions.finalizer
+            ? this.regionMayCompleteNormally(op.regions.finalizer)
+            : true)
+        );
+      }
+
+      default: {
+        return true;
+      }
+    }
+  };
+
+  private readonly opMayCompleteNormally: (op: IROp) => boolean = (op) => {
+    const cached = this.completionCache.get(op.id);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    this.completionCache.set(op.id, true);
+    let result = true;
+
+    if (STOP.has(op.name)) {
+      result = false;
+    } else if (op.name === "jsir.labeled_statement") {
+      result =
+        this.regionMayCompleteNormally(op.regions.body) ||
+        this.breakTargetIds.has(op.id);
+    } else if (op.name === "jsir.class_body") {
+      result = this.classBodyMayCompleteNormally(op);
+    } else if (CONTROL.has(op.name)) {
+      result = this.controlMayCompleteNormally(op);
+    } else {
+      result = runtimeFields(op.name).every((field) =>
+        this.regionMayCompleteNormally(op.regions[field])
+      );
+    }
+
+    this.completionCache.set(op.id, result);
+
+    return result;
+  };
+
+  private readonly labelNameOf = (op: IROp) => {
+    const segment = op.segments.label;
+
+    if (!segment || typeof segment !== "object" || !("def" in segment)) {
+      return null;
+    }
+
+    const attributes = Reflect.get(Reflect.get(segment, "def"), "attributes");
+
+    if (typeof attributes !== "object" || attributes === null) {
+      return null;
+    }
+
+    const name = Reflect.get(attributes, "name");
+
+    return typeof name === "string" ? name : null;
+  };
+
+  private readonly classBodyMayCompleteNormally = (bodyOp: IROp) => {
+    let keyOps: IROp[] = [];
+
+    for (const op of bodyOp.regions.body?.block?.ops ?? []) {
+      if (!CLASS_ELEMENTS.has(op.name)) {
+        keyOps.push(op);
+
+        continue;
+      }
+
+      const computed = op.attributes.computed === true;
+
+      if (
+        computed &&
+        keyOps.some((keyOp) => !this.opMayCompleteNormally(keyOp))
+      ) {
+        return false;
+      }
+
+      keyOps = [];
+
+      if (
+        op.name === "jsir.static_block" &&
+        !this.regionMayCompleteNormally(op.regions.body)
+      ) {
+        return false;
+      }
+
+      if (
+        (op.name === "jsir.class_property" ||
+          op.name === "jsir.class_private_property") &&
+        op.attributes.static === true &&
+        op.regions.value != null &&
+        !this.regionMayCompleteNormally(op.regions.value)
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  private readonly labeledLoop: (labeled: IROp) => IROp | null = (labeled) => {
+    for (const op of labeled.regions.body?.block?.ops ?? []) {
+      if (LOOP.has(op.name)) {
+        return op;
+      }
+
+      if (op.name === "jsir.labeled_statement") {
+        const nested = this.labeledLoop(op);
+
+        if (nested) {
+          return nested;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  private readonly jumpTarget = (op: IROp, kind: "break" | "continue") => {
+    const label = this.labelNameOf(op);
+    const ancestors = this.ancestorsOf(op);
+
+    if (label != null) {
+      const labeled = ancestors.find(
+        (ancestor) =>
+          ancestor.op.name === "jsir.labeled_statement" &&
+          this.labelNameOf(ancestor.op) === label
+      )?.op;
+
+      return labeled
+        ? kind === "break"
+          ? labeled
+          : this.labeledLoop(labeled)
+        : null;
+    }
+
+    const matching = (name: string) =>
+      kind === "continue"
+        ? LOOP.has(name)
+        : LOOP.has(name) || name === "jsir.switch_statement";
+
+    return ancestors.find((ancestor) => matching(ancestor.op.name))?.op ?? null;
+  };
+
+  private readonly chainPlan: (
+    finalizers: readonly IROp[],
+    targets: readonly number[]
+  ) => CompletionPlan = (finalizers, targets) => {
+    if (finalizers.length === 0) {
+      return { first: [...targets], through: [] };
+    }
+
+    const first: number[] = [];
+    const through: { tryOp: IROp; targets: number[] }[] = [];
+
+    for (let index = 0; index < finalizers.length; index++) {
+      const tryOp = finalizers[index];
+
+      if (!tryOp) {
+        continue;
+      }
+
+      const finalizer = tryOp.regions.finalizer;
+      const entry = finalizer ? regionEntry(finalizer) : null;
+
+      if (entry == null) {
+        continue;
+      }
+
+      const nextTry = finalizers[index + 1];
+      const nextTargets =
+        nextTry === undefined
+          ? [...targets]
+          : [regionEntry(nextTry.regions.finalizer)].filter(
+              (value): value is number => value != null
+            );
+
+      if (first.length === 0) {
+        first.push(entry);
+      }
+
+      through.push({ tryOp, targets: nextTargets });
+    }
+
+    return { first, through };
+  };
+
+  private readonly completionPlan = (op: IROp, kind: CompletionKind) => {
+    const finalizers: IROp[] = [];
+    const ancestors = this.ancestorsOf(op);
+    const canEnterFinalizer = (ancestor: Ancestor) =>
+      ancestor.op.name === "jsir.try_statement" &&
+      ancestor.field !== "finalizer" &&
+      Boolean(ancestor.op.regions.finalizer);
+
+    if (kind === "throw") {
+      for (const ancestor of ancestors) {
+        const tryOp = ancestor.op;
+
+        if (
+          tryOp.name !== "jsir.try_statement" ||
+          ancestor.field === "finalizer"
+        ) {
+          continue;
+        }
+
+        if (ancestor.field === "block" && tryOp.regions.handler) {
+          const entry = regionEntry(tryOp.regions.handler);
+
+          return this.chainPlan(
+            finalizers,
+            entry == null ? this.continuationTargets(tryOp) : [entry]
+          );
+        }
+
+        if (tryOp.regions.finalizer) {
+          finalizers.push(tryOp);
+        }
+      }
+
+      return this.chainPlan(finalizers, []);
+    }
+
+    if (kind === "return") {
+      for (const ancestor of ancestors) {
+        if (canEnterFinalizer(ancestor) && ancestor.op.regions.finalizer) {
+          finalizers.push(ancestor.op);
+        }
+      }
+
+      return this.chainPlan(finalizers, []);
+    }
+
+    const target = this.jumpTarget(op, kind);
+
+    if (!target) {
+      return { first: [], through: [] };
+    }
+
+    for (const ancestor of ancestors) {
+      if (ancestor.op.id === target.id) {
+        break;
+      }
+
+      if (canEnterFinalizer(ancestor)) {
+        finalizers.push(ancestor.op);
+      }
+    }
+
+    return this.chainPlan(
+      finalizers,
+      kind === "continue" && LOOP.has(target.name)
+        ? this.loopContinueTargets(target)
+        : this.continuationTargets(target)
+    );
+  };
+
+  private readonly finalizerContinuation = (tryOp: IROp) => {
+    if (!tryOp.regions.finalizer) {
+      return [];
+    }
+
+    const targets = new Set<number>(
+      this.finalizerPostTargets.get(tryOp.id) ?? []
+    );
+    const normal =
+      this.regionMayCompleteNormally(tryOp.regions.block) ||
+      (tryOp.regions.handler
+        ? this.regionMayCompleteNormally(tryOp.regions.handler)
+        : false);
+
+    if (normal) {
+      for (const target of this.continuationTargets(tryOp)) {
+        targets.add(target);
+      }
+    }
+
+    return [...targets];
+  };
+
+  private readonly scanCompletions = () => {
+    this.plans.clear();
+    this.finalizerPostTargets.clear();
+    this.breakTargetIds.clear();
+    this.continueTargetIds.clear();
+
+    for (const op of this.module.ops) {
+      if (op.name === "jsir.break_statement") {
+        const target = this.jumpTarget(op, "break");
+
+        if (target) {
+          this.breakTargetIds.add(target.id);
+        }
+      } else if (op.name === "jsir.continue_statement") {
+        const target = this.jumpTarget(op, "continue");
+
+        if (target) {
+          this.continueTargetIds.add(target.id);
+        }
+      }
+    }
+
+    for (const op of this.module.ops) {
+      const kind: CompletionKind | null =
+        op.name === "jsir.return_statement"
+          ? "return"
+          : op.name === "jsir.throw_statement" || mayThrowOp(op)
+            ? "throw"
+            : op.name === "jsir.break_statement"
+              ? "break"
+              : op.name === "jsir.continue_statement"
+                ? "continue"
+                : null;
+
+      if (!kind) {
+        continue;
+      }
+
+      const plan = this.completionPlan(op, kind);
+
+      this.plans.set(op.id, plan);
+
+      for (const entry of plan.through) {
+        const bucket =
+          this.finalizerPostTargets.get(entry.tryOp.id) ?? new Set();
+
+        for (const target of entry.targets) {
+          bucket.add(target);
+        }
+
+        this.finalizerPostTargets.set(entry.tryOp.id, bucket);
+      }
+    }
+  };
+
+  private readonly buildClassPlans = () => {
+    for (const bodyOp of this.module.ops) {
+      if (bodyOp.name !== "jsir.class_body") {
+        continue;
+      }
+
+      const ops = bodyOp.regions.body?.block?.ops ?? [];
+      const keys: { entry: number; exit: IROp }[] = [];
+      const statics: { entry: number; exit: IROp }[] = [];
+      let keyOps: IROp[] = [];
+
+      const setNoNext = (op: IROp) => {
+        this.classOverrides.set(op.id, { next: null, body: bodyOp });
+      };
+
+      for (const op of ops) {
+        if (!CLASS_ELEMENTS.has(op.name)) {
+          keyOps.push(op);
+
+          continue;
+        }
+
+        const computed = op.attributes.computed === true;
+
+        if (computed && keyOps.length > 0) {
+          const last = keyOps.at(-1);
+
+          if (last) {
+            keys.push({ entry: runtimeEntryId(keyOps[0] ?? last), exit: last });
+          }
+        } else {
+          for (const keyOp of keyOps) {
+            setNoNext(keyOp);
+          }
+        }
+
+        keyOps = [];
+
+        if (op.name === "jsir.static_block") {
+          const entry = regionEntry(op.regions.body);
+
+          if (entry == null) {
+            setNoNext(op);
+          } else {
+            statics.push({ entry, exit: op });
+          }
+
+          continue;
+        }
+
+        if (
+          (op.name === "jsir.class_property" ||
+            op.name === "jsir.class_private_property") &&
+          op.attributes.static === true
+        ) {
+          const entry = regionEntry(op.regions.value);
+
+          if (entry == null) {
+            setNoNext(op);
+          } else {
+            statics.push({ entry, exit: op });
+          }
+
+          continue;
+        }
+
+        setNoNext(op);
+      }
+
+      for (const keyOp of keyOps) {
+        setNoNext(keyOp);
+      }
+
+      const units = [...keys, ...statics];
+
+      this.classPlans.set(bodyOp.id, {
+        firstEntry: units[0]?.entry ?? null,
+      });
+
+      for (let index = 0; index < units.length; index++) {
+        const unit = units[index];
+
+        if (!unit) {
+          continue;
+        }
+
+        const next = units[index + 1]?.entry ?? null;
+
+        this.classOverrides.set(unit.exit.id, {
+          next,
+          body: bodyOp,
+        });
+      }
+    }
+  };
+
+  private readonly addClassBodyEdges = (op: IROp) => {
+    const targets = this.continuationTargets(op);
+    const entry = this.classPlans.get(op.id)?.firstEntry ?? null;
+
+    if (entry == null) {
+      addAll(op.id, targets, "next", this.add);
+
+      return;
+    }
+
+    this.add(op.id, entry, "next");
+  };
+
+  run() {
+    // 先求最终块的完成去向，再生成边；固定点处理 finally 内嵌套跳转。
+    for (let round = 0; round < 4; round++) {
+      this.continuationCache.clear();
+      this.scanCompletions();
+    }
+
+    this.continuationCache.clear();
+    this.scanCompletions();
+
+    const continuationKind = (op: IROp) => {
+      const block = op.block;
+      const region = block?.region;
+      const parent = region?.parent;
+
+      if (!block || block.ops[op.index + 1] || !parent) {
+        return "next";
+      }
+
+      if (parent.name === "jsir.for_statement" && region?.field === "update") {
+        return "back";
+      }
+
+      return region?.field === "body" &&
+        LOOP.has(parent.name) &&
+        parent.name !== "jsir.do_while_statement"
+        ? "back"
+        : "next";
+    };
+
+    for (const op of this.module.ops) {
+      const throwTargets = this.plans.get(op.id)?.first ?? [];
+
+      if (op.name === "jsir.class_body") {
+        this.addClassBodyEdges(op);
+        continue;
+      }
+
+      if (CONTROL.has(op.name)) {
+        addControlEdges(op, this.continuationTargets(op), this.add);
+        addAll(op.id, throwTargets, "next", this.add);
+        continue;
+      }
+
+      if (STOP.has(op.name)) {
+        addAll(op.id, throwTargets, "next", this.add);
+        continue;
+      }
+
+      for (const target of this.continuationTargets(op)) {
+        this.add(op.id, target, continuationKind(op));
+      }
+
+      if (mayThrowOp(op)) {
+        addAll(op.id, throwTargets, "next", this.add);
+      }
+    }
+
+    const succ = new Map<string, OpCFGEdge[]>();
+
+    for (const edge of this.edges) {
+      succ.set(edge.from, [...(succ.get(edge.from) ?? []), edge]);
+    }
+
+    const entry = rootEntry(this.module, this.add);
+
+    return {
+      edges: this.edges,
+      entry,
+      exit: "exit",
+      opByPoint: this.opByPoint,
+      succ,
+    };
+  }
+
+  constructor(module: ModuleIR) {
+    this.module = module;
+
+    for (const block of module.blocks) {
+      for (const op of block.ops) {
+        this.opByPoint.set(pointOf(op), op);
+      }
+    }
+
+    this.buildClassPlans();
+  }
+}
 
 /**
  * 构建 op 级 CFG。
  *
  */
 export function buildOpCFG(module: ModuleIR) {
-  const edges: OpCFGEdge[] = [];
-  const opByPoint = new Map<string, IROp>();
-  const nextOf = new Map<number, number | null>();
-
-  for (const block of module.blocks) {
-    const ops = block.ops;
-
-    for (let index = 0; index < ops.length; index++) {
-      const op = ops[index];
-
-      if (op) {
-        opByPoint.set(pointOf(op), op);
-        nextOf.set(op.id, ops[index + 1]?.id ?? null);
-      }
-    }
-  }
-
-  const add: AddEdge = (from, to, kind) => {
-    if (from == null || to == null) {
-      return;
-    }
-
-    edges.push({ from: pointOf({ id: from }), to: pointOf({ id: to }), kind });
-  };
-
-  for (const block of module.blocks) {
-    const ops = block.ops;
-
-    for (let index = 0; index + 1 < ops.length; index++) {
-      const op = ops[index];
-
-      if (!op) {
-        continue;
-      }
-
-      if (CONTROL.has(op.name) || STOP.has(op.name)) {
-        continue;
-      }
-
-      const next = ops[index + 1];
-
-      if (next) {
-        add(op.id, runtimeEntryId(next), "next");
-      }
-    }
-  }
-
-  for (const op of module.ops) {
-    if (CONTROL.has(op.name)) {
-      addControlEdges(op, nextOf.get(op.id) ?? null, add);
-    } else {
-      addRuntimeRegionEdges(op, add);
-    }
-  }
-
-  const succ = new Map<string, OpCFGEdge[]>();
-
-  for (const edge of edges) {
-    const list = succ.get(edge.from) ?? [];
-
-    list.push(edge);
-    succ.set(edge.from, list);
-  }
-
-  const entry = rootEntry(module, add);
-
-  return {
-    edges,
-    entry,
-    exit: "exit",
-    opByPoint,
-    succ,
-  };
+  return new OpCFGBuilder(module).run();
 }
-
-/**
- * 添加定义时求值 Region 的边：Region 出口回到拥有它的 op。
- *
- */
-function addRuntimeRegionEdges(op: IROp, add: AddEdge) {
-  const fields = runtimeFields(op.name);
-
-  for (let index = 0; index < fields.length; index++) {
-    const field = fields[index];
-
-    if (!field) {
-      continue;
-    }
-
-    const exit = regionExit(op.regions[field]);
-    const nextField = fields[index + 1];
-    const next = nextField ? regionEntry(op.regions[nextField]) : null;
-
-    add(exit, next ?? op.id, "next");
-  }
-}
-
-/**
- * 执行一个 op 时，实际入口是其定义时 Region 的入口。
- *
- */
-const runtimeEntryId: (op: IROp) => number = (op) => {
-  for (const field of runtimeFields(op.name)) {
-    const entry = regionEntry(op.regions[field]);
-
-    if (entry != null) {
-      return entry;
-    }
-  }
-
-  return op.id;
-};
-
-/**
- * 执行一个 op 时，实际出口是其最后一个定义时 Region 的出口。
- *
- */
-const runtimeExitId: (op: IROp) => number = (op) => {
-  const fields = runtimeFields(op.name);
-
-  for (let index = fields.length - 1; index >= 0; index--) {
-    const field = fields[index];
-
-    if (!field) {
-      continue;
-    }
-
-    const exit = regionExit(op.regions[field]);
-
-    if (exit != null) {
-      return exit;
-    }
-  }
-
-  return op.id;
-};
 
 /**
  * Region 的执行入口；穿透 BlockStatement 等定义时 Region。
@@ -237,11 +981,11 @@ export const regionExit: (region: IRRegion | undefined) => number | null = (
  * 添加控制 op 的分支边。
  *
  */
-function addControlEdges(op: IROp, nextId: number | null, add: AddEdge) {
+function addControlEdges(op: IROp, targets: readonly number[], add: AddEdge) {
   const handler = handlerFor(op.name);
 
   if (handler) {
-    handler(op, nextId, add);
+    handler(op, targets, add);
   }
 }
 
@@ -257,124 +1001,182 @@ function handlerFor(name: string) {
   return Reflect.get(HANDLERS, name) as ControlHandler | undefined;
 }
 
+const runtimeEntryId: (op: IROp) => number = (op) => {
+  for (const field of runtimeFields(op.name)) {
+    const entry = regionEntry(op.regions[field]);
+
+    if (entry != null) {
+      return entry;
+    }
+  }
+
+  return op.id;
+};
+
+const runtimeExitId: (op: IROp) => number = (op) => {
+  const fields = runtimeFields(op.name);
+
+  for (let index = fields.length - 1; index >= 0; index--) {
+    const field = fields[index];
+    const exit = field ? regionExit(op.regions[field]) : null;
+
+    if (exit != null) {
+      return exit;
+    }
+  }
+
+  return op.id;
+};
+
+function addAll(
+  from: number,
+  targets: readonly number[],
+  kind: OpCFGEdgeKind,
+  add: AddEdge
+) {
+  for (const target of targets) {
+    add(from, target, kind);
+  }
+}
+
+function addBranch(
+  from: number,
+  region: IRRegion | undefined,
+  targets: readonly number[],
+  kind: OpCFGEdgeKind,
+  add: AddEdge
+) {
+  const entry = regionEntry(region);
+
+  if (entry == null) {
+    addAll(from, targets, kind, add);
+  } else {
+    add(from, entry, kind);
+  }
+}
+
+function addLogicalTargets(
+  from: number,
+  region: IRRegion | undefined,
+  targets: readonly number[],
+  kinds: readonly [OpCFGEdgeKind, OpCFGEdgeKind],
+  add: AddEdge
+) {
+  addBranch(from, region, targets, kinds[0], add);
+  addAll(from, targets, kinds[1], add);
+}
+
+const branchContinuation = (
+  op: IROp,
+  targets: readonly number[],
+  add: AddEdge
+) => {
+  addBranch(op.id, op.regions.consequent, targets, "true", add);
+  addBranch(op.id, op.regions.alternate, targets, "false", add);
+};
+
 const HANDLERS = {
-  "jsir.if_statement": (op, next, add) => {
-    const consequent = op.regions.consequent;
-    const alternate = op.regions.alternate;
+  "jsir.if_statement": branchContinuation,
+  "jsir.while_statement": (op, targets, add) => {
+    const test = op.regions.test;
+    const testEntry = regionEntry(test);
+    const testExit = regionExit(test);
 
-    add(op.id, regionEntry(consequent) ?? next, "true");
-    add(op.id, regionEntry(alternate) ?? next, "false");
-    add(regionExit(consequent), next, "next");
+    if (testEntry != null) {
+      add(op.id, testEntry, "next");
+    }
 
-    if (alternate) {
-      add(regionExit(alternate), next, "next");
+    if (testExit != null) {
+      add(testExit, regionEntry(op.regions.body) ?? testEntry ?? op.id, "true");
+      addAll(testExit, targets, "false", add);
     }
   },
-  "jsir.while_statement": (op, next, add) => {
+  "jsir.do_while_statement": (op, targets, add) => {
     const test = op.regions.test;
-    const body = op.regions.body;
+    const testEntry = regionEntry(test);
+    const testExit = regionExit(test);
 
-    add(op.id, regionEntry(test), "next");
-    add(regionExit(test), regionEntry(body), "true");
-    add(regionExit(test), next, "false");
-    add(regionExit(body), regionEntry(test), "back");
-  },
-  "jsir.do_while_statement": (op, next, add) => {
-    const body = op.regions.body;
-    const test = op.regions.test;
+    add(op.id, regionEntry(op.regions.body) ?? testEntry, "next");
 
-    add(op.id, regionEntry(body), "next");
-    add(regionExit(body), regionEntry(test), "next");
-    add(regionExit(test), regionEntry(body), "true");
-    add(regionExit(test), next, "false");
+    if (testExit != null) {
+      add(testExit, regionEntry(op.regions.body) ?? testEntry ?? op.id, "true");
+      addAll(testExit, targets, "false", add);
+    }
   },
-  "jsir.for_statement": (op, next, add) => {
-    const init = op.regions.init;
+  "jsir.for_statement": (op, targets, add) => {
     const test = op.regions.test;
-    const update = op.regions.update;
-    const body = op.regions.body;
-    const afterInit = regionExit(init) ?? op.id;
+    const testEntry = regionEntry(test);
+    const bodyEntry = regionEntry(op.regions.body);
+    const updateEntry = regionEntry(op.regions.update);
 
     add(
       op.id,
-      init ? regionEntry(init) : test ? regionEntry(test) : regionEntry(body),
+      regionEntry(op.regions.init) ?? testEntry ?? bodyEntry ?? updateEntry,
       "next"
     );
-    add(afterInit, test ? regionEntry(test) : regionEntry(body), "next");
 
-    if (test) {
-      add(regionExit(test), regionEntry(body), "true");
-      add(regionExit(test), next, "false");
-    } else {
-      add(regionExit(body), next, "next");
+    if (!test) {
+      addAll(op.id, targets, "next", add);
+      return;
     }
 
-    add(
-      regionExit(body),
-      update ? regionEntry(update) : test ? regionEntry(test) : op.id,
-      "back"
-    );
+    const testExit = regionExit(test);
 
-    if (update) {
-      add(regionExit(update), test ? regionEntry(test) : op.id, "back");
+    if (testExit != null) {
+      add(testExit, bodyEntry ?? updateEntry ?? testEntry ?? op.id, "true");
+      addAll(testExit, targets, "false", add);
     }
   },
   "jsir.for_in_statement": forEachHandler,
   "jsir.for_of_statement": forEachHandler,
-  "jsir.switch_statement": (op, next, add) => {
-    const cases = op.regions.cases;
+  "jsir.switch_statement": (op, targets, add) => {
+    for (const caseOp of op.regions.cases?.block?.ops ?? []) {
+      if (caseOp.name === "jsir.switch_case") {
+        add(op.id, runtimeEntryId(caseOp), "case");
+      }
+    }
 
-    add(op.id, regionEntry(cases), "case");
-    add(regionExit(cases), next, "next");
+    addAll(op.id, targets, "next", add);
   },
-  "jsir.try_statement": (op, next, add) => {
-    const block = op.regions.block;
-    const handler = op.regions.handler;
-    const finalizer = op.regions.finalizer;
+  "jsir.try_statement": (op, _targets, add) => {
+    const entry = regionEntry(op.regions.block);
 
-    add(op.id, regionEntry(block), "next");
-    add(
-      regionExit(block),
-      handler
-        ? regionEntry(handler)
-        : finalizer
-          ? regionEntry(finalizer)
-          : next,
-      "next"
-    );
-    add(regionExit(handler), finalizer ? regionEntry(finalizer) : next, "next");
-    add(regionExit(finalizer), next, "next");
+    if (entry != null) {
+      add(op.id, entry, "next");
+    }
   },
-  "jsir.logical_expression": (op, next, add) => {
-    const right = op.regions.right;
+  "jsir.logical_expression": (op, targets, add) => {
+    const operator = operatorOf(op);
+    const kinds: readonly [OpCFGEdgeKind, OpCFGEdgeKind] =
+      operator === "&&"
+        ? ["true", "false"]
+        : operator === "||" || operator === "??"
+          ? ["false", "true"]
+          : ["next", "next"];
 
-    add(op.id, regionEntry(right), "next");
-    add(regionExit(right), next, "next");
-    add(op.id, next, "next");
+    addLogicalTargets(op.id, op.regions.right, targets, kinds, add);
   },
-  "jsir.conditional_expression": (op, next, add) => {
-    const consequent = op.regions.consequent;
-    const alternate = op.regions.alternate;
-
-    add(op.id, regionEntry(consequent), "true");
-    add(op.id, regionEntry(alternate), "false");
-    add(regionExit(consequent), next, "next");
-    add(regionExit(alternate), next, "next");
-  },
+  "jsir.conditional_expression": branchContinuation,
 } satisfies Readonly<Record<string, ControlHandler>>;
 
 /**
  * for-in / for-of：左侧声明或引用后进入循环体，体尾回边。
  *
  */
-function forEachHandler(op: IROp, next: number | null, add: AddEdge) {
-  const left = op.regions.left;
-  const body = op.regions.body;
+function forEachHandler(op: IROp, targets: readonly number[], add: AddEdge) {
+  const entry = regionEntry(op.regions.left) ?? regionEntry(op.regions.body);
 
-  add(op.id, regionEntry(left) ?? regionEntry(body), "next");
-  add(regionExit(left), regionEntry(body), "next");
-  add(regionExit(body), op.id, "back");
-  add(regionExit(body), next, "next");
+  if (entry != null) {
+    add(op.id, entry, "next");
+  }
+
+  addAll(op.id, targets, "next", add);
+}
+
+function operatorOf(op: IROp) {
+  const operator = op.attributes.operator;
+
+  return typeof operator === "string" ? operator : "";
 }
 
 /**
@@ -391,17 +1193,13 @@ function rootEntry(module: ModuleIR, add: AddEdge) {
   const directives = root.regions.directives;
   const body = root.regions.body;
   const bodyFirst = body?.block?.ops[0];
-  const first =
-    (directives ? regionEntry(directives) : null) ??
-    (bodyFirst ? runtimeEntryId(bodyFirst) : null);
+  const bodyEntry = bodyFirst ? runtimeEntryId(bodyFirst) : null;
 
   if (directives && body) {
-    add(
-      regionExit(directives),
-      bodyFirst ? runtimeEntryId(bodyFirst) : null,
-      "next"
-    );
+    add(regionExit(directives), bodyEntry, "next");
   }
+
+  const first = (directives ? regionEntry(directives) : null) ?? bodyEntry;
 
   return first == null ? "exit" : pointOf({ id: first });
 }

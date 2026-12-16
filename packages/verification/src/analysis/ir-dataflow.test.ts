@@ -262,4 +262,202 @@ describe("CJIR v2 conditional dataflow", () => {
       expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
     }
   });
+
+  it("prunes infeasible short-circuit right paths for known left operands", () => {
+    const cases = [
+      ["let x = 1; false && (x = 2); x;", 1],
+      ["let x = 1; true || (x = 2); x;", 1],
+      ["let x = 1; 0 ?? (x = 2); x;", 1],
+      ['let x = 1; "" ?? (x = 2); x;', 1],
+      ["let x = 1; false ?? (x = 2); x;", 1],
+      ["let x = 1; true && (x = 2); x;", 2],
+      ["let x = 1; false || (x = 2); x;", 2],
+      ["let x = 1; null ?? (x = 2); x;", 2],
+      ["let x = 1; void 0 ?? (x = 2); x;", 2],
+    ] as const;
+
+    for (const [code, value] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, "x"))).toEqual({
+        ok: true,
+        value,
+      });
+    }
+  });
+
+  it("propagates the left value when a short-circuit bypass is forced", () => {
+    const { module, flow } = analyze(
+      "let x = 1; let y = false && (x = 2); x; y;"
+    );
+
+    expect(constantAt(flow, lastRead(module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(constantAt(flow, lastRead(module, "y"))).toEqual({
+      ok: true,
+      value: false,
+    });
+  });
+
+  it("keeps unknown short-circuit left operands over-approximating", () => {
+    const cases = [
+      "let p = f(); let x = 1; p && (x = 2); x;",
+      "let p = f(); let x = 1; p || (x = 2); x;",
+      "let p = f(); let x = 1; p ?? (x = 2); x;",
+    ];
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code);
+      const logical = module.ops.find(
+        (op) => op.name === "jsir.logical_expression"
+      );
+
+      expect(logical).toBeTruthy();
+      expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+      const outgoing = flow.cfg.succ.get(pointOf(logical ?? { id: -1 })) ?? [];
+      expect(outgoing.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("skips catch on normal completion and enters catch on throw", () => {
+    const normal = analyze("let x = 1; try { x = 2; } catch (e) { x = 3; } x;");
+    const thrown = analyze(
+      "let x = 1; try { x = 2; throw 0; } catch (e) { x = 3; } x;"
+    );
+
+    expect(constantAt(normal.flow, lastRead(normal.module, "x"))).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(constantAt(thrown.flow, lastRead(thrown.module, "x"))).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+
+  it("joins normal, thrown, and call-exception paths through catch", () => {
+    const conditional = analyze(
+      "let x = 1; try { x = 2; if (p) { throw 0; } } catch (e) { x = 3; } x;"
+    );
+    const call = analyze("let x = 1; try { f(); } catch (e) { x = 2; } x;");
+
+    expect(
+      constantAt(conditional.flow, lastRead(conditional.module, "x")).ok
+    ).toBe(false);
+    expect(constantAt(call.flow, lastRead(call.module, "x")).ok).toBe(false);
+  });
+
+  it("runs finally on normal, throw, return, break, and continue paths", () => {
+    const normal = analyze("let x = 1; try { x = 2; } finally { x = 3; } x;");
+    const thrown = analyze("let x = 0; try { throw 1; } finally { x = 2; x; }");
+    const returned = analyze(
+      "let x = 0; try { x = 1; return 1; } finally { x = 2; x; }",
+      { allowReturnOutsideFunction: true }
+    );
+    const returnedValue = analyze(
+      "let x = 0; let y = 0; try { x = 1; return 1; } finally { y = x; y; }",
+      { allowReturnOutsideFunction: true }
+    );
+    const broke = analyze(
+      "let x = 0; while (true) { try { x = 1; break; } finally { x = 2; } } x;"
+    );
+    const continued = analyze(
+      "let x = 0; do { try { x = 1; continue; } finally { x = 2; } } while (false); x;"
+    );
+
+    expect(constantAt(normal.flow, lastRead(normal.module, "x"))).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(constantAt(thrown.flow, lastRead(thrown.module, "x"))).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(constantAt(returned.flow, lastRead(returned.module, "x"))).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(
+      constantAt(returnedValue.flow, lastRead(returnedValue.module, "y"))
+    ).toEqual({ ok: true, value: 1 });
+    expect(constantAt(broke.flow, lastRead(broke.module, "x"))).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(constantAt(continued.flow, lastRead(continued.module, "x"))).toEqual(
+      {
+        ok: true,
+        value: 2,
+      }
+    );
+  });
+
+  it("refuses to continue past an abrupt finally exit", () => {
+    const thrown = analyze("let x = 0; try { throw 1; } finally { x = 2; } x;");
+    const returned = analyze(
+      "let x = 0; try { return 1; } finally { x = 2; } x;",
+      { allowReturnOutsideFunction: true }
+    );
+
+    expect(constantAt(thrown.flow, lastRead(thrown.module, "x")).ok).toBe(
+      false
+    );
+    expect(constantAt(returned.flow, lastRead(returned.module, "x")).ok).toBe(
+      false
+    );
+  });
+
+  it("keeps conditional break-through-finally paths unknown", () => {
+    const { module, flow } = analyze(
+      "let x = 0; while (p) { try { x = 1; break; } finally { x = 2; } } x;"
+    );
+
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+  });
+
+  it("reaches every switch case, including cases and defaults after break", () => {
+    const cases = [
+      "let x = 1; switch (m) { case 1: x = 1; break; case 2: x = 2; break; } x;",
+      "let x = 1; switch (m) { case 1: x = 1; break; default: x = 2; } x;",
+    ];
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+    }
+
+    const fallthrough = analyze(
+      "let x = 0; switch (m) { case 1: x = 1; case 2: x = 2; break; } x;"
+    );
+
+    expect(
+      constantAt(fallthrough.flow, lastRead(fallthrough.module, "x")).ok
+    ).toBe(false);
+  });
+
+  it("routes conservative implicit throws through catch and finalizers", () => {
+    const sources = [
+      "let x = 0; try { x = 1; o.p; } catch (e) { x = 2; } x;",
+      "let x = 0; try { x = 1; o.p = 3; } catch (e) { x = 2; } x;",
+      "let x = 0; try { x = 1; let [y] = o; } catch (e) { x = 2; } x;",
+      "let x = 0; try { x = 1; +obj; } catch (e) { x = 2; } x;",
+      "let x = 0; try { try { x = 1; o.p; } finally { x = 3; } } catch (e) { x = 2; } x;",
+    ];
+
+    for (const code of sources) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+    }
+
+    const observed = analyze("let y = 0; try { y = 1; o.p; } catch (e) { y; }");
+
+    expect(constantAt(observed.flow, lastRead(observed.module, "y"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
 });

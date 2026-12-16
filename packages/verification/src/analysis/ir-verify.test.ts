@@ -1,8 +1,22 @@
+import { parse } from "@babel/parser";
+import traverseModule from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 import type { CallOp } from "@cj/analysis/call-op.js";
-import { VERIFIER_CODES, verifyOp, verifyOps } from "@cj/analysis/ir-verify.js";
+import { addOp } from "@cj/analysis/ir-core.js";
+import type { ModuleIR } from "@cj/analysis/ir-core.js";
+import {
+  VERIFIER_CODES,
+  verifyModule,
+  verifyOp,
+  verifyOps,
+} from "@cj/analysis/ir-verify.js";
 import type { VerifyOpOptions } from "@cj/analysis/ir-verify.js";
+import { buildModuleIR } from "@cj/analysis/ir.js";
+import { createBindingTable } from "@cj/analysis/references.js";
 import { describe, expect, it } from "vitest";
+
+const traverse = traverseModule;
 
 /** 构造只带 `type` / `arguments` 的替身节点。 */
 function callNode(type: t.Node["type"], argumentCount: number) {
@@ -179,5 +193,101 @@ describe(verifyOps, () => {
   it("keeps a closed unique code set", () => {
     expect(new Set(VERIFIER_CODES).size).toBe(VERIFIER_CODES.length);
     expect(VERIFIER_CODES.every((code) => code.startsWith("ir/"))).toBe(true);
+  });
+});
+
+/** 解析并构建用于 verifyModule 的模块 IR。 */
+function lowerModule(
+  code: string,
+  parserOptions: Parameters<typeof parse>[1] = {}
+) {
+  const ast = parse(code, { sourceType: "unambiguous", ...parserOptions });
+  let programPath: NodePath<t.Program> | null = null;
+
+  traverse(ast, {
+    Program(path: NodePath<t.Program>) {
+      programPath = path;
+      path.stop();
+    },
+  });
+
+  if (!programPath) {
+    throw new Error("fixture has no Program");
+  }
+
+  return buildModuleIR(programPath, { table: createBindingTable() });
+}
+
+function identifierNamed(module: ModuleIR, name: string) {
+  const op = module.ops.find(
+    (entry) =>
+      entry.name === "jsir.identifier" && entry.attributes.name === name
+  );
+
+  if (!op) {
+    throw new Error(`fixture has no identifier ${name}`);
+  }
+
+  return op;
+}
+
+describe(verifyModule, () => {
+  it("accepts non-reference identifiers in dynamic scope", () => {
+    const labeled = lowerModule("with (o) { lbl: { break lbl; } }");
+    const property = lowerModule("with (o) { ({ x: 1 }); }");
+
+    expect(verifyModule(labeled)).toEqual([]);
+    expect(verifyModule(property)).toEqual([]);
+  });
+
+  it("marks computed keys as dynamic references", () => {
+    const module = lowerModule("with (o) { obj[k]; }");
+    const key = identifierNamed(module, "k");
+
+    expect(key.attributes.scope).toBe("dynamic");
+    expect(String(key.attributes.binding)).toMatch(/^(b\d+|global:.+)$/);
+    expect(verifyModule(module)).toEqual([]);
+  });
+
+  it("rejects a dynamic variable reference without the dynamic marker", () => {
+    const module = lowerModule("with (o) { x; }");
+    const read = identifierNamed(module, "x");
+
+    read.attributes.scope = "none";
+
+    expect(verifyModule(module).map((entry) => entry.code)).toEqual([
+      "ir/dynamic-scope-binding",
+    ]);
+  });
+
+  it("rejects an expression terminator in a statement region", () => {
+    const module = lowerModule("if (x) { y; }");
+    const statement = module.ops.find(
+      (entry) => entry.name === "jsir.if_statement"
+    );
+    const block = statement?.regions.consequent?.block;
+
+    expect(block).toBeTruthy();
+
+    if (!block) {
+      throw new Error("fixture has no consequent block");
+    }
+
+    addOp(module, {
+      name: "jsir.exprs_region_end",
+      block,
+      operands: [],
+      segments: { values: [] },
+      span: { start: 0, end: 0, line: 1, column: 0 },
+      result: false,
+    });
+
+    expect(verifyModule(module).map((entry) => entry.code)).toContain(
+      "ir/region-kind"
+    );
+  });
+
+  it("accepts a clean statement region", () => {
+    expect(verifyModule(lowerModule("if (x) { y; }"))).toEqual([]);
   });
 });

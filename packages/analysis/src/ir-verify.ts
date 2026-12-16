@@ -15,6 +15,7 @@ import type {
 import {
   LAYOUT_BY_NAME,
   REF_OPS,
+  TERMINATORS,
   UNLOWERED,
   familyOf,
   structuralKeys,
@@ -321,6 +322,17 @@ const REGION_KINDS: ReadonlySet<LayoutFieldKind> = new Set([
   "stmt_or_ref",
 ]);
 const BINDING_FORM = /^(b\d+|global:.+)$/;
+const STATIC_KEY_OPS: ReadonlySet<string> = new Set([
+  "jsir.identifier",
+  "jsir.string_literal",
+  "jsir.numeric_literal",
+  "jsir.big_int_literal",
+  "jsir.private_name",
+]);
+const NON_COMPUTED_KEY_OPS: ReadonlySet<string> = new Set([
+  "jsir.private_name",
+  "jsir.none",
+]);
 
 /** 校验一个 v2 `ModuleIR`；只返回诊断，不抛异常、不修复。 */
 export function verifyModule(module: ModuleIR | null | undefined) {
@@ -452,6 +464,8 @@ function verifyOpV2(
   checkBinding(op, module, layout, diagnostics);
   checkOperands(op, layout, diagnostics);
   checkRegions(op, layout, diagnostics);
+  checkRegionExclusive(op, layout, diagnostics);
+  checkKeyComputed(op, layout, diagnostics);
 
   for (const value of op.operands) {
     if (!value.def || !opIds.has(value.def.id)) {
@@ -545,6 +559,7 @@ function checkBinding(
     module.dynamicScope === true &&
     layout.type === "Identifier" &&
     (layout.role === "value" || layout.role === "ref") &&
+    op.attributes.binding != null &&
     op.attributes.scope !== "dynamic"
   ) {
     diagnostics.push(
@@ -721,6 +736,68 @@ function checkRegions(
   }
 }
 
+/** 互斥的 Region / 操作数两选一字段不得同时出现两种形态。 */
+function checkRegionExclusive(
+  op: IROp,
+  layout: OpLayout,
+  diagnostics: ModuleDiagnostic[]
+) {
+  for (const field of layout.fields) {
+    if (!REGION_KINDS.has(field.kind)) {
+      continue;
+    }
+
+    if (op.regions[field.field] && op.segments[field.field] != null) {
+      diagnostics.push(
+        diagnostic(
+          op.id,
+          "ir/region-exclusive",
+          `${field.field} cannot be both a region and an operand`
+        )
+      );
+    }
+  }
+}
+
+/** `computed` 标记必须与键 op 的种类一致。 */
+function checkKeyComputed(
+  op: IROp,
+  layout: OpLayout,
+  diagnostics: ModuleDiagnostic[]
+) {
+  if (!layout.attrs.includes("computed")) {
+    return;
+  }
+
+  const field = layout.fields.find(
+    (entry) =>
+      entry.kind === "value" &&
+      (entry.field === "key" || entry.field === "property")
+  );
+  const segment = field ? op.segments[field.field] : null;
+  const name = isIRValue(segment) ? segment.def?.name : null;
+
+  if (typeof name !== "string") {
+    return;
+  }
+
+  const computed = op.attributes.computed === true;
+  const keyLayout = LAYOUT_BY_NAME.get(name);
+  const matches = computed
+    ? keyLayout?.role === "value" && !NON_COMPUTED_KEY_OPS.has(name)
+    : STATIC_KEY_OPS.has(name);
+
+  if (!matches) {
+    diagnostics.push(
+      diagnostic(
+        op.id,
+        "ir/key-computed",
+        `computed=${String(computed)} is inconsistent with key op ${name}`
+      )
+    );
+  }
+}
+
 /** 判断实际 Region 种类是否匹配字段声明。 */
 function regionKindAllowed(declared: LayoutFieldKind, actual: RegionKind) {
   if (declared === "stmt_or_expr") {
@@ -751,7 +828,7 @@ function checkTerminator(
         : null;
 
   if (expected == null) {
-    if (last && last.name === "jsir.expr_region_end") {
+    if (ops.some((entry) => TERMINATORS.has(entry.name))) {
       diagnostics.push(
         diagnostic(
           op.id,

@@ -294,11 +294,7 @@ const TRANSFERS = {
   "jsir.while_statement": loopTransfer("test"),
   "jsir.do_while_statement": loopTransfer("test"),
   "jsir.for_statement": loopTransfer("test"),
-  "jsir.logical_expression": (op, state, _m, values) => ({
-    value: UNKNOWN,
-    state: new Map(state),
-    truthiness: abstractTruthiness(operandValue(op.segments.left, values)),
-  }),
+  "jsir.logical_expression": logicalTransfer,
   "jsir.conditional_expression": (op, state, _m, values) => ({
     value: UNKNOWN,
     state: new Map(state),
@@ -309,6 +305,88 @@ const TRANSFERS = {
 function handlerFor(name: string) {
   // SAFETY: TRANSFERS is a string-keyed table of uniformly typed handlers.
   return Reflect.get(TRANSFERS, name) as TransferHandler | undefined;
+}
+
+/** 逻辑短路：按运算符把左值真值或空值映射到边剪枝与绕过时的结果值。 */
+function logicalTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  values: AbstractValues
+) {
+  const left = operandValue(op.segments.left, values);
+  const next = new Map(state);
+  const operator = operatorOf(op);
+
+  if (operator === "&&") {
+    const truthiness = abstractTruthiness(left);
+
+    return {
+      value: truthiness === "false" ? left : UNKNOWN,
+      state: next,
+      truthiness,
+    } satisfies TransferResult;
+  }
+
+  if (operator === "||") {
+    const truthiness = abstractTruthiness(left);
+
+    return {
+      value: truthiness === "true" ? left : UNKNOWN,
+      state: next,
+      truthiness,
+    } satisfies TransferResult;
+  }
+
+  if (operator === "??") {
+    const nullishness = abstractNullishness(left);
+
+    if (nullishness === "non-nullish") {
+      return {
+        value: left,
+        state: next,
+        truthiness: "true",
+      } satisfies TransferResult;
+    }
+
+    return {
+      value: UNKNOWN,
+      state: next,
+      truthiness: nullishness === "nullish" ? "false" : "unknown",
+    } satisfies TransferResult;
+  }
+
+  return {
+    value: UNKNOWN,
+    state: next,
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+/** 空值合并三态：只有可证 null/undefined 或可证非空才剪枝。 */
+function abstractNullishness(value: AbstractValue) {
+  switch (value.kind) {
+    case "nullish": {
+      return "nullish";
+    }
+
+    case "constant": {
+      return value.value === null || value.value === undefined
+        ? "nullish"
+        : "non-nullish";
+    }
+
+    case "truthy":
+    case "object":
+    case "interval":
+    case "string": {
+      return "non-nullish";
+    }
+
+    default: {
+      return "unknown";
+    }
+  }
 }
 
 /** 字面量转移。 */
