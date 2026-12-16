@@ -159,7 +159,7 @@ const dataflow = buildDataFlow(program, { references });
 - 字段写入不作为根绑定重定义；闭包访问、动态成员（`[*]`）等不可见结构会
   令数据流 `complete=false`。数据流 `joinSets` 不修改输入集合；op 级数据流把缺失键按 `unknown` 汇合，`for-in/of` 循环绑定初始为 unknown 且迭代边界失效闭包 / 全局绑定；结构化 CFG 将 `catch` 参数默认值中的嵌套函数注册为独立函数 CFG。
 - 符号执行对对象字面量的属性传播会在成员写 / 别名 / 调用逃逸后失效； getter / setter 视为不透明；宽松相等与 NaN 反射性不再产生假矛盾；关系比较的假分支保留为不透明 `falsy` 约束而不是反向不等式，从而保留 `NaN` 可达路径（不再误判 `unsat`），直接与 `NaN` 的关系约束为 `unsat`，`===`/`!==` 正确处理 `NaN`、`-0` 与 `undefined`。
-- 动态证据缺失、截断、未绑定源码、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。不完整 concolic 结果（`complete !== true`）不参与匹配并记 `concolic-incomplete`；交叉验证要求 trace 已绑定源码（缺失记 `trace-unbound`）。
+- 动态证据缺失、截断、未绑定源码、畸形 trace、位置歧义或与静态证明矛盾时， `complete=false`；未观察到的分支 / sink 不构成反证。不完整 concolic 结果（`complete !== true`）不参与匹配并记 `concolic-incomplete`，可行性未知记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；交叉验证要求 trace 已绑定源码（缺失记 `trace-unbound`），非布尔 `complete` / `truncated` 或畸形输入记 `trace-malformed`；探针 / fuzz 预测不可用、不完整或截断时降级 completeness 并记录对应的 `probe-prediction-*` / `probe-symbolic-*` / `fuzz-prediction-*` 限制。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 - 分析报告排序使用 UTF-16 码元而非 locale；summary 的 byLayer / byCode 键按确定性顺序输出。
 
@@ -169,7 +169,7 @@ const dataflow = buildDataFlow(program, { references });
 
 - 一次快照绑定同一份源码指纹与 AST 版本；读取点身份由 AST 节点身份、
   绑定 key 与 CFG 位置共同确定，同一行的两个读取点是两个目标；`op-facts.ts` 的 op 级快照标识绑定 `sourceHash + astVersion + version`；
-- 查询返回 `proven` / `unknown` / `contradicted`，并携带 `version`、 `snapshotId`、依赖定义、覆盖范围和稳定原因码；只有当前快照上的 `proven` 事实可被守卫采用；
+- 查询返回 `proven` / `unknown` / `contradicted`，并携带 `version`、 `snapshotId`、依赖定义、覆盖范围和稳定原因码；只有当前快照上的 `proven` 事实可被守卫采用；op 级事实把成员读视为可能触发 getter，并在抽象值查找前以 `closure-write` 拒绝 accessor 闭包写入；
 - 源码指纹不符、位置歧义（含重复标识符来源）、依赖缺失、未收敛、预算耗尽、TDZ 与缺失位置、未建模控制（`try` / `switch` / 循环写目标 / 解构赋值、解构模式 / 默认值 / 计算键 / 声明模式中的写入、可选链短路跳过区域的写入）、闭包写入、类效果、只读 / 动态代码可写全局、脚本顶层 `var` / hoisted 被全局对象成员写（含计算键通配与 `defineProperty`，原因码 `global-alias-write`）与预算耗尽一律 `unknown`；同一有效前提下独立证据或观察冲突为 `contradicted` 并清空值 / 依赖；
 - 证据与观察按快照版本隔离，跨快照证据不参与当前结论；消费外部事实时未签发、来源不符或版本过期的事实以 `stale-snapshot` / 来源不符拒绝并清空载荷；
 - 提交改写后调用 `advance()` 推进版本，旧事实只能以 `stale-snapshot` 被拒绝，下一次查询从当前 AST 重新构建分析。

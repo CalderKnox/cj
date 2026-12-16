@@ -105,7 +105,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 ### 5.7 Concolic 模糊测试战役（`fuzz.ts`）
 
-`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `packages/restore/src/runtime-fuzz.ts` 的 `runFuzzing()` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `packages/restore/src/runtime-fuzz.ts` 的 `runFuzzing()` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。探针计划在符号结果不完整 / 截断或预测不可用 / 不完整 / 截断时降级 `complete` 并记录 `probe-symbolic-incomplete` / `probe-symbolic-truncated` / `probe-prediction-unavailable` / `probe-prediction-incomplete` / `probe-prediction-truncated`；fuzz 战役消费提供的或不完整 / 截断预测时同样降级并记录 `fuzz-prediction-unavailable` / `fuzz-prediction-incomplete` / `fuzz-prediction-truncated`。类型系统按 AST 参数槽位映射实参（直接参数标识符与赋值模式标识符），解构参数不扁平占位。
 
 ### 5.8 证据感知的 reduction 排序（restore）
 
@@ -121,7 +121,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 - 差分只在相同输入、环境与观测面下分别**未插桩**执行原程序与候选，且两侧完整、出现首个可观测差异时才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段）；超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
-动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，未绑定 trace 记 `trace-unbound`。
+动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，可行性不可判定记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；trace 未绑定源码记 `trace-unbound`，畸形 trace 字段记 `trace-malformed`（失败关闭）；动态事件预算在类别间共享并去重。
 
 ### 5.10 静态 / 动态 / 混合覆盖矩阵
 

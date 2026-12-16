@@ -68,7 +68,8 @@
 - vm 超时归因要求原生 `Error` 且宿主单调耗时达到 `timeoutMs`；未耗尽宿主超时预算的 guest 伪造 `code: "ERR_SCRIPT_EXECUTION_TIMEOUT"` 不再被报告为超时，真实 `runInContext` 超时仍稳定识别；真实耗尽预算后的伪造 code 仍可能保守报告为超时（见 `packages/engine/src/README.md` 已知限制；`packages/verification/src/engine/runtime-boundary-guards.test.ts`）。
 - 解码沙箱 `prepareReplays` 独立记录已重放源码，不复用单次 `prepare()` 的缓存结果；重放请求在预算内始终执行两个全新 VM 的 `Object.is` 一致性检查并计入重放预算，预算不足时失败关闭而不执行。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
-  拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
+  拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。QuickJS 沙箱对并发执行数与字节预算预占并在超限时失败关闭；重放缓存以重放请求为权威，不复用单次执行缓存；失败消息统一按 `maxStringLength` 清洗。已释放沙箱后续失败统一标记 `truncated: true` 且 `code: null`，`takeAsyncError` 返回 null。
+- QuickJS `packages/engine/src/runtime/dump.ts` 的节点上限随显式 limits 缩放，且协议深度 / 条目预算覆盖 descriptor 包装层，避免预算外绕过。
 
 ### PO-5 资源边界
 

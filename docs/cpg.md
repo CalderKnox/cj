@@ -97,8 +97,8 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 超预算时 `truncated=true`、`complete=false`，并写入稳定 code（`cpg-node-budget`、 `cpg-edge-budget`、`cdg-node-budget`、`cdg-edge-budget`、`cpg-cdg-edge-budget` 等）；绝不静默丢证据。`cpgReachable` 把起点计入 `maxNodes`，起点超预算时截断并置 `truncated=true`；CDG 工作/迭代预算未收敛同样置 `truncated=true`。
 
 `cpg-verify.ts` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
-（CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全（祖先环被拒绝，非环共享引用允许）；任何结构
-诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。
+（CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全（祖先环被拒绝，非环共享引用允许，JSON 深度上限 `MAX_JSON_DEPTH = 128`）；任何结构
+诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。`cpg-query.ts` 的 `cpgCalleesOf` 按数值 `cfgId` 匹配；PDG 控制边与查询节点排序使用确定性规范顺序（`compareNodeIds` 兜底），不依赖宿主 locale 或插入顺序。
 
 报告里的 `cpg` 对象包含 `structureComplete`、`callComplete`、`dugComplete`、 `cdgComplete`、`complete`、`truncated`、`limitations` 与 `diagnostics`。这些
 标志只描述 CPG 自身，不改变 pass 的删除 / 等价判断；`pnpm vv` 仍是完成定义。

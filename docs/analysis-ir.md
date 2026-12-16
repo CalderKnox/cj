@@ -210,14 +210,14 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 - 值状态：复用 `lattice.ts` 的 `AbstractValue`。
 - 转移函数按 op 名登记在 `packages/analysis/src/ir-dataflow.ts` 的 `TRANSFERS`；没有转移函数的 op 不改变状态，值为 `unknown`。
 - 短路转移使用左值的抽象真值（`&&` / `||`）或空值三态（`??`）剪枝不可行边；左值未知或不可判定时保留两条路径。可证绕过时结果传播左值本身，否则结果为 `unknown`。
-- 调用边界：`jsir.call_expression` / `jsir.new_expression` / `jsir.optional_call_expression` / `jsir.tagged_template_expression` 的转移返回 `unknown`，并把被嵌套函数写入的绑定与未绑定全局（`global:` 前缀）置为 `unknown`；未被闭包写入的绑定保持原值。无法从 `module.origin` / `module.table` 取得 Program NodePath 或 binding table 时不失效，保持旧行为。
+- 调用边界：`jsir.call_expression` / `jsir.new_expression` / `jsir.optional_call_expression` / `jsir.tagged_template_expression` 的转移返回 `unknown`，并把被嵌套函数写入的绑定与未绑定全局（`global:` 前缀）置为 `unknown`；未被闭包写入的绑定保持原值。无法从 `module.origin` / `module.table` 取得 Program NodePath 或 binding table 时不失效，保持旧行为。成员 / 可选成员 / spread / await / yield / import / delete / 强转 / 模板 / 计算键 / 类体与模式目标按可能执行用户代码处理边界（共享 `lattice.ts` 的 `mayRunUserCodeOnCoercion()`），复合赋值在 RHS 之前处理左值读写，`identifier_ref` 按绑定解析；类 `extends` 视为可能调用并失效由 getter / Proxy 影响的原型。
 
 ### 9.3 事实与原因码
 
 事实原因码以 `packages/restore/src/transformer/analysis/facts.ts` 的 `FACT_REASONS` 为准；op 级事实由 `packages/restore/src/transformer/analysis/op-facts.ts` 返回同一形状的 `{ result, value, reasonCode }`。
 
 - 事实层消费抽象解释的 `implicit-throw`（视同异常控制不精确）与 `with-statement` 限制；`dataflow.reachingDefinitions` 未收敛、依赖定义缺失或为空时返回 `unknown`（`not-converged` / `missing-dependency`）。
-- op 级事实对重复标识符来源按 `ambiguous-location` 拒绝，并把闭包写入、类静态块、只读全局、动态代码可写全局、脚本顶层变量被全局对象成员写（`global-alias-write`）、未建模的循环 / 解构写控制、解构模式 / 默认值 / 计算键 / 声明模式与可选链短路跳过区域中的写入保守降级为 `unknown`。静态守卫（含 `hasControl`）先于数据流常量检查执行，保证控制结构返回稳定原因码。`snapshotId` 绑定 `sourceHash + astVersion + version`，`advance()` 返回推进后的快照标识。
+- op 级事实对重复标识符来源按 `ambiguous-location` 拒绝，并把闭包写入、类静态块、只读全局、动态代码可写全局、脚本顶层变量被全局对象成员写（`global-alias-write`）、未建模的循环 / 解构写控制、解构模式 / 默认值 / 计算键 / 声明模式与可选链短路跳过区域中的写入保守降级为 `unknown`；成员读被视为可能触发 getter，accessor 闭包写入（getter / setter 赋值或更新）在抽象值查找前返回 `closure-write`。静态守卫（含 `hasControl`）先于数据流常量检查执行，保证控制结构返回稳定原因码。`snapshotId` 绑定 `sourceHash + astVersion + version`，`advance()` 返回推进后的快照标识。
 
 ## 10. 兼容性与公共面
 

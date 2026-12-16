@@ -32,6 +32,8 @@
 与表达式一起执行，避免保留字、遮蔽与 `__cj_*` 冲突；顶层 `var` / hoisted 读取额外拒绝全局对象成员写别名（含计算键写入内建全局及其简单本地别名），非原始值 / `NaN` / `Infinity` / `-0` 拒绝；原型 taint 下的对象 / 数组聚合强转、解构声明符绑定以及不可写 / 动态代码可写绑定同样保守拒绝。
 该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `packages/core/src/shared/fixpoint.ts` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
 
+恢复守卫补充（第五轮加固）：解码沙箱候选在 eligibility / candidate collection / replay 边界统一拒绝存在动态代码（`eval` / `Function` / 间接 eval）、`with` 或原型 taint 的程序，Math 只能作为直接静态成员接收者出现（`var m = Math; m.random()` 拒绝），重放前导会污染 `Function.prototype.constructor` 并冻结标准构造器 / 原型与内建全局对象（`Object` / `Math` / `JSON` 等）以阻断动态键逃逸；`concat` / `flat` 投影在 `Array.prototype.constructor` / `@@species` 或数组索引原型 taint 下禁用，JSON 投影在数组索引原型 taint 下禁用，`readStaticPath` 数组下标读取要求 `Object.hasOwn`。字面量表在所有别名链上遇到原型 taint 静态成员读 / 动态键时整表拒绝，`isSafeTableReference` 遍历完整成员链并拒绝每层变更方法、标签模板、`.call` 与嵌套调用；`let` 合并初始化器递归检查一元表达式读取；类恢复新增嵌套函数重复参数（`duplicate-parameters`）与嵌套 `this`（`nested-this`）拒绝；async `queueMicrotask` 别名覆盖赋值 / 复合 / 传递 / 全局成员 / bind；ES6 全局别名风险在脚本作用域 `var` / `let` / hoisted 绑定可被间接 `eval` / `Function` 改写时拒绝（顶层 `const` 保留），只跳过被接受 `+` 链的叶子以保留嵌套模板；TS helper 原型污染守卫拆至 `helpers-prototype-guard.ts` 并覆盖别名 / 重赋值 / 解构 / 条件 / `.bind` 反射与 accessor sink；checksum 入口向量校验拆至 `entry-vector.ts`，拒绝非参数共享状态数组、重复状态参数与 slice / helper 全局 / 初始化 / 生成器风险；op-facts 将成员读视为 getter 能力，并在抽象值前检查 accessor 闭包写入证据（getter / setter 赋值与更新返回 `closure-write`）。
+
 ## 3. 需求
 
 ### R1 封闭运行时
