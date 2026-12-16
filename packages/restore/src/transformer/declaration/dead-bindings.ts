@@ -123,14 +123,14 @@ export function runDeadBindings(
   );
 
   for (const path of functions) {
-    if (!isAlive(path)) {
-      continue;
-    }
-
     // 祖先函数已被删除时，这个候选绑定随子树一起消失；仍按自身 span
     // 记录 accept，避免只留下外层函数的记录。
     if (path.findParent((parent) => removed.has(parent))) {
       recordAccept(stats, path.node, decisions);
+      continue;
+    }
+
+    if (!isAlive(path)) {
       continue;
     }
 
@@ -161,19 +161,15 @@ export function runDeadBindings(
   }
 
   for (const [declarationPath, declarators] of variables) {
-    if (!isAlive(declarationPath)) {
-      continue;
-    }
-
     // 外层函数已删除时，内部声明整体随子树消失；逐 declarator 记录。
     if (declarationPath.findParent((parent) => removed.has(parent))) {
       for (const declaratorPath of declarators) {
-        if (!isAlive(declaratorPath)) {
-          continue;
-        }
-
         recordAccept(stats, declaratorPath.node, decisions);
       }
+      continue;
+    }
+
+    if (!isAlive(declarationPath)) {
       continue;
     }
 
