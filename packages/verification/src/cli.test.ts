@@ -234,6 +234,99 @@ describe(runCli, () => {
     await expect(runCli([inputPath, "--nope"], io)).resolves.toBe(1);
     expect(io.stderrText()).toContain("Unknown option");
   });
+
+  it("writes to an inline --output=<file> value", async () => {
+    fs.writeFileSync(inputPath, "var c; c = 3;", "utf-8");
+    const inlineOutput = path.join(directory, "inline-output.js");
+    const io = makeIo();
+
+    await expect(
+      runCli([inputPath, "--deobfuscate", `--output=${inlineOutput}`], io)
+    ).resolves.toBe(0);
+    expect(io.stdoutText()).toBe("");
+    expect(
+      fs.readFileSync(inlineOutput, "utf-8").replaceAll(/\s+/g, " ").trim()
+    ).toBe("var c; c = 3;");
+  });
+
+  it("rejects empty path values instead of silently ignoring them", async () => {
+    fs.writeFileSync(inputPath, "var d; d = 4;", "utf-8");
+
+    const emptyOutput = makeIo();
+    await expect(
+      runCli([inputPath, "--deobfuscate", "--output="], emptyOutput)
+    ).resolves.toBe(1);
+    expect(emptyOutput.stdoutText()).toBe("");
+    expect(emptyOutput.stderrText()).toContain("--output requires a file path");
+
+    const emptyAudit = makeIo();
+    await expect(runCli([inputPath, "--audit="], emptyAudit)).resolves.toBe(1);
+    expect(emptyAudit.stderrText()).toContain("--audit requires a file path");
+  });
+
+  it("rejects coerced numeric values with exit code 1", async () => {
+    const io = makeIo();
+    await expect(runCli(["in.js", "--max-passes", "0x10"], io)).resolves.toBe(
+      1
+    );
+    expect(io.stderrText()).toContain("positive integer");
+  });
+
+  it("accepts -- to end options and rejects options placed after it", async () => {
+    fs.writeFileSync(inputPath, "var e; e = 5;", "utf-8");
+
+    const io = makeIo();
+    await expect(runCli(["--deobfuscate", "--", inputPath], io)).resolves.toBe(
+      0
+    );
+    expect(io.stdoutText().replaceAll(/\s+/g, " ").trim()).toBe(
+      "var e; e = 5;"
+    );
+    expect(io.stderrText()).toBe("");
+
+    const refusal = makeIo();
+    await expect(
+      runCli(["--", inputPath, "--deobfuscate"], refusal)
+    ).resolves.toBe(1);
+    expect(refusal.stdoutText()).toBe("");
+    expect(refusal.stderrText()).toContain(
+      "Unexpected argument: --deobfuscate"
+    );
+  });
+
+  it("rejects duplicate value options without touching outputs", async () => {
+    fs.writeFileSync(inputPath, "var f; f = 6;", "utf-8");
+    const duplicateOutput = path.join(directory, "duplicate-output.js");
+    fs.writeFileSync(duplicateOutput, "sentinel", "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [
+          inputPath,
+          "--deobfuscate",
+          "-o",
+          duplicateOutput,
+          "--output",
+          duplicateOutput,
+        ],
+        io
+      )
+    ).resolves.toBe(1);
+
+    expect(io.stdoutText()).toBe("");
+    expect(io.stderrText()).toContain("duplicate option");
+    expect(fs.readFileSync(duplicateOutput, "utf-8")).toBe("sentinel");
+  });
+
+  it("rejects a leading empty positional argument", async () => {
+    fs.writeFileSync(inputPath, "var g; g = 7;", "utf-8");
+
+    const io = makeIo();
+    await expect(runCli(["", inputPath], io)).resolves.toBe(1);
+    expect(io.stdoutText()).toBe("");
+    expect(io.stderrText()).toContain("Missing input file");
+  });
 });
 
 describe("sandbox option compatibility", () => {

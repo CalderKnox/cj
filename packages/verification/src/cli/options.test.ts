@@ -47,6 +47,20 @@ describe("option spec integrity", () => {
       expect(HELP).toContain(`${category.title}:`);
     }
   });
+
+  it("keeps help text aligned with mode, override and dependency rules", () => {
+    const flat = HELP.replaceAll(/\s+/g, " ");
+
+    expect(flat).toContain("At most one mode may be selected");
+    expect(flat).not.toContain("Exactly one mode may be selected");
+    expect(flat).toContain("--clean records an override and stays strict");
+    expect(flat).toContain(
+      "Maximum reduction candidates to try (default 48; requires --reduce)"
+    );
+    expect(flat).toContain(
+      "Maximum reduction rounds (default 8; requires --reduce)"
+    );
+  });
 });
 
 describe("mode resolution", () => {
@@ -168,6 +182,153 @@ describe("normalized value parsing", () => {
     expect(
       parseArgs(["in.js", "--jsx", "--jsx", "--typescript"]).parser.plugins
     ).toEqual(["jsx", "typescript"]);
+  });
+
+  it("rejects empty path values instead of treating them as unset", () => {
+    expect(() => parseArgs(["in.js", "--output="])).toThrow(
+      /--output requires a file path/
+    );
+    expect(() => parseArgs(["in.js", "--output", ""])).toThrow(
+      /--output requires a file path/
+    );
+    expect(() => parseArgs(["in.js", "--audit="])).toThrow(
+      /--audit requires a file path/
+    );
+    expect(() => parseArgs(["in.js", "--analyze", "--dynamic="])).toThrow(
+      /--dynamic requires a JSON file path/
+    );
+    expect(() =>
+      parseArgs(["in.js", "--analyze", "--insight", "--trace="])
+    ).toThrow(/--trace requires a JSON file path/);
+
+    expect(parseArgs(["in.js", "--output=out.js"]).output).toBe("out.js");
+    expect(parseArgs(["in.js", "--output", "out.js"]).output).toBe("out.js");
+  });
+
+  it("accepts only decimal positive safe integers", () => {
+    expect(parseArgs(["in.js", "--max-passes=12"]).engine.maxPasses).toBe(12);
+    expect(parseArgs(["in.js", "--replays", "3"]).verification.replays).toBe(3);
+    expect(
+      parseArgs(["in.js", "--sandbox", "--sandbox-timeout", "500"]).sandbox
+        .timeoutMs
+    ).toBe(500);
+
+    for (const raw of [
+      "0x10",
+      "0b11",
+      "1e3",
+      "3.0",
+      "+3",
+      " 3",
+      "3 ",
+      "0",
+      "-1",
+      "9007199254740992",
+    ]) {
+      expect(() => parseArgs(["in.js", "--max-passes", raw])).toThrow(
+        /positive integer/
+      );
+    }
+
+    for (const raw of ["0x10", "1e3", "3.0"]) {
+      expect(() => parseArgs(["in.js", `--max-passes=${raw}`])).toThrow(
+        /positive integer/
+      );
+    }
+  });
+
+  it("keeps inline values explicit, including leading dashes", () => {
+    expect(parseArgs(["in.js", "--output=-out.js"]).output).toBe("-out.js");
+    expect(parseArgs(["in.js", "--output=--help"]).output).toBe("--help");
+    expect(parseArgs(["in.js", "--output=--"]).output).toBe("--");
+    expect(
+      parseArgs(["in.js", "--rebuild", "--audit=--audit.json"]).verification
+        .auditPath
+    ).toBe("--audit.json");
+
+    expect(() => parseArgs(["in.js", "--output", "-out.js"])).toThrow(
+      /--output requires a file path/
+    );
+  });
+
+  it("supports -- to end option parsing for dash-leading paths", () => {
+    expect(parseArgs(["--", "-input.js"]).input).toBe("-input.js");
+    expect(parseArgs(["--", "-input.js"]).mode).toBe("clean");
+    expect(parseArgs(["--deobfuscate", "--", "-input.js"]).mode).toBe(
+      "deobfuscate"
+    );
+    expect(parseArgs(["in.js", "--"]).input).toBe("in.js");
+    expect(parseArgs(["--", "--output=out.js"]).input).toBe("--output=out.js");
+    expect(parseArgs(["--", "--output=out.js"]).output).toBeNull();
+    expect(parseArgs(["--", "--help"]).input).toBe("--help");
+    expect(parseArgs(["--", "--"]).input).toBe("--");
+
+    expect(() => parseArgs(["--"])).toThrow("Missing input file");
+    expect(() => parseArgs(["in.js", "--", "--compact"])).toThrow(
+      /Unexpected argument: --compact/
+    );
+    expect(() => parseArgs(["--", "-input.js", "--deobfuscate"])).toThrow(
+      /Unexpected argument: --deobfuscate/
+    );
+    expect(() => parseArgs(["--", "--help", "in.js"])).toThrow(
+      /Unexpected argument: in.js/
+    );
+    expect(() => parseArgs(["in.js", "--output", "--", "out.js"])).toThrow(
+      /--output requires a file path/
+    );
+    expect(() => parseArgs(["in.js", "--max-passes", "--", "3"])).toThrow(
+      /positive integer/
+    );
+  });
+
+  it("rejects duplicate single-value options instead of overwriting", () => {
+    expect(() =>
+      parseArgs(["in.js", "--output", "a.js", "--output", "b.js"])
+    ).toThrow(/duplicate option: --output/);
+    expect(() =>
+      parseArgs(["in.js", "-o", "a.js", "--output", "b.js"])
+    ).toThrow(/duplicate option: --output/);
+    expect(() =>
+      parseArgs(["in.js", "--max-passes", "2", "--max-passes", "3"])
+    ).toThrow(/duplicate option: --max-passes/);
+    expect(() =>
+      parseArgs(["in.js", "--source-type", "module", "--source-type", "script"])
+    ).toThrow(/duplicate option: --source-type/);
+    expect(() =>
+      parseArgs([
+        "in.js",
+        "--analyze",
+        "--analyses",
+        "taint",
+        "--analyses",
+        "dataflow",
+      ])
+    ).toThrow(/duplicate option: --analyses/);
+    expect(() =>
+      parseArgs([
+        "in.js",
+        "--rebuild",
+        "--audit",
+        "a.json",
+        "--audit",
+        "b.json",
+      ])
+    ).toThrow(/duplicate option: --audit/);
+
+    expect(parseArgs(["in.js", "--compact", "--compact"]).format.compact).toBe(
+      true
+    );
+    expect(parseArgs(["in.js", "--jsx", "--jsx"]).parser.plugins).toEqual([
+      "jsx",
+    ]);
+    expect(parseArgs(["in.js", "--clean", "--clean"]).mode).toBe("clean");
+  });
+
+  it("rejects empty positional input instead of overwriting it", () => {
+    expect(() => parseArgs([""])).toThrow("Missing input file");
+    expect(() => parseArgs(["", "in.js"])).toThrow("Missing input file");
+    expect(() => parseArgs(["--", "", "in.js"])).toThrow("Missing input file");
+    expect(() => parseArgs(["in.js", ""])).toThrow(/Unexpected argument/);
   });
 
   it("rejects missing or non-positive numbers", () => {

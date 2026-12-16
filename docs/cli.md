@@ -8,7 +8,7 @@ pnpm cj -- <input.js> [options]
 cj <input.js> [options]
 ```
 
-所有选项的定义、默认值、适用模式与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts) 的 `OPTION_SPECS`；`pnpm cj -- --help` 是权威列表，本文件只解释它们如何组合。输入文件是必需的位置参数（`--help` / `--version` 除外）。
+所有选项的 flag、类型、取值约束、适用模式、依赖与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts) 的 `OPTION_SPECS`；未指定选项的默认值由同文件的 `createDefaultState()` 归一化。`pnpm cj -- --help` 是权威列表，本文件只解释它们如何组合。输入文件是必需的位置参数（`--help` / `--version` 除外）。
 
 ## 1. 模式
 
@@ -35,7 +35,7 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
 ## 2. 选项如何组合
 
-带值的长选项支持 `--option=value` 和 `--option value`，值里可以继续包含 `=`。模式、布尔和解析插件选项不接受 `=value`。
+带值的长选项支持 `--option=value` 和 `--option value`，值里可以继续包含 `=`；内联形式 `--option=value` 的值显式属于该选项，因此可以以 `-` 开头（分开写时以 `-` 开头的 token 会被当成选项或缺失值而拒绝）。路径值不能为空，正整数选项只接受正的十进制安全整数（不接受十六进制、指数、小数、正号或空白）。模式、布尔、解析插件和帮助选项不接受 `=value`。`--` 结束选项解析，其后的参数全部作为位置参数（用于传入以 `-` 开头的输入路径）；带值选项只能指定一次，重复指定（包括 `-o` / `--output` 混用）会报错。
 
 `--decisions` 属于证据类别，只改变审计证据的**序列化粒度**，不改变 `status` / `rejection` / 输出代码：
 
@@ -58,6 +58,9 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 ```bash
 # 默认：一站式 clean
 pnpm cj -- target.js
+
+# 以 - 开头的输入路径放在 -- 之后
+pnpm cj -- -- -input.js
 
 # 快速去混淆
 pnpm cj -- target.js --deobfuscate -o target.deobfuscated.js --compact

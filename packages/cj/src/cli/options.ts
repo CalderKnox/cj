@@ -319,7 +319,8 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     value: false,
     target: ["verification", "strict"],
     modes: ["rebuild", "restore", "clean"],
-    description: "Keep a rebuild/restore that failed verification (audited)",
+    description:
+      "Keep a rebuild/restore that failed verification (audited); --clean records an override and stays strict",
   },
 
   // Runtime evidence
@@ -382,7 +383,8 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     modes: ["restore", "clean"],
     requires: ["reduce"],
     requiresVerb: "require",
-    description: "Maximum reduction candidates to try (default 48)",
+    description:
+      "Maximum reduction candidates to try (default 48; requires --reduce)",
   },
   {
     id: "reduce-rounds",
@@ -394,7 +396,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     modes: ["restore", "clean"],
     requires: ["reduce"],
     requiresVerb: "require",
-    description: "Maximum reduction rounds (default 8)",
+    description: "Maximum reduction rounds (default 8; requires --reduce)",
   },
 
   // Semantic transforms
@@ -496,9 +498,16 @@ export function parseArgs(argv: readonly string[]) {
   const tokens = splitTokens(argv);
 
   for (let i = 0; i < tokens.length; i++) {
-    const arg = tokens[i];
+    const token = tokens[i];
 
-    if (arg === undefined) {
+    if (token === undefined || token.separator) {
+      continue;
+    }
+
+    const arg = token.value;
+
+    if (token.positional) {
+      setInput(state, arg);
       continue;
     }
 
@@ -513,12 +522,18 @@ export function parseArgs(argv: readonly string[]) {
         throw new Error(`Unknown option: ${arg}`);
       }
 
-      if (state.input) {
-        throw new Error(`Unexpected argument: ${arg}`);
-      }
-
-      state.input = arg;
+      setInput(state, arg);
       continue;
+    }
+
+    if (
+      (spec.type === "positive-int" ||
+        spec.type === "path" ||
+        spec.type === "enum" ||
+        spec.type === "list") &&
+      seen.has(spec.id)
+    ) {
+      throw new Error(`duplicate option: ${arg} (specified more than once)`);
     }
 
     seen.add(spec.id);
@@ -565,12 +580,32 @@ export function parseArgs(argv: readonly string[]) {
   return state;
 }
 
-function splitTokens(argv: readonly string[]) {
-  const tokens: string[] = [];
+interface ParsedToken {
+  value: string;
+  inline: boolean;
+  separator?: boolean;
+  positional?: boolean;
+}
 
-  // 支持 `--option=value`（与 `--option value` 等价）；只拆分长选项，
-  // 值里可以继续包含 `=`。
+function splitTokens(argv: readonly string[]) {
+  const tokens: ParsedToken[] = [];
+  let optionsEnded = false;
+
+  // 支持 `--` 结束选项解析（其后的 token 全部作为位置参数，可包含以 `-`
+  // 开头的路径）；支持 `--option=value`（与 `--option value` 等价）；只拆分
+  // 长选项，值里可以继续包含 `=`。内联值显式属于选项，可以以 `-` 开头。
   for (const token of argv) {
+    if (optionsEnded) {
+      tokens.push({ value: token, inline: false, positional: true });
+      continue;
+    }
+
+    if (token === "--") {
+      optionsEnded = true;
+      tokens.push({ value: token, inline: false, separator: true });
+      continue;
+    }
+
     const inline = /^(--[^=]+)=(.*)$/s.exec(token);
 
     const flag = inline?.[1];
@@ -583,13 +618,25 @@ function splitTokens(argv: readonly string[]) {
         throw new Error(`${flag} does not accept a value`);
       }
 
-      tokens.push(flag, value);
+      tokens.push({ value: flag, inline: false }, { value, inline: true });
     } else {
-      tokens.push(token);
+      tokens.push({ value: token, inline: false });
     }
   }
 
   return tokens;
+}
+
+function setInput(state: CliModel, arg: string) {
+  if (state.input !== null) {
+    throw new Error(`Unexpected argument: ${arg}`);
+  }
+
+  if (arg.length === 0) {
+    throw new Error("Missing input file");
+  }
+
+  state.input = arg;
 }
 
 type TargetValue = string | number | boolean | null | undefined | string[];
@@ -647,14 +694,20 @@ function requireTarget(spec: OptionSpec) {
 }
 
 function readValue(
-  tokens: readonly string[],
+  tokens: readonly ParsedToken[],
   index: number,
   flag: string,
   spec: OptionSpec
 ) {
-  const value = tokens[index];
+  const token = tokens[index];
 
-  if (value === undefined || (value.startsWith("-") && value !== "-")) {
+  if (token === undefined || token.separator || token.positional) {
+    throw new Error(`${flag} requires ${spec.valueHint ?? "a value"}`);
+  }
+
+  const value = token.value;
+
+  if (!token.inline && value.startsWith("-") && value !== "-") {
     throw new Error(`${flag} requires ${spec.valueHint ?? "a value"}`);
   }
 
@@ -662,11 +715,23 @@ function readValue(
 }
 
 function parsePositiveInteger(
-  tokens: readonly string[],
+  tokens: readonly ParsedToken[],
   index: number,
   flag: string
 ) {
-  const value = Number(tokens[index]);
+  const token = tokens[index];
+
+  if (token === undefined || token.separator || token.positional) {
+    throw new Error(`${flag} requires a positive integer`);
+  }
+
+  const raw = token.value;
+
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new Error(`${flag} requires a positive integer`);
+  }
+
+  const value = Number(raw);
 
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${flag} requires a positive integer`);
@@ -677,6 +742,10 @@ function parsePositiveInteger(
 
 function parseValue(spec: OptionSpec, raw: string, flag: string) {
   if (spec.type === "path") {
+    if (raw.length === 0) {
+      throw new Error(`${flag} requires ${spec.valueHint ?? "a value"}`);
+    }
+
     return raw;
   }
 
@@ -865,7 +934,8 @@ export function formatHelp() {
     "closed-runtime equivalence verification (>= 2 replays) + output lint gate.",
     "Use --deobfuscate for the fast, unverified transform.",
     "",
-    "Exactly one mode may be selected; the default is --clean.",
+    "At most one mode may be selected; the default is --clean.",
+    "Use -- to end option parsing before a path that begins with -.",
     "",
   ];
 
