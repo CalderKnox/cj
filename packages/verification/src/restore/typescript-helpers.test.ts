@@ -252,6 +252,38 @@ outer();`,
     check: HELPER_CHECKS.allowlist,
     codeName: HELPER_CODES.unknownHelper,
   },
+  {
+    name: "static-block-wrapper",
+    code: `(function () {
+  class C {
+    static get __assign() {
+      globalThis.hit = 1;
+      return 1;
+    }
+    static {
+      var __assign = ${HELPER_SOURCES.__assign};
+    }
+  }
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.observableInitializer,
+    codeName: HELPER_CODES.thisReadUnguarded,
+  },
+  {
+    name: "global-proto-wrapper",
+    code: `globalThis.__proto__ = {
+  get __assign() {
+    globalThis.hit = 1;
+    return 1;
+  },
+};
+(function () {
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
 ]);
 
 describe("TypeScript helper recovery: accept", () => {
@@ -319,6 +351,25 @@ describe("TypeScript helper recovery: accept", () => {
 
       expect([...fingerprints]).toHaveLength(1);
     }
+  });
+
+  it("removes a canonical wrapper inside a plain block of an IIFE", async () => {
+    const input = `(function () {
+  {
+    var __assign = ${HELPER_SOURCES.__assign};
+  }
+  console.log(7);
+})();`;
+    const { output, stats } = runPass(input);
+
+    expect(summarizeDecisions(stats.decisions).accept).toBe(1);
+    expect(output).not.toContain("var __assign =");
+
+    const equivalence = await verifyEquivalence(input, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
   });
 });
 

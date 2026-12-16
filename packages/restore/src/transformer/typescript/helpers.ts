@@ -1,6 +1,9 @@
-import type { Binding, NodePath } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
-import { staticMemberName } from "@cj/core/utils/globals-dynamic-code.js";
+import {
+  isGlobalObjectExpression,
+  staticMemberName,
+} from "@cj/core/utils/globals-dynamic-code.js";
 import {
   collectGlobalMemberWrites,
   dynamicScopeReason,
@@ -202,6 +205,7 @@ interface CandidateContext {
   readonly memberWrites: Set<string>;
   readonly exportedNames: Set<string>;
   readonly memberAccesses: Map<string, NodePath[]>;
+  readonly globalProtoReplaced: boolean;
 }
 
 type BindingResolution =
@@ -265,6 +269,7 @@ export function runTypeScriptHelpersPass(
   const memberWrites = collectGlobalMemberWrites(programPath);
   const exportedNames = collectExportedNames(programPath);
   const memberAccesses = collectMemberAccesses(programPath, KNOWN_SET);
+  const globalProtoReplaced = hasGlobalPrototypeReplacement(programPath);
 
   let accepted = 0;
   let rejected = 0;
@@ -279,6 +284,7 @@ export function runTypeScriptHelpersPass(
       memberWrites,
       exportedNames,
       memberAccesses,
+      globalProtoReplaced,
     });
 
     if (outcome.verdict === "accept") {
@@ -466,10 +472,15 @@ function evaluateCandidate(
   }
 
   // 4. 初始化器副作用：包装形态的 `this.__x` 读取必须位于直接调用的 IIFE。
+  // 类静态块里的 `this` 是类构造器（可能触发静态 getter），全局 `__proto__`
+  // 替换会让该读取命中继承 getter，两者都不等效于普通 IIFE 的 this 读取。
   if (extraction.wrapped) {
     const fnParent = candidate.path.getFunctionParent();
 
-    if (!isDirectIifeFunction(fnParent)) {
+    if (
+      !isDirectIifeFunction(fnParent) ||
+      hasStaticBlockBetween(candidate.path, fnParent)
+    ) {
       return reject(
         HELPER_CHECKS.observableInitializer,
         HELPER_CODES.thisReadUnguarded,
@@ -478,7 +489,11 @@ function evaluateCandidate(
       );
     }
 
-    if (context.memberWrites.has(name) || context.memberWrites.has("*")) {
+    if (
+      context.memberWrites.has(name) ||
+      context.memberWrites.has("*") ||
+      context.globalProtoReplaced
+    ) {
       return reject(
         HELPER_CHECKS.noDynamicAccess,
         HELPER_CODES.dynamicGlobalWrite,
@@ -813,6 +828,108 @@ function memberAccessName(node: t.Node | null | undefined) {
   return t.isStringLiteral(node.property) ? node.property.value : null;
 }
 
+/** 是否存在会改变全局对象 `this` 原型链的写入（可能为 `this.__x` 注入 getter）。 */
+function hasGlobalPrototypeReplacement(programPath: NodePath<t.Program>) {
+  let replaced = false;
+
+  const isDangerousProtoMember = (
+    node: t.Node | null | undefined,
+    scope: Scope
+  ) => {
+    if (!node) {
+      return false;
+    }
+
+    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+      return false;
+    }
+
+    if (staticMemberName(node) !== "__proto__") {
+      return false;
+    }
+
+    const object = node.object;
+
+    if (isGlobalObjectExpression(object, scope)) {
+      return true;
+    }
+
+    return (
+      (t.isMemberExpression(object) || t.isOptionalMemberExpression(object)) &&
+      staticMemberName(object) === "prototype"
+    );
+  };
+
+  programPath.traverse({
+    AssignmentExpression(path) {
+      if (replaced) {
+        return;
+      }
+
+      if (isDangerousProtoMember(path.node.left, path.scope)) {
+        replaced = true;
+      }
+    },
+    CallExpression(path) {
+      if (replaced) {
+        return;
+      }
+
+      const { callee, arguments: args } = path.node;
+
+      if (
+        !t.isMemberExpression(callee) &&
+        !t.isOptionalMemberExpression(callee)
+      ) {
+        return;
+      }
+
+      const method = staticMemberName(callee);
+
+      if (method !== "set" && method !== "assign") {
+        return;
+      }
+
+      const target = args[0];
+
+      if (!target || t.isSpreadElement(target)) {
+        return;
+      }
+
+      if (!isGlobalObjectExpression(target, path.scope)) {
+        return;
+      }
+
+      if (method === "set") {
+        const key = args[1];
+
+        if (t.isStringLiteral(key) && key.value === "__proto__") {
+          replaced = true;
+        }
+
+        return;
+      }
+
+      for (const source of args.slice(1)) {
+        if (t.isObjectExpression(source) && hasComputedProtoKey(source)) {
+          replaced = true;
+        }
+      }
+    },
+  });
+
+  return replaced;
+}
+
+function hasComputedProtoKey(node: t.ObjectExpression) {
+  return node.properties.some(
+    (property) =>
+      t.isObjectProperty(property) &&
+      property.computed &&
+      t.isStringLiteral(property.key, { value: "__proto__" })
+  );
+}
+
 function isDirectIifeFunction(functionPath: NodePath | null | undefined) {
   if (!functionPath?.node || !t.isFunctionExpression(functionPath.node)) {
     return false;
@@ -823,6 +940,24 @@ function isDirectIifeFunction(functionPath: NodePath | null | undefined) {
   return Boolean(
     parent?.isCallExpression?.() && parent.node.callee === functionPath.node
   );
+}
+
+/** 候选与所属函数之间是否隔着类静态块（会替换 `this` 绑定）。 */
+function hasStaticBlockBetween(
+  path: NodePath,
+  functionPath: NodePath | null | undefined
+) {
+  let current = path.parentPath;
+
+  while (current?.node && current !== functionPath) {
+    if (current.isStaticBlock?.()) {
+      return true;
+    }
+
+    current = current.parentPath;
+  }
+
+  return false;
 }
 
 const isWithin: (
