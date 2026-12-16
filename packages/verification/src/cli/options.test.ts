@@ -331,6 +331,20 @@ describe("normalized value parsing", () => {
     expect(() => parseArgs(["in.js", ""])).toThrow(/Unexpected argument/);
   });
 
+  it("treats a standalone - as a literal path, not an option or stdio", () => {
+    expect(parseArgs(["-"]).input).toBe("-");
+    expect(parseArgs(["-", "--deobfuscate"])).toMatchObject({
+      input: "-",
+      mode: "deobfuscate",
+    });
+    expect(parseArgs(["--", "-"]).input).toBe("-");
+    expect(parseArgs(["in.js", "-o", "-"]).output).toBe("-");
+    expect(parseArgs(["in.js", "--output=-"]).output).toBe("-");
+
+    expect(() => parseArgs(["-x"])).toThrow(/Unknown option: -x/);
+    expect(() => parseArgs(["in.js", "-"])).toThrow(/Unexpected argument: -/);
+  });
+
   it("rejects missing or non-positive numbers", () => {
     expect(() => parseArgs(["in.js", "--max-passes"])).toThrow(
       "positive integer"

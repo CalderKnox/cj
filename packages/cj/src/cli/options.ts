@@ -518,7 +518,7 @@ export function parseArgs(argv: readonly string[]) {
     const spec = FLAG_INDEX.get(arg);
 
     if (!spec) {
-      if (arg.startsWith("-")) {
+      if (arg.startsWith("-") && arg !== "-") {
         throw new Error(`Unknown option: ${arg}`);
       }
 

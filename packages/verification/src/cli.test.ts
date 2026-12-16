@@ -451,3 +451,80 @@ describe("runCli output-path safety", () => {
     expect(io.stderrText()).toMatch(/not valid UTF-8/);
   });
 });
+
+describe("runCli verified output/audit transaction", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-cli-txn-"));
+  const inputPath = path.join(directory, "input.js");
+
+  afterAll(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("writes no audit when the output staging fails", async () => {
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 8; })();",
+      "utf-8"
+    );
+    const missingOutput = path.join(directory, "missing-dir", "output.js");
+    const auditPath = path.join(directory, "staging-failure.audit.json");
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--rebuild", "-o", missingOutput, "--audit", auditPath],
+        io
+      )
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write");
+    expect(fs.existsSync(missingOutput)).toBe(false);
+    expect(fs.existsSync(auditPath)).toBe(false);
+  });
+
+  it("rolls back an existing audit when publishing the output fails", async () => {
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 9; })();",
+      "utf-8"
+    );
+    const blockedOutput = path.join(directory, "output-as-directory");
+    fs.mkdirSync(blockedOutput, { recursive: true });
+    const auditPath = path.join(directory, "rollback.audit.json");
+    fs.writeFileSync(auditPath, "previous-audit", "utf-8");
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],
+        io
+      )
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write");
+    expect(fs.statSync(blockedOutput).isDirectory()).toBe(true);
+    expect(fs.readFileSync(auditPath, "utf-8")).toBe("previous-audit");
+  });
+
+  it("removes a newly published audit when publishing the output fails", async () => {
+    fs.writeFileSync(
+      inputPath,
+      "(function () { var unused; return 10; })();",
+      "utf-8"
+    );
+    const blockedOutput = path.join(directory, "output-as-directory-2");
+    fs.mkdirSync(blockedOutput, { recursive: true });
+    const auditPath = path.join(directory, "rollback-absent.audit.json");
+
+    const io = makeIo();
+    await expect(
+      runCli(
+        [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],
+        io
+      )
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write");
+    expect(fs.existsSync(auditPath)).toBe(false);
+  });
+});

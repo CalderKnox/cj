@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 
-import { readFileSync } from "node:fs";
+import {
+  lstatSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
 import process from "node:process";
 
 import { investigate } from "@cj/analysis/insight.js";
@@ -359,9 +366,12 @@ async function runVerifiedCli(
     return 1;
   }
 
+  const { rejection, status } = audit;
+  let auditText: string | null = null;
+
   if (auditPath) {
     try {
-      writeTextFile(auditPath, `${JSON.stringify(audit, jsonReplacer, 2)}\n`);
+      auditText = `${JSON.stringify(audit, jsonReplacer, 2)}\n`;
     } catch (error) {
       io.stderr.write(
         `cj: cannot write ${auditPath}: ${errorMessage(error)}\n`
@@ -371,7 +381,25 @@ async function runVerifiedCli(
     }
   }
 
-  const { rejection, status } = audit;
+  const writesOutput =
+    status === "verified" ||
+    (status === "unverified" &&
+      kind !== "clean" &&
+      options.verification.strict === false);
+  const stagedWrite =
+    writesOutput && output !== null && auditPath !== null && auditText !== null;
+
+  if (auditPath && auditText !== null && !stagedWrite) {
+    try {
+      writeTextFile(auditPath, auditText);
+    } catch (error) {
+      io.stderr.write(
+        `cj: cannot write ${auditPath}: ${errorMessage(error)}\n`
+      );
+
+      return 1;
+    }
+  }
 
   if (status === "reverted") {
     if (!rejection) {
@@ -417,6 +445,25 @@ async function runVerifiedCli(
     return 0;
   }
 
+  if (stagedWrite && auditPath !== null && auditText !== null) {
+    const failure = writeVerifiedArtifacts(
+      output,
+      result.code,
+      auditPath,
+      auditText
+    );
+
+    if (failure) {
+      io.stderr.write(
+        `cj: cannot write ${failure.path}: ${errorMessage(failure.error)}\n`
+      );
+
+      return 1;
+    }
+
+    return 0;
+  }
+
   try {
     writeTextFile(output, result.code);
   } catch (error) {
@@ -426,6 +473,164 @@ async function runVerifiedCli(
   }
 
   return 0;
+}
+
+interface ArtifactFailure {
+  path: string;
+  error: unknown;
+}
+
+type StageResult =
+  | { ok: true; path: string }
+  | { ok: false; failure: ArtifactFailure };
+
+let artifactSequence = 0;
+
+function siblingTempPath(targetPath: string, kind: string) {
+  const resolved = path.resolve(targetPath);
+  const suffix = `${process.pid}.${(artifactSequence++).toString(36)}`;
+
+  return path.join(
+    path.dirname(resolved),
+    `.${path.basename(resolved)}.${suffix}.${kind}`
+  );
+}
+
+function removeFileQuietly(filePath: string | null) {
+  if (!filePath) {
+    return;
+  }
+
+  try {
+    unlinkSync(filePath);
+  } catch (cleanupError) {
+    void cleanupError;
+  }
+}
+
+function stageArtifact(targetPath: string, contents: string) {
+  const stagePath = siblingTempPath(targetPath, "stage");
+  let result: StageResult;
+
+  try {
+    writeFileSync(stagePath, contents);
+    result = { ok: true, path: stagePath };
+  } catch (error) {
+    removeFileQuietly(stagePath);
+    result = { ok: false, failure: { path: targetPath, error } };
+  }
+
+  return result;
+}
+
+function backupExistingAudit(auditPath: string) {
+  let stats;
+
+  try {
+    stats = lstatSync(auditPath);
+  } catch (statError) {
+    void statError;
+
+    return null;
+  }
+
+  if (stats.isDirectory()) {
+    return null;
+  }
+
+  const backupPath = siblingTempPath(auditPath, "backup");
+
+  renameSync(auditPath, backupPath);
+
+  return backupPath;
+}
+
+function restoreBackup(backupPath: string | null, auditPath: string) {
+  if (!backupPath) {
+    return;
+  }
+
+  try {
+    renameSync(backupPath, auditPath);
+  } catch (rollbackError) {
+    void rollbackError;
+  }
+}
+
+function publishStagedArtifacts(
+  auditStage: string,
+  auditPath: string,
+  outputStage: string,
+  outputPath: string
+) {
+  let backup: string | null = null;
+
+  try {
+    backup = backupExistingAudit(auditPath);
+  } catch (error) {
+    removeFileQuietly(auditStage);
+    removeFileQuietly(outputStage);
+
+    return { path: auditPath, error };
+  }
+
+  try {
+    renameSync(auditStage, auditPath);
+  } catch (error) {
+    restoreBackup(backup, auditPath);
+    removeFileQuietly(auditStage);
+    removeFileQuietly(outputStage);
+
+    return { path: auditPath, error };
+  }
+
+  try {
+    renameSync(outputStage, outputPath);
+  } catch (error) {
+    removeFileQuietly(auditPath);
+    restoreBackup(backup, auditPath);
+    removeFileQuietly(outputStage);
+
+    return { path: outputPath, error };
+  }
+
+  removeFileQuietly(backup);
+
+  return null;
+}
+
+/**
+ * 先落盘审计与输出的暂存文件，再依次发布审计与输出。
+ *
+ * 保持“审计写失败不产出输出”的约束，同时保证输出写失败时不会留下
+ * 本次运行的审计文件（已有审计文件回滚到原内容）。
+ */
+function writeVerifiedArtifacts(
+  outputPath: string,
+  outputContents: string,
+  auditPath: string,
+  auditContents: string
+) {
+  const auditStage = stageArtifact(auditPath, auditContents);
+
+  if (!auditStage.ok) {
+    return auditStage.failure;
+  }
+
+  const outputStage = stageArtifact(outputPath, outputContents);
+
+  if (!outputStage.ok) {
+    removeFileQuietly(auditStage.path);
+
+    return outputStage.failure;
+  }
+
+  return publishStagedArtifacts(
+    auditStage.path,
+    auditPath,
+    outputStage.path,
+    outputPath
+  );
 }
 
 // SAFETY: catch clauses expose unknown by design; this normalizer narrows it.
