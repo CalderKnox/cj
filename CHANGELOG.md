@@ -11,6 +11,16 @@
 - CLI 对无值选项的内联赋值（例如 `--compact=false`）报错，正整数预算仅接受安全整数；对应回归测试覆盖拒绝与安全整数上界。
 - 新增源码布局测试，检查 package 源码中的 JavaScript 例外和测试文件归属；测试数会相应增加，未调整测试下限或其他 V&V 阈值。
 - 代理文本消融工具适配 verification workspace 布局：准备脚本定位仓库根、打包探针使用被测工作区依赖，审计识别 `packages/` 与 `scripts/` 下的 Markdown。
+- 分析重建批次不改变默认开关、基线、V&V 阈值或公开 API；本批未运行完整六阶段 V&V，仅运行定向测试、类型检查与格式 / lint 检查（详见下一小节）。
+
+#### 分析重建规划文档与回归锁定（2026-12-16）
+
+- 新增三份文档：`docs/analysis-reconstruction-maximization-plan.md`（分阶段规划及放行条件）、`docs/analysis-reconstruction-agent-tasks.md`（按能力方向拆分的正例、反例、样本与独立判定任务）与 `docs/analysis-reconstruction-evidence.md`（规划基点的观测、最小反例与复现实验）；`ontology/facts/cj-facts.ttl` 以 `cj:analysisReconstructionPlanDoc`、`cj:analysisReconstructionTasksDoc`、`cj:analysisReconstructionEvidenceDoc` 登记这些文档。22 份 W0 / W1 等 inventory 报告仅作为本地证据保存在未受跟踪的 `.vv/analysis-reconstruction/inventory/`，不纳入版本控制。
+- A01 修复（`packages/analysis/src/ir-dataflow.ts`）：op 级数据流在 `jsir.call_expression`、`jsir.new_expression`、`jsir.optional_call_expression` 与 `jsir.tagged_template_expression` 之后失效被闭包写入的绑定与未绑定全局；E03（`let x=1; function g(){x=9} g(); x;`）现返回 unknown / `not-proven`，而非捕获局部、只读捕获与从未调用的闭包写入仍保持可证明。回归测试新增于 `packages/verification/src/analysis/ir-dataflow.test.ts` 与 `packages/verification/src/optimization/op-facts.test.ts`。
+- A03-P 回归测试（`packages/verification/src/analysis/cfg.test.ts`）：断言 try / catch / finally 的边与可达性；finally / 异常中止完成的既有缺口以 "known limitation" 显式标注，不改变行为。
+- X06-N 回归测试（`packages/verification/src/restore/class-reconstruction.test.ts`）：一个可接受基线用例与六个单前提拒绝用例（覆盖 `instanceof`、描述符反射、`setPrototypeOf` 与 `defineProperty` 数据写入），锁定拒绝仅由新增的身份 / 描述符用法触发。
+- 本体注释同步更新 `cj:analysisIrDataflowComponent`；未改动默认开关、基线、V&V 阈值或公开 API。
+- 本地验证：定向 4 个测试文件共 81 个用例通过；A01 相邻 4 个测试文件共 87 个用例通过；`tsc -b` 与变更文件的 `oxlint` / `oxfmt` 通过。完整六阶段 V&V 未运行。
 
 #### 维护：依赖更新、工具配置与忽略规则（2026-12-16）
 
