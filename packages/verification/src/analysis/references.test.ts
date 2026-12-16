@@ -202,6 +202,79 @@ describe("references", () => {
     );
   });
 
+  it("collects declaration and catch pattern defaults, keys and delete writes", () => {
+    const declaration = extractReferences(
+      functionOf(
+        buildFixture(
+          `function f(obj) { const { [key()]: x = fallback() } = init(); return x; }`
+        ).functions,
+        "f"
+      )
+    );
+    expect(declaration.calls.map((call) => call.name)).toEqual([
+      "init",
+      "key",
+      "fallback",
+    ]);
+
+    const catchIndex = extractReferences(
+      functionOf(
+        buildFixture(
+          `function f() { try { work(); } catch ({ [handler()]: e }) { return e; } }`
+        ).functions,
+        "f"
+      )
+    );
+    expect(catchIndex.calls.map((call) => call.name)).toEqual(
+      expect.arrayContaining(["work", "handler"])
+    );
+
+    const deleted = extractReferences(
+      functionOf(
+        buildFixture(`function f(o) { delete o.value; }`).functions,
+        "f"
+      )
+    );
+    expect(
+      deleted.writes.some(
+        (write) =>
+          write.operator === "delete" && write.accessPath.endsWith(".value")
+      )
+    ).toBe(true);
+    expect(deleted.reads.some((read) => read.field)).toBe(false);
+
+    const loop = extractReferences(
+      functionOf(
+        buildFixture(`function f(o, xs, k) { for (o[k] of xs); }`).functions,
+        "f"
+      )
+    );
+    expect(loop.reads.some((read) => read.name === "o")).toBe(true);
+    expect(loop.reads.some((read) => read.name === "k")).toBe(true);
+    expect(loop.writes.some((write) => write.accessPath.endsWith("[*]"))).toBe(
+      true
+    );
+  });
+
+  it("does not duplicate defaults or computed keys in assignment patterns", () => {
+    const fixture = buildFixture(`
+      function f(obj) {
+        let x;
+        ({ a = helper(), [other()]: x } = obj);
+        const { [third()]: y = fourth() } = obj;
+        return x + y;
+      }
+    `);
+    const index = extractReferences(functionOf(fixture.functions, "f"));
+
+    expect(index.calls.map((call) => call.name).sort()).toEqual([
+      "fourth",
+      "helper",
+      "other",
+      "third",
+    ]);
+  });
+
   it("collects executable class parts instead of skipping the class", () => {
     const fixture = buildFixture(`
       function helper() { return 1; }
@@ -217,5 +290,47 @@ describe("references", () => {
     const index = extractReferences(functionOf(fixture.functions, "f"));
 
     expect(index.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("registers declarations inside static blocks and with statements", () => {
+    const staticBlock = extractReferences(
+      functionOf(
+        buildFixture(`
+          function helper() { return 1; }
+          function f() {
+            class C { static { let x = helper(); x; } }
+          }
+        `).functions,
+        "f"
+      )
+    );
+    const staticDef = defined(staticBlock.defs.find((def) => def.name === "x"));
+
+    expect(staticDef.defKind).toBe("let");
+    expect(staticBlock.calls.some((call) => call.name === "helper")).toBe(true);
+    expect(staticBlock.reads.some((read) => read.name === "x")).toBe(true);
+
+    const withBody = extractReferences(
+      functionOf(
+        buildFixture(`
+          function f(o) {
+            with (o) { const y = 1; return y; }
+          }
+        `).functions,
+        "f"
+      )
+    );
+    expect(
+      withBody.defs.some((def) => def.name === "y" && def.defKind === "const")
+    ).toBe(true);
+
+    // 普通声明仍由 CFG 声明节点登记，不能因遍历补充而重复。
+    const ordinary = extractReferences(
+      functionOf(
+        buildFixture(`function f() { let x = 1; return x; }`).functions,
+        "f"
+      )
+    );
+    expect(ordinary.defs.filter((def) => def.name === "x")).toHaveLength(1);
   });
 });

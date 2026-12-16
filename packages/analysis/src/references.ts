@@ -13,6 +13,7 @@ import {
   presentPath,
 } from "./reference-path.js";
 import type { ReferencePathInput } from "./reference-path.js";
+import { isWriteTarget } from "./reference-patterns.js";
 import type {
   BindingTableEntry,
   PatternDefinitionVisitor,
@@ -502,19 +503,20 @@ function collectFromNode(
 
     case "catch": {
       if (t.isCatchClause(node.node) && node.node.param) {
-        collectPatternDefinitions(
-          node.path.isCatchClause() ? childPath(node.path, "param") : null,
-          (identifierPath, identifier) => {
-            addDef(context, bucket.defs, {
-              nodeId: node.id,
-              defKind: "catch",
-              identifierPath,
-              identifier,
-              path: identifierPath,
-              accessPath: null,
-            });
-          }
-        );
+        const paramPath = node.path.isCatchClause()
+          ? childPath(node.path, "param")
+          : null;
+        collectPatternDefinitions(paramPath, (identifierPath, identifier) => {
+          addDef(context, bucket.defs, {
+            nodeId: node.id,
+            defKind: "catch",
+            identifierPath,
+            identifier,
+            path: identifierPath,
+            accessPath: null,
+          });
+        });
+        collectDefaultsFromPattern(paramPath, bucket, context);
       }
 
       return;
@@ -555,24 +557,34 @@ function collectDeclaration(
       continue;
     }
 
-    collectPatternDefinitions(
-      childPath(declarator, "id"),
-      (identifierPath, identifier) => {
-        addDef(context, bucket.defs, {
-          nodeId: bucket.nodeId,
-          defKind: path.node.kind,
-          identifierPath,
-          identifier,
-          path: identifierPath,
-          accessPath: null,
-        });
-      }
-    );
+    const idPath = childPath(declarator, "id");
+    collectDeclarationDefinitions(path, idPath, bucket, context);
 
     if (declarator.node.init) {
       walk(childPath(declarator, "init"), bucket, context);
     }
+
+    collectDefaultsFromPattern(idPath, bucket, context);
   }
+}
+
+/** 为一个声明符绑定模式登记定义；表达式遍历由调用方的 walk 负责。 */
+function collectDeclarationDefinitions(
+  declarationPath: NodePath<t.VariableDeclaration>,
+  idPath: PathInput | null | undefined,
+  bucket: ReferenceBucket,
+  context: ReferenceContext
+) {
+  collectPatternDefinitions(idPath, (identifierPath, identifier) => {
+    addDef(context, bucket.defs, {
+      nodeId: bucket.nodeId,
+      defKind: declarationPath.node.kind,
+      identifierPath,
+      identifier,
+      path: identifierPath,
+      accessPath: null,
+    });
+  });
 }
 
 function collectIteration(
@@ -652,12 +664,32 @@ function walk(
       return;
     }
 
+    if (path.isVariableDeclaration()) {
+      // `with` 体与 class static block 内的语句不在独立 CFG 声明节点里，
+      // 由 walk 直接遍历；这里登记其绑定定义，避免读取点缺少定义。
+      for (const declarator of childPaths(path, "declarations")) {
+        if (!declarator.isVariableDeclarator()) {
+          continue;
+        }
+
+        collectDeclarationDefinitions(
+          path,
+          childPath(declarator, "id"),
+          bucket,
+          context
+        );
+      }
+
+      return;
+    }
+
     if (path.isAssignmentExpression()) {
       collectPatternWrites(
         childPath(path, "left"),
         path.node.operator,
         bucket,
-        context
+        context,
+        false
       );
 
       return;
@@ -668,8 +700,22 @@ function walk(
         childPath(path, "argument"),
         path.node.operator,
         bucket,
-        context
+        context,
+        false
       );
+
+      return;
+    }
+
+    if (path.isUnaryExpression({ operator: "delete" })) {
+      const argument = childPath(path, "argument");
+
+      if (
+        argument &&
+        (argument.isMemberExpression() || argument.isOptionalMemberExpression())
+      ) {
+        collectPatternWrites(argument, "delete", bucket, context, false);
+      }
 
       return;
     }
@@ -867,7 +913,8 @@ function collectPatternWrites(
   patternPath: PathInput | null | undefined,
   operator: string | null,
   bucket: ReferenceBucket,
-  context: ReferenceContext
+  context: ReferenceContext,
+  walkExpressions = true
 ) {
   if (!patternPath?.node) {
     return;
@@ -939,6 +986,10 @@ function collectPatternWrites(
       }
     }
 
+    if (walkExpressions) {
+      walk(patternPath, bucket, context);
+    }
+
     return;
   }
 
@@ -947,9 +998,13 @@ function collectPatternWrites(
       childPath(patternPath, "left"),
       operator,
       bucket,
-      context
+      context,
+      walkExpressions
     );
-    walk(childPath(patternPath, "right"), bucket, context);
+
+    if (walkExpressions) {
+      walk(childPath(patternPath, "right"), bucket, context);
+    }
 
     return;
   }
@@ -959,7 +1014,8 @@ function collectPatternWrites(
       childPath(patternPath, "argument"),
       operator,
       bucket,
-      context
+      context,
+      walkExpressions
     );
 
     return;
@@ -968,7 +1024,13 @@ function collectPatternWrites(
   if (t.isArrayPattern(node)) {
     for (const element of childPaths(patternPath, "elements")) {
       if (element.node) {
-        collectPatternWrites(element, operator, bucket, context);
+        collectPatternWrites(
+          element,
+          operator,
+          bucket,
+          context,
+          walkExpressions
+        );
       }
     }
 
@@ -982,10 +1044,11 @@ function collectPatternWrites(
           childPath(property, "argument"),
           operator,
           bucket,
-          context
+          context,
+          walkExpressions
         );
       } else if (property.isObjectProperty()) {
-        if (property.node.computed) {
+        if (property.node.computed && walkExpressions) {
           walk(childPath(property, "key"), bucket, context);
         }
 
@@ -993,7 +1056,8 @@ function collectPatternWrites(
           childPath(property, "value"),
           operator,
           bucket,
-          context
+          context,
+          walkExpressions
         );
       }
     }
@@ -1162,56 +1226,6 @@ function addTaggedTemplate(
 
   bucket.taggedTemplates.push(record);
   context.index.taggedTemplates.push(record);
-}
-
-function isWriteTarget(path: PathInput) {
-  const parent = path.parentPath;
-
-  if (!parent) {
-    return false;
-  }
-
-  if (parent.isAssignmentExpression() && path.key === "left") {
-    return true;
-  }
-
-  if (parent.isUpdateExpression() && path.key === "argument") {
-    return true;
-  }
-
-  if (parent.isForInStatement() || parent.isForOfStatement()) {
-    if (path.key === "left") {
-      return true;
-    }
-  }
-
-  if (
-    parent.isUnaryExpression({ operator: "delete" }) &&
-    path.key === "argument"
-  ) {
-    return true;
-  }
-
-  if (parent.isVariableDeclarator() && path.key === "id") {
-    return true;
-  }
-
-  if (
-    (parent.isAssignmentPattern() && path.key === "left") ||
-    (parent.isRestElement() && path.key === "argument")
-  ) {
-    return true;
-  }
-
-  if (parent.isObjectProperty() && path.key === "value") {
-    return isWriteTarget(parent);
-  }
-
-  if (parent.isArrayPattern() || parent.isObjectPattern()) {
-    return true;
-  }
-
-  return false;
 }
 
 const rootBindingOf = rootSymbolOf;
