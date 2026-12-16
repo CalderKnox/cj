@@ -941,7 +941,11 @@ class CFGBuilder {
       ctx.barriers.push(finallyBarrier);
     }
 
-    if (catchEntry) {
+    if (catchEntry && node.handler) {
+      this.registerNestedFunctions(
+        node.handler.param ?? null,
+        path.get("handler.param")
+      );
       this.connect(
         ctx.cfg,
         [edge(tryStart.id, "throw")],

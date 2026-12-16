@@ -265,6 +265,20 @@ describe("cfg", () => {
     expect(fixture.program.unreachable).toEqual([]);
   });
 
+  it("builds a CFG for functions declared in catch parameter defaults", () => {
+    const fixture = buildFixture(`
+      function outer() {
+        try { work(); } catch ({ handler = function fallback() { return 1; } }) {
+          handler();
+        }
+      }
+    `);
+    const fallback = requireFunction(fixture.functions, "fallback");
+
+    expect(fallback.kind).toBe("function");
+    expect(fixture.functionByNode.get(fallback.node)).toBe(fallback);
+  });
+
   it("connects if / else through true, false and merge edges", () => {
     const fixture = buildFixture(
       `function f(a) { if (a) { return 1; } return 2; }`
