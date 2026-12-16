@@ -52,7 +52,10 @@ interface AsyncGuardState {
   rejections: ThrownDescription[];
   exceptions: ThrownDescription[];
   filenames: Map<string, number>;
+  markers: Map<GuestMarker, number>;
 }
+
+const MAX_PROTOTYPE_WALK = 32;
 
 const asyncGuard: AsyncGuardState = {
   count: 0,
@@ -61,6 +64,7 @@ const asyncGuard: AsyncGuardState = {
   rejections: [],
   exceptions: [],
   filenames: new Map(),
+  markers: new Map(),
 };
 
 const MAX_ASYNC_ERRORS = 100;
@@ -76,10 +80,19 @@ function retainFilename(filename: string) {
   );
 }
 
-function acquireAsyncGuard(filename: string) {
+// oxlint-disable-next-line anti-slop/no-object-parameters -- guest realm markers are opaque identity objects
+function retainMarker(marker: GuestMarker) {
+  asyncGuard.markers.set(marker, (asyncGuard.markers.get(marker) ?? 0) + 1);
+}
+
+function acquireAsyncGuard(filename: string, markers: readonly GuestMarker[]) {
   const wasIdle = asyncGuard.count === 0;
   asyncGuard.count += 1;
   retainFilename(filename);
+
+  for (const marker of markers) {
+    retainMarker(marker);
+  }
 
   if (wasIdle) {
     asyncGuard.rejections.length = 0;
@@ -88,6 +101,12 @@ function acquireAsyncGuard(filename: string) {
     for (const [name, count] of asyncGuard.filenames) {
       if (count <= 0 && name !== filename) {
         asyncGuard.filenames.delete(name);
+      }
+    }
+
+    for (const [marker, count] of asyncGuard.markers) {
+      if (count <= 0) {
+        asyncGuard.markers.delete(marker);
       }
     }
   }
@@ -114,7 +133,10 @@ function retainAsyncFilename(filename: string) {
   retainFilename(filename);
 }
 
-function releaseAsyncGuard(filenames: Iterable<string>) {
+function releaseAsyncGuard(
+  filenames: Iterable<string>,
+  markers: readonly GuestMarker[]
+) {
   asyncGuard.count = Math.max(0, asyncGuard.count - 1);
 
   if (asyncGuard.count > 0) {
@@ -128,6 +150,16 @@ function releaseAsyncGuard(filenames: Iterable<string>) {
       }
     }
 
+    for (const marker of markers) {
+      const remaining = (asyncGuard.markers.get(marker) ?? 0) - 1;
+
+      if (remaining <= 0) {
+        asyncGuard.markers.delete(marker);
+      } else {
+        asyncGuard.markers.set(marker, remaining);
+      }
+    }
+
     return;
   }
 
@@ -137,6 +169,13 @@ function releaseAsyncGuard(filenames: Iterable<string>) {
     asyncGuard.filenames.set(
       filename,
       Math.max(0, (asyncGuard.filenames.get(filename) ?? 0) - 1)
+    );
+  }
+
+  for (const marker of markers) {
+    asyncGuard.markers.set(
+      marker,
+      Math.max(0, (asyncGuard.markers.get(marker) ?? 0) - 1)
     );
   }
 
@@ -155,6 +194,7 @@ function releaseAsyncGuard(filenames: Iterable<string>) {
     process.off("unhandledRejection", handleUnhandledRejection);
     process.off("uncaughtException", handleUncaughtException);
     asyncGuard.filenames.clear();
+    asyncGuard.markers.clear();
     asyncGuard.rejections.length = 0;
     asyncGuard.exceptions.length = 0;
   });
@@ -230,51 +270,87 @@ function handleUncaughtException(error: Error) {
   pushAsyncError(asyncGuard.exceptions, describeThrown(error));
 }
 
+type GuestMarker = object;
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons as unknown
-function stackTextOf(error: unknown) {
+function ownStackInfo(error: unknown) {
   if (
     error === null ||
     (typeof error !== "object" && typeof error !== "function") ||
     types.isProxy(error)
   ) {
-    return "";
+    return { text: "", getter: null };
   }
 
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, "stack");
 
     if (!descriptor) {
-      return "";
+      return { text: "", getter: null };
     }
 
     if ("value" in descriptor) {
-      return typeof descriptor.value === "string" ? descriptor.value : "";
+      return {
+        text: typeof descriptor.value === "string" ? descriptor.value : "",
+        getter: null,
+      };
     }
 
-    if (typeof descriptor.get === "function") {
-      const getter = descriptor.get;
-      const value = getter.call(error);
-
-      return typeof value === "string" ? value : "";
-    }
+    return {
+      text: "",
+      getter: typeof descriptor.get === "function" ? descriptor.get : null,
+    };
   } catch {
-    return "";
+    return { text: "", getter: null };
   }
+}
 
-  return "";
+// oxlint-disable-next-line anti-slop/no-object-parameters -- guest realm markers are opaque identity objects
+function isGuestPrototype(marker: GuestMarker) {
+  return asyncGuard.markers.has(marker);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons as unknown
 function isGuestError(error: unknown) {
-  const stack = stackTextOf(error);
-
-  if (!stack) {
+  if (
+    error === null ||
+    (typeof error !== "object" && typeof error !== "function") ||
+    types.isProxy(error)
+  ) {
     return false;
   }
 
-  for (const filename of asyncGuard.filenames.keys()) {
-    if (filename && stack.includes(filename)) {
+  const target: GuestMarker = error;
+  const stack = ownStackInfo(target);
+
+  if (stack.text) {
+    for (const filename of asyncGuard.filenames.keys()) {
+      if (filename && stack.text.includes(filename)) {
+        return true;
+      }
+    }
+  }
+
+  if (stack.getter && isGuestPrototype(stack.getter)) {
+    return true;
+  }
+
+  let current: GuestMarker | null = target;
+
+  for (let depth = 0; current !== null && depth < MAX_PROTOTYPE_WALK; depth++) {
+    if (isGuestPrototype(current)) {
       return true;
+    }
+
+    if (types.isProxy(current)) {
+      return false;
+    }
+
+    try {
+      // SAFETY: Object.getPrototypeOf returns an object or null.
+      current = Object.getPrototypeOf(current) as GuestMarker | null;
+    } catch {
+      return false;
     }
   }
 
@@ -329,7 +405,8 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     limits.timeoutMs
   );
   hardenVmErrorStack(context, limits.timeoutMs);
-  acquireAsyncGuard(defaultFilename);
+  const guestMarkers = captureGuestMarkers(context, limits.timeoutMs);
+  acquireAsyncGuard(defaultFilename, guestMarkers);
 
   let disposed = false;
   const registeredFilenames = new Set<string>([defaultFilename]);
@@ -339,6 +416,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     limits,
     defaultFilename,
     registeredFilenames,
+    guestMarkers,
     isDisposed: () => disposed,
   };
 
@@ -415,7 +493,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
       }
 
       disposed = true;
-      releaseAsyncGuard(registeredFilenames);
+      releaseAsyncGuard(registeredFilenames, guestMarkers);
       registeredFilenames.clear();
     },
   };
@@ -436,6 +514,55 @@ function createVmContext(options: RuntimeCreateOptions) {
   bridgeCarriers.set(context, bridgeCarrier);
 
   return context;
+}
+
+function captureGuestMarkers(context: Context, timeoutMs: number) {
+  const markers: GuestMarker[] = [];
+  const expressions = [
+    "Object.getPrototypeOf(new Error())",
+    "Object.prototype",
+    "(function () { var d = Object.getOwnPropertyDescriptor(new Error(), 'stack'); return d && typeof d.get === 'function' ? d.get : null; })()",
+  ];
+
+  for (const expression of expressions) {
+    try {
+      const script = new vm.Script(expression, {
+        filename: "cj-engine-markers.js",
+      });
+      const value: unknown = script.runInContext(context, {
+        timeout: timeoutMs,
+        displayErrors: false,
+      });
+
+      if (
+        (typeof value === "object" && value !== null) ||
+        typeof value === "function"
+      ) {
+        markers.push(value);
+      }
+    } catch (error) {
+      void error;
+    }
+  }
+
+  return markers;
+}
+
+function elapsedMsSince(startedAt: bigint) {
+  return Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+}
+
+function isHostVmTimeout(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
+  error: unknown,
+  startedAt: bigint | null,
+  timeoutMs: number
+) {
+  if (startedAt === null || !isVmTimeout(error)) {
+    return false;
+  }
+
+  return elapsedMsSince(startedAt) >= timeoutMs;
 }
 
 function runVmScript(
@@ -490,14 +617,15 @@ function failureFromVm(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
   error: unknown,
   started: number,
-  sourceHash: string | null
+  sourceHash: string | null,
+  timedOut: boolean
 ) {
   const info = describeThrown(error);
   const logResult = drainVmLogs(session);
   const asyncState = takeBoundedAsyncError(session);
   const failure = buildFailure(info.name, info.message, {
     code: info.code ?? undefined,
-    timedOut: isVmTimeout(error),
+    timedOut,
     durationMs: Date.now() - started,
     sourceHash,
     maxStringLength: session.limits.maxStringLength,
@@ -557,21 +685,30 @@ function evaluateVm(
       : defaultFilename;
   retainEvalFilename(session, filename);
   let completion;
+  let runStartedAt: bigint | null = null;
 
   try {
     const script = new vm.Script(code, { filename });
 
+    runStartedAt = process.hrtime.bigint();
     completion = script.runInContext(context, {
       timeout: limits.timeoutMs,
       displayErrors: false,
     });
   } catch (error) {
-    return failureFromVm(session, error, started, sourceHash);
+    return failureFromVm(
+      session,
+      error,
+      started,
+      sourceHash,
+      isHostVmTimeout(error, runStartedAt, limits.timeoutMs)
+    );
   }
 
   let payload;
 
   try {
+    runStartedAt = process.hrtime.bigint();
     payload = callGuarded(
       context,
       captured.serialize,
@@ -579,7 +716,13 @@ function evaluateVm(
       limits.timeoutMs
     );
   } catch (error) {
-    return failureFromVm(session, error, started, sourceHash);
+    return failureFromVm(
+      session,
+      error,
+      started,
+      sourceHash,
+      isHostVmTimeout(error, runStartedAt, limits.timeoutMs)
+    );
   }
 
   const logResult = drainVmLogs(session);
@@ -696,6 +839,7 @@ interface VmSession {
   readonly limits: RuntimeLimits;
   readonly defaultFilename: string;
   readonly registeredFilenames: Set<string>;
+  readonly guestMarkers: readonly GuestMarker[];
   readonly isDisposed: () => boolean;
 }
 
@@ -731,15 +875,20 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
   }
 
   const started = Date.now();
+  let runStartedAt: bigint | null = null;
 
   try {
     const fn = guestFunctionOf(handle);
+
+    runStartedAt = process.hrtime.bigint();
     const value = callGuarded(
       session.context,
       fn,
       [],
       session.limits.timeoutMs
     );
+
+    runStartedAt = process.hrtime.bigint();
     const payload = callGuarded(
       session.context,
       session.captured.serialize,
@@ -777,7 +926,7 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
       : null;
     const failure = buildFailure(info.name, info.message, {
       code: info.code ?? undefined,
-      timedOut: isVmTimeout(error),
+      timedOut: isHostVmTimeout(error, runStartedAt, session.limits.timeoutMs),
       durationMs: Date.now() - started,
       maxStringLength: session.limits.maxStringLength,
     });

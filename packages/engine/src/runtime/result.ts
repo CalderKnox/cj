@@ -332,7 +332,11 @@ export const describeThrown: DescribeThrown = (error) => {
 /** 判断 vm 是否因执行超时而中断。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
 export function isVmTimeout(error: unknown) {
-  if (!isObjectLike(error) || types.isProxy(error)) {
+  if (
+    !isObjectLike(error) ||
+    types.isProxy(error) ||
+    !types.isNativeError(error)
+  ) {
     return false;
   }
 

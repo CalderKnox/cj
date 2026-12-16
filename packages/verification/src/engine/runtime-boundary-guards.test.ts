@@ -1,5 +1,9 @@
-import { resolveConfig } from "@cj/engine";
+import process from "node:process";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
+
+import { createSandbox, resolveConfig } from "@cj/engine";
 import type { JsonObject } from "@cj/engine/hash.js";
+import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
 import {
   normalizeDrainPayload,
   normalizeLogs,
@@ -9,6 +13,8 @@ import { describeThrown, sanitizeMessage } from "@cj/engine/runtime/result.js";
 import { decodeValue, describeValue } from "@cj/engine/runtime/serialize.js";
 import { browserScriptUrl } from "@cj/engine/shim/environment.js";
 import { describe, expect, it } from "vitest";
+
+import { withSandbox } from "./sandbox-fixture.js";
 
 const FALLBACK_URL = "https://example.com/";
 
@@ -622,5 +628,246 @@ describe("shared runtime boundary: browser script URL", () => {
     };
 
     expect(browserScriptUrl(config)).toBe(FALLBACK_URL);
+  });
+});
+
+describe("quickjs result dump safety", () => {
+  it("accepts ordinary results through the descriptor-safe dump", async () => {
+    await withSandbox(
+      { runtime: "quickjs", limits: { timeoutMs: 1000 } },
+      (sandbox) => {
+        const result = sandbox.evaluate("[1, { a: 'b' }, undefined]");
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(false);
+        expect(result.value).toEqual([1, { a: "b" }, undefined]);
+      }
+    );
+  });
+
+  it("fails closed on serialized payload accessors without invoking them", async () => {
+    await withSandbox(
+      { runtime: "quickjs", limits: { timeoutMs: 1000 } },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          globalThis.dumpTouched = 0;
+          var originalPush = Array.prototype.push;
+          Array.prototype.push = function (item) {
+            if (
+              item &&
+              typeof item === "object" &&
+              item.type === "number" &&
+              this.length === 0
+            ) {
+              Object.defineProperty(this, "0", {
+                configurable: true,
+                enumerable: true,
+                get: function () {
+                  globalThis.dumpTouched += 1;
+                  return item;
+                }
+              });
+              return 1;
+            }
+            return originalPush.call(this, item);
+          };
+          return [7];
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(true);
+        expect(result.value).toBeUndefined();
+        expect(sandbox.evaluate("dumpTouched").value).toBe(0);
+      }
+    );
+  });
+
+  it("ignores prototype element getters for serialized array holes", async () => {
+    await withSandbox(
+      { runtime: "quickjs", limits: { timeoutMs: 1000 } },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          globalThis.prototypeTouched = 0;
+          var originalPush = Array.prototype.push;
+          Object.defineProperty(Array.prototype, "5", {
+            configurable: true,
+            get: function () {
+              globalThis.prototypeTouched += 1;
+              return 42;
+            }
+          });
+          Array.prototype.push = function (item) {
+            if (
+              item &&
+              typeof item === "object" &&
+              item.type === "number" &&
+              this.length === 5
+            ) {
+              this.length = 6;
+              return 6;
+            }
+            return originalPush.call(this, item);
+          };
+          return [7, 8, 9, 10, 11, 12];
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(true);
+        expect(result.value).toBeUndefined();
+        expect(sandbox.evaluate("prototypeTouched").value).toBe(0);
+      }
+    );
+  });
+});
+
+describe("vm timeout and async guard provenance", () => {
+  it("does not report guest-forged timeout codes as timeouts", async () => {
+    await withSandbox(
+      { runtime: "vm", limits: { timeoutMs: 500 } },
+      (sandbox) => {
+        const sources = [
+          'throw Object.assign(new Error("spoof"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" })',
+          'throw { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" }',
+        ];
+
+        for (const source of sources) {
+          const result = sandbox.evaluate(source);
+
+          expect(result.ok, source).toBe(false);
+          expect(result.timedOut, source).toBe(false);
+        }
+      }
+    );
+  });
+
+  it("still reports host-enforced vm timeouts", async () => {
+    await withSandbox(
+      { runtime: "vm", limits: { timeoutMs: 80 } },
+      (sandbox) => {
+        const result = sandbox.evaluate("while (true) {}");
+
+        expect(result.ok).toBe(false);
+        expect(result.timedOut).toBe(true);
+      }
+    );
+  });
+
+  it("captures guest rejections with custom stack getters without invoking them", async () => {
+    await withSandbox(
+      { runtime: "vm", limits: { timeoutMs: 500 } },
+      async (sandbox) => {
+        const first = sandbox.evaluate(`(function () {
+          globalThis.stackGetterTouched = 0;
+          var error = new Error("boom");
+          Object.defineProperty(error, "stack", {
+            configurable: true,
+            get: function () {
+              globalThis.stackGetterTouched += 1;
+              return "forged";
+            }
+          });
+          Promise.reject(error);
+          return 0;
+        })()`);
+
+        expect(first.ok).toBe(true);
+        await yieldImmediate();
+
+        const observed = sandbox.evaluate("stackGetterTouched");
+
+        expect(observed.value).toBe(0);
+        expect(observed.asyncError).toEqual({
+          name: "Error",
+          message: "boom",
+          code: null,
+        });
+      }
+    );
+  });
+
+  it("drops a delayed guest rejection with a custom stack getter", async () => {
+    const hostErrors: string[] = [];
+    const listener = (error: Error) => {
+      hostErrors.push(error.message);
+    };
+
+    process.on("uncaughtException", listener);
+
+    try {
+      const sandbox = await createSandbox({
+        runtime: "vm",
+        limits: { timeoutMs: 500 },
+      });
+
+      const result = sandbox.evaluate(`(function () {
+        var error = new Error("boom");
+        Object.defineProperty(error, "stack", {
+          configurable: true,
+          get: function () {
+            return "forged";
+          }
+        });
+        Promise.reject(error);
+        return 0;
+      })()`);
+
+      expect(result.ok).toBe(true);
+      await sandbox.dispose();
+      await yieldImmediate();
+      await yieldImmediate();
+    } finally {
+      process.off("uncaughtException", listener);
+    }
+
+    expect(hostErrors).toEqual([]);
+  });
+});
+
+describe("quickjs decoder sandbox fail-closed boundaries", () => {
+  it("accepts primitive results and refuses accessors without traversing them", async () => {
+    const sandbox = await createQuickJSSandbox({ timeoutMs: 200 });
+    const sources = [
+      "1 + 1",
+      '(function () { var o = {}; Object.defineProperty(o, "x", { enumerable: true, get: function () { throw new Error("getter ran"); } }); return o; })()',
+      'new Proxy({}, { ownKeys: function () { throw new Error("trap"); }, get: function () { throw new Error("trap"); } })',
+    ];
+
+    await sandbox.prepare(sources);
+
+    expect(sandbox.evaluate("1 + 1")).toEqual({ ok: true, value: 2 });
+
+    for (const source of sources.slice(1)) {
+      expect(sandbox.evaluate(source)).toMatchObject({
+        ok: false,
+        error: { name: "SandboxError", message: "non-primitive result" },
+      });
+    }
+  });
+
+  it("bounds failure messages by maxStringLength", async () => {
+    const sandbox = await createQuickJSSandbox({
+      timeoutMs: 500,
+      maxStringLength: 24,
+    });
+    const sources = [
+      'throw new Error("x".repeat(4000))',
+      'throw "y".repeat(4000)',
+    ];
+
+    await sandbox.prepare(sources);
+
+    for (const source of sources) {
+      const outcome = sandbox.evaluate(source);
+
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: { name: "SandboxError" },
+      });
+
+      const message = outcome.ok ? "" : outcome.error.message;
+
+      expect(message.length).toBeGreaterThan(0);
+      expect(message.length).toBeLessThanOrEqual(24);
+    }
   });
 });

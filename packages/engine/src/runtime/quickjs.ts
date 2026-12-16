@@ -11,6 +11,7 @@ import type {
   EngineHandle,
   RuntimeDescriptor,
 } from "./contracts.js";
+import { safeDump } from "./dump.js";
 import {
   normalizeLimits,
   createDisarmedBudget,
@@ -445,7 +446,7 @@ function runQuickJSOutcome(
     );
 
     try {
-      payload = safeDump(vm, serialized);
+      payload = safeDump(serialized, limits);
     } finally {
       serialized.dispose();
     }
@@ -510,7 +511,7 @@ function drainQuickJS(session: QuickJSSession) {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
 
     try {
-      return normalizeLogs(safeDump(vm, result), limits);
+      return normalizeLogs(safeDump(result, limits), limits);
     } finally {
       result.dispose();
     }
@@ -544,7 +545,7 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
     );
 
     try {
-      return Number(safeDump(vm, result)) || 0;
+      return Number(safeDump(result, limits)) || 0;
     } finally {
       result.dispose();
     }
@@ -604,7 +605,7 @@ function drainTimersQuickJS(
     );
 
     try {
-      return normalizeDrainPayload(safeDump(vm, result));
+      return normalizeDrainPayload(safeDump(result, limits));
     } finally {
       result.dispose();
     }
@@ -648,7 +649,7 @@ function nowQuickJS(session: QuickJSSession) {
     const result = vm.callFunction(session.handles.now, vm.undefined);
 
     try {
-      return Number(safeDump(vm, result)) || 0;
+      return Number(safeDump(result, limits)) || 0;
     } finally {
       result.dispose();
     }
@@ -1077,16 +1078,6 @@ function describeThrownObject(handle: JSValueHandle) {
   }
 
   return parts.join(";");
-}
-
-function safeDump(vm: QuickJS, handle: JSValueHandle) {
-  try {
-    return vm.dump(handle);
-  } catch (error) {
-    void error;
-
-    return null;
-  }
 }
 
 function isQuickJSError(value: unknown): value is QuickJSErrorLike {

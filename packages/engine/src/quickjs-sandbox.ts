@@ -2,6 +2,7 @@ import type { JSValueHandle, QuickJS } from "quickjs-wasi";
 
 import { INTERRUPT_TICKS_PER_MS } from "./runtime/limits.js";
 import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
+import { boundText } from "./runtime/result.js";
 
 const DEFAULT_LIMITS: Readonly<QuickJSSandboxLimits> = Object.freeze({
   timeoutMs: 1000,
@@ -588,10 +589,15 @@ const evaluate: Evaluate = async (
     stealth.dispose();
 
     const result = vm.evalCode(source, SANDBOX_FILENAME);
-    const value = safeDump(vm, result);
-    result.dispose();
+    let value;
 
-    if (!isPrimitive(value)) {
+    try {
+      value = readPrimitive(result);
+    } finally {
+      result.dispose();
+    }
+
+    if (value === UNSUPPORTED_DUMP) {
       return failure("non-primitive result");
     }
 
@@ -603,7 +609,7 @@ const evaluate: Evaluate = async (
   } catch (error) {
     disposeThrown(error);
 
-    return failure(errorMessage(error));
+    return failure(boundText(errorMessage(error), limits.maxStringLength).text);
   } finally {
     vm?.dispose();
   }
@@ -621,43 +627,73 @@ function isErrorLike(error: unknown): error is ErrorLike {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
 function errorMessage(error: unknown) {
-  if (isErrorLike(error) && typeof error.message === "string") {
-    return error.message;
+  if (isErrorLike(error)) {
+    try {
+      if (typeof error.message === "string") {
+        return error.message;
+      }
+    } catch (messageError) {
+      void messageError;
+    }
   }
 
-  return String(error);
+  try {
+    return String(error);
+  } catch (stringError) {
+    void stringError;
+
+    return "sandbox execution failed";
+  }
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
 function disposeThrown(error: unknown) {
-  if (!isErrorLike(error) || typeof error.dispose !== "function") {
+  if (!isErrorLike(error)) {
     return;
   }
 
   try {
-    error.dispose();
+    if (typeof error.dispose === "function") {
+      error.dispose();
+    }
   } catch {
     // Disposal failures must not replace the actionable execution error.
   }
 }
 
-function safeDump(vm: QuickJS, handle: JSValueHandle) {
-  try {
-    return vm.dump(handle);
-  } catch {
-    return { name: "Error", message: "unable to dump value" };
-  }
-}
+const UNSUPPORTED_DUMP = Symbol("unsupported-dump");
 
-function isPrimitive(value: unknown): value is SandboxPrimitive {
-  return (
-    value === null ||
-    value === undefined ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  );
+// oxlint-disable-next-line sonarjs/no-inconsistent-returns -- undefined is a valid primitive result
+function readPrimitive(handle: JSValueHandle) {
+  if (handle.disposed) {
+    return UNSUPPORTED_DUMP;
+  }
+
+  if (handle.isUndefined) {
+    return;
+  }
+
+  if (handle.isNull) {
+    return null;
+  }
+
+  if (handle.isBool) {
+    return handle.toBoolean();
+  }
+
+  if (handle.isNumber) {
+    return handle.toNumber();
+  }
+
+  if (handle.isString) {
+    return handle.toString();
+  }
+
+  if (handle.isBigInt) {
+    return handle.toBigInt();
+  }
+
+  return UNSUPPORTED_DUMP;
 }
 
 const failure: (message: string) => SandboxFailure = (message) => {
