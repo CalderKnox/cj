@@ -13,6 +13,7 @@ import * as t from "@babel/types";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { buildProgramCFG } from "./cfg.js";
+import { compareText } from "./cpg-graph.js";
 
 const DEFAULT_MAX_FINDINGS = 500;
 
@@ -148,81 +149,83 @@ export function scanPatterns(
     });
   };
 
+  const scanCall = (
+    path: NodePath<t.CallExpression | t.OptionalCallExpression>
+  ) => {
+    const callee = path.node.callee;
+    const name = identifierName(callee);
+    const member = memberName(callee);
+
+    if (name === "eval" && !path.scope.getBinding("eval")) {
+      add("pattern/dynamic-code", path, "direct or global eval call");
+    }
+
+    if (name === "Function" && !path.scope.getBinding("Function")) {
+      add("pattern/dynamic-code", path, "Function constructor call");
+    }
+
+    if (member?.object === "Function" && member.property === "constructor") {
+      add("pattern/dynamic-code", path, "Function.prototype.constructor call");
+    }
+
+    if (
+      member?.object === "Object" &&
+      member.property != null &&
+      REFLECTIVE_METHODS.has(member.property)
+    ) {
+      add(
+        "pattern/reflective-mutation",
+        path,
+        `Object.${member.property} may mutate object shape`
+      );
+    }
+
+    if (member?.object === "Reflect" && member.property === "set") {
+      add("pattern/reflective-mutation", path, "Reflect.set may mutate object");
+    }
+
+    if (
+      member?.object === "child_process" &&
+      member.property != null &&
+      DANGEROUS_METHODS.has(member.property)
+    ) {
+      add(
+        "pattern/dangerous-call",
+        path,
+        `child_process.${member.property} executes a host process`
+      );
+    }
+
+    const firstArgument = path.node.arguments[0];
+
+    if (
+      name === "require" &&
+      t.isStringLiteral(firstArgument) &&
+      firstArgument.value === "child_process"
+    ) {
+      add("pattern/dangerous-call", path, "child_process import");
+    }
+
+    if (member?.object === "Object" && member.property === "defineProperty") {
+      const target = path.node.arguments[0];
+
+      if (isPrototypeTarget(target)) {
+        add(
+          "pattern/prototype-mutation",
+          path,
+          "prototype descriptor mutation"
+        );
+      }
+    }
+  };
+
   programPath.traverse({
     CallExpression(path) {
-      const callee = path.node.callee;
-      const name = identifierName(callee);
-      const member = memberName(callee);
+      scanCall(path);
+    },
 
-      if (name === "eval" && !path.scope.getBinding("eval")) {
-        add("pattern/dynamic-code", path, "direct or global eval call");
-      }
-
-      if (name === "Function" && !path.scope.getBinding("Function")) {
-        add("pattern/dynamic-code", path, "Function constructor call");
-      }
-
-      if (member?.object === "Function" && member.property === "constructor") {
-        add(
-          "pattern/dynamic-code",
-          path,
-          "Function.prototype.constructor call"
-        );
-      }
-
-      if (
-        member?.object === "Object" &&
-        member.property != null &&
-        REFLECTIVE_METHODS.has(member.property)
-      ) {
-        add(
-          "pattern/reflective-mutation",
-          path,
-          `Object.${member.property} may mutate object shape`
-        );
-      }
-
-      if (member?.object === "Reflect" && member.property === "set") {
-        add(
-          "pattern/reflective-mutation",
-          path,
-          "Reflect.set may mutate object"
-        );
-      }
-
-      if (
-        member?.object === "child_process" &&
-        member.property != null &&
-        DANGEROUS_METHODS.has(member.property)
-      ) {
-        add(
-          "pattern/dangerous-call",
-          path,
-          `child_process.${member.property} executes a host process`
-        );
-      }
-
-      const firstArgument = path.node.arguments[0];
-
-      if (
-        name === "require" &&
-        t.isStringLiteral(firstArgument) &&
-        firstArgument.value === "child_process"
-      ) {
-        add("pattern/dangerous-call", path, "child_process import");
-      }
-
-      if (member?.object === "Object" && member.property === "defineProperty") {
-        const target = path.node.arguments[0];
-
-        if (isPrototypeTarget(target)) {
-          add(
-            "pattern/prototype-mutation",
-            path,
-            "prototype descriptor mutation"
-          );
-        }
-      }
+    OptionalCallExpression(path) {
+      scanCall(path);
     },
 
     NewExpression(path) {
@@ -288,7 +291,7 @@ export function scanPatterns(
     (left, right) =>
       (left.line ?? 0) - (right.line ?? 0) ||
       (left.column ?? 0) - (right.column ?? 0) ||
-      left.code.localeCompare(right.code)
+      compareText(left.code, right.code)
   );
 
   const limitations: string[] = [];

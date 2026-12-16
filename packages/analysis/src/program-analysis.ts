@@ -133,9 +133,9 @@ export function createProgramAnalysis(
     > = {}
   ) => {
     const effectiveOptions = {
+      ...symbolicOptions,
       budgets: options.symbolicBudgets,
       includeObservations: false,
-      ...symbolicOptions,
     };
     // 缓存键必须包含生效选项：不同 seed / capturedKeys / budgets 会产生
     // 不同符号路径，只按 cfg.id 缓存会返回陈旧结果。

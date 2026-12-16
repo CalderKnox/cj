@@ -553,12 +553,11 @@ function analyzeDynamicLayer(context: DynamicLayerContext) {
       { maxDynamicEvents: budgets.maxDynamicEvents },
       { sourceHash }
     );
-    const concolicResults = runConcolicAnalyses(
-      programCFG,
-      normalized,
-      budgets,
-      errors
-    );
+    // 未通过源码指纹 / 完整性校验的观察不能驱动 concolic 预测。
+    const concolicResults =
+      normalized.complete === true
+        ? runConcolicAnalyses(programCFG, normalized, budgets, errors)
+        : new Map<number, ConcolicResult>();
 
     // 归一化后的证据同时交给洞察引擎的类型层复用：指纹校验、去重、
     // 截断与 errors 已经在这里完成，下游不必重新解释原始输入。
@@ -740,6 +739,10 @@ function isProgramPath(input: AnalysisInput): input is NodePath<t.Program> {
   );
 }
 
+function optionSourceHash(options: RunAnalysisOptions) {
+  return typeof options.sourceHash === "string" ? options.sourceHash : null;
+}
+
 function resolveProgram(input: AnalysisInput, options: RunAnalysisOptions) {
   if (typeof input === "string") {
     const ast = parse(input, {
@@ -763,7 +766,7 @@ function resolveProgram(input: AnalysisInput, options: RunAnalysisOptions) {
       ast: input.node,
       programPath: input,
       sourceType: input.node.sourceType,
-      sourceHash: options.sourceHash ?? null,
+      sourceHash: optionSourceHash(options),
     } satisfies ResolvedProgram;
   }
 
@@ -772,7 +775,7 @@ function resolveProgram(input: AnalysisInput, options: RunAnalysisOptions) {
       ast: input,
       programPath: findProgramPath(input),
       sourceType: input.program.sourceType,
-      sourceHash: options.sourceHash ?? null,
+      sourceHash: optionSourceHash(options),
     } satisfies ResolvedProgram;
   }
 
@@ -783,7 +786,7 @@ function resolveProgram(input: AnalysisInput, options: RunAnalysisOptions) {
       ast: file,
       programPath: findProgramPath(file),
       sourceType: input.sourceType,
-      sourceHash: options.sourceHash ?? null,
+      sourceHash: optionSourceHash(options),
     } satisfies ResolvedProgram;
   }
 
@@ -834,6 +837,11 @@ function normalizeAnalyses(value: RunAnalysisOptions["analyses"]) {
         `unknown analysis: ${id} (expected ${defaults.join(", ")})`
       );
     }
+
+    if (typeof enabled !== "boolean") {
+      throw new Error(`analyses.${id} must be a boolean`);
+    }
+
     if (enabled) requested.add(id);
   }
 
@@ -1063,9 +1071,8 @@ function runConcolicAnalyses(
     }
 
     const entry =
-      inputs.functions?.[String(cfg.id)] ??
-      inputs.functions?.[cfg.id] ??
-      (cfg.name ? inputs.functions?.[cfg.name] : undefined);
+      ownFunctionInput(inputs.functions, cfg.id) ??
+      (cfg.name ? ownFunctionInput(inputs.functions, cfg.name) : undefined);
 
     if (!entry) {
       continue;
@@ -1074,7 +1081,9 @@ function runConcolicAnalyses(
     const args = Array.isArray(entry)
       ? entry
       : typeof entry === "object" && entry !== null
-        ? Reflect.get(entry, "args")
+        ? Object.hasOwn(entry, "args")
+          ? Reflect.get(entry, "args")
+          : undefined
         : undefined;
 
     if (!Array.isArray(args)) {
@@ -1091,6 +1100,24 @@ function runConcolicAnalyses(
   }
 
   return results;
+}
+
+type DynamicFunctionInputs = NonNullable<
+  DynamicObservations["inputs"]
+>["functions"];
+
+function ownFunctionInput(
+  functions: DynamicFunctionInputs | null | undefined,
+  key: string | number
+) {
+  const property = String(key);
+
+  return functions &&
+    typeof functions === "object" &&
+    !Array.isArray(functions) &&
+    Object.hasOwn(functions, property)
+    ? Reflect.get(functions, property)
+    : undefined;
 }
 
 function emptyCpgReport() {
