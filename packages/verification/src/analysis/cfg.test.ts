@@ -22,6 +22,27 @@ function requireFunction(functions: FunctionCFG[], name: string | null) {
   return found;
 }
 
+/** 从 start 沿 CFG 边做一次可达性检查，返回可达节点 id 集合。 */
+function reachableFrom(cfg: FunctionCFG, start: number) {
+  const seen = new Set([start]);
+  const queue = [start];
+
+  for (let index = 0; index < queue.length; index++) {
+    const current = defined(queue[index]);
+
+    for (const edge of cfg.successors.get(current) ?? []) {
+      if (seen.has(edge.to)) {
+        continue;
+      }
+
+      seen.add(edge.to);
+      queue.push(edge.to);
+    }
+  }
+
+  return seen;
+}
+
 describe("cfg", () => {
   it("builds a program CFG and a separate CFG per nested function", () => {
     const fixture = buildFixture(`
@@ -98,6 +119,128 @@ describe("cfg", () => {
     expect(kinds.has("catch")).toBe(true);
     expect(kinds.has("finally")).toBe(true);
     expect(cfg.unreachable).toEqual([]);
+  });
+
+  it("routes a try throw to catch entry and returns to the function exit", () => {
+    const fixture = buildFixture(`
+      function f(x) { try { if (x) throw 1; return "ok"; } catch (e) { return "caught"; } }
+    `);
+
+    const cfg = requireFunction(fixture.functions, "f");
+    const tryStart = defined(cfg.nodes.find((node) => node.kind === "try"));
+    const catchEntry = defined(cfg.nodes.find((node) => node.kind === "catch"));
+    const throwNode = defined(cfg.nodes.find((node) => node.kind === "throw"));
+    const returns = cfg.nodes.filter((node) => node.kind === "return");
+
+    // try 入口同时有正常后继边与进入 catch 的 throw 边。
+    const nextEdges = outgoingOfKind(cfg, tryStart.id, "next");
+    expect(nextEdges).toHaveLength(1);
+    expect(defined(nextEdges[0]).to).not.toBe(catchEntry.id);
+    const throwEdge = defined(outgoingOfKind(cfg, tryStart.id, "throw")[0]);
+    expect(throwEdge.to).toBe(catchEntry.id);
+
+    // 显式 throw 进入 catch 入口，而不是函数 exit。
+    expect(
+      outgoingOfKind(cfg, throwNode.id, "throw").map((edge) => edge.to)
+    ).toEqual([catchEntry.id]);
+
+    // try 与 catch 中的 return 都直接连到函数 exit。
+    expect(returns).toHaveLength(2);
+
+    for (const ret of returns) {
+      expect(
+        outgoingOfKind(cfg, ret.id, "return").map((edge) => edge.to)
+      ).toEqual([cfg.exit]);
+    }
+
+    // 无 finally 时 catch 出口仍可达函数 exit。
+    expect(reachableFrom(cfg, catchEntry.id).has(cfg.exit)).toBe(true);
+  });
+
+  it("keeps finally reachable while return targets exit directly (known limitation)", () => {
+    const fixture = buildFixture(
+      `function f() { try { return 1; } finally { return 2; } }`
+    );
+
+    const cfg = requireFunction(fixture.functions, "f");
+    const tryStart = defined(cfg.nodes.find((node) => node.kind === "try"));
+    const finallyEntry = defined(
+      cfg.nodes.find((node) => node.kind === "finally")
+    );
+    const returns = cfg.nodes.filter((node) => node.kind === "return");
+
+    // finally 经 try 入口保守可达。
+    expect(
+      outgoingOfKind(cfg, tryStart.id, "next").map((edge) => edge.to)
+    ).toContain(finallyEntry.id);
+    expect(cfg.reachable.has(finallyEntry.id)).toBe(true);
+
+    // known limitation：try / finally 中的 return 都没有经过 finally，而是直连 exit。
+    expect(returns).toHaveLength(2);
+
+    for (const ret of returns) {
+      expect(
+        outgoingOfKind(cfg, ret.id, "return").map((edge) => edge.to)
+      ).toEqual([cfg.exit]);
+    }
+  });
+
+  it("routes try and finally throws to exit without ordering (known limitation)", () => {
+    const fixture = buildFixture(
+      `function f() { try { throw 1; } finally { throw 2; } }`
+    );
+
+    const cfg = requireFunction(fixture.functions, "f");
+    const tryStart = defined(cfg.nodes.find((node) => node.kind === "try"));
+    const finallyEntry = defined(
+      cfg.nodes.find((node) => node.kind === "finally")
+    );
+    const throws = cfg.nodes.filter((node) => node.kind === "throw");
+
+    // finally 经 try 入口保守可达。
+    expect(
+      outgoingOfKind(cfg, tryStart.id, "next").map((edge) => edge.to)
+    ).toContain(finallyEntry.id);
+    expect(cfg.reachable.has(finallyEntry.id)).toBe(true);
+
+    // known limitation：没有 catch handler，两个 throw 都走 throw-out 直连 exit，无先后顺序。
+    expect(throws).toHaveLength(2);
+
+    for (const node of throws) {
+      expect(
+        outgoingOfKind(cfg, node.id, "throw-out").map((edge) => edge.to)
+      ).toEqual([cfg.exit]);
+      expect(outgoingOfKind(cfg, node.id, "throw")).toEqual([]);
+    }
+  });
+
+  it("routes a try break to the loop exit while finally stays reachable (known limitation)", () => {
+    const fixture = buildFixture(
+      `function f() { while (1) { try { break; } finally { g(); } } }`
+    );
+
+    const cfg = requireFunction(fixture.functions, "f");
+    const test = defined(cfg.nodes.find((node) => node.kind === "test"));
+    const loopExit = defined(
+      defined(outgoingOfKind(cfg, test.id, "false")[0]).to
+    );
+    const tryStart = defined(cfg.nodes.find((node) => node.kind === "try"));
+    const finallyEntry = defined(
+      cfg.nodes.find((node) => node.kind === "finally")
+    );
+    const breakNode = defined(cfg.nodes.find((node) => node.kind === "break"));
+
+    // finally 经 try 入口保守可达。
+    expect(
+      outgoingOfKind(cfg, tryStart.id, "next").map((edge) => edge.to)
+    ).toContain(finallyEntry.id);
+    expect(cfg.reachable.has(finallyEntry.id)).toBe(true);
+
+    // known limitation：break 直连循环出口，不经过 finally。
+    expect(
+      outgoingOfKind(cfg, breakNode.id, "break").map((edge) => edge.to)
+    ).toEqual([loopExit]);
+    expect(reachableFrom(cfg, breakNode.id).has(finallyEntry.id)).toBe(false);
   });
 
   it("resolves labeled break / continue targets", () => {
