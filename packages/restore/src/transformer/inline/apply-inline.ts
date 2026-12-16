@@ -209,8 +209,28 @@ function getInlineArgumentNodes(
 
   return collectInlineArguments(callPath, params, (argument) => {
     const binding = argument.scope.getBinding(argument.node.name);
-    return Boolean(binding && isBindingInitializedBeforeUse(binding, callPath));
+
+    return Boolean(
+      binding &&
+      !isScriptGlobalObjectBinding(binding) &&
+      isBindingInitializedBeforeUse(binding, callPath)
+    );
   });
+}
+
+/**
+ * 脚本顶层 `var` / 同名函数声明是全局对象属性；读取可能触发宿主访问器。
+ * 内联后参数可能被复制到多个位置或短路跳过，读取次数 / 顺序会改变，
+ * 因此这类标识符实参保持原样。
+ */
+function isScriptGlobalObjectBinding(binding: Binding) {
+  const scopePath = binding.scope.path;
+
+  return Boolean(
+    scopePath.isProgram() &&
+    scopePath.node.sourceType !== "module" &&
+    (binding.kind === "var" || binding.kind === "hoisted")
+  );
 }
 
 function collectInlineArguments(

@@ -1,3 +1,5 @@
+import type { Context } from "node:vm";
+
 import { parse } from "@babel/parser";
 import type { NodePath } from "@babel/traverse";
 import _traverse from "@babel/traverse";
@@ -7,7 +9,7 @@ import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { normalize, execute } from "./fixture-execution.js";
+import { normalize, execute, executeWithGlobals } from "./fixture-execution.js";
 
 const traverse = _traverse;
 
@@ -485,6 +487,52 @@ describe("constant pool method inlining properties", () => {
       }),
       { numRuns: 25, seed: 0x1f_1e_05 }
     );
+  });
+});
+
+describe("inline resolution: script-global identifier arguments", () => {
+  function globalsWithGetter() {
+    let calls = 0;
+    const globals: Context = {};
+
+    Object.defineProperty(globals, "x", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        calls += 1;
+        return calls;
+      },
+    });
+
+    return { globals, calls: () => calls };
+  }
+
+  it("does not duplicate script-global var argument reads", () => {
+    const code =
+      "var x; function add(a) { return a + a; } var out = add(x); out;";
+    const output = deobfuscate(code);
+    const originalGlobals = globalsWithGetter();
+    const outputGlobals = globalsWithGetter();
+
+    expect(executeWithGlobals(output, outputGlobals.globals)).toEqual(
+      executeWithGlobals(code, originalGlobals.globals)
+    );
+    expect(outputGlobals.calls()).toBe(originalGlobals.calls());
+    expect(normalize(output)).toContain("add(x)");
+  });
+
+  it("does not skip script-global var argument reads in short-circuit bodies", () => {
+    const code =
+      "var x; function pick(a, b) { return b && a; } var out = pick(x, 0); out;";
+    const output = deobfuscate(code);
+    const originalGlobals = globalsWithGetter();
+    const outputGlobals = globalsWithGetter();
+
+    expect(executeWithGlobals(output, outputGlobals.globals)).toEqual(
+      executeWithGlobals(code, originalGlobals.globals)
+    );
+    expect(outputGlobals.calls()).toBe(originalGlobals.calls());
+    expect(normalize(output)).toContain("pick(x, 0)");
   });
 });
 
