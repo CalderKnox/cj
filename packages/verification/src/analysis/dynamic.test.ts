@@ -103,6 +103,52 @@ describe(normalizeDynamicObservations, () => {
     expect(truncated.complete).toBe(false);
     expect(truncated.limitations).toContain("max-dynamic-events");
   });
+
+  it("ignores invalid event budgets and falls back to the default", () => {
+    for (const maxDynamicEvents of [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      const normalized = normalizeDynamicObservations(
+        {
+          sourceHash: "abc",
+          complete: true,
+          branches: [
+            { line: 1, taken: true },
+            { line: 2, taken: false },
+          ],
+        },
+        { maxDynamicEvents },
+        { sourceHash: "abc" }
+      );
+
+      expect(normalized.branches).toHaveLength(2);
+      expect(normalized.truncated).toBe(false);
+      expect(normalized.complete).toBe(true);
+    }
+  });
+
+  it("fails closed when branches or taint are not arrays", () => {
+    const observation: DynamicObservationInput = JSON.parse(
+      '{"sourceHash":"abc","complete":true,"branches":"nope","taint":42}'
+    );
+    const normalized = normalizeDynamicObservations(
+      observation,
+      {},
+      { sourceHash: "abc" }
+    );
+
+    expect(normalized.branches).toHaveLength(0);
+    expect(normalized.taint).toHaveLength(0);
+    expect(normalized.complete).toBe(false);
+    expect(normalized.errors.map((error) => error.code)).toEqual([
+      "invalid-branch",
+      "invalid-taint",
+    ]);
+  });
 });
 
 describe("dynamic cross-validation", () => {

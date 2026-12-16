@@ -1,4 +1,5 @@
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG, CFGNode } from "./cfg.js";
@@ -36,7 +37,7 @@ interface DynamicRecord {
   readonly [key: string]: DynamicValue;
 }
 
-const DEFAULT_MAX_DYNAMIC_EVENTS = 20_000;
+const DEFAULT_MAX_EVENTS = 20_000;
 
 /** 动态分支观察输入。 */
 export interface DynamicObservationInput {
@@ -277,7 +278,7 @@ export function normalizeDynamicObservations(
   options: DynamicObservationOptions = {}
 ) {
   const input: DynamicObservationSource = value ?? {};
-  const limit = budgets.maxDynamicEvents ?? DEFAULT_MAX_DYNAMIC_EVENTS;
+  const limit = positiveInteger(budgets.maxDynamicEvents, DEFAULT_MAX_EVENTS);
   const expectedHash =
     typeof options.sourceHash === "string" ? options.sourceHash : null;
   const providedHash =
@@ -298,7 +299,7 @@ export function normalizeDynamicObservations(
   }
 
   // 先归一化 → 去重 → 排序 → 截断，保证截断结果与输入顺序无关。
-  const rawBranches = input.branches ?? [];
+  const rawBranches = observeArray(input.branches, errors, "invalid-branch");
 
   if (rawBranches.length > limit) {
     truncated = true;
@@ -321,7 +322,7 @@ export function normalizeDynamicObservations(
     truncated = true;
   }
 
-  const rawTaint = input.taint ?? [];
+  const rawTaint = observeArray(input.taint, errors, "invalid-taint");
 
   if (rawTaint.length > limit) {
     truncated = true;
@@ -371,6 +372,19 @@ export function normalizeDynamicObservations(
 
   return result;
 }
+
+type ObservationEntry = DynamicValue | BranchObservation | TaintObservation;
+
+const observeArray: (
+  value: readonly ObservationEntry[] | null | undefined,
+  errors: DynamicError[],
+  code: DynamicError["code"]
+) => readonly ObservationEntry[] = (value, errors, code) => {
+  if (value == null) return [];
+  if (Array.isArray(value)) return value;
+  errors.push({ code, message: "observation list must be an array" });
+  return [];
+};
 
 function branchKey(branch: BranchObservation) {
   return `${branch.nodeId ?? ""}|${branch.line ?? ""}|${branch.column ?? ""}|${branch.taken}`;
@@ -602,7 +616,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
 }
 
 function normalizeBranch(
-  raw: DynamicValue | BranchObservation,
+  raw: DynamicRecordInput | null | undefined,
   errors: DynamicError[]
 ) {
   if (!isDynamicRecord(raw)) {
@@ -638,25 +652,18 @@ function normalizeBranch(
     return null;
   }
 
-  const result: BranchObservation = { nodeId, line, column, taken };
-
-  return result;
+  return { nodeId, line, column, taken };
 }
 
 function normalizeTaken(value: DynamicValue | undefined) {
-  if (value === true || value === "true") {
-    return "true" as const;
-  }
-
-  if (value === false || value === "false") {
-    return "false" as const;
-  }
+  if (value === true || value === "true") return "true" as const;
+  if (value === false || value === "false") return "false" as const;
 
   return null;
 }
 
 function normalizeTaint(
-  raw: DynamicValue | TaintObservation,
+  raw: DynamicRecordInput | null | undefined,
   errors: DynamicError[]
 ) {
   if (!isDynamicRecord(raw)) {
@@ -694,7 +701,8 @@ function normalizeTaint(
   }
 
   const source = isDynamicRecord(raw.source) ? raw.source : {};
-  const result: TaintObservation = {
+
+  return {
     sink: { name, nodeId, line, column },
     source: {
       id: typeof source.id === "string" ? source.id : null,
@@ -702,8 +710,6 @@ function normalizeTaint(
         typeof source.accessPath === "string" ? source.accessPath : null,
     },
   };
-
-  return result;
 }
 
 function normalizeInputs(
@@ -717,9 +723,8 @@ function normalizeInputs(
   const functions = isDynamicRecord(value.functions)
     ? { ...value.functions }
     : {};
-  const result: DynamicInputProjection = { globals, functions };
 
-  return result;
+  return { globals, functions };
 }
 
 function isDynamicRecord(
