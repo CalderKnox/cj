@@ -346,6 +346,12 @@ const staticReceiverKind: (
     return null;
   }
 
+  // `for (const x of ...)` / `for (var k in ...)` 的声明没有初始化器，但每次
+  // 迭代会写入元素 / 键；不能按“未初始化 ⇒ undefined”处理。
+  if (isForIterationBinding(declarator)) {
+    return null;
+  }
+
   if (!isInitializedBeforeRead(binding, usePath)) {
     return null;
   }
@@ -413,6 +419,27 @@ const staticReceiverKind: (
     }
   }
 };
+
+/** 声明是否为 `for-in` / `for-of` 头部的迭代绑定（初始化器为空但逐次赋值）。 */
+function isForIterationBinding(declaratorPath: NodePath) {
+  const declarationPath = declaratorPath.parentPath;
+
+  if (!declarationPath?.isVariableDeclaration()) {
+    return false;
+  }
+
+  const loopPath = declarationPath.parentPath;
+
+  if (!loopPath) {
+    return false;
+  }
+
+  if (!loopPath.isForInStatement() && !loopPath.isForOfStatement()) {
+    return false;
+  }
+
+  return loopPath.node.left === declarationPath.node;
+}
 
 function isPlainDataObject(node: t.ObjectExpression) {
   return node.properties.every(

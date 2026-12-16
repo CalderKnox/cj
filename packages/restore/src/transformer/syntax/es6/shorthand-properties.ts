@@ -282,7 +282,13 @@ function analyzeMethodShorthand(path: NodePath<t.ObjectProperty>) {
     return local;
   }
 
-  const usage = analyzeObjectUsage(local.binding);
+  const members = analyzeObjectMembers(objectPath);
+
+  if (!members.ok) {
+    return members;
+  }
+
+  const usage = analyzeObjectUsage(local.binding, members.keys);
 
   if (!usage.ok) {
     return usage;
@@ -300,7 +306,7 @@ function analyzeMethodShorthand(path: NodePath<t.ObjectProperty>) {
     return fail("supported-shape", "unsupported-body");
   }
 
-  return methodBodySafe(valuePath, keyName);
+  return validateMemberFunctions(members);
 }
 
 function methodKeyName(key: t.ObjectProperty["key"]) {
@@ -320,19 +326,22 @@ function methodKeyName(key: t.ObjectProperty["key"]) {
 }
 
 /**
- * 方法体不得通过 `this` 观察方法自身的身份。
+ * 方法体不得通过 `this` 观察对象上任何函数成员的身份。
  *
- * 允许 `this.other` 的读取 / 写入 / 调用；拒绝：
- * - `this[<方法键>]`（读取方法函数值，进而可观察 `prototype` / `name`）；
- * - 动态键 `this[k]`（可能等于方法键）；
- * - 把 `this` 作为值传出（实参、返回、赋值、模板等），外部代码可据此
- *   读取 `this.<方法键>`。
+ * 允许读取 / 写入对象自身已证明非函数的成员；拒绝：
+ * - 访问自身键（包括直接调用，方法/函数构造性差异可经 caller 等间接观察）；
+ * - 访问同对象其它函数成员（返回、构造或读取函数值会泄漏其身份）；
+ * - 访问继承键（原型可能被改写为 getter / 方法并观察转换后的函数）；
+ * - 动态键 `this[k]`；
+ * - 把 `this` 作为值传出。
  *
  * 普通嵌套函数的 `this` 是独立绑定，跳过；箭头函数继承外层 `this`，继续检查。
  */
 function methodBodySafe(
-  valuePath: NodePath<t.FunctionExpression>,
-  keyName: string
+  valuePath: NodePath,
+  keyName: string,
+  functionKeys: ReadonlySet<string>,
+  dataKeys: ReadonlySet<string>
 ) {
   let unsafe: string | null = null;
 
@@ -360,6 +369,18 @@ function methodBodySafe(
         if (key === keyName) {
           unsafe = "method-self-reference";
           thisPath.stop();
+          return;
+        }
+
+        if (functionKeys.has(key)) {
+          unsafe = "method-sibling-reference";
+          thisPath.stop();
+          return;
+        }
+
+        if (!dataKeys.has(key)) {
+          unsafe = "inherited-this-key";
+          thisPath.stop();
         }
 
         return;
@@ -371,6 +392,138 @@ function methodBodySafe(
   });
 
   return unsafe === null ? { ok: true as const } : fail("identity", unsafe);
+}
+
+interface FunctionMember {
+  readonly key: string;
+  readonly path: NodePath;
+}
+
+interface ObjectMembers {
+  readonly keys: ReadonlySet<string>;
+  readonly dataKeys: ReadonlySet<string>;
+  readonly functionKeys: ReadonlySet<string>;
+  readonly functionMembers: readonly FunctionMember[];
+}
+
+/** 对象成员必须全是静态键的普通数据属性或可检查的函数成员。 */
+function analyzeObjectMembers(objectPath: NodePath<t.ObjectExpression>) {
+  const keys = new Set<string>();
+  const dataKeys = new Set<string>();
+  const functionKeys = new Set<string>();
+  const functionMembers: FunctionMember[] = [];
+
+  for (const propertyPath of objectPath.get("properties")) {
+    const node = propertyPath?.node;
+
+    if (!node) {
+      return fail("supported-shape", "unsupported-property");
+    }
+
+    if (t.isSpreadElement(node)) {
+      return fail("identity", "identity-escape");
+    }
+
+    if (t.isObjectMethod(node)) {
+      if (node.computed) {
+        return fail("descriptor-difference", "computed-key");
+      }
+
+      const key = methodKeyName(node.key);
+
+      if (key === null) {
+        return fail("descriptor-difference", "non-identifier-key");
+      }
+
+      if (key === "__proto__") {
+        return fail("descriptor-difference", "proto-key");
+      }
+
+      keys.add(key);
+      functionKeys.add(key);
+      functionMembers.push({ key, path: propertyPath });
+      continue;
+    }
+
+    if (!t.isObjectProperty(node)) {
+      return fail("descriptor-difference", "non-data-property");
+    }
+
+    if (node.computed) {
+      return fail("descriptor-difference", "computed-key");
+    }
+
+    const key = methodKeyName(node.key);
+
+    if (key === null) {
+      return fail("descriptor-difference", "non-identifier-key");
+    }
+
+    if (key === "__proto__") {
+      return fail("descriptor-difference", "proto-key");
+    }
+
+    keys.add(key);
+
+    const valuePath = propertyPath.get("value");
+
+    if (Array.isArray(valuePath) || !valuePath.node) {
+      return fail("supported-shape", "unsupported-property");
+    }
+
+    if (valuePath.isFunctionExpression()) {
+      functionKeys.add(key);
+      functionMembers.push({ key, path: valuePath });
+      continue;
+    }
+
+    if (!isInertMemberValue(valuePath.node)) {
+      return fail("identity", "identity-escape");
+    }
+
+    dataKeys.add(key);
+  }
+
+  return { ok: true as const, keys, dataKeys, functionKeys, functionMembers };
+}
+
+/** 非函数成员值必须静态不可调用且不能观察本对象自身的函数身份。 */
+function isInertMemberValue(node: t.Node) {
+  if (
+    t.isNumericLiteral(node) ||
+    t.isStringLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    t.isRegExpLiteral(node) ||
+    t.isTemplateLiteral(node) ||
+    t.isObjectExpression(node) ||
+    t.isArrayExpression(node) ||
+    t.isClassExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isUnaryExpression(node) ||
+    t.isBinaryExpression(node)
+  ) {
+    return true;
+  }
+
+  return node.type === "BigIntLiteral";
+}
+
+function validateMemberFunctions(members: ObjectMembers) {
+  for (const member of members.functionMembers) {
+    const result = methodBodySafe(
+      member.path,
+      member.key,
+      members.functionKeys,
+      members.dataKeys
+    );
+
+    if (!result.ok) {
+      return result;
+    }
+  }
+
+  return { ok: true as const };
 }
 
 function methodNodeOf(path: NodePath<t.ObjectProperty>) {
@@ -446,8 +599,8 @@ function localObjectBindingOf(objectPath: NodePath<t.ObjectExpression>) {
   return { ok: true as const, binding };
 }
 
-/** 对象的每个引用都必须是直接成员调用或成员赋值。 */
-function analyzeObjectUsage(binding: Binding) {
+/** 对象的每个引用都必须是对象自身静态键的直接成员调用或成员赋值。 */
+function analyzeObjectUsage(binding: Binding, ownKeys: ReadonlySet<string>) {
   for (const reference of binding.referencePaths) {
     if (!isAlive(reference)) {
       continue;
@@ -459,6 +612,14 @@ function analyzeObjectUsage(binding: Binding) {
       !memberPath?.isMemberExpression() ||
       memberPath.node.object !== reference.node
     ) {
+      return fail("identity", "identity-escape");
+    }
+
+    const memberKey = staticMemberName(memberPath.node);
+
+    // 访问非自身键会落入原型链（可能被改写为 getter / 方法）；动态键无法
+    // 排除命中被转换的成员身份。
+    if (memberKey === null || !ownKeys.has(memberKey)) {
       return fail("identity", "identity-escape");
     }
 

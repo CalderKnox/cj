@@ -475,6 +475,17 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
       expect(code).toContain("let y = 0");
     },
   },
+  {
+    name: "nullish receiver still converts beside a loop binding",
+    input:
+      "(function () { const a = null; for (const x of [1]) { console.log(x); } return a || 5; })();",
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "null",
+    expect(code) {
+      expect(code).toContain("a ?? 5");
+    },
+  },
 ];
 
 describe("es6Syntax · accept", () => {
@@ -498,6 +509,24 @@ describe("es6Syntax · accept", () => {
       expectSameBehavior(testCase.input, code, testCase.name);
     });
   }
+
+  it("converts multiple independent local methods", () => {
+    const input =
+      "(function () { const o = { x: 2, a: function (v) { return v + this.x; }, b: function (v) { return v * this.x; } }; return o.a(1) + o.b(3); })();";
+    const { code, entries } = transform(input);
+
+    expect(
+      decisions(entries, {
+        kind: "shorthand-property",
+        verdict: "accept",
+        check: "local-method-identity",
+        code: "method-shorthand",
+      })
+    ).toHaveLength(2);
+    expect(code).toContain("a(v)");
+    expect(code).toContain("b(v)");
+    expectSameBehavior(input, code, "multiple local methods");
+  });
 
   it("preserves template cooked values for escape-heavy strings", () => {
     const values = [
@@ -1092,6 +1121,67 @@ const REFUSE_CASES = [
     kind: "shorthand-property",
     check: "identity",
     code: "arguments-escape",
+    retain: "a: function",
+  },
+  {
+    name: "for-of binding is not a static undefined receiver",
+    input: "(function () { for (const x of [null]) { return x && x.b; } })();",
+    kind: "optional-chain",
+    check: "static-receiver",
+    code: "unproven-operand",
+    retain: "x && x.b",
+  },
+  {
+    name: "for-in binding is not a static undefined receiver",
+    input: '(function () { for (var x in { "": 1 }) { return x || 5; } })();',
+    kind: "nullish-coalescing",
+    check: "static-receiver",
+    code: "unproven-operand",
+    retain: "x || 5",
+  },
+  {
+    name: "method body reads a sibling method through this",
+    input:
+      "(function () { const o = { a: function () { return 1; }, b: function () { return new this.a(); } }; return o.b(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "method-sibling-reference",
+    retain: "a: function",
+  },
+  {
+    name: "sibling accessor observes a converted method through this",
+    input:
+      "(function () { const o = { a: function () { return 1; }, get b() { return new this.a(); } }; return o.b(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "method-sibling-reference",
+    retain: "a: function",
+  },
+  {
+    name: "method body assigns __proto__ to install an observer",
+    input:
+      "(function () { const o = { a: function () { this.__proto__ = { b: function () { return new this.a(); } }; return 1; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "inherited-this-key",
+    retain: "a: function",
+  },
+  {
+    name: "object prototype initially holds an observing method",
+    input:
+      "(function () { const o = { __proto__: { b: function () { return new this.a(); } }, a: function () { return 1; } }; return o.b(); })();",
+    kind: "shorthand-property",
+    check: "descriptor-difference",
+    code: "proto-key",
+    retain: "a: function",
+  },
+  {
+    name: "spread sibling can observe a converted method",
+    input:
+      "(function () { const o = { ...{ b: function () { return new this.a(); } }, a: function () { return 1; } }; return o.b(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
     retain: "a: function",
   },
 ];
