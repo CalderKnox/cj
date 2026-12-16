@@ -200,14 +200,23 @@ export function inferTypes(context: TypeSystemContext = {}) {
     dynamicEvidence.complete === true &&
     dynamicEvidence.unbound === false;
 
+  if (cfgs.length === 0) {
+    limitations.add("types-program-missing");
+    complete = false;
+  }
+
   if (dynamicEvidence != null && !dynamicUsable) {
     // 失败关闭：未通过指纹 / 完整性校验的观察不是类型证据。静默使用
     // 过期数据会把“另一个版本的运行时值”写成当前程序的类型事实。
     limitations.add("types-dynamic-evidence-incomplete");
     complete = false;
 
-    for (const error of dynamicEvidence.errors ?? []) {
-      if (typeof error.code === "string") {
+    for (const error of asList(dynamicEvidence.errors)) {
+      if (
+        error &&
+        typeof error === "object" &&
+        typeof error.code === "string"
+      ) {
         limitations.add(`types-${error.code}`);
       }
     }
@@ -225,8 +234,12 @@ export function inferTypes(context: TypeSystemContext = {}) {
       limitations.add("types-abstract-incomplete");
       complete = false;
 
-      for (const limitation of abstract.limitations) {
-        if (typeof limitation.code === "string") {
+      for (const limitation of asList(abstract.limitations)) {
+        if (
+          limitation &&
+          typeof limitation === "object" &&
+          typeof limitation.code === "string"
+        ) {
           limitations.add(limitation.code);
         }
       }
@@ -343,8 +356,8 @@ function inferBindings(
     }
   }
 
-  for (const definition of dataflow?.definitions ?? []) {
-    if (definition.field) {
+  for (const definition of asList(dataflow?.definitions)) {
+    if (!definition || typeof definition !== "object" || definition.field) {
       continue;
     }
 
@@ -389,7 +402,12 @@ function applyRuntimeInputs(
 
   let count = 0;
 
-  if (cfg.kind === "program" && inputs.globals) {
+  if (
+    cfg.kind === "program" &&
+    inputs.globals &&
+    typeof inputs.globals === "object" &&
+    !Array.isArray(inputs.globals)
+  ) {
     for (const name of Object.keys(inputs.globals).sort()) {
       const type = runtimeTypeOf(inputs.globals[name]);
 
@@ -459,13 +477,19 @@ function runtimeArguments(
   functions: DynamicFunctionValues | undefined,
   cfg: FunctionCFG
 ) {
-  if (!functions) {
+  if (!functions || typeof functions !== "object" || Array.isArray(functions)) {
     return null;
   }
 
-  const byId = functions[String(cfg.id)];
-  const byNumericId = Reflect.get(functions, cfg.id);
-  const byName = cfg.name ? functions[cfg.name] : undefined;
+  const idKey = String(cfg.id);
+  const byId = Object.hasOwn(functions, idKey) ? functions[idKey] : undefined;
+  const byNumericId = Object.hasOwn(functions, cfg.id)
+    ? Reflect.get(functions, cfg.id)
+    : undefined;
+  const byName =
+    cfg.name && Object.hasOwn(functions, cfg.name)
+      ? functions[cfg.name]
+      : undefined;
   const provided: DynamicValue | undefined = byId ?? byNumericId ?? byName;
 
   if (Array.isArray(provided)) {
@@ -474,7 +498,9 @@ function runtimeArguments(
 
   const args: unknown =
     provided && typeof provided === "object"
-      ? Reflect.get(provided, "args")
+      ? Object.hasOwn(provided, "args")
+        ? Reflect.get(provided, "args")
+        : null
       : null;
 
   const result: readonly DynamicValue[] | null = Array.isArray(args)
@@ -485,13 +511,19 @@ function runtimeArguments(
 }
 
 function parameterBindings(cfg: FunctionCFG, ir: ProgramIR | null) {
-  const definitions = ir?.referencesById.get(cfg.id)?.entryDefs ?? [];
+  const references =
+    ir?.referencesById instanceof Map
+      ? (ir.referencesById.get(cfg.id) ?? null)
+      : null;
+  const definitions = asList(references?.entryDefs);
   const slots = parameterSlots(cfg);
   const result: ParameterBinding[] = [];
   const seen = new Set<string>();
 
   for (const definition of definitions) {
     if (
+      !definition ||
+      typeof definition !== "object" ||
       definition.defKind !== "param" ||
       typeof definition.bindingKey !== "string" ||
       seen.has(definition.bindingKey)
@@ -687,7 +719,15 @@ function summarizeFunctionEffects(cfg: FunctionCFG) {
         ? classifyExpression(node.node)
         : classifyStatement(node.node);
 
-    counts[category] = (counts[category] ?? 0) + 1;
+    const current = Object.hasOwn(counts, category)
+      ? (counts[category] ?? 0)
+      : 0;
+    Object.defineProperty(counts, category, {
+      value: current + 1,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   const effect = Object.keys(counts).reduce(
@@ -709,8 +749,13 @@ function detectTypeDiagnostics(
 ) {
   const diagnostics: TypeDiagnostic[] = [];
 
-  for (const op of ir?.ops ?? []) {
-    if (op.resolution !== "unresolved" || op.calleeKind !== "identifier") {
+  for (const op of asList(ir?.ops)) {
+    if (
+      !op ||
+      typeof op !== "object" ||
+      op.resolution !== "unresolved" ||
+      op.calleeKind !== "identifier"
+    ) {
       continue;
     }
 
@@ -775,19 +820,30 @@ function collectBindingNames(ir: ProgramIR | null) {
   };
 
   for (const references of referencesById.values()) {
-    const buckets = [
-      references.entryDefs,
-      references.defs,
-      references.reads,
-      references.writes,
-      references.calls,
-    ];
-
-    for (const bucket of buckets) {
-      for (const record of bucket) {
-        note(record.bindingKey, record.name);
-      }
+    if (!references || typeof references !== "object") {
+      continue;
     }
+
+    const noteBucket = (bucket: readonly unknown[]) => {
+      for (const record of bucket) {
+        if (!record || typeof record !== "object") {
+          continue;
+        }
+
+        const bindingKey = Reflect.get(record, "bindingKey");
+        const name = Reflect.get(record, "name");
+        note(
+          typeof bindingKey === "string" ? bindingKey : null,
+          typeof name === "string" ? name : null
+        );
+      }
+    };
+
+    noteBucket(asList(references.entryDefs));
+    noteBucket(asList(references.defs));
+    noteBucket(asList(references.reads));
+    noteBucket(asList(references.writes));
+    noteBucket(asList(references.calls));
   }
 
   return names;
@@ -838,11 +894,20 @@ function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {
   return value instanceof Map ? value : new Map<number, Entry>();
 }
 
+function asList<Entry>(value: readonly Entry[] | null | undefined) {
+  return Array.isArray(value) ? value : [];
+}
+
 function sortRecord(value: Readonly<Record<string, number>>) {
   const result: Record<string, number> = {};
 
   for (const key of Object.keys(value).sort(compareText)) {
-    result[key] = value[key] ?? 0;
+    Object.defineProperty(result, key, {
+      value: value[key] ?? 0,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   return result;
