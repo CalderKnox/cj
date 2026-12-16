@@ -75,6 +75,7 @@
 | IR-42 | 汇合覆盖所有可行前驱。同一语句内先写后读且汇合不是单一常量时，保留原因码 `same-node-write`。 |
 | IR-43 | 分析只读：分析 pass 只写注解平面；运行前后 AST 的 JSON 与 IR 的结构摘要不变。 |
 | IR-44 | 数据流事实遵守 `docs/program-analysis.md` 的事实合同：`proven` / `unknown` / `contradicted` 与稳定原因码；`truncated`、`complete: false`、`unknown` 都不是证明。 |
+| IR-45 | 调用边界：`Call` / `New` / `OptionalCall` / `TaggedTemplate` 对应的 op 之后，被嵌套函数写入的绑定与未绑定全局（`global:` 前缀）的常量状态降为 `unknown`；非捕获局部常量与只读捕获绑定保持原值。 |
 | IR-50 | 默认 `analyzeProgram` 报告逐字节一致；`packages/cj/src/index.ts` 与 `packages/cj/src/cli.ts` 的导出及 arity 不变；不暴露 `--ir`。`report.cpg` 中的 `opName` 词汇保持 `js.call` / `js.tagged_template`。 |
 | IR-51 | 确定性：同一输入两次构建得到相同的打印文本、id 与事实 JSON；缓存命中只改变耗时。 |
 | IR-52 | 导入边界：`packages/analysis/src**` 不导入 `node:vm`、`quickjs-wasi`、`engine/`、`restore/`、`packages/restore/src/deobfuscate.ts`、`packages/cj/src/cli.ts`；不构造代码。 |
@@ -202,6 +203,7 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 - 程序点状态：`Map<bindingKey, AbstractValue>`；格运算复用 `lattice.ts` 的 `joinValues` / `valuesEqual`。
 - 值状态：复用 `lattice.ts` 的 `AbstractValue`。
 - 转移函数按 op 名登记在 `packages/analysis/src/ir-dataflow.ts` 的 `TRANSFERS`；没有转移函数的 op 不改变状态，值为 `unknown`。
+- 调用边界：`jsir.call_expression` / `jsir.new_expression` / `jsir.optional_call_expression` / `jsir.tagged_template_expression` 的转移返回 `unknown`，并把被嵌套函数写入的绑定与未绑定全局（`global:` 前缀）置为 `unknown`；未被闭包写入的绑定保持原值。无法从 `module.origin` / `module.table` 取得 Program NodePath 或 binding table 时不失效，保持旧行为。
 
 ### 9.3 事实与原因码
 

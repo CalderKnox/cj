@@ -40,6 +40,20 @@ const factPath: (origin: unknown) => FactPath = (origin) => {
 };
 
 /**
+ * 找出最后一个指定名字的标识符 op（文件末尾的读取点）。
+ */
+function lastIdentifierOp(facts: OpFacts, name: string) {
+  const op = facts.module.ops
+    .filter(
+      (entry) =>
+        entry.name === "jsir.identifier" && entry.attributes.name === name
+    )
+    .at(-1);
+
+  return required(op, `${name} identifier op`);
+}
+
+/**
  * 建立 Program NodePath 与读取点集合。
  */
 function prepare(code: string, parserOptions: ParserOptions = {}) {
@@ -143,5 +157,30 @@ describe("CJIR v2 op facts", () => {
     facts.queryConstant(factPath(read.origin));
 
     expect(facts.stats()).toMatchObject({ queried: 1, proven: 1 });
+  });
+
+  it("refuses the E03 constant after a closure write and a call", () => {
+    const { programPath } = prepare(
+      "let x = 1; function g() { x = 9 } g(); x;"
+    );
+    const facts = createOpFacts(programPath, { sourceHash: "source-a" });
+    const fact = facts.queryConstant(
+      factPath(lastIdentifierOp(facts, "x").origin)
+    );
+
+    expect(fact.result).toBe(OP_FACT_RESULTS.UNKNOWN);
+    expect(fact.reasonCode).toBe("not-proven");
+    expect(["stale-snapshot", "not-converged"]).not.toContain(fact.reasonCode);
+  });
+
+  it("keeps a non-captured local constant across a call", () => {
+    const { programPath } = prepare("const x = 1; g(); x;");
+    const facts = createOpFacts(programPath, { sourceHash: "source-a" });
+    const fact = facts.queryConstant(
+      factPath(lastIdentifierOp(facts, "x").origin)
+    );
+
+    expect(fact.result).toBe(OP_FACT_RESULTS.PROVEN);
+    expect(fact.value).toBe(1);
   });
 });

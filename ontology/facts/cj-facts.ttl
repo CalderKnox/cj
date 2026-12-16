@@ -307,7 +307,7 @@ cj:analysisIrCfgComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/ir-dataflow.ts"@en ;
-    rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表。"@zh ;
+    rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表，并在 Call / New / OptionalCall / TaggedTemplate 后失效被闭包写入的绑定与未绑定全局。"@zh ;
     cj:sourceFile "packages/analysis/src/ir-dataflow.ts" ;
     cj:isInfrastructure true .
 

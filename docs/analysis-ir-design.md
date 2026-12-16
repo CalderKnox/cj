@@ -173,6 +173,8 @@ JSIR 的目标是往返后源码文本一致（Google 报告 99.9%+）。cj 的�
 
 设计约束来自 JSIR 数据流文档的单调性与有限高度要求：转移函数必须保序，格高有限，循环才能终止。条件被证明为常量时只走可行边；不可达分支的状态保持 bottom，与抽象解释层相同的 `REACHABLE` 约定。
 
+**关于调用边界。** 调用是不透明边界：`jsir.call_expression` / `jsir.new_expression` / `jsir.optional_call_expression` / `jsir.tagged_template_expression` 的转移返回 `unknown`，并把被嵌套函数写入的绑定与未绑定全局（`global:` 前缀）置为 `unknown`；非捕获局部常量与只读捕获绑定保持原值。这与抽象解释的调用边界一致，避免 E03 中调用后仍沿用旧常量。`module.origin` 不是 Program NodePath 或 `module.table` 不可用时返回空集合、不做失效，保持旧行为。
+
 **关于 `same-node-write`。** op 级精度让 `x = 1; if (p) { x = 1 } return x` 这类读取点可以被证明，但不会让 `packages/verification/src/optimization/known-counterexamples.test.ts` 的三个反例变得可证——它们在读取点的 join 本来就非常量。计划保留 `same-node-write` 给「同一语句内先写后读且 join 不是单一常量」的读取点，被钉住的拒绝断言保持不变；只有可证用例从 `unknown` 变为 `proven`。
 
 **关于成本。** 试验性的 `transforms.scalarPropagation` 因为 p95 超出 +10% 门限而默认关闭。op 级 IR 对成本的影响是一个待测假设：它减少了按 pass 重复建分析的开销，但增加了 lowering 与对象数量。V2-0 先建立 `analyzeProgram` 成本 lane，V2-4a 用同一协议测量，不达标就保持关闭。

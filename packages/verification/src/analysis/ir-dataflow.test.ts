@@ -202,4 +202,64 @@ describe("CJIR v2 conditional dataflow", () => {
 
     expect(pruned.flow.states.has(pointOf(deadCall))).toBe(false);
   });
+
+  it("invalidates a closure-written binding after a call", () => {
+    const { module, flow } = analyze(
+      "let x = 1; function g() { x = 9 } g(); x;"
+    );
+
+    expect(flow.converged).toBe(true);
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+  });
+
+  it("keeps a non-captured local constant across a call", () => {
+    const { module, flow } = analyze("const x = 1; g(); x;");
+
+    expect(constantAt(flow, lastRead(module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  it("keeps a captured binding that a nested function only reads", () => {
+    const { module, flow } = analyze(
+      "let x = 1; function g() { return x; } g(); x;"
+    );
+
+    expect(constantAt(flow, lastRead(module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  it("keeps a value when a closure write is never called", () => {
+    const { module, flow } = analyze("let x = 1; function g() { x = 9 } x;");
+
+    expect(constantAt(flow, lastRead(module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  it("invalidates after call, new, optional call, and tagged template", () => {
+    const cases = [
+      ["jsir.call_expression", "let x = 1; function g() { x = 9 } g(); x;"],
+      ["jsir.new_expression", "let x = 1; function C() { x = 9 } new C(); x;"],
+      [
+        "jsir.optional_call_expression",
+        "let x = 1; function g() { x = 9 } g?.(); x;",
+      ],
+      [
+        "jsir.tagged_template_expression",
+        "let x = 1; function tag() { x = 9 } tag`a`; x;",
+      ],
+    ] as const;
+
+    for (const [opName, code] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(module.ops.some((op) => op.name === opName)).toBe(true);
+      expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+    }
+  });
 });

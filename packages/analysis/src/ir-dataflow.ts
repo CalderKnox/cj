@@ -12,7 +12,9 @@ import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
  * @module insights/ir-dataflow
  */
 
+import { bindingKeyFor } from "./abstract-state.js";
 import { abstractBinary } from "./abstract-value.js";
+import { buildProgramCFG } from "./cfg.js";
 import { buildOpCFG } from "./ir-cfg.js";
 import type { OpCFG } from "./ir-cfg.js";
 import type { IROp, IRRegion, IRSegment, ModuleIR } from "./ir-core.js";
@@ -25,8 +27,16 @@ import {
   valuesEqual,
 } from "./lattice.js";
 import type { AbstractValue } from "./lattice.js";
+import type { BindingTable } from "./op-symbol.js";
+import { collectClosureWriteKeys } from "./reference-closure.js";
 
 const DEFAULT_MAX_VISITS = 20_000;
+
+/** Program NodePath，即 `buildProgramCFG()` 接受的入参类型。 */
+type ProgramPath = NonNullable<Parameters<typeof buildProgramCFG>[0]>;
+
+/** 没有可计算的捕获写入时复用的空集合。 */
+const NO_CAPTURED_KEYS: ReadonlySet<string> = new Set();
 
 type AbstractState = Map<string, AbstractValue>;
 type AbstractValues = Map<number, AbstractValue>;
@@ -50,7 +60,8 @@ type TransferHandler = (
   op: IROp,
   state: AbstractState,
   module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
 ) => TransferResult;
 
 /**
@@ -62,6 +73,10 @@ export function runDataflow(
   options: { readonly maxVisits?: number } = {}
 ) {
   const cfg = buildOpCFG(module);
+  // 调用是不透明边界：被嵌套函数写入的外层绑定在调用后可能改变。先算
+  // 一次这些 key，任何调用 op 之后把它们（以及未绑定全局）降级为
+  // unknown，与抽象解释的调用边界保持一致。
+  const capturedKeys = capturedWriteKeys(module);
   const maxVisits = options.maxVisits ?? DEFAULT_MAX_VISITS;
   const states = new Map<string, AbstractState>();
   const values = new Map<number, AbstractValue>();
@@ -100,7 +115,7 @@ export function runDataflow(
     visits += 1;
 
     const state = states.get(point) ?? new Map();
-    const result = transfer(op, state, module, values);
+    const result = transfer(op, state, module, values, capturedKeys);
 
     if (op.results.length > 0) {
       values.set(op.id, result.value);
@@ -198,12 +213,13 @@ function transfer(
   op: IROp,
   state: AbstractState,
   module: ModuleIR,
-  values: AbstractValues
+  values: AbstractValues,
+  capturedKeys: ReadonlySet<string>
 ) {
   const handler = handlerFor(op.name);
 
   if (handler) {
-    return handler(op, state, module, values);
+    return handler(op, state, module, values, capturedKeys);
   }
 
   return {
@@ -257,6 +273,10 @@ const TRANSFERS = {
   "jsir.update_expression": updateTransfer,
   "jsir.assignment_expression": assignmentTransfer,
   "jsir.variable_declarator": declaratorTransfer,
+  "jsir.call_expression": callBoundaryTransfer,
+  "jsir.optional_call_expression": callBoundaryTransfer,
+  "jsir.new_expression": callBoundaryTransfer,
+  "jsir.tagged_template_expression": callBoundaryTransfer,
   "jsir.expr_region_end": (op, state, _module, values) => {
     const value = operandValue(op.segments.value, values);
 
@@ -439,6 +459,92 @@ function declaratorTransfer(
     state: next,
     truthiness: abstractTruthiness(value),
   } satisfies TransferResult;
+}
+
+/**
+ * 计算“可能被嵌套函数写入”的外层绑定 key。
+ *
+ * `module.origin` 是 lowering 时的 Program NodePath，`module.table` 是同一个
+ * 绑定表；两者不可用时返回空集合，保持调用边界前的旧行为，不做猜测。
+ */
+function capturedWriteKeys(module: ModuleIR) {
+  const origin = module.origin;
+  const table = module.table;
+
+  if (!isProgramPath(origin) || !isBindingTable(table)) {
+    return NO_CAPTURED_KEYS;
+  }
+
+  const { program } = buildProgramCFG(origin);
+
+  return collectClosureWriteKeys(program, (path, name) =>
+    bindingKeyFor(path, name, table)
+  );
+}
+
+/** 判断 `origin` 是否是可交给 `buildProgramCFG()` 的 Program NodePath。 */
+function isProgramPath(value: unknown): value is ProgramPath {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  // SAFETY: only the Babel NodePath predicate is read; the guard narrows to
+  // the exact parameter type accepted by buildProgramCFG().
+  const candidate = value as { isProgram?: () => boolean };
+
+  return typeof candidate.isProgram === "function" && candidate.isProgram();
+}
+
+/** 判断 `table` 是否实现了绑定键解析接口。 */
+function isBindingTable(value: unknown): value is BindingTable {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  // SAFETY: binding tables are identified by their keyOf() method.
+  const candidate = value as { keyOf?: unknown };
+
+  return typeof candidate.keyOf === "function";
+}
+
+/**
+ * 调用边界转移：`Call` / `New` / `OptionalCall` / `TaggedTemplate` 之后，
+ * 可能被闭包写入的绑定与未绑定全局都不再可证明。
+ */
+function callBoundaryTransfer(
+  _op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  _values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  return {
+    value: UNKNOWN,
+    state: invalidateCallBoundary(state, capturedKeys ?? NO_CAPTURED_KEYS),
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+/** 把捕获写入的绑定与未绑定全局降级为 unknown。 */
+function invalidateCallBoundary(
+  state: AbstractState,
+  capturedKeys: ReadonlySet<string>
+) {
+  let next: AbstractState | null = null;
+
+  for (const key of state.keys()) {
+    if (!capturedKeys.has(key) && !key.startsWith("global:")) {
+      continue;
+    }
+
+    if (!next) {
+      next = new Map(state);
+    }
+
+    next.set(key, UNKNOWN);
+  }
+
+  return next ?? state;
 }
 
 /** 循环条件 Region 的真值。 */
