@@ -281,7 +281,7 @@ describe("executeSymbolically: pruning and forking", () => {
       "function f(x) { if (x === 1) { if (x === 2) { sink(); } } }"
     );
 
-    const fn = findFunction(fixture.functions, "f");
+    const fn = defined(findFunction(fixture.functions, "f"));
     const result = executeSymbolically(fn);
 
     expect(result.infeasiblePaths).toBeGreaterThanOrEqual(1);
@@ -549,5 +549,75 @@ describe("executeSymbolically: budgets and determinism", () => {
       true
     );
     expect(result.complete).toBe(false);
+  });
+
+  it("keeps feasible paths that differ only by SSA symbol identity", () => {
+    const fixture = buildFixture(
+      [
+        "function f(a, b) {",
+        "  let x;",
+        "  x = a;",
+        "  if (x) { }",
+        "  x = b;",
+        "  if (x) { }",
+        "  return 1;",
+        "}",
+      ].join("\n")
+    );
+    const fn = findFunction(fixture.functions, "f");
+    const result = executeSymbolically(fn);
+    const outcomes = new Set(
+      result.paths.map((path) =>
+        path.branches
+          .map((branch) => `${branch.nodeId}:${branch.taken}`)
+          .join("|")
+      )
+    );
+
+    expect(result.truncated).toBe(false);
+    expect(result.complete).toBe(true);
+    expect(result.paths).toHaveLength(4);
+    expect(outcomes.size).toBe(4);
+  });
+
+  it("falls back to bounded defaults for invalid symbolic budgets", () => {
+    const fixture = buildFixture("while (true) {}");
+    const baseline = executeSymbolically(fixture.program);
+    const invalid = executeSymbolically(fixture.program, {
+      budgets: {
+        maxPaths: Number.NaN,
+        maxSteps: Number.POSITIVE_INFINITY,
+        maxLoopIterations: 0,
+      },
+    });
+
+    expect(invalid.truncated).toBe(true);
+    expect(invalid.limitations).toContain("loop-bound");
+    expect(JSON.stringify(snapshot(invalid))).toBe(
+      JSON.stringify(snapshot(baseline))
+    );
+  });
+
+  it("rejects destructuring assignments as constant bindings", () => {
+    const fixture = buildFixture(
+      [
+        "function f(o) {",
+        "  var x = 1;",
+        "  ({ value: x } = o);",
+        "  if (x === 1) { return 1; }",
+        "  return 2;",
+        "}",
+      ].join("\n")
+    );
+    const fn = defined(findFunction(fixture.functions, "f"));
+    const result = executeSymbolically(fn);
+    const test = defined(firstNodeOfKind(fn, "test"));
+
+    expect(
+      result.prunedBranches.some(
+        (entry) => entry.nodeId === test.id && entry.reason === "constant-test"
+      )
+    ).toBe(false);
+    expect(result.paths).toHaveLength(2);
   });
 });

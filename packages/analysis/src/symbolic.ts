@@ -1,5 +1,6 @@
 import * as t from "@babel/types";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
+import { positiveInteger } from "@cj/core/shared/budgets.js";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
 
 import type { FunctionCFG, CFGNode } from "./cfg.js";
@@ -15,6 +16,7 @@ import {
   freshSymbol,
   recordObservation,
   stableSymbol,
+  symbolicFingerprint,
   symbolicPathValue,
   symbolicPathValues,
 } from "./symbolic-shared.js";
@@ -205,11 +207,11 @@ export function executeSymbolically(
     throw new TypeError("executeSymbolically() expects a FunctionCFG");
   }
 
+  const budgetInput = options.budgets ?? {};
   const budgets: Required<SymbolicBudgets> = {
-    maxPaths: 64,
-    maxSteps: 5000,
-    maxLoopIterations: 3,
-    ...options.budgets,
+    maxPaths: positiveInteger(budgetInput.maxPaths, 64),
+    maxSteps: positiveInteger(budgetInput.maxSteps, 5000),
+    maxLoopIterations: positiveInteger(budgetInput.maxLoopIterations, 3),
   };
   const ctx: SymbolicRunContext = {
     ...ensureContext({}),
@@ -1221,9 +1223,12 @@ function isRelationalKind(kind: ConstraintKind) {
 }
 
 function constraintKey(constraint: PathConstraint) {
-  const right = constraint.right ? describeSymbolic(constraint.right) : "";
-
-  return `${constraint.kind}:${constraint.left ? describeSymbolic(constraint.left) : ""}:${right}`;
+  return [
+    constraint.nodeId ?? "",
+    constraint.kind,
+    symbolicFingerprint(constraint.left),
+    symbolicFingerprint(constraint.right),
+  ].join("|");
 }
 
 function dedupeConstraints(constraints: readonly PathConstraint[]) {
@@ -1239,7 +1244,9 @@ function dedupeConstraints(constraints: readonly PathConstraint[]) {
 /** 绑定状态指纹：同一节点 + 同一约束但不同取值不能被去重。 */
 function stateFingerprint(state: ReadonlyMap<string, SymbolicValue>) {
   const entries = [...state.entries()]
-    .map(([key, value]) => `${key}=${describeSymbolic(value)}`)
+    .map(
+      ([key, value]) => `${JSON.stringify(key)}=${symbolicFingerprint(value)}`
+    )
     .sort();
 
   return entries.join("&");

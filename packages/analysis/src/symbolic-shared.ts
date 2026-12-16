@@ -229,6 +229,54 @@ export function stableScalar(value: SymbolicConstant["value"]) {
   return json === undefined ? String(value) : json;
 }
 
+/**
+ * 生成用于路径去重的结构化指纹：必须保留 SSA 符号 id、对象属性与 unknown 原因，
+ * 否则同名符号或不同对象字面量会被错误合并。
+ */
+export function symbolicFingerprint(
+  value: SymbolicValue | null | undefined
+): string {
+  if (!value) {
+    return "?";
+  }
+
+  switch (value.kind) {
+    case "constant": {
+      return `c:${typeof value.value}:${stableScalar(value.value)}`;
+    }
+
+    case "symbol": {
+      return `s:${value.id}:${value.bindingKey}`;
+    }
+
+    case "operator": {
+      const args = (value.args ?? []).map(symbolicFingerprint).join(",");
+
+      return `o:${value.operator}(${args})`;
+    }
+
+    case "object": {
+      const properties = value.properties ?? {};
+      const entries = Object.keys(properties)
+        .sort()
+        .map(
+          (key) =>
+            `${JSON.stringify(key)}:${symbolicFingerprint(properties[key])}`
+        );
+
+      return `obj:${value.objectKind}{${entries.join(",")}}`;
+    }
+
+    case "unknown": {
+      return `u:${value.reason}`;
+    }
+
+    default: {
+      return "?";
+    }
+  }
+}
+
 /** @param {SymbolicValue} value */
 type DescribeSymbolic = (value: SymbolicValue | null | undefined) => string;
 

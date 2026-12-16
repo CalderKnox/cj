@@ -641,15 +641,10 @@ function evaluateAssignment(
   state: Map<string, SymbolicValue>,
   ctx: SymbolicContext
 ) {
-  const right = evaluateNode(
-    ast.right,
-    symbolicPathValue(path, "right"),
-    state,
-    ctx
-  );
   const leftPath = symbolicPathValue(path, "left");
 
   if (t.isIdentifier(ast.left)) {
+    evaluateNode(ast.right, symbolicPathValue(path, "right"), state, ctx);
     const key = bindingKeyOf(leftPath, ast.left.name, ctx);
     const symbol = freshSymbol(ast.left.name, key, ctx);
 
@@ -663,12 +658,10 @@ function evaluateAssignment(
     t.isMemberExpression(ast.left) ||
     t.isOptionalMemberExpression(ast.left)
   ) {
-    evaluateNode(
-      ast.left.object,
-      symbolicPathValue(leftPath, "object"),
-      state,
-      ctx
-    );
+    const objectPath = symbolicPathValue(leftPath, "object");
+
+    // JS 先求值赋值目标的引用（对象与计算键），再求值 RHS。
+    evaluateNode(ast.left.object, objectPath, state, ctx);
 
     if (ast.left.computed) {
       evaluateNode(
@@ -679,17 +672,170 @@ function evaluateAssignment(
       );
     }
 
+    const right = evaluateNode(
+      ast.right,
+      symbolicPathValue(path, "right"),
+      state,
+      ctx
+    );
+
     // 字段写入可能改写任何别名指向的同一对象；保留字面量属性会变成错误常量。
-    invalidateObjectRoot(symbolicPathValue(leftPath, "object"), state, ctx);
+    invalidateObjectRoot(objectPath, state, ctx);
+    recordObservation(ctx, {
+      kind: "write",
+      nodeId: ctx.nodeId,
+      target: targetNameOf(ast.left),
+    });
+
+    return right;
+  }
+
+  // 解构赋值：先求值 RHS，再按模式从左到右写入 / 作废目标绑定。
+  const right = evaluateNode(
+    ast.right,
+    symbolicPathValue(path, "right"),
+    state,
+    ctx
+  );
+
+  bindAssignmentTarget(ast.left, leftPath, state, ctx);
+
+  return right;
+}
+
+/** 解构赋值目标：每个标识符换成新 SSA 符号，成员目标作废根对象。 */
+function bindAssignmentTarget(
+  target: t.Node | null | undefined,
+  path: SymbolicPathLike | null,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicContext
+) {
+  if (!target) {
+    return;
+  }
+
+  if (t.isIdentifier(target)) {
+    const key = bindingKeyOf(path, target.name, ctx);
+    const symbol = freshSymbol(target.name, key, ctx);
+
+    state.set(key, symbol);
+    recordObservation(ctx, { kind: "write", nodeId: ctx.nodeId, target: key });
+
+    return;
+  }
+
+  if (t.isAssignmentPattern(target)) {
+    const rightPath = symbolicPathValue(path, "right");
+
+    if (rightPath?.node) {
+      evaluateNode(rightPath.node, rightPath, state, ctx);
+    } else if (target.right) {
+      evaluateNode(target.right, null, state, ctx);
+    }
+
+    bindAssignmentTarget(
+      target.left,
+      symbolicPathValue(path, "left"),
+      state,
+      ctx
+    );
+
+    return;
+  }
+
+  if (t.isRestElement(target)) {
+    bindAssignmentTarget(
+      target.argument,
+      symbolicPathValue(path, "argument"),
+      state,
+      ctx
+    );
+
+    return;
+  }
+
+  if (t.isArrayPattern(target)) {
+    const elementPaths = symbolicPathValues(path, "elements");
+
+    target.elements.forEach((element, index) => {
+      if (element) {
+        bindAssignmentTarget(element, elementPaths[index] ?? null, state, ctx);
+      }
+    });
+
+    return;
+  }
+
+  if (t.isObjectPattern(target)) {
+    const propertyPaths = symbolicPathValues(path, "properties");
+
+    target.properties.forEach((property, index) => {
+      const propertyPath = propertyPaths[index] ?? null;
+
+      if (t.isRestElement(property)) {
+        bindAssignmentTarget(
+          property.argument,
+          symbolicPathValue(propertyPath, "argument"),
+          state,
+          ctx
+        );
+
+        return;
+      }
+
+      if (!t.isObjectProperty(property)) {
+        return;
+      }
+
+      if (property.computed) {
+        evaluateNode(
+          property.key,
+          symbolicPathValue(propertyPath, "key"),
+          state,
+          ctx
+        );
+      }
+
+      bindAssignmentTarget(
+        property.value,
+        symbolicPathValue(propertyPath, "value"),
+        state,
+        ctx
+      );
+    });
+
+    return;
+  }
+
+  if (t.isMemberExpression(target) || t.isOptionalMemberExpression(target)) {
+    const objectPath = symbolicPathValue(path, "object");
+
+    evaluateNode(target.object, objectPath, state, ctx);
+
+    if (target.computed) {
+      evaluateNode(
+        target.property,
+        symbolicPathValue(path, "property"),
+        state,
+        ctx
+      );
+    }
+
+    invalidateObjectRoot(objectPath, state, ctx);
+    recordObservation(ctx, {
+      kind: "write",
+      nodeId: ctx.nodeId,
+      target: targetNameOf(target),
+    });
+
+    return;
   }
 
   recordObservation(ctx, {
     kind: "write",
     nodeId: ctx.nodeId,
-    target: targetNameOf(ast.left),
+    target: targetNameOf(target),
   });
-
-  return right;
 }
 
 function evaluateUpdate(
