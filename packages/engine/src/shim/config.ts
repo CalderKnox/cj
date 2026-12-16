@@ -311,8 +311,8 @@ export function resolveConfig(input: ShimConfigInput = {}) {
   const profile = PROFILES[profileName as ProfileName] as JsonSerializable;
   const config = requireRecord(clone(profile), "profile");
 
-  if (input.overrides) {
-    deepMerge(config, input.overrides);
+  if (input.overrides !== undefined) {
+    deepMerge(config, requireRecord(input.overrides, "overrides"));
   }
 
   for (const section of PROFILE_SECTIONS) {
@@ -322,6 +322,8 @@ export function resolveConfig(input: ShimConfigInput = {}) {
       deepMerge(config, { [section]: requireRecord(sectionValue, section) });
     }
   }
+
+  normalizeLocation(requireRecord(config.location, "config.location"));
 
   config.profile = profileName;
   config.seed = normalizeSeed(input.seed ?? DEFAULT_SEED);
@@ -341,7 +343,11 @@ export function resolveConfig(input: ShimConfigInput = {}) {
 
 /** 校验配置中最容易被写错的身份字段。 */
 export function validateConfig(config: JsonObject) {
-  if (!Array.isArray(config.shims) || config.shims.length === 0) {
+  if (
+    !Array.isArray(config.shims) ||
+    config.shims.length === 0 ||
+    !config.shims.every((name) => typeof name === "string")
+  ) {
     throw new Error("config.shims must be a non-empty array");
   }
 
@@ -380,6 +386,8 @@ export function validateConfig(config: JsonObject) {
   }
 }
 
+const UNSAFE_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 type CloneJson = (
   value: JsonSerializable | undefined
 ) => JsonSerializable | undefined;
@@ -403,7 +411,16 @@ const clone: CloneJson = (value) => {
     const result: JsonObject = {};
 
     for (const key of Object.keys(value)) {
-      result[key] = clone(value[key]);
+      if (UNSAFE_MERGE_KEYS.has(key)) {
+        continue;
+      }
+
+      Object.defineProperty(result, key, {
+        value: clone(value[key]),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
 
     return result;
@@ -412,7 +429,37 @@ const clone: CloneJson = (value) => {
   return value;
 };
 
-const UNSAFE_MERGE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function normalizeLocation(location: JsonObject) {
+  const href = location.href;
+
+  if (typeof href !== "string") {
+    return;
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(href);
+  } catch {
+    return;
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return;
+  }
+
+  location.href = url.href;
+  location.origin = url.origin;
+  location.protocol = url.protocol;
+  location.host = url.host;
+  location.hostname = url.hostname;
+  location.port = url.port;
+  location.pathname = url.pathname;
+  location.search = url.search;
+  location.hash = url.hash;
+  location.username = url.username;
+  location.password = url.password;
+}
 
 function deepMerge(target: JsonObject, source: JsonObject): JsonObject {
   for (const key of Object.keys(source)) {

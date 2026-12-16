@@ -49,7 +49,24 @@ export function buildEnvironmentSource(
 ) {
   // SAFETY: resolveConfig() returns a cloned plain JSON configuration.
   const resolved = resolveConfig(config) as JsonObject;
-  const shimNames = options.shims ?? requireStringArray(resolved.shims);
+  let shimNames: string[];
+
+  if (options.shims === undefined) {
+    shimNames = requireStringArray(resolved.shims);
+  } else {
+    const provided: readonly string[] = options.shims;
+
+    if (
+      !Array.isArray(provided) ||
+      provided.length === 0 ||
+      !provided.every((name) => typeof name === "string")
+    ) {
+      throw new Error("config.shims must be a non-empty array");
+    }
+
+    shimNames = [...provided];
+  }
+
   const selected = shimNames.map((name) => {
     if (!Object.hasOwn(INSTALLERS, name)) {
       throw new Error(`unknown shim: ${name}`);
@@ -176,10 +193,10 @@ export function browserScriptUrl(config: JsonObject) {
       return FALLBACK_SCRIPT_URL;
     }
 
-    const location = Reflect.get(config, "location");
+    const location = readOwnDataField(config, "location");
 
     if (location && typeof location === "object" && !Array.isArray(location)) {
-      const href = Reflect.get(location, "href");
+      const href = readOwnDataField(location, "href");
 
       if (typeof href === "string" && isHttpUrl(href)) {
         return href;
@@ -190,4 +207,21 @@ export function browserScriptUrl(config: JsonObject) {
   }
 
   return FALLBACK_SCRIPT_URL;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- host boundary inspects arbitrary profile objects without invoking getters
+function readOwnDataField(target: unknown, key: string) {
+  let value: unknown;
+
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+
+    if (descriptor && "value" in descriptor) {
+      value = descriptor.value;
+    }
+  } catch (error) {
+    void error;
+  }
+
+  return value;
 }
