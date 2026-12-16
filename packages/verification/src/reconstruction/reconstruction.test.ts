@@ -3,7 +3,7 @@ import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { sha256, stableStringify } from "../vv/harness/stable.js";
-import { runBenchmark, wilsonInterval } from "./benchmark.js";
+import { runBenchmark, sameOutputCode, wilsonInterval } from "./benchmark.js";
 import {
   CASE_COUNT,
   CASE_MODULES,
@@ -692,6 +692,22 @@ describe("fidelity metric", () => {
     expect(metrics.ast.distance).toBeGreaterThan(0);
     expect(metrics.tokens.distance).toBeGreaterThan(0);
     expect(metrics.ast.recovery).toBeLessThan(1);
+  });
+});
+
+describe("refuse pass output comparison", () => {
+  it("never treats missing output or a thrown pass as unchanged", () => {
+    expect(sameOutputCode({ code: "var a = 1;" }, { code: "var a = 1;" })).toBe(
+      true
+    );
+    expect(sameOutputCode({ code: "var a = 1;" }, { code: "var a = 2;" })).toBe(
+      false
+    );
+    expect(sameOutputCode(null, null)).toBe(false);
+    expect(sameOutputCode({ code: null }, { code: null })).toBe(false);
+    expect(
+      sameOutputCode({ code: "var a = 1;" }, { code: "var a = 1;" }, true)
+    ).toBe(false);
   });
 });
 

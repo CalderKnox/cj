@@ -769,7 +769,7 @@ async function evaluateIndirectRefuseCase(
     programCanonicalExact: false,
     refuseDecisionMatched,
     passDecisions: entries.length,
-    passOutputUnchanged: output?.code === baseline?.code,
+    passOutputUnchanged: sameOutputCode(output, baseline),
     expected,
     certificates: 0,
     certificatesVerified: 0,
@@ -961,7 +961,7 @@ async function evaluateCapabilityRefuseCase(
       entry.check === expected.check &&
       entry.code === expected.code
   );
-  const passOutputUnchanged = !passThrew && output?.code === baseline?.code;
+  const passOutputUnchanged = sameOutputCode(output, baseline, passThrew);
 
   // 生产拒绝证据（where applicable）：若生产流水线中该 pass 看到了候选，
   // 它不得 accept；若记录 reject，语料期望的 check/code 或同一 fail-closed
@@ -1383,6 +1383,33 @@ function summarize(
 
 /** benchmark 汇总形状。 */
 export type BenchmarkSummary = ReturnType<typeof summarize>;
+
+/** Babel 变换结果中与“输出未改变”比较相关的字段。 */
+interface TransformOutput {
+  code?: string | null;
+}
+
+/**
+ * 两次 transformSync 输出是否逐字节相同。
+ *
+ * 任一侧没有产出代码、或 pass 执行抛错，都不能把“双方都缺失输出”当成
+ * 未改变；否则拒绝路径会在 pass 崩溃时空洞通过。
+ */
+export function sameOutputCode(
+  left: TransformOutput | null | undefined,
+  right: TransformOutput | null | undefined,
+  threw = false
+) {
+  if (
+    threw ||
+    typeof left?.code !== "string" ||
+    typeof right?.code !== "string"
+  ) {
+    return false;
+  }
+
+  return left.code === right.code;
+}
 
 function sameNormalized(left: string, right: string) {
   return (
