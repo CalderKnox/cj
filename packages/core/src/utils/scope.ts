@@ -52,14 +52,16 @@ export function collectPatternNames(
   return out;
 }
 
-/** 函数路径对应的绑定；匿名函数表达式返回 null。 */
+/** 函数路径对应的绑定；没有声明绑定（如调用实参中的函数表达式）返回 null。 */
 export function functionBindingOf(functionPath: NodePath) {
   const { node } = functionPath;
 
   if (t.isFunctionDeclaration(node) && node.id) {
+    // 函数声明绑定在父作用域；`function f() { var f = 1; }` 的内部同名绑定
+    // 不能遮住声明本身。
     return (
-      functionPath.scope.getBinding(node.id.name) ??
       functionPath.parentPath?.scope.getBinding(node.id.name) ??
+      functionPath.scope.getBinding(node.id.name) ??
       null
     );
   }
@@ -105,7 +107,11 @@ export function isGlobalBindingWritableByDynamicCode(
     return false;
   }
 
-  return binding.kind === "var" || binding.kind === "let";
+  return (
+    binding.kind === "var" ||
+    binding.kind === "let" ||
+    binding.kind === "hoisted"
+  );
 }
 
 type BoundFunction =
