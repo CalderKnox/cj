@@ -323,7 +323,8 @@ function processDeclarator(
     // 初始化时改写被嵌套函数捕获的绑定。这里与未知调用一样标记外部副作用
     // 并清空捕获绑定，否则后续会把陈旧常量折进去。
     processExpression(init, ctx);
-    invalidatePatternBindings(id, ctx);
+    // 解构模式的计算键 / 默认值已由 processDeclaratorPattern 按源码顺序处理。
+    invalidatePatternBindings(id, ctx, false);
     clearCaptured(ctx);
     ctx.externalEffects = true;
     ctx.unsafeWrite = true;
@@ -412,7 +413,8 @@ function declaratorBinding(declaratorPath: NodePath<t.VariableDeclarator>) {
 
 function invalidatePatternBindings(
   patternPath: NodePath,
-  ctx: EvaluationContext
+  ctx: EvaluationContext,
+  includeDefaults = true
 ) {
   for (const name of Object.keys(t.getBindingIdentifiers(patternPath.node))) {
     const binding = patternPath.scope.getBinding(name);
@@ -420,6 +422,10 @@ function invalidatePatternBindings(
     if (binding) {
       ctx.env.delete(binding);
     }
+  }
+
+  if (!includeDefaults) {
+    return;
   }
 
   patternPath.traverse({

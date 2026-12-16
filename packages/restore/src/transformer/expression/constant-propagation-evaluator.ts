@@ -840,6 +840,10 @@ function evaluateAssignment(
       } else {
         ctx.env.delete(binding);
       }
+    } else {
+      // 未声明全局赋值在 sloppy 下可能触发全局对象 setter（或严格模式抛错），
+      // 可能改写被闭包捕获的绑定。
+      markEffect(ctx);
     }
     noteWrite(ctx, binding);
     return { known: info.known, value: info.value, pure: false };
@@ -879,9 +883,9 @@ function evaluateAssignment(
     ctx.env.delete(binding);
   }
   noteWrite(ctx, binding);
-  if (!writable) {
-    markEffect(ctx);
-  }
+  // 未知操作数可能触发 ToPrimitive / setter，计算结果也可能抛错；
+  // 不能假定被闭包捕获的绑定保持不变。
+  markEffect(ctx);
   return UNKNOWN;
 }
 

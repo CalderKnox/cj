@@ -89,6 +89,12 @@ export function decodeCall(
   resolveArgument?: ResolveArgument,
   memberWrites?: ReadonlySet<string>
 ) {
+  // 间接 eval / Function 可在运行时改写全局解码器或被调方法；
+  // 直接 eval 与 with 还使标识符解析动态化。
+  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+    return null;
+  }
+
   const { callee, arguments: args } = path.node;
 
   if (args.some((argument) => t.isSpreadElement(argument))) {

@@ -352,4 +352,27 @@ describe("hybrid constant folding", () => {
 
     expect(output).toContain("use(a)");
   });
+
+  it("does not fold decoder calls when dynamic code may rewrite the global", () => {
+    const cases = [
+      {
+        code: "Function(\"String.fromCharCode = function(){return 'X'}\")(); var x = String.fromCharCode(65); x;",
+        call: "String.fromCharCode(65)",
+        expected: "X",
+      },
+      {
+        code: 'Function("decodeURIComponent = function(){return \'X\'}")(); var x = decodeURIComponent("%41"); x;',
+        call: 'decodeURIComponent("%41")',
+        expected: "X",
+      },
+    ];
+
+    for (const { code, call, expected } of cases) {
+      const output = normalize(fold(code));
+
+      expect(output).toContain(call);
+      expect(execute(output)).toBe(execute(code));
+      expect(execute(output)).toBe(expected);
+    }
+  });
 });

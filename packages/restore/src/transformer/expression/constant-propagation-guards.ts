@@ -53,10 +53,10 @@ export function processDeclaratorPattern(
     return;
   }
 
-  // 默认值由调用方（局部传播）随后统一处理；这里先让模式绑定退出环境，
-  // 避免计算键 / 默认值从解构前的旧值折叠。
+  // 计算键与默认值必须按模式内的源码顺序求值（前面的默认值可能改写
+  // 后面计算键读取的绑定）；调用方不再重复遍历默认值。
   invalidatePattern(id, ctx);
-  processPatternExpressions(id, ctx, processConditional, false);
+  processPatternExpressions(id, ctx, processConditional, true);
 }
 
 /** 只处理解构模式中的表达式（计算键 / 默认值 / 成员目标），写入按条件语义合并。 */

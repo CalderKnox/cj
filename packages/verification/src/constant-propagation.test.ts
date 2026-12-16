@@ -875,4 +875,60 @@ describe("local constant propagation", () => {
       "return 1;"
     );
   });
+
+  it("does not fold captured bindings after compound assignment coercion may run user code", () => {
+    const rightUnknown = `function f() {
+      var a = "abc";
+      function mutate() { a = "zz"; }
+      var y = { valueOf: function () { mutate(); return 2; } };
+      var x = 1;
+      x += y;
+      return a.slice(0, 2);
+    } f();`;
+    const leftUnknown = `function f() {
+      var a = "abc";
+      function mutate() { a = "zz"; }
+      var x = { valueOf: function () { mutate(); return 2; } };
+      x += "1";
+      return a.slice(0, 2);
+    } f();`;
+
+    for (const code of [rightUnknown, leftUnknown]) {
+      const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+      expect(output).toContain("a.slice(0, 2)");
+      expect(runOutcome(output)).toEqual(runOutcome(code));
+      expect(runOutcome(output).value).toBe("zz");
+    }
+  });
+
+  it("does not fold captured bindings after assigning an undeclared global", () => {
+    const code = `function f() {
+      Object.defineProperty(globalThis, "cjSetterTarget", {
+        set: function () { a = "zz"; },
+      });
+      var a = "abc";
+      cjSetterTarget = 1;
+      return a.slice(0, 2);
+    } f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("a.slice(0, 2)");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toBe("zz");
+  });
+
+  it("evaluates destructuring declaration defaults and computed keys in source order", () => {
+    const code = `function f() {
+      var x = "a";
+      var { p = (x = "b"), [x]: q } = { b: 2 };
+      return [x, p, q];
+    } f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("[x]: q");
+    expect(output).not.toContain("a: q");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual(["b", "b", 2]);
+  });
 });
