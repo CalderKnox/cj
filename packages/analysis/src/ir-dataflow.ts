@@ -173,18 +173,26 @@ function joinInto(
 
   for (const [key, value] of incoming) {
     if (!next.has(key)) {
-      next.set(key, value);
+      // 缺失的键等同于未知：一条前驱未定义/未经过该绑定，汇合后不能
+      // 直接采用另一条前驱的常量。
+      next.set(key, UNKNOWN);
       changed = true;
 
       continue;
     }
 
-    const joined = joinStateValues(next.get(key), value);
-
     const currentValue = next.get(key) ?? UNKNOWN;
+    const joined = joinStateValues(currentValue, value);
 
     if (!valuesEqual(joined, currentValue)) {
       next.set(key, joined);
+      changed = true;
+    }
+  }
+
+  for (const key of current.keys()) {
+    if (!incoming.has(key) && next.get(key)?.kind !== "unknown") {
+      next.set(key, UNKNOWN);
       changed = true;
     }
   }
@@ -277,6 +285,8 @@ const TRANSFERS = {
   "jsir.optional_call_expression": callBoundaryTransfer,
   "jsir.new_expression": callBoundaryTransfer,
   "jsir.tagged_template_expression": callBoundaryTransfer,
+  "jsir.for_in_statement": iterationBoundaryTransfer,
+  "jsir.for_of_statement": iterationBoundaryTransfer,
   "jsir.expr_region_end": (op, state, _module, values) => {
     const value = operandValue(op.segments.value, values);
 
@@ -525,7 +535,9 @@ function declaratorTransfer(
   const key = bindingOf(op.segments.id);
   const value = op.segments.init
     ? operandValue(op.segments.init, values)
-    : constantValue(undefined);
+    : isLoopBindingDeclarator(op)
+      ? UNKNOWN
+      : constantValue(undefined);
   const next = new Map(state);
 
   if (key) {
@@ -536,6 +548,54 @@ function declaratorTransfer(
     value,
     state: next,
     truthiness: abstractTruthiness(value),
+  } satisfies TransferResult;
+}
+
+/** `for-in` / `for-of` 左值声明每次迭代由迭代器赋值，不能当作 undefined。 */
+function isLoopBindingDeclarator(op: IROp) {
+  const declarations = op.block?.region;
+  const declaration = declarations?.parent;
+
+  if (
+    declarations?.field !== "declarations" ||
+    declaration?.name !== "jsir.variable_declaration"
+  ) {
+    return false;
+  }
+
+  const left = declaration.block?.region;
+  const loop = left?.parent;
+
+  return (
+    left?.field === "left" &&
+    (loop?.name === "jsir.for_in_statement" ||
+      loop?.name === "jsir.for_of_statement")
+  );
+}
+
+/** for-in / for-of 迭代可能运行迭代器或 Proxy 钩子，并使左值绑定未知。 */
+function iterationBoundaryTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  _values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  let next = invalidateCallBoundary(state, capturedKeys ?? NO_CAPTURED_KEYS);
+  const key = bindingOf(op.segments.left);
+
+  if (key) {
+    if (next === state) {
+      next = new Map(state);
+    }
+
+    next.set(key, UNKNOWN);
+  }
+
+  return {
+    value: UNKNOWN,
+    state: next,
+    truthiness: "unknown",
   } satisfies TransferResult;
 }
 

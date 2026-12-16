@@ -460,4 +460,47 @@ describe("CJIR v2 conditional dataflow", () => {
       value: 1,
     });
   });
+
+  it("joins missing bindings as unknown across branch merges", () => {
+    for (const code of [
+      "if (p) { var x = 1; } x;",
+      "if (p) { } else { var x = 1; } x;",
+    ]) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, "x")).ok, code).toBe(false);
+    }
+  });
+
+  it("treats for-in/of loop bindings as unknown instead of undefined", () => {
+    const ofLoop = analyze("for (const k of xs) { k; }");
+    const inLoop = analyze("for (let k in o) { k; }");
+    const assigned = analyze("let k = 0; for (k of xs) { k; } k;");
+
+    expect(constantAt(ofLoop.flow, lastRead(ofLoop.module, "k")).ok).toBe(
+      false
+    );
+    expect(constantAt(inLoop.flow, lastRead(inLoop.module, "k")).ok).toBe(
+      false
+    );
+    expect(constantAt(assigned.flow, lastRead(assigned.module, "k")).ok).toBe(
+      false
+    );
+  });
+
+  it("invalidates closure-written bindings at for-in/of iteration boundaries", () => {
+    const { module, flow } = analyze(
+      `let x = 1;
+      const it = {
+        [Symbol.iterator]() {
+          x = 2;
+          return { next() { return { done: true }; } };
+        },
+      };
+      for (const v of it) {}
+      x;`
+    );
+
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+  });
 });
