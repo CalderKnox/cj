@@ -3,7 +3,7 @@ import * as t from "@babel/types";
 
 import { markSubtree, memberName, unwrapNode } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
-import { LINK_NAMES } from "./constants.js";
+import { GLOBAL_OBJECT_NAMES, LINK_NAMES } from "./constants.js";
 
 /**
  * 拒绝程序中的任何其它 Promise / microtask 使用。
@@ -31,7 +31,7 @@ export function validateMicrotask(
 
   markSubtree(allowed, chain.rootPath.node);
 
-  let foreign = null;
+  let foreign: string | null = null;
 
   functionPath
     .findParent((path) => path.isProgram())
@@ -45,7 +45,7 @@ export function validateMicrotask(
         }
       },
       NewExpression(path) {
-        if (isUnshadowedPromiseReference(path.node.callee, path.scope)) {
+        if (isUnshadowedPromiseExpression(path.node.callee, path.scope)) {
           foreign ??= "tick-sensitive";
         }
       },
@@ -59,53 +59,23 @@ export function validateMicrotask(
         }
       },
       MemberExpression(path) {
-        const name = memberName(path.node);
-
-        if (name === null || !LINK_NAMES.has(name)) {
-          return;
+        if (!foreign) {
+          foreign = checkLinkMember(path.node, allowed);
         }
-
-        if (isAllowedLinkCallee(path, allowed)) {
-          return;
+      },
+      OptionalMemberExpression(path) {
+        if (!foreign) {
+          foreign = checkLinkMember(path.node, allowed);
         }
-
-        foreign ??= "tick-sensitive";
       },
       CallExpression(path) {
-        if (allowed.has(path.node)) {
-          return;
+        if (!foreign) {
+          foreign = checkForeignCall(path.node, path.scope, allowed);
         }
-
-        const callee = unwrapNode(path.node.callee);
-
-        if (t.isIdentifier(callee)) {
-          if (
-            callee.name === "queueMicrotask" &&
-            !path.scope.getBinding(callee.name)
-          ) {
-            foreign ??= "tick-sensitive";
-          }
-
-          return;
-        }
-
-        if (!t.isMemberExpression(callee)) {
-          return;
-        }
-
-        const name = memberName(callee);
-
-        if (name === null) {
-          return;
-        }
-
-        if (LINK_NAMES.has(name)) {
-          foreign ??= "tick-sensitive";
-          return;
-        }
-
-        if (isUnshadowedPromiseMember(callee, path.scope)) {
-          foreign ??= "tick-sensitive";
+      },
+      OptionalCallExpression(path) {
+        if (!foreign) {
+          foreign = checkForeignCall(path.node, path.scope, allowed);
         }
       },
     });
@@ -113,36 +83,102 @@ export function validateMicrotask(
   return foreign;
 }
 
-function isAllowedLinkCallee(
-  memberPath: NodePath,
+function checkLinkMember(
+  node: t.MemberExpression | t.OptionalMemberExpression,
   allowed: ReadonlySet<t.Node>
 ) {
-  const parent = memberPath.parentPath;
+  const name = memberName(node);
 
-  return Boolean(
-    parent?.isCallExpression?.() &&
-    allowed.has(parent.node) &&
-    parent.node.callee === memberPath.node
-  );
+  if (name === null || !LINK_NAMES.has(name)) {
+    return null;
+  }
+
+  return allowed.has(node) ? null : "tick-sensitive";
 }
 
-function isUnshadowedPromiseReference(
+function checkForeignCall(
+  node: t.CallExpression | t.OptionalCallExpression,
+  scope: Scope,
+  allowed: ReadonlySet<t.Node>
+) {
+  if (allowed.has(node)) {
+    return null;
+  }
+
+  const callee = unwrapNode(node.callee);
+
+  if (t.isIdentifier(callee)) {
+    if (callee.name === "queueMicrotask" && !scope.getBinding(callee.name)) {
+      return "tick-sensitive";
+    }
+
+    return null;
+  }
+
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
+    return null;
+  }
+
+  const name = memberName(callee);
+
+  if (name === null) {
+    return null;
+  }
+
+  if (LINK_NAMES.has(name)) {
+    return "tick-sensitive";
+  }
+
+  if (
+    name === "queueMicrotask" &&
+    isUnshadowedGlobalObject(callee.object, scope)
+  ) {
+    return "tick-sensitive";
+  }
+
+  if (isUnshadowedPromiseMember(callee, scope)) {
+    return "tick-sensitive";
+  }
+
+  return null;
+}
+
+function isUnshadowedPromiseExpression(
   node: t.Node | null | undefined,
   scope: Scope
 ) {
+  const value = unwrapNode(node);
+
+  if (t.isIdentifier(value)) {
+    return value.name === "Promise" && !scope.getBinding("Promise");
+  }
+
+  if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
+    return (
+      memberName(value) === "Promise" &&
+      isUnshadowedGlobalObject(value.object, scope)
+    );
+  }
+
+  return false;
+}
+
+function isUnshadowedGlobalObject(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
+  const object = unwrapNode(node);
+
   return (
-    t.isIdentifier(node) &&
-    node.name === "Promise" &&
-    !scope.getBinding("Promise")
+    t.isIdentifier(object) &&
+    GLOBAL_OBJECT_NAMES.has(object.name) &&
+    !scope.getBinding(object.name)
   );
 }
 
 function isUnshadowedPromiseMember(
-  node: t.Node | null | undefined,
+  node: t.MemberExpression | t.OptionalMemberExpression,
   scope: Scope
 ) {
-  return (
-    t.isMemberExpression(node) &&
-    isUnshadowedPromiseReference(unwrapNode(node.object), scope)
-  );
+  return isUnshadowedPromiseExpression(node.object, scope);
 }

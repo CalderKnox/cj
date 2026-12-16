@@ -30,7 +30,10 @@ export function unwrapExpressionPath(path: NodePath) {
 
 /** 非计算属性名 / 字符串字面量计算属性名；动态键返回 null。 */
 export function memberName(member: t.Node | null | undefined) {
-  if (!member || !t.isMemberExpression(member)) {
+  if (
+    !member ||
+    (!t.isMemberExpression(member) && !t.isOptionalMemberExpression(member))
+  ) {
     return null;
   }
 

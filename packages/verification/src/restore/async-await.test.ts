@@ -159,6 +159,18 @@ f();`;
     ).toEqual(second.stats.decisions.entries.map((entry) => entry.anchorId));
   });
 
+  it("still accepts unrelated optional calls and method names", () => {
+    const code = `function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+var helpers = { inspect: function () { return 1; } };
+helpers?.inspect();`;
+    const { code: output, stats } = transformWithPass(code);
+
+    expect(decisionsOf(stats, "accept")).toHaveLength(1);
+    expect(output).toContain("async function f");
+  });
+
   it("does not touch output when no candidate matches", () => {
     const code = "function f(a) { return a + 1; } console.log(f(2));";
     const baseline = transformSync(code, {
@@ -243,6 +255,40 @@ describe("asyncAwait pass · refuse", () => {
       check: "native-promise",
       code: "promise-prototype-rewritten",
     });
+  });
+
+  it("rejects optional-chain microtask usage outside the candidate chain", () => {
+    const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+var pending;
+pending?.then(function () {});`);
+    const reject = decisionsOf(stats, "reject")[0];
+
+    expect(reject).toMatchObject({
+      pass: ASYNC_AWAIT_PASS,
+      check: "microtask-order",
+      code: "tick-sensitive",
+    });
+  });
+
+  it("rejects global-object-qualified microtask and Promise usage", () => {
+    for (const statement of [
+      "globalThis.queueMicrotask(function () {});",
+      "globalThis.Promise.resolve(2);",
+    ]) {
+      const stats = runPass(`function f() {
+  return Promise.resolve(1).then(function (v) { return v; });
+}
+${statement}`);
+      const reject = decisionsOf(stats, "reject")[0];
+
+      expect(reject).toMatchObject({
+        pass: ASYNC_AWAIT_PASS,
+        check: "microtask-order",
+        code: "tick-sensitive",
+      });
+    }
   });
 });
 
