@@ -51,7 +51,7 @@
   - QuickJS 的 `Error.prototype.stack` 是访问器，包装后把 `at <anonymous> (url:1:2)` 改写为 V8 的 `    at url:1:2` / `    at fn (url:1:2)`；
   - `Error.captureStackTrace` 在两个运行时都删除；QuickJS 额外删除 `Error.prepareStackTrace`；
   - `vm` 仍用 `Error.prepareStackTrace` 过滤宿主帧（已知缺口，见 `packages/engine/src/README.md` 的已知限制）；引导后把 `Error.prepareStackTrace` 与 `Error` 全局绑定锁定为不可写 / 不可配置，guest 无法删除或覆盖过滤函数（`packages/verification/src/engine/stealth.test.ts` 覆盖篡改拒绝）；
-  - 序列化 `Error` 时 `scrubStack` 再做一次过滤；宿主侧 `describeThrown` / `sanitizeMessage` / QuickJS `describeHandle` / `describeThrownObject` 只沿自有 / 原型数据描述符读取 `name` / `message` / `code`，不触发 guest getter / Proxy（`Proxy` 拒绝为 `Throw:object`、限定 32 跳并释放句柄），并按 `maxStringLength` 有界化抛出描述；vm 异步守卫改用宿主侧捕获的 guest realm 标记与 descriptor-only `stack` 检查，不再调用 guest `stack` getter；在未捕获异常 / 护栏卸载路径不再把宿主错误误判为 guest 错误，但沙箱存活期间的 `unhandledRejection` 仍可能吸收宿主 rejection；残余风险：quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`（第三方库内部行为，见 `packages/engine/src/README.md` 已知限制）。
+  - 序列化 `Error` 时 `scrubStack` 再做一次过滤；宿主侧 `describeThrown` / `sanitizeMessage` / QuickJS `describeHandle` / `describeThrownObject` 只沿自有 / 原型数据描述符读取 `name` / `message` / `code`，不触发 guest getter / Proxy（`Proxy` 拒绝为 `Throw:object`、限定 32 跳并释放句柄），并按 `maxStringLength` 有界化抛出描述；vm 异步守卫改用宿主侧捕获的 guest realm 标记与 descriptor-only `stack` 检查，不再调用 guest `stack` getter；未捕获异常路径不再把宿主错误误判为 guest 错误，`unhandledRejection` 只在拒绝原因属于 guest realm 或 rejected Promise 具有 guest realm 标记时归入沙箱，宿主 rejection 不再被存活沙箱吸收（guest 原始值 rejection 通过 Promise realm 标记保留）；残余风险：quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`（第三方库内部行为，见 `packages/engine/src/README.md` 已知限制）。
 
 ### PO-4 确定性
 
@@ -65,7 +65,8 @@
 - `packages/engine/src/shim/environment.ts` 的 `CLEANUP_SOURCE` 由 `bootstrapGlobals()` 生成，两个运行时启动后删除同一组临时全局变量。
 - `browserScriptUrl()` 从 `config.location.href` 派生用户代码的脚本 URL，只接受可解析的 `http(s)` URL，否则回退到 `https://example.com/`。
 - `vm` 调用桥的临时参数不再写为 `globalThis` 自有属性，而由继承载体隐藏，封闭运行时快照不暴露临时名且保持确定性（`packages/verification/src/engine/descriptors.test.ts`）。
-- vm 超时归因要求原生 `Error` 且宿主单调耗时达到 `timeoutMs`；guest 伪造 `code: "ERR_SCRIPT_EXECUTION_TIMEOUT"` 不再被报告为超时，真实 `runInContext` 超时仍稳定识别（`packages/verification/src/engine/runtime-boundary-guards.test.ts`）。
+- vm 超时归因要求原生 `Error` 且宿主单调耗时达到 `timeoutMs`；未耗尽宿主超时预算的 guest 伪造 `code: "ERR_SCRIPT_EXECUTION_TIMEOUT"` 不再被报告为超时，真实 `runInContext` 超时仍稳定识别；真实耗尽预算后的伪造 code 仍可能保守报告为超时（见 `packages/engine/src/README.md` 已知限制；`packages/verification/src/engine/runtime-boundary-guards.test.ts`）。
+- 解码沙箱 `prepareReplays` 独立记录已重放源码，不复用单次 `prepare()` 的缓存结果；重放请求在预算内始终执行两个全新 VM 的 `Object.is` 一致性检查并计入重放预算，预算不足时失败关闭而不执行。
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。
 
@@ -73,7 +74,7 @@
 
 - 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。解码沙箱把 `timeoutMs` 换算为固定的 QuickJS 中断 tick 预算（`INTERRUPT_TICKS_PER_MS`），中断判定不读取墙钟，因此同一源码在不同机器 / 负载下得到同一结果。
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
-- 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。QuickJS 结果 / 日志 / 定时器排空经 `packages/engine/src/runtime/dump.ts` 的 descriptor-safe dump 读取，不触发 guest getter / Proxy / 原型读取并按 limits 截断；解码沙箱只接受原始值，失败消息按 `maxStringLength` 有界化。
+- 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。QuickJS 结果 / 日志 / 定时器排空经 `packages/engine/src/runtime/dump.ts` 的 descriptor-safe dump 读取，不触发 guest getter / Proxy / 原型读取并按 limits 截断；dump / 解码的协议深度与条目预算计入 descriptor 包装层（含 accessor 协议字段与 property 包装），直接嵌套 property 包装失败关闭；解码沙箱只接受原始值，失败消息按 `maxStringLength` 有界化。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内；宿主 `normalize` / `result` / `serialize` 边界只读数据描述符并执行同一 limits。
 

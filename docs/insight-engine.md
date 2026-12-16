@@ -69,7 +69,7 @@
 - 来源：符号路径约束（按 `cfgId + pathId` 隔离）、抽象解释的 may 事实、类型系统的确定性类型。
 - 求解：等式 / 不等式 / truthiness / typeof / 区间；路径内的矛盾进入 `contradictions`，全局 may 事实只有在全部观察一致时才产生 `deductions`。
 - 未支持的项计入 `opaque` 并令 `complete=false`；不做 SMT，不把“不知道”当作“已求解”。
-- 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）或输入不完整（`constraints-input-incomplete`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶或输入不完整时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。
+- 完整性贯通：`collectConstraints()` 触顶（`constraints-budget`）或输入不完整（`constraints-input-incomplete`）会透传为 `solveConstraints({ collectionTruncated: true })`，令 `complete=false`、`analyze/constraint-solving` 与 `deduce/constraints` 能力为 `false`，总体 `judgement.reasons` 记 `constraint-solving-incomplete`。缺失观察会让“全部收集到的观察一致”可能为假，因此触顶或输入不完整时不输出 `proven-*` 推论，只保留 `constraint-budget` 的 `low` / `inconclusive` 说明。直接调用 `collectConstraints()` 与 `solveConstraints()` 的外部调用方需传入 `collectionTruncated: !collected.complete`（契约见 `packages/analysis/src/constraints.ts` 的 JSDoc）。
 - 输入不完整：抽象解释未收敛 / 含 `eval`/`with` 等不精确作用域、符号结果不完整或截断、或类型结果 `complete !== true` 时，不把部分状态当作普通 may 事实：相关绑定只输出 `unknown` 观察、跳过不完整类型结果，并记 `constraints-input-incomplete` 与 `complete=false`（`investigate()` 以 `collectionTruncated: !collected.complete` 贯通）。不受支持的符号约束不再静默丢弃，而是计入 `opaque` 并令 `complete=false`。推论要求同绑定的常量、区间、类型、truthiness 等跨类别观察彼此一致才输出；数值边界参与类型 / truthiness 一致性检查，严格关系界（`<` / `>`）与 `typeof` 参与冲突检测，`=== 0` 与 `=== -0` 归一为同一等式键，NaN / 反向区间关系约束降级为 opaque 而不进入数值区间。
 
 ### 5.3 类型与作用系统（`type-system.ts`）
@@ -150,7 +150,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 `risk` 由最高严重度聚合：`error → high`，`warning → medium`，否则 `low`。
 
-`complete` 要求所有已请求能力完整。约束**收集**触顶会经 `constraints-collection-incomplete` 让 `constraint-solving-incomplete` 进入 reasons，因此不会再出现 `constraints-budget` 与 `sound-within-bounds` / `complete:true` 并存；restore 证据门面 `createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级。
+`complete` 要求所有已请求能力完整。约束**收集**触顶会经 `constraints-collection-incomplete` 让 `constraint-solving-incomplete` 进入 reasons，因此不会再出现 `constraints-budget` 与 `sound-within-bounds` / `complete:true` 并存；restore 证据门面 `createRestoreEvidence()` 的 `complete` 与 `judgement.reasons` 同步降级；restore 级输出切片（`maxInsights` / `maxProbes` / `maxSeeds`）截断时，顶层 `complete` 与嵌套 `judgement.complete` 均为 false，顶层 `assessment` 与 `judgement.assessment` 降级为 `degraded`，reasons 记 `restore-evidence-truncated`。
 
 ## 7. restore 集成（高内聚、低耦合）
 
@@ -159,7 +159,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 | 门面 | 职责 |
 | --- | --- |
 | `packages/analysis/src/restore-evidence.ts` | `createRestoreEvidence()`：把 `investigate()` 压缩成纯 JSON 审计证据（judgement、候选、probe/seed、limitations） |
-| `packages/analysis/src/program-analysis.ts` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存 |
+| `packages/analysis/src/program-analysis.ts` | `createProgramAnalysis()`：为 restore 的混合分析提供共享 CFG / binding table 与惰性 references / dataflow / abstract / symbolic 缓存；符号缓存按 CFG id + 有效选项稳定键区分，不因 seed / capturedKeys / budgets 不同而复用旧结果 |
 
 接入点：
 

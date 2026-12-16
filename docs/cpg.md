@@ -84,7 +84,7 @@ import {
 const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 ```
 
-切片是 **may 切片**：数据方向走 `REACHING_DEF` / `FLOWS_TO`，控制方向走 `CDG`，并通过 `CONTAINS` 把站点提升到语句；不沿原始 `CFG`、`REF` 或 `CALL` 当数据边，也不跨函数。结果始终带 `cpg-slice-may`；截断时 `truncated=true`、`complete=false`。切片外的节点不构成“不会执行”或 “值无影响”的证明。
+切片是 **may 切片**：数据方向走 `REACHING_DEF` / `FLOWS_TO`，控制方向走 `CDG`，并通过 `CONTAINS` 把站点提升到语句（前向切片从语句 / Call 起点提升其中包含的 Definition / Use / Call 站点，后向切片先提升 Use 再回溯定义）；不沿原始 `CFG`、`REF` 或 `CALL` 当数据边，也不跨函数。结果始终带 `cpg-slice-may`；截断时 `truncated=true`、`complete=false`。切片外的节点不构成“不会执行”或 “值无影响”的证明。
 
 `cpgCallersOf` / `cpgCalleesOf` 只返回已解析的 `CALL` 边；未解析 / 动态调用
 保留在 `Call` 节点的 `resolution` / `reason` 中，绝不猜测被调。
