@@ -71,7 +71,9 @@ interface ObservableFingerprint {
   ok: boolean;
   value: JsonSerializable;
   error: JsonObject | null;
+  asyncError: JsonObject | null;
   logs: JsonSerializable;
+  droppedLogs: number;
 }
 
 interface DifferentialSame {
@@ -340,6 +342,7 @@ async function maybeDifferential(
 
   if (state.differential.runs >= state.maxDifferentialRuns) {
     state.differential.skipped += 1;
+    state.differential.complete = false;
 
     return;
   }
@@ -490,7 +493,8 @@ function finalize(state: FuzzState) {
       !state.feedbackBudgetExhausted &&
       !uncoveredBranches &&
       state.differential.counterexamples.length === 0 &&
-      state.differential.incomplete === 0,
+      state.differential.incomplete === 0 &&
+      state.differential.skipped === 0,
     limitations,
   };
 }
@@ -512,6 +516,9 @@ function buildLimitations(state: FuzzState, uncoveredBranches: boolean) {
       : []),
     ...(state.differential.incomplete > 0
       ? ["runtime-fuzz-differential-incomplete"]
+      : []),
+    ...(state.differential.skipped > 0
+      ? ["runtime-fuzz-differential-budget"]
       : []),
   ];
 }
@@ -582,18 +589,44 @@ function observableOf(run: UninstrumentedOutcome) {
   return {
     ok: run.ok,
     value: encodeForHash(run.value),
-    error: run.error
-      ? { name: run.error.name ?? "Error", message: run.error.message ?? "" }
-      : null,
+    error: describeError(run.error),
+    asyncError: describeError(run.asyncError),
     logs: encodeForHash(run.logs ?? []),
+    droppedLogs: run.droppedLogs ?? 0,
   } satisfies ObservableFingerprint;
+}
+
+function describeError(
+  error:
+    | {
+        name?: string;
+        message?: string;
+        code?: string | null;
+      }
+    | null
+    | undefined
+) {
+  return error
+    ? {
+        name: error.name ?? "Error",
+        message: error.message ?? "",
+        code: error.code ?? null,
+      }
+    : null;
 }
 
 function firstDifference(
   left: ObservableFingerprint,
   right: ObservableFingerprint
 ) {
-  const fields = ["ok", "value", "error", "logs"] as const;
+  const fields = [
+    "ok",
+    "value",
+    "error",
+    "asyncError",
+    "logs",
+    "droppedLogs",
+  ] as const;
 
   for (const field of fields) {
     if (!Object.is(JSON.stringify(left[field]), JSON.stringify(right[field]))) {

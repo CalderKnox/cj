@@ -230,13 +230,23 @@ function collectHiddenEffectStarts(
       }
     },
     MemberExpression(path) {
+      markOwner(path.node);
       if (enabled()) {
         recordMemberAccess(path, context);
       }
     },
     OptionalMemberExpression(path) {
+      markOwner(path.node);
       if (enabled()) {
         recordMemberAccess(path, context);
+      }
+    },
+    ObjectExpression(path) {
+      markOwner(path.node);
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete") {
+        markOwner(path.node.argument);
       }
     },
     SpreadElement(path) {

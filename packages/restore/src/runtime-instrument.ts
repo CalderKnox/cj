@@ -383,44 +383,46 @@ function readEvents(sandbox: EngineSandbox, limitations: Set<string>) {
   try {
     const lengthResult = sandbox.evaluate("globalThis.__cj_events.length");
     const total = Number(lengthResult.value);
-
-    if (!Number.isFinite(total) || total <= 0) {
+    if (lengthResult.ok !== true || !Number.isInteger(total) || total < 0) {
+      limitations.add("runtime-trace-events-unreadable");
+      return { events: [], truncated: true };
+    }
+    if (total === 0) {
       return { events: [], truncated: lengthResult.truncated === true };
     }
-
+    const overBudget = total > DEFAULT_MAX_EVENTS;
+    let truncated = lengthResult.truncated === true || overBudget;
+    if (overBudget) limitations.add("runtime-trace-event-budget");
     const events: DecodedValue[] = [];
-    let truncated = lengthResult.truncated === true;
     const chunkSize = 900;
-
-    for (let start = 0; start < total; start += chunkSize) {
+    // 只读取预算内的前缀：guest 可改写 __cj_events.length，不能放大宿主循环。
+    for (
+      let start = 0;
+      start < Math.min(total, DEFAULT_MAX_EVENTS);
+      start += chunkSize
+    ) {
       const chunk = sandbox.evaluate(
         `globalThis.__cj_events.slice(${start}, ${start + chunkSize})`
       );
-
       if (chunk.truncated === true) {
         truncated = true;
         limitations.add("runtime-trace-serializer-truncated");
         break;
       }
-
-      if (Array.isArray(chunk.value)) {
-        events.push(...chunk.value);
+      if (!Array.isArray(chunk.value)) {
+        truncated = true;
+        limitations.add("runtime-trace-events-unreadable");
+        break;
       }
+      events.push(...chunk.value);
     }
-
     const normalized = events
       .map(normalizeEvent)
       .filter((event): event is InstrumentEvent => event !== null);
 
-    if (total > DEFAULT_MAX_EVENTS) {
-      truncated = true;
-      limitations.add("runtime-trace-event-budget");
-    }
-
     return { events: normalized, truncated };
   } catch {
     limitations.add("runtime-trace-events-unreadable");
-
     return { events: [], truncated: true };
   }
 }
@@ -432,10 +434,12 @@ function callSuffix(call: CallTarget | null | undefined) {
   }
 
   const name = JSON.stringify(call.name);
-  const args = JSON.stringify(Array.isArray(call.args) ? call.args : []);
+  const args = (Array.isArray(call.args) ? call.args : [])
+    .map((entry) => jsLiteral(entry))
+    .join(", ");
 
   // `__cj_probe` 只存在于插桩副本；control run 用 typeof 守卫跳过标记。
-  return `\n;if (typeof globalThis[${name}] === "function") { if (typeof globalThis.__cj_probe === "function") { globalThis.__cj_probe("call", "__cj_fuzz__", ${name}, null, null); } globalThis[${name}](...${args}); }`;
+  return `\n;if (typeof globalThis[${name}] === "function") { if (typeof globalThis.__cj_probe === "function") { globalThis.__cj_probe("call", "__cj_fuzz__", ${name}, null, null); } globalThis[${name}](${args}); }`;
 }
 
 /**
@@ -628,10 +632,12 @@ export async function runUninstrumentedOutcome(
     return {
       ok: result.ok === true && result.timedOut !== true,
       error: result.error ?? null,
+      asyncError: result.asyncError ?? null,
       timedOut: result.timedOut === true,
       truncated: result.truncated === true,
       value: result.value,
       logs: Array.isArray(result.logs) ? result.logs : [],
+      droppedLogs: result.droppedLogs ?? 0,
       sourceHash: result.sourceHash ?? null,
     };
   } finally {
@@ -644,7 +650,11 @@ function sameError(left: EngineError | null, right: EngineError | null) {
     return left === right;
   }
 
-  return left.name === right.name && left.message === right.message;
+  return (
+    left.name === right.name &&
+    left.message === right.message &&
+    (left.code ?? null) === (right.code ?? null)
+  );
 }
 
 function instrumentFunction(
@@ -1057,19 +1067,66 @@ function isReadPosition(
     return false;
   }
 
-  if (parent.isAssignmentExpression() && parent.node.left === path.node) {
+  let current: NodePath = path;
+  let ancestor: NodePath | null = parent;
+
+  while (ancestor) {
+    if (
+      ancestor.isObjectProperty() &&
+      ancestor.node.value === current.node &&
+      ancestor.parentPath?.isObjectPattern()
+    ) {
+      current = ancestor;
+      ancestor = ancestor.parentPath;
+    } else if (
+      ancestor.isAssignmentPattern() &&
+      ancestor.node.left === current.node
+    ) {
+      current = ancestor;
+      ancestor = ancestor.parentPath;
+    } else if (
+      ancestor.isRestElement() &&
+      ancestor.node.argument === current.node
+    ) {
+      current = ancestor;
+      ancestor = ancestor.parentPath;
+    } else if (
+      ancestor.isArrayPattern() ||
+      (ancestor.isObjectPattern() &&
+        ancestor.node.properties.some((entry) => entry === current.node))
+    ) {
+      current = ancestor;
+      ancestor = ancestor.parentPath;
+    } else {
+      break;
+    }
+  }
+
+  if (
+    ancestor?.isAssignmentExpression() &&
+    ancestor.node.left === current.node
+  ) {
     return false;
   }
 
-  if (parent.isUpdateExpression()) {
+  if (
+    ancestor?.isUpdateExpression() &&
+    ancestor.node.argument === current.node
+  ) {
     return false;
   }
 
-  if (parent.isUnaryExpression({ operator: "delete" })) {
+  if (
+    (ancestor?.isForInStatement() || ancestor?.isForOfStatement()) &&
+    ancestor.node.left === current.node
+  ) {
     return false;
   }
 
-  return true;
+  return !(
+    ancestor?.isUnaryExpression({ operator: "delete" }) &&
+    ancestor.node.argument === current.node
+  );
 }
 
 function matchesTaint(
@@ -1203,17 +1260,40 @@ function globalsPrelude(globals: Record<string, DynamicValue> | undefined) {
     .sort()
     .map(
       (name) =>
-        `globalThis[${JSON.stringify(name)}] = ${literal(globals[name])};`
+        `globalThis[${JSON.stringify(name)}] = ${jsLiteral(globals[name])};`
     )
     .join("\n");
 }
+/** 编码 QuickJS 字面量：保留 undefined / NaN / ±Infinity / -0 / bigint，避免 JSON.stringify 改写输入。 */
+type JsLiteral = (value: DynamicValue, active?: Set<object>) => string;
 
-function literal(value: DynamicValue) {
-  try {
-    const json = JSON.stringify(value);
-
-    return json === undefined ? "undefined" : json;
-  } catch {
-    return "undefined";
+const jsLiteral: JsLiteral = (value, active = new Set<object>()) => {
+  if (value === undefined) return "(void 0)";
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean") return String(value);
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "(0 / 0)";
+    if (value === Infinity) return "(1 / 0)";
+    if (value === -Infinity) return "(-1 / 0)";
+    return Object.is(value, -0) ? "(-0)" : String(value);
   }
-}
+  if (typeof value === "bigint") return `${value.toString()}n`;
+  if (typeof value === "symbol")
+    return `Symbol.for(${JSON.stringify(value.description ?? "")})`;
+  if (typeof value !== "object" || active.has(value)) return "(void 0)";
+  active.add(value);
+  const text = Array.isArray(value)
+    ? `[${Array.from({ length: value.length }, (_, index) =>
+        index in value ? jsLiteral(value[index], active) : "(void 0)"
+      ).join(", ")}]`
+    : `{ ${Object.keys(value)
+        .sort()
+        .map(
+          (key) =>
+            `[${JSON.stringify(key)}]: ${jsLiteral(Reflect.get(value, key), active)}`
+        )
+        .join(", ")} }`;
+  active.delete(value);
+  return text;
+};

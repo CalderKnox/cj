@@ -1,3 +1,4 @@
+import { assertTestHookAllowed } from "@cj/core/utils/test-hooks.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import type { EquivalenceResult } from "@cj/engine/equivalence.js";
 import { sha256 } from "@cj/engine/hash.js";
@@ -15,12 +16,37 @@ import type { VerificationLimits } from "./verified-reduction.js";
 /** 底线：封闭运行时验证至少要重放两次才能声明稳定性。 */
 const MIN_REPLAYS = 2;
 
+const FORCED_EQUIVALENCE_VALUES = new Set(["different", "unstable"]);
+
+const RESTORE_TOP_GUARANTEES = new Set([
+  "behavioral-equivalence",
+  "closed-runtime-determinism",
+  "no-change-identity",
+  "replay-stability",
+]);
+
+const CLOSED_RUNTIME_LIMITATIONS = Object.freeze([
+  "timers-observed-within-bounded-horizon",
+  "timers-beyond-horizon-not-observed",
+  "function-values-opaque",
+  "accessor-values-opaque",
+  "environment-internal-non-enumerable-state-not-observed",
+  "prototype-identity-not-observed",
+  "environment-internals-not-observed",
+  "deep-log-preview-truncation-unflagged",
+  "log-text-ending-in-ellipsis-inconclusive",
+  "non-error-throw-values-partially-observed",
+  "guest-serialization-tags-spoofable",
+  "symbol-identity-not-observed",
+]);
+
 type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
 type RestoreEquivalence = RestoreResult["audit"]["equivalence"];
 type DeobfuscateEvidence = Awaited<
   ReturnType<typeof deobfuscateAsyncWithEvidence>
 >;
 type LintSummary = ReturnType<typeof summarizeLint>;
+type LintResult = ReturnType<typeof lintCleanOutput>;
 
 /** `cleanBundle()` 的公开选项。 */
 export interface CleanOptions extends RestoreOptions {
@@ -90,6 +116,8 @@ interface RevertAudit {
 interface RebindBinding {
   inputHash: string;
   outputHash: string;
+  configHash?: string;
+  environmentHash?: string;
 }
 
 /**
@@ -132,11 +160,33 @@ export async function cleanBundle(code: string, options: CleanOptions = {}) {
     throw new TypeError("cleanBundle() expects source code as a string");
   }
 
+  validateCleanOptions(options);
   const clean = cleanSettings(options);
 
   return options.sandbox === true
     ? cleanSandboxBundle(code, options, clean)
     : cleanWithoutSandbox(code, options, clean);
+}
+
+/** 在执行任何沙箱前导之前拒绝非法运行时与未授权的测试钩子。 */
+function validateCleanOptions(options: CleanOptions) {
+  if (options.runtime && options.runtime !== "quickjs") {
+    throw new Error(
+      "cleanBundle() requires the quickjs runtime for a closed-runtime claim"
+    );
+  }
+
+  if (options.__forceEquivalence !== undefined) {
+    assertTestHookAllowed("__forceEquivalence");
+
+    if (!FORCED_EQUIVALENCE_VALUES.has(options.__forceEquivalence)) {
+      throw new Error('__forceEquivalence must be "different" or "unstable"');
+    }
+  }
+
+  if (Reflect.get(options, "__forceContractFailure") !== undefined) {
+    assertTestHookAllowed("__forceContractFailure");
+  }
 }
 
 function restoreForClean(
@@ -157,8 +207,18 @@ function checkCleanOutput(
   candidate: string,
   clean: CleanEvidence
 ) {
-  const lint = lintCleanOutput(original, candidate);
-  clean.lint = summarizeLint(lint);
+  let lint: LintResult;
+
+  try {
+    lint = lintCleanOutput(original, candidate);
+    clean.lint = summarizeLint(lint);
+  } catch (error) {
+    return {
+      code: "output-lint-unavailable",
+      check: "lint",
+      message: errorMessage(error),
+    };
+  }
 
   if (lint.status === "pass") {
     return null;
@@ -315,6 +375,7 @@ async function cleanSandboxBundle(
       filename: options.filename,
       maxRounds: options.maxRounds,
       dynamicConstants: options.dynamicConstants,
+      onSandboxSources: options.onSandboxSources,
       sandbox: true,
       sandboxOptions: {
         ...options.sandboxOptions,
@@ -376,12 +437,17 @@ async function cleanSandboxBundle(
         limits: verifyLimits,
       });
     } catch (error) {
-      return revertClean(code, clean, {
-        code: "runtime-error",
-        check: "prepare-equivalence",
-        stage: "prepare",
-        message: errorMessage(error),
-      });
+      return revertClean(
+        code,
+        clean,
+        {
+          code: "runtime-error",
+          check: "prepare-equivalence",
+          stage: "prepare",
+          message: errorMessage(error),
+        },
+        { ...prepare, status: "failed" }
+      );
     }
 
     if (stageA.status !== "equivalent") {
@@ -408,23 +474,6 @@ async function cleanSandboxBundle(
     clean
   );
 
-  if (result.audit.status !== "verified") {
-    return revertClean(
-      code,
-      clean,
-      {
-        code: "post-prepare-rebuild-failed",
-        check: "rebuild",
-        stage: "rebuild",
-        message: `restore did not verify: ${result.audit.rejection?.code ?? "unknown"}`,
-        cause: result.audit.rejection ?? null,
-      },
-      prepare,
-      { restoreEquivalence: result.audit.equivalence },
-      result
-    );
-  }
-
   // module 源码无法在封闭运行时执行；即使两侧“同样报错”，也不能当作等价。
   if (
     preCode !== code &&
@@ -438,6 +487,23 @@ async function cleanSandboxBundle(
         check: "prepare",
         stage: "prepare",
         message: "module source cannot be executed for equivalence",
+      },
+      { ...prepare, status: "failed" },
+      { restoreEquivalence: result.audit.equivalence },
+      result
+    );
+  }
+
+  if (result.audit.status !== "verified") {
+    return revertClean(
+      code,
+      clean,
+      {
+        code: "post-prepare-rebuild-failed",
+        check: "rebuild",
+        stage: "rebuild",
+        message: `restore did not verify: ${result.audit.rejection?.code ?? "unknown"}`,
+        cause: result.audit.rejection ?? null,
       },
       prepare,
       { restoreEquivalence: result.audit.equivalence },
@@ -466,7 +532,7 @@ async function cleanSandboxBundle(
           message: errorMessage(error),
         },
         prepare,
-        {},
+        { restoreEquivalence: result.audit.equivalence },
         result
       );
     }
@@ -483,7 +549,7 @@ async function cleanSandboxBundle(
           equivalenceStatus: finalEquivalence.status,
         },
         prepare,
-        {},
+        { restoreEquivalence: result.audit.equivalence },
         result
       );
     }
@@ -492,21 +558,79 @@ async function cleanSandboxBundle(
   const rejection = checkCleanOutput(code, finalCode, clean);
 
   if (rejection) {
-    return revertClean(code, clean, rejection, prepare, {}, result);
+    return revertClean(
+      code,
+      clean,
+      rejection,
+      prepare,
+      { restoreEquivalence: result.audit.equivalence },
+      result
+    );
   }
+
+  const changed = finalCode !== code;
+  const inputHash = sha256(code);
+  const outputHash = sha256(finalCode);
+  const runtime = finalEquivalence.runtime ?? result.audit.runtime ?? null;
+  const adjudication = rebindAdjudication(result, {
+    inputHash,
+    outputHash,
+    configHash: runtime?.configHash,
+    environmentHash: runtime?.environmentHash,
+  });
 
   return {
     code: finalCode,
-    changed: finalCode !== code,
+    changed,
     audit: {
       ...result.audit,
+      inputHash,
+      outputHash,
+      runtime,
       equivalence: finalEquivalence,
       restoreEquivalence: result.audit.equivalence,
       prepare,
+      ...(adjudication ? { adjudication } : {}),
+      guarantees: cleanGuarantees(
+        result.audit.guarantees ?? [],
+        changed,
+        finalEquivalence.replays
+      ),
+      limitations: cleanLimitations(
+        "limitations" in result.audit ? result.audit.limitations : [],
+        changed || finalEquivalence.status === "equivalent"
+      ),
       mode: "clean",
       clean,
     },
   };
+}
+
+function cleanGuarantees(
+  base: readonly string[],
+  changed: boolean,
+  replays: number
+) {
+  const carried = base.filter((entry) => !RESTORE_TOP_GUARANTEES.has(entry));
+
+  if (!changed) {
+    return [...new Set([...carried, "no-change-identity"])];
+  }
+
+  return [
+    ...new Set([
+      ...carried,
+      "closed-runtime-determinism",
+      "behavioral-equivalence",
+      ...(replays >= 2 ? ["replay-stability"] : []),
+    ]),
+  ];
+}
+
+function cleanLimitations(base: readonly string[], verified: boolean) {
+  return [
+    ...new Set([...base, ...(verified ? CLOSED_RUNTIME_LIMITATIONS : [])]),
+  ];
 }
 
 /** 按输入尺寸放大封闭运行时限；环境 prelude 也受 maxSourceLength 约束。 */
@@ -558,8 +682,9 @@ function rebindAdjudication(result: RestoreResult, binding: RebindBinding) {
     binding: {
       inputHash: binding.inputHash,
       outputHash: binding.outputHash,
-      configHash: result.audit.runtime?.configHash,
-      environmentHash: result.audit.runtime?.environmentHash,
+      configHash: binding.configHash ?? result.audit.runtime?.configHash,
+      environmentHash:
+        binding.environmentHash ?? result.audit.runtime?.environmentHash,
     },
   });
 }

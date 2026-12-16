@@ -167,11 +167,19 @@ export function assertReadOnlyArgs(args: string[]) {
 export function isValidLintReport(
   report: JsonSerializable
 ): report is JsonSerializable & LintReport {
-  if (report === null || typeof report !== "object") {
+  if (report === null || typeof report !== "object" || Array.isArray(report)) {
     return false;
   }
 
-  return Array.isArray(Reflect.get(report, "diagnostics"));
+  const diagnostics = Reflect.get(report, "diagnostics");
+
+  return (
+    Array.isArray(diagnostics) &&
+    diagnostics.every(
+      (entry) =>
+        entry !== null && typeof entry === "object" && !Array.isArray(entry)
+    )
+  );
 }
 
 /**
@@ -330,9 +338,11 @@ export function lintCleanOutput(
       cwd: root,
       timeoutMs,
     });
-    const inputReportMissing = !isValidLintReport(inputRun.report);
+    const outputReportValid = isValidLintReport(outputRun.report);
+    const inputReportMissing =
+      !isValidLintReport(inputRun.report) || !isUsableLintRun(inputRun);
 
-    if (!isValidLintReport(outputRun.report)) {
+    if (!outputReportValid) {
       return {
         ...base,
         status: "fail" as const,
@@ -344,6 +354,20 @@ export function lintCleanOutput(
           message:
             summarizeToolOutput(outputRun) ||
             "oxlint produced no usable JSON report",
+        },
+      };
+    }
+
+    if (!isUsableLintRun(outputRun)) {
+      return {
+        ...base,
+        status: "fail" as const,
+        inputReportMissing,
+        error: {
+          code: "output-lint-tool-error",
+          message:
+            summarizeToolOutput(outputRun) ||
+            "oxlint did not terminate cleanly with a usable report",
         },
       };
     }
@@ -463,11 +487,11 @@ export function summarizeLint(lint: CleanLintResult) {
     residueLimit: lint.residueLimit ?? null,
     residueOverLimit: (lint.residueOverLimit ?? []).length,
     inputReportMissing: lint.inputReportMissing === true,
-    introduced: lint.introduced.slice(0, 20).map((diagnostic) => ({
-      rule: diagnostic.code ?? "unknown",
-      severity: diagnostic.severity ?? "error",
-      message: diagnostic.message ?? "oxlint diagnostic",
-      line: diagnostic.labels?.[0]?.span?.line ?? null,
+    introduced: (lint.introduced ?? []).slice(0, 20).map((diagnostic) => ({
+      rule: diagnostic?.code ?? "unknown",
+      severity: diagnostic?.severity ?? "error",
+      message: diagnostic?.message ?? "oxlint diagnostic",
+      line: diagnostic?.labels?.[0]?.span?.line ?? null,
     })),
     error: lint.error,
   };
@@ -491,6 +515,24 @@ export function normalizeResidueLimit(limit: number | null | undefined) {
 
 function diagnosticKey(diagnostic: OutputLintDiagnostic | null | undefined) {
   return diagnostic?.code ?? `parse:${diagnostic?.message ?? "unknown"}`;
+}
+
+function isUsableLintRun(run: OxlintRun) {
+  if (!isValidLintReport(run.report)) {
+    return false;
+  }
+
+  const { error, signal, status } = run.result;
+
+  if (error || signal || status === null) {
+    return false;
+  }
+
+  if (status !== 0 && status !== 1) {
+    return false;
+  }
+
+  return !(status === 1 && run.diagnostics.length === 0);
 }
 
 function runOxlint(

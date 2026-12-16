@@ -66,6 +66,9 @@ interface BasePipelineOptions {
 export interface DeobfuscateOptions extends BasePipelineOptions {
   readonly sandbox?: boolean;
   readonly sandboxOptions?: Partial<QuickJSSandboxLimits>;
+  readonly onSandboxSources?: (
+    candidates: readonly SandboxSourceCandidate[]
+  ) => void;
 }
 
 /** Expression evidence accumulated across sandbox pipeline rounds. */
@@ -319,13 +322,22 @@ function transformOnce(
  * 重复状态再次出现时提前停止并返回上一轮结果。
  */
 export function runPipeline(code: string, options: DeobfuscateOptions) {
+  return runPipelineResult(code, options).code;
+}
+
+function runPipelineResult(code: string, options: DeobfuscateOptions) {
   const result = iterateToFixpoint(
     code,
     (current: string) => transformOnce(current, options, null),
     { maxRounds: options.maxRounds ?? ROUND_BUDGETS.default }
   );
 
-  return result.value;
+  return {
+    code: result.value,
+    rounds: result.rounds,
+    converged: result.converged,
+    stopReason: fixpointStopReason(result),
+  };
 }
 
 /**
@@ -346,7 +358,6 @@ async function runSandboxPipeline(code: string, options: DeobfuscateOptions) {
   // 显式传入的 maxRounds 必须被尊重；只有缺省时才使用沙箱路径默认的 8 轮。
   const maxRounds = options.maxRounds ?? ROUND_BUDGETS.sandbox;
   const expressionStats = createExpressionStats();
-
   const result = await iterateToFixpointAsync(
     code,
     async (current: string) => {
@@ -516,12 +527,14 @@ export async function deobfuscateAsyncWithEvidence(
   options: DeobfuscateOptions = {}
 ) {
   if (!options.sandbox) {
+    const result = runPipelineResult(code, options);
+
     return {
-      code: runPipeline(code, options),
+      code: result.code,
       sandbox: null,
-      rounds: 0,
-      converged: true,
-      stopReason: "converged",
+      rounds: result.rounds,
+      converged: result.converged,
+      stopReason: result.stopReason,
       expressionStats: null,
     };
   }

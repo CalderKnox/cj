@@ -43,6 +43,10 @@ vi.mock(import("@cj/restore/output-lint.js"), async (importOriginal) => {
   return {
     ...actual,
     lintCleanOutput: () => {
+      if (state.mode === "throw") {
+        throw new Error("lint crashed");
+      }
+
       if (state.mode === "fail") {
         const diagnostic = {
           code: "eslint(no-func-assign)",
@@ -115,6 +119,22 @@ describe.each([false, true])(
       expect(result.audit.clean.lint).toMatchObject({
         status: "fail",
         introduced: [{ rule: "eslint(no-func-assign)" }],
+      });
+      expect(result.audit.guarantees).toEqual([]);
+    });
+
+    it("reverts when the lint gate throws instead of crashing clean", async () => {
+      state.mode = "throw";
+
+      const result = await cleanBundle(INPUT, options);
+
+      expect(result.audit.status).toBe("reverted");
+      expect(result.code).toBe(INPUT);
+      expect(result.changed).toBe(false);
+      expect(result.audit.rejection).toMatchObject({
+        code: "output-lint-unavailable",
+        check: "lint",
+        message: "lint crashed",
       });
       expect(result.audit.guarantees).toEqual([]);
     });

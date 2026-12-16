@@ -394,6 +394,46 @@ describe("output lint edge cases", () => {
     expect(result.error?.code).toBe("output-lint-input-report-missing");
   });
 
+  it("fails closed when a JSON report contains malformed diagnostics", () => {
+    spawnState.handler = () =>
+      spawnResult({
+        stdout: JSON.stringify({ diagnostics: [null] }),
+      });
+
+    const result = lintCleanOutput(CLEAN_INPUT, CLEAN_OUTPUT);
+
+    expect(isValidLintReport({ diagnostics: [null] })).toBe(false);
+    expect(result.status).toBe("fail");
+    expect(result.inputReportMissing).toBe(true);
+    expect(result.error?.code).toBe("output-lint-report-missing");
+  });
+
+  it("fails closed when oxlint exits with an error status and no diagnostics", () => {
+    spawnState.handler = () =>
+      spawnResult({
+        status: 2,
+        stdout: JSON.stringify({ diagnostics: [] }),
+      });
+
+    const result = lintCleanOutput(CLEAN_INPUT, CLEAN_OUTPUT);
+
+    expect(result.status).toBe("fail");
+    expect(result.error?.code).toBe("output-lint-tool-error");
+  });
+
+  it("fails closed when spawn reports an error alongside a valid report", () => {
+    spawnState.handler = () =>
+      spawnResult({
+        stdout: JSON.stringify({ diagnostics: [] }),
+        error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+      });
+
+    const result = lintCleanOutput(CLEAN_INPUT, CLEAN_OUTPUT);
+
+    expect(result.status).toBe("fail");
+    expect(result.error?.code).toBe("output-lint-tool-error");
+  });
+
   it("allows no-unused-vars residue by default but enforces an explicit limit", () => {
     const input = "(function () { return 1; })();\n";
 
