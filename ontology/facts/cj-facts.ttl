@@ -83,7 +83,7 @@ cj:cliModule a cj:CliModule ;
     cj:dependsOn cj:coreModule , cj:restoreModule , cj:analysisModule ,
         cj:cliOptionsModule , cj:cliAdaptersModule , cj:cliModelComponent ;
     cj:hasComponent cj:cliModelComponent ;
-    cj:evidence "packages/verification/src/cli.test.ts covers staged verified output/audit publication, rollback on publish failure and standalone dash input" ;
+    cj:evidence "packages/verification/src/cli.test.ts covers staged verified output/audit publication, rollback on publish failure with copy fallback and backup reporting, stdout write failure exit 1 and standalone dash input; packages/verification/src/cli/transaction.test.ts covers transactional artifact staging, mode preservation and rollback" ;
     cj:documentedIn cj:readmeDoc , cj:cliDoc .
 
 cj:cliOptionsModule a cj:CliModule ;
@@ -318,9 +318,9 @@ cj:analysisIrCfgComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/ir-dataflow.ts"@en ;
-    rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表：按左值抽象真值与空值三态剪枝短路表达式的不可行边；在 Call / New / OptionalCall / TaggedTemplate 后失效被闭包写入的绑定与未绑定全局。"@zh ;
+    rdfs:comment "op 级、流敏感、条件数据流工作列表与转移表：按左值抽象真值与空值三态剪枝短路表达式的不可行边；在 Call / New / OptionalCall / TaggedTemplate 后失效被闭包写入的绑定与未绑定全局；成员 / 可选成员 / spread / await / yield / import / delete / 强转 / 模板 / 计算键 / 类体与模式目标按可能执行用户代码处理边界（共享 lattice.ts 的 mayRunUserCodeOnCoercion），复合赋值在 RHS 前处理左值读写，identifier_ref 按绑定解析。"@zh ;
     cj:sourceFile "packages/analysis/src/ir-dataflow.ts" ;
-    cj:evidence "packages/analysis/src/ir-dataflow.ts logicalTransfer() and abstractNullishness() prune && / || / ?? edges only when the left operand is provably constant, truthy or nullish, and keep both paths otherwise" ;
+    cj:evidence "packages/analysis/src/ir-dataflow.ts logicalTransfer() and abstractNullishness() prune && / || / ?? edges only when the left operand is provably constant, truthy or nullish, and keep both paths otherwise; packages/verification tests cover boundary invalidation, compound assignment ordering and identifier_ref lookup" ;
     cj:isInfrastructure true .
 
 cj:analysisIrPrintComponent a cj:AnalysisInfrastructure ;
@@ -343,7 +343,7 @@ cj:analysisCpgComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisCpgGraphComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cpg-graph.ts"@en ;
-    rdfs:comment "CPG 节点 / 边分配、预算、稳定 id 与排序键的共享原语。"@zh ;
+    rdfs:comment "CPG 节点 / 边分配、预算、稳定 id 与排序键的共享原语；节点比较提供 compareNodeIds 确定性兜底。"@zh ;
     cj:sourceFile "packages/analysis/src/cpg-graph.ts" ;
     cj:isInfrastructure true .
 
@@ -380,17 +380,17 @@ cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisCpgQueryComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cpg-query.ts"@en ;
-    rdfs:comment "CPG 的只读邻接查询、may 切片、def-use 链与 callers / callees；CDG / DUG 的首个消费者。cpgReachable 将起点计入 maxNodes，起点超预算时截断并置 truncated=true；前向切片从语句 / Call 起点提升其中包含的 Definition / Use / Call 站点。"@zh ;
+    rdfs:comment "CPG 的只读邻接查询、may 切片、def-use 链与 callers / callees；CDG / DUG 的首个消费者。cpgReachable 将起点计入 maxNodes，起点超预算时截断并置 truncated=true；前向切片从语句 / Call 起点提升其中包含的 Definition / Use / Call 站点；cpgCalleesOf 按数值 cfgId 匹配，PDG 控制边与查询节点按规范顺序（compareNodeIds 兜底）排序。"@zh ;
     cj:sourceFile "packages/analysis/src/cpg-query.ts" ;
-    cj:evidence "packages/verification/src/analysis/cpg-query.test.ts covers start-budget truncation" ;
+    cj:evidence "packages/verification/src/analysis/cpg-query.test.ts covers start-budget truncation, numeric cfgId callee matching and canonical ordering" ;
     cj:isInfrastructure true .
 
 cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/cpg-verify.ts"@en ;
-    rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性、CONTAINS 环与 JSON 安全（祖先环被拒绝，非环共享引用允许）；环检测复用 dependencyCycles，只报告，不修复。"@zh ;
+    rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性、CONTAINS 环与 JSON 安全（祖先环被拒绝，非环共享引用允许，JSON 深度上限 MAX_JSON_DEPTH = 128）；环检测复用 dependencyCycles，只报告，不修复。"@zh ;
     cj:sourceFile "packages/analysis/src/cpg-verify.ts" ;
     cj:dependsOn cj:graphTraversalComponent ;
-    cj:evidence "analysis/cpg-verify.ts implements hasContainsCycle as !dependencyCycles(adjacency).next().done" ;
+    cj:evidence "analysis/cpg-verify.ts implements hasContainsCycle as !dependencyCycles(adjacency).next().done and bounds isJsonSafe depth" ;
     cj:documentedIn cj:cpgDoc ;
     cj:isInfrastructure true .
 
@@ -421,14 +421,15 @@ cj:unmodeledWritesComponent a cj:Component ;
 
 cj:insightTypesComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/type-system.ts"@en ;
-    rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断。只复用通过 sourceHash 绑定且 complete 的归一化动态证据；过期 / 缺失指纹 / 不完整数据一律拒绝并失败关闭。"@zh ;
+    rdfs:comment "类型与作用系统：绑定级抽象类型、函数效果摘要与不可调用调用的诊断，按 AST 参数槽位映射实参（直接参数标识符与赋值模式标识符），解构参数不扁平占位。只复用通过 sourceHash 绑定且 complete 的归一化动态证据；过期 / 缺失指纹 / 不完整数据一律拒绝并失败关闭。"@zh ;
     cj:sourceFile "packages/analysis/src/type-system.ts" ;
     cj:isInfrastructure true .
 
 cj:insightProbePlanComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/probe-plan.ts"@en ;
-    rdfs:comment "探针 / 模糊测试 / concolic 计划：静态引导动态验证，但不执行输入。"@zh ;
+    rdfs:comment "探针 / 模糊测试 / concolic 计划：静态引导动态验证，但不执行输入；符号结果不完整 / 截断或预测不可用 / 不完整 / 截断时降级 complete 并记录 probe-symbolic-incomplete / probe-symbolic-truncated / probe-prediction-unavailable / probe-prediction-incomplete / probe-prediction-truncated。"@zh ;
     cj:sourceFile "packages/analysis/src/probe-plan.ts" ;
+    cj:evidence "packages/verification/src/analysis/probe-plan.test.ts covers completeness downgrade and new limitation codes" ;
     cj:isInfrastructure true .
 
 cj:insightTaxonomyComponent a cj:AnalysisInfrastructure ;
@@ -480,15 +481,16 @@ cj:patternScanComponent a cj:AnalysisInfrastructure ;
 
 cj:traceComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/trace.ts"@en ;
-    rdfs:comment "运行时 trace 归一化与静态交叉验证：调用序列、值剖面、动态污点；未绑定源码的预归一化 trace 以 trace-unbound 失败关闭；maxEvents 是 calls / values / taint 共享的单一总预算。"@zh ;
+    rdfs:comment "运行时 trace 归一化与静态交叉验证：调用序列、值剖面、动态污点；未绑定源码的预归一化 trace 以 trace-unbound 失败关闭，畸形 trace 字段（complete / truncated 非布尔、sourceHash 非字符串、非数组类别）记 trace-malformed 失败关闭；maxEvents 是 calls / values / taint 共享的单一总预算。"@zh ;
     cj:sourceFile "packages/analysis/src/trace.ts" ;
-    cj:evidence "packages/verification/src/analysis/trace.test.ts covers unbound trace refusal" ;
+    cj:evidence "packages/verification/src/analysis/trace.test.ts covers unbound and malformed trace refusal" ;
     cj:isInfrastructure true .
 
 cj:fuzzComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/fuzz.ts"@en ;
-    rdfs:comment "有界 concolic 模糊测试战役：确定性语料、边界变异与预测覆盖。"@zh ;
+    rdfs:comment "有界 concolic 模糊测试战役：确定性语料、边界变异与预测覆盖；提供的预测不可用 / 不完整 / 截断或符号结果不完整时降级 complete 并记录 fuzz-prediction-unavailable / fuzz-prediction-incomplete / fuzz-prediction-truncated。"@zh ;
     cj:sourceFile "packages/analysis/src/fuzz.ts" ;
+    cj:evidence "packages/verification/src/analysis/fuzz.test.ts covers prediction completeness downgrade and limitation codes" ;
     cj:isInfrastructure true .
 
 # ---------------------------------------------------------------------------
@@ -653,7 +655,7 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:modulePath "packages/verification/src/vv" ;
     cj:dependsOn cj:libraryModule , cj:cliModule ;
-    cj:evidence "packages/verification/src/vv/config.ts validates the declared config keys; vv/cli.ts selects stages through STAGE_ORDER; vv/report.ts renders the same six-stage contract and marks missing artifacts; evidence canonicalization/hashing preserves own __proto__ keys and follows JSON toJSON / boxed-primitive semantics; corpus/check/confirm ordering uses UTF-16 code units; baseline lookup and check aggregation are own-property/Map safe; check/api-compat fails closed on invalid baselines and compares own properties; refuse-path output comparison requires string code and no throw" ;
+    cj:evidence "packages/verification/src/vv/config.ts validates the declared config keys; vv/cli.ts selects stages through STAGE_ORDER; vv/report.ts renders the same six-stage contract and marks missing artifacts; evidence canonicalization/hashing preserves own __proto__ keys and follows JSON toJSON / boxed-primitive semantics including controlled cycle TypeError, internal-brand util checks (spoofed tags handled as plain objects) and invalid Date description without throwing; corpus/check/confirm ordering uses UTF-16 code units; baseline lookup and check aggregation are own-property/Map safe; check/api-compat fails closed on invalid baselines and compares own properties; refuse-path output comparison requires string code and no throw; runtime-monitor independently clones and deep-freezes options per case; reconstruction oracle compares same Error name/code/normalized message" ;
     cj:documentedIn cj:verificationValidationDoc .
 
 # ---------------------------------------------------------------------------
@@ -692,25 +694,31 @@ cj:bindingPathsComponent a cj:Component ;
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "core/utils/globals.ts"@en ;
-    rdfs:comment "全局污染、通配污染、直接 eval / with 与动态代码检测；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历；原型别名与目标解析委托 globals-prototypes.ts / globals-callables.ts。原型 taint 与成员写入判定同时覆盖可选成员 / 可选调用、序列与括号包装的全局对象接收者、稳定全局对象别名（含解构写入、对象属性 / 数组索引别名、参数默认值与调用点实参）、嵌套计算键、解构赋值模式与函数所有 return 路径；原型解析识别 window.String / globalThis.Object 等限定构造器。"@zh ;
+    rdfs:comment "全局污染、通配污染、直接 eval / with 与动态代码检测；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历；原型别名与目标解析委托 globals-prototypes.ts / globals-callables.ts。原型 taint 与成员写入判定同时覆盖可选成员 / 可选调用、序列与括号包装的全局对象接收者、稳定全局对象别名（含解构写入、对象属性 / 数组索引别名、参数默认值与调用点实参）、嵌套计算键、解构赋值模式与函数所有 return 路径；Reflect.set / defineProperty / deleteProperty 与 Object.assign / defineProperties / setPrototypeOf 的源键（未知源记通配）及删除操作纳入全局 / 原型 taint，未遮蔽全局判定拒绝通配成员写；原型解析识别 window.String / globalThis.Object 等限定构造器。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals.ts" ;
-    cj:evidence "packages/core/src/utils/globals.ts and globals-dynamic-code.ts unwrap parenthesized / sequence global receivers, handle optional member/call forms, stable global-object aliases, computed-key wildcard chains and destructuring write targets; globals-prototypes.ts inspects every return path of local prototype-returning factories and destructuring/logical default aliases; packages/verification/src/core-audit.test.ts covers alias and qualified-intrinsic acceptance/refusal" ;
+    cj:evidence "packages/core/src/utils/globals.ts and globals-dynamic-code.ts unwrap parenthesized / sequence global receivers, handle optional member/call forms, stable global-object aliases, computed-key wildcard chains and destructuring write targets; Reflect/Object mutation channels and deletions are tainted with wildcard on unknown sources; globals-prototypes.ts inspects every return path of local prototype-returning factories and destructuring/logical default aliases; packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover alias, mutation-channel and qualified-intrinsic acceptance/refusal" ;
     cj:dependsOn cj:globalsPrototypesComponent , cj:globalsDynamicCodeComponent ,
         cj:globalsAliasSourcesComponent , cj:globalsCallablesComponent .
 
 cj:globalsPrototypesComponent a cj:Component ;
     rdfs:label "core/utils/globals-prototypes.ts"@en ;
-    rdfs:comment "原型别名固定点解析：构造器 / prototype 别名（含全局对象限定构造器与解构内建别名）、对象与数组持有者、解构（含默认值）、逻辑赋值与条件 / 逻辑表达式中的原型别名、Object.getPrototypeOf 派生值与直线返回工厂；可选出成员 / 调用链同样解析，工厂的任一可达 return 返回原型即保守视为原型值；据此判定原型写入目标和内建原型链替换。"@zh ;
+    rdfs:comment "原型别名固定点解析：构造器 / prototype 别名（含全局对象限定构造器、解构内建别名与未绑定解构目标如 ({ prototype: p } = String)）、对象与数组持有者（含 spread 与 getter 持有者）、解构（含默认值）、逻辑赋值与条件 / 逻辑表达式中的原型别名、Object.getPrototypeOf 派生值与直线返回工厂；getter 持有者的返回值在 getter 自身作用域解析，可选出成员 / 调用链同样解析，工厂的任一可达 return 返回原型即保守视为原型值；据此判定原型写入目标和内建原型链替换。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-prototypes.ts" ;
-    cj:evidence "globals-prototypes.ts collects prototype aliases from function/method parameter defaults, post-initialization holder member assignments and resolves conditional/logical/object-method/factory-returned callables via globals-callables.ts; packages/verification/src/core-audit.test.ts covers parameter defaults, holder writes and callable/factory chains" ;
+    cj:evidence "globals-prototypes.ts collects prototype aliases from function/method parameter defaults, post-initialization holder member assignments, getter-based holders, spread holders and unbound destructuring targets and resolves conditional/logical/object-method/factory-returned callables via globals-callables.ts; packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover parameter defaults, holder writes, getter holders and callable/factory chains" ;
     cj:dependsOn cj:globalsCallablesComponent .
 
 cj:globalsAliasSourcesComponent a cj:Component ;
     rdfs:label "core/utils/globals-alias-sources.ts"@en ;
-    rdfs:comment "全局对象值源解析：条件 / 逻辑 / 序列 / 赋值值、解构声明与赋值、模式默认值、对象 / 数组字面量属性与写入、静态 / 动态成员读取、参数默认值与直接调用实参、getter 返回表达式的流不敏感别名传播；双向本地别名链与 call/apply/new/可选调用/数组 spread 实参映射由 globals-alias-values.ts 提供。"@zh ;
+    rdfs:comment "全局对象值源解析：条件 / 逻辑 / 序列 / 赋值值、解构声明与赋值、未绑定解构赋值别名（含动态属性名）、模式默认值、对象 / 数组字面量属性与写入、静态 / 动态成员读取、参数默认值与直接调用实参、getter 返回表达式（在 getter 自身局部作用域解析局部变量与遮蔽，并在赋值外部绑定时保留原绑定）的流不敏感别名传播；双向本地别名链与 call/apply/new/可选调用/数组 spread 实参映射由 globals-alias-values.ts 提供。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-alias-sources.ts" ;
-    cj:evidence "packages/verification/src/core-audit.test.ts covers destructuring writes, object-property aliases, parameter defaults, call-site/getter aliases and alias-chain mutation with acceptance/refusal and property tests" ;
-    cj:dependsOn cj:globalsAliasValuesComponent .
+    cj:evidence "packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover destructuring writes, object-property aliases, parameter defaults, call-site/getter aliases, getter-local shadowing and unbound destructuring assignment aliases with acceptance/refusal and property tests" ;
+    cj:dependsOn cj:globalsAliasValuesComponent , cj:globalsGetterSourcesComponent .
+
+cj:globalsGetterSourcesComponent a cj:Component ;
+    rdfs:label "core/utils/globals-getter-sources.ts"@en ;
+    rdfs:comment "getter 返回可能值来源解析：在 getter 自身局部作用域收集局部变量 / 局部函数 / 赋值，展开括号、序列、条件、逻辑、赋值、成员、对象 / 数组容器与 spread 组合；赋值外部绑定时保留原绑定值，供 globals-prototypes.ts 与别名源解析复用。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-getter-sources.ts" ;
+    cj:evidence "packages/verification/src/core-hardening.test.ts covers getter-local scoping, outer shadowing and getter-based holders" .
 
 cj:globalsAliasValuesComponent a cj:Component ;
     rdfs:label "core/utils/globals-alias-values.ts"@en ;
@@ -719,8 +727,9 @@ cj:globalsAliasValuesComponent a cj:Component ;
 
 cj:globalsCallablesComponent a cj:Component ;
     rdfs:label "core/utils/globals-callables.ts"@en ;
-    rdfs:comment "可调用值来源解析：条件 / 逻辑、括号 / 序列、变量 / 赋值 / 参数默认别名、对象字面量属性与方法、数组元素、调用返回对象成员与初始化后成员赋值 callable 的保守来源集合，供局部工厂原型返回分析复用。"@zh ;
-    cj:sourceFile "packages/core/src/utils/globals-callables.ts" .
+    rdfs:comment "可调用值来源解析：条件 / 逻辑、括号 / 序列、变量 / 赋值 / 参数默认别名、对象字面量属性与方法、数组元素、嵌套成员容器（fns[0][0] / o.a[0] / make()[0][0]）、经绑定解析的数组 / 对象 spread、调用返回对象成员与初始化后成员赋值 callable 的保守来源集合，供局部工厂原型返回分析复用。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-callables.ts" ;
+    cj:evidence "packages/verification/src/core-hardening.test.ts covers nested callable containers and resolved spread sources with acceptance/refusal cases" .
 
 cj:fileSafetyComponent a cj:Component ;
     rdfs:label "core/utils/fs.ts"@en ;
@@ -730,7 +739,7 @@ cj:fileSafetyComponent a cj:Component ;
 
 cj:globalsDynamicCodeComponent a cj:Component ;
     rdfs:label "core/utils/globals-dynamic-code.ts"@en ;
-    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、稳定全局对象别名（声明 / 赋值 / 链式）、root-chain 全局写入（含可选成员、解构 / 默认值 / rest 写目标与通配键）；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty 可选链检测、__defineGetter__ / __defineSetter__ 键记录、原型成员名记录）与描述符可观测性判定，供 globals.ts 与 reduction-observability.ts 复用。"@zh ;
+    rdfs:comment "动态代码与全局对象成员写入检测：Function / new Function、间接 / 可选 eval、稳定全局对象别名（声明 / 赋值 / 链式）、root-chain 全局写入（含可选成员、解构 / 默认值 / rest 写目标与通配键）；并承载语言中立的原型写入辅助（Reflect.set / Reflect.defineProperty / Reflect.deleteProperty 可选链检测、__defineGetter__ / __defineSetter__ 键记录、属性删除记录、原型成员名记录）与描述符可观测性判定，供 globals.ts 与 reduction-observability.ts 复用。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-dynamic-code.ts" .
 
 cj:constantEvalComponent a cj:Component ;
@@ -790,14 +799,14 @@ cj:iifeReductionComponent a cj:Component ;
 
 cj:reductionObservabilityComponent a cj:Component ;
     rdfs:label "restore/reduction-observability.ts"@en ;
-    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含可选调用 / 可选成员、解构目标写入、展开 / 更新 / 复合赋值 / Object.assign / Reflect.set）做传递闭包。"@zh ;
+    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含可选调用 / 可选成员、解构目标写入、展开 / 更新 / 复合赋值 / Object.assign / Reflect.set、类 getter / setter / 静态与实例方法 / 字段 / this / new）做传递闭包。"@zh ;
     cj:sourceFile "packages/restore/src/reduction-observability.ts" ;
     cj:dependsOn cj:coreModule ;
     cj:documentedIn cj:restoreSpecDoc .
 
 cj:runtimeInstrumentComponent a cj:Component ;
     rdfs:label "restore/runtime-instrument.ts"@en ;
-    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（含可选链根调用 / 成员但保留短路语义、source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；探针 id 绑定源码位置，反馈按未覆盖分支做有限边界变异并复用同一用例预算；候选存在时在相同输入 / 环境 / 观测面下对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记为可重放反例，超时 / 截断 / 实参注入失败 / 插桩干扰归为 incomplete。complete 仅在无截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
+    rdfs:comment "内存 AST 副本插桩 + quickjs 真实执行：采集调用 / 分支 / 参数值 / source-sink 值流污点（含可选链根调用 / 成员但保留短路语义、source 先于 sink、按键去重、字符串子串 / 非字符串同值、>900 事件分块读取、定时器排空、计算静态 sink 属性键），并执行有界 fuzz campaign（target 实参、未插桩 control run 区分程序异常 / 插桩失败 / 超时）；探针 id 绑定源码位置，反馈按未覆盖分支做有限边界变异并复用同一用例预算；候选存在时在相同输入 / 环境 / 观测面下对原程序与候选做未插桩差分，只把两侧完整且首个可观测差异记为可重放反例，超时 / 截断 / 实参注入失败 / 插桩干扰归为 incomplete。complete 仅在无截断、无插桩失败、无超时、反馈预算未耗尽、无差分反例且实参全部应用时为 true。只改内存副本，不写磁盘。"@zh ;
     cj:sourceFile "packages/restore/src/runtime-instrument.ts" ;
     cj:dependsOn cj:engineModule , cj:analysisModule , cj:coreModule ;
     cj:documentedIn cj:insightDoc , cj:restoreReadmeDoc .
@@ -822,9 +831,9 @@ cj:analysisFactsComponent a cj:Component ;
 
 cj:analysisOpFactsComponent a cj:Component ;
     rdfs:label "restore/transformer/analysis/op-facts.ts"@en ;
-    rdfs:comment "CJIR v2 op 级只读事实：从 ModuleIR / runDataflow() 生成 proven / unknown 常量结论；快照标识绑定 sourceHash + astVersion + version，重复标识符来源按 ambiguous-location 拒绝，并保守处理闭包写入、类静态块、不可写全局、动态代码可写全局、全局对象成员写（global-alias-write）、未建模循环 / 解构 / 声明模式 / 可选链短路跳过区域控制与数据流未收敛；静态守卫先于数据流常量检查以保留稳定原因码。"@zh ;
+    rdfs:comment "CJIR v2 op 级只读事实：从 ModuleIR / runDataflow() 生成 proven / unknown 常量结论；快照标识绑定 sourceHash + astVersion + version，重复标识符来源按 ambiguous-location 拒绝，并保守处理闭包写入、类静态块、不可写全局、动态代码可写全局、全局对象成员写（global-alias-write）、未建模循环 / 解构 / 声明模式 / 可选链短路跳过区域控制与数据流未收敛；成员读视为可能触发 getter，accessor 闭包写入在抽象值查找前返回 closure-write；静态守卫先于数据流常量检查以保留稳定原因码。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/analysis/op-facts.ts" ;
-    cj:evidence "packages/verification/src/optimization/op-facts.test.ts covers op-facts acceptance/refusal cases including closure/class/global/global-alias-write/dynamic/unmodeled-control/pattern-write/optional-skip/snapshot identity and stable control reason ordering" ;
+    cj:evidence "packages/verification/src/optimization/op-facts.test.ts covers op-facts acceptance/refusal cases including closure/class/global/global-alias-write/dynamic/unmodeled-control/pattern-write/optional-skip/snapshot identity, member-read getter capability and accessor closure-write ahead of abstract lookup, and stable control reason ordering" ;
     cj:dependsOn cj:analysisModule , cj:coreModule ;
     cj:documentedIn cj:programAnalysisDoc .
 
@@ -986,12 +995,12 @@ cj:equivalenceComponent a cj:EngineRuntimeComponent ;
 
 cj:quickjsSandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/quickjs-sandbox.ts"@en ;
-    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
+    rdfs:comment "受限 QuickJS 解码沙箱：异步 prepare + 同步 evaluate；重放路径在两个全新 VM 中双跑并要求 Object.is 一致；verified clean 用 doubleRunDirect 对普通解码器执行同样规则；有独立源码 / 执行次数 / 字节预算并预占并发执行与字节预算，重放缓存以重放请求为权威，失败消息按 maxStringLength 清洗；执行预算按 QuickJS 中断 tick 计数（timeoutMs × INTERRUPT_TICKS_PER_MS），不读取墙钟；每次执行注入最小去特征引导（native toString 归一、错误栈清洗、清理 QuickJS 专有全局），stats() 暴露执行证据。"@zh ;
     cj:sourceFile "packages/engine/src/quickjs-sandbox.ts" .
 
 cj:sandboxComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/sandbox.ts"@en ;
-    rdfs:comment "createSandbox()：driver + shim 环境 + 无痕引导。"@zh ;
+    rdfs:comment "createSandbox()：driver + shim 环境 + 无痕引导；已释放沙箱的后续失败统一标记 truncated: true 且 code: null，takeAsyncError 返回 null。"@zh ;
     cj:sourceFile "packages/engine/src/sandbox.ts" .
 
 cj:snapshotComponent a cj:RuntimeComponent ;
@@ -1103,12 +1112,12 @@ cj:declarationCategory a cj:Component ;
 
 cj:controlFlowCategory a cj:Component ;
     rdfs:label "transformer/control-flow"@en ;
-    rdfs:comment "switch 状态机 dispatcher、sum(states) 数组成员状态机与共享的 case / state-expression / dominator-tree 结构原语。"@zh ;
+    rdfs:comment "switch 状态机 dispatcher、sum(states) 数组成员状态机与共享的 case / state-expression / dominator-tree / entry-vector 结构原语。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/index.ts" ;
     cj:hasComponent cj:restoreSwitchDispatchersPass , cj:dominatorTreeComponent ,
         cj:caseBranchComponent , cj:arrayDispatcherComponent ,
-        cj:stateExpressionComponent , cj:arrayStateValuesComponent ,
-        cj:indirectJumpStateAnalysisComponent .
+        cj:entryVectorComponent , cj:stateExpressionComponent ,
+        cj:arrayStateValuesComponent , cj:indirectJumpStateAnalysisComponent .
 
 cj:caseBranchComponent a cj:Component ;
     rdfs:label "control-flow/case-branch.ts"@en ;
@@ -1127,11 +1136,19 @@ cj:dominatorTreeComponent a cj:Component ;
 
 cj:arrayDispatcherComponent a cj:Component ;
     rdfs:label "control-flow/array-dispatcher.ts"@en ;
-    rdfs:comment "checksum 数组成员状态机展开：具体向量 + 符号分支，有界、fail-closed；不可求值 case 标签、符号条件中写入状态向量与嵌套符号分支尾部重复均保守拒绝或修正；重赋值 const 状态、脚本顶层 var/hoisted 状态以及间接 eval / Function / with 动态作用域均跳过。"@zh ;
+    rdfs:comment "checksum 数组成员状态机展开：具体向量 + 符号分支，有界、fail-closed；不可求值 case 标签、符号条件中写入状态向量与嵌套符号分支尾部重复均保守拒绝或修正；重赋值 const 状态、脚本顶层 var/hoisted 状态、非参数共享状态数组、重复状态参数、slice / helper 全局 / 初始化 / 生成器风险以及间接 eval / Function / with 动态作用域均跳过；入口向量校验委托 entry-vector.ts。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/control-flow/array-dispatcher.ts" ;
-    cj:dependsOn cj:bindingPathsComponent , cj:arrayStateValuesComponent ;
-    cj:evidence "packages/verification/src/control-flow.test.ts covers non-evaluable case label refusal, state-writing symbolic test refusal, nested symbolic branch tail acceptance, reassigned const/script-global var refusal, global-member-written sum helper refusal and dynamic-scope skip" ;
+    cj:dependsOn cj:bindingPathsComponent , cj:arrayStateValuesComponent ,
+        cj:entryVectorComponent ;
+    cj:evidence "packages/verification/src/control-flow.test.ts covers non-evaluable case label refusal, state-writing symbolic test refusal, nested symbolic branch tail acceptance, reassigned const/script-global var refusal, non-parameter shared state arrays, duplicate state params, slice/helper global/init/generator guards, global-member-written sum helper refusal and dynamic-scope skip" ;
     cj:documentedIn cj:readmeDoc .
+
+cj:entryVectorComponent a cj:Component ;
+    rdfs:label "control-flow/entry-vector.ts"@en ;
+    rdfs:comment "checksum 入口向量的静态校验器：沿常量数组、slice 表与单 return slice helper 追踪绑定，要求绑定恒定、未被重赋值且在读取前初始化，拒绝脚本全局 var / hoisted 被全局成员写（含通配）、重复 / 非法状态参数、非参数共享状态数组与生成器 / async helper；校验通过后委托 constant-array 解析。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/control-flow/entry-vector.ts" ;
+    cj:dependsOn cj:bindingPathsComponent , cj:constantArrayComponent ;
+    cj:evidence "packages/verification/src/control-flow.test.ts covers guarded entry-vector acceptance and refusal for global-written, uninitialized, duplicate-parameter and slice/helper shapes" .
 
 cj:stateExpressionComponent a cj:Component ;
     rdfs:label "control-flow/state-expression.ts"@en ;
@@ -1322,15 +1339,21 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
 
 cj:es6SyntaxPass a cj:TransformPass ;
     rdfs:label "es6Syntax"@en ;
-    rdfs:comment "ES6+ 语法恢复（受限子集）：var→let/const、解构、箭头、模板串、属性简写、可选链/空值合并。循环头 var→let 需要无闭包捕获（含类实例字段延迟求值）、无循环外读写、无 TDZ、无重复声明、无 Annex B 块级同名函数与 var 冲突、绑定名不是受限保留字且无动态作用域；箭头 / 方法简写拒绝重复参数与生成器 / async 上下文中的 yield / await 参数标识符；模板串 / 条件访问 / 解构只接受声明符为普通标识符且未被全局对象别名改写的绑定，条件访问拒绝 for-in/of 迭代绑定被当作静态 undefined；{ a: function (...) {} } 仅在对象是局部不可重绑定绑定且函数身份只用于直接调用 / 成员赋值、对象成员全为静态键数据/函数且无 spread / __proto__ / 兄弟方法或继承 this 观察、未被字符串或非字符串 __proto__ 键 / arguments.callee（仅词法绑定视为遮蔽）暴露、函数成员体不引用 super 时恢复为方法简写；shorthandPrePass 同样执行 dynamic-scope 拒绝。"@zh ;
+    rdfs:comment "ES6+ 语法恢复（受限子集）：var→let/const、解构、箭头、模板串、属性简写、可选链/空值合并。循环头 var→let 需要无闭包捕获（含类实例字段延迟求值）、无循环外读写、无 TDZ、无重复声明、无 Annex B 块级同名函数与 var 冲突、绑定名不是受限保留字且无动态作用域；箭头 / 方法简写拒绝重复参数与生成器 / async 上下文中的 yield / await 参数标识符；模板串 / 条件访问 / 解构只接受声明符为普通标识符且未被全局对象别名改写的绑定，脚本作用域 var / let / hoisted 绑定若可被间接 eval / Function 改写同样以 global-alias 拒绝（顶层 const 保留），条件访问拒绝 for-in/of 迭代绑定被当作静态 undefined；模板 pre-pass 仅跳过被接受 + 链的叶子，保留嵌套在非字符串 + 链中的模板；{ a: function (...) {} } 仅在对象是局部不可重绑定绑定且函数身份只用于直接调用 / 成员赋值、对象成员全为静态键数据/函数且无 spread / __proto__ / 兄弟方法或继承 this 观察、未被字符串或非字符串 __proto__ 键 / arguments.callee（仅词法绑定视为遮蔽）暴露、函数成员体不引用 super 时恢复为方法简写；shorthandPrePass 同样执行 dynamic-scope 拒绝。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/syntax/es6/index.ts" ;
     cj:hasGuard cj:es6ForHeadBindingGuard ;
     cj:hasGuard cj:es6LocalMethodIdentityGuard ;
     cj:hasEffectCategory cj:effectBind ;
     cj:refusesOn "program-scope, loop-closure, block-reference, use-before-declaration, write-before-declaration, redeclaration, restricted-name, dynamic-scope-clean, identity-escape, named-function, arguments-callee, arguments-escape, method-self-reference, method-sibling-reference, inherited-this-key, super-reference, this-escape, dynamic-this-key, mutable-binding, new-call, computed-key, proto-key, non-identifier-key, non-identifier-value, key-value-differ, non-string-operand, unproven-operand, global-alias, source-escapes, array-short, iterator-tampered, non-static-source, duplicate-parameter, annex-b-function, yield, await" ;
     cj:evidence "packages/restore/src/transformer/syntax/es6 denies arrow lexical sensitivity across parameters, duplicate parameters and contextual yield/await parameter names, rejects string-literal proto keys, detects non-direct arguments.callee exposure, rejects top-level var bindings rewritten through global-object member writes, rejects Annex B block-function collisions, enforces destructuring source/iterator/length guards and honours class instance field capture and binding-name restrictions" ;
-    cj:evidence "packages/verification/src/restore/es6-syntax.test.ts covers acceptance controls and refusal regressions for each guard (107 tests)" ;
+    cj:evidence "packages/verification/src/restore/es6-syntax.test.ts covers acceptance controls and refusal regressions for each guard (including dynamic-code writable script bindings and nested template preservation)" ;
     cj:documentedIn cj:restoreSpecDoc , cj:reconstructionClosedScopeDoc , cj:realBundleMetricsDoc .
+
+cj:tsHelperPrototypeGuardComponent a cj:Component ;
+    rdfs:label "typescript/helpers-prototype-guard.ts"@en ;
+    rdfs:comment "TypeScript helper 前导包装的原型 / 反射污染守卫：识别直接与别名 / 重赋值 / 解构 / 条件 / 逻辑 / 序列 / .bind 的反射与 accessor sink（Object / Reflect set / assign / setPrototypeOf / defineProperty / defineProperties / deleteProperty、__defineGetter__ / __defineSetter__），.call / .apply / .bind、可选调用、spread 目标与动态计算调用命中即保守拒绝；对危险目标上的非字面量 Object.assign 源拒绝，同时保留对可证明本地对象字面量直接别名 defineProperty 的接受。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/typescript/helpers-prototype-guard.ts" ;
+    cj:evidence "packages/verification/src/restore/typescript-helpers.test.ts covers aliased setPrototypeOf, reassigned Reflect.setPrototypeOf, aliased __defineGetter__.call and aliased defineProperty refusal plus local-object aliased defineProperty acceptance" .
 
 cj:es6ForHeadBindingGuard a cj:Guard ;
     rdfs:label "for-head-var-to-let"@en ;
@@ -1403,7 +1426,7 @@ cj:foldHybridConstantsPass a cj:TransformPass ;
 
 cj:resolveLiteralTablesPass a cj:TransformPass ;
     rdfs:label "resolveLiteralTables"@en ;
-    rdfs:comment "字面量查表还原：绑定未被重新赋值、所有引用都是成员读取或指向同一张表的常量别名初始化；支持常量别名闭包（const U = T）与纯无参字面量工厂（const T = make()，make 恰好返回一个字面量数组 / 对象），别名链 / 工厂绑定都参与全局成员写检查；环 / 深度超限 / 写 / 逃逸 / 工厂带参数或调用整体拒绝；表必须是整表常量数据（函数值 / 访问器 / spread / 动态键整表拒绝）；顶层 var / 函数声明被全局对象成员写（含动态键通配）命中时跳过；存在直接 / 间接 eval、Function 构造器引用或 with 时整个 pass 跳过；可选调用（table[key]?.()）按普通调用处理，动态键可选调用会使整表拒绝而只读已知方法可选调用仍允许；只读方法调用仅对数组根表允许，对象表方法可能经原型改写而整体拒绝。"@zh ;
+    rdfs:comment "字面量查表还原：绑定未被重新赋值、所有引用都是成员读取或指向同一张表的常量别名初始化；支持常量别名闭包（const U = T）与纯无参字面量工厂（const T = make()，make 恰好返回一个字面量数组 / 对象），别名链 / 工厂绑定都参与全局成员写检查；环 / 深度超限 / 写 / 逃逸 / 工厂带参数或调用整体拒绝；表必须是整表常量数据（函数值 / 访问器 / spread / 动态键整表拒绝）；顶层 var / 函数声明被全局对象成员写（含动态键通配）命中时跳过；存在直接 / 间接 eval、Function 构造器引用或 with 时整个 pass 跳过；可选调用（table[key]?.()）按普通调用处理，动态键可选调用会使整表拒绝而只读已知方法可选调用仍允许；只读方法调用仅对数组根表允许，对象表方法可能经原型改写而整体拒绝；任一边界引用的静态成员键被原型 taint / 通配污染、或动态键存在原型 taint 时整表（含别名链）拒绝，isSafeTableReference 遍历完整成员链并拒绝每层变更方法、标签模板、.call 与嵌套调用。"@zh ;
     rdfs:comment "按引用还原字符串数组 / 对象常量池的静态键读取；动态键只跳过该引用，写入 / 逃逸仍整体拒绝；读取必须可证明发生在表初始化之后；嵌套成员链只在整表每个引用都是静态链且终点为原始值时折叠（中间对象不暴露）；字面量数组的只读方法投影只在原始常量元素、常量实参、原始终点且对应原型方法未被改写时折叠（slice 另要求结果数组继续索引 / 读 length）。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/reference/literal-tables.ts" .
 
@@ -1416,7 +1439,7 @@ cj:globalReferencesComponent a cj:Component ;
 
 cj:jsonLiteralGuard a cj:Guard ;
     rdfs:label "json-literal-data"@en ;
-    rdfs:comment "JSON stringify / parse 投影：全局 JSON 未被遮蔽，JSON / stringify / parse 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量或 JSON.parse 静态投影>) 或 JSON.parse(<常量字符串>) 调用（别名 / 间接 .call 都整体禁用）；原型链无 toJSON 改写（含任意 getPrototypeOf 派生原型与 __defineGetter__ / __defineSetter__ 定义的键）；stringify 接受纯字面量数据（对象 / 数组 / 原始值 / 一元常量，对象只用非计算键，无 getter / method / spread / 函数 / 调用），也接受 JSON.parse(常量) 本身及其静态成员链（.a / .length / [i]），静态链终点允许对象 / 数组因为值只被 stringify 消费、不暴露身份；parse 只接受常量字符串，对象 / 数组结果必须继续静态索引 / 读 length 到原始值；结果长度有界。"@zh ;
+    rdfs:comment "JSON stringify / parse 投影：全局 JSON 未被遮蔽，JSON / stringify / parse 未被成员写 / 别名 / delete / defineProperty / Reflect.set 改写；程序中每个全局 JSON 引用都是直接 JSON.stringify(<纯字面量或 JSON.parse 静态投影>) 或 JSON.parse(<常量字符串>) 调用（别名 / 间接 .call 都整体禁用）；原型链无 toJSON 改写（含任意 getPrototypeOf 派生原型与 __defineGetter__ / __defineSetter__ 定义的键），存在数组索引原型 taint（稀疏数组空洞可读出原型属性）时 stringify 禁用；stringify 接受纯字面量数据（对象 / 数组 / 原始值 / 一元常量，对象只用非计算键，无 getter / method / spread / 函数 / 调用），也接受 JSON.parse(常量) 本身及其静态成员链（.a / .length / [i]），静态链终点允许对象 / 数组因为值只被 stringify 消费、不暴露身份；parse 只接受常量字符串，对象 / 数组结果必须继续静态索引 / 读 length 到原始值；结果长度有界。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/json-literal.ts" ;
     cj:guardCode "json-literal-data" ;
     cj:documentedIn cj:readmeDoc ;
@@ -1467,7 +1490,7 @@ cj:literalDataComponent a cj:Component ;
 
 cj:projectionReadComponent a cj:Component ;
     rdfs:label "expression/projection-read.ts"@en ;
-    rdfs:comment "replaceStaticProjection 统一检查只读用途、原始值终点和指令序言；readStaticPath 仅在显式 allowObject 时允许对象终点；数组支持 length / 规范数字下标，对象要求自有属性。"@zh ;
+    rdfs:comment "replaceStaticProjection 统一检查只读用途、原始值终点和指令序言；readStaticPath 仅在显式 allowObject 时允许对象终点；数组支持 length / 规范数字下标且要求 Object.hasOwn（原型数字属性存在时禁止把空洞折成 undefined），对象要求自有属性；hasArrayIndexPrototypeTaint 供 JSON / 数组投影复用。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/projection-read.ts" .
 
 cj:splitProjectionGuard a cj:Guard ;
@@ -1486,7 +1509,7 @@ cj:resolveSplitProjectionsPass a cj:TransformPass ;
 
 cj:arrayProjectionGuard a cj:Guard ;
     rdfs:label "array-projection"@en ;
-    rdfs:comment "内联数组 flat / concat 投影：接收者是数组字面量；flat 的 depth 是 0.. 的整数常量，concat 实参都是纯字面量（无 spread）；数组空洞按 own-property 语义保留（flat 移除、concat 保留）；flat / concat 未被成员写 / 原型改写（含别名 / defineProperty / Reflect.set / 通配；Symbol 键原型写按通配拒绝）；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
+    rdfs:comment "内联数组 flat / concat 投影：接收者是数组字面量；flat 的 depth 是 0.. 的整数常量，concat 实参都是纯字面量（无 spread）；数组空洞按 own-property 语义保留（flat 移除、concat 保留）；flat / concat 未被成员写 / 原型改写（含别名 / defineProperty / Reflect.set / 通配；Symbol 键原型写按通配拒绝）；Array.prototype.constructor / @@species 被污染或存在数组索引原型 taint 时禁用；结果数组继续静态索引 / 读 length 且终点是原始值。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/array-projection.ts" ;
     cj:guardCode "array-projection" ;
     cj:documentedIn cj:readmeDoc ;
@@ -1556,7 +1579,7 @@ cj:mergeDeclarationPass a cj:TransformPass ;
 
 cj:executeDecoderCallsPass a cj:TransformPass ;
     rdfs:label "executeDecoderCalls"@en ;
-    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）与动态常量表达式（自由标识符由同一混合分析证明为可字面量化常量后，以全新临时名打包进沙箱）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。表达式统计分别记录封闭表达式与 dynamicConstants 子桶。"@zh ;
+    rdfs:comment "可选 QuickJS 沙箱执行解码函数；实参 / 被调可由混合数据流分析证明；自包含失败时按依赖闭包打包顶层纯 helper 与只读字面量表；字符串表被确定性前导旋转时按“声明 → 前导 → 调用”双 VM 重放；沙箱候选存在动态代码 / with / 原型 taint 时拒绝，Math 仅允许直接静态成员接收者，重放前导污染 Function.prototype.constructor 并冻结标准构造器 / 原型 / 全局对象以阻断动态键逃逸；同时折叠 JSFuck 一类“内建函数源码字符”读取（([].fill + [])[3] → \"c\"），并在同一 Program.exit 收集阶段求值封闭纯表达式（字符串 split / reverse / join 链、确定性内建调用等）与动态常量表达式（自由标识符由同一混合分析证明为可字面量化常量后，以全新临时名打包进沙箱）；pass 排在 switch / sum(states) dispatcher 展开之后；同步 API 不可用。表达式统计分别记录封闭表达式与 dynamicConstants 子桶。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/expression/execute-decoder.ts" ;
     cj:hasGuard cj:decoderDependencyClosureGuard , cj:deterministicPreludeReplayGuard , cj:nativeSourceReadGuard , cj:closedExpressionGuard , cj:dynamicConstantGuard ;
     cj:refusesOn "mutable-external-binding, escaping-literal-table, reassigned-helper, uninitialized-dependency, global-alias-write, ambiguous-top-level-entry, unsafe-prelude-effect, nondeterministic-prelude, over-budget-prelude, callback-not-invoked-once, call-apply-bind-edge, escaped-held-object, dynamic-held-key, direct-eval, dynamic-code, with-statement, prototype-tainted, native-source-write-target, native-source-non-character, closed-expression-free-identifier, closed-expression-non-read-position, closed-expression-global-write, closed-expression-prototype-taint, closed-expression-non-primitive, closed-expression-sandbox-failure, dynamic-constant-unproven, dynamic-constant-global-alias, dynamic-constant-unrepresentable, dynamic-constant-binding-budget, dynamic-constant-non-primitive-result, dynamic-constant-sandbox-failure" .
@@ -1577,7 +1600,7 @@ cj:structureLayer a cj:AnalysisLayer ;
 
 cj:effectsLayer a cj:AnalysisLayer ;
     rdfs:label "effects"@en ;
-    rdfs:comment "效果层：求值会产生哪些可观测效果，是否可安全删除。"@zh ;
+    rdfs:comment "效果层：求值会产生哪些可观测效果，是否可安全删除；类 extends 视为可能调用。"@zh ;
     cj:sourceFile "packages/analysis/src/effect-model.ts" ;
     cj:layerId "effects" ;
     cj:answeredQuestion "求值会产生哪些可观测效果？是否可安全删除？" ;
@@ -1603,22 +1626,22 @@ cj:dataflowLayer a cj:AnalysisLayer ;
 
 cj:abstractLayer a cj:AnalysisLayer ;
     rdfs:label "abstract"@en ;
-    rdfs:comment "抽象解释层：常量 / 区间 / truthiness 抽象值。NaN 与空区间退化 unknown，关系比较只对已证明数值的 constant / interval 精化并保留 -0 可能；含嵌套副作用的表达式保守 unknown 并按求值顺序应用状态效果；类计算键 / 静态块、对象方法计算键、解构模式与默认值、for-in/of 迭代钩子、await / yield / spread 保守应用副作用并失效捕获 / 全局；成员读写与调用会使捕获 / 全局失效；非收敛或 eval/with/try 不精确作用域下非字面量分支可行性退化为 both 且抑制 findings，含 try 的函数保留 implicit-throw 限制；ToPrimitive / ToPropertyKey / ToString / ToNumeric 强制转换按调用边界失效闭包 / 全局绑定（纯原始值保持精度）。"@zh ;
+    rdfs:comment "抽象解释层：常量 / 区间 / truthiness 抽象值。NaN 与空区间退化 unknown，关系比较只对已证明数值的 constant / interval 精化并保留 -0 可能；含嵌套副作用的表达式保守 unknown 并按求值顺序应用状态效果；类计算键 / 静态块（含 extends 原型读取的 getter / Proxy 失效）、对象方法计算键、解构模式与默认值、for-in/of 迭代钩子、await / yield / spread 保守应用副作用并失效捕获 / 全局；成员读写与调用会使捕获 / 全局失效；非收敛或 eval/with/try 不精确作用域下非字面量分支可行性退化为 both 且抑制 findings，含 try 的函数保留 implicit-throw 限制；ToPrimitive / ToPropertyKey / ToString / ToNumeric 强制转换按调用边界失效闭包 / 全局绑定（纯原始值保持精度，共享 lattice.ts 的 mayRunUserCodeOnCoercion）。"@zh ;
     cj:sourceFile "packages/analysis/src/abstract-interpretation.ts" ;
     cj:layerId "abstract" ;
     cj:answeredQuestion "每点变量的可能抽象值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:evidence "packages/verification/src/analysis/abstract-interpretation.test.ts and lattice.test.ts cover NaN joins, signed-zero preservation, evaluation-order effects, class/destructuring/iterator/await invalidation, closure/global invalidation, optional short-circuit joins, imprecise-scope suppression and budget exhaustion degradation" ;
+    cj:evidence "packages/verification/src/analysis/abstract-interpretation.test.ts and lattice.test.ts cover NaN joins, signed-zero preservation, evaluation-order effects, class/extends/destructuring/iterator/await invalidation, closure/global invalidation, optional short-circuit joins, imprecise-scope suppression and budget exhaustion degradation" ;
     cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:symbolicLayer a cj:AnalysisLayer ;
     rdfs:label "symbolic"@en ;
-    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.ts。关系比较假分支保留为不透明 falsy 约束以保留 NaN 可达路径，直接与 NaN 的关系约束为 unsat，===/!== 正确处理 NaN、-0 与 undefined；路径已见集合使用保留 SSA id / bindingKey / 对象属性 / unknown 原因的结构指纹，无效预算回退正整数默认，解构赋值目标在 RHS 后失效绑定且成员赋值先求对象/计算键再求 RHS。"@zh ;
+    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.ts。关系比较假分支保留为不透明 falsy 约束以保留 NaN 可达路径，直接与 NaN 的关系约束为 unsat，===/!== 正确处理 NaN、-0 与 undefined；路径已见集合使用保留 SSA id / bindingKey / 对象属性 / unknown 原因的结构指纹，无效预算回退正整数默认，解构赋值目标在 RHS 后失效绑定且成员赋值先求对象/计算键再求 RHS；concolic 可行性不可判定记 concolic-indeterminate，畸形输入以 concolic-no-inputs 失败关闭为不可用。"@zh ;
     cj:sourceFile "packages/analysis/src/symbolic.ts" ;
     cj:layerId "symbolic" ;
     cj:answeredQuestion "哪些路径可行？路径约束与符号返回值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
-    cj:evidence "packages/verification/src/analysis/symbolic.test.ts covers NaN/-0/undefined feasibility, NaN-reachable path retention and contradictory interval pruning" ;
+    cj:evidence "packages/verification/src/analysis/symbolic.test.ts and symbolic-concolic.test.ts cover NaN/-0/undefined feasibility, NaN-reachable path retention, contradictory interval pruning, unknown feasibility and malformed input refusal" ;
     cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:callgraphLayer a cj:AnalysisLayer ;
@@ -1642,13 +1665,13 @@ cj:taintLayer a cj:AnalysisLayer ;
 
 cj:dynamicLayer a cj:AnalysisLayer ;
     rdfs:label "dynamic"@en ;
-    rdfs:comment "动态证据层：消费调用方注入的运行时分支 / sink 观察，与静态证明交叉验证；不执行输入、不创建 VM。不完整 concolic 结果（complete !== true）不参与匹配并记 concolic-incomplete；交叉验证要求 trace 已绑定源码（缺失记 trace-unbound）；maxDynamicEvents 使用正整数归一化，非数组 branches / taint 记 invalid-branch / invalid-taint 并失败关闭。"@zh ;
+    rdfs:comment "动态证据层：消费调用方注入的运行时分支 / sink 观察，与静态证明交叉验证；不执行输入、不创建 VM。不完整 concolic 结果（complete !== true）不参与匹配并记 concolic-incomplete；交叉验证要求 trace 已绑定源码（缺失记 trace-unbound），畸形 trace 记 trace-malformed；maxDynamicEvents 使用正整数归一化并在事件类别间共享去重预算，非数组 branches / taint 记 invalid-branch / invalid-taint 并失败关闭。"@zh ;
     cj:sourceFile "packages/analysis/src/dynamic.ts" ;
     cj:layerId "dynamic" ;
     cj:answeredQuestion "运行时实际执行了哪些分支 / 触达了哪些 sink，与静态证明是否一致？" ;
     cj:dependsOnLayer cj:structureLayer , cj:abstractLayer , cj:symbolicLayer ,
         cj:taintLayer ;
-    cj:evidence "packages/verification/src/analysis/dynamic.test.ts and trace.test.ts cover incomplete concolic and unbound trace refusal" ;
+    cj:evidence "packages/verification/src/analysis/dynamic.test.ts and trace.test.ts cover incomplete concolic, malformed and unbound trace refusal and shared event budgets" ;
     cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:orchestrationLayer a cj:AnalysisLayer ;
@@ -2314,8 +2337,9 @@ cj:staticAnalysisLane a cj:ValidateLane ;
 
 cj:runtimeMonitorLane a cj:ValidateLane ;
     rdfs:label "validate/runtime-monitor"@en ;
-    rdfs:comment "运行时监控验证 lane。"@zh ;
+    rdfs:comment "运行时监控验证 lane：对每个用例独立克隆并深冻结选项，分类克隆失败与就地 mutation，防止 guest 改写宿主观测选项。"@zh ;
     cj:sourceFile "packages/verification/src/vv/validate/runtime-monitor.ts" ;
+    cj:evidence "packages/verification/src/vv/validate/runtime-monitor.test.ts covers independent option cloning, deep freezing, clone failure classification and in-place mutation detection" ;
     cj:laneId "validate/runtime-monitor" ;
     cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
