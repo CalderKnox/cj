@@ -326,6 +326,18 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   const includeCff = options.includeCff ?? false;
   const includeNativeSource = options.includeNativeSource ?? false;
 
+  if (!Number.isInteger(count) || count <= 0) {
+    throw new Error("runBenchmark() count must be a positive integer");
+  }
+
+  if (!Number.isInteger(seed)) {
+    throw new Error("runBenchmark() seed must be an integer");
+  }
+
+  if (tier !== "proven" && tier !== "tested") {
+    throw new Error("runBenchmark() tier must be proven or tested");
+  }
+
   const includeIndirectCall = options.includeIndirectCall ?? false;
   const includeIndirectJump = options.includeIndirectJump ?? false;
   const capabilityIncludes: CapabilityIncludes = {
@@ -339,6 +351,27 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
   const thresholds = mergedThresholds(options.thresholds);
+
+  if (!Number.isInteger(bound) || bound <= 0) {
+    throw new Error("runBenchmark() bound must be a positive integer");
+  }
+
+  if (!Number.isInteger(maxRounds) || maxRounds <= 0) {
+    throw new Error("runBenchmark() maxRounds must be a positive integer");
+  }
+
+  for (const [key, value] of Object.entries(thresholds)) {
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 1
+    ) {
+      throw new Error(
+        `runBenchmark() threshold ${key} must be a finite number in [0, 1]`
+      );
+    }
+  }
 
   const corpus = generateCorpus({ count, seed, tier });
   const cases: BenchmarkCase[] = [];
@@ -431,12 +464,22 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   }
 
   const summary = summarize(cases, thresholds, capabilityIncludes);
+  const corpusHash = sha256(
+    stableStringify(
+      cases.map((entry) => ({
+        id: entry.id,
+        originalHash: entry.provenance.originalHash,
+        obfuscatedHash: entry.provenance.obfuscatedHash,
+        configHash: entry.provenance.configHash,
+      }))
+    )
+  );
 
   return {
     schemaVersion: 1,
     engine: "cj-reconstruction-benchmark-v0",
     subset: CORE_SUBSET.id,
-    corpusHash: corpus.corpusHash,
+    corpusHash,
     configHash: sha256(
       stableStringify({
         count,
@@ -1225,7 +1268,8 @@ function summarize(
 
   const canonicalRate = rate(canonicalExact, expressionCases.length);
   const oracleRate = rate(oraclePass, cases.length);
-  const certificateRate = rate(certificateVerified, certificateTotal);
+  const certificateRate =
+    certificateTotal === 0 ? 1 : rate(certificateVerified, certificateTotal);
 
   // Phase 3 capability 指标：模块声明的 metric / threshold / evaluator。
   // `open` 指标只报告，不参与总状态门禁。
@@ -1424,7 +1468,15 @@ function rate(successes: number, total: number) {
 
 /** Wilson 95% 置信区间；小样本下比正态近似可靠。 */
 export function wilsonInterval(successes: number, total: number, z = 1.96) {
-  if (total === 0) {
+  if (
+    !Number.isFinite(successes) ||
+    !Number.isFinite(total) ||
+    !Number.isFinite(z) ||
+    z <= 0 ||
+    total <= 0 ||
+    successes < 0 ||
+    successes > total
+  ) {
     return { low: 0, high: 1, centre: 0 };
   }
 

@@ -145,21 +145,25 @@ export const reconstructionLane = {
       ]);
 
       for (const entry of report.cases) {
-        const certificateOk = entry.certificates === entry.certificatesVerified;
+        const certificateOk =
+          Number.isInteger(entry.certificates) &&
+          Number.isInteger(entry.certificatesVerified) &&
+          entry.certificates >= 0 &&
+          entry.certificatesVerified === entry.certificates;
         const expressionOk =
-          entry.kind === "expression" ? entry.canonicalExact : true;
-        const indirectAccept =
-          (entry.kind === "indirect-call" || entry.kind === "indirect-jump") &&
-          entry.verdict === "accept";
-        const indirectRefuse =
-          (entry.kind === "indirect-call" || entry.kind === "indirect-jump") &&
-          entry.verdict === "refuse";
+          entry.kind === "expression" ? entry.canonicalExact === true : true;
+        const isIndirect =
+          entry.kind === "indirect-call" || entry.kind === "indirect-jump";
+        const indirectAccept = isIndirect && entry.verdict === "accept";
+        const indirectRefuse = isIndirect && entry.verdict === "refuse";
         const indirectOk = Boolean(
           indirectAccept
-            ? entry.programCanonicalExact && entry.indirectPassEvidence === true
+            ? entry.programCanonicalExact === true &&
+                entry.indirectPassEvidence === true
             : indirectRefuse
-              ? entry.refuseDecisionMatched && entry.passOutputUnchanged
-              : true
+              ? entry.refuseDecisionMatched === true &&
+                entry.passOutputUnchanged === true
+              : !isIndirect
         );
         // L2：open capability metric 在 benchmark 中不参与总状态门禁；这里
         // 保持同一口径——open case 只报告证据，不算失败。gated metric 必须
@@ -170,7 +174,9 @@ export const reconstructionLane = {
           ? entry.capabilityOpen === true ||
             entry.capabilityMetricPassed === true
           : true;
-        const oracleOk = entry.obfuscationOracle && entry.reconstructionOracle;
+        const oracleOk =
+          entry.obfuscationOracle === true &&
+          entry.reconstructionOracle === true;
         const passed =
           expressionOk &&
           indirectOk &&
@@ -240,6 +246,17 @@ export const reconstructionLane = {
               passDecisions: entry.passDecisions,
               passOutputUnchanged: entry.passOutputUnchanged,
             },
+          });
+        }
+
+        if (!indirectOk && isIndirect && !indirectAccept && !indirectRefuse) {
+          findings.push({
+            severity: "error",
+            code: "reconstruction-indirect-verdict-invalid",
+            file: entry.id,
+            message: `间接调用 / 跳转 case 的 verdict 非法: ${String(
+              entry.verdict
+            )}`,
           });
         }
 

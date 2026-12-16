@@ -163,7 +163,8 @@ export const rebuildLane = {
 
       const deterministic =
         again.code === result.code &&
-        again.audit.outputHash === result.audit.outputHash;
+        again.audit.outputHash === result.audit.outputHash &&
+        again.audit.status === result.audit.status;
 
       checks.push({
         id: `${id}/deterministic`,
@@ -183,7 +184,10 @@ export const rebuildLane = {
       }
 
       const twice = rebuildBundle(result.code, options);
-      const idempotent = twice.code === result.code;
+      const idempotent =
+        twice.code === result.code &&
+        twice.audit.outputHash === result.audit.outputHash &&
+        twice.audit.status === "verified";
       checks.push({
         id: `${id}/idempotent`,
         kind: "idempotent",
@@ -212,8 +216,13 @@ export const rebuildLane = {
         return;
       }
 
-      const original = execute(code, { timeoutMs });
-      const rebuilt = execute(result.code, { timeoutMs });
+      const executeOptions = {
+        timeoutMs,
+        maxDepth: ctx.config.execute.maxDepth,
+        maxEntries: ctx.config.execute.maxEntries,
+      };
+      const original = execute(code, executeOptions);
+      const rebuilt = execute(result.code, executeOptions);
       const comparable = !original.truncated && !rebuilt.truncated;
 
       const matched =

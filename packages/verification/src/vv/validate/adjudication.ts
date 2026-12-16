@@ -6,6 +6,7 @@
  * `{ severity: "error" }` finding，由 lane 汇总为失败。
  */
 
+import { stableStringify } from "../harness/stable.js";
 import type { LaneFinding } from "../lanes.js";
 
 const SUMMARY_FIELDS = [
@@ -369,7 +370,7 @@ export function adjudicationModeFindings<S, F>(
   }
 
   if (
-    JSON.stringify(summaryAudit.summary) !== JSON.stringify(fullAudit.summary)
+    stableStringify(summaryAudit.summary) !== stableStringify(fullAudit.summary)
   ) {
     findings.push(
       finding(
@@ -486,8 +487,8 @@ export function createAdjudicationChecks(
       third &&
       second.hash === base.hash &&
       third.hash === base.hash &&
-      JSON.stringify(second.anchors) === JSON.stringify(base.anchors) &&
-      JSON.stringify(second.summary) === JSON.stringify(base.summary);
+      stableStringify(second.anchors) === stableStringify(base.anchors) &&
+      stableStringify(second.summary) === stableStringify(base.summary);
 
     requireEvidence(
       id,

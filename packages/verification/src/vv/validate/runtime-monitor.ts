@@ -49,22 +49,27 @@ export const runtimeMonitorLane = {
     }
 
     let mutations = 0;
+    let optionsMutation = false;
+    let cloneFailures = 0;
+    let freezeFailures = 0;
+    const reportedMutations = new Set<number>();
 
-    for (const testCase of sample) {
-      await ctx.transforms.fresh({
-        ...testCase,
-        options: cloneOptions(testCase.options),
-      });
+    const recordBuiltinMutations = () => {
       const after = snapshotBuiltins();
 
       for (const [index, entry] of before.entries()) {
         const next = after[index];
 
-        if (!next || entry.hash === next.hash) {
+        if (!next || sameBuiltinSnapshot(entry, next)) {
           continue;
         }
 
-        mutations++;
+        if (reportedMutations.has(index)) {
+          continue;
+        }
+
+        reportedMutations.add(index);
+        mutations += 1;
         findings.push({
           severity: "error",
           code: "builtin-mutation",
@@ -72,70 +77,130 @@ export const runtimeMonitorLane = {
           message: "去混淆过程改写了内建对象 / 原型",
         });
       }
-    }
+    };
 
-    const frozenCase = sample[0];
+    for (const testCase of sample) {
+      let observed: DeobfuscateOptions;
 
-    if (!frozenCase) {
-      throw new Error("runtime-monitor requires a sample case");
-    }
-
-    const baseOptions = frozenCase.options ?? {};
-    const observed = cloneOptions(baseOptions);
-    const observedBefore = stableStringify(observed);
-    const control = await attemptRun(
-      ctx.deobfuscateAsync,
-      frozenCase.code,
-      observed
-    );
-    let observedMutated = false;
-
-    try {
-      observedMutated = stableStringify(observed) !== observedBefore;
-    } catch {
-      observedMutated = true;
-    }
-
-    const frozen = deepFreeze(cloneOptions(baseOptions));
-    const frozenAttempt = await attemptRun(
-      ctx.deobfuscateAsync,
-      frozenCase.code,
-      frozen
-    );
-    const freezeChangedBehavior =
-      frozenAttempt.threw &&
-      !(
-        control.threw &&
-        errorSignature(control.error) === errorSignature(frozenAttempt.error)
-      );
-    const optionsMutation = observedMutated || freezeChangedBehavior;
-
-    if (optionsMutation) {
-      const reasons: string[] = [];
-
-      if (observedMutated) {
-        reasons.push("deobfuscateAsync 原地修改了传入的 options");
+      try {
+        observed = cloneOptions(testCase.options ?? {});
+      } catch (error) {
+        cloneFailures += 1;
+        findings.push({
+          severity: "error",
+          code: "options-clone-failed",
+          file: testCase.id,
+          message: truncate(thrownText(error), 1000),
+        });
+        continue;
       }
 
-      if (freezeChangedBehavior) {
-        reasons.push(thrownText(frozenAttempt.error));
+      let observedBefore: string;
+
+      try {
+        observedBefore = stableStringify(observed);
+      } catch (error) {
+        cloneFailures += 1;
+        findings.push({
+          severity: "error",
+          code: "options-clone-failed",
+          file: testCase.id,
+          message: `options 无法规范化序列化: ${truncate(thrownText(error), 1000)}`,
+        });
+        continue;
       }
 
-      findings.push({
-        severity: "error",
-        code: "options-mutated",
-        file: frozenCase.id,
-        message: truncate(reasons.join("; "), 1000),
+      let frozen: DeobfuscateOptions;
+
+      try {
+        frozen = deepFreeze(cloneOptions(testCase.options ?? {}));
+      } catch (error) {
+        freezeFailures += 1;
+        findings.push({
+          severity: "error",
+          code: "options-freeze-failed",
+          file: testCase.id,
+          message: truncate(thrownText(error), 1000),
+        });
+        continue;
+      }
+
+      const control = await ctx.transforms.fresh({
+        ...testCase,
+        options: observed,
       });
+      recordBuiltinMutations();
+
+      let observedMutated = false;
+
+      try {
+        observedMutated = stableStringify(observed) !== observedBefore;
+      } catch {
+        observedMutated = true;
+      }
+
+      const frozenAttempt = await attemptRun(
+        ctx.deobfuscateAsync,
+        testCase.code,
+        frozen
+      );
+      recordBuiltinMutations();
+
+      const controlThrew = !control.ok;
+      const controlError = control.ok ? null : control.error;
+      const controlOutput = control.ok ? control.output : null;
+      const frozenThrew = frozenAttempt.threw;
+      const freezeChangedBehavior =
+        controlThrew !== frozenThrew ||
+        (controlThrew &&
+          frozenThrew &&
+          errorSignature(controlError) !==
+            errorSignature(frozenAttempt.error)) ||
+        (!controlThrew &&
+          !frozenThrew &&
+          controlOutput !== frozenAttempt.output);
+
+      if (observedMutated || freezeChangedBehavior) {
+        optionsMutation = true;
+
+        const reasons: string[] = [];
+
+        if (observedMutated) {
+          reasons.push("deobfuscateAsync 原地修改了传入的 options");
+        }
+
+        if (freezeChangedBehavior) {
+          reasons.push(
+            frozenThrew
+              ? thrownText(frozenAttempt.error)
+              : "深冻结 options 后输出发生变化"
+          );
+        }
+
+        findings.push({
+          severity: "error",
+          code: "options-mutated",
+          file: testCase.id,
+          message: truncate(reasons.join("; "), 1000),
+        });
+      }
     }
 
     return {
-      status: mutations > 0 || optionsMutation ? "fail" : "pass",
+      status:
+        mutations > 0 ||
+        optionsMutation ||
+        cloneFailures > 0 ||
+        freezeFailures > 0
+          ? "fail"
+          : "pass",
       summary: {
         targets: TARGETS.map(([name]) => name),
         runs: sample.length,
         mutations,
         optionsMutation,
+        cloneFailures,
+        freezeFailures,
       },
       findings,
     };
@@ -146,7 +211,60 @@ function snapshotBuiltins() {
   return TARGETS.map(([name, object]) => ({
     name,
     hash: hashJson(describeObject(object)),
+    prototype: Object.getPrototypeOf(object),
+    descriptors: Reflect.ownKeys(object).map((key) => ({
+      key,
+      descriptor: Object.getOwnPropertyDescriptor(object, key),
+    })),
   }));
+}
+
+function sameBuiltinSnapshot(
+  previous: ReturnType<typeof snapshotBuiltins>[number],
+  next: ReturnType<typeof snapshotBuiltins>[number]
+) {
+  if (previous.hash !== next.hash) {
+    return false;
+  }
+
+  if (!Object.is(previous.prototype, next.prototype)) {
+    return false;
+  }
+
+  if (previous.descriptors.length !== next.descriptors.length) {
+    return false;
+  }
+
+  for (const [index, entry] of previous.descriptors.entries()) {
+    const other = next.descriptors[index];
+
+    if (!other || !Object.is(entry.key, other.key)) {
+      return false;
+    }
+
+    const left = entry.descriptor;
+    const right = other.descriptor;
+
+    if (!left || !right) {
+      if (left !== right) {
+        return false;
+      }
+      continue;
+    }
+
+    if (
+      left.configurable !== right.configurable ||
+      left.enumerable !== right.enumerable ||
+      left.writable !== right.writable ||
+      !Object.is(left.get, right.get) ||
+      !Object.is(left.set, right.set) ||
+      !Object.is(left.value, right.value)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function describeObject<T extends object>(object: T) {

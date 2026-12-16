@@ -1,12 +1,18 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { parse } from "@babel/parser";
 import type { JsonSerializable } from "@cj/engine/hash.js";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { restoreProgram } from "@cj/restore/restore.js";
 
-import { sha256, stableStringify } from "../vv/harness/stable.js";
+import {
+  compareText,
+  sha256,
+  sha256Bytes,
+  stableStringify,
+} from "../vv/harness/stable.js";
 
 /**
  * Real-bundle corpus, classification and measurement (L0).
@@ -201,7 +207,7 @@ type JsonRecord = Record<string, JsonSerializable>;
 
 /** Resolve the repository root from this module's location. */
 export function defaultCorpusRoot() {
-  return path.resolve(new URL("../../../../", import.meta.url).pathname);
+  return path.resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
 }
 
 function isRecord(value: JsonSerializable | undefined): value is JsonRecord {
@@ -224,6 +230,33 @@ function readNumber(value: JsonSerializable | undefined, field: string) {
   return value;
 }
 
+function isSafeRelativeFile(file: string) {
+  if (file.length === 0 || path.isAbsolute(file) || /^[A-Za-z]:/.test(file)) {
+    return false;
+  }
+
+  const segments = file.split(/[\\/]/);
+
+  return segments.every(
+    (segment) => segment.length > 0 && segment !== "." && segment !== ".."
+  );
+}
+
+function resolveBundlePath(root: string, file: string) {
+  if (!isSafeRelativeFile(file)) {
+    throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
+  }
+
+  const base = path.resolve(root, "corpus/real");
+  const resolved = path.resolve(base, file);
+
+  if (!resolved.startsWith(`${base}${path.sep}`)) {
+    throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
+  }
+
+  return resolved;
+}
+
 function readEntry(value: JsonSerializable) {
   if (!isRecord(value)) {
     throw new TypeError("corpus manifest entry must be an object");
@@ -233,6 +266,30 @@ function readEntry(value: JsonSerializable) {
 
   if (!isRecord(source)) {
     throw new TypeError("corpus manifest entry.source must be an object");
+  }
+
+  const file = readString(value.file, "file");
+
+  if (!isSafeRelativeFile(file)) {
+    throw new TypeError(
+      `corpus manifest field file must be a safe relative path: ${file}`
+    );
+  }
+
+  const digest = readString(value.sha256, "sha256");
+
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    throw new TypeError(
+      "corpus manifest field sha256 must be 64 lowercase hex"
+    );
+  }
+
+  const bytes = readNumber(value.bytes, "bytes");
+
+  if (!Number.isInteger(bytes) || bytes < 0) {
+    throw new TypeError(
+      "corpus manifest field bytes must be a non-negative integer"
+    );
   }
 
   return {
@@ -253,9 +310,9 @@ function readEntry(value: JsonSerializable) {
       registryUrl: readString(source.registryUrl, "source.registryUrl"),
       fetchedAt: readString(source.fetchedAt, "source.fetchedAt"),
     },
-    file: readString(value.file, "file"),
-    sha256: readString(value.sha256, "sha256"),
-    bytes: readNumber(value.bytes, "bytes"),
+    file,
+    sha256: digest,
+    bytes,
     notes: typeof value.notes === "string" ? value.notes : null,
   } satisfies RealCorpusEntry;
 }
@@ -269,33 +326,82 @@ export function loadRealCorpus(root = defaultCorpusRoot()) {
     throw new TypeError("corpus manifest must contain an entries array");
   }
 
-  const failuresRaw = Array.isArray(raw.failures) ? raw.failures : [];
-  const failures = failuresRaw.flatMap((failure) => {
+  const schemaVersion = readNumber(raw.schemaVersion, "schemaVersion");
+
+  if (schemaVersion !== 1) {
+    throw new TypeError("corpus manifest schemaVersion must be 1");
+  }
+
+  const maxBytes = readNumber(raw.maxBytes, "maxBytes");
+  const minBytes = readNumber(raw.minBytes, "minBytes");
+
+  if (!Number.isInteger(maxBytes) || maxBytes < 0) {
+    throw new TypeError(
+      "corpus manifest maxBytes must be a non-negative integer"
+    );
+  }
+
+  if (!Number.isInteger(minBytes) || minBytes < 0) {
+    throw new TypeError(
+      "corpus manifest minBytes must be a non-negative integer"
+    );
+  }
+
+  if (raw.failures !== undefined && !Array.isArray(raw.failures)) {
+    throw new TypeError("corpus manifest failures must be an array");
+  }
+
+  const failuresRaw = raw.failures ?? [];
+  const failures = failuresRaw.map((failure) => {
     if (!isRecord(failure)) {
-      return [];
+      throw new TypeError("corpus manifest failure must be an object");
     }
 
-    return [
-      {
-        id: readString(failure.id, "failure.id"),
-        error: readString(failure.error, "failure.error"),
-      },
-    ];
+    return {
+      id: readString(failure.id, "failure.id"),
+      error: readString(failure.error, "failure.error"),
+    };
   });
+  const entries = raw.entries.map(readEntry);
+  const ids = new Set<string>();
+
+  for (const entry of entries) {
+    if (ids.has(entry.id)) {
+      throw new TypeError(`duplicate corpus manifest entry id: ${entry.id}`);
+    }
+
+    ids.add(entry.id);
+  }
 
   return {
-    schemaVersion: readNumber(raw.schemaVersion, "schemaVersion"),
+    schemaVersion,
     generatedAt: readString(raw.generatedAt, "generatedAt"),
-    maxBytes: readNumber(raw.maxBytes, "maxBytes"),
-    minBytes: readNumber(raw.minBytes, "minBytes"),
-    entries: raw.entries.map(readEntry),
+    maxBytes,
+    minBytes,
+    entries,
     failures,
   } satisfies RealCorpusManifest;
 }
 
-/** Read one corpus file as UTF-8 text. */
+/** Read one corpus file as UTF-8 text after verifying manifest bytes/sha256. */
 export function readBundleSource(root: string, entry: RealCorpusEntry) {
-  return readFileSync(path.join(root, "corpus/real", entry.file), "utf8");
+  const bytes = readFileSync(resolveBundlePath(root, entry.file));
+
+  if (bytes.length !== entry.bytes) {
+    throw new Error(
+      `corpus file byte count mismatch for ${entry.id}: expected ${entry.bytes}, got ${bytes.length}`
+    );
+  }
+
+  const digest = sha256Bytes(bytes);
+
+  if (digest !== entry.sha256) {
+    throw new Error(
+      `corpus file sha256 mismatch for ${entry.id}: expected ${entry.sha256}, got ${digest}`
+    );
+  }
+
+  return bytes.toString("utf8");
 }
 
 interface FamilySignature {
@@ -517,8 +623,8 @@ function countBuckets(
   return [...counts.values()].sort(
     (left, right) =>
       right.count - left.count ||
-      left.check.localeCompare(right.check) ||
-      left.code.localeCompare(right.code)
+      compareText(left.check, right.check) ||
+      compareText(left.code, right.code)
   );
 }
 
@@ -550,7 +656,7 @@ export function measureStatic(source: string) {
       .map(([pass, count]) => ({ pass, count }))
       .sort(
         (left, right) =>
-          right.count - left.count || left.pass.localeCompare(right.pass)
+          right.count - left.count || compareText(left.pass, right.pass)
       ),
     rejectionBuckets: countBuckets(rejects),
     refusalBuckets: countBuckets(
@@ -653,14 +759,16 @@ function groupedCounts<Key extends BundleFamily | BundlePackaging>(
       recovered: 0,
     };
     counts.bundles++;
-    if (result.classification.scriptEligible) counts.eligible++;
-    if (result.runtime?.status === "verified") {
-      counts.verified++;
-      if (result.runtime.changed) counts.recovered++;
+    if (result.classification.scriptEligible) {
+      counts.eligible++;
+      if (result.runtime?.status === "verified") {
+        counts.verified++;
+        if (result.runtime.changed) counts.recovered++;
+      }
     }
     groups.set(key, counts);
   }
-  return [...groups].sort(([left], [right]) => left.localeCompare(right));
+  return [...groups].sort(([left], [right]) => compareText(left, right));
 }
 
 /** Aggregate per-bundle results into the three owner-facing metrics. */
@@ -755,7 +863,7 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
     }))
     .sort(
       (left, right) =>
-        right.count - left.count || left.pass.localeCompare(right.pass)
+        right.count - left.count || compareText(left.pass, right.pass)
     );
   const rejectionHistogram = [...rejectionCounts.values()]
     .map((bucket) => ({
@@ -765,8 +873,8 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
     .sort(
       (left, right) =>
         right.count - left.count ||
-        left.check.localeCompare(right.check) ||
-        left.code.localeCompare(right.code)
+        compareText(left.check, right.check) ||
+        compareText(left.code, right.code)
     );
 
   return {
@@ -821,11 +929,39 @@ export async function runRealBenchmark(options: RealBenchmarkOptions = {}) {
   const root = options.root ?? defaultCorpusRoot();
   const execute = options.execute ?? false;
   const limit = options.limit ?? null;
+  const replays = options.replays ?? DEFAULT_OPTIONS.replays;
+  const maxTimerHorizonMs =
+    options.maxTimerHorizonMs ?? DEFAULT_OPTIONS.maxTimerHorizonMs;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_OPTIONS.timeoutMs;
+
+  if (!Number.isInteger(replays) || replays <= 0) {
+    throw new Error("runRealBenchmark() replays must be a positive integer");
+  }
+
+  if (execute && replays < 2) {
+    throw new Error("runRealBenchmark() execute requires replays >= 2");
+  }
+
+  if (!Number.isInteger(maxTimerHorizonMs) || maxTimerHorizonMs <= 0) {
+    throw new Error(
+      "runRealBenchmark() maxTimerHorizonMs must be a positive integer"
+    );
+  }
+
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new Error("runRealBenchmark() timeoutMs must be a positive integer");
+  }
+
+  if (limit !== null && (!Number.isInteger(limit) || limit < 0)) {
+    throw new Error(
+      "runRealBenchmark() limit must be null or a non-negative integer"
+    );
+  }
+
   const config: RealBenchmarkConfig = {
-    replays: options.replays ?? DEFAULT_OPTIONS.replays,
-    maxTimerHorizonMs:
-      options.maxTimerHorizonMs ?? DEFAULT_OPTIONS.maxTimerHorizonMs,
-    timeoutMs: options.timeoutMs ?? DEFAULT_OPTIONS.timeoutMs,
+    replays,
+    maxTimerHorizonMs,
+    timeoutMs,
     execute,
     limit,
   };

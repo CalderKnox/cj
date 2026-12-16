@@ -1145,6 +1145,14 @@ export async function proveExpressionEquivalence(
   options: { bound?: number } = {}
 ) {
   const bound = options.bound ?? 1_048_576;
+
+  if (!Number.isInteger(bound) || bound <= 0) {
+    throw coreError(
+      "ProofBoundError",
+      `proof bound must be a positive integer, got ${String(bound)}`
+    );
+  }
+
   const variables = new Map<string, Arith>();
   const left = encodeExpression(context, original, variables);
   const right = encodeExpression(context, rewritten, variables);

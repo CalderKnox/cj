@@ -31,6 +31,24 @@ type RestoreAudit = RestoreOutcome["audit"];
 const isObject: <T>(value: T) => value is T & object = (value) =>
   value !== null && typeof value === "object";
 
+function equivalenceStatusOf(audit: RestoreAudit) {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const status = isObject(equivalence)
+    ? Reflect.get(equivalence, "status")
+    : undefined;
+
+  return typeof status === "string" ? status : undefined;
+}
+
+function equivalenceReplaysOf(audit: RestoreAudit) {
+  const equivalence = Reflect.get(audit, "equivalence");
+  const replays = isObject(equivalence)
+    ? Reflect.get(equivalence, "replays")
+    : undefined;
+
+  return typeof replays === "number" ? replays : 0;
+}
+
 function equivalenceReasonOf(audit: RestoreAudit) {
   const equivalence = Reflect.get(audit, "equivalence");
   const reason = isObject(equivalence)
@@ -148,27 +166,30 @@ export const restoreLane = {
         quickjsExecutions += 1;
       }
 
+      const equivalenceStatus = equivalenceStatusOf(result.audit);
+      const noCandidateChanges =
+        equivalenceStatus === "skipped" &&
+        equivalenceReasonOf(result.audit) === "no-candidate-changes";
       const equivalent =
-        result.audit.equivalence.status === "equivalent" ||
-        equivalenceReasonOf(result.audit) === "no-candidate-changes";
-
+        equivalenceStatus === "equivalent" || noCandidateChanges;
       const verified = result.audit.status === "verified";
-
       const runtimeOk =
-        result.audit.runtime?.runtime === "quickjs" ||
-        equivalenceReasonOf(result.audit) === "no-candidate-changes";
+        result.audit.runtime?.runtime === "quickjs" || noCandidateChanges;
+      const replays = equivalenceReplaysOf(result.audit);
+      const replaysOk = noCandidateChanges || replays >= 2;
 
       checks.push({
         id,
         kind: "restore",
-        status: verified && equivalent && runtimeOk ? "pass" : "fail",
+        status:
+          verified && equivalent && runtimeOk && replaysOk ? "pass" : "fail",
         expected: "verified/equivalent/quickjs",
-        actual: `${result.audit.status}/${result.audit.equivalence.status}/${
+        actual: `${result.audit.status}/${equivalenceStatus ?? "missing"}/${
           result.audit.runtime?.runtime ?? "none"
         }`,
         outputHash: result.audit.outputHash,
         seed: result.audit.runtime?.seed ?? null,
-        replays: result.audit.equivalence.replays ?? 0,
+        replays,
         transforms: result.audit.rebuild?.transforms ?? null,
       });
 
@@ -189,7 +210,7 @@ export const restoreLane = {
           severity: "error",
           code: "restore-not-equivalent",
           file: id,
-          message: `封闭运行时判定为 ${result.audit.equivalence.status}`,
+          message: `封闭运行时判定为 ${equivalenceStatus ?? "missing"}`,
           evidence: {
             original: fingerprintsOf(result.audit, "original"),
             restored: fingerprintsOf(result.audit, "restored"),
@@ -203,6 +224,15 @@ export const restoreLane = {
           code: "restore-runtime-not-quickjs",
           file: id,
           message: "封闭运行时未使用 quickjs",
+        });
+      }
+
+      if (!replaysOk) {
+        findings.push({
+          severity: "error",
+          code: "restore-insufficient-replays",
+          file: id,
+          message: `封闭运行时重放次数 ${replays} 低于最低要求 2`,
         });
       }
     }

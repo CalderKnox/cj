@@ -71,6 +71,24 @@ export const statisticalLane = {
     const passRate = samples > 0 ? passed / samples : 0;
     const lowerBound = wilsonLower(passed, samples, 1.96);
     const intervalOk = lowerBound >= minPassRate;
+    const coverageOk = samples > 0 && programs.length === samples;
+    const repetitionsOk = repetitions >= 2;
+
+    if (!coverageOk) {
+      findings.push({
+        severity: "error",
+        code: "statistical-insufficient-samples",
+        message: `统计验证样本数 ${programs.length} 与配置 samples=${samples} 不一致`,
+      });
+    }
+
+    if (!repetitionsOk) {
+      findings.push({
+        severity: "error",
+        code: "statistical-insufficient-repetitions",
+        message: `重复次数 ${repetitions} 低于最低要求 2`,
+      });
+    }
 
     const repeatCases = ctx.cases
       .filter(
@@ -83,18 +101,27 @@ export const statisticalLane = {
     const unstable = [];
 
     for (const testCase of repeatCases) {
-      const hashes = new Set();
+      const hashes = new Set<string>();
+      let repeatFailed = false;
 
       for (let index = 0; index < repetitions; index++) {
         const fresh = await ctx.transforms.fresh(testCase);
-        hashes.add(
-          fresh.ok
-            ? fresh.outputHash
-            : `error:${fresh.error?.message ?? "unknown"}`
-        );
+
+        if (!fresh.ok) {
+          repeatFailed = true;
+          findings.push({
+            severity: "error",
+            code: "statistical-repeat-error",
+            file: testCase.id,
+            message: `重复变换失败: ${fresh.error.message}`,
+          });
+          break;
+        }
+
+        hashes.add(fresh.outputHash);
       }
 
-      if (hashes.size !== 1) {
+      if (repeatFailed || hashes.size !== 1) {
         unstable.push(testCase.id);
       }
     }
@@ -110,7 +137,13 @@ export const statisticalLane = {
 
     return {
       status:
-        failed > 0 || !intervalOk || unstable.length > 0 ? "fail" : "pass",
+        failed > 0 ||
+        !intervalOk ||
+        !coverageOk ||
+        !repetitionsOk ||
+        unstable.length > 0
+          ? "fail"
+          : "pass",
       summary: {
         seed,
         samples,
@@ -120,7 +153,9 @@ export const statisticalLane = {
         lowerBound: roundRatio(lowerBound),
         minPassRate,
         intervalOk,
+        coverageOk,
         repetitions,
+        repetitionsOk,
         stableCases: repeatCases.length - unstable.length,
         unstableCases: unstable.length,
       },

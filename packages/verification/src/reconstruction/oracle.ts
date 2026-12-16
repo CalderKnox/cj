@@ -31,6 +31,7 @@ interface QuickJSOracleResult {
   error: { name: string; message: string; code: string | null } | null;
   logs: EngineLog[];
   truncated: boolean;
+  oracleError: boolean;
 }
 
 interface ReferenceErrorInfo {
@@ -110,6 +111,7 @@ export async function runQuickJSOracle(
       },
       logs: [],
       truncated: false,
+      oracleError: true,
     };
   } finally {
     await sandbox?.dispose();
@@ -126,6 +128,7 @@ const normalizeQuickJSResult: (
       error: null,
       logs: [...(result.logs ?? [])],
       truncated: Boolean(result.truncated),
+      oracleError: false,
     };
   }
 
@@ -139,6 +142,7 @@ const normalizeQuickJSResult: (
     },
     logs: [...(result.logs ?? [])],
     truncated: Boolean(result.truncated),
+    oracleError: false,
   };
 };
 
@@ -211,15 +215,23 @@ export async function compareOracles(
 
 /** 把表达式放进预定义环境，避免两边都以 ReferenceError“匹配”而假通过。 */
 export function withEnvironment(code: string, options: OracleOptions = {}) {
-  if (!options.wrap || !options.env) {
+  if (!options.wrap) {
     return code;
   }
 
-  const declarations = Object.entries(options.env)
-    .map(([name, value]) => `var ${name} = ${literalSource(value)};`)
+  const declarations = Object.entries(options.env ?? {})
+    .map(([name, value]) => {
+      if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+        throw new TypeError(`invalid environment identifier: ${name}`);
+      }
+
+      return `var ${name} = ${literalSource(value)};`;
+    })
     .join("\n");
 
-  return `${declarations}\n(${code});`;
+  return declarations.length === 0
+    ? `(${code});`
+    : `${declarations}\n(${code});`;
 }
 
 function literalSource(value: CoreValue) {
@@ -235,7 +247,16 @@ function literalSource(value: CoreValue) {
     return value > 0 ? "Infinity" : Number.isNaN(value) ? "NaN" : "-Infinity";
   }
 
-  return JSON.stringify(value);
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return JSON.stringify(value);
+  }
+
+  throw new TypeError("environment values must be primitive CJ-Core values");
 }
 
 function compareNode(
@@ -245,9 +266,17 @@ function compareNode(
 ) {
   const before = runNodeOracle(original, options);
   const after = runNodeOracle(candidate, options);
+  const status =
+    before.truncated || after.truncated
+      ? "truncated"
+      : before.timedOut || after.timedOut
+        ? "timeout"
+        : before.fingerprint === after.fingerprint
+          ? "match"
+          : "mismatch";
 
   return {
-    status: before.fingerprint === after.fingerprint ? "match" : "mismatch",
+    status,
     before: fingerprintOf(before),
     after: fingerprintOf(after),
   };
@@ -260,11 +289,17 @@ async function compareQuickJS(
 ) {
   const before = await runQuickJSOracle(original, options);
   const after = await runQuickJSOracle(candidate, options);
-  const left = stableStringify(before);
-  const right = stableStringify(after);
+  const status =
+    before.oracleError || after.oracleError
+      ? "error"
+      : before.truncated || after.truncated
+        ? "truncated"
+        : stableStringify(before) === stableStringify(after)
+          ? "match"
+          : "mismatch";
 
   return {
-    status: left === right ? "match" : "mismatch",
+    status,
     before,
     after,
   };

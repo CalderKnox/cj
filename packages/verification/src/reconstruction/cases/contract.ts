@@ -466,12 +466,12 @@ export function validateCaseOutput<T>(
     fail("case-module-case-kind", `${where} kind must be "${module.kind}"`);
   }
 
-  requireNonEmptyString(
+  const original = requireNonEmptyString(
     testCase.original,
     "case-module-case-original",
     `${where} original must be a non-empty string`
   );
-  requireNonEmptyString(
+  const obfuscated = requireNonEmptyString(
     testCase.obfuscated,
     "case-module-case-obfuscated",
     `${where} obfuscated must be a non-empty string`
@@ -501,13 +501,46 @@ export function validateCaseOutput<T>(
   validateProvenanceHash(provenance, "obfuscatedHash", where);
   validateProvenanceHash(provenance, "configHash", where);
 
-  if (testCase.variant !== undefined) {
-    const names = new Set(module.variants.map((variant) => variant.name));
+  if (provenance.originalHash !== sha256(original)) {
+    fail(
+      "case-module-case-provenance-mismatch",
+      `${where} provenance.originalHash does not match original source`
+    );
+  }
 
-    if (typeof testCase.variant !== "string" || !names.has(testCase.variant)) {
+  if (provenance.obfuscatedHash !== sha256(obfuscated)) {
+    fail(
+      "case-module-case-provenance-mismatch",
+      `${where} provenance.obfuscatedHash does not match obfuscated source`
+    );
+  }
+
+  if (provenance.configHash !== sha256(stableStringify(testCase.config))) {
+    fail(
+      "case-module-case-provenance-mismatch",
+      `${where} provenance.configHash does not match config`
+    );
+  }
+
+  if (testCase.variant !== undefined) {
+    const variant = module.variants.find(
+      (entry) => entry.name === testCase.variant
+    );
+
+    if (typeof testCase.variant !== "string" || !variant) {
       fail(
         "case-module-case-variant",
         `${where} variant must name one of the module variants`
+      );
+    }
+
+    if (
+      testCase.verdict !== undefined &&
+      testCase.verdict !== variant.verdict
+    ) {
+      fail(
+        "case-module-case-verdict-mismatch",
+        `${where} verdict must match variant "${variant.name}"`
       );
     }
   }
@@ -680,6 +713,21 @@ export function createCaseRegistry<T>(modules: T, options: ProbeOptions = {}) {
     const module = caseModule(id);
     const seed = options.seed ?? 1;
     const count = options.count ?? module.variants.length;
+
+    if (!Number.isInteger(seed)) {
+      throw new CaseModuleError(
+        "case-registry-seed",
+        "case generation seed must be an integer"
+      );
+    }
+
+    if (!Number.isInteger(count) || count < 0) {
+      throw new CaseModuleError(
+        "case-registry-count",
+        "case generation count must be a non-negative integer"
+      );
+    }
+
     const generated: ReconstructionCase[] = [];
 
     for (let index = 0; index < count; index++) {

@@ -116,6 +116,19 @@ function prepareStatusOf(audit: CleanAudit) {
   return typeof status === "string" ? status : undefined;
 }
 
+function guaranteesOf(audit: { readonly guarantees?: readonly unknown[] }) {
+  const guarantees = Reflect.get(audit, "guarantees");
+
+  return Array.isArray(guarantees) ? guarantees : null;
+}
+
+/** 判断 clean 审计是否携带空的 guarantees 数组。 */
+export function hasEmptyGuarantees(audit: {
+  readonly guarantees?: readonly unknown[];
+}) {
+  return guaranteesOf(audit)?.length === 0;
+}
+
 function lintOf(audit: CleanAudit) {
   const clean = Reflect.get(audit, "clean");
   const lint = isObject(clean) ? Reflect.get(clean, "lint") : undefined;
@@ -215,16 +228,28 @@ export const cleanLane = {
       const verified = audit.status === "verified";
       const reverted = audit.status === "reverted";
       const identity = result.code === testCase.code;
+      const equivalenceStatus = equivalenceStatusOf(audit);
+      const noCandidateChanges =
+        equivalenceStatus === "skipped" &&
+        equivalenceReasonOf(audit) === "no-candidate-changes";
       const equivalenceOk = verified
-        ? equivalenceStatusOf(audit) === "equivalent" ||
-          equivalenceReasonOf(audit) === "no-candidate-changes"
+        ? equivalenceStatus === "equivalent" || noCandidateChanges
         : true;
       const prepareOk = verified
         ? prepareStatusOf(audit) === "verified" ||
           prepareStatusOf(audit) === "skipped"
         : true;
-      const lintOk = verified ? lintOf(audit)?.status === "pass" : true;
-      const revertOk = reverted ? identity && result.changed === false : true;
+      const lint = verified ? lintOf(audit) : null;
+      const lintOk = verified
+        ? lint?.status === "pass" &&
+          (lint.introduced === undefined ||
+            (Array.isArray(lint.introduced) && lint.introduced.length === 0))
+        : true;
+      const revertIdentityOk = reverted
+        ? identity && result.changed === false
+        : true;
+      const revertGuaranteesOk = reverted ? hasEmptyGuarantees(audit) : true;
+      const revertOk = revertIdentityOk && revertGuaranteesOk;
       const expectedOk =
         !testCase.expect ||
         (testCase.expect === "verified" ? verified : reverted);
@@ -244,7 +269,7 @@ export const cleanLane = {
         expected: testCase.expect ?? "verified-or-reverted-with-invariants",
         actual: `${audit.status}/${equivalenceStatusOf(audit) ?? "-"}`,
         prepare: prepareStatusOf(audit) ?? null,
-        lint: lintOf(audit)?.status ?? null,
+        lint: lint?.status ?? null,
         changed: result.changed,
       });
 
@@ -289,17 +314,26 @@ export const cleanLane = {
           severity: "error",
           code: "clean-lint-failed",
           file: id,
-          message: `输出 lint 状态为 ${lintOf(audit)?.status ?? "missing"}`,
-          evidence: { introduced: lintOf(audit)?.introduced ?? null },
+          message: `输出 lint 状态为 ${lint?.status ?? "missing"}`,
+          evidence: { introduced: lint?.introduced ?? null },
         });
       }
 
-      if (!revertOk) {
+      if (!revertIdentityOk) {
         findings.push({
           severity: "error",
           code: "clean-revert-not-identity",
           file: id,
           message: "reverted 结果必须原样返回输入",
+        });
+      }
+
+      if (!revertGuaranteesOk) {
+        findings.push({
+          severity: "error",
+          code: "clean-revert-guarantees",
+          file: id,
+          message: "reverted 结果必须携带空的 guarantees 数组",
         });
       }
     }

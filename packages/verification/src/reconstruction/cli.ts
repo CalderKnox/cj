@@ -159,7 +159,13 @@ function parseArgs(argv: readonly string[]) {
       }
 
       case "--out": {
-        options.out = argv[++index] ?? null;
+        const value = argv[++index];
+
+        if (value === undefined || value.length === 0) {
+          throw new Error("--out requires a file path");
+        }
+
+        options.out = value;
         break;
       }
 

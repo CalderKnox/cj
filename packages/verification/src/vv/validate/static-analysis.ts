@@ -21,11 +21,20 @@ export const staticAnalysisLane = {
     let checked = 0;
     let newFreeReferences = 0;
     let newTopLevelBindings = 0;
+    let transformErrors = 0;
+    let parseErrors = 0;
 
     for (const testCase of ctx.cases) {
       const outcome = await ctx.transforms.get(testCase);
 
       if (!outcome.ok) {
+        transformErrors += 1;
+        findings.push({
+          severity: "error",
+          code: "static-analysis-transform-error",
+          file: testCase.id,
+          message: outcome.error.message,
+        });
         continue;
       }
 
@@ -38,7 +47,25 @@ export const staticAnalysisLane = {
         analyzeOptions(testCase.options)
       );
 
-      if (!input.parse.ok || !output.parse.ok) {
+      if (!input.parse.ok) {
+        parseErrors += 1;
+        findings.push({
+          severity: "error",
+          code: "static-analysis-input-parse-error",
+          file: testCase.id,
+          message: input.parse.error.message,
+        });
+        continue;
+      }
+
+      if (!output.parse.ok) {
+        parseErrors += 1;
+        findings.push({
+          severity: "error",
+          code: "static-analysis-output-parse-error",
+          file: testCase.id,
+          message: output.parse.error.message,
+        });
         continue;
       }
 
@@ -85,11 +112,17 @@ export const staticAnalysisLane = {
 
     return {
       status:
-        checked === 0 || newFreeReferences > 0 || newTopLevelBindings > 0
+        checked === 0 ||
+        transformErrors > 0 ||
+        parseErrors > 0 ||
+        newFreeReferences > 0 ||
+        newTopLevelBindings > 0
           ? "fail"
           : "pass",
       summary: {
         checked,
+        transformErrors,
+        parseErrors,
         newFreeReferences,
         newTopLevelBindings,
         findings: truncate(JSON.stringify(findings), 2000),

@@ -134,6 +134,21 @@ export function generateCorpus(
   const count = options.count ?? 20;
   const seed = options.seed ?? 1;
   const tier = options.tier ?? "proven";
+
+  if (!Number.isInteger(count) || count < 0) {
+    throw new TypeError(
+      "generateCorpus() count must be a non-negative integer"
+    );
+  }
+
+  if (!Number.isInteger(seed)) {
+    throw new TypeError("generateCorpus() seed must be an integer");
+  }
+
+  if (tier !== "proven" && tier !== "tested") {
+    throw new TypeError("generateCorpus() tier must be proven or tested");
+  }
+
   const cases = [];
 
   for (let index = 0; index < count; index++) {

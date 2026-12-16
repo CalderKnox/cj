@@ -472,8 +472,35 @@ export async function checkCertificate(
     throw new Error("checkCertificate() requires a z3 context");
   }
 
+  const assumptions = certificate.assumptions;
+
+  if (
+    !assumptions ||
+    typeof assumptions !== "object" ||
+    assumptions.semantics !== "integer-arithmetic"
+  ) {
+    return { ok: false, reason: "invalid-assumptions" };
+  }
+
+  const certificateBound = assumptions.bound;
+
+  if (!Number.isInteger(certificateBound) || certificateBound <= 0) {
+    return { ok: false, reason: "invalid-bound" };
+  }
+
+  if (
+    options.bound !== undefined &&
+    (!Number.isInteger(options.bound) || options.bound <= 0)
+  ) {
+    return { ok: false, reason: "invalid-bound" };
+  }
+
+  const effectiveBound =
+    options.bound === undefined
+      ? certificateBound
+      : Math.max(certificateBound, options.bound);
   const proof = await proveExpressionEquivalence(context, before, after, {
-    bound: certificate.assumptions?.bound ?? options.bound ?? 1_048_576,
+    bound: effectiveBound,
   });
 
   if (proof.status !== "proved") {
@@ -501,6 +528,17 @@ export async function reconstructExpression(
 
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
+
+  if (!Number.isInteger(bound) || bound <= 0) {
+    throw new Error("reconstructExpression() bound must be a positive integer");
+  }
+
+  if (!Number.isInteger(maxRounds) || maxRounds < 0) {
+    throw new Error(
+      "reconstructExpression() maxRounds must be a non-negative integer"
+    );
+  }
+
   let current: Expression = parseCoreExpression(code);
   const certificates: Certificate[] = [];
   const rejections: { rule: string; reason: string | null }[] = [];

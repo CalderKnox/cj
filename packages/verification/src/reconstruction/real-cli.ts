@@ -2,6 +2,7 @@
 
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 import { runBenchmarkCli, writeReport } from "./cli-output.js";
 import { runRealBenchmark } from "./real-corpus.js";
@@ -24,25 +25,148 @@ Options:
   -h, --help           Show this help
 `;
 
-function parseArgs(argv: readonly string[]) {
-  const value = (flag: string, fallback = "") => {
-    const index = argv.indexOf(flag);
-    return index === -1 ? fallback : (argv[index + 1] ?? fallback);
-  };
-  const limit = value("--limit");
+interface RealCliOptions {
+  execute: boolean;
+  limit: number | null;
+  root: string | null;
+  replays: number;
+  maxTimerHorizonMs: number;
+  timeoutMs: number;
+  json: boolean;
+  progress: boolean;
+  out: string | null;
+  help: boolean;
+}
 
-  return {
-    execute: argv.includes("--execute"),
-    limit: limit === "" ? null : Number(limit),
-    root: value("--root") || null,
-    replays: Number(value("--replays", "2")),
-    maxTimerHorizonMs: Number(value("--timer-horizon", "600000")),
-    timeoutMs: Number(value("--timeout-ms", "5000")),
-    json: argv.includes("--json"),
-    progress: argv.includes("--progress"),
-    out: value("--out") || null,
-    help: argv.includes("--help") || argv.includes("-h"),
+/** 解析 CLI 参数；未知参数与非法数值直接抛错。 */
+export function parseArgs(argv: readonly string[]) {
+  const options: RealCliOptions = {
+    execute: false,
+    limit: null,
+    root: null,
+    replays: 2,
+    maxTimerHorizonMs: 600_000,
+    timeoutMs: 5_000,
+    json: false,
+    progress: false,
+    out: null,
+    help: false,
   };
+
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+
+    switch (argument) {
+      case "--execute": {
+        options.execute = true;
+        break;
+      }
+
+      case "--json": {
+        options.json = true;
+        break;
+      }
+
+      case "--progress": {
+        options.progress = true;
+        break;
+      }
+
+      case "--limit": {
+        options.limit = nonNegativeInteger(
+          readValue(argv, ++index, argument),
+          argument
+        );
+        break;
+      }
+
+      case "--replays": {
+        options.replays = positiveInteger(
+          readValue(argv, ++index, argument),
+          argument
+        );
+        break;
+      }
+
+      case "--timer-horizon": {
+        options.maxTimerHorizonMs = positiveInteger(
+          readValue(argv, ++index, argument),
+          argument
+        );
+        break;
+      }
+
+      case "--timeout-ms": {
+        options.timeoutMs = positiveInteger(
+          readValue(argv, ++index, argument),
+          argument
+        );
+        break;
+      }
+
+      case "--root": {
+        options.root = nonEmptyValue(argv, ++index, argument);
+        break;
+      }
+
+      case "--out": {
+        options.out = nonEmptyValue(argv, ++index, argument);
+        break;
+      }
+
+      case "-h":
+      case "--help": {
+        options.help = true;
+        break;
+      }
+
+      default: {
+        throw new Error(`unknown argument: ${argument}`);
+      }
+    }
+  }
+
+  return options;
+}
+
+function readValue(argv: readonly string[], index: number, option: string) {
+  const value = argv[index];
+
+  if (value === undefined) {
+    throw new Error(`${option} requires a value`);
+  }
+
+  return value;
+}
+
+function nonEmptyValue(argv: readonly string[], index: number, option: string) {
+  const value = readValue(argv, index, option);
+
+  if (value.length === 0) {
+    throw new Error(`${option} requires a non-empty value`);
+  }
+
+  return value;
+}
+
+function positiveInteger(value: string, option: string) {
+  const number = Number(value);
+
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  return number;
+}
+
+function nonNegativeInteger(value: string, option: string) {
+  const number = Number(value);
+
+  if (!Number.isInteger(number) || number < 0) {
+    throw new Error(`${option} requires a non-negative integer`);
+  }
+
+  return number;
 }
 
 function percent(value: number) {
@@ -113,8 +237,9 @@ function renderReport(report: RealBenchmarkReport) {
   return lines.join("\n");
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2));
+/** CLI 入口：解析参数、运行真实语料测量并输出报告。 */
+export async function main(argv: readonly string[] = process.argv.slice(2)) {
+  const options = parseArgs(argv);
 
   if (options.help) {
     process.stdout.write(HELP);
@@ -142,4 +267,8 @@ async function main() {
   return 0;
 }
 
-runBenchmarkCli(main(), 1);
+const entry = process.argv[1];
+
+if (entry && import.meta.url === pathToFileURL(path.resolve(entry)).href) {
+  runBenchmarkCli(main(process.argv.slice(2)), 1);
+}

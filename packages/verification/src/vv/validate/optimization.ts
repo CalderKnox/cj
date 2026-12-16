@@ -274,6 +274,20 @@ function loadCorpus(cwd: string) {
     throw new TypeError("optimization corpus must be an array of cases");
   }
 
+  if (raw.length === 0) {
+    throw new TypeError("optimization corpus must not be empty");
+  }
+
+  const ids = new Set<string>();
+
+  for (const entry of raw) {
+    if (ids.has(entry.id)) {
+      throw new TypeError(`duplicate optimization corpus case id: ${entry.id}`);
+    }
+
+    ids.add(entry.id);
+  }
+
   return raw;
 }
 
@@ -545,6 +559,32 @@ async function checkA05() {
     : { status: "fail", differential: result.differential, replay };
 }
 
+function behaviorMatches(entry: OptimizationCorpusCase, code: string) {
+  return (entry.behavior ?? []).every((check) => {
+    try {
+      return Object.is(runBehavior(code, check.expression), check.value);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function corpusAssertions(
+  entry: OptimizationCorpusCase,
+  result: ReturnType<typeof rebuildBundle>
+) {
+  const output = normalize(result.code);
+
+  return {
+    contains: (entry.contains ?? []).every((text) => output.includes(text)),
+    absent: (entry.absent ?? []).every((text) => !output.includes(text)),
+    refusals: (entry.refusals ?? []).every((code) =>
+      result.audit.refusals.some((item) => item.code === code)
+    ),
+    behavior: behaviorMatches(entry, result.code),
+  };
+}
+
 function checkCorpus(corpus: OptimizationCorpusCase[]) {
   const crossBlock: CorpusCaseResult[] = [];
   const rejects: CorpusCaseResult[] = [];
@@ -554,7 +594,8 @@ function checkCorpus(corpus: OptimizationCorpusCase[]) {
 
   for (const entry of corpus) {
     const baseline = rebuildBundle(entry.code);
-    const result = rebuildBundle(entry.code, entry.trial ? TRIAL : {});
+    const options = entry.trial ? TRIAL : {};
+    const result = rebuildBundle(entry.code, options);
     const output = normalize(result.code);
 
     if (result.audit.status !== "verified") {
@@ -570,25 +611,13 @@ function checkCorpus(corpus: OptimizationCorpusCase[]) {
       continue;
     }
 
-    const contains = (entry.contains ?? []).every((text) =>
-      output.includes(text)
-    );
-    const absent = (entry.absent ?? []).every((text) => !output.includes(text));
-    const refusals = (entry.refusals ?? []).every((code) =>
-      result.audit.refusals.some((item) => item.code === code)
-    );
-    const behavior = (entry.behavior ?? []).every((check) =>
-      Object.is(runBehavior(result.code, check.expression), check.value)
-    );
+    const assertions = corpusAssertions(entry, result);
 
-    if (!(contains && absent && refusals && behavior)) {
+    if (Object.values(assertions).some((value) => !value)) {
       const failed: CorpusCaseResult = {
         status: "fail",
         id: entry.id,
-        contains,
-        absent,
-        refusals,
-        behavior,
+        ...assertions,
       };
 
       if (entry.group === "cross-block") crossBlock.push(failed);
@@ -615,12 +644,18 @@ function checkCorpus(corpus: OptimizationCorpusCase[]) {
       deadBranches.push({ status: "pass", id: entry.id });
     }
 
-    if (entry.trial) {
-      const again = rebuildBundle(entry.code, TRIAL);
+    const again = rebuildBundle(entry.code, options);
+    const twice = rebuildBundle(result.code, options);
 
-      if (again.code !== result.code) {
-        determinism = false;
-      }
+    if (
+      again.code !== result.code ||
+      again.audit.outputHash !== result.audit.outputHash ||
+      again.audit.status !== result.audit.status ||
+      twice.code !== result.code ||
+      twice.audit.outputHash !== result.audit.outputHash ||
+      twice.audit.status !== "verified"
+    ) {
+      determinism = false;
     }
   }
 
@@ -637,6 +672,10 @@ function checkCorpus(corpus: OptimizationCorpusCase[]) {
 }
 
 function summarizeGroup(entries: CorpusCaseResult[]) {
+  if (entries.length === 0) {
+    return { status: "fail", cases: 0, reason: "empty-group" };
+  }
+
   const failed = entries.filter((entry) => entry.status === "fail");
 
   return failed.length === 0
@@ -650,10 +689,19 @@ function checkRegression(corpus: OptimizationCorpusCase[]) {
   for (const entry of corpus.filter((item) => item.group === "regression")) {
     const baseline = rebuildBundle(entry.code);
     const trial = rebuildBundle(entry.code, TRIAL);
+    const baselineAssertions = corpusAssertions(entry, baseline);
+    const trialAssertions = corpusAssertions(entry, trial);
+    const ok =
+      baseline.audit.status === "verified" &&
+      trial.audit.status === "verified" &&
+      trial.code === baseline.code &&
+      trial.audit.outputHash === baseline.audit.outputHash &&
+      Object.values(baselineAssertions).every(Boolean) &&
+      Object.values(trialAssertions).every(Boolean);
     entries.push(
-      trial.code === baseline.code
+      ok
         ? { status: "pass", id: entry.id }
-        : { status: "fail", id: entry.id }
+        : { status: "fail", id: entry.id, ...trialAssertions }
     );
   }
 

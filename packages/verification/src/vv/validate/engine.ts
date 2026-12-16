@@ -8,9 +8,11 @@ import type { StageContext } from "../stages/helpers.js";
 const RUNTIMES = ["quickjs", "vm"] as const;
 
 type Runtime = (typeof RUNTIMES)[number];
-type ProbeReport = ReturnType<typeof runProbes>;
-type ProbeResult = ProbeReport["results"][number];
-type Reports = Partial<Record<Runtime, ProbeReport>>;
+/** engine lane 单个运行时的探针报告。 */
+export type EngineProbeReport = ReturnType<typeof runProbes>;
+/** engine lane 的探针报告映射。 */
+export type EngineReports = Partial<Record<Runtime, EngineProbeReport>>;
+type ProbeResult = EngineProbeReport["results"][number];
 type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
 
 /** engine lane 的逐检查结果。 */
@@ -43,7 +45,7 @@ export const engineLane = {
   async run(ctx: StageContext) {
     const findings: LaneFinding[] = [];
     const checks: EngineCheck[] = [];
-    const reports: Reports = {};
+    const reports: EngineReports = {};
     const timeoutMs = ctx.config.execute.timeoutMs ?? 1000;
 
     for (const runtime of RUNTIMES) {
@@ -98,15 +100,19 @@ export const engineLane = {
 
     const differential = checkDifferential(reports, findings, checks);
     const environment = checkEnvironmentIdentity(reports, findings, checks);
+    const failedChecks = checks.filter(
+      (check) => check.status === "fail"
+    ).length;
 
     return {
-      status: findings.length > 0 ? "fail" : "pass",
+      status: findings.length > 0 || failedChecks > 0 ? "fail" : "pass",
       summary: {
         runtimes: RUNTIMES,
         probeSetHash: reports.quickjs?.probeSetHash ?? null,
         determinism,
         differential,
         environment,
+        failedChecks,
       },
       checks,
       findings,
@@ -116,59 +122,77 @@ export const engineLane = {
 
 async function checkDeterminism(
   timeoutMs: number,
-  reports: Reports,
+  reports: EngineReports,
   findings: LaneFinding[],
   checks: EngineCheck[]
 ) {
-  const baseline = reports.quickjs;
+  let overall = "skipped";
 
-  if (!baseline) {
-    return "skipped";
-  }
+  for (const runtime of RUNTIMES) {
+    const baseline = reports[runtime];
 
-  let sandbox: Sandbox | null = null;
+    if (!baseline) {
+      continue;
+    }
 
-  try {
-    sandbox = await createSandbox({
-      runtime: "quickjs",
-      limits: { timeoutMs },
-    });
-    const repeat = runProbes(sandbox);
-    const stable = repeat.digest === baseline.digest;
-    checks.push({
-      id: "engine/determinism",
-      kind: "determinism",
-      status: stable ? "pass" : "fail",
-      expected: baseline.digest,
-      actual: repeat.digest,
-    });
+    let sandbox: Sandbox | null = null;
 
-    if (!stable) {
+    try {
+      sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs },
+      });
+      const repeat = runProbes(sandbox);
+      const stable =
+        repeat.digest === baseline.digest &&
+        repeat.probeSetHash === baseline.probeSetHash &&
+        repeat.environmentHash === baseline.environmentHash;
+      checks.push({
+        id:
+          runtime === "quickjs"
+            ? "engine/determinism"
+            : `engine/determinism/${runtime}`,
+        kind: "determinism",
+        status: stable ? "pass" : "fail",
+        expected: baseline.digest,
+        actual: repeat.digest,
+      });
+
+      if (!stable) {
+        findings.push({
+          severity: "error",
+          code: "engine-nondeterministic",
+          file: runtime,
+          message: "同一配置的两次探针运行摘要不一致",
+        });
+        overall = "fail";
+      } else if (overall === "skipped") {
+        overall = "pass";
+      }
+    } catch (error) {
       findings.push({
         severity: "error",
-        code: "engine-nondeterministic",
-        message: "同一配置的两次探针运行摘要不一致",
+        code: "engine-determinism-error",
+        file: runtime,
+        message: truncate(messageOf(error), 1000),
       });
-    }
 
-    return stable ? "pass" : "fail";
-  } catch (error) {
-    findings.push({
-      severity: "error",
-      code: "engine-determinism-error",
-      message: truncate(messageOf(error), 1000),
-    });
-
-    return "error";
-  } finally {
-    if (sandbox) {
-      await sandbox.dispose();
+      if (overall !== "fail") {
+        overall = "error";
+      }
+    } finally {
+      if (sandbox) {
+        await sandbox.dispose();
+      }
     }
   }
+
+  return overall;
 }
 
-function checkDifferential(
-  reports: Reports,
+/** 比较两个运行时在共享探针上的结果并记录分歧。 */
+export function checkDifferential(
+  reports: EngineReports,
   findings: LaneFinding[],
   checks: EngineCheck[]
 ) {
@@ -189,21 +213,36 @@ function checkDifferential(
   });
 
   if (!matched) {
-    const vmById = Object.fromEntries(
-      reports.vm.results.map((entry) => [entry.id, entry])
-    );
+    const quickShared = reports.quickjs.results.filter(sharedCategory);
+    const vmShared = reports.vm.results.filter(sharedCategory);
+    const vmById = new Map(vmShared.map((entry) => [entry.id, entry]));
+    const quickIds = new Set(quickShared.map((entry) => entry.id));
+    let reported = false;
 
-    for (const entry of reports.quickjs.results) {
-      const other = vmById[entry.id];
+    for (const entry of quickShared) {
+      const other = vmById.get(entry.id);
 
       if (!other) {
+        reported = true;
+        findings.push({
+          severity: "error",
+          code: "engine-runtime-divergence",
+          file: entry.id,
+          message: "运行时无关的探针在 vm 中缺失",
+          evidence: { quickjs: truncate(entry.actual, 200) },
+        });
         continue;
       }
 
-      if (entry.status === other.status && entry.actual === other.actual) {
+      if (
+        entry.status === other.status &&
+        entry.actual === other.actual &&
+        entry.reason === other.reason
+      ) {
         continue;
       }
 
+      reported = true;
       findings.push({
         severity: "error",
         code: "engine-runtime-divergence",
@@ -215,13 +254,37 @@ function checkDifferential(
         },
       });
     }
+
+    for (const other of vmShared) {
+      if (quickIds.has(other.id)) {
+        continue;
+      }
+
+      reported = true;
+      findings.push({
+        severity: "error",
+        code: "engine-runtime-divergence",
+        file: other.id,
+        message: "运行时无关的探针在 quickjs 中缺失",
+        evidence: { vm: truncate(other.actual, 200) },
+      });
+    }
+
+    if (!reported) {
+      findings.push({
+        severity: "error",
+        code: "engine-runtime-divergence",
+        message: "共享探针摘要不一致",
+        evidence: { quickjs: quickjs.digest, vm: vm.digest },
+      });
+    }
   }
 
   return matched ? "pass" : "fail";
 }
 
 function checkEnvironmentIdentity(
-  reports: Reports,
+  reports: EngineReports,
   findings: LaneFinding[],
   checks: EngineCheck[]
 ) {
@@ -251,7 +314,7 @@ function checkEnvironmentIdentity(
   return matched ? "pass" : "fail";
 }
 
-function sharedDigest(report: ProbeReport) {
+function sharedDigest(report: EngineProbeReport) {
   return {
     digest: hashJson(
       report.results
