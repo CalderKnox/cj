@@ -333,6 +333,69 @@ outer();`,
     check: HELPER_CHECKS.noDynamicAccess,
     codeName: HELPER_CODES.dynamicGlobalWrite,
   },
+  {
+    name: "global-proto-aliased-set-prototype-wrapper",
+    code: `(function () {
+  var setProto = Object.setPrototypeOf;
+  setProto(globalThis, {
+    get __assign() {
+      globalThis.hit = 1;
+      return 1;
+    },
+  });
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
+  {
+    name: "global-proto-reassigned-set-prototype-wrapper",
+    code: `(function () {
+  let setProto;
+  setProto = Reflect.setPrototypeOf;
+  setProto(globalThis, {
+    get __assign() {
+      globalThis.hit = 1;
+      return 1;
+    },
+  });
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
+  {
+    name: "global-proto-aliased-define-getter-wrapper",
+    code: `(function () {
+  var defineGetter = Object.prototype.__defineGetter__;
+  defineGetter.call(Object.prototype, "__assign", function () {
+    globalThis.hit = 1;
+    return 1;
+  });
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
+  {
+    name: "global-proto-aliased-define-property-wrapper",
+    code: `(function () {
+  var defineProperty = Object.defineProperty;
+  defineProperty(globalThis, "__assign", {
+    get: function () {
+      globalThis.hit = 1;
+      return 1;
+    },
+  });
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`,
+    check: HELPER_CHECKS.noDynamicAccess,
+    codeName: HELPER_CODES.dynamicGlobalWrite,
+  },
 ]);
 
 describe("TypeScript helper recovery: accept", () => {
@@ -425,6 +488,26 @@ describe("TypeScript helper recovery: accept", () => {
     const input = `(function () {
   var local = {};
   local.__proto__ = { x: 1 };
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(local.x);
+})();`;
+    const { output, stats } = runPass(input);
+
+    expect(summarizeDecisions(stats.decisions).accept).toBe(1);
+    expect(output).not.toContain("var __assign =");
+
+    const equivalence = await verifyEquivalence(input, output, {
+      replays: 2,
+    });
+
+    expect(equivalence.status).toBe("equivalent");
+  });
+
+  it("removes a wrapper beside an aliased defineProperty on a local object", async () => {
+    const input = `(function () {
+  var defineProperty = Object.defineProperty;
+  var local = {};
+  defineProperty(local, "x", { value: 1 });
   var __assign = ${HELPER_SOURCES.__assign};
   console.log(local.x);
 })();`;
