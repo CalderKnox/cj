@@ -103,7 +103,22 @@ const ANALYSIS = path.resolve(
 // All remaining growth is explicit type-contract growth without analysis behavior changes.
 // Lint compliance pass (2026-12-10): documented exported analysis contracts and replaced broad
 // parameter types with named domain types across 19 modules; measured +61 lines, no behavior change.
-const BASELINE = 35144;
+// Soundness hardening batch (2026-12-17): finally completion-aware CFG routing, CJIR v2 op CFG
+// completion/short-circuit edges and dataflow pruning, IR verifier region/key diagnostics, NaN /
+// signed-zero / effect-ordering abstract interpretation fixes, and call-resolution escape/mutation
+// guards; measured +826 lines (34,402 before batch, 35,970 after, including buildOpCFG helper
+// extraction) with acceptance/refusal tests.
+// Parallel hardening round 2 (2026-12-17): CFG/CJIR completion, class static evaluation ordering,
+// dynamic-scope/escape call-resolution guards, symbolic NaN/-0 feasibility, taint destructuring /
+// computed-key / dynamic-code coverage, abstract-pattern/class/iterator effects, constraint
+// completeness and strict-bound deductions, references in static blocks/with, effect-model
+// destructuring writes; measured +1,437 lines (35,970 before round, 37,407 after) with
+// acceptance/refusal tests.
+// V&V hard file-size split (2026-12-17): moved constraint helpers to constraint-helpers.ts and
+// reference write-target guard to reference-patterns.ts to keep every analysis source file under
+// the 1,300-line hard limit; measured +168 lines (37,407 before split, 37,575 after) from module
+// headers, imports and JSDoc on exported helpers.
+const BASELINE = 37575;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
