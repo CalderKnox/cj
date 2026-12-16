@@ -156,6 +156,11 @@ export function buildControlDependence(
 
   // 未收敛时不返回部分 / 可能错误的 CDG。
   if (!post.converged) {
+    const budgetExhausted = post.limitations.some(
+      (limitation) =>
+        limitation === "cdg-work-budget" || limitation === "cdg-not-converged"
+    );
+
     return {
       edges: [],
       immediatePostDominator: post.immediatePostDominator,
@@ -164,7 +169,7 @@ export function buildControlDependence(
       converged: false,
       rpoIndex: post.rpoIndex,
       iterations: post.iterations,
-      truncated: false,
+      truncated: budgetExhausted,
       limitations: post.limitations,
       complete: false,
     } satisfies ControlDependenceResult;

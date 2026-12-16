@@ -111,13 +111,15 @@ export function renderCPG(
   const maxEdges = positiveInteger(options.maxEdges, DEFAULT_MAX_EDGES);
   const nodes = cpg.nodes.slice(0, maxNodes);
   const edges = cpg.edges.slice(0, maxEdges);
+  const rendererTruncated =
+    nodes.length < cpg.nodes.length || edges.length < cpg.edges.length;
   const typeById = new Map(nodes.map((node) => [node.id, node.type]));
   const lines = [
     `// CJ CPG MLIR-shaped projection (schema ${cpg.schemaVersion ?? 1}, version ${CPG_MLIR_VERSION})`,
-    `// nodes: ${cpg.nodes.length}, edges: ${cpg.edges.length}, complete: ${cpg.complete === true}`,
+    `// nodes: ${cpg.nodes.length}, edges: ${cpg.edges.length}, complete: ${cpg.complete === true && !rendererTruncated}`,
   ];
 
-  if (nodes.length < cpg.nodes.length || edges.length < cpg.edges.length) {
+  if (rendererTruncated) {
     lines.push(
       `// renderer budget: ${nodes.length}/${cpg.nodes.length} nodes, ${edges.length}/${cpg.edges.length} edges`
     );

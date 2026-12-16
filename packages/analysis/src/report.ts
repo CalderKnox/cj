@@ -312,11 +312,19 @@ export function sortFindings<T extends SortableFinding>(
     const rightLayer = right.layer ?? "";
 
     if (leftLayer !== rightLayer) {
-      return leftLayer.localeCompare(rightLayer);
+      return compareText(leftLayer, rightLayer);
     }
 
-    return (left.code ?? "").localeCompare(right.code ?? "");
+    return compareText(left.code ?? "", right.code ?? "");
   });
+}
+
+function compareText(left: string, right: string) {
+  if (left === right) {
+    return 0;
+  }
+
+  return left < right ? -1 : 1;
 }
 
 /**
@@ -387,8 +395,8 @@ export function createAnalysisSummary(report: AnalysisSummaryInput) {
       : null,
     findings: {
       total: report.findings.length,
-      byLayer,
-      byCode,
+      byLayer: sortCounts(byLayer),
+      byCode: sortCounts(byCode),
     },
     callgraph: report.callgraph
       ? {
@@ -486,6 +494,16 @@ export function createAnalysisSummary(report: AnalysisSummaryInput) {
     limitations: uniqueSorted(report.limitations),
     budgets: { ...report.budgets },
   };
+}
+
+function sortCounts(counts: Readonly<Record<string, number>>) {
+  const output: Record<string, number> = {};
+
+  for (const key of Object.keys(counts).sort(compareText)) {
+    output[key] = counts[key] ?? 0;
+  }
+
+  return output;
 }
 
 function sum<T>(

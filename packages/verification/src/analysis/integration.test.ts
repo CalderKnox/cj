@@ -4,6 +4,7 @@ import {
   ANALYSIS_IDS,
   ANALYSIS_LAYERS,
   analyzeProgram,
+  sortFindings,
   validateAnalysisLayers,
 } from "@cj/analysis";
 import type { TaintSpec } from "@cj/analysis/taint-types.js";
@@ -174,6 +175,24 @@ describe(analyzeProgram, () => {
 
     expect(report.sourceType).toBe("script");
     expect(generate(ast).code).toBe(before);
+  });
+
+  it("sorts findings with locale-independent code-unit order", () => {
+    const sorted = sortFindings([
+      { cfgId: 0, code: "a", layer: "a", nodeId: 1 },
+      { cfgId: 0, code: "B", layer: "a", nodeId: 1 },
+    ]);
+
+    expect(sorted.map((entry) => entry.code)).toEqual(["B", "a"]);
+  });
+
+  it("sorts summary finding counts deterministically", () => {
+    const report = analyzeProgram(FIXTURE);
+    const layers = Object.keys(report.summary.findings.byLayer);
+    const codes = Object.keys(report.summary.findings.byCode);
+
+    expect(layers).toEqual([...layers].sort());
+    expect(codes).toEqual([...codes].sort());
   });
 
   it("is deterministic", () => {

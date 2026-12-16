@@ -318,6 +318,18 @@ describe(buildControlDependence, () => {
     expect(bounded.truncated).toBe(true);
     expect(bounded.limitations).toContain("cdg-edge-budget");
     expect(bounded.complete).toBe(false);
+
+    const workBounded = buildControlDependence(cfg, { maxWork: 0 });
+    const iterationBounded = buildControlDependence(cfg, { maxIterations: 0 });
+
+    expect(workBounded.converged).toBe(false);
+    expect(workBounded.truncated).toBe(true);
+    expect(workBounded.complete).toBe(false);
+    expect(workBounded.limitations).toContain("cdg-work-budget");
+    expect(iterationBounded.converged).toBe(false);
+    expect(iterationBounded.truncated).toBe(true);
+    expect(iterationBounded.complete).toBe(false);
+    expect(iterationBounded.limitations).toContain("cdg-not-converged");
   });
 
   it("matches a set-based post-dominator oracle on hard shapes", () => {

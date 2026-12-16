@@ -225,4 +225,24 @@ describe("CPG traversal", () => {
     expect(pdg.data).toEqual(cpgDataFlowEdges(cpg));
     expect(reachable.truncated).toBe(false);
   });
+
+  it("bounds multi-start reachability and reports truncation", () => {
+    const { cpg } = build();
+    const starts = cpg.nodes.slice(0, 3).map((node) => node.id);
+    const bounded = cpgReachable(cpg, starts, {
+      kinds: ["NO_SUCH_KIND"],
+      maxNodes: 2,
+    });
+
+    expect(bounded.nodes).toHaveLength(2);
+    expect(bounded.truncated).toBe(true);
+
+    const exact = cpgReachable(cpg, starts.slice(0, 2), {
+      kinds: ["NO_SUCH_KIND"],
+      maxNodes: 2,
+    });
+
+    expect(exact.nodes).toHaveLength(2);
+    expect(exact.truncated).toBe(false);
+  });
 });

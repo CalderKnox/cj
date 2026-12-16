@@ -266,7 +266,7 @@ function isJsonSafe(
   }
 
   if (seen.has(value)) {
-    return true;
+    return false;
   }
 
   seen.add(value);
@@ -315,6 +315,8 @@ function isJsonSafe(
       return false;
     }
   }
+
+  seen.delete(value);
 
   return true;
 }

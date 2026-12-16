@@ -141,8 +141,9 @@ export const investigate: Investigate = (input, options = {}) => {
   });
   const solved = solveConstraints(collected.constraints, {
     maxDeductions: tuning.maxDeductions,
-    // 收集触顶意味着求解器只看到部分证据；必须透传，否则 complete 会误报。
-    collectionTruncated: collected.truncated,
+    // 收集不完整（触顶或输入层不完整）意味着求解器只看到部分证据；
+    // 必须透传，否则 complete 会误报。
+    collectionTruncated: !collected.complete,
   });
   const probeFindings = findingsForProbes(report.findings);
   const probePlan = createProbePlan({

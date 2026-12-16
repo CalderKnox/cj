@@ -1,4 +1,4 @@
-import type { CpgNode } from "@cj/analysis/cpg-graph.js";
+import type { CpgNode, CpgValue } from "@cj/analysis/cpg-graph.js";
 import { verifyCPG } from "@cj/analysis/cpg-verify.js";
 import type { CPGResult } from "@cj/analysis/cpg.js";
 import { CPG_EDGE_KINDS, CPG_NODE_TYPES, buildCPG } from "@cj/analysis/cpg.js";
@@ -354,5 +354,21 @@ describe(verifyCPG, () => {
     expect(codes.has("cpg/node-id")).toBe(true);
     expect(codes.has("cpg/edge-endpoint")).toBe(true);
     expect(codes.has("cpg/call-target")).toBe(true);
+  });
+
+  it("rejects circular payloads that cannot be serialized as JSON", () => {
+    const { cpg } = build(CODE);
+    const base = requireValue(cpg.nodes[0], "first CPG node");
+    const meta: CpgValue[] = [];
+    meta.push(meta);
+    const verdict = verifyCPG({
+      nodes: [{ ...base, meta }],
+      edges: [],
+    });
+
+    expect(verdict.complete).toBe(false);
+    expect(
+      verdict.diagnostics.some((entry) => entry.code === "cpg/serializable")
+    ).toBe(true);
   });
 });

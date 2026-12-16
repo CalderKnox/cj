@@ -224,9 +224,12 @@ export function cpgReachable(
   const kinds = options.kinds ? new Set(options.kinds) : null;
   const direction = options.direction === "in" ? "in" : "out";
   const maxNodes = positiveInteger(options.maxNodes, 10_000);
-  const queue = normalizeStarts(starts).filter((id) => index.byId.has(id));
+  const validStarts = normalizeStarts(starts).filter((id) =>
+    index.byId.has(id)
+  );
+  let truncated = validStarts.length > maxNodes;
+  const queue = validStarts.slice(0, maxNodes);
   const seen = new Set<string>(queue);
-  let truncated = false;
 
   for (let indexInQueue = 0; indexInQueue < queue.length; indexInQueue++) {
     const current = queue[indexInQueue];

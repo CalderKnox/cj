@@ -214,6 +214,29 @@ describe(investigate, () => {
     );
   });
 
+  it("propagates incomplete constraint inputs into capabilities and judgement", () => {
+    const code = "function f() { return flag; }";
+    const result = investigate(code, {
+      dynamic: {
+        sourceHash: "0000000000000000",
+        complete: true,
+        inputs: { globals: { flag: true } },
+      },
+    });
+    const capability = result.capabilities.find(
+      (entry) => entry.id === "analyze/constraint-solving"
+    );
+
+    if (!capability) {
+      throw new Error("constraint-solving capability missing");
+    }
+
+    expect(result.limitations).toContain("constraints-input-incomplete");
+    expect(result.model.constraints.collectionComplete).toBe(false);
+    expect(result.judgement.reasons).toContain("constraint-solving-incomplete");
+    expect(capability.complete).toBe(false);
+  });
+
   it("mines static patterns and produces a fuzz campaign", () => {
     const result = investigate(`
       function f(x) {

@@ -49,6 +49,22 @@ describe(renderCPG, () => {
     expect(text).toContain("!cpg.unknown");
   });
 
+  it("does not report complete when the renderer budget truncates output", () => {
+    const completeGraph = {
+      complete: true,
+      edges: [],
+      nodes: [
+        { id: "n0", type: "Function" },
+        { id: "n1", type: "Function" },
+      ],
+    };
+
+    expect(renderCPG(completeGraph)).toContain("complete: true");
+    expect(renderCPG(completeGraph, { maxNodes: 1 })).toContain(
+      "complete: false"
+    );
+  });
+
   it("rejects non-CPG input", () => {
     const incompleteGraph: Partial<
       NonNullable<Parameters<typeof renderCPG>[0]>
