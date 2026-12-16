@@ -1,4 +1,6 @@
+import { transformSync } from "@babel/core";
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
+import { mergeDeclarationAndAssignment } from "@cj/restore/transformer/declaration/index.js";
 import { deobfuscate } from "cj";
 import { describe, expect, it } from "vitest";
 
@@ -6,6 +8,22 @@ import { normalize, execute } from "./fixture-execution.js";
 
 function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(deobfuscate(code, options));
+}
+
+function mergeOnly(code: string) {
+  const result = transformSync(code, {
+    configFile: false,
+    babelrc: false,
+    sourceType: "script",
+    parserOpts: { allowReturnOutsideFunction: true },
+    plugins: [() => mergeDeclarationAndAssignment()],
+  });
+
+  if (result?.code == null) {
+    throw new Error("transform produced no code");
+  }
+
+  return normalize(result.code);
 }
 
 function expectSameSemantics(code: string) {
@@ -254,6 +272,19 @@ describe("mergeDeclarationAndAssignment: let", () => {
     expect(transform("for (var i = 0; i < 3; i++) { let a; a = 1; } 0;")).toBe(
       "for (var i = 0; i < 3; i++) { let a = 1; } 0;"
     );
+  });
+
+  it("does not merge unary-wrapped reads of observable globals (TDZ)", () => {
+    for (const rhs of ["!rhs", "typeof rhs", "[typeof rhs]"]) {
+      const code = `let a; a = ${rhs}; 0;`;
+
+      expect(mergeOnly(code), code).toContain("let a;");
+      expect(mergeOnly(code), code).not.toContain("let a =");
+    }
+
+    expect(
+      mergeOnly("function f(value) { let a; a = value; return a; }")
+    ).toContain("let a = value");
   });
 });
 

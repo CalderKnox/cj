@@ -204,6 +204,17 @@ export const hasUnsafeLetInitializerRead: (
     return false;
   }
 
+  // `!x` / `void x` / `typeof x` 仍会读取 x；递归避免漏掉一元运算符内的
+  // 动态标识符读取（仍可能触发 getter / with 解析并在 TDZ 期间观察目标）。
+  if (t.isUnaryExpression(node)) {
+    return hasUnsafeLetInitializerRead(
+      node.argument,
+      scope,
+      programPath,
+      underWith
+    );
+  }
+
   if (t.isIdentifier(node)) {
     if (underWith) {
       return true;

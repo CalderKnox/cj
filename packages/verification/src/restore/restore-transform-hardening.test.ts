@@ -52,6 +52,30 @@ describe("restore transform hardening: let initializer TDZ", () => {
     expect(normalize(output)).toContain("let a;");
   });
 
+  it("refuses to fold a unary-wrapped unbound global read into the initializer", () => {
+    for (const rhs of ["!rhs", "typeof rhs", "[typeof rhs]"]) {
+      const input = `(function () {
+        var observed = "none";
+        var observe = function () {
+          try { observed = typeof a; } catch (error) { observed = error.name; }
+          return 1;
+        };
+        Object.defineProperty(globalThis, "rhs", {
+          get: observe,
+          configurable: true,
+        });
+        let a;
+        a = ${rhs};
+        return observed + "|" + String(a);
+      })()`;
+
+      const output = deobfuscate(input);
+
+      expect(normalize(output)).toContain("let a;");
+      expect(runWithRhsAccessor(output)).toEqual(runWithRhsAccessor(input));
+    }
+  });
+
   it("refuses to fold a dynamically resolved read inside with", () => {
     const input = `(function () {
       var result;
