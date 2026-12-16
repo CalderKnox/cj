@@ -191,22 +191,14 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
       return Reflect.construct(RealDate, [localTime(base)], new.target);
     }
 
-    Object.setPrototypeOf(ShimDate, RealDate);
-    ShimDate.prototype = Object.create(RealDate.prototype);
+    // 复用原生 Date.prototype，保持浏览器里 Date.prototype 的原型链
+    // （Object.prototype）与自有方法集合，不引入额外的中间原型。
+    ShimDate.prototype = RealDate.prototype;
     define(ShimDate.prototype, "constructor", ShimDate, {
       writable: true,
       enumerable: false,
       configurable: true
     });
-    var names = getOwnPropertyNames(RealDate.prototype);
-    for (var i = 0; i < names.length; i++) {
-      if (names[i] === "constructor") continue;
-      defineProperty(
-        ShimDate.prototype,
-        names[i],
-        getOwnPropertyDescriptor(RealDate.prototype, names[i])
-      );
-    }
 
     var localGetters = {
       getFullYear: function () {
@@ -262,11 +254,11 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 2) {
-            base.setUTCFullYear(yearValue(year), Number(month), Number(day));
+            base.setUTCFullYear(Number(year), Number(month), Number(day));
           } else if (count > 1) {
-            base.setUTCFullYear(yearValue(year), Number(month));
+            base.setUTCFullYear(Number(year), Number(month));
           } else {
-            base.setUTCFullYear(yearValue(year));
+            base.setUTCFullYear(Number(year));
           }
         });
       },

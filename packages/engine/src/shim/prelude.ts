@@ -218,18 +218,8 @@ var __cj_helpers = (function () {
 
   function normalizeStack(error, raw) {
     if (typeof raw !== "string" || raw.length === 0) return raw;
-    var name = "Error";
-    var message = "";
-    try {
-      name = String(error.name || "Error");
-    } catch (ignoredName) {
-      void ignoredName;
-    }
-    try {
-      message = String(error.message || "");
-    } catch (ignoredMessage) {
-      void ignoredMessage;
-    }
+    var name = safeText(readDataProperty(error, "name"), "Error") || "Error";
+    var message = safeText(readDataProperty(error, "message"), "");
     var lines = raw.split("\n");
     var frames = [];
     for (var index = 0; index < lines.length; index++) {
@@ -604,6 +594,10 @@ ${DATE_SHIM_SOURCE}
     if (text.length % 4 === 1) {
       throw new Error("InvalidCharacterError: The string to be decoded is not correctly encoded.");
     }
+    var padIndex = text.indexOf("=");
+    if (padIndex >= 0 && !/^={1,2}$/.test(text.slice(padIndex))) {
+      throw new Error("InvalidCharacterError: The string to be decoded is not correctly encoded.");
+    }
     while (text.length % 4 !== 0) text += "=";
     var output = "";
     for (var i = 0; i < text.length; i += 4) {
@@ -701,6 +695,7 @@ ${DATE_SHIM_SOURCE}
     URL.prototype.toJSON = markNative(function toJSON() {
       return this.href;
     }, "toJSON");
+    tag(URL.prototype, "URL");
     markNative(URL, "URL");
     define(g, "URL", URL, { writable: true, enumerable: false, configurable: true });
 
@@ -793,6 +788,7 @@ ${DATE_SHIM_SOURCE}
     define(URLSearchParams.prototype, Symbol.iterator, markNative(function values() {
       return this._entries[Symbol.iterator]();
     }, "values"), { writable: true, enumerable: false, configurable: true });
+    tag(URLSearchParams.prototype, "URLSearchParams");
     markNative(URLSearchParams, "URLSearchParams");
     define(g, "URLSearchParams", URLSearchParams, {
       writable: true,

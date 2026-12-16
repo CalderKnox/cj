@@ -12,6 +12,107 @@ export const SERIALIZER_SOURCE = String.raw`
   var logs = [];
   var droppedLogs = 0;
 
+  // 品牌检查与迭代器在引导期捕获：序列化发生在用户代码之后，不能信任
+  // 被 guest 改写的原型方法，也不能信任可伪造的 Symbol.toStringTag。
+  var getPrototypeOf = Object.getPrototypeOf;
+  var objectIsPrototypeOf = Object.prototype.isPrototypeOf;
+  var stringFunction = String;
+  var dateGetTime = Date.prototype.getTime;
+  var regexpSourceDescriptor = getOwnPropertyDescriptor(RegExp.prototype, "source");
+  var regexpFlagsDescriptor = getOwnPropertyDescriptor(RegExp.prototype, "flags");
+  var regexpSourceGetter = regexpSourceDescriptor && regexpSourceDescriptor.get;
+  var regexpFlagsGetter = regexpFlagsDescriptor && regexpFlagsDescriptor.get;
+  var mapHas = typeof Map === "function" ? Map.prototype.has : null;
+  var mapForEach = typeof Map === "function" ? Map.prototype.forEach : null;
+  var setHas = typeof Set === "function" ? Set.prototype.has : null;
+  var setForEach = typeof Set === "function" ? Set.prototype.forEach : null;
+  var arrayBufferConstructor = typeof ArrayBuffer === "function" ? ArrayBuffer : null;
+  var arrayBufferIsView =
+    arrayBufferConstructor && typeof arrayBufferConstructor.isView === "function"
+      ? arrayBufferConstructor.isView
+      : null;
+  var dataViewPrototype = typeof DataView === "function" ? DataView.prototype : null;
+  var errorPrototype = Error.prototype;
+  var brandProbe = {};
+
+  function isDateValue(value) {
+    if (typeof dateGetTime !== "function") return false;
+    try {
+      dateGetTime.call(value);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isRegExpValue(value) {
+    if (typeof regexpSourceGetter !== "function") return false;
+    try {
+      regexpSourceGetter.call(value);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isErrorValue(value) {
+    if (!errorPrototype || typeof objectIsPrototypeOf !== "function") return false;
+    try {
+      return objectIsPrototypeOf.call(errorPrototype, value);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isMapValue(value) {
+    if (typeof mapHas !== "function") return false;
+    try {
+      mapHas.call(value, brandProbe);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isSetValue(value) {
+    if (typeof setHas !== "function") return false;
+    try {
+      setHas.call(value, brandProbe);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function readDataProperty(value, key) {
+    var current = value;
+    for (var depth = 0; depth < 32 && current !== null && current !== undefined; depth++) {
+      var descriptor;
+      try {
+        descriptor = getOwnPropertyDescriptor(current, key);
+      } catch (error) {
+        return undefined;
+      }
+      if (descriptor) {
+        return "value" in descriptor ? descriptor.value : undefined;
+      }
+      try {
+        current = getPrototypeOf(current);
+      } catch (error) {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  function safeText(value, fallback) {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+      return stringFunction(value);
+    }
+    return fallback;
+  }
+
   function safeName(fn) {
     try {
       return typeof fn.name === "string" ? fn.name : "";
@@ -57,21 +158,13 @@ export const SERIALIZER_SOURCE = String.raw`
   }
 
   function errorNode(error) {
+    var rawName = readDataProperty(error, "name");
+    var rawMessage = readDataProperty(error, "message");
     var node = {
       type: "error",
-      name: safeName(error) || "Error",
-      message: ""
+      name: safeText(rawName, "Error") || "Error",
+      message: safeText(rawMessage, "")
     };
-    try {
-      node.name = String(error.name || node.name);
-    } catch (ignored) {
-      void ignored;
-    }
-    try {
-      node.message = String(error.message || "");
-    } catch (ignored) {
-      void ignored;
-    }
     if (cfg.policy.captureStack) {
       try {
         if (typeof error.stack === "string") node.stack = scrubStack(error.stack);
@@ -124,17 +217,20 @@ export const SERIALIZER_SOURCE = String.raw`
     state.seen.push(value);
 
     try {
-      var tagName = safeTag(value);
-      if (tagName === "[object Date]") {
-        return { type: "date", value: Number(value.getTime()) };
+      if (isDateValue(value)) {
+        return { type: "date", value: Number(dateGetTime.call(value)) };
       }
-      if (tagName === "[object RegExp]") {
-        return { type: "regexp", source: String(value.source), flags: String(value.flags) };
+      if (isRegExpValue(value)) {
+        return {
+          type: "regexp",
+          source: regexpSourceGetter.call(value),
+          flags: regexpFlagsGetter ? regexpFlagsGetter.call(value) : ""
+        };
       }
-      if (tagName === "[object Error]") return errorNode(value);
+      if (isErrorValue(value)) return errorNode(value);
       if (arrayIsArray(value)) return arrayNode(value, depth, state);
-      if (tagName === "[object Map]") return mapNode(value, depth, state);
-      if (tagName === "[object Set]") return setNode(value, depth, state);
+      if (isMapValue(value)) return mapNode(value, depth, state);
+      if (isSetValue(value)) return setNode(value, depth, state);
       if (isTypedArray(value)) return typedNode(value, depth, state);
       return objectNode(value, depth, state);
     } finally {
@@ -143,9 +239,20 @@ export const SERIALIZER_SOURCE = String.raw`
   }
 
   function isTypedArray(value) {
-    if (typeof ArrayBuffer === "undefined" || typeof ArrayBuffer.isView !== "function") return false;
-    if (!ArrayBuffer.isView(value)) return false;
-    return safeTag(value) !== "[object DataView]";
+    if (typeof arrayBufferIsView !== "function") return false;
+    try {
+      if (!arrayBufferIsView.call(arrayBufferConstructor, value)) return false;
+    } catch (error) {
+      return false;
+    }
+    if (dataViewPrototype && typeof objectIsPrototypeOf === "function") {
+      try {
+        if (objectIsPrototypeOf.call(dataViewPrototype, value)) return false;
+      } catch (error) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function arrayNode(value, depth, state) {
@@ -153,24 +260,28 @@ export const SERIALIZER_SOURCE = String.raw`
     var limit = Math.min(length, limits.maxResultEntries);
     var items = [];
     for (var i = 0; i < limit; i++) {
-      // 'i in value' 区分真实空洞与显式 undefined：两者在 in、
-      // Object.keys、forEach、spread 与解构上语义不同，不能折叠。
-      // 空洞只输出稳定标记，不读取 value[i]，避免触发 getter / Proxy。
-      var present = true;
+      // 只读取自有描述符：空洞（含仅原型链上存在索引的情况）不读取
+      // value[i]，避免触发原型 getter 或数组索引 accessor。
+      var descriptor;
       try {
-        present = i in value;
+        descriptor = getOwnPropertyDescriptor(value, i);
       } catch (error) {
-        present = true;
+        items.push({ type: "opaque", tag: "Throwing" });
+        continue;
       }
-      if (!present) {
+      if (!descriptor) {
         items.push({ type: "hole" });
         continue;
       }
       var item;
-      try {
-        item = walk(value[i], depth + 1, state);
-      } catch (error) {
-        item = { type: "opaque", tag: "Throwing" };
+      if ("value" in descriptor) {
+        try {
+          item = walk(descriptor.value, depth + 1, state);
+        } catch (error) {
+          item = { type: "opaque", tag: "Throwing" };
+        }
+      } else {
+        item = propertyNode(value, i, depth, state);
       }
       items.push(item);
     }
@@ -292,7 +403,8 @@ export const SERIALIZER_SOURCE = String.raw`
     var entries = [];
     var truncated = false;
     try {
-      value.forEach(function (entryValue, entryKey) {
+      if (typeof mapForEach !== "function") return { type: "opaque", tag: "Unreadable" };
+      mapForEach.call(value, function (entryValue, entryKey) {
         if (entries.length >= limits.maxResultEntries) {
           truncated = true;
           return;
@@ -310,7 +422,8 @@ export const SERIALIZER_SOURCE = String.raw`
     var items = [];
     var truncated = false;
     try {
-      value.forEach(function (entryValue) {
+      if (typeof setForEach !== "function") return { type: "opaque", tag: "Unreadable" };
+      setForEach.call(value, function (entryValue) {
         if (items.length >= limits.maxResultEntries) {
           truncated = true;
           return;
