@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -26,8 +27,9 @@ export function readTextFile(filePath: string) {
 /**
  * 以 UTF-8 原子写入文本文件。
  *
- * 先写同目录临时文件再 rename，避免进程中断或磁盘错误留下半个输出文件
- * （审计证据尤其不能出现“文件存在但内容不完整”的状态）。
+ * 先写同目录临时文件并刷新到磁盘，再用 rename 替换目标，避免进程中断或
+ * 磁盘错误留下半个输出文件（审计证据尤其不能出现“文件存在但内容不完整”
+ * 的状态）。临时文件以 `wx` 独占创建，避免覆盖同名残留文件。
  *
  * @param {string} filePath
  * @param {string} contents
@@ -37,13 +39,27 @@ export function writeTextFile(filePath: string, contents: string) {
   const resolved = path.resolve(filePath);
   const temp = path.join(
     path.dirname(resolved),
-    `.${path.basename(resolved)}.${process.pid}.${(tempSequence++).toString(36)}.tmp`
+    `.${path.basename(resolved)}.${process.pid}.${(tempSequence++).toString(36)}.${randomBytes(6).toString("hex")}.tmp`
   );
+  const mode = existingFileMode(resolved);
+  let handle: number | null = null;
 
   try {
-    fs.writeFileSync(temp, contents);
+    handle = fs.openSync(temp, "wx", mode);
+    fs.writeFileSync(handle, contents, "utf8");
+    fs.fsyncSync(handle);
+    fs.closeSync(handle);
+    handle = null;
     fs.renameSync(temp, resolved);
   } catch (error) {
+    if (handle !== null) {
+      try {
+        fs.closeSync(handle);
+      } catch (closeError) {
+        void closeError;
+      }
+    }
+
     try {
       fs.unlinkSync(temp);
     } catch (cleanupError) {
@@ -54,29 +70,171 @@ export function writeTextFile(filePath: string, contents: string) {
   }
 }
 
-/** 解析路径的真实身份（存在则 realpath；不存在则解析父目录）。 */
-function canonicalPath(filePath: string) {
-  const resolved = path.resolve(filePath);
-
+function existingFileMode(filePath: string) {
   try {
-    return fs.realpathSync(resolved);
+    return fs.statSync(filePath).mode & 0o777;
   } catch (error) {
     void error;
 
-    try {
-      return path.join(
-        fs.realpathSync(path.dirname(resolved)),
-        path.basename(resolved)
-      );
-    } catch (parentError) {
-      void parentError;
+    return 0o666;
+  }
+}
 
-      return resolved;
+/**
+ * 解析路径的真实身份（存在则 realpath；不存在则解析最近的现存祖先目录，
+ * 再拼回缺失的路径段，保证中间目录尚不存在时也能穿透上游符号链接）。
+ */
+function canonicalPath(filePath: string) {
+  const resolved = path.resolve(filePath);
+  const trailing: string[] = [];
+  let current = resolved;
+
+  while (true) {
+    try {
+      const real = fs.realpathSync(current);
+
+      return trailing.length > 0 ? path.join(real, ...trailing) : real;
+    } catch (error) {
+      void error;
+
+      const parent = path.dirname(current);
+
+      if (parent === current) {
+        return resolved;
+      }
+
+      trailing.unshift(path.basename(current));
+      current = parent;
     }
   }
 }
 
 type OptionalPath = string | null | undefined;
+
+interface PathIdentity {
+  readonly real: string;
+  readonly statKey: string | null;
+  readonly folded: string;
+}
+
+function pathIdentity(filePath: string) {
+  const real = canonicalPath(filePath);
+  let statKey: string | null = null;
+
+  try {
+    const stat = fs.statSync(real);
+    statKey = `${stat.dev}:${stat.ino}`;
+  } catch (error) {
+    void error;
+  }
+
+  return { real, statKey, folded: real.toLowerCase() };
+}
+
+function toggleCaseSegment(segment: string) {
+  for (let index = 0; index < segment.length; index += 1) {
+    const character = segment[index];
+
+    if (!character) {
+      continue;
+    }
+
+    const lower = character.toLowerCase();
+    const upper = character.toUpperCase();
+
+    if (lower !== upper) {
+      return `${segment.slice(0, index)}${character === lower ? upper : lower}${segment.slice(index + 1)}`;
+    }
+  }
+
+  return segment;
+}
+
+function existingAnchor(filePath: string) {
+  let current = filePath;
+
+  while (true) {
+    try {
+      fs.statSync(current);
+
+      return current;
+    } catch (error) {
+      void error;
+
+      const parent = path.dirname(current);
+
+      if (parent === current) {
+        return current;
+      }
+
+      current = parent;
+    }
+  }
+}
+
+/**
+ * 探测路径所在文件系统是否大小写不敏感。
+ *
+ * 通过翻转现存祖先路径中某个带字母路径段的大小写并比较 dev / ino 判定；
+ * 无法确认时按大小写不敏感处理（fail-closed，只可能多拒绝，不会漏拒绝）。
+ */
+function isCaseInsensitiveFileSystem(filePath: string) {
+  let current = existingAnchor(filePath);
+
+  while (true) {
+    const base = path.basename(current);
+    const toggled = toggleCaseSegment(base);
+
+    if (toggled !== base) {
+      const alternate = path.join(path.dirname(current), toggled);
+
+      try {
+        const originalStat = fs.statSync(current);
+        const alternateStat = fs.statSync(alternate);
+
+        return (
+          originalStat.dev === alternateStat.dev &&
+          originalStat.ino === alternateStat.ino
+        );
+      } catch (error) {
+        const code =
+          typeof error === "object" && error !== null && "code" in error
+            ? error.code
+            : null;
+
+        return code !== "ENOENT" && code !== "ENOTDIR";
+      }
+    }
+
+    const parent = path.dirname(current);
+
+    if (parent === current) {
+      return true;
+    }
+
+    current = parent;
+  }
+}
+
+function identitiesCollide(
+  left: PathIdentity,
+  right: PathIdentity,
+  caseInsensitive: boolean
+) {
+  if (left.real === right.real) {
+    return true;
+  }
+
+  if (
+    left.statKey !== null &&
+    right.statKey !== null &&
+    left.statKey === right.statKey
+  ) {
+    return true;
+  }
+
+  return caseInsensitive && left.folded === right.folded;
+}
 
 /**
  * 拒绝任何会覆盖输入 / 证据文件或彼此覆盖的写入路径。
@@ -94,28 +252,31 @@ export function assertNoPathCollision(
   writes: readonly OptionalPath[],
   reads: readonly OptionalPath[] = []
 ) {
-  const inputReal = canonicalPath(input);
+  const inputIdentity = pathIdentity(input);
+  const caseInsensitive = isCaseInsensitiveFileSystem(inputIdentity.real);
   const protectedReads = reads
     .filter(
       (entry): entry is string => typeof entry === "string" && entry.length > 0
     )
-    .map((entry) => ({ path: entry, real: canonicalPath(entry) }));
-  const seen = new Map<string, string>();
+    .map((entry) => ({ path: entry, identity: pathIdentity(entry) }));
+  const seen: { path: string; identity: PathIdentity }[] = [];
 
   for (const write of writes) {
     if (typeof write !== "string" || write.length === 0) {
       continue;
     }
 
-    const real = canonicalPath(write);
+    const identity = pathIdentity(write);
 
-    if (real === inputReal) {
+    if (identitiesCollide(identity, inputIdentity, caseInsensitive)) {
       throw new Error(
         `refusing to write ${write}: it is the input file (choose a different output or audit path)`
       );
     }
 
-    const readMatch = protectedReads.find((entry) => entry.real === real);
+    const readMatch = protectedReads.find((entry) =>
+      identitiesCollide(identity, entry.identity, caseInsensitive)
+    );
 
     if (readMatch) {
       throw new Error(
@@ -123,14 +284,16 @@ export function assertNoPathCollision(
       );
     }
 
-    const existing = seen.get(real);
+    const existing = seen.find((entry) =>
+      identitiesCollide(identity, entry.identity, caseInsensitive)
+    );
 
     if (existing) {
       throw new Error(
-        `refusing to write both ${existing} and ${write}: they resolve to the same file`
+        `refusing to write both ${existing.path} and ${write}: they resolve to the same file`
       );
     }
 
-    seen.set(real, write);
+    seen.push({ path: write, identity });
   }
 }
