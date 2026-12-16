@@ -318,4 +318,38 @@ describe("analysis facts · unknown and contradicted", () => {
     expect(fact.result).toBe(FACT_RESULTS.UNKNOWN);
     expect(fact.reasonCode).toBe(FACT_REASONS.DYNAMIC_CODE_GLOBAL_WRITE);
   });
+
+  it("refuses writes hidden in short-circuited optional chains", () => {
+    for (const code of [
+      "function f(){let x=1;let o=null;o?.(x=2);return x;}",
+      "function f(){let x=1;let o=null;o?.[x=2];return x;}",
+      "function f(){let x=1;let o=null;o?.a(x=2);return x;}",
+      "function f(){let x=1;let o;o?.(x=2);return x;}",
+    ]) {
+      const { programPath } = parseFixture(code);
+      const facts = createAnalysisFacts(programPath);
+      const fact = facts.queryConstant(at(readsOf(programPath, "x"), 0));
+
+      expect(fact.result).toBe(FACT_RESULTS.UNKNOWN);
+      expect(fact.reasonCode).toBe(FACT_REASONS.UNSUPPORTED_CONTROL);
+    }
+  });
+
+  it("keeps constants across read-only optional chains", () => {
+    for (const code of [
+      "function f(){let x=1;let o=null;o?.(x);return x;}",
+      "function f(){let x=1;let o=null;o?.[x];return x;}",
+    ]) {
+      const { programPath } = parseFixture(code);
+      const facts = createAnalysisFacts(programPath);
+      const read = at(
+        readsOf(programPath, "x"),
+        readsOf(programPath, "x").length - 1
+      );
+      const fact = facts.queryConstant(read);
+
+      expect(fact.result).toBe(FACT_RESULTS.PROVEN);
+      expect(fact.value).toBe(1);
+    }
+  });
 });

@@ -811,6 +811,7 @@ function patternWritesFor(state: FactState, analysis: ProgramAnalysis) {
     keys = new Set([
       ...collected.patternWrites,
       ...collected.patternDeclarations,
+      ...collected.optionalSkippedWrites,
     ]);
     state.patternWrites = keys;
   }
