@@ -1344,6 +1344,125 @@ ${writeResult}`
     );
     expect(wrapperCandidate(code)).toBeDefined();
   });
+
+  it("resolves a class instance setter accessor", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  set trap(value) {
+    Object.defineProperty(sink, "secret", { value: value });
+  }
+}
+var holder = new Holder();`,
+      `  holder.trap = 1;
+${writeResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves a static class getter accessor", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  static get trap() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  }
+}`,
+      `  const value = Holder.trap;
+${readResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves a class method call", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  install() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+  }
+}
+var holder = new Holder();`,
+      `  holder.install();
+${writeResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("resolves a class field callable target", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  install = () => {
+    Object.defineProperty(sink, "secret", { value: 1 });
+  };
+}
+var holder = new Holder();`,
+      `  holder.install();
+${writeResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("links construction to a hidden instance field initializer call", async () => {
+    const code = wrapperProgram(
+      `function install() {
+  Object.defineProperty(sink, "secret", { value: 1 });
+}
+class Holder {
+  field = install();
+}`,
+      `  var holder = new Holder();
+${writeResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("links construction to hidden methods reached through this", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  constructor() {
+    this.install();
+  }
+  install() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+  }
+}`,
+      `  var holder = new Holder();
+${writeResult}`
+    );
+    expect(wrapperCandidate(code)).toBeUndefined();
+  });
+
+  it("does not statically refuse a class with only observable accessors", async () => {
+    const code = wrapperProgram(
+      `class Holder {
+  set trap(value) {
+    sink.seen = value;
+  }
+}
+var holder = new Holder();`,
+      `  holder.trap = 1;
+${writeResult}`
+    );
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.audit.staticRefused).toBe(0);
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
+
+  it("does not link a computed class accessor key to the identifier name", async () => {
+    const code = wrapperProgram(
+      `var key = "other";
+class Holder {
+  get [key]() {
+    Object.defineProperty(sink, "secret", { value: 1 });
+    return 2;
+  }
+}
+var holder = new Holder();`,
+      `  const value = holder.key;
+${readResult}`
+    );
+    expect(wrapperCandidate(code)).toBeDefined();
+  });
 });
 
 describe("verified reduction integration", () => {
