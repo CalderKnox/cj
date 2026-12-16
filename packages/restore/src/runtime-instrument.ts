@@ -909,11 +909,11 @@ function instrumentSinkAssignment(
 ) {
   const left = path.node.left;
 
-  if (!t.isMemberExpression(left) || left.computed) {
+  if (!t.isMemberExpression(left)) {
     return;
   }
 
-  const key = t.isIdentifier(left.property) ? left.property.name : null;
+  const key = staticSinkPropertyKey(left);
 
   if (key == null || !SINK_PROPERTIES.has(key)) {
     return;
@@ -936,6 +936,26 @@ function instrumentSinkAssignment(
   }
 
   rightPath.replaceWith(sinkValueCall(id, key, rightPath.node, lineOf(path)));
+}
+
+/** 静态可见的 sink 成员键：非计算标识符与计算属性中的静态字符串字面量。 */
+function staticSinkPropertyKey(member: t.MemberExpression) {
+  if (!member.computed) {
+    return t.isIdentifier(member.property) ? member.property.name : null;
+  }
+
+  if (t.isStringLiteral(member.property)) {
+    return member.property.value;
+  }
+
+  if (
+    t.isTemplateLiteral(member.property) &&
+    member.property.expressions.length === 0
+  ) {
+    return member.property.quasis[0]?.value.cooked ?? null;
+  }
+
+  return null;
 }
 
 function isProbeCall(node: t.CallExpression | t.OptionalCallExpression) {

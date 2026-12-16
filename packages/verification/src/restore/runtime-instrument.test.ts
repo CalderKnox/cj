@@ -123,6 +123,45 @@ describe(collectRuntimeTrace, () => {
     ).toBe(true);
   });
 
+  it("instruments computed static sink property assignments", async () => {
+    const trace = await collectRuntimeTrace(
+      `
+        var el = {};
+        el["innerHTML"] = window.name;
+        el['outerHTML'] = window.name;
+      `,
+      { seed: 1, globals: { name: "secret" } }
+    );
+
+    expect(trace.complete).toBe(true);
+    expect(
+      trace.taint.some(
+        (entry) =>
+          entry.source.name === "window.name" && entry.sink.name === "innerHTML"
+      )
+    ).toBe(true);
+    expect(
+      trace.taint.some(
+        (entry) =>
+          entry.source.name === "window.name" && entry.sink.name === "outerHTML"
+      )
+    ).toBe(true);
+  });
+
+  it("does not treat a dynamic computed key as a static sink property", async () => {
+    const trace = await collectRuntimeTrace(
+      `
+        var el = {};
+        var key = "innerHTML";
+        el[key] = window.name;
+      `,
+      { seed: 1, globals: { name: "secret" } }
+    );
+
+    expect(trace.complete).toBe(true);
+    expect(trace.taint).toHaveLength(0);
+  });
+
   it("preserves optional-chain short-circuit semantics when wrapping", async () => {
     const trace = await collectRuntimeTrace(`
       (function (localStorage) {
