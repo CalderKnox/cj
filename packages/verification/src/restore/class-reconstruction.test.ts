@@ -187,6 +187,27 @@ describe("class reconstruction pass: accept (narrow subset)", () => {
     expect(firstOf(decisions(stats))).toMatchObject({ verdict: "accept" });
   });
 
+  it("accepts a direct optional method call and declared destructuring writes", () => {
+    const code = `(function () {
+  function P(x) {
+    this.x = x;
+  }
+  P.prototype.get = function () {
+    return this.x;
+  };
+  var source = { x: 2 };
+  var x;
+  ({ x } = source);
+  console.log(new P(x)?.get());
+})();`;
+    const { output, stats } = runPass(code);
+
+    expect(output).not.toBe(baseline(code));
+    expect(output).toContain("class ");
+    expect(decisions(stats)).toHaveLength(1);
+    expect(firstOf(decisions(stats))).toMatchObject({ verdict: "accept" });
+  });
+
   it("does not touch unrelated prototype assignments on other bindings", () => {
     // 候选必须同时具有本地函数声明与 `Foo.prototype` 引用；普通对象原型
     // 赋值与本 pass 无关。
@@ -409,6 +430,70 @@ describe("class reconstruction pass: refuse (static guards)", () => {
       expect(entry?.check).not.toBe("guard");
     });
   }
+
+  it("rejects optional method extraction and optional dynamic member access", () => {
+    for (const [statement, code] of [
+      [
+        `var instance = new P(1);
+  var method = instance?.get;
+  console.log(method);`,
+        "method-escape",
+      ],
+      [
+        `var key = "get";
+  var instance = new P(1);
+  console.log(instance?.[key]);`,
+        "dynamic-member",
+      ],
+    ] as const) {
+      const source = withPrototypeMethod(statement);
+      const { output, stats } = runPass(source);
+      const [entry] = decisions(stats);
+
+      expect(output).toBe(baseline(source));
+      expect(entry).toMatchObject({
+        verdict: "reject",
+        check: "function-shape",
+        code,
+      });
+    }
+  });
+
+  it("rejects sloppy undeclared writes reached through destructuring or for-of", () => {
+    for (const [body, call] of [
+      [
+        `({ globalValue } = { value: 1 });
+  console.log(globalValue);`,
+        `new P().get()`,
+      ],
+      [
+        `for (globalValue of [1]) {
+    console.log(globalValue);
+  }`,
+        `new P().get()`,
+      ],
+    ] as const) {
+      const source = `(function () {
+  function P() {
+    this.x = 1;
+    ${body}
+  }
+  P.prototype.get = function () {
+    return this.x;
+  };
+  console.log(${call});
+})();`;
+      const { output, stats } = runPass(source);
+      const [entry] = decisions(stats);
+
+      expect(output).toBe(baseline(source));
+      expect(entry).toMatchObject({
+        verdict: "reject",
+        check: "strict-mode",
+        code: "undeclared-assignment",
+      });
+    }
+  });
 });
 
 describe("class reconstruction pass: determinism and pure decisions", () => {

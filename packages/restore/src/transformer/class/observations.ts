@@ -46,26 +46,108 @@ export function findScopeObservations(
 ) {
   let issue: ReturnType<typeof reject> | null = null;
 
+  const observeCall = (calleePath: NodePath) => {
+    if (issue) {
+      return;
+    }
+
+    const callee = memberCalleeName(calleePath);
+
+    if (!callee) {
+      return;
+    }
+
+    const mapped = mappedRefusal(callee);
+
+    if (mapped) {
+      issue = reject(...mapped);
+    }
+  };
+
+  const observeMember = (path: NodePath<t.Node>) => {
+    if (issue) {
+      return;
+    }
+
+    const node = path.node;
+
+    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+      return;
+    }
+
+    const property = memberPropertyName(node);
+
+    // 计算键成员访问（`obj[key]` / `obj?.[key]`）可能动态读到方法函数或
+    // 原型；没有静态键就无法证明 name / length / 身份未被观察。
+    if (node.computed && property === null) {
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+
+      return;
+    }
+
+    // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
+    // `inst.constructor.prototype`、`Object.prototype` 等都会绕开
+    // 构造器绑定的引用检查。
+    if (property === "prototype" && !allowedPrototypeNodes.has(node)) {
+      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
+
+      return;
+    }
+
+    if (property === "__proto__") {
+      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
+
+      return;
+    }
+
+    if (property && NAME_LENGTH.has(property)) {
+      if (objectChainHasMethod(node.object, methodNames)) {
+        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH);
+      }
+
+      return;
+    }
+
+    if (property && FUNCTION_IDENTITY_MEMBERS.has(property)) {
+      if (objectChainHasMethod(node.object, methodNames)) {
+        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+      }
+
+      return;
+    }
+
+    if (!property || !methodNames.has(property)) {
+      return;
+    }
+
+    if (allowedMemberNodes.has(node)) {
+      return;
+    }
+
+    // 方法函数值只允许作为直接调用 callee（`obj.m()` / `obj?.m()`），
+    // 否则视为逃逸。
+    const parentPath = path.parentPath;
+
+    if (
+      (parentPath?.isCallExpression?.() ||
+        parentPath?.isOptionalCallExpression?.()) &&
+      parentPath.node.callee === node
+    ) {
+      return;
+    }
+
+    issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+  };
+
   programPath.traverse({
     ForInStatement() {
       issue ??= reject(GUARD_PROPERTY_DESCRIPTOR, CODE_ENUMERABLE_OBSERVATION);
     },
     CallExpression(path) {
-      if (issue) {
-        return;
-      }
-
-      const callee = memberCalleeName(path.get("callee"));
-
-      if (!callee) {
-        return;
-      }
-
-      const mapped = mappedRefusal(callee);
-
-      if (mapped) {
-        issue = reject(...mapped);
-      }
+      observeCall(path.get("callee"));
+    },
+    OptionalCallExpression(path) {
+      observeCall(path.get("callee"));
     },
     ObjectPattern(path) {
       if (issue) {
@@ -89,71 +171,10 @@ export function findScopeObservations(
       }
     },
     MemberExpression(path) {
-      if (issue) {
-        return;
-      }
-
-      const property = memberPropertyName(path.node);
-
-      // 计算键成员访问（`obj[key]`）可能动态读到方法函数或原型；没有
-      // 静态键就无法证明 name / length / 身份未被观察。
-      if (path.node.computed && property === null) {
-        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
-
-        return;
-      }
-
-      // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
-      // `inst.constructor.prototype`、`Object.prototype` 等都会绕开
-      // 构造器绑定的引用检查。
-      if (property === "prototype" && !allowedPrototypeNodes.has(path.node)) {
-        issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
-
-        return;
-      }
-
-      if (property === "__proto__") {
-        issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
-
-        return;
-      }
-
-      if (property && NAME_LENGTH.has(property)) {
-        if (objectChainHasMethod(path.node.object, methodNames)) {
-          issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH);
-        }
-
-        return;
-      }
-
-      if (property && FUNCTION_IDENTITY_MEMBERS.has(property)) {
-        if (objectChainHasMethod(path.node.object, methodNames)) {
-          issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
-        }
-
-        return;
-      }
-
-      if (!property || !methodNames.has(property)) {
-        return;
-      }
-
-      if (allowedMemberNodes.has(path.node)) {
-        return;
-      }
-
-      // 方法函数值只允许作为直接调用 callee（`obj.m()`），否则视为逃逸。
-      const parentPath = path.parentPath;
-
-      if (
-        (parentPath?.isCallExpression?.() ||
-          parentPath?.isOptionalCallExpression()) &&
-        parentPath.node.callee === path.node
-      ) {
-        return;
-      }
-
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+      observeMember(path);
+    },
+    OptionalMemberExpression(path) {
+      observeMember(path);
     },
     Identifier(path) {
       if (issue || !path.isReferencedIdentifier()) {

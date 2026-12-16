@@ -1,4 +1,4 @@
-import type { NodePath } from "@babel/traverse";
+import type { NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { isFunctionBodyBlock } from "./ast.js";
@@ -114,9 +114,25 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
         return;
       }
 
-      const left = path.get("left");
+      if (hasUndeclaredAssignmentTarget(path.node.left, path.scope)) {
+        issue = reject(GUARD_STRICT_MODE, CODE_UNDECLARED_ASSIGNMENT);
+      }
+    },
+    ForInStatement(path) {
+      if (issue) {
+        return;
+      }
 
-      if (left.isIdentifier() && !left.scope.getBinding(left.node.name)) {
+      if (hasUndeclaredAssignmentTarget(path.node.left, path.scope)) {
+        issue = reject(GUARD_STRICT_MODE, CODE_UNDECLARED_ASSIGNMENT);
+      }
+    },
+    ForOfStatement(path) {
+      if (issue) {
+        return;
+      }
+
+      if (hasUndeclaredAssignmentTarget(path.node.left, path.scope)) {
         issue = reject(GUARD_STRICT_MODE, CODE_UNDECLARED_ASSIGNMENT);
       }
     },
@@ -190,4 +206,61 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
   });
 
   return issue;
+}
+
+/**
+ * 赋值目标（含解构 / `for-in` / `for-of` 左值）是否会写入未声明标识符。
+ *
+ * sloppy 模式下这会创建全局属性；class body 是 strict，会直接抛
+ * ReferenceError，因此必须拒绝。未知形态 fail-closed。
+ */
+function hasUndeclaredAssignmentTarget(
+  target: t.Node | null | undefined,
+  scope: Scope
+): boolean {
+  if (!target) {
+    return false;
+  }
+
+  if (t.isIdentifier(target)) {
+    return !scope.getBinding(target.name);
+  }
+
+  if (
+    t.isMemberExpression(target) ||
+    t.isOptionalMemberExpression(target) ||
+    t.isVariableDeclaration(target)
+  ) {
+    return false;
+  }
+
+  if (t.isAssignmentPattern(target)) {
+    return hasUndeclaredAssignmentTarget(target.left, scope);
+  }
+
+  if (t.isRestElement(target)) {
+    return hasUndeclaredAssignmentTarget(target.argument, scope);
+  }
+
+  if (t.isArrayPattern(target)) {
+    return target.elements.some((element) =>
+      hasUndeclaredAssignmentTarget(element, scope)
+    );
+  }
+
+  if (t.isObjectPattern(target)) {
+    return target.properties.some((property) => {
+      if (t.isRestElement(property)) {
+        return hasUndeclaredAssignmentTarget(property.argument, scope);
+      }
+
+      if (t.isObjectProperty(property)) {
+        return hasUndeclaredAssignmentTarget(property.value, scope);
+      }
+
+      return false;
+    });
+  }
+
+  return true;
 }

@@ -30,23 +30,23 @@ export function memberPropertyName(node: t.Node | null | undefined) {
 
 /** 成员调用的静态 `{ object, property }`；非标识符接收者或动态键返回 null。 */
 export function memberCalleeName(calleePath: NodePath | null | undefined) {
-  if (!calleePath?.isMemberExpression()) {
+  const node = calleePath?.node;
+
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
     return null;
   }
 
-  const objectPath = calleePath.get("object");
-
-  if (!objectPath.isIdentifier()) {
+  if (!t.isIdentifier(node.object)) {
     return null;
   }
 
-  const property = memberPropertyName(calleePath.node);
+  const property = memberPropertyName(node);
 
   if (!property) {
     return null;
   }
 
-  return { object: objectPath.node.name, property };
+  return { object: node.object.name, property };
 }
 
 /** 描述符对象是否包含 getter / setter。 */
