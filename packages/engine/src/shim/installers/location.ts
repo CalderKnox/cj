@@ -51,6 +51,19 @@ export function installLocation(
     state = parsed;
   }
 
+  function syncHref() {
+    const userinfo =
+      state.username || state.password
+        ? `${state.username}${state.password ? ":" + state.password : ""}@`
+        : "";
+    const rebuilt = `${state.protocol}//${userinfo}${state.host}${state.pathname}${state.search}${state.hash}`;
+    const parsed = h.parseUrl(rebuilt);
+
+    if (parsed) {
+      state = parsed;
+    }
+  }
+
   h.accessors(Location.prototype, {
     get href() {
       return state.href;
@@ -65,31 +78,40 @@ export function installLocation(
       return state.protocol;
     },
     set protocol(value) {
-      state.protocol = String(value);
+      const text = String(value).toLowerCase();
+      state.protocol = text.at(-1) === ":" ? text : text + ":";
+      syncHref();
     },
     get host() {
       return state.host;
     },
     set host(value) {
       state.host = String(value);
+      syncHref();
     },
     get hostname() {
       return state.hostname;
     },
     set hostname(value) {
       state.hostname = String(value);
+      state.host = state.hostname + (state.port ? ":" + state.port : "");
+      syncHref();
     },
     get port() {
       return state.port;
     },
     set port(value) {
       state.port = String(value);
+      state.host = state.hostname + (state.port ? ":" + state.port : "");
+      syncHref();
     },
     get pathname() {
       return state.pathname;
     },
     set pathname(value) {
-      state.pathname = String(value);
+      const text = String(value);
+      state.pathname = text.charAt(0) === "/" ? text : "/" + text;
+      syncHref();
     },
     get search() {
       return state.search;
@@ -97,6 +119,7 @@ export function installLocation(
     set search(value) {
       const text = String(value);
       state.search = text && text.charAt(0) !== "?" ? `?${text}` : text;
+      syncHref();
     },
     get hash() {
       return state.hash;
@@ -104,12 +127,21 @@ export function installLocation(
     set hash(value) {
       const text = String(value);
       state.hash = text && text.charAt(0) !== "#" ? `#${text}` : text;
+      syncHref();
     },
     get username() {
       return state.username;
     },
+    set username(value) {
+      state.username = String(value);
+      syncHref();
+    },
     get password() {
       return state.password;
+    },
+    set password(value) {
+      state.password = String(value);
+      syncHref();
     },
     get ancestorOrigins() {
       return [];

@@ -119,6 +119,17 @@ export function installStorage(
           return true;
         return Reflect.has(inner, key);
       },
+      deleteProperty(inner, key) {
+        if (
+          typeof key !== "symbol" &&
+          !(key in Storage.prototype) &&
+          key !== "length"
+        ) {
+          delete data[key];
+          return true;
+        }
+        return Reflect.deleteProperty(inner, key);
+      },
       ownKeys() {
         return Object.keys(data);
       },

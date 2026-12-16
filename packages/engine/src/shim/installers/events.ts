@@ -65,6 +65,7 @@ interface EventListenerObject {
 interface ListenerEntry {
   readonly listener: GuestCallback | EventListenerObject;
   readonly once: boolean;
+  readonly capture: boolean;
 }
 
 type ListenerBucket = Record<string, ListenerEntry[]>;
@@ -153,7 +154,10 @@ function eventsDefineTarget(
     addEventListener(this: object, type: unknown, listener: unknown) {
       // SAFETY: WebIDL options are the optional third argument; it is read from
       // arguments so the function's required arity remains exactly two.
-      const options = arguments[2] as { readonly once?: unknown } | undefined;
+      const options = arguments[2] as
+        | { readonly once?: unknown; readonly capture?: unknown }
+        | boolean
+        | undefined;
 
       if (
         typeof listener !== "function" &&
@@ -162,6 +166,12 @@ function eventsDefineTarget(
         return;
       }
 
+      const capture =
+        typeof options === "boolean"
+          ? options
+          : Boolean(options && options.capture);
+      const once =
+        typeof options === "boolean" ? false : Boolean(options && options.once);
       const key = String(type);
       const listeners = listenersFor(this);
       let bucket = listeners[key];
@@ -171,7 +181,7 @@ function eventsDefineTarget(
       }
 
       for (const entry of bucket) {
-        if (entry.listener === listener) {
+        if (entry.listener === listener && entry.capture === capture) {
           return;
         }
       }
@@ -179,10 +189,21 @@ function eventsDefineTarget(
       // SAFETY: the JavaScript validation above narrows listener to a callable or object.
       bucket.push({
         listener: listener as GuestCallback | EventListenerObject,
-        once: Boolean(options && options.once),
+        once,
+        capture,
       });
     },
     removeEventListener(this: object, type: unknown, listener: unknown) {
+      // SAFETY: WebIDL options are the optional third argument; it is read from
+      // arguments so the function's required arity remains exactly two.
+      const options = arguments[2] as
+        | { readonly capture?: unknown }
+        | boolean
+        | undefined;
+      const capture =
+        typeof options === "boolean"
+          ? options
+          : Boolean(options && options.capture);
       const listeners = listenersFor(this);
       const bucket = listeners[String(type)];
 
@@ -193,7 +214,7 @@ function eventsDefineTarget(
       for (let i = 0; i < bucket.length; i++) {
         const entry = bucket[i];
 
-        if (entry?.listener === listener) {
+        if (entry && entry.listener === listener && entry.capture === capture) {
           bucket.splice(i, 1);
           return;
         }
@@ -241,6 +262,8 @@ function eventsDefineTarget(
         }
       }
 
+      event.currentTarget = null;
+
       return !event.defaultPrevented;
     },
   });
@@ -266,22 +289,22 @@ function eventsDefineClasses(
     h.define(event, "type", String(type), {
       writable: false,
       enumerable: false,
-      configurable: false,
+      configurable: true,
     });
     h.define(event, "bubbles", Boolean(init.bubbles), {
       writable: false,
       enumerable: false,
-      configurable: false,
+      configurable: true,
     });
     h.define(event, "cancelable", Boolean(init.cancelable), {
       writable: false,
       enumerable: false,
-      configurable: false,
+      configurable: true,
     });
     h.define(event, "composed", Boolean(init.composed), {
       writable: false,
       enumerable: false,
-      configurable: false,
+      configurable: true,
     });
     h.define(event, "target", null, {
       writable: true,
@@ -356,7 +379,26 @@ function eventsDefineClasses(
       bubbles: unknown,
       cancelable: unknown
     ) {
-      initializeEvent(this, type, { bubbles, cancelable });
+      h.define(this, "type", String(type), {
+        writable: false,
+        enumerable: false,
+        configurable: true,
+      });
+      h.define(this, "bubbles", Boolean(bubbles), {
+        writable: false,
+        enumerable: false,
+        configurable: true,
+      });
+      h.define(this, "cancelable", Boolean(cancelable), {
+        writable: false,
+        enumerable: false,
+        configurable: true,
+      });
+      this.target = null;
+      this.currentTarget = null;
+      this.eventPhase = 0;
+      this.defaultPrevented = false;
+      this.cancelBubble = false;
     },
   });
   h.tag(Event.prototype, "Event");
