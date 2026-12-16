@@ -2,14 +2,26 @@ import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { runAbstractInterpretation } from "@cj/analysis/abstract-interpretation.js";
 import { createProgramAnalysis } from "@cj/analysis/program-analysis.js";
+import { collectClosureWriteKeys } from "@cj/analysis/references.js";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 import type { PrimitiveConstant } from "@cj/core/shared/constant-eval.js";
-import { collectGlobalTaint } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  isGlobalObjectAliasRisk,
+} from "@cj/core/utils/globals.js";
 import type { GlobalTaint } from "@cj/core/utils/globals.js";
 import {
   isGlobalBindingWritableByDynamicCode,
   isNonWritableGlobalBinding,
 } from "@cj/core/utils/scope.js";
+
+import { collectCapturedBindings } from "../expression/captured-bindings.js";
+import { FACT_REASONS, FACT_RESULTS } from "./fact-constants.js";
+import { reasonText } from "./fact-reason-text.js";
+import { collectUnmodeledWriteKeys } from "./unmodeled-writes.js";
+
+export { FACT_REASONS, FACT_RESULTS } from "./fact-constants.js";
 
 /**
  * 只读分析事实契约：把 CFG / 数据流 / 抽象解释组合成可审计的
@@ -24,38 +36,6 @@ import {
  * - 依赖缺失、未收敛、预算耗尽、位置歧义、源码指纹不符一律 `unknown`；
  *   同一有效前提下独立证据给出不同结论时 `contradicted`。
  */
-
-/** 事实结论。 */
-export const FACT_RESULTS = Object.freeze({
-  PROVEN: "proven",
-  UNKNOWN: "unknown",
-  CONTRADICTED: "contradicted",
-});
-
-/** 稳定原因码；写入审计后不再改名。 */
-export const FACT_REASONS = Object.freeze({
-  SOURCE_FINGERPRINT_MISMATCH: "source-fingerprint-mismatch",
-  STALE_SNAPSHOT: "stale-snapshot",
-  MISSING_BINDING: "missing-binding",
-  MISSING_DEPENDENCY: "missing-dependency",
-  UNMAPPED_READ: "unmapped-read",
-  AMBIGUOUS_LOCATION: "ambiguous-location",
-  MISSING_LOCATION: "missing-location",
-  DYNAMIC_SCOPE: "dynamic-scope",
-  CLASS_EFFECT: "class-effect",
-  NOT_CONVERGED: "not-converged",
-  BUDGET_EXHAUSTED: "budget-exhausted",
-  UNSUPPORTED_CONTROL: "unsupported-control",
-  CLOSURE_WRITE: "closure-write",
-  NON_WRITABLE_GLOBAL: "non-writable-global",
-  DYNAMIC_CODE_GLOBAL_WRITE: "dynamic-code-global-write",
-  UNINITIALIZED: "uninitialized",
-  NON_CONSTANT_JOIN: "non-constant-join",
-  SIGNED_ZERO_AMBIGUITY: "signed-zero-ambiguity",
-  SAME_NODE_WRITE: "same-node-write",
-  NOT_PROVEN: "not-proven",
-  CONTRADICTED: "contradicted",
-});
 
 const LEXICAL_KINDS = new Set(["let", "const", "class"]);
 
@@ -167,19 +147,25 @@ interface FactDetails {
 
 interface FactState {
   programPath: NodePath<t.Program>;
-  options: AnalysisFactsOptions;
   sourceHash: string | null;
   astVersion: number;
   maxFacts: number;
+  maxIterations: number | undefined;
   version: number;
   sourceMismatch: boolean;
   analysis: ProgramAnalysis | null;
   analyzerFailed: boolean;
   taint: GlobalTaint | null;
-  readMaps: Map<number, Map<t.Node, ReferenceAccess>>;
+  memberWrites: ReadonlySet<string> | null;
+  readMaps: Map<number, Map<t.Node, ReferenceAccess | null>>;
+  closureWrites: Map<number, ReadonlySet<string>>;
+  capturedKeys: Set<string> | null;
+  patternWrites: ReadonlySet<string> | null;
+  classStarts: Map<number, number | null>;
   nodeIds: WeakMap<t.Node, number>;
   nextNodeId: number;
   facts: Map<string, AnalysisFact>;
+  issued: WeakSet<AnalysisFact>;
   evidence: Map<number | null, EvidenceEntry[]>;
   observations: Map<number | null, ObservationEntry>;
   contradictions: Set<string>;
@@ -236,19 +222,25 @@ function createFactState(
 
   return {
     programPath,
-    options,
     sourceHash: options.sourceHash ?? null,
     astVersion,
     maxFacts: positiveInteger(options.maxFacts, 10_000),
+    maxIterations: options.maxIterations,
     version: 0,
     sourceMismatch: false,
     analysis: null,
     analyzerFailed: false,
     taint: null,
+    memberWrites: null,
     readMaps: new Map(),
+    closureWrites: new Map(),
+    capturedKeys: null,
+    patternWrites: null,
+    classStarts: new Map(),
     nodeIds: new WeakMap(),
     nextNodeId: 0,
     facts: new Map(),
+    issued: new WeakSet(),
     evidence: new Map(),
     observations: new Map(),
     contradictions: new Set(),
@@ -271,9 +263,12 @@ function ensureAnalysis(state: FactState) {
     state.programPath.scope.crawl();
     state.analysis = createProgramAnalysis(state.programPath);
     state.taint = collectGlobalTaint(state.programPath);
+    state.memberWrites = collectGlobalMemberWrites(state.programPath);
   } catch {
     state.analyzerFailed = true;
     state.analysis = null;
+    state.taint = null;
+    state.memberWrites = null;
   }
 
   return state.analysis;
@@ -295,12 +290,12 @@ function analysisFor(state: FactState, cfg: FunctionCFG) {
     }
 
     const abstract =
-      state.options.maxIterations == null
+      state.maxIterations == null
         ? analysis.abstractFor(cfg)
         : runAbstractInterpretation(cfg, {
             table: analysis.table,
             references,
-            maxIterations: state.options.maxIterations,
+            maxIterations: state.maxIterations,
           });
 
     if (!abstract) {
@@ -356,16 +351,24 @@ function readMapFor(
     return cached;
   }
 
-  const reads = new Map<t.Node, ReferenceAccess>();
-
+  const reads = new Map<t.Node, ReferenceAccess | null>();
   for (const read of references.reads ?? []) {
-    if (read.node && !reads.has(read.node)) {
+    if (!read.node) {
+      continue;
+    }
+    const existing = reads.get(read.node);
+    if (existing === undefined) {
       reads.set(read.node, read);
+    } else if (
+      existing &&
+      (existing.nodeId !== read.nodeId ||
+        existing.bindingKey !== read.bindingKey ||
+        existing.accessPath !== read.accessPath)
+    ) {
+      reads.set(read.node, null);
     }
   }
-
   state.readMaps.set(cfg.id, reads);
-
   return reads;
 }
 
@@ -389,17 +392,25 @@ function recordReason(state: FactState, reasonCode: string) {
 }
 
 function factKey(fact: AnalysisFact) {
-  return `${fact.version}|${fact.target.node}|${fact.target.bindingKey}|${fact.question}`;
+  return `${fact.version}|${fact.target.node}|${fact.target.nodeId}|${fact.target.bindingKey}|${fact.question}`;
 }
 
 function remember(state: FactState, fact: AnalysisFact) {
-  if (state.facts.size >= state.maxFacts) {
-    recordReason(state, FACT_REASONS.BUDGET_EXHAUSTED);
+  state.issued.add(fact);
 
+  const key = factKey(fact);
+
+  if (state.facts.has(key)) {
     return fact;
   }
 
-  state.facts.set(factKey(fact), fact);
+  if (state.facts.size >= state.maxFacts) {
+    recordReason(state, FACT_REASONS.BUDGET_EXHAUSTED);
+
+    return null;
+  }
+
+  state.facts.set(key, fact);
 
   return fact;
 }
@@ -428,7 +439,18 @@ function unknownFact(
     reason: reasonText(reasonCode),
   };
 
-  return remember(state, fact);
+  state.issued.add(fact);
+  const remembered = remember(state, fact);
+  if (remembered) {
+    return remembered;
+  }
+  const limited: AnalysisFact = {
+    ...fact,
+    reasonCode: FACT_REASONS.BUDGET_EXHAUSTED,
+    reason: reasonText(FACT_REASONS.BUDGET_EXHAUSTED),
+  };
+  state.issued.add(limited);
+  return limited;
 }
 
 function provenFact(
@@ -454,7 +476,22 @@ function provenFact(
     reason: null,
   };
 
-  return remember(state, applyContradictions(state, fact));
+  if (!remember(state, fact)) {
+    const budget: AnalysisFact = {
+      ...fact,
+      result: FACT_RESULTS.UNKNOWN,
+      value: undefined,
+      dependencies: [],
+      reasonCode: FACT_REASONS.BUDGET_EXHAUSTED,
+      reason: reasonText(FACT_REASONS.BUDGET_EXHAUSTED),
+    };
+
+    state.issued.add(budget);
+
+    return budget;
+  }
+
+  return applyContradictions(state, fact);
 }
 
 function applyContradictions(state: FactState, fact: AnalysisFact) {
@@ -464,12 +501,18 @@ function applyContradictions(state: FactState, fact: AnalysisFact) {
     return fact;
   }
 
-  return {
+  const contradicted: AnalysisFact = {
     ...fact,
     result: FACT_RESULTS.CONTRADICTED,
+    value: undefined,
+    dependencies: [],
     reasonCode: FACT_REASONS.CONTRADICTED,
     reason: reasonText(FACT_REASONS.CONTRADICTED),
-  } satisfies AnalysisFact;
+  };
+
+  state.issued.add(contradicted);
+
+  return contradicted;
 }
 
 function queryConstant(state: FactState, path: NodePath | null | undefined) {
@@ -494,6 +537,8 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     return unknownFact(state, path, null, FACT_REASONS.UNMAPPED_READ);
   }
 
+  ensureAnalysis(state);
+
   const binding = path.scope.getBinding(node.name) ?? null;
 
   if (!binding) {
@@ -504,8 +549,6 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     return unknownFact(state, path, null, FACT_REASONS.NON_WRITABLE_GLOBAL);
   }
 
-  ensureAnalysis(state);
-
   if (isGlobalBindingWritableByDynamicCode(binding, state.taint)) {
     return unknownFact(
       state,
@@ -513,6 +556,10 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
       null,
       FACT_REASONS.DYNAMIC_CODE_GLOBAL_WRITE
     );
+  }
+
+  if (isGlobalObjectAliasRisk(path, state.memberWrites)) {
+    return unknownFact(state, path, null, FACT_REASONS.GLOBAL_ALIAS_WRITE);
   }
 
   const cfg = cfgFor(state, path);
@@ -527,7 +574,7 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     return unknownFact(state, path, null, FACT_REASONS.MISSING_DEPENDENCY);
   }
 
-  const { references, dataflow, abstract } = layers;
+  const { analysis, references, dataflow, abstract } = layers;
   const read = readMapFor(state, cfg, references).get(node) ?? null;
 
   if (!read) {
@@ -538,6 +585,17 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
   // Binding 对象会换新身份，再次 `table.keyOf()` 会得到不同的 key。
   // 读取记录里的 key 才是与该 CFG / 状态同一快照的权威身份。
   const bindingKey = read.bindingKey;
+
+  if (analysis.table.keyOf(binding, node.name) !== bindingKey) {
+    return unknownFact(state, path, read, FACT_REASONS.UNMAPPED_READ);
+  }
+
+  // 解构模式的计算键 / 默认值以及模式自身绑定（rest / 解构目标）可能写入
+  // 绑定，而 CFG 数据流不会把这些位置建模为独立定义；维护与声明解构
+  // 命中时，节点级状态不再代表读取时刻的值。
+  if (patternWritesFor(state, analysis).has(bindingKey)) {
+    return unknownFact(state, path, read, FACT_REASONS.UNSUPPORTED_CONTROL);
+  }
 
   // 节点入口的 reaching definitions / before 状态看不到同一 CFG 节点内
   // 先执行的写入。读取点若落在这样的写入之后，节点级事实不再代表读取
@@ -553,7 +611,7 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     });
   }
 
-  const cacheKey = `${state.version}|${nodeIdOf(state, node)}|${bindingKey}|constant-value`;
+  const cacheKey = `${state.version}|${nodeIdOf(state, node)}|${read.nodeId}|${bindingKey}|constant-value`;
   const cached = state.facts.get(cacheKey);
 
   if (cached) {
@@ -596,7 +654,19 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     );
   }
 
-  if (afterClassEffect(cfg, node)) {
+  if (dataflow.reachingDefinitions.converged !== true) {
+    return unknownFact(state, path, read, FACT_REASONS.NOT_CONVERGED, {
+      coverage,
+    });
+  }
+
+  if (closureWritesFor(state, cfg, analysis).has(bindingKey)) {
+    return unknownFact(state, path, read, FACT_REASONS.CLOSURE_WRITE, {
+      coverage,
+    });
+  }
+
+  if (afterClassEffect(state, cfg, node)) {
     return unknownFact(state, path, read, FACT_REASONS.CLASS_EFFECT, {
       coverage,
     });
@@ -613,10 +683,18 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
   const value = point.before.get(bindingKey);
 
   if (!value) {
+    const declarationStart = binding.path?.node?.start;
+    const readStart = node.start;
+    const declaredAfter =
+      declarationStart != null &&
+      readStart != null &&
+      declarationStart > readStart;
+    const positionUnknown = declarationStart == null || readStart == null;
     const uninitialized =
       LEXICAL_KINDS.has(binding.kind) &&
       (isInsideOwnInitializer(binding, node) ||
-        (binding.path?.node?.start ?? 0) > (node.start ?? 0));
+        declaredAfter ||
+        positionUnknown);
 
     return unknownFact(
       state,
@@ -650,22 +728,42 @@ function queryConstant(state: FactState, path: NodePath | null | undefined) {
     });
   }
 
-  const dependencies = [...reaching]
-    .map((id) => dataflow.definitions.find((entry) => entry.id === id))
-    .filter(
-      (entry): entry is DefinitionSite =>
-        entry !== undefined && entry.bindingKey === bindingKey
-    )
-    .map((entry) => ({
+  const definitionsById = new Map(
+    dataflow.definitions.map((entry) => [entry.id, entry])
+  );
+  const dependencies: FactDependency[] = [];
+  let missingDependency = false;
+
+  for (const id of reaching) {
+    const entry = definitionsById.get(id);
+
+    if (!entry) {
+      missingDependency = true;
+      break;
+    }
+
+    if (entry.bindingKey !== bindingKey || entry.field) {
+      continue;
+    }
+
+    dependencies.push({
       id: entry.id,
       kind: entry.kind,
       nodeId: entry.nodeId,
       loc: entry.loc ?? null,
-    }))
-    .sort(
-      (left, right) =>
-        left.nodeId - right.nodeId || compareText(left.id, right.id)
-    );
+    });
+  }
+
+  if (missingDependency || dependencies.length === 0) {
+    return unknownFact(state, path, read, FACT_REASONS.MISSING_DEPENDENCY, {
+      coverage,
+    });
+  }
+
+  dependencies.sort(
+    (left, right) =>
+      left.nodeId - right.nodeId || compareText(left.id, right.id)
+  );
 
   return provenFact(state, path, read, value.value, dependencies, coverage);
 }
@@ -684,81 +782,127 @@ function sameNodeWriteBeforeRead(
   if (!read) {
     return null;
   }
-
   const readStart = read.node?.start ?? null;
-
-  if (readStart == null) {
-    return null;
-  }
-
   for (const definition of dataflow.definitions ?? []) {
-    if (definition.bindingKey !== bindingKey) {
+    if (
+      definition.bindingKey !== bindingKey ||
+      definition.nodeId !== read.nodeId ||
+      (definition.kind !== "assignment" && definition.kind !== "update")
+    ) {
       continue;
     }
-
-    if (definition.nodeId !== read.nodeId) {
-      continue;
-    }
-
-    if (definition.kind !== "assignment" && definition.kind !== "update") {
-      continue;
-    }
-
     const writeStart = definition.loc?.start?.index ?? definition.node?.start;
-
-    if (writeStart == null || writeStart <= readStart) {
+    if (readStart == null || writeStart == null || writeStart <= readStart) {
       return definition;
     }
   }
-
   return null;
 }
 
-function queryLocation(state: FactState, location: LocationQuery) {
-  const analysis = ensureAnalysis(state);
+function patternWritesFor(state: FactState, analysis: ProgramAnalysis) {
+  let keys = state.patternWrites;
 
+  if (!keys) {
+    const collected = collectUnmodeledWriteKeys(
+      state.programPath,
+      analysis.table
+    );
+
+    keys = new Set([
+      ...collected.patternWrites,
+      ...collected.patternDeclarations,
+    ]);
+    state.patternWrites = keys;
+  }
+
+  return keys;
+}
+
+function closureWritesFor(
+  state: FactState,
+  cfg: FunctionCFG,
+  analysis: ProgramAnalysis
+) {
+  const cached = state.closureWrites.get(cfg.id);
+  if (cached) {
+    return cached;
+  }
+  let captured = state.capturedKeys;
+  if (!captured) {
+    captured = new Set<string>();
+    for (const binding of collectCapturedBindings(state.programPath)) {
+      captured.add(analysis.table.keyOf(binding, binding.identifier.name));
+    }
+    state.capturedKeys = captured;
+  }
+  const keys = new Set<string>();
+  for (const key of collectClosureWriteKeys(cfg, (path, name) =>
+    analysis.table.keyOf(path.scope.getBinding(name) ?? null, name)
+  )) {
+    if (captured.has(key)) {
+      keys.add(key);
+    }
+  }
+  state.closureWrites.set(cfg.id, keys);
+  return keys;
+}
+
+function queryLocation(state: FactState, location: LocationQuery) {
+  if (state.sourceMismatch) {
+    return unknownFact(
+      state,
+      null,
+      null,
+      FACT_REASONS.SOURCE_FINGERPRINT_MISMATCH
+    );
+  }
+  const analysis = ensureAnalysis(state);
   if (!analysis) {
     return unknownFact(state, null, null, FACT_REASONS.MISSING_DEPENDENCY);
   }
-
   const line = Number(location?.line);
-  const column = location?.column == null ? null : Number(location.column);
+  const rawColumn = location?.column;
+  const column = rawColumn == null ? null : Number(rawColumn);
+  const validLine = Number.isInteger(line) && line > 0;
+  const validColumn =
+    column == null || (Number.isInteger(column) && column >= 0);
+  if (!validLine || !validColumn) {
+    return unknownFact(state, null, null, FACT_REASONS.MISSING_LOCATION);
+  }
   const matches: ReferenceAccess[] = [];
   const cfgs: FunctionCFG[] = [
     analysis.program.program,
     ...analysis.program.functions,
   ];
-
   for (const cfg of cfgs) {
     const layers = analysisFor(state, cfg);
-
     if (!layers) {
-      continue;
+      return unknownFact(state, null, null, FACT_REASONS.MISSING_DEPENDENCY);
     }
-
     for (const read of layers.references.reads ?? []) {
       if (read.loc?.start?.line !== line) {
         continue;
       }
-
       if (column != null && read.loc?.start?.column !== column) {
         continue;
       }
-
-      if (!matches.some((entry) => entry.node === read.node)) {
+      const duplicate = matches.some(
+        (entry) =>
+          entry.node === read.node &&
+          entry.nodeId === read.nodeId &&
+          entry.bindingKey === read.bindingKey
+      );
+      if (!duplicate) {
         matches.push(read);
       }
     }
   }
-
   if (matches.length === 0) {
     return unknownFact(state, null, null, FACT_REASONS.MISSING_LOCATION);
   }
-
   if (matches.length > 1) {
     recordReason(state, FACT_REASONS.AMBIGUOUS_LOCATION);
-
-    return {
+    const ambiguous: AnalysisFact = {
       schemaVersion: 1,
       engine: "cj-analysis-fact",
       version: state.version,
@@ -780,9 +924,17 @@ function queryLocation(state: FactState, location: LocationQuery) {
         }))
         .sort(
           (left, right) =>
-            (left.loc?.start?.column ?? 0) - (right.loc?.start?.column ?? 0)
+            (left.loc?.start?.line ?? 0) - (right.loc?.start?.line ?? 0) ||
+            (left.loc?.start?.column ?? 0) - (right.loc?.start?.column ?? 0) ||
+            left.nodeId - right.nodeId ||
+            compareText(left.bindingKey, right.bindingKey) ||
+            compareText(left.name, right.name)
         ),
-    } satisfies AnalysisFact;
+    };
+
+    state.issued.add(ambiguous);
+
+    return ambiguous;
   }
 
   const [match] = matches;
@@ -814,22 +966,26 @@ function recordEvidence(
   });
   state.evidence.set(key, entry);
 
-  const provenValues = new Map(
-    entry.map((item) => [String(item.source), item.value])
-  );
+  const values = entry
+    .filter((item) => item.version === state.version)
+    .map((item) => item.value);
+  const conflicting =
+    values.length > 1 && values.some((value) => !Object.is(value, values[0]));
 
-  if (provenValues.size > 1) {
-    const first = provenValues.values().next().value;
-    const conflicting = [...provenValues.values()].some(
-      (value) => !Object.is(value, first)
-    );
-
-    if (conflicting) {
-      state.contradictions.add(targetKeyForNode(state, path.node));
-    }
+  if (conflicting) {
+    state.contradictions.add(targetKeyForNode(state, path.node));
   }
 
-  return queryConstant(state, path);
+  const fact = queryConstant(state, path);
+
+  if (
+    fact.result === FACT_RESULTS.PROVEN &&
+    values.some((value) => !Object.is(value, fact.value))
+  ) {
+    state.contradictions.add(targetKey(state, fact.target));
+  }
+
+  return applyContradictions(state, fact);
 }
 
 /** 记录运行时观察；与静态事实冲突时该读取点变为 contradicted。 */
@@ -841,19 +997,22 @@ function recordObservation(
   if (!path?.node) {
     return null;
   }
-
-  state.observations.set(nodeIdOf(state, path.node), {
-    version: state.version,
-    value: observed,
-  });
-
+  const id = nodeIdOf(state, path.node);
+  const previous = state.observations.get(id);
+  let conflict =
+    previous != null &&
+    previous.version === state.version &&
+    !Object.is(previous.value, observed);
+  state.observations.set(id, { version: state.version, value: observed });
   const fact = queryConstant(state, path);
-
   if (fact.result === FACT_RESULTS.PROVEN && !Object.is(fact.value, observed)) {
-    state.contradictions.add(targetKey(state, fact.target));
+    conflict = true;
   }
-
-  return queryConstant(state, path);
+  if (!conflict) {
+    return fact;
+  }
+  state.contradictions.add(targetKey(state, fact.target));
+  return applyContradictions(state, fact);
 }
 
 /**
@@ -863,34 +1022,57 @@ function consumeFact(state: FactState, fact: AnalysisFact | null | undefined) {
   if (!fact) {
     return null;
   }
-
-  if (fact.snapshotId !== snapshotId(state) || fact.version !== state.version) {
-    return {
-      ...fact,
-      result: FACT_RESULTS.UNKNOWN,
-      reasonCode: FACT_REASONS.STALE_SNAPSHOT,
-      reason: reasonText(FACT_REASONS.STALE_SNAPSHOT),
-    } satisfies AnalysisFact;
+  if (
+    fact.schemaVersion !== 1 ||
+    fact.engine !== "cj-analysis-fact" ||
+    !state.issued.has(fact)
+  ) {
+    return refusedFact(state, fact, FACT_REASONS.STALE_SNAPSHOT);
   }
-
+  if (fact.snapshotId !== snapshotId(state) || fact.version !== state.version) {
+    return refusedFact(state, fact, FACT_REASONS.STALE_SNAPSHOT);
+  }
+  if (state.sourceMismatch) {
+    return refusedFact(state, fact, FACT_REASONS.SOURCE_FINGERPRINT_MISMATCH);
+  }
   return applyContradictions(state, fact);
+}
+
+function refusedFact(state: FactState, fact: AnalysisFact, reasonCode: string) {
+  const refused: AnalysisFact = {
+    ...fact,
+    result: FACT_RESULTS.UNKNOWN,
+    value: undefined,
+    dependencies: [],
+    coverage: null,
+    reasonCode,
+    reason: reasonText(reasonCode),
+  };
+  state.issued.add(refused);
+  return refused;
 }
 
 function advanceState(state: FactState) {
   state.version += 1;
   state.analysis = null;
   state.analyzerFailed = false;
+  state.taint = null;
+  state.memberWrites = null;
   state.readMaps.clear();
+  state.closureWrites.clear();
+  state.capturedKeys = null;
+  state.patternWrites = null;
+  state.classStarts.clear();
+  state.facts.clear();
+  state.evidence.clear();
+  state.observations.clear();
+  state.contradictions.clear();
 
   return snapshotId(state);
 }
 
 function checkSource(state: FactState, actualHash: string | null | undefined) {
-  if (
-    state.sourceHash != null &&
-    actualHash != null &&
-    actualHash !== state.sourceHash
-  ) {
+  if (state.sourceHash != null && actualHash !== state.sourceHash) {
     state.sourceMismatch = true;
 
     return false;
@@ -960,8 +1142,51 @@ function hasImpreciseControl(abstract: AbstractResult | null) {
   return (abstract?.limitations ?? []).some(
     (limitation) =>
       limitation.code === "try-statement" ||
+      limitation.code === "implicit-throw" ||
       limitation.code === "with-statement"
   );
+}
+
+/**
+ * 读取点之后出现 class 时，static block / computed key / decorator 可能改写
+ * 外层绑定，而 CFG 不建模这些写入。
+ */
+function afterClassEffect(state: FactState, cfg: FunctionCFG, node: t.Node) {
+  let start = state.classStarts.get(cfg.id);
+
+  if (start === undefined) {
+    start = firstClassStart(cfg);
+    state.classStarts.set(cfg.id, start);
+  }
+
+  if (start == null) {
+    return false;
+  }
+
+  return typeof node.start !== "number" || node.start >= start;
+}
+
+function firstClassStart(cfg: FunctionCFG) {
+  const root = cfg.path;
+
+  if (!root?.node) {
+    return null;
+  }
+
+  let start = Number.POSITIVE_INFINITY;
+
+  root.traverse({
+    Function(path) {
+      path.skip();
+    },
+    Class(path) {
+      const classStart = path.node.start;
+      start = Math.min(start, typeof classStart === "number" ? classStart : 0);
+      path.skip();
+    },
+  });
+
+  return start === Number.POSITIVE_INFINITY ? null : start;
 }
 
 /** 读取点是否位于自身声明的初始化器内（`let x = x + 1` 的 TDZ 读取）。 */
@@ -972,120 +1197,24 @@ function isInsideOwnInitializer(binding: Binding, node: t.Node) {
     return false;
   }
 
+  const id = declarator.node?.id;
   const init = declarator.node?.init;
 
-  if (!init || node.start == null || init.start == null) {
+  return containsNode(id, node) || containsNode(init, node);
+}
+
+function containsNode(root: t.Node | null | undefined, node: t.Node) {
+  if (
+    !root ||
+    root.start == null ||
+    root.end == null ||
+    node.start == null ||
+    node.end == null
+  ) {
     return false;
   }
 
-  return (
-    node.start >= init.start &&
-    node.end != null &&
-    init.end != null &&
-    node.end <= init.end
-  );
-}
-
-/**
- * 读取点之后出现 class 时，static block / computed key / decorator 可能改写
- * 外层绑定，而 CFG 不建模这些写入。
- */
-function afterClassEffect(cfg: FunctionCFG, node: t.Node) {
-  const root = cfg.path;
-
-  if (!root?.node || node.start == null) {
-    return false;
-  }
-
-  let start = Number.POSITIVE_INFINITY;
-
-  root.traverse({
-    Function(path) {
-      path.skip();
-    },
-    Class(path) {
-      start = Math.min(start, path.node.start ?? 0);
-      path.skip();
-    },
-  });
-
-  return start !== Number.POSITIVE_INFINITY && node.start >= start;
-}
-
-function reasonText(reasonCode: string) {
-  switch (reasonCode) {
-    case FACT_REASONS.SOURCE_FINGERPRINT_MISMATCH: {
-      return "源码指纹与快照不匹配";
-    }
-
-    case FACT_REASONS.STALE_SNAPSHOT: {
-      return "事实来自已失效的旧快照";
-    }
-
-    case FACT_REASONS.MISSING_BINDING: {
-      return "读取点没有可解析的绑定";
-    }
-
-    case FACT_REASONS.MISSING_DEPENDENCY: {
-      return "所需的数据流 / 抽象解释层不可用";
-    }
-
-    case FACT_REASONS.UNMAPPED_READ: {
-      return "读取点不在引用索引中";
-    }
-
-    case FACT_REASONS.AMBIGUOUS_LOCATION: {
-      return "位置对应多个读取点";
-    }
-
-    case FACT_REASONS.MISSING_LOCATION: {
-      return "位置没有对应读取点";
-    }
-
-    case FACT_REASONS.DYNAMIC_SCOPE: {
-      return "直接 eval / with 使结论不可靠";
-    }
-
-    case FACT_REASONS.CLASS_EFFECT: {
-      return "读取点之前存在 class 求值效果";
-    }
-
-    case FACT_REASONS.NOT_CONVERGED: {
-      return "抽象解释未收敛";
-    }
-
-    case FACT_REASONS.BUDGET_EXHAUSTED: {
-      return "分析预算耗尽";
-    }
-
-    case FACT_REASONS.UNSUPPORTED_CONTROL: {
-      return "try / with 等控制结构未精确建模";
-    }
-
-    case FACT_REASONS.CLOSURE_WRITE: {
-      return "闭包写入使绑定值不可证明";
-    }
-
-    case FACT_REASONS.UNINITIALIZED: {
-      return "读取可能处于 TDZ / 未初始化";
-    }
-
-    case FACT_REASONS.NON_CONSTANT_JOIN: {
-      return "汇合后的值不是单一常量";
-    }
-
-    case FACT_REASONS.SIGNED_ZERO_AMBIGUITY: {
-      return "汇合丢失了正零 / 负零符号";
-    }
-
-    case FACT_REASONS.CONTRADICTED: {
-      return "同一前提下独立证据相互矛盾";
-    }
-
-    default: {
-      return "当前快照无法证明该读取点是常量";
-    }
-  }
+  return node.start >= root.start && node.end <= root.end;
 }
 
 function compareText(left: string, right: string) {

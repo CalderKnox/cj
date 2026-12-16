@@ -12,14 +12,31 @@ import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
 type AbstractValue = Parameters<typeof constantOf>[0];
+import { buildProgramCFG } from "@cj/analysis/cfg.js";
 import type { IROp, ModuleIR } from "@cj/analysis/ir-core.js";
 import { runDataflow } from "@cj/analysis/ir-dataflow.js";
 import { buildModuleIR } from "@cj/analysis/ir.js";
 import { constantOf } from "@cj/analysis/lattice.js";
-import { createBindingTable } from "@cj/analysis/references.js";
+import {
+  collectClosureWriteKeys,
+  createBindingTable,
+} from "@cj/analysis/references.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+  GLOBAL_MEMBER_WILDCARD,
+} from "@cj/core/utils/globals.js";
+import {
+  isGlobalBindingWritableByDynamicCode,
+  isNonWritableGlobalBinding,
+} from "@cj/core/utils/scope.js";
+
+import { collectCapturedBindings } from "../expression/captured-bindings.js";
+import { collectUnmodeledWriteKeys } from "./unmodeled-writes.js";
 
 type OpIR = IROp;
 type FactPath = NodePath | t.Node | null | undefined;
+type BindingTable = ReturnType<typeof createBindingTable>;
 
 interface DataflowResult {
   readonly converged: boolean;
@@ -27,7 +44,7 @@ interface DataflowResult {
 }
 
 interface OpFactsOptions {
-  readonly table?: ReturnType<typeof createBindingTable>;
+  readonly table?: BindingTable;
   readonly sourceHash?: string;
   readonly astVersion?: number;
 }
@@ -36,6 +53,17 @@ interface OpFact {
   readonly result: string;
   readonly value: unknown;
   readonly reasonCode: string | null;
+}
+
+interface FactGuards {
+  readonly closureWrites: ReadonlySet<string>;
+  readonly globalAliasWrites: ReadonlySet<string>;
+  readonly nonWritableGlobals: ReadonlySet<string>;
+  readonly dynamicWritableGlobals: ReadonlySet<string>;
+  readonly unmodeledWrites: ReadonlySet<string>;
+  readonly classStart: number | null;
+  readonly hasControl: boolean;
+  readonly ambiguousNodes: WeakSet<t.Node>;
 }
 
 /** 事实结果；与 facts.js 的取值一致。 */
@@ -54,17 +82,26 @@ export function createOpFacts(
   options: OpFactsOptions = {}
 ) {
   const table = options.table ?? createBindingTable();
+  const sourceHash = options.sourceHash ?? "unknown";
+  const astVersion =
+    typeof options.astVersion === "number" &&
+    Number.isInteger(options.astVersion)
+      ? options.astVersion
+      : 0;
+  programPath.scope.crawl();
   // SAFETY: buildModuleIR() returns the CJIR module shape indexed below.
   const module = buildModuleIR(programPath, {
     table,
     sourceHash: options.sourceHash,
-    astVersion: options.astVersion,
+    astVersion,
   }) as ModuleIR;
   // SAFETY: runDataflow() returns the converged value map consumed below.
   const flow = runDataflow(module) as DataflowResult;
-  const valueByNode = indexValues(module);
+  const { index: valueByNode, ambiguous: ambiguousNodes } = indexValues(module);
+  const guards = collectGuards(programPath, table, ambiguousNodes);
   const counters = { queried: 0, proven: 0, unknown: 0 };
   const state = { version: 0, stale: false };
+  const snapshotId = () => `${sourceHash}#${astVersion}#${state.version}`;
 
   return {
     module,
@@ -72,7 +109,7 @@ export function createOpFacts(
     queryConstant(path: NodePath) {
       counters.queried += 1;
 
-      const fact = buildFact(path, state, module, flow, valueByNode);
+      const fact = buildFact(path, state, module, flow, valueByNode, guards);
 
       if (fact.result === OP_FACT_RESULTS.PROVEN) {
         counters.proven += 1;
@@ -85,8 +122,10 @@ export function createOpFacts(
     advance() {
       state.version += 1;
       state.stale = true;
+
+      return snapshotId();
     },
-    snapshotId: () => `${options.sourceHash ?? "unknown"}#${state.version}`,
+    snapshotId,
     stats: () => ({ ...counters }),
   };
 }
@@ -97,14 +136,144 @@ export function createOpFacts(
  */
 function indexValues(module: ModuleIR) {
   const index = new WeakMap<t.Node, OpIR>();
+  const ambiguous = new WeakSet<t.Node>();
 
   for (const op of module.ops) {
     if (op.name === "jsir.identifier" && t.isNode(op.origin)) {
-      index.set(op.origin, op);
+      if (index.has(op.origin)) {
+        index.delete(op.origin);
+        ambiguous.add(op.origin);
+      } else if (!ambiguous.has(op.origin)) {
+        index.set(op.origin, op);
+      }
     }
   }
 
-  return index;
+  return { index, ambiguous };
+}
+
+function collectGuards(
+  programPath: NodePath<t.Program>,
+  table: BindingTable,
+  ambiguousNodes: WeakSet<t.Node>
+) {
+  const capturedKeys = new Set<string>();
+  for (const binding of collectCapturedBindings(programPath)) {
+    capturedKeys.add(table.keyOf(binding, binding.identifier.name));
+  }
+  const closureWrites = new Set<string>();
+  for (const key of collectClosureWriteKeys(
+    buildProgramCFG(programPath).program,
+    (path, name) => table.keyOf(path.scope.getBinding(name) ?? null, name)
+  )) {
+    if (capturedKeys.has(key)) {
+      closureWrites.add(key);
+    }
+  }
+  const taint = collectGlobalTaint(programPath);
+  const memberWrites = collectGlobalMemberWrites(programPath);
+  const script = programPath.node.sourceType !== "module";
+  const globalAliasWrites = new Set<string>();
+  const nonWritableGlobals = new Set<string>();
+  const dynamicWritableGlobals = new Set<string>();
+  const unmodeledWrites = new Set<string>();
+  let classStart: number | null = null;
+  let hasControl = false;
+
+  for (const binding of Object.values(programPath.scope.bindings)) {
+    const name = binding.identifier.name;
+    const key = table.keyOf(binding, name);
+
+    if (isNonWritableGlobalBinding(binding)) {
+      nonWritableGlobals.add(key);
+    }
+
+    if (isGlobalBindingWritableByDynamicCode(binding, taint)) {
+      dynamicWritableGlobals.add(key);
+    }
+
+    if (
+      script &&
+      (binding.kind === "var" || binding.kind === "hoisted") &&
+      (memberWrites.has(name) || memberWrites.has(GLOBAL_MEMBER_WILDCARD))
+    ) {
+      globalAliasWrites.add(key);
+    }
+  }
+
+  const unmodeled = collectUnmodeledWriteKeys(programPath, table);
+  for (const key of unmodeled.patternWrites) {
+    unmodeledWrites.add(key);
+  }
+  for (const key of unmodeled.patternDeclarations) {
+    unmodeledWrites.add(key);
+  }
+  for (const key of unmodeled.optionalSkippedWrites) {
+    unmodeledWrites.add(key);
+  }
+
+  programPath.traverse({
+    Function(path) {
+      path.skip();
+    },
+    Class(path) {
+      const start = path.node.start;
+      classStart = Math.min(
+        classStart ?? Number.POSITIVE_INFINITY,
+        typeof start === "number" ? start : 0
+      );
+      path.skip();
+    },
+    TryStatement() {
+      hasControl = true;
+    },
+    SwitchStatement() {
+      hasControl = true;
+    },
+    AssignmentExpression(path) {
+      const left = path.node.left;
+
+      if (
+        !t.isIdentifier(left) &&
+        !t.isMemberExpression(left) &&
+        !t.isOptionalMemberExpression(left)
+      ) {
+        addBindingKeys(left, path.scope, table, unmodeledWrites);
+      }
+    },
+    ForInStatement(path) {
+      addBindingKeys(path.node.left, path.scope, table, unmodeledWrites);
+    },
+    ForOfStatement(path) {
+      addBindingKeys(path.node.left, path.scope, table, unmodeledWrites);
+    },
+  });
+
+  return {
+    closureWrites,
+    globalAliasWrites,
+    nonWritableGlobals,
+    dynamicWritableGlobals,
+    unmodeledWrites,
+    classStart,
+    hasControl,
+    ambiguousNodes,
+  };
+}
+
+function addBindingKeys(
+  node: t.Node | null | undefined,
+  scope: NodePath["scope"],
+  table: BindingTable,
+  keys: Set<string>
+) {
+  if (!node) {
+    return;
+  }
+
+  for (const name of Object.keys(t.getBindingIdentifiers(node))) {
+    keys.add(table.keyOf(scope.getBinding(name) ?? null, name));
+  }
 }
 
 /**
@@ -116,7 +285,8 @@ function buildFact(
   state: { readonly stale: boolean },
   module: ModuleIR,
   flow: DataflowResult,
-  valueByNode: WeakMap<t.Node, OpIR>
+  valueByNode: WeakMap<t.Node, OpIR>,
+  guards: FactGuards
 ) {
   const node = path && "node" in path ? path.node : path;
 
@@ -126,6 +296,10 @@ function buildFact(
 
   if (!node || node.type !== "Identifier") {
     return unknown("unmapped-read");
+  }
+
+  if (guards.ambiguousNodes.has(node)) {
+    return unknown("ambiguous-location");
   }
 
   const op = valueByNode.get(node);
@@ -142,6 +316,37 @@ function buildFact(
     return unknown("not-converged");
   }
 
+  const binding = bindingAttributeOf(op);
+
+  if (binding) {
+    if (guards.nonWritableGlobals.has(binding)) {
+      return unknown("non-writable-global");
+    }
+
+    if (guards.dynamicWritableGlobals.has(binding)) {
+      return unknown("dynamic-code-global-write");
+    }
+
+    if (guards.globalAliasWrites.has(binding)) {
+      return unknown("global-alias-write");
+    }
+
+    if (guards.unmodeledWrites.has(binding)) {
+      return unknown("unsupported-control");
+    }
+  }
+
+  if (guards.hasControl) {
+    return unknown("unsupported-control");
+  }
+
+  if (
+    guards.classStart != null &&
+    (typeof node.start !== "number" || node.start >= guards.classStart)
+  ) {
+    return unknown("class-effect");
+  }
+
   const opValue = flow.values.get(op.id);
 
   if (!opValue) {
@@ -150,15 +355,25 @@ function buildFact(
 
   const constant = constantOf(opValue);
 
-  if (constant.ok) {
-    return {
-      result: OP_FACT_RESULTS.PROVEN,
-      value: constant.value,
-      reasonCode: null,
-    };
+  if (!constant.ok) {
+    return unknown("not-proven");
   }
 
-  return unknown("not-proven");
+  if (binding && guards.closureWrites.has(binding)) {
+    return unknown("closure-write");
+  }
+
+  return {
+    result: OP_FACT_RESULTS.PROVEN,
+    value: constant.value,
+    reasonCode: null,
+  };
+}
+
+function bindingAttributeOf(op: OpIR) {
+  const binding = op.attributes.binding;
+
+  return typeof binding === "string" ? binding : null;
 }
 
 /**
