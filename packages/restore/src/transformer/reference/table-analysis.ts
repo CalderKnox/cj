@@ -66,6 +66,7 @@ interface TableState {
   readonly allowed: Set<Binding>;
   readonly chain: Set<Binding>;
   readonly depth: number;
+  readonly allowReadOnlyMethods: boolean;
 }
 
 /**
@@ -120,12 +121,13 @@ const isAliasInitializer: (
   try {
     return alias.referencePaths.every(
       (referencePath) =>
-        isSafeTableReference(referencePath) ||
+        isSafeTableReference(referencePath, state.allowReadOnlyMethods) ||
         isAliasInitializer(referencePath, {
           path: state.path,
           allowed: state.allowed,
           chain: state.chain,
           depth: state.depth + 1,
+          allowReadOnlyMethods: state.allowReadOnlyMethods,
         })
     );
   } finally {
@@ -169,12 +171,19 @@ const analyzeTable: (
     const { init } = declarator;
 
     if (t.isArrayExpression(init) || t.isObjectExpression(init)) {
+      const referenceState = {
+        ...state,
+        allowReadOnlyMethods: t.isArrayExpression(init),
+      };
+
       for (const reference of binding.referencePaths) {
-        if (isSafeTableReference(reference)) {
+        if (
+          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+        ) {
           continue;
         }
 
-        if (!isAliasInitializer(reference, state)) {
+        if (!isAliasInitializer(reference, referenceState)) {
           return null;
         }
       }
@@ -191,12 +200,19 @@ const analyzeTable: (
         return null;
       }
 
+      const referenceState = {
+        ...state,
+        allowReadOnlyMethods: t.isArrayExpression(factory.init),
+      };
+
       for (const reference of binding.referencePaths) {
-        if (isSafeTableReference(reference)) {
+        if (
+          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+        ) {
           continue;
         }
 
-        if (!isAliasInitializer(reference, state)) {
+        if (!isAliasInitializer(reference, referenceState)) {
           return null;
         }
       }
@@ -227,25 +243,39 @@ const analyzeTable: (
         return null;
       }
 
-      for (const reference of binding.referencePaths) {
-        if (isSafeTableReference(reference)) {
-          continue;
-        }
-
-        if (!isAliasInitializer(reference, state)) {
-          return null;
-        }
-      }
-
       const allowed = new Set(state.allowed);
       allowed.add(binding);
 
-      return analyzeTable(rootPath, {
+      const result = analyzeTable(rootPath, {
         path: state.path,
         allowed,
         chain: state.chain,
         depth: state.depth + 1,
+        allowReadOnlyMethods: state.allowReadOnlyMethods,
       });
+
+      if (!result) {
+        return null;
+      }
+
+      const referenceState = {
+        ...state,
+        allowReadOnlyMethods: t.isArrayExpression(result.init),
+      };
+
+      for (const reference of binding.referencePaths) {
+        if (
+          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+        ) {
+          continue;
+        }
+
+        if (!isAliasInitializer(reference, referenceState)) {
+          return null;
+        }
+      }
+
+      return result;
     }
 
     return null;
@@ -278,6 +308,7 @@ export function analyzeSafeLiteralTable(
     allowed: new Set(),
     chain: new Set(),
     depth: 0,
+    allowReadOnlyMethods: false,
   });
 }
 
@@ -414,7 +445,10 @@ export function safeLiteralTableForBinding(
 }
 
 /** 该引用是否只是对表的只读访问，且不可能触发 mutation。 */
-function isSafeTableReference(reference: NodePath) {
+function isSafeTableReference(
+  reference: NodePath,
+  allowReadOnlyMethods: boolean
+) {
   if (!reference.node) {
     return false;
   }
@@ -452,7 +486,9 @@ function isSafeTableReference(reference: NodePath) {
       parent.isOptionalCallExpression()) &&
     parent.node.callee === memberPath.node
   ) {
-    return key != null && READ_ONLY_METHODS.has(key);
+    return Boolean(
+      allowReadOnlyMethods && key != null && READ_ONLY_METHODS.has(key)
+    );
   }
 
   return true;

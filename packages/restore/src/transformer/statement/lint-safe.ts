@@ -1,4 +1,4 @@
-import type { NodePath } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 /**
@@ -81,3 +81,199 @@ export function isAfterUnconditionalTerminator(path: NodePath) {
 
   return false;
 }
+
+const NON_OBSERVABLE_GLOBAL_NAMES = new Set(["undefined", "NaN", "Infinity"]);
+
+/** 向上查找 Program 路径（含当前节点本身）。 */
+export const findProgramPath: (path: NodePath) => NodePath<t.Program> | null = (
+  path
+) => {
+  let current: NodePath | null = path;
+
+  while (current) {
+    if (current.isProgram()) {
+      // SAFETY: the isProgram() guard proves the path node is a Program.
+      return current as NodePath<t.Program>;
+    }
+
+    current = current.parentPath;
+  }
+
+  return null;
+};
+
+/**
+ * 脚本顶层 `var` / 函数声明绑定是全局对象属性。宿主或先前脚本若在该全局
+ * 名称上定义了访问器，读取绑定会执行 getter，因此不能按无副作用读取处理。
+ * 模块顶层绑定不映射到全局对象。
+ */
+export function isObservableScriptGlobalBinding(
+  binding: Binding | null | undefined,
+  programPath: NodePath<t.Program> | null | undefined
+) {
+  if (!binding || !programPath) {
+    return false;
+  }
+
+  if (programPath.node.sourceType === "module") {
+    return false;
+  }
+
+  if (binding.kind !== "var" && binding.kind !== "hoisted") {
+    return false;
+  }
+
+  return Boolean(
+    binding.scope.path.isProgram() &&
+    binding.scope.path.node === programPath.node
+  );
+}
+
+/** 纯初始化器里是否包含会触发脚本全局访问器的 `typeof` 读取。 */
+export const hasObservableGlobalTypeof: (
+  node: t.Node | null | undefined,
+  scope: Scope,
+  programPath: NodePath<t.Program> | null | undefined
+) => boolean = (node, scope, programPath) => {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isUnaryExpression(node)) {
+    if (node.operator === "typeof" && t.isIdentifier(node.argument)) {
+      return isObservableScriptGlobalBinding(
+        scope.getBinding(node.argument.name),
+        programPath
+      );
+    }
+
+    return hasObservableGlobalTypeof(node.argument, scope, programPath);
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return hasObservableGlobalTypeof(node.expression, scope, programPath);
+  }
+
+  if (t.isSequenceExpression(node)) {
+    return node.expressions.some((expression) =>
+      hasObservableGlobalTypeof(expression, scope, programPath)
+    );
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return (
+      hasObservableGlobalTypeof(node.test, scope, programPath) ||
+      hasObservableGlobalTypeof(node.consequent, scope, programPath) ||
+      hasObservableGlobalTypeof(node.alternate, scope, programPath)
+    );
+  }
+
+  if (t.isArrayExpression(node)) {
+    return node.elements.some(
+      (element) =>
+        element != null &&
+        !t.isSpreadElement(element) &&
+        hasObservableGlobalTypeof(element, scope, programPath)
+    );
+  }
+
+  if (t.isObjectExpression(node)) {
+    return node.properties.some(
+      (property) =>
+        t.isObjectProperty(property) &&
+        ((property.computed &&
+          hasObservableGlobalTypeof(property.key, scope, programPath)) ||
+          hasObservableGlobalTypeof(property.value, scope, programPath))
+    );
+  }
+
+  return false;
+};
+
+/**
+ * `let a; a = <init>;` 合并为 `let a = <init>;` 后，`a` 在求值 `<init>`
+ * 期间处于 TDZ。任何可能被 getter/`with` 动态解析的标识符读取都不能提前。
+ */
+export const hasUnsafeLetInitializerRead: (
+  node: t.Node | null | undefined,
+  scope: Scope,
+  programPath: NodePath<t.Program> | null | undefined,
+  underWith: boolean
+) => boolean = (node, scope, programPath, underWith) => {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isIdentifier(node)) {
+    if (underWith) {
+      return true;
+    }
+
+    const binding = scope.getBinding(node.name);
+
+    if (!binding) {
+      return !NON_OBSERVABLE_GLOBAL_NAMES.has(node.name);
+    }
+
+    return isObservableScriptGlobalBinding(binding, programPath);
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return hasUnsafeLetInitializerRead(
+      node.expression,
+      scope,
+      programPath,
+      underWith
+    );
+  }
+
+  if (t.isSequenceExpression(node)) {
+    return node.expressions.some((expression) =>
+      hasUnsafeLetInitializerRead(expression, scope, programPath, underWith)
+    );
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return (
+      hasUnsafeLetInitializerRead(node.test, scope, programPath, underWith) ||
+      hasUnsafeLetInitializerRead(
+        node.consequent,
+        scope,
+        programPath,
+        underWith
+      ) ||
+      hasUnsafeLetInitializerRead(node.alternate, scope, programPath, underWith)
+    );
+  }
+
+  if (t.isArrayExpression(node)) {
+    return node.elements.some(
+      (element) =>
+        element != null &&
+        !t.isSpreadElement(element) &&
+        hasUnsafeLetInitializerRead(element, scope, programPath, underWith)
+    );
+  }
+
+  if (t.isObjectExpression(node)) {
+    return node.properties.some(
+      (property) =>
+        t.isObjectProperty(property) &&
+        ((property.computed &&
+          hasUnsafeLetInitializerRead(
+            property.key,
+            scope,
+            programPath,
+            underWith
+          )) ||
+          hasUnsafeLetInitializerRead(
+            property.value,
+            scope,
+            programPath,
+            underWith
+          ))
+    );
+  }
+
+  return false;
+};

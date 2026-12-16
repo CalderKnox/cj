@@ -12,6 +12,10 @@ import type { DecisionVerdict } from "../../model/decision.js";
 import { recordDecision, refuse } from "../../model/stats.js";
 import type { TransformStats } from "../../model/stats.js";
 import { removalPromotesDirective } from "../statement/directive.js";
+import {
+  findProgramPath,
+  hasObservableGlobalTypeof,
+} from "../statement/lint-safe.js";
 import { removeStatementOrEmpty } from "../statement/statement.js";
 
 const PASS = "deadBindings";
@@ -355,7 +359,11 @@ function collectCandidate(
 
   const { init } = path.node;
 
-  if (init && !isPureExpression(init, path.get("init"))) {
+  if (
+    init &&
+    (!isPureExpression(init, path.get("init")) ||
+      hasObservableGlobalTypeof(init, path.scope, findProgramPath(path)))
+  ) {
     refuse(
       stats,
       "effectful-initializer",

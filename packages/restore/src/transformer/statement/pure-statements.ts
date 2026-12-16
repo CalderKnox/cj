@@ -7,6 +7,7 @@ import { isAlive } from "@cj/core/utils/path.js";
 import { recordDecision, refuse } from "../../model/stats.js";
 import type { TransformStats } from "../../model/stats.js";
 import { decisionPath } from "../analysis/indirect-shared.js";
+import { findProgramPath, hasObservableGlobalTypeof } from "./lint-safe.js";
 
 const DECISION_PASS = "pureStatements";
 const DECISION_KIND = "remove-statement";
@@ -164,7 +165,14 @@ function collectFromList(
     // SAFETY: an expression statement always has an expression child path.
     const expressionPath = path.get("expression") as NodePath;
 
-    if (!isPureExpression(statement.expression, expressionPath)) {
+    if (
+      !isPureExpression(statement.expression, expressionPath) ||
+      hasObservableGlobalTypeof(
+        statement.expression,
+        expressionPath.scope,
+        findProgramPath(path)
+      )
+    ) {
       continue;
     }
 

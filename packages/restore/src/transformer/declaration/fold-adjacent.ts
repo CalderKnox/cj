@@ -12,6 +12,10 @@ import {
   getNextStatementSibling,
   isStatementListParent,
 } from "../statement/index.js";
+import {
+  findProgramPath,
+  hasUnsafeLetInitializerRead,
+} from "../statement/lint-safe.js";
 
 /**
  * 情况 1：声明语句的下一条语句就是赋值。
@@ -100,7 +104,15 @@ export function tryFoldAdjacentStatement(
       }
     }
 
-    if (!isStaticInitializer(first.right, forbidden)) {
+    if (
+      !isStaticInitializer(first.right, forbidden) ||
+      hasUnsafeLetInitializerRead(
+        first.right,
+        next.scope,
+        findProgramPath(next),
+        Boolean(next.findParent((parent) => parent.isWithStatement()))
+      )
+    ) {
       return false;
     }
   }
