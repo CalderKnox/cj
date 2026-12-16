@@ -286,6 +286,8 @@ export function normalizeDynamicObservations(
   const errors: DynamicError[] = [];
   const limitations: string[] = [];
   let truncated = input.truncated === true;
+  const unbound =
+    !providedHash || !expectedHash || providedHash !== expectedHash;
 
   if (providedHash && expectedHash && providedHash !== expectedHash) {
     errors.push({
@@ -294,20 +296,15 @@ export function normalizeDynamicObservations(
     });
   }
 
-  if (!providedHash || !expectedHash) {
+  if (unbound) {
     limitations.push("dynamic-unbound");
   }
 
   // 先归一化 → 去重 → 排序 → 截断，保证截断结果与输入顺序无关。
   const rawBranches = observeArray(input.branches, errors, "invalid-branch");
-  const maxScan = limit * 16;
   const normalizedBranches: BranchObservation[] = [];
 
-  if (rawBranches.length > maxScan) {
-    truncated = true;
-  }
-
-  for (const raw of rawBranches.slice(0, maxScan)) {
+  for (const raw of rawBranches) {
     const normalized = normalizeBranch(raw, errors);
 
     if (normalized) {
@@ -325,11 +322,7 @@ export function normalizeDynamicObservations(
   const rawTaint = observeArray(input.taint, errors, "invalid-taint");
   const normalizedTaint: TaintObservation[] = [];
 
-  if (rawTaint.length > maxScan) {
-    truncated = true;
-  }
-
-  for (const raw of rawTaint.slice(0, maxScan)) {
+  for (const raw of rawTaint) {
     const normalized = normalizeTaint(raw, errors);
 
     if (normalized) {
@@ -348,7 +341,6 @@ export function normalizeDynamicObservations(
     limitations.push("max-dynamic-events");
   }
 
-  const unbound = !providedHash || !expectedHash;
   // complete 必须由观察者显式声明为 true；缺省 / 伪值一律视为不完整。
   const complete =
     input.complete === true && !truncated && !unbound && errors.length === 0;
@@ -386,20 +378,25 @@ const observeArray: (
 };
 
 function branchKey(branch: BranchObservation) {
-  return `${branch.nodeId ?? ""}|${branch.line ?? ""}|${branch.column ?? ""}|${branch.taken}`;
+  return JSON.stringify([
+    branch.nodeId,
+    branch.line,
+    branch.column,
+    branch.taken,
+  ]);
 }
 
 function taintKey(entry: TaintObservation) {
   const { sink } = entry;
 
-  return [
-    sink.nodeId ?? "",
-    sink.line ?? "",
-    sink.column ?? "",
-    sink.name ?? "",
-    entry.source.id ?? "",
-    entry.source.accessPath ?? "",
-  ].join("|");
+  return JSON.stringify([
+    sink.nodeId,
+    sink.line,
+    sink.column,
+    sink.name,
+    entry.source.id,
+    entry.source.accessPath,
+  ]);
 }
 
 function dedupe<Entry>(
@@ -419,21 +416,88 @@ function dedupe<Entry>(
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
   });
 }
-
+/** 动态 × 静态交叉验证。 */
+type ObservedVerdict = "true" | "false" | "both" | "infeasible";
+interface ObservedComparison {
+  readonly outcome: "confirmed" | "refined" | "contradicted";
+  readonly contradiction?: DynamicContradiction;
+}
+type CompareObservedEntry = (
+  entry: ObservedBranch,
+  abstractVerdict: ObservedVerdict | undefined,
+  symbolicInfeasible: ReadonlySet<string>
+) => ObservedComparison;
+/** 比较单个观察分支与静态抽象 / 符号结论。 */
+const compareObservedEntry: CompareObservedEntry = (
+  entry,
+  abstractVerdict,
+  symbolicInfeasible
+) => {
+  let outcome: "confirmed" | "refined" | "contradicted" = "refined";
+  for (const direction of [...entry.directions].sort()) {
+    const opposite = direction === "true" ? "false" : "true";
+    const abstractContradiction =
+      abstractVerdict != null &&
+      abstractVerdict !== "both" &&
+      abstractVerdict !== direction;
+    const symbolicContradiction = symbolicInfeasible.has(direction);
+    if (abstractContradiction || symbolicContradiction) {
+      return {
+        outcome: "contradicted",
+        contradiction: {
+          code: "dynamic-contradiction",
+          layer: "dynamic",
+          severity: "warning",
+          cfgId: entry.cfg.id,
+          functionName: entry.cfg.name ?? null,
+          nodeId: entry.node.id,
+          observed: direction,
+          abstract: abstractVerdict ?? null,
+          symbolicInfeasible: [...symbolicInfeasible].sort(),
+          message: `运行时走了 ${direction} 分支，但静态模型声称该方向不可行`,
+        },
+      };
+    }
+    if (
+      abstractVerdict === direction ||
+      (symbolicInfeasible.has(opposite) && !symbolicInfeasible.has(direction))
+    ) {
+      outcome = "confirmed";
+    }
+  }
+  return { outcome };
+};
 /** 动态 × 静态交叉验证。 */
 export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
-  const functions = options.functions ?? [];
-  const abstractResults = options.abstractResults ?? new Map();
-  const symbolicResults = options.symbolicResults ?? new Map();
-  const staticTaintFindings = options.taintFindings ?? [];
-  const observations = normalizeDynamicObservations(
-    options.observations,
-    options.budgets,
-    { sourceHash: options.sourceHash }
+  const raw: DynamicValidationOptions =
+    options && typeof options === "object" && !Array.isArray(options)
+      ? options
+      : {};
+  const malformed =
+    (raw.functions != null && !Array.isArray(raw.functions)) ||
+    (raw.abstractResults != null && !(raw.abstractResults instanceof Map)) ||
+    (raw.symbolicResults != null && !(raw.symbolicResults instanceof Map)) ||
+    (raw.taintFindings != null && !Array.isArray(raw.taintFindings));
+  const functions = Array.isArray(raw.functions) ? raw.functions : [];
+  const abstractResults =
+    raw.abstractResults instanceof Map ? raw.abstractResults : new Map();
+  const symbolicResults =
+    raw.symbolicResults instanceof Map ? raw.symbolicResults : new Map();
+  const staticTaintFindings = Array.isArray(raw.taintFindings)
+    ? raw.taintFindings
+    : [];
+  const observations = resolveObservations(
+    raw.observations,
+    raw.budgets,
+    raw.sourceHash
   );
   const indexes = buildIndexes(functions);
   const findings: DynamicFinding[] = [];
   const limitations = [...observations.limitations];
+
+  if (malformed) {
+    limitations.push("dynamic-malformed");
+  }
   let unmatched = 0;
   let ambiguous = 0;
   const observed = new Map<string, ObservedBranch>();
@@ -492,47 +556,20 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
       symbolicResults.get(entry.cfg.id),
       entry.node.id
     );
-    let outcome: "confirmed" | "refined" | "contradicted" = "refined";
-
-    for (const direction of [...entry.directions].sort()) {
-      const opposite = direction === "true" ? "false" : "true";
-      const abstractContradiction =
-        abstractVerdict != null &&
-        abstractVerdict !== "both" &&
-        abstractVerdict !== direction;
-      const symbolicContradiction = symbolicInfeasible.has(direction);
-
-      if (abstractContradiction || symbolicContradiction) {
-        outcome = "contradicted";
-        contradicted += 1;
-        contradictions.push({
-          code: "dynamic-contradiction",
-          layer: "dynamic",
-          severity: "warning",
-          cfgId: entry.cfg.id,
-          functionName: entry.cfg.name ?? null,
-          nodeId: entry.node.id,
-          observed: direction,
-          abstract: abstractVerdict ?? null,
-          symbolicInfeasible: [...symbolicInfeasible].sort(),
-          message: `运行时走了 ${direction} 分支，但静态模型声称该方向不可行`,
-        });
-        break;
-      }
-
-      if (
-        abstractVerdict === direction ||
-        (symbolicInfeasible.has(opposite) && !symbolicInfeasible.has(direction))
-      ) {
-        outcome = "confirmed";
-      }
-    }
+    const comparison = compareObservedEntry(
+      entry,
+      abstractVerdict,
+      symbolicInfeasible
+    );
 
     compared += 1;
 
-    if (outcome === "confirmed") {
+    if (comparison.contradiction) {
+      contradicted += 1;
+      contradictions.push(comparison.contradiction);
+    } else if (comparison.outcome === "confirmed") {
       confirmed += 1;
-    } else if (outcome === "refined") {
+    } else if (comparison.outcome === "refined") {
       refined += 1;
     }
   }
@@ -560,7 +597,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   }
 
   const concolic = crossValidateConcolic(
-    options.concolicResults,
+    raw.concolicResults,
     observed,
     functions
   );
@@ -568,6 +605,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   limitations.push(...concolic.limitations);
 
   const complete =
+    !malformed &&
     observations.complete &&
     unmatched === 0 &&
     ambiguous === 0 &&
@@ -576,7 +614,8 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     concolic.disagreements === 0 &&
     concolic.incomplete === 0 &&
     observations.errors.length === 0 &&
-    !limitations.includes("dynamic-no-events");
+    !limitations.includes("dynamic-no-events") &&
+    !limitations.includes("concolic-unobserved");
   const result: DynamicValidationResult = {
     schemaVersion: 1,
     observations: {
@@ -780,7 +819,7 @@ type LocateBranch = (
 ) => LocatedBranch | AmbiguousBranch | null;
 
 const locateBranch: LocateBranch = (indexes, branch) => {
-  if (branch.nodeId != null && indexes.byNodeId.has(branch.nodeId)) {
+  if (branch.nodeId != null) {
     const entry = indexes.byNodeId.get(branch.nodeId);
 
     if (!entry) {
@@ -999,14 +1038,47 @@ function crossValidateConcolic(
   for (const [cfgId, result] of entries) {
     const cfg = byId.get(cfgId) ?? null;
 
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      incomplete += 1;
+      limitations.push("concolic-not-concrete");
+      functionsReport.push({
+        cfgId,
+        name: cfg?.name ?? null,
+        matched: 0,
+        disagreements: 0,
+      });
+      continue;
+    }
+
+    if (
+      typeof result.available !== "boolean" ||
+      (result.truncated !== undefined && typeof result.truncated !== "boolean")
+    ) {
+      incomplete += 1;
+      limitations.push("concolic-not-concrete");
+      functionsReport.push({
+        cfgId,
+        name: cfg?.name ?? null,
+        matched: 0,
+        disagreements: 0,
+      });
+      continue;
+    }
+
     if (!result.available) {
       continue;
     }
 
-    if (!Array.isArray(result.branches) || result.truncated) {
+    if (
+      !Array.isArray(result.branches) ||
+      result.truncated === true ||
+      hasMalformedConcolicBranch(result.branches)
+    ) {
       incomplete += 1;
       limitations.push(
-        result.truncated ? "concolic-truncated" : "concolic-not-concrete"
+        result.truncated === true
+          ? "concolic-truncated"
+          : "concolic-not-concrete"
       );
       functionsReport.push({
         cfgId,
@@ -1116,20 +1188,26 @@ const toConcolicEntries: ToConcolicEntries = (value) => {
 
   if (Array.isArray(value)) {
     for (const entry of value) {
-      if (Number.isInteger(entry.cfgId)) {
+      if (entry && Number.isInteger(entry.cfgId)) {
         result.push([entry.cfgId, entry]);
       }
     }
 
-    return result;
+    return result.sort((left, right) => left[0] - right[0]);
   }
 
   if (isConcolicRecord(value)) {
     for (const key of Object.keys(value)) {
+      const numeric = Number(key);
       const entry = value[key];
 
-      if (entry && Number.isInteger(Number(key))) {
-        result.push([Number(key), entry]);
+      if (
+        entry &&
+        Number.isInteger(numeric) &&
+        numeric >= 0 &&
+        String(numeric) === key
+      ) {
+        result.push([numeric, entry]);
       }
     }
 
@@ -1138,6 +1216,79 @@ const toConcolicEntries: ToConcolicEntries = (value) => {
 
   return result;
 };
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- guards arbitrary concolic branch records
+function hasMalformedConcolicBranch(branches: readonly unknown[]) {
+  for (const branch of branches) {
+    if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
+      return true;
+    }
+
+    const nodeId: unknown = Reflect.get(branch, "nodeId");
+    const taken: unknown = Reflect.get(branch, "taken");
+
+    if (!Number.isInteger(nodeId) || (taken !== "true" && taken !== "false")) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function resolveObservations(
+  value: DynamicObservationSource | null | undefined,
+  budgets: DynamicBudgets | undefined,
+  expectedHash: string | null | undefined
+) {
+  if (isNormalizedObservations(value)) {
+    // SAFETY: shape guard establishes every NormalizedDynamicObservations field.
+    const normalized = value as NormalizedDynamicObservations;
+
+    if (
+      normalized.unbound === false &&
+      (expectedHash == null || normalized.sourceHash === expectedHash)
+    ) {
+      return normalized;
+    }
+  }
+
+  return normalizeDynamicObservations(value, budgets, {
+    sourceHash: expectedHash,
+  });
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- shape guard validates untrusted dynamic evidence
+function isNormalizedObservations(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const sourceHash: unknown = Reflect.get(value, "sourceHash");
+
+  return (
+    Number.isInteger(Reflect.get(value, "schemaVersion")) &&
+    Array.isArray(Reflect.get(value, "branches")) &&
+    Array.isArray(Reflect.get(value, "taint")) &&
+    Array.isArray(Reflect.get(value, "errors")) &&
+    Array.isArray(Reflect.get(value, "limitations")) &&
+    typeof Reflect.get(value, "complete") === "boolean" &&
+    typeof Reflect.get(value, "truncated") === "boolean" &&
+    typeof Reflect.get(value, "unbound") === "boolean" &&
+    (sourceHash === null || typeof sourceHash === "string") &&
+    (() => {
+      const inputs: unknown = Reflect.get(value, "inputs");
+
+      return (
+        inputs === null ||
+        (typeof inputs === "object" &&
+          inputs !== null &&
+          !Array.isArray(inputs))
+      );
+    })() &&
+    (Reflect.get(value, "unbound") !== false ||
+      (typeof sourceHash === "string" && sourceHash.length > 0))
+  );
+}
 
 function isConcolicRecord(
   value: DynamicValidationOptions["concolicResults"]

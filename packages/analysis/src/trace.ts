@@ -11,6 +11,8 @@
 
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
+import { compareText } from "./cpg-graph.js";
+
 const MAX_EVENTS = 20_000;
 
 /** Untrusted runtime trace input; every nested collection is normalized separately. */
@@ -58,6 +60,8 @@ export interface NormalizedTraceCall extends TraceComparable {
 export interface NormalizedTraceValue extends TraceComparable {
   readonly bindingKey?: string | null;
   readonly type?: string | null;
+  readonly nodeId?: number | null;
+  readonly accessPath?: string | null;
 }
 
 /** 运行时污点事件投影；额外字段原样保留。 */
@@ -253,6 +257,10 @@ export function normalizeTrace(
     limitations.add("trace-malformed");
   }
 
+  if (input.truncated === true) {
+    limitations.add("trace-truncated");
+  }
+
   if (!bound) {
     limitations.add("trace-unbound");
   }
@@ -278,7 +286,7 @@ export function normalizeTrace(
     budget,
     limitations
   );
-  const truncated = limitations.has("trace-budget");
+  const truncated = input.truncated === true || limitations.has("trace-budget");
   const result: NormalizedTrace = {
     schemaVersion: 1,
     engine: "cj-trace",
@@ -312,10 +320,17 @@ export function normalizeTrace(
  * 和 warning finding 显式披露，保持失败关闭。
  */
 export function crossValidateTrace(context: TraceValidationContext = {}) {
-  const trace = validatePreNormalizedTrace(context.trace ?? null);
-  const calls = crossValidateCalls(trace.calls, context.callgraph ?? null);
-  const values = crossValidateValues(trace.values, context.types ?? null);
-  const taint = crossValidateTaint(trace.taint, context.taintFindings ?? []);
+  const safeContext: TraceValidationContext =
+    context && typeof context === "object" && !Array.isArray(context)
+      ? context
+      : {};
+  const trace = validatePreNormalizedTrace(safeContext.trace ?? null);
+  const calls = crossValidateCalls(trace.calls, safeContext.callgraph ?? null);
+  const values = crossValidateValues(trace.values, safeContext.types ?? null);
+  const taint = crossValidateTaint(
+    trace.taint,
+    Array.isArray(safeContext.taintFindings) ? safeContext.taintFindings : []
+  );
   const findings = [
     ...calls.findings,
     ...values.findings,
@@ -377,14 +392,19 @@ function crossValidateCalls(
   const staticCalls: readonly TraceStaticCall[] = Array.isArray(
     callgraph?.calls
   )
-    ? callgraph.calls
+    ? callgraph.calls.filter(
+        (call) => call && typeof call === "object" && !Array.isArray(call)
+      )
     : [];
-  const byNode = new Map<number, TraceStaticCall>();
+  const byNode = new Map<number, TraceStaticCall[]>();
   const bySite = new Map<string, TraceStaticCall[]>();
 
   for (const call of staticCalls) {
     if (Number.isInteger(call.nodeId)) {
-      byNode.set(call.nodeId ?? 0, call);
+      const nodeId = call.nodeId ?? 0;
+      const list = byNode.get(nodeId) ?? [];
+      list.push(call);
+      byNode.set(nodeId, list);
     }
 
     const key = `${call.name ?? ""}|${staticCallLine(call) ?? ""}`;
@@ -400,30 +420,34 @@ function crossValidateCalls(
   let unmatched = 0;
 
   for (const call of traceCalls) {
-    let match = Number.isInteger(call.nodeId)
-      ? (byNode.get(call.nodeId ?? -1) ?? null)
-      : null;
+    let candidates: TraceStaticCall[];
 
-    if (!match) {
+    if (call.nodeId == null) {
       const key = `${call.name ?? ""}|${call.line ?? ""}`;
-      const candidates = bySite.get(key) ?? [];
+      candidates = filterStaticCandidates(bySite.get(key) ?? [], call);
+    } else {
+      candidates = byNode.get(call.nodeId) ?? [];
 
-      if (candidates.length === 1) {
-        match = candidates[0] ?? null;
-      } else if (candidates.length > 1) {
-        ambiguous++;
-        findings.push(
-          finding(
-            "trace/call-ambiguous",
-            "warning",
-            call.line,
-            `trace call ${call.name ?? "?"} matches multiple static call sites`,
-            { candidates: candidates.map((entry) => entry.id) }
-          )
-        );
-        continue;
+      if (candidates.length > 0) {
+        candidates = filterStaticCandidates(candidates, call);
       }
     }
+
+    if (candidates.length > 1) {
+      ambiguous++;
+      findings.push(
+        finding(
+          "trace/call-ambiguous",
+          "warning",
+          call.line,
+          `trace call ${call.name ?? "?"} matches multiple static call sites`,
+          { candidates: candidates.map((entry) => entry.id) }
+        )
+      );
+      continue;
+    }
+
+    const match = candidates[0] ?? null;
 
     if (!match) {
       unmatched++;
@@ -453,6 +477,41 @@ function crossValidateCalls(
     findings,
     complete: ambiguous === 0 && unmatched === 0,
   };
+
+  return result;
+}
+
+function filterStaticCandidates(
+  candidates: readonly TraceStaticCall[],
+  call: NormalizedTraceCall
+) {
+  let result = [...candidates];
+
+  if (call.name != null) {
+    const named = result.filter((entry) => entry.name === call.name);
+
+    if (named.length > 0) {
+      result = named;
+    }
+  }
+
+  if (call.line != null) {
+    const known = result.some((entry) => staticCallLine(entry) !== null);
+
+    if (known) {
+      result = result.filter((entry) => staticCallLine(entry) === call.line);
+    }
+  }
+
+  if (call.column != null) {
+    const known = result.some((entry) => staticCallColumn(entry) !== null);
+
+    if (known) {
+      result = result.filter(
+        (entry) => staticCallColumn(entry) === call.column
+      );
+    }
+  }
 
   return result;
 }
@@ -527,14 +586,9 @@ function crossValidateTaint(
 
   for (const event of traceTaint) {
     const sink = recordField(event, "sink");
-    const match = staticFindings.find((entry) => {
-      const staticSink = recordField(entry, "sink");
-
-      return (
-        (sinkName(sink) && staticSinkName(staticSink) === sinkName(sink)) ||
-        (sinkLine(sink) && staticSinkLine(staticSink) === sinkLine(sink))
-      );
-    });
+    const match = staticFindings.find((entry) =>
+      staticSinkMatches(sink, recordField(entry, "sink"))
+    );
 
     if (match) {
       corroborated++;
@@ -609,32 +663,65 @@ function normalizeEntries<Entry extends TraceComparable>(
   }
 
   const normalized: NormalizedEntries<Entry> = {
-    entries: result.sort(compareEntries),
+    entries: result.sort(
+      (left, right) =>
+        compareEntries(left, right) || compareText(keyOf(left), keyOf(right))
+    ),
   };
 
   return normalized;
 }
 
 function callKey(call: NormalizedTraceCall) {
-  return `call|${call.nodeId ?? ""}|${call.name ?? ""}|${call.line ?? ""}`;
+  return JSON.stringify([
+    "call",
+    call.nodeId ?? null,
+    call.name ?? null,
+    call.line ?? null,
+    call.column ?? null,
+    sinkName(recordField(call, "sink")),
+  ]);
 }
 
 function valueKey(value: NormalizedTraceValue) {
-  return `value|${value.bindingKey ?? ""}|${value.name ?? ""}|${value.line ?? ""}|${value.type ?? ""}`;
+  return JSON.stringify([
+    "value",
+    value.bindingKey ?? null,
+    value.name ?? null,
+    value.line ?? null,
+    value.column ?? null,
+    value.type ?? null,
+    value.nodeId ?? null,
+    value.accessPath ?? null,
+    sinkName(recordField(value, "sink")),
+  ]);
 }
 
 function taintKey(taint: NormalizedTaintEvent) {
   const sink = recordField(taint, "sink");
   const source = recordField(taint, "source");
 
-  return `taint|${sinkName(sink) ?? ""}|${sinkLine(sink) ?? ""}|${stringField(source, "accessPath") ?? ""}`;
+  return JSON.stringify([
+    "taint",
+    sinkName(sink),
+    sinkLine(sink),
+    numberField(sink, "column"),
+    numberField(sink, "nodeId"),
+    stringField(sink, "accessPath"),
+    stringField(source, "id"),
+    stringField(source, "accessPath"),
+    stringField(source, "name"),
+    numberField(source, "line"),
+    numberField(source, "column"),
+  ]);
 }
 
 function compareEntries(left: TraceComparable, right: TraceComparable) {
   return (
     (left.line ?? 0) - (right.line ?? 0) ||
     (left.column ?? 0) - (right.column ?? 0) ||
-    String(left.name ?? left.sink?.name ?? "").localeCompare(
+    compareText(
+      String(left.name ?? left.sink?.name ?? ""),
       String(right.name ?? right.sink?.name ?? "")
     )
   );
@@ -644,9 +731,20 @@ function collectStaticTypes(types: TraceTypeSummaryView | null) {
   const map = new Map<string, TypeLookupEntry>();
   const byName = new Map<string, TypeLookupEntry>();
   const ambiguousNames = new Set<string>();
+  const functions = Array.isArray(types?.functions) ? types.functions : [];
 
-  for (const fn of types?.functions ?? []) {
-    for (const binding of fn.bindings ?? []) {
+  for (const fn of functions) {
+    if (!fn || typeof fn !== "object") {
+      continue;
+    }
+
+    const bindings = Array.isArray(fn.bindings) ? fn.bindings : [];
+
+    for (const binding of bindings) {
+      if (!binding || typeof binding !== "object") {
+        continue;
+      }
+
       const entry: TypeLookupEntry = {
         types: Array.isArray(binding.types) ? binding.types : [],
       };
@@ -695,7 +793,9 @@ function finding(
 
 function compareFindings(left: TraceFinding, right: TraceFinding) {
   return (
-    (left.line ?? 0) - (right.line ?? 0) || left.code.localeCompare(right.code)
+    (left.line ?? 0) - (right.line ?? 0) ||
+    compareText(left.code, right.code) ||
+    compareText(left.message, right.message)
   );
 }
 
@@ -839,6 +939,20 @@ function validatePreNormalizedTrace(value: NormalizedTrace | null | undefined) {
     }
   }
 
+  const rawSourceHash: unknown = Reflect.get(input, "sourceHash");
+
+  if (
+    rawSourceHash !== undefined &&
+    rawSourceHash !== null &&
+    typeof rawSourceHash !== "string"
+  ) {
+    limitations.add("trace-malformed");
+  }
+
+  if (Reflect.get(input, "truncated") === true) {
+    limitations.add("trace-truncated");
+  }
+
   const budget = { remaining: Number.POSITIVE_INFINITY };
   const calls = normalizeEntries(
     arrayField(input, "calls", limitations),
@@ -922,6 +1036,12 @@ function staticCallLine(call: TraceStaticCall) {
   return numberField(start, "line");
 }
 
+function staticCallColumn(call: TraceStaticCall) {
+  const start = recordField(call.loc, "start");
+
+  return numberField(start, "column");
+}
+
 function sinkName(sink: TraceRecord | null) {
   return stringField(sink, "name");
 }
@@ -938,7 +1058,38 @@ function staticSinkLine(findingSink: TraceRecord | null) {
   const loc = recordField(findingSink, "loc");
   const start = recordField(loc, "start");
 
-  return numberField(start, "line");
+  return numberField(start, "line") ?? numberField(findingSink, "line");
+}
+
+function staticSinkColumn(findingSink: TraceRecord | null) {
+  const loc = recordField(findingSink, "loc");
+  const start = recordField(loc, "start");
+
+  return numberField(start, "column") ?? numberField(findingSink, "column");
+}
+
+function staticSinkMatches(
+  sink: TraceRecord | null,
+  staticSink: TraceRecord | null
+) {
+  const runtimeName = sinkName(sink);
+  const staticName = staticSinkName(staticSink);
+
+  if (runtimeName != null && staticName === runtimeName) {
+    return true;
+  }
+
+  const runtimeLine = sinkLine(sink);
+  const line = staticSinkLine(staticSink);
+
+  if (runtimeLine == null || line !== runtimeLine) {
+    return false;
+  }
+
+  const runtimeColumn = numberField(sink, "column");
+  const column = staticSinkColumn(staticSink);
+
+  return !(runtimeColumn != null && column != null && runtimeColumn !== column);
 }
 
 function numberField(record: TraceRecord | null | undefined, key: string) {
