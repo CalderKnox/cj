@@ -57,6 +57,7 @@ export interface FunctionCallSite {
   readonly scope: Scope;
   readonly argumentStart: number;
   readonly applyArray: t.ArrayExpression | null;
+  readonly applyUnknown: boolean;
 }
 
 type FunctionCallSitesOf = (
@@ -127,6 +128,7 @@ function recordCallSitesAtValuePath(
       scope: parent.scope,
       argumentStart: 0,
       applyArray: null,
+      applyUnknown: false,
     });
 
     return;
@@ -161,21 +163,44 @@ function recordCallSitesAtValuePath(
       scope: callPath.scope,
       argumentStart: 1,
       applyArray: null,
+      applyUnknown: false,
     });
 
     return;
   }
 
   const arrayArgument = callPath.node.arguments[1];
+  const unwrappedArray = unwrapValueNode(arrayArgument);
 
-  if (arrayArgument && t.isArrayExpression(arrayArgument)) {
+  if (unwrappedArray && t.isArrayExpression(unwrappedArray)) {
     sites.push({
       arguments: [],
       scope: callPath.scope,
       argumentStart: 0,
-      applyArray: arrayArgument,
+      applyArray: unwrappedArray,
+      applyUnknown: false,
     });
+    return;
   }
+
+  const arrayBinding =
+    unwrappedArray && t.isIdentifier(unwrappedArray)
+      ? callPath.scope.getBinding(unwrappedArray.name)
+      : null;
+  const init =
+    arrayBinding?.constant &&
+    arrayBinding.path.isVariableDeclarator() &&
+    arrayBinding.path.node.init
+      ? unwrapValueNode(arrayBinding.path.node.init)
+      : null;
+
+  sites.push({
+    arguments: [],
+    scope: callPath.scope,
+    argumentStart: 0,
+    applyArray: init && t.isArrayExpression(init) ? init : null,
+    applyUnknown: !(init && t.isArrayExpression(init)),
+  });
 }
 
 /** 列表元素按位置匹配的结果以及最短长度 / 是否受 spread 影响。 */
@@ -214,6 +239,9 @@ export const elementSourcesAt: ElementSourcesAt = (elements, target, scope) => {
 
         if (target >= minimumIndex) {
           sources.push(...nested.sources);
+          if (nested.unbounded) {
+            sources.push({ node: UNKNOWN_VALUE_NODE, scope });
+          }
         }
 
         minimumIndex += nested.minimumLength;
@@ -223,6 +251,9 @@ export const elementSourcesAt: ElementSourcesAt = (elements, target, scope) => {
         }
       } else {
         unbounded = true;
+        if (target >= minimumIndex) {
+          sources.push({ node: UNKNOWN_VALUE_NODE, scope });
+        }
       }
 
       continue;
@@ -230,6 +261,9 @@ export const elementSourcesAt: ElementSourcesAt = (elements, target, scope) => {
 
     if (!t.isExpression(element)) {
       unbounded = true;
+      if (target >= minimumIndex) {
+        sources.push({ node: UNKNOWN_VALUE_NODE, scope });
+      }
 
       continue;
     }
@@ -486,21 +520,215 @@ function collectBindingReceiverWrites(
       continue;
     }
 
-    const assignmentPath = memberPath.parentPath;
+    const store = findMemberStoreTarget(memberPath);
 
-    if (
-      !assignmentPath?.isAssignmentExpression() ||
-      assignmentPath.node.left !== memberPath.node ||
-      !isAliasingAssignmentOperator(assignmentPath.node.operator)
-    ) {
+    if (!store) {
       continue;
     }
 
-    results.push({
-      node: assignmentPath.node.right,
-      scope: assignmentPath.scope,
-    });
+    if (store.isAssignmentExpression()) {
+      if (!isAliasingAssignmentOperator(store.node.operator)) {
+        continue;
+      }
+
+      for (const valueNode of extractPatternTargetValues(
+        store.node.left,
+        memberPath.node,
+        store.node.right
+      )) {
+        results.push({ node: valueNode, scope: store.scope });
+      }
+    } else if (store.isForOfStatement()) {
+      results.push({ node: UNKNOWN_VALUE_NODE, scope: store.scope });
+    }
   }
+}
+
+function findMemberStoreTarget(memberPath: NodePath) {
+  let current = memberPath;
+
+  while (current.parentPath) {
+    const parent = current.parentPath;
+
+    if (parent.isAssignmentExpression() && parent.node.left === current.node) {
+      return parent;
+    }
+
+    if (
+      (parent.isForInStatement() || parent.isForOfStatement()) &&
+      parent.node.left === current.node
+    ) {
+      return parent;
+    }
+
+    if (
+      parent.isArrayPattern() ||
+      parent.isObjectPattern() ||
+      parent.isAssignmentPattern() ||
+      parent.isRestElement() ||
+      (parent.isObjectProperty() && parent.node.value === current.node)
+    ) {
+      current = parent;
+      continue;
+    }
+
+    return null;
+  }
+
+  return null;
+}
+
+function patternContainsTarget(pattern: t.Node, target: t.Node): boolean {
+  if (pattern === target) {
+    return true;
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    return patternContainsTarget(pattern.left, target);
+  }
+
+  if (t.isRestElement(pattern)) {
+    return patternContainsTarget(pattern.argument, target);
+  }
+
+  if (t.isObjectPattern(pattern)) {
+    return pattern.properties.some((property) =>
+      t.isObjectProperty(property)
+        ? patternContainsTarget(property.value, target)
+        : t.isRestElement(property) &&
+          patternContainsTarget(property.argument, target)
+    );
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    return pattern.elements.some(
+      (element) => element != null && patternContainsTarget(element, target)
+    );
+  }
+
+  return false;
+}
+
+function matchObjectPatternValue(
+  value: t.Node | null | undefined,
+  property: t.ObjectProperty
+) {
+  if (!value) {
+    return null;
+  }
+
+  if (!t.isObjectExpression(value)) {
+    return UNKNOWN_VALUE_NODE;
+  }
+
+  const key = staticObjectPropertyName(property);
+
+  if (key === null) {
+    return UNKNOWN_VALUE_NODE;
+  }
+
+  for (const rhs of value.properties) {
+    if (t.isSpreadElement(rhs)) {
+      return UNKNOWN_VALUE_NODE;
+    }
+
+    if (t.isObjectProperty(rhs)) {
+      const rhsKey = staticObjectPropertyName(rhs);
+
+      if (rhsKey === null) {
+        return UNKNOWN_VALUE_NODE;
+      }
+
+      if (rhsKey === key) {
+        return rhs.value;
+      }
+    }
+  }
+
+  return null;
+}
+
+function extractPatternTargetValues(
+  pattern: t.Node | null | undefined,
+  target: t.Node,
+  value: t.Node | null | undefined
+): t.Node[] {
+  if (!pattern || !patternContainsTarget(pattern, target)) {
+    return [];
+  }
+
+  if (pattern === target) {
+    return [value ?? UNKNOWN_VALUE_NODE];
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    return [
+      ...extractPatternTargetValues(pattern.left, target, value),
+      ...extractPatternTargetValues(pattern.left, target, pattern.right),
+    ];
+  }
+
+  if (t.isRestElement(pattern)) {
+    return [value ?? UNKNOWN_VALUE_NODE];
+  }
+
+  const results: t.Node[] = [];
+
+  if (t.isObjectPattern(pattern)) {
+    for (const property of pattern.properties) {
+      if (t.isRestElement(property)) {
+        if (patternContainsTarget(property.argument, target)) {
+          results.push(value ?? UNKNOWN_VALUE_NODE);
+        }
+
+        continue;
+      }
+
+      if (
+        !t.isObjectProperty(property) ||
+        !patternContainsTarget(property.value, target)
+      ) {
+        continue;
+      }
+
+      const matched = matchObjectPatternValue(value, property);
+
+      if (matched) {
+        results.push(
+          ...extractPatternTargetValues(property.value, target, matched)
+        );
+      }
+    }
+
+    return results;
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    for (const [index, element] of pattern.elements.entries()) {
+      if (!element || !patternContainsTarget(element, target)) {
+        continue;
+      }
+
+      if (t.isRestElement(element)) {
+        results.push(value ?? UNKNOWN_VALUE_NODE);
+        continue;
+      }
+
+      if (value && t.isArrayExpression(value)) {
+        const rhs = value.elements[index];
+
+        if (rhs && !t.isSpreadElement(rhs)) {
+          results.push(...extractPatternTargetValues(element, target, rhs));
+        } else {
+          results.push(UNKNOWN_VALUE_NODE);
+        }
+      } else {
+        results.push(value ?? UNKNOWN_VALUE_NODE);
+      }
+    }
+  }
+
+  return results;
 }
 
 function directValueSourceBindings(binding: Binding) {

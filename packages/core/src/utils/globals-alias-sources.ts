@@ -2,6 +2,7 @@ import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
+  UNKNOWN_VALUE_NODE,
   arrayIndexFromKey,
   elementSourcesAt,
   functionCallSitesOf,
@@ -29,6 +30,8 @@ const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
   "top",
 ]);
 
+type Seen = Set<Binding | t.Node>;
+
 let unboundAssignmentCache = new WeakMap<
   t.Program,
   Map<string, ExpressionSource[]>
@@ -46,19 +49,19 @@ export function isGlobalObjectExpression(
   node: t.Node | null | undefined,
   scope: Scope | null | undefined
 ) {
-  return isGlobalObjectExpressionNode(node, scope, new Set<Binding>());
+  return isGlobalObjectExpressionNode(node, scope, new Set<Binding | t.Node>());
 }
 
 type IsGlobalObjectExpressionNode = (
   node: t.Node | null | undefined,
   scope: Scope | null | undefined,
-  seen: Set<Binding>
+  seen: Seen
 ) => boolean;
 
 type UnboundNameHoldsGlobal = (
   name: string,
   scope: Scope | null | undefined,
-  seen: Set<Binding>
+  seen: Seen
 ) => boolean;
 
 const unboundNameHoldsGlobal: UnboundNameHoldsGlobal = (name, scope, seen) => {
@@ -138,7 +141,7 @@ function unboundAssignmentSources(programPath: NodePath<t.Program>) {
           identifier,
           { node: right, scope: path.scope },
           path.scope,
-          new Set<Binding>()
+          new Set<Binding | t.Node>()
         );
 
         for (const source of sources) {
@@ -196,10 +199,24 @@ const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
 ) => {
   const current = unwrapValueNode(node);
 
-  if (!current) {
+  if (!current || seen.has(current)) {
     return false;
   }
 
+  seen.add(current);
+
+  try {
+    return isGlobalObjectExpressionNodeInner(current, scope, seen);
+  } finally {
+    seen.delete(current);
+  }
+};
+
+function isGlobalObjectExpressionNodeInner(
+  current: t.Node,
+  scope: Scope | null | undefined,
+  seen: Seen
+) {
   if (isUnknownValueNode(current)) {
     return true;
   }
@@ -269,16 +286,13 @@ const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
   }
 
   return false;
-};
+}
 
 /**
  * `const g = globalThis` / `var g; g = globalThis` 这类稳定别名同样指向全局对象；
  * 解构写入、对象属性别名、参数默认值与直接调用实参都保守地视为可能的全局别名。
  */
-type BindingHoldsGlobalObject = (
-  binding: Binding,
-  seen: Set<Binding>
-) => boolean;
+type BindingHoldsGlobalObject = (binding: Binding, seen: Seen) => boolean;
 
 const bindingHoldsGlobalObject: BindingHoldsGlobalObject = (binding, seen) => {
   if (seen.has(binding)) {
@@ -302,16 +316,30 @@ const bindingHoldsGlobalObject: BindingHoldsGlobalObject = (binding, seen) => {
 
 type ValueSourcesOf = (
   source: ExpressionSource,
-  seen: Set<Binding>
+  seen: Seen
 ) => ExpressionSource[];
 
 const valueSourcesOf: ValueSourcesOf = (source, seen) => {
   const node = unwrapValueNode(source.node);
 
-  if (!node) {
+  if (!node || seen.has(node)) {
     return [];
   }
 
+  seen.add(node);
+
+  try {
+    return valueSourcesOfNode(node, source, seen);
+  } finally {
+    seen.delete(node);
+  }
+};
+
+function valueSourcesOfNode(
+  node: t.Node,
+  source: ExpressionSource,
+  seen: Seen
+) {
   if (t.isConditionalExpression(node)) {
     return [
       ...valueSourcesOf({ node: node.consequent, scope: source.scope }, seen),
@@ -363,12 +391,9 @@ const valueSourcesOf: ValueSourcesOf = (source, seen) => {
   }
 
   return [{ node, scope: source.scope }];
-};
+}
 
-type BindingValueSources = (
-  binding: Binding,
-  seen: Set<Binding>
-) => ExpressionSource[];
+type BindingValueSources = (binding: Binding, seen: Seen) => ExpressionSource[];
 
 const bindingValueSources: BindingValueSources = (binding, seen) => {
   const sources: ExpressionSource[] = [];
@@ -446,7 +471,7 @@ const bindingValueSources: BindingValueSources = (binding, seen) => {
 
 type ParamCallArgumentSources = (
   binding: Binding,
-  seen: Set<Binding>
+  seen: Seen
 ) => ExpressionSource[];
 
 const paramCallArgumentSources: ParamCallArgumentSources = (binding, seen) => {
@@ -477,6 +502,19 @@ const paramCallArgumentSources: ParamCallArgumentSources = (binding, seen) => {
   const sources: ExpressionSource[] = [];
 
   for (const callSite of callSites) {
+    if (callSite.applyUnknown) {
+      sources.push(
+        ...patternValueSources(
+          param,
+          binding.identifier,
+          { node: UNKNOWN_VALUE_NODE, scope: callSite.scope },
+          functionScope,
+          seen
+        )
+      );
+      continue;
+    }
+
     const argumentSources = callSite.applyArray
       ? elementSourcesAt(
           callSite.applyArray.elements,
@@ -510,7 +548,7 @@ type PatternValueSources = (
   target: t.Identifier,
   source: ExpressionSource | null,
   patternScope: Scope,
-  seen: Set<Binding>
+  seen: Seen
 ) => ExpressionSource[];
 
 const patternValueSources: PatternValueSources = (
@@ -658,7 +696,7 @@ const patternValueSources: PatternValueSources = (
 type MemberPropertySourcesFromValue = (
   source: ExpressionSource,
   key: string | null,
-  seen: Set<Binding>
+  seen: Seen
 ) => ExpressionSource[];
 
 const memberPropertySourcesFromValue: MemberPropertySourcesFromValue = (
@@ -694,7 +732,7 @@ function objectMemberSources(
   node: t.ObjectExpression,
   key: string | null,
   scope: Scope,
-  seen: Set<Binding>
+  seen: Seen
 ) {
   const results: ExpressionSource[] = [];
 
@@ -728,54 +766,73 @@ function objectMemberSources(
   return results;
 }
 
+interface ArraySlotExpansion {
+  slots: (ExpressionSource | null)[];
+  unknown: boolean;
+}
+
+function expandArraySlots(
+  node: t.ArrayExpression,
+  scope: Scope
+): ArraySlotExpansion {
+  const slots: (ExpressionSource | null)[] = [];
+  let unknown = false;
+
+  for (const element of node.elements) {
+    if (element == null) {
+      slots.push(null);
+      continue;
+    }
+
+    if (t.isSpreadElement(element)) {
+      const argument = unwrapValueNode(element.argument);
+
+      if (argument && t.isArrayExpression(argument)) {
+        const nested: ArraySlotExpansion = expandArraySlots(argument, scope);
+        slots.push(...nested.slots);
+        unknown ||= nested.unknown;
+      } else {
+        unknown = true;
+        slots.push({
+          node: argument ?? element.argument,
+          scope,
+        });
+      }
+
+      continue;
+    }
+
+    slots.push({ node: element, scope });
+  }
+
+  return { slots, unknown };
+}
+
 function arrayMemberSources(
   node: t.ArrayExpression,
   key: string | null,
   scope: Scope
 ) {
-  const results: ExpressionSource[] = [];
+  const { slots, unknown } = expandArraySlots(node, scope);
+  const sources = slots.filter(
+    (slot): slot is ExpressionSource => slot !== null
+  );
 
-  if (key == null) {
-    for (const element of node.elements) {
-      if (element && !t.isSpreadElement(element)) {
-        results.push({ node: element, scope });
-      }
-    }
-
-    return results;
+  if (key == null || unknown) {
+    return unknown
+      ? [...sources, { node: UNKNOWN_VALUE_NODE, scope }]
+      : sources;
   }
 
   const index = arrayIndexFromKey(key);
 
   if (index == null) {
-    return results;
+    return [];
   }
 
-  let spreadBefore = false;
-  let element: t.Expression | t.SpreadElement | null = null;
+  const slot = slots[index];
 
-  for (let cursor = 0; cursor <= index; cursor += 1) {
-    const current = node.elements[cursor];
-
-    if (current == null) {
-      continue;
-    }
-
-    if (t.isSpreadElement(current)) {
-      spreadBefore = true;
-      break;
-    }
-
-    if (cursor === index) {
-      element = current;
-    }
-  }
-
-  if (!spreadBefore && element && !t.isSpreadElement(element)) {
-    results.push({ node: element, scope });
-  }
-
-  return results;
+  return slot ? [slot] : [];
 }
 
 function objectPropertyMayMatchKey(
