@@ -334,6 +334,29 @@ export async function reduceVerified(
 
       tried += 1;
 
+      if (candidate.unresolvedHiddenCall) {
+        stats.unresolvedHiddenEdge = true;
+
+        if (
+          candidate.kind === "stub-function-body" &&
+          !candidate.staticallyDead
+        ) {
+          stats.replayOnlyStub = true;
+        }
+
+        recordReductionDecision(decisions, candidate, {
+          verdict: "reject",
+          check: "unresolved-hidden-effect",
+          code: "unresolved-hidden-effect",
+        });
+        attempts.push({
+          ...summarizeCandidate(candidate),
+          status: "rejected",
+          reason: "unresolved-hidden-effect",
+        });
+        continue;
+      }
+
       let next: string | null;
 
       try {
