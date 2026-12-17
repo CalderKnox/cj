@@ -151,6 +151,8 @@ export function runAbstractInterpretation(
     options.maxIterations ?? augmented.nodeIds.length * 20 + 100;
 
   const visits = new Map<number, number>();
+  const missingNodes = collectMissingNodes(cfg);
+
   // 调用是不透明边界：被闭包写入的外层绑定在调用后可能改变。先算出这些
   // key，任何 Call/New/TaggedTemplate 之后把它们（以及未绑定全局）降级为
   // unknown，避免在调用前证明的常量被错误地沿用到调用后。
@@ -163,48 +165,15 @@ export function runAbstractInterpretation(
   }
 
   const runOptions = { ...options, capturedKeys };
-
-  const transfer = (id: number, state: AbstractState) => {
-    const count = (visits.get(id) ?? 0) + 1;
-    visits.set(id, count);
-
-    const refinement = augmented.synthetic.get(id);
-
-    if (refinement) {
-      return transferRefinement(
-        refinement,
-        state,
-        cfg,
-        bindingTable,
-        runOptions
-      );
-    }
-
-    if (id === cfg.entry) {
-      return createEntryState();
-    }
-
-    if (isBottomState(state)) {
-      return state;
-    }
-
-    const node = cfg.nodeById.get(id);
-
-    if (!node) {
-      return state;
-    }
-
-    const widened = count > widenAfter ? widenState(state) : state;
-
-    if (node.kind === "test" && hasRefinementEdges(node, cfg)) {
-      // 测试表达式自身的副作用在可精化边的合成节点里按求值顺序应用，
-      // 这样合成节点看到的是测试前状态，不会重复读取 / 更新。
-      return widened;
-    }
-
-    return transferNode(node, widened, bindingTable, runOptions);
-  };
-
+  const transfer = createAbstractTransfer(
+    cfg,
+    augmented,
+    bindingTable,
+    runOptions,
+    widenAfter,
+    visits,
+    missingNodes
+  );
   const solved = solveMonotone({
     nodeIds: augmented.nodeIds,
     successors: augmented.successors,
@@ -222,70 +191,211 @@ export function runAbstractInterpretation(
     hazards.evalCalls > 0 ||
     hazards.withStatements > 0 ||
     hazards.tryStatements > 0;
-  const branchFeasibility = new Map<number, Feasibility>();
+  const branchFeasibility = collectBranchFeasibility(
+    cfg,
+    solved.converged,
+    solved.inStates,
+    impreciseScope,
+    bindingTable,
+    runOptions
+  );
+  const findings = collectAbstractFindings(
+    cfg,
+    solved.converged,
+    branchFeasibility,
+    impreciseScope
+  );
+  const { limitations, complete } = collectAbstractLimitations(
+    hazards,
+    references,
+    solved.converged,
+    maxIterations,
+    missingNodes
+  );
+  const states = new Map<
+    number,
+    { before: AbstractState; after: AbstractState }
+  >();
 
-  if (solved.converged) {
-    for (const node of cfg.nodes) {
-      if (!hasRefinementEdges(node, cfg)) {
-        continue;
-      }
+  for (const node of cfg.nodes) {
+    states.set(node.id, {
+      before: exportState(solved.inStates.get(node.id)),
+      after: exportState(solved.outStates.get(node.id)),
+    });
+  }
 
-      // 动态代码 / with / try 可能隐式改写未被建模的状态；除字面量测试外，
-      // 不对外暴露确定性可行性，避免探针 / 交叉验证把被污染的结论当证明。
-      if (impreciseScope && !evaluateConstant(node.node).ok) {
-        branchFeasibility.set(node.id, "both");
-        continue;
-      }
+  return {
+    cfg,
+    states,
+    branchFeasibility,
+    findings,
+    limitations,
+    complete,
+    converged: solved.converged,
+    iterations: solved.iterations,
+  };
+}
 
-      const before = solved.inStates.get(node.id) ?? createBottomState();
-      branchFeasibility.set(
-        node.id,
-        feasibilityOf(node, before, bindingTable, runOptions)
+function collectMissingNodes(cfg: FunctionCFG) {
+  const missingNodes = new Set<number>();
+
+  for (const node of cfg.nodes) {
+    if (!cfg.nodeById.has(node.id)) {
+      missingNodes.add(node.id);
+    }
+  }
+
+  if (!cfg.nodeById.has(cfg.entry)) {
+    missingNodes.add(cfg.entry);
+  }
+
+  return missingNodes;
+}
+
+function createAbstractTransfer(
+  cfg: FunctionCFG,
+  augmented: ReturnType<typeof augmentGraph>,
+  bindingTable: BindingTable,
+  runOptions: AbstractRunOptions,
+  widenAfter: number,
+  visits: Map<number, number>,
+  missingNodes: Set<number>
+) {
+  return (id: number, state: AbstractState) => {
+    const count = (visits.get(id) ?? 0) + 1;
+    visits.set(id, count);
+
+    const refinement = augmented.synthetic.get(id);
+
+    if (refinement) {
+      return transferRefinement(
+        refinement,
+        state,
+        cfg,
+        bindingTable,
+        runOptions
       );
     }
-  } else {
-    // 预算耗尽时状态可能尚未到达不动点：可精化测试一律降级为两侧可行，
-    // 不输出任何确定性分支结论。
-    for (const node of cfg.nodes) {
-      if (node.kind === "test" && hasRefinementEdges(node, cfg)) {
+
+    const node = cfg.nodeById.get(id);
+
+    if (!node) {
+      missingNodes.add(id);
+      return state;
+    }
+
+    if (id === cfg.entry) {
+      return createEntryState();
+    }
+
+    if (isBottomState(state)) {
+      return state;
+    }
+
+    const widened = count > widenAfter ? widenState(state) : state;
+
+    if (node.kind === "test" && hasRefinementEdges(node, cfg)) {
+      // 测试表达式自身的副作用在可精化边的合成节点里按求值顺序应用，
+      // 这样合成节点看到的是测试前状态，不会重复读取 / 更新。
+      return widened;
+    }
+
+    return transferNode(node, widened, bindingTable, runOptions);
+  };
+}
+
+function collectBranchFeasibility(
+  cfg: FunctionCFG,
+  converged: boolean,
+  inStates: ReadonlyMap<number, AbstractState>,
+  impreciseScope: boolean,
+  bindingTable: BindingTable,
+  runOptions: AbstractRunOptions
+) {
+  const branchFeasibility = new Map<number, Feasibility>();
+
+  for (const node of cfg.nodes) {
+    if (!hasRefinementEdges(node, cfg)) {
+      continue;
+    }
+
+    if (!converged) {
+      // 预算耗尽时状态可能尚未到达不动点：可精化测试一律降级为两侧可行，
+      // 不输出任何确定性分支结论。
+      if (node.kind === "test") {
         branchFeasibility.set(node.id, "both");
       }
+      continue;
     }
+
+    // 动态代码 / with / try 可能隐式改写未被建模的状态；除字面量测试外，
+    // 不对外暴露确定性可行性，避免探针 / 交叉验证把被污染的结论当证明。
+    if (impreciseScope && !evaluateConstant(node.node).ok) {
+      branchFeasibility.set(node.id, "both");
+      continue;
+    }
+
+    const before = inStates.get(node.id) ?? createBottomState();
+    branchFeasibility.set(
+      node.id,
+      feasibilityOf(node, before, bindingTable, runOptions)
+    );
   }
 
+  return branchFeasibility;
+}
+
+function collectAbstractFindings(
+  cfg: FunctionCFG,
+  converged: boolean,
+  branchFeasibility: ReadonlyMap<number, Feasibility>,
+  impreciseScope: boolean
+) {
   const findings: AbstractFinding[] = [];
 
-  if (solved.converged) {
-    for (const node of cfg.nodes) {
-      if (node.kind !== "test") {
-        continue;
-      }
-
-      const truthiness = branchFeasibility.get(node.id);
-
-      if (truthiness !== "true" && truthiness !== "false") {
-        continue;
-      }
-
-      const literal = evaluateConstant(node.node).ok;
-
-      if (!literal && impreciseScope) {
-        continue;
-      }
-
-      findings.push({
-        code: literal ? "constant-branch" : "infeasible-branch",
-        nodeId: node.id,
-        line: node.loc?.start?.line ?? null,
-        truthiness,
-        confidence: literal ? "high" : "medium",
-        message: literal
-          ? `literal test is always ${truthiness}; the other branch is unreachable`
-          : `test is always ${truthiness} under the abstract state; the other branch is unreachable`,
-      });
-    }
+  if (!converged) {
+    return findings;
   }
 
+  for (const node of cfg.nodes) {
+    if (node.kind !== "test") {
+      continue;
+    }
+
+    const truthiness = branchFeasibility.get(node.id);
+
+    if (truthiness !== "true" && truthiness !== "false") {
+      continue;
+    }
+
+    const literal = evaluateConstant(node.node).ok;
+
+    if (!literal && impreciseScope) {
+      continue;
+    }
+
+    findings.push({
+      code: literal ? "constant-branch" : "infeasible-branch",
+      nodeId: node.id,
+      line: node.loc?.start?.line ?? null,
+      truthiness,
+      confidence: literal ? "high" : "medium",
+      message: literal
+        ? `literal test is always ${truthiness}; the other branch is unreachable`
+        : `test is always ${truthiness} under the abstract state; the other branch is unreachable`,
+    });
+  }
+
+  return findings;
+}
+
+function collectAbstractLimitations(
+  hazards: ReturnType<typeof detectHazards>,
+  references: AbstractRunOptions["references"],
+  converged: boolean,
+  maxIterations: number,
+  missingNodes: ReadonlySet<number>
+) {
   const limitations: AbstractLimitation[] = [];
   let complete = true;
 
@@ -336,7 +446,7 @@ export function runAbstractInterpretation(
     });
   }
 
-  if (!solved.converged) {
+  if (!converged) {
     complete = false;
     limitations.push({
       code: "budget-exhausted",
@@ -345,28 +455,16 @@ export function runAbstractInterpretation(
     });
   }
 
-  const states = new Map<
-    number,
-    { before: AbstractState; after: AbstractState }
-  >();
-
-  for (const node of cfg.nodes) {
-    states.set(node.id, {
-      before: exportState(solved.inStates.get(node.id)),
-      after: exportState(solved.outStates.get(node.id)),
+  if (missingNodes.size > 0) {
+    complete = false;
+    limitations.push({
+      code: "missing-node",
+      message: `${missingNodes.size} CFG node(s) missing from nodeById`,
+      count: missingNodes.size,
     });
   }
 
-  return {
-    cfg,
-    states,
-    branchFeasibility,
-    findings,
-    limitations,
-    complete,
-    converged: solved.converged,
-    iterations: solved.iterations,
-  };
+  return { limitations, complete };
 }
 
 // ---------------------------------------------------------------------------
