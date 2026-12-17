@@ -35,10 +35,14 @@ import type {
  *
  */
 
-/** CFG 可达节点集合；CFG 未提供时退化为全部节点。 */
+/** CFG 可达节点集合；属性缺省时退化为全部节点，畸形集合失败关闭为空集。 */
 export function reachableIds(cfg: TaintCFG) {
-  if (cfg.reachable instanceof Set && cfg.reachable.size > 0) {
+  if (cfg.reachable instanceof Set) {
     return cfg.reachable;
+  }
+
+  if ("reachable" in cfg) {
+    return new Set<number>();
   }
 
   return new Set(cfg.nodes.map((node) => node.id));
