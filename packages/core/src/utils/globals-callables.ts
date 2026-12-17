@@ -3,9 +3,17 @@ import * as t from "@babel/types";
 
 import {
   arrayIndexFromKey,
+  elementSourcesAt,
+  functionCallSitesOf,
   patternContainsIdentifier as patternContainsTarget,
   staticMemberKey,
 } from "./globals-alias-values.js";
+import {
+  defaultExpressionsForBinding,
+  isFunctionNode,
+  staticObjectMemberKey,
+  unwrapExpressionNode,
+} from "./globals-callable-syntax.js";
 
 /** Candidate function value together with the scope used to resolve its body. */
 export interface CallableInfo {
@@ -113,7 +121,7 @@ export const callableInfosOfExpression: CallableInfosOfExpression = (
   }
 
   if (isFunctionNode(node)) {
-    return [{ node, scope: scope ?? null }];
+    return [{ node, scope: inlineFunctionScope(node, scope) }];
   }
 
   if (t.isIdentifier(node)) {
@@ -183,7 +191,12 @@ const expressionValueSources: ExpressionValueSources = (node, scope, seen) => {
     t.isArrayExpression(node) ||
     isFunctionNode(node)
   ) {
-    return [{ node, scope }];
+    return [
+      {
+        node,
+        scope: isFunctionNode(node) ? inlineFunctionScope(node, scope) : scope,
+      },
+    ];
   }
 
   if (t.isIdentifier(node)) {
@@ -272,13 +285,15 @@ const callReturnValueSources: CallReturnValueSources = (
     seen.add(callee.node);
 
     try {
-      const returnScope = callee.scope ?? scope;
+      const returnScope = returnScopeOf(callee, scope);
 
-      for (const expression of functionReturnArguments(callee.node)) {
-        if (expression) {
-          results.push(
-            ...expressionValueSources(expression, returnScope, seen)
-          );
+      if (returnScope) {
+        for (const expression of functionReturnArguments(callee.node)) {
+          if (expression) {
+            results.push(
+              ...expressionValueSources(expression, returnScope, seen)
+            );
+          }
         }
       }
     } finally {
@@ -288,6 +303,46 @@ const callReturnValueSources: CallReturnValueSources = (
 
   return results;
 };
+
+const inlineScopeCache = new WeakMap<t.Node, Scope | null>();
+
+function inlineFunctionScope(
+  node: t.Function,
+  fallback: Scope | null | undefined
+) {
+  if (inlineScopeCache.has(node)) {
+    return inlineScopeCache.get(node) ?? null;
+  }
+
+  const programPath = fallback?.getProgramParent().path;
+  let found: Scope | null = null;
+
+  if (programPath?.isProgram()) {
+    programPath.traverse({
+      Function(path) {
+        if (path.node === node) {
+          found = path.scope;
+          path.stop();
+        }
+      },
+    });
+  }
+
+  inlineScopeCache.set(node, found);
+
+  return found;
+}
+
+function returnScopeOf(
+  callee: CallableInfo,
+  fallback: Scope | null | undefined
+) {
+  if (callee.scope) {
+    return callee.scope;
+  }
+
+  return isFunctionNode(callee.node) ? null : (fallback ?? null);
+}
 
 type MemberValueSourcesOf = (
   objectNode: t.Node | null | undefined,
@@ -534,6 +589,8 @@ const callableInfosOfBinding: CallableInfosOfBinding = (binding, seen) => {
           ...callableInfosOfExpression(expression, binding.scope, seen)
         );
       }
+
+      results.push(...paramCallArgumentInfos(binding, seen));
     }
 
     for (const violation of binding.constantViolations) {
@@ -556,6 +613,67 @@ const callableInfosOfBinding: CallableInfosOfBinding = (binding, seen) => {
     seen.delete(binding);
   }
 };
+
+function paramCallArgumentInfos(binding: Binding, seen: CallableSeen) {
+  const functionPath = binding.scope.path;
+  const functionNode = functionPath.node;
+  const identifier = binding.identifier;
+
+  if (!t.isFunction(functionNode) || !identifier) {
+    return [];
+  }
+
+  const params = functionNode.params;
+  const paramIndex = params.findIndex((param) =>
+    patternContainsTarget(param, identifier)
+  );
+
+  if (paramIndex < 0) {
+    return [];
+  }
+
+  const param = params[paramIndex];
+
+  if (!param) {
+    return [];
+  }
+
+  const directParam =
+    t.isIdentifier(param) ||
+    (t.isAssignmentPattern(param) && t.isIdentifier(param.left));
+
+  if (!directParam) {
+    return [];
+  }
+
+  const results: CallableInfo[] = [];
+
+  for (const callSite of functionCallSitesOf(functionNode, functionPath)) {
+    if (callSite.applyUnknown) {
+      continue;
+    }
+
+    const argumentSources = callSite.applyArray
+      ? elementSourcesAt(
+          callSite.applyArray.elements,
+          paramIndex,
+          callSite.scope
+        ).sources
+      : elementSourcesAt(
+          callSite.arguments.slice(callSite.argumentStart),
+          paramIndex,
+          callSite.scope
+        ).sources;
+
+    for (const source of argumentSources) {
+      results.push(
+        ...callableInfosOfExpression(source.node, source.scope, seen)
+      );
+    }
+  }
+
+  return results;
+}
 
 type CallableInfosFromObjectPath = (
   objectPath: NodePath<t.Node | null> | null | undefined,
@@ -989,16 +1107,17 @@ const callableInfosOfMemberOnCall: CallableInfosOfMemberOnCall = (
     seen.add(callee.node);
 
     try {
-      const returnScope = callee.scope ?? scope;
+      const returnScope = returnScopeOf(callee, scope);
+      if (returnScope) {
+        for (const expression of functionReturnArguments(callee.node)) {
+          if (!expression) {
+            continue;
+          }
 
-      for (const expression of functionReturnArguments(callee.node)) {
-        if (!expression) {
-          continue;
+          results.push(
+            ...callableInfosOfMemberObject(expression, key, returnScope, seen)
+          );
         }
-
-        results.push(
-          ...callableInfosOfMemberObject(expression, key, returnScope, seen)
-        );
       }
     } finally {
       seen.delete(callee.node);
@@ -1123,16 +1242,18 @@ const callableInfosReturnedByCall: CallableInfosReturnedByCall = (
 
     try {
       const returned = functionReturnArguments(callee.node);
-      const returnScope = callee.scope ?? scope;
+      const returnScope = returnScopeOf(callee, scope);
 
-      for (const expression of returned) {
-        if (!expression) {
-          continue;
+      if (returnScope) {
+        for (const expression of returned) {
+          if (!expression) {
+            continue;
+          }
+
+          results.push(
+            ...callableInfosOfExpression(expression, returnScope, seen)
+          );
         }
-
-        results.push(
-          ...callableInfosOfExpression(expression, returnScope, seen)
-        );
       }
     } finally {
       seen.delete(callee.node);
@@ -1141,105 +1262,3 @@ const callableInfosReturnedByCall: CallableInfosReturnedByCall = (
 
   return results;
 };
-
-function unwrapExpressionNode(node: t.Node | null | undefined) {
-  let current = node;
-
-  while (current) {
-    if (t.isParenthesizedExpression(current)) {
-      current = current.expression;
-
-      continue;
-    }
-
-    if (t.isSequenceExpression(current)) {
-      const last = current.expressions.at(-1);
-
-      if (!last) {
-        return null;
-      }
-
-      current = last;
-
-      continue;
-    }
-
-    return current;
-  }
-
-  return null;
-}
-
-type DefaultExpressionsForBinding = (
-  pattern: t.Node,
-  target: t.Identifier
-) => t.Expression[];
-
-const defaultExpressionsForBinding: DefaultExpressionsForBinding = (
-  pattern,
-  target
-) => {
-  if (t.isIdentifier(pattern)) {
-    return [];
-  }
-
-  if (t.isAssignmentPattern(pattern)) {
-    return patternContainsTarget(pattern.left, target)
-      ? [pattern.right, ...defaultExpressionsForBinding(pattern.left, target)]
-      : [];
-  }
-
-  if (t.isObjectPattern(pattern)) {
-    return pattern.properties.flatMap((property) => {
-      if (t.isObjectProperty(property)) {
-        return defaultExpressionsForBinding(property.value, target);
-      }
-
-      if (t.isRestElement(property)) {
-        return defaultExpressionsForBinding(property.argument, target);
-      }
-
-      return [];
-    });
-  }
-
-  if (t.isArrayPattern(pattern)) {
-    return pattern.elements.flatMap((element) =>
-      element ? defaultExpressionsForBinding(element, target) : []
-    );
-  }
-
-  if (t.isRestElement(pattern)) {
-    return defaultExpressionsForBinding(pattern.argument, target);
-  }
-
-  return [];
-};
-
-function staticObjectMemberKey(property: t.ObjectProperty | t.ObjectMethod) {
-  if (!property.computed) {
-    if (t.isIdentifier(property.key)) {
-      return property.key.name;
-    }
-
-    if (t.isBigIntLiteral(property.key)) {
-      return String(property.key.value);
-    }
-  }
-
-  if (t.isStringLiteral(property.key)) {
-    return property.key.value;
-  }
-
-  if (t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-
-  return null;
-}
-
-function isFunctionNode(
-  node: t.Node | null | undefined
-): node is t.FunctionExpression | t.ArrowFunctionExpression {
-  return t.isFunctionExpression(node) || t.isArrowFunctionExpression(node);
-}
