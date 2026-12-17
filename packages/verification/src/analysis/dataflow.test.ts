@@ -484,7 +484,7 @@ describe(buildDataFlow, () => {
     expect(report.limitations.some((entry) => entry.includes("字段"))).toBe(
       true
     );
-    expect(report.complete).toBe(true);
+    expect(report.complete).toBe(false);
 
     const unrelated = buildDataFlow(cfg);
     expect(JSON.stringify(unrelated.definitions)).toBe(

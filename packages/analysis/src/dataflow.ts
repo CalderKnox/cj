@@ -378,7 +378,11 @@ export function buildDataFlow(cfg: FunctionCFG, options: DataflowOptions = {}) {
 
   // complete 必须覆盖“数据流自身无法精确建模”的结构，而不仅是 eval/with。
   const complete =
-    converged && dynamic.length === 0 && !closureAccess && !dynamicMembers;
+    converged &&
+    dynamic.length === 0 &&
+    !closureAccess &&
+    !dynamicMembers &&
+    limitations.length === 0;
 
   return {
     cfg,

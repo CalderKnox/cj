@@ -519,7 +519,7 @@
             "name": null,
             "definitions": 1,
             "converged": true,
-            "complete": true,
+            "complete": false,
             "findings": [],
             "limitations": ["函数声明提升按入口单一定义建模，重复声明不区分"]
           },
@@ -535,7 +535,7 @@
           }
         ],
         "findings": [],
-        "complete": true,
+        "complete": false,
         "limitations": ["函数声明提升按入口单一定义建模，重复声明不区分"]
       },
       "abstract": {
@@ -658,7 +658,7 @@
         "dataflow": {
           "functions": 2,
           "findings": 0,
-          "complete": true
+          "complete": false
         },
         "abstract": {
           "functions": 2,

@@ -62,8 +62,8 @@ describe(createRestoreEvidence, () => {
       maxInsights: 1,
     });
 
-    expect(full.complete).toBe(true);
-    expect(full.judgement.complete).toBe(true);
+    expect(full.truncated.insights).toBe(false);
+    expect(full.judgement.reasons).not.toContain("restore-evidence-truncated");
     expect(sliced.counts.insights).toBeGreaterThan(1);
     expect(sliced.complete).toBe(false);
     expect(sliced.judgement.complete).toBe(false);
@@ -86,8 +86,8 @@ describe(createRestoreEvidence, () => {
       probes: false,
       seeds: false,
     });
-    expect(exact.complete).toBe(true);
-    expect(exact.judgement.complete).toBe(true);
+    expect(exact.complete).toBe(full.complete);
+    expect(exact.judgement.complete).toBe(full.judgement.complete);
     expect(exact.judgement.reasons).not.toContain("restore-evidence-truncated");
   });
 
