@@ -384,13 +384,19 @@ describe("wave8 benchmark hardening", () => {
     const refuses = report.cases.filter(
       (entry) => entry.kind === "indirect-call" && entry.verdict === "refuse"
     );
-    const applicable = report.cases.filter(
-      (entry) =>
-        entry.obfuscationOracle !== null &&
-        entry.reconstructionOracle !== null &&
-        entry.oracleApplicable?.obfuscation !== false &&
-        entry.oracleApplicable?.reconstruction !== false
-    );
+    const applicable = report.cases.filter((entry) => {
+      const obfuscation = entry.oracleApplicable?.obfuscation !== false;
+      const reconstruction = entry.oracleApplicable?.reconstruction !== false;
+
+      if (!obfuscation && !reconstruction) {
+        return false;
+      }
+
+      return (
+        (!obfuscation || typeof entry.obfuscationOracle === "boolean") &&
+        (!reconstruction || typeof entry.reconstructionOracle === "boolean")
+      );
+    });
 
     expect(refuses.length).toBeGreaterThan(0);
 

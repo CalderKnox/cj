@@ -103,6 +103,7 @@ export interface BenchmarkCase {
   passAcceptDecisions?: number;
   passDisabledAcceptDecisions?: number;
   passEvidence?: boolean;
+  passOutputDiffers?: boolean;
   refuseDecisionMatched?: boolean | null;
   passDecisions?: number | null;
   passOutputUnchanged?: boolean | null;
@@ -850,6 +851,7 @@ async function evaluateIndirectAcceptCase(
     passAcceptDecisions: passEvidence.enabledAccepts,
     passDisabledAcceptDecisions: passEvidence.disabledAccepts,
     passEvidence: passEvidence.applied,
+    passOutputDiffers: passEvidence.outputDiffers,
     programEvidence,
     refuseDecisionMatched: null,
     passDecisions: null,
@@ -1382,10 +1384,7 @@ function summarize(
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
   const oracleCases = cases.filter(oracleIsApplicable);
-  const oraclePass = oracleCases.filter(
-    (entry) =>
-      entry.obfuscationOracle === true && entry.reconstructionOracle === true
-  ).length;
+  const oraclePass = oracleCases.filter(oraclePasses).length;
   const certificateTotal = cases.reduce(
     (total, entry) => total + entry.certificates,
     0
@@ -1726,11 +1725,28 @@ function verifiedProvenance(testCase: ProvenanceSourceCase) {
 }
 
 function oracleIsApplicable(entry: BenchmarkCase) {
+  const applicable = entry.oracleApplicable;
+  const obfuscation = applicable?.obfuscation !== false;
+  const reconstruction = applicable?.reconstruction !== false;
+
+  if (!obfuscation && !reconstruction) {
+    return false;
+  }
+
   return (
-    entry.oracleApplicable?.obfuscation !== false &&
-    entry.oracleApplicable?.reconstruction !== false &&
-    typeof entry.obfuscationOracle === "boolean" &&
-    typeof entry.reconstructionOracle === "boolean"
+    (!obfuscation || typeof entry.obfuscationOracle === "boolean") &&
+    (!reconstruction || typeof entry.reconstructionOracle === "boolean")
+  );
+}
+
+function oraclePasses(entry: BenchmarkCase) {
+  const applicable = entry.oracleApplicable;
+  const obfuscation = applicable?.obfuscation !== false;
+  const reconstruction = applicable?.reconstruction !== false;
+
+  return (
+    (!obfuscation || entry.obfuscationOracle === true) &&
+    (!reconstruction || entry.reconstructionOracle === true)
   );
 }
 
