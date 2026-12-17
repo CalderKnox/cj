@@ -16,6 +16,7 @@ import type {
   IntlContext,
   IntlFormatPart,
   IntlInstallerHelpers,
+  IntlLocalParts,
   IntlNumberOptions,
   IntlOptions,
 } from "./intl-types.js";
@@ -49,8 +50,10 @@ export const intlInstaller: GuestInstallerSpec = Object.freeze({
   helpers: [
     intlCreateContext,
     intlLocaleList,
+    intlLocaleLanguage,
     intlDateTimeOptions,
     intlNumberOptions,
+    intlDateTimeEmitDate,
     intlDateTimeParts,
     intlNumberParts,
     intlNumberString,
@@ -363,6 +366,14 @@ function intlLocaleList(locales: unknown, fallback: string) {
   return result.length > 0 ? result : [fallback];
 }
 
+function intlLocaleLanguage(locale: unknown) {
+  return (
+    String(locale || "en-US")
+      .toLowerCase()
+      .split("-")[0] || "en"
+  );
+}
+
 function intlDateTimeOptions(options: unknown, defaults?: IntlOptions) {
   // SAFETY: Intl date-time options are arbitrary Web IDL dictionary values.
   const source: IntlOptions =
@@ -425,7 +436,7 @@ function intlDateTimeOptions(options: unknown, defaults?: IntlOptions) {
   return out;
 }
 
-function intlNumberOptions(options: unknown) {
+function intlNumberOptions(options: unknown, locale?: unknown) {
   // SAFETY: Intl number options are arbitrary Web IDL dictionary values.
   const source: IntlOptions =
     options && typeof options === "object" ? (options as IntlOptions) : {};
@@ -456,6 +467,27 @@ function intlNumberOptions(options: unknown) {
     maximumFractionDigits = minimumFractionDigits;
   }
 
+  const language = intlLocaleLanguage(locale);
+  const symbols =
+    language === "de" ||
+    language === "es" ||
+    language === "it" ||
+    language === "pt" ||
+    language === "nl" ||
+    language === "da" ||
+    language === "sv" ||
+    language === "nb" ||
+    language === "fi" ||
+    language === "pl" ||
+    language === "cs" ||
+    language === "tr"
+      ? { decimal: ",", group: "." }
+      : language === "fr"
+        ? { decimal: ",", group: " " }
+        : language === "ru" || language === "uk"
+          ? { decimal: ",", group: " " }
+          : { decimal: ".", group: "," };
+
   const out: IntlNumberOptions = {
     style,
     currency: source.currency
@@ -482,6 +514,8 @@ function intlNumberOptions(options: unknown) {
         ? Math.max(1, Math.floor(source.maximumSignificantDigits))
         : undefined,
     numberingSystem: "latn",
+    decimalSeparator: symbols.decimal,
+    groupSeparator: symbols.group,
   };
 
   return out;
@@ -530,6 +564,178 @@ function intlUnitTable() {
   };
 }
 
+function intlDateTimeEmitDate(
+  ctx: IntlContext,
+  opts: IntlOptions,
+  local: IntlLocalParts,
+  dateStyle: unknown,
+  hasDate: unknown,
+  push: (type: string, value: unknown) => void,
+  literal: (value: unknown) => void
+) {
+  function monthName(style: unknown) {
+    const longMonth = ctx.longMonths[local.month] || String(local.month + 1);
+    const shortMonth = ctx.shortMonths[local.month] || longMonth;
+
+    if (style === "long") return longMonth;
+    if (style === "short") return shortMonth;
+    if (style === "narrow") return longMonth.charAt(0);
+    return style === "2-digit"
+      ? ctx.pad2(local.month + 1)
+      : String(local.month + 1);
+  }
+
+  function weekdayName(style: unknown) {
+    const longDay = ctx.longDays[local.weekday] || "";
+    const shortDay = ctx.shortDays[local.weekday] || longDay;
+
+    if (style === "long") return longDay;
+    if (style === "narrow") return longDay.charAt(0);
+    return shortDay;
+  }
+
+  function dayValue(style: unknown) {
+    return style === "2-digit" ? ctx.pad2(local.day) : String(local.day);
+  }
+
+  function yearValue(style: unknown) {
+    if (style === "2-digit") {
+      return ctx.pad2(((local.year % 100) + 100) % 100);
+    }
+    return String(local.year);
+  }
+
+  function emitDate() {
+    if (!hasDate) return;
+
+    function emitDateStyle() {
+      if (dateStyle === "full") {
+        push("weekday", weekdayName("long"));
+        literal(", ");
+        push("month", monthName("long"));
+        literal(" ");
+        push("day", String(local.day));
+        literal(", ");
+        push("year", String(local.year));
+        return;
+      }
+      if (dateStyle === "long") {
+        push("month", monthName("long"));
+        literal(" ");
+        push("day", String(local.day));
+        literal(", ");
+        push("year", String(local.year));
+        return;
+      }
+      if (dateStyle === "medium") {
+        push("month", monthName("short"));
+        literal(" ");
+        push("day", String(local.day));
+        literal(", ");
+        push("year", String(local.year));
+        return;
+      }
+      literal(
+        ctx.pad2(local.month + 1) +
+          "/" +
+          ctx.pad2(local.day) +
+          "/" +
+          ctx.pad2(((local.year % 100) + 100) % 100)
+      );
+    }
+
+    function emitNumericMonthDate() {
+      const language = intlLocaleLanguage(ctx.locale);
+      const regionLocale = String(ctx.locale).toLowerCase();
+      const dayFirstEnglish =
+        language === "en" &&
+        (regionLocale.indexOf("en-gb") === 0 ||
+          regionLocale.indexOf("en-au") === 0 ||
+          regionLocale.indexOf("en-nz") === 0 ||
+          regionLocale.indexOf("en-ie") === 0);
+      const order =
+        language === "ja" || language === "zh" || language === "ko"
+          ? "ymd"
+          : language === "en" && !dayFirstEnglish
+            ? "mdy"
+            : "dmy";
+      const sequence: readonly ("year" | "month" | "day")[] =
+        order === "ymd"
+          ? ["year", "month", "day"]
+          : order === "mdy"
+            ? ["month", "day", "year"]
+            : ["day", "month", "year"];
+      const separator =
+        language === "de" ||
+        language === "ru" ||
+        language === "pl" ||
+        language === "tr" ||
+        language === "fi" ||
+        language === "cs"
+          ? "."
+          : "/";
+      let emitted = 0;
+      for (const kind of sequence) {
+        const present =
+          kind === "month" ||
+          (kind === "year" ? Boolean(opts.year) : Boolean(opts.day));
+        if (!present) {
+          continue;
+        }
+        if (emitted > 0) {
+          literal(separator);
+        }
+        if (kind === "year") {
+          push("year", yearValue(opts.year));
+        } else if (kind === "month") {
+          push("month", monthName(opts.month));
+        } else {
+          push("day", dayValue(opts.day));
+        }
+        emitted++;
+      }
+      if (opts.weekday) {
+        literal(", ");
+        push("weekday", weekdayName(opts.weekday));
+      }
+    }
+
+    function emitDateParts() {
+      if (opts.weekday) {
+        push("weekday", weekdayName(opts.weekday));
+        literal(", ");
+      }
+      if (opts.month) {
+        push("month", monthName(opts.month));
+        literal(" ");
+      }
+      if (opts.day) {
+        push("day", dayValue(opts.day));
+      }
+      if (opts.year) {
+        if (opts.day) literal(", ");
+        push("year", yearValue(opts.year));
+      }
+      if (opts.era) {
+        literal(" ");
+        push("era", local.year <= 0 ? "BC" : "AD");
+      }
+    }
+
+    if (dateStyle) {
+      emitDateStyle();
+      return;
+    }
+    if (opts.month === "numeric" || opts.month === "2-digit") {
+      emitNumericMonthDate();
+      return;
+    }
+    emitDateParts();
+  }
+
+  emitDate();
+}
+
 function intlDateTimeParts(
   ctx: IntlContext,
   options: IntlOptions,
@@ -573,117 +779,6 @@ function intlDateTimeParts(
     opts.day;
   const hasTime =
     timeStyle || opts.hour || opts.minute || opts.second || opts.timeZoneName;
-
-  function monthName(style: unknown) {
-    const longMonth = ctx.longMonths[local.month] || String(local.month + 1);
-    const shortMonth = ctx.shortMonths[local.month] || longMonth;
-
-    if (style === "long") return longMonth;
-    if (style === "short") return shortMonth;
-    if (style === "narrow") return longMonth.charAt(0);
-    return style === "2-digit"
-      ? ctx.pad2(local.month + 1)
-      : String(local.month + 1);
-  }
-
-  function weekdayName(style: unknown) {
-    const longDay = ctx.longDays[local.weekday] || "";
-    const shortDay = ctx.shortDays[local.weekday] || longDay;
-
-    if (style === "long") return longDay;
-    if (style === "narrow") return longDay.charAt(0);
-    return shortDay;
-  }
-
-  function dayValue(style: unknown) {
-    return style === "2-digit" ? ctx.pad2(local.day) : String(local.day);
-  }
-
-  function yearValue(style: unknown) {
-    if (style === "2-digit") {
-      return ctx.pad2(((local.year % 100) + 100) % 100);
-    }
-    return String(local.year);
-  }
-
-  function emitDate() {
-    if (!hasDate) return;
-    if (dateStyle) {
-      if (dateStyle === "full") {
-        push("weekday", weekdayName("long"));
-        literal(", ");
-        push("month", monthName("long"));
-        literal(" ");
-        push("day", String(local.day));
-        literal(", ");
-        push("year", String(local.year));
-        return;
-      }
-      if (dateStyle === "long") {
-        push("month", monthName("long"));
-        literal(" ");
-        push("day", String(local.day));
-        literal(", ");
-        push("year", String(local.year));
-        return;
-      }
-      if (dateStyle === "medium") {
-        push("month", monthName("short"));
-        literal(" ");
-        push("day", String(local.day));
-        literal(", ");
-        push("year", String(local.year));
-        return;
-      }
-      literal(
-        ctx.pad2(local.month + 1) +
-          "/" +
-          ctx.pad2(local.day) +
-          "/" +
-          ctx.pad2(((local.year % 100) + 100) % 100)
-      );
-      return;
-    }
-
-    const numericMonth = opts.month === "numeric" || opts.month === "2-digit";
-
-    if (numericMonth) {
-      push("month", monthName(opts.month));
-      if (opts.day) {
-        literal("/");
-        push("day", dayValue(opts.day));
-      }
-      if (opts.year) {
-        literal("/");
-        push("year", yearValue(opts.year));
-      }
-      if (opts.weekday) {
-        literal(", ");
-        push("weekday", weekdayName(opts.weekday));
-      }
-      return;
-    }
-
-    if (opts.weekday) {
-      push("weekday", weekdayName(opts.weekday));
-      literal(", ");
-    }
-    if (opts.month) {
-      push("month", monthName(opts.month));
-      literal(" ");
-    }
-    if (opts.day) {
-      push("day", dayValue(opts.day));
-    }
-    if (opts.year) {
-      if (opts.day) literal(", ");
-      push("year", yearValue(opts.year));
-    }
-    if (opts.era) {
-      literal(" ");
-      push("era", local.year <= 0 ? "BC" : "AD");
-    }
-  }
 
   function emitTime() {
     if (!hasTime) return;
@@ -751,7 +846,7 @@ function intlDateTimeParts(
     }
   }
 
-  emitDate();
+  intlDateTimeEmitDate(ctx, opts, local, dateStyle, hasDate, push, literal);
   if (hasDate && hasTime) literal(", ");
   emitTime();
 
@@ -862,7 +957,8 @@ function intlNumberAffix(options: IntlNumberOptions, magnitude: number) {
 function intlGroupParts(
   push: (type: string, text: string) => unknown,
   intPart: string,
-  useGrouping: boolean
+  useGrouping: boolean,
+  groupSeparator = ","
 ) {
   if (!useGrouping || intPart.length <= 3) {
     push("integer", intPart);
@@ -878,7 +974,7 @@ function intlGroupParts(
   groups.unshift(intPart.slice(0, cursor));
   for (let index = 0; index < groups.length; index++) {
     if (index > 0) {
-      push("group", ",");
+      push("group", groupSeparator);
     }
     push("integer", groups[index] || "");
   }
@@ -934,10 +1030,15 @@ function intlNumberParts(options: IntlNumberOptions, value: unknown) {
     intPart = "0" + intPart;
   }
 
-  intlGroupParts(push, intPart, options.useGrouping);
+  intlGroupParts(
+    push,
+    intPart,
+    options.useGrouping,
+    options.groupSeparator || ","
+  );
 
   if (fractionPart.length > 0) {
-    push("decimal", ".");
+    push("decimal", options.decimalSeparator || ".");
     push("fraction", fractionPart);
   }
 
@@ -1028,8 +1129,22 @@ function intlCompare(
   return a < b ? -1 : 1;
 }
 
-function intlPlural(value: unknown) {
+function intlPlural(value: unknown, locale?: unknown) {
   const number = Math.abs(Number(value));
+  const language = intlLocaleLanguage(locale);
+
+  if (
+    language === "ja" ||
+    language === "zh" ||
+    language === "ko" ||
+    language === "th" ||
+    language === "vi" ||
+    language === "id" ||
+    language === "ms"
+  ) {
+    return "other";
+  }
+
   return number === 1 ? "one" : "other";
 }
 

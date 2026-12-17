@@ -28,8 +28,12 @@ type ResolvedIntlOptions = IntlOptions;
 
 // These declarations describe helpers injected into the same guest scope before formatter builders run.
 declare function intlLocaleList(locales: unknown, fallback: string): string[];
+declare function intlLocaleLanguage(locale: unknown): string;
 declare function intlDateTimeOptions(options: unknown): IntlOptions;
-declare function intlNumberOptions(options: unknown): IntlNumberOptions;
+declare function intlNumberOptions(
+  options: unknown,
+  locale?: unknown
+): IntlNumberOptions;
 declare function intlDateTimeParts(
   ctx: IntlContext,
   options: IntlOptions,
@@ -44,7 +48,7 @@ declare function intlCompare(
   right: unknown,
   options: IntlOptions | undefined
 ): number;
-declare function intlPlural(value: unknown): string;
+declare function intlPlural(value: unknown, locale?: unknown): string;
 declare function intlOrdinal(value: unknown): string;
 declare function intlUnitNames(unit: unknown): string[];
 declare function intlListFormat(
@@ -196,9 +200,10 @@ export function intlBuildNumberFormat(ctx: IntlContext) {
   }
 
   function resolve(locales: unknown, options: unknown) {
+    const locale = intlLocaleList(locales, ctx.locale)[0] || ctx.locale;
     return {
-      locale: intlLocaleList(locales, ctx.locale)[0] || ctx.locale,
-      options: intlNumberOptions(options),
+      locale,
+      options: intlNumberOptions(options, locale),
     };
   }
 
@@ -370,16 +375,22 @@ export function intlBuildPluralRules(ctx: IntlContext) {
 
   const methodSource: Record<string, unknown> & ThisType<object> = {
     select(value: unknown) {
-      const options = entryFor(this).options;
+      const entry = entryFor(this);
+      const options = entry.options;
       if (options.type === "ordinal") return intlOrdinal(value);
-      return intlPlural(value);
+      return intlPlural(value, entry.locale);
     },
     selectRange(start: unknown, end: unknown) {
-      const options = entryFor(this).options;
+      const entry = entryFor(this);
+      const options = entry.options;
       const category =
-        options.type === "ordinal" ? intlOrdinal(end) : intlPlural(end);
+        options.type === "ordinal"
+          ? intlOrdinal(end)
+          : intlPlural(end, entry.locale);
       const startCategory =
-        options.type === "ordinal" ? intlOrdinal(start) : intlPlural(start);
+        options.type === "ordinal"
+          ? intlOrdinal(start)
+          : intlPlural(start, entry.locale);
       return startCategory === category ? category : "other";
     },
     resolvedOptions() {
@@ -420,20 +431,69 @@ export function intlBuildRelativeTimeFormat(ctx: IntlContext) {
     });
   }
 
-  function relativeParts(value: unknown, unit: unknown, options: IntlOptions) {
+  function localizedDayNames(language: string) {
+    if (language === "de") return ["Tag", "Tage"];
+    if (language === "fr") return ["jour", "jours"];
+    if (language === "es") return ["día", "días"];
+    if (language === "it") return ["giorno", "giorni"];
+    if (language === "pt") return ["dia", "dias"];
+    if (language === "ja") return ["日", "日"];
+    if (language === "zh") return ["天", "天"];
+    if (language === "ko") return ["일", "일"];
+    return null;
+  }
+
+  function localizedFrame(language: string, negative: boolean) {
+    if (language === "de") return negative ? "vor {n} {unit}" : "in {n} {unit}";
+    if (language === "fr") {
+      return negative ? "il y a {n} {unit}" : "dans {n} {unit}";
+    }
+    if (language === "es") {
+      return negative ? "hace {n} {unit}" : "dentro de {n} {unit}";
+    }
+    if (language === "it") {
+      return negative ? "{n} {unit} fa" : "tra {n} {unit}";
+    }
+    if (language === "pt") {
+      return negative ? "há {n} {unit}" : "em {n} {unit}";
+    }
+    if (language === "ja") return negative ? "{n} {unit}前" : "{n} {unit}後";
+    if (language === "zh") return negative ? "{n}{unit}前" : "{n}{unit}後";
+    if (language === "ko") return negative ? "{n}{unit} 전" : "{n}{unit} 후";
+    return null;
+  }
+
+  function relativeParts(
+    value: unknown,
+    unit: unknown,
+    options: IntlOptions,
+    locale: string
+  ) {
     const number = Number(value);
     const names = intlUnitNames(String(unit));
     const index = Math.abs(number) === 1 ? 0 : 1;
     const numeric = options.numeric || "always";
+    const language = intlLocaleLanguage(locale);
 
-    if (numeric === "auto") {
-      if (String(unit) === "day") {
-        if (number === 0) return [{ type: "literal", value: "today" }];
-        if (number === 1) return [{ type: "literal", value: "tomorrow" }];
-        if (number === -1) return [{ type: "literal", value: "yesterday" }];
-      }
-      if (String(unit) === "second" && number === 0) {
-        return [{ type: "literal", value: "now" }];
+    if (numeric === "auto" && String(unit) === "day" && language === "en") {
+      if (number === 0) return [{ type: "literal", value: "today" }];
+      if (number === 1) return [{ type: "literal", value: "tomorrow" }];
+      if (number === -1) return [{ type: "literal", value: "yesterday" }];
+    }
+    if (numeric === "auto" && String(unit) === "second" && number === 0) {
+      return [{ type: "literal", value: language === "en" ? "now" : "0" }];
+    }
+
+    if (language !== "en") {
+      const frame = localizedFrame(language, number < 0);
+      const localizedDays =
+        String(unit) === "day" ? localizedDayNames(language) : null;
+      const unitNames = localizedDays || names;
+      if (frame) {
+        const text = frame
+          .replace("{n}", String(Math.abs(number)))
+          .replace("{unit}", unitNames[index] || String(unit));
+        return [{ type: "literal", value: text }];
       }
     }
 
@@ -454,12 +514,14 @@ export function intlBuildRelativeTimeFormat(ctx: IntlContext) {
 
   const methodSource: Record<string, unknown> & ThisType<object> = {
     format(value: unknown, unit: unknown) {
-      return relativeParts(value, unit, entryFor(this).options)
+      const entry = entryFor(this);
+      return relativeParts(value, unit, entry.options, entry.locale)
         .map((part) => part.value)
         .join("");
     },
     formatToParts(value: unknown, unit: unknown) {
-      return relativeParts(value, unit, entryFor(this).options);
+      const entry = entryFor(this);
+      return relativeParts(value, unit, entry.options, entry.locale);
     },
     resolvedOptions() {
       const entry = entryFor(this);

@@ -56,6 +56,8 @@ export interface IntlNumberOptions {
   minimumSignificantDigits: number | undefined;
   maximumSignificantDigits: number | undefined;
   numberingSystem: string;
+  decimalSeparator?: string;
+  groupSeparator?: string;
 }
 
 /** Shared environment and date helpers injected with the Intl installer. */
