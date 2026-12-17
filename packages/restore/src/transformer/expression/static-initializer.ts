@@ -199,7 +199,9 @@ function isStaticInitializerNode(
     }
 
     case "ThisExpression": {
-      return true;
+      // Derived constructors expose TDZ differences for `let a = this` before
+      // super(); without scope context, conservatively treat `this` as unsafe.
+      return false;
     }
 
     case "ParenthesizedExpression": {
