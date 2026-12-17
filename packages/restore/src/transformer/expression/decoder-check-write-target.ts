@@ -1,6 +1,6 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
-import { isScopeInside } from "@cj/core/utils/scope.js";
+import { functionBindingOf, isScopeInside } from "@cj/core/utils/scope.js";
 
 import { getMemberChain } from "./decoder-member-chain.js";
 import {
@@ -147,11 +147,12 @@ export function isSafeWriteTarget(
 
 /**
  * 函数内部 bindings 的成员写入是否指向一个每次求值都新建的本地对象。
- * 参数保持允许（解码器实参是常量原始值；辅助函数的本地数组参数很常见）。
+ * 参数只有在调用点实参被证明为全新字面量 / 对象 / 数组时才算本地对象；
+ * 解码器前导的 `d = arguments` 局部缓存保持允许。
  */
 function isFreshLocalRoot(binding: Binding) {
   if (binding.kind === "param") {
-    return true;
+    return isFreshParamBinding(binding);
   }
 
   const path = binding.path;
@@ -173,6 +174,159 @@ function isFreshLocalRoot(binding: Binding) {
   return isFreshLocalValue(init.node, path.scope, 0);
 }
 
+function isFreshParamBinding(binding: Binding) {
+  if (paramAssignedFromArguments(binding)) {
+    return true;
+  }
+
+  return paramCallArgumentsAreFresh(binding);
+}
+
+function paramAssignedFromArguments(binding: Binding) {
+  for (const violation of binding.constantViolations) {
+    const assignment = violation.isAssignmentExpression()
+      ? violation
+      : violation.parentPath?.isAssignmentExpression() &&
+          violation.parentPath.node.left === violation.node
+        ? violation.parentPath
+        : null;
+
+    if (
+      !assignment?.isAssignmentExpression({ operator: "=" }) ||
+      !t.isIdentifier(assignment.node.left) ||
+      assignment.node.left.name !== binding.identifier?.name
+    ) {
+      continue;
+    }
+
+    const right = assignment.node.right;
+
+    if (
+      t.isIdentifier(right, { name: "arguments" }) &&
+      !assignment.scope.getBinding("arguments")
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function paramCallArgumentsAreFresh(binding: Binding) {
+  const functionPath = binding.scope.path;
+
+  if (!functionPath.isFunction()) {
+    return false;
+  }
+
+  let parameterIndex = -1;
+
+  for (let index = 0; index < functionPath.node.params.length; index++) {
+    if (functionPath.node.params[index] === binding.path.node) {
+      parameterIndex = index;
+      break;
+    }
+  }
+
+  if (parameterIndex < 0) {
+    return false;
+  }
+
+  const functionBinding = functionBindingOf(functionPath);
+
+  if (
+    !functionBinding ||
+    functionBinding.constantViolations.length > 0 ||
+    functionBinding.referencePaths.length === 0
+  ) {
+    return false;
+  }
+
+  for (const reference of functionBinding.referencePaths) {
+    const callPath = reference.parentPath;
+
+    if (
+      !callPath?.isCallExpression() ||
+      callPath.node.callee !== reference.node
+    ) {
+      return false;
+    }
+
+    if (
+      callPath.node.arguments.some((argument) => t.isSpreadElement(argument))
+    ) {
+      return false;
+    }
+
+    const argument = callPath.node.arguments[parameterIndex];
+
+    if (argument === undefined) {
+      continue;
+    }
+
+    if (!isFreshCallArgument(argument, callPath, 0)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isFreshCallArgument(
+  node: t.Node | null | undefined,
+  callPath: NodePath,
+  depth: number
+) {
+  if (!node || depth > MAX_FRESH_DEPTH) {
+    return false;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return isFreshCallArgument(node.expression, callPath, depth + 1);
+  }
+
+  if (
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    t.isBigIntLiteral(node)
+  ) {
+    return true;
+  }
+
+  if (t.isIdentifier(node)) {
+    if (node.name === "arguments" && !callPath.scope.getBinding("arguments")) {
+      return true;
+    }
+
+    const container = callPath.getFunctionParent();
+
+    if (!container) {
+      return false;
+    }
+
+    const binding = callPath.scope.getBinding(node.name);
+
+    if (
+      !binding ||
+      binding.kind === "param" ||
+      binding.kind === "module" ||
+      binding.kind === "hoisted" ||
+      binding.scope === callPath.scope.getProgramParent() ||
+      !isScopeInside(binding.scope, container.scope) ||
+      !binding.constant ||
+      !binding.path.isVariableDeclarator()
+    ) {
+      return false;
+    }
+
+    return isFreshCallArgument(binding.path.node.init, callPath, depth + 1);
+  }
+
+  return isFreshLocalValue(node, callPath.scope, depth);
+}
+
 const MAX_FRESH_DEPTH = 32;
 
 function isFreshLocalValue(
@@ -186,6 +340,16 @@ function isFreshLocalValue(
 
   if (t.isParenthesizedExpression(node)) {
     return isFreshLocalValue(node.expression, scope, depth + 1);
+  }
+
+  if (
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    t.isBigIntLiteral(node)
+  ) {
+    return true;
   }
 
   if (
