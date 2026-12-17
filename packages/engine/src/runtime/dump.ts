@@ -41,7 +41,6 @@ type OwnDescriptor = NonNullable<
   ReturnType<JSValueHandle["getOwnPropertyDescriptor"]>
 >;
 
-const MAX_DUMP_NODES = 1_000_000;
 const MAX_DUMP_NODES_HARD = 16_777_216;
 const MAX_DUMP_DEPTH = 512;
 const MAX_DUMP_ENTRIES = 1_000_000;
@@ -113,7 +112,7 @@ function dumpLimitsOf(limits: RuntimeLimits) {
   );
   // Scale the traversal budget with the caller's explicit host budgets so
   // relaxed limits do not false-truncate a valid large payload, while keeping
-  // the fixed floor for default limits.
+  // default limits bounded to their memory/entry-derived allowance.
   const memoryBound = Math.ceil(memoryLimit / 32);
   const depthProduct = safeAdd(safeMultiply(maxResultDepth, 4), 8);
   const derivedDepth = Math.max(1, depthProduct);
@@ -122,10 +121,7 @@ function dumpLimitsOf(limits: RuntimeLimits) {
     safeAdd(Math.min(maxResultDepth, MAX_DUMP_DEPTH), 1)
   );
   const derivedNodes = Math.max(memoryBound, entryBound);
-  const maxNodes = Math.min(
-    Math.max(MAX_DUMP_NODES, derivedNodes),
-    MAX_DUMP_NODES_HARD
-  );
+  const maxNodes = Math.max(1, Math.min(derivedNodes, MAX_DUMP_NODES_HARD));
 
   return {
     // Object entries add an entry tuple and may wrap each value in a property
