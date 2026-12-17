@@ -25,12 +25,15 @@
 
 通用图遍历与立即支配者求解位于 `packages/core/src/shared/`，分析 / restore 只提供 CFG、调用图或支配树所需的节点、边与预算语义。`packages/restore/src/clean.ts` 的沙箱与非沙箱路径共用同一 restore 选项投影和输出 lint 门禁；沙箱路径额外使用自适应验证限额与 Stage A/B/C 证据。任一阶段失败仍统一回退原始输入。
 
-沙箱路径（`--sandbox` / sample 预处理）还会把封闭纯表达式交给 QuickJS 求值
+快速路径的 `--sandbox` 还会把封闭纯表达式交给 QuickJS 求值
 并回填原始值；`dynamicConstants`（默认开）进一步允许表达式里的自由标识符
 参与求值，前提是混合分析在当前快照证明其为可字面量化原始常量（唯一到达
 定义 + 抽象解释同一常量 + 符号可达且无分支分歧）。常量以全新临时名声明后
 与表达式一起执行，避免保留字、遮蔽与 `__cj_*` 冲突；顶层 `var` / hoisted 读取额外拒绝全局对象成员写别名（含计算键写入内建全局及其简单本地别名），非原始值 / `NaN` / `Infinity` / `-0` 拒绝；原型 taint 下的对象 / 数组聚合强转、解构声明符绑定以及不可写 / 动态代码可写绑定同样保守拒绝。
-该能力只接收沙箱执行器，`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `packages/core/src/shared/fixpoint.ts` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
+
+`--clean --sandbox` 的预处理强制设置 `dynamicEval: false`，因此不执行上述两类求值。解码器和确定性前导仍可运行，预处理产生的变更须先与原始输入比较。
+
+`rebuildBundle()` 从不执行输入，传入 `dynamicEval` 或 `dynamicConstants` 会直接抛错。所有流水线共用 `packages/core/src/shared/fixpoint.ts` 的状态相等固定点（振荡 / `maxRounds` 显式停止）。
 
 恢复守卫补充（第六轮加固）：facts 对 issued / cached 事实及其 payload 冻结，源码失配保持粘性，非法预算回退默认；unmodeled-writes 收集解构赋值与循环声明 / 赋值目标；op-facts 隔离未绑定只读全局并基于私有快照查询。model / bundler 拒绝 prototype-name module id、dangling assignment targets、缺失 retained-binding metadata、webpack 非精确 cache-hit / 额外语句 / 隐藏 require binding / 嵌套表写；browserify 预收集模块边、拒绝 prototype id 与 stale apply；pure-data 克隆保留自有 `__proto__`、stats 快照不可变、fuzz 证据哈希含反例数。表达式核心：解构 getter / 迭代器副作用先失效捕获绑定，逻辑 / 复合 / TDZ 赋值按条件合并，RegExp 在动态代码 / with 下禁用，字符串方法预检分配上限，常量数组拒绝 async / generator / 解构 / 深嵌套与 host slice 异常，HTML entity 拒绝畸形 / surrogate，decodeStrings 保留模块解析说明符；表达式安全：重放依赖按声明顺序、const / 程序 deadline / arguments 逃逸 / 成员状态与锚点纯度检查，hybrid 短路径赋值拒绝并补齐 computed builtin / 投影 / own-property 守卫；inline 拒绝重复参数、解构根、默认参数 / 嵌套 TDZ、非原始标识符实参与非 call 方法值逃逸；控制流扫描所有分支声明、sum helper 参数遮蔽、脚本全局函数多调用、entry-vector 异常捕获与 directive 序言；类恢复拒绝严格保留名 / constructor 成员 / 动态解引用 / 程序级 eval-with 并解析反射别名；async 覆盖 Promise / microtask 全局与反射别名、动态 define、BigInt 根实参与脚本全局暴露；clean 校验 runtime / test hooks、绑定原始输入 / 输出哈希与最终 runtime、重算 guarantees / limitations、保留失败 prepare / module 拒绝证据、reduction 异常按 `reduction-failed` strict 回退；deobfuscate 转发 `onSandboxSources` 并报告真实非沙箱固定点；runtime-instrument 限制事件读取长度、识别模式写位置、保留非 JSON fuzz 值并纳入差分错误 / 异步 / 日志字段；output-lint 拒绝畸形报告与异常状态。
 
