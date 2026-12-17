@@ -445,8 +445,20 @@ function networkDefineFetchTypes(g: GuestGlobal, h: HelperBag) {
   h.tag(Headers.prototype, "Headers");
   h.mark(Headers, "Headers");
 
+  const requestStore = new WeakMap<object, RequestValue>();
+
+  function requestOf(request: object) {
+    const state = requestStore.get(request);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
   function Request(
-    this: RequestValue,
+    this: object,
     input: unknown,
     initializer?: RequestInitLike
   ) {
@@ -457,22 +469,36 @@ function networkDefineFetchTypes(g: GuestGlobal, h: HelperBag) {
     }
 
     const init = initializer ?? {};
-    this.url =
-      typeof input === "string"
-        ? input
-        : String(
-            input && typeof input === "object"
-              ? Reflect.get(input, "url")
-              : input
-          );
-    this.method = String(init.method || "GET").toUpperCase();
-    // SAFETY: Headers is a constructor function and returns a HeadersValue.
-    this.headers = new (Headers as GuestClass)(
-      init.headers || {}
-    ) as HeadersValue;
-    this.body = init.body || null;
+    requestStore.set(this, {
+      url:
+        typeof input === "string"
+          ? input
+          : String(
+              input && typeof input === "object"
+                ? Reflect.get(input, "url")
+                : input
+            ),
+      method: String(init.method || "GET").toUpperCase(),
+      // SAFETY: Headers is a constructor function and returns a HeadersValue.
+      headers: new (Headers as GuestClass)(init.headers || {}) as HeadersValue,
+      body: init.body || null,
+    });
   }
 
+  h.accessors(Request.prototype, {
+    get url() {
+      return requestOf(this).url;
+    },
+    get method() {
+      return requestOf(this).method;
+    },
+    get headers() {
+      return requestOf(this).headers;
+    },
+    get body() {
+      return requestOf(this).body;
+    },
+  });
   h.tag(Request.prototype, "Request");
   h.mark(Request, "Request");
 
@@ -573,26 +599,67 @@ function networkDefineFetchTypes(g: GuestGlobal, h: HelperBag) {
 }
 
 function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
-  function WebSocket(this: WebSocketValue, url: unknown) {
+  const socketStore = new WeakMap<object, WebSocketValue>();
+  const workerStore = new WeakMap<object, WorkerValue>();
+  const eventSourceStore = new WeakMap<object, EventSourceValue>();
+
+  function socketOf(socket: object) {
+    const state = socketStore.get(socket);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function workerOf(worker: object) {
+    const state = workerStore.get(worker);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function eventSourceOf(source: object) {
+    const state = eventSourceStore.get(source);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function WebSocket(this: object, url: unknown) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'WebSocket': Please use the 'new' operator."
       );
     }
 
-    this.url = String(url);
-    this.readyState = 0;
-    this.protocol = "";
-    this.extensions = "";
-    this.bufferedAmount = 0;
-    this.binaryType = "blob";
-    this.onopen = null;
-    this.onmessage = null;
-    this.onerror = null;
-    this.onclose = null;
+    socketStore.set(this, {
+      url: String(url),
+      readyState: 0,
+      protocol: "",
+      extensions: "",
+      bufferedAmount: 0,
+      binaryType: "blob",
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+    });
     h.schedule(
       () => {
-        this.readyState = 3;
+        const state = socketStore.get(this);
+
+        if (!state) {
+          return;
+        }
+        state.readyState = 3;
         networkFireEvent(g, h, this, "error");
         networkFireEvent(g, h, this, "close");
       },
@@ -602,10 +669,57 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
     );
   }
 
+  h.accessors(WebSocket.prototype, {
+    get url() {
+      return socketOf(this).url;
+    },
+    get readyState() {
+      return socketOf(this).readyState;
+    },
+    get protocol() {
+      return socketOf(this).protocol;
+    },
+    get extensions() {
+      return socketOf(this).extensions;
+    },
+    get bufferedAmount() {
+      return socketOf(this).bufferedAmount;
+    },
+    get binaryType() {
+      return socketOf(this).binaryType;
+    },
+    set binaryType(value: unknown) {
+      socketOf(this).binaryType = String(value);
+    },
+    get onopen() {
+      return socketOf(this).onopen;
+    },
+    set onopen(value: unknown) {
+      socketOf(this).onopen = value;
+    },
+    get onmessage() {
+      return socketOf(this).onmessage;
+    },
+    set onmessage(value: unknown) {
+      socketOf(this).onmessage = value;
+    },
+    get onerror() {
+      return socketOf(this).onerror;
+    },
+    set onerror(value: unknown) {
+      socketOf(this).onerror = value;
+    },
+    get onclose() {
+      return socketOf(this).onclose;
+    },
+    set onclose(value: unknown) {
+      socketOf(this).onclose = value;
+    },
+  });
   h.methods(WebSocket.prototype, {
     send() {},
-    close(this: WebSocketValue) {
-      this.readyState = 3;
+    close(this: object) {
+      socketOf(this).readyState = 3;
     },
   });
   h.define(WebSocket, "CONNECTING", 0, {
@@ -631,18 +745,37 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
   h.mark(WebSocket, "WebSocket");
   h.tag(WebSocket.prototype, "WebSocket");
 
-  function Worker(this: WorkerValue, url: unknown) {
+  function Worker(this: object, url: unknown) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'Worker': Please use the 'new' operator."
       );
     }
 
-    this.url = String(url);
-    this.onmessage = null;
-    this.onerror = null;
+    workerStore.set(this, {
+      url: String(url),
+      onmessage: null,
+      onerror: null,
+    });
   }
 
+  h.accessors(Worker.prototype, {
+    get url() {
+      return workerOf(this).url;
+    },
+    get onmessage() {
+      return workerOf(this).onmessage;
+    },
+    set onmessage(value: unknown) {
+      workerOf(this).onmessage = value;
+    },
+    get onerror() {
+      return workerOf(this).onerror;
+    },
+    set onerror(value: unknown) {
+      workerOf(this).onerror = value;
+    },
+  });
   h.methods(Worker.prototype, {
     postMessage() {},
     terminate() {},
@@ -652,23 +785,51 @@ function networkDefineSocketTypes(g: GuestGlobal, h: HelperBag) {
   h.mark(Worker, "Worker");
   h.tag(Worker.prototype, "Worker");
 
-  function EventSource(this: EventSourceValue, url: unknown) {
+  function EventSource(this: object, url: unknown) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'EventSource': Please use the 'new' operator."
       );
     }
 
-    this.url = String(url);
-    this.readyState = 0;
-    this.onopen = null;
-    this.onmessage = null;
-    this.onerror = null;
+    eventSourceStore.set(this, {
+      url: String(url),
+      readyState: 0,
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+    });
   }
 
+  h.accessors(EventSource.prototype, {
+    get url() {
+      return eventSourceOf(this).url;
+    },
+    get readyState() {
+      return eventSourceOf(this).readyState;
+    },
+    get onopen() {
+      return eventSourceOf(this).onopen;
+    },
+    set onopen(value: unknown) {
+      eventSourceOf(this).onopen = value;
+    },
+    get onmessage() {
+      return eventSourceOf(this).onmessage;
+    },
+    set onmessage(value: unknown) {
+      eventSourceOf(this).onmessage = value;
+    },
+    get onerror() {
+      return eventSourceOf(this).onerror;
+    },
+    set onerror(value: unknown) {
+      eventSourceOf(this).onerror = value;
+    },
+  });
   h.methods(EventSource.prototype, {
-    close(this: EventSourceValue) {
-      this.readyState = 2;
+    close(this: object) {
+      eventSourceOf(this).readyState = 2;
     },
   });
   h.define(EventSource, "CONNECTING", 0, {

@@ -21,6 +21,9 @@ export const webapiInstaller: GuestInstallerSpec = Object.freeze({
     webapiDefineMediaStreams,
     webapiDefineAudioContext,
     webapiDefineMediaSource,
+    webapiDefineNotification,
+    webapiDefineRtcState,
+    webapiDefineRtc,
     webapiDefineRealtime,
     webapiDefineCustomElements,
     webapiDefineMisc,
@@ -177,47 +180,78 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
     return;
   }
 
+  const rectState = new WeakMap<object, DomRectValue>();
+
+  function rectOf(rect: object) {
+    const state = rectState.get(rect);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
   function initialize(
-    rect: DomRectValue,
+    rect: object,
     x: unknown,
     y: unknown,
     width: unknown,
     height: unknown
   ) {
-    rect.x = Number(x) || 0;
-    rect.y = Number(y) || 0;
-    rect.width = Number(width) || 0;
-    rect.height = Number(height) || 0;
+    rectState.set(rect, {
+      x: Number(x) || 0,
+      y: Number(y) || 0,
+      width: Number(width) || 0,
+      height: Number(height) || 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    });
   }
 
   function rectAccessors(prototype: object) {
-    const accessorSource: Record<string, unknown> & ThisType<DomRectValue> = {
+    h.accessors(prototype, {
+      get x() {
+        return rectOf(this).x;
+      },
+      get y() {
+        return rectOf(this).y;
+      },
+      get width() {
+        return rectOf(this).width;
+      },
+      get height() {
+        return rectOf(this).height;
+      },
       get top() {
-        return this.y;
+        return rectOf(this).y;
       },
       get right() {
-        return this.x + this.width;
+        const state = rectOf(this);
+        return state.x + state.width;
       },
       get bottom() {
-        return this.y + this.height;
+        const state = rectOf(this);
+        return state.y + state.height;
       },
       get left() {
-        return this.x;
+        return rectOf(this).x;
       },
-    };
-
-    h.accessors(prototype, accessorSource);
+    });
     h.methods(prototype, {
-      toJSON(this: DomRectValue) {
+      toJSON(this: object) {
+        const state = rectOf(this);
         return {
-          x: this.x,
-          y: this.y,
-          width: this.width,
-          height: this.height,
-          top: this.top,
-          right: this.right,
-          bottom: this.bottom,
-          left: this.left,
+          x: state.x,
+          y: state.y,
+          width: state.width,
+          height: state.height,
+          top: state.y,
+          right: state.x + state.width,
+          bottom: state.y + state.height,
+          left: state.x,
         };
       },
     });
@@ -225,7 +259,7 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
   }
 
   function DOMRectReadOnly(
-    this: DomRectValue,
+    this: object,
     x: unknown,
     y: unknown,
     width: unknown,
@@ -248,8 +282,7 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
       // SAFETY: fromRect accepts an arbitrary JS object and reads optional fields.
       const source =
         rect && typeof rect === "object" ? (rect as Partial<DomRectValue>) : {};
-      // SAFETY: the prototype defines the initialized DomRect data fields.
-      const created = Object.create(DOMRectReadOnly.prototype) as DomRectValue;
+      const created = Object.create(DOMRectReadOnly.prototype);
       initialize(created, source.x, source.y, source.width, source.height);
       return created;
     }, "fromRect"),
@@ -258,7 +291,7 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
   h.mark(DOMRectReadOnly, "DOMRectReadOnly");
 
   function DOMRect(
-    this: DomRectValue,
+    this: object,
     x: unknown,
     y: unknown,
     width: unknown,
@@ -279,6 +312,32 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
     configurable: true,
   });
   rectAccessors(DOMRect.prototype);
+  h.accessors(DOMRect.prototype, {
+    get x() {
+      return rectOf(this).x;
+    },
+    set x(value: unknown) {
+      rectOf(this).x = Number(value) || 0;
+    },
+    get y() {
+      return rectOf(this).y;
+    },
+    set y(value: unknown) {
+      rectOf(this).y = Number(value) || 0;
+    },
+    get width() {
+      return rectOf(this).width;
+    },
+    set width(value: unknown) {
+      rectOf(this).width = Number(value) || 0;
+    },
+    get height() {
+      return rectOf(this).height;
+    },
+    set height(value: unknown) {
+      rectOf(this).height = Number(value) || 0;
+    },
+  });
   h.tag(DOMRect.prototype, "DOMRect");
   h.mark(DOMRect, "DOMRect");
 
@@ -287,8 +346,22 @@ function webapiDefineDomRect(g: GuestGlobal, h: HelperBag) {
 }
 
 function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
+  // SAFETY: EventTarget is installed by the events shim before this helper.
+  const EventTarget = g.EventTarget as GuestClass;
+
   if (typeof g.MessageChannel !== "function") {
     const portState = new WeakMap<object, PortState>();
+    const channelState = new WeakMap<object, MessageChannelValue>();
+
+    function channelOf(channel: object) {
+      const state = channelState.get(channel);
+
+      if (!state) {
+        throw new TypeError("Illegal invocation");
+      }
+
+      return state;
+    }
 
     function MessagePort(this: object) {
       if (!new.target) {
@@ -299,8 +372,6 @@ function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
       portState.set(this, { started: false, closed: false });
     }
 
-    // SAFETY: EventTarget is installed by the events shim before this helper.
-    const EventTarget = g.EventTarget as GuestClass;
     MessagePort.prototype = Object.create(EventTarget.prototype);
     h.define(MessagePort.prototype, "constructor", MessagePort, {
       writable: true,
@@ -327,18 +398,32 @@ function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
     h.tag(MessagePort.prototype, "MessagePort");
     h.mark(MessagePort, "MessagePort");
 
-    function MessageChannel(this: MessageChannelValue) {
+    function MessageChannel(this: object) {
       if (!new.target) {
         throw new TypeError(
           "Failed to construct 'MessageChannel': Please use the 'new' operator."
         );
       }
-      this.port1 = Object.create(MessagePort.prototype);
-      this.port2 = Object.create(MessagePort.prototype);
-      portState.set(this.port1, { started: false, closed: false });
-      portState.set(this.port2, { started: false, closed: false });
+      const port1 = Object.create(MessagePort.prototype);
+      const port2 = Object.create(MessagePort.prototype);
+      channelState.set(this, { port1, port2 });
+      portState.set(port1, { started: false, closed: false });
+      portState.set(port2, { started: false, closed: false });
     }
 
+    h.define(MessageChannel.prototype, "constructor", MessageChannel, {
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    h.accessors(MessageChannel.prototype, {
+      get port1() {
+        return channelOf(this).port1;
+      },
+      get port2() {
+        return channelOf(this).port2;
+      },
+    });
     h.tag(MessageChannel.prototype, "MessageChannel");
     h.mark(MessageChannel, "MessageChannel");
     h.define(g, "MessagePort", MessagePort, { enumerable: true });
@@ -346,15 +431,29 @@ function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
   }
 
   if (typeof g.BroadcastChannel !== "function") {
-    function BroadcastChannel(this: BroadcastChannelValue, name: unknown) {
+    const broadcastState = new WeakMap<object, BroadcastChannelValue>();
+
+    function broadcastOf(channel: object) {
+      const state = broadcastState.get(channel);
+
+      if (!state) {
+        throw new TypeError("Illegal invocation");
+      }
+
+      return state;
+    }
+
+    function BroadcastChannel(this: object, name: unknown) {
       if (!new.target) {
         throw new TypeError(
           "Failed to construct 'BroadcastChannel': Please use the 'new' operator."
         );
       }
-      this.name = String(name);
-      this.onmessage = null;
-      this.onmessageerror = null;
+      broadcastState.set(this, {
+        name: String(name),
+        onmessage: null,
+        onmessageerror: null,
+      });
     }
 
     BroadcastChannel.prototype = Object.create(EventTarget.prototype);
@@ -362,6 +461,23 @@ function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
       writable: true,
       enumerable: false,
       configurable: true,
+    });
+    h.accessors(BroadcastChannel.prototype, {
+      get name() {
+        return broadcastOf(this).name;
+      },
+      get onmessage() {
+        return broadcastOf(this).onmessage;
+      },
+      set onmessage(value: unknown) {
+        broadcastOf(this).onmessage = value;
+      },
+      get onmessageerror() {
+        return broadcastOf(this).onmessageerror;
+      },
+      set onmessageerror(value: unknown) {
+        broadcastOf(this).onmessageerror = value;
+      },
     });
     h.methods(BroadcastChannel.prototype, {
       postMessage() {},
@@ -373,10 +489,22 @@ function webapiDefineChannels(g: GuestGlobal, h: HelperBag) {
   }
 }
 
-function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
+function webapiDefineNotification(g: GuestGlobal, h: HelperBag) {
   if (typeof g.Notification !== "function") {
+    const notificationState = new WeakMap<object, NotificationValue>();
+
+    function notificationOf(item: object) {
+      const state = notificationState.get(item);
+
+      if (!state) {
+        throw new TypeError("Illegal invocation");
+      }
+
+      return state;
+    }
+
     function Notification(
-      this: NotificationValue,
+      this: object,
       title: unknown,
       options?: NotificationInit
     ) {
@@ -385,12 +513,28 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
           "Failed to construct 'Notification': Please use the 'new' operator."
         );
       }
-      this.title = String(title);
-      this.body = options && options.body ? String(options.body) : "";
-      this.icon = options && options.icon ? String(options.icon) : "";
-      this.tag = options && options.tag ? String(options.tag) : "";
+      notificationState.set(this, {
+        title: String(title),
+        body: options && options.body ? String(options.body) : "",
+        icon: options && options.icon ? String(options.icon) : "",
+        tag: options && options.tag ? String(options.tag) : "",
+      });
     }
 
+    h.accessors(Notification.prototype, {
+      get title() {
+        return notificationOf(this).title;
+      },
+      get body() {
+        return notificationOf(this).body;
+      },
+      get icon() {
+        return notificationOf(this).icon;
+      },
+      get tag() {
+        return notificationOf(this).tag;
+      },
+    });
     h.methods(Notification.prototype, {
       close() {},
     });
@@ -417,13 +561,86 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
     h.mark(Notification, "Notification");
     h.define(g, "Notification", Notification, { enumerable: true });
   }
+}
 
+function webapiDefineRtcState() {
+  const sessionDescriptionState = new WeakMap<
+    object,
+    RTCSessionDescriptionValue
+  >();
+  const iceCandidateState = new WeakMap<object, RTCIceCandidateValue>();
+  const dataChannelState = new WeakMap<object, RTCDataChannelValue>();
+  const peerConnectionState = new WeakMap<object, RTCPeerConnectionValue>();
+
+  function sessionOf(value: object) {
+    const state = sessionDescriptionState.get(value);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function candidateOf(value: object) {
+    const state = iceCandidateState.get(value);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function dataChannelOf(value: object) {
+    const state = dataChannelState.get(value);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  function peerConnectionOf(value: object) {
+    const state = peerConnectionState.get(value);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
+  return {
+    sessionDescriptionState,
+    iceCandidateState,
+    dataChannelState,
+    peerConnectionState,
+    sessionOf,
+    candidateOf,
+    dataChannelOf,
+    peerConnectionOf,
+  };
+}
+
+function webapiDefineRtc(g: GuestGlobal, h: HelperBag) {
   if (typeof g.RTCSessionDescription === "function") {
     return;
   }
+  const {
+    sessionDescriptionState,
+    iceCandidateState,
+    dataChannelState,
+    peerConnectionState,
+    sessionOf,
+    candidateOf,
+    dataChannelOf,
+    peerConnectionOf,
+  } = webapiDefineRtcState();
 
   function RTCSessionDescription(
-    this: RTCSessionDescriptionValue,
+    this: object,
     init?: RTCSessionDescriptionInit
   ) {
     if (!new.target) {
@@ -431,71 +648,144 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
         "Failed to construct 'RTCSessionDescription': Please use the 'new' operator."
       );
     }
-    this.type = init && init.type ? String(init.type) : "";
-    this.sdp = init && init.sdp ? String(init.sdp) : "";
+    sessionDescriptionState.set(this, {
+      type: init && init.type ? String(init.type) : "",
+      sdp: init && init.sdp ? String(init.sdp) : "",
+    });
   }
 
+  h.accessors(RTCSessionDescription.prototype, {
+    get type() {
+      return sessionOf(this).type;
+    },
+    get sdp() {
+      return sessionOf(this).sdp;
+    },
+  });
   h.tag(RTCSessionDescription.prototype, "RTCSessionDescription");
 
-  function RTCIceCandidate(
-    this: RTCIceCandidateValue,
-    init?: RTCIceCandidateInit
-  ) {
+  function RTCIceCandidate(this: object, init?: RTCIceCandidateInit) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'RTCIceCandidate': Please use the 'new' operator."
       );
     }
-    this.candidate = init && init.candidate ? String(init.candidate) : "";
-    this.sdpMid = init && init.sdpMid ? String(init.sdpMid) : null;
-    this.sdpMLineIndex =
-      init && init.sdpMLineIndex !== undefined
-        ? Number(init.sdpMLineIndex)
-        : null;
+    iceCandidateState.set(this, {
+      candidate: init && init.candidate ? String(init.candidate) : "",
+      sdpMid: init && init.sdpMid ? String(init.sdpMid) : null,
+      sdpMLineIndex:
+        init && init.sdpMLineIndex !== undefined
+          ? Number(init.sdpMLineIndex)
+          : null,
+    });
   }
 
+  h.accessors(RTCIceCandidate.prototype, {
+    get candidate() {
+      return candidateOf(this).candidate;
+    },
+    get sdpMid() {
+      return candidateOf(this).sdpMid;
+    },
+    get sdpMLineIndex() {
+      return candidateOf(this).sdpMLineIndex;
+    },
+  });
   h.tag(RTCIceCandidate.prototype, "RTCIceCandidate");
 
-  function RTCDataChannel(this: RTCDataChannelValue) {
+  function RTCDataChannel(this: object) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'RTCDataChannel': Please use the 'new' operator."
       );
     }
-    this.label = "";
-    this.readyState = "connecting";
-    this.binaryType = "blob";
-    this.onmessage = null;
+    dataChannelState.set(this, {
+      label: "",
+      readyState: "connecting",
+      binaryType: "blob",
+      onmessage: null,
+    });
   }
 
+  h.accessors(RTCDataChannel.prototype, {
+    get label() {
+      return dataChannelOf(this).label;
+    },
+    get readyState() {
+      return dataChannelOf(this).readyState;
+    },
+    get binaryType() {
+      return dataChannelOf(this).binaryType;
+    },
+    set binaryType(value: unknown) {
+      dataChannelOf(this).binaryType = String(value);
+    },
+    get onmessage() {
+      return dataChannelOf(this).onmessage;
+    },
+    set onmessage(value: unknown) {
+      dataChannelOf(this).onmessage = value;
+    },
+  });
   h.methods(RTCDataChannel.prototype, {
     send() {},
-    close(this: RTCDataChannelValue) {
-      this.readyState = "closed";
+    close(this: object) {
+      dataChannelOf(this).readyState = "closed";
     },
   });
   h.tag(RTCDataChannel.prototype, "RTCDataChannel");
 
-  function RTCPeerConnection(
-    this: RTCPeerConnectionValue,
-    configuration: unknown
-  ) {
+  function RTCPeerConnection(this: object, configuration: unknown) {
     if (!new.target) {
       throw new TypeError(
         "Failed to construct 'RTCPeerConnection': Please use the 'new' operator."
       );
     }
     void configuration;
-    this.localDescription = null;
-    this.remoteDescription = null;
-    this.signalingState = "stable";
-    this.iceConnectionState = "new";
-    this.iceGatheringState = "new";
-    this.connectionState = "new";
-    this.onicecandidate = null;
-    this.ondatachannel = null;
+    peerConnectionState.set(this, {
+      localDescription: null,
+      remoteDescription: null,
+      signalingState: "stable",
+      iceConnectionState: "new",
+      iceGatheringState: "new",
+      connectionState: "new",
+      onicecandidate: null,
+      ondatachannel: null,
+    });
   }
 
+  h.accessors(RTCPeerConnection.prototype, {
+    get localDescription() {
+      return peerConnectionOf(this).localDescription;
+    },
+    get remoteDescription() {
+      return peerConnectionOf(this).remoteDescription;
+    },
+    get signalingState() {
+      return peerConnectionOf(this).signalingState;
+    },
+    get iceConnectionState() {
+      return peerConnectionOf(this).iceConnectionState;
+    },
+    get iceGatheringState() {
+      return peerConnectionOf(this).iceGatheringState;
+    },
+    get connectionState() {
+      return peerConnectionOf(this).connectionState;
+    },
+    get onicecandidate() {
+      return peerConnectionOf(this).onicecandidate;
+    },
+    set onicecandidate(value: unknown) {
+      peerConnectionOf(this).onicecandidate = value;
+    },
+    get ondatachannel() {
+      return peerConnectionOf(this).ondatachannel;
+    },
+    set ondatachannel(value: unknown) {
+      peerConnectionOf(this).ondatachannel = value;
+    },
+  });
   h.methods(RTCPeerConnection.prototype, {
     createOffer() {
       return Promise.resolve({
@@ -509,22 +799,22 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
         sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n",
       });
     },
-    setLocalDescription(this: RTCPeerConnectionValue, description: unknown) {
-      this.localDescription = description || null;
+    setLocalDescription(this: object, description: unknown) {
+      peerConnectionOf(this).localDescription = description || null;
       return Promise.resolve();
     },
-    setRemoteDescription(this: RTCPeerConnectionValue, description: unknown) {
-      this.remoteDescription = description || null;
+    setRemoteDescription(this: object, description: unknown) {
+      peerConnectionOf(this).remoteDescription = description || null;
       return Promise.resolve();
     },
     addIceCandidate() {
       return Promise.resolve();
     },
-    createDataChannel(this: RTCPeerConnectionValue, label: unknown) {
-      // SAFETY: both casts are the documented constructor and instance surfaces.
-      const channel =
-        new (RTCDataChannel as GuestClass)() as RTCDataChannelValue;
-      channel.label = String(label);
+    createDataChannel(this: object, label: unknown) {
+      void peerConnectionOf(this);
+      // SAFETY: RTCDataChannel is the constructor function declared above.
+      const channel = new (RTCDataChannel as GuestClass)();
+      dataChannelOf(channel).label = String(label);
       return channel;
     },
     getStats() {
@@ -547,9 +837,10 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
       return {};
     },
     restartIce() {},
-    close(this: RTCPeerConnectionValue) {
-      this.connectionState = "closed";
-      this.signalingState = "closed";
+    close(this: object) {
+      const state = peerConnectionOf(this);
+      state.connectionState = "closed";
+      state.signalingState = "closed";
     },
   });
   h.define(
@@ -579,6 +870,11 @@ function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
     h.mark(Constructor, name);
     h.define(g, name, Constructor, { enumerable: true });
   }
+}
+
+function webapiDefineRealtime(g: GuestGlobal, h: HelperBag) {
+  webapiDefineNotification(g, h);
+  webapiDefineRtc(g, h);
 }
 
 function webapiDefineCustomElements(g: GuestGlobal, h: HelperBag) {

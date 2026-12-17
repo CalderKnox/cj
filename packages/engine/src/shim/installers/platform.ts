@@ -190,6 +190,18 @@ function platformDefineDomException(g: GuestGlobal, h: HelperBag) {
     NotAllowedError: 0,
   } satisfies Record<string, number>;
 
+  const domExceptionState = new WeakMap<object, DomExceptionValue>();
+
+  function domExceptionOf(value: DomExceptionValue) {
+    const state = domExceptionState.get(value);
+
+    if (!state) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    return state;
+  }
+
   function DOMException(
     this: DomExceptionValue,
     message: unknown,
@@ -198,10 +210,15 @@ function platformDefineDomException(g: GuestGlobal, h: HelperBag) {
     if (!new.target) {
       throw new TypeError("Illegal constructor");
     }
-    this.message = message === undefined ? "" : String(message);
-    this.name = name === undefined ? "Error" : String(name);
-    const code = Object.entries(CODES).find(([key]) => key === this.name)?.[1];
-    this.code = code || 0;
+    const resolvedName = name === undefined ? "Error" : String(name);
+    const code = Object.entries(CODES).find(
+      ([key]) => key === resolvedName
+    )?.[1];
+    domExceptionState.set(this, {
+      message: message === undefined ? "" : String(message),
+      name: resolvedName,
+      code: code || 0,
+    });
   }
 
   DOMException.prototype = Object.create(Error.prototype);
@@ -210,6 +227,19 @@ function platformDefineDomException(g: GuestGlobal, h: HelperBag) {
     enumerable: false,
     configurable: true,
   });
+  const domExceptionAccessors: Record<string, unknown> &
+    ThisType<DomExceptionValue> = {
+    get message() {
+      return domExceptionOf(this).message;
+    },
+    get name() {
+      return domExceptionOf(this).name;
+    },
+    get code() {
+      return domExceptionOf(this).code;
+    },
+  };
+  h.accessors(DOMException.prototype, domExceptionAccessors);
   h.tag(DOMException.prototype, "DOMException");
 
   for (const [name, code] of Object.entries(CODES)) {

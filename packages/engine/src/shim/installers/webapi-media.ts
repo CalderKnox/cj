@@ -61,9 +61,9 @@ interface MediaSourceValue {
   readyState: string;
   sourceBuffers: unknown[];
   duration: number;
-  onsourceopen: null;
-  onsourceended: null;
-  onsourceclose: null;
+  onsourceopen: GuestValue;
+  onsourceended: GuestValue;
+  onsourceclose: GuestValue;
 }
 
 /**
@@ -386,20 +386,66 @@ export function webapiDefineAudioContext(g: GuestGlobal, h: HelperBag) {
 /** 在 guest 中补上 MediaSource 形状，不支持时按规范抛错。 */
 export function webapiDefineMediaSource(g: GuestGlobal, h: HelperBag) {
   if (typeof g.MediaSource !== "function") {
-    function MediaSource(this: MediaSourceValue) {
+    const mediaSourceState = new WeakMap<object, MediaSourceValue>();
+
+    function mediaSourceOf(source: GuestObject) {
+      const state = mediaSourceState.get(source);
+
+      if (!state) {
+        throw new TypeError("Illegal invocation");
+      }
+
+      return state;
+    }
+
+    function MediaSource(this: GuestObject) {
       if (!new.target) {
         throw new TypeError(
           "Failed to construct 'MediaSource': Please use the 'new' operator."
         );
       }
-      this.readyState = "closed";
-      this.sourceBuffers = [];
-      this.duration = Number.NaN;
-      this.onsourceopen = null;
-      this.onsourceended = null;
-      this.onsourceclose = null;
+      mediaSourceState.set(this, {
+        readyState: "closed",
+        sourceBuffers: [],
+        duration: Number.NaN,
+        onsourceopen: null,
+        onsourceended: null,
+        onsourceclose: null,
+      });
     }
 
+    h.accessors(MediaSource.prototype, {
+      get readyState() {
+        return mediaSourceOf(this).readyState;
+      },
+      get sourceBuffers() {
+        return mediaSourceOf(this).sourceBuffers;
+      },
+      get duration() {
+        return mediaSourceOf(this).duration;
+      },
+      set duration(value: GuestValue) {
+        mediaSourceOf(this).duration = Number(value);
+      },
+      get onsourceopen() {
+        return mediaSourceOf(this).onsourceopen;
+      },
+      set onsourceopen(value: GuestValue) {
+        mediaSourceOf(this).onsourceopen = value;
+      },
+      get onsourceended() {
+        return mediaSourceOf(this).onsourceended;
+      },
+      set onsourceended(value: GuestValue) {
+        mediaSourceOf(this).onsourceended = value;
+      },
+      get onsourceclose() {
+        return mediaSourceOf(this).onsourceclose;
+      },
+      set onsourceclose(value: GuestValue) {
+        mediaSourceOf(this).onsourceclose = value;
+      },
+    });
     h.methods(MediaSource.prototype, {
       addSourceBuffer() {
         throw new TypeError("NotSupportedError: MediaSource is unavailable");
