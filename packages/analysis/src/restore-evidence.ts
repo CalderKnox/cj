@@ -184,6 +184,13 @@ export function createRestoreEvidence(
       ...(truncatedAny ? ["restore-evidence-truncated"] : []),
     ]),
   ].sort();
+  const underlyingRisk = result.judgement?.risk;
+  const risk =
+    underlyingRisk === "high" || underlyingRisk === "medium"
+      ? underlyingRisk
+      : assessment === "sound-within-bounds"
+        ? "low"
+        : "medium";
 
   return {
     schemaVersion: 1,
@@ -191,14 +198,14 @@ export function createRestoreEvidence(
     engine: "cj-restore-evidence",
     sourceHash: result.sourceHash ?? null,
     assessment,
-    risk: result.judgement?.risk ?? "low",
+    risk,
     // 截断的只读证据不能声明 complete：下游 audit 依赖该标志判断
     // “是否已经看完证据”，静默截断会把它提升成完整证明。
     complete: result.complete === true && !truncatedAny,
     truncated,
     judgement: {
       assessment,
-      risk: result.judgement?.risk ?? "low",
+      risk,
       complete: judgementComplete,
       counts: { ...result.judgement?.counts },
       reasons: judgementReasons,
