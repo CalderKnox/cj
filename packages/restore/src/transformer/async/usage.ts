@@ -1,7 +1,12 @@
-import type { Binding, NodePath, Scope } from "@babel/traverse";
+import type { NodePath, Binding, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { memberName, propertyKeyName } from "./ast.js";
+import {
+  collectReflectionAliases,
+  reflectionCallTargets,
+} from "../class/reflection-aliases.js";
+import type { ReflectionAliases } from "../class/reflection-aliases.js";
+import { memberName, propertyKeyName, staticKeyName } from "./ast.js";
 import type { AsyncFunctionNode } from "./chain.js";
 import { ASYNC_AWAIT_CHECKS } from "./constants.js";
 import {
@@ -21,6 +26,16 @@ const CHECK = ASYNC_AWAIT_CHECKS;
  *
  */
 export function validateUsage(functionPath: NodePath<AsyncFunctionNode>) {
+  const hasUnsafeParam = functionPath.node.params.some(
+    (param) =>
+      !t.isIdentifier(param) &&
+      !(t.isRestElement(param) && t.isIdentifier(param.argument))
+  );
+
+  if (hasUnsafeParam) {
+    return { check: CHECK.supportedBody, code: "unsupported-parameters" };
+  }
+
   const references = collectFunctionReferences(functionPath);
 
   if (references.error) {
@@ -155,6 +170,7 @@ function validateGlobalExposure(functionPath: NodePath<AsyncFunctionNode>) {
   }
 
   const globals = collectGlobalObjectAliases(program);
+  const reflectionAliases = collectReflectionAliases(program);
   let exposed = false;
 
   program.traverse({
@@ -189,11 +205,181 @@ function validateGlobalExposure(functionPath: NodePath<AsyncFunctionNode>) {
         exposed = true;
       }
     },
+    CallExpression(path) {
+      if (exposed) {
+        return;
+      }
+
+      const read = classifyGlobalReflectionRead(
+        path,
+        path.scope,
+        globals,
+        reflectionAliases
+      );
+
+      if (read && (read.key === null || read.key === exposure.name)) {
+        exposed = true;
+      }
+    },
+    OptionalCallExpression(path) {
+      if (exposed) {
+        return;
+      }
+
+      const read = classifyGlobalReflectionRead(
+        path,
+        path.scope,
+        globals,
+        reflectionAliases
+      );
+
+      if (read && (read.key === null || read.key === exposure.name)) {
+        exposed = true;
+      }
+    },
   });
 
   return exposed
     ? { check: CHECK.identityEscape, code: "identity-escape" }
     : null;
+}
+
+/** 仅针对可执行动态代码入口（eval / Function），避免抢占 microtask 拒绝码。 */
+export function dynamicCodeReason(
+  programPath: NodePath<t.Program>,
+  globals: AliasSet
+) {
+  let found = false;
+
+  programPath.traverse({
+    ReferencedIdentifier(path) {
+      if (found) {
+        return;
+      }
+
+      const { name } = path.node;
+
+      if (
+        (name === "eval" || name === "Function") &&
+        !path.scope.getBinding(name)
+      ) {
+        found = true;
+      }
+    },
+    "MemberExpression|OptionalMemberExpression"(path) {
+      if (found) {
+        return;
+      }
+
+      const { node } = path;
+
+      if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+        return;
+      }
+
+      const name = memberName(node);
+
+      if (
+        (name === "eval" || name === "Function") &&
+        isGlobalObjectExpression(node.object, path.scope, globals)
+      ) {
+        found = true;
+      }
+    },
+  });
+
+  return found ? "dynamic-code" : null;
+}
+
+const GLOBAL_READ_METHODS = new Set([
+  "get",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+]);
+const CALL_WRAPPER_NAMES = new Set(["call", "apply", "bind"]);
+
+/** 识别读取全局对象属性 / 描述符的静态反射调用（含别名与 call/apply）。 */
+export function classifyGlobalReflectionRead(
+  callPath: NodePath<t.CallExpression | t.OptionalCallExpression>,
+  scope: Scope,
+  globals: AliasSet,
+  reflectionAliases: ReflectionAliases
+) {
+  const calleePath = callPath.get("callee");
+  const targets = reflectionCallTargets(calleePath, reflectionAliases);
+  const readTargets = targets.filter(
+    ({ object, property }) =>
+      (object === "Object" || object === "Reflect") &&
+      property !== null &&
+      GLOBAL_READ_METHODS.has(property)
+  );
+
+  if (readTargets.length === 0) {
+    return null;
+  }
+
+  const calleeNode = calleePath.node;
+  const accessor =
+    (t.isMemberExpression(calleeNode) ||
+      t.isOptionalMemberExpression(calleeNode)) &&
+    memberName(calleeNode) !== null &&
+    CALL_WRAPPER_NAMES.has(memberName(calleeNode) ?? "")
+      ? memberName(calleeNode)
+      : null;
+
+  if (accessor === "bind") {
+    return { key: null };
+  }
+
+  const args = callPath.node.arguments;
+  let targetNode: t.Node | null | undefined;
+  let keyNode: t.Node | null | undefined;
+
+  if (accessor === "apply") {
+    const list = t.isArrayExpression(args[1]) ? args[1].elements : null;
+
+    if (
+      !list ||
+      list.some((element) => !element || t.isSpreadElement(element))
+    ) {
+      return { key: null };
+    }
+
+    targetNode = list[0];
+    keyNode = list[1];
+  } else {
+    const offset = accessor === "call" ? 1 : 0;
+
+    targetNode = args[offset];
+    keyNode = args[offset + 1];
+
+    if (
+      (targetNode && t.isSpreadElement(targetNode)) ||
+      (keyNode && t.isSpreadElement(keyNode))
+    ) {
+      return { key: null };
+    }
+  }
+
+  if (!targetNode) {
+    return null;
+  }
+
+  if (!isGlobalObjectExpression(targetNode, scope, globals)) {
+    return null;
+  }
+
+  if (
+    readTargets.some(({ property }) => property === "getOwnPropertyDescriptors")
+  ) {
+    return { key: null };
+  }
+
+  if (!keyNode) {
+    return { key: null };
+  }
+
+  return { key: staticKeyName(keyNode) };
 }
 
 /** 取对象模式绑定的源表达式。 */

@@ -28,6 +28,7 @@ import { reject } from "./decisions.js";
 import {
   collectReflectionAliases,
   reflectionCallRefusal,
+  reflectionCallTargets,
 } from "./reflection-aliases.js";
 
 /**
@@ -72,6 +73,82 @@ export function findScopeObservations(
 
     if (mapped) {
       issue = reject(mapped[0], mapped[1]);
+    }
+  };
+
+  const observeReflectGet = (
+    callPath: NodePath<t.CallExpression | t.OptionalCallExpression>
+  ) => {
+    if (issue) {
+      return;
+    }
+
+    const calleePath = callPath.get("callee");
+    const targets = reflectionCallTargets(calleePath, reflectionAliases);
+
+    if (
+      !targets.some(
+        ({ object, property }) => object === "Reflect" && property === "get"
+      )
+    ) {
+      return;
+    }
+
+    const callee = calleePath.node;
+    const accessor =
+      t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)
+        ? memberPropertyName(callee)
+        : null;
+
+    if (accessor === "bind" || accessor === "apply") {
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+      return;
+    }
+
+    const offset = accessor === "call" ? 1 : 0;
+    const args = callPath.get("arguments");
+    const keyArg = args[offset + 1];
+
+    if (!keyArg) {
+      return;
+    }
+
+    const key = keyArg.isSpreadElement()
+      ? null
+      : staticCallPropertyKey(keyArg.node);
+
+    if (key === null) {
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+      return;
+    }
+
+    if (key === "constructor") {
+      issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+      return;
+    }
+
+    if (key === "__proto__") {
+      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
+      return;
+    }
+
+    if (key === "prototype") {
+      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
+      return;
+    }
+
+    if (NAME_LENGTH.has(key)) {
+      const target = args[offset]?.node;
+
+      if (target && objectChainHasMethod(target, methodNames)) {
+        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH);
+      }
+
+      return;
+    }
+
+    if (methodNames.has(key)) {
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
     }
   };
 
@@ -165,9 +242,11 @@ export function findScopeObservations(
     },
     CallExpression(path) {
       observeCall(path.get("callee"));
+      observeReflectGet(path);
     },
     OptionalCallExpression(path) {
       observeCall(path.get("callee"));
+      observeReflectGet(path);
     },
     ObjectPattern(path) {
       if (issue) {
@@ -223,6 +302,31 @@ export function findScopeObservations(
   });
 
   return issue;
+}
+
+/** Static property key of a call argument (non-computed / literal). */
+function staticCallPropertyKey(node: t.Node | null | undefined) {
+  let value = node;
+
+  while (value && t.isParenthesizedExpression(value)) {
+    value = value.expression;
+  }
+
+  if (!value) {
+    return null;
+  }
+
+  if (t.isStringLiteral(value) || t.isNumericLiteral(value)) {
+    return String(value.value);
+  }
+
+  if (t.isTemplateLiteral(value) && value.expressions.length === 0) {
+    const quasi = value.quasis[0];
+
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+
+  return null;
 }
 
 /** Static property key of an ObjectPattern property (non-computed or string). */

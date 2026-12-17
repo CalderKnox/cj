@@ -202,14 +202,16 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
       }
     },
     StringLiteral(path) {
-      if (issue) {
-        return;
-      }
-
-      // `\1`..`\9` / `\0<digit>` 是 legacy octal escape；`\0` 本身允许。
       const raw = path.node.extra?.raw;
 
-      if (typeof raw === "string" && /\\(?:[1-9]|0[0-9])/.test(raw)) {
+      if (!issue && typeof raw === "string" && hasLegacyOctalEscape(raw)) {
+        issue = reject(GUARD_STRICT_MODE, CODE_LEGACY_OCTAL);
+      }
+    },
+    DirectiveLiteral(path) {
+      const raw = path.node.extra?.raw;
+
+      if (!issue && typeof raw === "string" && hasLegacyOctalEscape(raw)) {
         issue = reject(GUARD_STRICT_MODE, CODE_LEGACY_OCTAL);
       }
     },
@@ -280,6 +282,11 @@ function isNestedFunctionThis(
   }
 
   return crossedFunction && !insideClass;
+}
+
+/** `\1`..`\9` / `\0<digit>` 是 legacy octal escape；`\0` 本身允许。 */
+function hasLegacyOctalEscape(raw: string) {
+  return /\\(?:[1-9]|0[0-9])/.test(raw);
 }
 
 /** strict 模式禁止重复形参名（sloppy 简单形参列表允许）。 */

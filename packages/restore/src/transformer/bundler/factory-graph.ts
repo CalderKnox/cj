@@ -651,8 +651,29 @@ function collectFactoryFacts(
 
     ReferencedIdentifier(path) {
       const { name } = path.node;
+      const binding = path.scope.getBinding(name);
 
-      if (path.scope.getBinding(name)) {
+      if (binding) {
+        let scopePath = binding.scope?.path ?? null;
+        let accessible = scopePath?.isProgram() ?? false;
+
+        while (!accessible && scopePath) {
+          if (scopePath.node === factoryPath.node) {
+            accessible = true;
+            break;
+          }
+
+          scopePath = scopePath.parentPath;
+        }
+
+        if (!accessible) {
+          fail(
+            "unsupported-factory",
+            "factory-outer-binding",
+            `factory 引用外层绑定 ${name}`
+          );
+        }
+
         return;
       }
 

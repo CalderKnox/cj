@@ -14,6 +14,7 @@ import {
   containsThis,
   memberName,
   propertyKeyName,
+  staticKeyName,
   unwrapNode,
 } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
@@ -34,6 +35,7 @@ import {
   isGlobalObjectExpression,
 } from "./global-aliases.js";
 import type { AliasSet } from "./global-aliases.js";
+import { dynamicCodeReason } from "./usage.js";
 
 const CHECK = ASYNC_AWAIT_CHECKS;
 const CALL_APPLY_BIND = new Set(["call", "apply", "bind"]);
@@ -45,7 +47,9 @@ export function analyzeProgram(programPath: NodePath<t.Program>) {
   const aliases = collectPromiseAliases(programPath, globals);
 
   return {
-    dynamic: dynamicScopeReason(programPath),
+    dynamic:
+      dynamicScopeReason(programPath) ??
+      dynamicCodeReason(programPath, globals),
     promiseTampered: detectPromiseTampering(programPath, taint, aliases),
     customThenable: detectCustomThenable(programPath, aliases),
   };
@@ -265,26 +269,6 @@ function globalPromiseWriteKey(
   }
 
   return name === "Promise" ? "promise-reassigned" : null;
-}
-
-function staticKeyName(node: t.Node | null | undefined) {
-  const key = unwrapNode(node);
-
-  if (t.isStringLiteral(key)) {
-    return key.value;
-  }
-
-  if (t.isNumericLiteral(key)) {
-    return String(key.value);
-  }
-
-  if (t.isTemplateLiteral(key) && key.expressions.length === 0) {
-    const quasi = key.quasis[0];
-
-    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
-  }
-
-  return null;
 }
 
 /**
@@ -1037,9 +1021,13 @@ function isThenDefineCall(
       return true;
     }
 
-    const key = invocation.args[1];
+    if (invocation.method !== "defineProperty" && invocation.method !== "set") {
+      continue;
+    }
 
-    if (t.isStringLiteral(key) && key.value === "then") {
+    const key = staticKeyName(invocation.args[1]);
+
+    if (key === null || key === "then") {
       return true;
     }
   }

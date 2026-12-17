@@ -17,6 +17,27 @@ export function unwrapNode(node: t.Node | null | undefined) {
   return current ?? null;
 }
 
+/** 静态字符串 / 数字 / 无插值模板键；未知或动态键返回 null。 */
+export function staticKeyName(node: t.Node | null | undefined) {
+  const key = unwrapNode(node);
+
+  if (t.isStringLiteral(key)) {
+    return key.value;
+  }
+
+  if (t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+
+  if (t.isTemplateLiteral(key) && key.expressions.length === 0) {
+    const quasi = key.quasis[0];
+
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+
+  return null;
+}
+
 /** 解包括号表达式路径，返回最内层表达式路径。 */
 export function unwrapExpressionPath(path: NodePath) {
   let current: NodePath = path;

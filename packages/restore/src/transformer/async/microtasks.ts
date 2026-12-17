@@ -1,6 +1,8 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { collectReflectionAliases } from "../class/reflection-aliases.js";
+import type { ReflectionAliases } from "../class/reflection-aliases.js";
 import { markSubtree, memberName, propertyKeyName, unwrapNode } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
 import { LINK_NAMES } from "./constants.js";
@@ -11,7 +13,7 @@ import {
   isGlobalObjectExpression,
 } from "./global-aliases.js";
 import type { AliasSet } from "./global-aliases.js";
-import { objectPatternSource } from "./usage.js";
+import { classifyGlobalReflectionRead, objectPatternSource } from "./usage.js";
 
 /**
  * 拒绝程序中的任何其它 Promise / microtask 使用。
@@ -41,6 +43,10 @@ export function validateMicrotask(
 
   const programPath = functionPath.findParent((path) => path.isProgram());
   const aliases = collectQueueMicrotaskAliases(programPath);
+  const reflectionAliases =
+    programPath && programPath.isProgram()
+      ? collectReflectionAliases(programPath)
+      : collectReflectionAliases(null);
   let foreign: string | null = null;
 
   programPath?.traverse({
@@ -111,10 +117,18 @@ export function validateMicrotask(
       if (!foreign) {
         foreign = checkForeignCall(path.node, path.scope, allowed, aliases);
       }
+
+      if (!foreign) {
+        foreign = checkReflectionRead(path, aliases, reflectionAliases);
+      }
     },
     OptionalCallExpression(path) {
       if (!foreign) {
         foreign = checkForeignCall(path.node, path.scope, allowed, aliases);
+      }
+
+      if (!foreign) {
+        foreign = checkReflectionRead(path, aliases, reflectionAliases);
       }
     },
     ObjectPattern(path) {
@@ -138,6 +152,29 @@ export function validateMicrotask(
   });
 
   return foreign;
+}
+
+function checkReflectionRead(
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>,
+  aliases: QueueMicrotaskAliases,
+  reflectionAliases: ReflectionAliases
+) {
+  const read = classifyGlobalReflectionRead(
+    path,
+    path.scope,
+    aliases.globals,
+    reflectionAliases
+  );
+
+  if (!read) {
+    return null;
+  }
+
+  return read.key === null ||
+    read.key === "Promise" ||
+    read.key === "queueMicrotask"
+    ? "tick-sensitive"
+    : null;
 }
 
 function checkLinkMember(

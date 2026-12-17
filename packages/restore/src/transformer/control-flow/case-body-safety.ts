@@ -30,6 +30,12 @@ export function isCaseBodySafe(statementPaths: readonly NodePath[]) {
 
     statementPath.traverse({
       Function(path) {
+        // 块级 FunctionDeclaration 在 sloppy 函数里会通过 Annex B 提升出
+        // 函数作用域绑定；丢弃 / 复制 case 语句会改变该绑定的存在性与值。
+        if (path.isFunctionDeclaration()) {
+          unsafe = true;
+        }
+
         path.skip();
       },
       Class(path) {
