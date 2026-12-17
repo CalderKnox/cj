@@ -47,6 +47,28 @@ export const OUTPUT_LINT_RESIDUE_RULES = new Set(["eslint(no-unused-vars)"]);
 /** 默认残留上限：`null` 表示不限（与 R6/S7 的放行约定一致）。 */
 export const OUTPUT_LINT_RESIDUE_LIMIT = null;
 
+const OUTPUT_LINT_CONFIG_CONTENT = '{"rules":{}}';
+
+const OUTPUT_LINT_ENV_DESCRIPTOR = Object.freeze({
+  PATH: "/usr/bin:/bin",
+  LANG: "C",
+  LC_ALL: "C",
+  CI: "1",
+  FORCE_COLOR: "0",
+  NO_COLOR: "1",
+  HOME: "<isolated>",
+  TMPDIR: "<isolated>",
+  XDG_CONFIG_HOME: "<isolated>",
+  XDG_CACHE_HOME: "<isolated>",
+});
+
+const OUTPUT_LINT_CONFIG_DESCRIPTOR = Object.freeze({
+  explicit: true,
+  disableNestedConfig: true,
+  noIgnore: true,
+  content: OUTPUT_LINT_CONFIG_CONTENT,
+});
+
 const require = createRequire(import.meta.url);
 
 /** oxlint `-f json` 报告中的单条诊断（只建模审计读取的字段）。 */
@@ -71,6 +93,8 @@ export interface OutputLintConfigDetails {
   profileArgs?: readonly string[];
   allowedRules?: Set<string> | string[];
   residueLimit?: number | null;
+  environment?: JsonSerializable;
+  config?: JsonSerializable;
 }
 
 /** 差分 lint 的执行选项。 */
@@ -102,6 +126,8 @@ export interface CleanLintResult {
 interface OxlintRunOptions {
   cwd: string;
   timeoutMs: number;
+  env: Record<string, string>;
+  configPath: string;
 }
 
 interface OxlintRun {
@@ -208,6 +234,8 @@ export function outputLintConfigHash(details: OutputLintConfigDetails = {}) {
     args: [...profileArgs],
     allowedRules: [...allowedRules].sort(),
     residueLimit,
+    environment: details.environment ?? OUTPUT_LINT_ENV_DESCRIPTOR,
+    config: details.config ?? OUTPUT_LINT_CONFIG_DESCRIPTOR,
   });
 }
 
@@ -323,20 +351,35 @@ export function lintCleanOutput(
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cj-output-lint-"));
   const inputDir = path.join(root, "input");
   const outputDir = path.join(root, "output");
+  const configPath = path.join(root, "oxlintrc.json");
+  const env = isolatedLintEnv(root);
 
   try {
-    fs.mkdirSync(inputDir, { recursive: true });
-    fs.mkdirSync(outputDir, { recursive: true });
+    for (const dir of [
+      inputDir,
+      outputDir,
+      env.HOME,
+      env.TMPDIR,
+      env.XDG_CONFIG_HOME,
+      env.XDG_CACHE_HOME,
+    ]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(configPath, OUTPUT_LINT_CONFIG_CONTENT, "utf-8");
     fs.writeFileSync(path.join(inputDir, "input.js"), input, "utf-8");
     fs.writeFileSync(path.join(outputDir, "output.js"), output, "utf-8");
 
     const inputRun = runOxlint(resolved.bin, inputDir, {
       cwd: root,
       timeoutMs,
+      env,
+      configPath,
     });
     const outputRun = runOxlint(resolved.bin, outputDir, {
       cwd: root,
       timeoutMs,
+      env,
+      configPath,
     });
     const outputReportValid = isValidLintReport(outputRun.report);
     const inputReportMissing =
@@ -432,8 +475,8 @@ export function classifyDiagnostics(
   const budget = new Map<string, number>();
 
   for (const diagnostic of inputDiagnostics) {
-    const rule = diagnosticKey(diagnostic);
-    budget.set(rule, (budget.get(rule) ?? 0) + 1);
+    const key = diagnosticKey(diagnostic);
+    budget.set(key, (budget.get(key) ?? 0) + 1);
   }
 
   const inherited: OutputLintDiagnostic[] = [];
@@ -442,16 +485,16 @@ export function classifyDiagnostics(
   const residueOverLimit: OutputLintDiagnostic[] = [];
 
   for (const diagnostic of outputDiagnostics) {
-    const rule = diagnosticKey(diagnostic);
-    const remaining = budget.get(rule) ?? 0;
+    const key = diagnosticKey(diagnostic);
+    const remaining = budget.get(key) ?? 0;
 
     if (remaining > 0) {
-      budget.set(rule, remaining - 1);
+      budget.set(key, remaining - 1);
       inherited.push(diagnostic);
       continue;
     }
 
-    if (allowedRules.has(rule)) {
+    if (allowedRules.has(diagnosticRule(diagnostic))) {
       if (allowed.length < limit) {
         allowed.push(diagnostic);
       } else {
@@ -513,8 +556,18 @@ export function normalizeResidueLimit(limit: number | null | undefined) {
   return Math.max(0, Math.floor(limit));
 }
 
-function diagnosticKey(diagnostic: OutputLintDiagnostic | null | undefined) {
+function diagnosticRule(diagnostic: OutputLintDiagnostic | null | undefined) {
   return diagnostic?.code ?? `parse:${diagnostic?.message ?? "unknown"}`;
+}
+
+function diagnosticKey(diagnostic: OutputLintDiagnostic | null | undefined) {
+  const code = diagnostic?.code;
+  if (!code) return `parse:${diagnostic?.message ?? "unknown"}`;
+  const message =
+    typeof diagnostic?.message === "string"
+      ? diagnostic.message.trim().replaceAll(/\s+/g, " ")
+      : "";
+  return `${code}\u0000${diagnostic?.severity ?? ""}\u0000${message}`;
 }
 
 function isUsableLintRun(run: OxlintRun) {
@@ -528,29 +581,41 @@ function isUsableLintRun(run: OxlintRun) {
     return false;
   }
 
-  if (status !== 0 && status !== 1) {
-    return false;
+  if (status === 0) {
+    return run.diagnostics.length === 0;
   }
 
-  return !(status === 1 && run.diagnostics.length === 0);
+  if (status === 1) {
+    return run.diagnostics.length > 0;
+  }
+
+  return false;
 }
 
 function runOxlint(
   bin: string,
   directory: string,
-  { cwd, timeoutMs }: OxlintRunOptions
+  { cwd, timeoutMs, env, configPath }: OxlintRunOptions
 ) {
   assertReadOnlyArgs([...OUTPUT_LINT_ARGS]);
 
   const result = spawnSync(
     process.execPath,
-    [bin, ...OUTPUT_LINT_ARGS, directory],
+    [
+      bin,
+      ...OUTPUT_LINT_ARGS,
+      "--disable-nested-config",
+      "--no-ignore",
+      "--config",
+      configPath,
+      directory,
+    ],
     {
       cwd,
       encoding: "utf-8",
       timeout: timeoutMs,
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, CI: "1", FORCE_COLOR: "0", NO_COLOR: "1" },
+      env,
     }
   );
 
@@ -567,6 +632,21 @@ function runOxlint(
     result,
     report,
     diagnostics: isValidLintReport(report) ? report.diagnostics : [],
+  };
+}
+
+function isolatedLintEnv(root: string) {
+  return {
+    PATH: "/usr/bin:/bin",
+    LANG: "C",
+    LC_ALL: "C",
+    CI: "1",
+    FORCE_COLOR: "0",
+    NO_COLOR: "1",
+    HOME: path.join(root, "home"),
+    TMPDIR: path.join(root, "tmp"),
+    XDG_CONFIG_HOME: path.join(root, "xdg-config"),
+    XDG_CACHE_HOME: path.join(root, "xdg-cache"),
   };
 }
 
