@@ -57,6 +57,7 @@ export const simulationLane = {
     }
 
     let checked = 0;
+    let validatedNonDivergent = 0;
     let modelMismatched = 0;
     let outputMismatched = 0;
     const divergentCases: {
@@ -124,6 +125,9 @@ export const simulationLane = {
       }
 
       const transformed = execute(outcome.output, options);
+      const outputMatched =
+        !transformed.truncated && transformed.value === value;
+
       checked++;
 
       if (intendedDivergence) {
@@ -134,9 +138,13 @@ export const simulationLane = {
           original: executionSnapshot(original),
           transformed: executionSnapshot(transformed),
         });
+      } else if (outputMatched) {
+        // 只有真正校验过模型与原程序一致且输出符合模型的非分歧 case 才
+        // 计入最低覆盖率；声明式分歧只作为诊断证据保留。
+        validatedNonDivergent++;
       }
 
-      if (transformed.truncated || transformed.value !== value) {
+      if (!outputMatched) {
         outputMismatched++;
         findings.push({
           severity: "error",
@@ -152,13 +160,15 @@ export const simulationLane = {
     }
 
     const coverageOk =
-      Number.isInteger(minimum) && minimum >= 1 && checked >= minimum;
+      Number.isInteger(minimum) &&
+      minimum >= 1 &&
+      validatedNonDivergent >= minimum;
 
     if (!coverageOk) {
       findings.push({
         severity: "error",
         code: "simulation-insufficient-coverage",
-        message: `expected 模型覆盖 ${checked} 个 case，低于最低要求 ${String(
+        message: `非分歧模型覆盖 ${validatedNonDivergent} 个 case，低于最低要求 ${String(
           minimum
         )}`,
       });
@@ -176,6 +186,7 @@ export const simulationLane = {
         modelCases: expectedCases.length,
         invalidExpected,
         checked,
+        validatedNonDivergent,
         minimum,
         coverageOk,
         modelMismatched,

@@ -10,10 +10,15 @@ const SOLVER_TIMEOUT_MS = 5_000;
 const SOLVER_RLIMIT = 20_000_000;
 const MINIMUM_LAWS = 6;
 const MINIMUM_SPOT_CHECKS = 8;
+// JS 数字是 IEEE-754 double：在 signed 32-bit 整数域内所有值及中间的加减 /
+// 乘 2 运算都能被 double 精确表示，因此该域上的代数律可迁移到 JS 语义。
+// 域外（非整数、NaN/Infinity、超过 2^53 等）double 行为不同，不在证明范围。
+const INT32_MIN = -2_147_483_648;
+const INT32_MAX = 2_147_483_647;
 
 /**
- * 形式化验证：用 z3 证明去混淆规则所依赖的代数律对**所有输入**成立
- * （UNSAT 取反），再用具体实例做运行时 spot check。
+ * 形式化验证：用 z3 在声明的数值域内证明去混淆规则所依赖的代数律对
+ * **所有输入**成立（UNSAT 取反），再用具体实例做运行时 spot check。
  *
  * 这不是对整条 JS 流水线的端到端证明，而是对规则语义的数据证明驱动验证：
  * 若某条律被证伪（SAT），会给出反例说明哪条规则不可靠。
@@ -39,14 +44,24 @@ export const formalLane = {
       const bitA = BitVec.const("x", 32);
       const bitB = BitVec.const("y", 32);
       const bitC = BitVec.const("z", 32);
+      const signed32Domain = And(
+        intA.ge(INT32_MIN),
+        intA.le(INT32_MAX),
+        intB.ge(INT32_MIN),
+        intB.le(INT32_MAX)
+      );
 
       laws.push(
         await prove(
           "int.add-sub",
           Solver,
-          Not(intA.add(intB).sub(intB).eq(intA))
+          And(signed32Domain, Not(intA.add(intB).sub(intB).eq(intA)))
         ),
-        await prove("int.mul-two", Solver, Not(intA.mul(2).eq(intA.add(intA)))),
+        await prove(
+          "int.mul-two",
+          Solver,
+          And(signed32Domain, Not(intA.mul(2).eq(intA.add(intA))))
+        ),
         await prove(
           "bool.demorgan-and",
           Solver,
@@ -58,6 +73,8 @@ export const formalLane = {
           Not(Not(Or(boolP, boolQ)).eq(And(Not(boolP), Not(boolQ))))
         )
       );
+      // 32-bit BitVec 精确对应 JS 位运算的 ToInt32 语义（模 2^32 的无符号
+      // 位模式 + 按位运算），因此 xor / and / or 定律直接适用于 JS 位运算。
       laws.push(
         await prove(
           "bitvec.xor-self",
@@ -75,6 +92,9 @@ export const formalLane = {
           )
         )
       );
+
+      // z3 高层 Context 当前没有 release/dispose API；底层 context 由
+      // killThreads 后的 FinalizationRegistry 清理。solver 在 prove 中显式 release。
     } catch (error) {
       findings.push({
         severity: "error",
@@ -82,6 +102,8 @@ export const formalLane = {
         message: truncate(messageOf(error), 2000),
       });
     } finally {
+      // z3 底层 context 由 killThreads 后的 FinalizationRegistry 清理；
+      // solver 在 prove 中显式 release。
       if (api) {
         await killThreads(api.em).catch(() => {});
       }
@@ -107,13 +129,14 @@ export const formalLane = {
       });
     }
 
-    const lawsCoverageOk = laws.length >= MINIMUM_LAWS;
+    const proved = laws.filter((law) => law.status === "pass").length;
+    const lawsCoverageOk = proved >= MINIMUM_LAWS;
 
     if (!lawsCoverageOk) {
       findings.push({
         severity: "error",
         code: "formal-insufficient-laws",
-        message: `已证明律数 ${laws.length}，低于最低要求 ${MINIMUM_LAWS}`,
+        message: `已证明律数 ${proved}，低于最低要求 ${MINIMUM_LAWS}`,
       });
     }
 
@@ -132,13 +155,16 @@ export const formalLane = {
       });
     }
 
-    const spotCoverageOk = spotChecks.length >= MINIMUM_SPOT_CHECKS;
+    const spotChecksPassed = spotChecks.filter(
+      (entry) => entry.status === "pass"
+    ).length;
+    const spotCoverageOk = spotChecksPassed >= MINIMUM_SPOT_CHECKS;
 
     if (!spotCoverageOk) {
       findings.push({
         severity: "error",
         code: "formal-insufficient-spot-checks",
-        message: `spot check 数 ${spotChecks.length}，低于最低要求 ${MINIMUM_SPOT_CHECKS}`,
+        message: `通过 spot check 数 ${spotChecksPassed}，低于最低要求 ${MINIMUM_SPOT_CHECKS}`,
       });
     }
 
@@ -146,12 +172,11 @@ export const formalLane = {
       status: findings.length > 0 ? "fail" : "pass",
       summary: {
         laws: laws.length,
-        proved: laws.filter((law) => law.status === "pass").length,
+        proved,
         minimumLaws: MINIMUM_LAWS,
         lawsCoverageOk,
         spotChecks: spotChecks.length,
-        spotChecksPassed: spotChecks.filter((entry) => entry.status === "pass")
-          .length,
+        spotChecksPassed,
         minimumSpotChecks: MINIMUM_SPOT_CHECKS,
         spotCoverageOk,
         timeoutMs: SOLVER_TIMEOUT_MS,
@@ -169,19 +194,28 @@ async function prove<N extends string>(
   negatedFormula: Bool<N>
 ) {
   const solver = new Solver();
-  solver.set("timeout", SOLVER_TIMEOUT_MS);
-  solver.set("rlimit", SOLVER_RLIMIT);
-  solver.add(negatedFormula);
-  const result = await solver.check();
-  const reason = result === "unknown" ? unknownReason(solver) : null;
 
-  return {
-    id,
-    kind: "law",
-    result,
-    status: result === "unsat" ? "pass" : "fail",
-    ...(reason ? { reason } : {}),
-  };
+  try {
+    solver.set("timeout", SOLVER_TIMEOUT_MS);
+    solver.set("rlimit", SOLVER_RLIMIT);
+    solver.add(negatedFormula);
+    const result = await solver.check();
+    const reason = result === "unknown" ? unknownReason(solver) : null;
+
+    return {
+      id,
+      kind: "law",
+      result,
+      status: result === "unsat" ? "pass" : "fail",
+      ...(reason ? { reason } : {}),
+    };
+  } finally {
+    try {
+      solver.release();
+    } catch {
+      // Solver may already be released after a solver error.
+    }
+  }
 }
 
 function unknownReason(solver: { reasonUnknown: () => string }) {

@@ -272,8 +272,16 @@ describe("formal and simulation validation hardening", () => {
       },
       expected: { value: "1" },
     };
+    const validCase: TestCase = {
+      id: "simulation/valid",
+      kind: "semantic",
+      code: "1;",
+      options: {},
+      capabilities: {},
+      expected: { value: "1" },
+    };
     const result = await simulationLane.run(
-      simulationContext([testCase], 1, async () => "1;")
+      simulationContext([testCase, validCase], 1, async () => "1;")
     );
 
     expect(result.status).toBe("pass");
