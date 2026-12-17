@@ -121,7 +121,10 @@ export function collectEnvironment(options: { readonly cwd?: string } = {}) {
  * 工作树内容哈希：tracked + untracked（遵守 .gitignore）文件的路径与
  * 内容摘要。commit 相同但文件被改写时，git.commit 不会变，内容哈希会变。
  */
-export function collectWorktree(cwd: string = process.cwd()) {
+export function collectWorktree(
+  cwd: string = process.cwd(),
+  excludedPath: string | null = null
+) {
   const listed = spawnGit(cwd, [
     "ls-files",
     "-z",
@@ -144,7 +147,7 @@ export function collectWorktree(cwd: string = process.cwd()) {
 
   const paths = listed.stdout
     .split("\0")
-    .filter((entry) => entry && !isExcluded(entry))
+    .filter((entry) => entry && !isExcluded(entry) && entry !== excludedPath)
     .sort();
 
   const root = path.resolve(cwd);

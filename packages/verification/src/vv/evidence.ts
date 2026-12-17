@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,10 +8,9 @@ import { collectGit, collectWorktree } from "./harness/environment.js";
 import type {
   EnvironmentGit,
   EnvironmentWorktree,
-  EnvironmentWorktreeIssue,
   VvEnvironment,
 } from "./harness/environment.js";
-import { hashJson, sha256, sha256Bytes } from "./harness/stable.js";
+import { hashJson, sha256 } from "./harness/stable.js";
 import { STAGE_ORDER, stageFile } from "./stage-order.js";
 import type { StageName } from "./stage-order.js";
 import type {
@@ -605,7 +603,7 @@ export function collectBindingEnvironment(
     worktree:
       normalized === null
         ? collectWorktree(cwd)
-        : collectWorktreeExcluding(cwd, normalized),
+        : collectWorktree(cwd, normalized),
   };
 }
 
@@ -834,112 +832,6 @@ export function manifestConfigBindingIssues(
   return failures;
 }
 
-function collectWorktreeExcluding(cwd: string, excludedPath: string) {
-  const listed = listWorktreePaths(cwd);
-
-  if (listed === null) {
-    return {
-      available: false,
-      hash: null,
-      files: null,
-      reason: "unavailable",
-    } satisfies EnvironmentWorktree;
-  }
-
-  const paths = listed
-    .filter((entry) => entry && !isWorktreeExcluded(entry))
-    .filter((entry) => entry !== excludedPath)
-    .sort();
-
-  const root = path.resolve(cwd);
-  const issues: EnvironmentWorktreeIssue[] = [];
-  const entries = paths.map((relative) =>
-    hashWorktreeEntry(root, relative, issues)
-  );
-
-  const worktree: EnvironmentWorktree = {
-    available: true,
-    hash: hashJson(entries),
-    files: entries.length,
-    reason: issues[0]?.reason ?? null,
-    ...(issues.length === 0 ? {} : { issues }),
-  };
-
-  return worktree;
-}
-
-function listWorktreePaths(cwd: string) {
-  const gitBinary = "git";
-  const result = spawnSync(
-    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- evidence binding requires the local git binary
-    gitBinary,
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    {
-      cwd,
-      encoding: "utf-8",
-      timeout: 30_000,
-      maxBuffer: 64 * 1024 * 1024,
-    }
-  );
-
-  if (result.error || result.status !== 0) {
-    return null;
-  }
-
-  return typeof result.stdout === "string" ? result.stdout.split("\0") : null;
-}
-
-const WORKTREE_EXCLUDES = ["${CLAUDE_PROJECT_DIR}/", ".open-ontologies/"];
-
-function isWorktreeExcluded(relative: string) {
-  return WORKTREE_EXCLUDES.some((prefix) => relative.startsWith(prefix));
-}
-
-function hashWorktreeEntry(
-  root: string,
-  relative: string,
-  issues: EnvironmentWorktreeIssue[]
-) {
-  const target = path.resolve(root, relative);
-
-  if (target === root || !target.startsWith(`${root}${path.sep}`)) {
-    const reason = "path-escape";
-
-    issues.push({ path: relative, reason });
-
-    return { path: relative, hash: null, reason };
-  }
-
-  try {
-    const stat = fs.lstatSync(target);
-
-    if (stat.isSymbolicLink()) {
-      const link = fs.readlinkSync(target);
-
-      return {
-        path: relative,
-        hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
-      };
-    }
-
-    if (!stat.isFile()) {
-      const reason = "not-a-file";
-
-      issues.push({ path: relative, reason });
-
-      return { path: relative, hash: null, reason };
-    }
-
-    return { path: relative, hash: sha256Bytes(fs.readFileSync(target)) };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "read-error";
-
-    issues.push({ path: relative, reason });
-
-    return { path: relative, hash: null, reason };
-  }
-}
-
 function refreshManifestBaseline(manifest: EvidenceManifest) {
   const baseline = manifestBaselinePath(manifest);
 
@@ -953,7 +845,7 @@ function refreshManifestBaseline(manifest: EvidenceManifest) {
     return;
   }
 
-  const worktree = collectWorktreeExcluding(manifest.cwd, normalized);
+  const worktree = collectWorktree(manifest.cwd, normalized);
 
   if (!worktree.available || worktree.hash === null) {
     return;
