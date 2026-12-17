@@ -2106,6 +2106,7 @@ cj:evaluateStage a cj:VerificationStage ;
     rdfs:label "Evaluation"@en ;
     rdfs:comment "变换效果、体积、性能与残留特征评估。"@zh ;
     cj:sourceFile "packages/verification/src/vv/stages/evaluate.ts" ;
+    cj:evidence "packages/verification/src/vv/hardening.test.ts distinguishes unmeasurable compact size change (skip, n/a) from measured zero (pass, 0%) in evaluate.ts and report.ts" ;
     cj:stageOrder 4 ;
     cj:artifactName "04-evaluate.json" ;
     cj:producesArtifact cj:evaluateArtifact ;

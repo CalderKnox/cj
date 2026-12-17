@@ -264,6 +264,11 @@ function renderVerify(lines: string[], artifact: StageArtifact) {
   lines.push("");
 }
 
+function formatSizeDelta(summary: ArtifactSummary) {
+  const percent = summary.bytes?.deltaPercent;
+  return percent == null ? "n/a" : `${percent}%`;
+}
+
 function renderEvaluate(lines: string[], artifact: StageArtifact) {
   const summary: ArtifactSummary = artifact.summary ?? {};
 
@@ -271,7 +276,7 @@ function renderEvaluate(lines: string[], artifact: StageArtifact) {
     "## 评估 Evaluation",
     "",
     `Score: **${summary.score ?? "n/a"}** · transformed ${summary.transformed ?? 0}/${summary.total ?? 0} · ` +
-      `compact size Δ ${summary.bytes?.deltaPercent ?? 0}% · p95 ${summary.timings?.p95Ms ?? 0} ms · ` +
+      `compact size Δ ${formatSizeDelta(summary)} · p95 ${summary.timings?.p95Ms ?? 0} ms · ` +
       `residue reduction ${summary.residue?.reductionRate ?? "n/a"}.`,
     "",
     "### Thresholds",
@@ -504,7 +509,7 @@ function keyMetrics(stage: StageName, artifact: StageArtifact) {
     }
 
     case "evaluate": {
-      return `score=${summary.score ?? "n/a"} Δ=${summary.bytes?.deltaPercent ?? 0}% p95=${summary.timings?.p95Ms ?? 0}ms lanes=${summary.lanes?.totals?.passed ?? 0}/${summary.lanes?.totals?.total ?? 0}`;
+      return `score=${summary.score ?? "n/a"} Δ=${formatSizeDelta(summary)} p95=${summary.timings?.p95Ms ?? 0}ms lanes=${summary.lanes?.totals?.passed ?? 0}/${summary.lanes?.totals?.total ?? 0}`;
     }
 
     case "confirm": {

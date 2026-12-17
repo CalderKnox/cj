@@ -41,6 +41,7 @@ import {
   runStages,
   validateConfig,
 } from "./index.js";
+import { renderConsoleSummary, renderMarkdown } from "./report.js";
 import { collectObfuscationMarkers, runScoreboard } from "./scoreboard.js";
 import type { StageName } from "./stage-order.js";
 import {
@@ -1219,6 +1220,33 @@ describe("Vitest execution accounting", () => {
         summary: { executed },
         fileResults: [{ tests: executed }],
       });
+    }
+  );
+});
+
+describe("evaluation size gate", () => {
+  it.each([
+    { code: "// comment only", actual: null, status: "skip", display: "n/a" },
+    { code: "const value = 1;", actual: 0, status: "pass", display: "0%" },
+  ])(
+    "distinguishes missing size change from $display for $code",
+    async ({ code, actual, status, display }) => {
+      const { results } = await runWorkflow({
+        cases: [{ ...FOLD_CASE, code }],
+        stages: ["evaluate"],
+        deobfuscate: async (source) => source,
+      });
+      expect(
+        results.evaluate?.thresholds?.find(
+          (entry) => entry.id === "maxSizeDeltaPercent"
+        )
+      ).toMatchObject({ actual, status });
+      expect(renderMarkdown({ artifacts: results, manifest: null })).toContain(
+        `compact size Δ ${display} ·`
+      );
+      expect(renderConsoleSummary({ artifacts: results })).toContain(
+        `Δ=${display} `
+      );
     }
   );
 });

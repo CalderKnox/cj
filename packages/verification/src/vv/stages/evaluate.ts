@@ -51,7 +51,7 @@ interface QualityScoreInput {
   idempotencyRate: number | null;
   determinismRate: number | null;
   changedRate: number | null;
-  sizeDeltaPercent: number;
+  sizeDeltaPercent: number | undefined;
   p95Ms: number;
   thresholds: StageContext["config"]["evaluate"]["thresholds"];
 }
@@ -207,7 +207,7 @@ export async function runEvaluate(ctx: StageContext) {
   addThreshold(
     checks,
     "maxSizeDeltaPercent",
-    size.deltaPercent,
+    size.deltaPercent ?? null,
     thresholds.maxSizeDeltaPercent,
     "<="
   );
@@ -369,9 +369,9 @@ function aggregateSize(metrics: readonly QualityMetric[]) {
     inputCompact,
     outputCompact,
     delta,
-    deltaPercent: inputCompact
-      ? roundNumber((delta / inputCompact) * 100, 2)
-      : 0,
+    ...(inputCompact > 0
+      ? { deltaPercent: roundNumber((delta / inputCompact) * 100, 2) }
+      : {}),
     observed,
   };
 }
@@ -499,12 +499,15 @@ function qualityScore({
   take(15, idempotencyRate);
   take(15, determinismRate);
   take(10, (changedRate ?? 0) / Math.max(thresholds.minChangedRate, 0.0001));
-  take(
-    10,
-    sizeDeltaPercent <= 0
-      ? 1
-      : 1 - sizeDeltaPercent / Math.max(thresholds.maxSizeDeltaPercent, 0.0001)
-  );
+  if (sizeDeltaPercent !== undefined) {
+    take(
+      10,
+      sizeDeltaPercent <= 0
+        ? 1
+        : 1 -
+            sizeDeltaPercent / Math.max(thresholds.maxSizeDeltaPercent, 0.0001)
+    );
+  }
   take(10, 1 - p95Ms / Math.max(thresholds.maxP95TransformMs, 1));
 
   return totalWeight > 0

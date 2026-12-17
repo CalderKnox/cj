@@ -269,6 +269,8 @@ capabilities: {
 
 阈值以 `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`evaluate.thresholds`）为准；`packages/verification/src/vv/config.json` 只记录本仓库覆盖。
 
+可比较样本的输入紧凑字节合计为零时，体积变化率不可计算：`maxSizeDeltaPercent` 记为 `skip`，评分排除该项权重，报告显示 `n/a`。输入非空且体积未变仍记为 `0%`。
+
 缺少 verify 证据时，语义 / 幂等 / 确定性阈值记为 `skip`；语料里没有残留
 特征时 `minResidueReductionRate` 也记为 `skip`（不再用 100% 冒充有数据）。第八轮起任何 `skip` 阈值都会让 evaluate 失败，不再限于 strict 模式——门禁不可用时不得当作通过。
 
