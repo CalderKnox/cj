@@ -1,7 +1,47 @@
 import { types } from "node:util";
 
-import { DEFAULT_LIMITS } from "./limits.js";
+import {
+  DEFAULT_LIMITS,
+  normalizeLimitNumber,
+  normalizePositiveLimitNumber,
+} from "./limits.js";
+import type { RuntimeLimits } from "./limits.js";
 import { decodeSerializedNode } from "./serialize.js";
+
+/** 校验并取整 advance 毫秒数；非有限或负数直接拒绝。 */
+export function normalizeAdvanceMs(ms: number) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    throw new TypeError("advance ms must be a non-negative finite number");
+  }
+  return Math.min(ms, Number.MAX_SAFE_INTEGER);
+}
+
+/** 校验 drain 请求并按运行时上限裁剪 horizon / callback 预算。 */
+export function normalizeDrainRequest(
+  horizonMs: number,
+  maxCallbacks: number,
+  limits: RuntimeLimits
+) {
+  if (
+    typeof horizonMs !== "number" ||
+    !Number.isFinite(horizonMs) ||
+    horizonMs < 0 ||
+    typeof maxCallbacks !== "number" ||
+    !Number.isFinite(maxCallbacks) ||
+    maxCallbacks < 0
+  ) {
+    return null;
+  }
+  const horizon = Math.floor(horizonMs);
+  const callbacks = Math.floor(maxCallbacks);
+  const boundedHorizon = Math.min(horizon, limits.maxTimerHorizonMs);
+  const boundedCallbacks = Math.min(callbacks, limits.maxTimerCallbacks);
+  return {
+    horizonMs: boundedHorizon,
+    maxCallbacks: boundedCallbacks,
+    clipped: boundedHorizon !== horizon || boundedCallbacks !== callbacks,
+  };
+}
 
 /** Normalized timer-drain result. */
 export interface DrainPayload {
@@ -33,6 +73,7 @@ export interface NormalizeLimits {
   readonly maxResultEntries: number;
   readonly maxStringLength: number;
   readonly maxLogEntries: number;
+  readonly memoryLimitBytes?: number;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest bridge payloads are parsed here
@@ -117,29 +158,37 @@ function arrayLengthOf(value: unknown) {
 }
 
 function resolveLimits(limits: Partial<NormalizeLimits> = {}) {
+  const maxResultDepth =
+    limits.maxResultDepth === undefined
+      ? DEFAULT_LIMITS.maxResultDepth
+      : normalizePositiveLimitNumber(limits.maxResultDepth, "maxResultDepth");
+  const maxResultEntries =
+    limits.maxResultEntries === undefined
+      ? DEFAULT_LIMITS.maxResultEntries
+      : normalizePositiveLimitNumber(
+          limits.maxResultEntries,
+          "maxResultEntries"
+        );
+  const maxStringLength =
+    limits.maxStringLength === undefined
+      ? DEFAULT_LIMITS.maxStringLength
+      : normalizePositiveLimitNumber(limits.maxStringLength, "maxStringLength");
+  const maxLogEntries =
+    limits.maxLogEntries === undefined
+      ? DEFAULT_LIMITS.maxLogEntries
+      : normalizeLimitNumber(limits.maxLogEntries, "maxLogEntries");
+  const memoryLimitBytes =
+    limits.memoryLimitBytes === undefined
+      ? undefined
+      : normalizeLimitNumber(limits.memoryLimitBytes, "memoryLimitBytes");
+
   return {
-    maxResultDepth: toLimit(
-      limits.maxResultDepth,
-      DEFAULT_LIMITS.maxResultDepth
-    ),
-    maxResultEntries: toLimit(
-      limits.maxResultEntries,
-      DEFAULT_LIMITS.maxResultEntries
-    ),
-    maxStringLength: toLimit(
-      limits.maxStringLength,
-      DEFAULT_LIMITS.maxStringLength
-    ),
-    maxLogEntries: toLimit(limits.maxLogEntries, DEFAULT_LIMITS.maxLogEntries),
+    maxResultDepth,
+    maxResultEntries,
+    maxStringLength,
+    maxLogEntries,
+    memoryLimitBytes,
   };
-}
-
-function toLimit(value: number | undefined, fallback: number) {
-  if (value === undefined || !Number.isFinite(value)) {
-    return fallback;
-  }
-
-  return Math.max(0, Math.floor(value));
 }
 
 /** Upper bound accepted for guest-reported drain counters. */
@@ -156,7 +205,11 @@ function resolveDrainLimit(bounds: number | DrainBounds | undefined) {
     maxCallbacks = undefined;
   } else if (typeof bounds === "number") {
     maxCallbacks = bounds;
-  } else if (typeof bounds === "object" && bounds !== null) {
+  } else if (
+    typeof bounds === "object" &&
+    bounds !== null &&
+    !Array.isArray(bounds)
+  ) {
     const field = readOwn(bounds, "maxCallbacks");
 
     if (!field.safe) {
@@ -174,6 +227,7 @@ function resolveDrainLimit(bounds: number | DrainBounds | undefined) {
 
   if (
     typeof maxCallbacks !== "number" ||
+    !Number.isFinite(maxCallbacks) ||
     !Number.isSafeInteger(maxCallbacks) ||
     maxCallbacks < 0
   ) {
@@ -250,6 +304,17 @@ export function normalizeDrainPayload(
   }
 }
 
+const MAX_NORMALIZED_LOG_CHARS = 4_000_000;
+
+function normalizedLogCharBudget(
+  maxStringLength: number,
+  maxLogEntries: number
+) {
+  const derived = Math.min(maxLogEntries, 10_000) * maxStringLength * 2;
+
+  return Math.max(1, Math.min(MAX_NORMALIZED_LOG_CHARS, derived));
+}
+
 function boundLogText(value: string, maxStringLength: number) {
   if (value.length <= maxStringLength) {
     return value;
@@ -268,9 +333,9 @@ export function normalizeLogs(
   payload: unknown,
   limits: Partial<NormalizeLimits> = {}
 ) {
-  const resolved = resolveLimits(limits);
-
   try {
+    const resolved = resolveLimits(limits);
+
     if (!isRecordValue(payload)) {
       return logFallback();
     }
@@ -303,6 +368,11 @@ export function normalizeLogs(
     const extraDropped = lengthInfo.length - count;
     dropped = Math.min(Number.MAX_SAFE_INTEGER, dropped + extraDropped);
     const entries: LogEntry[] = [];
+    const charBudget = normalizedLogCharBudget(
+      resolved.maxStringLength,
+      resolved.maxLogEntries
+    );
+    let totalChars = 0;
 
     for (let index = 0; index < count; index++) {
       const entryField = readOwnIndex(entriesField.value, index);
@@ -331,10 +401,17 @@ export function normalizeLogs(
         continue;
       }
 
-      entries.push({
-        level: boundLogText(levelField.value, resolved.maxStringLength),
-        text: boundLogText(textField.value, resolved.maxStringLength),
-      });
+      const level = boundLogText(levelField.value, resolved.maxStringLength);
+      const text = boundLogText(textField.value, resolved.maxStringLength);
+      const entryChars = level.length + text.length;
+
+      if (totalChars + entryChars > charBudget) {
+        dropped = Math.min(Number.MAX_SAFE_INTEGER, dropped + (count - index));
+        break;
+      }
+
+      totalChars += entryChars;
+      entries.push({ level, text });
     }
 
     return { entries, dropped };
