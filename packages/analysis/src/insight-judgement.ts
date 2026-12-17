@@ -233,9 +233,16 @@ export function judgeInsights(
       ? "degraded"
       : "sound-within-bounds";
 
+  const risk =
+    counts.error > 0
+      ? "high"
+      : counts.warning > 0 || contradictory || degraded || reasons.length > 0
+        ? "medium"
+        : "low";
+
   return {
     assessment,
-    risk: counts.error > 0 ? "high" : counts.warning > 0 ? "medium" : "low",
+    risk,
     counts,
     complete: !contradictory && !degraded,
     reasons: reasons.sort(compareText),
