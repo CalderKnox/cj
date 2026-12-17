@@ -1,4 +1,4 @@
-import type { NodePath, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
@@ -23,7 +23,7 @@ import {
   isIntrinsicPrototypeTarget,
   isPrototypeTarget,
   isPrototypeValue,
-  resolveBuiltinReceiverName,
+  resolveBuiltinReceiverNames,
 } from "./globals-prototypes.js";
 import type { PrototypeAliasContext } from "./globals-prototypes.js";
 import { isPureStringMethodName } from "./string-method-names.js";
@@ -96,9 +96,17 @@ function isBuiltinReceiver(
   names: ReadonlySet<string>,
   aliases: PrototypeAliasContext
 ) {
-  const name = resolveBuiltinReceiverName(node, scope, aliases);
+  for (const receiverName of resolveBuiltinReceiverNames(
+    node,
+    scope,
+    aliases
+  )) {
+    if (names.has(receiverName)) {
+      return true;
+    }
+  }
 
-  return name != null && names.has(name);
+  return false;
 }
 
 /**
@@ -343,11 +351,17 @@ function markPrototypeArgumentCall(
   args: CallArguments,
   state: TaintScanState
 ) {
-  const passesPrototype = args.some(
-    (argument) =>
-      !t.isSpreadElement(argument) &&
-      isPrototypeValue(argument, path.scope, state.aliases)
-  );
+  const passesPrototype = args.some((argument) => {
+    if (t.isSpreadElement(argument)) {
+      return spreadArgumentMayContainPrototype(
+        argument.argument,
+        path.scope,
+        state.aliases
+      );
+    }
+
+    return isPrototypeValue(argument, path.scope, state.aliases);
+  });
 
   if (!passesPrototype) {
     return;
@@ -355,6 +369,228 @@ function markPrototypeArgumentCall(
 
   state.prototypeTainted.add(PROTOTYPE_WILDCARD);
   state.unobservableWrites.push(path.node.start);
+}
+
+interface SpreadSource {
+  readonly node: t.Node;
+  readonly scope: Scope;
+}
+
+function spreadArgumentMayContainPrototype(
+  argument: t.Node,
+  scope: Scope,
+  aliases: PrototypeAliasContext
+) {
+  const elements = spreadArrayElements(argument, scope, new Set<Binding>());
+
+  if (elements === null) {
+    return true;
+  }
+
+  return elements.some((source) =>
+    isPrototypeValue(source.node, source.scope, aliases)
+  );
+}
+
+function spreadArrayElements(
+  node: t.Node | null | undefined,
+  scope: Scope,
+  seen: Set<Binding>
+): SpreadSource[] | null {
+  if (!node) {
+    return null;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return spreadArrayElements(node.expression, scope, seen);
+  }
+
+  if (t.isSequenceExpression(node)) {
+    const last = node.expressions.at(-1);
+
+    return last ? spreadArrayElements(last, scope, seen) : null;
+  }
+
+  if (t.isConditionalExpression(node)) {
+    const left = spreadArrayElements(node.consequent, scope, seen);
+    const right = spreadArrayElements(node.alternate, scope, seen);
+
+    return left && right ? [...left, ...right] : null;
+  }
+
+  if (t.isLogicalExpression(node)) {
+    const left = spreadArrayElements(node.left, scope, seen);
+    const right = spreadArrayElements(node.right, scope, seen);
+
+    return left && right ? [...left, ...right] : null;
+  }
+
+  if (t.isAssignmentExpression(node) && node.operator === "=") {
+    return spreadArrayElements(node.right, scope, seen);
+  }
+
+  if (t.isArrayExpression(node)) {
+    const results: SpreadSource[] = [];
+
+    for (const element of node.elements) {
+      if (element === null) {
+        continue;
+      }
+
+      if (t.isSpreadElement(element)) {
+        const nested = spreadArrayElements(element.argument, scope, seen);
+
+        if (!nested) {
+          return null;
+        }
+
+        results.push(...nested);
+        continue;
+      }
+
+      results.push({ node: element, scope });
+    }
+
+    return results;
+  }
+
+  if (!t.isIdentifier(node)) {
+    return null;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (!binding || seen.has(binding)) {
+    return null;
+  }
+
+  if (!binding.path.isVariableDeclarator()) {
+    return null;
+  }
+
+  const { id, init } = binding.path.node;
+
+  if (!init || !t.isIdentifier(id, { name: node.name })) {
+    return null;
+  }
+
+  if (!spreadBindingIsStable(binding, node)) {
+    return null;
+  }
+
+  seen.add(binding);
+
+  try {
+    const results = spreadArrayElements(init, binding.scope, seen);
+
+    if (!results) {
+      return null;
+    }
+
+    for (const violation of binding.constantViolations) {
+      if (
+        !violation.isAssignmentExpression() ||
+        violation.node.operator !== "=" ||
+        !t.isIdentifier(violation.node.left, { name: node.name })
+      ) {
+        return null;
+      }
+
+      const assigned = spreadArrayElements(
+        violation.node.right,
+        violation.scope,
+        seen
+      );
+
+      if (!assigned) {
+        return null;
+      }
+
+      results.push(...assigned);
+    }
+
+    return results;
+  } finally {
+    seen.delete(binding);
+  }
+}
+
+function spreadBindingIsStable(binding: Binding, spreadNode: t.Node) {
+  for (const reference of binding.referencePaths) {
+    if (reference.node === spreadNode) {
+      continue;
+    }
+
+    let current: NodePath = reference;
+
+    while (current.parentPath?.isParenthesizedExpression()) {
+      current = current.parentPath;
+    }
+
+    const parent = current.parentPath;
+
+    if (!parent) {
+      return false;
+    }
+
+    if (parent.isSpreadElement()) {
+      continue;
+    }
+
+    if (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) {
+      return false;
+    }
+
+    if (parent.node.object !== current.node) {
+      return false;
+    }
+
+    let member: NodePath = parent;
+
+    while (
+      member.parentPath &&
+      (member.parentPath.isMemberExpression() ||
+        member.parentPath.isOptionalMemberExpression()) &&
+      member.parentPath.node.object === member.node
+    ) {
+      member = member.parentPath;
+    }
+
+    if (referenceMutatesMember(member)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function referenceMutatesMember(member: NodePath) {
+  const parent = member.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === member.node
+  ) {
+    return true;
+  }
+
+  if (parent.isAssignmentExpression() && parent.node.left === member.node) {
+    return true;
+  }
+
+  if (parent.isUpdateExpression() && parent.node.argument === member.node) {
+    return true;
+  }
+
+  return (
+    parent.isUnaryExpression() &&
+    parent.node.operator === "delete" &&
+    parent.node.argument === member.node
+  );
 }
 
 type MemberCallee = t.MemberExpression | t.OptionalMemberExpression;
@@ -369,13 +605,13 @@ function handleUnresolvedBuiltinMethod(
   callee: MemberCallee,
   state: TaintScanState
 ) {
-  const receiverName = resolveBuiltinReceiverName(
+  const receiverNames = resolveBuiltinReceiverNames(
     callee.object,
     path.scope,
     state.aliases
   );
 
-  if (receiverName != null) {
+  if (receiverNames.size > 0) {
     state.tainted.add(GLOBAL_MEMBER_WILDCARD);
     state.prototypeTainted.add(PROTOTYPE_WILDCARD);
     state.unobservableWrites.push(path.node.start);
@@ -429,11 +665,11 @@ function handleReflectMutation(
     (method !== "set" &&
       method !== "defineProperty" &&
       method !== "deleteProperty") ||
-    resolveBuiltinReceiverName(
+    !resolveBuiltinReceiverNames(
       calleeMember.object,
       path.scope,
       state.aliases
-    ) !== "Reflect"
+    ).has("Reflect")
   ) {
     return false;
   }
