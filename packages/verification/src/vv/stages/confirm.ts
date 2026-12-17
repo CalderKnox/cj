@@ -1,5 +1,17 @@
-import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
-import { collectWorktree } from "../harness/environment.js";
+import {
+  collectBindingEnvironment,
+  computeChain,
+  computePayloadHash,
+  evaluateGitBinding,
+  evaluateWorktreeBinding,
+  genesisHash,
+  manifestBaselinePath,
+  manifestConfigBindingIssues,
+} from "../evidence.js";
+import type {
+  EnvironmentGit,
+  EnvironmentWorktree,
+} from "../harness/environment.js";
 import { compareText } from "../harness/stable.js";
 import { STAGE_ORDER } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
@@ -95,7 +107,11 @@ export async function runConfirm(ctx: StageContext) {
       : fail("payload-integrity", { failures: payloadFailures })
   );
 
-  const genesis = genesisHash(ctx);
+  const genesis = genesisHash({
+    configHash: ctx.configHash,
+    corpusHash: ctx.corpusHash,
+    manifest: ctx.manifest ?? null,
+  });
   const chain = computeChain(ctx.artifacts, { genesis, order: required });
   const lastStage = required.at(-1);
   const recordedChain = lastStage
@@ -145,23 +161,13 @@ export async function runConfirm(ctx: StageContext) {
   }
 
   if (ctx.manifest) {
-    if (ctx.manifest.configHash !== ctx.configHash) {
-      bindingFailures.push({
-        stage: "manifest",
-        field: "configHash",
-        expected: ctx.configHash,
-        actual: ctx.manifest.configHash ?? null,
-      });
-    }
-
-    if (ctx.manifest.corpusHash !== ctx.corpusHash) {
-      bindingFailures.push({
-        stage: "manifest",
-        field: "corpusHash",
-        expected: ctx.corpusHash,
-        actual: ctx.manifest.corpusHash ?? null,
-      });
-    }
+    bindingFailures.push(
+      ...manifestConfigBindingIssues(
+        ctx.manifest,
+        ctx.configHash,
+        ctx.corpusHash
+      )
+    );
   }
 
   checks.push(
@@ -242,8 +248,12 @@ export async function runConfirm(ctx: StageContext) {
       : fail("reproducible-replay", replay)
   );
 
-  const gitCheck = checkGit(ctx);
-  checks.push(gitCheck, checkWorktree(ctx));
+  const currentEnvironment = collectBindingEnvironment(
+    ctx.cwd,
+    manifestBaselinePath(ctx.manifest)
+  );
+  const gitCheck = checkGit(ctx, currentEnvironment.git);
+  checks.push(gitCheck, checkWorktree(ctx, currentEnvironment.worktree));
 
   const requirements = evaluateRequirements(ctx, checks);
 
@@ -480,6 +490,7 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
     "corpus-binding",
     "upstream-status",
     "reproducible-replay",
+    "git-binding",
     "worktree-binding",
   ];
 
@@ -523,7 +534,7 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
     laneRequirement({
       id: "VV-TEST-1",
       text: "12 类测试全部执行并通过",
-      enabled: (ctx.config.test?.lanes?.length ?? 0) > 0,
+      enabled: true,
       summary: ctx.artifacts.test?.summary?.lanes,
       configured: ctx.config.test?.lanes ?? [],
     }),
@@ -563,7 +574,7 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
         : outputLint.status === "pass" && acceptance.status === "pass"
           ? "pass"
           : "fail"
-      : "pass",
+      : "not-covered",
     evidence: {
       enabled: cleanEnabled,
       outputLint: outputLint?.status ?? null,
@@ -582,7 +593,7 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
       ? cleanLane?.status === "pass"
         ? "pass"
         : "fail"
-      : "pass",
+      : "not-covered",
     evidence: {
       enabled: validateEnabled,
       status: cleanLane?.status ?? null,
@@ -595,6 +606,9 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
   const optimizationLane = (ctx.artifacts.verify?.validations ?? []).find(
     (lane) => lane.id === "validate/optimization"
   );
+  const optimizationConfigured =
+    validateEnabled &&
+    (ctx.config.validate.lanes ?? []).includes("validate/optimization");
   const optimizationChecks = new Map(
     (optimizationLane?.checks ?? []).map((check) => [check.name, check])
   );
@@ -620,30 +634,30 @@ function evaluateRequirements(ctx: StageContext, checks: CheckRecord[]) {
     ["A10", "冻结语料与严格 V&V", "A10"],
   ];
 
-  for (const [id, text, checkName] of optimizationRequirements) {
-    const check = optimizationChecks.get(checkName);
-    const status = validateEnabled
-      ? optimizationLane
+  if (optimizationConfigured) {
+    for (const [id, text, checkName] of optimizationRequirements) {
+      const check = optimizationChecks.get(checkName);
+      const status = optimizationLane
         ? check?.status === "pass" ||
           (checkName === "COST" && check?.status === "skip")
           ? "pass"
           : check?.status === "fail"
             ? "fail"
             : "not-covered"
-        : "not-covered"
-      : "pass";
+        : "not-covered";
 
-    requirements.push({
-      id,
-      text,
-      status,
-      evidence: {
-        lane: "validate/optimization",
-        check: checkName,
-        status: check?.status ?? null,
-        detail: check?.detail ?? null,
-      },
-    });
+      requirements.push({
+        id,
+        text,
+        status,
+        evidence: {
+          lane: "validate/optimization",
+          check: checkName,
+          status: check?.status ?? null,
+          detail: check?.detail ?? null,
+        },
+      });
+    }
   }
 
   return requirements;
@@ -660,8 +674,25 @@ function laneRequirement({
     const requirement: RequirementRow = {
       id,
       text,
-      status: "pass",
-      evidence: { enabled: false },
+      status: "not-covered",
+      evidence: { enabled: false, reason: "disabled" },
+    };
+
+    return requirement;
+  }
+
+  const expected = configured.length;
+
+  if (expected === 0) {
+    const requirement: RequirementRow = {
+      id,
+      text,
+      status: "fail",
+      evidence: {
+        enabled: true,
+        expected: 0,
+        reason: "no lanes configured",
+      },
     };
 
     return requirement;
@@ -678,11 +709,10 @@ function laneRequirement({
     return requirement;
   }
 
-  const expected = configured.length;
-
   const ok =
     summary.failed === 0 &&
     summary.missing === 0 &&
+    summary.skipped === 0 &&
     summary.passed === expected;
 
   const requirement: RequirementRow = {
@@ -701,76 +731,25 @@ function laneRequirement({
   return requirement;
 }
 
-function checkGit(ctx: StageContext) {
-  const manifestGit = ctx.manifest?.environment?.git;
-  const currentGit = ctx.environment?.git;
+function checkGit(ctx: StageContext, currentGit: EnvironmentGit | undefined) {
+  const result = evaluateGitBinding(ctx.manifest, currentGit);
 
-  if (!ctx.manifest) {
-    return fail("git-binding", { reason: "manifest missing" });
-  }
-
-  if (!manifestGit?.available) {
-    return pass("git-binding", {
-      reason: manifestGit?.reason ?? "git metadata unavailable",
-    });
-  }
-
-  if (!currentGit?.available) {
-    return fail("git-binding", {
-      reason: currentGit?.reason ?? "git metadata unavailable now",
-      expected: manifestGit.commit ?? null,
-      actual: null,
-    });
-  }
-
-  if ((manifestGit.commit ?? null) !== (currentGit.commit ?? null)) {
-    return fail("git-binding", {
-      expected: manifestGit.commit ?? null,
-      actual: currentGit.commit ?? null,
-    });
-  }
-
-  return pass("git-binding", {
-    commit: manifestGit.commit ?? null,
-    dirty: manifestGit.dirty ?? null,
-  });
+  return result.ok
+    ? pass("git-binding", result.detail)
+    : fail("git-binding", result.detail);
 }
 
 /**
  * 内容绑定：manifest 记录的工作树 hash 必须等于确认时重新计算的值。
  * commit 相同但文件被改写时 `git-binding` 看不出来，这一项能。
  */
-function checkWorktree(ctx: StageContext) {
-  if (!ctx.manifest) {
-    return fail("worktree-binding", { reason: "manifest missing" });
-  }
+function checkWorktree(
+  ctx: StageContext,
+  currentWorktree: EnvironmentWorktree | undefined
+) {
+  const result = evaluateWorktreeBinding(ctx.manifest, currentWorktree);
 
-  const recorded =
-    ctx.manifest.contentHash ??
-    ctx.manifest.environment?.worktree?.hash ??
-    null;
-
-  if (!recorded) {
-    return pass("worktree-binding", { reason: "worktree hash unavailable" });
-  }
-
-  const current = collectWorktree(ctx.cwd);
-
-  if (!current.available) {
-    return fail("worktree-binding", {
-      reason: current.reason ?? null,
-      expected: recorded,
-      actual: null,
-    });
-  }
-
-  if (current.hash !== recorded) {
-    return fail("worktree-binding", {
-      expected: recorded,
-      actual: current.hash,
-      files: current.files,
-    });
-  }
-
-  return pass("worktree-binding", { hash: recorded, files: current.files });
+  return result.ok
+    ? pass("worktree-binding", result.detail)
+    : fail("worktree-binding", result.detail);
 }

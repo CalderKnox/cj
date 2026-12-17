@@ -1,5 +1,15 @@
+import { isProtectedCriterion, isValidIsoDateBoundary } from "../config.js";
 import type { WaiverConfig } from "../config.js";
-import { computeChain, computePayloadHash, genesisHash } from "../evidence.js";
+import {
+  collectBindingEnvironment,
+  computeChain,
+  computePayloadHash,
+  evaluateGitBinding,
+  evaluateWorktreeBinding,
+  genesisHash,
+  manifestBaselinePath,
+  manifestConfigBindingIssues,
+} from "../evidence.js";
 import type { StageName } from "../stage-order.js";
 import type {
   AcceptanceCriterion,
@@ -68,7 +78,11 @@ export async function runAccept(ctx: StageContext) {
   );
 
   const chain = computeChain(ctx.artifacts, {
-    genesis: genesisHash(ctx),
+    genesis: genesisHash({
+      configHash: ctx.configHash,
+      corpusHash: ctx.corpusHash,
+      manifest: ctx.manifest ?? null,
+    }),
     order: REQUIRED,
   });
 
@@ -121,10 +135,14 @@ export async function runAccept(ctx: StageContext) {
       ? test.summary.executed
       : test?.summary?.total;
 
+  const testMinTests = ctx.config.test.minTests;
+
   const testGreen =
     test?.status === "pass" &&
     test.summary?.failed === 0 &&
-    (testExecuted ?? 0) >= ctx.config.test.minTests;
+    Number.isInteger(testMinTests) &&
+    testMinTests > 0 &&
+    (testExecuted ?? 0) >= testMinTests;
 
   add(
     "test.green",
@@ -145,9 +163,14 @@ export async function runAccept(ctx: StageContext) {
   const semantic: Partial<SemanticSummary> = verify?.semantic ?? {};
   const validation: Partial<ValidationSummary> = verify?.validation ?? {};
 
+  const minDifferentialCases = ctx.config.verify.minDifferentialCases;
+
   const verifyOk =
     verify?.status === "pass" &&
     verify.summary?.failed === 0 &&
+    Number.isInteger(minDifferentialCases) &&
+    minDifferentialCases > 0 &&
+    verify.coverage?.ok === true &&
     (semantic.executed ?? 0) > 0 &&
     semantic.matched === semantic.executed &&
     semantic.mismatched === 0 &&
@@ -177,8 +200,12 @@ export async function runAccept(ctx: StageContext) {
   const thresholdSummary: Partial<ThresholdSummary> =
     evaluate?.summary?.thresholds ?? {};
 
+  const minEvaluateCases = ctx.config.evaluate.thresholds.minCases;
+
   const evaluateOk =
     evaluate?.status === "pass" &&
+    Number.isInteger(minEvaluateCases) &&
+    minEvaluateCases > 0 &&
     thresholdSummary.failed === 0 &&
     thresholdSummary.skipped === 0 &&
     (evaluate.summary?.errors ?? 0) === 0;
@@ -288,7 +315,7 @@ function addLaneCriteria(add: AddCriterion, ctx: StageContext) {
   const testLanes = ctx.config.test?.lanes ?? [];
 
   const test = laneCriterion(
-    testLanes.length > 0,
+    true,
     ctx.artifacts.test?.summary?.lanes,
     testLanes.length
   );
@@ -325,7 +352,12 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
 
   add(
     "clean.output-lint",
-    checkEnabled ? (outputLint?.status === "pass" ? "pass" : "fail") : "pass",
+    checkEnabled
+      ? outputLint?.status === "pass" &&
+        (outputLint.summary?.skipped ?? 0) === 0
+        ? "pass"
+        : "fail"
+      : "fail",
     checkEnabled
       ? outputLint
         ? {
@@ -333,10 +365,11 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
             profile: outputLint.summary?.profile ?? null,
           }
         : { reason: "check/output-lint lane missing" }
-      : { enabled: false }
+      : { enabled: false, reason: "check category disabled or empty" }
   );
 
-  const testEnabled = (ctx.config.test?.lanes?.length ?? 0) > 0;
+  const testLanes = ctx.config.test?.lanes ?? [];
+  const testEnabled = testLanes.length > 0;
 
   const acceptance = ctx.artifacts.test?.lanes?.find(
     (lane) => lane.id === "test/acceptance"
@@ -344,12 +377,17 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
 
   add(
     "clean.acceptance",
-    testEnabled ? (acceptance?.status === "pass" ? "pass" : "fail") : "pass",
+    testEnabled
+      ? acceptance?.status === "pass" &&
+        (acceptance.summary?.skipped ?? 0) === 0
+        ? "pass"
+        : "fail"
+      : "fail",
     testEnabled
       ? acceptance
         ? { status: acceptance.status }
         : { reason: "test/acceptance lane missing" }
-      : { enabled: false }
+      : { enabled: false, reason: "test category has no lanes" }
   );
 
   const validateEnabled =
@@ -362,12 +400,12 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
 
   add(
     "clean.equivalence",
-    validateEnabled ? (restore?.status === "pass" ? "pass" : "fail") : "pass",
+    validateEnabled ? (restore?.status === "pass" ? "pass" : "fail") : "fail",
     validateEnabled
       ? restore
         ? { status: restore.status }
         : { reason: "validate/restore lane missing" }
-      : { enabled: false }
+      : { enabled: false, reason: "validate category disabled or empty" }
   );
 
   const cleanLane = ctx.artifacts.verify?.validations?.find(
@@ -376,7 +414,7 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
 
   add(
     "clean.prepare-equivalence",
-    validateEnabled ? (cleanLane?.status === "pass" ? "pass" : "fail") : "pass",
+    validateEnabled ? (cleanLane?.status === "pass" ? "pass" : "fail") : "fail",
     validateEnabled
       ? cleanLane
         ? {
@@ -385,7 +423,7 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
             reverted: cleanLane.summary?.reverted ?? 0,
           }
         : { reason: "validate/clean lane missing" }
-      : { enabled: false }
+      : { enabled: false, reason: "validate category disabled or empty" }
   );
 }
 
@@ -396,8 +434,21 @@ function laneCriterion(
 ) {
   if (!enabled) {
     const result: LaneCriterion = {
-      status: "pass",
-      detail: { enabled: false },
+      status: "fail",
+      detail: { enabled: false, reason: "category disabled" },
+    };
+
+    return result;
+  }
+
+  if (expected <= 0) {
+    const result: LaneCriterion = {
+      status: "fail",
+      detail: {
+        enabled: true,
+        expected,
+        reason: "no lanes configured",
+      },
     };
 
     return result;
@@ -415,11 +466,13 @@ function laneCriterion(
   const ok =
     summary.failed === 0 &&
     summary.missing === 0 &&
+    summary.skipped === 0 &&
     summary.passed === expected;
 
   const result: LaneCriterion = {
     status: ok ? "pass" : "fail",
     detail: {
+      enabled: true,
       expected,
       passed: summary.passed,
       failed: summary.failed,
@@ -466,72 +519,24 @@ function bindingIssues(ctx: StageContext) {
   }
 
   if (ctx.manifest) {
-    if (ctx.manifest.configHash !== ctx.configHash) {
-      failures.push({
-        stage: "manifest",
-        field: "configHash",
-        expected: ctx.configHash,
-      });
-    }
+    failures.push(
+      ...manifestConfigBindingIssues(
+        ctx.manifest,
+        ctx.configHash,
+        ctx.corpusHash
+      )
+    );
 
-    if (ctx.manifest.corpusHash !== ctx.corpusHash) {
-      failures.push({
-        stage: "manifest",
-        field: "corpusHash",
-        expected: ctx.corpusHash,
-      });
-    }
+    const currentEnvironment = collectBindingEnvironment(
+      ctx.cwd,
+      manifestBaselinePath(ctx.manifest)
+    );
 
-    // 证据必须绑定到同一份工作树内容：独立运行 `vv accept` 时，旧证据
-    // 不能因为 hash 链自洽就被接受。
-    const recordedContentHash =
-      ctx.manifest.contentHash ??
-      ctx.manifest.environment?.worktree?.hash ??
-      null;
-    const currentContentHash = ctx.environment?.worktree?.hash ?? null;
-
-    if (recordedContentHash) {
-      if (currentContentHash) {
-        if (recordedContentHash !== currentContentHash) {
-          failures.push({
-            stage: "manifest",
-            field: "contentHash",
-            expected: recordedContentHash,
-            actual: currentContentHash,
-          });
-        }
-      } else {
-        failures.push({
-          stage: "manifest",
-          field: "contentHash",
-          expected: recordedContentHash,
-          actual: null,
-        });
-      }
-    }
-
-    const recordedGit = ctx.manifest.environment?.git;
-    const currentGit = ctx.environment?.git;
-
-    if (recordedGit?.available) {
-      if (currentGit?.available) {
-        if ((recordedGit.commit ?? null) !== (currentGit.commit ?? null)) {
-          failures.push({
-            stage: "manifest",
-            field: "gitCommit",
-            expected: recordedGit.commit ?? null,
-            actual: currentGit.commit ?? null,
-          });
-        }
-      } else {
-        failures.push({
-          stage: "manifest",
-          field: "gitCommit",
-          expected: recordedGit.commit ?? null,
-          actual: null,
-        });
-      }
-    }
+    failures.push(
+      ...evaluateGitBinding(ctx.manifest, currentEnvironment.git).issues,
+      ...evaluateWorktreeBinding(ctx.manifest, currentEnvironment.worktree)
+        .issues
+    );
   } else {
     failures.push({ stage: "manifest", field: "present", expected: true });
   }
@@ -567,13 +572,19 @@ function applyWaivers(criteria: AcceptanceCriterion[], ctx: StageContext) {
       continue;
     }
 
-    const expires = waiver.expires == null ? null : Date.parse(waiver.expires);
-
-    if (expires != null && !Number.isFinite(expires)) {
+    if (isProtectedCriterion(criterion.id)) {
       criterion.waiverInvalid = true;
       criterion.waiver = waiver;
       continue;
     }
+
+    if (waiver.expires != null && !isValidIsoDateBoundary(waiver.expires)) {
+      criterion.waiverInvalid = true;
+      criterion.waiver = waiver;
+      continue;
+    }
+
+    const expires = waiver.expires == null ? null : Date.parse(waiver.expires);
 
     if (expires != null && expires <= now) {
       criterion.waiverExpired = true;
