@@ -102,7 +102,8 @@ export type ParsedCliArgs = { help: true } | CliModel;
 
 /** Minimal writable stream contract used by the CLI runner. */
 export interface CliOutput {
-  write: (chunk: string) => void;
+  // oxlint-disable-next-line anti-slop/no-unknown-returns -- injected stream writes may return void, backpressure boolean, or a promise
+  write: (chunk: string) => unknown;
 }
 
 /** Injectable streams so the CLI runner stays testable. */

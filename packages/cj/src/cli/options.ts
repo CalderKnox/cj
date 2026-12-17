@@ -61,9 +61,23 @@ export interface OptionSpec {
   valueHint?: string;
   requires?: readonly string[];
   requiresVerb?: string;
+  max?: number;
   modeError?: (mode: CliMode) => string | null;
   description: string;
 }
+
+const MAX_PASSES_LIMIT = 10_000;
+const MAX_ROUNDS_LIMIT = 1_000;
+const MAX_TIMEOUT_MS_LIMIT = 3_600_000;
+const MAX_TIMER_HORIZON_MS_LIMIT = 86_400_000;
+const MAX_REPLAYS_LIMIT = 1_000;
+const MAX_CANDIDATES_LIMIT = 10_000;
+const MAX_REDUCTION_ROUNDS_LIMIT = 1_000;
+const FORBIDDEN_TARGET_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 const ANALYSIS_LIST = ANALYSIS_IDS.join(", ");
 
@@ -237,6 +251,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     valueName: "n",
     target: ["engine", "maxPasses"],
     modes: ["deobfuscate", "rebuild", "restore", "clean"],
+    max: MAX_PASSES_LIMIT,
     description: "Maximum merge iterations (default: 10)",
   },
   {
@@ -247,6 +262,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     valueName: "n",
     target: ["engine", "maxRounds"],
     modes: ["deobfuscate", "rebuild", "restore", "clean"],
+    max: MAX_ROUNDS_LIMIT,
     description:
       "Maximum whole-pipeline iterations (default: 4; --sandbox and rebuild/restore/clean: 8)",
   },
@@ -275,6 +291,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     target: ["sandbox", "timeoutMs"],
     modes: ["deobfuscate", "clean"],
     requires: ["sandbox"],
+    max: MAX_TIMEOUT_MS_LIMIT,
     description: "Sandbox timeout per call (default: 1000; requires --sandbox)",
   },
 
@@ -287,6 +304,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     valueName: "ms",
     target: ["engine", "timerHorizonMs"],
     modes: ["restore", "clean"],
+    max: MAX_TIMER_HORIZON_MS_LIMIT,
     description:
       "Closed-runtime virtual timer drain horizon for restore/clean modes (default: 600000)",
   },
@@ -298,7 +316,9 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     valueName: "n",
     target: ["verification", "replays"],
     modes: ["restore", "clean"],
-    description: "Replay count per side for --restore/--clean (default 2)",
+    max: MAX_REPLAYS_LIMIT,
+    description:
+      "Replay count per side for --restore/--clean (default 2; --restore requires >= 2)",
   },
   {
     id: "audit",
@@ -383,6 +403,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     modes: ["restore", "clean"],
     requires: ["reduce"],
     requiresVerb: "require",
+    max: MAX_CANDIDATES_LIMIT,
     description:
       "Maximum reduction candidates to try (default 48; requires --reduce)",
   },
@@ -396,6 +417,7 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
     modes: ["restore", "clean"],
     requires: ["reduce"],
     requiresVerb: "require",
+    max: MAX_REDUCTION_ROUNDS_LIMIT,
     description: "Maximum reduction rounds (default 8; requires --reduce)",
   },
 
@@ -558,7 +580,7 @@ export function parseArgs(argv: readonly string[]) {
       setTarget(
         state,
         requireTarget(spec),
-        parsePositiveInteger(tokens, ++i, arg)
+        parsePositiveInteger(tokens, ++i, arg, spec.max)
       );
       continue;
     }
@@ -570,6 +592,10 @@ export function parseArgs(argv: readonly string[]) {
 
   state.parser.plugins = [...new Set(state.parser.plugins)];
 
+  if (state.meta.version) {
+    validateVersionCombination(state, explicitModes, seen);
+  }
+
   if (!state.input && !state.meta.version) {
     throw new Error("Missing input file");
   }
@@ -578,6 +604,16 @@ export function parseArgs(argv: readonly string[]) {
   validateOptions(state, seen);
 
   return state;
+}
+
+function validateVersionCombination(
+  state: CliModel,
+  explicitModes: readonly CliMode[],
+  seen: ReadonlySet<string>
+) {
+  if (state.input !== null || explicitModes.length > 0 || seen.size > 1) {
+    throw new Error("--version cannot be combined with other arguments");
+  }
 }
 
 interface ParsedToken {
@@ -657,8 +693,12 @@ function setTarget(
   for (let index = 0; index < target.length - 1; index++) {
     const key = target[index];
 
-    if (key === undefined) {
-      throw new Error("option target is empty");
+    if (
+      key === undefined ||
+      FORBIDDEN_TARGET_KEYS.has(key) ||
+      !Object.hasOwn(cursor, key)
+    ) {
+      throw new Error(`option target does not exist: ${target.join(".")}`);
     }
 
     const next = Reflect.get(cursor, key);
@@ -672,8 +712,12 @@ function setTarget(
 
   const leaf = target.at(-1);
 
-  if (!leaf) {
-    throw new Error("option target is empty");
+  if (
+    !leaf ||
+    FORBIDDEN_TARGET_KEYS.has(leaf) ||
+    !Object.hasOwn(cursor, leaf)
+  ) {
+    throw new Error(`option target does not exist: ${target.join(".")}`);
   }
 
   Reflect.set(cursor, leaf, value);
@@ -717,7 +761,8 @@ function readValue(
 function parsePositiveInteger(
   tokens: readonly ParsedToken[],
   index: number,
-  flag: string
+  flag: string,
+  max?: number
 ) {
   const token = tokens[index];
 
@@ -735,6 +780,10 @@ function parsePositiveInteger(
 
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${flag} requires a positive integer`);
+  }
+
+  if (max !== undefined && value > max) {
+    throw new Error(`${flag} must be a positive integer at most ${max}`);
   }
 
   return value;
@@ -850,6 +899,10 @@ function validateOptions(state: CliModel, seen: ReadonlySet<string>) {
         );
       }
     }
+  }
+
+  if (state.mode === "restore" && (state.verification.replays ?? 2) < 2) {
+    throw new Error("--replays must be at least 2 for --restore");
   }
 }
 

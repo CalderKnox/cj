@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -8,6 +9,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -75,6 +77,28 @@ export interface VerificationResult {
   audit: AuditResult;
 }
 
+const KNOWN_AUDIT_FIELDS: ReadonlySet<string> = new Set(
+  "schemaVersion engine tool mode status rejection inputHash outputHash inputContractHash sourceType resolvedSourceType rounds stopReason converged idempotent transforms refusals adjudication proofs contract effects limitations guarantees analysis insight runtime equivalence reduction runtimeTrace fuzz rebuild clean restoreEquivalence prepare".split(
+    " "
+  )
+);
+
+const KNOWN_REJECTION_FIELDS: ReadonlySet<string> = new Set(
+  "code check message detail stage equivalenceStatus cause counterexamples input firstDifference".split(
+    " "
+  )
+);
+
+const MAX_EVIDENCE_JSON_BYTES = 1_048_576;
+const MAX_EVIDENCE_JSON_DEPTH = 64;
+const MAX_EVIDENCE_JSON_NODES = 100_000;
+const MAX_TEMP_BASENAME = 32;
+const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 /** 读取 package.json 的版本号（`--version`）。 */
 function readPackageVersion() {
   const manifest: PackageManifest = JSON.parse(
@@ -88,16 +112,19 @@ function readPackageVersion() {
   return manifest.version;
 }
 
-/**
- * CLI 的业务编排：参数解析 -> 读文件 -> 按归一化模式分派 -> 写文件 / stdout。
- *
- * 通过注入 stdout / stderr 保持可测试；返回进程退出码，不直接调用
- * `process.exit()`。使用异步入口是为了支持可选的 QuickJS 沙箱。
- *
- * @param {string[]} argv
- * @param {{ stdout?: { write(chunk: string): void }, stderr?: { write(chunk: string): void } }} [io]
- * @returns {Promise<number>} exit code
- */
+type StreamErrorListener = (error: Error | null) => void;
+type StreamWriteResult = undefined | boolean | PromiseLike<void>;
+
+interface EventStream extends CliOutput {
+  write: (chunk: string, callback?: StreamErrorListener) => StreamWriteResult;
+  once: (event: string, listener: StreamErrorListener) => void;
+  removeListener?: (event: string, listener: StreamErrorListener) => void;
+  off?: (event: string, listener: StreamErrorListener) => void;
+  writableFinished?: boolean;
+  _writableState?: unknown;
+}
+
+/** CLI 编排：参数解析 -> 读文件 -> 分派模式 -> 写文件 / stdout，返回退出码。 */
 export async function runCli(argv: readonly string[], io: CliIO = {}) {
   const stdout: CliOutput = io.stdout ?? process.stdout;
   const stderr: CliOutput = io.stderr ?? process.stderr;
@@ -108,7 +135,7 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
   try {
     parsed = parseArgs(argv);
   } catch (error) {
-    stderr.write(`cj: ${errorMessage(error)}\n\n${HELP}`);
+    await writeErr(streams, `cj: ${errorMessage(error)}\n\n${HELP}`);
 
     return 1;
   }
@@ -123,7 +150,10 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
     try {
       version = readPackageVersion();
     } catch (error) {
-      stderr.write(`cj: cannot read version: ${errorMessage(error)}\n`);
+      await writeErr(
+        streams,
+        `cj: cannot read version: ${errorMessage(error)}\n`
+      );
 
       return 1;
     }
@@ -134,7 +164,7 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
   const { input, output, mode } = parsed;
 
   if (!input) {
-    stderr.write("cj: Missing input file\n");
+    await writeErr(streams, "cj: Missing input file\n");
 
     return 1;
   }
@@ -146,7 +176,7 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
       [parsed.analysis.tracePath, parsed.analysis.dynamicPath]
     );
   } catch (error) {
-    stderr.write(`cj: ${errorMessage(error)}\n`);
+    await writeErr(streams, `cj: ${errorMessage(error)}\n`);
 
     return 1;
   }
@@ -156,24 +186,23 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
   try {
     code = readTextFile(input);
   } catch (error) {
-    stderr.write(`cj: cannot read ${input}: ${errorMessage(error)}\n`);
+    await writeErr(
+      streams,
+      `cj: cannot read ${input}: ${errorMessage(error)}\n`
+    );
 
     return 1;
   }
 
   if (parsed.analysis.tracePath) {
     try {
-      const trace: JsonSerializable | undefined = JSON.parse(
-        readTextFile(parsed.analysis.tracePath)
+      parsed.analysis.trace = parseEvidenceObject(
+        parsed.analysis.tracePath,
+        "trace must be a JSON object"
       );
-
-      if (!isJsonObject(trace)) {
-        throw new Error("trace must be a JSON object");
-      }
-
-      parsed.analysis.trace = trace;
     } catch (error) {
-      stderr.write(
+      await writeErr(
+        streams,
         `cj: cannot read ${parsed.analysis.tracePath}: ${errorMessage(error)}\n`
       );
 
@@ -197,7 +226,7 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
     }
 
     default: {
-      stderr.write(`cj: unsupported mode: ${mode}\n`);
+      await writeErr(streams, `cj: unsupported mode: ${mode}\n`);
 
       return 1;
     }
@@ -206,33 +235,200 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 
 /** JSON 序列化 BigInt 时输出带 `n` 后缀的字符串，而不是抛 TypeError。 */
 function jsonReplacer(_key: string, value: JsonSerializable | bigint) {
+  // Explicit policy: JSON has no BigInt; emit a stable `123n` string instead.
   return typeof value === "bigint" ? `${value}n` : value;
 }
 
-/** 写入 stdout；失败时报告到 stderr 并以 exit code 1 失败关闭。 */
-function writeStdout(io: ResolvedCliIO, text: string) {
+function serializeJsonText(
+  value: JsonSerializable | AuditResult,
+  space: number
+) {
+  const serialized: string | undefined = JSON.stringify(
+    value,
+    jsonReplacer,
+    space
+  );
+
+  if (typeof serialized !== "string") {
+    throw new Error("value is not JSON-serializable");
+  }
+
+  return `${serialized}\n`;
+}
+
+function isPromiseLike(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- arbitrary writer results are inspected at the stream boundary
+  value: unknown
+): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof Reflect.get(value, "then") === "function"
+  );
+}
+
+// SAFETY: EventEmitter-like outputs expose once plus removeListener/off; the
+// optional checks below verify the shape before any cast-derived use.
+function asEventStream(output: CliOutput) {
+  // SAFETY: Partial<EventStream> only makes the stream hooks optional; the
+  // following checks reject every shape that does not provide them.
+  const candidate = output as Partial<EventStream>;
+
+  if (
+    typeof candidate.once === "function" &&
+    (typeof candidate.removeListener === "function" ||
+      typeof candidate.off === "function")
+  ) {
+    // SAFETY: once and removeListener/off were verified above; write comes
+    // from CliOutput and accepts injected chunks.
+    return candidate as EventStream;
+  }
+
+  return null;
+}
+
+function isNodeWritable(stream: EventStream) {
+  return (
+    stream._writableState !== undefined ||
+    typeof stream.writableFinished === "boolean"
+  );
+}
+
+function removeErrorListener(
+  stream: EventStream,
+  listener: StreamErrorListener
+) {
+  if (stream.removeListener) {
+    stream.removeListener("error", listener);
+  } else if (stream.off) {
+    stream.off("error", listener);
+  }
+}
+
+function toError(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- stream errors cross an untyped event boundary
+  error: unknown
+) {
+  return error instanceof Error ? error : new Error(errorMessage(error));
+}
+
+async function settleStreamPromise(
+  result: PromiseLike<unknown>,
+  finish: (error?: Error | null) => void
+) {
   try {
-    io.stdout.write(text);
+    await Promise.resolve(result);
+    finish();
+  } catch (error) {
+    finish(toError(error));
+  }
+}
+
+function writeWithSettlement(
+  stream: EventStream,
+  text: string,
+  withCallback: boolean
+) {
+  // oxlint-disable-next-line promise/avoid-new -- stream completion is bridged from Node events/callbacks into a promise
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const onError = (error: Error | null) => {
+      finish(error ?? new Error("stream error"));
+    };
+    const finish = (error?: Error | null, keepListener = false) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+
+      if (keepListener) {
+        setImmediate(() => {
+          removeErrorListener(stream, onError);
+        });
+      } else {
+        removeErrorListener(stream, onError);
+      }
+
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+
+    stream.once("error", onError);
+
+    try {
+      const result = withCallback
+        ? stream.write(text, (error?: Error | null) =>
+            finish(error ?? null, Boolean(error))
+          )
+        : stream.write(text);
+
+      if (isPromiseLike(result)) {
+        void settleStreamPromise(result, finish);
+      } else if (!withCallback) {
+        setImmediate(() => finish());
+      }
+    } catch (error) {
+      finish(toError(error));
+    }
+  });
+}
+
+async function writeChunk(output: CliOutput, text: string) {
+  if (text.length === 0) {
+    return;
+  }
+
+  const stream = asEventStream(output);
+
+  if (!stream) {
+    const result = output.write(text);
+
+    if (isPromiseLike(result)) {
+      await Promise.resolve(result);
+    }
+
+    return;
+  }
+
+  const callbackStyle = isNodeWritable(stream)
+    ? true
+    : Reflect.get(stream.write, "length") >= 2;
+
+  await writeWithSettlement(stream, text, callbackStyle);
+}
+
+/** 集中式 stderr 写入：任何流错误都不会逃逸出 runCli。 */
+async function writeErr(io: ResolvedCliIO, message: string) {
+  try {
+    await writeChunk(io.stderr, message);
+
+    return true;
+  } catch (error) {
+    void error;
+
+    return false;
+  }
+}
+
+/** 写入 stdout；失败时报告到 stderr 并以 exit code 1 失败关闭。 */
+async function writeStdout(io: ResolvedCliIO, text: string) {
+  try {
+    await writeChunk(io.stdout, text);
 
     return 0;
   } catch (error) {
-    try {
-      io.stderr.write(`cj: cannot write stdout: ${errorMessage(error)}\n`);
-    } catch (stderrError) {
-      void stderrError;
-    }
+    await writeErr(io, `cj: cannot write stdout: ${errorMessage(error)}\n`);
 
     return 1;
   }
 }
 
-/**
- * 只读分析入口：输出 `analyzeProgram()` 的稳定 JSON 报告。
- *
- * 不执行输入、不修改 AST；`complete:false` / `truncated:true` 表示分析
- * 置信度，不是 CLI 失败，因此仍返回 0，除非解析或分析本身抛错。
- */
-function runAnalyzeCli(
+/** 只读分析入口：输出 `analyzeProgram()` 的稳定 JSON 报告。 */
+async function runAnalyzeCli(
   code: string,
   output: string | null,
   options: CliModel,
@@ -240,17 +436,13 @@ function runAnalyzeCli(
 ) {
   if (options.analysis.dynamicPath) {
     try {
-      const dynamic: JsonSerializable | undefined = JSON.parse(
-        readTextFile(options.analysis.dynamicPath)
+      options.analysis.dynamic = parseEvidenceObject(
+        options.analysis.dynamicPath,
+        "observations must be a JSON object"
       );
-
-      if (!isJsonObject(dynamic)) {
-        throw new Error("observations must be a JSON object");
-      }
-
-      options.analysis.dynamic = dynamic;
     } catch (error) {
-      io.stderr.write(
+      await writeErr(
+        io,
         `cj: cannot read ${options.analysis.dynamicPath}: ${errorMessage(error)}\n`
       );
 
@@ -268,21 +460,18 @@ function runAnalyzeCli(
     // BigInt values are handled by the CLI's JSON writer replacer.
     report = toSerializable(reportValue) as JsonSerializable;
   } catch (error) {
-    io.stderr.write(`cj: ${errorMessage(error)}\n`);
+    await writeErr(io, `cj: ${errorMessage(error)}\n`);
 
     return 1;
   }
 
-  let text;
+  let text: string;
 
   try {
-    text = `${JSON.stringify(
-      report,
-      jsonReplacer,
-      options.format.compact ? 0 : 2
-    )}\n`;
+    text = serializeJsonText(report, options.format.compact ? 0 : 2);
   } catch (error) {
-    io.stderr.write(
+    await writeErr(
+      io,
       `cj: cannot serialize analysis report: ${errorMessage(error)}\n`
     );
 
@@ -296,7 +485,7 @@ function runAnalyzeCli(
   try {
     writeTextFile(output, text);
   } catch (error) {
-    io.stderr.write(`cj: cannot write ${output}: ${errorMessage(error)}\n`);
+    await writeErr(io, `cj: cannot write ${output}: ${errorMessage(error)}\n`);
 
     return 1;
   }
@@ -314,7 +503,16 @@ async function runDeobfuscateCli(
   try {
     result = await deobfuscateAsync(code, toDeobfuscateOptions(options));
   } catch (error) {
-    io.stderr.write(`cj: ${errorMessage(error)}\n`);
+    await writeErr(io, `cj: ${errorMessage(error)}\n`);
+
+    return 1;
+  }
+
+  if (typeof result !== "string") {
+    await writeErr(
+      io,
+      "cj: cannot serialize deobfuscate output: result is not a string\n"
+    );
 
     return 1;
   }
@@ -326,7 +524,8 @@ async function runDeobfuscateCli(
   try {
     writeTextFile(options.output, result);
   } catch (error) {
-    io.stderr.write(
+    await writeErr(
+      io,
       `cj: cannot write ${options.output}: ${errorMessage(error)}\n`
     );
 
@@ -345,13 +544,112 @@ const verifiedModes = {
     cleanBundle(code, toCleanOptions(options)),
 };
 
-/**
- * 重建 / 还原共用的 fail-closed 输出路径。
- *
- * - `status === "verified"`：写输出 / stdout；
- * - `status === "unverified"`（显式 `--no-strict`）：写输出并在 stderr 提示；
- * - `status === "reverted"`：不写输出，返回退出码 1。
- */
+function auditStatusOf(status: string) {
+  if (
+    status === "verified" ||
+    status === "unverified" ||
+    status === "reverted"
+  ) {
+    return status;
+  }
+
+  return null;
+}
+
+function auditFailure(message: string) {
+  return { ok: false as const, message };
+}
+
+function validateRejection(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- mocked/library audit evidence is untrusted at the CLI boundary
+  value: unknown,
+  kind: string
+) {
+  if (!isJsonObject(value)) {
+    return auditFailure(`${kind} returned a malformed audit rejection`);
+  }
+
+  const unknown = Object.keys(value).find(
+    (key) => !KNOWN_REJECTION_FIELDS.has(key)
+  );
+
+  if (unknown) {
+    return auditFailure(
+      `${kind} returned a rejection with unknown field: ${unknown}`
+    );
+  }
+
+  const code = Reflect.get(value, "code");
+  const message = Reflect.get(value, "message");
+
+  if (typeof code !== "string" || code.trim().length === 0) {
+    return auditFailure(
+      `${kind} returned a rejection without a non-empty string code`
+    );
+  }
+
+  if (typeof message !== "string" || message.trim().length === 0) {
+    return auditFailure(
+      `${kind} returned a rejection without a non-empty string message`
+    );
+  }
+
+  return { ok: true as const, value: { code, message } };
+}
+
+function validateAuditResult(audit: AuditResult, kind: string) {
+  const status = auditStatusOf(audit.status);
+
+  if (!status) {
+    return auditFailure(
+      `${kind} returned unexpected audit status: ${JSON.stringify(audit.status)}`
+    );
+  }
+
+  const unknown = Object.keys(audit).find(
+    (key) => !KNOWN_AUDIT_FIELDS.has(key)
+  );
+
+  if (unknown) {
+    return auditFailure(
+      `${kind} returned an audit with unknown field: ${unknown}`
+    );
+  }
+
+  const rawRejection = Reflect.get(audit, "rejection");
+  const hasRejection =
+    Object.hasOwn(audit, "rejection") &&
+    rawRejection !== null &&
+    rawRejection !== undefined;
+
+  if (status === "verified") {
+    if (hasRejection) {
+      return auditFailure(
+        `${kind} returned verified status with contradictory rejection evidence`
+      );
+    }
+
+    return { ok: true as const, status, rejection: null };
+  }
+
+  if (!hasRejection) {
+    if (status === "reverted") {
+      return auditFailure(`${kind} reverted without rejection evidence`);
+    }
+
+    return { ok: true as const, status, rejection: null };
+  }
+
+  const rejection = validateRejection(rawRejection, kind);
+
+  if (!rejection.ok) {
+    return auditFailure(rejection.message);
+  }
+
+  return { ok: true as const, status, rejection: rejection.value };
+}
+
+/** 重建 / 还原共用的 fail-closed 输出路径。 */
 async function runVerifiedCli(
   kind: keyof typeof verifiedModes,
   code: string,
@@ -367,53 +665,47 @@ async function runVerifiedCli(
   try {
     result = asVerificationResult(await verifiedModes[kind](code, options));
   } catch (error) {
-    io.stderr.write(`cj: ${errorMessage(error)}\n`);
+    await writeErr(io, `cj: ${errorMessage(error)}\n`);
 
     return 1;
   }
 
   if (!result || typeof result.code !== "string") {
-    io.stderr.write(`cj: ${kind} returned a malformed result\n`);
+    await writeErr(io, `cj: ${kind} returned a malformed result\n`);
 
     return 1;
   }
 
   const audit: AuditResult | undefined = result.audit;
 
-  if (!audit || typeof audit.status !== "string") {
-    io.stderr.write(`cj: ${kind} returned a malformed audit result\n`);
+  if (
+    !audit ||
+    typeof audit !== "object" ||
+    Array.isArray(audit) ||
+    typeof audit.status !== "string"
+  ) {
+    await writeErr(io, `cj: ${kind} returned a malformed audit result\n`);
 
     return 1;
   }
 
-  const { rejection, status } = audit;
+  const validation = validateAuditResult(audit, kind);
+
+  if (!validation.ok) {
+    await writeErr(io, `cj: ${validation.message}\n`);
+
+    return 1;
+  }
+
+  const { status, rejection } = validation;
   let auditText: string | null = null;
 
   if (auditPath) {
     try {
-      auditText = `${JSON.stringify(audit, jsonReplacer, 2)}\n`;
+      auditText = serializeJsonText(audit, 2);
     } catch (error) {
-      io.stderr.write(
-        `cj: cannot write ${auditPath}: ${errorMessage(error)}\n`
-      );
-
-      return 1;
-    }
-  }
-
-  const writesOutput =
-    status === "verified" ||
-    (status === "unverified" &&
-      kind !== "clean" &&
-      options.verification.strict === false);
-  const stagedWrite =
-    writesOutput && output !== null && auditPath !== null && auditText !== null;
-
-  if (auditPath && auditText !== null && !stagedWrite) {
-    try {
-      writeTextFile(auditPath, auditText);
-    } catch (error) {
-      io.stderr.write(
+      await writeErr(
+        io,
         `cj: cannot write ${auditPath}: ${errorMessage(error)}\n`
       );
 
@@ -422,48 +714,72 @@ async function runVerifiedCli(
   }
 
   if (status === "reverted") {
-    if (!rejection) {
-      io.stderr.write(`cj: ${kind} reverted without rejection evidence\n`);
+    await writeAuditIfRequested(io, auditPath, auditText);
 
-      return 1;
-    }
+    await writeErr(
+      io,
+      `cj: ${kind} reverted (${rejection?.code ?? "unknown"}: ${rejection?.message ?? "unknown"}); input is unchanged\n`
+    );
 
-    io.stderr.write(
-      `cj: ${kind} reverted (${rejection.code}: ${rejection.message}); input is unchanged\n`
+    return 1;
+  }
+
+  if (
+    status === "unverified" &&
+    (kind === "clean" || options.verification.strict !== false)
+  ) {
+    await writeAuditIfRequested(io, auditPath, auditText);
+
+    await writeErr(
+      io,
+      kind === "clean"
+        ? `cj: ${kind} refused an unverified result (--clean is always strict)\n`
+        : `cj: ${kind} refused an unverified result without --no-strict\n`
     );
 
     return 1;
   }
 
   if (status === "unverified") {
-    if (kind === "clean" || options.verification.strict !== false) {
-      io.stderr.write(
-        kind === "clean"
-          ? `cj: ${kind} refused an unverified result (--clean is always strict)\n`
-          : `cj: ${kind} refused an unverified result without --no-strict\n`
-      );
-
-      return 1;
-    }
-
-    io.stderr.write(
+    await writeErr(
+      io,
       `cj: warning: ${kind} kept an unverified result (${rejection?.code ?? "unknown"})\n`
     );
   }
 
-  if (status !== "verified" && status !== "unverified") {
-    io.stderr.write(
-      `cj: ${kind} returned unexpected audit status: ${JSON.stringify(status)}\n`
-    );
-
-    return 1;
-  }
-
   if (!output) {
+    if (auditPath && auditText !== null) {
+      const auditStage = stageArtifact(auditPath, auditText);
+
+      if (!auditStage.ok) {
+        await reportArtifactFailure(io, auditStage.failure);
+
+        return 1;
+      }
+
+      const stdoutCode = await writeStdout(io, result.code);
+
+      if (stdoutCode !== 0) {
+        removeFileQuietly(auditStage.path);
+
+        return 1;
+      }
+
+      const failure = publishStagedArtifact(auditStage.path, auditPath);
+
+      if (failure) {
+        await reportArtifactFailure(io, failure);
+
+        return 1;
+      }
+
+      return 0;
+    }
+
     return writeStdout(io, result.code);
   }
 
-  if (stagedWrite && auditPath !== null && auditText !== null) {
+  if (auditPath && auditText !== null) {
     const failure = writeVerifiedArtifacts(
       output,
       result.code,
@@ -472,15 +788,7 @@ async function runVerifiedCli(
     );
 
     if (failure) {
-      io.stderr.write(
-        `cj: cannot write ${failure.path}: ${errorMessage(failure.error)}\n`
-      );
-
-      if (failure.rollback) {
-        io.stderr.write(
-          `cj: rollback failed: ${errorMessage(failure.rollback.error)}; previous audit preserved at ${failure.rollback.backupPath}\n`
-        );
-      }
+      await reportArtifactFailure(io, failure);
 
       return 1;
     }
@@ -491,7 +799,7 @@ async function runVerifiedCli(
   try {
     writeTextFile(output, result.code);
   } catch (error) {
-    io.stderr.write(`cj: cannot write ${output}: ${errorMessage(error)}\n`);
+    await writeErr(io, `cj: cannot write ${output}: ${errorMessage(error)}\n`);
 
     return 1;
   }
@@ -516,14 +824,30 @@ type StageResult =
 
 let artifactSequence = 0;
 
-function siblingTempPath(targetPath: string, kind: string) {
-  const resolved = path.resolve(targetPath);
-  const suffix = `${process.pid}.${(artifactSequence++).toString(36)}`;
+function resolvedSiblingTarget(targetPath: string) {
+  const absolute = path.resolve(targetPath);
+  const base = path.basename(absolute);
+  const parent = path.dirname(absolute);
 
-  return path.join(
-    path.dirname(resolved),
-    `.${path.basename(resolved)}.${suffix}.${kind}`
-  );
+  if (base === "" || base === "." || base === "..") {
+    return absolute;
+  }
+
+  try {
+    return path.join(realpathSync.native(parent), base);
+  } catch (error) {
+    void error;
+
+    return absolute;
+  }
+}
+
+function siblingTempPath(targetPath: string, kind: string) {
+  const resolved = resolvedSiblingTarget(targetPath);
+  const base = path.basename(resolved).slice(0, MAX_TEMP_BASENAME);
+  const suffix = `${process.pid}.${(artifactSequence++).toString(36)}.${randomBytes(8).toString("hex")}`;
+
+  return path.join(path.dirname(resolved), `.${base}.${suffix}.${kind}`);
 }
 
 function removeFileQuietly(filePath: string | null) {
@@ -538,19 +862,48 @@ function removeFileQuietly(filePath: string | null) {
   }
 }
 
+function errorCode(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node filesystem errors are untyped values
+  error: unknown
+) {
+  if (error && typeof error === "object") {
+    const code = Reflect.get(error, "code");
+
+    if (typeof code === "string") {
+      return code;
+    }
+  }
+
+  return null;
+}
+
+function ensureAbsent(filePath: string, label: string) {
+  try {
+    lstatSync(filePath);
+  } catch (statError) {
+    if (errorCode(statError) === "ENOENT") {
+      return;
+    }
+
+    throw statError;
+  }
+
+  throw new Error(`${label} destination already exists: ${filePath}`);
+}
+
 function stageArtifact(targetPath: string, contents: string) {
   const stagePath = siblingTempPath(targetPath, "stage");
-  let result: StageResult;
 
   try {
     writeStageFile(stagePath, contents, existingTargetMode(targetPath));
-    result = { ok: true, path: stagePath };
-  } catch (error) {
-    removeFileQuietly(stagePath);
-    result = { ok: false, failure: { path: targetPath, error } };
-  }
 
-  return result;
+    return { ok: true, path: stagePath } satisfies StageResult;
+  } catch (error) {
+    return {
+      ok: false,
+      failure: { path: targetPath, error },
+    } satisfies StageResult;
+  }
 }
 
 function existingTargetMode(targetPath: string) {
@@ -563,19 +916,19 @@ function existingTargetMode(targetPath: string) {
   }
 }
 
-/**
- * 独占创建并刷新暂存文件；已有目标文件的权限位在发布前保留，
- * 与 `writeTextFile()` 的原子替换语义一致。
- */
+/** 独占创建并刷新暂存文件，保留已有目标文件的权限位。 */
 function writeStageFile(
   stagePath: string,
   contents: string,
   mode: number | null
 ) {
   let handle: number | null = null;
+  let created = false;
 
   try {
     handle = openSync(stagePath, "wx", mode ?? 0o666);
+    created = true;
+
     writeFileSync(handle, contents, "utf8");
     fsyncSync(handle);
     closeSync(handle);
@@ -593,6 +946,10 @@ function writeStageFile(
       }
     }
 
+    if (created) {
+      removeFileQuietly(stagePath);
+    }
+
     throw error;
   }
 }
@@ -603,9 +960,11 @@ function backupExistingAudit(auditPath: string) {
   try {
     stats = lstatSync(auditPath);
   } catch (statError) {
-    void statError;
+    if (errorCode(statError) === "ENOENT") {
+      return null;
+    }
 
-    return null;
+    throw statError;
   }
 
   if (stats.isDirectory()) {
@@ -614,9 +973,20 @@ function backupExistingAudit(auditPath: string) {
 
   const backupPath = siblingTempPath(auditPath, "backup");
 
+  ensureAbsent(backupPath, "backup");
   renameSync(auditPath, backupPath);
 
   return backupPath;
+}
+
+function fsyncFile(filePath: string) {
+  const handle = openSync(filePath, "r+");
+
+  try {
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
 }
 
 function restoreBackup(backupPath: string | null, auditPath: string) {
@@ -630,22 +1000,32 @@ function restoreBackup(backupPath: string | null, auditPath: string) {
     return null;
   } catch (renameError) {
     const backupMode = existingTargetMode(backupPath);
+    const restoreStage = siblingTempPath(auditPath, "restore");
+    let created = false;
 
     try {
-      copyFileSync(backupPath, auditPath);
+      ensureAbsent(restoreStage, "restore staging");
+      created = true;
+      copyFileSync(backupPath, restoreStage);
 
       if (backupMode !== null) {
         try {
-          chmodSync(auditPath, backupMode);
+          chmodSync(restoreStage, backupMode);
         } catch (chmodError) {
           void chmodError;
         }
       }
 
+      fsyncFile(restoreStage);
+      renameSync(restoreStage, auditPath);
       removeFileQuietly(backupPath);
 
       return null;
     } catch (copyError) {
+      if (created) {
+        removeFileQuietly(restoreStage);
+      }
+
       return {
         backupPath,
         error: new Error(
@@ -655,6 +1035,60 @@ function restoreBackup(backupPath: string | null, auditPath: string) {
       };
     }
   }
+}
+
+function publishStagedArtifact(stagePath: string, targetPath: string) {
+  let backup: string | null = null;
+
+  try {
+    backup = backupExistingAudit(targetPath);
+  } catch (error) {
+    removeFileQuietly(stagePath);
+
+    return { path: targetPath, error };
+  }
+
+  try {
+    renameSync(stagePath, targetPath);
+  } catch (error) {
+    const rollback = restoreBackup(backup, targetPath);
+
+    removeFileQuietly(stagePath);
+
+    return artifactFailure(targetPath, error, rollback);
+  }
+
+  removeFileQuietly(backup);
+
+  return null;
+}
+
+async function writeAuditIfRequested(
+  io: ResolvedCliIO,
+  auditPath: string | null,
+  auditText: string | null
+) {
+  if (!auditPath || auditText === null) {
+    return;
+  }
+
+  const staged = stageArtifact(auditPath, auditText);
+  const failure = staged.ok
+    ? publishStagedArtifact(staged.path, auditPath)
+    : staged.failure;
+
+  if (failure) {
+    await reportArtifactFailure(io, failure);
+  }
+}
+
+function artifactFailure(
+  path: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- filesystem errors are carried as untrusted causes
+  error: unknown,
+  rollback: RollbackFailure | null
+) {
+  return rollback ? { path, error, rollback } : { path, error };
 }
 
 function publishStagedArtifacts(
@@ -682,9 +1116,7 @@ function publishStagedArtifacts(
     removeFileQuietly(auditStage);
     removeFileQuietly(outputStage);
 
-    return rollback
-      ? { path: auditPath, error, rollback }
-      : { path: auditPath, error };
+    return artifactFailure(auditPath, error, rollback);
   }
 
   try {
@@ -696,9 +1128,7 @@ function publishStagedArtifacts(
 
     removeFileQuietly(outputStage);
 
-    return rollback
-      ? { path: outputPath, error, rollback }
-      : { path: outputPath, error };
+    return artifactFailure(outputPath, error, rollback);
   }
 
   removeFileQuietly(backup);
@@ -706,12 +1136,7 @@ function publishStagedArtifacts(
   return null;
 }
 
-/**
- * 先落盘审计与输出的暂存文件，再依次发布审计与输出。
- *
- * 保持“审计写失败不产出输出”的约束，同时保证输出写失败时不会留下
- * 本次运行的审计文件（已有审计文件回滚到原内容）。
- */
+/** 先暂存审计与输出，再依次发布；输出写失败时回滚审计。 */
 function writeVerifiedArtifacts(
   outputPath: string,
   outputContents: string,
@@ -738,6 +1163,23 @@ function writeVerifiedArtifacts(
     outputStage.path,
     outputPath
   );
+}
+
+async function reportArtifactFailure(
+  io: ResolvedCliIO,
+  failure: ArtifactFailure
+) {
+  await writeErr(
+    io,
+    `cj: cannot write ${failure.path}: ${errorMessage(failure.error)}\n`
+  );
+
+  if (failure.rollback) {
+    await writeErr(
+      io,
+      `cj: rollback failed: ${errorMessage(failure.rollback.error)}; previous audit preserved at ${failure.rollback.backupPath}\n`
+    );
+  }
 }
 
 // SAFETY: catch clauses expose unknown by design; this normalizer narrows it.
@@ -768,6 +1210,65 @@ const isJsonObject = ((value: unknown) =>
   typeof value === "object" &&
   !Array.isArray(value)) as IsJsonObject;
 
+interface JsonTreeState {
+  nodes: number;
+}
+
+function parseEvidenceObject(filePath: string, rootMessage: string) {
+  const raw = readTextFile(filePath);
+
+  if (Buffer.byteLength(raw, "utf8") > MAX_EVIDENCE_JSON_BYTES) {
+    throw new Error(`JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`);
+  }
+
+  const parsed: unknown = JSON.parse(raw);
+
+  if (!isJsonObject(parsed)) {
+    throw new Error(rootMessage);
+  }
+
+  validateJsonTree(parsed, 0, { nodes: 0 });
+
+  return parsed;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive JSON input boundary validation
+function validateJsonTree(value: unknown, depth: number, state: JsonTreeState) {
+  if (depth > MAX_EVIDENCE_JSON_DEPTH) {
+    throw new Error(
+      `JSON input exceeds maximum depth ${MAX_EVIDENCE_JSON_DEPTH}`
+    );
+  }
+
+  state.nodes += 1;
+
+  if (state.nodes > MAX_EVIDENCE_JSON_NODES) {
+    throw new Error(
+      `JSON input exceeds maximum node count ${MAX_EVIDENCE_JSON_NODES}`
+    );
+  }
+
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      validateJsonTree(entry, depth + 1, state);
+    }
+
+    return;
+  }
+
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) {
+      throw new Error(`forbidden JSON key: ${key}`);
+    }
+
+    validateJsonTree(Reflect.get(value, key), depth + 1, state);
+  }
+}
+
 /** Structural result exposed by restore, rebuild, and clean before narrowing. */
 interface VerificationSource {
   code: string;
@@ -781,5 +1282,14 @@ function asVerificationResult(value: VerificationSource) {
 
 // 只有作为可执行入口时才运行；被测试 import 时不产生副作用。
 if (import.meta.main) {
-  process.exitCode = await runCli(process.argv.slice(2));
+  try {
+    process.exitCode = await runCli(process.argv.slice(2));
+  } catch (error) {
+    process.exitCode = 1;
+    try {
+      await writeChunk(process.stderr, `cj: fatal: ${errorMessage(error)}\n`);
+    } catch (writeError) {
+      void writeError;
+    }
+  }
 }

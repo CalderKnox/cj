@@ -31,6 +31,16 @@ vi.mock(import("node:fs"), async (importOriginal) => {
     typeof to === "string" &&
     to === fsState.auditPath;
 
+  const isRollbackCopy = (
+    source: Parameters<typeof actualCopyFileSync>[0],
+    destination: Parameters<typeof actualCopyFileSync>[1]
+  ) =>
+    fsState.auditPath !== null &&
+    typeof source === "string" &&
+    source.includes(".backup") &&
+    typeof destination === "string" &&
+    destination.includes(".restore");
+
   // SAFETY: the wrapper preserves the real renameSync signature; only
   // rollback rename calls targeting the current audit are intercepted.
   const renameSync = ((
@@ -51,11 +61,7 @@ vi.mock(import("node:fs"), async (importOriginal) => {
     destination: Parameters<typeof actualCopyFileSync>[1],
     mode?: Parameters<typeof actualCopyFileSync>[2]
   ) => {
-    if (
-      fsState.failRollbackCopy &&
-      typeof destination === "string" &&
-      destination === fsState.auditPath
-    ) {
+    if (fsState.failRollbackCopy && isRollbackCopy(source, destination)) {
       throw new Error("EIO: simulated rollback copy failure");
     }
 

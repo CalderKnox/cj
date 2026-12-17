@@ -92,7 +92,7 @@ describe("restore CLI", () => {
           inputPath,
           "--restore",
           "--replays",
-          "1",
+          "2",
           "-o",
           outputPath,
           "--audit",

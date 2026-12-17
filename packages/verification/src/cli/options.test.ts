@@ -358,9 +358,12 @@ describe("normalized value parsing", () => {
     expect(() =>
       parseArgs(["in.js", "--max-passes", "9007199254740992"])
     ).toThrow("positive integer");
-    expect(
-      parseArgs(["in.js", "--max-passes", "9007199254740991"]).engine.maxPasses
-    ).toBe(Number.MAX_SAFE_INTEGER);
+    expect(() =>
+      parseArgs(["in.js", "--max-passes", "9007199254740991"])
+    ).toThrow(/at most 10000/);
+    expect(parseArgs(["in.js", "--max-passes", "10000"]).engine.maxPasses).toBe(
+      10_000
+    );
   });
 
   it("normalizes boolean modifiers", () => {
