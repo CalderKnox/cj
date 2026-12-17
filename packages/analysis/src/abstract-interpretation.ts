@@ -196,6 +196,7 @@ export function runAbstractInterpretation(
     solved.converged,
     solved.inStates,
     impreciseScope,
+    missingNodes.size > 0,
     bindingTable,
     runOptions
   );
@@ -203,7 +204,8 @@ export function runAbstractInterpretation(
     cfg,
     solved.converged,
     branchFeasibility,
-    impreciseScope
+    impreciseScope,
+    missingNodes.size > 0
   );
   const { limitations, complete } = collectAbstractLimitations(
     hazards,
@@ -281,7 +283,7 @@ function createAbstractTransfer(
 
     if (!node) {
       missingNodes.add(id);
-      return state;
+      return createEntryState();
     }
 
     if (id === cfg.entry) {
@@ -309,6 +311,7 @@ function collectBranchFeasibility(
   converged: boolean,
   inStates: ReadonlyMap<number, AbstractState>,
   impreciseScope: boolean,
+  graphIncomplete: boolean,
   bindingTable: BindingTable,
   runOptions: AbstractRunOptions
 ) {
@@ -316,6 +319,12 @@ function collectBranchFeasibility(
 
   for (const node of cfg.nodes) {
     if (!hasRefinementEdges(node, cfg)) {
+      continue;
+    }
+
+    if (graphIncomplete) {
+      // 缺失 CFG 节点时不能给出任何确定性分支结论。
+      branchFeasibility.set(node.id, "both");
       continue;
     }
 
@@ -349,11 +358,12 @@ function collectAbstractFindings(
   cfg: FunctionCFG,
   converged: boolean,
   branchFeasibility: ReadonlyMap<number, Feasibility>,
-  impreciseScope: boolean
+  impreciseScope: boolean,
+  graphIncomplete: boolean
 ) {
   const findings: AbstractFinding[] = [];
 
-  if (!converged) {
+  if (!converged || graphIncomplete) {
     return findings;
   }
 
