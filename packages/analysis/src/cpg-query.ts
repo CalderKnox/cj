@@ -236,7 +236,7 @@ export function cpgReachable(
   const kinds = options.kinds ? new Set(options.kinds) : null;
   const direction = options.direction === "in" ? "in" : "out";
   const maxNodes = positiveInteger(options.maxNodes, 10_000);
-  const validStarts = normalizeStarts(starts).filter((id) =>
+  const validStarts = parseStarts(starts).ids.filter((id) =>
     index.byId.has(id)
   );
   let truncated = validStarts.length > maxNodes;
@@ -344,7 +344,16 @@ function slice(
     }
   };
 
-  for (const id of normalizeStarts(starts)) {
+  const parsedStarts = parseStarts(starts);
+  const startsMalformed = parsedStarts.malformed;
+  let unknownStart = false;
+
+  for (const id of parsedStarts.ids) {
+    if (!index.byId.has(id)) {
+      unknownStart = true;
+      continue;
+    }
+
     enqueueData(id);
   }
 
@@ -454,8 +463,12 @@ function slice(
   const limitations = ["cpg-slice-may"];
   const wellFormed = Array.isArray(cpg.nodes) && Array.isArray(cpg.edges);
 
-  if (!wellFormed) {
+  if (!wellFormed || startsMalformed) {
     limitations.push("cpg-slice-malformed");
+  }
+
+  if (unknownStart) {
+    limitations.push("cpg-slice-start-unknown");
   }
 
   if (truncated) {
@@ -472,7 +485,12 @@ function slice(
     schemaVersion: 1,
     direction,
     nodes: [...selected].sort(compareNodeIds),
-    complete: !truncated && wellFormed && cpg.complete === true,
+    complete:
+      !truncated &&
+      wellFormed &&
+      !startsMalformed &&
+      !unknownStart &&
+      cpg.complete === true,
     truncated,
     limitations: [...new Set(limitations)].sort(compareText),
   };
@@ -671,12 +689,23 @@ export function cpgProgramDependenceEdges(cpg: CpgQueryGraph) {
   return result;
 }
 
-function normalizeStarts(starts: readonly string[] | string) {
+function parseStarts(starts: readonly string[] | string) {
   const values: readonly unknown[] = Array.isArray(starts) ? starts : [starts];
+  let malformed = typeof starts !== "string" && !Array.isArray(starts);
+  const ids: string[] = [];
 
-  return [...new Set(values.filter((value) => typeof value === "string"))].sort(
-    compareNodeIds
-  );
+  for (const value of values) {
+    if (typeof value === "string") {
+      ids.push(value);
+    } else {
+      malformed = true;
+    }
+  }
+
+  return {
+    ids: [...new Set(ids)].sort(compareNodeIds),
+    malformed,
+  };
 }
 
 function asList<Entry>(value: readonly Entry[] | null | undefined) {
