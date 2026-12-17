@@ -682,11 +682,57 @@ async function runAgainstExistingEvidence(
   const beforeManifest = hashJson(manifest);
   const approver = parsed.approver ?? manifest.options?.approver ?? null;
   const note = parsed.note ?? manifest.options?.note ?? null;
+  const bindingMismatch =
+    manifest.configHash !== contextOptions.configHash ||
+    manifest.corpusHash !== contextOptions.corpusHash;
+
+  if (bindingMismatch) {
+    const ctx = createContext({
+      ...contextOptions,
+      environment,
+      manifest,
+      artifacts,
+      writer: null,
+      options: {
+        ...contextOptions.options,
+        updateBaseline: false,
+        approver,
+        note,
+      },
+    });
+    const result = await runStage(command, ctx);
+    const exitCode = result.status === "pass" ? 0 : 1;
+
+    if (parsed.json) {
+      stdout.write(
+        `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
+      );
+    } else {
+      stdout.write(renderStandaloneSummary(command, result, evidenceDir));
+      stdout.write("\n");
+    }
+
+    return exitCode;
+  }
+
+  const commandIndex = STAGE_ORDER.indexOf(command);
+  const removedStages: readonly StageName[] = STAGE_ORDER.slice(
+    commandIndex + 1
+  );
+
+  for (const stage of removedStages) {
+    delete artifacts[stage];
+    fs.rmSync(path.join(evidenceDir, stageFile(stage)), {
+      force: true,
+    });
+  }
 
   manifest.options = { ...manifest.options, approver, note };
 
   const presentStages = new Set<string>([
-    ...(manifest.stages ?? []),
+    ...(manifest.stages ?? []).filter(
+      (stage) => !removedStages.some((removed) => removed === stage)
+    ),
     ...STAGE_ORDER.filter((stage) => artifacts[stage]),
     command,
   ]);
@@ -701,8 +747,8 @@ async function runAgainstExistingEvidence(
       manifest.writtenAt = new Date().toISOString();
       writeJsonAtomic(path.join(evidenceDir, "run-manifest.json"), manifest);
       rebaseExistingChain(evidenceDir, artifacts, manifest, {
-        configHash: contextOptions.configHash,
-        corpusHash: contextOptions.corpusHash,
+        configHash: manifest.configHash ?? contextOptions.configHash,
+        corpusHash: manifest.corpusHash ?? contextOptions.corpusHash,
       });
     }
 
