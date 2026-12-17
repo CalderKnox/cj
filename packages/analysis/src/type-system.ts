@@ -230,7 +230,7 @@ export function inferTypes(context: TypeSystemContext = {}) {
     if (!abstract) {
       limitations.add("types-abstract-missing");
       complete = false;
-    } else if (abstract.complete === false) {
+    } else if (abstract.complete !== true) {
       limitations.add("types-abstract-incomplete");
       complete = false;
 
