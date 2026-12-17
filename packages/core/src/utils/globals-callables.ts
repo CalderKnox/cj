@@ -1,6 +1,12 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import {
+  arrayIndexFromKey,
+  patternContainsIdentifier as patternContainsTarget,
+  staticMemberKey,
+} from "./globals-alias-values.js";
+
 /** Candidate function value together with the scope used to resolve its body. */
 export interface CallableInfo {
   readonly node: t.Function;
@@ -120,7 +126,7 @@ export const callableInfosOfExpression: CallableInfosOfExpression = (
     return callableInfosOfMember(node, scope, seen);
   }
 
-  if (t.isCallExpression(node)) {
+  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
     return callableInfosReturnedByCall(node, scope, seen);
   }
 
@@ -197,7 +203,7 @@ const expressionValueSources: ExpressionValueSources = (node, scope, seen) => {
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const key = staticCallableMemberKey(node);
+    const key = staticMemberKey(node);
 
     return key == null
       ? []
@@ -470,7 +476,7 @@ const callableInfosOfPath: CallableInfosOfPath = (path, seen) => {
   }
 
   if (path.isMemberExpression() || path.isOptionalMemberExpression()) {
-    const key = staticCallableMemberKey(path.node);
+    const key = staticMemberKey(path.node);
 
     return key == null
       ? []
@@ -732,7 +738,7 @@ const callableInfosOfMemberObject: CallableInfosOfMemberObject = (
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const innerKey = staticCallableMemberKey(node);
+    const innerKey = staticMemberKey(node);
 
     if (innerKey == null) {
       return [];
@@ -790,7 +796,7 @@ type CallableInfosOFMember = (
 ) => CallableInfo[];
 
 const callableInfosOfMember: CallableInfosOFMember = (node, scope, seen) => {
-  const key = staticCallableMemberKey(node);
+  const key = staticMemberKey(node);
 
   if (key == null) {
     return [];
@@ -1027,7 +1033,7 @@ const callableInfosFromBindingMemberWrites: CallableInfosFromBindingMemberWrites
         continue;
       }
 
-      if (staticCallableMemberKey(memberPath.node) !== key) {
+      if (staticMemberKey(memberPath.node) !== key) {
         continue;
       }
 
@@ -1051,30 +1057,6 @@ const callableInfosFromBindingMemberWrites: CallableInfosFromBindingMemberWrites
 
     return results;
   };
-
-function staticCallableMemberKey(
-  node: t.MemberExpression | t.OptionalMemberExpression
-) {
-  if (!node.computed && node.property?.type === "Identifier") {
-    return node.property.name;
-  }
-
-  if (node.computed && node.property?.type === "StringLiteral") {
-    return node.property.value;
-  }
-
-  if (node.computed && node.property?.type === "NumericLiteral") {
-    return String(node.property.value);
-  }
-
-  return null;
-}
-
-function arrayIndexFromKey(key: string) {
-  return /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))
-    ? Number(key)
-    : null;
-}
 
 type CallableInfosFromRawObject = (
   node: t.ObjectExpression,
@@ -1187,39 +1169,6 @@ function unwrapExpressionNode(node: t.Node | null | undefined) {
 
   return null;
 }
-
-type PatternContainsTarget = (pattern: t.Node, target: t.Identifier) => boolean;
-
-const patternContainsTarget: PatternContainsTarget = (pattern, target) => {
-  if (t.isIdentifier(pattern)) {
-    return pattern.name === target.name;
-  }
-
-  if (t.isAssignmentPattern(pattern)) {
-    return patternContainsTarget(pattern.left, target);
-  }
-
-  if (t.isRestElement(pattern)) {
-    return patternContainsTarget(pattern.argument, target);
-  }
-
-  if (t.isObjectPattern(pattern)) {
-    return pattern.properties.some((property) =>
-      t.isObjectProperty(property)
-        ? patternContainsTarget(property.value, target)
-        : t.isRestElement(property) &&
-          patternContainsTarget(property.argument, target)
-    );
-  }
-
-  if (t.isArrayPattern(pattern)) {
-    return pattern.elements.some(
-      (element) => element != null && patternContainsTarget(element, target)
-    );
-  }
-
-  return false;
-};
 
 type DefaultExpressionsForBinding = (
   pattern: t.Node,
