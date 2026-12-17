@@ -116,9 +116,15 @@
 ### PO-1..PO-7 第七轮加固补充
 
 - `packages/engine/src/quickjs-sandbox.ts` 对构造选项做有限 / 有界归一化并冻结 limits（含 `stats()` 副本），同源码 `prepare` / `prepareReplays` / `evaluate` 使用 single-flight Promise，重放未完成前不会发布 direct 成功；引导脚本结果在 `finally` 释放并验证预期全局，中断预算只使用归一化值。
-- `packages/engine/src/closed.ts` 要求 `core` / `timers` / `performance` shim 并通过虚拟时钟与 performance 探针（源码上限不足以执行探针时跳过探针但保留配置 / shim 校验）；`packages/engine/src/sandbox.ts` 使用粘性 disposal Promise 并检查全部委托方法的 disposed 状态。
+- `packages/engine/src/closed.ts` 要求 `core` / `timers` / `performance` shim 并通过虚拟时钟与 performance 探针（第八轮起 per-expression 探针最小化；`maxSourceLength` 不足以容纳探针或基线 `Object.keys(globalThis)` 不可读时失败关闭并抛出错误，setup 异常释放 sandbox；不再静默跳过探针）；`packages/engine/src/sandbox.ts` 使用粘性 disposal Promise 并检查全部委托方法的 disposed 状态。
 - `packages/engine/src/shim/environment.ts` 按依赖顺序规范化 / 去重 shim；`packages/engine/src/shim/config.ts` 拒绝非数组 shim、非法 location scheme / 派生字段矛盾、非原始对象 / getter，并严格校验嵌套 section；`packages/engine/src/shim/installers/core.ts` 校验 bootstrap 变异后置条件，`crypto.ts` 使用真实 view 且单次读取字段，`storage.ts` 补齐 Proxy traps 与原型键保护，`timers.ts` 捕获初始 Promise / microtask 路径；`packages/engine/src/verify/runner.ts` 要求探针未截断 / 超时 / 异步错误、计入 digest 并恢复可变状态，`packages/engine/src/verify/probes/timing.ts` 使用相对时钟 / 状态无关采样。
 - `packages/engine/src/runtime/{limits,normalize,dump}.ts` 归一化安全整数预算、限制 drain 计数，并在 dump 中按安全整数边界限制深度 / 节点 / 字符串与循环；`prelude-serializer.ts` 在 guest 端按 `maxStringLength` 截断日志文本。
+
+### PO-1..PO-8 第八轮加固补充
+
+- `packages/engine/src/runtime/{limits,normalize,dump,serialize,result}.ts` 对 timeout / 内存 / 栈 / 字符串 / 源码 / 重放 / 直接执行预算应用实用上限与正整数校验（`timeoutMs` ≤ 86_400_000、`maxSourceLength` ≤ 67_108_864、栈 ≤ 512 KiB、结果深度 ≤ 256、重放 / 直接执行 ≤ 100_000 与 256 MiB；`memoryLimitBytes` 与 `maxLogEntries` 保留允许零的非负语义），拒绝非正 decoder limits、指数级共享子树、超大 bigint 字符串（`MAX_BIGINT_BITS = 65_536`）与超限描述；`runtime/contracts.ts` 增加可选 `EngineEvaluation.asyncOnlyTruncated`；`packages/engine/src/runtime/{quickjs,vm}.ts` 校验无效 advance / drain 输入（直接运行时 `advance()` 抛 `TypeError`，drain 按上限裁剪并标记 truncated；sandbox facade 对非法参数失败关闭），捕获首个异步错误并把丢弃 / 溢出 / 定时器结算错误标记为截断，同时避免把宿主异常归因到 guest，QuickJS 拒绝 `strings: false` 与 `wasm: true` 的 `codeGeneration` 并校验畸形值。
+- `packages/engine/src/closed.ts` 与 `packages/engine/src/equivalence.ts` 区分异步错误导致的 `asyncOnlyTruncated` 与硬截断：仅当两侧稳定且两侧均为 `asyncOnlyTruncated` 时，同指纹才判 `equivalent`、不同判 `different`，其余截断（硬截断或仅单侧异步截断）保持 `inconclusive`；`quickjs-wasi` 模块加载失败后清除 rejected 缓存以便重试，QuickJS setup 失败时释放 VM，`quickjs-sandbox.ts` 统一缓存淘汰与重放 / 直接执行预算。
+- `packages/engine/src/shim/installers/{document,intl,intl-formatters,intl-types,network,platform,webapi,webapi-media}.ts` 使 Intl 格式化按解析 locale 本地化（数值 / 日期分隔符、复数与相对时间）、支持 cookie `expires` 过期删除，并把 Request / WebSocket / Worker / EventSource / DOMRect / MessageChannel / BroadcastChannel / Notification / WebRTC / MediaSource / DOMException 状态迁到 WeakMap 支撑的原型访问器；`packages/engine/src/verify/runner.ts` 与 `packages/engine/src/verify/probes/{identity,native,timing,types,state}.ts` 把完整探针定义哈希进 `PROBE_SET_HASH`、新增 guest 侧状态控制器以在 `begin` / `end` 间恢复 timer / cookie / storage / 内建与窗口状态、校验畸形 outcome / 日志条目 / 布尔标志、描述 Map / Set / typed array 内容、按 seeded entropy 验证 `crypto.randomUUID`，并依据配置校验 locale / plugin / native 实例访问器行为（`ProbeConfig` 新增可选 `locale`；`ProbeNavigatorConfig` 新增可选 `productSub` / `plugins`）。
 
 ## 4. 形式化证明（z3）
 

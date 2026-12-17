@@ -142,6 +142,11 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 - stdout / stderr 写入统一处理同步 / 异步错误与 EPIPE；`--audit` 先校验状态白名单、矛盾字段与 rejection 结构，再与 stdout 组成事务发布：stdout 失败不会留下声称 verified 的审计文件。
 - 输出同级临时文件与备份按父目录 realpath 命名，截断 basename 并使用随机后缀；备份冲突、非 ENOENT 的 `lstat` 失败与恢复暂存失败均失败关闭。
 
+### 5.2 第八轮加固补充
+
+- stdout / stderr 写入支持 2 参数 / 3 参数 / rest-arity / 零 arity 回调式 writer 与 Node Writable 回调流，正确等待回调而不是提前合成成功；`--audit` 的 `evidenceBinding` 字段被纳入已知审计字段，未验证审计在 `--no-strict` 下仍保留 rejection 证据，动态证据文件在解析前按字节预算拒绝超大输入。
+- `bundle-cj.mjs` / `clean-cj-dist.mjs` 在失败回滚时保留已保存 dist、只在回滚成功后清理 `movedOld`、校验输入前先获取构建锁并拒绝编译树意外 symlink；`fetch-real-corpus.mjs` 严格解析选项、合并未选中的历史条目的 failures、限制响应体与临时文件名。
+
 ## 6. 退出码与报告判读
 
 - **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示

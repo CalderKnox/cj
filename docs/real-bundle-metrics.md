@@ -118,7 +118,7 @@ node packages/verification/dist/reconstruction/real-cli.js --execute \
 pnpm reconstruct:real
 ```
 
-机器可读输出包含 `corpusHash`、`configHash`、`metrics` 与逐条 `results`； `corpusHash` 绑定每个条目的 id / sha256 / bytes，`configHash` 绑定 replays、timer horizon、timeout、execute 与 limit。
+机器可读输出包含 `corpusHash`、`configHash`、`metrics` 与逐条 `results`； 第八轮起 `corpusHash` 绑定 manifest 的 schema / generatedAt / 字节范围、每个条目的规范化元数据与经重新校验的 sha256 / bytes、排序后的 failures、`limit` 与完整运行配置，`configHash` 绑定该配置（replays、timer horizon、timeout、execute 与 limit）。
 
 ## 5. 基线（2026-12-12）
 
@@ -191,3 +191,5 @@ pnpm build
 - `CHANGELOG.md` 与 `ontology/facts/cj-facts.ttl`（若新增可执行能力或观测面）。
 
 第七轮加固：`scripts/fetch-real-corpus.mjs` 校验包名 / 版本 / 元数据路径与 manifest 条目，限制 HTTPS host 白名单、手动重定向跳数与字节预算，拒绝符号链接 / 非普通缓存文件，并以独占临时文件原子写入 bundle 与 manifest；`scripts/bundle-cj.mjs` 在临时目录构建后整体交换 dist、拒绝并发构建与固定路径 symlink，并递归扫描所有 chunk 的 `@cj/*` 泄漏；`scripts/clean-cj-dist.mjs` 使用同一构建锁与原子回收。
+
+第八轮加固：`packages/verification/src/reconstruction/real-corpus.ts` 对 manifest / entries / failures / 路径 / 字节范围 / 重复条目做严格校验并重新核对源文件 SHA-256 与字节数，`corpusHash` 绑定条目验证结果、failures、limit 与 config，`real-cli.ts` 未知参数 / 缺失值 / 非法数值失败关闭并以独占临时文件原子写入结果；`scripts/{bundle-cj,clean-cj-dist}.mjs` 在构建锁内拒绝过新或不可读锁误删、回收遗留旧 dist、过滤临时 / 隐藏条目并拒绝编译树中的意外 symlink；`scripts/fetch-real-corpus.mjs` 严格解析选项、`--only` 合并保留未选中条目与历史 failures、原子写入保留文件模式并限制响应体与临时文件大小；`packages/verification/src/optimization/{cfa-scale-benchmark,investigate-bundle-benchmark}.ts` 严格解析选项与边界并把请求身份和文件摘要绑定进结果行。

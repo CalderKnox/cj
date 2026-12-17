@@ -70,7 +70,7 @@
   时刻；总回调数受 `limits.maxTimerCallbacks` 约束，宿主排空
   轮次受 `limits.maxTimerDrainRounds` 约束。这三个 limits 与 `timeoutMs` 等一起进入 `configHash`，两侧必须一致。
 
-判定：任一侧观测被截断或配置不一致 → `inconclusive`；任一侧重放不稳定 → `unstable`；两侧稳定且指纹相同 → `equivalent`；否则 `different`。 `inconclusive` 在 `strict` 下按失败处理，不默认为等价。`replays >= 2` 才
+判定：任一侧观测被硬截断或配置不一致 → `inconclusive`（仅当两侧稳定且两侧均为 `asyncOnlyTruncated` 异步错误截断时，可按指纹相同判 `equivalent`、不同判 `different`）；任一侧重放不稳定 → `unstable`；两侧稳定且指纹相同 → `equivalent`；否则 `different`。 `inconclusive` 在 `strict` 下按失败处理，不默认为等价。`replays >= 2` 才
 声明 `replay-stability` 保证；`replays = 1` 仍可比较但不会检测稳定性。
 
 明确不观测：超出上述窗口或回调预算仍未结算的 timeout / interval / frame / idle callback，以及自调度超过预算的队列。它们会进入快照或排空结果并被标记
@@ -81,11 +81,13 @@
 
 ### R4 证据
 
-- 审计绑定 `inputHash` / `outputHash` / `runtime.configHash` / `runtime.environmentHash` / `seed`。
+- 审计绑定 `inputHash` / `outputHash` / `runtime.configHash` / `runtime.environmentHash` / `seed`；clean 沙箱路径另附 `evidenceBinding`：`originalHash` / `prepareHash` / `outputHash` / `originalSourceHash` / `prepareSourceHash` / `finalSourceHash` 与 `dynamicSource`（请求 runtimeTrace / fuzz 时为 `"original"`，否则 `null`）。
 - 形式化证明与对抗矩阵由 `packages/verification/src/rebuild/formal.test.ts` 与 `packages/verification/src/rebuild/adversarial.test.ts` 覆盖，审计的 `rebuild.audit.proofs[].laws` 记录对应定律标签（L1a/L1b/L2a/L2b/L3，由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 发出）。
 - V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价、重放稳定性与裁决证据。
 
-恢复守卫补充（第七轮加固）：inline 通过 `packages/restore/src/transformer/inline/program-facts.ts` 在每次 Program 进入 / 退出重建动态作用域与全局成员写事实，拒绝直接 eval / Function / with 并消除跨 pass AST 缓存顺序依赖；statement / reduction 拒绝 for-head 词法声明外提、IIFE var→let 早读 TDZ、重复参数 / 参数名冲突与参数替换写目标；expression 补齐字面量一元异常、静态初始化 TDZ、延迟类字段捕获边界、脚本全局自写 / 右值折叠成员写证据、decoder mapped-arguments 静态索引守卫、函数源码强转、Error.stack、非新鲜本地别名成员写守卫与别名持久状态扩展；解码器保留本地 `arguments` 别名缓存与动态索引以兼容旋转表；class 拒绝 directive octal、反射 `Reflect.get` 方法 / 动态逃逸；async 拒绝非简单参数、动态 eval / Function、动态 define `then` 与全局反射读取；control-flow 拒绝 dropped-branch Annex B 函数声明；webpack 拒绝闭包捕获 wrapper 局部绑定；`packages/restore/src/transformer/expression/decoder-check-write-target.ts` 允许参数与 `arguments` 别名本地写入，保留其他本地别名拒绝。
+恢复守卫补充（第七轮加固）：inline 通过 `packages/restore/src/transformer/inline/program-facts.ts` 在每次 Program 进入 / 退出重建动态作用域与全局成员写事实，拒绝直接 eval / Function / with 并消除跨 pass AST 缓存顺序依赖；statement / reduction 拒绝 for-head 词法声明外提、IIFE var→let 早读 TDZ、重复参数 / 参数名冲突与参数替换写目标；expression 补齐字面量一元异常、静态初始化 TDZ、延迟类字段捕获边界、脚本全局自写 / 右值折叠成员写证据、decoder mapped-arguments 静态索引守卫、函数源码强转、Error.stack、非新鲜本地别名成员写守卫与别名持久状态扩展；解码器保留本地 `arguments` 别名缓存与动态索引以兼容旋转表；class 拒绝 directive octal、反射 `Reflect.get` 方法 / 动态逃逸；async 拒绝非简单参数、动态 eval / Function、动态 define `then` 与全局反射读取；control-flow 拒绝 dropped-branch Annex B 函数声明；webpack 拒绝闭包捕获 wrapper 局部绑定；`packages/restore/src/transformer/expression/decoder-check-write-target.ts` 仅在参数由 `arguments` 赋值或所有调用点实参均为可证明的新鲜字面量 / 对象 / 数组 / 本地值时允许参数本地写入，拒绝 spread 调用与重绑定，保留其他本地别名拒绝。
+
+恢复守卫补充（第八轮加固）：`packages/restore/src/model/contract.ts` 以 Program 作用域收集 hoisted `var` / block function / import / class 声明种类，扩展 CJS `exports` / `module.exports` / `Object.defineProperty` / `Object.defineProperties` / `Reflect.set` / `Reflect.defineProperty` / `Object.assign` / `__defineGetter__` / `__defineSetter__` / 可选调用与导出表达式的别名检测，并失败关闭内部绑定导出、动态读、宿主观察与声明种类变化；`packages/restore/src/transformer/expression/{decoder-check-member,decoder-check-write-target,decoder-safety,static-initializer}.ts` 限制解码器可用的确定性内建成员（`Math` 仅允许 `abs` / `ceil` / `clz32` / `floor` / `fround` / `imul` / `max` / `min` / `round` / `sign` / `trunc`，拒绝超越函数与 `localeCompare` / `toLocale*` 等 locale 敏感成员）、区分容器来源与函数 / Error 来源、要求参数调用的新鲜实参、拒绝把 `this` 合并入静态初始化器，并保留合法 decoder 调用与静态 Error 字段。`packages/restore/src/clean.ts` 强制 `dynamicEval:false` 预处理、在原始 clean 输入上重新采集 runtimeTrace / fuzz 并写入 `evidenceBinding`（`originalHash` / `prepareHash` / `outputHash` / `originalSourceHash` / `prepareSourceHash` / `finalSourceHash` 与 `dynamicSource`）；`runtime-instrument.ts` 捕获脚本全局 `globalThis` 绑定、防止 guest 篡改探针、要求 `trusted` 才标记 `complete` 并披露 eval / Function / string timer / with 未插桩代码；`runtime-fuzz.ts` 在 trace 被篡改或不完整时标记 `CaseRecord.complete=false` 与结果 inconclusive；`output-lint.ts` 固定最小 spawn 环境、把环境 / 配置描述纳入 `outputLintConfigHash`，并按 code + severity + 规范化 message 匹配诊断；`packages/restore/src/model/decision.ts` 从 evidence 派生并归一化冲突的 evidence hash、合并同 verdict 实质细节并计入冲突，`reduction-observability.ts` 追踪赋值 / 返回 / 计算键对象字面量 accessor，`verified-reduction.ts` 在重放前拒绝带 `unresolvedHiddenCall` 的候选。
 
 #### R4.1 精细化裁决日志（`audit.adjudication`）
 
@@ -120,7 +122,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 `anchorId`、去重与预算：
 
-- 同一 `anchorId` 重复记录且 `verdict` 相同：忽略。
+- 同一 `anchorId` 重复记录且 `verdict` 相同：细节完全相同则忽略；否则按排序后的确定性 JSON 对象合并 evidence / scope，`check` 取最大，`code` / `evidenceHash` 取最大或在 evidence 合并后重算，实质细节（`code` / `evidence` / `evidenceHash` / `scope`）不同时累加 `summary.conflicts`。
 - `verdict` 冲突：按 `reject > defer > accept` 收敛，并累加 `summary.conflicts`。
 - 聚合始终基于**完整内存日志**。默认上限为 `packages/restore/src/model/decision.ts` 的 `MAX_DECISIONS`；超过上限时 `suppressed = max(0, entries.length - maxDecisions)`、`truncated = suppressed > 0`，
   但只截断序列化的 `decisions`，`summary.accept / reject / defer` 仍是完整计数。
@@ -205,7 +207,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 若输入（或其重建候选）出现直接 `eval` / `with`，整个阶段 fail closed：`audit.reduction = { status: "skipped", reason: "direct-eval" | "with-statement" }`，不生成任何候选。动态名称解析下，删除 / 桩化无法仅由封闭运行时重放观察证明等价。
 
-删除 / 改写范围覆盖原型写入、accessor 实际求值、环境对象内部非枚举状态等**仍不能由封闭运行时完整证明**的写入的候选被**保守静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、内建构造器的原型别名与内建原型实参调用）、非枚举 / accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`）、`__proto__` 赋值（普通对象与对象字面量）以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。结果图与新全局的自有非枚举属性 / 描述符标志已由 P3-B 观测，但这里保留静态拒绝作为额外保守层，不把运行时观测当作唯一证据。判定沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与未重绑定别名（`var alias = install`、`var fn = helpers.install`）、IIFE、`new` / 可选调用 / 标签模板，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性访问解析到对应函数：setter 体内的隐藏写入使赋值、复合赋值、更新表达式、for-in/of 目标、解构赋值、对象展开及 `Object.assign` / `Reflect.set` 等写入点，getter 体内的隐藏写入使读取、解构 / 展开及 `Object.values` / `Object.entries` / `JSON.stringify` 等读取点同样不可删除。目标对象、描述符与 accessor 函数支持未重绑定的静态别名；`delete` 不触发 getter / setter。无法静态解析的成员调用、参数传递、回调与动态代码等边只由重放接受，并记入 `unresolved-hidden-effect-edge`；重放不能证明这些隐藏通道未被改写。指纹观测完成值、异常、日志、全局自有字符串 / 符号键（含非枚举与描述符标志）、受监控的环境描述符、存储 / 位置状态与定时器。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
+删除 / 改写范围覆盖原型写入、accessor 实际求值、环境对象内部非枚举状态等**仍不能由封闭运行时完整证明**的写入的候选被**保守静态拒绝**：原型命名空间写入（`X.prototype.m = …`、`Object.defineProperty(X.prototype, …)`、内建构造器的原型别名与内建原型实参调用）、非枚举 / accessor 描述符（`Object.defineProperty` 缺省 `enumerable: false`、`get` / `set`、`defineProperties` 描述符表、`__defineGetter__` / `__defineSetter__`）、`__proto__` 赋值（普通对象与对象字面量）以及 `Object.setPrototypeOf` / `Reflect.setPrototypeOf` 原型链替换。结果图与新全局的自有非枚举属性 / 描述符标志已由 P3-B 观测，但这里保留静态拒绝作为额外保守层，不把运行时观测当作唯一证据。判定沿**静态可解析的调用边**做传递闭包：函数声明、函数值绑定与未重绑定别名（`var alias = install`、`var fn = helpers.install`）、IIFE、`new` / 可选调用 / 标签模板，以及对象字面量的静态方法调用（`obj.method()`）；候选范围调用的函数（含跨层调用）体内含上述写入时同样静态拒绝。静态可确定的 accessor（`Object.defineProperty` / `defineProperties`、`__defineSetter__` / `__defineGetter__`、对象字面量 `get` / `set` 方法）按属性访问解析到对应函数：setter 体内的隐藏写入使赋值、复合赋值、更新表达式、for-in/of 目标、解构赋值、对象展开及 `Object.assign` / `Reflect.set` 等写入点，getter 体内的隐藏写入使读取、解构 / 展开及 `Object.values` / `Object.entries` / `JSON.stringify` 等读取点同样不可删除。目标对象、描述符与 accessor 函数支持未重绑定的静态别名；`delete` 不触发 getter / setter。无法静态解析的成员调用、参数传递、回调与动态代码等边若保留隐藏写入候选，候选在重放前以 `unresolved-hidden-effect` 拒绝（并记入 `unresolved-hidden-effect-edge` 审计限制）；重放不能证明这些隐藏通道未被改写。指纹观测完成值、异常、日志、全局自有字符串 / 符号键（含非枚举与描述符标志）、受监控的环境描述符、存储 / 位置状态与定时器。静态拒绝计入 `audit.staticRefused`，不进入重放预算。该计数按每轮候选收集各计一次：同一源码构造在后续轮次重新生成时会再次计入，因为跨轮候选没有稳定的源码偏移身份；它是拒绝事件数，不是去重后的候选数。
 
 ### R5.2 接受条件
 
@@ -227,7 +229,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 `converged` 只在 `stopReason === "fixed-point"`（本轮没有任何可接受候选）时为 `true`；`round-budget` / `candidate-budget` / `accepted-budget` 表示预算耗尽，审计不再声称收敛。动态作用域 skip 时 `stopReason` 为 `dynamic-scope`。
 
-`limitations` 披露无法由静态证明消除的不确定性：接受至少一个未证明不可达的 `stub-function-body` 时加入 `replay-only-stub-reachability`；程序存在隐藏写入函数、且被接受的不可观测敏感候选范围内含静态不可解析调用时加入 `unresolved-hidden-effect-edge`；动态作用域 skip 时为 `["dynamic-scope"]`。这些值同时合并进 `restoreProgram()` 顶层 `audit.limitations`。
+`limitations` 披露无法由静态证明消除的不确定性：接受至少一个未证明不可达的 `stub-function-body` 时加入 `replay-only-stub-reachability`；程序存在隐藏写入函数时，对被拒绝的未解析隐藏调用候选记录 `unresolved-hidden-effect-edge` 和 `unresolved-hidden-effect` 审计标志；动态作用域 skip 时为 `["dynamic-scope"]`。这些值同时合并进 `restoreProgram()` 顶层 `audit.limitations`。
 
 ### R5.4 验收样本
 

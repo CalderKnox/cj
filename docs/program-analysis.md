@@ -15,7 +15,7 @@
 
 `js.call` + `eff` 的单一权威提取已完成。效果格、调用形状 / 解析 / 调用边界各由哪个模块拥有，以及它们在 taxonomy 中的基础设施登记，以 `packages/analysis/src/taxonomy.ts`、`packages/verification/src/analysis/taxonomy.test.ts` 与本体为准。
 
-`analyzeProgram()` 的报告字段、顺序与值保持不变。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
+`analyzeProgram()` 的报告字段与顺序保持不变；第八轮起部分更严格语义（如 `dataflow.complete` 与 CPG completeness）会改变默认报告中的 `complete` 值，`packages/verification/src/analysis/fixtures/analyze-golden.json` 已同步。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
 
 ## 为什么需要它
 
@@ -165,6 +165,10 @@ const dataflow = buildDataFlow(program, { references });
 - 分析报告排序使用 UTF-16 码元而非 locale；summary 的 byLayer / byCode 键按确定性顺序输出。
 
 - 第七轮加固：taint 规格归一化 `window.` / `globalThis.` / `global.` / `self.` 前缀与重复 `global:`，裸 sanitizer / sink 不再匹配任意成员路径（仅精确全局调用与安全方法白名单，sanitizer 不得压制 sink/source）；非法的 source/sink 集合显式拒绝。taint header 合并递归自调用 seeds，校验 callgraph 边端点并记录 `callgraph-incomplete`；entryState 校验 sources / provenance / flags；call boundary 在无法验证 capturedKeys 时失效全部绑定；callgraph `maxCalls` 严格正整数并拒绝悬空目标（`dangling-target`）。`lattice.ts` 的 `solveMonotone` 校验节点 / 方向 / 边端点与 entryIds，缺失邻接不注入 entryState 且不排队越界节点，支持 bottom；`op-ast.ts` 对未知表达式保守返回 `mayBeObject=true`；`eff.ts` 拒绝未知 effect 类别；IR lift / digest / print 校验形状、循环 / 深度与 trivia 安全键并保持类型区分；DUG 的 `createIntraNodeFlow` 要求同 bindingKey + accessPath；`reference-path.ts` 过滤空洞路径；`ir.ts` 校验 binding table / references 对应关系。
+
+- 第八轮加固：taint 的 `reachableIds` 不再把显式空 / 畸形可达集合退化为全部节点；dataflow `complete` 覆盖全部记录的 limitations（含 var / function hoist、字段 / 动态成员、外部写与异常边）；CPG 的 lossy CDG / callgraph / def-use 限制（含 `cpg-dataflow-incomplete`）与 CPG verifier 对非普通原型对象 / 数组（内置 exotic 与自定义类实例，数组须 `Array.prototype`、对象须 `Object.prototype` 或 `null` 原型）、畸形 start 类型（`cpg-slice-malformed`）/ 未知 start id（`cpg-slice-start-unknown`）的切片失败关闭。符号执行与抽象解释对缺失 CFG 节点标记 `missing-node`：符号执行额外置 `truncated=true` 并 `complete=false`，抽象解释置 `complete=false`（无 `truncated` 字段）；`isFeasible([])` 与畸形约束返回 `unknown`，符号对象字面量的 `__proto__` 作为自有数据属性建模。类型系统要求显式 `complete: true`；probe plan 拒绝畸形 symbolic / incomplete abstract，cross-validation 校验 CFG / 结果形状并严格传播 incomplete，fuzz 校验 seed 身份与有限可行路径数，dynamic 容忍并标记畸形 abstract map，insight judgement 对 degraded / contradictory 结论不再报告低风险，restore-evidence 按底层 `high` / `medium` 或非 sound-within-bounds 升级 `medium` 风险并继承 `complete` / 限制；抽取转移 / 可行 / 发现 / 限制与比较辅助函数以满足复杂度门禁。
+
+- 第八轮核心原语：descriptor 别名稳定性、条件 / 逻辑 / 可选调用内建解析、全局对象成员原型别名、getter 本地值与 spread 通配、边界值补充 `-0`、支配者工作预算按首前驱与交集跳计费、路径冲突逐路径大小写检查与模块 direct eval 绑定写；复用 `patternContainsIdentifier` / `arrayIndexFromKey` / `staticMemberKey` 共享实现以消除重复函数。
 
 ## 快照事实契约
 

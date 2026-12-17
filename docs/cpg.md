@@ -54,7 +54,7 @@ node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 2. 在反向 CFG（根为 `exit`）上复用 `packages/core/src/shared/dominators.ts` 的 immediate-dominator 求解器，按逆后序运行 Cooper–Harvey–Kennedy，得到直接后支配者 `ipdom`；反向可达与逆后序由 `packages/core/src/shared/graph-traversal.ts` 的共享图原语构造。
 3. 对每条 CFG 边 `(Y, Z)`，若 `Z` 不后支配 `Y`，从 `Z` 沿 `ipdom` 上溯到 `ipdom(Y)`（不含）之间的节点控制依赖于 `Y`。
 
-`try/catch/finally` 的异常地点在本仓库的 CFG 中本就是保守过近似（只有显式 `throw` 建异常边）；CPG 继承该过近似并记 `cpg-cdg-exception-approximate`，但不因此宣称 CDG 不完整。CDG 不是路径
+`try/catch/finally` 的异常地点在本仓库的 CFG 中本就是保守过近似（只有显式 `throw` 建异常边）；CPG 继承该过近似并记 `cpg-cdg-exception-approximate`，第八轮起该近似同时令 `cdgComplete=false` 与上层 `complete=false`。CDG 不是路径
 可行性或等价性证明。
 
 ## 定义-使用（DUG / DFG）
@@ -67,6 +67,7 @@ node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 - `FLOWS_TO` 是语句内部“读取 → 定义”的保守补充，用于 `x = x + 1` / `x++` 一类切片精度；它不是 Joern 的 AST/DDG 边。
 
 - 第七轮加固：同节点 `FLOWS_TO` 仅为相同 `bindingKey` 与 `accessPath` 的 use → definition 发射，避免多变量语句产生伪流边；dug / reference-path 过滤空洞路径与错误绑定。
+- 第八轮加固：CPG 的 CDG / callgraph / def-use dataflow limitations（含 `cpg-dataflow-incomplete`）会令上层 `complete=false`；CPG verifier 拒绝非普通原型对象 / 数组（内置 exotic 与自定义类实例；数组须 `Array.prototype`、对象须 `Object.prototype` 或 `null` 原型）；查询切片区分畸形 start 类型（`cpg-slice-malformed`）与未知 start id（`cpg-slice-start-unknown`），缺失节点 / 空可达集合不再被当作全图。
 
 ## 查询与切片
 
@@ -100,7 +101,7 @@ const slice = cpgBackwardSlice(report.cpg, useNodeId, { maxNodes: 5000 });
 
 `cpg-verify.ts` 在构建结束时检查 id 唯一性、端点存在、重复边、作用域
 （CFG / CDG / REACHING_DEF 不跨函数）、REF 绑定一致性与 JSON 安全（祖先环被拒绝，非环共享引用允许，JSON 深度上限 `MAX_JSON_DEPTH = 128`；null / 非对象 / 非数组 / null 条目 / 非有限数字失败关闭，边去重键涵盖 labels / role / resolution / bindingKey）；任何结构
-诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。`cpg-query.ts` 的 `cpgCalleesOf` 按数值 `cfgId` 匹配并拒绝非 Function / NaN target，畸形图返回 `cpg-slice-malformed` 且 complete=false；PDG 控制边与查询节点排序使用确定性规范顺序（`compareNodeIds` 兜底），不依赖宿主 locale 或插入顺序；`cpg-mlir.ts` 对 `constructor` / `__proto__` 等原型名按 `cpg.unknown` 渲染，report 序列化不会把 CPG 节点误判为 Babel AST。
+诊断都会并入 `limitations` 并令 `complete=false`，但图仍返回。`cpg-query.ts` 的 `cpgCalleesOf` 按数值 `cfgId` 匹配并拒绝非 Function / NaN target，畸形图返回 `cpg-slice-malformed`、未知 start id 返回 `cpg-slice-start-unknown` 且 complete=false；PDG 控制边与查询节点排序使用确定性规范顺序（`compareNodeIds` 兜底），不依赖宿主 locale 或插入顺序；`cpg-mlir.ts` 对 `constructor` / `__proto__` 等原型名按 `cpg.unknown` 渲染，report 序列化不会把 CPG 节点误判为 Babel AST。
 
 报告里的 `cpg` 对象包含 `structureComplete`、`callComplete`、`dugComplete`、 `cdgComplete`、`complete`、`truncated`、`limitations` 与 `diagnostics`。这些
 标志只描述 CPG 自身，不改变 pass 的删除 / 等价判断；`pnpm vv` 仍是完成定义。

@@ -67,7 +67,7 @@
 - `canonicalExactRate`：`reconstruct(original)` 与 `reconstruct(obfuscated)` 是否到达同一**证明规范形**。这是主指标，因为规范形每一步都有证书。
 - `rawExactRate`：重建结果是否连原始里的冗余也逐字恢复。次要指标；原始本身
   可能包含可折叠的 `||`、逗号前缀等，不能作为唯一目标。
-- `oraclePassRate`：V8 / QuickJS / reference 三者一致。
+- `oraclePassRate`：V8 / QuickJS / reference 三者在适用方向上一致；分母只计 `oracleApplicable` 的方向（`benchmark.ts` 报告为 `oracleApplicableCases`），不适用方向（如 indirect refuse 的 reconstruction oracle、capability case 的两个 oracle）记为 `null` 并从分母与门禁中剔除。
 - `certificatePassRate`：所有证书都能被独立校验器重新证明。
 - `programCanonicalExactRate`：CFF 程序级规范形的恢复率。规范形由 `restoreProgram` 给出（strict rebuild + 封闭运行时等价验证，`replays >= 2`）； original 与 obfuscated 两侧都必须 `verified` 且输出逐字节相同。它与表达式
   的 Z3 证明规范形是**不同证据类别**，作为独立指标报告，不并入 `canonicalExactRate`。
@@ -80,7 +80,7 @@
 ### 4.1 尚未完成的测量
 
 - **人工标注的残留 gold set**：当前 `residue` 是语义标记计数，尚未计算 precision / recall；在接入人工标注前，不得把残留数当作主指标。
-- **test262**：`EXTERNAL_CORPORA`（`packages/verification/src/reconstruction/oracle.ts`）把它声明为可选外部语料，v8 与 quickjs-wasi 两个 oracle 始终必需；
+- **test262**：`EXTERNAL_CORPORA`（`packages/verification/src/reconstruction/oracle.ts`）把它声明为可选外部语料，v8 与 quickjs-wasi 两个 oracle 在每个适用方向上必需，逐方向 `oracleApplicable: false` 的 N/A 情况跳过并排除出 oracle 分母与 `corpusHash` 门禁；
   离线默认路径不伪造 conformance 结果。
 - **控制流程序的重建**：CFF 只有封闭运行时验证的规范形，不是 statement-level 的 Z3 证明，因此 CFF 的 `canonicalExact` 不参与表达式主指标；无出口环、多入口环与循环体内再分支仍拒绝还原。
 - **程序级语料族**：native-source、alias-table 等各族语料只有程序级闭环境证据，没有 Z3 证书；各族覆盖的范围与不折的条件见 §8 的逐族声明。
@@ -91,25 +91,27 @@
 
 1. 规则只产生**候选**；
 2. `proveRewrite()` 对**整个表达式**做翻译验证：`Not(before = after)` 在 `bound` 内 UNSAT 才接受；
-3. 证书包含 `before/after` 源码、规范化树、假设、Z3 结果；
+3. 证书包含 `before/after` 源码、规范化树、规则 id（须属于 `RULES`）、假设、Z3 证据元数据（solver / result / sort / variables）与结果；
 4. `checkCertificate()` 独立重解析、重规范化、重证明；不信任重写器的内部树；
 5. `reconstructExpression()` 维护 `seen` 集合，禁止循环；每一步都重新证明。
 
-证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。第六轮起证书校验拒绝缺失假设、非正 / 非整数边界，并使用 `max(certBound, callerBound)` 重新验证。
+证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。第六轮起证书校验拒绝缺失假设、非正 / 非整数边界；第八轮起调用方 `bound` 作为上界（证书边界必须为安全正整数且 `certBound <= callerBound`，否则 `invalid-bound`）并在 `certBound` 重新证明，同时校验规则 id 与证据元数据与重证明结果一致，解析 / 规范化 / 证明错误统一包装为 `invalid-certificate`。
 
 第七轮加固：`fidelity.ts` 区分数组 / 非数组树距离，regexp token 显式保留 pattern/flags，数值 token 保留精确十进制值，解析失败返回 `ok:false` 指标而非抛出，零大小 ratio 返回 0；`cli-output.ts` 校验序列化字符串并在同步 / 异步失败时设置非零退出码；`packages/verification/src/reconstruction/cases/contract.ts` 校验 seed / index 并对所有生成变体运行 `validateCaseOutput`；`packages/verification/src/rebuild/helpers.ts` 要求 `execute` 两侧均 ok 且未截断 / 超时；`optimization` 基准校验所有数值参数、限制子进程资源并把失败传播到退出码。
+
+第八轮加固：`packages/verification/src/reconstruction/oracle.ts` 为 QuickJS 观测加入 `timedOut` / `droppedLogs` / `asyncError` 分类，拒绝超时或执行错误被当作相等，畸形表达式两侧同样失败也不匹配（程序运行期异常仅在指纹相等且非 Syntax/CoreSubset 错误时匹配，reference oracle 永不匹配错误）；`expression-core.ts` 只允许白名单与有限安全整数，拒绝 BigInt、未知节点与溢出折叠；`certificate.ts` 校验规则 / 假设 / 证据元数据 / 安全边界与独立重证明，并把解析 / 规范化错误包装为 `invalid-certificate`。`benchmark.ts` 校验 count / seed / bounds / thresholds，绑定 provenance、证书链、originalCanonical 与 obfuscatedReconstructed oracle 证据，把不适用方向记为 `null`（如 indirect refuse 的 reconstruction oracle、capability case 的两个 oracle）并剔除出 `oraclePassRate` 与 `corpusHash` 门禁，在 indirect accept 中要求非空心 accept 证据与启用 / 禁用 audit 输出哈希绑定；generator / case module 拒绝不安全 seed / index；CLI 仅在两个方向均不适用时显示 `n/a`（部分不适用使用可适用 oracle 结果），`packages/verification/src/vv/validate/reconstruction.ts` 跳过 `oracleApplicable: false` 方向。`real-corpus.ts` / `real-cli.ts` 校验 manifest / entries / failures / 路径 / 字节 / SHA-256 / 重复条目，`corpusHash` 绑定 manifest 条目校验结果、failures、limit 与 config，real CLI 严格解析选项与上限并在报告状态非 pass 时退出 1；`optimization/{cfa-scale-benchmark,investigate-bundle-benchmark}.ts` 严格解析选项边界并把请求身份与文件摘要绑定进结果行。
 
 ## 6. 独立 oracle 与观测面
 
 `packages/verification/src/reconstruction/oracle.ts`（第六轮加固：sandbox / evaluate 基础设施失败返回 oracleError / error 状态并失败关闭；缺失 / 非法环境标识符拒绝，截断或超时观测不再按相同结果匹配；benchmark 的 `corpusHash` 覆盖全部用例、provenance 哈希绑定实际内容、阈值与计数严格校验；证书要求正数整数边界并独立验证假设）：
 
-| oracle      | 引擎                      | 观测面                        |
-| ----------- | ------------------------- | ----------------------------- |
-| `node`      | Node 内置 V8（`node:vm`） | 完成值、异常、console、超时   |
-| `quickjs`   | quickjs-wasi（独立 VM）   | 返回原始值、异常、日志、截断  |
-| `reference` | CJ-Core 参考语义          | 原始值 / 异常（仅表达式子集） |
+| oracle | 引擎 | 观测面 |
+| --- | --- | --- |
+| `node` | Node 内置 V8（`node:vm`） | 完成值、异常、console、超时 |
+| `quickjs` | quickjs-wasi（独立 VM） | 返回原始值、异常、日志、`timedOut` / `droppedLogs` / `asyncError`、截断 |
+| `reference` | CJ-Core 参考语义 | 原始值 / 异常（仅表达式子集；不匹配错误） |
 
-表达式在 oracle 中会被**预置环境**包裹（`var a=...; (expr);`），避免两侧都因 `ReferenceError` 而“匹配”的假通过。`kind: "program"` 时 reference 显式标记 `skipped`，不把未覆盖当作通过。
+表达式在 oracle 中会被**预置环境**包裹（`var a=...; (expr);`），避免两侧都因 `ReferenceError` 而“匹配”的假通过；畸形或报错的表达式即使两侧失败完全相同也判不匹配。`kind: "program"` 时 reference 显式标记 `skipped`，不把未覆盖当作通过；数值字面量与边界必须是有限安全整数，BigInt、未知节点与溢出均被拒绝。
 
 ## 7. 运行
 
