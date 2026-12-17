@@ -15,7 +15,12 @@ import type { StageArtifact } from "./evidence.js";
 import { collectEnvironment, collectWorktree } from "./harness/environment.js";
 import type { VvEnvironment } from "./harness/environment.js";
 import { execute } from "./harness/execute.js";
-import { describeValue, hashJson, sha256 } from "./harness/stable.js";
+import {
+  describeValue,
+  hashJson,
+  sha256,
+  stableStringify,
+} from "./harness/stable.js";
 import type { TestRunner } from "./harness/test-runner.js";
 import {
   DEFAULT_CONFIG,
@@ -1118,5 +1123,28 @@ describe("V&V evidence writer persistence", () => {
       sha256(`${genesis}:${computePayloadHash(persisted)}`)
     );
     expect(persisted?.evidence?.chainHash).toBe(writer.chainHash);
+  });
+});
+
+describe("stable JSON evidence", () => {
+  it("hashes indexed entries even when an array shadows map", () => {
+    const results = Object.assign([{ status: "fail", id: 1 }], {
+      map: () => [],
+    });
+
+    expect(stableStringify(results)).toBe('[{"id":1,"status":"fail"}]');
+    expect(hashJson(results)).toBe(hashJson([{ id: 1, status: "fail" }]));
+    expect(hashJson(results)).not.toBe(hashJson([]));
+  });
+
+  it("coerces a fractional array proxy length like JSON", () => {
+    const array = new Proxy([1, 2], {
+      get: (target, key) => (key === "length" ? 1.5 : Reflect.get(target, key)),
+    });
+    expect(stableStringify(array)).toBe(JSON.stringify(array));
+    const invalid = new Proxy([], {
+      get: (_, key) => (key === "length" ? Infinity : undefined),
+    });
+    expect(() => stableStringify(invalid)).toThrow(TypeError);
   });
 });

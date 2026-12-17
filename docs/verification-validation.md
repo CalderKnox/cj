@@ -131,7 +131,7 @@ chainHash     = sha256(previousChain + ":" + payloadHash)
 
 规范化 JSON 使用 UTF-16 码元排序（不依赖宿主 locale），并以自有数据属性保留 `__proto__` 键；证据 payload hash 同样按自有属性计算，避免原型污染与字段遗漏；序列化遵循 JSON 的 `toJSON` 与装箱原始值拆箱语义（Date 等产物与 JSON 往返一致）；受控循环引用按 JSON TypeError 拒绝；`node:util` 品牌检查按内部品牌分类（伪造 `Symbol.toStringTag` 按普通对象处理），无效 Date 描述为 `Date(Invalid Date)` 且不抛出。`packages/verification/src/vv/validate/runtime-monitor.ts` 对每个用例独立克隆并深冻结选项，分类克隆失败与就地 mutation；重建 oracle 的同一错误比较同时核对 name / code / 规范化 message。
 
-新运行与重跑共用 `persistStage()`：阶段文件原子替换成功后才更新内存中的链与阶段记录。新运行的 manifest 写入失败时，不发布新摘要或写入时间。
+新运行与重跑共用 `persistStage()`：阶段文件原子替换成功后才更新内存中的链与阶段记录。新运行的 manifest 写入失败时，不发布新摘要或写入时间。规范化数组按初始长度逐项读取，不调用输入数组上的 `map`。
 
 `confirm` 会独立重算 payload / chain，并检查每份产物的 `meta.configHash`、`meta.corpusHash` 与 manifest 一致。 `accept` 再用 `confirm.evidence.chainHash` 独立校验一次。确认阶段自己的
 详细链信息（genesis、逐步 payload / chain、参与阶段）保存在 `05-confirm.json` 的 `chain` 字段；`evidence` 字段统一由证据写入器维护。

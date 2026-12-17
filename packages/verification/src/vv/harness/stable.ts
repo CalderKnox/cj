@@ -144,9 +144,18 @@ function sortDeep(
     stack.add(resolved);
 
     try {
-      return resolved.map((entry, index) =>
-        sortDeep(entry, String(index), stack)
-      );
+      // JSON 按初始长度读取索引，不调用数组自带的 map 或迭代器。
+      const length = Math.trunc(resolved.length);
+      if (length > 0xff_ff_ff_ff) {
+        throw new TypeError("Invalid JSON array length");
+      }
+      const items: Normalized[] = [];
+
+      for (let index = 0; index < length; index++) {
+        items.push(sortDeep(resolved[index], String(index), stack));
+      }
+
+      return items;
     } finally {
       stack.delete(resolved);
     }
