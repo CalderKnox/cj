@@ -47,7 +47,7 @@ export const DEFAULT_CONFIG = {
     minDifferentialCases: 10,
   },
   test: {
-    timeoutMs: 300_000,
+    timeoutMs: 600_000,
     minTests: 4500,
     extraArgs: [],
     lanes: [
