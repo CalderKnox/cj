@@ -234,34 +234,40 @@ export async function runVerify(ctx: StageContext) {
 
   const checkSummary = summarizeChecks(cases);
   const failed = cases.filter((testCase) => testCase.status === "fail").length;
-  const coverageOk = semantic.executed >= config.minDifferentialCases;
+  const minDifferentialCases = config.minDifferentialCases;
+  const validMinimum =
+    Number.isInteger(minDifferentialCases) && minDifferentialCases > 0;
+  const coverageOk = validMinimum && semantic.executed >= minDifferentialCases;
 
-  const validateRun =
-    ctx.config.validate?.enabled === false
-      ? emptyLaneRun()
-      : await runLaneSet(
-          // SAFETY: validate lanes share the same run context; their inferred
-          // literal result types widen severity to string, which defeats the
-          // generic Lane check without changing runtime behavior.
-          VALIDATE_LANES as readonly Lane<StageContext>[],
-          ctx,
-          {
-            enabled: ctx.config.validate.lanes,
-          }
-        );
+  const validateEnabled = ctx.config.validate?.enabled !== false;
+  const validateLanes = ctx.config.validate?.lanes ?? [];
+  const validateRun = validateEnabled
+    ? await runLaneSet(
+        // SAFETY: validate lanes share the same run context; their inferred
+        // literal result types widen severity to string, which defeats the
+        // generic Lane check without changing runtime behavior.
+        VALIDATE_LANES as readonly Lane<StageContext>[],
+        ctx,
+        {
+          enabled: validateLanes,
+        }
+      )
+    : emptyLaneRun();
+
+  const validateOk =
+    !validateEnabled ||
+    (validateLanes.length > 0 && !laneHasFailures(validateRun.summary));
 
   return {
-    status:
-      failed > 0 || !coverageOk || laneHasFailures(validateRun.summary)
-        ? "fail"
-        : "pass",
+    status: failed > 0 || !coverageOk || !validateOk ? "fail" : "pass",
     cases,
     semantic,
     validation,
     validations: validateRun.lanes,
     coverage: {
       executed: semantic.executed,
-      required: config.minDifferentialCases,
+      required: minDifferentialCases,
+      validMinimum,
       ok: coverageOk,
     },
     differential: {
@@ -271,7 +277,8 @@ export async function runVerify(ctx: StageContext) {
       empty: semantic.empty,
       coverage: {
         executed: semantic.executed,
-        required: config.minDifferentialCases,
+        required: minDifferentialCases,
+        validMinimum,
         ok: coverageOk,
       },
     },
@@ -284,7 +291,8 @@ export async function runVerify(ctx: StageContext) {
       checksByName: checkSummary.byName,
       validations: {
         ...validateRun.summary,
-        enabled: ctx.config.validate?.enabled !== false,
+        enabled: validateEnabled,
+        configured: validateLanes.length,
         missingLanes: validateRun.missing,
       },
     },

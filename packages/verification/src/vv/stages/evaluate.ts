@@ -76,8 +76,8 @@ const LANE_TOTAL_KEYS = [
  * - 与 verify 产物联动的语义 / 幂等 / 确定性通过率；
  * - 可解释的质量评分与阈值裁决。
  *
- * 任一阈值不满足则阶段失败。缺少 verify 时相关阈值记为 skip，由验收阶段
- * 强制要求 verify 证据。
+ * 任一阈值不满足或无法计算（skip）则阶段失败，与 strict 无关。缺少 verify 时
+ * 相关阈值记为 skip，由验收阶段强制要求 verify 证据。
  */
 export async function runEvaluate(ctx: StageContext) {
   const { thresholds } = ctx.config.evaluate;
@@ -175,7 +175,7 @@ export async function runEvaluate(ctx: StageContext) {
   const determinismRate = rateOfCheck(verify, "deterministic");
 
   const checks: ThresholdCheck[] = [];
-  addThreshold(checks, "minCases", metrics.length, thresholds.minCases, ">=");
+  addCasesThreshold(checks, metrics.length, thresholds.minCases);
   addThreshold(
     checks,
     "minSemanticPassRate",
@@ -266,11 +266,10 @@ export async function runEvaluate(ctx: StageContext) {
     }
   }
 
-  const strictSkip =
-    Boolean(ctx.config?.strict) && thresholdSummary.skipped > 0;
+  const skippedThresholds = thresholdSummary.skipped > 0;
 
   return {
-    status: thresholdSummary.failed > 0 || strictSkip ? "fail" : "pass",
+    status: thresholdSummary.failed > 0 || skippedThresholds ? "fail" : "pass",
     metrics,
     thresholds: checks,
     summary: {
@@ -293,6 +292,27 @@ export async function runEvaluate(ctx: StageContext) {
       score,
     },
   };
+}
+
+function addCasesThreshold(
+  checks: ThresholdCheck[],
+  actual: number,
+  limit: number
+) {
+  if (!Number.isInteger(limit) || limit <= 0) {
+    checks.push({
+      id: "minCases",
+      actual,
+      limit,
+      comparator: ">=",
+      status: "fail",
+      detail: "invalid minimum",
+    });
+
+    return;
+  }
+
+  addThreshold(checks, "minCases", actual, limit, ">=");
 }
 
 function addThreshold(

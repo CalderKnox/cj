@@ -64,11 +64,12 @@ export async function runTest(ctx: TestStageContext) {
       ? result.summary.executed
       : total;
   const failed = result.summary?.failed ?? 0;
-  const enoughTests = executed >= config.minTests;
+  const validMinTests =
+    Number.isInteger(config.minTests) && config.minTests > 0;
+  const enoughTests = validMinTests && executed >= config.minTests;
 
-  // 逐文件下限只在真实语料门禁（minTests > 0）上启用；自测用 0 表示
-  // “合成语料”，不承担仓库基线。
-  const floorEnabled = config.minTests > 0;
+  // 逐文件下限只在真正的正数下限上启用；0 / 非正数不再是隐式禁用。
+  const floorEnabled = validMinTests;
   const floor = floorEnabled
     ? loadCorpusFloor(ctx.cwd)
     : { available: true, files: {}, reason: null };
@@ -81,6 +82,7 @@ export async function runTest(ctx: TestStageContext) {
     result.error == null &&
     !result.timedOut &&
     failed === 0 &&
+    validMinTests &&
     enoughTests &&
     floorFindings.length === 0
       ? "pass"
@@ -89,16 +91,17 @@ export async function runTest(ctx: TestStageContext) {
   // 单元 / 模块 / 接口 lane 复用本次 vitest 的结果，不重复执行套件。
   ctx.suiteResult = result;
   const lanes = Array.isArray(config.lanes) ? config.lanes : [];
-
-  const laneRun =
-    lanes.length > 0
-      ? // SAFETY: runStage passes the single shared run context; TestLaneContext
-        // models only the subset of fields the test lanes read from it.
-        await runLaneSet(TEST_LANES, ctx as TestLaneContext, { enabled: lanes })
-      : emptyLaneRun();
+  const lanesConfigured = lanes.length > 0;
+  const laneRun = lanesConfigured
+    ? // SAFETY: runStage passes the single shared run context; TestLaneContext
+      // models only the subset of fields the test lanes read from it.
+      await runLaneSet(TEST_LANES, ctx as TestLaneContext, { enabled: lanes })
+    : emptyLaneRun();
 
   const status =
-    suiteStatus === "pass" && !laneHasFailures(laneRun.summary)
+    suiteStatus === "pass" &&
+    lanesConfigured &&
+    !laneHasFailures(laneRun.summary)
       ? "pass"
       : "fail";
 
@@ -108,6 +111,7 @@ export async function runTest(ctx: TestStageContext) {
     summary: {
       ...result.summary,
       minTests: config.minTests,
+      minTestsValid: validMinTests,
       enoughTests,
       corpusFloor: {
         enabled: floorEnabled,
@@ -123,7 +127,8 @@ export async function runTest(ctx: TestStageContext) {
       suiteStatus,
       lanes: {
         ...laneRun.summary,
-        enabled: lanes.length > 0,
+        enabled: true,
+        configured: lanes.length,
         missingLanes: laneRun.missing,
       },
     },
