@@ -4,6 +4,7 @@ import {
   HELPER_SOURCES,
 } from "@cj/restore/transformer/typescript/helpers.js";
 
+import { requireCaseCoordinates, safeIntegerSource } from "../generator.js";
 import { expectedDecision, pairedCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
@@ -53,15 +54,15 @@ function scriptCase(original: string, obfuscated: string) {
 }
 
 function acceptBuild(name: string, seed: number, index: number) {
-  const log = `console.log(${seed});`;
+  const log = `console.log(${safeIntegerSource(seed)});`;
   const original = `(function () {
   ${log}
-  return ${seed};
+  return ${safeIntegerSource(seed)};
 })();`;
   const obfuscated = `(function () {
   var ${name} = ${HELPER_SOURCES[name]};
   ${log}
-  return ${seed};
+  return ${safeIntegerSource(seed)};
 })();`;
 
   return {
@@ -72,11 +73,11 @@ function acceptBuild(name: string, seed: number, index: number) {
 
 function excludedBuild(name: string, seed: number) {
   const original = `(function () {
-  console.log(${seed});
+  console.log(${safeIntegerSource(seed)});
 })();`;
   const obfuscated = `(function () {
   var ${name} = function () { return undefined; };
-  console.log(${seed});
+  console.log(${safeIntegerSource(seed)});
 })();`;
 
   return {
@@ -138,8 +139,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `console.log(${seed});`,
-            `var __assign = ${HELPER_SOURCES.__assign};\nconsole.log(${seed});`
+            `console.log(${safeIntegerSource(seed)});`,
+            `var __assign = ${HELPER_SOURCES.__assign};\nconsole.log(${safeIntegerSource(seed)});`
           ),
           details: { helper: "__assign" },
         };
@@ -155,8 +156,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `(function () {\n  console.log(${seed});\n})();`,
-            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  var alias = __assign;\n  console.log(${seed});\n})();`
+            `(function () {\n  console.log(${safeIntegerSource(seed)});\n})();`,
+            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  var alias = __assign;\n  console.log(${safeIntegerSource(seed)});\n})();`
           ),
           details: { helper: "__assign" },
         };
@@ -172,8 +173,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `(function () {\n  console.log(${seed});\n})();`,
-            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  __assign = function () {};\n  console.log(${seed});\n})();`
+            `(function () {\n  console.log(${safeIntegerSource(seed)});\n})();`,
+            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  __assign = function () {};\n  console.log(${safeIntegerSource(seed)});\n})();`
           ),
           details: { helper: "__assign" },
         };
@@ -188,8 +189,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       code: HELPER_CODES.exported,
       build({ seed }) {
         return {
-          original: `console.log(${seed});`,
-          obfuscated: `var __assign = ${HELPER_SOURCES.__assign};\nexport { __assign };\nconsole.log(${seed});`,
+          original: `console.log(${safeIntegerSource(seed)});`,
+          obfuscated: `var __assign = ${HELPER_SOURCES.__assign};\nexport { __assign };\nconsole.log(${safeIntegerSource(seed)});`,
           sourceType: "module",
           details: { helper: "__assign" },
         };
@@ -205,8 +206,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `(function () {\n  console.log(${seed});\n})();`,
-            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  globalThis["__assign"];\n  console.log(${seed});\n})();`
+            `(function () {\n  console.log(${safeIntegerSource(seed)});\n})();`,
+            `(function () {\n  var __assign = ${HELPER_SOURCES.__assign};\n  globalThis["__assign"];\n  console.log(${safeIntegerSource(seed)});\n})();`
           ),
           details: { helper: "__assign" },
         };
@@ -222,8 +223,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `(function () {\n  console.log(${seed});\n})();`,
-            `(function () {\n  var __assign = function (target) { return target; };\n  console.log(${seed});\n})();`
+            `(function () {\n  console.log(${safeIntegerSource(seed)});\n})();`,
+            `(function () {\n  var __assign = function (target) { return target; };\n  console.log(${safeIntegerSource(seed)});\n})();`
           ),
           details: { helper: "__assign" },
         };
@@ -239,8 +240,8 @@ export const TYPESCRIPT_HELPER_VARIANTS: readonly TypeScriptHelperVariant[] =
       build({ seed }) {
         return {
           ...scriptCase(
-            `(function () {\n  console.log(${seed});\n})();`,
-            `(function () {\n  var __assign2 = ${HELPER_SOURCES.__assign};\n  console.log(${seed});\n})();`
+            `(function () {\n  console.log(${safeIntegerSource(seed)});\n})();`,
+            `(function () {\n  var __assign2 = ${HELPER_SOURCES.__assign};\n  console.log(${safeIntegerSource(seed)});\n})();`
           ),
           details: { helper: "__assign2" },
         };
@@ -256,6 +257,7 @@ export function generateTypeScriptHelperCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(TYPESCRIPT_HELPER_VARIANTS, index);
   const built = variant.build({ seed, index });
   const config = {

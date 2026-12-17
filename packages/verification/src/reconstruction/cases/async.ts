@@ -1,3 +1,4 @@
+import { requireCaseCoordinates } from "../generator.js";
 import { unchangedCases, testedVariantCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
@@ -363,6 +364,7 @@ export function generateAsyncAwaitCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(ASYNC_AWAIT_VARIANTS, index);
   const built = variant.build();
   return testedVariantCase(

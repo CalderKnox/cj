@@ -4,6 +4,8 @@ import {
   generateIndirectJumpCase,
   INDIRECT_CALL_VARIANTS,
   INDIRECT_JUMP_VARIANTS,
+  requireCaseCoordinates,
+  requireCaseSeed,
 } from "../generator.js";
 import { ASYNC_AWAIT_CASE_MODULE } from "./async.js";
 import { browserifyCaseModule } from "./browserify.js";
@@ -95,6 +97,11 @@ export function generateRegisteredCase(
   id: string,
   options: Partial<GenerateOptions> = {}
 ) {
+  requireCaseCoordinates({
+    seed: options.seed ?? 1,
+    index: options.index ?? 0,
+  });
+
   return REGISTRY.generateCase(id, options);
 }
 
@@ -103,6 +110,17 @@ export function generateModuleCases(
   id: string,
   options: GenerateCasesOptions = {}
 ) {
+  requireCaseSeed(options.seed ?? 1);
+
+  if (
+    options.count !== undefined &&
+    (!Number.isSafeInteger(options.count) || options.count < 0)
+  ) {
+    throw new TypeError(
+      "generateModuleCases() count must be a non-negative safe integer"
+    );
+  }
+
   return REGISTRY.generateCases(id, options);
 }
 
@@ -131,7 +149,17 @@ export function generateCaseCorpus(
     count?: number;
   } = {}
 ) {
-  const seed = options.seed ?? 1;
+  const seed = requireCaseSeed(options.seed ?? 1);
+
+  if (
+    options.count !== undefined &&
+    (!Number.isSafeInteger(options.count) || options.count < 0)
+  ) {
+    throw new TypeError(
+      "generateCaseCorpus() count must be a non-negative safe integer"
+    );
+  }
+
   const ids = options.modules ?? CASE_MODULES.map((module) => module.id);
   const cases = ids.flatMap((id) =>
     generateModuleCases(id, { seed, count: options.count })

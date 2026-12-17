@@ -135,14 +135,14 @@ export function generateCorpus(
   const seed = options.seed ?? 1;
   const tier = options.tier ?? "proven";
 
-  if (!Number.isInteger(count) || count < 0) {
+  if (!Number.isSafeInteger(count) || count < 0) {
     throw new TypeError(
-      "generateCorpus() count must be a non-negative integer"
+      "generateCorpus() count must be a non-negative safe integer"
     );
   }
 
-  if (!Number.isInteger(seed)) {
-    throw new TypeError("generateCorpus() seed must be an integer");
+  if (!Number.isSafeInteger(seed)) {
+    throw new TypeError("generateCorpus() seed must be a safe integer");
   }
 
   if (tier !== "proven" && tier !== "tested") {
@@ -179,6 +179,7 @@ export function generateCase({
   index: number;
   tier?: Tier;
 }) {
+  requireCaseCoordinates({ seed, index });
   const random = mulberry32(mixSeed(seed, index));
   const env = makeEnvironment(random);
   const originalAst = generateIntExpression(random, VARIABLES, 3, tier);
@@ -245,6 +246,7 @@ export function generateCffCase({
   seed: number;
   index: number;
 }) {
+  requireCaseCoordinates({ seed, index });
   const random = mulberry32(mixSeed(seed, index));
   const env = makeEnvironment(random);
   const add = intBetween(random, -20, 20);
@@ -314,6 +316,7 @@ export function generateCffLoopCase({
   seed: number;
   index: number;
 }) {
+  requireCaseCoordinates({ seed, index });
   const random = mulberry32(mixSeed(seed, index));
   const limit = intBetween(random, 1, 9);
 
@@ -360,6 +363,41 @@ export function generateCffLoopCase({
 interface CaseSeed {
   seed: number;
   index: number;
+}
+
+/** 校验直接导出生成器的 seed；拒绝 NaN / 非整数 / 非安全整数。 */
+export function requireCaseSeed(seed: number) {
+  if (!Number.isSafeInteger(seed)) {
+    throw new TypeError("case generation seed must be a finite safe integer");
+  }
+
+  return seed;
+}
+
+/** 校验直接导出生成器的 index；拒绝负数与非安全整数。 */
+export function requireCaseIndex(index: number) {
+  if (!Number.isSafeInteger(index) || index < 0) {
+    throw new TypeError(
+      "case generation index must be a non-negative safe integer"
+    );
+  }
+
+  return index;
+}
+
+/** 校验并返回 `{ seed, index }`，用于所有直接导出的 case 生成器。 */
+export function requireCaseCoordinates(options: CaseSeed) {
+  return {
+    seed: requireCaseSeed(options.seed),
+    index: requireCaseIndex(options.index),
+  };
+}
+
+/** 将已校验安全整数序列化为 JS 数值字面量源文本。 */
+export function safeIntegerSource(value: number) {
+  requireCaseSeed(value);
+
+  return Object.is(value, -0) ? "-0" : String(value);
 }
 
 function testedProgram<
@@ -420,7 +458,8 @@ const NATIVE_SOURCE_INDICES: Readonly<Record<string, number>> = Object.freeze({
 });
 
 /** 生成 generateNativeSourceCase 的确定性语料。 */
-export function generateNativeSourceCase({ seed, index }: CaseSeed) {
+export function generateNativeSourceCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const word = elementAt(NATIVE_SOURCE_WORDS, index);
   const indices = [...word].map((character) => {
     const at = NATIVE_SOURCE_INDICES[character];
@@ -475,7 +514,8 @@ function tableProgram(setup: string, expression: string) {
 }
 
 /** 生成 generateAliasTableCase 的确定性语料。 */
-export function generateAliasTableCase({ seed, index }: CaseSeed) {
+export function generateAliasTableCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const { key, otherKey, value, table } = seededTable(seed, index);
   const setup = `const T = ${table};
   const U = T;`;
@@ -501,7 +541,8 @@ export function generateAliasTableCase({ seed, index }: CaseSeed) {
  */
 
 /** 生成 generateFactoryTableCase 的确定性语料。 */
-export function generateFactoryTableCase({ seed, index }: CaseSeed) {
+export function generateFactoryTableCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const { key, otherKey, value, table } = seededTable(seed, index);
   const factory = `function make() {
     return ${table};
@@ -531,7 +572,8 @@ const NESTED_TABLE_KEYS = Object.freeze(["a", "b", "c"]);
 const NESTED_TABLE_SUBKEYS = Object.freeze(["x", "y", "z"]);
 
 /** 生成 generateNestedTableCase 的确定性语料。 */
-export function generateNestedTableCase({ seed, index }: CaseSeed) {
+export function generateNestedTableCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const random = mulberry32(mixSeed(seed, index));
   const key = pick(random, NESTED_TABLE_KEYS);
   const subkey = pick(random, NESTED_TABLE_SUBKEYS);
@@ -560,7 +602,8 @@ export function generateNestedTableCase({ seed, index }: CaseSeed) {
  */
 
 /** 生成 generateSliceTableCase 的确定性语料。 */
-export function generateSliceTableCase({ seed, index }: CaseSeed) {
+export function generateSliceTableCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const random = mulberry32(mixSeed(seed, index));
   const start = intBetween(random, 0, 2);
   const end = intBetween(random, start + 1, TABLE_VALUES.length);
@@ -627,7 +670,8 @@ const ARRAY_METHOD_VARIANTS: readonly ArrayMethodVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateArrayMethodCase 的确定性语料。 */
-export function generateArrayMethodCase({ seed, index }: CaseSeed) {
+export function generateArrayMethodCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const variant = elementAt(ARRAY_METHOD_VARIANTS, index);
   const expected = variant.compute([...ARRAY_METHOD_VALUES]);
   const table = `[${ARRAY_METHOD_VALUES.map((value) => JSON.stringify(value)).join(", ")}]`;
@@ -673,7 +717,8 @@ const JSON_LITERAL_VARIANTS: readonly JsonLiteralVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateJsonLiteralCase 的确定性语料。 */
-export function generateJsonLiteralCase({ seed, index }: CaseSeed) {
+export function generateJsonLiteralCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const variant = elementAt(JSON_LITERAL_VARIANTS, index);
   const jsonText = JSON.stringify(variant.value);
   const original = `console.log(${JSON.stringify(jsonText)});`;
@@ -705,14 +750,15 @@ function projectionCase<Value>(
   kind: string,
   obfuscation: string
 ) {
-  const { code, value } = elementAt(variants, options.index);
+  const { seed, index } = requireCaseCoordinates(options);
+  const { code, value } = elementAt(variants, index);
   return testedProgram(
     `console.log(${JSON.stringify(value)});`,
     `console.log(${code});`,
     {
       kind,
-      seed: options.seed,
-      index: options.index,
+      seed,
+      index,
       call: code,
       value,
       obfuscations: [obfuscation],
@@ -856,7 +902,8 @@ const SEQUENCE_SPLIT_VARIANTS: readonly SequenceSplitVariant[] = Object.freeze([
 ]);
 
 /** 生成 generateSequenceSplitCase 的确定性语料。 */
-export function generateSequenceSplitCase({ seed, index }: CaseSeed) {
+export function generateSequenceSplitCase(options: CaseSeed) {
+  const { seed, index } = requireCaseCoordinates(options);
   const variant = elementAt(SEQUENCE_SPLIT_VARIANTS, index);
   return testedProgram(variant.original, variant.obfuscated, {
     kind: "sequence-split",
@@ -1556,11 +1603,12 @@ console.log(log.join(","));`,
 );
 
 function buildIndirectCase(
-  { seed, index }: CaseSeed,
+  options: CaseSeed,
   kind: string,
   variants: readonly IndirectVariant[],
   resolver: string
 ) {
+  const { seed, index } = requireCaseCoordinates(options);
   const variant = elementAt(variants, index);
   const built = variant.build(mulberry32(mixSeed(seed, index)));
   return testedVariantCase(built, variant, { seed, index }, kind, resolver);

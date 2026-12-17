@@ -1,3 +1,4 @@
+import { requireCaseCoordinates } from "../generator.js";
 import { expectedDecision, provenanceOf, variantAt } from "./contract.js";
 import type { CaseVariant, Verdict } from "./contract.js";
 
@@ -345,6 +346,7 @@ export function generateEs6SyntaxCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(ES6_SYNTAX_VARIANTS, index);
   const built = variant.build();
   const config = {

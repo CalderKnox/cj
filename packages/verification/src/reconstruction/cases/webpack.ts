@@ -1,5 +1,6 @@
 import { MAX_WEBPACK_MODULES } from "@cj/restore/transformer/bundler/webpack.js";
 
+import { requireCaseCoordinates } from "../generator.js";
 import { expectedDecision, pairedCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
@@ -258,6 +259,7 @@ export function generateWebpackCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(WEBPACK_VARIANTS, index);
   const config = {
     kind,

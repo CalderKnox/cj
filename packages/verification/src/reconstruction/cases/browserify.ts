@@ -1,3 +1,4 @@
+import { requireCaseCoordinates } from "../generator.js";
 import { testedVariantCase, variantAt } from "./contract.js";
 import type { CaseVariant } from "./contract.js";
 
@@ -327,6 +328,7 @@ export function generateBrowserifyCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(BROWSERIFY_VARIANTS, index);
   const built = variant.build(seed, index);
   return testedVariantCase(

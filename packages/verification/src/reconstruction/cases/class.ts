@@ -1,3 +1,4 @@
+import { requireCaseCoordinates } from "../generator.js";
 import {
   unchangedCases,
   expectedDecision,
@@ -338,6 +339,7 @@ export function generateClassCase({
   seed?: number;
   index?: number;
 } = {}) {
+  requireCaseCoordinates({ seed, index });
   const variant = variantAt(CLASS_VARIANTS, index);
   const built = variant.build(seed, index);
   const config = {
