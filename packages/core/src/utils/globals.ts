@@ -21,6 +21,7 @@ import {
 import {
   collectPrototypeAliases,
   isIntrinsicPrototypeTarget,
+  isPrototypeHolder,
   isPrototypeTarget,
   isPrototypeValue,
   resolveBuiltinReceiverNames,
@@ -232,6 +233,7 @@ function computeGlobalTaint(programPath: NodePath<t.Program>) {
       if (isDynamicCallee(path.node.callee, path.scope)) {
         state.hasDynamicCode = true;
       }
+      markPrototypeArgumentCall(path, path.node.arguments, state);
     },
     AssignmentExpression(path) {
       markTarget(path.node.left, path.scope);
@@ -347,7 +349,7 @@ function collectCallTaint(path: CallPath, state: TaintScanState) {
  * 参数写入、成员调用、多级包装以及先声明后赋值的被调函数。
  */
 function markPrototypeArgumentCall(
-  path: CallPath,
+  path: NodePath,
   args: CallArguments,
   state: TaintScanState
 ) {
@@ -360,7 +362,10 @@ function markPrototypeArgumentCall(
       );
     }
 
-    return isPrototypeValue(argument, path.scope, state.aliases);
+    return (
+      isPrototypeValue(argument, path.scope, state.aliases) ||
+      isPrototypeHolder(argument, path.scope, state.aliases)
+    );
   });
 
   if (!passesPrototype) {
@@ -387,8 +392,10 @@ function spreadArgumentMayContainPrototype(
     return true;
   }
 
-  return elements.some((source) =>
-    isPrototypeValue(source.node, source.scope, aliases)
+  return elements.some(
+    (source) =>
+      isPrototypeValue(source.node, source.scope, aliases) ||
+      isPrototypeHolder(source.node, source.scope, aliases)
   );
 }
 
