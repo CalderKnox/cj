@@ -22,47 +22,116 @@ export function measureReconstruction(
   options: { kind?: "expression" | "program" } = {}
 ) {
   const kind = options.kind ?? "expression";
-  const before = normalizeSource(original, kind);
-  const after = normalizeSource(reconstructed, kind);
-  const astDistance = treeDistance(before.tree, after.tree);
-  const astSize = Math.max(treeSize(before.tree), treeSize(after.tree));
 
-  const tokenBefore = tokenize(original);
-  const tokenAfter = tokenize(reconstructed);
-  const tokenDistance = levenshtein(tokenBefore, tokenAfter);
-  const tokenSize = Math.max(tokenBefore.length, tokenAfter.length);
+  if (kind !== "expression" && kind !== "program") {
+    throw new TypeError(
+      'measureReconstruction() kind must be "expression" or "program"'
+    );
+  }
 
-  const flowBefore = countControlFlow(original);
-  const flowAfter = countControlFlow(reconstructed);
+  try {
+    const before = normalizeSource(original, kind);
+    const after = normalizeSource(reconstructed, kind);
+    const astDistance = treeDistance(before.tree, after.tree);
+    const astSize = Math.max(treeSize(before.tree), treeSize(after.tree));
 
+    const tokenBefore = tokenize(original);
+    const tokenAfter = tokenize(reconstructed);
+    const tokenDistance = levenshtein(tokenBefore, tokenAfter);
+    const tokenSize = Math.max(tokenBefore.length, tokenAfter.length);
+
+    const flowBefore = countControlFlow(original);
+    const flowAfter = countControlFlow(reconstructed);
+
+    return {
+      kind,
+      ok: true as const,
+      error: null,
+      exact:
+        stableStringify(before.tree) === stableStringify(after.tree) &&
+        astSize > 0,
+      ast: {
+        distance: astDistance,
+        size: astSize,
+        recovery: ratio(astDistance, astSize),
+        equal: astDistance === 0,
+      },
+      tokens: {
+        distance: tokenDistance,
+        size: tokenSize,
+        recovery: ratio(tokenDistance, tokenSize),
+        before: tokenBefore.length,
+        after: tokenAfter.length,
+      },
+      controlFlow: {
+        before: flowBefore,
+        after: flowAfter,
+        distance: flowDistance(flowBefore, flowAfter),
+      },
+      residue: {
+        before: markerResidue(original),
+        after: markerResidue(reconstructed),
+      },
+    };
+  } catch (error) {
+    return failClosedMetrics(kind, errorMessage(error));
+  }
+}
+
+function emptyControlFlow() {
+  return Object.fromEntries(CONTROL_FLOW_TYPES.map((type) => [type, 0]));
+}
+
+function failClosedMetrics(kind: "expression" | "program", error: string) {
   return {
     kind,
-    exact:
-      stableStringify(before.tree) === stableStringify(after.tree) &&
-      astSize > 0,
+    ok: false as const,
+    error,
+    exact: false,
     ast: {
-      distance: astDistance,
-      size: astSize,
-      recovery: ratio(astDistance, astSize),
-      equal: astDistance === 0,
+      distance: 1,
+      size: 0,
+      recovery: 0,
+      equal: false,
     },
     tokens: {
-      distance: tokenDistance,
-      size: tokenSize,
-      recovery: ratio(tokenDistance, tokenSize),
-      before: tokenBefore.length,
-      after: tokenAfter.length,
+      distance: 1,
+      size: 0,
+      recovery: 0,
+      before: 0,
+      after: 0,
     },
     controlFlow: {
-      before: flowBefore,
-      after: flowAfter,
-      distance: flowDistance(flowBefore, flowAfter),
+      before: emptyControlFlow(),
+      after: emptyControlFlow(),
+      distance: 1,
     },
     residue: {
-      before: markerResidue(original),
-      after: markerResidue(reconstructed),
+      before: null,
+      after: null,
     },
   };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- formats caught errors
+function errorMessage(error: unknown) {
+  if (error instanceof Error && error.message.length > 0) {
+    return `${error.name}: ${error.message}`;
+  }
+
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = Reflect.get(error, "message");
+
+    if (typeof message === "string" && message.length > 0) {
+      const name = Reflect.get(error, "name");
+
+      return typeof name === "string" && name.length > 0
+        ? `${name}: ${message}`
+        : message;
+    }
+  }
+
+  return String(error);
 }
 
 /** 规范化源码 → 可比树。表达式与程序分别使用不同的规范化口径。 */
@@ -70,6 +139,14 @@ export function normalizeSource(
   code: string,
   kind: "expression" | "program" = "expression"
 ) {
+  requireString(code, "normalizeSource()");
+
+  if (kind !== "expression" && kind !== "program") {
+    throw new TypeError(
+      'normalizeSource() kind must be "expression" or "program"'
+    );
+  }
+
   if (kind === "expression") {
     const ast = parseCoreExpression(code);
 
@@ -83,6 +160,12 @@ export function normalizeSource(
   });
 
   return { ast, tree: normalizeProgram(ast.program) };
+}
+
+function requireString<T>(value: T, label: string) {
+  if (typeof value !== "string") {
+    throw new TypeError(`${label} code must be a string`);
+  }
 }
 
 /** 规范化后的 JSON 形状。 */
@@ -152,15 +235,16 @@ const SKIPPED_KEYS = new Set([
 
 /** 有序树编辑距离：类型 / 键 / 值不同即整棵子树替换。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- compares arbitrary normalized AST values
-const treeDistance: (left: unknown, right: unknown) => number = (
-  left,
-  right
-) => {
+export function treeDistance(left: unknown, right: unknown): number {
   if (left === right) {
     return 0;
   }
 
   if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) {
+      return 1 + treeSize(left) + treeSize(right);
+    }
+
     return arrayDistance(left, right);
   }
 
@@ -193,12 +277,10 @@ const treeDistance: (left: unknown, right: unknown) => number = (
   }
 
   return distance;
-};
+}
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- compares arbitrary normalized AST values
-function arrayDistance(left: unknown, right: unknown) {
-  const a = Array.isArray(left) ? left : [];
-  const b = Array.isArray(right) ? right : [];
+function arrayDistance(a: readonly unknown[], b: readonly unknown[]) {
   const shared = Math.min(a.length, b.length);
   let distance = 0;
 
@@ -207,11 +289,11 @@ function arrayDistance(left: unknown, right: unknown) {
   }
 
   for (let index = shared; index < a.length; index++) {
-    distance += treeSize(a[index]);
+    distance += Math.max(1, treeSize(a[index]));
   }
 
   for (let index = shared; index < b.length; index++) {
-    distance += treeSize(b[index]);
+    distance += Math.max(1, treeSize(b[index]));
   }
 
   return distance;
@@ -257,6 +339,8 @@ const isPrimitive: (value: unknown) => value is PrimitiveValue = (value) =>
 
 /** 词法序列；数字与字符串使用规范值，避免格式差异。 */
 export function tokenize(code: string) {
+  requireString(code, "tokenize()");
+
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
@@ -265,20 +349,204 @@ export function tokenize(code: string) {
   });
 
   return (ast.tokens ?? []).map((token) => {
-    if (token.type.label === "num") {
-      return `num:${Number(token.value)}`;
-    }
+    const label = token.type.label;
+    const raw = code.slice(token.start, token.end);
 
-    if (token.type.label === "string") {
-      return `string:${JSON.stringify(token.value)}`;
-    }
+    switch (label) {
+      case "num": {
+        return `num:${canonicalNumberLiteral(raw, token.value)}`;
+      }
 
-    if (token.type.label === "name") {
-      return `name:${token.value}`;
-    }
+      case "string": {
+        const value = typeof token.value === "string" ? token.value : raw;
 
-    return `${token.type.label}:${token.value ?? ""}`;
+        return `string:${JSON.stringify(value)}`;
+      }
+
+      case "name": {
+        const value = typeof token.value === "string" ? token.value : raw;
+
+        return `name:${value}`;
+      }
+
+      case "regexp": {
+        return `regexp:${formatRegexp(token.value, raw)}`;
+      }
+
+      case "bigint": {
+        const value = typeof token.value === "string" ? token.value : raw;
+
+        return `bigint:${value}`;
+      }
+
+      default: {
+        return `${label}:${describeTokenValue(token.value, raw)}`;
+      }
+    }
   });
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Babel token values are untyped parser payloads
+function describeTokenValue(value: unknown, raw: string) {
+  if (value === undefined || value === null) {
+    return "";
+  }
+
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+
+  if (isRecord(value) || Array.isArray(value)) {
+    return stableStringify(value);
+  }
+
+  return raw;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- Babel token payloads are untyped records
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Babel token values are untyped parser payloads
+function formatRegexp(value: unknown, raw: string) {
+  if (
+    isRecord(value) &&
+    typeof value.pattern === "string" &&
+    typeof value.flags === "string"
+  ) {
+    return `/${value.pattern}/${value.flags}`;
+  }
+
+  return raw;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Babel token values are untyped parser payloads
+function canonicalNumberLiteral(raw: string, value: unknown) {
+  const exact = parseExactDecimal(raw);
+  const numeric = typeof value === "number" ? value : Number(raw);
+
+  if (Number.isFinite(numeric)) {
+    const numericText = String(numeric);
+    const rounded = parseExactDecimal(numericText);
+
+    if (!exact || (rounded !== null && rounded.key === exact.key)) {
+      return numericText;
+    }
+
+    return exact.text;
+  }
+
+  if (exact) {
+    return exact.text;
+  }
+
+  return typeof value === "number" ? String(value) : raw;
+}
+
+function parseExactDecimal(raw: string) {
+  const cleaned = raw.replaceAll("_", "");
+
+  if (cleaned.length === 0) {
+    return null;
+  }
+
+  if (/^0[xX][0-9a-fA-F]+$/.test(cleaned)) {
+    return decimalFromBigInt(BigInt(cleaned));
+  }
+
+  if (/^0[bB][01]+$/.test(cleaned)) {
+    return decimalFromBigInt(BigInt(cleaned));
+  }
+
+  if (/^0[oO][0-7]+$/.test(cleaned)) {
+    return decimalFromBigInt(BigInt(cleaned));
+  }
+
+  if (/^0[0-7]+$/.test(cleaned) && cleaned.length > 1) {
+    return decimalFromBigInt(BigInt(`0o${cleaned.slice(1)}`));
+  }
+
+  const decimal = /^(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(cleaned);
+
+  if (decimal) {
+    return decimalFromParts(
+      decimal[1] ?? "0",
+      decimal[2] ?? "",
+      decimal[3] ?? "0"
+    );
+  }
+
+  const leadingDot = /^\.(\d+)(?:[eE]([+-]?\d+))?$/.exec(cleaned);
+
+  if (leadingDot) {
+    return decimalFromParts("0", leadingDot[1] ?? "", leadingDot[2] ?? "0");
+  }
+
+  return null;
+}
+
+function decimalFromBigInt(value: bigint) {
+  return normalizeExactDecimal(value, 0n);
+}
+
+function decimalFromParts(
+  integerPart: string,
+  fractionPart: string,
+  exponentPart: string
+) {
+  const digits = BigInt(`${integerPart}${fractionPart}`);
+  const exponent = BigInt(exponentPart) - BigInt(fractionPart.length);
+
+  return normalizeExactDecimal(digits, exponent);
+}
+
+function normalizeExactDecimal(digits: bigint, exponent: bigint) {
+  if (digits === 0n) {
+    return { key: "0e0", text: "0" };
+  }
+
+  let text = digits.toString();
+  let adjusted = exponent;
+
+  while (text.endsWith("0")) {
+    text = text.slice(0, -1);
+    adjusted += 1n;
+  }
+
+  return {
+    key: `${text}e${adjusted}`,
+    text: formatExactDecimal(text, adjusted),
+  };
+}
+
+function formatExactDecimal(digits: string, exponent: bigint) {
+  if (exponent >= 0n) {
+    if (exponent > 100n) {
+      return `${digits}e${exponent}`;
+    }
+
+    return digits + "0".repeat(Number(exponent));
+  }
+
+  const fractional = -exponent;
+  const length = BigInt(digits.length);
+
+  if (fractional > 100n + length) {
+    return `${digits}e${exponent}`;
+  }
+
+  if (fractional < length) {
+    const point = digits.length - Number(fractional);
+
+    return `${digits.slice(0, point)}.${digits.slice(point)}`;
+  }
+
+  return `0.${"0".repeat(Number(fractional) - digits.length)}${digits}`;
 }
 
 /** Levenshtein 距离（插入 / 删除 / 替换代价均为 1）。 */
@@ -330,6 +598,8 @@ const CONTROL_FLOW_TYPES = Object.freeze([
 
 /** 控制流节点计数（粗粒度 CFG 代理，用于衡量 CFF 还原程度）。 */
 export function countControlFlow(code: string) {
+  requireString(code, "countControlFlow()");
+
   const ast = parse(code, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
@@ -369,13 +639,19 @@ export function flowDistance(
 }
 
 function markerResidue(code: string) {
-  try {
-    return collectObfuscationMarkers(code).residue;
-  } catch {
-    return null;
-  }
+  return collectObfuscationMarkers(code).residue;
 }
 
-function ratio(distance: number, size: number) {
-  return size === 0 ? 1 : Math.max(0, 1 - distance / size);
+/** 恢复率：距离为 0 且规模非零时为 1；空规模失败关闭为 0。 */
+export function ratio(distance: number, size: number) {
+  if (
+    !Number.isFinite(distance) ||
+    !Number.isFinite(size) ||
+    distance < 0 ||
+    size <= 0
+  ) {
+    return 0;
+  }
+
+  return Math.min(1, Math.max(0, 1 - distance / size));
 }

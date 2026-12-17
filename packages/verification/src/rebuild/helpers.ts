@@ -132,11 +132,41 @@ function parseFirst(variants: Variant[], source: string) {
 export function expectSameBehavior(input: string, output: string, label = "") {
   const before = execute(input);
   const after = execute(output);
+  const detail = `${label}\n--- input ---\n${input}\n--- output ---\n${output}`;
+  const beforeState = {
+    timedOut: before.timedOut,
+    truncated: before.truncated,
+  };
+  const afterState = {
+    timedOut: after.timedOut,
+    truncated: after.truncated,
+  };
 
   expect(
-    after,
-    `${label}\n--- input ---\n${input}\n--- output ---\n${output}`
-  ).toEqual(before);
+    beforeState,
+    `${detail}\ninput execution was not a complete observation`
+  ).toEqual({ timedOut: false, truncated: false });
+  expect(
+    afterState,
+    `${detail}\noutput execution was not a complete observation`
+  ).toEqual({ timedOut: false, truncated: false });
+  expect(before.ok, detail).toBe(after.ok);
+
+  if (!before.ok) {
+    expect(
+      before.error,
+      `${detail}\ninput failure has no recorded error`
+    ).toBeTruthy();
+  }
+
+  if (!after.ok) {
+    expect(
+      after.error,
+      `${detail}\noutput failure has no recorded error`
+    ).toBeTruthy();
+  }
+
+  expect(after, detail).toEqual(before);
 
   return { before, after };
 }

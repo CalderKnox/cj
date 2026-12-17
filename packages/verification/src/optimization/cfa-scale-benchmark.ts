@@ -31,6 +31,8 @@ import type { CFAAnalysisResult } from "@cj/analysis/cfa.js";
 
 const DEFAULT_SIZES = [1000, 10000, 50000, 100000];
 const DEFAULT_REPEAT = 3;
+const DEFAULT_TIMEOUT_MS = 300_000;
+const DEFAULT_MAX_OLD_SPACE_MB = 4_096;
 
 interface DiamondNode {
   id: number;
@@ -264,12 +266,23 @@ function measure(
     peakRssKb: process.resourceUsage().maxRSS,
     completed: last.complete === true,
     converged: last.functions.every((entry) => entry.converged === true),
-    maxDominatorDepth: Math.max(
-      0,
-      ...last.functions.flatMap((entry) => Object.values(entry.dominatorDepth))
-    ),
+    maxDominatorDepth: maxDominatorDepthOf(last),
     limitations: last.limitations,
   };
+}
+
+function maxDominatorDepthOf(result: CFAAnalysisResult) {
+  let max = 0;
+
+  for (const entry of result.functions) {
+    for (const depth of Object.values(entry.dominatorDepth)) {
+      if (Number.isFinite(depth) && depth > max) {
+        max = depth;
+      }
+    }
+  }
+
+  return Math.max(0, max);
 }
 
 function round(value: number) {
@@ -286,7 +299,22 @@ function sampleAt(samples: number[], index: number) {
   return value;
 }
 
-function parseSizes(argv: string[]) {
+function positiveInteger(raw: string | undefined, option: string) {
+  if (raw === undefined || raw.trim().length === 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  const value = Number(raw);
+
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  return value;
+}
+
+/** 解析 `--sizes`；每个 token 必须是正整数，非法输入直接失败。 */
+export function parseSizes(argv: readonly string[]) {
   const index = argv.indexOf("--sizes");
 
   if (index === -1) {
@@ -295,26 +323,108 @@ function parseSizes(argv: string[]) {
 
   const raw = argv[index + 1];
 
-  if (raw === undefined) {
-    throw new Error("--sizes requires a comma-separated value");
+  if (raw === undefined || raw.trim().length === 0) {
+    throw new Error(
+      "--sizes requires a comma-separated list of positive integers"
+    );
   }
 
   return raw
     .split(",")
-    .map(Number)
-    .filter((value) => Number.isInteger(value) && value > 0);
+    .map((token) => positiveInteger(token.trim(), "--sizes"));
 }
 
-function parseRepeat(argv: string[]) {
+/** 解析 `--repeat`；缺省返回默认值，非法值直接失败。 */
+export function parseRepeat(argv: readonly string[]) {
   const index = argv.indexOf("--repeat");
 
   if (index === -1) {
     return DEFAULT_REPEAT;
   }
 
-  const value = Number(argv[index + 1]);
+  return positiveInteger(argv[index + 1], "--repeat");
+}
 
-  return Number.isInteger(value) && value > 0 ? value : DEFAULT_REPEAT;
+/** 解析 `--child <size>`；未处于子进程模式时返回 null。 */
+export function parseChildSize(argv: readonly string[]) {
+  const index = argv.indexOf("--child");
+
+  if (index === -1) {
+    return null;
+  }
+
+  return positiveInteger(argv[index + 1], "--child");
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function booleanField(object: object, key: string) {
+  return typeof Reflect.get(object, key) === "boolean";
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function numberField(object: object, key: string) {
+  const value = Reflect.get(object, key);
+
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function stringArrayField(object: object, key: string) {
+  const value = Reflect.get(object, key);
+
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validates JSON.parse output
+function isMeasurement(value: unknown): value is Measurement {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  return (
+    booleanField(value, "legacy") &&
+    numberField(value, "requestedNodes") &&
+    numberField(value, "nodes") &&
+    numberField(value, "edges") &&
+    numberField(value, "repeat") &&
+    numberField(value, "medianMs") &&
+    numberField(value, "minMs") &&
+    numberField(value, "maxMs") &&
+    numberField(value, "peakRssKb") &&
+    booleanField(value, "completed") &&
+    booleanField(value, "converged") &&
+    numberField(value, "maxDominatorDepth") &&
+    stringArrayField(value, "limitations") &&
+    Reflect.get(value, "failed") !== true
+  );
+}
+
+function invalidChildRow(
+  legacy: boolean,
+  requestedNodes: number,
+  child: {
+    readonly stdout?: string | null;
+    readonly stderr?: string | null;
+    readonly status?: number | null;
+    readonly signal?: NodeJS.Signals | null;
+  },
+  error: Error | string
+) {
+  const message = error instanceof Error ? error.message : error;
+  const stderr = [child.stderr?.trim(), message]
+    .filter((entry): entry is string => Boolean(entry))
+    .join("\n");
+
+  return {
+    legacy,
+    requestedNodes,
+    failed: true,
+    exitCode: child.status ?? null,
+    signal: child.signal ?? null,
+    stderr: stderr.split("\n").slice(-4).join(" | "),
+  } satisfies FailedMeasurement;
 }
 
 /**
@@ -369,25 +479,24 @@ function format(row: Measurement) {
 async function main() {
   const argv = process.argv;
   const legacy = argv.includes("--legacy");
+  const childSize = parseChildSize(argv);
+  const sizes = childSize === null ? parseSizes(argv) : [];
+  const repeat = parseRepeat(argv);
   const analyzer = await loadAnalyzer(legacy);
-  const childIndex = argv.indexOf("--child");
 
-  if (childIndex !== -1) {
-    const size = Number(argv[childIndex + 1]);
-
+  if (childSize !== null) {
     process.stdout.write(
-      `${JSON.stringify(measure(size, parseRepeat(argv), analyzer, legacy))}\n`
+      `${JSON.stringify(measure(childSize, repeat, analyzer, legacy))}\n`
     );
     return;
   }
 
-  const sizes = parseSizes(argv);
-  const repeat = parseRepeat(argv);
   const rows: Row[] = [];
+  const scriptPath = import.meta.filename;
 
   for (const size of sizes) {
     const args = [
-      new URL(import.meta.url).pathname,
+      scriptPath,
       "--child",
       String(size),
       "--repeat",
@@ -398,26 +507,66 @@ async function main() {
       args.push("--legacy");
     }
 
-    const child = spawnSync(process.execPath, args, {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-    });
+    const child = spawnSync(
+      process.execPath,
+      [`--max-old-space-size=${DEFAULT_MAX_OLD_SPACE_MB}`, ...args],
+      {
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: DEFAULT_TIMEOUT_MS,
+      }
+    );
 
     if (child.status !== 0) {
+      const stderr = [child.stderr?.trim(), child.error?.message]
+        .filter((entry): entry is string => Boolean(entry))
+        .join("\n");
+
       rows.push({
         legacy,
         requestedNodes: size,
         failed: true,
         exitCode: child.status,
         signal: child.signal,
-        stderr: (child.stderr ?? "").trim().split("\n").slice(-4).join(" | "),
+        stderr: stderr.split("\n").slice(-4).join(" | "),
       });
       continue;
     }
 
-    const parsed: Measurement = JSON.parse(child.stdout.trim());
+    let parsed: unknown;
+
+    try {
+      parsed = JSON.parse((child.stdout ?? "").trim());
+    } catch (error) {
+      rows.push(
+        invalidChildRow(
+          legacy,
+          size,
+          child,
+          error instanceof Error ? error : String(error)
+        )
+      );
+
+      continue;
+    }
+
+    if (!isMeasurement(parsed)) {
+      rows.push(
+        invalidChildRow(
+          legacy,
+          size,
+          child,
+          new Error("child returned an invalid measurement")
+        )
+      );
+      continue;
+    }
 
     rows.push(parsed);
+  }
+
+  if (rows.some((row) => row.failed === true)) {
+    process.exitCode = 1;
   }
 
   const header = [

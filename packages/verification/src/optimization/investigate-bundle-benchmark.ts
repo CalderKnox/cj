@@ -79,6 +79,21 @@ interface InvestigateRow {
   failed?: false;
 }
 
+interface BenchmarkArgs {
+  file: string;
+  repeat: number;
+  timeoutMs: number;
+  maxOldSpaceMb: number;
+  module: string;
+  baselineModule: string | null;
+  configs: string[];
+  configName: string;
+  mode: "investigate" | "cfa";
+  legacy: boolean;
+  cfa: boolean;
+  child: boolean;
+}
+
 interface CfaRow {
   label: string;
   legacy: boolean;
@@ -236,26 +251,253 @@ async function measureCfa(file: string, legacy: boolean, repeat: number) {
     functions: fixture.functions.length,
     programNodes: fixture.program.nodes.length,
     totalNodes: sizes.reduce((sum, size) => sum + size, 0),
-    maxFunctionNodes: Math.max(0, ...sizes),
+    maxFunctionNodes: maxOf(sizes),
     complete: last.complete === true,
     limitations: last.limitations,
   };
 }
 
-const optionValue: (
-  argv: string[],
-  name: string,
-  fallback: string | null
-) => string | null = (argv, name, fallback) => {
-  const index = argv.indexOf(name);
+function maxOf(values: readonly number[]) {
+  let max = 0;
 
-  return index === -1 ? fallback : (argv[index + 1] ?? fallback);
-};
+  for (const value of values) {
+    if (Number.isFinite(value) && value > max) {
+      max = value;
+    }
+  }
 
-const runChild: <T>(args: string[], limits: ChildLimits) => T | ChildFailure = (
-  args,
-  limits
-) => {
+  return max;
+}
+
+function readValue(argv: readonly string[], index: number, option: string) {
+  const value = argv[index];
+
+  if (value === undefined || value.length === 0 || value.startsWith("--")) {
+    throw new Error(`${option} requires a non-empty value`);
+  }
+
+  return value;
+}
+
+function positiveInteger(value: string | undefined, option: string) {
+  if (value === undefined || value.trim().length === 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  const number = Number(value);
+
+  if (!Number.isInteger(number) || number <= 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  return number;
+}
+
+function parseConfigList(raw: string) {
+  const names = raw.split(",").map((name) => name.trim());
+
+  if (names.length === 0 || names.some((name) => name.length === 0)) {
+    throw new Error("--config requires a non-empty comma-separated value");
+  }
+
+  for (const name of names) {
+    resolveConfig(name);
+  }
+
+  return names;
+}
+
+/** 解析 CLI 参数；未知标志、缺失值与非法数值直接失败。 */
+export function parseArgs(argv: readonly string[]) {
+  let file: string | null = null;
+  let repeat = 3;
+  let timeoutMs = DEFAULT_TIMEOUT_MS;
+  let maxOldSpaceMb = DEFAULT_MAX_OLD_SPACE_MB;
+  let modulePath: string | null = null;
+  let baselineModule: string | null = null;
+  let configRaw: string | null = null;
+  let mode: "investigate" | "cfa" = "investigate";
+  let legacy = false;
+  let cfa = false;
+  let child = false;
+
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+
+    switch (argument) {
+      case "--child": {
+        child = true;
+        break;
+      }
+
+      case "--legacy": {
+        legacy = true;
+        break;
+      }
+
+      case "--cfa": {
+        cfa = true;
+        break;
+      }
+
+      case "--file": {
+        file = readValue(argv, ++index, argument);
+        break;
+      }
+
+      case "--repeat": {
+        repeat = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--timeout-ms": {
+        timeoutMs = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--max-old-space-mb": {
+        maxOldSpaceMb = positiveInteger(argv[++index], argument);
+        break;
+      }
+
+      case "--module": {
+        modulePath = readValue(argv, ++index, argument);
+        break;
+      }
+
+      case "--baseline-module": {
+        baselineModule = readValue(argv, ++index, argument);
+        break;
+      }
+
+      case "--config": {
+        configRaw = readValue(argv, ++index, argument);
+        break;
+      }
+
+      case "--mode": {
+        const value = readValue(argv, ++index, argument);
+
+        if (value !== "investigate" && value !== "cfa") {
+          throw new Error("--mode must be investigate or cfa");
+        }
+
+        mode = value;
+        break;
+      }
+
+      default: {
+        throw new Error(`unknown argument: ${String(argument)}`);
+      }
+    }
+  }
+
+  const configs = parseConfigList(
+    configRaw ?? (child ? "default" : "default,no-cpg")
+  );
+
+  if (child && configs.length !== 1) {
+    throw new Error("--config in --child mode must name a single config");
+  }
+
+  return {
+    file: file ?? "sample/mssdk.min.js",
+    repeat,
+    timeoutMs,
+    maxOldSpaceMb,
+    module: path.resolve(modulePath ?? DEFAULT_MODULE),
+    baselineModule:
+      baselineModule === null ? null : path.resolve(baselineModule),
+    configs,
+    configName: configs[0] ?? "default",
+    mode,
+    legacy,
+    cfa,
+    child,
+  } satisfies BenchmarkArgs;
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function booleanField(object: object, key: string) {
+  return typeof Reflect.get(object, key) === "boolean";
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function numberField(object: object, key: string) {
+  const value = Reflect.get(object, key);
+
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function stringArrayField(object: object, key: string) {
+  const value = Reflect.get(object, key);
+
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validates JSON.parse output
+function isInvestigateRow(value: unknown): value is InvestigateRow {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  return (
+    Reflect.get(value, "mode") === "investigate" &&
+    typeof Reflect.get(value, "config") === "string" &&
+    numberField(value, "bytes") &&
+    numberField(value, "medianMs") &&
+    numberField(value, "peakRssKb") &&
+    numberField(value, "functions") &&
+    booleanField(value, "complete") &&
+    stringArrayField(value, "reasons")
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validates JSON.parse output
+function isCfaRow(value: unknown): value is CfaRow {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  return (
+    Reflect.get(value, "mode") === "cfa" &&
+    booleanField(value, "legacy") &&
+    numberField(value, "totalNodes") &&
+    numberField(value, "maxFunctionNodes") &&
+    numberField(value, "medianMs") &&
+    numberField(value, "peakRssKb") &&
+    booleanField(value, "complete")
+  );
+}
+
+function parseInvestigateOutput(stdout: string) {
+  const parsed: unknown = JSON.parse(stdout.trim());
+
+  if (!isInvestigateRow(parsed)) {
+    throw new Error("child returned an invalid investigate row");
+  }
+
+  return parsed;
+}
+
+function parseCfaOutput(stdout: string) {
+  const parsed: unknown = JSON.parse(stdout.trim());
+
+  if (!isCfaRow(parsed)) {
+    throw new Error("child returned an invalid CFA row");
+  }
+
+  return parsed;
+}
+
+const runChild: <T>(
+  args: string[],
+  limits: ChildLimits,
+  parse: (stdout: string) => T
+) => T | ChildFailure = (args, limits, parse) => {
   const child = spawnSync(
     process.execPath,
     [`--max-old-space-size=${limits.maxOldSpaceMb}`, ...args],
@@ -270,30 +512,52 @@ const runChild: <T>(args: string[], limits: ChildLimits) => T | ChildFailure = (
     "code" in child.error &&
     child.error.code === "ETIMEDOUT";
 
-  if (child.status !== 0) {
+  if (child.status !== 0 || child.error !== undefined) {
+    const stderr = [child.stderr?.trim(), child.error?.message]
+      .filter((entry): entry is string => Boolean(entry))
+      .join("\n");
+
     return {
       failed: true,
       stopped: timedOut
         ? "timeout"
         : child.signal
           ? `signal:${child.signal}`
-          : `exit:${child.status}`,
+          : child.error
+            ? `error:${String(child.error.name || "spawn")}`
+            : `exit:${String(child.status)}`,
       exitCode: child.status,
       signal: child.signal,
       timedOut,
       thresholds: { ...limits },
-      stderr: (child.stderr ?? "").trim().split("\n").slice(-6).join(" | "),
+      stderr: stderr.split("\n").slice(-6).join(" | "),
     };
   }
 
-  return {
-    ...JSON.parse(child.stdout.trim()),
-    stopped: null,
-    exitCode: 0,
-    signal: null,
-    timedOut: false,
-    thresholds: { ...limits },
-  };
+  try {
+    const row = parse(child.stdout ?? "");
+
+    return {
+      ...row,
+      stopped: null,
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      thresholds: { ...limits },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+
+    return {
+      failed: true,
+      stopped: "invalid-output",
+      exitCode: child.status,
+      signal: child.signal,
+      timedOut: false,
+      thresholds: { ...limits },
+      stderr: message,
+    };
+  }
 };
 
 /**
@@ -308,7 +572,7 @@ function childArgs(
   modulePath: string | null
 ) {
   const args = [
-    new URL(import.meta.url).pathname,
+    import.meta.filename,
     "--child",
     "--file",
     file,
@@ -355,27 +619,37 @@ function formatCfa(row: CfaRow) {
   ].join("  ");
 }
 
+function requireFile(file: string) {
+  if (!fs.existsSync(file)) {
+    throw new Error(`--file does not exist: ${file}`);
+  }
+
+  if (!fs.statSync(file).isFile()) {
+    throw new Error(`--file is not a regular file: ${file}`);
+  }
+}
+
 async function main() {
-  const argv = process.argv;
-  const file =
-    optionValue(argv, "--file", "sample/mssdk.min.js") ?? "sample/mssdk.min.js";
-  const repeat = Number(optionValue(argv, "--repeat", "3"));
-  const timeoutMs = Number(
-    optionValue(argv, "--timeout-ms", String(DEFAULT_TIMEOUT_MS))
-  );
-  const maxOldSpaceMb = Number(
-    optionValue(argv, "--max-old-space-mb", String(DEFAULT_MAX_OLD_SPACE_MB))
-  );
+  const args = parseArgs(process.argv.slice(2));
+  const {
+    file,
+    repeat,
+    timeoutMs,
+    maxOldSpaceMb,
+    module: modulePath,
+    baselineModule,
+    configs,
+    configName,
+    mode,
+    legacy,
+    cfa: withCfa,
+    child,
+  } = args;
   const limits: ChildLimits = { timeoutMs, maxOldSpaceMb };
-  const modulePath = path.resolve(
-    optionValue(argv, "--module", DEFAULT_MODULE) ?? DEFAULT_MODULE
-  );
 
-  if (argv.includes("--child")) {
-    const mode = optionValue(argv, "--mode", "investigate");
-    const configName = optionValue(argv, "--config", "default") ?? "default";
-    const legacy = argv.includes("--legacy");
+  requireFile(file);
 
+  if (child) {
     if (mode === "cfa") {
       process.stdout.write(
         `${JSON.stringify(await measureCfa(file, legacy, repeat))}\n`
@@ -393,28 +667,21 @@ async function main() {
     return;
   }
 
-  const configs = (optionValue(argv, "--config", "default,no-cpg") ?? "")
-    .split(",")
-    .filter((name) => name in CONFIGS);
-  const baselineModuleOption = optionValue(argv, "--baseline-module", null);
-  const baselineModule = baselineModuleOption
-    ? path.resolve(baselineModuleOption)
-    : null;
   const groups = [{ label: "current", module: modulePath }];
 
   if (baselineModule) {
     groups.push({ label: "baseline", module: baselineModule });
   }
 
-  const withCfa = argv.includes("--cfa");
   const investigateRows: (InvestigateRow | ChildFailure)[] = [];
   const cfaRows: (CfaRow | ChildFailure)[] = [];
 
   for (const group of groups) {
-    for (const configName of configs) {
-      const row = runChild<InvestigateRow>(
-        childArgs(file, "investigate", configName, repeat, false, group.module),
-        limits
+    for (const name of configs) {
+      const row = runChild(
+        childArgs(file, "investigate", name, repeat, false, group.module),
+        limits,
+        parseInvestigateOutput
       );
 
       row.label = group.label;
@@ -424,13 +691,15 @@ async function main() {
   }
 
   if (withCfa) {
-    const currentRow = runChild<CfaRow>(
+    const currentRow = runChild(
       childArgs(file, "cfa", "default", repeat, false, null),
-      limits
+      limits,
+      parseCfaOutput
     );
-    const legacyRow = runChild<CfaRow>(
+    const legacyRow = runChild(
       childArgs(file, "cfa", "default", repeat, true, null),
-      limits
+      limits,
+      parseCfaOutput
     );
 
     currentRow.label = "current";
@@ -452,6 +721,13 @@ async function main() {
     investigate: investigateRows,
     cfa: cfaRows,
   };
+
+  if (
+    investigateRows.some((row) => row.failed === true) ||
+    cfaRows.some((row) => row.failed === true)
+  ) {
+    process.exitCode = 1;
+  }
 
   process.stderr.write(
     `bundle ${file}  sha256=${result.sha256}  bytes=${result.bytes}\n`

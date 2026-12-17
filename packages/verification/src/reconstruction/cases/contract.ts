@@ -264,7 +264,7 @@ export class CaseModuleError extends Error {
 /**
  * 待校验对象的字段视图。所有字段都是 `unknown`，由守卫逐项检查。
  */
-interface CaseFields {
+export interface CaseFields {
   id?: unknown;
   kind?: unknown;
   resolver?: unknown;
@@ -626,7 +626,11 @@ export function validateCaseModule<T>(
   });
 
   if (options.validateOutput !== false) {
-    const probe = options.probe ?? { seed: 1, index: 0 };
+    const requested = options.probe ?? { seed: 1, index: 0 };
+    const probe = {
+      seed: validateSeed(requested.seed ?? 1),
+      index: validateIndex(requested.index ?? 0),
+    };
     let testCase: unknown;
 
     try {
@@ -706,20 +710,18 @@ export function createCaseRegistry<T>(modules: T, options: ProbeOptions = {}) {
   }
 
   function generateCase(id: string, options: Partial<GenerateOptions> = {}) {
-    return caseModule(id).generate(options);
+    const module = caseModule(id);
+    const seed = validateSeed(options.seed ?? 1);
+    const index = validateIndex(options.index ?? 0);
+    const testCase = module.generate({ seed, index });
+
+    return validateCaseOutput(testCase, module, { seed, index });
   }
 
   function generateCases(id: string, options: GenerateCasesOptions = {}) {
     const module = caseModule(id);
-    const seed = options.seed ?? 1;
+    const seed = validateSeed(options.seed ?? 1);
     const count = options.count ?? module.variants.length;
-
-    if (!Number.isInteger(seed)) {
-      throw new CaseModuleError(
-        "case-registry-seed",
-        "case generation seed must be an integer"
-      );
-    }
 
     if (!Number.isInteger(count) || count < 0) {
       throw new CaseModuleError(
@@ -731,7 +733,10 @@ export function createCaseRegistry<T>(modules: T, options: ProbeOptions = {}) {
     const generated: ReconstructionCase[] = [];
 
     for (let index = 0; index < count; index++) {
-      generated.push(module.generate({ seed, index }));
+      const testCase = module.generate({ seed, index });
+
+      validateCaseOutput(testCase, module, { seed, index });
+      generated.push(testCase);
     }
 
     return generated;
@@ -745,6 +750,28 @@ export function createCaseRegistry<T>(modules: T, options: ProbeOptions = {}) {
     generateCase,
     generateCases,
   });
+}
+
+function validateSeed(seed: number) {
+  if (!Number.isInteger(seed)) {
+    throw new CaseModuleError(
+      "case-registry-seed",
+      "case generation seed must be an integer"
+    );
+  }
+
+  return seed;
+}
+
+function validateIndex(index: number) {
+  if (!Number.isInteger(index) || index < 0) {
+    throw new CaseModuleError(
+      "case-registry-index",
+      "case generation index must be a non-negative integer"
+    );
+  }
+
+  return index;
 }
 
 /**
