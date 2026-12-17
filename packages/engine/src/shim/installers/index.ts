@@ -1,5 +1,5 @@
 import { installConsole } from "./console.js";
-import { installCore } from "./core.js";
+import { coreInstaller } from "./core.js";
 import { cryptoInstaller } from "./crypto.js";
 import { documentInstaller } from "./document.js";
 import { eventsInstaller } from "./events.js";
@@ -24,7 +24,7 @@ import { webapiInstaller } from "./webapi.js";
  * 「注入源码自包含」。
  */
 export const INSTALLERS = Object.freeze({
-  core: installCore,
+  core: coreInstaller,
   events: eventsInstaller,
   navigator: navigatorInstaller,
   location: installLocation,

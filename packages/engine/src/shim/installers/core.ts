@@ -18,7 +18,45 @@ interface CoreConfig {
  *
  * 该函数只会被 `toString()` 后注入 guest realm，绝不在宿主执行。
  */
-export function installCore(g: GuestGlobal, config: CoreConfig, h: HelperBag) {
+interface CoreHelpers {
+  readonly coreEmptyStyle: () => object;
+  readonly coreMatchMediaList: (query: GuestValue) => object;
+}
+
+export const coreInstaller = Object.freeze({
+  main: installCore,
+  helpers: [coreEmptyStyle, coreMatchMediaList],
+});
+
+/** 安装 window/self 身份、Window 原型、基础 codec 与窗口操作。 */
+export function installCore(
+  g: GuestGlobal,
+  config: CoreConfig,
+  h: HelperBag,
+  helpers: CoreHelpers
+) {
+  /* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters -- guest bootstrap descriptors are internal invariants, not host input */
+  function verifyProductionDescriptor(
+    target: object,
+    key: PropertyKey,
+    value: unknown,
+    label: string,
+    writable = true
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (
+      !descriptor ||
+      !("value" in descriptor) ||
+      descriptor.value !== value ||
+      descriptor.writable !== writable ||
+      descriptor.enumerable !== false ||
+      descriptor.configurable !== true
+    ) {
+      throw new Error(`core bootstrap failed: ${label} postcondition`);
+    }
+  }
+  /* oxlint-enable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters */
+
   h.installDateShim();
   h.installRandom();
   h.installBase64();
@@ -26,54 +64,80 @@ export function installCore(g: GuestGlobal, config: CoreConfig, h: HelperBag) {
   h.installTextCodec();
 
   const windowProto: object = Object.create(Object.prototype);
-  let linked = true;
 
   try {
     Object.setPrototypeOf(g, windowProto);
-  } catch (error) {
-    linked = false;
-    void error;
+  } catch {
+    throw new Error(
+      "core bootstrap failed: setPrototypeOf(globalThis, Window.prototype)"
+    );
+  }
+
+  if (Object.getPrototypeOf(g) !== windowProto) {
+    throw new Error("core bootstrap failed: Window.prototype linkage");
   }
 
   function Window() {
     throw new TypeError("Illegal constructor");
   }
 
-  Window.prototype = linked ? windowProto : g;
+  Window.prototype = windowProto;
   h.define(Window.prototype, "constructor", Window, {
     writable: true,
     enumerable: false,
     configurable: true,
   });
+  verifyProductionDescriptor(
+    Window.prototype,
+    "constructor",
+    Window,
+    "Window.prototype.constructor"
+  );
   h.tag(Window.prototype, "Window");
+  verifyProductionDescriptor(
+    Window.prototype,
+    Symbol.toStringTag,
+    "Window",
+    "Window.prototype[Symbol.toStringTag]",
+    false
+  );
 
   // QuickJS 给全局对象自带 own Symbol.toStringTag = "global"；浏览器里
   // window 的 tag 来自 Window.prototype。删除 own tag 后仍然通过原型
   // 返回 [object Window]，同时不再留下引擎特有的自有符号。
   try {
     delete g[Symbol.toStringTag];
-  } catch (error) {
-    void error;
+  } catch {
+    // A failed delete is tolerated only when the property is already absent.
+  }
+  if (Object.getOwnPropertyDescriptor(g, Symbol.toStringTag) !== undefined) {
+    throw new Error(
+      "core bootstrap failed: remove globalThis[Symbol.toStringTag]"
+    );
   }
 
   h.mark(Window, "Window");
-  h.windowProto = Window.prototype;
+  h.windowProto = windowProto;
 
   // vm 的 global proxy 会把 `.constructor` 解析到宿主 realm（经典逃逸面）。
   // 用 own data property 固定到 guest Window，使 `window.constructor` 与
   // 真实浏览器一致，也切断 `this.constructor.constructor` 的宿主路径。
   try {
-    if (g.constructor !== Window) {
-      Object.defineProperty(g, "constructor", {
-        value: Window,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
-    }
-  } catch (error) {
-    void error;
+    Object.defineProperty(g, "constructor", {
+      value: Window,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  } catch {
+    throw new Error("core bootstrap failed: define globalThis.constructor");
   }
+  verifyProductionDescriptor(
+    g,
+    "constructor",
+    Window,
+    "globalThis.constructor"
+  );
 
   h.define(g, "window", g, { enumerable: true });
   h.define(g, "self", g, { enumerable: true });
@@ -161,50 +225,6 @@ export function installCore(g: GuestGlobal, config: CoreConfig, h: HelperBag) {
     { enumerable: true }
   );
 
-  function emptyStyle() {
-    const style = {
-      getPropertyValue(name: GuestValue) {
-        void name;
-        return "";
-      },
-      getPropertyPriority(name: GuestValue) {
-        void name;
-        return "";
-      },
-      setProperty(name: GuestValue, value: GuestValue) {
-        void name;
-        void value;
-      },
-      removeProperty(name: GuestValue) {
-        void name;
-        return "";
-      },
-      item(index: GuestValue) {
-        void index;
-        return "";
-      },
-    };
-
-    h.define(style, "length", 0, {
-      writable: false,
-      enumerable: false,
-      configurable: true,
-    });
-    h.define(style, "cssText", "", {
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-
-    for (const [key, value] of Object.entries(style)) {
-      if (typeof value === "function") {
-        h.mark(value, key);
-      }
-    }
-
-    return style;
-  }
-
   h.operations(
     g,
     {
@@ -231,33 +251,81 @@ export function installCore(g: GuestGlobal, config: CoreConfig, h: HelperBag) {
         return null;
       },
       getComputedStyle() {
-        return emptyStyle();
+        return helpers.coreEmptyStyle();
       },
       matchMedia(query: GuestValue) {
-        const list = {
-          matches: false,
-          media: String(query),
-          onchange: null,
-          addListener() {},
-          removeListener() {},
-          addEventListener() {},
-          removeEventListener() {},
-          dispatchEvent() {
-            return true;
-          },
-        };
-
-        for (const [key, value] of Object.entries(list)) {
-          if (typeof value === "function") {
-            h.mark(value, key);
-          }
-        }
-
-        h.tag(list, "MediaQueryList");
-
-        return list;
+        return helpers.coreMatchMediaList(query);
       },
     },
     { enumerable: true }
   );
+}
+
+function coreEmptyStyle(h: HelperBag) {
+  const style = {
+    getPropertyValue(name: GuestValue) {
+      void name;
+      return "";
+    },
+    getPropertyPriority(name: GuestValue) {
+      void name;
+      return "";
+    },
+    setProperty(name: GuestValue, value: GuestValue) {
+      void name;
+      void value;
+    },
+    removeProperty(name: GuestValue) {
+      void name;
+      return "";
+    },
+    item(index: GuestValue) {
+      void index;
+      return "";
+    },
+  };
+
+  h.define(style, "length", 0, {
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
+  h.define(style, "cssText", "", {
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+
+  for (const [key, value] of Object.entries(style)) {
+    if (typeof value === "function") {
+      h.mark(value, key);
+    }
+  }
+
+  return style;
+}
+
+function coreMatchMediaList(h: HelperBag, query: GuestValue) {
+  const list = {
+    matches: false,
+    media: String(query),
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return true;
+    },
+  };
+
+  for (const [key, value] of Object.entries(list)) {
+    if (typeof value === "function") {
+      h.mark(value, key);
+    }
+  }
+
+  h.tag(list, "MediaQueryList");
+
+  return list;
 }
