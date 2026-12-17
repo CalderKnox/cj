@@ -21,6 +21,7 @@ import fs from "node:fs";
 const GUARDED = [
   /^packages\/verification\/src\/vv\/baselines\//u,
   /^packages\/verification\/src\/vv\/config\.json$/u,
+  /^packages\/verification\/src\/vv\/config\.ts$/u,
 ];
 const HEADING = /^#{1,6}\s/u;
 const RATIONALE_HEADING = /baseline|threshold|基线|阈值/iu;
