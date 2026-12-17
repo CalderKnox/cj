@@ -45,6 +45,7 @@ pnpm cj -- target.js -o target.clean.js --audit clean.audit.json
 | 关注点 | 查看什么 | 如何判断 |
 | --- | --- | --- |
 | 分析是否完整 | `summary.complete`、各层的 `truncated` | 预算耗尽可能留下未知项；未观测到某条路径，不代表它不可达。 |
+| 分支假设是否成立 | 库调用 `investigate()` 的[分支证据与来源](docs/insight-engine.md) | `challenged` 只表示模型预测了反例；`refuted` 需要可信的反向观测。 |
 | 候选是否通过 | `audit.status` | `verified` 表示通过当前模式的检查；`rebuild` 只做静态检查。`unverified` 表示候选未经充分验证，`reverted` 表示已回退。 |
 | 为什么保留原样 | `audit.refusals`、`audit.rejection` | 前者记录局部改写被跳过的原因，后者说明整份候选为何未被接受。 |
 | 结构是否改善 | `changed` 与重建前后的源码 | 格式变化也能让 `changed` 为真。要判断控制流是否恢复，应检查分支和共享尾部，而非只比较文件大小。 |

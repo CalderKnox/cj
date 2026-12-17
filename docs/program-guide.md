@@ -2,6 +2,8 @@
 
 [返回项目概览](../README.md) · [命令示例](#按任务查看命令) · [重建能力](#功能概览) · [分析报告](#洞察引擎packagesanalysissrc) · [改写边界](#各-pass-的安全边界) · [已知限制](#已知限制)
 
+**先确定是否允许执行输入，再选择报告或源码。** 只读分析用 `--analyze`，静态重建用 `--rebuild`，需要重放和差分 lint 时用 `--clean`。下文先给命令和库调用，再按改写类型解释接受与拒绝条件。
+
 ## 按任务查看命令
 
 ### 理解程序与采集证据
@@ -208,6 +210,10 @@ cj 用 Babel 的抽象语法树表示源码，结合绑定关系、数据流和�
 `packages/analysis/src` 提供只读、有界、可审计的程序分析与洞察。程序混合分析是
 洞察引擎的子集：`analyzeProgram()` 输出稳定的 MECE 分析报告； `investigate()` 在**一次**分析运行之上生成洞察、探针计划、解释与裁决。
 
+**要验证“这个条件总为真”，先找可能走假边的输入。** 在库调用中开启 `insight: { understanding: true }`，用 `probeId` 将 `understanding.questions` 与 `branches` 对齐。`seedIndex` 指向 `probePlan.seeds` 中的预测输入，不是执行记录。只有可信的假边观测才能反驳该假设。若只需局部证据，开启 `insight: { branches: true }` 即可。见[分支示例与证据边界](insight-engine.md)。
+
+### 分析层与证据边界
+
 分析层按 MECE 划分：结构（CFG）、效果分类、引用索引、数据流（到达
 定义 / 活跃变量）、抽象解释（常量 / 区间 / truthiness）、符号执行（路径
 可行性）、污点（source → sink）、调用图与动态证据；编排层只组合结果，
@@ -227,7 +233,7 @@ cj 用 Babel 的抽象语法树表示源码，结合绑定关系、数据流和�
 - Cut 0 将调用形状 / 解析 / 内在效果收敛到 `eff.ts` / `call-shape.ts` / `call-resolve.ts` / `call-op.ts`；报告不变；op registry 与 IR verifier 见 `ir.ts` / `ir-verify.ts`（IR-0/1/3 已实现），IR-2 的 AnalysisManager / PassPipeline 仍为 FRONTIER；CJIR v2（可逆的结构化 IR）的设计、规格与计划见 [docs/analysis-ir-design.md](analysis-ir-design.md)、[docs/analysis-ir.md](analysis-ir.md) 与 [docs/analysis-ir-development-plan.md](analysis-ir-development-plan.md)；可逆的结构化 IR（lower / lift / roundtrip、op 级数据流）已落地（`packages/analysis/src/ir.ts` 的 `IR_VERSION`），AnalysisManager / PassPipeline 与替换语句级 CFG 仍是 FRONTIER；
 - 显式 `{ cpg: true }` / `--cpg` 时额外投影代码属性图（CPG）：CFG、Reference Graph、Call Graph、may DUG / DFG、CDG 与 PDG，并提供 may 切片、def-use 链与 callers / callees；默认报告不包含该键。Schema 与边界见 [docs/cpg.md](cpg.md)。
 - `investigate()` 输出带 `evidence` / `explanation` / `confidence` / `verdict` 的洞察，并给出 `judgement.assessment`（`sound-within-bounds` / `degraded` / `contradictory`）与风险等级；探针 / 模糊测试 / concolic 只生成计划与预言，不执行输入。CLI 入口是 `--analyze --insight`（`--cpg` 额外嵌入完整报告）。`renderCPG()` 提供 MLIR-like 文本投影。见 [docs/insight-engine.md](insight-engine.md)。
-- `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
+- `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases` / `maxOrigins`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），默认关闭；启用 `--reduce` 时可影响候选尝试顺序，候选仍须通过封闭运行时等价判定。
 - 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.ts` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
 - `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.ts` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。未插桩对照运行带有 `call` 目标时只对合并后的源码求值一次（不再求值两次）；fuzz 差分中两侧均为 `asyncOnlyTruncated` 时按可比较处理，而不是判为不完整。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。

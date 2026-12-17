@@ -1,19 +1,50 @@
 # 洞察引擎（Insight Engine）
 
-- 状态：**已实现并接入 `packages/analysis/src`**（2026-12-06，目录由 `src/analysis` 重命名而来）。
-- 入口：`investigate(source, options)`，见 [`packages/analysis/src/insight.ts`](../packages/analysis/src/insight.ts)。
-- 关系：程序混合分析是洞察引擎的子集；`ANALYSIS_LAYERS` 的 10 个分析层仍是证据底座，洞察层是消费这些证据的编排与裁决层。
-- 原则：只读、确定、有界、失败关闭；**采用 MLIR 的契约，不引入 MLIR 的运行时**。
+**`investigate()` 用一次只读分析回答三个问题：哪些结论有依据，哪些证据相互矛盾，下一步该验证什么。** 它不执行输入，也不授权改写。先检查顶层 `complete` 和 `limitations`，再读总体 `judgement`，最后复核具体分支。
 
-## 1. 结论摘要
+## 1. 按问题选择输出
 
-1. `packages/analysis/src` 现在同时提供两套入口：
-   - `analyzeProgram()` / `runAnalysis()`：稳定的程序分析报告（默认输出逐字节不变）；
-   - `investigate()`：在**一次**分析运行之上生成洞察、探针计划与裁决。
-2. 洞察按八个动词划分：**investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。每个能力只属于一个主动词，依赖无环（`insight-taxonomy.ts`）。
-3. 新增四个分析内核：控制流分析（CFA）、基于约束的分析、类型与作用系统、探针 / 模糊测试 / concolic 计划。它们复用既有 CFG、IR、抽象解释、符号执行、调用图与 CPG，不重建第二套语义。类型系统还会消费注入的运行时值作为**动态辅助静态**证据。
-4. CPG 仍是 CJIR 之上的只读投影：`CONTAINS` / `CFG` / `CDG` / `FLOWS_TO` / `REF` / `REACHING_DEF` / `CALL` 分别对应 AST 包含、CFG、控制依赖、语句内数据流、Reference Graph、may DUG/DFG 与 Call Graph。
-5. 动态侧仍然只消费**调用方注入的纯数据观察**。引擎不执行输入、不创建 VM、不插桩；probe / fuzz / concolic 输出的是计划与预言，不是执行结果。
+| 需要判断 | 入口或选项 | 判断依据 |
+| --- | --- | --- |
+| 程序有哪些静态事实？ | `analyzeProgram()` | 稳定的分层报告；同进程需要中间结果时用 `runAnalysis()` |
+| 哪些结论值得复核？ | `investigate(source)` | 对照 `insights` 的证据和 `judgement` 的理由 |
+| 哪个分支缺少证据？ | `insight.branches: true` | 检查已排入计划的探针、分歧和 `nextCheck` |
+| 条件依赖什么，如何寻找反例？ | `insight.understanding: true` | 追溯定义，区分预测与实测反例；同时返回分支证据 |
+
+```js
+import { investigate } from "cj";
+
+const result = investigate(
+  "function f(x){let y=x;if(y===1)return 1;return 0}",
+  {
+    insight: { understanding: true },
+  }
+);
+const question = result.understanding?.questions[0];
+const probe = result.branches?.find((b) => b.probeId === question?.probeId);
+```
+
+### 分支证据：这个条件只会走一边吗？
+
+`investigate("if (true) {}", { insight: { branches: true } }).branches` 返回按探针计划排序的分支证据，不需要 `includeReport`。默认省略此字段。每项通过 `cfgId + nodeId` 定位同一次分析的测试，并以 `probeId` 指向实际计划。只覆盖已排入 `maxProbes` 预算的分支；截断时检查 `probe-budget` 和总裁决，不可视为完整枚举。
+
+- `static.abstract` 是可行方向；`constantPruned` 和 `pathPruned` 是被排除的方向。后者仅在特定路径成立，不能单独支持全局结论。
+- `dynamic.observed` 仅采纳指纹绑定、完整且定位唯一的观察。`trusted` 表示有采纳的观察，不保证覆盖全部输入。未观察不等于不可达。
+- 本例中抽象层报告 `true`，符号层排除 `false`，因此为 `supported / medium`。若另有可信的 `true` 观察则升至 `high`；若观察到 `false`，则为 `contradictory / low`。缺少支持或证据不完整时为 `unresolved / low`。置信度是局部规则等级，不是概率。
+- `evidence` 和 `limitations` 给出依据与缺口，`nextCheck` 建议下一步反证或补证。投影不执行输入、不重复计入总体裁决，也不授权删除分支。
+
+### 来源与反证：什么输入能推翻假设？
+
+`investigate(code, { insight: { understanding: true, maxOrigins: 500 } })` 同时返回 `branches` 与 `understanding`，默认均不启用。以 `function f(x){let y=x;if(y===1)return 1;return 0}` 为例：
+
+- `origins` 从有 CFG 坐标的洞察和计划内测试回溯到达定义。沿同一 `cfgId` 的 `to → from` 可从测试找到 `y` 再找到参数 `x`。`sharedOrigins` 列出直接共享定义的探针。节点级可能依赖不证明因果，也不跨函数推断。
+- `questions` 用 `probeId` 关联证据，`outcomes` 是直接 CFG 后继，不代表必然可达。`hypotheses` 分别问是否只走真边或只走假边。例中 `probePlan.seeds[0]` 的参数 `[1]` 预测真边，挑战“只走假边”（`challenged`），并非实测反例。只有可信反向观察才标记 `refuted`。`supported` 是有条件支持，`open` 是未决。
+- `revision` 优先复核模型冲突，其次标明双向实测、建议验证种子或继续取证。观察是去重集合，不能据此推断时间趋势。种子不自动执行。
+- `maxOrigins` 是全局输出边数预算（默认 500，正整数），不是底层数据流构建的内存上限。实际遗漏时报告 `origin-budget`，投影及顶层 `complete` 降级；`judgement` 仍只裁决原洞察。完整不表示所有假设已解决。
+
+### 实现边界
+
+[洞察入口](../packages/analysis/src/insight.ts) 复用十个分析层的结果。下文先说明证据归属和分析方法，再给出裁决、集成与预算契约。
 
 ## 2. 与 MECE 分析层的关系
 
@@ -50,7 +81,7 @@
 
 详细 schema 与算法见 [`cpg.md`](cpg.md) 与 [`analysis-ir.md`](analysis-ir.md)。
 
-## 5. 新增分析内核
+## 5. 证据的生成与校验
 
 ### 5.1 控制流分析（CFA，`cfa.ts`）
 
@@ -173,8 +204,6 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 ## 8. 使用
 
 ```js
-import { investigate } from "@cj/analysis/insight.js";
-// 或者从包级入口使用：
 import { investigate, INSIGHT_SCHEMA_VERSION } from "cj";
 
 const result = investigate(source, {
@@ -207,7 +236,7 @@ result.judgement;
 
 只取稳定分析报告时继续使用 `analyzeProgram()`；需要原始分层结果时使用 `runAnalysis()`（同进程，`internals` 不进入 JSON）。
 
-入口契约：`options` 必须是对象，`options.insight` 必须是对象；`insight.maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases` 必须是正整数，否则抛 `TypeError`，不会静默回退成默认预算。报告 `schemaVersion` 等于 `INSIGHT_SCHEMA_VERSION`。
+入口契约：`options` 必须是对象，`options.insight` 必须是对象；`insight.maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases` / `maxOrigins` 必须是正整数，否则抛 `TypeError`，不会静默回退成默认预算。报告 `schemaVersion` 等于 `INSIGHT_SCHEMA_VERSION`。
 
 ## 9. 预算与边界
 

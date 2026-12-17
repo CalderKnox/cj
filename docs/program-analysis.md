@@ -3,6 +3,8 @@
 `packages/analysis/src` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 
+**选择报告：** 查看分层事实用 `analyzeProgram()`；需要从分支追到定义或检查反例时，用[洞察引擎](insight-engine.md)的 `investigate()`。路径内剪枝不能证明全局不可达，预测输入也不能替代运行时观察。
+
 > **CJIR 规格（MLIR 形状的 IR 升级）**：见 [`analysis-ir.md`](analysis-ir.md)。该文档已是 **v2 规格**（可逆的结构化 IR，参考 google/jsir）；v2 已落地：`buildProgramIR` 构建共享的 `ModuleIR` 与调用投影（`IR_VERSION = 2`）；v1 的注解合同及其历史决策留在该文档附录 A。设计理由见 [`analysis-ir-design.md`](analysis-ir-design.md)，交付顺序见 [`analysis-ir-development-plan.md`](analysis-ir-development-plan.md)。
 >
 > **CPG 投影**：`analyzeProgram(source, { cpg: true })` 会附加 `report.cpg`（节点 / 边 / 统计 / 完整性），CLI 入口是 `--analyze --cpg`。
@@ -15,7 +17,7 @@
 
 `js.call` + `eff` 的单一权威提取已完成。效果格、调用形状 / 解析 / 调用边界各由哪个模块拥有，以及它们在 taxonomy 中的基础设施登记，以 `packages/analysis/src/taxonomy.ts`、`packages/verification/src/analysis/taxonomy.test.ts` 与本体为准。
 
-`analyzeProgram()` 的报告字段与顺序保持不变；第八 / 九轮起部分更严格语义（如 `dataflow.complete` 与 CPG completeness）会改变默认报告中的 `complete` 值，`packages/verification/src/analysis/fixtures/analyze-golden.json` 已同步。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束（第九轮基线 46,006 行）；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
+`analyzeProgram()` 的报告字段与顺序保持不变；第八 / 九轮起部分更严格语义（如 `dataflow.complete` 与 CPG completeness）会改变默认报告中的 `complete` 值，`packages/verification/src/analysis/fixtures/analyze-golden.json` 已同步。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
 
 ## 为什么需要它
 

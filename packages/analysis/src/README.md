@@ -7,6 +7,8 @@
 
 ## 洞察层
 
+**按证据来源定位实现。** `insight-branches.ts` 复用 `dynamic.ts` 的位置匹配，把计划内探针与静态结论、实测方向对齐。`insight-understanding.ts` 在函数内回溯到达定义，并区分种子预测与可信反证。两者均由 `investigate()` 按需生成，不新增分析层。
+
 `insight.ts` 是洞察入口；八个动词构成 MECE 能力链： **investigate/probe → explore → analyze → mine → model → verify → deduce/explain → judge**。能力分类、依赖与状态在 `insight-taxonomy.ts`，
 完整契约见 [`docs/insight-engine.md`](../../../docs/insight-engine.md)。
 

@@ -159,7 +159,7 @@ ATDD：B19 · IR-50 —— v2 路径开与关，`analyze-golden.json`、call-eff
 
 ## 10. 实施状态（2026-12-09）
 
-下表为当时的交付记录；后续 TypeScript 迁移及当前 46,006 行上限见 `packages/verification/src/analysis/loc-budget.test.ts`。上文预算和文件扩展名保留计划时的历史语境。
+下表为当时的交付记录；后续 TypeScript 迁移及当前行数上限见 `packages/verification/src/analysis/loc-budget.test.ts`。上文预算和文件扩展名保留计划时的历史语境。
 
 | Cut | 状态 | 说明 |
 | --- | --- | --- |
