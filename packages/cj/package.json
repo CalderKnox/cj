@@ -55,8 +55,7 @@
     "@babel/traverse": "^8.1.7",
     "@babel/types": "^8.1.6",
     "oxlint": "^1.97.0",
-    "quickjs-wasi": "^3.7.1",
-    "z3-solver": "^5.5.0"
+    "quickjs-wasi": "^3.7.1"
   },
   "devDependencies": {
     "@cj/analysis": "workspace:*",

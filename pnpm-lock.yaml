@@ -320,9 +320,6 @@ importers:
       quickjs-wasi:
         specifier: ^3.7.1
         version: 3.7.1
-      z3-solver:
-        specifier: ^5.5.0
-        version: 5.5.0
     devDependencies:
       '@cj/analysis':
         specifier: workspace:*
