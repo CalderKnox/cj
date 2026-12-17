@@ -1,5 +1,5 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
-import type * as t from "@babel/types";
+import * as t from "@babel/types";
 import {
   GLOBAL_MEMBER_WILDCARD,
   isPrototypeTainted,
@@ -9,12 +9,583 @@ import { isScopeInside } from "@cj/core/utils/scope.js";
 import { getMemberChain } from "./decoder-member-chain.js";
 import {
   FORBIDDEN_MEMBER_NAMES,
+  SAFE_CALL_GLOBALS,
   SAFE_GLOBAL_OBJECTS,
 } from "./decoder-safety-constants.js";
 import type {
   AllowedDecodeBindings,
   DecoderTaint,
 } from "./decoder-safety-constants.js";
+
+interface ValueProvenance {
+  readonly fn: boolean;
+  readonly err: boolean;
+  readonly errCtor: boolean;
+  readonly container?: boolean;
+}
+
+const NO_PROVENANCE: ValueProvenance = Object.freeze({
+  fn: false,
+  err: false,
+  errCtor: false,
+});
+
+const FUNCTION_PROVENANCE: ValueProvenance = Object.freeze({
+  fn: true,
+  err: false,
+  errCtor: false,
+});
+
+const ERROR_PROVENANCE: ValueProvenance = Object.freeze({
+  fn: false,
+  err: true,
+  errCtor: false,
+});
+
+const ERROR_CTOR_PROVENANCE: ValueProvenance = Object.freeze({
+  fn: true,
+  err: false,
+  errCtor: true,
+});
+
+const ERROR_CONSTRUCTORS = new Set([
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+
+/** ECMAScript exact-spec Math operations; transcendental/approx ops excluded. */
+export const DETERMINISTIC_MATH_MEMBERS = new Set([
+  "abs",
+  "ceil",
+  "clz32",
+  "floor",
+  "fround",
+  "imul",
+  "max",
+  "min",
+  "round",
+  "sign",
+  "trunc",
+]);
+
+/** Locale / Intl dependent methods whose result depends on host environment. */
+const LOCALE_SENSITIVE_MEMBERS = new Set([
+  "localeCompare",
+  "toLocaleLowerCase",
+  "toLocaleString",
+  "toLocaleUpperCase",
+]);
+
+const FUNCTION_SOURCE_MEMBERS = new Set([
+  "join",
+  "toLocaleString",
+  "toString",
+  "valueOf",
+]);
+
+const MAX_PROVENANCE_DEPTH = 64;
+
+function mergeProvenance(left: ValueProvenance, right: ValueProvenance) {
+  if (left === NO_PROVENANCE) {
+    return right;
+  }
+
+  if (right === NO_PROVENANCE) {
+    return left;
+  }
+
+  return {
+    fn: left.fn || right.fn,
+    err: left.err || right.err,
+    errCtor: left.errCtor || right.errCtor,
+    ...(left.container || right.container ? { container: true } : {}),
+  };
+}
+
+function hasProvenance(value: ValueProvenance) {
+  return value.fn || value.err || value.errCtor;
+}
+
+interface ProvenanceSeen {
+  readonly bindings: Set<Binding>;
+  readonly depth: number;
+}
+
+function provenanceOfIdentifier(
+  node: t.Identifier,
+  scope: Scope,
+  seen: ProvenanceSeen
+) {
+  const binding = scope.getBinding(node.name);
+
+  if (binding) {
+    return provenanceOfBinding(binding, seen);
+  }
+
+  if (ERROR_CONSTRUCTORS.has(node.name)) {
+    return ERROR_CTOR_PROVENANCE;
+  }
+
+  return SAFE_CALL_GLOBALS.has(node.name) ? FUNCTION_PROVENANCE : NO_PROVENANCE;
+}
+
+function provenanceOfBinding(binding: Binding, seen: ProvenanceSeen) {
+  if (seen.depth > MAX_PROVENANCE_DEPTH || seen.bindings.has(binding)) {
+    return NO_PROVENANCE;
+  }
+
+  const nextSeen: ProvenanceSeen = {
+    bindings: new Set(seen.bindings),
+    depth: seen.depth + 1,
+  };
+
+  nextSeen.bindings.add(binding);
+
+  const path = binding.path;
+  let declared = NO_PROVENANCE;
+
+  if (path.isCatchClause()) {
+    declared = ERROR_PROVENANCE;
+  } else if (
+    path.isFunctionDeclaration() ||
+    path.isFunctionExpression() ||
+    path.isClassDeclaration() ||
+    path.isClassExpression()
+  ) {
+    declared = FUNCTION_PROVENANCE;
+  } else if (path.isVariableDeclarator() && path.node.init) {
+    declared = provenanceOfNode(path.node.init, path.scope, nextSeen);
+  }
+
+  let assigned = NO_PROVENANCE;
+  let hasNonFunctionWrite = false;
+
+  for (const violation of binding.constantViolations) {
+    const assignment = assignmentOfViolation(violation);
+
+    if (
+      assignment &&
+      assignmentTargetContainsName(
+        assignment.node.left,
+        binding.identifier?.name
+      )
+    ) {
+      const value = provenanceOfNode(
+        assignment.node.right,
+        assignment.scope,
+        nextSeen
+      );
+
+      if (hasProvenance(value)) {
+        assigned = mergeProvenance(assigned, value);
+      } else {
+        hasNonFunctionWrite = true;
+      }
+    } else {
+      hasNonFunctionWrite = true;
+    }
+  }
+
+  if (hasNonFunctionWrite) {
+    return NO_PROVENANCE;
+  }
+
+  const result = mergeProvenance(declared, assigned);
+
+  if (hasProvenance(result)) {
+    return result;
+  }
+
+  return asContainerProvenance(containerStoreProvenance(binding, nextSeen));
+}
+
+function assignmentOfViolation(violation: NodePath) {
+  if (violation.isAssignmentExpression()) {
+    return violation;
+  }
+
+  const parent = violation.parentPath;
+
+  return parent?.isAssignmentExpression() && parent.node.left === violation.node
+    ? parent
+    : null;
+}
+
+function assignmentTargetContainsName(
+  target: t.Node | null | undefined,
+  name: string | undefined
+) {
+  if (!target || !name) {
+    return false;
+  }
+
+  return Object.hasOwn(t.getBindingIdentifiers(target), name);
+}
+
+function containerStoreProvenance(binding: Binding, seen: ProvenanceSeen) {
+  let result = NO_PROVENANCE;
+
+  for (const reference of binding.referencePaths) {
+    const parent = reference.parentPath;
+
+    if (!parent?.node) {
+      continue;
+    }
+
+    result = mergeProvenance(
+      result,
+      memberAssignmentStoreProvenance(reference, parent, seen)
+    );
+
+    result = mergeProvenance(
+      result,
+      builtinStoreProvenance(reference, parent, seen)
+    );
+
+    if (hasProvenance(result)) {
+      return asContainerProvenance(result);
+    }
+  }
+
+  return NO_PROVENANCE;
+}
+
+function asContainerProvenance(value: ValueProvenance) {
+  if (!hasProvenance(value)) {
+    return NO_PROVENANCE;
+  }
+
+  return {
+    fn: value.fn,
+    err: value.err,
+    errCtor: value.errCtor,
+    container: true,
+  };
+}
+
+function memberAssignmentStoreProvenance(
+  reference: NodePath,
+  parent: NodePath,
+  seen: ProvenanceSeen
+) {
+  if (
+    (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) ||
+    parent.node.object !== reference.node
+  ) {
+    return NO_PROVENANCE;
+  }
+
+  let top = parent;
+
+  while (
+    (top.parentPath?.isMemberExpression() ||
+      top.parentPath?.isOptionalMemberExpression()) &&
+    top.parentPath.node.object === top.node
+  ) {
+    top = top.parentPath;
+  }
+
+  const assignment = top.parentPath;
+
+  if (
+    !assignment?.isAssignmentExpression() ||
+    assignment.node.left !== top.node
+  ) {
+    return NO_PROVENANCE;
+  }
+
+  return provenanceOfNode(assignment.node.right, assignment.scope, seen);
+}
+
+function builtinStoreProvenance(
+  reference: NodePath,
+  parent: NodePath,
+  seen: ProvenanceSeen
+) {
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    if (parent.node.object !== reference.node) {
+      return NO_PROVENANCE;
+    }
+    const call = parent.parentPath;
+    if (
+      (!call?.isCallExpression() && !call?.isOptionalCallExpression()) ||
+      call.node.callee !== parent.node
+    ) {
+      return NO_PROVENANCE;
+    }
+    const method = staticPropertyName(parent.node);
+    if (
+      method !== "push" &&
+      method !== "unshift" &&
+      method !== "splice" &&
+      method !== "fill"
+    ) {
+      return NO_PROVENANCE;
+    }
+    return provenanceOfArguments(call.node.arguments, call.scope, seen);
+  }
+  if (
+    (!parent.isCallExpression() && !parent.isOptionalCallExpression()) ||
+    !parent.node.arguments.some((argument) => argument === reference.node)
+  ) {
+    return NO_PROVENANCE;
+  }
+  if (
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Object", ["assign"])
+  ) {
+    return provenanceOfArguments(
+      parent.node.arguments.slice(1),
+      parent.scope,
+      seen
+    );
+  }
+  if (
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Object", [
+      "defineProperty",
+      "defineProperties",
+    ])
+  ) {
+    return provenanceOfArguments(
+      parent.node.arguments.slice(2),
+      parent.scope,
+      seen
+    );
+  }
+  if (
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Reflect", [
+      "set",
+      "defineProperty",
+    ])
+  ) {
+    return provenanceOfArguments(
+      parent.node.arguments.slice(2),
+      parent.scope,
+      seen
+    );
+  }
+  return NO_PROVENANCE;
+}
+
+function isBuiltinStoreMethod(
+  callee: t.Node,
+  scope: Scope,
+  objectName: string,
+  methods: readonly string[]
+) {
+  if (
+    (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) ||
+    callee.computed
+  ) {
+    return false;
+  }
+
+  const name = staticPropertyName(callee);
+
+  if (!name || !methods.includes(name)) {
+    return false;
+  }
+
+  return (
+    t.isIdentifier(callee.object, { name: objectName }) &&
+    !scope.getBinding(objectName)
+  );
+}
+
+function staticPropertyName(
+  member: t.MemberExpression | t.OptionalMemberExpression
+) {
+  if (!member.computed && t.isIdentifier(member.property)) {
+    return member.property.name;
+  }
+
+  if (member.computed && t.isStringLiteral(member.property)) {
+    return member.property.value;
+  }
+
+  return null;
+}
+
+function provenanceOfArguments(
+  args: readonly (t.Expression | t.SpreadElement | t.ArgumentPlaceholder)[],
+  scope: Scope,
+  seen: ProvenanceSeen
+) {
+  let result = NO_PROVENANCE;
+
+  for (const argument of args) {
+    const node = t.isSpreadElement(argument) ? argument.argument : argument;
+
+    result = mergeProvenance(result, provenanceOfNode(node, scope, seen));
+
+    if (hasProvenance(result)) {
+      return result;
+    }
+  }
+
+  return result;
+}
+
+const provenanceOfNode: (
+  node: t.Node | null | undefined,
+  scope: Scope,
+  seen: ProvenanceSeen
+) => ValueProvenance = (node, scope, seen) => {
+  if (!node || seen.depth > MAX_PROVENANCE_DEPTH) {
+    return NO_PROVENANCE;
+  }
+
+  const nextSeen: ProvenanceSeen = {
+    bindings: seen.bindings,
+    depth: seen.depth + 1,
+  };
+
+  if (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node)
+  ) {
+    return FUNCTION_PROVENANCE;
+  }
+
+  if (t.isIdentifier(node)) {
+    return provenanceOfIdentifier(node, scope, nextSeen);
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return provenanceOfNode(node.expression, scope, nextSeen);
+  }
+
+  if (t.isArrayExpression(node)) {
+    let result = NO_PROVENANCE;
+
+    for (const element of node.elements) {
+      if (!element) {
+        continue;
+      }
+
+      const value = t.isSpreadElement(element) ? element.argument : element;
+
+      result = mergeProvenance(
+        result,
+        provenanceOfNode(value, scope, nextSeen)
+      );
+
+      if (hasProvenance(result)) {
+        return asContainerProvenance(result);
+      }
+    }
+
+    return NO_PROVENANCE;
+  }
+
+  if (t.isObjectExpression(node)) {
+    let result = NO_PROVENANCE;
+
+    for (const property of node.properties) {
+      if (t.isSpreadElement(property)) {
+        result = mergeProvenance(
+          result,
+          provenanceOfNode(property.argument, scope, nextSeen)
+        );
+      } else if (t.isObjectMethod(property)) {
+        result = mergeProvenance(result, FUNCTION_PROVENANCE);
+      } else if (t.isObjectProperty(property)) {
+        result = mergeProvenance(
+          result,
+          provenanceOfNode(property.value, scope, nextSeen)
+        );
+      }
+
+      if (hasProvenance(result)) {
+        return asContainerProvenance(result);
+      }
+    }
+
+    return NO_PROVENANCE;
+  }
+
+  if (t.isNewExpression(node)) {
+    const callee = provenanceOfNode(node.callee, scope, nextSeen);
+
+    return callee.errCtor ? ERROR_PROVENANCE : NO_PROVENANCE;
+  }
+
+  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+    const callee = provenanceOfNode(node.callee, scope, nextSeen);
+
+    return callee.errCtor ? ERROR_PROVENANCE : NO_PROVENANCE;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const object = provenanceOfNode(node.object, scope, nextSeen);
+
+    if (!hasProvenance(object)) {
+      return NO_PROVENANCE;
+    }
+
+    if (object.container) {
+      return object;
+    }
+
+    const property = staticPropertyName(node);
+
+    if (
+      property === null ||
+      (node.computed && t.isIdentifier(node.property)) ||
+      FUNCTION_SOURCE_MEMBERS.has(property)
+    ) {
+      return object;
+    }
+
+    return NO_PROVENANCE;
+  }
+
+  if (t.isAssignmentExpression(node)) {
+    return provenanceOfNode(node.right, scope, nextSeen);
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return mergeProvenance(
+      provenanceOfNode(node.consequent, scope, nextSeen),
+      provenanceOfNode(node.alternate, scope, nextSeen)
+    );
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return mergeProvenance(
+      provenanceOfNode(node.left, scope, nextSeen),
+      provenanceOfNode(node.right, scope, nextSeen)
+    );
+  }
+
+  if (t.isSequenceExpression(node)) {
+    const last = node.expressions.at(-1);
+
+    return provenanceOfNode(last, scope, nextSeen);
+  }
+
+  return NO_PROVENANCE;
+};
+
+/** 表达式是否可能持有函数或 Error（含对象 / 数组存储传播）。 */
+export function valueProvenance(path: NodePath<t.Node>) {
+  return provenanceOfNode(path.node, path.scope, {
+    bindings: new Set(),
+    depth: 0,
+  });
+}
+
+/** 表达式是否携带函数 / Error 来源，用于源码与 stack 观测门禁。 */
+export function hasFunctionOrErrorProvenance(path: NodePath<t.Node>) {
+  const value = valueProvenance(path);
+
+  return value.fn || value.err;
+}
 
 /** 绑定值是否为函数 / 类对象（沿简单标识符别名追踪）。 */
 export function isFunctionValueBinding(
@@ -75,9 +646,22 @@ export function isSafeMember(
   }
 
   for (const name of chain.names) {
-    if (FORBIDDEN_MEMBER_NAMES.has(name)) {
+    if (
+      FORBIDDEN_MEMBER_NAMES.has(name) ||
+      LOCALE_SENSITIVE_MEMBERS.has(name)
+    ) {
       return false;
     }
+  }
+
+  const rootProvenance = valueProvenance(chain.root);
+
+  if (
+    (rootProvenance.fn || rootProvenance.err) &&
+    (chain.dynamic ||
+      chain.names.some((member) => FUNCTION_SOURCE_MEMBERS.has(member)))
+  ) {
+    return false;
   }
 
   const { root } = chain;
@@ -90,16 +674,6 @@ export function isSafeMember(
       if (
         !isScopeInside(binding.scope, functionScope) &&
         !(allowedBindings?.has(binding) ?? false)
-      ) {
-        return false;
-      }
-
-      if (
-        isFunctionValueBinding(binding) &&
-        (chain.dynamic ||
-          chain.names.some(
-            (member) => member === "toString" || member === "valueOf"
-          ))
       ) {
         return false;
       }
@@ -128,7 +702,10 @@ export function isSafeMember(
       return false;
     }
 
-    if (name === "Math" && chain.names.includes("random")) {
+    if (
+      name === "Math" &&
+      !DETERMINISTIC_MATH_MEMBERS.has(chain.names[0] ?? "")
+    ) {
       return false;
     }
 

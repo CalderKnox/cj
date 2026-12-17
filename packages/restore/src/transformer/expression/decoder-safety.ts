@@ -4,7 +4,7 @@ import * as t from "@babel/types";
 import { argumentsOwner } from "./arguments-alias.js";
 import { isSafeCallee } from "./decoder-check-callee.js";
 import {
-  isFunctionValueBinding,
+  hasFunctionOrErrorProvenance,
   isSafeMember,
 } from "./decoder-check-member.js";
 import { isSafeReference } from "./decoder-check-reference.js";
@@ -43,20 +43,12 @@ function isNondeterministicReference(
   return NONDETERMINISTIC_GLOBALS.has(name);
 }
 
-/**
- * 本地函数 / 类对象的源码文本与引擎和生成格式相关；任何隐式 ToPrimitive /
- * ToString 位置都可能把沙箱生成的源码折成宿主不同的字符串。
- */
-function isCoercedFunctionReference(path: NodePath<t.Identifier>) {
-  const binding = path.scope.getBinding(path.node.name);
-
-  if (!isFunctionValueBinding(binding) || bindingHasNonFunctionWrite(binding)) {
-    return false;
-  }
-
+/** 表达式是否位于隐式 ToPrimitive / ToString / 属性键转换位置。 */
+function isCoercionPosition(path: NodePath) {
   const parent = path.parentPath;
+  const node = path.node;
 
-  if (!parent?.node) {
+  if (!parent?.node || !t.isExpression(node)) {
     return false;
   }
 
@@ -65,7 +57,7 @@ function isCoercedFunctionReference(path: NodePath<t.Identifier>) {
     parent.isOptionalCallExpression() ||
     parent.isNewExpression()
   ) {
-    return parent.node.callee !== path.node;
+    return parent.node.callee !== node;
   }
 
   if (parent.isTemplateLiteral()) {
@@ -85,41 +77,23 @@ function isCoercedFunctionReference(path: NodePath<t.Identifier>) {
   }
 
   if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
-    return Boolean(parent.node.computed && parent.node.property === path.node);
+    return Boolean(parent.node.computed && parent.node.property === node);
   }
 
-  return parent.isArrayExpression() || parent.isObjectExpression();
-}
-
-/** 绑定是否曾被写入无法证明为函数的值（例如循环计数器 `r = 0`）。 */
-function bindingHasNonFunctionWrite(binding: Binding | null | undefined) {
-  if (!binding) {
-    return true;
+  if (parent.isObjectProperty() || parent.isObjectMethod()) {
+    return Boolean(parent.node.computed && parent.node.key === node);
   }
 
-  for (const violation of binding.constantViolations) {
-    const parent = violation.parentPath;
-
-    if (
-      parent?.isAssignmentExpression() &&
-      parent.node.left === violation.node &&
-      isFunctionLikeNode(parent.node.right)
-    ) {
-      continue;
-    }
-
-    return true;
+  if (parent.isAssignmentExpression()) {
+    return parent.node.operator !== "=" && parent.node.right === node;
   }
 
   return false;
 }
 
-function isFunctionLikeNode(node: t.Node | null | undefined) {
-  return (
-    t.isFunctionExpression(node) ||
-    t.isArrowFunctionExpression(node) ||
-    t.isClassExpression(node)
-  );
+/** 本地函数 / Error 来源的值不得进入会暴露源码 / stack 的强制转换位置。 */
+function isCoercedProvenanceValue(path: NodePath) {
+  return isCoercionPosition(path) && hasFunctionOrErrorProvenance(path);
 }
 
 /**
@@ -423,7 +397,6 @@ export function isSandboxSafeFunction(
       if (
         safe &&
         (isMappedArgumentsReference(path, allowArguments) ||
-          isCoercedFunctionReference(path) ||
           isNondeterministicReference(path, functionScope) ||
           !isSafeReference(
             path,
@@ -433,6 +406,12 @@ export function isSandboxSafeFunction(
             allowArguments
           ))
       ) {
+        reject();
+      }
+    },
+
+    Expression(path) {
+      if (safe && path.isExpression() && isCoercedProvenanceValue(path)) {
         reject();
       }
     },
