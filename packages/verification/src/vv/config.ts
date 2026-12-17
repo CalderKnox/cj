@@ -420,7 +420,7 @@ interface Rules {
 // 字段声明同时决定允许的键与校验次序，保证多处配置错误时首个诊断稳定。
 const CONFIG_RULES = {
   strict: assertBoolean,
-  schemaVersion: assertPositiveInteger,
+  schemaVersion: assertSchemaVersion,
   corpus: {
     includeTargetBundle: assertBoolean,
   },
@@ -434,7 +434,7 @@ const CONFIG_RULES = {
     maxGrowthPercent: assertNonNegativeNumber,
     baseline: {
       enabled: assertBoolean,
-      path: assertString,
+      path: assertRepoRelativePath,
       failOnDrift: assertBoolean,
     },
   },
@@ -444,11 +444,11 @@ const CONFIG_RULES = {
     deterministic: assertBoolean,
     directives: assertBoolean,
     parseOutput: assertBoolean,
-    minDifferentialCases: assertNonNegativeInteger,
+    minDifferentialCases: assertPositiveInteger,
   },
   test: {
     timeoutMs: assertPositiveInteger,
-    minTests: assertNonNegativeInteger,
+    minTests: assertPositiveInteger,
     extraArgs: assertStringArray,
     lanes: assertStringArray,
     fuzz: {
@@ -599,7 +599,7 @@ const CONFIG_RULES = {
   },
   evaluate: {
     thresholds: {
-      minCases: assertNonNegativeInteger,
+      minCases: assertPositiveInteger,
       minSemanticPassRate: assertRate,
       minIdempotencyRate: assertRate,
       minDeterminismRate: assertRate,
@@ -672,18 +672,36 @@ function assertUpstreamStages(
     return;
   }
 
+  if (value.length === 0) {
+    throw new Error(`${location} must not be empty`);
+  }
+
   const seen = new Set<string>();
+  let previousIndex = -1;
 
   for (const stage of value) {
+    const name = String(stage);
+
     if (!STAGE_ORDER.some((entry) => entry === stage)) {
-      throw new Error(`${location} contains unknown stage: ${String(stage)}`);
+      throw new Error(`${location} contains unknown stage: ${name}`);
     }
 
-    if (seen.has(String(stage))) {
-      throw new Error(`${location} contains duplicate stage: ${String(stage)}`);
+    if (seen.has(name)) {
+      throw new Error(`${location} contains duplicate stage: ${name}`);
     }
 
-    seen.add(String(stage));
+    if (!UPSTREAM_STAGES.some((entry) => entry === stage)) {
+      throw new Error(`${location} contains non-upstream stage: ${name}`);
+    }
+
+    const index = STAGE_INDEX.get(name) ?? -1;
+
+    if (index <= previousIndex) {
+      throw new Error(`${location} must be ordered: ${name}`);
+    }
+
+    previousIndex = index;
+    seen.add(name);
   }
 }
 
@@ -705,36 +723,292 @@ function assertOutputLint(value: ConfigValue | undefined, location: string) {
   );
 }
 
+const UPSTREAM_STAGES = STAGE_ORDER.filter(
+  (stage) => stage !== "confirm" && stage !== "accept"
+);
+
+const STAGE_INDEX = new Map<string, number>(
+  STAGE_ORDER.map((stage, index) => [String(stage), index])
+);
+
+const WAIVER_KEYS = new Set(["criterion", "reason", "expires"]);
+
+/**
+ * 完整性验收准则不可被 waiver 绕过：证据链 / 绑定、需求追溯与 clean 门禁。
+ * 其他门禁（如 detect.clean）仍可按配置豁免。
+ */
+export function isProtectedCriterion(criterion: string) {
+  return (
+    criterion === "confirm.integrity" ||
+    criterion.startsWith("evidence.") ||
+    criterion.startsWith("requirements.") ||
+    criterion.startsWith("clean.")
+  );
+}
+
+/** 规范化仓库相对路径；绝对路径、空路径与 `..` 逃逸返回 null。 */
+export function normalizeRepoRelativePath(value: string) {
+  if (value.trim() === "" || value.includes("\0")) {
+    return null;
+  }
+
+  const slash = value.replaceAll("\\", "/");
+
+  if (
+    slash.startsWith("/") ||
+    /^[A-Za-z]:\//.test(slash) ||
+    slash.split("/").some((part) => part === "..")
+  ) {
+    return null;
+  }
+
+  const normalized = path.posix.normalize(slash);
+
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    normalized.startsWith("/")
+  ) {
+    return null;
+  }
+
+  return normalized;
+}
+
+/** 校验 waiver 到期时间：合法 ISO 8601 日期 / 时间戳边界。 */
+export function isValidIsoDateBoundary(value: string) {
+  const parts = value.split("T");
+
+  if (parts.length > 2 || !validIsoDate(parts[0] ?? "")) {
+    return false;
+  }
+
+  if (parts.length === 2 && !validIsoTime(parts[1] ?? "")) {
+    return false;
+  }
+
+  return Number.isFinite(Date.parse(value));
+}
+
+function validIsoDate(value: string) {
+  const [yearText, monthText, dayText, ...rest] = value.split("-");
+
+  if (
+    rest.length > 0 ||
+    typeof yearText !== "string" ||
+    typeof monthText !== "string" ||
+    typeof dayText !== "string" ||
+    yearText.length !== 4 ||
+    monthText.length !== 2 ||
+    dayText.length !== 2 ||
+    !isDigits(yearText) ||
+    !isDigits(monthText) ||
+    !isDigits(dayText)
+  ) {
+    return false;
+  }
+
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function validIsoTime(value: string) {
+  if (value === "") {
+    return false;
+  }
+
+  let clock = value;
+
+  if (clock.endsWith("Z")) {
+    clock = clock.slice(0, -1);
+  } else if (clock.includes("+")) {
+    const index = clock.indexOf("+");
+    const offset = clock.slice(index);
+
+    if (!validOffset(offset)) {
+      return false;
+    }
+
+    clock = clock.slice(0, index);
+  } else if (clock.includes("-")) {
+    const index = clock.lastIndexOf("-");
+    const offset = clock.slice(index);
+
+    if (!validOffset(offset)) {
+      return false;
+    }
+
+    clock = clock.slice(0, index);
+  }
+
+  const [base, fraction, ...rest] = clock.split(".");
+
+  if (rest.length > 0) {
+    return false;
+  }
+
+  if (
+    fraction !== undefined &&
+    (fraction.length === 0 || fraction.length > 9 || !isDigits(fraction))
+  ) {
+    return false;
+  }
+
+  const [hourText, minuteText, secondText, ...extra] = (base ?? "").split(":");
+
+  if (
+    extra.length > 0 ||
+    typeof hourText !== "string" ||
+    typeof minuteText !== "string" ||
+    typeof secondText !== "string" ||
+    hourText.length !== 2 ||
+    minuteText.length !== 2 ||
+    secondText.length !== 2 ||
+    !isDigits(hourText) ||
+    !isDigits(minuteText) ||
+    !isDigits(secondText)
+  ) {
+    return false;
+  }
+
+  return (
+    Number(hourText) <= 23 &&
+    Number(minuteText) <= 59 &&
+    Number(secondText) <= 59
+  );
+}
+
+function validOffset(offset: string) {
+  if (offset.length !== 6 || (offset[0] !== "+" && offset[0] !== "-")) {
+    return false;
+  }
+
+  if (offset[3] !== ":") {
+    return false;
+  }
+
+  const hours = offset.slice(1, 3);
+  const minutes = offset.slice(4);
+
+  return (
+    isDigits(hours) &&
+    isDigits(minutes) &&
+    Number(hours) <= 23 &&
+    Number(minutes) <= 59
+  );
+}
+
+function isDigits(value: string) {
+  return (
+    value.length > 0 && [...value].every((char) => char >= "0" && char <= "9")
+  );
+}
+
+const LANE_RULES = [
+  {
+    enabled: (config: VvConfig) => config.check.enabled,
+    lanes: (config: VvConfig) => config.check.lanes,
+    location: "check.lanes",
+    label: "check",
+  },
+  {
+    enabled: () => true,
+    lanes: (config: VvConfig) => config.test.lanes,
+    location: "test.lanes",
+    label: "test",
+  },
+  {
+    enabled: (config: VvConfig) => config.validate.enabled,
+    lanes: (config: VvConfig) => config.validate.lanes,
+    location: "validate.lanes",
+    label: "validate",
+  },
+];
+
+function validateLaneLists(config: VvConfig) {
+  for (const rule of LANE_RULES) {
+    const lanes = rule.lanes(config);
+
+    if (!lanes.every((lane) => lane.trim() !== "")) {
+      throw new Error(`${rule.location} entries must not be empty`);
+    }
+
+    if (new Set(lanes).size !== lanes.length) {
+      throw new Error(`${rule.location} must not contain duplicates`);
+    }
+
+    if (rule.enabled(config) && lanes.length === 0) {
+      throw new Error(
+        `${rule.location} must not be empty when ${rule.label} is enabled`
+      );
+    }
+  }
+}
+
 /** 严格校验类型、范围与未知字段。 */
 export function validateConfig(config: VvConfig) {
   validateSection(config, CONFIG_RULES);
+  validateLaneLists(config);
 
   for (const [index, waiver] of config.acceptance.waivers.entries()) {
-    if (!waiver || typeof waiver !== "object" || Array.isArray(waiver)) {
-      throw new Error(`acceptance.waivers[${index}] must be an object`);
-    }
+    validateWaiver(waiver, index);
+  }
 
-    assertString(waiver.criterion, `acceptance.waivers[${index}].criterion`);
-    assertString(waiver.reason, `acceptance.waivers[${index}].reason`);
+  return config;
+}
 
-    if (waiver.criterion.trim() === "") {
+function validateWaiver(waiver: WaiverConfig, index: number) {
+  if (!waiver || typeof waiver !== "object" || Array.isArray(waiver)) {
+    throw new Error(`acceptance.waivers[${index}] must be an object`);
+  }
+
+  for (const key of Object.keys(waiver)) {
+    if (!WAIVER_KEYS.has(key)) {
       throw new Error(
-        `acceptance.waivers[${index}].criterion must not be empty`
-      );
-    }
-
-    if (waiver.reason.trim() === "") {
-      throw new Error(`acceptance.waivers[${index}].reason must not be empty`);
-    }
-
-    if (waiver.expires != null && typeof waiver.expires !== "string") {
-      throw new Error(
-        `acceptance.waivers[${index}].expires must be a string or null`
+        `Unknown waiver key: acceptance.waivers[${index}].${key}`
       );
     }
   }
 
-  return config;
+  assertString(waiver.criterion, `acceptance.waivers[${index}].criterion`);
+  assertString(waiver.reason, `acceptance.waivers[${index}].reason`);
+
+  if (waiver.criterion.trim() === "") {
+    throw new Error(`acceptance.waivers[${index}].criterion must not be empty`);
+  }
+
+  if (isProtectedCriterion(waiver.criterion)) {
+    throw new Error(
+      `acceptance.waivers[${index}].criterion cannot waive protected criterion: ${waiver.criterion}`
+    );
+  }
+
+  if (waiver.reason.trim() === "") {
+    throw new Error(`acceptance.waivers[${index}].reason must not be empty`);
+  }
+
+  if (waiver.expires != null) {
+    if (typeof waiver.expires !== "string") {
+      throw new Error(
+        `acceptance.waivers[${index}].expires must be a string or null`
+      );
+    }
+
+    if (!isValidIsoDateBoundary(waiver.expires)) {
+      throw new Error(
+        `acceptance.waivers[${index}].expires must be a valid ISO date`
+      );
+    }
+  }
 }
 
 function readJson(file: string) {
@@ -747,6 +1021,23 @@ function readJson(file: string) {
       `Cannot parse config ${file}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error }
     );
+  }
+}
+
+function assertSchemaVersion(value: ConfigValue | undefined, location: string) {
+  if (value !== 1) {
+    throw new Error(`${location} must be 1`);
+  }
+}
+
+function assertRepoRelativePath(
+  value: ConfigValue | undefined,
+  location: string
+) {
+  assertString(value, location);
+
+  if (typeof value === "string" && normalizeRepoRelativePath(value) === null) {
+    throw new Error(`${location} must be a contained repo-relative path`);
   }
 }
 
