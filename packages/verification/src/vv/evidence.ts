@@ -1,16 +1,25 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonSerializable } from "@cj/engine/hash.js";
 
-import type { VvEnvironment } from "./harness/environment.js";
-import { hashJson, sha256 } from "./harness/stable.js";
+import { normalizeRepoRelativePath } from "./config.js";
+import { collectGit, collectWorktree } from "./harness/environment.js";
+import type {
+  EnvironmentGit,
+  EnvironmentWorktree,
+  EnvironmentWorktreeIssue,
+  VvEnvironment,
+} from "./harness/environment.js";
+import { hashJson, sha256, sha256Bytes } from "./harness/stable.js";
 import { STAGE_ORDER, stageFile } from "./stage-order.js";
 import type { StageName } from "./stage-order.js";
 import type {
   ArtifactEvidence as BaseArtifactEvidence,
   JsonValue,
   LaneResult,
+  RunManifest,
   StageArtifact as BaseStageArtifact,
   StageSummary as BaseStageSummary,
   LaneSummary as BaseLaneSummary,
@@ -230,15 +239,728 @@ export interface EvidenceWriter {
   writeText: (name: string, contents: string) => string;
 }
 
-/** 证据链起点：绑定配置与语料，防止把两次不同运行的产物拼在一起。 */
+/** 证据链起点：绑定配置、语料与运行清单摘要，防止拼接或替换 manifest。 */
 export function genesisHash({
   configHash,
   corpusHash,
+  manifest,
+  manifestDigest: digest,
 }: {
   configHash: string;
   corpusHash: string;
+  manifest?: ManifestLike | null;
+  manifestDigest?: string | null;
 }) {
-  return sha256(`cj-vv/v1:${configHash}:${corpusHash}`);
+  const manifestHash =
+    digest ?? (manifest ? computeManifestDigest(manifest) : null);
+
+  return sha256(
+    manifestHash
+      ? `cj-vv/v1:${configHash}:${corpusHash}:${manifestHash}`
+      : `cj-vv/v1:${configHash}:${corpusHash}`
+  );
+}
+
+/** 运行清单的规范化摘要；进入 genesis 以把 manifest.json 纳入证据链。 */
+export function computeManifestDigest(manifest: ManifestLike) {
+  return hashJson(manifest);
+}
+
+/** 读取需要在工作树绑定中排除的 baseline 路径（仅 --update-baseline 运行）。 */
+export function manifestBaselinePath(
+  manifest: ManifestLike | null | undefined
+) {
+  if (!manifest) {
+    return null;
+  }
+
+  const options: ManifestField | undefined = Reflect.get(manifest, "options");
+
+  if (!isRecord(options) || options.updateBaseline !== true) {
+    return null;
+  }
+
+  const baseline = options.baseline;
+
+  return typeof baseline === "string" && baseline !== "" ? baseline : null;
+}
+
+type ManifestLike = EvidenceManifest | RunManifest;
+
+interface ManifestBindingView {
+  configHash?: string;
+  corpusHash?: string;
+  contentHash?: string | null;
+  environment?: {
+    git?: {
+      available?: boolean;
+      commit?: string | null;
+      dirty?: boolean | null;
+      reason?: string | null;
+    };
+    worktree?: {
+      available?: boolean;
+      hash?: string | null;
+      files?: number | null;
+      reason?: string | null;
+    };
+  };
+}
+
+/** 校验 manifest 文档的 schema 与必需绑定字段，畸形即拒绝。 */
+export function validateManifestDocument(
+  value: ManifestField | null | undefined,
+  file = MANIFEST_FILE
+) {
+  if (!isRecord(value)) {
+    throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
+  }
+
+  if (value.schemaVersion !== 1) {
+    invalidManifest(file, "schemaVersion must be 1");
+  }
+
+  requireNonEmptyString(value, "runId", file);
+  requireNonEmptyString(value, "command", file);
+  requireNonEmptyString(value, "cwd", file);
+  requireTimestamp(value, "startedAt", file);
+  requireTimestamp(value, "writtenAt", file);
+  requireHash(value, "configHash", file);
+  requireHash(value, "corpusHash", file);
+  requireHash(value, "contentHash", file);
+
+  if (typeof value.strict !== "boolean") {
+    invalidManifest(file, "strict must be a boolean");
+  }
+
+  validateManifestStages(value.stages, file);
+  validateManifestOptions(value.options, file);
+  validateManifestEnvironment(value.environment, value.contentHash, file);
+  validateManifestCases(value.cases, file);
+
+  // SAFETY: every required field and type was validated above before returning.
+  return value as EvidenceManifest;
+}
+
+// oxlint-disable-next-line landmines/no-explicit-return-types -- throwing validator must narrow control flow
+function invalidManifest(file: string, reason: string): never {
+  throw new Error(`Invalid manifest ${file}: ${reason}`);
+}
+
+function validateManifestStages(
+  stages: ManifestField | undefined,
+  file: string
+) {
+  if (
+    !Array.isArray(stages) ||
+    stages.length === 0 ||
+    !stages.every(
+      (stage) =>
+        typeof stage === "string" &&
+        STAGE_ORDER.some((entry) => entry === stage)
+    ) ||
+    new Set(stages).size !== stages.length
+  ) {
+    invalidManifest(
+      file,
+      "stages must be a non-empty unique list of known stages"
+    );
+  }
+}
+
+function validateManifestOptions(
+  options: ManifestField | undefined,
+  file: string
+) {
+  if (!isRecord(options)) {
+    invalidManifest(file, "options must be an object");
+  }
+
+  if (typeof options.updateBaseline !== "boolean") {
+    invalidManifest(file, "options.updateBaseline must be a boolean");
+  }
+
+  for (const key of ["baseline", "approver", "note"]) {
+    const value = options[key];
+
+    if (value !== null && typeof value !== "string") {
+      invalidManifest(file, `options.${key} must be a string or null`);
+    }
+  }
+}
+
+function validateManifestEnvironment(
+  environment: ManifestField | undefined,
+  contentHash: ManifestField | undefined,
+  file: string
+) {
+  if (!isRecord(environment)) {
+    invalidManifest(file, "environment must be an object");
+  }
+
+  for (const key of ["node", "platform", "arch"]) {
+    if (typeof environment[key] !== "string") {
+      invalidManifest(file, `environment.${key} must be a string`);
+    }
+  }
+
+  if (
+    environment.timezone !== null &&
+    typeof environment.timezone !== "string"
+  ) {
+    invalidManifest(file, "environment.timezone must be a string or null");
+  }
+
+  const packageInfo = environment.package;
+
+  if (!isRecord(packageInfo)) {
+    invalidManifest(file, "environment.package must be an object");
+  }
+
+  for (const key of ["name", "version"]) {
+    const value = packageInfo[key];
+
+    if (value !== null && typeof value !== "string") {
+      invalidManifest(
+        file,
+        `environment.package.${key} must be a string or null`
+      );
+    }
+  }
+
+  if (!isRecord(environment.toolVersions)) {
+    invalidManifest(file, "environment.toolVersions must be an object");
+  }
+
+  validateManifestGit(environment.git, file);
+  validateManifestWorktree(environment.worktree, contentHash, file);
+}
+
+function validateManifestGit(git: ManifestField | undefined, file: string) {
+  if (!isRecord(git)) {
+    invalidManifest(file, "environment.git must be an object");
+  }
+
+  if (git.available !== true) {
+    invalidManifest(file, "environment.git must be available");
+  }
+
+  if (typeof git.commit !== "string" || git.commit === "") {
+    invalidManifest(file, "environment.git.commit must be a non-empty string");
+  }
+
+  if (git.branch !== null && typeof git.branch !== "string") {
+    invalidManifest(file, "environment.git.branch must be a string or null");
+  }
+
+  if (git.dirty !== null && typeof git.dirty !== "boolean") {
+    invalidManifest(file, "environment.git.dirty must be a boolean or null");
+  }
+
+  if (git.reason != null && typeof git.reason !== "string") {
+    invalidManifest(file, "environment.git.reason must be a string or null");
+  }
+}
+
+function validateManifestWorktree(
+  worktree: ManifestField | undefined,
+  contentHash: ManifestField | undefined,
+  file: string
+) {
+  if (!isRecord(worktree)) {
+    invalidManifest(file, "environment.worktree must be an object");
+  }
+
+  if (worktree.available !== true) {
+    invalidManifest(file, "environment.worktree must be available");
+  }
+
+  requireHash(worktree, "hash", file);
+
+  if (worktree.hash !== contentHash) {
+    invalidManifest(file, "environment.worktree.hash must match contentHash");
+  }
+
+  if (
+    typeof worktree.files !== "number" ||
+    !Number.isInteger(worktree.files) ||
+    worktree.files < 0
+  ) {
+    invalidManifest(
+      file,
+      "environment.worktree.files must be a non-negative integer"
+    );
+  }
+
+  if (worktree.reason != null && typeof worktree.reason !== "string") {
+    invalidManifest(
+      file,
+      "environment.worktree.reason must be a string or null"
+    );
+  }
+
+  if (worktree.issues !== undefined && !Array.isArray(worktree.issues)) {
+    invalidManifest(file, "environment.worktree.issues must be an array");
+  }
+}
+
+function validateManifestCases(cases: ManifestField | undefined, file: string) {
+  if (!Array.isArray(cases)) {
+    invalidManifest(file, "cases must be an array");
+  }
+
+  for (const [index, entry] of cases.entries()) {
+    if (!isRecord(entry)) {
+      invalidManifest(file, `cases[${index}] must be an object`);
+    }
+
+    const prefix = `cases[${index}].`;
+
+    requireNonEmptyString(entry, "id", file, prefix);
+    requireNonEmptyString(entry, "kind", file, prefix);
+    requireHash(entry, "inputHash", file, prefix);
+    requireHash(entry, "optionsHash", file, prefix);
+
+    if (!isRecord(entry.capabilities)) {
+      invalidManifest(file, `cases[${index}].capabilities must be an object`);
+    }
+  }
+}
+
+function requireNonEmptyString(
+  record: ManifestObject,
+  key: string,
+  file: string,
+  prefix = ""
+) {
+  const value = record[key];
+
+  if (typeof value !== "string" || value.trim() === "") {
+    invalidManifest(file, `${prefix}${key} must be a non-empty string`);
+  }
+}
+
+function requireHash(
+  record: ManifestObject,
+  key: string,
+  file: string,
+  prefix = ""
+) {
+  const value = record[key];
+
+  if (
+    typeof value !== "string" ||
+    value.length !== 64 ||
+    ![...value].every(
+      (char) => (char >= "0" && char <= "9") || (char >= "a" && char <= "f")
+    )
+  ) {
+    invalidManifest(file, `${prefix}${key} must be a sha256 hex digest`);
+  }
+}
+
+function requireTimestamp(record: ManifestObject, key: string, file: string) {
+  const value = record[key];
+
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    !Number.isFinite(Date.parse(value))
+  ) {
+    invalidManifest(file, `${key} must be an ISO timestamp`);
+  }
+}
+
+type ManifestField =
+  | string
+  | number
+  | boolean
+  | null
+  | ManifestField[]
+  | ManifestObject;
+
+interface ManifestObject {
+  [key: string]: ManifestField;
+}
+
+// oxlint-disable-next-line landmines/no-explicit-return-types -- type predicate requires an explicit signature
+function isRecord(
+  value: ManifestField | null | undefined
+): value is ManifestObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 在确认 / 验收时实时采集 git 与工作树绑定环境，不信任运行前快照。 */
+export function collectBindingEnvironment(
+  cwd: string,
+  baselinePath?: string | null
+) {
+  const normalized =
+    typeof baselinePath === "string" && baselinePath !== ""
+      ? normalizeRepoRelativePath(baselinePath)
+      : null;
+
+  return {
+    git: collectGit(cwd),
+    worktree:
+      normalized === null
+        ? collectWorktree(cwd)
+        : collectWorktreeExcluding(cwd, normalized),
+  };
+}
+
+/** 评估 manifest 的 git 绑定；缺少或不一致均失败关闭。 */
+export function evaluateGitBinding(
+  manifest: ManifestBindingView | null | undefined,
+  currentGit: EnvironmentGit | undefined
+) {
+  const issues: JsonValue[] = [];
+
+  if (!manifest) {
+    const evaluation: BindingEvaluation = {
+      ok: false,
+      issues: [{ stage: "manifest", field: "present", expected: true }],
+      detail: { reason: "manifest missing" },
+    };
+
+    return evaluation;
+  }
+
+  const recorded = manifest.environment?.git;
+  const recordedCommit =
+    recorded?.available === true &&
+    typeof recorded.commit === "string" &&
+    recorded.commit !== ""
+      ? recorded.commit
+      : null;
+
+  if (!recorded || recordedCommit === null) {
+    issues.push({
+      stage: "manifest",
+      field: "git",
+      expected: true,
+      actual: null,
+      code: "missing-git",
+      reason: recorded?.reason ?? "manifest has no available git commit",
+    });
+  }
+
+  const currentCommit =
+    currentGit?.available === true &&
+    typeof currentGit.commit === "string" &&
+    currentGit.commit !== ""
+      ? currentGit.commit
+      : null;
+
+  if (currentCommit === null) {
+    issues.push({
+      stage: "current",
+      field: "gitCommit",
+      expected: recordedCommit,
+      actual: null,
+      code: "current-git-unavailable",
+      reason: currentGit?.reason ?? "git metadata unavailable now",
+    });
+  } else if (recordedCommit !== null && recordedCommit !== currentCommit) {
+    issues.push({
+      stage: "manifest",
+      field: "gitCommit",
+      expected: recordedCommit,
+      actual: currentCommit,
+      code: "git-commit-mismatch",
+    });
+  }
+
+  const ok = issues.length === 0;
+  const evaluation: BindingEvaluation = {
+    ok,
+    issues,
+    detail: ok
+      ? { commit: currentCommit, dirty: currentGit?.dirty ?? null }
+      : {
+          expected: recordedCommit,
+          actual: currentCommit,
+          failures: issues,
+        },
+  };
+
+  return evaluation;
+}
+
+/** 评估 manifest 的工作树内容绑定；缺少或不一致均失败关闭。 */
+export function evaluateWorktreeBinding(
+  manifest: ManifestBindingView | null | undefined,
+  currentWorktree: EnvironmentWorktree | undefined
+) {
+  const issues: JsonValue[] = [];
+
+  if (!manifest) {
+    const evaluation: BindingEvaluation = {
+      ok: false,
+      issues: [{ stage: "manifest", field: "present", expected: true }],
+      detail: { reason: "manifest missing" },
+    };
+
+    return evaluation;
+  }
+
+  const contentHash =
+    typeof manifest.contentHash === "string" && manifest.contentHash !== ""
+      ? manifest.contentHash
+      : null;
+  const recordedWorktree = manifest.environment?.worktree;
+  const worktreeHash =
+    recordedWorktree?.available === true &&
+    typeof recordedWorktree.hash === "string" &&
+    recordedWorktree.hash !== ""
+      ? recordedWorktree.hash
+      : null;
+
+  if (contentHash === null) {
+    issues.push({
+      stage: "manifest",
+      field: "contentHash",
+      expected: true,
+      actual: null,
+      code: "missing-content-hash",
+    });
+  }
+
+  if (worktreeHash === null) {
+    issues.push({
+      stage: "manifest",
+      field: "worktree",
+      expected: true,
+      actual: null,
+      code: "missing-worktree",
+      reason: recordedWorktree?.reason ?? "manifest has no worktree hash",
+    });
+  }
+
+  if (
+    contentHash !== null &&
+    worktreeHash !== null &&
+    contentHash !== worktreeHash
+  ) {
+    issues.push({
+      stage: "manifest",
+      field: "contentHash",
+      expected: worktreeHash,
+      actual: contentHash,
+      code: "content-hash-mismatch",
+    });
+  }
+
+  const recordedHash = contentHash ?? worktreeHash;
+  const currentHash =
+    currentWorktree?.available === true &&
+    typeof currentWorktree.hash === "string" &&
+    currentWorktree.hash !== ""
+      ? currentWorktree.hash
+      : null;
+
+  if (currentHash === null) {
+    issues.push({
+      stage: "current",
+      field: "contentHash",
+      expected: recordedHash,
+      actual: null,
+      code: "current-worktree-unavailable",
+      reason: currentWorktree?.reason ?? "worktree metadata unavailable now",
+    });
+  } else if (recordedHash !== null && recordedHash !== currentHash) {
+    issues.push({
+      stage: "manifest",
+      field: "contentHash",
+      expected: recordedHash,
+      actual: currentHash,
+      code: "content-hash-mismatch",
+    });
+  }
+
+  const ok = issues.length === 0;
+  const evaluation: BindingEvaluation = {
+    ok,
+    issues,
+    detail: ok
+      ? {
+          hash: recordedHash,
+          files: currentWorktree?.files ?? recordedWorktree?.files ?? null,
+        }
+      : {
+          expected: recordedHash,
+          actual: currentHash,
+          files: currentWorktree?.files ?? null,
+          failures: issues,
+        },
+  };
+
+  return evaluation;
+}
+
+/** manifest 绑定失败列表的公共形状。 */
+interface BindingEvaluation {
+  ok: boolean;
+  issues: JsonValue[];
+  detail: JsonValue;
+}
+
+/** manifest 的配置 / 语料绑定失败项。 */
+export function manifestConfigBindingIssues(
+  manifest: ManifestBindingView,
+  configHash: string,
+  corpusHash: string
+) {
+  const failures: JsonValue[] = [];
+
+  if (manifest.configHash !== configHash) {
+    failures.push({
+      stage: "manifest",
+      field: "configHash",
+      expected: configHash,
+      actual: manifest.configHash ?? null,
+    });
+  }
+
+  if (manifest.corpusHash !== corpusHash) {
+    failures.push({
+      stage: "manifest",
+      field: "corpusHash",
+      expected: corpusHash,
+      actual: manifest.corpusHash ?? null,
+    });
+  }
+
+  return failures;
+}
+
+function collectWorktreeExcluding(cwd: string, excludedPath: string) {
+  const listed = listWorktreePaths(cwd);
+
+  if (listed === null) {
+    return {
+      available: false,
+      hash: null,
+      files: null,
+      reason: "unavailable",
+    } satisfies EnvironmentWorktree;
+  }
+
+  const paths = listed
+    .filter((entry) => entry && !isWorktreeExcluded(entry))
+    .filter((entry) => entry !== excludedPath)
+    .sort();
+
+  const root = path.resolve(cwd);
+  const issues: EnvironmentWorktreeIssue[] = [];
+  const entries = paths.map((relative) =>
+    hashWorktreeEntry(root, relative, issues)
+  );
+
+  const worktree: EnvironmentWorktree = {
+    available: true,
+    hash: hashJson(entries),
+    files: entries.length,
+    reason: issues[0]?.reason ?? null,
+    ...(issues.length === 0 ? {} : { issues }),
+  };
+
+  return worktree;
+}
+
+function listWorktreePaths(cwd: string) {
+  const gitBinary = "git";
+  const result = spawnSync(
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- evidence binding requires the local git binary
+    gitBinary,
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    {
+      cwd,
+      encoding: "utf-8",
+      timeout: 30_000,
+      maxBuffer: 64 * 1024 * 1024,
+    }
+  );
+
+  if (result.error || result.status !== 0) {
+    return null;
+  }
+
+  return typeof result.stdout === "string" ? result.stdout.split("\0") : null;
+}
+
+const WORKTREE_EXCLUDES = ["${CLAUDE_PROJECT_DIR}/", ".open-ontologies/"];
+
+function isWorktreeExcluded(relative: string) {
+  return WORKTREE_EXCLUDES.some((prefix) => relative.startsWith(prefix));
+}
+
+function hashWorktreeEntry(
+  root: string,
+  relative: string,
+  issues: EnvironmentWorktreeIssue[]
+) {
+  const target = path.resolve(root, relative);
+
+  if (target === root || !target.startsWith(`${root}${path.sep}`)) {
+    const reason = "path-escape";
+
+    issues.push({ path: relative, reason });
+
+    return { path: relative, hash: null, reason };
+  }
+
+  try {
+    const stat = fs.lstatSync(target);
+
+    if (stat.isSymbolicLink()) {
+      const link = fs.readlinkSync(target);
+
+      return {
+        path: relative,
+        hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
+      };
+    }
+
+    if (!stat.isFile()) {
+      const reason = "not-a-file";
+
+      issues.push({ path: relative, reason });
+
+      return { path: relative, hash: null, reason };
+    }
+
+    return { path: relative, hash: sha256Bytes(fs.readFileSync(target)) };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "read-error";
+
+    issues.push({ path: relative, reason });
+
+    return { path: relative, hash: null, reason };
+  }
+}
+
+function refreshManifestBaseline(manifest: EvidenceManifest) {
+  const baseline = manifestBaselinePath(manifest);
+
+  if (baseline === null || !manifest.environment) {
+    return;
+  }
+
+  const normalized = normalizeRepoRelativePath(baseline);
+
+  if (normalized === null || typeof manifest.cwd !== "string") {
+    return;
+  }
+
+  const worktree = collectWorktreeExcluding(manifest.cwd, normalized);
+
+  if (!worktree.available || worktree.hash === null) {
+    return;
+  }
+
+  manifest.contentHash = worktree.hash;
+  manifest.environment = { ...manifest.environment, worktree };
 }
 
 /** 计算阶段产物的 payload hash（排除 evidence 自身，避免自引用）。 */
@@ -305,6 +1027,7 @@ export function createEvidenceWriter({
   fs.mkdirSync(outDir, { recursive: true });
 
   let chain = genesisHash({ configHash, corpusHash });
+  let manifestHash: string | null = null;
   const artifacts: StageName[] = [];
 
   const writer: EvidenceWriter = {
@@ -319,13 +1042,32 @@ export function createEvidenceWriter({
     },
 
     writeManifest(manifest) {
+      if (artifacts.length > 0) {
+        throw new Error(
+          "Cannot rewrite run-manifest.json after stage evidence was written"
+        );
+      }
+
       manifest.writtenAt = new Date().toISOString();
+      refreshManifestBaseline(manifest);
+      manifestHash = computeManifestDigest(manifest);
+      chain = genesisHash({
+        configHash,
+        corpusHash,
+        manifestDigest: manifestHash,
+      });
       writeJsonFile(path.join(outDir, MANIFEST_FILE), manifest);
     },
 
     writeStage(stage, result) {
       if (!STAGE_ORDER.includes(stage)) {
         throw new Error(`Unknown V&V stage: ${String(stage)}`);
+      }
+
+      if (manifestHash === null) {
+        throw new Error(
+          "run-manifest.json must be written before stage evidence"
+        );
       }
 
       const payloadHash = computePayloadHash(result);
@@ -404,15 +1146,9 @@ export function loadManifest(outDir: string) {
     return null;
   }
 
-  const parsed = readJsonFile<unknown>(file);
+  const parsed = readJsonFile<ManifestField>(file);
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
-  }
-
-  // SAFETY: run-manifest.json is written by writeManifest() in this module;
-  // malformed JSON still throws in readJsonFile().
-  return parsed as EvidenceManifest;
+  return validateManifestDocument(parsed, file);
 }
 
 /** 在 .vv/reports 下寻找最近一次完整运行目录。 */
@@ -465,7 +1201,72 @@ function resolveEvidenceFile(outDir: string, name: string) {
     throw new Error(`Invalid evidence file name: ${name}`);
   }
 
+  assertContainedRealPath(root, target, name);
+
   return target;
+}
+
+function assertContainedRealPath(root: string, target: string, name: string) {
+  const rootReal = fs.realpathSync(root);
+  const parent = path.dirname(target);
+  const ancestor = deepestExistingPath(parent);
+  const ancestorReal = safeRealpath(ancestor);
+
+  if (
+    ancestorReal === null ||
+    (ancestorReal !== rootReal &&
+      !ancestorReal.startsWith(`${rootReal}${path.sep}`))
+  ) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  const entry = lstatOrNull(target);
+
+  if (entry?.isSymbolicLink()) {
+    const targetReal = safeRealpath(target);
+
+    if (
+      targetReal === null ||
+      targetReal === rootReal ||
+      !targetReal.startsWith(`${rootReal}${path.sep}`)
+    ) {
+      throw new Error(`Invalid evidence file name: ${name}`);
+    }
+  }
+}
+
+function deepestExistingPath(target: string) {
+  let current = target;
+
+  for (;;) {
+    if (lstatOrNull(current) !== null) {
+      return current;
+    }
+
+    const parent = path.dirname(current);
+
+    if (parent === current) {
+      return current;
+    }
+
+    current = parent;
+  }
+}
+
+function lstatOrNull(target: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+function safeRealpath(target: string) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return null;
+  }
 }
 
 function writeJsonFile(file: string, value: StageArtifact | EvidenceManifest) {
