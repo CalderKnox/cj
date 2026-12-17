@@ -3,12 +3,16 @@ import fs from "node:fs";
 import { lstat, mkdtemp, open, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = fileURLToPath(new URL("../packages/cj/", import.meta.url));
 const distRoot = path.join(packageRoot, "dist");
 const lockPath = path.join(packageRoot, ".cj-dist-build.lock");
 const TEMP_PREFIXES = [".cj-dist-stage-", ".cj-dist-swap-", ".cj-dist-trash-"];
+const LOCK_MAX_ATTEMPTS = 6;
+const LOCK_RETRY_DELAY_MS = 25;
+const LOCK_UNREADABLE_GRACE_MS = 10_000;
 
 const state = {
   lockToken: null,
@@ -16,9 +20,8 @@ const state = {
   trashDir: null,
 };
 
-function readLockOwner() {
+function parseLockOwner(raw) {
   try {
-    const raw = fs.readFileSync(lockPath, "utf8");
     const parsed = JSON.parse(raw);
 
     if (
@@ -33,6 +36,38 @@ function readLockOwner() {
     return null;
   } catch {
     return null;
+  }
+}
+
+function readLockOwner() {
+  try {
+    return parseLockOwner(fs.readFileSync(lockPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function readLockSnapshot() {
+  try {
+    const info = await lstat(lockPath);
+    const raw = await fs.promises.readFile(lockPath, "utf8");
+
+    return {
+      ino: info.ino,
+      mtimeMs: info.mtimeMs,
+      owner: parseLockOwner(raw),
+      raw,
+    };
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    ) {
+      return null;
+    }
+
+    throw error;
   }
 }
 
@@ -51,45 +86,114 @@ function isProcessAlive(pid) {
   }
 }
 
+async function reclaimStaleLock(snapshot) {
+  const stalePath = `${lockPath}.stale-${process.pid}-${crypto.randomUUID()}`;
+
+  try {
+    await rename(lockPath, stalePath);
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return false;
+    }
+
+    throw error;
+  }
+
+  let moved = null;
+
+  try {
+    const info = await lstat(stalePath);
+    const raw = await fs.promises.readFile(stalePath, "utf8");
+
+    moved = { ino: info.ino, raw };
+  } catch {
+    moved = null;
+  }
+
+  if (moved && moved.ino === snapshot.ino && moved.raw === snapshot.raw) {
+    await rm(stalePath, { force: true }).catch(() => null);
+    return true;
+  }
+
+  try {
+    await rename(stalePath, lockPath);
+  } catch {
+    // Leave the displaced lock in place for explicit inspection.
+  }
+
+  return false;
+}
+
 async function acquireLock() {
   const token = crypto.randomUUID();
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < LOCK_MAX_ATTEMPTS; attempt++) {
+    let handle = null;
+    let created = false;
+
     try {
-      const handle = await open(lockPath, "wx", 0o600);
-
-      try {
-        await handle.writeFile(
-          JSON.stringify({
-            pid: process.pid,
-            token,
-            script: "clean-cj-dist",
-            createdAt: new Date().toISOString(),
-          }),
-          "utf8"
-        );
-      } finally {
-        await handle.close();
-      }
-
+      handle = await open(lockPath, "wx", 0o600);
+      created = true;
+      await handle.writeFile(
+        JSON.stringify({
+          pid: process.pid,
+          token,
+          script: "clean-cj-dist",
+          createdAt: new Date().toISOString(),
+        }),
+        "utf8"
+      );
+      await handle.sync();
+      await handle.close();
+      handle = null;
       state.lockToken = token;
       state.lockOwned = true;
       return token;
     } catch (error) {
+      if (handle) {
+        await handle.close().catch(() => null);
+      }
+
+      if (created) {
+        await rm(lockPath, { force: true }).catch(() => null);
+      }
+
       if (!error || typeof error !== "object" || error.code !== "EEXIST") {
         throw error;
       }
+    }
 
-      const owner = readLockOwner();
+    const snapshot = await readLockSnapshot();
 
-      if (owner && isProcessAlive(owner.pid)) {
-        throw new Error(
-          `clean refused: another build is active (pid ${owner.pid})`,
-          { cause: error }
-        );
+    if (!snapshot) {
+      continue;
+    }
+
+    if (snapshot.owner && isProcessAlive(snapshot.owner.pid)) {
+      throw new Error(
+        `clean refused: another build is active (pid ${snapshot.owner.pid})`
+      );
+    }
+
+    if (!snapshot.owner) {
+      const age = Date.now() - snapshot.mtimeMs;
+
+      if (age < LOCK_UNREADABLE_GRACE_MS) {
+        if (attempt === LOCK_MAX_ATTEMPTS - 1) {
+          throw new Error(
+            "clean refused: another build is active (unreadable dist build lock)"
+          );
+        }
+
+        await delay(LOCK_RETRY_DELAY_MS);
+        continue;
       }
+    }
 
-      await rm(lockPath, { force: true });
+    const reclaimed = await reclaimStaleLock(snapshot);
+
+    if (!reclaimed) {
+      await delay(LOCK_RETRY_DELAY_MS);
     }
   }
 
@@ -103,7 +207,7 @@ async function releaseLock() {
 
   const owner = readLockOwner();
 
-  if (!owner || owner.token === state.lockToken) {
+  if (owner && owner.token === state.lockToken) {
     await rm(lockPath, { force: true }).catch(() => null);
   }
 
@@ -118,7 +222,7 @@ function releaseLockSync() {
 
   const owner = readLockOwner();
 
-  if (!owner || owner.token === state.lockToken) {
+  if (owner && owner.token === state.lockToken) {
     try {
       fs.rmSync(lockPath, { force: true });
     } catch {

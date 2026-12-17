@@ -10,9 +10,11 @@ import {
   readFile,
   rename,
   rm,
+  stat,
 } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { build } from "rolldown";
@@ -22,6 +24,9 @@ const packageRoot = path.join(root, "packages/cj");
 const compiledRoot = path.join(packageRoot, "dist/tsc");
 const outputRoot = path.join(packageRoot, "dist");
 const LOCK_PATH = path.join(packageRoot, ".cj-dist-build.lock");
+const LOCK_MAX_ATTEMPTS = 6;
+const LOCK_RETRY_DELAY_MS = 25;
+const LOCK_UNREADABLE_GRACE_MS = 10_000;
 
 const PRIVATE_IMPORT_PATTERNS = [
   /\bfrom\s*["'`]@cj\//,
@@ -185,12 +190,16 @@ async function createExclusiveEntry(compiledCli) {
   return entryPath;
 }
 
-async function listJavaScriptFiles(directory) {
+async function listJavaScriptFiles(directory, skipDirectory = null) {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = [];
 
   for (const entry of entries) {
     const entryPath = path.join(directory, entry.name);
+
+    if (entryPath === skipDirectory) {
+      continue;
+    }
 
     if (entry.isDirectory()) {
       files.push(...(await listJavaScriptFiles(entryPath)));
@@ -202,6 +211,44 @@ async function listJavaScriptFiles(directory) {
   }
 
   return files;
+}
+
+async function validateCopiedTree(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    const info = await lstat(entryPath);
+
+    if (info.isSymbolicLink()) {
+      const target = await stat(entryPath).catch(() => null);
+
+      if (entry.name !== ".bundle-cli.js" || !target?.isFile()) {
+        throw new Error(
+          `refusing symlink in copied compiled output: ${entryPath}`
+        );
+      }
+
+      continue;
+    }
+
+    if (info.isDirectory()) {
+      await validateCopiedTree(entryPath);
+      continue;
+    }
+
+    if (!info.isFile()) {
+      throw new Error(
+        `refusing non-regular file in copied compiled output: ${entryPath}`
+      );
+    }
+
+    if (entry.name.startsWith(".bundle-cli")) {
+      throw new Error(
+        `refusing temporary bundle entry in copied compiled output: ${entryPath}`
+      );
+    }
+  }
 }
 
 async function validateBundleOutput(stageDir) {
@@ -221,7 +268,10 @@ async function validateBundleOutput(stageDir) {
 
   const modules = [];
 
-  for (const file of await listJavaScriptFiles(stageDir)) {
+  for (const file of await listJavaScriptFiles(
+    stageDir,
+    path.join(stageDir, "tsc")
+  )) {
     modules.push({
       file: path.relative(stageDir, file),
       source: await readFile(file, "utf8"),
@@ -230,6 +280,10 @@ async function validateBundleOutput(stageDir) {
 
   assertNoPrivateWorkspaceImports(modules);
   await chmod(cliPath, 0o755);
+}
+
+function retainSwapBackup() {
+  return state.movedOld && !state.installedNew;
 }
 
 async function cleanupTempArtifacts() {
@@ -245,10 +299,11 @@ async function cleanupTempArtifacts() {
     state.stageDir = null;
   }
 
-  if (state.swapDir) {
+  if (state.swapDir && !retainSwapBackup()) {
     await rm(state.swapDir, { force: true, recursive: true }).catch(() => null);
     state.swapDir = null;
     state.backupPath = null;
+    state.movedOld = false;
   }
 }
 
@@ -271,8 +326,10 @@ function cleanupTempArtifactsSync() {
     }
   }
 
+  const retainSwap = retainSwapBackup();
+
   for (const directory of [state.stageDir, state.swapDir]) {
-    if (directory && !(directory === state.swapDir && state.movedOld)) {
+    if (directory && !(directory === state.swapDir && retainSwap)) {
       try {
         fs.rmSync(directory, { force: true, recursive: true });
       } catch {
@@ -282,12 +339,15 @@ function cleanupTempArtifactsSync() {
   }
 
   state.stageDir = null;
-  state.swapDir = null;
+  state.swapDir = retainSwap ? state.swapDir : null;
+  state.backupPath = retainSwap ? state.backupPath : null;
+  if (!retainSwap) {
+    state.movedOld = false;
+  }
 }
 
-function readLockOwner() {
+function parseLockOwner(raw) {
   try {
-    const raw = fs.readFileSync(LOCK_PATH, "utf8");
     const parsed = JSON.parse(raw);
 
     if (
@@ -302,6 +362,38 @@ function readLockOwner() {
     return null;
   } catch {
     return null;
+  }
+}
+
+function readLockOwner() {
+  try {
+    return parseLockOwner(fs.readFileSync(LOCK_PATH, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function readLockSnapshot() {
+  try {
+    const info = await lstat(LOCK_PATH);
+    const raw = await readFile(LOCK_PATH, "utf8");
+
+    return {
+      ino: info.ino,
+      mtimeMs: info.mtimeMs,
+      owner: parseLockOwner(raw),
+      raw,
+    };
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    ) {
+      return null;
+    }
+
+    throw error;
   }
 }
 
@@ -320,45 +412,114 @@ function isProcessAlive(pid) {
   }
 }
 
+async function reclaimStaleLock(snapshot) {
+  const stalePath = `${LOCK_PATH}.stale-${process.pid}-${crypto.randomUUID()}`;
+
+  try {
+    await rename(LOCK_PATH, stalePath);
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return false;
+    }
+
+    throw error;
+  }
+
+  let moved = null;
+
+  try {
+    const info = await lstat(stalePath);
+    const raw = await readFile(stalePath, "utf8");
+
+    moved = { ino: info.ino, raw };
+  } catch {
+    moved = null;
+  }
+
+  if (moved && moved.ino === snapshot.ino && moved.raw === snapshot.raw) {
+    await rm(stalePath, { force: true }).catch(() => null);
+    return true;
+  }
+
+  try {
+    await rename(stalePath, LOCK_PATH);
+  } catch {
+    // Leave the displaced lock in place for explicit inspection.
+  }
+
+  return false;
+}
+
 async function acquireLock() {
   const token = crypto.randomUUID();
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < LOCK_MAX_ATTEMPTS; attempt++) {
+    let handle = null;
+    let created = false;
+
     try {
-      const handle = await open(LOCK_PATH, "wx", 0o600);
-
-      try {
-        await handle.writeFile(
-          JSON.stringify({
-            pid: process.pid,
-            token,
-            script: "bundle-cj",
-            createdAt: new Date().toISOString(),
-          }),
-          "utf8"
-        );
-      } finally {
-        await handle.close();
-      }
-
+      handle = await open(LOCK_PATH, "wx", 0o600);
+      created = true;
+      await handle.writeFile(
+        JSON.stringify({
+          pid: process.pid,
+          token,
+          script: "bundle-cj",
+          createdAt: new Date().toISOString(),
+        }),
+        "utf8"
+      );
+      await handle.sync();
+      await handle.close();
+      handle = null;
       state.lockToken = token;
       state.lockOwned = true;
       return token;
     } catch (error) {
+      if (handle) {
+        await handle.close().catch(() => null);
+      }
+
+      if (created) {
+        await rm(LOCK_PATH, { force: true }).catch(() => null);
+      }
+
       if (!error || typeof error !== "object" || error.code !== "EEXIST") {
         throw error;
       }
+    }
 
-      const owner = readLockOwner();
+    const snapshot = await readLockSnapshot();
 
-      if (owner && isProcessAlive(owner.pid)) {
-        throw new Error(
-          `bundle build refused: another build is active (pid ${owner.pid})`,
-          { cause: error }
-        );
+    if (!snapshot) {
+      continue;
+    }
+
+    if (snapshot.owner && isProcessAlive(snapshot.owner.pid)) {
+      throw new Error(
+        `bundle build refused: another build is active (pid ${snapshot.owner.pid})`
+      );
+    }
+
+    if (!snapshot.owner) {
+      const age = Date.now() - snapshot.mtimeMs;
+
+      if (age < LOCK_UNREADABLE_GRACE_MS) {
+        if (attempt === LOCK_MAX_ATTEMPTS - 1) {
+          throw new Error(
+            "bundle build refused: another build is active (unreadable dist build lock)"
+          );
+        }
+
+        await delay(LOCK_RETRY_DELAY_MS);
+        continue;
       }
+    }
 
-      await rm(LOCK_PATH, { force: true });
+    const reclaimed = await reclaimStaleLock(snapshot);
+
+    if (!reclaimed) {
+      await delay(LOCK_RETRY_DELAY_MS);
     }
   }
 
@@ -372,7 +533,7 @@ async function releaseLock() {
 
   const owner = readLockOwner();
 
-  if (!owner || owner.token === state.lockToken) {
+  if (owner && owner.token === state.lockToken) {
     await rm(LOCK_PATH, { force: true }).catch(() => null);
   }
 
@@ -387,7 +548,7 @@ function releaseLockSync() {
 
   const owner = readLockOwner();
 
-  if (!owner || owner.token === state.lockToken) {
+  if (owner && owner.token === state.lockToken) {
     try {
       fs.rmSync(LOCK_PATH, { force: true });
     } catch {
@@ -397,6 +558,51 @@ function releaseLockSync() {
 
   state.lockOwned = false;
   state.lockToken = null;
+}
+
+async function recoverLeftoverPrevious() {
+  const names = await readdir(packageRoot).catch(() => []);
+
+  for (const name of names) {
+    if (!name.startsWith(".cj-dist-swap-")) {
+      continue;
+    }
+
+    const swapDir = path.join(packageRoot, name);
+    const previousPath = path.join(swapDir, "previous");
+    const missing = (error) =>
+      error &&
+      typeof error === "object" &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR");
+    const previousInfo = await lstat(previousPath).catch((error) => {
+      if (missing(error)) {
+        return null;
+      }
+
+      throw error;
+    });
+    const outputInfo = await lstat(outputRoot).catch((error) => {
+      if (missing(error)) {
+        return null;
+      }
+
+      throw error;
+    });
+
+    if (previousInfo) {
+      if (!previousInfo.isDirectory() || previousInfo.isSymbolicLink()) {
+        throw new Error(
+          `refusing to restore invalid previous dist from ${swapDir}`
+        );
+      }
+
+      if (!outputInfo) {
+        await rename(previousPath, outputRoot);
+      }
+    }
+
+    await rm(swapDir, { force: true, recursive: true }).catch(() => null);
+  }
 }
 
 async function recoverStaleEntries() {
@@ -422,15 +628,70 @@ async function recoverStaleEntries() {
   }
 }
 
+/**
+ * Atomically install a staged dist directory with rollback on failure.
+ *
+ * @param {object} options Swap parameters.
+ * @param {string} options.backupPath Destination for the previous dist.
+ * @param {boolean} options.hadOutput Whether a previous dist exists.
+ * @param {string} options.outputRoot Final dist directory.
+ * @param {typeof rename} [options.renameFn] Rename implementation.
+ * @param {string} options.stageDir Staged dist directory.
+ * @param {{ movedOld: boolean, installedNew: boolean }} options.swapState Mutable swap progress.
+ * @returns {Promise<void>} Resolves after the staged dist is installed.
+ */
+export async function swapOutputRoot({
+  backupPath,
+  hadOutput,
+  outputRoot: targetRoot,
+  renameFn = rename,
+  stageDir,
+  swapState,
+}) {
+  if (hadOutput) {
+    await renameFn(targetRoot, backupPath);
+    swapState.movedOld = true;
+  }
+
+  try {
+    await renameFn(stageDir, targetRoot);
+    swapState.installedNew = true;
+  } catch (error) {
+    if (swapState.movedOld) {
+      try {
+        await renameFn(backupPath, targetRoot);
+        swapState.movedOld = false;
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          `bundle install failed and previous dist could not be restored; previous dist preserved at ${backupPath}`,
+          { cause: rollbackError }
+        );
+      }
+    }
+
+    throw error;
+  }
+}
+
 async function buildAndSwap(compiledCli, cliPath, indexPath) {
   await recoverStaleEntries();
 
   const stageDir = await mkdtemp(path.join(packageRoot, ".cj-dist-stage-"));
+  const tscDir = path.join(stageDir, "tsc");
 
   await chmod(stageDir, 0o755);
   state.stageDir = stageDir;
 
   try {
+    await cp(compiledRoot, tscDir, {
+      recursive: true,
+      filter: (source) =>
+        source === compiledRoot ||
+        !path.basename(source).startsWith(".bundle-cli-"),
+    });
+    await validateCopiedTree(tscDir);
+
     const entryPath = await createExclusiveEntry(compiledCli);
 
     await build({
@@ -458,7 +719,6 @@ async function buildAndSwap(compiledCli, cliPath, indexPath) {
     await validateBundleOutput(stageDir);
 
     await assertRegularFile(cliPath, "compiled cli.js");
-    await cp(compiledRoot, path.join(stageDir, "tsc"), { recursive: true });
 
     const swapDir = await mkdtemp(path.join(packageRoot, ".cj-dist-swap-"));
     const backupPath = path.join(swapDir, "previous");
@@ -486,39 +746,26 @@ async function buildAndSwap(compiledCli, cliPath, indexPath) {
       }
     }
 
-    if (hadOutput) {
-      await rename(outputRoot, backupPath);
-      state.movedOld = true;
-    }
-
-    try {
-      await rename(stageDir, outputRoot);
-      state.installedNew = true;
-      state.stageDir = null;
-    } catch (error) {
-      if (state.movedOld) {
-        await rename(backupPath, outputRoot).catch(() => null);
-        state.movedOld = false;
-      }
-
-      throw error;
-    }
+    await swapOutputRoot({
+      backupPath,
+      hadOutput,
+      outputRoot,
+      stageDir,
+      swapState: state,
+    });
+    state.stageDir = null;
   } finally {
     await cleanupTempArtifacts();
   }
 }
 
 async function main() {
-  const { cliPath, indexPath, compiledCli } = await validateInputs();
-
   await acquireLock();
 
   let signalHandlersInstalled = false;
   const signalHandlers = new Map();
 
   try {
-    await assertOutputRootSafe();
-
     const handleSignal = (signal) => {
       cleanupTempArtifactsSync();
       releaseLockSync();
@@ -540,6 +787,10 @@ async function main() {
     }
 
     signalHandlersInstalled = true;
+
+    await assertOutputRootSafe();
+    await recoverLeftoverPrevious();
+    const { cliPath, indexPath, compiledCli } = await validateInputs();
 
     await buildAndSwap(compiledCli, cliPath, indexPath);
   } finally {
