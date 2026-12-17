@@ -1,8 +1,12 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { argumentsOwner } from "./arguments-alias.js";
 import { isSafeCallee } from "./decoder-check-callee.js";
-import { isSafeMember } from "./decoder-check-member.js";
+import {
+  isFunctionValueBinding,
+  isSafeMember,
+} from "./decoder-check-member.js";
 import { isSafeReference } from "./decoder-check-reference.js";
 import { isSafeWriteTarget } from "./decoder-check-write-target.js";
 import { MAX_FUNCTION_NODES } from "./decoder-safety-constants.js";
@@ -37,6 +41,271 @@ function isNondeterministicReference(
   }
 
   return NONDETERMINISTIC_GLOBALS.has(name);
+}
+
+/**
+ * 本地函数 / 类对象的源码文本与引擎和生成格式相关；任何隐式 ToPrimitive /
+ * ToString 位置都可能把沙箱生成的源码折成宿主不同的字符串。
+ */
+function isCoercedFunctionReference(path: NodePath<t.Identifier>) {
+  const binding = path.scope.getBinding(path.node.name);
+
+  if (!isFunctionValueBinding(binding) || bindingHasNonFunctionWrite(binding)) {
+    return false;
+  }
+
+  const parent = path.parentPath;
+
+  if (!parent?.node) {
+    return false;
+  }
+
+  if (
+    parent.isCallExpression() ||
+    parent.isOptionalCallExpression() ||
+    parent.isNewExpression()
+  ) {
+    return parent.node.callee !== path.node;
+  }
+
+  if (parent.isTemplateLiteral()) {
+    return true;
+  }
+
+  if (parent.isBinaryExpression()) {
+    return parent.node.operator !== "===" && parent.node.operator !== "!==";
+  }
+
+  if (parent.isUnaryExpression()) {
+    return (
+      parent.node.operator !== "!" &&
+      parent.node.operator !== "typeof" &&
+      parent.node.operator !== "void"
+    );
+  }
+
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    return Boolean(parent.node.computed && parent.node.property === path.node);
+  }
+
+  return parent.isArrayExpression() || parent.isObjectExpression();
+}
+
+/** 绑定是否曾被写入无法证明为函数的值（例如循环计数器 `r = 0`）。 */
+function bindingHasNonFunctionWrite(binding: Binding | null | undefined) {
+  if (!binding) {
+    return true;
+  }
+
+  for (const violation of binding.constantViolations) {
+    const parent = violation.parentPath;
+
+    if (
+      parent?.isAssignmentExpression() &&
+      parent.node.left === violation.node &&
+      isFunctionLikeNode(parent.node.right)
+    ) {
+      continue;
+    }
+
+    return true;
+  }
+
+  return false;
+}
+
+function isFunctionLikeNode(node: t.Node | null | undefined) {
+  return (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node)
+  );
+}
+
+/**
+ * 重放沙箱源码以 strict 模式执行；原程序若是 sloppy 且函数有简单形参，
+ * `arguments` 与形参按索引互相映射。只有可静态证明会观测到差异的模式才拒绝：
+ * 写入 / 读取映射区间内的静态索引，且形参发生过写入时会分叉（沙箱 strict 不映射）。
+ * 仅以动态索引读写 `arguments` 的既有解码器（如 sojson 旋转表）保持兼容。
+ */
+function isMappedArgumentsReference(
+  path: NodePath<t.Identifier>,
+  allowArguments: boolean
+) {
+  if (!allowArguments || path.node.name !== "arguments") {
+    return false;
+  }
+
+  if (path.scope.getBinding("arguments")) {
+    return false;
+  }
+
+  const ownerNode = argumentsOwner(path.getFunctionParent());
+
+  if (!ownerNode || ownerNode.params.length === 0) {
+    return false;
+  }
+
+  const ownerPath = path.findParent((parent) => parent.node === ownerNode);
+
+  if (!ownerPath || !ownerPath.isFunction()) {
+    return false;
+  }
+
+  return functionMapsArguments(ownerPath);
+}
+
+function functionMapsArguments(ownerPath: NodePath<t.Function>) {
+  const params = ownerPath.node.params;
+
+  if (!params.every((param) => t.isIdentifier(param))) {
+    return false;
+  }
+
+  const paramNames = new Set<string>();
+
+  for (const param of params) {
+    if (t.isIdentifier(param)) {
+      paramNames.add(param.name);
+    }
+  }
+
+  const aliases = new Set<string>(["arguments"]);
+  const scanAliases = () => {
+    let expanded = false;
+
+    ownerPath.traverse({
+      Function(inner) {
+        inner.skip();
+      },
+      VariableDeclarator(declarator) {
+        const id = declarator.get("id");
+        const init = declarator.get("init");
+
+        if (
+          id.isIdentifier() &&
+          init.isIdentifier() &&
+          aliases.has(init.node.name) &&
+          !aliases.has(id.node.name)
+        ) {
+          aliases.add(id.node.name);
+          expanded = true;
+        }
+      },
+      AssignmentExpression(assignment) {
+        if (assignment.node.operator !== "=") {
+          return;
+        }
+
+        const left = assignment.get("left");
+        const right = assignment.get("right");
+
+        if (
+          left.isIdentifier() &&
+          right.isIdentifier() &&
+          aliases.has(right.node.name) &&
+          !aliases.has(left.node.name)
+        ) {
+          aliases.add(left.node.name);
+          expanded = true;
+        }
+      },
+    });
+
+    return expanded;
+  };
+
+  while (scanAliases()) {
+    // Fixpoint: propagate identifier aliases of `arguments` in this function.
+  }
+
+  let paramMutated = false;
+
+  for (const name of paramNames) {
+    const binding = ownerPath.scope.getBinding(name);
+
+    if (binding && binding.constantViolations.length > 0) {
+      paramMutated = true;
+      break;
+    }
+  }
+
+  let diverges = false;
+
+  ownerPath.traverse({
+    Function(inner) {
+      inner.skip();
+    },
+    "MemberExpression|OptionalMemberExpression"(member) {
+      if (diverges) {
+        return;
+      }
+
+      const object = member.get("object");
+
+      if (!object.isIdentifier() || !aliases.has(object.node.name)) {
+        return;
+      }
+
+      const index = staticArgumentIndex(member.node);
+
+      if (index === null || index >= params.length) {
+        return;
+      }
+
+      if (paramMutated || isMappedWriteTarget(member)) {
+        diverges = true;
+      }
+    },
+  });
+
+  return diverges;
+}
+
+function staticArgumentIndex(
+  member: t.MemberExpression | t.OptionalMemberExpression
+) {
+  if (!member.computed) {
+    return null;
+  }
+
+  const property = member.property;
+
+  if (t.isNumericLiteral(property)) {
+    return Number.isSafeInteger(property.value) && property.value >= 0
+      ? property.value
+      : null;
+  }
+
+  if (t.isStringLiteral(property) && /^(?:0|[1-9]\d*)$/.test(property.value)) {
+    const value = Number(property.value);
+
+    return Number.isSafeInteger(value) ? value : null;
+  }
+
+  return null;
+}
+
+function isMappedWriteTarget(member: NodePath) {
+  const parent = member.parentPath;
+
+  if (!parent?.node) {
+    return false;
+  }
+
+  if (parent.isAssignmentExpression() && parent.node.left === member.node) {
+    return true;
+  }
+
+  if (parent.isUpdateExpression() && parent.node.argument === member.node) {
+    return true;
+  }
+
+  return (
+    parent.isUnaryExpression() &&
+    parent.node.operator === "delete" &&
+    parent.node.argument === member.node
+  );
 }
 
 function isMathRandomMember(
@@ -153,7 +422,9 @@ export function isSandboxSafeFunction(
 
       if (
         safe &&
-        (isNondeterministicReference(path, functionScope) ||
+        (isMappedArgumentsReference(path, allowArguments) ||
+          isCoercedFunctionReference(path) ||
+          isNondeterministicReference(path, functionScope) ||
           !isSafeReference(
             path,
             functionScope,

@@ -8,16 +8,28 @@ export interface MemberChain {
   dynamic: boolean;
 }
 
+const MAX_MEMBER_CHAIN_DEPTH = 256;
+
 /** 把成员访问链解析成 `{ root, names, dynamic }`。 */
 export function getMemberChain(memberPath: NodePath<t.MemberExpression>) {
   const names: string[] = [];
+  const seen = new Set<t.Node>();
   let current: NodePath<t.Node> = memberPath;
   let dynamic = false;
+  let depth = 0;
 
   while (current.isMemberExpression()) {
-    const { property } = current.node;
+    const node = current.node;
 
-    if (!current.node.computed) {
+    if (seen.has(node) || depth >= MAX_MEMBER_CHAIN_DEPTH) {
+      return null;
+    }
+
+    seen.add(node);
+    depth += 1;
+    const { property } = node;
+
+    if (!node.computed) {
       if (!t.isIdentifier(property)) {
         return null;
       }

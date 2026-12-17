@@ -14,6 +14,7 @@ import { findReplayAnchor } from "./decoder-anchor.js";
 import {
   buildReplaySource,
   containerBindingOf,
+  expandProtectedBindings,
   hasMethodFlag,
   hasObservableMemberReference,
   hasPersistentBindingState,
@@ -1232,6 +1233,15 @@ function hasPersistentMemberState(
 
   if (containerBinding) {
     protectedBindings.add(containerBinding);
+  }
+
+  const programPath = resolved.functionPath.scope.getProgramParent().path;
+  const aliases = programPath.isProgram()
+    ? expandProtectedBindings(programPath, protectedBindings)
+    : protectedBindings;
+
+  for (const binding of aliases) {
+    protectedBindings.add(binding);
   }
 
   const check = (functionPath: NodePath<t.Function>) => {

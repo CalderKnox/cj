@@ -1,4 +1,4 @@
-import type { NodePath, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import type * as t from "@babel/types";
 import {
   GLOBAL_MEMBER_WILDCARD,
@@ -15,6 +15,51 @@ import type {
   AllowedDecodeBindings,
   DecoderTaint,
 } from "./decoder-safety-constants.js";
+
+/** 绑定值是否为函数 / 类对象（沿简单标识符别名追踪）。 */
+export function isFunctionValueBinding(
+  binding: Binding | null | undefined,
+  seen = new Set<Binding>(),
+  depth = 0
+) {
+  if (!binding || depth > 8 || seen.has(binding)) {
+    return false;
+  }
+
+  seen.add(binding);
+  const path = binding.path;
+
+  if (
+    path.isFunctionDeclaration() ||
+    path.isFunctionExpression() ||
+    path.isClassDeclaration() ||
+    path.isClassExpression()
+  ) {
+    return true;
+  }
+
+  if (!path.isVariableDeclarator()) {
+    return false;
+  }
+
+  const init = path.get("init");
+
+  if (
+    init?.isFunctionExpression() ||
+    init?.isArrowFunctionExpression() ||
+    init?.isClassExpression()
+  ) {
+    return true;
+  }
+
+  if (init?.isIdentifier()) {
+    const target = init.scope.getBinding(init.node.name);
+
+    return isFunctionValueBinding(target, seen, depth + 1);
+  }
+
+  return false;
+}
 
 /** 成员访问是否安全。 */
 export function isSafeMember(
@@ -45,6 +90,16 @@ export function isSafeMember(
       if (
         !isScopeInside(binding.scope, functionScope) &&
         !(allowedBindings?.has(binding) ?? false)
+      ) {
+        return false;
+      }
+
+      if (
+        isFunctionValueBinding(binding) &&
+        (chain.dynamic ||
+          chain.names.some(
+            (member) => member === "toString" || member === "valueOf"
+          ))
       ) {
         return false;
       }

@@ -106,7 +106,7 @@ export function hasPersistentBindingState(
   dependencies: ReplayDependencies,
   prelude: ReplayPrelude
 ) {
-  const protectedBindings = new Set(dependencies.bindings);
+  let protectedBindings = new Set(dependencies.bindings);
 
   if (resolved.binding) {
     protectedBindings.add(resolved.binding);
@@ -116,6 +116,14 @@ export function hasPersistentBindingState(
 
   if (containerBinding) {
     protectedBindings.add(containerBinding);
+  }
+
+  const programPath = resolved.functionPath.scope.getProgramParent().path;
+
+  if (programPath.isProgram()) {
+    protectedBindings = new Set(
+      expandProtectedBindings(programPath, protectedBindings)
+    );
   }
 
   const preludeNodes = new Set<t.Node>();
@@ -274,7 +282,10 @@ export function hasObservableMemberReference(
     return false;
   }
 
-  const protectedBindings = new Set([binding]);
+  const protectedBindings = expandProtectedBindings(
+    programPath,
+    new Set([binding])
+  );
   let found = false;
 
   programPath.traverse({
@@ -290,6 +301,87 @@ export function hasObservableMemberReference(
   });
 
   return found;
+}
+
+/**
+ * 扩展受保护绑定集合：把程序顶层简单别名（`var d = dec; d = dec;`）也纳入，
+ * 避免通过别名读写解码器 / 依赖对象的持久成员状态被遗漏。
+ */
+export function expandProtectedBindings(
+  programPath: NodePath<t.Program>,
+  protectedBindings: ReadonlySet<Binding>
+) {
+  const expanded = new Set(protectedBindings);
+
+  for (let round = 0; round < 8; round++) {
+    if (expanded.size > protectedBindings.size + 64) {
+      break;
+    }
+
+    const additions = new Set<Binding>();
+
+    programPath.traverse({
+      VariableDeclarator(path) {
+        const id = path.get("id");
+        const init = path.get("init");
+
+        if (!id.isIdentifier() || !init.isIdentifier()) {
+          return;
+        }
+
+        const source = init.scope.getBinding(init.node.name);
+
+        if (!source || !expanded.has(source)) {
+          return;
+        }
+
+        const alias = path.scope.getBinding(id.node.name);
+
+        if (alias) {
+          additions.add(alias);
+        }
+      },
+      AssignmentExpression(path) {
+        if (path.node.operator !== "=") {
+          return;
+        }
+
+        const left = path.get("left");
+        const right = path.get("right");
+
+        if (!left.isIdentifier() || !right.isIdentifier()) {
+          return;
+        }
+
+        const source = right.scope.getBinding(right.node.name);
+
+        if (!source || !expanded.has(source)) {
+          return;
+        }
+
+        const alias = left.scope.getBinding(left.node.name);
+
+        if (alias) {
+          additions.add(alias);
+        }
+      },
+    });
+
+    let changed = false;
+
+    for (const alias of additions) {
+      if (!expanded.has(alias)) {
+        expanded.add(alias);
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      break;
+    }
+  }
+
+  return expanded;
 }
 
 /** 判断节点的路径是否位于给定祖先路径之内。 */

@@ -57,6 +57,8 @@ export const FORBIDDEN_MEMBER_NAMES = new Set([
   "constructor",
   "prototype",
   "__proto__",
+  // 沙箱对 Error.stack 做了去特征归一，与宿主栈文本不一致。
+  "stack",
 ]);
 
 export const MAX_FUNCTION_NODES = 5000;
