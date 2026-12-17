@@ -2063,7 +2063,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     rdfs:comment "六阶段 fail-closed 验证：detect → test → verify → evaluate → confirm → accept。"@zh ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:strictMode true ;
-    cj:minTests 2080 ;
+    cj:minTests 4500 ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
