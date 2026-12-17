@@ -568,6 +568,11 @@ function elapsedMsSince(startedAt: bigint) {
   return Number(process.hrtime.bigint() - startedAt) / 1_000_000;
 }
 
+// Node's vm watchdog can fire marginally before timeoutMs because it is driven
+// by millisecond timer resolution. A small bounded margin avoids rejecting real
+// host timeouts without accepting immediate guest-forged timeout codes.
+const VM_TIMEOUT_TOLERANCE_MS = 5;
+
 function isHostVmTimeout(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
   error: unknown,
@@ -577,7 +582,8 @@ function isHostVmTimeout(
   if (startedAt === null || !isVmTimeout(error)) {
     return false;
   }
-  return elapsedMsSince(startedAt) >= timeoutMs;
+  const tolerance = Math.min(VM_TIMEOUT_TOLERANCE_MS, timeoutMs * 0.1);
+  return elapsedMsSince(startedAt) >= timeoutMs - tolerance;
 }
 
 function runVmScript(
