@@ -936,7 +936,7 @@ cj:quickjsAsyncComponent a cj:Component ;
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/vm.ts"@en ;
-    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
+    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs - min(5, timeoutMs * 0.1) ms（容忍 watchdog 毫秒计时器提前触发）；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
     cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover top-level this[...] bridge capture, timeout/delete validation, realm-sink async error isolation and asyncOnlyTruncated classification" ;
     cj:limitation "vm-is-not-a-security-boundary" .
