@@ -375,8 +375,7 @@ function writeWithSettlement(stream: EventStream, text: string) {
         result = stream.write(text, callback);
       } else {
         result = stream.write(text, callback, callback);
-        waitForCallback =
-          typeof result === "boolean" || usesTerminalCallback(stream);
+        waitForCallback = usesTerminalCallback(stream);
       }
       if (isPromiseLike(result)) {
         void settleStreamPromise(result, finish);
