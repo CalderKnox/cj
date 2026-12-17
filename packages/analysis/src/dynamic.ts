@@ -480,7 +480,8 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
         typeof entry !== "object" ||
         Array.isArray(entry) ||
         !(entry.branchFeasibility instanceof Map)
-    )
+    ) ||
+    [...symbolicResults.values()].some((entry) => !isValidSymbolicEntry(entry))
   ) {
     malformed = true;
   }
@@ -802,6 +803,28 @@ function compareNodeKeys(left: string, right: string) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function isValidSymbolicEntry(entry: SymbolicResult | null | undefined) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return false;
+  }
+
+  if (entry.prunedBranches === undefined) {
+    return true;
+  }
+
+  if (!Array.isArray(entry.prunedBranches)) {
+    return false;
+  }
+
+  return entry.prunedBranches.every(
+    (pruned) =>
+      Boolean(pruned) &&
+      typeof pruned === "object" &&
+      Number.isInteger(pruned.nodeId) &&
+      (pruned.taken === "true" || pruned.taken === "false")
+  );
+}
+
 function infeasibleDirections(
   symbolic: SymbolicResult | undefined,
   nodeId: number
@@ -811,6 +834,10 @@ function infeasibleDirections(
     ? symbolic.prunedBranches
     : [];
   for (const entry of pruned) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+
     // 只有常量测试剪枝是“全局不可行”的证明；infeasible-constraint 是
     // 在当前路径约束下不可满足，兄弟路径上同一方向可能完全可行。
     if (
