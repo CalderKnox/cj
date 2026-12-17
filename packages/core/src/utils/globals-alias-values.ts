@@ -612,6 +612,48 @@ export function staticObjectPropertyName(property: t.Node | null | undefined) {
   return null;
 }
 
+/** 判断解构模式是否包含指向目标标识符的绑定。 */
+export function patternContainsIdentifier(
+  pattern: t.Node,
+  target: t.Identifier
+): boolean {
+  if (t.isIdentifier(pattern)) {
+    return pattern.name === target.name;
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    return patternContainsIdentifier(pattern.left, target);
+  }
+
+  if (t.isRestElement(pattern)) {
+    return patternContainsIdentifier(pattern.argument, target);
+  }
+
+  if (t.isObjectPattern(pattern)) {
+    return pattern.properties.some((property) =>
+      t.isObjectProperty(property)
+        ? patternContainsIdentifier(property.value, target)
+        : t.isRestElement(property) &&
+          patternContainsIdentifier(property.argument, target)
+    );
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    return pattern.elements.some(
+      (element) => element != null && patternContainsIdentifier(element, target)
+    );
+  }
+
+  return false;
+}
+
+/** 把规范的非负数组下标键转成安全整数；其它键返回 null。 */
+export function arrayIndexFromKey(key: string) {
+  return /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))
+    ? Number(key)
+    : null;
+}
+
 /** 成员访问的静态键；计算键非字符串 / 数字字面量时返回 null。 */
 export function staticMemberKey(
   node: t.MemberExpression | t.OptionalMemberExpression

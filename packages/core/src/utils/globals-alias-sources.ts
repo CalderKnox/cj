@@ -2,9 +2,11 @@ import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
+  arrayIndexFromKey,
   elementSourcesAt,
   functionCallSitesOf,
   isUnknownValueNode,
+  patternContainsIdentifier,
   receiverPropertyWriteSources,
   staticMemberKey,
   staticObjectPropertyName,
@@ -824,48 +826,3 @@ function objectMethodMayMatchKey(method: t.ObjectMethod, key: string | null) {
 
   return true;
 }
-
-function arrayIndexFromKey(key: string) {
-  return /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))
-    ? Number(key)
-    : null;
-}
-
-type PatternContainsIdentifier = (
-  pattern: t.Node,
-  target: t.Identifier
-) => boolean;
-
-const patternContainsIdentifier: PatternContainsIdentifier = (
-  pattern,
-  target
-) => {
-  if (t.isIdentifier(pattern)) {
-    return pattern.name === target.name;
-  }
-
-  if (t.isAssignmentPattern(pattern)) {
-    return patternContainsIdentifier(pattern.left, target);
-  }
-
-  if (t.isRestElement(pattern)) {
-    return patternContainsIdentifier(pattern.argument, target);
-  }
-
-  if (t.isObjectPattern(pattern)) {
-    return pattern.properties.some((property) =>
-      t.isObjectProperty(property)
-        ? patternContainsIdentifier(property.value, target)
-        : t.isRestElement(property) &&
-          patternContainsIdentifier(property.argument, target)
-    );
-  }
-
-  if (t.isArrayPattern(pattern)) {
-    return pattern.elements.some(
-      (element) => element != null && patternContainsIdentifier(element, target)
-    );
-  }
-
-  return false;
-};
