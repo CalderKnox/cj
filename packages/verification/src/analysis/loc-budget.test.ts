@@ -150,7 +150,11 @@ const ANALYSIS = path.resolve(
 // Parallel hardening round 8 (2026-12-17): fail-closed input/completeness validation, risk
 // escalation and helper extraction for the cognitive-complexity gate; measured net +28 lines
 // (45,796 before round, 45,824 after) with acceptance/refusal tests.
-const BASELINE = 45824;
+// Parallel hardening round 9 (2026-12-17): fail-closed abstract CFG node handling, recursive
+// symbolic constraint validation, own-property symbolic pattern reads and stricter
+// cross-validation/dynamic/probe-plan/fuzz result guards; measured +182 lines (45,824 before
+// round, 46,006 after) with acceptance/refusal tests.
+const BASELINE = 46006;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
