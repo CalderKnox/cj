@@ -854,18 +854,46 @@ function loadCases(inputs: readonly string[], cwd: string) {
       : fs
           .readdirSync(path.join(cwd, "sample"))
           .filter((name) => name.endsWith(".js"))
+          .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
           .map((name) => path.join(cwd, "sample", name));
+  const absolutes = targets.map((target) => path.resolve(cwd, target));
+  const basenames = absolutes.map((absolute) => path.basename(absolute));
+  const basenameCounts = new Map<string, number>();
 
-  const cases: ScoreboardCase[] = targets.map((target) => {
-    const absolute = path.resolve(cwd, target);
+  for (const name of basenames) {
+    basenameCounts.set(name, (basenameCounts.get(name) ?? 0) + 1);
+  }
+
+  const usedIds = new Set<string>();
+
+  return absolutes.map((absolute, index) => {
+    const basename = basenames[index] ?? path.basename(absolute);
+    const collided = (basenameCounts.get(basename) ?? 0) > 1;
+    const relative = path.relative(cwd, absolute);
+    const candidate = collided
+      ? normalizeCaseId(
+          relative && !relative.startsWith("..") ? relative : absolute
+        )
+      : basename;
+    let id = candidate;
+    let suffix = 2;
+
+    while (usedIds.has(id)) {
+      id = `${candidate}#${suffix}`;
+      suffix += 1;
+    }
+
+    usedIds.add(id);
 
     return {
-      id: path.basename(absolute),
+      id,
       code: fs.readFileSync(absolute, "utf-8"),
-    };
+    } satisfies ScoreboardCase;
   });
+}
 
-  return cases;
+function normalizeCaseId(value: string) {
+  return value.split(path.sep).join("/");
 }
 
 function renderTable(
@@ -902,33 +930,58 @@ function renderTable(
   return [lines, ...rows, "", summaryLine].join("\n");
 }
 
-async function main(argv: readonly string[]) {
+/** CLI 输出注入点；默认写入 `process.stdout`。 */
+export interface ScoreboardCliIo {
+  stdout?: { write: (chunk: string) => void };
+  cwd?: string;
+}
+
+/**
+ * 运行 scoreboard CLI 并返回退出码。
+ *
+ * `--json` 与表格输出共享同一失败退出码，避免脚本模式静默通过。
+ */
+export async function runScoreboardCli(
+  argv: readonly string[],
+  io: ScoreboardCliIo = {}
+) {
+  const stdout = io.stdout ?? process.stdout;
+  const cwd = io.cwd ?? process.cwd();
   const options = parseArgs(argv);
 
   if (options.help) {
-    process.stdout.write(
+    stdout.write(
       "Usage: node packages/verification/dist/vv/scoreboard.js [--mode rebuild|deobfuscate|clean|clean-sandbox] [--input file] [--threshold n] [--high-limits] [--json] [--out file]\n"
     );
-    return;
+
+    return 0;
   }
 
-  const cases = loadCases(options.inputs, process.cwd());
+  const cases = loadCases(options.inputs, cwd);
   const report = await runScoreboard(cases, options);
   const serialized = JSON.stringify(report, null, 2);
+  const exitCode = report.summary.meetsThreshold ? 0 : 1;
 
   if (options.out) {
-    fs.writeFileSync(path.resolve(options.out), serialized);
+    fs.writeFileSync(path.resolve(cwd, options.out), serialized);
   }
 
   if (options.json) {
-    process.stdout.write(`${serialized}\n`);
-    return;
+    stdout.write(`${serialized}\n`);
+
+    return exitCode;
   }
 
-  process.stdout.write(`${renderTable(report.summary, report.cases)}\n`);
+  stdout.write(`${renderTable(report.summary, report.cases)}\n`);
 
-  if (!report.summary.meetsThreshold) {
-    process.exitCode = 1;
+  return exitCode;
+}
+
+async function main(argv: readonly string[]) {
+  const exitCode = await runScoreboardCli(argv);
+
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
   }
 }
 

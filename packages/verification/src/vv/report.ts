@@ -30,18 +30,36 @@ export function renderMarkdown({
   const lines: string[] = [];
   const environment = manifest?.environment;
 
+  const requestedStages = manifestStageSet(manifest);
+  const skippedStages = requestedStages
+    ? STAGE_ORDER.filter((stage) => !requestedStages.has(stage))
+    : [];
+
   lines.push(
     "# cj Verification & Validation Report",
     "",
-    `- Run: \`${manifest?.runId ?? "unknown"}\``,
-    `- Command: \`${manifest?.command ?? "unknown"}\``,
-    `- Started: ${manifest?.startedAt ?? "unknown"}`
+    `- Run: \`${cell(manifest?.runId ?? "unknown")}\``,
+    `- Command: \`${cell(manifest?.command ?? "unknown")}\``,
+    `- Started: ${cell(manifest?.startedAt ?? "unknown")}`
   );
+
+  if (skippedStages.length > 0) {
+    lines.push(`- Partial run: skipped ${skippedStages.join(", ")}`);
+  }
+
+  if (manifest?.options?.approver != null) {
+    lines.push(`- Approver: ${cell(manifest.options.approver)}`);
+  }
+
+  if (manifest?.options?.note != null) {
+    lines.push(`- Note: ${cell(manifest.options.note)}`);
+  }
+
   lines.push(
-    `- Verdict: **${acceptance?.verdict ?? "INCOMPLETE"}**`,
+    `- Verdict: **${cell(acceptance?.verdict ?? "INCOMPLETE")}**`,
     `- Config hash: \`${short(manifest?.configHash)}\``,
     `- Corpus hash: \`${short(manifest?.corpusHash)}\``,
-    `- Environment: Node ${environment?.node ?? "?"} · ${environment?.platform ?? "?"}/${environment?.arch ?? "?"}`
+    `- Environment: Node ${cell(environment?.node ?? "?")} · ${cell(environment?.platform ?? "?")}/${cell(environment?.arch ?? "?")}`
   );
 
   const git = environment?.git;
@@ -63,7 +81,10 @@ export function renderMarkdown({
     const artifact = artifacts[stage];
 
     if (!artifact) {
-      lines.push(`| ${label(stage)} | MISSING | - | - |`);
+      const statusLabel =
+        requestedStages && !requestedStages.has(stage) ? "SKIPPED" : "MISSING";
+
+      lines.push(`| ${label(stage)} | ${statusLabel} | - | - |`);
       continue;
     }
 
@@ -119,7 +140,7 @@ export function renderConsoleSummary({
   }
 
   if (acceptance) {
-    lines.push("", `Verdict: ${acceptance.verdict}`);
+    lines.push("", `Verdict: ${cell(acceptance.verdict ?? "-")}`);
     const summary: ArtifactSummary = acceptance.summary ?? {};
     lines.push(
       `Criteria: ${summary.passed ?? 0} passed, ${summary.failed ?? 0} failed, ${summary.waived ?? 0} waived`
@@ -358,10 +379,21 @@ function renderAccept(lines: string[], artifact: StageArtifact | undefined) {
   lines.push(
     "## 验收 Acceptance",
     "",
-    `Verdict: **${artifact.verdict}**`,
-    "",
-    "| Criterion | Status | Detail |"
+    `Verdict: **${cell(artifact.verdict ?? "-")}**`
   );
+
+  const approver = readStringField(artifact, "approver");
+  const note = readStringField(artifact, "note");
+
+  if (approver != null) {
+    lines.push(`- Approver: ${cell(approver)}`);
+  }
+
+  if (note != null) {
+    lines.push(`- Note: ${cell(note)}`);
+  }
+
+  lines.push("", "| Criterion | Status | Detail |");
   lines.push("| --- | --- | --- |");
 
   for (const criterion of artifact.criteria ?? []) {
@@ -480,7 +512,7 @@ function keyMetrics(stage: StageName, artifact: StageArtifact) {
     }
 
     case "accept": {
-      return `verdict=${artifact.verdict ?? "-"} failed=${summary.failed ?? 0} waived=${summary.waived ?? 0}`;
+      return `verdict=${cell(artifact.verdict ?? "-")} failed=${summary.failed ?? 0} waived=${summary.waived ?? 0}`;
     }
 
     default: {
@@ -520,8 +552,28 @@ function label(stage: StageName) {
   return `${STAGE_META[stage]?.label ?? stage} ${stage}`;
 }
 
+function manifestStageSet(manifest: EvidenceManifest | null) {
+  const stages = manifest?.stages;
+
+  if (!Array.isArray(stages)) {
+    return null;
+  }
+
+  const known = STAGE_ORDER.filter((stage) =>
+    stages.some((entry) => entry === stage)
+  );
+
+  return new Set<StageName>(known);
+}
+
+function readStringField(artifact: StageArtifact, field: string) {
+  const value: unknown = Reflect.get(artifact, field);
+
+  return typeof value === "string" ? value : null;
+}
+
 function status(value: string | null | undefined) {
-  return String(value ?? "unknown").toUpperCase();
+  return cell(String(value ?? "unknown").toUpperCase());
 }
 
 function short(hash: string | null | undefined) {
@@ -530,10 +582,18 @@ function short(hash: string | null | undefined) {
     : (hash ?? "-");
 }
 
-function cell(value: JsonSerializable | undefined) {
-  return String(value ?? "-")
-    .replaceAll("|", "\\|")
+function escapeMarkdown(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\\", "\\\\")
+    .replaceAll(/([`*_[\]|])/g, "\\$1")
     .replaceAll(/\r?\n/g, " ");
+}
+
+function cell(value: JsonSerializable | string | undefined) {
+  return escapeMarkdown(String(value ?? "-"));
 }
 
 function truncateJson(value: JsonSerializable | undefined) {
