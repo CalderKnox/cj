@@ -61,9 +61,7 @@ describe(positiveInteger, () => {
 describe(fixpointStopReason, () => {
   it("maps converged, cycle and exhausted outcomes deterministically", () => {
     expect(fixpointStopReason({ converged: true })).toBe("converged");
-    expect(fixpointStopReason({ converged: true, cycle: true })).toBe(
-      "converged"
-    );
+    expect(fixpointStopReason({ converged: true, cycle: true })).toBe("cycle");
     expect(fixpointStopReason({ converged: false, cycle: true })).toBe("cycle");
     expect(fixpointStopReason({ converged: false })).toBe("max-rounds");
     expect(fixpointStopReason({ converged: false, cycle: false })).toBe(

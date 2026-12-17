@@ -142,18 +142,17 @@ describe("rebuildBundle: test-only hooks", () => {
     expect(rejectionOf(result).check).toBe("moduleLinkage");
   });
 
-  it("honours the explicit CJ_ALLOW_TEST_HOOKS escape hatch", () => {
+  it("rejects the CJ_ALLOW_TEST_HOOKS escape hatch in production", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("VITEST", "");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "1");
 
-    const result = rebuildBundle("(function () { var unused; return 1; })();", {
-      __forceContractFailure: "moduleLinkage",
-      strict: false,
-    });
-
-    expect(result.audit.status).toBe("unverified");
-    expect(rejectionOf(result).check).toBe("moduleLinkage");
+    expect(() =>
+      rebuildBundle("(function () { var unused; return 1; })();", {
+        __forceContractFailure: "moduleLinkage",
+        strict: false,
+      })
+    ).toThrow(/test-only hook/);
   });
 });
 

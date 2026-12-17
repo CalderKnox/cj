@@ -1,5 +1,8 @@
 import { ROUND_BUDGETS } from "./budgets.js";
 
+/** 单次固定点迭代允许配置的最大轮次上限。 */
+export const MAX_FIXPOINT_ROUNDS = 10_000;
+
 /** Value accepted by the cycle detector's Object.is keys. */
 export type FixpointKey =
   | string
@@ -85,13 +88,34 @@ function createLoop<T extends FixpointKey>(
   initial: T,
   options: FixpointOptions<T>
 ) {
-  const maxRounds = options.maxRounds ?? ROUND_BUDGETS.default;
-
-  if (!Number.isSafeInteger(maxRounds) || maxRounds <= 0) {
-    throw new Error("maxRounds must be a positive integer");
+  if (
+    options === null ||
+    typeof options !== "object" ||
+    Array.isArray(options)
+  ) {
+    throw new Error("fixpoint options must be an object");
   }
 
-  const key = options.key ?? identity<T>;
+  const rawMaxRounds = options.maxRounds;
+  const maxRounds = rawMaxRounds ?? ROUND_BUDGETS.default;
+
+  if (
+    !Number.isSafeInteger(maxRounds) ||
+    maxRounds <= 0 ||
+    maxRounds > MAX_FIXPOINT_ROUNDS
+  ) {
+    throw new Error(
+      `maxRounds must be a positive integer at most ${MAX_FIXPOINT_ROUNDS}`
+    );
+  }
+
+  const rawKey = options.key;
+  const key = rawKey ?? identity<T>;
+
+  if (typeof key !== "function") {
+    throw new Error("fixpoint key must be a function");
+  }
+
   const initialKey = key(initial);
 
   const loop: Loop<T> = {
