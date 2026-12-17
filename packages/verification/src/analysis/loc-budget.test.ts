@@ -147,7 +147,10 @@ const ANALYSIS = path.resolve(
 // validation, DUG binding flow identity, op-ast conservative object classification and
 // effect-model category updates; measured +2,412 lines (43,384 before round, 45,796 after)
 // with acceptance/refusal tests.
-const BASELINE = 45796;
+// Parallel hardening round 8 (2026-12-17): fail-closed input/completeness validation, risk
+// escalation and helper extraction for the cognitive-complexity gate; measured net +28 lines
+// (45,796 before round, 45,824 after) with acceptance/refusal tests.
+const BASELINE = 45824;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
