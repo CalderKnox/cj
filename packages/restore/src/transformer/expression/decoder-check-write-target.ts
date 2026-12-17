@@ -171,7 +171,41 @@ function isFreshLocalRoot(binding: Binding) {
     return false;
   }
 
-  return isFreshLocalValue(init.node, path.scope, 0);
+  if (!isFreshLocalValue(init.node, path.scope, 0, false)) {
+    return false;
+  }
+
+  return bindingViolationsAreFresh(binding);
+}
+
+function bindingViolationsAreFresh(binding: Binding) {
+  for (const violation of binding.constantViolations) {
+    let assignment: NodePath | null = null;
+
+    if (violation.isAssignmentExpression()) {
+      assignment = violation;
+    } else {
+      const parent = violation.parentPath;
+
+      if (
+        parent?.isAssignmentExpression() &&
+        parent.node.left === violation.node
+      ) {
+        assignment = parent;
+      }
+    }
+
+    if (
+      !assignment?.isAssignmentExpression({ operator: "=" }) ||
+      !t.isIdentifier(assignment.node.left) ||
+      assignment.node.left.name !== binding.identifier?.name ||
+      !isFreshLocalValue(assignment.node.right, assignment.scope, 0, false)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function isFreshParamBinding(binding: Binding) {
@@ -324,7 +358,7 @@ function isFreshCallArgument(
     return isFreshCallArgument(binding.path.node.init, callPath, depth + 1);
   }
 
-  return isFreshLocalValue(node, callPath.scope, depth);
+  return isFreshLocalValue(node, callPath.scope, depth, false);
 }
 
 const MAX_FRESH_DEPTH = 32;
@@ -332,14 +366,15 @@ const MAX_FRESH_DEPTH = 32;
 function isFreshLocalValue(
   node: t.Node | null | undefined,
   scope: Scope,
-  depth: number
+  depth: number,
+  allowPrimitive: boolean
 ): boolean {
   if (!node || depth > MAX_FRESH_DEPTH) {
     return false;
   }
 
   if (t.isParenthesizedExpression(node)) {
-    return isFreshLocalValue(node.expression, scope, depth + 1);
+    return isFreshLocalValue(node.expression, scope, depth + 1, allowPrimitive);
   }
 
   if (
@@ -349,7 +384,7 @@ function isFreshLocalValue(
     t.isNullLiteral(node) ||
     t.isBigIntLiteral(node)
   ) {
-    return true;
+    return allowPrimitive;
   }
 
   if (
@@ -374,7 +409,7 @@ function isFreshLocalValue(
       (element) =>
         element == null ||
         (!t.isSpreadElement(element) &&
-          isFreshLocalValue(element, scope, depth + 1))
+          isFreshLocalValue(element, scope, depth + 1, true))
     );
   }
 
@@ -393,7 +428,7 @@ function isFreshLocalValue(
 
         return (
           key !== "__proto__" &&
-          isFreshLocalValue(property.value, scope, depth + 1)
+          isFreshLocalValue(property.value, scope, depth + 1, true)
         );
       }
 
@@ -445,7 +480,7 @@ function isFreshLocalReceiver(
     t.isNumericLiteral(node) ||
     t.isBooleanLiteral(node) ||
     t.isBigIntLiteral(node) ||
-    (t.isArrayExpression(node) && isFreshLocalValue(node, scope, depth))
+    (t.isArrayExpression(node) && isFreshLocalValue(node, scope, depth, false))
   );
 }
 
