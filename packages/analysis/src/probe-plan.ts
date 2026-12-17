@@ -734,7 +734,21 @@ function validPrunedEntry(entry: SymbolicPrunedBranch) {
     !Array.isArray(entry) &&
     Number.isInteger(entry.nodeId) &&
     (entry.taken === "true" || entry.taken === "false") &&
-    (entry.reason === undefined || typeof entry.reason === "string")
+    (entry.reason === undefined ||
+      entry.reason === "constant-test" ||
+      entry.reason === "infeasible-constraint")
+  );
+}
+
+function validSymbolicConstraint(constraint: PathConstraint) {
+  return Boolean(
+    constraint &&
+    typeof constraint === "object" &&
+    !Array.isArray(constraint) &&
+    typeof constraint.kind === "string" &&
+    constraint.left &&
+    typeof constraint.left === "object" &&
+    !Array.isArray(constraint.left)
   );
 }
 
@@ -744,8 +758,14 @@ function validSymbolicPath(entry: SymbolicPath) {
     typeof entry === "object" &&
     !Array.isArray(entry) &&
     typeof entry.id === "string" &&
-    typeof entry.feasibility === "string" &&
-    (entry.constraints === undefined || Array.isArray(entry.constraints))
+    (entry.feasibility === "feasible" ||
+      entry.feasibility === "infeasible" ||
+      entry.feasibility === "unknown") &&
+    (entry.constraints === undefined ||
+      (Array.isArray(entry.constraints) &&
+        entry.constraints.every((constraint) =>
+          validSymbolicConstraint(constraint)
+        )))
   );
 }
 
