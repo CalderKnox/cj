@@ -297,7 +297,7 @@ var a = (a = (a = "abcdefgh").slice(0, 6)).slice(0, 4);
   时跳过；
 - `let` / `const` 初始化器中的赋值不整体折叠（TDZ 可能抛异常）；
 - 只折叠白名单字符串方法；任何静态可观察的 `prototype` 方法写入都会使折叠
-  保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 构造器别名、 `__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` / `setPrototypeOf`，以及经局部函数参数传入的间接写入；
+  保守失效，包括计算键通配、`String.prototype` 别名 / 持有者 / 多构造器别名集合、全局对象成员的非直接持有者根（如 `window.x.y`）、赋值 / 逻辑赋值 / 本地工厂返回的持有者与原型值、`__proto__` 链、`defineProperty` / `__defineGetter__` / `assign` / `setPrototypeOf`，以及经局部函数参数、调用实参或 spread 传入的持有者 / 间接写入；别名解析覆盖解构 / 默认值 / rest / `for-of` 写入目标、spread 数组槽位与 `.apply` 未知实参数组（`applyUnknown`），并按节点维护循环守卫；getter 返回值按解构模式展开，未知分支并入未知值，逻辑赋值合并两侧操作数，字面量成员读取直接解析；
 - 未声明或可能处于 TDZ 的绑定读取视为可能抛 `ReferenceError`，不会为
   折叠而删除；
 - 具名函数 / 类表达式的不可变名字绑定不参与常量传播：非严格模式下对它们
@@ -615,7 +615,7 @@ var out = dec("\x10\x1d\x14\x14\x17", 0x78); // → var out = "hello";
 - 只接受原始类型返回值，否则放弃；
 - 沙箱解码 pass 排在 switch / `sum(states)` 数组 dispatcher 展开之后：状态机
   展开后才变成字面量的实参也能参与解码（例如 jsconfuser 的 4 个索引解码调用）；
-- 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、 `this` / `arguments`、`eval` / with、`Math.random`、`constructor` / `prototype` / `__proto__` 链、外部 mutation 都会拒绝；
+- 函数必须自包含：只能引用局部绑定和确定性标准内建；外部绑定、未知全局、 `this` / `arguments`、`eval` / with、`Math.random`、`constructor` / `prototype` / `__proto__` 链、外部 mutation 都会拒绝；本地根 / 重赋值的“新鲜”证明要求所有重赋值都保持新鲜，原始字面量仅在数组 / 对象字面量元素位置视为新鲜（解码调用实参仍接受新鲜原始值）；函数 / Error 来源经容器成员存储保守传播，成员存储覆盖解构 / 嵌套链 / `for-in`·`for-of` 以及 `push` / `unshift` / `splice` / `fill` 与 `Object` / `Reflect` 的 define / assign（`defineProperties` 读取参数索引 1）；强制转换拒绝覆盖类计算键、复合赋值两侧与 update 表达式；未被引用的非函数写入不再被误判为函数来源；
 - 自包含检查失败时，会尝试**依赖闭包打包**：递归收集同一文件里满足以下条件的
   顶层绑定，与解码函数一起编译进独立的沙箱源码——
   - 纯 helper（函数声明 / `const f = function/arrow`），自身也要通过同一套
@@ -846,7 +846,7 @@ if (audit.status !== "verified") {
 - `investigate` 与 `INSIGHT_SCHEMA_VERSION` 现在从包级入口导出；报告以 `schemaVersion` 版本化。入口会拒绝非对象 options 与非正整数预算（`maxConstraints` / `maxDeductions` / `maxProbes` / `maxSeeds` / `maxFuzzCases`），不会静默回退默认值。约束收集触顶会贯通到能力状态、总体裁决与 restore 审计；类型层只复用通过源码指纹绑定且完整的动态证据。
 - `rebuild` / `restore` / `clean` 可选 `--insight`：通过 `createRestoreEvidence()` 把洞察压缩成 `audit.insight`（候选、probes、judgement），默认关闭；启用 `--reduce` 时可影响候选尝试顺序，候选仍须通过封闭运行时等价判定。
 - 静态模式扫描（`scanPatterns`）与运行时 trace（`--analyze --insight --trace`）把“轻量语法规则”和“运行时调用 / 值 / 污点”纳入同一证据链；`fuzz.ts` 生成确定性语料与预测覆盖，`--fuzz` 再在封闭运行时真实执行。`verified-reduction` 可用 `audit.insight.candidates` 调整候选**尝试顺序**，最终仍由封闭运行时等价判定。
-- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.ts` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
+- `--restore` / `--clean` 的 `--runtime-trace` / `--fuzz` 会真实执行：`runtime-instrument.ts` 只插桩内存副本，`collectRuntimeTrace()` / `runFuzzing()` 在 quickjs 封闭运行时采集调用、分支、参数、值流污点、异常与覆盖；审计写入 `audit.runtimeTrace` / `audit.fuzz`。未插桩对照运行带有 `call` 目标时只对合并后的源码求值一次（不再求值两次）；fuzz 差分中两侧均为 `asyncOnlyTruncated` 时按可比较处理，而不是判为不完整。动态污点是值流匹配（字符串子串 / 非字符串同值，source 必须先于 sink，见 limitations），不是完备的跨变换传播证明。`complete` 在截断、插桩失败、超时或 fuzz 实参未应用时为 false。
 
 ```js
 import { investigate, INSIGHT_SCHEMA_VERSION } from "cj";
@@ -913,11 +913,11 @@ pnpm cj -- target.js --rebuild --insight --audit rebuild.audit.json
 `packages/engine/src` 是独立于去混淆 pass 的**统一运行时封装**，由四部分组成：
 
 - **runtime**：`quickjs`（WASM，强宿主隔离）与 `vm`（Node V8 context，
-  弱隔离）两个执行驱动；
-- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network / intl / platform / webapi / stealth；
+  弱隔离）两个执行驱动；QuickJS 异步状态跨结果携带并在 rejection 被处理时清除，单个有界异步错误记为 `asyncOnlyTruncated`（同时 `truncated: true`），多个不同异步错误升级为硬截断；`vm` 对单个未处理异步错误同样标记 `truncated` 与 `asyncOnlyTruncated`；
+- **shim**：可配置补环境，以源码注入 guest，覆盖 window / navigator / location / screen / document / storage / timers / performance / crypto / console / events / network / intl / platform / webapi / stealth；`Intl.DateTimeFormat` 的 format 方法使用实例解析后的 locale；
 - **closed runtime**：`closed.ts` / `snapshot.ts` / `describe.ts` / `equivalence.ts`，固定 seed 与虚拟时钟，提供执行后状态快照、行为指纹、
   重放与等价判定；
-- **verify**：对抗性探针（清单为 `packages/engine/src/verify/probes/` 中的 `PROBE_IDS`）+ 确定性 / 差分检查 + z3 形式化证明。
+- **verify**：对抗性探针（清单为 `packages/engine/src/verify/probes/` 中的 `PROBE_IDS`）+ 确定性 / 差分检查 + z3 形式化证明；探针状态恢复会快照并校验内建自有键（含 symbol）、定时器、cookie、storage 与 window / 全局状态，恢复失败时以 `state-restoration-failed` 失败关闭并停止后续探针（helper 见 `packages/engine/src/runtime/quickjs-async.ts` 与 `packages/engine/src/verify/probes/intrinsics.ts`）。
 
 ```js
 import { createSandbox, runProbes } from "@cj/engine";
@@ -1008,7 +1008,7 @@ cj ─┬→ @cj/restore ─┬→ @cj/engine
 
 ```bash
 pnpm install
-pnpm build                                            # 按包拓扑构建
+pnpm build                                            # 清理后按包拓扑强制构建（tsc -b --clean && tsc -b --force + bundle-cj）
 pnpm typecheck                                        # tsc project-reference 类型检查
 
 # 测试
@@ -1041,6 +1041,8 @@ pnpm fix                                              # Ultracite 预设自动�
 pnpm clean:build                                      # 删除 TypeScript 构建产物
 pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 ```
+
+`pnpm build` 先运行 `tsc -b --clean` 再 `tsc -b --force`，最后由 `scripts/bundle-cj.mjs` 打包发布 CLI：复制编译树时拒绝任何符号链接、过滤所有 `.bundle-cli*` 条目、拒绝无效的遗留 `.cj-dist-swap-*` 目录，并不再把 `z3-solver` 作为 external（`packages/cj` 已移除未使用的 `z3-solver` 依赖）。
 
 本地首次安装依赖时，Lefthook 的 postinstall 会安装 pre-commit 钩子。已有工作区可手动安装。如果本地 Git 配置中的 `core.hooksPath` 仍指向旧的 Husky 目录，先确认没有需要保留的钩子，再运行 `git config --local --unset-all core.hooksPath`，然后重新安装 Lefthook 钩子。
 

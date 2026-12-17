@@ -192,7 +192,7 @@ z3 适合当前的形式化 lane：固定点、整数边界、截断单调性和
 ### 4.1 P0：稳定已落地的 TypeScript monorepo
 
 - 保持 Babel、QuickJS-WASI、CJIR v2、Vitest、z3 和 V&V 的现有默认；类型迁移不得顺带切换前端或运行时。
-- `pnpm build` / `pnpm typecheck` 是唯一构建与静态类型入口；发布、CLI、V&V 和 `check/types` 共用 `tsc -b`。
+- `pnpm build` / `pnpm typecheck` 是唯一构建与静态类型入口；`pnpm build` 依次运行 `scripts/clean-cj-dist.mjs`、`tsc -b --clean`、`tsc -b --force` 与 `scripts/bundle-cj.mjs`，发布、CLI、V&V 和 `check/types` 共用 `tsc -b`。
 - 包只通过 `package.json` 的 `exports` 与 `@cj/*` 子路径相互引用；禁止跨包相对路径和反向依赖。
 - 所有依赖升级走锁文件和 CI；QuickJS、Babel、open-ontologies 等安全 / 证据相关工具保留固定版本和校验和。
 - 每次 architecture、pass、analysis、API、engine 或 V&V 改动，都在同一变更中更新本体事实和源码证据。

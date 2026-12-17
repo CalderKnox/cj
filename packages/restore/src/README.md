@@ -31,7 +31,7 @@ console.log(audit.runtime?.seed); // 有运行时证据时显示 seed；跳过�
 - `judgement` / `counts` / `limitations`：总体评估与预算截断；
 - `candidates`：疑似死定义、不可达函数、递归环、不可调用调用、矛盾；
 - `probes` / `seeds`：动态执行器可消费的探针与 concolic 输入计划。
-- `--runtime-trace`：`runtime-instrument.ts` 对内存副本插桩，在 quickjs 封闭运行时采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace`。
-- `--fuzz`：执行 concolic campaign，记录异常（crash）与真实分支覆盖到 `audit.fuzz`。
+- `--runtime-trace`：`runtime-instrument.ts` 对内存副本插桩，在 quickjs 封闭运行时采集调用 / 分支 / 参数值 / 值流污点，写入 `audit.runtimeTrace`；未插桩对照运行带有 `call` 目标时只对合并后的源码求值一次。
+- `--fuzz`：执行 concolic campaign，记录异常（crash）与真实分支覆盖到 `audit.fuzz`；差分比较中两侧均为 `asyncOnlyTruncated` 时按可比较处理，而不是判为不完整。
 
 证据默认关闭，不直接决定删除或等价判定。启用验证驱动的 `--reduce` 时，洞察候选可调整尝试顺序；每个候选仍须通过封闭运行时等价验证。CLI 入口是 `--rebuild/--restore/--clean --insight`（`--insight` 与 `--analyze` 组合时输出洞察 JSON）。

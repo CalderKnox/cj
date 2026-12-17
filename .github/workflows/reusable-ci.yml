@@ -122,7 +122,8 @@ jobs:
             name: 验收
     steps:
       # 断言脚本从 base 提交读取：PR 不能通过改写 assert-stage.mjs 让
-      # 失败证据“自证通过”。
+      # 失败证据“自证通过”。脚本会从 run-manifest.json 独立重算并校验
+      # 累计证据链。
       - name: Checkout trusted gate script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +145,7 @@ jobs:
       - name: Assert ${{ matrix.stage }} stage
         run: node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}
 
-  # 基线与阈值只能因有意的变化而移动。改动 baselines 或 config.json 的 PR
+  # 基线与阈值只能因有意的变化而移动。改动 baselines、config.json 或 config.ts 的 PR
   # 必须在描述里写明原因；脚本从 base 提交读取，PR 不能改写它来自证通过。
   baseline-rationale:
     name: Baseline / threshold rationale

@@ -45,7 +45,7 @@
 
 触发条件、产物与失败语义见各 workflow 自身。
 
-**为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 只跑一次 `pnpm vv`，再由 `.github/scripts/assert-stage.mjs` 把每个阶段 artifact 映射成独立检查，既保住证据链，又让 ruleset 可以逐阶段要求。
+**为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 只跑一次 `pnpm vv`，再由 `.github/scripts/assert-stage.mjs` 把每个阶段 artifact 映射成独立检查：脚本从 `run-manifest.json` 独立重算并校验累计证据链后才接受对应阶段，既保住证据链，又让 ruleset 可以逐阶段要求。
 
 **为什么 CD 不发布？** 合并只代表“可交付”。发布需要一个显式、不可歧义的版本标签，并在发布前对同一提交重新跑 V&V、生成 SBOM 与来源证明。两件事分开，回滚边界才清楚。
 
@@ -60,7 +60,7 @@
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
 | 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`packages/verification/src/vv/config.json` 只覆盖默认值） | 工作流不写死 lane 数量，只消费证据 |
-| 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取 |
+| 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取，覆盖 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json` 与 `packages/verification/src/vv/config.ts` |
 | 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
@@ -75,7 +75,7 @@
 | `package.json` 脚本 | `README.md` 命令章节 | `packages/verification/src/docs-sync.test.ts`：文档只提到存在的 `pnpm` 脚本、`cj` 命令示例可解析、反引号仓库路径存在。`check/documentation` 的扫描根由 `packages/verification/src/vv/config.ts` 的 `docs.roots` 给出，包含 `.github` |
 | Node / pnpm 版本 | `.github/actions/setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
 | V&V 阶段名或数量 | `reusable-ci.yml` 的 `gate.matrix.include`、`ontology/facts/cj-facts.ttl` | 阶段集合与顺序由 `packages/verification/src/vv/stage-order.json` 定义；`assert-stage.mjs` 从中读取文件名，无需手改。matrix 与本体事实没有机器校验 |
-| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/` 或 `packages/verification/src/vv/config.json` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值与 `packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；不要在本目录重复这些数字 |
+| lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json` 或 `packages/verification/src/vv/config.ts` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值也在该检查内，`packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；不要在本目录重复这些数字 |
 | 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat`（`packages/verification/src/vv/checks/api-compat.ts`，只拦破坏性变化）；事实引用的导出名由 `packages/verification/src/ontology-facts.test.ts` 校验 |
 | PR / issue 标签 | `release.yml`、`dependabot.yml`、`PULL_REQUEST_TEMPLATE.md` | 下一次自动发布说明 |
 | Action 版本 | 由 Dependabot 提 PR，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |

@@ -134,9 +134,11 @@ chainHash     = sha256(previousChain + ":" + payloadHash)
 `confirm` 会独立重算 payload / chain，并检查每份产物的 `meta.configHash`、`meta.corpusHash` 与 manifest 一致。 `accept` 再用 `confirm.evidence.chainHash` 独立校验一次。确认阶段自己的
 详细链信息（genesis、逐步 payload / chain、参与阶段）保存在 `05-confirm.json` 的 `chain` 字段；`evidence` 字段统一由证据写入器维护。
 
+第九轮起，独立运行的 `confirm` / `accept` 若发现 manifest 的 `configHash` / `corpusHash` 与当前上下文不一致，会直接失败关闭且不重写既有证据；一致时重跑会先清理该阶段之后的陈旧阶段产物（例如重跑 `confirm` 会移除 `06-accept.json`）并从 `manifest.stages` 中剔除，再以 manifest 记录的哈希（缺失时回退到当前上下文）重绑链。
+
 git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交时可在采集阶段记录为 `available: false` 与原因，但不会伪造 commit 绑定；第八轮起，此类 manifest 在 `validateManifestDocument()` 与 `confirm` / `accept` 绑定的校验中失败关闭，并要求 `environment.git.available === true` 且 commit 非空、`environment.worktree.available === true` 且 hash 与 `contentHash` 一致。
 
-manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希。`git-binding` 只能发现 commit 变化；同一 commit 下文件被改写（例如未提交的工作区改动）由 `worktree-binding` 捕获：`confirm` 与 `accept` 都会重新采集 git / worktree 绑定并重算内容哈希，缺失、不可用或不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/`、`.open-ontologies/` 不计入，避免证据在运行中自行漂移。
+manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希。`git-binding` 只能发现 commit 变化；同一 commit 下文件被改写（例如未提交的工作区改动）由 `worktree-binding` 捕获：`confirm` 与 `accept` 都会重新采集 git / worktree 绑定并重算内容哈希，缺失、不可用或不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/`、`.open-ontologies/` 不计入，避免证据在运行中自行漂移。排除基线文件后的工作树哈希由 `packages/verification/src/vv/harness/environment.ts` 的共享 `collectWorktree(cwd, excludedPath)` 计算，沿用与普通工作树相同的父目录 symlink 逃逸 / realpath / 读取错误检查；`packages/verification/src/vv/evidence.ts` 不再保留重复实现。
 
 ## 5. 各阶段契约
 
@@ -319,6 +321,7 @@ capabilities: {
 
 - 第七轮加固补充：`packages/verification/src/vv/checks/output-lint.ts` 拒绝全量转换失败 / 跳过导致的空 lint 结果；`api-compat.ts` 要求非空 `library` / `cli` 表面并校验 arity；`lint.ts` 校验诊断条目与退出码归因；各质量 lane 将解析失败记为 `parse-error` 失败；`lanes.ts` 校验 lane 返回形状、汇总 `warning` 严重度、拒绝缺失 summary 与空 enabled 集；`test-lanes/{differential,compilation,fuzz,property}.ts` 要求非零覆盖与有效配置，`corpus-floor.ts` 拒绝空基线 / 非正计数，`suite-groups.ts` 精确匹配相对路径；`packages/verification/src/vv/harness/execute.ts` 清洗文件名与 `file:line:col`、严格校验 base64 与受限日志数；`packages/verification/src/vv/harness/environment.ts` 区分 worktree 读取原因并记录已安装工具版本 provenance；`packages/verification/src/vv/harness/stable.ts` 拒绝 undefined / bigint 等非 JSON 根；`packages/verification/src/vv/harness/static-analysis.ts` 显式暴露生成 / 选项失败；`packages/verification/src/vv/validate/formal.ts` 为 Z3 设置超时 / 资源上限并要求最低法则 / 抽查覆盖；`packages/verification/src/vv/validate/simulation.ts` 拒绝畸形 expected / minimum 并记录分歧 provenance；`fixture-execution.ts` 为所有 evaluate 入口加超时并安全读取非 Error 抛出值；`transform-assertions.ts` 拒绝空片段 / 标记并要求等价证据与重放稳定性；`packages/verification/src/engine/report.ts` 校验运行时状态 / 计数 / 共享探针存在与 CLI 参数；`packages/verification/src/engine/sandbox-fixture.ts` 保留原始错误并附加 dispose cause。`packages/verification/src/reconstruction/fidelity.ts` 修正数组与非数组距离、regexp / 精确数值 token 与解析错误 fail-closed；`cli-output.ts` 强制序列化字符串与非零失败退出；`packages/verification/src/reconstruction/cases/contract.ts` 校验 seed / index 并对所有生成变体验证；`packages/verification/src/rebuild/helpers.ts` 的 `expectSameBehavior` 要求 ok 且未截断 / 超时；`optimization/*benchmark.ts` 严格校验参数、限制子进程资源并传播失败。
 - 第八轮加固补充：`packages/verification/src/vv/config.ts` 固定 `schemaVersion === 1`，要求 `verify.minDifferentialCases`、`test.minTests` 为正整数，启用 lane 列表非空且无重复 / 空白项，`confirm.requireUpstream` 为有序且唯一的上游子集，基线路径必须为仓库相对且不得逃逸；受保护 criterion（`evidence.*` / `confirm.integrity` / `requirements.*` / `clean.*`）不可 waiver。`packages/verification/src/vv/evidence.ts` 把 manifest 摘要绑定进 genesis / chain，校验 manifest schema / runId / 时间戳 / 哈希 / stages / options / environment（含 git commit、worktree hash 与 contentHash 一致）与逐 case hash；`stages/{detect,verify,test,confirm,accept}.ts` 对 manifest 缺失、篡改、路径逃逸、基线语料 hash 漂移 / 删除 case、跳过或缺失的 lane 与 requirement 一律失败关闭，`clean` 需求（`VV-CLEAN-1` / `VV-CLEAN-2`）始终登记，lane 禁用时记为 `not-covered`；`optimization` 的 HA / OP / VV-01 / VV-02 / A01–A10 行仅在 `validate.enabled !== false` 且配置包含 `validate/optimization` 时追加，未启用则省略；启用后的 skip 需求仍失败（COST skip 仍按成本证据接受）。`packages/verification/src/optimization/{cfa-scale-benchmark,investigate-bundle-benchmark}.ts` 严格解析参数与上限，并把请求身份（file / module / sha256 / bytes / repeat / legacy）绑定进子进程结果行。`packages/verification/src/vv/cli.ts` 拒绝非 all 命令的 `--skip`、必选阶段跳过与全跳过，部分 all 运行不得通过，`--force` 清理陈旧阶段产物，confirm / accept 必须加载 manifest 并持久化新产物 / 摘要 / approver / note，输出异常或持久化失败返回退出码 2；检测基线刷新仅在 detect 成功时写入并刷新 manifest worktree 绑定。`packages/verification/src/vv/harness/{execute,environment}.ts` 对渲染值 / 日志 / 错误 / base64 大小与深度设限、配置 RangeError 在执行前抛出、工作树哈希拒绝父目录 symlink 逃逸并按链接文本保留叶 symlink；`checks/{syntax,output-lint}.ts` 中 syntax 允许以 `..` 开头但仍在 cwd 内的文件名，output-lint 对跳过 / 非字符串 transform 记 `output-lint-transform-failed` / `output-lint-non-string-output`；`packages/verification/src/vv/validate/formal.ts` 要求已证明法则与通过抽查达到最低覆盖并处理求解器错误 / 哈希释放；`reports` / `scoreboards` 对转义与失败退出码失败关闭；`packages/verification/src/vv/validate/simulation.ts` 只把非分歧且模型 / 输出均匹配的 case 计入最低覆盖，`packages/verification/src/vv/validate/reconstruction.ts` 与 reconstruction CLI 跳过不适用的 oracle 方向。
+- 第九轮加固补充：`packages/verification/src/vv/cli.ts` 对既有证据运行 `confirm` / `accept` 时，manifest 的 `configHash` / `corpusHash` 与当前上下文不一致则失败关闭且不重写证据；一致时清理该阶段之后的陈旧阶段产物与 `manifest.stages` 记录，再按 manifest 记录的哈希（缺失时回退当前上下文）重绑链。`packages/verification/src/vv/evidence.ts` 与 `packages/verification/src/vv/harness/environment.ts` 共用 `collectWorktree(cwd, excludedPath)` 处理基线排除工作树，保留相同的 symlink 父目录逃逸 / realpath / 读取错误检查。`packages/verification/src/reconstruction/benchmark.ts` 按方向判定 oracle 适用性：至少一个方向适用且所有适用方向结果为布尔值的用例进入 `oracleApplicableCases` / 分母，`oraclePasses` 要求所有适用方向为 `true`，两个方向都不适用的用例（如 capability case）整体排除；indirect accept 用例记录 `passOutputDiffers`（来自 `passEvidence.outputDiffers`）。`packages/verification/src/optimization/cfa-scale-benchmark.ts` 要求子进程测量行的 `legacy` / `requestedNodes` / `repeat` 与父请求身份一致，否则记为失败行。
 
 ## 6. 严格模式
 
@@ -405,6 +408,8 @@ node packages/verification/dist/vv/cli.js detect --update-baseline
 { "detect": { "baseline": { "failOnDrift": true } } }
 ```
 
+CI 的 `.github/scripts/assert-baseline-rationale.mjs` 在 PR 改动基线或阈值文件时要求描述中包含基线 / 阈值说明小节；受保护路径包括 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json` 与 `packages/verification/src/vv/config.ts`（`DEFAULT_CONFIG` 阈值）。
+
 ## 9. CI 集成
 
 ```bash
@@ -413,6 +418,8 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 ```
 
 退出码直接作为 CI 门禁。证据目录默认位于 `.vv/reports/<run-id>/`，可作为构建产物上传；`summary.md` 适合直接贴到 PR / 发布记录。
+
+逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行：脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash` 绑定；manifest 缺失、上游产物缺失、证据畸形、哈希或绑定不匹配都会失败。
 
 如果只需要快速反馈：
 
@@ -441,4 +448,4 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 3. 若该检查对应一条产品需求，加入 `packages/verification/src/vv/stages/confirm.ts` 的 `REQUIREMENTS` 或安全 / 证据矩阵；
 4. 若它应阻止验收，在 `packages/verification/src/vv/stages/accept.ts` 增加 criterion。
 
-证据格式变更时同步更新 `packages/verification/src/vv/evidence.ts` 的 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，通常应视为失效而不是兼容。
+证据格式变更时同步更新 `packages/verification/src/vv/evidence.ts` 的 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，配置或语料哈希不匹配时独立运行直接失败关闭且不重写证据，通常应视为失效而不是兼容。

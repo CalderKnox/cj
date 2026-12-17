@@ -86,6 +86,7 @@
 - `seeds`：从符号路径的 `eq(symbol, constant)` 提取具体实参 / 全局值；参数按 name 回退匹配（符号执行的 binding key 是路径局部的）。
 - `prediction`：对每个 seed 调用 `executeConcolically()` 得到符号模型预测路径；仍然不执行输入。
 - `fuzz`：确定性边界语料（`null/false/true/0/1/-1/""/"a"/0.5`）与 oracle 列表；不是随机模糊测试执行器。
+- 第九轮加固：计划校验 pruned 分支的 `pathId` / `visit`、把 `reason` 限定为 `constant-test` / `infeasible-constraint`、把 path `feasibility` 限定为 `feasible` / `infeasible` / `unknown` 并校验符号约束形状；缺失 `branchFeasibility` / `prunedBranches` 按可选处理，畸形 seed 预测令计划标记 malformed / partial，缺失或 `null` 预测仍被接受。
 
 动态执行器消费这些计划并回传观察；`dynamic.ts` 负责绑定源码指纹、交叉验证与矛盾披露。
 
@@ -105,7 +106,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 
 ### 5.7 Concolic 模糊测试战役（`fuzz.ts`）
 
-`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `packages/restore/src/runtime-fuzz.ts` 的 `runFuzzing()` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。探针计划在符号结果不完整 / 截断或预测不可用 / 不完整 / 截断时降级 `complete` 并记录 `probe-symbolic-incomplete` / `probe-symbolic-truncated` / `probe-prediction-unavailable` / `probe-prediction-incomplete` / `probe-prediction-truncated`；fuzz 战役消费提供的或不完整 / 截断预测时同样降级并记录 `fuzz-prediction-unavailable` / `fuzz-prediction-incomplete` / `fuzz-prediction-truncated`。类型系统按 AST 参数槽位映射实参（直接参数标识符与赋值模式标识符），解构参数不扁平占位。
+`createFuzzCampaign()` 以 `probe-plan` 的符号种子为起点，生成确定性边界变异、目标路径与预测覆盖（`coverage.uniqueDirections`）。它是**语料与 oracle 生成器**；`--restore/--clean --fuzz` 会把 campaign 交给 `packages/restore/src/runtime-fuzz.ts` 的 `runFuzzing()` 在 quickjs 中真实执行，监控异常并记录真实分支覆盖。探针计划在符号结果不完整 / 截断或预测不可用 / 不完整 / 截断时降级 `complete` 并记录 `probe-symbolic-incomplete` / `probe-symbolic-truncated` / `probe-prediction-unavailable` / `probe-prediction-incomplete` / `probe-prediction-truncated`；fuzz 战役消费提供的或不完整 / 截断预测时同样降级并记录 `fuzz-prediction-unavailable` / `fuzz-prediction-incomplete` / `fuzz-prediction-truncated`。第九轮起 fuzz 把 seed 预测解析的 `malformed` 传播到计划 malformed / partial 与 `predictionPartial`，而缺失或 `null` 预测不被视为畸形。类型系统按 AST 参数槽位映射实参（直接参数标识符与赋值模式标识符），解构参数不扁平占位。
 
 ### 5.8 证据感知的 reduction 排序（restore）
 
@@ -121,7 +122,7 @@ CLI 入口是 `--analyze --insight --trace <file>`；`rebuild` / `restore` / `cl
 - 差分只在相同输入、环境与观测面下分别**未插桩**执行原程序与候选，且两侧完整、出现首个可观测差异时才记为可重放反例（`differential.counterexamples`，含实参 / globals、两侧指纹与首个差异字段）；超时 / 截断 / 实参注入失败 / 插桩干扰归为 `differential.incomplete`；
 - 结果写入 `audit.runtimeTrace` / `audit.fuzz`；磁盘文件与输出代码不变。
 
-动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，可行性不可判定记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；trace 未绑定源码记 `trace-unbound`，畸形 trace 字段记 `trace-malformed`，输入截断传播为 `trace-truncated`（失败关闭）；动态事件预算在类别间共享并去重且截断与输入顺序无关，畸形结果记 `dynamic-malformed`。实时插桩 / fuzz 差分纳入错误 code、async rejection 与 droppedLogs；差分预算跳过时置 `runtime-fuzz-differential-budget` 且 complete=false。
+动态污点限制：当前是值流匹配（字符串 sink 包含 source，非字符串要求同值），不是跨任意变换的完备传播证明；`runtime-taint-value-flow` 会常驻 limitations。静态污点对间接 / 成员 / 可选 `eval` 与 `Function` 构造器、闭包捕获和 `arguments` 使用标记 `indirect-eval` / `function-constructor` / `closure-capture-not-modeled` / `arguments-not-modeled` 并令 `complete=false`；不完整 concolic 结果记 `concolic-incomplete`，可行性不可判定记 `concolic-indeterminate`，畸形输入以 `concolic-no-inputs` 失败关闭为不可用；trace 未绑定源码记 `trace-unbound`，畸形 trace 字段记 `trace-malformed`，输入截断传播为 `trace-truncated`（失败关闭）；动态事件预算在类别间共享并去重且截断与输入顺序无关，畸形结果记 `dynamic-malformed`。第九轮起 dynamic 对畸形 symbolic 条目（非数组 `prunedBranches`、非整数 `nodeId`、非 `"true"` / `"false"` 的 `taken`）记畸形并失败关闭；cross-validation 容忍缺失 `branchFeasibility` / `prunedBranches` 并校验 `pathId` / `visit`。实时插桩 / fuzz 差分纳入错误 code、async rejection 与 droppedLogs；差分预算跳过时置 `runtime-fuzz-differential-budget` 且 complete=false。
 
 ### 5.10 静态 / 动态 / 混合覆盖矩阵
 

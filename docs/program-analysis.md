@@ -15,7 +15,7 @@
 
 `js.call` + `eff` 的单一权威提取已完成。效果格、调用形状 / 解析 / 调用边界各由哪个模块拥有，以及它们在 taxonomy 中的基础设施登记，以 `packages/analysis/src/taxonomy.ts`、`packages/verification/src/analysis/taxonomy.test.ts` 与本体为准。
 
-`analyzeProgram()` 的报告字段与顺序保持不变；第八轮起部分更严格语义（如 `dataflow.complete` 与 CPG completeness）会改变默认报告中的 `complete` 值，`packages/verification/src/analysis/fixtures/analyze-golden.json` 已同步。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
+`analyzeProgram()` 的报告字段与顺序保持不变；第八 / 九轮起部分更严格语义（如 `dataflow.complete` 与 CPG completeness）会改变默认报告中的 `complete` 值，`packages/verification/src/analysis/fixtures/analyze-golden.json` 已同步。`o.m()` 在 callgraph 解析为 `method`、在 abstract 仍计为 `unresolved`，这是两层回答不同问题；Cut 0 只统一形状 / 效果 / 解析 / 失效的实现，不强行统一语义。`buildCallOps`（IR-0a）与 `verifyOps`（IR-0b）已落地：`js.call` 是第一个生产 op，callgraph 消费它并在构建时运行 verifier，失败的 `ir/*` 结构诊断并入 `limitations` 并置 `complete=false`。`js.tagged_template` 同样经 `buildCallOps` 进入 callgraph；按 op 名查询的 registry 仍延后到出现需要它的消费者时。分析模块行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束（第九轮基线 46,006 行）；该测试注释记录了 CJIR 与 TypeScript 迁移导致的基线增量及原因。
 
 ## 为什么需要它
 
@@ -169,6 +169,8 @@ const dataflow = buildDataFlow(program, { references });
 - 第八轮加固：taint 的 `reachableIds` 不再把显式空 / 畸形可达集合退化为全部节点；dataflow `complete` 覆盖全部记录的 limitations（含 var / function hoist、字段 / 动态成员、外部写与异常边）；CPG 的 lossy CDG / callgraph / def-use 限制（含 `cpg-dataflow-incomplete`）与 CPG verifier 对非普通原型对象 / 数组（内置 exotic 与自定义类实例，数组须 `Array.prototype`、对象须 `Object.prototype` 或 `null` 原型）、畸形 start 类型（`cpg-slice-malformed`）/ 未知 start id（`cpg-slice-start-unknown`）的切片失败关闭。符号执行与抽象解释对缺失 CFG 节点标记 `missing-node`：符号执行额外置 `truncated=true` 并 `complete=false`，抽象解释置 `complete=false`（无 `truncated` 字段）；`isFeasible([])` 与畸形约束返回 `unknown`，符号对象字面量的 `__proto__` 作为自有数据属性建模。类型系统要求显式 `complete: true`；probe plan 拒绝畸形 symbolic / incomplete abstract，cross-validation 校验 CFG / 结果形状并严格传播 incomplete，fuzz 校验 seed 身份与有限可行路径数，dynamic 容忍并标记畸形 abstract map，insight judgement 对 degraded / contradictory 结论不再报告低风险，restore-evidence 按底层 `high` / `medium` 或非 sound-within-bounds 升级 `medium` 风险并继承 `complete` / 限制；抽取转移 / 可行 / 发现 / 限制与比较辅助函数以满足复杂度门禁。
 
 - 第八轮核心原语：descriptor 别名稳定性、条件 / 逻辑 / 可选调用内建解析、全局对象成员原型别名、getter 本地值与 spread 通配、边界值补充 `-0`、支配者工作预算按首前驱与交集跳计费、路径冲突逐路径大小写检查与模块 direct eval 绑定写；复用 `patternContainsIdentifier` / `arrayIndexFromKey` / `staticMemberKey` 共享实现以消除重复函数。
+
+- 第九轮加固：抽象解释遇到缺失 CFG 节点时注入全新入口状态（而非沿用入站状态），存在缺失节点时所有可精化分支的 `branchFeasibility` 退化为 `both` 并抑制 findings，同时保留 `missing-node` 与 `complete=false`。`isFeasible` 对 `SymbolicValue` 形状做深度 64 + 环检测的递归有界校验，畸形嵌套符号约束返回 `unknown`；全部 number（含 `NaN` / `±Infinity`）仍是合法原始常量。符号对象模式播种 / 绑定要求自有属性（`Object.hasOwn`），继承键不泄漏，自有 `__proto__` 仍被接受。`cross-validate` / `dynamic` / `probe-plan` / `fuzz` 加固结果校验：pruned 分支校验 `pathId` / `visit`，缺失 `branchFeasibility` / `prunedBranches` 按可选处理，dynamic 拒绝畸形 symbolic 条目，pruned `reason` 仅限 `constant-test` / `infeasible-constraint`，path `feasibility` 限定枚举值并校验符号约束形状，畸形 seed 预测标记计划 malformed / partial 而缺失或 `null` 预测被接受，fuzz 传播 `parsed.malformed`。
 
 ## 快照事实契约
 

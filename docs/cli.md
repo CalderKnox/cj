@@ -147,6 +147,11 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 - stdout / stderr 写入支持 2 参数 / 3 参数 / rest-arity / 零 arity 回调式 writer 与 Node Writable 回调流，正确等待回调而不是提前合成成功；`--audit` 的 `evidenceBinding` 字段被纳入已知审计字段，未验证审计在 `--no-strict` 下仍保留 rejection 证据，动态证据文件在解析前按字节预算拒绝超大输入。
 - `bundle-cj.mjs` / `clean-cj-dist.mjs` 在失败回滚时保留已保存 dist、只在回滚成功后清理 `movedOld`、校验输入前先获取构建锁并拒绝编译树意外 symlink；`fetch-real-corpus.mjs` 严格解析选项、合并未选中的历史条目的 failures、限制响应体与临时文件名。
 
+### 5.3 第九轮加固补充
+
+- stdout / stderr 写入不再把布尔 `write()` 返回值当作回调会触发的证据：Node Writable 与 2 / 3 参数、rest-arity 及使用 `arguments` 的零 arity 回调式 writer 都会等待回调，零 / 一 arity 的非回调 writer 在下一 tick 结算，同步抛出与 `error` 事件均拒绝写入。
+- `scripts/bundle-cj.mjs` 拒绝复制后编译树中的任意 symlink（不再豁免 `.bundle-cli.js`），过滤所有 `.bundle-cli*` 条目，并把遗留 `.cj-dist-swap-*` 校验为真实目录而非 symlink；`z3-solver` 不再作为 bundle external，`packages/cj/package.json` 移除未使用的 `z3-solver` 依赖；根 `pnpm build` 在 `tsc -b --force` 前先执行 `tsc -b --clean`。
+
 ## 6. 退出码与报告判读
 
 - **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示

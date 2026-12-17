@@ -26,7 +26,7 @@
 
 ### 基线 / 阈值变更原因
 
-<!-- 仅当本 PR 修改 `packages/verification/src/vv/baselines/` 或 `config.json` 时填写：
+<!-- 仅当本 PR 修改 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json` 或 `packages/verification/src/vv/config.ts` 时填写：
       哪些值有意变化、为什么不是为了消除失败、对应的输出或证据变化。留空会使 CI 的
       `Baseline / threshold rationale` 检查失败。 -->
 

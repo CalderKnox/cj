@@ -59,7 +59,7 @@
 
 - `CODEOWNERS` 指定审查归属。
 - 必需检查：`.github/workflows/reusable-ci.yml` 的各 job，以及 CodeQL / Dependency Review（按分支保护配置）。
-- PR 的 `packages/verification/src/vv/`（harness、`config.json`、baselines）不会作为门禁裁判：CI 从 base 提交覆盖该目录后再运行 V&V，PR 只能改变被测的 `packages/*/src` 与 `packages/verification/src/`。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
+- PR 的 `packages/verification/src/vv/`（harness、`config.json`、`config.ts`、baselines）不会作为门禁裁判：CI 从 base 提交覆盖该目录后再运行 V&V，PR 只能改变被测的 `packages/*/src` 与 `packages/verification/src/`；`assert-stage.mjs` 还会从 `run-manifest.json` 独立校验累计证据链。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
 - 审查关注：语义是否保持、证据是否可复现、是否引入未证明的泛化、是否破坏分层。
 - 维护者可以要求拆分 PR、补充反例或先更新规范，再继续审查。
 

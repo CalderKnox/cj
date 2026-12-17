@@ -30,10 +30,12 @@
 | 常量死分支折叠 | `packages/restore/src/transformer/statement/dead-branches.ts` | `constant-test-no-hoisting`：test 可静态求值；被删分支不含 `var` / 函数声明；选中分支不以字符串开头 | `audit.proofs[].laws` 的 L2a / L2b |
 | 死绑定删除 | `packages/restore/src/transformer/declaration/dead-bindings.ts` | `unreferenced-binding-pure-init`：零引用、零写入 / 重复声明、初始化器纯、仅函数作用域、函数声明必须在函数体直属层；删除整条声明不得把后续字符串提升为 directive | `audit.proofs[].laws` 的 L3 |
 | 固定点迭代 | `packages/restore/src/rebuild.ts` | 振荡 / `maxRounds` 未收敛即回退 | 确定性 + 幂等性 |
-| 静态契约 | `packages/restore/src/model/contract.ts` | directives / moduleLinkage / programBindings 哈希相等 | 结构不变量 |
+| 静态契约 | `packages/restore/src/model/contract.ts`（目标解析辅助在 `packages/restore/src/model/contract-targets.ts`） | directives / moduleLinkage / programBindings 哈希相等 | 结构不变量 |
 | 既有去混淆 pass | `packages/restore/src/transformer/` | 各 pass 自带安全边界 | 单元 + 差分 |
 
 所有“没做”的决策都会进入 `audit.refusals`（具体 code 见各结构 pass 的 `refuse(...)` 调用），不会静默跳过。`audit.proofs` 的条目与定律标签由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 生成。
+
+`packages/restore/src/model/contract-targets.ts` 集中了绑定赋值、全局对象 / 成员目标、CJS 导出目标、静态成员名与 `Object` / `Reflect` 接收者识别；`contract.ts` 对全局目标的 `defineProperty` / `assign` / `set` / `__defineGetter__` 等写入标记 `hostObserved` 引用，避免把宿主可观察全局误判为可删除内部绑定。
 
 rebuild 的开关与默认值以 `packages/restore/src/rebuild.ts` 的 `DEFAULT_TRANSFORMS` 为准，可选 pass 的顺序以同文件 `REBUILD_PASSES` 为准。`transformOptions()` 把注册 pass 插到 `buildPlugins()` 的 directive 保护 pass 之前，并校验基础 pass 列表仍以保护 pass 结束。
 

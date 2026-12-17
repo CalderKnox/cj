@@ -5,9 +5,9 @@
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `sandbox.ts` | 统一沙箱入口 `createSandbox()`：解析配置、构建环境源码、创建运行时并取走引导函数 |
-| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
+| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`quickjs-async.ts` 负责 QuickJS 异步错误状态跨结果携带与已处理 rejection 清理，`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
 | `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等；`environment.ts` 统一清理源码与页面 URL 派生 |
-| `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用 |
+| `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用；`verify/probes/intrinsics.ts` 负责内建自有属性（含 symbol）快照与恢复 |
 | `closed.ts` / `snapshot.ts` / `describe.ts` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
 | `equivalence.ts` | 重放、差分与行为等价判定 |
 | `hash.ts` | 确定性 JSON 序列化与 SHA-256 证据哈希（`stableStringify` / `sha256` / `hashJson`） |
@@ -106,7 +106,8 @@ createSandbox(options)
 - `Math.random` 与 `crypto` 熵流由同一份 `mulberry32` 实现驱动；该函数由 `identity.ts` 的源码字符串注入 guest，宿主测试调用的是同一份实现；
 - QuickJS 与 `vm` 都经 `runtime/normalize.ts` 的 `normalizeResultPayload()` 解码序列化树与截断标记：只经自有数据描述符读取字段，拒绝 accessor / Proxy，嵌套与类型截断传播到结果，宿主侧执行深度 / 条目 / 字符串上限；格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`，定时器排空与日志同样严格；无痕清理源码由 `shim/environment.ts` 的 `bootstrapGlobals()` 生成；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
-- 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）。
+- 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）；
+- QuickJS 异步状态跨结果携带并在 rejection 被处理时清除：单个有界异步错误标记为 `asyncOnlyTruncated`（同时 `truncated: true`），多个不同异步错误升级为硬截断；`vm` 对单个未处理异步错误同样标记 `truncated` 与 `asyncOnlyTruncated`。
 
 `clock.mode = "virtual"`（默认）同时驱动 `Date.now()` 与 `performance.now()`：
 可完全复现，但同步执行期间时间不前进，依赖真实耗时差的反调试会观察到 0。需要
@@ -120,7 +121,7 @@ pnpm vitest run packages/verification/src/engine
 pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证据链
 ```
 
-- **对抗性探针**：`packages/engine/src/verify/probes`，id 列表以 `packages/engine/src/verify/probes/index.ts` 的 `PROBE_IDS` 为准，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源。
+- **对抗性探针**：`packages/engine/src/verify/probes`，id 列表以 `packages/engine/src/verify/probes/index.ts` 的 `PROBE_IDS` 为准，覆盖隔离、身份、 DOM、native 伪装、codec、现代平台 API、时钟/定时器/随机源；探针状态恢复会快照并校验内建自有键（含 symbol）、定时器、cookie、storage 与 window / 全局状态，任一恢复失败即以 `state-restoration-failed` 失败关闭并停止后续探针（内建快照 helper 见 `packages/engine/src/verify/probes/intrinsics.ts`）。
 - **性质测试**：`packages/verification/src/engine/property.test.ts`（fast-check）。
 - **形式化证明**：`packages/verification/src/engine/formal.test.ts`（z3），证明时钟单调、加法
   结合、长度/条目边界等数学不变量。
@@ -151,7 +152,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 - `WebAssembly` 在 QuickJS 上只校验 magic/version 并暴露空模块语义，不能
   执行真实 WASM 字节码；
 - `Intl` 是 en-US 基线实现，不包含完整 CLDR 数据；非 en-US 的复杂格式可能
-  与真实浏览器不同；
+  与真实浏览器不同（`DateTimeFormat` 的 format / formatToParts / formatRange / formatRangeToParts 使用实例解析后的 locale，但仍受基线数据限制）；
 - `vm` 为了过滤宿主栈帧仍安装 `Error.prepareStackTrace`（不可枚举、已 native 伪装）；`quickjs` 已不安装它，但 `Error.prototype` 仍保留 QuickJS 的 `stack` 访问器；
 - 宿主侧错误描述、QuickJS 结果 / 日志 / 定时器排空与 vm 异步栈检查现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter；dump 见 `runtime/dump.ts`），超时判定要求原生 Error 且宿主单调耗时达到 `timeoutMs`；但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`，被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。`vm` 的 `unhandledRejection` 通过 guest realm 标记 / 拒绝原因归属过滤，宿主 rejection 不再被存活沙箱吸收；guest 实际耗尽超时预算后再伪造 timeout code 仍可能保守报告为超时；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
