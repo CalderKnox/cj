@@ -1,5 +1,113 @@
 import { isRecord } from "./types.js";
-import type { Probe } from "./types.js";
+import type { Probe, ProbeConfig } from "./types.js";
+
+const DEFAULT_CHROMIUM_PLUGINS = [
+  "PDF Viewer",
+  "Chrome PDF Viewer",
+  "Chromium PDF Viewer",
+  "Microsoft Edge PDF Viewer",
+  "WebKit built-in PDF",
+];
+
+function expectedPlugins(config: ProbeConfig) {
+  const spec = config.navigator;
+
+  if (Array.isArray(spec.plugins)) {
+    return spec.plugins.map(String);
+  }
+
+  return String(spec.productSub) === "20030107" ? DEFAULT_CHROMIUM_PLUGINS : [];
+}
+
+function localeLanguage(locale: string) {
+  return locale.toLowerCase().split("-")[0] || "en";
+}
+
+function numberSymbols(locale: string) {
+  const language = localeLanguage(locale);
+
+  if (
+    [
+      "de",
+      "es",
+      "it",
+      "pt",
+      "nl",
+      "da",
+      "sv",
+      "nb",
+      "fi",
+      "pl",
+      "cs",
+      "tr",
+    ].includes(language)
+  ) {
+    return { decimal: ",", group: "." };
+  }
+  if (language === "fr") {
+    return { decimal: ",", group: " " };
+  }
+  if (language === "ru" || language === "uk") {
+    return { decimal: ",", group: " " };
+  }
+  return { decimal: ".", group: "," };
+}
+
+function expectedDate(locale: string, offsetMinutes: number) {
+  const local = new Date(-offsetMinutes * 60_000);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth() + 1;
+  const day = local.getUTCDate();
+  const language = localeLanguage(locale);
+  const separator =
+    language === "de" ||
+    language === "ru" ||
+    language === "pl" ||
+    language === "tr" ||
+    language === "fi" ||
+    language === "cs"
+      ? "."
+      : "/";
+
+  if (language === "ja" || language === "zh" || language === "ko") {
+    return `${year}${separator}${month}${separator}${day}`;
+  }
+  const normalized = locale.toLowerCase();
+  if (
+    language === "en" &&
+    !(
+      normalized.startsWith("en-gb") ||
+      normalized.startsWith("en-au") ||
+      normalized.startsWith("en-nz") ||
+      normalized.startsWith("en-ie")
+    )
+  ) {
+    return `${month}${separator}${day}${separator}${year}`;
+  }
+  return `${day}${separator}${month}${separator}${year}`;
+}
+
+function expectedRelative(locale: string) {
+  const language = localeLanguage(locale);
+
+  if (language === "de") return "vor 1 Tag";
+  if (language === "fr") return "il y a 1 jour";
+  if (language === "es") return "hace 1 día";
+  if (language === "it") return "1 giorno fa";
+  if (language === "pt") return "há 1 dia";
+  if (language === "ja") return "1 日前";
+  if (language === "zh") return "1天前";
+  if (language === "ko") return "1일 전";
+  return "1 day ago";
+}
+
+function expectedPlural(locale: string) {
+  const language = localeLanguage(locale);
+
+  return ["ja", "zh", "ko", "th", "vi", "id", "ms"].includes(language)
+    ? "other"
+    : "one";
+}
 
 /**
  * 身份面探针：window / navigator / location / screen / storage。
@@ -98,18 +206,19 @@ export const identityProbes = [
   {
     id: "identity.navigator-plugins",
     category: "identity",
-    description: "plugins / mimeTypes 表面完整",
-    code: "({ pluginLength: navigator.plugins.length, hasItem: typeof navigator.plugins.item, hasNamed: typeof navigator.plugins.namedItem, mimeLength: navigator.mimeTypes.length })",
+    description: "plugins / mimeTypes 表面与配置一致",
+    code: "({ pluginLength: navigator.plugins.length, pluginNames: Array.prototype.map.call(navigator.plugins, function (plugin) { return plugin.name; }), hasItem: typeof navigator.plugins.item, hasNamed: typeof navigator.plugins.namedItem, mimeLength: navigator.mimeTypes.length })",
     check(value, context) {
-      const isChromium = context.config.profile.indexOf("chrome") === 0;
+      const expected = expectedPlugins(context.config);
 
       return (
         isRecord(value) &&
-        typeof value.pluginLength === "number" &&
+        value.pluginLength === expected.length &&
+        Array.isArray(value.pluginNames) &&
+        value.pluginNames.join(",") === expected.join(",") &&
         value.hasItem === "function" &&
         value.hasNamed === "function" &&
-        typeof value.mimeLength === "number" &&
-        (!isChromium || value.pluginLength === 5)
+        value.mimeLength === (expected.length > 0 ? 1 : 0)
       );
     },
   },
@@ -210,21 +319,29 @@ export const identityProbes = [
   {
     id: "identity.intl",
     category: "identity",
-    description: "Intl 类型、格式化与配置时区一致",
-    code: '({ tag: Object.prototype.toString.call(Intl), date: new Intl.DateTimeFormat().format(new Date(0)), number: new Intl.NumberFormat().format(1234.5), collator: new Intl.Collator().compare("a", "b"), plural: new Intl.PluralRules().select(1), relative: new Intl.RelativeTimeFormat().format(-1, "day"), timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone, localeNumber: (1234.5).toLocaleString() })',
+    description: "Intl 类型、格式化与配置 locale / 时区一致",
+    code: '({ tag: Object.prototype.toString.call(Intl), date: new Intl.DateTimeFormat().format(new Date(0)), number: new Intl.NumberFormat().format(1234.5), collator: new Intl.Collator().compare("a", "b"), plural: new Intl.PluralRules().select(1), relative: new Intl.RelativeTimeFormat().format(-1, "day"), timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone, locale: new Intl.DateTimeFormat().resolvedOptions().locale, numberLocale: new Intl.NumberFormat().resolvedOptions().locale, collatorLocale: new Intl.Collator().resolvedOptions().locale, pluralLocale: new Intl.PluralRules().resolvedOptions().locale, relativeLocale: new Intl.RelativeTimeFormat().resolvedOptions().locale, localeNumber: (1234.5).toLocaleString() })',
     check(value, context) {
-      const expectsPreviousDay = context.config.clock.timezoneOffsetMinutes > 0;
+      const locale = String(context.config.locale || "en-US");
+      const symbols = numberSymbols(locale);
+      const expectedNumber = `1${symbols.group}234${symbols.decimal}5`;
 
       return (
         isRecord(value) &&
         value.tag === "[object Intl]" &&
-        value.date === (expectsPreviousDay ? "12/31/1969" : "1/1/1970") &&
-        value.number === "1,234.5" &&
+        value.date ===
+          expectedDate(locale, context.config.clock.timezoneOffsetMinutes) &&
+        value.number === expectedNumber &&
         value.collator === -1 &&
-        value.plural === "one" &&
-        value.relative === "1 day ago" &&
+        value.plural === expectedPlural(locale) &&
+        value.relative === expectedRelative(locale) &&
         value.timeZone === context.config.clock.timezoneId &&
-        value.localeNumber === "1,234.5"
+        value.locale === locale &&
+        value.numberLocale === locale &&
+        value.collatorLocale === locale &&
+        value.pluralLocale === locale &&
+        value.relativeLocale === locale &&
+        value.localeNumber === expectedNumber
       );
     },
   },

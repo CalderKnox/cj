@@ -57,10 +57,37 @@ export const nativeProbes = [
   {
     id: "native.instance-keys",
     category: "native",
-    description: "事件 / XHR 实例没有可枚举私有字段",
-    code: "[Object.keys(new EventTarget()).length, Object.keys(new XMLHttpRequest()).length]",
+    description: "构造实例没有可枚举自有状态，状态暴露在原型访问器上",
+    code: "(function () { var socket = new WebSocket('wss://e.com/s'); var worker = new Worker('https://e.com/w.js'); var source = new EventSource('https://e.com/s'); var channel = new MessageChannel(); var broadcast = new BroadcastChannel('room'); var request = new Request('https://e.com/'); var response = new Response('x'); var notification = new Notification('t', { body: 'b' }); var peer = new RTCPeerConnection(); var media = new MediaSource(); socket.binaryType = 'arraybuffer'; socket.onmessage = function () {}; broadcast.onmessage = function () {}; var instances = [new EventTarget(), new XMLHttpRequest(), socket, worker, source, channel, channel.port1, broadcast, request, response, notification, peer, media, new DOMRect(0, 0, 1, 1), new DOMException('m', 'Error')]; var keys = []; for (var index = 0; index < instances.length; index++) keys.push(Object.keys(instances[index]).length); return { keys: keys, socketUrl: socket.url, socketState: socket.readyState, socketBinary: socket.binaryType, socketHandler: typeof socket.onmessage, workerUrl: worker.url, sourceUrl: source.url, sourceState: source.readyState, ports: [channel.port1 instanceof MessagePort, channel.port2 instanceof MessagePort], broadcastName: broadcast.name, broadcastHandler: typeof broadcast.onmessage, requestUrl: request.url, requestMethod: request.method, responseStatus: response.status, notificationTitle: notification.title, notificationBody: notification.body, peerState: peer.signalingState, mediaState: media.readyState, rectWidth: new DOMRect(0, 0, 1, 1).width, domExceptionKeys: Object.keys(new DOMException('m', 'Error')).length }; })()",
     check(value: ProbeValue) {
-      return Array.isArray(value) && value[0] === 0 && value[1] === 0;
+      return (
+        isRecord(value) &&
+        Array.isArray(value.keys) &&
+        value.keys.length === 15 &&
+        value.keys.every((count) => count === 0) &&
+        value.socketUrl === "wss://e.com/s" &&
+        value.socketState === 0 &&
+        value.socketBinary === "arraybuffer" &&
+        value.socketHandler === "function" &&
+        value.workerUrl === "https://e.com/w.js" &&
+        value.sourceUrl === "https://e.com/s" &&
+        value.sourceState === 0 &&
+        Array.isArray(value.ports) &&
+        value.ports[0] === true &&
+        value.ports[1] === true &&
+        value.broadcastName === "room" &&
+        value.broadcastHandler === "function" &&
+        value.requestUrl === "https://e.com/" &&
+        value.requestMethod === "GET" &&
+        value.responseStatus === 200 &&
+        value.notificationTitle === "t" &&
+        value.notificationBody === "b" &&
+        value.peerState === "stable" &&
+        value.mediaState === "closed" &&
+        value.rectWidth === 1 &&
+        value.domExceptionKeys === 0 &&
+        isStringContaining(value.socketUrl, "wss://")
+      );
     },
   },
   {
