@@ -36,20 +36,24 @@ function sha256(text) {
     .digest("hex");
 }
 
-function canonicalJson(value) {
+function normalizeJson(value) {
   if (Array.isArray(value)) {
-    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+    return value.map((entry) => normalizeJson(entry));
   }
 
   if (value && typeof value === "object") {
-    const keys = Object.keys(value).sort();
-
-    return `{${keys
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
-      .join(",")}}`;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, normalizeJson(value[key])])
+    );
   }
 
-  return JSON.stringify(value);
+  return value;
+}
+
+function canonicalJson(value) {
+  return JSON.stringify(normalizeJson(value));
 }
 
 function hashJson(value) {
