@@ -17,6 +17,7 @@ import {
 } from "../expression/literal-lookup.js";
 import { toLiteralNode } from "../expression/literal-node.js";
 import { isInitializedBeforeRead } from "../inline/binding-initialization.js";
+import { collectInlineDynamicScope } from "../inline/program-facts.js";
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { analyzeSafeLiteralTable } from "./table-analysis.js";
 import type { TableResult } from "./table-analysis.js";
@@ -70,10 +71,16 @@ export function resolveLiteralTables() {
       Program: {
         exit(programPath: NodePath<t.Program>) {
           const taint = collectGlobalTaint(programPath);
+          const dynamicScope = collectInlineDynamicScope(programPath);
 
           // 直接 / 间接 eval、Function 构造器或 with 都可以按名改写绑定，
-          // 整趟跳过（hasDynamicCode 覆盖未绑定的 eval / Function 参考）。
-          if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
+          // 整趟跳过（动态作用域按当前 AST 现算，hasDynamicCode 覆盖未绑定
+          // 的 eval / Function 参考）。
+          if (
+            dynamicScope.hasDirectEval ||
+            dynamicScope.hasDynamicCode ||
+            dynamicScope.hasWith
+          ) {
             return;
           }
 
@@ -884,7 +891,7 @@ function arrayIndex(key: string) {
  * 脚本顶层的 `var` / 函数声明是全局对象属性，`globalThis.name = ...`、
  * `Object.defineProperty(globalThis, "name", ...)` 或动态键写入都会直接
  * 改掉它；函数局部表与模块绑定不受影响。间接 eval / Function 构造器已由
- * `collectGlobalTaint().hasDirectEval` 统一关闭本 pass。
+ * 按当前 AST 现算的动态作用域检查统一关闭本 pass。
  */
 function hasGlobalMutationRisk(
   binding: Binding | null | undefined,

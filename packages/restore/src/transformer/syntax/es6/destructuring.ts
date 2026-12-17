@@ -8,6 +8,8 @@ import {
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
+import { collectInlineDynamicScope } from "../../inline/program-facts.js";
+import type { InlineDynamicScope } from "../../inline/program-facts.js";
 import {
   CODE_ANALYSIS_THREW,
   CODE_APPLY_THREW,
@@ -42,10 +44,11 @@ export function runDestructuring(context: Es6Context) {
   // 动态代码（eval / Function）可以间接改写 iterator；数组解构依赖该协议，
   // 因此与直接写入一样保守拒绝。
   const taint = collectGlobalTaint(context.programPath);
+  const dynamicScope = collectInlineDynamicScope(context.programPath);
   const iteratorTampered =
-    taint.hasDynamicCode ||
-    taint.hasDirectEval ||
-    taint.hasWith ||
+    dynamicScope.hasDynamicCode ||
+    dynamicScope.hasDirectEval ||
+    dynamicScope.hasWith ||
     hasPrototypeIteratorTamper(taint.prototypeTainted) ||
     hasIteratorTamper(context.programPath);
 
@@ -70,7 +73,8 @@ export function runDestructuring(context: Es6Context) {
         path,
         iteratorTampered,
         context.programPath,
-        memberWrites
+        memberWrites,
+        dynamicScope
       );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
@@ -134,7 +138,8 @@ function analyzeDestructuring(
   path: NodePath<t.VariableDeclaration>,
   iteratorTampered: boolean,
   programPath: NodePath<t.Program>,
-  memberWrites: ReadonlySet<string>
+  memberWrites: ReadonlySet<string>,
+  dynamicScope?: InlineDynamicScope
 ) {
   const declarations = path.node.declarations;
   const infos: DestructureInfo[] = [];
@@ -198,7 +203,14 @@ function analyzeDestructuring(
     return fail("static-data-source", "mutable-source");
   }
 
-  if (isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)) {
+  if (
+    isProgramBindingGlobalAliasRisk(
+      programPath,
+      binding,
+      memberWrites,
+      dynamicScope
+    )
+  ) {
     return fail("static-data-source", "global-alias");
   }
 

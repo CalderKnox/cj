@@ -1,12 +1,14 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import {
-  collectGlobalMemberWrites,
-  dynamicScopeReason,
-} from "@cj/core/utils/globals.js";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
+import {
+  collectInlineDynamicScope,
+  directOrWithScopeReason,
+} from "../../inline/program-facts.js";
+import type { InlineDynamicScope } from "../../inline/program-facts.js";
 import { isInDirectivePrologue } from "../../statement/directive.js";
 import {
   CODE_ANALYSIS_THREW,
@@ -54,6 +56,7 @@ type MarkedStringLiteral = t.StringLiteral & {
  */
 export function runTemplates(context: Es6Context) {
   const memberWrites = collectGlobalMemberWrites(context.programPath);
+  const dynamicScope = collectInlineDynamicScope(context.programPath);
   const candidates: {
     path: NodePath<t.BinaryExpression>;
     leaves: t.Node[];
@@ -98,7 +101,8 @@ export function runTemplates(context: Es6Context) {
         leaves,
         path,
         context.programPath,
-        memberWrites
+        memberWrites,
+        dynamicScope
       );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
@@ -150,7 +154,7 @@ export function runTemplates(context: Es6Context) {
  * fail-closed 的 Program reject。
  */
 export function runTemplateLiteralPrePass(context: Es6Context) {
-  if (dynamicScopeReason(context.programPath)) {
+  if (directOrWithScopeReason(collectInlineDynamicScope(context.programPath))) {
     return;
   }
 
@@ -484,7 +488,8 @@ function analyzeTemplateChain(
   leaves: t.Node[],
   usePath: NodePath,
   programPath: NodePath<t.Program>,
-  memberWrites: ReadonlySet<string>
+  memberWrites: ReadonlySet<string>,
+  dynamicScope?: InlineDynamicScope
 ) {
   const segments: TemplateSegment[] = [];
   let proven = false;
@@ -519,7 +524,12 @@ function analyzeTemplateChain(
 
       if (binding) {
         if (
-          isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)
+          isProgramBindingGlobalAliasRisk(
+            programPath,
+            binding,
+            memberWrites,
+            dynamicScope
+          )
         ) {
           return fail("string-operand", "global-alias");
         }

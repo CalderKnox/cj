@@ -1,15 +1,16 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { staticMemberName } from "@cj/core/utils/globals-dynamic-code.js";
-import {
-  collectGlobalMemberWrites,
-  dynamicScopeReason,
-} from "@cj/core/utils/globals.js";
+import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { createStats, recordDecision } from "../../model/stats.js";
 import type { TransformStats } from "../../model/stats.js";
 import { decisionPath } from "../analysis/indirect-shared.js";
+import {
+  collectInlineDynamicScope,
+  directOrWithScopeReason,
+} from "../inline/program-facts.js";
 import { removalPromotesDirective } from "../statement/directive.js";
 import {
   isStatementListParent,
@@ -200,7 +201,7 @@ type CandidateOutcome =
     };
 
 interface CandidateContext {
-  readonly dynamicReason: ReturnType<typeof dynamicScopeReason>;
+  readonly dynamicReason: ReturnType<typeof directOrWithScopeReason>;
   readonly memberWrites: Set<string>;
   readonly exportedNames: Set<string>;
   readonly memberAccesses: Map<string, NodePath[]>;
@@ -264,7 +265,9 @@ export function runTypeScriptHelpersPass(
   }
 
   // 全程序分析只做一次；候选很少，避免每个候选重复遍历。
-  const dynamicReason = dynamicScopeReason(programPath);
+  const dynamicReason = directOrWithScopeReason(
+    collectInlineDynamicScope(programPath)
+  );
   const memberWrites = collectGlobalMemberWrites(programPath);
   const exportedNames = collectExportedNames(programPath);
   const memberAccesses = collectMemberAccesses(programPath, KNOWN_SET);

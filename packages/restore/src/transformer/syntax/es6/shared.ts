@@ -1,9 +1,6 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import {
-  collectGlobalTaint,
-  GLOBAL_MEMBER_WILDCARD,
-} from "@cj/core/utils/globals.js";
+import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
 import { isGlobalBindingWritableByDynamicCode } from "@cj/core/utils/scope.js";
 
 import type {
@@ -14,6 +11,8 @@ import type {
 import { recordDecision } from "../../../model/stats.js";
 import type { TransformStats } from "../../../model/stats.js";
 import { decisionPath } from "../../analysis/indirect-shared.js";
+import { collectInlineDynamicScope } from "../../inline/program-facts.js";
+import type { InlineDynamicScope } from "../../inline/program-facts.js";
 
 /** ES6+ 语法还原在一轮 pass 内共享的上下文。 */
 export interface Es6Context {
@@ -226,7 +225,8 @@ export function hasDuplicateParameterNames(params: readonly t.Node[]) {
 export function isProgramBindingGlobalAliasRisk(
   programPath: NodePath<t.Program>,
   binding: Binding | null | undefined,
-  memberWrites: ReadonlySet<string>
+  memberWrites: ReadonlySet<string>,
+  dynamicScope: InlineDynamicScope = collectInlineDynamicScope(programPath)
 ) {
   if (!binding) {
     return false;
@@ -242,12 +242,7 @@ export function isProgramBindingGlobalAliasRisk(
 
   // 间接 eval / Function 构造器可改写脚本作用域的 var / let / hoisted 绑定，
   // 不经过任何语法级成员写入，静态成员写集合看不到这类别名改写。
-  if (
-    isGlobalBindingWritableByDynamicCode(
-      binding,
-      collectGlobalTaint(programPath)
-    )
-  ) {
+  if (isGlobalBindingWritableByDynamicCode(binding, dynamicScope)) {
     return true;
   }
 

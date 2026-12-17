@@ -1,9 +1,12 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { dynamicScopeReason } from "@cj/core/utils/globals.js";
 
 import { createStats } from "../../../model/stats.js";
 import type { TransformStats } from "../../../model/stats.js";
+import {
+  collectInlineDynamicScope,
+  directOrWithScopeReason,
+} from "../../inline/program-facts.js";
 import { runArrows } from "./arrow-functions.js";
 import { runConditionalAccess } from "./conditional-access.js";
 import { runDestructuring } from "./destructuring.js";
@@ -144,7 +147,9 @@ function runProgramPass(
   options: Pick<Es6Options, "sourceHash">
 ) {
   const programPath = context.programPath;
-  const dynamic = dynamicScopeReason(programPath);
+  const dynamic = directOrWithScopeReason(
+    collectInlineDynamicScope(programPath)
+  );
 
   if (dynamic) {
     // 动态作用域下无法证明绑定可达性；整趟 fail-closed。

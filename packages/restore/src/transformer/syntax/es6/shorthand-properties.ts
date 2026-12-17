@@ -1,10 +1,13 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { dynamicScopeReason } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { createStats } from "../../../model/stats.js";
 import type { TransformStats } from "../../../model/stats.js";
+import {
+  collectInlineDynamicScope,
+  directOrWithScopeReason,
+} from "../../inline/program-facts.js";
 import {
   CODE_APPLY_THREW,
   GUARD_ANALYSIS,
@@ -56,7 +59,9 @@ export function shorthandPrePass({ stats }: { stats?: TransformStats } = {}) {
 export function runShorthand(context: Es6Context) {
   // 动态作用域下绑定 / 成员可达性不可判定：直接 eval 与 with 可使转换后的
   // 方法身份或对象绑定被字符串动态访问，与完整 pass 使用同一 fail-closed 契约。
-  const dynamic = dynamicScopeReason(context.programPath);
+  const dynamic = directOrWithScopeReason(
+    collectInlineDynamicScope(context.programPath)
+  );
 
   if (dynamic) {
     recordVerdict(context, programCandidate(), {

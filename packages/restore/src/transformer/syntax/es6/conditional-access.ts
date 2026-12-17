@@ -4,6 +4,8 @@ import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
+import { collectInlineDynamicScope } from "../../inline/program-facts.js";
+import type { InlineDynamicScope } from "../../inline/program-facts.js";
 import {
   CODE_ANALYSIS_THREW,
   CODE_APPLY_THREW,
@@ -33,6 +35,7 @@ interface ReceiverFact {
  */
 export function runConditionalAccess(context: Es6Context) {
   const memberWrites = collectGlobalMemberWrites(context.programPath);
+  const dynamicScope = collectInlineDynamicScope(context.programPath);
   const candidates: {
     path: NodePath<t.LogicalExpression>;
     mode: string;
@@ -66,7 +69,8 @@ export function runConditionalAccess(context: Es6Context) {
         path,
         mode,
         context.programPath,
-        memberWrites
+        memberWrites,
+        dynamicScope
       );
     } catch {
       result = fail(GUARD_ANALYSIS, CODE_ANALYSIS_THREW);
@@ -147,7 +151,8 @@ function analyzeConditionalAccess(
   path: NodePath<t.LogicalExpression>,
   mode: string,
   programPath: NodePath<t.Program>,
-  memberWrites: ReadonlySet<string>
+  memberWrites: ReadonlySet<string>,
+  dynamicScope?: InlineDynamicScope
 ) {
   const node = path.node;
   const positionFailure = checkReadPosition(path, mode);
@@ -161,7 +166,14 @@ function analyzeConditionalAccess(
   if (leftPath.isIdentifier()) {
     const binding = leftPath.scope.getBinding(leftPath.node.name);
 
-    if (isProgramBindingGlobalAliasRisk(programPath, binding, memberWrites)) {
+    if (
+      isProgramBindingGlobalAliasRisk(
+        programPath,
+        binding,
+        memberWrites,
+        dynamicScope
+      )
+    ) {
       return fail("static-receiver", "global-alias");
     }
   }

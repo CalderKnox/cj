@@ -1,12 +1,12 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import {
   isInitializedBeforeRead,
   isBindingInitializedBeforeUse,
 } from "../../inline/binding-initialization.js";
+import { collectInlineDynamicScope } from "../../inline/program-facts.js";
 import { isStatementListParent } from "../../statement/statement.js";
 import {
   CODE_ANALYSIS_THREW,
@@ -34,8 +34,8 @@ const RESTRICTED_BINDING_NAMES = new Set(["arguments", "eval", "let"]);
 /** 对函数局部 `var` 声明执行 var → let/const 恢复并记录裁决。 */
 export function runVarDeclarations(context: Es6Context) {
   const candidates: NodePath<t.VariableDeclaration>[] = [];
-  const taint = collectGlobalTaint(context.programPath);
-  const dynamicScope = taint.hasDirectEval || taint.hasWith;
+  const dynamic = collectInlineDynamicScope(context.programPath);
+  const dynamicScope = dynamic.hasDirectEval || dynamic.hasWith;
   // sloppy 模式下块级函数声明（Annex B）与同名 var 共享函数级绑定；`var`
   // 改成 `let/const` 会切断提升覆盖，必须先记录每个 var 作用域内的块级函数名。
   const blockFunctionNames = collectBlockFunctionNames(context.programPath);
