@@ -41,17 +41,82 @@ export const DEFAULT_LIMITS: Readonly<RuntimeLimits> =
 
 export const INTERRUPT_TICKS_PER_MS = 8;
 
-/** Upper bound accepted for any normalized limit value. */
-export const MAX_LIMIT_VALUE = Number.MAX_SAFE_INTEGER;
+/** Hard ceiling for arbitrary normalized host limits (1 GiB / 2^30). */
+export const MAX_LIMIT_VALUE = 1_073_741_824;
 
-/** Validate and clamp one non-negative finite limit to a safe integer. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- limit inputs are untrusted host options
-export function normalizeLimitNumber(value: unknown, key: string) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+/** Documented practical maxima for each normalized runtime limit. */
+export const MAX_LIMIT_VALUES: Readonly<Record<keyof RuntimeLimits, number>> =
+  Object.freeze({
+    timeoutMs: 86_400_000,
+    memoryLimitBytes: 1_073_741_824,
+    maxStackSizeBytes: 512 * 1024,
+    maxSourceLength: 67_108_864,
+    maxResultDepth: 256,
+    maxResultEntries: 1_000_000,
+    maxLogEntries: 100_000,
+    maxStringLength: 16_777_216,
+    settleMicrotasks: 1_000_000,
+    maxTimerHorizonMs: 86_400_000,
+    maxTimerCallbacks: 1_000_000,
+    maxTimerDrainRounds: 100_000,
+  });
+
+/** Validate and clamp one non-negative finite limit to a safe practical integer. */
+export function normalizeLimitNumber(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- limit inputs are untrusted host options
+  value: unknown,
+  key: string,
+  maximum?: number
+) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`limits.${key} must be a finite number`);
+  }
+
+  if (value < 0) {
     throw new TypeError(`limits.${key} must be a non-negative finite number`);
   }
 
-  return Math.min(Math.floor(value), MAX_LIMIT_VALUE);
+  const limitMaximum = resolveLimitMaximum(key, maximum);
+  const floored = Math.floor(value);
+
+  const normalized = Number.isSafeInteger(floored)
+    ? Math.min(floored, limitMaximum)
+    : limitMaximum;
+
+  return Object.is(normalized, -0) ? 0 : normalized;
+}
+
+/** Validate one positive finite limit and clamp it to its practical maximum. */
+export function normalizePositiveLimitNumber(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- limit inputs are untrusted host options
+  value: unknown,
+  key: string,
+  maximum?: number
+) {
+  const normalized = normalizeLimitNumber(value, key, maximum);
+
+  if (normalized <= 0) {
+    throw new TypeError(`limits.${key} must be a positive finite number`);
+  }
+
+  return normalized;
+}
+
+function resolveLimitMaximum(key: string, maximum: number | undefined) {
+  if (maximum !== undefined) {
+    if (typeof maximum !== "number" || !Number.isFinite(maximum)) {
+      return MAX_LIMIT_VALUE;
+    }
+
+    return Math.max(0, Math.min(Math.floor(maximum), MAX_LIMIT_VALUE));
+  }
+
+  if (Object.hasOwn(MAX_LIMIT_VALUES, key)) {
+    // SAFETY: Object.hasOwn() guards membership in the RuntimeLimits keys.
+    return MAX_LIMIT_VALUES[key as keyof RuntimeLimits];
+  }
+
+  return MAX_LIMIT_VALUE;
 }
 
 /** 为执行段创建确定性中断预算。 */
@@ -94,6 +159,18 @@ const INTEGER_LIMITS = Object.freeze([
   "maxTimerDrainRounds",
 ] as const);
 
+// Memory=0 fails closed in the allocator and maxLogEntries=0 intentionally
+// drops all log output (marking observations truncated), so those two keep
+// non-negative semantics. Every other execution-affecting limit is positive.
+const NON_NEGATIVE_ONLY_LIMITS = Object.freeze([
+  "memoryLimitBytes",
+  "maxLogEntries",
+] as const);
+
+function isNonNegativeOnlyLimit(key: keyof RuntimeLimits) {
+  return NON_NEGATIVE_ONLY_LIMITS.some((entry) => entry === key);
+}
+
 /** 校验并补齐资源上限；未知字段被忽略。 */
 export function normalizeLimits(input: Partial<RuntimeLimits> = {}) {
   const limits: RuntimeLimits = { ...DEFAULT_LIMIT_VALUES };
@@ -105,27 +182,9 @@ export function normalizeLimits(input: Partial<RuntimeLimits> = {}) {
       continue;
     }
 
-    limits[key] = normalizeLimitNumber(value, key);
-  }
-
-  if (limits.timeoutMs <= 0) {
-    throw new TypeError("limits.timeoutMs must be positive");
-  }
-
-  if (limits.maxResultDepth <= 0) {
-    throw new TypeError("limits.maxResultDepth must be positive");
-  }
-
-  if (limits.maxResultEntries <= 0) {
-    throw new TypeError("limits.maxResultEntries must be positive");
-  }
-
-  if (limits.maxTimerCallbacks <= 0) {
-    throw new TypeError("limits.maxTimerCallbacks must be positive");
-  }
-
-  if (limits.maxTimerDrainRounds <= 0) {
-    throw new TypeError("limits.maxTimerDrainRounds must be positive");
+    limits[key] = isNonNegativeOnlyLimit(key)
+      ? normalizeLimitNumber(value, key)
+      : normalizePositiveLimitNumber(value, key);
   }
 
   return limits;

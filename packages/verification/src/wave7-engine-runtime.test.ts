@@ -206,7 +206,7 @@ describe("wave 7: quickjs sandbox option and limit hardening", () => {
       timeoutMs: Number.MAX_VALUE,
     });
 
-    expect(clamped.limits.timeoutMs).toBe(Number.MAX_SAFE_INTEGER);
+    expect(clamped.limits.timeoutMs).toBe(86_400_000);
   });
 
   it("clamps normalized limits to safe integers and freezes limit views", async () => {
@@ -216,7 +216,7 @@ describe("wave 7: quickjs sandbox option and limit hardening", () => {
     });
 
     expect(sandbox.limits.timeoutMs).toBe(25);
-    expect(sandbox.limits.maxDirectExecutions).toBe(Number.MAX_SAFE_INTEGER);
+    expect(sandbox.limits.maxDirectExecutions).toBe(100_000);
     expect(Object.isFrozen(sandbox.limits)).toBe(true);
 
     expect(() =>

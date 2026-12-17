@@ -1,8 +1,9 @@
 import type { JSValueHandle, QuickJS } from "quickjs-wasi";
 
 import {
+  MAX_LIMIT_VALUES,
   createInterruptBudget,
-  normalizeLimitNumber,
+  normalizePositiveLimitNumber,
 } from "./runtime/limits.js";
 import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
 import { sanitizeMessage } from "./runtime/result.js";
@@ -60,6 +61,21 @@ const QUICKJS_OPTION_KEYS = new Set<string>([
   "doubleRunDirect",
 ]);
 
+const QUICKJS_LIMIT_MAXIMA: Readonly<
+  Record<(typeof QUICKJS_NUMERIC_LIMIT_KEYS)[number], number>
+> = Object.freeze({
+  timeoutMs: MAX_LIMIT_VALUES.timeoutMs,
+  memoryLimitBytes: MAX_LIMIT_VALUES.memoryLimitBytes,
+  maxStackSizeBytes: MAX_LIMIT_VALUES.maxStackSizeBytes,
+  maxStringLength: MAX_LIMIT_VALUES.maxStringLength,
+  maxSourceLength: MAX_LIMIT_VALUES.maxSourceLength,
+  maxReplaySourceLength: MAX_LIMIT_VALUES.maxSourceLength,
+  maxReplayExecutions: 100_000,
+  maxReplayTotalBytes: 268_435_456,
+  maxDirectExecutions: 100_000,
+  maxDirectTotalBytes: 268_435_456,
+});
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- sandbox options are validated at this boundary
 function normalizeQuickJSLimits(options: unknown) {
   if (options === undefined) {
@@ -107,11 +123,11 @@ function normalizeQuickJSLimits(options: unknown) {
       continue;
     }
 
-    limits[key] = normalizeLimitNumber(descriptor.value, key);
-  }
-
-  if (limits.timeoutMs <= 0) {
-    throw new TypeError("limits.timeoutMs must be positive");
+    limits[key] = normalizePositiveLimitNumber(
+      descriptor.value,
+      key,
+      QUICKJS_LIMIT_MAXIMA[key]
+    );
   }
 
   const doubleRun = Object.getOwnPropertyDescriptor(options, "doubleRunDirect");
@@ -446,27 +462,144 @@ type CreateQuickJSSandbox = (
   options?: Partial<QuickJSSandboxLimits>
 ) => Promise<QuickJSSandbox>;
 
+interface CachedSandboxOutcome {
+  readonly outcome: SandboxOutcome;
+  readonly replayOwned: boolean;
+  readonly bytes: number;
+}
+
+const MAX_SANDBOX_CACHE_ENTRIES = 4096;
+const MAX_SANDBOX_CACHE_BYTES = 128 * 1024 * 1024;
+
+function outcomeStorageSize(outcome: SandboxOutcome) {
+  if (outcome.ok) {
+    if (typeof outcome.value === "string") {
+      return outcome.value.length;
+    }
+
+    return typeof outcome.value === "bigint" ? 32 : 0;
+  }
+
+  return outcome.error.message.length;
+}
+
+function createOutcomeCache(
+  limits: QuickJSSandboxLimits,
+  isSourceInflight: (source: string) => boolean
+) {
+  const cache = new Map<string, CachedSandboxOutcome>();
+  const cacheEntryLimit = Math.max(
+    1,
+    Math.min(
+      MAX_SANDBOX_CACHE_ENTRIES,
+      limits.maxDirectExecutions + limits.maxReplayExecutions
+    )
+  );
+  const cacheByteLimit = Math.max(
+    1,
+    Math.min(
+      MAX_SANDBOX_CACHE_BYTES,
+      limits.maxDirectTotalBytes + limits.maxReplayTotalBytes
+    )
+  );
+  let cacheBytes = 0;
+  const removeCachedOutcome = (source: string) => {
+    const existing = cache.get(source);
+
+    if (!existing) {
+      return;
+    }
+
+    cache.delete(source);
+    cacheBytes = Math.max(0, cacheBytes - existing.bytes);
+  };
+  const evictForCache = (requiredBytes: number) => {
+    for (;;) {
+      const overEntries = cache.size >= cacheEntryLimit;
+      const overBytes = cacheBytes + requiredBytes > cacheByteLimit;
+
+      if (!overEntries && !overBytes) {
+        return true;
+      }
+
+      let victim: string | null = null;
+
+      for (const key of cache.keys()) {
+        const entry = cache.get(key);
+
+        if (!isSourceInflight(key) && entry?.replayOwned !== true) {
+          victim = key;
+          break;
+        }
+      }
+
+      if (victim === null) {
+        for (const key of cache.keys()) {
+          if (!isSourceInflight(key)) {
+            victim = key;
+            break;
+          }
+        }
+      }
+
+      if (victim === null) {
+        return false;
+      }
+
+      removeCachedOutcome(victim);
+    }
+  };
+  const storeCachedOutcome = (
+    source: string,
+    outcome: SandboxOutcome,
+    replayOwned = false
+  ) => {
+    if (typeof source !== "string") {
+      return;
+    }
+
+    const existing = cache.get(source);
+
+    if (existing?.replayOwned === true && !replayOwned) {
+      return;
+    }
+
+    const owned = replayOwned || existing?.replayOwned === true;
+    const bytes = source.length + outcomeStorageSize(outcome);
+
+    removeCachedOutcome(source);
+
+    if (bytes > cacheByteLimit || !evictForCache(bytes)) {
+      return;
+    }
+
+    cache.set(source, { outcome, replayOwned: owned, bytes });
+    cacheBytes += bytes;
+  };
+  const cacheOutcome = (source: string, outcome: SandboxOutcome) => {
+    storeCachedOutcome(source, outcome, false);
+  };
+
+  return { cache, storeCachedOutcome, cacheOutcome };
+}
+
 /** Create one bounded QuickJS sandbox with asynchronous preparation. */
 export const createQuickJSSandbox: CreateQuickJSSandbox = async (
   options = {}
 ) => {
   const limits = normalizeQuickJSLimits(options);
-  const cache = new Map<string, SandboxOutcome>();
-  const replayHandled = new Set<string>();
   const inflightDirect = new Map<string, Promise<void>>();
   const inflightReplay = new Map<string, Promise<void>>();
+  const { cache, storeCachedOutcome, cacheOutcome } = createOutcomeCache(
+    limits,
+    (source) => inflightDirect.has(source) || inflightReplay.has(source)
+  );
   let replayExecutions = 0;
   let replayBytes = 0;
   let reservedDirectExecutions = 0;
   let reservedDirectBytes = 0;
   let reservedReplayExecutions = 0;
   let reservedReplayBytes = 0;
-  const cacheDirect = (source: string, outcome: SandboxOutcome) => {
-    // A concurrent replay request owns the cache entry and its verdict.
-    if (!replayHandled.has(source)) {
-      cache.set(source, outcome);
-    }
-  };
   const pendingFailure = () => failure("sandbox result pending");
   const track = (
     map: Map<string, Promise<void>>,
@@ -506,11 +639,11 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
         limits.maxDirectTotalBytes
     ) {
       stats.direct.refused += 1;
-      cacheDirect(source, failure("direct decoder budget exceeded"));
+      cacheOutcome(source, failure("direct decoder budget exceeded"));
       return;
     }
 
-    cache.set(source, pendingFailure());
+    storeCachedOutcome(source, pendingFailure());
     reservedDirectExecutions += runsPerSource;
     reservedDirectBytes += sourceLength * runsPerSource;
     let pendingReserved = runsPerSource;
@@ -527,12 +660,12 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
       if (!outcome.ok) {
         stats.direct.failed += 1;
-        cacheDirect(source, outcome);
+        cacheOutcome(source, outcome);
         return;
       }
 
       if (limits.doubleRunDirect !== true) {
-        cacheDirect(source, outcome);
+        cacheOutcome(source, outcome);
         return;
       }
 
@@ -549,7 +682,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
       if (second.ok && Object.is(second.value, outcome.value)) {
         stats.doubleRun.agreed += 1;
-        cacheDirect(source, outcome);
+        cacheOutcome(source, outcome);
       } else {
         if (second.ok) {
           stats.doubleRun.mismatched += 1;
@@ -557,7 +690,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
           stats.doubleRun.failed += 1;
         }
 
-        cacheDirect(source, failure("nondeterministic direct decoder"));
+        cacheOutcome(source, failure("nondeterministic direct decoder"));
       }
     } finally {
       reservedDirectExecutions -= pendingReserved;
@@ -576,7 +709,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
   const runReplay = async (source: string) => {
     // A replay request owns the cache entry and its verdict.
-    replayHandled.add(source);
+    storeCachedOutcome(source, pendingFailure(), true);
     stats.replay.sources += 1;
 
     const budget = replayBudget(
@@ -588,11 +721,9 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
     if (!budget.ok) {
       stats.replay.refused += 1;
-      cache.set(source, failure(budget.message));
+      storeCachedOutcome(source, failure(budget.message), true);
       return;
     }
-
-    cache.set(source, pendingFailure());
     const sourceLength = source.length;
     reservedReplayExecutions += 2;
     reservedReplayBytes += sourceLength * 2;
@@ -615,7 +746,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
       if (!first.ok) {
         stats.replay.failed += 1;
-        cache.set(source, first);
+        storeCachedOutcome(source, first, true);
         return;
       }
 
@@ -637,7 +768,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
 
       if (second.ok && Object.is(second.value, first.value)) {
         stats.doubleRun.agreed += 1;
-        cache.set(source, first);
+        storeCachedOutcome(source, first, true);
       } else {
         if (second.ok) {
           stats.doubleRun.mismatched += 1;
@@ -645,7 +776,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
           stats.doubleRun.failed += 1;
         }
 
-        cache.set(source, failure("nondeterministic replay"));
+        storeCachedOutcome(source, failure("nondeterministic replay"), true);
       }
     } finally {
       reservedReplayExecutions -= pendingReserved;
@@ -675,7 +806,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
           continue;
         }
 
-        if (replayHandled.has(source)) {
+        if (cache.get(source)?.replayOwned === true) {
           continue;
         }
 
@@ -703,7 +834,7 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
           continue;
         }
 
-        if (replayHandled.has(source)) {
+        if (cache.get(source)?.replayOwned === true) {
           continue;
         }
 
@@ -712,7 +843,9 @@ export const createQuickJSSandbox: CreateQuickJSSandbox = async (
     },
 
     evaluate(source: string) {
-      return cache.get(source) ?? failure("sandbox result not prepared");
+      return (
+        cache.get(source)?.outcome ?? failure("sandbox result not prepared")
+      );
     },
   };
 };
