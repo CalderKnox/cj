@@ -15,7 +15,15 @@
 
 import crypto from "node:crypto";
 import { realpathSync } from "node:fs";
-import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,7 +36,6 @@ const CORPUS_DIR = path.join(ROOT, "corpus/real");
 const BUNDLE_DIR = path.join(CORPUS_DIR, "bundles");
 const PACKAGES_PATH = path.join(CORPUS_DIR, "packages.json");
 const MANIFEST_PATH = path.join(CORPUS_DIR, "manifest.json");
-
 const MAX_BYTES = 400 * 1024;
 const MIN_BYTES = 512;
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
@@ -49,7 +56,6 @@ const PERMISSIVE = new Set([
   "MIT",
   "Unlicense",
 ]);
-
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -57,12 +63,10 @@ function isRecord(value) {
 function containsControl(value) {
   for (let index = 0; index < value.length; index++) {
     const code = value.charCodeAt(index);
-
     if (code <= 0x1f || code === 0x7f) {
       return true;
     }
   }
-
   return false;
 }
 
@@ -90,19 +94,15 @@ export function validatePackageName(name) {
   ) {
     return null;
   }
-
   const scoped = name.startsWith("@");
   const segments = scoped ? name.slice(1).split("/") : [name];
-
   if (segments.length !== (scoped ? 2 : 1)) {
     return null;
   }
-
   for (const segment of segments) {
     if (segment.length === 0 || !/^[a-z0-9][a-z0-9._~-]*$/.test(segment)) {
       return null;
     }
-
     if (segment.includes("..")) {
       return null;
     }
@@ -125,7 +125,6 @@ export function validateVersion(version) {
   ) {
     return null;
   }
-
   if (
     containsControl(version) ||
     version.includes("/") ||
@@ -134,16 +133,13 @@ export function validateVersion(version) {
   ) {
     return null;
   }
-
   const plusIndex = version.indexOf("+");
   let coreAndPrerelease = version;
   let build;
-
   if (plusIndex !== -1) {
     if (version.indexOf("+", plusIndex + 1) !== -1) {
       return null;
     }
-
     coreAndPrerelease = version.slice(0, plusIndex);
     build = version.slice(plusIndex + 1);
 
@@ -151,18 +147,14 @@ export function validateVersion(version) {
       return null;
     }
   }
-
   let core = coreAndPrerelease;
   const dashIndex = coreAndPrerelease.indexOf("-");
-
   if (dashIndex !== -1) {
     core = coreAndPrerelease.slice(0, dashIndex);
-
     if (!validVersionIdentifiers(coreAndPrerelease.slice(dashIndex + 1))) {
       return null;
     }
   }
-
   const semverCore = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
   return semverCore.test(core) ? version : null;
@@ -172,13 +164,11 @@ function validVersionIdentifiers(value) {
   if (value.length === 0) {
     return false;
   }
-
   for (const part of value.split(".")) {
     if (!/^[0-9A-Za-z-]+$/.test(part)) {
       return false;
     }
   }
-
   return true;
 }
 
@@ -196,9 +186,7 @@ export function normalizeBundlePath(candidate) {
   ) {
     return null;
   }
-
   let value = candidate;
-
   while (value.startsWith("./")) {
     value = value.slice(2);
   }
@@ -214,15 +202,12 @@ export function normalizeBundlePath(candidate) {
   ) {
     return null;
   }
-
   const segments = value.split("/");
-
   for (const segment of segments) {
     if (!segment || segment === "." || segment === "..") {
       return null;
     }
   }
-
   return segments.join("/");
 }
 
@@ -235,7 +220,6 @@ function safeSpecId(value) {
     isRecord(value) && typeof value.name === "string" ? value.name : "";
   const version =
     isRecord(value) && typeof value.version === "string" ? value.version : "";
-
   return `${name.replaceAll("/", "__").slice(0, 300)}@${version.slice(0, 200)}`;
 }
 
@@ -246,11 +230,9 @@ function validateSpec(value) {
 
   const name = validatePackageName(value.name);
   const version = validateVersion(value.version);
-
   if (!name || !version) {
     return null;
   }
-
   if (
     value.file !== undefined &&
     value.file !== null &&
@@ -258,7 +240,6 @@ function validateSpec(value) {
   ) {
     return null;
   }
-
   if (
     value.notes !== undefined &&
     value.notes !== null &&
@@ -266,7 +247,6 @@ function validateSpec(value) {
   ) {
     return null;
   }
-
   return { ...value, name, version };
 }
 
@@ -283,30 +263,24 @@ export function validateManifestEntry(entry) {
 
   const name = validatePackageName(entry.package);
   const version = validateVersion(entry.version);
-
   if (!name || !version) {
     throw new Error("manifest entry has an invalid package or version");
   }
-
   const expectedId = entryId(name, version);
-
   if (entry.id !== expectedId) {
     throw new Error(`manifest entry id mismatch: ${String(entry.id)}`);
   }
-
   const expectedFile = `bundles/${expectedId}.js`;
 
   if (entry.file !== expectedFile) {
     throw new Error(`manifest entry ${expectedId} has an unsafe file path`);
   }
-
   if (
     typeof entry.sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(entry.sha256)
   ) {
     throw new Error(`manifest entry ${expectedId} has an invalid sha256`);
   }
-
   if (
     !Number.isSafeInteger(entry.bytes) ||
     entry.bytes < 0 ||
@@ -314,7 +288,6 @@ export function validateManifestEntry(entry) {
   ) {
     throw new Error(`manifest entry ${expectedId} has an invalid byte count`);
   }
-
   return entry;
 }
 
@@ -328,7 +301,6 @@ export function validateManifest(raw) {
   if (!isRecord(raw)) {
     throw new Error("manifest must be an object");
   }
-
   if (raw.schemaVersion !== 1) {
     throw new Error("manifest schemaVersion must be 1");
   }
@@ -336,23 +308,18 @@ export function validateManifest(raw) {
   if (!Array.isArray(raw.entries)) {
     throw new Error("manifest entries must be an array");
   }
-
   if (raw.failures !== undefined && !Array.isArray(raw.failures)) {
     throw new Error("manifest failures must be an array");
   }
-
   const seen = new Set();
-
   for (const entry of raw.entries) {
     const validated = validateManifestEntry(entry);
-
     if (seen.has(validated.id)) {
       throw new Error(`manifest contains duplicate id: ${validated.id}`);
     }
 
     seen.add(validated.id);
   }
-
   return raw;
 }
 
@@ -360,7 +327,6 @@ function optionsForHosts(allowedHosts) {
   if (allowedHosts instanceof Set) {
     return allowedHosts;
   }
-
   return new Set(allowedHosts ?? []);
 }
 
@@ -373,9 +339,7 @@ function optionsForHosts(allowedHosts) {
  */
 export function parseAllowedHttpsUrl(value, allowedHosts) {
   const hosts = optionsForHosts(allowedHosts);
-
   let url;
-
   try {
     url = value instanceof URL ? new URL(value.href) : new URL(String(value));
   } catch {
@@ -385,19 +349,15 @@ export function parseAllowedHttpsUrl(value, allowedHosts) {
   if (url.protocol !== "https:") {
     return null;
   }
-
   if (url.username !== "" || url.password !== "") {
     return null;
   }
-
   if (url.port !== "" && url.port !== "443") {
     return null;
   }
-
   if (!hosts.has(url.hostname)) {
     return null;
   }
-
   return url;
 }
 
@@ -407,7 +367,6 @@ function requireAllowedHttpsUrl(value, allowedHosts) {
   if (!url) {
     throw new Error("disallowed-url");
   }
-
   return url;
 }
 
@@ -428,15 +387,12 @@ export function resolveRedirectUrl(location, baseUrl, allowedHosts) {
   ) {
     return null;
   }
-
   let resolved;
-
   try {
     resolved = new URL(location, baseUrl);
   } catch {
     return null;
   }
-
   return parseAllowedHttpsUrl(resolved, allowedHosts);
 }
 
@@ -456,22 +412,18 @@ export function cdnBundleUrl(name, version, relativePath) {
   if (!safeName || !safeVersion || !safePath) {
     return null;
   }
-
   const encodedVersion = encodeURIComponent(safeVersion);
   const encodedPath = safePath
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
   const prefix = `/npm/${safeName}@${encodedVersion}/`;
-
   let url;
-
   try {
     url = new URL(`https://cdn.jsdelivr.net${prefix}${encodedPath}`);
   } catch {
     return null;
   }
-
   if (
     !parseAllowedHttpsUrl(url, CDN_HOSTS) ||
     !url.pathname.startsWith(prefix)
@@ -486,7 +438,6 @@ function registryUrl(name, version) {
   const encoded = name.startsWith("@")
     ? `@${encodeURIComponent(name.slice(1))}`
     : encodeURIComponent(name);
-
   return requireAllowedHttpsUrl(
     `https://registry.npmjs.org/${encoded}/${encodeURIComponent(version)}`,
     REGISTRY_HOSTS
@@ -500,10 +451,70 @@ function listingUrl(name, version) {
   );
 }
 
-function optionValue(argv, name, fallback) {
-  const index = argv.indexOf(name);
+const MAX_CONCURRENCY = 8;
+function optionArgument(argv, index, name) {
+  const value = argv[index + 1];
+  if (value === undefined || value.length === 0 || value.startsWith("--")) {
+    throw new Error(`missing value for ${name}`);
+  }
+  return value;
+}
 
-  return index === -1 ? fallback : (argv[index + 1] ?? fallback);
+/**
+ * Parse corpus fetcher command-line options strictly.
+ *
+ * @param {readonly string[]} argv Arguments after the script name.
+ * @returns {{ force: boolean, only: string | null, concurrency: number }} Parsed options.
+ */
+export function parseCorpusOptions(argv) {
+  const options = { force: false, only: null, concurrency: 4 };
+  let sawOnly = false;
+  let sawConcurrency = false;
+
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+    if (argument === "--force") {
+      if (options.force) {
+        throw new Error("duplicate --force option");
+      }
+      options.force = true;
+      continue;
+    }
+    if (argument === "--only") {
+      if (sawOnly) {
+        throw new Error("duplicate --only option");
+      }
+      sawOnly = true;
+      const value = optionArgument(argv, index, "--only");
+
+      if (!validatePackageName(value)) {
+        throw new Error(`invalid --only package: ${value}`);
+      }
+      options.only = value;
+      index += 1;
+      continue;
+    }
+    if (argument === "--concurrency") {
+      if (sawConcurrency) {
+        throw new Error("duplicate --concurrency option");
+      }
+      sawConcurrency = true;
+      const raw = optionArgument(argv, index, "--concurrency");
+      if (!/^\d+$/u.test(raw)) {
+        throw new Error(`invalid --concurrency value: ${raw}`);
+      }
+
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw new Error(`invalid --concurrency value: ${raw}`);
+      }
+      options.concurrency = Math.min(MAX_CONCURRENCY, value);
+      index += 1;
+      continue;
+    }
+    throw new Error(`unknown option: ${argument}`);
+  }
+  return options;
 }
 
 function sha256(bytes) {
@@ -530,16 +541,13 @@ export async function readResponseBytes(response, maxBytes) {
   }
 
   const header = response.headers?.get?.("content-length");
-
+  let declared = null;
   if (typeof header === "string" && header.trim().length > 0) {
     const trimmed = header.trim();
-
-    if (!/^\d+$/.test(trimmed)) {
+    if (!/^\d+$/u.test(trimmed)) {
       throw new Error("invalid-content-length");
     }
-
-    const declared = Number(trimmed);
-
+    declared = Number(trimmed);
     if (!Number.isSafeInteger(declared)) {
       throw new Error("invalid-content-length");
     }
@@ -549,25 +557,29 @@ export async function readResponseBytes(response, maxBytes) {
       throw new Error(`too-large:${declared}`);
     }
   }
-
   if (!response.body) {
+    if (response instanceof Response) {
+      return Buffer.alloc(0);
+    }
+    if (typeof response.arrayBuffer !== "function") {
+      throw new Error("invalid-response-body");
+    }
+    if (declared === null) {
+      throw new Error("missing-content-length");
+    }
     const bytes = Buffer.from(await response.arrayBuffer());
 
     if (bytes.length > maxBytes) {
       throw new Error(`too-large:${bytes.length}`);
     }
-
     return bytes;
   }
-
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
-
   try {
     for (;;) {
       const { done, value } = await reader.read();
-
       if (done) {
         break;
       }
@@ -575,14 +587,11 @@ export async function readResponseBytes(response, maxBytes) {
       if (!(value instanceof Uint8Array)) {
         throw new Error("invalid-response-chunk");
       }
-
       total += value.byteLength;
-
       if (total > maxBytes) {
         await reader.cancel().catch(() => null);
         throw new Error(`too-large:${total}`);
       }
-
       chunks.push(Buffer.from(value));
     }
   } finally {
@@ -592,7 +601,6 @@ export async function readResponseBytes(response, maxBytes) {
       // The reader is already cancelled; no further cleanup is needed.
     }
   }
-
   return Buffer.concat(chunks, total);
 }
 
@@ -608,7 +616,6 @@ async function readJsonResponse(response, maxBytes) {
 
 async function fetchFollowingRedirects(initialUrl, allowedHosts) {
   let current = initialUrl;
-
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
     const response = await fetch(current, {
       headers: {
@@ -617,10 +624,8 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
       redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-
     if (REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.get("location");
-
       if (!location) {
         await discardResponse(response);
         return {
@@ -630,7 +635,6 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
           error: "redirect-missing",
         };
       }
-
       if (redirects === MAX_REDIRECTS) {
         await discardResponse(response);
         return {
@@ -642,9 +646,7 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
       }
 
       const next = resolveRedirectUrl(location, current, allowedHosts);
-
       await discardResponse(response);
-
       if (!next) {
         return {
           ok: false,
@@ -653,11 +655,9 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
           error: "redirect-rejected",
         };
       }
-
       current = next;
       continue;
     }
-
     if (response.status === 404) {
       await discardResponse(response);
       return {
@@ -671,7 +671,6 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
     if (response.ok) {
       return { ok: true, response, url: current.href };
     }
-
     await discardResponse(response);
     return {
       ok: false,
@@ -680,7 +679,6 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
       error: `http-${response.status}`,
     };
   }
-
   return {
     ok: false,
     status: 0,
@@ -691,7 +689,6 @@ async function fetchFollowingRedirects(initialUrl, allowedHosts) {
 
 async function fetchWithRetry(rawUrl, allowedHosts, attempts = 3) {
   let initial;
-
   try {
     initial = requireAllowedHttpsUrl(rawUrl, allowedHosts);
   } catch {
@@ -702,19 +699,15 @@ async function fetchWithRetry(rawUrl, allowedHosts, attempts = 3) {
       error: "disallowed-url",
     };
   }
-
   let lastError = "fetch-failed";
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const result = await fetchFollowingRedirects(initial, allowedHosts);
-
       if (result.ok || result.status === 404) {
         return result;
       }
-
       lastError = result.error;
-
       if (
         result.error === "redirect-missing" ||
         result.error === "redirect-rejected" ||
@@ -725,7 +718,6 @@ async function fetchWithRetry(rawUrl, allowedHosts, attempts = 3) {
     } catch (error) {
       lastError = errorMessage(error);
     }
-
     await delay(250 * attempt);
   }
 
@@ -739,19 +731,15 @@ async function fetchWithRetry(rawUrl, allowedHosts, attempts = 3) {
 
 async function registryMetadata(name, version) {
   let url;
-
   try {
     url = registryUrl(name, version);
   } catch (error) {
     return { ok: false, error: `registry:${errorMessage(error)}` };
   }
-
   const result = await fetchWithRetry(url.href, REGISTRY_HOSTS);
-
   if (!result.ok) {
     return { ok: false, error: `registry:${result.error}` };
   }
-
   let metadata;
 
   try {
@@ -759,19 +747,15 @@ async function registryMetadata(name, version) {
   } catch (error) {
     return { ok: false, error: `registry:${errorMessage(error)}` };
   }
-
   if (!isRecord(metadata)) {
     return { ok: false, error: "registry:invalid-metadata" };
   }
-
   if (typeof metadata.name === "string" && metadata.name !== name) {
     return { ok: false, error: "registry:name-mismatch" };
   }
-
   if (typeof metadata.version === "string" && metadata.version !== version) {
     return { ok: false, error: "registry:version-mismatch" };
   }
-
   return { ok: true, metadata, url: url.href };
 }
 
@@ -781,19 +765,15 @@ function licenseOf(metadata) {
   if (typeof raw === "string") {
     return raw;
   }
-
   if (raw && typeof raw === "object" && typeof raw.type === "string") {
     return raw.type;
   }
-
   if (Array.isArray(metadata.licenses)) {
     const first = metadata.licenses[0];
-
     if (first && typeof first.type === "string") {
       return first.type;
     }
   }
-
   return null;
 }
 
@@ -812,17 +792,14 @@ function selectPermissive(expression) {
     .replaceAll(")", "")
     .split(" OR ")
     .map((option) => option.trim());
-
   return options.find((option) => PERMISSIVE.has(option)) ?? null;
 }
 
 function flattenTree(entries, prefix = "") {
   const files = [];
-
   if (!Array.isArray(entries)) {
     return files;
   }
-
   for (const entry of entries) {
     if (
       !isRecord(entry) ||
@@ -831,7 +808,6 @@ function flattenTree(entries, prefix = "") {
     ) {
       continue;
     }
-
     const name = prefix ? `${prefix}/${entry.name}` : entry.name;
 
     if (entry.type === "directory") {
@@ -840,7 +816,6 @@ function flattenTree(entries, prefix = "") {
       files.push(name);
     }
   }
-
   return files;
 }
 
@@ -855,23 +830,18 @@ async function resolvePath(metadata, name, version) {
     ["browser", typeof metadata.browser === "string" ? metadata.browser : null],
     ["main", metadata.main],
   ];
-
   for (const [via, candidate] of direct) {
     if (typeof candidate !== "string" || !candidate.endsWith(".js")) {
       continue;
     }
-
     const normalized = normalizeBundlePath(candidate);
-
     if (!normalized) {
       return { error: `unsafe-path:${via}` };
     }
 
     return { path: normalized, via };
   }
-
   let listing;
-
   try {
     listing = await fetchWithRetry(
       listingUrl(name, version),
@@ -880,11 +850,9 @@ async function resolvePath(metadata, name, version) {
   } catch {
     return null;
   }
-
   if (!listing.ok) {
     return null;
   }
-
   let tree;
 
   try {
@@ -892,25 +860,20 @@ async function resolvePath(metadata, name, version) {
   } catch {
     return { error: "listing:invalid-response" };
   }
-
   if (!isRecord(tree) || !Array.isArray(tree.files)) {
     return null;
   }
-
   const files = [];
-
   for (const file of flattenTree(tree.files).filter((entry) =>
     entry.endsWith(".js")
   )) {
     const normalized = normalizeBundlePath(file);
-
     if (!normalized) {
       return { error: "unsafe-path:jsdelivr-listing" };
     }
 
     files.push(normalized);
   }
-
   const ranked = files
     .map((file) => ({
       file,
@@ -920,7 +883,6 @@ async function resolvePath(metadata, name, version) {
         file.split("/").length * 0.01,
     }))
     .sort((left, right) => left.score - right.score);
-
   return ranked[0] ? { path: ranked[0].file, via: "jsdelivr-listing" } : null;
 }
 
@@ -931,7 +893,6 @@ function parseOkay(source) {
       allowReturnOutsideFunction: true,
       errorRecovery: false,
     });
-
     return true;
   } catch {
     return false;
@@ -940,7 +901,6 @@ function parseOkay(source) {
 
 async function fetchEntry(input) {
   const spec = validateSpec(input);
-
   if (!spec) {
     return { ok: false, id: safeSpecId(input), error: "invalid-spec" };
   }
@@ -948,24 +908,19 @@ async function fetchEntry(input) {
   const { name, version } = spec;
   const id = entryId(name, version);
   let explicitPath = null;
-
   if (spec.file !== undefined && spec.file !== null) {
     explicitPath = normalizeBundlePath(spec.file);
-
     if (!explicitPath) {
       return { ok: false, id, error: "unsafe-path" };
     }
   }
-
   const registry = await registryMetadata(name, version);
-
   if (!registry.ok) {
     return { ok: false, id, error: registry.error };
   }
 
   const licenseExpression = licenseOf(registry.metadata);
   const license = selectPermissive(licenseExpression);
-
   if (!license) {
     return {
       ok: false,
@@ -973,32 +928,25 @@ async function fetchEntry(input) {
       error: `license-not-admitted:${licenseExpression ?? "unknown"}`,
     };
   }
-
   const resolved =
     explicitPath === null
       ? await resolvePath(registry.metadata, name, version)
       : { path: explicitPath, via: "explicit" };
-
   if (!resolved) {
     return { ok: false, id, error: "no-js-entry" };
   }
-
   if (resolved.error) {
     return { ok: false, id, error: resolved.error };
   }
 
   const url = cdnBundleUrl(name, version, resolved.path);
-
   if (!url) {
     return { ok: false, id, error: "unsafe-path" };
   }
-
   const download = await fetchWithRetry(url, CDN_HOSTS);
-
   if (!download.ok) {
     return { ok: false, id, error: `download:${download.error}` };
   }
-
   let bytes;
 
   try {
@@ -1007,17 +955,13 @@ async function fetchEntry(input) {
     await discardResponse(download.response);
     return { ok: false, id, error: errorMessage(error) };
   }
-
   if (bytes.length < MIN_BYTES) {
     return { ok: false, id, error: `too-small:${bytes.length}` };
   }
-
   if (bytes.length > MAX_BYTES) {
     return { ok: false, id, error: `too-large:${bytes.length}` };
   }
-
   const source = bytes.toString("utf8");
-
   if (!parseOkay(source)) {
     return { ok: false, id, error: "unparseable" };
   }
@@ -1052,7 +996,6 @@ async function fetchEntry(input) {
 async function runPool(items, concurrency, worker) {
   const results = [];
   let cursor = 0;
-
   async function drain() {
     while (cursor < items.length) {
       const index = cursor;
@@ -1060,13 +1003,10 @@ async function runPool(items, concurrency, worker) {
       results[index] = await worker(items[index], index);
     }
   }
-
   const workers = [];
-
   for (let index = 0; index < Math.min(concurrency, items.length); index++) {
     workers.push(drain());
   }
-
   await Promise.all(workers);
 
   return results;
@@ -1080,14 +1020,11 @@ async function runPool(items, concurrency, worker) {
 async function refreshLicense(known, spec) {
   try {
     const registry = await registryMetadata(spec.name, spec.version);
-
     if (!registry.ok) {
       return known;
     }
-
     const licenseExpression = licenseOf(registry.metadata);
     const license = selectPermissive(licenseExpression);
-
     return license ? { ...known, license, licenseExpression } : known;
   } catch {
     return known;
@@ -1096,7 +1033,6 @@ async function refreshLicense(known, spec) {
 
 function isPathInside(parent, child) {
   const relative = path.relative(path.resolve(parent), path.resolve(child));
-
   return (
     relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
   );
@@ -1109,15 +1045,12 @@ async function reuseKnownFile(known) {
   if (!isPathInside(BUNDLE_DIR, filePath)) {
     return null;
   }
-
   let info;
-
   try {
     info = await lstat(filePath);
   } catch {
     return null;
   }
-
   if (
     !info.isFile() ||
     info.isSymbolicLink() ||
@@ -1127,7 +1060,6 @@ async function reuseKnownFile(known) {
   ) {
     return null;
   }
-
   const bytes = await readFile(filePath);
 
   if (
@@ -1137,30 +1069,60 @@ async function reuseKnownFile(known) {
   ) {
     return null;
   }
-
   return { entry: validated, bytes };
 }
 
-async function writeFileAtomic(filePath, data) {
+async function existingFileMode(filePath) {
+  try {
+    const info = await stat(filePath);
+    return info.mode & 0o777;
+  } catch {
+    return null;
+  }
+}
+
+async function fsyncParentDirectory(directory) {
+  const handle = await open(directory, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Write a corpus artifact atomically with a bounded temporary name.
+ *
+ * @param {string} filePath Destination path.
+ * @param {string | Uint8Array} data File contents.
+ * @returns {Promise<void>} Resolves after the parent directory is synced.
+ */
+export async function writeFileAtomic(filePath, data) {
   const directory = path.dirname(filePath);
+  const base = path.basename(filePath);
+  const stem = `${base.slice(0, 16)}-${crypto.createHash("sha256").update(base).digest("hex").slice(0, 12)}`;
   const tempPath = path.join(
     directory,
-    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`
+    `.${stem}.${process.pid}.${crypto.randomUUID()}.tmp`
   );
+  const mode = await existingFileMode(filePath);
   let handle;
-
   try {
-    handle = await open(tempPath, "wx", 0o644);
+    handle = await open(tempPath, "wx", mode ?? 0o666);
+
+    if (mode !== null) {
+      await handle.chmod(mode);
+    }
     await handle.writeFile(data);
     await handle.sync();
     await handle.close();
     handle = null;
     await rename(tempPath, filePath);
+    await fsyncParentDirectory(directory);
   } catch (error) {
     if (handle) {
       await handle.close().catch(() => null);
     }
-
     await rm(tempPath, { force: true }).catch(() => null);
     throw error;
   }
@@ -1168,48 +1130,48 @@ async function writeFileAtomic(filePath, data) {
 
 async function readPreviousManifest() {
   let raw;
-
   try {
     raw = await readFile(MANIFEST_PATH, "utf8");
   } catch (error) {
     if (error && typeof error === "object" && error.code === "ENOENT") {
-      return { entries: [] };
+      return { entries: [], failures: [] };
     }
-
     throw error;
   }
 
   let parsed;
-
   try {
     parsed = JSON.parse(raw);
   } catch {
     throw new Error("manifest.json is not valid JSON");
   }
-
   return validateManifest(parsed);
 }
 
+function failureMatchesPackage(failure, name) {
+  if (!isRecord(failure) || typeof failure.id !== "string") {
+    return false;
+  }
+  const normalized = name.replaceAll("/", "__");
+  return failure.id === normalized || failure.id.startsWith(`${normalized}@`);
+}
+
 async function main() {
-  const argv = process.argv.slice(2);
-  const force = argv.includes("--force");
-  const only = optionValue(argv, "--only", null);
-  const concurrency = Math.max(
-    1,
-    Math.min(8, Number(optionValue(argv, "--concurrency", "4")) || 4)
+  const { force, only, concurrency } = parseCorpusOptions(
+    process.argv.slice(2)
   );
   const specification = JSON.parse(await readFile(PACKAGES_PATH, "utf8"));
 
   if (!isRecord(specification) || !Array.isArray(specification.packages)) {
     throw new Error("packages.json must contain a packages array");
   }
-
   let specs = specification.packages;
-
   if (only) {
     specs = specs.filter((entry) => isRecord(entry) && entry.name === only);
+    if (specs.length === 0) {
+      throw new Error(`unknown --only package: ${only}`);
+    }
   }
-
   await mkdir(BUNDLE_DIR, { recursive: true });
 
   const previous = await readPreviousManifest();
@@ -1218,22 +1180,17 @@ async function main() {
   );
   const results = await runPool(specs, concurrency, async (entry) => {
     const spec = validateSpec(entry);
-
     if (!spec) {
       return { ok: false, id: safeSpecId(entry), error: "invalid-spec" };
     }
-
     const id = entryId(spec.name, spec.version);
-
     try {
       const known = previousById.get(id);
-
       if (!force && known) {
         const reused = await reuseKnownFile(known);
 
         if (reused) {
           const refreshed = await refreshLicense(reused.entry, spec);
-
           return {
             ok: true,
             skipped: true,
@@ -1242,16 +1199,13 @@ async function main() {
           };
         }
       }
-
       return await fetchEntry(spec);
     } catch (error) {
       return { ok: false, id, error: errorMessage(error) };
     }
   });
-
   const entries = [];
   const failures = [];
-
   for (const result of results) {
     if (result.ok) {
       const entry = validateManifestEntry(result.entry);
@@ -1260,13 +1214,10 @@ async function main() {
       if (!isPathInside(BUNDLE_DIR, filePath)) {
         throw new Error(`unsafe corpus file path: ${entry.file}`);
       }
-
       if (!result.skipped) {
         await writeFileAtomic(filePath, result.bytes);
       }
-
       const info = await lstat(filePath);
-
       if (
         !info.isFile() ||
         info.isSymbolicLink() ||
@@ -1274,20 +1225,32 @@ async function main() {
       ) {
         throw new Error(`corpus file integrity check failed: ${entry.file}`);
       }
-
       const stored = await readFile(filePath);
 
       if (stored.length !== entry.bytes || sha256(stored) !== entry.sha256) {
         throw new Error(`corpus file digest mismatch: ${entry.file}`);
       }
-
       entries.push(entry);
     } else {
       failures.push({ id: result.id, error: result.error });
     }
   }
-
+  if (only) {
+    for (const entry of previous.entries) {
+      if (entry.package !== only) {
+        entries.push(entry);
+      }
+    }
+    for (const failure of previous.failures ?? []) {
+      if (!failureMatchesPackage(failure, only)) {
+        failures.push(failure);
+      }
+    }
+  }
   entries.sort((left, right) => left.id.localeCompare(right.id));
+  failures.sort((left, right) =>
+    String(left.id ?? "").localeCompare(String(right.id ?? ""))
+  );
   const manifest = {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
@@ -1297,16 +1260,15 @@ async function main() {
     failures,
   };
 
+  validateManifest(manifest);
   await writeFileAtomic(
     MANIFEST_PATH,
     `${JSON.stringify(manifest, null, 2)}\n`
   );
-
   const totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
   process.stdout.write(
     `corpus: ${entries.length} bundles, ${failures.length} failures, ${(totalBytes / 1024 / 1024).toFixed(2)} MiB\n`
   );
-
   for (const failure of failures) {
     process.stdout.write(`  skip ${failure.id}: ${failure.error}\n`);
   }
@@ -1316,7 +1278,6 @@ function isInvokedDirectly() {
   if (!process.argv[1]) {
     return false;
   }
-
   try {
     return (
       realpathSync(path.resolve(process.argv[1])) ===
