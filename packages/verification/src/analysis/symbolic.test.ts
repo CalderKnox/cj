@@ -48,8 +48,8 @@ function snapshot(result: SymbolicResult) {
 }
 
 describe(isFeasible, () => {
-  it("returns sat for trivially consistent and empty conjunctions", () => {
-    expect(isFeasible([])).toBe("sat");
+  it("returns unknown for empty conjunctions and sat for consistent constraints", () => {
+    expect(isFeasible([])).toBe("unknown");
     expect(
       isFeasible([{ kind: "eq", left: symbol(), right: constant(1) }])
     ).toBe("sat");

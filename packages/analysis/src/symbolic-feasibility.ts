@@ -65,7 +65,13 @@ interface FeasibilityFacts {
  */
 export function isFeasible(constraints: readonly PathConstraint[]) {
   if (!Array.isArray(constraints) || constraints.length === 0) {
-    return "sat";
+    return "unknown";
+  }
+
+  for (const constraint of constraints) {
+    if (!validConstraintEntry(constraint)) {
+      return "unknown";
+    }
   }
 
   const facts: FeasibilityFacts = {
@@ -149,6 +155,32 @@ function rangeTruthiness(range: NumericRange) {
   }
 
   return "unknown";
+}
+
+function validConstraintEntry(constraint: PathConstraint) {
+  if (
+    !constraint ||
+    typeof constraint !== "object" ||
+    Array.isArray(constraint)
+  ) {
+    return false;
+  }
+
+  const left = constraint.left;
+  const right = constraint.right;
+
+  return (
+    typeof constraint.kind === "string" &&
+    Boolean(left) &&
+    typeof left === "object" &&
+    !Array.isArray(left) &&
+    typeof left.kind === "string" &&
+    (right === undefined ||
+      (Boolean(right) &&
+        typeof right === "object" &&
+        !Array.isArray(right) &&
+        typeof right.kind === "string"))
+  );
 }
 
 function checkConstraint(constraint: PathConstraint, facts: FeasibilityFacts) {
