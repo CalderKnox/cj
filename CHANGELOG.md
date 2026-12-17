@@ -12,11 +12,11 @@
 
 本批将 V&V 测试下限校准到当前套件规模，并补齐 CI 证据链与基线理由守卫；不改变发布包公开 `cj` API、CLI 默认值与变换默认开关。
 
-- V&V 测试下限（`packages/verification/src/vv/config.ts`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv.test.ts`、`ontology/facts/cj-facts.ttl`）：`test.minTests` 由 2080 提升至 4500（当前套件 226 files / 4559 tests，保留约 1.3% 余量），`vv.test.ts` 的下限断言同步提升至 4400，本体 `cj:minTests` 同步为 4500。
+- V&V 测试下限（`packages/verification/src/vv/config.ts`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv.test.ts`、`ontology/facts/cj-facts.ttl`、`packages/verification/src/vv/baselines/detection.json`）：`test.minTests` 由 2080 提升至 4500（当前套件 226 files / 4559 tests，保留约 1.3% 余量），`vv.test.ts` 的下限断言同步提升至 4400，本体 `cj:minTests` 同步为 4500；因 `configHash` 随配置更新，刷新检测基线的 `configHash` / `generatedAt`（case 输出不变）。
 - CI 脚本与回归（`.github/scripts/assert-baseline-rationale.mjs`、`.github/scripts/assert-stage.mjs`、`.github/workflows/reusable-ci.yml`、`packages/verification/src/baseline-rationale.test.ts`）：基线 / 阈值理由守卫纳入 `packages/verification/src/analysis/loc-budget.test.ts` 并新增接受 / 拒绝回归；`assert-stage.mjs` 校验 manifest 的 `configHash` / `corpusHash` 必须为 64 位小写十六进制 SHA-256，并按排序键 JSON 规范计算哈希。
 - 文档同步：更新 `.github/{PULL_REQUEST_TEMPLATE,GITHUB}.md`、`docs/verification-validation.md`、`packages/verification/README.md` 与 `CHANGELOG.md`；`tsc -b`、oxlint、oxfmt 与完整 Vitest 226 files / 4559 tests 全部通过，GitHub Actions CI 验证 Node floor 与六阶段 V&V gate。
 
-> 本批次按逻辑独立的原子提交拆分，顺序为：V&V 测试下限（config / 下限断言）→ 本体下限事实 → CI 基线理由守卫 → CI 阶段证据校验加固 → 文档同步 → CHANGELOG。
+> 本批次按逻辑独立的原子提交拆分，顺序为：V&V 测试下限（config / 下限断言）→ 本体下限事实 → 检测基线元数据刷新 → CI 基线理由守卫 → CI 阶段证据校验加固 → 文档同步 → CHANGELOG。
 
 #### 并行加固批次（第九轮，2026-12-17）
 
