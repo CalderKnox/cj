@@ -1,14 +1,37 @@
+/* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-unsafe-type-assertion, anti-slop/require-safety-comment-for-type-assertion -- guest crypto shims model arbitrary browser realm values */
 import type {
   GuestClass,
   GuestGlobal,
+  GuestObject,
   GuestValue,
   HelperBag,
 } from "./types.js";
 
 export const cryptoInstaller = Object.freeze({
   main: installCrypto,
-  helpers: [toBytes, sha256Bytes, isArrayBufferViewLike, at],
+  helpers: [readViewFields, toBytes, sha256Bytes, at],
 });
+
+/** Captured guest intrinsics and view accessors used by crypto helpers. */
+export interface CryptoIntrinsics {
+  readonly Uint8Array: typeof Uint8Array;
+  readonly Uint32Array: typeof Uint32Array;
+  readonly DataView: typeof DataView;
+  readonly floor: (value: number) => number;
+  readonly isView: (value: GuestValue) => boolean;
+  readonly typedBuffer: (view: GuestValue) => ArrayBufferLike;
+  readonly typedByteOffset: (view: GuestValue) => number;
+  readonly typedByteLength: (view: GuestValue) => number;
+  readonly dataViewBuffer: (view: GuestValue) => ArrayBufferLike;
+  readonly dataViewByteOffset: (view: GuestValue) => number;
+  readonly dataViewByteLength: (view: GuestValue) => number;
+  readonly bufferByteLength: (buffer: GuestValue) => number;
+  readonly createBytes: (
+    buffer: ArrayBufferLike,
+    byteOffset: number,
+    byteLength: number
+  ) => Uint8Array;
+}
 
 /**
  * crypto：确定性随机源 + 最小 SubtleCrypto 表面。
@@ -24,27 +47,111 @@ export function installCrypto(
 ) {
   void config;
 
+  const reflectApply = Reflect.apply;
+  const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+  const getterOf = function getterOf(target: GuestObject, key: string) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    const getter =
+      descriptor && "get" in descriptor ? descriptor.get : undefined;
+
+    if (typeof getter !== "function") {
+      throw new Error(`crypto bootstrap failed: missing ${key} getter`);
+    }
+
+    return getter;
+  };
+  const typedBufferGetter = getterOf(typedArrayPrototype, "buffer");
+  const typedByteOffsetGetter = getterOf(typedArrayPrototype, "byteOffset");
+  const typedByteLengthGetter = getterOf(typedArrayPrototype, "byteLength");
+  const dataViewBufferGetter = getterOf(DataView.prototype, "buffer");
+  const dataViewByteOffsetGetter = getterOf(DataView.prototype, "byteOffset");
+  const dataViewByteLengthGetter = getterOf(DataView.prototype, "byteLength");
+  const arrayBufferByteLengthGetter = getterOf(
+    ArrayBuffer.prototype,
+    "byteLength"
+  );
+  const sharedArrayBufferByteLengthGetter =
+    typeof SharedArrayBuffer === "function"
+      ? getterOf(SharedArrayBuffer.prototype, "byteLength")
+      : null;
+  const ArrayBufferCtor = ArrayBuffer;
+  const arrayBufferIsView = ArrayBuffer.isView;
+  const Uint8ArrayCtor = Uint8Array;
+  const Uint32ArrayCtor = Uint32Array;
+  const DataViewCtor = DataView;
+  const NativePromise = Promise;
+  const promiseResolve = Promise.resolve;
+  const promiseReject = Promise.reject;
+  const mathFloor = Math.floor;
+  const readGetter = function readGetter(
+    getter: (...args: never[]) => unknown,
+    receiver: GuestValue
+  ) {
+    return reflectApply(getter, receiver, []);
+  };
+  const intrinsics: CryptoIntrinsics = {
+    Uint8Array: Uint8ArrayCtor,
+    Uint32Array: Uint32ArrayCtor,
+    DataView: DataViewCtor,
+    floor: mathFloor,
+    isView(value) {
+      return Boolean(reflectApply(arrayBufferIsView, ArrayBufferCtor, [value]));
+    },
+    typedBuffer(view) {
+      return readGetter(typedBufferGetter, view);
+    },
+    typedByteOffset(view) {
+      return readGetter(typedByteOffsetGetter, view);
+    },
+    typedByteLength(view) {
+      return readGetter(typedByteLengthGetter, view);
+    },
+    dataViewBuffer(view) {
+      return readGetter(dataViewBufferGetter, view);
+    },
+    dataViewByteOffset(view) {
+      return readGetter(dataViewByteOffsetGetter, view);
+    },
+    dataViewByteLength(view) {
+      return readGetter(dataViewByteLengthGetter, view);
+    },
+    bufferByteLength(buffer) {
+      try {
+        return readGetter(arrayBufferByteLengthGetter, buffer);
+      } catch (error) {
+        if (!sharedArrayBufferByteLengthGetter) {
+          throw error;
+        }
+
+        return readGetter(sharedArrayBufferByteLengthGetter, buffer);
+      }
+    },
+    createBytes(buffer, byteOffset, byteLength) {
+      return new Uint8ArrayCtor(buffer, byteOffset, byteLength);
+    },
+  };
+  const resolvePromise = function resolvePromise(value: GuestValue) {
+    return reflectApply(promiseResolve, NativePromise, [value]);
+  };
+  const rejectPromise = function rejectPromise(error: GuestValue) {
+    return reflectApply(promiseReject, NativePromise, [error]);
+  };
+
   const Crypto: GuestClass = h.defineClass("Crypto");
 
   function fillRandom(array: GuestValue, random: () => number) {
-    if (!isArrayBufferViewLike(array)) {
-      throw new TypeError(
-        "Failed to execute 'getRandomValues': parameter 1 is not of type 'ArrayBufferView'."
-      );
-    }
+    const fields = readViewFields(
+      array,
+      intrinsics,
+      "Failed to execute 'getRandomValues': parameter 1 is not of type 'ArrayBufferView'."
+    );
 
-    if (array.byteLength > 65_536) {
+    if (fields.byteLength > 65_536) {
       throw new Error("QuotaExceededError: The quota has been exceeded.");
     }
 
-    const bytes = new Uint8Array(
-      array.buffer,
-      array.byteOffset,
-      array.byteLength
-    );
-
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(random() * 256);
+    for (let i = 0; i < fields.bytes.length; i++) {
+      fields.bytes[i] = intrinsics.floor(random() * 256);
     }
 
     return array;
@@ -58,7 +165,7 @@ export function installCrypto(
       const bytes = [];
 
       for (let i = 0; i < 16; i++) {
-        bytes.push(Math.floor(h.entropyRandom() * 256));
+        bytes.push(intrinsics.floor(h.entropyRandom() * 256));
       }
 
       bytes[6] = (at(bytes, 6) & 0x0f) | 0x40;
@@ -79,7 +186,7 @@ export function installCrypto(
   const SubtleCrypto: GuestClass = h.defineClass("SubtleCrypto");
   const subtle = Object.create(SubtleCrypto.prototype);
   const notSupported = function notSupported() {
-    return Promise.reject(
+    return rejectPromise(
       new Error(
         "NotSupportedError: operation is not available in this sandbox."
       )
@@ -95,15 +202,21 @@ export function installCrypto(
       const name =
         typeof algorithm === "string" ? algorithm : String(algorithmName || "");
       const normalized = name.toUpperCase().replaceAll(/[-_]/g, "");
-      const bytes = toBytes(data);
+      let bytes: Uint8Array;
+
+      try {
+        bytes = toBytes(data, intrinsics);
+      } catch (error) {
+        return rejectPromise(error as GuestValue);
+      }
 
       if (normalized !== "SHA256") {
-        return Promise.reject(
+        return rejectPromise(
           new Error("NotSupportedError: only SHA-256 digest is available.")
         );
       }
 
-      return Promise.resolve(sha256Bytes(bytes).buffer);
+      return resolvePromise(sha256Bytes(bytes, intrinsics).buffer);
     },
     generateKey: notSupported,
     importKey: notSupported,
@@ -138,19 +251,91 @@ export function installCrypto(
   h.define(g, "Crypto", Crypto, { enumerable: true });
 }
 
-function toBytes(data: GuestValue) {
-  if (data instanceof ArrayBuffer) {
-    return new Uint8Array(data);
+function readViewFields(
+  value: GuestValue,
+  intrinsics: CryptoIntrinsics,
+  message: string
+) {
+  if (!intrinsics.isView(value)) {
+    throw new TypeError(message);
   }
-  if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+
+  try {
+    buffer = intrinsics.typedBuffer(value);
+    byteOffset = intrinsics.typedByteOffset(value);
+    byteLength = intrinsics.typedByteLength(value);
+  } catch {
+    try {
+      buffer = intrinsics.dataViewBuffer(value);
+      byteOffset = intrinsics.dataViewByteOffset(value);
+      byteLength = intrinsics.dataViewByteLength(value);
+    } catch {
+      throw new TypeError(message);
+    }
   }
-  throw new TypeError(
-    "Failed to execute 'digest': parameter 2 is not of type 'BufferSource'."
-  );
+
+  if (
+    typeof byteOffset !== "number" ||
+    !Number.isInteger(byteOffset) ||
+    byteOffset < 0 ||
+    typeof byteLength !== "number" ||
+    !Number.isInteger(byteLength) ||
+    byteLength < 0
+  ) {
+    throw new TypeError(message);
+  }
+
+  let bytes: Uint8Array;
+
+  try {
+    bytes = intrinsics.createBytes(buffer, byteOffset, byteLength);
+  } catch {
+    throw new TypeError(message);
+  }
+
+  if (bytes.byteLength !== byteLength) {
+    throw new TypeError(message);
+  }
+
+  return { buffer, byteOffset, byteLength, bytes };
 }
 
-function sha256Bytes(bytes: Uint8Array) {
+function toBytes(data: GuestValue, intrinsics: CryptoIntrinsics) {
+  const message =
+    "Failed to execute 'digest': parameter 2 is not of type 'BufferSource'.";
+
+  if (intrinsics.isView(data)) {
+    return readViewFields(data, intrinsics, message).bytes;
+  }
+
+  let byteLength: number;
+
+  try {
+    byteLength = intrinsics.bufferByteLength(data);
+  } catch {
+    throw new TypeError(message);
+  }
+
+  if (
+    typeof byteLength !== "number" ||
+    !Number.isInteger(byteLength) ||
+    byteLength < 0
+  ) {
+    throw new TypeError(message);
+  }
+
+  try {
+    return intrinsics.createBytes(data as ArrayBufferLike, 0, byteLength);
+  } catch {
+    throw new TypeError(message);
+  }
+}
+
+function sha256Bytes(bytes: Uint8Array, intrinsics: CryptoIntrinsics) {
   const K = [
     0x42_8a_2f_98, 0x71_37_44_91, 0xb5_c0_fb_cf, 0xe9_b5_db_a5, 0x39_56_c2_5b,
     0x59_f1_11_f1, 0x92_3f_82_a4, 0xab_1c_5e_d5, 0xd8_07_aa_98, 0x12_83_5b_01,
@@ -171,14 +356,14 @@ function sha256Bytes(bytes: Uint8Array) {
     0x9b_05_68_8c, 0x1f_83_d9_ab, 0x5b_e0_cd_19,
   ];
   const length = bytes.length;
-  const padded = new Uint8Array(((length + 9 + 63) >> 6) << 6);
+  const padded = new intrinsics.Uint8Array(((length + 9 + 63) >> 6) << 6);
   padded.set(bytes);
   padded[length] = 0x80;
-  const view = new DataView(padded.buffer);
+  const view = new intrinsics.DataView(padded.buffer);
   view.setUint32(padded.length - 4, (length * 8) >>> 0, false);
   view.setUint32(padded.length - 8, Math.floor(length / 0x20_00_00_00), false);
 
-  const words = new Uint32Array(64);
+  const words = new intrinsics.Uint32Array(64);
   const rotate = (value: number, amount: number) =>
     (value >>> amount) | (value << (32 - amount));
 
@@ -232,8 +417,8 @@ function sha256Bytes(bytes: Uint8Array) {
     H[7] = (at(H, 7) + hWord) >>> 0;
   }
 
-  const output = new Uint8Array(32);
-  const outView = new DataView(output.buffer);
+  const output = new intrinsics.Uint8Array(32);
+  const outView = new intrinsics.DataView(output.buffer);
   for (let index = 0; index < 8; index++) {
     outView.setUint32(index * 4, at(H, index), false);
   }
@@ -248,23 +433,4 @@ function at(values: ArrayLike<number>, index: number) {
   }
 
   return value;
-}
-
-/** Structural view of an ArrayBuffer view accepted by getRandomValues. */
-export interface ArrayBufferViewLike {
-  readonly buffer: ArrayBufferLike;
-  readonly byteOffset: number;
-  readonly byteLength: number;
-}
-
-function isArrayBufferViewLike(
-  value: GuestValue
-): value is ArrayBufferViewLike {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    typeof Reflect.get(value, "byteLength") === "number" &&
-    typeof Reflect.get(value, "byteOffset") === "number" &&
-    typeof Reflect.get(value, "buffer") === "object"
-  );
 }
