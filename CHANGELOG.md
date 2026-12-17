@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### 文档
+
+- [README](README.md) 按分析、重建和验证介绍 cj，说明如何选择模式、区分源码变化、验收状态与结构改善。
+- [分析与重建手册](docs/program-guide.md) 收录命令、库调用、改写示例和拒绝条件。[CLI](docs/cli.md) 与[还原规格](docs/restore-spec.md) 明确区分快速沙箱求值和 `--clean --sandbox` 预处理。本次只更新文档，不改变执行行为。
+
 ### 修正与维护
 
 #### V&V 证据与门禁加固（2026-12-17）
