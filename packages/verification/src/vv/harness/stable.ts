@@ -35,7 +35,63 @@ type Normalized =
  */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- evidence payloads are intentionally open JSON-like values
 export function stableStringify(value: unknown) {
-  return JSON.stringify(sortDeep(value));
+  let normalized: Normalized;
+
+  try {
+    normalized = sortDeep(value);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw error;
+    }
+
+    throw new TypeError(
+      `stableStringify cannot serialize value: ${errorMessage(error)}`,
+      { cause: error }
+    );
+  }
+
+  if (
+    normalized === undefined ||
+    typeof normalized === "function" ||
+    typeof normalized === "symbol"
+  ) {
+    throw new TypeError(
+      "stableStringify cannot serialize a non-JSON root value"
+    );
+  }
+
+  const serialized = JSON.stringify(normalized);
+
+  if (serialized === undefined) {
+    throw new TypeError(
+      "stableStringify cannot serialize a non-JSON root value"
+    );
+  }
+
+  return serialized;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorMessage(error: unknown) {
+  if (typeof error === "object" && error !== null) {
+    try {
+      if ("message" in error) {
+        const message: unknown = Reflect.get(error, "message");
+
+        if (message !== undefined && message !== null) {
+          return String(message);
+        }
+      }
+    } catch {
+      return "unprintable error";
+    }
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return "unprintable error";
+  }
 }
 
 /** 计算 UTF-8 文本的 SHA-256。 */
@@ -75,6 +131,10 @@ function sortDeep(
   stack = new Set<object>()
 ): Normalized {
   const resolved = resolveJsonValue(value, key);
+
+  if (typeof resolved === "bigint") {
+    throw new TypeError("stableStringify cannot serialize bigint values");
+  }
 
   if (Array.isArray(resolved)) {
     if (stack.has(resolved)) {

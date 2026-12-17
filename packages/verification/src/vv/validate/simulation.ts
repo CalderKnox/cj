@@ -14,23 +14,60 @@ export const simulationLane = {
   category: "validate",
   async run(ctx: StageContext) {
     const minimum = ctx.config.validate.simulation.minExpectedCases;
-
-    const cases = ctx.cases.filter(
-      (testCase) => testCase.expected?.value !== undefined
-    );
-
     const findings: LaneFinding[] = [];
-    let checked = 0;
-    let modelMismatched = 0;
-    let outputMismatched = 0;
 
-    for (const testCase of cases) {
-      const expected = testCase.expected;
+    if (!Number.isInteger(minimum) || minimum < 1) {
+      findings.push({
+        severity: "error",
+        code: "simulation-invalid-minimum",
+        message: `minExpectedCases 必须是正整数，实际为 ${String(minimum)}`,
+      });
+    }
 
-      if (expected === undefined) {
+    const expectedCases: {
+      testCase: (typeof ctx.cases)[number];
+      value: string;
+    }[] = [];
+    let invalidExpected = 0;
+
+    for (const testCase of ctx.cases) {
+      if (testCase.expected === undefined) {
         continue;
       }
 
+      const expected: unknown = testCase.expected;
+      const value =
+        typeof expected === "object" && expected !== null
+          ? Reflect.get(expected, "value")
+          : undefined;
+
+      if (typeof value !== "string") {
+        invalidExpected++;
+        findings.push({
+          severity: "error",
+          code: "simulation-invalid-expected",
+          file: testCase.id,
+          message: "expected 模型必须包含字符串 value",
+          evidence: { value: typeof value === "string" ? value : null },
+        });
+        continue;
+      }
+
+      expectedCases.push({ testCase, value });
+    }
+
+    let checked = 0;
+    let modelMismatched = 0;
+    let outputMismatched = 0;
+    const divergentCases: {
+      id: string;
+      expected: string;
+      differentialReason: string | null;
+      original: ReturnType<typeof executionSnapshot>;
+      transformed: ReturnType<typeof executionSnapshot> | null;
+    }[] = [];
+
+    for (const { testCase, value } of expectedCases) {
       const options = {
         timeoutMs: ctx.config.execute.timeoutMs,
         maxDepth: ctx.config.execute.maxDepth,
@@ -45,7 +82,7 @@ export const simulationLane = {
       // 就应当不同；其余 case 才校验模型与原程序一致。
       if (
         !intendedDivergence &&
-        (original.truncated || original.value !== expected.value)
+        (original.truncated || original.value !== value)
       ) {
         modelMismatched++;
         findings.push({
@@ -54,7 +91,7 @@ export const simulationLane = {
           file: testCase.id,
           message: "expected 模型与原程序不一致",
           evidence: {
-            expected: expected.value,
+            expected: value,
             original: executionSnapshot(original),
           },
         });
@@ -71,49 +108,82 @@ export const simulationLane = {
           file: testCase.id,
           message: outcome.error.message,
         });
+
+        if (intendedDivergence) {
+          divergentCases.push({
+            id: testCase.id,
+            expected: value,
+            differentialReason:
+              testCase.capabilities?.differentialReason ?? null,
+            original: executionSnapshot(original),
+            transformed: null,
+          });
+        }
+
         continue;
       }
 
       const transformed = execute(outcome.output, options);
       checked++;
 
-      if (transformed.truncated || transformed.value !== expected.value) {
+      if (intendedDivergence) {
+        divergentCases.push({
+          id: testCase.id,
+          expected: value,
+          differentialReason: testCase.capabilities?.differentialReason ?? null,
+          original: executionSnapshot(original),
+          transformed: executionSnapshot(transformed),
+        });
+      }
+
+      if (transformed.truncated || transformed.value !== value) {
         outputMismatched++;
         findings.push({
           severity: "error",
           code: "simulation-output-mismatch",
           file: testCase.id,
-          message: `输出不符合模型：期望 ${truncate(expected.value, 200)}`,
-          evidence: { transformed: executionSnapshot(transformed) },
+          message: `输出不符合模型：期望 ${truncate(value, 200)}`,
+          evidence: {
+            expected: value,
+            transformed: executionSnapshot(transformed),
+          },
         });
       }
     }
 
-    const coverageOk = checked >= minimum;
+    const coverageOk =
+      Number.isInteger(minimum) && minimum >= 1 && checked >= minimum;
+
+    if (!coverageOk) {
+      findings.push({
+        severity: "error",
+        code: "simulation-insufficient-coverage",
+        message: `expected 模型覆盖 ${checked} 个 case，低于最低要求 ${String(
+          minimum
+        )}`,
+      });
+    }
+
+    const failed =
+      modelMismatched > 0 ||
+      outputMismatched > 0 ||
+      invalidExpected > 0 ||
+      !coverageOk;
 
     return {
-      status:
-        modelMismatched > 0 || outputMismatched > 0 || !coverageOk
-          ? "fail"
-          : "pass",
+      status: failed ? "fail" : "pass",
       summary: {
-        modelCases: cases.length,
+        modelCases: expectedCases.length,
+        invalidExpected,
         checked,
         minimum,
         coverageOk,
         modelMismatched,
         outputMismatched,
+        divergentCases: divergentCases.length,
+        divergences: divergentCases,
       },
-      findings: coverageOk
-        ? findings
-        : [
-            ...findings,
-            {
-              severity: "error",
-              code: "simulation-insufficient-coverage",
-              message: `expected 模型覆盖 ${checked} 个 case，低于最低要求 ${minimum}`,
-            },
-          ],
+      findings,
     };
   },
 };

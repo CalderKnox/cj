@@ -6,6 +6,11 @@ import { execute } from "../harness/execute.js";
 import { truncate } from "../harness/stable.js";
 import type { LaneFinding } from "../lanes.js";
 
+const SOLVER_TIMEOUT_MS = 5_000;
+const SOLVER_RLIMIT = 20_000_000;
+const MINIMUM_LAWS = 6;
+const MINIMUM_SPOT_CHECKS = 8;
+
 /**
  * 形式化验证：用 z3 证明去混淆规则所依赖的代数律对**所有输入**成立
  * （UNSAT 取反），再用具体实例做运行时 spot check。
@@ -89,7 +94,26 @@ export const formalLane = {
         severity: "error",
         code: "formal-law-failed",
         file: law.id,
-        message: `z3 结果为 ${law.result}（应为 unsat）`,
+        message:
+          law.result === "unknown"
+            ? `z3 结果为 unknown（应为 unsat）${law.reason ? `: ${law.reason}` : ""}`
+            : `z3 结果为 ${law.result}（应为 unsat）`,
+        evidence: {
+          result: law.result,
+          reason: law.reason ?? null,
+          timeoutMs: SOLVER_TIMEOUT_MS,
+          rlimit: SOLVER_RLIMIT,
+        },
+      });
+    }
+
+    const lawsCoverageOk = laws.length >= MINIMUM_LAWS;
+
+    if (!lawsCoverageOk) {
+      findings.push({
+        severity: "error",
+        code: "formal-insufficient-laws",
+        message: `已证明律数 ${laws.length}，低于最低要求 ${MINIMUM_LAWS}`,
       });
     }
 
@@ -108,14 +132,30 @@ export const formalLane = {
       });
     }
 
+    const spotCoverageOk = spotChecks.length >= MINIMUM_SPOT_CHECKS;
+
+    if (!spotCoverageOk) {
+      findings.push({
+        severity: "error",
+        code: "formal-insufficient-spot-checks",
+        message: `spot check 数 ${spotChecks.length}，低于最低要求 ${MINIMUM_SPOT_CHECKS}`,
+      });
+    }
+
     return {
       status: findings.length > 0 ? "fail" : "pass",
       summary: {
         laws: laws.length,
         proved: laws.filter((law) => law.status === "pass").length,
+        minimumLaws: MINIMUM_LAWS,
+        lawsCoverageOk,
         spotChecks: spotChecks.length,
         spotChecksPassed: spotChecks.filter((entry) => entry.status === "pass")
           .length,
+        minimumSpotChecks: MINIMUM_SPOT_CHECKS,
+        spotCoverageOk,
+        timeoutMs: SOLVER_TIMEOUT_MS,
+        rlimit: SOLVER_RLIMIT,
       },
       checks: [...laws, ...spotChecks],
       findings,
@@ -129,15 +169,27 @@ async function prove<N extends string>(
   negatedFormula: Bool<N>
 ) {
   const solver = new Solver();
+  solver.set("timeout", SOLVER_TIMEOUT_MS);
+  solver.set("rlimit", SOLVER_RLIMIT);
   solver.add(negatedFormula);
   const result = await solver.check();
+  const reason = result === "unknown" ? unknownReason(solver) : null;
 
   return {
     id,
     kind: "law",
     result,
     status: result === "unsat" ? "pass" : "fail",
+    ...(reason ? { reason } : {}),
   };
+}
+
+function unknownReason(solver: { reasonUnknown: () => string }) {
+  try {
+    return solver.reasonUnknown() || null;
+  } catch {
+    return null;
+  }
 }
 
 const messageOf: <T>(error: T) => string = (error) => {

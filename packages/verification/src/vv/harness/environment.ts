@@ -14,6 +14,14 @@ export interface EnvironmentPackage {
   version: string | null;
 }
 
+/** 单个工具链版本的解析来源。 */
+export interface ToolVersionProvenance {
+  declared: string | null;
+  resolved: string | null;
+  source: "installed" | "missing" | "invalid";
+  path: string | null;
+}
+
 /** git 仓库指纹；仓库缺失或 git 不可用时字段降级为 null。 */
 export interface EnvironmentGit {
   available: boolean;
@@ -23,12 +31,19 @@ export interface EnvironmentGit {
   reason?: string | null;
 }
 
+/** 工作树中单个路径的不可读原因。 */
+export interface EnvironmentWorktreeIssue {
+  path: string;
+  reason: string;
+}
+
 /** 工作树内容指纹；无法计算时记录原因。 */
 export interface EnvironmentWorktree {
   available: boolean;
   hash: string | null;
   files: number | null;
   reason?: string | null;
+  issues?: EnvironmentWorktreeIssue[];
 }
 
 /** 一次 V&V 运行的可复现环境指纹。 */
@@ -39,6 +54,7 @@ export interface VvEnvironment {
   timezone: string | null;
   package: EnvironmentPackage;
   toolVersions: Record<string, string | null>;
+  toolVersionProvenance?: Record<string, ToolVersionProvenance>;
   git: EnvironmentGit;
   worktree?: EnvironmentWorktree;
 }
@@ -50,6 +66,16 @@ export interface VvEnvironment {
  */
 const WORKTREE_EXCLUDES = ["${CLAUDE_PROJECT_DIR}/", ".open-ontologies/"];
 
+const TOOL_NAMES = [
+  "@babel/core",
+  "@babel/parser",
+  "vitest",
+  "quickjs-wasi",
+] as const;
+
+const GIT_TIMEOUT_MS = 30_000;
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 /**
  * 证据必须绑定运行环境：同一份代码在不同 Node / 工具版本下可能产生不同
  * 输出。这里记录可复现所需的最小环境指纹。
@@ -57,6 +83,21 @@ const WORKTREE_EXCLUDES = ["${CLAUDE_PROJECT_DIR}/", ".open-ontologies/"];
 export function collectEnvironment(options: { readonly cwd?: string } = {}) {
   const cwd = options.cwd ?? process.cwd();
   const packageJson = readPackageJson(cwd);
+  const toolVersions: Record<string, string | null> = {};
+  const toolVersionProvenance: Record<string, ToolVersionProvenance> = {};
+
+  for (const name of TOOL_NAMES) {
+    const declared = declaredVersion(packageJson, name);
+    const installed = resolveInstalledVersion(cwd, name);
+
+    toolVersions[name] = installed.version;
+    toolVersionProvenance[name] = {
+      declared,
+      resolved: installed.version,
+      source: installed.source,
+      path: installed.path,
+    };
+  }
 
   const environment: VvEnvironment = {
     node: process.version,
@@ -67,12 +108,8 @@ export function collectEnvironment(options: { readonly cwd?: string } = {}) {
       name: stringOrNull(packageJson?.name),
       version: stringOrNull(packageJson?.version),
     },
-    toolVersions: {
-      "@babel/core": versionOf(packageJson, "@babel/core"),
-      "@babel/parser": versionOf(packageJson, "@babel/parser"),
-      vitest: versionOf(packageJson, "vitest"),
-      "quickjs-wasi": versionOf(packageJson, "quickjs-wasi"),
-    },
+    toolVersions,
+    toolVersionProvenance,
     git: collectGit(cwd),
     worktree: collectWorktree(cwd),
   };
@@ -93,12 +130,16 @@ export function collectWorktree(cwd: string = process.cwd()) {
     "--exclude-standard",
   ]);
 
-  if (listed.error) {
-    return unavailableWorktree("git-command-unavailable");
+  if (listed.failure) {
+    return unavailableWorktree(listed.failure);
   }
 
   if (listed.status !== 0) {
-    return unavailableWorktree("not-a-git-repository");
+    return unavailableWorktree(
+      /not a git repository/i.test(listed.stderr)
+        ? "not-a-git-repository"
+        : `git-ls-files-failed:${String(listed.status)}`
+    );
   }
 
   const paths = listed.stdout
@@ -107,34 +148,51 @@ export function collectWorktree(cwd: string = process.cwd()) {
     .sort();
 
   const root = path.resolve(cwd);
+  const issues: EnvironmentWorktreeIssue[] = [];
   const entries = paths.map((relative) => {
+    const target = path.resolve(root, relative);
+
+    if (target === root || !target.startsWith(`${root}${path.sep}`)) {
+      const reason = "path-escape";
+
+      issues.push({ path: relative, reason });
+
+      return { path: relative, hash: null, reason };
+    }
+
     try {
-      const target = path.resolve(root, relative);
-
-      if (target === root || !target.startsWith(`${root}${path.sep}`)) {
-        return { path: relative, hash: "invalid" };
-      }
-
       const stat = fs.lstatSync(target);
 
       if (stat.isSymbolicLink()) {
-        const link = fs.readlinkSync(target);
+        try {
+          const link = fs.readlinkSync(target);
 
-        return {
-          path: relative,
-          hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
-        };
+          return {
+            path: relative,
+            hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
+          };
+        } catch (error) {
+          return failedEntry(relative, "readlink", fsErrorCode(error), issues);
+        }
       }
 
       if (!stat.isFile()) {
-        return { path: relative, hash: "missing" };
+        const reason = "not-a-file";
+
+        issues.push({ path: relative, reason });
+
+        return { path: relative, hash: null, reason };
       }
 
-      const content = fs.readFileSync(target);
+      try {
+        const content = fs.readFileSync(target);
 
-      return { path: relative, hash: sha256Bytes(content) };
-    } catch {
-      return { path: relative, hash: "missing" };
+        return { path: relative, hash: sha256Bytes(content) };
+      } catch (error) {
+        return failedEntry(relative, "read", fsErrorCode(error), issues);
+      }
+    } catch (error) {
+      return failedEntry(relative, "lstat", fsErrorCode(error), issues);
     }
   });
 
@@ -142,10 +200,37 @@ export function collectWorktree(cwd: string = process.cwd()) {
     available: true,
     hash: hashJson(entries),
     files: entries.length,
-    reason: null,
+    reason: issues[0]?.reason ?? null,
+    ...(issues.length === 0 ? {} : { issues }),
   };
 
   return worktree;
+}
+
+function failedEntry(
+  relative: string,
+  operation: string,
+  errorCode: string,
+  issues: EnvironmentWorktreeIssue[]
+) {
+  const reason = `${operation}:${errorCode}`;
+
+  issues.push({ path: relative, reason });
+
+  return { path: relative, hash: null, reason };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function fsErrorCode(error: unknown) {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code: unknown = Reflect.get(error, "code");
+
+    if (typeof code === "string" && code.length > 0) {
+      return code;
+    }
+  }
+
+  return "error";
 }
 
 function isExcluded(relative: string) {
@@ -167,12 +252,16 @@ function unavailableWorktree(reason: string) {
 export function collectGit(cwd: string) {
   const inside = spawnGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
 
-  if (inside.error) {
-    return unavailable("git-command-unavailable");
+  if (inside.failure) {
+    return unavailable(inside.failure);
   }
 
   if (inside.status !== 0) {
-    return unavailable("not-a-git-repository");
+    return unavailable(
+      /not a git repository/i.test(inside.stderr)
+        ? "not-a-git-repository"
+        : `git-rev-parse-failed:${String(inside.status)}`
+    );
   }
 
   if (inside.stdout.trim() !== "true") {
@@ -182,16 +271,37 @@ export function collectGit(cwd: string) {
   const commit = git(cwd, ["rev-parse", "HEAD"]);
   const branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const status = git(cwd, ["status", "--porcelain"]);
+  const failureReason = firstFailure(commit, branch, status);
 
   const fingerprint: EnvironmentGit = {
     available: true,
-    commit: commit || null,
-    branch: branch || null,
-    dirty: status === null ? null : status.length > 0,
-    reason: commit ? null : "no-commits",
+    commit: commit.ok ? commit.value || null : null,
+    branch: branch.ok ? branch.value || null : null,
+    dirty: status.ok ? status.value.length > 0 : null,
+    reason: failureReason ?? (commit.ok && commit.value ? null : "no-commits"),
   };
 
   return fingerprint;
+}
+
+function firstFailure(
+  commit: GitTextResult,
+  branch: GitTextResult,
+  status: GitTextResult
+) {
+  if (!commit.ok) {
+    return commit.reason === "no-commits" ? null : commit.reason;
+  }
+
+  if (!branch.ok) {
+    return branch.reason;
+  }
+
+  if (!status.ok) {
+    return status.reason;
+  }
+
+  return null;
 }
 
 function unavailable(reason: string) {
@@ -206,23 +316,77 @@ function unavailable(reason: string) {
   return fingerprint;
 }
 
+type GitTextResult =
+  | { ok: true; value: string }
+  | { ok: false; reason: string };
+
 function spawnGit(cwd: string, args: readonly string[]) {
-  return spawnSync("git", args, {
+  const result = spawnSync("git", args, {
     cwd,
     encoding: "utf-8",
-    timeout: 5000,
-    maxBuffer: 1024 * 1024,
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER,
   });
+
+  return {
+    stdout: typeof result.stdout === "string" ? result.stdout : "",
+    stderr: typeof result.stderr === "string" ? result.stderr : "",
+    status: result.status,
+    failure: spawnFailure(result.error),
+  };
+}
+
+function spawnFailure(error: Error | undefined) {
+  if (!error) {
+    return null;
+  }
+
+  const code =
+    "code" in error && typeof error.code === "string" ? error.code : "";
+
+  switch (code) {
+    case "ENOENT": {
+      return "git-command-unavailable";
+    }
+    case "EACCES": {
+      return "git-command-not-executable";
+    }
+    case "ETIMEDOUT": {
+      return "git-command-timeout";
+    }
+    case "ENOBUFS": {
+      return "git-output-truncated";
+    }
+    default: {
+      return code ? `git-command-failed:${code}` : "git-command-failed";
+    }
+  }
 }
 
 function git(cwd: string, args: readonly string[]) {
   const result = spawnGit(cwd, args);
 
-  if (result.error || result.status !== 0) {
-    return null;
+  if (result.failure) {
+    const failure: GitTextResult = { ok: false, reason: result.failure };
+
+    return failure;
   }
 
-  return result.stdout.trim();
+  if (result.status !== 0) {
+    const reason =
+      /unknown revision|needed a single revision|bad revision/i.test(
+        result.stderr
+      )
+        ? "no-commits"
+        : `git-command-failed:${String(result.status)}`;
+    const failure: GitTextResult = { ok: false, reason };
+
+    return failure;
+  }
+
+  const success: GitTextResult = { ok: true, value: result.stdout.trim() };
+
+  return success;
 }
 
 function readPackageJson(cwd: string) {
@@ -239,7 +403,7 @@ function readPackageJson(cwd: string) {
   }
 }
 
-function versionOf(packageJson: JsonRecord | null, name: string) {
+function declaredVersion(packageJson: JsonRecord | null, name: string) {
   if (!packageJson) {
     return null;
   }
@@ -249,6 +413,61 @@ function versionOf(packageJson: JsonRecord | null, name: string) {
     stringOrNull(dependenciesOf(packageJson, "dependencies")[name]) ??
     null
   );
+}
+
+function resolveInstalledVersion(cwd: string, name: string) {
+  let directory = path.resolve(cwd);
+  const relativePath = path.join(
+    "node_modules",
+    ...name.split("/"),
+    "package.json"
+  );
+
+  for (;;) {
+    const candidate = path.join(directory, relativePath);
+
+    if (fs.existsSync(candidate)) {
+      try {
+        const parsed: unknown = JSON.parse(fs.readFileSync(candidate, "utf-8"));
+
+        if (
+          isRecord(parsed) &&
+          typeof parsed.version === "string" &&
+          parsed.version
+        ) {
+          return {
+            version: parsed.version,
+            source: "installed" as const,
+            path: normalizePath(path.relative(path.resolve(cwd), candidate)),
+          };
+        }
+      } catch {
+        return {
+          version: null,
+          source: "invalid" as const,
+          path: normalizePath(path.relative(path.resolve(cwd), candidate)),
+        };
+      }
+
+      return {
+        version: null,
+        source: "invalid" as const,
+        path: normalizePath(path.relative(path.resolve(cwd), candidate)),
+      };
+    }
+
+    const parent = path.dirname(directory);
+
+    if (parent === directory) {
+      return { version: null, source: "missing" as const, path: null };
+    }
+
+    directory = parent;
+  }
+}
+
+function normalizePath(value: string) {
+  return value.split(path.sep).join("/");
 }
 
 function dependenciesOf(

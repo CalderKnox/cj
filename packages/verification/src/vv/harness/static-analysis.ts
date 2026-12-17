@@ -282,17 +282,27 @@ export function collectTaintInfo(ast: t.File) {
 /** 用压缩生成后的字节数衡量“信息量”，避免格式化差异污染体积指标。 */
 export function compactCode(ast: t.File) {
   try {
-    return generate(ast, { compact: true, minified: true, comments: false });
-  } catch {
-    return null;
+    const code = generate(ast, {
+      compact: true,
+      minified: true,
+      comments: false,
+    });
+
+    if (typeof code !== "string") {
+      throw new TypeError("compact generator returned no code");
+    }
+
+    return code;
+  } catch (error) {
+    throw new Error(`Compact code generation failed: ${errorMessage(error)}`, {
+      cause: error,
+    });
   }
 }
 
-/** 压缩生成后的字节数；生成失败返回 null。 */
+/** 压缩生成后的字节数；生成失败时抛出错误。 */
 export function compactByteLength(ast: t.File) {
-  const code = compactCode(ast);
-
-  return code == null ? null : Buffer.byteLength(code, "utf-8");
+  return Buffer.byteLength(compactCode(ast), "utf-8");
 }
 
 /**
@@ -323,8 +333,8 @@ export function analyzeCode(code: string, options: ParseOptions = {}) {
     parse: parsed,
     hash: sha256(code),
     bytes,
-    compactBytes: compact == null ? null : Buffer.byteLength(compact, "utf-8"),
-    compactHash: compact == null ? null : sha256(compact),
+    compactBytes: Buffer.byteLength(compact, "utf-8"),
+    compactHash: sha256(compact),
     features: collectFeatures(ast),
     directives: collectDirectives(ast),
     risks: collectRisks(ast),
@@ -341,12 +351,36 @@ export function createAnalyzer(cwd?: string) {
   const cache = new Map<string, ReturnType<typeof analyzeCode>>();
 
   return function analyze(code: string, options: ParseOptions = {}) {
-    const key = `${sha256(code)}:${sha256(stableStringify(options))}`;
+    let normalized: ParseOptions;
+
+    try {
+      normalized = normalizeOptions(options);
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw error;
+      }
+
+      throw new TypeError(`Invalid analyzer options: ${errorMessage(error)}`, {
+        cause: error,
+      });
+    }
+
+    let optionsKey: string;
+
+    try {
+      optionsKey = stableStringify(normalized);
+    } catch (error) {
+      throw new TypeError(`Invalid analyzer options: ${errorMessage(error)}`, {
+        cause: error,
+      });
+    }
+
+    const key = `${sha256(code)}:${sha256(optionsKey)}`;
 
     const cached = cache.get(key);
 
     if (cached === undefined) {
-      const result = analyzeCode(code, options);
+      const result = analyzeCode(code, normalized);
       cache.set(key, result);
 
       return result;
@@ -354,6 +388,103 @@ export function createAnalyzer(cwd?: string) {
 
     return cached;
   };
+}
+
+const ANALYZE_OPTION_KEYS = new Set([
+  "sourceType",
+  "parserPlugins",
+  "filename",
+  "attachComment",
+]);
+
+function normalizeOptions(value: ParseOptions) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("Analyzer options must be a plain object");
+  }
+
+  for (const key of Object.keys(value)) {
+    if (!ANALYZE_OPTION_KEYS.has(key)) {
+      throw new TypeError(`Unknown analyzer option: ${key}`);
+    }
+  }
+
+  const result: ParseOptions = {};
+  const sourceType: unknown = Reflect.get(value, "sourceType");
+
+  if (sourceType !== undefined) {
+    if (
+      sourceType !== "script" &&
+      sourceType !== "module" &&
+      sourceType !== "unambiguous"
+    ) {
+      throw new TypeError(
+        "Analyzer option sourceType must be script, module or unambiguous"
+      );
+    }
+
+    result.sourceType = sourceType;
+  }
+
+  const filename: unknown = Reflect.get(value, "filename");
+
+  if (filename !== undefined) {
+    if (typeof filename !== "string") {
+      throw new TypeError("Analyzer option filename must be a string");
+    }
+
+    result.filename = filename;
+  }
+
+  const attachComment: unknown = Reflect.get(value, "attachComment");
+
+  if (attachComment !== undefined) {
+    if (typeof attachComment !== "boolean") {
+      throw new TypeError("Analyzer option attachComment must be a boolean");
+    }
+
+    result.attachComment = attachComment;
+  }
+
+  const rawPlugins: unknown = Reflect.get(value, "parserPlugins");
+
+  if (rawPlugins !== undefined) {
+    if (!Array.isArray(rawPlugins)) {
+      throw new TypeError("Analyzer option parserPlugins must be an array");
+    }
+
+    const plugins: (string | ParserPlugin)[] = [];
+
+    // SAFETY: Array.isArray() checked this is an array; entries are validated below.
+    const pluginEntries: readonly unknown[] = rawPlugins;
+
+    for (const plugin of pluginEntries) {
+      if (typeof plugin === "string") {
+        plugins.push(plugin);
+        continue;
+      }
+
+      if (
+        !Array.isArray(plugin) ||
+        plugin.length !== 2 ||
+        typeof plugin[0] !== "string" ||
+        typeof plugin[1] !== "object" ||
+        plugin[1] === null ||
+        Array.isArray(plugin[1])
+      ) {
+        throw new TypeError(
+          "Analyzer option parserPlugins entries must be strings or [name, options]"
+        );
+      }
+
+      // SAFETY: the entry was checked above to be a [name, options?] tuple;
+      // stableStringify() below rejects non-serializable plugin options.
+      plugins.push(plugin as ParserPlugin);
+    }
+
+    result.parserPlugins = plugins;
+  }
+
+  return result;
 }
 
 function zeroCounts<K extends string>(keys: readonly K[]) {
@@ -416,6 +547,29 @@ function isFromCharCode(callee: t.Node | null | undefined) {
     callee.property?.type === "Identifier" &&
     callee.property.name === "fromCharCode"
   );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorMessage(error: unknown) {
+  if (typeof error === "object" && error !== null) {
+    try {
+      if ("message" in error) {
+        const message: unknown = Reflect.get(error, "message");
+
+        if (message !== undefined && message !== null) {
+          return String(message);
+        }
+      }
+    } catch {
+      return "unprintable error";
+    }
+  }
+
+  try {
+    return String(error);
+  } catch {
+    return "unprintable error";
+  }
 }
 
 function directiveKind(type: string) {

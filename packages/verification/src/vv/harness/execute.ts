@@ -7,6 +7,7 @@ interface ExecuteOptions {
   filename?: string;
   maxDepth?: number;
   maxEntries?: number;
+  maxLogs?: number;
 }
 
 interface ExecuteBody {
@@ -16,6 +17,7 @@ interface ExecuteBody {
   logs: string[];
   timedOut: boolean;
   truncated: boolean;
+  logsTruncated: boolean;
 }
 
 const BOOTSTRAP_SCRIPT = new vm.Script(
@@ -24,22 +26,31 @@ const BOOTSTRAP_SCRIPT = new vm.Script(
   const record = host.record;
   const atobImpl = host.atob;
   const btoaImpl = host.btoa;
-  const messageOf = function (error) {
+  const makeError = function (error, fallback) {
+    let message = fallback;
+    let name = "Error";
     try {
-      if (error && typeof error === "object" && "message" in error) {
-        return String(error.message);
+      if (error && typeof error === "object") {
+        if ("message" in error) {
+          message = String(error.message);
+        }
+        if ("name" in error && typeof error.name === "string" && error.name) {
+          name = error.name;
+        }
       }
     } catch {
-      // Fall through to a fixed message below.
+      // Fall through to the fallback message and name below.
     }
-    return "host operation failed";
+    const wrapped = new Error(message);
+    wrapped.name = name;
+    return wrapped;
   };
   const logger = function (level) {
     return function (...args) {
       try {
         record(level, args);
       } catch (error) {
-        throw new Error(messageOf(error));
+        throw makeError(error, "host operation failed");
       }
     };
   };
@@ -61,7 +72,7 @@ const BOOTSTRAP_SCRIPT = new vm.Script(
       try {
         return atobImpl(String(value));
       } catch (error) {
-        throw new Error(messageOf(error));
+        throw makeError(error, "host operation failed");
       }
     },
     writable: true,
@@ -73,7 +84,7 @@ const BOOTSTRAP_SCRIPT = new vm.Script(
       try {
         return btoaImpl(String(value));
       } catch (error) {
-        throw new Error(messageOf(error));
+        throw makeError(error, "host operation failed");
       }
     },
     writable: true,
@@ -102,11 +113,24 @@ export function execute(code: string, options: ExecuteOptions = {}) {
   const filename = options.filename ?? "cj-vv-case.js";
   const maxDepth = options.maxDepth ?? 8;
   const maxEntries = options.maxEntries ?? 1000;
+  const maxLogs = options.maxLogs ?? 1000;
+
+  if (!Number.isInteger(maxLogs) || maxLogs < 0) {
+    throw new RangeError("maxLogs must be a non-negative integer");
+  }
 
   const logs: string[] = [];
   let truncated = false;
+  let logsTruncated = false;
 
   const record = (level: string, args: readonly unknown[]) => {
+    if (logs.length >= maxLogs) {
+      truncated = true;
+      logsTruncated = true;
+
+      return;
+    }
+
     const rendered: string[] = [];
 
     for (let index = 0; index < args.length; index++) {
@@ -135,10 +159,8 @@ export function execute(code: string, options: ExecuteOptions = {}) {
     context,
     {
       record,
-      atob: (value: string) =>
-        Buffer.from(String(value), "base64").toString("binary"),
-      btoa: (value: string) =>
-        Buffer.from(String(value), "binary").toString("base64"),
+      atob: (value: string) => decodeBase64(value),
+      btoa: (value: string) => encodeBase64(value),
     },
     timeoutMs
   );
@@ -168,14 +190,16 @@ export function execute(code: string, options: ExecuteOptions = {}) {
       logs,
       timedOut: false,
       truncated,
+      logsTruncated,
     };
   } catch (error) {
     result = {
       ok: false,
-      error: describeError(error),
+      error: describeError(error, filename),
       logs,
       timedOut: isTimeout(error),
       truncated,
+      logsTruncated,
     };
   }
 
@@ -213,33 +237,128 @@ function isTimeout(error: unknown) {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
 function errorCode(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error
-    ? Reflect.get(error, "code")
-    : undefined;
+  let value: unknown;
+
+  try {
+    value =
+      typeof error === "object" && error !== null && "code" in error
+        ? Reflect.get(error, "code")
+        : undefined;
+  } catch {
+    value = undefined;
+  }
+
+  return value;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
 function errorField(error: unknown, field: string) {
-  return typeof error === "object" && error !== null && field in error
-    ? String(Reflect.get(error, field))
-    : undefined;
+  let value: string | undefined;
+
+  try {
+    value =
+      typeof error === "object" && error !== null && field in error
+        ? String(Reflect.get(error, field))
+        : undefined;
+  } catch {
+    value = undefined;
+  }
+
+  return value;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
-function describeError(error: unknown) {
+function describeError(error: unknown, filename: string) {
   const code = errorCode(error);
 
   return {
     name: errorField(error, "name") ?? "Error",
-    message: sanitizeMessage(errorField(error, "message") ?? String(error)),
+    message: sanitizeMessage(
+      errorField(error, "message") ?? safeString(error),
+      filename
+    ),
     code: typeof code === "string" ? code : null,
   };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function safeString(error: unknown) {
+  try {
+    return String(error);
+  } catch {
+    return "unprintable error";
+  }
+}
+
 /** 去掉堆栈位置信息，避免同样的语义错误因行列号变化而被判为不同。 */
-function sanitizeMessage(message: string) {
-  return String(message)
-    .replaceAll(/\(<anonymous>:\d+:\d+\)/g, "(<anonymous>)")
-    .replaceAll(/cj-vv-case\.js:\d+:\d+/g, "cj-vv-case.js")
-    .replaceAll(/\n\s+at .*/g, "");
+function sanitizeMessage(message: string, filename: string) {
+  let sanitized = String(message)
+    .replaceAll(/\r?\n\s+at .*/g, "")
+    .replaceAll(/\(<anonymous>:\d+:\d+(?::\d+)?\)/g, "(<anonymous>)")
+    .replaceAll(/\bat\s+[^\n]*?:\d+:\d+(?::\d+)?/g, "at <location>");
+
+  if (filename.length > 0) {
+    sanitized = sanitized.replaceAll(
+      new RegExp(`${escapeRegExp(filename)}:\\d+:\\d+(?::\\d+)?`, "g"),
+      "<location>"
+    );
+  }
+
+  return sanitized.replaceAll(
+    /(^|[\s(<"'`])([^\s()<>"'`]+):\d+:\d+(?::\d+)?/g,
+    (_match, prefix: string) => `${prefix}<location>`
+  );
+}
+
+function escapeRegExp(text: string) {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function invalidCharacter(message: string) {
+  const error = new Error(message);
+
+  error.name = "InvalidCharacterError";
+
+  return error;
+}
+
+/** 与 Web 平台一致的宽松 base64 解码；非法字符 / 填充失败关闭。 */
+function decodeBase64(value: string) {
+  let cleaned = String(value).replaceAll(/[\t\n\f\r ]/g, "");
+
+  if (cleaned.length % 4 === 0) {
+    cleaned = cleaned.replace(/={1,2}$/, "");
+  }
+
+  if (cleaned.length % 4 === 1) {
+    throw invalidCharacter(
+      "The string to be decoded is not correctly encoded."
+    );
+  }
+
+  if (!/^[A-Za-z0-9+/]*$/.test(cleaned)) {
+    throw invalidCharacter("Invalid character");
+  }
+
+  const padded = cleaned + "=".repeat((4 - (cleaned.length % 4)) % 4);
+
+  return Buffer.from(padded, "base64").toString("binary");
+}
+
+/** 与 Web 平台一致的 base64 编码；拒绝超出字节范围（> 0xff）的码元。 */
+function encodeBase64(value: string) {
+  const input = String(value);
+  const bytes = new Uint8Array(input.length);
+
+  for (let index = 0; index < input.length; index++) {
+    const code = input.charCodeAt(index);
+
+    if (code > 0xff) {
+      throw invalidCharacter("Invalid character");
+    }
+
+    bytes[index] = code;
+  }
+
+  return Buffer.from(bytes).toString("base64");
 }
