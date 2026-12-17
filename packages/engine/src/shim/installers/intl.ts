@@ -571,7 +571,8 @@ function intlDateTimeEmitDate(
   dateStyle: unknown,
   hasDate: unknown,
   push: (type: string, value: unknown) => void,
-  literal: (value: unknown) => void
+  literal: (value: unknown) => void,
+  locale: string
 ) {
   function monthName(style: unknown) {
     const longMonth = ctx.longMonths[local.month] || String(local.month + 1);
@@ -645,8 +646,8 @@ function intlDateTimeEmitDate(
     }
 
     function emitNumericMonthDate() {
-      const language = intlLocaleLanguage(ctx.locale);
-      const regionLocale = String(ctx.locale).toLowerCase();
+      const language = intlLocaleLanguage(locale);
+      const regionLocale = String(locale).toLowerCase();
       const dayFirstEnglish =
         language === "en" &&
         (regionLocale.indexOf("en-gb") === 0 ||
@@ -739,8 +740,11 @@ function intlDateTimeEmitDate(
 function intlDateTimeParts(
   ctx: IntlContext,
   options: IntlOptions,
-  time: number
+  time: number,
+  locale?: string
 ) {
+  const resolvedLocale =
+    typeof locale === "string" && locale.length > 0 ? locale : ctx.locale;
   const parts: IntlFormatPart[] = [];
   const push = (type: string, value: unknown) => {
     if (value !== "") parts.push({ type, value: String(value) });
@@ -846,7 +850,16 @@ function intlDateTimeParts(
     }
   }
 
-  intlDateTimeEmitDate(ctx, opts, local, dateStyle, hasDate, push, literal);
+  intlDateTimeEmitDate(
+    ctx,
+    opts,
+    local,
+    dateStyle,
+    hasDate,
+    push,
+    literal,
+    resolvedLocale
+  );
   if (hasDate && hasTime) literal(", ");
   emitTime();
 
@@ -859,7 +872,7 @@ function intlDateTimeParts(
     if (opts.timeZone !== undefined) {
       fallback.timeZone = opts.timeZone;
     }
-    return intlDateTimeParts(ctx, fallback, time);
+    return intlDateTimeParts(ctx, fallback, time, resolvedLocale);
   }
 
   return parts;

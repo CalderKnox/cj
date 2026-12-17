@@ -37,7 +37,8 @@ declare function intlNumberOptions(
 declare function intlDateTimeParts(
   ctx: IntlContext,
   options: IntlOptions,
-  time: number
+  time: number,
+  locale?: string
 ): IntlFormatPart[];
 declare function intlNumberParts(
   options: IntlNumberOptions,
@@ -96,7 +97,7 @@ export function intlBuildDateTimeFormat(ctx: IntlContext) {
           bound = h.mark((date: unknown) => {
             const entry = entryFor(this);
             const time = date === undefined ? Date.now() : Number(date);
-            return intlDateTimeParts(ctx, entry.options, time)
+            return intlDateTimeParts(ctx, entry.options, time, entry.locale)
               .map((part) => part.value)
               .join("");
           }, "");
@@ -112,22 +113,42 @@ export function intlBuildDateTimeFormat(ctx: IntlContext) {
     formatToParts(date: unknown) {
       const entry = entryFor(this);
       const time = date === undefined ? Date.now() : Number(date);
-      return intlDateTimeParts(ctx, entry.options, time);
+      return intlDateTimeParts(ctx, entry.options, time, entry.locale);
     },
     formatRange(start: unknown, end: unknown) {
       const entry = entryFor(this);
-      const first = intlDateTimeParts(ctx, entry.options, Number(start))
+      const first = intlDateTimeParts(
+        ctx,
+        entry.options,
+        Number(start),
+        entry.locale
+      )
         .map((part) => part.value)
         .join("");
-      const second = intlDateTimeParts(ctx, entry.options, Number(end))
+      const second = intlDateTimeParts(
+        ctx,
+        entry.options,
+        Number(end),
+        entry.locale
+      )
         .map((part) => part.value)
         .join("");
       return first === second ? first : first + " – " + second;
     },
     formatRangeToParts(start: unknown, end: unknown) {
       const entry = entryFor(this);
-      const first = intlDateTimeParts(ctx, entry.options, Number(start));
-      const second = intlDateTimeParts(ctx, entry.options, Number(end));
+      const first = intlDateTimeParts(
+        ctx,
+        entry.options,
+        Number(start),
+        entry.locale
+      );
+      const second = intlDateTimeParts(
+        ctx,
+        entry.options,
+        Number(end),
+        entry.locale
+      );
       return [
         ...first.map((part) => ({ ...part, source: "startRange" })),
         { type: "literal", value: " – ", source: "shared" },
