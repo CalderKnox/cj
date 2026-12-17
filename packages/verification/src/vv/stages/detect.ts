@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CHECK_LANES } from "../checks/index.js";
-import { stableStringify } from "../harness/stable.js";
+import { compareText, stableStringify } from "../harness/stable.js";
 import { RESIDUE_KEYS, RISK_KEYS } from "../harness/static-analysis.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
 import {
@@ -86,21 +86,42 @@ interface BaselineCheckInput {
 export async function runDetect(ctx: StageContext) {
   const config = ctx.config.detect;
   const failOnWarnings = Boolean(ctx.config.strict && config.failOnWarnings);
-  const baselinePath = path.resolve(ctx.cwd, config.baseline.path);
+  const pathError = config.baseline.enabled
+    ? resolveBaselinePathError(ctx.cwd, config.baseline.path)
+    : null;
+  let baselinePath: string | null = null;
+
+  if (config.baseline.enabled && !pathError) {
+    baselinePath = path.resolve(ctx.cwd, config.baseline.path);
+  }
 
   const baselineState = config.baseline.enabled
-    ? readBaseline(baselinePath)
+    ? baselinePath
+      ? readBaseline(baselinePath)
+      : { status: "invalid", value: null }
     : { status: "disabled", value: null };
 
   const baseline = baselineState.value;
-  const baselineCompatible = baseline?.configHash === ctx.configHash;
+  const baselineConfigCompatible = baseline?.configHash === ctx.configHash;
+  const baselineCorpusCompatible = baseline?.corpusHash === ctx.corpusHash;
+  const baselineCompatible =
+    baselineConfigCompatible && baselineCorpusCompatible;
   const baselineFound = baseline != null;
 
   const findings: FindingRecord[] = [];
   const cases: DetectCase[] = [];
 
   if (config.baseline.enabled) {
-    if (baselineState.status === "missing") {
+    if (pathError) {
+      findings.push(
+        makeFinding({
+          caseId: "*",
+          code: "baseline-path-invalid",
+          severity: "error",
+          message: pathError,
+        })
+      );
+    } else if (baselineState.status === "missing") {
       findings.push(
         makeFinding({
           caseId: "*",
@@ -120,7 +141,7 @@ export async function runDetect(ctx: StageContext) {
           message: `Baseline at ${config.baseline.path} is not a valid baseline document`,
         })
       );
-    } else if (!baselineCompatible) {
+    } else if (!baselineConfigCompatible) {
       findings.push(
         makeFinding({
           caseId: "*",
@@ -128,6 +149,27 @@ export async function runDetect(ctx: StageContext) {
           severity: config.baseline.failOnDrift ? "warn" : "info",
           message: "Baseline was generated with a different config",
         })
+      );
+    }
+
+    if (baseline && !baselineCorpusCompatible) {
+      findings.push(
+        makeFinding({
+          caseId: "*",
+          code: "baseline-corpus-drift",
+          severity: config.baseline.failOnDrift ? "warn" : "info",
+          message: "Baseline was generated with a different corpus",
+          evidence: {
+            baselineCorpusHash: baseline.corpusHash ?? null,
+            currentCorpusHash: ctx.corpusHash,
+          },
+        })
+      );
+    }
+
+    if (baseline) {
+      findings.push(
+        ...deletedBaselineFindings(ctx, baseline, config.baseline.failOnDrift)
       );
     }
   }
@@ -191,7 +233,7 @@ export async function runDetect(ctx: StageContext) {
       checkGrowth(add, input, output, config.maxGrowthPercent);
     }
 
-    if (config.baseline.enabled && baseline && baselineCompatible) {
+    if (config.baseline.enabled && baseline && baselineConfigCompatible) {
       checkBaseline(add, {
         baseline,
         testCase,
@@ -220,8 +262,8 @@ export async function runDetect(ctx: StageContext) {
 
   const severity = countSeverity(findings);
 
-  const driftCount = findings.filter(
-    (entry) => entry.code === "output-drift"
+  const driftCount = findings.filter((entry) =>
+    DRIFT_FINDING_CODES.has(entry.code)
   ).length;
 
   const checkRun =
@@ -229,32 +271,37 @@ export async function runDetect(ctx: StageContext) {
       ? emptyLaneRun()
       : await runLaneSet(CHECK_LANES, ctx, { enabled: ctx.config.check.lanes });
 
-  if (ctx.updateBaseline && config.baseline.enabled && severity.error === 0) {
-    writeBaseline(baselinePath, {
-      schemaVersion: 1,
-      generatedAt: ctx.now().toISOString(),
-      configHash: ctx.configHash,
-      corpusHash: ctx.corpusHash,
-      cases: Object.fromEntries(
-        cases.map((testCase) => [
-          testCase.id,
-          {
-            inputHash: testCase.inputHash,
-            outputHash: testCase.outputHash,
-            inputCompactBytes: testCase.bytes.inputCompact,
-            outputCompactBytes: testCase.bytes.outputCompact,
-          },
-        ])
-      ),
-    });
-  }
+  const failOnDrift =
+    config.baseline.enabled &&
+    config.baseline.failOnDrift &&
+    findings.some((entry) => DRIFT_FINDING_CODES.has(entry.code));
 
   const status =
     severity.error > 0 ||
     (failOnWarnings && severity.warn > 0) ||
+    failOnDrift ||
     laneHasFailures(checkRun.summary)
       ? "fail"
       : "pass";
+
+  let baselineUpdated = false;
+
+  if (
+    ctx.updateBaseline &&
+    config.baseline.enabled &&
+    status === "pass" &&
+    baselinePath
+  ) {
+    const document = buildBaselineDocument({
+      baseline,
+      cases,
+      configHash: ctx.configHash,
+      corpusHash: ctx.corpusHash,
+      now: ctx.now,
+    });
+
+    baselineUpdated = writeBaseline(baselinePath, document);
+  }
 
   return {
     status,
@@ -278,8 +325,10 @@ export async function runDetect(ctx: StageContext) {
         path: config.baseline.path,
         found: baselineFound,
         compatible: baselineCompatible,
+        configCompatible: baselineConfigCompatible,
+        corpusCompatible: baselineCorpusCompatible,
         drift: driftCount,
-        updated: Boolean(ctx.updateBaseline),
+        updated: baselineUpdated,
       },
     },
   };
@@ -463,7 +512,7 @@ function checkBaseline(
   if (entry.inputHash !== input.hash) {
     add(
       "baseline-input-drift",
-      "info",
+      failOnDrift ? "warn" : "info",
       "Corpus input changed since the baseline"
     );
 
@@ -527,6 +576,104 @@ function countSeverity(findings: readonly FindingRecord[]) {
   return counts;
 }
 
+const DRIFT_FINDING_CODES = new Set([
+  "output-drift",
+  "baseline-input-drift",
+  "baseline-corpus-drift",
+  "baseline-stale-config",
+  "baseline-deleted-case",
+]);
+
+function resolveBaselinePathError(cwd: string, configured: string) {
+  if (!configured || configured.includes("\0")) {
+    return "Baseline path is empty or invalid";
+  }
+
+  if (path.isAbsolute(configured)) {
+    return null;
+  }
+
+  const root = path.resolve(cwd);
+  const target = path.resolve(root, configured);
+
+  if (target === root || !target.startsWith(`${root}${path.sep}`)) {
+    return `Baseline path escapes cwd: ${configured}`;
+  }
+
+  return null;
+}
+
+function deletedBaselineFindings(
+  ctx: StageContext,
+  baseline: BaselineDocument,
+  failOnDrift: boolean
+) {
+  const currentIds = new Set(ctx.cases.map((testCase) => testCase.id));
+  const deleted = Object.keys(baseline.cases ?? {})
+    .filter((id) => !currentIds.has(id))
+    .sort(compareText);
+
+  return deleted.map((id) =>
+    makeFinding({
+      caseId: id,
+      code: "baseline-deleted-case",
+      severity: failOnDrift ? "warn" : "info",
+      message: "Baseline case is missing from the current corpus",
+    })
+  );
+}
+
+interface BuildBaselineOptions {
+  baseline: BaselineDocument | null;
+  cases: readonly DetectCase[];
+  configHash: string;
+  corpusHash: string;
+  now: () => Date;
+}
+
+function buildBaselineDocument({
+  baseline,
+  cases,
+  configHash,
+  corpusHash,
+  now,
+}: BuildBaselineOptions) {
+  const sortedCases = [...cases].sort((left, right) =>
+    compareText(left.id, right.id)
+  );
+  const caseMap = Object.fromEntries(
+    sortedCases.map((testCase) => [
+      testCase.id,
+      {
+        inputHash: testCase.inputHash,
+        outputHash: testCase.outputHash,
+        inputCompactBytes: testCase.bytes.inputCompact,
+        outputCompactBytes: testCase.bytes.outputCompact,
+      },
+    ])
+  );
+  const semantic = {
+    schemaVersion: 1,
+    configHash,
+    corpusHash,
+    cases: caseMap,
+  };
+  const unchanged =
+    baseline != null &&
+    stableStringify({
+      schemaVersion: baseline.schemaVersion,
+      configHash: baseline.configHash,
+      corpusHash: baseline.corpusHash,
+      cases: baseline.cases,
+    }) === stableStringify(semantic);
+  const generatedAt =
+    unchanged && typeof baseline?.generatedAt === "string"
+      ? baseline.generatedAt
+      : now().toISOString();
+
+  return { generatedAt, ...semantic };
+}
+
 function readBaseline(file: string) {
   if (!fs.existsSync(file)) {
     return { status: "missing", value: null };
@@ -535,35 +682,79 @@ function readBaseline(file: string) {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
 
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed) ||
-      !("schemaVersion" in parsed) ||
-      parsed.schemaVersion !== 1 ||
-      !("cases" in parsed) ||
-      typeof parsed.cases !== "object" ||
-      parsed.cases === null ||
-      Array.isArray(parsed.cases)
-    ) {
+    if (!isValidBaselineDocument(parsed)) {
       return { status: "invalid", value: null };
     }
 
-    // SAFETY: the guard above established an object with a non-null `cases`
-    // map; entries are read defensively through BaselineEntry.
+    // SAFETY: isValidBaselineDocument() checked every field consumed by the
+    // baseline comparisons, including each case entry.
     return { status: "ok", value: parsed as BaselineDocument };
   } catch {
     return { status: "invalid", value: null };
   }
 }
 
+function isValidBaselineDocument(value: unknown): value is BaselineDocument {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  if (
+    Reflect.get(value, "schemaVersion") !== 1 ||
+    typeof Reflect.get(value, "configHash") !== "string" ||
+    typeof Reflect.get(value, "corpusHash") !== "string"
+  ) {
+    return false;
+  }
+
+  const cases: unknown = Reflect.get(value, "cases");
+
+  if (!cases || typeof cases !== "object" || Array.isArray(cases)) {
+    return false;
+  }
+
+  return Object.values(cases).every(isValidBaselineEntry);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- baseline JSON entries are validated before use
+function isValidBaselineEntry(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const inputHash: unknown = Reflect.get(value, "inputHash");
+  const outputHash: unknown = Reflect.get(value, "outputHash");
+  const inputCompact: unknown = Reflect.get(value, "inputCompactBytes");
+  const outputCompact: unknown = Reflect.get(value, "outputCompactBytes");
+
+  return (
+    typeof inputHash === "string" &&
+    (typeof outputHash === "string" || outputHash === null) &&
+    (inputCompact == null ||
+      (typeof inputCompact === "number" && Number.isFinite(inputCompact))) &&
+    (outputCompact == null ||
+      (typeof outputCompact === "number" && Number.isFinite(outputCompact)))
+  );
+}
+
 function writeBaseline(file: string, baseline: BaselineDocument) {
+  const serialized = `${JSON.stringify(baseline, null, 2)}\n`;
+
+  if (fs.existsSync(file) && fs.readFileSync(file, "utf-8") === serialized) {
+    return false;
+  }
+
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(
-    temporary,
-    `${JSON.stringify(baseline, null, 2)}\n`,
-    "utf-8"
-  );
-  fs.renameSync(temporary, file);
+
+  try {
+    fs.writeFileSync(temporary, serialized, "utf-8");
+    fs.renameSync(temporary, file);
+  } finally {
+    if (fs.existsSync(temporary)) {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+
+  return true;
 }
