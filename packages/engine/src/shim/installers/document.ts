@@ -946,6 +946,23 @@ function documentDefineDocumentAccessors(
   Document: GuestClass
 ) {
   const { h } = ctx;
+  const stringSplit = String.prototype.split;
+  const stringSlice = String.prototype.slice;
+  const stringIndexOf = String.prototype.indexOf;
+  const stringTrim = String.prototype.trim;
+  const stringToLowerCase = String.prototype.toLowerCase;
+  const arrayJoin = Array.prototype.join;
+  const arrayFilter = Array.prototype.filter;
+  const arrayPush = Array.prototype.push;
+  const reflectApply = Reflect.apply;
+  const trimText = (text: string) => reflectApply(stringTrim, text, []);
+  const lowerText = (text: string) => reflectApply(stringToLowerCase, text, []);
+  const sliceText = (text: string, start: number, end?: number) =>
+    reflectApply(stringSlice, text, end === undefined ? [start] : [start, end]);
+  const splitText = (text: string, separator: string) =>
+    reflectApply(stringSplit, text, [separator]);
+  const indexText = (text: string, search: string) =>
+    reflectApply(stringIndexOf, text, [search]);
 
   let cookieJar = String(ctx.config.document.cookie || "")
     .split(";")
@@ -980,18 +997,38 @@ function documentDefineDocumentAccessors(
       return ctx.config.location.hostname;
     },
     get cookie() {
-      return cookieJar.join("; ");
+      return reflectApply(arrayJoin, cookieJar, ["; "]);
     },
     set cookie(value) {
-      const text = String(value).split(";")[0]?.trim() || "";
-
-      if (!text) {
-        return;
+      const raw = String(value);
+      const parts = splitText(raw, ";");
+      const text = trimText(parts[0] || "");
+      if (!text) return;
+      const name = splitText(text, "=")[0] || "";
+      let expired = false;
+      for (let index = 1; index < parts.length; index++) {
+        const attribute = trimText(parts[index] || "");
+        const equals = indexText(attribute, "=");
+        if (equals <= 0) continue;
+        const key = lowerText(trimText(sliceText(attribute, 0, equals)));
+        const rawValue = trimText(sliceText(attribute, equals + 1));
+        if (key !== "expires") continue;
+        let when = Date.parse(rawValue);
+        const match = /(\d{1,2})[ -]([A-Za-z]{3})[ -](\d{2,4})/.exec(rawValue);
+        if (!Number.isFinite(when) && match) {
+          const months = "jan feb mar apr may jun jul aug sep oct nov dec";
+          const month = indexText(months, lowerText(match[2] || "")) / 4 + 1;
+          let year = Number(match[3]);
+          if (year < 100) year += 2000;
+          const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(Number(match[1])).padStart(2, "0")}T00:00:00.000Z`;
+          when = Date.parse(iso);
+        }
+        if (Number.isFinite(when) && when <= ctx.h.now()) expired = true;
       }
-
-      const name = text.split("=")[0];
-      cookieJar = cookieJar.filter((entry) => entry.split("=")[0] !== name);
-      cookieJar.push(text);
+      cookieJar = reflectApply(arrayFilter, cookieJar, [
+        (entry: string) => splitText(entry, "=")[0] !== name,
+      ]);
+      if (!expired) reflectApply(arrayPush, cookieJar, [text]);
     },
     get readyState() {
       return ctx.config.document.readyState;
