@@ -1,4 +1,13 @@
-import { realpathSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -94,23 +103,79 @@ function parseError(error: string) {
   return failure;
 }
 
+/** 原子写出报告：同目录临时文件写完并 fsync 后 rename，避免截断旧文件。 */
+function atomicWriteFileSync(outputPath: string, text: string) {
+  const resolved = path.resolve(outputPath);
+  const directory = path.dirname(resolved);
+  const temporary = path.join(
+    directory,
+    `.${path.basename(resolved)}.${process.pid}.${randomUUID()}.tmp`
+  );
+  let descriptor: number | null = null;
+
+  try {
+    descriptor = openSync(temporary, "wx", 0o600);
+    writeFileSync(descriptor, text, "utf-8");
+    fsyncSync(descriptor);
+    closeSync(descriptor);
+    descriptor = null;
+    renameSync(temporary, resolved);
+  } catch (error) {
+    if (descriptor !== null) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Ignore close failures while unwinding the original error.
+      }
+    }
+
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // The temporary file may not exist if open failed.
+    }
+
+    throw error;
+  }
+}
+
 /** 汇总单个运行时的探针报告，并拒绝计数 / 状态 / 共享探针不一致。 */
 export function summarizeRuntimeReport(report: ProbeReport) {
-  const results = Array.isArray(report.results) ? report.results : [];
-  const failures = results
-    .filter((entry) => entry.status !== "pass")
-    .map((entry) => ({ id: entry.id, reason: entry.reason ?? null }));
+  const rawResults: unknown = Reflect.get(report, "results");
+  const entries = Array.isArray(rawResults) ? rawResults : [];
+  const results: ProbeReport["results"] = [];
+  const failures: { id: string; reason: string | null }[] = [];
   const issues: { id: string; reason: string | null }[] = [];
+
+  for (let index = 0; index < entries.length; index++) {
+    const validation = validateProbeResult(Reflect.get(entries, index), index);
+
+    if (!validation.ok) {
+      failures.push({ id: validation.id, reason: validation.reason });
+      continue;
+    }
+
+    results.push(validation.entry);
+
+    if (validation.entry.status !== "pass") {
+      const reason = validation.entry.reason;
+
+      failures.push({
+        id: validation.entry.id,
+        reason: typeof reason === "string" ? reason : null,
+      });
+    }
+  }
 
   if (!isNonNegativeInteger(report.total)) {
     issues.push({
       id: "total",
       reason: "total must be a non-negative integer",
     });
-  } else if (report.total !== results.length) {
+  } else if (report.total !== entries.length) {
     issues.push({
       id: "total",
-      reason: `total ${report.total} does not match ${results.length} results`,
+      reason: `total ${report.total} does not match ${entries.length} results`,
     });
   }
 
@@ -140,17 +205,21 @@ export function summarizeRuntimeReport(report: ProbeReport) {
       });
     }
 
-    if (report.failed !== failures.length) {
+    const failedResults = failures.length;
+
+    if (report.failed !== failedResults) {
       issues.push({
         id: "failed",
-        reason: `failed ${report.failed} does not match ${failures.length} failed results`,
+        reason: `failed ${report.failed} does not match ${failedResults} failed results`,
       });
     }
 
-    if (report.passed !== results.length - failures.length) {
+    const passedResults = entries.length - failedResults;
+
+    if (report.passed !== passedResults) {
       issues.push({
         id: "passed",
-        reason: `passed ${report.passed} does not match ${results.length - failures.length} passing results`,
+        reason: `passed ${report.passed} does not match ${passedResults} passing results`,
       });
     }
 
@@ -220,6 +289,63 @@ export function summarizeRuntimeReport(report: ProbeReport) {
   };
 
   return summary;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- malformed report entries are validated here at the boundary
+function validateProbeResult(entry: unknown, index: number) {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return {
+      ok: false as const,
+      id: `results[${index}]`,
+      reason: "probe result must be an object",
+    };
+  }
+
+  const rawId: unknown = Reflect.get(entry, "id");
+  const id =
+    typeof rawId === "string" && rawId.length > 0 ? rawId : `results[${index}]`;
+
+  if (typeof rawId !== "string" || rawId.length === 0) {
+    return {
+      ok: false as const,
+      id,
+      reason: "probe result id must be a non-empty string",
+    };
+  }
+
+  const status: unknown = Reflect.get(entry, "status");
+
+  if (status !== "pass" && status !== "fail") {
+    return {
+      ok: false as const,
+      id,
+      reason: "probe result status must be pass or fail",
+    };
+  }
+
+  const category: unknown = Reflect.get(entry, "category");
+
+  if (typeof category !== "string" || category.length === 0) {
+    return {
+      ok: false as const,
+      id,
+      reason: "probe result category must be a non-empty string",
+    };
+  }
+
+  const reason: unknown = Reflect.get(entry, "reason");
+
+  if (reason !== null && reason !== undefined && typeof reason !== "string") {
+    return {
+      ok: false as const,
+      id,
+      reason: "probe result reason must be a string or null",
+    };
+  }
+
+  // SAFETY: object, id, status, category and reason were validated above;
+  // remaining fields are only read as strings/null by sharedDigestFrom.
+  return { ok: true as const, entry: entry as ProbeReport["results"][number] };
 }
 
 /** 综合运行时状态、探针一致性与三个绑定检查得出总状态。 */
@@ -353,7 +479,7 @@ async function main() {
   const text = `${JSON.stringify(evidence, null, 2)}\n`;
 
   if (parsed.outputPath) {
-    writeFileSync(parsed.outputPath, text, "utf-8");
+    atomicWriteFileSync(parsed.outputPath, text);
   } else {
     process.stdout.write(text);
   }
