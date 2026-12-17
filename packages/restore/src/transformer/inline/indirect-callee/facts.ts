@@ -9,6 +9,7 @@ import { createAnalysisFacts, FACT_RESULTS } from "../../analysis/facts.js";
 import type { AnalysisFactsOptions } from "../../analysis/facts.js";
 import { getStaticPropertyKey } from "../../expression/literal-lookup.js";
 import { safeLiteralTableForBinding } from "../../reference/table-analysis.js";
+import { collectInlineDynamicScope } from "../program-facts.js";
 import { DEFAULT_INDIRECT_BUDGETS } from "./constants.js";
 import {
   bindingKeyOf,
@@ -90,7 +91,15 @@ export function createIndirectFacts(
     throw new TypeError("createIndirectFacts() expects a Program NodePath");
   }
 
-  const taint = collectGlobalTaint(programPath);
+  const baseTaint = collectGlobalTaint(programPath);
+  // 动态作用域字段按当前 AST 现算，覆盖可能陈旧的 generation 缓存。
+  const dynamicScope = collectInlineDynamicScope(programPath);
+  const taint = {
+    ...baseTaint,
+    hasDirectEval: dynamicScope.hasDirectEval,
+    hasDynamicCode: dynamicScope.hasDynamicCode,
+    hasWith: dynamicScope.hasWith,
+  };
   const memberWrites = collectGlobalMemberWrites(programPath);
   const proxies = collectProxyHazards(programPath);
   const budgets: Record<keyof IndirectBudgets, number> = {

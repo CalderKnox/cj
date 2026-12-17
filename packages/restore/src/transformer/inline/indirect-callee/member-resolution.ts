@@ -339,7 +339,16 @@ function resolveMemberPool(
     table.directObject &&
     table.chain.length === 1
   ) {
-    const pool = resolvePoolMethod(calleePath);
+    const pool = resolvePoolMethod(calleePath, {
+      facts: {
+        dynamicScope: {
+          hasDirectEval: facts.taint.hasDirectEval,
+          hasDynamicCode: facts.taint.hasDynamicCode,
+          hasWith: facts.taint.hasWith,
+        },
+        memberWrites: facts.memberWrites,
+      },
+    });
 
     if (!pool) {
       const diagnosis = diagnosePoolFailure(table, tableKey, facts);

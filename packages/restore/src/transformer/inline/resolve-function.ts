@@ -1,10 +1,5 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import {
-  collectGlobalMemberWrites,
-  collectGlobalTaint,
-} from "@cj/core/utils/globals.js";
-import type { GlobalTaint } from "@cj/core/utils/globals.js";
 
 import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import { evaluateConstant } from "../expression/evaluator.js";
@@ -13,6 +8,12 @@ import {
   isReadUse,
 } from "../expression/literal-lookup.js";
 import { isPureSmallFunction } from "./expression-purity.js";
+import {
+  inlineDynamicScopeReason,
+  inlineFactsFor,
+  programPathOf,
+} from "./program-facts.js";
+import type { InlineProgramFacts } from "./program-facts.js";
 
 /** `resolveInlineFunction` / `resolvePoolMethod` 的统一解析结果。 */
 export interface ResolvedFunction {
@@ -25,10 +26,12 @@ export interface ResolvedFunction {
 
 interface InlineOptions {
   readonly allowSelfMutation?: boolean;
+  readonly facts?: InlineProgramFacts;
 }
 
-const taintCache = new WeakMap<t.Node, GlobalTaint>();
-const memberWritesCache = new WeakMap<t.Node, Set<string>>();
+interface PoolOptions {
+  readonly facts?: InlineProgramFacts;
+}
 
 /**
  * 判断一个 callee Identifier 是否指向一个可以尝试内联的本地函数。
@@ -59,21 +62,32 @@ export function resolveInlineFunction(
     return null;
   }
 
-  const programPath = calleePath.scope.getProgramParent().path;
-  const taint = programTaint(programPath);
-
-  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
-    return null;
-  }
-
-  if (isScriptGlobalAliasWritten(binding, programMemberWrites(programPath))) {
-    return null;
-  }
-
   if (!binding.constant && !isSelfMemoizing(binding, options)) {
     return null;
   }
 
+  const resolution = resolutionForBinding(binding);
+
+  if (!resolution) {
+    return null;
+  }
+
+  const programPath = programPathOf(calleePath);
+  const facts = inlineFactsFor(programPath, options.facts);
+
+  if (!facts || inlineDynamicScopeReason(facts.dynamicScope)) {
+    return null;
+  }
+
+  if (isScriptGlobalAliasWritten(binding, facts.memberWrites)) {
+    return null;
+  }
+
+  return resolution;
+}
+
+/** 只做绑定形态解析；全程序事实由调用方在此之后校验。 */
+function resolutionForBinding(binding: Binding) {
   if (binding.path.isFunctionDeclaration()) {
     const functionPath = binding.path;
     const params = identifierParams(functionPath.node);
@@ -157,7 +171,10 @@ function identifierParams(node: t.Function) {
  * （动态键读取允许；写入 / 逃逸 / 解构都拒绝），且目标键是普通数据属性
  * 上的函数表达式 / 箭头函数。
  */
-export function resolvePoolMethod(calleePath: NodePath) {
+export function resolvePoolMethod(
+  calleePath: NodePath,
+  options: PoolOptions = {}
+) {
   if (!calleePath.isMemberExpression()) {
     return null;
   }
@@ -181,20 +198,9 @@ export function resolvePoolMethod(calleePath: NodePath) {
     return null;
   }
 
-  const programPath = calleePath.scope.getProgramParent().path;
-  const taint = programTaint(programPath);
-
-  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
-    return null;
-  }
-
   const binding = objectPath.scope.getBinding(objectPath.node.name);
 
   if (!binding || !binding.constant) {
-    return null;
-  }
-
-  if (isScriptGlobalAliasWritten(binding, programMemberWrites(programPath))) {
     return null;
   }
 
@@ -238,31 +244,18 @@ export function resolvePoolMethod(calleePath: NodePath) {
     params,
   };
 
+  const programPath = programPathOf(calleePath);
+  const facts = inlineFactsFor(programPath, options.facts);
+
+  if (!facts || inlineDynamicScopeReason(facts.dynamicScope)) {
+    return null;
+  }
+
+  if (isScriptGlobalAliasWritten(binding, facts.memberWrites)) {
+    return null;
+  }
+
   return resolution;
-}
-
-function programTaint(programPath: NodePath) {
-  let taint = taintCache.get(programPath.node);
-
-  if (!taint) {
-    // SAFETY: Scope#getProgramParent().path always resolves to the Program path.
-    taint = collectGlobalTaint(programPath as NodePath<t.Program>);
-    taintCache.set(programPath.node, taint);
-  }
-
-  return taint;
-}
-
-function programMemberWrites(programPath: NodePath) {
-  let writes = memberWritesCache.get(programPath.node);
-
-  if (!writes) {
-    // SAFETY: Scope#getProgramParent().path always resolves to the Program path.
-    writes = collectGlobalMemberWrites(programPath as NodePath<t.Program>);
-    memberWritesCache.set(programPath.node, writes);
-  }
-
-  return writes;
 }
 
 function isReadOnlyPool(

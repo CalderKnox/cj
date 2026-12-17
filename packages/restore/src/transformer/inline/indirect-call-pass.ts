@@ -10,6 +10,7 @@ import {
   createIndirectFacts,
   resolveIndirectCallee,
 } from "./indirect-callee.js";
+import type { InlineProgramFacts } from "./program-facts.js";
 /**
  * 间接调用接入 pass（Phase 2 / P2-E；P2-G 起由 `rebuildBundle()` 注册）。
  *
@@ -170,6 +171,14 @@ export function runIndirectCallPass(
       ? { sourceHash }
       : {}
   );
+  const inlineFacts: InlineProgramFacts = {
+    dynamicScope: {
+      hasDirectEval: facts.taint.hasDirectEval,
+      hasDynamicCode: facts.taint.hasDynamicCode,
+      hasWith: facts.taint.hasWith,
+    },
+    memberWrites: facts.memberWrites,
+  };
 
   // 内层优先：与 `inline-simple-functions` 的 exit 遍历一致，并避免外层
   // 替换后内层路径失效。ordinal 仍按源码顺序固定。
@@ -213,7 +222,9 @@ export function runIndirectCallPass(
       continue;
     }
 
-    const applied = applyInline(candidate.callPath, result);
+    const applied = applyInline(candidate.callPath, result, {
+      facts: inlineFacts,
+    });
 
     if (!applied.ok) {
       recordVerdict(stats, candidate, {

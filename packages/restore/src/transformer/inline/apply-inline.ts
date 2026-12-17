@@ -16,6 +16,12 @@ import {
   isIdentityCallThrough,
   isPureCallThrough,
 } from "./identity-call-through.js";
+import {
+  inlineDynamicScopeReason,
+  inlineFactsFor,
+  programPathOf,
+} from "./program-facts.js";
+import type { InlineProgramFacts } from "./program-facts.js";
 import { getReturnExpressionPath } from "./return-expression.js";
 import { simplifyInlinedExpression } from "./simplify-inlined-expression.js";
 import { substituteExpression } from "./substitute-expression.js";
@@ -29,12 +35,17 @@ interface ResolvedCalleeTarget {
   readonly containerBinding: Binding | null;
 }
 
+interface InlineApplicationOptions {
+  readonly facts?: InlineProgramFacts;
+}
+
 const MAX_ARGUMENTS = 8;
 
 /** 检查已解析的调用目标，返回替换表达式或拒绝原因。 */
 export function applyInline(
   callPath: NodePath<t.CallExpression>,
-  resolved: ResolvedCalleeTarget
+  resolved: ResolvedCalleeTarget,
+  options: InlineApplicationOptions = {}
 ) {
   const { targetPath, targetNode, params, binding, containerBinding } =
     resolved;
@@ -49,6 +60,21 @@ export function applyInline(
 
   if (!hasUniqueIdentifierParams(params)) {
     return failApplication("supported-shape", "duplicate-parameter");
+  }
+
+  // 直接 eval 会在调用者 / 目标作用域链上动态创建或改写绑定，静态自由
+  // 引用校验无法证明解析结果；动态代码同理。按当前 AST 现算事实并
+  // fail-closed 拒绝，不信任 resolver 之外的陈旧缓存。
+  const facts = inlineFactsFor(programPathOf(callPath), options.facts);
+
+  if (!facts) {
+    return failApplication("dynamic-scope-clean", "program-unavailable");
+  }
+
+  const dynamicReason = inlineDynamicScopeReason(facts.dynamicScope);
+
+  if (dynamicReason) {
+    return failApplication("dynamic-scope-clean", dynamicReason);
   }
 
   if (isInsideWith(callPath) || isInsideWith(targetPath)) {
@@ -102,7 +128,11 @@ export function applyInline(
       paramBindings,
       binding,
       callPath,
-      { allowNonConstantReferences: pureCallThrough }
+      {
+        allowNonConstantReferences: pureCallThrough,
+        memberWrites: facts.memberWrites,
+        dynamicScope: facts.dynamicScope,
+      }
     )
   ) {
     return failApplication("capture-free", "capture");

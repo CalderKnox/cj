@@ -3,6 +3,7 @@ import type * as t from "@babel/types";
 
 import { applyInline } from "./apply-inline.js";
 import { isWithinExpressionNodeBudget } from "./expression-purity.js";
+import { createInlineFactsCache, programPathOf } from "./program-facts.js";
 import {
   resolveInlineFunction,
   resolvePoolMethod,
@@ -28,28 +29,48 @@ import { isInsideWith } from "./with-scope.js";
  * 内联后必须化简成字面量或常量表读取结果，否则放弃，不留半成品。
  */
 export function inlineSimpleFunctions() {
+  const factsCache = createInlineFactsCache();
+
   return {
     name: "inline-simple-functions",
     visitor: {
+      Program: {
+        enter() {
+          factsCache.reset();
+        },
+        exit() {
+          factsCache.reset();
+        },
+      },
       CallExpression: {
         exit(path: NodePath<t.CallExpression>) {
-          inlineCall(path);
+          inlineCall(path, factsCache);
         },
       },
     },
   };
 }
 
-function inlineCall(callPath: NodePath<t.CallExpression>) {
+function inlineCall(
+  callPath: NodePath<t.CallExpression>,
+  factsCache: ReturnType<typeof createInlineFactsCache>
+) {
   if (isInsideWith(callPath)) {
     return;
   }
 
+  const programPath = programPathOf(callPath);
+
+  if (!programPath) {
+    return;
+  }
+
+  const facts = factsCache.factsFor(programPath);
   const calleePath = callPath.get("callee");
 
   const resolved = calleePath.isIdentifier()
-    ? resolveInlineFunction(calleePath)
-    : resolvePoolMethod(calleePath);
+    ? resolveInlineFunction(calleePath, { facts })
+    : resolvePoolMethod(calleePath, { facts });
 
   if (!resolved) {
     return;
@@ -64,13 +85,17 @@ function inlineCall(callPath: NodePath<t.CallExpression>) {
     return;
   }
 
-  const applied = applyInline(callPath, {
-    targetPath: resolved.functionPath,
-    targetNode: resolved.functionNode,
-    params: resolved.params,
-    binding: resolved.binding,
-    containerBinding: resolved.containerBinding ?? null,
-  });
+  const applied = applyInline(
+    callPath,
+    {
+      targetPath: resolved.functionPath,
+      targetNode: resolved.functionNode,
+      params: resolved.params,
+      binding: resolved.binding,
+      containerBinding: resolved.containerBinding ?? null,
+    },
+    { facts }
+  );
 
   if (applied.ok) {
     callPath.replaceWith(applied.replacement);

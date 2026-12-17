@@ -4,21 +4,12 @@ import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 
 import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import { isBindingInitializedBefore } from "./binding-initialization.js";
-
-const memberWritesCache = new WeakMap<t.Node, Set<string>>();
-
-function programMemberWrites(callPath: NodePath) {
-  const programPath = callPath.scope.getProgramParent().path;
-  let writes = memberWritesCache.get(programPath.node);
-
-  if (!writes) {
-    // SAFETY: Scope#getProgramParent().path always resolves to the Program path.
-    writes = collectGlobalMemberWrites(programPath as NodePath<t.Program>);
-    memberWritesCache.set(programPath.node, writes);
-  }
-
-  return writes;
-}
+import {
+  collectInlineDynamicScope,
+  inlineDynamicScopeReason,
+  programPathOf,
+} from "./program-facts.js";
+import type { InlineDynamicScope } from "./program-facts.js";
 
 /**
  * 校验返回表达式中所有自由引用：
@@ -38,11 +29,30 @@ export function validateFreeReferences(
   paramBindings: ReadonlySet<Binding>,
   functionBinding: Binding | null | undefined,
   callPath: NodePath,
-  options: { allowNonConstantReferences?: boolean } = {}
+  options: {
+    allowNonConstantReferences?: boolean;
+    memberWrites?: ReadonlySet<string>;
+    dynamicScope?: InlineDynamicScope;
+  } = {}
 ) {
   let valid = true;
   const allowNonConstant = options.allowNonConstantReferences === true;
-  const memberWrites = programMemberWrites(callPath);
+  const programPath = programPathOf(callPath);
+  const dynamicScope =
+    options.dynamicScope ??
+    (programPath ? collectInlineDynamicScope(programPath) : null);
+
+  if (!dynamicScope || inlineDynamicScopeReason(dynamicScope)) {
+    return false;
+  }
+
+  const memberWrites =
+    options.memberWrites ??
+    (programPath ? collectGlobalMemberWrites(programPath) : null);
+
+  if (!memberWrites) {
+    return false;
+  }
 
   const checkIdentifier = (path: NodePath) => {
     if (!valid) {
