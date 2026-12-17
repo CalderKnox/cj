@@ -6,8 +6,14 @@ import * as t from "@babel/types";
 
 import { listSourceFiles, rel } from "../harness/files.js";
 import { compareText } from "../harness/stable.js";
-import { isAstNode, isAstValue, parseSource, functionName } from "./shared.js";
-import type { AstValue, CheckContext, CheckLane } from "./shared.js";
+import {
+  isAstNode,
+  isAstValue,
+  parseErrorFinding,
+  parseSource,
+  functionName,
+} from "./shared.js";
+import type { AstValue, CheckContext, CheckLane, Finding } from "./shared.js";
 
 const traverse = traverseModule;
 
@@ -31,6 +37,8 @@ export const duplicateLane = {
     const config = ctx.config.check.duplicate;
     const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
     const entries: DuplicateEntry[] = [];
+    const parseFindings: Finding[] = [];
+    let parseErrors = 0;
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
@@ -41,6 +49,8 @@ export const duplicateLane = {
       });
 
       if (!parsed.ok) {
+        parseErrors++;
+        parseFindings.push(parseErrorFinding(relative, parsed.error));
         continue;
       }
 
@@ -89,39 +99,47 @@ export const duplicateLane = {
       .sort((left, right) => (right[0]?.size ?? 0) - (left[0]?.size ?? 0));
 
     return {
-      status: duplicates.length > config.maxGroups ? "fail" : "pass",
+      status:
+        parseErrors > 0 || duplicates.length > config.maxGroups
+          ? "fail"
+          : "pass",
       summary: {
         files: files.length,
+        parsed: files.length - parseErrors,
+        parseErrors,
         functions: entries.length,
         groups: duplicates.length,
         maxGroups: config.maxGroups,
         minNodes: config.minNodes,
       },
-      findings: duplicates.flatMap((group) => {
-        const first = group[0];
+      findings: [
+        ...parseFindings,
+        ...duplicates.flatMap((group) => {
+          const first = group[0];
 
-        if (!first) {
-          return [];
-        }
+          if (!first) {
+            return [];
+          }
 
-        return [
-          {
-            severity: "warn",
-            code: "duplicate-function",
-            file: first.file,
-            line: first.line,
-            message: `${group.length} 个结构相同的函数（约 ${first.size} 个 AST 节点）`,
-            evidence: {
-              occurrences: group.map((entry) => ({
-                file: entry.file,
-                line: entry.line,
-                name: entry.name,
-                size: entry.size,
-              })),
+          return [
+            {
+              severity: "warn" as const,
+              code: "duplicate-function",
+              file: first.file,
+              line: first.line,
+              message: `${group.length} 个结构相同的函数（约 ${first.size} 个 AST 节点）`,
+              evidence: {
+                occurrences: group.map((entry) => ({
+                  file: entry.file,
+                  line: entry.line,
+                  name: entry.name,
+                  size: entry.size,
+                })),
+              },
             },
-          },
-        ];
-      }),
+          ];
+        }),
+      ],
     };
   },
 } satisfies CheckLane;

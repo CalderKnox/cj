@@ -71,13 +71,25 @@ export const outputLintLane = {
 
     try {
       const { entries, skipped } = await writeTransformOutputs(ctx, workspace);
+      const totalCases = ctx.cases?.length ?? 0;
 
       if (entries.length === 0) {
+        const skippedDetail = skipped
+          .slice(0, 20)
+          .map((entry) => {
+            const message = entry.message
+              ? `: ${truncate(entry.message, 200)}`
+              : "";
+
+            return `${entry.case} (${entry.reason}${message})`;
+          })
+          .join("; ");
+
         return {
-          status: "pass",
+          status: "fail",
           summary: {
             ...evidence,
-            cases: ctx.cases?.length ?? 0,
+            cases: totalCases,
             linted: 0,
             skipped: skipped.length,
             errors: 0,
@@ -88,9 +100,25 @@ export const outputLintLane = {
             residueOverLimit: 0,
             inputDiagnostics: 0,
             inputReportMissing: false,
+            error:
+              totalCases === 0 ? "no-cases" : "no-lintable-transform-outputs",
             durationMs: roundMs(performance.now() - started),
           },
-          findings: [],
+          findings: [
+            {
+              severity: "error",
+              code:
+                totalCases === 0
+                  ? "output-lint-no-cases"
+                  : "output-lint-no-lintable-outputs",
+              message: truncate(
+                totalCases === 0
+                  ? "output-lint received no corpus cases"
+                  : `none of ${totalCases} corpus case(s) produced a lintable transform output (${skipped.length} skipped: ${skippedDetail || "unknown reason"})`,
+                4000
+              ),
+            },
+          ],
         };
       }
 

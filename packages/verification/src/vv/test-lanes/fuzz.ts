@@ -11,12 +11,58 @@ export const fuzzLane = {
   category: "test",
   async run(ctx: TestLaneContext) {
     const { cases, seed } = ctx.config.test.fuzz;
-    const programs = generatePrograms({ count: cases, seed });
+    const configuredCases = cases;
+    const validCases =
+      typeof configuredCases === "number" &&
+      Number.isFinite(configuredCases) &&
+      Number.isInteger(configuredCases) &&
+      configuredCases >= 1;
+    const validSeed =
+      typeof seed === "number" &&
+      Number.isFinite(seed) &&
+      Number.isInteger(seed) &&
+      seed >= 0;
     const findings: LaneFinding[] = [];
     let matched = 0;
     let mismatched = 0;
     let transformErrors = 0;
     let parseErrors = 0;
+
+    if (!validCases) {
+      findings.push({
+        severity: "error",
+        code: "fuzz-invalid-cases",
+        message: `fuzz.cases 必须是正整数: ${String(configuredCases)}`,
+      });
+    }
+
+    if (!validSeed) {
+      findings.push({
+        severity: "error",
+        code: "fuzz-invalid-seed",
+        message: `fuzz.seed 必须是有限非负整数: ${String(seed)}`,
+      });
+    }
+
+    const programs = validCases
+      ? generatePrograms({ count: configuredCases, seed })
+      : [];
+
+    if (validCases && programs.length !== configuredCases) {
+      findings.push({
+        severity: "error",
+        code: "fuzz-program-count-mismatch",
+        message: `生成程序数 ${programs.length} 与配置 cases=${configuredCases} 不一致`,
+      });
+    }
+
+    if (validCases && programs.length === 0) {
+      findings.push({
+        severity: "error",
+        code: "fuzz-no-programs",
+        message: "模糊测试没有生成任何程序",
+      });
+    }
 
     for (const [index, code] of programs.entries()) {
       const fresh = await ctx.transforms.fresh(
@@ -81,16 +127,21 @@ export const fuzzLane = {
 
     return {
       status:
-        mismatched > 0 || transformErrors > 0 || parseErrors > 0
+        findings.length > 0 ||
+        mismatched > 0 ||
+        transformErrors > 0 ||
+        parseErrors > 0
           ? "fail"
           : "pass",
       summary: {
         seed,
         programs: programs.length,
+        configuredCases,
         matched,
         mismatched,
         transformErrors,
         parseErrors,
+        coverageOk: validCases && programs.length >= configuredCases,
       },
       findings,
     };

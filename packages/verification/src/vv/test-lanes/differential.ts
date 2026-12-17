@@ -18,6 +18,23 @@ export const differentialLane = {
     let mismatched = 0;
     let unverified = 0;
 
+    const configuredMinimum = ctx.config.verify?.minDifferentialCases;
+    const validMinimum =
+      configuredMinimum === undefined ||
+      (typeof configuredMinimum === "number" &&
+        Number.isFinite(configuredMinimum) &&
+        Number.isInteger(configuredMinimum) &&
+        configuredMinimum >= 0);
+    const minimum = validMinimum ? Math.max(1, configuredMinimum ?? 0) : 1;
+
+    if (!validMinimum) {
+      findings.push({
+        severity: "error",
+        code: "differential-invalid-minimum",
+        message: `minDifferentialCases 必须是有限非负整数: ${String(configuredMinimum)}`,
+      });
+    }
+
     for (const testCase of cases) {
       const outcome = await ctx.transforms.get(testCase);
 
@@ -69,14 +86,33 @@ export const differentialLane = {
       }
     }
 
+    const coverageOk =
+      validMinimum && cases.length >= minimum && checked >= minimum;
+
+    if (validMinimum && !coverageOk) {
+      findings.push({
+        severity: "error",
+        code: "differential-insufficient-coverage",
+        message: `差分测试覆盖不足：cases=${cases.length}, checked=${checked}, 最低要求=${minimum}`,
+      });
+    }
+
     return {
-      status: mismatched > 0 || unverified > 0 ? "fail" : "pass",
+      status:
+        mismatched > 0 ||
+        unverified > 0 ||
+        !coverageOk ||
+        findings.some((finding) => finding.severity === "error")
+          ? "fail"
+          : "pass",
       summary: {
         cases: cases.length,
         checked,
         matched,
         mismatched,
         unverified,
+        minimum,
+        coverageOk,
       },
       findings,
     };

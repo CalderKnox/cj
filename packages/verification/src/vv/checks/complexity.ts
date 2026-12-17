@@ -7,6 +7,7 @@ import { listSourceFiles, rel } from "../harness/files.js";
 import {
   astChildNodes,
   isAstNode,
+  parseErrorFinding,
   parseSource,
   functionName,
 } from "./shared.js";
@@ -26,6 +27,7 @@ export const complexityLane = {
     let functions = 0;
     let maxCyclomatic = 0;
     let maxCognitive = 0;
+    let parseErrors = 0;
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
@@ -36,6 +38,8 @@ export const complexityLane = {
       });
 
       if (!parsed.ok) {
+        parseErrors++;
+        findings.push(parseErrorFinding(relative, parsed.error));
         continue;
       }
 
@@ -64,11 +68,17 @@ export const complexityLane = {
     }
 
     return {
-      status: findings.length > config.maxViolations ? "fail" : "pass",
+      status:
+        parseErrors > 0 || findings.length > config.maxViolations
+          ? "fail"
+          : "pass",
       summary: {
         files: files.length,
+        parsed: files.length - parseErrors,
+        parseErrors,
         functions,
-        violations: findings.length,
+        violations: findings.filter((entry) => entry.code === "high-complexity")
+          .length,
         maxViolations: config.maxViolations,
         thresholds: {
           cyclomatic: config.cyclomatic,

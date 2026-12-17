@@ -4,6 +4,8 @@ import type { Node } from "@babel/types";
 import type { ParseOptions, ParseResult } from "../harness/static-analysis.js";
 import { parseCode } from "../harness/static-analysis.js";
 
+type ParseError = Extract<ParseResult, { ok: false }>["error"];
+
 /** Finding 严重级别，与证据链中的 severity 取值一致。 */
 export type Severity = "error" | "warn" | "info";
 
@@ -134,6 +136,17 @@ export type ParseOutcome = ParseResult;
 /** 解析源码并返回判别联合结果。 */
 export function parseSource(code: string, options: ParseOptions) {
   return parseCode(code, options);
+}
+
+/** 把解析失败转换成统一的 error finding，避免质量 lane 静默跳过文件。 */
+export function parseErrorFinding(file: string, error: ParseError) {
+  return {
+    severity: "error",
+    code: "parse-error",
+    file,
+    line: error.line ?? null,
+    message: `无法解析源码: ${error.message}`,
+  } satisfies Finding;
 }
 
 /** 递归遍历时可能遇到的 AST 值：节点、节点数组或标量控制字段。 */

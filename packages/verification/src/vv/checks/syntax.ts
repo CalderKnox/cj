@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { listSourceFiles, readJson, rel } from "../harness/files.js";
+import { listSourceFiles, rel } from "../harness/files.js";
 import { errorMessage, parseSource } from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
+
+const UTF8_BOM = "﻿";
 
 /** 语法检查：所有 JS / TS / JSON 文件都必须能被解析。 */
 export const syntaxLane = {
@@ -40,7 +42,18 @@ export const syntaxLane = {
     const jsonFiles = config.jsonFiles ?? [];
 
     for (const relative of jsonFiles) {
-      const file = path.resolve(ctx.cwd, relative);
+      const root = path.resolve(ctx.cwd);
+      const file = path.resolve(root, relative);
+
+      if (!isPathWithin(root, file)) {
+        findings.push({
+          severity: "error",
+          code: "json-file-outside-cwd",
+          file: relative,
+          message: `JSON 文件路径逃逸工作目录: ${relative}`,
+        });
+        continue;
+      }
 
       if (!fs.existsSync(file)) {
         findings.push({
@@ -52,8 +65,43 @@ export const syntaxLane = {
         continue;
       }
 
+      let realRoot = root;
+
       try {
-        readJson(file);
+        realRoot = fs.realpathSync(root);
+      } catch {
+        // Fall back to the lexical root; the target itself is resolved below.
+      }
+
+      try {
+        const realFile = fs.realpathSync(file);
+
+        if (!isPathWithin(realRoot, realFile)) {
+          findings.push({
+            severity: "error",
+            code: "json-file-outside-cwd",
+            file: relative,
+            message: `JSON 文件的符号链接目标逃逸工作目录: ${relative}`,
+          });
+          continue;
+        }
+      } catch (error) {
+        findings.push({
+          severity: "error",
+          code: "json-syntax-error",
+          file: relative,
+          message: errorMessage(error),
+        });
+        continue;
+      }
+
+      try {
+        const raw = fs.readFileSync(file, "utf-8");
+        const text = raw.startsWith(UTF8_BOM)
+          ? raw.slice(UTF8_BOM.length)
+          : raw;
+
+        JSON.parse(text);
       } catch (error) {
         findings.push({
           severity: "error",
@@ -76,3 +124,12 @@ export const syntaxLane = {
     };
   },
 } satisfies CheckLane;
+
+function isPathWithin(root: string, target: string) {
+  const relative = path.relative(root, target);
+
+  return (
+    relative === "" ||
+    (!relative.startsWith("..") && !path.isAbsolute(relative))
+  );
+}

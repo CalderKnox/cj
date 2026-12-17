@@ -47,11 +47,20 @@ export function loadCorpusFloor(cwd: string) {
   const entries: [string, number][] = [];
 
   for (const [name, count] of Object.entries(files)) {
-    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+    if (
+      typeof count !== "number" ||
+      !Number.isFinite(count) ||
+      !Number.isInteger(count) ||
+      count < 1
+    ) {
       return { available: false, files: {}, reason: "test-baseline-invalid" };
     }
 
     entries.push([name, count]);
+  }
+
+  if (entries.length === 0) {
+    return { available: false, files: {}, reason: "test-baseline-empty" };
   }
 
   // Object.fromEntries preserves own "__proto__" keys instead of silently
@@ -81,12 +90,45 @@ export function checkCorpusFloor(
     ] satisfies LaneFinding[];
   }
 
+  const floorEntries = Object.entries(floor.files);
+
+  if (floorEntries.length === 0) {
+    return [
+      {
+        severity: "error",
+        code: "test-baseline-empty",
+        message: "per-file test baseline is empty; refusing vacuous gate",
+      },
+    ] satisfies LaneFinding[];
+  }
+
+  const invalid = floorEntries.filter(
+    ([, expected]) =>
+      typeof expected !== "number" ||
+      !Number.isFinite(expected) ||
+      !Number.isInteger(expected) ||
+      expected < 1
+  );
+
+  if (invalid.length > 0) {
+    return invalid.map(([name, expected]) => ({
+      severity: "error" as const,
+      code: "test-baseline-invalid",
+      file: name,
+      expected,
+      message: `invalid baseline count for ${name}: ${String(expected)}`,
+    }));
+  }
+
   const byName = new Map(
-    (fileResults ?? []).map((entry) => [entry.name, entry])
+    (Array.isArray(fileResults) ? fileResults : []).map((entry) => [
+      entry.name,
+      entry,
+    ])
   );
   const findings: LaneFinding[] = [];
 
-  for (const [name, expected] of Object.entries(floor.files)) {
+  for (const [name, expected] of floorEntries) {
     const entry = byName.get(name);
 
     if (!entry) {

@@ -9,8 +9,10 @@ import type { SuiteFileResult, TestLane, TestLaneContext } from "./helpers.js";
 function createSuiteLane(
   id: string,
   label: string,
-  patterns: readonly string[]
+  configuredPatterns: readonly string[]
 ) {
+  const patterns = configuredPatterns.map(normalizeTestPath);
+
   return {
     id,
     label,
@@ -33,14 +35,15 @@ function createSuiteLane(
       }
 
       const files: readonly SuiteFileResult[] = fileResults;
-      const matched = files.filter((file) =>
-        patterns.some((pattern) => file.name.endsWith(pattern))
+      const normalized = files.map((file) => normalizeTestPath(file.name));
+      const matched = files.filter((_file, index) =>
+        patterns.some((pattern) => normalized[index] === pattern)
       );
 
       // 每个显式配置的测试文件都必须出现且真的执行了断言：文件被删除、
       // 改名或整体 skip 时不能只是“匹配数变小”而继续通过。
       const missing = patterns.filter(
-        (pattern) => !files.some((file) => file.name.endsWith(pattern))
+        (pattern) => !normalized.some((name) => name === pattern)
       );
       const empty = matched.filter(
         (file) =>
@@ -113,6 +116,20 @@ function validTestCount(value: number | undefined) {
   return typeof value === "number" && Number.isInteger(value) && value > 0
     ? value
     : 0;
+}
+
+function normalizeTestPath(value: string) {
+  let normalized = value.replaceAll("\\", "/");
+
+  while (normalized.startsWith("./")) {
+    normalized = normalized.slice(2);
+  }
+
+  while (normalized.length > 1 && normalized.endsWith("/")) {
+    normalized = normalized.slice(0, -1);
+  }
+
+  return normalized;
 }
 
 /** 单元测试 lane。 */
@@ -255,12 +272,15 @@ export const analysisLane = {
     }
 
     const files: readonly SuiteFileResult[] = fileResults;
-    const matched = files.filter((file) =>
-      file.name.includes("packages/verification/src/analysis/")
+    const normalized = files.map((file) => normalizeTestPath(file.name));
+    const matched = files.filter((_file, index) =>
+      normalized[index]?.startsWith("packages/verification/src/analysis/")
     );
-    const missing = REQUIRED_ANALYSIS_TESTS.filter(
-      (name) => !matched.some((file) => file.name.endsWith(name))
-    );
+    const missing = REQUIRED_ANALYSIS_TESTS.filter((name) => {
+      const expected = `packages/verification/src/analysis/${name}`;
+
+      return !normalized.some((value) => value === expected);
+    });
     const failed = matched.filter((file) => file.status === "fail");
     const tests = matched.reduce(
       (sum, file) => sum + validTestCount(file.tests),

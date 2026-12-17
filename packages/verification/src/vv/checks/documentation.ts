@@ -5,7 +5,7 @@ import traverseModule from "@babel/traverse";
 import type * as t from "@babel/types";
 
 import { listFiles, listSourceFiles, rel } from "../harness/files.js";
-import { parseSource } from "./shared.js";
+import { parseErrorFinding, parseSource } from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 const traverse = traverseModule;
@@ -68,6 +68,7 @@ export const documentationLane = {
     const jsFiles = listSourceFiles(ctx.cwd, config.codeRoots ?? ["packages"]);
     let exportedFunctions = 0;
     let missingJsdoc = 0;
+    let parseErrors = 0;
 
     for (const file of jsFiles) {
       const relative = rel(ctx.cwd, file);
@@ -79,6 +80,8 @@ export const documentationLane = {
       });
 
       if (!parsed.ok) {
+        parseErrors++;
+        findings.push(parseErrorFinding(relative, parsed.error));
         continue;
       }
 
@@ -138,13 +141,14 @@ export const documentationLane = {
     ).length;
 
     return {
-      status: errors > 0 ? "fail" : "pass",
+      status: errors > 0 || parseErrors > 0 ? "fail" : "pass",
       summary: {
         markdownFiles: markdownFiles.length,
         links,
         brokenLinks,
         exportedFunctions,
         missingJsdoc,
+        parseErrors,
         errors,
         warnings: findings.filter((entry) => entry.severity === "warn").length,
       },

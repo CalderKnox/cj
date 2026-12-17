@@ -15,6 +15,14 @@ export const compilationLane = {
     let compiled = 0;
     let parsedModules = 0;
 
+    if (ctx.cases.length === 0) {
+      findings.push({
+        severity: "error",
+        code: "compile-no-cases",
+        message: "编译测试没有可用的语料 case",
+      });
+    }
+
     for (const testCase of ctx.cases) {
       const outcome = await ctx.transforms.get(testCase);
 
@@ -67,7 +75,11 @@ export const compilationLane = {
         cases: ctx.cases.length,
         compiled,
         parsedModules,
-        failed: findings.length,
+        failed: findings.filter(
+          (finding) => finding.code !== "compile-no-cases"
+        ).length,
+        minimum: 1,
+        coverageOk: ctx.cases.length >= 1,
       },
       findings,
     };

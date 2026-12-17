@@ -25,6 +25,7 @@ interface ApiBaseline {
 }
 
 const API_BASELINE_SCHEMA_VERSION = 1;
+const REQUIRED_API_SURFACES = ["library", "cli"] as const;
 
 /**
  * API 兼容性检查：把 `packages/cj/src/index.ts`（库）与 `packages/cj/src/cli.ts`（CLI）的导出、
@@ -73,7 +74,10 @@ export const apiCompatLane = {
     }
 
     const current = await captureApi();
-    const findings = compareSurfaces(baseline.surfaces, current.surfaces);
+    const findings = [
+      ...missingRequiredSurfaces(baseline.surfaces),
+      ...compareSurfaces(baseline.surfaces, current.surfaces),
+    ];
 
     const errors = findings.filter(
       (entry) => entry.severity === "error"
@@ -144,30 +148,65 @@ function parseApiBaseline(value: unknown) {
 
       const { type, arity } = rawEntry;
 
-      if (typeof type !== "string") {
+      if (typeof type !== "string" || type === "") {
         return null;
       }
 
-      let arityValue: number | null;
+      if (type === "function") {
+        if (
+          typeof arity !== "number" ||
+          !Number.isFinite(arity) ||
+          !Number.isInteger(arity) ||
+          arity < 0
+        ) {
+          return null;
+        }
 
-      if (arity === null) {
-        arityValue = null;
-      } else if (typeof arity === "number") {
-        arityValue = arity;
-      } else {
+        entries.push([entryName, { type, arity }]);
+        continue;
+      }
+
+      if (arity !== null) {
         return null;
       }
 
-      entries.push([entryName, { type, arity: arityValue }]);
+      entries.push([entryName, { type, arity: null }]);
+    }
+
+    if (entries.length === 0) {
+      return null;
     }
 
     surfaceEntries.push([surfaceName, Object.fromEntries(entries)]);
+  }
+
+  if (surfaceEntries.length === 0) {
+    return null;
   }
 
   return {
     schemaVersion: API_BASELINE_SCHEMA_VERSION,
     surfaces: Object.fromEntries(surfaceEntries),
   } satisfies ApiBaseline;
+}
+
+function missingRequiredSurfaces(baseline: ApiSurfaces) {
+  const findings: Finding[] = [];
+
+  for (const surface of REQUIRED_API_SURFACES) {
+    if (Object.hasOwn(baseline, surface)) {
+      continue;
+    }
+
+    findings.push({
+      severity: "error",
+      code: "api-baseline-surface-missing",
+      message: `API 基线缺少必需 surface: ${surface}`,
+      evidence: { surface, required: [...REQUIRED_API_SURFACES] },
+    });
+  }
+
+  return findings;
 }
 
 function isRecord(value: unknown): value is JsonRecord {

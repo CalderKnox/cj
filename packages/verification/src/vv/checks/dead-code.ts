@@ -5,7 +5,7 @@ import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { listProductionFiles, listSourceFiles, rel } from "../harness/files.js";
-import { parseSource } from "./shared.js";
+import { parseErrorFinding, parseSource } from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 const traverse = traverseModule;
@@ -21,6 +21,7 @@ export const deadCodeLane = {
       ? listSourceFiles(ctx.cwd, ["packages", "scripts"])
       : listProductionFiles(ctx.cwd, ["packages", "scripts"]);
     const findings: Finding[] = [];
+    let parseErrors = 0;
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
@@ -31,6 +32,8 @@ export const deadCodeLane = {
       });
 
       if (!parsed.ok) {
+        parseErrors++;
+        findings.push(parseErrorFinding(relative, parsed.error));
         continue;
       }
 
@@ -47,11 +50,15 @@ export const deadCodeLane = {
 
     return {
       status:
-        errors > config.maxErrors || warnings > config.maxWarnings
+        parseErrors > 0 ||
+        errors > config.maxErrors ||
+        warnings > config.maxWarnings
           ? "fail"
           : "pass",
       summary: {
         files: files.length,
+        parsed: files.length - parseErrors,
+        parseErrors,
         errors,
         warnings,
         maxErrors: config.maxErrors,

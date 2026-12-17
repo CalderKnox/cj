@@ -86,7 +86,30 @@ export async function runLane<C>(lane: Lane<C>, ctx: C) {
   let body: LaneResultBody;
 
   try {
-    body = await lane.run(ctx);
+    const raw: unknown = await lane.run(ctx);
+    const invalid = invalidLaneBodyReason(raw);
+
+    if (invalid === null) {
+      // SAFETY: invalidLaneBodyReason() validated the object shape, status,
+      // summary, findings, checks and error before this cast.
+      body = raw as LaneResultBody;
+    } else {
+      body = {
+        status: "fail",
+        summary: {},
+        findings: [
+          {
+            severity: "error",
+            code: "lane-invalid-result",
+            message: invalid,
+          },
+        ],
+        error: {
+          name: "InvalidLaneResult",
+          message: invalid,
+        },
+      };
+    }
   } catch (error) {
     const name = error instanceof Error ? error.name : "Error";
     const message = error instanceof Error ? error.message : String(error);
@@ -119,6 +142,82 @@ export async function runLane<C>(lane: Lane<C>, ctx: C) {
     ...(body.checks ? { checks: body.checks } : {}),
     ...(body.error ? { error: body.error } : {}),
   };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
+function invalidLaneBodyReason(value: unknown) {
+  if (!isPlainRecord(value)) {
+    return "lane must return a non-null result object";
+  }
+
+  const status: unknown = Reflect.get(value, "status");
+
+  if (status !== "pass" && status !== "fail" && status !== "skip") {
+    return `lane returned an invalid status: ${String(status)}`;
+  }
+
+  const summary: unknown = Reflect.get(value, "summary");
+
+  if (summary !== undefined && !isPlainRecord(summary)) {
+    return "lane summary must be an object";
+  }
+
+  const findings: unknown = Reflect.get(value, "findings");
+
+  if (
+    findings !== undefined &&
+    !(Array.isArray(findings) && findings.every(isValidLaneFinding))
+  ) {
+    return "lane findings must be an array of valid findings";
+  }
+
+  const checks: unknown = Reflect.get(value, "checks");
+
+  if (checks !== undefined && !Array.isArray(checks)) {
+    return "lane checks must be an array";
+  }
+
+  const error: unknown = Reflect.get(value, "error");
+
+  if (error !== undefined && !isLaneError(error)) {
+    return "lane error must be an object with string name and message";
+  }
+
+  return null;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane results are runtime values validated here
+function isPlainRecord(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- finding entries are validated here
+function isValidLaneFinding(value: unknown) {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+
+  const severity: unknown = Reflect.get(value, "severity");
+  const code: unknown = Reflect.get(value, "code");
+  const message: unknown = Reflect.get(value, "message");
+
+  return (
+    (severity === "error" ||
+      severity === "warn" ||
+      severity === "warning" ||
+      severity === "info") &&
+    typeof code === "string" &&
+    typeof message === "string"
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane errors are validated here
+function isLaneError(value: unknown) {
+  return (
+    isPlainRecord(value) &&
+    typeof Reflect.get(value, "name") === "string" &&
+    typeof Reflect.get(value, "message") === "string"
+  );
 }
 
 /**
@@ -158,12 +257,15 @@ export function summarizeLaneResults(
 
   for (const lane of results) {
     for (const finding of lane.findings ?? []) {
-      if (
-        finding.severity === "error" ||
+      if (finding.severity === "error") {
+        findings.error += 1;
+      } else if (
         finding.severity === "warn" ||
-        finding.severity === "info"
+        finding.severity === "warning"
       ) {
-        findings[finding.severity] += 1;
+        findings.warn += 1;
+      } else if (finding.severity === "info") {
+        findings.info += 1;
       }
     }
   }
@@ -180,10 +282,42 @@ export function summarizeLaneResults(
 
 /** summary 中是否记录失败或缺失的 lane。 */
 export function laneHasFailures(summary: LaneSummary | null | undefined) {
-  const failed = typeof summary?.failed === "number" ? summary.failed : 0;
-  const missing = typeof summary?.missing === "number" ? summary.missing : 0;
+  if (
+    typeof summary !== "object" ||
+    summary === null ||
+    Array.isArray(summary)
+  ) {
+    return true;
+  }
 
-  return failed > 0 || missing > 0;
+  const failed: unknown = Reflect.get(summary, "failed");
+  const missing: unknown = Reflect.get(summary, "missing");
+
+  if (!isNonNegativeNumber(failed) || !isNonNegativeNumber(missing)) {
+    return true;
+  }
+
+  if (failed > 0 || missing > 0) {
+    return true;
+  }
+
+  if (Reflect.get(summary, "enabled") === false) {
+    return false;
+  }
+
+  const total: unknown = Reflect.get(summary, "total");
+
+  if (!isNonNegativeNumber(total)) {
+    return true;
+  }
+
+  // An enabled lane set that ran zero lanes is vacuous and must not pass.
+  return total === 0;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- summary fields are read defensively
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 /** 空 lane 运行结果；用于配置里没有启用任何 lane 的阶段。 */
@@ -200,6 +334,7 @@ export function emptyLaneRun() {
       failed: 0,
       skipped: 0,
       missing: 0,
+      enabled: false,
       findings: { error: 0, warn: 0, info: 0 },
     },
   };

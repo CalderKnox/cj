@@ -7,6 +7,7 @@ import { listSourceFiles, rel } from "../harness/files.js";
 import {
   astChildNodes,
   isAstNode,
+  parseErrorFinding,
   parseSource,
   functionName,
 } from "./shared.js";
@@ -23,6 +24,7 @@ export const codeSmellLane = {
     const config = ctx.config.check.smell;
     const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
     const findings: Finding[] = [];
+    let parseErrors = 0;
 
     for (const file of files) {
       const relative = rel(ctx.cwd, file);
@@ -49,6 +51,8 @@ export const codeSmellLane = {
       });
 
       if (!parsed.ok) {
+        parseErrors++;
+        findings.push(parseErrorFinding(relative, parsed.error));
         continue;
       }
 
@@ -128,9 +132,11 @@ export const codeSmellLane = {
     ).length;
 
     return {
-      status: errors > 0 ? "fail" : "pass",
+      status: errors > 0 || parseErrors > 0 ? "fail" : "pass",
       summary: {
         files: files.length,
+        parsed: files.length - parseErrors,
+        parseErrors,
         errors,
         warnings: findings.filter((entry) => entry.severity === "warn").length,
         info: findings.filter((entry) => entry.severity === "info").length,
