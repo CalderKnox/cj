@@ -614,6 +614,7 @@ function takeBoundedAsyncError(session: VmSession) {
   const { errors, dropped } = takeAsyncErrors(session.asyncSink);
   let asyncError: ThrownDescription | null = null;
   let truncated = dropped > 0 || errors.length > 1;
+  let boundedTruncated = false;
   for (const [index, error] of errors.entries()) {
     const bounded = boundThrownDescription(
       error,
@@ -624,9 +625,11 @@ function takeBoundedAsyncError(session: VmSession) {
     }
     if (bounded.truncated) {
       truncated = true;
+      boundedTruncated = true;
     }
   }
-  return { asyncError, truncated };
+  const asyncOnly = errors.length === 1 && dropped === 0 && !boundedTruncated;
+  return { asyncError, truncated, asyncOnly };
 }
 
 function failureFromVm(
@@ -649,7 +652,9 @@ function failureFromVm(
   });
   return {
     ...failure,
-    truncated: failure.truncated || asyncState.truncated,
+    truncated:
+      failure.truncated || asyncState.truncated || asyncState.asyncOnly,
+    asyncOnlyTruncated: asyncState.asyncOnly && !failure.truncated,
     asyncError: asyncState.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
@@ -749,7 +754,9 @@ function evaluateVm(
   return {
     ok: true,
     value: decoded,
-    truncated: truncated || asyncState.truncated,
+    truncated: truncated || asyncState.truncated || asyncState.asyncOnly,
+    asyncOnlyTruncated:
+      asyncState.asyncOnly && !truncated && !asyncState.truncated,
     asyncError: asyncState.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
@@ -929,7 +936,9 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
     return {
       ok: true,
       value: decoded,
-      truncated: truncated || asyncState.truncated,
+      truncated: truncated || asyncState.truncated || asyncState.asyncOnly,
+      asyncOnlyTruncated:
+        asyncState.asyncOnly && !truncated && !asyncState.truncated,
       asyncError: asyncState.asyncError,
       logs: [],
       droppedLogs: 0,
@@ -949,7 +958,9 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
     });
     return {
       ...failure,
-      truncated: failure.truncated || asyncState.truncated,
+      truncated:
+        failure.truncated || asyncState.truncated || asyncState.asyncOnly,
+      asyncOnlyTruncated: asyncState.asyncOnly && !failure.truncated,
       asyncError: asyncState.asyncError,
       logs: [],
     };

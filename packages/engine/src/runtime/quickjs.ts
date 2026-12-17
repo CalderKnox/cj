@@ -27,24 +27,21 @@ import {
   normalizeLogs,
   normalizeResultPayload,
 } from "./normalize.js";
-import { createQuickJSVM } from "./quickjs-wasi.js";
 import {
-  boundThrownDescription,
-  buildFailure,
-  sanitizeMessage,
-} from "./result.js";
-import type { ThrownDescription } from "./result.js";
+  clearHandledQuickJSAsyncError,
+  recordQuickJSAsyncError,
+  takeQuickJSOutcomeAsyncState,
+} from "./quickjs-async.js";
+import type { DescribedThrown, QuickJSAsyncState } from "./quickjs-async.js";
+import { createQuickJSVM } from "./quickjs-wasi.js";
+import { buildFailure, sanitizeMessage } from "./result.js";
 
 const BOOTSTRAP_TIMEOUT_MS = 5_000;
 
-interface QuickJSRuntimeState {
+interface QuickJSRuntimeState extends QuickJSAsyncState {
   budget: InterruptBudget;
-  disposed: boolean;
   interrupted: boolean;
-  settleTruncated: boolean;
-  asyncTruncated: boolean;
   settling: boolean;
-  asyncError: ThrownDescription | null;
 }
 
 interface QuickJSCapturedHandles {
@@ -78,10 +75,6 @@ interface QuickJSErrorLike {
   readonly dispose?: () => void;
 }
 
-interface DescribedThrown extends ThrownDescription {
-  readonly truncated?: boolean;
-}
-
 function resolveQuickJSCodeGeneration(
   capability: RuntimeCreateOptions["codeGeneration"]
 ) {
@@ -105,33 +98,6 @@ function resolveQuickJSCodeGeneration(
     );
   }
   return "allowed" as const;
-}
-
-function recordQuickJSAsyncError(
-  state: QuickJSRuntimeState,
-  limits: RuntimeLimits,
-  described: DescribedThrown | null,
-  incomplete: boolean
-) {
-  if (state.disposed) {
-    return;
-  }
-  const bounded = boundThrownDescription(
-    described ?? { name: "Error", message: "", code: null },
-    limits.maxStringLength
-  );
-  if (state.asyncError) {
-    state.settleTruncated = true;
-    state.asyncTruncated = false;
-    return;
-  }
-  if (bounded.truncated || described?.truncated) {
-    state.settleTruncated = true;
-    state.asyncTruncated = false;
-  } else if (incomplete) {
-    state.asyncTruncated = true;
-  }
-  state.asyncError = bounded.description;
 }
 
 /**
@@ -172,7 +138,7 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         return expired;
       },
       onUnhandledRejection: (_promise, reason, isHandled) => {
-        if (isHandled || state.disposed) {
+        if (state.disposed) {
           return;
         }
         let described: DescribedThrown | null = null;
@@ -181,7 +147,11 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         } catch (describeError) {
           void describeError;
         }
-        recordQuickJSAsyncError(state, limits, described, state.settling);
+        if (isHandled) {
+          clearHandledQuickJSAsyncError(state, limits, described);
+          return;
+        }
+        recordQuickJSAsyncError(state, limits, described);
       },
     });
     ownedVm = vm;
@@ -421,8 +391,7 @@ function settleQuickJS(session: QuickJSSession) {
         recordQuickJSAsyncError(
           state,
           limits,
-          errorInfo(error, limits.maxStringLength),
-          true
+          errorInfo(error, limits.maxStringLength)
         );
         return;
       }
@@ -481,12 +450,15 @@ function runQuickJSOutcome(
   produce: () => JSValueHandle
 ) {
   const { vm, limits, state } = session;
+  const carriedAsyncError = state.asyncError;
+  const carriedAsyncTruncated = state.asyncTruncated;
+  const carriedSettleTruncated = state.settleTruncated;
   state.budget = createInterruptBudget(limits.timeoutMs);
   state.interrupted = false;
-  state.settleTruncated = false;
-  state.asyncTruncated = false;
+  state.settleTruncated = carriedAsyncError ? carriedSettleTruncated : false;
+  state.asyncTruncated = carriedAsyncError ? carriedAsyncTruncated : false;
   state.settling = false;
-  state.asyncError = null;
+  state.asyncError = carriedAsyncError;
   let outcome;
   try {
     outcome = produce();
@@ -497,6 +469,7 @@ function runQuickJSOutcome(
     }
     state.budget = createDisarmedBudget();
     const logResult = drainQuickJS(session);
+    const asyncState = takeQuickJSOutcomeAsyncState(state);
     const failure = buildFailure(info.name, info.message, {
       code: info.code ?? undefined,
       timedOut: state.interrupted,
@@ -508,10 +481,14 @@ function runQuickJSOutcome(
     return {
       ...failure,
       truncated:
-        failure.truncated || state.settleTruncated || state.asyncTruncated,
+        failure.truncated ||
+        asyncState.settleTruncated ||
+        asyncState.asyncTruncated,
       asyncOnlyTruncated:
-        state.asyncTruncated && !failure.truncated && !state.settleTruncated,
-      asyncError: state.asyncError,
+        asyncState.asyncTruncated &&
+        !failure.truncated &&
+        !asyncState.settleTruncated,
+      asyncError: asyncState.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
@@ -540,6 +517,7 @@ function runQuickJSOutcome(
   }
   const logResult = drainQuickJS(session);
   if (serializationError) {
+    const asyncState = takeQuickJSOutcomeAsyncState(state);
     const failure = buildFailure(
       serializationError.name,
       serializationError.message,
@@ -555,22 +533,28 @@ function runQuickJSOutcome(
     return {
       ...failure,
       truncated:
-        failure.truncated || state.settleTruncated || state.asyncTruncated,
+        failure.truncated ||
+        asyncState.settleTruncated ||
+        asyncState.asyncTruncated,
       asyncOnlyTruncated:
-        state.asyncTruncated && !failure.truncated && !state.settleTruncated,
-      asyncError: state.asyncError,
+        asyncState.asyncTruncated &&
+        !failure.truncated &&
+        !asyncState.settleTruncated,
+      asyncError: asyncState.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
   }
   const { value: decoded, truncated } = normalizeResultPayload(payload, limits);
+  const asyncState = takeQuickJSOutcomeAsyncState(state);
   return {
     ok: true,
     value: decoded,
-    truncated: truncated || state.settleTruncated || state.asyncTruncated,
+    truncated:
+      truncated || asyncState.settleTruncated || asyncState.asyncTruncated,
     asyncOnlyTruncated:
-      state.asyncTruncated && !truncated && !state.settleTruncated,
-    asyncError: state.asyncError,
+      asyncState.asyncTruncated && !truncated && !asyncState.settleTruncated,
+    asyncError: asyncState.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
     error: null,
@@ -636,8 +620,7 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
     recordQuickJSAsyncError(
       state,
       limits,
-      errorInfo(error, limits.maxStringLength),
-      true
+      errorInfo(error, limits.maxStringLength)
     );
     return 0;
   } finally {
@@ -692,8 +675,7 @@ function drainTimersQuickJS(
     recordQuickJSAsyncError(
       state,
       limits,
-      errorInfo(error, limits.maxStringLength),
-      true
+      errorInfo(error, limits.maxStringLength)
     );
     return { fired: 0, truncated: true, pending: 0 };
   } finally {
