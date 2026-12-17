@@ -90,7 +90,7 @@ function resolveTextLimit(maxStringLength: number | undefined) {
 /** Maximum decimal-conversion bit budget derived from the string limit. */
 function bigintBitBudget(maxStringLength: number | undefined) {
   const digits = Math.max(1, resolveTextLimit(maxStringLength));
-  const bitBudget = Math.floor((digits - 1) / Math.log10(2));
+  const bitBudget = Math.ceil(digits * Math.log2(10));
 
   return Math.max(1, Math.min(MAX_BIGINT_BITS, bitBudget));
 }

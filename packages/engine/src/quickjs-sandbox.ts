@@ -6,7 +6,7 @@ import {
   normalizePositiveLimitNumber,
 } from "./runtime/limits.js";
 import { createQuickJSVM, loadQuickJSWasm } from "./runtime/quickjs-wasi.js";
-import { sanitizeMessage } from "./runtime/result.js";
+import { maxBigIntBitsFor, sanitizeMessage } from "./runtime/result.js";
 
 const DEFAULT_LIMITS: Readonly<QuickJSSandboxLimits> = Object.freeze({
   timeoutMs: 1000,
@@ -471,13 +471,21 @@ interface CachedSandboxOutcome {
 const MAX_SANDBOX_CACHE_ENTRIES = 4096;
 const MAX_SANDBOX_CACHE_BYTES = 128 * 1024 * 1024;
 
+function bigintStorageBytes(value: bigint) {
+  const magnitude = value < 0n ? -value : value;
+
+  return Math.max(1, Math.ceil(magnitude.toString(16).length / 2));
+}
+
 function outcomeStorageSize(outcome: SandboxOutcome) {
   if (outcome.ok) {
     if (typeof outcome.value === "string") {
       return outcome.value.length;
     }
 
-    return typeof outcome.value === "bigint" ? 32 : 0;
+    return typeof outcome.value === "bigint"
+      ? bigintStorageBytes(outcome.value)
+      : 0;
   }
 
   return outcome.error.message.length;
@@ -513,18 +521,29 @@ function createOutcomeCache(
     cache.delete(source);
     cacheBytes = Math.max(0, cacheBytes - existing.bytes);
   };
-  const evictForCache = (requiredBytes: number) => {
+  const evictForCache = (replacingSource: string, requiredBytes: number) => {
     for (;;) {
-      const overEntries = cache.size >= cacheEntryLimit;
-      const overBytes = cacheBytes + requiredBytes > cacheByteLimit;
+      const hasReplacing = cache.has(replacingSource);
+      const replacingBytes = hasReplacing
+        ? (cache.get(replacingSource)?.bytes ?? 0)
+        : 0;
+      const effectiveEntries = cache.size - (hasReplacing ? 1 : 0) + 1;
+      const effectiveBytes = cacheBytes - replacingBytes + requiredBytes;
 
-      if (!overEntries && !overBytes) {
+      if (
+        effectiveEntries <= cacheEntryLimit &&
+        effectiveBytes <= cacheByteLimit
+      ) {
         return true;
       }
 
       let victim: string | null = null;
 
       for (const key of cache.keys()) {
+        if (key === replacingSource) {
+          continue;
+        }
+
         const entry = cache.get(key);
 
         if (!isSourceInflight(key) && entry?.replayOwned !== true) {
@@ -535,7 +554,7 @@ function createOutcomeCache(
 
       if (victim === null) {
         for (const key of cache.keys()) {
-          if (!isSourceInflight(key)) {
+          if (key !== replacingSource && !isSourceInflight(key)) {
             victim = key;
             break;
           }
@@ -565,15 +584,29 @@ function createOutcomeCache(
     }
 
     const owned = replayOwned || existing?.replayOwned === true;
-    const bytes = source.length + outcomeStorageSize(outcome);
+    let storedOutcome = outcome;
+    let bytes = source.length + outcomeStorageSize(storedOutcome);
 
-    removeCachedOutcome(source);
-
-    if (bytes > cacheByteLimit || !evictForCache(bytes)) {
-      return;
+    if (bytes > cacheByteLimit) {
+      storedOutcome = failure("result too large");
+      bytes = source.length + outcomeStorageSize(storedOutcome);
     }
 
-    cache.set(source, { outcome, replayOwned: owned, bytes });
+    if (bytes > cacheByteLimit || !evictForCache(source, bytes)) {
+      storedOutcome = failure("result too large");
+      bytes = source.length + outcomeStorageSize(storedOutcome);
+
+      if (bytes > cacheByteLimit || !evictForCache(source, bytes)) {
+        return;
+      }
+    }
+
+    removeCachedOutcome(source);
+    cache.set(source, {
+      outcome: storedOutcome,
+      replayOwned: owned,
+      bytes,
+    });
     cacheBytes += bytes;
   };
   const cacheOutcome = (source: string, outcome: SandboxOutcome) => {
@@ -941,7 +974,7 @@ const evaluate: Evaluate = async (
     let value;
 
     try {
-      value = readPrimitive(result);
+      value = readPrimitive(result, maxBigIntBitsFor(limits.maxStringLength));
     } finally {
       result.dispose();
     }
@@ -1015,7 +1048,10 @@ function disposeThrown(error: unknown) {
 const UNSUPPORTED_DUMP = Symbol("unsupported-dump");
 
 // oxlint-disable-next-line sonarjs/no-inconsistent-returns -- undefined is a valid primitive result
-function readPrimitive(handle: JSValueHandle) {
+function readPrimitive(
+  handle: JSValueHandle,
+  maxBigIntBits: number | null = null
+) {
   if (handle.disposed) {
     return UNSUPPORTED_DUMP;
   }
@@ -1041,10 +1077,22 @@ function readPrimitive(handle: JSValueHandle) {
   }
 
   if (handle.isBigInt) {
-    return handle.toBigInt();
+    const value = handle.toBigInt();
+
+    if (maxBigIntBits !== null && bigintExceedsBits(value, maxBigIntBits)) {
+      throw new Error("bigint result too large");
+    }
+
+    return value;
   }
 
   return UNSUPPORTED_DUMP;
+}
+
+function bigintExceedsBits(value: bigint, bits: number) {
+  const limit = 1n << BigInt(Math.max(1, bits));
+
+  return value >= limit || value <= -limit;
 }
 
 const failure: (message: string) => SandboxFailure = (message) => {
