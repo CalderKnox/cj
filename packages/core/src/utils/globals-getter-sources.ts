@@ -1,7 +1,10 @@
 import type { Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { UNKNOWN_VALUE_NODE } from "./globals-alias-values.js";
+import {
+  isUnknownValueNode,
+  UNKNOWN_VALUE_NODE,
+} from "./globals-alias-values.js";
 import type { ExpressionSource } from "./globals-alias-values.js";
 
 type GetterReturnSources = (
@@ -38,6 +41,16 @@ function consumeExpansionBudget(budget: GetterExpansionBudget, count = 1) {
   return true;
 }
 
+function addLocalValue(locals: LocalValueMap, name: string, value: t.Node) {
+  const values = locals.get(name) ?? [];
+
+  if (!values.includes(value)) {
+    values.push(value);
+  }
+
+  locals.set(name, values);
+}
+
 function getterLocalValues(
   node: t.Node | null | undefined,
   locals: LocalValueMap,
@@ -49,7 +62,7 @@ function getterLocalValues(
 
   if (t.isFunctionDeclaration(node)) {
     if (node.id) {
-      locals.set(node.id.name, [node]);
+      addLocalValue(locals, node.id.name, node);
       declared.add(node.id.name);
     }
 
@@ -61,14 +74,23 @@ function getterLocalValues(
   }
 
   if (t.isVariableDeclarator(node)) {
-    collectLocalPattern(node.id, node.init, locals, declared);
-  }
-
-  if (t.isAssignmentExpression(node) && t.isIdentifier(node.left)) {
-    const values = locals.get(node.left.name) ?? [];
-
-    values.push(node.right);
-    locals.set(node.left.name, values);
+    recordPatternValues(node.id, node.init ?? null, true, locals, declared);
+  } else if (t.isAssignmentExpression(node)) {
+    recordAssignmentTarget(
+      node.left,
+      node.right,
+      node.operator,
+      locals,
+      declared
+    );
+  } else if (t.isUpdateExpression(node)) {
+    recordUpdateTarget(node.argument, locals);
+  } else if (t.isUnaryExpression(node) && node.operator === "delete") {
+    recordMemberMutation(node.argument, locals);
+  } else if (t.isForOfStatement(node)) {
+    recordLoopWrite(node.left, node.right, false, locals, declared);
+  } else if (t.isForInStatement(node)) {
+    recordLoopWrite(node.left, null, true, locals, declared);
   }
 
   for (const key of t.VISITOR_KEYS[node.type] ?? []) {
@@ -86,45 +108,196 @@ function getterLocalValues(
   }
 }
 
-function collectLocalPattern(
+function recordAssignmentTarget(
+  left: t.Node,
+  right: t.Node,
+  operator: string,
+  locals: LocalValueMap,
+  declared: Set<string>
+) {
+  if (t.isIdentifier(left)) {
+    if (
+      operator === "=" ||
+      operator === "||=" ||
+      operator === "&&=" ||
+      operator === "??="
+    ) {
+      addLocalValue(locals, left.name, right);
+    } else {
+      addLocalValue(locals, left.name, UNKNOWN_VALUE_NODE);
+    }
+
+    return;
+  }
+
+  if (t.isObjectPattern(left) || t.isArrayPattern(left)) {
+    if (operator === "=") {
+      recordPatternValues(left, right, false, locals, declared);
+    } else {
+      markPatternUnknown(left, false, locals, declared);
+    }
+
+    return;
+  }
+
+  recordMemberMutation(left, locals);
+}
+
+function recordUpdateTarget(argument: t.Node, locals: LocalValueMap) {
+  if (t.isIdentifier(argument)) {
+    addLocalValue(locals, argument.name, UNKNOWN_VALUE_NODE);
+
+    return;
+  }
+
+  recordMemberMutation(argument, locals);
+}
+
+function recordLoopWrite(
+  left: t.Node,
+  right: t.Node | null,
+  isForIn: boolean,
+  locals: LocalValueMap,
+  declared: Set<string>
+) {
+  const declaration = t.isVariableDeclaration(left);
+  const targets = declaration
+    ? left.declarations.map((declarator) => declarator.id)
+    : [left];
+
+  for (const target of targets) {
+    if (t.isIdentifier(target)) {
+      if (declaration) {
+        declared.add(target.name);
+      }
+
+      if (!isForIn && right) {
+        const elements = staticArrayIterableElements(right);
+
+        if (elements) {
+          for (const element of elements) {
+            if (element) {
+              addLocalValue(locals, target.name, element);
+            }
+          }
+        } else {
+          addLocalValue(locals, target.name, UNKNOWN_VALUE_NODE);
+        }
+      } else {
+        addLocalValue(locals, target.name, UNKNOWN_VALUE_NODE);
+      }
+
+      continue;
+    }
+
+    markPatternUnknown(target, declaration, locals, declared);
+  }
+}
+
+function staticArrayIterableElements(node: t.Node | null | undefined) {
+  const current = unwrapPatternSource(node);
+
+  if (!current || !t.isArrayExpression(current)) {
+    return null;
+  }
+
+  const elements: (t.Expression | null)[] = [];
+
+  for (const element of current.elements) {
+    if (element === null) {
+      elements.push(null);
+      continue;
+    }
+
+    if (t.isSpreadElement(element)) {
+      return null;
+    }
+
+    elements.push(element);
+  }
+
+  return elements;
+}
+
+function recordMemberMutation(
+  node: t.Node | null | undefined,
+  locals: LocalValueMap
+) {
+  const root = memberRootIdentifier(node);
+
+  if (root) {
+    addLocalValue(locals, root.name, UNKNOWN_VALUE_NODE);
+  }
+}
+
+function memberRootIdentifier(node: t.Node | null | undefined) {
+  let current = node;
+
+  while (current) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+
+    if (t.isSequenceExpression(current)) {
+      const last = current.expressions.at(-1);
+
+      if (!last) {
+        return null;
+      }
+
+      current = last;
+      continue;
+    }
+
+    if (
+      t.isMemberExpression(current) ||
+      t.isOptionalMemberExpression(current)
+    ) {
+      current = current.object;
+      continue;
+    }
+
+    break;
+  }
+
+  return t.isIdentifier(current) ? current : null;
+}
+
+function markPatternUnknown(
   pattern: t.Node,
-  init: t.Node | null | undefined,
+  isDeclaration: boolean,
   locals: LocalValueMap,
   declared: Set<string>
 ) {
   if (t.isIdentifier(pattern)) {
-    const values = locals.get(pattern.name) ?? [];
-
-    if (init) {
-      values.push(init);
+    if (isDeclaration) {
+      declared.add(pattern.name);
     }
 
-    locals.set(pattern.name, values);
-    declared.add(pattern.name);
+    addLocalValue(locals, pattern.name, UNKNOWN_VALUE_NODE);
+
     return;
   }
 
   if (t.isAssignmentPattern(pattern)) {
-    collectLocalPattern(pattern.left, init ?? pattern.right, locals, declared);
+    markPatternUnknown(pattern.left, isDeclaration, locals, declared);
+
     return;
   }
 
   if (t.isRestElement(pattern)) {
-    collectLocalPattern(pattern.argument, null, locals, declared);
+    markPatternUnknown(pattern.argument, isDeclaration, locals, declared);
+
     return;
   }
 
   if (t.isObjectPattern(pattern)) {
     for (const property of pattern.properties) {
       if (t.isObjectProperty(property)) {
-        collectLocalPattern(
-          property.value,
-          t.isIdentifier(property.value) ? init : null,
-          locals,
-          declared
-        );
+        markPatternUnknown(property.value, isDeclaration, locals, declared);
       } else if (t.isRestElement(property)) {
-        collectLocalPattern(property.argument, null, locals, declared);
+        markPatternUnknown(property.argument, isDeclaration, locals, declared);
       }
     }
 
@@ -134,10 +307,460 @@ function collectLocalPattern(
   if (t.isArrayPattern(pattern)) {
     for (const element of pattern.elements) {
       if (element) {
-        collectLocalPattern(element, null, locals, declared);
+        markPatternUnknown(element, isDeclaration, locals, declared);
       }
     }
+
+    return;
   }
+
+  if (t.isMemberExpression(pattern) || t.isOptionalMemberExpression(pattern)) {
+    recordMemberMutation(pattern, locals);
+  }
+}
+
+function recordPatternValues(
+  pattern: t.Node,
+  source: t.Node | null,
+  isDeclaration: boolean,
+  locals: LocalValueMap,
+  declared: Set<string>
+) {
+  if (t.isIdentifier(pattern)) {
+    if (isDeclaration) {
+      declared.add(pattern.name);
+    }
+
+    if (source) {
+      addLocalValue(locals, pattern.name, source);
+    }
+
+    return;
+  }
+
+  if (t.isAssignmentPattern(pattern)) {
+    recordPatternValues(pattern.left, source, isDeclaration, locals, declared);
+    recordPatternValues(
+      pattern.left,
+      pattern.right,
+      isDeclaration,
+      locals,
+      declared
+    );
+
+    return;
+  }
+
+  if (t.isRestElement(pattern)) {
+    markPatternUnknown(pattern.argument, isDeclaration, locals, declared);
+
+    return;
+  }
+
+  if (t.isMemberExpression(pattern) || t.isOptionalMemberExpression(pattern)) {
+    recordMemberMutation(pattern, locals);
+
+    return;
+  }
+
+  if (t.isObjectPattern(pattern)) {
+    recordObjectPatternValues(pattern, source, isDeclaration, locals, declared);
+
+    return;
+  }
+
+  if (t.isArrayPattern(pattern)) {
+    recordArrayPatternValues(pattern, source, isDeclaration, locals, declared);
+  }
+}
+
+function recordObjectPatternValues(
+  pattern: t.ObjectPattern,
+  source: t.Node | null,
+  isDeclaration: boolean,
+  locals: LocalValueMap,
+  declared: Set<string>
+) {
+  for (const property of pattern.properties) {
+    if (t.isRestElement(property)) {
+      markPatternUnknown(property.argument, isDeclaration, locals, declared);
+      continue;
+    }
+
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const key = staticPatternKey(property);
+    const extracted =
+      key === null || source === null
+        ? null
+        : extractObjectPatternSources(
+            source,
+            key,
+            property.computed,
+            locals,
+            new Set<string>()
+          );
+
+    if (!extracted || extracted.length === 0) {
+      recordPatternValues(
+        property.value,
+        null,
+        isDeclaration,
+        locals,
+        declared
+      );
+      continue;
+    }
+
+    for (const value of extracted) {
+      recordPatternValues(
+        property.value,
+        value,
+        isDeclaration,
+        locals,
+        declared
+      );
+    }
+  }
+}
+
+function recordArrayPatternValues(
+  pattern: t.ArrayPattern,
+  source: t.Node | null,
+  isDeclaration: boolean,
+  locals: LocalValueMap,
+  declared: Set<string>
+) {
+  for (let index = 0; index < pattern.elements.length; index += 1) {
+    const element = pattern.elements[index];
+
+    if (!element) {
+      continue;
+    }
+
+    if (t.isRestElement(element)) {
+      markPatternUnknown(element.argument, isDeclaration, locals, declared);
+      continue;
+    }
+
+    const extracted =
+      source === null
+        ? null
+        : extractArrayPatternSources(source, index, locals, new Set<string>());
+
+    if (!extracted || extracted.length === 0) {
+      recordPatternValues(element, null, isDeclaration, locals, declared);
+      continue;
+    }
+
+    for (const value of extracted) {
+      recordPatternValues(element, value, isDeclaration, locals, declared);
+    }
+  }
+}
+
+function staticPatternKey(property: t.ObjectProperty | t.ObjectMethod) {
+  if (!property.computed && t.isIdentifier(property.key)) {
+    return property.key.name;
+  }
+
+  if (t.isStringLiteral(property.key)) {
+    return property.key.value;
+  }
+
+  if (t.isNumericLiteral(property.key)) {
+    return String(property.key.value);
+  }
+
+  return null;
+}
+
+function unwrapPatternSource(node: t.Node | null | undefined) {
+  let current = node;
+
+  while (current) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+
+    if (t.isSequenceExpression(current)) {
+      const last = current.expressions.at(-1);
+
+      if (!last) {
+        return null;
+      }
+
+      current = last;
+      continue;
+    }
+
+    if (t.isAssignmentExpression(current) && current.operator === "=") {
+      current = current.right;
+      continue;
+    }
+
+    return current;
+  }
+
+  return null;
+}
+
+function combinePatternSources(left: t.Node[] | null, right: t.Node[] | null) {
+  return left && right ? [...left, ...right] : null;
+}
+
+function extractObjectLiteralProperty(node: t.ObjectExpression, key: string) {
+  let found: t.Node[] = [];
+
+  for (const property of node.properties) {
+    if (t.isSpreadElement(property)) {
+      return null;
+    }
+
+    if (t.isObjectMethod(property)) {
+      const methodKey = staticPatternKey(property);
+
+      if (methodKey === null || methodKey === key) {
+        return null;
+      }
+
+      continue;
+    }
+
+    if (!t.isObjectProperty(property)) {
+      continue;
+    }
+
+    const propertyKey = staticPatternKey(property);
+
+    if (propertyKey === null) {
+      return null;
+    }
+
+    if (propertyKey === key) {
+      found = [property.value];
+    }
+  }
+
+  return found;
+}
+
+function extractArrayLiteralElement(node: t.ArrayExpression, index: number) {
+  for (let position = 0; position <= index; position += 1) {
+    const element = node.elements[position];
+
+    if (position === index) {
+      if (!element) {
+        return [];
+      }
+
+      if (t.isSpreadElement(element)) {
+        return null;
+      }
+
+      return [element];
+    }
+
+    if (element && t.isSpreadElement(element)) {
+      return null;
+    }
+  }
+
+  return [];
+}
+
+function patternMemberExpression(
+  source: t.Expression,
+  key: string,
+  computed: boolean
+) {
+  const simple = !computed && /^[A-Za-z_$][\w$]*$/.test(key);
+
+  return t.memberExpression(
+    source,
+    simple ? t.identifier(key) : t.stringLiteral(key),
+    !simple
+  );
+}
+
+function localPatternValueSources(
+  source: t.Identifier,
+  locals: LocalValueMap,
+  seen: Set<string>
+) {
+  if (!locals.has(source.name) || seen.has(source.name) || seen.size >= 8) {
+    return null;
+  }
+
+  const values = locals.get(source.name) ?? [];
+  const nextSeen = new Set(seen);
+
+  nextSeen.add(source.name);
+
+  return { values, seen: nextSeen };
+}
+
+function extractObjectPatternSources(
+  rawSource: t.Node,
+  key: string,
+  computed: boolean,
+  locals: LocalValueMap,
+  seen: Set<string>
+): t.Node[] | null {
+  const source = unwrapPatternSource(rawSource);
+
+  if (!source) {
+    return null;
+  }
+
+  if (t.isConditionalExpression(source)) {
+    return combinePatternSources(
+      extractObjectPatternSources(
+        source.consequent,
+        key,
+        computed,
+        locals,
+        seen
+      ),
+      extractObjectPatternSources(source.alternate, key, computed, locals, seen)
+    );
+  }
+
+  if (t.isLogicalExpression(source)) {
+    return combinePatternSources(
+      extractObjectPatternSources(source.left, key, computed, locals, seen),
+      extractObjectPatternSources(source.right, key, computed, locals, seen)
+    );
+  }
+
+  if (t.isObjectExpression(source)) {
+    return extractObjectLiteralProperty(source, key);
+  }
+
+  if (t.isArrayExpression(source)) {
+    const index = arrayPatternIndex(key);
+
+    return index === null ? null : extractArrayLiteralElement(source, index);
+  }
+
+  if (t.isIdentifier(source)) {
+    const resolved = localPatternValueSources(source, locals, seen);
+
+    if (!resolved) {
+      return t.isExpression(source)
+        ? [patternMemberExpression(source, key, computed)]
+        : null;
+    }
+
+    const combined: t.Node[] = [];
+
+    for (const value of resolved.values) {
+      if (isUnknownValueNode(value)) {
+        return null;
+      }
+
+      const extracted = extractObjectPatternSources(
+        value,
+        key,
+        computed,
+        locals,
+        resolved.seen
+      );
+
+      if (!extracted) {
+        return null;
+      }
+
+      combined.push(...extracted);
+    }
+
+    return combined;
+  }
+
+  return t.isExpression(source)
+    ? [patternMemberExpression(source, key, computed)]
+    : null;
+}
+
+function extractArrayPatternSources(
+  rawSource: t.Node,
+  index: number,
+  locals: LocalValueMap,
+  seen: Set<string>
+): t.Node[] | null {
+  const source = unwrapPatternSource(rawSource);
+
+  if (!source) {
+    return null;
+  }
+
+  if (t.isConditionalExpression(source)) {
+    return combinePatternSources(
+      extractArrayPatternSources(source.consequent, index, locals, seen),
+      extractArrayPatternSources(source.alternate, index, locals, seen)
+    );
+  }
+
+  if (t.isLogicalExpression(source)) {
+    return combinePatternSources(
+      extractArrayPatternSources(source.left, index, locals, seen),
+      extractArrayPatternSources(source.right, index, locals, seen)
+    );
+  }
+
+  if (t.isArrayExpression(source)) {
+    return extractArrayLiteralElement(source, index);
+  }
+
+  if (t.isObjectExpression(source)) {
+    return extractObjectLiteralProperty(source, String(index));
+  }
+
+  if (t.isIdentifier(source)) {
+    const resolved = localPatternValueSources(source, locals, seen);
+
+    if (!resolved) {
+      return t.isExpression(source)
+        ? [t.memberExpression(source, t.numericLiteral(index), true)]
+        : null;
+    }
+
+    const combined: t.Node[] = [];
+
+    for (const value of resolved.values) {
+      if (isUnknownValueNode(value)) {
+        return null;
+      }
+
+      const extracted = extractArrayPatternSources(
+        value,
+        index,
+        locals,
+        resolved.seen
+      );
+
+      if (!extracted) {
+        return null;
+      }
+
+      combined.push(...extracted);
+    }
+
+    return combined;
+  }
+
+  return t.isExpression(source)
+    ? [t.memberExpression(source, t.numericLiteral(index), true)]
+    : null;
+}
+
+function arrayPatternIndex(key: string) {
+  return /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))
+    ? Number(key)
+    : null;
 }
 
 function getterExpressionSources(
@@ -151,6 +774,10 @@ function getterExpressionSources(
 ): ExpressionSource[] {
   if (!node || budget.overflow) {
     return [];
+  }
+
+  if (isUnknownValueNode(node)) {
+    return consumeExpansionBudget(budget) ? [{ node, scope }] : [];
   }
 
   if (depth > MAX_GETTER_EXPANSION_DEPTH) {
@@ -566,6 +1193,14 @@ export const getterReturnSources: GetterReturnSources = (method, scope) => {
   const budget = createExpansionBudget();
 
   getterLocalValues(method.body, locals, declared);
+
+  for (const name of declared) {
+    const values = locals.get(name) ?? [];
+
+    if (values.length === 0) {
+      addLocalValue(locals, name, UNKNOWN_VALUE_NODE);
+    }
+  }
 
   const results: ExpressionSource[] = [];
 
