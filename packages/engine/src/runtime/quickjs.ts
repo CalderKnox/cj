@@ -10,6 +10,7 @@ import {
 import type {
   EngineEvalOptions,
   EngineHandle,
+  RuntimeCreateOptions,
   RuntimeDescriptor,
 } from "./contracts.js";
 import { safeDump } from "./dump.js";
@@ -20,7 +21,9 @@ import {
 } from "./limits.js";
 import type { InterruptBudget, RuntimeLimits } from "./limits.js";
 import {
+  normalizeAdvanceMs,
   normalizeDrainPayload,
+  normalizeDrainRequest,
   normalizeLogs,
   normalizeResultPayload,
 } from "./normalize.js";
@@ -39,6 +42,8 @@ interface QuickJSRuntimeState {
   disposed: boolean;
   interrupted: boolean;
   settleTruncated: boolean;
+  asyncTruncated: boolean;
+  settling: boolean;
   asyncError: ThrownDescription | null;
 }
 
@@ -73,6 +78,62 @@ interface QuickJSErrorLike {
   readonly dispose?: () => void;
 }
 
+interface DescribedThrown extends ThrownDescription {
+  readonly truncated?: boolean;
+}
+
+function resolveQuickJSCodeGeneration(
+  capability: RuntimeCreateOptions["codeGeneration"]
+) {
+  if (capability === undefined) {
+    return "allowed" as const;
+  }
+  if (capability === null || typeof capability !== "object") {
+    throw new TypeError("codeGeneration must be an object");
+  }
+  if (capability.strings === false) {
+    throw new Error(
+      "quickjs runtime cannot block code generation (codeGeneration.strings=false)"
+    );
+  }
+  if (capability.strings !== true || typeof capability.wasm !== "boolean") {
+    throw new TypeError("codeGeneration requires boolean strings and wasm");
+  }
+  if (capability.wasm === true) {
+    throw new Error(
+      "quickjs runtime does not support codeGeneration.wasm=true"
+    );
+  }
+  return "allowed" as const;
+}
+
+function recordQuickJSAsyncError(
+  state: QuickJSRuntimeState,
+  limits: RuntimeLimits,
+  described: DescribedThrown | null,
+  incomplete: boolean
+) {
+  if (state.disposed) {
+    return;
+  }
+  const bounded = boundThrownDescription(
+    described ?? { name: "Error", message: "", code: null },
+    limits.maxStringLength
+  );
+  if (state.asyncError) {
+    state.settleTruncated = true;
+    state.asyncTruncated = false;
+    return;
+  }
+  if (bounded.truncated || described?.truncated) {
+    state.settleTruncated = true;
+    state.asyncTruncated = false;
+  } else if (incomplete) {
+    state.asyncTruncated = true;
+  }
+  state.asyncError = bounded.description;
+}
+
 /**
  * QuickJS（quickjs-wasi / WebAssembly）运行时。
  *
@@ -82,196 +143,181 @@ interface QuickJSErrorLike {
  */
 const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
   const limits = normalizeLimits(options.limits);
-
+  const codeGeneration = resolveQuickJSCodeGeneration(options.codeGeneration);
   const state: QuickJSRuntimeState = {
     budget: createDisarmedBudget(),
     disposed: false,
     interrupted: false,
     settleTruncated: false,
+    asyncTruncated: false,
+    settling: false,
     asyncError: null,
   };
-
-  const vm = await createQuickJSVM({
-    memoryLimit: limits.memoryLimitBytes,
-    maxStackSize: limits.maxStackSizeBytes,
-    interruptHandler: () => {
-      const { budget } = state;
-
-      if (budget.maxTicks === Number.POSITIVE_INFINITY) {
-        return false;
-      }
-
-      budget.ticks += 1;
-
-      const expired = budget.ticks > budget.maxTicks;
-
-      if (expired) {
-        state.interrupted = true;
-      }
-
-      return expired;
-    },
-    onUnhandledRejection: (_promise, reason, isHandled) => {
-      if (isHandled || state.asyncError) {
-        return;
-      }
-
-      const described = describeHandle(reason);
-
-      if (described) {
-        const bounded = boundThrownDescription(
-          described,
-          limits.maxStringLength
-        );
-
-        if (bounded.truncated) {
-          state.settleTruncated = true;
-        }
-
-        state.asyncError = bounded.description;
-      }
-    },
-  });
-
-  const source =
-    options.environmentSource ??
-    buildEnvironmentSource(options.config, limits, options);
-
-  let handles;
-
+  let ownedVm: QuickJS | null = null;
+  let handles: QuickJSCapturedHandles | null = null;
   try {
+    const vm = await createQuickJSVM({
+      memoryLimit: limits.memoryLimitBytes,
+      maxStackSize: limits.maxStackSizeBytes,
+      interruptHandler: () => {
+        const { budget } = state;
+        if (budget.maxTicks === Number.POSITIVE_INFINITY) {
+          return false;
+        }
+        budget.ticks += 1;
+        const expired = budget.ticks > budget.maxTicks;
+        if (expired) {
+          state.interrupted = true;
+        }
+        return expired;
+      },
+      onUnhandledRejection: (_promise, reason, isHandled) => {
+        if (isHandled || state.disposed) {
+          return;
+        }
+        let described: DescribedThrown | null = null;
+        try {
+          described = describeHandle(reason, limits.maxStringLength);
+        } catch (describeError) {
+          void describeError;
+        }
+        recordQuickJSAsyncError(state, limits, described, state.settling);
+      },
+    });
+    ownedVm = vm;
+    const source =
+      options.environmentSource ??
+      buildEnvironmentSource(options.config, limits, options);
     handles = bootstrapQuickJS({ vm, state, limits, source });
+    const session: QuickJSSession = {
+      vm,
+      handles,
+      limits,
+      state,
+      capturedHandles: [],
+      defaultFilename: browserScriptUrl(options.config),
+    };
+    return {
+      runtime: "quickjs",
+      isolation: "strong",
+      capabilities: {
+        hostIsolation: "strong",
+        memoryLimit: true,
+        codeGeneration,
+        deterministicTimers: true,
+        strongIsolation: true,
+      },
+      environmentHash: sha256(source),
+      evaluate(code, evalOptions = {}) {
+        return evaluateQuickJS(session, code, evalOptions);
+      },
+      /**
+       * 取走一个 guest 全局函数并立即删除该全局。
+       *
+       * 用于“引导期安装、用户代码执行前必须消失”的宿主钩子（状态快照）：
+       * 宿主持有函数句柄，guest 的 globalThis 上不再可见。
+       *
+       * @param {string} name
+       * @returns {object}
+       */
+      captureGlobal(name) {
+        if (state.disposed) {
+          throw new Error("sandbox disposed");
+        }
+        if (typeof name !== "string" || name.length === 0) {
+          throw new TypeError("global name must be a non-empty string");
+        }
+        const previous = state.budget;
+        state.budget = createInterruptBudget(limits.timeoutMs);
+        let handle: JSValueHandle | null = null;
+        try {
+          handle = getFunction(vm, name);
+          const cleanup = vm.evalCode(
+            `"use strict"; delete this[${JSON.stringify(name)}];`,
+            "cj-engine-capture.js"
+          );
+          let removed = false;
+          try {
+            removed = safeDump(cleanup, limits) === true;
+          } finally {
+            cleanup.dispose();
+          }
+          if (!removed) {
+            throw new Error(`failed to remove bootstrap function ${name}`);
+          }
+        } catch (error) {
+          if (handle) {
+            disposeHandle(handle);
+          }
+          throw error;
+        } finally {
+          state.budget = previous;
+        }
+        if (!handle) {
+          throw new Error(`missing bootstrap function ${name}`);
+        }
+        session.capturedHandles.push(handle);
+        // SAFETY: JSValueHandle is the QuickJS-specific engine handle; the
+        // facade returns it unchanged to this same runtime.
+        return handle as EngineHandle;
+      },
+      /**
+       * 通过句柄调用一个被捕获的 guest 函数，结果走与 evaluate 相同的序列化
+       * 与资源限制路径。
+       *
+       * @param {object} handle
+       * @returns {object}
+       */
+      invokeCaptured(handle: EngineHandle) {
+        if (state.disposed) {
+          return buildFailure("SandboxError", "sandbox disposed", {
+            truncated: true,
+          });
+        }
+        // 直接 callFunction，不注入临时全局：快照会枚举 globalThis，
+        // 临时键会让同一程序的指纹在不同重放间漂移。
+        return runQuickJSOutcome(session, Date.now(), null, () =>
+          vm.callFunction(quickjsHandleOf(vm, handle), vm.undefined)
+        );
+      },
+      advance(ms) {
+        return advanceQuickJS(session, ms);
+      },
+      drain(horizonMs, maxCallbacks) {
+        return drainTimersQuickJS(session, horizonMs, maxCallbacks);
+      },
+      now() {
+        return nowQuickJS(session);
+      },
+      takeAsyncError() {
+        const error = state.asyncError;
+        state.asyncError = null;
+        return error;
+      },
+      async dispose() {
+        return disposeQuickJS(session);
+      },
+    };
   } catch (error) {
-    vm.dispose();
+    if (handles) {
+      disposeCapturedHandles(handles);
+    }
+    if (ownedVm) {
+      try {
+        ownedVm.dispose();
+      } catch (disposeError) {
+        void disposeError;
+      }
+    }
     throw error;
   }
-
-  const session: QuickJSSession = {
-    vm,
-    handles,
-    limits,
-    state,
-    capturedHandles: [],
-    // 用户代码的默认脚本 URL 与页面一致，避免 bundle.js 之类宿主命名
-    // 出现在 Error.stack 中。
-    defaultFilename: browserScriptUrl(options.config),
-  };
-
-  return {
-    runtime: "quickjs",
-    isolation: "strong",
-    capabilities: {
-      hostIsolation: "strong",
-      memoryLimit: true,
-      codeGeneration: "allowed",
-      deterministicTimers: true,
-      strongIsolation: true,
-    },
-    environmentHash: sha256(source),
-    evaluate(code, evalOptions = {}) {
-      return evaluateQuickJS(session, code, evalOptions);
-    },
-    /**
-     * 取走一个 guest 全局函数并立即删除该全局。
-     *
-     * 用于“引导期安装、用户代码执行前必须消失”的宿主钩子（状态快照）：
-     * 宿主持有函数句柄，guest 的 globalThis 上不再可见。
-     *
-     * @param {string} name
-     * @returns {object}
-     */
-    captureGlobal(name) {
-      if (state.disposed) {
-        throw new Error("sandbox disposed");
-      }
-
-      if (typeof name !== "string" || name.length === 0) {
-        throw new TypeError("global name must be a non-empty string");
-      }
-
-      const previous = state.budget;
-      state.budget = createInterruptBudget(limits.timeoutMs);
-      let handle: JSValueHandle | null = null;
-
-      try {
-        handle = getFunction(vm, name);
-
-        const cleanup = vm.evalCode(
-          `"use strict"; delete this[${JSON.stringify(name)}];`,
-          "cj-engine-capture.js"
-        );
-
-        let removed = false;
-
-        try {
-          removed = safeDump(cleanup, limits) === true;
-        } finally {
-          cleanup.dispose();
-        }
-
-        if (!removed) {
-          throw new Error(`failed to remove bootstrap function ${name}`);
-        }
-      } catch (error) {
-        if (handle) {
-          disposeHandle(handle);
-        }
-
-        throw error;
-      } finally {
-        state.budget = previous;
-      }
-
-      if (!handle) {
-        throw new Error(`missing bootstrap function ${name}`);
-      }
-
-      session.capturedHandles.push(handle);
-
-      // SAFETY: JSValueHandle is the QuickJS-specific engine handle; the
-      // facade returns it unchanged to this same runtime.
-      return handle as EngineHandle;
-    },
-    /**
-     * 通过句柄调用一个被捕获的 guest 函数，结果走与 evaluate 相同的序列化
-     * 与资源限制路径。
-     *
-     * @param {object} handle
-     * @returns {object}
-     */
-    invokeCaptured(handle: EngineHandle) {
-      if (state.disposed) {
-        return buildFailure("SandboxError", "sandbox disposed", {
-          truncated: true,
-        });
-      }
-
-      // 直接 callFunction，不注入临时全局：快照会枚举 globalThis，
-      // 临时键会让同一程序的指纹在不同重放间漂移。
-      return runQuickJSOutcome(session, Date.now(), null, () =>
-        vm.callFunction(quickjsHandleOf(vm, handle), vm.undefined)
-      );
-    },
-    advance(ms) {
-      return advanceQuickJS(session, ms);
-    },
-    drain(horizonMs, maxCallbacks) {
-      return drainTimersQuickJS(session, horizonMs, maxCallbacks);
-    },
-    now() {
-      return nowQuickJS(session);
-    },
-    takeAsyncError() {
-      const error = state.asyncError;
-      state.asyncError = null;
-
-      return error;
-    },
-    async dispose() {
-      return disposeQuickJS(session);
-    },
-  };
 };
+
+function disposeCapturedHandles(handles: QuickJSCapturedHandles) {
+  for (const handle of Object.values(handles)) {
+    disposeHandle(handle);
+  }
+}
 
 export const quickjsRuntime: RuntimeDescriptor = Object.freeze({
   id: "quickjs",
@@ -282,7 +328,6 @@ export const quickjsRuntime: RuntimeDescriptor = Object.freeze({
     deterministicTimers: true,
     strongIsolation: true,
   }),
-
   create: createQuickJSRuntime,
 });
 
@@ -291,37 +336,59 @@ function bootstrapQuickJS({ vm, state, limits, source }: QuickJSBootstrapper) {
   state.budget = createInterruptBudget(
     Math.max(limits.timeoutMs, BOOTSTRAP_TIMEOUT_MS)
   );
-
   try {
-    const bootstrap = vm.evalCode(source, "cj-engine-bootstrap.js");
-    bootstrap.dispose();
+    let bootstrap: JSValueHandle | undefined;
+    try {
+      bootstrap = vm.evalCode(source, "cj-engine-bootstrap.js");
+    } finally {
+      disposeHandle(bootstrap);
+    }
   } catch (error) {
     throw new Error(
-      `failed to bootstrap quickjs environment: ${sanitizeMessage(isQuickJSError(error) ? (error.message ?? error) : error)}`,
+      `failed to bootstrap quickjs environment: ${sanitizeMessage(isQuickJSError(error) ? (error.message ?? error) : error, limits.maxStringLength)}`,
       { cause: error }
     );
   } finally {
     state.budget = previous;
   }
-
+  const captured: JSValueHandle[] = [];
+  const capture = (name: string) => {
+    const handle = getFunction(vm, name);
+    captured.push(handle);
+    return handle;
+  };
   try {
-    const handles = {
-      serialize: getFunction(vm, "__cj_serialize"),
-      drainLogs: getFunction(vm, "__cj_drain_logs"),
-      advance: getFunction(vm, "__cj_advance"),
-      drain: getFunction(vm, "__cj_drain"),
-      now: getFunction(vm, "__cj_now"),
+    const handles: QuickJSCapturedHandles = {
+      serialize: capture("__cj_serialize"),
+      drainLogs: capture("__cj_drain_logs"),
+      advance: capture("__cj_advance"),
+      drain: capture("__cj_drain"),
+      now: capture("__cj_now"),
     };
-
-    const cleanup = vm.evalCode(CLEANUP_SOURCE, "cj-engine-cleanup.js");
-    cleanup.dispose();
-
+    let cleanup: JSValueHandle | undefined;
+    try {
+      cleanup = vm.evalCode(CLEANUP_SOURCE, "cj-engine-cleanup.js");
+    } finally {
+      disposeHandle(cleanup);
+    }
     return handles;
   } catch (error) {
+    for (const handle of captured) {
+      disposeHandle(handle);
+    }
     throw new Error(
-      `failed to capture quickjs environment: ${sanitizeMessage(isQuickJSError(error) ? (error.message ?? error) : error)}`,
+      `failed to capture quickjs environment: ${sanitizeMessage(isQuickJSError(error) ? (error.message ?? error) : error, limits.maxStringLength)}`,
       { cause: error }
     );
+  }
+}
+
+function hasPendingQuickJSJob(vm: QuickJS) {
+  try {
+    return vm._getExports().qjs_is_job_pending() !== 0;
+  } catch (jobError) {
+    void jobError;
+    return null;
   }
 }
 
@@ -335,38 +402,42 @@ function bootstrapQuickJS({ vm, state, limits, source }: QuickJSBootstrapper) {
  */
 function settleQuickJS(session: QuickJSSession) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return;
   }
-
-  for (let index = 0; index < limits.settleMicrotasks; index++) {
-    let executed = 0;
-
-    try {
-      executed = vm.executePendingJobs();
-    } catch (error) {
-      if (!state.asyncError) {
-        const info = errorInfo(error);
-        const bounded = boundThrownDescription(info, limits.maxStringLength);
-
-        if (bounded.truncated) {
+  state.settling = true;
+  try {
+    const rawBudget = limits.settleMicrotasks;
+    if (!Number.isFinite(rawBudget) || rawBudget <= 0) {
+      state.settleTruncated = true;
+      return;
+    }
+    const budget = Math.floor(rawBudget);
+    for (let index = 0; index < budget; index++) {
+      let executed = 0;
+      try {
+        executed = vm.executePendingJobs();
+      } catch (error) {
+        recordQuickJSAsyncError(
+          state,
+          limits,
+          errorInfo(error, limits.maxStringLength),
+          true
+        );
+        return;
+      }
+      if (!executed) {
+        if (hasPendingQuickJSJob(vm) === true) {
           state.settleTruncated = true;
         }
-
-        state.asyncError = bounded.description;
+        return;
       }
-
-      return;
+      if (index === budget - 1 && hasPendingQuickJSJob(vm) !== false) {
+        state.settleTruncated = true;
+      }
     }
-
-    if (!executed) {
-      return;
-    }
-
-    if (index === limits.settleMicrotasks - 1) {
-      state.settleTruncated = true;
-    }
+  } finally {
+    state.settling = false;
   }
 }
 
@@ -376,20 +447,16 @@ function evaluateQuickJS(
   evalOptions: EngineEvalOptions
 ) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return buildFailure("SandboxError", "sandbox disposed", {
       truncated: true,
     });
   }
-
   if (typeof code !== "string") {
     return buildFailure("TypeError", "source must be a string");
   }
-
   const started = Date.now();
   const sourceHash = sha256(code);
-
   if (code.length > limits.maxSourceLength) {
     return buildFailure("SandboxError", "source too large", {
       truncated: true,
@@ -398,7 +465,6 @@ function evaluateQuickJS(
       maxStringLength: limits.maxStringLength,
     });
   }
-
   return runQuickJSOutcome(session, started, sourceHash, () =>
     vm.evalCode(code, evalOptions.filename ?? session.defaultFilename)
   );
@@ -415,70 +481,64 @@ function runQuickJSOutcome(
   produce: () => JSValueHandle
 ) {
   const { vm, limits, state } = session;
-
   state.budget = createInterruptBudget(limits.timeoutMs);
   state.interrupted = false;
   state.settleTruncated = false;
+  state.asyncTruncated = false;
+  state.settling = false;
   state.asyncError = null;
-
   let outcome;
-
   try {
     outcome = produce();
   } catch (error) {
-    const info = errorInfo(error);
-
+    const info = errorInfo(error, limits.maxStringLength);
     if (!state.interrupted) {
       settleQuickJS(session);
     }
-
     state.budget = createDisarmedBudget();
     const logResult = drainQuickJS(session);
     const failure = buildFailure(info.name, info.message, {
       code: info.code ?? undefined,
       timedOut: state.interrupted,
+      truncated: Boolean(info.truncated),
       durationMs: Date.now() - started,
       sourceHash,
       maxStringLength: limits.maxStringLength,
     });
-
     return {
       ...failure,
-      truncated: failure.truncated || state.settleTruncated,
+      truncated:
+        failure.truncated || state.settleTruncated || state.asyncTruncated,
+      asyncOnlyTruncated:
+        state.asyncTruncated && !failure.truncated && !state.settleTruncated,
       asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
   }
-
   if (!state.interrupted) {
     settleQuickJS(session);
   }
-
   let payload = null;
   let serializationError = null;
-
   try {
     const serialized = vm.callFunction(
       session.handles.serialize,
       vm.undefined,
       outcome
     );
-
     try {
       payload = safeDump(serialized, limits);
     } finally {
       serialized.dispose();
     }
   } catch (error) {
-    serializationError = errorInfo(error);
+    serializationError = errorInfo(error, limits.maxStringLength);
   } finally {
     outcome.dispose();
     state.budget = createDisarmedBudget();
   }
-
   const logResult = drainQuickJS(session);
-
   if (serializationError) {
     const failure = buildFailure(
       serializationError.name,
@@ -486,27 +546,30 @@ function runQuickJSOutcome(
       {
         code: serializationError.code ?? undefined,
         timedOut: state.interrupted,
+        truncated: Boolean(serializationError.truncated),
         durationMs: Date.now() - started,
         sourceHash,
         maxStringLength: limits.maxStringLength,
       }
     );
-
     return {
       ...failure,
-      truncated: failure.truncated || state.settleTruncated,
+      truncated:
+        failure.truncated || state.settleTruncated || state.asyncTruncated,
+      asyncOnlyTruncated:
+        state.asyncTruncated && !failure.truncated && !state.settleTruncated,
       asyncError: state.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
     };
   }
-
   const { value: decoded, truncated } = normalizeResultPayload(payload, limits);
-
   return {
     ok: true,
     value: decoded,
-    truncated: truncated || state.settleTruncated,
+    truncated: truncated || state.settleTruncated || state.asyncTruncated,
+    asyncOnlyTruncated:
+      state.asyncTruncated && !truncated && !state.settleTruncated,
     asyncError: state.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,
@@ -519,17 +582,13 @@ function runQuickJSOutcome(
 
 function drainQuickJS(session: QuickJSSession) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return { entries: [], dropped: 0 };
   }
-
   const previous = state.budget;
   state.budget = createInterruptBudget(Math.min(limits.timeoutMs, 1000));
-
   try {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
-
     try {
       return normalizeLogs(safeDump(result, limits), limits);
     } finally {
@@ -537,7 +596,6 @@ function drainQuickJS(session: QuickJSSession) {
     }
   } catch (error) {
     void error;
-
     return { entries: [], dropped: 1 };
   } finally {
     state.budget = previous;
@@ -546,47 +604,46 @@ function drainQuickJS(session: QuickJSSession) {
 
 function advanceQuickJS(session: QuickJSSession, ms: number) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return 0;
   }
-
+  const delta = normalizeAdvanceMs(ms);
   const previous = state.budget;
   state.budget = createInterruptBudget(limits.timeoutMs);
   let argument = null;
-
   try {
-    argument = vm.newNumber(Number(ms) || 0);
-
+    argument = vm.newNumber(delta);
     const result = vm.callFunction(
       session.handles.advance,
       vm.undefined,
       argument
     );
-
     try {
-      return Number(safeDump(result, limits)) || 0;
+      const dumped = safeDump(result, limits);
+      if (
+        typeof dumped !== "number" ||
+        !Number.isFinite(dumped) ||
+        dumped < 0
+      ) {
+        state.settleTruncated = true;
+        return 0;
+      }
+      return dumped;
     } finally {
       result.dispose();
     }
   } catch (error) {
-    if (!state.asyncError) {
-      const info = errorInfo(error);
-      const bounded = boundThrownDescription(info, limits.maxStringLength);
-
-      if (bounded.truncated) {
-        state.settleTruncated = true;
-      }
-
-      state.asyncError = bounded.description;
-    }
-
+    recordQuickJSAsyncError(
+      state,
+      limits,
+      errorInfo(error, limits.maxStringLength),
+      true
+    );
     return 0;
   } finally {
     if (argument) {
       argument.dispose();
     }
-
     state.budget = previous;
   }
 }
@@ -603,71 +660,62 @@ function drainTimersQuickJS(
   maxCallbacks: number
 ) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return { fired: 0, truncated: true, pending: 0 };
   }
-
+  const request = normalizeDrainRequest(horizonMs, maxCallbacks, limits);
+  if (!request) {
+    return { fired: 0, truncated: true, pending: 0 };
+  }
   const previous = state.budget;
   state.budget = createInterruptBudget(limits.timeoutMs);
   let horizonArgument = null;
   let budgetArgument = null;
-
   try {
-    horizonArgument = vm.newNumber(Number(horizonMs) || 0);
-    budgetArgument = vm.newNumber(Number(maxCallbacks) || 0);
-
+    horizonArgument = vm.newNumber(request.horizonMs);
+    budgetArgument = vm.newNumber(request.maxCallbacks);
     const result = vm.callFunction(
       session.handles.drain,
       vm.undefined,
       horizonArgument,
       budgetArgument
     );
-
     try {
-      return normalizeDrainPayload(safeDump(result, limits));
+      const payload = normalizeDrainPayload(safeDump(result, limits), {
+        maxCallbacks: request.maxCallbacks,
+      });
+      return request.clipped ? { ...payload, truncated: true } : payload;
     } finally {
       result.dispose();
     }
   } catch (error) {
-    if (!state.asyncError) {
-      const info = errorInfo(error);
-      const bounded = boundThrownDescription(info, limits.maxStringLength);
-
-      if (bounded.truncated) {
-        state.settleTruncated = true;
-      }
-
-      state.asyncError = bounded.description;
-    }
-
+    recordQuickJSAsyncError(
+      state,
+      limits,
+      errorInfo(error, limits.maxStringLength),
+      true
+    );
     return { fired: 0, truncated: true, pending: 0 };
   } finally {
     if (horizonArgument) {
       horizonArgument.dispose();
     }
-
     if (budgetArgument) {
       budgetArgument.dispose();
     }
-
     state.budget = previous;
   }
 }
 
 function nowQuickJS(session: QuickJSSession) {
   const { vm, limits, state } = session;
-
   if (state.disposed) {
     return 0;
   }
-
   const previous = state.budget;
   state.budget = createInterruptBudget(Math.min(limits.timeoutMs, 1000));
-
   try {
     const result = vm.callFunction(session.handles.now, vm.undefined);
-
     try {
       return Number(safeDump(result, limits)) || 0;
     } finally {
@@ -675,7 +723,6 @@ function nowQuickJS(session: QuickJSSession) {
     }
   } catch (error) {
     void error;
-
     return 0;
   } finally {
     state.budget = previous;
@@ -684,13 +731,11 @@ function nowQuickJS(session: QuickJSSession) {
 
 async function disposeQuickJS(session: QuickJSSession) {
   const { vm, handles, capturedHandles, state } = session;
-
   if (state.disposed) {
     return;
   }
-
   state.disposed = true;
-
+  state.asyncError = null;
   for (const handle of [...Object.values(handles), ...capturedHandles]) {
     try {
       handle.dispose();
@@ -698,7 +743,6 @@ async function disposeQuickJS(session: QuickJSSession) {
       void error;
     }
   }
-
   try {
     vm.dispose();
   } catch (error) {
@@ -710,72 +754,68 @@ function quickjsHandleOf(vm: QuickJS, handle: EngineHandle) {
   if (typeof handle !== "object" || handle === null) {
     throw new TypeError("captured guest handle is not callable");
   }
-
   // SAFETY: EngineHandle is opaque; runtime-created handles are JSValueHandles
   // owned by this same VM, validated by the identity and disposal checks below.
   const candidate = handle as JSValueHandle;
-
   if (candidate.vm !== vm || candidate.disposed) {
     throw new TypeError("captured guest handle is invalid");
   }
-
   return candidate;
 }
 
 function getFunction(vm: QuickJS, name: string) {
   const descriptor = vm.global.getOwnPropertyDescriptor(name);
-
   if (!descriptor) {
     throw new Error(`missing bootstrap function ${name}`);
   }
-
   const handle = descriptor.value;
   disposeHandle(descriptor.get);
   disposeHandle(descriptor.set);
-
   if (!handle || !handle.isFunction) {
     disposeHandle(handle);
-
     throw new Error(`missing bootstrap function ${name}`);
   }
-
   return handle;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSException is parsed at this boundary
-function errorInfo(error: unknown) {
+function errorInfo(error: unknown, maxStringLength?: number) {
   const errorLike = isQuickJSError(error) ? error : null;
-  let described = null;
-
+  let described: DescribedThrown | null = null;
   try {
-    described = describeHandle(errorLike?.handle);
+    described = describeHandle(errorLike?.handle, maxStringLength);
   } catch (handleError) {
     void handleError;
   }
-
+  const limit = maxStringLength ?? MAX_DESCRIPTION_CHARS;
+  const rawMessage =
+    typeof errorLike?.message === "string" ? errorLike.message : String(error);
   const info = described ?? {
     name: typeof errorLike?.name === "string" ? errorLike.name : "Error",
-    message: sanitizeMessage(
-      typeof errorLike?.message === "string" ? errorLike.message : String(error)
-    ),
-    code: readErrorCode(errorLike?.handle),
+    message: sanitizeMessage(rawMessage.slice(0, limit), maxStringLength),
+    code: readErrorCode(errorLike?.handle, maxStringLength)?.text ?? null,
+    truncated: rawMessage.length > limit,
   };
-
   // JSException 持有 guest 异常值的 handle；读取后即可释放。
   try {
     errorLike?.dispose?.();
   } catch (disposeError) {
     void disposeError;
   }
-
   return info;
 }
 
 const MAX_PROTOTYPE_WALK = 32;
+const MAX_DESCRIPTION_CHARS = 100_000;
 
 type DataPropertyRead =
   | { readonly found: false }
-  | { readonly found: true; readonly kind: "string"; readonly text: string }
+  | {
+      readonly found: true;
+      readonly kind: "string";
+      readonly text: string;
+      readonly truncated: boolean;
+    }
   | { readonly found: true; readonly kind: "number"; readonly value: number }
   | { readonly found: true; readonly kind: "other" };
 
@@ -787,15 +827,14 @@ type DataPropertyRead =
 const readDataProperty: (
   handle: JSValueHandle,
   key: string,
-  includePrototype: boolean
-) => DataPropertyRead = (handle, key, includePrototype) => {
+  includePrototype: boolean,
+  maxStringLength?: number
+) => DataPropertyRead = (handle, key, includePrototype, maxStringLength) => {
   if (handle.disposed) {
     return { found: false };
   }
-
   let current: JSValueHandle | null = handle;
   let ownedCurrent = false;
-
   try {
     for (
       let depth = 0;
@@ -803,44 +842,32 @@ const readDataProperty: (
       depth++
     ) {
       const active = current;
-
       if (active.disposed || isProxyHandle(active)) {
         return { found: false };
       }
-
       const descriptor = readOwnDescriptor(active, key);
-
       if (descriptor) {
-        return readDescriptorValue(descriptor);
+        return readDescriptorValue(descriptor, maxStringLength);
       }
-
       if (!includePrototype) {
         return { found: false };
       }
-
       const prototype = readPrototypeHandle(active);
-
       if (!prototype) {
         return { found: false };
       }
-
       if (ownedCurrent) {
         disposeHandle(active);
       }
-
       current = null;
       ownedCurrent = false;
-
       if (prototype.disposed || isNullHandle(prototype)) {
         disposeHandle(prototype);
-
         return { found: false };
       }
-
       current = prototype;
       ownedCurrent = true;
     }
-
     return { found: false };
   } finally {
     if (ownedCurrent && current !== null) {
@@ -858,7 +885,6 @@ function readOwnDescriptor(handle: JSValueHandle, key: string) {
     return handle.getOwnPropertyDescriptor(key);
   } catch (error) {
     void error;
-
     return null;
   }
 }
@@ -868,20 +894,19 @@ function readPrototypeHandle(handle: JSValueHandle) {
     return handle.getPrototypeOf();
   } catch (error) {
     void error;
-
     return null;
   }
 }
 
-const readDescriptorValue: (descriptor: OwnDescriptor) => DataPropertyRead = (
-  descriptor
-) => {
+const readDescriptorValue: (
+  descriptor: OwnDescriptor,
+  maxStringLength?: number
+) => DataPropertyRead = (descriptor, maxStringLength) => {
   try {
     if (!descriptor.value) {
       return { found: false };
     }
-
-    return readGuestPrimitive(descriptor.value);
+    return readGuestPrimitive(descriptor.value, maxStringLength);
   } finally {
     disposeHandle(descriptor.value);
     disposeHandle(descriptor.get);
@@ -889,29 +914,43 @@ const readDescriptorValue: (descriptor: OwnDescriptor) => DataPropertyRead = (
   }
 };
 
-const readGuestPrimitive: (value: JSValueHandle) => DataPropertyRead = (
-  value
-) => {
-  if (value.isString) {
-    try {
-      return { found: true, kind: "string", text: value.toString() };
-    } catch (error) {
-      void error;
-
-      return { found: false };
-    }
+function readBoundedString(value: JSValueHandle, maxStringLength?: number) {
+  if (!value.isString) {
+    return null;
   }
+  try {
+    const limit = maxStringLength ?? MAX_DESCRIPTION_CHARS;
+    const length = value.length;
+    if (
+      typeof length === "number" &&
+      Number.isFinite(length) &&
+      length > limit
+    ) {
+      return { text: `<string:${length}>`, truncated: true };
+    }
+    return { text: value.toString(), truncated: false };
+  } catch (error) {
+    void error;
+    return null;
+  }
+}
 
+const readGuestPrimitive: (
+  value: JSValueHandle,
+  maxStringLength?: number
+) => DataPropertyRead = (value, maxStringLength) => {
+  if (value.isString) {
+    const read = readBoundedString(value, maxStringLength);
+    return read ? { found: true, kind: "string", ...read } : { found: false };
+  }
   if (value.isNumber) {
     try {
       return { found: true, kind: "number", value: value.toNumber() };
     } catch (error) {
       void error;
-
       return { found: false };
     }
   }
-
   return { found: true, kind: "other" };
 };
 
@@ -919,7 +958,6 @@ function disposeHandle(handle: JSValueHandle | undefined) {
   if (!handle || handle.disposed) {
     return;
   }
-
   try {
     handle.dispose();
   } catch (error) {
@@ -932,7 +970,6 @@ function isNullHandle(handle: JSValueHandle) {
     return handle.isNull;
   } catch (error) {
     void error;
-
     return true;
   }
 }
@@ -940,28 +977,31 @@ function isNullHandle(handle: JSValueHandle) {
 function readPropertyString(
   handle: JSValueHandle,
   key: string,
-  includePrototype: boolean
+  includePrototype: boolean,
+  maxStringLength?: number
 ) {
-  const property = readDataProperty(handle, key, includePrototype);
-
-  return property.found && property.kind === "string" ? property.text : null;
+  const property = readDataProperty(
+    handle,
+    key,
+    includePrototype,
+    maxStringLength
+  );
+  return property.found && property.kind === "string"
+    ? { text: property.text, truncated: property.truncated }
+    : null;
 }
 
-function readPropertyCode(handle: JSValueHandle) {
-  const property = readDataProperty(handle, "code", true);
-
+function readPropertyCode(handle: JSValueHandle, maxStringLength?: number) {
+  const property = readDataProperty(handle, "code", true, maxStringLength);
   if (!property.found) {
     return null;
   }
-
   if (property.kind === "string") {
-    return property.text;
+    return { text: property.text, truncated: property.truncated };
   }
-
   if (property.kind === "number") {
-    return String(property.value);
+    return { text: String(property.value), truncated: false };
   }
-
   return null;
 }
 
@@ -969,24 +1009,35 @@ function readPropertyCode(handle: JSValueHandle) {
  * 描述任意 guest 值（异常 / Promise rejection reason）。
  * Error 使用 name/message/code；原始值与其他对象保留类型与可安全读取的字段。
  */
-function describeHandle(handle: JSValueHandle | null | undefined) {
+function describeHandle(
+  handle: JSValueHandle | null | undefined,
+  maxStringLength?: number
+) {
   if (!handle || handle.disposed) {
     return null;
   }
-
   if (isProxyHandle(handle)) {
     return { name: "Throw:object", message: "", code: null };
   }
-
   if (handle.isError) {
+    const name = readPropertyString(handle, "name", true, maxStringLength);
+    const message = readPropertyString(
+      handle,
+      "message",
+      true,
+      maxStringLength
+    );
+    const code = readErrorCode(handle, maxStringLength);
     return {
-      name: readPropertyString(handle, "name", true) || "Error",
-      message: readPropertyString(handle, "message", true) || "",
-      code: readErrorCode(handle),
+      name: name?.text || "Error",
+      message: message?.text || "",
+      code: code?.text ?? null,
+      truncated: Boolean(
+        name?.truncated || message?.truncated || code?.truncated
+      ),
     };
   }
-
-  return thrownFromHandle(handle);
+  return thrownFromHandle(handle, maxStringLength);
 }
 
 function isProxyHandle(handle: JSValueHandle) {
@@ -994,18 +1045,45 @@ function isProxyHandle(handle: JSValueHandle) {
     return handle.isProxy;
   } catch (error) {
     void error;
-
     return true;
   }
 }
 
 /** 读取 guest 异常对象上的字符串 / 数字 code；失败时返回 null。 */
-function readErrorCode(handle: JSValueHandle | null | undefined) {
+function readErrorCode(
+  handle: JSValueHandle | null | undefined,
+  maxStringLength?: number
+) {
   if (!handle || handle.disposed || isProxyHandle(handle) || !handle.isError) {
     return null;
   }
+  return readPropertyCode(handle, maxStringLength);
+}
 
-  return readPropertyCode(handle);
+function bigintByteLength(handle: JSValueHandle) {
+  try {
+    const exports = handle.vm._getExports();
+    const lenOutPtr = exports.wasm_malloc(4);
+    if (lenOutPtr === 0) {
+      return null;
+    }
+    try {
+      const bufPtr = exports.qjs_get_big_int_bytes(handle.ptr, lenOutPtr);
+      if (bufPtr === 0) {
+        return null;
+      }
+      try {
+        return new DataView(exports.memory.buffer).getUint32(lenOutPtr, true);
+      } finally {
+        exports.wasm_free(bufPtr);
+      }
+    } finally {
+      exports.wasm_free(lenOutPtr);
+    }
+  } catch (error) {
+    void error;
+    return null;
+  }
 }
 
 /**
@@ -1014,19 +1092,19 @@ function readErrorCode(handle: JSValueHandle | null | undefined) {
  * `JSException.name/message` 对原始值会退化成 `Error` + `String(value)`；
  * 通过异常 handle 的引擎级 brand 保留真实类型，避免行为指纹误判等价。
  */
-function thrownFromHandle(handle: JSValueHandle | null | undefined) {
+function thrownFromHandle(
+  handle: JSValueHandle | null | undefined,
+  maxStringLength?: number
+) {
   if (!handle || handle.disposed) {
     return null;
   }
-
   if (isProxyHandle(handle)) {
     return { name: "Throw:object", message: "", code: null };
   }
-
   if (handle.isError) {
     return null;
   }
-
   switch (handle.typeof) {
     case "object": {
       if (handle.isNull) {
@@ -1039,21 +1117,26 @@ function thrownFromHandle(handle: JSValueHandle | null | undefined) {
           code: null,
         };
       }
+      const described = describeThrownObject(handle, maxStringLength);
       return {
         name: "Throw:object",
-        message: describeThrownObject(handle),
+        message: described.text,
         code: null,
+        truncated: described.truncated,
       };
     }
-
     case "undefined": {
       return { name: "Throw:undefined", message: "undefined", code: null };
     }
-
     case "string": {
-      return { name: "Throw:string", message: handle.toString(), code: null };
+      const read = readBoundedString(handle, maxStringLength);
+      return {
+        name: "Throw:string",
+        message: read?.text ?? "",
+        code: null,
+        truncated: read?.truncated,
+      };
     }
-
     case "number": {
       return {
         name: "Throw:number",
@@ -1061,7 +1144,6 @@ function thrownFromHandle(handle: JSValueHandle | null | undefined) {
         code: null,
       };
     }
-
     case "boolean": {
       return {
         name: "Throw:boolean",
@@ -1069,54 +1151,65 @@ function thrownFromHandle(handle: JSValueHandle | null | undefined) {
         code: null,
       };
     }
-
     case "bigint": {
+      const limit = maxStringLength ?? MAX_DESCRIPTION_CHARS;
+      const bytes = bigintByteLength(handle);
+      const maxBytes = Math.max(0, Math.floor((limit - 2) / 2.41));
+      if (bytes === null || bytes > maxBytes) {
+        return {
+          name: "Throw:bigint",
+          message: `<bigint:${bytes ?? "unknown"}bytes>`,
+          code: null,
+          truncated: true,
+        };
+      }
       return {
         name: "Throw:bigint",
         message: `${handle.toBigInt()}n`,
         code: null,
       };
     }
-
     case "symbol": {
+      const description = readSymbolDescription(handle, maxStringLength);
       return {
         name: "Throw:symbol",
-        message: `Symbol(${readSymbolDescription(handle)})`,
+        message: `Symbol(${description.text})`,
         code: null,
+        truncated: description.truncated,
       };
     }
-
     default: {
       return { name: `Throw:${handle.typeof}`, message: "", code: null };
     }
   }
 }
 
-function readSymbolDescription(handle: JSValueHandle) {
+function readSymbolDescription(
+  handle: JSValueHandle,
+  maxStringLength?: number
+) {
   const exports = handle.vm._getExports();
   const outPtr = exports.wasm_malloc(4);
-
   if (outPtr === 0) {
-    return "";
+    return { text: "", truncated: false };
   }
-
   try {
     const kind = exports.qjs_get_symbol_description(handle.ptr, outPtr);
-
     if (kind !== 1 && kind !== 2) {
-      return "";
+      return { text: "", truncated: false };
     }
-
     const descPtr = new DataView(exports.memory.buffer).getUint32(outPtr, true);
-
     if (descPtr === 0) {
-      return "";
+      return { text: "", truncated: false };
     }
-
     const descHandle = new JSValueHandle(handle.vm, descPtr);
-
     try {
-      return descHandle.isString ? descHandle.toString() : "";
+      return (
+        readBoundedString(descHandle, maxStringLength) ?? {
+          text: "",
+          truncated: false,
+        }
+      );
     } finally {
       disposeHandle(descHandle);
     }
@@ -1129,11 +1222,9 @@ function describeThrownNumber(value: number) {
   if (Number.isNaN(value)) {
     return "NaN";
   }
-
   if (Object.is(value, -0)) {
     return "-0";
   }
-
   return String(value);
 }
 
@@ -1141,20 +1232,20 @@ function describeThrownNumber(value: number) {
  * 读取非 Error 抛出对象的 `name` / `message` 数据属性（不触发 getter）。
  * 只作为类型之外的补充，未知属性不在观测范围内。
  */
-function describeThrownObject(handle: JSValueHandle) {
+function describeThrownObject(handle: JSValueHandle, maxStringLength?: number) {
   const parts = [];
-  const name = readPropertyString(handle, "name", false);
-  const message = readPropertyString(handle, "message", false);
-
+  const name = readPropertyString(handle, "name", false, maxStringLength);
+  const message = readPropertyString(handle, "message", false, maxStringLength);
   if (name != null) {
-    parts.push(`name=${name}`);
+    parts.push(`name=${name.text}`);
   }
-
   if (message != null) {
-    parts.push(`message=${message}`);
+    parts.push(`message=${message.text}`);
   }
-
-  return parts.join(";");
+  return {
+    text: parts.join(";"),
+    truncated: Boolean(name?.truncated || message?.truncated),
+  };
 }
 
 function isQuickJSError(value: unknown): value is QuickJSErrorLike {

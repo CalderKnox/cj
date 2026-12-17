@@ -28,6 +28,7 @@ export interface EngineEvaluation {
   ok: boolean;
   value: DecodedValue;
   truncated: boolean;
+  asyncOnlyTruncated?: boolean;
   logs: EngineLog[];
   droppedLogs: number;
   error: EngineError | null;
