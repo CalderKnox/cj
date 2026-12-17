@@ -181,48 +181,34 @@ if (!fs.existsSync(reportsRoot)) {
   process.exit(1);
 }
 
-const runIds = fs
+// Select the same timestamped run for every gate, even if it is incomplete.
+const runId = fs
   .readdirSync(reportsRoot, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
   .sort()
-  .reverse();
+  .at(-1);
 
-for (const runId of runIds) {
-  const runDir = path.join(reportsRoot, runId);
-  const artifactPath = path.join(runDir, STAGE_FILES[stage]);
-
-  if (!fs.existsSync(artifactPath)) {
-    continue;
-  }
-
-  const artifact = verifyChain(runDir, stage);
-
-  if (!artifact) {
-    fail(`Missing ${stage} artifact in verified evidence run ${runId}`);
-  }
-
-  const accepted =
-    artifact.status === "pass" && artifact.verdict === "ACCEPTED";
-  const passed = stage === "accept" ? accepted : artifact.status === "pass";
-
-  const detail =
-    stage === "accept"
-      ? `status=${artifact.status} verdict=${artifact.verdict}`
-      : `status=${artifact.status}`;
-
-  console.log(`[${stage}] ${detail} evidence=${runId}`);
-
-  if (!passed) {
-    console.error(
-      `[${stage}] gate failed: expected a passing ${stage} artifact`
-    );
-    process.exit(1);
-  }
-
-  process.exit(0);
+if (!runId) {
+  fail(`No V&V evidence run found under ${reportsRoot}`);
 }
 
-console.error(`No ${stage} artifact found under ${reportsRoot}`);
+const artifact = verifyChain(path.join(reportsRoot, runId), stage);
 
-process.exit(1);
+if (!artifact) {
+  fail(`Missing ${stage} artifact in verified evidence run ${runId}`);
+}
+
+const detail =
+  stage === "accept"
+    ? `status=${artifact.status} verdict=${artifact.verdict}`
+    : `status=${artifact.status}`;
+
+console.log(`[${stage}] ${detail} evidence=${runId}`);
+
+if (
+  artifact.status !== "pass" ||
+  (stage === "accept" && artifact.verdict !== "ACCEPTED")
+) {
+  fail(`[${stage}] gate failed: expected a passing ${stage} artifact`);
+}

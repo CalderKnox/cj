@@ -425,7 +425,7 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 
 退出码直接作为 CI 门禁。证据目录默认位于 `.vv/reports/<run-id>/`，可作为构建产物上传；`summary.md` 适合直接贴到 PR / 发布记录。
 
-逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行：脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash`（必须为 64 位小写十六进制 SHA-256）绑定；哈希使用键排序后的规范 JSON，manifest 缺失、上游产物缺失、证据畸形、哈希类型错误、哈希或绑定不匹配都会失败。
+逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行。各门禁先按时间戳目录名选定同一次最新运行；缺少目标阶段时失败，不从旧目录补齐。脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash`（必须为 64 位小写十六进制 SHA-256）绑定；哈希使用键排序后的规范 JSON，manifest 缺失、上游产物缺失、证据畸形、哈希类型错误、哈希或绑定不匹配都会失败。
 
 如果只需要快速反馈：
 

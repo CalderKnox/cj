@@ -2067,6 +2067,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     cj:evidence "packages/verification/src/vv/config.ts validates positive safe integers for reconstruction count, seed and bound; packages/verification/src/vv/hardening.test.ts covers the safe integer boundary" ;
     cj:evidence "packages/verification/src/vv/harness/stable.ts hashes indexed array entries without calling map; packages/verification/src/vv/hardening.test.ts covers shadowed map and proxy lengths" ;
     cj:evidence "packages/verification/src/vv/evidence.ts#persistStage writes the artifact before publishing the next chain in both the fresh writer and cli.ts rerun writer; packages/verification/src/vv/hardening.test.ts checks failed writes and retry" ;
+    cj:evidence "packages/verification/src/vv/assert-stage.test.ts verifies .github/scripts/assert-stage.mjs selects the newest timestamped run without filling gaps from earlier runs" ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
