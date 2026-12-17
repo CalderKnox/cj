@@ -25,6 +25,7 @@ import type {
 } from "./cases/contract.js";
 import { generateModuleCases } from "./cases/index.js";
 import { checkCertificate, reconstructExpression } from "./certificate.js";
+import type { Certificate } from "./certificate.js";
 import {
   CORE_SUBSET,
   normalizeExpression,
@@ -53,8 +54,15 @@ interface ProgramLikeCase {
   id: string;
   original: string;
   obfuscated: string;
+  config: unknown;
   provenance: CaseProvenance;
   variant?: string;
+}
+
+/** 三个 oracle 的适用方向；不适用方向不进入 oracle 通过率分母。 */
+interface OracleApplicability {
+  obfuscation: boolean;
+  reconstruction: boolean;
 }
 
 /** benchmark 的单个 case 结果（按类别可选字段）。 */
@@ -70,11 +78,15 @@ export interface BenchmarkCase {
   reconstructed: string | null;
   canonicalExact: boolean;
   rawExact: boolean;
-  obfuscationOracle: boolean;
-  reconstructionOracle: boolean;
+  obfuscationOracle: boolean | null;
+  reconstructionOracle: boolean | null;
+  oracleApplicable?: OracleApplicability;
+  certificateChainValid?: boolean;
   oracle: {
     obfuscation: OracleComparison | null;
     reconstruction: OracleComparison | null;
+    originalCanonical?: OracleComparison | null;
+    obfuscatedReconstructed?: OracleComparison | null;
   };
   programCanonicalForm?: string | null;
   programCanonical?: string | null;
@@ -304,13 +316,59 @@ const CAPABILITY_MODULES: Readonly<Record<string, CapabilitySpec>> =
 
 const CAPABILITY_MODULE_IDS = Object.freeze(Object.keys(CAPABILITY_MODULES));
 
-/** 合并默认阈值与调用方覆盖。 */
-const mergedThresholds: (
-  overrides?: Record<string, number>
-) => Record<string, number> = (overrides) => ({
-  ...DEFAULT_THRESHOLDS,
-  ...overrides,
-});
+/** 合并默认阈值并校验调用方覆盖：拒绝未知键、非有限值与 (0, 1] 外的值。 */
+function validateThresholds(overrides?: Record<string, number>) {
+  const entries: [string, number][] = Object.entries(DEFAULT_THRESHOLDS);
+
+  if (overrides === undefined) {
+    return Object.fromEntries(entries);
+  }
+
+  if (
+    typeof overrides !== "object" ||
+    overrides === null ||
+    Array.isArray(overrides)
+  ) {
+    throw new Error("runBenchmark() thresholds must be an object");
+  }
+
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!Object.hasOwn(DEFAULT_THRESHOLDS, key)) {
+      throw new Error(`runBenchmark() unknown threshold ${key}`);
+    }
+
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      value > 1
+    ) {
+      throw new Error(
+        `runBenchmark() threshold ${key} must be a finite number in (0, 1]`
+      );
+    }
+
+    entries.push([key, value]);
+  }
+
+  return Object.fromEntries(entries);
+}
+
+function requirePositiveSafeInteger(value: number, label: string) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`runBenchmark() ${label} must be a positive safe integer`);
+  }
+
+  return value;
+}
+
+function requireSafeInteger(value: number, label: string) {
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`runBenchmark() ${label} must be a safe integer`);
+  }
+
+  return value;
+}
 
 /** 运行重建基准并返回完整报告。 */
 export async function runBenchmark(options: BenchmarkOptions = {}) {
@@ -320,19 +378,11 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
     throw new Error("runBenchmark() requires a z3 context");
   }
 
-  const count = options.count ?? 10;
-  const seed = options.seed ?? 1;
+  const count = requirePositiveSafeInteger(options.count ?? 10, "count");
+  const seed = requireSafeInteger(options.seed ?? 1, "seed");
   const tier = options.tier ?? "proven";
   const includeCff = options.includeCff ?? false;
   const includeNativeSource = options.includeNativeSource ?? false;
-
-  if (!Number.isInteger(count) || count <= 0) {
-    throw new Error("runBenchmark() count must be a positive integer");
-  }
-
-  if (!Number.isInteger(seed)) {
-    throw new Error("runBenchmark() seed must be an integer");
-  }
 
   if (tier !== "proven" && tier !== "tested") {
     throw new Error("runBenchmark() tier must be proven or tested");
@@ -348,30 +398,13 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
     class: options.includeClass ?? false,
     "typescript-helpers": options.includeTypeScriptHelpers ?? false,
   };
-  const bound = options.bound ?? 1_048_576;
-  const maxRounds = options.maxRounds ?? 64;
-  const thresholds = mergedThresholds(options.thresholds);
-
-  if (!Number.isInteger(bound) || bound <= 0) {
-    throw new Error("runBenchmark() bound must be a positive integer");
-  }
-
-  if (!Number.isInteger(maxRounds) || maxRounds <= 0) {
-    throw new Error("runBenchmark() maxRounds must be a positive integer");
-  }
-
-  for (const [key, value] of Object.entries(thresholds)) {
-    if (
-      typeof value !== "number" ||
-      !Number.isFinite(value) ||
-      value < 0 ||
-      value > 1
-    ) {
-      throw new Error(
-        `runBenchmark() threshold ${key} must be a finite number in [0, 1]`
-      );
-    }
-  }
+  const bound = requirePositiveSafeInteger(options.bound ?? 1_048_576, "bound");
+  const maxRounds = requirePositiveSafeInteger(
+    options.maxRounds ?? 64,
+    "maxRounds"
+  );
+  const thresholds = validateThresholds(options.thresholds);
+  const expectedProgramKinds: string[] = [];
 
   const corpus = generateCorpus({ count, seed, tier });
   const cases: BenchmarkCase[] = [];
@@ -385,6 +418,8 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   const programCount = Math.max(1, Math.floor(count / 5));
 
   if (includeCff) {
+    expectedProgramKinds.push("cff");
+
     for (let index = 0; index < programCount; index++) {
       for (const generate of [generateCffCase, generateCffLoopCase]) {
         const testCase: ProgramLikeCase = generate({ seed, index });
@@ -400,6 +435,8 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   }
 
   if (includeNativeSource) {
+    expectedProgramKinds.push("native-source");
+
     for (let index = 0; index < programCount; index++) {
       cases.push(
         await evaluateProgramCase(
@@ -421,6 +458,8 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
       continue;
     }
 
+    expectedProgramKinds.push(family.kind);
+
     for (let index = 0; index < programCount; index++) {
       const testCase = family.generate({ seed, index });
       cases.push(
@@ -430,6 +469,8 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   }
 
   if (includeIndirectCall) {
+    expectedProgramKinds.push("indirect-call");
+
     for (let index = 0; index < INDIRECT_CALL_VARIANTS.length; index++) {
       const testCase = generateIndirectCallCase({ seed, index });
 
@@ -438,6 +479,8 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
   }
 
   if (includeIndirectJump) {
+    expectedProgramKinds.push("indirect-jump");
+
     for (let index = 0; index < INDIRECT_JUMP_VARIANTS.length; index++) {
       const testCase = generateIndirectJumpCase({ seed, index });
 
@@ -463,7 +506,12 @@ export async function runBenchmark(options: BenchmarkOptions = {}) {
     }
   }
 
-  const summary = summarize(cases, thresholds, capabilityIncludes);
+  const summary = summarize(
+    cases,
+    thresholds,
+    capabilityIncludes,
+    expectedProgramKinds
+  );
   const corpusHash = sha256(
     stableStringify(
       cases.map((entry) => ({
@@ -509,6 +557,7 @@ async function evaluateExpressionCase(
   options: EvaluateOptions
 ) {
   const { context, bound, maxRounds } = options;
+  const provenance = verifiedProvenance(testCase);
 
   const obfuscationOracle = await compareOracles(
     testCase.original,
@@ -532,6 +581,28 @@ async function evaluateExpressionCase(
     reconstructed.code,
     { kind: "expression", env: testCase.env }
   );
+  const originalCanonicalOracle = await compareOracles(
+    testCase.original,
+    canonical.code,
+    { kind: "expression", env: testCase.env }
+  );
+  const obfuscatedReconstructedOracle = await compareOracles(
+    testCase.obfuscated,
+    reconstructed.code,
+    { kind: "expression", env: testCase.env }
+  );
+  const canonicalChainValid = certificateChainValid(
+    testCase.original,
+    canonical.code,
+    canonical.certificates
+  );
+  const reconstructedChainValid = certificateChainValid(
+    testCase.obfuscated,
+    reconstructed.code,
+    reconstructed.certificates
+  );
+  const certificateChainValidResult =
+    canonicalChainValid && reconstructedChainValid;
 
   const certificates = [
     ...canonical.certificates,
@@ -542,6 +613,9 @@ async function evaluateExpressionCase(
       checkCertificate(certificate, { context, bound })
     )
   );
+  const verifiedCertificates = certificateChecks.filter(
+    (check) => check.ok
+  ).length;
 
   const canonicalFidelity = measureReconstruction(
     canonical.code,
@@ -551,6 +625,11 @@ async function evaluateExpressionCase(
     testCase.original,
     reconstructed.code
   );
+  const chainOk =
+    reconstructionOracle.ok &&
+    originalCanonicalOracle.ok &&
+    obfuscatedReconstructedOracle.ok &&
+    certificateChainValidResult;
 
   const result: BenchmarkCase = {
     id: testCase.id,
@@ -560,21 +639,28 @@ async function evaluateExpressionCase(
     obfuscated: testCase.obfuscated,
     canonical: canonical.code,
     reconstructed: reconstructed.code,
-    canonicalExact: sameNormalized(canonical.code, reconstructed.code),
+    canonicalExact:
+      chainOk && sameNormalizedSafe(canonical.code, reconstructed.code),
     rawExact: rawFidelity.exact,
     obfuscationOracle: obfuscationOracle.ok,
-    reconstructionOracle: reconstructionOracle.ok,
+    reconstructionOracle: chainOk,
+    oracleApplicable: { obfuscation: true, reconstruction: true },
+    certificateChainValid: certificateChainValidResult,
     oracle: {
       obfuscation: obfuscationOracle,
       reconstruction: reconstructionOracle,
+      originalCanonical: originalCanonicalOracle,
+      obfuscatedReconstructed: obfuscatedReconstructedOracle,
     },
     certificates: certificates.length,
-    certificatesVerified: certificateChecks.filter((check) => check.ok).length,
+    certificatesVerified: certificateChainValidResult
+      ? verifiedCertificates
+      : 0,
     fidelity: {
       canonical: canonicalFidelity,
       raw: rawFidelity,
     },
-    provenance: testCase.provenance,
+    provenance,
   };
 
   return result;
@@ -596,9 +682,15 @@ async function measureProgramPair(testCase: ProgramLikeCase, kind: string) {
       : (source: string) => restoreProgram(source, { replays: 2 });
   const canonicalForm = await canonicalize(testCase.original);
   const reconstructedForm = await canonicalize(testCase.obfuscated);
+  const canonicalHash = sha256(canonicalForm.code);
+  const reconstructedHash = sha256(reconstructedForm.code);
   const bothVerified =
     canonicalForm.audit.status === "verified" &&
-    reconstructedForm.audit.status === "verified";
+    reconstructedForm.audit.status === "verified" &&
+    canonicalForm.audit.inputHash === sha256(testCase.original) &&
+    reconstructedForm.audit.inputHash === sha256(testCase.obfuscated) &&
+    canonicalForm.audit.outputHash === canonicalHash &&
+    reconstructedForm.audit.outputHash === reconstructedHash;
   const programCanonicalExact =
     bothVerified && canonicalForm.code === reconstructedForm.code;
   const programOracle = programCanonicalExact
@@ -611,6 +703,7 @@ async function measureProgramPair(testCase: ProgramLikeCase, kind: string) {
     rawExact: fidelity.exact,
     obfuscationOracle: oracle.ok,
     reconstructionOracle: Boolean(programCanonicalExact && programOracle?.ok),
+    oracleApplicable: { obfuscation: true, reconstruction: true },
     oracle: { obfuscation: oracle, reconstruction: programOracle },
     programCanonicalForm:
       kind === "native-source"
@@ -622,8 +715,8 @@ async function measureProgramPair(testCase: ProgramLikeCase, kind: string) {
     programEvidence: {
       canonicalStatus: canonicalForm.audit.status,
       reconstructedStatus: reconstructedForm.audit.status,
-      canonicalHash: canonicalForm.audit.outputHash,
-      reconstructedHash: reconstructedForm.audit.outputHash,
+      canonicalHash,
+      reconstructedHash,
       replays: 2,
     },
     fidelity: { canonical: null, raw: fidelity },
@@ -650,7 +743,7 @@ async function evaluateProgramCase(
     certificates: 0,
     certificatesVerified: 0,
     fidelity,
-    provenance: testCase.provenance,
+    provenance: verifiedProvenance(testCase),
   };
 
   return result;
@@ -696,13 +789,34 @@ function indirectPassEvidence(code: string, kind: IndirectKind) {
   });
   const enabledAccepts = countPassDecisions(enabled, pass, "accept");
   const disabledAccepts = countPassDecisions(disabled, pass, "accept");
+  const enabledAcceptEvidence = countPassDecisions(
+    enabled,
+    pass,
+    "accept",
+    true
+  );
+  const inputHash = sha256(code);
+  const enabledAuditOk =
+    enabled.audit.status === "verified" &&
+    enabled.audit.inputHash === inputHash &&
+    enabled.audit.outputHash === sha256(enabled.code);
+  const disabledAuditOk =
+    disabled.audit.status === "verified" &&
+    disabled.audit.inputHash === inputHash &&
+    disabled.audit.outputHash === sha256(disabled.code);
+  const outputDiffers = enabled.code !== disabled.code;
 
   return {
     pass,
     enabledAccepts,
     disabledAccepts,
-    applied: enabledAccepts > 0 && disabledAccepts === 0,
-    outputDiffers: enabled.code !== disabled.code,
+    applied:
+      enabledAcceptEvidence > 0 &&
+      enabledAccepts > 0 &&
+      disabledAccepts === 0 &&
+      enabledAuditOk &&
+      disabledAuditOk,
+    outputDiffers,
   };
 }
 
@@ -710,6 +824,7 @@ async function evaluateIndirectAcceptCase(
   testCase: ReturnType<typeof generateIndirectCallCase>,
   kind: IndirectKind
 ) {
+  const provenance = verifiedProvenance(testCase);
   const { fidelity, programEvidence, ...measurement } =
     await measureProgramPair(testCase, kind);
 
@@ -743,7 +858,7 @@ async function evaluateIndirectAcceptCase(
     certificates: 0,
     certificatesVerified: 0,
     fidelity,
-    provenance: testCase.provenance,
+    provenance,
   };
 
   return result;
@@ -753,6 +868,7 @@ async function evaluateIndirectRefuseCase(
   testCase: ReturnType<typeof generateIndirectCallCase>,
   kind: IndirectKind
 ) {
+  const provenance = verifiedProvenance(testCase);
   const oracle = await compareOracles(testCase.original, testCase.obfuscated, {
     kind: "program",
   });
@@ -768,7 +884,7 @@ async function evaluateIndirectRefuseCase(
       asPluginItem(
         binding.create({
           stats,
-          sourceHash: testCase.provenance.obfuscatedHash,
+          sourceHash: provenance.obfuscatedHash,
         })
       ),
     ],
@@ -801,10 +917,11 @@ async function evaluateIndirectRefuseCase(
     reconstructed: null,
     canonicalExact: false,
     rawExact: false,
-    // refuse 不要求重建；oracle 只确认配对语料本身语义一致。
-    // `reconstructionOracle: true` 表示“不适用”，不是重建成功。
+    // refuse 不要求重建：obfuscation oracle 实际运行，reconstruction oracle
+    // 不适用（null），不参与 oraclePassRate 分母。
     obfuscationOracle: oracle.ok,
-    reconstructionOracle: true,
+    reconstructionOracle: null,
+    oracleApplicable: { obfuscation: true, reconstruction: false },
     oracle: { obfuscation: oracle, reconstruction: null },
     programCanonicalForm: null,
     programCanonical: null,
@@ -817,7 +934,7 @@ async function evaluateIndirectRefuseCase(
     certificates: 0,
     certificatesVerified: 0,
     fidelity: { canonical: null, raw: null },
-    provenance: testCase.provenance,
+    provenance,
   };
 
   return result;
@@ -826,10 +943,18 @@ async function evaluateIndirectRefuseCase(
 function countPassDecisions(
   result: RebuildOutcome,
   pass: string,
-  verdict: string
+  verdict: string,
+  requireEvidence = false
 ) {
   return decisionEntries(result).filter(
-    (entry) => entry.pass === pass && entry.verdict === verdict
+    (entry) =>
+      entry.pass === pass &&
+      entry.verdict === verdict &&
+      (!requireEvidence ||
+        (typeof entry.evidence === "object" &&
+          entry.evidence !== null &&
+          typeof entry.evidenceHash === "string" &&
+          entry.evidenceHash.length > 0))
   ).length;
 }
 
@@ -859,6 +984,7 @@ async function evaluateCapabilityAcceptCase(
   testCase: ReconstructionCase,
   spec: CapabilitySpec
 ) {
+  const provenance = verifiedProvenance(testCase);
   const enabled = rebuildBundle(testCase.obfuscated, { adjudication: "full" });
   const disabled = rebuildBundle(testCase.obfuscated, {
     adjudication: "full",
@@ -878,9 +1004,7 @@ async function evaluateCapabilityAcceptCase(
       filename: `${testCase.id}.js`,
       sourceType: sourceTypeOf(testCase.config.sourceType),
       plugins: [
-        asPluginItem(
-          spec.create(passStats, testCase.provenance.obfuscatedHash)
-        ),
+        asPluginItem(spec.create(passStats, provenance.obfuscatedHash)),
       ],
     });
   } catch {
@@ -945,8 +1069,9 @@ async function evaluateCapabilityAcceptCase(
     reconstructed: null,
     canonicalExact: spec.canonicalExact ? canonicalEqual === true : false,
     rawExact: false,
-    obfuscationOracle: true,
-    reconstructionOracle: verified,
+    obfuscationOracle: null,
+    reconstructionOracle: null,
+    oracleApplicable: { obfuscation: false, reconstruction: false },
     oracle: { obfuscation: null, reconstruction: null },
     programCanonicalForm: "closed-runtime-verified",
     programCanonical: null,
@@ -964,7 +1089,7 @@ async function evaluateCapabilityAcceptCase(
     certificates: 0,
     certificatesVerified: 0,
     fidelity: { canonical: null, raw: null },
-    provenance: testCase.provenance,
+    provenance,
   };
 
   return result;
@@ -975,6 +1100,7 @@ async function evaluateCapabilityRefuseCase(
   testCase: ReconstructionCase,
   spec: CapabilitySpec
 ) {
+  const provenance = verifiedProvenance(testCase);
   const stats = createStats();
   const sourceType = sourceTypeOf(testCase.config.sourceType);
   const options = { filename: `${testCase.id}.js`, sourceType };
@@ -985,9 +1111,7 @@ async function evaluateCapabilityRefuseCase(
   try {
     output = transformSync(testCase.obfuscated, {
       ...options,
-      plugins: [
-        asPluginItem(spec.create(stats, testCase.provenance.obfuscatedHash)),
-      ],
+      plugins: [asPluginItem(spec.create(stats, provenance.obfuscatedHash))],
     });
     baseline = transformSync(testCase.obfuscated, { ...options, plugins: [] });
   } catch {
@@ -1086,8 +1210,9 @@ async function evaluateCapabilityRefuseCase(
     reconstructed: null,
     canonicalExact: false,
     rawExact: false,
-    obfuscationOracle: true,
-    reconstructionOracle: behaviorEquivalent,
+    obfuscationOracle: null,
+    reconstructionOracle: null,
+    oracleApplicable: { obfuscation: false, reconstruction: false },
     oracle: { obfuscation: null, reconstruction: null },
     programCanonicalForm: null,
     programCanonical: null,
@@ -1108,7 +1233,7 @@ async function evaluateCapabilityRefuseCase(
     certificates: 0,
     certificatesVerified: 0,
     fidelity: { canonical: null, raw: null },
-    provenance: testCase.provenance,
+    provenance,
   };
 
   return result;
@@ -1220,8 +1345,10 @@ function indirectMetrics(cases: readonly BenchmarkCase[], kind: IndirectKind) {
 function summarize(
   cases: readonly BenchmarkCase[],
   thresholds: Record<string, number>,
-  capabilityIncludes: Record<string, boolean> = {}
+  capabilityIncludes: Record<string, boolean> = {},
+  expectedProgramKinds: readonly string[] = []
 ) {
+  const enabledKinds = new Set(expectedProgramKinds);
   const expressionCases = cases.filter((entry) => entry.kind === "expression");
   const program = programMetric(cases, "cff");
   const nativeSource = programMetric(cases, "native-source");
@@ -1254,8 +1381,10 @@ function summarize(
     (entry) => entry.canonicalExact
   ).length;
   const rawExact = expressionCases.filter((entry) => entry.rawExact).length;
-  const oraclePass = cases.filter(
-    (entry) => entry.obfuscationOracle && entry.reconstructionOracle
+  const oracleCases = cases.filter(oracleIsApplicable);
+  const oraclePass = oracleCases.filter(
+    (entry) =>
+      entry.obfuscationOracle === true && entry.reconstructionOracle === true
   ).length;
   const certificateTotal = cases.reduce(
     (total, entry) => total + entry.certificates,
@@ -1267,9 +1396,9 @@ function summarize(
   );
 
   const canonicalRate = rate(canonicalExact, expressionCases.length);
-  const oracleRate = rate(oraclePass, cases.length);
+  const oracleRate = rate(oraclePass, oracleCases.length);
   const certificateRate =
-    certificateTotal === 0 ? 1 : rate(certificateVerified, certificateTotal);
+    certificateTotal === 0 ? 0 : rate(certificateVerified, certificateTotal);
 
   // Phase 3 capability 指标：模块声明的 metric / threshold / evaluator。
   // `open` 指标只报告，不参与总状态门禁。
@@ -1286,23 +1415,77 @@ function summarize(
   }
 
   const programMetrics = [
-    [program, "programCanonicalExactRate"],
-    [nativeSource, "nativeSourceCanonicalExactRate"],
-    [aliasTable, "aliasTableCanonicalExactRate"],
-    [factoryTable, "factoryTableCanonicalExactRate"],
-    [nestedTable, "nestedTableCanonicalExactRate"],
-    [sliceTable, "sliceTableCanonicalExactRate"],
-    [arrayMethodTable, "arrayMethodTableCanonicalExactRate"],
-    [jsonLiteral, "jsonLiteralCanonicalExactRate"],
-    [numericBuiltin, "numericBuiltinCanonicalExactRate"],
-    [objectGlobal, "objectGlobalCanonicalExactRate"],
-    [splitString, "splitStringCanonicalExactRate"],
-    [arrayProjection, "arrayProjectionCanonicalExactRate"],
-    [sequenceSplit, "sequenceSplitCanonicalExactRate"],
+    [program, "programCanonicalExactRate", "cff"],
+    [nativeSource, "nativeSourceCanonicalExactRate", "native-source"],
+    [
+      aliasTable,
+      "aliasTableCanonicalExactRate",
+      RESTORE_FAMILIES.aliasTable.kind,
+    ],
+    [
+      factoryTable,
+      "factoryTableCanonicalExactRate",
+      RESTORE_FAMILIES.factoryTable.kind,
+    ],
+    [
+      nestedTable,
+      "nestedTableCanonicalExactRate",
+      RESTORE_FAMILIES.nestedTable.kind,
+    ],
+    [
+      sliceTable,
+      "sliceTableCanonicalExactRate",
+      RESTORE_FAMILIES.sliceTable.kind,
+    ],
+    [
+      arrayMethodTable,
+      "arrayMethodTableCanonicalExactRate",
+      RESTORE_FAMILIES.arrayMethodTable.kind,
+    ],
+    [
+      jsonLiteral,
+      "jsonLiteralCanonicalExactRate",
+      RESTORE_FAMILIES.jsonLiteral.kind,
+    ],
+    [
+      numericBuiltin,
+      "numericBuiltinCanonicalExactRate",
+      RESTORE_FAMILIES.numericBuiltin.kind,
+    ],
+    [
+      objectGlobal,
+      "objectGlobalCanonicalExactRate",
+      RESTORE_FAMILIES.objectGlobal.kind,
+    ],
+    [
+      splitString,
+      "splitStringCanonicalExactRate",
+      RESTORE_FAMILIES.splitString.kind,
+    ],
+    [
+      arrayProjection,
+      "arrayProjectionCanonicalExactRate",
+      RESTORE_FAMILIES.arrayProjection.kind,
+    ],
+    [
+      sequenceSplit,
+      "sequenceSplitCanonicalExactRate",
+      RESTORE_FAMILIES.sequenceSplit.kind,
+    ],
   ] as const;
 
+  const expectedCountsOk =
+    expressionCases.length > 0 &&
+    expectedProgramKinds.every((kind) =>
+      cases.some((entry) => entry.kind === kind)
+    ) &&
+    (!enabledKinds.has("indirect-call") ||
+      (call.accepted > 0 && call.refused > 0)) &&
+    (!enabledKinds.has("indirect-jump") ||
+      (jump.accepted > 0 && jump.refused > 0));
+
   const capabilityStatusOk = Object.values(capabilityMetrics).every(
-    (entry) => entry.open || entry.total === 0 || entry.rate >= entry.threshold
+    (entry) => entry.total > 0 && (entry.open || entry.rate >= entry.threshold)
   );
 
   return {
@@ -1372,6 +1555,7 @@ function summarize(
     rawExact,
     rawExactRate: rate(rawExact, expressionCases.length),
     oraclePass,
+    oracleApplicableCases: oracleCases.length,
     oraclePassRate: oracleRate,
     certificates: certificateTotal,
     certificatesVerified: certificateVerified,
@@ -1395,17 +1579,22 @@ function summarize(
       indirectJumpCanonicalExact: jump.exactConfidence,
       indirectCallRefuseDecision: call.refusalConfidence,
       indirectJumpRefuseDecision: jump.refusalConfidence,
-      oraclePass: wilsonInterval(oraclePass, cases.length),
+      oraclePass: wilsonInterval(oraclePass, oracleCases.length),
     },
     thresholds,
     status:
+      expectedCountsOk &&
+      oracleCases.length > 0 &&
       canonicalRate >= thresholdOf(thresholds, "canonicalExactRate") &&
       oracleRate >= thresholdOf(thresholds, "oraclePassRate") &&
+      certificateTotal > 0 &&
       certificateRate >= thresholdOf(thresholds, "certificatePassRate") &&
-      programMetrics.every(
-        ([metric, threshold]) =>
-          metric.total === 0 ||
-          metric.rate >= thresholdOf(thresholds, threshold)
+      programMetrics.every(([metric, threshold, kind]) =>
+        enabledKinds.has(kind)
+          ? metric.total > 0 &&
+            metric.rate >= thresholdOf(thresholds, threshold)
+          : metric.total === 0 ||
+            metric.rate >= thresholdOf(thresholds, threshold)
       ) &&
       (call.accepted === 0 ||
         call.exactRate >=
@@ -1455,10 +1644,93 @@ export function sameOutputCode(
   return left.code === right.code;
 }
 
-function sameNormalized(left: string, right: string) {
+function normalizedKey(source: string) {
+  try {
+    return stableStringify(normalizeExpression(parseCoreExpression(source)));
+  } catch {
+    return null;
+  }
+}
+
+function sameNormalizedSafe(left: string, right: string) {
+  const leftKey = normalizedKey(left);
+  const rightKey = normalizedKey(right);
+
+  return leftKey !== null && leftKey === rightKey;
+}
+
+function certificateChainValid(
+  start: string,
+  output: string,
+  certificates: readonly Certificate[]
+) {
+  const startKey = normalizedKey(start);
+  const outputKey = normalizedKey(output);
+
+  if (startKey === null || outputKey === null) {
+    return false;
+  }
+
+  let current = startKey;
+
+  for (const certificate of certificates) {
+    const beforeKey = normalizedKey(certificate.before.source);
+    const afterKey = normalizedKey(certificate.after.source);
+
+    if (beforeKey === null || afterKey === null || beforeKey !== current) {
+      return false;
+    }
+
+    current = afterKey;
+  }
+
+  return current === outputKey;
+}
+
+interface ProvenanceSourceCase {
+  id: string;
+  original: string;
+  obfuscated: string;
+  config: unknown;
+  provenance: CaseProvenance;
+}
+
+function verifiedProvenance(testCase: ProvenanceSourceCase) {
+  const originalHash = sha256(testCase.original);
+  const obfuscatedHash = sha256(testCase.obfuscated);
+  let configHash: string;
+
+  try {
+    configHash = sha256(stableStringify(testCase.config));
+  } catch {
+    throw new Error(`benchmark case ${testCase.id} config is not serializable`);
+  }
+
+  const provided = testCase.provenance;
+
+  if (
+    !provided ||
+    typeof provided !== "object" ||
+    provided.originalHash !== originalHash ||
+    provided.obfuscatedHash !== obfuscatedHash ||
+    provided.configHash !== configHash
+  ) {
+    throw new Error(`benchmark case ${testCase.id} provenance mismatch`);
+  }
+
+  return {
+    originalHash,
+    obfuscatedHash,
+    configHash,
+  };
+}
+
+function oracleIsApplicable(entry: BenchmarkCase) {
   return (
-    stableStringify(normalizeExpression(parseCoreExpression(left))) ===
-    stableStringify(normalizeExpression(parseCoreExpression(right)))
+    entry.oracleApplicable?.obfuscation !== false &&
+    entry.oracleApplicable?.reconstruction !== false &&
+    typeof entry.obfuscationOracle === "boolean" &&
+    typeof entry.reconstructionOracle === "boolean"
   );
 }
 
