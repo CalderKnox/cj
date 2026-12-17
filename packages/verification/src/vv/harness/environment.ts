@@ -148,53 +148,18 @@ export function collectWorktree(cwd: string = process.cwd()) {
     .sort();
 
   const root = path.resolve(cwd);
+  let realRoot = root;
+
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    // Fall back to the lexical root; per-entry realpath checks still apply.
+  }
+
   const issues: EnvironmentWorktreeIssue[] = [];
-  const entries = paths.map((relative) => {
-    const target = path.resolve(root, relative);
-
-    if (target === root || !target.startsWith(`${root}${path.sep}`)) {
-      const reason = "path-escape";
-
-      issues.push({ path: relative, reason });
-
-      return { path: relative, hash: null, reason };
-    }
-
-    try {
-      const stat = fs.lstatSync(target);
-
-      if (stat.isSymbolicLink()) {
-        try {
-          const link = fs.readlinkSync(target);
-
-          return {
-            path: relative,
-            hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
-          };
-        } catch (error) {
-          return failedEntry(relative, "readlink", fsErrorCode(error), issues);
-        }
-      }
-
-      if (!stat.isFile()) {
-        const reason = "not-a-file";
-
-        issues.push({ path: relative, reason });
-
-        return { path: relative, hash: null, reason };
-      }
-
-      try {
-        const content = fs.readFileSync(target);
-
-        return { path: relative, hash: sha256Bytes(content) };
-      } catch (error) {
-        return failedEntry(relative, "read", fsErrorCode(error), issues);
-      }
-    } catch (error) {
-      return failedEntry(relative, "lstat", fsErrorCode(error), issues);
-    }
-  });
+  const entries = paths.map((relative) =>
+    worktreeEntry(relative, root, realRoot, issues)
+  );
 
   const worktree: EnvironmentWorktree = {
     available: true,
@@ -207,17 +172,113 @@ export function collectWorktree(cwd: string = process.cwd()) {
   return worktree;
 }
 
+function worktreeEntry(
+  relative: string,
+  root: string,
+  realRoot: string,
+  issues: EnvironmentWorktreeIssue[]
+) {
+  const target = path.resolve(root, relative);
+
+  if (target === root || isPathOutside(root, target)) {
+    return issueEntry(relative, "path-escape", issues);
+  }
+
+  const parentReason = parentEscapeReason(target, realRoot);
+
+  if (parentReason !== null) {
+    return issueEntry(relative, parentReason, issues);
+  }
+
+  try {
+    const stat = fs.lstatSync(target);
+
+    if (stat.isSymbolicLink()) {
+      try {
+        const link = fs.readlinkSync(target);
+
+        return {
+          path: relative,
+          hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
+        };
+      } catch (error) {
+        return failedEntry(relative, "readlink", fsErrorCode(error), issues);
+      }
+    }
+
+    if (!stat.isFile()) {
+      return issueEntry(relative, "not-a-file", issues);
+    }
+
+    const actualReason = realTargetEscapeReason(target, realRoot);
+
+    if (actualReason !== null) {
+      return issueEntry(relative, actualReason, issues);
+    }
+
+    try {
+      const content = fs.readFileSync(target);
+
+      return { path: relative, hash: sha256Bytes(content) };
+    } catch (error) {
+      return failedEntry(relative, "read", fsErrorCode(error), issues);
+    }
+  } catch (error) {
+    return failedEntry(relative, "lstat", fsErrorCode(error), issues);
+  }
+}
+
+function parentEscapeReason(target: string, realRoot: string) {
+  try {
+    const realParent = fs.realpathSync(path.dirname(target));
+
+    if (isPathOutside(realRoot, realParent)) {
+      return "symlink-parent-escape";
+    }
+
+    return null;
+  } catch {
+    return "realpath-escape";
+  }
+}
+
+function realTargetEscapeReason(target: string, realRoot: string) {
+  try {
+    const realTarget = fs.realpathSync(target);
+
+    return isPathOutside(realRoot, realTarget) ? "path-escape" : null;
+  } catch {
+    return "realpath-escape";
+  }
+}
+
+function issueEntry(
+  relative: string,
+  reason: string,
+  issues: EnvironmentWorktreeIssue[]
+) {
+  issues.push({ path: relative, reason });
+
+  return { path: relative, hash: null, reason };
+}
+
+function isPathOutside(root: string, target: string) {
+  const relative = path.relative(root, target);
+
+  return (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  );
+}
+
 function failedEntry(
   relative: string,
   operation: string,
   errorCode: string,
   issues: EnvironmentWorktreeIssue[]
 ) {
-  const reason = `${operation}:${errorCode}`;
-
-  issues.push({ path: relative, reason });
-
-  return { path: relative, hash: null, reason };
+  return issueEntry(relative, `${operation}:${errorCode}`, issues);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design

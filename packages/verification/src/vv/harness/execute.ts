@@ -20,6 +20,14 @@ interface ExecuteBody {
   logsTruncated: boolean;
 }
 
+const MAX_VALUE_BYTES = 64 * 1024;
+const MAX_LOG_BYTES = 16 * 1024;
+const MAX_TOTAL_LOG_BYTES = 256 * 1024;
+const MAX_ERROR_BYTES = 16 * 1024;
+const MAX_BASE64_INPUT_BYTES = 64 * 1024;
+const MAX_BASE64_OUTPUT_BYTES = 128 * 1024;
+const TRUNCATION_MARKER = "…[truncated]";
+
 const BOOTSTRAP_SCRIPT = new vm.Script(
   `(function (host) {
   "use strict";
@@ -119,14 +127,27 @@ export function execute(code: string, options: ExecuteOptions = {}) {
     throw new RangeError("maxLogs must be a non-negative integer");
   }
 
+  if (!Number.isInteger(maxDepth) || maxDepth < 0) {
+    throw new RangeError("maxDepth must be a non-negative integer");
+  }
+
+  if (!Number.isInteger(maxEntries) || maxEntries < 0) {
+    throw new RangeError("maxEntries must be a non-negative integer");
+  }
+
   const logs: string[] = [];
+  let logBytes = 0;
   let truncated = false;
   let logsTruncated = false;
 
+  const markLogsTruncated = () => {
+    truncated = true;
+    logsTruncated = true;
+  };
+
   const record = (level: string, args: readonly unknown[]) => {
-    if (logs.length >= maxLogs) {
-      truncated = true;
-      logsTruncated = true;
+    if (logs.length >= maxLogs || logBytes >= MAX_TOTAL_LOG_BYTES) {
+      markLogsTruncated();
 
       return;
     }
@@ -138,15 +159,39 @@ export function execute(code: string, options: ExecuteOptions = {}) {
         maxDepth,
         maxEntries,
       });
+      const limited = capText(described.text, MAX_VALUE_BYTES);
 
-      if (described.truncated) {
+      if (described.truncated || limited.truncated) {
         truncated = true;
       }
 
-      rendered.push(described.text);
+      rendered.push(limited.text);
     }
 
-    logs.push(`${level}: ${rendered.join(" ")}`);
+    const rawLine = `${level}: ${rendered.join(" ")}`;
+    const line = capText(rawLine, MAX_LOG_BYTES);
+
+    if (line.truncated) {
+      markLogsTruncated();
+    }
+
+    const remaining = MAX_TOTAL_LOG_BYTES - logBytes;
+
+    if (Buffer.byteLength(line.text, "utf-8") > remaining) {
+      if (remaining > 0) {
+        const partial = capText(line.text, remaining);
+
+        logs.push(partial.text);
+        logBytes += Buffer.byteLength(partial.text, "utf-8");
+      }
+
+      markLogsTruncated();
+
+      return;
+    }
+
+    logs.push(line.text);
+    logBytes += Buffer.byteLength(line.text, "utf-8");
   };
 
   // Use a null-prototype sandbox: a plain host object lets scripts escape via
@@ -179,23 +224,40 @@ export function execute(code: string, options: ExecuteOptions = {}) {
       maxDepth,
       maxEntries,
     });
+    const limited = capText(described.text, MAX_VALUE_BYTES);
 
-    if (described.truncated) {
+    if (described.truncated || limited.truncated) {
       truncated = true;
     }
 
     result = {
       ok: true,
-      value: described.text,
+      value: limited.text,
       logs,
       timedOut: false,
       truncated,
       logsTruncated,
     };
   } catch (error) {
+    const describedError = describeError(error, filename);
+    const name = capText(describedError.name, MAX_ERROR_BYTES);
+    const message = capText(describedError.message, MAX_ERROR_BYTES);
+    const code =
+      describedError.code === null
+        ? null
+        : capText(describedError.code, MAX_ERROR_BYTES);
+
+    if (name.truncated || message.truncated || code?.truncated) {
+      truncated = true;
+    }
+
     result = {
       ok: false,
-      error: describeError(error, filename),
+      error: {
+        name: name.text,
+        message: message.text,
+        code: code === null ? null : code.text,
+      },
       logs,
       timedOut: isTimeout(error),
       truncated,
@@ -290,12 +352,25 @@ function safeString(error: unknown) {
   }
 }
 
-/** 去掉堆栈位置信息，避免同样的语义错误因行列号变化而被判为不同。 */
+/**
+ * 去掉已知堆栈帧的位置信息，避免同样的语义错误因行列号变化而被判为不同。
+ *
+ * 只清理栈帧行、括号内文件位置、显式传入的文件名位置以及 `at <文件>:行:列`
+ * 这类栈帧格式；消息正文中任意 `token:1:2` 之类内容保持不变。
+ */
 function sanitizeMessage(message: string, filename: string) {
-  let sanitized = String(message)
-    .replaceAll(/\r?\n\s+at .*/g, "")
-    .replaceAll(/\(<anonymous>:\d+:\d+(?::\d+)?\)/g, "(<anonymous>)")
-    .replaceAll(/\bat\s+[^\n]*?:\d+:\d+(?::\d+)?/g, "at <location>");
+  const lines = String(message).split(/\r?\n/);
+  let sanitized = lines.filter((line) => !isStackFrameLine(line)).join("\n");
+
+  sanitized = sanitized.replaceAll(
+    /\(<anonymous>:\d+:\d+(?::\d+)?\)/g,
+    "(<anonymous>)"
+  );
+  sanitized = sanitized.replaceAll(
+    /\(([^\s()]+?):\d+:\d+(?::\d+)?\)/g,
+    (match, location: string) =>
+      isLocationToken(location) ? "(<location>)" : match
+  );
 
   if (filename.length > 0) {
     sanitized = sanitized.replaceAll(
@@ -305,13 +380,62 @@ function sanitizeMessage(message: string, filename: string) {
   }
 
   return sanitized.replaceAll(
-    /(^|[\s(<"'`])([^\s()<>"'`]+):\d+:\d+(?::\d+)?/g,
-    (_match, prefix: string) => `${prefix}<location>`
+    /\bat\s+([^\s()]+?):\d+:\d+(?::\d+)?/g,
+    (match, location: string) =>
+      isLocationToken(location) ? "at <location>" : match
+  );
+}
+
+function isStackFrameLine(line: string) {
+  const trimmed = line.trimStart();
+
+  if (!trimmed.startsWith("at ") || !/:\d+:\d+(?::\d+)?\)?$/.test(trimmed)) {
+    return false;
+  }
+
+  return (
+    /\([^()]*:\d+:\d+(?::\d+)?\)$/.test(trimmed) ||
+    /(?:^|\s|<)(?:[^\s()]*[./\\][^\s()]*|<anonymous>):\d+:/.test(trimmed)
+  );
+}
+
+function isLocationToken(token: string) {
+  return (
+    token.includes("/") ||
+    token.includes("\\") ||
+    /\.[A-Za-z][A-Za-z0-9]*$/.test(token)
   );
 }
 
 function escapeRegExp(text: string) {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function capText(text: string, maxBytes: number) {
+  if (Buffer.byteLength(text, "utf-8") <= maxBytes) {
+    return { text, truncated: false };
+  }
+
+  const markerBytes = Buffer.byteLength(TRUNCATION_MARKER, "utf-8");
+  const budget = Math.max(0, maxBytes - markerBytes);
+  let bytes = 0;
+  let end = 0;
+
+  for (const character of text) {
+    const size = Buffer.byteLength(character, "utf-8");
+
+    if (bytes + size > budget) {
+      break;
+    }
+
+    bytes += size;
+    end += character.length;
+  }
+
+  return {
+    text: `${text.slice(0, end)}${TRUNCATION_MARKER}`,
+    truncated: true,
+  };
 }
 
 function invalidCharacter(message: string) {
@@ -322,9 +446,15 @@ function invalidCharacter(message: string) {
   return error;
 }
 
-/** 与 Web 平台一致的宽松 base64 解码；非法字符 / 填充失败关闭。 */
+/** 与 Web 平台一致的宽松 base64 解码；非法字符 / 填充 / 超限失败关闭。 */
 function decodeBase64(value: string) {
-  let cleaned = String(value).replaceAll(/[\t\n\f\r ]/g, "");
+  const input = String(value);
+
+  if (input.length > MAX_BASE64_INPUT_BYTES) {
+    throw invalidCharacter("The string to be decoded is too long.");
+  }
+
+  let cleaned = input.replaceAll(/[\t\n\f\r ]/g, "");
 
   if (cleaned.length % 4 === 0) {
     cleaned = cleaned.replace(/={1,2}$/, "");
@@ -341,13 +471,23 @@ function decodeBase64(value: string) {
   }
 
   const padded = cleaned + "=".repeat((4 - (cleaned.length % 4)) % 4);
+  const decoded = Buffer.from(padded, "base64");
 
-  return Buffer.from(padded, "base64").toString("binary");
+  if (decoded.length > MAX_BASE64_OUTPUT_BYTES) {
+    throw invalidCharacter("The decoded output is too long.");
+  }
+
+  return decoded.toString("binary");
 }
 
-/** 与 Web 平台一致的 base64 编码；拒绝超出字节范围（> 0xff）的码元。 */
+/** 与 Web 平台一致的 base64 编码；拒绝超出字节范围（> 0xff）或超长的码元。 */
 function encodeBase64(value: string) {
   const input = String(value);
+
+  if (input.length > MAX_BASE64_INPUT_BYTES) {
+    throw invalidCharacter("The string to be encoded is too long.");
+  }
+
   const bytes = new Uint8Array(input.length);
 
   for (let index = 0; index < input.length; index++) {
@@ -360,5 +500,11 @@ function encodeBase64(value: string) {
     bytes[index] = code;
   }
 
-  return Buffer.from(bytes).toString("base64");
+  const encoded = Buffer.from(bytes).toString("base64");
+
+  if (encoded.length > MAX_BASE64_OUTPUT_BYTES) {
+    throw invalidCharacter("The encoded output is too long.");
+  }
+
+  return encoded;
 }
