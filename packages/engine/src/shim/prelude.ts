@@ -38,6 +38,7 @@ var __cj_helpers = (function () {
   var defineProperty = Object.defineProperty;
   var arrayIsArray = Array.isArray;
   var arraySlice = Array.prototype.slice;
+  var stringSlice = String.prototype.slice;
   var numberIsFinite = Number.isFinite;
 
   // 捕获 symbol 描述 getter 与 well-known symbol 身份：序列化发生在用户

@@ -529,7 +529,14 @@ export const SERIALIZER_SOURCE = String.raw`
       droppedLogs++;
       return;
     }
-    logs.push({ level: level, text: formatArgs(args) });
+    var text = formatArgs(args);
+    var maxStringLength = limits.maxStringLength;
+    if (typeof maxStringLength === "number" && text.length > maxStringLength) {
+      text = maxStringLength > 0
+        ? stringSlice.call(text, 0, maxStringLength - 1) + "…"
+        : "";
+    }
+    logs.push({ level: level, text: text });
   }
 
   function drainLogs() {
