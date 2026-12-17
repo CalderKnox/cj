@@ -1,6 +1,8 @@
 # Phase 3 验收报告：六能力接入 rebuild 流水线（P3-J）
 
-> 本报告记录当时的验收结果、工具版本和基线；数字不是当前运行结果。当前验证步骤见 [V&V 规范](verification-validation.md)。
+**结论：Phase 3 已验收通过；六类能力完成注册、契约接线、语料和 V&V 门禁验证，本文数字只代表当时的证据快照。**
+
+阅读顺序：先核对判定与证据，再检查流水线接入，最后阅读各能力的边界与回归。当前验证步骤见 [V&V 规范](verification-validation.md)。
 
 > 状态：**ACCEPTED**（功能、语义与代码质量门禁全部通过）
 > 日期：2026-12-10 范围：P3-D Webpack、P3-E Browserify、P3-F ES6+、P3-G Async/await、P3-H Class、P3-I TS helper 的注册、契约接线、语料、benchmark 与 V&V。

@@ -1,6 +1,8 @@
 # Phase 2 验收报告：inline 间接跳转 / 间接调用（P2-G）
 
-> 本报告记录当时的验收结果、工具版本和基线；数字不是当前运行结果。当前验证步骤见 [V&V 规范](verification-validation.md)。
+**结论：Phase 2 已验收通过；目标解析、pass 接线、语料和全量门禁均以当时的独立证据通过，本文是历史记录，不是当前工作树的实时状态。**
+
+阅读顺序：先看本结论与证据身份，再看集成落点，最后看测试矩阵和已知边界。当前验证步骤见 [V&V 规范](verification-validation.md)。
 
 > 状态：**ACCEPTED** 日期：2026-12-10 范围：P2-A/B resolver、P2-E/F 接入 pass、P2-C 语料、P2-G 集成与全量门禁
 > 对照计划：[capability-enhancement-parallel-plan](capability-enhancement-parallel-plan.md) §8、[indirect-jump-call-plan](indirect-jump-call-plan.md) 证据：

@@ -12,6 +12,19 @@
 
 [使用](#使用) · [如何解读结果](#如何解读结果) · [功能概览](#功能概览) · [已知限制](#已知限制) · [架构与工程实践](#架构与工程实践) · [开发命令](#开发命令)
 
+## 文档决策地图
+
+**先按目标选择入口，再按证据强度选择结论。** 不确定输入能否安全执行时，先读分析与引擎边界；准备改写时，先读重建 / 还原规格；准备合并或发布时，最后读 V&V 与历史验收记录。
+
+| 目标 | 首读文档 | 再核对什么 |
+| --- | --- | --- |
+| 选择 CLI 模式 | [CLI 使用文档](docs/cli.md) | [分析与重建手册](docs/program-guide.md) 的限制与示例 |
+| 理解分析报告 | [程序分析引擎](docs/program-analysis.md) | [洞察引擎](docs/insight-engine.md) 的证据、未知和裁决 |
+| 判断能否改写 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md) 的守卫与拒绝边界 |
+| 判断能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md) 与 [clean 规格](docs/clean-spec.md) |
+| 贡献代码或更新门禁 | [仓库约定](AGENTS.md) | [V&V 规范](docs/verification-validation.md) 与 [本体](ontology/README.md) |
+| 回顾历史结果 | [CHANGELOG](CHANGELOG.md) | 对应验收报告中的提交、环境和证据身份 |
+
 ## 使用
 
 **先决定能否执行输入，再选择交付物。** 不能执行时，用 `--analyze` 获取报告，或用 `--rebuild` 获取静态重建的源码。允许在封闭运行时执行时，默认的 `--clean` 会对变更候选做行为比较和差分 lint 检查。
