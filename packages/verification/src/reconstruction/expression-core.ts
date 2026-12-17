@@ -91,28 +91,18 @@ const ALLOWED_LOGICAL = new Set(["&&", "||", "??"]);
 
 const ALLOWED_UNARY = new Set(["!", "-", "+", "~", "typeof"]);
 
-const FORBIDDEN_TYPES = new Set([
-  "CallExpression",
-  "OptionalCallExpression",
-  "MemberExpression",
-  "OptionalMemberExpression",
-  "NewExpression",
-  "ObjectExpression",
-  "ArrayExpression",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-  "ClassExpression",
-  "AssignmentExpression",
-  "UpdateExpression",
-  "ThisExpression",
-  "Super",
-  "MetaProperty",
-  "AwaitExpression",
-  "YieldExpression",
-  "ImportExpression",
-  "TaggedTemplateExpression",
-  "TemplateLiteral",
-  "RegExpLiteral",
+const ALLOWED_NODE_TYPES = new Set([
+  "NumericLiteral",
+  "StringLiteral",
+  "BooleanLiteral",
+  "NullLiteral",
+  "Identifier",
+  "UnaryExpression",
+  "BinaryExpression",
+  "LogicalExpression",
+  "ConditionalExpression",
+  "SequenceExpression",
+  "ParenthesizedExpression",
 ]);
 
 /** 子集内的原始值。 */
@@ -130,7 +120,7 @@ export interface CoreTraceEntry {
 /** `checkCoreExpression()` 的稳定结果。 */
 type CoreCheck =
   | { ok: true; reason: null; node: null }
-  | { ok: false; reason: string; node: Expression };
+  | { ok: false; reason: string; node: Expression | null };
 
 /** 解析并校验一个 CJ-Core 表达式；不合法时抛出带 `code` 的错误。 */
 export function parseCoreExpression(code: string) {
@@ -150,21 +140,41 @@ export function parseCoreExpression(code: string) {
 
 /** 校验 AST 是否完全落在 CJ-Core 内。 */
 export const checkCoreExpression: (node: Expression) => CoreCheck = (node) => {
+  if (!node || typeof node !== "object") {
+    return { ok: false, reason: "invalid expression node", node: null };
+  }
+
   const stack: Expression[] = [node];
 
   while (stack.length > 0) {
     const current = stack.pop();
 
     if (!current || typeof current !== "object") {
-      continue;
+      return { ok: false, reason: "invalid expression node", node: null };
     }
 
-    if (FORBIDDEN_TYPES.has(current.type)) {
+    const type = Reflect.get(current, "type");
+
+    if (typeof type !== "string") {
       return {
         ok: false,
-        reason: `forbidden node ${current.type}`,
+        reason: "invalid expression node",
         node: current,
       };
+    }
+
+    if (!ALLOWED_NODE_TYPES.has(type)) {
+      return {
+        ok: false,
+        reason: `forbidden node ${type}`,
+        node: current,
+      };
+    }
+
+    const validationProblem = validateNodeFields(current);
+
+    if (validationProblem) {
+      return { ok: false, reason: validationProblem, node: current };
     }
 
     if (
@@ -200,10 +210,13 @@ export const checkCoreExpression: (node: Expression) => CoreCheck = (node) => {
       };
     }
 
-    if (current.type === "NumericLiteral" && !Number.isInteger(current.value)) {
+    if (
+      current.type === "NumericLiteral" &&
+      !Number.isSafeInteger(current.value)
+    ) {
       return {
         ok: false,
-        reason: "non-integer numeric literal",
+        reason: "numeric literal must be a finite safe integer",
         node: current,
       };
     }
@@ -215,6 +228,99 @@ export const checkCoreExpression: (node: Expression) => CoreCheck = (node) => {
 
   return { ok: true, reason: null, node: null };
 };
+
+function isExpressionNode(value: unknown): value is Expression {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "type") === "string"
+  );
+}
+
+function validateNodeFields(node: Expression) {
+  switch (node.type) {
+    case "Identifier": {
+      return typeof node.name === "string" ? null : "invalid identifier node";
+    }
+
+    case "StringLiteral": {
+      return typeof node.value === "string"
+        ? null
+        : "invalid string literal node";
+    }
+
+    case "BooleanLiteral": {
+      return typeof node.value === "boolean"
+        ? null
+        : "invalid boolean literal node";
+    }
+
+    case "NullLiteral": {
+      return null;
+    }
+
+    case "UnaryExpression": {
+      return typeof node.operator === "string" &&
+        isExpressionNode(node.argument)
+        ? null
+        : "invalid unary expression node";
+    }
+
+    case "BinaryExpression": {
+      return typeof node.operator === "string" &&
+        isExpressionNode(node.left) &&
+        isExpressionNode(node.right)
+        ? null
+        : "invalid binary expression node";
+    }
+
+    case "LogicalExpression": {
+      return typeof node.operator === "string" &&
+        isExpressionNode(node.left) &&
+        isExpressionNode(node.right)
+        ? null
+        : "invalid logical expression node";
+    }
+
+    case "ConditionalExpression": {
+      return isExpressionNode(node.test) &&
+        isExpressionNode(node.consequent) &&
+        isExpressionNode(node.alternate)
+        ? null
+        : "invalid conditional expression node";
+    }
+
+    case "SequenceExpression": {
+      return Array.isArray(node.expressions) &&
+        node.expressions.length > 0 &&
+        node.expressions.every((entry) => isExpressionNode(entry))
+        ? null
+        : "invalid sequence expression node";
+    }
+
+    case "ParenthesizedExpression": {
+      return isExpressionNode(node.expression)
+        ? null
+        : "invalid parenthesized expression node";
+    }
+
+    default: {
+      return null;
+    }
+  }
+}
+
+function assertCoreExpression(node: Expression | null | undefined) {
+  if (!node || typeof node !== "object") {
+    throw coreError("CoreSubsetError", "invalid expression node");
+  }
+
+  const check = checkCoreExpression(node);
+
+  if (!check.ok) {
+    throw coreError("CoreSubsetError", check.reason);
+  }
+}
 
 /**
  * 取括号表达式的内部节点。
@@ -321,6 +427,13 @@ const evaluateNode: (
     case "NumericLiteral":
     case "StringLiteral":
     case "BooleanLiteral": {
+      if (node.type === "NumericLiteral" && !Number.isSafeInteger(node.value)) {
+        throw coreError(
+          "CoreSubsetError",
+          "numeric literal must be a finite safe integer"
+        );
+      }
+
       return record(node.value);
     }
 
@@ -682,6 +795,14 @@ export type NormalizedExpression =
 export const normalizeExpression: (node: Expression) => NormalizedExpression = (
   node
 ) => {
+  assertCoreExpression(node);
+
+  return normalizeValidExpression(node);
+};
+
+const normalizeValidExpression: (node: Expression) => NormalizedExpression = (
+  node
+) => {
   switch (node.type) {
     case "NumericLiteral": {
       return { type: "number", value: normalizeNumber(node.value) };
@@ -774,6 +895,13 @@ function normalizeNumber(value: number) {
 
 /** Babel 8 的 NumericLiteral 只接受非负有限数；负数用一元负号表示。 */
 export function numberNode(value: number) {
+  if (!Number.isSafeInteger(value)) {
+    throw coreError(
+      "CoreSubsetError",
+      "numberNode() requires a finite safe integer"
+    );
+  }
+
   if (Object.is(value, -0)) {
     return t.unaryExpression("-", t.numericLiteral(0));
   }
@@ -820,7 +948,16 @@ export function describeCoreValue(value: CoreValue) {
 
 /** 表达式 → 源码（仅用于 oracle / 证据回放）。 */
 export function toSource(node: Expression) {
-  return generate(node, { compact: true, comments: false });
+  assertCoreExpression(node);
+
+  try {
+    return generate(node, { compact: true, comments: false });
+  } catch (error) {
+    throw coreError(
+      "CoreSubsetError",
+      `unable to serialize expression: ${messageOf(error)}`
+    );
+  }
 }
 
 /** Z3 编码结果：整数项或布尔项。 */
@@ -842,6 +979,13 @@ export const encodeExpression: (
 ) => EncodedExpression = (context, node, variables = new Map()) => {
   switch (node.type) {
     case "NumericLiteral": {
+      if (!Number.isSafeInteger(node.value)) {
+        throw coreError(
+          "ProofSubsetError",
+          "numeric literal must be a finite safe integer"
+        );
+      }
+
       return { sort: "int" as const, term: context.Int.val(node.value) };
     }
 
@@ -1146,10 +1290,10 @@ export async function proveExpressionEquivalence(
 ) {
   const bound = options.bound ?? 1_048_576;
 
-  if (!Number.isInteger(bound) || bound <= 0) {
+  if (!Number.isSafeInteger(bound) || bound <= 0) {
     throw coreError(
       "ProofBoundError",
-      `proof bound must be a positive integer, got ${String(bound)}`
+      `proof bound must be a positive integer and safe integer, got ${String(bound)}`
     );
   }
 
@@ -1206,4 +1350,9 @@ export function coreError(code: string, message: string) {
   error.name = code;
 
   return error;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
 }
