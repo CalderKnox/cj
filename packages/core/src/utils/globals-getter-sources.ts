@@ -2,10 +2,18 @@ import type { Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
-  isUnknownValueNode,
   UNKNOWN_VALUE_NODE,
+  isUnknownValueNode,
 } from "./globals-alias-values.js";
 import type { ExpressionSource } from "./globals-alias-values.js";
+import {
+  arrayPatternIndex,
+  extractArrayLiteralElement,
+  extractArrayPatternSources,
+  extractObjectPatternSources,
+  staticPatternKey,
+  unwrapPatternSource,
+} from "./globals-getter-patterns.js";
 
 type GetterReturnSources = (
   method: t.ObjectMethod,
@@ -403,7 +411,18 @@ function recordObjectPatternValues(
             new Set<string>()
           );
 
-    if (!extracted || extracted.length === 0) {
+    if (!extracted) {
+      recordPatternValues(
+        property.value,
+        UNKNOWN_VALUE_NODE,
+        isDeclaration,
+        locals,
+        declared
+      );
+      continue;
+    }
+
+    if (extracted.length === 0) {
       recordPatternValues(
         property.value,
         null,
@@ -450,7 +469,18 @@ function recordArrayPatternValues(
         ? null
         : extractArrayPatternSources(source, index, locals, new Set<string>());
 
-    if (!extracted || extracted.length === 0) {
+    if (!extracted) {
+      recordPatternValues(
+        element,
+        UNKNOWN_VALUE_NODE,
+        isDeclaration,
+        locals,
+        declared
+      );
+      continue;
+    }
+
+    if (extracted.length === 0) {
       recordPatternValues(element, null, isDeclaration, locals, declared);
       continue;
     }
@@ -459,308 +489,6 @@ function recordArrayPatternValues(
       recordPatternValues(element, value, isDeclaration, locals, declared);
     }
   }
-}
-
-function staticPatternKey(property: t.ObjectProperty | t.ObjectMethod) {
-  if (!property.computed && t.isIdentifier(property.key)) {
-    return property.key.name;
-  }
-
-  if (t.isStringLiteral(property.key)) {
-    return property.key.value;
-  }
-
-  if (t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-
-  return null;
-}
-
-function unwrapPatternSource(node: t.Node | null | undefined) {
-  let current = node;
-
-  while (current) {
-    if (t.isParenthesizedExpression(current)) {
-      current = current.expression;
-      continue;
-    }
-
-    if (t.isSequenceExpression(current)) {
-      const last = current.expressions.at(-1);
-
-      if (!last) {
-        return null;
-      }
-
-      current = last;
-      continue;
-    }
-
-    if (t.isAssignmentExpression(current) && current.operator === "=") {
-      current = current.right;
-      continue;
-    }
-
-    return current;
-  }
-
-  return null;
-}
-
-function combinePatternSources(left: t.Node[] | null, right: t.Node[] | null) {
-  return left && right ? [...left, ...right] : null;
-}
-
-function extractObjectLiteralProperty(node: t.ObjectExpression, key: string) {
-  let found: t.Node[] = [];
-
-  for (const property of node.properties) {
-    if (t.isSpreadElement(property)) {
-      return null;
-    }
-
-    if (t.isObjectMethod(property)) {
-      const methodKey = staticPatternKey(property);
-
-      if (methodKey === null || methodKey === key) {
-        return null;
-      }
-
-      continue;
-    }
-
-    if (!t.isObjectProperty(property)) {
-      continue;
-    }
-
-    const propertyKey = staticPatternKey(property);
-
-    if (propertyKey === null) {
-      return null;
-    }
-
-    if (propertyKey === key) {
-      found = [property.value];
-    }
-  }
-
-  return found;
-}
-
-function extractArrayLiteralElement(node: t.ArrayExpression, index: number) {
-  for (let position = 0; position <= index; position += 1) {
-    const element = node.elements[position];
-
-    if (position === index) {
-      if (!element) {
-        return [];
-      }
-
-      if (t.isSpreadElement(element)) {
-        return null;
-      }
-
-      return [element];
-    }
-
-    if (element && t.isSpreadElement(element)) {
-      return null;
-    }
-  }
-
-  return [];
-}
-
-function patternMemberExpression(
-  source: t.Expression,
-  key: string,
-  computed: boolean
-) {
-  const simple = !computed && /^[A-Za-z_$][\w$]*$/.test(key);
-
-  return t.memberExpression(
-    source,
-    simple ? t.identifier(key) : t.stringLiteral(key),
-    !simple
-  );
-}
-
-function localPatternValueSources(
-  source: t.Identifier,
-  locals: LocalValueMap,
-  seen: Set<string>
-) {
-  if (!locals.has(source.name) || seen.has(source.name) || seen.size >= 8) {
-    return null;
-  }
-
-  const values = locals.get(source.name) ?? [];
-  const nextSeen = new Set(seen);
-
-  nextSeen.add(source.name);
-
-  return { values, seen: nextSeen };
-}
-
-function extractObjectPatternSources(
-  rawSource: t.Node,
-  key: string,
-  computed: boolean,
-  locals: LocalValueMap,
-  seen: Set<string>
-): t.Node[] | null {
-  const source = unwrapPatternSource(rawSource);
-
-  if (!source) {
-    return null;
-  }
-
-  if (t.isConditionalExpression(source)) {
-    return combinePatternSources(
-      extractObjectPatternSources(
-        source.consequent,
-        key,
-        computed,
-        locals,
-        seen
-      ),
-      extractObjectPatternSources(source.alternate, key, computed, locals, seen)
-    );
-  }
-
-  if (t.isLogicalExpression(source)) {
-    return combinePatternSources(
-      extractObjectPatternSources(source.left, key, computed, locals, seen),
-      extractObjectPatternSources(source.right, key, computed, locals, seen)
-    );
-  }
-
-  if (t.isObjectExpression(source)) {
-    return extractObjectLiteralProperty(source, key);
-  }
-
-  if (t.isArrayExpression(source)) {
-    const index = arrayPatternIndex(key);
-
-    return index === null ? null : extractArrayLiteralElement(source, index);
-  }
-
-  if (t.isIdentifier(source)) {
-    const resolved = localPatternValueSources(source, locals, seen);
-
-    if (!resolved) {
-      return t.isExpression(source)
-        ? [patternMemberExpression(source, key, computed)]
-        : null;
-    }
-
-    const combined: t.Node[] = [];
-
-    for (const value of resolved.values) {
-      if (isUnknownValueNode(value)) {
-        return null;
-      }
-
-      const extracted = extractObjectPatternSources(
-        value,
-        key,
-        computed,
-        locals,
-        resolved.seen
-      );
-
-      if (!extracted) {
-        return null;
-      }
-
-      combined.push(...extracted);
-    }
-
-    return combined;
-  }
-
-  return t.isExpression(source)
-    ? [patternMemberExpression(source, key, computed)]
-    : null;
-}
-
-function extractArrayPatternSources(
-  rawSource: t.Node,
-  index: number,
-  locals: LocalValueMap,
-  seen: Set<string>
-): t.Node[] | null {
-  const source = unwrapPatternSource(rawSource);
-
-  if (!source) {
-    return null;
-  }
-
-  if (t.isConditionalExpression(source)) {
-    return combinePatternSources(
-      extractArrayPatternSources(source.consequent, index, locals, seen),
-      extractArrayPatternSources(source.alternate, index, locals, seen)
-    );
-  }
-
-  if (t.isLogicalExpression(source)) {
-    return combinePatternSources(
-      extractArrayPatternSources(source.left, index, locals, seen),
-      extractArrayPatternSources(source.right, index, locals, seen)
-    );
-  }
-
-  if (t.isArrayExpression(source)) {
-    return extractArrayLiteralElement(source, index);
-  }
-
-  if (t.isObjectExpression(source)) {
-    return extractObjectLiteralProperty(source, String(index));
-  }
-
-  if (t.isIdentifier(source)) {
-    const resolved = localPatternValueSources(source, locals, seen);
-
-    if (!resolved) {
-      return t.isExpression(source)
-        ? [t.memberExpression(source, t.numericLiteral(index), true)]
-        : null;
-    }
-
-    const combined: t.Node[] = [];
-
-    for (const value of resolved.values) {
-      if (isUnknownValueNode(value)) {
-        return null;
-      }
-
-      const extracted = extractArrayPatternSources(
-        value,
-        index,
-        locals,
-        resolved.seen
-      );
-
-      if (!extracted) {
-        return null;
-      }
-
-      combined.push(...extracted);
-    }
-
-    return combined;
-  }
-
-  return t.isExpression(source)
-    ? [t.memberExpression(source, t.numericLiteral(index), true)]
-    : null;
-}
-
-function arrayPatternIndex(key: string) {
-  return /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))
-    ? Number(key)
-    : null;
 }
 
 function getterExpressionSources(
@@ -866,15 +594,38 @@ function getterExpressionSources(
       node.operator === "&&=" ||
       node.operator === "??=")
   ) {
-    return getterExpressionSources(
-      node.right,
-      scope,
-      locals,
-      declared,
-      visiting,
-      budget,
-      depth + 1
-    );
+    if (node.operator === "=") {
+      return getterExpressionSources(
+        node.right,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      );
+    }
+
+    return [
+      ...getterExpressionSources(
+        node.left,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      ),
+      ...getterExpressionSources(
+        node.right,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      ),
+    ];
   }
 
   if (t.isIdentifier(node)) {
@@ -987,9 +738,26 @@ function expandGetterMember(
     return consumeExpansionBudget(budget) ? [{ node, scope }] : [];
   }
 
+  const staticKey = getterMemberStaticKey(node, propertySources);
   const results: ExpressionSource[] = [];
 
   for (const objectSource of objectSources) {
+    const literalSources = extractLiteralMemberSources(
+      objectSource,
+      staticKey,
+      scope,
+      locals,
+      declared,
+      visiting,
+      budget,
+      depth
+    );
+
+    if (literalSources !== null) {
+      results.push(...literalSources);
+      continue;
+    }
+
     for (const propertySource of propertySources) {
       if (
         t.isExpression(objectSource.node) &&
@@ -1019,6 +787,120 @@ function expandGetterMember(
   }
 
   return results;
+}
+
+function getterMemberStaticKey(
+  node: t.MemberExpression | t.OptionalMemberExpression,
+  propertySources: readonly ExpressionSource[]
+) {
+  if (!node.computed) {
+    const { property } = node;
+
+    if (t.isIdentifier(property)) {
+      return property.name;
+    }
+  }
+
+  if (propertySources.length === 1) {
+    const candidate = unwrapPatternSource(propertySources[0]?.node);
+
+    if (t.isStringLiteral(candidate)) {
+      return candidate.value;
+    }
+
+    if (t.isNumericLiteral(candidate)) {
+      return String(candidate.value);
+    }
+  }
+
+  return null;
+}
+
+function extractLiteralMemberSources(
+  objectSource: ExpressionSource,
+  key: string | null,
+  scope: Scope,
+  locals: LocalValueMap,
+  declared: Set<string>,
+  visiting: Set<string>,
+  budget: GetterExpansionBudget,
+  depth: number
+) {
+  const node = unwrapPatternSource(objectSource.node);
+
+  if (!node) {
+    return null;
+  }
+
+  if (t.isObjectExpression(node)) {
+    if (key === null) {
+      return null;
+    }
+
+    const results: ExpressionSource[] = [];
+
+    for (const property of node.properties) {
+      if (t.isSpreadElement(property)) {
+        results.push({ node: UNKNOWN_VALUE_NODE, scope });
+        continue;
+      }
+
+      if (t.isObjectMethod(property)) {
+        if (staticPatternKey(property) === key) {
+          results.push({ node: UNKNOWN_VALUE_NODE, scope });
+        }
+        continue;
+      }
+
+      if (t.isObjectProperty(property) && staticPatternKey(property) === key) {
+        results.push(
+          ...getterExpressionSources(
+            property.value,
+            scope,
+            locals,
+            declared,
+            visiting,
+            budget,
+            depth + 1
+          )
+        );
+      }
+    }
+
+    return results;
+  }
+
+  if (t.isArrayExpression(node)) {
+    if (key === null) {
+      return null;
+    }
+
+    const index = arrayPatternIndex(key);
+
+    if (index === null) {
+      return [];
+    }
+
+    const elements = extractArrayLiteralElement(node, index);
+
+    if (!elements) {
+      return [{ node: UNKNOWN_VALUE_NODE, scope }];
+    }
+
+    return elements.flatMap((element) =>
+      getterExpressionSources(
+        element,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      )
+    );
+  }
+
+  return null;
 }
 
 function expandGetterContainer(
