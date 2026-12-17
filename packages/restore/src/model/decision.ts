@@ -1,4 +1,4 @@
-import { hashJson } from "@cj/engine/hash.js";
+import { hashJson, stableStringify } from "@cj/engine/hash.js";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
 export type { JsonObject } from "@cj/engine/hash.js";
@@ -133,6 +133,7 @@ export function recordDecision(log: DecisionLog, decision: DecisionInput) {
 
   if (existing) {
     if (existing.verdict === entry.verdict) {
+      mergeSameVerdictDecision(log, existing, entry);
       return;
     }
 
@@ -290,12 +291,16 @@ function normalizeDecision(decision: DecisionInput) {
     code,
   };
 
-  if (decision.evidenceHash !== undefined) {
-    entry.evidenceHash = requireEvidenceHash(decision.evidenceHash);
-  }
-
   if (decision.evidence !== undefined) {
     entry.evidence = requirePlainObject(decision.evidence, "decision.evidence");
+
+    if (decision.evidenceHash !== undefined) {
+      requireEvidenceHash(decision.evidenceHash);
+    }
+
+    entry.evidenceHash = `sha256:${hashJson(entry.evidence)}`;
+  } else if (decision.evidenceHash !== undefined) {
+    entry.evidenceHash = requireEvidenceHash(decision.evidenceHash);
   }
 
   if (decision.scope !== undefined) {
@@ -491,6 +496,174 @@ const clonePureData: ClonePureData = (value, field) => {
 
 function refreshSuppressed(log: DecisionLog) {
   log.suppressed = Math.max(0, log.entries.length - log.maxDecisions);
+}
+
+function mergeSameVerdictDecision(
+  log: DecisionLog,
+  existing: DecisionEntry,
+  entry: DecisionEntry
+) {
+  if (
+    stableStringify(decisionDetails(existing)) ===
+    stableStringify(decisionDetails(entry))
+  ) {
+    return;
+  }
+
+  if (
+    stableStringify(substantiveDetails(existing)) !==
+    stableStringify(substantiveDetails(entry))
+  ) {
+    log.conflicts += 1;
+  }
+
+  replaceDecision(existing, mergeDecisionFields(existing, entry));
+  refreshSuppressed(log);
+}
+
+function decisionDetails(entry: DecisionEntry) {
+  return {
+    check: entry.check,
+    code: entry.code,
+    evidenceHash: entry.evidenceHash ?? null,
+    evidence: entry.evidence ?? null,
+    scope: entry.scope ?? null,
+  };
+}
+
+function substantiveDetails(entry: DecisionEntry) {
+  return {
+    code: entry.code,
+    evidenceHash: entry.evidenceHash ?? null,
+    evidence: entry.evidence ?? null,
+    scope: entry.scope ?? null,
+  };
+}
+
+function mergeDecisionFields(existing: DecisionEntry, entry: DecisionEntry) {
+  const evidence = mergeOptionalObjects(existing.evidence, entry.evidence);
+  const scope = mergeOptionalObjects(existing.scope, entry.scope);
+  const merged: DecisionEntry = {
+    anchorId: existing.anchorId,
+    pass: existing.pass,
+    kind: existing.kind,
+    nodeType: existing.nodeType,
+    start: existing.start,
+    end: existing.end,
+    ordinal: existing.ordinal,
+    ...(existing.path === undefined ? {} : { path: existing.path }),
+    verdict: existing.verdict,
+    check: existing.check >= entry.check ? existing.check : entry.check,
+    code: maxNullableCode(existing.code, entry.code),
+    ...(evidence === undefined ? {} : { evidence }),
+    ...(scope === undefined ? {} : { scope }),
+  };
+  const evidenceHash =
+    evidence === undefined
+      ? maxOptionalString(existing.evidenceHash, entry.evidenceHash)
+      : `sha256:${hashJson(evidence)}`;
+
+  if (evidenceHash !== undefined) {
+    merged.evidenceHash = evidenceHash;
+  }
+
+  return merged;
+}
+
+function maxNullableCode(left: string | null, right: string | null) {
+  if (left === right) {
+    return left;
+  }
+
+  if (left === null) {
+    return right;
+  }
+
+  if (right === null) {
+    return left;
+  }
+
+  return left >= right ? left : right;
+}
+
+function maxOptionalString(
+  left: string | undefined,
+  right: string | undefined
+) {
+  if (left === undefined) {
+    return right;
+  }
+
+  if (right === undefined) {
+    return left;
+  }
+
+  return left >= right ? left : right;
+}
+
+function mergeOptionalObjects(
+  left: JsonObject | undefined,
+  right: JsonObject | undefined
+) {
+  if (left === undefined) {
+    return right;
+  }
+
+  if (right === undefined) {
+    return left;
+  }
+
+  return mergeJsonObjects(left, right);
+}
+
+function mergeJsonObjects(left: JsonObject, right: JsonObject) {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  const result: JsonObject = {};
+
+  for (const key of [...keys].sort()) {
+    const hasLeft = Object.hasOwn(left, key);
+    const hasRight = Object.hasOwn(right, key);
+    const value =
+      hasLeft && hasRight
+        ? mergeJsonValues(left[key], right[key])
+        : hasLeft
+          ? left[key]
+          : right[key];
+
+    if (value !== undefined) {
+      Object.defineProperty(result, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+
+  return result;
+}
+
+function mergeJsonValues(
+  left: JsonSerializable | undefined,
+  right: JsonSerializable | undefined
+) {
+  if (left === undefined) {
+    return right;
+  }
+
+  if (right === undefined) {
+    return left;
+  }
+
+  if (stableStringify(left) === stableStringify(right)) {
+    return left;
+  }
+
+  if (isPlainObject(left) && isPlainObject(right)) {
+    return mergeJsonObjects(left, right);
+  }
+
+  return stableStringify(left) > stableStringify(right) ? left : right;
 }
 
 function replaceDecision(target: DecisionEntry, source: DecisionEntry) {
