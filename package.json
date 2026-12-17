@@ -71,7 +71,7 @@
     "lefthook": "^2.3.2",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
-    "quickjs-wasi": "^3.7.1",
+    "quickjs-wasi": "^3.8.0",
     "rolldown": "^1.5.0",
     "typescript": "^7.0.2",
     "ultracite": "8.3.2",

@@ -264,8 +264,8 @@ importers:
         specifier: ^1.97.0
         version: 1.97.0
       quickjs-wasi:
-        specifier: ^3.7.1
-        version: 3.7.1
+        specifier: ^3.8.0
+        version: 3.8.0
       rolldown:
         specifier: ^1.5.0
         version: 1.5.0
@@ -318,8 +318,8 @@ importers:
         specifier: ^1.97.0
         version: 1.97.0
       quickjs-wasi:
-        specifier: ^3.7.1
-        version: 3.7.1
+        specifier: ^3.8.0
+        version: 3.8.0
     devDependencies:
       '@cj/analysis':
         specifier: workspace:*
@@ -352,8 +352,8 @@ importers:
   packages/engine:
     dependencies:
       quickjs-wasi:
-        specifier: ^3.7.1
-        version: 3.7.1
+        specifier: ^3.8.0
+        version: 3.8.0
 
   packages/restore:
     dependencies:
@@ -2806,8 +2806,9 @@ packages:
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
-  quickjs-wasi@3.7.1:
-    resolution: {integrity: sha512-AvvDOUb3vKb58DvoR3CdzbstkgKyJEnIbGWSACDfN/2KoSGIGnqEVC2/7XNF4erCPs3i6sHtJO9xFWzIMb8R/Q==}
+  quickjs-wasi@3.8.0:
+    resolution: {integrity: sha512-ESjTY9aoBUSmWNVhaS0aAlqPUTMxprVRHvb9AF2DfqU8C686IC9xkEkBj/plxNO/Pr5BNgFoxy8snaYby41Tbg==}
+    engines: {node: '>=20'}
 
   readdirp@5.1.1:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
@@ -5560,7 +5561,7 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
-  quickjs-wasi@3.7.1: {}
+  quickjs-wasi@3.8.0: {}
 
   readdirp@5.1.1: {}
 
