@@ -10,7 +10,6 @@ import {
   readFile,
   rename,
   rm,
-  stat,
 } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -221,15 +220,9 @@ async function validateCopiedTree(directory) {
     const info = await lstat(entryPath);
 
     if (info.isSymbolicLink()) {
-      const target = await stat(entryPath).catch(() => null);
-
-      if (entry.name !== ".bundle-cli.js" || !target?.isFile()) {
-        throw new Error(
-          `refusing symlink in copied compiled output: ${entryPath}`
-        );
-      }
-
-      continue;
+      throw new Error(
+        `refusing symlink in copied compiled output: ${entryPath}`
+      );
     }
 
     if (info.isDirectory()) {
@@ -569,6 +562,16 @@ async function recoverLeftoverPrevious() {
     }
 
     const swapDir = path.join(packageRoot, name);
+    const swapInfo = await lstat(swapDir).catch(() => null);
+
+    if (!swapInfo) {
+      continue;
+    }
+
+    if (!swapInfo.isDirectory() || swapInfo.isSymbolicLink()) {
+      throw new Error(`refusing invalid swap directory ${swapDir}`);
+    }
+
     const previousPath = path.join(swapDir, "previous");
     const missing = (error) =>
       error &&
@@ -688,7 +691,7 @@ async function buildAndSwap(compiledCli, cliPath, indexPath) {
       recursive: true,
       filter: (source) =>
         source === compiledRoot ||
-        !path.basename(source).startsWith(".bundle-cli-"),
+        !path.basename(source).startsWith(".bundle-cli"),
     });
     await validateCopiedTree(tscDir);
 
@@ -704,8 +707,7 @@ async function buildAndSwap(compiledCli, cliPath, indexPath) {
         id.startsWith("node:") ||
         id.startsWith("@babel/") ||
         id === "quickjs-wasi" ||
-        id === "oxlint" ||
-        id === "z3-solver",
+        id === "oxlint",
       output: {
         dir: stageDir,
         format: "esm",

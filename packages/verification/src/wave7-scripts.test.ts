@@ -244,14 +244,14 @@ describe("bundle-cj script helpers", () => {
     expect(fs.readFileSync(path.join(root, "sentinel.txt"), "utf8")).toBe(
       "unchanged"
     );
-    expect(
-      fs.lstatSync(path.join(compiledRoot, ".bundle-cli.js")).isSymbolicLink()
-    ).toBe(true);
+    expect(fs.existsSync(path.join(compiledRoot, ".bundle-cli.js"))).toBe(
+      false
+    );
     expect(listTempNames(packageRoot)).toEqual([]);
     expect(
       fs
         .readdirSync(compiledRoot)
-        .filter((name) => name.startsWith(".bundle-cli-"))
+        .filter((name) => name.startsWith(".bundle-cli"))
     ).toEqual([]);
   });
 
