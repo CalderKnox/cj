@@ -58,6 +58,68 @@ function seededSliceMatches(
   return false;
 }
 
+function parseUuidBytes(value: string) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      value
+    )
+  ) {
+    return null;
+  }
+
+  const hex = value.replaceAll("-", "");
+  const bytes: number[] = [];
+
+  for (let index = 0; index < hex.length; index += 2) {
+    bytes.push(Number.parseInt(hex.slice(index, index + 2), 16));
+  }
+
+  return bytes;
+}
+
+function seededUuidMatches(seed: number, value: string) {
+  const bytes = parseUuidBytes(value);
+
+  if (!bytes || bytes.length !== 16) {
+    return false;
+  }
+
+  let state = seed >>> 0;
+
+  for (let offset = 0; offset < MAX_STREAM_SCAN; offset++) {
+    state = (state + MULBERRY_STEP) >>> 0;
+
+    if (Math.floor(outputForState(state) * 256) !== bytes[0]) {
+      continue;
+    }
+
+    let candidate = state;
+    let matched = true;
+
+    for (let index = 1; index < 16; index++) {
+      candidate = (candidate + MULBERRY_STEP) >>> 0;
+      let byte = Math.floor(outputForState(candidate) * 256);
+
+      if (index === 6) {
+        byte = (byte & 0x0f) | 0x40;
+      } else if (index === 8) {
+        byte = (byte & 0x3f) | 0x80;
+      }
+
+      if (byte !== bytes[index]) {
+        matched = false;
+        break;
+      }
+    }
+
+    if (matched) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function logPayload(logs: readonly JsonSerializable[], prefix: string) {
   for (const entry of logs) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -273,16 +335,14 @@ export const timingProbes = [
   {
     id: "crypto.uuid",
     category: "timing",
-    description: "crypto.randomUUID 生成 v4 UUID",
+    description: "crypto.randomUUID 生成与种子熵流一致的 v4 UUID",
     code: `(function () { var value = crypto.randomUUID(); console.log(${JSON.stringify(UUID_TOKEN)} + value); return 0; })()`,
     check(_value, context) {
       const value = logPayload(context.logs, UUID_TOKEN);
 
       return (
         typeof value === "string" &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-          value
-        )
+        seededUuidMatches((context.config.seed ^ 0x5b_d1_e9_95) >>> 0, value)
       );
     },
   },
