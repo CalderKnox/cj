@@ -178,10 +178,12 @@ export function crossValidateBranches(
   const entries: CrossValidateEntry[] = [];
   const disagreements: CrossValidateDisagreement[] = [];
   const limitations: string[] = [];
-  let compared = 0;
-  let corroborated = 0;
-  let abstractOnly = 0;
-  let symbolicOnly = 0;
+  const counts: CrossValidateCounts = {
+    compared: 0,
+    corroborated: 0,
+    abstractOnly: 0,
+    symbolicOnly: 0,
+  };
   let malformed = false;
   const cfgs = Array.isArray(functions) ? functions : [];
   const abstractMap = abstractResults instanceof Map ? abstractResults : null;
@@ -192,77 +194,38 @@ export function crossValidateBranches(
   }
 
   for (const cfg of cfgs) {
-    if (!cfg || typeof cfg !== "object") {
+    if (!isValidCrossValidateFunction(cfg)) {
       malformed = true;
       continue;
     }
-
-    const abstract = abstractMap?.get(cfg.id);
-    const symbolic = symbolicMap?.get(cfg.id);
-
-    if (!abstract || !symbolic) {
-      continue;
-    }
-
-    let feasibility = new Map<number, BranchVerdict>();
-
-    if (abstract.branchFeasibility instanceof Map) {
-      feasibility = abstract.branchFeasibility;
-    } else if (abstract.branchFeasibility !== undefined) {
-      malformed = true;
-    }
-
-    const parsedPruned = prunedByNode(
-      Array.isArray(symbolic.prunedBranches) ? symbolic.prunedBranches : []
-    );
-    const pruned = parsedPruned.byNode;
 
     if (
-      symbolic.prunedBranches !== undefined &&
-      !Array.isArray(symbolic.prunedBranches)
+      !abstractMap ||
+      !symbolicMap ||
+      !abstractMap.has(cfg.id) ||
+      !symbolicMap.has(cfg.id)
     ) {
+      continue;
+    }
+
+    const abstract = parseAbstractResult(abstractMap.get(cfg.id));
+    const symbolic = parseSymbolicResult(symbolicMap.get(cfg.id));
+
+    if (abstract.malformed || symbolic.malformed) {
       malformed = true;
     }
 
-    if (parsedPruned.malformed) {
-      malformed = true;
-    }
+    const entry = compareCrossValidateFunction(
+      cfg,
+      abstract,
+      symbolic,
+      counts,
+      disagreements,
+      limitations
+    );
 
-    const nodeIds = [
-      ...new Set([...feasibility.keys(), ...pruned.keys()]),
-    ].sort((left, right) => left - right);
-
-    let functionCompared = 0;
-
-    for (const nodeId of nodeIds) {
-      const comparison = compareBranchNode(
-        cfg,
-        nodeId,
-        feasibility.get(nodeId),
-        [...(pruned.get(nodeId)?.values() ?? [])]
-      );
-
-      if (comparison.compared) {
-        compared += 1;
-        functionCompared += 1;
-      }
-
-      if (comparison.finding) disagreements.push(comparison.finding);
-      if (comparison.limitation) limitations.push(comparison.limitation);
-
-      if (comparison.symbolicOnly) symbolicOnly += 1;
-      else if (comparison.abstractOnly) abstractOnly += 1;
-      else if (comparison.corroborated) corroborated += 1;
-    }
-
-    if (functionCompared > 0) {
-      entries.push({
-        cfgId: cfg.id,
-        kind: cfg.kind,
-        name: cfg.name ?? null,
-        compared: functionCompared,
-        complete: abstract.complete !== false && symbolic.complete !== false,
-      });
+    if (entry) {
+      entries.push(entry);
     }
   }
 
@@ -276,16 +239,155 @@ export function crossValidateBranches(
 
   return {
     functions: entries,
-    compared,
-    corroborated,
-    abstractOnly,
-    symbolicOnly,
+    compared: counts.compared,
+    corroborated: counts.corroborated,
+    abstractOnly: counts.abstractOnly,
+    symbolicOnly: counts.symbolicOnly,
     disagreements,
     complete:
       disagreements.length === 0 &&
       !malformed &&
       !limitations.includes("cross-validation-incomplete"),
     limitations: [...new Set(limitations)].sort(),
+  };
+}
+
+interface CrossValidateCounts {
+  compared: number;
+  corroborated: number;
+  abstractOnly: number;
+  symbolicOnly: number;
+}
+
+function isValidCrossValidateFunction(cfg: CrossValidateFunction) {
+  return Boolean(
+    cfg &&
+    typeof cfg === "object" &&
+    !Array.isArray(cfg) &&
+    Number.isInteger(cfg.id) &&
+    cfg.id >= 0 &&
+    typeof cfg.kind === "string" &&
+    cfg.kind.length > 0 &&
+    (cfg.name === undefined ||
+      cfg.name === null ||
+      typeof cfg.name === "string")
+  );
+}
+
+function compareCrossValidateFunction(
+  cfg: CrossValidateFunction,
+  abstract: ReturnType<typeof parseAbstractResult>,
+  symbolic: ReturnType<typeof parseSymbolicResult>,
+  counts: CrossValidateCounts,
+  disagreements: CrossValidateDisagreement[],
+  limitations: string[]
+) {
+  const feasibility = abstract.feasibility;
+  const pruned = symbolic.pruned;
+  const nodeIds = [...new Set([...feasibility.keys(), ...pruned.keys()])].sort(
+    (left, right) => left - right
+  );
+
+  let functionCompared = 0;
+
+  for (const nodeId of nodeIds) {
+    const comparison = compareBranchNode(cfg, nodeId, feasibility.get(nodeId), [
+      ...(pruned.get(nodeId)?.values() ?? []),
+    ]);
+
+    if (comparison.compared) {
+      counts.compared += 1;
+      functionCompared += 1;
+    }
+
+    if (comparison.finding) disagreements.push(comparison.finding);
+    if (comparison.limitation) limitations.push(comparison.limitation);
+
+    if (comparison.symbolicOnly) counts.symbolicOnly += 1;
+    else if (comparison.abstractOnly) counts.abstractOnly += 1;
+    else if (comparison.corroborated) counts.corroborated += 1;
+  }
+
+  return functionCompared > 0
+    ? {
+        cfgId: cfg.id,
+        kind: cfg.kind,
+        name: cfg.name ?? null,
+        compared: functionCompared,
+        complete: abstract.complete && symbolic.complete,
+      }
+    : null;
+}
+
+function isBranchVerdict(
+  value: BranchVerdict | undefined
+): value is BranchVerdict {
+  return (
+    value === "true" ||
+    value === "false" ||
+    value === "infeasible" ||
+    value === "both"
+  );
+}
+
+function parseAbstractResult(value: AbstractResult | undefined) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      feasibility: new Map<number, BranchVerdict>(),
+      complete: false,
+      malformed: true,
+    };
+  }
+
+  let malformed = typeof value.complete !== "boolean";
+  const feasibility = new Map<number, BranchVerdict>();
+
+  if (value.branchFeasibility instanceof Map) {
+    for (const [nodeId, verdict] of value.branchFeasibility) {
+      if (!Number.isInteger(nodeId) || !isBranchVerdict(verdict)) {
+        malformed = true;
+        continue;
+      }
+
+      feasibility.set(nodeId, verdict);
+    }
+  } else {
+    malformed = true;
+  }
+
+  return {
+    feasibility,
+    complete: value.complete === true && !malformed,
+    malformed,
+  };
+}
+
+function parseSymbolicResult(value: SymbolicResult | undefined) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      pruned: new Map<number, Map<string, Set<BranchDirection>>>(),
+      complete: false,
+      malformed: true,
+    };
+  }
+
+  let malformed = typeof value.complete !== "boolean";
+  const raw = value.prunedBranches;
+
+  if (!Array.isArray(raw)) {
+    malformed = true;
+  }
+
+  const parsed = prunedByNode(Array.isArray(raw) ? raw : []);
+
+  if (parsed.malformed) {
+    malformed = true;
+  }
+
+  return {
+    pruned: parsed.byNode,
+    complete: value.complete === true && !malformed,
+    malformed,
   };
 }
 
