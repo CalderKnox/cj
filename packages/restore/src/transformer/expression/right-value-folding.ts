@@ -1,11 +1,15 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import type { GlobalTaint } from "@cj/core/utils/globals.js";
-import { collectGlobalTaint } from "@cj/core/utils/globals.js";
+import {
+  collectGlobalMemberWrites,
+  collectGlobalTaint,
+} from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import { processExpression } from "./constant-propagation-evaluator.js";
+import { isObservableScriptGlobalBinding } from "./constant-propagation-guards.js";
 import { toLiteralNode } from "./literal-node.js";
 import type { LiteralValue } from "./literal-node.js";
 
@@ -16,6 +20,7 @@ type SharedState =
   | {
       readonly disabled: false;
       readonly taint: GlobalTaint;
+      readonly memberWrites: ReadonlySet<string>;
       readonly captured: Set<Binding>;
     };
 
@@ -155,11 +160,14 @@ function hasNode(path: NodePath<t.Node | null>): path is NodePath {
   return Boolean(path.node);
 }
 
+const MAX_WRITE_SCAN_DEPTH = 256;
+
 /** 纯 AST 预扫描：右值里是否存在写操作（跳过不会立即执行的函数体）。 */
-const containsWriteNode: (node: t.Node | null | undefined) => boolean = (
-  node
-) => {
-  if (!node) {
+const containsWriteNode: (
+  node: t.Node | null | undefined,
+  depth?: number
+) => boolean = (node, depth = 0) => {
+  if (!node || depth > MAX_WRITE_SCAN_DEPTH) {
     return false;
   }
 
@@ -179,11 +187,11 @@ const containsWriteNode: (node: t.Node | null | undefined) => boolean = (
 
     if (Array.isArray(value)) {
       for (const entry of value) {
-        if (containsWriteNode(entry)) {
+        if (containsWriteNode(entry, depth + 1)) {
           return true;
         }
       }
-    } else if (containsWriteNode(value)) {
+    } else if (containsWriteNode(value, depth + 1)) {
       return true;
     }
   }
@@ -209,6 +217,7 @@ function ensureShared(path: NodePath, state: SharedStateHolder) {
       : {
           disabled: false,
           taint,
+          memberWrites: collectGlobalMemberWrites(programPath),
           captured: collectCapturedBindings(programPath),
         };
 
@@ -241,6 +250,16 @@ function foldAssignment(
   const current = ensureShared(path, state);
 
   if (!current || current.disabled) {
+    return;
+  }
+
+  if (
+    isObservableScriptGlobalBinding(
+      binding,
+      current.taint,
+      current.memberWrites
+    )
+  ) {
     return;
   }
 
@@ -286,6 +305,16 @@ function foldDeclarator(
     return;
   }
 
+  if (
+    isObservableScriptGlobalBinding(
+      binding,
+      current.taint,
+      current.memberWrites
+    )
+  ) {
+    return;
+  }
+
   const parent = path.parentPath;
   const kind = parent?.isVariableDeclaration() ? parent.node.kind : undefined;
   const tdz = kind === "var" ? null : new Set([binding]);
@@ -313,9 +342,7 @@ function createContext(
     env: new Map<Binding, LiteralValue>(),
     taint: shared.taint,
     captured: shared.captured,
-    // 本 pass 不收集全局成员写证据；空集合与未提供证据一样，让
-    // `isGlobalObjectAliasRisk` 直接放行（保持既有行为）。
-    memberWrites: new Set<string>(),
+    memberWrites: shared.memberWrites,
     target,
     tdz,
     externalEffects: false,

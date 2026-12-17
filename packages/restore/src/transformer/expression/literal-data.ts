@@ -21,6 +21,7 @@ export type LiteralDataResult =
   | { ok: false };
 
 const UNARY_OPERATORS = new Set(["-", "+", "!", "~", "void"]);
+const MAX_LITERAL_DEPTH = 128;
 
 type LiteralDataToValue = (
   node: t.Node | null | undefined,
@@ -29,11 +30,19 @@ type LiteralDataToValue = (
 
 /** 把纯字面量 AST 变成宿主值。 */
 export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
-  const holes = options.holes ?? "null";
+  return toLiteralDataValue(node, options, 0);
+};
 
-  if (!node) {
+function toLiteralDataValue(
+  node: t.Node | null | undefined,
+  options: LiteralDataOptions,
+  depth: number
+): LiteralDataResult {
+  if (!node || depth > MAX_LITERAL_DEPTH) {
     return { ok: false };
   }
+
+  const holes = options.holes ?? "null";
 
   if (
     t.isStringLiteral(node) ||
@@ -48,16 +57,21 @@ export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
   }
 
   if (t.isUnaryExpression(node) && UNARY_OPERATORS.has(node.operator)) {
-    const argument = literalDataToValue(node.argument);
+    const argument = toLiteralDataValue(node.argument, options, depth + 1);
 
     if (!argument.ok || isObjectValue(argument.value)) {
       return { ok: false };
     }
 
-    return {
-      ok: true,
-      value: applyUnaryOperator(node.operator, argument.value),
-    };
+    try {
+      return {
+        ok: true,
+        value: applyUnaryOperator(node.operator, argument.value),
+      };
+    } catch {
+      // e.g. unary plus on a BigInt literal throws TypeError at runtime.
+      return { ok: false };
+    }
   }
 
   if (t.isArrayExpression(node)) {
@@ -82,7 +96,7 @@ export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
         return { ok: false };
       }
 
-      const child = literalDataToValue(element, options);
+      const child = toLiteralDataValue(element, options, depth + 1);
 
       if (!child.ok) {
         return { ok: false };
@@ -113,7 +127,7 @@ export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
         return { ok: false };
       }
 
-      const child = literalDataToValue(property.value, options);
+      const child = toLiteralDataValue(property.value, options, depth + 1);
 
       if (!child.ok) {
         return { ok: false };
@@ -126,7 +140,7 @@ export const literalDataToValue: LiteralDataToValue = (node, options = {}) => {
   }
 
   return { ok: false };
-};
+}
 
 function isObjectValue(
   value: LiteralData

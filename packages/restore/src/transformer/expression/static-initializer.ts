@@ -10,6 +10,10 @@ const STATIC_LITERAL_TYPES = new Set([
   "RegExpLiteral",
 ]);
 
+const MAX_INITIALIZER_DEPTH = 128;
+
+const FORBIDDEN_BINARY_OPERATORS = new Set(["in", "instanceof"]);
+
 // 强制类型转换（ToPrimitive / ToString / ToNumber）只会对原始值安全；
 // RegExp 字面量是对象，`+/re/` 会走 RegExp.prototype 的转换方法。
 const PRIMITIVE_LITERAL_TYPES = new Set([
@@ -29,8 +33,11 @@ const PRIMITIVE_LITERAL_TYPES = new Set([
  * 调用用户改写过的 valueOf / toString / Symbol.toPrimitive。
  *
  */
-function isPrimitiveExpression(node: t.Node | null | undefined): boolean {
-  if (!node) {
+function isPrimitiveExpression(
+  node: t.Node | null | undefined,
+  depth = 0
+): boolean {
+  if (!node || depth > MAX_INITIALIZER_DEPTH) {
     return false;
   }
 
@@ -40,37 +47,63 @@ function isPrimitiveExpression(node: t.Node | null | undefined): boolean {
 
   switch (node.type) {
     case "ParenthesizedExpression": {
-      return isPrimitiveExpression(node.expression);
+      return isPrimitiveExpression(node.expression, depth + 1);
     }
 
     case "UnaryExpression": {
-      return isPrimitiveExpression(node.argument);
+      // 一元 `+` 对 BigInt 会抛 TypeError；抛出会使 `let x = <init>` 保持
+      // TDZ，不能与先声明为 undefined 的 `let x; x = ...` 合并。
+      if (
+        node.operator === "+" &&
+        containsBigIntLiteral(node.argument, depth + 1)
+      ) {
+        return false;
+      }
+
+      return isPrimitiveExpression(node.argument, depth + 1);
     }
 
-    case "BinaryExpression":
+    case "BinaryExpression": {
+      // `in` / `instanceof` 在原始值右操作数上会抛 TypeError；BigInt 算术
+      // / 移位混用或除零也可能抛出。任何抛出都会暴露 TDZ 差异。
+      if (
+        FORBIDDEN_BINARY_OPERATORS.has(node.operator) ||
+        containsBigIntLiteral(node.left, depth + 1) ||
+        containsBigIntLiteral(node.right, depth + 1)
+      ) {
+        return false;
+      }
+
+      return (
+        isPrimitiveExpression(node.left, depth + 1) &&
+        isPrimitiveExpression(node.right, depth + 1)
+      );
+    }
+
     case "LogicalExpression": {
       return (
-        isPrimitiveExpression(node.left) && isPrimitiveExpression(node.right)
+        isPrimitiveExpression(node.left, depth + 1) &&
+        isPrimitiveExpression(node.right, depth + 1)
       );
     }
 
     case "ConditionalExpression": {
       return (
-        isPrimitiveExpression(node.test) &&
-        isPrimitiveExpression(node.consequent) &&
-        isPrimitiveExpression(node.alternate)
+        isPrimitiveExpression(node.test, depth + 1) &&
+        isPrimitiveExpression(node.consequent, depth + 1) &&
+        isPrimitiveExpression(node.alternate, depth + 1)
       );
     }
 
     case "SequenceExpression": {
       return node.expressions.every((expression) =>
-        isPrimitiveExpression(expression)
+        isPrimitiveExpression(expression, depth + 1)
       );
     }
 
     case "TemplateLiteral": {
       return node.expressions.every((expression) =>
-        isPrimitiveExpression(expression)
+        isPrimitiveExpression(expression, depth + 1)
       );
     }
 
@@ -78,6 +111,41 @@ function isPrimitiveExpression(node: t.Node | null | undefined): boolean {
       return false;
     }
   }
+}
+
+function containsBigIntLiteral(
+  node: t.Node | null | undefined,
+  depth: number,
+  seen = new Set<t.Node>()
+): boolean {
+  if (!node || depth > MAX_INITIALIZER_DEPTH || seen.has(node)) {
+    return false;
+  }
+
+  if (node.type === "BigIntLiteral") {
+    return true;
+  }
+
+  seen.add(node);
+
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+    const value = Reflect.get(node, key);
+
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (t.isNode(entry) && containsBigIntLiteral(entry, depth + 1, seen)) {
+          return true;
+        }
+      }
+    } else if (
+      t.isNode(value) &&
+      containsBigIntLiteral(value, depth + 1, seen)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -103,9 +171,21 @@ function isPrimitiveExpression(node: t.Node | null | undefined): boolean {
 export function isStaticInitializer(
   node: t.Node | null | undefined,
   forbiddenNames: ReadonlySet<string> = new Set<string>()
+) {
+  return isStaticInitializerNode(node, forbiddenNames, 0);
+}
+
+function isStaticInitializerNode(
+  node: t.Node | null | undefined,
+  forbiddenNames: ReadonlySet<string>,
+  depth: number
 ): boolean {
   if (node == null) {
     return true;
+  }
+
+  if (depth > MAX_INITIALIZER_DEPTH) {
+    return false;
   }
 
   if (STATIC_LITERAL_TYPES.has(node.type)) {
@@ -123,7 +203,11 @@ export function isStaticInitializer(
     }
 
     case "ParenthesizedExpression": {
-      return isStaticInitializer(node.expression, forbiddenNames);
+      return isStaticInitializerNode(
+        node.expression,
+        forbiddenNames,
+        depth + 1
+      );
     }
 
     case "UnaryExpression": {
@@ -131,36 +215,34 @@ export function isStaticInitializer(
       return node.operator === "+" ||
         node.operator === "-" ||
         node.operator === "~"
-        ? isPrimitiveExpression(node.argument)
-        : isStaticInitializer(node.argument, forbiddenNames);
+        ? isPrimitiveExpression(node, depth + 1)
+        : isStaticInitializerNode(node.argument, forbiddenNames, depth + 1);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
       // 两个操作数都会（或可能）参与隐式转换；只接受原始值表达式。
-      return (
-        isPrimitiveExpression(node.left) && isPrimitiveExpression(node.right)
-      );
+      return isPrimitiveExpression(node, depth + 1);
     }
 
     case "ConditionalExpression": {
       return (
-        isStaticInitializer(node.test, forbiddenNames) &&
-        isStaticInitializer(node.consequent, forbiddenNames) &&
-        isStaticInitializer(node.alternate, forbiddenNames)
+        isStaticInitializerNode(node.test, forbiddenNames, depth + 1) &&
+        isStaticInitializerNode(node.consequent, forbiddenNames, depth + 1) &&
+        isStaticInitializerNode(node.alternate, forbiddenNames, depth + 1)
       );
     }
 
     case "SequenceExpression": {
       return node.expressions.every((expression) =>
-        isStaticInitializer(expression, forbiddenNames)
+        isStaticInitializerNode(expression, forbiddenNames, depth + 1)
       );
     }
 
     case "TemplateLiteral": {
       // `${x}` 会执行 ToString(x)。
       return node.expressions.every((expression) =>
-        isPrimitiveExpression(expression)
+        isPrimitiveExpression(expression, depth + 1)
       );
     }
 
@@ -175,7 +257,7 @@ export function isStaticInitializer(
           return false;
         }
 
-        return isStaticInitializer(element, forbiddenNames);
+        return isStaticInitializerNode(element, forbiddenNames, depth + 1);
       });
     }
 
@@ -188,16 +270,20 @@ export function isStaticInitializer(
 
         if (t.isObjectProperty(property)) {
           const keyIsSafe =
-            !property.computed || isPrimitiveExpression(property.key);
+            !property.computed ||
+            isPrimitiveExpression(property.key, depth + 1);
 
           return (
-            keyIsSafe && isStaticInitializer(property.value, forbiddenNames)
+            keyIsSafe &&
+            isStaticInitializerNode(property.value, forbiddenNames, depth + 1)
           );
         }
 
         if (t.isObjectMethod(property)) {
           // 方法体 / getter / setter 在对象创建时不会执行
-          return !property.computed || isPrimitiveExpression(property.key);
+          return (
+            !property.computed || isPrimitiveExpression(property.key, depth + 1)
+          );
         }
 
         return false;

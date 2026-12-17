@@ -1,6 +1,9 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { isGlobalObjectAliasRisk } from "@cj/core/utils/globals.js";
+import {
+  GLOBAL_MEMBER_WILDCARD,
+  isGlobalObjectAliasRisk,
+} from "@cj/core/utils/globals.js";
 import type { GlobalTaint } from "@cj/core/utils/globals.js";
 import {
   isGlobalBindingWritableByDynamicCode,
@@ -292,6 +295,37 @@ export function isDerivedConstructor(path: NodePath) {
 /** 是否为 DecimalLiteral 节点。 */
 export function isDecimalLiteralNode(node: t.Node) {
   return String(node.type) === "DecimalLiteral";
+}
+
+/**
+ * 脚本顶层 `var` / 函数声明是全局对象属性；外部访问器、成员写或动态代码
+ * 都可能观察 / 改写对它的写入，不能把中间自写当作可删除的本地副作用。
+ */
+export function isObservableScriptGlobalBinding(
+  binding: Binding,
+  taint: GlobalTaint,
+  memberWrites: ReadonlySet<string> | null | undefined
+) {
+  const scopePath = binding.scope.path;
+
+  if (
+    !scopePath.isProgram() ||
+    scopePath.node.sourceType === "module" ||
+    (binding.kind !== "var" && binding.kind !== "hoisted")
+  ) {
+    return false;
+  }
+
+  if (taint.hasDynamicCode) {
+    return true;
+  }
+
+  const name = binding.identifier.name;
+
+  return (
+    (memberWrites?.has(name) ?? false) ||
+    (memberWrites?.has(GLOBAL_MEMBER_WILDCARD) ?? false)
+  );
 }
 
 /** 将字面量空间值转为属性键（symbol 返回 null）。 */

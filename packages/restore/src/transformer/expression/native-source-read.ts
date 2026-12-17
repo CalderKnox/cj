@@ -2,6 +2,8 @@ import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { generate } from "@cj/core/utils/babel.js";
 
+import { isReadUse } from "./literal-lookup.js";
+
 /** 原生源码读取所依赖的动态作用域 / 原型污染事实。 */
 export interface NativeSourceTaint {
   readonly tainted: ReadonlySet<string>;
@@ -59,7 +61,7 @@ function isEmptyString(
 }
 
 /** 可被原生源码读取的成员名 / 下标。 */
-function isMemberKey(node: t.MemberExpression) {
+function isMemberKey(node: t.MemberExpression, depth = 0) {
   if (!node.computed) {
     return t.isIdentifier(node.property);
   }
@@ -67,7 +69,7 @@ function isMemberKey(node: t.MemberExpression) {
   return (
     t.isNumericLiteral(node.property) ||
     t.isStringLiteral(node.property) ||
-    isNativeSourceNode(node.property)
+    isNativeSourceNode(node.property, depth + 1)
   );
 }
 
@@ -86,6 +88,8 @@ function isLiteralMemberRead(
   return isMemberKey(node);
 }
 
+const MAX_NATIVE_SOURCE_DEPTH = 64;
+
 /**
  * 表达式是否只由字面量、空数组 / 空字符串与其上的成员读取组成。
  *
@@ -93,8 +97,11 @@ function isLiteralMemberRead(
  * （成员属性名除外）、`this`、正则或对象字面量。
  *
  */
-export function isNativeSourceNode(node: t.Node | null | undefined): boolean {
-  if (!node) {
+export function isNativeSourceNode(
+  node: t.Node | null | undefined,
+  depth = 0
+): boolean {
+  if (!node || depth > MAX_NATIVE_SOURCE_DEPTH) {
     return false;
   }
 
@@ -115,31 +122,39 @@ export function isNativeSourceNode(node: t.Node | null | undefined): boolean {
     t.isUnaryExpression(node) &&
     ["!", "+", "-", "~", "void"].includes(node.operator)
   ) {
-    return isNativeSourceNode(node.argument);
+    return isNativeSourceNode(node.argument, depth + 1);
   }
 
   if (t.isBinaryExpression(node) && node.operator === "+") {
-    return isNativeSourceNode(node.left) && isNativeSourceNode(node.right);
+    return (
+      isNativeSourceNode(node.left, depth + 1) &&
+      isNativeSourceNode(node.right, depth + 1)
+    );
   }
 
   if (t.isLogicalExpression(node)) {
-    return isNativeSourceNode(node.left) && isNativeSourceNode(node.right);
+    return (
+      isNativeSourceNode(node.left, depth + 1) &&
+      isNativeSourceNode(node.right, depth + 1)
+    );
   }
 
   if (t.isConditionalExpression(node)) {
     return (
-      isNativeSourceNode(node.test) &&
-      isNativeSourceNode(node.consequent) &&
-      isNativeSourceNode(node.alternate)
+      isNativeSourceNode(node.test, depth + 1) &&
+      isNativeSourceNode(node.consequent, depth + 1) &&
+      isNativeSourceNode(node.alternate, depth + 1)
     );
   }
 
   if (t.isMemberExpression(node)) {
-    return isNativeSourceNode(node.object) && isMemberKey(node);
+    return (
+      isNativeSourceNode(node.object, depth + 1) && isMemberKey(node, depth + 1)
+    );
   }
 
   if (t.isParenthesizedExpression(node)) {
-    return isNativeSourceNode(node.expression);
+    return isNativeSourceNode(node.expression, depth + 1);
   }
 
   return false;
@@ -183,34 +198,9 @@ export function analyzeNativeSourceRead(
     return null;
   }
 
-  // 写入位置不能被替换成字面量。`isReferenced()` 只覆盖普通赋值目标，
-  // 下面几种形态在 Babel 里仍被判为 referenced，但替换后的 AST 非法。
-  const parent = path.parentPath;
-
-  // `delete` 的参数不是普通读取：删除一个引用与删除一个字面量在严格模式 /
-  // 访问器语义下可能不同，因此整体拒绝（`isReferenced()` 不覆盖这一形态）。
-  if (parent?.isUnaryExpression({ operator: "delete" })) {
-    return null;
-  }
-
-  // `([].fill + [])[3]++` / `++([].fill + [])[3]` 是读 + 写；折叠成
-  // `"c"++` 会产生非法更新表达式。
-  if (parent?.isUpdateExpression()) {
-    return null;
-  }
-
-  // `for (([].fill + [])[3] in obj)` / `... of arr` 的左侧是写入位置；
-  // Babel 的 `isReferenced()` 对它返回 true，替换成字面量会让左侧不再是
-  // 合法的 MemberExpression。
-  if (
-    (parent?.isForInStatement() || parent?.isForOfStatement()) &&
-    parent.node.left === node
-  ) {
-    return null;
-  }
-
-  // 只接受“读取”位置：普通赋值目标与解构目标会被 `isReferenced()` 拒绝。
-  if (!path.isReferenced()) {
+  // 只接受“读取”位置：赋值目标、更新 / delete、for-in/of 左侧与解构
+  // 模式都拒绝，且会正确穿过括号包裹（`delete ((...)[3])`）。
+  if (!isReadUse(path)) {
     return null;
   }
 

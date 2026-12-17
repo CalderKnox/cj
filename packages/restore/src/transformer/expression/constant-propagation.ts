@@ -18,7 +18,10 @@ import {
   processWithoutFold,
 } from "./constant-propagation-evaluator.js";
 import type { EvaluationContext } from "./constant-propagation-evaluator.js";
-import { processPatternExpressions } from "./constant-propagation-guards.js";
+import {
+  processPatternExpressions,
+  isObservableScriptGlobalBinding,
+} from "./constant-propagation-guards.js";
 import { toLiteralNode } from "./literal-node.js";
 import type { LiteralValue } from "./literal-node.js";
 
@@ -354,9 +357,14 @@ function processDeclarator(
   ctx.hasWrite = ctx.hasWrite || child.hasWrite;
   ctx.unsafeWrite = ctx.unsafeWrite || child.unsafeWrite;
 
+  const observableGlobal =
+    binding != null &&
+    isObservableScriptGlobalBinding(binding, ctx.taint, ctx.memberWrites);
+
   if (binding) {
     if (
       info.known &&
+      !observableGlobal &&
       !isNonWritableGlobalBinding(binding) &&
       !isGlobalBindingWritableByDynamicCode(binding, ctx.taint)
     ) {
@@ -371,6 +379,11 @@ function processDeclarator(
   }
 
   if (kind !== "var" && child.hasWrite) {
+    return;
+  }
+
+  // 全局属性的中间自写可能被访问器 / 成员写观察到，不能随初始化器折叠删除。
+  if (observableGlobal && child.hasWrite) {
     return;
   }
 
