@@ -10,6 +10,11 @@ export interface DrainPayload {
   pending: number;
 }
 
+/** Optional requested callback budget for drain payload normalization. */
+export interface DrainBounds {
+  readonly maxCallbacks?: number;
+}
+
 /** Normalized log entry. */
 export interface LogEntry {
   level: string;
@@ -137,8 +142,45 @@ function toLimit(value: number | undefined, fallback: number) {
   return Math.max(0, Math.floor(value));
 }
 
+/** Upper bound accepted for guest-reported drain counters. */
+export const MAX_DRAIN_COUNT = 1_000_000;
+
 function drainFallback() {
   return { fired: 0, truncated: true, pending: 0 };
+}
+
+function resolveDrainLimit(bounds: number | DrainBounds | undefined) {
+  let maxCallbacks: unknown;
+
+  if (bounds === undefined) {
+    maxCallbacks = undefined;
+  } else if (typeof bounds === "number") {
+    maxCallbacks = bounds;
+  } else if (typeof bounds === "object" && bounds !== null) {
+    const field = readOwn(bounds, "maxCallbacks");
+
+    if (!field.safe) {
+      return null;
+    }
+
+    maxCallbacks = field.found ? field.value : undefined;
+  } else {
+    return null;
+  }
+
+  if (maxCallbacks === undefined) {
+    return MAX_DRAIN_COUNT;
+  }
+
+  if (
+    typeof maxCallbacks !== "number" ||
+    !Number.isSafeInteger(maxCallbacks) ||
+    maxCallbacks < 0
+  ) {
+    return null;
+  }
+
+  return Math.min(maxCallbacks, MAX_DRAIN_COUNT);
 }
 
 function logFallback() {
@@ -148,10 +190,17 @@ function logFallback() {
 /** 把 guest 的定时器排空结果收敛为固定形状。 */
 export function normalizeDrainPayload(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest bridge payloads are parsed here
-  payload: unknown
+  payload: unknown,
+  bounds?: number | DrainBounds
 ) {
   try {
     if (!isRecordValue(payload)) {
+      return drainFallback();
+    }
+
+    const firedLimit = resolveDrainLimit(bounds);
+
+    if (firedLimit === null) {
       return drainFallback();
     }
 
@@ -166,21 +215,35 @@ export function normalizeDrainPayload(
       !fired.safe ||
       !fired.found ||
       typeof fired.value !== "number" ||
-      !Number.isFinite(fired.value) ||
+      !Number.isSafeInteger(fired.value) ||
       fired.value < 0 ||
       !pending.safe ||
       !pending.found ||
       typeof pending.value !== "number" ||
-      !Number.isFinite(pending.value) ||
+      !Number.isSafeInteger(pending.value) ||
       pending.value < 0
     ) {
       return drainFallback();
     }
 
+    let nextTruncated = truncated.value;
+    let nextFired = fired.value;
+    let nextPending = pending.value;
+
+    if (nextFired > firedLimit) {
+      nextFired = firedLimit;
+      nextTruncated = true;
+    }
+
+    if (nextPending > MAX_DRAIN_COUNT) {
+      nextPending = MAX_DRAIN_COUNT;
+      nextTruncated = true;
+    }
+
     return {
-      fired: Math.floor(fired.value),
-      truncated: truncated.value,
-      pending: Math.floor(pending.value),
+      fired: nextFired,
+      truncated: nextTruncated,
+      pending: nextPending,
     };
   } catch {
     return drainFallback();

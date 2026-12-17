@@ -1,15 +1,18 @@
 import type { JSValueHandle } from "quickjs-wasi";
 
+import { DEFAULT_LIMITS } from "./limits.js";
 import type { RuntimeLimits } from "./limits.js";
 
 interface DumpLimits {
   readonly maxDepth: number;
   readonly maxEntries: number;
   readonly maxNodes: number;
+  readonly maxStringLength: number;
 }
 
 interface DumpState {
   readonly seen: Set<number>;
+  readonly activeHandles: Set<JSValueHandle>;
   nodes: number;
 }
 
@@ -39,36 +42,109 @@ type OwnDescriptor = NonNullable<
 >;
 
 const MAX_DUMP_NODES = 1_000_000;
+const MAX_DUMP_NODES_HARD = 16_777_216;
+const MAX_DUMP_DEPTH = 512;
+const MAX_DUMP_ENTRIES = 1_000_000;
 const MIN_PROTOCOL_RECORD_KEYS = 16;
 
+function clampDumpLimit(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- limits may cross an untrusted boundary
+  value: unknown,
+  fallback: number,
+  maximum: number
+) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  if (value <= 0) {
+    return 0;
+  }
+
+  const floored = Math.floor(value);
+
+  return Number.isSafeInteger(floored) ? Math.min(floored, maximum) : maximum;
+}
+
+function safeAdd(left: number, right: number) {
+  return left > Number.MAX_SAFE_INTEGER - right
+    ? Number.MAX_SAFE_INTEGER
+    : left + right;
+}
+
+function safeMultiply(left: number, right: number) {
+  if (left === 0 || right === 0) {
+    return 0;
+  }
+
+  return left > Math.floor(Number.MAX_SAFE_INTEGER / right)
+    ? Number.MAX_SAFE_INTEGER
+    : left * right;
+}
+
 function dumpLimitsOf(limits: RuntimeLimits) {
+  const maxResultDepth = clampDumpLimit(
+    limits.maxResultDepth,
+    DEFAULT_LIMITS.maxResultDepth,
+    Number.MAX_SAFE_INTEGER
+  );
   const maxEntries = Math.max(
-    limits.maxResultEntries,
-    limits.maxLogEntries,
+    clampDumpLimit(
+      limits.maxResultEntries,
+      DEFAULT_LIMITS.maxResultEntries,
+      MAX_DUMP_ENTRIES
+    ),
+    clampDumpLimit(
+      limits.maxLogEntries,
+      DEFAULT_LIMITS.maxLogEntries,
+      MAX_DUMP_ENTRIES
+    ),
     MIN_PROTOCOL_RECORD_KEYS
+  );
+  const maxStringLength = clampDumpLimit(
+    limits.maxStringLength,
+    DEFAULT_LIMITS.maxStringLength,
+    Number.MAX_SAFE_INTEGER
+  );
+  const memoryLimit = clampDumpLimit(
+    limits.memoryLimitBytes,
+    DEFAULT_LIMITS.memoryLimitBytes,
+    Number.MAX_SAFE_INTEGER
   );
   // Scale the traversal budget with the caller's explicit host budgets so
   // relaxed limits do not false-truncate a valid large payload, while keeping
   // the fixed floor for default limits.
-  const memoryBound = Math.ceil(limits.memoryLimitBytes / 32);
-  const entryBound = maxEntries * (limits.maxResultDepth + 1);
+  const memoryBound = Math.ceil(memoryLimit / 32);
+  const depthProduct = safeAdd(safeMultiply(maxResultDepth, 4), 8);
+  const derivedDepth = Math.max(1, depthProduct);
+  const entryBound = safeMultiply(
+    maxEntries,
+    safeAdd(Math.min(maxResultDepth, MAX_DUMP_DEPTH), 1)
+  );
   const derivedNodes = Math.max(memoryBound, entryBound);
-  const maxNodes = Number.isFinite(derivedNodes)
-    ? Math.max(
-        MAX_DUMP_NODES,
-        Math.min(Math.floor(derivedNodes), Number.MAX_SAFE_INTEGER)
-      )
-    : MAX_DUMP_NODES;
+  const maxNodes = Math.min(
+    Math.max(MAX_DUMP_NODES, derivedNodes),
+    MAX_DUMP_NODES_HARD
+  );
 
   return {
     // Object entries add an entry tuple and may wrap each value in a property
     // descriptor node, so one guest depth level can add four protocol levels.
-    maxDepth: limits.maxResultDepth * 4 + 8,
+    maxDepth: Math.min(MAX_DUMP_DEPTH, derivedDepth),
     // Protocol records (e.g. non-default accessor descriptors) carry up to
     // nine fields even when the caller's entry limit is smaller.
     maxEntries,
     maxNodes,
+    maxStringLength,
   };
+}
+
+function consumeDumpNode(state: DumpState, limits: DumpLimits) {
+  state.nodes += 1;
+
+  if (state.nodes > limits.maxNodes) {
+    throw new Error("guest dump too large");
+  }
 }
 
 function disposeHandle(handle: JSValueHandle | undefined) {
@@ -115,7 +191,7 @@ function readDumpLength(handle: JSValueHandle, limits: DumpLimits) {
       const candidate = value.toNumber();
 
       if (
-        Number.isInteger(candidate) &&
+        Number.isSafeInteger(candidate) &&
         candidate >= 0 &&
         candidate <= limits.maxEntries
       ) {
@@ -137,6 +213,8 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
     throw new Error("disposed dump handle");
   }
 
+  consumeDumpNode(state, limits);
+
   if (handle.isUndefined) {
     return;
   }
@@ -154,7 +232,13 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
   }
 
   if (handle.isString) {
-    return handle.toString();
+    const value = handle.toString();
+
+    if (value.length > limits.maxStringLength) {
+      throw new Error("guest dump string too long");
+    }
+
+    return value;
   }
 
   if (handle.isBigInt) {
@@ -171,21 +255,25 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
     throw new Error("unsupported guest dump value");
   }
 
-  state.nodes += 1;
+  const identity = handle.identity;
+  const hasIdentity =
+    typeof identity === "number" &&
+    Number.isSafeInteger(identity) &&
+    identity !== 0;
 
-  if (state.nodes > limits.maxNodes) {
-    throw new Error("guest dump too large");
+  if (hasIdentity && state.seen.has(identity)) {
+    throw new Error("cyclic guest dump");
   }
 
-  const identity = handle.identity;
+  if (state.activeHandles.has(handle)) {
+    throw new Error("cyclic guest dump");
+  }
 
-  if (identity !== 0) {
-    if (state.seen.has(identity)) {
-      throw new Error("cyclic guest dump");
-    }
-
+  if (hasIdentity) {
     state.seen.add(identity);
   }
+
+  state.activeHandles.add(handle);
 
   try {
     if (handle.isArray) {
@@ -198,9 +286,11 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
 
     return dumpObjectHandle(handle, state, depth, limits);
   } finally {
-    if (identity !== 0) {
+    if (hasIdentity) {
       state.seen.delete(identity);
     }
+
+    state.activeHandles.delete(handle);
   }
 };
 
@@ -222,7 +312,9 @@ function dumpArrayHandle(
     const descriptor = readOwnDescriptor(handle, String(index));
 
     if (!descriptor) {
-      throw new Error("unsafe guest dump array element");
+      consumeDumpNode(state, limits);
+      result.push(undefined);
+      continue;
     }
 
     try {
@@ -264,6 +356,10 @@ function dumpObjectHandle(
       throw new Error("invalid guest dump key");
     }
 
+    if (key.length > limits.maxStringLength) {
+      throw new Error("guest dump key too long");
+    }
+
     const descriptor = readOwnDescriptor(handle, key);
 
     if (!descriptor) {
@@ -300,7 +396,7 @@ export function safeDump(handle: JSValueHandle, limits: RuntimeLimits) {
   try {
     return dumpHandle(
       handle,
-      { seen: new Set(), nodes: 0 },
+      { seen: new Set(), activeHandles: new Set(), nodes: 0 },
       0,
       dumpLimitsOf(limits)
     );

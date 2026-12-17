@@ -92,6 +92,18 @@ export interface ClosedRuntime {
   dispose: () => Promise<void>;
 }
 
+const REQUIRED_CLOSED_SHIMS = Object.freeze(["core", "timers", "performance"]);
+
+async function rejectClosedRuntime(sandbox: EngineSandbox, message: string) {
+  try {
+    await sandbox.dispose();
+  } catch (error) {
+    void error;
+  }
+
+  throw new Error(message);
+}
+
 /** 封闭运行时默认值；seed 同时驱动 Math.random 与 crypto 熵流。 */
 export const DEFAULT_SEAL = Object.freeze({
   runtime: "quickjs",
@@ -109,18 +121,69 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
   const sandbox = (await createSandbox(seal)) as EngineSandbox;
 
   if (sandbox.config.random?.deterministic !== true) {
-    await sandbox.dispose();
-    throw new Error("closed runtime requires deterministic Math.random");
+    await rejectClosedRuntime(
+      sandbox,
+      "closed runtime requires deterministic Math.random"
+    );
   }
 
   if (sandbox.config.clock?.mode !== "virtual") {
-    await sandbox.dispose();
-    throw new Error("closed runtime requires clock.mode = 'virtual'");
+    await rejectClosedRuntime(
+      sandbox,
+      "closed runtime requires clock.mode = 'virtual'"
+    );
   }
 
   if (sandbox.limits.settleMicrotasks === 0) {
-    await sandbox.dispose();
-    throw new Error("closed runtime requires settleMicrotasks > 0");
+    await rejectClosedRuntime(
+      sandbox,
+      "closed runtime requires settleMicrotasks > 0"
+    );
+  }
+
+  const missingShims = REQUIRED_CLOSED_SHIMS.filter(
+    (name) => !sandbox.shims.includes(name)
+  );
+
+  if (missingShims.length > 0) {
+    await rejectClosedRuntime(
+      sandbox,
+      `closed runtime requires shims: ${missingShims.join(", ")}`
+    );
+  }
+
+  const clockConfig = sandbox.config.clock;
+  const expectedNow =
+    typeof clockConfig?.startEpochMs === "number"
+      ? clockConfig.startEpochMs
+      : sandbox.now();
+  const expectedPerformance =
+    typeof clockConfig?.startEpochMs === "number" &&
+    typeof clockConfig?.performanceOriginMs === "number"
+      ? clockConfig.startEpochMs - clockConfig.performanceOriginMs
+      : 0;
+  const clockProbeSource = `(function () {
+    try {
+      if (typeof Date !== "function" || typeof Date.now !== "function") return false;
+      var now = Date.now();
+      if (now !== ${JSON.stringify(expectedNow)}) return false;
+      if (new Date().getTime() !== ${JSON.stringify(expectedNow)}) return false;
+      if (typeof performance !== "object" || typeof performance.now !== "function") return false;
+      return performance.now() === ${JSON.stringify(expectedPerformance)};
+    } catch (error) {
+      return false;
+    }
+  })()`;
+
+  if (clockProbeSource.length <= sandbox.limits.maxSourceLength) {
+    const clockProbe = sandbox.evaluate(clockProbeSource);
+
+    if (!clockProbe.ok || clockProbe.value !== true) {
+      await rejectClosedRuntime(
+        sandbox,
+        "closed runtime requires deterministic virtual clock and performance"
+      );
+    }
   }
 
   const baselineProbe = sandbox.evaluate("Object.keys(globalThis)");

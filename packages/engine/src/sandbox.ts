@@ -79,6 +79,15 @@ export async function createSandbox(options: SandboxOptions = {}) {
   })) as RuntimeInstance;
 
   let disposed = false;
+  let disposePromise: Promise<void> | null = null;
+  const startDispose = () => {
+    try {
+      return Promise.resolve(instance.dispose());
+    } catch (error) {
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- preserve the original rejection
+      return Promise.reject(error);
+    }
+  };
 
   // Disposed invocations are incomplete observations: both runtime adapters
   // fail closed with `truncated: true` and an explicit `code` field.
@@ -117,6 +126,10 @@ export async function createSandbox(options: SandboxOptions = {}) {
     },
 
     captureGlobal(name: string) {
+      if (disposed) {
+        throw new Error("sandbox disposed");
+      }
+
       if (typeof instance.captureGlobal !== "function") {
         throw new Error(`${runtimeId} runtime does not support captureGlobal`);
       }
@@ -139,6 +152,10 @@ export async function createSandbox(options: SandboxOptions = {}) {
     },
 
     advance(ms: number) {
+      if (disposed) {
+        return 0;
+      }
+
       return instance.advance(ms);
     },
 
@@ -151,6 +168,10 @@ export async function createSandbox(options: SandboxOptions = {}) {
     },
 
     now() {
+      if (disposed) {
+        return 0;
+      }
+
       return instance.now();
     },
 
@@ -164,13 +185,13 @@ export async function createSandbox(options: SandboxOptions = {}) {
         : null;
     },
 
-    async dispose() {
-      if (disposed) {
-        return;
+    dispose() {
+      if (!disposePromise) {
+        disposed = true;
+        disposePromise = startDispose();
       }
 
-      disposed = true;
-      await instance.dispose();
+      return disposePromise;
     },
   };
 

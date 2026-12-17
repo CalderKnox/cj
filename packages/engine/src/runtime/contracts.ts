@@ -120,6 +120,8 @@ export interface RuntimeConfigView {
   };
   readonly clock?: {
     readonly mode?: string;
+    readonly startEpochMs?: number;
+    readonly performanceOriginMs?: number;
   };
 }
 

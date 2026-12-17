@@ -41,11 +41,29 @@ export const DEFAULT_LIMITS: Readonly<RuntimeLimits> =
 
 export const INTERRUPT_TICKS_PER_MS = 8;
 
+/** Upper bound accepted for any normalized limit value. */
+export const MAX_LIMIT_VALUE = Number.MAX_SAFE_INTEGER;
+
+/** Validate and clamp one non-negative finite limit to a safe integer. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- limit inputs are untrusted host options
+export function normalizeLimitNumber(value: unknown, key: string) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new TypeError(`limits.${key} must be a non-negative finite number`);
+  }
+
+  return Math.min(Math.floor(value), MAX_LIMIT_VALUE);
+}
+
 /** 为执行段创建确定性中断预算。 */
 export function createInterruptBudget(timeoutMs: number) {
+  const rawTicks = timeoutMs * INTERRUPT_TICKS_PER_MS;
+  const maxTicks =
+    typeof rawTicks === "number" && Number.isFinite(rawTicks) && rawTicks > 0
+      ? Math.min(Math.max(1, Math.ceil(rawTicks)), MAX_LIMIT_VALUE)
+      : 1;
   const budget: InterruptBudget = {
     ticks: 0,
-    maxTicks: Math.max(1, Math.ceil(timeoutMs * INTERRUPT_TICKS_PER_MS)),
+    maxTicks,
   };
 
   return budget;
@@ -87,11 +105,7 @@ export function normalizeLimits(input: Partial<RuntimeLimits> = {}) {
       continue;
     }
 
-    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-      throw new TypeError(`limits.${key} must be a non-negative finite number`);
-    }
-
-    limits[key] = Math.floor(value);
+    limits[key] = normalizeLimitNumber(value, key);
   }
 
   if (limits.timeoutMs <= 0) {
