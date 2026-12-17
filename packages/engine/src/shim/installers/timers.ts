@@ -19,6 +19,17 @@ export function installTimers(
 ) {
   void config;
 
+  const NativePromise = Promise;
+  const promiseResolve = Promise.resolve;
+  // oxlint-disable-next-line promise/spec-only -- captured native Promise method for the queueMicrotask boundary
+  const promiseThen = Promise.prototype.then;
+  const reflectApply = Reflect.apply;
+
+  function enqueueMicrotask(callback: GuestCallback) {
+    const resolved = reflectApply(promiseResolve, NativePromise, []);
+    reflectApply(promiseThen, resolved, [callback]);
+  }
+
   function collectArguments(args: IArguments, start: number) {
     const rest: unknown[] = [];
 
@@ -68,7 +79,7 @@ export function installTimers(
         }
 
         // SAFETY: the callback type was checked immediately above.
-        Promise.resolve().then(fn as GuestCallback);
+        enqueueMicrotask(fn as GuestCallback);
       },
       requestAnimationFrame(fn: GuestValue) {
         if (typeof fn !== "function") {
