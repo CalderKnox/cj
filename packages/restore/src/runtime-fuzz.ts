@@ -603,7 +603,10 @@ async function runDifferentialCase(
     } satisfies DifferentialOutcome;
   }
 
-  if (left.truncated || right.truncated) {
+  if (
+    (left.truncated || right.truncated) &&
+    !(left.asyncOnlyTruncated && right.asyncOnlyTruncated)
+  ) {
     return {
       status: "incomplete",
       reason: "truncated",

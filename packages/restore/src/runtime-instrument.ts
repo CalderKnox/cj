@@ -706,13 +706,7 @@ async function runUninstrumentedProgram(
     timedOut: outcome.timedOut,
   };
 }
-/**
- * 执行未插桩源码并保留完整可观测面（返回值、错误、日志、截断标志）。
- *
- * @param {string} code
- * @param {object} options
- * @returns {Promise<object>}
- */
+/** 执行未插桩源码并保留完整可观测面（返回值、错误、日志、截断标志）。 */
 export async function runUninstrumentedOutcome(
   code: string,
   options: InstrumentRunOptions = {}
@@ -728,7 +722,7 @@ export async function runUninstrumentedOutcome(
     if (setup && (!setup.ok || setup.timedOut)) {
       return uninstrumentedOutcome(setup);
     }
-    let result = sandbox.evaluate(code);
+    let result: ReturnType<EngineSandbox["evaluate"]>;
     if (options.call) {
       const alias = uniqueAlias(
         `${code}\n${Object.keys(options.globals ?? {}).join("\n")}`
@@ -739,6 +733,8 @@ export async function runUninstrumentedOutcome(
       result = captured.ok
         ? sandbox.evaluate(`${code}${callSuffix(options.call, alias, false)}`)
         : captured;
+    } else {
+      result = sandbox.evaluate(code);
     }
     return uninstrumentedOutcome(result);
   } finally {
@@ -752,6 +748,7 @@ function uninstrumentedOutcome(result: ReturnType<EngineSandbox["evaluate"]>) {
     asyncError: result.asyncError ?? null,
     timedOut: result.timedOut === true,
     truncated: result.truncated === true,
+    asyncOnlyTruncated: result.asyncOnlyTruncated === true,
     value: result.value,
     logs: Array.isArray(result.logs) ? result.logs : [],
     droppedLogs: result.droppedLogs ?? 0,
