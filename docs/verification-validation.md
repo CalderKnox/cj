@@ -210,7 +210,7 @@ lane 结果写入 `03-verify.json` 的顶层 `validations`。
   - `validate/restore` 验证不同 `inputHash` 与不同运行时配置（`configHash`）会改变 hash，并断言局部 reject 语义；
   - `validate/rebuild` 验证不同 `inputHash` 与不同 `sourceType` 会改变 hash；
   - decision 单元测试对 `inputHash` / `outputHash` / `configHash` / `environmentHash` / `resolvedSourceType` / `stopReason` / `converged` 逐字段验证 hash 敏感性。
-- **evidenceHash 格式**：可选字段；出现时必须匹配 `^sha256:[0-9a-f]{64}$`（小写 hex），由 `adjudicationFindings()` 直接校验。fuzz、scalar 与 verified reduction 的裁决统一使用 `sha256:<hex>`； `audit.equivalence.evidenceHash` 自身仍是裸 hex，只有裁决字段会被规范化。`model/decision.ts` 在 `evidence` 存在时直接由 `sha256:${hashJson(evidence)}` 派生 `evidenceHash`，拒绝/覆盖不匹配的调用方哈希；同一 `anchorId` 重复记录且 verdict 相同时合并确定性细节，实质差异计入 `conflicts`。静态 `observable-write` 拒绝没有证据哈希，字段缺省而不是伪造空值。
+- **evidenceHash 格式**：可选字段；出现时必须匹配 `^sha256:[0-9a-f]{64}$`（小写 hex），由 `adjudicationFindings()` 直接校验。fuzz、scalar 与 verified reduction 的裁决统一使用 `sha256:<hex>`； `audit.equivalence.evidenceHash` 自身仍是裸 hex，只有裁决字段会被规范化。`packages/restore/src/model/decision.ts` 在 `evidence` 存在时直接由 `sha256:${hashJson(evidence)}` 派生 `evidenceHash`，拒绝/覆盖不匹配的调用方哈希；同一 `anchorId` 重复记录且 verdict 相同时合并确定性细节，实质差异计入 `conflicts`。静态 `observable-write` 拒绝没有证据哈希，字段缺省而不是伪造空值。
 - **局部 reject 语义**：`summary.reject > 0` 不得被当作全局失败；只有 `audit.status` / `audit.rejection` 决定是否 `reverted` / `unverified`。 `status: "verified"` 的结果可以携带 pass 级 reject；`validate/rebuild` 与 `validate/restore` 都用 `var top = 1; top;` 这类 fixture 断言 `verified + rejection === null + summary.reject > 0` 同时成立。
 - **预算**：截断只允许减少序列化的 `decisions`，不得改变 `summary` 计数；
   相同输入与配置下 `hash` 必须保持稳定。
