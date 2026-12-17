@@ -1,4 +1,4 @@
-import type { NodePath, Scope } from "@babel/traverse";
+import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import {
@@ -10,7 +10,7 @@ import {
 import {
   collectPrototypeAliases,
   isPrototypeValue,
-  resolveBuiltinReceiverName,
+  resolveBuiltinReceiverNames,
 } from "./globals-prototypes.js";
 import type { PrototypeAliasContext } from "./globals-prototypes.js";
 
@@ -290,9 +290,9 @@ function isUnresolvedBuiltinMethodReceiver(
   }
 
   const aliases = getAliases();
-  const receiverName = resolveBuiltinReceiverName(node, scope, aliases);
+  const receiverNames = resolveBuiltinReceiverNames(node, scope, aliases);
 
-  if (receiverName != null) {
+  if (receiverNames.size > 0) {
     return true;
   }
 
@@ -485,8 +485,9 @@ export function isReflectPrototypeWrite(
     );
 
   if (
-    resolveBuiltinReceiverName(callee.object, scope, resolvedAliases) !==
-    "Reflect"
+    !resolveBuiltinReceiverNames(callee.object, scope, resolvedAliases).has(
+      "Reflect"
+    )
   ) {
     return false;
   }
@@ -604,8 +605,180 @@ export function staticDescriptorObject(
 
   const { init } = binding.path.node;
 
-  return t.isObjectExpression(init) ? init : null;
+  if (!t.isObjectExpression(init)) {
+    return null;
+  }
+
+  return descriptorBindingIsStable(binding, node) ? init : null;
 }
+
+function descriptorBindingIsStable(binding: Binding, queriedNode: t.Node) {
+  for (const reference of binding.referencePaths) {
+    if (reference.node === queriedNode) {
+      continue;
+    }
+
+    if (!isReadOnlyDescriptorReference(reference)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isReadOnlyDescriptorReference(reference: NodePath) {
+  let current: NodePath = reference;
+
+  while (current.parentPath?.isParenthesizedExpression()) {
+    current = current.parentPath;
+  }
+
+  const parent = current.parentPath;
+
+  if (!parent) {
+    return true;
+  }
+
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    if (parent.node.object !== current.node) {
+      return false;
+    }
+
+    let member: NodePath = parent;
+
+    while (
+      member.parentPath &&
+      (member.parentPath.isMemberExpression() ||
+        member.parentPath.isOptionalMemberExpression()) &&
+      member.parentPath.node.object === member.node
+    ) {
+      member = member.parentPath;
+    }
+
+    if (isWriteTargetPath(member) || isCallCallee(member)) {
+      return false;
+    }
+
+    return isNonEscapingReadUse(member);
+  }
+
+  return !isWriteTargetPath(current) && isNonEscapingReadUse(current);
+}
+
+function isCallCallee(path: NodePath) {
+  const parent = path.parentPath;
+
+  return Boolean(
+    parent &&
+    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+    parent.node.callee === path.node
+  );
+}
+
+function isWriteTargetPath(path: NodePath) {
+  let current: NodePath = path;
+
+  while (true) {
+    const parent = current.parentPath;
+
+    if (!parent) {
+      return false;
+    }
+
+    if (parent.isParenthesizedExpression()) {
+      current = parent;
+      continue;
+    }
+
+    if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+      if (parent.node.object !== current.node) {
+        return false;
+      }
+
+      current = parent;
+      continue;
+    }
+
+    if (
+      (parent.isAssignmentExpression() && parent.node.left === current.node) ||
+      ((parent.isForInStatement() || parent.isForOfStatement()) &&
+        parent.node.left === current.node) ||
+      (parent.isUpdateExpression() && parent.node.argument === current.node) ||
+      (parent.isUnaryExpression() &&
+        parent.node.operator === "delete" &&
+        parent.node.argument === current.node)
+    ) {
+      return true;
+    }
+
+    if (
+      (parent.isAssignmentPattern() && parent.node.left === current.node) ||
+      (parent.isRestElement() && parent.node.argument === current.node) ||
+      parent.isArrayPattern() ||
+      parent.isObjectPattern()
+    ) {
+      current = parent;
+      continue;
+    }
+
+    if (
+      parent.isObjectProperty() &&
+      parent.node.value === current.node &&
+      parent.parentPath?.isObjectPattern()
+    ) {
+      current = parent;
+      continue;
+    }
+
+    return false;
+  }
+}
+
+type IsNonEscapingReadUse = (path: NodePath) => boolean;
+
+const isNonEscapingReadUse: IsNonEscapingReadUse = (path) => {
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return true;
+  }
+
+  if (parent.isParenthesizedExpression()) {
+    return isNonEscapingReadUse(parent);
+  }
+
+  if (parent.isSequenceExpression()) {
+    return parent.node.expressions.at(-1) === path.node
+      ? isNonEscapingReadUse(parent)
+      : true;
+  }
+
+  if (parent.isIfStatement() || parent.isWhileStatement()) {
+    return parent.node.test === path.node;
+  }
+
+  if (parent.isDoWhileStatement()) {
+    return parent.node.test === path.node;
+  }
+
+  if (parent.isForStatement()) {
+    return parent.node.test === path.node;
+  }
+
+  if (parent.isConditionalExpression()) {
+    return parent.node.test === path.node;
+  }
+
+  if (parent.isUnaryExpression()) {
+    return parent.node.operator !== "delete";
+  }
+
+  if (parent.isBinaryExpression()) {
+    return true;
+  }
+
+  return parent.isExpressionStatement();
+};
 
 /**
  * 对象属性键的静态字符串形式；无法静态确定时返回 null。
