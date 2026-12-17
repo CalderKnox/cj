@@ -5,7 +5,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 import { runBenchmarkCli, writeReport } from "./cli-output.js";
-import { runRealBenchmark } from "./real-corpus.js";
+import { REAL_BENCHMARK_LIMITS, runRealBenchmark } from "./real-corpus.js";
 import type { RealBenchmarkReport } from "./real-corpus.js";
 
 const HELP = `Usage: node packages/verification/dist/reconstruction/real-cli.js [options]
@@ -75,7 +75,8 @@ export function parseArgs(argv: readonly string[]) {
       case "--limit": {
         options.limit = nonNegativeInteger(
           readValue(argv, ++index, argument),
-          argument
+          argument,
+          REAL_BENCHMARK_LIMITS.maxLimit
         );
         break;
       }
@@ -83,7 +84,8 @@ export function parseArgs(argv: readonly string[]) {
       case "--replays": {
         options.replays = positiveInteger(
           readValue(argv, ++index, argument),
-          argument
+          argument,
+          REAL_BENCHMARK_LIMITS.maxReplays
         );
         break;
       }
@@ -91,7 +93,8 @@ export function parseArgs(argv: readonly string[]) {
       case "--timer-horizon": {
         options.maxTimerHorizonMs = positiveInteger(
           readValue(argv, ++index, argument),
-          argument
+          argument,
+          REAL_BENCHMARK_LIMITS.maxTimerHorizonMs
         );
         break;
       }
@@ -99,7 +102,8 @@ export function parseArgs(argv: readonly string[]) {
       case "--timeout-ms": {
         options.timeoutMs = positiveInteger(
           readValue(argv, ++index, argument),
-          argument
+          argument,
+          REAL_BENCHMARK_LIMITS.maxTimeoutMs
         );
         break;
       }
@@ -149,21 +153,37 @@ function nonEmptyValue(argv: readonly string[], index: number, option: string) {
   return value;
 }
 
-function positiveInteger(value: string, option: string) {
+function positiveInteger(value: string, option: string, maximum: number) {
+  if (value.trim().length === 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
   const number = Number(value);
 
-  if (!Number.isInteger(number) || number <= 0) {
+  if (!Number.isSafeInteger(number) || number <= 0) {
     throw new Error(`${option} requires a positive integer`);
+  }
+
+  if (number > maximum) {
+    throw new Error(`${option} requires a positive integer <= ${maximum}`);
   }
 
   return number;
 }
 
-function nonNegativeInteger(value: string, option: string) {
+function nonNegativeInteger(value: string, option: string, maximum: number) {
+  if (value.trim().length === 0) {
+    throw new Error(`${option} requires a non-negative integer`);
+  }
+
   const number = Number(value);
 
-  if (!Number.isInteger(number) || number < 0) {
+  if (!Number.isSafeInteger(number) || number < 0) {
     throw new Error(`${option} requires a non-negative integer`);
+  }
+
+  if (number > maximum) {
+    throw new Error(`${option} requires a non-negative integer <= ${maximum}`);
   }
 
   return number;
@@ -176,7 +196,7 @@ function percent(value: number) {
 function renderReport(report: RealBenchmarkReport) {
   const { metrics } = report;
   const lines = [
-    `real-bundle benchmark  corpus=${report.corpusHash.slice(0, 12)}  config=${report.configHash.slice(0, 12)}`,
+    `real-bundle benchmark  status=${report.status.toUpperCase()}  corpus=${report.corpusHash.slice(0, 12)}  config=${report.configHash.slice(0, 12)}`,
     `entries=${metrics.entries} eligible=${metrics.eligible} module=${metrics.excludedModule} unparseable=${metrics.excludedUnparseable} errors=${metrics.runtimeErrors}`,
     `verified=${metrics.verified} (${percent(metrics.verifiedRate)})  recovered=${metrics.recovered} (${percent(metrics.reconstructionRate)})  families=${metrics.supportedFamilyCount}/${metrics.familyCount}`,
     `accepts=${metrics.totals.accepts} (${metrics.totals.acceptsPerBundle.toFixed(1)}/bundle)  rejects=${metrics.totals.rejects}  bytes=${metrics.totals.inputBytes}→${metrics.totals.outputBytes}`,
@@ -264,7 +284,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)) {
   });
   writeReport(report, options, renderReport, "\n");
 
-  return 0;
+  return report.status === "pass" ? 0 : 1;
 }
 
 const entry = process.argv[1];

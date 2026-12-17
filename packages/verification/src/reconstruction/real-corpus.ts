@@ -1,4 +1,15 @@
-import { readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -197,6 +208,33 @@ export interface RealBenchmarkOptions {
   onProgress?: (index: number, total: number, result: RealBundleResult) => void;
 }
 
+/** Manifest size bounds enforced while reading corpus files. */
+export interface BundleSizeBounds {
+  minBytes: number;
+  maxBytes: number;
+}
+
+/** Per-bundle measurement options. */
+export interface RealBundleMeasurementOptions {
+  execute: boolean;
+  replays: number;
+  maxTimerHorizonMs: number;
+  timeoutMs: number;
+  minBytes?: number;
+  maxBytes?: number;
+}
+
+/** Overall fail-closed status of a real-corpus benchmark report. */
+export type RealBenchmarkStatus = "pass" | "fail";
+
+/** Approved runtime option caps (safe integers). */
+export const REAL_BENCHMARK_LIMITS = Object.freeze({
+  maxReplays: 100,
+  maxTimeoutMs: 3_600_000,
+  maxTimerHorizonMs: 86_400_000,
+  maxLimit: 1_000_000,
+});
+
 const DEFAULT_OPTIONS = Object.freeze({
   replays: 2,
   maxTimerHorizonMs: 600_000,
@@ -218,7 +256,6 @@ function readString(value: JsonSerializable | undefined, field: string) {
   if (typeof value !== "string") {
     throw new TypeError(`corpus manifest field ${field} must be a string`);
   }
-
   return value;
 }
 
@@ -226,7 +263,6 @@ function readNumber(value: JsonSerializable | undefined, field: string) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new TypeError(`corpus manifest field ${field} must be a number`);
   }
-
   return value;
 }
 
@@ -234,64 +270,183 @@ function isSafeRelativeFile(file: string) {
   if (file.length === 0 || path.isAbsolute(file) || /^[A-Za-z]:/.test(file)) {
     return false;
   }
-
   const segments = file.split(/[\\/]/);
-
   return segments.every(
     (segment) => segment.length > 0 && segment !== "." && segment !== ".."
   );
 }
 
 function resolveBundlePath(root: string, file: string) {
-  if (!isSafeRelativeFile(file)) {
+  if (!isSafeRelativeFile(file))
     throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
-  }
-
   const base = path.resolve(root, "corpus/real");
   const resolved = path.resolve(base, file);
+  if (!resolved.startsWith(`${base}${path.sep}`))
+    throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
+  return { base, resolved };
+}
 
-  if (!resolved.startsWith(`${base}${path.sep}`)) {
+function checkedPathSegments(root: string, file: string) {
+  const { base, resolved } = resolveBundlePath(root, file);
+  let realBase: string;
+  try {
+    realBase = realpathSync(base);
+  } catch (error) {
+    throw new Error(`corpus/real directory is not accessible: ${file}`, {
+      cause: error,
+    });
+  }
+  if (!statSync(realBase).isDirectory())
+    throw new Error(`corpus/real is not a directory: ${base}`);
+  const relative = path.relative(base, resolved);
+  if (
+    relative.length === 0 ||
+    relative.startsWith("..") ||
+    path.isAbsolute(relative)
+  ) {
     throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
   }
+  let current = realBase;
+  const segments = relative.split(path.sep);
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment);
+    if (!current.startsWith(`${realBase}${path.sep}`))
+      throw new TypeError(`corpus file path escapes corpus/real: ${file}`);
+    const stats = lstatSync(current);
+    if (stats.isSymbolicLink())
+      throw new Error(`corpus file path must not contain symlinks: ${file}`);
+    if (index === segments.length - 1) {
+      if (!stats.isFile())
+        throw new Error(`corpus file must be a regular file: ${file}`);
+      return current;
+    }
+    if (!stats.isDirectory())
+      throw new Error(`corpus file parent must be a directory: ${file}`);
+  }
+  throw new Error(`corpus file path has no filename: ${file}`);
+}
 
+function readBoundedBytes(fd: number, expected: number, entryId: string) {
+  const buffer = Buffer.alloc(expected);
+  let offset = 0;
+  while (offset < expected) {
+    const read = readSync(fd, buffer, offset, expected - offset, offset);
+    if (read === 0) break;
+    offset += read;
+  }
+  if (offset !== expected)
+    throw new Error(
+      `corpus file byte count mismatch for ${entryId}: expected ${expected}, got ${offset}`
+    );
+  const probe = Buffer.alloc(1);
+  if (readSync(fd, probe, 0, 1, expected) > 0)
+    throw new Error(
+      `corpus file grew while reading for ${entryId}: expected ${expected} bytes`
+    );
+  return buffer;
+}
+
+function assertBounds(bounds: BundleSizeBounds | undefined) {
+  if (!bounds) return;
+  if (
+    !Number.isSafeInteger(bounds.minBytes) ||
+    !Number.isSafeInteger(bounds.maxBytes) ||
+    bounds.minBytes < 0 ||
+    bounds.minBytes > bounds.maxBytes
+  ) {
+    throw new TypeError(
+      "corpus size bounds must satisfy 0 <= minBytes <= maxBytes"
+    );
+  }
+}
+
+function resolvedBounds(root: string, bounds?: BundleSizeBounds) {
+  let resolved = bounds;
+  if (!resolved && existsSync(path.join(root, "corpus/real/manifest.json"))) {
+    resolved = loadRealCorpus(root);
+  }
   return resolved;
+}
+
+function verifyBundleSource(
+  root: string,
+  entry: RealCorpusEntry,
+  requestedBounds?: BundleSizeBounds
+) {
+  const bounds = resolvedBounds(root, requestedBounds);
+  assertBounds(bounds);
+  const resolved = checkedPathSegments(root, entry.file);
+  const fd = openSync(
+    resolved,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile())
+      throw new Error(`corpus file must be a regular file: ${entry.file}`);
+    if (
+      bounds &&
+      (stats.size < bounds.minBytes || stats.size > bounds.maxBytes)
+    ) {
+      throw new Error(
+        `corpus file size out of manifest bounds for ${entry.id}: ${stats.size} not in [${bounds.minBytes}, ${bounds.maxBytes}]`
+      );
+    }
+    if (stats.size !== entry.bytes)
+      throw new Error(
+        `corpus file byte count mismatch for ${entry.id}: expected ${entry.bytes}, got ${stats.size}`
+      );
+    const bytes = readBoundedBytes(fd, entry.bytes, entry.id);
+    const digest = sha256Bytes(bytes);
+    if (digest !== entry.sha256)
+      throw new Error(
+        `corpus file sha256 mismatch for ${entry.id}: expected ${entry.sha256}, got ${digest}`
+      );
+    return {
+      source: bytes.toString("utf8"),
+      sha256: digest,
+      bytes: bytes.length,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Read one corpus file as UTF-8 text after verifying manifest bytes/sha256. */
+export function readBundleSource(
+  root: string,
+  entry: RealCorpusEntry,
+  bounds?: BundleSizeBounds
+) {
+  return verifyBundleSource(root, entry, bounds).source;
 }
 
 function readEntry(value: JsonSerializable) {
   if (!isRecord(value)) {
     throw new TypeError("corpus manifest entry must be an object");
   }
-
   const source = value.source;
-
   if (!isRecord(source)) {
     throw new TypeError("corpus manifest entry.source must be an object");
   }
-
   const file = readString(value.file, "file");
-
   if (!isSafeRelativeFile(file)) {
     throw new TypeError(
       `corpus manifest field file must be a safe relative path: ${file}`
     );
   }
-
   const digest = readString(value.sha256, "sha256");
-
   if (!/^[0-9a-f]{64}$/.test(digest)) {
     throw new TypeError(
       "corpus manifest field sha256 must be 64 lowercase hex"
     );
   }
-
   const bytes = readNumber(value.bytes, "bytes");
-
   if (!Number.isInteger(bytes) || bytes < 0) {
     throw new TypeError(
       "corpus manifest field bytes must be a non-negative integer"
     );
   }
-
   return {
     id: readString(value.id, "id"),
     package: readString(value.package, "package"),
@@ -321,42 +476,36 @@ function readEntry(value: JsonSerializable) {
 export function loadRealCorpus(root = defaultCorpusRoot()) {
   const manifestPath = path.join(root, "corpus/real/manifest.json");
   const raw: JsonSerializable = JSON.parse(readFileSync(manifestPath, "utf8"));
-
   if (!isRecord(raw) || !Array.isArray(raw.entries)) {
     throw new TypeError("corpus manifest must contain an entries array");
   }
-
   const schemaVersion = readNumber(raw.schemaVersion, "schemaVersion");
-
   if (schemaVersion !== 1) {
     throw new TypeError("corpus manifest schemaVersion must be 1");
   }
-
   const maxBytes = readNumber(raw.maxBytes, "maxBytes");
   const minBytes = readNumber(raw.minBytes, "minBytes");
-
-  if (!Number.isInteger(maxBytes) || maxBytes < 0) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new TypeError(
-      "corpus manifest maxBytes must be a non-negative integer"
+      "corpus manifest maxBytes must be a non-negative safe integer"
     );
   }
-
-  if (!Number.isInteger(minBytes) || minBytes < 0) {
+  if (!Number.isSafeInteger(minBytes) || minBytes < 0) {
     throw new TypeError(
-      "corpus manifest minBytes must be a non-negative integer"
+      "corpus manifest minBytes must be a non-negative safe integer"
     );
   }
-
+  if (minBytes > maxBytes) {
+    throw new TypeError("corpus manifest minBytes must not exceed maxBytes");
+  }
   if (raw.failures !== undefined && !Array.isArray(raw.failures)) {
     throw new TypeError("corpus manifest failures must be an array");
   }
-
   const failuresRaw = raw.failures ?? [];
   const failures = failuresRaw.map((failure) => {
     if (!isRecord(failure)) {
       throw new TypeError("corpus manifest failure must be an object");
     }
-
     return {
       id: readString(failure.id, "failure.id"),
       error: readString(failure.error, "failure.error"),
@@ -364,15 +513,17 @@ export function loadRealCorpus(root = defaultCorpusRoot()) {
   });
   const entries = raw.entries.map(readEntry);
   const ids = new Set<string>();
-
   for (const entry of entries) {
     if (ids.has(entry.id)) {
       throw new TypeError(`duplicate corpus manifest entry id: ${entry.id}`);
     }
-
     ids.add(entry.id);
+    if (entry.bytes < minBytes || entry.bytes > maxBytes) {
+      throw new TypeError(
+        `corpus manifest entry bytes out of bounds for ${entry.id}: ${entry.bytes} not in [${minBytes}, ${maxBytes}]`
+      );
+    }
   }
-
   return {
     schemaVersion,
     generatedAt: readString(raw.generatedAt, "generatedAt"),
@@ -384,25 +535,6 @@ export function loadRealCorpus(root = defaultCorpusRoot()) {
 }
 
 /** Read one corpus file as UTF-8 text after verifying manifest bytes/sha256. */
-export function readBundleSource(root: string, entry: RealCorpusEntry) {
-  const bytes = readFileSync(resolveBundlePath(root, entry.file));
-
-  if (bytes.length !== entry.bytes) {
-    throw new Error(
-      `corpus file byte count mismatch for ${entry.id}: expected ${entry.bytes}, got ${bytes.length}`
-    );
-  }
-
-  const digest = sha256Bytes(bytes);
-
-  if (digest !== entry.sha256) {
-    throw new Error(
-      `corpus file sha256 mismatch for ${entry.id}: expected ${entry.sha256}, got ${digest}`
-    );
-  }
-
-  return bytes.toString("utf8");
-}
 
 interface FamilySignature {
   family: BundleFamily;
@@ -489,19 +621,15 @@ function detectPackaging(source: string, moduleSyntax: boolean) {
   if (moduleSyntax) {
     return "esm";
   }
-
   if (matchedSignals(source, UMD_SIGNALS).length > 0) {
     return "umd";
   }
-
   if (matchedSignals(source, CJS_SIGNALS).length > 0) {
     return "cjs";
   }
-
   if (IIFE_PATTERN.test(source)) {
     return "iife";
   }
-
   return "unknown";
 }
 
@@ -515,7 +643,6 @@ function detectPackaging(source: string, moduleSyntax: boolean) {
  */
 export function classifyBundle(source: string) {
   const parsed = parseBundle(source);
-
   if (source.trim().length > 0 && JSFUCK_PATTERN.test(source)) {
     return {
       family: "jsfuck",
@@ -526,22 +653,17 @@ export function classifyBundle(source: string) {
       scriptEligible: parsed.parseOk && !parsed.moduleSyntax,
     } satisfies BundleClassification;
   }
-
   let best: { signature: FamilySignature; signals: readonly string[] } | null =
     null;
-
   for (const signature of FAMILY_SIGNATURES) {
     const signals = matchedSignals(source, signature.signals);
-
     if (signals.length === 0) {
       continue;
     }
-
     if (best === null || signals.length > best.signals.length) {
       best = { signature, signals };
     }
   }
-
   return {
     family: best?.signature.family ?? "unknown",
     packaging: detectPackaging(source, parsed.moduleSyntax),
@@ -564,7 +686,6 @@ export function parseBundle(source: string) {
       allowReturnOutsideFunction: true,
       errorRecovery: false,
     });
-
     return { parseOk: true, moduleSyntax: ast.program.sourceType === "module" };
   } catch {
     return { parseOk: false, moduleSyntax: false };
@@ -578,6 +699,10 @@ interface DecisionLike {
   code: string | null;
 }
 
+function isDecisionVerdict(value: string) {
+  return value === "accept" || value === "reject" || value === "defer";
+}
+
 function isDecisionLike(
   value: JsonSerializable
 ): value is JsonRecord & DecisionLike {
@@ -585,41 +710,53 @@ function isDecisionLike(
     isRecord(value) &&
     typeof value.pass === "string" &&
     typeof value.verdict === "string" &&
+    isDecisionVerdict(value.verdict) &&
     typeof value.check === "string" &&
     (value.code === null || typeof value.code === "string")
   );
 }
 
-function decisionEntriesOf(result: ReturnType<typeof rebuildBundle>) {
+/**
+ * Extract validated decision entries from a rebuild result.
+ *
+ * A missing or malformed log is an internal contract violation and fails
+ * closed instead of silently contributing zero decisions.
+ */
+export function decisionEntriesOf(result: ReturnType<typeof rebuildBundle>) {
   const log: JsonSerializable = Reflect.get(result, "decisionLog");
-
   if (!isRecord(log) || !Array.isArray(log.entries)) {
-    return [];
+    throw new TypeError(
+      "rebuildBundle() returned an invalid decision log; decision evidence cannot be read"
+    );
   }
-
-  return log.entries.filter(isDecisionLike);
+  const entries: (JsonRecord & DecisionLike)[] = [];
+  for (const [index, entry] of log.entries.entries()) {
+    if (!isDecisionLike(entry)) {
+      throw new TypeError(
+        `rebuildBundle() decisionLog entry ${index} is malformed`
+      );
+    }
+    entries.push(entry);
+  }
+  return entries;
 }
 
 function countBuckets(
   entries: readonly { readonly check: string; readonly code: string | null }[]
 ) {
   const counts = new Map<string, RejectionBucket>();
-
   for (const entry of entries) {
     if (entry.code === null) {
       continue;
     }
-
     const key = `${entry.check}\u0000${entry.code}`;
     const bucket = counts.get(key);
-
     if (bucket) {
       bucket.count += 1;
     } else {
       counts.set(key, { check: entry.check, code: entry.code, count: 1 });
     }
   }
-
   return [...counts.values()].sort(
     (left, right) =>
       right.count - left.count ||
@@ -637,18 +774,16 @@ export function measureStatic(source: string) {
   const entries = decisionEntriesOf(result);
   const rejects = entries.filter((entry) => entry.verdict === "reject");
   const acceptCounts = new Map<string, number>();
-
   for (const entry of entries) {
     if (entry.verdict === "accept") {
       acceptCounts.set(entry.pass, (acceptCounts.get(entry.pass) ?? 0) + 1);
     }
   }
-
   return {
     status: result.audit.status,
     changed: result.code !== source,
-    inputBytes: source.length,
-    outputBytes: result.code.length,
+    inputBytes: Buffer.byteLength(source, "utf8"),
+    outputBytes: Buffer.byteLength(result.code, "utf8"),
     decisions: entries.length,
     accepts: entries.filter((entry) => entry.verdict === "accept").length,
     rejects: rejects.length,
@@ -685,12 +820,11 @@ export async function measureRuntime(
       timeoutMs: config.timeoutMs,
     },
   });
-
   return {
     status: result.audit.status,
     equivalence: result.audit.equivalence.status,
     changed: result.code !== source,
-    outputBytes: result.code.length,
+    outputBytes: Buffer.byteLength(result.code, "utf8"),
     reason: result.audit.rejection
       ? JSON.stringify(result.audit.rejection)
       : null,
@@ -701,23 +835,26 @@ export async function measureRuntime(
 export async function measureRealBundle(
   root: string,
   entry: RealCorpusEntry,
-  options: { execute: boolean } & Pick<
-    RealBenchmarkConfig,
-    "replays" | "maxTimerHorizonMs" | "timeoutMs"
-  >
+  options: RealBundleMeasurementOptions
 ) {
-  const source = readBundleSource(root, entry);
+  const bounds =
+    options.minBytes === undefined && options.maxBytes === undefined
+      ? undefined
+      : {
+          minBytes: options.minBytes ?? 0,
+          maxBytes: options.maxBytes ?? Number.MAX_SAFE_INTEGER,
+        };
+  const verified = verifyBundleSource(root, entry, bounds);
+  const source = verified.source;
   const classification = classifyBundle(source);
   let staticResult: StaticBundleResult | null = null;
   let runtime: RuntimeBundleResult | null = null;
   let failureMessage: string | null = null;
-
   try {
     staticResult = measureStatic(source);
   } catch (error) {
     failureMessage = error instanceof Error ? error.message : String(error);
   }
-
   if (options.execute && classification.scriptEligible && staticResult) {
     try {
       runtime = await measureRuntime(source, options);
@@ -725,15 +862,14 @@ export async function measureRealBundle(
       failureMessage = error instanceof Error ? error.message : String(error);
     }
   }
-
   return {
     id: entry.id,
     package: entry.package,
     version: entry.version,
     license: entry.license,
     file: entry.file,
-    sha256: entry.sha256,
-    bytes: entry.bytes,
+    sha256: verified.sha256,
+    bytes: verified.bytes,
     classification,
     static: staticResult,
     runtime,
@@ -743,6 +879,10 @@ export async function measureRealBundle(
 
 function rate(numerator: number, denominator: number) {
   return denominator === 0 ? 0 : numerator / denominator;
+}
+
+function isVerifiedRuntime(runtime: RuntimeBundleResult | null) {
+  return runtime?.status === "verified" && runtime.equivalence === "equivalent";
 }
 
 function groupedCounts<Key extends BundleFamily | BundlePackaging>(
@@ -761,9 +901,9 @@ function groupedCounts<Key extends BundleFamily | BundlePackaging>(
     counts.bundles++;
     if (result.classification.scriptEligible) {
       counts.eligible++;
-      if (result.runtime?.status === "verified") {
+      if (isVerifiedRuntime(result.runtime)) {
         counts.verified++;
-        if (result.runtime.changed) counts.recovered++;
+        if (result.runtime?.changed) counts.recovered++;
       }
     }
     groups.set(key, counts);
@@ -783,8 +923,8 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
   const excludedUnparseable = results.filter(
     (result) => !result.classification.parseOk
   ).length;
-  const verified = eligible.filter(
-    (result) => result.runtime?.status === "verified"
+  const verified = eligible.filter((result) =>
+    isVerifiedRuntime(result.runtime)
   );
   const recovered = verified.filter((result) => result.runtime?.changed);
   const families = groupedCounts(
@@ -807,26 +947,34 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
     (format) => format.packaging !== "unknown" && format.recovered > 0
   ).length;
   const statusDistribution: Record<string, number> = {};
-
   for (const result of results) {
-    const key = result.runtime?.status ?? "not-executed";
+    let key: string;
+    if (result.error !== null) {
+      key = "error";
+    } else if (result.runtime === null) {
+      key = "not-executed";
+    } else if (
+      result.runtime.status === "verified" &&
+      !isVerifiedRuntime(result.runtime)
+    ) {
+      key = "unverified";
+    } else {
+      key = result.runtime.status;
+    }
     statusDistribution[key] = (statusDistribution[key] ?? 0) + 1;
   }
-
   const rejectionCounts = new Map<string, RejectionBucket>();
   const acceptCounts = new Map<string, number>();
   let inputBytes = 0;
   let outputBytes = 0;
   let accepts = 0;
   let rejects = 0;
-
   for (const result of results) {
     if (result.static) {
       inputBytes += result.static.inputBytes;
       outputBytes += result.runtime?.outputBytes ?? result.static.outputBytes;
       accepts += result.static.accepts;
       rejects += result.static.rejects;
-
       for (const bucket of result.static.acceptBuckets) {
         acceptCounts.set(
           bucket.pass,
@@ -834,11 +982,9 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
         );
       }
     }
-
     for (const bucket of result.static?.rejectionBuckets ?? []) {
       const key = `${bucket.check}\u0000${bucket.code}`;
       const existing = rejectionCounts.get(key);
-
       if (existing) {
         existing.count += bucket.count;
       } else {
@@ -846,7 +992,6 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
       }
     }
   }
-
   const totalRejections = [...rejectionCounts.values()].reduce(
     (sum, bucket) => sum + bucket.count,
     0
@@ -876,7 +1021,6 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
         compareText(left.check, right.check) ||
         compareText(left.code, right.code)
     );
-
   return {
     entries: results.length,
     eligible: eligible.length,
@@ -910,12 +1054,106 @@ export function summarizeRealResults(results: readonly RealBundleResult[]) {
 export interface RealBenchmarkReport {
   schemaVersion: 1;
   engine: "cj-real-bundle-benchmark-v1";
+  status: RealBenchmarkStatus;
   generatedAt: string;
   corpusHash: string;
   configHash: string;
   config: RealBenchmarkConfig;
   metrics: RealMetrics;
   results: readonly RealBundleResult[];
+}
+
+/**
+ * Compute the report's fail-closed status from metrics and per-bundle errors.
+ */
+export function realBenchmarkStatus(
+  config: Pick<RealBenchmarkConfig, "execute">,
+  metrics: RealMetrics,
+  results: readonly RealBundleResult[]
+) {
+  const hasVerified = config.execute
+    ? metrics.verified > 0
+    : results.some((result) => result.static?.status === "verified");
+  const status: RealBenchmarkStatus =
+    results.length === 0 ||
+    metrics.eligible === 0 ||
+    metrics.runtimeErrors > 0 ||
+    results.some((result) => result.error !== null) ||
+    !hasVerified
+      ? "fail"
+      : "pass";
+  return status;
+}
+
+function validateBenchmarkNumber(value: number, name: string, max: number) {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > max) {
+    throw new Error(
+      `runRealBenchmark() ${name} must be a positive integer <= ${max}`
+    );
+  }
+}
+
+function canonicalManifestEntry(
+  entry: RealCorpusEntry,
+  verified: { sha256: string; bytes: number }
+) {
+  return {
+    id: entry.id,
+    package: entry.package,
+    version: entry.version,
+    license: entry.license,
+    licenseExpression: entry.licenseExpression,
+    licenseSource: entry.licenseSource,
+    resolvedPath: entry.resolvedPath,
+    resolvedVia: entry.resolvedVia,
+    source: {
+      kind: entry.source.kind,
+      url: entry.source.url,
+      registryUrl: entry.source.registryUrl,
+      fetchedAt: entry.source.fetchedAt,
+    },
+    file: entry.file,
+    sha256: verified.sha256,
+    bytes: verified.bytes,
+    notes: entry.notes,
+  };
+}
+
+function corpusHashOf(
+  manifest: RealCorpusManifest,
+  verified: ReadonlyMap<string, { sha256: string; bytes: number }>,
+  limit: number | null,
+  config: RealBenchmarkConfig
+) {
+  const entries = manifest.entries.map((entry) => {
+    const digest = verified.get(entry.id);
+    if (
+      !digest ||
+      digest.sha256 !== entry.sha256 ||
+      digest.bytes !== entry.bytes
+    ) {
+      throw new Error(
+        `corpus entry ${entry.id} was not verified against its manifest digest`
+      );
+    }
+    return canonicalManifestEntry(entry, digest);
+  });
+  const failures = [...manifest.failures].sort(
+    (left, right) =>
+      compareText(left.id, right.id) || compareText(left.error, right.error)
+  );
+  return sha256(
+    stableStringify({
+      schemaVersion: manifest.schemaVersion,
+      generatedAt: manifest.generatedAt,
+      maxBytes: manifest.maxBytes,
+      minBytes: manifest.minBytes,
+      entries,
+      failures,
+      limit,
+      config,
+    })
+  );
 }
 
 /**
@@ -933,31 +1171,30 @@ export async function runRealBenchmark(options: RealBenchmarkOptions = {}) {
   const maxTimerHorizonMs =
     options.maxTimerHorizonMs ?? DEFAULT_OPTIONS.maxTimerHorizonMs;
   const timeoutMs = options.timeoutMs ?? DEFAULT_OPTIONS.timeoutMs;
-
-  if (!Number.isInteger(replays) || replays <= 0) {
-    throw new Error("runRealBenchmark() replays must be a positive integer");
-  }
-
+  validateBenchmarkNumber(replays, "replays", REAL_BENCHMARK_LIMITS.maxReplays);
   if (execute && replays < 2) {
     throw new Error("runRealBenchmark() execute requires replays >= 2");
   }
-
-  if (!Number.isInteger(maxTimerHorizonMs) || maxTimerHorizonMs <= 0) {
+  validateBenchmarkNumber(
+    maxTimerHorizonMs,
+    "maxTimerHorizonMs",
+    REAL_BENCHMARK_LIMITS.maxTimerHorizonMs
+  );
+  validateBenchmarkNumber(
+    timeoutMs,
+    "timeoutMs",
+    REAL_BENCHMARK_LIMITS.maxTimeoutMs
+  );
+  if (
+    limit !== null &&
+    (!Number.isSafeInteger(limit) ||
+      limit <= 0 ||
+      limit > REAL_BENCHMARK_LIMITS.maxLimit)
+  ) {
     throw new Error(
-      "runRealBenchmark() maxTimerHorizonMs must be a positive integer"
+      `runRealBenchmark() limit must be null or a positive integer <= ${REAL_BENCHMARK_LIMITS.maxLimit}`
     );
   }
-
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    throw new Error("runRealBenchmark() timeoutMs must be a positive integer");
-  }
-
-  if (limit !== null && (!Number.isInteger(limit) || limit < 0)) {
-    throw new Error(
-      "runRealBenchmark() limit must be null or a non-negative integer"
-    );
-  }
-
   const config: RealBenchmarkConfig = {
     replays,
     maxTimerHorizonMs,
@@ -968,33 +1205,40 @@ export async function runRealBenchmark(options: RealBenchmarkOptions = {}) {
   const manifest = loadRealCorpus(root);
   const selected =
     limit === null ? manifest.entries : manifest.entries.slice(0, limit);
+  if (selected.length === 0) {
+    throw new Error(
+      "runRealBenchmark() empty selection: selected no corpus entries"
+    );
+  }
+  const verifiedEntries = new Map<string, { sha256: string; bytes: number }>();
+  for (const entry of manifest.entries) {
+    const verified = verifyBundleSource(root, entry, manifest);
+    verifiedEntries.set(entry.id, {
+      sha256: verified.sha256,
+      bytes: verified.bytes,
+    });
+  }
   const results: RealBundleResult[] = [];
-
   for (const [index, entry] of selected.entries()) {
-    const result = await measureRealBundle(root, entry, config);
-
+    const result = await measureRealBundle(root, entry, {
+      ...config,
+      minBytes: manifest.minBytes,
+      maxBytes: manifest.maxBytes,
+    });
     results.push(result);
     options.onProgress?.(index, selected.length, result);
   }
-
-  const corpusHash = sha256(
-    stableStringify(
-      manifest.entries.map((entry) => ({
-        id: entry.id,
-        sha256: entry.sha256,
-        bytes: entry.bytes,
-      }))
-    )
-  );
-
+  const metrics = summarizeRealResults(results);
+  const corpusHash = corpusHashOf(manifest, verifiedEntries, limit, config);
   return {
     schemaVersion: 1,
     engine: "cj-real-bundle-benchmark-v1",
+    status: realBenchmarkStatus(config, metrics, results),
     generatedAt: new Date().toISOString(),
     corpusHash,
     configHash: sha256(stableStringify(config)),
     config,
-    metrics: summarizeRealResults(results),
+    metrics,
     results,
   } satisfies RealBenchmarkReport;
 }
