@@ -8,13 +8,14 @@
  * this script turns each stage artifact into its own checkable CI job.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 // 阶段 artifact 文件名的唯一来源是
 // packages/verification/src/vv/stage-order.json；这里直接读取 JSON，避免
 // 断言脚本在 Node 兼容版本上依赖 TypeScript 运行时剥离。
-const { meta: STAGE_META } = JSON.parse(
+const { meta: STAGE_META, order: STAGE_ORDER } = JSON.parse(
   fs.readFileSync(
     new URL(
       "../../packages/verification/src/vv/stage-order.json",
@@ -26,6 +27,130 @@ const { meta: STAGE_META } = JSON.parse(
 const STAGE_FILES = Object.fromEntries(
   Object.entries(STAGE_META).map(([stage, meta]) => [stage, meta.file])
 );
+const HASH_PATTERN = /^[0-9a-f]{64}$/u;
+
+function sha256(text) {
+  return crypto
+    .createHash("sha256")
+    .update(String(text), "utf-8")
+    .digest("hex");
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value).sort();
+
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(",")}}`;
+  }
+
+  return JSON.stringify(value);
+}
+
+function hashJson(value) {
+  return sha256(canonicalJson(value));
+}
+
+function payloadHash(artifact) {
+  const entries = Object.entries(artifact).filter(
+    ([key]) => key !== "evidence"
+  );
+
+  return hashJson(Object.fromEntries(entries));
+}
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function verifyChain(runDir, stage) {
+  const manifestPath = path.join(runDir, "run-manifest.json");
+
+  if (!fs.existsSync(manifestPath)) {
+    fail(`Missing V&V manifest: ${manifestPath}`);
+  }
+
+  let manifest;
+  const artifacts = new Map();
+
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+  } catch (error) {
+    fail(`Cannot parse ${manifestPath}: ${error.message}`);
+  }
+
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    fail(`Malformed V&V manifest: ${manifestPath}`);
+  }
+
+  const genesis = sha256(
+    `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(manifest)}`
+  );
+  let chain = genesis;
+  const targetIndex = STAGE_ORDER.indexOf(stage);
+
+  for (const currentStage of STAGE_ORDER.slice(0, targetIndex + 1)) {
+    const artifactPath = path.join(runDir, STAGE_FILES[currentStage]);
+
+    if (!fs.existsSync(artifactPath)) {
+      fail(`Missing upstream V&V artifact: ${artifactPath}`);
+    }
+
+    let artifact;
+
+    try {
+      artifact = JSON.parse(fs.readFileSync(artifactPath, "utf-8"));
+    } catch (error) {
+      fail(`Cannot parse ${artifactPath}: ${error.message}`);
+    }
+
+    if (!artifact || typeof artifact !== "object" || Array.isArray(artifact)) {
+      fail(`Malformed V&V artifact: ${artifactPath}`);
+    }
+
+    const payload = payloadHash(artifact);
+    const expectedChain = sha256(`${chain}:${payload}`);
+    const evidence = artifact.evidence;
+
+    if (
+      !evidence ||
+      typeof evidence !== "object" ||
+      evidence.schemaVersion !== 1 ||
+      evidence.stage !== currentStage ||
+      evidence.artifact !== STAGE_FILES[currentStage] ||
+      !HASH_PATTERN.test(String(evidence.payloadHash)) ||
+      !HASH_PATTERN.test(String(evidence.chainHash))
+    ) {
+      fail(`Malformed evidence metadata in ${artifactPath}`);
+    }
+
+    if (evidence.payloadHash !== payload) {
+      fail(`Payload hash mismatch in ${artifactPath}`);
+    }
+
+    if (evidence.chainHash !== expectedChain) {
+      fail(`Chain hash mismatch in ${artifactPath}`);
+    }
+
+    if (
+      artifact.meta?.configHash !== manifest.configHash ||
+      artifact.meta?.corpusHash !== manifest.corpusHash
+    ) {
+      fail(`Artifact binding mismatch in ${artifactPath}`);
+    }
+
+    chain = expectedChain;
+    artifacts.set(currentStage, artifact);
+  }
+
+  return artifacts.get(stage) ?? null;
+}
 
 const stage = process.argv[2];
 
@@ -51,19 +176,17 @@ const runIds = fs
   .reverse();
 
 for (const runId of runIds) {
-  const artifactPath = path.join(reportsRoot, runId, STAGE_FILES[stage]);
+  const runDir = path.join(reportsRoot, runId);
+  const artifactPath = path.join(runDir, STAGE_FILES[stage]);
 
   if (!fs.existsSync(artifactPath)) {
     continue;
   }
 
-  let artifact;
+  const artifact = verifyChain(runDir, stage);
 
-  try {
-    artifact = JSON.parse(fs.readFileSync(artifactPath, "utf-8"));
-  } catch (error) {
-    console.error(`Cannot parse ${artifactPath}: ${error.message}`);
-    process.exit(1);
+  if (!artifact) {
+    fail(`Missing ${stage} artifact in verified evidence run ${runId}`);
   }
 
   const accepted =
