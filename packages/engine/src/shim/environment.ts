@@ -1,7 +1,7 @@
 import { hashJson, sha256 } from "../hash.js";
-import type { JsonObject, JsonSerializable } from "../hash.js";
+import type { JsonObject } from "../hash.js";
 import type { RuntimeLimits } from "../runtime/limits.js";
-import { resolveConfig } from "./config.js";
+import { normalizeShims, resolveConfig } from "./config.js";
 import { mulberry32 } from "./identity.js";
 import { INSTALLERS } from "./installers/index.js";
 import {
@@ -49,23 +49,10 @@ export function buildEnvironmentSource(
 ) {
   // SAFETY: resolveConfig() returns a cloned plain JSON configuration.
   const resolved = resolveConfig(config) as JsonObject;
-  let shimNames: string[];
-
-  if (options.shims === undefined) {
-    shimNames = requireStringArray(resolved.shims);
-  } else {
-    const provided: readonly string[] = options.shims;
-
-    if (
-      !Array.isArray(provided) ||
-      provided.length === 0 ||
-      !provided.every((name) => typeof name === "string")
-    ) {
-      throw new Error("config.shims must be a non-empty array");
-    }
-
-    shimNames = [...provided];
-  }
+  const shimNames =
+    options.shims === undefined
+      ? normalizeShims(resolved.shims, "config.shims")
+      : normalizeShims(options.shims, "config.shims");
 
   const selected = shimNames.map((name) => {
     if (!Object.hasOwn(INSTALLERS, name)) {
@@ -156,19 +143,6 @@ function installerParts(installer: Installer) {
 
   throw new Error("invalid installer: expected function or { main, helpers }");
 }
-
-const requireStringArray: (value: JsonSerializable | undefined) => string[] = (
-  value
-) => {
-  if (
-    !Array.isArray(value) ||
-    !value.every((item) => typeof item === "string")
-  ) {
-    throw new Error("config.shims must be a string array");
-  }
-
-  return value;
-};
 
 /** 两个运行时在启动后删除同一组临时全局变量。 */
 export const CLEANUP_SOURCE = bootstrapGlobals()
