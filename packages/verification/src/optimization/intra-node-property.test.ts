@@ -66,35 +66,153 @@ function pick<T>(random: () => number, values: readonly T[]) {
   return value;
 }
 
+type EncodeObserved = (value: Observed, seen?: Set<object>) => string;
+
 /** 标签编码：区分 NaN / -0 / undefined / 对象，避免 JSON 丢失信息。 */
-function encode(value: Observed) {
+const encode: EncodeObserved = (value, seen = new Set()) => {
   if (typeof value === "number") {
     if (Number.isNaN(value)) {
-      return "NaN";
+      return "number:NaN";
     }
-    return Object.is(value, -0) ? "-0" : String(value);
+
+    if (value === Infinity) {
+      return "number:Infinity";
+    }
+
+    if (value === -Infinity) {
+      return "number:-Infinity";
+    }
+
+    return Object.is(value, -0) ? "number:-0" : `number:${String(value)}`;
   }
 
   if (value === undefined) {
     return "undefined";
   }
 
-  if (value !== null && typeof value === "object") {
-    return "object";
+  if (value === null) {
+    return "null";
   }
 
-  return `${typeof value}:${String(value)}`;
-}
+  if (typeof value !== "object") {
+    return `${typeof value}:${String(value)}`;
+  }
+
+  if (seen.has(value)) {
+    return "cyclic";
+  }
+
+  const tag = Object.prototype.toString.call(value);
+
+  if (tag === "[object Date]") {
+    // SAFETY: Object.prototype.toString reported a Date tag for this object.
+    const date = value as Date;
+    const time = date.getTime();
+
+    return Number.isNaN(time) ? "date:Invalid" : `date:${date.toISOString()}`;
+  }
+
+  if (tag === "[object RegExp]") {
+    // SAFETY: Object.prototype.toString reported a RegExp tag for this object.
+    const pattern = value as RegExp;
+
+    return `regexp:${pattern.source}/${pattern.flags}`;
+  }
+
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      return `array:[${value.map((item) => encode(item, seen)).join(",")}]`;
+    }
+
+    // SAFETY: arrays, dates and regexps were excluded; remaining objects map keys to observed values.
+    const record = value as { readonly [key: string]: Observed };
+    const keys = Object.keys(record).sort((left, right) =>
+      left < right ? -1 : left > right ? 1 : 0
+    );
+    const fields = keys.map(
+      (key) => `${JSON.stringify(key)}:${encode(record[key], seen)}`
+    );
+
+    return `object:{${fields.join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
+};
+
+type SerializeObservedArgument = (value: Observed) => string;
+
+const serializeArgument: SerializeObservedArgument = (value) => {
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  if (value === null) {
+    return "null";
+  }
+
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) {
+      return "NaN";
+    }
+
+    if (value === Infinity) {
+      return "Infinity";
+    }
+
+    if (value === -Infinity) {
+      return "-Infinity";
+    }
+
+    return Object.is(value, -0) ? "-0" : String(value);
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+
+  if (typeof value === "string") {
+    return JSON.stringify(value);
+  }
+
+  if (typeof value === "bigint") {
+    return `${String(value)}n`;
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => serializeArgument(item)).join(",")}]`;
+  }
+
+  if (value instanceof Date) {
+    return `new Date(${serializeArgument(value.getTime())})`;
+  }
+
+  if (value instanceof RegExp) {
+    return value.toString();
+  }
+
+  // SAFETY: remaining observed objects map string keys to observed values.
+  const record = value as { readonly [key: string]: Observed };
+  const keys = Object.keys(record).sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0
+  );
+
+  return `({${keys
+    .map((key) => `${JSON.stringify(key)}:${serializeArgument(record[key])}`)
+    .join(",")}})`;
+};
 
 function observe(code: string, args: readonly Observed[]) {
   try {
     const value = vm.runInNewContext(
-      `(() => { ${code}; return f(${args.map((arg) => JSON.stringify(arg)).join(",")}); })()`,
+      `(() => { ${code}; return f(${args.map(serializeArgument).join(",")}); })()`,
       {},
       { timeout: 1000 }
     );
 
-    return `ok:${encode(value)}`;
+    // SAFETY: vm.runInNewContext returns a value produced by the observed program.
+    return `ok:${encode(value as Observed)}`;
   } catch (error) {
     return `error:${error instanceof Error ? error.name : "Error"}`;
   }
@@ -163,6 +281,21 @@ function closurePrograms(random: () => number, count: number) {
 }
 
 describe("scalar propagation · deterministic property review", () => {
+  it("distinguishes object observations and serializes undefined arguments", () => {
+    expect(observe("function f(){return {a:1,b:[1,2]}}", [])).toBe(
+      observe("function f(){return {b:[1,2],a:1}}", [])
+    );
+    expect(observe("function f(){return {a:1}}", [])).not.toBe(
+      observe("function f(){return {a:2}}", [])
+    );
+    expect(observe("function f(){return [1,2]}", [])).not.toBe(
+      observe("function f(){return {0:1,1:2}}", [])
+    );
+    expect(observe("function f(a){return arguments.length}", [undefined])).toBe(
+      "ok:number:1"
+    );
+  });
+
   it("keeps intra-node writes behaviourally equivalent", () => {
     const random = createRandom(0x5eed_1234);
     const programs = intraNodePrograms(random, 40);

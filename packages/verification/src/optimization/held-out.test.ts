@@ -108,6 +108,11 @@ const HELD_OUT: HeldOutEntry[] = [
       { name: "f", args: [false, true], expected: 4 },
     ],
   },
+  {
+    id: "undefined-argument",
+    code: "function f(a){return arguments.length}",
+    calls: [{ name: "f", args: [undefined], expected: 1 }],
+  },
 ];
 
 const TDZ = {
@@ -116,8 +121,32 @@ const TDZ = {
   throws: "ReferenceError",
 };
 
+function serializeArgument(argument: CallArg) {
+  if (argument === undefined) {
+    return "undefined";
+  }
+
+  if (typeof argument === "number") {
+    if (Number.isNaN(argument)) {
+      return "NaN";
+    }
+
+    if (argument === Infinity) {
+      return "Infinity";
+    }
+
+    if (argument === -Infinity) {
+      return "-Infinity";
+    }
+
+    return Object.is(argument, -0) ? "-0" : String(argument);
+  }
+
+  return JSON.stringify(argument);
+}
+
 function observe(code: string, call: HeldOutCall) {
-  const args = call.args.map((arg) => JSON.stringify(arg)).join(",");
+  const args = call.args.map(serializeArgument).join(",");
   const source = `(() => { ${code}; return (${call.name})(${args}); })()`;
 
   try {
