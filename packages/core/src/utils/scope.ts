@@ -95,26 +95,49 @@ export function isNonWritableGlobalBinding(
   );
 }
 
-/** 程序作用域的可写绑定是否可能被间接动态代码改写。 */
+/** 程序作用域的可写绑定是否可能被动态代码改写。 */
 export function isGlobalBindingWritableByDynamicCode(
   binding: Binding | null | undefined,
-  taint: { readonly hasDynamicCode?: boolean } | null | undefined
+  taint:
+    | {
+        readonly hasDynamicCode?: boolean;
+        readonly hasDirectEval?: boolean;
+      }
+    | null
+    | undefined
 ) {
-  if (!binding || taint?.hasDynamicCode !== true) {
+  if (!binding) {
+    return false;
+  }
+
+  const hasDirectEval = taint?.hasDirectEval === true;
+  const hasDynamicCode = taint?.hasDynamicCode === true;
+
+  if (!hasDirectEval && !hasDynamicCode) {
     return false;
   }
 
   const scopePath = binding.scope.path;
 
-  if (!scopePath.isProgram() || scopePath.node.sourceType === "module") {
+  if (!scopePath.isProgram()) {
     return false;
   }
 
-  return (
-    binding.kind === "var" ||
-    binding.kind === "let" ||
-    binding.kind === "hoisted"
-  );
+  if (
+    binding.kind !== "var" &&
+    binding.kind !== "let" &&
+    binding.kind !== "hoisted"
+  ) {
+    return false;
+  }
+
+  // 模块绑定不受间接 eval / Function 改写；只有模块内的直接 eval
+  // 才能访问并改写顶层 var / let / 函数声明绑定。
+  if (scopePath.node.sourceType === "module") {
+    return hasDirectEval;
+  }
+
+  return true;
 }
 
 type BoundFunction =
