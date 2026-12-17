@@ -109,6 +109,11 @@ export function analyzeFunctionBody(functionPath: NodePath<t.Function>) {
 
       if (name === "arguments") {
         issue = reject(GUARD_STRICT_MODE, CODE_ARGUMENTS);
+        return;
+      }
+
+      if (STRICT_RESERVED.has(name)) {
+        issue = reject(GUARD_STRICT_MODE, CODE_RESERVED_IDENTIFIER);
       }
     },
     WithStatement() {
