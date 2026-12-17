@@ -1,4 +1,5 @@
 import type { JsonObject, JsonSerializable } from "../../hash.js";
+import { describeValue } from "../../runtime/serialize.js";
 import type { DecodedValue } from "../../runtime/serialize.js";
 
 /** Guest value crossing the probe evidence boundary. */
@@ -47,12 +48,15 @@ export interface ProbeNavigatorConfig extends JsonObject {
   readonly language: string;
   readonly languages: readonly string[];
   readonly hardwareConcurrency: number;
+  readonly productSub?: string;
+  readonly plugins?: readonly string[];
 }
 
 /** 探针执行时可见的完整配置。 */
 export interface ProbeConfig extends JsonObject {
   readonly seed: number;
   readonly profile: string;
+  readonly locale?: string;
   readonly clock: ProbeClockConfig;
   readonly document: ProbeDocumentConfig;
   readonly screen: ProbeScreenConfig;
@@ -97,4 +101,158 @@ export function isRecord(
   const prototype = Object.getPrototypeOf(value);
 
   return prototype === Object.prototype || prototype === null;
+}
+
+function isSpecialValue(value: ProbeValue) {
+  return (
+    value instanceof Map || value instanceof Set || ArrayBuffer.isView(value)
+  );
+}
+
+function containsSpecialValue(value: ProbeValue, seen: Set<object>): boolean {
+  if (isSpecialValue(value)) {
+    return true;
+  }
+
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+
+  if (seen.has(value)) {
+    return false;
+  }
+
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index++) {
+        if (containsSpecialValue(value[index], seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (isRecord(value)) {
+      for (const key of Object.keys(value)) {
+        if (containsSpecialValue(value[key], seen)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function renderSpecialMap(value: Map<DecodedValue, DecodedValue>) {
+  const entries: string[] = [];
+
+  for (const [key, item] of value) {
+    entries.push(`${describeProbeValue(key)} => ${describeProbeValue(item)}`);
+  }
+
+  return `Map(${entries.join(", ")})`;
+}
+
+function renderSpecialSet(value: Set<DecodedValue>) {
+  const items: string[] = [];
+
+  for (const item of value) {
+    items.push(describeProbeValue(item));
+  }
+
+  return `Set(${items.join(", ")})`;
+}
+
+function renderTypedArray(value: ProbeValue & ArrayBufferView) {
+  if (value instanceof DataView) {
+    return `DataView(${value.byteLength})`;
+  }
+
+  const tag = Object.prototype.toString.call(value).slice(8, -1);
+  const items: string[] = [];
+
+  for (const key of Object.keys(value)) {
+    const element = Reflect.get(value, key);
+
+    if (typeof element === "number" || typeof element === "bigint") {
+      items.push(typeof element === "bigint" ? `${element}n` : String(element));
+    }
+  }
+
+  return `${tag}([${items.join(", ")}])`;
+}
+
+function renderSpecialValue(value: ProbeValue, seen: Set<object>): string {
+  if (value === null || typeof value !== "object") {
+    return describeValue(value);
+  }
+
+  if (isSpecialValue(value)) {
+    if (value instanceof Map) {
+      return renderSpecialMap(value);
+    }
+    if (value instanceof Set) {
+      return renderSpecialSet(value);
+    }
+    // SAFETY: isSpecialValue() established that value is an ArrayBuffer view.
+    return renderTypedArray(value as ProbeValue & ArrayBufferView);
+  }
+
+  if (value instanceof Date || value instanceof RegExp) {
+    return describeValue(value);
+  }
+
+  if (seen.has(value)) {
+    return "[Circular]";
+  }
+
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      const parts: string[] = [];
+      for (let index = 0; index < value.length; index++) {
+        const item = value[index];
+        parts.push(
+          index in value && item !== undefined
+            ? renderSpecialValue(item, seen)
+            : "null"
+        );
+      }
+      return `[${parts.join(",")}]`;
+    }
+
+    if (isRecord(value)) {
+      const parts: string[] = [];
+      for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (item === undefined) {
+          continue;
+        }
+        parts.push(`${JSON.stringify(key)}:${renderSpecialValue(item, seen)}`);
+      }
+      return `{${parts.join(",")}}`;
+    }
+
+    return describeValue(value);
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
+ * Extend the host value description with stable Map / Set / typed-array
+ * content so probe evidence hashes and `actual` strings do not collapse them.
+ */
+export function describeProbeValue(value: ProbeValue) {
+  if (!containsSpecialValue(value, new Set())) {
+    return describeValue(value);
+  }
+
+  return renderSpecialValue(value, new Set());
 }

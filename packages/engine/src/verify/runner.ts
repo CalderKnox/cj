@@ -2,8 +2,9 @@ import { hashJson } from "../hash.js";
 import type { JsonSerializable } from "../hash.js";
 import type { EngineEvaluation, EngineSandbox } from "../runtime/contracts.js";
 import type { ThrownDescription } from "../runtime/result.js";
-import { describeValue } from "../runtime/serialize.js";
 import { PROBES, PROBE_SET_HASH } from "./probes/index.js";
+import { createProbeStateController } from "./probes/state.js";
+import { describeProbeValue } from "./probes/types.js";
 import type {
   Probe,
   ProbeConfig,
@@ -59,9 +60,9 @@ export function runProbes(
 ) {
   const isolateState = hasLiveEnvironment(sandbox);
   const probes = options.probes ?? PROBES;
-  const state: ProbeState = isolateState
-    ? captureProbeState(sandbox)
-    : { baselineGlobals: null, title: null };
+  const controller = isolateState ? createProbeStateController(sandbox) : null;
+  const state: ProbeState | null =
+    isolateState && !controller ? captureProbeState(sandbox) : null;
   const started = Date.now();
   const results: ProbeResult[] = [];
 
@@ -70,10 +71,17 @@ export function runProbes(
       continue;
     }
 
-    results.push(runProbe(sandbox, probe));
+    controller?.begin();
 
-    if (isolateState) {
-      restoreProbeState(sandbox, state);
+    try {
+      results.push(runProbe(sandbox, probe));
+    } finally {
+      if (controller) {
+        controller.end();
+        drainAsyncError(sandbox);
+      } else if (state) {
+        restoreProbeState(sandbox, state);
+      }
     }
   }
 
@@ -182,8 +190,10 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
       break;
     }
 
-    if (!outcome || typeof outcome !== "object") {
-      failureReason = "evaluation returned an invalid outcome";
+    const invalidOutcome = outcomeValidationError(outcome);
+
+    if (invalidOutcome) {
+      failureReason = invalidOutcome;
       failed = true;
       break;
     }
@@ -215,7 +225,7 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
 
     if (!outcome.ok || outcome.error) {
       failureReason = outcome.error
-        ? `${outcome.error.name}: ${outcome.error.message}`
+        ? outcomeErrorText(outcome.error)
         : "evaluation failed";
       failed = true;
       break;
@@ -279,14 +289,63 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
     description: probe.description ?? "",
     status,
     expected: probe.expected ?? probe.description ?? "",
-    actual: describeValue(last ? last.value : undefined),
-    valuesHash: hashJson(values.map((value) => describeValue(value))),
+    actual: describeProbeValue(last ? last.value : undefined),
+    valuesHash: hashJson(values.map((value) => describeProbeValue(value))),
     reason,
     durationMs: Date.now() - started,
     truncated,
     timedOut,
     asyncError,
   };
+}
+
+function outcomeValidationError(outcome: EngineEvaluation | null | undefined) {
+  if (typeof outcome !== "object" || outcome === null) {
+    return "evaluation returned an invalid outcome";
+  }
+
+  const logs = Reflect.get(outcome, "logs");
+  if (logs !== undefined && !Array.isArray(logs)) {
+    return "evaluation returned invalid logs";
+  }
+
+  if (Array.isArray(logs)) {
+    for (const entry of logs) {
+      if (
+        typeof entry !== "object" ||
+        entry === null ||
+        typeof Reflect.get(entry, "level") !== "string" ||
+        typeof Reflect.get(entry, "text") !== "string"
+      ) {
+        return "evaluation returned invalid log entry";
+      }
+    }
+  }
+
+  const ok = Reflect.get(outcome, "ok");
+  if (ok !== undefined && typeof ok !== "boolean") {
+    return "evaluation returned invalid ok flag";
+  }
+  const truncated = Reflect.get(outcome, "truncated");
+  if (truncated !== undefined && typeof truncated !== "boolean") {
+    return "evaluation returned invalid truncated flag";
+  }
+  const timedOut = Reflect.get(outcome, "timedOut");
+  if (timedOut !== undefined && typeof timedOut !== "boolean") {
+    return "evaluation returned invalid timedOut flag";
+  }
+
+  return null;
+}
+
+function outcomeErrorText(error: EngineEvaluation["error"]) {
+  if (typeof error === "object" && error !== null) {
+    const name = Reflect.get(error, "name");
+    const message = Reflect.get(error, "message");
+    return `${String(name ?? "Error")}: ${String(message ?? "")}`;
+  }
+
+  return `Error: ${String(error)}`;
 }
 
 function selectAsyncError(
