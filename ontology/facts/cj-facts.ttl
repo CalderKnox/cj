@@ -2065,6 +2065,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     cj:strictMode true ;
     cj:minTests 4500 ;
     cj:evidence "packages/verification/src/vv/config.ts validates positive safe integers for reconstruction count, seed and bound; packages/verification/src/vv/hardening.test.ts covers the safe integer boundary" ;
+    cj:evidence "packages/verification/src/vv/evidence.ts#persistStage writes the artifact before publishing the next chain in both the fresh writer and cli.ts rerun writer; packages/verification/src/vv/hardening.test.ts checks failed writes and retry" ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;

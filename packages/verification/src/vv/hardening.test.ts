@@ -10,11 +10,12 @@ import { hasValidLintReport } from "./checks/lint.js";
 import { syntaxLane } from "./checks/syntax.js";
 import { parseVvArgs, runVvCli } from "./cli.js";
 import type { CorpusCase } from "./corpus/index.js";
+import { computePayloadHash } from "./evidence.js";
 import type { StageArtifact } from "./evidence.js";
 import { collectEnvironment, collectWorktree } from "./harness/environment.js";
 import type { VvEnvironment } from "./harness/environment.js";
 import { execute } from "./harness/execute.js";
-import { describeValue, hashJson } from "./harness/stable.js";
+import { describeValue, hashJson, sha256 } from "./harness/stable.js";
 import type { TestRunner } from "./harness/test-runner.js";
 import {
   DEFAULT_CONFIG,
@@ -1077,5 +1078,45 @@ describe("worktree, lint report, floor and scoreboard hardening", () => {
     await expect(runScoreboard([], { threshold: Number.NaN })).rejects.toThrow(
       "threshold"
     );
+  });
+});
+
+describe("V&V evidence writer persistence", () => {
+  it("only advances the chain after manifest and stage writes succeed", () => {
+    const outDir = makeTempDir();
+    const configHash = hashJson(makeConfig());
+    const corpusHash = hashCorpus(CASES);
+    const writer = createEvidenceWriter({ outDir, configHash, corpusHash });
+    const manifest = { configHash, corpusHash, stages: ["detect"] };
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const stageFile = path.join(outDir, "01-detect.json");
+    const detect = { stage: "detect", status: "pass" };
+
+    const initial = writer.chainHash;
+    fs.mkdirSync(manifestFile);
+    expect(() => writer.writeManifest(manifest)).toThrow("run-manifest.json");
+    expect(writer.chainHash).toBe(initial);
+    expect(fs.readdirSync(outDir)).toEqual(["run-manifest.json"]);
+    expect(manifest).not.toHaveProperty("writtenAt");
+    expect(() => writer.writeStage("detect", detect)).toThrow(
+      "run-manifest.json must be written"
+    );
+    fs.rmSync(manifestFile, { recursive: true });
+    writer.writeManifest(manifest);
+    const genesis = writer.chainHash;
+
+    fs.mkdirSync(stageFile);
+    expect(() => writer.writeStage("detect", detect)).toThrow("01-detect.json");
+    expect(writer.artifacts).toEqual([]);
+    expect(writer.chainHash).toBe(genesis);
+
+    fs.rmSync(stageFile, { recursive: true });
+    writer.writeStage("detect", detect);
+    const persisted = loadArtifacts(outDir).detect;
+    expect(writer.artifacts).toEqual(["detect"]);
+    expect(writer.chainHash).toBe(
+      sha256(`${genesis}:${computePayloadHash(persisted)}`)
+    );
+    expect(persisted?.evidence?.chainHash).toBe(writer.chainHash);
   });
 });

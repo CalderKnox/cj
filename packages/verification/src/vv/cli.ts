@@ -16,7 +16,6 @@ import type {
   StageArtifact,
 } from "./evidence.js";
 import {
-  EVIDENCE_SCHEMA_VERSION,
   computePayloadHash,
   createEvidenceWriter,
   createRunId,
@@ -24,6 +23,9 @@ import {
   genesisHash,
   loadArtifacts,
   loadManifest,
+  persistStage,
+  writeJsonAtomic,
+  writeTextAtomic,
 } from "./evidence.js";
 import { collectEnvironment } from "./harness/environment.js";
 import type { VvEnvironment } from "./harness/environment.js";
@@ -833,8 +835,12 @@ function createExistingEvidenceWriter({
     },
 
     writeManifest(manifest) {
-      manifest.writtenAt = new Date().toISOString();
-      writeJsonAtomic(path.join(outDir, "run-manifest.json"), manifest);
+      const writtenAt = new Date().toISOString();
+      writeJsonAtomic(path.join(outDir, "run-manifest.json"), {
+        ...manifest,
+        writtenAt,
+      });
+      manifest.writtenAt = writtenAt;
     },
 
     writeStage(stage, result) {
@@ -842,31 +848,14 @@ function createExistingEvidenceWriter({
         throw new Error(`Unknown V&V stage: ${String(stage)}`);
       }
 
-      const payloadHash = computePayloadHash(result);
       const previous = previousChainHash(artifacts, stage, genesis);
-
-      chain = sha256(`${previous}:${payloadHash}`);
-
+      const saved = persistStage(outDir, stage, result, previous);
+      chain = saved.chainHash;
+      artifacts[stage] = saved.result;
       if (!written.includes(stage)) {
         written.push(stage);
       }
-
-      const finalResult: StageArtifact = {
-        ...result,
-        evidence: {
-          schemaVersion: EVIDENCE_SCHEMA_VERSION,
-          stage,
-          payloadHash,
-          chainHash: chain,
-          artifact: stageFile(stage),
-          writtenAt: new Date().toISOString(),
-        },
-      };
-
-      artifacts[stage] = finalResult;
-      writeJsonAtomic(path.join(outDir, stageFile(stage)), finalResult);
-
-      return { result: finalResult, chainHash: chain };
+      return saved;
     },
 
     writeSummary(markdown) {
@@ -926,8 +915,8 @@ function rebaseExistingChain(
       evidence: { ...artifact.evidence, chainHash: chain },
     };
 
-    artifacts[stage] = updated;
     writeJsonAtomic(path.join(outDir, stageFile(stage)), updated);
+    artifacts[stage] = updated;
   }
 }
 
@@ -963,27 +952,6 @@ function previousChainHash(
   }
 
   return genesis;
-}
-
-function writeJsonAtomic(
-  file: string,
-  value: EvidenceManifest | StageArtifact
-) {
-  writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-function writeTextAtomic(file: string, contents: string) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp-${process.pid}`;
-
-  try {
-    fs.writeFileSync(temporary, contents, "utf-8");
-    fs.renameSync(temporary, file);
-  } finally {
-    if (fs.existsSync(temporary)) {
-      fs.rmSync(temporary, { force: true });
-    }
-  }
 }
 
 function resolveOutFile(outDir: string, name: string) {

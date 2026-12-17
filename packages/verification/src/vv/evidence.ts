@@ -908,6 +908,32 @@ export function computeChain(
   return { genesis, chainHash: chain, steps };
 }
 
+/** 新运行与重跑共用同一证据信封；落盘成功后调用方才能更新链。 */
+export function persistStage(
+  outDir: string,
+  stage: StageName,
+  result: StageArtifact,
+  previous: string
+) {
+  const payloadHash = computePayloadHash(result);
+  const nextChain = sha256(`${previous}:${payloadHash}`);
+
+  const finalResult: StageArtifact = {
+    ...result,
+    evidence: {
+      schemaVersion: EVIDENCE_SCHEMA_VERSION,
+      stage,
+      payloadHash,
+      chainHash: nextChain,
+      artifact: stageFile(stage),
+      writtenAt: new Date().toISOString(),
+    } satisfies BaseArtifactEvidence,
+  };
+
+  writeJsonAtomic(path.join(outDir, stageFile(stage)), finalResult);
+  return { result: finalResult, chainHash: nextChain };
+}
+
 /**
  * 证据写入器。每次只追加当前阶段，并把链式哈希写入 artifact.evidence。
  */
@@ -940,15 +966,18 @@ export function createEvidenceWriter({
         );
       }
 
-      manifest.writtenAt = new Date().toISOString();
-      refreshManifestBaseline(manifest);
-      manifestHash = computeManifestDigest(manifest);
-      chain = genesisHash({
+      const next = { ...manifest, writtenAt: new Date().toISOString() };
+      refreshManifestBaseline(next);
+      const nextManifestHash = computeManifestDigest(next);
+      const nextChain = genesisHash({
         configHash,
         corpusHash,
-        manifestDigest: manifestHash,
+        manifestDigest: nextManifestHash,
       });
-      writeJsonFile(path.join(outDir, MANIFEST_FILE), manifest);
+      writeJsonAtomic(path.join(outDir, MANIFEST_FILE), next);
+      Object.assign(manifest, next);
+      manifestHash = nextManifestHash;
+      chain = nextChain;
     },
 
     writeStage(stage, result) {
@@ -962,25 +991,11 @@ export function createEvidenceWriter({
         );
       }
 
-      const payloadHash = computePayloadHash(result);
-      chain = sha256(`${chain}:${payloadHash}`);
+      const saved = persistStage(outDir, stage, result, chain);
+      chain = saved.chainHash;
       artifacts.push(stage);
 
-      const finalResult: StageArtifact = {
-        ...result,
-        evidence: {
-          schemaVersion: EVIDENCE_SCHEMA_VERSION,
-          stage,
-          payloadHash,
-          chainHash: chain,
-          artifact: stageFile(stage),
-          writtenAt: new Date().toISOString(),
-        } satisfies BaseArtifactEvidence,
-      };
-
-      writeJsonFile(path.join(outDir, stageFile(stage)), finalResult);
-
-      return { result: finalResult, chainHash: chain };
+      return saved;
     },
 
     writeSummary(markdown) {
@@ -1023,7 +1038,7 @@ export function loadArtifacts(outDir: string) {
     }
 
     // SAFETY: artifacts in the evidence directory are written by
-    // writeStage()/writeJsonFile(); malformed JSON still throws above.
+    // writeStage()/writeJsonAtomic(); malformed JSON still throws above.
     artifacts[stage] = parsed as StageArtifact;
   }
 
@@ -1161,17 +1176,33 @@ function safeRealpath(target: string) {
   }
 }
 
-function writeJsonFile(file: string, value: StageArtifact | EvidenceManifest) {
+/** 按证据目录约定的缩进与末尾换行写入 manifest 或阶段产物。 */
+export function writeJsonAtomic(
+  file: string,
+  value: EvidenceManifest | StageArtifact
+) {
+  writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** 在目标目录写入临时文件后以重命名替换，失败时清理临时文件。 */
+export function writeTextAtomic(file: string, contents: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf-8");
-  fs.renameSync(temporary, file);
+
+  try {
+    fs.writeFileSync(temporary, contents, "utf-8");
+    fs.renameSync(temporary, file);
+  } finally {
+    if (fs.existsSync(temporary)) {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
 }
 
 function readJsonFile<T>(file: string) {
   try {
     // SAFETY: every JSON document under the evidence directory is written by
-    // writeJsonFile() in this module, so the requested artifact / manifest
+    // writeJsonAtomic() in this module, so the requested artifact / manifest
     // shape is the document contract; malformed JSON still throws below.
     return JSON.parse(fs.readFileSync(file, "utf-8")) as T;
   } catch (error) {
