@@ -540,8 +540,8 @@ const CONFIG_RULES = {
     },
   },
   reconstruction: {
-    count: assertPositiveInteger,
-    seed: assertPositiveInteger,
+    count: assertPositiveSafeInteger,
+    seed: assertPositiveSafeInteger,
     tier: assertTier,
     includeCff: assertBoolean,
     includeNativeSource: assertBoolean,
@@ -564,7 +564,7 @@ const CONFIG_RULES = {
     includeAsyncAwait: assertBoolean,
     includeClass: assertBoolean,
     includeTypeScriptHelpers: assertBoolean,
-    bound: assertPositiveInteger,
+    bound: assertPositiveSafeInteger,
     canonicalExactRate: assertRate,
     oraclePassRate: assertRate,
     certificatePassRate: assertRate,
@@ -1077,6 +1077,15 @@ function assertPositiveInteger(
   location: string
 ) {
   assertInteger(value, location, 1);
+}
+
+function assertPositiveSafeInteger(
+  value: ConfigValue | undefined,
+  location: string
+) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${location} must be a positive safe integer`);
+  }
 }
 
 function assertNonNegativeInteger(

@@ -293,6 +293,26 @@ function makeIo() {
 }
 
 describe("config prototype and schema hardening", () => {
+  it("rejects unsafe reconstruction integers before running the benchmark", () => {
+    const file = path.join(makeTempDir(), "config.json");
+
+    for (const field of ["count", "seed", "bound"] as const) {
+      fs.writeFileSync(
+        file,
+        `{"reconstruction":{"${field}":9007199254740993}}`
+      );
+      expect(() => loadConfig({ file })).toThrow(`reconstruction.${field}`);
+
+      fs.writeFileSync(
+        file,
+        `{"reconstruction":{"${field}":9007199254740991}}`
+      );
+      expect(loadConfig({ file }).config.reconstruction[field]).toBe(
+        Number.MAX_SAFE_INTEGER
+      );
+    }
+  });
+
   it("rejects prototype keys instead of merging them into config", () => {
     expect(() =>
       mergeConfig(

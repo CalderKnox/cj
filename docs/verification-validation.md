@@ -177,6 +177,8 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 ### 5.3 验证 Verification
 
+`reconstruction.count`、`seed`、`bound` 在配置加载时必须是正安全整数，避免 JSON 数值舍入后才在重建基准运行时失败。
+
 每个 case 执行的检查：
 
 | check               | 内容                                                |

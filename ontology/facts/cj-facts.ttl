@@ -2064,6 +2064,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:strictMode true ;
     cj:minTests 4500 ;
+    cj:evidence "packages/verification/src/vv/config.ts validates positive safe integers for reconstruction count, seed and bound; packages/verification/src/vv/hardening.test.ts covers the safe integer boundary" ;
     cj:hasStage cj:detectStage , cj:testStage , cj:verifyStage , cj:evaluateStage ,
         cj:confirmStage , cj:acceptStage ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
