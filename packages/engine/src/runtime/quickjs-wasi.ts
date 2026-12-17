@@ -11,9 +11,17 @@ let wasmModulePromise: Promise<WebAssembly.Module> | null = null;
 
 /** 加载并编译一次 quickjs-wasi 的 WASM 模块。 */
 export function loadQuickJSWasm() {
-  wasmModulePromise ??= readFile(
-    new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))
-  ).then((bytes) => WebAssembly.compile(bytes));
+  if (wasmModulePromise === null) {
+    const pending = readFile(
+      new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))
+    ).then((bytes) => WebAssembly.compile(bytes));
+    wasmModulePromise = pending;
+    void pending.catch(() => {
+      if (wasmModulePromise === pending) {
+        wasmModulePromise = null;
+      }
+    });
+  }
 
   return wasmModulePromise;
 }
