@@ -156,11 +156,24 @@ export async function createSandbox(options: SandboxOptions = {}) {
         return 0;
       }
 
+      if (!Number.isFinite(ms) || ms < 0) {
+        return 0;
+      }
+
       return instance.advance(ms);
     },
 
     drain(horizonMs: number, maxCallbacks: number) {
       if (disposed) {
+        return { fired: 0, truncated: true, pending: 0 };
+      }
+
+      if (
+        !Number.isFinite(horizonMs) ||
+        horizonMs < 0 ||
+        !Number.isSafeInteger(maxCallbacks) ||
+        maxCallbacks < 0
+      ) {
         return { fired: 0, truncated: true, pending: 0 };
       }
 
