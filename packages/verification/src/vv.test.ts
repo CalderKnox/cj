@@ -1988,7 +1988,7 @@ describe("test corpus floor", () => {
   it("pins minTests near the current suite size", () => {
     const { config } = loadConfig({ cwd: process.cwd() });
 
-    expect(config.test.minTests).toBeGreaterThanOrEqual(1700);
+    expect(config.test.minTests).toBeGreaterThanOrEqual(4400);
   });
 
   it("rejects acceptance when the suite shrinks below the floor", async () => {
