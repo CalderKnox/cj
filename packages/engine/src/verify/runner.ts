@@ -1,6 +1,7 @@
 import { hashJson } from "../hash.js";
 import type { JsonSerializable } from "../hash.js";
 import type { EngineEvaluation, EngineSandbox } from "../runtime/contracts.js";
+import type { ThrownDescription } from "../runtime/result.js";
 import { describeValue } from "../runtime/serialize.js";
 import { PROBES, PROBE_SET_HASH } from "./probes/index.js";
 import type {
@@ -10,6 +11,8 @@ import type {
   ProbeStep,
   ProbeValue,
 } from "./probes/types.js";
+
+const BUILT_IN_PROBES: readonly Probe[] = PROBES;
 
 interface RunProbeOptions {
   readonly probes?: readonly Probe[];
@@ -26,6 +29,9 @@ interface ProbeResult {
   readonly valuesHash: string;
   readonly reason: string | null;
   readonly durationMs: number;
+  readonly truncated: boolean;
+  readonly timedOut: boolean;
+  readonly asyncError: string | null;
 }
 
 interface ProbeGroup {
@@ -34,18 +40,28 @@ interface ProbeGroup {
   failed: number;
 }
 
+interface ProbeState {
+  readonly baselineGlobals: readonly string[] | null;
+  readonly title: string | null;
+}
+
 /**
  * 在一个 sandbox 上执行探针集合，产出可哈希的证据。
  *
  * 每个探针可以是一段 `code`，也可以是若干 `steps`；step 的
- * `advanceMs` 在求值 **之前** 推进虚拟时钟。
- *
+ * `advanceMs` 在求值 **之前** 推进虚拟时钟。只有无错误、未截断、
+ * 未超时且没有任何异步错误的求值才算干净通过。内置探针集在结束后
+ * 恢复文档标题与新增全局，避免同一 sandbox 的重复 / 过滤运行互相污染。
  */
 export function runProbes(
   sandbox: EngineSandbox,
   options: RunProbeOptions = {}
 ) {
+  const isolateState = hasLiveEnvironment(sandbox);
   const probes = options.probes ?? PROBES;
+  const state: ProbeState = isolateState
+    ? captureProbeState(sandbox)
+    : { baselineGlobals: null, title: null };
   const started = Date.now();
   const results: ProbeResult[] = [];
 
@@ -55,6 +71,10 @@ export function runProbes(
     }
 
     results.push(runProbe(sandbox, probe));
+
+    if (isolateState) {
+      restoreProbeState(sandbox, state);
+    }
   }
 
   const passed = results.filter((entry) => entry.status === "pass").length;
@@ -90,13 +110,27 @@ export function runProbes(
     groups,
     results,
     digest: hashJson(
-      results.map(({ id, status, actual, reason, valuesHash }) => ({
-        id,
-        status,
-        actual,
-        reason,
-        valuesHash,
-      }))
+      results.map(
+        ({
+          id,
+          status,
+          actual,
+          reason,
+          valuesHash,
+          truncated,
+          timedOut,
+          asyncError,
+        }) => ({
+          id,
+          status,
+          actual,
+          reason,
+          valuesHash,
+          truncated,
+          timedOut,
+          asyncError,
+        })
+      )
     ),
   };
 }
@@ -107,37 +141,113 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
   const values: ProbeValue[] = [];
   const logs: JsonSerializable[] = [];
   let last: EngineEvaluation | null = null;
-  let failure: EngineEvaluation["error"] = null;
+  let truncated = false;
+  let timedOut = false;
+  let asyncError: string | null = null;
+  let failureReason: string | null = null;
+  let failed = false;
   const started = Date.now();
 
   for (const step of steps) {
     if (step.advanceMs) {
-      sandbox.advance(step.advanceMs);
+      try {
+        sandbox.advance(step.advanceMs);
+      } catch (error) {
+        failureReason = `advance failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`;
+        failed = true;
+        break;
+      }
+
+      const advanceAsync = selectAsyncError(probe, [drainAsyncError(sandbox)]);
+
+      if (advanceAsync) {
+        asyncError ??= asyncErrorText(advanceAsync);
+        failureReason = `async error: ${asyncError}`;
+        failed = true;
+        break;
+      }
     }
 
-    const outcome = sandbox.evaluate(step.code);
+    let outcome: EngineEvaluation;
+
+    try {
+      outcome = sandbox.evaluate(step.code);
+    } catch (error) {
+      failureReason = `evaluation failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      failed = true;
+      break;
+    }
+
+    if (!outcome || typeof outcome !== "object") {
+      failureReason = "evaluation returned an invalid outcome";
+      failed = true;
+      break;
+    }
 
     for (const entry of outcome.logs ?? []) {
       logs.push(entry);
     }
 
     last = outcome;
+    truncated ||= Boolean(outcome.truncated);
+    timedOut ||= Boolean(outcome.timedOut);
 
-    if (!outcome.ok) {
-      failure = outcome.error;
-      values.push(undefined);
+    const stepAsync = selectAsyncError(probe, [
+      outcome.asyncError ?? null,
+      drainAsyncError(sandbox),
+    ]);
+
+    if (stepAsync) {
+      asyncError ??= asyncErrorText(stepAsync);
+    }
+
+    values.push(outcome.ok ? outcome.value : undefined);
+
+    if (outcome.timedOut) {
+      failureReason = "evaluation timed out";
+      failed = true;
       break;
     }
 
-    values.push(outcome.value);
+    if (!outcome.ok || outcome.error) {
+      failureReason = outcome.error
+        ? `${outcome.error.name}: ${outcome.error.message}`
+        : "evaluation failed";
+      failed = true;
+      break;
+    }
+
+    if (outcome.truncated) {
+      failureReason = "evaluation truncated";
+      failed = true;
+      break;
+    }
+
+    if (stepAsync) {
+      failureReason = `async error: ${asyncError}`;
+      failed = true;
+      break;
+    }
+  }
+
+  if (!failed) {
+    const trailingAsync = selectAsyncError(probe, [drainAsyncError(sandbox)]);
+
+    if (trailingAsync) {
+      asyncError ??= asyncErrorText(trailingAsync);
+      failureReason = `async error: ${asyncError}`;
+      failed = true;
+    }
   }
 
   let status: ProbeResult["status"] = "fail";
-  let reason: string | null = null;
+  let reason: string | null = failureReason;
 
-  if (failure) {
-    reason = `${failure.name}: ${failure.message}`;
-  } else if (last) {
+  if (!failed && last) {
     try {
       // SAFETY: createSandbox() validates and materializes the full shim config before probes run.
       const config = sandbox.config as ProbeConfig;
@@ -152,13 +262,14 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
 
       if (passed) {
         status = "pass";
-      } else {
+        reason = null;
+      } else if (reason === null) {
         reason = "oracle rejected the observed value";
       }
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
     }
-  } else {
+  } else if (!failed) {
     reason = "probe produced no evaluation";
   }
 
@@ -172,5 +283,177 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
     valuesHash: hashJson(values.map((value) => describeValue(value))),
     reason,
     durationMs: Date.now() - started,
+    truncated,
+    timedOut,
+    asyncError,
   };
+}
+
+function selectAsyncError(
+  probe: Probe,
+  candidates: readonly (ThrownDescription | null | undefined)[]
+) {
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    // QuickJS surfaces synchronously handled rejections through asyncError too;
+    // this built-in probe intentionally creates and catches an offline fetch rejection.
+    if (
+      probe.id === "network.fetch-rejects" &&
+      BUILT_IN_PROBES.includes(probe) &&
+      candidate.name === "TypeError" &&
+      candidate.message === "Failed to fetch"
+    ) {
+      continue;
+    }
+    return candidate;
+  }
+  return null;
+}
+
+function drainAsyncError(sandbox: EngineSandbox) {
+  try {
+    return typeof sandbox.takeAsyncError === "function"
+      ? sandbox.takeAsyncError()
+      : null;
+  } catch (error) {
+    return {
+      name: "SandboxError",
+      message: error instanceof Error ? error.message : String(error),
+      code: null,
+    } satisfies ThrownDescription;
+  }
+}
+
+function asyncErrorText(error: ThrownDescription | null | undefined) {
+  if (!error) {
+    return null;
+  }
+
+  return `${error.name}: ${error.message}`;
+}
+
+function hasLiveEnvironment(sandbox: EngineSandbox) {
+  try {
+    return (
+      typeof sandbox.environmentSource === "function" &&
+      sandbox.environmentSource().includes("var __cj_helpers")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function captureProbeState(sandbox: EngineSandbox) {
+  let baselineGlobals: readonly string[] | null = null;
+  const title = readDocumentTitle(sandbox.config);
+
+  try {
+    const outcome = sandbox.evaluate("Object.getOwnPropertyNames(globalThis)");
+
+    if (
+      outcome &&
+      outcome.ok &&
+      !outcome.truncated &&
+      !outcome.timedOut &&
+      Array.isArray(outcome.value)
+    ) {
+      const names: string[] = [];
+      for (const name of outcome.value) {
+        if (typeof name === "string") {
+          names.push(name);
+        }
+      }
+      if (names.length === outcome.value.length) {
+        baselineGlobals = names;
+      }
+    }
+  } catch {
+    baselineGlobals = null;
+  }
+
+  return { baselineGlobals, title };
+}
+
+function restoreProbeState(sandbox: EngineSandbox, state: ProbeState) {
+  if (state.baselineGlobals === null && state.title === null) {
+    return;
+  }
+
+  const baselineLiteral =
+    state.baselineGlobals === null
+      ? "null"
+      : jsonStringLiteral(state.baselineGlobals);
+  const titleLiteral =
+    state.title === null ? "null" : jsonStringLiteral(state.title);
+  const code = `(function (baseline, title) {
+    if (baseline) {
+      var keep = Object.create(null);
+      for (var i = 0; i < baseline.length; i++) keep[baseline[i]] = true;
+      var names;
+      try { names = Object.getOwnPropertyNames(globalThis); } catch (error) { names = []; }
+      for (var j = 0; j < names.length; j++) {
+        var name = names[j];
+        if (keep[name]) continue;
+        try {
+          var descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+          if (descriptor && descriptor.configurable) delete globalThis[name];
+        } catch (error) { void error; }
+      }
+    }
+    if (title !== null) {
+      try {
+        if (typeof document === "object" && document !== null) document.title = title;
+      } catch (error) { void error; }
+    }
+    return 0;
+  })(${baselineLiteral}, ${titleLiteral})`;
+
+  try {
+    sandbox.evaluate(code);
+    drainAsyncError(sandbox);
+  } catch {
+    // Probe state restoration is best effort; a failed cleanup must not turn
+    // already collected probe evidence into an uncaught host exception.
+  }
+}
+
+function readDocumentTitle(config: EngineSandbox["config"]) {
+  if (typeof config !== "object" || config === null) {
+    return null;
+  }
+
+  const documentDescriptor = Object.getOwnPropertyDescriptor(
+    config,
+    "document"
+  );
+
+  if (!documentDescriptor || !("value" in documentDescriptor)) {
+    return null;
+  }
+
+  const document = documentDescriptor.value;
+
+  if (typeof document !== "object" || document === null) {
+    return null;
+  }
+
+  const titleDescriptor = Object.getOwnPropertyDescriptor(document, "title");
+
+  return titleDescriptor &&
+    "value" in titleDescriptor &&
+    typeof titleDescriptor.value === "string"
+    ? titleDescriptor.value
+    : null;
+}
+
+function jsonStringLiteral(value: readonly string[] | string) {
+  const text = JSON.stringify(value);
+
+  if (text === undefined) {
+    throw new TypeError("probe state is not JSON-serializable");
+  }
+
+  return text.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 }

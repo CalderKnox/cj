@@ -659,6 +659,9 @@ describe("wave6 validate lane hardening", () => {
       valuesHash: "",
       reason: null,
       durationMs: 0,
+      truncated: false,
+      timedOut: false,
+      asyncError: null,
     };
   }
 
