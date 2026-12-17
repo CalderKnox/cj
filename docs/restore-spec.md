@@ -85,6 +85,8 @@
 - 形式化证明与对抗矩阵由 `packages/verification/src/rebuild/formal.test.ts` 与 `packages/verification/src/rebuild/adversarial.test.ts` 覆盖，审计的 `rebuild.audit.proofs[].laws` 记录对应定律标签（L1a/L1b/L2a/L2b/L3，由 `packages/restore/src/rebuild.ts` 的 `buildProofs()` 发出）。
 - V&V `validate/rebuild` lane 继续把重建证据纳入仓库级证据链；新增 `validate/restore` 验证闭环境等价、重放稳定性与裁决证据。
 
+恢复守卫补充（第七轮加固）：inline 通过 `packages/restore/src/transformer/inline/program-facts.ts` 在每次 Program 进入 / 退出重建动态作用域与全局成员写事实，拒绝直接 eval / Function / with 并消除跨 pass AST 缓存顺序依赖；statement / reduction 拒绝 for-head 词法声明外提、IIFE var→let 早读 TDZ、重复参数 / 参数名冲突与参数替换写目标；expression 补齐字面量一元异常、静态初始化 TDZ、延迟类字段捕获边界、脚本全局自写 / 右值折叠成员写证据、decoder mapped-arguments 静态索引守卫、函数源码强转、Error.stack、非新鲜本地别名成员写守卫与别名持久状态扩展；解码器保留本地 `arguments` 别名缓存与动态索引以兼容旋转表；class 拒绝 directive octal、反射 `Reflect.get` 方法 / 动态逃逸；async 拒绝非简单参数、动态 eval / Function、动态 define `then` 与全局反射读取；control-flow 拒绝 dropped-branch Annex B 函数声明；webpack 拒绝闭包捕获 wrapper 局部绑定；`packages/restore/src/transformer/expression/decoder-check-write-target.ts` 允许参数与 `arguments` 别名本地写入，保留其他本地别名拒绝。
+
 #### R4.1 精细化裁决日志（`audit.adjudication`）
 
 每个变换 pass 在做出 `accept` / `reject` / `defer` 判断时，把一条**纯数据**裁决写入内存日志
@@ -195,7 +197,7 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - 大数组 / 对象初始化器桩化为 `[]` / `{}`；
 - 被覆盖的原始字面量初始化器移除（`var x = "..."` → `var x`）；
 - 顶层 IIFE 表达式语句移除（替换为 `EmptyStatement`）；
-- 无参/带参 IIFE 解包为 `BlockStatement`：参数物化为块级 `let`；顶层 `var` 转为块级 `let`（嵌套 `var` 仍拒绝，因为提升目标不同）；始终拒绝 function / class / `this` / `arguments` / `eval` / `await` / `yield` / `break` / `continue` / directive；
+- 无参/带参 IIFE 解包为 `BlockStatement`：参数物化为块级 `let`；顶层 `var` 转为块级 `let`（嵌套 `var` 仍拒绝，因为提升目标不同）；第七轮起额外拒绝重复参数、参数名冲突、不安全的参数替换写目标与非 `var` 目标、提前读取 TDZ 绑定，以及 function / class / `this` / `arguments` / `eval` / `await` / `yield` / `break` / `continue` / directive；
 - 简单单 `return` 调用内联（复用 `inlineSimpleFunctions` 的受限内联）；
 - 单 `return` 的无参/字面量实参 IIFE 调用内联为返回表达式（含箭头表达式体）；语句位置的尾部 `return E` 转为 `E;` 后解包（调用返回值本来就被丢弃，`E` 的求值副作用保留）；
 - 多语句 IIFE 初始化器/赋值提升为 `var|let target; { params; body; target = E; }`；没有 return 的赋值提升写 `target = void 0`；

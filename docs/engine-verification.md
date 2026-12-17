@@ -70,13 +70,13 @@
 - 解码沙箱重放：同一源码在两个**全新 VM** 中各执行一次，只有两次结果 `Object.is` 完全一致才接受；任一失败 / 超时 / 非原始值 / 不一致都缓存为
   拒绝，绝不在两个结果中挑选。verified clean 通过 `doubleRunDirect` 把同一规则也应用到普通解码器执行。QuickJS 沙箱对并发执行数与字节预算预占并在超限时失败关闭；重放缓存以重放请求为权威，不复用单次执行缓存；失败消息统一按 `maxStringLength` 清洗。已释放沙箱后续失败统一标记 `truncated: true` 且 `code: null`，`takeAsyncError` 返回 null。
 - 第六轮加固：`packages/engine/src/runtime/vm.ts` 的调用桥改用顶层 `this[...]` 与带超时 / 删除校验的 descriptor-safe 捕获，异步错误按 sandbox realm / sink 隔离；`packages/engine/src/runtime/quickjs.ts` 的 `captureGlobal` 使用 descriptor-safe `getFunction`、中断预算与删除验证，并在调用捕获句柄前校验 VM 身份 / 释放状态，symbol throw 读取引擎符号描述；`snapshot.ts` 对定时器延迟只归一化一次、使用 descriptor-chain 与 baseline getter / 身份检查读取快照；`serialize.ts` 校验协议数组 / typed array / 对象必需字段、用非枚举 host symbol 区分解码 Error 与普通对象并清洗宿主栈；`describe.ts` / `result.ts` 修正解码错误与 Proxy 函数分类；`equivalence.ts` 比较两侧 config/runtime，`hash.ts` 遵循 JSON `toJSON` / 装箱原始值 / 受控循环 TypeError 与自有 `__proto__` 语义。`packages/engine/src/shim/config.ts` 丢弃 unsafe key 并由 href 派生 location 字段；shim prelude / serializer 使用捕获品牌检查、descriptor-safe stack 与严格 atob 填充；Date 原型链、`setFullYear`、Intl 小数 / 紧凑 / 货币 / UTC / Collator、事件 capture 身份、网络标签、WebAPI / Storage 删除与 probe 配置感知修正；probe digest 加入 `valuesHash`，`packages/engine/src/runtime/quickjs-wasi.ts` 拒绝非法 `maxStackSize`。
-- QuickJS `packages/engine/src/runtime/dump.ts` 的节点上限随显式 limits 缩放，且协议深度 / 条目预算覆盖 descriptor 包装层，避免预算外绕过。
+- QuickJS `packages/engine/src/runtime/dump.ts` 的节点上限按显式 limits 计算并夹在硬上限（`MAX_DUMP_NODES_HARD = 16_777_216`、深度 512、条目上限 1_000_000）内；协议深度 / 条目预算覆盖 descriptor 包装层，超长字符串 / 键、循环、宽度 / 节点溢出与不支持值均 fail-closed 返回 null，数组空洞计为一个节点并转为 `undefined`。
 
 ### PO-5 资源边界
 
 - 声明：执行受 `timeoutMs` / `memoryLimitBytes`（QuickJS）/ `maxSourceLength` / `maxResultDepth` / `maxResultEntries` / `maxStringLength` 约束。解码沙箱把 `timeoutMs` 换算为固定的 QuickJS 中断 tick 预算（`INTERRUPT_TICKS_PER_MS`），中断判定不读取墙钟，因此同一源码在不同机器 / 负载下得到同一结果。
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
-- 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。QuickJS 结果 / 日志 / 定时器排空经 `packages/engine/src/runtime/dump.ts` 的 descriptor-safe dump 读取，不触发 guest getter / Proxy / 原型读取并按 limits 截断；dump / 解码的协议深度与条目预算计入 descriptor 包装层（含 accessor 协议字段与 property 包装），直接嵌套 property 包装失败关闭；解码沙箱只接受原始值，失败消息按 `maxStringLength` 有界化。
+- 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。QuickJS 结果 / 日志 / 定时器排空经 `packages/engine/src/runtime/dump.ts` 的 descriptor-safe dump 读取，不触发 guest getter / Proxy / 原型读取；超限 / 循环 / 不支持值失败关闭返回 null 而非截断；dump / 解码的协议深度与条目预算计入 descriptor 包装层（含 accessor 协议字段与 property 包装），直接嵌套 property 包装失败关闭；解码沙箱只接受原始值，失败消息按 `maxStringLength` 有界化。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
   深度/条目/字符串上限；序列化调用本身也在超时保护内；宿主 `normalize` / `result` / `serialize` 边界只读数据描述符并执行同一 limits。
 
@@ -112,6 +112,13 @@
 | PO-6 | `identity.*`、`native.*`、`isolation.native-source` | — |
 | PO-7 | — | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）；lane 的 `engine/differential` 与 `engine/environment-identity` |
 | PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | — |
+
+### PO-1..PO-7 第七轮加固补充
+
+- `packages/engine/src/quickjs-sandbox.ts` 对构造选项做有限 / 有界归一化并冻结 limits（含 `stats()` 副本），同源码 `prepare` / `prepareReplays` / `evaluate` 使用 single-flight Promise，重放未完成前不会发布 direct 成功；引导脚本结果在 `finally` 释放并验证预期全局，中断预算只使用归一化值。
+- `packages/engine/src/closed.ts` 要求 `core` / `timers` / `performance` shim 并通过虚拟时钟与 performance 探针（源码上限不足以执行探针时跳过探针但保留配置 / shim 校验）；`packages/engine/src/sandbox.ts` 使用粘性 disposal Promise 并检查全部委托方法的 disposed 状态。
+- `packages/engine/src/shim/environment.ts` 按依赖顺序规范化 / 去重 shim；`packages/engine/src/shim/config.ts` 拒绝非数组 shim、非法 location scheme / 派生字段矛盾、非原始对象 / getter，并严格校验嵌套 section；`packages/engine/src/shim/installers/core.ts` 校验 bootstrap 变异后置条件，`crypto.ts` 使用真实 view 且单次读取字段，`storage.ts` 补齐 Proxy traps 与原型键保护，`timers.ts` 捕获初始 Promise / microtask 路径；`packages/engine/src/verify/runner.ts` 要求探针未截断 / 超时 / 异步错误、计入 digest 并恢复可变状态，`packages/engine/src/verify/probes/timing.ts` 使用相对时钟 / 状态无关采样。
+- `packages/engine/src/runtime/{limits,normalize,dump}.ts` 归一化安全整数预算、限制 drain 计数，并在 dump 中按安全整数边界限制深度 / 节点 / 字符串与循环；`prelude-serializer.ts` 在 guest 端按 `maxStringLength` 截断日志文本。
 
 ## 4. 形式化证明（z3）
 

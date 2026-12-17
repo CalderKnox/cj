@@ -66,6 +66,8 @@ node packages/cj/dist/cli.js target.js --analyze --cpg -o analysis.json
 - 闭包 / 跨函数绑定保留 `REF` 身份，但不发射跨函数 `REACHING_DEF`；记 `cpg-closure-cross-function` 并令 `dugComplete=false`；
 - `FLOWS_TO` 是语句内部“读取 → 定义”的保守补充，用于 `x = x + 1` / `x++` 一类切片精度；它不是 Joern 的 AST/DDG 边。
 
+- 第七轮加固：同节点 `FLOWS_TO` 仅为相同 `bindingKey` 与 `accessPath` 的 use → definition 发射，避免多变量语句产生伪流边；dug / reference-path 过滤空洞路径与错误绑定。
+
 ## 查询与切片
 
 `cpg-query.ts` 提供：

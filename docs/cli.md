@@ -8,7 +8,7 @@ pnpm cj -- <input.js> [options]
 cj <input.js> [options]
 ```
 
-所有选项的 flag、类型、取值约束、适用模式、依赖与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts) 的 `OPTION_SPECS`；未指定选项的默认值由同文件的 `createDefaultState()` 归一化。`pnpm cj -- --help` 是权威列表，本文件只解释它们如何组合。输入文件是必需的位置参数（`--help` / `--version` 除外）。
+所有选项的 flag、类型、取值约束、适用模式、依赖与帮助文本都来自同一张表 [`packages/cj/src/cli/options.ts`](../packages/cj/src/cli/options.ts) 的 `OPTION_SPECS`；未指定选项的默认值由同文件的 `createDefaultState()` 归一化。`pnpm cj -- --help` 是权威列表，本文件只解释它们如何组合。输入文件是必需的位置参数（`--help` / `--version` 除外）；`--version` 只能单独使用，不能与输入、模式或其他选项组合。
 
 ## 1. 模式
 
@@ -134,6 +134,13 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 ```
 
 未绑定、过期、被截断或与静态证明矛盾的观察会令 `complete: false`，并记录 `dynamic-unbound` / `max-dynamic-events` / `dynamic-contradiction` 等限制；指纹过期写入 `dynamic.observations.errors[].code = "dynamic-stale"`。
+
+### 5.1 第七轮加固补充
+
+- `--version` 只能单独使用；与输入、模式或其他选项组合会失败。`--restore` 要求 `--replays >= 2`，`--clean` 仍保留显式覆盖审计；所有预算 / 超时 / 重放数均有安全上限。
+- `--trace` / `--dynamic` 证据文件按字节、深度、节点数和危险键（`__proto__` / `constructor` / `prototype`）递归校验，畸形 JSON 会以退出码 1 拒绝。
+- stdout / stderr 写入统一处理同步 / 异步错误与 EPIPE；`--audit` 先校验状态白名单、矛盾字段与 rejection 结构，再与 stdout 组成事务发布：stdout 失败不会留下声称 verified 的审计文件。
+- 输出同级临时文件与备份按父目录 realpath 命名，截断 basename 并使用随机后缀；备份冲突、非 ENOENT 的 `lstat` 失败与恢复暂存失败均失败关闭。
 
 ## 6. 退出码与报告判读
 

@@ -176,6 +176,8 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 
 `NODE_FIELDS` 的每个字段恰好有一个所有者：结构（操作数、Region 或属性）或 trivia。不在 `NODE_FIELDS` 中的自有属性（注释、位置、`extra`）全部属于 trivia。字段级所有权由 `packages/analysis/src/ir-ops.ts` 的 op 表声明；类型级的覆盖记录由同一文件的 `coverageRecords()` 从 `NODE_FIELDS` 生成。
 
+- 第七轮加固：`packages/analysis/src/ir-lift.ts` 对 op 容器 / 必需属性 / 属性类型 / segment / region / 子节点做结构校验与循环 / 深度拒绝，trivia 仅允许安全非结构键并以自有属性安装，拒绝 `__proto__` / `type` 改写；`ir-core.ts` 的 `structuralDigest` 对循环 / 过深属性失败关闭并使用带类型标签的规范编码（覆盖 region / block 归属）；`ir-print.ts` 拒绝未知布局与畸形结构、渲染全部 results / 额外 regions、使用类型保留编码；`ir.ts` 拒绝跨 table 的 references 与缺失 cfg 引用。
+
 ## 8. Verifier
 
 诊断码是稳定字符串，前缀 `ir/`；按 `(opId, code)` 排序；只返回诊断，不抛异常。

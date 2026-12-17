@@ -314,6 +314,8 @@ capabilities: {
 过期豁免不生效（`waiverExpired: true`）；无效日期也不生效
 （`waiverInvalid: true`）。豁免只对失败的 criterion 生效，并记录在 `06-accept.json`。
 
+- 第七轮加固补充：`packages/verification/src/vv/checks/output-lint.ts` 拒绝全量转换失败 / 跳过导致的空 lint 结果；`api-compat.ts` 要求非空 `library` / `cli` 表面并校验 arity；`lint.ts` 校验诊断条目与退出码归因；各质量 lane 将解析失败记为 `parse-error` 失败；`lanes.ts` 校验 lane 返回形状、汇总 `warning` 严重度、拒绝缺失 summary 与空 enabled 集；`test-lanes/{differential,compilation,fuzz,property}.ts` 要求非零覆盖与有效配置，`corpus-floor.ts` 拒绝空基线 / 非正计数，`suite-groups.ts` 精确匹配相对路径；`packages/verification/src/vv/harness/execute.ts` 清洗文件名与 `file:line:col`、严格校验 base64 与受限日志数；`packages/verification/src/vv/harness/environment.ts` 区分 worktree 读取原因并记录已安装工具版本 provenance；`packages/verification/src/vv/harness/stable.ts` 拒绝 undefined / bigint 等非 JSON 根；`packages/verification/src/vv/harness/static-analysis.ts` 显式暴露生成 / 选项失败；`packages/verification/src/vv/validate/formal.ts` 为 Z3 设置超时 / 资源上限并要求最低法则 / 抽查覆盖；`packages/verification/src/vv/validate/simulation.ts` 拒绝畸形 expected / minimum 并记录分歧 provenance；`fixture-execution.ts` 为所有 evaluate 入口加超时并安全读取非 Error 抛出值；`transform-assertions.ts` 拒绝空片段 / 标记并要求等价证据与重放稳定性；`packages/verification/src/engine/report.ts` 校验运行时状态 / 计数 / 共享探针存在与 CLI 参数；`packages/verification/src/engine/sandbox-fixture.ts` 保留原始错误并附加 dispose cause。`packages/verification/src/reconstruction/fidelity.ts` 修正数组与非数组距离、regexp / 精确数值 token 与解析错误 fail-closed；`cli-output.ts` 强制序列化字符串与非零失败退出；`packages/verification/src/reconstruction/cases/contract.ts` 校验 seed / index 并对所有生成变体验证；`packages/verification/src/rebuild/helpers.ts` 的 `expectSameBehavior` 要求 ok 且未截断 / 超时；`optimization/*benchmark.ts` 严格校验参数、限制子进程资源并传播失败。
+
 ## 6. 严格模式
 
 默认 `strict: true`：

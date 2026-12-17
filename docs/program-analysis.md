@@ -153,7 +153,7 @@ const dataflow = buildDataFlow(program, { references });
 - 符号执行有路径 / 步数 / 循环预算；截断只说明“探索到此为止”，不说明 “没有更多路径”。路径已见集合使用含 SSA id / bindingKey / 对象属性 / unknown 原因的结构指纹，不会因同名或描述相同而误删可行路径；无效预算值回退默认正整数上限。解构赋值目标在 RHS 求值后失效相关绑定，成员赋值按“先对象 / 计算键，后 RHS”的求值顺序处理。`program-analysis.ts` 的符号缓存按 CFG id + 有效选项稳定键区分（seed / capturedKeys / budgets 等不同不会复用旧结果）。
 - CFG 对 `try/catch` 与 `switch` 采用保守过近似；`return` / `throw` / `break` / `continue` 的中止完成经内层 `finally` 路由，`finally` 的正常完成恢复待完成目标，`finally` 内的中止完成覆盖待完成目标，入口到 `finally` 的保守边仍保留以覆盖隐式异常；数据流结论必须与 pass 自身的守卫共同使用。
 - 污点分析不会因为“调用未知”而清除污点；只有显式 sanitizer 或可证明的
-  数值转换才会清除。动态观察层对 `maxDynamicEvents` 使用正整数归一化（非法值回退默认），非数组 `branches` / `taint` 记 `invalid-branch` / `invalid-taint` 并失败关闭；trace 的 `maxEvents` 是 calls / values / taint 共享的单一总预算。
+  数值转换才会清除，且 sanitizer 不得压制已配置的 source / sink。模式匹配归一化 `window.` / `globalThis.` / `global.` / `self.` 前缀与重复 `global:`；裸 sanitizer / sink 只匹配精确直接调用或安全方法白名单（`parseInt` / `parseFloat`，`innerHTML` / `outerHTML` / `insertAdjacentHTML`），拒绝空的 / 非字符串 / 非可迭代模式集合。动态观察层对 `maxDynamicEvents` 使用正整数归一化（非法值回退默认），非数组 `branches` / `taint` 记 `invalid-branch` / `invalid-taint` 并失败关闭；trace 的 `maxEvents` 是 calls / values / taint 共享的单一总预算。
 - 调用后，被闭包写入的外层绑定与未绑定全局会降级为 unknown / 新符号；
   调用前证明的常量不能无条件沿用到调用后。
 - 字段写入不作为根绑定重定义；闭包访问、动态成员（`[*]`）等不可见结构会
@@ -163,6 +163,8 @@ const dataflow = buildDataFlow(program, { references });
 - 符号执行第六轮加固：`implicit-effect` 标记可能执行用户代码的成员 / getter / Proxy / 强制转换 / 展开 / await / yield* / eval / with 边界并降级 complete；`implicit-throw` 覆盖 try/catch/finally 与未知隐式异常，`indeterminate-path` 标记可行性未知路径；postfix 更新结果与绑定新状态分离，模板 quasis 与绑定键进入 operator 指纹，展开 / 原型成员读取 / 复合赋值 / 可选链短路 / class 静态块与计算键按求值顺序建模，eval/with 失效全部绑定；catch 入口失效状态，return/throw 经 finally 路由到出口。抽象解释对 with/eval、静态块控制流、return/throw 参数副作用、计算键强转与 class 静态块 hazard 保守失效；约束求解对对称相等、常量左项及 typeof/type/nullish/NaN/truthiness 跨类别冲突做校验（`constraint-type-value-conflict` / `constraint-nullish-conflict` / `constraint-truthiness-conflict` / `constraint-type-conflict` / `constraint-equality-conflict` / `constraint-value-conflict`）。
 - 源码自省（`Function.prototype.toString`、栈行列）不在任何等价性保证内。
 - 分析报告排序使用 UTF-16 码元而非 locale；summary 的 byLayer / byCode 键按确定性顺序输出。
+
+- 第七轮加固：taint 规格归一化 `window.` / `globalThis.` / `global.` / `self.` 前缀与重复 `global:`，裸 sanitizer / sink 不再匹配任意成员路径（仅精确全局调用与安全方法白名单，sanitizer 不得压制 sink/source）；非法的 source/sink 集合显式拒绝。taint header 合并递归自调用 seeds，校验 callgraph 边端点并记录 `callgraph-incomplete`；entryState 校验 sources / provenance / flags；call boundary 在无法验证 capturedKeys 时失效全部绑定；callgraph `maxCalls` 严格正整数并拒绝悬空目标（`dangling-target`）。`lattice.ts` 的 `solveMonotone` 校验节点 / 方向 / 边端点与 entryIds，缺失邻接不注入 entryState 且不排队越界节点，支持 bottom；`op-ast.ts` 对未知表达式保守返回 `mayBeObject=true`；`eff.ts` 拒绝未知 effect 类别；IR lift / digest / print 校验形状、循环 / 深度与 trivia 安全键并保持类型区分；DUG 的 `createIntraNodeFlow` 要求同 bindingKey + accessPath；`reference-path.ts` 过滤空洞路径；`ir.ts` 校验 binding table / references 对应关系。
 
 ## 快照事实契约
 

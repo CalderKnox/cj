@@ -26,7 +26,7 @@
 - 每个条目记录：npm 包名、精确版本、registry 元数据 URL、CDN URL、
   抓取时间、SPDX 许可表达式中选定的宽松许可、文件路径、字节数与 sha256。
 - 只接收宽松许可：MIT / ISC / Apache-2.0 / BSD-2-Clause / BSD-3-Clause / 0BSD / CC0-1.0 / Unlicense。`MIT OR WTFPL` 一类表达式按选定分支记录为 `MIT`，原始表达式保留在 `licenseExpression`。
-- 抓取失败不静默丢弃，按原因写入 `manifest.json.failures`：`too-large`（超过 400 KiB 上限）、`too-small`（占位 stub）、`registry`（元数据缺失）、`license-not-admitted`（无宽松分支可选）。入口是 ES module 的包**不算失败**：它照常入库，在测量时计入 `excludedModule`，因为封闭运行时按 script 执行。
+- 抓取失败不静默丢弃，按原因写入 `manifest.json.failures`：`too-large:<bytes>`（超过 400 KiB 上限）、`too-small:<bytes>`（占位 stub）、`invalid-spec` / `registry:*`（含 `registry:invalid-metadata`、名称 / 版本不匹配）、`unsafe-path`、`no-js-entry`、`redirect-missing` / `redirect-rejected` / `too-many-redirects`、`not-found`、`http-<status>`、`disallowed-url`、`fetch-failed`、`download:*`、`unparseable`、`license-not-admitted:<expr>`（无宽松分支可选）。入口是 ES module 的包**不算失败**：它照常入库，在测量时计入 `excludedModule`，因为封闭运行时按 script 执行。
 - 语料字节是**不可信输入**。`rebuildBundle()` 只解析、不执行； `restoreProgram()` 只在 quickjs-wasi 封闭运行时中执行。宿主从不直接 `eval` / `require` 语料。
 - 重新抓取：`node scripts/fetch-real-corpus.mjs`。`--force` 会重新下载；默认在 sha256 匹配时复用本地文件，只刷新许可元数据。需要走环境变量代理时，Node ≥ 24 可在命令前加 `NODE_USE_ENV_PROXY=1`（该变量由 Node 自身读取，脚本不解析它）。
 
@@ -189,3 +189,5 @@ pnpm build
 - `packages/verification/src/reconstruction/real-corpus.test.ts` 的接受/拒绝用例；
 - 本文件的基线与限制；
 - `CHANGELOG.md` 与 `ontology/facts/cj-facts.ttl`（若新增可执行能力或观测面）。
+
+第七轮加固：`scripts/fetch-real-corpus.mjs` 校验包名 / 版本 / 元数据路径与 manifest 条目，限制 HTTPS host 白名单、手动重定向跳数与字节预算，拒绝符号链接 / 非普通缓存文件，并以独占临时文件原子写入 bundle 与 manifest；`scripts/bundle-cj.mjs` 在临时目录构建后整体交换 dist、拒绝并发构建与固定路径 symlink，并递归扫描所有 chunk 的 `@cj/*` 泄漏；`scripts/clean-cj-dist.mjs` 使用同一构建锁与原子回收。

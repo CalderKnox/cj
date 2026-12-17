@@ -97,6 +97,8 @@
 
 证书假设显式写入 `semantics`（`integer-arithmetic`）、`bound`、`environment` 与 `purity` 四项，不隐藏 §2.1 的整数语义差距；取值见 `packages/verification/src/reconstruction/certificate.ts`。第六轮起证书校验拒绝缺失假设、非正 / 非整数边界，并使用 `max(certBound, callerBound)` 重新验证。
 
+第七轮加固：`fidelity.ts` 区分数组 / 非数组树距离，regexp token 显式保留 pattern/flags，数值 token 保留精确十进制值，解析失败返回 `ok:false` 指标而非抛出，零大小 ratio 返回 0；`cli-output.ts` 校验序列化字符串并在同步 / 异步失败时设置非零退出码；`packages/verification/src/reconstruction/cases/contract.ts` 校验 seed / index 并对所有生成变体运行 `validateCaseOutput`；`packages/verification/src/rebuild/helpers.ts` 要求 `execute` 两侧均 ok 且未截断 / 超时；`optimization` 基准校验所有数值参数、限制子进程资源并把失败传播到退出码。
+
 ## 6. 独立 oracle 与观测面
 
 `packages/verification/src/reconstruction/oracle.ts`（第六轮加固：sandbox / evaluate 基础设施失败返回 oracleError / error 状态并失败关闭；缺失 / 非法环境标识符拒绝，截断或超时观测不再按相同结果匹配；benchmark 的 `corpusHash` 覆盖全部用例、provenance 哈希绑定实际内容、阈值与计数严格校验；证书要求正数整数边界并独立验证假设）：
