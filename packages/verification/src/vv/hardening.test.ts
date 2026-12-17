@@ -21,6 +21,7 @@ import {
   sha256,
   stableStringify,
 } from "./harness/stable.js";
+import { runVitest } from "./harness/test-runner.js";
 import type { TestRunner } from "./harness/test-runner.js";
 import {
   DEFAULT_CONFIG,
@@ -1147,4 +1148,77 @@ describe("stable JSON evidence", () => {
     });
     expect(() => stableStringify(invalid)).toThrow(TypeError);
   });
+});
+
+describe("Vitest execution accounting", () => {
+  it.each([
+    // A terminated worker leaves both the running and unstarted tests pending
+    // in assertionResults, but only the running test in numPendingTests.
+    {
+      statuses: ["passed", "pending", "pending"],
+      pending: 1,
+      executed: 1,
+      error: "skipped-tests",
+    },
+    {
+      statuses: ["passed"],
+      pending: 0,
+      executed: 1,
+      error: "insufficient-tests",
+    },
+    {
+      statuses: ["passed", "passed"],
+      pending: 0,
+      executed: 2,
+      total: 1,
+      error: "invalid-test-report",
+    },
+    {
+      statuses: ["passed", "failed"],
+      pending: 0,
+      executed: 2,
+      error: "tests-failed",
+    },
+    { statuses: ["passed", "passed"], pending: 0, executed: 2, error: null },
+  ])(
+    "counts only completed tests for $statuses ($error)",
+    ({ statuses, pending, executed, total, error }) => {
+      const cwd = makeTempDir();
+      const dir = path.join(cwd, "node_modules", "vitest");
+      const success = statuses.every((status) => status === "passed");
+      const report = {
+        success,
+        numTotalTests: total ?? statuses.length,
+        numPassedTests: statuses.filter((status) => status === "passed").length,
+        numFailedTests: statuses.filter((status) => status === "failed").length,
+        numPendingTests: pending,
+        numTodoTests: 0,
+        testResults: [
+          {
+            name: "probe.test.ts",
+            status: success ? "passed" : "failed",
+            assertionResults: statuses.map((status) => ({ status })),
+          },
+        ],
+      };
+
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "vitest.mjs"),
+        `
+      import fs from "node:fs";
+      const output = process.argv.find(arg => arg.startsWith("--outputFile="));
+      fs.writeFileSync(output.slice("--outputFile=".length), JSON.stringify(${JSON.stringify(report)}));
+      process.exitCode = ${success ? 0 : 1};
+    `
+      );
+
+      expect(runVitest({ cwd, minTests: 2 })).toMatchObject({
+        status: error ? "fail" : "pass",
+        error: error ? { code: error } : null,
+        summary: { executed },
+        fileResults: [{ tests: executed }],
+      });
+    }
+  );
 });

@@ -2087,6 +2087,7 @@ cj:testStage a cj:VerificationStage ;
     cj:sourceFile "packages/verification/src/vv/stages/test.ts" ;
     cj:evidence "packages/verification/src/source-layout.test.ts checks package JavaScript, test-file placement, one-way package dependencies, Babel visitor location and the public barrel" ;
     cj:evidence "packages/verification/src/agent-text-audit.test.ts checks audit contamination detection without writing Python bytecode into the working tree" ;
+    cj:evidence "packages/verification/src/vv/hardening.test.ts checks harness/test-runner.ts accounting for completed assertions and inconsistent reports" ;
     cj:stageOrder 2 ;
     cj:artifactName "02-test.json" ;
     cj:producesArtifact cj:testArtifact ;

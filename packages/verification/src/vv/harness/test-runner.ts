@@ -157,32 +157,52 @@ export function runVitest(options: RunVitestOptions = {}) {
     const pending = numberOr(report.numPendingTests, 0);
     const todo = numberOr(report.numTodoTests, 0);
 
-    // Vitest 的 numTotalTests 包含 skipped / todo；它们没有执行任何断言，
-    // 不能计入最低测试数，也不能让门禁通过。
-    const executed = Math.max(0, total - pending - todo);
-
-    const files = Array.isArray(report.testResults)
-      ? report.testResults.length
-      : 0;
+    // worker 中断时，尚未开始的测试可能计入 total 却不计入 pending。
+    // 只有明确通过或失败的测试才能计入执行数。
+    const executed = passedCount + failedCount;
 
     const fileResults = normalizeFileResults(
       Array.isArray(report.testResults) ? report.testResults : [],
       cwd
     );
     const reportSuccess = report.success === true;
-    const enoughTests = executed >= minTests;
     const skipped = pending + todo;
+    const enoughTests = executed >= minTests;
+    const complete =
+      total === executed &&
+      fileResults.every(
+        (file) => file.status === "pass" && file.skipped === 0
+      ) &&
+      fileResults.reduce((sum, file) => sum + file.tests, 0) === total;
 
-    const ok =
-      !timedOut &&
-      child.status === 0 &&
+    let error: TestRunnerResult["error"] = null;
+    if (skipped > 0) {
+      error = {
+        code: "skipped-tests",
+        message: `${skipped} skipped / todo test(s) are not allowed`,
+      };
+    } else if (
       reportSuccess &&
-      failedCount === 0 &&
-      skipped === 0 &&
-      enoughTests;
+      (!complete || pending !== 0 || todo !== 0 || failedCount !== 0)
+    ) {
+      error = {
+        code: "invalid-test-report",
+        message: "Vitest totals do not match completed assertions",
+      };
+    } else if (!enoughTests) {
+      error = {
+        code: "insufficient-tests",
+        message: `Expected at least ${minTests} executed tests, found ${executed}`,
+      };
+    } else if (timedOut || child.status !== 0 || !reportSuccess) {
+      error = {
+        code: "tests-failed",
+        message: `${failedCount} test(s) failed`,
+      };
+    }
 
     const result: TestRunnerResult = {
-      status: ok ? "pass" : "fail",
+      status: error ? "fail" : "pass",
       summary: {
         total,
         executed,
@@ -190,7 +210,7 @@ export function runVitest(options: RunVitestOptions = {}) {
         failed: failedCount,
         pending,
         todo,
-        files,
+        files: fileResults.length,
         minTests,
         success: reportSuccess,
       },
@@ -202,22 +222,7 @@ export function runVitest(options: RunVitestOptions = {}) {
       durationMs,
       stdout,
       stderr,
-      error: ok
-        ? null
-        : {
-            code:
-              skipped > 0
-                ? "skipped-tests"
-                : enoughTests
-                  ? "tests-failed"
-                  : "insufficient-tests",
-            message:
-              skipped > 0
-                ? `${skipped} skipped / todo test(s) are not allowed`
-                : enoughTests
-                  ? `${failedCount} test(s) failed`
-                  : `Expected at least ${minTests} executed tests, found ${executed}`,
-          },
+      error,
     };
 
     return result;
@@ -344,7 +349,7 @@ function normalizeFileResults(files: readonly JsonSerializable[], cwd: string) {
     const executedAssertions = assertions.filter((assertionValue) => {
       const status = assertionStatus(assertionValue);
 
-      return status !== "skipped" && status !== "pending" && status !== "todo";
+      return status === "passed" || status === "failed";
     });
 
     const failed = executedAssertions.filter(
