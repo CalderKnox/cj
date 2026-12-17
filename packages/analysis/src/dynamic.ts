@@ -262,12 +262,10 @@ export function sourceHash(source: string | null | undefined) {
   const prime = 0x1_00_00_00_01_b3n;
   const mask = 0xff_ff_ff_ff_ff_ff_ff_ffn;
   const text = String(source ?? "");
-
   for (let index = 0; index < text.length; index++) {
     hash ^= BigInt(text.charCodeAt(index));
     hash = (hash * prime) & mask;
   }
-
   return hash.toString(16).padStart(16, "0");
 }
 
@@ -288,59 +286,45 @@ export function normalizeDynamicObservations(
   let truncated = input.truncated === true;
   const unbound =
     !providedHash || !expectedHash || providedHash !== expectedHash;
-
   if (providedHash && expectedHash && providedHash !== expectedHash) {
     errors.push({
       code: "dynamic-stale",
       message: "observation sourceHash does not match the analyzed source",
     });
   }
-
   if (unbound) {
     limitations.push("dynamic-unbound");
   }
-
   // 先归一化 → 去重 → 排序 → 截断，保证截断结果与输入顺序无关。
   const rawBranches = observeArray(input.branches, errors, "invalid-branch");
   const normalizedBranches: BranchObservation[] = [];
-
   for (const raw of rawBranches) {
     const normalized = normalizeBranch(raw, errors);
-
     if (normalized) {
       normalizedBranches.push(normalized);
     }
   }
-
   const branchEntries = dedupe(normalizedBranches, branchKey);
   const branches = branchEntries.slice(0, limit);
-
   if (branchEntries.length > limit) {
     truncated = true;
   }
-
   const rawTaint = observeArray(input.taint, errors, "invalid-taint");
   const normalizedTaint: TaintObservation[] = [];
-
   for (const raw of rawTaint) {
     const normalized = normalizeTaint(raw, errors);
-
     if (normalized) {
       normalizedTaint.push(normalized);
     }
   }
-
   const taintEntries = dedupe(normalizedTaint, taintKey);
   const taint = taintEntries.slice(0, limit);
-
   if (taintEntries.length > limit) {
     truncated = true;
   }
-
   if (truncated) {
     limitations.push("max-dynamic-events");
   }
-
   // complete 必须由观察者显式声明为 true；缺省 / 伪值一律视为不完整。
   const complete =
     input.complete === true && !truncated && !unbound && errors.length === 0;
@@ -360,7 +344,6 @@ export function normalizeDynamicObservations(
     errors,
     limitations: uniqueSorted(limitations),
   };
-
   return result;
 }
 
@@ -388,7 +371,6 @@ function branchKey(branch: BranchObservation) {
 
 function taintKey(entry: TaintObservation) {
   const { sink } = entry;
-
   return JSON.stringify([
     sink.nodeId,
     sink.line,
@@ -404,15 +386,12 @@ function dedupe<Entry>(
   keyOf: (entry: Entry) => string
 ) {
   const byKey = new Map<string, Entry>();
-
   for (const entry of entries) {
     byKey.set(keyOf(entry), entry);
   }
-
   return [...byKey.values()].sort((left, right) => {
     const leftKey = keyOf(left);
     const rightKey = keyOf(right);
-
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
   });
 }
@@ -473,7 +452,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     options && typeof options === "object" && !Array.isArray(options)
       ? options
       : {};
-  const malformed =
+  let malformed =
     (raw.functions != null && !Array.isArray(raw.functions)) ||
     (raw.abstractResults != null && !(raw.abstractResults instanceof Map)) ||
     (raw.symbolicResults != null && !(raw.symbolicResults instanceof Map)) ||
@@ -494,29 +473,34 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   const indexes = buildIndexes(functions);
   const findings: DynamicFinding[] = [];
   const limitations = [...observations.limitations];
-
+  if (
+    [...abstractResults.values()].some(
+      (entry) =>
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        !(entry.branchFeasibility instanceof Map)
+    )
+  ) {
+    malformed = true;
+  }
   if (malformed) {
     limitations.push("dynamic-malformed");
   }
   let unmatched = 0;
   let ambiguous = 0;
   const observed = new Map<string, ObservedBranch>();
-
   for (const branch of observations.branches) {
     const located = locateBranch(indexes, branch);
-
     if (!located) {
       unmatched += 1;
       continue;
     }
-
     if ("ambiguous" in located) {
       ambiguous += 1;
       continue;
     }
-
     const key = nodeKey(located.cfg, located.node);
-
     if (!observed.has(key)) {
       observed.set(key, {
         cfg: located.cfg,
@@ -524,34 +508,29 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
         directions: new Set(),
       });
     }
-
     observed.get(key)?.directions.add(branch.taken);
   }
-
   if (unmatched > 0) {
     limitations.push("dynamic-unmatched-branch");
   }
-
   if (ambiguous > 0) {
     limitations.push("dynamic-branch-ambiguous");
   }
-
   let compared = 0;
   let confirmed = 0;
   let refined = 0;
   let contradicted = 0;
   const contradictions: DynamicContradiction[] = [];
-
   for (const key of [...observed.keys()].sort(compareNodeKeys)) {
     const entry = observed.get(key);
-
     if (!entry) {
       continue;
     }
-
-    const abstractVerdict = abstractResults
-      .get(entry.cfg.id)
-      ?.branchFeasibility.get(entry.node.id);
+    const abstractEntry = abstractResults.get(entry.cfg.id);
+    const abstractVerdict =
+      abstractEntry?.branchFeasibility instanceof Map
+        ? abstractEntry.branchFeasibility.get(entry.node.id)
+        : undefined;
     const symbolicInfeasible = infeasibleDirections(
       symbolicResults.get(entry.cfg.id),
       entry.node.id
@@ -561,9 +540,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
       abstractVerdict,
       symbolicInfeasible
     );
-
     compared += 1;
-
     if (comparison.contradiction) {
       contradicted += 1;
       contradictions.push(comparison.contradiction);
@@ -573,21 +550,16 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
       refined += 1;
     }
   }
-
   findings.push(...contradictions);
-
   if (contradicted > 0) {
     limitations.push("dynamic-contradiction");
   }
-
   const coverage = summarizeCoverage(functions, observed);
   const taint = crossValidateTaint(staticTaintFindings, observations.taint);
   findings.push(...taint.findings);
-
   if (taint.dynamicOnly > 0) {
     limitations.push("dynamic-taint-unexplained");
   }
-
   if (
     observations.branches.length === 0 &&
     observations.taint.length === 0 &&
@@ -595,7 +567,6 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   ) {
     limitations.push("dynamic-no-events");
   }
-
   const concolic = crossValidateConcolic(
     raw.concolicResults,
     observed,
@@ -603,7 +574,6 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   );
   findings.push(...concolic.findings);
   limitations.push(...concolic.limitations);
-
   const complete =
     !malformed &&
     observations.complete &&
@@ -649,7 +619,6 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     limitations: uniqueSorted(limitations),
     complete,
   };
-
   return result;
 }
 
@@ -662,41 +631,32 @@ function normalizeBranch(
       code: "invalid-branch",
       message: "branch observation is not an object",
     });
-
     return null;
   }
-
   const taken = normalizeTaken(raw.taken);
-
   if (!taken) {
     errors.push({
       code: "invalid-branch",
       message: "branch observation has no boolean taken",
     });
-
     return null;
   }
-
   const nodeId = Number.isInteger(raw.nodeId) ? Number(raw.nodeId) : null;
   const line = Number.isInteger(raw.line) ? Number(raw.line) : null;
   const column = Number.isInteger(raw.column) ? Number(raw.column) : null;
-
   if (nodeId == null && line == null) {
     errors.push({
       code: "invalid-branch",
       message: "branch observation needs nodeId or line/column",
     });
-
     return null;
   }
-
   return { nodeId, line, column, taken };
 }
 
 function normalizeTaken(value: DynamicValue | undefined) {
   if (value === true || value === "true") return "true" as const;
   if (value === false || value === "false") return "false" as const;
-
   return null;
 }
 
@@ -709,37 +669,28 @@ function normalizeTaint(
       code: "invalid-taint",
       message: "taint observation has no sink object",
     });
-
     return null;
   }
-
   const sink = raw.sink;
-
   if (!isDynamicRecord(sink)) {
     errors.push({
       code: "invalid-taint",
       message: "taint observation has no sink object",
     });
-
     return null;
   }
-
   const nodeId = Number.isInteger(sink.nodeId) ? Number(sink.nodeId) : null;
   const line = Number.isInteger(sink.line) ? Number(sink.line) : null;
   const column = Number.isInteger(sink.column) ? Number(sink.column) : null;
   const name = typeof sink.name === "string" ? sink.name : null;
-
   if (nodeId == null && line == null && name == null) {
     errors.push({
       code: "invalid-taint",
       message: "taint sink needs nodeId, line or name",
     });
-
     return null;
   }
-
   const source = isDynamicRecord(raw.source) ? raw.source : {};
-
   return {
     sink: { name, nodeId, line, column },
     source: {
@@ -756,12 +707,10 @@ function normalizeInputs(
   if (!isDynamicRecord(value)) {
     return null;
   }
-
   const globals = isDynamicRecord(value.globals) ? { ...value.globals } : {};
   const functions = isDynamicRecord(value.functions)
     ? { ...value.functions }
     : {};
-
   return { globals, functions };
 }
 
@@ -775,31 +724,25 @@ function buildIndexes(functions: readonly FunctionCFG[]) {
   const byNodeId = new Map<number, { cfg: FunctionCFG; node: CFGNode }>();
   const byLocation = new Map<string, { cfg: FunctionCFG; node: CFGNode }[]>();
   const byLine = new Map<number, { cfg: FunctionCFG; node: CFGNode }[]>();
-
   for (const cfg of functions) {
     for (const node of cfg.nodes) {
       if (node.kind !== "test") {
         continue;
       }
-
       byNodeId.set(node.id, { cfg, node });
       const loc = node.node?.loc?.start;
-
       if (!loc) {
         continue;
       }
-
       const exact = `${loc.line}:${loc.column}`;
       const locationEntries = byLocation.get(exact) ?? [];
       const lineEntries = byLine.get(loc.line) ?? [];
-
       locationEntries.push({ cfg, node });
       lineEntries.push({ cfg, node });
       byLocation.set(exact, locationEntries);
       byLine.set(loc.line, lineEntries);
     }
   }
-
   return { byNodeId, byLocation, byLine };
 }
 
@@ -821,46 +764,34 @@ type LocateBranch = (
 const locateBranch: LocateBranch = (indexes, branch) => {
   if (branch.nodeId != null) {
     const entry = indexes.byNodeId.get(branch.nodeId);
-
     if (!entry) {
       return null;
     }
-
     const loc = entry.node.node?.loc?.start;
-
     // nodeId 与位置同时给出时必须一致；否则视为来自另一构建的观察。
     if (branch.line != null && (!loc || loc.line !== branch.line)) {
       return null;
     }
-
     if (branch.column != null && (!loc || loc.column !== branch.column)) {
       return null;
     }
-
     return entry;
   }
-
   if (branch.line == null) {
     return null;
   }
-
   if (branch.column != null) {
     const matches =
       indexes.byLocation.get(`${branch.line}:${branch.column}`) ?? [];
-
     if (matches.length === 1) {
       return matches[0] ?? null;
     }
-
     return matches.length > 1 ? { ambiguous: true } : null;
   }
-
   const matches = indexes.byLine.get(branch.line) ?? [];
-
   if (matches.length === 1) {
     return matches[0] ?? null;
   }
-
   return matches.length > 1 ? { ambiguous: true } : null;
 };
 function nodeKey(cfg: FunctionCFG, node: CFGNode) {
@@ -876,8 +807,10 @@ function infeasibleDirections(
   nodeId: number
 ) {
   const directions = new Set<BranchDirection>();
-
-  for (const entry of symbolic?.prunedBranches ?? []) {
+  const pruned = Array.isArray(symbolic?.prunedBranches)
+    ? symbolic.prunedBranches
+    : [];
+  for (const entry of pruned) {
     // 只有常量测试剪枝是“全局不可行”的证明；infeasible-constraint 是
     // 在当前路径约束下不可满足，兄弟路径上同一方向可能完全可行。
     if (
@@ -888,7 +821,6 @@ function infeasibleDirections(
       directions.add(entry.taken);
     }
   }
-
   return directions;
 }
 
@@ -900,17 +832,13 @@ function summarizeCoverage(
   let totalTests = 0;
   let totalObserved = 0;
   const observedByCfg = new Map<number, number>();
-
   for (const entry of observed.values()) {
     const current = observedByCfg.get(entry.cfg.id) ?? 0;
-
     observedByCfg.set(entry.cfg.id, current + 1);
   }
-
   for (const cfg of functions) {
     const tests = cfg.nodes.filter((node) => node.kind === "test").length;
     const seen = observedByCfg.get(cfg.id) ?? 0;
-
     totalTests += tests;
     totalObserved += seen;
     entries.push({
@@ -922,7 +850,6 @@ function summarizeCoverage(
       ratio: tests === 0 ? 0 : Math.round((seen / tests) * 10_000) / 10_000,
     });
   }
-
   const result: CoverageSummary = {
     functions: entries,
     totals: {
@@ -934,7 +861,6 @@ function summarizeCoverage(
           : Math.round((totalObserved / totalTests) * 10_000) / 10_000,
     },
   };
-
   return result;
 }
 
@@ -946,18 +872,15 @@ function crossValidateTaint(
   const matchedStatic = new Set<number>();
   let corroborated = 0;
   let dynamicOnly = 0;
-
   for (const [index, observation] of observations.entries()) {
     const match = staticFindings.findIndex((finding) =>
       sinkMatches(finding.sink, observation.sink)
     );
-
     if (match !== -1) {
       matchedStatic.add(match);
       corroborated += 1;
       continue;
     }
-
     dynamicOnly += 1;
     findings.push({
       code: "dynamic-taint-unexplained",
@@ -969,7 +892,6 @@ function crossValidateTaint(
       observationIndex: index,
     });
   }
-
   return {
     corroborated,
     dynamicOnly,
@@ -985,7 +907,6 @@ function sinkMatches(
   if (!staticSink || !observedSink) {
     return false;
   }
-
   if (
     Number.isInteger(staticSink.nodeId) &&
     Number.isInteger(observedSink.nodeId) &&
@@ -993,16 +914,13 @@ function sinkMatches(
   ) {
     return true;
   }
-
   const staticLine = staticSink.loc?.start?.line ?? staticSink.line ?? null;
   const staticColumn =
     staticSink.loc?.start?.column ?? staticSink.column ?? null;
-
   if (Number.isInteger(staticLine) && Number.isInteger(observedSink.line)) {
     if (staticLine !== observedSink.line) {
       return false;
     }
-
     if (
       Number.isInteger(staticColumn) &&
       Number.isInteger(observedSink.column) &&
@@ -1010,10 +928,8 @@ function sinkMatches(
     ) {
       return false;
     }
-
     return true;
   }
-
   return (
     typeof staticSink.name === "string" &&
     staticSink.name === observedSink.name &&
@@ -1034,10 +950,8 @@ function crossValidateConcolic(
   let matched = 0;
   let disagreements = 0;
   let incomplete = 0;
-
   for (const [cfgId, result] of entries) {
     const cfg = byId.get(cfgId) ?? null;
-
     if (!result || typeof result !== "object" || Array.isArray(result)) {
       incomplete += 1;
       limitations.push("concolic-not-concrete");
@@ -1049,7 +963,6 @@ function crossValidateConcolic(
       });
       continue;
     }
-
     if (
       typeof result.available !== "boolean" ||
       (result.truncated !== undefined && typeof result.truncated !== "boolean")
@@ -1064,11 +977,9 @@ function crossValidateConcolic(
       });
       continue;
     }
-
     if (!result.available) {
       continue;
     }
-
     if (
       !Array.isArray(result.branches) ||
       result.truncated === true ||
@@ -1088,7 +999,6 @@ function crossValidateConcolic(
       });
       continue;
     }
-
     // 符号执行自身未完成（如调用边界 / 预算限制）时，单条路径的决策不能
     // 当作可靠的具体证据；必须计入 incomplete 而不是参与比对。
     if (result.complete !== true) {
@@ -1102,29 +1012,21 @@ function crossValidateConcolic(
       });
       continue;
     }
-
     const localObserved = new Map<number, ReadonlySet<BranchDirection>>();
-
     for (const entry of observed.values()) {
       if (entry.cfg.id !== cfgId) {
         continue;
       }
-
       localObserved.set(entry.node.id, entry.directions);
     }
-
     let functionMatched = 0;
     let functionDisagreements = 0;
-
     for (const branch of result.branches) {
       const directions = localObserved.get(branch.nodeId);
-
       if (!directions) {
         continue;
       }
-
       functionMatched += 1;
-
       if (!directions.has(branch.taken)) {
         functionDisagreements += 1;
         findings.push({
@@ -1140,7 +1042,6 @@ function crossValidateConcolic(
         });
       }
     }
-
     matched += functionMatched;
     disagreements += functionDisagreements;
     functionsReport.push({
@@ -1150,15 +1051,12 @@ function crossValidateConcolic(
       disagreements: functionDisagreements,
     });
   }
-
   if (entries.length > 0 && matched === 0) {
     limitations.push("concolic-unobserved");
   }
-
   if (disagreements > 0) {
     limitations.push("concolic-disagreement");
   }
-
   const result: ConcolicValidation = {
     functions: functionsReport,
     matched,
@@ -1167,7 +1065,6 @@ function crossValidateConcolic(
     findings,
     limitations: uniqueSorted(limitations),
   };
-
   return result;
 }
 
@@ -1177,30 +1074,24 @@ type ToConcolicEntries = (
 
 const toConcolicEntries: ToConcolicEntries = (value) => {
   const result: [number, ConcolicResult][] = [];
-
   if (value instanceof Map) {
     for (const [cfgId, entry] of value.entries()) {
       result.push([cfgId, entry]);
     }
-
     return result.sort((left, right) => left[0] - right[0]);
   }
-
   if (Array.isArray(value)) {
     for (const entry of value) {
       if (entry && Number.isInteger(entry.cfgId)) {
         result.push([entry.cfgId, entry]);
       }
     }
-
     return result.sort((left, right) => left[0] - right[0]);
   }
-
   if (isConcolicRecord(value)) {
     for (const key of Object.keys(value)) {
       const numeric = Number(key);
       const entry = value[key];
-
       if (
         entry &&
         Number.isInteger(numeric) &&
@@ -1210,10 +1101,8 @@ const toConcolicEntries: ToConcolicEntries = (value) => {
         result.push([numeric, entry]);
       }
     }
-
     return result.sort((left, right) => left[0] - right[0]);
   }
-
   return result;
 };
 
@@ -1223,15 +1112,12 @@ function hasMalformedConcolicBranch(branches: readonly unknown[]) {
     if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
       return true;
     }
-
     const nodeId: unknown = Reflect.get(branch, "nodeId");
     const taken: unknown = Reflect.get(branch, "taken");
-
     if (!Number.isInteger(nodeId) || (taken !== "true" && taken !== "false")) {
       return true;
     }
   }
-
   return false;
 }
 
@@ -1243,7 +1129,6 @@ function resolveObservations(
   if (isNormalizedObservations(value)) {
     // SAFETY: shape guard establishes every NormalizedDynamicObservations field.
     const normalized = value as NormalizedDynamicObservations;
-
     if (
       normalized.unbound === false &&
       (expectedHash == null || normalized.sourceHash === expectedHash)
@@ -1251,7 +1136,6 @@ function resolveObservations(
       return normalized;
     }
   }
-
   return normalizeDynamicObservations(value, budgets, {
     sourceHash: expectedHash,
   });
@@ -1262,9 +1146,7 @@ function isNormalizedObservations(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
-
   const sourceHash: unknown = Reflect.get(value, "sourceHash");
-
   return (
     Number.isInteger(Reflect.get(value, "schemaVersion")) &&
     Array.isArray(Reflect.get(value, "branches")) &&
@@ -1277,7 +1159,6 @@ function isNormalizedObservations(value: unknown) {
     (sourceHash === null || typeof sourceHash === "string") &&
     (() => {
       const inputs: unknown = Reflect.get(value, "inputs");
-
       return (
         inputs === null ||
         (typeof inputs === "object" &&
