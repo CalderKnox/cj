@@ -13,13 +13,14 @@ describe("reference oracle error comparison", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("matches equivalent parser failures across source positions", async () => {
+  it("rejects malformed expressions instead of treating parser failures as matches", async () => {
     const result = await compareOracles("a +", "a +\n", {
       kind: "expression",
       env: {},
     });
 
-    expect(result.reference.status).toBe("match");
+    expect(result.reference.status).toBe("mismatch");
+    expect(result.ok).toBe(false);
   });
 
   it("distinguishes parser failures with different reasons", async () => {
@@ -29,5 +30,16 @@ describe("reference oracle error comparison", () => {
     });
 
     expect(result.reference.status).toBe("mismatch");
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects matching evaluation errors for expressions", async () => {
+    const result = await compareOracles("missing", "missing", {
+      kind: "expression",
+      env: {},
+    });
+
+    expect(result.reference.status).toBe("mismatch");
+    expect(result.ok).toBe(false);
   });
 });

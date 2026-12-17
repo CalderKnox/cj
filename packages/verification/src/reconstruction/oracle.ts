@@ -28,10 +28,13 @@ interface OracleOptions {
 interface QuickJSOracleResult {
   ok: boolean;
   value: string | null;
-  error: { name: string; message: string; code: string | null } | null;
+  error: ReferenceErrorInfo | null;
   logs: EngineLog[];
   truncated: boolean;
   oracleError: boolean;
+  timedOut: boolean;
+  droppedLogs: number;
+  asyncError: ReferenceErrorInfo | null;
 }
 
 interface ReferenceErrorInfo {
@@ -112,6 +115,9 @@ export async function runQuickJSOracle(
       logs: [],
       truncated: false,
       oracleError: true,
+      timedOut: false,
+      droppedLogs: 0,
+      asyncError: null,
     };
   } finally {
     await sandbox?.dispose();
@@ -121,6 +127,8 @@ export async function runQuickJSOracle(
 const normalizeQuickJSResult: (
   result: EngineEvaluation
 ) => QuickJSOracleResult = (result) => {
+  const asyncError = normalizeAsyncError(result.asyncError);
+
   if (result.ok) {
     return {
       ok: true,
@@ -129,6 +137,9 @@ const normalizeQuickJSResult: (
       logs: [...(result.logs ?? [])],
       truncated: Boolean(result.truncated),
       oracleError: false,
+      timedOut: Boolean(result.timedOut),
+      droppedLogs: normalizeDroppedLogs(result.droppedLogs),
+      asyncError,
     };
   }
 
@@ -143,8 +154,27 @@ const normalizeQuickJSResult: (
     logs: [...(result.logs ?? [])],
     truncated: Boolean(result.truncated),
     oracleError: false,
+    timedOut: Boolean(result.timedOut),
+    droppedLogs: normalizeDroppedLogs(result.droppedLogs),
+    asyncError,
   };
 };
+
+function normalizeDroppedLogs(value: number) {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+function normalizeAsyncError(value: EngineEvaluation["asyncError"]) {
+  if (!value) {
+    return null;
+  }
+
+  return {
+    name: typeof value.name === "string" ? value.name : "Error",
+    message: sanitizeMessage(String(value.message ?? "unknown error")),
+    code: typeof value.code === "string" ? value.code : null,
+  };
+}
 
 /** 用 CJ-Core 的参考操作语义求值（仅表达式子集）。 */
 export function runReferenceOracle(
@@ -194,8 +224,8 @@ export async function compareOracles(
     env: options.env,
     wrap: kind === "expression",
   };
-  const node = compareNode(original, candidate, wrapping);
-  const quickjs = await compareQuickJS(original, candidate, wrapping);
+  const node = compareNode(original, candidate, wrapping, kind);
+  const quickjs = await compareQuickJS(original, candidate, wrapping, kind);
   const reference =
     kind === "expression"
       ? compareReference(original, candidate, options.env ?? {})
@@ -262,18 +292,12 @@ function literalSource(value: CoreValue) {
 function compareNode(
   original: string,
   candidate: string,
-  options: OracleOptions
+  options: OracleOptions,
+  kind: "expression" | "program"
 ) {
   const before = runNodeOracle(original, options);
   const after = runNodeOracle(candidate, options);
-  const status =
-    before.truncated || after.truncated
-      ? "truncated"
-      : before.timedOut || after.timedOut
-        ? "timeout"
-        : before.fingerprint === after.fingerprint
-          ? "match"
-          : "mismatch";
+  const status = nodeStatus(before, after, kind);
 
   return {
     status,
@@ -282,27 +306,101 @@ function compareNode(
   };
 }
 
+function nodeStatus(
+  before: ReturnType<typeof execute>,
+  after: ReturnType<typeof execute>,
+  kind: "expression" | "program"
+) {
+  if (before.timedOut || after.timedOut) {
+    return "timeout";
+  }
+
+  if (
+    before.truncated ||
+    after.truncated ||
+    before.logsTruncated ||
+    after.logsTruncated
+  ) {
+    return "truncated";
+  }
+
+  if (!before.ok || !after.ok) {
+    if (
+      kind === "program" &&
+      !before.ok &&
+      !after.ok &&
+      before.fingerprint === after.fingerprint &&
+      isRuntimeException(before.error)
+    ) {
+      return "match";
+    }
+
+    return "mismatch";
+  }
+
+  return before.fingerprint === after.fingerprint ? "match" : "mismatch";
+}
+
 async function compareQuickJS(
   original: string,
   candidate: string,
-  options: OracleOptions
+  options: OracleOptions,
+  kind: "expression" | "program"
 ) {
   const before = await runQuickJSOracle(original, options);
   const after = await runQuickJSOracle(candidate, options);
-  const status =
-    before.oracleError || after.oracleError
-      ? "error"
-      : before.truncated || after.truncated
-        ? "truncated"
-        : stableStringify(before) === stableStringify(after)
-          ? "match"
-          : "mismatch";
+  const status = quickJSStatus(before, after, kind);
 
   return {
     status,
     before,
     after,
   };
+}
+
+function quickJSStatus(
+  before: QuickJSOracleResult,
+  after: QuickJSOracleResult,
+  kind: "expression" | "program"
+) {
+  if (before.oracleError || after.oracleError) {
+    return "error";
+  }
+
+  if (before.timedOut || after.timedOut) {
+    return "timeout";
+  }
+
+  if (
+    before.truncated ||
+    after.truncated ||
+    before.droppedLogs > 0 ||
+    after.droppedLogs > 0
+  ) {
+    return "truncated";
+  }
+
+  if (before.asyncError || after.asyncError) {
+    return "error";
+  }
+
+  if (!before.ok || !after.ok) {
+    if (
+      kind === "program" &&
+      !before.ok &&
+      !after.ok &&
+      sameReferenceError(before.error, after.error) &&
+      isRuntimeException(before.error)
+    ) {
+      return "match";
+    }
+
+    return "mismatch";
+  }
+
+  return stableStringify(before) === stableStringify(after)
+    ? "match"
+    : "mismatch";
 }
 
 function compareReference(
@@ -314,11 +412,8 @@ function compareReference(
   const after = runReferenceOracle(candidate, env);
 
   if (!before.ok || !after.ok) {
-    const matches =
-      !before.ok && !after.ok && sameReferenceError(before.error, after.error);
-
     return {
-      status: matches ? "match" : "mismatch",
+      status: "mismatch",
       before,
       after,
     };
@@ -329,6 +424,14 @@ function compareReference(
     before,
     after,
   };
+}
+
+function isRuntimeException(error: ReferenceErrorInfo | null | undefined) {
+  if (!error) {
+    return false;
+  }
+
+  return error.name !== "SyntaxError" && error.name !== "CoreSubsetError";
 }
 
 function sameReferenceError(
