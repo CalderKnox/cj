@@ -110,9 +110,15 @@ describe("traceless browser surface", () => {
             });
             steps.push("redefined");
           } catch (error) { steps.push("blocked:" + error.name); }
-          try { globalThis.Error = function Fake() {}; steps.push("replaced"); } catch (error) { steps.push("blocked:" + error.name); }
+          try {
+            globalThis.Error = function Fake() {};
+            // Node 26's vm global proxy silently ignores assignment to a
+            // non-writable global instead of throwing in strict mode.
+            steps.push(globalThis.Error === RealError ? "blocked:noop" : "replaced");
+          } catch (error) { steps.push("blocked:" + error.name); }
           return {
             steps: steps,
+            errorIntact: globalThis.Error === RealError,
             stack: new RealError("probe").stack,
             capture: typeof Error.captureStackTrace,
             prepare: typeof Error.prepareStackTrace
@@ -127,8 +133,9 @@ describe("traceless browser surface", () => {
         "blocked:TypeError",
         "blocked:TypeError",
         "blocked:TypeError",
-        "blocked:TypeError",
+        expect.stringMatching(/^blocked:(?:TypeError|noop)$/),
       ]);
+      expect(value.errorIntact).toBe(true);
       expect(value.capture).toBe("undefined");
       expect(value.prepare).toBe("function");
       expect(value.stack).toMatch(/^Error: probe\n/);
