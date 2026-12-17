@@ -63,6 +63,7 @@ export interface CaseRecord {
   branches: number;
   feedback: boolean;
   targetProbe: string | null;
+  complete: boolean;
 }
 
 type DifferentialInput = JsonObject;
@@ -131,6 +132,8 @@ interface FuzzState {
   probeMap: Probe[] | null;
   crashed: number;
   instrumentationFailures: number;
+  traceIncomplete: number;
+  traceLimitations: Set<string>;
   timeouts: number;
   truncated: boolean;
   argsSkipped: boolean;
@@ -251,6 +254,8 @@ function createState(
     probeMap: null,
     crashed: 0,
     instrumentationFailures: 0,
+    traceIncomplete: 0,
+    traceLimitations: new Set(),
     timeouts: 0,
     truncated: false,
     argsSkipped: false,
@@ -283,10 +288,24 @@ async function executeCase(
     call,
   };
   const run = await runInstrumentedProgram(state.code, runOptions);
+  const tamperedRun = run.limitations.some(isTamperLimitation);
+  const traceIncomplete =
+    tamperedRun ||
+    run.limitations.some(isTraceTrustFailure) ||
+    (run.ok === true && (run.complete !== true || run.truncated === true));
 
   state.probeMap ??= run.probeMap ?? null;
 
-  for (const event of run.events) {
+  if (traceIncomplete) {
+    state.traceIncomplete += 1;
+    for (const limitation of run.limitations) {
+      state.traceLimitations.add(limitation);
+    }
+  }
+
+  const usableEvents = tamperedRun ? [] : run.events;
+
+  for (const event of usableEvents) {
     if (event.kind === "branch") {
       addCoverage(state.coverage, event);
     }
@@ -294,7 +313,7 @@ async function executeCase(
 
   if (
     call &&
-    !run.events.some(
+    !usableEvents.some(
       (event) => event.kind === "call" && event.id === "__cj_fuzz__"
     )
   ) {
@@ -310,13 +329,31 @@ async function executeCase(
     ok: run.ok,
     error: run.error,
     failureKind,
-    eventCount: run.events.length,
-    branches: run.events.filter((event) => event.kind === "branch").length,
+    eventCount: usableEvents.length,
+    branches: usableEvents.filter((event) => event.kind === "branch").length,
     feedback: Boolean(feedback),
     targetProbe: entry.targetProbe ?? null,
+    complete: !traceIncomplete,
   });
 
   await maybeDifferential(state, entry, options);
+}
+
+function isTamperLimitation(limitation: string) {
+  return (
+    limitation.startsWith("runtime-trace-tampered") ||
+    limitation === "runtime-trace-events-unreadable"
+  );
+}
+
+function isTraceTrustFailure(limitation: string) {
+  return (
+    limitation === "runtime-trace-event-budget" ||
+    limitation === "runtime-trace-serializer-truncated" ||
+    limitation === "runtime-trace-dynamic-scope" ||
+    limitation === "runtime-trace-dynamic-code-uninstrumented" ||
+    limitation.endsWith("-uninstrumented")
+  );
 }
 
 function recordFailure(state: FuzzState, failureKind: FailureKind) {
@@ -449,7 +486,9 @@ function finalize(state: FuzzState) {
         ? "counterexample"
         : state.crashed > 0
           ? "crashed"
-          : state.instrumentationFailures > 0 || state.timeouts > 0
+          : state.instrumentationFailures > 0 ||
+              state.timeouts > 0 ||
+              state.traceIncomplete > 0
             ? "inconclusive"
             : "completed",
     cases: state.cases,
@@ -488,6 +527,7 @@ function finalize(state: FuzzState) {
     complete:
       !state.truncated &&
       state.instrumentationFailures === 0 &&
+      state.traceIncomplete === 0 &&
       state.timeouts === 0 &&
       !state.argsSkipped &&
       !state.feedbackBudgetExhausted &&
@@ -499,6 +539,14 @@ function finalize(state: FuzzState) {
   };
 }
 
+function isTraceLimitation(limitation: string) {
+  return (
+    limitation.startsWith("runtime-trace-") &&
+    !limitation.startsWith("runtime-trace-instrumented") &&
+    !limitation.startsWith("runtime-taint-")
+  );
+}
+
 function buildLimitations(state: FuzzState, uncoveredBranches: boolean) {
   return [
     "runtime-fuzz-instrumented",
@@ -506,6 +554,10 @@ function buildLimitations(state: FuzzState, uncoveredBranches: boolean) {
     ...(state.argsSkipped ? ["runtime-fuzz-args-not-applied"] : []),
     ...(state.instrumentationFailures > 0
       ? ["runtime-fuzz-instrumentation-failure"]
+      : []),
+    ...(state.traceIncomplete > 0 ? ["runtime-fuzz-trace-incomplete"] : []),
+    ...(state.traceIncomplete > 0
+      ? [...state.traceLimitations].filter(isTraceLimitation).sort()
       : []),
     ...(state.timeouts > 0 ? ["runtime-fuzz-timeout"] : []),
     ...(state.feedbackAttempts > 0 ? ["runtime-fuzz-feedback"] : []),
