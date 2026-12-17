@@ -1,5 +1,7 @@
 import { types } from "node:util";
 
+import { DEFAULT_LIMITS, MAX_LIMIT_VALUES } from "./limits.js";
+
 /** Primitive values that guest code can throw directly. */
 export type ThrownPrimitive =
   | string
@@ -63,6 +65,91 @@ export interface SandboxFailure {
 const MAX_PROTOTYPE_WALK = 32;
 
 const STACK_LINE_PATTERN = /^[ \t]*at(?:[ \t]|$)/;
+
+const MAX_BIGINT_BITS = 65_536;
+const MAX_BIGINT_THRESHOLD_CACHE = 8;
+const BIGINT_TRUNCATED_MARKER = "<bigint>";
+
+const bigintThresholds = new Map<number, bigint>();
+
+function resolveTextLimit(maxStringLength: number | undefined) {
+  if (
+    typeof maxStringLength !== "number" ||
+    !Number.isFinite(maxStringLength) ||
+    maxStringLength < 0
+  ) {
+    return DEFAULT_LIMITS.maxStringLength;
+  }
+
+  return Math.min(
+    Math.floor(maxStringLength),
+    MAX_LIMIT_VALUES.maxStringLength
+  );
+}
+
+/** Maximum decimal-conversion bit budget derived from the string limit. */
+function bigintBitBudget(maxStringLength: number | undefined) {
+  const digits = Math.max(1, resolveTextLimit(maxStringLength));
+  const bitBudget = Math.floor((digits - 1) / Math.log10(2));
+
+  return Math.max(1, Math.min(MAX_BIGINT_BITS, bitBudget));
+}
+
+/** Maximum bit length accepted when decoding a guest bigint string. */
+export function maxBigIntBitsFor(maxStringLength: number | undefined) {
+  return bigintBitBudget(maxStringLength);
+}
+
+function bigintThreshold(bits: number) {
+  let threshold = bigintThresholds.get(bits);
+
+  if (threshold !== undefined) {
+    return threshold;
+  }
+
+  threshold = 1n << BigInt(bits);
+
+  if (bigintThresholds.size >= MAX_BIGINT_THRESHOLD_CACHE) {
+    bigintThresholds.clear();
+  }
+
+  bigintThresholds.set(bits, threshold);
+
+  return threshold;
+}
+
+/** Format a bigint within a text budget without converting oversized limbs. */
+export function boundBigIntText(
+  value: bigint,
+  maxStringLength: number | undefined,
+  suffix = ""
+) {
+  const limit = resolveTextLimit(maxStringLength);
+  const threshold = bigintThreshold(bigintBitBudget(limit));
+  const tooLarge = value >= 0n ? value >= threshold : value <= -threshold;
+
+  if (tooLarge) {
+    return boundText(BIGINT_TRUNCATED_MARKER, limit);
+  }
+
+  try {
+    return boundText(`${value}${suffix}`, limit);
+  } catch {
+    return boundText(BIGINT_TRUNCATED_MARKER, limit);
+  }
+}
+
+/** Format a bigint bounded by the resolved runtime string limit. */
+export function formatBoundedBigInt(
+  value: bigint,
+  maxStringLength: number | undefined,
+  suffix = ""
+) {
+  return boundBigIntText(value, maxStringLength, suffix).text;
+}
+
+/** Marker used when a bigint exceeds the conversion budget. */
+export const BIGINT_BUDGET_MARKER = BIGINT_TRUNCATED_MARKER;
 
 function isObjectLike(value: unknown): value is object {
   return (
@@ -143,41 +230,50 @@ function ownDataString(target: object, key: string) {
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
-function safeText(value: unknown) {
+function safeText(value: unknown, maxLength: number) {
   if (typeof value === "string") {
-    return value;
+    return boundText(value, maxLength);
   }
 
   if (value === null || value === undefined) {
-    return "";
+    return { text: "", truncated: false };
+  }
+
+  if (typeof value === "bigint") {
+    return boundBigIntText(value, maxLength);
   }
 
   const kind = typeof value;
 
-  if (
-    kind === "number" ||
-    kind === "bigint" ||
-    kind === "boolean" ||
-    kind === "symbol"
-  ) {
-    return String(value);
+  if (kind === "number" || kind === "boolean" || kind === "symbol") {
+    return boundText(String(value), maxLength);
   }
 
   if (!isObjectLike(value) || types.isProxy(value)) {
-    return "";
+    return { text: "", truncated: false };
   }
 
   const nameLookup = lookupDataProperty(value, "name");
   const messageLookup = lookupDataProperty(value, "message");
-  const name = typeof nameLookup.value === "string" ? nameLookup.value : "";
-  const message =
+  const rawName = typeof nameLookup.value === "string" ? nameLookup.value : "";
+  const rawMessage =
     typeof messageLookup.value === "string" ? messageLookup.value : "";
+  const name = boundText(rawName, maxLength);
+  const message = boundText(rawMessage, maxLength);
 
-  if (message.length === 0) {
-    return name;
+  if (message.text.length === 0) {
+    return { text: name.text, truncated: name.truncated || message.truncated };
   }
 
-  return name.length > 0 ? `${name}: ${message}` : message;
+  const combined = boundText(
+    name.text.length > 0 ? `${name.text}: ${message.text}` : message.text,
+    maxLength
+  );
+
+  return {
+    text: combined.text,
+    truncated: name.truncated || message.truncated || combined.truncated,
+  };
 }
 
 /** Clip text to a non-negative length, reporting whether truncation happened. */
@@ -193,10 +289,13 @@ export function boundText(value: string, maxLength: number) {
   return { text: value.slice(0, limit), truncated: true };
 }
 
-/** 去除运行时错误消息 / 堆栈中的宿主痕迹。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
-export function sanitizeMessage(message: unknown, maxStringLength?: number) {
-  const lines = safeText(message)
+function sanitizeMessageDetailed(message: unknown, maxStringLength?: number) {
+  const limit = resolveTextLimit(maxStringLength);
+  const scanLimit = limit + 1;
+  const raw = safeText(message, scanLimit);
+  const rawTruncated = raw.truncated || raw.text.length > limit;
+  const lines = raw.text
     .replaceAll(/\bfile:\/\/[^\s)'"]*/g, "<path>")
     .replaceAll(/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s)'"]*/g, "<path>")
     .replaceAll(
@@ -210,12 +309,18 @@ export function sanitizeMessage(message: unknown, maxStringLength?: number) {
     .split(/\r?\n/)
     .filter((line) => !STACK_LINE_PATTERN.test(line))
     .join("\n");
+  const bounded = boundText(lines, limit);
 
-  if (maxStringLength === undefined) {
-    return lines;
-  }
+  return {
+    text: bounded.text,
+    truncated: rawTruncated || bounded.truncated,
+  };
+}
 
-  return boundText(lines, maxStringLength).text;
+/** 去除运行时错误消息 / 堆栈中的宿主痕迹。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- throw values are parsed at this boundary
+export function sanitizeMessage(message: unknown, maxStringLength?: number) {
+  return sanitizeMessageDetailed(message, maxStringLength).text;
 }
 
 /** Sanitize and bound a thrown description using the runtime string limit. */
@@ -223,41 +328,27 @@ export function boundThrownDescription(
   description: ThrownDescription,
   maxStringLength: number | undefined
 ) {
-  const rawName = sanitizeMessage(description.name ?? "Error") || "Error";
-  const rawMessage = sanitizeMessage(description.message ?? "");
-  const rawCode =
+  const name = sanitizeMessageDetailed(
+    description.name ?? "Error",
+    maxStringLength
+  );
+  const message = sanitizeMessageDetailed(
+    description.message ?? "",
+    maxStringLength
+  );
+  const code =
     description.code === null || description.code === undefined
       ? null
-      : sanitizeMessage(description.code);
-
-  if (maxStringLength === undefined) {
-    return {
-      description: { name: rawName, message: rawMessage, code: rawCode },
-      truncated: false,
-    };
-  }
-
-  const name = boundText(rawName, maxStringLength);
-  const message = boundText(rawMessage, maxStringLength);
-  const code =
-    rawCode === null
-      ? { text: null, truncated: false }
-      : boundCode(rawCode, maxStringLength);
+      : sanitizeMessageDetailed(description.code, maxStringLength);
 
   return {
     description: {
       name: name.text || "Error",
       message: message.text,
-      code: code.text,
+      code: code?.text ?? null,
     },
-    truncated: name.truncated || message.truncated || code.truncated,
+    truncated: name.truncated || message.truncated || Boolean(code?.truncated),
   };
-}
-
-function boundCode(value: string, maxLength: number) {
-  const bounded = boundText(value, maxLength);
-
-  return { text: bounded.text, truncated: bounded.truncated };
 }
 
 type DescribeThrown = (
@@ -352,30 +443,20 @@ export function buildFailure(
   message: unknown,
   options: FailureOptions = {}
 ) {
-  const rawName = sanitizeMessage(name || "SandboxError") || "SandboxError";
-  const rawMessage = sanitizeMessage(message);
-  const rawCode =
-    typeof options.code === "string" ? sanitizeMessage(options.code) : null;
   const limit = options.maxStringLength;
-
-  let errorName = rawName;
-  let errorMessage = rawMessage;
-  let errorCode = rawCode;
-  let truncatedByLength = false;
-
-  if (limit !== undefined) {
-    const boundedName = boundText(rawName, limit);
-    const boundedMessage = boundText(rawMessage, limit);
-    const boundedCode = rawCode === null ? null : boundText(rawCode, limit);
-
-    errorName = boundedName.text || "SandboxError";
-    errorMessage = boundedMessage.text;
-    errorCode = boundedCode?.text ?? null;
-    truncatedByLength =
-      boundedName.truncated ||
-      boundedMessage.truncated ||
-      (boundedCode?.truncated ?? false);
-  }
+  const nameDetails = sanitizeMessageDetailed(name || "SandboxError", limit);
+  const messageDetails = sanitizeMessageDetailed(message, limit);
+  const codeDetails =
+    typeof options.code === "string"
+      ? sanitizeMessageDetailed(options.code, limit)
+      : null;
+  const errorName = nameDetails.text || "SandboxError";
+  const errorMessage = messageDetails.text;
+  const errorCode = codeDetails?.text ?? null;
+  const truncatedByLength =
+    nameDetails.truncated ||
+    messageDetails.truncated ||
+    Boolean(codeDetails?.truncated);
 
   const failure: SandboxFailure = {
     ok: false,
@@ -427,7 +508,7 @@ function formatThrownPrimitive(value: ThrownPrimitive) {
   }
 
   if (typeof value === "bigint") {
-    return `${value}n`;
+    return formatBoundedBigInt(value, undefined, "n");
   }
 
   if (typeof value === "symbol") {
