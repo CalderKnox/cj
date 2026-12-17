@@ -63,12 +63,12 @@ describe("effect model: MECE taxonomy", () => {
     ["() => 1", "none"],
     ["x", "read"],
     ["a.b", "read"],
-    ["a[b]", "read"],
+    ["a[b]", "call"],
     ["f()", "call"],
     ["new C()", "call"],
     ["tag`x`", "call"],
     ["[...x]", "call"],
-    ["({ [k]: 1 })", "read"],
+    ["({ [k]: 1 })", "call"],
     ["a = 1", "write"],
     ["a += 1", "write"],
     ["a++", "write"],
@@ -96,8 +96,8 @@ describe("effect model: MECE taxonomy", () => {
     ["0n / 0n", "control"],
     ["1 in 1", "control"],
     // `in` / `instanceof` 可能抛异常或触发 Proxy trap / @@hasInstance。
-    ["a in b", "read"],
-    ["1 instanceof f", "read"],
+    ["a in b", "call"],
+    ["1 instanceof f", "call"],
     ["({}) instanceof ({})", "call"],
   ])("classifies %s as %s", (source, expected) => {
     const node = parseExpression(source);

@@ -45,15 +45,16 @@ export function buildProgramIR(
   }
 
   const cfgs = orderedCFGs(programCFG.program, programCFG.functions);
-  const table = options.table ?? createBindingTable();
-  const referencesById =
-    options.referencesById ?? new Map<number, References>();
+  const table =
+    options.table === undefined ? createBindingTable() : options.table;
 
-  if (!options.referencesById) {
-    for (const cfg of cfgs) {
-      referencesById.set(cfg.id, extractReferences(cfg, table));
-    }
-  }
+  validateBindingTable(table);
+
+  const referencesById = resolveReferencesById(
+    cfgs,
+    table,
+    options.referencesById
+  );
 
   const functionByNode = programCFG.functionByNode ?? new WeakMap();
   const functionIdByCfgId = new Map(
@@ -87,6 +88,98 @@ export function buildProgramIR(
     byNodeId: opSet.byNodeId,
     byNode: opSet.byNode,
   });
+}
+
+function validateBindingTable(table: BindingTable) {
+  if (
+    table === null ||
+    typeof table !== "object" ||
+    typeof Reflect.get(table, "keyOf") !== "function"
+  ) {
+    throw new TypeError(
+      "buildProgramIR() table must provide a keyOf() binding resolver"
+    );
+  }
+}
+
+/** 校验外部 references 索引与本次 table / CFG 同源且完整覆盖。 */
+function resolveReferencesById(
+  cfgs: readonly FunctionCFG[],
+  table: BindingTable,
+  provided: Map<number, References> | undefined
+) {
+  if (provided === undefined) {
+    const referencesById = new Map<number, References>();
+
+    for (const cfg of cfgs) {
+      referencesById.set(cfg.id, extractReferences(cfg, table));
+    }
+
+    return referencesById;
+  }
+
+  if (!(provided instanceof Map)) {
+    throw new TypeError("buildProgramIR() referencesById must be a Map");
+  }
+
+  const cfgIds = new Set(cfgs.map((cfg) => cfg.id));
+
+  for (const key of provided.keys()) {
+    if (typeof key !== "number" || !cfgIds.has(key)) {
+      throw new RangeError(
+        `buildProgramIR() referencesById has unexpected cfg ${String(key)}`
+      );
+    }
+  }
+
+  for (const cfg of cfgs) {
+    const references = provided.get(cfg.id);
+
+    if (!references || typeof references !== "object") {
+      throw new TypeError(
+        `buildProgramIR() missing references for cfg ${cfg.id}`
+      );
+    }
+
+    const referenceTable = Reflect.get(references, "table");
+
+    if (referenceTable !== table) {
+      throw new TypeError(
+        `buildProgramIR() references table mismatch for cfg ${cfg.id}`
+      );
+    }
+
+    const referenceCfg = Reflect.get(references, "cfg");
+
+    if (referenceCfg !== undefined && referenceCfg !== cfg) {
+      throw new TypeError(
+        `buildProgramIR() references cfg mismatch for cfg ${cfg.id}`
+      );
+    }
+
+    for (const field of [
+      "defs",
+      "reads",
+      "writes",
+      "calls",
+      "taggedTemplates",
+      "entryDefs",
+    ] as const) {
+      if (!Array.isArray(Reflect.get(references, field))) {
+        throw new TypeError(
+          `buildProgramIR() references.${field} must be an array for cfg ${cfg.id}`
+        );
+      }
+    }
+
+    if (!(Reflect.get(references, "byNode") instanceof Map)) {
+      throw new TypeError(
+        `buildProgramIR() references.byNode must be a Map for cfg ${cfg.id}`
+      );
+    }
+  }
+
+  return provided;
 }
 
 /**

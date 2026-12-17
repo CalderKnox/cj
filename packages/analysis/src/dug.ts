@@ -306,12 +306,39 @@ function createIntraNodeFlow(state: GraphState, cfg: FunctionCFG) {
 
     for (const use of uses) {
       for (const definition of definitions) {
+        if (!sameFlowTarget(use, definition)) {
+          continue;
+        }
+
         addEdge(state, "FLOWS_TO", use, definition, {
           bindingKey: definition.bindingKey,
         });
       }
     }
   }
+}
+
+/** 同一语句内的读取→定义只连接同一个绑定身份与访问路径。 */
+function sameFlowTarget(use: CpgNode, definition: CpgNode) {
+  const useBinding = Reflect.get(use, "bindingKey");
+  const defBinding = Reflect.get(definition, "bindingKey");
+
+  if (typeof useBinding !== "string" || typeof defBinding !== "string") {
+    return false;
+  }
+
+  if (useBinding !== defBinding) {
+    return false;
+  }
+
+  const useAccess = Reflect.get(use, "accessPath");
+  const defAccess = Reflect.get(definition, "accessPath");
+
+  if (typeof useAccess !== "string" || typeof defAccess !== "string") {
+    return false;
+  }
+
+  return useAccess === defAccess;
 }
 
 /** 发射 dataflow may def-use 对应的 REACHING_DEF 边。 */

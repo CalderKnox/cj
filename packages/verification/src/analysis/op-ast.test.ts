@@ -68,8 +68,13 @@ describe("op-ast", () => {
       expect(mayBeObject(parseExpression(code))).toBe(true);
     }
 
-    for (const code of ["1", "'x'", "a", "f()", "true"]) {
-      expect(mayBeObject(parseExpression(code))).toBe(false);
+    for (const code of ["1", "'x'", "true", "null", "1n"]) {
+      expect(mayBeObject(parseExpression(code)), code).toBe(false);
+    }
+
+    // 未知标识符 / 调用结果可能为对象：fail-closed 归入 possible object。
+    for (const code of ["a", "f()"]) {
+      expect(mayBeObject(parseExpression(code)), code).toBe(true);
     }
 
     expect(

@@ -257,54 +257,264 @@ export function walkOps(module: ModuleIR, visit: (op: IROp) => void) {
 }
 
 /**
- * 计算结构摘要：op 名、操作数、结果、Region 种类与结构属性。
+ * 计算结构摘要：op 名、操作数、结果、Region / Block 归属与结构属性。
  * 不包含 trivia、注解与 origin，因此可用于只读检查。
  *
  */
 export function structuralDigest(module: ModuleIR) {
+  if (
+    module === null ||
+    typeof module !== "object" ||
+    !Array.isArray(module.ops) ||
+    !Array.isArray(module.blocks)
+  ) {
+    throw new TypeError("structuralDigest() expects a ModuleIR");
+  }
+
+  const blockIndex = new Map<IRBlock, number>();
+
+  module.blocks.forEach((block, index) => {
+    if (block !== null && typeof block === "object") {
+      blockIndex.set(block, index);
+    }
+  });
+
   const parts: string[] = [];
 
   for (const op of module.ops) {
-    const regions = Object.keys(op.regions)
+    if (op === null || typeof op !== "object" || typeof op.name !== "string") {
+      throw new TypeError("structuralDigest() encountered a malformed op");
+    }
+
+    if (
+      op.regions === null ||
+      typeof op.regions !== "object" ||
+      Array.isArray(op.regions)
+    ) {
+      throw new TypeError("structuralDigest() op regions must be an object");
+    }
+
+    if (
+      op.attributes === null ||
+      typeof op.attributes !== "object" ||
+      Array.isArray(op.attributes)
+    ) {
+      throw new TypeError("structuralDigest() op attributes must be an object");
+    }
+
+    const regionEntries = Object.keys(op.regions)
       .sort()
-      .map((field) => `${field}:${op.regions[field]?.kind ?? "missing"}`);
-    const attributes = Object.keys(op.attributes)
+      .map((field) => describeRegion(field, op.regions[field], blockIndex));
+    const attributeEntries = Object.keys(op.attributes)
       .sort()
-      .map((key) => `${key}=${stableValue(op.attributes[key])}`);
+      .map((key) => {
+        const value: IRAttributeValue = Reflect.get(op.attributes, key);
+
+        return [key, encodeStableValue(value, new Set(), 0)];
+      });
 
     parts.push(
-      [
-        op.id,
+      JSON.stringify([
+        requireOpId(op),
         op.name,
-        op.operands.map((value) => value.id).join(","),
-        op.results.map((value) => value.id).join(","),
-        regions.join(","),
-        attributes.join(","),
-      ].join("|")
+        describeValueIds(op.operands, "operands"),
+        describeValueIds(op.results, "results"),
+        regionEntries,
+        describeBlock(op.block, blockIndex),
+        attributeEntries,
+      ])
     );
   }
 
   return parts.join("\n");
 }
 
-/**
- * 稳定序列化标量或数组，用于摘要。
- *
- */
-// oxlint-disable-next-line anti-slop/no-object-parameters -- IRAttributeValue 是封闭联合，不是开放的外部 object
-type StableValue = (value: IRAttributeValue) => string;
+const MAX_DIGEST_DEPTH = 256;
 
-const stableValue: StableValue = (value) => {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableValue).join(",")}]`;
+interface Identified {
+  readonly id?: unknown;
+}
+
+function requireOpId(value: Identified | null | undefined) {
+  if (value === null || value === undefined || typeof value !== "object") {
+    throw new TypeError("structuralDigest() malformed id carrier");
   }
 
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${key}:${stableValue(Reflect.get(value, key))}`)
-      .join(",")}}`;
+  const id: unknown = Reflect.get(value, "id");
+
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+    throw new TypeError("structuralDigest() op id must be an integer");
+  }
+
+  return id;
+}
+
+function describeValueIds(values: readonly IRValue[], label: string) {
+  if (!Array.isArray(values)) {
+    throw new TypeError(`structuralDigest() ${label} must be an array`);
+  }
+
+  return values.map((value) => requireOpId(value));
+}
+
+function describeRegion(
+  field: string,
+  value: IRRegion | undefined,
+  blockIndex: ReadonlyMap<IRBlock, number>
+) {
+  if (value === undefined || value === null) {
+    return [field, "missing"];
+  }
+
+  if (typeof value !== "object") {
+    throw new TypeError(`structuralDigest() malformed region ${field}`);
+  }
+
+  const kind: unknown = Reflect.get(value, "kind");
+
+  if (typeof kind !== "string") {
+    throw new TypeError(`structuralDigest() region ${field} needs a kind`);
+  }
+
+  return [field, kind, describeBlock(value.block, blockIndex)];
+}
+
+function describeBlock(
+  block: IRBlock | null | undefined,
+  blockIndex: ReadonlyMap<IRBlock, number>
+) {
+  if (block === null || block === undefined) {
+    return null;
+  }
+
+  if (typeof block !== "object") {
+    throw new TypeError("structuralDigest() malformed block");
+  }
+
+  const ops: unknown = Reflect.get(block, "ops");
+
+  if (!Array.isArray(ops)) {
+    throw new TypeError("structuralDigest() malformed block ops");
+  }
+
+  const index = blockIndex.get(block) ?? null;
+  const opIds = ops.map((entry) => requireOpId(entry));
+
+  return [index, opIds];
+}
+
+/**
+ * 稳定、带类型标签且可区分分隔符的序列化，用于摘要。
+ *
+ */
+type StableValue = (
+  // oxlint-disable-next-line anti-slop/no-object-parameters -- IRAttributeValue 是封闭联合，不是开放的外部 object
+  value: IRAttributeValue,
+  stack: Set<IRAttributeValue>,
+  depth: number
+) => string;
+
+const encodeStableValue: StableValue = (value, stack, depth) => {
+  if (value === null) {
+    return "null";
+  }
+
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  if (typeof value === "string") {
+    return `s:${JSON.stringify(value)}`;
+  }
+
+  if (typeof value === "number") {
+    return `n:${describeDigestNumber(value)}`;
+  }
+
+  if (typeof value === "bigint") {
+    return `i:${String(value)}`;
+  }
+
+  if (typeof value === "boolean") {
+    return `b:${value}`;
+  }
+
+  if (typeof value === "symbol") {
+    return `y:${JSON.stringify(String(value))}`;
+  }
+
+  if (typeof value !== "object") {
+    throw new TypeError("structuralDigest() unsupported attribute value");
+  }
+
+  if (stack.has(value)) {
+    throw new TypeError("structuralDigest() cyclic attribute value");
+  }
+
+  if (depth >= MAX_DIGEST_DEPTH) {
+    throw new RangeError("structuralDigest() attribute depth exceeded");
+  }
+
+  stack.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      const entries: string[] = [];
+
+      for (let index = 0; index < value.length; index++) {
+        if (!(index in value)) {
+          entries.push("h");
+          continue;
+        }
+
+        const child: IRAttributeValue = Reflect.get(value, index);
+        entries.push(encodeStableValue(child, stack, depth + 1));
+      }
+
+      return `a:${value.length}:[${entries.join(",")}]`;
+    }
+
+    const prototype: unknown = Object.getPrototypeOf(value);
+
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError(
+        "structuralDigest() unsupported object attribute value"
+      );
+    }
+
+    const keys = Object.keys(value).sort();
+    const entries = keys.map((key) => {
+      const child: IRAttributeValue = Reflect.get(value, key);
+
+      return `s:${JSON.stringify(key)}=${encodeStableValue(
+        child,
+        stack,
+        depth + 1
+      )}`;
+    });
+
+    return `o:${keys.length}:{${entries.join(",")}}`;
+  } finally {
+    stack.delete(value);
+  }
+};
+
+function describeDigestNumber(value: number) {
+  if (Number.isNaN(value)) {
+    return "NaN";
+  }
+
+  if (Object.is(value, -0)) {
+    return "-0";
+  }
+
+  if (value === Infinity) {
+    return "Infinity";
+  }
+
+  if (value === -Infinity) {
+    return "-Infinity";
   }
 
   return String(value);
-};
+}

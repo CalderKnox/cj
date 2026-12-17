@@ -76,12 +76,17 @@ describe(buildCPG, () => {
       "CFG",
       "REF",
       "REACHING_DEF",
-      "FLOWS_TO",
       "CDG",
       "CALL",
     ]) {
       expect(kinds.has(kind), kind).toBe(true);
     }
+
+    const flowCpg = build("function h(x) { x = x + 1; return x; }").cpg;
+    expect(
+      edgesOfKind(flowCpg, "FLOWS_TO").length,
+      "same-node binding flow"
+    ).toBeGreaterThan(0);
 
     const defB = requireValue(
       nodesOfType(cpg, "Definition", (node) => node.name === "b")[0],

@@ -103,7 +103,7 @@ interface EdgeTo {
   readonly to: number;
 }
 
-type EdgeLookup<Edge> =
+type EdgeLookup<Edge extends object> =
   | ReadonlyMap<number, readonly Edge[]>
   | ((id: number) => readonly Edge[]);
 
@@ -114,6 +114,8 @@ export interface MonotoneOptions<State> {
   readonly predecessors: EdgeLookup<EdgeFrom>;
   readonly direction?: "forward" | "backward";
   readonly entryState: State;
+  readonly entryIds?: readonly number[];
+  readonly bottom?: State;
   readonly transfer: (nodeId: number, state: State) => State;
   readonly join: (left: State, right: State) => State;
   readonly equal?: (left: State, right: State) => boolean;
@@ -425,6 +427,10 @@ export function intersectRange(value: AbstractValue, min: number, max: number) {
  * - `entryState` 只用于没有前驱的入口节点（后向时只用于没有后继的出口）。
  */
 export function solveMonotone<State>(options: MonotoneOptions<State>) {
+  if (!options || typeof options !== "object") {
+    throw new TypeError("solveMonotone() expects an options object");
+  }
+
   const {
     nodeIds,
     successors,
@@ -434,20 +440,70 @@ export function solveMonotone<State>(options: MonotoneOptions<State>) {
     transfer,
     join,
     equal = Object.is,
-    maxIterations = nodeIds.length * 20 + 100,
   } = options;
+  const maxIterations = options.maxIterations ?? nodeIds?.length * 20 + 100;
+  const nodeIdSet = validateMonotoneInputs(
+    nodeIds,
+    direction,
+    transfer,
+    join,
+    equal,
+    maxIterations
+  );
 
-  const succ = asLookup(successors);
-  const pred = asLookup(predecessors);
+  const succOf = createLookup(successors, "to", "successors", nodeIdSet);
+  const predOf = createLookup(predecessors, "from", "predecessors", nodeIdSet);
+  const succNeighbors = new Map<number, number[]>();
+  const predNeighbors = new Map<number, number[]>();
+
+  for (const id of nodeIds) {
+    succNeighbors.set(id, []);
+    predNeighbors.set(id, []);
+  }
+
+  for (const id of nodeIds) {
+    for (const edge of succOf(id)) {
+      const to = edgeEndpoint(edge, "to", "successors", nodeIdSet);
+
+      addNeighbor(succNeighbors, id, to);
+      addNeighbor(predNeighbors, to, id);
+    }
+
+    for (const edge of predOf(id)) {
+      const from = edgeEndpoint(edge, "from", "predecessors", nodeIdSet);
+
+      addNeighbor(predNeighbors, id, from);
+      addNeighbor(succNeighbors, from, id);
+    }
+  }
+
+  const entries = resolveEntries(
+    options.entryIds,
+    nodeIds,
+    nodeIdSet,
+    direction,
+    succNeighbors,
+    predNeighbors
+  );
+  const bottom = options.bottom;
   const inStates = new Map<number, State>();
   const outStates = new Map<number, State>();
 
-  for (const id of nodeIds) {
-    inStates.set(id, entryState);
-    outStates.set(id, entryState);
+  if (bottom !== undefined) {
+    for (const id of nodeIds) {
+      inStates.set(id, bottom);
+      outStates.set(id, bottom);
+    }
   }
 
-  const worklist = [...nodeIds];
+  const worklist: number[] = [];
+
+  for (const id of nodeIds) {
+    if (entries.has(id)) {
+      worklist.push(id);
+    }
+  }
+
   const queued = new Set(worklist);
   // 前向分析用只增的读指针代替 `Array#shift()`，否则每处理一个节点都要
   // 搬移整个数组，大 CFG 上会退化成 O(n²)。后向仍用 `pop()`（O(1)）。
@@ -463,39 +519,39 @@ export function solveMonotone<State>(options: MonotoneOptions<State>) {
     }
 
     queued.delete(id);
-    iterations++;
     const neighbors =
       direction === "forward"
-        ? pred(id).map((edge) => edge.from)
-        : succ(id).map((edge) => edge.to);
-    const isEntry = neighbors.length === 0;
-    let incoming: State;
+        ? (predNeighbors.get(id) ?? [])
+        : (succNeighbors.get(id) ?? []);
+    const isEntry = entries.has(id);
+    let incoming: State | undefined;
 
     if (isEntry) {
       incoming = entryState;
-    } else {
-      // entryState 只属于入口节点；其它节点从后继/前驱 join 开始，避免把
-      // 非单位元的入口状态泄漏进每个 join。
-      let accumulated: State | null = null;
+    } else if (bottom !== undefined) {
+      incoming = bottom;
+    }
 
-      for (const neighbor of neighbors) {
-        const neighborState =
-          direction === "forward"
-            ? outStates.get(neighbor)
-            : inStates.get(neighbor);
+    for (const neighbor of neighbors) {
+      const neighborState =
+        direction === "forward"
+          ? outStates.get(neighbor)
+          : inStates.get(neighbor);
 
-        if (neighborState === undefined) {
-          continue;
-        }
-
-        accumulated =
-          accumulated == null
-            ? neighborState
-            : join(accumulated, neighborState);
+      if (neighborState === undefined) {
+        continue;
       }
 
-      incoming = accumulated ?? entryState;
+      incoming =
+        incoming === undefined ? neighborState : join(incoming, neighborState);
     }
+
+    // 非入口且没有任何已知邻接状态：不可达节点，保持 bottom / 跳过。
+    if (incoming === undefined) {
+      continue;
+    }
+
+    iterations++;
 
     if (direction === "forward") {
       inStates.set(id, incoming);
@@ -504,7 +560,7 @@ export function solveMonotone<State>(options: MonotoneOptions<State>) {
 
       if (previous === undefined || !equal(previous, next)) {
         outStates.set(id, next);
-        enqueue(succ(id).map((edge) => edge.to));
+        enqueue(succNeighbors.get(id) ?? []);
       }
     } else {
       outStates.set(id, incoming);
@@ -513,7 +569,7 @@ export function solveMonotone<State>(options: MonotoneOptions<State>) {
 
       if (previous === undefined || !equal(previous, next)) {
         inStates.set(id, next);
-        enqueue(pred(id).map((edge) => edge.from));
+        enqueue(predNeighbors.get(id) ?? []);
       }
     }
   }
@@ -549,12 +605,191 @@ export function solveMonotone<State>(options: MonotoneOptions<State>) {
   }
 }
 
-function asLookup<Edge>(source: EdgeLookup<Edge>) {
+function validateMonotoneInputs<State>(
+  nodeIds: readonly number[],
+  direction: "forward" | "backward",
+  transfer: (nodeId: number, state: State) => State,
+  join: (left: State, right: State) => State,
+  equal: (left: State, right: State) => boolean,
+  maxIterations: number
+) {
+  if (direction !== "forward" && direction !== "backward") {
+    throw new TypeError(`unknown monotone direction: ${String(direction)}`);
+  }
+
+  if (!Array.isArray(nodeIds)) {
+    throw new TypeError("solveMonotone() nodeIds must be an array");
+  }
+
+  if (typeof transfer !== "function" || typeof join !== "function") {
+    throw new TypeError("solveMonotone() requires transfer and join functions");
+  }
+
+  if (typeof equal !== "function") {
+    throw new TypeError("solveMonotone() equal must be a function");
+  }
+
+  if (
+    typeof maxIterations !== "number" ||
+    !Number.isSafeInteger(maxIterations) ||
+    maxIterations <= 0
+  ) {
+    throw new RangeError("solveMonotone() maxIterations must be positive");
+  }
+
+  const nodeIdSet = new Set<number>();
+
+  for (const id of nodeIds) {
+    requireNodeId(id, "nodeIds");
+
+    if (nodeIdSet.has(id)) {
+      throw new RangeError(`duplicate node id: ${id}`);
+    }
+
+    nodeIdSet.add(id);
+  }
+
+  return nodeIdSet;
+}
+
+function resolveEntries(
+  rawEntryIds: readonly number[] | undefined,
+  nodeIds: readonly number[],
+  nodeIdSet: ReadonlySet<number>,
+  direction: "forward" | "backward",
+  succNeighbors: ReadonlyMap<number, number[]>,
+  predNeighbors: ReadonlyMap<number, number[]>
+) {
+  const entries = new Set<number>();
+
+  if (rawEntryIds !== undefined) {
+    if (!Array.isArray(rawEntryIds)) {
+      throw new TypeError("solveMonotone() entryIds must be an array");
+    }
+
+    for (const id of rawEntryIds) {
+      requireNodeId(id, "entryIds");
+
+      if (!nodeIdSet.has(id)) {
+        throw new RangeError(`entryIds references unknown node ${id}`);
+      }
+
+      entries.add(id);
+    }
+
+    return entries;
+  }
+
+  for (const id of nodeIds) {
+    const neighbors =
+      direction === "forward"
+        ? (predNeighbors.get(id) ?? [])
+        : (succNeighbors.get(id) ?? []);
+
+    if (neighbors.length === 0) {
+      entries.add(id);
+    }
+  }
+
+  // 纯环图没有自然入口；保留对全部节点的迭代，以便预算耗尽仍能报告未收敛。
+  if (entries.size === 0 && nodeIds.length > 0) {
+    for (const id of nodeIds) {
+      entries.add(id);
+    }
+  }
+
+  return entries;
+}
+
+function createLookup<Edge extends object>(
+  source: EdgeLookup<Edge>,
+  endpoint: "from" | "to",
+  label: string,
+  nodeIds: ReadonlySet<number>
+) {
   if (typeof source === "function") {
-    return source;
+    return (id: number) => {
+      const value = source(id);
+
+      if (!Array.isArray(value)) {
+        throw new TypeError(`${label}(${id}) must return an array`);
+      }
+
+      validateEdges(value, endpoint, label, nodeIds);
+
+      return value;
+    };
+  }
+
+  if (!(source instanceof Map)) {
+    throw new TypeError(`${label} must be a Map or function`);
+  }
+
+  for (const [key, value] of source) {
+    if (!Number.isSafeInteger(key)) {
+      throw new TypeError(`${label} map key must be an integer node id`);
+    }
+
+    if (!nodeIds.has(key)) {
+      throw new RangeError(`${label} map references unknown node ${key}`);
+    }
+
+    if (!Array.isArray(value)) {
+      throw new TypeError(`${label}(${key}) must be an array of edges`);
+    }
+
+    validateEdges(value, endpoint, label, nodeIds);
   }
 
   return (id: number) => source.get(id) ?? [];
+}
+
+function validateEdges<Edge extends object>(
+  edges: readonly Edge[],
+  endpoint: "from" | "to",
+  label: string,
+  nodeIds: ReadonlySet<number>
+) {
+  for (const edge of edges) {
+    edgeEndpoint(edge, endpoint, label, nodeIds);
+  }
+}
+
+function edgeEndpoint<Edge extends object>(
+  edge: Edge,
+  endpoint: "from" | "to",
+  label: string,
+  nodeIds: ReadonlySet<number>
+) {
+  if (edge === null || typeof edge !== "object") {
+    throw new TypeError(`${label} edge must be an object`);
+  }
+
+  const value: unknown = Reflect.get(edge, endpoint);
+
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new TypeError(`${label} edge ${endpoint} must be an integer node id`);
+  }
+
+  if (!nodeIds.has(value)) {
+    throw new RangeError(`${label} references unknown node ${value}`);
+  }
+
+  return value;
+}
+
+function requireNodeId(value: number, label: string) {
+  if (!Number.isSafeInteger(value)) {
+    throw new TypeError(`solveMonotone() ${label} must contain integer ids`);
+  }
+}
+
+function addNeighbor(map: Map<number, number[]>, id: number, neighbor: number) {
+  const list = map.get(id);
+
+  if (list && !list.includes(neighbor)) {
+    list.push(neighbor);
+  }
 }
 
 function widenConstants(

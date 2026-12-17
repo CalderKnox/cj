@@ -37,7 +37,20 @@ export const childPath: ChildPath = (path, key) => {
   }
 
   const value = target.get(key);
-  return Array.isArray(value) ? (value[0] ?? null) : value;
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const resolved = presentPath(entry);
+
+      if (resolved) {
+        return resolved;
+      }
+    }
+
+    return null;
+  }
+
+  return presentPath(value);
 };
 
 /** Normalize a Babel child lookup into an iterable list of present paths. */
@@ -49,7 +62,22 @@ export const childPaths: ChildPaths = (path, key) => {
   }
 
   const value = target.get(key);
-  return Array.isArray(value) ? value : [value];
+  const items = Array.isArray(value) ? value : [value];
+  const present: ReferencePathInput[] = [];
+
+  for (const item of items) {
+    if (item == null || typeof item !== "object") {
+      continue;
+    }
+
+    const resolved = presentPath(item);
+
+    if (resolved) {
+      present.push(resolved);
+    }
+  }
+
+  return present;
 };
 
 /** Resolve a binding without relying on a truthy scope object at runtime. */
