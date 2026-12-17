@@ -665,8 +665,9 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
 
 cj:typescriptBuildComponent a cj:Component ;
     rdfs:label "TypeScript monorepo build"@en ;
-    rdfs:comment "根构建先由 tsc -b --force 按 project references 生成各包 JavaScript 与声明，再由 Rolldown 将私有 @cj 包折叠进发布包 cj；bundle 断言 CLI shebang 且不泄漏 @cj 导入。"@zh ;
+    rdfs:comment "根构建先由 clean-cj-dist 清理 dist，再以 tsc -b --clean 清除陈旧产物、tsc -b --force 按 project references 生成各包 JavaScript 与声明，最后由 Rolldown 将私有 @cj 包折叠进发布包 cj；bundle 拒绝复制树中的任何 symlink、过滤全部 .bundle-cli* 临时条目、校验遗留 .cj-dist-swap-* 为真实目录、断言 CLI shebang 且不泄漏 @cj 导入，并只外部化仍被发布包使用的依赖（移除未使用的 z3-solver）。"@zh ;
     cj:sourceFile "scripts/bundle-cj.mjs" ;
+    cj:evidence "packages/verification/src/wave7-scripts.test.ts and wave8-scripts-cli.test.ts cover staged build copy, stale dist removal, symlink refusal, swap-directory validation and private workspace import leaks" ;
     cj:dependsOn cj:libraryModule .
 
 cj:browserifyFactoryGuards a cj:Component ;
@@ -695,42 +696,63 @@ cj:bindingPathsComponent a cj:Component ;
 
 cj:globalsComponent a cj:Component ;
     rdfs:label "core/utils/globals.ts"@en ;
-    rdfs:comment "全局污染、通配污染、直接 eval / with 与动态代码检测；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历；原型别名与目标解析委托 globals-prototypes.ts / globals-callables.ts。原型 taint 与成员写入判定同时覆盖可选成员 / 可选调用、序列与括号包装的全局对象接收者、稳定全局对象别名（含解构写入、对象属性 / 数组索引别名、参数默认值与调用点实参）、嵌套计算键、解构赋值模式与函数所有 return 路径；Reflect.set / defineProperty / deleteProperty 与 Object.assign / defineProperties / setPrototypeOf 的源键（未知源记通配）及删除操作纳入全局 / 原型 taint，未遮蔽全局判定拒绝通配成员写；原型解析识别 window.String / globalThis.Object 等限定构造器。"@zh ;
+    rdfs:comment "全局污染、通配污染、直接 eval / with 与动态代码检测；供结构变换与验证驱动删除共用的动态作用域原因判定（dynamicScopeReason）。整程序扫描按 Program 节点 + 变换轮次 memo（beginGlobalAnalysisRound 失效），同一轮内多个 pass 共享一次遍历；原型别名与目标解析委托 globals-prototypes.ts / globals-callables.ts。原型 taint 与成员写入判定同时覆盖可选成员 / 可选调用、序列与括号包装的全局对象接收者、稳定全局对象别名（含解构写入、对象属性 / 数组索引别名、参数默认值与调用点实参）、嵌套计算键、解构赋值模式与函数所有 return 路径；Reflect.set / defineProperty / deleteProperty 与 Object.assign / defineProperties / setPrototypeOf 的源键（未知源记通配）及删除操作纳入全局 / 原型 taint，未遮蔽全局判定拒绝通配成员写；原型解析识别 window.String / globalThis.Object 等限定构造器；第九轮起将原型持有者（isPrototypeHolder）纳入实参 / spread 原型 taint，并复用解构 / 默认值 / spread 槽位与 .apply 未知实参的共享值源解析。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals.ts" ;
-    cj:evidence "packages/core/src/utils/globals.ts and globals-dynamic-code.ts unwrap parenthesized / sequence global receivers, handle optional member/call forms, stable global-object aliases, computed-key wildcard chains and destructuring write targets; Reflect/Object mutation channels and deletions are tainted with wildcard on unknown sources; globals-prototypes.ts inspects every return path of local prototype-returning factories and destructuring/logical default aliases; packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover alias, mutation-channel and qualified-intrinsic acceptance/refusal" ;
+    cj:evidence "packages/core/src/utils/globals.ts and globals-dynamic-code.ts unwrap parenthesized / sequence global receivers, handle optional member/call forms, stable global-object aliases, computed-key wildcard chains and destructuring write targets; Reflect/Object mutation channels and deletions are tainted with wildcard on unknown sources; globals-prototypes.ts inspects every return path of local prototype-returning factories and destructuring/logical default aliases and exports isPrototypeHolder for call/spread argument taint; packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave8-core-hardening.test.ts cover alias, mutation-channel, holder-argument and qualified-intrinsic acceptance/refusal" ;
     cj:dependsOn cj:globalsPrototypesComponent , cj:globalsDynamicCodeComponent ,
         cj:globalsAliasSourcesComponent , cj:globalsCallablesComponent .
 
 cj:globalsPrototypesComponent a cj:Component ;
     rdfs:label "core/utils/globals-prototypes.ts"@en ;
-    rdfs:comment "原型别名固定点解析：构造器 / prototype 别名（含全局对象限定构造器、解构内建别名与未绑定解构目标如 ({ prototype: p } = String)）、对象与数组持有者（含 spread 与 getter 持有者）、解构（含默认值）、逻辑赋值与条件 / 逻辑表达式中的原型别名、Object.getPrototypeOf 派生值与直线返回工厂；getter 持有者的返回值在 getter 自身作用域解析，可选出成员 / 调用链同样解析，工厂的任一可达 return 返回原型即保守视为原型值；据此判定原型写入目标和内建原型链替换。"@zh ;
+    rdfs:comment "原型别名固定点解析：构造器 / prototype 别名（含全局对象限定构造器、解构内建别名与未绑定解构目标如 ({ prototype: p } = String)、一个绑定到多个构造器别名的集合）、对象与数组持有者（含 spread 与 getter 持有者、非直接全局成员持有者根）、解构（含默认值）、逻辑赋值与条件 / 逻辑表达式中的原型别名、赋值 / 逻辑表达式与本地工厂返回的持有者、Object.getPrototypeOf 派生值与直线返回工厂；getter 持有者的返回值在 getter 自身作用域解析，可选出成员 / 调用链同样解析，工厂的任一可达 return 返回原型即保守视为原型值；据此判定原型写入目标和内建原型链替换，并导出 isPrototypeHolder；内建构造器 / 接收者判定拆至 globals-prototype-builtins.ts。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-prototypes.ts" ;
-    cj:evidence "globals-prototypes.ts collects prototype aliases from function/method parameter defaults, post-initialization holder member assignments, getter-based holders, spread holders and unbound destructuring targets and resolves conditional/logical/object-method/factory-returned callables via globals-callables.ts; packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover parameter defaults, holder writes, getter holders and callable/factory chains" ;
-    cj:dependsOn cj:globalsCallablesComponent .
+    cj:evidence "globals-prototypes.ts collects prototype aliases from function/method parameter defaults, post-initialization holder member assignments, getter-based holders, spread holders, assignment/logical/factory-returned holders and unbound destructuring targets, tracks multiplicities via Map<Binding, Set<string>> and resolves conditional/logical/object-method/factory-returned callables via globals-callables.ts; packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave8-core-hardening.test.ts cover parameter defaults, holder writes, holder arguments, getter holders and callable/factory chains" ;
+    cj:dependsOn cj:globalsCallablesComponent , cj:globalsPrototypeBuiltinsComponent .
 
 cj:globalsAliasSourcesComponent a cj:Component ;
     rdfs:label "core/utils/globals-alias-sources.ts"@en ;
-    rdfs:comment "全局对象值源解析：条件 / 逻辑 / 序列 / 赋值值、解构声明与赋值、未绑定解构赋值别名（含动态属性名）、模式默认值、对象 / 数组字面量属性与写入、静态 / 动态成员读取、参数默认值与直接调用实参、getter 返回表达式（在 getter 自身局部作用域解析局部变量与遮蔽，并在赋值外部绑定时保留原绑定）的流不敏感别名传播；双向本地别名链与 call/apply/new/可选调用/数组 spread 实参映射由 globals-alias-values.ts 提供。"@zh ;
+    rdfs:comment "全局对象值源解析：条件 / 逻辑 / 序列 / 赋值值、解构声明与赋值、未绑定解构赋值别名（含动态属性名）、模式默认值、对象 / 数组字面量属性与写入（数组 spread 槽位展开并对未知位置保留通配）、静态 / 动态成员读取、参数默认值与直接调用实参（含 .apply 未知实参数组 applyUnknown）、getter 返回表达式（在 getter 自身局部作用域解析局部变量与遮蔽，并在赋值外部绑定时保留原绑定）的流不敏感别名传播，节点级 seen 环守卫防止递归自引用；双向本地别名链、成员键辅助与 call/apply/new/可选调用/数组 spread 实参映射由 globals-alias-values.ts 提供。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-alias-sources.ts" ;
-    cj:evidence "packages/verification/src/core-audit.test.ts and core-hardening.test.ts cover destructuring writes, object-property aliases, parameter defaults, call-site/getter aliases, getter-local shadowing and unbound destructuring assignment aliases with acceptance/refusal and property tests" ;
+    cj:evidence "packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave7-core-globals.test.ts cover destructuring writes, object-property aliases, parameter defaults, call-site/getter aliases, spread slots, apply unknown arguments, getter-local shadowing and unbound destructuring assignment aliases with acceptance/refusal and property tests" ;
     cj:dependsOn cj:globalsAliasValuesComponent , cj:globalsGetterSourcesComponent .
 
 cj:globalsGetterSourcesComponent a cj:Component ;
     rdfs:label "core/utils/globals-getter-sources.ts"@en ;
-    rdfs:comment "getter 返回可能值来源解析：在 getter 自身局部作用域收集局部变量 / 局部函数 / 赋值，展开括号、序列、条件、逻辑、赋值、成员、对象 / 数组容器与 spread 组合；赋值外部绑定时保留原绑定值，供 globals-prototypes.ts 与别名源解析复用。"@zh ;
+    rdfs:comment "getter 返回可能值来源解析：在 getter 自身局部作用域收集局部变量 / 局部函数 / 赋值，展开括号、序列、条件、逻辑、赋值、成员、对象 / 数组容器与 spread 组合；未知模式分支以 UNKNOWN_VALUE_NODE 保守合并，逻辑赋值合并左右操作数并直接解析对象 / 数组字面量成员；模式提取辅助拆至 globals-getter-patterns.ts；赋值外部绑定时保留原绑定值，供 globals-prototypes.ts 与别名源解析复用。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-getter-sources.ts" ;
-    cj:evidence "packages/verification/src/core-hardening.test.ts covers getter-local scoping, outer shadowing and getter-based holders" .
+    cj:evidence "packages/verification/src/core-hardening.test.ts and wave8-core-hardening.test.ts cover getter-local scoping, outer shadowing, unknown destructuring branches, literal member expansion and getter-based holders" ;
+    cj:dependsOn cj:globalsGetterPatternsComponent .
+
+cj:globalsGetterPatternsComponent a cj:Component ;
+    rdfs:label "core/utils/globals-getter-patterns.ts"@en ;
+    rdfs:comment "getter / 模式共享解析辅助：unwrapPatternSource、静态键解析、对象 / 数组字面量成员提取（存在前置 spread 时失败关闭）、模式成员表达式构造；对象属性重复键取最后一个、未知 / 动态键返回 null 或 UNKNOWN_VALUE_NODE，供 getter 来源与别名解析共享。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-getter-patterns.ts" ;
+    cj:evidence "packages/verification/src/core-hardening.test.ts and wave8-core-hardening.test.ts cover getter-local scoping, spread refusal and unknown-branch conservative merging" .
 
 cj:globalsAliasValuesComponent a cj:Component ;
     rdfs:label "core/utils/globals-alias-values.ts"@en ;
-    rdfs:comment "全局别名值源辅助：双向本地别名链、成员读写与条件 / 逻辑 / 序列包装值、函数别名与 call/apply/new/可选调用/数组 spread 的调用点实参映射。"@zh ;
-    cj:sourceFile "packages/core/src/utils/globals-alias-values.ts" .
+    rdfs:comment "全局别名值源辅助：双向本地别名链、解构 / 默认值 / rest 写目标与 for-of 目标提取、成员读写与条件 / 逻辑 / 序列包装值、函数别名与 call/apply/new/可选调用/数组 spread 的调用点实参映射；FunctionCallSite.applyUnknown 显式表示未知实参数组（.call/.apply 的未知数组不再静默跳过），并导出解构模式元素 / 属性提取与 patternContainsIdentifier / arrayIndexFromKey / staticMemberKey 共享辅助。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-alias-values.ts" ;
+    cj:evidence "packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave7-core-globals.test.ts cover alias chains, destructuring write targets, apply unknown arguments, spread slots and member-key helpers" .
 
 cj:globalsCallablesComponent a cj:Component ;
     rdfs:label "core/utils/globals-callables.ts"@en ;
-    rdfs:comment "可调用值来源解析：条件 / 逻辑、括号 / 序列、变量 / 赋值 / 参数默认别名、对象字面量属性与方法、数组元素、嵌套成员容器（fns[0][0] / o.a[0] / make()[0][0]）、经绑定解析的数组 / 对象 spread、调用返回对象成员与初始化后成员赋值 callable 的保守来源集合，供局部工厂原型返回分析复用。"@zh ;
+    rdfs:comment "可调用值来源解析：条件 / 逻辑、括号 / 序列、变量 / 赋值 / 参数默认别名、参数绑定从调用点实参（含 .call/.apply 数组位置与未知 apply）解析、对象字面量属性与方法、数组元素、嵌套成员容器（fns[0][0] / o.a[0] / make()[0][0]）、经绑定解析的数组 / 对象 spread、调用返回对象成员与初始化后成员赋值 callable 的保守来源集合；内联函数自身作用域通过 inlineFunctionScope 解析（无法解析时返回来源失败关闭为空），供局部工厂原型返回分析复用；语法辅助拆至 globals-callable-syntax.ts。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-callables.ts" ;
-    cj:evidence "packages/verification/src/core-hardening.test.ts covers nested callable containers and resolved spread sources with acceptance/refusal cases" .
+    cj:evidence "packages/verification/src/core-hardening.test.ts and wave8-core-hardening.test.ts cover nested callable containers, parameter call arguments, inline function return scopes, apply unknown arguments and resolved spread sources with acceptance/refusal cases" ;
+    cj:dependsOn cj:globalsCallableSyntaxComponent .
+
+cj:globalsCallableSyntaxComponent a cj:Component ;
+    rdfs:label "core/utils/globals-callable-syntax.ts"@en ;
+    rdfs:comment "callable 解析共享语法辅助：unwrapExpressionNode、defaultExpressionsForBinding、staticObjectMemberKey 与 isFunctionNode，供 globals-callables.ts 拆分后复用并保持行为不变。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-callable-syntax.ts" ;
+    cj:evidence "packages/verification/src/core-hardening.test.ts and wave8-core-hardening.test.ts cover callable syntax helpers through parameter-default, object-member and inline-function callable chains" .
+
+cj:globalsPrototypeBuiltinsComponent a cj:Component ;
+    rdfs:label "core/utils/globals-prototype-builtins.ts"@en ;
+    rdfs:comment "内建原型 / 构造器判定辅助：INTRINSIC_CONSTRUCTORS 与 BUILTIN_RECEIVER_NAMES、isPrototypeMember、isIntrinsicPrototype、isIntrinsicConstructor、hasProtoTail、isPrototypeKey、resolveBuiltinReceiverName(s)；展开条件 / 逻辑 / 赋值 / 解构 / 工厂返回值解析限定构造器与接收者，供 globals-prototypes.ts 与全局成员写判定复用。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-prototype-builtins.ts" ;
+    cj:evidence "packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave8-core-hardening.test.ts cover qualified intrinsic constructors, receiver chains, conditional builtins and prototype alias resolution" .
 
 cj:fileSafetyComponent a cj:Component ;
     rdfs:label "core/utils/fs.ts"@en ;
@@ -874,9 +896,16 @@ cj:cleanComponent a cj:CleanComponent ;
 
 cj:contractComponent a cj:Component ;
     rdfs:label "model/contract.ts"@en ;
-    rdfs:comment "directives / moduleLinkage / programBindings 的哈希契约。collectProgramBindings 同次扫描顶层名字与可选声明种类；buildContractCore 通过 Object.fromEntries 保留与原型属性同名的绑定和权限。evaluateOneInternalBinding 在删除时校验输入事实，新增时校验输出事实；plan metadata 仅读自有键，retained internal bindings 需要输入 / 输出事实并复查 kind transition 与静态观察面，dangling 引用覆盖赋值 / for-in/of 目标，optional member、顶层箭头 this、export default 与字符串本地导出名纳入观察。"@zh ;
+    rdfs:comment "directives / moduleLinkage / programBindings 的哈希契约。collectProgramBindings 同次扫描顶层名字与可选声明种类；buildContractCore 通过 Object.fromEntries 保留与原型属性同名的绑定和权限。evaluateOneInternalBinding 在删除时校验输入事实，新增时校验输出事实；plan metadata 仅读自有键，retained internal bindings 需要输入 / 输出事实并复查 kind transition 与静态观察面，dangling 引用覆盖赋值 / for-in/of 目标，optional member、顶层箭头 this、export default 与字符串本地导出名纳入观察。第九轮将 CJS 导出目标与全局对象目标辅助拆至 contract-targets.ts（可选成员链、重赋值 exports 别名），并将未绑定全局对象经 Object.defineProperty / defineProperties / assign、Reflect.set / defineProperty、__defineGetter__ / __defineSetter__ 的写入相关内部绑定标记为 hostObserved；defineProperties 读取第 1 实参；赋值左侧为本地别名时不把别名自身误标为 exported。"@zh ;
     cj:sourceFile "packages/restore/src/model/contract.ts" ;
-    cj:dependsOn cj:engineHashComponent .
+    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts and restore/webpack-unpack.test.ts cover internal binding export/host observation, optional-member targets, defineProperties argument index, reassigned exports aliases and P3-A internalBindings contract" ;
+    cj:dependsOn cj:contractTargetsComponent , cj:engineHashComponent .
+
+cj:contractTargetsComponent a cj:Component ;
+    rdfs:label "model/contract-targets.ts"@en ;
+    rdfs:comment "CJS 导出 / 全局对象目标判定辅助：violationAssignmentForBinding、isGlobalObject、isGlobalTarget、isGlobalMemberTarget、staticMemberName、isCjsExportTarget（沿初始化器与重赋值跟踪 exports/module.exports/条件 / 逻辑 / 序列 / 赋值别名）与 isGlobalReceiver；支持可选成员链和 this 顶层全局接收者。"@zh ;
+    cj:sourceFile "packages/restore/src/model/contract-targets.ts" ;
+    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts and restore/webpack-unpack.test.ts cover CJS export aliases, global host writes, optional member targets and internal binding policy" .
 
 cj:statsComponent a cj:Component ;
     rdfs:label "model/stats.ts"@en ;
@@ -893,16 +922,23 @@ cj:decisionSchemaComponent a cj:Component ;
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/quickjs.ts"@en ;
-    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证与 VM 身份 / 释放校验。"@zh ;
+    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证与 VM 身份 / 释放校验。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
-    cj:evidence "packages/verification/src/engine/adversarial.test.ts and wave6-engine-runtime.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, trap-free descriptor-safe captureGlobal with interrupt/delete validation, handle VM/disposal validation and symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+    cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, handle VM/disposal validation and symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+    cj:dependsOn cj:quickjsAsyncComponent ;
     cj:limitation "quickjs-wasi-js-exception-eager-getter" .
+
+cj:quickjsAsyncComponent a cj:Component ;
+    rdfs:label "runtime/quickjs-async.ts"@en ;
+    rdfs:comment "QuickJS 异步状态辅助：recordQuickJSAsyncError（首个有界错误记 asyncError 并置 asyncTruncated；已有错误或描述截断升级 settleTruncated / 硬截断）、clearHandledQuickJSAsyncError（isHandled=true 且描述一致时清除先前异步错误与 asyncTruncated，避免同步捕获的 rejection 误判截断）与 takeQuickJSOutcomeAsyncState（按 outcome 取出并清空 asyncError / asyncTruncated / settleTruncated）。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/quickjs-async.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts, engine/probes.test.ts and engine/adversarial.test.ts cover single async truncation, multiple rejection truncation, handled rejection clearing and cross-outcome async state" .
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/vm.ts"@en ;
-    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收。"@zh ;
+    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
-    cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts covers top-level this[...] bridge capture, timeout/delete validation and realm-sink async error isolation" ;
+    cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover top-level this[...] bridge capture, timeout/delete validation, realm-sink async error isolation and asyncOnlyTruncated classification" ;
     cj:limitation "vm-is-not-a-security-boundary" .
 
 cj:runtimeDumpComponent a cj:RuntimeComponent ;
@@ -933,8 +969,9 @@ cj:shimComponent a cj:RuntimeComponent ;
 
 cj:intlShimComponent a cj:RuntimeComponent ;
     rdfs:label "shim/installers/intl.ts"@en ;
-    rdfs:comment "确定性 Intl 补环境：DateTimeFormat / NumberFormat / Collator / PluralRules / RelativeTimeFormat / ListFormat / DisplayNames / Segmenter，与配置时区一致；安装器与格式化器共享显式 TypeScript 类型契约。"@zh ;
+    rdfs:comment "确定性 Intl 补环境：DateTimeFormat / NumberFormat / Collator / PluralRules / RelativeTimeFormat / ListFormat / DisplayNames / Segmenter，与配置时区一致；DateTimeFormat 的 format / formatToParts / formatRange* 使用实例解析后的 locale 决定数值日期顺序与分隔符；安装器与格式化器共享显式 TypeScript 类型契约。"@zh ;
     cj:sourceFile "packages/engine/src/shim/installers/intl.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-shim-probes.test.ts covers locale-aware date formatting and Intl formatter acceptance" ;
     cj:dependsOn cj:intlTypesComponent .
 
 cj:intlTypesComponent a cj:Component ;
@@ -970,8 +1007,9 @@ cj:preludeDateComponent a cj:RuntimeComponent ;
 
 cj:intlFormattersComponent a cj:RuntimeComponent ;
     rdfs:label "shim/installers/intl-formatters.ts"@en ;
-    rdfs:comment "Intl 格式化器实现：与 intl 安装器的上下文 / 选项工具共享注入作用域，并以同一类型契约约束构造器工厂返回。"@zh ;
+    rdfs:comment "Intl 格式化器实现：与 intl 安装器的上下文 / 选项工具共享注入作用域，并以同一类型契约约束构造器工厂返回；DateTimeFormat 格式化方法传递实例解析后的 locale 而非环境 locale。"@zh ;
     cj:sourceFile "packages/engine/src/shim/installers/intl-formatters.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-shim-probes.test.ts covers locale-aware DateTimeFormat instance locale behavior" ;
     cj:dependsOn cj:intlTypesComponent .
 
 cj:documentCanvasComponent a cj:RuntimeComponent ;
@@ -2972,3 +3010,65 @@ cj:wave8TestSuite a cj:TestSuite ;
     cj:sourceFile "packages/verification/src/wave8-vv-acceptance.test.ts" ;
     cj:evidence "packages/verification/src/wave8-vv-acceptance.test.ts, wave8-vv-orchestration.test.ts, wave8-vv-harness-residual.test.ts, wave8-reconstruction-oracle.test.ts, wave8-reconstruction-real.test.ts, wave8-restore-decoder-model.test.ts, wave8-restore-runtime.test.ts, wave8-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts, wave8-engine-shim-probes.test.ts, wave8-core-hardening.test.ts, wave8-analysis-integrity.test.ts and wave8-scripts-cli.test.ts cover eighth-round acceptance and refusal" ;
     cj:coveredBy cj:vvSuite .
+
+# ---------------------------------------------------------------------------
+# Parallel hardening round 9
+# ---------------------------------------------------------------------------
+
+cj:coreHardeningNinthComponent a cj:Component ;
+    rdfs:label "core globals ninth-round hardening"@en ;
+    rdfs:comment "全局对象别名解析补齐解构 / 默认值 / rest / for-of 写入目标、spread 数组槽位与 .apply 未知实参数组（applyUnknown），并加入节点级递归环守卫；getter 模式提取拆至 globals-getter-patterns.ts，未知分支以 UNKNOWN_VALUE_NODE 保守合并，逻辑赋值合并左右操作数并直接解析对象 / 数组字面量成员；callable 解析覆盖参数调用实参与内联函数自身作用域；原型别名支持一个绑定的多构造器别名集合、非直接全局成员持有者根、赋值 / 逻辑 / 本地工厂返回持有者，并将持有者纳入原型实参 / spread taint；切分 globals-callable-syntax.ts 与 globals-prototype-builtins.ts。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals-alias-sources.ts" ;
+    cj:evidence "packages/verification/src/core-audit.test.ts, core-hardening.test.ts, wave7-core-globals.test.ts and wave8-core-hardening.test.ts cover alias chains, destructuring writes, apply unknown arguments, holder taint, callable parameter/inline scopes and prototype alias acceptance/refusal" ;
+    cj:dependsOn cj:globalsComponent , cj:globalsPrototypesComponent ,
+        cj:globalsAliasSourcesComponent , cj:globalsAliasValuesComponent ,
+        cj:globalsCallablesComponent , cj:globalsGetterSourcesComponent ,
+        cj:globalsGetterPatternsComponent , cj:globalsCallableSyntaxComponent ,
+        cj:globalsPrototypeBuiltinsComponent ;
+    cj:documentedIn cj:programAnalysisDoc , cj:restoreSpecDoc .
+
+cj:engineRuntimeHardeningNinthComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "engine runtime / shim / probes ninth-round hardening"@en ;
+    rdfs:comment "QuickJS 异步错误按 name / message / code 去重，单一有界异步错误判 asyncOnlyTruncated、多个不同错误或新增排空错误判硬截断；跨求值携带 advance / drain 异步错误并在 rejection 挂接 handler 后清除先前状态（quickjs-async.ts）；VM 单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated；bigint 位预算改为 ceil(maxStringLength·log2(10))（上限 65,536），quickjs-sandbox 拒绝超限原始 bigint 结果、按实际位宽计算缓存字节、将超限结果固定缓存为 result too large 并在淘汰时计入被替换条目；DateTimeFormat 使用实例解析 locale；探针状态控制器（state.ts + intrinsics.ts）枚举内建及原型全部自有键（含 symbol）并回读校验 timer / cookie / storage / 窗口 / 全局 / 描述符恢复，恢复失败产生 state-restoration-failed 并中止后续探针。"@zh ;
+    cj:sourceFile "packages/engine/src/closed.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts, wave8-engine-shim-probes.test.ts, engine/probes.test.ts, engine/stealth.test.ts, wave7-engine-shim.test.ts and engine/adversarial.test.ts cover async truncation classification, handled rejection clearing, bigint bounds/cache, locale formatting and probe state restoration acceptance/refusal" ;
+    cj:dependsOn cj:quickjsRuntimeComponent , cj:quickjsAsyncComponent ,
+        cj:vmRuntimeComponent , cj:quickjsSandboxComponent ,
+        cj:intlShimComponent , cj:intlFormattersComponent ;
+    cj:documentedIn cj:engineVerificationDoc , cj:engineReadmeDoc .
+
+cj:probeStateIntrinsicsComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "verify/probes/intrinsics.ts"@en ;
+    rdfs:comment "探针内建状态基线：按 Reflect.ownKeys 快照内建构造器 / 命名空间及其 prototype 的全部自有描述符（含 symbol 键），恢复时删除新增自有属性并重定义与基线不一致的描述符，逐项验证恢复结果。"@zh ;
+    cj:sourceFile "packages/engine/src/verify/probes/intrinsics.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-shim-probes.test.ts covers intrinsic poisoning restoration for Object methods and String.prototype.split across quickjs and vm" .
+
+cj:restoreHardeningNinthComponent a cj:Component ;
+    rdfs:label "restore model / decoder / instrumentation ninth-round hardening"@en ;
+    rdfs:comment "contract 目标判定抽至 contract-targets.ts 并识别可选成员链与重赋值 exports 别名，全局对象反射 / defineProperty / defineProperties / assign / __defineGetter__ 写入标记 hostObserved；decoder 将未绑定安全全局（含 Math / JSON）与 extends Error 类纳入函数 / Error 来源，合并声明 / 赋值 / 容器存储来源（解构、嵌套成员链、for-in/of、push/unshift/splice/fill 与 Object / Reflect 写入，defineProperties 读取第 1 实参），非函数绑定写清空来源，未知容器不伪造函数 / Error 来源，调用结果只继承 Error 构造器来源；局部根 / 重赋值新鲜度与参数实参新鲜度收紧（accept 合法参数 = arguments 前导与原始字面量实参）；类计算键、复合赋值两侧与更新表达式纳入强转位置；类恢复拒绝引用严格保留字（reserved-identifier）；async 微任务仅放行链根调用 / 成员 / 对象链节点；未插桩 control run 在指定 call 时只执行一次组合源码；fuzz 差分对两侧 asyncOnlyTruncated 继续比较。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-check-member.ts" ;
+    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts, restore/webpack-unpack.test.ts, restore/clean.test.ts, acceptance/clean.test.ts, sandbox.test.ts, target.test.ts and wave6-restore-top.test.ts cover contract host observation, decoder provenance/freshness/coercion, strict reserved identifiers, microtask root chains, single uninstrumented evaluation and differential comparison acceptance/refusal" ;
+    cj:dependsOn cj:contractComponent , cj:contractTargetsComponent ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:analysisHardeningNinthComponent a cj:Component ;
+    rdfs:label "analysis integrity ninth-round hardening"@en ;
+    rdfs:comment "抽象解释在 CFG 缺失节点时改用入口态继续传播、分支可行性统一降级为 both 并抑制 findings（保留 missing-node / complete=false）；isFeasible 递归校验 SymbolicValue（深度 64 + 环检测），畸形 / 循环结构返回 unknown 且 NaN / ±Infinity 仍是合法原始常量；符号对象模式与绑定仅读取自有属性；cross-validation / dynamic / probe-plan / fuzz 补齐剪枝条目、路径 / 约束结构、seed 预测与 malformed 传播校验；analysis LOC 基线更新为 46,006。"@zh ;
+    cj:sourceFile "packages/analysis/src/symbolic-feasibility.ts" ;
+    cj:evidence "packages/verification/src/wave8-analysis-integrity.test.ts, analysis/symbolic.test.ts, analysis/loc-budget.test.ts and wave7-analysis-ir.test.ts cover abstract missing nodes, recursive constraint validation, own-property pattern reads, malformed symbolic/fuzz/probe inputs and LOC budget" ;
+    cj:documentedIn cj:programAnalysisDoc , cj:insightDoc , cj:cpgDoc .
+
+cj:verificationHardeningNinthComponent a cj:Component ;
+    rdfs:label "V&V / reconstruction / optimization ninth-round hardening"@en ;
+    rdfs:comment "既有证据目录重跑 confirm / accept 时 manifest 的 configHash / corpusHash 与当前不一致即失败关闭且不改写证据，匹配时移除陈旧下游阶段并同步 manifest.stages 后再 rebase；evidence / environment 共用 collectWorktree(cwd, excludedPath) 统一工作树哈希的 symlink / 父目录逃逸 / 读取原因失败关闭；reconstruction benchmark 部分适用 oracle 按适用方向纳入分母与通过判定（双方向不适用仍排除），indirect accept 暴露 passOutputDiffers；CFA 规模基准拒绝子进程 legacy / requestedNodes / repeat 身份失配行。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/cli.ts" ;
+    cj:evidence "packages/verification/src/vv.test.ts, vv/hardening.test.ts, wave8-reconstruction-oracle.test.ts, wave8-reconstruction-real.test.ts and wave8-vv-acceptance.test.ts cover binding mismatch fail-closed, stale stage pruning, shared worktree hashing, per-direction oracle aggregation and CFA child identity rejection" ;
+    cj:dependsOn cj:reconstructionHardeningEighthComponent , cj:vvHardeningEighthComponent ;
+    cj:documentedIn cj:verificationValidationDoc , cj:reconstructionInverseDoc , cj:realBundleMetricsDoc .
+
+cj:cliScriptsHardeningNinthComponent a cj:Component ;
+    rdfs:label "CLI / build / CI scripts ninth-round hardening"@en ;
+    rdfs:comment "CLI writeWithSettlement 不再仅凭 write() 返回 boolean 等待回调，仅回调式 writer 被等待；发布包移除未使用的 z3-solver 依赖并同步 lockfile；根 build 在 tsc -b --force 前执行 tsc -b --clean；bundle-cj 拒绝编译树内任何 symlink、过滤全部 .bundle-cli* 条目、校验遗留 .cj-dist-swap-* 为真实目录并移除 z3-solver 外部化；assert-stage.mjs 从 run-manifest.json 独立重算 genesis 与截至目标阶段的 payload / chain 哈希并校验 evidence 与 meta.configHash / meta.corpusHash 绑定；assert-baseline-rationale.mjs 将 packages/verification/src/vv/config.ts 纳入阈值理由守卫。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts, wave7-scripts.test.ts and baseline-rationale.test.ts cover writer arities, symlink/swap hardening, config.ts rationale guard and CLI packaging acceptance/refusal" ;
+    cj:documentedIn cj:cliDoc , cj:realBundleMetricsDoc , cj:verificationValidationDoc .
