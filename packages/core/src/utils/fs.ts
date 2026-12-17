@@ -173,6 +173,7 @@ interface PathIdentity {
   readonly real: string;
   readonly statKey: string | null;
   readonly folded: string;
+  readonly caseInsensitive: boolean;
 }
 
 function pathIdentity(filePath: string) {
@@ -186,7 +187,12 @@ function pathIdentity(filePath: string) {
     void error;
   }
 
-  return { real, statKey, folded: real.normalize("NFC").toLowerCase() };
+  return {
+    real,
+    statKey,
+    folded: real.normalize("NFC").toLowerCase(),
+    caseInsensitive: isCaseInsensitiveFileSystem(real),
+  };
 }
 
 function toggleCaseSegment(segment: string) {
@@ -200,9 +206,17 @@ function toggleCaseSegment(segment: string) {
     const lower = character.toLowerCase();
     const upper = character.toUpperCase();
 
-    if (lower !== upper) {
-      return `${segment.slice(0, index)}${character === lower ? upper : lower}${segment.slice(index + 1)}`;
+    if (
+      lower === upper ||
+      lower.length !== character.length ||
+      upper.length !== character.length
+    ) {
+      continue;
     }
+
+    const toggled = character === lower ? upper : lower;
+
+    return `${segment.slice(0, index)}${toggled}${segment.slice(index + 1)}`;
   }
 
   return segment;
@@ -233,17 +247,21 @@ function existingAnchor(filePath: string) {
 /**
  * 探测路径所在文件系统是否大小写不敏感。
  *
- * 通过翻转现存祖先路径中某个带字母路径段的大小写并比较 dev / ino 判定；
- * 无法确认时按大小写不敏感处理（fail-closed，只可能多拒绝，不会漏拒绝）。
+ * 通过逐级翻转现存祖先路径中带字母路径段的大小写并比较 dev / ino 判定；
+ * 跳过不改变大小写或会改变路径长度的映射，无法确认时按大小写不敏感处理
+ * （fail-closed，只可能多拒绝，不会漏拒绝）。
  */
 function isCaseInsensitiveFileSystem(filePath: string) {
   let current = existingAnchor(filePath);
+  let probed = false;
 
   while (true) {
     const base = path.basename(current);
     const toggled = toggleCaseSegment(base);
 
     if (toggled !== base) {
+      probed = true;
+
       const alternate = path.join(path.dirname(current), toggled);
 
       try {
@@ -262,7 +280,9 @@ function isCaseInsensitiveFileSystem(filePath: string) {
               ? error.code
               : null;
 
-          return code !== "ENOENT" && code !== "ENOTDIR";
+          if (code !== "ENOENT" && code !== "ENOTDIR") {
+            return true;
+          }
         }
       } catch (error) {
         void error;
@@ -274,18 +294,14 @@ function isCaseInsensitiveFileSystem(filePath: string) {
     const parent = path.dirname(current);
 
     if (parent === current) {
-      return true;
+      return !probed;
     }
 
     current = parent;
   }
 }
 
-function identitiesCollide(
-  left: PathIdentity,
-  right: PathIdentity,
-  caseInsensitive: boolean
-) {
+function identitiesCollide(left: PathIdentity, right: PathIdentity) {
   if (left.real === right.real) {
     return true;
   }
@@ -298,7 +314,10 @@ function identitiesCollide(
     return true;
   }
 
-  return caseInsensitive && left.folded === right.folded;
+  return (
+    (left.caseInsensitive || right.caseInsensitive) &&
+    left.folded === right.folded
+  );
 }
 
 /**
@@ -318,7 +337,6 @@ export function assertNoPathCollision(
   reads: readonly OptionalPath[] = []
 ) {
   const inputIdentity = pathIdentity(input);
-  const caseInsensitive = isCaseInsensitiveFileSystem(inputIdentity.real);
   const protectedReads = reads
     .filter(
       (entry): entry is string => typeof entry === "string" && entry.length > 0
@@ -333,14 +351,14 @@ export function assertNoPathCollision(
 
     const identity = pathIdentity(write);
 
-    if (identitiesCollide(identity, inputIdentity, caseInsensitive)) {
+    if (identitiesCollide(identity, inputIdentity)) {
       throw new Error(
         `refusing to write ${write}: it is the input file (choose a different output or audit path)`
       );
     }
 
     const readMatch = protectedReads.find((entry) =>
-      identitiesCollide(identity, entry.identity, caseInsensitive)
+      identitiesCollide(identity, entry.identity)
     );
 
     if (readMatch) {
@@ -350,7 +368,7 @@ export function assertNoPathCollision(
     }
 
     const existing = seen.find((entry) =>
-      identitiesCollide(identity, entry.identity, caseInsensitive)
+      identitiesCollide(identity, entry.identity)
     );
 
     if (existing) {
