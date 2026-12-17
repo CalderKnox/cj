@@ -131,11 +131,11 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
 
     const observation = predictionState(parsed.prediction);
 
-    if (observation.malformed) {
+    if (observation.malformed || parsed.malformed) {
       planMalformed = true;
     }
 
-    if (observation.partial) {
+    if (observation.partial || parsed.malformed) {
       predictionsComplete = false;
     }
 
@@ -156,7 +156,7 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
       mutations,
       prediction: parsed.prediction,
       predictedBranches: observation.predictedBranches,
-      predictionPartial: observation.partial,
+      predictionPartial: observation.partial || parsed.malformed,
     });
 
     if (truncated) {
@@ -234,6 +234,7 @@ function readPlannedSeeds(plan: FuzzPlan) {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- seed predictions come from untrusted plan input
 function parseSeedPrediction(rawPrediction: unknown) {
+  const absent = rawPrediction === undefined || rawPrediction === null;
   const prediction: SeedPrediction | null =
     rawPrediction &&
     typeof rawPrediction === "object" &&
@@ -250,7 +251,7 @@ function parseSeedPrediction(rawPrediction: unknown) {
 
   return {
     prediction,
-    malformed: prediction === null,
+    malformed: !absent && prediction === null,
   };
 }
 
