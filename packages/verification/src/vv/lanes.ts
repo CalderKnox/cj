@@ -183,6 +183,22 @@ function invalidLaneBodyReason(value: unknown) {
     return "lane error must be an object with string name and message";
   }
 
+  if (status !== "fail") {
+    if (
+      Array.isArray(findings) &&
+      findings.some(
+        (finding) =>
+          isPlainRecord(finding) && Reflect.get(finding, "severity") === "error"
+      )
+    ) {
+      return `lane returned error findings with status ${String(status)}`;
+    }
+
+    if (status === "pass" && error !== undefined) {
+      return "lane returned an error with pass status";
+    }
+  }
+
   return null;
 }
 
@@ -299,6 +315,24 @@ export function laneHasFailures(summary: LaneSummary | null | undefined) {
 
   if (failed > 0 || missing > 0) {
     return true;
+  }
+
+  const findings: unknown = Reflect.get(summary, "findings");
+
+  if (findings !== undefined) {
+    if (!isPlainRecord(findings)) {
+      return true;
+    }
+
+    const errors: unknown = Reflect.get(findings, "error");
+
+    if (errors !== undefined && !isNonNegativeNumber(errors)) {
+      return true;
+    }
+
+    if (isNonNegativeNumber(errors) && errors > 0) {
+      return true;
+    }
   }
 
   if (Reflect.get(summary, "enabled") === false) {

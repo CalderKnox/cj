@@ -190,11 +190,24 @@ export const outputLintLane = {
 
       const caseByFile = buildCaseMap(entries, "outputFile");
 
-      const findings = toFindings(
-        outputRun.diagnostics,
-        classification,
-        caseByFile
-      );
+      const skippedFindings = skipped.map((entry) => ({
+        severity: "error" as const,
+        code:
+          entry.reason === "non-string-output"
+            ? "output-lint-non-string-output"
+            : "output-lint-transform-failed",
+        file: entry.case,
+        message: truncate(
+          `transform output for case ${entry.case} was skipped (${entry.reason})${
+            entry.message ? `: ${entry.message}` : ""
+          }`,
+          2000
+        ),
+      }));
+      const findings = [
+        ...toFindings(outputRun.diagnostics, classification, caseByFile),
+        ...skippedFindings,
+      ];
 
       const introducedErrors = classification.introduced.filter(
         (diagnostic) => diagnostic.severity === "error"
@@ -204,7 +217,10 @@ export const outputLintLane = {
         classification.introduced.length - introducedErrors;
 
       return {
-        status: classification.introduced.length === 0 ? "pass" : "fail",
+        status:
+          classification.introduced.length === 0 && skippedFindings.length === 0
+            ? "pass"
+            : "fail",
         summary: {
           ...evidence,
           cases: ctx.cases?.length ?? 0,
