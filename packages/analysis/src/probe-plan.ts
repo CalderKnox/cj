@@ -101,6 +101,8 @@ export interface SymbolicProbeResult {
 /** probe plan 消费的抽象解释投影。 */
 export interface AbstractProbeResult {
   readonly branchFeasibility?: ReadonlyMap<number, AbstractFeasibility>;
+  readonly complete?: boolean;
+  readonly limitations?: readonly { readonly code?: string }[];
 }
 
 /** reporting finding 中可转成运行时探针的字段。 */
@@ -246,6 +248,12 @@ export function createProbePlan(context: ProbePlanContext = {}) {
   const cfgs = orderedCfgs(context.programCFG) as FunctionCFG[];
   const symbolicResults = asMap(context.symbolicResults);
   const abstractResults = asMap(context.abstractResults);
+  const abstractProvided =
+    context.abstractResults !== undefined && context.abstractResults !== null;
+
+  if (abstractProvided && !(context.abstractResults instanceof Map)) {
+    limitations.add("probe-abstract-malformed");
+  }
 
   if (cfgs.length === 0) {
     limitations.add("probe-program-missing");
@@ -259,6 +267,12 @@ export function createProbePlan(context: ProbePlanContext = {}) {
       noteSymbolicLimitations(symbolic, limitations);
     } else {
       limitations.add("probe-symbolic-missing");
+    }
+
+    if (abstract) {
+      noteAbstractLimitations(abstract, limitations);
+    } else if (abstractProvided && context.abstractResults instanceof Map) {
+      limitations.add("probe-abstract-missing");
     }
 
     if (!addBranchProbes(cfg, abstract, symbolic, addProbe)) {
@@ -674,18 +688,123 @@ function noteSymbolicLimitations(
   symbolic: SymbolicProbeResult,
   limitations: Set<string>
 ) {
-  if (symbolic.complete === false) {
+  let malformed =
+    !symbolic ||
+    typeof symbolic !== "object" ||
+    Array.isArray(symbolic) ||
+    typeof symbolic.complete !== "boolean" ||
+    (symbolic.truncated !== undefined &&
+      typeof symbolic.truncated !== "boolean") ||
+    (symbolic.limitations !== undefined &&
+      !Array.isArray(symbolic.limitations)) ||
+    (symbolic.prunedBranches !== undefined &&
+      (!Array.isArray(symbolic.prunedBranches) ||
+        symbolic.prunedBranches.some((entry) => !validPrunedEntry(entry)))) ||
+    (symbolic.paths !== undefined &&
+      (!Array.isArray(symbolic.paths) ||
+        symbolic.paths.some((entry) => !validSymbolicPath(entry))));
+
+  if (Array.isArray(symbolic?.limitations)) {
+    for (const limitation of symbolic.limitations) {
+      if (typeof limitation === "string") {
+        limitations.add(limitation);
+      } else {
+        malformed = true;
+      }
+    }
+  }
+
+  if (malformed) {
+    limitations.add("probe-symbolic-malformed");
+  }
+
+  if (symbolic?.complete !== true) {
     limitations.add("probe-symbolic-incomplete");
   }
 
-  if (symbolic.truncated === true) {
+  if (symbolic?.truncated === true) {
     limitations.add("probe-symbolic-truncated");
   }
+}
 
-  for (const limitation of asList(symbolic.limitations)) {
-    if (typeof limitation === "string") {
-      limitations.add(limitation);
+function validPrunedEntry(entry: SymbolicPrunedBranch) {
+  return Boolean(
+    entry &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    Number.isInteger(entry.nodeId) &&
+    (entry.taken === "true" || entry.taken === "false") &&
+    (entry.reason === undefined || typeof entry.reason === "string")
+  );
+}
+
+function validSymbolicPath(entry: SymbolicPath) {
+  return Boolean(
+    entry &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    typeof entry.id === "string" &&
+    typeof entry.feasibility === "string" &&
+    (entry.constraints === undefined || Array.isArray(entry.constraints))
+  );
+}
+
+function noteAbstractLimitations(
+  abstract: AbstractProbeResult,
+  limitations: Set<string>
+) {
+  let malformed =
+    !abstract ||
+    typeof abstract !== "object" ||
+    Array.isArray(abstract) ||
+    typeof abstract.complete !== "boolean";
+
+  if (abstract && abstract.branchFeasibility instanceof Map) {
+    for (const [nodeId, verdict] of abstract.branchFeasibility) {
+      if (
+        !Number.isInteger(nodeId) ||
+        !(
+          verdict === true ||
+          verdict === false ||
+          verdict === "true" ||
+          verdict === "false" ||
+          verdict === "both" ||
+          verdict === "infeasible"
+        )
+      ) {
+        malformed = true;
+      }
     }
+  } else {
+    malformed = true;
+  }
+
+  const rawAbstractLimitations = abstract.limitations;
+
+  if (rawAbstractLimitations !== undefined) {
+    if (Array.isArray(rawAbstractLimitations)) {
+      for (const limitation of rawAbstractLimitations) {
+        if (
+          limitation &&
+          typeof limitation === "object" &&
+          typeof limitation.code === "string"
+        ) {
+          limitations.add(limitation.code);
+        } else {
+          malformed = true;
+        }
+      }
+    } else {
+      malformed = true;
+    }
+  }
+
+  if (malformed) {
+    limitations.add("probe-abstract-malformed");
+  }
+
+  if (abstract?.complete !== true) {
+    limitations.add("probe-abstract-incomplete");
   }
 }
 
