@@ -331,6 +331,8 @@ describe(runFuzzing, () => {
     expect(result.limitations).toContain("runtime-fuzz-args-not-applied");
   });
 
+  // Reading the full 20k-event buffer after the 50ms guest timeout dominates
+  // runtime; give the regression headroom under parallel CI load.
   it("marks a timeout as incomplete rather than completed", async () => {
     const result = await runFuzzing(
       "while (true) {}",
@@ -342,7 +344,7 @@ describe(runFuzzing, () => {
     expect(result.status).toBe("inconclusive");
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("runtime-fuzz-timeout");
-  });
+  }, 30_000);
 
   it("reports when arguments cannot be applied", async () => {
     const result = await runFuzzing(
