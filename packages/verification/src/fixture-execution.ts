@@ -33,12 +33,12 @@ export function executeWithGlobals(
   globals: vm.Context = {},
   timeout?: FixtureTimeout
 ) {
+  const timeoutMs = resolveTimeout(timeout);
+
   try {
     return {
       ok: true,
-      value: vm.runInNewContext(code, globals, {
-        timeout: resolveTimeout(timeout),
-      }),
+      value: vm.runInNewContext(code, globals, { timeout: timeoutMs }),
     };
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
@@ -53,8 +53,10 @@ export function run(code: string, timeout?: FixtureTimeout) {
 
 /** 记录限时执行的结果或异常名称和消息。 */
 export function runOutcome(code: string, timeout?: FixtureTimeout) {
+  const timeoutMs = resolveTimeout(timeout);
+
   try {
-    return { ok: true, value: run(code, timeout) };
+    return { ok: true, value: run(code, timeoutMs) };
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
     const details = errorDetails(error);
@@ -65,10 +67,12 @@ export function runOutcome(code: string, timeout?: FixtureTimeout) {
 
 /** 记录脚本正常或异常完成值。 */
 export function observe(code: string, timeout?: FixtureTimeout) {
+  const timeoutMs = resolveTimeout(timeout);
+
   try {
     return {
       status: "normal",
-      value: vm.runInNewContext(code, {}, { timeout: resolveTimeout(timeout) }),
+      value: vm.runInNewContext(code, {}, { timeout: timeoutMs }),
     };
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
   } catch (error) {
