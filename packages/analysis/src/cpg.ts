@@ -175,7 +175,7 @@ export function buildCPG(
   createCfgNodes(state, cfgs, budgets);
   createContainmentEdges(state, programCFG);
   createBindingNodes(state, cfgs, ir, budgets);
-  const dataflowComplete = createDefinitionAndUseNodes(
+  let dataflowComplete = createDefinitionAndUseNodes(
     state,
     cfgs,
     ir,
@@ -183,6 +183,16 @@ export function buildCPG(
     includeFlow,
     budgets
   );
+
+  if (
+    includeFlow &&
+    [...dataflowById.values()].some(
+      (entry) => !entry || typeof entry !== "object" || entry.complete !== true
+    )
+  ) {
+    dataflowComplete = false;
+    state.limitations.add("cpg-dataflow-incomplete");
+  }
 
   createCallNodes(state, ir, budgets);
   createCfgEdges(state, cfgs);
@@ -205,34 +215,50 @@ export function buildCPG(
     state.limitations.add("cpg-ops-truncated");
   }
 
-  if (callgraph.complete === false) {
+  const callgraphLimitations = Array.isArray(callgraph.limitations)
+    ? callgraph.limitations.filter(
+        (limitation): limitation is string => typeof limitation === "string"
+      )
+    : [];
+  const callgraphComplete =
+    callgraph.complete === true &&
+    Array.isArray(callgraph.limitations) &&
+    callgraphLimitations.length === callgraph.limitations.length &&
+    callgraphLimitations.length === 0;
+
+  if (!callgraphComplete) {
     state.limitations.add("cpg-callgraph-incomplete");
   }
 
-  for (const limitation of callgraph.limitations) {
-    if (typeof limitation === "string") {
-      state.limitations.add(limitation);
-    }
+  for (const limitation of callgraphLimitations) {
+    state.limitations.add(limitation);
   }
 
   if (includeCdg && hasExceptionKinds(cfgs)) {
     state.limitations.add("cpg-cdg-exception-approximate");
   }
 
+  const cdgLossy = [...state.limitations].some(
+    (code) => code.startsWith("cdg-") || code.startsWith("cpg-cdg-")
+  );
+  const cdgFinalComplete = includeCdg ? cdgComplete && !cdgLossy : null;
   const flowComplete = !includeFlow || dataflowComplete;
   const structureComplete =
     !state.limitations.has("cpg-node-budget") &&
     !state.limitations.has("cpg-edge-budget");
   const callComplete =
     !ir.opsTruncated &&
-    callgraph.complete !== false &&
+    callgraphComplete &&
     structureComplete &&
     !state.limitations.has("cpg-call-target-unmapped");
   const dugComplete =
     flowComplete &&
-    closure.complete &&
+    closure.complete === true &&
     structureComplete &&
-    !state.limitations.has("cpg-use-unmapped");
+    !state.limitations.has("cpg-use-unmapped") &&
+    !state.limitations.has("cpg-field-write") &&
+    !state.limitations.has("cpg-dataflow-missing") &&
+    !state.limitations.has("cpg-dataflow-incomplete");
   const graph: CPGGraph = {
     schemaVersion: 1,
     version: CPG_VERSION,
@@ -243,7 +269,7 @@ export function buildCPG(
     structureComplete,
     callComplete,
     dugComplete,
-    cdgComplete: includeCdg ? cdgComplete : null,
+    cdgComplete: cdgFinalComplete,
   };
   const verification = verifyCPG(graph);
 
@@ -258,8 +284,9 @@ export function buildCPG(
       structureComplete &&
       callComplete &&
       dugComplete &&
-      (includeCdg ? cdgComplete : true) &&
-      verification.complete,
+      cdgFinalComplete !== false &&
+      verification.complete &&
+      state.limitations.size === 0,
     truncated: state.truncated,
     limitations: [...state.limitations].sort(compareText),
   };
@@ -605,7 +632,7 @@ function createControlDependenceEdges(
       state.limitations.add(limitation);
     }
 
-    if (!result.complete) {
+    if (!result.complete || result.limitations.length > 0) {
       complete = false;
     }
   }
