@@ -1,3 +1,5 @@
+import { sourceHash } from "@cj/analysis/dynamic.js";
+import { investigate } from "@cj/analysis/insight.js";
 import { assertTestHookAllowed } from "@cj/core/utils/test-hooks.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import type { EquivalenceResult } from "@cj/engine/equivalence.js";
@@ -6,11 +8,15 @@ import type { QuickJSSandboxLimits } from "@cj/engine/quickjs-sandbox.js";
 
 import { deobfuscateAsyncWithEvidence } from "./deobfuscate.js";
 import type { SandboxSourceCandidate } from "./deobfuscate.js";
+import { fuzzRejection } from "./model/adjudication.js";
 import { toAudit } from "./model/decision.js";
 import type { DecisionAudit, DecisionLog } from "./model/decision.js";
 import { lintCleanOutput, summarizeLint } from "./output-lint.js";
 import { restoreProgram } from "./restore.js";
 import type { RestoreOptions } from "./restore.js";
+import { runFuzzing } from "./runtime-fuzz.js";
+import type { FuzzCampaignInput } from "./runtime-fuzz.js";
+import { collectRuntimeTrace } from "./runtime-instrument.js";
 import type { VerificationLimits } from "./verified-reduction.js";
 
 /** 底线：封闭运行时验证至少要重放两次才能声明稳定性。 */
@@ -357,6 +363,26 @@ function restoreOptions(options: CleanOptions) {
  *
  * 任一步失败都回退原始输入，绝不输出未验证的中间产物。
  */
+async function runSandboxPrepass(code: string, options: CleanOptions) {
+  return deobfuscateAsyncWithEvidence(code, {
+    sourceType: options.sourceType,
+    parserPlugins: options.parserPlugins,
+    filename: options.filename,
+    maxRounds: options.maxRounds,
+    // clean 审计记录 dynamicEval applied:false，预处理必须显式禁用，
+    // 否则默认 true 会让调用方的 false 被忽略、并产生未记录的求值替换。
+    dynamicEval: false,
+    dynamicConstants: options.dynamicConstants,
+    onSandboxSources: options.onSandboxSources,
+    sandbox: true,
+    sandboxOptions: {
+      ...options.sandboxOptions,
+      // verified clean 强制普通解码器也双跑。
+      doubleRunDirect: true,
+    },
+  });
+}
+
 async function cleanSandboxBundle(
   code: string,
   options: CleanOptions,
@@ -369,20 +395,7 @@ async function cleanSandboxBundle(
   let prepareResult: DeobfuscateEvidence;
 
   try {
-    prepareResult = await deobfuscateAsyncWithEvidence(code, {
-      sourceType: options.sourceType,
-      parserPlugins: options.parserPlugins,
-      filename: options.filename,
-      maxRounds: options.maxRounds,
-      dynamicConstants: options.dynamicConstants,
-      onSandboxSources: options.onSandboxSources,
-      sandbox: true,
-      sandboxOptions: {
-        ...options.sandboxOptions,
-        // verified clean 强制普通解码器也双跑。
-        doubleRunDirect: true,
-      },
-    });
+    prepareResult = await runSandboxPrepass(code, options);
   } catch (error) {
     return revertClean(code, clean, {
       code: "prepass-error",
@@ -572,6 +585,29 @@ async function cleanSandboxBundle(
   const inputHash = sha256(code);
   const outputHash = sha256(finalCode);
   const runtime = finalEquivalence.runtime ?? result.audit.runtime ?? null;
+  const dynamicEvidence =
+    preCode === code
+      ? {}
+      : await collectCleanDynamicEvidence(
+          code,
+          finalCode === code ? undefined : finalCode,
+          options,
+          verifyLimits
+        );
+  const fuzzConflict =
+    preCode === code ? null : freshFuzzConflict(dynamicEvidence);
+
+  if (fuzzConflict) {
+    return revertClean(
+      code,
+      clean,
+      fuzzConflict,
+      prepare,
+      { restoreEquivalence: result.audit.equivalence },
+      result
+    );
+  }
+
   const adjudication = rebindAdjudication(result, {
     inputHash,
     outputHash,
@@ -584,12 +620,25 @@ async function cleanSandboxBundle(
     changed,
     audit: {
       ...result.audit,
+      ...dynamicEvidence,
       inputHash,
       outputHash,
       runtime,
       equivalence: finalEquivalence,
       restoreEquivalence: result.audit.equivalence,
       prepare,
+      evidenceBinding: {
+        originalHash: inputHash,
+        prepareHash: sha256(preCode),
+        outputHash,
+        originalSourceHash: sourceHash(code),
+        prepareSourceHash: sourceHash(preCode),
+        finalSourceHash: sourceHash(finalCode),
+        dynamicSource:
+          options.runtimeTrace === true || Boolean(options.fuzz)
+            ? "original"
+            : null,
+      },
       ...(adjudication ? { adjudication } : {}),
       guarantees: cleanGuarantees(
         result.audit.guarantees ?? [],
@@ -763,6 +812,99 @@ export async function cleanBundleAsync(
   options: CleanOptions = {}
 ) {
   return cleanBundle(code, { ...options, sandbox: true });
+}
+
+interface CleanRuntimeFailure {
+  schemaVersion: 1;
+  engine: string;
+  complete: false;
+  error: { code: string; message: string };
+  limitations: string[];
+}
+
+interface CleanDynamicEvidence {
+  runtimeTrace?:
+    | Awaited<ReturnType<typeof collectRuntimeTrace>>
+    | CleanRuntimeFailure;
+  fuzz?: Awaited<ReturnType<typeof runFuzzing>> | CleanRuntimeFailure;
+}
+
+/**
+ * 在原始 clean 输入上重跑请求的 trace / fuzz，避免把预处理中间源码的
+ * sourceHash 误当成最终审计输入；fuzz 差分候选绑定最终输出。
+ */
+async function collectCleanDynamicEvidence(
+  code: string,
+  candidateCode: string | undefined,
+  options: CleanOptions,
+  limits: VerificationLimits | undefined
+) {
+  const evidence: CleanDynamicEvidence = {};
+
+  if (options.runtimeTrace === true) {
+    try {
+      evidence.runtimeTrace = await collectRuntimeTrace(code, {
+        seed: options.seed,
+        limits,
+        profile: options.profile,
+      });
+    } catch (error) {
+      evidence.runtimeTrace = cleanRuntimeFailure(
+        "cj-runtime-trace",
+        "runtime-trace-failed",
+        error
+      );
+    }
+  }
+
+  if (options.fuzz) {
+    try {
+      const requested = options.fuzz;
+      const campaign: FuzzCampaignInput =
+        typeof requested === "object" &&
+        requested !== null &&
+        Array.isArray(requested.cases)
+          ? { cases: requested.cases }
+          : investigate(code, {
+              cpg: false,
+              insight: { includeReport: false },
+            }).fuzz;
+      const maxCases =
+        typeof requested === "object" && requested !== null
+          ? requested.maxCases
+          : undefined;
+
+      evidence.fuzz = await runFuzzing(code, campaign, {
+        maxCases,
+        candidateCode,
+        seed: options.seed,
+        limits,
+        profile: options.profile,
+      });
+    } catch (error) {
+      evidence.fuzz = cleanRuntimeFailure(
+        "cj-runtime-fuzz",
+        "runtime-fuzz-failed",
+        error
+      );
+    }
+  }
+
+  return evidence;
+}
+
+function freshFuzzConflict(evidence: CleanDynamicEvidence) {
+  return fuzzRejection(evidence.fuzz);
+}
+
+function cleanRuntimeFailure(engine: string, code: string, cause: unknown) {
+  return {
+    schemaVersion: 1 as const,
+    engine,
+    complete: false as const,
+    error: { code, message: errorMessage(cause) },
+    limitations: [code],
+  } satisfies CleanRuntimeFailure;
 }
 
 function errorMessage(cause: unknown) {
