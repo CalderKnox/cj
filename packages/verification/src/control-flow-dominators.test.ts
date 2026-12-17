@@ -630,14 +630,14 @@ describe("shared graph traversal and immediate dominators", () => {
 
     expect(oneWork.converged).toBe(false);
     expect(oneWork.workExceeded).toBe(true);
-    expect(oneWork.iterations).toBe(2);
+    expect(oneWork.iterations).toBe(1);
 
     const enoughWork = solveImmediateDominators(
       "entry",
       order,
       predecessorsOf,
       Number.POSITIVE_INFINITY,
-      2
+      18
     );
 
     expect(enoughWork.converged).toBe(true);

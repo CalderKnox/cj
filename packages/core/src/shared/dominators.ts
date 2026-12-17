@@ -12,6 +12,22 @@ export function solveImmediateDominators<Id extends string | number>(
   const workBudget = normalizeBudget(maxWork);
   let iterations = 0;
   let work = 0;
+  const spendWork = () => {
+    if (workBudget === Infinity) {
+      return true;
+    }
+
+    work += 1;
+
+    return work <= workBudget;
+  };
+  const failClosed = () => ({
+    idom,
+    rpoIndex,
+    iterations,
+    converged: false,
+    workExceeded: true,
+  });
 
   while (iterations < iterationBudget) {
     iterations++;
@@ -24,6 +40,10 @@ export function solveImmediateDominators<Id extends string | number>(
 
       let next: Id | null = null;
       for (const pred of predecessors(id)) {
+        if (!spendWork()) {
+          return failClosed();
+        }
+
         if (!idom.has(pred)) {
           continue;
         }
@@ -31,16 +51,20 @@ export function solveImmediateDominators<Id extends string | number>(
         if (next === null) {
           next = pred;
         } else {
-          if (++work > workBudget) {
-            return {
-              idom,
-              rpoIndex,
-              iterations,
-              converged: false,
-              workExceeded: true,
-            };
+          const intersection: Id | null = intersectDominators(
+            pred,
+            next,
+            root,
+            rpoIndex,
+            idom,
+            spendWork
+          );
+
+          if (intersection === null) {
+            return failClosed();
           }
-          next = intersectDominators(pred, next, root, rpoIndex, idom);
+
+          next = intersection;
         }
       }
 
@@ -95,13 +119,18 @@ function intersectDominators<Id extends string | number>(
   right: Id,
   root: Id,
   rpoIndex: ReadonlyMap<Id, number>,
-  idom: ReadonlyMap<Id, Id | null>
+  idom: ReadonlyMap<Id, Id | null>,
+  spendWork: () => boolean
 ) {
   let first = left;
   let second = right;
   const visited = new Set<Id>();
 
   while (first !== second) {
+    if (!spendWork()) {
+      return null;
+    }
+
     if (visited.has(first) && visited.has(second)) {
       return first;
     }
@@ -110,6 +139,10 @@ function intersectDominators<Id extends string | number>(
     visited.add(second);
 
     while (rpoRank(first, root, rpoIndex) > rpoRank(second, root, rpoIndex)) {
+      if (!spendWork()) {
+        return null;
+      }
+
       const next = idom.get(first);
 
       if (next == null || next === first) {
@@ -120,6 +153,10 @@ function intersectDominators<Id extends string | number>(
     }
 
     while (rpoRank(second, root, rpoIndex) > rpoRank(first, root, rpoIndex)) {
+      if (!spendWork()) {
+        return null;
+      }
+
       const next = idom.get(second);
 
       if (next == null || next === second) {
