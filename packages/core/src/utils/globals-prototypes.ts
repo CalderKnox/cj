@@ -1,15 +1,16 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { getterReturnSources } from "./globals-alias-sources.js";
+import {
+  getterReturnSources,
+  isGlobalObjectExpression,
+  staticMemberKey,
+} from "./globals-alias-sources.js";
+import { isUnknownValueNode } from "./globals-alias-values.js";
 import {
   callableInfosOfExpression,
   functionReturnArguments,
 } from "./globals-callables.js";
-import {
-  isGlobalObjectExpression,
-  staticMemberName,
-} from "./globals-dynamic-code.js";
 
 /** Static aliases that may denote an intrinsic constructor or prototype. */
 export interface PrototypeAliasContext {
@@ -17,7 +18,11 @@ export interface PrototypeAliasContext {
   readonly constructorAliases: Map<Binding, string>;
   readonly holderAliases: Set<Binding>;
   readonly unboundAliases: Set<string>;
+  /** 别名传播在达到轮次上限时置为 true，调用方必须按通配失败关闭。 */
+  failClosed?: boolean;
 }
+
+const MAX_ALIAS_PROPAGATION_PASSES = 64;
 
 /** 原型被整体改写时，可能影响本 pass 折叠判定的内建构造器。 */
 const INTRINSIC_CONSTRUCTORS: ReadonlySet<string> = new Set([
@@ -62,6 +67,12 @@ const INTRINSIC_CONSTRUCTORS: ReadonlySet<string> = new Set([
   "FinalizationRegistry",
 ]);
 
+/** 静态接收者别名可能指向的内建构造器 / 静态命名空间。 */
+const BUILTIN_RECEIVER_NAMES: ReadonlySet<string> = new Set([
+  ...INTRINSIC_CONSTRUCTORS,
+  "Reflect",
+]);
+
 /** Determine whether an expression denotes a prototype write target or value. */
 export function isPrototypeTarget(
   node: t.Node | null | undefined,
@@ -95,8 +106,9 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
     unboundAliases: new Set(),
   };
 
-  // 传递别名需要多轮；别名链深度在实践中很小，设置上限避免病态输入。
-  for (let pass = 0; pass < 8; pass++) {
+  // 传递别名需要多轮收敛；别名链可能按逆序声明，遍历顺序决定每轮只推进
+  // 一跳。达到上限仍未收敛时按通配失败关闭，避免静默低估。
+  for (let pass = 0; pass < MAX_ALIAS_PROPAGATION_PASSES; pass++) {
     let changed = false;
 
     const onChange = () => {
@@ -194,9 +206,11 @@ export function collectPrototypeAliases(programPath: NodePath<t.Program>) {
     });
 
     if (!changed) {
-      break;
+      return context;
     }
   }
+
+  context.failClosed = true;
 
   return context;
 }
@@ -241,7 +255,7 @@ function addAliasBinding(
     changed = true;
   }
 
-  const constructorName = resolveConstructorName(init, scope, context);
+  const constructorName = resolveBuiltinReceiverName(init, scope, context);
 
   if (
     constructorName != null &&
@@ -583,6 +597,10 @@ export function isPrototypeValue(
     return false;
   }
 
+  if (context.failClosed || isUnknownValueNode(node)) {
+    return true;
+  }
+
   if (isIntrinsicPrototype(node, scope, context)) {
     return true;
   }
@@ -653,6 +671,10 @@ type IsPrototypeHolder = (
 const isPrototypeHolder: IsPrototypeHolder = (node, scope, context) => {
   if (!node) {
     return false;
+  }
+
+  if (context.failClosed || isUnknownValueNode(node)) {
+    return true;
   }
 
   if (t.isParenthesizedExpression(node)) {
@@ -821,20 +843,17 @@ function isGetPrototypeOfCall(
     return false;
   }
 
-  if (staticMemberName(node.callee) !== "getPrototypeOf") {
+  if (staticMemberKey(node.callee) !== "getPrototypeOf") {
     return false;
   }
 
-  const receiver = node.callee.object;
-
-  if (resolveConstructorName(receiver, scope, context) === "Object") {
-    return true;
-  }
-
-  return (
-    t.isIdentifier(receiver, { name: "Reflect" }) &&
-    !scope?.getBinding("Reflect")
+  const receiverName = resolveBuiltinReceiverName(
+    node.callee.object,
+    scope,
+    context
   );
+
+  return receiverName === "Object" || receiverName === "Reflect";
 }
 
 /**
@@ -906,6 +925,10 @@ function isPrototypeWriteTarget(
     return false;
   }
 
+  if (context.failClosed || isUnknownValueNode(node)) {
+    return true;
+  }
+
   if (isPrototypeMember(node)) {
     return true;
   }
@@ -935,6 +958,10 @@ export function isIntrinsicPrototypeTarget(
 ) {
   if (!node) {
     return false;
+  }
+
+  if (context.failClosed || isUnknownValueNode(node)) {
+    return true;
   }
 
   if (isIntrinsicPrototype(node, scope, context)) {
@@ -994,42 +1021,46 @@ function isIntrinsicConstructor(
 }
 
 /**
- * 把标识符解析为内建构造器名：直接未遮蔽的全局，或经 `var S = String`
- * 之类传递别名（含括号 / 序列表达式）。也识别 `value.constructor`
- * 派生（`("x").constructor`、`String.prototype.constructor`）。
+ * 解析内建构造器 / 静态命名空间接收者名（含 `Reflect` 与别名传播）。
+ *
+ * 直接未遮蔽全局、经 `var S = String` / `var R = Reflect` 之类传递别名
+ * （含括号 / 序列表达式）、全局对象成员以及 `value.constructor` 派生。
  */
-function resolveConstructorName(
+export function resolveBuiltinReceiverName(
   node: t.Node | null | undefined,
   scope: Scope | null | undefined,
   context: PrototypeAliasContext
-): string | null {
+) {
   if (!node) {
     return null;
   }
 
   if (t.isParenthesizedExpression(node)) {
-    return resolveConstructorName(node.expression, scope, context);
+    return resolveBuiltinReceiverName(node.expression, scope, context);
   }
 
   if (t.isSequenceExpression(node) && node.expressions.length > 0) {
-    return resolveConstructorName(node.expressions.at(-1), scope, context);
+    return resolveBuiltinReceiverName(node.expressions.at(-1), scope, context);
   }
 
   if (t.isIdentifier(node)) {
     if (
-      INTRINSIC_CONSTRUCTORS.has(node.name) &&
+      BUILTIN_RECEIVER_NAMES.has(node.name) &&
       !scope?.getBinding(node.name)
     ) {
       return node.name;
     }
 
     const binding = scope?.getBinding(node.name);
+    const alias = binding
+      ? (context.constructorAliases.get(binding) ?? null)
+      : null;
 
-    return binding ? (context.constructorAliases.get(binding) ?? null) : null;
+    return alias != null && BUILTIN_RECEIVER_NAMES.has(alias) ? alias : null;
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const member = staticMemberName(node);
+    const member = staticMemberKey(node);
 
     if (member === "constructor") {
       return resolveConstructorOfValue(node.object, scope, context);
@@ -1038,7 +1069,7 @@ function resolveConstructorName(
     // `window.String` / `globalThis.Object` / 全局对象别名成员。
     if (
       member != null &&
-      INTRINSIC_CONSTRUCTORS.has(member) &&
+      BUILTIN_RECEIVER_NAMES.has(member) &&
       isGlobalObjectExpression(node.object, scope)
     ) {
       return member;
@@ -1046,6 +1077,23 @@ function resolveConstructorName(
   }
 
   return null;
+}
+
+/**
+ * 把标识符解析为内建构造器名：直接未遮蔽的全局，或经 `var S = String`
+ * 之类传递别名（含括号 / 序列表达式）。也识别 `value.constructor`
+ * 派生（`("x").constructor`、`String.prototype.constructor`）。
+ */
+function resolveConstructorName(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined,
+  context: PrototypeAliasContext
+) {
+  const receiverName = resolveBuiltinReceiverName(node, scope, context);
+
+  return receiverName != null && INTRINSIC_CONSTRUCTORS.has(receiverName)
+    ? receiverName
+    : null;
 }
 
 /** `value.constructor` 中 value 对应的内建构造器名。 */

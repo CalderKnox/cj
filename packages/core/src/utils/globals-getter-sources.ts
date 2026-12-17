@@ -1,6 +1,7 @@
 import type { Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { UNKNOWN_VALUE_NODE } from "./globals-alias-values.js";
 import type { ExpressionSource } from "./globals-alias-values.js";
 
 type GetterReturnSources = (
@@ -9,6 +10,33 @@ type GetterReturnSources = (
 ) => ExpressionSource[];
 
 type LocalValueMap = Map<string, t.Node[]>;
+
+interface GetterExpansionBudget {
+  remaining: number;
+  overflow: boolean;
+}
+
+const MAX_GETTER_EXPANSION_SOURCES = 256;
+const MAX_GETTER_EXPANSION_DEPTH = 32;
+
+function createExpansionBudget() {
+  return { remaining: MAX_GETTER_EXPANSION_SOURCES, overflow: false };
+}
+
+function consumeExpansionBudget(budget: GetterExpansionBudget, count = 1) {
+  if (budget.overflow) {
+    return false;
+  }
+
+  budget.remaining -= count;
+
+  if (budget.remaining < 0) {
+    budget.overflow = true;
+    return false;
+  }
+
+  return true;
+}
 
 function getterLocalValues(
   node: t.Node | null | undefined,
@@ -117,9 +145,16 @@ function getterExpressionSources(
   scope: Scope,
   locals: LocalValueMap,
   declared: Set<string>,
-  visiting: Set<string>
+  visiting: Set<string>,
+  budget: GetterExpansionBudget,
+  depth: number
 ): ExpressionSource[] {
-  if (!node) {
+  if (!node || budget.overflow) {
+    return [];
+  }
+
+  if (depth > MAX_GETTER_EXPANSION_DEPTH) {
+    budget.overflow = true;
     return [];
   }
 
@@ -129,7 +164,9 @@ function getterExpressionSources(
       scope,
       locals,
       declared,
-      visiting
+      visiting,
+      budget,
+      depth + 1
     );
   }
 
@@ -137,7 +174,15 @@ function getterExpressionSources(
     const last = node.expressions.at(-1);
 
     return last
-      ? getterExpressionSources(last, scope, locals, declared, visiting)
+      ? getterExpressionSources(
+          last,
+          scope,
+          locals,
+          declared,
+          visiting,
+          budget,
+          depth + 1
+        )
       : [];
   }
 
@@ -148,22 +193,42 @@ function getterExpressionSources(
         scope,
         locals,
         declared,
-        visiting
+        visiting,
+        budget,
+        depth + 1
       ),
       ...getterExpressionSources(
         node.alternate,
         scope,
         locals,
         declared,
-        visiting
+        visiting,
+        budget,
+        depth + 1
       ),
     ];
   }
 
   if (t.isLogicalExpression(node)) {
     return [
-      ...getterExpressionSources(node.left, scope, locals, declared, visiting),
-      ...getterExpressionSources(node.right, scope, locals, declared, visiting),
+      ...getterExpressionSources(
+        node.left,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      ),
+      ...getterExpressionSources(
+        node.right,
+        scope,
+        locals,
+        declared,
+        visiting,
+        budget,
+        depth + 1
+      ),
     ];
   }
 
@@ -179,13 +244,15 @@ function getterExpressionSources(
       scope,
       locals,
       declared,
-      visiting
+      visiting,
+      budget,
+      depth + 1
     );
   }
 
   if (t.isIdentifier(node)) {
     if (!locals.has(node.name)) {
-      return [{ node, scope }];
+      return consumeExpansionBudget(budget) ? [{ node, scope }] : [];
     }
 
     if (visiting.has(node.name)) {
@@ -197,82 +264,134 @@ function getterExpressionSources(
     try {
       const values = locals.get(node.name) ?? [];
       const expanded = values.flatMap((value) =>
-        getterExpressionSources(value, scope, locals, declared, visiting)
+        getterExpressionSources(
+          value,
+          scope,
+          locals,
+          declared,
+          visiting,
+          budget,
+          depth + 1
+        )
       );
 
       // Assignments to an outer binding leave the original binding value
       // possible as well, so keep both the outer reference and assigned values.
-      return declared.has(node.name)
-        ? expanded
-        : [{ node, scope }, ...expanded];
+      if (declared.has(node.name)) {
+        return expanded;
+      }
+
+      return consumeExpansionBudget(budget)
+        ? [{ node, scope }, ...expanded]
+        : [];
     } finally {
       visiting.delete(node.name);
     }
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    const objectSources = getterExpressionSources(
-      node.object,
+    return expandGetterMember(
+      node,
       scope,
       locals,
       declared,
-      visiting
+      visiting,
+      budget,
+      depth
     );
-    const propertySources =
-      node.computed && t.isIdentifier(node.property)
-        ? getterExpressionSources(
-            node.property,
-            scope,
-            locals,
-            declared,
-            visiting
-          )
-        : [{ node: node.property, scope }];
-
-    if (
-      objectSources.length === 1 &&
-      objectSources[0]?.node === node.object &&
-      propertySources.length === 1 &&
-      propertySources[0]?.node === node.property
-    ) {
-      return [{ node, scope }];
-    }
-
-    const results: ExpressionSource[] = [];
-
-    for (const objectSource of objectSources) {
-      for (const propertySource of propertySources) {
-        if (
-          t.isExpression(objectSource.node) &&
-          t.isExpression(propertySource.node)
-        ) {
-          results.push({
-            node: t.isOptionalMemberExpression(node)
-              ? t.optionalMemberExpression(
-                  objectSource.node,
-                  propertySource.node,
-                  node.computed,
-                  node.optional
-                )
-              : t.memberExpression(
-                  objectSource.node,
-                  propertySource.node,
-                  node.computed
-                ),
-            scope,
-          });
-        }
-      }
-    }
-
-    return results;
   }
 
   if (t.isObjectExpression(node) || t.isArrayExpression(node)) {
-    return expandGetterContainer(node, scope, locals, declared, visiting);
+    return expandGetterContainer(
+      node,
+      scope,
+      locals,
+      declared,
+      visiting,
+      budget,
+      depth + 1
+    );
   }
 
-  return [{ node, scope }];
+  return consumeExpansionBudget(budget) ? [{ node, scope }] : [];
+}
+
+function expandGetterMember(
+  node: t.MemberExpression | t.OptionalMemberExpression,
+  scope: Scope,
+  locals: LocalValueMap,
+  declared: Set<string>,
+  visiting: Set<string>,
+  budget: GetterExpansionBudget,
+  depth: number
+) {
+  const objectSources = getterExpressionSources(
+    node.object,
+    scope,
+    locals,
+    declared,
+    visiting,
+    budget,
+    depth + 1
+  );
+  const propertySources =
+    node.computed && t.isIdentifier(node.property)
+      ? getterExpressionSources(
+          node.property,
+          scope,
+          locals,
+          declared,
+          visiting,
+          budget,
+          depth + 1
+        )
+      : [{ node: node.property, scope }];
+
+  if (budget.overflow) {
+    return [];
+  }
+
+  if (
+    objectSources.length === 1 &&
+    objectSources[0]?.node === node.object &&
+    propertySources.length === 1 &&
+    propertySources[0]?.node === node.property
+  ) {
+    return consumeExpansionBudget(budget) ? [{ node, scope }] : [];
+  }
+
+  const results: ExpressionSource[] = [];
+
+  for (const objectSource of objectSources) {
+    for (const propertySource of propertySources) {
+      if (
+        t.isExpression(objectSource.node) &&
+        t.isExpression(propertySource.node)
+      ) {
+        if (!consumeExpansionBudget(budget)) {
+          return [];
+        }
+
+        results.push({
+          node: t.isOptionalMemberExpression(node)
+            ? t.optionalMemberExpression(
+                objectSource.node,
+                propertySource.node,
+                node.computed,
+                node.optional
+              )
+            : t.memberExpression(
+                objectSource.node,
+                propertySource.node,
+                node.computed
+              ),
+          scope,
+        });
+      }
+    }
+  }
+
+  return results;
 }
 
 function expandGetterContainer(
@@ -280,8 +399,19 @@ function expandGetterContainer(
   scope: Scope,
   locals: LocalValueMap,
   declared: Set<string>,
-  visiting: Set<string>
+  visiting: Set<string>,
+  budget: GetterExpansionBudget,
+  depth: number
 ) {
+  if (budget.overflow) {
+    return [];
+  }
+
+  if (depth > MAX_GETTER_EXPANSION_DEPTH) {
+    budget.overflow = true;
+    return [];
+  }
+
   if (t.isArrayExpression(node)) {
     const elementChoices: (t.Expression | t.SpreadElement | null)[][] = [];
 
@@ -297,7 +427,9 @@ function expandGetterContainer(
         scope,
         locals,
         declared,
-        visiting
+        visiting,
+        budget,
+        depth + 1
       );
       const choices = sources.flatMap((source) => {
         if (!t.isExpression(source.node)) {
@@ -313,10 +445,14 @@ function expandGetterContainer(
       elementChoices.push(choices.length > 0 ? choices : [element]);
     }
 
-    return combinations(elementChoices).map((combination) => ({
-      node: t.arrayExpression(combination),
-      scope,
-    }));
+    const evaluated = combinations(elementChoices, budget);
+
+    return evaluated
+      ? evaluated.map((combination) => ({
+          node: t.arrayExpression(combination),
+          scope,
+        }))
+      : [];
   }
 
   const propertyChoices: (
@@ -332,7 +468,9 @@ function expandGetterContainer(
         scope,
         locals,
         declared,
-        visiting
+        visiting,
+        budget,
+        depth + 1
       ).flatMap((source) =>
         t.isExpression(source.node)
           ? [t.spreadElement(source.node) satisfies t.SpreadElement]
@@ -353,7 +491,9 @@ function expandGetterContainer(
       scope,
       locals,
       declared,
-      visiting
+      visiting,
+      budget,
+      depth + 1
     ).flatMap((source) =>
       t.isExpression(source.node)
         ? [
@@ -370,13 +510,38 @@ function expandGetterContainer(
     propertyChoices.push(choices.length > 0 ? choices : [property]);
   }
 
-  return combinations(propertyChoices).map((combination) => ({
-    node: t.objectExpression(combination),
-    scope,
-  }));
+  const evaluated = combinations(propertyChoices, budget);
+
+  return evaluated
+    ? evaluated.map((combination) => ({
+        node: t.objectExpression(combination),
+        scope,
+      }))
+    : [];
 }
 
-function combinations<T>(parts: readonly T[][]) {
+function combinations<T>(parts: readonly T[][], budget: GetterExpansionBudget) {
+  let total = 1;
+
+  for (const part of parts) {
+    total *= part.length;
+
+    if (total === 0) {
+      const empty: T[][] = [];
+
+      return empty;
+    }
+
+    if (!Number.isSafeInteger(total) || total > budget.remaining) {
+      budget.overflow = true;
+      return null;
+    }
+  }
+
+  if (!consumeExpansionBudget(budget, total)) {
+    return null;
+  }
+
   const results: T[][] = [[]];
 
   for (const part of parts) {
@@ -398,12 +563,24 @@ function combinations<T>(parts: readonly T[][]) {
 export const getterReturnSources: GetterReturnSources = (method, scope) => {
   const locals: LocalValueMap = new Map<string, t.Node[]>();
   const declared = new Set<string>();
+  const budget = createExpansionBudget();
 
   getterLocalValues(method.body, locals, declared);
 
   const results: ExpressionSource[] = [];
 
-  collectGetterReturnSources(method.body, scope, locals, declared, results);
+  collectGetterReturnSources(
+    method.body,
+    scope,
+    locals,
+    declared,
+    results,
+    budget
+  );
+
+  if (budget.overflow) {
+    return [{ node: UNKNOWN_VALUE_NODE, scope }];
+  }
 
   return results;
 };
@@ -413,7 +590,8 @@ type CollectGetterReturnSources = (
   scope: Scope,
   locals: LocalValueMap,
   declared: Set<string>,
-  results: ExpressionSource[]
+  results: ExpressionSource[],
+  budget: GetterExpansionBudget
 ) => void;
 
 const collectGetterReturnSources: CollectGetterReturnSources = (
@@ -421,9 +599,10 @@ const collectGetterReturnSources: CollectGetterReturnSources = (
   scope,
   locals,
   declared,
-  results
+  results,
+  budget
 ) => {
-  if (!node || t.isFunction(node) || t.isClass(node)) {
+  if (!node || budget.overflow || t.isFunction(node) || t.isClass(node)) {
     return;
   }
 
@@ -435,7 +614,9 @@ const collectGetterReturnSources: CollectGetterReturnSources = (
           scope,
           locals,
           declared,
-          new Set<string>()
+          new Set<string>(),
+          budget,
+          0
         )
       );
     }
@@ -449,11 +630,25 @@ const collectGetterReturnSources: CollectGetterReturnSources = (
     if (Array.isArray(child)) {
       for (const item of child) {
         if (isAstNode(item)) {
-          collectGetterReturnSources(item, scope, locals, declared, results);
+          collectGetterReturnSources(
+            item,
+            scope,
+            locals,
+            declared,
+            results,
+            budget
+          );
         }
       }
     } else if (isAstNode(child)) {
-      collectGetterReturnSources(child, scope, locals, declared, results);
+      collectGetterReturnSources(
+        child,
+        scope,
+        locals,
+        declared,
+        results,
+        budget
+      );
     }
   }
 };

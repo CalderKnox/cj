@@ -7,6 +7,12 @@ import {
   staticObjectPropertyName,
   unwrapValueNode,
 } from "./globals-alias-sources.js";
+import {
+  collectPrototypeAliases,
+  isPrototypeValue,
+  resolveBuiltinReceiverName,
+} from "./globals-prototypes.js";
+import type { PrototypeAliasContext } from "./globals-prototypes.js";
 
 export { isGlobalObjectExpression };
 
@@ -37,6 +43,16 @@ export const PROTOTYPE_WILDCARD = "*";
  */
 export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
   const names = new Set<string>();
+  let aliases: PrototypeAliasContext | null = null;
+  const getAliases = () => {
+    aliases ??= collectPrototypeAliases(programPath);
+
+    if (aliases.failClosed) {
+      names.add(GLOBAL_MEMBER_WILDCARD);
+    }
+
+    return aliases;
+  };
 
   const addStatic = (value: string | null | undefined) => {
     if (typeof value === "string") {
@@ -187,6 +203,16 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
       const method = staticMemberName(callee);
 
       if (method == null) {
+        if (
+          isUnresolvedBuiltinMethodReceiver(
+            callee.object,
+            path.scope,
+            getAliases
+          )
+        ) {
+          names.add(GLOBAL_MEMBER_WILDCARD);
+        }
+
         return;
       }
 
@@ -251,6 +277,34 @@ export function collectGlobalMemberWrites(programPath: NodePath<t.Program>) {
   });
 
   return names;
+}
+
+/** 计算键 / 无法静态解析的方法名；若接收者是内建对象 / 别名则按通配失败关闭。 */
+function isUnresolvedBuiltinMethodReceiver(
+  node: t.Node | null | undefined,
+  scope: Scope,
+  getAliases: () => PrototypeAliasContext
+) {
+  if (!node) {
+    return false;
+  }
+
+  const aliases = getAliases();
+  const receiverName = resolveBuiltinReceiverName(node, scope, aliases);
+
+  if (receiverName != null) {
+    return true;
+  }
+
+  if (isPrototypeValue(node, scope, aliases)) {
+    return true;
+  }
+
+  if (isGlobalObjectExpression(node, scope)) {
+    return true;
+  }
+
+  return aliases.failClosed === true;
 }
 
 /** callee 是否可能动态执行代码（eval / Function 及其间接形式）。 */
@@ -406,7 +460,8 @@ export function isReflectPrototypeWrite(
   callee: t.Node,
   args: readonly t.Node[],
   scope: Scope,
-  isPrototype: (node: t.Node | null | undefined) => boolean
+  isPrototype: (node: t.Node | null | undefined) => boolean,
+  aliases?: PrototypeAliasContext
 ) {
   if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
     return false;
@@ -422,11 +477,17 @@ export function isReflectPrototypeWrite(
     return false;
   }
 
-  if (!t.isIdentifier(callee.object, { name: "Reflect" })) {
-    return false;
-  }
+  const resolvedAliases =
+    aliases ??
+    collectPrototypeAliases(
+      // SAFETY: Babel scopes always expose the Program parent path for parsed programs.
+      scope.getProgramParent().path as NodePath<t.Program>
+    );
 
-  if (scope.getBinding("Reflect")) {
+  if (
+    resolveBuiltinReceiverName(callee.object, scope, resolvedAliases) !==
+    "Reflect"
+  ) {
     return false;
   }
 
@@ -463,7 +524,9 @@ export function descriptorIsObservable(
 
     const key = staticObjectKey(property);
 
-    if (key == null || key === "get" || key === "set") {
+    // 计算 / 动态键、`__proto__` 继承属性与 accessor 字段一律拒绝：
+    // 只能确认对象字面量自身的可枚举数据描述符。
+    if (key == null || key === "__proto__" || key === "get" || key === "set") {
       return false;
     }
 
@@ -498,6 +561,12 @@ export function descriptorsHaveUnobservable(
 
   return object.properties.some((property) => {
     if (!t.isObjectProperty(property)) {
+      return true;
+    }
+
+    const key = staticObjectKey(property);
+
+    if (key == null || key === "__proto__") {
       return true;
     }
 

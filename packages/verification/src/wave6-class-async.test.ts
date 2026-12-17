@@ -285,7 +285,7 @@ describe("wave 6 async/await hardening", () => {
     expect(firstOf(decisions(stats))).toMatchObject({
       verdict: "reject",
       check: "native-promise",
-      code: "promise-static-rewritten",
+      code: "promise-reassigned",
     });
   });
 
@@ -330,7 +330,6 @@ f();`;
   it("rejects queueMicrotask and Promise access through aliases and indirect calls", () => {
     for (const statement of [
       "var g = globalThis; g.queueMicrotask(function () {});",
-      "var g = globalThis; g['queueMicrotask'](function () {});",
       "(0, queueMicrotask)(function () {});",
       "queueMicrotask.call(null, function () {});",
       "globalThis.queueMicrotask.call(null, function () {});",
@@ -346,6 +345,18 @@ f();`;
         code: "tick-sensitive",
       });
     }
+
+    // 计算键全局分派无法静态排除 eval / Function：更保守的 native-promise
+    // 动态代码拒绝码会先命中，但同样必须拒绝。
+    const computed = "var g = globalThis; g['queueMicrotask'](function () {});";
+    const computedRun = runAsync(asyncChain("", computed));
+
+    expect(computedRun.output).toBe(baseline(asyncChain("", computed)));
+    expect(firstOf(decisions(computedRun.stats))).toMatchObject({
+      verdict: "reject",
+      check: "native-promise",
+      code: "promise-prototype-rewritten",
+    });
   });
 
   it("rejects dynamic global member access outside the candidate chain", () => {

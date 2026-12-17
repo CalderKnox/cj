@@ -4,6 +4,7 @@ import * as t from "@babel/types";
 import {
   elementSourcesAt,
   functionCallSitesOf,
+  isUnknownValueNode,
   receiverPropertyWriteSources,
   staticMemberKey,
   staticObjectPropertyName,
@@ -195,6 +196,10 @@ const isGlobalObjectExpressionNode: IsGlobalObjectExpressionNode = (
 
   if (!current) {
     return false;
+  }
+
+  if (isUnknownValueNode(current)) {
+    return true;
   }
 
   if (t.isThisExpression(current)) {

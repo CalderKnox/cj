@@ -40,6 +40,8 @@ export {
 export {
   PURE_STRING_METHOD_NAMES,
   PURE_STRING_METHOD_NAME_SET,
+  isPureStringMethodName,
+  pureStringMethodNameSet,
 } from "./utils/string-method-names.js";
 export { assertTestHookAllowed, isTestProcess } from "./utils/test-hooks.js";
 

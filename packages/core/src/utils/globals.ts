@@ -23,9 +23,10 @@ import {
   isIntrinsicPrototypeTarget,
   isPrototypeTarget,
   isPrototypeValue,
+  resolveBuiltinReceiverName,
 } from "./globals-prototypes.js";
 import type { PrototypeAliasContext } from "./globals-prototypes.js";
-import { PURE_STRING_METHOD_NAME_SET } from "./string-method-names.js";
+import { isPureStringMethodName } from "./string-method-names.js";
 
 export {
   collectGlobalMemberWrites,
@@ -57,10 +58,23 @@ interface GlobalTaintMemoEntry {
  * 判定都应通过本函数，避免各自实现而漏掉通配标记。
  */
 export function isPrototypeTainted(
-  taint: Pick<GlobalTaint, "prototypeTainted"> | null | undefined,
+  taint:
+    | (Pick<GlobalTaint, "prototypeTainted"> &
+        Partial<Pick<GlobalTaint, "hasDirectEval" | "hasDynamicCode">>)
+    | null
+    | undefined,
   key: string
 ) {
-  const tainted = taint?.prototypeTainted;
+  if (!taint) {
+    return false;
+  }
+
+  // 动态 eval / Function 可以在运行时改写任意原型方法，按通配处理。
+  if (taint.hasDirectEval === true || taint.hasDynamicCode === true) {
+    return true;
+  }
+
+  const tainted = taint.prototypeTainted;
 
   if (!tainted) {
     return false;
@@ -79,11 +93,12 @@ const OBJECT_OR_REFLECT_RECEIVER_NAMES: ReadonlySet<string> = new Set([
 function isBuiltinReceiver(
   node: t.Node | null | undefined,
   scope: Scope,
-  names: ReadonlySet<string>
+  names: ReadonlySet<string>,
+  aliases: PrototypeAliasContext
 ) {
-  return Boolean(
-    t.isIdentifier(node) && names.has(node.name) && !scope.getBinding(node.name)
-  );
+  const name = resolveBuiltinReceiverName(node, scope, aliases);
+
+  return name != null && names.has(name);
 }
 
 /**
@@ -158,11 +173,12 @@ type CallArguments = readonly (
 )[];
 
 function computeGlobalTaint(programPath: NodePath<t.Program>) {
+  const aliases = collectPrototypeAliases(programPath);
   const state: TaintScanState = {
     tainted: new Set<string>(),
     prototypeTainted: new Set<string>(),
     unobservableWrites: [],
-    aliases: collectPrototypeAliases(programPath),
+    aliases,
     hasDirectEval: false,
     hasDynamicCode: false,
     hasWith: false,
@@ -238,6 +254,17 @@ function computeGlobalTaint(programPath: NodePath<t.Program>) {
     },
   });
 
+  if (aliases.failClosed) {
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+    state.unobservableWrites.push(programPath.node.start);
+  }
+
+  // 动态代码可在运行时修改任意原型方法，把通配标记回写到结果集合，
+  // 让直接读取 prototypeTainted 的消费方同样失败关闭。
+  if (state.hasDirectEval || state.hasDynamicCode) {
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+  }
+
   return {
     tainted: state.tainted,
     prototypeTainted: state.prototypeTainted,
@@ -272,6 +299,8 @@ function collectCallTaint(path: CallPath, state: TaintScanState) {
   const method = staticMemberName(callee);
 
   if (method == null) {
+    handleUnresolvedBuiltinMethod(path, callee, state);
+
     return;
   }
 
@@ -330,6 +359,39 @@ function markPrototypeArgumentCall(
 
 type MemberCallee = t.MemberExpression | t.OptionalMemberExpression;
 
+/**
+ * `Object["define" + "Property"](...)` / `Reflect[k](...)` 等无法静态解析方法名
+ * 的内建调用：接收者是内建对象、其别名或原型目标时无法排除全局 / 原型写入，
+ * 保守地标记通配。
+ */
+function handleUnresolvedBuiltinMethod(
+  path: CallPath,
+  callee: MemberCallee,
+  state: TaintScanState
+) {
+  const receiverName = resolveBuiltinReceiverName(
+    callee.object,
+    path.scope,
+    state.aliases
+  );
+
+  if (receiverName != null) {
+    state.tainted.add(GLOBAL_MEMBER_WILDCARD);
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+    state.unobservableWrites.push(path.node.start);
+
+    return;
+  }
+
+  if (
+    isPrototypeValue(callee.object, path.scope, state.aliases) ||
+    state.aliases.failClosed
+  ) {
+    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+    state.unobservableWrites.push(path.node.start);
+  }
+}
+
 function handleReflectPrototypeWrite(
   path: CallPath,
   callee: MemberCallee,
@@ -339,8 +401,12 @@ function handleReflectPrototypeWrite(
   // Reflect.set / Reflect.defineProperty 直接写原型成员时，封闭运行时
   // 指纹同样看不到；`isPrototypeValue` 覆盖 Object.getPrototypeOf 派生原型。
   if (
-    !isReflectPrototypeWrite(callee, args, path.scope, (node) =>
-      isPrototypeValue(node, path.scope, state.aliases)
+    !isReflectPrototypeWrite(
+      callee,
+      args,
+      path.scope,
+      (node) => isPrototypeValue(node, path.scope, state.aliases),
+      state.aliases
     )
   ) {
     return false;
@@ -363,8 +429,11 @@ function handleReflectMutation(
     (method !== "set" &&
       method !== "defineProperty" &&
       method !== "deleteProperty") ||
-    !t.isIdentifier(calleeMember.object, { name: "Reflect" }) ||
-    path.scope.getBinding("Reflect")
+    resolveBuiltinReceiverName(
+      calleeMember.object,
+      path.scope,
+      state.aliases
+    ) !== "Reflect"
   ) {
     return false;
   }
@@ -396,7 +465,12 @@ function handleObjectDefineProperty(
   state: TaintScanState
 ) {
   if (
-    !isBuiltinReceiver(calleeMember.object, path.scope, OBJECT_RECEIVER_NAMES)
+    !isBuiltinReceiver(
+      calleeMember.object,
+      path.scope,
+      OBJECT_RECEIVER_NAMES,
+      state.aliases
+    )
   ) {
     return;
   }
@@ -456,7 +530,7 @@ function handleDefineAccessor(
   );
 
   if (t.isStringLiteral(keyNode)) {
-    if (targetIsPrototype || PURE_STRING_METHOD_NAME_SET.has(keyNode.value)) {
+    if (targetIsPrototype || isPureStringMethodName(keyNode.value)) {
       state.prototypeTainted.add(keyNode.value);
     }
   } else if (targetIsPrototype) {
@@ -481,7 +555,14 @@ function handleObjectAggregate(
       ? OBJECT_OR_REFLECT_RECEIVER_NAMES
       : OBJECT_RECEIVER_NAMES;
 
-  if (!isBuiltinReceiver(calleeMember.object, path.scope, receiverNames)) {
+  if (
+    !isBuiltinReceiver(
+      calleeMember.object,
+      path.scope,
+      receiverNames,
+      state.aliases
+    )
+  ) {
     return;
   }
 
@@ -606,7 +687,9 @@ export function isGlobalObjectAliasRisk(
   const binding = readPath.scope.getBinding(name);
 
   if (!binding) {
-    return false;
+    // 脚本模式下的未绑定标识符按全局对象属性解析：成员写命中的同名
+    // 自由变量同样有被改写风险，按失败关闭处理。
+    return true;
   }
 
   if (!binding.scope?.path?.isProgram?.()) {
@@ -622,7 +705,7 @@ export function isUnshadowedGlobal(
   name: string,
   taint: GlobalTaint
 ) {
-  if (taint.hasDirectEval) {
+  if (taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith) {
     return false;
   }
 
@@ -808,7 +891,7 @@ function addAssignmentTarget(
   // 都可能通过函数参数、对象属性或构造器别名影响字符串方法。静态分析无法
   // 排除这些间接路径时，保守地禁用该方法折叠；漏折叠只是少优化，错折叠会
   // 改变可观察行为。
-  if (PURE_STRING_METHOD_NAME_SET.has(name)) {
+  if (isPureStringMethodName(name)) {
     prototypeTainted.add(name);
   }
 

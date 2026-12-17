@@ -7,6 +7,21 @@ export interface ExpressionSource {
   readonly scope: Scope;
 }
 
+/**
+ * 未知值哨兵：静态展开超过预算时用它表示“任意值”。
+ *
+ * 使用节点身份比较而不是标识符名称，避免与用户源码中的同名标识符混淆。
+ * 消费者（全局对象别名 / 原型别名判定）看到哨兵时必须按通配失败关闭。
+ */
+export const UNKNOWN_VALUE_NODE: t.Expression = t.identifier(
+  "__cj_unknown_value__"
+);
+
+/** 节点是否表示超过静态分析预算的未知值。 */
+export function isUnknownValueNode(node: t.Node | null | undefined) {
+  return node === UNKNOWN_VALUE_NODE;
+}
+
 /** Unwrap parentheses and take the last expression of a sequence. */
 export function unwrapValueNode(node: t.Node | null | undefined) {
   let current = node;
