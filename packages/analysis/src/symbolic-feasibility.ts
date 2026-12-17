@@ -157,30 +157,123 @@ function rangeTruthiness(range: NumericRange) {
   return "unknown";
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime constraint guard validates arbitrary payloads
+function isPrimitiveConstantValue(value: unknown) {
+  return (
+    value === null ||
+    value === undefined ||
+    typeof value === "string" ||
+    typeof value === "bigint" ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- runtime constraint guard inspects untrusted symbolic values
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function validSymbolicValue(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime constraint guard inspects untrusted symbolic values
+  value: unknown,
+  seen = new Set<object>(),
+  depth = 0
+): boolean {
+  if (!isPlainRecord(value) || depth > 64 || seen.has(value)) {
+    return false;
+  }
+
+  seen.add(value);
+
+  try {
+    switch (value.kind) {
+      case "constant": {
+        return (
+          Object.hasOwn(value, "value") && isPrimitiveConstantValue(value.value)
+        );
+      }
+
+      case "symbol": {
+        return (
+          typeof value.id === "string" &&
+          typeof value.name === "string" &&
+          typeof value.bindingKey === "string"
+        );
+      }
+
+      case "operator": {
+        if (typeof value.operator !== "string") {
+          return false;
+        }
+
+        const args = value.args;
+
+        if (!Array.isArray(args)) {
+          return false;
+        }
+
+        const quasis = value.quasis;
+
+        if (
+          quasis !== undefined &&
+          (!Array.isArray(quasis) ||
+            !quasis.every((quasi) => typeof quasi === "string"))
+        ) {
+          return false;
+        }
+
+        return args.every((arg) => validSymbolicValue(arg, seen, depth + 1));
+      }
+
+      case "object": {
+        if (typeof value.objectKind !== "string") {
+          return false;
+        }
+
+        const properties = value.properties;
+
+        if (properties === undefined) {
+          return true;
+        }
+
+        if (!isPlainRecord(properties)) {
+          return false;
+        }
+
+        return Object.values(properties).every((property) =>
+          validSymbolicValue(property, seen, depth + 1)
+        );
+      }
+
+      case "unknown": {
+        return typeof value.reason === "string";
+      }
+
+      default: {
+        return false;
+      }
+    }
+  } finally {
+    seen.delete(value);
+  }
+}
+
 function validConstraintEntry(constraint: PathConstraint) {
   if (
     !constraint ||
     typeof constraint !== "object" ||
-    Array.isArray(constraint)
+    Array.isArray(constraint) ||
+    typeof constraint.kind !== "string"
   ) {
     return false;
   }
 
-  const left = constraint.left;
-  const right = constraint.right;
+  if (!validSymbolicValue(constraint.left)) {
+    return false;
+  }
 
-  return (
-    typeof constraint.kind === "string" &&
-    Boolean(left) &&
-    typeof left === "object" &&
-    !Array.isArray(left) &&
-    typeof left.kind === "string" &&
-    (right === undefined ||
-      (Boolean(right) &&
-        typeof right === "object" &&
-        !Array.isArray(right) &&
-        typeof right.kind === "string"))
-  );
+  return constraint.right === undefined || validSymbolicValue(constraint.right);
 }
 
 function checkConstraint(constraint: PathConstraint, facts: FeasibilityFacts) {
