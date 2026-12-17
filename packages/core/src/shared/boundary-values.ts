@@ -18,7 +18,8 @@ export type DynamicValue =
 export function boundaryValues(value: DynamicValue) {
   if (typeof value === "number") {
     const integer = Number.isSafeInteger(value);
-    const candidates = [0, 1, -1, value - 1, value + 1].filter(
+    const signedZero = value === 0 ? [-0] : [];
+    const candidates = [0, ...signedZero, 1, -1, value - 1, value + 1].filter(
       (candidate) =>
         Number.isFinite(candidate) &&
         (!integer || Number.isSafeInteger(candidate))

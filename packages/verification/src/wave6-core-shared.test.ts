@@ -178,7 +178,7 @@ describe("boundary values", () => {
     );
     expect(boundaryValues(1n)).toEqual([0n, -1n, 2n]);
     expect(boundaryValues(0n)).toEqual([1n, -1n]);
-    expect(boundaryValues(0)).toEqual([1, -1]);
+    expect(boundaryValues(0)).toEqual([-0, 1, -1]);
   });
 
   it("preserves existing primitive boundaries", () => {
