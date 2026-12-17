@@ -45,6 +45,7 @@ import { renderConsoleSummary, renderMarkdown } from "./report.js";
 import { collectObfuscationMarkers, runScoreboard } from "./scoreboard.js";
 import type { StageName } from "./stage-order.js";
 import {
+  CORPUS_FLOOR_PATH,
   checkCorpusFloor,
   loadCorpusFloor,
 } from "./test-lanes/corpus-floor.js";
@@ -1249,4 +1250,44 @@ describe("evaluation size gate", () => {
       );
     }
   );
+});
+
+describe("test floor snapshot", () => {
+  it("uses the total and per-file floors in effect before the suite starts", async () => {
+    const cwd = makeTempDir();
+    const file = path.join(cwd, CORPUS_FLOOR_PATH);
+    const config = makeConfig({ test: { minTests: 6 } });
+    const [first] = baselineFileResults();
+    if (!first) throw new Error("Missing baseline fixture");
+    const writeFloor = (count: number) =>
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ files: { [first.name]: count } })
+      );
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeFloor(first.tests + 1);
+    const { results } = await runWorkflow({
+      cwd,
+      config,
+      stages: ["test"],
+      testRunner: (options) => {
+        config.test.minTests = 1;
+        writeFloor(first.tests);
+        return okRunner(options);
+      },
+    });
+    expect(results.test).toMatchObject({
+      status: "fail",
+      summary: { minTests: 6, enoughTests: false },
+      findings: [
+        {
+          code: "test-file-budget",
+          expected: first.tests + 1,
+          actual: first.tests,
+        },
+      ],
+    });
+    const next = await runWorkflow({ cwd, config, stages: ["test"] });
+    expect(next.results.test?.status).toBe("pass");
+  });
 });

@@ -22,6 +22,13 @@ import type { TestStageContext } from "./helpers.js";
 export async function runTest(ctx: TestStageContext) {
   const config = ctx.config.test;
   const runner = ctx.testRunner ?? runVitest;
+  const { minTests } = config;
+  const validMinTests = Number.isInteger(minTests) && minTests > 0;
+
+  // 在启动套件前固定逐文件下限，避免运行期间的基线更新改变本次判定。
+  const floor = validMinTests
+    ? loadCorpusFloor(ctx.cwd)
+    : { available: true, files: {}, reason: null };
   const started = performance.now();
 
   let result: TestRunnerResult;
@@ -30,7 +37,7 @@ export async function runTest(ctx: TestStageContext) {
     result = await runner({
       cwd: ctx.cwd,
       timeoutMs: config.timeoutMs,
-      minTests: config.minTests,
+      minTests,
       extraArgs: config.extraArgs,
     });
   } catch (error) {
@@ -43,7 +50,7 @@ export async function runTest(ctx: TestStageContext) {
         pending: 0,
         todo: 0,
         files: 0,
-        minTests: config.minTests,
+        minTests,
         success: false,
       },
       failedTests: [],
@@ -64,16 +71,8 @@ export async function runTest(ctx: TestStageContext) {
       ? result.summary.executed
       : total;
   const failed = result.summary?.failed ?? 0;
-  const validMinTests =
-    Number.isInteger(config.minTests) && config.minTests > 0;
-  const enoughTests = validMinTests && executed >= config.minTests;
-
-  // 逐文件下限只在真正的正数下限上启用；0 / 非正数不再是隐式禁用。
-  const floorEnabled = validMinTests;
-  const floor = floorEnabled
-    ? loadCorpusFloor(ctx.cwd)
-    : { available: true, files: {}, reason: null };
-  const floorFindings = floorEnabled
+  const enoughTests = validMinTests && executed >= minTests;
+  const floorFindings = validMinTests
     ? checkCorpusFloor(result.fileResults ?? [], floor)
     : [];
 
@@ -82,7 +81,6 @@ export async function runTest(ctx: TestStageContext) {
     result.error == null &&
     !result.timedOut &&
     failed === 0 &&
-    validMinTests &&
     enoughTests &&
     floorFindings.length === 0
       ? "pass"
@@ -110,11 +108,11 @@ export async function runTest(ctx: TestStageContext) {
     lanes: laneRun.lanes,
     summary: {
       ...result.summary,
-      minTests: config.minTests,
+      minTests,
       minTestsValid: validMinTests,
       enoughTests,
       corpusFloor: {
-        enabled: floorEnabled,
+        enabled: validMinTests,
         files: Object.keys(floor.files).length,
         missing: floorFindings.filter(
           (entry) => entry.code === "missing-test-file"

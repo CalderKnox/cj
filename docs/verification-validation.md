@@ -171,7 +171,7 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 - `numFailedTests === 0`；
 - 实际执行的测试数不少于 `config.test.minTests`（阻止批量删测试）；skipped / todo 同时要求为 0。
 
-执行数只计明确通过或失败的测试，不能从总数减去 pending / todo 推算：工作进程中断时，未启动的测试可能没有计入 pending。成功报告的总数必须与完成数和逐文件断言数一致。失败测试的文件、标题、错误信息会写入产物。
+执行数只计明确通过或失败的测试，不能从总数减去 pending / todo 推算：工作进程中断时，未启动的测试可能没有计入 pending。成功报告的总数必须与完成数和逐文件断言数一致。测试阶段在启动 runner 前读取总下限和逐文件基线，运行中修改的下限不会影响本次判定。失败测试的文件、标题、错误信息会写入产物。
 
 测试阶段同时执行分类 lane（`TEST_LANES`，各自内容见 `packages/verification/src/vv/test-lanes/` 下的实现）。
 
