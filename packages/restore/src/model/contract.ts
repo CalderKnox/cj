@@ -4,6 +4,15 @@ import * as t from "@babel/types";
 import type { File } from "@babel/types";
 import { hashJson } from "@cj/engine/hash.js";
 
+import {
+  isCjsExportTarget,
+  isGlobalMemberTarget,
+  isGlobalObject,
+  isGlobalReceiver,
+  isGlobalTarget,
+  staticMemberName,
+  violationAssignmentForBinding,
+} from "./contract-targets.js";
 import type {
   BuildContractOptions,
   Contract,
@@ -227,7 +236,6 @@ function failure(
 }
 const BLOCK_SCOPED_KINDS = new Set(["let", "const"]);
 const GLOBAL_PROPERTY_KINDS = new Set(["var", "function"]);
-const GLOBAL_OBJECT_NAMES = new Set(["globalThis", "window", "self", "global"]);
 const PLAN_KEYS = new Set(["names", "internal", "added", "removed"]);
 function normalizeInternalBindingPlan(
   value: InternalBindings | null | undefined
@@ -749,61 +757,73 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
     }
     const receiver = calleePath.node.object;
     const target = args[0];
+    const cjsTarget = isCjsExportTarget(target, path.scope);
+    const globalTarget = isGlobalTarget(target, path);
     if (
       (method === "defineProperty" || method === "defineProperties") &&
       isGlobalReceiver(receiver, path.scope, "Object") &&
-      isCjsExportTarget(target, path.scope)
+      (cjsTarget || globalTarget)
     ) {
-      markExportedExpression(
-        path.get("arguments")[method === "defineProperty" ? 2 : 1]
-      );
-      markReferencesExported(path.get("arguments")[1]);
+      const descriptorIndex = method === "defineProperty" ? 2 : 1;
+      const descriptor = path.get("arguments")[descriptorIndex];
+      const keyPath = path.get("arguments")[1];
+      if (cjsTarget) {
+        markExportedExpression(descriptor);
+        markReferencesExported(keyPath);
+      }
+      if (globalTarget) {
+        markReferences(descriptor, "hostObserved");
+        markReferences(keyPath, "hostObserved");
+      }
       return;
     }
     if (
       method === "assign" &&
       isGlobalReceiver(receiver, path.scope, "Object") &&
-      isCjsExportTarget(target, path.scope)
+      (cjsTarget || globalTarget)
     ) {
       for (const argument of path.get("arguments").slice(1)) {
-        markExportedExpression(argument);
+        if (cjsTarget) {
+          markExportedExpression(argument);
+        }
+        if (globalTarget) {
+          markReferences(argument, "hostObserved");
+        }
       }
       return;
     }
     if (
       (method === "set" || method === "defineProperty") &&
       isGlobalReceiver(receiver, path.scope, "Reflect") &&
-      isCjsExportTarget(target, path.scope)
+      (cjsTarget || globalTarget)
     ) {
-      markExportedExpression(path.get("arguments")[2]);
-      markReferencesExported(path.get("arguments")[1]);
+      const keyPath = path.get("arguments")[1];
+      const valuePath = path.get("arguments")[2];
+      if (cjsTarget) {
+        markExportedExpression(valuePath);
+        markReferencesExported(keyPath);
+      }
+      if (globalTarget) {
+        markReferences(valuePath, "hostObserved");
+        markReferences(keyPath, "hostObserved");
+      }
       return;
     }
     if (
       (method === "__defineGetter__" || method === "__defineSetter__") &&
-      isCjsExportTarget(receiver, path.scope)
+      (isCjsExportTarget(receiver, path.scope) ||
+        isGlobalTarget(receiver, path))
     ) {
-      markExportedExpression(path.get("arguments")[1]);
-      markReferencesExported(path.get("arguments")[0]);
-    }
-  };
-  const checkGlobalMember = (
-    path: NodePath<t.MemberExpression | t.OptionalMemberExpression>
-  ) => {
-    if (!isGlobalObject(path.node.object, path)) {
-      return;
-    }
-    const property = staticMemberName(path.node);
-    if (property === null) {
-      markAll("dynamicRead");
-      return;
-    }
-    if (property === "eval" || property === "Function") {
-      markAll("dynamicRead");
-      return;
-    }
-    if (nameSet.has(property)) {
-      mark(property, "hostObserved");
+      const keyPath = path.get("arguments")[0];
+      const valuePath = path.get("arguments")[1];
+      if (isCjsExportTarget(receiver, path.scope)) {
+        markExportedExpression(valuePath);
+        markReferencesExported(keyPath);
+      }
+      if (isGlobalTarget(receiver, path)) {
+        markReferences(valuePath, "hostObserved");
+        markReferences(keyPath, "hostObserved");
+      }
     }
   };
   traverse(ast, {
@@ -837,68 +857,124 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
         markAll("dynamicRead");
       }
     },
-    MemberExpression: checkGlobalMember,
-    OptionalMemberExpression: checkGlobalMember,
+    MemberExpression(path) {
+      markGlobalMemberRead(path, nameSet, mark, markAll);
+    },
+    OptionalMemberExpression(path) {
+      markGlobalMemberRead(path, nameSet, mark, markAll);
+    },
     ExportNamedDeclaration(path) {
-      for (const specifier of path.node.specifiers) {
-        const local =
-          "local" in specifier && t.isIdentifier(specifier.local)
-            ? specifier.local.name
-            : undefined;
-        if (local && nameSet.has(local)) {
-          mark(local, "exported");
-        }
-      }
-      if (path.node.declaration) {
-        for (const name of declarationNames(path.node.declaration)) {
-          if (nameSet.has(name)) {
-            mark(name, "exported");
-          }
-        }
-      }
+      markExportNamedSafety(path, nameSet, mark);
     },
     ExportDefaultDeclaration(path) {
-      const declaration = path.node.declaration;
-      if (
-        t.isFunctionDeclaration(declaration) ||
-        t.isClassDeclaration(declaration)
-      ) {
-        for (const name of declarationNames(declaration)) {
-          if (nameSet.has(name)) {
-            mark(name, "exported");
-          }
-        }
-      }
-      markReferencesExported(path.get("declaration"));
+      markExportDefaultSafety(path, nameSet, mark, markReferencesExported);
     },
     AssignmentExpression(path) {
-      if (isCjsExportTarget(path.node.left, path.scope)) {
-        markExportedExpression(path.get("right"));
-        markReferencesExported(path.get("left"));
-      }
-      if (isGlobalMemberTarget(path.node.left, path)) {
-        markReferences(path.get("right"), "hostObserved");
-      }
+      markAssignmentSafety(
+        path,
+        markExportedExpression,
+        markReferencesExported,
+        markReferences
+      );
     },
   });
   return safety;
 }
-const violationAssignmentForBinding: (
-  violation: NodePath,
-  binding: Binding
-) => NodePath<t.AssignmentExpression> | null = (violation, binding) => {
-  if (!violation.isAssignmentExpression()) {
-    return null;
+
+type SafetyMark = (name: string, flag: keyof InternalBindingSafety) => void;
+type SafetyMarkAll = (flag: keyof InternalBindingSafety) => void;
+type SafetyMarkReferences = (
+  nodePath: NodePath | null | undefined,
+  flag: keyof InternalBindingSafety
+) => void;
+type SafetyMarkExported = (nodePath: NodePath | null | undefined) => void;
+
+function markGlobalMemberRead(
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>,
+  nameSet: ReadonlySet<string>,
+  mark: SafetyMark,
+  markAll: SafetyMarkAll
+) {
+  if (!isGlobalObject(path.node.object, path)) {
+    return;
   }
-  const name = binding.identifier?.name;
+  const property = staticMemberName(path.node);
+  if (property === null) {
+    markAll("dynamicRead");
+    return;
+  }
+  if (property === "eval" || property === "Function") {
+    markAll("dynamicRead");
+    return;
+  }
+  if (nameSet.has(property)) {
+    mark(property, "hostObserved");
+  }
+}
+
+function markExportNamedSafety(
+  path: NodePath<t.ExportNamedDeclaration>,
+  nameSet: ReadonlySet<string>,
+  mark: SafetyMark
+) {
+  for (const specifier of path.node.specifiers) {
+    const local =
+      "local" in specifier && t.isIdentifier(specifier.local)
+        ? specifier.local.name
+        : undefined;
+    if (local && nameSet.has(local)) {
+      mark(local, "exported");
+    }
+  }
+  if (path.node.declaration) {
+    for (const name of declarationNames(path.node.declaration)) {
+      if (nameSet.has(name)) {
+        mark(name, "exported");
+      }
+    }
+  }
+}
+
+function markExportDefaultSafety(
+  path: NodePath<t.ExportDefaultDeclaration>,
+  nameSet: ReadonlySet<string>,
+  mark: SafetyMark,
+  markReferencesExported: SafetyMarkExported
+) {
+  const declaration = path.node.declaration;
   if (
-    !name ||
-    !Object.hasOwn(t.getBindingIdentifiers(violation.node.left), name)
+    t.isFunctionDeclaration(declaration) ||
+    t.isClassDeclaration(declaration)
   ) {
-    return null;
+    for (const name of declarationNames(declaration)) {
+      if (nameSet.has(name)) {
+        mark(name, "exported");
+      }
+    }
   }
-  return violation;
-};
+  markReferencesExported(path.get("declaration"));
+}
+
+function markAssignmentSafety(
+  path: NodePath<t.AssignmentExpression>,
+  markExportedExpression: SafetyMarkExported,
+  markReferencesExported: SafetyMarkExported,
+  markReferences: SafetyMarkReferences
+) {
+  if (isCjsExportTarget(path.node.left, path.scope)) {
+    markExportedExpression(path.get("right"));
+    const left = path.get("left");
+    // 把导出对象赋给本地别名并不导出该别名自身；只有通过成员写入
+    // （如 `e.x = secret`）才让别名引用的内部绑定变为宿主可观察。
+    if (!left.isIdentifier()) {
+      markReferencesExported(left);
+    }
+  }
+  if (isGlobalMemberTarget(path.node.left, path)) {
+    markReferences(path.get("right"), "hostObserved");
+  }
+}
+
 // SAFETY: VariableDeclarator.init is always a child NodePath.
 const declaratorInitPath = (path: NodePath) =>
   path.isVariableDeclarator() ? (path.get("init") as NodePath) : null;
@@ -912,139 +988,6 @@ function isUnboundIdentifier(
 ) {
   return t.isIdentifier(node, { name }) && !path.scope.getBinding(name);
 }
-function isGlobalObject(node: t.Node, path: NodePath) {
-  if (t.isIdentifier(node)) {
-    return (
-      GLOBAL_OBJECT_NAMES.has(node.name) && !path.scope.getBinding(node.name)
-    );
-  }
-  if (t.isThisExpression(node)) {
-    let current = path.getFunctionParent();
-    while (current?.isArrowFunctionExpression()) {
-      current = current.parentPath?.getFunctionParent() ?? null;
-    }
-    return current == null;
-  }
-  return false;
-}
-function isGlobalMemberTarget(node: t.Node, path: NodePath) {
-  if (!t.isMemberExpression(node)) {
-    return false;
-  }
-  let root = node.object;
-  while (t.isMemberExpression(root)) {
-    root = root.object;
-  }
-  return isGlobalObject(root, path);
-}
-function staticMemberName(node: t.Node | null | undefined) {
-  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
-    return null;
-  }
-  if (!node.computed && t.isIdentifier(node.property)) {
-    return node.property.name;
-  }
-  if (node.computed && t.isStringLiteral(node.property)) {
-    return node.property.value;
-  }
-  if (
-    node.computed &&
-    t.isTemplateLiteral(node.property) &&
-    node.property.expressions.length === 0
-  ) {
-    return node.property.quasis[0]?.value?.cooked ?? null;
-  }
-  return null;
-}
-function isModuleExports(node: t.Node | null | undefined) {
-  return (
-    (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) &&
-    staticMemberName(node) === "exports" &&
-    t.isIdentifier(node.object, { name: "module" })
-  );
-}
-function isCjsExportTarget(
-  node: t.Node | null | undefined,
-  scope: Scope,
-  seen = new Set<Binding>()
-) {
-  return isCjsExportExpression(node, scope, seen);
-}
-const isCjsExportExpression: (
-  node: t.Node | null | undefined,
-  scope: Scope,
-  seen?: Set<Binding>
-) => boolean = (node, scope, seen = new Set()) => {
-  if (!node) {
-    return false;
-  }
-  if (t.isIdentifier(node)) {
-    if (node.name === "exports") {
-      return true;
-    }
-    if (node.name === "module") {
-      return false;
-    }
-    const binding = scope.getBinding(node.name);
-    if (!binding || seen.has(binding)) {
-      return false;
-    }
-    seen.add(binding);
-    return Boolean(
-      binding.path.isVariableDeclarator() &&
-      binding.path.node.init &&
-      isCjsExportExpression(binding.path.node.init, binding.path.scope, seen)
-    );
-  }
-  if (isModuleExports(node)) {
-    return true;
-  }
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    return isCjsExportExpression(node.object, scope, seen);
-  }
-  if (t.isConditionalExpression(node)) {
-    return (
-      isCjsExportExpression(node.consequent, scope, seen) ||
-      isCjsExportExpression(node.alternate, scope, seen)
-    );
-  }
-  if (t.isLogicalExpression(node)) {
-    return (
-      isCjsExportExpression(node.left, scope, seen) ||
-      isCjsExportExpression(node.right, scope, seen)
-    );
-  }
-  if (t.isAssignmentExpression(node)) {
-    return isCjsExportExpression(node.right, scope, seen);
-  }
-  if (t.isSequenceExpression(node)) {
-    return isCjsExportExpression(node.expressions.at(-1), scope, seen);
-  }
-  return false;
-};
-const isGlobalReceiver: (
-  node: t.Node | null | undefined,
-  scope: Scope,
-  name: string,
-  seen?: Set<Binding>
-) => boolean = (node, scope, name, seen = new Set()) => {
-  if (!t.isIdentifier(node)) {
-    return false;
-  }
-  if (node.name === name) {
-    return !scope.getBinding(name);
-  }
-  const binding = scope.getBinding(node.name);
-  if (!binding || seen.has(binding) || !binding.constant) {
-    return false;
-  }
-  seen.add(binding);
-  return (
-    binding.path.isVariableDeclarator() &&
-    Boolean(binding.path.node.init) &&
-    isGlobalReceiver(binding.path.node.init, binding.path.scope, name, seen)
-  );
-};
 function hasDanglingReference(ast: File, name: string) {
   let dangling = false;
   const markIfDangling = (path: NodePath) => {
