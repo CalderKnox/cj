@@ -2829,3 +2829,73 @@ cj:acceptanceTests a cj:TestSuite ;
     rdfs:comment "clean 端到端验收场景。"@zh ;
     cj:sourceFile "packages/verification/src/acceptance/clean.test.ts" ;
     cj:coveredBy cj:vvSuite .
+
+cj:cliTransactionGuard a cj:Component ;
+    rdfs:label "packages/cj/src/cli.ts CLI transaction hardening"@en ;
+    rdfs:comment "CLI 第七轮加固：JSON 序列化结果必须是字符串；stdout / stderr 统一异步 / EPIPE / 监听错误处理；trace / dynamic JSON 递归校验危险键与深度 / 大小；audit 状态白名单、rejection 结构校验与 stdout 成功后发布；同级临时文件使用父目录 realpath、随机后缀、备份冲突与 lstat 非 ENOENT 失败关闭；--replays 对 restore 要求 >=2 并限制数值上限；--version 独立使用。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:evidence "packages/verification/src/cli/wave7-cli.test.ts and wave7-scripts.test.ts cover serialization failure, stream errors, audit ordering, unsafe JSON, replay bounds, path collisions, backup continuity, corpus fetch path/redirect/byte guards and bundle staging/swap/leak scanning" ;
+    cj:documentedIn cj:cliDoc .
+
+cj:inlineProgramFactsComponent a cj:Component ;
+    rdfs:label "inline/program-facts.ts"@en ;
+    rdfs:comment "内联 pass 每次 Program 进入 / 退出重建动态作用域与全局成员写事实，拒绝直接 eval / Function / with；移除跨 pass AST 缓存，消除顺序依赖。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/inline/program-facts.ts" ;
+    cj:evidence "packages/verification/src/wave7-restore-inline.test.ts covers eval / with refusal and stale cache invalidation" ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:restoreStatementHardeningComponent a cj:Component ;
+    rdfs:label "restore statement / reduction guards"@en ;
+    rdfs:comment "语句与 IIFE 还原拒绝 for-head 词法声明外提、var→let 早读 TDZ、重复参数、参数名冲突与参数替换写目标；lint-safe 拒绝非入口初始化绑定早读。"@zh ;
+    cj:sourceFile "packages/restore/src/iife-reduction.ts" ;
+    cj:evidence "packages/verification/src/wave7-restore-statements.test.ts covers TDZ, duplicate parameters, conflict and write-target refusal" ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:restoreExpressionHardeningComponent a cj:Component ;
+    rdfs:label "restore expression / decoder seventh-round guards"@en ;
+    rdfs:comment "表达式与解码器守卫处理一元异常、静态初始化 TDZ、延迟类字段捕获、脚本全局自写与右值折叠成员写证据、mapped-arguments 静态索引、函数源码强转、Error.stack、非新鲜本地别名成员写；保留 arguments 别名本地缓存兼容旋转表。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/expression/decoder-safety.ts" ;
+    cj:evidence "packages/verification/src/wave7-restore-expression.test.ts and target integration tests cover decoder replay, TDZ, static initializer and coercion refusal" ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:restoreFamilyHardeningComponent a cj:Component ;
+    rdfs:label "restore bundler / control-flow / async / class guards"@en ;
+    rdfs:comment "类恢复拒绝 directive octal 与 Reflect.get 反射方法 / 动态逃逸；async 拒绝非简单参数、动态 eval / Function、动态 define then 与全局反射读取；control-flow 拒绝 dropped-branch Annex B 函数声明；webpack 拒绝闭包捕获 wrapper 局部绑定。"@zh ;
+    cj:sourceFile "packages/restore/src/transformer/class/strict-guards.ts" ;
+    cj:evidence "packages/verification/src/wave7-restore-families.test.ts covers octal directive, reflection, async params/dynamic code/thenable and factory closure capture" ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:coreGlobalsHardeningComponent a cj:Component ;
+    rdfs:label "core globals / getter seventh-round hardening"@en ;
+    rdfs:comment "动态代码通配原型、动态全局绑定、computed 内建方法、内建别名、descriptor `__proto__` / accessor、别名收敛、脚本自由变量成员写、不可变 string-method 集合与 getter 展开预算；budgets / fixpoint / babel 选项 / test-hooks 生产拒绝。"@zh ;
+    cj:sourceFile "packages/core/src/utils/globals.ts" ;
+    cj:evidence "packages/verification/src/wave7-core-globals.test.ts and wave7-core-shared.test.ts cover acceptance and refusal for dynamic code, computed dispatch, aliases, descriptors, convergence caps and parser options" ;
+    cj:documentedIn cj:programAnalysisDoc .
+
+cj:analysisIrHardeningComponent a cj:Component ;
+    rdfs:label "analysis taint / IR / lattice seventh-round hardening"@en ;
+    rdfs:comment "taint 分隔符归一化、安全 sanitizer 白名单、递归 seeds 合并与边校验、entryState 校验、call boundary 失效；lattice 边/入口校验与 bottom；op-ast 保守 mayBeObject；IR lift/digest/print 形状与循环校验；DUG 绑定身份过滤；reference-path 过滤空洞。"@zh ;
+    cj:sourceFile "packages/analysis/src/taint-spec.ts" ;
+    cj:evidence "packages/verification/src/wave7-analysis-taint-call.test.ts and wave7-analysis-ir.test.ts cover fail-closed and acceptance cases" ;
+    cj:documentedIn cj:programAnalysisDoc , cj:analysisIrDoc .
+
+cj:vvHardeningSeventhComponent a cj:Component ;
+    rdfs:label "V&V checks / harness / reconstruction seventh-round hardening"@en ;
+    rdfs:comment "V&V 质量 lane 解析失败与空覆盖失败关闭、api-compat / lint 输入校验、lanes 返回形状与 summary 校验、execute 日志 / base64 / 文件名清洗、environment 工具版本 provenance、formal Z3 超时与最低覆盖、simulation 形状校验、report 一致性、reconstruction fidelity / CLI / case / rebuild / optimization 失败关闭。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/checks/output-lint.ts" ;
+    cj:evidence "packages/verification/src/wave7-vv-gates.test.ts, wave7-vv-harness.test.ts and wave7-verification-recon.test.ts cover acceptance and refusal" ;
+    cj:documentedIn cj:verificationValidationDoc , cj:reconstructionInverseDoc .
+
+cj:engineHardeningSeventhComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "engine runtime / shim seventh-round hardening"@en ;
+    rdfs:comment "QuickJS 选项归一化、冻结 limits、single-flight prepare/replay、setup 后置校验、closed 必需 shim 与时钟探针、sandbox 粘性 disposal、shim 依赖顺序规范与嵌套配置校验、crypto/storage/timers 内核捕获、probe 截断 / 状态隔离与 digest 扩展、dump / drain 预算。"@zh ;
+    cj:sourceFile "packages/engine/src/quickjs-sandbox.ts" ;
+    cj:evidence "packages/verification/src/wave7-engine-runtime.test.ts and wave7-engine-shim.test.ts cover acceptance and refusal" ;
+    cj:documentedIn cj:engineVerificationDoc .
+
+cj:wave7TestSuite a cj:TestSuite ;
+    rdfs:label "wave7 hardening suites"@en ;
+    rdfs:comment "第七轮并行加固的接受 / 拒绝回归：CLI、scripts、core、engine、restore、analysis 与 V&V。"@zh ;
+    cj:sourceFile "packages/verification/src/wave7-core-globals.test.ts" ;
+    cj:evidence "packages/verification/src/cli/wave7-cli.test.ts, wave7-analysis-ir.test.ts, wave7-analysis-taint-call.test.ts, wave7-core-globals.test.ts, wave7-core-shared.test.ts, wave7-engine-runtime.test.ts, wave7-engine-shim.test.ts, wave7-restore-expression.test.ts, wave7-restore-families.test.ts, wave7-restore-inline.test.ts, wave7-restore-statements.test.ts, wave7-scripts.test.ts, wave7-verification-recon.test.ts, wave7-vv-gates.test.ts and wave7-vv-harness.test.ts cover seventh-round acceptance and refusal" ;
+    cj:coveredBy cj:vvSuite .
