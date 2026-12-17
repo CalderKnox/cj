@@ -11,7 +11,7 @@
   },
   "type": "module",
   "scripts": {
-    "build": "node scripts/clean-cj-dist.mjs && tsc -b --force && node scripts/bundle-cj.mjs",
+    "build": "node scripts/clean-cj-dist.mjs && tsc -b --clean && tsc -b --force && node scripts/bundle-cj.mjs",
     "clean": "pnpm build && node packages/cj/dist/cli.js --clean",
     "clean:build": "node scripts/clean-cj-dist.mjs && tsc -b --clean",
     "typecheck": "tsc -b --pretty false",
