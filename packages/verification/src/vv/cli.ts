@@ -12,25 +12,29 @@ import { loadCorpus } from "./corpus/index.js";
 import type {
   ArtifactMap,
   EvidenceManifest,
+  EvidenceWriter,
   StageArtifact,
 } from "./evidence.js";
 import {
+  EVIDENCE_SCHEMA_VERSION,
+  computePayloadHash,
   createEvidenceWriter,
   createRunId,
   findLatestReportDir,
+  genesisHash,
   loadArtifacts,
   loadManifest,
 } from "./evidence.js";
 import { collectEnvironment } from "./harness/environment.js";
 import type { VvEnvironment } from "./harness/environment.js";
-import { hashJson } from "./harness/stable.js";
+import { hashJson, sha256 } from "./harness/stable.js";
 import type { TestRunner } from "./harness/test-runner.js";
 import { runVitest } from "./harness/test-runner.js";
 import { renderConsoleSummary, renderMarkdown } from "./report.js";
-import type { CreateContextOptions } from "./run.js";
+import type { CreateContextOptions, VvContext } from "./run.js";
 import { buildManifest, createContext, runStage, runStages } from "./run.js";
 import type { StageName } from "./stage-order.js";
-import { STAGE_ORDER } from "./stage-order.js";
+import { REQUIRED_UPSTREAM, STAGE_ORDER, stageFile } from "./stage-order.js";
 
 /** CLI 帮助文本；同时作为 `--help` 与用法错误的输出。 */
 export const HELP = `Usage: cj-vv <command> [options]
@@ -231,6 +235,10 @@ export function parseVvArgs(argv: readonly string[]) {
     throw new Error("Missing command");
   }
 
+  if (parsed.skip.length > 0 && parsed.command !== "all") {
+    throw new Error('--skip is only supported with the "all" command');
+  }
+
   return parsed;
 }
 
@@ -319,6 +327,18 @@ export async function runVvCli(
   io: VvIo = {},
   deps: VvCliDependencies = {}
 ) {
+  try {
+    return await runVvCliInternal(argv, io, deps);
+  } catch (error) {
+    return reportError(io.stderr ?? process.stderr, error);
+  }
+}
+
+async function runVvCliInternal(
+  argv: readonly string[],
+  io: VvIo,
+  deps: VvCliDependencies
+) {
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const cwd = deps.cwd ?? process.cwd();
@@ -361,15 +381,24 @@ export async function runVvCli(
     config.execute.timeoutMs = parsed.timeout;
   }
 
-  if (parsed.baseline != null) {
-    config.detect.baseline.path = parsed.baseline;
-  }
-
-  if (parsed.noBaseline) {
-    config.detect.baseline.enabled = false;
-  }
-
   try {
+    if (parsed.baseline != null) {
+      assertSafeBaselinePath(cwd, parsed.baseline, "--baseline");
+      config.detect.baseline.path = parsed.baseline;
+    }
+
+    if (parsed.noBaseline) {
+      config.detect.baseline.enabled = false;
+    }
+
+    if (config.detect.baseline.enabled) {
+      assertSafeBaselinePath(
+        cwd,
+        config.detect.baseline.path,
+        "config.detect.baseline.path"
+      );
+    }
+
     validateConfig(config);
   } catch (error) {
     stderr.write(
@@ -417,105 +446,193 @@ export async function runVvCli(
     },
   };
 
-  const environment = deps.environment ?? collectEnvironment({ cwd });
+  let environment: VvEnvironment;
 
-  if (command === "confirm" || command === "accept") {
-    return runAgainstExistingEvidence(
+  try {
+    environment = deps.environment ?? collectEnvironment({ cwd });
+  } catch (error) {
+    return reportError(stderr, error);
+  }
+
+  try {
+    if (command === "confirm" || command === "accept") {
+      return await runAgainstExistingEvidence(
+        command,
+        parsed,
+        contextOptions,
+        environment,
+        stdout,
+        stderr
+      );
+    }
+
+    const stages = selectStages(command, parsed.skip);
+    let outDir: string;
+
+    try {
+      outDir = parsed.out
+        ? path.resolve(cwd, parsed.out)
+        : path.join(cwd, ".vv", "reports", createRunId(now()));
+      assertWritableOut(outDir, parsed.force);
+      if (parsed.force) {
+        clearStaleEvidence(outDir);
+      }
+    } catch (error) {
+      return reportError(stderr, error);
+    }
+
+    return await executeFreshRun({
       command,
       parsed,
       contextOptions,
       environment,
+      stages,
+      outDir,
       stdout,
-      stderr
+      stderr,
+      corpus,
+      configHash,
+      now,
+    });
+  } catch (error) {
+    return reportError(stderr, error);
+  }
+}
+
+interface FreshRunInput {
+  command: VvCommand;
+  parsed: VvArgs;
+  contextOptions: CreateContextOptions;
+  environment: VvEnvironment;
+  stages: readonly StageName[];
+  outDir: string;
+  stdout: VvTextWriter;
+  stderr: VvTextWriter;
+  corpus: LoadedCorpus;
+  configHash: string;
+  now: () => Date;
+}
+
+async function executeFreshRun({
+  command,
+  parsed,
+  contextOptions,
+  environment,
+  stages,
+  outDir,
+  stdout,
+  stderr,
+  corpus,
+  configHash,
+  now,
+}: FreshRunInput) {
+  let writer: EvidenceWriter | null = null;
+  let ctx: VvContext | null = null;
+
+  try {
+    const manifest = buildManifest({
+      ...contextOptions,
+      command,
+      stages,
+      environment,
+      now,
+    });
+
+    writer = createEvidenceWriter({
+      outDir,
+      configHash,
+      corpusHash: corpus.corpusHash,
+    });
+
+    writer.writeManifest(manifest);
+
+    ctx = createContext({
+      ...contextOptions,
+      environment,
+      manifest,
+      writer,
+    });
+
+    // SAFETY: runStages writes one StageArtifact per requested stage into its
+    // result map; the local type captures exactly those entries.
+    const results = (await runStages(ctx, stages)) as Record<
+      string,
+      StageArtifact
+    >;
+
+    const markdown = renderMarkdown({
+      manifest: ctx.manifest,
+      artifacts: ctx.artifacts,
+      outDir,
+    });
+
+    writer.writeSummary(markdown);
+
+    const acceptance: StageArtifact | null = ctx.artifacts.accept ?? null;
+    let exitCode = acceptance
+      ? acceptance.status === "pass"
+        ? 0
+        : 1
+      : Object.values(results).every((result) => result.status === "pass")
+        ? 0
+        : 1;
+
+    if (command === "all" && !isCompleteStageOrder(stages) && exitCode === 0) {
+      exitCode = 1;
+    }
+
+    writeOutput({
+      parsed,
+      stdout,
+      command,
+      outDir,
+      artifacts: ctx.artifacts,
+      acceptance,
+      exitCode,
+      corpus,
+      configHash,
+    });
+
+    return exitCode;
+  } catch (error) {
+    closePartialRun(outDir, writer, ctx, errorMessage(error));
+    return reportError(stderr, error);
+  }
+}
+
+function selectStages(command: VvCommand, skip: readonly StageName[]) {
+  if (command !== "all") {
+    if (skip.length > 0) {
+      throw new Error('--skip is only supported with the "all" command');
+    }
+
+    return [command];
+  }
+
+  const selected = STAGE_ORDER.filter((stage) => !skip.includes(stage));
+
+  if (selected.length === 0) {
+    throw new Error("no stages selected");
+  }
+
+  const skippedRequired = skip.filter(
+    (stage) => REQUIRED_UPSTREAM.includes(stage) || stage === "accept"
+  );
+
+  if (skippedRequired.length > 0) {
+    throw new Error(
+      `cannot skip required stage(s): ${[...new Set(skippedRequired)].join(", ")}`
     );
   }
 
-  const stages =
-    command === "all"
-      ? STAGE_ORDER.filter((stage) => !parsed.skip.includes(stage))
-      : [command];
+  return selected;
+}
 
-  if (stages.length === 0) {
-    stderr.write("cj-vv: no stages selected\n");
-
-    return 2;
-  }
-
-  let outDir: string;
-
-  try {
-    outDir = parsed.out
-      ? path.resolve(cwd, parsed.out)
-      : path.join(cwd, ".vv", "reports", createRunId(now()));
-    assertWritableOut(outDir, parsed.force);
-  } catch (error) {
-    return reportError(stderr, error);
-  }
-
-  const manifest = buildManifest({
-    ...contextOptions,
-    command,
-    stages,
-    environment,
-    now,
-  });
-
-  const writer = createEvidenceWriter({
-    outDir,
-    configHash,
-    corpusHash: corpus.corpusHash,
-  });
-
-  writer.writeManifest(manifest);
-
-  const ctx = createContext({
-    ...contextOptions,
-    environment,
-    manifest,
-    writer,
-  });
-
-  let results: Record<string, StageArtifact>;
-
-  try {
-    // SAFETY: runStages writes one StageArtifact per requested stage into its
-    // result map; the local type captures exactly those entries.
-    results = (await runStages(ctx, stages)) as Record<string, StageArtifact>;
-  } catch (error) {
-    return reportError(stderr, error);
-  }
-
-  const markdown = renderMarkdown({
-    manifest: ctx.manifest,
-    artifacts: ctx.artifacts,
-    outDir,
-  });
-
-  writer.writeSummary(markdown);
-
-  const acceptance: StageArtifact | null = ctx.artifacts.accept ?? null;
-
-  const exitCode = acceptance
-    ? acceptance.status === "pass"
-      ? 0
-      : 1
-    : Object.values(results).every((result) => result.status === "pass")
-      ? 0
-      : 1;
-
-  writeOutput({
-    parsed,
-    stdout,
-    command,
-    outDir,
-    artifacts: ctx.artifacts,
-    acceptance,
-    exitCode,
-    corpus,
-    configHash,
-  });
-
-  return exitCode;
+function isCompleteStageOrder(stages: readonly StageName[]) {
+  return (
+    stages.length === STAGE_ORDER.length &&
+    STAGE_ORDER.every((stage, index) => stages[index] === stage)
+  );
 }
 
 /** 对既有证据目录运行 confirm / accept。 */
@@ -562,34 +679,399 @@ async function runAgainstExistingEvidence(
     return 2;
   }
 
-  const ctx = createContext({
-    ...contextOptions,
-    environment,
-    manifest,
-    artifacts,
-    options: { ...contextOptions.options, updateBaseline: false },
-  });
+  const beforeManifest = hashJson(manifest);
+  const approver = parsed.approver ?? manifest.options?.approver ?? null;
+  const note = parsed.note ?? manifest.options?.note ?? null;
 
-  let result: StageArtifact;
+  manifest.options = { ...manifest.options, approver, note };
+
+  const presentStages = new Set<string>([
+    ...(manifest.stages ?? []),
+    ...STAGE_ORDER.filter((stage) => artifacts[stage]),
+    command,
+  ]);
+  manifest.stages = STAGE_ORDER.filter((stage) => presentStages.has(stage));
+
+  const manifestChanged = hashJson(manifest) !== beforeManifest;
+  let writer: EvidenceWriter | null = null;
+  let ctx: VvContext | null = null;
 
   try {
-    result = await runStage(command, ctx);
+    if (manifestChanged) {
+      manifest.writtenAt = new Date().toISOString();
+      writeJsonAtomic(path.join(evidenceDir, "run-manifest.json"), manifest);
+      rebaseExistingChain(evidenceDir, artifacts, manifest, {
+        configHash: contextOptions.configHash,
+        corpusHash: contextOptions.corpusHash,
+      });
+    }
+
+    writer = createExistingEvidenceWriter({
+      outDir: evidenceDir,
+      artifacts,
+      configHash: contextOptions.configHash,
+      corpusHash: contextOptions.corpusHash,
+      manifest,
+    });
+
+    ctx = createContext({
+      ...contextOptions,
+      environment,
+      manifest,
+      artifacts,
+      writer,
+      options: {
+        ...contextOptions.options,
+        updateBaseline: false,
+        approver,
+        note,
+      },
+    });
+
+    const result = await runStage(command, ctx);
+
+    const markdown = renderMarkdown({
+      manifest: ctx.manifest ?? manifest,
+      artifacts: ctx.artifacts,
+      outDir: evidenceDir,
+    });
+
+    writer.writeSummary(markdown);
+
+    const exitCode = result.status === "pass" ? 0 : 1;
+
+    if (parsed.json) {
+      stdout.write(
+        `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
+      );
+    } else {
+      stdout.write(renderStandaloneSummary(command, result, evidenceDir));
+      stdout.write("\n");
+    }
+
+    return exitCode;
   } catch (error) {
+    closePartialRun(evidenceDir, writer, ctx, errorMessage(error));
     return reportError(stderr, error);
   }
+}
 
-  const exitCode = result.status === "pass" ? 0 : 1;
+interface ExistingWriterOptions {
+  outDir: string;
+  artifacts: ArtifactMap;
+  configHash: string;
+  corpusHash: string;
+  manifest: EvidenceManifest;
+}
 
-  if (parsed.json) {
-    stdout.write(
-      `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
-    );
-  } else {
-    stdout.write(renderStandaloneSummary(command, result, evidenceDir));
-    stdout.write("\n");
+/** 为既有证据目录构造写入器：沿用既有阶段的链尾继续追加。 */
+function createExistingEvidenceWriter({
+  outDir,
+  artifacts,
+  configHash,
+  corpusHash,
+  manifest,
+}: ExistingWriterOptions) {
+  const genesis = genesisHash({ configHash, corpusHash, manifest });
+  let chain = latestChainHash(artifacts, genesis);
+  const written: StageName[] = [];
+  const writer: EvidenceWriter = {
+    outDir,
+
+    get chainHash() {
+      return chain;
+    },
+
+    get artifacts() {
+      return [...written];
+    },
+
+    writeManifest(manifest) {
+      manifest.writtenAt = new Date().toISOString();
+      writeJsonAtomic(path.join(outDir, "run-manifest.json"), manifest);
+    },
+
+    writeStage(stage, result) {
+      if (!STAGE_ORDER.includes(stage)) {
+        throw new Error(`Unknown V&V stage: ${String(stage)}`);
+      }
+
+      const payloadHash = computePayloadHash(result);
+      const previous = previousChainHash(artifacts, stage, genesis);
+
+      chain = sha256(`${previous}:${payloadHash}`);
+
+      if (!written.includes(stage)) {
+        written.push(stage);
+      }
+
+      const finalResult: StageArtifact = {
+        ...result,
+        evidence: {
+          schemaVersion: EVIDENCE_SCHEMA_VERSION,
+          stage,
+          payloadHash,
+          chainHash: chain,
+          artifact: stageFile(stage),
+          writtenAt: new Date().toISOString(),
+        },
+      };
+
+      artifacts[stage] = finalResult;
+      writeJsonAtomic(path.join(outDir, stageFile(stage)), finalResult);
+
+      return { result: finalResult, chainHash: chain };
+    },
+
+    writeSummary(markdown) {
+      const file = path.join(outDir, "summary.md");
+
+      writeTextAtomic(file, markdown);
+
+      return file;
+    },
+
+    writeText(name, contents) {
+      const target = resolveOutFile(outDir, name);
+
+      writeTextAtomic(target, contents);
+
+      return target;
+    },
+  };
+
+  return writer;
+}
+
+interface RebaseBinding {
+  configHash: string;
+  corpusHash: string;
+}
+
+/**
+ * manifest 注解变化会改变证据链的 genesis。保持 payload hash 不变，
+ * 只重算既有阶段 evidence.chainHash，使独立 confirm / accept 仍可校验。
+ */
+function rebaseExistingChain(
+  outDir: string,
+  artifacts: ArtifactMap,
+  manifest: EvidenceManifest,
+  { configHash, corpusHash }: RebaseBinding
+) {
+  let chain = genesisHash({ configHash, corpusHash, manifest });
+
+  for (const stage of STAGE_ORDER) {
+    const artifact = artifacts[stage];
+
+    if (!artifact) {
+      continue;
+    }
+
+    const payloadHash = computePayloadHash(artifact);
+
+    chain = sha256(`${chain}:${payloadHash}`);
+
+    if (!artifact.evidence) {
+      continue;
+    }
+
+    const updated: StageArtifact = {
+      ...artifact,
+      evidence: { ...artifact.evidence, chainHash: chain },
+    };
+
+    artifacts[stage] = updated;
+    writeJsonAtomic(path.join(outDir, stageFile(stage)), updated);
+  }
+}
+
+function latestChainHash(artifacts: ArtifactMap, genesis: string) {
+  for (let index = STAGE_ORDER.length - 1; index >= 0; index--) {
+    const stage = STAGE_ORDER[index];
+    const chainHash = stage ? artifacts[stage]?.evidence?.chainHash : null;
+
+    if (typeof chainHash === "string" && chainHash.length > 0) {
+      return chainHash;
+    }
   }
 
-  return exitCode;
+  return genesis;
+}
+
+function previousChainHash(
+  artifacts: ArtifactMap,
+  stage: StageName,
+  genesis: string
+) {
+  const index = STAGE_ORDER.indexOf(stage);
+
+  for (let cursor = index - 1; cursor >= 0; cursor--) {
+    const previous = STAGE_ORDER[cursor];
+    const chainHash = previous
+      ? artifacts[previous]?.evidence?.chainHash
+      : null;
+
+    if (typeof chainHash === "string" && chainHash.length > 0) {
+      return chainHash;
+    }
+  }
+
+  return genesis;
+}
+
+function writeJsonAtomic(
+  file: string,
+  value: EvidenceManifest | StageArtifact
+) {
+  writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function writeTextAtomic(file: string, contents: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.tmp-${process.pid}`;
+
+  try {
+    fs.writeFileSync(temporary, contents, "utf-8");
+    fs.renameSync(temporary, file);
+  } finally {
+    if (fs.existsSync(temporary)) {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+}
+
+function resolveOutFile(outDir: string, name: string) {
+  const root = path.resolve(outDir);
+  const target = path.resolve(root, name);
+
+  if (
+    !name ||
+    name.includes("\0") ||
+    path.isAbsolute(name) ||
+    target === root ||
+    !target.startsWith(`${root}${path.sep}`)
+  ) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  return target;
+}
+
+function clearStaleEvidence(outDir: string) {
+  if (!fs.existsSync(outDir)) {
+    return;
+  }
+
+  for (const name of [
+    ...STAGE_ORDER.map((stage) => stageFile(stage)),
+    "run-manifest.json",
+    "summary.md",
+  ]) {
+    fs.rmSync(path.join(outDir, name), { force: true });
+  }
+
+  cleanupTemporaryFiles(outDir);
+}
+
+function cleanupTemporaryFiles(outDir: string) {
+  let entries: string[];
+
+  try {
+    entries = fs.readdirSync(outDir);
+  } catch {
+    return;
+  }
+
+  for (const name of entries) {
+    if (!/\.tmp-\d+$/.test(name)) {
+      continue;
+    }
+
+    try {
+      fs.rmSync(path.join(outDir, name), { force: true });
+    } catch {
+      continue;
+    }
+  }
+}
+
+function closePartialRun(
+  outDir: string,
+  writer: EvidenceWriter | null,
+  ctx: VvContext | null,
+  message: string
+) {
+  cleanupTemporaryFiles(outDir);
+
+  if (!writer) {
+    return;
+  }
+
+  const safeMessage = message.replaceAll(/\r?\n/g, " ");
+  const rendered = ctx ? tryRenderPartial(ctx, outDir) : null;
+
+  if (
+    rendered != null &&
+    tryWriteSummary(
+      writer,
+      `${rendered}\n## Aborted\n\n- Error: ${safeMessage}\n`
+    )
+  ) {
+    return;
+  }
+
+  tryWriteSummary(
+    writer,
+    `# cj Verification & Validation Report\n\nRun aborted: ${safeMessage}\n`
+  );
+}
+
+function tryRenderPartial(ctx: VvContext, outDir: string) {
+  try {
+    return renderMarkdown({
+      manifest: ctx.manifest,
+      artifacts: ctx.artifacts,
+      outDir,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function tryWriteSummary(writer: EvidenceWriter, markdown: string) {
+  try {
+    writer.writeSummary(markdown);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function assertSafeBaselinePath(
+  cwd: string,
+  baselinePath: string,
+  source: string
+) {
+  if (!baselinePath || baselinePath.includes("\0")) {
+    throw new Error(`${source} must be a non-empty path`);
+  }
+
+  if (path.isAbsolute(baselinePath)) {
+    throw new Error(`${source} must be relative to cwd: ${baselinePath}`);
+  }
+
+  const root = path.resolve(cwd);
+  const target = path.resolve(root, baselinePath);
+
+  if (target === root || !target.startsWith(`${root}${path.sep}`)) {
+    throw new Error(`${source} escapes cwd: ${baselinePath}`);
+  }
 }
 
 function writeOutput({
